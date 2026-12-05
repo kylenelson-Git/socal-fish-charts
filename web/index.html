@@ -280,7 +280,8 @@
       <button type="button" class="btn ghost" id="logBackup">Back up everything</button>
       <button type="button" class="btn ghost" id="hideBtn2">Hide my stuff</button>
     </div>
-    <p class="fine">Each catch saves the spot and the conditions at that moment: depth, water temperature and color, current, tide, light, moon, waves and wind. Your log stays on this phone: nobody else can see it.</p>
+    <p class="fine">Each catch saves the spot and the conditions at that moment: depth, water temperature and color, current, tide, light, moon, waves and wind. </p>
+    <p class="fine">🔒 Your log is saved only on this phone. Nobody else can see your catches, not even the developer.</p>
   </div>
 </section>
 
@@ -330,6 +331,12 @@
     <label class="lf-full">Notes <textarea id="lfNotes" class="txt" rows="2" maxlength="2000"></textarea></label>
     <div class="lbl2">Conditions, saved automatically</div>
     <dl class="facts" id="lfCond"></dl>
+    <div class="lbl2">What you saw <span class="seenhint">optional · beats the app's reading</span></div>
+    <div class="seenrow"><span>Current</span><div class="chips small" id="lfSeenCur"><button type="button" data-v="uphill">Uphill</button><button type="button" data-v="downhill">Downhill</button><button type="button" data-v="slack">Slack</button><button type="button" data-v="cross">Sideways</button></div></div>
+    <div class="seenrow"><span>Strength</span><div class="chips small" id="lfSeenStr"><button type="button" data-v="light">Light</button><button type="button" data-v="medium">Medium</button><button type="button" data-v="strong">Ripping</button></div></div>
+    <div class="seenrow"><span>Water</span><label class="seenf"><input type="number" class="num" id="lfSeenF" inputmode="decimal" min="40" max="90" step="0.1" aria-label="Water temperature on your gauge, °F"> °F on your gauge</label></div>
+    <div class="seenrow"><span>Color</span><div class="chips small" id="lfSeenColor"><button type="button" data-v="blue">Blue</button><button type="button" data-v="blue-green">Blue-green</button><button type="button" data-v="green">Green</button><button type="button" data-v="off">Off-color</button></div></div>
+    <p class="fine">The app's current is HF radar at the surface, averaged over 2–6 km and up to a couple of hours old, so on a reef, a kelp line or down deep it can run differently. What you saw is saved with this entry and shows in your log. Like the rest of the log, it stays on this phone.</p>
   </div>
   <div class="lf-foot"><button class="btn ghost" type="button" id="lfDelete" hidden>Delete</button><button class="btn" type="button" id="lfSave">Save catch</button></div>
 </section>

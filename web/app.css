@@ -355,3 +355,10 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 .refresh.spin { animation: spin .9s linear infinite; pointer-events: none; opacity: .75; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .tidehead select + .refresh { margin-left: 2px; }
+.lf-row[hidden] { display: none; }
+.seenhint { font-weight: 400; font-size: 12px; margin-left: 4px; }
+.seenrow { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.seenrow > span:first-child { flex: none; width: 66px; font-size: 13px; font-weight: 600; color: var(--sub); }
+.seenrow .chips.small { margin: 0; }
+.seenf { font-size: 14px; }
+#lfSpecies button.obs { border-style: dashed; }

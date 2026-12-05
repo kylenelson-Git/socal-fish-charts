@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.6.2 — Leaflet app.
+/* SoCal Fish Charts v0.6.3 — Leaflet app.
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.6.2';
+const VERSION = '0.6.3';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -572,7 +572,7 @@ function showReadout(ll, spot = null, buoy = null) {
       ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
       ${(() => { const b = blockAt(ll); return b ? `<dt>Block</dt><dd>CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
     </dl>
-    <div class="row"><button class="btn go" type="button" id="goIt">➤ Go to</button><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost" type="button" id="copyIt">Copy GPS</button><button class="btn ghost" type="button" id="routeIt">Route here</button><button class="btn ghost" type="button" id="logIt">🎣 Log catch</button></div>
+    <div class="row"><button class="btn go" type="button" id="goIt">➤ Go to</button><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost" type="button" id="copyIt">Copy GPS</button><button class="btn ghost" type="button" id="routeIt">Route here</button><button class="btn ghost" type="button" id="logIt">🎣 Log catch</button><button class="btn ghost" type="button" id="obsIt">👁 Log conditions</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${v[0]}</button>`).join('')}</div>`;
   r.hidden = false;
   const close = () => { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } };
@@ -582,6 +582,7 @@ function showReadout(ll, spot = null, buoy = null) {
   r.querySelector('#copyIt').onclick = () => copy(`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}  (${gps(ll)})`);
   r.querySelector('#routeIt').onclick = () => { close(); startMeasure(); if (pp) addRoutePt(pp); addRoutePt(ll); };
   r.querySelector('#logIt').onclick = () => { close(); openForm(ll, 'map'); };
+  r.querySelector('#obsIt').onclick = () => { close(); openForm(ll, 'map'); form.obs = true; formUI(); };
   r.querySelector('.types').onclick = e => { const b = e.target.closest('button[data-type]'); if (b) addMark(ll, spot ? spot.s : '', b.dataset.type); };
   if (ftNow === undefined) {
     const show = ft => { const el = $('#rdDepth'); if (!el) return false; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; return true; };
@@ -857,7 +858,8 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   const fb = 'Got an idea or found a bug? Tap “beta” at the top, or Send feedback at the bottom of Layers and Today. It goes straight to the developer.';
-  if (seen && seen !== VERSION) setTimeout(() => toast(seen === '0.6.1' ? 'New: ' + fb
+  const saw = 'Log what you actually saw (current, water temp, color) with a catch, or tap 👁 No fish, just conditions. Your log shows how often the app’s current matched.';
+  if (seen && seen !== VERSION) setTimeout(() => toast(seen === '0.6.2' ? 'New: ' + saw : seen === '0.6.1' ? 'New: ' + saw + ' ' + fb
     : seen === '0.6' ? 'Updated: zoom in close to see names, depths and bottom types on the map, and log “Other…” fish. ' + fb
     : 'Updated: ➤ Go to any spot, CDFW block numbers, a 6-day temperature slider and labels when you zoom in close. ' + fb, 9000), 1800); }
 
@@ -1286,6 +1288,9 @@ async function tideEvents(id, when) {   // hi/lo events [utc ms, ft, isHigh] fro
 }
 async function tideAt(lat, lon, when) {
   const st = nearestTide(lat, lon); if (!st) return null;
+  // privacy: if this station's table isn't saved yet, load every station's table at once, so no request points at where you are
+  const p = laParts(new Date(when - 864e5)), key = `tg.${st.id}.${p.year}${p.month}${p.day}`;
+  if (!tideMem[key] && !store.get(key, null)) await Promise.all(TIDE_ST.map(s => tideEvents(s[0], when).catch(() => null)));
   const ev = await tideEvents(st.id, when);
   for (let k = 0; k < ev.length - 1; k++) if (ev[k][0] <= when && when <= ev[k + 1][0]) {
     const a = ev[k], b = ev[k + 1], f = (when - a[0]) / (b[0] - a[0]), h = a[1] + (b[1] - a[1]) * (1 - Math.cos(Math.PI * f)) / 2;
@@ -1354,6 +1359,19 @@ async function captureConditions(ll, when) {
   try { c.tide = await tideAt(ll.lat, ll.lng, when); } catch (e) { /* offline: no tide */ }
   return c;
 }
+// what you saw yourself (current, gauge temperature, water color): saved with an entry, beside the app's readings
+const SEEN_CUR = { uphill: 'uphill', downhill: 'downhill', slack: 'slack', cross: 'sideways' }, SEEN_STR = { light: 'light', medium: 'medium', strong: 'ripping' },
+  SEEN_COLOR = { blue: 'blue', 'blue-green': 'blue-green', green: 'green', off: 'off-color' };
+const seenCurBucket = v => v === 'uphill' || v === 'downhill' ? v : 'slack or cross';   // same buckets as curSimple
+function seenText(x) {
+  if (!x) return ''; const a = [];
+  if (x.cur || x.str) a.push(`current ${[SEEN_CUR[x.cur], SEEN_STR[x.str]].filter(Boolean).join(', ')}`);
+  if (x.f != null) a.push(`${x.f.toFixed(1)}°F on the gauge`); if (x.color) a.push(`${SEEN_COLOR[x.color]} water`);
+  return a.join(' · ');
+}
+const sanitizeSeen = x => { if (!x || typeof x !== 'object') return null; const o = {};
+  if (SEEN_CUR[x.cur]) o.cur = x.cur; if (SEEN_STR[x.str]) o.str = x.str; if (okNum(x.f, 30, 100)) o.f = +x.f.toFixed(1); if (SEEN_COLOR[x.color]) o.color = x.color;
+  return Object.keys(o).length ? o : null; };
 function condRows(c) {
   if (!c) return [];
   const r = [];
@@ -1376,8 +1394,8 @@ async function loadCatches() { try { catches = (await DB.all()).sort((a, b) => b
 function drawCatches() {
   catchesL.clearLayers();
   for (const e of catches) {
-    const m = L.marker([e.lat, e.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="ck">🎣</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) });
-    m.bindTooltip(esc(`${e.species}${e.count > 1 ? ' ×' + e.count : ''}`), { className: 'lbl', direction: 'right', offset: [12, 0] });
+    const m = L.marker([e.lat, e.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="ck">${e.obs ? '👁' : '🎣'}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) });
+    m.bindTooltip(esc(e.obs ? `Conditions${e.seen && e.seen.cur ? ': current ' + SEEN_CUR[e.seen.cur] : ''}` : `${e.species}${e.count > 1 ? ' ×' + e.count : ''}`), { className: 'lbl', direction: 'right', offset: [12, 0] });
     m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (measuring) { addRoutePt(L.latLng(e.lat, e.lon)); return; } showEntry(e.id); });
     catchesL.addLayer(m);
   }
@@ -1388,29 +1406,35 @@ const pad2 = n => String(n).padStart(2, '0');
 const toLocalInput = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 function openForm(ll, src, entry = null) {
   const last = store.get('logLast', {});
-  form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry ? entry.species : (last.species || 'Calico bass'),
+  form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
+    obs: !!(entry && entry.obs), seen: entry && entry.seen ? { ...entry.seen } : {},
     count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb') };
   const extra = store.get('logSpecies', []), list = [...new Set([...SPECIES, ...extra])];
   if (!list.includes(form.species)) list.push(form.species);
   $('#lfSpecies').innerHTML = list.map(s => `<button type="button" data-s="${esc(s)}">${esc(s)}</button>`).join('')
-    + '<button type="button" class="other" data-other="1">Other…</button>';
+    + '<button type="button" class="other" data-other="1">Other…</button><button type="button" class="obs" data-obs="1">👁 No fish, just conditions</button>';
   form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true;
   $('#baitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
   $('#methodList').innerHTML = [...new Set([...store.get('logMethods', []), ...METHODS])].map(b => `<option value="${esc(b)}">`).join('');
   $('#lfBait').value = entry ? (entry.bait || '') : (last.bait || ''); $('#lfMethod').value = entry ? (entry.method || '') : (last.method || '');
   $('#lfSize').value = entry && entry.size ? entry.size.v : ''; $('#lfNotes').value = entry ? (entry.notes || '') : '';
   $('#lfTime').value = toLocalInput(entry ? Date.parse(entry.t) : Date.now());
-  $('#lfPhoto').value = ''; $('#lfThumb').hidden = true;
+  $('#lfPhoto').value = ''; $('#lfThumb').hidden = true; $('#lfSeenF').value = form.seen.f != null ? form.seen.f : '';
   if (form.photo) DB.photo(form.photo).then(b => { if (b && form) { $('#lfThumb').src = URL.createObjectURL(b); $('#lfThumb').hidden = false; } }).catch(() => {});
-  $('#lfTitle').textContent = entry ? 'Edit catch' : 'Log a catch'; $('#lfDelete').hidden = !entry;
+  $('#lfDelete').hidden = !entry;
   formUI(); $('#logForm').hidden = false; $('#lfSave').disabled = false;
   $('#lfPos').innerHTML = `<strong>${esc(gps(ll))}</strong> <span class="fine">${src === 'gps' ? 'your GPS position' : src === 'edit' ? 'saved position' : 'center of the map (no GPS fix)'}</span>`;
   if (entry) renderCond(entry.cond); else refreshCond();
 }
 function formUI() {
   const chips = $$('#lfSpecies button[data-s]'), known = chips.some(b => b.dataset.s === form.species);
-  chips.forEach(b => b.classList.toggle('on', b.dataset.s === form.species));
-  const oth = $('#lfSpecies button[data-other]'); if (oth) oth.classList.toggle('on', !!form.other && !known);
+  chips.forEach(b => b.classList.toggle('on', !form.obs && b.dataset.s === form.species));
+  const oth = $('#lfSpecies button[data-other]'); if (oth) oth.classList.toggle('on', !form.obs && !!form.other && !known);
+  const ob = $('#lfSpecies button[data-obs]'); if (ob) ob.classList.toggle('on', !!form.obs);
+  for (const el of [$('#lfStep').closest('.lf-row'), $('#lfSize').closest('.lf-row')]) el.hidden = !!form.obs;   // no fish: no count, kept or size
+  $('#lfTitle').textContent = form.entry ? (form.obs ? 'Edit conditions' : 'Edit catch') : (form.obs ? 'Log conditions' : 'Log a catch');
+  $('#lfSave').textContent = form.obs ? 'Save conditions' : 'Save catch';
+  for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']]) $$(id + ' button').forEach(b => b.classList.toggle('on', form.seen[k] === b.dataset.v));
   $$('#lfKept button').forEach(b => b.classList.toggle('on', b.dataset.k === form.kept));
   $$('#lfUnit button').forEach(b => b.classList.toggle('on', b.dataset.u === form.unit));
   $('#lfCount').textContent = form.count;
@@ -1423,11 +1447,15 @@ async function refreshCond() {
 const renderCond = c => { $('#lfCond').innerHTML = condRows(c).map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('') || '<dt>—</dt><dd>no readings</dd>'; };
 $('#lfSpecies').onclick = e => {
   if (!form) return;
+  if (e.target.closest('button[data-obs]')) { form.obs = !form.obs; if (form.obs) { form.other = false; $('#lfOther').hidden = true; } formUI(); return; }
+  form.obs = false;
   if (e.target.closest('button[data-other]')) {   // "Other…": type any fish; it gets its own button next time
     const inp = $('#lfOther'); form.other = true; inp.hidden = false; form.species = canonSpecies(inp.value); formUI(); inp.focus(); return; }
   const b = e.target.closest('button[data-s]'); if (!b) return;
   form.other = false; $('#lfOther').hidden = true; form.species = b.dataset.s; formUI(); };
 $('#lfOther').addEventListener('input', e => { if (!form) return; form.other = true; form.species = canonSpecies(e.target.value); formUI(); });
+for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']])
+  $(id).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b || !form) return; form.seen[k] = form.seen[k] === b.dataset.v ? null : b.dataset.v; formUI(); };
 $('#lfKept').onclick = e => { const b = e.target.closest('button[data-k]'); if (!b) return; form.kept = b.dataset.k; formUI(); };
 $('#lfUnit').onclick = e => { const b = e.target.closest('button[data-u]'); if (!b) return; form.unit = b.dataset.u; formUI(); };
 $('#lfStep').onclick = e => { const b = e.target.closest('button[data-d]'); if (!b) return; form.count = Math.max(1, Math.min(999, form.count + +b.dataset.d)); formUI(); };
@@ -1450,22 +1478,26 @@ async function shrinkPhoto(file) {
 const remember = (key, v) => { if (!v) return; const a = store.get(key, []).filter(x => x !== v); a.unshift(v); store.set(key, a.slice(0, 20)); };
 $('#lfSave').onclick = async () => {
   const f = form; if (!f) return;
-  if (!f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
+  if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
   $('#lfSave').disabled = true;
   try {
     if (!f.cond) f.cond = await captureConditions(f.ll, Date.parse($('#lfTime').value) || Date.now());
-    const size = parseFloat($('#lfSize').value), id = f.entry ? f.entry.id : 'c' + Date.now().toString(36);
+    const size = parseFloat($('#lfSize').value), id = f.entry ? f.entry.id : 'c' + Date.now().toString(36), gauge = parseFloat($('#lfSeenF').value);
+    const seen = sanitizeSeen({ ...f.seen, f: Number.isFinite(gauge) && gauge >= 40 && gauge <= 90 ? gauge : null });
     const e = { id, v: 1, t: new Date(Date.parse($('#lfTime').value) || Date.now()).toISOString(), lat: +f.ll.lat.toFixed(6), lon: +f.ll.lng.toFixed(6), src: f.src === 'edit' ? (f.entry && f.entry.src) || 'map' : f.src,
-      species: f.species, count: f.count, kept: f.kept, size: Number.isFinite(size) && size > 0 ? { v: +size.toFixed(1), u: f.unit } : null,
+      species: f.obs ? 'Conditions only' : f.species, count: f.obs ? 0 : f.count, kept: f.obs ? null : f.kept,
+      size: !f.obs && Number.isFinite(size) && size > 0 ? { v: +size.toFixed(1), u: f.unit } : null,
       bait: $('#lfBait').value.trim().slice(0, 60), method: $('#lfMethod').value.trim().slice(0, 60), notes: $('#lfNotes').value.trim().slice(0, 2000), photo: f.photo, cond: f.cond };
+    if (f.obs) e.obs = true; if (seen) e.seen = seen;
     if (f.newPhoto) { const pid = 'p' + Date.now().toString(36); await DB.putPhoto(pid, f.newPhoto); if (f.photo) DB.delPhoto(f.photo).catch(() => {}); e.photo = pid; }
     await DB.put(e);
-    remember('logBaits', e.bait); remember('logMethods', e.method); if (!SPECIES.includes(e.species)) remember('logSpecies', e.species);
-    store.set('logLast', { species: e.species, kept: e.kept, bait: e.bait, method: e.method, unit: f.unit });
+    remember('logBaits', e.bait); remember('logMethods', e.method);
+    if (!f.obs) { if (!SPECIES.includes(e.species)) remember('logSpecies', e.species); store.set('logLast', { species: e.species, kept: e.kept, bait: e.bait, method: e.method, unit: f.unit }); }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     $('#logForm').hidden = true; form = null; await loadCatches();
     const c = e.cond || {};
-    toast(`Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}`, 4000);
+    toast(e.obs ? `Saved your conditions report${seen ? ' · ' + seenText(seen) : ''}`
+      : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}`, 4000);
   } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; }
 };
 $('#lfDelete').onclick = async () => {
@@ -1509,13 +1541,14 @@ async function todayVsPattern(list, pt) {
 }
 async function renderLog() {
   if (S.hide) { $('#logStats').textContent = ''; $('#logFilter').innerHTML = ''; $('#logPatterns').innerHTML = ''; $('#logList').innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> to see your log.</span></li>'; return; }
-  const fishN = catches.reduce((s, e) => s + (e.count || 1), 0), days = new Set(catches.map(e => laDay(new Date(e.t)))).size;
-  const bySp = {}; for (const e of catches) bySp[e.species] = (bySp[e.species] || 0) + (e.count || 1);
+  const fishOnly = catches.filter(e => !e.obs), obsN = catches.length - fishOnly.length;
+  const fishN = fishOnly.reduce((s, e) => s + (e.count || 1), 0), days = new Set(catches.map(e => laDay(new Date(e.t)))).size;
+  const bySp = {}; for (const e of fishOnly) bySp[e.species] = (bySp[e.species] || 0) + (e.count || 1);
   const sps = Object.entries(bySp).sort((a, b) => b[1] - a[1]);
-  $('#logStats').innerHTML = catches.length ? `<strong>${fishN}</strong> fish · ${catches.length} entries · ${days} day${days === 1 ? '' : 's'}${sps.length ? ` · top: ${esc(sps[0][0])}` : ''}` : 'No catches logged yet.';
+  $('#logStats').innerHTML = catches.length ? `<strong>${fishN}</strong> fish · ${catches.length} entries${obsN ? ` (${obsN} conditions only)` : ''} · ${days} day${days === 1 ? '' : 's'}${sps.length ? ` · top: ${esc(sps[0][0])}` : ''}` : 'No catches logged yet.';
   if (logFilter !== 'All' && !bySp[logFilter]) logFilter = 'All';
   $('#logFilter').innerHTML = catches.length ? ['All', ...sps.map(s => s[0])].map(s => `<button type="button" data-f="${esc(s)}" class="${s === logFilter ? 'on' : ''}">${esc(s)}${s !== 'All' ? ` ${bySp[s]}` : ''}</button>`).join('') : '';
-  const list = logFilter === 'All' ? catches : catches.filter(e => e.species === logFilter), pt = patterns(list);
+  const list = logFilter === 'All' ? catches : catches.filter(e => e.species === logFilter), fishList = list.filter(e => !e.obs), pt = patterns(fishList);
   let pat = '';
   if (pt) {
     pat = `<div class="patterns"><div class="lbl2">Your patterns${logFilter !== 'All' ? ` for ${esc(logFilter)}` : ''} · ${pt.n} fish</div>
@@ -1528,14 +1561,25 @@ async function renderLog() {
       ${pt.bait.length ? `<div class="pr"><span>Bait</span>${bar(pt.bait, pt.n)}</div>` : ''}
       <div id="tvp"></div></div>`;
   } else if (list.length) pat = '<p class="fine">Log 3 or more catches to see your patterns: water temperature, depth, tide, current, light and moon.</p>';
-  $('#logPatterns').innerHTML = pat;
-  if (pt) todayVsPattern(list, pt).then(h => { const el = $('#tvp'); if (el) el.innerHTML = h; });
+  $('#logPatterns').innerHTML = pat + appVsSeen(catches);
+  if (pt) todayVsPattern(fishList, pt).then(h => { const el = $('#tvp'); if (el) el.innerHTML = h; });
   $('#logList').innerHTML = list.length ? list.map(e => { const c = e.cond || {}, d = new Date(e.t);
     return `<li class="le ${openEntry === e.id ? 'open' : ''}" data-id="${esc(e.id)}"><button type="button" class="lhead" data-open="${esc(e.id)}">
       <span class="t"><strong>${esc(e.species)}${e.count > 1 ? ' ×' + e.count : ''}</strong>${e.kept === 'released' ? ' · released' : e.kept === 'both' ? ' · some released' : ''}${e.size ? ` · ${e.size.v} ${e.size.u}` : ''}
-      <small>${esc(fmtStamp.format(d))}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.tide ? ` · ${tideWord(c.tide)}` : ''}${c.moon && MOON_ICON[c.moon.name] ? ` ${MOON_ICON[c.moon.name]}` : ''}${c.spot ? ` · ${esc(c.spot.n)}` : ''}</small></span>${e.photo ? '<span class="ph">📷</span>' : ''}</button>
+      <small>${esc(fmtStamp.format(d))}${e.seen && e.seen.cur ? ` · 👁 current ${SEEN_CUR[e.seen.cur]}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.tide ? ` · ${tideWord(c.tide)}` : ''}${c.moon && MOON_ICON[c.moon.name] ? ` ${MOON_ICON[c.moon.name]}` : ''}${c.spot ? ` · ${esc(c.spot.n)}` : ''}</small></span>${e.photo ? '<span class="ph">📷</span>' : ''}</button>
       ${openEntry === e.id ? `<div class="ldetail" id="ld-${esc(e.id)}"></div>` : ''}</li>`; }).join('') : (catches.length ? '' : '<li><span class="t">Tap <strong>🎣</strong> on the chart when a fish hits the deck. The app saves the spot and the conditions: water temp, depth, tide, current, waves, wind, light and moon.</span></li>');
   if (openEntry) renderDetail(openEntry);
+}
+// how the app's current and water temperature matched what you saw yourself, over every entry logged live with your own readings
+function appVsSeen(all) {
+  const cur = all.filter(e => e.seen && e.seen.cur && e.cond && e.cond.cur), wat = all.filter(e => e.seen && e.seen.f != null && e.cond && e.cond.sst);
+  if (cur.length + wat.length < 2) return '';
+  const rows = [];
+  if (cur.length) { const hit = cur.filter(e => curSimple(e.cond.cur.word) === seenCurBucket(e.seen.cur)).length;
+    rows.push(`<div class="pr"><span>Current</span><strong>${hit} of ${cur.length}</strong> <span class="fine">times the app's radar current matched what you saw</span></div>`); }
+  if (wat.length) { const d = wat.map(e => e.seen.f - e.cond.sst.f), avg = d.reduce((a, b) => a + b, 0) / d.length, typ = Math.sqrt(d.reduce((a, b) => a + b * b, 0) / d.length);
+    rows.push(`<div class="pr"><span>Water</span><strong>${Math.abs(avg) < .15 ? 'right on' : `gauge ${Math.abs(avg).toFixed(1)}°F ${avg > 0 ? 'warmer' : 'cooler'}`}</strong> <span class="fine">than the chart on average, ${typ.toFixed(1)}°F typical gap (${wat.length} reading${wat.length > 1 ? 's' : ''})</span></div>`); }
+  return `<div class="patterns"><div class="lbl2">The app vs what you saw</div>${rows.join('')}</div>`;
 }
 async function thenVsNow(e) {
   const c = e.cond || {}, rows = [], now = Date.now();
@@ -1551,7 +1595,7 @@ async function thenVsNow(e) {
 async function renderDetail(id) {
   const e = catches.find(x => x.id === id), el = $('#ld-' + id); if (!e || !el) return;
   el.innerHTML = `${e.photo ? '<img class="lphoto" alt="Catch photo">' : ''}
-    <dl class="facts">${condRows(e.cond).map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}
+    <dl class="facts">${e.seen ? `<dt>You saw</dt><dd>${esc(seenText(e.seen))}</dd>` : ''}${condRows(e.cond).map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}
     ${e.bait ? `<dt>Bait</dt><dd>${esc(e.bait)}</dd>` : ''}${e.method ? `<dt>How</dt><dd>${esc(e.method)}</dd>` : ''}${e.notes ? `<dt>Notes</dt><dd>${esc(e.notes)}</dd>` : ''}
     <dt>Position</dt><dd>${esc(gps(L.latLng(e.lat, e.lon)))}</dd></dl>
     <div class="tvn"></div>
@@ -1575,13 +1619,22 @@ $('#logNew').onclick = logHere;
 const csvCell = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 $('#logCsv').onclick = () => {
   if (!catches.length) { toast('No catches to export yet.'); return; }
-  const head = ['date', 'time', 'species', 'count', 'kept', 'size', 'size_unit', 'bait', 'technique', 'notes', 'lat', 'lon', 'depth_ft', 'water_f', 'buoy_water_f', 'chlorophyll_mg_m3', 'current_kn', 'current_toward_deg', 'current', 'tide_ft', 'tide', 'tide_since', 'tide_swing_ft', 'tide_station', 'light', 'moon', 'moon_lit_pct', 'waves_ft', 'waves_s', 'waves_from_deg', 'wind_kn', 'wind_from_deg', 'gust_kn', 'near_spot', 'from_harbor', 'harbor_nm', 'harbor_bearing_t', 'cdfw_block'];
+  const btn = $('#logCsv');   // every catch's exact spot in one file: a deliberate two-tap choice, like sharing all spots
+  if (btn.dataset.armed !== '1') {
+    btn.dataset.armed = '1'; btn.textContent = 'Tap again to export';
+    toast(`The spreadsheet has the exact spot of ${catches.length > 1 ? `all ${catches.length} log entries` : 'your log entry'}. Anyone you send it to can see them.`, 6000);
+    clearTimeout(btn.armT); btn.armT = setTimeout(() => { btn.dataset.armed = ''; btn.textContent = 'Export spreadsheet (CSV)'; }, 6000); return;
+  }
+  clearTimeout(btn.armT); btn.dataset.armed = ''; btn.textContent = 'Export spreadsheet (CSV)';
+  const head = ['date', 'time', 'species', 'count', 'kept', 'size', 'size_unit', 'bait', 'technique', 'notes', 'lat', 'lon', 'depth_ft', 'water_f', 'buoy_water_f', 'chlorophyll_mg_m3', 'current_kn', 'current_toward_deg', 'current', 'tide_ft', 'tide', 'tide_since', 'tide_swing_ft', 'tide_station', 'light', 'moon', 'moon_lit_pct', 'waves_ft', 'waves_s', 'waves_from_deg', 'wind_kn', 'wind_from_deg', 'gust_kn', 'near_spot', 'from_harbor', 'harbor_nm', 'harbor_bearing_t', 'cdfw_block', 'seen_current', 'seen_strength', 'seen_water_f', 'seen_color'];
   const rows = catches.slice().reverse().map(e => { const c = e.cond || {}, d = new Date(e.t), p = laParts(d);
     return [`${p.year}-${p.month}-${p.day}`, `${p.hour}:${p.minute}`, e.species, e.count, e.kept, e.size && e.size.v, e.size && e.size.u, e.bait, e.method, e.notes, e.lat, e.lon, c.depthFt, c.sst && c.sst.f, c.buoy && c.buoy.f, c.chl && c.chl.mg,
       c.cur && c.cur.kn, c.cur && c.cur.dir, c.cur && c.cur.word, c.tide && c.tide.ft, c.tide && tideWord(c.tide), c.tide && `${fmtHrs(c.tide.sinceMin)} after ${c.tide.since}`, c.tide && c.tide.swing, c.tide && c.tide.station,
       c.sun && c.sun.phase, c.moon && c.moon.name, c.moon && c.moon.lit, c.waves && c.waves.ft, c.waves && c.waves.s, c.waves && c.waves.dir, c.wind && c.wind.kn, c.wind && c.wind.dir, c.wind && c.wind.gust,
-      c.spot && c.spot.n, c.port && c.port.n, c.port && c.port.nm, c.port && c.port.brg, c.block].map(csvCell).join(','); });
+      c.spot && c.spot.n, c.port && c.port.n, c.port && c.port.nm, c.port && c.port.brg, c.block,
+      e.seen && e.seen.cur && SEEN_CUR[e.seen.cur], e.seen && e.seen.str && SEEN_STR[e.seen.str], e.seen && e.seen.f, e.seen && e.seen.color && SEEN_COLOR[e.seen.color]].map(csvCell).join(','); });
   download(`catch-log-${laDay(new Date())}.csv`, [head.join(','), ...rows].join('\n') + '\n', 'text/csv');
+  toast('Spreadsheet saved. Keep it private: it has your exact catch spots.', 5000);
   toast('Exported. The file has exact positions: share it carefully.', 4000);
 };
 
@@ -1618,9 +1671,10 @@ async function restoreFile(file) {
   for (const e of Array.isArray(d.log) ? d.log : []) {
     if (!e || typeof e.id !== 'string' || have.has(e.id) || !okNum(e.lat, -90, 90) || !okNum(e.lon, -180, 180) || isNaN(Date.parse(e.t))) continue;
     const entry = { id: cleanStr(e.id, 40), v: 1, t: new Date(Date.parse(e.t)).toISOString(), lat: e.lat, lon: e.lon, src: cleanStr(e.src, 8), species: cleanStr(e.species, 40) || 'Fish',
-      count: okNum(e.count, 1, 999) ? Math.round(e.count) : 1, kept: ['kept', 'released', 'both'].includes(e.kept) ? e.kept : 'kept',
+      count: e.obs === true ? 0 : okNum(e.count, 1, 999) ? Math.round(e.count) : 1, kept: e.obs === true ? null : ['kept', 'released', 'both'].includes(e.kept) ? e.kept : 'kept',
       size: e.size && okNum(e.size.v, 0, 5000) ? { v: e.size.v, u: e.size.u === 'in' ? 'in' : 'lb' } : null, bait: cleanStr(e.bait, 60), method: cleanStr(e.method, 60), notes: cleanStr(e.notes, 2000),
       photo: null, cond: sanitizeCond(e.cond) };
+    if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen;
     const src = d.photos && typeof e.photo === 'string' ? d.photos[e.photo] : null;
     if (typeof src === 'string' && src.startsWith('data:image/')) { const pid = 'p' + Date.now().toString(36) + nc; await DB.putPhoto(pid, await dataToBlob(src)); entry.photo = pid; }
     await DB.put(entry); nc++; }
