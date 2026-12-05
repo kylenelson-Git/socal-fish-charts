@@ -102,8 +102,9 @@ const ExportLayer = L.TileLayer.extend({
       + `&size=${s.x * DPR},${s.y * DPR}${o.dpi ? `&dpi=${96 * DPR}` : ''}&format=png${o.extra || ''}&f=image`;
   },
 });
-const relief = new ExportLayer('', { base: CFG.relief, extra: '&renderingRule=' + RR, pane: 'relief', tileSize: 256, maxZoom: 17, maxNativeZoom: 16, attribution: 'Relief and depths: NOAA NCEI' });
-const chart = new ExportLayer('', { base: CFG.chart, dpi: true, pane: 'chart', tileSize: 512, maxZoom: 17, maxNativeZoom: 17, attribution: 'Chart: NOAA Office of Coast Survey · not for navigation' });
+// crossOrigin: NOAA allows CORS, and CORS responses (unlike opaque ones) cost the offline cache only their real size
+const relief = new ExportLayer('', { base: CFG.relief, extra: '&renderingRule=' + RR, pane: 'relief', tileSize: 256, maxZoom: 17, maxNativeZoom: 16, crossOrigin: true, attribution: 'Relief and depths: NOAA NCEI' });
+const chart = new ExportLayer('', { base: CFG.chart, dpi: true, pane: 'chart', tileSize: 512, maxZoom: 17, maxNativeZoom: 17, crossOrigin: true, attribution: 'Chart: NOAA Office of Coast Survey · not for navigation' });
 relief.addTo(map); chart.addTo(map);
 
 // ---------- state ----------
@@ -763,7 +764,7 @@ $('#btnOffline').onclick = async () => {
   for (let z = z0; z <= z1; z++) {
     for (const L1 of layers) {
       const ts = L1.getTileSize().x, p1 = map.project(b.getNorthWest(), z).divideBy(ts).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(ts).floor();
-      for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([L1.getTileUrl({ x, y, z }), 'no-cors']);
+      for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([L1.getTileUrl({ x, y, z }), 'cors']);
     }
     if (depthWanted() && z >= 9) {   // depth tiles power the highlight, contours and depth readouts
       const p1 = map.project(b.getNorthWest(), z).divideBy(256).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(256).floor();
