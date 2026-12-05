@@ -71,6 +71,7 @@ jobs:
             else
               echo "No console log (the app didn't start)."
             fi
+            echo; echo '```'; cat shots/app-files.txt 2>/dev/null || echo "(no app files listing)"; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           cp mobile/ios/App/build.log shots/ 2>/dev/null || true
 

@@ -33,9 +33,21 @@ xcrun simctl status_bar "$UDID" override --time 9:41 --dataNetwork wifi --wifiMo
 xcrun simctl location "$UDID" set 32.7157,-117.1611 || true   # San Diego, if the app asks where it is
 xcrun simctl install "$UDID" "$APP"
 xcrun simctl privacy "$UDID" grant location "$BUNDLE" || true
-xcrun simctl launch --terminate-running-process --stdout="$OUT/console.txt" --stderr="$OUT/console-err.txt" "$UDID" "$BUNDLE"
+# NSUnbufferedIO: the app's console (Capacitor prints the page's console.log and each native call) reaches the file as it happens
+SIMCTL_CHILD_NSUnbufferedIO=YES xcrun simctl launch --terminate-running-process --stdout="$OUT/console.txt" --stderr="$OUT/console-err.txt" "$UDID" "$BUNDLE"
 sleep 30; xcrun simctl io "$UDID" screenshot "$OUT/1-open.png"
-sleep 30; xcrun simctl io "$UDID" screenshot "$OUT/2-a-minute-later.png"
+sleep 8
+# a second start (like opening it again the next day): it must come up on what it saved the first time
+xcrun simctl terminate "$UDID" "$BUNDLE" || true; sleep 2
+SIMCTL_CHILD_NSUnbufferedIO=YES xcrun simctl launch --stdout="$OUT/console-2.txt" --stderr="$OUT/console-2-err.txt" "$UDID" "$BUNDLE"
+sleep 25; xcrun simctl io "$UDID" screenshot "$OUT/2-second-start.png"
+xcrun simctl terminate "$UDID" "$BUNDLE" || true; sleep 2
 # (no-signal behavior can't be tested here, since the simulator shares the Mac's network: tools/test_native_sim.py covers it)
-xcrun simctl spawn "$UDID" log show --last 3m --style compact --predicate 'process == "App"' > "$OUT/system-log.txt" 2>/dev/null || true
+xcrun simctl spawn "$UDID" log show --last 5m --style compact --predicate 'process == "App"' > "$OUT/system-log.txt" 2>/dev/null || true
+# what the app wrote to its own files (the saved copy of spots and log) and how much web storage it holds (tile and data copies)
+DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)
+{ echo "Files inside the app (Documents):"; (cd "$DATA" && find Documents -type f -exec ls -l {} \; 2>/dev/null)
+  echo; echo "Web storage:"; (cd "$DATA" && du -sh Library/WebKit/WebsiteData/* 2>/dev/null) || true; } > "$OUT/app-files.txt"
+cp "$DATA/Documents/mine/backup.json" "$OUT/saved-copy.json" 2>/dev/null || true
+cat "$OUT/app-files.txt"
 echo "Saved to $OUT:"; ls -la "$OUT"
