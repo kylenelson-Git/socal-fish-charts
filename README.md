@@ -55,6 +55,7 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   big_chl.py          chlorophyll (water color)
   currents.py         HF-radar surface currents: newest 3 hours and 25-hour average, with speed and neighbor checks
   now.py              latest buoy readings, with range, spike, stuck-sensor and neighbor checks
+  ndbc.py             backup buoy source: reads NDBC directly when NOAA's ERDDAP servers refuse the runner
   check.py            publish gate: a file that fails sanity checks is replaced by the last good copy
   big_export.py, b_text.py, make_app_data.py
 .github/workflows/daily.yml       rebuilds all data every 2 hours (at :17), runs the publish gate, then publishes the app
@@ -70,7 +71,7 @@ tools/                headless-browser tests
 
 The app is then live at `https://<your-username>.github.io/socal-fish-charts/`. On an iPhone, open it in Safari and choose **Share → Add to Home Screen**. It then runs full screen like an app, with offline support.
 
-The workflow rebuilds the data every 2 hours, around the clock. If NOAA is down, or a new file fails the publish checks, it keeps the last good data, and the app's date stamp shows how old it is.
+The workflow rebuilds the data every 2 hours, around the clock. NOAA's ERDDAP servers sometimes block the shared cloud addresses GitHub runs on, so each input has a backup: buoys come straight from NDBC, and the satellite blend falls back to NOAA's Geo-Polar Blended SST. If a source is still down, or a new file fails the publish checks, it keeps the last good data, and the app's date stamp shows how old it is.
 
 ### Data quality
 

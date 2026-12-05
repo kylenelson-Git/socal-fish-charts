@@ -1,0 +1,77 @@
+"""Buoy readings straight from NOAA NDBC, used when NOAA's ERDDAP servers refuse the GitHub runner
+(they block some shared cloud IP addresses). Station positions and names come from NDBC's activestations.xml;
+readings from each station's realtime2 file (last 45 days) or 5day2 file (last 5 days).
+
+Returns CSV text in the same layout as ERDDAP's cwwcNDBCMet table (header row, units row, then data), so the
+callers read it exactly as they read ERDDAP.
+"""
+import datetime as dt, io, math, urllib.request, xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+
+UA = {"User-Agent": "SoCalFishCharts (github.com/kylenelson-Git/socal-fish-charts)"}
+UNITS = {"station": "", "station_name": "", "longitude": "degrees_east", "latitude": "degrees_north", "time": "UTC", "WD": "degrees_true",
+         "WSPD": "m s-1", "GST": "m s-1", "WVHT": "m", "DPD": "s", "MWD": "degrees_true", "ATMP": "degree_C", "WTMP": "degree_C"}
+RENAME = {"WDIR": "WD"}
+
+
+def _get(url, timeout=90):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+        return r.read().decode("latin-1")
+
+
+def stations(lon0, lon1, lat0, lat1):
+    root = ET.fromstring(_get("https://www.ndbc.noaa.gov/activestations.xml"))
+    out = []
+    for s in root.iter("station"):
+        try: la, lo = float(s.get("lat")), float(s.get("lon"))
+        except (TypeError, ValueError): continue
+        if lat0 <= la <= lat1 and lon0 <= lo <= lon1 and s.get("type") in ("buoy", "fixed"):
+            out.append((s.get("id").upper(), s.get("name") or s.get("id"), la, lo))
+    return out
+
+
+def _series(sid, days):
+    url = f"https://www.ndbc.noaa.gov/data/{'5day2/' + sid + '_5day' if days <= 4 else 'realtime2/' + sid}.txt"
+    try: lines = _get(url).splitlines()
+    except Exception:  # noqa: BLE001  (no standard met file for this station)
+        return []
+    if len(lines) < 3: return []
+    hdr = lines[0].lstrip("#").split()
+    cut = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
+    rows = []
+    for ln in lines[2:]:
+        p = ln.split()
+        if len(p) < len(hdr): continue
+        r = dict(zip(hdr, p))
+        try: t = dt.datetime(int(r["YY"]), int(r["MM"]), int(r["DD"]), int(r["hh"]), int(r["mm"]), tzinfo=dt.timezone.utc)
+        except (KeyError, ValueError): continue
+        if t < cut: continue
+        rows.append((t, {RENAME.get(k, k): (None if v == "MM" else v) for k, v in r.items()}))
+    return rows
+
+
+def table(cols, lon0, lon1, lat0, lat1, days):
+    """CSV text with ERDDAP's columns `cols` (a subset of UNITS) for every NDBC station in the box."""
+    st = stations(lon0, lon1, lat0, lat1)
+    with ThreadPoolExecutor(6) as ex:
+        series = list(ex.map(lambda s: _series(s[0], days), st))
+    buf = io.StringIO(); buf.write(",".join(cols) + "\n" + ",".join(UNITS[c] for c in cols) + "\n"); n = 0
+    for (sid, name, la, lo), rows in zip(st, series):
+        for t, r in sorted(rows, key=lambda x: x[0]):
+            v = {"station": sid, "station_name": '"' + name.replace('"', "'") + '"', "longitude": f"{lo:.3f}", "latitude": f"{la:.3f}",
+                 "time": t.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            vals = []
+            for c in cols:
+                x = v.get(c, r.get(c))
+                if c not in v:
+                    try: x = "NaN" if x is None or math.isnan(float(x)) else x
+                    except ValueError: x = "NaN"
+                vals.append(x)
+            buf.write(",".join(vals) + "\n"); n += 1
+    print(f"NDBC direct: {len(st)} stations in the box, {n} readings over {days} day(s)")
+    return buf.getvalue()
+
+
+if __name__ == "__main__":
+    print(table(["station", "station_name", "longitude", "latitude", "time", "WD", "WSPD", "GST", "WVHT", "DPD", "MWD", "ATMP", "WTMP"],
+                -119.7, -116.9, 32.2, 33.8, 0.25)[:1500])

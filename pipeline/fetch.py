@@ -25,6 +25,9 @@ GRID = [
      (33.63, 1, 32.29), (-119.61, 1, -116.99), False, True),
     ("m_mur", "jplMURSST41", ["pfeg", "upwell"], ["analysed_sst"], "09:00:00", 6,
      (33.62, 2, 32.30), (-119.60, 2, -117.00), False, True),
+    # backup blend if the pfeg/upwell servers refuse the runner: NOAA Geo-Polar Blended SST (5 km), same columns
+    ("m_mur", "noaacwBLENDEDsstDNDaily", ["cw"], ["analysed_sst"], "12:00:00", 6,
+     (33.65, 1, 32.25), (-119.65, 1, -116.95), False, True),
     ("m_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
      (33.61875, 8, 32.29875), (-119.59875, 8, -116.99875), True, False),
     ("m_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
@@ -109,8 +112,18 @@ def main():
             else: report[name] = {"ok": False, "errors": ["missing"]}
             print(name, report[name])
     else:
-        for g in GRID: get(g[0], grid_urls(*g[1:]), report)
-        get("m_buoy", buoy_urls(), report)
+        for g in GRID:
+            if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
+            get(g[0], grid_urls(*g[1:]), report)
+        if not get("m_buoy", buoy_urls(), report):
+            try:   # ERDDAP refused: read the same buoys straight from NDBC
+                import ndbc
+                open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], -119.6, -117.0, 32.3, 33.62, 8))
+                ok, info = check("m_buoy", "in/.m_buoy.part")
+                if ok: os.replace("in/.m_buoy.part", "in/m_buoy.csv"); report["m_buoy"] = {"ok": True, "url": "NDBC direct", **info}; print(f"OK   m_buoy (NDBC direct): {info}")
+                else: print(f"FAIL m_buoy (NDBC direct): {info}")
+            except Exception as e:  # noqa: BLE001
+                print(f"FAIL m_buoy (NDBC direct): {e}")
     chl = all(report.get(k, {}).get("ok") for k in ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B"))
     if chl: open("in/CHL_OK", "w").write("ok")
     report["chl_ok"] = chl

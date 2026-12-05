@@ -12,7 +12,7 @@ SERVERS = ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.
 QUERY = ("/tabledap/cwwcNDBCMet.csv?station,station_name,longitude,latitude,time,WD,WSPD,GST,WVHT,DPD,MWD,ATMP,WTMP"
          "&time%3E=now-6hours&longitude%3E=-119.7&longitude%3C=-116.9&latitude%3E=32.2&latitude%3C=33.8")   # encoded: ERDDAP now rejects a bare > or <
 OUT = "../web/data/now.json"
-SKIP = {"SDBC1", "OHBC1"}   # tide gauges with no wind, waves or temperature
+SKIP = {"SDBC1", "OHBC1", "TIXC1"}   # tide gauges and a harbor channel station (no open-water readings)
 # Quality checks on top of NOAA's own: values a sensor can't really read here are dropped, as are spikes,
 # stuck sensors and water temperatures far off every neighbor's. Each check is counted in now.json's "qc".
 LIMITS = {"WVHT": (0.05, 12.0), "DPD": (2, 28), "MWD": (0, 360), "WSPD": (0, 40), "GST": (0, 50), "WD": (0, 360), "WTMP": (7, 32), "ATMP": (-5, 45)}
@@ -69,14 +69,24 @@ def main():
         text = open(local).read() if local else download()
     except Exception as e:  # noqa: BLE001
         if local: raise
+        err = e
+        try:   # ERDDAP refused the runner: read the same stations straight from NDBC
+            import ndbc
+            text = ndbc.table(["station", "station_name", "longitude", "latitude", "time", "WD", "WSPD", "GST", "WVHT", "DPD", "MWD", "ATMP", "WTMP"],
+                              -119.7, -116.9, 32.2, 33.8, 0.25)
+            if text.count("\n") < 12: raise RuntimeError("too few NDBC readings")
+            print(f"now: ERDDAP failed ({err}); using NDBC direct")
+        except Exception as e3:  # noqa: BLE001
+            text = None; print(f"now: NDBC direct failed too ({e3})")
+    if text is None:
         repo = os.environ.get("GITHUB_REPOSITORY", "")
-        if "/" not in repo: raise SystemExit(f"now: {e}")
+        if "/" not in repo: raise SystemExit(f"now: {err}")
         owner, name = repo.split("/", 1)
         try:
             with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{name}/data/now.json", timeout=60) as r: data = r.read()
-            json.loads(data); open(OUT, "wb").write(data); print(f"now: {e}; reused the live copy"); return
+            json.loads(data); open(OUT, "wb").write(data); print(f"now: {err}; reused the live copy"); return
         except Exception as e2:  # noqa: BLE001
-            raise SystemExit(f"now: {e}; live copy unavailable too ({e2})")
+            raise SystemExit(f"now: {err}; live copy unavailable too ({e2})")
     d = pd.read_csv(io.StringIO(text), skiprows=[1]).sort_values("time")
     out = []
     for sid, g in d.groupby("station"):
