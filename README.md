@@ -26,7 +26,8 @@ A phone-first fishing chart for Southern California and northern Baja: from Newp
   - **Conditions now:** nearest buoy waves, wind and water temperature, plus **live wind** from island, airport and pier stations.
   - **Wind and seas, next 48 hours** from the NWS forecast grid, plus the **NWS marine forecast** text for inshore and offshore zones.
   - **Wind and waves map layer:** live wind arrows and buoy sea heights on the chart.
-- **Catch log (Log tab):** one tap logs a catch with the conditions captured automatically: water temperature, depth, tide stage, current, waves, wind, water color, light and moon. It then shows your patterns, how today compares, and "then vs now" at any past catch. Each catch also records its CDFW fishing block number (the number logbooks and fish tickets ask for). Photos are stripped of their location data. Exports to CSV.
+- **Catch log (Log tab):** one tap logs a catch with the conditions captured automatically: water temperature, depth, tide stage, current, waves, wind, water color, light and moon. It then shows your patterns, how today compares, and "then vs now" at any past catch. Each catch also records its CDFW fishing block number (the number logbooks and fish tickets ask for). "Other…" takes any fish not on the buttons, and it gets its own button next time. Photos are stripped of their location data. Exports to CSV.
+- **Labels when zoomed in:** at zoom 13 spot names add their depth and every wreck and artificial reef says what it is; at 14 bottom samples spell out the chart's words ("Sand, shells"); at 15 named, submerged and charted-depth rocks and obstructions get labels.
 - **Mexican waters:** the U.S.–Mexico treaty line is drawn on the chart, and tapping south of it says you need a Mexican fishing license and boat permit. Temperatures, water color and currents run south to Isla San Martín; NOAA charts and NWS forecasts stop at the border.
 - **Privacy:** no accounts, no tracking, no cookies. Marks, routes, tracks and the catch log stay on the phone; "Hide my stuff" hides them for screenshots. Backup and restore to a file, and import GPX from other plotters. See `web/privacy.html`.
 - **Tap anywhere** for:
@@ -71,7 +72,7 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   make_base.py        rebuilds the model's base grids (water mask, depth, distances, coastline, fathom lines) from NOAA's DEM when the chart box changes
   big_cfg.py          the chart box: 30.3–33.62°N, 119.6–115.8°W
   big_export.py, b_text.py, make_app_data.py
-.github/workflows/daily.yml       rebuilds all data every 2 hours (at :17), runs the publish gate, then publishes the app
+.github/workflows/daily.yml       rebuilds all data every 2 hours (tries hourly at :17, skips while the live data is under 100 minutes old), runs the publish gate, then publishes the app
 .github/workflows/keepalive.yml   keeps the schedule running (GitHub pauses schedules after 60 days without commits)
 tools/                headless-browser tests
 ```
@@ -84,7 +85,7 @@ tools/                headless-browser tests
 
 The app is then live at `https://<your-username>.github.io/socal-fish-charts/`. On an iPhone, open it in Safari and choose **Share → Add to Home Screen**. It then runs full screen like an app, with offline support.
 
-The workflow rebuilds the data every 2 hours, around the clock. NOAA's ERDDAP servers sometimes block the shared cloud addresses GitHub runs on, so each input has a backup: buoys come straight from NDBC, and the satellite blend falls back to NOAA's Geo-Polar Blended SST. If a source is still down, or a new file fails the publish checks, it keeps the last good data, and the app's date stamp shows how old it is.
+The workflow rebuilds the data every 2 hours, around the clock. GitHub drops or delays some timed runs when it is busy, so the timer fires every hour and a quick first job skips the rebuild while the live data is under 100 minutes old: a dropped slot is caught up an hour later. NOAA's ERDDAP servers sometimes block the shared cloud addresses GitHub runs on, so each input has a backup: buoys come straight from NDBC, and the satellite blend falls back to NOAA's Geo-Polar Blended SST. If a source is still down, or a new file fails the publish checks, it keeps the last good data, and the app's date stamp shows how old it is.
 
 ### Data quality
 

@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.6 — Leaflet app.
+/* SoCal Fish Charts v0.6.1 — Leaflet app.
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.6';
+const VERSION = '0.6.1';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -380,7 +380,8 @@ function buildMarkers() {
   spotsL.clearLayers(); buoysL.clearLayers();
   for (const s of visibleSpots()) {
     const m = L.circleMarker([s.lat, s.lon], { pane: 'marks', radius: 6, color: '#0b2239', weight: 2, fillColor: '#ffb020', fillOpacity: 1 });
-    m.bindTooltip(esc(s.s), { className: 'lbl', direction: 'right', offset: [8, 0], permanent: map.getZoom() >= 11 });
+    const z = map.getZoom();   // close in, the label adds the depth
+    m.bindTooltip(esc(s.s + (z >= 13 && s.dep ? ` · ${s.dep}` : '')), { className: 'lbl', direction: 'right', offset: [8, 0], permanent: z >= 11 });
     m.on('click', e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(L.latLng(s.lat, s.lon)); return; } showReadout(L.latLng(s.lat, s.lon), s); });
     spotsL.addLayer(m);
   }
@@ -473,7 +474,7 @@ function apply() {
 // Limits from CDFW's Southern Region summary (checked Dec 2026); the dated ones switch to a reminder when the season ends.
 const inSeason2026 = () => new Date() <= new Date('2026-12-31T23:59:59-08:00');
 const rockRule = () => inSeason2026()
-  ? 'CDFW: through Dec 31, rockfish are legal only seaward of the 50 fm boundary line. The yellow 50 fm line here is a depth contour, not the legal line, which is a set of waypoints.'
+  ? 'CDFW, through Dec 31: shelf rockfish (vermilion, bocaccio and others) and lingcod only seaward of the 50 fm boundary line. Nearshore rockfish (gopher, copper, kelp, grass, calico, treefish and others), cabezon and greenlings are closed. The yellow 50 fm line here is a depth contour, not the legal line, which is a set of waypoints.'
   : 'Groundfish rules changed Jan 1. Check CDFW’s current season and depth limits before keeping rockfish.';
 const sheepRule = () => inSeason2026()
   ? 'CDFW: 2 fish, 12 in minimum. Open to boat anglers through Dec 31, 2026 (shore anglers and divers year-round).'
@@ -855,7 +856,9 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   document.addEventListener('visibilitychange', check); setInterval(check, 30 * 60000);
 }
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
-  if (seen && seen !== VERSION) setTimeout(() => toast('Updated: ➤ Go to any spot (bearing, distance, ETA), CDFW block numbers, and a 6-day temperature slider in Temps. The map now runs south to Isla San Martín.', 9000), 1800); }
+  if (seen && seen !== VERSION) setTimeout(() => toast(seen === '0.6'
+    ? 'Updated: zoom in close to see names, depths and bottom types on the map. Logging a catch now has “Other…” for any fish. Rockfish rules corrected.'
+    : 'Updated: ➤ Go to any spot, CDFW block numbers, a 6-day temperature slider, and labels when you zoom in close. Logging a catch now has “Other…” for any fish.', 9000), 1800); }
 
 // ---------- panel ----------
 const sheetEl = $('#sheet');
@@ -1305,7 +1308,11 @@ const DB = (() => {
   return { all: () => run('log', 'readonly', s => s.getAll()), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
     photo: id => run('photos', 'readonly', s => s.get(id)), putPhoto: (id, b) => run('photos', 'readwrite', s => s.put(b, id)), delPhoto: id => run('photos', 'readwrite', s => s.delete(id)) };
 })();
-const SPECIES = ['Yellowtail', 'Calico bass', 'Sand bass', 'White seabass', 'Halibut', 'Sheephead', 'Rockfish', 'Lingcod', 'Bonito', 'Barracuda', 'Bluefin tuna', 'Yellowfin tuna', 'Dorado', 'Whitefish'];
+const SPECIES = ['Yellowtail', 'Calico bass', 'Sand bass', 'White seabass', 'Halibut', 'Sheephead', 'Rockfish', 'Lingcod', 'Sculpin', 'Bonito', 'Barracuda',
+  'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Dorado', 'Striped marlin', 'Wahoo', 'Whitefish', 'Lobster'];
+// a typed fish that matches a known one (any capitalization) becomes that one, so "bonito" and "Bonito" count together in Patterns
+const canonSpecies = v => { const t = String(v || '').trim().replace(/\s+/g, ' ').slice(0, 40); if (!t) return '';
+  return [...SPECIES, ...store.get('logSpecies', [])].find(s => s.toLowerCase() === t.toLowerCase()) || t.charAt(0).toUpperCase() + t.slice(1); };
 const BAITS = ['Live squid', 'Sardine', 'Anchovy', 'Mackerel', 'Yo-yo iron', 'Surface iron', 'Swimbait', 'Plastic', 'Bucktail', 'Flylined bait', 'Dropper loop', 'Knife jig'];
 const METHODS = ['Drift', 'Anchored', 'Slow troll', 'Kelp line', 'Yo-yo', 'Fly-line', 'Dropper loop', 'Trap', 'Hoop net'];
 let catches = [], lastFix = null, logFilter = 'All', openEntry = null;
@@ -1370,8 +1377,9 @@ function openForm(ll, src, entry = null) {
     count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb') };
   const extra = store.get('logSpecies', []), list = [...new Set([...SPECIES, ...extra])];
   if (!list.includes(form.species)) list.push(form.species);
-  $('#lfSpecies').innerHTML = list.map(s => `<button type="button" data-s="${esc(s)}">${esc(s)}</button>`).join('');
-  $('#lfOther').value = '';
+  $('#lfSpecies').innerHTML = list.map(s => `<button type="button" data-s="${esc(s)}">${esc(s)}</button>`).join('')
+    + '<button type="button" class="other" data-other="1">Other…</button>';
+  form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true;
   $('#baitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
   $('#methodList').innerHTML = [...new Set([...store.get('logMethods', []), ...METHODS])].map(b => `<option value="${esc(b)}">`).join('');
   $('#lfBait').value = entry ? (entry.bait || '') : (last.bait || ''); $('#lfMethod').value = entry ? (entry.method || '') : (last.method || '');
@@ -1385,7 +1393,9 @@ function openForm(ll, src, entry = null) {
   if (entry) renderCond(entry.cond); else refreshCond();
 }
 function formUI() {
-  $$('#lfSpecies button').forEach(b => b.classList.toggle('on', b.dataset.s === form.species));
+  const chips = $$('#lfSpecies button[data-s]'), known = chips.some(b => b.dataset.s === form.species);
+  chips.forEach(b => b.classList.toggle('on', b.dataset.s === form.species));
+  const oth = $('#lfSpecies button[data-other]'); if (oth) oth.classList.toggle('on', !!form.other && !known);
   $$('#lfKept button').forEach(b => b.classList.toggle('on', b.dataset.k === form.kept));
   $$('#lfUnit button').forEach(b => b.classList.toggle('on', b.dataset.u === form.unit));
   $('#lfCount').textContent = form.count;
@@ -1396,8 +1406,13 @@ async function refreshCond() {
   if (form !== f) return; f.cond = c; renderCond(c);
 }
 const renderCond = c => { $('#lfCond').innerHTML = condRows(c).map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('') || '<dt>—</dt><dd>no readings</dd>'; };
-$('#lfSpecies').onclick = e => { const b = e.target.closest('button[data-s]'); if (!b) return; form.species = b.dataset.s; formUI(); };
-$('#lfOther').addEventListener('change', e => { const v = e.target.value.trim().slice(0, 40); if (v) { form.species = v; formUI(); } });
+$('#lfSpecies').onclick = e => {
+  if (!form) return;
+  if (e.target.closest('button[data-other]')) {   // "Other…": type any fish; it gets its own button next time
+    const inp = $('#lfOther'); form.other = true; inp.hidden = false; form.species = canonSpecies(inp.value); formUI(); inp.focus(); return; }
+  const b = e.target.closest('button[data-s]'); if (!b) return;
+  form.other = false; $('#lfOther').hidden = true; form.species = b.dataset.s; formUI(); };
+$('#lfOther').addEventListener('input', e => { if (!form) return; form.other = true; form.species = canonSpecies(e.target.value); formUI(); });
 $('#lfKept').onclick = e => { const b = e.target.closest('button[data-k]'); if (!b) return; form.kept = b.dataset.k; formUI(); };
 $('#lfUnit').onclick = e => { const b = e.target.closest('button[data-u]'); if (!b) return; form.unit = b.dataset.u; formUI(); };
 $('#lfStep').onclick = e => { const b = e.target.closest('button[data-d]'); if (!b) return; form.count = Math.max(1, Math.min(999, form.count + +b.dataset.d)); formUI(); };
@@ -1419,7 +1434,9 @@ async function shrinkPhoto(file) {
 }
 const remember = (key, v) => { if (!v) return; const a = store.get(key, []).filter(x => x !== v); a.unshift(v); store.set(key, a.slice(0, 20)); };
 $('#lfSave').onclick = async () => {
-  const f = form; if (!f) return; $('#lfSave').disabled = true;
+  const f = form; if (!f) return;
+  if (!f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
+  $('#lfSave').disabled = true;
   try {
     if (!f.cond) f.cond = await captureConditions(f.ll, Date.parse($('#lfTime').value) || Date.now());
     const size = parseFloat($('#lfSize').value), id = f.entry ? f.entry.id : 'c' + Date.now().toString(36);
@@ -1660,25 +1677,45 @@ function inMexico(ll) {   // south of the treaty line, which runs east to west f
 let STRUCT = null, MPAS = null;
 const structL = L.layerGroup(), mpaL = L.layerGroup(), structCv = L.canvas({ pane: 'lines', padding: .3 }), mpaCv = L.canvas({ pane: 'lines', padding: .3 });
 const BLET = { 'b-rock': 'R', 'b-gravel': 'G', 'b-sand': 'S', 'b-mud': 'M' };
+// words shown beside the symbols when zoomed in close
+const SWORD = { wreck: 'Wreck', 'wreck!': 'Dangerous wreck', reef: 'Artificial reef' };
+const RWORD = { 'rock awash': 'Rock awash', 'rock that covers and uncovers': 'Rock, dries at low tide', 'rock, always under water': 'Submerged rock',
+  obstruction: 'Obstruction', 'snag/stump': 'Snag', 'foul area': 'Foul ground', 'foul ground': 'Foul ground' };
+const capw = s => { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); };
 async function loadStruct() { if (STRUCT) { drawStruct(); return; } try { STRUCT = await fetch('data/structure.json').then(r => r.json()); } catch (e) { STRUCT = { items: [] }; } drawStruct(); }
 async function loadMpa() { if (MPAS) { drawMpa(); return; } try { MPAS = await fetch('data/mpa.json').then(r => r.json()); } catch (e) { MPAS = { areas: [] }; }
   for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); }
 function drawStruct() {
   structL.clearLayers(); if (!STRUCT || !S.struct) return;
-  const z = map.getZoom(), b = map.getBounds().pad(.25);
+  const z = map.getZoom(), b = map.getBounds().pad(.25), view = map.getBounds();
+  let small = 0; const placed = [];   // labels on rocks and obstructions, capped so a crowded harbor stays readable
   for (const [t, la, lo, name, dft, info] of STRUCT.items) {
     if (!b.contains([la, lo])) continue;
     const bottom = t in BLET;
     if ((bottom || t === 'rock') && z < 12) continue;
     if ((t === 'obstruction' || t === 'foul') && z < 11) continue;
     if (z < 10 && t !== 'reef') continue;
+    const ft = dft != null && dft !== '' ? ` · ${Number(dft).toLocaleString('en-US')} ft` : '';
     let m;
-    if (bottom) m = L.marker([la, lo], { pane: 'marks', keyboard: false, icon: L.divIcon({ className: '', html: `<span class="bs ${t}">${BLET[t]}</span>`, iconSize: [18, 18], iconAnchor: [9, 9] }) });
-    else if (t === 'rock' || t === 'obstruction' || t === 'foul')
+    if (bottom) m = z >= 14   // close in, the letter becomes the chart's words: "Sand, shells"
+      ? L.marker([la, lo], { pane: 'marks', keyboard: false, icon: L.divIcon({ className: '', html: `<span class="bs wide ${t}">${esc(capw(info))}</span>`, iconSize: [0, 0], iconAnchor: [0, 0] }) })
+      : L.marker([la, lo], { pane: 'marks', keyboard: false, icon: L.divIcon({ className: '', html: `<span class="bs ${t}">${BLET[t]}</span>`, iconSize: [18, 18], iconAnchor: [9, 9] }) });
+    else if (t === 'rock' || t === 'obstruction' || t === 'foul') {
       m = L.circleMarker([la, lo], { renderer: structCv, radius: t === 'rock' ? 3.6 : 4.6, color: '#fff', weight: 1.3, fillColor: t === 'rock' ? '#6b4a1f' : t === 'foul' ? '#9a7b2f' : '#3d2a12', fillOpacity: .95 });
-    else {
+      // rocks that dry at low tide line the beach by the dozen: their dots stay, but only named, charted-depth,
+      // submerged rocks and obstructions get words, and the same words aren't repeated within ~110 px
+      const intertidal = t === 'rock' && (info === 'rock that covers and uncovers' || info === 'rock awash');
+      if (z >= 15 && small < 40 && view.contains([la, lo]) && (name || ft || !intertidal)) {
+        const txt = (name || RWORD[info] || capw(info)) + ft, pt = map.latLngToContainerPoint([la, lo]);
+        if (!placed.some(([q, s]) => s === txt && q.distanceTo(pt) < 110)) { placed.push([pt, txt]); small++;
+          const left = pt.x > map.getSize().x * .55;   // words point away from the buttons on the right edge
+          m.bindTooltip(esc(txt), { className: 'lbl sm', direction: left ? 'left' : 'right', offset: [left ? -6 : 6, 0], permanent: true }); }
+      }
+    } else {
       m = L.marker([la, lo], { pane: 'marks', keyboard: false, icon: L.divIcon({ className: '', html: `<div class="stk ${t === 'wreck!' ? 'dw' : t}">${t === 'reef' ? '◆' : '⚓'}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] }) });
-      if (name && z >= 12) m.bindTooltip(esc(name), { className: 'lbl', direction: 'right', offset: [10, 0], permanent: true });
+      const txt = z >= 13 ? (name || SWORD[t]) + ft : name;   // at 13+ every wreck and reef says what it is
+      const left = z >= 13 && map.latLngToContainerPoint([la, lo]).x > map.getSize().x * .55;
+      if (txt && z >= 12) m.bindTooltip(esc(txt), { className: 'lbl', direction: left ? 'left' : 'right', offset: [left ? -10 : 10, 0], permanent: true });
     }
     m.on('click', e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(L.latLng(la, lo)); return; }
       toast(`${name ? `${name}: ` : ''}${info}${dft ? `, charted at ${dft} ft` : ''}. From NOAA charts.`, 5000); });

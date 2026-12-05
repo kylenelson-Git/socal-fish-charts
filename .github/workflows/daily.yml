@@ -6,7 +6,9 @@
 name: Daily data and deploy
 on:
   schedule:
-    - cron: "17 */2 * * *"
+    # GitHub drops or delays some timed runs at busy times, so the timer fires every hour
+    # and the "fresh" job below skips the rebuild while the live data is under 100 minutes old.
+    - cron: "17 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -18,7 +20,23 @@ concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
+  fresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      go: ${{ steps.age.outputs.go }}
+    steps:
+      - id: age
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          owner="${GITHUB_REPOSITORY_OWNER,,}"; repo="${GITHUB_REPOSITORY#*/}"
+          built=$(curl -sf -m 30 "https://${owner}.github.io/${repo}/data/now.json" | python3 -c "import json,sys; print(json.load(sys.stdin).get('built',''))" 2>/dev/null || true)
+          age=$(python3 -c "import datetime as d,sys; s=sys.argv[1]; print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(s.replace('Z','+00:00'))).total_seconds()//60))" "$built" 2>/dev/null || echo 9999)
+          echo "Live data built $built, $age minutes ago."
+          if [ "$age" -ge 100 ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "go=false" >> "$GITHUB_OUTPUT"; fi
   build:
+    needs: fresh
+    if: needs.fresh.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:

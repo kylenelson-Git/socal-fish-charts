@@ -305,6 +305,11 @@ details.more summary::after { content: "▾"; margin-left: auto; font-size: 18px
 details.more summary::-webkit-details-marker { display: none; }
 .bs { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 9px; font: 800 11px/1 system-ui, sans-serif; color: #fff; border: 1.5px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
 .bs.b-rock { background: #c2410c; } .bs.b-gravel { background: #8a5a00; } .bs.b-sand { background: #b38600; } .bs.b-mud { background: #55657a; }
+/* zoomed in close: bottom samples spell out the chart's words, centered on the sample point */
+.bs.wide { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); width: auto; padding: 0 7px; white-space: nowrap; font: 700 12px/1 system-ui, sans-serif; }
+.lbl.sm { font-size: 11.5px; padding: 0 4px; }
+.chips button.other { border-style: dashed; font-weight: 600; }
+.lf-body #lfOther[hidden] { display: none; }
 .stk { width: 24px; height: 24px; border-radius: 12px; display: grid; place-items: center; font-size: 14px; font-weight: 800; color: #fff; background: #0b2239; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.45); }
 .stk.dw { background: #d61f45; } .stk.reef { background: #7b2ff7; font-size: 13px; }
 .mparow { margin: 6px 0 4px; padding: 7px 10px; border-radius: 10px; background: #f3e8ff; color: #3b0a75; font-size: 14px; border: 1px solid #c9a7f5; }
