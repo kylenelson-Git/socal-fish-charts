@@ -362,3 +362,5 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 .seenrow .chips.small { margin: 0; }
 .seenf { font-size: 14px; }
 #lfSpecies button.obs { border-style: dashed; }
+.hs { width: 20px; height: 20px; font-size: 17px; line-height: 20px; text-align: center; color: #ffd400; text-shadow: 0 0 2px #0b2239, 0 0 2px #0b2239, 0 1px 3px #0b2239; cursor: pointer; }
+.lg .hsi { background: none; border: 0; color: #ffd400; text-shadow: 0 0 2px #0b2239; font-style: normal; text-align: center; line-height: 12px; }

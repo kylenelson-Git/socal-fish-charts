@@ -10,6 +10,7 @@ A phone-first fishing chart for Southern California and northern Baja: from Newp
   - **No-fishing reserves:** CDFW marine protected areas; tapping inside one says so in red.
   - The chart is blended on top, so soundings and contours sit on the bottom texture.
   - Options are gray, dark gray (night) and color, with a contrast slider and a "chart on top" slider.
+- **High-spot finder** (Layers, or the 🪨 Rocks & structure view): marks rock piles, pinnacles, humps and bank tops found in NOAA's depth survey, each with the depth at its top and how far it rises above the bottom around it (▲). The search scale follows the zoom: close in it finds rock piles a few feet high, zoomed out the big offshore humps. Checked against the named fathom spots: it finds 13 of the 16 within its depth range (to 3,000 ft) within about half a mile, with the top within a few percent of the spot's depth. **Steep edges** shades drop-offs, ledges and bank edges in purple (slopes over 10°, to 700 ft). Rough-bottom shading now scales its threshold with depth, so deep survey noise no longer reads as rock.
 - **Navionics-style depth tools**, computed in the browser from NOAA's depth survey:
   - **Depth highlight:** shade just your range (for example 20–80 ft), in green.
   - **Shallow-water warning:** shade anything shallower than a depth you pick, in red.
@@ -121,6 +122,7 @@ python3 tools/test_privacy_audit.py http://127.0.0.1:8000/        # every reques
 python3 tools/test_v063_seen_privacy.py http://127.0.0.1:8000/    # What you saw, conditions-only, two-tap export, tide privacy
 python3 tools/test_v062_feedback_refresh.py http://127.0.0.1:8000/ # feedback (send, offline queue, share fallback), refresh, offline tides
 python3 tools/test_v061_labels_other.py http://127.0.0.1:8000/index.html  # zoom labels, Other… fish, rockfish tip
+python3 tools/test_high_spots.py http://127.0.0.1:8000/          # high-spot finder vs the named fathom spots, plus reef screenshots
 ```
 
 ## Roadmap

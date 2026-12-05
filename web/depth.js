@@ -191,5 +191,54 @@ function roughness(g, s = 1) {
   return out;
 }
 
-window.SFCDepth = { get, peek, sample, contours, roughness, tileUrl, readTiff, lzw, SCALE, FT, NODATA };
+// ---------- slope: steep edges and drop-offs ----------
+// Slope in degrees at each of the 256×256 pixels, from the depth difference across its neighbors (pxM = meters per pixel).
+// Land and missing data read 0.
+function slope(g, pxM) {
+  const out = new Float32Array(N * N), k2 = 2 * pxM * SCALE;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const c = (y + PAD) * M + x + PAD, l = g[c - 1], r = g[c + 1], u = g[c - M], d = g[c + M];
+    if (l === NODATA || r === NODATA || u === NODATA || d === NODATA || g[c] >= 0) continue;
+    const gx = (r - l) / k2, gy = (d - u) / k2;
+    out[y * N + x] = Math.atan(Math.sqrt(gx * gx + gy * gy)) * 57.29578;
+  }
+  return out;
+}
+
+// ---------- high spots: rock piles, pinnacles, humps and banks ----------
+// E: elevation in feet on a W×H mosaic of tiles (negative under water; NaN = land or missing). A high spot is the highest point
+// within half a ring radius whose top stands above the median of two rings of points around it (radius R and 0.65 R, in pixels)
+// by at least o.minRise(depth), and above nearly all of them (so a ridge or the lip of a slope doesn't count). R is fixed in
+// pixels, so zoomed in it finds rock piles and zoomed out humps and banks. Returns the strongest, spaced at least R apart.
+function highSpots(E, W, H, o) {
+  const R = o.ringPx || 20, r = Math.max(2, Math.round(R / 2)), n = W * H, S = new Float32Array(n).fill(NaN);
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {   // light 3×3 smoothing
+    const k = y * W + x; if (!(E[k] === E[k])) continue; let s = 0, c = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const v = E[k + dy * W + dx]; if (v === v) { s += v; c++; } }
+    if (c >= 7) S[k] = s / c;
+  }
+  const T = new Float32Array(n), MX = new Float32Array(n);           // max over a (2r+1)² square, rows then columns
+  for (let y = 0; y < H; y++) { const row = y * W;
+    for (let x = 0; x < W; x++) { let m = -Infinity; for (let i = Math.max(0, x - r), e = Math.min(W - 1, x + r); i <= e; i++) { const v = S[row + i]; if (v > m) m = v; } T[row + x] = m; } }
+  for (let x = 0; x < W; x++) for (let y = 0; y < H; y++) { let m = -Infinity;
+    for (let j = Math.max(0, y - r), e = Math.min(H - 1, y + r); j <= e; j++) { const v = T[j * W + x]; if (v > m) m = v; } MX[y * W + x] = m; }
+  const A = 32, ca = [], sa = []; for (let a = 0; a < A; a++) { ca.push(Math.cos(2 * Math.PI * a / A)); sa.push(Math.sin(2 * Math.PI * a / A)); }
+  const ring = new Float32Array(2 * A), found = [];
+  for (let y = R; y < H - R; y++) for (let x = R; x < W - R; x++) {
+    const k = y * W + x, v = S[k]; if (v !== MX[k]) continue;        // not the top of its neighborhood (NaN fails here too)
+    const depth = -v; if (depth < o.minDepth || depth > o.maxDepth) continue;
+    let m = 0;
+    for (const f of [1, .65]) for (let a = 0; a < A; a++) { const w = S[Math.round(y + f * R * sa[a]) * W + Math.round(x + f * R * ca[a])]; if (w === w) ring[m++] = w; }
+    if (m < 2 * A * .8) continue;                                      // too close to land or missing data to judge
+    const s = Array.from(ring.subarray(0, m)).sort((p, q) => p - q), rise = v - s[m >> 1], p90 = s[Math.floor(m * .9)];
+    if (rise < o.minRise(depth) || v - p90 < rise * .35) continue;
+    found.push({ x, y, depthFt: depth, riseFt: rise });
+  }
+  found.sort((a, b) => b.riseFt - a.riseFt);
+  const kept = [];
+  for (const p of found) { if (kept.length >= (o.max || 30)) break; if (!kept.some(q => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 < R * R)) kept.push(p); }
+  return kept;
+}
+
+window.SFCDepth = { get, peek, sample, contours, roughness, slope, highSpots, tileUrl, readTiff, lzw, SCALE, FT, NODATA, N, PAD, M };
 })();
