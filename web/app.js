@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.6.3 — Leaflet app.
+/* SoCal Fish Charts v0.6.4 — Leaflet app.
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.6.3';
+const VERSION = '0.6.4';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -564,11 +564,11 @@ function showReadout(ll, spot = null, buoy = null) {
     ${buoy ? `<div><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)}<br><span class="fine">Latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
     <dl>
       <dt>Depth</dt><dd id="rdDepth">${depthHtml}</dd>
-      <dt>Water</dt><dd><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
+      <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
       ${C ? (() => { const n = curDesc(curAt(ll.lat, ll.lng, 'now')), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
-        return `<dt>Current</dt><dd>${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">last 3 h to ${esc(curWhen())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}</dd>`; })() : ''}
+        return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">last 3 h to ${esc(curWhen())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}</dd>`; })() : ''}
       ${(() => { const b = bottomAt(ll); return b ? `<dt>Bottom</dt><dd>${esc(b)}</dd>` : ''; })()}
-      <dt>Color</dt><dd>${c != null ? `${(10 ** c).toFixed(2)} mg/m³ · ${cls(10 ** c)}${ageI >= 0 && D.chl ? ` · seen ${esc(D.chl.days[ageI])}` : ''}` : 'cloud or no reading'}</dd>
+      <dt>Color</dt><dd id="rdColor">${c != null ? `${(10 ** c).toFixed(2)} mg/m³ · ${cls(10 ** c)}${ageI >= 0 && D.chl ? ` · seen ${esc(D.chl.days[ageI])}` : ''}` : 'cloud or no reading'}</dd>
       ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
       ${(() => { const b = blockAt(ll); return b ? `<dt>Block</dt><dd>CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
     </dl>
@@ -584,8 +584,15 @@ function showReadout(ll, spot = null, buoy = null) {
   r.querySelector('#logIt').onclick = () => { close(); openForm(ll, 'map'); };
   r.querySelector('#obsIt').onclick = () => { close(); openForm(ll, 'map'); form.obs = true; formUI(); };
   r.querySelector('.types').onclick = e => { const b = e.target.closest('button[data-type]'); if (b) addMark(ll, spot ? spot.s : '', b.dataset.type); };
+  // a tap on land: the temperature grid carries the nearest water's reading inland, and radar and color have nothing there
+  function onLand() {
+    const w = $('#rdWater'), cu = $('#rdCur'), co = $('#rdColor'); if (!w) return;
+    w.innerHTML = t != null ? `<span class="big">${t.toFixed(1)}°F</span> <span class="fine">nearest water (this spot is on land)</span>` : '<span class="fine">on land</span>';
+    if (cu) cu.innerHTML = '<span class="fine">on land</span>'; if (co) co.innerHTML = '<span class="fine">on land</span>';
+  }
+  if (ftNow != null && ftNow <= 0) onLand();
   if (ftNow === undefined) {
-    const show = ft => { const el = $('#rdDepth'); if (!el) return false; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; return true; };
+    const show = ft => { const el = $('#rdDepth'); if (!el) return false; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; if (ft != null && ft <= 0) onLand(); return true; };
     fetchDepth(ll).then(show).catch(() => false).then(ok => { if (!ok) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth tiles unavailable right now)'; } });
   }
 }
@@ -859,7 +866,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   const fb = 'Got an idea or found a bug? Tap “beta” at the top, or Send feedback at the bottom of Layers and Today. It goes straight to the developer.';
   const saw = 'Log what you actually saw (current, water temp, color) with a catch, or tap 👁 No fish, just conditions. Your log shows how often the app’s current matched.';
-  if (seen && seen !== VERSION) setTimeout(() => toast(seen === '0.6.2' ? 'New: ' + saw : seen === '0.6.1' ? 'New: ' + saw + ' ' + fb
+  if (seen && seen !== VERSION && seen !== '0.6.3') setTimeout(() => toast(seen === '0.6.2' ? 'New: ' + saw : seen === '0.6.1' ? 'New: ' + saw + ' ' + fb
     : seen === '0.6' ? 'Updated: zoom in close to see names, depths and bottom types on the map, and log “Other…” fish. ' + fb
     : 'Updated: ➤ Go to any spot, CDFW block numbers, a 6-day temperature slider and labels when you zoom in close. ' + fb, 9000), 1800); }
 
@@ -2205,6 +2212,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setTimeout(fbFlush, 8000); setTimeout(tidePrefetch, 12000);
 
 $('#ver').textContent = VERSION;
+$('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the year of the data in its credit
 checkShared();
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));

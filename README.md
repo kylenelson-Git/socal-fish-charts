@@ -114,18 +114,26 @@ cd pipeline && python3 now.py              # optional: fetch buoy readings into 
 cd pipeline && python3 check.py --dry      # run the publish checks on web/data
 ```
 
+Phone tests (headless Chrome, iPhone-sized screen; each takes the site's address, local or live):
+
+```
+python3 tools/test_privacy_audit.py http://127.0.0.1:8000/        # every request recorded: no spot or catch position leaves the phone
+python3 tools/test_v063_seen_privacy.py http://127.0.0.1:8000/    # What you saw, conditions-only, two-tap export, tide privacy
+python3 tools/test_v062_feedback_refresh.py http://127.0.0.1:8000/ # feedback (send, offline queue, share fallback), refresh, offline tides
+python3 tools/test_v061_labels_other.py http://127.0.0.1:8000/index.html  # zoom labels, Other… fish, rockfish tip
+```
+
 ## Roadmap
 
-1. **Beta.** Share the free link with a few fishing friends and gather feedback.
-2. **iPhone app.** Wrap the same app with Capacitor. Add background track recording, alerts (for example "the 64°F break moved within 10 nm of Dana Point") and a home-screen widget.
-3. **More verified public spots** and Mexican waters spots.
-4. **Current forecasts.** Add NOAA's West Coast ocean forecast model (72 hours) next to the measured radar current.
-5. **Subscriptions.**
-   - Add sign-in and Stripe checkout on the web, and in-app purchase in the iPhone app.
-   - Free tier: the chart, gray bottom and yesterday's temps.
-   - Pro tier: today's temps, depth tools, current, water color, breaks and offline areas.
-   - `CFG.paywall` in `web/app.js` is the switch.
-6. **Own tiles.** Pre-render chart and relief tiles to a CDN, so the app is faster and puts less load on NOAA's servers.
+1. **Beta (now).** The free link is out with fishing friends; the in-app feedback form collects bugs and ideas (connect it to an inbox with a Web3Forms key in `CFG.feedbackKey`).
+2. **Before charging anyone.** Employer approval for the side business, an LLC, and the paid data moved behind a server (Cloudflare Worker + RevenueCat, so one subscription covers the web and the iPhone app). Today every data file is public on GitHub Pages, so a lock inside the app alone would be easy to get around; the repository should go private too.
+3. **iPhone app.** Wrap the same app with Capacitor. Add background track recording, alerts (for example "the 64°F break moved within 10 nm of Dana Point") and a home-screen widget.
+4. **More verified public spots** and Mexican waters spots.
+5. **Current forecasts.** Add NOAA's West Coast ocean forecast model (72 hours) next to the measured radar current.
+6. **Subscriptions.**
+   - Web checkout and in-app purchase through RevenueCat; `CFG.paywall` in `web/app.js` is the switch.
+   - The free/paid split is still to be decided (one option: chart, bottom, tides, weather, spots and the catch log free; buoy-tuned temps, breaks, currents, water color and catch patterns paid).
+7. **Own tiles.** Pre-render chart and relief tiles to a CDN, so the app is faster and puts less load on NOAA's servers.
 
 ## Data and credits
 
@@ -137,7 +145,7 @@ cd pipeline && python3 check.py --dry      # run the publish checks on web/data
 - **Surface currents:** NOAA/Scripps HF radar (IOOS HFRNet, SCCOOS), via NOAA CoastWatch ERDDAP or NOAA NDBC's THREDDS server.
 - **Tides and pier wind:** NOAA CO-OPS.
 - **Forecasts, marine warnings and island/airport wind:** National Weather Service (api.weather.gov).
-- **Water color:** contains modified Copernicus Sentinel data 2026.
+- **Water color:** contains modified Copernicus Sentinel data (the app shows the current year).
 - **Map library:** Leaflet (BSD-2).
 
 US government data is public domain. Copernicus data is free for commercial use with credit. The spot list is compiled from public fathom-spot lists. Private marks (a friend's plotter numbers, for example) don't belong in this public repository: save them as your own marks in the app, which stay on your phone. Fishing limits shown in the app come from CDFW's regulation summaries and change: check CDFW before keeping fish.

@@ -10,7 +10,7 @@ async def run():
     out, reqs = {}, []
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        ctx = await b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, accept_downloads=True,
+        ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, accept_downloads=True,
                                   geolocation={"latitude": SECRET[0], "longitude": SECRET[1], "accuracy": 5}, permissions=["geolocation"], timezone_id="America/Los_Angeles")
         pg = await ctx.new_page(); pg.set_default_timeout(20000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
