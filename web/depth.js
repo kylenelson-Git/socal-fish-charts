@@ -1,0 +1,173 @@
+/* SoCal Fish Charts — depth tiles from the NOAA NCEI depth mosaic (no libraries).
+   Each map tile asks NOAA for a 258×258 grid of 16-bit integers: depth in quarter-meters,
+   with one extra sample on every side so contour lines join up across tile edges.
+   NOAA sends a small LZW-compressed TIFF (about 70 KB), decoded here. */
+(() => {
+'use strict';
+const SCALE = 4;                 // NOAA multiplies meters by 4 before rounding to 16-bit integers (quarter-meter steps)
+const N = 256, PAD = 1, M = N + 2 * PAD;
+const NODATA = -32768;
+const FT = 3.28084;
+const BASE = 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer/exportImage';
+const RR = encodeURIComponent(JSON.stringify({ rasterFunction: 'Arithmetic', rasterFunctionArguments: { Raster: '$$', Raster2: SCALE, Operation: 3 }, outputPixelType: 'S16' }));
+
+// ---------- TIFF LZW (MSB-first codes, 9–12 bits, "early change") ----------
+function lzw(src, outLen) {
+  const out = new Uint8Array(outLen), start = new Int32Array(4096), len = new Int32Array(4096);
+  const nbits = src.length * 8;
+  let bit = 0, width = 9, next = 258, pos = 0, prevPos = -1, prevLen = 0;
+  while (true) {
+    if (bit + width > nbits) break;
+    // read `width` bits, most significant first
+    let code = 0, need = width;
+    while (need > 0) {
+      const off = bit & 7, take = Math.min(8 - off, need);
+      code = (code << take) | ((src[bit >> 3] >> (8 - off - take)) & ((1 << take) - 1));
+      need -= take; bit += take;
+    }
+    if (code === 257) break;                                   // end of information
+    if (code === 256) { width = 9; next = 258; prevPos = -1; continue; }   // clear table
+    let s = pos, l;
+    if (code < 256) { if (pos >= outLen) break; out[pos] = code; l = 1; }
+    else if (code < next) {
+      l = len[code]; if (pos + l > outLen) l = outLen - pos;
+      out.copyWithin(pos, start[code], start[code] + l);
+    } else {                                                   // code being defined right now: previous string + its first byte
+      if (prevPos < 0) break;
+      l = prevLen + 1; if (pos + l > outLen) break;
+      out.copyWithin(pos, prevPos, prevPos + prevLen); out[pos + prevLen] = out[prevPos];
+    }
+    if (prevPos >= 0 && next < 4096) { start[next] = prevPos; len[next] = prevLen + 1; next++; }
+    prevPos = s; prevLen = l; pos += l;
+    if (next + 1 >= (1 << width) && width < 12) width++;
+    if (pos >= outLen) break;
+  }
+  return out;
+}
+
+// ---------- minimal TIFF reader: one band, 16-bit signed, tiled or stripped, LZW or uncompressed ----------
+function readTiff(buf) {
+  const dv = new DataView(buf), le = dv.getUint16(0) === 0x4949;
+  const u16 = o => dv.getUint16(o, le), u32 = o => dv.getUint32(o, le);
+  if (u16(2) !== 42) throw new Error('not a TIFF');
+  const ifd = u32(4), n = u16(ifd), tags = {};
+  for (let i = 0; i < n; i++) {
+    const e = ifd + 2 + i * 12, tag = u16(e), type = u16(e + 2), cnt = u32(e + 4);
+    const size = type === 3 ? 2 : type === 4 ? 4 : type === 16 ? 8 : 1;
+    const at = cnt * size <= 4 ? e + 8 : u32(e + 8), vals = [];
+    if (type === 3 || type === 4) for (let k = 0; k < cnt; k++) vals.push(type === 3 ? u16(at + 2 * k) : u32(at + 4 * k));
+    tags[tag] = vals;
+  }
+  const W = tags[256][0], H = tags[257][0], bits = (tags[258] || [16])[0], comp = (tags[259] || [1])[0], pred = (tags[317] || [1])[0];
+  if (bits !== 16) throw new Error('expected 16-bit samples');
+  if (comp !== 1 && comp !== 5) throw new Error('unsupported TIFF compression ' + comp);
+  const tiled = !!tags[322], TW = tiled ? tags[322][0] : W, TL = tiled ? tags[323][0] : (tags[278] || [H])[0];
+  const offs = tiled ? tags[324] : tags[273], cnts = tiled ? tags[325] : tags[279];
+  const across = Math.ceil(W / TW), out = new Int16Array(W * H);
+  for (let t = 0; t < offs.length; t++) {
+    const raw = new Uint8Array(buf, offs[t], cnts[t]);
+    const rowsHere = tiled ? TL : Math.min(TL, H - t * TL), bytes = TW * rowsHere * 2;
+    const b = comp === 5 ? lzw(raw, bytes) : raw;
+    const bdv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const ox = tiled ? (t % across) * TW : 0, oy = tiled ? Math.floor(t / across) * TL : t * TL;
+    for (let y = 0; y < rowsHere; y++) {
+      const gy = oy + y; if (gy >= H) break;
+      let acc = 0;
+      for (let x = 0; x < TW; x++) {
+        const o = (y * TW + x) * 2; if (o + 1 >= b.length) break;
+        let v = bdv.getInt16(o, le);
+        if (pred === 2) { acc = (acc + v) << 16 >> 16; v = acc; }
+        const gx = ox + x; if (gx < W) out[gy * W + gx] = v;
+      }
+    }
+  }
+  return { w: W, h: H, data: out };
+}
+
+// ---------- tiles ----------
+function tileUrl(z, x, y) {
+  const W = 2 * Math.PI * 6378137, ts = W / 2 ** z, px = ts / N;
+  const xmin = -W / 2 + x * ts - PAD * px, ymax = W / 2 - y * ts + PAD * px;
+  return `${BASE}?bbox=${xmin.toFixed(2)},${(ymax - ts - 2 * PAD * px).toFixed(2)},${(xmin + ts + 2 * PAD * px).toFixed(2)},${ymax.toFixed(2)}`
+    + `&bboxSR=3857&imageSR=3857&size=${M},${M}&format=tiff&pixelType=S16&compression=LZ77&interpolation=RSP_BilinearInterpolation`
+    + `&noData=${NODATA}&renderingRule=${RR}&f=image`;
+}
+const cache = new Map(), pending = new Map(), MAXC = 90;
+function get(z, x, y) {
+  const k = z + '/' + x + '/' + y;
+  if (cache.has(k)) { const v = cache.get(k); cache.delete(k); cache.set(k, v); return Promise.resolve(v); }
+  if (pending.has(k)) return pending.get(k);
+  const p = fetch(tileUrl(z, x, y)).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+    .then(buf => { const t = readTiff(buf); if (t.w !== M || t.h !== M) throw new Error('unexpected size');
+      cache.set(k, t.data); while (cache.size > MAXC) cache.delete(cache.keys().next().value); return t.data; })
+    .finally(() => pending.delete(k));
+  pending.set(k, p); return p;
+}
+const peek = (z, x, y) => cache.get(z + '/' + x + '/' + y) || null;
+
+// depth in feet (positive down; negative = land) at fractional pixel (px, py) inside tile, 0..256
+function sample(g, px, py) {
+  const gx = px + PAD - .5, gy = py + PAD - .5, i = Math.max(0, Math.min(M - 2, Math.floor(gx))), j = Math.max(0, Math.min(M - 2, Math.floor(gy)));
+  const fx = Math.min(1, Math.max(0, gx - i)), fy = Math.min(1, Math.max(0, gy - j)), k = j * M + i;
+  const a = g[k], b = g[k + 1], c = g[k + M], d = g[k + M + 1];
+  if (a === NODATA || b === NODATA || c === NODATA || d === NODATA) return null;
+  const v = (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+  return -v / SCALE * FT;
+}
+
+// ---------- contours (marching squares on the 258×258 grid) ----------
+// Segment ends sit on grid edges, numbered: horizontal edge (i,j)→(i+1,j) = 2·(j·M+i); vertical edge (i,j)→(i,j+1) = 2·(j·M+i)+1.
+// Neighboring cells share edge numbers, so segments chain into polylines by integer lookups.
+const EDGES = 2 * M * M, slot1 = new Int32Array(EDGES), slot2 = new Int32Array(EDGES);
+// Returns [{ft, lines: [[[x, y], …], …]}] in tile pixel units (0..256), for each level in feet (positive down).
+function contours(g, levelsFt) {
+  const out = [], e1 = [], e2 = [];
+  let lo = Infinity, hi = -Infinity;
+  for (let k = 0; k < g.length; k++) { const v = g[k]; if (v !== NODATA) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+  for (const L of levelsFt) {
+    const thr = -L / FT * SCALE; e1.length = 0; e2.length = 0;
+    if (thr < lo || thr >= hi) continue;                       // level not in this tile
+    for (let j = 0; j < M - 1; j++) for (let i = 0; i < M - 1; i++) {
+      const k = j * M + i, a = g[k], b = g[k + 1], c = g[k + M + 1], d = g[k + M];   // corners: tl, tr, br, bl
+      const idx = (a > thr ? 8 : 0) | (b > thr ? 4 : 0) | (c > thr ? 2 : 0) | (d > thr ? 1 : 0);
+      if (idx === 0 || idx === 15) continue;
+      if (a === NODATA || b === NODATA || c === NODATA || d === NODATA) continue;
+      const T = 2 * k, B = 2 * (k + M), Lf = 2 * k + 1, R = 2 * (k + 1) + 1;
+      switch (idx) {
+        case 1: case 14: e1.push(Lf); e2.push(B); break;
+        case 2: case 13: e1.push(B); e2.push(R); break;
+        case 3: case 12: e1.push(Lf); e2.push(R); break;
+        case 4: case 11: e1.push(T); e2.push(R); break;
+        case 6: case 9: e1.push(T); e2.push(B); break;
+        case 7: case 8: e1.push(Lf); e2.push(T); break;
+        case 5: if ((a + b + c + d) / 4 > thr) { e1.push(Lf, B); e2.push(T, R); } else { e1.push(Lf, T); e2.push(B, R); } break;
+        case 10: if ((a + b + c + d) / 4 > thr) { e1.push(T, Lf); e2.push(R, B); } else { e1.push(Lf, B); e2.push(T, R); } break;
+      }
+    }
+    if (!e1.length) continue;
+    // where an edge's level crossing lies, in tile pixels
+    const at = e => { const k = e >> 1, i = k % M, j = (k - i) / M, X = i - PAD + .5, Y = j - PAD + .5, v0 = g[k];
+      if (e & 1) { const v1 = g[k + M]; return [X, Y + (thr - v0) / (v1 - v0)]; }
+      const v1 = g[k + 1]; return [X + (thr - v0) / (v1 - v0), Y]; };
+    const n = e1.length, used = new Uint8Array(n);
+    for (let s = 0; s < n; s++) { for (const e of [e1[s], e2[s]]) { if (slot1[e] === 0) slot1[e] = s + 1; else slot2[e] = s + 1; } }
+    const other = (e, s) => { const a = slot1[e] - 1, b = slot2[e] - 1; return a === s ? b : a; };
+    const lines = [];
+    for (let s0 = 0; s0 < n; s0++) {
+      if (used[s0]) continue; used[s0] = 1;
+      const fwd = [e1[s0], e2[s0]], back = [];
+      for (const [arr, startE] of [[fwd, e2[s0]], [back, e1[s0]]]) {   // walk both ways from the first segment
+        let e = startE, s = s0;
+        while (true) { const t = other(e, s); if (t < 0 || used[t]) break; used[t] = 1; const ne = e1[t] === e ? e2[t] : e1[t]; arr.push(ne); e = ne; s = t; }
+      }
+      const edges = back.reverse().concat(fwd);
+      lines.push(edges.map(at));
+    }
+    for (let s = 0; s < n; s++) { slot1[e1[s]] = 0; slot1[e2[s]] = 0; slot2[e1[s]] = 0; slot2[e2[s]] = 0; }
+    out.push({ ft: L, lines });
+  }
+  return out;
+}
+
+window.SFCDepth = { get, peek, sample, contours, tileUrl, readTiff, lzw, SCALE, FT, NODATA };
+})();

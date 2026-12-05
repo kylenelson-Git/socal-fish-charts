@@ -1,6 +1,6 @@
 /* Offline support: app shell cached on install, map tiles cached as you look at them (or when you tap Save offline). */
-const SHELL = 'sfc-shell-v1', DATA = 'sfc-data', TILES = 'sfc-tiles', MAX_TILES = 6000;
-const FILES = ['./', 'index.html', 'app.css', 'app.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest',
+const SHELL = 'sfc-shell-v2', DATA = 'sfc-data', TILES = 'sfc-tiles', MAX_TILES = 4000;
+const FILES = ['./', 'index.html', 'app.css', 'app.js', 'depth.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'data/spots.json', 'data/app.json'];
 const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov'];
 
@@ -27,7 +27,7 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (u.origin !== location.origin) return;
-  if (u.pathname.endsWith('/data/app.json')) {                       // newest data when online, last good copy offline
+  if (u.pathname.endsWith('/data/app.json') || u.pathname.endsWith('/data/currents.json')) {   // newest data when online, last good copy offline
     e.respondWith(fetch(req).then(r => { const cp = r.clone(); caches.open(DATA).then(c => c.put(req, cp)); return r; })
       .catch(() => caches.match(req, { ignoreSearch: true })));
     return;
