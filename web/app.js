@@ -1,11 +1,14 @@
-/* SoCal Fish Charts v0.6.1 — Leaflet app.
+/* SoCal Fish Charts v0.6.2 — Leaflet app.
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.6.1';
+const VERSION = '0.6.2';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
+  // Web3Forms access key for the 💬 feedback form (free form-to-email service; the key is public by design and only
+  // routes messages to the developer's inbox). Empty = Send opens the phone's share menu instead.
+  feedbackKey: '',
   start: { lat: 33.22, lon: -117.78, z: 9 },
   bounds: [[29.9, -120.3], [34.1, -115.4]],   // Newport and Catalina south to Isla San Martín
   chart: 'https://gis.charttools.noaa.gov/arcgis/rest/services/MCS/NOAAChartDisplay/MapServer/exts/MaritimeChartService/MapServer/export',
@@ -843,10 +846,11 @@ $('#btnOffline').onclick = async () => {
   await Promise.all([worker(), worker(), worker(), worker()]);
   toast(failed ? `Saved ${done - failed} tiles; ${failed} failed (no signal?)` : `Saved ${done} tiles for offline use`, 4000);
 };
+let swCheck = async () => false;   // ↻ Refresh asks whether a newer version of the app is out
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hadController = !!navigator.serviceWorker.controller; let reloaded = false, swReg = null;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; r.update().catch(() => {}); }).catch(() => {});
-  const busy = () => rec || measuring || !$('#logForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden;
+  const busy = () => rec || measuring || !$('#logForm').hidden || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden;
   navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over: load it now unless you're in the middle of something
     if (!hadController || reloaded) return;
     if (!busy()) { reloaded = true; location.reload(); } else toast('App updated. The new version loads next time you open it.', 6000);
@@ -854,11 +858,13 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // home-screen apps can sit in the background for days without a fresh start, so check for a new version whenever the app comes back
   const check = () => { if (swReg && document.visibilityState === 'visible') swReg.update().catch(() => {}); };
   document.addEventListener('visibilitychange', check); setInterval(check, 30 * 60000);
+  swCheck = async () => { if (!swReg) return false; try { await swReg.update(); return !!(swReg.installing || swReg.waiting); } catch (e) { return false; } };
 }
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
-  if (seen && seen !== VERSION) setTimeout(() => toast(seen === '0.6'
-    ? 'Updated: zoom in close to see names, depths and bottom types on the map. Logging a catch now has “Other…” for any fish. Rockfish rules corrected.'
-    : 'Updated: ➤ Go to any spot, CDFW block numbers, a 6-day temperature slider, and labels when you zoom in close. Logging a catch now has “Other…” for any fish.', 9000), 1800); }
+  const fb = 'Got an idea or found a bug? Tap “beta” at the top, or Send feedback at the bottom of Layers and Today. It goes straight to the developer.';
+  if (seen && seen !== VERSION) setTimeout(() => toast(seen === '0.6.1' ? 'New: ' + fb
+    : seen === '0.6' ? 'Updated: zoom in close to see names, depths and bottom types on the map, and log “Other…” fish. ' + fb
+    : 'Updated: ➤ Go to any spot, CDFW block numbers, a 6-day temperature slider and labels when you zoom in close. ' + fb, 9000), 1800); }
 
 // ---------- panel ----------
 const sheetEl = $('#sheet');
@@ -1094,10 +1100,10 @@ function qcLine() {   // what the automatic checks threw out in this update
 
 // ---------- NWS wind and wave forecast for a point just off the harbor (api.weather.gov) ----------
 const isoDur = s => { const m = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(s || '') || []; return ((+m[1] || 0) * 24 + (+m[2] || 0)) * 3600e3 + (+m[3] || 0) * 6e4; };
-async function loadForecast() {
+async function loadForecast(force) {
   const port = SP.ports[S.port], p = harborPoint(3); if (!port || !p) return;
   const key = `fc.${p.lat},${p.lng}`, cached = store.get(key, null);
-  if (cached && Date.now() - cached.at < 3600e3) { renderForecast(cached); return; }
+  if (cached && !force && Date.now() - cached.at < 3600e3) { renderForecast(cached); return; }
   try {
     let grid = store.get(`fcgrid.${p.lat},${p.lng}`, null);
     const H = { headers: { Accept: 'application/geo+json' } };
@@ -1268,11 +1274,17 @@ async function tideEvents(id, when) {   // hi/lo events [utc ms, ft, isHigh] fro
   if (tideMem[key]) return tideMem[key];
   let ev = store.get(key, null);
   if (!ev) {
-    const j = await fetch(`${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${id}&time_zone=gmt&units=english&interval=hilo&format=json`).then(r => r.json());
+    let j;
+    try { j = await fetch(`${CFG.tideApi}?product=predictions&application=SoCalFishCharts&begin_date=${begin}&range=96&datum=MLLW&station=${id}&time_zone=gmt&units=english&interval=hilo&format=json`).then(r => r.json()); }
+    catch (e) {   // no signal offshore: any saved table for this station that covers the time will do (each covers 4 days)
+      for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!k || !k.startsWith(`sfc.tg.${id}.`)) continue;
+        const c = store.get(k.slice(4), null); if (c && c.length > 1 && c[0][0] <= when && when <= c[c.length - 1][0]) return (tideMem[key] = c); }
+      throw e;
+    }
     if (!j.predictions) throw new Error('no tide predictions');
     ev = j.predictions.map(q => [Date.UTC(+q.t.slice(0, 4), +q.t.slice(5, 7) - 1, +q.t.slice(8, 10), +q.t.slice(11, 13), +q.t.slice(14, 16)), +q.v, q.type === 'H' ? 1 : 0]);
     const ks = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('sfc.tg.')) ks.push(k); }
-    ks.sort((a, b) => a.slice(-8).localeCompare(b.slice(-8))); while (ks.length > 24) localStorage.removeItem(ks.shift());
+    ks.sort((a, b) => a.slice(-8).localeCompare(b.slice(-8))); while (ks.length > 45) localStorage.removeItem(ks.shift());   // about 3 days of every station
     store.set(key, ev);
   }
   return (tideMem[key] = ev);
@@ -1282,13 +1294,21 @@ async function tideAt(lat, lon, when) {
   const ev = await tideEvents(st.id, when);
   for (let k = 0; k < ev.length - 1; k++) if (ev[k][0] <= when && when <= ev[k + 1][0]) {
     const a = ev[k], b = ev[k + 1], f = (when - a[0]) / (b[0] - a[0]), h = a[1] + (b[1] - a[1]) * (1 - Math.cos(Math.PI * f)) / 2;
-    return { station: st.name, id: st.id, ft: +h.toFixed(1), rising: b[2] === 1, since: a[2] ? 'high' : 'low', sinceMin: Math.round((when - a[0]) / 6e4), next: { type: b[2] ? 'high' : 'low', t: b[0], ft: b[1] } };
+    return { station: st.name, id: st.id, ft: +h.toFixed(1), rising: b[2] === 1, since: a[2] ? 'high' : 'low', sinceMin: Math.round((when - a[0]) / 6e4), next: { type: b[2] ? 'high' : 'low', t: b[0], ft: b[1] },
+      swing: +Math.abs(b[1] - a[1]).toFixed(1) };   // feet between this low and high: big swings run more current
   }
   return null;
 }
 const fmtHrs = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 const tideWord = td => td.rising ? 'incoming' : 'outgoing';
-const tideText = td => !td ? '—' : `${tideWord(td)}, ${fmtHrs(td.sinceMin)} after ${td.since} (${td.ft.toFixed(1)} ft)`;
+const tideText = td => !td ? '—' : `${tideWord(td)}, ${fmtHrs(td.sinceMin)} after ${td.since} (${td.ft.toFixed(1)} ft${td.swing != null ? `, ${td.swing} ft swing` : ''})`;
+const MOON_ICON = { 'New moon': '🌑', 'Waxing crescent': '🌒', 'First quarter': '🌓', 'Waxing gibbous': '🌔', 'Full moon': '🌕', 'Waning gibbous': '🌖', 'Last quarter': '🌗', 'Waning crescent': '🌘' };
+// save the day's tide tables for every station while there's signal, so catches logged offshore still get their tide
+function tidePrefetch() {
+  const today = laDay(new Date()); if (navigator.onLine === false || store.get('tgDay', '') === today) return;
+  let left = TIDE_ST.length, ok = 0;
+  TIDE_ST.forEach((st, i) => setTimeout(() => tideEvents(st[0], Date.now()).then(() => ok++, () => {}).finally(() => { if (!--left && ok === TIDE_ST.length) store.set('tgDay', today); }), 300 * i));
+}
 function sunPhase(lat, lon, when) {
   const d = new Date(when), p = laParts(d), s = sunTimes(new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 20)), lat, lon), t = +d, mn = x => Math.round(x / 6e4);
   if (t < s.dawn) return { phase: 'night', txt: 'before first light' };
@@ -1347,7 +1367,7 @@ function condRows(c) {
   if (c.cur) r.push(['Current', `${c.cur.word === 'Slack' ? 'Slack' : `${c.cur.word} · ${c.cur.kn.toFixed(1)} kn toward ${c.cur.comp || fromDir(c.cur.dir)}`}`]);
   if (c.tide) r.push(['Tide', `${tideText(c.tide)} · ${c.tide.station}`]);
   if (c.sun) r.push(['Light', c.sun.txt]);
-  if (c.moon) r.push(['Moon', `${c.moon.name}, ${c.moon.lit}% lit`]);
+  if (c.moon) r.push(['Moon', `${MOON_ICON[c.moon.name] || ''} ${c.moon.name}, ${c.moon.lit}% lit`.trim()]);
   if (c.waves) r.push(['Waves', `${c.waves.ft.toFixed(1)} ft${c.waves.s ? ` @ ${c.waves.s} s` : ''}${c.waves.dir != null ? ` from ${fromDir(c.waves.dir)}` : ''} (${c.waves.at})`]);
   if (c.wind) r.push(['Wind', `${c.wind.kn} kn${c.wind.dir != null ? ` from ${fromDir(c.wind.dir)}` : ''}${c.wind.gust != null ? `, gusts ${c.wind.gust}` : ''} (${c.wind.at})`]);
   if (c.chl) r.push(['Water color', `${c.chl.mg.toFixed(2)} mg/m³`]);
@@ -1518,7 +1538,7 @@ async function renderLog() {
   $('#logList').innerHTML = list.length ? list.map(e => { const c = e.cond || {}, d = new Date(e.t);
     return `<li class="le ${openEntry === e.id ? 'open' : ''}" data-id="${esc(e.id)}"><button type="button" class="lhead" data-open="${esc(e.id)}">
       <span class="t"><strong>${esc(e.species)}${e.count > 1 ? ' ×' + e.count : ''}</strong>${e.kept === 'released' ? ' · released' : e.kept === 'both' ? ' · some released' : ''}${e.size ? ` · ${e.size.v} ${e.size.u}` : ''}
-      <small>${esc(fmtStamp.format(d))}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.tide ? ` · ${tideWord(c.tide)}` : ''}${c.spot ? ` · ${esc(c.spot.n)}` : ''}</small></span>${e.photo ? '<span class="ph">📷</span>' : ''}</button>
+      <small>${esc(fmtStamp.format(d))}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.tide ? ` · ${tideWord(c.tide)}` : ''}${c.moon && MOON_ICON[c.moon.name] ? ` ${MOON_ICON[c.moon.name]}` : ''}${c.spot ? ` · ${esc(c.spot.n)}` : ''}</small></span>${e.photo ? '<span class="ph">📷</span>' : ''}</button>
       ${openEntry === e.id ? `<div class="ldetail" id="ld-${esc(e.id)}"></div>` : ''}</li>`; }).join('') : (catches.length ? '' : '<li><span class="t">Tap <strong>🎣</strong> on the chart when a fish hits the deck. The app saves the spot and the conditions: water temp, depth, tide, current, waves, wind, light and moon.</span></li>');
   if (openEntry) renderDetail(openEntry);
 }
@@ -1560,10 +1580,10 @@ $('#logNew').onclick = logHere;
 const csvCell = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 $('#logCsv').onclick = () => {
   if (!catches.length) { toast('No catches to export yet.'); return; }
-  const head = ['date', 'time', 'species', 'count', 'kept', 'size', 'size_unit', 'bait', 'technique', 'notes', 'lat', 'lon', 'depth_ft', 'water_f', 'buoy_water_f', 'chlorophyll_mg_m3', 'current_kn', 'current_toward_deg', 'current', 'tide_ft', 'tide', 'tide_since', 'tide_station', 'light', 'moon', 'moon_lit_pct', 'waves_ft', 'waves_s', 'waves_from_deg', 'wind_kn', 'wind_from_deg', 'gust_kn', 'near_spot', 'from_harbor', 'harbor_nm', 'harbor_bearing_t', 'cdfw_block'];
+  const head = ['date', 'time', 'species', 'count', 'kept', 'size', 'size_unit', 'bait', 'technique', 'notes', 'lat', 'lon', 'depth_ft', 'water_f', 'buoy_water_f', 'chlorophyll_mg_m3', 'current_kn', 'current_toward_deg', 'current', 'tide_ft', 'tide', 'tide_since', 'tide_swing_ft', 'tide_station', 'light', 'moon', 'moon_lit_pct', 'waves_ft', 'waves_s', 'waves_from_deg', 'wind_kn', 'wind_from_deg', 'gust_kn', 'near_spot', 'from_harbor', 'harbor_nm', 'harbor_bearing_t', 'cdfw_block'];
   const rows = catches.slice().reverse().map(e => { const c = e.cond || {}, d = new Date(e.t), p = laParts(d);
     return [`${p.year}-${p.month}-${p.day}`, `${p.hour}:${p.minute}`, e.species, e.count, e.kept, e.size && e.size.v, e.size && e.size.u, e.bait, e.method, e.notes, e.lat, e.lon, c.depthFt, c.sst && c.sst.f, c.buoy && c.buoy.f, c.chl && c.chl.mg,
-      c.cur && c.cur.kn, c.cur && c.cur.dir, c.cur && c.cur.word, c.tide && c.tide.ft, c.tide && tideWord(c.tide), c.tide && `${fmtHrs(c.tide.sinceMin)} after ${c.tide.since}`, c.tide && c.tide.station,
+      c.cur && c.cur.kn, c.cur && c.cur.dir, c.cur && c.cur.word, c.tide && c.tide.ft, c.tide && tideWord(c.tide), c.tide && `${fmtHrs(c.tide.sinceMin)} after ${c.tide.since}`, c.tide && c.tide.swing, c.tide && c.tide.station,
       c.sun && c.sun.phase, c.moon && c.moon.name, c.moon && c.moon.lit, c.waves && c.waves.ft, c.waves && c.waves.s, c.waves && c.waves.dir, c.wind && c.wind.kn, c.wind && c.wind.dir, c.wind && c.wind.gust,
       c.spot && c.spot.n, c.port && c.port.n, c.port && c.port.nm, c.port && c.port.brg, c.block].map(csvCell).join(','); });
   download(`catch-log-${laDay(new Date())}.csv`, [head.join(','), ...rows].join('\n') + '\n', 'text/csv');
@@ -2005,18 +2025,39 @@ async function load() {
 // fresh data while the app stays open (NOAA data is rebuilt every 2 hours)
 let lastRefresh = Date.now();
 async function refreshData() {
-  lastRefresh = Date.now();
+  lastRefresh = Date.now(); let fresh = false, ok = true;
   try {
     const a = await fetch('data/app.json', { cache: 'no-cache' }).then(r => r.json());
     if (a && D && a.built !== D.built) {
       if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null;   // a new build: back to today, history reloads on demand
       D = a; G = D.grid; temp = sampler(unpack(D.temp), 100); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); }
-      buildLines(); buildMarkers(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend();
+      buildLines(); buildMarkers(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend(); fresh = true;
     }
-  } catch (e) { /* offline: keep what we have */ }
-  loadNow(); loadCurrents(); loadAlerts();
+  } catch (e) { ok = false; /* offline: keep what we have */ }
+  await Promise.all([loadNow(), loadCurrents(), loadAlerts()]);
+  return { fresh, ok };
 }
+// ↻ Refresh: everything new, right now. Home-screen apps have no reload button, and boats come back into signal after hours away.
+// Gets the newest temps, buoys, currents, warnings, forecasts and live wind, sends saved feedback, and installs a newer app if there is one.
+let refreshing = null;
+function refreshAll() {
+  if (refreshing) return refreshing;
+  const btns = $$('[data-refresh]'); btns.forEach(b => b.classList.add('spin'));
+  refreshing = (async () => {
+    if (navigator.onLine === false) { toast('No signal. Showing what’s saved on your phone.', 4000); return; }
+    toast('Refreshing…', 0);
+    const [{ fresh, ok }, newApp] = await Promise.all([refreshData(), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
+    if (!ok) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
+    fbFlush(); tidePrefetch();
+    if (newApp) { toast('Getting the newest version of the app…', 6000); return; }   // it reloads itself when ready
+    const built = D ? fmtClock.format(new Date(D.built.replace('Z', ':00Z'))) : '', cur = curWhen();
+    toast(`${fresh ? 'Updated ✓ New temps' : 'Up to date ✓ Temps'} from the ${built} update${fresh ? '' : ' (new ones about every 2 hours)'}`
+      + `${cur ? `, currents as of ${cur}` : ''}. Warnings, forecasts and wind checked just now.`, 7000);
+  })().catch(() => toast('Couldn’t refresh everything. Try again in a minute.', 4000)).finally(() => { refreshing = null; btns.forEach(b => b.classList.remove('spin')); });
+  return refreshing;
+}
+$$('[data-refresh]').forEach(b => b.onclick = () => refreshAll());
 // warnings every 10 minutes; live wind too when it's on screen
 setInterval(() => { if (document.visibilityState !== 'visible') return; loadAlerts(); if (S.wind || !$('#p-today').hidden) loadLive(true); }, 10 * 60000);
 setInterval(() => { if (document.visibilityState === 'visible' && D) refreshData(); }, 30 * 60000);
@@ -2024,6 +2065,91 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // a track that was recording when the app closed is saved, not lost
 const live = store.get('trackLive', null);
 if (live && live.pts && live.pts.length >= 2) { saveTrack({ start: live.start, pts: live.pts, dist: live.dist || 0 }); store.set('trackLive', null); setTimeout(() => toast('Saved an unfinished track to Mine.', 4000), 1500); }
+// ---------- feedback: ideas and bug reports, straight to the developer ----------
+// Sent through Web3Forms (CFG.feedbackKey). With no key, Send hands the message to the phone's share menu instead.
+// Out past the signal, a message waits on the phone and sends itself when there's a connection again.
+const FB_URL = 'https://api.web3forms.com/submit';
+const FB_KINDS = { bug: 'Something’s wrong', idea: 'Idea', fish: 'Fishing tip or missing spot', like: 'I like it' };
+let fbKind = null, fbFlushing = false;
+function fbDevice() {
+  const ua = navigator.userAgent, touchMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+  const dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || touchMac ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux|CrOS/.test(ua) ? 'Linux' : 'other';
+  const ver = (ua.match(/OS (\d+)_(\d+)/) || []).slice(1).join('.') || (ua.match(/Android ([\d.]+)/) || [])[1] || '';
+  const how = matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'home-screen app'
+    : /Edg\//.test(ua) ? 'Edge' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'browser';
+  return `${dev}${ver ? ' ' + ver : ''}, ${how}`;
+}
+function fbContext(withView) {
+  const mode = { chart: 'Chart', gray: 'Bottom', temps: 'Temps' }[S.mode] || S.mode, onTab = ($('.tabs button.on') || {}).textContent;
+  const c = map.getCenter();
+  return { app_version: VERSION, device: `${fbDevice()}, ${innerWidth}×${innerHeight}`,
+    screen: `${mode} map${sheetEl.dataset.state !== 'closed' && onTab ? `, ${onTab} tab open` : ''}`,
+    data: (D ? `built ${D.built}` : 'not loaded') + (navigator.onLine === false ? ', offline' : ''),
+    ...(withView ? { map_view: `${c.lat.toFixed(4)}, ${c.lng.toFixed(4)} at zoom ${map.getZoom()}` } : {}) };
+}
+function fbInfo() {
+  const waiting = store.get('fbQueue', []).length;
+  $('#fbInfo').innerHTML = esc(`Sent with it: app version ${VERSION}, your phone (${fbDevice()}) and which screen you were on`
+      + `${$('#fbView').checked ? ', plus where the map is pointed' : ''}. Never your position, spots or catches.`)
+    + (CFG.feedbackKey ? '' : '<br>Send opens your share menu: text or email it to whoever sent you the app.')
+    + (waiting ? `<br>${waiting} earlier message${waiting > 1 ? 's are' : ' is'} waiting for a connection.` : '');
+}
+function fbOpen() {
+  fbKind = null; $$('#fbKind button').forEach(b => b.classList.remove('on'));
+  $('#fbText').value = (store.get('fbDraft', null) || {}).text || ''; $('#fbWho').value = store.get('fbWho', '');
+  $('#fbView').checked = false; $('#fbSend').disabled = false; fbInfo(); $('#fbForm').hidden = false;
+}
+function fbClose(sent) { if (sent) { store.set('fbDraft', null); $('#fbText').value = ''; } $('#fbForm').hidden = true; $('#fbSend').disabled = false; }
+async function fbPost(item) {
+  if (navigator.onLine === false) return 'offline';
+  const { id, ...fields } = item, ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
+  const body = { access_key: CFG.feedbackKey, subject: `SoCal Fish Charts: ${item.kind}${item.from ? ' from ' + item.from : ''}`, from_name: 'SoCal Fish Charts app', ...fields };
+  if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(item.from)) body.replyto = item.from;   // an email address: reply straight from the inbox
+  try {
+    const r = await fetch(FB_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
+    const j = await r.json().catch(() => ({}));
+    return r.ok && j.success !== false ? 'sent' : 'failed';
+  } catch (e) { return navigator.onLine === false ? 'offline' : 'failed'; } finally { clearTimeout(t); }
+}
+async function fbFlush() {   // send messages saved while offline
+  if (fbFlushing || !CFG.feedbackKey || navigator.onLine === false || !store.get('fbQueue', []).length) return;
+  fbFlushing = true; const sent = new Set();
+  for (const it of store.get('fbQueue', [])) if (await fbPost(it) === 'sent') sent.add(it.id);
+  const left = store.get('fbQueue', []).filter(it => !sent.has(it.id)); store.set('fbQueue', left.length ? left : null); fbFlushing = false;
+  if (sent.size) toast(`Sent ${sent.size} saved feedback message${sent.size > 1 ? 's' : ''}. Thanks!`);
+}
+async function fbSend() {
+  const text = $('#fbText').value.trim();
+  if (!text) { toast('Type a few words first'); return; }
+  const who = $('#fbWho').value.trim(); store.set('fbWho', who || null);
+  const kind = FB_KINDS[fbKind] || 'Feedback';
+  const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind, message: text, from: who, ...fbContext($('#fbView').checked), written: new Date().toISOString() };
+  if (!CFG.feedbackKey) {   // no inbox connected: hand it to the phone's share menu
+    const msg = `SoCal Fish Charts: ${kind}\n\n${text}\n\n${who ? 'From ' + who + '\n' : ''}App ${VERSION} · ${item.device} · ${item.screen}${item.map_view ? ' · map ' + item.map_view : ''}`;
+    try {
+      if (navigator.share) await navigator.share({ title: 'SoCal Fish Charts feedback', text: msg });
+      else { await navigator.clipboard.writeText(msg); toast('Copied. Paste it in a text or email to whoever sent you the app.', 6000); }
+      fbClose(true);
+    } catch (e) { /* share menu closed without sending: keep the message */ }
+    return;
+  }
+  $('#fbSend').disabled = true;
+  const r = await fbPost(item);
+  if (r === 'sent') toast('Thanks! Sent to the developer. 🎣', 4000);
+  else { const q = store.get('fbQueue', []); q.push(item); store.set('fbQueue', q.slice(-20));
+    toast(r === 'offline' ? 'No signal, so it’s saved. It sends by itself when you’re back in range.' : 'Couldn’t send right now, so it’s saved. It retries by itself.', 6000); }
+  fbClose(true);
+}
+$$('[data-fb]').forEach(b => b.onclick = fbOpen);
+$('#fbClose').onclick = () => fbClose(false);
+$('#fbSend').onclick = fbSend;
+$('#fbText').oninput = () => store.set('fbDraft', { text: $('#fbText').value });
+$('#fbView').onchange = fbInfo;
+$$('#fbKind button').forEach(b => b.onclick = () => { fbKind = fbKind === b.dataset.k ? null : b.dataset.k; $$('#fbKind button').forEach(x => x.classList.toggle('on', x.dataset.k === fbKind)); });
+window.addEventListener('online', () => setTimeout(fbFlush, 3000));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') fbFlush(); });
+setTimeout(fbFlush, 8000); setTimeout(tidePrefetch, 12000);
+
 $('#ver').textContent = VERSION;
 checkShared();
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens

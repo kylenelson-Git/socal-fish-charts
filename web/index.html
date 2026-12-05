@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://gis.charttools.noaa.gov https://gis.ngdc.noaa.gov; connect-src 'self' https://gis.ngdc.noaa.gov https://gis.charttools.noaa.gov https://api.tidesandcurrents.noaa.gov https://api.weather.gov; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://gis.charttools.noaa.gov https://gis.ngdc.noaa.gov; connect-src 'self' https://gis.ngdc.noaa.gov https://gis.charttools.noaa.gov https://api.tidesandcurrents.noaa.gov https://api.weather.gov https://api.web3forms.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b2239">
 <meta name="description" content="Southern California and northern Baja fishing charts: NOAA charts, gray bottom relief, depth highlighting, fine contours, currents, tides, forecasts, a catch log and buoy-tuned water temperatures updated daily.">
@@ -18,7 +18,7 @@
 </head>
 <body>
 <header id="top">
-  <div class="brand"><strong>SoCal Fish Charts</strong><span class="beta">beta</span></div>
+  <div class="brand"><strong>SoCal Fish Charts</strong><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> 💬</span></button></div>
   <button id="stamp" class="stamp" type="button" aria-label="Today's conditions">Loading today's data…</button>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
 </header>
@@ -197,11 +197,12 @@
 
     <h2>Distances, tides and forecasts from</h2>
     <select id="port" aria-label="Harbor"></select>
+    <button type="button" class="btn ghost fbbtn" data-fb>💬 Ideas or bugs? Send feedback</button>
     <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas and fishing blocks: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic. Tides: NOAA CO-OPS predictions. Forecasts: National Weather Service. Currents: NOAA/Scripps HF radar. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys; when NOAA’s servers are down, the Met Office’s OSTIA, generated using E.U. Copernicus Marine Service Information. Water color: contains modified Copernicus Sentinel data 2026. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
   </div>
 
   <div class="panel" id="p-today" hidden>
-    <div class="tidehead todayhead"><h2>Conditions for</h2><select id="port2" aria-label="Harbor"></select></div>
+    <div class="tidehead todayhead"><h2>Conditions for</h2><select id="port2" aria-label="Harbor"></select><button type="button" class="refresh" data-refresh aria-label="Refresh everything" title="Refresh everything">↻</button></div>
     <section id="alertBox" class="alertbox" hidden></section>
     <section class="curbox" id="nowBox" hidden>
       <h2>Conditions now</h2>
@@ -233,6 +234,7 @@
     <dl class="facts" id="facts"></dl>
     <h2>Buoys</h2>
     <table class="buoys" id="buoyTable"><thead><tr><th>Buoy</th><th class="n">Latest</th><th class="n">24 h</th></tr></thead><tbody></tbody></table>
+    <button type="button" class="btn ghost fbbtn" data-fb>💬 Ideas or bugs? Send feedback</button>
   </div>
 
   <div class="panel" id="p-spots" hidden>
@@ -330,6 +332,19 @@
     <dl class="facts" id="lfCond"></dl>
   </div>
   <div class="lf-foot"><button class="btn ghost" type="button" id="lfDelete" hidden>Delete</button><button class="btn" type="button" id="lfSave">Save catch</button></div>
+</section>
+
+<section id="fbForm" hidden aria-label="Send feedback">
+  <div class="lf-head"><strong>Ideas and bugs</strong><button class="x" type="button" id="fbClose" aria-label="Close">×</button></div>
+  <div class="lf-body">
+    <div class="lbl2">What kind?</div>
+    <div class="chips small" id="fbKind"><button type="button" data-k="bug">🐛 Something's wrong</button><button type="button" data-k="idea">💡 Idea</button><button type="button" data-k="fish">🎣 Fishing tip or missing spot</button><button type="button" data-k="like">👍 I like it</button></div>
+    <label class="lf-full">Tell me about it <textarea id="fbText" class="txt" rows="5" maxlength="3000" placeholder="What happened or what would help? The more detail the better: which screen, what you tapped, what you expected."></textarea></label>
+    <label class="lf-full">Your name, number or email (only if you want an answer) <input type="text" id="fbWho" class="txt" maxlength="100" autocomplete="name"></label>
+    <label class="check"><input type="checkbox" id="fbView"> Include where the map is pointed (helps with map bugs)</label>
+    <p class="fine" id="fbInfo"></p>
+  </div>
+  <div class="lf-foot"><button class="btn" type="button" id="fbSend">Send</button></div>
 </section>
 
 <script src="vendor/leaflet.js"></script>

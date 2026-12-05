@@ -34,9 +34,13 @@
     <li><strong>Charts, bottom relief and depths</strong> come from NOAA's map servers. Like any online map, those servers see your internet address and the map area you're looking at. If a depth tile can't be loaded, a tapped point may be sent to NOAA for a single depth lookup.</li>
     <li><strong>Tides</strong> come from NOAA CO-OPS. Only the tide station is sent.</li>
     <li><strong>Wind and wave forecasts</strong> come from the National Weather Service, for a point a few miles off the harbor you choose.</li>
+    <li><strong>Feedback</strong> you choose to send goes through Web3Forms (see below).</li>
     <li><strong>The app itself and its water, current and buoy data</strong> are served by GitHub Pages, which logs internet addresses as any web host does.</li>
   </ul>
   <p>The app doesn't tell these servers which page you came from.</p>
+
+  <h2>Feedback</h2>
+  <p>The 💬 feedback form sends only what you type, plus the app version, your phone type, which screen you were on and, only if you tick the box, where the map is pointed. It never sends your position, spots or catches. It goes to the developer's email through Web3Forms, a form-to-email service. If you're out of signal, it waits on your phone and sends itself when you're back in range. (If the form isn't connected to an inbox, Send opens your phone's share menu and you choose who gets it.)</p>
 
   <h2>Sharing and backups</h2>
   <p><strong>Share links</strong> carry the spots inside the link itself, after the # sign. Browsers never send that part to a server, so the spots don't pass through GitHub or anyone else; but anyone you give the link to can see them, and can pass it on. Share spots only with people you trust.</p>
