@@ -46,7 +46,7 @@ async def run():
         await pg.click("#top button.beta"); await pg.wait_for_timeout(300)
         out["sheet_open"] = await pg.evaluate("!document.querySelector('#fbForm').hidden")
         await pg.click("#fbKind [data-k=idea]"); await pg.fill("#fbText", "Add a button to share a catch with the crew")
-        await pg.fill("#fbWho", "kyle@example.com"); await pg.check("#fbView")
+        await pg.fill("#fbWho", "kyle@example.com")
         out["info"] = await pg.text_content("#fbInfo")
         await pg.screenshot(path=f"{OUT}/2_feedback.png")
         await pg.click("#fbSend"); await pg.wait_for_timeout(1200)

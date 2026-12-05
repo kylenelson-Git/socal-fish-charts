@@ -540,14 +540,9 @@ function setPreset(p) {
 }
 
 // ---------- tap readout ----------
+// Privacy: depths come from NOAA map tiles (the same image squares any online map loads for the area on screen).
+// The app never sends an exact point anywhere, so a tap, mark or catch can't be pinned down from a server log.
 let tapMarker = null;
-async function preciseDepth(ll) {
-  const geom = encodeURIComponent(JSON.stringify({ x: ll.lng, y: ll.lat, spatialReference: { wkid: 4326 } }));
-  const url = `${CFG.dem}/identify?geometry=${geom}&geometryType=esriGeometryPoint&returnGeometry=false&returnCatalogItems=false&f=json`;
-  const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 6000);
-  try { const r = await fetch(url, { signal: ctl.signal }); const j = await r.json(); const v = parseFloat(j.value); return Number.isFinite(v) ? -v * 3.28084 : null; }
-  catch (e) { return undefined; } finally { clearTimeout(tm); }
-}
 const TYPES = { pin: ['📍', 'Mark'], fish: ['🐟', 'Fish'], reef: ['🪨', 'Reef or rock'], wreck: ['⚓', 'Wreck'], kelp: ['🌿', 'Kelp'], bait: ['🦑', 'Bait'], hazard: ['⚠️', 'Hazard'] };
 const SYM = { pin: 'Waypoint', fish: 'Fishing Area', reef: 'Reef', wreck: 'Shipwreck', kelp: 'Kelp', bait: 'Bait', hazard: 'Danger Area' };
 function showReadout(ll, spot = null, buoy = null) {
@@ -590,7 +585,7 @@ function showReadout(ll, spot = null, buoy = null) {
   r.querySelector('.types').onclick = e => { const b = e.target.closest('button[data-type]'); if (b) addMark(ll, spot ? spot.s : '', b.dataset.type); };
   if (ftNow === undefined) {
     const show = ft => { const el = $('#rdDepth'); if (!el) return false; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; return true; };
-    fetchDepth(ll).then(show).catch(() => false).then(ok => { if (!ok) preciseDepth(ll).then(ft => { if (!show(ft)) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth unavailable offline)'; } }); });
+    fetchDepth(ll).then(show).catch(() => false).then(ok => { if (!ok) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth tiles unavailable right now)'; } });
   }
 }
 map.on('click', e => {
@@ -1984,7 +1979,15 @@ function shareSpots(list, label) {
   if (navigator.share) navigator.share({ title: list.length === 1 ? label : `${list.length} fishing spots`, text, url }).catch(() => {});
   else copy(`${text} ${url}`);
 }
-$('#mineShare').onclick = () => shareSpots(marks, 'My spots');
+$('#mineShare').onclick = () => {   // every spot in one link: make it a deliberate two-tap choice
+  const b = $('#mineShare'); if (!marks.length) { toast('No spots to share yet.'); return; }
+  if (b.dataset.armed !== '1') {
+    b.dataset.armed = '1'; b.textContent = marks.length > 1 ? `Tap again to share all ${marks.length} spots` : 'Tap again to share your spot';
+    toast(`Anyone you send the link to will see ${marks.length > 1 ? `all ${marks.length} spots` : 'this spot'}. To share just one, tap it on the map or in the list and use its Share button.`, 6000);
+    clearTimeout(b.armT); b.armT = setTimeout(() => { b.dataset.armed = ''; b.textContent = '📤 Share all my spots'; }, 6000); return;
+  }
+  clearTimeout(b.armT); b.dataset.armed = ''; b.textContent = '📤 Share all my spots'; shareSpots(marks, 'My spots');
+};
 function checkShared() {
   const m = /^#spots=([\w-]+)$/.exec(location.hash); if (!m) return;
   history.replaceState(null, '', location.pathname + location.search);
@@ -2079,25 +2082,23 @@ function fbDevice() {
     : /Edg\//.test(ua) ? 'Edge' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'browser';
   return `${dev}${ver ? ' ' + ver : ''}, ${how}`;
 }
-function fbContext(withView) {
+function fbContext() {
   const mode = { chart: 'Chart', gray: 'Bottom', temps: 'Temps' }[S.mode] || S.mode, onTab = ($('.tabs button.on') || {}).textContent;
-  const c = map.getCenter();
   return { app_version: VERSION, device: `${fbDevice()}, ${innerWidth}×${innerHeight}`,
     screen: `${mode} map${sheetEl.dataset.state !== 'closed' && onTab ? `, ${onTab} tab open` : ''}`,
-    data: (D ? `built ${D.built}` : 'not loaded') + (navigator.onLine === false ? ', offline' : ''),
-    ...(withView ? { map_view: `${c.lat.toFixed(4)}, ${c.lng.toFixed(4)} at zoom ${map.getZoom()}` } : {}) };
+    data: (D ? `built ${D.built}` : 'not loaded') + (navigator.onLine === false ? ', offline' : '') };
 }
 function fbInfo() {
   const waiting = store.get('fbQueue', []).length;
   $('#fbInfo').innerHTML = esc(`Sent with it: app version ${VERSION}, your phone (${fbDevice()}) and which screen you were on`
-      + `${$('#fbView').checked ? ', plus where the map is pointed' : ''}. Never your position, spots or catches.`)
+      + '. Never your position, where your map is, your spots or your catches.')
     + (CFG.feedbackKey ? '' : '<br>Send opens your share menu: text or email it to whoever sent you the app.')
     + (waiting ? `<br>${waiting} earlier message${waiting > 1 ? 's are' : ' is'} waiting for a connection.` : '');
 }
 function fbOpen() {
   fbKind = null; $$('#fbKind button').forEach(b => b.classList.remove('on'));
   $('#fbText').value = (store.get('fbDraft', null) || {}).text || ''; $('#fbWho').value = store.get('fbWho', '');
-  $('#fbView').checked = false; $('#fbSend').disabled = false; fbInfo(); $('#fbForm').hidden = false;
+  $('#fbSend').disabled = false; fbInfo(); $('#fbForm').hidden = false;
 }
 function fbClose(sent) { if (sent) { store.set('fbDraft', null); $('#fbText').value = ''; } $('#fbForm').hidden = true; $('#fbSend').disabled = false; }
 async function fbPost(item) {
@@ -2123,9 +2124,9 @@ async function fbSend() {
   if (!text) { toast('Type a few words first'); return; }
   const who = $('#fbWho').value.trim(); store.set('fbWho', who || null);
   const kind = FB_KINDS[fbKind] || 'Feedback';
-  const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind, message: text, from: who, ...fbContext($('#fbView').checked), written: new Date().toISOString() };
+  const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind, message: text, from: who, ...fbContext(), written: new Date().toISOString() };
   if (!CFG.feedbackKey) {   // no inbox connected: hand it to the phone's share menu
-    const msg = `SoCal Fish Charts: ${kind}\n\n${text}\n\n${who ? 'From ' + who + '\n' : ''}App ${VERSION} · ${item.device} · ${item.screen}${item.map_view ? ' · map ' + item.map_view : ''}`;
+    const msg = `SoCal Fish Charts: ${kind}\n\n${text}\n\n${who ? 'From ' + who + '\n' : ''}App ${VERSION} · ${item.device} · ${item.screen}`;
     try {
       if (navigator.share) await navigator.share({ title: 'SoCal Fish Charts feedback', text: msg });
       else { await navigator.clipboard.writeText(msg); toast('Copied. Paste it in a text or email to whoever sent you the app.', 6000); }
@@ -2144,7 +2145,6 @@ $$('[data-fb]').forEach(b => b.onclick = fbOpen);
 $('#fbClose').onclick = () => fbClose(false);
 $('#fbSend').onclick = fbSend;
 $('#fbText').oninput = () => store.set('fbDraft', { text: $('#fbText').value });
-$('#fbView').onchange = fbInfo;
 $$('#fbKind button').forEach(b => b.onclick = () => { fbKind = fbKind === b.dataset.k ? null : b.dataset.k; $$('#fbKind button').forEach(x => x.classList.toggle('on', x.dataset.k === fbKind)); });
 window.addEventListener('online', () => setTimeout(fbFlush, 3000));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') fbFlush(); });

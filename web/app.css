@@ -350,10 +350,8 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 .fbbtn { display: block; width: 100%; margin-top: 16px; }
 #fbForm .lbl2 { margin-top: 12px; }
 #fbText { min-height: 120px; resize: vertical; }
-#fbForm .check { margin-top: 10px; font-size: 14px; }
 #fbInfo { margin-top: 6px; }
 .refresh { flex: none; width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 20px; background: var(--chip); color: var(--ink); font-size: 21px; line-height: 1; padding: 0; }
 .refresh.spin { animation: spin .9s linear infinite; pointer-events: none; opacity: .75; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .tidehead select + .refresh { margin-left: 2px; }
-#fbForm .check { flex-wrap: nowrap; align-items: center; }

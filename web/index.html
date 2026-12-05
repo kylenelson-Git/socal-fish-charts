@@ -246,9 +246,9 @@
     <div class="spotbtns">
       <button type="button" class="btn big" id="mineSave">📍 Save a spot</button>
       <button type="button" class="btn ghost big" id="mineAdd">➕ Add spots</button>
-      <button type="button" class="btn ghost big" id="mineShare">📤 Share spots</button>
+      <button type="button" class="btn ghost big" id="mineShare">📤 Share all my spots</button>
     </div>
-    <div class="row hiderow"><p class="fine">Everything here stays on this phone. Nothing is uploaded.</p><button type="button" class="btn ghost" id="hideBtn">Hide my stuff</button></div>
+    <div class="row hiderow"><p class="fine">🔒 Saved only on this phone. Nobody else can see your spots, not even the developer, unless you share them.</p><button type="button" class="btn ghost" id="hideBtn">Hide my stuff</button></div>
     <h2>My spots</h2>
     <ul class="list" id="markList"></ul>
     <div class="row">
@@ -280,7 +280,7 @@
       <button type="button" class="btn ghost" id="logBackup">Back up everything</button>
       <button type="button" class="btn ghost" id="hideBtn2">Hide my stuff</button>
     </div>
-    <p class="fine">Each catch saves the spot and the conditions at that moment: depth, water temperature and color, current, tide, light, moon, waves and wind. Your log stays on this phone.</p>
+    <p class="fine">Each catch saves the spot and the conditions at that moment: depth, water temperature and color, current, tide, light, moon, waves and wind. Your log stays on this phone: nobody else can see it.</p>
   </div>
 </section>
 
@@ -341,7 +341,6 @@
     <div class="chips small" id="fbKind"><button type="button" data-k="bug">🐛 Something's wrong</button><button type="button" data-k="idea">💡 Idea</button><button type="button" data-k="fish">🎣 Fishing tip or missing spot</button><button type="button" data-k="like">👍 I like it</button></div>
     <label class="lf-full">Tell me about it <textarea id="fbText" class="txt" rows="5" maxlength="3000" placeholder="What happened or what would help? The more detail the better: which screen, what you tapped, what you expected."></textarea></label>
     <label class="lf-full">Your name, number or email (only if you want an answer) <input type="text" id="fbWho" class="txt" maxlength="100" autocomplete="name"></label>
-    <label class="check"><input type="checkbox" id="fbView"> Include where the map is pointed (helps with map bugs)</label>
     <p class="fine" id="fbInfo"></p>
   </div>
   <div class="lf-foot"><button class="btn" type="button" id="fbSend">Send</button></div>
