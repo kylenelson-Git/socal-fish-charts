@@ -27,5 +27,18 @@ out = {
 if has_chl:
     out["chl"] = {"now": D["ccube"][-1], "age": D["cage"], "days": D["cagedays"], "range": D["crange"]}
 os.makedirs("../web/data", exist_ok=True)
+# the last six days for the history slider (loaded by the page only when someone opens it): each day's sharp satellite map,
+# filled with that day's blend where clouds hid the water, and that day's temperature breaks
+def fill(sharp, blend):
+    a = np.frombuffer(base64.b64decode(sharp[3:]), "u1"); b = np.frombuffer(base64.b64decode(blend[3:]), "u1")
+    sea = b != 255; clear = (a != 255) & sea
+    return "t8:" + base64.b64encode(np.where(a == 255, b, a).astype("u1").tobytes()).decode(), round(100 * float(clear.sum()) / max(1, int(sea.sum())))
+hist = {"v": 1, "built": out["built"], "note": "Satellite where the water was clear that day, the daily blend under clouds", "days": []}
+for k, day in enumerate(D["sdays"]):
+    mk = next((i for i, d in enumerate(D["days"]) if d[:10] == day[:10]), None)
+    t, clear = fill(D["scube"][k], D["cube"][mk]) if mk is not None else (D["scube"][k], None)
+    hist["days"].append({"day": day[:10], "t": t, "clear": clear, "brk": D["brkSharp"][k]})
+json.dump(hist, open("../web/data/history.json", "w"), separators=(",", ":"))
+print("history.json", os.path.getsize("../web/data/history.json"), "bytes;", ", ".join(f"{d['day']} {d['clear']}% clear" for d in hist["days"]))
 json.dump(out, open("../web/data/app.json", "w"), separators=(",", ":"))
 print("app.json", os.path.getsize("../web/data/app.json"), "bytes; chlorophyll", "yes" if has_chl else "no")

@@ -3,6 +3,7 @@
   web/data/structure.json  wrecks, obstructions, artificial reefs (fish havens), rocks and bottom samples
                            from NOAA's nautical charts (ENC Direct to GIS)
   web/data/mpa.json        California marine protected areas from CDFW (ds582)
+  web/data/blocks.json     CDFW commercial fishing blocks, the numbers used on logbooks and fish tickets (ds3204)
 
 Usage: python3 static_layers.py
 """
@@ -11,6 +12,7 @@ import datetime as dt, json, math, os, urllib.parse, urllib.request
 BOX = (-119.8, 30.2, -115.7, 33.9)        # lon0, lat0, lon1, lat1 (NOAA charts and CDFW stop at the border)
 ENC = "https://encdirect.noaa.gov/arcgis/rest/services/encdirect"
 MPA = "https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds582_fpu/FeatureServer/0/query"
+BLOCKS = "https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds3204_fpu/FeatureServer/0/query"
 OUT = "../web/data"
 UA = {"User-Agent": "SoCalFishCharts (github.com/kylenelson-Git/socal-fish-charts)"}
 # (service/layer, kind); larger-scale "approach" charts first, so their positions win when the coastal charts repeat a feature
@@ -102,9 +104,61 @@ def mpas():
             "note": "Not legal boundaries. Regulations: wildlife.ca.gov/Conservation/Marine/MPAs", "areas": out}
 
 
+def rdp(pts, eps):
+    if len(pts) < 3: return pts
+    (ax, ay), (bx, by) = pts[0], pts[-1]; dx, dy = bx - ax, by - ay; n = math.hypot(dx, dy)
+    if n < 1e-12:
+        i = max(range(len(pts)), key=lambda k: math.hypot(pts[k][0] - ax, pts[k][1] - ay))
+        return rdp(pts[:i + 1], eps)[:-1] + rdp(pts[i:], eps) if i else pts
+    dist = [abs(dx * (y - ay) - dy * (x - ax)) / n for x, y in pts]; i = max(range(len(pts)), key=dist.__getitem__)
+    return rdp(pts[:i + 1], eps)[:-1] + rdp(pts[i:], eps) if dist[i] > eps else [pts[0], pts[-1]]
+
+
+def clip(ring, box):
+    """Sutherland-Hodgman: clip a ring of [lon, lat] points to the box (lon0, lat0, lon1, lat1)."""
+    x0, y0, x1, y1 = box
+    def cut(pts, inside, cross):
+        out = []
+        for i, cur in enumerate(pts):
+            prev = pts[i - 1]
+            if inside(cur):
+                if not inside(prev): out.append(cross(prev, cur))
+                out.append(cur)
+            elif inside(prev): out.append(cross(prev, cur))
+        return out
+    at_x = lambda x: (lambda p, q: [x, p[1] + (q[1] - p[1]) * (x - p[0]) / (q[0] - p[0])])
+    at_y = lambda y: (lambda p, q: [p[0] + (q[0] - p[0]) * (y - p[1]) / (q[1] - p[1]), y])
+    for inside, cross in ((lambda p: p[0] >= x0, at_x(x0)), (lambda p: p[0] <= x1, at_x(x1)), (lambda p: p[1] >= y0, at_y(y0)), (lambda p: p[1] <= y1, at_y(y1))):
+        ring = cut(ring, inside, cross)
+        if not ring: return []
+    return ring + [ring[0]] if ring[0] != ring[-1] else ring
+
+
+def blocks():
+    """CDFW commercial fishing blocks (10' x 10' grid, plus Mexican and offshore blocks). Shores simplified to about 150 m."""
+    d = get(BLOCKS, {"where": "1=1", "geometry": ",".join(map(str, BOX)), "geometryType": "esriGeometryEnvelope", "inSR": 4326, "spatialRel": "esriSpatialRelIntersects",
+                     "outFields": "Block_ID,locationDescription", "returnGeometry": "true", "outSR": 4326, "geometryPrecision": 5, "f": "json"})
+    out = []
+    for f in d["features"]:
+        a = f["attributes"]; bid = a.get("Block_ID")
+        if not bid: continue
+        rings = []
+        for ring in f["geometry"]["rings"]:
+            ring = clip([[p[0], p[1]] for p in ring], BOX)                       # the big Mexican block runs far down Baja
+            if len(ring) < 4: continue
+            r = rdp(ring, 0.0015)
+            if len(r) > 300: r = rdp(ring, 0.006)
+            if len(r) >= 4: rings.append([[round(p[1], 4), round(p[0], 4)] for p in r])
+        if rings: out.append({"id": int(bid), "where": (a.get("locationDescription") or "").title(), "rings": rings})
+    return {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"), "source": "California Department of Fish and Wildlife, Commercial Fishing Blocks [ds3204], in use since Jan 1, 2025",
+            "blocks": out}
+
+
 def main():
     s = structure(); json.dump(s, open(os.path.join(OUT, "structure.json"), "w"), separators=(",", ":"))
     print("structure.json", s["counts"], os.path.getsize(os.path.join(OUT, "structure.json")), "bytes")
+    k = blocks(); json.dump(k, open(os.path.join(OUT, "blocks.json"), "w"), separators=(",", ":"))
+    print("blocks.json", len(k["blocks"]), "blocks,", os.path.getsize(os.path.join(OUT, "blocks.json")), "bytes")
     m = mpas(); json.dump(m, open(os.path.join(OUT, "mpa.json"), "w"), separators=(",", ":"))
     print("mpa.json", len(m["areas"]), "areas,", os.path.getsize(os.path.join(OUT, "mpa.json")), "bytes")
 

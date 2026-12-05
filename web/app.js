@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.5 — Leaflet app.
+/* SoCal Fish Charts v0.6 — Leaflet app.
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.5';
+const VERSION = '0.6';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -111,7 +111,7 @@ relief.addTo(map); chart.addTo(map);
 // ---------- state ----------
 const S = Object.assign({ mode: 'gray', tone: 'gray', contrast: 1.5, chartOp: .7, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false }, store.get('state', {}));
 const save = () => store.set('state', S);
 let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { spots: [], ports: [] };
 let range = [60, 75];
@@ -410,7 +410,7 @@ function computeRange() {
 function legend() {
   const el = $('#legend'), parts = [];
   if (D && S.mode === 'temps' && S.ov === 'chl') { const [a, b] = D.chl.range; parts.push(`<div>Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div>`); }
-  else if (D && S.mode === 'temps' && S.ov === 'temp') parts.push(`<div>Water temperature, °F</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div>`);
+  else if (D && S.mode === 'temps' && S.ov === 'temp') parts.push(`<div>Water temperature, °F${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div>`);
   if (D && S.mode === 'temps' && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax);
   if (S.dBand) parts.push(`<div class="lg"><i style="background:${S.mode === 'temps' ? '#c8ff00' : 'rgba(196,255,24,.75)'}"></i>${lo}–${hi} ft${S.mode === 'temps' ? ' (edges)' : ''}</div>`);
@@ -449,7 +449,7 @@ function apply() {
   if (!wantCur && map.hasLayer(curL)) map.removeLayer(curL);
   if (wantCur && S.cur !== curSig) { curSig = S.cur; curL.redraw(); }
   $$('#curMode button').forEach(b => b.classList.toggle('on', b.dataset.cur === S.cur));
-  for (const [layer, on] of [[breaks, S.breaks && S.mode === 'temps'], [iso, S.iso && S.mode === 'temps'], [fm, S.fm && S.mode !== 'chart'], [spotsL, S.spots], [buoysL, S.buoys], [wxL, S.wind], [structL, S.struct], [mpaL, S.mpa], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [catchesL, S.catches && !S.hide]]) {
+  for (const [layer, on] of [[breaks, S.breaks && S.mode === 'temps'], [iso, S.iso && S.mode === 'temps'], [fm, S.fm && S.mode !== 'chart'], [spotsL, S.spots], [buoysL, S.buoys], [wxL, S.wind], [structL, S.struct], [mpaL, S.mpa], [blockL, S.blocks], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [catchesL, S.catches && !S.hide]]) {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
   $$('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
@@ -462,11 +462,12 @@ function apply() {
   $('#chartOp').value = S.chartOp; $('#chartOpOut').textContent = `${Math.round(S.chartOp * 100)}%`;
   $('#ovOp').value = S.ovOp; $('#ovOpOut').textContent = `${Math.round(S.ovOp * 100)}%`;
   $('#stretch').checked = S.stretch;
-  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['dHard', 'hard'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
+  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
   for (const k of ['dMin', 'dMax', 'dShallowFt', 'tMin', 'tMax']) if (document.activeElement !== $('#' + k)) $('#' + k).value = S[k];
   for (const b of ['#hideBtn', '#hideBtn2']) $(b).textContent = S.hide ? 'Show my stuff' : 'Hide my stuff';
   $('#btnCross').classList.toggle('on', S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
   $('#tip').textContent = TIPS[S.preset] ? TIPS[S.preset]() : '';
+  if (dayIdx != null && !(S.mode === 'temps' && S.ov === 'temp')) setDay(null); else dayUI();
   legend(); save(); hud();
 }
 // Limits from CDFW's Southern Region summary (checked Dec 2026); the dated ones switch to a reminder when the season ends.
@@ -498,6 +499,9 @@ const TIPS = {
   sheephead: () => 'Green marks 30–150 ft. Sheephead live on rocky reef: look for blotchy, rough texture with hard shadow edges in the relief.\n' + sheepRule() + ' ' + CHECK,
   bluefin: () => 'Bright water is 61–67°F; the rest is dimmed. Bluefin push along temperature breaks (pink lines) and current edges, and over high spots like the 43, the 182, the 302, the Butterfly Bank, Tanner and Cortes. Look where the bright water meets a break or a bank, and watch for birds, foamers and sonar marks.\nCDFW: 2 bluefin per day (6 in possession on trips of 3 days or more), on top of the 20-fish general limit. ' + CHECK,
   yellowfin: () => 'Bright water is 68–76°F; the rest is dimmed. Yellowfin like warm blue water, often offshore and to the south: work breaks, kelp paddies and porpoise schools in the bright water.\nCDFW: 10 yellowfin per day, counted in the 20-fish general limit. ' + CHECK,
+  albacore: () => 'Bright water is 60–65°F; the rest is dimmed. Albacore run offshore in cool, clean blue water: look along temperature breaks (pink lines) and current edges, often far outside the islands and around Tanner, Cortes and the outer banks. Troll feathers and cedar plugs at 6–8 kn, then switch to live bait on a stop.\nCDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit. ' + CHECK,
+  marlin: () => 'Bright water is 68–75°F; the rest is dimmed. Striped marlin show on warm breaks and around high spots and banks like the 9 Mile, the 43, the 182 and the back sides of Catalina and San Clemente Island, mostly late summer and fall. Watch for birds, bait balls and tailing fish; troll lures at 7–9 kn or pitch live bait to a sighted fish.\nCDFW: 1 marlin per person (striped, blue or black), no size limit; many anglers release them. ' + CHECK,
+  wahoo: () => 'Bright water is 72–80°F, the warmest water on the map. Wahoo are rare north of the border except in very warm years; most bite off Baja around islands, high spots and kelp paddies. Troll fast (12–16 kn) on wire leaders: they cut monofilament.\nCDFW has no wahoo-specific rule, so the general limit applies: 10 per person within the 20-fish general bag. South of the border, a Mexican license and Mexican rules apply. ' + CHECK,
   lobster: () => 'Green marks 15–80 ft. Set hoop nets on rocky reef edges, boulder fields and kelp edges (rough, blotchy texture in the relief), and along jetties; most lobster are caught at night.\n' + lobsterRule() + ' ' + CHECK,
   rockfish: () => 'Green marks 300–600 ft (50–100 fm). Reefs, ridges and high spots stand out as rough texture with hard light and shadow edges.\n' + rockRule(),
   chart: () => 'NOAA’s nautical chart with soundings, depth contours, hazards and kelp. Not for navigation.',
@@ -517,6 +521,9 @@ const PRESETS = {
   lobster: species(15, 80, 2.1, .6, false),
   bluefin: tuna(61, 67),
   yellowfin: tuna(68, 76),
+  albacore: tuna(60, 65),
+  marlin: tuna(68, 75),
+  wahoo: tuna(72, 80),
   chart: { mode: 'chart', dBand: false, dShallow: false, cur: 'off', tBand: false },
   rocks: { mode: 'gray', tone: 'gray', contrast: 1.9, chartOp: .45, dBand: false, dShallow: false, dCont: 'auto', cur: 'off', tBand: false, hard: true, struct: true, mpa: true },
 };
@@ -558,19 +565,21 @@ function showReadout(ll, spot = null, buoy = null) {
     ${buoy ? `<div><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)}<br><span class="fine">Latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
     <dl>
       <dt>Depth</dt><dd id="rdDepth">${depthHtml}</dd>
-      <dt>Water</dt><dd><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}</span></dd>
+      <dt>Water</dt><dd><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
       ${C ? (() => { const n = curDesc(curAt(ll.lat, ll.lng, 'now')), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
         return `<dt>Current</dt><dd>${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">last 3 h to ${esc(curWhen())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}</dd>`; })() : ''}
       ${(() => { const b = bottomAt(ll); return b ? `<dt>Bottom</dt><dd>${esc(b)}</dd>` : ''; })()}
       <dt>Color</dt><dd>${c != null ? `${(10 ** c).toFixed(2)} mg/m³ · ${cls(10 ** c)}${ageI >= 0 && D.chl ? ` · seen ${esc(D.chl.days[ageI])}` : ''}` : 'cloud or no reading'}</dd>
       ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
+      ${(() => { const b = blockAt(ll); return b ? `<dt>Block</dt><dd>CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
     </dl>
-    <div class="row"><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost" type="button" id="copyIt">Copy GPS</button><button class="btn ghost" type="button" id="routeIt">Route here</button><button class="btn ghost" type="button" id="logIt">🎣 Log catch</button></div>
+    <div class="row"><button class="btn go" type="button" id="goIt">➤ Go to</button><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost" type="button" id="copyIt">Copy GPS</button><button class="btn ghost" type="button" id="routeIt">Route here</button><button class="btn ghost" type="button" id="logIt">🎣 Log catch</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${v[0]}</button>`).join('')}</div>`;
   r.hidden = false;
   const close = () => { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } };
   r.querySelector('.x').onclick = close;
   r.querySelector('#markIt').onclick = () => openSpotForm(ll, 'where you tapped', spot ? spot.s : '');
+  r.querySelector('#goIt').onclick = () => startNav(ll, spot ? spot.s : (buoy ? `Buoy ${buoy.id}` : ''));
   r.querySelector('#copyIt').onclick = () => copy(`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}  (${gps(ll)})`);
   r.querySelector('#routeIt').onclick = () => { close(); startMeasure(); if (pp) addRoutePt(pp); addRoutePt(ll); };
   r.querySelector('#logIt').onclick = () => { close(); openForm(ll, 'map'); };
@@ -679,9 +688,9 @@ $('#rbSave').onclick = () => {
 
 // ---------- track recording ----------
 let rec = null, wake = null;
-async function wakeOn() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) { /* not allowed */ } }
-function wakeOff() { try { if (wake) wake.release(); } catch (e) { /* already released */ } wake = null; }
-document.addEventListener('visibilitychange', () => { if (rec && document.visibilityState === 'visible') wakeOn(); });
+async function wakeOn() { try { if (!wake && 'wakeLock' in navigator && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) { /* not allowed */ } }
+function wakeOff() { if (rec || navTo) return; try { if (wake) wake.release(); } catch (e) { /* already released */ } wake = null; }   // stays on while recording or navigating
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake = null; if (rec || navTo) wakeOn(); } });
 function trackUI() {
   const pill = $('#recPill'), btn = $('#btnTrack');
   btn.classList.toggle('rec', !!rec); pill.hidden = !rec; $('#stamp').hidden = !!rec;
@@ -721,7 +730,7 @@ function saveTrack(t) {
 }
 function stopTrack() {
   if (!rec) return;
-  navigator.geolocation.clearWatch(rec.watch); clearInterval(rec.tick); wakeOff();
+  navigator.geolocation.clearWatch(rec.watch); clearInterval(rec.tick); const r0 = rec; rec = null; wakeOff(); rec = r0;
   map.removeLayer(rec.line); map.removeLayer(rec.casing);
   if (rec.pts.length >= 2) { const tr = saveTrack(rec); shown.tracks.add(tr.id); toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm`); }
   else toast('Track too short to save.');
@@ -771,7 +780,7 @@ function addMark(ll, name, type = 'pin') {
 const fitTo = pts => { if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 14 }); };
 $('#p-marks').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const ds = b.dataset;
-  if (ds.go) { const m = marks[+ds.go]; map.setView([m.lat, m.lon], Math.max(map.getZoom(), 13)); showReadout(L.latLng(m.lat, m.lon)); sheet(false); }
+  if (ds.go) { const m = marks[+ds.go]; startNav(L.latLng(m.lat, m.lon), m.name); }
   if (ds.share) { const m = marks[+ds.share]; shareSpots([m], m.name); }
   if (ds.del) { const gone = marks.splice(+ds.del, 1)[0]; store.set('marks', marks); drawMarks(); toast(`Deleted ${gone.name}`); }
   if (ds.ed) { const i = +ds.ed, li = b.closest('li');
@@ -846,7 +855,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   document.addEventListener('visibilitychange', check); setInterval(check, 30 * 60000);
 }
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
-  if (seen && seen !== VERSION) setTimeout(() => toast('Updated: the map now runs south to Isla San Martín (temps, currents, the U.S.–Mexico line), plus 📍 save and share spots and 🪨 Rocks & structure. Tap the map or swipe the panel down to close it.', 9000), 1800); }
+  if (seen && seen !== VERSION) setTimeout(() => toast('Updated: ➤ Go to any spot (bearing, distance, ETA), CDFW block numbers, and a 6-day temperature slider in Temps. The map now runs south to Isla San Martín.', 9000), 1800); }
 
 // ---------- panel ----------
 const sheetEl = $('#sheet');
@@ -859,7 +868,7 @@ function dragMove(y) {
   if (!drag) return false; const dy = y - drag.y0;
   if (!drag.moved && Math.abs(dy) < 7) return false;
   drag.moved = true; sheetEl.classList.add('dragging');
-  const H = sheetEl.offsetHeight, vis = Math.max(64, Math.min(H, drag.v0 - dy)), now = performance.now();
+  const H = sheetEl.offsetHeight, vis = Math.max(76, Math.min(H, drag.v0 - dy)), now = performance.now();
   sheetEl.style.transform = `translateY(${H - vis}px)`;
   drag.vel = (y - drag.last) / Math.max(1, now - drag.t); drag.last = y; drag.t = now;
   return true;
@@ -867,7 +876,7 @@ function dragMove(y) {
 function dragEnd() {
   if (!drag) return; const d = drag; drag = null;
   if (!d.moved) return;
-  const vis = visibleH(), H = window.innerHeight, snaps = [['closed', 64], ['half', H * .52], ['full', sheetEl.offsetHeight]];
+  const vis = visibleH(), H = window.innerHeight, snaps = [['closed', 76], ['half', H * .52], ['full', sheetEl.offsetHeight]];
   let st;
   if (d.vel > .5) st = vis > H * .52 + 60 ? 'half' : 'closed';          // flicked down
   else if (d.vel < -.5) st = vis < H * .52 - 60 ? 'half' : 'full';       // flicked up
@@ -932,13 +941,14 @@ $('#port2').onchange = e => setPort(e.target.value);
 
 function renderSpots() {
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
-  const rows = visibleSpots().map(s => ({ s, d: pp ? nmBetween(pp, L.latLng(s.lat, s.lon)) : 0, t: temp ? temp(s.lat, s.lon) : null })).sort((a, b) => a.d - b.d);
+  const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, d: pp ? nmBetween(pp, L.latLng(s.lat, s.lon)) : 0, t: tt ? tt(s.lat, s.lon) : null })).sort((a, b) => a.d - b.d);
   const cur = s => { if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? ` · current ${esc(curShort(cd))}` : ''; };
   $('#spotList').innerHTML = rows.map(({ s, d, t }) => `<li><span class="t">${esc(s.n)}<small>${s.dep ? esc(s.dep) + ' · ' : ''}${d.toFixed(1)} nm at ${pp ? brg3(bearing(pp, L.latLng(s.lat, s.lon))) : '—'}°T${cur(s)}</small></span>
-    <span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span><button type="button" data-spot="${esc(s.id)}">Show</button></li>`).join('');
+    <span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span><button type="button" data-spot="${esc(s.id)}">Show</button><button type="button" data-nav="${esc(s.id)}">➤</button></li>`).join('');
   $('#spotsNote').textContent = port ? `${rows.length} spots, nearest first from ${port.n}. Temperatures are today’s best guess.` : '';
 }
-$('#spotList').addEventListener('click', e => { const b = e.target.closest('button[data-spot]'); if (!b) return; const s = SP.spots.find(x => x.id === b.dataset.spot);
+$('#spotList').addEventListener('click', e => { const n = e.target.closest('button[data-nav]'); if (n) { const s = SP.spots.find(x => x.id === n.dataset.nav); if (s) startNav(L.latLng(s.lat, s.lon), s.s); return; }
+  const b = e.target.closest('button[data-spot]'); if (!b) return; const s = SP.spots.find(x => x.id === b.dataset.spot);
   map.setView([s.lat, s.lon], Math.max(map.getZoom(), 12)); showReadout(L.latLng(s.lat, s.lon), s); sheet(false); });
 
 // ---------- today: tides, sun and moon ----------
@@ -1307,9 +1317,10 @@ async function captureConditions(ll, when) {
   if (port) { const pp = L.latLng(port.lat, port.lon); c.port = { n: port.n, nm: +nmBetween(pp, ll).toFixed(1), brg: Math.round(bearing(pp, ll)) }; }
   const sp = visibleSpots().map(s => ({ s, d: nmBetween(L.latLng(s.lat, s.lon), ll) })).sort((a, b) => a.d - b.d)[0];
   if (sp && sp.d < 3) c.spot = { n: sp.s.n, nm: +sp.d.toFixed(1) };
+  await loadBlocks(); const bk = blockAt(ll); if (bk) c.block = bk.id;
   c.sun = sunPhase(ll.lat, ll.lng, when); const mo = moon(new Date(when)); c.moon = { name: mo.name, lit: Math.round(mo.lit * 100) };
   if (live) {   // satellite, radar and buoy readings only describe "now", so they're saved for catches logged within 6 hours
-    const t = temp ? temp(ll.lat, ll.lng) : null; if (t != null) c.sst = { f: +t.toFixed(1), day: D && D.stats.fromSharp };
+    const tt = todayTemp(), t = tt ? tt(ll.lat, ll.lng) : null; if (t != null) c.sst = { f: +t.toFixed(1), day: D && D.stats.fromSharp };
     const ch = chlNow ? chlNow(ll.lat, ll.lng) : null; if (ch != null) c.chl = { mg: +(10 ** ch).toFixed(2) };
     const cn = C ? curDesc(curAt(ll.lat, ll.lng, 'now')) : null; if (cn) c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: C.G[0].nowEnd };
     const wv = nearestObs(ll, 'waveFt'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0) };
@@ -1335,6 +1346,7 @@ function condRows(c) {
   if (c.chl) r.push(['Water color', `${c.chl.mg.toFixed(2)} mg/m³`]);
   if (c.spot) r.push(['Near', `${c.spot.n} (${c.spot.nm.toFixed(1)} nm)`]);
   if (c.port) r.push(['From', `${c.port.nm.toFixed(1)} nm at ${brg3(c.port.brg)}°T from ${c.port.n}`]);
+  if (c.block) r.push(['CDFW block', String(c.block)]);
   if (!c.live) r.push(['Note', 'Logged later: water temp, current, waves and wind are only saved for catches logged within 6 hours.']);
   return r;
 }
@@ -1531,12 +1543,12 @@ $('#logNew').onclick = logHere;
 const csvCell = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 $('#logCsv').onclick = () => {
   if (!catches.length) { toast('No catches to export yet.'); return; }
-  const head = ['date', 'time', 'species', 'count', 'kept', 'size', 'size_unit', 'bait', 'technique', 'notes', 'lat', 'lon', 'depth_ft', 'water_f', 'buoy_water_f', 'chlorophyll_mg_m3', 'current_kn', 'current_toward_deg', 'current', 'tide_ft', 'tide', 'tide_since', 'tide_station', 'light', 'moon', 'moon_lit_pct', 'waves_ft', 'waves_s', 'waves_from_deg', 'wind_kn', 'wind_from_deg', 'gust_kn', 'near_spot', 'from_harbor', 'harbor_nm', 'harbor_bearing_t'];
+  const head = ['date', 'time', 'species', 'count', 'kept', 'size', 'size_unit', 'bait', 'technique', 'notes', 'lat', 'lon', 'depth_ft', 'water_f', 'buoy_water_f', 'chlorophyll_mg_m3', 'current_kn', 'current_toward_deg', 'current', 'tide_ft', 'tide', 'tide_since', 'tide_station', 'light', 'moon', 'moon_lit_pct', 'waves_ft', 'waves_s', 'waves_from_deg', 'wind_kn', 'wind_from_deg', 'gust_kn', 'near_spot', 'from_harbor', 'harbor_nm', 'harbor_bearing_t', 'cdfw_block'];
   const rows = catches.slice().reverse().map(e => { const c = e.cond || {}, d = new Date(e.t), p = laParts(d);
     return [`${p.year}-${p.month}-${p.day}`, `${p.hour}:${p.minute}`, e.species, e.count, e.kept, e.size && e.size.v, e.size && e.size.u, e.bait, e.method, e.notes, e.lat, e.lon, c.depthFt, c.sst && c.sst.f, c.buoy && c.buoy.f, c.chl && c.chl.mg,
       c.cur && c.cur.kn, c.cur && c.cur.dir, c.cur && c.cur.word, c.tide && c.tide.ft, c.tide && tideWord(c.tide), c.tide && `${fmtHrs(c.tide.sinceMin)} after ${c.tide.since}`, c.tide && c.tide.station,
       c.sun && c.sun.phase, c.moon && c.moon.name, c.moon && c.moon.lit, c.waves && c.waves.ft, c.waves && c.waves.s, c.waves && c.waves.dir, c.wind && c.wind.kn, c.wind && c.wind.dir, c.wind && c.wind.gust,
-      c.spot && c.spot.n, c.port && c.port.n, c.port && c.port.nm, c.port && c.port.brg].map(csvCell).join(','); });
+      c.spot && c.spot.n, c.port && c.port.n, c.port && c.port.nm, c.port && c.port.brg, c.block].map(csvCell).join(','); });
   download(`catch-log-${laDay(new Date())}.csv`, [head.join(','), ...rows].join('\n') + '\n', 'text/csv');
   toast('Exported. The file has exact positions: share it carefully.', 4000);
 };
@@ -1701,6 +1713,119 @@ $('#lStruct').onchange = e => { S.struct = e.target.checked; apply(); if (S.stru
 $('#lMpa').onchange = e => { S.mpa = e.target.checked; apply(); if (S.mpa) loadMpa(); };
 $('#dHard').onchange = e => { S.hard = e.target.checked; apply(); if (S.hard && S.mode === 'temps') toast('Rock and reef shading shows in Bottom and Chart views.'); else if (S.hard && map.getZoom() < 13) toast('Zoom in close to see rock and reef shading.'); };
 
+// ---------- CDFW commercial fishing blocks (data/blocks.json): the numbers for logbooks and fish tickets ----------
+let BLOCKS = null, blocksP = null;
+const blockL = L.layerGroup(), blockCv = L.canvas({ pane: 'lines', padding: .3 });
+function loadBlocks() {
+  if (!blocksP) blocksP = fetch('data/blocks.json').then(r => r.json()).then(d => { for (const b of d.blocks) b.bb = L.latLngBounds(b.rings.flat()); BLOCKS = d; return d; })
+    .catch(() => { blocksP = null; BLOCKS = BLOCKS || { blocks: [] }; return BLOCKS; });
+  return blocksP;
+}
+function blockAt(ll) {
+  if (!BLOCKS) return null;
+  for (const b of BLOCKS.blocks) { if (!b.bb.contains(ll)) continue; let c = false; for (const r of b.rings) if (inRing(r, ll.lat, ll.lng)) c = !c; if (c) return b; }
+  return null;
+}
+function drawBlocks() {
+  blockL.clearLayers(); if (!BLOCKS || !S.blocks) return;
+  const z = map.getZoom(), vb = map.getBounds().pad(.2);
+  for (const b of BLOCKS.blocks) {
+    if (!vb.intersects(b.bb)) continue;
+    blockL.addLayer(L.polygon(b.rings, { renderer: blockCv, interactive: false, color: '#1e293b', weight: 1.1, opacity: .75, dashArray: '5 4', fill: false }));
+    if (z >= 9) blockL.addLayer(L.marker(b.bb.getCenter(), { pane: 'marks', interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: `<span class="blk">${b.id}</span>`, iconSize: [40, 18], iconAnchor: [20, 9] }) }));
+  }
+}
+map.on('moveend', () => { if (S.blocks && BLOCKS) drawBlocks(); });
+$('#lBlocks').onchange = e => { S.blocks = e.target.checked; apply(); if (S.blocks) loadBlocks().then(drawBlocks); };
+
+// ---------- go-to navigation: bearing, distance and ETA to any spot, from the phone's GPS ----------
+let navTo = store.get('navTo', null), navWatch = null, navFix = null, navLine = null, navTarget = null, navMe = null, navHead = null, navArrived = false, navFitted = false;
+function startNav(ll, name) {
+  ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll) }; store.set('navTo', navTo); navArrived = false;
+  $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false);
+  $('#navbar').hidden = false; document.body.classList.add('navigating');
+  if (navTarget) map.removeLayer(navTarget);
+  navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
+  if (navWatch == null && 'geolocation' in navigator)
+    navWatch = navigator.geolocation.watchPosition(onNavFix, e => navHud(e.code === 1 ? 'Location is off for this app. Turn it on in Settings to navigate.' : 'Waiting for GPS…'), { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  wakeOn();
+  const T = L.latLng(navTo.lat, navTo.lon);
+  navFitted = false;
+  if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50 }; }
+  else map.setView(T, Math.max(map.getZoom(), 11));
+  navHud();
+}
+function stopNav() {
+  navTo = null; navFix = null; store.set('navTo', null);
+  if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
+  for (const l of [navLine, navTarget, navMe, navHead]) if (l) map.removeLayer(l); navLine = navTarget = navMe = navHead = null;
+  $('#navbar').hidden = true; document.body.classList.remove('navigating'); wakeOff();
+}
+function onNavFix(p) {
+  const ll = L.latLng(p.coords.latitude, p.coords.longitude), now = Date.now();
+  let sog = p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 1.94384 : null, cog = p.coords.heading != null && !Number.isNaN(p.coords.heading) ? p.coords.heading : null;
+  if (navFix && (sog == null || cog == null)) { const dts = (now - navFix.t) / 1000, d = map.distance(navFix.ll, ll);   // work it out from the last fix
+    if (dts > 1 && d > 4) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(navFix.ll, ll); } }
+  if (sog != null && sog > 60) { sog = navFix ? navFix.sog : null; cog = navFix ? navFix.cog : null; }   // a GPS jump, not a boat
+  if (navFix && navFix.sog != null && sog != null) sog = .6 * navFix.sog + .4 * sog;                      // steady the numbers
+  if (navFix && navFix.cog != null && cog != null) { const r = Math.PI / 180, x = .6 * Math.cos(navFix.cog * r) + .4 * Math.cos(cog * r), y = .6 * Math.sin(navFix.cog * r) + .4 * Math.sin(cog * r); cog = (Math.atan2(y, x) / r + 360) % 360; }
+  navFix = { ll, t: now, sog, cog, acc: p.coords.accuracy };
+  if (p.coords.accuracy < 100) lastFix = { ll, t: now };
+  navHud();
+}
+function navHud(msg) {
+  if (!navTo) return; const T = L.latLng(navTo.lat, navTo.lon);
+  $('#navName').textContent = navTo.name;
+  if (!navFix) { $('#navNums').innerHTML = '<span class="nb"><b>—</b><small>BEARING</small></span><span class="nb"><b>—</b><small>NM</small></span><span class="nb"><b>—</b><small>ETA</small></span>'; $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
+  const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed;
+  const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
+  $('#navNums').innerHTML = `<span class="nb"><b>${brg3(brg)}°</b><small>BEARING °T</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${nm < .1 ? 'Here' : fmtHM(nm / spd)}</b><small>${moving ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
+  $('#navSub').innerHTML = msg ? esc(msg) : rel == null ? `${navFix.sog != null ? `${navFix.sog.toFixed(1)} kn` : 'Stopped'} · GPS ±${Math.round(navFix.acc)} m`
+    : `${Math.abs(rel) < 5 ? '✅ On course' : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right ➡' : '⬅ left'}</b>`} · course ${brg3(navFix.cog)}° · ${navFix.sog.toFixed(1)} kn`;
+  if (navLine) navLine.setLatLngs([from, T]); else navLine = L.polyline([from, T], { pane: 'trk', color: '#ff00c8', weight: 4, dashArray: '9 7', interactive: false }).addTo(map);
+  if (navMe) navMe.setLatLng(from); else navMe = L.circleMarker(from, { pane: 'marks', radius: 8, color: '#fff', weight: 3, fillColor: '#1d6fe0', fillOpacity: 1, interactive: false }).addTo(map);
+  if (moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
+    if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#1d6fe0', weight: 4, interactive: false }).addTo(map); }
+  if (!navFitted) { navFitted = true; map.fitBounds(L.latLngBounds([from, T]), { paddingTopLeft: [40, 190], paddingBottomRight: [70, 100], maxZoom: 13 }); }
+  if (nm < .1 && !navArrived) { navArrived = true; toast(`🎯 You’re at ${navTo.name}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
+}
+$('#navEnd').onclick = stopNav;
+
+// ---------- temperature history: the last six days (data/history.json, loaded the first time you use the slider) ----------
+let HIST = null, histP = null, dayIdx = null, NOWD = null, playT = null;
+function loadHist() {
+  if (!histP) histP = fetch('data/history.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(h => { HIST = h; return h; }).catch(() => { histP = null; return null; });
+  return histP;
+}
+const todayTemp = () => NOWD ? NOWD.temp : temp;   // the catch log and spot list always use today's best guess
+async function setDay(k) {   // k = index into HIST.days, or null for today's best guess
+  if (!D) return;
+  if (!NOWD) NOWD = { temp, brk: D.brk, iso: D.iso };
+  if (k != null) { const h = HIST || await loadHist(); if (!h || !h.days[k]) { toast('The 6-day history isn’t available right now.'); k = null; } }
+  dayIdx = k;
+  if (k == null) { temp = NOWD.temp; D.brk = NOWD.brk; D.iso = NOWD.iso; }
+  else { const d = HIST.days[k]; temp = sampler(unpack(d.t), 100); D.brk = d.brk || []; D.iso = []; }
+  buildLines(); computeRange(); water.redraw(); legend(); dayUI();
+}
+function dayUI() {
+  const bar = $('#dayBar'), show = !!D && S.mode === 'temps' && S.ov === 'temp' && !navTo;
+  bar.hidden = !show; if (!show) return;
+  const n = HIST ? HIST.days.length : 6, sl = $('#daySlider'); sl.max = n; sl.value = dayIdx == null ? n : dayIdx;
+  const d = dayIdx != null && HIST ? HIST.days[dayIdx] : null;
+  $('#dayLabel').textContent = d ? `${lab(d.day)} · ${d.clear != null ? `${d.clear}% clear` : 'satellite'}` : 'Now · best guess';
+  $('#dayPlay').textContent = playT ? '⏸' : '▶'; $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
+}
+$('#daySlider').addEventListener('input', async e => { if (playT) { clearInterval(playT); playT = null; }
+  const v = +e.target.value, h = HIST || await loadHist(), n = h ? h.days.length : 0; setDay(v >= n ? null : v); });
+$('#dayPlay').onclick = async () => {
+  if (playT) { clearInterval(playT); playT = null; dayUI(); return; }
+  const h = HIST || await loadHist(); if (!h) { toast('The 6-day history isn’t available right now.'); return; }
+  let k = dayIdx == null || dayIdx >= h.days.length - 1 ? 0 : dayIdx + 1; await setDay(k);
+  playT = setInterval(() => { k++; if (k >= h.days.length) { clearInterval(playT); playT = null; setDay(null); return; } setDay(k); }, 1400);
+  dayUI();
+};
+
 // ---------- spots: one-tap save, paste or import, share by link ----------
 const inBox = (la, lo) => la >= 27 && la <= 35.5 && lo >= -123.5 && lo <= -113.5;   // southern California and northern Baja
 let spotLL = null, spotType = 'pin', pendingShare = null;
@@ -1833,7 +1958,7 @@ async function load() {
     const opts = SP.ports.map((p, i) => `<option value="${i}">${esc(p.n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); if (S.wind) loadLive(); if (S.mpa) loadMpa(); loadStruct();
+    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); if (S.wind) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks);
     document.body.dataset.ready = '1';
   } catch (e) {
     console.error(e); $('#stamp').textContent = 'Couldn’t load today’s data';
@@ -1847,6 +1972,7 @@ async function refreshData() {
   try {
     const a = await fetch('data/app.json', { cache: 'no-cache' }).then(r => r.json());
     if (a && D && a.built !== D.built) {
+      if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null;   // a new build: back to today, history reloads on demand
       D = a; G = D.grid; temp = sampler(unpack(D.temp), 100); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); }
       buildLines(); buildMarkers(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend();
@@ -1863,6 +1989,7 @@ const live = store.get('trackLive', null);
 if (live && live.pts && live.pts.length >= 2) { saveTrack({ start: live.start, pts: live.pts, dist: live.dist || 0 }); store.set('trackLive', null); setTimeout(() => toast('Saved an unfinished track to Mine.', 4000), 1500); }
 $('#ver').textContent = VERSION;
 checkShared();
+if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
 apply(); load();
 })();

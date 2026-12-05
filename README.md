@@ -15,8 +15,8 @@ A phone-first fishing chart for Southern California and northern Baja: from Newp
   - **Shallow-water warning:** shade anything shallower than a depth you pick, in red.
   - **Fine contours** every 5, 10 or 20 ft or 5 or 10 fm, with depth labels. "Auto" gets finer as you zoom in.
   - **Crosshair:** live depth, water temperature, current and position under the center of the screen.
-- **Target species presets:** yellowtail, bluefin tuna, yellowfin tuna, white seabass, calico bass, sand bass, halibut, sheephead, rockfish and lobster. Each sets a depth band or a temperature band and shows fishing tips with the current CDFW limits and seasons.
-- **Temps:** buoy-tuned water temperature, rebuilt every 2 hours from NOAA CoastWatch, NASA JPL MUR and 12 NDBC/CDIP buoys. It includes temperature breaks, isotherms, fathom lines, a temperature highlight (for example 61–67°F for bluefin) and water color (chlorophyll from Copernicus Sentinel-3).
+- **Target species presets:** yellowtail, bluefin tuna, yellowfin tuna, albacore, striped marlin, wahoo, white seabass, calico bass, sand bass, halibut, sheephead, rockfish and lobster. Each sets a depth band or a temperature band and shows fishing tips with the current CDFW limits and seasons.
+- **Temps:** buoy-tuned water temperature, rebuilt every 2 hours from NOAA CoastWatch, NASA JPL MUR and 12 NDBC/CDIP buoys. A 6-day slider (with play) steps back through each day's satellite map and breaks, to see how the water moved. It includes temperature breaks, isotherms, fathom lines, a temperature highlight (for example 61–67°F for bluefin) and water color (chlorophyll from Copernicus Sentinel-3).
 - **Current:** measured surface current from NOAA/Scripps HF radar, refreshed every 2 hours.
   - Arrows on the map show the last 3 hours or the 24-hour average.
   - Every tap says whether the current runs **uphill** (up the coast toward LA) or **downhill** (toward Mexico), with speed and direction.
@@ -26,7 +26,7 @@ A phone-first fishing chart for Southern California and northern Baja: from Newp
   - **Conditions now:** nearest buoy waves, wind and water temperature, plus **live wind** from island, airport and pier stations.
   - **Wind and seas, next 48 hours** from the NWS forecast grid, plus the **NWS marine forecast** text for inshore and offshore zones.
   - **Wind and waves map layer:** live wind arrows and buoy sea heights on the chart.
-- **Catch log (Log tab):** one tap logs a catch with the conditions captured automatically: water temperature, depth, tide stage, current, waves, wind, water color, light and moon. It then shows your patterns, how today compares, and "then vs now" at any past catch. Photos are stripped of their location data. Exports to CSV.
+- **Catch log (Log tab):** one tap logs a catch with the conditions captured automatically: water temperature, depth, tide stage, current, waves, wind, water color, light and moon. It then shows your patterns, how today compares, and "then vs now" at any past catch. Each catch also records its CDFW fishing block number (the number logbooks and fish tickets ask for). Photos are stripped of their location data. Exports to CSV.
 - **Mexican waters:** the U.S.–Mexico treaty line is drawn on the chart, and tapping south of it says you need a Mexican fishing license and boat permit. Temperatures, water color and currents run south to Isla San Martín; NOAA charts and NWS forecasts stop at the border.
 - **Privacy:** no accounts, no tracking, no cookies. Marks, routes, tracks and the catch log stay on the phone; "Hide my stuff" hides them for screenshots. Backup and restore to a file, and import GPX from other plotters. See `web/privacy.html`.
 - **Tap anywhere** for:
@@ -35,6 +35,7 @@ A phone-first fishing chart for Southern California and northern Baja: from Newp
   - current, water temperature and water color
   - distance and bearing from Dana Point, Oceanside, Mission Bay or Point Loma
 - **Navigation-style tools:**
+  - **➤ Go to:** from any spot, mark or tapped point: big bearing, distance and ETA from the phone's GPS, with steer-left/right, a line to the target, an arrival alert, and the screen kept awake. It keeps going if the app is closed and reopened.
   - **Route and ruler:** tap out a run to get each leg's distance and bearing, the total and the run time at your speed. Save routes and export them as GPX.
   - **Track recording:** logs a drift or a run with distance, time and speed, and exports GPX. It records while the app is open on screen; background recording comes with the iPhone app.
   - **Spots:** one tap on 📍 saves your GPS position (or the crosshair) with a name and an icon. Paste spots from a text or email in any common format, import GPX, KML or CSV files, and share spots by link (the spots ride inside the link; nothing is uploaded). Export GPX for a plotter.
@@ -54,6 +55,8 @@ web/                  the app (static files; works on any HTTPS host)
   data/now.json       latest buoy waves, wind and water temperature (every 2 hours, not committed)
   data/structure.json charted wrecks, reefs, rocks, obstructions and bottom samples (static; pipeline/static_layers.py)
   data/mpa.json       CDFW marine protected areas (static; pipeline/static_layers.py)
+  data/blocks.json    CDFW commercial fishing blocks, ds3204 (static; pipeline/static_layers.py)
+  data/history.json   the last 6 days of satellite maps and breaks (every 2 hours, not committed; loaded only when the slider is used)
   privacy.html        what stays on the phone and what the app asks NOAA, NWS and GitHub for
   data/spots.json     public fishing spots and harbors
 pipeline/             NOAA download + temperature/chlorophyll model + currents (Python)
@@ -123,7 +126,7 @@ cd pipeline && python3 check.py --dry      # run the publish checks on web/data
 ## Data and credits
 
 - **Charts, wrecks, rocks and bottom samples:** NOAA Office of Coast Survey (Chart Display Service, ENC Direct to GIS).
-- **Marine protected areas:** California Department of Fish and Wildlife (ds582).
+- **Marine protected areas and fishing blocks:** California Department of Fish and Wildlife (ds582, ds3204).
 - **Relief, depth tools and tapped depths:** NOAA NCEI DEM Global Mosaic.
 - **Sea surface temperature:** NOAA CoastWatch ACSPO L3S and NASA JPL MUR.
 - **Buoys:** NOAA NDBC and Scripps CDIP.

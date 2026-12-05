@@ -71,7 +71,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* bottom sheet: closed (tabs peek), half (52% of the screen) or full; drag the handle or tabs, or pull down from the top of the list */
 #sheet { position: fixed; z-index: 1000; left: 0; right: 0; bottom: 0; height: 88vh; height: 88dvh; background: var(--panel); color: var(--ink);
   border-radius: 18px 18px 0 0; box-shadow: 0 -6px 24px rgba(5, 20, 40, .25); display: flex; flex-direction: column;
-  transform: translateY(calc(100% - 64px - var(--safe-b))); transition: transform .28s cubic-bezier(.2, .8, .2, 1); padding-bottom: var(--safe-b); will-change: transform; }
+  transform: translateY(calc(100% - 76px - var(--safe-b))); transition: transform .28s cubic-bezier(.2, .8, .2, 1); padding-bottom: var(--safe-b); will-change: transform; }
 #sheet[data-state="half"] { transform: translateY(calc(100% - 52vh)); transform: translateY(calc(100% - 52dvh)); }
 #sheet[data-state="full"] { transform: none; }
 #sheet.dragging { transition: none; }
@@ -81,6 +81,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #sheetClose { position: absolute; right: 8px; top: 2px; width: 40px; height: 40px; border: 0; border-radius: 20px; background: var(--chip); color: var(--ink); display: grid; place-items: center; z-index: 2; }
 #sheetClose svg { width: 24px; height: 24px; }
 #sheet[data-state="closed"] #sheetClose { display: none; }
+#sheet[data-state="closed"] #grab { height: 24px; }   /* closed: the handle and the whole tab row show */
+#sheet[data-state="closed"] .panel { visibility: hidden; }   /* and nothing peeks out below the tabs */
 .tabs { flex: none; display: flex; gap: 2px; padding: 0 6px 6px; border-bottom: 1px solid var(--line); touch-action: none; }
 .tabs button { flex: 1; min-height: 40px; border: 0; border-radius: 10px; background: none; font-size: 14px; color: var(--sub); padding: 0 2px; }
 .tabs button.on { background: var(--chip); color: var(--ink); font-weight: 600; }
@@ -313,3 +315,25 @@ details.more summary::-webkit-details-marker { display: none; }
 .borderlbl { display: inline-block; font: 800 11.5px/1 system-ui, sans-serif; color: #7c2d12; background: rgba(255, 255, 255, .9); border: 1.5px solid #b45309; border-radius: 7px; padding: 3px 7px; white-space: nowrap; }
 .mxrow { margin: 6px 0 4px; padding: 7px 10px; border-radius: 10px; background: #fff4d6; color: #4a3000; font-size: 14px; border: 1px solid #f2c94c; }
 @media (prefers-color-scheme: dark) { .mxrow { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } }
+
+/* v0.6 navigation and blocks */
+#navbar { position: fixed; z-index: 960; left: 0; right: 0; top: calc(52px + var(--safe-t)); background: #0b2239; color: #fff; padding: 8px 12px 10px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .35); border-bottom: 2px solid #ff00c8; }
+.navtop { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.navtop .navarrow { color: #ff5cdc; font-size: 18px; } .navtop strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#navEnd { min-height: 38px; padding: 0 16px; border: 0; border-radius: 19px; background: #fff; color: #0b2239; font-weight: 800; font-size: 15px; }
+.navnums { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin: 6px 0 4px; text-align: center; }
+.navnums .nb { display: grid; } .navnums b { font-size: 32px; line-height: 1.05; font-variant-numeric: tabular-nums; letter-spacing: -.5px; }
+.navnums small { font-size: 11px; font-weight: 700; letter-spacing: .6px; color: #b9cbe0; }
+.navsub { text-align: center; font-size: 15px; color: #e6eef8; } .navsub b { color: #ffd23f; }
+body.navigating #modes, body.navigating #legend { display: none; }
+body.navigating #tools { top: calc(196px + var(--safe-t)); }
+#readout .btn.go { background: #ff00c8; color: #fff; }
+.blk { display: inline-block; font: 800 12px/1 system-ui, sans-serif; color: #0b2239; background: rgba(255, 255, 255, .85); border: 1px solid #1e293b; border-radius: 6px; padding: 2px 5px; }
+@media (min-width: 900px) { #navbar { left: 390px; right: 70px; border-radius: 0 0 14px 14px; } body.navigating #tools { top: calc(140px + var(--safe-t)); } }
+#dayBar { position: fixed; z-index: 890; left: 10px; right: 64px; bottom: calc(86px + var(--safe-b)); display: flex; align-items: center; gap: 10px; background: var(--panel); color: var(--ink);
+  border-radius: 24px; box-shadow: var(--shadow); padding: 6px 14px 6px 6px; max-width: 520px; }
+#dayPlay { flex: none; width: 42px; height: 42px; border-radius: 21px; border: 0; background: #0b2239; color: #fff; font-size: 17px; }
+#daySlider { flex: 1; min-width: 60px; accent-color: #1d6fe0; height: 30px; }
+#dayLabel { flex: none; font-weight: 800; font-size: 14px; white-space: nowrap; }
+@media (min-width: 900px) { #dayBar { left: 400px; bottom: 20px; } }
