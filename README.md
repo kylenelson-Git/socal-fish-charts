@@ -131,7 +131,7 @@ python3 tools/test_high_spots.py http://127.0.0.1:8000/          # high-spot fin
 2. **Before charging anyone.** Employer approval for the side business, an LLC, and the paid data moved behind a server (Cloudflare Worker + RevenueCat, so one subscription covers the web and the iPhone app). Today every data file is public on GitHub Pages, so a lock inside the app alone would be easy to get around; the repository should go private too.
 3. **iPhone app.** Wrap the same app with Capacitor. Add background track recording, alerts (for example "the 64°F break moved within 10 nm of Dana Point") and a home-screen widget.
 4. **More verified public spots** and Mexican waters spots.
-5. **Current forecasts.** Add NOAA's West Coast ocean forecast model (72 hours) next to the measured radar current.
+5. **Forecasts: tested, not shipped.** NOAA's West Coast forecast model (WCOFS, 72 hours) was scored against a month of buoys and radar (Nov 5–Dec 3, 2026): it didn't beat "same as today". Water temperature 1 day ahead: 0.60°F typical miss with the model's predicted change vs 0.37°F for today's reading. Current direction (uphill or downhill) 1 day ahead: today's radar right 89% of the time, the model 61%. So today's map and today's radar arrows are the best guess for tomorrow. `tools/check_wcofs_temps.py` and `tools/check_wcofs_currents.py` re-run the test; worth repeating in spring and summer upwelling.
 6. **Subscriptions.**
    - Web checkout and in-app purchase through RevenueCat; `CFG.paywall` in `web/app.js` is the switch.
    - The free/paid split is still to be decided (one option: chart, bottom, tides, weather, spots and the catch log free; buoy-tuned temps, breaks, currents, water color and catch patterns paid).
