@@ -1,0 +1,3 @@
+node_modules/
+# made by `npx cap add ios` + scripts/ios-setup.sh on each build (see README); commit it once the app needs hand edits in Xcode
+ios/

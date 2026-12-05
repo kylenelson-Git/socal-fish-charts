@@ -1,0 +1,83 @@
+# The iPhone app: builds the Capacitor shell around web/ for the iOS simulator, opens it on a simulated iPhone and saves
+# screenshots and the app's console log (Actions > this run > Artifacts > iphone-screenshots).
+# No Apple account or signing is needed for this step; TestFlight uploads come later, with App Store Connect keys as secrets.
+# Runs on GitHub's Xcode 27 Mac runners, free while the repo is public (a private repo uses Mac minutes 10x faster).
+name: iPhone app build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['mobile/**', 'web/native.js', '.github/workflows/ios.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Tools on this runner
+        run: |
+          sw_vers; xcodebuild -version; node --version
+          xcrun simctl list runtimes | grep -i ios || true
+
+      - name: Install Capacitor
+        working-directory: mobile
+        run: npm install --no-audit --no-fund && npx cap --version
+
+      - name: Make the Xcode project
+        working-directory: mobile
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          npx cap add ios
+          bash scripts/ios-setup.sh
+          npx cap sync ios
+
+      - name: Build for the simulator
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 \
+            || { grep -E "error:" build.log | head -40; tail -60 build.log; exit 1; }
+          grep -cE "warning:" build.log | xargs echo "warnings:"; tail -3 build.log
+
+      - name: Open it on a simulated iPhone
+        run: bash mobile/scripts/sim-shots.sh mobile/ios/App/build shots
+
+      - name: What the app logged
+        if: always()
+        run: |
+          {
+            echo "## iPhone simulator run"
+            echo
+            if [ -f shots/console.txt ]; then
+              echo "Console lines: $(wc -l < shots/console.txt | tr -d ' '); errors and warnings:"
+              echo '```'
+              grep -iE "error|warn|exception|unhandled" shots/console.txt | head -40 || echo "(none)"
+              echo '```'
+            else
+              echo "No console log (the app didn't start)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp mobile/ios/App/build.log shots/ 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone-screenshots
+          path: shots/
+          if-no-files-found: warn
+          retention-days: 30

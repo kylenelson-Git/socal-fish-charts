@@ -1,0 +1,25 @@
+{
+  "name": "socal-fish-charts-iphone",
+  "version": "0.6.6",
+  "private": true,
+  "description": "The iPhone app: a Capacitor shell around ../web, built and tested on GitHub's Mac runners (.github/workflows/ios.yml).",
+  "scripts": {
+    "ios:add": "cap add ios && bash scripts/ios-setup.sh && cap sync ios",
+    "ios:sync": "cap sync ios",
+    "ios:open": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/browser": "^9.0.0",
+    "@capacitor/core": "^9.1.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/ios": "^9.1.0",
+    "@capacitor/share": "^9.0.0",
+    "@capacitor/status-bar": "^9.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

@@ -5,7 +5,7 @@ VIEWS = [("gray_ptloma", "gray", None, 32.70, -117.275, 14), ("halibut_os", None
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        ctx = await b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
         pg = await ctx.new_page(); fails = []
         pg.on("requestfailed", lambda r: fails.append(r.url[:90] + " " + (r.failure or "")))
         await pg.goto(URL); await pg.wait_for_selector("body[data-ready='1']", timeout=20000)

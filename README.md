@@ -52,6 +52,7 @@ Not for navigation.
 ```
 web/                  the app (static files; works on any HTTPS host)
   index.html, app.css, app.js, sw.js (offline), manifest.webmanifest, icons/
+  native.js           iPhone app only (does nothing on the website): live data, offline tiles, share sheet, in-app browser, app files
   depth.js            reads NOAA depth tiles (16-bit TIFF, LZW) and traces contours: no libraries
   vendor/leaflet.*    map library, bundled so the app works offline
   data/app.json       water temperature, color and lines (rebuilt every 2 hours; the committed copy is only a fallback)
@@ -78,7 +79,10 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   big_export.py, b_text.py, make_app_data.py
 .github/workflows/daily.yml       rebuilds all data every 2 hours (tries hourly at :17, skips while the live data is under 100 minutes old), runs the publish gate, then publishes the app
 .github/workflows/keepalive.yml   keeps the schedule running (GitHub pauses schedules after 60 days without commits)
-tools/                headless-browser tests
+.github/workflows/ios.yml         builds the iPhone app on a Mac runner and runs it on a simulated iPhone (screenshots under the run's Artifacts)
+mobile/               the iPhone app: a Capacitor shell around web/ (see "iPhone app" below)
+  capacitor.config.json, package.json, assets/ (icon, launch screen), scripts/ios-setup.sh, scripts/sim-shots.sh
+tools/                headless-browser tests; make_app_icons.py redraws the iPhone icon and launch screen from web/icons/icon-512.png
 ```
 
 ## Go live on GitHub Pages (free)
@@ -123,13 +127,24 @@ python3 tools/test_v063_seen_privacy.py http://127.0.0.1:8000/    # What you saw
 python3 tools/test_v062_feedback_refresh.py http://127.0.0.1:8000/ # feedback (send, offline queue, share fallback), refresh, offline tides
 python3 tools/test_v061_labels_other.py http://127.0.0.1:8000/index.html  # zoom labels, Other… fish, rockfish tip
 python3 tools/test_high_spots.py http://127.0.0.1:8000/          # high-spot finder vs the named fathom spots, plus reef screenshots
+python3 tools/test_native_sim.py http://127.0.0.1:8000/          # the iPhone app's paths with a stand-in for the native side: live data, offline tiles, saved copy, share sheet
 ```
+
+## iPhone app
+
+`mobile/` wraps the same `web/` folder in a native iPhone app with [Capacitor](https://capacitorjs.com) 9. No Mac is needed: GitHub's Mac runners build it.
+
+- **Build and look at it:** Actions › *iPhone app build* › Run workflow (it also runs when `mobile/` or `web/native.js` changes). It builds for the iOS simulator, opens the app on a simulated iPhone and saves screenshots and the app's console log under the run's Artifacts. Free while the repository is public; a private repository spends Mac minutes 10 times faster.
+- **What changes inside the app** (`web/native.js`; the website ignores it): there's no service worker on iPhone, so data comes from the live site (with the last good copy kept for no-signal days), map and depth tiles are kept as you look at them or tap *Save offline*, exports and shares open the iPhone share sheet, links open in an in-app browser, and marks, routes, tracks, the catch log and photos are also saved as files inside the app (iOS can clear an app's web storage when the phone is full; the files come back by themselves and ride along in the iPhone backup).
+- **On a Mac** (optional): `cd mobile && npm install && npm run ios:add && npm run ios:open`. `ios/` is rebuilt each time by `npx cap add ios` + `scripts/ios-setup.sh` (name, permission messages, icon, launch screen, iPhone only, version from `web/app.js`); commit it once the app needs edits made in Xcode.
+- **Placeholders to settle before the App Store:** the bundle ID `com.socalfishcharts.app` (pick it when registering the app under the LLC's Apple account; it can't change after the first upload) and the home-screen name "Fish Charts" (the App Store name is set separately).
+- **Next:** TestFlight uploads from the same workflow (App Store Connect API key as repository secrets, after Apple Developer enrollment), then background track recording, alerts and a widget. Apple can reject apps that are just a website in a wrapper, so the native extras (offline packs, saved copy, share sheet, then tracks in the background, alerts, widget) are what make the case at review.
 
 ## Roadmap
 
 1. **Beta (now).** The free link is out with fishing friends; the in-app feedback form collects bugs and ideas (connect it to an inbox with a Web3Forms key in `CFG.feedbackKey`).
 2. **Before charging anyone.** Employer approval for the side business, an LLC, and the paid data moved behind a server (Cloudflare Worker + RevenueCat, so one subscription covers the web and the iPhone app). Today every data file is public on GitHub Pages, so a lock inside the app alone would be easy to get around; the repository should go private too.
-3. **iPhone app.** Wrap the same app with Capacitor. Add background track recording, alerts (for example "the 64°F break moved within 10 nm of Dana Point") and a home-screen widget.
+3. **iPhone app.** Groundwork done (see "iPhone app" above): the Capacitor shell builds and runs on a simulated iPhone, with offline tiles and a saved copy of personal data. Next: TestFlight, background track recording, alerts (for example "the 64°F break moved within 10 nm of Dana Point") and a home-screen widget.
 4. **More verified public spots** and Mexican waters spots.
 5. **Forecasts: tested, not shipped.** NOAA's West Coast forecast model (WCOFS, 72 hours) was scored against a month of buoys and radar (Nov 5–Dec 3, 2026): it didn't beat "same as today". Water temperature 1 day ahead: 0.60°F typical miss with the model's predicted change vs 0.37°F for today's reading. Current direction (uphill or downhill) 1 day ahead: today's radar right 89% of the time, the model 61%. So today's map and today's radar arrows are the best guess for tomorrow. `tools/check_wcofs_temps.py` and `tools/check_wcofs_currents.py` re-run the test; worth repeating in spring and summer upwelling.
 6. **Subscriptions.**

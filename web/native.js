@@ -1,0 +1,106 @@
+/* SoCal Fish Charts: iPhone app support (Capacitor). On the website this file does nothing.
+
+   Inside the app the page is served from the app itself (capacitor://localhost), where iOS runs no service worker, so this file
+   does the service worker's jobs:
+   - data files come from the live site (rebuilt every 2 hours); the last good copy is kept for no-signal days offshore, and the
+     copy that shipped with the app is the last resort;
+   - map and depth tiles are kept as you look at them (or when you tap Save offline) and reused without a connection.
+   It also adds what an app can do and a web page can't: the iPhone share sheet for exports, links in an in-app browser instead of
+   replacing the app, light status-bar text on the navy header, and files inside the app for app.js's saved copy of your marks and log.
+   Plugins are called through Capacitor's built-in bridge (Capacitor.nativePromise), so the page needs no build step. */
+(() => {
+  'use strict';
+  const C = window.Capacitor;
+  const on = !!(C && typeof C.isNativePlatform === 'function' && C.isNativePlatform() && typeof C.nativePromise === 'function');
+  const N = window.SFCN = { on };
+  if (!on) return;
+
+  const SITE = N.site = 'https://kylenelson-git.github.io/socal-fish-charts/';
+  const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov'], MAX_TILES = 4000, DATA_WAIT = 9000;
+  const call = N.call = (plugin, method, opts = {}) => C.nativePromise(plugin, method, opts);
+  document.documentElement.classList.add('native');
+
+  // ---------- a small store for downloaded files (IndexedDB). iOS may clear it when the phone is full, so only things that can be
+  // downloaded again live here; spots and the log get real files below.
+  let dbP = null;
+  const db = () => dbP || (dbP = new Promise((res, rej) => {
+    const r = indexedDB.open('sfc-native', 1);
+    r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('data', { keyPath: 'u' }); d.createObjectStore('tiles', { keyPath: 'u' }).createIndex('t', 't'); };
+    r.onsuccess = () => res(r.result); r.onerror = () => { dbP = null; rej(r.error); };
+  }));
+  const req = rq => new Promise((res, rej) => { rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); });
+  async function get(store, u) { try { const d = await db(); return await req(d.transaction(store).objectStore(store).get(u)); } catch (e) { return null; } }
+  async function put(store, u, b) { try { const d = await db(); await req(d.transaction(store, 'readwrite').objectStore(store).put({ u, b, t: Date.now() })); return true; } catch (e) { return false; } }
+  let puts = 0;
+  async function trim() {   // over the limit: the oldest tiles go first
+    try {
+      const d = await db(), s = d.transaction('tiles', 'readwrite').objectStore('tiles');
+      let extra = (await req(s.count())) - MAX_TILES; if (extra <= 0) return;
+      const cur = s.index('t').openCursor();
+      cur.onsuccess = () => { const c = cur.result; if (c && extra-- > 0) { c.delete(); c.continue(); } };
+    } catch (e) { /* storage trouble: tiles just download again */ }
+  }
+  N.tileCount = async () => { try { const d = await db(); return await req(d.transaction('tiles').objectStore('tiles').count()); } catch (e) { return 0; } };
+
+  // ---------- network: the service worker's jobs
+  const net = window.fetch.bind(window);
+  const saved = (b, t) => new Response(b, { status: 200, headers: { 'Content-Type': b.type || 'application/octet-stream', 'X-SFC-Saved': String(t || '') } });
+  async function dataFile(rel, init) {   // newest from the live site, else the last good copy, else the one that shipped with the app
+    const u = SITE + rel, ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), DATA_WAIT);
+    try {
+      const r = await net(u, { ...(init || {}), signal: ctl.signal });
+      if (r.ok) { r.clone().blob().then(b => put('data', u, b)).catch(() => {}); return r; }
+    } catch (e) { /* no signal, or too slow to wait for */ } finally { clearTimeout(timer); }
+    const hit = await get('data', u); if (hit) return saved(hit.b, hit.t);
+    return net(rel, init);
+  }
+  async function tile(input, init, u) {   // the saved copy first (charts and relief barely change), else download it and keep it
+    const hit = await get('tiles', u); if (hit) return saved(hit.b, hit.t);
+    const r = await net(input, init);
+    if (r.ok && r.type !== 'opaque') r.clone().blob().then(b => put('tiles', u, b)).then(ok => { if (ok && ++puts % 200 === 0) trim(); }).catch(() => {});
+    return r;
+  }
+  window.fetch = function (input, init) {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.href : input && input.url;
+    const method = String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
+    if (!u || method !== 'GET') return net(input, init);
+    const rel = u.replace(/^\.\//, '');
+    if (/^data\/[\w.-]+$/.test(rel)) return dataFile(rel, init);
+    let host = ''; try { host = new URL(u, location.href).hostname; } catch (e) { /* not a URL */ }
+    if (TILE_HOSTS.includes(host) && !/\/identify\b/.test(u)) return tile(input, init, u);
+    return net(input, init);
+  };
+
+  // ---------- files inside the app ("DATA" is the app's Documents folder: part of the iPhone's own backup, never shown to anyone else)
+  const D = 'DATA';
+  N.write = (path, text) => call('Filesystem', 'writeFile', { path, data: text, directory: D, encoding: 'utf8', recursive: true });
+  N.read = path => call('Filesystem', 'readFile', { path, directory: D, encoding: 'utf8' }).then(r => r.data);
+  N.list = path => call('Filesystem', 'readdir', { path, directory: D }).then(r => (r.files || []).map(f => typeof f === 'string' ? f : f.name));
+  N.remove = path => call('Filesystem', 'deleteFile', { path, directory: D });
+  N.rename = (from, to) => call('Filesystem', 'rename', { from, to, directory: D, toDirectory: D });
+
+  // ---------- the share sheet (an export goes through a temporary file); resolves false if you close it without sharing
+  N.share = async ({ title, text, url, file }) => {
+    const o = { title, dialogTitle: title };
+    if (text) o.text = text;
+    if (url) o.url = url;
+    if (file) o.files = [(await call('Filesystem', 'writeFile', { path: 'share/' + file.name, data: file.text, directory: 'CACHE', encoding: 'utf8', recursive: true })).uri];
+    try { await call('Share', 'share', o); return true; } catch (e) { if (/cancel/i.test(String((e && e.message) || e))) return false; throw e; }
+  };
+  N.open = url => call('Browser', 'open', { url }).catch(() => { location.href = url; });
+
+  // ---------- links: web pages open in an in-app browser with a Done button, instead of replacing the app with no way back
+  document.addEventListener('click', e => {
+    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null; if (!a) return;
+    const href = a.getAttribute('href') || '';
+    if (!href || href[0] === '#' || /^(javascript|blob|data):/i.test(href) || a.hasAttribute('download')) return;
+    let u; try { u = new URL(href, location.href); } catch (x) { return; }
+    if (u.protocol === location.protocol && u.host === location.host) {   // one of the app's own pages
+      if (/\.html$/.test(u.pathname) && !/\/index\.html$/.test(u.pathname)) { e.preventDefault(); N.open(SITE + u.pathname.replace(/^\//, '') + u.hash); }   // the privacy page: the live copy
+      return;
+    }
+    if (/^https?:$/.test(u.protocol)) { e.preventDefault(); N.open(u.href); }
+  }, true);
+
+  call('StatusBar', 'setStyle', { style: 'DARK' }).catch(() => {});   // "DARK" means a dark background: white clock and battery
+})();

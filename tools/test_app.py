@@ -6,7 +6,7 @@ async def run():
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
         out = {}
         for name, vp, mobile in (("m", {"width": 390, "height": 844}, True), ("d", {"width": 1280, "height": 860}, False)):
-            ctx = await b.new_context(viewport=vp, device_scale_factor=2, is_mobile=mobile, has_touch=mobile)
+            ctx = await b.new_context(service_workers="block", viewport=vp, device_scale_factor=2, is_mobile=mobile, has_touch=mobile)
             pg = await ctx.new_page(); errs = []
             pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
             pg.on("console", lambda m: errs.append(m.type + " " + m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)

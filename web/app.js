@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.6.5 — Leaflet app.
+/* SoCal Fish Charts v0.6.6 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.6.5';
+const VERSION = '0.6.6';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -19,6 +19,7 @@ const CFG = {
   tides: { 'Dana Point Harbor': ['TWC0419', 'San Clemente'], 'Oceanside Harbor': ['TWC0419', 'San Clemente'],
     'Mission Bay': ['TWC0413', 'Quivira Basin, Mission Bay'], 'Point Loma': ['TWC0405', 'Point Loma'] },
 };
+const NATIVE = !!(window.SFCN && window.SFCN.on);   // inside the iPhone app (see native.js): live data, offline tiles and the share sheet come from there
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = {
@@ -36,7 +37,13 @@ const bearing = (a, b) => { const r = Math.PI / 180, y = Math.sin((b.lng - a.lng
 const brg3 = v => String((Math.round(v) % 360 + 360) % 360).padStart(3, '0');
 const fmtDur = sec => { const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; };
 const fmtHM = hours => { if (!Number.isFinite(hours)) return '—'; const m = Math.round(hours * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
-function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+function download(name, text, type) {
+  if (NATIVE) {   // an <a download> does nothing inside the iPhone app: the share sheet saves it to Files or sends it on
+    SFCN.share({ title: name, file: { name, text } }).catch(() => toast('Couldn’t open the share sheet. Try again, or use the website version.', 5000));
+    return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
 const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="SoCal Fish Charts" xmlns="http://www.topografix.com/GPX/1/1">\n${body}\n</gpx>\n`;
 const fileSafe = s => String(s).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'export';
 
@@ -105,10 +112,23 @@ const ExportLayer = L.TileLayer.extend({
     return `${o.base}?bbox=${a.x.toFixed(1)},${b.y.toFixed(1)},${b.x.toFixed(1)},${a.y.toFixed(1)}&bboxSR=3857&imageSR=3857`
       + `&size=${s.x * DPR},${s.y * DPR}${o.dpi ? `&dpi=${96 * DPR}` : ''}&format=png${o.extra || ''}&f=image`;
   },
+  // iPhone app: no service worker there, so tiles load through fetch, where native.js keeps a copy for no-signal days
+  createTile(c, done) {
+    if (!NATIVE) return L.TileLayer.prototype.createTile.call(this, c, done);
+    const t = document.createElement('img'); t.alt = ''; t.setAttribute('role', 'presentation');
+    fetch(this.getTileUrl(c), { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+      .then(b => {
+        if (t.getAttribute('src') === L.Util.emptyImageUrl) return;   // Leaflet dropped this tile while it was loading
+        t.onload = () => done(null, t); t.onerror = () => done(new Error('tile'), t); t.src = t._blob = URL.createObjectURL(b);
+      })
+      .catch(e => done(e, t));
+    return t;
+  },
 });
 // crossOrigin: NOAA allows CORS, and CORS responses (unlike opaque ones) cost the offline cache only their real size
 const relief = new ExportLayer('', { base: CFG.relief, extra: '&renderingRule=' + RR, pane: 'relief', tileSize: 256, maxZoom: 17, maxNativeZoom: 16, crossOrigin: true, attribution: 'Relief and depths: NOAA NCEI' });
 const chart = new ExportLayer('', { base: CFG.chart, dpi: true, pane: 'chart', tileSize: 512, maxZoom: 17, maxNativeZoom: 17, crossOrigin: true, attribution: 'Chart: NOAA Office of Coast Survey · not for navigation' });
+if (NATIVE) for (const l of [relief, chart]) l.on('tileunload', e => { if (e.tile._blob) { URL.revokeObjectURL(e.tile._blob); e.tile._blob = null; } });
 relief.addTo(map); chart.addTo(map);
 
 // ---------- state ----------
@@ -838,7 +858,7 @@ $('#btnLocate').onclick = () => {
 
 // ---------- offline: save the tiles for this view (cached by the service worker) ----------
 $('#btnOffline').onclick = async () => {
-  if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) { toast('Offline saving starts working after the app is installed or reloaded once.', 4000); return; }
+  if (!NATIVE && (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller)) { toast('Offline saving starts working after the app is installed or reloaded once.', 4000); return; }
   const z0 = map.getZoom(), z1 = Math.min(z0 + 2, 16), b = map.getBounds(), jobs = [];
   const layers = S.mode === 'chart' ? [chart] : S.chartOp > 0 ? [relief, chart] : [relief];
   for (let z = z0; z <= z1; z++) {
@@ -876,7 +896,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const fb = 'Got an idea or found a bug? Tap “beta” at the top, or Send feedback at the bottom of Layers and Today. It goes straight to the developer.';
   const saw = 'Log what you actually saw (current, water temp, color) with a catch, or tap 👁 No fish, just conditions. Your log shows how often the app’s current matched.';
   const hs = '⛰️ High-spot finder: tap 🪨 Rocks & structure and zoom in. ▲ marks rock piles, pinnacles and humps with the top’s depth and how far it rises; purple shades steep edges.';
-  if (seen && seen !== VERSION) setTimeout(() => toast('New: ' + hs + (['0.6.3', '0.6.4'].includes(seen) ? '' : seen === '0.6.2' ? ' ' + saw : ' ' + saw + ' ' + fb), 10000), 1800); }
+  if (seen && seen !== VERSION && seen !== '0.6.5') setTimeout(() => toast('New: ' + hs + (['0.6.3', '0.6.4'].includes(seen) ? '' : seen === '0.6.2' ? ' ' + saw : ' ' + saw + ' ' + fb), 10000), 1800); }
 
 // ---------- panel ----------
 const sheetEl = $('#sheet');
@@ -1343,6 +1363,53 @@ const DB = (() => {
   return { all: () => run('log', 'readonly', s => s.getAll()), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
     photo: id => run('photos', 'readonly', s => s.get(id)), putPhoto: (id, b) => run('photos', 'readwrite', s => s.put(b, id)), delPhoto: id => run('photos', 'readwrite', s => s.delete(id)) };
 })();
+// ---------- iPhone app: a saved copy of everything personal, in the app's own files ----------
+// iOS can clear an app's web storage when the phone runs low on space. So the iPhone app also keeps marks, routes, tracks, the catch
+// log and its photos as files inside the app (they ride along in the iPhone's own backup; nobody else can see them), and brings them
+// back by itself if the web storage ever comes up empty. On the website none of this runs.
+const MIRROR = 'mine/backup.json', MIRROR_PH = 'mine/photos';
+let mirrorReady = false, mirrorT = null, mirrorBusy = false, mirrorLast = 0;
+function mirrorSoon(ms = 2500) { if (!NATIVE) return; clearTimeout(mirrorT); mirrorT = setTimeout(mirrorNow, ms); }
+async function mirrorNow() {
+  clearTimeout(mirrorT); mirrorT = null;
+  if (!NATIVE || !mirrorReady || mirrorBusy) { if (NATIVE) mirrorSoon(); return; }
+  mirrorBusy = true;
+  try {
+    const log = await DB.all().catch(() => null); if (!log) return;   // never replace the copy with nothing because the database didn't open
+    const have = new Set(await SFCN.list(MIRROR_PH).catch(() => [])), need = new Set();
+    for (const e of log) {
+      if (!e.photo) continue; const f = e.photo + '.txt'; need.add(f); if (have.has(f)) continue;
+      const b = await DB.photo(e.photo).catch(() => null); if (b) await SFCN.write(`${MIRROR_PH}/${f}`, await blobToData(b));
+    }
+    for (const f of have) if (!need.has(f)) SFCN.remove(`${MIRROR_PH}/${f}`).catch(() => {});
+    const n = marks.length + routes.length + tracks.length + log.length;
+    if (mirrorLast >= 3 && n < mirrorLast / 2) await SFCN.remove(MIRROR + '.prev').catch(() => {}).then(() => SFCN.rename(MIRROR, MIRROR + '.prev')).catch(() => {});   // big drop: keep the previous copy too
+    await SFCN.write(MIRROR, JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log }));
+    mirrorLast = n; store.set('mirrorT', Date.now());
+  } catch (e) { console.warn('saved copy', e); mirrorSoon(30000); }
+  finally { mirrorBusy = false; }
+}
+async function mirrorCheck() {   // at start-up, before anything is written over the copy
+  if (!NATIVE || mirrorReady) return;
+  try {
+    const txt = store.get('mirrorT', 0) ? null : await SFCN.read(MIRROR).catch(() => null);   // no marker: first run, or iOS cleared web storage
+    const d = txt ? JSON.parse(txt) : null, has = k => Array.isArray(d && d[k]) && d[k].length;
+    if (d && (has('marks') || has('routes') || has('tracks') || has('log'))) {
+      const photos = {};
+      for (const e of Array.isArray(d.log) ? d.log : []) if (e && typeof e.photo === 'string') { const ph = await SFCN.read(`${MIRROR_PH}/${e.photo}.txt`).catch(() => null); if (ph) photos[e.photo] = ph; }
+      d.photos = photos;
+      await restoreFile(new File([JSON.stringify(d)], 'saved-copy.json', { type: 'application/json' }));
+      toast('Your spots and catch log came back from the copy saved inside the app.', 6000);
+    }
+    const log = await DB.all().catch(() => []); mirrorLast = marks.length + routes.length + tracks.length + log.length;
+  } catch (e) { console.warn('saved copy check', e); }
+  mirrorReady = true; mirrorSoon(500);
+}
+if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedules a fresh copy
+  const set0 = store.set; store.set = (k, v) => { const ok = set0.call(store, k, v); if (k === 'marks' || k === 'routes' || k === 'tracks') mirrorSoon(); return ok; };
+  for (const k of ['put', 'del', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
+  document.addEventListener('visibilitychange', () => { if (document.hidden && mirrorT) mirrorNow(); });   // leaving the app: write now
+}
 const SPECIES = ['Yellowtail', 'Calico bass', 'Sand bass', 'White seabass', 'Halibut', 'Sheephead', 'Rockfish', 'Lingcod', 'Sculpin', 'Bonito', 'Barracuda',
   'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Dorado', 'Striped marlin', 'Wahoo', 'Whitefish', 'Lobster'];
 // a typed fish that matches a known one (any capitalization) becomes that one, so "bonito" and "Bonito" count together in Patterns
@@ -1655,7 +1722,9 @@ $('#logCsv').onclick = () => {
 
 // ---------- backup, restore and GPX import ----------
 const blobToData = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
-const dataToBlob = async s => (await fetch(s)).blob();
+// decoded here, not with fetch(data:…): the page's security policy only lets fetch reach the app's own servers, which made restoring a backup with photos fail
+const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exec(s) || [])[1] || 'application/octet-stream', bin = atob(s.slice(c + 1)), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type }); };
 async function backupAll() {
   toast('Building your backup…', 0);
   const log = await DB.all().catch(() => []), photos = {};
@@ -2090,9 +2159,11 @@ const b64u = str => { let bin = ''; for (const x of new TextEncoder().encode(str
 const unb64u = str => new TextDecoder().decode(Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
 function shareSpots(list, label) {
   if (!list.length) { toast('No spots to share yet.'); return; }
-  const url = `${location.origin}${location.pathname}#spots=${b64u(JSON.stringify({ v: 1, s: list.slice(0, 300).map(m => [String(m.name || '').slice(0, 60), +(+m.lat).toFixed(5), +(+m.lon).toFixed(5), m.type || 'pin']) }))}`;
+  const url = `${NATIVE ? SFCN.site : location.origin + location.pathname}#spots=${b64u(JSON.stringify({ v: 1, s: list.slice(0, 300).map(m => [String(m.name || '').slice(0, 60), +(+m.lat).toFixed(5), +(+m.lon).toFixed(5), m.type || 'pin']) }))}`;
   const text = `${list.length === 1 ? `Fishing spot: ${label}` : `${list.length} fishing spots`} (SoCal Fish Charts). Open the link to add ${list.length === 1 ? 'it' : 'them'} to your map:`;
-  if (navigator.share) navigator.share({ title: list.length === 1 ? label : `${list.length} fishing spots`, text, url }).catch(() => {});
+  const title = list.length === 1 ? label : `${list.length} fishing spots`;
+  if (NATIVE) SFCN.share({ title, text, url }).catch(() => copy(`${text} ${url}`));
+  else if (navigator.share) navigator.share({ title, text, url }).catch(() => {});
   else copy(`${text} ${url}`);
 }
 $('#mineShare').onclick = () => {   // every spot in one link: make it a deliberate two-tap choice
@@ -2114,7 +2185,7 @@ function checkShared() {
   pendingShare = list;
   $('#siTitle').textContent = `${list.length} spot${list.length === 1 ? '' : 's'} shared with you`;
   $('#siList').innerHTML = list.slice(0, 8).map(x => `<li>${(TYPES[x.type] || TYPES.pin)[0]} ${esc(x.name || 'Spot')}<small>${esc(gps(L.latLng(x.lat, x.lon)))}</small></li>`).join('') + (list.length > 8 ? `<li>…and ${list.length - 8} more</li>` : '');
-  $('#siIos').hidden = !(navigator.standalone === false && /iPhone|iPad/.test(navigator.userAgent));
+  $('#siIos').hidden = NATIVE || !(navigator.standalone === false && /iPhone|iPad/.test(navigator.userAgent));
   $('#shareIn').hidden = false;
   fitTo(list.map(x => [x.lat, x.lon]));
 }
@@ -2140,6 +2211,7 @@ async function load() {
     console.error(e); $('#stamp').textContent = 'Couldn’t load today’s data';
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
   }
+  if (NATIVE) mirrorCheck();
 }
 // fresh data while the app stays open (NOAA data is rebuilt every 2 hours)
 let lastRefresh = Date.now();
@@ -2194,7 +2266,7 @@ function fbDevice() {
   const ua = navigator.userAgent, touchMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
   const dev = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || touchMac ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux|CrOS/.test(ua) ? 'Linux' : 'other';
   const ver = (ua.match(/OS (\d+)_(\d+)/) || []).slice(1).join('.') || (ua.match(/Android ([\d.]+)/) || [])[1] || '';
-  const how = matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'home-screen app'
+  const how = NATIVE ? 'iPhone app' : matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'home-screen app'
     : /Edg\//.test(ua) ? 'Edge' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'browser';
   return `${dev}${ver ? ' ' + ver : ''}, ${how}`;
 }
@@ -2244,7 +2316,8 @@ async function fbSend() {
   if (!CFG.feedbackKey) {   // no inbox connected: hand it to the phone's share menu
     const msg = `SoCal Fish Charts: ${kind}\n\n${text}\n\n${who ? 'From ' + who + '\n' : ''}App ${VERSION} · ${item.device} · ${item.screen}`;
     try {
-      if (navigator.share) await navigator.share({ title: 'SoCal Fish Charts feedback', text: msg });
+      if (NATIVE) { if (!await SFCN.share({ title: 'SoCal Fish Charts feedback', text: msg })) return; }
+      else if (navigator.share) await navigator.share({ title: 'SoCal Fish Charts feedback', text: msg });
       else { await navigator.clipboard.writeText(msg); toast('Copied. Paste it in a text or email to whoever sent you the app.', 6000); }
       fbClose(true);
     } catch (e) { /* share menu closed without sending: keep the message */ }
@@ -2267,6 +2340,10 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setTimeout(fbFlush, 8000); setTimeout(tidePrefetch, 12000);
 
 $('#ver').textContent = VERSION;
+if (NATIVE) {   // the iPhone app keeps its own saved copy, so the website's "add to home screen and back up" advice changes
+  document.documentElement.classList.add('native');
+  $('#backupNote').textContent = 'The iPhone app also keeps a copy of your spots and log in its own files, so they survive iOS clearing storage and come along in your iPhone backup. Backup files are for moving to another phone or a computer. They contain your exact spots, so keep them private.';
+}
 $('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the year of the data in its credit
 checkShared();
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens

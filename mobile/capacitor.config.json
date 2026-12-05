@@ -1,0 +1,14 @@
+{
+  "appId": "com.socalfishcharts.app",
+  "appName": "Fish Charts",
+  "webDir": "../web",
+  "backgroundColor": "#0b2239",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b2239",
+    "scrollEnabled": false
+  },
+  "plugins": {
+    "StatusBar": { "style": "DARK" }
+  }
+}
