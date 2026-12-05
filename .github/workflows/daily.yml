@@ -1,0 +1,76 @@
+# Rebuilds the water data from NOAA every day and publishes the app to GitHub Pages.
+# 20:34 UTC = 12:34 PM PST (1:34 PM in summer): by then NOAA has posted the previous day's satellite maps.
+name: Daily data and deploy
+on:
+  schedule:
+    - cron: "34 20 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      pages: ${{ steps.pages.outputs.on }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install numpy scipy pandas matplotlib
+      - name: Build today's water data
+        working-directory: pipeline
+        run: |
+          set +e
+          python3 fetch.py \
+            && python3 big_model.py \
+            && { if [ -f in/CHL_OK ]; then python3 big_chl.py || rm -f b_chl.pkl b_chl_comp.npy; fi; true; } \
+            && python3 big_export.py \
+            && python3 b_text.py \
+            && python3 make_app_data.py
+          status=$?
+          if [ $status -ne 0 ]; then echo "::warning::Data build failed (exit $status). Publishing the last good data."; fi
+          exit 0
+      - name: Save the newest data in the repo
+        run: |
+          git config user.name "daily-data"
+          git config user.email "actions@users.noreply.github.com"
+          git add web/data/app.json
+          git diff --cached --quiet || git commit -m "Daily data $(date -u +%F)"
+          git push || echo "::warning::Couldn't push the data commit"
+      - name: Is GitHub Pages on?
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bt=$(gh api "repos/${{ github.repository }}/pages" --jq .build_type 2>/dev/null || true)
+          if [ "$bt" = "workflow" ]; then
+            echo "on=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "on=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::The data was rebuilt, but the app wasn't published: GitHub Pages is off or set to a branch. Set Settings > Pages > Source to GitHub Actions, then run this workflow again."
+          fi
+      - if: steps.pages.outputs.on == 'true'
+        uses: actions/configure-pages@v5
+      - if: steps.pages.outputs.on == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+  deploy:
+    needs: build
+    if: needs.build.outputs.pages == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

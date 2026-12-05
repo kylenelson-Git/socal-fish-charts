@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b2239">
+<meta name="description" content="Southern California fishing charts: NOAA nautical charts, high-resolution gray bottom relief, and buoy-tuned water temperatures updated daily.">
+<title>SoCal Fish Charts</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand"><strong>SoCal Fish Charts</strong><span class="beta">beta</span></div>
+  <button id="stamp" class="stamp" type="button" aria-label="Today's conditions">Loading today's data…</button>
+</header>
+
+<div id="map" aria-label="Chart"></div>
+
+<div id="modes" role="tablist" aria-label="Base map">
+  <button type="button" data-mode="chart">Chart</button>
+  <button type="button" data-mode="gray" class="on">Gray bottom</button>
+  <button type="button" data-mode="temps">Temps</button>
+</div>
+
+<div id="tools">
+  <button type="button" id="btnLocate" aria-label="Show my position" title="My position">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7.5" fill="none"/></svg>
+  </button>
+  <button type="button" id="btnSheet" aria-label="Layers and settings" title="Layers">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5M2 16l10 5 10-5" fill="none"/></svg>
+  </button>
+  <button type="button" id="btnOffline" aria-label="Save this area for offline use" title="Save offline">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16" fill="none"/></svg>
+  </button>
+</div>
+
+<div id="legend" hidden></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<article id="readout" hidden aria-live="polite"></article>
+
+<section id="sheet" aria-label="Panel">
+  <button type="button" id="grab" aria-label="Open or close the panel"><span></span></button>
+  <nav class="tabs" role="tablist">
+    <button type="button" data-tab="layers" class="on">Layers</button>
+    <button type="button" data-tab="today">Today</button>
+    <button type="button" data-tab="spots">Spots</button>
+    <button type="button" data-tab="marks">My marks</button>
+  </nav>
+
+  <div class="panel" id="p-layers">
+    <h2>Fishing presets</h2>
+    <div class="chips" id="presets">
+      <button type="button" data-preset="offshore">Offshore temps</button>
+      <button type="button" data-preset="halibut">Halibut</button>
+      <button type="button" data-preset="rockfish">Rockfish</button>
+      <button type="button" data-preset="chart">Chart only</button>
+    </div>
+    <p class="tip" id="tip"></p>
+
+    <h2>Bottom relief</h2>
+    <div class="chips" id="tones">
+      <button type="button" data-tone="gray" class="on">Gray</button>
+      <button type="button" data-tone="dark">Dark gray</button>
+      <button type="button" data-tone="color">Color</button>
+    </div>
+    <label class="slider">Contrast <input type="range" id="contrast" min="0.8" max="2.4" step="0.1" value="1.5"><output id="contrastOut">1.5×</output></label>
+    <label class="slider">Chart on top <input type="range" id="chartOp" min="0" max="1" step="0.05" value="0.7"><output id="chartOpOut">70%</output></label>
+
+    <h2>Water</h2>
+    <div class="chips" id="overlays">
+      <button type="button" data-ov="none">Off</button>
+      <button type="button" data-ov="temp" class="on">Temperature</button>
+      <button type="button" data-ov="chl">Water color</button>
+    </div>
+    <label class="slider">See-through <input type="range" id="ovOp" min="0.2" max="1" step="0.05" value="0.8"><output id="ovOpOut">80%</output></label>
+    <label class="check"><input type="checkbox" id="stretch" checked> Stretch colors to the area on screen</label>
+
+    <h2>Lines and marks</h2>
+    <label class="check"><input type="checkbox" id="lBreaks" checked> Temperature breaks</label>
+    <label class="check"><input type="checkbox" id="lIso"> Isotherms (every ½°F)</label>
+    <label class="check"><input type="checkbox" id="lFm" checked> Fathom lines</label>
+    <label class="check"><input type="checkbox" id="lSpots" checked> Fishing spots</label>
+    <label class="check"><input type="checkbox" id="lBuoys" checked> Buoys</label>
+    <label class="check"><input type="checkbox" id="lMarks" checked> My marks</label>
+
+    <h2>Distances from</h2>
+    <select id="port" aria-label="Distances from"></select>
+    <p class="fine">Charts: NOAA Office of Coast Survey. Bottom relief and tapped depths: NOAA NCEI depth mosaic. Water temperature: NOAA CoastWatch, NASA JPL MUR, NOAA NDBC and Scripps CDIP buoys. Water color: contains modified Copernicus Sentinel data 2026. Not for navigation.</p>
+  </div>
+
+  <div class="panel" id="p-today" hidden>
+    <h2 id="h1"></h2>
+    <p id="lede"></p>
+    <dl class="facts" id="facts"></dl>
+    <h2>Buoys</h2>
+    <table class="buoys" id="buoyTable"><thead><tr><th>Buoy</th><th class="n">Latest</th><th class="n">24 h</th></tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="panel" id="p-spots" hidden>
+    <p class="fine" id="spotsNote"></p>
+    <ul class="list" id="spotList"></ul>
+  </div>
+
+  <div class="panel" id="p-marks" hidden>
+    <p class="fine">Tap the chart, then <strong>Mark it</strong>. Or press and hold anywhere. Marks stay on this phone.</p>
+    <ul class="list" id="markList"></ul>
+    <div class="row">
+      <button type="button" class="btn" id="gpxBtn">Export GPX</button>
+      <button type="button" class="btn ghost" id="copyMarks">Copy all</button>
+    </div>
+  </div>
+</section>
+
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

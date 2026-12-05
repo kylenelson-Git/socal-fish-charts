@@ -1,0 +1,124 @@
+"""Download the chart's NOAA inputs from ERDDAP into in/.
+
+Writes in/m_l3s.csv, in/m_mur.csv, in/m_buoy.csv (required) and in/m_S3A.csv, in/m_S3B.csv,
+in/olci_S3A.csv, in/olci_S3B.csv (chlorophyll, optional; in/CHL_OK is written only when all four are good).
+Every request is tried on each listed server, with both latitude orders and two time forms, until one works.
+fetch_report.json records the URL, rows and dates of each file. Exit code 0 = temperature + buoy inputs good.
+Usage: python3 fetch.py            (download)
+       python3 fetch.py --local DIR (copy already-downloaded files from DIR instead, for testing)
+"""
+import csv, datetime as dt, json, os, shutil, subprocess, sys
+
+SRV = {"cw": "https://coastwatch.noaa.gov/erddap", "pfeg": "https://coastwatch.pfeg.noaa.gov/erddap",
+       "upwell": "https://upwell.pfeg.noaa.gov/erddap"}
+NOW = dt.datetime.now(dt.timezone.utc)
+day = lambda n: (NOW - dt.timedelta(days=n)).strftime("%Y-%m-%d")
+
+def enc(q):
+    for a, b in (("[", "%5B"), ("]", "%5D"), ("(", "%28"), (")", "%29"), (">", "%3E"), ("<", "%3C"), (" ", "%20")):
+        q = q.replace(a, b)
+    return q
+
+# griddap: (out name, dataset id, servers, variables, time hour, days back, other dims [(hi, stride, lo) per lat; lon], has altitude)
+GRID = [
+    ("m_l3s", "noaacwLEOACSPOSSTL3SnrtCDaily", ["cw", "pfeg"], ["sea_surface_temperature", "quality_level"], "12:00:00", 6,
+     (33.63, 1, 32.29), (-119.61, 1, -116.99), False, True),
+    ("m_mur", "jplMURSST41", ["pfeg", "upwell"], ["analysed_sst"], "09:00:00", 6,
+     (33.62, 2, 32.30), (-119.60, 2, -117.00), False, True),
+    ("m_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
+     (33.61875, 8, 32.29875), (-119.59875, 8, -116.99875), True, False),
+    ("m_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
+     (33.61875, 8, 32.29875), (-119.59875, 8, -116.99875), True, False),
+    ("olci_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
+     (33.55875, 4, 32.99875), (-118.15125, 4, -117.25125), True, False),
+    ("olci_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
+     (33.55875, 4, 32.99875), (-118.15125, 4, -117.25125), True, False),
+]
+EXPECT = {"m_l3s": ["time", "latitude", "longitude", "sea_surface_temperature", "quality_level"],
+          "m_mur": ["time", "latitude", "longitude", "analysed_sst"],
+          "m_buoy": ["station", "longitude", "latitude", "time", "WTMP", "station_name"]}
+for k in ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B"): EXPECT[k] = ["time", "altitude", "latitude", "longitude", "chlor_a"]
+MIN_TIMES = {"m_l3s": 3, "m_mur": 3, "m_buoy": 100, "m_S3A": 1, "m_S3B": 1, "olci_S3A": 1, "olci_S3B": 1}
+
+def grid_urls(ds, servers, vs, hh, back, la, lo, alt, daily):
+    lat_forms = [f"[({la[0]}):{la[1]}:({la[2]})]", f"[({la[2]}):{la[1]}:({la[0]})]"]
+    lon = f"[({lo[0]}):{lo[1]}:({lo[2]})]"
+    if daily:   # one map per day: the newest `back` days, by index, else by date
+        t_forms = [f"[last-{back - 1}:1:last]", f"[({day(back + 1)}T{hh}Z):1:(last)]"]
+    else:       # several passes per day: everything since `back` days ago
+        t_forms = [f"[({day(back)}T00:00:00Z):1:(last)]"]
+    for s in servers:
+        for tf in t_forms:
+            for lf in lat_forms:
+                dims = tf + ("[(0.0)]" if alt else "") + lf + lon
+                yield f"{SRV[s]}/griddap/{ds}.csv?" + enc(",".join(v + dims for v in vs))
+
+def buoy_urls():
+    q = (f"station,longitude,latitude,time,WTMP,station_name&time>={day(8)}T00:00:00Z"
+         "&longitude>=-119.6&longitude<=-117.0&latitude>=32.3&latitude<=33.62")
+    for s in ("pfeg", "upwell"):
+        yield f"{SRV[s]}/tabledap/cwwcNDBCMet.csv?" + enc(q)
+
+def check(name, path):
+    with open(path, newline="") as f:
+        rows = list(csv.reader(f))
+    if len(rows) < 3: return False, "no data rows"
+    hdr = rows[0]
+    if hdr != EXPECT[name]: return False, f"unexpected columns {hdr}"
+    ti = hdr.index("time"); times = sorted({r[ti] for r in rows[2:] if len(r) > ti})
+    if len(times) < MIN_TIMES[name]: return False, f"only {len(times)} time steps"
+    info = {"rows": len(rows) - 2, "times": len(times), "first": times[0], "last": times[-1]}
+    if "WTMP" in hdr:
+        si = hdr.index("station"); wi = hdr.index("WTMP")
+        info["stations_with_wtmp"] = len({r[si] for r in rows[2:] if r[wi] not in ("", "NaN")})
+    return True, info
+
+def get(name, urls, report):
+    tmp = f"in/.{name}.part"; errs = []
+    for u in urls:
+        p = subprocess.run(["curl", "-sS", "-L", "--fail-with-body", "-m", "300", "--retry", "2", "--retry-delay", "5",
+                            "-o", tmp, u], capture_output=True, text=True)
+        if p.returncode != 0:
+            body = open(tmp, errors="replace").read(300) if os.path.exists(tmp) else ""
+            errs.append({"url": u, "curl": p.stderr.strip()[-300:], "body": body.replace("\n", " ")})
+            continue
+        ok, info = check(name, tmp)
+        if ok:
+            os.replace(tmp, f"in/{name}.csv"); report[name] = {"ok": True, "url": u, **info}
+            print(f"OK   {name}: {info}"); return True
+        errs.append({"url": u, "check": info})
+    if any("CONNECT tunnel failed, response 403" in e.get("curl", "") for e in errs):
+        report.setdefault("blocked_by_proxy", []).append(name)
+    report[name] = {"ok": False, "errors": errs[-4:]}
+    print(f"FAIL {name}: {json.dumps(errs[-2:])[:900]}")
+    return False
+
+def main():
+    os.makedirs("in", exist_ok=True)
+    for f in os.listdir("in"):
+        if f.endswith(".csv") or f == "CHL_OK": os.remove(os.path.join("in", f))
+    report = {"run_utc": NOW.strftime("%Y-%m-%dT%H:%MZ")}
+    if len(sys.argv) > 2 and sys.argv[1] == "--local":
+        src = sys.argv[2]
+        for name in EXPECT:
+            p = os.path.join(src, name + ".csv")
+            if os.path.exists(p):
+                ok, info = check(name, p)
+                if ok: shutil.copy(p, f"in/{name}.csv"); report[name] = {"ok": True, "url": "local", **info}
+                else: report[name] = {"ok": False, "errors": [info]}
+            else: report[name] = {"ok": False, "errors": ["missing"]}
+            print(name, report[name])
+    else:
+        for g in GRID: get(g[0], grid_urls(*g[1:]), report)
+        get("m_buoy", buoy_urls(), report)
+    chl = all(report.get(k, {}).get("ok") for k in ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B"))
+    if chl: open("in/CHL_OK", "w").write("ok")
+    report["chl_ok"] = chl
+    core = all(report.get(k, {}).get("ok") for k in ("m_l3s", "m_mur", "m_buoy"))
+    report["core_ok"] = core
+    json.dump(report, open("fetch_report.json", "w"), indent=1)
+    print("core inputs ok" if core else "CORE INPUTS MISSING", "| chlorophyll", "ok" if chl else "skipped")
+    sys.exit(0 if core else 2)
+
+if __name__ == "__main__":
+    main()
