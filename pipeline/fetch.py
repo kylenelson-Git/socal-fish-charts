@@ -77,10 +77,13 @@ def check(name, path):
         info["stations_with_wtmp"] = len({r[si] for r in rows[2:] if r[wi] not in ("", "NaN")})
     return True, info
 
+BUDGET = 200   # seconds per file: a hung ERDDAP server must not hold up the whole update (the live copy is reused instead)
 def get(name, urls, report):
-    tmp = f"in/.{name}.part"; errs = []
+    tmp = f"in/.{name}.part"; errs = []; t0 = dt.datetime.now().timestamp()
     for u in urls:
-        p = subprocess.run(["curl", "-sS", "-L", "--fail-with-body", "-m", "300", "--retry", "2", "--retry-delay", "5",
+        left = BUDGET - (dt.datetime.now().timestamp() - t0)
+        if left < 20: errs.append({"url": u, "curl": "time budget used up"}); break
+        p = subprocess.run(["curl", "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(min(150, left))), "--retry", "1", "--retry-delay", "3",
                             "-o", tmp, u], capture_output=True, text=True)
         if p.returncode != 0:
             body = open(tmp, errors="replace").read(300) if os.path.exists(tmp) else ""

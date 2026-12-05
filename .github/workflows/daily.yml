@@ -20,6 +20,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       pages: ${{ steps.pages.outputs.on }}
     steps:
@@ -33,8 +34,8 @@ jobs:
         working-directory: pipeline
         run: |
           set +e
-          python3 fetch.py \
-            && python3 big_model.py \
+          timeout 900 python3 fetch.py \
+            && timeout 600 python3 big_model.py \
             && { if [ -f in/CHL_OK ]; then python3 big_chl.py || rm -f b_chl.pkl b_chl_comp.npy; fi; true; } \
             && python3 big_export.py \
             && python3 b_text.py \
@@ -51,8 +52,8 @@ jobs:
       - name: Surface currents and buoy readings
         working-directory: pipeline
         run: |
-          python3 currents.py || echo "::warning::No current data this run"
-          python3 now.py || echo "::warning::No buoy readings this run"
+          timeout 420 python3 currents.py || echo "::warning::No current data this run"
+          timeout 420 python3 now.py || echo "::warning::No buoy readings this run"
       - name: Publish gate (sanity checks; keeps the last good data if anything looks wrong)
         working-directory: pipeline
         run: python3 check.py
@@ -76,6 +77,7 @@ jobs:
           path: web
   deploy:
     needs: build
+    timeout-minutes: 15
     if: needs.build.outputs.pages == 'true'
     runs-on: ubuntu-latest
     environment:

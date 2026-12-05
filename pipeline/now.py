@@ -51,7 +51,7 @@ def download():
         for _ in range(2):
             try:
                 req = urllib.request.Request(server + QUERY, headers={"User-Agent": "SoCalFishCharts/0.3 (github.com)"})
-                with urllib.request.urlopen(req, timeout=180) as r:
+                with urllib.request.urlopen(req, timeout=90) as r:
                     return r.read().decode()
             except Exception as e:  # noqa: BLE001
                 last = e; time.sleep(5)

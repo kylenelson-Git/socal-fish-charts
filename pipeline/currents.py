@@ -31,7 +31,7 @@ def download(ds, hours, la, lo):
         for attempt in range(2):
             try:
                 req = urllib.request.Request(url(server, ds, hours, la, lo), headers={"User-Agent": "SoCalFishCharts/0.2 (github.com)"})
-                with urllib.request.urlopen(req, timeout=240) as r:
+                with urllib.request.urlopen(req, timeout=120) as r:
                     return r.read().decode()
             except Exception as e:  # noqa: BLE001 - try the next server
                 last = e; time.sleep(5)
