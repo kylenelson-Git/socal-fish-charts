@@ -20,10 +20,14 @@ DATASET = "METOFFICE-GLO-SST-L4-NRT-OBS-SST-V2"
 
 def main():
     out = sys.argv[1]; days = int(sys.argv[2]) if len(sys.argv) > 2 else 6
-    if not (os.environ.get("COPERNICUSMARINE_SERVICE_USERNAME") and os.environ.get("COPERNICUSMARINE_SERVICE_PASSWORD")):
+    user = os.environ.get("COPERNICUSMARINE_SERVICE_USERNAME", ""); pw = os.environ.get("COPERNICUSMARINE_SERVICE_PASSWORD", "")
+    if not (user.strip() and pw.strip()):
         sys.exit("copernicus: no login set (COPERNICUSMARINE_SERVICE_USERNAME / COPERNICUSMARINE_SERVICE_PASSWORD)")
+    # a secret pasted on a phone often picks up a space or line break at the end; say so (never the value) and trim it
+    padded = [n for n, v in (("username", user), ("password", pw)) if v != v.strip()]
+    if padded: print(f"copernicus: trimmed a space or line break off the {' and '.join(padded)} secret")
     now = dt.datetime.now(dt.timezone.utc)
-    ds = cm.open_dataset(dataset_id=DATASET, variables=["analysed_sst"],
+    ds = cm.open_dataset(dataset_id=DATASET, variables=["analysed_sst"], username=user.strip(), password=pw.strip(),
                          minimum_longitude=LON0 - 0.05, maximum_longitude=LON1 + 0.05,
                          minimum_latitude=LAT0 - 0.05, maximum_latitude=LAT1 + 0.05,
                          start_datetime=(now - dt.timedelta(days=days + 4)).strftime("%Y-%m-%dT00:00:00"),
