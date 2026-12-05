@@ -3,8 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://gis.charttools.noaa.gov https://gis.ngdc.noaa.gov; connect-src 'self' https://gis.ngdc.noaa.gov https://gis.charttools.noaa.gov https://api.tidesandcurrents.noaa.gov https://api.weather.gov; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b2239">
-<meta name="description" content="Southern California fishing charts: NOAA nautical charts, gray bottom relief, depth highlighting, fine contours, tides and buoy-tuned water temperatures updated daily.">
+<meta name="description" content="Southern California fishing charts: NOAA charts, gray bottom relief, depth highlighting, fine contours, currents, tides, forecasts, a catch log and buoy-tuned water temperatures updated daily.">
 <title>SoCal Fish Charts</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
@@ -45,8 +47,8 @@
   <button type="button" id="btnTrack" aria-label="Record a track" title="Record track">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none"/><circle cx="12" cy="12" r="4.2"/></svg>
   </button>
-  <button type="button" id="btnOffline" aria-label="Save this area for offline use" title="Save offline">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16" fill="none"/></svg>
+  <button type="button" id="btnCatch" class="catchbtn" aria-label="Log a catch here" title="Log a catch">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12c3.2-4.4 9-5.6 13.4-2.4L20 7v10l-3.6-2.6C12 17.6 6.2 16.4 3 12Z"/><circle cx="8.2" cy="11.2" r="1.1" fill="#fff" stroke="none"/></svg>
   </button>
 </div>
 
@@ -65,13 +67,15 @@
   </div>
 </div>
 
-<section id="sheet" aria-label="Panel">
-  <button type="button" id="grab" aria-label="Open or close the panel"><span></span></button>
+<section id="sheet" aria-label="Panel" data-state="closed">
+  <button type="button" id="grab" aria-label="Drag to resize the panel, or tap to open or close it"><span></span></button>
+  <button type="button" id="sheetClose" aria-label="Close the panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   <nav class="tabs" role="tablist">
     <button type="button" data-tab="layers" class="on">Layers</button>
     <button type="button" data-tab="today">Today</button>
     <button type="button" data-tab="spots">Spots</button>
     <button type="button" data-tab="marks">Mine</button>
+    <button type="button" data-tab="log">Log</button>
   </nav>
 
   <div class="panel" id="p-layers">
@@ -79,12 +83,15 @@
       <h2>Target species</h2>
       <div class="chips">
         <button type="button" data-preset="yellowtail">Yellowtail</button>
+        <button type="button" data-preset="bluefin">Bluefin tuna</button>
+        <button type="button" data-preset="yellowfin">Yellowfin tuna</button>
         <button type="button" data-preset="wsb">White seabass</button>
         <button type="button" data-preset="calico">Calico bass</button>
         <button type="button" data-preset="sandbass">Sand bass</button>
         <button type="button" data-preset="halibut">Halibut</button>
         <button type="button" data-preset="sheephead">Sheephead</button>
         <button type="button" data-preset="rockfish">Rockfish</button>
+        <button type="button" data-preset="lobster">Lobster</button>
       </div>
       <h2>Quick views</h2>
       <div class="chips">
@@ -134,6 +141,9 @@
       <button type="button" data-ov="temp" class="on">Temperature</button>
       <button type="button" data-ov="chl">Water color</button>
     </div>
+    <label class="check"><input type="checkbox" id="tBand"> Highlight water from
+      <input type="number" class="num" id="tMin" inputmode="decimal" min="50" max="85" step="0.5" aria-label="Coolest temperature, °F"> to
+      <input type="number" class="num" id="tMax" inputmode="decimal" min="50" max="85" step="0.5" aria-label="Warmest temperature, °F"> °F</label>
     <label class="slider">See-through <input type="range" id="ovOp" min="0.2" max="1" step="0.05" value="0.8"><output id="ovOpOut">80%</output></label>
     <label class="check"><input type="checkbox" id="stretch" checked> Stretch colors to the area on screen</label>
 
@@ -153,16 +163,33 @@
     <label class="check"><input type="checkbox" id="lFm" checked> Fathom lines (50, 100, 200… fm)</label>
     <label class="check"><input type="checkbox" id="lSpots" checked> Fishing spots</label>
     <label class="check"><input type="checkbox" id="lBuoys" checked> Buoys</label>
+    <label class="check"><input type="checkbox" id="lWind"> Wind and waves (live stations and buoys)</label>
     <label class="check"><input type="checkbox" id="lMarks" checked> My marks, routes and tracks</label>
+    <label class="check"><input type="checkbox" id="lCatches" checked> My catches</label>
 
-    <h2>Distances, tides and sun from</h2>
+    <h2>Distances, tides and forecasts from</h2>
     <select id="port" aria-label="Harbor"></select>
-    <p class="fine">Charts: NOAA Office of Coast Survey. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic. Tides: NOAA CO-OPS predictions. Water temperature: NOAA CoastWatch, NASA JPL MUR, NOAA NDBC and Scripps CDIP buoys. Water color: contains modified Copernicus Sentinel data 2026. Not for navigation. Version <span id="ver"></span>.</p>
+    <p class="fine">Charts: NOAA Office of Coast Survey. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic. Tides: NOAA CO-OPS predictions. Forecasts: National Weather Service. Currents: NOAA/Scripps HF radar. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys. Water color: contains modified Copernicus Sentinel data 2026. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
   </div>
 
   <div class="panel" id="p-today" hidden>
+    <div class="tidehead todayhead"><h2>Conditions for</h2><select id="port2" aria-label="Harbor"></select></div>
+    <section id="alertBox" class="alertbox" hidden></section>
+    <section class="curbox" id="nowBox" hidden>
+      <h2>Conditions now</h2>
+      <dl class="facts" id="nowFacts"></dl>
+      <div id="liveWind"></div>
+      <p class="fine" id="qcNote"></p>
+    </section>
+    <section class="curbox" id="fcBox" hidden>
+      <h2>Wind and seas, next 48 hours</h2>
+      <div class="fcstrip" id="fcStrip"></div>
+      <p class="fine" id="fcNote"></p>
+      <div class="mfhead"><h2>NWS marine forecast</h2><div class="chips small" id="mfZone"><button type="button" data-z="0" class="on">Inshore</button><button type="button" data-z="1">Offshore</button></div></div>
+      <div id="mfText"></div>
+    </section>
     <section class="tidebox">
-      <div class="tidehead"><h2>Tides and sun</h2><select id="port2" aria-label="Harbor for tides"></select></div>
+      <h2>Tides and sun</h2>
       <div id="tideChart"></div>
       <ul class="tides" id="tideList"></ul>
       <dl class="facts" id="sunFacts"></dl>
@@ -186,11 +213,12 @@
   </div>
 
   <div class="panel" id="p-marks" hidden>
-    <p class="fine">Everything here stays on this phone. Tap the chart, then <strong>Mark it</strong> or an icon, or press and hold anywhere.</p>
+    <div class="row hiderow"><p class="fine">Everything here stays on this phone. Nothing is uploaded.</p><button type="button" class="btn ghost" id="hideBtn">Hide my stuff</button></div>
     <h2>Marks</h2>
     <ul class="list" id="markList"></ul>
     <div class="row">
       <button type="button" class="btn" id="gpxBtn">Export marks (GPX)</button>
+      <button type="button" class="btn ghost" id="importGpx">Import from plotter (GPX)</button>
       <button type="button" class="btn ghost" id="copyMarks">Copy all</button>
     </div>
     <h2>Routes</h2>
@@ -198,7 +226,54 @@
     <h2>Tracks</h2>
     <ul class="list" id="trackList"></ul>
     <p class="fine">Tracks record while the app is open on screen (it keeps the screen awake). Background recording comes with the iPhone app.</p>
+    <h2>Offline and backup</h2>
+    <div class="row">
+      <button type="button" class="btn ghost" id="btnOffline">Save this map area offline</button>
+      <button type="button" class="btn ghost" id="backupBtn">Back up everything</button>
+      <button type="button" class="btn ghost" id="restoreBtn">Restore a backup</button>
+    </div>
+    <p class="fine" id="backupNote">On iPhone, add this app to your home screen and back up now and then: Safari can clear a website’s saved data if you don’t use it for a while. Backups and exports contain your exact spots, so keep them private.</p>
   </div>
+
+  <div class="panel" id="p-log" hidden>
+    <div class="row logtop"><div id="logStats" class="logstats"></div><button type="button" class="btn" id="logNew">🎣 Log a catch</button></div>
+    <div class="chips small" id="logFilter"></div>
+    <div id="logPatterns"></div>
+    <ul class="list loglist" id="logList"></ul>
+    <div class="row">
+      <button type="button" class="btn ghost" id="logCsv">Export spreadsheet (CSV)</button>
+      <button type="button" class="btn ghost" id="logBackup">Back up everything</button>
+      <button type="button" class="btn ghost" id="hideBtn2">Hide my stuff</button>
+    </div>
+    <p class="fine">Each catch saves the spot and the conditions at that moment: depth, water temperature and color, current, tide, light, moon, waves and wind. Your log stays on this phone.</p>
+  </div>
+</section>
+
+<section id="logForm" hidden aria-label="Log a catch">
+  <div class="lf-head"><strong id="lfTitle">Log a catch</strong><button class="x" type="button" id="lfClose" aria-label="Close">×</button></div>
+  <div class="lf-body">
+    <div class="lbl2">Species</div>
+    <div class="chips small" id="lfSpecies"></div>
+    <input type="text" id="lfOther" class="txt" maxlength="40" placeholder="Other species" aria-label="Other species">
+    <div class="lf-row">
+      <div><div class="lbl2">How many</div><div class="stepper" id="lfStep"><button type="button" data-d="-1" aria-label="One less">−</button><output id="lfCount">1</output><button type="button" data-d="1" aria-label="One more">+</button></div></div>
+      <div><div class="lbl2">Kept or released</div><div class="chips small" id="lfKept"><button type="button" data-k="kept">Kept</button><button type="button" data-k="released">Released</button><button type="button" data-k="both">Some of each</button></div></div>
+    </div>
+    <div class="lf-row">
+      <label class="lf-size">Size <input type="number" class="num" id="lfSize" inputmode="decimal" min="0" step="0.1" aria-label="Size"></label>
+      <div class="chips small" id="lfUnit"><button type="button" data-u="lb">lb</button><button type="button" data-u="in">in</button></div>
+    </div>
+    <label class="lf-full">Bait or lure <input type="text" id="lfBait" class="txt" list="baitList" maxlength="60"></label><datalist id="baitList"></datalist>
+    <label class="lf-full">How you caught it <input type="text" id="lfMethod" class="txt" list="methodList" maxlength="60"></label><datalist id="methodList"></datalist>
+    <label class="lf-full">When <input type="datetime-local" id="lfTime" class="txt"></label>
+    <div class="lf-pos" id="lfPos"></div>
+    <label class="lf-full">Photo (location data is removed) <input type="file" id="lfPhoto" accept="image/*"></label>
+    <img id="lfThumb" class="lf-thumb" hidden alt="Catch photo">
+    <label class="lf-full">Notes <textarea id="lfNotes" class="txt" rows="2" maxlength="2000"></textarea></label>
+    <div class="lbl2">Conditions, saved automatically</div>
+    <dl class="facts" id="lfCond"></dl>
+  </div>
+  <div class="lf-foot"><button class="btn ghost" type="button" id="lfDelete" hidden>Delete</button><button class="btn" type="button" id="lfSave">Save catch</button></div>
 </section>
 
 <script src="vendor/leaflet.js"></script>

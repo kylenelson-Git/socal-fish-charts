@@ -9,6 +9,7 @@ If the download fails, the copy already on the live site is reused so the app ke
 """
 import base64, datetime as dt, io, json, os, sys, time, urllib.request, warnings
 import numpy as np, pandas as pd
+from numpy.lib.stride_tricks import sliding_window_view
 
 SERVERS = ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
 GRIDS = [  # name, ERDDAP dataset, hours, lat range, lon range
@@ -52,7 +53,19 @@ def grid(name, text):
     j = np.searchsorted(lats, d.latitude.values); i = np.searchsorted(lons, d.longitude.values); t = np.searchsorted(times, d.time.values)
     U = np.full((nt, ny, nx), np.nan); V = np.full((nt, ny, nx), np.nan)
     U[t, j, i] = d.water_u.values; V[t, j, i] = d.water_v.values
+    # quality checks on top of HFRNet's: drop hourly vectors faster than 1.2 m/s (about 2.3 kn; currents here rarely top 1 m/s)
+    # and vectors that disagree with their neighbors' median by more than 0.4 m/s (the wild arrows at the edge of coverage)
     good = np.isfinite(U) & np.isfinite(V)
+    fast = good & (np.hypot(U, V) > 1.2); U[fast] = np.nan; V[fast] = np.nan
+    pad = lambda A: np.pad(A, ((0, 0), (1, 1), (1, 1)), constant_values=np.nan)
+    ring = lambda A: np.delete(sliding_window_view(pad(A), (3, 3), axis=(1, 2)).reshape(nt, ny, nx, 9), 4, axis=-1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        RU, RV = ring(U), ring(V); nnb = np.isfinite(RU).sum(-1)
+        mu, mv = np.nanmedian(RU, -1), np.nanmedian(RV, -1)
+    wild = np.isfinite(U) & (nnb >= 4) & (np.hypot(U - mu, V - mv) > 0.4); U[wild] = np.nan; V[wild] = np.nan
+    good = np.isfinite(U) & np.isfinite(V)
+    qc = {"fast": int(fast.sum()), "wild": int(wild.sum()), "kept": int(good.sum())}
     has = np.where(good.reshape(nt, -1).sum(1) > 0.25 * good.reshape(nt, -1).sum(1).max())[0]   # hours with real coverage
     if not len(has): raise RuntimeError(f"{name}: no data")
     newest = has[-3:]
@@ -70,10 +83,10 @@ def grid(name, text):
     info = {"name": name, "lat0": round(float(lats[0]), 6), "lon0": round(float(lons[0]), 6), "dlat": round(dlat, 7), "dlon": round(dlon, 7),
             "nx": nx, "ny": ny, "nu": pack(nu), "nv": pack(nv), "du": pack(du), "dv": pack(dv),
             "nowEnd": stamp(newest[-1]), "nowHours": int(len(newest)), "dayStart": stamp(has[0]), "dayEnd": stamp(has[-1]), "dayHours": int(len(has)),
-            "cellsNow": int(np.isfinite(nu).sum()), "cellsDay": int(np.isfinite(du).sum())}
+            "cellsNow": int(np.isfinite(nu).sum()), "cellsDay": int(np.isfinite(du).sum()), "qc": qc}
     spd = np.hypot(nu, nv) * 1.94384
     print(f"{name}: {nt} h ({info['dayStart']} → {info['dayEnd']}), now = {len(newest)} h to {info['nowEnd']}, "
-          f"{info['cellsNow']} cells now / {info['cellsDay']} day; speed now median {np.nanmedian(spd):.2f} kn, max {np.nanmax(spd):.2f} kn")
+          f"{info['cellsNow']} cells now / {info['cellsDay']} day; qc {qc}; speed now median {np.nanmedian(spd):.2f} kn, max {np.nanmax(spd):.2f} kn")
     return info
 
 

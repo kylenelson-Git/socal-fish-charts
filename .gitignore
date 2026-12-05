@@ -21,3 +21,4 @@ __pycache__/
 
 # HF-radar currents are rebuilt every 3 hours and published with the site, not committed
 web/data/currents.json
+web/data/now.json

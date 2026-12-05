@@ -11,12 +11,19 @@ A phone-first fishing chart for Southern California, from the Coronado Islands t
   - **Shallow-water warning:** shade anything shallower than a depth you pick, in red.
   - **Fine contours** every 5, 10 or 20 ft or 5 or 10 fm, with depth labels. "Auto" gets finer as you zoom in.
   - **Crosshair:** live depth, water temperature, current and position under the center of the screen.
-- **Target species presets:** yellowtail, white seabass, calico bass, sand bass, halibut, sheephead and rockfish. Each sets a depth band and shows fishing tips with the current CDFW limits.
-- **Temps:** buoy-tuned water temperature, rebuilt every day from NOAA CoastWatch, NASA JPL MUR and 12 NDBC/CDIP buoys. It includes temperature breaks, isotherms, fathom lines and water color (chlorophyll from Copernicus Sentinel-3).
-- **Current:** measured surface current from NOAA/Scripps HF radar, refreshed every 3 hours.
+- **Target species presets:** yellowtail, bluefin tuna, yellowfin tuna, white seabass, calico bass, sand bass, halibut, sheephead, rockfish and lobster. Each sets a depth band or a temperature band and shows fishing tips with the current CDFW limits and seasons.
+- **Temps:** buoy-tuned water temperature, rebuilt every 2 hours from NOAA CoastWatch, NASA JPL MUR and 12 NDBC/CDIP buoys. It includes temperature breaks, isotherms, fathom lines, a temperature highlight (for example 61–67°F for bluefin) and water color (chlorophyll from Copernicus Sentinel-3).
+- **Current:** measured surface current from NOAA/Scripps HF radar, refreshed every 2 hours.
   - Arrows on the map show the last 3 hours or the 24-hour average.
   - Every tap says whether the current runs **uphill** (up the coast toward LA) or **downhill** (toward Mexico), with speed and direction.
 - **Tides, sun and moon** for the chosen harbor: NOAA tide predictions with a curve, first light, sunrise, sunset and moon phase.
+- **Weather (Today tab):**
+  - **NWS marine warnings** (small craft advisory, gale warning) for the harbor's inshore and offshore waters, checked every 10 minutes. An active warning turns the date pill at the top amber or red.
+  - **Conditions now:** nearest buoy waves, wind and water temperature, plus **live wind** from island, airport and pier stations.
+  - **Wind and seas, next 48 hours** from the NWS forecast grid, plus the **NWS marine forecast** text for inshore and offshore zones.
+  - **Wind and waves map layer:** live wind arrows and buoy sea heights on the chart.
+- **Catch log (Log tab):** one tap logs a catch with the conditions captured automatically: water temperature, depth, tide stage, current, waves, wind, water color, light and moon. It then shows your patterns, how today compares, and "then vs now" at any past catch. Photos are stripped of their location data. Exports to CSV.
+- **Privacy:** no accounts, no tracking, no cookies. Marks, routes, tracks and the catch log stay on the phone; "Hide my stuff" hides them for screenshots. Backup and restore to a file, and import GPX from other plotters. See `web/privacy.html`.
 - **Tap anywhere** for:
   - position in degrees and minutes, with a copy button
   - NOAA depth at that exact point
@@ -37,16 +44,21 @@ web/                  the app (static files; works on any HTTPS host)
   index.html, app.css, app.js, sw.js (offline), manifest.webmanifest, icons/
   depth.js            reads NOAA depth tiles (16-bit TIFF, LZW) and traces contours: no libraries
   vendor/leaflet.*    map library, bundled so the app works offline
-  data/app.json       today's water data (rebuilt daily, committed)
-  data/currents.json  HF-radar currents (rebuilt every 3 hours, published with the site, not committed)
+  data/app.json       water temperature, color and lines (rebuilt every 2 hours; the committed copy is only a fallback)
+  data/currents.json  HF-radar currents (rebuilt every 2 hours, published with the site, not committed)
+  data/now.json       latest buoy waves, wind and water temperature (every 2 hours, not committed)
+  privacy.html        what stays on the phone and what the app asks NOAA, NWS and GitHub for
   data/spots.json     public fishing spots and harbors
 pipeline/             NOAA download + temperature/chlorophyll model + currents (Python)
   fetch.py            downloads 7 NOAA ERDDAP files
   big_model.py        sharp map + blend + buoy tuning, scored by hiding each buoy
   big_chl.py          chlorophyll (water color)
-  currents.py         HF-radar surface currents: newest 3 hours and 25-hour average
+  currents.py         HF-radar surface currents: newest 3 hours and 25-hour average, with speed and neighbor checks
+  now.py              latest buoy readings, with range, spike, stuck-sensor and neighbor checks
+  check.py            publish gate: a file that fails sanity checks is replaced by the last good copy
   big_export.py, b_text.py, make_app_data.py
-.github/workflows/daily.yml   data every day at 12:34 PM PST, currents every 3 hours, then publishes the app
+.github/workflows/daily.yml       rebuilds all data every 2 hours (at :17), runs the publish gate, then publishes the app
+.github/workflows/keepalive.yml   keeps the schedule running (GitHub pauses schedules after 60 days without commits)
 tools/                headless-browser tests
 ```
 
@@ -58,7 +70,19 @@ tools/                headless-browser tests
 
 The app is then live at `https://<your-username>.github.io/socal-fish-charts/`. On an iPhone, open it in Safari and choose **Share → Add to Home Screen**. It then runs full screen like an app, with offline support.
 
-The workflow rebuilds the data every day. If NOAA is down, it publishes the last good data, and the app's date stamp shows how old it is.
+The workflow rebuilds the data every 2 hours, around the clock. If NOAA is down, or a new file fails the publish checks, it keeps the last good data, and the app's date stamp shows how old it is.
+
+### Data quality
+
+Every source passes NOAA's own quality control first, then the app's checks:
+
+- **Satellite temperature:** only NOAA's top quality flag; speckles and cold cloud-edge pixels dropped; every build is scored against buoys it never saw.
+- **Buoys:** impossible values, one-reading spikes, stuck sensors and water temperatures far off their neighbors are dropped.
+- **HF radar:** vectors over 1.2 m/s and vectors that disagree with their neighbors are dropped; cells need enough hours of data.
+- **Live wind:** readings NWS quality control rejected or questioned, and NOAA pier readings flagged for limits or rate of change, are skipped.
+- **Publish gate (`pipeline/check.py`):** checks ranges, coverage, accuracy and freshness before anything goes live.
+
+The Today tab shows what the checks dropped in the latest update.
 
 GitHub Pages on a free account needs a public repository. A private repository needs GitHub Pro, or another host such as Cloudflare Pages.
 
@@ -67,19 +91,23 @@ GitHub Pages on a free account needs a public repository. A private repository n
 ```
 cd web && python3 -m http.server 8000      # then open http://localhost:8000
 cd pipeline && python3 currents.py         # optional: fetch currents into web/data/currents.json
+cd pipeline && python3 now.py              # optional: fetch buoy readings into web/data/now.json
+cd pipeline && python3 check.py --dry      # run the publish checks on web/data
 ```
 
 ## Roadmap
 
 1. **Beta.** Share the free link with a few fishing friends and gather feedback.
 2. **iPhone app.** Wrap the same app with Capacitor. Add background track recording, alerts (for example "the 64°F break moved within 10 nm of Dana Point") and a home-screen widget.
-3. **Current forecasts.** Add NOAA's West Coast ocean forecast model (72 hours) next to the measured radar current.
-4. **Subscriptions.**
+3. **Bottom and structure.** Hard-bottom vs sand shading, wrecks and artificial reefs, marine protected areas, more verified public spots, and easy spot sharing.
+4. **Mexican waters.** Extend the temperature model south past the Coronados toward San Martín, with the international boundary.
+5. **Current forecasts.** Add NOAA's West Coast ocean forecast model (72 hours) next to the measured radar current.
+6. **Subscriptions.**
    - Add sign-in and Stripe checkout on the web, and in-app purchase in the iPhone app.
    - Free tier: the chart, gray bottom and yesterday's temps.
    - Pro tier: today's temps, depth tools, current, water color, breaks and offline areas.
    - `CFG.paywall` in `web/app.js` is the switch.
-5. **Own tiles.** Pre-render chart and relief tiles to a CDN, so the app is faster and puts less load on NOAA's servers.
+7. **Own tiles.** Pre-render chart and relief tiles to a CDN, so the app is faster and puts less load on NOAA's servers.
 
 ## Data and credits
 
@@ -88,7 +116,8 @@ cd pipeline && python3 currents.py         # optional: fetch currents into web/d
 - **Sea surface temperature:** NOAA CoastWatch ACSPO L3S and NASA JPL MUR.
 - **Buoys:** NOAA NDBC and Scripps CDIP.
 - **Surface currents:** NOAA/Scripps HF radar (IOOS HFRNet, SCCOOS), via NOAA CoastWatch ERDDAP.
-- **Tides:** NOAA CO-OPS tide predictions.
+- **Tides and pier wind:** NOAA CO-OPS.
+- **Forecasts, marine warnings and island/airport wind:** National Weather Service (api.weather.gov).
 - **Water color:** contains modified Copernicus Sentinel data 2026.
 - **Map library:** Leaflet (BSD-2).
 
