@@ -129,6 +129,7 @@ python3 tools/test_v061_labels_other.py http://127.0.0.1:8000/index.html  # zoom
 python3 tools/test_high_spots.py http://127.0.0.1:8000/          # high-spot finder vs the named fathom spots, plus reef screenshots
 python3 tools/test_native_sim.py http://127.0.0.1:8000/          # the iPhone app's paths with a stand-in for the native side: live data, offline tiles, saved copy, share sheet, location
 python3 tools/test_sw_offline.py http://127.0.0.1:8000/          # website offline copy: marked when the network fails, never replaced by a server error; old relief tiles cleared
+python3 tools/test_backup_roundtrip.py http://127.0.0.1:8000/    # moving to another phone or computer: back up on one, restore on a fresh one, nothing lost or doubled
 ```
 
 ## iPhone app

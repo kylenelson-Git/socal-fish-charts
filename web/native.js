@@ -134,5 +134,7 @@
   call('StatusBar', 'setStyle', { style: 'DARK' }).catch(() => {});
   // one line in the app's log: which web features this iPhone's web view offers (checked in the simulator build)
   console.log('[sfc] web view: ' + JSON.stringify({ secure: window.isSecureContext, caches: 'caches' in window, wakeLock: 'wakeLock' in navigator,
-    share: 'share' in navigator, clipboard: !!(navigator.clipboard && navigator.clipboard.writeText), persist: !!(navigator.storage && navigator.storage.persist) }));   // "DARK" means a dark background: white clock and battery
+    share: 'share' in navigator, clipboard: !!(navigator.clipboard && navigator.clipboard.writeText), persist: !!(navigator.storage && navigator.storage.persist) }));
+  // ask iOS to keep the saved tiles and data even when the phone runs low on space (the answer is logged; spots and log have files anyway)
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then(ok => console.log('[sfc] storage kept when space is low: ' + ok)).catch(() => {});   // "DARK" means a dark background: white clock and battery
 })();

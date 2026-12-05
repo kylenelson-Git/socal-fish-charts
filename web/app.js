@@ -1738,13 +1738,14 @@ const blobToData = b => new Promise((res, rej) => { const r = new FileReader(); 
 // decoded here, not with fetch(data:…): the page's security policy only lets fetch reach the app's own servers, which made restoring a backup with photos fail
 const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exec(s) || [])[1] || 'application/octet-stream', bin = atob(s.slice(c + 1)), u = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type }); };
+const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "1 route", "2 routes"
 async function backupAll() {
   toast('Building your backup…', 0);
   const log = await DB.all().catch(() => []), photos = {};
   for (const e of log) if (e.photo) { const b = await DB.photo(e.photo).catch(() => null); if (b) photos[e.photo] = await blobToData(b); }
   download(`socal-fish-backup-${laDay(new Date())}.json`, JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log, photos }), 'application/json');
   store.set('lastBackup', Date.now());
-  toast(`Backup saved (${marks.length} marks, ${routes.length} routes, ${tracks.length} tracks, ${log.length} catches). Keep it somewhere private: it has your exact spots.`, 6000);
+  toast(`Backup saved (${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}). Keep it somewhere private: it has your exact spots.`, 6000);
 }
 const okNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
@@ -1777,7 +1778,7 @@ async function restoreFile(file) {
     await DB.put(entry); nc++; }
   store.set('marks', marks); store.set('routes', routes); store.set('tracks', tracks);
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
-  toast(`Restored ${nm} marks, ${nr} routes, ${nt} tracks and ${nc} catches (duplicates skipped).`, 5000);
+  toast(`Restored ${nOf(nm, 'mark')}, ${nOf(nr, 'route')}, ${nOf(nt, 'track')} and ${nOf(nc, 'catch', 'catches')} (duplicates skipped).`, 5000);
 }
 function sanitizeCond(c) {   // keep only plain numbers and short strings from a backup file
   const walk = (v, depth) => { if (depth > 3) return undefined; if (typeof v === 'number') return Number.isFinite(v) ? v : undefined; if (typeof v === 'boolean') return v; if (typeof v === 'string') return v.slice(0, 120);

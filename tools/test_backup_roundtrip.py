@@ -1,0 +1,88 @@
+"""Moving to another phone or computer: back up on one "device" (a browser profile), restore on a fresh one, and check that every
+mark, route, track and catch (with its photo and conditions) came across, and that restoring twice doesn't duplicate anything.
+
+    python3 -m http.server 8796 -d web &   then   python3 tools/test_backup_roundtrip.py http://127.0.0.1:8796/
+"""
+import asyncio, base64, io, json, sys, tempfile
+from pathlib import Path
+from playwright.async_api import async_playwright
+from PIL import Image
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+
+def jpeg(color):
+    b = io.BytesIO(); Image.new("RGB", (80, 60), color).save(b, "JPEG"); return "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
+
+SEED = {"app": "socal-fish-charts", "v": 1, "exported": "2026-12-05T20:00:00Z",
+        "marks": [{"name": "Kelp corner", "lat": 32.81234, "lon": -117.29876, "type": "pin"}, {"name": "Deep rock", "lat": 32.70111, "lon": -117.35222, "type": "pin"}],
+        "routes": [{"id": "r1", "name": "Run to the 9", "pts": [[32.71, -117.23], [32.65, -117.44]], "t": "2026-12-01"}],
+        "tracks": [{"id": "k1", "name": "Saturday drift", "start": 1764950000000, "pts": [[32.66, -117.42, 1764950000000, 1.2], [32.661, -117.421, 1764950060000, 1.1]], "dist": 0.1, "dur": 60}],
+        "log": [{"id": "c1", "v": 1, "t": "2026-11-30T15:20:00Z", "lat": 32.80111, "lon": -117.30222, "species": "Calico bass", "count": 3, "kept": "released",
+                 "size": {"v": 4.5, "u": "lb"}, "bait": "Swimbait", "notes": "on the edge", "photo": "p1", "cond": {"moon": {"name": "Full", "lit": 99}, "sstF": 71.8}},
+                {"id": "c2", "v": 1, "t": "2026-12-02T16:00:00Z", "lat": 32.70111, "lon": -117.35222, "species": "Conditions only", "count": 0, "kept": None, "obs": True,
+                 "seen": {"cur": "downhill", "str": "strong"}, "photo": None, "cond": {}}],
+        "photos": {"p1": jpeg((200, 60, 40))}}
+
+READ = """async () => {
+  const log = await new Promise(r => { const q = indexedDB.open('sfc', 1); q.onsuccess = () => { const g = q.result.transaction('log').objectStore('log').getAll(); g.onsuccess = () => r(g.result); }; q.onerror = () => r([]); });
+  const photos = await new Promise(r => { const q = indexedDB.open('sfc', 1); q.onsuccess = () => { const g = q.result.transaction('photos').objectStore('photos').getAll(); g.onsuccess = () => r(g.result.map(b => b.size)); }; q.onerror = () => r([]); });
+  const get = k => JSON.parse(localStorage.getItem('sfc.' + k) || '[]');
+  return { marks: get('marks').map(m => [m.name, m.lat, m.lon]), routes: get('routes').map(x => [x.name, x.pts.length]), tracks: get('tracks').map(x => [x.name, x.pts.length]),
+           log: log.map(e => [e.species, e.count, e.kept, !!e.photo, e.obs || false, e.seen ? e.seen.cur : null, e.cond && e.cond.sstF || null]).sort(), photos };
+}"""
+
+async def run():
+    out, fails = {}, []
+    def check(name, ok, detail=""):
+        out[name] = "PASS" if ok else f"FAIL {detail}"
+        if not ok: fails.append(name)
+    tmp = Path(tempfile.mkdtemp()); seed = tmp / "seed.json"; seed.write_text(json.dumps(SEED))
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+        async def device():
+            ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, accept_downloads=True)
+            pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
+            await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+            await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(500)
+            return ctx, pg, errs
+        async def restore(pg, path):
+            async with pg.expect_file_chooser() as fc: await pg.click("#restoreBtn")
+            await (await fc.value).set_files(str(path))
+            for _ in range(80):
+                t = await pg.text_content("#toast") or ""
+                if "Restored" in t: return t
+                await pg.wait_for_timeout(250)
+            return await pg.text_content("#toast")
+
+        # phone A has the data
+        ctxA, A, errA = await device()
+        out["A_restore"] = await restore(A, seed); await A.wait_for_timeout(1000)
+        a = await A.evaluate(READ); out["A"] = a
+        async with A.expect_download() as dl: await A.click("#backupBtn")
+        f = tmp / "backup.json"; await (await dl.value).save_as(str(f))
+        bk = json.loads(f.read_text()); out["backup_file"] = {k: len(v) if isinstance(v, (list, dict)) else v for k, v in bk.items()}
+        check("backup_has_everything", len(bk["marks"]) == 2 and len(bk["routes"]) == 1 and len(bk["tracks"]) == 1 and len(bk["log"]) == 2 and len(bk["photos"]) == 1, out["backup_file"])
+
+        # phone or computer B starts empty and restores the file
+        ctxB, B, errB = await device()
+        empty = await B.evaluate(READ)
+        check("B_starts_empty", not empty["marks"] and not empty["log"], empty)
+        out["B_restore"] = await restore(B, f); await B.wait_for_timeout(1000)
+        bb = await B.evaluate(READ); out["B"] = bb
+        check("same_marks", bb["marks"] == a["marks"], (a["marks"], bb["marks"]))
+        check("same_routes_tracks", bb["routes"] == a["routes"] and bb["tracks"] == a["tracks"], (bb["routes"], bb["tracks"]))
+        check("same_catches_and_conditions", bb["log"] == a["log"], (a["log"], bb["log"]))
+        check("photo_came_across", len(bb["photos"]) == 1 and bb["photos"][0] > 500, bb["photos"])
+        out["B_restore_again"] = await restore(B, f); await B.wait_for_timeout(1000)
+        b2 = await B.evaluate(READ)
+        check("restore_twice_no_duplicates", len(b2["marks"]) == 2 and len(b2["log"]) == 2 and len(b2["photos"]) == 1, b2)
+        check("no_page_errors", not errA and not errB, (errA + errB)[:3])
+        await b.close()
+    print(json.dumps(out, indent=1, default=str))
+    print("FAILED:" if fails else "ALL PASS", fails)
+    return 1 if fails else 0
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(run()))
