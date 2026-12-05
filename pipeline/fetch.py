@@ -7,7 +7,7 @@ fetch_report.json records the URL, rows and dates of each file. Exit code 0 = te
 Usage: python3 fetch.py            (download)
        python3 fetch.py --local DIR (copy already-downloaded files from DIR instead, for testing)
 """
-import csv, datetime as dt, json, os, shutil, subprocess, sys
+import csv, datetime as dt, json, os, re, shutil, subprocess, sys, urllib.parse
 from big_cfg import LON0, LAT0, LON1, LAT1      # the chart box; every download below follows it
 
 SRV = {"cw": "https://coastwatch.noaa.gov/erddap", "pfeg": "https://coastwatch.pfeg.noaa.gov/erddap",
@@ -78,16 +78,31 @@ def check(name, path):
     return True, info
 
 BUDGET = 200   # seconds per file: a hung ERDDAP server must not hold up the whole update (the live copy is reused instead)
+# A server that blocks (403), throttles (429), errors (5xx), stalls before sending a byte, or won't connect is written here
+# and skipped by every later download this run (currents.py and now.py read the same file), so one block costs seconds, not
+# minutes per file. A 400 or 404 is about one query and a slow transfer is still a live server, so those don't count.
+DEAD_FILE = os.environ.get("SFC_DEAD_FILE", "/tmp/sfc-dead-hosts.txt")
+def dead_hosts():
+    try: return set(open(DEAD_FILE).read().split())
+    except OSError: return set()
+
 def get(name, urls, report):
     tmp = f"in/.{name}.part"; errs = []; t0 = dt.datetime.now().timestamp()
     for u in urls:
+        host = urllib.parse.urlsplit(u).hostname
+        if host in dead_hosts(): errs.append({"url": u, "curl": f"{host} failed earlier this run; skipped"}); continue
         left = BUDGET - (dt.datetime.now().timestamp() - t0)
         if left < 20: errs.append({"url": u, "curl": "time budget used up"}); break
+        if os.path.exists(tmp): os.remove(tmp)   # so a stalled try is seen as zero bytes, not the last try's leftovers
+        # --retry-max-time 30: a quick hiccup (503) gets one more try, a 150-second stall doesn't
         p = subprocess.run(["curl", "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(min(150, left))), "--retry", "1", "--retry-delay", "3",
-                            "-o", tmp, u], capture_output=True, text=True)
+                            "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
         if p.returncode != 0:
             body = open(tmp, errors="replace").read(300) if os.path.exists(tmp) else ""
             errs.append({"url": u, "curl": p.stderr.strip()[-300:], "body": body.replace("\n", " ")})
+            stalled = p.returncode == 28 and not (os.path.exists(tmp) and os.path.getsize(tmp) > 0)   # a slow but live transfer isn't a dead server
+            if p.returncode in (6, 7, 35) or stalled or re.search(r"error: (403|429|5\d\d)\b", p.stderr):
+                with open(DEAD_FILE, "a") as f: f.write(host + "\n")
             continue
         ok, info = check(name, tmp)
         if ok:

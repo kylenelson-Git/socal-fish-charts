@@ -52,6 +52,7 @@ jobs:
         working-directory: pipeline
         run: |
           set +e
+          rm -f /tmp/sfc-dead-hosts.txt   # servers found dead this run (fetch.py, currents.py and now.py skip them)
           timeout 900 python3 fetch.py \
             && timeout 600 python3 big_model.py \
             && { if [ -f in/CHL_OK ]; then python3 big_chl.py || rm -f b_chl.pkl b_chl_comp.npy; fi; true; } \

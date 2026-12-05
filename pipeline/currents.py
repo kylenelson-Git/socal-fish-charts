@@ -29,6 +29,8 @@ UA = {"User-Agent": "SoCalFishCharts/0.6 (github.com/kylenelson-Git/socal-fish-c
 LABEL = {"coastwatch.pfeg.noaa.gov": "NOAA CoastWatch ERDDAP", "upwell.pfeg.noaa.gov": "NOAA CoastWatch ERDDAP", "dods.ndbc.noaa.gov": "NOAA NDBC THREDDS"}
 DEAD_FILE = os.environ.get("SFC_DEAD_FILE", "/tmp/sfc-dead-hosts.txt")   # shared with now.py, which runs next
 dead = {h for h in os.environ.get("SFC_SKIP", "").split(",") if h}   # hosts that failed this run: never retried, never waited on
+try: dead |= set(open(DEAD_FILE).read().split())   # including ones fetch.py found dead in the step before
+except OSError: pass
 
 
 def fetch(u, timeout):
