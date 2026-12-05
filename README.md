@@ -3,7 +3,11 @@
 A phone-first fishing chart for Southern California, from the Coronado Islands to Catalina and out to Tanner and Cortes Banks.
 
 - **Chart:** NOAA's official nautical chart, with soundings in feet, contours, kelp, hazards and lights. It's rendered live by the NOAA Chart Display Service.
-- **Gray bottom:** NOAA NCEI's high-resolution depth mosaic, drawn as gray shaded relief so reefs, ledges, canyons and sand flats stand out.
+- **Bottom:** NOAA NCEI's high-resolution depth mosaic, drawn as gray shaded relief so reefs, ledges, canyons and sand flats stand out.
+- **Rocks & structure** (one tap in Layers):
+  - **Rock and reef shading:** orange where NOAA's depth survey is rough (rock, reef, boulders, ledges); smooth gray is usually sand or mud. Computed in the browser from the survey's texture, at close zoom where the survey is detailed (mostly inside 3 nm).
+  - **Charted structure:** wrecks (dangerous ones in red), artificial reefs (fish havens), rocks, obstructions and NOAA bottom samples (R rock, G gravel, S sand, M mud), from NOAA's electronic charts.
+  - **No-fishing reserves:** CDFW marine protected areas; tapping inside one says so in red.
   - The chart is blended on top, so soundings and contours sit on the bottom texture.
   - Options are gray, dark gray (night) and color, with a contrast slider and a "chart on top" slider.
 - **Navionics-style depth tools**, computed in the browser from NOAA's depth survey:
@@ -32,7 +36,7 @@ A phone-first fishing chart for Southern California, from the Coronado Islands t
 - **Navigation-style tools:**
   - **Route and ruler:** tap out a run to get each leg's distance and bearing, the total and the run time at your speed. Save routes and export them as GPX.
   - **Track recording:** logs a drift or a run with distance, time and speed, and exports GPX. It records while the app is open on screen; background recording comes with the iPhone app.
-  - **Marks** with icons (fish, reef, wreck, kelp, bait, hazard). Press and hold to drop one. Rename, export as GPX, copy.
+  - **Spots:** one tap on 📍 saves your GPS position (or the crosshair) with a name and an icon. Paste spots from a text or email in any common format, import GPX, KML or CSV files, and share spots by link (the spots ride inside the link; nothing is uploaded). Export GPX for a plotter.
   - GPS position and speed, a spot list sorted by distance, and "Save offline" for the map and depth tiles of the area on screen.
 
 Not for navigation.
@@ -47,6 +51,8 @@ web/                  the app (static files; works on any HTTPS host)
   data/app.json       water temperature, color and lines (rebuilt every 2 hours; the committed copy is only a fallback)
   data/currents.json  HF-radar currents (rebuilt every 2 hours, published with the site, not committed)
   data/now.json       latest buoy waves, wind and water temperature (every 2 hours, not committed)
+  data/structure.json charted wrecks, reefs, rocks, obstructions and bottom samples (static; pipeline/static_layers.py)
+  data/mpa.json       CDFW marine protected areas (static; pipeline/static_layers.py)
   privacy.html        what stays on the phone and what the app asks NOAA, NWS and GitHub for
   data/spots.json     public fishing spots and harbors
 pipeline/             NOAA download + temperature/chlorophyll model + currents (Python)
@@ -57,6 +63,7 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   now.py              latest buoy readings, with range, spike, stuck-sensor and neighbor checks
   ndbc.py             backup buoy source: reads NDBC directly when NOAA's ERDDAP servers refuse the runner
   check.py            publish gate: a file that fails sanity checks is replaced by the last good copy
+  static_layers.py    rebuilds structure.json (NOAA ENC Direct) and mpa.json (CDFW); run every few months
   big_export.py, b_text.py, make_app_data.py
 .github/workflows/daily.yml       rebuilds all data every 2 hours (at :17), runs the publish gate, then publishes the app
 .github/workflows/keepalive.yml   keeps the schedule running (GitHub pauses schedules after 60 days without commits)
@@ -100,7 +107,7 @@ cd pipeline && python3 check.py --dry      # run the publish checks on web/data
 
 1. **Beta.** Share the free link with a few fishing friends and gather feedback.
 2. **iPhone app.** Wrap the same app with Capacitor. Add background track recording, alerts (for example "the 64°F break moved within 10 nm of Dana Point") and a home-screen widget.
-3. **Bottom and structure.** Hard-bottom vs sand shading, wrecks and artificial reefs, marine protected areas, more verified public spots, and easy spot sharing.
+3. **More verified public spots** and Mexican waters spots.
 4. **Mexican waters.** Extend the temperature model south past the Coronados toward San Martín, with the international boundary.
 5. **Current forecasts.** Add NOAA's West Coast ocean forecast model (72 hours) next to the measured radar current.
 6. **Subscriptions.**
@@ -112,7 +119,8 @@ cd pipeline && python3 check.py --dry      # run the publish checks on web/data
 
 ## Data and credits
 
-- **Charts:** NOAA Office of Coast Survey, NOAA Chart Display Service.
+- **Charts, wrecks, rocks and bottom samples:** NOAA Office of Coast Survey (Chart Display Service, ENC Direct to GIS).
+- **Marine protected areas:** California Department of Fish and Wildlife (ds582).
 - **Relief, depth tools and tapped depths:** NOAA NCEI DEM Global Mosaic.
 - **Sea surface temperature:** NOAA CoastWatch ACSPO L3S and NASA JPL MUR.
 - **Buoys:** NOAA NDBC and Scripps CDIP.

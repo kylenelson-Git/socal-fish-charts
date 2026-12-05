@@ -27,7 +27,7 @@
 
 <div id="modes" role="tablist" aria-label="Base map">
   <button type="button" data-mode="chart">Chart</button>
-  <button type="button" data-mode="gray" class="on">Gray bottom</button>
+  <button type="button" data-mode="gray" class="on">Bottom</button>
   <button type="button" data-mode="temps">Temps</button>
 </div>
 
@@ -46,6 +46,9 @@
   </button>
   <button type="button" id="btnTrack" aria-label="Record a track" title="Record track">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none"/><circle cx="12" cy="12" r="4.2"/></svg>
+  </button>
+  <button type="button" id="btnSpot" class="spotbtn" aria-label="Save this spot" title="Save a spot">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-7.1 7-12.2A7 7 0 0 0 5 9.8C5 14.9 12 22 12 22Z"/><circle cx="12" cy="9.6" r="2.6" fill="#fff" stroke="none"/></svg>
   </button>
   <button type="button" id="btnCatch" class="catchbtn" aria-label="Log a catch here" title="Log a catch">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12c3.2-4.4 9-5.6 13.4-2.4L20 7v10l-3.6-2.6C12 17.6 6.2 16.4 3 12Z"/><circle cx="8.2" cy="11.2" r="1.1" fill="#fff" stroke="none"/></svg>
@@ -80,6 +83,12 @@
 
   <div class="panel" id="p-layers">
     <div id="presets">
+      <h2>Quick views</h2>
+      <div class="chips quick">
+        <button type="button" data-preset="rocks">🪨 Rocks &amp; structure</button>
+        <button type="button" data-preset="offshore">🌡️ Offshore temps</button>
+        <button type="button" data-preset="chart">🗺️ Chart only</button>
+      </div>
       <h2>Target species</h2>
       <div class="chips">
         <button type="button" data-preset="yellowtail">Yellowtail</button>
@@ -93,59 +102,17 @@
         <button type="button" data-preset="rockfish">Rockfish</button>
         <button type="button" data-preset="lobster">Lobster</button>
       </div>
-      <h2>Quick views</h2>
-      <div class="chips">
-        <button type="button" data-preset="offshore">Offshore temps</button>
-        <button type="button" data-preset="chart">Chart only</button>
-      </div>
     </div>
     <p class="tip" id="tip"></p>
 
-    <h2>Depth highlight</h2>
-    <label class="check"><input type="checkbox" id="dBand"> Highlight from
-      <input type="number" class="num" id="dMin" inputmode="numeric" min="0" max="5000" step="5" aria-label="Shallowest depth, feet"> to
-      <input type="number" class="num" id="dMax" inputmode="numeric" min="0" max="5000" step="5" aria-label="Deepest depth, feet"> ft</label>
-    <div class="chips small" id="dQuick">
-      <button type="button" data-r="20,80">20–80 ft</button>
-      <button type="button" data-r="60,150">60–150 ft</button>
-      <button type="button" data-r="150,300">150–300 ft</button>
-      <button type="button" data-r="300,600">300–600 ft</button>
-    </div>
-    <label class="check"><input type="checkbox" id="dShallow"> Shade water shallower than
-      <input type="number" class="num" id="dShallowFt" inputmode="numeric" min="1" max="200" step="1" aria-label="Shallow-water depth, feet"> ft</label>
-
-    <h2>Contour lines</h2>
-    <div class="chips" id="dCont">
-      <button type="button" data-c="off">Off</button>
-      <button type="button" data-c="auto">Auto</button>
-      <button type="button" data-c="5">5 ft</button>
-      <button type="button" data-c="10">10 ft</button>
-      <button type="button" data-c="20">20 ft</button>
-      <button type="button" data-c="30">5 fm</button>
-      <button type="button" data-c="60">10 fm</button>
-    </div>
-    <p class="fine">Drawn from NOAA’s depth survey as you zoom. Auto gets finer as you zoom in (5 ft lines at close range).</p>
-
-    <h2>Bottom relief</h2>
-    <div class="chips" id="tones">
-      <button type="button" data-tone="gray" class="on">Gray</button>
-      <button type="button" data-tone="dark">Dark gray</button>
-      <button type="button" data-tone="color">Color</button>
-    </div>
-    <label class="slider">Contrast <input type="range" id="contrast" min="0.8" max="2.4" step="0.1" value="1.5"><output id="contrastOut">1.5×</output></label>
-    <label class="slider">Chart on top <input type="range" id="chartOp" min="0" max="1" step="0.05" value="0.7"><output id="chartOpOut">70%</output></label>
-
-    <h2>Water</h2>
-    <div class="chips" id="overlays">
-      <button type="button" data-ov="none">Off</button>
-      <button type="button" data-ov="temp" class="on">Temperature</button>
-      <button type="button" data-ov="chl">Water color</button>
-    </div>
-    <label class="check"><input type="checkbox" id="tBand"> Highlight water from
-      <input type="number" class="num" id="tMin" inputmode="decimal" min="50" max="85" step="0.5" aria-label="Coolest temperature, °F"> to
-      <input type="number" class="num" id="tMax" inputmode="decimal" min="50" max="85" step="0.5" aria-label="Warmest temperature, °F"> °F</label>
-    <label class="slider">See-through <input type="range" id="ovOp" min="0.2" max="1" step="0.05" value="0.8"><output id="ovOpOut">80%</output></label>
-    <label class="check"><input type="checkbox" id="stretch" checked> Stretch colors to the area on screen</label>
+    <h2>On the map</h2>
+    <label class="check"><input type="checkbox" id="dHard" checked> 🟧 Rock and reef shading (rough bottom; zoom in)</label>
+    <label class="check"><input type="checkbox" id="lStruct"> ⚓ Wrecks, artificial reefs, rocks and bottom type (R rock, S sand, M mud)</label>
+    <label class="check"><input type="checkbox" id="lMpa" checked> 🚫 No-fishing reserves (MPAs)</label>
+    <label class="check"><input type="checkbox" id="lWind"> 💨 Wind and waves (live)</label>
+    <label class="check"><input type="checkbox" id="lSpots" checked> 📌 Fishing spots</label>
+    <label class="check"><input type="checkbox" id="lMarks" checked> 📍 My spots, routes and tracks</label>
+    <label class="check"><input type="checkbox" id="lCatches" checked> 🎣 My catches</label>
 
     <div id="curLayers" hidden>
       <h2>Current arrows (HF radar)</h2>
@@ -157,19 +124,64 @@
       <p class="fine">Tap anywhere to see whether the current there runs uphill (up the coast toward LA) or downhill (toward Mexico).</p>
     </div>
 
-    <h2>Lines and marks</h2>
-    <label class="check"><input type="checkbox" id="lBreaks" checked> Temperature breaks</label>
-    <label class="check"><input type="checkbox" id="lIso"> Isotherms (every ½°F)</label>
-    <label class="check"><input type="checkbox" id="lFm" checked> Fathom lines (50, 100, 200… fm)</label>
-    <label class="check"><input type="checkbox" id="lSpots" checked> Fishing spots</label>
-    <label class="check"><input type="checkbox" id="lBuoys" checked> Buoys</label>
-    <label class="check"><input type="checkbox" id="lWind"> Wind and waves (live stations and buoys)</label>
-    <label class="check"><input type="checkbox" id="lMarks" checked> My marks, routes and tracks</label>
-    <label class="check"><input type="checkbox" id="lCatches" checked> My catches</label>
+    <details class="more" id="more">
+      <summary>More settings</summary>
+      <h2>Depth highlight</h2>
+      <label class="check"><input type="checkbox" id="dBand"> Highlight from
+        <input type="number" class="num" id="dMin" inputmode="numeric" min="0" max="5000" step="5" aria-label="Shallowest depth, feet"> to
+        <input type="number" class="num" id="dMax" inputmode="numeric" min="0" max="5000" step="5" aria-label="Deepest depth, feet"> ft</label>
+      <div class="chips small" id="dQuick">
+        <button type="button" data-r="20,80">20–80 ft</button>
+        <button type="button" data-r="60,150">60–150 ft</button>
+        <button type="button" data-r="150,300">150–300 ft</button>
+        <button type="button" data-r="300,600">300–600 ft</button>
+      </div>
+      <label class="check"><input type="checkbox" id="dShallow"> Shade water shallower than
+        <input type="number" class="num" id="dShallowFt" inputmode="numeric" min="1" max="200" step="1" aria-label="Shallow-water depth, feet"> ft</label>
+
+      <h2>Contour lines</h2>
+      <div class="chips" id="dCont">
+        <button type="button" data-c="off">Off</button>
+        <button type="button" data-c="auto">Auto</button>
+        <button type="button" data-c="5">5 ft</button>
+        <button type="button" data-c="10">10 ft</button>
+        <button type="button" data-c="20">20 ft</button>
+        <button type="button" data-c="30">5 fm</button>
+        <button type="button" data-c="60">10 fm</button>
+      </div>
+      <p class="fine">Drawn from NOAA’s depth survey as you zoom. Auto gets finer as you zoom in (5 ft lines at close range).</p>
+
+      <h2>Bottom relief</h2>
+      <div class="chips" id="tones">
+        <button type="button" data-tone="gray" class="on">Gray</button>
+        <button type="button" data-tone="dark">Dark gray</button>
+        <button type="button" data-tone="color">Color</button>
+      </div>
+      <label class="slider">Contrast <input type="range" id="contrast" min="0.8" max="2.4" step="0.1" value="1.5"><output id="contrastOut">1.5×</output></label>
+      <label class="slider">Chart on top <input type="range" id="chartOp" min="0" max="1" step="0.05" value="0.7"><output id="chartOpOut">70%</output></label>
+
+      <h2>Water</h2>
+      <div class="chips" id="overlays">
+        <button type="button" data-ov="none">Off</button>
+        <button type="button" data-ov="temp" class="on">Temperature</button>
+        <button type="button" data-ov="chl">Water color</button>
+      </div>
+      <label class="check"><input type="checkbox" id="tBand"> Highlight water from
+        <input type="number" class="num" id="tMin" inputmode="decimal" min="50" max="85" step="0.5" aria-label="Coolest temperature, °F"> to
+        <input type="number" class="num" id="tMax" inputmode="decimal" min="50" max="85" step="0.5" aria-label="Warmest temperature, °F"> °F</label>
+      <label class="slider">See-through <input type="range" id="ovOp" min="0.2" max="1" step="0.05" value="0.8"><output id="ovOpOut">80%</output></label>
+      <label class="check"><input type="checkbox" id="stretch" checked> Stretch colors to the area on screen</label>
+
+      <h2>Lines</h2>
+      <label class="check"><input type="checkbox" id="lBreaks" checked> Temperature breaks</label>
+      <label class="check"><input type="checkbox" id="lIso"> Isotherms (every ½°F)</label>
+      <label class="check"><input type="checkbox" id="lFm" checked> Fathom lines (50, 100, 200… fm)</label>
+      <label class="check"><input type="checkbox" id="lBuoys" checked> Buoy temperatures</label>
+    </details>
 
     <h2>Distances, tides and forecasts from</h2>
     <select id="port" aria-label="Harbor"></select>
-    <p class="fine">Charts: NOAA Office of Coast Survey. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic. Tides: NOAA CO-OPS predictions. Forecasts: National Weather Service. Currents: NOAA/Scripps HF radar. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys. Water color: contains modified Copernicus Sentinel data 2026. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
+    <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic. Tides: NOAA CO-OPS predictions. Forecasts: National Weather Service. Currents: NOAA/Scripps HF radar. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys. Water color: contains modified Copernicus Sentinel data 2026. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
   </div>
 
   <div class="panel" id="p-today" hidden>
@@ -213,13 +225,18 @@
   </div>
 
   <div class="panel" id="p-marks" hidden>
+    <div class="spotbtns">
+      <button type="button" class="btn big" id="mineSave">📍 Save a spot</button>
+      <button type="button" class="btn ghost big" id="mineAdd">➕ Add spots</button>
+      <button type="button" class="btn ghost big" id="mineShare">📤 Share spots</button>
+    </div>
     <div class="row hiderow"><p class="fine">Everything here stays on this phone. Nothing is uploaded.</p><button type="button" class="btn ghost" id="hideBtn">Hide my stuff</button></div>
-    <h2>Marks</h2>
+    <h2>My spots</h2>
     <ul class="list" id="markList"></ul>
     <div class="row">
-      <button type="button" class="btn" id="gpxBtn">Export marks (GPX)</button>
-      <button type="button" class="btn ghost" id="importGpx">Import from plotter (GPX)</button>
-      <button type="button" class="btn ghost" id="copyMarks">Copy all</button>
+      <button type="button" class="btn ghost" id="gpxBtn">Export for a plotter (GPX)</button>
+      <button type="button" class="btn ghost" id="importGpx">Import a file (GPX, KML, CSV)</button>
+      <button type="button" class="btn ghost" id="copyMarks">Copy as text</button>
     </div>
     <h2>Routes</h2>
     <ul class="list" id="routeList"></ul>
@@ -247,6 +264,29 @@
     </div>
     <p class="fine">Each catch saves the spot and the conditions at that moment: depth, water temperature and color, current, tide, light, moon, waves and wind. Your log stays on this phone.</p>
   </div>
+</section>
+
+<section id="spotForm" class="card" hidden aria-label="Save a spot">
+  <div class="lf-head"><strong>Save this spot</strong><button class="x" type="button" id="sfClose" aria-label="Close">×</button></div>
+  <p class="fine" id="sfPos"></p>
+  <input type="text" id="sfName" maxlength="80" placeholder="Name it (optional)" autocomplete="off" aria-label="Spot name">
+  <div class="typechips" id="sfType" aria-label="Icon"></div>
+  <button type="button" class="btn big" id="sfSave">Save spot</button>
+</section>
+
+<section id="addSpots" class="card" hidden aria-label="Add spots">
+  <div class="lf-head"><strong>Add spots</strong><button class="x" type="button" id="asClose" aria-label="Close">×</button></div>
+  <p class="fine">Paste spots from a text, an email or your notes, one per line. Common formats work, like <b>32 45.123 N 117 22.456 W</b> or <b>32.7520, -117.3743</b>. Words before or after the numbers become the name.</p>
+  <textarea id="asText" rows="6" placeholder="Box Canyon 32 45.123 N 117 22.456 W&#10;Kelp edge 32.7520, -117.3743" aria-label="Spots to add"></textarea>
+  <p class="fine" id="asFound" aria-live="polite"></p>
+  <div class="row"><button type="button" class="btn" id="asAdd">Add these spots</button><button type="button" class="btn ghost" id="asFile">Or choose a file (GPX, KML, CSV)</button></div>
+</section>
+
+<section id="shareIn" class="card" hidden aria-label="Spots shared with you">
+  <div class="lf-head"><strong id="siTitle">Spots shared with you</strong><button class="x" type="button" id="siNo" aria-label="Close">×</button></div>
+  <ul class="silist" id="siList"></ul>
+  <p class="fine" id="siIos" hidden>Using the app from your home screen? Tap <b>Copy</b>, open the app, then go to Mine › Add spots and paste.</p>
+  <div class="row"><button type="button" class="btn big" id="siAdd">Add to my spots</button><button type="button" class="btn ghost" id="siCopy">Copy</button></div>
 </section>
 
 <section id="logForm" hidden aria-label="Log a catch">

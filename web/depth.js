@@ -169,5 +169,27 @@ function contours(g, levelsFt) {
   return out;
 }
 
-window.SFCDepth = { get, peek, sample, contours, tileUrl, readTiff, lzw, SCALE, FT, NODATA };
+// ---------- bottom roughness ----------
+// RMS of the residual from a least-squares plane through each pixel's 3×3 neighbors (s = neighbor spacing in pixels), in feet.
+// Rock, reef, boulders and jetties are rough; sand and mud are smooth. Land and missing data read 0.
+const R9 = new Float64Array(9);
+function roughness(g, s = 1) {
+  const out = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const ci = x + PAD, cj = y + PAD; let n = 0, bad = false;
+    for (let dy = -1; dy <= 1 && !bad; dy++) for (let dx = -1; dx <= 1; dx++) {
+      let ii = ci + dx * s, jj = cj + dy * s; ii = ii < 0 ? 0 : ii > M - 1 ? M - 1 : ii; jj = jj < 0 ? 0 : jj > M - 1 ? M - 1 : jj;
+      const z = g[jj * M + ii]; if (z === NODATA || z >= 0) { bad = true; break; }
+      R9[n++] = z;
+    }
+    if (bad) continue;
+    let m = 0; for (let k = 0; k < 9; k++) m += R9[k]; m /= 9;
+    const gx = (R9[2] + R9[5] + R9[8] - R9[0] - R9[3] - R9[6]) / 6, gy = (R9[6] + R9[7] + R9[8] - R9[0] - R9[1] - R9[2]) / 6;
+    let ss = 0; for (let k = 0; k < 9; k++) { const r = R9[k] - m - gx * (k % 3 - 1) - gy * ((k / 3 | 0) - 1); ss += r * r; }
+    out[y * N + x] = Math.sqrt(ss / 9) / SCALE * FT;
+  }
+  return out;
+}
+
+window.SFCDepth = { get, peek, sample, contours, roughness, tileUrl, readTiff, lzw, SCALE, FT, NODATA };
 })();
