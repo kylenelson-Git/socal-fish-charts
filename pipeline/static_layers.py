@@ -8,7 +8,7 @@ Usage: python3 static_layers.py
 """
 import datetime as dt, json, math, os, urllib.parse, urllib.request
 
-BOX = (-119.8, 32.2, -116.9, 33.9)        # lon0, lat0, lon1, lat1
+BOX = (-119.8, 30.2, -115.7, 33.9)        # lon0, lat0, lon1, lat1 (NOAA charts and CDFW stop at the border)
 ENC = "https://encdirect.noaa.gov/arcgis/rest/services/encdirect"
 MPA = "https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds582_fpu/FeatureServer/0/query"
 OUT = "../web/data"

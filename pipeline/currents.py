@@ -14,7 +14,7 @@ from numpy.lib.stride_tricks import sliding_window_view
 SERVERS = ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
 GRIDS = [  # name, ERDDAP dataset, hours, lat range, lon range
     ("2 km", "ucsdHfrW2", 25, (32.40, 33.62), (-118.70, -117.05)),
-    ("6 km", "ucsdHfrW6", 25, (32.30, 33.62), (-119.60, -117.00)),
+    ("6 km", "ucsdHfrW6", 25, (30.30, 33.62), (-119.60, -115.80)),   # the whole chart, Mexico included
 ]
 UPHILL = 330          # degrees true: "uphill" = up the coast toward Los Angeles; "downhill" = toward Mexico
 OUT = "../web/data/currents.json"

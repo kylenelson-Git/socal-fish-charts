@@ -1,6 +1,6 @@
 # SoCal Fish Charts (beta)
 
-A phone-first fishing chart for Southern California, from the Coronado Islands to Catalina and out to Tanner and Cortes Banks.
+A phone-first fishing chart for Southern California and northern Baja: from Newport and Catalina south past the Coronado Islands and Ensenada to Isla San Martín, and out to Tanner and Cortes Banks.
 
 - **Chart:** NOAA's official nautical chart, with soundings in feet, contours, kelp, hazards and lights. It's rendered live by the NOAA Chart Display Service.
 - **Bottom:** NOAA NCEI's high-resolution depth mosaic, drawn as gray shaded relief so reefs, ledges, canyons and sand flats stand out.
@@ -27,6 +27,7 @@ A phone-first fishing chart for Southern California, from the Coronado Islands t
   - **Wind and seas, next 48 hours** from the NWS forecast grid, plus the **NWS marine forecast** text for inshore and offshore zones.
   - **Wind and waves map layer:** live wind arrows and buoy sea heights on the chart.
 - **Catch log (Log tab):** one tap logs a catch with the conditions captured automatically: water temperature, depth, tide stage, current, waves, wind, water color, light and moon. It then shows your patterns, how today compares, and "then vs now" at any past catch. Photos are stripped of their location data. Exports to CSV.
+- **Mexican waters:** the U.S.–Mexico treaty line is drawn on the chart, and tapping south of it says you need a Mexican fishing license and boat permit. Temperatures, water color and currents run south to Isla San Martín; NOAA charts and NWS forecasts stop at the border.
 - **Privacy:** no accounts, no tracking, no cookies. Marks, routes, tracks and the catch log stay on the phone; "Hide my stuff" hides them for screenshots. Backup and restore to a file, and import GPX from other plotters. See `web/privacy.html`.
 - **Tap anywhere** for:
   - position in degrees and minutes, with a copy button
@@ -64,6 +65,8 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   ndbc.py             backup buoy source: reads NDBC directly when NOAA's ERDDAP servers refuse the runner
   check.py            publish gate: a file that fails sanity checks is replaced by the last good copy
   static_layers.py    rebuilds structure.json (NOAA ENC Direct) and mpa.json (CDFW); run every few months
+  make_base.py        rebuilds the model's base grids (water mask, depth, distances, coastline, fathom lines) from NOAA's DEM when the chart box changes
+  big_cfg.py          the chart box: 30.3–33.62°N, 119.6–115.8°W
   big_export.py, b_text.py, make_app_data.py
 .github/workflows/daily.yml       rebuilds all data every 2 hours (at :17), runs the publish gate, then publishes the app
 .github/workflows/keepalive.yml   keeps the schedule running (GitHub pauses schedules after 60 days without commits)
@@ -88,6 +91,7 @@ Every source passes NOAA's own quality control first, then the app's checks:
 - **Buoys:** impossible values, one-reading spikes, stuck sensors and water temperatures far off their neighbors are dropped.
 - **HF radar:** vectors over 1.2 m/s and vectors that disagree with their neighbors are dropped; cells need enough hours of data.
 - **Live wind:** readings NWS quality control rejected or questioned, and NOAA pier readings flagged for limits or rate of change, are skipped.
+- **Spots:** the named fathom spots were checked against NOAA's depth survey: each sits within about 1 nm of a charted peak whose top matches its name within a few percent.
 - **Publish gate (`pipeline/check.py`):** checks ranges, coverage, accuracy and freshness before anything goes live.
 
 The Today tab shows what the checks dropped in the latest update.
@@ -108,14 +112,13 @@ cd pipeline && python3 check.py --dry      # run the publish checks on web/data
 1. **Beta.** Share the free link with a few fishing friends and gather feedback.
 2. **iPhone app.** Wrap the same app with Capacitor. Add background track recording, alerts (for example "the 64°F break moved within 10 nm of Dana Point") and a home-screen widget.
 3. **More verified public spots** and Mexican waters spots.
-4. **Mexican waters.** Extend the temperature model south past the Coronados toward San Martín, with the international boundary.
-5. **Current forecasts.** Add NOAA's West Coast ocean forecast model (72 hours) next to the measured radar current.
-6. **Subscriptions.**
+4. **Current forecasts.** Add NOAA's West Coast ocean forecast model (72 hours) next to the measured radar current.
+5. **Subscriptions.**
    - Add sign-in and Stripe checkout on the web, and in-app purchase in the iPhone app.
    - Free tier: the chart, gray bottom and yesterday's temps.
    - Pro tier: today's temps, depth tools, current, water color, breaks and offline areas.
    - `CFG.paywall` in `web/app.js` is the switch.
-7. **Own tiles.** Pre-render chart and relief tiles to a CDN, so the app is faster and puts less load on NOAA's servers.
+6. **Own tiles.** Pre-render chart and relief tiles to a CDN, so the app is faster and puts less load on NOAA's servers.
 
 ## Data and credits
 

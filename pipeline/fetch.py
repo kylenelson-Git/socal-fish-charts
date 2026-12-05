@@ -8,6 +8,7 @@ Usage: python3 fetch.py            (download)
        python3 fetch.py --local DIR (copy already-downloaded files from DIR instead, for testing)
 """
 import csv, datetime as dt, json, os, shutil, subprocess, sys
+from big_cfg import LON0, LAT0, LON1, LAT1      # the chart box; every download below follows it
 
 SRV = {"cw": "https://coastwatch.noaa.gov/erddap", "pfeg": "https://coastwatch.pfeg.noaa.gov/erddap",
        "upwell": "https://upwell.pfeg.noaa.gov/erddap"}
@@ -22,16 +23,16 @@ def enc(q):
 # griddap: (out name, dataset id, servers, variables, time hour, days back, other dims [(hi, stride, lo) per lat; lon], has altitude)
 GRID = [
     ("m_l3s", "noaacwLEOACSPOSSTL3SnrtCDaily", ["cw", "pfeg"], ["sea_surface_temperature", "quality_level"], "12:00:00", 6,
-     (33.63, 1, 32.29), (-119.61, 1, -116.99), False, True),
+     (LAT1 + 0.01, 1, LAT0 - 0.01), (LON0 - 0.01, 1, LON1 + 0.01), False, True),
     ("m_mur", "jplMURSST41", ["pfeg", "upwell"], ["analysed_sst"], "09:00:00", 6,
-     (33.62, 2, 32.30), (-119.60, 2, -117.00), False, True),
+     (LAT1, 2, LAT0), (LON0, 2, LON1), False, True),
     # backup blend if the pfeg/upwell servers refuse the runner: NOAA Geo-Polar Blended SST (5 km), same columns
     ("m_mur", "noaacwBLENDEDsstDNDaily", ["cw"], ["analysed_sst"], "12:00:00", 6,
-     (33.65, 1, 32.25), (-119.65, 1, -116.95), False, True),
+     (LAT1 + 0.03, 1, LAT0 - 0.05), (LON0 - 0.05, 1, LON1 + 0.05), False, True),
     ("m_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
-     (33.61875, 8, 32.29875), (-119.59875, 8, -116.99875), True, False),
+     (LAT1 - 0.00125, 8, LAT0 - 0.00125), (LON0 + 0.00125, 8, LON1 + 0.00125), True, False),
     ("m_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
-     (33.61875, 8, 32.29875), (-119.59875, 8, -116.99875), True, False),
+     (LAT1 - 0.00125, 8, LAT0 - 0.00125), (LON0 + 0.00125, 8, LON1 + 0.00125), True, False),
     ("olci_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
      (33.55875, 4, 32.99875), (-118.15125, 4, -117.25125), True, False),
     ("olci_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
@@ -58,7 +59,7 @@ def grid_urls(ds, servers, vs, hh, back, la, lo, alt, daily):
 
 def buoy_urls():
     q = (f"station,longitude,latitude,time,WTMP,station_name&time>={day(8)}T00:00:00Z"
-         "&longitude>=-119.6&longitude<=-117.0&latitude>=32.3&latitude<=33.62")
+         f"&longitude>={LON0}&longitude<={LON1}&latitude>={LAT0}&latitude<={LAT1}")
     for s in ("pfeg", "upwell"):
         yield f"{SRV[s]}/tabledap/cwwcNDBCMet.csv?" + enc(q)
 
@@ -118,7 +119,7 @@ def main():
         if not get("m_buoy", buoy_urls(), report):
             try:   # ERDDAP refused: read the same buoys straight from NDBC
                 import ndbc
-                open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], -119.6, -117.0, 32.3, 33.62, 8))
+                open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], LON0, LON1, LAT0, LAT1, 8))
                 ok, info = check("m_buoy", "in/.m_buoy.part")
                 if ok: os.replace("in/.m_buoy.part", "in/m_buoy.csv"); report["m_buoy"] = {"ok": True, "url": "NDBC direct", **info}; print(f"OK   m_buoy (NDBC direct): {info}")
                 else: print(f"FAIL m_buoy (NDBC direct): {info}")

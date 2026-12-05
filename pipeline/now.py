@@ -10,7 +10,7 @@ import pandas as pd
 
 SERVERS = ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
 QUERY = ("/tabledap/cwwcNDBCMet.csv?station,station_name,longitude,latitude,time,WD,WSPD,GST,WVHT,DPD,MWD,ATMP,WTMP"
-         "&time%3E=now-6hours&longitude%3E=-119.7&longitude%3C=-116.9&latitude%3E=32.2&latitude%3C=33.8")   # encoded: ERDDAP now rejects a bare > or <
+         "&time%3E=now-6hours&longitude%3E=-119.7&longitude%3C=-115.7&latitude%3E=30.2&latitude%3C=33.8")   # encoded: ERDDAP now rejects a bare > or <
 OUT = "../web/data/now.json"
 SKIP = {"SDBC1", "OHBC1", "TIXC1"}   # tide gauges and a harbor channel station (no open-water readings)
 # Quality checks on top of NOAA's own: values a sensor can't really read here are dropped, as are spikes,
@@ -73,7 +73,7 @@ def main():
         try:   # ERDDAP refused the runner: read the same stations straight from NDBC
             import ndbc
             text = ndbc.table(["station", "station_name", "longitude", "latitude", "time", "WD", "WSPD", "GST", "WVHT", "DPD", "MWD", "ATMP", "WTMP"],
-                              -119.7, -116.9, 32.2, 33.8, 0.25)
+                              -119.7, -115.7, 30.2, 33.8, 0.25)
             if text.count("\n") < 12: raise RuntimeError("too few NDBC readings")
             print(f"now: ERDDAP failed ({err}); using NDBC direct")
         except Exception as e3:  # noqa: BLE001

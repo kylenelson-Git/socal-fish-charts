@@ -1,13 +1,13 @@
-/* SoCal Fish Charts v0.4 — Leaflet app.
+/* SoCal Fish Charts v0.5 — Leaflet app.
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.4';
+const VERSION = '0.5';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
   start: { lat: 33.22, lon: -117.78, z: 9 },
-  bounds: [[31.9, -120.3], [34.1, -116.7]],
+  bounds: [[29.9, -120.3], [34.1, -115.4]],   // Newport and Catalina south to Isla San Martín
   chart: 'https://gis.charttools.noaa.gov/arcgis/rest/services/MCS/NOAAChartDisplay/MapServer/exts/MaritimeChartService/MapServer/export',
   relief: 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic_hillshade/ImageServer/exportImage',
   dem: 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer',
@@ -53,6 +53,7 @@ function unpack(s) {
   const i = s.indexOf(':'), t = s.slice(0, i), b = atob(s.slice(i + 1)), u = new Uint8Array(b.length);
   for (let k = 0; k < b.length; k++) u[k] = b.charCodeAt(k);
   if (t === 'i16') return new Int16Array(u.buffer); if (t === 'i8') return new Int8Array(u.buffer); if (t === 'u8') return u;
+  if (t === 'q8') { const o = new Int16Array(u.length); for (let k = 0; k < u.length; k++) o[k] = u[k] ? Math.round((u[k] / 4.5) ** 2) : 0; return o; }   // depth in m, square-root steps
   const o = new Int16Array(u.length);
   for (let k = 0; k < u.length; k++) { const v = u[k]; o[k] = t === 'g8' ? v * 10 : v === 255 ? -9999 : t === 't8' ? 5500 + 10 * v : Math.round((v / 60 - 2) * 1000); }
   return o;
@@ -551,6 +552,7 @@ function showReadout(ll, spot = null, buoy = null) {
     : `${dCoarse == null ? '—' : '≈' + ftText(dCoarse * 3.28084)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
     <div class="pos"><span>${esc(gps(ll))}</span><button class="x" type="button" aria-label="Close">×</button></div>
+    ${inMexico(ll) ? '<div class="mxrow">🇲🇽 <strong>Mexican waters.</strong> You need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</div>' : ''}
     ${(() => { const a = mpaAt(ll); return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '🚫' : '⚠️'} Inside <strong>${esc(a.name)}</strong>: ${esc(a.rule)}.</div>` : ''; })()}
     ${spot ? `<div><strong>${esc(spot.n)}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<br><span class="fine">${esc(spot.note)}</span>` : ''}</div>` : ''}
     ${buoy ? `<div><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)}<br><span class="fine">Latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
@@ -844,7 +846,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   document.addEventListener('visibilitychange', check); setInterval(check, 30 * 60000);
 }
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
-  if (seen && seen !== VERSION && VERSION === '0.4') setTimeout(() => toast('Updated: 📍 save and share spots, 🪨 Rocks & structure view, 🚫 no-fishing reserves. Swipe the panel down or tap the map to close it.', 8000), 1800); }
+  if (seen && seen !== VERSION) setTimeout(() => toast('Updated: the map now runs south to Isla San Martín (temps, currents, the U.S.–Mexico line), plus 📍 save and share spots and 🪨 Rocks & structure. Tap the map or swipe the panel down to close it.', 9000), 1800); }
 
 // ---------- panel ----------
 const sheetEl = $('#sheet');
@@ -1244,7 +1246,8 @@ map.on('zoomend', () => { if (S.wind) drawWx(); });
 const TIDE_ST = [['9410580', 'Newport Bay Entrance', 33.6033, -117.883], ['TWC0419', 'San Clemente', 33.4167, -117.6167], ['9410230', 'La Jolla', 32.8669, -117.2571],
   ['TWC0413', 'Quivira Basin, Mission Bay', 32.7667, -117.2333], ['TWC0405', 'Point Loma', 32.6667, -117.2333], ['9410120', 'Imperial Beach', 32.5783, -117.135],
   ['9410079', 'Avalon, Catalina', 33.345, -118.325], ['9410092', 'Catalina Harbor', 33.4317, -118.503], ['9410032', 'Wilson Cove, San Clemente Island', 33.005, -118.557],
-  ['TWC0463', 'Santa Barbara Island', 33.4833, -119.0333], ['9410068', 'San Nicolas Island', 33.2667, -119.497], ['9410660', 'Los Angeles Outer Harbor', 33.72, -118.272]];
+  ['TWC0463', 'Santa Barbara Island', 33.4833, -119.0333], ['9410068', 'San Nicolas Island', 33.2667, -119.497], ['9410660', 'Los Angeles Outer Harbor', 33.72, -118.272],
+  ['TWC0403', 'Ensenada, Todos Santos Bay', 31.85, -116.6333]];
 const nearestTide = (lat, lon) => { let b = null; for (const s of TIDE_ST) { const d = map.distance([lat, lon], [s[2], s[3]]); if (!b || d < b.d) b = { id: s[0], name: s[1], d }; } return b; };
 const tideMem = {};
 async function tideEvents(id, when) {   // hi/lo events [utc ms, ft, isHigh] from the day before `when` through about 3 days after
@@ -1624,6 +1627,23 @@ $('#restoreBtn').onclick = () => pickFile('.json,application/json', restoreFile)
 function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); toast(v ? 'Your marks, routes, tracks and catches are hidden.' : 'Showing your stuff again.'); }
 $('#hideBtn').onclick = () => setHide(!S.hide); $('#hideBtn2').onclick = () => setHide(!S.hide);
 
+// ---------- the U.S.–Mexico line (NOAA, treaty boundary) and Mexican waters ----------
+const borderL = L.layerGroup().addTo(map);
+function drawBorder() {
+  borderL.clearLayers(); const b = SP.boundary; if (!b || b.length < 2) return;
+  borderL.addLayer(L.polyline(b, { pane: 'lines', color: '#ffffff', weight: 5, opacity: .75, interactive: false }));
+  borderL.addLayer(L.polyline(b, { pane: 'lines', color: '#b45309', weight: 2.4, dashArray: '10 6', interactive: false }));
+  const k = Math.min(b.length - 2, 4), p = [(b[k][0] + b[k + 1][0]) / 2, (b[k][1] + b[k + 1][1]) / 2];
+  borderL.addLayer(L.marker(p, { pane: 'marks', interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: '<div class="borderlbl">U.S. ▲ · ▼ Mexico</div>', iconSize: [130, 20], iconAnchor: [65, 24] }) }));
+}
+function inMexico(ll) {   // south of the treaty line, which runs east to west from the border at Tijuana
+  const b = SP.boundary; if (!b || !b.length) return false;
+  if (ll.lng >= b[0][1]) return ll.lat < b[0][0];
+  for (let k = 0; k < b.length - 1; k++) { const [la1, lo1] = b[k], [la2, lo2] = b[k + 1];
+    if (ll.lng <= lo1 && ll.lng >= lo2) return ll.lat < la1 + (ll.lng - lo1) / (lo2 - lo1) * (la2 - la1); }
+  return ll.lat < b[b.length - 1][0];
+}
+
 // ---------- charted structure (data/structure.json: wrecks, reefs, rocks, bottom samples) and MPAs (data/mpa.json) ----------
 let STRUCT = null, MPAS = null;
 const structL = L.layerGroup(), mpaL = L.layerGroup(), structCv = L.canvas({ pane: 'lines', padding: .3 }), mpaCv = L.canvas({ pane: 'lines', padding: .3 });
@@ -1812,7 +1832,7 @@ async function load() {
     if (S.port >= SP.ports.length) S.port = 0;
     const opts = SP.ports.map((p, i) => `<option value="${i}">${esc(p.n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
-    buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw();
+    buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
     loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); if (S.wind) loadLive(); if (S.mpa) loadMpa(); loadStruct();
     document.body.dataset.ready = '1';
   } catch (e) {

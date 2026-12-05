@@ -308,3 +308,8 @@ details.more summary::-webkit-details-marker { display: none; }
 .mparow { margin: 6px 0 4px; padding: 7px 10px; border-radius: 10px; background: #f3e8ff; color: #3b0a75; font-size: 14px; border: 1px solid #c9a7f5; }
 .mparow.nt { background: #fde8ea; color: #7a0f22; border-color: #f3b4bd; }
 @media (prefers-color-scheme: dark) { .mparow { background: #2a1842; color: #e9d8ff; border-color: #4b2b7a; } .mparow.nt { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } }
+
+/* v0.5 Mexico */
+.borderlbl { display: inline-block; font: 800 11.5px/1 system-ui, sans-serif; color: #7c2d12; background: rgba(255, 255, 255, .9); border: 1.5px solid #b45309; border-radius: 7px; padding: 3px 7px; white-space: nowrap; }
+.mxrow { margin: 6px 0 4px; padding: 7px 10px; border-radius: 10px; background: #fff4d6; color: #4a3000; font-size: 14px; border: 1px solid #f2c94c; }
+@media (prefers-color-scheme: dark) { .mxrow { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } }

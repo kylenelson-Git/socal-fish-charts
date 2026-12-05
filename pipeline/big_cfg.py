@@ -1,6 +1,6 @@
-"""Shared settings for the Coronados-to-Catalina chart (Santa Barbara Is., Cortes and Tanner included)."""
+"""Shared settings for the chart: Newport and Catalina south to Isla San Martín, out to Tanner and Cortes Banks."""
 import math, numpy as np
-LON0, LAT0, LON1, LAT1, RES = -119.60, 32.30, -117.00, 33.62, 0.01
+LON0, LAT0, LON1, LAT1, RES = -119.60, 30.30, -115.80, 33.62, 0.01   # Tanner and Cortes to the coast, Newport south to San Martín Island
 NX = int(round((LON1 - LON0) / RES)) + 1; NY = int(round((LAT1 - LAT0) / RES)) + 1
 lons = np.round(LON0 + np.arange(NX) * RES, 4); lats = np.round(LAT0 + np.arange(NY) * RES, 4)
 LON, LAT = np.meshgrid(lons, lats)
