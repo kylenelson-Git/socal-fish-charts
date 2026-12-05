@@ -50,7 +50,8 @@ def check_currents(d, live=False):
             if len(raw(g[k], "i8:")) != n: bad.append(f"{g['name']} {k} has the wrong size")
         sp = [math.hypot(u if u < 128 else u - 256, v if v < 128 else v - 256) for u, v in zip(raw(g["nu"], "i8:"), raw(g["nv"], "i8:")) if u != 128 and v != 128]
         if sp and max(sp) > 127: bad.append(f"{g['name']}: impossible speed")
-        if hours_old(g["nowEnd"]) > (48 if live else 12): bad.append(f"{g['name']} newest hour is {g['nowEnd']}")
+        # a grid kept from the live site (its sources were down) is held to the live copy's 48-hour limit
+        if hours_old(g["nowEnd"]) > (48 if live or g.get("reused") else 12): bad.append(f"{g['name']} newest hour is {g['nowEnd']}")
     if sum(g.get("cellsNow", 0) for g in d["grids"]) < 50: bad.append("fewer than 50 radar cells")
     return bad
 

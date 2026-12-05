@@ -3,21 +3,47 @@
   now = average of the newest 3 hours (what the water is doing right now)
   day = average of the last 25 hours (cancels most of the tide: the background drift)
 
-Usage:  python3 currents.py                # download from ERDDAP (GitHub Actions)
+Usage:  python3 currents.py                # download (GitHub Actions)
         python3 currents.py --local DIR    # use DIR/W6.csv and DIR/W2.csv instead (testing)
-If the download fails, the copy already on the live site is reused so the app keeps its last good currents.
+        SFC_SKIP=coastwatch.pfeg.noaa.gov,upwell.pfeg.noaa.gov python3 currents.py   # pretend those are down (testing)
+
+Sources, freshest first: the same HFRNet grids are served by NOAA CoastWatch's ERDDAP (two servers) and by NOAA NDBC's
+THREDDS server. CoastWatch sometimes blocks GitHub's machines (HTTP 403) or stalls, and its 2 km grid can lag hours behind
+NDBC's copy, so each run asks every source for its newest hour and downloads from the freshest one that answers. A source
+that refuses or times out once is skipped for the rest of the run instead of being retried. If a grid can't be had from
+any source, that grid alone is kept from the copy on the live site (marked "reused"), so the app keeps its last good currents.
 """
-import base64, datetime as dt, io, json, os, sys, time, urllib.request, warnings
+import base64, datetime as dt, io, json, os, re, sys, urllib.parse, urllib.request, warnings
 import numpy as np, pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 
 SERVERS = ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
-GRIDS = [  # name, ERDDAP dataset, hours, lat range, lon range
-    ("2 km", "ucsdHfrW2", 25, (32.40, 33.62), (-118.70, -117.05)),
-    ("6 km", "ucsdHfrW6", 25, (30.30, 33.62), (-119.60, -115.80)),   # the whole chart, Mexico included
+NDBC = "https://dods.ndbc.noaa.gov/thredds/dodsC"
+GRIDS = [  # name, ERDDAP dataset, NDBC dataset, hours, lat range, lon range
+    ("2 km", "ucsdHfrW2", "hfradar_uswc_2km", 25, (32.40, 33.62), (-118.70, -117.05)),
+    ("6 km", "ucsdHfrW6", "hfradar_uswc_6km", 25, (30.30, 33.62), (-119.60, -115.80)),   # the whole chart, Mexico included
 ]
 UPHILL = 330          # degrees true: "uphill" = up the coast toward Los Angeles; "downhill" = toward Mexico
 OUT = "../web/data/currents.json"
+UA = {"User-Agent": "SoCalFishCharts/0.6 (github.com/kylenelson-Git/socal-fish-charts)"}
+LABEL = {"coastwatch.pfeg.noaa.gov": "NOAA CoastWatch ERDDAP", "upwell.pfeg.noaa.gov": "NOAA CoastWatch ERDDAP", "dods.ndbc.noaa.gov": "NOAA NDBC THREDDS"}
+DEAD_FILE = os.environ.get("SFC_DEAD_FILE", "/tmp/sfc-dead-hosts.txt")   # shared with now.py, which runs next
+dead = {h for h in os.environ.get("SFC_SKIP", "").split(",") if h}   # hosts that failed this run: never retried, never waited on
+
+
+def fetch(u, timeout):
+    with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=timeout) as r:
+        return r.read().decode()
+
+
+def tried(host, fn):
+    """fn() against one host. Any failure (403, 5xx, timeout) marks the host dead for the rest of the run."""
+    if host in dead: raise RuntimeError(f"{host}: skipped")
+    try: return fn()
+    except Exception as e:  # noqa: BLE001
+        dead.add(host)
+        with open(DEAD_FILE, "a") as f: f.write(host + "\n")
+        raise RuntimeError(f"{host}: {e}") from None
 
 
 def url(server, ds, hours, la, lo):
@@ -25,17 +51,71 @@ def url(server, ds, hours, la, lo):
     return f"{server}/griddap/{ds}.csv?water_u{r},water_v{r}"
 
 
-def download(ds, hours, la, lo):
-    last = None
-    for server in SERVERS:
-        for attempt in range(2):
-            try:
-                req = urllib.request.Request(url(server, ds, hours, la, lo), headers={"User-Agent": "SoCalFishCharts/0.2 (github.com)"})
-                with urllib.request.urlopen(req, timeout=120) as r:
-                    return r.read().decode()
-            except Exception as e:  # noqa: BLE001 - try the next server
-                last = e; time.sleep(5)
-    raise RuntimeError(f"{ds}: {last}")
+def erddap_newest(server, ds):
+    return pd.Timestamp(fetch(f"{server}/griddap/{ds}.csv?time%5B(last)%5D", 25).strip().splitlines()[-1])
+
+
+def erddap_get(server, ds, hours, la, lo):
+    return pd.read_csv(io.StringIO(fetch(url(server, ds, hours, la, lo), 90)), skiprows=[1])
+
+
+def dap(text):
+    """OPeNDAP .ascii reply -> {name: 1-D array}; grids come back flattened in row order, e.g. 'u.u', 'u.time', 'u.lat'."""
+    body = re.split(r"\n-{20,}\n", text, maxsplit=1)[1]
+    out, cur = {}, None
+    for line in body.splitlines():
+        line = line.strip()
+        if not line: cur = None; continue
+        if re.fullmatch(r"[A-Za-z_][\w.]*(\[\d+\])+", line): cur = out.setdefault(line.split("[")[0], []); continue
+        if cur is None: continue
+        if line.startswith("["): line = line.split(",", 1)[1]
+        cur.extend(float(x) for x in line.split(","))
+    return {k: np.array(v) for k, v in out.items()}
+
+
+def ndbc_axes(nds):
+    """lat, lon and time (seconds since 1970) of NDBC's HFRNet aggregation, plus u/v packing from its attributes."""
+    a = dap(fetch(f"{NDBC}/{nds}.ascii?lat,lon,time", 60))
+    das = fetch(f"{NDBC}/{nds}.das", 60)
+    blk = re.search(r"\n\s*u \{(.*?)\n\s*\}", das, re.S).group(1)
+    scale = float(re.search(r"scale_factor ([-\d.eE]+);", blk).group(1))
+    fill = float(re.search(r"_FillValue (-?\d+);", blk).group(1))
+    return a["lat"], a["lon"], a["time"], scale, fill
+
+
+def ndbc_get(nds, hours, la, lo, axes):
+    lat, lon, tm, scale, fill = axes
+    near = lambda a, v: int(np.abs(a - v).argmin())   # nearest grid line, the way ERDDAP picks its range
+    j0, j1 = sorted((near(lat, la[0]), near(lat, la[1]))); i0, i1 = sorted((near(lon, lo[0]), near(lon, lo[1])))
+    t1 = len(tm) - 1; t0 = max(0, t1 - hours + 1)
+    sel = f"[{t0}:1:{t1}][{j0}:1:{j1}][{i0}:1:{i1}]"
+    a = dap(fetch(f"{NDBC}/{nds}.ascii?" + urllib.parse.quote(f"u{sel},v{sel}", safe=",:"), 120))
+    nt, ny, nx = t1 - t0 + 1, j1 - j0 + 1, i1 - i0 + 1
+    U, V = (np.where(a[k] == fill, np.nan, a[k] * scale).reshape(nt, ny, nx) for k in ("u.u", "v.v"))
+    times = np.asarray(pd.to_datetime(a["u.time"], unit="s", utc=True).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    T, J, I = (x.ravel() for x in np.meshgrid(np.arange(nt), np.arange(ny), np.arange(nx), indexing="ij"))
+    return pd.DataFrame({"time": times[T], "latitude": a["u.lat"][J], "longitude": a["u.lon"][I], "water_u": U.ravel(), "water_v": V.ravel()})
+
+
+def download(ds, nds, hours, la, lo):
+    """Rows (time, latitude, longitude, water_u, water_v in m/s) from the freshest source that answers, and its host."""
+    cands, errs = [], []
+    for server in SERVERS:   # ask each source for its newest hour (a few hundred bytes)
+        host = server.split("/")[2]
+        try: cands.append((tried(host, lambda s=server: erddap_newest(s, ds)), host, lambda s=server: erddap_get(s, ds, hours, la, lo)))
+        except RuntimeError as e: errs.append(str(e))
+    try:
+        axes = tried("dods.ndbc.noaa.gov", lambda: ndbc_axes(nds))
+        cands.append((pd.Timestamp(axes[2][-1], unit="s", tz="UTC"), "dods.ndbc.noaa.gov", lambda: ndbc_get(nds, hours, la, lo, axes)))
+    except RuntimeError as e: errs.append(str(e))
+    for newest, host, load in sorted(cands, key=lambda c: c[0], reverse=True):   # ties keep CoastWatch first
+        try:
+            d = tried(host, load)
+            print(f"{ds}: {host} (newest hour {newest:%Y-%m-%d %H:%MZ}; others: "
+                  + (", ".join(f"{h} {t:%H:%MZ}" for t, h, _ in cands if h != host) or "none") + ")")
+            return d, host
+        except RuntimeError as e: errs.append(str(e))
+    raise RuntimeError(f"{ds}: " + "; ".join(errs))
 
 
 def pack(a):
@@ -44,8 +124,7 @@ def pack(a):
     return "i8:" + base64.b64encode(b.tobytes()).decode()
 
 
-def grid(name, text):
-    d = pd.read_csv(io.StringIO(text), skiprows=[1])
+def grid(name, d):
     lats, lons, times = np.sort(d.latitude.unique()), np.sort(d.longitude.unique()), np.sort(d.time.unique())
     dlat, dlon = float(np.diff(lats).mean()), float(np.diff(lons).mean())
     assert np.abs(np.diff(lats) - dlat).max() < dlat * .02 and np.abs(np.diff(lons) - dlon).max() < dlon * .02, "irregular grid"
@@ -90,31 +169,35 @@ def grid(name, text):
     return info
 
 
-def reuse_live(reason):
+def live_copy():
     repo = os.environ.get("GITHUB_REPOSITORY", "")
-    if "/" not in repo: raise SystemExit(f"currents: {reason}; no live copy to reuse")
+    if "/" not in repo: return {}
     owner, name = repo.split("/", 1)
-    live = f"https://{owner.lower()}.github.io/{name}/data/currents.json"
     try:
-        with urllib.request.urlopen(live, timeout=60) as r: data = r.read()
-        json.loads(data); open(OUT, "wb").write(data)
-        print(f"currents: {reason}; reused the live copy from {live}")
-    except Exception as e:  # noqa: BLE001
-        raise SystemExit(f"currents: {reason}; live copy unavailable too ({e})")
+        with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{name}/data/currents.json", timeout=60) as r:
+            return json.loads(r.read())
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def main():
     local = sys.argv[sys.argv.index("--local") + 1] if "--local" in sys.argv else None
-    grids = []
-    try:
-        for name, ds, hours, la, lo in GRIDS:
-            text = open(os.path.join(local, "W2.csv" if ds.endswith("W2") else "W6.csv")).read() if local else download(ds, hours, la, lo)
-            grids.append(grid(name, text))
-    except Exception as e:  # noqa: BLE001
-        if local: raise
-        reuse_live(str(e)); return
+    grids, used, live = [], set(), None
+    for name, ds, nds, hours, la, lo in GRIDS:
+        try:
+            if local: d, host = pd.read_csv(os.path.join(local, "W2.csv" if ds.endswith("W2") else "W6.csv"), skiprows=[1]), "local"
+            else: d, host = download(ds, nds, hours, la, lo)
+            g = grid(name, d); g["src"] = host; grids.append(g); used.add(host)
+        except Exception as e:  # noqa: BLE001 - keep just this grid from the live site
+            if local: raise
+            live = live if live is not None else live_copy()
+            old = next((g for g in live.get("grids", []) if g.get("name") == name), None)
+            if not old: raise SystemExit(f"currents: {e}; no live {name} grid to keep either")
+            old["reused"] = True; grids.append(old)
+            print(f"currents: {e}; kept the live {name} grid (newest hour {old.get('nowEnd')})")
+    src = " and ".join(sorted({LABEL.get(h, h) for h in used})) or "the last good copy"
     out = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "uphill": UPHILL,
-           "source": "NOAA/Scripps HF radar (IOOS HFRNet) via NOAA CoastWatch ERDDAP", "grids": grids}
+           "source": f"NOAA/Scripps HF radar (IOOS HFRNet) via {src}", "grids": grids}
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     json.dump(out, open(OUT, "w"), separators=(",", ":"))
     print(f"currents.json {os.path.getsize(OUT):,} bytes")

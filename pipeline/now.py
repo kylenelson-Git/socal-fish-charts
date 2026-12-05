@@ -45,16 +45,25 @@ def clean(g, sid, name):
     return g
 
 
+DEAD_FILE = os.environ.get("SFC_DEAD_FILE", "/tmp/sfc-dead-hosts.txt")   # hosts that already failed this run (currents.py writes it too)
+
+
 def download():
+    """One try per server, 40-second limit, no retries: a blocked or stalled CoastWatch (it happens) costs seconds, not minutes,
+    and the NDBC fallback below takes over."""
+    try: dead = set(open(DEAD_FILE).read().split())
+    except OSError: dead = set()
     last = None
     for server in SERVERS:
-        for _ in range(2):
-            try:
-                req = urllib.request.Request(server + QUERY, headers={"User-Agent": "SoCalFishCharts/0.3 (github.com)"})
-                with urllib.request.urlopen(req, timeout=90) as r:
-                    return r.read().decode()
-            except Exception as e:  # noqa: BLE001
-                last = e; time.sleep(5)
+        host = server.split("/")[2]
+        if host in dead: last = RuntimeError(f"{host} failed earlier this run"); continue
+        try:
+            req = urllib.request.Request(server + QUERY, headers={"User-Agent": "SoCalFishCharts/0.6 (github.com)"})
+            with urllib.request.urlopen(req, timeout=40) as r:
+                return r.read().decode()
+        except Exception as e:  # noqa: BLE001
+            last = e
+            with open(DEAD_FILE, "a") as f: f.write(host + "\n")
     raise RuntimeError(last)
 
 

@@ -85,7 +85,7 @@ tools/                headless-browser tests
 
 The app is then live at `https://<your-username>.github.io/socal-fish-charts/`. On an iPhone, open it in Safari and choose **Share → Add to Home Screen**. It then runs full screen like an app, with offline support.
 
-The workflow rebuilds the data every 2 hours, around the clock. GitHub drops or delays some timed runs when it is busy, so the timer fires every hour and a quick first job skips the rebuild while the live data is under 100 minutes old: a dropped slot is caught up an hour later. NOAA's ERDDAP servers sometimes block the shared cloud addresses GitHub runs on, so each input has a backup: buoys come straight from NDBC, and the satellite blend falls back to NOAA's Geo-Polar Blended SST. If a source is still down, or a new file fails the publish checks, it keeps the last good data, and the app's date stamp shows how old it is.
+The workflow rebuilds the data every 2 hours, around the clock. GitHub drops or delays some timed runs when it is busy, so the timer fires every hour and a quick first job skips the rebuild while the live data is under 100 minutes old: a dropped slot is caught up an hour later. NOAA's ERDDAP servers sometimes block the shared cloud addresses GitHub runs on, so each input has a backup: buoys come straight from NDBC, the satellite blend falls back to NOAA's Geo-Polar Blended SST, and HF-radar currents come from whichever of CoastWatch ERDDAP or NDBC's THREDDS copy of the same grids has the newest hour (NDBC's 2 km grid often runs hours ahead). A server that refuses or stalls once is skipped for the rest of the run, so a block costs seconds instead of minutes. If a source is still down, or a new file fails the publish checks, it keeps the last good data, and the app's date stamp shows how old it is.
 
 ### Data quality
 
@@ -131,7 +131,7 @@ cd pipeline && python3 check.py --dry      # run the publish checks on web/data
 - **Relief, depth tools and tapped depths:** NOAA NCEI DEM Global Mosaic.
 - **Sea surface temperature:** NOAA CoastWatch ACSPO L3S and NASA JPL MUR.
 - **Buoys:** NOAA NDBC and Scripps CDIP.
-- **Surface currents:** NOAA/Scripps HF radar (IOOS HFRNet, SCCOOS), via NOAA CoastWatch ERDDAP.
+- **Surface currents:** NOAA/Scripps HF radar (IOOS HFRNet, SCCOOS), via NOAA CoastWatch ERDDAP or NOAA NDBC's THREDDS server.
 - **Tides and pier wind:** NOAA CO-OPS.
 - **Forecasts, marine warnings and island/airport wind:** National Weather Service (api.weather.gov).
 - **Water color:** contains modified Copernicus Sentinel data 2026.
