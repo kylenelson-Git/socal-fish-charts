@@ -35,7 +35,11 @@ jobs:
 
       - name: Install Capacitor
         working-directory: mobile
-        run: npm install --no-audit --no-fund && npx cap --version
+        # no install scripts: Capacitor needs none, and it shuts the door on the npm supply-chain attacks that ride on them.
+        # Uses the committed package-lock.json when there is one (exact versions); otherwise makes one, saved with the screenshots.
+        run: |
+          if [ -f package-lock.json ]; then npm ci --ignore-scripts --no-audit --no-fund; else npm install --ignore-scripts --no-audit --no-fund; fi
+          npx cap --version
 
       - name: Make the Xcode project
         working-directory: mobile
@@ -72,8 +76,10 @@ jobs:
               echo "No console log (the app didn't start)."
             fi
             echo; echo '```'; cat shots/app-files.txt 2>/dev/null || echo "(no app files listing)"; echo '```'
+            echo; echo '```'; grep -h "\[sfc\]" shots/console*.txt 2>/dev/null | head -5 || true; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           cp mobile/ios/App/build.log shots/ 2>/dev/null || true
+          cp mobile/package-lock.json shots/ 2>/dev/null || true
 
       - uses: actions/upload-artifact@v4
         if: always()

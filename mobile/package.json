@@ -1,6 +1,6 @@
 {
   "name": "socal-fish-charts-iphone",
-  "version": "0.6.6",
+  "version": "0.6.7",
   "private": true,
   "description": "The iPhone app: a Capacitor shell around ../web, built and tested on GitHub's Mac runners (.github/workflows/ios.yml).",
   "scripts": {
@@ -12,6 +12,7 @@
     "@capacitor/browser": "^9.0.0",
     "@capacitor/core": "^9.1.0",
     "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/geolocation": "^9.0.0",
     "@capacitor/ios": "^9.1.0",
     "@capacitor/share": "^9.0.0",
     "@capacitor/status-bar": "^9.0.0"

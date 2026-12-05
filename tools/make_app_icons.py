@@ -1,9 +1,12 @@
-"""Builds the iPhone app's icon (1024 px, no transparency, as the App Store requires) and launch screen from web/icons/icon-512.png.
+"""Builds the iPhone app's icon (1024 px, no transparency, as the App Store requires), its launch screen and the website's icons
+from web/icons/icon-512.png. Once mobile/assets/icon-1024.png exists it is the master: later runs only redo the launch screen and
+the website's icons from it (add --retrace to trace again).
 
 The 512 px icon is traced rather than stretched: each color (background, the four depth rings, the pink temperature break and its
 white edge) becomes a soft mask, small gaps are closed, and the masks are enlarged 8x before being drawn and shrunk to 1024, so the
 edges come out sharp instead of blurry.   python3 tools/make_app_icons.py
 """
+import sys
 import numpy as np
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
@@ -21,6 +24,8 @@ def soft(mask):   # closes the 1-2 px ticks along the strokes, then enlarges smo
     return np.asarray(big) >= 128
 
 def main():
+    if (OUT / 'icon-1024.png').exists() and '--retrace' not in sys.argv:   # the traced master already exists: keep it (re-tracing drifts a hair)
+        return finish(Image.open(OUT / 'icon-1024.png').convert('RGB'))
     px = np.asarray(Image.open(SRC).convert('RGB'), float); H, W, _ = px.shape
     d = px - BG
     layers, ring_off = [], np.full((H, W), np.inf)
@@ -42,13 +47,19 @@ def main():
     icon = Image.fromarray(big).resize((1024, 1024), Image.LANCZOS)
     OUT.mkdir(parents=True, exist_ok=True)
     icon.save(OUT / 'icon-1024.png', optimize=True)
+    finish(icon)
+
+def finish(icon):
     # launch screen: the icon as a rounded square on the same navy, sized for iOS's aspect-fill crop of a square image
     S, s = 2732, 640
     sp = Image.new('RGB', (S, S), tuple(BG.astype(int)))
     mask = Image.new('L', (s * 4, s * 4), 0); ImageDraw.Draw(mask).rounded_rectangle((0, 0, s * 4 - 1, s * 4 - 1), radius=int(s * 4 * .2237), fill=255)
     sp.paste(icon.resize((s, s), Image.LANCZOS), ((S - s) // 2, (S - s) // 2), mask.resize((s, s), Image.LANCZOS))
     sp.save(OUT / 'splash-2732.png', optimize=True)
-    print('wrote', OUT / 'icon-1024.png', OUT / 'splash-2732.png')
+    # the website's icons too, from the same sharp drawing (home-screen and browser icons)
+    for name, px in (('apple-touch-icon', 180), ('icon-192', 192), ('icon-512', 512)):
+        icon.resize((px, px), Image.LANCZOS).save(ROOT / f'web/icons/{name}.png', optimize=True)
+    print('wrote', OUT / 'splash-2732.png', 'and web/icons/ from', OUT / 'icon-1024.png')
 
 if __name__ == '__main__':
     main()

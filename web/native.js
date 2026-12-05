@@ -4,9 +4,11 @@
    does the service worker's jobs:
    - data files come from the live site (rebuilt every 2 hours); the last good copy is kept for no-signal days offshore, and the
      copy that shipped with the app is the last resort;
-   - map and depth tiles are kept as you look at them (or when you tap Save offline) and reused without a connection.
+   - map and depth tiles are kept as you look at them (or when you tap Save offline) and reused without a connection; tiles from
+     Save offline are kept ahead of ones you just scrolled past, and anything over a month old is refreshed when there's signal.
    It also adds what an app can do and a web page can't: the iPhone share sheet for exports, links in an in-app browser instead of
-   replacing the app, light status-bar text on the navy header, and files inside the app for app.js's saved copy of your marks and log.
+   replacing the app, light status-bar text on the navy header, the iPhone's own location service (one permission prompt instead of
+   the web view's second, odd-looking one), and files inside the app for app.js's saved copy of your marks and log.
    Plugins are called through Capacitor's built-in bridge (Capacitor.nativePromise), so the page needs no build step. */
 (() => {
   'use strict';
@@ -16,7 +18,9 @@
   if (!on) return;
 
   const SITE = N.site = 'https://kylenelson-git.github.io/socal-fish-charts/';
-  const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov'], MAX_TILES = 4000, DATA_WAIT = 9000;
+  const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov'], DATA_WAIT = 9000;
+  // browsing keeps up to 3,000 tiles or 400 MB (oldest-used go first); Save offline tiles are exempt for 60 days
+  const MAX_TILES = 3000, MAX_BYTES = 400 * 2 ** 20, PIN_MS = 60 * 864e5, FRESH_MS = 30 * 864e5, DAY = 864e5;
   const call = N.call = (plugin, method, opts = {}) => C.nativePromise(plugin, method, opts);
   document.documentElement.classList.add('native');
 
@@ -30,14 +34,15 @@
   }));
   const req = rq => new Promise((res, rej) => { rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); });
   async function get(store, u) { try { const d = await db(); return await req(d.transaction(store).objectStore(store).get(u)); } catch (e) { return null; } }
-  async function put(store, u, b) { try { const d = await db(); await req(d.transaction(store, 'readwrite').objectStore(store).put({ u, b, t: Date.now() })); return true; } catch (e) { return false; } }
+  async function put(store, u, b, extra) { try { const d = await db(), now = Date.now(); await req(d.transaction(store, 'readwrite').objectStore(store).put({ u, b, t: now, d: now, s: b.size || 0, ...extra })); return true; } catch (e) { return false; } }
+  async function update(store, rec) { try { const d = await db(); await req(d.transaction(store, 'readwrite').objectStore(store).put(rec)); } catch (e) { /* not critical */ } }
   let puts = 0;
-  async function trim() {   // over the limit: the oldest tiles go first
+  async function trim() {   // over the limit: the least recently used tiles go first, except recent Save offline ones
     try {
-      const d = await db(), s = d.transaction('tiles', 'readwrite').objectStore('tiles');
-      let extra = (await req(s.count())) - MAX_TILES; if (extra <= 0) return;
-      const cur = s.index('t').openCursor();
-      cur.onsuccess = () => { const c = cur.result; if (c && extra-- > 0) { c.delete(); c.continue(); } };
+      const d = await db(), s = d.transaction('tiles', 'readwrite').objectStore('tiles'), now = Date.now(), rows = []; let bytes = 0;
+      await new Promise(res => { const c = s.index('t').openCursor(); c.onerror = () => res();
+        c.onsuccess = () => { const x = c.result; if (!x) return res(); const v = x.value; if (!(v.p && now - v.p < PIN_MS)) { rows.push([x.primaryKey, v.s || 0]); bytes += v.s || 0; } x.continue(); }; });
+      for (let i = 0, n = rows.length; i < rows.length && (n > MAX_TILES || bytes > MAX_BYTES); i++, n--) { s.delete(rows[i][0]); bytes -= rows[i][1]; }
     } catch (e) { /* storage trouble: tiles just download again */ }
   }
   N.tileCount = async () => { try { const d = await db(); return await req(d.transaction('tiles').objectStore('tiles').count()); } catch (e) { return 0; } };
@@ -54,10 +59,18 @@
     const hit = await get('data', u); if (hit) return saved(hit.b, hit.t);
     return net(rel, init);
   }
+  function keep(r, u, pin) {   // store a downloaded tile; every 200 new ones, check the limits
+    if (r.ok && r.type !== 'opaque') r.clone().blob().then(b => put('tiles', u, b, pin ? { p: Date.now() } : {})).then(ok => { if (ok && ++puts % 200 === 0) trim(); }).catch(() => {});
+  }
   async function tile(input, init, u) {   // the saved copy first (charts and relief barely change), else download it and keep it
-    const hit = await get('tiles', u); if (hit) return saved(hit.b, hit.t);
-    const r = await net(input, init);
-    if (r.ok && r.type !== 'opaque') r.clone().blob().then(b => put('tiles', u, b)).then(ok => { if (ok && ++puts % 200 === 0) trim(); }).catch(() => {});
+    const pin = !!(init && init.sfcPin), hit = await get('tiles', u);
+    if (hit) {
+      const now = Date.now();
+      if (now - (hit.d || hit.t) > FRESH_MS && navigator.onLine !== false) net(input, init).then(r => keep(r, u, pin || (hit.p && now - hit.p < PIN_MS))).catch(() => {});   // over a month old: refresh quietly
+      else if (now - hit.t > DAY || (pin && !(hit.p && now - hit.p < DAY))) update('tiles', { ...hit, t: now, ...(pin ? { p: now } : {}) });   // mark as used (and saved)
+      return saved(hit.b, hit.d || hit.t);
+    }
+    const r = await net(input, init); keep(r, u, pin);
     return r;
   }
   window.fetch = function (input, init) {
@@ -102,5 +115,24 @@
     if (/^https?:$/.test(u.protocol)) { e.preventDefault(); N.open(u.href); }
   }, true);
 
-  call('StatusBar', 'setStyle', { style: 'DARK' }).catch(() => {});   // "DARK" means a dark background: white clock and battery
+  // ---------- location: the iPhone's own location service. In a web view, navigator.geolocation adds a second prompt
+  // ("localhost would like to use your current location") on top of iOS's own, and can ask again later; the plugin asks once, as iOS.
+  if (typeof C.nativeCallback === 'function') {
+    const pos = p => ({ timestamp: p.timestamp || Date.now(), coords: { latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy,
+      altitude: p.coords.altitude ?? null, altitudeAccuracy: p.coords.altitudeAccuracy ?? null, heading: p.coords.heading ?? null, speed: p.coords.speed ?? null } });
+    const err = e => { const m = String((e && (e.message || e.errorMessage)) || e || 'Location unavailable');
+      return { code: /denied|permission|not authorized|disabled/i.test(m) ? 1 : /time ?out/i.test(m) ? 3 : 2, message: m, PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 }; };
+    const opts = o => ({ enableHighAccuracy: !!(o && o.enableHighAccuracy), timeout: (o && o.timeout) || 10000, maximumAge: (o && o.maximumAge) || 0 });
+    const geo = {
+      getCurrentPosition(ok, fail, o) { call('Geolocation', 'getCurrentPosition', opts(o)).then(p => ok(pos(p)), e => { if (fail) fail(err(e)); }); },
+      watchPosition(ok, fail, o) { return C.nativeCallback('Geolocation', 'watchPosition', opts(o), (p, e) => { if (e) { if (fail) fail(err(e)); } else if (p && p.coords) ok(pos(p)); }); },
+      clearWatch(id) { if (id != null) call('Geolocation', 'clearWatch', { id: String(id) }).catch(() => {}); },
+    };
+    try { Object.defineProperty(navigator, 'geolocation', { value: geo, configurable: true }); } catch (e) { /* keep the web view's */ }
+  }
+
+  call('StatusBar', 'setStyle', { style: 'DARK' }).catch(() => {});
+  // one line in the app's log: which web features this iPhone's web view offers (checked in the simulator build)
+  console.log('[sfc] web view: ' + JSON.stringify({ secure: window.isSecureContext, caches: 'caches' in window, wakeLock: 'wakeLock' in navigator,
+    share: 'share' in navigator, clipboard: !!(navigator.clipboard && navigator.clipboard.writeText), persist: !!(navigator.storage && navigator.storage.persist) }));   // "DARK" means a dark background: white clock and battery
 })();

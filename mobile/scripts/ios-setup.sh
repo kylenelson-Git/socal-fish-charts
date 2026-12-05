@@ -15,6 +15,7 @@ echo "Fish Charts $VER ($BUILD)"
 set_str() { plutil -replace "$1" -string "$2" "$PL"; }
 set_str CFBundleDisplayName "Fish Charts"
 set_str NSLocationWhenInUseUsageDescription "Shows where you are on the chart, records your fishing tracks and marks where you logged a catch. Your location stays on this iPhone."
+set_str NSLocationAlwaysAndWhenInUseUsageDescription "Fish Charts only uses your location while you use the app: your spot on the chart, your tracks and where you logged a catch. It stays on this iPhone."   # the location plugin can ask for "always", so App Store checks want this text too
 set_str NSCameraUsageDescription "Take a photo of your catch for your log. Photos stay on this iPhone."
 set_str NSPhotoLibraryUsageDescription "Pick a photo of your catch for your log. Photos stay on this iPhone."
 set_str NSPhotoLibraryAddUsageDescription "Save an image you share from the app to your photos."
@@ -32,6 +33,15 @@ if [ ${#files[@]} -eq 0 ]; then
   printf '{"images":[{"filename":"AppIcon-1024.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}\n' > "$ICONS/Contents.json"
 else
   for f in "${files[@]}"; do w=$(sips -g pixelWidth "$f" | awk '/pixelWidth/{print $2}'); sips -z "$w" "$w" assets/icon-1024.png --out "$f" >/dev/null; done
+fi
+
+# privacy manifest: Apple requires one for apps whose code reads file dates (the Filesystem plugin does); see assets/PrivacyInfo.xcprivacy
+cp assets/PrivacyInfo.xcprivacy "$APP/PrivacyInfo.xcprivacy"
+if ! grep -q "PrivacyInfo.xcprivacy" "$PBX" && ! grep -q "PBXFileSystemSynchronizedRootGroup" "$PBX"; then   # older-style project: add it to the app target
+  ruby -e 'require "xcodeproj"' 2>/dev/null || gem install xcodeproj --no-document >/dev/null 2>&1 || sudo gem install xcodeproj --no-document >/dev/null
+  ruby -e 'require "xcodeproj"; p = Xcodeproj::Project.open("ios/App/App.xcodeproj"); t = p.targets.find { |x| x.name == "App" }
+    g = p.main_group.find_subpath("App", false) || p.main_group
+    unless g.files.any? { |f| f.path == "PrivacyInfo.xcprivacy" }; t.resources_build_phase.add_file_reference(g.new_reference("PrivacyInfo.xcprivacy"), true); p.save; end'
 fi
 
 # launch screen: navy with the icon, so the app doesn't open on a white flash

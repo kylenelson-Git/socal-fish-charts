@@ -6,6 +6,7 @@ DD=${1:-mobile/ios/App/build}; OUT=$(mkdir -p "${2:-shots}" && cd "${2:-shots}" 
 APP=$(find "$DD" -type d -name App.app -path '*Debug-iphonesimulator*' | head -1)
 [ -n "$APP" ] || { echo "No simulator build found under $DD"; exit 1; }
 BUNDLE=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+[ -f "$APP/PrivacyInfo.xcprivacy" ] && echo "Privacy manifest: in the app" || { echo "Privacy manifest missing from the app bundle"; exit 1; }
 
 # the newest iOS on a regular-size iPhone (makes one if the runner has none)
 pick() { xcrun simctl list devices available -j | python3 -c '

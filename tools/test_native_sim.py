@@ -56,6 +56,9 @@ async def run():
         if plugin == "Share" and method == "share": shares.append(opts); return {}
         if plugin == "Browser" and method == "open": opened.append(opts["url"]); return {}
         if plugin == "StatusBar": return {}
+        if plugin == "Geolocation":
+            if method == "getCurrentPosition": return {"timestamp": 0, "coords": {"latitude": 32.6712, "longitude": -117.2455, "accuracy": 8}}
+            if method in ("watchPosition", "clearWatch"): return {}
         raise Exception(f"{plugin}.{method} is not implemented")
 
     async with async_playwright() as p:
@@ -63,7 +66,13 @@ async def run():
         ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True,
                                   timezone_id="America/Los_Angeles")
         await ctx.expose_function("__native", native)
-        await ctx.add_init_script("window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios', nativePromise: (p, m, o) => window.__native(p, m, o || {}) };")
+        await ctx.add_init_script("""window.__cbs = {};
+          window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios',
+            nativePromise: (p, m, o) => { if (p === 'Geolocation' && m === 'clearWatch') delete window.__cbs[o.id]; return window.__native(p, m, o || {}); },
+            nativeCallback: (p, m, o, cb) => { const id = String(Math.floor(Math.random() * 1e8)); window.__cbs[id] = cb; window.__native(p, m, o || {});
+              if (p === 'Geolocation' && m === 'watchPosition') { const tick = () => { if (!window.__cbs[id]) return;
+                cb({ timestamp: Date.now(), coords: { latitude: 32.6712, longitude: -117.2455, accuracy: 8, altitude: null, altitudeAccuracy: null, heading: null, speed: 1.5 } }); setTimeout(tick, 1000); }; setTimeout(tick, 300); }
+              return id; } };""")
 
         async def live(route):   # the live site, answered from this checkout's web/ folder
             rel = route.request.url.split(SITE, 1)[1].split("?")[0]
@@ -110,6 +119,13 @@ async def run():
         check("tiles_kept", kept >= 4, kept)
         check("status_bar_light", "StatusBar.setStyle" in calls)
         check("backup_note_for_app", "copy of your spots and log in its own files" in (await pg.text_content("#backupNote") or ""))
+        relief_reqs = [u for u in reqs if "DEM_global_mosaic_hillshade" in u]
+        check("relief_as_jpeg", relief_reqs and all("format=jpg" in u for u in relief_reqs), relief_reqs[:1])
+        # location goes through the native plugin (no web view prompt), and the blue dot shows up
+        await pg.click("#btnLocate"); await pg.wait_for_timeout(2500)
+        check("location_via_native_plugin", "Geolocation.watchPosition" in calls and await pg.locator(".me").count() == 1, calls[-5:])
+        await pg.click("#btnLocate"); await pg.wait_for_timeout(500)
+        check("location_stops", "Geolocation.clearWatch" in calls and await pg.locator(".me").count() == 0)
         await pg.screenshot(path=str(SHOTS / "1_open.png"))
 
         # 2. Save offline without a service worker
@@ -119,6 +135,9 @@ async def run():
         await pg.wait_for_timeout(1500); after = await pg.evaluate("SFCN.tileCount()")
         out["save_offline_toast"] = t; out["tiles_after_save"] = after
         check("save_offline", "for offline use" in (t or "") and after >= before, f"{t} {before}->{after}")
+        pinned = await pg.evaluate("""() => new Promise(r => { const q = indexedDB.open('sfc-native'); q.onsuccess = () => { const g = q.result.transaction('tiles').objectStore('tiles').getAll(); g.onsuccess = () => r(g.result.filter(x => x.p).length); }; q.onerror = () => r(-1); })""")
+        out["pinned_tiles"] = pinned
+        check("saved_tiles_pinned", pinned > 50, pinned)
 
         # 3. restore a backup: marks + a catch with a photo, then the app writes its saved copy
         bk = Path(tempfile.mkdtemp()) / "backup.json"; bk.write_text(json.dumps(BACKUP))
@@ -153,6 +172,9 @@ async def run():
         check("offline_data_from_saved_copy", "Couldn" not in (stamp or "") and not any(u.startswith(BASE + "data/app.json") for u in reqs), stamp)
         n_blob = await blob_tiles(); out["offline_blob_tiles"] = n_blob
         check("offline_tiles_from_saved_copy", n_blob >= 4, n_blob)
+        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(500)
+        await pg.click("#p-today [data-refresh]"); t = await toast_until("reach the server", 25000); out["refresh_no_signal"] = t
+        check("refresh_says_no_connection", "reach the server" in (t or ""), t)
         await pg.screenshot(path=str(SHOTS / "2_no_signal.png"))
 
         # 6. iOS clears the app's website storage: spots and log come back from the app's files on the next start

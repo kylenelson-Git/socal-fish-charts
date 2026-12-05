@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.6.6 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.6.7 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.6.6';
+const VERSION = '0.6.7';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -110,7 +110,7 @@ const ExportLayer = L.TileLayer.extend({
     const s = this.getTileSize(), nw = L.point(c.x * s.x, c.y * s.y), se = nw.add(s), o = this.options;
     const a = L.CRS.EPSG3857.project(map.unproject(nw, c.z)), b = L.CRS.EPSG3857.project(map.unproject(se, c.z));
     return `${o.base}?bbox=${a.x.toFixed(1)},${b.y.toFixed(1)},${b.x.toFixed(1)},${a.y.toFixed(1)}&bboxSR=3857&imageSR=3857`
-      + `&size=${s.x * DPR},${s.y * DPR}${o.dpi ? `&dpi=${96 * DPR}` : ''}&format=png${o.extra || ''}&f=image`;
+      + `&size=${s.x * DPR},${s.y * DPR}${o.dpi ? `&dpi=${96 * DPR}` : ''}&format=${o.fmt || 'png'}${o.extra || ''}&f=image`;
   },
   // iPhone app: no service worker there, so tiles load through fetch, where native.js keeps a copy for no-signal days
   createTile(c, done) {
@@ -126,7 +126,9 @@ const ExportLayer = L.TileLayer.extend({
   },
 });
 // crossOrigin: NOAA allows CORS, and CORS responses (unlike opaque ones) cost the offline cache only their real size
-const relief = new ExportLayer('', { base: CFG.relief, extra: '&renderingRule=' + RR, pane: 'relief', tileSize: 256, maxZoom: 17, maxNativeZoom: 16, crossOrigin: true, attribution: 'Relief and depths: NOAA NCEI' });
+// relief as JPEG: 8-13x smaller than PNG with no visible difference (measured Dec 2026), so it loads faster on a weak signal and
+// offline areas take far less room. The chart stays PNG: it needs transparency to sit over the relief.
+const relief = new ExportLayer('', { base: CFG.relief, fmt: 'jpg', extra: '&compressionQuality=80&renderingRule=' + RR, pane: 'relief', tileSize: 256, maxZoom: 17, maxNativeZoom: 16, crossOrigin: true, attribution: 'Relief and depths: NOAA NCEI' });
 const chart = new ExportLayer('', { base: CFG.chart, dpi: true, pane: 'chart', tileSize: 512, maxZoom: 17, maxNativeZoom: 17, crossOrigin: true, attribution: 'Chart: NOAA Office of Coast Survey · not for navigation' });
 if (NATIVE) for (const l of [relief, chart]) l.on('tileunload', e => { if (e.tile._blob) { URL.revokeObjectURL(e.tile._blob); e.tile._blob = null; } });
 relief.addTo(map); chart.addTo(map);
@@ -857,6 +859,7 @@ $('#btnLocate').onclick = () => {
 };
 
 // ---------- offline: save the tiles for this view (cached by the service worker) ----------
+const TILE_KB = { relief: 30, chart: 180, depth: 45 };   // typical tile sizes, measured Dec 2026 (relief JPEG, chart PNG, depth TIFF)
 $('#btnOffline').onclick = async () => {
   if (!NATIVE && (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller)) { toast('Offline saving starts working after the app is installed or reloaded once.', 4000); return; }
   const z0 = map.getZoom(), z1 = Math.min(z0 + 2, 16), b = map.getBounds(), jobs = [];
@@ -864,17 +867,24 @@ $('#btnOffline').onclick = async () => {
   for (let z = z0; z <= z1; z++) {
     for (const L1 of layers) {
       const ts = L1.getTileSize().x, p1 = map.project(b.getNorthWest(), z).divideBy(ts).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(ts).floor();
-      for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([L1.getTileUrl({ x, y, z }), 'cors']);
+      for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([L1.getTileUrl({ x, y, z }), L1 === relief ? 'relief' : 'chart']);
     }
     if (depthWanted() && z >= 9) {   // depth tiles power the highlight, contours and depth readouts
       const p1 = map.project(b.getNorthWest(), z).divideBy(256).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(256).floor();
-      for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([DL.tileUrl(z, x, y), 'cors']);
+      for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([DL.tileUrl(z, x, y), 'depth']);
     }
   }
   if (jobs.length > 1500) { toast(`That’s ${jobs.length} map tiles. Zoom in a little and save in pieces (1,500 max).`, 4500); return; }
+  const btn = $('#btnOffline'), mb = Math.max(1, Math.round(jobs.reduce((t, j) => t + TILE_KB[j[1]], 0) / 1024));
+  if (mb > 150 && btn.dataset.armed !== '1') {   // a big download on cell data: make it a deliberate second tap
+    btn.dataset.armed = '1'; clearTimeout(btn.armT); btn.armT = setTimeout(() => { btn.dataset.armed = ''; }, 8000);
+    toast(`That’s about ${mb} MB (${jobs.length} map tiles). Wi-Fi is best. Tap Save again to start.`, 7000); return;
+  }
+  btn.dataset.armed = ''; clearTimeout(btn.armT);
   let done = 0, failed = 0;
-  toast(`Saving ${jobs.length} map tiles…`, 0);
-  const queue = jobs.slice(), worker = async () => { while (queue.length) { const [u, mode] = queue.shift(); try { await fetch(u, { mode }); } catch (e) { failed++; } done++; if (done % 20 === 0) toast(`Saving map tiles… ${done}/${jobs.length}`, 0); } };
+  toast(`Saving ${jobs.length} map tiles (about ${mb} MB)…`, 0);
+  // sfcPin: in the iPhone app these tiles are kept ahead of ones you just scrolled past (the website ignores it)
+  const queue = jobs.slice(), worker = async () => { while (queue.length) { const [u] = queue.shift(); try { const r = await fetch(u, { mode: 'cors', sfcPin: true }); if (!r.ok) failed++; } catch (e) { failed++; } done++; if (done % 20 === 0) toast(`Saving map tiles… ${done}/${jobs.length}`, 0); } };
   await Promise.all([worker(), worker(), worker(), worker()]);
   toast(failed ? `Saved ${done - failed} tiles; ${failed} failed (no signal?)` : `Saved ${done} tiles for offline use`, 4000);
 };
@@ -896,7 +906,9 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const fb = 'Got an idea or found a bug? Tap “beta” at the top, or Send feedback at the bottom of Layers and Today. It goes straight to the developer.';
   const saw = 'Log what you actually saw (current, water temp, color) with a catch, or tap 👁 No fish, just conditions. Your log shows how often the app’s current matched.';
   const hs = '⛰️ High-spot finder: tap 🪨 Rocks & structure and zoom in. ▲ marks rock piles, pinnacles and humps with the top’s depth and how far it rises; purple shades steep edges.';
-  if (seen && seen !== VERSION && seen !== '0.6.5') setTimeout(() => toast('New: ' + hs + (['0.6.3', '0.6.4'].includes(seen) ? '' : seen === '0.6.2' ? ' ' + saw : ' ' + saw + ' ' + fb), 10000), 1800); }
+  const fast = 'Maps load faster on a weak signal: the bottom relief now downloads about 10× lighter, and saved offline areas take far less room.';
+  if (seen && seen !== VERSION) setTimeout(() => toast('New: ' + (['0.6.5', '0.6.6'].includes(seen) ? fast
+    : hs + ' ' + fast + (['0.6.3', '0.6.4'].includes(seen) ? '' : seen === '0.6.2' ? ' ' + saw : ' ' + saw + ' ' + fb)), 10000), 1800); }
 
 // ---------- panel ----------
 const sheetEl = $('#sheet');
@@ -2219,7 +2231,9 @@ let lastRefresh = Date.now();
 async function refreshData() {
   lastRefresh = Date.now(); let fresh = false, ok = true;
   try {
-    const a = await fetch('data/app.json', { cache: 'no-cache' }).then(r => r.json());
+    const r = await fetch('data/app.json', { cache: 'no-cache' });
+    if (r.headers.get('X-SFC-Saved') != null) ok = false;   // the offline copy answered (no signal, or too slow): don't call it up to date
+    const a = await r.json();
     if (a && D && a.built !== D.built) {
       if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null;   // a new build: back to today, history reloads on demand
       D = a; G = D.grid; temp = sampler(unpack(D.temp), 100); depth = sampler(unpack(D.depth), 1, -1);
