@@ -146,8 +146,6 @@ const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, attributi
 // ---------- depth highlight, shallow water and fine contours (from NOAA's depth survey, per tile) ----------
 const DL = window.SFCDepth;
 const BAND = [196, 255, 24, 118], SHALLOW = [255, 64, 40, 128];   // RGBA (alpha out of 255)
-const shadeCv = document.createElement('canvas'); shadeCv.width = shadeCv.height = 256;
-const shadeCtx = shadeCv.getContext('2d');
 function contourStep(z) {
   if (S.dCont === 'off') return 0;
   if (S.dCont === 'auto') return S.mode !== 'gray' ? 0 : z >= 15 ? 5 : z === 14 ? 10 : z === 13 ? 20 : z === 12 ? 30 : z === 11 ? 60 : z === 10 ? 120 : 0;
@@ -162,31 +160,38 @@ function levels(step) {
   return out;
 }
 const depthWanted = () => S.dBand || S.dShallow || (S.hard && S.mode !== 'temps') || (S.dCont !== 'off' && !(S.dCont === 'auto' && S.mode !== 'gray'));
-// rough bottom (likely rock, reef or boulders), from the texture of NOAA's depth survey; z13 and closer, where the survey is detailed
-function drawHard(ctx, g, z) {
-  const R = DL.roughness(g, z >= 17 ? 4 : z >= 16 ? 2 : 1), img = shadeCtx.createImageData(256, 256), px = img.data; let any = false;
-  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
-    let a = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = Math.min(255, Math.max(0, y + dy)), xx = Math.min(255, Math.max(0, x + dx)); a += R[yy * 256 + xx]; }
-    a /= 9; if (a < .45) continue;
-    const t = Math.min(1, (a - .45) / .9), p = (y * 256 + x) * 4; px[p] = 255; px[p + 1] = 106; px[p + 2] = 0; px[p + 3] = Math.round(80 + 120 * t); any = true;
+// Fills (depth band, shallow water, rough bottom) are computed for every canvas pixel and written straight into the tile with
+// putImageData. No shared scratch canvas: Safari can carry out a drawImage after the call returns, so a scratch canvas reused by
+// the next tile handed one tile another tile's shading (that put depth color on land on iPhones).
+function fillDepth(t, g, z, temps) {
+  const band = !temps && S.dBand, shallow = !temps && S.dShallow, hard = S.hard && !temps && z >= 13;
+  if (!band && !shallow && !hard) return;
+  const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax), sh = S.dShallowFt;
+  let Rs = null;
+  if (hard) {   // rough bottom (likely rock, reef, boulders or ledges): survey texture, box-blurred so patches read as areas
+    const R = DL.roughness(g, z >= 17 ? 4 : z >= 16 ? 2 : 1); Rs = new Float32Array(65536);
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { let a = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) a += R[Math.min(255, Math.max(0, y + dy)) * 256 + Math.min(255, Math.max(0, x + dx))];
+      Rs[y * 256 + x] = a / 9; }
   }
-  if (any) { shadeCtx.putImageData(img, 0, 0); ctx.imageSmoothingEnabled = true; ctx.drawImage(shadeCv, 0, 0, 256, 256); }
+  const W = t.width, ctx = t.getContext('2d'), img = ctx.createImageData(W, W), px = img.data, k = 256 / W; let any = false;
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const sx = (x + .5) * k, sy = (y + .5) * k; let r = 0, gr = 0, b = 0, a = 0;
+    if (band || shallow) { const d = DL.sample(g, sx, sy);
+      if (d != null && d > 0) { const col = shallow && d < sh ? SHALLOW : band && d >= lo && d <= hi ? BAND : null; if (col) { r = col[0]; gr = col[1]; b = col[2]; a = col[3] / 255; } } }
+    if (Rs) { const v = Rs[(sy | 0) * 256 + (sx | 0)];
+      if (v >= .45) { const ah = (80 + 120 * Math.min(1, (v - .45) / .9)) / 255, ao = ah + a * (1 - ah);   // orange over whatever is there
+        r = (255 * ah + r * a * (1 - ah)) / ao; gr = (106 * ah + gr * a * (1 - ah)) / ao; b = (b * a * (1 - ah)) / ao; a = ao; } }
+    if (a > 0) { const p = (y * W + x) * 4; px[p] = r; px[p + 1] = gr; px[p + 2] = b; px[p + 3] = Math.round(a * 255); any = true; }
+  }
+  if (any) ctx.putImageData(img, 0, 0);
 }
 function drawDepth(t, g, z) {
-  const ctx = t.getContext('2d'); ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.clearRect(0, 0, 256, 256);
+  const ctx = t.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, t.width, t.height);
   const temps = S.mode === 'temps', dark = S.tone === 'dark' && S.mode !== 'chart';
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax);
-  if (!temps && (S.dBand || S.dShallow)) {
-    const img = shadeCtx.createImageData(256, 256), px = img.data, sh = S.dShallowFt;
-    let any = false;
-    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
-      const d = DL.sample(g, x + .5, y + .5); if (d == null || d <= 0) continue;
-      const col = S.dShallow && d < sh ? SHALLOW : S.dBand && d >= lo && d <= hi ? BAND : null; if (!col) continue;
-      const p = (y * 256 + x) * 4; px[p] = col[0]; px[p + 1] = col[1]; px[p + 2] = col[2]; px[p + 3] = col[3]; any = true;
-    }
-    if (any) { shadeCtx.putImageData(img, 0, 0); ctx.imageSmoothingEnabled = true; ctx.drawImage(shadeCv, 0, 0, 256, 256); }
-  }
-  if (S.hard && !temps && z >= 13) drawHard(ctx, g, z);
+  fillDepth(t, g, z, temps);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const step = contourStep(z), lv = levels(step), edges = S.dBand ? [lo, hi].filter(v => v > 0) : [];
   const want = [...new Set(lv.concat(edges))].sort((a, b) => a - b);
   if (!want.length) return;
