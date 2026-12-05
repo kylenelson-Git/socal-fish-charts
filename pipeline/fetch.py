@@ -4,8 +4,12 @@ Writes in/m_l3s.csv, in/m_mur.csv, in/m_buoy.csv (required) and in/m_S3A.csv, in
 in/olci_S3A.csv, in/olci_S3B.csv (chlorophyll, optional; in/CHL_OK is written only when all four are good).
 Every request is tried on each listed server, with both latitude orders and two time forms, until one works.
 fetch_report.json records the URL, rows and dates of each file. Exit code 0 = temperature + buoy inputs good.
+If NASA's MUR and NOAA's Geo-Polar blend both fail, the blend comes from the Met Office's OSTIA via E.U. Copernicus Marine
+(copernicus.py; needs the COPERNICUSMARINE_SERVICE_USERNAME / _PASSWORD secrets).
 Usage: python3 fetch.py            (download)
        python3 fetch.py --local DIR (copy already-downloaded files from DIR instead, for testing)
+       python3 fetch.py --ostia-only (just download OSTIA into in/m_mur.csv: the weekly Copernicus login check)
+       SFC_FORCE_OSTIA=1 python3 fetch.py (skip NOAA's blends and chlorophyll so the chart is built from OSTIA: a test)
 """
 import csv, datetime as dt, json, os, re, shutil, subprocess, sys, urllib.parse
 from big_cfg import LON0, LAT0, LON1, LAT1      # the chart box; every download below follows it
@@ -115,8 +119,33 @@ def get(name, urls, report):
     print(f"FAIL {name}: {json.dumps(errs[-2:])[:900]}")
     return False
 
+CM_VERSION = "2.5.0"   # Copernicus Marine Toolbox
+def ostia(report, name="m_mur"):
+    """Last resort for the gap-free blend when NASA's MUR and NOAA's Geo-Polar blend both fail: the Met Office's OSTIA from
+    the E.U. Copernicus Marine Service, which doesn't depend on NOAA's servers (copernicus.py). The toolbox goes into its own
+    virtualenv, so its dependencies can't disturb the model's pinned numpy and pandas. Needs the two Copernicus secrets."""
+    if not (os.environ.get("COPERNICUSMARINE_SERVICE_USERNAME") and os.environ.get("COPERNICUSMARINE_SERVICE_PASSWORD")):
+        print(f"SKIP {name} (Copernicus OSTIA): no Copernicus login set"); return False
+    py, tmp = "/tmp/cmenv/bin/python", f"in/.{name}.part"
+    try:
+        if not os.path.exists(py):
+            subprocess.run([sys.executable, "-m", "venv", "/tmp/cmenv"], check=True, timeout=120)
+            subprocess.run([py, "-m", "pip", "install", "-q", f"copernicusmarine=={CM_VERSION}"], check=True, timeout=400)
+        p = subprocess.run([py, "copernicus.py", tmp], capture_output=True, text=True, timeout=300)
+        if p.stdout.strip(): print(p.stdout.strip()[-900:])
+        if p.returncode != 0: raise RuntimeError((p.stderr or p.stdout).strip()[-500:])
+        ok, info = check(name, tmp)
+        if not ok: raise RuntimeError(f"check: {info}")
+        os.replace(tmp, f"in/{name}.csv"); report[name] = {"ok": True, "url": "Copernicus Marine OSTIA", **info}
+        print(f"OK   {name} (Copernicus OSTIA): {info}"); return True
+    except Exception as e:  # noqa: BLE001
+        report["ostia_error"] = str(e)[-500:]
+        print(f"FAIL {name} (Copernicus OSTIA): {str(e)[-500:]}"); return False
+
 def main():
     os.makedirs("in", exist_ok=True)
+    if sys.argv[1:2] == ["--ostia-only"]:   # the weekly login check (copernicus-check.yml)
+        sys.exit(0 if ostia({}) else 1)
     for f in os.listdir("in"):
         if f.endswith(".csv") or f == "CHL_OK": os.remove(os.path.join("in", f))
     report = {"run_utc": NOW.strftime("%Y-%m-%dT%H:%MZ")}
@@ -131,9 +160,12 @@ def main():
             else: report[name] = {"ok": False, "errors": ["missing"]}
             print(name, report[name])
     else:
+        force = os.environ.get("SFC_FORCE_OSTIA") == "1"   # copernicus-check.yml: build a test chart from OSTIA
         for g in GRID:
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
+            if force and g[0] != "m_l3s": continue            # test: no NOAA blend or chlorophyll, so OSTIA fills in
             get(g[0], grid_urls(*g[1:]), report)
+        if not report.get("m_mur", {}).get("ok"): ostia(report)   # NASA's and NOAA's blends both failed: Europe's
         if not get("m_buoy", buoy_urls(), report):
             try:   # ERDDAP refused: read the same buoys straight from NDBC
                 import ndbc

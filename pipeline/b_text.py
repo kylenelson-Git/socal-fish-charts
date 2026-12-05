@@ -8,6 +8,14 @@ from big_cfg import *
 D = {r["k"]: r["v"] for r in json.loads(open("site/data.json").read())}
 rep = json.load(open("b_model.json")); st = D["stats"]
 CH = pickle.load(open("b_chl.pkl", "rb")) if os.path.exists("b_chl.pkl") else None
+# which gap-free blend this run actually used (fetch.py falls back from NASA's MUR to NOAA's Geo-Polar, then Europe's OSTIA)
+try: _blend = json.load(open("fetch_report.json")).get("m_mur", {}).get("url", "")
+except (OSError, ValueError): _blend = ""
+BLEND, BLEND_SHORT, BLEND_KM = (("NOAA Geo-Polar Blended, 5 km grid, gap-free (backup: NASA’s MUR didn’t download)", "NOAA’s Geo-Polar blend, the backup when MUR is down", "5 km")
+                                if "BLENDED" in _blend else
+                                ("Met Office OSTIA via E.U. Copernicus Marine, 5 km grid, gap-free (backup: NOAA’s servers were down)", "the Met Office’s OSTIA from Copernicus, the backup when NOAA is down", "5 km")
+                                if "Copernicus" in _blend else
+                                ("NASA JPL MUR, 1 km grid, gap-free, 1 AM PST each day", "NASA JPL MUR, like Terrafin’s backup chart", "1 km"))
 best = np.load("b_bestF.npy"); sea = np.load("b_sea.npy"); dmain = np.load("b_dmain.npy"); ds = np.load("b_ds.npy")
 cntS = np.load("b_cntS.npy")
 MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -121,8 +129,8 @@ if E:
 # ---------- text ----------
 w = rep["W"]; wt = rep["wtest"][str(w)]; mur = rep["mur"]; sh = rep["sharp"]; px = rep["sharp_px"]; full_px = max(px.values()) or 1
 days = D["days"]; sdays = D["sdays"]; nb = st["nbuoy"]
-MIX = {1.0: "NOAA’s sharp 2 km map alone", 0.75: "NOAA’s sharp 2 km map (3 parts) mixed with the 1 km satellite blend (1 part)",
-       0.5: "NOAA’s sharp 2 km map and the 1 km satellite blend, half and half", 0.25: "the 1 km satellite blend (3 parts) mixed with NOAA’s sharp 2 km map (1 part)"}[w]
+MIX = {1.0: "NOAA’s sharp 2 km map alone", 0.75: f"NOAA’s sharp 2 km map (3 parts) mixed with the {BLEND_KM} satellite blend (1 part)",
+       0.5: f"NOAA’s sharp 2 km map and the {BLEND_KM} satellite blend, half and half", 0.25: f"the {BLEND_KM} satellite blend (3 parts) mixed with NOAA’s sharp 2 km map (1 part)"}[w]
 cooler_west = tc_mean < X - 1.5
 h1 = f"Coronados to Catalina: about {X:.0f}°F on the inner banks" + (f", {tc_lo:.0f}–{tc_hi:.0f}°F out at Tanner and Cortes" if cooler_west else "")
 spot_bits = [f"Box Canyon reads {f1(SV['Box Canyon'])}°F", f"the 182 {f1(SV['the 182'])}°F", f"the 43 {f1(SV['the 43'])}°F",
@@ -151,7 +159,7 @@ checks = [
    f"Kept only NOAA’s top quality flag. Dropped {dropped} speckles and {cold} pixels that read 1.5°F+ under the blend at cloud edges (or 2.5°F+ anywhere). "
    f"Compared with the clearest day, cloud hid " + " and ".join(f"{100 - round(100 * px[d] / full_px)}% of {lab(d)}" for d in cloudiest)
    + f". vs buoys: {sh['rms']:.2f}°F typical, {abs(sh['mean']):.1f}°F {'cool' if sh['mean'] < 0 else 'warm'} on average, {sh['max']:.1f}°F worst"],
-  ["Satellite blend", rng(days[0], days[-1]), "NASA JPL MUR, 1 km grid, gap-free, 1 AM PST each day", f"{mur['n']} checks: buoys × {len(days)} days",
+  ["Satellite blend", rng(days[0], days[-1]), BLEND, f"{mur['n']} checks: buoys × {len(days)} days",
    f"{mur['rms']:.2f}°F typical miss, {abs(mur['mean']):.1f}°F {'cool' if mur['mean'] < 0 else 'warm'} on average, {mur['max']:.1f}°F worst"],
   (["Chlorophyll", CH["cstats"]["range"], CH["cstats"]["what"], CH["cstats"]["check"], CH["cstats"]["result"]] if CH else
    ["Chlorophyll", "—", "Copernicus Sentinel-3A and 3B OLCI chlorophyll", "—", "Not updated this run: NOAA’s chlorophyll files didn’t download, so the layer is off"]),
@@ -167,7 +175,7 @@ checks = [
   ["Coastline", "—", "NOAA ETOPO 2022 zero-depth line, USGS shoreline from Laguna to Del Mar, Coronado Islands from detailed NOAA samples", "Island areas vs published figures",
    "Catalina, San Clemente and San Nicolas drawn 8–15% too big; Santa Barbara Island about twice its size; good enough to steer by eye, not to navigate"]]
 mixw = {1.0: "using the sharp map alone", 0.75: "mixing them 3 to 1", 0.5: "mixing the two half and half", 0.25: "mixing them 1 to 3"}[w]
-method = (f"<p><strong>This chart</strong> scores every satellite against buoys before trusting it. Over {rng(days[0], days[-1])} the gap-free blend (NASA JPL MUR, like Terrafin’s backup chart) "
+method = (f"<p><strong>This chart</strong> scores every satellite against buoys before trusting it. Over {rng(days[0], days[-1])} the gap-free blend ({BLEND_SHORT}) "
           f"missed the buoys’ daily averages by {mur['rms']:.2f}°F typical and kept its breaks soft. NOAA’s sharp 2 km daily map missed by {sh['rms']:.2f}°F, worst at cloud edges, "
           f"but it shows where the warm and cold water sit. The hidden-buoy test favored {mixw}, then tuning to the buoys: {wt['loo']:.2f}°F typical miss at buoys it never saw. "
           "A nearshore buoy’s reading pulls the water near it, fading over about 6 nm alongshore and 1.5 nm offshore; an offshore buoy’s fades over about 16 nm in any direction. "

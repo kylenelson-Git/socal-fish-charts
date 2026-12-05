@@ -1,0 +1,59 @@
+# Weekly check of the backup water-temperature blend: the Met Office's OSTIA from the E.U. Copernicus Marine Service, which
+# the hourly build (daily.yml) uses only when NASA's MUR and NOAA's Geo-Polar blend both fail to download.
+# A red run means the Copernicus login (repository secrets COPERNICUSMARINE_SERVICE_USERNAME and _PASSWORD) stopped working:
+# fix it before NOAA has a bad day. The second step builds a test chart from OSTIA (never published) to prove the model
+# still runs on it, and writes how close OSTIA came to the buoys into the run's summary page.
+# Runs weekly, after any change to the download code, or by hand from the Actions tab (Run workflow).
+name: Copernicus backup check
+on:
+  schedule:
+    - cron: "41 15 * * 1"   # Mondays, 7:41 AM PST
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - pipeline/copernicus.py
+      - pipeline/fetch.py
+      - .github/workflows/copernicus-check.yml
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COPERNICUSMARINE_SERVICE_USERNAME: ${{ secrets.COPERNICUSMARINE_SERVICE_USERNAME }}
+      COPERNICUSMARINE_SERVICE_PASSWORD: ${{ secrets.COPERNICUSMARINE_SERVICE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install (pinned versions)
+        run: pip install numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2
+      - name: Log in to Copernicus and download OSTIA
+        working-directory: pipeline
+        run: |
+          if [ -z "$COPERNICUSMARINE_SERVICE_USERNAME" ] || [ -z "$COPERNICUSMARINE_SERVICE_PASSWORD" ]; then
+            echo "::error::The Copernicus login isn't set: add repository secrets COPERNICUSMARINE_SERVICE_USERNAME and COPERNICUSMARINE_SERVICE_PASSWORD (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          python3 fetch.py --ostia-only || { echo "::error::Copernicus OSTIA didn't download. If the log above says invalid username or password, re-enter both secrets."; exit 1; }
+      - name: Build a test chart from OSTIA (not published)
+        working-directory: pipeline
+        continue-on-error: true   # NOAA's sharp map or buoys being down isn't a Copernicus problem
+        run: |
+          rm -f /tmp/sfc-dead-hosts.txt
+          SFC_FORCE_OSTIA=1 timeout 900 python3 fetch.py
+          timeout 600 python3 big_model.py > /tmp/model.log || { tail -20 /tmp/model.log; exit 1; }
+          python3 big_export.py > /dev/null && python3 b_text.py > /dev/null && python3 make_app_data.py > /dev/null
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json
+          f = json.load(open("fetch_report.json")); m = json.load(open("b_model.json")); h = json.load(open("b_headline.json"))
+          rows = {r[0]: r for r in h["checks"]}; o, s = m["mur"], m["sharp"]
+          print(f"### Test chart built from OSTIA ({f['m_mur']['url']}, {f['m_mur']['first'][:10]} to {f['m_mur']['last'][:10]})\n")
+          print(f"- OSTIA vs buoys: {o['rms']:.2f}°F typical miss, {o['mean']:+.2f}°F average, {o['max']:.2f}°F worst ({o['n']} checks)")
+          print(f"- NOAA sharp map vs buoys (same run): {s['rms']:.2f}°F typical, {s['mean']:+.2f}°F average ({s['n']} checks)")
+          print(f"- Best guess: {rows['Best guess now'][2]}. {rows['Best guess now'][4]}")
+          print(f"- Headline: {h['h1']}")
+          PY

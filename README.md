@@ -62,6 +62,7 @@ web/                  the app (static files; works on any HTTPS host)
   data/spots.json     public fishing spots and harbors
 pipeline/             NOAA download + temperature/chlorophyll model + currents (Python)
   fetch.py            downloads 7 NOAA ERDDAP files
+  copernicus.py       backup temperature blend: the Met Office's OSTIA from E.U. Copernicus Marine, used only when NOAA's blends fail
   big_model.py        sharp map + blend + buoy tuning, scored by hiding each buoy
   big_chl.py          chlorophyll (water color)
   currents.py         HF-radar surface currents: newest 3 hours and 25-hour average, with speed and neighbor checks
@@ -85,7 +86,7 @@ tools/                headless-browser tests
 
 The app is then live at `https://<your-username>.github.io/socal-fish-charts/`. On an iPhone, open it in Safari and choose **Share → Add to Home Screen**. It then runs full screen like an app, with offline support.
 
-The workflow rebuilds the data every 2 hours, around the clock. GitHub drops or delays some timed runs when it is busy, so the timer fires every hour and a quick first job skips the rebuild while the live data is under 100 minutes old: a dropped slot is caught up an hour later. NOAA's ERDDAP servers sometimes block the shared cloud addresses GitHub runs on, so each input has a backup: buoys come straight from NDBC, the satellite blend falls back to NOAA's Geo-Polar Blended SST, and HF-radar currents come from whichever of CoastWatch ERDDAP or NDBC's THREDDS copy of the same grids has the newest hour (NDBC's 2 km grid often runs hours ahead). A server that refuses or stalls once is skipped for the rest of the run, so a block costs seconds instead of minutes. If a source is still down, or a new file fails the publish checks, it keeps the last good data, and the app's date stamp shows how old it is.
+The workflow rebuilds the data every 2 hours, around the clock. GitHub drops or delays some timed runs when it is busy, so the timer fires every hour and a quick first job skips the rebuild while the live data is under 100 minutes old: a dropped slot is caught up an hour later. NOAA's ERDDAP servers sometimes block the shared cloud addresses GitHub runs on, so each input has a backup: buoys come straight from NDBC, the satellite blend falls back to NOAA's Geo-Polar Blended SST and then to the Met Office's OSTIA from Europe's Copernicus Marine Service (no NOAA server involved; needs the free Copernicus login as two repository secrets, `COPERNICUSMARINE_SERVICE_USERNAME` and `COPERNICUSMARINE_SERVICE_PASSWORD`, and a weekly workflow, `copernicus-check.yml`, proves the login still works), and HF-radar currents come from whichever of CoastWatch ERDDAP or NDBC's THREDDS copy of the same grids has the newest hour (NDBC's 2 km grid often runs hours ahead). A server that refuses or stalls once is skipped for the rest of the run, so a block costs seconds instead of minutes. If a source is still down, or a new file fails the publish checks, it keeps the last good data, and the app's date stamp shows how old it is.
 
 ### Data quality
 
@@ -129,7 +130,7 @@ cd pipeline && python3 check.py --dry      # run the publish checks on web/data
 - **Charts, wrecks, rocks and bottom samples:** NOAA Office of Coast Survey (Chart Display Service, ENC Direct to GIS).
 - **Marine protected areas and fishing blocks:** California Department of Fish and Wildlife (ds582, ds3204).
 - **Relief, depth tools and tapped depths:** NOAA NCEI DEM Global Mosaic.
-- **Sea surface temperature:** NOAA CoastWatch ACSPO L3S and NASA JPL MUR.
+- **Sea surface temperature:** NOAA CoastWatch ACSPO L3S and NASA JPL MUR; backups NOAA Geo-Polar Blended SST and the Met Office's OSTIA (generated using E.U. Copernicus Marine Service Information, doi:10.48670/moi-00165).
 - **Buoys:** NOAA NDBC and Scripps CDIP.
 - **Surface currents:** NOAA/Scripps HF radar (IOOS HFRNet, SCCOOS), via NOAA CoastWatch ERDDAP or NOAA NDBC's THREDDS server.
 - **Tides and pier wind:** NOAA CO-OPS.

@@ -2,6 +2,8 @@
 #   satellite temperature and water color (picked up within 2 hours of NOAA posting each new day),
 #   buoy temperatures, HF-radar surface currents, and the latest waves and wind.
 # Generated data is published with the site, not committed, so the repository doesn't grow.
+# If NASA's and NOAA's temperature blends both fail, Europe's (the Met Office's OSTIA via E.U. Copernicus Marine) fills in,
+# using the COPERNICUSMARINE_SERVICE_USERNAME / _PASSWORD repository secrets (copernicus-check.yml tests it weekly).
 # If NOAA is down, or a file fails the publish checks (check.py), the copy already on the live site is reused.
 name: Daily data and deploy
 on:
@@ -50,6 +52,9 @@ jobs:
         run: pip install numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2
       - name: Build the water data
         working-directory: pipeline
+        env:   # Copernicus login for the OSTIA backup blend (only used when NOAA's blends don't download)
+          COPERNICUSMARINE_SERVICE_USERNAME: ${{ secrets.COPERNICUSMARINE_SERVICE_USERNAME }}
+          COPERNICUSMARINE_SERVICE_PASSWORD: ${{ secrets.COPERNICUSMARINE_SERVICE_PASSWORD }}
         run: |
           set +e
           rm -f /tmp/sfc-dead-hosts.txt   # servers found dead this run (fetch.py, currents.py and now.py skip them)
