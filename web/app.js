@@ -1368,7 +1368,7 @@ const DB = (() => {
 // log and its photos as files inside the app (they ride along in the iPhone's own backup; nobody else can see them), and brings them
 // back by itself if the web storage ever comes up empty. On the website none of this runs.
 const MIRROR = 'mine/backup.json', MIRROR_PH = 'mine/photos';
-let mirrorReady = false, mirrorT = null, mirrorBusy = false, mirrorLast = 0;
+let mirrorReady = false, mirrorT = null, mirrorBusy = false, mirrorLast = 0, mirrorPhotos = false;
 function mirrorSoon(ms = 2500) { if (!NATIVE) return; clearTimeout(mirrorT); mirrorT = setTimeout(mirrorNow, ms); }
 async function mirrorNow() {
   clearTimeout(mirrorT); mirrorT = null;
@@ -1376,7 +1376,8 @@ async function mirrorNow() {
   mirrorBusy = true;
   try {
     const log = await DB.all().catch(() => null); if (!log) return;   // never replace the copy with nothing because the database didn't open
-    const have = new Set(await SFCN.list(MIRROR_PH).catch(() => [])), need = new Set();
+    const any = log.some(e => e.photo);   // the photos folder is only looked at when there are (or just were) photos: a missing folder logs an error
+    const have = new Set(any || mirrorPhotos ? await SFCN.list(MIRROR_PH).catch(() => []) : []), need = new Set(); mirrorPhotos = any || have.size > 0;
     for (const e of log) {
       if (!e.photo) continue; const f = e.photo + '.txt'; need.add(f); if (have.has(f)) continue;
       const b = await DB.photo(e.photo).catch(() => null); if (b) await SFCN.write(`${MIRROR_PH}/${f}`, await blobToData(b));

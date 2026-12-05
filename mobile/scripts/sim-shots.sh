@@ -47,7 +47,7 @@ xcrun simctl spawn "$UDID" log show --last 5m --style compact --predicate 'proce
 # what the app wrote to its own files (the saved copy of spots and log) and how much web storage it holds (tile and data copies)
 DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)
 { echo "Files inside the app (Documents):"; (cd "$DATA" && find Documents -type f -exec ls -l {} \; 2>/dev/null)
-  echo; echo "Web storage:"; (cd "$DATA" && du -sh Library/WebKit/WebsiteData/* 2>/dev/null) || true; } > "$OUT/app-files.txt"
+  echo; echo "Web storage (data and tile copies):"; (cd "$DATA" && find Library -type d \( -iname IndexedDB -o -iname LocalStorage \) -exec du -sh {} \; 2>/dev/null) || true; } > "$OUT/app-files.txt"
 cp "$DATA/Documents/mine/backup.json" "$OUT/saved-copy.json" 2>/dev/null || true
 cat "$OUT/app-files.txt"
 echo "Saved to $OUT:"; ls -la "$OUT"
