@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.7.9 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.8.0 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.7.9';
+const VERSION = '0.8.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -1028,7 +1028,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.7.8', ['💨 Wind map fixed on iPhones: no more missing or mismatched squares of color, and the color now runs to the beach.', '🌬️ Each spot in the plan shows the wind and seas forecast out there, and the plan warns you when it’s rougher offshore than at the harbor.']],
+  const NEWS = [['0.8.0', ['🛟 When NOAA has a bad day, the chart keeps the last good copy of that layer and tells you in a Heads up line. Past 24 hours old, the top of the screen says so. It never swaps in a different product.']],
+    ['0.7.8', ['💨 Wind map fixed on iPhones: no more missing or mismatched squares of color, and the color now runs to the beach.', '🌬️ Each spot in the plan shows the wind and seas forecast out there, and the plan warns you when it’s rougher offshore than at the harbor.']],
     ['0.7.7', ['🗺️ Bottom view has its own bar: pick the map (Blue, Depth colors, Sharp, Gray, Dark) and tap extras on and off (depth highlight, high spots, steep edges, rocky bottom, wrecks).', '🌡️ Temps bar: Breaks, Degree lines and Highlight a range are one tap now.']],
     ['0.7.6', ['⏱️ Trip length in the plan: Half day, Full day or Long day sets how far it looks, using your boat speed. Every spot shows its run time and when to leave.']],
     ['0.7.5', ['🗓️ Plan for any day: in Today, tap a day (or 📅 Later for a date) and the plan is made for it. The wind map opens on that morning.']],
@@ -1123,7 +1124,7 @@ $('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]');
   else if (S.tone === 'bands') toast(map.getZoom() < 9 ? 'Depth colors: zoom in a little to see them.' : 'Depth colors: each depth range has its own color. The key has the numbers.', 3200, 'under'); };
 for (const id of ['botOpts', 'tempOpts']) $('#' + id).onclick = e => { const b = e.target.closest('button[data-opt]'); if (!b) return;
   const c = $('#' + b.dataset.opt); c.checked = !c.checked; c.dispatchEvent(new Event('change', { bubbles: true })); optsUI(); };
-$('#tbNote').onclick = () => $('#tbNote').classList.toggle('open');
+$('#tbNote').onclick = () => { if ($('#tbNote').classList.contains('warn')) { tab('today'); sheet(true); } else $('#tbNote').classList.toggle('open'); };   // a heads-up opens Today, where it's spelled out
 new MutationObserver(() => botUI()).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
 new MutationObserver(() => { botUI(); document.body.classList.toggle('routing', !$('#routebar').hidden); }).observe($('#routebar'), { attributes: true, attributeFilter: ['hidden'] });   // the route bar needs the room the last round button takes
 function setOv(v) {
@@ -1661,11 +1662,29 @@ function harborAlert() {   // the worst warning in this harbor's waters now or w
   if (!a) return null;
   return { ...a, label: `${sentence(a.event)}${a.zones.includes(pz[0]) ? '' : ' offshore'}${a.onset > now + 60e3 ? ` from ${fmtClock.format(a.onset)}` : ''}` };
 }
+// ---------- honest freshness: how old the chart is, and the data build's "Heads up" lines (pipeline/heads.py) ----------
+// D.asof is when the chart's data is from (older than D.built when a feed fell back to its last good copy); D.heads are plain
+// sentences about feeds that are older than they should be or that NOAA has stopped listing. Past 24 hours the header says so.
+const chartAgeH = () => { const t = D ? Date.parse(D.asof || D.built) : NaN; return Number.isFinite(t) ? (Date.now() - t) / 36e5 : null; };
+const ageWords = h => h < 48 ? `${Math.round(h)} hours` : `${Math.round(h / 24)} days`;
+function headsList() {
+  const out = [], age = chartAgeH();
+  if (age != null && age > 24) out.push(`This chart is ${ageWords(age)} old.${navigator.onLine === false ? ' Your phone is offline, so it can’t check for a newer one.' : ''}`);
+  if (D && Array.isArray(D.heads)) for (const x of D.heads) if (x) out.push(String(x));
+  return out;
+}
+function renderHeads() {
+  const box = $('#headsBox'), list = headsList(); if (!box) return;
+  box.hidden = !list.length;
+  box.innerHTML = list.length ? `<div class="al adv"><strong>⚠️ Heads up</strong>${list.map(x => `<br>${esc(x)}`).join('')}</div>` : '';
+}
 function paintStamp() {
-  const el = $('#stamp'), hit = harborAlert();
-  el.classList.toggle('warn', !!hit && hit.rank > 2); el.classList.toggle('adv', !!hit && hit.rank <= 2);
+  const el = $('#stamp'), hit = harborAlert(), age = chartAgeH(), old = !hit && age != null && age > 24;
+  el.classList.toggle('warn', !!hit && hit.rank > 2); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || old);
   if (hit) { el.textContent = `⚠️ ${hit.label}`; el.setAttribute('aria-label', `${hit.event}. Open today’s conditions.`); }
+  else if (old) { el.textContent = `⚠️ Chart is ${ageWords(age)} old`; el.setAttribute('aria-label', `The chart is ${ageWords(age)} old. Open today’s conditions for why.`); }
   else { if (stampTxt) el.textContent = stampTxt; el.setAttribute('aria-label', 'Today’s conditions'); }
+  renderHeads();
 }
 function renderAlerts() {
   const now = Date.now(), list = ALERTS.filter(a => a.ends > now).sort((a, b) => mineAlert(b) - mineAlert(a) || b.rank - a.rank || a.onset - b.onset);
@@ -2888,6 +2907,9 @@ function dayUI() {
   } else {
     $('#tbNote').textContent = `Satellites${st.fromSharp ? ` (sharpest ${lab(st.fromSharp)})` : ''} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; usually within ${(+st.loo).toFixed(1)}°F` : ''}.`;
   }
+  const hd = headsList(), warn = hd.length > 0 && !chl;   // something is older than it should be: say that first, in full
+  $('#tbNote').classList.toggle('warn', warn);
+  if (warn) $('#tbNote').textContent = `⚠️ ${hd[0]}${hd.length > 1 ? ` (${hd.length - 1} more in Today)` : ''}`;
 }
 $('#ovPick').onclick = e => { const b = e.target.closest('button[data-ov]'); if (b) setOv(b.dataset.ov); };
 $('#srcPick').onclick = async e => {

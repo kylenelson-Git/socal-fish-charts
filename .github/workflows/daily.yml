@@ -50,11 +50,16 @@ jobs:
           python-version: "3.13"
       - name: Install (pinned versions)
         run: pip install numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2
+      # Each feed's last good download and its status (pipeline/in) ride from run to run, so a feed that won't download
+      # today falls back to its own last good copy instead of a different product (fetch.py). A new copy is saved every run.
+      - name: Last good copies of the NOAA feeds
+        uses: actions/cache@v5
+        with:
+          path: pipeline/in
+          key: feeds-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: feeds-
       - name: Build the water data
         working-directory: pipeline
-        env:   # Copernicus login for the OSTIA backup blend (only used when NOAA's blends don't download)
-          COPERNICUSMARINE_SERVICE_USERNAME: ${{ secrets.COPERNICUSMARINE_SERVICE_USERNAME }}
-          COPERNICUSMARINE_SERVICE_PASSWORD: ${{ secrets.COPERNICUSMARINE_SERVICE_PASSWORD }}
         run: |
           set +e
           rm -f /tmp/sfc-dead-hosts.txt   # servers found dead this run (fetch.py, currents.py and now.py skip them)
@@ -72,6 +77,7 @@ jobs:
               && python3 -c "import json; json.load(open('/tmp/app.json'))" && cp /tmp/app.json ../web/data/app.json \
               || echo "::warning::Live copy unavailable too; publishing the committed copy."
           fi
+          if [ $status -ne 0 ]; then touch build_failed; fi   # read by the Heads up step below
           exit 0
       - name: Surface currents, buoy readings, the wind map and live bait
         working-directory: pipeline
@@ -84,6 +90,14 @@ jobs:
       - name: Publish gate (sanity checks; keeps the last good data if anything looks wrong)
         working-directory: pipeline
         run: python3 check.py
+      # After the gate, so the lines survive when the gate swaps in the live chart: which layers are last good copies, any
+      # dataset NOAA has stopped listing, and "couldn't be built" when the chart on the site is not from this run.
+      - name: Heads up lines for the app
+        working-directory: pipeline
+        run: |
+          if [ -f build_failed ] || [ -f gate_kept_app ]; then flag=--failed; else flag=; fi
+          python3 heads.py $flag || echo "::warning::Couldn't write the heads-up lines"
+
       - name: Is GitHub Pages on?
         id: pages
         env:

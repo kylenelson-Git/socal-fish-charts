@@ -4,14 +4,21 @@ Writes in/m_l3s.csv, in/m_mur.csv, in/m_buoy.csv (required) and in/m_S3A.csv, in
 in/olci_S3A.csv, in/olci_S3B.csv (chlorophyll, optional; in/CHL_OK is written only when all four are good).
 Every request is tried on each listed server, with both latitude orders and two time forms, until one works.
 fetch_report.json records the URL, rows and dates of each file. Exit code 0 = temperature + buoy inputs good.
-If NASA's MUR and NOAA's Geo-Polar blend both fail, the blend comes from the Met Office's OSTIA via E.U. Copernicus Marine
-(copernicus.py; needs the COPERNICUSMARINE_SERVICE_USERNAME / _PASSWORD secrets).
+
+When NOAA has a bad day (v0.8.0). A feed is never swapped for a different product: a different blend or satellite would change
+what the chart means without saying so. Instead:
+  - a dropped connection is tried again (up to 3 times per address), then the next server;
+  - in/ is carried from run to run (the cache step in daily.yml), so when a feed won't download, its last good copy is used,
+    for up to MAX_AGE_H hours, and the app says so in a "Heads up" line (heads.py);
+  - in/status.json remembers, per feed, the last good download and since when NOAA's servers have answered "unknown
+    datasetID" or "not found" for it. After 36 hours of that, the Heads up says it may have been retired or renamed.
+The Met Office's OSTIA (copernicus.py) is no longer a stand-in for the blend; --ostia-only stays for the login check.
 Usage: python3 fetch.py            (download)
        python3 fetch.py --local DIR (copy already-downloaded files from DIR instead, for testing)
        python3 fetch.py --ostia-only (just download OSTIA into in/m_mur.csv: the weekly Copernicus login check)
        SFC_FORCE_OSTIA=1 python3 fetch.py (skip NOAA's blends and chlorophyll so the chart is built from OSTIA: a test)
 """
-import csv, datetime as dt, json, os, re, shutil, subprocess, sys, urllib.parse
+import csv, datetime as dt, json, os, re, shutil, subprocess, sys, time, urllib.parse
 from big_cfg import LON0, LAT0, LON1, LAT1      # the chart box; every download below follows it
 
 SRV = {"cw": "https://coastwatch.noaa.gov/erddap", "pfeg": "https://coastwatch.pfeg.noaa.gov/erddap",
@@ -30,9 +37,6 @@ GRID = [
      (LAT1 + 0.01, 1, LAT0 - 0.01), (LON0 - 0.01, 1, LON1 + 0.01), False, True),
     ("m_mur", "jplMURSST41", ["pfeg", "upwell"], ["analysed_sst"], "09:00:00", 6,
      (LAT1, 2, LAT0), (LON0, 2, LON1), False, True),
-    # backup blend if the pfeg/upwell servers refuse the runner: NOAA Geo-Polar Blended SST (5 km), same columns
-    ("m_mur", "noaacwBLENDEDsstDNDaily", ["cw"], ["analysed_sst"], "12:00:00", 6,
-     (LAT1 + 0.03, 1, LAT0 - 0.05), (LON0 - 0.05, 1, LON1 + 0.05), False, True),
     ("m_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
      (LAT1 - 0.00125, 8, LAT0 - 0.00125), (LON0 + 0.00125, 8, LON1 + 0.00125), True, False),
     ("m_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
@@ -90,6 +94,59 @@ def dead_hosts():
     try: return set(open(DEAD_FILE).read().split())
     except OSError: return set()
 
+DROPPED = (18, 52, 55, 56, 92)   # curl: partial file, empty reply, send/receive failure, HTTP/2 stream error
+_known = {}
+def dataset_known(u):
+    """Asks the server's own listing whether the dataset in this address exists: True, False, or None when it can't be told."""
+    m = re.match(r"(https://[^/]+/erddap)/(?:griddap|tabledap)/([^.?/]+)\.", u or "")
+    if not m: return None
+    key = m.group(1) + "/" + m.group(2)
+    if key not in _known:
+        p = subprocess.run(["curl", "-sS", "-L", "--connect-timeout", "15", "-m", "30", "-o", os.devnull, "-w", "%{http_code}", f"{m.group(1)}/info/{m.group(2)}/index.csv"], capture_output=True, text=True)
+        code = p.stdout.strip()[-3:]
+        _known[key] = True if code == "200" else False if code == "404" else None
+    return _known[key]
+def unknown_answer(stderr, body, url=None):
+    """True when the server says the dataset itself is gone: ERDDAP's "Currently unknown datasetID", or page-not-found.
+    ERDDAP also answers 404 to a query with no rows in range, which is about the query, not the dataset; and
+    coastwatch.noaa.gov answers every 404 with the same web page and no reason. So a 404 without a reason is settled by
+    asking the server's dataset listing (dataset_known)."""
+    b = (body or "").lower()
+    if "unknown datasetid" in b: return True
+    if not re.search(r"error: 404\b", stderr or "") or "matching results" in b or "query error" in b: return False
+    return dataset_known(url) is False
+
+# ---------- last good copies and the per-feed status (in/status.json), carried between runs ----------
+STATUS = "in/status.json"
+MAX_AGE_H = {"m_buoy": 24}   # how old a last good copy may be and still be used (hours); satellites and blends: 72
+iso = lambda t=None: (t or NOW).strftime("%Y-%m-%dT%H:%MZ")
+def hours_since(s):
+    try: return (NOW - dt.datetime.strptime(s, "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc)).total_seconds() / 3600
+    except (TypeError, ValueError): return None
+def load_status():
+    try: st = json.load(open(STATUS)); return st if isinstance(st, dict) else {}
+    except (OSError, ValueError): return {}
+def settle(name, report, status):
+    """After the download attempts for one feed: note the result in the status, and when the download failed, fall back to the
+    feed's last good copy (kept as in/NAME.last) if there is one and it isn't too old. Never to another product."""
+    st, r, last = status.setdefault(name, {}), report.get(name, {}), f"in/{name}.last"
+    if r.get("ok"):
+        st.update(good=iso(), fails=0, unknownSince=None); st.pop("error", None)
+        if os.path.exists(last): os.remove(last)
+        return True
+    st["fails"] = st.get("fails", 0) + 1; st["tried"] = iso()
+    if r.get("unknown"): st["unknownSince"] = st.get("unknownSince") or iso()
+    errs = r.get("errors") or []; st["error"] = (str(errs[-1].get("curl") or errs[-1].get("check") or "")[-160:] if errs and isinstance(errs[-1], dict) else str(errs[-1])[-160:] if errs else "no answer")
+    age = hours_since(st.get("good"))
+    if os.path.exists(last) and age is not None and age <= MAX_AGE_H.get(name, 72):
+        ok, info = check(name, last)
+        if ok:
+            os.replace(last, f"in/{name}.csv")
+            report[name] = {"ok": True, "stale": True, "from": st["good"], "url": "last good copy", "unknown": bool(r.get("unknown")), **info}
+            print(f"KEEP {name}: download failed, using the last good copy from {st['good']} ({age:.0f} h old)"); return True
+    if os.path.exists(last) and (age is None or age > MAX_AGE_H.get(name, 72)): os.remove(last)   # too old to stand in
+    return False
+
 def get(name, urls, report):
     tmp = f"in/.{name}.part"; errs = []; t0 = dt.datetime.now().timestamp()
     for u in urls:
@@ -99,11 +156,16 @@ def get(name, urls, report):
         if left < 20: errs.append({"url": u, "curl": "time budget used up"}); break
         if os.path.exists(tmp): os.remove(tmp)   # so a stalled try is seen as zero bytes, not the last try's leftovers
         # --retry-max-time 30: a quick hiccup (503) gets one more try, a 150-second stall doesn't
-        p = subprocess.run(["curl", "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(min(150, left))), "--retry", "1", "--retry-delay", "3",
-                            "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
+        for attempt in range(3):   # a connection dropped part-way (curl 18, 52, 55, 56, 92) gets two more tries at the same address
+            left = BUDGET - (dt.datetime.now().timestamp() - t0)
+            if os.path.exists(tmp): os.remove(tmp)
+            p = subprocess.run(["curl", "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
+                                "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
+            if p.returncode not in DROPPED or attempt == 2 or left < 40: break
+            print(f"     {name}: connection dropped (curl {p.returncode}), trying again"); time.sleep(3)
         if p.returncode != 0:
             body = open(tmp, errors="replace").read(300) if os.path.exists(tmp) else ""
-            errs.append({"url": u, "curl": p.stderr.strip()[-300:], "body": body.replace("\n", " ")})
+            errs.append({"url": u, "curl": p.stderr.strip()[-300:], "body": body.replace("\n", " "), "unknown": unknown_answer(p.stderr, body, u)})
             stalled = p.returncode == 28 and not (os.path.exists(tmp) and os.path.getsize(tmp) > 0)   # a slow but live transfer isn't a dead server
             if p.returncode in (6, 7, 35) or stalled or re.search(r"error: (403|429|5\d\d)\b", p.stderr):
                 with open(DEAD_FILE, "a") as f: f.write(host + "\n")
@@ -115,8 +177,9 @@ def get(name, urls, report):
         errs.append({"url": u, "check": info})
     if any("CONNECT tunnel failed, response 403" in e.get("curl", "") for e in errs):
         report.setdefault("blocked_by_proxy", []).append(name)
-    report[name] = {"ok": False, "errors": errs[-4:]}
-    print(f"FAIL {name}: {json.dumps(errs[-2:])[:900]}")
+    answered = [e for e in errs if "unknown" in e]   # addresses a server actually answered (not skipped, not out of time)
+    report[name] = {"ok": False, "errors": errs[-4:], "unknown": bool(answered) and all(e["unknown"] for e in answered)}
+    print(f"FAIL {name}{' (NOAA does not recognize the dataset)' if report[name]['unknown'] else ''}: {json.dumps(errs[-2:])[:900]}")
     return False
 
 CM_VERSION = "2.5.0"   # Copernicus Marine Toolbox
@@ -146,8 +209,10 @@ def main():
     os.makedirs("in", exist_ok=True)
     if sys.argv[1:2] == ["--ostia-only"]:   # the weekly login check (copernicus-check.yml)
         sys.exit(0 if ostia({}) else 1)
-    for f in os.listdir("in"):
-        if f.endswith(".csv") or f == "CHL_OK": os.remove(os.path.join("in", f))
+    status = load_status()
+    for f in os.listdir("in"):   # the last run's files (restored by the workflow's cache step) become this run's fallbacks
+        if f.endswith(".csv"): os.replace(os.path.join("in", f), os.path.join("in", f[:-4] + ".last"))
+        elif f == "CHL_OK" or f.endswith(".part"): os.remove(os.path.join("in", f))
     report = {"run_utc": NOW.strftime("%Y-%m-%dT%H:%MZ")}
     if len(sys.argv) > 2 and sys.argv[1] == "--local":
         src = sys.argv[2]
@@ -165,7 +230,7 @@ def main():
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
             if force and g[0] != "m_l3s": continue            # test: no NOAA blend or chlorophyll, so OSTIA fills in
             get(g[0], grid_urls(*g[1:]), report)
-        if not report.get("m_mur", {}).get("ok"): ostia(report)   # NASA's and NOAA's blends both failed: Europe's
+        if force: ostia(report)   # only the Copernicus test build: the daily chart never swaps one product for another
         if not get("m_buoy", buoy_urls(), report):
             try:   # ERDDAP refused: read the same buoys straight from NDBC
                 import ndbc
@@ -175,6 +240,8 @@ def main():
                 else: print(f"FAIL m_buoy (NDBC direct): {info}")
             except Exception as e:  # noqa: BLE001
                 print(f"FAIL m_buoy (NDBC direct): {e}")
+        for name in EXPECT: settle(name, report, status)   # failed downloads fall back to their own last good copy
+        json.dump(status, open(STATUS, "w"), indent=1)
     chl = all(report.get(k, {}).get("ok") for k in ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B"))
     if chl: open("in/CHL_OK", "w").write("ok")
     report["chl_ok"] = chl

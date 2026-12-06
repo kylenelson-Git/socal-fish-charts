@@ -29,3 +29,6 @@ web/data/bait.json
 # DEM download cache for make_base.py
 pipeline/dem_*.npy
 web/data/history.json
+web/data/status.json
+pipeline/build_failed
+pipeline/gate_kept_app

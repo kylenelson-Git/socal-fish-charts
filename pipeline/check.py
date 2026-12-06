@@ -129,7 +129,9 @@ def main():
         old = live_copy(name)
         try: old_ok = old is not None and not fn(json.loads(old), live=True)
         except Exception: old_ok = False  # noqa: BLE001
-        if old_ok: open(path, "wb").write(old); warn(f"{name}: kept the last good copy from the live site")
+        if old_ok:
+            open(path, "wb").write(old); warn(f"{name}: kept the last good copy from the live site")
+            if name == "app.json": open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
         elif required: warn(f"{name}: no good copy on the live site; publishing the new one anyway")
         else: os.remove(path); warn(f"{name}: left out of this update; the app hides it until a good copy arrives")
     print(f"publish checks done: {failed} file(s) failed")

@@ -1,0 +1,75 @@
+"""Writes the app's "Heads up" lines: plain sentences for when a feed is older than it should be.
+
+Run after the water build, whether it worked or not:
+    python3 heads.py            the build worked (some feeds may be last good copies: fetch.py's settle())
+    python3 heads.py --failed   the build failed and the live app.json was reused
+
+Reads fetch_report.json and in/status.json (both from fetch.py) and puts into ../web/data/app.json:
+    heads   a list of sentences; empty when everything downloaded fresh
+    asof    when the chart's data is from: now, or the age of the oldest last-good copy it was built from
+            (left alone with --failed: the reused chart keeps its own time)
+A feed NOAA's servers have answered "unknown datasetID" or "not found" for since 36 hours ago is called out as possibly
+retired or renamed. Also writes ../web/data/status.json (the same facts, for looking at from outside).
+"""
+import datetime as dt, json, os, sys
+from zoneinfo import ZoneInfo
+
+NOW = dt.datetime.now(dt.timezone.utc)
+LA = ZoneInfo("America/Los_Angeles")
+NAMES = {"m_l3s": "the sharp satellite temperature map (NOAA ACSPO)", "m_mur": "the gap-free temperature blend (NASA MUR)",
+         "m_buoy": "the buoy readings (NOAA NDBC)", "chl": "the water color map (Sentinel-3)"}
+CHL = ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B")
+RETIRED_H = 36
+
+def when(s):
+    try: return dt.datetime.strptime(s, "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc)
+    except (TypeError, ValueError): return None
+def say(t):   # "Fri Dec 4, 6 PM" in San Diego time
+    t = t.astimezone(LA); return f"{t.strftime('%a %b')} {t.day}, {t.hour % 12 or 12}{':%02d' % t.minute if t.minute else ''} {'AM' if t.hour < 12 else 'PM'}"
+def hours(t): return (NOW - t).total_seconds() / 3600
+
+def lines(report, status, failed):
+    """The sentences, most important first, and the time of the oldest last-good copy in use (or None)."""
+    out, oldest = [], None
+    groups = [("m_l3s", ("m_l3s",)), ("m_mur", ("m_mur",)), ("m_buoy", ("m_buoy",)), ("chl", CHL)]
+    for key, feeds in groups:
+        name = NAMES[key]; Name = name[0].upper() + name[1:]
+        stale = [when(report.get(f, {}).get("from")) for f in feeds if report.get(f, {}).get("stale")]
+        stale = [t for t in stale if t]
+        unk = [when(status.get(f, {}).get("unknownSince")) for f in feeds if status.get(f, {}).get("unknownSince")]
+        unk = [t for t in unk if t]
+        missing = any(not report.get(f, {}).get("ok") for f in feeds) if report else False
+        kept = f" The chart is using the last good copy, from {say(min(stale))}." if stale else ""
+        if stale and key != "chl": oldest = min([min(stale)] + ([oldest] if oldest else []))
+        if unk:
+            h = hours(min(unk))
+            if h >= RETIRED_H: out.append(f"NOAA’s servers haven’t listed {name} for {h:.0f} hours. It may have been retired or renamed, and the chart will need an update to follow it.{kept}")
+            else: out.append(f"NOAA’s servers aren’t listing {name} right now (since {say(min(unk))}). That usually clears up within hours.{kept}")
+        elif stale: out.append(f"{Name} didn’t download this time.{kept}")
+        elif missing and not failed and key == "chl": out.append(f"{Name} didn’t download, and there’s no recent copy to fall back on, so it’s missing today.")
+        elif missing and failed: out.append(f"{Name} didn’t download, and there’s no recent copy to fall back on.")
+    if failed: out.insert(0, "Today’s chart couldn’t be built, so this is the last good one.")
+    return out, oldest
+
+def main():
+    failed = "--failed" in sys.argv[1:]
+    def load(p, d):
+        try: return json.load(open(p))
+        except (OSError, ValueError): return d
+    report, status = load("fetch_report.json", {}), load("in/status.json", {})
+    if report.get("run_utc") and (when(report["run_utc"]) is None or hours(when(report["run_utc"])) > 3): report = {}   # a report left over from an older run says nothing about this one
+    heads, oldest = lines(report, status, failed)
+    path = "../web/data/app.json"
+    app = load(path, None)
+    if app is None: print("heads.py: no app.json to write to"); return
+    app["heads"] = heads
+    if not failed: app["asof"] = (oldest or NOW).strftime("%Y-%m-%dT%H:%MZ")
+    json.dump(app, open(path, "w"), separators=(",", ":"))
+    feeds = {f: {k: v for k, v in status.get(f, {}).items() if k in ("good", "tried", "fails", "unknownSince", "error")} | ({"stale": True} if report.get(f, {}).get("stale") else {})
+             for f in ("m_l3s", "m_mur", "m_buoy") + CHL}
+    json.dump({"checked": NOW.strftime("%Y-%m-%dT%H:%MZ"), "built": not failed, "heads": heads, "feeds": feeds}, open("../web/data/status.json", "w"), indent=1)
+    print(f"heads.py: {len(heads)} heads-up line(s){'; chart data as of ' + app.get('asof', '?') if app.get('asof') else ''}")
+    for h in heads: print("  -", h)
+
+if __name__ == "__main__":
+    main()
