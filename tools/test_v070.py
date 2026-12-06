@@ -8,6 +8,9 @@
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v070.py http://127.0.0.1:8796/
 """
 import asyncio, json, sys
+import pathlib as _pl, re as _re, sys as _sys
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent)); from fresh import fresh_data
+NEWEST = _re.search(r"const NEWS = \[\['[\d.]+', \['(.{12})", (_pl.Path(__file__).resolve().parent.parent / 'web' / 'app.js').read_text(encoding='utf-8')).group(1)   # first words of the newest What's new line
 from pathlib import Path
 from playwright.async_api import async_playwright
 
@@ -22,7 +25,9 @@ async def run():
         if not ok: fails.append(name)
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        mk = lambda: b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
+        async def mk():   # app.json served as if just built (tools/fresh.py): the Temps bar shows its source line, not the age warning
+            c = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
+            await fresh_data(c); return c
         ctx = await mk(); await ctx.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => false })")   # see first-visit help like a person
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs, reqs = [], []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
@@ -124,7 +129,7 @@ async def run():
                 await p2.wait_for_timeout(2200)
                 check("old_phone_no_tips", await p2.is_hidden("#tipsCard"))
                 items = await p2.eval_on_selector_all("#newsList li", "l => l.map(x => x.textContent)")
-                check("whats_new_card", await p2.is_visible("#newsCard") and 4 <= len(items) <= 6 and any("Bottom view has its own bar" in x for x in items) and not (await p2.text_content("#toast") or "").startswith("New:"), items)
+                check("whats_new_card", await p2.is_visible("#newsCard") and 4 <= len(items) <= 6 and items[0].startswith(NEWEST) and not (await p2.text_content("#toast") or "").startswith("New:"), items)
                 await p2.click("#newsOk"); check("whats_new_closes", await p2.is_hidden("#newsCard"))
             await c2.close()
         await b.close()
