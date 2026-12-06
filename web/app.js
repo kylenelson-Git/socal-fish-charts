@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.6.9 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.7.0 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.6.9';
+const VERSION = '0.7.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -15,11 +15,18 @@ const CFG = {
   relief: 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic_hillshade/ImageServer/exportImage',
   dem: 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer',
   tideApi: 'https://api.tidesandcurrents.noaa.gov/api/prod/datagetter',
+  // Satellite view: USGS's public-domain aerial photos (USDA NAIP, U.S. only), unless an ArcGIS Location Platform API key is set
+  // here: then Esri World Imagery (clearer over shallow water, and it covers Mexico; 2 million tiles a month free, commercial use
+  // allowed). The key ships inside the app by design: restrict it to the app's web address in the ArcGIS dashboard.
+  esriKey: '',
+  satUSGS: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}',
+  satEsri: 'https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=',
   // nearest NOAA tide-prediction station to each harbor
   tides: { 'Dana Point Harbor': ['TWC0419', 'San Clemente'], 'Oceanside Harbor': ['TWC0419', 'San Clemente'],
     'Mission Bay': ['TWC0413', 'Quivira Basin, Mission Bay'], 'Point Loma': ['TWC0405', 'Point Loma'] },
 };
 const NATIVE = !!(window.SFCN && window.SFCN.on);   // inside the iPhone app (see native.js): live data, offline tiles and the share sheet come from there
+const ONBOARD = navigator.webdriver !== true;   // first-visit help is for people; automated test browsers skip it unless a test asks
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = {
@@ -98,7 +105,7 @@ const map = L.map('map', { zoomControl: false, minZoom: 7, maxZoom: 17, maxBound
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', metric: false, imperial: true, maxWidth: 110 }).addTo(map);
 map.attributionControl.setPrefix(false);
-for (const [n, z] of [['relief', 200], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;
+for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;
 for (const n of ['water', 'depth', 'cur']) map.getPane(n).style.pointerEvents = 'none';
 
 // NOAA's services render each tile on request: we ask for the tile's exact Web Mercator box, at the screen's pixel density.
@@ -129,14 +136,40 @@ const ExportLayer = L.TileLayer.extend({
 // offline areas take far less room. The chart stays PNG: it needs transparency to sit over the relief.
 const relief = new ExportLayer('', { base: CFG.relief, fmt: 'jpg', extra: '&compressionQuality=80&renderingRule=' + RR, pane: 'relief', tileSize: 256, maxZoom: 17, maxNativeZoom: 16, crossOrigin: true, attribution: 'Relief and depths: NOAA NCEI' });
 const chart = new ExportLayer('', { base: CFG.chart, dpi: true, pane: 'chart', tileSize: 512, maxZoom: 17, maxNativeZoom: 17, crossOrigin: true, attribution: 'Chart: NOAA Office of Coast Survey · not for navigation' });
-if (NATIVE) for (const l of [relief, chart]) l.on('tileunload', e => { if (e.tile._blob) { URL.revokeObjectURL(e.tile._blob); e.tile._blob = null; } });
+// Satellite: aerial photos over the color relief, like Navionics' satellite overlay on land and shallows. Where there's no photo
+// (open water, Mexico: USGS sends white or empty tiles) the white is made see-through, so the blue relief shows instead.
+const SatLayer = L.TileLayer.extend({
+  getTileUrl(c) { return this._url.replace('{z}', c.z).replace('{y}', c.y).replace('{x}', c.x); },   // any zoom (offline saving asks ahead)
+  createTile(c, done) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const img = new Image(); img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, 256, 256);
+        const d = g.getImageData(0, 0, 256, 256), p = d.data; let n = 0;
+        for (let i = 0; i < p.length; i += 4) if (p[i] > 247 && p[i + 1] > 247 && p[i + 2] > 247) { p[i + 3] = 0; n++; }
+        if (n) g.putImageData(d, 0, 0);
+        done(null, cv);
+      } catch (e) { done(e, cv); }
+    };
+    img.onerror = () => done(new Error('tile'), cv);
+    if (NATIVE) fetch(this.getTileUrl(c), { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })   // native.js keeps a copy
+      .then(b => { img.src = cv._blob = URL.createObjectURL(b); }).catch(e => done(e, cv));
+    else img.src = this.getTileUrl(c);
+    return cv;
+  },
+});
+const satL = new SatLayer(CFG.esriKey ? CFG.satEsri + encodeURIComponent(CFG.esriKey) : CFG.satUSGS, { pane: 'sat', tileSize: 256, minZoom: 10, maxZoom: 17,
+  maxNativeZoom: CFG.esriKey ? 17 : 16, crossOrigin: true, attribution: CFG.esriKey ? 'Imagery: Esri, Maxar, Earthstar Geographics' : 'Imagery: USGS The National Map (USDA NAIP)' });
+if (NATIVE) for (const l of [relief, chart, satL]) l.on('tileunload', e => { if (e.tile._blob) { URL.revokeObjectURL(e.tile._blob); e.tile._blob = null; } });
 relief.addTo(map); chart.addTo(map);
 
 // ---------- state ----------
-const S = Object.assign({ mode: 'gray', tone: 'gray', contrast: 1.5, chartOp: .7, ov: 'temp', ovOp: .8, stretch: true,
+const S = Object.assign({ mode: 'gray', tone: 'color', contrast: 1.5, chartOp: .7, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, legMini: false }, store.get('state', {}));
 const save = () => store.set('state', S);
+if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }   // v0.7: gray was only ever the default; dark was a choice, so it stays
 let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { spots: [], ports: [] };
 let range = [60, 75];
 
@@ -173,7 +206,7 @@ const DL = window.SFCDepth;
 const BAND = [196, 255, 24, 118], SHALLOW = [255, 64, 40, 128];   // RGBA (alpha out of 255)
 function contourStep(z) {
   if (S.dCont === 'off') return 0;
-  if (S.dCont === 'auto') return S.mode !== 'gray' ? 0 : z >= 15 ? 5 : z === 14 ? 10 : z === 13 ? 20 : z === 12 ? 30 : z === 11 ? 60 : z === 10 ? 120 : 0;
+  if (S.dCont === 'auto') return S.mode !== 'gray' && S.mode !== 'sat' ? 0 : z >= 15 ? 5 : z === 14 ? 10 : z === 13 ? 20 : z === 12 ? 30 : z === 11 ? 60 : z === 10 ? 120 : 0;
   const minStep = z <= 9 ? 120 : z === 10 ? 60 : z === 11 ? 30 : z === 12 ? 10 : 5;     // keep zoomed-out views readable
   return Math.max(+S.dCont, minStep);
 }
@@ -184,7 +217,7 @@ function levels(step) {
   for (let f = Math.ceil((FINE + 1) / (5 * step)) * 5 * step; f <= 14000; f += 5 * step) out.push(f);
   return out;
 }
-const depthWanted = () => S.dBand || S.dShallow || ((S.hard || S.steep) && S.mode !== 'temps') || (S.dCont !== 'off' && !(S.dCont === 'auto' && S.mode !== 'gray'));
+const depthWanted = () => S.dBand || S.dShallow || ((S.hard || S.steep) && S.mode !== 'temps') || (S.dCont !== 'off' && !(S.dCont === 'auto' && S.mode !== 'gray' && S.mode !== 'sat'));
 // Fills (depth band, shallow water, rough bottom) are computed for every canvas pixel and written straight into the tile with
 // putImageData. No shared scratch canvas: Safari can carry out a drawImage after the call returns, so a scratch canvas reused by
 // the next tile handed one tile another tile's shading (that put depth color on land on iPhones).
@@ -305,16 +338,17 @@ function gridSample(g, which, lat, lon) {   // bilinear, skipping empty cells
 function curAt(lat, lon, which = 'now', reach = 2) {
   if (!C) return null;
   for (const g of C.G) {
+    if (g.model && lon > (g.west ?? -118.3)) continue;   // the model only fills in the outer waters (see pipeline/model_currents.py)
     const U = which === 'now' ? g.NU : g.DU, V = which === 'now' ? g.NV : g.DV;
     const x = (lon - g.lon0) / g.dlon, y = (lat - g.lat0) / g.dlat;
     if (x < -reach || y < -reach || x > g.nx - 1 + reach || y > g.ny - 1 + reach) continue;
-    const s = gridSample(g, which, lat, lon); if (s) return s;
+    const s = gridSample(g, which, lat, lon); if (s) return g.model ? { ...s, model: true } : s;
     let best = null;   // radar gaps right at the coast: use the nearest cell with data
     for (let dj = -reach; dj <= reach; dj++) for (let di = -reach; di <= reach; di++) {
       const ii = Math.round(x) + di, jj = Math.round(y) + dj; if (ii < 0 || jj < 0 || ii >= g.nx || jj >= g.ny) continue;
       const k = jj * g.nx + ii; if (U[k] === -128) continue; const d2 = di * di + dj * dj; if (!best || d2 < best.d2) best = { d2, u: U[k] / 100, v: V[k] / 100 };
     }
-    if (best) return { u: best.u, v: best.v, g: g.name, near: true };
+    if (best) return { u: best.u, v: best.v, g: g.name, near: true, model: !!g.model };
   }
   return null;
 }
@@ -325,13 +359,18 @@ function curDesc(c) {
   const a = (C.uphill || 330) * Math.PI / 180, along = (c.u * Math.sin(a) + c.v * Math.cos(a)) * 1.94384;
   let word = kn < .1 ? 'Slack' : Math.abs(along) < .1 ? 'Cross-current' : `${Math.abs(along) < .35 * kn ? 'Slight ' : ''}${along > 0 ? 'uphill' : 'downhill'}`;
   word = word[0].toUpperCase() + word.slice(1);
-  return { kn, dir, along, word, comp: COMPASS[Math.round(dir / 22.5) % 16] };
+  return { kn, dir, along, word, comp: COMPASS[Math.round(dir / 22.5) % 16], model: !!c.model };
 }
-const curLine = d => !d ? 'no radar reading here' : d.word === 'Slack' ? 'Slack (under 0.1 kn)' : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`;
-const curShort = d => !d ? '' : d.word === 'Slack' ? 'slack' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn`;
+const curModel = () => C && C.G.find(g => g.model);
+function modelNote(which = 'now') {   // how well the model matched the radar today, out where both reach
+  const g = curModel(); if (!g) return ''; const q = g.qc || {}, a = which === 'day' ? q.agreeDay : q.agreeNow, n = which === 'day' ? q.nDay : q.nNow;
+  return a != null && n >= 30 ? `Out where the radar does reach, the model matched it on uphill vs downhill ${Math.round(a * 100)}% of the time today.` : 'Not enough radar out there to check the model today.';
+}
+const curLine = d => !d ? 'no radar reading here' : (d.word === 'Slack' ? 'Slack (under 0.1 kn)' : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`) + (d.model ? ' · model' : '');
+const curShort = d => !d ? '' : (d.word === 'Slack' ? 'slack' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn`) + (d.model ? ' (model)' : '');
 const curWhen = () => { if (!C || !C.G.length) return ''; const e = new Date(C.G[0].nowEnd.replace('Z', ':00Z')); return fmtClock.format(e); };
 const curColor = kn => kn < .25 ? '#c4e9ff' : kn < .5 ? '#4cc3ff' : kn < .8 ? '#ffd23f' : '#ff7a3d';
-function arrow(ctx, x, y, u, v) {
+function arrow(ctx, x, y, u, v, model) {   // model = hollow head and dashed shaft: an estimate, not a measurement
   const kn = Math.hypot(u, v) * 1.94384, col = curColor(kn);
   if (kn < .06) { ctx.beginPath(); ctx.arc(x, y, 2.2, 0, 7); ctx.fillStyle = 'rgba(11,34,57,.8)'; ctx.fill(); return; }
   const len = Math.min(34, 10 + kn * 26), ang = Math.atan2(-v, u), dx = Math.cos(ang) * len / 2, dy = Math.sin(ang) * len / 2;
@@ -340,8 +379,9 @@ function arrow(ctx, x, y, u, v) {
   const head = () => { ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(tx - hx * h - hy * h * .62, ty - hy * h + hx * h * .62); ctx.lineTo(tx - hx * h + hy * h * .62, ty - hy * h - hx * h * .62); ctx.closePath(); };
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   path(); ctx.lineWidth = 4.4; ctx.strokeStyle = 'rgba(11,34,57,.82)'; ctx.stroke();
-  head(); ctx.lineWidth = 2.6; ctx.stroke(); ctx.fillStyle = col; ctx.fill();
-  path(); ctx.lineWidth = 2.2; ctx.strokeStyle = col; ctx.stroke();
+  head(); ctx.lineWidth = 2.6; ctx.stroke(); ctx.fillStyle = model ? '#fff' : col; ctx.fill();
+  if (model) { head(); ctx.lineWidth = 1.6; ctx.strokeStyle = col; ctx.stroke(); ctx.setLineDash([3.5, 3]); }
+  path(); ctx.lineWidth = 2.2; ctx.strokeStyle = col; ctx.stroke(); ctx.setLineDash([]);
 }
 const CurLayer = L.GridLayer.extend({
   createTile(c) {
@@ -370,15 +410,30 @@ const CurLayer = L.GridLayer.extend({
     const inside2 = (lat, lon) => g2 && lat >= g2.lat0 && lat <= g2.lat0 + (g2.ny - 1) * g2.dlat && lon >= g2.lon0 && lon <= g2.lon0 + (g2.nx - 1) * g2.dlon;
     if (z >= 11 && g2) { draw(g2, z >= 12 ? 1 : 2, null, g6); if (g6) draw(g6, 1, inside2); }
     else if (g6) draw(g6, z <= 8 ? 3 : z === 9 ? 2 : 1);
+    const gm = C.G.find(g => g.model);
+    if (gm) {   // model arrows out in the banks and outer waters, only where no radar cell nearby has a reading
+      const U = S.cur === 'now' ? gm.NU : gm.DU, V = S.cur === 'now' ? gm.NV : gm.DV, st = z <= 8 ? 3 : z === 9 ? 2 : 1;
+      const radarNear = (lat, lon) => [g2, g6].some(g => { if (!g) return false; const RU = S.cur === 'now' ? g.NU : g.DU, x = Math.round((lon - g.lon0) / g.dlon), y = Math.round((lat - g.lat0) / g.dlat);
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ii = x + di, jj = y + dj; if (ii >= 0 && jj >= 0 && ii < g.nx && jj < g.ny && RU[jj * g.nx + ii] !== -128) return true; } return false; });
+      const i0 = Math.max(0, Math.floor((nw.lng - gm.lon0) / gm.dlon)), i1 = Math.min(gm.nx - 1, Math.ceil((se.lng - gm.lon0) / gm.dlon));
+      const j0 = Math.max(0, Math.floor((se.lat - gm.lat0) / gm.dlat)), j1 = Math.min(gm.ny - 1, Math.ceil((nw.lat - gm.lat0) / gm.dlat));
+      for (let j = Math.ceil(j0 / st) * st; j <= j1; j += st) for (let i = Math.ceil(i0 / st) * st; i <= i1; i += st) {
+        const k = j * gm.nx + i, lat = gm.lat0 + j * gm.dlat, lon = gm.lon0 + i * gm.dlon;
+        if (U[k] === -128 || lon > (gm.west ?? -118.3) || radarNear(lat, lon)) continue;
+        const dm = depth ? depth(lat, lon) : null; if (dm != null && dm < 3) continue;
+        const p = map.project([lat, lon], z); arrow(ctx, p.x - ox, p.y - oy, U[k] / 100, V[k] / 100, true);
+      }
+    }
     return t;
   },
 });
-const curL = new CurLayer({ pane: 'cur', maxZoom: 17, tileSize: 256, attribution: 'Current: NOAA/Scripps HF radar' });
+const curL = new CurLayer({ pane: 'cur', maxZoom: 17, tileSize: 256, attribution: 'Current: NOAA/Scripps HF radar; offshore, NOAA WCOFS model' });
 async function loadCurrents() {
   try { const c = await fetch('data/currents.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); setCurrents(c); }
   catch (e) { return; }
   $('#curBox').hidden = false; $('#curLayers').hidden = false;
-  $('#curNote').textContent = `Measured by NOAA/Scripps HF radar, newest reading ${curWhen()}. The app refreshes it every 2 hours. Uphill means flowing up the coast toward LA (about ${C.uphill}°T); downhill means toward Mexico.`;
+  $('#curNote').textContent = `Measured by NOAA/Scripps HF radar, newest reading ${curWhen()}. The app refreshes it every 2 hours. Uphill means flowing up the coast toward LA (about ${C.uphill}°T); downhill means toward Mexico.`
+    + (curModel() ? ` Out past the radar's reach (Cortes, Tanner and the far side of the islands) hollow arrows show NOAA's ocean model instead. ${modelNote('now')}` : '');
   const had = map.hasLayer(curL); apply(); if (had) curL.redraw();
   renderCurrent(); renderSpots(); renderNow();
 }
@@ -453,8 +508,10 @@ function legend() {
   if (S.hard && S.mode !== 'temps' && map.getZoom() >= 13) parts.push(`<div class="lg"><i style="background:rgba(255,106,0,.7)"></i>rough bottom: rock, reef or ledges</div>`);
   if (S.mpa && MPAS && MPAS.areas.some(a => a.bb && map.getBounds().intersects(a.bb))) parts.push(`<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no-fishing reserve</div>`);
   if (S.wind) parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
-  if (C && S.cur !== 'off') parts.push(`<div class="lg cur">Current ${S.cur === 'now' ? 'now' : '24 h avg'}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn</div>`);
-  el.innerHTML = parts.join(''); el.hidden = !parts.length;
+  if (C && S.cur !== 'off') parts.push(`<div class="lg cur">Current ${S.cur === 'now' ? 'now' : '24 h avg'}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
+  el.innerHTML = parts.join('') + (parts.length ? `<div class="legtog" aria-hidden="true">${S.legMini ? '▸ tap for the key' : '▾ tap to fold'}</div>` : '');
+  el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini);
+  el.setAttribute('aria-label', S.legMini ? 'Map key, folded. Tap to open.' : 'Map key. Tap to fold.');
 }
 let rt = null;
 map.on('moveend', () => { if (!D || !S.stretch || S.ov !== 'temp') return; clearTimeout(rt); rt = setTimeout(() => { const o = range.join(); computeRange(); if (range.join() !== o) { water.redraw(); legend(); } }, 250); });
@@ -463,19 +520,20 @@ map.on('zoomend', () => { if (D && S.spots) buildMarkers(); });
 // ---------- apply settings ----------
 let depthSig = '', curSig = '', tbSig = '';
 function apply() {
-  const rp = map.getPane('relief');
-  rp.classList.toggle('gray', S.tone === 'gray'); rp.classList.toggle('dark', S.tone === 'dark');
+  const rp = map.getPane('relief'), sat = S.mode === 'sat';
+  rp.classList.toggle('gray', S.tone === 'gray' && !sat); rp.classList.toggle('dark', S.tone === 'dark' && !sat);
+  if (sat && !map.hasLayer(satL)) satL.addTo(map); if (!sat && map.hasLayer(satL)) map.removeLayer(satL);
   rp.style.setProperty('--c', S.contrast);
   const cp = map.getPane('chart'), over = S.mode !== 'chart';
-  cp.classList.toggle('blend', over && S.tone !== 'dark'); cp.classList.toggle('blend-dark', over && S.tone === 'dark');
+  cp.classList.toggle('blend', over && (S.tone !== 'dark' || sat)); cp.classList.toggle('blend-dark', over && S.tone === 'dark' && !sat);
   const showRelief = S.mode !== 'chart';
   if (showRelief && !map.hasLayer(relief)) relief.addTo(map); if (!showRelief && map.hasLayer(relief)) map.removeLayer(relief);
-  chart.setOpacity(S.mode === 'chart' ? 1 : S.chartOp);
+  chart.setOpacity(S.mode === 'chart' ? 1 : sat ? S.chartOp * .6 : S.chartOp);
   const wantWater = S.mode === 'temps' && S.ov !== 'none';
   if (wantWater && !map.hasLayer(water)) water.addTo(map); if (!wantWater && map.hasLayer(water)) map.removeLayer(water);
   water.setOpacity(S.ovOp);
   const tsig = [S.tBand, S.tMin, S.tMax].join(); if (tsig !== tbSig) { tbSig = tsig; if (D && map.hasLayer(water)) water.redraw(); }
-  const wantDepth = depthWanted(), sig = [S.mode, S.tone, S.dBand, S.dMin, S.dMax, S.dShallow, S.dShallowFt, S.dCont, S.hard, S.steep].join();
+  const wantDepth = depthWanted(), sig = [S.mode === 'sat' ? 'gray' : S.mode, S.tone, S.dBand, S.dMin, S.dMax, S.dShallow, S.dShallowFt, S.dCont, S.hard, S.steep].join();
   if (wantDepth && !map.hasLayer(depthL)) { depthL.addTo(map); depthSig = sig; }
   if (!wantDepth && map.hasLayer(depthL)) map.removeLayer(depthL);
   if (wantDepth && sig !== depthSig) { depthSig = sig; depthL.redraw(); }
@@ -544,10 +602,10 @@ const TIPS = {
   chart: () => 'NOAA’s nautical chart with soundings, depth contours, hazards and kelp. Not for navigation.',
   rocks: () => 'Zoom in close. ▲ marks high spots (rock piles, pinnacles and humps: the top’s depth and how far it rises), purple shades steep edges and drop-offs, and orange shading marks rough bottom (likely rock, reef or boulders) where NOAA’s survey is detailed, mostly inside 3 nm; smooth gray is usually sand or mud. Letters are NOAA bottom samples: R rock, G gravel, S sand, M mud. ⚓ wrecks (red = dangerous), ◆ artificial reefs, dots are rocks and obstructions. Red areas are no-fishing reserves.',
 };
-const species = (dMin, dMax, contrast, chartOp, fmOn) => ({ mode: 'gray', tone: 'gray', contrast, chartOp, fm: fmOn, dBand: true, dMin, dMax, dShallow: false, dCont: 'auto', tBand: false });
-const tuna = (tMin, tMax) => ({ mode: 'temps', tone: 'gray', contrast: 1.2, chartOp: .15, ov: 'temp', ovOp: .85, breaks: true, fm: true, dBand: false, dShallow: false, dCont: 'auto', cur: 'now', tBand: true, tMin, tMax, stretch: false });
+const species = (dMin, dMax, contrast, chartOp, fmOn) => ({ mode: 'gray', contrast, chartOp, fm: fmOn, dBand: true, dMin, dMax, dShallow: false, dCont: 'auto', tBand: false });
+const tuna = (tMin, tMax) => ({ mode: 'temps', contrast: 1.2, chartOp: .15, ov: 'temp', ovOp: .85, breaks: true, fm: true, dBand: false, dShallow: false, dCont: 'auto', cur: 'now', tBand: true, tMin, tMax, stretch: false });
 const PRESETS = {
-  offshore: { mode: 'temps', tone: 'gray', contrast: 1.2, chartOp: .15, ov: 'temp', ovOp: .82, breaks: true, fm: true, dBand: false, dShallow: false, dCont: 'auto', cur: 'now', tBand: false, stretch: true },
+  offshore: { mode: 'temps', contrast: 1.2, chartOp: .15, ov: 'temp', ovOp: .82, breaks: true, fm: true, dBand: false, dShallow: false, dCont: 'auto', cur: 'now', tBand: false, stretch: true },
   yellowtail: species(150, 300, 1.9, .5, true),
   wsb: species(30, 120, 1.7, .65, false),
   calico: species(20, 80, 1.9, .7, false),
@@ -562,7 +620,7 @@ const PRESETS = {
   marlin: tuna(68, 75),
   wahoo: tuna(72, 80),
   chart: { mode: 'chart', dBand: false, dShallow: false, cur: 'off', tBand: false },
-  rocks: { mode: 'gray', tone: 'gray', contrast: 1.9, chartOp: .45, dBand: false, dShallow: false, dCont: 'auto', cur: 'off', tBand: false, hard: true, struct: true, mpa: true, high: true, steep: true },
+  rocks: { mode: 'gray', contrast: 1.9, chartOp: .45, dBand: false, dShallow: false, dCont: 'auto', cur: 'off', tBand: false, hard: true, struct: true, mpa: true, high: true, steep: true },
 };
 function setPreset(p) {
   Object.assign(S, PRESETS[p], { preset: p });
@@ -600,6 +658,7 @@ function showReadout(ll, spot = null, buoy = null) {
       <dt>Depth</dt><dd id="rdDepth">${depthHtml}</dd>
       <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
       ${C ? (() => { const n = curDesc(curAt(ll.lat, ll.lng, 'now')), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
+        if (n && n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">No radar reaches here, so this is NOAA’s West Coast ocean model (WCOFS), not a measurement${dd ? `; 24-h avg ${esc(curShort(dd))}` : ''}. ${esc(modelNote('now'))}</span></dd>`;
         return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">last 3 h to ${esc(curWhen())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}</dd>`; })() : ''}
       ${S.mode !== 'wind' ? wxReadout(ll) : ''}
       ${(() => { const b = bottomAt(ll); return b ? `<dt>Bottom</dt><dd>${esc(b)}</dd>` : ''; })()}
@@ -863,15 +922,15 @@ $('#btnLocate').onclick = () => {
 };
 
 // ---------- offline: save the tiles for this view (cached by the service worker) ----------
-const TILE_KB = { relief: 30, chart: 180, depth: 45 };   // typical tile sizes, measured Dec 2026 (relief JPEG, chart PNG, depth TIFF)
+const TILE_KB = { relief: 30, chart: 180, depth: 45, sat: 25 };   // typical tile sizes, measured Dec 2026 (relief JPEG, chart PNG, depth TIFF, USGS photo JPEG)
 $('#btnOffline').onclick = async () => {
   if (!NATIVE && (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller)) { toast('Offline saving starts working after the app is installed or reloaded once.', 4000); return; }
   const z0 = map.getZoom(), z1 = Math.min(z0 + 2, 16), b = map.getBounds(), jobs = [];
-  const layers = S.mode === 'chart' ? [chart] : S.chartOp > 0 ? [relief, chart] : [relief];
+  const layers = S.mode === 'chart' ? [chart] : [relief, ...(S.mode === 'sat' ? [satL] : []), ...(S.chartOp > 0 ? [chart] : [])];
   for (let z = z0; z <= z1; z++) {
     for (const L1 of layers) {
       const ts = L1.getTileSize().x, p1 = map.project(b.getNorthWest(), z).divideBy(ts).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(ts).floor();
-      for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([L1.getTileUrl({ x, y, z }), L1 === relief ? 'relief' : 'chart']);
+      for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([L1.getTileUrl({ x, y, z }), L1 === relief ? 'relief' : L1 === satL ? 'sat' : 'chart']);
     }
     if (depthWanted() && z >= 9) {   // depth tiles power the highlight, contours and depth readouts
       const p1 = map.project(b.getNorthWest(), z).divideBy(256).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(256).floor();
@@ -906,14 +965,19 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   document.addEventListener('visibilitychange', check); setInterval(check, 30 * 60000);
   swCheck = async () => { if (!swReg) return false; try { await swReg.update(); return !!(swReg.installing || swReg.waiting); } catch (e) { return false; } };
 }
+function showTips() { $('#tipsCard').hidden = false; }
+$('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen', 1); };
+$('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
+  if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
   const fb = 'Got an idea or found a bug? Tap “beta” at the top, or Send feedback at the bottom of Layers and Today. It goes straight to the developer.';
   const saw = 'Log what you actually saw (current, water temp, color) with a catch, or tap 👁 No fish, just conditions. Your log shows how often the app’s current matched.';
   const hs = '⛰️ High-spot finder: tap 🪨 Rocks & structure and zoom in. ▲ marks rock piles, pinnacles and humps with the top’s depth and how far it rises; purple shades steep edges.';
   const fast = 'Maps load faster on a weak signal: the bottom relief now downloads about 10× lighter, and saved offline areas take far less room.';
   const plan = 'Tomorrow’s plan in the Today tab: wind, tides and the best spots for your fish, from your own catch log. Backups can now go straight to Google Drive or Files.';
   const wx = '💨 Wind map: tap Wind at the top for wind, gusts, seas and rain over the next 5 days, and tap the water for that spot hour by hour. 🦑 Live bait from the bait barges is in Today.';
-  if (seen && seen !== VERSION) setTimeout(() => toast('New: ' + wx + (seen === '0.6.8' ? '' : seen === '0.6.7' ? ' ' + plan : ['0.6.5', '0.6.6'].includes(seen) ? ' ' + plan + ' ' + fast
+  const v70 = '🛰️ Satellite view with the bottom shaded in, bigger view buttons at the top, and current arrows out at Cortes and Tanner (hollow arrows: NOAA’s model, where the radar doesn’t reach).';
+  if (seen && seen !== VERSION) setTimeout(() => toast('New: ' + v70 + (seen === '0.6.9' ? '' : ' ' + wx) + (['0.6.8', '0.6.9'].includes(seen) ? '' : seen === '0.6.7' ? ' ' + plan : ['0.6.5', '0.6.6'].includes(seen) ? ' ' + plan + ' ' + fast
     : ' ' + plan + ' ' + hs + ' ' + fast + (['0.6.3', '0.6.4'].includes(seen) ? '' : seen === '0.6.2' ? ' ' + saw : ' ' + saw + ' ' + fb)), 12000), 1800); }
 
 // ---------- panel ----------
@@ -972,6 +1036,7 @@ const tab = name => { $$('.tabs button').forEach(b => b.classList.toggle('on', b
 $$('.tabs button').forEach(b => b.onclick = () => { if (swallowClick) return; tab(b.dataset.tab); sheet(true); });
 $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.mode = b.dataset.mode; S.preset = null;
   if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; apply(); if (D) { water.redraw(); }
+  modeTip(S.mode);
   if (S.mode === 'wind') { wxF = null; if (!W) { toast(navigator.onLine === false ? 'The wind forecast needs a connection the first time.' : 'Loading the wind forecast…');
     loadWind().then(ok => { if (!ok && S.mode === 'wind') toast('The wind forecast isn’t available right now. Try again in a little while.', 4000); }); } else windL.repaint(); loadLive(); wxUI(); legend(); } };
 $('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setPreset(b.dataset.preset); };
@@ -981,6 +1046,18 @@ $('#overlays').onclick = e => { const b = e.target.closest('button'); if (!b) re
 for (const [id, k] of [['contrast', 'contrast'], ['chartOp', 'chartOp'], ['ovOp', 'ovOp']]) $('#' + id).addEventListener('input', e => { S[k] = +e.target.value; apply(); });
 $('#stretch').onchange = e => { S.stretch = e.target.checked; computeRange(); water.redraw(); apply(); };
 for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lMarks', 'marks'], ['lCatches', 'catches']]) $('#' + id).onchange = e => { S[k] = e.target.checked; apply(); };
+const MODE_TIP = {
+  chart: 'Chart: the official NOAA nautical chart, with soundings, hazards, buoys and lights.',
+  gray: 'Bottom: the seafloor in shaded relief, blue by depth, so reefs, ledges, humps and canyons stand out. Layers › Map tone has gray and dark versions.',
+  sat: `Satellite: aerial photos of the coast and shallows; you can often see kelp, reef and sand. Where there's no photo, the blue relief shows.${CFG.esriKey ? '' : ' Photos stop at the Mexican border; zoom in to see them.'}`,
+  temps: 'Temps: today’s water temperature and temperature breaks. The slider at the bottom plays the last 6 days.',
+  wind: 'Wind: the NWS forecast for the next 5 days. Pick Wind, Gusts, Seas or Rain at the bottom, and tap the water for that spot.',
+};
+function modeTip(m) {   // the first 3 times each view is picked, a line about what it shows
+  const seen = store.get('modeTips', {}); if (!ONBOARD || (seen[m] || 0) >= 3 || !MODE_TIP[m]) return;
+  seen[m] = (seen[m] || 0) + 1; store.set('modeTips', seen); toast(MODE_TIP[m], 5500);
+}
+$('#legend').addEventListener('click', e => { if (e.target.closest('a,button,input')) return; S.legMini = !S.legMini; save(); legend(); });
 $('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) { drawWx(); loadLive(); } };
 $('#lBait').onchange = e => { S.bait = e.target.checked; apply(); };
 $('#tBand').onchange = e => { S.tBand = e.target.checked; S.preset = null; if (S.tBand && S.mode !== 'temps') { S.mode = 'temps'; if (S.ov !== 'temp') S.ov = 'temp'; } apply(); };
@@ -1147,7 +1224,8 @@ function qcLine() {   // what the automatic checks threw out in this update
   const parts = [];
   if (NOW && NOW.qc) { const q = NOW.qc, n = (q.range || 0) + (q.spike || 0) + (q.stuck || 0) + (q.neighbor || 0);
     parts.push(n ? `${n} bad buoy reading${n === 1 ? '' : 's'} dropped (${[q.spike && `${q.spike} spike${q.spike > 1 ? 's' : ''}`, q.stuck && `${q.stuck} stuck sensor${q.stuck > 1 ? 's' : ''}`, q.neighbor && `${q.neighbor} far off its neighbors`, q.range && `${q.range} impossible`].filter(Boolean).join(', ')})` : 'every buoy reading passed'); }
-  if (C && C.grids) { const w = C.grids.reduce((a, g) => a + ((g.qc && g.qc.fast) || 0) + ((g.qc && g.qc.wild) || 0), 0); parts.push(w ? `${w} wild radar arrow${w === 1 ? '' : 's'} dropped` : 'every radar arrow passed'); }
+  if (C && C.grids) { const w = C.grids.reduce((a, g) => a + ((g.qc && g.qc.fast) || 0) + ((g.qc && g.qc.wild) || 0), 0); parts.push(w ? `${w} wild radar arrow${w === 1 ? '' : 's'} dropped` : 'every radar arrow passed');
+    const gm = curModel(); if (gm && gm.qc && gm.qc.agreeNow != null && gm.qc.nNow >= 30) parts.push(`out past the islands the current model matched the radar ${Math.round(gm.qc.agreeNow * 100)}% of the time`); }
   return parts.length ? `Quality checks this update: ${parts.join('; ')}. NOAA’s own checks run first; anything that fails both is left out.` : '';
 }
 
@@ -1885,7 +1963,7 @@ async function captureConditions(ll, when) {
   if (live) {   // satellite, radar and buoy readings only describe "now", so they're saved for catches logged within 6 hours
     const tt = todayTemp(), t = tt ? tt(ll.lat, ll.lng) : null; if (t != null) c.sst = { f: +t.toFixed(1), day: D && D.stats.fromSharp };
     const ch = chlNow ? chlNow(ll.lat, ll.lng) : null; if (ch != null) c.chl = { mg: +(10 ** ch).toFixed(2) };
-    const cn = C ? curDesc(curAt(ll.lat, ll.lng, 'now')) : null; if (cn) c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: C.G[0].nowEnd };
+    const cn = C ? curDesc(curAt(ll.lat, ll.lng, 'now')) : null; if (cn) { c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: C.G[0].nowEnd }; if (cn.model) c.cur.model = true; }
     const wv = nearestObs(ll, 'waveFt'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0) };
     const wd = nearestObs(ll, 'windKn'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0) };
     const bw = nearestObs(ll, 'waterF'); if (bw) c.buoy = { f: bw.waterF, at: bw.name, nm: +bw.nm.toFixed(0) };
@@ -2775,7 +2853,7 @@ function fbDevice() {
   return `${dev}${ver ? ' ' + ver : ''}, ${how}`;
 }
 function fbContext() {
-  const mode = { chart: 'Chart', gray: 'Bottom', temps: 'Temps', wind: 'Wind' }[S.mode] || S.mode, onTab = ($('.tabs button.on') || {}).textContent;
+  const mode = { chart: 'Chart', gray: 'Bottom', sat: 'Satellite', temps: 'Temps', wind: 'Wind' }[S.mode] || S.mode, onTab = ($('.tabs button.on') || {}).textContent;
   return { app_version: VERSION, device: `${fbDevice()}, ${innerWidth}×${innerHeight}`,
     screen: `${mode} map${sheetEl.dataset.state !== 'closed' && onTab ? `, ${onTab} tab open` : ''}`,
     data: (D ? `built ${D.built}` : 'not loaded') + (navigator.onLine === false ? ', offline' : '') };

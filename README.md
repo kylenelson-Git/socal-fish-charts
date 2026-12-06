@@ -3,7 +3,9 @@
 A phone-first fishing chart for Southern California and northern Baja: from Newport and Catalina south past the Coronado Islands and Ensenada to Isla San Martín, and out to Tanner and Cortes Banks.
 
 - **Chart:** NOAA's official nautical chart, with soundings in feet, contours, kelp, hazards and lights. It's rendered live by the NOAA Chart Display Service.
-- **Bottom:** NOAA NCEI's high-resolution depth mosaic, drawn as gray shaded relief so reefs, ledges, canyons and sand flats stand out.
+- **Bottom:** NOAA NCEI's high-resolution depth mosaic as shaded relief, blue by depth with land in green and tan (gray and dark gray in Layers › Map tone), so reefs, ledges, canyons and sand flats stand out.
+- **Satellite:** USGS aerial photos (USDA NAIP, public domain) of the coast and shallows from zoom 10 in, over the color relief: where there's no photo (open water, Mexico) the relief shows, like Navionics' satellite overlay on land and shallows. Set `CFG.esriKey` (a free ArcGIS Location Platform key: 2 million tiles a month, commercial use allowed) to switch to Esri World Imagery, which shows kelp and reef through clear water better and covers Mexico.
+- **View buttons with icons** (Chart, Bottom, Satellite, Temps, Wind), a line about each view the first few times it's picked, **quick tips** on a phone's first visit (again from Layers), and a map key that folds away with a tap.
 - **Rocks & structure** (one tap in Layers):
   - **Rock and reef shading:** orange where NOAA's depth survey is rough (rock, reef, boulders, ledges); smooth gray is usually sand or mud. Computed in the browser from the survey's texture, at close zoom where the survey is detailed (mostly inside 3 nm).
   - **Charted structure:** wrecks (dangerous ones in red), artificial reefs (fish havens), rocks, obstructions and NOAA bottom samples (R rock, G gravel, S sand, M mud), from NOAA's electronic charts.
@@ -18,7 +20,7 @@ A phone-first fishing chart for Southern California and northern Baja: from Newp
   - **Crosshair:** live depth, water temperature, current and position under the center of the screen.
 - **Target species presets:** yellowtail, bluefin tuna, yellowfin tuna, albacore, striped marlin, wahoo, white seabass, calico bass, sand bass, halibut, sheephead, rockfish and lobster. Each sets a depth band or a temperature band and shows fishing tips with the current CDFW limits and seasons.
 - **Temps:** buoy-tuned water temperature, rebuilt every 2 hours from NOAA CoastWatch, NASA JPL MUR and 12 NDBC/CDIP buoys. A 6-day slider (with play) steps back through each day's satellite map and breaks, to see how the water moved. It includes temperature breaks, isotherms, fathom lines, a temperature highlight (for example 61–67°F for bluefin) and water color (chlorophyll from Copernicus Sentinel-3).
-- **Current:** measured surface current from NOAA/Scripps HF radar, refreshed every 2 hours.
+- **Current:** measured surface current from NOAA/Scripps HF radar, refreshed every 2 hours. Out past the radar's reach (Cortes and Tanner banks, the far side of the islands, west of 118.3°W) hollow arrows show NOAA's West Coast ocean model (WCOFS) instead, labeled "model" everywhere, with the day's check against the radar where both reach (Dec 5, 2026: 91% agreement on uphill vs downhill out there; closer in only 45%, so the model isn't shown inshore).
   - Arrows on the map show the last 3 hours or the 24-hour average.
   - Every tap says whether the current runs **uphill** (up the coast toward LA) or **downhill** (toward Mexico), with speed and direction.
 - **Tides, sun and moon** for the chosen harbor: NOAA tide predictions with a curve, first light, sunrise, sunset and moon phase.
@@ -75,6 +77,7 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   now.py              latest buoy readings, with range, spike, stuck-sensor and neighbor checks
   wind.py             NWS gridded forecast (NDFD) of wind, gusts, seas, rain chance and fog on a 1/8° grid, 5 days, packed one character per value
   bait.py             the bait barges' report (Everingham Bros. Bait Co.'s published sheet) into bait.json
+  model_currents.py   NOAA WCOFS surface currents for the outer waters, regridded and scored against the radar, added to currents.json
   ndbc.py             backup buoy source: reads NDBC directly when NOAA's ERDDAP servers refuse the runner
   check.py            publish gate: a file that fails sanity checks is replaced by the last good copy
   static_layers.py    rebuilds structure.json (NOAA ENC Direct) and mpa.json (CDFW); run every few months
@@ -138,6 +141,7 @@ python3 tools/test_sw_offline.py http://127.0.0.1:8000/          # website offli
 python3 tools/test_backup_roundtrip.py http://127.0.0.1:8000/    # moving to another phone or computer: back up on one, restore on a fresh one, nothing lost or doubled
 python3 tools/test_plan_backup.py http://127.0.0.1:8000/        # tomorrow's plan, backups to Drive/Files, the backup reminder
 python3 tools/test_wind_bait.py http://127.0.0.1:8000/          # wind map: colors over water only, views, slider, play, tap strip; live bait in Today, on the map and in the plan
+python3 tools/test_v070.py http://127.0.0.1:8000/               # view buttons, quick tips once, folding key, color default (and gray users moved), satellite photos, model currents at the banks
 ```
 
 ## iPhone app
@@ -176,6 +180,8 @@ python3 tools/test_wind_bait.py http://127.0.0.1:8000/          # wind map: colo
 - **Surface currents:** NOAA/Scripps HF radar (IOOS HFRNet, SCCOOS), via NOAA CoastWatch ERDDAP or NOAA NDBC's THREDDS server.
 - **Tides and pier wind:** NOAA CO-OPS.
 - **Forecasts, marine warnings and island/airport wind:** National Weather Service (api.weather.gov).
+- **Satellite photos:** USGS The National Map, USDA NAIP orthoimagery (public domain).
+- **Currents past the radar:** NOAA CO-OPS West Coast Operational Forecast System (WCOFS), via NOAA's OPeNDAP server.
 - **Wind map:** National Weather Service National Digital Forecast Database (NDFD), via digital.weather.gov; northern Baja's waters from NOAA's Ocean Prediction Center grids in the same database.
 - **Live bait:** Everingham Bros. Bait Co.'s public bait report (baitbarge.com/bait-report). The app links to it and to their Instagram rather than copying posts.
 - **Water color:** contains modified Copernicus Sentinel data (the app shows the current year).

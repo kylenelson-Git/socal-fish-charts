@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://gis.charttools.noaa.gov https://gis.ngdc.noaa.gov; connect-src 'self' https://gis.ngdc.noaa.gov https://gis.charttools.noaa.gov https://api.tidesandcurrents.noaa.gov https://api.weather.gov https://api.web3forms.com https://kylenelson-git.github.io; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://gis.charttools.noaa.gov https://gis.ngdc.noaa.gov https://basemap.nationalmap.gov https://ibasemaps-api.arcgis.com; connect-src 'self' https://gis.ngdc.noaa.gov https://gis.charttools.noaa.gov https://basemap.nationalmap.gov https://ibasemaps-api.arcgis.com https://api.tidesandcurrents.noaa.gov https://api.weather.gov https://api.web3forms.com https://kylenelson-git.github.io; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b2239">
 <meta name="description" content="Southern California and northern Baja fishing charts: NOAA charts, gray bottom relief, depth highlighting, fine contours, currents, tides, forecasts, a catch log and buoy-tuned water temperatures updated daily.">
@@ -25,11 +25,12 @@
 
 <div id="map" aria-label="Chart"></div>
 
-<div id="modes" role="tablist" aria-label="Base map">
-  <button type="button" data-mode="chart">Chart</button>
-  <button type="button" data-mode="gray" class="on">Bottom</button>
-  <button type="button" data-mode="temps">Temps</button>
-  <button type="button" data-mode="wind">Wind</button>
+<div id="modes" role="tablist" aria-label="Map view">
+  <button type="button" data-mode="chart" aria-label="Chart: NOAA nautical chart"><i aria-hidden="true">🗺️</i><span>Chart</span></button>
+  <button type="button" data-mode="gray" class="on" aria-label="Bottom: seafloor relief"><i aria-hidden="true">⛰️</i><span>Bottom</span></button>
+  <button type="button" data-mode="sat" aria-label="Satellite: aerial photos"><i aria-hidden="true">🛰️</i><span>Satellite</span></button>
+  <button type="button" data-mode="temps" aria-label="Temps: water temperature"><i aria-hidden="true">🌡️</i><span>Temps</span></button>
+  <button type="button" data-mode="wind" aria-label="Wind: wind and seas forecast"><i aria-hidden="true">💨</i><span>Wind</span></button>
 </div>
 
 <div id="tools">
@@ -143,6 +144,7 @@
     <label class="check"><input type="checkbox" id="lBlocks"> 🔢 CDFW fishing blocks (logbook numbers)</label>
     <label class="check"><input type="checkbox" id="lWind"> 💨 Live wind and waves (buoys and stations; the Wind button up top shows the forecast)</label>
     <label class="check"><input type="checkbox" id="lBait" checked> 🦑 Bait barges (tap one for today’s bait)</label>
+    <p class="fine"><button type="button" class="linkbtn" id="tipsOpen">👋 Show the quick tips again</button></p>
     <label class="check"><input type="checkbox" id="lSpots" checked> 📌 Fishing spots</label>
     <label class="check"><input type="checkbox" id="lMarks" checked> 📍 My spots, routes and tracks</label>
     <label class="check"><input type="checkbox" id="lCatches" checked> 🎣 My catches</label>
@@ -186,9 +188,9 @@
 
       <h2>Bottom relief</h2>
       <div class="chips" id="tones">
-        <button type="button" data-tone="gray" class="on">Gray</button>
+        <button type="button" data-tone="color" class="on">Color</button>
+        <button type="button" data-tone="gray">Gray</button>
         <button type="button" data-tone="dark">Dark gray</button>
-        <button type="button" data-tone="color">Color</button>
       </div>
       <label class="slider">Contrast <input type="range" id="contrast" min="0.8" max="2.4" step="0.1" value="1.5"><output id="contrastOut">1.5×</output></label>
       <label class="slider">Chart on top <input type="range" id="chartOp" min="0" max="1" step="0.05" value="0.7"><output id="chartOpOut">70%</output></label>
@@ -215,7 +217,7 @@
     <h2>Distances, tides and forecasts from</h2>
     <select id="port" aria-label="Harbor"></select>
     <button type="button" class="btn ghost fbbtn" data-fb>💬 Ideas or bugs? Send feedback</button>
-    <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas and fishing blocks: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic. Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Currents: NOAA/Scripps HF radar. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys; when NOAA’s servers are down, the Met Office’s OSTIA, generated using E.U. Copernicus Marine Service Information. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
+    <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas and fishing blocks: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic. Satellite photos: USGS The National Map (USDA NAIP). Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Currents: NOAA/Scripps HF radar; past its reach, NOAA’s West Coast Operational Forecast System (WCOFS) model. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys; when NOAA’s servers are down, the Met Office’s OSTIA, generated using E.U. Copernicus Marine Service Information. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
   </div>
 
   <div class="panel" id="p-today" hidden>
@@ -313,6 +315,18 @@
     <p class="fine">Each catch saves the spot and the conditions at that moment: depth, water temperature and color, current, tide, light, moon, waves and wind. </p>
     <p class="fine">🔒 Your log is saved only on this phone. Nobody else can see your catches, not even the developer.</p>
   </div>
+</section>
+
+<section id="tipsCard" class="card tipscard" hidden aria-label="Quick tips">
+  <h2>👋 Quick tips</h2>
+  <ul>
+    <li><b>Pick a map</b> with the buttons at the top: 🗺️ Chart, ⛰️ Bottom, 🛰️ Satellite, 🌡️ Temps or 💨 Wind.</li>
+    <li><b>Tap the water</b> anywhere for its depth, water temperature, current, wind and more.</li>
+    <li><b>Save a spot</b> with the blue 📍 button, and <b>log a catch</b> with the orange 🐟 one. They stay on your phone.</li>
+    <li><b>Today</b> (bottom tabs): conditions, tides, live bait and tomorrow’s plan. <b>Layers</b>: spots, structure, reserves and more.</li>
+    <li>The map key in the corner folds away: tap it.</li>
+  </ul>
+  <div class="row"><button type="button" class="btn" id="tipsOk">Got it</button></div>
 </section>
 
 <section id="spotForm" class="card" hidden aria-label="Save a spot">

@@ -41,8 +41,10 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 .leaflet-control-attribution { font-size: 11px; max-width: 70vw; }
 
 #modes { position: fixed; z-index: 900; top: calc(62px + var(--safe-t)); left: calc(10px + var(--safe-l)); display: flex; background: var(--panel);
-  border-radius: 22px; box-shadow: var(--shadow); padding: 3px; }
-#modes button { min-height: 38px; padding: 0 13px; border: 0; border-radius: 19px; background: none; font-size: 14px; color: var(--ink); }
+  border-radius: 19px; box-shadow: var(--shadow); padding: 3px; }
+#modes button { min-height: 46px; min-width: 52px; padding: 2px 4px 1px; border: 0; border-radius: 16px; background: none; color: var(--ink);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 11.5px; font-weight: 700; line-height: 1.1; }
+#modes button i { font-style: normal; font-size: 18px; line-height: 1.15; }
 #modes button.on { background: var(--navy); color: #fff; }
 
 #tools { position: fixed; z-index: 900; right: calc(10px + var(--safe-r)); top: calc(140px + var(--safe-t)); display: grid; gap: 8px; }
@@ -51,7 +53,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #tools svg { width: 24px; height: 24px; stroke: currentColor; stroke-width: 2; fill: currentColor; }
 #tools svg path[fill="none"], #tools svg circle[fill="none"] { fill: none; }
 
-#legend { position: fixed; z-index: 800; left: calc(10px + var(--safe-l)); top: calc(112px + var(--safe-t)); background: var(--panel); color: var(--ink);
+#legend { position: fixed; z-index: 800; left: calc(10px + var(--safe-l)); top: calc(122px + var(--safe-t)); cursor: pointer; background: var(--panel); color: var(--ink);
   border-radius: 10px; box-shadow: var(--shadow); padding: 6px 9px 7px; font-size: 12px; width: 190px; }
 #legend .bar { height: 10px; border-radius: 5px; margin: 4px 0 2px; }
 #legend .ends { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
@@ -423,3 +425,9 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 /* live bait */
 .bait { margin: 4px 0; } .bait.here { margin: 2px 0 8px; } .bait .baitlist { font-size: 18px; font-weight: 800; }
 .baiticon .bm { width: 30px; height: 30px; border-radius: 15px; background: #fff; border: 2px solid #0b2239; display: grid; place-items: center; font-size: 17px; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+/* v0.7: the satellite view's blend, the folding legend, quick tips */
+#legend .legtog { font-size: 11px; color: var(--sub); margin-top: 2px; font-weight: 600; }
+#legend.mini > :not(:first-child):not(.legtog) { display: none; }
+#legend .lg.cur b.hollow { color: #0b2239; }
+.tipscard ul { margin: 6px 0 12px; padding-left: 18px; } .tipscard li { margin: 6px 0; line-height: 1.4; }
+.linkbtn { border: 0; background: none; padding: 0; font: inherit; color: #1d6fe0; text-decoration: underline; cursor: pointer; }

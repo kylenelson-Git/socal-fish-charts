@@ -52,7 +52,9 @@ def check_currents(d, live=False):
         if sp and max(sp) > 127: bad.append(f"{g['name']}: impossible speed")
         # a grid kept from the live site (its sources were down) is held to the live copy's 48-hour limit
         if hours_old(g["nowEnd"]) > (48 if live or g.get("reused") else 12): bad.append(f"{g['name']} newest hour is {g['nowEnd']}")
-    if sum(g.get("cellsNow", 0) for g in d["grids"]) < 50: bad.append("fewer than 50 radar cells")
+    if sum(g.get("cellsNow", 0) for g in d["grids"] if not g.get("model")) < 50: bad.append("fewer than 50 radar cells")
+    for g in d["grids"]:
+        if g.get("model") and not (g.get("west", 0) < -118 and g.get("cellsNow", 0) > 500): bad.append("model grid looks wrong")
     return bad
 
 

@@ -1,0 +1,161 @@
+"""Model surface currents where the HF radar doesn't reach: Cortes and Tanner banks, the outer waters and northern Baja.
+
+Source: NOAA's West Coast Operational Forecast System (WCOFS, a 4 km ocean model NOAA CO-OPS runs every day), its hourly surface
+current (u_sur, v_sur), read through NOAA's OPeNDAP server and turned from the model's tilted grid to east/north. Regridded to a
+regular 0.05 x 0.0625 degree grid over the whole map and added to currents.json as a grid marked "model". The app draws model
+arrows only where neither radar grid has a reading, hollow, and says "model estimate" wherever it shows one.
+
+Honesty check every run: where the radar does reach, the model's "now" and 24-hour currents are scored against the radar's on
+what fishermen use, uphill or downhill (along 330 degrees true) where both run at least 3 cm/s. The app shows that score with
+model arrows. (A month of tests in Dec 2026 also found the model's next-day forecast worse than today's radar, so the app shows
+no current forecast at all; this only fills in today's picture where there's no measurement.)
+
+"now" = mean of the model hours matching the radar's newest 3 hours (or the last 3 hours); "day" = the last 24 hours, 3-hourly.
+Runs after currents.py; if the model can't be read, currents.json is left as it is (the app then shows radar only).
+"""
+import concurrent.futures as cf, datetime as dt, json, os, re, sys, time, urllib.request, warnings
+import numpy as np
+from scipy.interpolate import griddata
+from scipy.spatial import cKDTree
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from currents import pack, UPHILL, OUT  # noqa: E402
+
+BASE = "https://opendap.co-ops.nos.noaa.gov/thredds/dodsC/NOAA/WCOFS/MODELS"
+E0, E1, X0, X1, ST = 172, 356, 198, 346, 2          # model cells covering the map (29.9-34.1 N, 120.3-115.4 W), every other one
+LAT0, LON0, DLAT, DLON, NY, NX = 29.85, -120.35, 0.05, 0.0625, 87, 81
+WEST = -118.3   # model arrows only out here: the outer waters and banks (Cortes, Tanner, the islands' far sides). Closer in, a check
+                # on Dec 5, 2026 had the model matching the radar's uphill/downhill only 45% of the time, worse than a coin toss.
+H = dt.timedelta(hours=1)
+
+
+def get(u, tries=3):
+    err = None
+    for a in range(tries):
+        try:
+            with urllib.request.urlopen(u, timeout=120) as r: return r.read().decode()
+        except Exception as e:  # noqa: BLE001
+            err = e; time.sleep(3 * (a + 1))
+    raise err
+
+
+def blocks(text):   # OPeNDAP ASCII -> {variable: 2-D array}
+    out, cur = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^([A-Za-z_][\w.]*)\[\d+\]", line)
+        if m: cur = m.group(1).split(".")[-1]; out.setdefault(cur, []); continue
+        if cur and line.startswith("["): out[cur].append([float(v) for v in line.split(",")[1:]])
+    return {k: np.array(v) for k, v in out.items() if v}
+
+
+def latest_run(now):
+    for back in range(3):
+        d = (now - dt.timedelta(days=back)).strftime("%Y%m%d")
+        run_t = dt.datetime.strptime(d, "%Y%m%d").replace(hour=3, tzinfo=dt.timezone.utc)
+        if run_t > now: continue
+        try:
+            get(f"{BASE}/{d[:4]}/{d[4:6]}/{d[6:]}/wcofs.t03z.{d}.2ds.f001.nc.das", tries=1); return d, run_t
+        except Exception:  # noqa: BLE001
+            continue
+    raise RuntimeError("no WCOFS run in the last 3 days")
+
+
+def fname(run, run_t, t):   # the file holding hour t: forecast f001-f072 after 03z, nowcast n001-n024 before
+    r = round((t - run_t).total_seconds() / 3600)
+    if 1 <= r <= 72: return f"wcofs.t03z.{run}.2ds.f{r:03d}.nc"
+    if -23 <= r <= 0: return f"wcofs.t03z.{run}.2ds.n{24 + r:03d}.nc"
+    return None
+
+
+def sel(name, e1=E1, x1=X1): return f"{name}%5B0%5D%5B{E0}:{ST}:{e1}%5D%5B{X0}:{ST}:{x1}%5D"
+
+
+def hour(run, fn):
+    b = blocks(get(f"{BASE}/{run[:4]}/{run[4:6]}/{run[6:]}/{fn}.ascii?" + sel("u_sur", x1=X1 - 1) + "," + sel("v_sur", e1=E1 - 1)))
+    u, v = b["u_sur"], b["v_sur"]
+    n = min(u.shape[0], v.shape[0]), min(u.shape[1], v.shape[1]); u, v = u[:n[0], :n[1]], v[:n[0], :n[1]]
+    u[np.abs(u) > 50] = np.nan; v[np.abs(v) > 50] = np.nan   # fill values on land
+    return u, v
+
+
+def mean_uv(run, files, grid):
+    with cf.ThreadPoolExecutor(6) as ex: got = list(ex.map(lambda f: hour(run, f), files))
+    with np.errstate(invalid="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)   # land cells are empty in every hour
+        u = np.nanmean([g[0] for g in got], axis=0); v = np.nanmean([g[1] for g in got], axis=0)
+    A = grid["angle"]; n = min(u.shape[0], A.shape[0]), min(u.shape[1], A.shape[1]); u, v, A = u[:n[0], :n[1]], v[:n[0], :n[1]], A[:n[0], :n[1]]
+    return u * np.cos(A) - v * np.sin(A), u * np.sin(A) + v * np.cos(A), n   # grid axes -> east, north (m/s)
+
+
+def regrid(ue, vn, n, grid):
+    lat, lon, mask = grid["lat_rho"][:n[0], :n[1]], grid["lon_rho"][:n[0], :n[1]], grid["mask_rho"][:n[0], :n[1]]
+    ok = (mask > .5) & np.isfinite(ue) & np.isfinite(vn)
+    glat = LAT0 + DLAT * np.arange(NY); glon = LON0 + DLON * np.arange(NX); GX, GY = np.meshgrid(glon, glat)
+    k = 111.0 * np.cos(np.radians(32.5))   # km per degree of longitude here
+    src = np.c_[lon[ok] * k, lat[ok] * 111.0]; dst = np.c_[GX.ravel() * k, GY.ravel() * 111.0]
+    U = griddata(src, ue[ok], dst, method="linear").reshape(NY, NX); V = griddata(src, vn[ok], dst, method="linear").reshape(NY, NX)
+    far = cKDTree(src).query(dst)[0].reshape(NY, NX) > 6.5   # nothing from land or beyond the model's water
+    U[far] = np.nan; V[far] = np.nan
+    return U, V
+
+
+def unpack(s):
+    import base64
+    return np.frombuffer(base64.b64decode(s.split(":", 1)[1]), dtype=np.int8).astype(float)
+
+
+def score(radar, U, V, which, west=WEST):   # share of radar cells out past `west` where model and radar agree on uphill vs downhill
+    up = np.radians(UPHILL); agree = n = 0
+    for g in radar:
+        ru, rv = unpack(g["nu" if which == "now" else "du"]), unpack(g["nv" if which == "now" else "dv"])
+        for k in np.where((ru != -128) & (rv != -128))[0]:
+            j, i = divmod(int(k), g["nx"]); la, lo = g["lat0"] + j * g["dlat"], g["lon0"] + i * g["dlon"]
+            if lo > west: continue
+            jj, ii = round((la - LAT0) / DLAT), round((lo - LON0) / DLON)
+            if not (0 <= jj < NY and 0 <= ii < NX) or not np.isfinite(U[jj, ii]): continue
+            a_r = (ru[k] * np.sin(up) + rv[k] * np.cos(up)) / 100; a_m = U[jj, ii] * np.sin(up) + V[jj, ii] * np.cos(up)
+            if abs(a_r) < .03 or abs(a_m) < .03: continue
+            n += 1; agree += (a_r > 0) == (a_m > 0)
+    return (round(agree / n, 2) if n else None), n
+
+
+def main():
+    if not os.path.exists(OUT): print("model currents: no currents.json this run, skipping"); return
+    cur = json.load(open(OUT)); radar = [g for g in cur.get("grids", []) if not g.get("model")]
+    now = dt.datetime.now(dt.timezone.utc)
+    try:
+        run, run_t = latest_run(now)
+        g6 = next((g for g in radar if g["name"] == "6 km" and not g.get("reused")), None)
+        end = dt.datetime.fromisoformat(g6["nowEnd"].replace("Z", "+00:00")) if g6 else now.replace(minute=0, second=0, microsecond=0)
+        if (now - end).total_seconds() > 6 * 3600: end = now.replace(minute=0, second=0, microsecond=0)
+        now_files = [fname(run, run_t, end - k * H) for k in range(3)]
+        day_files = [fname(run, run_t, end - k * 3 * H) for k in range(9)]
+        if any(f is None for f in now_files) or sum(f is not None for f in day_files) < 6: raise RuntimeError(f"run {run} doesn't cover {end:%Y-%m-%d %H}Z")
+        day_files = [f for f in day_files if f]
+        dd = f"{BASE}/{run[:4]}/{run[4:6]}/{run[6:]}/{now_files[0]}.ascii?"
+        grid = {v: blocks(get(dd + f"{v}%5B{E0}:{ST}:{E1}%5D%5B{X0}:{ST}:{X1}%5D"))[v] for v in ("lat_rho", "lon_rho", "mask_rho", "angle")}
+        nu, nv = regrid(*mean_uv(run, now_files, grid), grid)
+        du, dv = regrid(*mean_uv(run, day_files, grid), grid)
+    except Exception as e:  # noqa: BLE001
+        print(f"model currents: WCOFS unavailable ({e}); radar only this run"); return
+    agN, nN = score(radar, nu, nv, "now"); agD, nD = score(radar, du, dv, "day")
+    inN, inCount = score(radar, nu, nv, "now", west=180)   # everywhere the radar reaches, for the log
+    stamp = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
+    g = {"name": "model", "model": True, "src": "NOAA WCOFS", "run": f"{run[:4]}-{run[4:6]}-{run[6:]}T03Z",
+         "lat0": LAT0, "lon0": LON0, "dlat": DLAT, "dlon": DLON, "nx": NX, "ny": NY, "nu": pack(nu), "nv": pack(nv), "du": pack(du), "dv": pack(dv),
+         "nowEnd": stamp(end), "nowHours": 3, "dayStart": stamp(end - 24 * H), "dayEnd": stamp(end), "dayHours": len(day_files),
+         "cellsNow": int(np.isfinite(nu).sum()), "cellsDay": int(np.isfinite(du).sum()), "west": WEST,
+         "qc": {"agreeNow": agN, "nNow": nN, "agreeDay": agD, "nDay": nD, "agreeAll": inN, "nAll": inCount}}
+    cur["grids"] = radar + [g]; cur["modelSource"] = "NOAA West Coast Operational Forecast System (WCOFS) via NOAA CO-OPS OPeNDAP"
+    json.dump(cur, open(OUT, "w"), separators=(",", ":"))
+    spd = np.hypot(nu, nv) * 1.94384
+    print(f"model currents: WCOFS run {run}, now = 3 h to {stamp(end)}, {g['cellsNow']} cells; median {np.nanmedian(spd):.2f} kn, max {np.nanmax(spd):.2f} kn; "
+          f"out past {WEST} W it matches the radar on uphill/downhill {agN} now ({nN} cells), {agD} over 24 h ({nD} cells); "
+          f"everywhere {inN} ({inCount}); currents.json {os.path.getsize(OUT):,} bytes")
+    for name, la, lo in (("Cortes Bank", 32.43, -119.12), ("Tanner Bank", 32.70, -119.13)):
+        jj, ii = round((la - LAT0) / DLAT), round((lo - LON0) / DLON)
+        print(f"  {name}: now {nu[jj, ii] * 1.94384:+.2f} E / {nv[jj, ii] * 1.94384:+.2f} N kn")
+
+
+if __name__ == "__main__":
+    main()
