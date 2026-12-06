@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.7.5 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.7.6 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.7.5';
+const VERSION = '0.7.6';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -814,7 +814,7 @@ $('#rbClose').onclick = stopMeasure;
 $('#rbUndo').onclick = () => { if (naming) { naming = false; routeBar(); return; } rpts.pop(); routeDraw(); };
 $('#rbHarbor').onclick = () => { const port = SP.ports[S.port]; if (!port) return; const pp = L.latLng(port.lat, port.lon);
   if (!rpts.length || nmBetween(rpts[0], pp) > .01) { rpts.unshift(pp); routeDraw(); } toast(`Route starts at ${port.n}`); };
-$('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; save(); } e.target.value = S.speed; routeBar(); };
+$('#rbSpeed').onchange = e => { const v = parseFloat(e.target.value); if (v > 0 && v < 100) { S.speed = v; save(); if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); } } e.target.value = S.speed; routeBar(); planTripUI(); };
 $('#rbSave').onclick = () => {
   if (rpts.length < 2) { toast('Add at least two points first.'); return; }
   if (!naming) { naming = true; $('#rbTotal').innerHTML = `<input type="text" id="rbName" value="${esc(`Route ${routes.length + 1}`)}" aria-label="Route name" style="flex:1;min-height:36px;font-size:16px;padding:0 8px;border-radius:8px;border:1px solid var(--line)">`;
@@ -1007,7 +1007,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.7.5', ['🗓️ Plan for any day: in Today, tap a day (or 📅 Later for a date) and the plan is made for it. The wind map opens on that morning.']],
+  const NEWS = [['0.7.6', ['⏱️ Trip length in the plan: Half day, Full day or Long day sets how far it looks, using your boat speed. Every spot shows its run time and when to leave.']],
+    ['0.7.5', ['🗓️ Plan for any day: in Today, tap a day (or 📅 Later for a date) and the plan is made for it. The wind map opens on that morning.']],
     ['0.7.4', ['🌊 New button on the right: one tap shows the current arrows, one tap hides them. It works in every view, Wind included.']],
     ['0.7.3', ['💨 A cleaner Wind view: just wind, seas and rain. The crosshair box leads with them at the slider’s time; depth, temperature and current are still there in small type.']],
     ['0.7.2', ['🌡️ Temps has its own bar now: one tap for 🟢 Water color, Best guess or the Latest satellite day, and a line saying where the map comes from.']],
@@ -1335,14 +1336,14 @@ const FISH = {
   'Yellowtail': { t: [63, 70], m: [3, 11], pel: 1, hab: /kelp|bank|island|point|reef|rock|fathom|ridge|high spot/i },
   'Calico bass': { t: [63, 72], m: [3, 11], hab: /kelp|reef|rock|point|bed|jetty|wreck/i, max: 130 },
   'Sand bass': { t: [64, 73], m: [4, 9], hab: /sand|flat|bay|pipe|jetty|wreck|bar\b/i, max: 130 },
-  'White seabass': { t: [58, 66], m: [6, 10], hab: /kelp|squid|bed|point|island/i,
+  'White seabass': { t: [58, 66], m: [6, 10], hab: /kelp|squid|bed|point|island/i, max: 200,
     closed: d => { const m = d.getUTCMonth() + 1, x = d.getUTCDate(); return (m === 3 && x >= 15) || m === 4 || m === 5 || (m === 6 && x <= 15); },
     closedTxt: 'White seabass season is closed March 15 to June 15 south of Point Conception.' },
   'Halibut': { t: [58, 68], m: [1, 12], hab: /sand|flat|bay|harbor|beach|bar\b|strand/i, max: 120 },
-  'Sheephead': { t: [55, 70], m: [1, 12], hab: /reef|rock|kelp|point|wreck|bank/i, rule: d => sheepRule(d) },
-  'Rockfish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|hole|fathom|canyon|wreck|high spot/i, min: 100, rule: d => rockRule(d) },
-  'Lingcod': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|fathom|canyon|high spot/i, min: 100, rule: d => rockRule(d) },
-  'Whitefish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|fathom|high spot/i, min: 60 },
+  'Sheephead': { t: [55, 70], m: [1, 12], hab: /reef|rock|kelp|point|wreck|bank/i, max: 180, rule: d => sheepRule(d) },
+  'Rockfish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|hole|fathom|canyon|wreck|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => rockRule(d) },   // legalMin: the 50 fm rule in rockRule
+  'Lingcod': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|fathom|canyon|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => rockRule(d) },
+  'Whitefish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|fathom|high spot/i, min: 60, max: 400 },
   'Bonito': { t: [62, 70], m: [5, 11], pel: 1 },
   'Barracuda': { t: [64, 72], m: [4, 9], pel: 1, max: 250 },
   'Bluefin tuna': { t: [60, 68], m: [5, 12], pel: 1, min: 300 },
@@ -1381,12 +1382,29 @@ function wxAt(t) {   // wind map's slider to the frame nearest a time; false whe
   if (!W || t == null || t < Date.now() - 2 * 36e5 || t > W.T[W.T.length - 1] + 3 * 36e5) return false;
   let b = 0; W.T.forEach((x, i) => { if (Math.abs(x - t) < Math.abs(W.T[b] - t)) b = i; }); setWxF(b); return true;
 }
+// Trip length: how long each way you're willing to run. With the boat speed (set in the route tool) that becomes "Run up to".
+const TRIPS = { half: [.5, 'Half day'], full: [1.5, 'Full day'], long: [3, 'Long day'] };
+const tripNm = k => { const want = TRIPS[k][0] * (S.speed || 20), opts = [...$('#planRange').options].map(o => +o.value); return opts.reduce((a, b) => Math.abs(b - want) < Math.abs(a - want) ? b : a); };
+const runTxt = nm => { const m = Math.max(1, Math.round(nm / (S.speed || 20) * 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
+function planTripUI() {
+  const nm = +$('#planRange').value || 15; if (S.planTrip && (!TRIPS[S.planTrip] || tripNm(S.planTrip) !== nm)) S.planTrip = null;   // the distance was changed by hand, or the boat speed changed
+  $$('#planTrip button').forEach(b => { const on = b.dataset.trip === S.planTrip; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('#planTripNote').textContent = `${S.planTrip ? `${TRIPS[S.planTrip][1]}: s` : 'S'}pots up to ${nm} nm from the harbor, about ${runTxt(nm)} each way at ${S.speed || 20} kn.`;
+  if (document.activeElement !== $('#planSpeed')) $('#planSpeed').value = S.speed || 20;
+}
+function setSpeed(v) {   // boat cruising speed, shared by the plan and the route tool; a picked trip length keeps its hours and changes its distance
+  if (!(v >= 3 && v <= 60)) return false;
+  S.speed = Math.round(v * 10) / 10;
+  if (S.planTrip && TRIPS[S.planTrip]) { $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; }
+  save(); planTripUI(); return true;
+}
 function planInit() {
   planDaysUI();
   const fish = Object.keys(FISH), mine = [...new Set(catches.filter(e => !e.obs && FISH[e.species]).map(e => e.species))];
   $('#planFish').innerHTML = `<option value="best">Best bet</option>${[...mine, ...fish.filter(f => !mine.includes(f))].map(f => `<option>${esc(f)}</option>`).join('')}`;
   $('#planFish').value = FISH[S.planFish] ? S.planFish : 'best';
-  $('#planRange').value = String(S.planRange || 15);
+  $('#planRange').value = String(S.planRange || 15); if (!$('#planRange').value) $('#planRange').value = '15';
+  planTripUI();
 }
 function breakNm(ll, brk) {   // distance to the nearest temperature break, in nm
   if (!brk || !brk.length) return null;
@@ -1398,7 +1416,8 @@ function breakNm(ll, brk) {   // distance to the nearest temperature break, in n
   }
   return best;
 }
-const planDepthFt = c => { const m = /(\d[\d,]*)/.exec(c.dep || ''); if (m) return +m[1].replace(/,/g, ''); const d = depth ? depth(c.lat, c.lon) : null; return d == null ? null : d * 3.28084; };
+const planDepthFt = c => { const m = /(\d[\d,]*)(?:\s*[–-]\s*[\d,]+)?\s*(fm|fathom|ft|feet)?/i.exec(c.dep || '');   // "114–116 ft", "≈279 fm", "209 fm top": fathoms are 6 ft
+  if (m) return +m[1].replace(/,/g, '') * (/^f(m|athom)/i.test(m[2] || '') ? 6 : 1); const d = depth ? depth(c.lat, c.lon) : null; return d == null ? null : d * 3.28084; };
 function planSpots(x) {   // spots and marks within range, scored for this fish
   const F = x.F, out = [];
   const list = [...visibleSpots().map(sp => ({ n: sp.n, lat: sp.lat, lon: sp.lon, dep: sp.dep, txt: `${sp.n} ${sp.note || ''}`, spot: sp })),
@@ -1406,8 +1425,11 @@ function planSpots(x) {   // spots and marks within range, scored for this fish
   for (const c of list) {
     const ll = L.latLng(c.lat, c.lon), nm = nmBetween(x.harbor, ll); if (nm > x.range) continue;
     if (MPAS && mpaAt(ll)) continue;   // no-fishing reserves
-    const ft = planDepthFt(c); if (F.min && ft != null && ft < F.min * .8) continue; if (F.max && ft != null && ft > F.max * 1.5) continue;
+    const ft = planDepthFt(c), legal = F.legalMin ? F.legalMin(x.day) : 0;   // a depth rule in force that day is a hard line: no slack, and no spots of unknown depth
+    if (legal && (ft == null || ft < legal)) continue;
+    if (F.min && ft != null && ft < F.min * .8) continue; if (F.max && ft != null && ft > F.max * 1.5) continue;
     const t = x.temp ? x.temp(c.lat, c.lon) : null, why = []; let sc = 0;
+    if (legal) why.push(`${Math.round(ft / 6)} fm: deeper than the ${Math.round(legal / 6)} fm rule`);
     if (F.t) {
       if (t == null) continue;
       const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0; sc += 2 * Math.max(0, 1 - off / 4);
@@ -1420,14 +1442,14 @@ function planSpots(x) {   // spots and marks within range, scored for this fish
     const near = x.log.filter(e => nmBetween(L.latLng(e.lat, e.lon), ll) < 1).reduce((n, e) => n + (e.count || 1), 0);
     if (near) { sc += Math.min(1, near * .25); why.push(`you’ve logged ${near} here`); }
     if (c.mine) sc += .2;
-    out.push({ ...c, ll, nm, t, cd, sc: sc - nm * .02, why });
+    out.push({ ...c, ll, nm, t, cd, sc: sc - nm / x.range * .4, why });
   }
   if (F.pel && x.brk && x.temp) {   // open-water fish: the best stretch of temperature break within range is a spot of its own
     let best = null;
     for (const line of x.brk) for (let i = 0; i < line.length; i += 2) {
       const ll = L.latLng(line[i][1], line[i][0]), nm = nmBetween(x.harbor, ll); if (nm > x.range || (MPAS && mpaAt(ll))) continue;
       const t = x.temp(ll.lat, ll.lng); if (t == null) continue;
-      const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0, sc = 2 * Math.max(0, 1 - off / 4) + 1 - nm * .02;
+      const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0, sc = 2 * Math.max(0, 1 - off / 4) + 1 - nm / x.range * .4;
       if (!best || sc > best.sc) best = { ll, nm, t, sc };
     }
     if (best) {
@@ -1490,7 +1512,7 @@ async function makePlan() {
   const harbor = L.latLng(port.lat, port.lon), tNow = (NOWD && NOWD.temp) || temp, brk = (NOWD && NOWD.brk) || D.brk, month = day.getUTCMonth() + 1;
   const inSeason = F => F.m[0] <= month && month <= F.m[1];
   const ctxFor = name => { const F = FISH[name], log = catches.filter(e => !e.obs && e.species === name), pat = log.length >= 3 ? patterns(log) : null;
-    return { F, name, log, pat, mine: !!(pat && pat.sst), rng: F.t ? (pat && pat.sst ? [pat.sst[0] - .5, pat.sst[2] + .5] : F.t) : null, harbor, range, temp: tNow, brk }; };
+    return { F, name, log, pat, mine: !!(pat && pat.sst), rng: F.t ? (pat && pat.sst ? [pat.sst[0] - .5, pat.sst[2] + .5] : F.t) : null, harbor, range, temp: tNow, brk, day }; };
   let pick = fishSel, alts = [];
   if (fishSel === 'best') {   // every fish in season, scored at its best spot within range; fish they log often get a small nudge
     const scored = Object.keys(FISH).filter(n => inSeason(FISH[n]) && !(FISH[n].closed && FISH[n].closed(day)))
@@ -1498,7 +1520,9 @@ async function makePlan() {
     if (!scored.length) { $('#planOut').innerHTML = `<p class="fine">Nothing in season scores within ${range} nm. Try a longer run.</p>`; return; }
     pick = scored[0].n; alts = scored.slice(1, 3).map(x => x.n);
   }
-  const ctx = ctxFor(pick), spots = planSpots(ctx).slice(0, 3);
+  const ctx = ctxFor(pick), all = planSpots(ctx), spots = all.slice(0, 3);
+  const far = range >= 25 ? all.find(sp => sp.nm > range * .5) : null;   // a longer run was asked for: make sure one of the three uses it
+  if (far && !spots.includes(far)) spots[spots.length < 3 ? spots.length : 2] = far;
   renderPlan({ port, day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, adv, st, mo: moon(day), pick, alts, ctx, spots, best: fishSel === 'best', tides: planTides(ev, sun.dawn, sun.dusk, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
 }
 function renderPlan(P) {
@@ -1513,13 +1537,14 @@ function renderPlan(P) {
   if (P.adv) h.push(`<div class="planverdict rough">⚠️ ${esc(P.adv)}</div>`);
   if (F.closed && F.closed(P.day)) h.push(`<div class="planverdict rough">⛔ ${esc(F.closedTxt)}</div>`);
   const when = [`First light ${tm(P.sun.dawn)}, sunrise ${tm(P.sun.rise)}, sunset ${tm(P.sun.set)}.`];
+  if (P.spots.length && !P.isToday) when.push(`Leave the harbor by ${tm(P.sun.dawn - P.spots[0].nm / (S.speed || 20) * 36e5)} to be at ${esc(P.spots[0].n)} for first light (${runTxt(P.spots[0].nm)} at ${S.speed || 20} kn).`);
   if (P.tides.best) when.push(`Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}, ${P.tides.best.swing.toFixed(1)} ft swing)${pt && pt.tide.length && pt.tide[0][0] === P.tides.best.word ? ', your best tide for these' : ''}.`);
   if (P.tides.day.length) when.push(`Tides at ${esc(P.st.name)}: ${P.tides.day.map(e => `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}`).join(' · ')}.`);
   else when.push('The tide table for that day isn’t on this phone yet. It needs a connection once.');
   when.push(`Moon: ${esc(P.mo.name)}, ${Math.round(P.mo.lit * 100)}% lit.`);
   const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
-  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.nm.toFixed(1)} nm${x.mine ? ' · your spot' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div></li>`).join('')}</ol>`
+  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run${x.mine ? ' · your spot' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div></li>`).join('')}</ol>`
     : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. Try a longer run or another fish.</p>`));
   if (pt) {
     const bits = []; if (pt.sst) bits.push(`${pt.sst[0].toFixed(0)}–${pt.sst[2].toFixed(0)}°F water`); if (pt.cur.length) bits.push(`${pt.cur[0][0]} current`);
@@ -1546,6 +1571,10 @@ function renderPlan(P) {
   };
   lastPlan = P;
 }
+$('#planTrip').onclick = e => { const b = e.target.closest('button[data-trip]'); if (!b) return; S.planTrip = b.dataset.trip; $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); planTripUI(); planRun(); };
+$('#planRange').addEventListener('change', () => { S.planTrip = null; S.planRange = +$('#planRange').value; save(); planTripUI(); if (lastPlan) planRun(); });
+$('#planFish').addEventListener('change', () => { if (lastPlan) planRun(); });
+$('#planSpeed').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) e.target.value = S.speed || 20; else if (lastPlan) planRun(); });   // once there's a plan, changing the fish or the distance redoes it
 const planRun = () => makePlan().catch(e => { console.error(e); $('#planOut').innerHTML = '<p class="fine">Couldn’t make the plan just now. Try again in a minute.</p>'; });
 $('#planGo').onclick = planRun;
 $('#planDays').addEventListener('click', e => {

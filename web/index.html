@@ -244,8 +244,12 @@
     <section class="curbox planbox" id="planBox">
       <div class="planhead"><h2>🗓️ Plan for</h2></div>
       <div class="plandays" id="planDays" role="group" aria-label="Day to plan for"></div>
+      <div class="plantrip" id="planTrip" role="group" aria-label="Trip length">
+        <button type="button" data-trip="half"><b>Half day</b><small>near the coast</small></button><button type="button" data-trip="full"><b>Full day</b><small>the local banks</small></button><button type="button" data-trip="long"><b>Long day</b><small>the islands</small></button>
+      </div>
+      <p class="fine" id="planTripNote"></p>
       <div class="planpick"><label>Fish <select id="planFish" aria-label="Fish to target"></select></label><label>Run up to <select id="planRange" aria-label="How far you’ll run">
-        <option value="5">5 nm</option><option value="10">10 nm</option><option value="15">15 nm</option><option value="25">25 nm</option><option value="40">40 nm</option><option value="70">70 nm</option></select></label>
+        <option value="5">5 nm</option><option value="10">10 nm</option><option value="15">15 nm</option><option value="20">20 nm</option><option value="25">25 nm</option><option value="30">30 nm</option><option value="40">40 nm</option><option value="50">50 nm</option><option value="60">60 nm</option><option value="70">70 nm</option><option value="80">80 nm</option></select></label><label>Boat speed <span class="spd"><input type="number" id="planSpeed" inputmode="decimal" min="3" max="60" step="1" value="20" aria-label="Boat cruising speed in knots"> kn</span></label>
         <button type="button" class="btn" id="planGo">Make my plan</button></div>
       <div id="planOut" aria-live="polite"></div>
     </section>
