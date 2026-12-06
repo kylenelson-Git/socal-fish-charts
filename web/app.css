@@ -515,3 +515,17 @@ body.routing #btnCatch { display: none; }   /* measuring a route: the route bar 
 .boathead h2 { margin: 0; } .boathead .btn { flex: none; min-height: 40px; padding: 0 14px; }
 .boatlist { list-style: none; margin: 8px 0 4px; padding: 0; font-size: 14px; line-height: 1.35; }
 .boatlist li { padding: 2px 0; } .boatlist li.no { color: var(--sub); }
+/* anchor watch */
+.anpick { margin: 6px 0 8px; } .anpick .optrow { margin-top: 6px; } #anGo:disabled { opacity: .8; }
+#anchorBar { position: fixed; z-index: 960; left: calc(10px + var(--safe-l)); right: calc(66px + var(--safe-r)); bottom: calc(76px + var(--safe-b)); max-width: 520px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; background: var(--panel); color: var(--ink); border-radius: 16px; box-shadow: var(--shadow); padding: 8px 10px; font-size: 14px; font-variant-numeric: tabular-nums; }
+#anchorBar .anlbl { font-size: 20px; } #anchorBar #anStatus { flex: 1 1 60%; min-width: 0; }
+#anchorBar .btn { min-height: 36px; padding: 0 12px; } #anchorBar b.good { color: #2fbf71; } #anchorBar b.bad { color: #e5484d; }
+body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: none !important; }   /* while anchored, the anchor's bar has the spot */
+.anicon { font-size: 26px; line-height: 30px; text-align: center; text-shadow: 0 0 3px #fff, 0 0 6px #fff; }
+#anAlarm { position: fixed; inset: 0; z-index: 3000; background: rgba(200, 20, 30, .92); display: flex; align-items: center; justify-content: center; padding: 24px; animation: anflash 1s steps(2) infinite; }
+#anAlarm .anbox { background: #fff; color: #111; border-radius: 18px; padding: 20px; max-width: 420px; width: 100%; text-align: center; box-shadow: 0 10px 40px rgba(0,0,0,.4); }
+#anAlarm h2 { font-size: 26px; margin: 0 0 8px; color: #b00016; } #anAlarm p { font-size: 18px; margin: 0 0 14px; } #anAlarm .fine { font-size: 13px; color: #444; margin: 10px 0 0; }
+#anAlarm .btn { background: #b00016; color: #fff; border-color: #b00016; }
+@keyframes anflash { 50% { background: rgba(120, 0, 10, .92); } }
+@media (prefers-reduced-motion: reduce) { #anAlarm { animation: none; } }

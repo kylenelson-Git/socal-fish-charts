@@ -117,6 +117,14 @@
 
 <article id="readout" hidden aria-live="polite"></article>
 
+<div id="anchorBar" hidden role="status" aria-live="polite">
+  <span class="anlbl">⚓</span><span id="anStatus">Waiting for GPS…</span>
+  <button type="button" class="btn ghost" id="anBigger">Bigger circle</button><button type="button" class="btn ghost" id="anStop">Stop</button>
+</div>
+<div id="anAlarm" hidden role="alertdialog" aria-labelledby="anAlarmH">
+  <div class="anbox"><h2 id="anAlarmH">⚓ Anchor dragging?</h2><p id="anAlarmTxt"></p><button type="button" class="btn big" id="anOk">I’m on it</button>
+  <p class="fine">Quiet for a minute. If the boat is still outside the circle after that, the alarm sounds again.</p></div>
+</div>
 <div id="routebar" hidden>
   <div class="rb-top"><span id="rbTotal">Tap the chart to add points</span><button class="x" type="button" id="rbClose" aria-label="Close the route tool">×</button></div>
   <div class="row">
@@ -259,6 +267,14 @@
       <div class="boathead"><h2>🛥️ Ready for the boat</h2><button type="button" class="btn" id="boatGo">Save for offline</button></div>
       <ul class="boatlist" id="boatList"></ul>
       <p class="fine">Saves the map around your harbor out to your trip range (Plan for › trip length), plus the latest chart, wind, currents and tides, so the app works with no signal. Do it on Wi-Fi the night before.</p>
+    </section>
+    <section class="curbox anchorbox" id="anchorBox">
+      <div class="boathead"><h2>⚓ Anchor watch</h2><button type="button" class="btn ghost" id="anStop2" hidden>Stop</button></div>
+      <div class="anpick"><span class="fine">Alarm if the boat leaves a circle of</span>
+        <div class="optrow" id="anFt" role="group" aria-label="Watch circle size"><button type="button" data-ft="100">100 ft</button><button type="button" data-ft="150">150 ft</button><button type="button" data-ft="200">200 ft</button><button type="button" data-ft="300">300 ft</button><button type="button" data-ft="400">400 ft</button></div>
+      </div>
+      <button type="button" class="btn big" id="anGo">⚓ Drop anchor here</button>
+      <p class="fine">Tap when the anchor hits the bottom (drag the ⚓ on the map to fix it). Pick a circle a bit bigger than your rode lets the boat swing. Keep the app open with the screen on and the phone plugged in, ringer on and volume up: a locked phone can’t sound the alarm.</p>
     </section>
     <section class="curbox planbox" id="planBox">
       <div class="planhead"><h2>🗓️ Plan for</h2></div>

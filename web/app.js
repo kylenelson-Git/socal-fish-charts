@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.8.3 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.8.4 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.8.3';
+const VERSION = '0.8.4';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -846,10 +846,10 @@ $('#rbSave').onclick = () => {
 };
 
 // ---------- track recording ----------
-let rec = null, wake = null;
+let rec = null, wake = null, anchor = store.get('anchor', null);   // anchor: the anchor watch (below), kept so a reload picks it up again
 async function wakeOn() { try { if (!wake && 'wakeLock' in navigator && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) { /* not allowed */ } }
-function wakeOff() { if (rec || navTo) return; try { if (wake) wake.release(); } catch (e) { /* already released */ } wake = null; }   // stays on while recording or navigating
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake = null; if (rec || navTo) wakeOn(); } });
+function wakeOff() { if (rec || navTo || anchor) return; try { if (wake) wake.release(); } catch (e) { /* already released */ } wake = null; }   // stays on while recording or navigating
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake = null; if (rec || navTo || anchor) wakeOn(); } });
 function trackUI() {
   const pill = $('#recPill'), btn = $('#btnTrack');
   btn.classList.toggle('rec', !!rec); pill.hidden = !rec; $('#stamp').hidden = !!rec;
@@ -1096,6 +1096,97 @@ function renderBoat() {
   box.innerHTML = items.map(([ok, t]) => `<li class="${ok === 'old' ? 'old' : ok ? 'ok' : 'no'}">${ok === 'old' ? '⚠️' : ok ? '✅' : '⬜'} ${t}</li>`).join('');
   $('#boatGo').textContent = mapOk ? 'Update' : 'Save for offline';
 }
+// ---------- anchor watch ----------
+// Drop anchor here marks the boat's spot; the GPS then watches the boat, and two fixes in a row outside the circle sound an alarm
+// (a loud two-tone beep through the speaker, a red screen, and a buzz on phones that can). Fixes worse than ±165 ft don't count.
+// A web page can't wake a locked phone, so the screen stays on and the card says to keep the app open and the phone plugged in.
+// The anchor's spot and circle are kept (store 'anchor'), so a reload or a crash picks the watch up again.
+const AN_FT = [100, 150, 200, 300, 400], FT = .3048, AN_BAD = 50;   // circle choices in feet; fixes looser than 50 m don't count
+let anWatch = null, anOut = 0, anAudio = null, anBeep = null, anLayer = null, anTrail = [], anLast = null, anQuiet = 0, anMax = 0, anAlarm = false;
+const anFt = m => `${Math.round(m / FT).toLocaleString('en-US')} ft`;
+function anSound(on) {   // a two-tone beep every half second until silenced
+  clearInterval(anBeep); anBeep = null; if (!on || !anAudio) return;
+  let hi = true; const beep = () => { try { const o = anAudio.createOscillator(), g = anAudio.createGain(); o.type = 'square'; o.frequency.value = hi ? 1250 : 900; hi = !hi;
+    g.gain.setValueAtTime(.0001, anAudio.currentTime); g.gain.exponentialRampToValueAtTime(.9, anAudio.currentTime + .02); g.gain.exponentialRampToValueAtTime(.0001, anAudio.currentTime + .38);
+    o.connect(g).connect(anAudio.destination); o.start(); o.stop(anAudio.currentTime + .4); } catch (e) { /* no sound */ } };
+  beep(); anBeep = setInterval(beep, 500);
+  try { if (navigator.vibrate) navigator.vibrate([600, 200, 600, 200, 600]); } catch (e) { /* no vibration */ }
+}
+function anUnlock() {   // sound has to be switched on by a tap: do it on Drop anchor, with a short chirp so you know it works
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* older Safari */ }   // play through the silent switch where the phone allows
+  try { anAudio = anAudio || new (window.AudioContext || window.webkitAudioContext)(); anAudio.resume();
+    const o = anAudio.createOscillator(), g = anAudio.createGain(); o.frequency.value = 1250; g.gain.value = .25; o.connect(g).connect(anAudio.destination); o.start(); o.stop(anAudio.currentTime + .12); } catch (e) { anAudio = null; }
+}
+function anDraw() {
+  if (anLayer) { map.removeLayer(anLayer); anLayer = null; }
+  if (!anchor) return;
+  const c = L.latLng(anchor.lat, anchor.lon), out = anAlarm;
+  const m = L.marker(c, { pane: 'marks', draggable: true, autoPan: true, keyboard: false, title: 'Anchor (drag to move it)', icon: L.divIcon({ className: 'anicon', html: '⚓', iconSize: [30, 30], iconAnchor: [15, 15] }) });
+  m.on('dragend', () => { const ll = m.getLatLng(); anchor.lat = +ll.lat.toFixed(6); anchor.lon = +ll.lng.toFixed(6); store.set('anchor', anchor); anOut = 0; anDraw(); anBar(); toast('Anchor moved.', 1800); });
+  anLayer = L.layerGroup([L.circle(c, { pane: 'lines', radius: anchor.r, color: out ? '#e5484d' : '#2fbf71', weight: 3, fillOpacity: .08, interactive: false }),
+    ...(anTrail.length > 1 ? [L.polyline(anTrail, { pane: 'lines', color: '#1d6fe0', weight: 2, opacity: .8, interactive: false })] : []), m]).addTo(map);
+}
+function anBar() {
+  const bar = $('#anchorBar'); bar.hidden = !anchor; document.body.classList.toggle('anchored', !!anchor);
+  if (anchor) {
+    const L1 = anLast;
+    $('#anStatus').innerHTML = !L1 ? 'Waiting for GPS…' : L1.acc > AN_BAD ? `GPS is weak (±${anFt(L1.acc)}): not counting this one`
+      : `<b class="${L1.d > anchor.r ? 'bad' : 'good'}">${anFt(L1.d)}</b> from the anchor · circle ${anFt(anchor.r)}${anMax ? ` · farthest ${anFt(anMax)}` : ''}`;
+  }
+  anchorCard();
+}
+function anchorCard() {
+  const box = $('#anchorBox'); if (!box) return;
+  box.querySelector('.anpick').hidden = !!anchor; $('#anStop2').hidden = !anchor;
+  $('#anGo').textContent = anchor ? `Watching: circle ${anFt(anchor.r)}` : '⚓ Drop anchor here'; $('#anGo').disabled = !!anchor;
+  $$('#anFt button').forEach(b => { const on = +b.dataset.ft === (S.anFt || 200); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+}
+function onAnFix(p) {
+  if (!anchor) return;
+  const ll = L.latLng(p.coords.latitude, p.coords.longitude), d = map.distance(ll, [anchor.lat, anchor.lon]), acc = p.coords.accuracy || 0;
+  anLast = { d, acc, t: Date.now() };
+  if (acc <= AN_BAD) {
+    anTrail.push(ll); if (anTrail.length > 400) anTrail.shift(); anMax = Math.max(anMax, d);
+    anOut = d > anchor.r ? anOut + 1 : 0;
+    if (anOut >= 2 && !anAlarm && Date.now() > anQuiet) anAlarmOn(d);
+    if (anAlarm) $('#anAlarmTxt').textContent = `${anFt(d)} from the anchor (circle ${anFt(anchor.r)})`;
+    if (anAlarm && anOut === 0) anAlarmOff(0);   // back inside: the alarm stops by itself
+  }
+  anDraw(); anBar();
+}
+function anAlarmOn(d) {
+  anAlarm = true; $('#anAlarm').hidden = false; document.body.classList.add('anchorAlarm');
+  $('#anAlarmTxt').textContent = `${anFt(d)} from the anchor (circle ${anFt(anchor.r)})`; anSound(true); anDraw();
+}
+function anAlarmOff(quietMs) { anAlarm = false; $('#anAlarm').hidden = true; document.body.classList.remove('anchorAlarm'); anSound(false); anQuiet = Date.now() + quietMs; anDraw(); }
+function anWatchOn() {
+  if (anWatch != null || !anchor || !('geolocation' in navigator)) return;
+  anWatch = navigator.geolocation.watchPosition(onAnFix, e => { anLast = null; $('#anStatus').textContent = e.code === 1 ? 'Location is off for this app: the anchor watch can’t see the boat. Turn it on in Settings.' : 'Waiting for GPS…'; },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  wakeOn(); anDraw(); anBar();
+}
+function anStart() {
+  if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
+  anUnlock(); const btn = $('#anGo'); btn.disabled = true; btn.textContent = 'Finding the boat…';
+  navigator.geolocation.getCurrentPosition(p => {
+    if ((p.coords.accuracy || 0) > AN_BAD * 2) toast(`GPS is rough right now (±${anFt(p.coords.accuracy)}). Drag the ⚓ on the map if it’s off.`, 5000);
+    anchor = { lat: +p.coords.latitude.toFixed(6), lon: +p.coords.longitude.toFixed(6), r: (S.anFt || 200) * FT, t: Date.now() }; store.set('anchor', anchor);
+    anTrail = []; anMax = 0; anOut = 0; anLast = null; anWatchOn(); setSheet('closed'); map.setView([anchor.lat, anchor.lon], Math.max(map.getZoom(), 16));
+    toast('Anchor watch on. Keep the app open and the screen on (plug the phone in). You’ll hear an alarm if the boat leaves the circle.', 6000);
+  }, e => { anchorCard(); toast(e.code === 1 ? 'Location is off for this app. Turn it on in Settings to use the anchor watch.' : 'Couldn’t get a GPS fix. Try again in the open.', 5000); },
+  { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+}
+function anStop() {
+  if (anWatch != null) navigator.geolocation.clearWatch(anWatch); anWatch = null;
+  anAlarmOff(0); anchor = null; store.set('anchor', null); anTrail = []; anLast = null; anMax = 0;
+  anDraw(); anBar(); wakeOff(); toast('Anchor watch off.', 1800);
+}
+$('#anFt').onclick = e => { const b = e.target.closest('button[data-ft]'); if (!b) return; S.anFt = +b.dataset.ft; save(); anchorCard(); };
+$('#anGo').onclick = anStart; $('#anStop').onclick = anStop; $('#anStop2').onclick = anStop;
+$('#anOk').onclick = () => anAlarmOff(60000);   // quiet for a minute while you deal with it; still outside after that, it sounds again
+$('#anBigger').onclick = () => { if (!anchor) return; const i = AN_FT.findIndex(f => f * FT > anchor.r + 1); anchor.r = (AN_FT[i < 0 ? AN_FT.length - 1 : i]) * FT; store.set('anchor', anchor); anOut = 0; anDraw(); anBar(); toast(`Circle now ${anFt(anchor.r)}.`, 1800); };
+if (anchor) { anTrail = []; setTimeout(() => { anWatchOn(); toast('Anchor watch is still on.', 3000); }, 800); }   // picked up again after a reload
+
 $('#boatGo').onclick = async () => {
   const btn = $('#boatGo'); if (btn.disabled) return;
   if (!offlineReady()) { toast('Offline saving starts working after the app is installed or reloaded once.', 4000); return; }
@@ -1136,7 +1227,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.8.3', ['🛥️ Ready for the boat (Today): one tap saves the map around your harbor out to your trip range, plus the latest chart, wind, currents and tides, with a checklist of what will work with no signal.']],
+  const NEWS = [['0.8.4', ['⚓ Anchor watch (Today): drop anchor, pick a circle, and the app sounds an alarm if the boat drags out of it. Keep the app open with the screen on.']],
+    ['0.8.3', ['🛥️ Ready for the boat (Today): one tap saves the map around your harbor out to your trip range, plus the latest chart, wind, currents and tides, with a checklist of what will work with no signal.']],
     ['0.8.2', ['🌊 Wave period and direction: the crosshair box says “6 ft seas at 17 s from NW”, the Seas map labels read 6′ 17s with an arrow the way the waves are going, and the plan flags short, steep seas.']],
     ['0.8.1', ['📤 Send to plotter: in Mine, one button puts all your spots, routes and tracks in a file your chartplotter reads (GPX), or KML for Google Earth.']],
     ['0.8.0', ['🛟 When NOAA has a bad day, the chart keeps the last good copy of that layer and tells you in a Heads up line. Past 24 hours old, the top of the screen says so. It never swaps in a different product.']],
@@ -1209,7 +1301,7 @@ $('#btnSheet').onclick = () => sheet();
 $('#sheetClose').onclick = () => setSheet('closed');
 $('#stamp').onclick = () => { tab('today'); sheet(true); };
 const tab = name => { $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); $$('.panel').forEach(p => { p.hidden = p.id !== 'p-' + name; });
-  if (name === 'today') { planDaysUI(); renderBoat(); renderTides(); renderNow(); loadForecast(); loadMarine(); loadLive(); renderAlerts(); } if (name === 'log') renderLog(); };
+  if (name === 'today') { planDaysUI(); renderBoat(); anchorCard(); renderTides(); renderNow(); loadForecast(); loadMarine(); loadLive(); renderAlerts(); } if (name === 'log') renderLog(); };
 $$('.tabs button').forEach(b => b.onclick = () => { if (swallowClick) return; tab(b.dataset.tab); sheet(true); });
 $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.mode = b.dataset.mode; S.preset = null;
   if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; apply(); if (D) { water.redraw(); }
