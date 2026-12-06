@@ -84,10 +84,12 @@
       <button type="button" data-v="wind" class="on">Wind</button><button type="button" data-v="gust">Gusts</button><button type="button" data-v="seas">Seas</button><button type="button" data-v="rain">Rain</button>
     </div>
   </div>
-  <div class="wxmid"><span id="wxLabel"></span><button type="button" id="wxNow">Now</button></div>
   <div class="wxbot">
     <button type="button" id="wxPlay" aria-label="Play the forecast">▶</button>
-    <div class="wxrange"><input type="range" id="wxSlider" min="0" max="32" step="1" value="0" aria-label="Forecast time"><div id="wxDays" aria-hidden="true"></div></div>
+    <div class="wxrange">
+      <div class="wxmid"><span id="wxLabel" aria-live="polite"></span><button type="button" id="wxNow">Back to now</button></div>
+      <input type="range" id="wxSlider" min="0" max="32" step="1" value="0" aria-label="Forecast time"><div id="wxDays" aria-hidden="true"></div>
+    </div>
   </div>
 </div>
 
