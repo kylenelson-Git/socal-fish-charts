@@ -343,6 +343,17 @@
       <button type="button" class="btn ghost big" id="mineShare">📤 Share all my spots</button>
     </div>
     <div class="row hiderow"><p class="fine">🔒 Saved only on this phone. Nobody else can see your spots, not even the developer, unless you share them.</p><button type="button" class="btn ghost" id="hideBtn">Hide my stuff</button></div>
+    <details class="curbox navbox" id="navBox">
+      <summary>📥 Bring your spots from Navionics</summary>
+      <ol class="steps">
+        <li>In the <b>Navionics Boating</b> app, open <b>Menu › Markers</b>.</li>
+        <li>Select the markers you want, tap <b>Share</b>, and save the file to your phone (<b>Save to Files</b> on an iPhone). Navionics only allows this with an active subscription.</li>
+        <li>Tracks and routes too? Do the same from <b>Menu › Tracks</b> and <b>Menu › Routes</b>.</li>
+        <li>Back here, tap <b>Choose the files</b> and pick the .gpx files. You can pick several at once.</li>
+      </ol>
+      <button type="button" class="btn big" id="navImport">📂 Choose the files</button>
+      <p class="fine">Names, notes and dates come along. Spots you already have are skipped, so importing twice is safe. From a chartplotter (Garmin, Lowrance, Simrad, Raymarine): save the waypoints as GPX on its memory card and choose that file. Everything stays on this phone.</p>
+    </details>
     <button type="button" class="btn big plotbtn" id="gpxBtn">📤 Send to plotter</button>
     <section class="curbox" id="plotBox" hidden>
       <p id="plotWhat"></p>

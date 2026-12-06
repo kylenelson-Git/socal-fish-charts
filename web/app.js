@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.8.5 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.8.6 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.8.5';
+const VERSION = '0.8.6';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -915,14 +915,14 @@ function drawMarks() {
     const mk = many ? L.circleMarker([m.lat, m.lon], { renderer: marksCanvas, radius: 5, color: '#fff', weight: 1.5, fillColor: ty === 'hazard' ? '#d61f45' : '#1d6fe0', fillOpacity: 1 })
       : L.marker([m.lat, m.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="mk ${ty}">${TYPES[ty][0]}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) });
     mk.bindTooltip(esc(m.name), { className: 'lbl', direction: 'right', offset: [many ? 6 : 14, 0], permanent: !many && marks.length <= 60 });
-    mk.on('click', e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(L.latLng(m.lat, m.lon)); return; } showReadout(L.latLng(m.lat, m.lon)); });
+    mk.on('click', e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(L.latLng(m.lat, m.lon)); return; } showReadout(L.latLng(m.lat, m.lon), { n: m.name, s: m.name, note: m.note || '' }); });
     marksL.addLayer(mk);
   });
   renderMine();
 }
 function renderMine() {
   if (S.hide) { for (const id of ['#markList', '#routeList', '#trackList']) $(id).innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> above.</span></li>'; return; }
-  $('#markList').innerHTML = marks.length ? marks.map((m, i) => `<li><span class="ic">${(TYPES[m.type] || TYPES.pin)[0]}</span><span class="t">${esc(m.name)}<small>${esc(gps(L.latLng(m.lat, m.lon)))}</small></span>
+  $('#markList').innerHTML = marks.length ? marks.map((m, i) => `<li><span class="ic">${(TYPES[m.type] || TYPES.pin)[0]}</span><span class="t">${esc(m.name)}<small>${esc(gps(L.latLng(m.lat, m.lon)))}${m.note ? ` · ${esc(m.note.length > 70 ? m.note.slice(0, 68) + '…' : m.note)}` : ''}</small></span>
     <button type="button" data-go="${i}">Go</button><button type="button" data-share="${i}" aria-label="Share">📤</button><button type="button" data-ed="${i}">Edit</button><button type="button" data-del="${i}" aria-label="Delete">✕</button></li>`).join('')
     : '<li><span class="t">No spots yet. Tap <strong>📍 Save a spot</strong> on the water, press and hold the chart, or paste spots with <strong>Add spots</strong>.</span></li>';
   $('#routeList').innerHTML = routes.length ? routes.map((r, i) => { const pts = r.pts.map(p => L.latLng(p[0], p[1])), d = routeNm(pts);
@@ -961,12 +961,12 @@ $('#p-marks').addEventListener('click', e => {
 // apps. On a phone the share sheet takes the file (AirDrop, Files, a card reader); elsewhere it downloads. Nothing is uploaded.
 function plotterFile(kind) {
   if (kind === 'kml') {
-    const pt = m => `  <Placemark><name>${esc(m.name || 'Spot')}</name><description>${esc((TYPES[m.type] || TYPES.pin)[1])}</description><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
+    const pt = m => `  <Placemark><name>${esc(m.name || 'Spot')}</name><description>${esc(m.note || (TYPES[m.type] || TYPES.pin)[1])}</description><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
     const line = (name, pts) => `  <Placemark><name>${esc(name || 'Line')}</name><LineString><tessellate>1</tessellate><coordinates>${pts.map(p => `${p[1]},${p[0]},0`).join(' ')}</coordinates></LineString></Placemark>`;
     return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>My fishing spots</name>\n${[...marks.map(pt), ...routes.map(r => line(r.name, r.pts)), ...tracks.map(t => line(t.name, t.pts))].join('\n')}\n</Document>\n</kml>\n`;
   }
   return gpxWrap([   // GPX wants waypoints, then routes, then tracks
-    ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${esc(m.name)}</name><sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
+    ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${esc(m.name)}</name>${m.note ? `<desc>${esc(m.note)}</desc>` : ''}<sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
     ...routes.map(r => `  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`),
     ...tracks.map(t => `  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`),
   ].join('\n'));
@@ -1229,7 +1229,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.8.5', ['▾ The Temps, Wind and Bottom bars fold away: tap ▾ in the corner for more map, and tap the one-line bar to open it again.']],
+  const NEWS = [['0.8.6', ['📥 Bring your spots from Navionics (Mine): the steps, and one button that takes the .gpx files. Names, notes and dates come along, and importing twice is safe. Tap a spot to see its note.']],
+    ['0.8.5', ['▾ The Temps, Wind and Bottom bars fold away: tap ▾ in the corner for more map, and tap the one-line bar to open it again.']],
     ['0.8.3', ['🛥️ Ready for the boat (Today): one tap saves the map around your harbor out to your trip range, plus the latest chart, wind, currents and tides, with a checklist of what will work with no signal.']],
     ['0.8.2', ['🌊 Wave period and direction: the crosshair box says “6 ft seas at 17 s from NW”, the Seas map labels read 6′ 17s with an arrow the way the waves are going, and the plan flags short, steep seas.']],
     ['0.8.1', ['📤 Send to plotter: in Mine, one button puts all your spots, routes and tracks in a file your chartplotter reads (GPX), or KML for Google Earth.']],
@@ -2865,14 +2866,17 @@ async function importGpx(file) {
   if (doc.querySelector('parsererror') || !doc.getElementsByTagName('gpx').length) { toast('That doesn’t look like a GPX file.'); return; }
   const num = v => { const x = parseFloat(v); return Number.isFinite(x) ? x : null; }, txt = (el, tag) => { const n = el.getElementsByTagName(tag)[0]; return n ? n.textContent.trim().slice(0, 80) : ''; };
   const ok = (lat, lon) => lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
-  let nm = 0, nr = 0, nt = 0, far = 0;
+  const txt2 = (el, tag) => { const n = [...el.children].find(c => c.localName === tag); return n ? n.textContent.trim().slice(0, 400) : ''; };   // the point's own note, not a link's
+  const from = /navionics/i.test(doc.documentElement.getAttribute('creator') || '') ? 'Navionics' : file.name.replace(/\.gpx$/i, '').slice(0, 40);
+  let nm = 0, nr = 0, nt = 0, far = 0, dup = 0;
   for (const w of [...doc.getElementsByTagName('wpt')].slice(0, 5000)) {
     const lat = num(w.getAttribute('lat')), lon = num(w.getAttribute('lon')); if (!ok(lat, lon)) continue;
     if (lat < 31.5 || lat > 34.5 || lon < -121 || lon > -116.4) far++;
-    const la = +lat.toFixed(6), lo = +lon.toFixed(6); if (marks.some(m => m.lat === la && m.lon === lo)) continue;
-    const sym = `${txt(w, 'sym')} ${txt(w, 'type')}`.toLowerCase();
+    const la = +lat.toFixed(6), lo = +lon.toFixed(6); if (marks.some(m => m.lat === la && m.lon === lo)) { dup++; continue; }
+    const sym = `${txt(w, 'sym')} ${txt(w, 'type')}`.toLowerCase(), note = (txt2(w, 'desc') || txt2(w, 'cmt')).replace(/\s+/g, ' ');
     const type = /wreck/.test(sym) ? 'wreck' : /danger|hazard|obstruct/.test(sym) ? 'hazard' : /reef|rock/.test(sym) ? 'reef' : /kelp/.test(sym) ? 'kelp' : /bait/.test(sym) ? 'bait' : /fish/.test(sym) ? 'fish' : 'pin';
-    marks.push({ name: txt(w, 'name') || `Imported ${marks.length + 1}`, lat: la, lon: lo, type, t: new Date().toISOString() }); nm++;
+    const tm = Date.parse(txt(w, 'time'));
+    marks.push({ name: txt(w, 'name') || `Imported ${marks.length + 1}`, lat: la, lon: lo, type, t: Number.isFinite(tm) ? new Date(tm).toISOString() : new Date().toISOString(), ...(note ? { note: note.slice(0, 300) } : {}) }); nm++;
   }
   for (const r of [...doc.getElementsByTagName('rte')].slice(0, 200)) {
     const pts = [...r.getElementsByTagName('rtept')].map(p => [num(p.getAttribute('lat')), num(p.getAttribute('lon'))]).filter(p => ok(p[0], p[1])).map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]);
@@ -2887,10 +2891,19 @@ async function importGpx(file) {
   }
   store.set('marks', marks); store.set('routes', routes); while (!store.set('tracks', tracks) && tracks.length > 1) tracks.shift();
   drawMarks(); drawSaved(); renderMine();
-  toast(`Imported ${nm} marks${nr ? `, ${nr} routes` : ''}${nt ? `, ${nt} tracks` : ''}${far ? ` (${far} are outside the app’s area)` : ''}.`, 5000);
+  const got = nm + nr + nt;
+  toast(got ? `Added ${nOf(nm, 'spot', 'spots')}${nr ? `, ${nOf(nr, 'route', 'routes')}` : ''}${nt ? `, ${nOf(nt, 'track', 'tracks')}` : ''} from ${from}${dup ? ` (${dup} already here)` : ''}${far ? `. ${far} ${far === 1 ? 'is' : 'are'} outside the app’s area, saved anyway` : ''}.`
+    : dup ? `Those ${nOf(dup, 'spot is', 'spots are')} already here.` : 'No spots, routes or tracks in that file.', 6000);
+  if (nm) fitTo(marks.slice(-nm).filter(m => m.lat > 27 && m.lat < 35.5 && m.lon > -123.5 && m.lon < -113.5).map(m => [m.lat, m.lon]));
+  return got;
 }
-const pickFile = (accept, fn) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => { if (i.files && i.files[0]) fn(i.files[0]); }; i.click(); };
-$('#importGpx').onclick = () => pickFile('.gpx,.kml,.csv,.txt,application/gpx+xml,application/vnd.google-earth.kml+xml,text/csv,text/plain,application/xml,text/xml', importAny);
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const pickFile = (accept, fn, many = false) => { const i = document.createElement('input'); i.type = 'file'; if (!IOS) i.accept = accept; i.multiple = many;   // iPhones: any file (the content decides)
+  i.onchange = () => { if (i.files && i.files.length) (many ? fn([...i.files]) : fn(i.files[0])); }; i.click(); };
+const IMPORT_TYPES = '.gpx,.kml,.csv,.txt,application/gpx+xml,application/vnd.google-earth.kml+xml,text/csv,text/plain,application/xml,text/xml';
+async function importMany(files) { for (const f of files) await importAny(f); }
+$('#importGpx').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
+$('#navImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
 $('#backupBtn').onclick = backupAll; $('#logBackup').onclick = backupAll;
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 $('#restoreBtn').onclick = () => pickFile('.json,application/json', restoreFile);
@@ -3237,8 +3250,9 @@ function parseKml(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml'), out = [];
   for (const pm of doc.getElementsByTagName('Placemark')) {
     const pt = pm.getElementsByTagName('Point')[0], c = pt && pt.getElementsByTagName('coordinates')[0]; if (!c) continue;
-    const [lo, la] = c.textContent.trim().split(/[\s,]+/).map(Number), nm = pm.getElementsByTagName('name')[0];
-    if (Number.isFinite(la) && Number.isFinite(lo) && inBox(la, lo)) out.push({ name: nm ? nm.textContent.trim().slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6) });
+    const [lo, la] = c.textContent.trim().split(/[\s,]+/).map(Number), nm = pm.getElementsByTagName('name')[0], ds = pm.getElementsByTagName('description')[0];
+    const note = ds ? ds.textContent.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+    if (Number.isFinite(la) && Number.isFinite(lo) && inBox(la, lo)) out.push({ name: nm ? nm.textContent.trim().slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}) });
   }
   return out;
 }
@@ -3246,7 +3260,7 @@ function addSpots(list, from) {   // skips any spot already saved within about 1
   let n = 0, dup = 0;
   for (const x of list) {
     if (marks.some(m => Math.abs(m.lat - x.lat) < 1.4e-4 && Math.abs(m.lon - x.lon) < 1.6e-4)) { dup++; continue; }
-    marks.push({ name: x.name || `Spot ${marks.length + 1}`, lat: x.lat, lon: x.lon, type: TYPES[x.type] ? x.type : 'pin', t: new Date().toISOString() }); n++;
+    marks.push({ name: x.name || `Spot ${marks.length + 1}`, lat: x.lat, lon: x.lon, type: TYPES[x.type] ? x.type : 'pin', t: new Date().toISOString(), ...(x.note ? { note: x.note } : {}) }); n++;
   }
   store.set('marks', marks); drawMarks();
   if (n) fitTo(list.map(x => [x.lat, x.lon]));
@@ -3262,11 +3276,13 @@ $('#asAdd').onclick = () => { const r = asCount(); if (!r.spots.length) { toast(
 async function importAny(file) {
   if (file.size > 20e6) { toast('That file is too big (20 MB max).'); return; }
   const text = await file.text();
-  if (/<gpx[\s>]/i.test(text)) { importGpx(file); return; }
+  if (/<gpx[\s>]/i.test(text)) { if (await importGpx(file)) { $('#addSpots').hidden = true; } return; }
+  if (!/<kml[\s>]/i.test(text) && !/-?\d{1,3}[.°]\d*/.test(text)) { toast(`${file.name} isn’t a GPX, KML or CSV file of spots.`, 5000); return; }
   const list = /<kml[\s>]/i.test(text) ? parseKml(text) : parseSpots(text).spots;
   if (addSpots(list, file.name.slice(0, 40))) { $('#addSpots').hidden = true; sheet(false); }
 }
-$('#asFile').onclick = () => pickFile('.gpx,.kml,.csv,.txt,application/gpx+xml,application/vnd.google-earth.kml+xml,text/csv,text/plain,application/xml,text/xml', importAny);
+$('#asFile').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
+if (marks.length < 5) $('#navBox').open = true;   // new here: the Navionics steps start open
 
 // sharing: the spots ride inside the link (after #, which browsers never send to a server)
 const b64u = str => { let bin = ''; for (const x of new TextEncoder().encode(str)) bin += String.fromCharCode(x); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };

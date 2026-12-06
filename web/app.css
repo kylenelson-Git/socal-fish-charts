@@ -538,3 +538,6 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 #botBar.folded, #dayBar.folded, #wxBar.folded { padding-top: 7px; padding-bottom: 7px; }
 .folded > :not(.barfold):not(.barsum) { display: none !important; }
 .folded > .barsum { display: block; padding-right: 36px; font-weight: 700; font-size: 14px; line-height: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+/* Bring your spots from Navionics */
+.navbox summary { font-weight: 700; font-size: 16px; cursor: pointer; list-style: revert; }
+.navbox .steps { margin: 8px 0 10px; padding-left: 22px; font-size: 14.5px; line-height: 1.4; } .navbox .steps li { margin: 3px 0; }
