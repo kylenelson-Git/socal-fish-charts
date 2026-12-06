@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.8.6 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.8.7 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.8.6';
+const VERSION = '0.8.7';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -1009,10 +1009,10 @@ $('#btnLocate').onclick = () => {
 
 // ---------- offline: save the tiles for this view (cached by the service worker) ----------
 const TILE_KB = { relief: 30, chart: 180, depth: 45, sat: 25 };   // typical tile sizes, measured Dec 2026 (relief JPEG, chart PNG, depth TIFF, USGS photo JPEG)
-async function saveTiles(jobs, progress) {   // fetch each tile through the service worker (or the iPhone app), four at a time
+async function saveTiles(jobs, progress, stop) {   // fetch each tile through the service worker (or the iPhone app), four at a time; stop.now ends it early
   let done = 0, failed = 0; const queue = jobs.slice();
   // sfcPin: in the iPhone app these tiles are kept ahead of ones you just scrolled past (the website ignores it)
-  const worker = async () => { while (queue.length) { const [u] = queue.shift(); try { const r = await fetch(u, { mode: 'cors', sfcPin: true }); if (!r.ok) failed++; } catch (e) { failed++; } done++; if (done % 20 === 0 && progress) progress(done, jobs.length); } };
+  const worker = async () => { while (queue.length && !(stop && stop.now)) { const [u] = queue.shift(); try { const r = await fetch(u, { mode: 'cors', sfcPin: true }); if (!r.ok) failed++; } catch (e) { failed++; } done++; if (done % 20 === 0 && progress) progress(done, jobs.length); } };
   await Promise.all([worker(), worker(), worker(), worker()]);
   return { done, failed };
 }
@@ -1081,6 +1081,82 @@ async function keepTiles(urls) {   // website: move the boat's tiles out of reac
   }
 }
 const whenTxt = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()]} ${(h % 12) || 12}:${p.minute} ${h < 12 ? 'AM' : 'PM'}`; };
+// ---------- the whole map, offline ----------
+// Every tile of the app's area from zoom 7 to 10, zoom 11 wherever there's water, and zoom 12 over water shallower than
+// 1,000 ft (the coast, the islands and the banks), for the blue relief, the Bottom style in use, the chart and the depth tiles.
+// On the website they go into their own cache (sfc-keep-all), which nothing trims; Remove deletes it. It can be stopped and
+// picked up later: tiles already saved come straight back from the phone.
+const KEEP_ALL = 'sfc-keep-all';
+let wholeStop = null;
+function wholeJobs() {
+  const b = L.latLngBounds(CFG.bounds), out = [], seen = new Set(), add = j => { if (!seen.has(j[0])) { seen.add(j[0]); out.push(j); } };
+  const water = (tb, shallow) => {   // any water in the tile (or water shallower than 1,000 ft), from the app's depth grid; unknown counts as water
+    let unknown = 0;
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      const d = depth ? depth(tb.getSouth() + (tb.getNorth() - tb.getSouth()) * (i + .5) / 4, tb.getWest() + (tb.getEast() - tb.getWest()) * (j + .5) / 4) : null;
+      if (d == null) { unknown++; continue; } if (d >= .5 && (!shallow || d < 305)) return true;
+    }
+    return !shallow && unknown > 0;
+  };
+  const style = z => S.tone === 'bands' ? (z >= 9 ? 'sharp' : 'color2') : S.tone === 'sharp' ? 'sharp' : 'color';
+  for (let z = 7; z <= 12; z++) for (const size of [256, 512]) {
+    const p1 = map.project(b.getNorthWest(), z).divideBy(size).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(size).floor();
+    for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) {
+      const tb = L.latLngBounds(map.unproject([x * size, (y + 1) * size], z), map.unproject([(x + 1) * size, y * size], z));
+      if (z >= 11 && !water(tb, z >= 12)) continue;
+      const c = { x, y, z };
+      if (size === 512) { if (S.chartOp > 0 || S.mode === 'chart') add([chart.getTileUrl(c), 'chart']); continue; }
+      for (const k of new Set(['color', style(z)])) add([reliefUrlFor(k, c), 'relief']);
+      if (z >= 9 && water(tb, false)) add([DL.tileUrl(z, x, y), 'depth']);
+    }
+  }
+  return out;
+}
+async function keepWhole(urls, progress) {   // website: give the whole map's tiles their own cache, which nothing trims
+  if (NATIVE || !('caches' in window)) return;
+  await new Promise(r => setTimeout(r, 1500));
+  const all = await caches.open(KEEP_ALL), tiles = await caches.open(TILE_CACHE), keep = await caches.open(KEEP);
+  let i = 0;
+  for (const u of urls) {
+    if (++i % 200 === 0 && progress) progress(i, urls.length);
+    if (await all.match(u)) continue;
+    let r = await tiles.match(u); const fromTiles = !!r;
+    if (!r) r = await keep.match(u);
+    if (!r) { try { r = await fetch(u, { mode: 'cors' }); } catch (e) { r = null; } if (!r || !r.ok) continue; }
+    await all.put(u, r); if (fromTiles) await tiles.delete(u);
+  }
+}
+$('#wholeGo').onclick = async () => {
+  const btn = $('#wholeGo');
+  if (wholeStop) { wholeStop.now = true; btn.textContent = 'Stopping…'; return; }
+  if (!offlineReady()) { toast('Offline saving starts working after the app is installed or reloaded once.', 4000); return; }
+  if (navigator.onLine === false) { toast('No connection right now. Save the map while you have Wi-Fi.', 4000); return; }
+  const jobs = wholeJobs(), mb = jobsMB(jobs);
+  if (btn.dataset.armed !== '1') {   // always a deliberate second tap: this is a big download
+    let room = '';
+    try { const e = await navigator.storage.estimate(); if (e && e.quota && e.quota - e.usage < mb * 1.3 * 1048576) { toast(`This phone doesn’t have room for the whole map (about ${mb} MB). Free up some space, or use Ready for the boat for your area.`, 7000); return; } room = e && e.quota ? ` You have room for it.` : ''; } catch (e) { /* can't tell */ }
+    btn.dataset.armed = '1'; clearTimeout(btn.armT); btn.armT = setTimeout(() => { btn.dataset.armed = ''; }, 9000);
+    toast(`The whole map is about ${mb} MB (${jobs.length.toLocaleString('en-US')} map tiles) and takes a while. Use Wi-Fi.${room} Tap again to start.`, 8000); return;
+  }
+  btn.dataset.armed = ''; clearTimeout(btn.armT);
+  wholeStop = { now: false }; const label = btn.textContent; btn.textContent = 'Stop (0% saved)';
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* the browser decides */ }   // ask the browser not to clear it
+  try {
+    const { done, failed } = await saveTiles(jobs, (d, n) => { if (!wholeStop.now) btn.textContent = `Stop (${Math.round(d / n * 100)}% saved)`; }, wholeStop);
+    const stopped = wholeStop.now; btn.textContent = 'Finishing…';
+    await keepWhole(jobs.slice(0, done).map(j => j[0]), (i, n) => { btn.textContent = `Finishing… ${Math.round(i / n * 100)}%`; }).catch(() => {});
+    store.set('wholeMap', { at: Date.now(), n: done - failed, of: jobs.length, mb, stopped: stopped || done < jobs.length });
+    toast(stopped ? `Stopped. ${(done - failed).toLocaleString('en-US')} of ${jobs.length.toLocaleString('en-US')} tiles are saved; tap Save the whole map again to finish.`
+      : failed ? `Saved, but ${failed} tiles didn’t come through. Tap again later to fill them in.` : `The whole map is saved (about ${mb} MB).`, 6000);
+  } finally { wholeStop = null; btn.textContent = label; renderBoat(); }
+};
+$('#wholeDel').onclick = async () => {
+  const btn = $('#wholeDel');
+  if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'Tap again to remove'; setTimeout(() => { btn.dataset.armed = ''; btn.textContent = 'Remove'; }, 5000); return; }
+  btn.dataset.armed = ''; btn.textContent = 'Remove';
+  try { if ('caches' in window) await caches.delete(KEEP_ALL); } catch (e) { /* nothing to remove */ }
+  store.set('wholeMap', null); renderBoat(); toast('The saved whole map is removed. Your harbor area from Ready for the boat stays.', 4000);
+};
 function renderBoat() {
   const box = $('#boatList'); if (!box) return;
   const rec = store.get('boat', null), port = SP.ports[S.port], st = tideStation();
@@ -1094,6 +1170,9 @@ function renderBoat() {
     [tidesOk, tidesOk ? `Tides at ${esc(st[1])}, today and the next 2 days` : 'Tides: not saved yet'],
     [true, `Your spots, routes, tracks and catch log (always on this phone)`],
   ];
+  const wm = store.get('wholeMap', null);
+  if (wm) items.splice(1, 0, [wm.stopped ? 'old' : true, wm.stopped ? `Whole map: ${Math.round(wm.n / wm.of * 100)}% saved (tap Save the whole map to finish)` : `Whole map saved (${esc(whenTxt(wm.at))}, about ${wm.mb} MB)`]);
+  $('#wholeDel').hidden = !wm;
   box.innerHTML = items.map(([ok, t]) => `<li class="${ok === 'old' ? 'old' : ok ? 'ok' : 'no'}">${ok === 'old' ? '⚠️' : ok ? '✅' : '⬜'} ${t}</li>`).join('');
   $('#boatGo').textContent = mapOk ? 'Update' : 'Save for offline';
 }
@@ -1229,7 +1308,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.8.6', ['📥 Bring your spots from Navionics (Mine): the steps, and one button that takes the .gpx files. Names, notes and dates come along, and importing twice is safe. Tap a spot to see its note.']],
+  const NEWS = [['0.8.7', ['🗺️ Save the whole map (Today › Ready for the boat): every area from Newport to Isla San Martín, sharper over the coast, islands and banks. About 170 MB, so use Wi-Fi. You can stop it and finish later, or remove it.']],
+    ['0.8.6', ['📥 Bring your spots from Navionics (Mine): the steps, and one button that takes the .gpx files. Names, notes and dates come along, and importing twice is safe. Tap a spot to see its note.']],
     ['0.8.5', ['▾ The Temps, Wind and Bottom bars fold away: tap ▾ in the corner for more map, and tap the one-line bar to open it again.']],
     ['0.8.3', ['🛥️ Ready for the boat (Today): one tap saves the map around your harbor out to your trip range, plus the latest chart, wind, currents and tides, with a checklist of what will work with no signal.']],
     ['0.8.2', ['🌊 Wave period and direction: the crosshair box says “6 ft seas at 17 s from NW”, the Seas map labels read 6′ 17s with an arrow the way the waves are going, and the plan flags short, steep seas.']],

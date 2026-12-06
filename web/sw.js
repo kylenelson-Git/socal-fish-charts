@@ -1,6 +1,6 @@
 /* Offline support: app shell cached on install, map and depth tiles cached as you look at them (or when you tap Save offline).
    Tiles are fetched with CORS, so the cache stores real responses (opaque ones count as megabytes each against storage). */
-const SHELL = 'sfc-shell-v33', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', MAX_TILES = 4000;   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
+const SHELL = 'sfc-shell-v34', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', MAX_TILES = 4000;   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'depth.js', 'native.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'data/spots.json', 'data/app.json', 'data/mpa.json', 'data/structure.json', 'data/blocks.json', 'privacy.html'];
 const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nationalmap.gov', 'ibasemaps-api.arcgis.com'];
@@ -8,7 +8,7 @@ const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nat
 // install fetches every file fresh from the server (cache: 'reload'), so a new version never picks up old copies from the browser's HTTP cache
 self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()   // drops old caches, including v0.1's opaque tile cache
-  .then(ks => Promise.all(ks.filter(k => ![SHELL, DATA, TILES, KEEP].includes(k)).map(k => caches.delete(k))))
+  .then(ks => Promise.all(ks.filter(k => ![SHELL, DATA, TILES, KEEP, KEEP_ALL].includes(k)).map(k => caches.delete(k))))
   // v0.6.7 loads relief as JPEG: the old PNG relief tiles (about 10x bigger) will never be asked for again
   .then(() => caches.open(TILES)).then(c => c.keys().then(ks => Promise.all(ks.filter(r => r.url.includes('DEM_global_mosaic_hillshade') && r.url.includes('format=png')).map(r => c.delete(r)))))
   .catch(() => {})
@@ -28,7 +28,7 @@ self.addEventListener('fetch', e => {
     if (u.pathname.endsWith('/identify')) return;                     // depth lookups need the network
     e.respondWith((async () => {
       const c = await caches.open(TILES);
-      const hit = await c.match(req) || await caches.open(KEEP).then(k => k.match(req)); if (hit) return hit;
+      const hit = await c.match(req) || await caches.open(KEEP).then(k => k.match(req)) || await caches.open(KEEP_ALL).then(k => k.match(req)); if (hit) return hit;
       let r;
       try { r = await fetch(req); } catch (err) { return Response.error(); }
       if (r.ok && r.type !== 'opaque') {                              // a failed cache write never costs the user the tile
