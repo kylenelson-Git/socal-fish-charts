@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.7.4 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.7.5 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.7.4';
+const VERSION = '0.7.5';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -30,7 +30,7 @@ const ONBOARD = navigator.webdriver !== true;
 // iOS home-screen web apps with a see-through status bar end the page one status bar short of the bottom (a long-standing WebKit bug),
 // so the strip below already clears the home bar: don't pad for it a second time. Measured, so it switches itself off if Apple fixes it.
 (function iosGap() {
-  if (window.SFCN || navigator.standalone !== true) return;
+  if (NATIVE || navigator.standalone !== true) return;   // (native.js defines window.SFCN on the web too: only its .on says it's the app)
   const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
   document.documentElement.appendChild(probe); const cs = getComputedStyle(probe), st = parseFloat(cs.paddingTop) || 0, sb = parseFloat(cs.paddingBottom) || 0; probe.remove();
   const fit = () => { const portrait = innerHeight > innerWidth, full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height), gap = full - innerHeight;
@@ -587,11 +587,11 @@ function apply() {
   wxUI(); legend(); save(); hud(); scheduleHighSpots();
 }
 // Limits from CDFW's Southern Region summary (checked Dec 2026); the dated ones switch to a reminder when the season ends.
-const inSeason2026 = () => new Date() <= new Date('2026-12-31T23:59:59-08:00');
-const rockRule = () => inSeason2026()
+const inSeason2026 = (d = new Date()) => d <= new Date('2026-12-31T23:59:59-08:00');   // d: the day being fished (the plan can look past New Year)
+const rockRule = d => inSeason2026(d)
   ? 'CDFW, through Dec 31: shelf rockfish (vermilion, bocaccio and others) and lingcod only seaward of the 50 fm boundary line. Nearshore rockfish (gopher, copper, kelp, grass, calico, treefish and others), cabezon and greenlings are closed. The yellow 50 fm line here is a depth contour, not the legal line, which is a set of waypoints.'
   : 'Groundfish rules changed Jan 1. Check CDFW’s current season and depth limits before keeping rockfish.';
-const sheepRule = () => inSeason2026()
+const sheepRule = d => inSeason2026(d)
   ? 'CDFW: 2 fish, 12 in minimum. Open to boat anglers through Dec 31, 2026 (shore anglers and divers year-round).'
   : 'The boat-based sheephead season closed Jan 1. Check CDFW for the reopening date (shore anglers and divers can fish year-round).';
 const CHECK = 'Limits change: check CDFW before keeping fish.';
@@ -1007,7 +1007,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.7.4', ['🌊 New button on the right: one tap shows the current arrows, one tap hides them. It works in every view, Wind included.']],
+  const NEWS = [['0.7.5', ['🗓️ Plan for any day: in Today, tap a day (or 📅 Later for a date) and the plan is made for it. The wind map opens on that morning.']],
+    ['0.7.4', ['🌊 New button on the right: one tap shows the current arrows, one tap hides them. It works in every view, Wind included.']],
     ['0.7.3', ['💨 A cleaner Wind view: just wind, seas and rain. The crosshair box leads with them at the slider’s time; depth, temperature and current are still there in small type.']],
     ['0.7.2', ['🌡️ Temps has its own bar now: one tap for 🟢 Water color, Best guess or the Latest satellite day, and a line saying where the map comes from.']],
     ['0.7.0', ['🎨 The Bottom map is in color now: blue by depth. Gray is still in Layers › Map tone.', '🛰️ Satellite view: aerial photos of the coast and shallows.',
@@ -1072,14 +1073,16 @@ $('#btnSheet').onclick = () => sheet();
 $('#sheetClose').onclick = () => setSheet('closed');
 $('#stamp').onclick = () => { tab('today'); sheet(true); };
 const tab = name => { $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); $$('.panel').forEach(p => { p.hidden = p.id !== 'p-' + name; });
-  if (name === 'today') { renderTides(); renderNow(); loadForecast(); loadMarine(); loadLive(); renderAlerts(); } if (name === 'log') renderLog(); };
+  if (name === 'today') { planDaysUI(); renderTides(); renderNow(); loadForecast(); loadMarine(); loadLive(); renderAlerts(); } if (name === 'log') renderLog(); };
 $$('.tabs button').forEach(b => b.onclick = () => { if (swallowClick) return; tab(b.dataset.tab); sheet(true); });
 $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.mode = b.dataset.mode; S.preset = null;
   if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; apply(); if (D) { water.redraw(); }
   modeTip(S.mode);
   if (S.mode === 'sat' && map.getZoom() < 10) map.setZoom(10);
-  if (S.mode === 'wind') { wxF = null; if (!W) { toast(navigator.onLine === false ? 'The wind forecast needs a connection the first time.' : 'Loading the wind forecast…');
-    loadWind().then(ok => { if (!ok && S.mode === 'wind') toast('The wind forecast isn’t available right now. Try again in a little while.', 4000); }); } else windL.repaint(); loadLive(); wxUI(); legend(); } };
+  if (S.mode === 'wind') { const go = planWx; planWx = null; wxF = null;   // starts at "now", unless a plan just asked for a morning
+    if (!W) { toast(navigator.onLine === false ? 'The wind forecast needs a connection the first time.' : 'Loading the wind forecast…');
+      loadWind().then(ok => { if (!ok && S.mode === 'wind') toast('The wind forecast isn’t available right now. Try again in a little while.', 4000); else if (ok && S.mode === 'wind') wxAt(go); }); }
+    else { windL.repaint(); wxAt(go); } loadLive(); wxUI(); legend(); hud(); } };
 $('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setPreset(b.dataset.preset); };
 $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; apply(); };
 function setOv(v) {
@@ -1117,7 +1120,7 @@ $('#dQuick').onclick = e => { const b = e.target.closest('button[data-r]'); if (
   if (map.getZoom() < 11) toast('Zoom in to see the shaded depths in detail.'); };
 $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; S.dCont = b.dataset.c; S.preset = null; apply();
   if (S.dCont === 'auto' && S.mode !== 'gray') toast('Auto contours show in Gray bottom mode. Pick a spacing to see them here.', 4000); };
-const setPort = v => { S.port = +v; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides(); renderCurrent(); renderNow(); loadForecast(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); hud(); };
+const setPort = v => { S.port = +v; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides(); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); hud(); };
 $('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is showing
   if (!C) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
   const on = curShown() !== 'off';
@@ -1298,7 +1301,7 @@ async function loadForecast(force) {
     const pr = (await fetch(grid, H).then(r => r.json())).properties;
     const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
     const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
-    store.set(key, data); renderForecast(data);
+    store.set(key, data); renderForecast(data); planDaysUI();
   } catch (e) { if (cached) renderForecast(cached, true); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; } }
 }
 function renderForecast(f, stale) {
@@ -1321,9 +1324,10 @@ function renderForecast(f, stale) {
   $('#fcBox').hidden = false;
 }
 
-// ---------- tomorrow's plan ----------
-// Worked out on the phone: tomorrow's NWS wind and seas off the harbor, tides, first light and the moon, today's water and currents
-// (the best guess for tomorrow: over a month of tests they beat NOAA's forecast model) and, once there are 3 or more of a fish in the
+// ---------- the plan for a day ----------
+// Worked out on the phone for the day picked in "Plan for" (tomorrow unless changed): that day's NWS wind and seas off the harbor,
+// tides, first light and the moon, today's water and currents (the best guess for the next day: over a month of tests they beat
+// NOAA's forecast model; further out they're a rough guide and the plan says so) and, once there are 3 or more of a fish in the
 // log, the fisherman's own pattern for it. Nothing is sent anywhere.
 // Typical SoCal surface temperatures (°F) where each fish bites best, its usual months and the bottom it likes: rules of thumb that
 // the fisherman's own catches replace. min/max: depth in feet.
@@ -1335,9 +1339,9 @@ const FISH = {
     closed: d => { const m = d.getUTCMonth() + 1, x = d.getUTCDate(); return (m === 3 && x >= 15) || m === 4 || m === 5 || (m === 6 && x <= 15); },
     closedTxt: 'White seabass season is closed March 15 to June 15 south of Point Conception.' },
   'Halibut': { t: [58, 68], m: [1, 12], hab: /sand|flat|bay|harbor|beach|bar\b|strand/i, max: 120 },
-  'Sheephead': { t: [55, 70], m: [1, 12], hab: /reef|rock|kelp|point|wreck|bank/i, rule: () => sheepRule() },
-  'Rockfish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|hole|fathom|canyon|wreck|high spot/i, min: 100, rule: () => rockRule() },
-  'Lingcod': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|fathom|canyon|high spot/i, min: 100, rule: () => rockRule() },
+  'Sheephead': { t: [55, 70], m: [1, 12], hab: /reef|rock|kelp|point|wreck|bank/i, rule: d => sheepRule(d) },
+  'Rockfish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|hole|fathom|canyon|wreck|high spot/i, min: 100, rule: d => rockRule(d) },
+  'Lingcod': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|fathom|canyon|high spot/i, min: 100, rule: d => rockRule(d) },
   'Whitefish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|fathom|high spot/i, min: 60 },
   'Bonito': { t: [62, 70], m: [5, 11], pel: 1 },
   'Barracuda': { t: [64, 72], m: [4, 9], pel: 1, max: 250 },
@@ -1346,8 +1350,39 @@ const FISH = {
   'Albacore': { t: [61, 66], m: [7, 10], pel: 1, min: 600 },
   'Dorado': { t: [70, 78], m: [7, 10], pel: 1, min: 300 },
 };
-let lastPlan = null;
+let lastPlan = null, planDay = null, planWx = null, planDaysSig = '';   // planDay: 'YYYY-MM-DD' in San Diego time (tomorrow until picked); planWx: a time the wind map should open at next
+const dayAdd = (s, n) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + n, 12)).toISOString().slice(0, 10);
+const dayNoon = s => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10), 20));   // around noon in San Diego
+const dayWk = s => WEEKDAY[dayNoon(s).getUTCDay()];
+function planFcEnd() {   // how far the NWS wind forecast on this phone reaches (ms): the harbor's point forecast or the wind map, whichever is longer
+  let end = W && W.T.length ? W.T[W.T.length - 1] + 3 * 36e5 : 0;
+  const p = harborPoint(3), f = p ? store.get(`fc.${p.lat},${p.lng}`, null) : null;
+  if (f && f.wind && f.wind.length) { const v = f.wind[f.wind.length - 1]; end = Math.max(end, v[0] + v[1]); }
+  return end > Date.now() ? end : 0;
+}
+function planDaysUI() {   // "Plan for": today, each day the forecast reaches, and a calendar for anything later
+  const box = $('#planDays'); if (!box) return;
+  const today = laDay(new Date()); if (!planDay || planDay < today) planDay = dayAdd(today, 1);
+  const end = planFcEnd(); let n = end ? 1 : 5;   // no forecast on the phone yet: offer the usual 5 days
+  if (end) for (let k = 2; k <= 7; k++) { if (+dayNoon(dayAdd(today, k)) - 2 * 36e5 <= end) n = k; else break; }   // a day counts when the forecast covers its morning
+  const days = []; for (let k = 0; k <= n; k++) days.push(dayAdd(today, k));
+  const later = !days.includes(planDay), sig = `${days.join()}|${planDay}`;
+  if (sig === planDaysSig) return; planDaysSig = sig;
+  box.innerHTML = days.map((d, k) => `<button type="button" data-day="${d}" class="${d === planDay ? 'on' : ''}" aria-pressed="${d === planDay}">${k === 0 ? 'Today' : `${dayWk(d)} ${+d.slice(8)}`}</button>`).join('')
+    + `<label class="later${later ? ' on' : ''}"><span>📅 ${later ? `${dayWk(planDay)} ${lab(planDay)}` : 'Later'}</span><input type="date" id="planDate" min="${today}" max="${dayAdd(today, 365)}" value="${later ? planDay : ''}" aria-label="Pick a later date"></label>`;
+}
+function pickPlanDay(d) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(d) || d < laDay(new Date())) return;
+  planDay = d; planDaysUI();
+  const on = $('#planDays .on'); if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  planRun();
+}
+function wxAt(t) {   // wind map's slider to the frame nearest a time; false when the forecast doesn't reach it or it has passed
+  if (!W || t == null || t < Date.now() - 2 * 36e5 || t > W.T[W.T.length - 1] + 3 * 36e5) return false;
+  let b = 0; W.T.forEach((x, i) => { if (Math.abs(x - t) < Math.abs(W.T[b] - t)) b = i; }); setWxF(b); return true;
+}
 function planInit() {
+  planDaysUI();
   const fish = Object.keys(FISH), mine = [...new Set(catches.filter(e => !e.obs && FISH[e.species]).map(e => e.species))];
   $('#planFish').innerHTML = `<option value="best">Best bet</option>${[...mine, ...fish.filter(f => !mine.includes(f))].map(f => `<option>${esc(f)}</option>`).join('')}`;
   $('#planFish').value = FISH[S.planFish] ? S.planFish : 'best';
@@ -1437,10 +1472,17 @@ async function makePlan() {
   S.planFish = fishSel; S.planRange = range; save();
   $('#planOut').innerHTML = '<p class="fine">Working it out…</p>';
   if (!MPAS) try { MPAS = await fetch('data/mpa.json').then(r => r.json()); } catch (e) { /* no reserve map: plan without that check */ }
-  const lp = laParts(new Date()), day = new Date(Date.UTC(+lp.year, +lp.month - 1, +lp.day + 1, 20));   // tomorrow around noon in San Diego
+  const today = laDay(new Date()); if (!planDay || planDay < today) planDay = dayAdd(today, 1);
+  planDaysUI();
+  const day = dayNoon(planDay), ahead = Math.round((day - dayNoon(today)) / 864e5), isToday = ahead === 0;   // the day picked in "Plan for"
   const sn = sunTimes(day, port.lat, port.lon), sun = { dawn: +sn.dawn, rise: +sn.rise, set: +sn.set, dusk: +sn.dusk };
-  let f = await planForecast(); if (!f && W) f = wxAsForecast(harborPoint(3));
-  const wx = f ? planWeather(f, sun.rise, sun.set) : null;
+  const from = isToday ? Math.max(sun.rise, Date.now()) : sun.rise;   // today: what's left of the daylight
+  const f = await planForecast();
+  let wx = f ? planWeather(f, from, sun.set) : null;
+  if (!wx && W) { const f2 = wxAsForecast(harborPoint(3)); if (f2) wx = planWeather(f2, from, sun.set); }   // out of signal, or past the point forecast: the wind map's copy
+  const fcEnd = planFcEnd(), wxWhy = wx ? '' : isToday && sun.set - Date.now() < 3 * 36e5 ? 'late' : fcEnd && sun.rise + 3 * 36e5 > fcEnd ? 'beyond' : 'none';
+  planDaysUI();   // the forecast may have just arrived: the day buttons reach as far as it does
+  if (S.mode === 'wind') wxAt(from); else planWx = from;   // the wind map goes to that morning (now, or the next time it's opened)
   const adv = ALERTS.filter(a => Date.parse(a.ends || a.expires || 0) > sun.rise && Date.parse(a.onset || a.effective || 0) < sun.set)
     .map(a => `${a.event}${a.ends ? ` until ${fmtStamp.format(new Date(a.ends))}` : ''}`)[0] || '';
   const st = nearestTide(port.lat, port.lon); let ev = [];
@@ -1457,19 +1499,25 @@ async function makePlan() {
     pick = scored[0].n; alts = scored.slice(1, 3).map(x => x.n);
   }
   const ctx = ctxFor(pick), spots = planSpots(ctx).slice(0, 3);
-  renderPlan({ port, day, sun, wx, adv, st, mo: moon(day), pick, alts, ctx, spots, best: fishSel === 'best', tides: planTides(ev, sun.dawn, sun.dusk, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
+  renderPlan({ port, day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, adv, st, mo: moon(day), pick, alts, ctx, spots, best: fishSel === 'best', tides: planTides(ev, sun.dawn, sun.dusk, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
 }
 function renderPlan(P) {
   const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
   h.push(`<div class="plantitle">${WEEKDAY[P.day.getUTCDay()]} ${esc(lab(laDay(P.day)))} from ${esc(P.port.n)}: <b>${esc(P.pick)}</b>${P.best ? ' <span class="fine">(best bet)</span>' : ''}</div>`);
-  h.push(`<div class="planverdict ${P.wx ? P.wx.cls : 'unk'}">${esc(P.wx ? P.wx.txt : 'No wind forecast saved yet: check the NWS forecast before you go.')}</div>`);
+  const noWx = P.wxWhy === 'late' ? 'Not much daylight left today. Pick another day for a full plan.'
+    : P.wxWhy === 'beyond' ? `Wind and seas aren’t forecast that far out yet: the NWS forecast reaches ${dayWk(laDay(new Date(P.fcEnd)))} ${lab(laDay(new Date(P.fcEnd)))}. The tides, light, moon and rules below are good now. Make the plan again closer in.`
+    : 'No wind forecast saved yet: check the NWS forecast before you go.';
+  h.push(`<div class="planverdict ${P.wx ? P.wx.cls : 'unk'}">${esc(P.wx ? P.wx.txt : noWx)}</div>`);
+  const wxOn = W && P.from >= Date.now() - 2 * 36e5 && P.from <= W.T[W.T.length - 1] + 3 * 36e5;   // the wind map reaches that morning
+  if (wxOn) h.push(`<p class="planwx"><button type="button" class="linkbtn" id="planWxBtn">💨 See the wind map for ${P.isToday ? 'right now' : `${WEEKDAY[P.day.getUTCDay()]} morning`} ›</button></p>`);
   if (P.adv) h.push(`<div class="planverdict rough">⚠️ ${esc(P.adv)}</div>`);
   if (F.closed && F.closed(P.day)) h.push(`<div class="planverdict rough">⛔ ${esc(F.closedTxt)}</div>`);
   const when = [`First light ${tm(P.sun.dawn)}, sunrise ${tm(P.sun.rise)}, sunset ${tm(P.sun.set)}.`];
   if (P.tides.best) when.push(`Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}, ${P.tides.best.swing.toFixed(1)} ft swing)${pt && pt.tide.length && pt.tide[0][0] === P.tides.best.word ? ', your best tide for these' : ''}.`);
   if (P.tides.day.length) when.push(`Tides at ${esc(P.st.name)}: ${P.tides.day.map(e => `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}`).join(' · ')}.`);
+  else when.push('The tide table for that day isn’t on this phone yet. It needs a connection once.');
   when.push(`Moon: ${esc(P.mo.name)}, ${Math.round(P.mo.lit * 100)}% lit.`);
-  const bb = baitFor(P.port); if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
+  const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
   h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.nm.toFixed(1)} nm${x.mine ? ' · your spot' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div></li>`).join('')}</ol>`
     : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. Try a longer run or another fish.</p>`));
@@ -1478,12 +1526,17 @@ function renderPlan(P) {
     if (pt.tide.length) bits.push(`${pt.tide[0][0]} tide`); if (pt.light.length) bits.push(`mostly ${pt.light[0][0]}`); if (pt.bait.length) bits.push(`best bait: ${pt.bait[0][0]}`);
     h.push(`<h3>Your pattern</h3><p>From your log (${nOf(pt.n, 'fish', 'fish')}): ${esc(bits.join(' · ') || 'not enough detail yet')}.</p>`);
   } else if (!P.best || P.ctx.log.length) h.push(`<p class="fine">Log 3 or more ${esc(P.pick.toLowerCase())} with the 🐟 button and the plan uses your own pattern instead of rules of thumb.</p>`);
-  if (P.alts.length) h.push(`<p class="fine">Also worth a look tomorrow: ${P.alts.map(esc).join(', ')}.</p>`);
-  if (F.rule) h.push(`<p class="fine">📋 ${esc(F.rule())}</p>`);
-  h.push(`<p class="fine">Water and currents are today’s readings (in a month of tests they beat NOAA’s forecast for the next day). Made on your phone: nothing was sent anywhere. ${esc(CHECK)}</p>`);
+  if (P.alts.length) h.push(`<p class="fine">Also worth a look ${P.isToday ? 'today' : P.ahead === 1 ? 'tomorrow' : 'that day'}: ${P.alts.map(esc).join(', ')}.</p>`);
+  if (F.rule) h.push(`<p class="fine">📋 ${esc(F.rule(P.day))}</p>`);
+  const water = P.isToday ? 'Water and currents are today’s readings.'
+    : P.ahead === 1 ? 'Water and currents are today’s readings (in a month of tests they beat NOAA’s forecast for the next day).'
+    : P.wxWhy === 'beyond' ? 'The spots are ranked on today’s water and currents, which will have changed by then. Make the plan again a day or two before you go.'
+    : 'Water and currents are today’s readings: a good guide for a day or two, then they drift. Make the plan again the night before.';
+  h.push(`<p class="fine">${water} Made on your phone: nothing was sent anywhere. ${esc(CHECK)}</p>`);
   h.push(`<div class="row"><button type="button" class="btn ghost" id="planShare">📤 Share this plan</button></div>`);
   $('#planOut').innerHTML = h.join('');
   $$('[data-plan-spot]').forEach(b => b.onclick = () => { const x = P.spots[+b.dataset.planSpot]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
+  if (wxOn) $('#planWxBtn').onclick = () => { planWx = P.from; setSheet('closed'); $('#modes [data-mode=wind]').click(); };
   $('#planShare').onclick = () => {   // names only: no coordinates leave unless the fisherman adds them
     const text = [`Fishing plan for ${WEEKDAY[P.day.getUTCDay()]} ${lab(laDay(P.day))} from ${P.port.n}: ${P.pick}.`, P.wx ? P.wx.txt : '', P.tides.best ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
       P.spots.length ? `Spots: ${P.spots.map(x => x.n).join(', ')}.` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', '(SoCal Fish Charts)'].filter(Boolean).join('\n');
@@ -1493,7 +1546,14 @@ function renderPlan(P) {
   };
   lastPlan = P;
 }
-$('#planGo').onclick = () => makePlan().catch(e => { console.error(e); $('#planOut').innerHTML = '<p class="fine">Couldn’t make the plan just now. Try again in a minute.</p>'; });
+const planRun = () => makePlan().catch(e => { console.error(e); $('#planOut').innerHTML = '<p class="fine">Couldn’t make the plan just now. Try again in a minute.</p>'; });
+$('#planGo').onclick = planRun;
+$('#planDays').addEventListener('click', e => {
+  const b = e.target.closest('button[data-day]'); if (b) { pickPlanDay(b.dataset.day); return; }
+  const inp = e.target.closest('.later') ? $('#planDate') : null;   // phones open the calendar from the tap itself; computers need asking
+  if (inp && inp.showPicker) try { inp.showPicker(); } catch (err) { /* already open */ }
+});
+$('#planDays').addEventListener('change', e => { if (e.target.id === 'planDate' && e.target.value) pickPlanDay(e.target.value); });
 
 // ---------- live weather: NWS marine warnings, the NWS marine forecast and live wind (api.weather.gov, NOAA CO-OPS) ----------
 const NWS_H = { headers: { Accept: 'application/geo+json' } };
@@ -1761,6 +1821,7 @@ async function loadWind() {   // true when there's a forecast to show
   const wv = wF('w', 0); W.wet = new Uint8Array(wv.length); for (let i = 0; i < wv.length; i++) W.wet[i] = wv[i] === 255 ? 0 : 1;
   wxMasks.clear(); if (wxF != null && wxF >= W.t.length) wxF = null;
   if (S.mode === 'wind') { windL.repaint(); wxUI(); legend(); hud(); }
+  planDaysUI();
   return true;
 }
 function setWxF(i) {
@@ -3025,6 +3086,10 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setTimeout(fbFlush, 8000); setTimeout(tidePrefetch, 12000);
 
 $('#ver').textContent = VERSION;
+{ const cs = getComputedStyle(document.documentElement), px = k => Math.round(parseFloat(cs.getPropertyValue(k)) || 0), pr = document.createElement('div');
+  pr.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)'; document.documentElement.appendChild(pr);
+  const pc = getComputedStyle(pr), fit = () => { $('#scr').textContent = `Screen ${innerWidth}×${innerHeight} of ${screen.width}×${screen.height}, page bottom ${Math.round(pr.getBoundingClientRect().bottom)}, edges ${Math.round(parseFloat(pc.paddingTop) || 0)}/${Math.round(parseFloat(pc.paddingBottom) || 0)}, bar ${px('--safe-b')}${navigator.standalone === true ? ', home-screen app' : ''}${document.documentElement.classList.contains('iosgap') ? ', gap fix on' : ''}.`; };
+  fit(); addEventListener('resize', fit); setTimeout(fit, 1500); }
 if (NATIVE) {   // the iPhone app keeps its own saved copy, so the website's "add to home screen and back up" advice changes
   document.documentElement.classList.add('native');
   $('#backupNote').textContent = 'The iPhone app also keeps a copy of your spots and log in its own files, so they survive iOS clearing storage and come along in your iPhone backup. Backup files are for moving to another phone or a computer. They contain your exact spots, so keep them private.';

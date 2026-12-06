@@ -236,12 +236,14 @@
     <select id="port" aria-label="Harbor"></select>
     <button type="button" class="btn ghost fbbtn" data-fb>💬 Ideas or bugs? Send feedback</button>
     <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas and fishing blocks: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic. Satellite photos: USGS The National Map (USDA NAIP). Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Currents: NOAA/Scripps HF radar; past its reach, NOAA’s West Coast Operational Forecast System (WCOFS) model. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys; when NOAA’s servers are down, the Met Office’s OSTIA, generated using E.U. Copernicus Marine Service Information. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
+    <p class="fine" id="scr"></p>
   </div>
 
   <div class="panel" id="p-today" hidden>
     <div class="tidehead todayhead"><h2>Conditions for</h2><select id="port2" aria-label="Harbor"></select><button type="button" class="refresh" data-refresh aria-label="Refresh everything" title="Refresh everything">↻</button></div>
     <section class="curbox planbox" id="planBox">
-      <div class="planhead"><h2>🗓️ Tomorrow’s plan</h2></div>
+      <div class="planhead"><h2>🗓️ Plan for</h2></div>
+      <div class="plandays" id="planDays" role="group" aria-label="Day to plan for"></div>
       <div class="planpick"><label>Fish <select id="planFish" aria-label="Fish to target"></select></label><label>Run up to <select id="planRange" aria-label="How far you’ll run">
         <option value="5">5 nm</option><option value="10">10 nm</option><option value="15">15 nm</option><option value="25">25 nm</option><option value="40">40 nm</option><option value="70">70 nm</option></select></label>
         <button type="button" class="btn" id="planGo">Make my plan</button></div>
@@ -341,7 +343,7 @@
     <li><b>Pick a map</b> with the buttons at the top: 🗺️ Chart, ⛰️ Bottom, 🛰️ Satellite, 🌡️ Temps or 💨 Wind.</li>
     <li><b>Tap the water</b> anywhere for its depth, water temperature, current, wind and more.</li>
     <li><b>Save a spot</b> with the blue 📍 button, and <b>log a catch</b> with the orange 🐟 one. They stay on your phone.</li>
-    <li><b>Today</b> (bottom tabs): conditions, tides, live bait and tomorrow’s plan. <b>Layers</b>: spots, structure, reserves and more.</li>
+    <li><b>Today</b> (bottom tabs): conditions, tides, live bait and a plan for the day you pick. <b>Layers</b>: spots, structure, reserves and more.</li>
     <li>The map key in the corner folds away: tap it.</li>
   </ul>
   <div class="row"><button type="button" class="btn" id="tipsOk">Got it</button></div>

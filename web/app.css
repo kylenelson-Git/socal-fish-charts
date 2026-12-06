@@ -395,6 +395,15 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 
 /* tomorrow's plan (high-contrast verdict colors) */
 .planbox h2 { margin: 6px 0 4px; }
+/* "Plan for": a row of days that scrolls sideways, and a calendar for later dates (the date box sits invisibly over its button) */
+.plandays { display: flex; gap: 6px; overflow-x: auto; margin: 2px -2px 6px; padding: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.plandays::-webkit-scrollbar { display: none; }
+.plandays button, .plandays .later { flex: none; min-height: 42px; padding: 0 13px; border: 1px solid var(--line); border-radius: 21px; background: var(--chip); color: var(--ink);
+  font-size: 15px; font-weight: 600; white-space: nowrap; }
+.plandays button.on, .plandays .later.on { background: #1d6fe0; border-color: #1d6fe0; color: #fff; }
+.plandays .later { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
+.plandays .later input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; margin: 0; cursor: pointer; }
+.planwx { margin: 6px 0 0; font-size: 14px; }
 .planpick { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 4px 0 8px; }
 .planpick label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; font-weight: 600; color: var(--sub); }
 .planpick select { font: inherit; font-size: 15px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-height: 42px; }
@@ -468,3 +477,9 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 /* a phone on its side: the round buttons go two- or three-up so they don't run under the tab bar, and the bars leave them room */
 @media (orientation: landscape) and (max-height: 620px) { #tools { grid-template-columns: repeat(2, 46px); } #wxBar, #dayBar { right: calc(118px + var(--safe-r)); } }
 @media (orientation: landscape) and (max-height: 480px) { #tools { grid-template-columns: repeat(3, 46px); } #wxBar, #dayBar { right: calc(172px + var(--safe-r)); } }
+/* short upright screens (small phones, or Safari with its toolbars showing): smaller round buttons, then two-up, so the last ones stay above the tab bar */
+@media (orientation: portrait) and (max-height: 640px) { #tools { gap: 5px; } #tools button { width: 42px; height: 42px; border-radius: 21px; } }
+@media (orientation: portrait) and (max-height: 580px) { #tools { grid-template-columns: repeat(2, 42px); } }
+/* links read on both the light and the dark panel (the browser's default blue disappears on dark) */
+a { color: #1d6fe0; }
+@media (prefers-color-scheme: dark) { a { color: #7db5ff; } }
