@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.3';
+const VERSION = '0.9.4';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -36,9 +36,18 @@ const ONBOARD = navigator.webdriver !== true;
   if (NATIVE || navigator.standalone !== true) return;   // (native.js defines window.SFCN on the web too: only its .on says it's the app)
   const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
   document.documentElement.appendChild(probe); const cs = getComputedStyle(probe), st = parseFloat(cs.paddingTop) || 0, sb = parseFloat(cs.paddingBottom) || 0; probe.remove();
+  // The strip isn't always exactly one status bar tall (iOS 26 changed the top inset), so the test is only that the page ends at
+  // least a home bar short of the screen. iPhones only: an iPad web app can be a window of any size. Measured again once the page
+  // has settled, because the first numbers iOS gives a home-screen app can be the wrong ones.
+  const de = document.documentElement, phone = /iPhone/.test(navigator.userAgent);
   const fit = () => { const portrait = innerHeight > innerWidth, full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height), gap = full - innerHeight;
-    document.documentElement.classList.toggle('iosgap', st > 0 && sb > 0 && gap >= sb && Math.abs(gap - st) <= 6); };
-  fit(); addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 300));
+    const on = phone && sb > 0 && gap >= sb - 1 && gap <= 120;
+    de.classList.toggle('iosgap', on); de.style.setProperty('--gap', (on ? gap : 0) + 'px');
+    let full2 = false; try { full2 = localStorage.getItem('sfc.fullBottom') === '1'; } catch (e) { /* private mode */ }
+    de.classList.toggle('fullbot', on && full2); };
+  window.sfcGapFit = fit; void st;
+  fit(); for (const ev of ['resize', 'pageshow', 'load']) addEventListener(ev, fit); addEventListener('orientationchange', () => setTimeout(fit, 300));
+  for (const t of [300, 1200, 3000]) setTimeout(fit, t);
 })();   // first-visit help is for people; automated test browsers skip it unless a test asks
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -378,7 +387,7 @@ function drawDepth(t, g, z, c) {
 const DepthLayer = L.GridLayer.extend({
   createTile(c, done) {
     const t = document.createElement('canvas'); t.width = t.height = 256 * DPR;
-    DL.get(c.z, c.x, c.y).then(g => { try { drawDepth(t, g, c.z, c); } catch (e) { console.error(e); } done(null, t); }, () => done(null, t));
+    DL.get(c.z, c.x, c.y).then(g => { try { if (t.width) drawDepth(t, g, c.z, c); } catch (e) { console.error(e); } done(null, t); }, () => done(null, t));   // width 0: the map dropped this tile while its depths were loading
     return t;
   },
 });
@@ -805,7 +814,7 @@ function showReadout(ll, spot = null, buoy = null) {
     <div class="pos"><span>${esc(gps(ll))}</span><button class="x" type="button" aria-label="Close">×</button></div>
     ${inMexico(ll) ? '<div class="mxrow">🇲🇽 <strong>Mexican waters.</strong> You need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</div>' : ''}
     ${(() => { const a = mpaAt(ll); return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '🚫' : '⚠️'} Inside <strong>${esc(a.name)}</strong>: ${esc(a.rule)}.</div>` : ''; })()}
-    ${spot ? `<div><strong>${esc(spot.n)}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<br><span class="fine">${esc(spot.note)}</span>` : ''}</div>` : ''}
+    ${spot ? `<div><strong>${esc(spot.n)}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<br><span class="fine">${esc(spot.note)}</span>` : ''}${spot.approx ? '<br><span class="fine">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
     ${buoy ? `<div><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)}<br><span class="fine">Latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
     ${S.mode === 'wind' ? wxReadout(ll) : ''}
     <dl>
@@ -1452,7 +1461,10 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.3', ['🔴 Your boat is easy to see now: a big red arrow that points the way you’re moving (a dot when stopped). It shows as soon as you record a track or use Go to, and the map keeps it on screen.',
+  const NEWS = [['0.9.4', ['🏝️ New marks around the Coronado Islands: the Rockpile, the Middle Grounds, Pukey Point, Ribbon Kelp and South Kelp Ridge, plus the 371 offshore. They are from public fishing reports, so tap one to see how exact it is.',
+    '🎯 Every public spot was checked against NOAA’s depth survey. 21 marks moved onto the real high spot (most by a few hundred yards; the 152, the 302, the 711 and Sixtymile Bank by more), and depths now show what NOAA measured.',
+    '🗺️ More map: the panel at the bottom is slimmer when it’s closed.']],
+    ['0.9.3', ['🔴 Your boat is easy to see now: a big red arrow that points the way you’re moving (a dot when stopped). It shows as soon as you record a track or use Go to, and the map keeps it on screen.',
       '🛰️ Harbors look like harbors: zoom in on the coast in Bottom view and the land shows aerial photos (streets, docks, jetties, launch ramps) while the water keeps the bottom map. The orange outlines around harbor walls are gone. Layers can turn the photos off.']],
     ['0.9.2', ['👥 Crews: a private group for your fishing buddies. Tap the water and 👥 Tell my crew to send a hot bite or a spot; it shows on their map and in Mine › Crews. Scrambled on your phone before it leaves, so not even our server can read it. Make one in Mine › Crews and send the invite link.']],
     ['0.9.1', ['🪨 Rock near shore now comes from the state’s seafloor survey map, so reefs and kelp-bed rock show from Malibu to the border and around the islands, even zoomed out. Tap a spot for rock or sand. Checked against NOAA’s charted bottom samples, it finds twice as much of the charted rock as the old shading did.']],
@@ -1488,13 +1500,14 @@ const sheetEl = $('#sheet');
 function setSheet(st) { sheetEl.dataset.state = st; sheetEl.classList.toggle('open', st !== 'closed'); }
 const sheet = open => setSheet(open === undefined ? (sheetEl.dataset.state === 'closed' ? 'half' : 'closed') : open ? (sheetEl.dataset.state === 'closed' ? 'half' : sheetEl.dataset.state) : 'closed');
 let drag = null, swallowClick = false;
+const PEEK = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--peek')) || 60;   // the closed panel's height (app.css)
 const visibleH = () => window.innerHeight - sheetEl.getBoundingClientRect().top;
 function dragStart(y) { drag = { y0: y, v0: visibleH(), moved: false, last: y, t: performance.now(), vel: 0 }; }
 function dragMove(y) {
   if (!drag) return false; const dy = y - drag.y0;
   if (!drag.moved && Math.abs(dy) < 7) return false;
   drag.moved = true; sheetEl.classList.add('dragging');
-  const H = sheetEl.offsetHeight, vis = Math.max(76, Math.min(H, drag.v0 - dy)), now = performance.now();
+  const H = sheetEl.offsetHeight, vis = Math.max(PEEK, Math.min(H, drag.v0 - dy)), now = performance.now();
   sheetEl.style.transform = `translateY(${H - vis}px)`;
   drag.vel = (y - drag.last) / Math.max(1, now - drag.t); drag.last = y; drag.t = now;
   return true;
@@ -1502,7 +1515,7 @@ function dragMove(y) {
 function dragEnd() {
   if (!drag) return; const d = drag; drag = null;
   if (!d.moved) return;
-  const vis = visibleH(), H = window.innerHeight, snaps = [['closed', 76], ['half', H * .52], ['full', sheetEl.offsetHeight]];
+  const vis = visibleH(), H = window.innerHeight, snaps = [['closed', PEEK], ['half', H * .52], ['full', sheetEl.offsetHeight]];
   let st;
   if (d.vel > .5) st = vis > H * .52 + 60 ? 'half' : 'closed';          // flicked down
   else if (d.vel < -.5) st = vis < H * .52 - 60 ? 'half' : 'full';       // flicked up
@@ -1988,6 +2001,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     if (near) { sc += Math.min(1, near * .25); why.push(`you’ve logged ${near} here`); }
     if (c.mine) sc += .2;
     if (c.chart) { sc -= .15; why.push('on NOAA’s chart'); }   // a named spot or one of their own marks wins a tie
+    if (inMexico(ll)) why.push('🇲🇽 Mexican waters: license and boat permit needed');
     out.push({ ...c, ll, nm, t, cd, sc: sc - nm / x.range * .4, why });
   }
   if (F.pel && x.brk && x.temp) {   // open-water fish: the best stretch of temperature break within range is a spot of its own
@@ -4022,6 +4036,11 @@ $('#ver').textContent = VERSION;
   pr.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)'; document.documentElement.appendChild(pr);
   const pc = getComputedStyle(pr), fit = () => { $('#scr').textContent = `Screen ${innerWidth}×${innerHeight} of ${screen.width}×${screen.height}, page bottom ${Math.round(pr.getBoundingClientRect().bottom)}, edges ${Math.round(parseFloat(pc.paddingTop) || 0)}/${Math.round(parseFloat(pc.paddingBottom) || 0)}, bar ${px('--safe-b')}${navigator.standalone === true ? ', home-screen app' : ''}${document.documentElement.classList.contains('iosgap') ? ', gap fix on' : ''}.`; };
   fit(); addEventListener('resize', fit); setTimeout(fit, 1500); }
+{ // home-screen iPhones that leave a strip under the page: a switch to try filling it (see app.css, html.iosgap.fullbot)
+  const b = $('#fullBot'), sync = () => { b.hidden = !document.documentElement.classList.contains('iosgap'); b.textContent = document.documentElement.classList.contains('fullbot') ? '🧪 Back to the normal bottom' : '🧪 Test: use the strip at the bottom of the screen'; };
+  b.onclick = () => { let on = false; try { on = localStorage.getItem('sfc.fullBottom') === '1'; } catch (e) { /* private mode */ } try { localStorage.setItem('sfc.fullBottom', on ? '0' : '1'); } catch (e) { /* private mode */ }
+    if (window.sfcGapFit) window.sfcGapFit(); sync(); map.invalidateSize(); toast(on ? 'Back to normal.' : 'If the tabs look cut off or stop working, tap this again.', 5000); };
+  sync(); setTimeout(sync, 3500); }
 if (NATIVE) {   // the iPhone app keeps its own saved copy, so the website's "add to home screen and back up" advice changes
   document.documentElement.classList.add('native');
   $('#backupNote').textContent = 'The iPhone app also keeps a copy of your spots and log in its own files, so they survive iOS clearing storage and come along in your iPhone backup. Backup files are for moving to another phone or a computer. They contain your exact spots, so keep them private.';

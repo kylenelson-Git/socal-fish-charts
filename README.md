@@ -132,7 +132,8 @@ Every source passes NOAA's own quality control first, then the app's checks:
 - **Buoys:** impossible values, one-reading spikes, stuck sensors and water temperatures far off their neighbors are dropped.
 - **HF radar:** vectors over 1.2 m/s and vectors that disagree with their neighbors are dropped; cells need enough hours of data.
 - **Live wind:** readings NWS quality control rejected or questioned, and NOAA pier readings flagged for limits or rate of change, are skipped.
-- **Spots:** the named fathom spots were checked against NOAA's depth survey: each sits within about 1 nm of a charted peak whose top matches its name within a few percent.
+- **Spots:** every public spot was reviewed against NOAA's depth survey (v0.9.4). The numbered high spots and the banks sit on the surveyed top whose depth matches the name (21 marks moved, most by 0.1–0.3 nm; the 152, the 302, the 711, Butterfly and Sixtymile Bank by more), and the depth on each label is what NOAA measured. Emery Knoll and Mackerel Bank turned out to be one knoll and are one mark. Sixtymile Bank is north of the treaty line (U.S. waters). Artificial reefs and the mid-channel platforms match NOAA's charted positions; Eagle Reef sits on its charted 3 ft rock.
+- **Coronado Islands marks:** Pukey Point, the Middle Grounds, Ribbon Kelp, South Kelp Ridge and the Rockpile come from public fishing reports (FishDope sample reports, BD Outdoors, 976-TUNA; the names are on CDFW's CRFS maps). They are flagged approximate (`approx`), and the readout says the mark gets you to the area. NOAA's chart soundings stop just south of South Coronado, and the depth grid there is interpolated from sparse soundings (it reads 57 fm at the Middle Grounds, where the chart shows 30 fm), so depths south of the islands are rough. Two names with a single source (White Rock, Bull Kelp) and the 425 (no matching top in the survey near its listed position) were left out.
 - **Depth:** NOAA NCEI's depth mosaic already draws on the best surveys here: the Southern California Coastal Relief Model (v2, 1 arc-second) and the 1/3 arc-second (about 10 m) San Diego and Orange County coastal models, with ETOPO 2022 far out. NOAA's BlueTopo was checked and not added: little to gain over those in these waters.
 - **Publish gate (`pipeline/check.py`):** checks ranges, coverage, accuracy and freshness before anything goes live.
 
@@ -167,6 +168,7 @@ python3 tools/test_wind_bait.py http://127.0.0.1:8000/          # wind map: colo
 python3 tools/test_v073.py http://127.0.0.1:8000/               # clean Wind view: fishing layers step aside and come back, key and crosshair box, Back to now
 python3 tools/test_v088.py http://127.0.0.1:8000/               # town and pier names: data file, zoom rules, no overlaps, Mexico, Layers switch
 python3 tools/test_v093.py http://127.0.0.1:8000/               # the boat marker (track, locate, follow, heading), photos on land, no orange harbor rims
+python3 tools/test_v094.py http://127.0.0.1:8000/               # Coronado Islands marks, the spot review, Mexican-waters flags, the 60 px closed panel
 python3 tools/test_v092.py http://127.0.0.1:8000/               # crews: make, invite, join, hot bite, scrambled on the server, read, map, delete, wrong key, leave (stand-in server)
 node tools/test_crew_server.mjs                                   # the crew server's own rules, without Cloudflare
 python3 tools/test_v091.py http://127.0.0.1:8000/               # rock: tile list, coverage, tiles at zoom 12, key, taps on rock/sand/outside, offline saves
