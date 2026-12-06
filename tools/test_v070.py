@@ -50,6 +50,14 @@ async def run():
         # a line about the view the first time it's picked; the key folds and stays folded
         await pg.click("#modes [data-mode=chart]"); await pg.wait_for_timeout(300)
         check("view_line", "nautical chart" in (await pg.text_content("#toast") or ""), await pg.text_content("#toast"))
+        # v0.7.1: the note sits under the view buttons and never blocks a tap (it covered Temps and Wind on an iPhone)
+        geo = await pg.evaluate("""() => { const t = document.querySelector('#toast'), m = document.querySelector('#modes'), a = t.getBoundingClientRect(), b = m.getBoundingClientRect();
+            return { under: t.classList.contains('under'), pe: getComputedStyle(t).pointerEvents, overlap: !(a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right) }; }""")
+        check("note_not_over_buttons", geo["under"] and geo["pe"] == "none" and not geo["overlap"], geo)
+        await pg.click("#modes [data-mode=wind]", timeout=3000); await pg.wait_for_timeout(300)
+        check("next_view_tappable_right_away", await pg.evaluate("document.querySelector('#modes .on').dataset.mode") == "wind")
+        await pg.click("#modes [data-mode=chart]"); await pg.wait_for_timeout(300)
+        check("note_once_per_view", "nautical chart" not in (await pg.text_content("#toast") or "") or await pg.is_hidden("#toast"), await pg.text_content("#toast"))
         await pg.click("#modes [data-mode=gray]"); await pg.wait_for_timeout(300)
         await pg.click("#legend"); await pg.wait_for_timeout(200)
         folded = await pg.evaluate("({ mini: document.querySelector('#legend').classList.contains('mini'), saved: JSON.parse(localStorage.getItem('sfc.state')).legMini, shown: [...document.querySelectorAll('#legend > *')].filter(e => getComputedStyle(e).display !== 'none').length })")
@@ -89,11 +97,16 @@ async def run():
 
         # an old phone on the gray default moves to color; dark gray stays
         for old, want in (("gray", "color"), ("dark", "dark")):
-            c2 = await mk(); await c2.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => false })"); await c2.add_init_script(f"if (!localStorage.getItem('sfc.ver')) {{ localStorage.setItem('sfc.ver', '0.6.9'); localStorage.setItem('sfc.state', JSON.stringify({{ mode: 'gray', tone: '{old}' }})); }}")
+            c2 = await mk(); await c2.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => false })"); await c2.add_init_script(f"if (!localStorage.getItem('sfc.ver')) {{ localStorage.setItem('sfc.ver', JSON.stringify('0.6.9')); localStorage.setItem('sfc.state', JSON.stringify({{ mode: 'gray', tone: '{old}' }})); }}")
             p2 = await c2.new_page(); await p2.goto(BASE + "index.html", wait_until="domcontentloaded"); await p2.wait_for_selector("body[data-ready='1']", timeout=45000)
             t = json.loads(await p2.evaluate("localStorage.getItem('sfc.state')"))["tone"]
             check(f"tone_{old}_to_{want}", t == want, t)
-            if old == "gray": check("old_phone_no_tips", await p2.is_hidden("#tipsCard"))
+            if old == "gray":
+                await p2.wait_for_timeout(2200)
+                check("old_phone_no_tips", await p2.is_hidden("#tipsCard"))
+                items = await p2.eval_on_selector_all("#newsList li", "l => l.map(x => x.textContent)")
+                check("whats_new_card", await p2.is_visible("#newsCard") and len(items) >= 4 and any("Satellite" in x for x in items) and not (await p2.text_content("#toast") or "").startswith("New:"), items)
+                await p2.click("#newsOk"); check("whats_new_closes", await p2.is_hidden("#newsCard"))
             await c2.close()
         await b.close()
     print(json.dumps(out, indent=1, default=str))

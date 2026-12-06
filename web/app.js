@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.7.0 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.7.1 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.7.0';
+const VERSION = '0.7.1';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -33,7 +33,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('sfc.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { if (v == null) localStorage.removeItem('sfc.' + k); else localStorage.setItem('sfc.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
 };
-const toast = (msg, ms = 2600) => { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); };
+const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); t.textContent = msg; t.classList.toggle('under', where === 'under'); t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const lab = s => `${MON[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
 const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v), d = Math.floor(a), m = (a - d) * 60; return `${d}°${sp}${m.toFixed(3).padStart(6, '0')}′${sp}${v >= 0 ? pos : neg}`; };
@@ -970,15 +970,15 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const fb = 'Got an idea or found a bug? Tap “beta” at the top, or Send feedback at the bottom of Layers and Today. It goes straight to the developer.';
-  const saw = 'Log what you actually saw (current, water temp, color) with a catch, or tap 👁 No fish, just conditions. Your log shows how often the app’s current matched.';
-  const hs = '⛰️ High-spot finder: tap 🪨 Rocks & structure and zoom in. ▲ marks rock piles, pinnacles and humps with the top’s depth and how far it rises; purple shades steep edges.';
-  const fast = 'Maps load faster on a weak signal: the bottom relief now downloads about 10× lighter, and saved offline areas take far less room.';
-  const plan = 'Tomorrow’s plan in the Today tab: wind, tides and the best spots for your fish, from your own catch log. Backups can now go straight to Google Drive or Files.';
-  const wx = '💨 Wind map: tap Wind at the top for wind, gusts, seas and rain over the next 5 days, and tap the water for that spot hour by hour. 🦑 Live bait from the bait barges is in Today.';
-  const v70 = '🛰️ Satellite view with the bottom shaded in, bigger view buttons at the top, and current arrows out at Cortes and Tanner (hollow arrows: NOAA’s model, where the radar doesn’t reach).';
-  if (seen && seen !== VERSION) setTimeout(() => toast('New: ' + v70 + (seen === '0.6.9' ? '' : ' ' + wx) + (['0.6.8', '0.6.9'].includes(seen) ? '' : seen === '0.6.7' ? ' ' + plan : ['0.6.5', '0.6.6'].includes(seen) ? ' ' + plan + ' ' + fast
-    : ' ' + plan + ' ' + hs + ' ' + fast + (['0.6.3', '0.6.4'].includes(seen) ? '' : seen === '0.6.2' ? ' ' + saw : ' ' + saw + ' ' + fb)), 12000), 1800); }
+  const NEWS = [['0.7.0', ['🎨 The Bottom map is in color now: blue by depth. Gray is still in Layers › Map tone.', '🛰️ Satellite view: aerial photos of the coast and shallows.',
+      '👆 Bigger view buttons up top, and the map key folds away with a tap.', '🌊 Currents out at Cortes and Tanner. Hollow arrows are NOAA’s ocean model, where the radar doesn’t reach.']],
+    ['0.6.9', ['💨 Wind map: tap Wind for wind, gusts, seas and rain over 5 days.', '🦑 Live bait from the bait barges, in Today.']],
+    ['0.6.8', ['🗓️ Tomorrow’s plan in Today, and backups straight to Google Drive or Files.']]];
+  const vnum = v => (v || '0').split('.').reduce((a, x) => a * 1000 + (+x || 0), 0);
+  const news = NEWS.filter(([v]) => vnum(v) > vnum(seen)).flatMap(([, l]) => l).slice(0, 6);
+  if (seen && seen !== VERSION && ONBOARD && news.length && !/^#(spots|crew)=/.test(location.hash)) setTimeout(() => {
+    $('#newsList').innerHTML = news.map(x => `<li>${esc(x)}</li>`).join(''); $('#newsCard').hidden = false; }, 1500);
+  $('#newsOk').onclick = () => { $('#newsCard').hidden = true; }; }
 
 // ---------- panel ----------
 const sheetEl = $('#sheet');
@@ -1047,15 +1047,15 @@ for (const [id, k] of [['contrast', 'contrast'], ['chartOp', 'chartOp'], ['ovOp'
 $('#stretch').onchange = e => { S.stretch = e.target.checked; computeRange(); water.redraw(); apply(); };
 for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lMarks', 'marks'], ['lCatches', 'catches']]) $('#' + id).onchange = e => { S[k] = e.target.checked; apply(); };
 const MODE_TIP = {
-  chart: 'Chart: the official NOAA nautical chart, with soundings, hazards, buoys and lights.',
-  gray: 'Bottom: the seafloor in shaded relief, blue by depth, so reefs, ledges, humps and canyons stand out. Layers › Map tone has gray and dark versions.',
-  sat: `Satellite: aerial photos of the coast and shallows; you can often see kelp, reef and sand. Where there's no photo, the blue relief shows.${CFG.esriKey ? '' : ' Photos stop at the Mexican border; zoom in to see them.'}`,
-  temps: 'Temps: today’s water temperature and temperature breaks. The slider at the bottom plays the last 6 days.',
-  wind: 'Wind: the NWS forecast for the next 5 days. Pick Wind, Gusts, Seas or Rain at the bottom, and tap the water for that spot.',
+  chart: 'Chart: the NOAA nautical chart.',
+  gray: 'Bottom: the seafloor, blue by depth. Reefs, ledges and humps stand out.',
+  sat: `Satellite: aerial photos of the coast and shallows. Zoom in to see them.`,
+  temps: 'Temps: today’s water temperature. The slider at the bottom plays the last 6 days.',
+  wind: 'Wind: the 5-day forecast. Tap the water for that spot hour by hour.',
 };
-function modeTip(m) {   // the first 3 times each view is picked, a line about what it shows
-  const seen = store.get('modeTips', {}); if (!ONBOARD || (seen[m] || 0) >= 3 || !MODE_TIP[m]) return;
-  seen[m] = (seen[m] || 0) + 1; store.set('modeTips', seen); toast(MODE_TIP[m], 5500);
+function modeTip(m) {   // the first time each view is picked, one short line under the buttons (it never blocks a tap)
+  const seen = store.get('modeTips', {}); if (!ONBOARD || seen[m] || !MODE_TIP[m]) return;
+  seen[m] = 1; store.set('modeTips', seen); toast(MODE_TIP[m], 3500, 'under');
 }
 $('#legend').addEventListener('click', e => { if (e.target.closest('a,button,input')) return; S.legMini = !S.legMini; save(); legend(); });
 $('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) { drawWx(); loadLive(); } };

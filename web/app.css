@@ -428,6 +428,11 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 /* v0.7: the satellite view's blend, the folding legend, quick tips */
 #legend .legtog { font-size: 11px; color: var(--sub); margin-top: 2px; font-weight: 600; }
 #legend.mini > :not(:first-child):not(.legtog) { display: none; }
-#legend .lg.cur b.hollow { color: #0b2239; }
+#legend .lg.cur b.hollow { color: var(--ink); }
+#toast { pointer-events: none; }   /* a note never blocks the buttons under it */
+#toast.under { top: calc(122px + var(--safe-t)); left: calc(10px + var(--safe-l)); transform: none; max-width: min(380px, calc(100vw - 84px)); font-size: 14px; }
 .tipscard ul { margin: 6px 0 12px; padding-left: 18px; } .tipscard li { margin: 6px 0; line-height: 1.4; }
 .linkbtn { border: 0; background: none; padding: 0; font: inherit; color: #1d6fe0; text-decoration: underline; cursor: pointer; }
+@media (prefers-color-scheme: dark) {   /* after the base rules, so the chosen view stands out from the dark bar */
+  #modes button.on, #wxView button.on { background: #1d6fe0; color: #fff; }
+}
