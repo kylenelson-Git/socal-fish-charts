@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.0';
+const VERSION = '0.9.1';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -251,7 +251,7 @@ const depthWanted = () => (S.tone === 'bands' && S.mode === 'gray') || S.dBand |
 // Fills (depth band, shallow water, rough bottom) are computed for every canvas pixel and written straight into the tile with
 // putImageData. No shared scratch canvas: Safari can carry out a drawImage after the call returns, so a scratch canvas reused by
 // the next tile handed one tile another tile's shading (that put depth color on land on iPhones).
-function fillDepth(t, g, z, temps) {
+function fillDepth(t, g, z, temps, c) {
   const band = !temps && S.dBand, shallow = !temps && S.dShallow, hard = S.hard && !temps && z >= 13, steep = S.steep && !temps && z >= 13;
   const shade = S.tone === 'bands' && S.mode === 'gray';   // "Depth colors": every depth range gets its own color
   if (!band && !shallow && !hard && !steep && !shade) return;
@@ -263,13 +263,20 @@ function fillDepth(t, g, z, temps) {
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) a += R[Math.min(255, Math.max(0, y + dy)) * 256 + Math.min(255, Math.max(0, x + dx))];
       Rs[y * 256 + x] = a / 9; }
   }
+  let CV = null;   // in the state's mapped waters the rock layer (its seafloor map) shows rock instead of the texture
+  if (Rs && ROCK && c && ROCK.box.intersects(L.latLngBounds(map.unproject([c.x * 256, (c.y + 1) * 256], z), map.unproject([(c.x + 1) * 256, c.y * 256], z)))) {
+    const n = 256 * 2 ** z, lat = new Float64Array(256), lon = new Float64Array(256); CV = new Uint8Array(65536); let anyc = false;
+    for (let i = 0; i < 256; i++) { lat[i] = Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * 256 + i + .5) / n))) * 180 / Math.PI; lon[i] = (c.x * 256 + i + .5) / n * 360 - 180; }
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) if (rockCov(lat[y], lon[x])) { CV[y * 256 + x] = 1; anyc = true; }
+    if (!anyc) CV = null;
+  }
   const SL = steep ? DL.slope(g, pxMeters(z, 33)) : null;   // steep edges and drop-offs: slope in degrees
   const W = t.width, ctx = t.getContext('2d'), img = ctx.createImageData(W, W), px = img.data, k = 256 / W; let any = false;
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
     const sx = (x + .5) * k, sy = (y + .5) * k; let r = 0, gr = 0, b = 0, a = 0;
     if (band || shallow || shade) { const d = DL.sample(g, sx, sy);
       if (d != null && d > 0) { const col = shallow && d < sh ? SHALLOW : band && d >= lo && d <= hi ? BAND : shade ? dShade(d) : null; if (col) { r = col[0]; gr = col[1]; b = col[2]; a = col[3] / 255; } } }
-    if (Rs) { const v = Rs[(sy | 0) * 256 + (sx | 0)], dft = -g[((sy | 0) + 1) * 258 + (sx | 0) + 1] / DL.SCALE * DL.FT;
+    if (Rs && !(CV && CV[(sy | 0) * 256 + (sx | 0)])) { const v = Rs[(sy | 0) * 256 + (sx | 0)], dft = -g[((sy | 0) + 1) * 258 + (sx | 0) + 1] / DL.SCALE * DL.FT;
       // texture threshold grows with depth past ~110 ft: deep survey noise is larger and would otherwise read as rock
       const thr = Math.max(.45, dft * .004);
       if (v >= thr && dft <= 700) { const ah = (80 + 120 * Math.min(1, (v - thr) / .9)) / 255, ao = ah + a * (1 - ah);   // orange over whatever is there
@@ -282,11 +289,11 @@ function fillDepth(t, g, z, temps) {
   }
   if (any) ctx.putImageData(img, 0, 0);
 }
-function drawDepth(t, g, z) {
+function drawDepth(t, g, z, c) {
   const ctx = t.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, t.width, t.height);
   const temps = S.mode === 'temps', dark = S.tone === 'dark' && S.mode !== 'chart';
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax);
-  fillDepth(t, g, z, temps);
+  fillDepth(t, g, z, temps, c);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const step = contourStep(z), lv = levels(step), edges = S.dBand ? [lo, hi].filter(v => v > 0) : [];
   const want = [...new Set(lv.concat(edges))].sort((a, b) => a - b);
@@ -332,11 +339,65 @@ function drawDepth(t, g, z) {
 const DepthLayer = L.GridLayer.extend({
   createTile(c, done) {
     const t = document.createElement('canvas'); t.width = t.height = 256 * DPR;
-    DL.get(c.z, c.x, c.y).then(g => { try { drawDepth(t, g, c.z); } catch (e) { console.error(e); } done(null, t); }, () => done(null, t));
+    DL.get(c.z, c.x, c.y).then(g => { try { drawDepth(t, g, c.z, c); } catch (e) { console.error(e); } done(null, t); }, () => done(null, t));
     return t;
   },
 });
 const depthL = new DepthLayer({ pane: 'depth', minZoom: 9, maxZoom: 17, maxNativeZoom: 16, tileSize: 256, keepBuffer: 1 });
+// ---------- rock (hard bottom) in California's mapped waters: the state's seafloor map (data/rock.json, tiles/rock; pipeline/rock.py) ----------
+// CDFW's hard/soft map from the state's multibeam surveys. Against NOAA's charted bottom samples it found rock 2-2.5 times as
+// often as the app's own texture shading, with about the same false alarms on sand (tools/rock_test.py), so in the waters it
+// covers it is the rock layer and the texture shading steps aside; farther out (the outer banks, Mexico) the texture stays.
+let ROCK = null;
+const rockPx = new Map();   // zoom-14 rock tiles read for the tap readout: "z/x/y" -> 256x256 opacity (null while loading)
+async function loadRock() {
+  try {
+    const r = await fetch('data/rock.json').then(x => { if (!x.ok) throw new Error(x.status); return x.json(); });
+    const b = atob(r.cov.bits), bits = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) bits[i] = b.charCodeAt(i);
+    r.has = new Set(); for (const [z, list] of Object.entries(r.t)) for (const [x, y] of list) r.has.add(`${z}/${x}/${y}`);
+    r.cov.b = bits; r.box = L.latLngBounds([r.cov.lat0, r.cov.lon0], [r.cov.lat0 + r.cov.ny * r.cov.res, r.cov.lon0 + r.cov.nx * r.cov.res]); ROCK = r;
+  } catch (e) { ROCK = null; return; }
+  depthSig = null; apply(); legend();   // the texture shading redraws without the state's waters
+}
+function rockCov(lat, lon) {   // is this spot in the state's map (rock or sand/mud)?
+  const c = ROCK && ROCK.cov; if (!c) return false;
+  const i = Math.floor((lat - c.lat0) / c.res), j = Math.floor((lon - c.lon0) / c.res);
+  if (i < 0 || j < 0 || i >= c.ny || j >= c.nx) return false;
+  const k = i * c.nx + j; return ((c.b[k >> 3] >> (7 - (k & 7))) & 1) === 1;
+}
+const rockUrl = (z, x, y) => new URL(`tiles/rock/${z}/${x}/${y}.png`, location.href).href;
+const RockLayer = L.TileLayer.extend({   // only asks for tiles that have rock in them (the list is in rock.json)
+  createTile(c, done) {
+    if (!ROCK || !ROCK.has.has(`${c.z}/${c.x}/${c.y}`)) { const d = document.createElement('div'); setTimeout(() => done(null, d), 0); return d; }
+    return L.TileLayer.prototype.createTile.call(this, c, done);
+  },
+});
+const rockL = new RockLayer('tiles/rock/{z}/{x}/{y}.png', { pane: 'depth', minZoom: 9, maxZoom: 18, maxNativeZoom: 14, keepBuffer: 1 });
+function rockAt(ll) {   // true = rock, false = sand or mud, undefined = the tile is still loading (the readout updates itself)
+  const p = map.project(ll, 14), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), k = `14/${tx}/${ty}`;
+  if (!ROCK || !ROCK.has.has(k)) return false;
+  const a = rockPx.get(k);
+  if (!a) {
+    if (!rockPx.has(k)) {
+      rockPx.set(k, null); const im = new Image();
+      im.onload = () => { try { const cv = document.createElement('canvas'); cv.width = cv.height = 256; const cx = cv.getContext('2d'); cx.drawImage(im, 0, 0);
+        const d = cx.getImageData(0, 0, 256, 256).data, al = new Uint8Array(65536); for (let i = 0; i < 65536; i++) al[i] = d[i * 4 + 3];
+        rockPx.set(k, al); const el = $('#rdBottom'); if (el && el.dataset.lat) el.textContent = bottomAt(L.latLng(+el.dataset.lat, +el.dataset.lon)) || '—'; } catch (e) { rockPx.delete(k); } };
+      im.onerror = () => rockPx.delete(k); im.src = rockUrl(14, tx, ty);
+    }
+    return undefined;
+  }
+  const x = Math.floor(p.x - tx * 256), y = Math.floor(p.y - ty * 256); let hit = false;   // half or more rock within ~10 m
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && xx < 256 && yy >= 0 && yy < 256 && a[yy * 256 + xx] >= 100) hit = true; }
+  return hit;
+}
+function rockJobs(b, z) {   // the rock tiles over bounds b at zoom z, for saving offline
+  if (!ROCK || !S.hard) return [];
+  const zz = Math.min(14, z); if (zz < 9) return [];
+  const p1 = map.project(b.getNorthWest(), zz).divideBy(256).floor(), p2 = map.project(b.getSouthEast(), zz).divideBy(256).floor(), out = [];
+  for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) if (ROCK.has.has(`${zz}/${x}/${y}`)) out.push([rockUrl(zz, x, y), 'rock']);
+  return out;
+}
 // depth in feet at a point (positive down, negative on land); null = no data; undefined = that tile isn't loaded yet
 function depthAt(ll) {
   const z0 = Math.max(9, Math.min(16, Math.round(map.getZoom())));
@@ -541,7 +602,11 @@ function legend() {
   if (S.dShallow && S.mode !== 'temps' && !wx) parts.push(`<div class="lg"><i style="background:rgba(255,64,40,.75)"></i>under ${S.dShallowFt} ft</div>`);
   if (S.high && S.mode !== 'temps' && !wx && map.getZoom() >= 11) parts.push(`<div class="lg"><i class="hsi">▲</i>high spot: top depth ▲ rise</div>`);
   if (S.steep && S.mode !== 'temps' && !wx && map.getZoom() >= 13) parts.push(`<div class="lg"><i style="background:rgba(176,48,255,.6)"></i>steep edge or drop-off</div>`);
-  if (S.hard && S.mode !== 'temps' && !wx && map.getZoom() >= 13) parts.push(`<div class="lg"><i style="background:rgba(255,106,0,.7)"></i>rough bottom: rock, reef or ledges</div>`);
+  if (S.hard && S.mode !== 'temps' && !wx) {
+    const z = map.getZoom(), inState = ROCK && z >= 9 && ROCK.box.intersects(map.getBounds());
+    if (inState) parts.push(`<div class="lg"><i style="background:rgba(255,106,0,.7)"></i>rock: the state’s seafloor map${z >= 13 ? '; rough texture beyond it' : ''}</div>`);
+    else if (z >= 13) parts.push(`<div class="lg"><i style="background:rgba(255,106,0,.7)"></i>rough bottom: rock, reef or ledges</div>`);
+  }
   if (S.mpa && !wx && MPAS && MPAS.areas.some(a => a.bb && map.getBounds().intersects(a.bb))) parts.push(`<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no-fishing reserve</div>`);
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
   if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curShown() === 'now' ? 'now' : '24 h avg'}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
@@ -578,6 +643,8 @@ function apply() {
   if (wantDepth && !map.hasLayer(depthL)) { depthL.addTo(map); depthSig = sig; }
   if (!wantDepth && map.hasLayer(depthL)) map.removeLayer(depthL);
   if (wantDepth && sig !== depthSig) { depthSig = sig; depthL.redraw(); }
+  const wantRock = S.hard && !!ROCK && !wx && S.mode !== 'temps';
+  if (wantRock && !map.hasLayer(rockL)) rockL.addTo(map); if (!wantRock && map.hasLayer(rockL)) map.removeLayer(rockL);
   const cm = curShown(), wantCur = cm !== 'off';
   if (wantCur && !map.hasLayer(curL)) { curL.addTo(map); curSig = cm; }
   if (!wantCur && map.hasLayer(curL)) map.removeLayer(curL);
@@ -667,7 +734,7 @@ const PRESETS = {
 };
 function setPreset(p) {
   Object.assign(S, PRESETS[p], { preset: p });
-  if (p === 'rocks') { loadStruct(); loadMpa(); if (map.getZoom() < 13) toast('Zoom in on a reef or kelp line to see rock and sand.', 4000); }
+  if (p === 'rocks') { loadStruct(); loadMpa(); if (map.getZoom() < 13) toast('Orange is rock. Near shore it’s the state’s seafloor map; zoom in close for the bottom texture farther out.', 4500); }
   if (D) buildLines();
   if (PRESETS[p].dBand && map.getZoom() < 11) toast('Zoom in on a reef, bank or kelp line to read the bottom.');
   apply(); if (D) { computeRange(); water.redraw(); legend(); }
@@ -704,7 +771,7 @@ function showReadout(ll, spot = null, buoy = null) {
         if (n && n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">No radar reaches here, so this is NOAA’s West Coast ocean model (WCOFS), not a measurement${dd ? `; 24-h avg ${esc(curShort(dd))}` : ''}. ${esc(modelNote('now'))}</span></dd>`;
         return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">last 3 h to ${esc(curWhen())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}</dd>`; })() : ''}
       ${S.mode !== 'wind' ? wxReadout(ll) : ''}
-      ${(() => { const b = bottomAt(ll); return b ? `<dt>Bottom</dt><dd>${esc(b)}</dd>` : ''; })()}
+      ${(() => { const b = bottomAt(ll); return b ? `<dt>Bottom</dt><dd id="rdBottom" data-lat="${ll.lat}" data-lon="${ll.lng}">${esc(b)}</dd>` : ''; })()}
       <dt>Color</dt><dd id="rdColor">${c != null ? `${(10 ** c).toFixed(2)} mg/m³ · ${cls(10 ** c)}${ageI >= 0 && D.chl ? ` · seen ${esc(D.chl.days[ageI])}` : ''}` : 'cloud or no reading'}</dd>
       ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
       ${(() => { const b = blockAt(ll); return b ? `<dt>Block</dt><dd>CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
@@ -1008,7 +1075,7 @@ $('#btnLocate').onclick = () => {
 };
 
 // ---------- offline: save the tiles for this view (cached by the service worker) ----------
-const TILE_KB = { relief: 30, chart: 180, depth: 45, sat: 25 };   // typical tile sizes, measured Dec 2026 (relief JPEG, chart PNG, depth TIFF, USGS photo JPEG)
+const TILE_KB = { relief: 30, chart: 180, depth: 45, sat: 25, rock: 3 };   // typical tile sizes, measured Dec 2026 (relief JPEG, chart PNG, depth TIFF, USGS photo JPEG)
 async function saveTiles(jobs, progress, stop) {   // fetch each tile through the service worker (or the iPhone app), four at a time; stop.now ends it early
   let done = 0, failed = 0; const queue = jobs.slice();
   // sfcPin: in the iPhone app these tiles are kept ahead of ones you just scrolled past (the website ignores it)
@@ -1031,6 +1098,7 @@ $('#btnOffline').onclick = async () => {
       const p1 = map.project(b.getNorthWest(), z).divideBy(256).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(256).floor();
       for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([DL.tileUrl(z, x, y), 'depth']);
     }
+    if (S.mode !== 'temps') jobs.push(...rockJobs(b, z));
   }
   if (jobs.length > 1500) { toast(`That’s ${jobs.length} map tiles. Zoom in a little and save in pieces (1,500 max).`, 4500); return; }
   const btn = $('#btnOffline'), mb = jobsMB(jobs);
@@ -1056,6 +1124,7 @@ function boatJobs(b, z) {   // the tiles every view needs over bounds b at zoom 
   for (const k of new Set(['color', style])) for (const c of tiles(256)) out.push([reliefUrlFor(k, c), 'relief']);
   if (S.chartOp > 0 || S.mode === 'chart') for (const c of tiles(512)) out.push([chart.getTileUrl(c), 'chart']);
   if (z >= 9) for (const c of tiles(256)) out.push([DL.tileUrl(c.z, c.x, c.y), 'depth']);
+  out.push(...rockJobs(b, z));
   return out;
 }
 function boatPlan() {
@@ -1110,6 +1179,7 @@ function wholeJobs() {
       if (z >= 9 && water(tb, false)) add([DL.tileUrl(z, x, y), 'depth']);
     }
   }
+  if (ROCK && S.hard) for (const [z, list] of Object.entries(ROCK.t)) for (const [x, y] of list) add([rockUrl(+z, x, y), 'rock']);   // all of it: about 2.6 MB
   return out;
 }
 async function keepWhole(urls, progress) {   // website: give the whole map's tiles their own cache, which nothing trims
@@ -1308,7 +1378,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.0', ['🌬️ Upwelling ahead: when the NWS forecasts 3 days of NW wind strong enough to pull cold water up along the coast, Today says so (and the Temps bar, for a strong one). Two years of buoys show the coast cools about 1.5°F during wind like that.']],
+  const NEWS = [['0.9.1', ['🪨 Rock near shore now comes from the state’s seafloor survey map, so reefs and kelp-bed rock show from Malibu to the border and around the islands, even zoomed out. Tap a spot for rock or sand. Checked against NOAA’s charted bottom samples, it finds twice as much of the charted rock as the old shading did.']],
+    ['0.9.0', ['🌬️ Upwelling ahead: when the NWS forecasts 3 days of NW wind strong enough to pull cold water up along the coast, Today says so (and the Temps bar, for a strong one). Two years of buoys show the coast cools about 1.5°F during wind like that.']],
     ['0.8.9', ['🟢 Water color sees through more cloud: NOAA’s afternoon satellites now fill the spots the morning Sentinel-3 pass lost to the marine layer, matched to Sentinel-3’s level. Near the coast, the newest look is often days fresher.']],
     ['0.8.8', ['🏘️ Town and pier names along the coast, from Malibu to San Quintín: the big towns when zoomed out, the rest and the fishing piers as you zoom in. Turn them off in Layers.']],
     ['0.8.7', ['🗺️ Save the whole map (Today › Ready for the boat): every area from Newport to Isla San Martín, sharper over the coast, islands and banks. About 170 MB, so use Wi-Fi. You can stop it and finish later, or remove it.']],
@@ -3123,6 +3194,10 @@ function bottomAt(ll) {   // NOAA chart bottom sample within 0.3 nm, plus the su
   if (STRUCT) { let best = null;
     for (const r of STRUCT.items) if (r[0] in BLET) { const d = nmBetween(ll, L.latLng(r[1], r[2])); if (d < .3 && (!best || d < best.d)) best = { d, r }; }
     if (best) out.push(`${best.r[5]} (chart sample ${best.d < .05 ? 'here' : best.d.toFixed(1) + ' nm away'})`); }
+  if (rockCov(ll.lat, ll.lng)) {   // the state's seafloor map covers this spot
+    const r = rockAt(ll); out.push(r === undefined ? 'checking the state’s seafloor map…' : r ? 'rock or reef, on the state’s seafloor map' : 'sand or mud, on the state’s seafloor map');
+    return out.join(' · ');
+  }
   const z = Math.max(13, Math.min(16, Math.round(map.getZoom()))), p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), g = DL.peek(z, tx, ty);
   if (g) { const R = DL.roughness(g, z >= 16 ? 2 : 1), x = Math.floor(p.x - tx * 256), y = Math.floor(p.y - ty * 256); let a = 0, n = 0;
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && xx < 256 && yy >= 0 && yy < 256) { a = Math.max(a, R[yy * 256 + xx]); n++; } }
@@ -3467,7 +3542,7 @@ async function load() {
     const opts = SP.ports.map((p, i) => `<option value="${i}">${esc(p.n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks); loadPlaces();
+    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock();
     document.body.dataset.ready = '1';
   } catch (e) {
     console.error(e); $('#stamp').textContent = 'Couldn’t load today’s data';
