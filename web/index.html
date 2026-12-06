@@ -29,6 +29,7 @@
   <button type="button" data-mode="chart">Chart</button>
   <button type="button" data-mode="gray" class="on">Bottom</button>
   <button type="button" data-mode="temps">Temps</button>
+  <button type="button" data-mode="wind">Wind</button>
 </div>
 
 <div id="tools">
@@ -61,6 +62,19 @@
   <button type="button" id="dayPlay" aria-label="Play the last six days">▶</button>
   <input type="range" id="daySlider" min="0" max="6" step="1" value="6" aria-label="Day to show">
   <span id="dayLabel">Now · best guess</span>
+</div>
+
+<div id="wxBar" hidden>
+  <div class="wxtop">
+    <div id="wxView" role="tablist" aria-label="What the wind map shows">
+      <button type="button" data-v="wind" class="on">Wind</button><button type="button" data-v="gust">Gusts</button><button type="button" data-v="seas">Seas</button><button type="button" data-v="rain">Rain</button>
+    </div>
+  </div>
+  <div class="wxmid"><span id="wxLabel"></span><button type="button" id="wxNow">Now</button></div>
+  <div class="wxbot">
+    <button type="button" id="wxPlay" aria-label="Play the forecast">▶</button>
+    <div class="wxrange"><input type="range" id="wxSlider" min="0" max="32" step="1" value="0" aria-label="Forecast time"><div id="wxDays" aria-hidden="true"></div></div>
+  </div>
 </div>
 
 <section id="navbar" hidden aria-live="polite" aria-label="Navigation">
@@ -127,7 +141,8 @@
     <label class="check"><input type="checkbox" id="lStruct"> ⚓ Wrecks, artificial reefs, rocks and bottom type (R rock, S sand, M mud)</label>
     <label class="check"><input type="checkbox" id="lMpa" checked> 🚫 No-fishing reserves (MPAs)</label>
     <label class="check"><input type="checkbox" id="lBlocks"> 🔢 CDFW fishing blocks (logbook numbers)</label>
-    <label class="check"><input type="checkbox" id="lWind"> 💨 Wind and waves (live)</label>
+    <label class="check"><input type="checkbox" id="lWind"> 💨 Live wind and waves (buoys and stations; the Wind button up top shows the forecast)</label>
+    <label class="check"><input type="checkbox" id="lBait" checked> 🦑 Bait barges (tap one for today’s bait)</label>
     <label class="check"><input type="checkbox" id="lSpots" checked> 📌 Fishing spots</label>
     <label class="check"><input type="checkbox" id="lMarks" checked> 📍 My spots, routes and tracks</label>
     <label class="check"><input type="checkbox" id="lCatches" checked> 🎣 My catches</label>
@@ -200,7 +215,7 @@
     <h2>Distances, tides and forecasts from</h2>
     <select id="port" aria-label="Harbor"></select>
     <button type="button" class="btn ghost fbbtn" data-fb>💬 Ideas or bugs? Send feedback</button>
-    <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas and fishing blocks: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic. Tides: NOAA CO-OPS predictions. Forecasts: National Weather Service. Currents: NOAA/Scripps HF radar. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys; when NOAA’s servers are down, the Met Office’s OSTIA, generated using E.U. Copernicus Marine Service Information. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
+    <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas and fishing blocks: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic. Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Currents: NOAA/Scripps HF radar. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys; when NOAA’s servers are down, the Met Office’s OSTIA, generated using E.U. Copernicus Marine Service Information. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
   </div>
 
   <div class="panel" id="p-today" hidden>
@@ -225,6 +240,11 @@
       <p class="fine" id="fcNote"></p>
       <div class="mfhead"><h2>NWS marine forecast</h2><div class="chips small" id="mfZone"><button type="button" data-z="0" class="on">Inshore</button><button type="button" data-z="1">Offshore</button></div></div>
       <div id="mfText"></div>
+    </section>
+    <section class="curbox" id="baitBox" hidden>
+      <h2>🦑 Live bait</h2>
+      <div id="baitList"></div>
+      <p class="fine" id="baitNote"></p>
     </section>
     <section class="tidebox">
       <h2>Tides and sun</h2>

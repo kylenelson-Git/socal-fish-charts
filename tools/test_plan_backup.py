@@ -94,7 +94,7 @@ async def run():
         await pg.evaluate(f"localStorage.setItem('sfc.lastBackup', '{int((time.time() - 20 * 86400) * 1000)}'); localStorage.removeItem('sfc.bkNudge')")
         await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         t = ""
-        for _ in range(60):
+        for _ in range(100):   # the note comes 9 s after loading; a busy machine can run late
             t = await pg.text_content("#toast") or ""
             if "Time for a backup" in t: break
             await pg.wait_for_timeout(250)

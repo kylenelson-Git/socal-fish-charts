@@ -69,6 +69,36 @@ def check_now(d, live=False):
     return bad
 
 
+WIND_CHARS = "".join(chr(c) for c in range(35, 127) if c != 92)
+
+
+def check_wind(d, live=False):
+    n, T = d["nx"] * d["ny"], len(d["t"]); bad = [] if T >= 9 else [f"only {T} forecast times"]
+    for k in "sgdwrx":
+        if len(d.get(k) or []) != T or any(len(f) != n for f in d[k]): bad.append(f"{k} is the wrong size")
+    if bad: return bad
+    have = sum(c != "!" for c in d["s"][0]) / n
+    if have < .6: bad.append(f"wind at only {have:.0%} of the grid")
+    top = max((WIND_CHARS.index(c) for f in d["s"] for c in f if c != "!"), default=0)
+    if top > 80: bad.append(f"{top} kn sustained somewhere")
+    seas = max((WIND_CHARS.index(c) for f in d["w"] for c in f if c != "!"), default=0) / 2
+    if seas > 40: bad.append(f"{seas:.0f} ft seas somewhere")
+    end = dt.datetime.fromisoformat(d["t"][-1])
+    if end < dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=24 if live else 48): bad.append(f"forecast ends {d['t'][-1]}")
+    if hours_old(d["built"]) > (30 if live else 3): bad.append(f"built {d['built']}")
+    return bad
+
+
+def check_bait(d, live=False):
+    b = d.get("barges") or []
+    bad = [] if b else ["no barges"]
+    for x in b:
+        if not (32 < x.get("lat", 0) < 34 and -118.5 < x.get("lon", 0) < -117): bad.append(f"{x.get('name')} position")
+        if not isinstance(x.get("bait"), list) or len(x["bait"]) > 6 or any(len(s) > 60 for s in x["bait"]): bad.append(f"{x.get('name')} bait list")
+    if hours_old(d["built"]) > (24 * 7 if live else 3): bad.append(f"built {d['built']}")
+    return bad
+
+
 def live_copy(name):
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return None
@@ -84,7 +114,8 @@ def warn(msg): print(f"::warning::{msg}" if os.environ.get("GITHUB_ACTIONS") els
 
 def main():
     dry = "--dry" in sys.argv; failed = 0
-    for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False)):
+    for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
+                               ("wind.json", check_wind, False), ("bait.json", check_bait, False)):
         path = os.path.join(DATA, name)
         if not os.path.exists(path):
             print(f"{name}: not built this run"); continue

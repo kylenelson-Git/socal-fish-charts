@@ -27,6 +27,8 @@ A phone-first fishing chart for Southern California and northern Baja: from Newp
   - **Conditions now:** nearest buoy waves, wind and water temperature, plus **live wind** from island, airport and pier stations.
   - **Wind and seas, next 48 hours** from the NWS forecast grid, plus the **NWS marine forecast** text for inshore and offshore zones.
   - **Wind and waves map layer:** live wind arrows and buoy sea heights on the chart.
+- **Wind map (the Wind button up top):** the National Weather Service's gridded forecast of **wind, gusts, seas and rain** for the next 5 days (every 3 hours for 3 days, then every 6), on a grid every 1/8° (about 7 nm) over the whole map, northern Baja included. Colors go over the water only, in the app's wind colors (green under 10 kn, gold 10–15, orange 15–20, red 20+); white arrows point where the wind blows; seas and rain show their numbers. A slider with play, Now and day names moves through time, and the live station and buoy readings show on top at "now". **Tap the water** for that spot's forecast and a 5-day strip (tap a time to show it on the map); other views show a one-line forecast in the tap readout. The file comes with the app's data (about 65 KB over the network), so it works out of signal once loaded, and no phone tells the NWS where it's looking. Tomorrow's plan falls back to it when the phone has no saved point forecast.
+- **Live bait (Today tab, and 🦑 on the map):** what the San Diego Bay, Mission Bay and Dana Point bait barges are serving, from Everingham Bros. Bait Co.'s public bait report, with its "as of" time, links to the report, Instagram and their phone, and a line in tomorrow's plan. Read every 2 hours with the rest of the data; reports older than 2 days say "call first". Oceanside's bait isn't posted online, so its harbor shows the other barges.
 - **Catch log (Log tab):** one tap logs a catch with the conditions captured automatically: water temperature, depth, tide stage, current, waves, wind, water color, light and moon. It then shows your patterns, how today compares, and "then vs now" at any past catch. Tide comes from NOAA tide tables the app saves each day, so it works out of signal, and includes the tide's swing (big tides run more current); the moon shows its phase icon in the log. Each catch also records its CDFW fishing block number (the number logbooks and fish tickets ask for). "Other…" takes any fish not on the buttons, and it gets its own button next time. **What you saw** (optional): the current you actually had (uphill, downhill, slack, sideways; light to ripping), the water temperature on your gauge and the water color, saved beside the app's readings; **👁 No fish, just conditions** logs a report without a catch (from the 🎣 form or any tapped point). The log then shows how often the app's radar current matched what you saw and how far your gauge runs from the chart. Photos are stripped of their location data. Exports to CSV.
 - **↻ Refresh** (Today tab, next to the harbor): gets the newest temps, buoys, currents, warnings, forecasts and live wind right away, says how fresh each one is, and installs a new version of the app if there is one. Home-screen apps have no reload button.
 - **Feedback:** tap **beta** at the top (or **Send feedback** at the bottom of Layers and Today) to send an idea, a bug, a fishing tip or a missing spot straight to the developer, with the app version, phone type and screen. Never positions, map views, spots or catches. Out of signal, it waits on the phone and sends itself later. It goes through Web3Forms (set `CFG.feedbackKey`); with no key, Send opens the phone's share menu.
@@ -71,6 +73,8 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   big_chl.py          chlorophyll (water color)
   currents.py         HF-radar surface currents: newest 3 hours and 25-hour average, with speed and neighbor checks
   now.py              latest buoy readings, with range, spike, stuck-sensor and neighbor checks
+  wind.py             NWS gridded forecast (NDFD) of wind, gusts, seas, rain chance and fog on a 1/8° grid, 5 days, packed one character per value
+  bait.py             the bait barges' report (Everingham Bros. Bait Co.'s published sheet) into bait.json
   ndbc.py             backup buoy source: reads NDBC directly when NOAA's ERDDAP servers refuse the runner
   check.py            publish gate: a file that fails sanity checks is replaced by the last good copy
   static_layers.py    rebuilds structure.json (NOAA ENC Direct) and mpa.json (CDFW); run every few months
@@ -116,6 +120,8 @@ GitHub Pages on a free account needs a public repository. A private repository n
 cd web && python3 -m http.server 8000      # then open http://localhost:8000
 cd pipeline && python3 currents.py         # optional: fetch currents into web/data/currents.json
 cd pipeline && python3 now.py              # optional: fetch buoy readings into web/data/now.json
+cd pipeline && python3 wind.py             # optional: the wind map's forecast into web/data/wind.json (16 NWS requests, about 20 s)
+cd pipeline && python3 bait.py             # optional: the bait barges' report into web/data/bait.json
 cd pipeline && python3 check.py --dry      # run the publish checks on web/data
 ```
 
@@ -130,6 +136,8 @@ python3 tools/test_high_spots.py http://127.0.0.1:8000/          # high-spot fin
 python3 tools/test_native_sim.py http://127.0.0.1:8000/          # the iPhone app's paths with a stand-in for the native side: live data, offline tiles, saved copy, share sheet, location
 python3 tools/test_sw_offline.py http://127.0.0.1:8000/          # website offline copy: marked when the network fails, never replaced by a server error; old relief tiles cleared
 python3 tools/test_backup_roundtrip.py http://127.0.0.1:8000/    # moving to another phone or computer: back up on one, restore on a fresh one, nothing lost or doubled
+python3 tools/test_plan_backup.py http://127.0.0.1:8000/        # tomorrow's plan, backups to Drive/Files, the backup reminder
+python3 tools/test_wind_bait.py http://127.0.0.1:8000/          # wind map: colors over water only, views, slider, play, tap strip; live bait in Today, on the map and in the plan
 ```
 
 ## iPhone app
@@ -168,6 +176,8 @@ python3 tools/test_backup_roundtrip.py http://127.0.0.1:8000/    # moving to ano
 - **Surface currents:** NOAA/Scripps HF radar (IOOS HFRNet, SCCOOS), via NOAA CoastWatch ERDDAP or NOAA NDBC's THREDDS server.
 - **Tides and pier wind:** NOAA CO-OPS.
 - **Forecasts, marine warnings and island/airport wind:** National Weather Service (api.weather.gov).
+- **Wind map:** National Weather Service National Digital Forecast Database (NDFD), via digital.weather.gov; northern Baja's waters from NOAA's Ocean Prediction Center grids in the same database.
+- **Live bait:** Everingham Bros. Bait Co.'s public bait report (baitbarge.com/bait-report). The app links to it and to their Instagram rather than copying posts.
 - **Water color:** contains modified Copernicus Sentinel data (the app shows the current year).
 - **Map library:** Leaflet (BSD-2).
 

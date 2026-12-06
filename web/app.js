@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.6.8 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.6.9 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.6.8';
+const VERSION = '0.6.9';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -98,7 +98,7 @@ const map = L.map('map', { zoomControl: false, minZoom: 7, maxZoom: 17, maxBound
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', metric: false, imperial: true, maxWidth: 110 }).addTo(map);
 map.attributionControl.setPrefix(false);
-for (const [n, z] of [['relief', 200], ['chart', 250], ['water', 350], ['depth', 380], ['cur', 400], ['lines', 420], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;
+for (const [n, z] of [['relief', 200], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;
 for (const n of ['water', 'depth', 'cur']) map.getPane(n).style.pointerEvents = 'none';
 
 // NOAA's services render each tile on request: we ask for the tile's exact Web Mercator box, at the screen's pixel density.
@@ -135,7 +135,7 @@ relief.addTo(map); chart.addTo(map);
 // ---------- state ----------
 const S = Object.assign({ mode: 'gray', tone: 'gray', contrast: 1.5, chartOp: .7, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true }, store.get('state', {}));
 const save = () => store.set('state', S);
 let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { spots: [], ports: [] };
 let range = [60, 75];
@@ -441,6 +441,7 @@ function computeRange() {
 }
 function legend() {
   const el = $('#legend'), parts = [];
+  if (S.mode === 'wind' && W) parts.push(wxLegend());
   if (D && S.mode === 'temps' && S.ov === 'chl') { const [a, b] = D.chl.range; parts.push(`<div>Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div>`); }
   else if (D && S.mode === 'temps' && S.ov === 'temp') parts.push(`<div>Water temperature, °F${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div>`);
   if (D && S.mode === 'temps' && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
@@ -483,7 +484,9 @@ function apply() {
   if (!wantCur && map.hasLayer(curL)) map.removeLayer(curL);
   if (wantCur && S.cur !== curSig) { curSig = S.cur; curL.redraw(); }
   $$('#curMode button').forEach(b => b.classList.toggle('on', b.dataset.cur === S.cur));
-  for (const [layer, on] of [[breaks, S.breaks && S.mode === 'temps'], [iso, S.iso && S.mode === 'temps'], [fm, S.fm && S.mode !== 'chart'], [spotsL, S.spots], [buoysL, S.buoys], [wxL, S.wind], [structL, S.struct], [mpaL, S.mpa], [blockL, S.blocks], [highL, S.high && S.mode !== 'temps'], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [catchesL, S.catches && !S.hide]]) {
+  const wantWx = S.mode === 'wind';
+  if (wantWx && !map.hasLayer(windL)) windL.addTo(map); if (!wantWx && map.hasLayer(windL)) { map.removeLayer(windL); wxStop(); }
+  for (const [layer, on] of [[baitL, S.bait], [breaks, S.breaks && S.mode === 'temps'], [iso, S.iso && S.mode === 'temps'], [fm, S.fm && S.mode !== 'chart'], [spotsL, S.spots], [buoysL, S.buoys && S.mode !== 'wind'], [wxL, wxLiveOn()], [structL, S.struct], [mpaL, S.mpa], [blockL, S.blocks], [highL, S.high && S.mode !== 'temps'], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [catchesL, S.catches && !S.hide]]) {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
   $$('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
@@ -496,13 +499,13 @@ function apply() {
   $('#chartOp').value = S.chartOp; $('#chartOpOut').textContent = `${Math.round(S.chartOp * 100)}%`;
   $('#ovOp').value = S.ovOp; $('#ovOpOut').textContent = `${Math.round(S.ovOp * 100)}%`;
   $('#stretch').checked = S.stretch;
-  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
+  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
   for (const k of ['dMin', 'dMax', 'dShallowFt', 'tMin', 'tMax']) if (document.activeElement !== $('#' + k)) $('#' + k).value = S[k];
   for (const b of ['#hideBtn', '#hideBtn2']) $(b).textContent = S.hide ? 'Show my stuff' : 'Hide my stuff';
   $('#btnCross').classList.toggle('on', S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
   $('#tip').textContent = TIPS[S.preset] ? TIPS[S.preset]() : '';
   if (dayIdx != null && !(S.mode === 'temps' && S.ov === 'temp')) setDay(null); else dayUI();
-  legend(); save(); hud(); scheduleHighSpots();
+  wxUI(); legend(); save(); hud(); scheduleHighSpots();
 }
 // Limits from CDFW's Southern Region summary (checked Dec 2026); the dated ones switch to a reminder when the season ends.
 const inSeason2026 = () => new Date() <= new Date('2026-12-31T23:59:59-08:00');
@@ -592,11 +595,13 @@ function showReadout(ll, spot = null, buoy = null) {
     ${(() => { const a = mpaAt(ll); return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '🚫' : '⚠️'} Inside <strong>${esc(a.name)}</strong>: ${esc(a.rule)}.</div>` : ''; })()}
     ${spot ? `<div><strong>${esc(spot.n)}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<br><span class="fine">${esc(spot.note)}</span>` : ''}</div>` : ''}
     ${buoy ? `<div><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)}<br><span class="fine">Latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
+    ${S.mode === 'wind' ? wxReadout(ll) : ''}
     <dl>
       <dt>Depth</dt><dd id="rdDepth">${depthHtml}</dd>
       <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
       ${C ? (() => { const n = curDesc(curAt(ll.lat, ll.lng, 'now')), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
         return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">last 3 h to ${esc(curWhen())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}</dd>`; })() : ''}
+      ${S.mode !== 'wind' ? wxReadout(ll) : ''}
       ${(() => { const b = bottomAt(ll); return b ? `<dt>Bottom</dt><dd>${esc(b)}</dd>` : ''; })()}
       <dt>Color</dt><dd id="rdColor">${c != null ? `${(10 ** c).toFixed(2)} mg/m³ · ${cls(10 ** c)}${ageI >= 0 && D.chl ? ` · seen ${esc(D.chl.days[ageI])}` : ''}` : 'cloud or no reading'}</dd>
       ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
@@ -604,7 +609,7 @@ function showReadout(ll, spot = null, buoy = null) {
     </dl>
     <div class="row"><button class="btn go" type="button" id="goIt">➤ Go to</button><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost" type="button" id="copyIt">Copy GPS</button><button class="btn ghost" type="button" id="routeIt">Route here</button><button class="btn ghost" type="button" id="logIt">🎣 Log catch</button><button class="btn ghost" type="button" id="obsIt">👁 Log conditions</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${v[0]}</button>`).join('')}</div>`;
-  r.hidden = false;
+  r.hidden = false; wxReadoutWire(r);
   const close = () => { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } };
   r.querySelector('.x').onclick = close;
   r.querySelector('#markIt').onclick = () => openSpotForm(ll, 'where you tapped', spot ? spot.s : '');
@@ -907,8 +912,9 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hs = '⛰️ High-spot finder: tap 🪨 Rocks & structure and zoom in. ▲ marks rock piles, pinnacles and humps with the top’s depth and how far it rises; purple shades steep edges.';
   const fast = 'Maps load faster on a weak signal: the bottom relief now downloads about 10× lighter, and saved offline areas take far less room.';
   const plan = 'Tomorrow’s plan in the Today tab: wind, tides and the best spots for your fish, from your own catch log. Backups can now go straight to Google Drive or Files.';
-  if (seen && seen !== VERSION) setTimeout(() => toast('New: ' + (seen === '0.6.7' ? plan : ['0.6.5', '0.6.6'].includes(seen) ? plan + ' ' + fast
-    : plan + ' ' + hs + ' ' + fast + (['0.6.3', '0.6.4'].includes(seen) ? '' : seen === '0.6.2' ? ' ' + saw : ' ' + saw + ' ' + fb)), 10000), 1800); }
+  const wx = '💨 Wind map: tap Wind at the top for wind, gusts, seas and rain over the next 5 days, and tap the water for that spot hour by hour. 🦑 Live bait from the bait barges is in Today.';
+  if (seen && seen !== VERSION) setTimeout(() => toast('New: ' + wx + (seen === '0.6.8' ? '' : seen === '0.6.7' ? ' ' + plan : ['0.6.5', '0.6.6'].includes(seen) ? ' ' + plan + ' ' + fast
+    : ' ' + plan + ' ' + hs + ' ' + fast + (['0.6.3', '0.6.4'].includes(seen) ? '' : seen === '0.6.2' ? ' ' + saw : ' ' + saw + ' ' + fb)), 12000), 1800); }
 
 // ---------- panel ----------
 const sheetEl = $('#sheet');
@@ -965,7 +971,9 @@ const tab = name => { $$('.tabs button').forEach(b => b.classList.toggle('on', b
   if (name === 'today') { renderTides(); renderNow(); loadForecast(); loadMarine(); loadLive(); renderAlerts(); } if (name === 'log') renderLog(); };
 $$('.tabs button').forEach(b => b.onclick = () => { if (swallowClick) return; tab(b.dataset.tab); sheet(true); });
 $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.mode = b.dataset.mode; S.preset = null;
-  if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; apply(); if (D) { water.redraw(); } };
+  if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; apply(); if (D) { water.redraw(); }
+  if (S.mode === 'wind') { wxF = null; if (!W) { toast(navigator.onLine === false ? 'The wind forecast needs a connection the first time.' : 'Loading the wind forecast…');
+    loadWind().then(ok => { if (!ok && S.mode === 'wind') toast('The wind forecast isn’t available right now. Try again in a little while.', 4000); }); } else windL.repaint(); loadLive(); wxUI(); legend(); } };
 $('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setPreset(b.dataset.preset); };
 $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; apply(); };
 $('#overlays').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.ov = b.dataset.ov; S.preset = null; if (S.ov === 'chl' && !(D && D.chl)) { S.ov = 'temp'; toast('No water-color data in today’s build.'); }
@@ -974,6 +982,7 @@ for (const [id, k] of [['contrast', 'contrast'], ['chartOp', 'chartOp'], ['ovOp'
 $('#stretch').onchange = e => { S.stretch = e.target.checked; computeRange(); water.redraw(); apply(); };
 for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lMarks', 'marks'], ['lCatches', 'catches']]) $('#' + id).onchange = e => { S[k] = e.target.checked; apply(); };
 $('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) { drawWx(); loadLive(); } };
+$('#lBait').onchange = e => { S.bait = e.target.checked; apply(); };
 $('#tBand').onchange = e => { S.tBand = e.target.checked; S.preset = null; if (S.tBand && S.mode !== 'temps') { S.mode = 'temps'; if (S.ov !== 'temp') S.ov = 'temp'; } apply(); };
 for (const id of ['tMin', 'tMax']) $('#' + id).addEventListener('change', e => { const v = +e.target.value; if (Number.isFinite(v) && v >= 45 && v <= 90) S[id] = Math.round(v * 2) / 2; S.tBand = true; S.preset = null; apply(); });
 // depth controls
@@ -986,7 +995,7 @@ $('#dQuick').onclick = e => { const b = e.target.closest('button[data-r]'); if (
   if (map.getZoom() < 11) toast('Zoom in to see the shaded depths in detail.'); };
 $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; S.dCont = b.dataset.c; S.preset = null; apply();
   if (S.dCont === 'auto' && S.mode !== 'gray') toast('Auto contours show in Gray bottom mode. Pick a spacing to see them here.', 4000); };
-const setPort = v => { S.port = +v; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides(); renderCurrent(); renderNow(); loadForecast(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); hud(); };
+const setPort = v => { S.port = +v; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides(); renderCurrent(); renderNow(); loadForecast(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); hud(); };
 $('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; apply();
   if (S.cur !== 'off' && map.getZoom() > 13) toast('Zoom out a little to see the current arrows (one every 2 km).'); };
 $('#port').onchange = e => setPort(e.target.value);
@@ -1296,7 +1305,8 @@ async function makePlan() {
   if (!MPAS) try { MPAS = await fetch('data/mpa.json').then(r => r.json()); } catch (e) { /* no reserve map: plan without that check */ }
   const lp = laParts(new Date()), day = new Date(Date.UTC(+lp.year, +lp.month - 1, +lp.day + 1, 20));   // tomorrow around noon in San Diego
   const sn = sunTimes(day, port.lat, port.lon), sun = { dawn: +sn.dawn, rise: +sn.rise, set: +sn.set, dusk: +sn.dusk };
-  const f = await planForecast(), wx = f ? planWeather(f, sun.rise, sun.set) : null;
+  let f = await planForecast(); if (!f && W) f = wxAsForecast(harborPoint(3));
+  const wx = f ? planWeather(f, sun.rise, sun.set) : null;
   const adv = ALERTS.filter(a => Date.parse(a.ends || a.expires || 0) > sun.rise && Date.parse(a.onset || a.effective || 0) < sun.set)
     .map(a => `${a.event}${a.ends ? ` until ${fmtStamp.format(new Date(a.ends))}` : ''}`)[0] || '';
   const st = nearestTide(port.lat, port.lon); let ev = [];
@@ -1325,6 +1335,7 @@ function renderPlan(P) {
   if (P.tides.best) when.push(`Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}, ${P.tides.best.swing.toFixed(1)} ft swing)${pt && pt.tide.length && pt.tide[0][0] === P.tides.best.word ? ', your best tide for these' : ''}.`);
   if (P.tides.day.length) when.push(`Tides at ${esc(P.st.name)}: ${P.tides.day.map(e => `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}`).join(' · ')}.`);
   when.push(`Moon: ${esc(P.mo.name)}, ${Math.round(P.mo.lit * 100)}% lit.`);
+  const bb = baitFor(P.port); if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
   h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.nm.toFixed(1)} nm${x.mine ? ' · your spot' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div></li>`).join('')}</ol>`
     : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. Try a longer run or another fish.</p>`));
@@ -1341,7 +1352,7 @@ function renderPlan(P) {
   $$('[data-plan-spot]').forEach(b => b.onclick = () => { const x = P.spots[+b.dataset.planSpot]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
   $('#planShare').onclick = () => {   // names only: no coordinates leave unless the fisherman adds them
     const text = [`Fishing plan for ${WEEKDAY[P.day.getUTCDay()]} ${lab(laDay(P.day))} from ${P.port.n}: ${P.pick}.`, P.wx ? P.wx.txt : '', P.tides.best ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
-      P.spots.length ? `Spots: ${P.spots.map(x => x.n).join(', ')}.` : '', '(SoCal Fish Charts)'].filter(Boolean).join('\n');
+      P.spots.length ? `Spots: ${P.spots.map(x => x.n).join(', ')}.` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', '(SoCal Fish Charts)'].filter(Boolean).join('\n');
     if (NATIVE) SFCN.share({ title: 'Fishing plan', text }).catch(() => copy(text));
     else if (navigator.share) navigator.share({ title: 'Fishing plan', text }).catch(() => {});
     else copy(text);
@@ -1457,7 +1468,7 @@ const ageTxt = t => { const m = Math.round((Date.now() - t) / 6e4); return `${fm
 // map layer: wind arrows (live stations and buoys) and sea heights (buoys)
 const wxL = L.layerGroup();
 function drawWx() {
-  wxL.clearLayers(); if (!S.wind) return;
+  wxL.clearLayers(); if (!wxLiveOn()) return;
   const pts = LIVE.map(o => ({ ...o }));
   if (NOW) for (const s of NOW.stations) {
     const near = pts.find(p => p.live && map.distance([s.lat, s.lon], [p.lat, p.lon]) < 3 * 1852);
@@ -1475,7 +1486,265 @@ function drawWx() {
     wxL.addLayer(m);
   }
 }
-map.on('zoomend', () => { if (S.wind) drawWx(); });
+map.on('zoomend', () => { if (wxLiveOn()) drawWx(); });
+
+// ---------- Wind mode: the NWS gridded forecast of wind, gusts, seas and rain for 5 days (data/wind.json, rebuilt every 2 hours) ----------
+// A grid every 1/8° over the whole map, one character per point per frame (pipeline/wind.py). Colors go over water only;
+// arrows point where the wind blows. The live station and buoy readings show on top while the slider is at "now".
+let W = null, wxF = null, wxPlayT = null;
+const wxMasks = new Map();
+const WCH = (() => { const m = new Uint8Array(128).fill(255); let v = 0; for (let c = 35; c < 127; c++) if (c !== 92) m[c] = v++; return m; })();
+const WSC = { s: 1, g: 1, w: .5, r: 2, d: 4, x: 1 };   // stored steps to knots, feet, percent, degrees
+const WIND_STOPS = [[0, '#3fbf8a'], [9.5, '#a3dc4a'], [10, '#f2c94c'], [14.5, '#f5ad2f'], [15, '#ff8c2b'], [19.5, '#ff6b2c'], [20, '#e8344e'], [27, '#b51f7a'], [34, '#6b2bb8'], [40, '#4a1f8f']];
+const WXV = {
+  wind: { k: 's', title: 'Wind, knots', top: 40, stops: WIND_STOPS, ticks: [[0, '0'], [10, '10'], [15, '15'], [20, '20'], [27, '27'], [34, '34+']], alpha: () => .58 },
+  gust: { k: 'g', title: 'Gusts, knots', top: 40, stops: WIND_STOPS, ticks: [[0, '0'], [10, '10'], [15, '15'], [20, '20'], [27, '27'], [34, '34+']], alpha: () => .58 },
+  seas: { k: 'w', title: 'Seas (wave height), feet', top: 16, stops: [[0, '#8fd6ff'], [1.9, '#7ccaf5'], [2, '#3fbf8a'], [3.9, '#a3dc4a'], [4, '#f2c94c'], [5.9, '#f5ad2f'], [6, '#ff8c2b'], [7.9, '#ff6b2c'], [8, '#e8344e'], [12, '#b51f7a'], [16, '#6b2bb8']],
+    ticks: [[0, '0'], [2, '2'], [4, '4'], [6, '6'], [8, '8'], [12, '12+']], alpha: () => .6 },
+  rain: { k: 'r', title: 'Chance of rain (12 h)', top: 100, stops: [[0, '#9bd2ff'], [20, '#8cc8ff'], [40, '#4a90e2'], [60, '#2f5fd0'], [80, '#6b2bb8'], [100, '#4b1a8a']],
+    ticks: [[10, '10'], [30, '30'], [50, '50'], [70, '70'], [90, '90%']], alpha: v => v < 10 ? 0 : v < 30 ? .25 + (v - 10) * .015 : .6 },
+};
+for (const V of Object.values(WXV)) {   // a 256-step color table and a matching CSS bar for the legend
+  V.lut = ramp(V.stops.map(([v, c]) => [v / V.top, hex(c)]));
+  V.css = `linear-gradient(90deg, ${V.stops.map(([v, c]) => `${c} ${(v / V.top * 100).toFixed(1)}%`).join(',')})`;
+}
+function wF(k, f) {   // field k at frame f, decoded once: 255 = no value
+  const key = k + f; let a = W.cache[key]; if (a) return a;
+  const s = W[k][f]; a = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 128 ? WCH[c] : 255; }
+  return (W.cache[key] = a);
+}
+function wS(a, x, y) {   // bilinear at grid position x, y (columns from the west, rows from the south), skipping empty points
+  if (!(x >= 0 && y >= 0 && x <= W.nx - 1 && y <= W.ny - 1)) return null;
+  const nx = W.nx, i = Math.min(x | 0, nx - 2), j = Math.min(y | 0, W.ny - 2), fx = x - i, fy = y - j, k = j * nx + i;
+  const v00 = a[k], v10 = a[k + 1], v01 = a[k + nx], v11 = a[k + nx + 1]; let s = 0, w = 0, ww;
+  if (v00 !== 255) { ww = (1 - fx) * (1 - fy); s += v00 * ww; w += ww; }
+  if (v10 !== 255) { ww = fx * (1 - fy); s += v10 * ww; w += ww; }
+  if (v01 !== 255) { ww = (1 - fx) * fy; s += v01 * ww; w += ww; }
+  if (v11 !== 255) { ww = fx * fy; s += v11 * ww; w += ww; }
+  return w > .3 ? s / w : null;
+}
+function wxVec(f, x, y) {   // wind as a vector (knots toward east and north), averaged so direction swings don't cancel speed
+  if (!(x >= 0 && y >= 0 && x <= W.nx - 1 && y <= W.ny - 1)) return null;
+  const SS = wF('s', f), DD = wF('d', f), nx = W.nx, i = Math.min(x | 0, nx - 2), j = Math.min(y | 0, W.ny - 2), fx = x - i, fy = y - j, k = j * nx + i;
+  let u = 0, v = 0, sp = 0, w = 0;
+  for (const [kk, ww] of [[k, (1 - fx) * (1 - fy)], [k + 1, fx * (1 - fy)], [k + nx, (1 - fx) * fy], [k + nx + 1, fx * fy]]) {
+    const s = SS[kk], d = DD[kk]; if (s === 255 || d === 255 || ww <= 0) continue;
+    const r = d * 4 * Math.PI / 180; u -= s * Math.sin(r) * ww; v -= s * Math.cos(r) * ww; sp += s * ww; w += ww;
+  }
+  return w > .3 ? { u: u / w, v: v / w, kt: sp / w } : null;
+}
+const wxXY = (lat, lon) => [(lon - W.lon0) / W.res, (lat - W.lat0) / W.res];
+function wxPoint(ll, f) {   // everything the forecast has for one place and time
+  if (!W) return null;
+  const [x, y] = wxXY(ll.lat, ll.lng), vec = wxVec(f, x, y); if (!vec) return null;
+  const g = wS(wF('g', f), x, y), w = wS(wF('w', f), x, y), r = wS(wF('r', f), x, y);
+  const xi = Math.round(x), yi = Math.round(y), xc = wF('x', f)[yi * W.nx + xi], code = xc === 255 || xc == null ? 0 : xc;
+  return { kt: vec.kt, dir: (Math.atan2(vec.u, vec.v) * 180 / Math.PI + 540) % 360, gust: g, seas: w == null ? null : w * WSC.w,
+    rain: r == null ? null : Math.round(r * WSC.r / 10) * 10, fog: code & 3, storm: !!(code & 4) };
+}
+const wxNowIdx = () => { if (!W) return 0; const now = Date.now(); let b = 0; W.T.forEach((t, i) => { if (Math.abs(t - now) < Math.abs(W.T[b] - now)) b = i; }); return b; };
+const wxFrame = () => !W ? 0 : wxF == null ? wxNowIdx() : Math.min(wxF, W.t.length - 1);
+const wxLiveOn = () => S.wind || (S.mode === 'wind' && wxF == null);
+const wxWhen = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()]} ${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`; };
+const mercLat = (py, n) => Math.atan(Math.sinh(Math.PI * (1 - 2 * py / n))) * 180 / Math.PI, mercLon = (px, n) => px / n * 360 - 180;
+function wxMask(lat, lon) {   // 1 over water, 0 on land: the app's depth grid where it reaches, else where the NWS forecasts waves
+  const dm = depth ? depth(lat, lon) : null;
+  if (dm != null) return dm >= .5 ? 1 : dm > 0 ? dm * 2 : 0;
+  const [x, y] = wxXY(lat, lon), f = wS(W.wet, x, y);
+  return f == null ? 0 : Math.max(0, Math.min(1, (f - .3) / .4));
+}
+function wArrow(ctx, x, y, u, v, kt) {   // white wind arrow with a dark edge, longer for stronger wind
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (kt < 1.5) { ctx.beginPath(); ctx.arc(x, y, 2.6, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(11,34,57,.85)'; ctx.stroke(); return; }
+  const m = Math.hypot(u, v) || 1, hx = u / m, hy = -v / m, len = Math.min(30, 13 + kt * .7), h = 7;
+  const x0 = x - hx * len / 2, y0 = y - hy * len / 2, x1 = x + hx * len / 2, y1 = y + hy * len / 2;
+  const shaft = () => { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - hx * h * .6, y1 - hy * h * .6); };
+  const head = () => { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x1 - hx * h - hy * h * .62, y1 - hy * h + hx * h * .62); ctx.lineTo(x1 - hx * h + hy * h * .62, y1 - hy * h - hx * h * .62); ctx.closePath(); };
+  shaft(); ctx.lineWidth = 4.6; ctx.strokeStyle = 'rgba(11,34,57,.85)'; ctx.stroke();
+  head(); ctx.lineWidth = 2.8; ctx.stroke(); ctx.fillStyle = '#fff'; ctx.fill();
+  shaft(); ctx.lineWidth = 2.2; ctx.strokeStyle = '#fff'; ctx.stroke();
+}
+function wLabel(ctx, x, y, txt) {
+  ctx.font = '800 13px system-ui, -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round'; ctx.lineWidth = 3.6; ctx.strokeStyle = 'rgba(11,34,57,.9)'; ctx.strokeText(txt, x, y); ctx.fillStyle = '#fff'; ctx.fillText(txt, x, y);
+}
+const WXN = 64, wxOff = document.createElement('canvas'); wxOff.width = wxOff.height = WXN; const wxOffCtx = wxOff.getContext('2d');
+function paintWind(t, c) {
+  const ctx = t.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, t.width, t.height);
+  if (!W || S.mode !== 'wind') return;
+  const V = WXV[S.wxv] || WXV.wind, f = wxFrame(), a = wF(V.k, f), n = 256 * 2 ** c.z, ox = c.x * 256, oy = c.y * 256, sc = WSC[V.k];
+  const mk = `${c.z}/${c.x}/${c.y}`; let m = wxMasks.get(mk);
+  if (!m) {   // land and water for this tile: it never changes, so work it out once
+    m = new Uint8Array(WXN * WXN);
+    for (let r = 0; r < WXN; r++) { const lat = mercLat(oy + (r + .5) * 256 / WXN, n); for (let q = 0; q < WXN; q++) m[r * WXN + q] = Math.round(255 * wxMask(lat, mercLon(ox + (q + .5) * 256 / WXN, n))); }
+    wxMasks.set(mk, m); if (wxMasks.size > 400) wxMasks.delete(wxMasks.keys().next().value);
+  }
+  const img = wxOffCtx.createImageData(WXN, WXN), px = img.data, lut = V.lut;
+  for (let r = 0; r < WXN; r++) {
+    const y = (mercLat(oy + (r + .5) * 256 / WXN, n) - W.lat0) / W.res;
+    for (let q = 0; q < WXN; q++) {
+      const al = m[r * WXN + q]; if (!al) continue;
+      const v = wS(a, (mercLon(ox + (q + .5) * 256 / WXN, n) - W.lon0) / W.res, y); if (v == null) continue;
+      const val = v * sc, li = Math.max(0, Math.min(255, Math.round(val / V.top * 255))) * 3, o = (r * WXN + q) * 4;
+      px[o] = lut[li]; px[o + 1] = lut[li + 1]; px[o + 2] = lut[li + 2]; px[o + 3] = Math.round(al * V.alpha(val));
+    }
+  }
+  wxOffCtx.putImageData(img, 0, 0); ctx.imageSmoothingEnabled = true; ctx.drawImage(wxOff, 0, 0, t.width, t.height);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const arrows = V.k === 's' || V.k === 'g', sp = arrows ? 54 : 104, mg = 24;
+  for (let gy = Math.floor((oy - mg) / sp) * sp; gy <= oy + 256 + mg; gy += sp) {
+    const st = (Math.round(gy / sp) & 1) ? sp / 2 : 0;   // every other row shifted half a step
+    for (let gx = Math.floor((ox - mg - st) / sp) * sp + st; gx <= ox + 256 + mg; gx += sp) {
+      const lat = mercLat(gy, n), lon = mercLon(gx, n); if (wxMask(lat, lon) < .5) continue;
+      const [x, y] = wxXY(lat, lon);
+      if (arrows) { const vec = wxVec(f, x, y); if (!vec) continue; const g = V.k === 'g' ? wS(a, x, y) : null; wArrow(ctx, gx - ox, gy - oy, vec.u, vec.v, g != null ? g : vec.kt); continue; }
+      const v = wS(a, x, y); if (v == null) continue; const val = v * sc;
+      if (V.k === 'w') wLabel(ctx, gx - ox, gy - oy, `${Math.round(val)}′`);
+      else if (val >= 15) wLabel(ctx, gx - ox, gy - oy, `${Math.round(val / 10) * 10}%`);
+    }
+  }
+}
+const WindLayer = L.GridLayer.extend({
+  createTile(c) { const t = document.createElement('canvas'); t.width = t.height = 256 * DPR; paintWind(t, c); return t; },
+  repaint() { for (const k in this._tiles) { const tl = this._tiles[k]; if (tl && tl.el) paintWind(tl.el, tl.coords); } },
+});
+const windL = new WindLayer({ pane: 'wind', maxZoom: 17, tileSize: 256, attribution: 'Wind and seas: NWS forecast' });
+async function loadWind() {   // true when there's a forecast to show
+  let w;
+  try { w = await fetch('data/wind.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return !!W; }
+  if (!w || !w.t || !w.t.length || !w.s || (W && W.built === w.built)) return !!W;
+  w.cache = {}; w.T = w.t.map(s => Date.parse(s)); W = w;
+  const wv = wF('w', 0); W.wet = new Uint8Array(wv.length); for (let i = 0; i < wv.length; i++) W.wet[i] = wv[i] === 255 ? 0 : 1;
+  wxMasks.clear(); if (wxF != null && wxF >= W.t.length) wxF = null;
+  if (S.mode === 'wind') { windL.repaint(); wxUI(); legend(); }
+  return true;
+}
+function setWxF(i) {
+  if (!W) return; i = Math.max(0, Math.min(W.t.length - 1, i));
+  const was = wxLiveOn(); wxF = i === wxNowIdx() ? null : i;
+  windL.repaint(); wxUI(); legend(); wxRO();
+  if (wxLiveOn() !== was) { if (wxLiveOn()) { wxL.addTo(map); drawWx(); loadLive(); } else map.removeLayer(wxL); }
+}
+function wxStop() { if (wxPlayT) { clearInterval(wxPlayT); wxPlayT = null; } }
+function wxUI() {
+  const bar = $('#wxBar'), show = S.mode === 'wind' && !!W && !navTo && !measuring && $('#readout').hidden;
+  bar.hidden = !show; if (!show) { wxStop(); return; }
+  const f = wxFrame(), n = W.t.length, now = wxNowIdx(), sl = $('#wxSlider'), hrs = Math.round((W.T[f] - Date.now()) / 36e5);
+  sl.max = n - 1; sl.value = f;
+  const old = W.T[n - 1] < Date.now();
+  $('#wxLabel').textContent = `${wxWhen(W.T[f])}${f === now ? (old ? ' · old forecast' : ' · now') : hrs > 0 ? ` · in ${hrs < 48 ? hrs + ' h' : Math.round(hrs / 24) + ' days'}` : ` · ${-hrs} h ago`}`;
+  $('#wxPlay').textContent = wxPlayT ? '⏸' : '▶'; $('#wxPlay').setAttribute('aria-label', wxPlayT ? 'Pause' : 'Play the forecast');
+  $('#wxNow').disabled = f === now;
+  $$('#wxView button').forEach(b => b.classList.toggle('on', b.dataset.v === S.wxv));
+  const wpx = $('#wxDays').clientWidth;
+  if (W.daysFor !== `${W.built}|${wpx}` && wpx) {   // day names under the slider at each day's first frame: full where there's room, else two letters
+    const st = []; let last = '';
+    W.T.forEach((t, i) => { const p = laParts(new Date(t)); if (p.day !== last) { last = p.day; st.push({ x: i / (n - 1) * wpx, d: WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()] }); } });
+    if (st.length > 1 && st[1].x - st[0].x < 20) st.shift();   // a sliver of today: start with tomorrow
+    $('#wxDays').innerHTML = st.map((o, k) => { const room = (k + 1 < st.length ? st[k + 1].x : wpx) - o.x;
+      return room >= 30 ? `<span style="left:${o.x.toFixed(0)}px">${o.d}</span>` : room >= 19 ? `<span style="left:${o.x.toFixed(0)}px">${o.d.slice(0, 2)}</span>` : ''; }).join('');
+    W.daysFor = `${W.built}|${wpx}`;
+  }
+}
+function wxLegend() {
+  const V = WXV[S.wxv] || WXV.wind;
+  return `<div>${esc(V.title)}</div><div class="bar" style="background:${V.css}"></div><div class="ticks">${V.ticks.map(([v, l]) => `<span style="left:${(v / V.top * 100).toFixed(1)}%">${l}</span>`).join('')}</div>`
+    + (V.k === 'r' ? wxRainNote() : '')
+    + `<div class="fine">${V.k === 's' || V.k === 'g' ? 'Arrows point where the wind blows. ' : ''}NWS forecast · tap the water for that spot’s next 5 days</div>`;
+}
+function wxRainNote() {   // an empty rain map looks broken: say there's none, and when the next chance is
+  const top = f => { let m = 0; const a = wF('r', f); for (let i = 0; i < a.length; i++) if (W.wet[i] && a[i] !== 255 && a[i] > m) m = a[i]; return m * WSC.r; };   // over water only
+  const f = wxFrame(); if (top(f) >= 10) return '';
+  for (let i = f + 1; i < W.t.length; i++) { const m = top(i); if (m >= 20) return `<div class="lg">No rain expected now. Next chance: ${esc(wxWhen(W.T[i]))}, up to ${Math.round(m / 10) * 10}%.</div>`; }
+  return '<div class="lg">No rain over the water in the 5-day forecast.</div>';
+}
+$('#wxView').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; S.wxv = b.dataset.v; save(); windL.repaint(); wxUI(); legend(); };
+$('#wxSlider').addEventListener('input', e => { wxStop(); setWxF(+e.target.value); });
+$('#wxNow').onclick = () => { wxStop(); setWxF(wxNowIdx()); };
+$('#wxPlay').onclick = () => {
+  if (wxPlayT) { wxStop(); wxUI(); return; }
+  let f = wxFrame(); if (f >= W.t.length - 1) f = wxNowIdx() - 1;
+  wxPlayT = setInterval(() => { f++; if (f >= W.t.length) { wxStop(); wxUI(); return; } setWxF(f); }, 800);
+  setWxF(f + 1); f++;
+};
+new MutationObserver(() => wxUI()).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
+new MutationObserver(() => wxUI()).observe($('#routebar'), { attributes: true, attributeFilter: ['hidden'] });
+// the tap readout: this spot's forecast at the chosen time, and in Wind mode every frame from now on (tap one to show it on the map)
+let wxLL = null;
+function wxRow(ll) {
+  if (!W) return '';
+  const f = wxFrame(), p = wxPoint(ll, f); if (!p) return '';
+  const fogTxt = ['', 'patchy fog', 'areas of fog', 'widespread fog'][p.fog];
+  return `${p.kt < 1 ? '<strong>Calm</strong>' : `<b class="${wcls(p.kt)} wxbig">${windArrow(p.dir)}${Math.round(p.kt)} kn</b> from ${fromDir(p.dir)}`}${p.gust != null && p.gust > p.kt + 2 ? `, gusts ${Math.round(p.gust)}` : ''}`
+    + `${p.seas != null ? ` · seas ${p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)} ft` : ''}${p.rain != null && p.rain >= 20 ? ` · ☔ ${p.rain}% rain` : ''}${fogTxt ? ` · 🌫 ${fogTxt}` : ''}${p.storm ? ' · ⚡ thunderstorms possible' : ''}`
+    + `<br><span class="fine">NWS forecast for ${esc(wxWhen(W.T[f]))}${f === wxNowIdx() ? ' (now)' : ''}</span>`;
+}
+function wxStrip(ll) {
+  const from = Math.max(0, wxNowIdx() - (wxFrame() < wxNowIdx() ? wxNowIdx() - wxFrame() : 0)), cols = []; let last = '';
+  for (let i = from; i < W.t.length; i++) {
+    const p = wxPoint(ll, i); if (!p) continue;
+    const lp = laParts(new Date(W.T[i])), h = +lp.hour % 24, day = lp.day !== last ? WEEKDAY[new Date(Date.UTC(+lp.year, +lp.month - 1, +lp.day, 12)).getUTCDay()] : ''; last = lp.day;
+    cols.push(`<button type="button" class="fc${day && cols.length ? ' day' : ''}${i === wxFrame() ? ' sel' : ''}" data-wxf="${i}" aria-label="${esc(wxWhen(W.T[i]))}: ${Math.round(p.kt)} knots${p.seas != null ? `, seas ${Math.round(p.seas)} feet` : ''}">`
+      + `<div class="fd">${day || '&nbsp;'}</div><div class="ft">${(h % 12) || 12}${h < 12 ? 'a' : 'p'}</div><div class="fw ${wcls(p.kt)}">${p.kt >= 1 ? windArrow(p.dir) : ''}${Math.round(p.kt)}</div>`
+      + `<div class="fg">${p.gust != null ? 'g' + Math.round(p.gust) : '&nbsp;'}</div><div class="fv">${p.seas != null ? Math.round(p.seas) + '′' : '–'}</div>`
+      + `<div class="fp">${p.storm ? '⚡' : p.rain != null && p.rain >= 20 ? `${p.rain}%` : p.fog ? '🌫' : '&nbsp;'}</div></button>`);
+  }
+  return cols.length ? `<div class="fcstrip wxstrip"><div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">rain</div></div>${cols.join('')}</div>` : '';
+}
+function wxRO() {   // refresh the wind part of an open readout after the time changes
+  const el = $('#rdWx'); if (!el || !wxLL) return;
+  const row = $('#rdWxNow'); if (row) row.innerHTML = wxRow(wxLL);
+  $$('#rdWx .fc[data-wxf]').forEach(b => b.classList.toggle('sel', +b.dataset.wxf === wxFrame()));
+}
+function wxReadout(ll) {   // HTML for the readout (empty when there's no forecast here)
+  wxLL = ll; if (!W) return '';
+  const row = wxRow(ll); if (!row) return '';
+  if (S.mode !== 'wind') return `<dt>Wind</dt><dd id="rdWxNow">${row}</dd>`;
+  return `<div class="wxro" id="rdWx"><div id="rdWxNow">${row}</div>${wxStrip(ll)}</div>`;
+}
+function wxReadoutWire(r) {
+  r.querySelectorAll('#rdWx .fc[data-wxf]').forEach(b => b.onclick = () => { wxStop(); setWxF(+b.dataset.wxf); });
+  const sel = r.querySelector('#rdWx .fc.sel'), strip = r.querySelector('#rdWx .wxstrip');
+  if (sel && strip) strip.scrollLeft = Math.max(0, sel.offsetLeft - strip.offsetLeft - 60);
+}
+function wxAsForecast(ll) {   // the plan's fallback when the phone has no saved NWS point forecast (out of signal)
+  if (!W || !ll) return null; const wind = [], wave = [];
+  for (let i = 0; i < W.t.length; i++) { const p = wxPoint(ll, i); if (!p) continue; const dur = (W.T[i + 1] || W.T[i] + 108e5) - W.T[i];
+    wind.push([W.T[i], dur, p.kt * 1.852]); if (p.seas != null) wave.push([W.T[i], dur, p.seas / 3.28084]); }
+  return wind.length ? { wind, wave } : null;
+}
+
+// ---------- live bait at the bait barges (data/bait.json: Everingham Bros. Bait Co.'s report, read every 2 hours) ----------
+let BAIT = null;
+const baitL = L.layerGroup();
+async function loadBait() {
+  try { BAIT = await fetch('data/bait.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
+  renderBait(); drawBait();
+}
+const baitTxt = b => b.bait && b.bait.length ? b.bait.map(s => s.replace(/(\d)\s*-\s*(\d)/g, '$1–$2').replace(/\b(Sardines?|Anchov(y|ies)|Squid|Mackerel|Smelt|Queenfish|Herring)\b/gi, w => w.toLowerCase())).join(', ') : 'nothing listed';
+function baitWhen(b) {
+  const t = b.asofIso ? Date.parse(b.asofIso) : NaN; if (!Number.isFinite(t)) return b.asof || 'unknown time';
+  const age = Date.now() - t; return `${age > 18 * 3600e3 ? fmtStamp.format(t) : fmtClock.format(t)}${age > 48 * 3600e3 ? ' (old report: call first)' : ''}`;
+}
+const baitFor = port => BAIT && port ? (BAIT.barges || []).find(b => b.port === port.n) || null : null;
+function renderBait() {
+  const box = $('#baitBox'); if (!BAIT || !(BAIT.barges || []).length) { box.hidden = true; return; }
+  const port = SP.ports[S.port], here = baitFor(port), rest = BAIT.barges.filter(b => b !== here);
+  const row = (b, big) => `<div class="bait${big ? ' here' : ''}"><strong>${esc(b.name)}</strong>${big ? '<br>' : ': '}<span class="${big ? 'baitlist' : ''}">${esc(baitTxt(b))}</span> <span class="fine">as of ${esc(baitWhen(b))}</span></div>`;
+  $('#baitList').innerHTML = (here ? row(here, true) : `<p class="fine">${esc(port ? port.n : 'This harbor')} doesn’t post its bait online. The barges that do:</p>`) + rest.map(b => row(b, false)).join('');
+  $('#baitNote').innerHTML = `Bait can change many times a day, so what’s at the barge may differ from the report. From ${esc(BAIT.source)}; the barges are open around the clock, by boat only. `
+    + `<a href="${esc(BAIT.url)}" target="_blank" rel="noopener noreferrer">Bait report</a> · <a href="${esc(BAIT.insta)}" target="_blank" rel="noopener noreferrer">Instagram</a> · <a href="tel:+1${esc(BAIT.phone.replace(/\D/g, ''))}">Call ${esc(BAIT.phone)}</a>`;
+  box.hidden = false;
+}
+function drawBait() {
+  baitL.clearLayers(); if (!BAIT) return;
+  for (const b of BAIT.barges || []) {
+    const m = L.marker([b.lat, b.lon], { pane: 'marks', icon: L.divIcon({ className: 'baiticon', html: '<div class="bm">🦑</div>', iconSize: [30, 30], iconAnchor: [15, 15] }), keyboard: false, title: b.name });
+    m.on('click', e => { L.DomEvent.stopPropagation(e); toast(`🦑 ${b.name}: ${baitTxt(b)}, as of ${baitWhen(b)}. Bait can change during the day; boat access only.`, 7000); });
+    baitL.addLayer(m);
+  }
+}
 
 // ---------- tides at any station and time (NOAA CO-OPS, GMT) ----------
 const TIDE_ST = [['9410580', 'Newport Bay Entrance', 33.6033, -117.883], ['TWC0419', 'San Clemente', 33.4167, -117.6167], ['9410230', 'La Jolla', 32.8669, -117.2571],
@@ -2436,7 +2705,7 @@ async function load() {
     const opts = SP.ports.map((p, i) => `<option value="${i}">${esc(p.n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); if (S.wind) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks);
+    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks);
     document.body.dataset.ready = '1';
   } catch (e) {
     console.error(e); $('#stamp').textContent = 'Couldn’t load today’s data';
@@ -2461,7 +2730,7 @@ async function refreshData() {
       buildLines(); buildMarkers(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend(); fresh = true;
     }
   } catch (e) { ok = false; /* offline: keep what we have */ }
-  await Promise.all([loadNow(), loadCurrents(), loadAlerts()]);
+  await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait()]);
   return { fresh, ok };
 }
 // ↻ Refresh: everything new, right now. Home-screen apps have no reload button, and boats come back into signal after hours away.
@@ -2485,7 +2754,7 @@ function refreshAll() {
 }
 $$('[data-refresh]').forEach(b => b.onclick = () => refreshAll());
 // warnings every 10 minutes; live wind too when it's on screen
-setInterval(() => { if (document.visibilityState !== 'visible') return; loadAlerts(); if (S.wind || !$('#p-today').hidden) loadLive(true); }, 10 * 60000);
+setInterval(() => { if (document.visibilityState !== 'visible') return; loadAlerts(); if (wxLiveOn() || !$('#p-today').hidden) loadLive(true); }, 10 * 60000);
 setInterval(() => { if (document.visibilityState === 'visible' && D) refreshData(); }, 30 * 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && D && Date.now() - lastRefresh > 20 * 60000) refreshData(); });
 // a track that was recording when the app closed is saved, not lost
@@ -2506,7 +2775,7 @@ function fbDevice() {
   return `${dev}${ver ? ' ' + ver : ''}, ${how}`;
 }
 function fbContext() {
-  const mode = { chart: 'Chart', gray: 'Bottom', temps: 'Temps' }[S.mode] || S.mode, onTab = ($('.tabs button.on') || {}).textContent;
+  const mode = { chart: 'Chart', gray: 'Bottom', temps: 'Temps', wind: 'Wind' }[S.mode] || S.mode, onTab = ($('.tabs button.on') || {}).textContent;
   return { app_version: VERSION, device: `${fbDevice()}, ${innerWidth}×${innerHeight}`,
     screen: `${mode} map${sheetEl.dataset.state !== 'closed' && onTab ? `, ${onTab} tab open` : ''}`,
     data: (D ? `built ${D.built}` : 'not loaded') + (navigator.onLine === false ? ', offline' : '') };
