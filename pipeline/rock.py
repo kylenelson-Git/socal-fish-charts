@@ -87,6 +87,23 @@ SUB = {14: 2, 13: 3, 12: 4, 11: 6, 10: 8, 9: 8}   # samples per pixel side: the 
 RGB = (255, 106, 0)                        # the app's rock orange
 ALPHA = [0, 60, 80, 100, 120, 138, 154, 168, 180]   # 0-8 eighths rock
 COV_RES = 0.005                            # the readout's "is this in the state's map" grid (about 500 m)
+# Enclosed harbors and bays (south, west, north, east, closing radius in meters). Two uses:
+# 1. The state's surveys mostly stopped outside them; where its map does reach in (entrance channels, narrow basins) it is an
+#    interpolation from the shoreline's type, so bulkheads come out as thin rims of "hard". Those are dropped: inside each box,
+#    water the open sea can't reach without squeezing through a gap narrower than twice the radius reads as soft. The seaward
+#    side of the jetties and any reef outside stay; Los Angeles-Long Beach keeps its outer harbor (the gates are wide).
+# 2. The boxes go into rock.json, and the app leaves its own rough-texture shading out of them: in a harbor the depth survey's
+#    "rough bottom" is seawalls, docks and moored boats, and it used to outline every harbor in orange.
+HARBORS = [("Marina del Rey", 33.950, -118.470, 33.992, -118.425, 200), ("King Harbor", 33.832, -118.402, 33.856, -118.383, 200),
+           ("Los Angeles-Long Beach", 33.700, -118.300, 33.790, -118.130, 200), ("Alamitos and Anaheim bays", 33.705, -118.135, 33.775, -118.040, 200),
+           ("Newport Harbor", 33.585, -117.945, 33.665, -117.860, 200), ("Dana Point Harbor", 33.450, -117.715, 33.470, -117.683, 200),
+           ("Oceanside Harbor", 33.193, -117.412, 33.222, -117.378, 200), ("Agua Hedionda", 33.132, -117.348, 33.152, -117.298, 200),
+           ("Mission Bay", 32.752, -117.262, 32.802, -117.198, 200), ("San Diego Bay", 32.580, -117.250, 32.740, -117.080, 700),
+           ("Ensenada", 31.835, -116.645, 31.872, -116.600, 200)]
+# the app's no-texture boxes: the harbor waters only, pulled in from the open coast where a box above reaches past the jetties
+APP_BOXES = [[33.955, -118.462, 33.990, -118.428], [33.838, -118.400, 33.852, -118.388], [33.710, -118.290, 33.790, -118.135], [33.715, -118.125, 33.770, -118.045],
+             [33.593, -117.940, 33.660, -117.865], [33.455, -117.708, 33.466, -117.688], [33.200, -117.403, 33.218, -117.385], [33.136, -117.342, 33.150, -117.300],
+             [32.757, -117.252, 32.800, -117.200], [32.590, -117.238, 32.738, -117.085], [31.840, -116.640, 31.870, -116.605]]
 
 
 def merc(la, lo, z):
@@ -95,6 +112,31 @@ def merc(la, lo, z):
 
 def unmerc(x, y, z):
     n = 2 ** z; return np.degrees(np.arctan(np.sinh(np.pi * (1 - 2 * y / n)))), x / n * 360 - 180
+
+
+def enclosed(R, r0, c0, s_, w_, n_, e_, rad):
+    """Inside the box (plus a margin so the open sea is in the picture), turn hard pixels to soft where the water is cut off from the
+    sea: erode the water by `rad`, keep what still touches the picture's edge (the sea), grow it back by rad + 70 m; water beyond
+    that is enclosed. Returns how many pixels changed. R is edited in place."""
+    from scipy.ndimage import distance_transform_edt, label
+    pad = int((rad * 3 + 600) / PX)
+    xs, ys = albers(np.array([s_, s_, n_, n_]), np.array([w_, e_, w_, e_]))
+    a0, a1 = int((Y0 - ys.max()) / PX) - r0 - pad, int((Y0 - ys.min()) / PX) - r0 + pad; b0, b1 = int((xs.min() - X0) / PX) - c0 - pad, int((xs.max() - X0) / PX) - c0 + pad
+    a0, b0, a1, b1 = max(0, a0), max(0, b0), min(R.shape[0], a1), min(R.shape[1], b1)
+    sub = R[a0:a1, b0:b1]; water = sub > 0
+    if not water.any(): return 0
+    core = distance_transform_edt(water) > rad / PX                       # water farther than rad from land (or from the map's edge)
+    lb, n = label(core)
+    if not n: open_ = np.zeros_like(water)
+    else:
+        edge = np.unique(np.concatenate([lb[0], lb[-1], lb[:, 0], lb[:, -1]])); edge = edge[edge > 0]
+        open_ = np.isin(lb, edge)
+    reach = distance_transform_edt(~open_) <= (rad + 70) / PX if open_.any() else open_
+    shut = water & ~reach
+    # only inside the box itself (the margin is there for the sea, not to be edited)
+    inbox = np.zeros_like(water); inbox[pad:sub.shape[0] - pad, pad:sub.shape[1] - pad] = True
+    hit = shut & inbox & (sub == 1); sub[hit] = 2
+    return int(hit.sum())
 
 
 def main(tif):
@@ -106,6 +148,7 @@ def main(tif):
     xs, ys = albers(np.array([la0, la0, la1, la1]), np.array([lo0, lo1, lo0, lo1]))
     c0, c1 = int((xs.min() - X0) / PX) - 4, int((xs.max() - X0) / PX) + 4; r0, r1 = int((Y0 - ys.max()) / PX) - 4, int((Y0 - ys.min()) / PX) + 4
     R = T.region(r0, r1, c0, c1); print(f"state map, chart area: {R.shape[1]} x {R.shape[0]} pixels; rock {int((R == 1).sum()):,}, sand/mud {int((R == 2).sum()):,}")
+    for name, s_, w_, n_, e_, rad in HARBORS: print(f"{name}: {enclosed(R, r0, c0, s_, w_, n_, e_, rad):,} rim pixels dropped")
     def look(la, lo):
         la, lo = np.broadcast_arrays(la, lo); x, y = albers(la, lo); c = ((x - X0) / PX).astype(np.int64) - c0; r = ((Y0 - y) / PX).astype(np.int64) - r0
         ok = (r >= 0) & (r < R.shape[0]) & (c >= 0) & (c < R.shape[1]); v = np.zeros(la.shape, np.uint8); v[ok] = R[r[ok], c[ok]]; return v
@@ -143,7 +186,7 @@ def main(tif):
     size = sum(os.path.getsize(os.path.join(dp, fn)) for dp, _, fns in os.walk(out) for fn in fns)
     meta = {"v": 1, "src": "California Department of Fish and Wildlife, Predicted Nearshore Benthic Substrates of California [ds3091], CC BY 4.0",
             "note": "Hard bottom from seafloor roughness in the state's multibeam surveys; near the beach, interpolated. Not for navigation.",
-            "z": [min(ZOOMS), max(ZOOMS)], "t": {str(z): sorted(v) for z, v in have.items()},
+            "harbors": APP_BOXES, "z": [min(ZOOMS), max(ZOOMS)], "t": {str(z): sorted(v) for z, v in have.items()},
             "cov": {"lat0": la0, "lon0": lo0, "res": COV_RES, "nx": nx, "ny": ny, "bits": base64.b64encode(bits.tobytes()).decode()},
             "test": "tools/rock_test.py: against 950 NOAA chart bottom samples in these waters, this map finds rock at 38-52% of rock samples "
                     "(the app's texture shading 15-25%) and calls rock at 8-13% of sand/mud samples (5-11%): balanced accuracy 65-69% vs 55-57%"}

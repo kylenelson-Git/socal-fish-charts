@@ -123,9 +123,9 @@ async def run():
         check("relief_as_jpeg", relief_reqs and all("format=jpg" in u for u in relief_reqs), relief_reqs[:1])
         # location goes through the native plugin (no web view prompt), and the blue dot shows up
         await pg.click("#btnLocate"); await pg.wait_for_timeout(2500)
-        check("location_via_native_plugin", "Geolocation.watchPosition" in calls and await pg.locator(".me").count() == 1, calls[-5:])
+        check("location_via_native_plugin", "Geolocation.watchPosition" in calls and await pg.locator(".boat").count() == 1, calls[-5:])
         await pg.click("#btnLocate"); await pg.wait_for_timeout(500)
-        check("location_stops", "Geolocation.clearWatch" in calls and await pg.locator(".me").count() == 0)
+        check("location_stops", "Geolocation.clearWatch" in calls and await pg.locator(".boat").count() == 0)
         await pg.screenshot(path=str(SHOTS / "1_open.png"))
 
         # 2. Save offline without a service worker

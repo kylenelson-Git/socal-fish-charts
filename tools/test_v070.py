@@ -81,7 +81,7 @@ async def run():
         check("sat_tiles_drawn", tiles >= 4, tiles)
         await pg.screenshot(path=str(SHOTS / "satellite.png"))
         await pg.click("#modes [data-mode=gray]"); await pg.wait_for_timeout(800); reqs.clear()
-        await pg.evaluate(VIEW % (32.80, -117.30, 13)); await pg.wait_for_timeout(2000)
+        await pg.evaluate(VIEW % (32.80, -117.30, 12)); await pg.wait_for_timeout(2000)   # from 13 in, Bottom shows photos on land only (tools/test_v093.py)
         check("no_photos_in_bottom", not [u for u in reqs if "nationalmap" in u])
 
         # v0.7.2 Temps bar: temperature or water color, best guess or the latest satellite day, and where the map comes from

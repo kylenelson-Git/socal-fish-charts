@@ -133,7 +133,15 @@ table.buoys .n { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .lbl { background: rgba(255, 255, 255, .92); border: 0; border-radius: 6px; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); color: #0e1726; font-size: 12px; padding: 1px 5px; }
 .lbl::before { display: none; }
 .buoytag { background: #0b2239; color: #fff; border-radius: 6px; font: 600 12px/1 system-ui, sans-serif; padding: 4px 5px; white-space: nowrap; border: 1px solid #fff; }
-.me { width: 18px; height: 18px; border-radius: 9px; background: #1d6fe0; border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(29, 111, 224, .35); }
+/* your boat: a red arrow with a white rim (a dot when stopped), and a slow pulse */
+.boat { pointer-events: none; }
+.boat svg { position: absolute; left: 0; top: 0; width: 44px; height: 44px; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); }
+.boat .arrow { fill: #e8112d; stroke: #fff; stroke-width: 3.2; stroke-linejoin: round; paint-order: stroke; display: none; }
+.boat .dot { fill: #e8112d; stroke: #fff; stroke-width: 4; }
+.boat.moving .arrow { display: block; } .boat.moving .dot { display: none; }
+.boat .pulse { position: absolute; left: 0; top: 0; width: 44px; height: 44px; box-sizing: border-box; border-radius: 50%; border: 3px solid #e8112d; opacity: 0; animation: boatpulse 2.4s ease-out infinite; }
+@keyframes boatpulse { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(1.45); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .boat .pulse { animation: none; } }
 
 /* ---------- v0.2: depth tools, crosshair, routes, tracks, tides, mark icons ---------- */
 .recpill { margin-left: auto; min-height: 36px; padding: 4px 12px; border: 0; border-radius: 18px; background: #d61f45; color: #fff; font-size: 13px; font-weight: 700;

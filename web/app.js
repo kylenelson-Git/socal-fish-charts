@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.2';
+const VERSION = '0.9.3';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -193,13 +193,48 @@ const SatLayer = L.TileLayer.extend({
 });
 const satL = new SatLayer(CFG.esriKey ? CFG.satEsri + encodeURIComponent(CFG.esriKey) : CFG.satUSGS, { pane: 'sat', tileSize: 256, minZoom: 10, maxZoom: 17,
   maxNativeZoom: CFG.esriKey ? 17 : 16, crossOrigin: true, attribution: CFG.esriKey ? 'Imagery: Esri, Maxar, Earthstar Geographics' : 'Imagery: USGS The National Map (USDA NAIP)' });
-if (NATIVE) for (const l of [relief, chart, satL]) l.on('tileunload', e => { if (e.tile._blob) { URL.revokeObjectURL(e.tile._blob); e.tile._blob = null; } });
+// Photos on land when zoomed in (Bottom view, zoom 13 and closer): the same aerial photos, but only where NOAA's depth survey says
+// land, so harbors, jetties, piers and launch ramps look like themselves instead of a dark blur. The water keeps the bottom map.
+// The depth tile comes first: a tile with no land in it never asks for a photo.
+const LandLayer = SatLayer.extend({
+  createTile(c, done) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    SFCDepth.get(c.z, c.x, c.y).then(g => {
+      const M = 258, land = new Uint8Array(M * M); let any = false;
+      for (let i = 0; i < M * M; i++) if (g[i] > 0) { land[i] = 1; any = true; }   // above the waterline (missing data reads -32768)
+      if (!any) { done(null, cv); return; }
+      const img = new Image(); img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const x2 = cv.getContext('2d', { willReadFrequently: true }); x2.drawImage(img, 0, 0, 256, 256);
+          const d = x2.getImageData(0, 0, 256, 256), p = d.data;
+          for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+            const i = (y * 256 + x) * 4;
+            if (p[i] > 247 && p[i + 1] > 247 && p[i + 2] > 247) { p[i + 3] = 0; continue; }   // no photo here
+            let a = 0; for (let dy = 0; dy <= 2; dy++) for (let dx = 0; dx <= 2; dx++) a += land[(y + dy) * M + x + dx];   // 3x3 around the pixel: a soft shoreline
+            p[i + 3] = a >= 9 ? 255 : Math.round(a * 255 / 9);
+          }
+          x2.putImageData(d, 0, 0); done(null, cv);
+        } catch (e) { done(e, cv); }
+      };
+      img.onerror = () => done(new Error('tile'), cv);
+      if (NATIVE) fetch(this.getTileUrl(c), { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+        .then(b => { img.src = cv._blob = URL.createObjectURL(b); }).catch(e => done(e, cv));
+      else img.src = this.getTileUrl(c);
+    }, e => done(e, cv));
+    return cv;
+  },
+});
+const LAND_Z = 13;
+const landL = new LandLayer(CFG.esriKey ? CFG.satEsri + encodeURIComponent(CFG.esriKey) : CFG.satUSGS, { pane: 'sat', tileSize: 256, minZoom: LAND_Z, maxZoom: 17,
+  maxNativeZoom: 16, crossOrigin: true, attribution: CFG.esriKey ? 'Imagery: Esri, Maxar, Earthstar Geographics' : 'Imagery: USGS The National Map (USDA NAIP)' });
+if (NATIVE) for (const l of [relief, chart, satL, landL]) l.on('tileunload', e => { if (e.tile._blob) { URL.revokeObjectURL(e.tile._blob); e.tile._blob = null; } });
 relief.addTo(map); chart.addTo(map);
 
 // ---------- state ----------
 const S = Object.assign({ mode: 'gray', tone: 'color', contrast: 1.5, chartOp: .7, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, places: true, crew: true, legMini: false, curLast: 'now', wxCur: false }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, places: true, crew: true, landPhoto: true, legMini: false, curLast: 'now', wxCur: false }, store.get('state', {}));
 const save = () => store.set('state', S);
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }   // v0.7: gray was only ever the default; dark was a choice, so it stays
 let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { spots: [], ports: [] };
@@ -265,11 +300,13 @@ function fillDepth(t, g, z, temps, c) {
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) a += R[Math.min(255, Math.max(0, y + dy)) * 256 + Math.min(255, Math.max(0, x + dx))];
       Rs[y * 256 + x] = a / 9; }
   }
-  let CV = null;   // in the state's mapped waters the rock layer (its seafloor map) shows rock instead of the texture
-  if (Rs && ROCK && c && ROCK.box.intersects(L.latLngBounds(map.unproject([c.x * 256, (c.y + 1) * 256], z), map.unproject([(c.x + 1) * 256, c.y * 256], z)))) {
+  let CV = null;   // no texture shading in the state's mapped waters (its seafloor map shows the rock there) or inside enclosed harbors
+  const tb = Rs && ROCK && c ? L.latLngBounds(map.unproject([c.x * 256, (c.y + 1) * 256], z), map.unproject([(c.x + 1) * 256, c.y * 256], z)) : null;
+  if (tb && (ROCK.box.intersects(tb) || ROCK.harbors.some(h => tb.intersects([[h[0], h[1]], [h[2], h[3]]])))) {
     const n = 256 * 2 ** z, lat = new Float64Array(256), lon = new Float64Array(256); CV = new Uint8Array(65536); let anyc = false;
     for (let i = 0; i < 256; i++) { lat[i] = Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * 256 + i + .5) / n))) * 180 / Math.PI; lon[i] = (c.x * 256 + i + .5) / n * 360 - 180; }
-    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) if (rockCov(lat[y], lon[x])) { CV[y * 256 + x] = 1; anyc = true; }
+    const hb = ROCK.harbors.filter(h => tb.intersects([[h[0], h[1]], [h[2], h[3]]]));
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) if (rockCov(lat[y], lon[x]) || hb.some(h => lat[y] >= h[0] && lat[y] <= h[2] && lon[x] >= h[1] && lon[x] <= h[3])) { CV[y * 256 + x] = 1; anyc = true; }
     if (!anyc) CV = null;
   }
   const SL = steep ? DL.slope(g, pxMeters(z, 33)) : null;   // steep edges and drop-offs: slope in degrees
@@ -357,6 +394,7 @@ async function loadRock() {
     const r = await fetch('data/rock.json').then(x => { if (!x.ok) throw new Error(x.status); return x.json(); });
     const b = atob(r.cov.bits), bits = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) bits[i] = b.charCodeAt(i);
     r.has = new Set(); for (const [z, list] of Object.entries(r.t)) for (const [x, y] of list) r.has.add(`${z}/${x}/${y}`);
+    r.harbors = Array.isArray(r.harbors) ? r.harbors : [];   // enclosed harbors: no rough-texture shading inside (seawalls, docks and boats fool it)
     r.cov.b = bits; r.box = L.latLngBounds([r.cov.lat0, r.cov.lon0], [r.cov.lat0 + r.cov.ny * r.cov.res, r.cov.lon0 + r.cov.nx * r.cov.res]); ROCK = r;
   } catch (e) { ROCK = null; return; }
   depthSig = null; apply(); legend();   // the texture shading redraws without the state's waters
@@ -367,6 +405,7 @@ function rockCov(lat, lon) {   // is this spot in the state's map (rock or sand/
   if (i < 0 || j < 0 || i >= c.ny || j >= c.nx) return false;
   const k = i * c.nx + j; return ((c.b[k >> 3] >> (7 - (k & 7))) & 1) === 1;
 }
+const inHarbor = (lat, lon) => !!ROCK && ROCK.harbors.some(h => lat >= h[0] && lat <= h[2] && lon >= h[1] && lon <= h[3]);
 const rockUrl = (z, x, y) => new URL(`tiles/rock/${z}/${x}/${y}.png`, location.href).href;
 const RockLayer = L.TileLayer.extend({   // only asks for tiles that have rock in them (the list is in rock.json)
   createTile(c, done) {
@@ -631,6 +670,9 @@ function apply() {
   rp.classList.toggle('gray', S.tone === 'gray' && !sat && !wx); rp.classList.toggle('dark', S.tone === 'dark' && !sat && !wx);
   rp.classList.toggle('wx', wx && S.tone !== 'dark'); rp.classList.toggle('wxd', wx && S.tone === 'dark');
   if (sat && !map.hasLayer(satL)) satL.addTo(map); if (!sat && map.hasLayer(satL)) map.removeLayer(satL);
+  const wantLand = S.mode === 'gray' && S.landPhoto !== false && S.tone !== 'dark';   // Bottom view: photos on land from zoom 13
+  if (wantLand && !map.hasLayer(landL)) landL.addTo(map); if (!wantLand && map.hasLayer(landL)) map.removeLayer(landL);
+  if (wantLand && landL.getContainer()) landL.getContainer().style.filter = S.tone === 'gray' ? 'grayscale(1) brightness(1.15)' : 'brightness(1.18) saturate(1.1)';   // the chart is multiplied over them
   rp.style.setProperty('--c', S.contrast);
   const cp = map.getPane('chart'), over = S.mode !== 'chart';
   cp.classList.toggle('blend', over && (S.tone !== 'dark' || sat)); cp.classList.toggle('blend-dark', over && S.tone === 'dark' && !sat);
@@ -669,7 +711,7 @@ function apply() {
   $('#chartOp').value = S.chartOp; $('#chartOpOut').textContent = `${Math.round(S.chartOp * 100)}%`;
   $('#ovOp').value = S.ovOp; $('#ovOpOut').textContent = `${Math.round(S.ovOp * 100)}%`;
   $('#stretch').checked = S.stretch;
-  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
+  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lLand', 'landPhoto'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
   for (const k of ['dMin', 'dMax', 'dShallowFt', 'tMin', 'tMax']) if (document.activeElement !== $('#' + k)) $('#' + k).value = S[k];
   for (const b of ['#hideBtn', '#hideBtn2']) $(b).textContent = S.hide ? 'Show my stuff' : 'Hide my stuff';
   $('#btnCross').classList.toggle('on', S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
@@ -936,14 +978,16 @@ function startTrack() {
   rec.line = L.polyline([], { pane: 'trk', color: '#ff7a1a', weight: 3.6, interactive: false }).addTo(map);
   rec.watch = navigator.geolocation.watchPosition(onFix, err => {
     if (err.code === 1) { toast('Location is blocked for this site in your settings.', 4000); stopTrack(); } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
-  rec.tick = setInterval(trackUI, 1000); wakeOn(); trackUI();
-  toast('Recording. Keep the app open: the screen stays on.', 4000);
+  rec.tick = setInterval(trackUI, 1000); wakeOn(); trackUI(); userMoved = 0;
+  if (lastFix && Date.now() - lastFix.t < 120000) boatFix('track', lastFix.ll, 30, null, null, true);   // the boat shows right away where it was last seen
+  toast('Recording. The red arrow is your boat. Keep the app open: the screen stays on.', 4500);
 }
 function onFix(p) {
   if (!rec) return;
-  const c = p.coords; if (c.accuracy > 60) return;
-  const now = Date.now(), ll = L.latLng(c.latitude, c.longitude), last = rec.pts[rec.pts.length - 1], tsec = Math.round((now - rec.start) / 1000);
-  const kn = c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null; rec.lastKn = kn;
+  const c = p.coords, now = Date.now(), ll = L.latLng(c.latitude, c.longitude), kn = c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null;
+  if (c.accuracy <= 300) boatFix('track', ll, c.accuracy, kn, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, true);   // the boat shows even while the fix is too rough to add to the line
+  if (c.accuracy > 60) return;
+  const last = rec.pts[rec.pts.length - 1], tsec = Math.round((now - rec.start) / 1000); rec.lastKn = kn;
   if (last) { const d = map.distance([last[0], last[1]], ll); if (d < 8 && tsec - last[2] < 30) return; rec.dist += d / 1852; }
   rec.pts.push([+ll.lat.toFixed(6), +ll.lng.toFixed(6), tsec, kn != null ? +kn.toFixed(1) : null]); lastFix = { ll, t: now };
   rec.line.addLatLng(ll); rec.casing.addLatLng(ll);
@@ -961,7 +1005,7 @@ function saveTrack(t) {
 function stopTrack() {
   if (!rec) return;
   navigator.geolocation.clearWatch(rec.watch); clearInterval(rec.tick); const r0 = rec; rec = null; wakeOff(); rec = r0;
-  map.removeLayer(rec.line); map.removeLayer(rec.casing);
+  map.removeLayer(rec.line); map.removeLayer(rec.casing); boatDone('track');
   if (rec.pts.length >= 2) { const tr = saveTrack(rec); shown.tracks.add(tr.id); toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm`); }
   else toast('Track too short to save.');
   store.set('trackLive', null); rec = null; $('#recPill').classList.remove('confirm'); trackUI(); renderMine(); drawSaved();
@@ -1059,21 +1103,46 @@ async function plotterSend(kind) {
 $('#plotGpx').onclick = () => plotterSend('gpx'); $('#plotKml').onclick = () => plotterSend('kml');
 $('#copyMarks').onclick = () => copy(marks.map(m => `${m.name}: ${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}`).join('\n') || 'No marks yet');
 
+// ---------- your boat on the map ----------
+// One marker for everything that follows the GPS (the locate button, track recording, Go to): a red arrow with a white rim, like a
+// plotter's boat, big enough to pick out on a phone in the sun, with a slow pulse. It points the way the boat is moving; stopped
+// or drifting (under about 1 knot) it's a round dot. A faint ring shows how sure the GPS is. While it's being followed the map
+// keeps it on screen, unless the fisherman has just dragged the map somewhere else.
+const boatUsers = new Set();
+let boatM = null, boatAcc = null, boatPrev = null, userMoved = 0;
+map.on('dragstart', () => { userMoved = Date.now(); });
+function boatFix(who, ll, acc, sog = null, cog = null, follow = false) {   // sog in knots, cog in degrees true; either may be unknown
+  boatUsers.add(who);
+  if ((sog == null || cog == null) && boatPrev) { const dts = (Date.now() - boatPrev.t) / 1000, d = map.distance(boatPrev.ll, ll);   // work it out from the last fix
+    if (dts > 1 && d > 6) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(boatPrev.ll, ll); } }
+  if (!boatPrev || map.distance(boatPrev.ll, ll) > 6 || Date.now() - boatPrev.t > 20000) boatPrev = { ll, t: Date.now() };
+  const moving = sog != null && sog >= .8 && sog < 70 && cog != null && !Number.isNaN(cog);
+  if (!boatM) {
+    boatAcc = L.circle(ll, { pane: 'marks', radius: 1, color: '#e8112d', weight: 1, opacity: .55, fillOpacity: .07, interactive: false }).addTo(map);
+    boatM = L.marker(ll, { pane: 'marks', interactive: false, keyboard: false, zIndexOffset: 2000, icon: L.divIcon({ className: 'boat', iconSize: [44, 44], iconAnchor: [22, 22],
+      html: '<i class="pulse"></i><svg viewBox="-22 -22 44 44" aria-hidden="true"><path class="arrow" d="M0-18 12 14 0 7-12 14Z"/><circle class="dot" r="9"/></svg>' }) }).addTo(map);
+  }
+  boatM.setLatLng(ll); boatAcc.setLatLng(ll).setRadius(Math.max(1, Math.min(acc || 1, 2000)));
+  const el = boatM.getElement(); if (el) { el.classList.toggle('moving', moving); if (moving) el.querySelector('svg').style.transform = `rotate(${Math.round(cog)}deg)`; el.dataset.cog = moving ? Math.round(cog) : ''; }
+  if (follow && Date.now() - userMoved > 20000 && !map.getBounds().pad(-.18).contains(ll)) map.panTo(ll, { animate: true });
+}
+function boatDone(who) {
+  boatUsers.delete(who); if (boatUsers.size) return;
+  for (const l of [boatM, boatAcc]) if (l) map.removeLayer(l); boatM = boatAcc = boatPrev = null;
+}
 // ---------- GPS ----------
-let watch = null, me = null, meAcc = null, firstFix = true;
+let watch = null, firstFix = true;
 $('#btnLocate').onclick = () => {
   const btn = $('#btnLocate');
-  if (watch != null) { navigator.geolocation.clearWatch(watch); watch = null; btn.classList.remove('on'); if (me) { map.removeLayer(me); map.removeLayer(meAcc); me = null; } return; }
+  if (watch != null) { navigator.geolocation.clearWatch(watch); watch = null; btn.classList.remove('on'); boatDone('locate'); return; }
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
   btn.classList.add('on'); firstFix = true; toast('Finding your position…');
   watch = navigator.geolocation.watchPosition(p => {
-    const ll = L.latLng(p.coords.latitude, p.coords.longitude);
-    if (!me) { meAcc = L.circle(ll, { pane: 'marks', radius: p.coords.accuracy, color: '#1d6fe0', weight: 1, fillOpacity: .12, interactive: false }).addTo(map);
-      me = L.marker(ll, { pane: 'marks', icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(map); }
-    else { me.setLatLng(ll); meAcc.setLatLng(ll).setRadius(p.coords.accuracy); }
+    const ll = L.latLng(p.coords.latitude, p.coords.longitude), c = p.coords;
+    boatFix('locate', ll, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, !firstFix);
     if (p.coords.accuracy < 100) lastFix = { ll, t: Date.now() };
     if (firstFix) { map.setView(ll, Math.max(map.getZoom(), 12)); firstFix = false; const kn = p.coords.speed != null ? ` · ${(p.coords.speed * 1.94384).toFixed(1)} kn` : ''; toast(`You’re here (±${Math.round(p.coords.accuracy)} m)${kn}`); }
-  }, err => { toast(err.code === 1 ? 'Location is blocked for this site in your settings.' : 'Couldn’t get a GPS fix.'); btn.classList.remove('on'); watch = null; },
+  }, err => { toast(err.code === 1 ? 'Location is blocked for this site in your settings.' : 'Couldn’t get a GPS fix.'); btn.classList.remove('on'); watch = null; boatDone('locate'); },
   { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 };
 
@@ -1102,6 +1171,8 @@ $('#btnOffline').onclick = async () => {
       for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([DL.tileUrl(z, x, y), 'depth']);
     }
     if (S.mode !== 'temps') jobs.push(...rockJobs(b, z));
+    if (map.hasLayer(landL) && z >= LAND_Z && z <= 16) { const p1 = map.project(b.getNorthWest(), z).divideBy(256).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(256).floor();
+      for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([landL.getTileUrl({ x, y, z }), 'sat']); }
   }
   if (jobs.length > 1500) { toast(`That’s ${jobs.length} map tiles. Zoom in a little and save in pieces (1,500 max).`, 4500); return; }
   const btn = $('#btnOffline'), mb = jobsMB(jobs);
@@ -1381,7 +1452,9 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.2', ['👥 Crews: a private group for your fishing buddies. Tap the water and 👥 Tell my crew to send a hot bite or a spot; it shows on their map and in Mine › Crews. Scrambled on your phone before it leaves, so not even our server can read it. Make one in Mine › Crews and send the invite link.']],
+  const NEWS = [['0.9.3', ['🔴 Your boat is easy to see now: a big red arrow that points the way you’re moving (a dot when stopped). It shows as soon as you record a track or use Go to, and the map keeps it on screen.',
+      '🛰️ Harbors look like harbors: zoom in on the coast in Bottom view and the land shows aerial photos (streets, docks, jetties, launch ramps) while the water keeps the bottom map. The orange outlines around harbor walls are gone. Layers can turn the photos off.']],
+    ['0.9.2', ['👥 Crews: a private group for your fishing buddies. Tap the water and 👥 Tell my crew to send a hot bite or a spot; it shows on their map and in Mine › Crews. Scrambled on your phone before it leaves, so not even our server can read it. Make one in Mine › Crews and send the invite link.']],
     ['0.9.1', ['🪨 Rock near shore now comes from the state’s seafloor survey map, so reefs and kelp-bed rock show from Malibu to the border and around the islands, even zoomed out. Tap a spot for rock or sand. Checked against NOAA’s charted bottom samples, it finds twice as much of the charted rock as the old shading did.']],
     ['0.9.0', ['🌬️ Upwelling ahead: when the NWS forecasts 3 days of NW wind strong enough to pull cold water up along the coast, Today says so (and the Temps bar, for a strong one). Two years of buoys show the coast cools about 1.5°F during wind like that.']],
     ['0.8.9', ['🟢 Water color sees through more cloud: NOAA’s afternoon satellites now fill the spots the morning Sentinel-3 pass lost to the marine layer, matched to Sentinel-3’s level. Near the coast, the newest look is often days fresher.']],
@@ -1540,6 +1613,7 @@ $('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) { 
 $('#lBait').onchange = e => { S.bait = e.target.checked; apply(); };
 $('#lPlaces').onchange = e => { S.places = e.target.checked; save(); drawPlaces(); };
 $('#lCrew').onchange = e => { S.crew = e.target.checked; save(); drawCrew(); };
+$('#lLand').onchange = e => { S.landPhoto = e.target.checked; apply(); if (S.landPhoto && S.mode !== 'gray') toast('Land photos show in the Bottom view when you zoom in on the coast.', 3500); };
 // ---------- towns and piers along the coast (data/places.json: NOAA's charts, built by pipeline/places.py) ----------
 // Big and landmark towns from zoom 8, the rest from 10, piers from 11. Labels that would overlap one already placed are
 // left out (the bigger towns go first), so the coast never turns into a pile of names.
@@ -1873,10 +1947,26 @@ function breakNm(ll, brk) {   // distance to the nearest temperature break, in n
 }
 const planDepthFt = c => { const m = /(\d[\d,]*)(?:\s*[–-]\s*[\d,]+)?\s*(fm|fathom|ft|feet)?/i.exec(c.dep || '');   // "114–116 ft", "≈279 fm", "209 fm top": fathoms are 6 ft
   if (m) return +m[1].replace(/,/g, '') * (/^f(m|athom)/i.test(m[2] || '') ? 6 : 1); const d = depth ? depth(c.lat, c.lon) : null; return d == null ? null : d * 3.28084; };
-function planSpots(x) {   // spots and marks within range, scored for this fish
+// Wrecks and artificial reefs on NOAA's chart (data/structure.json) are places to fish too: public knowledge, and near some harbors
+// the only named structure a short run reaches. One per half mile, none in a harbor or under 15 ft, none already a spot or a mark.
+function planCharted(known) {
+  if (!STRUCT || !STRUCT.items) return [];
+  const out = [];
+  for (const r of STRUCT.items) {
+    if (r[0] !== 'reef' && r[0] !== 'wreck' && r[0] !== 'wreck!') continue;
+    const ll = L.latLng(r[1], r[2]); if (inHarbor(r[1], r[2])) continue;
+    const dm = depth ? depth(r[1], r[2]) : null, ft = r[4] != null ? r[4] : dm != null ? Math.round(dm * 3.28084) : null; if (ft != null && ft < 15) continue;
+    if (known.some(k => nmBetween(ll, L.latLng(k.lat, k.lon)) < .25) || out.some(k => { const d = nmBetween(ll, L.latLng(k.lat, k.lon)); return d < .5 || (r[3] && k.raw === r[3] && d < 3); })) continue;   // one entry for a reef charted in several pieces
+    const kind = r[0] === 'reef' ? 'artificial reef' : 'wreck', n = r[3] ? `${r[3]}${new RegExp(kind.split(' ').pop(), 'i').test(r[3]) ? '' : ` (${kind})`}` : `Charted ${kind}`;
+    out.push({ n, lat: r[1], lon: r[2], dep: ft != null ? `${ft} ft` : null, txt: `${r[3] || ''} ${kind} ${r[0] === 'reef' ? 'reef rock' : ''}`, chart: true, raw: r[3] || '', spot: { n, s: n } });
+  }
+  return out;
+}
+function planSpots(x) {   // spots, marks and charted structure within range, scored for this fish
   const F = x.F, out = [];
-  const list = [...visibleSpots().map(sp => ({ n: sp.n, lat: sp.lat, lon: sp.lon, dep: sp.dep, txt: `${sp.n} ${sp.note || ''}`, spot: sp })),
+  const known = [...visibleSpots().map(sp => ({ n: sp.n, lat: sp.lat, lon: sp.lon, dep: sp.dep, txt: `${sp.n} ${sp.note || ''}`, spot: sp })),
     ...marks.map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, txt: `${m.name || ''} ${(TYPES[m.type] || TYPES.pin)[1]}`, mine: true, spot: { n: m.name || 'Mark', s: m.name || 'Mark' } }))];
+  const list = known.concat(planCharted(known));
   for (const c of list) {
     const ll = L.latLng(c.lat, c.lon), nm = nmBetween(x.harbor, ll); if (nm > x.range) continue;
     if (MPAS && mpaAt(ll)) continue;   // no-fishing reserves
@@ -1897,6 +1987,7 @@ function planSpots(x) {   // spots and marks within range, scored for this fish
     const near = x.log.filter(e => nmBetween(L.latLng(e.lat, e.lon), ll) < 1).reduce((n, e) => n + (e.count || 1), 0);
     if (near) { sc += Math.min(1, near * .25); why.push(`you’ve logged ${near} here`); }
     if (c.mine) sc += .2;
+    if (c.chart) { sc -= .15; why.push('on NOAA’s chart'); }   // a named spot or one of their own marks wins a tie
     out.push({ ...c, ll, nm, t, cd, sc: sc - nm / x.range * .4, why });
   }
   if (F.pel && x.brk && x.temp) {   // open-water fish: the best stretch of temperature break within range is a spot of its own
@@ -1979,7 +2070,7 @@ async function makePlan() {
   if (fishSel === 'best') {   // every fish in season, scored at its best spot within range; fish they log often get a small nudge
     const scored = Object.keys(FISH).filter(n => inSeason(FISH[n]) && !(FISH[n].closed && FISH[n].closed(day)))
       .map(n => { const c = ctxFor(n), sp = planSpots(c)[0]; return sp ? { n, sc: sp.sc + Math.min(.6, c.log.length * .05) } : null; }).filter(Boolean).sort((a, b) => b.sc - a.sc);
-    if (!scored.length) { $('#planOut').innerHTML = `<p class="fine">Nothing in season scores within ${range} nm. Try a longer run.</p>`; return; }
+    if (!scored.length) { $('#planOut').innerHTML = `<p class="fine">No spots for what’s in season within ${range} nm. Try a longer run, or save your own spots (tap the map, then Mark it): the plan uses them.</p>`; return; }
     pick = scored[0].n; alts = scored.slice(1, 3).map(x => x.n);
   }
   const ctx = ctxFor(pick), all = planSpots(ctx), spots = all.slice(0, 3);
@@ -2009,7 +2100,7 @@ function renderPlan(P) {
   when.push(`Moon: ${esc(P.mo.name)}, ${Math.round(P.mo.lit * 100)}% lit.`);
   const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
-  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run${x.mine ? ' · your spot' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '⚠️ ' : ''}Forecast there: ${Math.round(x.wx.lo)}–${Math.round(x.wx.hi)} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : ''}</div>` : ''}</li>`).join('')}</ol>`
+  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run${x.mine ? ' · your spot' : x.chart ? ' · charted' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '⚠️ ' : ''}Forecast there: ${Math.round(x.wx.lo)}–${Math.round(x.wx.hi)} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : ''}</div>` : ''}</li>`).join('')}</ol>`
     : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. Try a longer run or another fish.</p>`));
   if (pt) {
     const bits = []; if (pt.sst) bits.push(`${pt.sst[0].toFixed(0)}–${pt.sst[2].toFixed(0)}°F water`); if (pt.cur.length) bits.push(`${pt.cur[0][0]} current`);
@@ -2364,7 +2455,7 @@ const WindLayer = L.GridLayer.extend({
 const windL = new WindLayer({ pane: 'wind', maxZoom: 17, tileSize: 256, attribution: 'Wind and seas: NWS forecast' });
 // iPhones count a canvas's memory until it's garbage-collected, and past a cap new canvases come up blank: whole squares of a
 // layer go missing. Emptying each tile's canvas as Leaflet drops it gives that memory back right away.
-for (const lyr of [water, depthL, curL, windL, satL]) lyr.on('tileunload', e => { const t = e.tile; if (t && t.getContext) t.width = t.height = 0; });
+for (const lyr of [water, depthL, curL, windL, satL, landL]) lyr.on('tileunload', e => { const t = e.tile; if (t && t.getContext) t.width = t.height = 0; });
 async function loadWind() {   // true when there's a forecast to show
   let w;
   try { w = await fetch('data/wind.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return !!W; }
@@ -3203,6 +3294,7 @@ function bottomAt(ll) {   // NOAA chart bottom sample within 0.3 nm, plus the su
     const r = rockAt(ll); out.push(r === undefined ? 'checking the state’s seafloor map…' : r ? 'rock or reef, on the state’s seafloor map' : 'sand or mud, on the state’s seafloor map');
     return out.join(' · ');
   }
+  if (inHarbor(ll.lat, ll.lng)) return out.join(' · ');   // in a harbor the survey's texture is seawalls, docks and boats
   const z = Math.max(13, Math.min(16, Math.round(map.getZoom()))), p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), g = DL.peek(z, tx, ty);
   if (g) { const R = DL.roughness(g, z >= 16 ? 2 : 1), x = Math.floor(p.x - tx * 256), y = Math.floor(p.y - ty * 256); let a = 0, n = 0;
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && xx < 256 && yy >= 0 && yy < 256) { a = Math.max(a, R[yy * 256 + xx]); n++; } }
@@ -3306,7 +3398,7 @@ function startNav(ll, name) {
 function stopNav() {
   navTo = null; navFix = null; store.set('navTo', null);
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
-  for (const l of [navLine, navTarget, navMe, navHead]) if (l) map.removeLayer(l); navLine = navTarget = navMe = navHead = null;
+  for (const l of [navLine, navTarget, navMe, navHead]) if (l) map.removeLayer(l); navLine = navTarget = navMe = navHead = null; boatDone('nav');
   $('#navbar').hidden = true; document.body.classList.remove('navigating'); wakeOff();
 }
 function onNavFix(p) {
@@ -3331,9 +3423,9 @@ function navHud(msg) {
   $('#navSub').innerHTML = msg ? esc(msg) : rel == null ? `${navFix.sog != null ? `${navFix.sog.toFixed(1)} kn` : 'Stopped'} · GPS ±${Math.round(navFix.acc)} m`
     : `${Math.abs(rel) < 5 ? '✅ On course' : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right ➡' : '⬅ left'}</b>`} · course ${brg3(navFix.cog)}° · ${navFix.sog.toFixed(1)} kn`;
   if (navLine) navLine.setLatLngs([from, T]); else navLine = L.polyline([from, T], { pane: 'trk', color: '#ff00c8', weight: 4, dashArray: '9 7', interactive: false }).addTo(map);
-  if (navMe) navMe.setLatLng(from); else navMe = L.circleMarker(from, { pane: 'marks', radius: 8, color: '#fff', weight: 3, fillColor: '#1d6fe0', fillOpacity: 1, interactive: false }).addTo(map);
+  boatFix('nav', from, navFix.acc, navFix.sog, navFix.cog, false);
   if (moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
-    if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#1d6fe0', weight: 4, interactive: false }).addTo(map); }
+    if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#e8112d', weight: 4, interactive: false }).addTo(map); }
   if (!navFitted) { navFitted = true; map.fitBounds(L.latLngBounds([from, T]), { paddingTopLeft: [40, 190], paddingBottomRight: [70, 100], maxZoom: 13 }); }
   if (nm < .1 && !navArrived) { navArrived = true; toast(`🎯 You’re at ${navTo.name}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
