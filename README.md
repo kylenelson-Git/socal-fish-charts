@@ -21,7 +21,7 @@ A phone-first fishing chart for Southern California and northern Baja: from Newp
 - **Target species presets:** yellowtail, bluefin tuna, yellowfin tuna, albacore, striped marlin, wahoo, white seabass, calico bass, sand bass, halibut, sheephead, rockfish and lobster. Each sets a depth band or a temperature band and shows fishing tips with the current CDFW limits and seasons.
 - **Temps:** buoy-tuned water temperature, rebuilt every 2 hours from NOAA CoastWatch, NASA JPL MUR and 12 NDBC/CDIP buoys. The Temps bar at the bottom switches between 🌡️ Temperature and 🟢 Water color in one tap, and for temperature between **Best guess** (today's tuned blend) and **Latest satellite** (what the satellites saw on the newest day, with a slider and play for the 6 days before), and always says where the map comes from (satellite days, buoys, how close it usually is). It includes temperature breaks, isotherms, fathom lines, a temperature highlight (for example 61–67°F for bluefin) and water color (chlorophyll from Copernicus Sentinel-3).
 - **Current:** measured surface current from NOAA/Scripps HF radar, refreshed every 2 hours. Out past the radar's reach (Cortes and Tanner banks, the far side of the islands, west of 118.3°W) hollow arrows show NOAA's West Coast ocean model (WCOFS) instead, labeled "model" everywhere, with the day's check against the radar where both reach (Dec 5, 2026: 91% agreement on uphill vs downhill out there; closer in only 45%, so the model isn't shown inshore).
-  - Arrows on the map show the last 3 hours or the 24-hour average.
+  - Arrows on the map show the last 3 hours or the 24-hour average. A button in the right-hand stack turns them on and off with one tap, in any view; it comes back as the kind last picked in Layers. Wind view keeps its own switch, so it opens clean and the arrows go over the wind map only when asked for.
   - Every tap says whether the current runs **uphill** (up the coast toward LA) or **downhill** (toward Mexico), with speed and direction.
 - **Tides, sun and moon** for the chosen harbor: NOAA tide predictions with a curve, first light, sunrise, sunset and moon phase.
 - **Weather (Today tab):**
@@ -142,6 +142,7 @@ python3 tools/test_backup_roundtrip.py http://127.0.0.1:8000/    # moving to ano
 python3 tools/test_plan_backup.py http://127.0.0.1:8000/        # tomorrow's plan, backups to Drive/Files, the backup reminder
 python3 tools/test_wind_bait.py http://127.0.0.1:8000/          # wind map: colors over water only, views, slider, play, tap strip; live bait in Today, on the map and in the plan
 python3 tools/test_v073.py http://127.0.0.1:8000/               # clean Wind view: fishing layers step aside and come back, key and crosshair box, Back to now
+python3 tools/test_v074.py http://127.0.0.1:8000/               # current arrows button (every view, Wind's own switch), buoy labels beside temperature tags, button stack fits
 python3 tools/test_v070.py http://127.0.0.1:8000/               # view buttons, quick tips once, folding key, color default (and gray users moved), satellite photos, model currents at the banks
 ```
 

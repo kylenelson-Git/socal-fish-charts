@@ -297,6 +297,8 @@ textarea.txt { min-height: 64px; resize: vertical; }
 .wxm { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 4px; background: #fff; color: #0b2239;
   border: 1.5px solid #0b2239; border-radius: 12px; padding: 3px 7px; font: 800 13px/1 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 1px 5px rgba(0, 0, 0, .35); }
 .wxm.buoy { border-style: dashed; }
+.wxm.side { transform: translate(24px, -50%); }   /* just right of the buoy's temperature tag (42 px wide, centered) */
+.wxm.side.l { transform: translate(calc(-100% - 24px), -50%); }   /* a second station at the same tag goes on its left */
 .wxm b { display: inline-flex; align-items: center; gap: 2px; } .wxm svg { width: 12px; height: 12px; } .wxm i { font-style: normal; color: #174a8b; }
 .wxm .w0 { color: #0a7a52; } .wxm .w1 { color: #8a5800; } .wxm .w2 { color: #c4520f; } .wxm .w3 { color: #c8102e; }
 #legend .lg.cur b.w0 { color: #0a7a52; } #legend .lg.cur b.w1 { color: #b7791f; } #legend .lg.cur b.w2 { color: #dd6b20; } #legend .lg.cur b.w3 { color: #d61f45; }
@@ -463,3 +465,6 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 @media (max-width: 480px) {
   .stamp { white-space: normal; text-overflow: clip; font-size: 12.5px; line-height: 1.2; padding: 3px 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-align: left; }
 }
+/* a phone on its side: the round buttons go two- or three-up so they don't run under the tab bar, and the bars leave them room */
+@media (orientation: landscape) and (max-height: 620px) { #tools { grid-template-columns: repeat(2, 46px); } #wxBar, #dayBar { right: calc(118px + var(--safe-r)); } }
+@media (orientation: landscape) and (max-height: 480px) { #tools { grid-template-columns: repeat(3, 46px); } #wxBar, #dayBar { right: calc(172px + var(--safe-r)); } }

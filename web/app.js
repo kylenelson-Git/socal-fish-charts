@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.7.3 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.7.4 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.7.3';
+const VERSION = '0.7.4';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -177,7 +177,7 @@ relief.addTo(map); chart.addTo(map);
 // ---------- state ----------
 const S = Object.assign({ mode: 'gray', tone: 'color', contrast: 1.5, chartOp: .7, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, legMini: false }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, legMini: false, curLast: 'now', wxCur: false }, store.get('state', {}));
 const save = () => store.set('state', S);
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }   // v0.7: gray was only ever the default; dark was a choice, so it stays
 let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { spots: [], ports: [] };
@@ -393,16 +393,19 @@ function arrow(ctx, x, y, u, v, model) {   // model = hollow head and dashed sha
   if (model) { head(); ctx.lineWidth = 1.6; ctx.strokeStyle = col; ctx.stroke(); ctx.setLineDash([3.5, 3]); }
   path(); ctx.lineWidth = 2.2; ctx.strokeStyle = col; ctx.stroke(); ctx.setLineDash([]);
 }
+// Which current arrows are on the map: 'off', 'now' or 'day'. Wind view keeps its own switch (off until asked for), so it
+// opens clean, and the button on the right flips whichever one applies.
+const curShown = () => !C ? 'off' : S.mode === 'wind' ? (S.wxCur ? (S.cur !== 'off' ? S.cur : S.curLast || 'now') : 'off') : S.cur;
 const CurLayer = L.GridLayer.extend({
   createTile(c) {
     const t = document.createElement('canvas'); t.width = t.height = 256 * DPR;
-    if (!C || S.cur === 'off') return t;
+    const cm = curShown(); if (cm === 'off') return t;
     const ctx = t.getContext('2d'); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     const z = c.z, ox = c.x * 256, oy = c.y * 256, nw = map.unproject([ox - 24, oy - 24], z), se = map.unproject([ox + 280, oy + 280], z);
     const g2 = C.G.find(g => g.name === '2 km'), g6 = C.G.find(g => g.name === '6 km');
     // gap: where a fine cell has no reading, fill from the coarser grid (if it has one there)
     const draw = (g, stride, skip, gap) => {
-      const U = S.cur === 'now' ? g.NU : g.DU, V = S.cur === 'now' ? g.NV : g.DV;
+      const U = cm === 'now' ? g.NU : g.DU, V = cm === 'now' ? g.NV : g.DV;
       const i0 = Math.max(0, Math.floor((nw.lng - g.lon0) / g.dlon)), i1 = Math.min(g.nx - 1, Math.ceil((se.lng - g.lon0) / g.dlon));
       const j0 = Math.max(0, Math.floor((se.lat - g.lat0) / g.dlat)), j1 = Math.min(g.ny - 1, Math.ceil((nw.lat - g.lat0) / g.dlat));
       for (let j = Math.ceil(j0 / stride) * stride; j <= j1; j += stride) for (let i = Math.ceil(i0 / stride) * stride; i <= i1; i += stride) {
@@ -412,7 +415,7 @@ const CurLayer = L.GridLayer.extend({
         if (U[k] !== -128) { u = U[k] / 100; v = V[k] / 100; }
         else if (gap) {
           const dm = depth ? depth(lat, lon) : null; if (dm == null || dm < 3) continue;   // only over water
-          const s = gridSample(gap, S.cur, lat, lon); if (!s) continue; u = s.u; v = s.v; }
+          const s = gridSample(gap, cm, lat, lon); if (!s) continue; u = s.u; v = s.v; }
         else continue;
         const p = map.project([lat, lon], z); arrow(ctx, p.x - ox, p.y - oy, u, v);
       }
@@ -422,8 +425,8 @@ const CurLayer = L.GridLayer.extend({
     else if (g6) draw(g6, z <= 8 ? 3 : z === 9 ? 2 : 1);
     const gm = C.G.find(g => g.model);
     if (gm) {   // model arrows out in the banks and outer waters, only where no radar cell nearby has a reading
-      const U = S.cur === 'now' ? gm.NU : gm.DU, V = S.cur === 'now' ? gm.NV : gm.DV, st = z <= 8 ? 3 : z === 9 ? 2 : 1;
-      const radarNear = (lat, lon) => [g2, g6].some(g => { if (!g) return false; const RU = S.cur === 'now' ? g.NU : g.DU, x = Math.round((lon - g.lon0) / g.dlon), y = Math.round((lat - g.lat0) / g.dlat);
+      const U = cm === 'now' ? gm.NU : gm.DU, V = cm === 'now' ? gm.NV : gm.DV, st = z <= 8 ? 3 : z === 9 ? 2 : 1;
+      const radarNear = (lat, lon) => [g2, g6].some(g => { if (!g) return false; const RU = cm === 'now' ? g.NU : g.DU, x = Math.round((lon - g.lon0) / g.dlon), y = Math.round((lat - g.lat0) / g.dlat);
         for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ii = x + di, jj = y + dj; if (ii >= 0 && jj >= 0 && ii < g.nx && jj < g.ny && RU[jj * g.nx + ii] !== -128) return true; } return false; });
       const i0 = Math.max(0, Math.floor((nw.lng - gm.lon0) / gm.dlon)), i1 = Math.min(gm.nx - 1, Math.ceil((se.lng - gm.lon0) / gm.dlon));
       const j0 = Math.max(0, Math.floor((se.lat - gm.lat0) / gm.dlat)), j1 = Math.min(gm.ny - 1, Math.ceil((nw.lat - gm.lat0) / gm.dlat));
@@ -519,7 +522,7 @@ function legend() {
   if (S.hard && S.mode !== 'temps' && !wx && map.getZoom() >= 13) parts.push(`<div class="lg"><i style="background:rgba(255,106,0,.7)"></i>rough bottom: rock, reef or ledges</div>`);
   if (S.mpa && !wx && MPAS && MPAS.areas.some(a => a.bb && map.getBounds().intersects(a.bb))) parts.push(`<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no-fishing reserve</div>`);
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
-  if (C && S.cur !== 'off' && !wx) parts.push(`<div class="lg cur">Current ${S.cur === 'now' ? 'now' : '24 h avg'}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
+  if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curShown() === 'now' ? 'now' : '24 h avg'}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
   const sc = parts.length && parts[0].startsWith('<div class="sc">');   // folded, a color scale stays: the colors need their numbers
   el.innerHTML = parts.join('') + (parts.length && !(S.legMini && sc) ? `<div class="legtog" aria-hidden="true">${S.legMini ? '▸ tap for the key' : '▾ tap to fold'}</div>` : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini); el.classList.toggle('hassc', !!sc);
@@ -531,7 +534,7 @@ map.on('moveend', () => { if (!D || !S.stretch || S.ov !== 'temp') return; clear
 map.on('zoomend', () => { if (D && S.spots) buildMarkers(); });
 
 // ---------- apply settings ----------
-let depthSig = '', curSig = '', tbSig = '';
+let depthSig = '', curSig = '', tbSig = '', tagSig = null;
 function apply() {
   const rp = map.getPane('relief'), sat = S.mode === 'sat', wx = S.mode === 'wind';
   // Wind view is about the weather: the bottom goes a quiet gray so the colors read true against the key, and the fishing
@@ -553,16 +556,18 @@ function apply() {
   if (wantDepth && !map.hasLayer(depthL)) { depthL.addTo(map); depthSig = sig; }
   if (!wantDepth && map.hasLayer(depthL)) map.removeLayer(depthL);
   if (wantDepth && sig !== depthSig) { depthSig = sig; depthL.redraw(); }
-  const wantCur = !!C && S.cur !== 'off' && !wx;
-  if (wantCur && !map.hasLayer(curL)) { curL.addTo(map); curSig = S.cur; }
+  const cm = curShown(), wantCur = cm !== 'off';
+  if (wantCur && !map.hasLayer(curL)) { curL.addTo(map); curSig = cm; }
   if (!wantCur && map.hasLayer(curL)) map.removeLayer(curL);
-  if (wantCur && S.cur !== curSig) { curSig = S.cur; curL.redraw(); }
+  if (wantCur && cm !== curSig) { curSig = cm; curL.redraw(); }
   $$('#curMode button').forEach(b => b.classList.toggle('on', b.dataset.cur === S.cur));
+  $('#btnCur').classList.toggle('on', wantCur); $('#btnCur').setAttribute('aria-pressed', wantCur ? 'true' : 'false');
   const wantWx = S.mode === 'wind';
   if (wantWx && !map.hasLayer(windL)) windL.addTo(map); if (!wantWx && map.hasLayer(windL)) { map.removeLayer(windL); wxStop(); }
   for (const [layer, on] of [[baitL, S.bait && !wx], [breaks, S.breaks && S.mode === 'temps'], [iso, S.iso && S.mode === 'temps'], [fm, S.fm && S.mode !== 'chart' && !wx], [spotsL, S.spots && !wx], [buoysL, S.buoys && !wx], [wxL, wxLiveOn()], [structL, S.struct && !wx], [mpaL, S.mpa && !wx], [blockL, S.blocks && !wx], [highL, S.high && S.mode !== 'temps' && !wx], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [catchesL, S.catches && !S.hide]]) {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
+  const tg = S.buoys && !wx; if (tg !== tagSig) { const first = tagSig === null; tagSig = tg; if (!first && wxLiveOn()) drawWx(); }   // labels move beside or off the temperature tags
   $$('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
   $$('#tones button').forEach(b => b.classList.toggle('on', b.dataset.tone === S.tone));
   $$('#overlays button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
@@ -1002,7 +1007,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.7.3', ['💨 A cleaner Wind view: just wind, seas and rain. The crosshair box leads with them at the slider’s time; depth, temperature and current are still there in small type.']],
+  const NEWS = [['0.7.4', ['🌊 New button on the right: one tap shows the current arrows, one tap hides them. It works in every view, Wind included.']],
+    ['0.7.3', ['💨 A cleaner Wind view: just wind, seas and rain. The crosshair box leads with them at the slider’s time; depth, temperature and current are still there in small type.']],
     ['0.7.2', ['🌡️ Temps has its own bar now: one tap for 🟢 Water color, Best guess or the Latest satellite day, and a line saying where the map comes from.']],
     ['0.7.0', ['🎨 The Bottom map is in color now: blue by depth. Gray is still in Layers › Map tone.', '🛰️ Satellite view: aerial photos of the coast and shallows.',
       '👆 Bigger view buttons up top, and the map key folds away with a tap.', '🌊 Currents out at Cortes and Tanner. Hollow arrows are NOAA’s ocean model, where the radar doesn’t reach.']],
@@ -1112,7 +1118,18 @@ $('#dQuick').onclick = e => { const b = e.target.closest('button[data-r]'); if (
 $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; S.dCont = b.dataset.c; S.preset = null; apply();
   if (S.dCont === 'auto' && S.mode !== 'gray') toast('Auto contours show in Gray bottom mode. Pick a spacing to see them here.', 4000); };
 const setPort = v => { S.port = +v; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides(); renderCurrent(); renderNow(); loadForecast(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); hud(); };
-$('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; apply();
+$('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is showing
+  if (!C) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
+  const on = curShown() !== 'off';
+  if (S.mode === 'wind') S.wxCur = !on;
+  else if (on) { S.curLast = S.cur; S.cur = 'off'; } else S.cur = S.curLast || 'now';
+  apply();
+  const windArrows = S.mode === 'wind' && (S.wxv === 'wind' || S.wxv === 'gust');
+  toast(on ? 'Current arrows off.' : map.getZoom() > 13 ? 'Current arrows on. Zoom out a little to see them (one every 2 km).'
+    : windArrows ? 'Current arrows on: the colored ones. The white arrows are the wind.'
+    : `Current arrows on${curShown() === 'day' ? ' (24-hour average)' : ''}. They point where the water is going.`, 2800, 'under');
+};
+$('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; if (S.cur !== 'off') S.curLast = S.cur; apply();
   if (S.cur !== 'off' && map.getZoom() > 13) toast('Zoom out a little to see the current arrows (one every 2 km).'); };
 $('#port').onchange = e => setPort(e.target.value);
 $('#port2').onchange = e => setPort(e.target.value);
@@ -1594,10 +1611,14 @@ function drawWx() {
     const t = Date.parse(String(s.windT || s.waveT || '').replace('Z', ':00Z'));
     pts.push({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, t, kn: s.windKn, dir: s.windDir, gust: s.gustKn, waveFt: s.waveFt, waveS: s.waveS, waveDir: s.waveDir });
   }
+  // a buoy that also wears a water-temperature tag: the wind and seas label sits beside the tag instead of on top of it
+  // (matched on screen, so a pier station a short way from a buoy pairs up with it when zoomed out and parts from it close in)
+  const tags = D && S.buoys && S.mode !== 'wind' ? D.buoys.filter(b => b.f24 != null).map(b => ({ b, pt: map.latLngToContainerPoint([b.lat, b.lon]), n: 0 })) : [];
   for (const p of pts) {
-    const calm = p.kn != null && p.kn < 1;
-    const html = `<div class="wxm${p.live ? '' : ' buoy'}">${p.kn != null ? `<b class="${calm ? 'w0' : wcls(p.kn)}">${calm ? 'calm' : windArrow(p.dir) + Math.round(p.kn)}</b>` : ''}${p.waveFt != null ? `<i>${p.waveFt.toFixed(0)}′</i>` : ''}</div>`;
-    const m = L.marker([p.lat, p.lon], { pane: 'marks', icon: L.divIcon({ className: 'wxicon', html, iconSize: [0, 0] }), keyboard: false, title: p.name });
+    const calm = p.kn != null && p.kn < 1, at = map.latLngToContainerPoint([p.lat, p.lon]);
+    const hit = tags.find(g => g.n < 2 && Math.abs(g.pt.x - at.x) < 44 && Math.abs(g.pt.y - at.y) < 20), tag = hit ? hit.b : null, left = hit ? hit.n++ > 0 : false;
+    const html = `<div class="wxm${p.live ? '' : ' buoy'}${tag ? (left ? ' side l' : ' side') : ''}">${p.kn != null ? `<b class="${calm ? 'w0' : wcls(p.kn)}">${calm ? 'calm' : windArrow(p.dir) + Math.round(p.kn)}</b>` : ''}${p.waveFt != null ? `<i>${p.waveFt.toFixed(0)}′</i>` : ''}</div>`;
+    const m = L.marker(tag ? [tag.lat, tag.lon] : [p.lat, p.lon], { pane: 'marks', icon: L.divIcon({ className: 'wxicon', html, iconSize: [0, 0] }), keyboard: false, title: p.name });
     m.on('click', e => { L.DomEvent.stopPropagation(e);
       toast(`${p.name}: ${p.kn != null ? windTxt(p) : 'no wind sensor'}${p.waveFt != null ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''}` : ''}${Number.isFinite(p.t) ? ` · ${ageTxt(p.t)}` : ''}${p.live ? '' : ' (buoy)'}`, 6000); });
     wxL.addLayer(m);
