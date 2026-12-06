@@ -65,6 +65,18 @@ async def run():
         geo = await pg.evaluate("() => { const a = document.querySelector('#legend').getBoundingClientRect(), b = document.querySelector('#hud').getBoundingClientRect(); return { legendBottom: a.bottom, hudTop: b.top }; }")
         check("key_clear_of_box", geo["legendBottom"] <= geo["hudTop"], geo)
 
+        # v0.7.8: color is written straight into each tile (no shared scratch canvas: Safari mixed tiles up), and runs on across tile edges
+        src = open(__import__('pathlib').Path(__file__).resolve().parent.parent / 'web' / 'app.js', encoding='utf-8').read()
+        body = src[src.index('function paintWind(t, c) {'):src.index('const WindLayer = L.GridLayer.extend')]
+        check("wind_paint_has_no_scratch_canvas", 'drawImage' not in body and 'putImageData(img, 0, 0)' in body and 'wxOff' not in src)
+        seam = await pg.evaluate("""() => { const tiles = [...document.querySelectorAll('.leaflet-wind-pane canvas')].map(c => ({ c, r: c.getBoundingClientRect() })); let off = 0, pairs = 0, painted = 0;   // off: edge pixels that don't match the tile next door (a few will: an arrow or a number crossing the edge)
+            for (const a of tiles) for (const b of tiles) { if (Math.abs(a.r.right - b.r.left) > 1 || Math.abs(a.r.top - b.r.top) > 1) continue;   // b sits just right of a
+              const A = a.c.getContext('2d').getImageData(a.c.width - 1, 0, 1, a.c.height).data, B = b.c.getContext('2d').getImageData(0, 0, 1, b.c.height).data; pairs++;
+              for (let i = 0; i < A.length; i += 4 * 7) { if (A[i + 3] < 150 || B[i + 3] < 150) continue; painted++; if (Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])) > 12) off++; } }
+            return { pairs, painted, off }; }""")
+        out["seam"] = seam
+        check("wind_tiles_seamless", seam["pairs"] > 0 and seam["painted"] > 50 and seam["off"] <= seam["painted"] * .08, seam)
+
         # slider: the box takes the time; "Back to now" appears only off "now"
         now_hidden = await pg.evaluate("document.querySelector('#wxNow').hidden")
         await pg.evaluate("() => { const s = document.querySelector('#wxSlider'); s.value = String(+s.value + 8); s.dispatchEvent(new Event('input', { bubbles: true })); }")

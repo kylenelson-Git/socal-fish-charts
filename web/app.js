@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.7.7 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.7.8 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.7.7';
+const VERSION = '0.7.8';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -1028,7 +1028,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.7.7', ['🗺️ Bottom view has its own bar: pick the map (Blue, Depth colors, Sharp, Gray, Dark) and tap extras on and off (depth highlight, high spots, steep edges, rocky bottom, wrecks).', '🌡️ Temps bar: Breaks, Degree lines and Highlight a range are one tap now.']],
+  const NEWS = [['0.7.8', ['💨 Wind map fixed on iPhones: no more missing or mismatched squares of color, and the color now runs to the beach.', '🌬️ Each spot in the plan shows the wind and seas forecast out there, and the plan warns you when it’s rougher offshore than at the harbor.']],
+    ['0.7.7', ['🗺️ Bottom view has its own bar: pick the map (Blue, Depth colors, Sharp, Gray, Dark) and tap extras on and off (depth highlight, high spots, steep edges, rocky bottom, wrecks).', '🌡️ Temps bar: Breaks, Degree lines and Highlight a range are one tap now.']],
     ['0.7.6', ['⏱️ Trip length in the plan: Half day, Full day or Long day sets how far it looks, using your boat speed. Every spot shows its run time and when to leave.']],
     ['0.7.5', ['🗓️ Plan for any day: in Today, tap a day (or 📅 Later for a date) and the plan is made for it. The wind map opens on that morning.']],
     ['0.7.4', ['🌊 New button on the right: one tap shows the current arrows, one tap hides them. It works in every view, Wind included.']],
@@ -1519,6 +1520,12 @@ function planWeather(f, rise, set) {
   if (mx < 12 && (seas == null || seas < 5)) return { cls: 'good', txt: `✅ Good day on the water: ${r(mn)}–${r(mx)} kn${sea}.` };
   return { cls: 'breezy', txt: `💨 Breezy: ${r(mn)}–${r(mx)} kn${sea}.` };
 }
+function spotWx(ll, from, to) {   // the wind map's forecast at a spot over the day's light: calmest and windiest knots, biggest seas
+  if (!W) return null; let lo = Infinity, hi = -1, seas = null;
+  for (let i = 0; i < W.T.length; i++) { if (W.T[i] < from - 1.5 * 36e5 || W.T[i] > to + 1.5 * 36e5) continue; const p = wxPoint(ll, i); if (!p) continue;
+    lo = Math.min(lo, p.kt); hi = Math.max(hi, p.kt); if (p.seas != null) seas = Math.max(seas == null ? 0 : seas, p.seas); }
+  return hi < 0 ? null : { lo, hi, seas, rough: hi >= 20 || (seas != null && seas >= 8) };
+}
 function planTides(ev, dawn, dusk, pref) {   // the daylight stretch of moving water: the middle of a run between turns moves the most
   const day = ev.filter(e => e[0] >= dawn - 36e5 && e[0] <= dusk + 36e5), runs = [];
   for (let i = 0; i < ev.length - 1; i++) {
@@ -1562,6 +1569,7 @@ async function makePlan() {
   const ctx = ctxFor(pick), all = planSpots(ctx), spots = all.slice(0, 3);
   const far = range >= 25 ? all.find(sp => sp.nm > range * .5) : null;   // a longer run was asked for: make sure one of the three uses it
   if (far && !spots.includes(far)) spots[spots.length < 3 ? spots.length : 2] = far;
+  for (const sp of spots) sp.wx = spotWx(sp.ll, from, sun.set);   // the verdict is for the water off the harbor: each spot gets its own forecast
   renderPlan({ port, day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, adv, st, mo: moon(day), pick, alts, ctx, spots, best: fishSel === 'best', tides: planTides(ev, sun.dawn, sun.dusk, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
 }
 function renderPlan(P) {
@@ -1574,6 +1582,8 @@ function renderPlan(P) {
   const wxOn = W && P.from >= Date.now() - 2 * 36e5 && P.from <= W.T[W.T.length - 1] + 3 * 36e5;   // the wind map reaches that morning
   if (wxOn) h.push(`<p class="planwx"><button type="button" class="linkbtn" id="planWxBtn">💨 See the wind map for ${P.isToday ? 'right now' : `${WEEKDAY[P.day.getUTCDay()]} morning`} ›</button></p>`);
   if (P.adv) h.push(`<div class="planverdict rough">⚠️ ${esc(P.adv)}</div>`);
+  const worse = P.spots.filter(x => x.wx && x.wx.rough).sort((a, b) => b.wx.hi - a.wx.hi)[0];   // calm at the harbor can still be rough at the bank
+  if (worse && !(P.wx && P.wx.cls === 'rough')) h.push(`<div class="planverdict rough">⚠️ Rougher out at ${esc(worse.n)}: wind to ${Math.round(worse.wx.hi)} kn${worse.wx.seas != null ? `, seas to ${Math.round(worse.wx.seas)} ft` : ''}. The line above is for the water off the harbor.</div>`);
   if (F.closed && F.closed(P.day)) h.push(`<div class="planverdict rough">⛔ ${esc(F.closedTxt)}</div>`);
   const when = [`First light ${tm(P.sun.dawn)}, sunrise ${tm(P.sun.rise)}, sunset ${tm(P.sun.set)}.`];
   if (P.spots.length && !P.isToday) when.push(`Leave the harbor by ${tm(P.sun.dawn - P.spots[0].nm / (S.speed || 20) * 36e5)} to be at ${esc(P.spots[0].n)} for first light (${runTxt(P.spots[0].nm)} at ${S.speed || 20} kn).`);
@@ -1583,7 +1593,7 @@ function renderPlan(P) {
   when.push(`Moon: ${esc(P.mo.name)}, ${Math.round(P.mo.lit * 100)}% lit.`);
   const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
-  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run${x.mine ? ' · your spot' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div></li>`).join('')}</ol>`
+  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run${x.mine ? ' · your spot' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '⚠️ ' : ''}Forecast there: ${Math.round(x.wx.lo)}–${Math.round(x.wx.hi)} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft` : ''}</div>` : ''}</li>`).join('')}</ol>`
     : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. Try a longer run or another fish.</p>`));
   if (pt) {
     const bits = []; if (pt.sst) bits.push(`${pt.sst[0].toFixed(0)}–${pt.sst[2].toFixed(0)}°F water`); if (pt.cur.length) bits.push(`${pt.cur[0][0]} current`);
@@ -1774,12 +1784,19 @@ const WXV = {
 };
 for (const V of Object.values(WXV)) {   // a 256-step color table and a matching CSS bar for the legend
   V.lut = ramp(V.stops.map(([v, c]) => [v / V.top, hex(c)]));
+  V.alut = new Float32Array(256); for (let k = 0; k < 256; k++) V.alut[k] = V.alpha(k / 255 * V.top);
   V.css = `linear-gradient(90deg, ${V.stops.map(([v, c]) => `${c} ${(v / V.top * 100).toFixed(1)}%`).join(',')})`;
 }
+const WNB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
 function wF(k, f) {   // field k at frame f, decoded once: 255 = no value
   const key = k + f; let a = W.cache[key]; if (a) return a;
   const s = W[k][f]; a = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 128 ? WCH[c] : 255; }
+  if (k !== 'x') {   // one grid cell of reach past the forecast's edge (the nearest cell's value), so the color doesn't stop short of the beach
+    const nx = W.nx, ny = W.ny, b = a.slice();
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const q = j * nx + i; if (b[q] !== 255) continue;
+      for (const [dx, dy] of WNB) { const x = i + dx, y = j + dy; if (x < 0 || y < 0 || x >= nx || y >= ny) continue; const v = b[y * nx + x]; if (v !== 255) { a[q] = v; break; } } }
+  }
   return (W.cache[key] = a);
 }
 function wS(a, x, y) {   // bilinear at grid position x, y (columns from the west, rows from the south), skipping empty points
@@ -1837,28 +1854,44 @@ function wLabel(ctx, x, y, txt) {
   ctx.font = '800 13px system-ui, -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round'; ctx.lineWidth = 3.6; ctx.strokeStyle = 'rgba(11,34,57,.9)'; ctx.strokeText(txt, x, y); ctx.fillStyle = '#fff'; ctx.fillText(txt, x, y);
 }
-const WXN = 64, wxOff = document.createElement('canvas'); wxOff.width = wxOff.height = WXN; const wxOffCtx = wxOff.getContext('2d');
+// The color field is worked out on a 65 x 65 lattice of points per tile (the lattice shares its edge points with the tiles
+// next door, so colors run on without seams) and stretched to the tile's pixels here, then written straight into the tile with
+// putImageData. No scratch canvas and no drawImage: Safari can carry out a drawImage after the call returns, so a scratch canvas
+// reused by the next tile gave tiles each other's colors or none at all (whole squares of the wind map missing on iPhones).
+const WXN = 64, WXM = WXN + 1, wxVal = new Float32Array(WXM * WXM);
 function paintWind(t, c) {
   const ctx = t.getContext('2d'); if (!ctx) return; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, t.width, t.height);
   if (!W || S.mode !== 'wind') return;
-  const V = WXV[S.wxv] || WXV.wind, f = wxFrame(), a = wF(V.k, f), n = 256 * 2 ** c.z, ox = c.x * 256, oy = c.y * 256, sc = WSC[V.k];
+  const V = WXV[S.wxv] || WXV.wind, f = wxFrame(), a = wF(V.k, f), n = 256 * 2 ** c.z, ox = c.x * 256, oy = c.y * 256, sc = WSC[V.k], st = 256 / WXN;
   const mk = `${c.z}/${c.x}/${c.y}`; let m = wxMasks.get(mk);
-  if (!m) {   // land and water for this tile: it never changes, so work it out once
-    m = new Uint8Array(WXN * WXN);
-    for (let r = 0; r < WXN; r++) { const lat = mercLat(oy + (r + .5) * 256 / WXN, n); for (let q = 0; q < WXN; q++) m[r * WXN + q] = Math.round(255 * wxMask(lat, mercLon(ox + (q + .5) * 256 / WXN, n))); }
+  if (!m) {   // land and water at the lattice points: it never changes, so work it out once
+    m = new Uint8Array(WXM * WXM);
+    for (let r = 0; r < WXM; r++) { const lat = mercLat(oy + r * st, n); for (let q = 0; q < WXM; q++) m[r * WXM + q] = Math.round(255 * wxMask(lat, mercLon(ox + q * st, n))); }
     wxMasks.set(mk, m); if (wxMasks.size > 400) wxMasks.delete(wxMasks.keys().next().value);
   }
-  const img = wxOffCtx.createImageData(WXN, WXN), px = img.data, lut = V.lut;
-  for (let r = 0; r < WXN; r++) {
-    const y = (mercLat(oy + (r + .5) * 256 / WXN, n) - W.lat0) / W.res;
-    for (let q = 0; q < WXN; q++) {
-      const al = m[r * WXN + q]; if (!al) continue;
-      const v = wS(a, (mercLon(ox + (q + .5) * 256 / WXN, n) - W.lon0) / W.res, y); if (v == null) continue;
-      const val = v * sc, li = Math.max(0, Math.min(255, Math.round(val / V.top * 255))) * 3, o = (r * WXN + q) * 4;
-      px[o] = lut[li]; px[o + 1] = lut[li + 1]; px[o + 2] = lut[li + 2]; px[o + 3] = Math.round(al * V.alpha(val));
-    }
+  let some = false;
+  for (let r = 0; r < WXM; r++) {   // the forecast at the lattice points (NaN where there's none)
+    const y = (mercLat(oy + r * st, n) - W.lat0) / W.res;
+    for (let q = 0; q < WXM; q++) { const k = r * WXM + q, v = m[k] ? wS(a, (mercLon(ox + q * st, n) - W.lon0) / W.res, y) : null; wxVal[k] = v == null ? NaN : v * sc; if (v != null) some = true; }
   }
-  wxOffCtx.putImageData(img, 0, 0); ctx.imageSmoothingEnabled = true; ctx.drawImage(wxOff, 0, 0, t.width, t.height);
+  if (some) {
+    const Wd = t.width, img = ctx.createImageData(Wd, Wd), px = img.data, lut = V.lut, alut = V.alut, kx = WXN / Wd, top = 255 / V.top;
+    for (let yy = 0; yy < Wd; yy++) {
+      const fy = (yy + .5) * kx, r0 = Math.min(WXN - 1, fy | 0), ty = fy - r0, i0 = r0 * WXM, i1 = i0 + WXM; let o = yy * Wd * 4;
+      for (let xx = 0; xx < Wd; xx++, o += 4) {
+        const fx = (xx + .5) * kx, q0 = Math.min(WXN - 1, fx | 0), tx = fx - q0, k0 = i0 + q0, k1 = i1 + q0;
+        const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+        const al = m[k0] * w00 + m[k0 + 1] * w10 + m[k1] * w01 + m[k1 + 1] * w11; if (al < 2) continue;
+        const v00 = wxVal[k0], v10 = wxVal[k0 + 1], v01 = wxVal[k1], v11 = wxVal[k1 + 1]; let sum = 0, w = 0;
+        if (v00 === v00) { sum += v00 * w00; w += w00; } if (v10 === v10) { sum += v10 * w10; w += w10; }   // (NaN isn't equal to itself)
+        if (v01 === v01) { sum += v01 * w01; w += w01; } if (v11 === v11) { sum += v11 * w11; w += w11; }
+        if (w < .02) continue;
+        let li = (sum / w * top + .5) | 0; if (li < 0) li = 0; else if (li > 255) li = 255;
+        px[o] = lut[li * 3]; px[o + 1] = lut[li * 3 + 1]; px[o + 2] = lut[li * 3 + 2]; px[o + 3] = al * alut[li];
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const arrows = V.k === 's' || V.k === 'g', sp = arrows ? 62 : 110, mg = 24;   // spaced so the colors carry the map and the arrows don't crowd it
   for (let gy = Math.floor((oy - mg) / sp) * sp; gy <= oy + 256 + mg; gy += sp) {
@@ -1886,7 +1919,7 @@ async function loadWind() {   // true when there's a forecast to show
   try { w = await fetch('data/wind.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return !!W; }
   if (!w || !w.t || !w.t.length || !w.s || (W && W.built === w.built)) return !!W;
   w.cache = {}; w.T = w.t.map(s => Date.parse(s)); W = w;
-  const wv = wF('w', 0); W.wet = new Uint8Array(wv.length); for (let i = 0; i < wv.length; i++) W.wet[i] = wv[i] === 255 ? 0 : 1;
+  const ws = w.w[0]; W.wet = new Uint8Array(ws.length); for (let i = 0; i < ws.length; i++) { const c = ws.charCodeAt(i); W.wet[i] = c < 128 && WCH[c] !== 255 ? 1 : 0; }   // where the NWS forecasts waves, before any reach is added
   wxMasks.clear(); if (wxF != null && wxF >= W.t.length) wxF = null;
   if (S.mode === 'wind') { windL.repaint(); wxUI(); legend(); hud(); }
   planDaysUI();

@@ -51,6 +51,7 @@ async def run():
         nms = [float(x) for x in re.findall(r"([\d.]+) nm · [\dh min ]+ run", plan)]
         check("half_day_spots_in_range", "First light" in plan and all(n <= 10 for n in nms), nms)
         check("spots_show_run_time", bool(nms) and "min run" in plan or not nms, plan[:400])
+        check("spots_show_their_own_forecast", (not nms) or plan.count("Forecast there:") == len(nms), plan[plan.find("WHERE"):][:500])
         check("leave_by_line", (not nms) or ("Leave the harbor by" in plan and "for first light" in plan), plan[:500])
 
         await pg.click("#planTrip [data-trip=long]"); await pg.wait_for_timeout(600); plan = await settle(pg, "First light")
