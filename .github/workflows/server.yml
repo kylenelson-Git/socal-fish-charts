@@ -1,0 +1,62 @@
+# Deploys the crew server (server/) to Cloudflare Workers, then checks that it answers.
+# Needs the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (Settings > Secrets and variables > Actions).
+# Without them it only runs the server tests and says what's missing.
+name: Server deploy
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['server/**', 'tools/test_crew_server.mjs', '.github/workflows/server.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Test the server code
+        run: node tools/test_crew_server.mjs
+
+      - name: Check for the Cloudflare secrets
+        id: have
+        env:
+          T: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          A: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$T" ] && [ -n "$A" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"
+          else echo "ok=0" >> "$GITHUB_OUTPUT"; echo "::warning::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as repository secrets to deploy."; fi
+
+      - name: Deploy to Cloudflare
+        id: deploy
+        if: steps.have.outputs.ok == '1'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: server
+          wranglerVersion: "4"
+          command: deploy
+
+      - name: Check that it answers
+        if: steps.have.outputs.ok == '1'
+        env:
+          URL: ${{ steps.deploy.outputs.deployment-url }}
+        run: |
+          echo "Deployed to: $URL"
+          ok=""
+          for i in 1 2 3 4 5 6 7 8; do if curl -fsS "$URL/v1/health"; then ok=1; break; fi; sleep 10; done
+          echo; echo "### Crew server: $URL" >> "$GITHUB_STEP_SUMMARY"
+          [ -n "$ok" ] || { echo "::error::The server didn't answer at $URL/v1/health"; exit 1; }

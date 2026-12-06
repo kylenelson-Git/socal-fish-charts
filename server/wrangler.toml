@@ -1,0 +1,22 @@
+# SoCal Fish Charts API (Cloudflare Workers, free plan). Deployed by .github/workflows/server.yml once the repository has the
+# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets. See src/index.js for what it stores (scrambled crew posts only).
+name = "socal-fish-charts-api"
+main = "src/index.js"
+compatibility_date = "2025-11-01"
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "CREW"
+class_name = "Crew"
+
+[[durable_objects.bindings]]
+name = "GATE"
+class_name = "Gate"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Crew", "Gate"]
+
+# no saved request logs: the server shouldn't keep a record of who talks to it
+[observability]
+enabled = false
