@@ -60,9 +60,22 @@
 <div id="legend" hidden></div>
 
 <div id="dayBar" hidden>
-  <button type="button" id="dayPlay" aria-label="Play the last six days">▶</button>
-  <input type="range" id="daySlider" min="0" max="6" step="1" value="6" aria-label="Day to show">
-  <span id="dayLabel">Now · best guess</span>
+  <div class="tbrow">
+    <div id="ovPick" class="seg" role="tablist" aria-label="Water map">
+      <button type="button" data-ov="temp" class="on">🌡️ Temperature</button><button type="button" data-ov="chl">🟢 Water color</button>
+    </div>
+  </div>
+  <div class="tbrow" id="tbSrc">
+    <div id="srcPick" class="seg" role="tablist" aria-label="Which temperature map">
+      <button type="button" data-src="best" class="on">Best guess</button><button type="button" data-src="sat">Latest satellite</button>
+    </div>
+  </div>
+  <div class="tbrow" id="tbDays" hidden>
+    <button type="button" id="dayPlay" aria-label="Play the last six days">▶</button>
+    <input type="range" id="daySlider" min="0" max="5" step="1" value="5" aria-label="Satellite day to show">
+    <span id="dayLabel"></span>
+  </div>
+  <p id="tbNote"></p>
 </div>
 
 <div id="wxBar" hidden>

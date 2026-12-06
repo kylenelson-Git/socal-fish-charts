@@ -67,7 +67,8 @@ async def run():
         # satellite: USGS photos only from zoom 10 in
         await pg.evaluate(VIEW % (32.84, -117.29, 9)); await pg.wait_for_timeout(500); reqs.clear()
         await pg.click("#modes [data-mode=sat]"); await pg.wait_for_timeout(2500)
-        low = [u for u in reqs if "nationalmap" in u]
+        low = [u for u in reqs if "nationalmap" in u and not "/tile/10/" in u]   # picking it zoomed out jumps to zoom 10, where photos start
+        check("sat_zooms_to_10", await pg.evaluate("document.querySelector('.leaflet-tile-container') && true") and any("/tile/10/" in u for u in reqs), len(reqs))
         await pg.evaluate(VIEW % (32.84, -117.29, 13)); await pg.wait_for_timeout(4000)
         high = [u for u in reqs if "nationalmap" in u and "/tile/13/" in u]
         check("sat_not_below_10", not low, low[:2]); check("sat_photos_from_10", len(high) >= 4, len(high))
@@ -77,6 +78,24 @@ async def run():
         await pg.click("#modes [data-mode=gray]"); await pg.wait_for_timeout(800); reqs.clear()
         await pg.evaluate(VIEW % (32.80, -117.30, 13)); await pg.wait_for_timeout(2000)
         check("no_photos_in_bottom", not [u for u in reqs if "nationalmap" in u])
+
+        # v0.7.2 Temps bar: temperature or water color, best guess or the latest satellite day, and where the map comes from
+        await pg.click("#modes [data-mode=temps]"); await pg.wait_for_timeout(1200)
+        tb = await pg.evaluate("({ shown: !document.querySelector('#dayBar').hidden, note: document.querySelector('#tbNote').textContent, src: !document.querySelector('#tbSrc').hidden, days: !document.querySelector('#tbDays').hidden })")
+        out["temps_bar"] = tb
+        check("temps_bar_best_guess", tb["shown"] and tb["src"] and not tb["days"] and "buoys" in tb["note"], tb)
+        await pg.click("#srcPick [data-src=sat]"); await pg.wait_for_timeout(1800)
+        sat = await pg.evaluate("({ days: !document.querySelector('#tbDays').hidden, label: document.querySelector('#dayLabel').textContent, note: document.querySelector('#tbNote').textContent, legend: document.querySelector('#legend').textContent, on: document.querySelector('#srcPick .on').dataset.src })")
+        out["temps_bar_sat"] = sat
+        check("latest_satellite", sat["days"] and sat["on"] == "sat" and "% clear" in sat["label"] and "(newest)" in sat["note"] and sat["label"].split(" ·")[0] in sat["legend"], sat)
+        await pg.click("#ovPick [data-ov=chl]"); await pg.wait_for_timeout(1200)
+        chl = await pg.evaluate("({ ov: JSON.parse(localStorage.getItem('sfc.state')).ov, note: document.querySelector('#tbNote').textContent, src: !document.querySelector('#tbSrc').hidden, legend: document.querySelector('#legend').textContent })")
+        out["water_color"] = chl
+        check("water_color_one_tap", chl["ov"] == "chl" and "Sentinel-3" in chl["note"] and not chl["src"] and "chlorophyll" in chl["legend"], chl)
+        await pg.click("#ovPick [data-ov=temp]"); await pg.wait_for_timeout(800)
+        check("back_to_best_guess", await pg.evaluate("document.querySelector('#srcPick .on').dataset.src") == "best")
+        await pg.click("#modes [data-mode=gray]"); await pg.wait_for_timeout(500)
+        check("temps_bar_only_in_temps", await pg.is_hidden("#dayBar"))
 
         # currents: model at Cortes Bank, labeled, with the day's check; inshore gaps still say no radar
         cur = json.loads(Path("web/data/currents.json").read_text())

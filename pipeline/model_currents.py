@@ -126,8 +126,8 @@ def main():
     try:
         run, run_t = latest_run(now)
         g6 = next((g for g in radar if g["name"] == "6 km" and not g.get("reused")), None)
-        end = dt.datetime.fromisoformat(g6["nowEnd"].replace("Z", "+00:00")) if g6 else now.replace(minute=0, second=0, microsecond=0)
-        if (now - end).total_seconds() > 6 * 3600: end = now.replace(minute=0, second=0, microsecond=0)
+        rend = dt.datetime.fromisoformat(g6["nowEnd"].replace("Z", "+00:00")) if g6 else None   # the radar's newest hour
+        end = rend if rend and (now - rend).total_seconds() <= 6 * 3600 else now.replace(minute=0, second=0, microsecond=0)
         now_files = [fname(run, run_t, end - k * H) for k in range(3)]
         day_files = [fname(run, run_t, end - k * 3 * H) for k in range(9)]
         if any(f is None for f in now_files) or sum(f is not None for f in day_files) < 6: raise RuntimeError(f"run {run} doesn't cover {end:%Y-%m-%d %H}Z")
@@ -136,10 +136,15 @@ def main():
         grid = {v: blocks(get(dd + f"{v}%5B{E0}:{ST}:{E1}%5D%5B{X0}:{ST}:{X1}%5D"))[v] for v in ("lat_rho", "lon_rho", "mask_rho", "angle")}
         nu, nv = regrid(*mean_uv(run, now_files, grid), grid)
         du, dv = regrid(*mean_uv(run, day_files, grid), grid)
+        # the check against the radar uses the model at the radar's own hours, even when the map shows a later hour
+        su, sv = nu, nv
+        if rend and rend != end:
+            sf = [fname(run, run_t, rend - k * H) for k in range(3)]
+            if all(sf): su, sv = regrid(*mean_uv(run, sf, grid), grid)
     except Exception as e:  # noqa: BLE001
         print(f"model currents: WCOFS unavailable ({e}); radar only this run"); return
-    agN, nN = score(radar, nu, nv, "now"); agD, nD = score(radar, du, dv, "day")
-    inN, inCount = score(radar, nu, nv, "now", west=180)   # everywhere the radar reaches, for the log
+    agN, nN = score(radar, su, sv, "now"); agD, nD = score(radar, du, dv, "day")
+    inN, inCount = score(radar, su, sv, "now", west=180)   # everywhere the radar reaches, for the log
     stamp = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
     g = {"name": "model", "model": True, "src": "NOAA WCOFS", "run": f"{run[:4]}-{run[4:6]}-{run[6:]}T03Z",
          "lat0": LAT0, "lon0": LON0, "dlat": DLAT, "dlon": DLON, "nx": NX, "ny": NY, "nu": pack(nu), "nv": pack(nv), "du": pack(du), "dv": pack(dv),

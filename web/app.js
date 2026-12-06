@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.7.1 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.7.2 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.7.1';
+const VERSION = '0.7.2';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -26,7 +26,17 @@ const CFG = {
     'Mission Bay': ['TWC0413', 'Quivira Basin, Mission Bay'], 'Point Loma': ['TWC0405', 'Point Loma'] },
 };
 const NATIVE = !!(window.SFCN && window.SFCN.on);   // inside the iPhone app (see native.js): live data, offline tiles and the share sheet come from there
-const ONBOARD = navigator.webdriver !== true;   // first-visit help is for people; automated test browsers skip it unless a test asks
+const ONBOARD = navigator.webdriver !== true;
+// iOS home-screen web apps with a see-through status bar end the page one status bar short of the bottom (a long-standing WebKit bug),
+// so the strip below already clears the home bar: don't pad for it a second time. Measured, so it switches itself off if Apple fixes it.
+(function iosGap() {
+  if (window.SFCN || navigator.standalone !== true) return;
+  const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
+  document.documentElement.appendChild(probe); const cs = getComputedStyle(probe), st = parseFloat(cs.paddingTop) || 0, sb = parseFloat(cs.paddingBottom) || 0; probe.remove();
+  const fit = () => { const portrait = innerHeight > innerWidth, full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height), gap = full - innerHeight;
+    document.documentElement.classList.toggle('iosgap', st > 0 && sb > 0 && gap >= sb && Math.abs(gap - st) <= 6); };
+  fit(); addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 300));
+})();   // first-visit help is for people; automated test browsers skip it unless a test asks
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = {
@@ -507,7 +517,7 @@ function legend() {
   if (S.steep && S.mode !== 'temps' && map.getZoom() >= 13) parts.push(`<div class="lg"><i style="background:rgba(176,48,255,.6)"></i>steep edge or drop-off</div>`);
   if (S.hard && S.mode !== 'temps' && map.getZoom() >= 13) parts.push(`<div class="lg"><i style="background:rgba(255,106,0,.7)"></i>rough bottom: rock, reef or ledges</div>`);
   if (S.mpa && MPAS && MPAS.areas.some(a => a.bb && map.getBounds().intersects(a.bb))) parts.push(`<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no-fishing reserve</div>`);
-  if (S.wind) parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
+  if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
   if (C && S.cur !== 'off') parts.push(`<div class="lg cur">Current ${S.cur === 'now' ? 'now' : '24 h avg'}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
   el.innerHTML = parts.join('') + (parts.length ? `<div class="legtog" aria-hidden="true">${S.legMini ? '▸ tap for the key' : '▾ tap to fold'}</div>` : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini);
@@ -970,7 +980,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.7.0', ['🎨 The Bottom map is in color now: blue by depth. Gray is still in Layers › Map tone.', '🛰️ Satellite view: aerial photos of the coast and shallows.',
+  const NEWS = [['0.7.2', ['🌡️ Temps has its own bar now: one tap for 🟢 Water color, Best guess or the Latest satellite day, and a line saying where the map comes from.']],
+    ['0.7.0', ['🎨 The Bottom map is in color now: blue by depth. Gray is still in Layers › Map tone.', '🛰️ Satellite view: aerial photos of the coast and shallows.',
       '👆 Bigger view buttons up top, and the map key folds away with a tap.', '🌊 Currents out at Cortes and Tanner. Hollow arrows are NOAA’s ocean model, where the radar doesn’t reach.']],
     ['0.6.9', ['💨 Wind map: tap Wind for wind, gusts, seas and rain over 5 days.', '🦑 Live bait from the bait barges, in Today.']],
     ['0.6.8', ['🗓️ Tomorrow’s plan in Today, and backups straight to Google Drive or Files.']]];
@@ -1037,12 +1048,17 @@ $$('.tabs button').forEach(b => b.onclick = () => { if (swallowClick) return; ta
 $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.mode = b.dataset.mode; S.preset = null;
   if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; apply(); if (D) { water.redraw(); }
   modeTip(S.mode);
+  if (S.mode === 'sat' && map.getZoom() < 10) map.setZoom(10);
   if (S.mode === 'wind') { wxF = null; if (!W) { toast(navigator.onLine === false ? 'The wind forecast needs a connection the first time.' : 'Loading the wind forecast…');
     loadWind().then(ok => { if (!ok && S.mode === 'wind') toast('The wind forecast isn’t available right now. Try again in a little while.', 4000); }); } else windL.repaint(); loadLive(); wxUI(); legend(); } };
 $('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setPreset(b.dataset.preset); };
 $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; apply(); };
-$('#overlays').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.ov = b.dataset.ov; S.preset = null; if (S.ov === 'chl' && !(D && D.chl)) { S.ov = 'temp'; toast('No water-color data in today’s build.'); }
-  if (S.ov !== 'none') S.mode = 'temps'; else if (S.mode === 'temps') S.mode = 'gray'; apply(); if (D) { computeRange(); water.redraw(); legend(); } };
+function setOv(v) {
+  S.ov = v; S.preset = null; if (S.ov === 'chl' && !(D && D.chl)) { S.ov = 'temp'; toast('No water-color data in today’s build.'); }
+  if (S.ov === 'chl' && dayIdx != null) setDay(null);   // water color has no satellite days: back to today
+  if (S.ov !== 'none') S.mode = 'temps'; else if (S.mode === 'temps') S.mode = 'gray'; apply(); if (D) { computeRange(); water.redraw(); legend(); }
+}
+$('#overlays').onclick = e => { const b = e.target.closest('button'); if (b) setOv(b.dataset.ov); };
 for (const [id, k] of [['contrast', 'contrast'], ['chartOp', 'chartOp'], ['ovOp', 'ovOp']]) $('#' + id).addEventListener('input', e => { S[k] = +e.target.value; apply(); });
 $('#stretch').onchange = e => { S.stretch = e.target.checked; computeRange(); water.redraw(); apply(); };
 for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lMarks', 'marks'], ['lCatches', 'catches']]) $('#' + id).onchange = e => { S[k] = e.target.checked; apply(); };
@@ -1050,7 +1066,7 @@ const MODE_TIP = {
   chart: 'Chart: the NOAA nautical chart.',
   gray: 'Bottom: the seafloor, blue by depth. Reefs, ledges and humps stand out.',
   sat: `Satellite: aerial photos of the coast and shallows. Zoom in to see them.`,
-  temps: 'Temps: today’s water temperature. The slider at the bottom plays the last 6 days.',
+  temps: 'Temps: water temperature, or tap 🟢 Water color at the bottom for plankton and bait water.',
   wind: 'Wind: the 5-day forecast. Tap the water for that spot hour by hour.',
 };
 function modeTip(m) {   // the first time each view is picked, one short line under the buttons (it never blocks a tap)
@@ -1565,6 +1581,8 @@ function drawWx() {
   }
 }
 map.on('zoomend', () => { if (wxLiveOn()) drawWx(); });
+let satHint = false;
+map.on('zoomend', () => { if (S.mode === 'sat' && map.getZoom() < 10 && !satHint) { satHint = true; toast('Zoom in to see the satellite photos.', 3000, 'under'); } });
 
 // ---------- Wind mode: the NWS gridded forecast of wind, gusts, seas and rain for 5 days (data/wind.json, rebuilt every 2 hours) ----------
 // A grid every 1/8° over the whole map, one character per point per frame (pipeline/wind.py). Colors go over water only;
@@ -1729,8 +1747,9 @@ function wxLegend() {
   const V = WXV[S.wxv] || WXV.wind;
   return `<div>${esc(V.title)}</div><div class="bar" style="background:${V.css}"></div><div class="ticks">${V.ticks.map(([v, l]) => `<span style="left:${(v / V.top * 100).toFixed(1)}%">${l}</span>`).join('')}</div>`
     + (V.k === 'r' ? wxRainNote() : '')
-    + `<div class="fine">${V.k === 's' || V.k === 'g' ? 'Arrows point where the wind blows. ' : ''}NWS forecast · tap the water for that spot’s next 5 days</div>`;
+    + `<div class="fine">${V.k === 's' || V.k === 'g' ? 'Arrows point where the wind blows. ' : ''}NWS forecast${wxAge()} · tap the water for that spot’s next 5 days</div>`;
 }
+function wxAge() { const h = (Date.now() - Date.parse(W.built)) / 36e5; return h > 4 ? ` from ${fmtStamp.format(Date.parse(W.built))}` : ''; }
 function wxRainNote() {   // an empty rain map looks broken: say there's none, and when the next chance is
   const top = f => { let m = 0; const a = wF('r', f); for (let i = 0; i < a.length; i++) if (W.wet[i] && a[i] !== 255 && a[i] > m) m = a[i]; return m * WSC.r; };   // over water only
   const f = wxFrame(); if (top(f) >= 10) return '';
@@ -2623,23 +2642,44 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
   else { const d = HIST.days[k]; temp = sampler(unpack(d.t), 100); D.brk = d.brk || []; D.iso = []; }
   buildLines(); computeRange(); water.redraw(); legend(); dayUI();
 }
+// the Temps bar: temperature or water color, and for temperature, today's best guess or what the satellite saw on a day
+// (the newest first), with a line saying where the map comes from
 function dayUI() {
-  const bar = $('#dayBar'), show = !!D && S.mode === 'temps' && S.ov === 'temp' && !navTo;
-  bar.hidden = !show; if (!show) return;
-  const n = HIST ? HIST.days.length : 6, sl = $('#daySlider'); sl.max = n; sl.value = dayIdx == null ? n : dayIdx;
-  const d = dayIdx != null && HIST ? HIST.days[dayIdx] : null;
-  $('#dayLabel').textContent = d ? `${lab(d.day)} · ${d.clear != null ? `${d.clear}% clear` : 'satellite'}` : 'Now · best guess';
-  $('#dayPlay').textContent = playT ? '⏸' : '▶'; $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
+  const bar = $('#dayBar'), show = !!D && S.mode === 'temps' && S.ov !== 'none' && !navTo && $('#readout').hidden;
+  bar.hidden = !show; if (!show) { if (playT) { clearInterval(playT); playT = null; } return; }
+  const chl = S.ov === 'chl', sat = !chl && dayIdx != null && HIST;
+  $$('#ovPick button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
+  $$('#srcPick button').forEach(b => b.classList.toggle('on', b.dataset.src === (sat ? 'sat' : 'best')));
+  $('#tbSrc').hidden = chl; $('#tbDays').hidden = !sat;
+  const st = D.stats || {}, h = D.headline || {};
+  if (chl) {
+    const days = (D.chl && D.chl.days) || [];
+    $('#tbNote').textContent = `Copernicus Sentinel-3 satellites: each spot's newest clear look${days.length ? `, ${days[0]}–${days[days.length - 1]}` : ''}. Greener = more plankton (bait often follows).`;
+  } else if (sat) {
+    const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
+    $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
+    $('#dayPlay').textContent = playT ? '⏸' : '▶'; $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
+    $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ' (newest)' : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.`;
+  } else {
+    $('#tbNote').textContent = `Satellites${st.fromSharp ? ` (sharpest ${lab(st.fromSharp)})` : ''} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; usually within ${(+st.loo).toFixed(1)}°F` : ''}.`;
+  }
 }
-$('#daySlider').addEventListener('input', async e => { if (playT) { clearInterval(playT); playT = null; }
-  const v = +e.target.value, h = HIST || await loadHist(), n = h ? h.days.length : 0; setDay(v >= n ? null : v); });
+$('#ovPick').onclick = e => { const b = e.target.closest('button[data-ov]'); if (b) setOv(b.dataset.ov); };
+$('#srcPick').onclick = async e => {
+  const b = e.target.closest('button[data-src]'); if (!b) return; if (playT) { clearInterval(playT); playT = null; }
+  if (b.dataset.src === 'best') { setDay(null); return; }
+  const h = HIST || await loadHist(); if (!h || !h.days.length) { toast('The satellite days aren’t available right now.'); return; }
+  setDay(h.days.length - 1);
+};
+$('#daySlider').addEventListener('input', e => { if (playT) { clearInterval(playT); playT = null; } setDay(+e.target.value); });
 $('#dayPlay').onclick = async () => {
   if (playT) { clearInterval(playT); playT = null; dayUI(); return; }
   const h = HIST || await loadHist(); if (!h) { toast('The 6-day history isn’t available right now.'); return; }
   let k = dayIdx == null || dayIdx >= h.days.length - 1 ? 0 : dayIdx + 1; await setDay(k);
-  playT = setInterval(() => { k++; if (k >= h.days.length) { clearInterval(playT); playT = null; setDay(null); return; } setDay(k); }, 1400);
+  playT = setInterval(() => { k++; if (k >= h.days.length) { clearInterval(playT); playT = null; dayUI(); return; } setDay(k); }, 1400);   // stops on the newest satellite day
   dayUI();
 };
+new MutationObserver(() => dayUI()).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
 
 // ---------- spots: one-tap save, paste or import, share by link ----------
 const inBox = (la, lo) => la >= 27 && la <= 35.5 && lo >= -123.5 && lo <= -113.5;   // southern California and northern Baja
