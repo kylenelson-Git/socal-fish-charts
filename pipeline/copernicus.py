@@ -2,7 +2,7 @@
 from the E.U. Copernicus Marine Service (product SST_GLO_SST_L4_NRT_OBSERVATIONS_010_001, doi:10.48670/moi-00165).
 
 fetch.py runs this only when NASA's MUR and NOAA's Geo-Polar blend both fail, inside its own virtualenv (see fetch.ostia),
-and .github/workflows/copernicus-check.yml runs it every week so a broken login shows up before it's needed.
+It is not part of the daily build any more (v0.8.0: no stand-in products); run it by hand with python3 fetch.py --ostia-only.
 Writes an ERDDAP-style CSV with the same columns as the MUR file (time, latitude, longitude, analysed_sst in deg C,
 units on the second line). Needs COPERNICUSMARINE_SERVICE_USERNAME and COPERNICUSMARINE_SERVICE_PASSWORD in the
 environment (GitHub secrets); it never prints them.

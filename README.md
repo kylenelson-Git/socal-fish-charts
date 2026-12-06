@@ -49,7 +49,7 @@ A phone-first fishing chart for Southern California and northern Baja: from Newp
   - **➤ Go to:** from any spot, mark or tapped point: big bearing, distance and ETA from the phone's GPS, with steer-left/right, a line to the target, an arrival alert, and the screen kept awake. It keeps going if the app is closed and reopened.
   - **Route and ruler:** tap out a run to get each leg's distance and bearing, the total and the run time at your speed. Save routes and export them as GPX.
   - **Track recording:** logs a drift or a run with distance, time and speed, and exports GPX. It records while the app is open on screen; background recording comes with the iPhone app.
-  - **Spots:** one tap on 📍 saves your GPS position (or the crosshair) with a name and an icon. Paste spots from a text or email in any common format, import GPX, KML or CSV files, and share spots by link (the spots ride inside the link; nothing is uploaded). Export GPX for a plotter.
+  - **Spots:** one tap on 📍 saves your GPS position (or the crosshair) with a name and an icon. Paste spots from a text or email in any common format, import GPX, KML or CSV files, and share spots by link (the spots ride inside the link; nothing is uploaded). **Send to plotter** (Mine) puts every spot, route and track in one file: GPX for chartplotters (waypoints, then routes, then tracks) or KML for Google Earth. On a phone it goes to the share sheet (AirDrop, Files, a card reader); on a computer it downloads. Nothing is uploaded.
   - GPS position and speed, a spot list sorted by distance, and "Save offline" for the map and depth tiles of the area on screen.
 
 Not for navigation.
@@ -73,7 +73,7 @@ web/                  the app (static files; works on any HTTPS host)
   data/spots.json     public fishing spots and harbors
 pipeline/             NOAA download + temperature/chlorophyll model + currents (Python)
   fetch.py            downloads 7 NOAA ERDDAP files
-  copernicus.py       the Met Office's OSTIA from E.U. Copernicus Marine: kept for the weekly login check, no longer a stand-in for NOAA's blend
+  copernicus.py       the Met Office's OSTIA from E.U. Copernicus Marine: not used by the daily build any more (no stand-in products); kept for a manual test (python3 fetch.py --ostia-only)
   heads.py            the app's "Heads up" lines and the chart's "as of" time, from fetch.py's report and in/status.json
   big_model.py        sharp map + blend + buoy tuning, scored by hiding each buoy
   big_chl.py          chlorophyll (water color)
@@ -104,7 +104,7 @@ tools/                headless-browser tests; make_app_icons.py redraws the iPho
 
 The app is then live at `https://<your-username>.github.io/socal-fish-charts/`. On an iPhone, open it in Safari and choose **Share → Add to Home Screen**. It then runs full screen like an app, with offline support.
 
-The workflow rebuilds the data every 2 hours, around the clock. GitHub drops or delays some timed runs when it is busy, so the timer fires every hour and a quick first job skips the rebuild while the live data is under 100 minutes old: a dropped slot is caught up an hour later. NOAA's ERDDAP servers sometimes block the shared cloud addresses GitHub runs on, so each input has a backup: buoys come straight from NDBC, the satellite blend falls back to NOAA's Geo-Polar Blended SST and then to the Met Office's OSTIA from Europe's Copernicus Marine Service (no NOAA server involved; needs the free Copernicus login as two repository secrets, `COPERNICUSMARINE_SERVICE_USERNAME` and `COPERNICUSMARINE_SERVICE_PASSWORD`, and a weekly workflow, `copernicus-check.yml`, proves the login still works), and HF-radar currents come from whichever of CoastWatch ERDDAP or NDBC's THREDDS copy of the same grids has the newest hour (NDBC's 2 km grid often runs hours ahead). A server that refuses or stalls once is skipped for the rest of the run, so a block costs seconds instead of minutes. If a source is still down, or a new file fails the publish checks, it keeps the last good data, and the app's date stamp shows how old it is.
+The workflow rebuilds the data every 2 hours, around the clock. GitHub drops or delays some timed runs when it is busy, so the timer fires every hour and a quick first job skips the rebuild while the live data is under 100 minutes old: a dropped slot is caught up an hour later. NOAA's ERDDAP servers sometimes block the shared cloud addresses GitHub runs on, so the same data is asked for another way where one exists (buoys come straight from NDBC, every satellite feed is tried on each NOAA server that carries it), and a feed that still won't download falls back to its own last good copy with a Heads up in the app, never to a different product (see "When NOAA has a bad day"), and HF-radar currents come from whichever of CoastWatch ERDDAP or NDBC's THREDDS copy of the same grids has the newest hour (NDBC's 2 km grid often runs hours ahead). A server that refuses or stalls once is skipped for the rest of the run, so a block costs seconds instead of minutes. If a source is still down, or a new file fails the publish checks, it keeps the last good data, and the app's date stamp shows how old it is.
 
 ### Data quality
 
@@ -146,6 +146,7 @@ python3 tools/test_backup_roundtrip.py http://127.0.0.1:8000/    # moving to ano
 python3 tools/test_plan_backup.py http://127.0.0.1:8000/        # the day's plan, backups to Drive/Files, the backup reminder
 python3 tools/test_wind_bait.py http://127.0.0.1:8000/          # wind map: colors over water only, views, slider, play, tap strip; live bait in Today, on the map and in the plan
 python3 tools/test_v073.py http://127.0.0.1:8000/               # clean Wind view: fishing layers step aside and come back, key and crosshair box, Back to now
+python3 tools/test_v081.py http://127.0.0.1:8000/               # Send to plotter: one GPX (spots, routes, tracks in order) or KML; empty state
 python3 tools/test_outage.py                                    # NOAA outage handling, offline: last good copies, unknown datasets, Heads up sentences, no product swaps
 python3 tools/test_v080.py http://127.0.0.1:8000/               # the app's side: Heads up box and Temps bar line, the 24-hour age warning, nothing when all is fresh
 python3 tools/test_v077.py http://127.0.0.1:8000/               # Bottom bar: map styles (Sharp, Depth colors), one-tap extras in step with Layers; Temps extras

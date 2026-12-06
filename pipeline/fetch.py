@@ -12,7 +12,7 @@ what the chart means without saying so. Instead:
     for up to MAX_AGE_H hours, and the app says so in a "Heads up" line (heads.py);
   - in/status.json remembers, per feed, the last good download and since when NOAA's servers have answered "unknown
     datasetID" or "not found" for it. After 36 hours of that, the Heads up says it may have been retired or renamed.
-The Met Office's OSTIA (copernicus.py) is no longer a stand-in for the blend; --ostia-only stays for the login check.
+The Met Office's OSTIA (copernicus.py) is no longer a stand-in for the blend; --ostia-only stays as a manual test.
 Usage: python3 fetch.py            (download)
        python3 fetch.py --local DIR (copy already-downloaded files from DIR instead, for testing)
        python3 fetch.py --ostia-only (just download OSTIA into in/m_mur.csv: the weekly Copernicus login check)
@@ -207,7 +207,7 @@ def ostia(report, name="m_mur"):
 
 def main():
     os.makedirs("in", exist_ok=True)
-    if sys.argv[1:2] == ["--ostia-only"]:   # the weekly login check (copernicus-check.yml)
+    if sys.argv[1:2] == ["--ostia-only"]:   # a manual test of the Copernicus login
         sys.exit(0 if ostia({}) else 1)
     status = load_status()
     for f in os.listdir("in"):   # the last run's files (restored by the workflow's cache step) become this run's fallbacks
@@ -225,7 +225,7 @@ def main():
             else: report[name] = {"ok": False, "errors": ["missing"]}
             print(name, report[name])
     else:
-        force = os.environ.get("SFC_FORCE_OSTIA") == "1"   # copernicus-check.yml: build a test chart from OSTIA
+        force = os.environ.get("SFC_FORCE_OSTIA") == "1"   # a manual test: build a chart from OSTIA
         for g in GRID:
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
             if force and g[0] != "m_l3s": continue            # test: no NOAA blend or chlorophyll, so OSTIA fills in

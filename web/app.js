@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.8.0 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.8.1 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -928,7 +928,7 @@ function renderMine() {
     return `<li><span class="t">${esc(r.name)}<small>${d.toFixed(1)} nm · ${fmtHM(d / S.speed)} at ${S.speed} kn · ${pts.length - 1} leg${pts.length > 2 ? 's' : ''}</small></span>
     <button type="button" data-rshow="${i}" class="${shown.routes.has(r.id) ? 'on' : ''}">Show</button><button type="button" data-rgpx="${i}">GPX</button><button type="button" data-rdel="${i}" aria-label="Delete">✕</button></li>`; }).join('')
     : '<li><span class="t">No routes yet. Tap the route button, then tap the chart.</span></li>';
-  $('#trackList').innerHTML = tracks.length ? tracks.map((t, i) => `<li><span class="t">${esc(t.name)}<small>${t.dist.toFixed(2)} nm · ${fmtDur(t.dur)}${t.dur > 60 ? ` · ${(t.dist / (t.dur / 3600)).toFixed(1)} kn avg` : ''}</small></span>
+  $('#trackList').innerHTML = tracks.length ? tracks.map((t, i) => `<li><span class="t">${esc(t.name)}<small>${(+t.dist || 0).toFixed(2)} nm · ${fmtDur(t.dur)}${t.dur > 60 ? ` · ${(t.dist / (t.dur / 3600)).toFixed(1)} kn avg` : ''}</small></span>
     <button type="button" data-tshow="${i}" class="${shown.tracks.has(t.id) ? 'on' : ''}">Show</button><button type="button" data-tgpx="${i}">GPX</button><button type="button" data-tdel="${i}" aria-label="Delete">✕</button></li>`).join('')
     : '<li><span class="t">No tracks yet. Tap the record button to log a drift or a run.</span></li>';
 }
@@ -955,10 +955,37 @@ $('#p-marks').addEventListener('click', e => {
     download(`${fileSafe(t.name)}.gpx`, gpxWrap(`  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml'); }
   if (ds.tdel) { const gone = tracks.splice(+ds.tdel, 1)[0]; shown.tracks.delete(gone.id); store.set('tracks', tracks); drawSaved(); renderMine(); toast(`Deleted ${gone.name}`); }
 });
-$('#gpxBtn').onclick = () => {
-  if (!marks.length) { toast('No marks to export yet.'); return; }
-  download('socal-fish-marks.gpx', gpxWrap(marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${esc(m.name)}</name><sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`).join('\n')), 'application/gpx+xml');
-};
+// ---------- send to a chartplotter: all the fisherman's spots, routes and tracks in one file ----------
+// GPX is what plotters read (Garmin, Simrad, Lowrance, B&G, Raymarine, Furuno, Humminbird); KML is for Google Earth and some
+// apps. On a phone the share sheet takes the file (AirDrop, Files, a card reader); elsewhere it downloads. Nothing is uploaded.
+function plotterFile(kind) {
+  if (kind === 'kml') {
+    const pt = m => `  <Placemark><name>${esc(m.name || 'Spot')}</name><description>${esc((TYPES[m.type] || TYPES.pin)[1])}</description><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
+    const line = (name, pts) => `  <Placemark><name>${esc(name || 'Line')}</name><LineString><tessellate>1</tessellate><coordinates>${pts.map(p => `${p[1]},${p[0]},0`).join(' ')}</coordinates></LineString></Placemark>`;
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>My fishing spots</name>\n${[...marks.map(pt), ...routes.map(r => line(r.name, r.pts)), ...tracks.map(t => line(t.name, t.pts))].join('\n')}\n</Document>\n</kml>\n`;
+  }
+  return gpxWrap([   // GPX wants waypoints, then routes, then tracks
+    ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${esc(m.name)}</name><sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
+    ...routes.map(r => `  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`),
+    ...tracks.map(t => `  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`),
+  ].join('\n'));
+}
+function plotterUI() {
+  const n = marks.length, r = routes.length, t = tracks.length, any = n + r + t > 0;
+  $('#plotWhat').textContent = any ? `One file with ${[n ? nOf(n, 'spot', 'spots') : '', r ? nOf(r, 'route', 'routes') : '', t ? nOf(t, 'track', 'tracks') : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : 'Nothing to send yet: save a spot, a route or a track first.';
+  $('#plotGpx').disabled = $('#plotKml').disabled = !any;
+}
+$('#gpxBtn').onclick = () => { const box = $('#plotBox'); box.hidden = !box.hidden; if (!box.hidden) { plotterUI(); box.scrollIntoView({ block: 'nearest' }); } };
+async function plotterSend(kind) {
+  if (!(marks.length + routes.length + tracks.length)) { toast('Nothing to send yet.'); return; }
+  const name = `my-fishing-spots.${kind}`, type = kind === 'kml' ? 'application/vnd.google-earth.kml+xml' : 'application/gpx+xml', text = plotterFile(kind);
+  if (!NATIVE && typeof File === 'function' && navigator.canShare) {   // phones: the share sheet (AirDrop, Save to Files, a card reader)
+    const file = new File([text], name, { type });
+    if (navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: 'My fishing spots' }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  }
+  await download(name, text, type);
+}
+$('#plotGpx').onclick = () => plotterSend('gpx'); $('#plotKml').onclick = () => plotterSend('kml');
 $('#copyMarks').onclick = () => copy(marks.map(m => `${m.name}: ${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}`).join('\n') || 'No marks yet');
 
 // ---------- GPS ----------
@@ -1028,7 +1055,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.8.0', ['🛟 When NOAA has a bad day, the chart keeps the last good copy of that layer and tells you in a Heads up line. Past 24 hours old, the top of the screen says so. It never swaps in a different product.']],
+  const NEWS = [['0.8.1', ['📤 Send to plotter: in Mine, one button puts all your spots, routes and tracks in a file your chartplotter reads (GPX), or KML for Google Earth.']],
+    ['0.8.0', ['🛟 When NOAA has a bad day, the chart keeps the last good copy of that layer and tells you in a Heads up line. Past 24 hours old, the top of the screen says so. It never swaps in a different product.']],
     ['0.7.8', ['💨 Wind map fixed on iPhones: no more missing or mismatched squares of color, and the color now runs to the beach.', '🌬️ Each spot in the plan shows the wind and seas forecast out there, and the plan warns you when it’s rougher offshore than at the harbor.']],
     ['0.7.7', ['🗺️ Bottom view has its own bar: pick the map (Blue, Depth colors, Sharp, Gray, Dark) and tap extras on and off (depth highlight, high spots, steep edges, rocky bottom, wrecks).', '🌡️ Temps bar: Breaks, Degree lines and Highlight a range are one tap now.']],
     ['0.7.6', ['⏱️ Trip length in the plan: Half day, Full day or Long day sets how far it looks, using your boat speed. Every spot shows its run time and when to leave.']],

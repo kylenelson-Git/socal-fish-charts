@@ -319,10 +319,18 @@
       <button type="button" class="btn ghost big" id="mineShare">📤 Share all my spots</button>
     </div>
     <div class="row hiderow"><p class="fine">🔒 Saved only on this phone. Nobody else can see your spots, not even the developer, unless you share them.</p><button type="button" class="btn ghost" id="hideBtn">Hide my stuff</button></div>
+    <button type="button" class="btn big plotbtn" id="gpxBtn">📤 Send to plotter</button>
+    <section class="curbox" id="plotBox" hidden>
+      <p id="plotWhat"></p>
+      <div class="row">
+        <button type="button" class="btn" id="plotGpx">GPX file<small>chartplotters</small></button>
+        <button type="button" class="btn ghost" id="plotKml">KML file<small>Google Earth</small></button>
+      </div>
+      <p class="fine">Garmin, Simrad, Lowrance, B&amp;G, Raymarine, Furuno and Humminbird all read GPX. Put the file on the plotter’s memory card (AirDrop it to a computer or save it to Files first), then import it from the plotter’s user-data or waypoints menu. Nothing is uploaded: the file goes only where you send it.</p>
+    </section>
     <h2>My spots</h2>
     <ul class="list" id="markList"></ul>
     <div class="row">
-      <button type="button" class="btn ghost" id="gpxBtn">Export for a plotter (GPX)</button>
       <button type="button" class="btn ghost" id="importGpx">Import a file (GPX, KML, CSV)</button>
       <button type="button" class="btn ghost" id="copyMarks">Copy as text</button>
     </div>
