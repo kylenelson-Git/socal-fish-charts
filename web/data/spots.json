@@ -1,19 +1,6 @@
 {
  "spots": [
   {
-   "id": "ace",
-   "g": null,
-   "n": "The Ace (wreck)",
-   "s": "The Ace",
-   "lat": 33.39824,
-   "lon": -117.66425,
-   "dep": "114–116 ft",
-   "note": "Sunken bait boat A.C.E.: mackerel for bait.",
-   "src": "Dive-log GPS, approximate",
-   "approx": true,
-   "private": false
-  },
-  {
    "id": "r267",
    "g": null,
    "n": "The 267",

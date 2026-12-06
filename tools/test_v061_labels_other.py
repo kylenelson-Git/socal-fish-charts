@@ -17,10 +17,10 @@ async def run():
         await pg.goto(URL, wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(5000)
         try:
             # spots: name only at 11, name + depth at 13
-            await view(pg, 33.39824, -117.66425, 11); await pg.wait_for_timeout(1500)
-            out["spot_z11"] = await pg.evaluate("[...document.querySelectorAll('.leaflet-tooltip.lbl')].map(t=>t.textContent).filter(t=>/Ace/.test(t))")
-            await view(pg, 33.39824, -117.66425, 13); await pg.wait_for_timeout(1500)
-            out["spot_z13"] = await pg.evaluate("[...document.querySelectorAll('.leaflet-tooltip.lbl')].map(t=>t.textContent).filter(t=>/Ace/.test(t))")
+            await view(pg, 33.325, -117.52833, 11); await pg.wait_for_timeout(1500)
+            out["spot_z11"] = await pg.evaluate("[...document.querySelectorAll('.leaflet-tooltip.lbl')].map(t=>t.textContent).filter(t=>/Pendleton/.test(t))")
+            await view(pg, 33.325, -117.52833, 13); await pg.wait_for_timeout(1500)
+            out["spot_z13"] = await pg.evaluate("[...document.querySelectorAll('.leaflet-tooltip.lbl')].map(t=>t.textContent).filter(t=>/Pendleton/.test(t))")
             # rocks & structure view
             await pg.click(".tabs [data-tab=layers]"); await pg.wait_for_timeout(300)
             await pg.click("#presets [data-preset=rocks]"); await pg.wait_for_timeout(300)
