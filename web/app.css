@@ -194,6 +194,7 @@ table.buoys .n { text-align: right; font-variant-numeric: tabular-nums; white-sp
 @media (prefers-color-scheme: dark) { .tc-night { fill: rgba(255, 255, 255, .06); } }
 .curbox { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .curbox p { margin: 4px 0; }
+.upbox #upNote { border-left: 4px solid #1d6fe0; padding: 4px 0 4px 10px; font-weight: 500; }
 .cw { font-weight: 700; font-size: 16px; }
 .cw.up::before { content: '▲ '; color: var(--accent); } .cw.down::before { content: '▼ '; color: var(--accent); }
 #legend .lg.cur { font-size: 12px; font-weight: 600; gap: 3px; flex-wrap: wrap; }
@@ -371,6 +372,7 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 #dayBar .seg button.on { background: var(--navy); color: #fff; }
 #tbNote { margin: 6px 2px 0; font-size: 12px; line-height: 1.35; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 #tbNote.open { white-space: normal; }   /* one line until tapped, so the bar stays short */
+#tbNote.upw { color: var(--ink); font-weight: 600; }   /* a strong upwelling outlook leads the line; tapping opens Today */
 #tbNote.warn { white-space: normal; background: #fff4d6; color: #4a3000; border: 1px solid #f2c94c; border-radius: 9px; padding: 5px 8px; font-weight: 600; }   /* a heads-up is shown in full */
 @media (prefers-color-scheme: dark) { #tbNote.warn { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } }
 /* a view's options: a small label, then a strip of buttons that scrolls sideways (the fade at the right says there's more) */

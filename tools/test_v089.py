@@ -139,7 +139,7 @@ async def run():
     check("note_names_afternoon_satellites", "Sentinel-3 (morning) + NOAA-20/21 (afternoon) satellites" in a["note"] and "newest clear look" in a["note"], a["note"])
     check("note_plain_without_them", b["note"].startswith("Copernicus Sentinel-3 satellites") and "NOAA" not in b["note"], b["note"])
     check("note_fits_three_lines", a["h"] <= 3 * 19 + 2, a["h"])
-    check("credits_and_version", "NOAA-20/21 VIIRS" in a["credit"] and a["ver"] == "0.8.9", (a["ver"], a["credit"][-200:]))
+    check("credits_and_version", "NOAA-20/21 VIIRS" in a["credit"] and tuple(int(x) for x in a["ver"].split(".")) >= (0, 8, 9), (a["ver"], a["credit"][-200:]))
     check("no_page_errors", not a["errs"] and not b["errs"], a["errs"] + b["errs"])
 asyncio.run(run())
 print(json.dumps(out, indent=1, ensure_ascii=False))

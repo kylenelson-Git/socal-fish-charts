@@ -20,7 +20,7 @@ where the NWS forecasts seas, so the height stays the NWS forecaster's and the m
 p = peak wave period in half seconds; q = the direction the waves come FROM, in 4-degree steps. If the model doesn't answer,
 the file goes out without them and the app shows height alone.
 """
-import bisect, datetime as dt, json, os, sys, time, urllib.parse, urllib.request
+import bisect, datetime as dt, json, math, os, sys, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
@@ -116,6 +116,51 @@ def at(ser, t, angle=False):
         return v1 + f * (v2 - v1)
     near = min((j for j in (a, b) if j is not None), key=lambda j: abs(ts[j] - t))
     return vs[near] if abs(ts[near] - t) <= 1.6 * 3600 else None
+
+
+# ---------- upwelling outlook ----------
+# NW wind along this coast pushes the surface water offshore (Ekman transport runs 90 degrees to the right of the wind) and colder
+# water comes up near the beach. Tested on two years of buoys (Dec 2024-Dec 2026, tools/upwelling_test.py): over 3 days with
+# NW wind at the San Clemente Basin buoy (46086), the six nearshore buoys cooled about 1.5 F when the index below averaged over 1
+# (a steady ~14 kn), and about 0.5 F at 0.6-1, against no change in lighter wind. The wind of the days BEFORE said nothing about
+# the days after: the water answers within the same days. So this is a forecast: the NWS wind for the next 3 days at that buoy.
+UP_AT, UP_NAME, COAST = (32.49, -118.03), "the San Clemente Basin buoy", 145.0   # the coast runs toward 145 deg (Dana Point to Point Loma)
+RHOA, CD, RHOW, FCOR = 1.22, 1.3e-3, 1025.0, 2 * 7.292e-5 * math.sin(math.radians(32.8))
+H10 = 1.19   # the NWS forecasts the wind at 10 m; the buoy measures it at about 4 m, where it's ~9% slower (stress ~19% less)
+UP_STRONG, UP_MILD = 1.0 * H10, 0.6 * H10
+
+
+def ekman(kn, frm):
+    """offshore Ekman transport (m2/s per m of coast) for a wind of `kn` knots from `frm` degrees"""
+    ms = kn * 0.5144; to = math.radians(frm + 180)
+    along = ms * math.sin(to) * math.sin(math.radians(COAST)) + ms * math.cos(to) * math.cos(math.radians(COAST))
+    return RHOA * CD * ms * along / (RHOW * FCOR)
+
+
+def upwelling(recs, t0):
+    """the next 72 hours at UP_AT (bilinear between the 4 grid points around it): the 3-day mean index, each day's, the wind"""
+    y, x = (UP_AT[0] - LAT0) / RES, (UP_AT[1] - LON0) / RES; j0, i0 = int(y), int(x); fy, fx = y - j0, x - i0
+    corners = [(j0, i0, (1 - fy) * (1 - fx)), (j0, i0 + 1, (1 - fy) * fx), (j0 + 1, i0, fy * (1 - fx)), (j0 + 1, i0 + 1, fy * fx)]
+    rows = []
+    for h in range(0, 73, 3):
+        t = t0 + h * H; ts = t.timestamp(); acc = kn = ux = uy = wsum = 0.0
+        for j, i, w in corners:
+            r = recs[j * NX + i] or {}
+            s = at(r["s"], ts) if r.get("s") else None; d = at(r["d"], ts, angle=True) if r.get("d") else None
+            if s is None or d is None: continue
+            acc += w * ekman(s, d); kn += w * s; ux += w * s * math.sin(math.radians(d)); uy += w * s * math.cos(math.radians(d)); wsum += w
+        if wsum >= .5: rows.append((t, acc / wsum, kn / wsum, ux / wsum, uy / wsum))
+    if len(rows) < 20: return None   # not enough of the 3 days forecast
+    la = dt.timezone(dt.timedelta(hours=-8))   # the days are named in Pacific standard time (DST: an hour off at the edges, fine)
+    days = {}
+    for t, u, *_ in rows: days.setdefault(t.astimezone(la).date().isoformat(), []).append(u)
+    ui = sum(r[1] for r in rows) / len(rows)
+    frm = math.degrees(math.atan2(sum(r[3] for r in rows), sum(r[4] for r in rows))) % 360
+    level = "strong" if ui >= UP_STRONG else "mild" if ui >= UP_MILD else None
+    return {"at": UP_NAME, "ui": round(ui, 2), "kn": round(sum(r[2] for r in rows) / len(rows)), "from": round(frm),
+            "days": [[d, round(sum(v) / len(v), 2)] for d, v in days.items() if len(v) >= 3], "level": level,
+            "t0": rows[0][0].isoformat(timespec="minutes"), "t1": rows[-1][0].isoformat(timespec="minutes"),
+            "strong": round(UP_STRONG, 2), "mild": round(UP_MILD, 2)}
 
 
 def rain_at(wins, t):
@@ -219,6 +264,11 @@ def main():
         sys.exit(1)
     t0 = now.replace(minute=0, second=0, microsecond=0)
     frames = [t0 + h * H for h in HOURS]
+    try:
+        up = upwelling(recs, t0)
+        print(f"upwelling outlook: {up}")
+    except Exception as e:  # noqa: BLE001
+        up = None; print(f"::warning::Upwelling outlook failed ({e})")
     out = {k: [] for k in "sgdwrx"}
     for f in frames:
         t = f.timestamp()
@@ -248,7 +298,7 @@ def main():
     keep = [i for i in range(len(frames)) if sum(c != "!" for c in out["s"][i]) > .5 * len(pts)]
     frames = [frames[i] for i in keep]; out = {k: [v[i] for i in keep] for k, v in out.items()}
     res = {"built": now.isoformat(timespec="seconds"), "src": "National Weather Service gridded forecast (NDFD)",
-           **({"wsrc": wsrc} if wsrc else {}),
+           **({"wsrc": wsrc} if wsrc else {}), **({"up": up} if up else {}),
            "lat0": LAT0, "lon0": LON0, "res": RES, "nx": NX, "ny": NY, "t": [f.isoformat(timespec="seconds") for f in frames], **out}
     json.dump(res, open(OUT, "w"), separators=(",", ":"))
     sea = sum(c != "!" for c in out["w"][0]); top = max(ALPHA.index(c) for s in out["s"] for c in s if c != "!")

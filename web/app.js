@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.8.9';
+const VERSION = '0.9.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -1308,7 +1308,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.8.9', ['🟢 Water color sees through more cloud: NOAA’s afternoon satellites now fill the spots the morning Sentinel-3 pass lost to the marine layer, matched to Sentinel-3’s level. Near the coast, the newest look is often days fresher.']],
+  const NEWS = [['0.9.0', ['🌬️ Upwelling ahead: when the NWS forecasts 3 days of NW wind strong enough to pull cold water up along the coast, Today says so (and the Temps bar, for a strong one). Two years of buoys show the coast cools about 1.5°F during wind like that.']],
+    ['0.8.9', ['🟢 Water color sees through more cloud: NOAA’s afternoon satellites now fill the spots the morning Sentinel-3 pass lost to the marine layer, matched to Sentinel-3’s level. Near the coast, the newest look is often days fresher.']],
     ['0.8.8', ['🏘️ Town and pier names along the coast, from Malibu to San Quintín: the big towns when zoomed out, the rest and the fishing piers as you zoom in. Turn them off in Layers.']],
     ['0.8.7', ['🗺️ Save the whole map (Today › Ready for the boat): every area from Newport to Isla San Martín, sharper over the coast, islands and banks. About 170 MB, so use Wi-Fi. You can stop it and finish later, or remove it.']],
     ['0.8.6', ['📥 Bring your spots from Navionics (Mine): the steps, and one button that takes the .gpx files. Names, notes and dates come along, and importing twice is safe. Tap a spot to see its note.']],
@@ -1436,7 +1437,7 @@ $('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]');
   else if (S.tone === 'bands') toast(map.getZoom() < 9 ? 'Depth colors: zoom in a little to see them.' : 'Depth colors: each depth range has its own color. The key has the numbers.', 3200, 'under'); };
 for (const id of ['botOpts', 'tempOpts']) $('#' + id).onclick = e => { const b = e.target.closest('button[data-opt]'); if (!b) return;
   const c = $('#' + b.dataset.opt); c.checked = !c.checked; c.dispatchEvent(new Event('change', { bubbles: true })); optsUI(); };
-$('#tbNote').onclick = () => { if ($('#tbNote').classList.contains('warn')) { tab('today'); sheet(true); } else $('#tbNote').classList.toggle('open'); };   // a heads-up opens Today, where it's spelled out
+$('#tbNote').onclick = () => { if ($('#tbNote').classList.contains('warn') || $('#tbNote').classList.contains('upw')) { tab('today'); sheet(true); } else $('#tbNote').classList.toggle('open'); };   // a heads-up or an upwelling outlook opens Today, where it's spelled out
 new MutationObserver(() => botUI()).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
 new MutationObserver(() => { botUI(); document.body.classList.toggle('routing', !$('#routebar').hidden); }).observe($('#routebar'), { attributes: true, attributeFilter: ['hidden'] });   // the route bar needs the room the last round button takes
 function setOv(v) {
@@ -2296,8 +2297,29 @@ async function loadWind() {   // true when there's a forecast to show
   const ws = w.w[0]; W.wet = new Uint8Array(ws.length); for (let i = 0; i < ws.length; i++) { const c = ws.charCodeAt(i); W.wet[i] = c < 128 && WCH[c] !== 255 ? 1 : 0; }   // where the NWS forecasts waves, before any reach is added
   wxMasks.clear(); if (wxF != null && wxF >= W.t.length) wxF = null;
   if (S.mode === 'wind') { windL.repaint(); wxUI(); legend(); hud(); }
-  planDaysUI();
+  planDaysUI(); upUI(); if (S.mode === 'temps' && D) dayUI();
   return true;
+}
+// ---------- upwelling outlook (wind.json "up", from pipeline/wind.py) ----------
+// NW wind along this coast pushes the surface water offshore and colder water comes up near the beach. Two years of buoys showed
+// it happens within the same days as the wind (not after), so this reads the NWS forecast for the next 3 days. Shown only when
+// that wind is mild or strong upwelling wind, and only while most of the 3 days are still ahead.
+function upNow() {
+  const u = W && W.up;
+  return u && u.level && Date.now() < Date.parse(u.t1) - 24 * 3600e3 ? u : null;
+}
+function upDays(u) {
+  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const hit = u.days.filter(d => d[1] >= u.mild && Date.parse(d[0] + 'T23:59:00-08:00') > Date.now()).map(d => DOW[new Date(d[0] + 'T12:00:00').getDay()]);
+  return !hit.length ? 'the next 3 days' : hit.length > 2 ? `${hit[0]}–${hit[hit.length - 1]}` : hit.join(' and ');
+}
+function upUI() {
+  const u = upNow(); $('#upBox').hidden = !u; if (!u) return;
+  const dir = COMPASS[Math.round(u.from / 22.5) % 16], when = upDays(u);
+  $('#upNote').textContent = u.level === 'strong'
+    ? `${dir} winds around ${u.kn} kn offshore ${when} push the surface water away from the coast, and colder water comes up near the beach. When ${u.at} saw 3 days of wind like this in 2025–26, the coast cooled about 1.5°F (by more than 1°F about half the time).`
+    : `Steady ${dir} winds around ${u.kn} kn offshore ${when}: mild upwelling. In 2025–26, 3 days of wind like this cooled the coast about 0.5°F on average.`;
+  $('#upFine').textContent = `NWS wind forecast at ${u.at}, ${fmtStamp.format(new Date(u.t0))} to ${fmtStamp.format(new Date(u.t1))}. Upwelling index ${u.ui.toFixed(2)} (mild from ${u.mild}, strong from ${u.strong}).`;
 }
 function setWxF(i) {
   if (!W) return; i = Math.max(0, Math.min(W.t.length - 1, i));
@@ -3273,9 +3295,12 @@ function dayUI() {
     $('#dayPlay').textContent = playT ? '⏸' : '▶'; $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
     $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ' (newest)' : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.`;
   } else {
-    $('#tbNote').textContent = `Satellites${st.fromSharp ? ` (sharpest ${lab(st.fromSharp)})` : ''} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; usually within ${(+st.loo).toFixed(1)}°F` : ''}.`;
+    const u = upNow(), upS = !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
+    $('#tbNote').textContent = `${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}Satellites${st.fromSharp ? ` (sharpest ${lab(st.fromSharp)})` : ''} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; usually within ${(+st.loo).toFixed(1)}°F` : ''}.`;
+    $('#tbNote').classList.toggle('upw', upS);
   }
   const hd = headsList(), warn = hd.length > 0 && !chl;   // something is older than it should be: say that first, in full
+  if (chl || sat || warn) $('#tbNote').classList.remove('upw');
   $('#tbNote').classList.toggle('warn', warn);
   if (warn) $('#tbNote').textContent = `⚠️ ${hd[0]}${hd.length > 1 ? ` (${hd.length - 1} more in Today)` : ''}`;
   foldUI();

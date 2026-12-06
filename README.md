@@ -27,6 +27,7 @@ A phone-first fishing chart for Southern California and northern Baja: from Newp
 - **Weather (Today tab):**
   - **NWS marine warnings** (small craft advisory, gale warning) for the harbor's inshore and offshore waters, checked every 10 minutes. An active warning turns the date pill at the top amber or red.
   - **Conditions now:** nearest buoy waves, wind and water temperature, plus **live wind** from island, airport and pier stations.
+  - **🌬️ Upwelling ahead:** when the next 3 days of NWS wind at the San Clemente Basin buoy are mild or strong upwelling wind (NW, about 11 kn or more steady), a box says which days and how much the coast cooled in wind like that over the past two years (about 0.5°F mild, 1.5°F strong). A strong one also leads the Temps bar's line; tapping it opens Today.
   - **Wind and seas, next 48 hours** from the NWS forecast grid, plus the **NWS marine forecast** text for inshore and offshore zones.
   - **Wind and waves map layer:** live wind arrows and buoy sea heights on the chart.
 - **Bring your spots from Navionics (Mine):** a box with the steps (Navionics Boating › Menu › Markers, select, Share, Save to Files; the same for Tracks and Routes; Navionics allows GPX export only with an active subscription) and a Choose the files button that takes several .gpx files at once. Names, notes (`desc` or `cmt`), dates and icons come along, routes and tracks too; spots already saved are skipped, so importing twice is safe. Notes show in Mine and when the spot is tapped, and go out again in Send to plotter (GPX `desc`, KML `description`). On iPhones the picker isn't limited by file type (Safari can grey out .gpx files); the content decides. Chartplotter GPX works the same way. `tools/samples/` has Navionics-style files for the test.
@@ -117,6 +118,7 @@ The workflow rebuilds the data every 2 hours, around the clock. GitHub drops or 
 Every source passes NOAA's own quality control first, then the app's checks:
 
 - **Satellite temperature:** only NOAA's top quality flag; speckles and cold cloud-edge pixels dropped; every build is scored against buoys it never saw.
+- **Upwelling outlook:** the offshore push of the NWS forecast's next 3 days of wind at the San Clemente Basin buoy, with thresholds from a test on two years of buoys (`tools/upwelling_test.py`): over 3 days of strong NW wind the six nearshore buoys cooled 1.5°F on average (more than 1°F in 55% of cases), over mild wind about 0.5°F; the wind of the days before said nothing about the days after, so only the forecast is shown. Today shows it only for mild or strong upwelling wind; the Temps bar leads with a strong one.
 - **Water color:** speckles and pixels touching cloud dropped. NOAA-20/21 VIIRS is shifted to Sentinel-3's level on spots both saw clear the same day (VIIRS reads about 1.1 and 1.5 times higher), and every build runs a hidden-look test: hide each clear Sentinel-3 day, rebuild the map from the other looks with and without VIIRS, and drop VIIRS if it makes the map more than 5% worse. In Nov–Dec 2026 it brought the map closer on 7 of 11 hidden days (worse on 1), even with VIIRS posting about 2 days after Sentinel-3.
 - **GOES-West hourly temperature (tested, not used):** filling the satellite map's cloud gaps with GOES-West's night-time looks changed nothing in the hidden-buoy test over 30 days (Nov 6–Dec 5, 2026: 0.35°F typical miss with or without), so the build doesn't download it. The code stays in `big_model.py` behind `SFC_GOES=1` for a retest in May–August, when the marine layer hides far more water.
 - **Buoys:** impossible values, one-reading spikes, stuck sensors and water temperatures far off their neighbors are dropped.
@@ -155,6 +157,8 @@ python3 tools/test_plan_backup.py http://127.0.0.1:8000/        # the day's plan
 python3 tools/test_wind_bait.py http://127.0.0.1:8000/          # wind map: colors over water only, views, slider, play, tap strip; live bait in Today, on the map and in the plan
 python3 tools/test_v073.py http://127.0.0.1:8000/               # clean Wind view: fishing layers step aside and come back, key and crosshair box, Back to now
 python3 tools/test_v088.py http://127.0.0.1:8000/               # town and pier names: data file, zoom rules, no overlaps, Mexico, Layers switch
+python3 tools/test_v090.py http://127.0.0.1:8000/               # upwelling outlook: the index, levels, Pacific-time days, Today box, Temps bar line
+python3 tools/upwelling_test.py                                   # the two-year buoy test behind the upwelling thresholds (downloads ~50 MB)
 python3 tools/test_v089.py http://127.0.0.1:8000/               # VIIRS in the water color: level match, cloudy-morning days, Sentinel-3 wins where it saw, bad VIIRS dropped, the note
 python3 tools/test_v087.py http://127.0.0.1:8000/               # whole map offline with a real service worker: size first, zoom plan, deep basin skipped, own cache, offline, stop, remove
 python3 tools/test_v086.py http://127.0.0.1:8000/               # Navionics import: steps, several files, notes and dates, twice is safe, notes on tap and in exports, iPhone picker
@@ -209,6 +213,7 @@ python3 tools/test_v070.py http://127.0.0.1:8000/               # view buttons, 
 - **Forecasts, marine warnings and island/airport wind:** National Weather Service (api.weather.gov).
 - **Satellite photos:** USGS The National Map, USDA NAIP orthoimagery (public domain).
 - **Currents past the radar:** NOAA CO-OPS West Coast Operational Forecast System (WCOFS), via NOAA's OPeNDAP server.
+- **Upwelling outlook:** the same NWS NDFD wind forecast; tested against NOAA NDBC and Scripps CDIP buoys.
 - **Wind map:** National Weather Service National Digital Forecast Database (NDFD), via digital.weather.gov; northern Baja's waters from NOAA's Ocean Prediction Center grids in the same database.
 - **Live bait:** Everingham Bros. Bait Co.'s public bait report (baitbarge.com/bait-report). The app links to it and to their Instagram rather than copying posts.
 - **Water color:** contains modified Copernicus Sentinel data (the app shows the current year); NOAA-20 and NOAA-21 VIIRS chlorophyll from NOAA CoastWatch (public domain).
