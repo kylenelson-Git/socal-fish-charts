@@ -1,6 +1,6 @@
-# SoCal Fish Charts API (Cloudflare Workers, free plan). Deployed by .github/workflows/server.yml once the repository has the
+# SCB crew API (Cloudflare Workers, free plan). Deployed by .github/workflows/server.yml once the repository has the
 # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets. See src/index.js for what it stores (scrambled crew posts only).
-name = "socal-fish-charts-api"
+name = "scb-api"   # SCB (Southern California Bight): the app's new name; the server lives at scb-api.<account subdomain>.workers.dev
 main = "src/index.js"
 compatibility_date = "2025-11-01"
 workers_dev = true
