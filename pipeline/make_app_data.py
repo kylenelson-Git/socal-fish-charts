@@ -25,7 +25,8 @@ out = {
     "chl": None,
 }
 if has_chl:
-    out["chl"] = {"now": D["ccube"][-1], "age": D["cage"], "days": D["cagedays"], "range": D["crange"]}
+    out["chl"] = {"now": D["ccube"][-1], "age": D["cage"], "days": D["cagedays"], "range": D["crange"],
+                  "pm": bool(D.get("cpm"))}   # NOAA-20/21 afternoon looks fill Sentinel-3's cloud gaps in this map
 os.makedirs("../web/data", exist_ok=True)
 # the last six days for the history slider (loaded by the page only when someone opens it): each day's sharp satellite map,
 # filled with that day's blend where clouds hid the water, and that day's temperature breaks

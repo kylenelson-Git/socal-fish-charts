@@ -19,7 +19,7 @@ A phone-first fishing chart for Southern California and northern Baja: from Newp
   - **Fine contours** every 5, 10 or 20 ft or 5 or 10 fm, with depth labels. "Auto" gets finer as you zoom in.
   - **Crosshair:** live depth, water temperature, current and position under the center of the screen.
 - **Target species presets:** yellowtail, bluefin tuna, yellowfin tuna, albacore, striped marlin, wahoo, white seabass, calico bass, sand bass, halibut, sheephead, rockfish and lobster. Each sets a depth band or a temperature band and shows fishing tips with the current CDFW limits and seasons.
-- **Temps:** buoy-tuned water temperature, rebuilt every 2 hours from NOAA CoastWatch, NASA JPL MUR and 12 NDBC/CDIP buoys. The Temps bar at the bottom switches between 🌡️ Temperature and 🟢 Water color in one tap, and for temperature between **Best guess** (today's tuned blend) and **Latest satellite** (what the satellites saw on the newest day, with a slider and play for the 6 days before), and always says where the map comes from (satellite days, buoys, how close it usually is). It includes temperature breaks, isotherms, fathom lines, a temperature highlight (for example 61–67°F for bluefin) and water color (chlorophyll from Copernicus Sentinel-3).
+- **Temps:** buoy-tuned water temperature, rebuilt every 2 hours from NOAA CoastWatch, NASA JPL MUR and 12 NDBC/CDIP buoys. The Temps bar at the bottom switches between 🌡️ Temperature and 🟢 Water color in one tap, and for temperature between **Best guess** (today's tuned blend) and **Latest satellite** (what the satellites saw on the newest day, with a slider and play for the 6 days before), and always says where the map comes from (satellite days, buoys, how close it usually is). It includes temperature breaks, isotherms, fathom lines, a temperature highlight (for example 61–67°F for bluefin) and water color (chlorophyll from Copernicus Sentinel-3's mid-morning passes, with NOAA-20/21 VIIRS early-afternoon passes filling the spots the morning pass lost to cloud).
 - **Current:** measured surface current from NOAA/Scripps HF radar, refreshed every 2 hours. Out past the radar's reach (Cortes and Tanner banks, the far side of the islands, west of 118.3°W) hollow arrows show NOAA's West Coast ocean model (WCOFS) instead, labeled "model" everywhere, with the day's check against the radar where both reach (Dec 5, 2026: 91% agreement on uphill vs downhill out there; closer in only 45%, so the model isn't shown inshore).
   - Arrows on the map show the last 3 hours or the 24-hour average. A button in the right-hand stack turns them on and off with one tap, in any view; it comes back as the kind last picked in Layers. Wind view keeps its own switch, so it opens clean and the arrows go over the wind map only when asked for.
   - Every tap says whether the current runs **uphill** (up the coast toward LA) or **downhill** (toward Mexico), with speed and direction.
@@ -82,7 +82,7 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   copernicus.py       the Met Office's OSTIA from E.U. Copernicus Marine: not used by the daily build any more (no stand-in products); kept for a manual test (python3 fetch.py --ostia-only)
   heads.py            the app's "Heads up" lines and the chart's "as of" time, from fetch.py's report and in/status.json
   big_model.py        sharp map + blend + buoy tuning, scored by hiding each buoy
-  big_chl.py          chlorophyll (water color)
+  big_chl.py          chlorophyll (water color): Sentinel-3 OLCI, gaps filled from NOAA-20/21 VIIRS
   currents.py         HF-radar surface currents: newest 3 hours and 25-hour average, with speed and neighbor checks
   now.py              latest buoy readings, with range, spike, stuck-sensor and neighbor checks
   wind.py             NWS gridded forecast (NDFD) of wind, gusts, seas, rain chance and fog on a 1/8° grid, 5 days, packed one character per value
@@ -117,6 +117,8 @@ The workflow rebuilds the data every 2 hours, around the clock. GitHub drops or 
 Every source passes NOAA's own quality control first, then the app's checks:
 
 - **Satellite temperature:** only NOAA's top quality flag; speckles and cold cloud-edge pixels dropped; every build is scored against buoys it never saw.
+- **Water color:** speckles and pixels touching cloud dropped. NOAA-20/21 VIIRS is shifted to Sentinel-3's level on spots both saw clear the same day (VIIRS reads about 1.1 and 1.5 times higher), and every build runs a hidden-look test: hide each clear Sentinel-3 day, rebuild the map from the other looks with and without VIIRS, and drop VIIRS if it makes the map more than 5% worse. In Nov–Dec 2026 it brought the map closer on 7 of 11 hidden days (worse on 1), even with VIIRS posting about 2 days after Sentinel-3.
+- **GOES-West hourly temperature (tested, not used):** filling the satellite map's cloud gaps with GOES-West's night-time looks changed nothing in the hidden-buoy test over 30 days (Nov 6–Dec 5, 2026: 0.35°F typical miss with or without), so the build doesn't download it. The code stays in `big_model.py` behind `SFC_GOES=1` for a retest in May–August, when the marine layer hides far more water.
 - **Buoys:** impossible values, one-reading spikes, stuck sensors and water temperatures far off their neighbors are dropped.
 - **HF radar:** vectors over 1.2 m/s and vectors that disagree with their neighbors are dropped; cells need enough hours of data.
 - **Live wind:** readings NWS quality control rejected or questioned, and NOAA pier readings flagged for limits or rate of change, are skipped.
@@ -153,6 +155,7 @@ python3 tools/test_plan_backup.py http://127.0.0.1:8000/        # the day's plan
 python3 tools/test_wind_bait.py http://127.0.0.1:8000/          # wind map: colors over water only, views, slider, play, tap strip; live bait in Today, on the map and in the plan
 python3 tools/test_v073.py http://127.0.0.1:8000/               # clean Wind view: fishing layers step aside and come back, key and crosshair box, Back to now
 python3 tools/test_v088.py http://127.0.0.1:8000/               # town and pier names: data file, zoom rules, no overlaps, Mexico, Layers switch
+python3 tools/test_v089.py http://127.0.0.1:8000/               # VIIRS in the water color: level match, cloudy-morning days, Sentinel-3 wins where it saw, bad VIIRS dropped, the note
 python3 tools/test_v087.py http://127.0.0.1:8000/               # whole map offline with a real service worker: size first, zoom plan, deep basin skipped, own cache, offline, stop, remove
 python3 tools/test_v086.py http://127.0.0.1:8000/               # Navionics import: steps, several files, notes and dates, twice is safe, notes on tap and in exports, iPhone picker
 python3 tools/test_v085.py http://127.0.0.1:8000/               # the view bars fold to one line, per view, across a reload; the ▾ never covers a button
@@ -208,7 +211,7 @@ python3 tools/test_v070.py http://127.0.0.1:8000/               # view buttons, 
 - **Currents past the radar:** NOAA CO-OPS West Coast Operational Forecast System (WCOFS), via NOAA's OPeNDAP server.
 - **Wind map:** National Weather Service National Digital Forecast Database (NDFD), via digital.weather.gov; northern Baja's waters from NOAA's Ocean Prediction Center grids in the same database.
 - **Live bait:** Everingham Bros. Bait Co.'s public bait report (baitbarge.com/bait-report). The app links to it and to their Instagram rather than copying posts.
-- **Water color:** contains modified Copernicus Sentinel data (the app shows the current year).
+- **Water color:** contains modified Copernicus Sentinel data (the app shows the current year); NOAA-20 and NOAA-21 VIIRS chlorophyll from NOAA CoastWatch (public domain).
 - **Map library:** Leaflet (BSD-2).
 
 US government data is public domain. Copernicus data is free for commercial use with credit. The spot list is compiled from public fathom-spot lists. Private marks (a friend's plotter numbers, for example) don't belong in this public repository: save them as your own marks in the app, which stay on your phone. Fishing limits shown in the app come from CDFW's regulation summaries and change: check CDFW before keeping fish.

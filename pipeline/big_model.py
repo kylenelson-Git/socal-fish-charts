@@ -52,6 +52,47 @@ for k in range(len(sdays)):
         rep["cloud_edge"][sdays[k][:10]] = int(cold_edge.sum()); rep["cold_vs_blend"][sdays[k][:10]] = int(cold.sum()); L[k][cold_edge | cold] = np.nan
     rep["sharp_px"][sdays[k][:10]] = int((~np.isnan(L[k])).sum())
 print("sharp days", rep["sharp_px"], "speckle", rep["speckle"], "cold cloud-edge px dropped", rep["cloud_edge"], "cold vs blend dropped", rep["cold_vs_blend"])
+# ---------- GOES-West night looks fill the sharp map's cloud gaps ----------
+# NOAA's geostationary GOES-West sees the Bight every hour. For each sharp day the night hours (9 PM-5 AM Pacific: no daytime
+# warming) that ACSPO rates best quality are averaged per pixel (2 or more looks), matched to that day's sharp map on the pixels
+# both see clearly (one offset per day), and used only in the sharp map's gaps. The filled pixels then get the same speckle and
+# cold-vs-blend checks. Files: in/goes_YYYY-MM-DD.nc. OFF unless SFC_GOES=1: in the hidden-buoy test (30 days, Nov 6-Dec 5 2026,
+# 375 hidden-buoy predictions) it changed nothing (0.35°F typical miss with or without; it fills a median of 161 pixels a day, mostly
+# offshore, away from the buoys), so by the rule "keep it only if the test shows it helps" the daily build doesn't fetch or use it.
+import os
+from scipy.io import netcdf_file
+rep["goes"] = {}
+if os.environ.get("SFC_GOES", "0") == "1":
+    gdir = os.environ.get("SFC_GOES_DIR", "in")
+    for k, sd in enumerate(sdays):
+        path = os.path.join(gdir, f"goes_{sd[:10]}.nc")
+        if not os.path.exists(path): continue
+        try:
+            f = netcdf_file(path, "r", mmap=False); sst = f.variables["sea_surface_temperature"].data.astype(float); q = f.variables["quality_level"].data
+            glat = f.variables["latitude"].data.astype(float); glon = f.variables["longitude"].data.astype(float); f.close()
+        except Exception as e:  # noqa: BLE001
+            rep["goes"][sd[:10]] = f"unreadable: {e}"; continue
+        good = (q == 5) & np.isfinite(sst) & (sst > -50)
+        n = good.sum(axis=0); G = np.where(n >= 2, np.where(good, sst, 0).sum(axis=0) / np.maximum(n, 1), np.nan)
+        Gg = np.full((ny, nx), np.nan)
+        gi = np.rint((glat - la0) / R).astype(int); gj = np.rint((glon - lo0) / R).astype(int)
+        oki = (gi >= 0) & (gi < ny); okj = (gj >= 0) & (gj < nx)
+        Gg[np.ix_(gi[oki], gj[okj])] = F(G[np.ix_(oki, okj)])
+        shared = ~np.isnan(L[k]) & ~np.isnan(Gg) & Lsea
+        if shared.sum() < 200: rep["goes"][sd[:10]] = f"only {int(shared.sum())} pixels to match on"; continue
+        off = float(np.median(L[k][shared] - Gg[shared])); spread = float(np.median(np.abs(L[k][shared] - Gg[shared] - off)))
+        gap = np.isnan(L[k]) & ~np.isnan(Gg) & Lsea
+        cand = L[k].copy(); cand[gap] = Gg[gap] + off
+        cand, _ = speckle(cand)
+        mk = next((i for i, t in enumerate(days) if t[:10] == sd[:10]), None)
+        if mk is not None:   # the same cold-vs-blend check the sharp map gets
+            mp = np.full((ny, nx), np.nan); okp = _inside & gap & ~np.isnan(cand)
+            mp[okp] = [bil(cube[mk], a, b) for a, b in zip(_pla[okp], _plo[okp])]
+            cand[okp & (cand < mp - 2.5)] = np.nan
+        added = gap & ~np.isnan(cand); L[k][added] = cand[added]
+        rep["goes"][sd[:10]] = {"filled": int(added.sum()), "offset": round(off, 2), "spread": round(spread, 2), "shared": int(shared.sum())}
+        rep["sharp_px"][sd[:10]] = int((~np.isnan(L[k])).sum())
+    print("GOES-West fill:", rep["goes"])
 FY = (LAT - la0) / R; FX = (LON - lo0) / R
 def sharp01(Lk):
     ni = np.rint(FY).astype(int); nj = np.rint(FX).astype(int); ok = (ni >= 0) & (ni < ny) & (nj >= 0) & (nj < nx)

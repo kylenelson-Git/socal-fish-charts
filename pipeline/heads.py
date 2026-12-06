@@ -19,6 +19,7 @@ LA = ZoneInfo("America/Los_Angeles")
 NAMES = {"m_l3s": "the sharp satellite temperature map (NOAA ACSPO)", "m_mur": "the gap-free temperature blend (NASA MUR)",
          "m_buoy": "the buoy readings (NOAA NDBC)", "chl": "the water color map (Sentinel-3)"}
 CHL = ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B")
+VIIRS = ("v_N20", "v_N21")   # afternoon gap fill for the water color: in status.json, but no heads-up line (the map works without them)
 RETIRED_H = 36
 
 def when(s):
@@ -66,7 +67,7 @@ def main():
     if not failed: app["asof"] = (oldest or NOW).strftime("%Y-%m-%dT%H:%MZ")
     json.dump(app, open(path, "w"), separators=(",", ":"))
     feeds = {f: {k: v for k, v in status.get(f, {}).items() if k in ("good", "tried", "fails", "unknownSince", "error")} | ({"stale": True} if report.get(f, {}).get("stale") else {})
-             for f in ("m_l3s", "m_mur", "m_buoy") + CHL}
+             for f in ("m_l3s", "m_mur", "m_buoy") + CHL + VIIRS}
     json.dump({"checked": NOW.strftime("%Y-%m-%dT%H:%MZ"), "built": not failed, "heads": heads, "feeds": feeds}, open("../web/data/status.json", "w"), indent=1)
     print(f"heads.py: {len(heads)} heads-up line(s){'; chart data as of ' + app.get('asof', '?') if app.get('asof') else ''}")
     for h in heads: print("  -", h)
