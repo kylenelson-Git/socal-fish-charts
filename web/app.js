@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.1';
+const VERSION = '0.9.2';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -10,6 +10,8 @@ const CFG = {
   // Web3Forms access key for the 💬 feedback form (free form-to-email service; the key is public by design and only
   // routes messages to the developer's inbox). Empty = Send opens the phone's share menu instead.
   feedbackKey: '',
+  // the crew server (server/, a Cloudflare Worker): private crews that share spots and hot bites, scrambled on the phone
+  crewApi: 'https://scb-api.socalbight.workers.dev',
   start: { lat: 33.22, lon: -117.78, z: 9 },
   bounds: [[29.9, -120.3], [34.1, -115.4]],   // Newport and Catalina south to Isla San Martín
   chart: 'https://gis.charttools.noaa.gov/arcgis/rest/services/MCS/NOAAChartDisplay/MapServer/exts/MaritimeChartService/MapServer/export',
@@ -197,7 +199,7 @@ relief.addTo(map); chart.addTo(map);
 // ---------- state ----------
 const S = Object.assign({ mode: 'gray', tone: 'color', contrast: 1.5, chartOp: .7, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, places: true, legMini: false, curLast: 'now', wxCur: false }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, places: true, crew: true, legMini: false, curLast: 'now', wxCur: false }, store.get('state', {}));
 const save = () => store.set('state', S);
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }   // v0.7: gray was only ever the default; dark was a choice, so it stays
 let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { spots: [], ports: [] };
@@ -667,7 +669,7 @@ function apply() {
   $('#chartOp').value = S.chartOp; $('#chartOpOut').textContent = `${Math.round(S.chartOp * 100)}%`;
   $('#ovOp').value = S.ovOp; $('#ovOpOut').textContent = `${Math.round(S.ovOp * 100)}%`;
   $('#stretch').checked = S.stretch;
-  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lPlaces', 'places'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
+  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
   for (const k of ['dMin', 'dMax', 'dShallowFt', 'tMin', 'tMax']) if (document.activeElement !== $('#' + k)) $('#' + k).value = S[k];
   for (const b of ['#hideBtn', '#hideBtn2']) $(b).textContent = S.hide ? 'Show my stuff' : 'Hide my stuff';
   $('#btnCross').classList.toggle('on', S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
@@ -776,7 +778,7 @@ function showReadout(ll, spot = null, buoy = null) {
       ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
       ${(() => { const b = blockAt(ll); return b ? `<dt>Block</dt><dd>CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
     </dl>
-    <div class="row"><button class="btn go" type="button" id="goIt">➤ Go to</button><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost" type="button" id="copyIt">Copy GPS</button><button class="btn ghost" type="button" id="routeIt">Route here</button><button class="btn ghost" type="button" id="logIt">🎣 Log catch</button><button class="btn ghost" type="button" id="obsIt">👁 Log conditions</button></div>
+    <div class="row"><button class="btn go" type="button" id="goIt">➤ Go to</button><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost" type="button" id="copyIt">Copy GPS</button><button class="btn ghost" type="button" id="routeIt">Route here</button>${crewApi() ? '<button class="btn ghost" type="button" id="crewIt">👥 Tell my crew</button>' : ''}<button class="btn ghost" type="button" id="logIt">🎣 Log catch</button><button class="btn ghost" type="button" id="obsIt">👁 Log conditions</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${v[0]}</button>`).join('')}</div>`;
   r.hidden = false; wxReadoutWire(r);
   const close = () => { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } };
@@ -786,6 +788,7 @@ function showReadout(ll, spot = null, buoy = null) {
   r.querySelector('#copyIt').onclick = () => copy(`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}  (${gps(ll)})`);
   r.querySelector('#routeIt').onclick = () => { close(); startMeasure(); if (pp) addRoutePt(pp); addRoutePt(ll); };
   r.querySelector('#logIt').onclick = () => { close(); openForm(ll, 'map'); };
+  if (r.querySelector('#crewIt')) r.querySelector('#crewIt').onclick = () => { close(); crewTellCard(ll); };
   r.querySelector('#obsIt').onclick = () => { close(); openForm(ll, 'map'); form.obs = true; formUI(); };
   r.querySelector('.types').onclick = e => { const b = e.target.closest('button[data-type]'); if (b) addMark(ll, spot ? spot.s : '', b.dataset.type); };
   // a tap on land: the temperature grid carries the nearest water's reading inland, and radar and color have nothing there
@@ -1378,7 +1381,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.1', ['🪨 Rock near shore now comes from the state’s seafloor survey map, so reefs and kelp-bed rock show from Malibu to the border and around the islands, even zoomed out. Tap a spot for rock or sand. Checked against NOAA’s charted bottom samples, it finds twice as much of the charted rock as the old shading did.']],
+  const NEWS = [['0.9.2', ['👥 Crews: a private group for your fishing buddies. Tap the water and 👥 Tell my crew to send a hot bite or a spot; it shows on their map and in Mine › Crews. Scrambled on your phone before it leaves, so not even our server can read it. Make one in Mine › Crews and send the invite link.']],
+    ['0.9.1', ['🪨 Rock near shore now comes from the state’s seafloor survey map, so reefs and kelp-bed rock show from Malibu to the border and around the islands, even zoomed out. Tap a spot for rock or sand. Checked against NOAA’s charted bottom samples, it finds twice as much of the charted rock as the old shading did.']],
     ['0.9.0', ['🌬️ Upwelling ahead: when the NWS forecasts 3 days of NW wind strong enough to pull cold water up along the coast, Today says so (and the Temps bar, for a strong one). Two years of buoys show the coast cools about 1.5°F during wind like that.']],
     ['0.8.9', ['🟢 Water color sees through more cloud: NOAA’s afternoon satellites now fill the spots the morning Sentinel-3 pass lost to the marine layer, matched to Sentinel-3’s level. Near the coast, the newest look is often days fresher.']],
     ['0.8.8', ['🏘️ Town and pier names along the coast, from Malibu to San Quintín: the big towns when zoomed out, the rest and the fishing piers as you zoom in. Turn them off in Layers.']],
@@ -1535,6 +1539,7 @@ $('#legend').addEventListener('click', e => { if (e.target.closest('a,button,inp
 $('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) { drawWx(); loadLive(); } };
 $('#lBait').onchange = e => { S.bait = e.target.checked; apply(); };
 $('#lPlaces').onchange = e => { S.places = e.target.checked; save(); drawPlaces(); };
+$('#lCrew').onchange = e => { S.crew = e.target.checked; save(); drawCrew(); };
 // ---------- towns and piers along the coast (data/places.json: NOAA's charts, built by pipeline/places.py) ----------
 // Big and landmark towns from zoom 8, the rest from 10, piers from 11. Labels that would overlap one already placed are
 // left out (the bigger towns go first), so the coast never turns into a pile of names.
@@ -3531,6 +3536,246 @@ $('#siCopy').onclick = () => { if (pendingShare) copy(pendingShare.map(x => `${x
 $('#siNo').onclick = () => { pendingShare = null; $('#shareIn').hidden = true; };
 window.addEventListener('hashchange', checkShared);
 
+// ---------- crews: private groups that share spots and hot bites (server/: a Cloudflare Worker that keeps scrambled posts) ----------
+// A crew's secret key lives only in its invite link, after the "#", which browsers never send anywhere. Each post is scrambled on
+// the phone with that key (AES-GCM, bound to the crew's id) before it leaves; the server keeps the scrambled text, a random crew id
+// and a hash of an access token made from the key (the token can't unscramble anything), and drops posts after 30 days. Nothing
+// goes to a crew unless the fisherman sends it there.
+const crewApi = () => String(store.get('crewApi', '') || CFG.crewApi || '').replace(/\/+$/, '');   // the setting is for tests
+let crews = store.get('crews', []);        // [{ i: id, k: key, n: name, at: joined, own: made on this phone }]
+const crewRT = new Map();                  // crew id -> { key: CryptoKey, tok: access token }
+let crewPending = null, crewBusy = false, crewView = null;
+const CREW_ID = /^[A-Za-z0-9_-]{22}$/, CREW_KEY = /^[A-Za-z0-9_-]{43}$/, CREW_DAYS = 30, CREW_BITE_H = 48;
+const bytesB64u = a => { let s = ''; for (const x of a) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const b64uBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const randB64u = n => bytesB64u(crypto.getRandomValues(new Uint8Array(n)));
+const sha256 = async s => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+const toHex = a => [...a].map(b => b.toString(16).padStart(2, '0')).join('');
+async function crewKeys(c) {
+  let rt = crewRT.get(c.i);
+  if (!rt) {
+    rt = { key: await crypto.subtle.importKey('raw', b64uBytes(c.k), 'AES-GCM', false, ['encrypt', 'decrypt']), tok: bytesB64u(await sha256('sfc-crew-token:' + c.k)) };
+    crewRT.set(c.i, rt);
+  }
+  return rt;
+}
+async function crewFetch(path, opt = {}) {
+  const r = await fetch(crewApi() + path, { ...opt, headers: { 'Content-Type': 'application/json', ...(opt.headers || {}) } });
+  let j = null; try { j = await r.json(); } catch (e) { /* no body */ }
+  if (!r.ok) { const e = new Error((j && j.error) || 'HTTP ' + r.status); e.status = r.status; throw e; }
+  return j;
+}
+const saveCrews = () => store.set('crews', crews.map(({ i, k, n, at, own }) => ({ i, k, n, at, own })));
+const crewMe = () => cleanStr(store.get('crewMe', ''), 30);
+const crewPosts = id => (store.get('crewPosts', {})[id] || []);
+function setCrewPosts(id, list) { const all = store.get('crewPosts', {}); if (list) all[id] = list; else delete all[id]; store.set('crewPosts', all); }
+const crewMine = id => !!store.get('crewDel', {})[id];
+const crewTitle = p => p.t === 'bite' ? `${p.sp || 'Fish'}${p.c ? ' ×' + p.c : ''}` : (p.n || 'Spot');
+const crewAgo = ts => { const m = Math.max(0, Math.round((Date.now() - ts) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+const crewAgoShort = ts => { const m = Math.max(0, Math.round((Date.now() - ts) / 60000)); return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
+function cleanPost(d, p) {
+  const la = +d.la, lo = +d.lo, ok = Number.isFinite(la) && Number.isFinite(lo) && inBox(la, lo);
+  return { id: String(p.id), ts: +p.ts, t: d.t === 'spot' ? 'spot' : 'bite', by: cleanStr(d.by, 30) || 'Someone', n: cleanStr(d.n, 60), sp: cleanStr(d.sp, 40),
+    c: Math.max(0, Math.min(999, Math.round(+d.c) || 0)), note: cleanStr(d.note, 300), ...(ok ? { la, lo } : {}) };
+}
+async function crewSync(c, full = false) {   // new posts (all of them when full, which also drops deleted ones); returns those new here
+  const rt = await crewKeys(c), old = crewPosts(c.i), seen = new Set(old.map(p => p.id)), got = [], aad = new TextEncoder().encode(c.i);
+  let since = full ? 0 : old.reduce((m, p) => Math.max(m, p.ts), 0);
+  for (let page = 0; page < 12; page++) {
+    const j = await crewFetch(`/v1/crews/${c.i}/posts?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } });
+    for (const p of j.posts || []) {
+      since = Math.max(since, +p.ts || 0);
+      try { const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64uBytes(p.iv), additionalData: aad }, rt.key, b64uBytes(p.ct)); got.push(cleanPost(JSON.parse(new TextDecoder().decode(pt)), p)); }
+      catch (e) { /* not made with this crew's key: skipped */ }
+    }
+    if (!j.posts || j.posts.length < 200) break;
+  }
+  const cut = Date.now() - CREW_DAYS * 864e5;
+  const list = (full ? got : old.concat(got.filter(p => !seen.has(p.id)))).filter(p => p.ts >= cut).sort((a, b) => b.ts - a.ts).slice(0, 400);
+  setCrewPosts(c.i, list);
+  return got.filter(p => !seen.has(p.id));
+}
+async function crewSend(c, body) {
+  const rt = await crewKeys(c), iv = crypto.getRandomValues(new Uint8Array(12)), del = randB64u(24);
+  const pt = new TextEncoder().encode(JSON.stringify({ v: 1, ...body, by: crewMe() }));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(c.i) }, rt.key, pt));
+  const r = await crewFetch(`/v1/crews/${c.i}/posts`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ct: bytesB64u(ct), iv: bytesB64u(iv), del: toHex(await sha256(del)) }) });
+  const dels = store.get('crewDel', {}); dels[r.id] = del; store.set('crewDel', dels);
+  const seen = store.get('crewSeen', {}); seen[c.i] = Math.max(seen[c.i] || 0, r.ts); store.set('crewSeen', seen);
+  await crewSync(c);
+}
+async function crewDelete(c, pid) {
+  const dels = store.get('crewDel', {}), del = dels[pid]; if (!del) return;
+  const rt = await crewKeys(c);
+  await crewFetch(`/v1/crews/${c.i}/posts/${pid}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + rt.tok, 'X-Delete-Token': del } });
+  delete dels[pid]; store.set('crewDel', dels); setCrewPosts(c.i, crewPosts(c.i).filter(p => p.id !== pid));
+}
+async function crewCreate(name) {
+  const c = { i: randB64u(16), k: randB64u(32), n: name, at: Date.now(), own: true }, rt = await crewKeys(c);
+  await crewFetch('/v1/crews', { method: 'POST', body: JSON.stringify({ id: c.i, auth: toHex(await sha256(rt.tok)) }) });
+  crews.push(c); saveCrews(); const seen = store.get('crewSeen', {}); seen[c.i] = Date.now(); store.set('crewSeen', seen);
+  return c;
+}
+const crewLink = c => `${NATIVE ? SFCN.site : location.origin + location.pathname}#crew=${b64u(JSON.stringify({ v: 1, i: c.i, k: c.k, n: c.n }))}`;
+function crewInvite(c) {
+  const url = crewLink(c), text = `Join my fishing crew “${c.n}” on SoCal Fish Charts. We share spots and hot bites, private to the crew. Open the link to join:`;
+  if (NATIVE) SFCN.share({ title: c.n, text, url }).catch(() => copy(`${text} ${url}`));
+  else if (navigator.share) navigator.share({ title: c.n, text, url }).catch(() => {});
+  else copy(`${text} ${url}`);
+}
+function crewFromLink(s) {   // "#crew=…" or a pasted message with the link in it -> { i, k, n }, or null
+  const m = /#crew=([\w-]+)/.exec(s || ''); if (!m) return null;
+  try { const d = JSON.parse(unb64u(m[1])); if (CREW_ID.test(d.i) && CREW_KEY.test(d.k)) return { i: d.i, k: d.k, n: cleanStr(d.n, 40) || 'Fishing crew' }; } catch (e) { /* damaged */ }
+  return null;
+}
+// ----- the crew card: join, a crew's posts, a new crew, telling the crew -----
+const cwHead = t => `<div class="lf-head"><strong>${t}</strong><button class="x" type="button" data-cx aria-label="Close">×</button></div>`;
+const PRIV = 'Only phones with the crew’s invite link can read it. Posts are scrambled on the phone before they leave it, so not even our server can read them, and they’re gone after 30 days.';
+function crewCard(html, wire) {
+  const el = $('#crewCard'); el.innerHTML = html; el.hidden = false; el.scrollTop = 0;
+  el.querySelectorAll('[data-cx]').forEach(b => b.onclick = () => { el.hidden = true; crewView = null; crewPending = null; });
+  if (wire) wire(el);
+}
+const meField = () => crewMe() ? '' : `<label class="lf">Your name in the crew <input class="txt" id="cwMe" maxlength="30" autocomplete="nickname" placeholder="like Kyle"></label>`;
+function takeMe(el) {
+  const f = el.querySelector('#cwMe'); if (!f) return true;
+  const v = f.value.trim().slice(0, 30); if (!v) { toast('Add your name so the crew knows who posted.'); f.focus(); return false; }
+  store.set('crewMe', v); return true;
+}
+function crewJoinCard(c) {
+  crewPending = c;
+  crewCard(`${cwHead(`👥 Join “${esc(c.n)}”?`)}<p>A private crew: its members share spots and hot bites. ${PRIV}</p>${meField()}
+    <div class="row"><button type="button" class="btn big" id="cwJoin">Join the crew</button><button type="button" class="btn ghost" data-cx>Not now</button></div>`, el => {
+    el.querySelector('#cwJoin').onclick = async () => {
+      if (!takeMe(el)) return;
+      const j = crewPending; crewPending = null; if (!j) return;
+      if (!crews.some(x => x.i === j.i)) { crews.push({ ...j, at: Date.now(), own: false }); saveCrews(); }
+      const seen = store.get('crewSeen', {}); seen[j.i] = Date.now(); store.set('crewSeen', seen);
+      const c = crews.find(x => x.i === j.i);
+      try { await crewSync(c, true); toast(`You’re in “${c.n}”. Its posts show in Mine › Crews and on the map.`, 4500); crewOpen(c.i); }
+      catch (e) { if (e.status === 401) { crewLeave(c, true); toast('That crew isn’t on the server. Ask for a new invite link.', 5000); $('#crewCard').hidden = true; } else { toast('Joined. Can’t reach the crew right now; its posts will come in when you’re online.', 5000); crewOpen(c.i); } }
+      renderCrews(); drawCrew();
+    };
+  });
+}
+function crewAsk(c) { if (crews.some(x => x.i === c.i)) { toast(`You’re already in “${c.n}”.`); crewOpen(c.i); } else crewJoinCard(c); }
+function checkCrewLink() {
+  if (!/^#crew=/.test(location.hash)) return;
+  const c = crewFromLink(location.hash); history.replaceState(null, '', location.pathname + location.search);
+  if (!crewApi()) { toast('Crews aren’t switched on in this version yet.'); return; }
+  if (!c) { toast('That crew link was damaged. Ask for a new one.'); return; }
+  crewAsk(c);
+}
+function crewPostHtml(c, p) {
+  return `<li data-p="${esc(p.id)}"><span class="cwi">${p.t === 'bite' ? '🔥' : '📍'}</span><div class="cwt"><b>${esc(crewTitle(p))}</b> <small>${esc(p.by)} · ${crewAgo(p.ts)}</small>
+    ${p.note ? `<p>${esc(p.note)}</p>` : ''}<div class="cwb">${p.la != null ? '<button type="button" class="btn ghost" data-show>Show</button>' : ''}${p.t === 'spot' && p.la != null ? '<button type="button" class="btn ghost" data-save>Save to my spots</button>' : ''}${crewMine(p.id) ? '<button type="button" class="btn ghost" data-del>Delete</button>' : ''}</div></div></li>`;
+}
+function crewOpen(id, refresh = true) {
+  const c = crews.find(x => x.i === id); if (!c) return;
+  crewView = id; const ps = crewPosts(id);
+  crewCard(`${cwHead(`👥 ${esc(c.n)}`)}
+    <ul class="cwlist">${ps.length ? ps.map(p => crewPostHtml(c, p)).join('') : '<li class="cwnone">No posts yet. Tap the map and use 👥 Tell my crew to post a hot bite or a spot.</li>'}</ul>
+    <p class="fine">${ps.length} post${ps.length === 1 ? '' : 's'} in the last 30 days. ${PRIV}</p>
+    <div class="row"><button type="button" class="btn" id="cwInv">📨 Invite someone</button><button type="button" class="btn ghost" id="cwRe">↻ Refresh</button><button type="button" class="btn ghost" id="cwLeave">Leave</button></div>
+    <details class="cwlink"><summary>Invite link</summary><input class="txt" readonly id="cwLink" value="${esc(crewLink(c))}" aria-label="Invite link"></details>`, el => {
+    el.querySelector('#cwInv').onclick = () => crewInvite(c);
+    el.querySelector('#cwRe').onclick = async () => { try { await crewSync(c, true); crewOpen(id, false); renderCrews(); drawCrew(); } catch (e) { toast('Can’t reach the crew right now.'); } };
+    el.querySelector('#cwLink').onfocus = e => e.target.select();
+    const lv = el.querySelector('#cwLeave');
+    lv.onclick = () => { if (lv.dataset.armed !== '1') { lv.dataset.armed = '1'; lv.textContent = 'Tap again to leave'; setTimeout(() => { lv.dataset.armed = ''; lv.textContent = 'Leave'; }, 5000); return; }
+      crewLeave(c); el.hidden = true; toast(`You left “${c.n}”.`); };
+    el.querySelector('.cwlist').onclick = async e => {
+      const li = e.target.closest('li[data-p]'); if (!li) return; const p = crewPosts(id).find(x => x.id === li.dataset.p); if (!p) return;
+      if (e.target.closest('[data-show]')) { el.hidden = true; map.setView([p.la, p.lo], Math.max(map.getZoom(), 13)); showReadout(L.latLng(p.la, p.lo), crewSpot(c, p)); }
+      else if (e.target.closest('[data-save]')) addSpots([{ name: p.n || `${p.by}’s spot`, lat: p.la, lon: p.lo, type: 'fish' }], c.n);
+      else if (e.target.closest('[data-del]')) { const b = e.target.closest('[data-del]');
+        if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete'; return; }
+        try { await crewDelete(c, p.id); crewOpen(id, false); renderCrews(); drawCrew(); toast('Deleted for the whole crew.'); } catch (err) { toast('Couldn’t delete it right now.'); } }
+    };
+  });
+  if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(() => {});
+}
+function crewLeave(c, quiet) {
+  crews = crews.filter(x => x.i !== c.i); saveCrews(); setCrewPosts(c.i, null); crewRT.delete(c.i);
+  const dels = store.get('crewDel', {}); if (!quiet) store.set('crewDel', dels);
+  renderCrews(); drawCrew();
+}
+function crewNewCard() {
+  crewCard(`${cwHead('👥 New crew')}<p>A private group for your fishing buddies to share spots and hot bites. ${PRIV}</p>
+    <label class="lf">Crew name <input class="txt" id="cwName" maxlength="40" placeholder="like Dana Point boys"></label>${meField()}
+    <div class="row"><button type="button" class="btn big" id="cwMake">Make it and invite</button></div>`, el => {
+    el.querySelector('#cwMake').onclick = async e => {
+      const n = el.querySelector('#cwName').value.trim().slice(0, 40); if (!n) { toast('Give the crew a name.'); return; }
+      if (!takeMe(el)) return; const b = e.target; b.disabled = true; b.textContent = 'Making it…';
+      try { const c = await crewCreate(n); renderCrews(); crewOpen(c.i, false); crewInvite(c); }
+      catch (err) { b.disabled = false; b.textContent = 'Make it and invite'; toast(err.status === 429 ? 'Too many new crews from here today. Try tomorrow.' : 'Couldn’t reach the crew server. Try again in a minute.', 4500); }
+    };
+  });
+}
+function crewTellCard(ll) {
+  if (!crews.length) { crewNewCard(); return; }
+  crewCard(`${cwHead('👥 Tell my crew')}<p class="fine">${esc(gps(ll))}</p>
+    ${crews.length > 1 ? `<label class="lf">Crew <select id="cwWhich">${crews.map(c => `<option value="${esc(c.i)}">${esc(c.n)}</option>`).join('')}</select></label>` : `<p><b>${esc(crews[0].n)}</b></p>`}
+    <div class="chips" id="cwKind" role="group" aria-label="What to send"><button type="button" data-k="bite" class="on">🔥 Hot bite here</button><button type="button" data-k="spot">📍 A spot</button></div>
+    <label class="lf" data-k="bite">Fish <select id="cwSp">${SPECIES.map(s => `<option>${esc(s)}</option>`).join('')}</select></label>
+    <label class="lf" data-k="bite">How many (optional) <input class="txt" id="cwN" type="number" min="0" max="999" inputmode="numeric"></label>
+    <label class="lf" data-k="spot" hidden>Spot name <input class="txt" id="cwSpot" maxlength="60" placeholder="like Kelp edge"></label>
+    <label class="lf">Note (optional) <input class="txt" id="cwNote" maxlength="200" placeholder="bait, depth, what’s working"></label>${meField()}
+    <div class="row"><button type="button" class="btn big" id="cwSend">Send to the crew</button></div><p class="fine">Only the crew sees it. It’s scrambled before it leaves your phone.</p>`, el => {
+    let kind = 'bite';
+    el.querySelector('#cwKind').onclick = e => { const b = e.target.closest('button[data-k]'); if (!b) return; kind = b.dataset.k;
+      el.querySelectorAll('#cwKind button').forEach(x => x.classList.toggle('on', x === b)); el.querySelectorAll('label[data-k]').forEach(l => { l.hidden = l.dataset.k !== kind; }); };
+    el.querySelector('#cwSend').onclick = async e => {
+      if (!takeMe(el)) return;
+      const c = crews.find(x => x.i === (el.querySelector('#cwWhich') || {}).value) || crews[0], b = e.target, note = el.querySelector('#cwNote').value.trim().slice(0, 200);
+      const body = kind === 'bite' ? { t: 'bite', sp: el.querySelector('#cwSp').value, c: Math.max(0, Math.min(999, Math.round(+el.querySelector('#cwN').value) || 0)) }
+        : { t: 'spot', n: el.querySelector('#cwSpot').value.trim().slice(0, 60) || 'Spot' };
+      b.disabled = true; b.textContent = 'Sending…';
+      try { await crewSend(c, { ...body, note, la: +ll.lat.toFixed(5), lo: +ll.lng.toFixed(5) }); toast(`Sent to “${c.n}”.`); crewOpen(c.i, false); renderCrews(); drawCrew(); }
+      catch (err) { b.disabled = false; b.textContent = 'Send to the crew'; toast(err.status === 429 ? 'That crew is busy: try again in a few minutes.' : 'Couldn’t reach the crew. Check your signal and try again.', 4500); }
+    };
+  });
+}
+const crewSpot = (c, p) => ({ n: `${p.t === 'bite' ? '🔥' : '📍'} ${crewTitle(p)}`, s: crewTitle(p), note: `${p.by} · ${c.n} · ${crewAgo(p.ts)}${p.note ? ` · ${p.note}` : ''}` });
+// ----- Mine › Crews -----
+function renderCrews() {
+  const sec = $('#crewSec'); if (!sec) return; sec.hidden = !crewApi(); if (!crewApi()) return;
+  const seen = store.get('crewSeen', {});
+  $('#crewList').innerHTML = crews.map(c => { const ps = crewPosts(c.i), nw = ps.filter(p => p.ts > (seen[c.i] || 0) && !crewMine(p.id)).length;
+    return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>👥 <b>${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}</span><small>${ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small></button></li>`; }).join('')
+    || '<li class="cwnone">No crews yet. Make one and send the invite link to your fishing buddies.</li>';
+}
+$('#crewList').onclick = e => { const b = e.target.closest('[data-crew]'); if (!b) return; const seen = store.get('crewSeen', {}); seen[b.dataset.crew] = Date.now(); store.set('crewSeen', seen); crewOpen(b.dataset.crew); };
+$('#crewNew').onclick = () => crewNewCard();
+$('#crewPasteGo').onclick = () => { const c = crewFromLink($('#crewPaste').value); if (!c) { toast('Paste the whole invite link (it has #crew= in it).'); return; } $('#crewPaste').value = ''; crewAsk(c); };
+// ----- on the map: hot bites from the last 2 days and shared spots -----
+const crewL = L.layerGroup();
+function drawCrew() {
+  crewL.clearLayers(); if (!crewApi() || S.crew === false || !crews.length) { if (map.hasLayer(crewL)) map.removeLayer(crewL); return; }
+  if (!map.hasLayer(crewL)) crewL.addTo(map);
+  const cut = Date.now() - CREW_BITE_H * 3600e3;
+  for (const c of crews) for (const p of crewPosts(c.i)) {
+    if (p.la == null || (p.t === 'bite' && p.ts < cut)) continue;
+    const icon = L.divIcon({ className: 'cwm', html: `<b>${p.t === 'bite' ? '🔥' : '📍'}</b><span>${esc(p.by)} ${crewAgoShort(p.ts)}</span>`, iconSize: null, iconAnchor: [12, 12] });
+    L.marker([p.la, p.lo], { icon, pane: 'marks', title: `${crewTitle(p)} · ${p.by}`, keyboard: false }).on('click', () => showReadout(L.latLng(p.la, p.lo), crewSpot(c, p))).addTo(crewL);
+  }
+}
+async function crewPoll(full = false) {
+  if (crewBusy || !crewApi() || !crews.length || !navigator.onLine) return; crewBusy = true; const fresh = [];
+  try {
+    for (const c of crews.slice()) {
+      try { const seen = store.get('crewSeen', {})[c.i] || 0; for (const p of await crewSync(c, full)) if (!crewMine(p.id) && p.ts > seen) fresh.push([c, p]); }
+      catch (e) { if (e.status === 401) toast(`Can’t open “${c.n}” any more: ask for a new invite link.`, 5000); }
+    }
+  } finally { crewBusy = false; }
+  renderCrews(); drawCrew();
+  if (crewView && !$('#crewCard').hidden) crewOpen(crewView, false);
+  if (fresh.length) { const [c, p] = fresh[0]; toast(`${p.t === 'bite' ? '🔥' : '📍'} ${p.by} · ${c.n}: ${crewTitle(p)}${fresh.length > 1 ? ` (and ${fresh.length - 1} more in Mine › Crews)` : ''}`, 6000); }
+}
+setInterval(() => { if (document.visibilityState === 'visible') crewPoll(); }, 5 * 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') crewPoll(); });
+window.addEventListener('hashchange', checkCrewLink);
+
 // ---------- load ----------
 async function load() {
   try {
@@ -3581,7 +3826,7 @@ function refreshAll() {
     toast('Refreshing…', 0);
     const [{ fresh, ok }, newApp] = await Promise.all([refreshData(), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
     if (!ok) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
-    fbFlush(); tidePrefetch();
+    fbFlush(); tidePrefetch(); crewPoll(true);
     if (newApp) { toast('Getting the newest version of the app…', 6000); return; }   // it reloads itself when ready
     const built = D ? fmtClock.format(new Date(D.built.replace('Z', ':00Z'))) : '', cur = curWhen();
     toast(`${fresh ? 'Updated ✓ New temps' : 'Up to date ✓ Temps'} from the ${built} update${fresh ? '' : ' (new ones about every 2 hours)'}`
@@ -3690,7 +3935,7 @@ if (NATIVE) {   // the iPhone app keeps its own saved copy, so the website's "ad
   $('#backupNote').textContent = 'The iPhone app also keeps a copy of your spots and log in its own files, so they survive iOS clearing storage and come along in your iPhone backup. Backup files are for moving to another phone or a computer. They contain your exact spots, so keep them private.';
 }
 $('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the year of the data in its credit
-checkShared();
+checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500);
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
 apply(); load();

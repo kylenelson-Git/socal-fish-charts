@@ -554,3 +554,22 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 @media (prefers-color-scheme: dark) {
   .plc span { color: #f1f6fb; text-shadow: 0 0 2px #0b1a2a, 0 0 3px #0b1a2a, 0 0 5px #0b1a2a, 0 0 6px rgba(11,26,42,.9); }
   .plc.pier span { color: #cfe6ff; } .plc.pier i { background: #cfe6ff; border-color: #0b1a2a; } }
+
+/* crews */
+#crewCard { max-height: calc(100vh - 110px - var(--safe-b)); overflow: auto; }
+#crewCard > p, #crewCard > label, #crewCard > .row, #crewCard > .chips, #crewCard > ul, #crewCard > details { margin-left: 14px; margin-right: 14px; }
+#crewCard .lf { display: block; margin-top: 10px; margin-bottom: 4px; font-size: 13px; font-weight: 600; color: var(--sub); } #crewCard .lf .txt, #crewCard .lf select { display: block; margin-top: 5px; font-weight: 400; color: var(--ink); }
+#crewCard .chips { margin: 8px 0; }
+.cwlist { list-style: none; margin: 4px 0 8px; padding: 0; }
+.cwlist li { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.cwlist li.cwnone, #crewList li.cwnone { display: block; color: var(--sub); font-weight: 400; }
+.cwlist .cwi { font-size: 22px; line-height: 1.1; } .cwlist .cwt { flex: 1; min-width: 0; }
+.cwlist .cwt b { font-size: 16px; } .cwlist .cwt small { color: var(--sub); } .cwlist .cwt p { margin: 3px 0 0; }
+.cwb { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; } .cwb .btn { padding: 6px 12px; min-height: 34px; font-size: 14px; }
+.cwlink summary { cursor: pointer; color: var(--sub); font-size: 13px; margin-top: 6px; } .cwlink input { width: 100%; margin-top: 6px; font-size: 13px; }
+.cwrow { display: flex; flex-direction: column; align-items: flex-start; width: 100%; background: none; border: 0; padding: 4px 0; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.cwrow small { color: var(--sub); } .cwnew { font-style: normal; background: #ff3d9a; color: #fff; border-radius: 9px; padding: 1px 7px; font-size: 12px; font-weight: 700; }
+.cwpaste { gap: 8px; } .cwpaste input { flex: 1; min-width: 0; }
+.cwm { display: flex; align-items: center; gap: 3px; white-space: nowrap; pointer-events: auto; }
+.cwm b { font-size: 20px; line-height: 1; filter: drop-shadow(0 1px 1px rgba(0,0,0,.45)); }
+.cwm span { background: rgba(11, 34, 57, .88); color: #fff; font: 700 11px/1 system-ui, sans-serif; padding: 3px 6px; border-radius: 8px; }

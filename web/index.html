@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://gis.charttools.noaa.gov https://gis.ngdc.noaa.gov https://basemap.nationalmap.gov https://ibasemaps-api.arcgis.com; connect-src 'self' https://gis.ngdc.noaa.gov https://gis.charttools.noaa.gov https://basemap.nationalmap.gov https://ibasemaps-api.arcgis.com https://api.tidesandcurrents.noaa.gov https://api.weather.gov https://api.web3forms.com https://kylenelson-git.github.io; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://gis.charttools.noaa.gov https://gis.ngdc.noaa.gov https://basemap.nationalmap.gov https://ibasemaps-api.arcgis.com; connect-src 'self' https://gis.ngdc.noaa.gov https://gis.charttools.noaa.gov https://basemap.nationalmap.gov https://ibasemaps-api.arcgis.com https://api.tidesandcurrents.noaa.gov https://api.weather.gov https://api.web3forms.com https://kylenelson-git.github.io https://scb-api.socalbight.workers.dev; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b2239">
 <meta name="description" content="Southern California and northern Baja fishing charts: NOAA charts, gray bottom relief, depth highlighting, fine contours, currents, tides, forecasts, a catch log and buoy-tuned water temperatures updated daily.">
@@ -186,6 +186,7 @@
     <label class="check"><input type="checkbox" id="lWind"> 💨 Live wind and waves (buoys and stations; the Wind button up top shows the forecast)</label>
     <label class="check"><input type="checkbox" id="lBait" checked> 🦑 Bait barges (tap one for today’s bait)</label>
     <label class="check"><input type="checkbox" id="lPlaces" checked> 🏘️ Town and pier names along the coast</label>
+    <label class="check"><input type="checkbox" id="lCrew" checked> 👥 Crew posts (hot bites from the last 2 days, shared spots)</label>
     <p class="fine"><button type="button" class="linkbtn" id="tipsOpen">👋 Show the quick tips again</button></p>
     <label class="check"><input type="checkbox" id="lSpots" checked> 📌 Fishing spots</label>
     <label class="check"><input type="checkbox" id="lMarks" checked> 📍 My spots, routes and tracks</label>
@@ -382,6 +383,13 @@
     <h2>Tracks</h2>
     <ul class="list" id="trackList"></ul>
     <p class="fine">Tracks record while the app is open on screen (it keeps the screen awake). Background recording comes with the iPhone app.</p>
+    <section id="crewSec" hidden>
+      <h2>👥 Crews</h2>
+      <ul class="list" id="crewList"></ul>
+      <div class="row"><button type="button" class="btn" id="crewNew">＋ New crew</button></div>
+      <div class="row cwpaste"><input class="txt" id="crewPaste" type="text" inputmode="url" placeholder="Paste a crew invite link" aria-label="Crew invite link"><button type="button" class="btn ghost" id="crewPasteGo">Join</button></div>
+      <p class="fine">A crew is a private group for your fishing buddies: share a hot bite or a spot in two taps. Only phones with its invite link can read it, posts are scrambled on the phone before they leave it (not even our server can read them), and they’re gone after 30 days. Nothing goes to a crew unless you send it.</p>
+    </section>
     <h2>Offline and backup</h2>
     <div class="row">
       <button type="button" class="btn ghost" id="btnOffline">Save this map area offline</button>
@@ -447,6 +455,7 @@
   <div class="row"><button type="button" class="btn big" id="bkShare">📤 Save to Drive or Files</button><button type="button" class="btn ghost" id="bkDown">⬇️ Download</button></div>
 </section>
 
+<section id="crewCard" class="card" hidden aria-label="Crew" aria-live="polite"></section>
 <section id="shareIn" class="card" hidden aria-label="Spots shared with you">
   <div class="lf-head"><strong id="siTitle">Spots shared with you</strong><button class="x" type="button" id="siNo" aria-label="Close">×</button></div>
   <ul class="silist" id="siList"></ul>
