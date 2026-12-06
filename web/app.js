@@ -1,11 +1,12 @@
-/* SoCal Fish Charts v0.8.4 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.8.5 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.8.4';
+const VERSION = '0.8.5';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
+  anchorWatch: false,             // the anchor watch is built (v0.8.4) but on hold: a web page can't sound it with the phone locked. true brings it back
   // Web3Forms access key for the 💬 feedback form (free form-to-email service; the key is public by design and only
   // routes messages to the developer's inbox). Empty = Send opens the phone's share menu instead.
   feedbackKey: '',
@@ -1185,7 +1186,8 @@ $('#anFt').onclick = e => { const b = e.target.closest('button[data-ft]'); if (!
 $('#anGo').onclick = anStart; $('#anStop').onclick = anStop; $('#anStop2').onclick = anStop;
 $('#anOk').onclick = () => anAlarmOff(60000);   // quiet for a minute while you deal with it; still outside after that, it sounds again
 $('#anBigger').onclick = () => { if (!anchor) return; const i = AN_FT.findIndex(f => f * FT > anchor.r + 1); anchor.r = (AN_FT[i < 0 ? AN_FT.length - 1 : i]) * FT; store.set('anchor', anchor); anOut = 0; anDraw(); anBar(); toast(`Circle now ${anFt(anchor.r)}.`, 1800); };
-if (anchor) { anTrail = []; setTimeout(() => { anWatchOn(); toast('Anchor watch is still on.', 3000); }, 800); }   // picked up again after a reload
+if (!CFG.anchorWatch) { $('#anchorBox').hidden = true; if (anchor) { anchor = null; store.set('anchor', null); } }   // on hold: no card, and no watch left running
+else if (anchor) { anTrail = []; setTimeout(() => { anWatchOn(); toast('Anchor watch is still on.', 3000); }, 800); }   // picked up again after a reload
 
 $('#boatGo').onclick = async () => {
   const btn = $('#boatGo'); if (btn.disabled) return;
@@ -1227,7 +1229,7 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.8.4', ['⚓ Anchor watch (Today): drop anchor, pick a circle, and the app sounds an alarm if the boat drags out of it. Keep the app open with the screen on.']],
+  const NEWS = [['0.8.5', ['▾ The Temps, Wind and Bottom bars fold away: tap ▾ in the corner for more map, and tap the one-line bar to open it again.']],
     ['0.8.3', ['🛥️ Ready for the boat (Today): one tap saves the map around your harbor out to your trip range, plus the latest chart, wind, currents and tides, with a checklist of what will work with no signal.']],
     ['0.8.2', ['🌊 Wave period and direction: the crosshair box says “6 ft seas at 17 s from NW”, the Seas map labels read 6′ 17s with an arrow the way the waves are going, and the plan flags short, steep seas.']],
     ['0.8.1', ['📤 Send to plotter: in Mine, one button puts all your spots, routes and tracks in a file your chartplotter reads (GPX), or KML for Google Earth.']],
@@ -1315,7 +1317,31 @@ $('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setP
 $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; apply(); };
 // ---------- each view's options bar: Bottom's map styles and one-tap extras; the same strip of extras in Temps ----------
 // The extras are the Layers checkboxes by another door: a tap flips the checkbox and lets its own handler do the work.
-function botUI() { $('#botBar').hidden = !(S.mode === 'gray' && !navTo && !measuring && $('#readout').hidden); }
+function botUI() { $('#botBar').hidden = !(S.mode === 'gray' && !navTo && !measuring && $('#readout').hidden); foldUI(); }
+// ---------- the view bars fold away ----------
+// Each view's bar (Bottom, Temps, Wind) folds down to one line with its ▾ and opens again with a tap on that line. Remembered
+// per view (S.fold), so the map can have the room while the choices stay one tap away.
+const FOLD = { botBar: 'bottom', dayBar: 'temps', wxBar: 'wind' };
+function foldSum(k) {
+  if (k === 'temps') { const src = $('#srcPick button.on'), warn = $('#tbNote').classList.contains('warn');
+    return `${warn ? '⚠️ ' : ''}${S.ov === 'chl' ? '🟢 Water color' : `🌡️ Temperature${src ? ` · ${src.textContent.trim()}` : ''}`}`; }
+  if (k === 'bottom') { const n = $$('#botOpts button.on').length;
+    return `🗺️ ${{ color: 'Blue', bands: 'Depth colors', sharp: 'Sharp', gray: 'Gray', dark: 'Dark' }[S.tone] || 'Blue'} map${n ? ` · ${n} extra${n > 1 ? 's' : ''} on` : ''}`; }
+  return `💨 ${{ wind: 'Wind', gust: 'Gusts', seas: 'Seas', rain: 'Rain' }[S.wxv] || 'Wind'} · ${$('#wxLabel').textContent}`;
+}
+function foldUI() {
+  const f = S.fold || {};
+  for (const [id, k] of Object.entries(FOLD)) {
+    const bar = $('#' + id), on = !!f[k], b = bar.querySelector('.barfold'); bar.classList.toggle('folded', on);
+    b.textContent = on ? '▴' : '▾'; b.setAttribute('aria-expanded', String(!on)); b.setAttribute('aria-label', on ? 'Show the options' : 'Hide these options');
+    if (on) bar.querySelector('.barsum').textContent = foldSum(k);
+  }
+}
+for (const [id, k] of Object.entries(FOLD)) $('#' + id).addEventListener('click', e => {
+  const folded = $('#' + id).classList.contains('folded');
+  if (!e.target.closest('.barfold') && !(folded && e.target.closest('.barsum'))) return;
+  S.fold = { ...(S.fold || {}), [k]: !folded }; save(); foldUI();
+});
 function optsUI() {
   $$('.optrow button[data-opt]').forEach(b => { const on = !!$('#' + b.dataset.opt).checked; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $$('#botStyle button').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
@@ -2191,6 +2217,7 @@ function wxUI() {
       return room >= 30 ? `<span style="left:${o.x.toFixed(0)}px">${o.d}</span>` : room >= 19 ? `<span style="left:${o.x.toFixed(0)}px">${o.d.slice(0, 2)}</span>` : ''; }).join('');
     W.daysFor = `${W.built}|${wpx}`;
   }
+  foldUI();
 }
 function wxLegend() {
   const V = WXV[S.wxv] || WXV.wind;
@@ -3131,6 +3158,7 @@ function dayUI() {
   const hd = headsList(), warn = hd.length > 0 && !chl;   // something is older than it should be: say that first, in full
   $('#tbNote').classList.toggle('warn', warn);
   if (warn) $('#tbNote').textContent = `⚠️ ${hd[0]}${hd.length > 1 ? ` (${hd.length - 1} more in Today)` : ''}`;
+  foldUI();
 }
 $('#ovPick').onclick = e => { const b = e.target.closest('button[data-ov]'); if (b) setOv(b.dataset.ov); };
 $('#srcPick').onclick = async e => {

@@ -529,3 +529,12 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 #anAlarm .btn { background: #b00016; color: #fff; border-color: #b00016; }
 @keyframes anflash { 50% { background: rgba(120, 0, 10, .92); } }
 @media (prefers-reduced-motion: reduce) { #anAlarm { animation: none; } }
+/* the view bars fold to one line: a ▾ in the corner, and the one-line summary opens them again */
+#botBar, #dayBar, #wxBar { --fold-pad: 34px; }
+.barfold { position: absolute; top: 5px; right: 5px; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 15px; background: var(--chip); color: var(--ink); font-size: 15px; line-height: 30px; z-index: 2; }
+.barfold::after { content: ''; position: absolute; inset: -8px; }   /* a bigger target than it looks */
+.barsum { display: none; margin: 0; }
+#dayBar > div:first-of-type, #botBar > div:first-of-type, #wxBar > div:first-of-type { padding-right: var(--fold-pad); }   /* the first row leaves the ▾ its corner */
+#botBar.folded, #dayBar.folded, #wxBar.folded { padding-top: 7px; padding-bottom: 7px; }
+.folded > :not(.barfold):not(.barsum) { display: none !important; }
+.folded > .barsum { display: block; padding-right: 36px; font-weight: 700; font-size: 14px; line-height: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }

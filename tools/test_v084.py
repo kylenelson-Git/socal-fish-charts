@@ -27,6 +27,11 @@ async def run():
         ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles",
                                   permissions=["geolocation"], geolocation={"latitude": A[0], "longitude": A[1], "accuracy": 5})
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(STATE))}); localStorage.setItem('sfc.toneV', '1'); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.bkNudge', String(Date.now())); }}")
+        await ctx.route("**/app.js*", lambda route: route.continue_())   # (the switch below is flipped in the served file)
+        async def on(route):
+            r = await route.fetch(); body = (await r.text()).replace("anchorWatch: false,", "anchorWatch: true,", 1)
+            await route.fulfill(response=r, body=body, headers={**r.headers, "content-type": "application/javascript"})
+        await ctx.route("**/app.js*", on)   # the anchor watch is on hold in the app (CFG.anchorWatch false): test it switched on
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
         await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1200)
