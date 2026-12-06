@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.6.7 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.6.8 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.6.7';
+const VERSION = '0.6.8';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -37,12 +37,11 @@ const bearing = (a, b) => { const r = Math.PI / 180, y = Math.sin((b.lng - a.lng
 const brg3 = v => String((Math.round(v) % 360 + 360) % 360).padStart(3, '0');
 const fmtDur = sec => { const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60); return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; };
 const fmtHM = hours => { if (!Number.isFinite(hours)) return '—'; const m = Math.round(hours * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
-function download(name, text, type) {
-  if (NATIVE) {   // an <a download> does nothing inside the iPhone app: the share sheet saves it to Files or sends it on
-    SFCN.share({ title: name, file: { name, text } }).catch(() => toast('Couldn’t open the share sheet. Try again, or use the website version.', 5000));
-    return;
-  }
+function download(name, text, type) {   // resolves true once the file is saved or shared
+  if (NATIVE)   // an <a download> does nothing inside the iPhone app: the share sheet saves it to Files or sends it on
+    return SFCN.share({ title: name, file: { name, text } }).catch(() => { toast('Couldn’t open the share sheet. Try again, or use the website version.', 5000); return false; });
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  return Promise.resolve(true);
 }
 const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="SoCal Fish Charts" xmlns="http://www.topografix.com/GPX/1/1">\n${body}\n</gpx>\n`;
 const fileSafe = s => String(s).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'export';
@@ -907,8 +906,9 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const saw = 'Log what you actually saw (current, water temp, color) with a catch, or tap 👁 No fish, just conditions. Your log shows how often the app’s current matched.';
   const hs = '⛰️ High-spot finder: tap 🪨 Rocks & structure and zoom in. ▲ marks rock piles, pinnacles and humps with the top’s depth and how far it rises; purple shades steep edges.';
   const fast = 'Maps load faster on a weak signal: the bottom relief now downloads about 10× lighter, and saved offline areas take far less room.';
-  if (seen && seen !== VERSION) setTimeout(() => toast('New: ' + (['0.6.5', '0.6.6'].includes(seen) ? fast
-    : hs + ' ' + fast + (['0.6.3', '0.6.4'].includes(seen) ? '' : seen === '0.6.2' ? ' ' + saw : ' ' + saw + ' ' + fb)), 10000), 1800); }
+  const plan = 'Tomorrow’s plan in the Today tab: wind, tides and the best spots for your fish, from your own catch log. Backups can now go straight to Google Drive or Files.';
+  if (seen && seen !== VERSION) setTimeout(() => toast('New: ' + (seen === '0.6.7' ? plan : ['0.6.5', '0.6.6'].includes(seen) ? plan + ' ' + fast
+    : plan + ' ' + hs + ' ' + fast + (['0.6.3', '0.6.4'].includes(seen) ? '' : seen === '0.6.2' ? ' ' + saw : ' ' + saw + ' ' + fb)), 10000), 1800); }
 
 // ---------- panel ----------
 const sheetEl = $('#sheet');
@@ -1177,6 +1177,178 @@ function renderForecast(f, stale) {
   $('#fcNote').innerHTML = `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? ' (saved copy; no connection)' : ''}. Arrows point where the wind blows; colors go green under 10 kn, gold 10–15, orange 15–20, red 20+.`;
   $('#fcBox').hidden = false;
 }
+
+// ---------- tomorrow's plan ----------
+// Worked out on the phone: tomorrow's NWS wind and seas off the harbor, tides, first light and the moon, today's water and currents
+// (the best guess for tomorrow: over a month of tests they beat NOAA's forecast model) and, once there are 3 or more of a fish in the
+// log, the fisherman's own pattern for it. Nothing is sent anywhere.
+// Typical SoCal surface temperatures (°F) where each fish bites best, its usual months and the bottom it likes: rules of thumb that
+// the fisherman's own catches replace. min/max: depth in feet.
+const FISH = {
+  'Yellowtail': { t: [63, 70], m: [3, 11], pel: 1, hab: /kelp|bank|island|point|reef|rock|fathom|ridge|high spot/i },
+  'Calico bass': { t: [63, 72], m: [3, 11], hab: /kelp|reef|rock|point|bed|jetty|wreck/i, max: 130 },
+  'Sand bass': { t: [64, 73], m: [4, 9], hab: /sand|flat|bay|pipe|jetty|wreck|bar\b/i, max: 130 },
+  'White seabass': { t: [58, 66], m: [6, 10], hab: /kelp|squid|bed|point|island/i,
+    closed: d => { const m = d.getUTCMonth() + 1, x = d.getUTCDate(); return (m === 3 && x >= 15) || m === 4 || m === 5 || (m === 6 && x <= 15); },
+    closedTxt: 'White seabass season is closed March 15 to June 15 south of Point Conception.' },
+  'Halibut': { t: [58, 68], m: [1, 12], hab: /sand|flat|bay|harbor|beach|bar\b|strand/i, max: 120 },
+  'Sheephead': { t: [55, 70], m: [1, 12], hab: /reef|rock|kelp|point|wreck|bank/i, rule: () => sheepRule() },
+  'Rockfish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|hole|fathom|canyon|wreck|high spot/i, min: 100, rule: () => rockRule() },
+  'Lingcod': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|fathom|canyon|high spot/i, min: 100, rule: () => rockRule() },
+  'Whitefish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|fathom|high spot/i, min: 60 },
+  'Bonito': { t: [62, 70], m: [5, 11], pel: 1 },
+  'Barracuda': { t: [64, 72], m: [4, 9], pel: 1, max: 250 },
+  'Bluefin tuna': { t: [60, 68], m: [5, 12], pel: 1, min: 300 },
+  'Yellowfin tuna': { t: [68, 76], m: [7, 11], pel: 1, min: 300 },
+  'Albacore': { t: [61, 66], m: [7, 10], pel: 1, min: 600 },
+  'Dorado': { t: [70, 78], m: [7, 10], pel: 1, min: 300 },
+};
+let lastPlan = null;
+function planInit() {
+  const fish = Object.keys(FISH), mine = [...new Set(catches.filter(e => !e.obs && FISH[e.species]).map(e => e.species))];
+  $('#planFish').innerHTML = `<option value="best">Best bet</option>${[...mine, ...fish.filter(f => !mine.includes(f))].map(f => `<option>${esc(f)}</option>`).join('')}`;
+  $('#planFish').value = FISH[S.planFish] ? S.planFish : 'best';
+  $('#planRange').value = String(S.planRange || 15);
+}
+function breakNm(ll, brk) {   // distance to the nearest temperature break, in nm
+  if (!brk || !brk.length) return null;
+  const k = Math.cos(ll.lat * Math.PI / 180) * 60, px = ll.lng * k, py = ll.lat * 60; let best = Infinity;
+  for (const line of brk) for (let i = 1; i < line.length; i++) {
+    const ax = line[i - 1][0] * k, ay = line[i - 1][1] * 60, dx = line[i][0] * k - ax, dy = line[i][1] * 60 - ay, l2 = dx * dx + dy * dy;
+    const f = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0, d = Math.hypot(ax + f * dx - px, ay + f * dy - py);
+    if (d < best) best = d;
+  }
+  return best;
+}
+const planDepthFt = c => { const m = /(\d[\d,]*)/.exec(c.dep || ''); if (m) return +m[1].replace(/,/g, ''); const d = depth ? depth(c.lat, c.lon) : null; return d == null ? null : d * 3.28084; };
+function planSpots(x) {   // spots and marks within range, scored for this fish
+  const F = x.F, out = [];
+  const list = [...visibleSpots().map(sp => ({ n: sp.n, lat: sp.lat, lon: sp.lon, dep: sp.dep, txt: `${sp.n} ${sp.note || ''}`, spot: sp })),
+    ...marks.map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, txt: `${m.name || ''} ${(TYPES[m.type] || TYPES.pin)[1]}`, mine: true, spot: { n: m.name || 'Mark', s: m.name || 'Mark' } }))];
+  for (const c of list) {
+    const ll = L.latLng(c.lat, c.lon), nm = nmBetween(x.harbor, ll); if (nm > x.range) continue;
+    if (MPAS && mpaAt(ll)) continue;   // no-fishing reserves
+    const ft = planDepthFt(c); if (F.min && ft != null && ft < F.min * .8) continue; if (F.max && ft != null && ft > F.max * 1.5) continue;
+    const t = x.temp ? x.temp(c.lat, c.lon) : null, why = []; let sc = 0;
+    if (F.t) {
+      if (t == null) continue;
+      const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0; sc += 2 * Math.max(0, 1 - off / 4);
+      why.push(off < .05 ? `${t.toFixed(1)}°F, right in ${x.mine ? 'your' : 'its'} range` : `${t.toFixed(1)}°F, ${off.toFixed(1)}° ${t < r[0] ? 'cooler' : 'warmer'} than ${x.mine ? 'you usually catch them' : 'ideal'}`);
+    } else sc += 1;
+    if (F.hab && F.hab.test(c.txt)) { sc += .8; why.push('the right kind of bottom'); }
+    if (F.pel) { const bd = breakNm(ll, x.brk); if (bd != null && bd < 3) { sc += (3 - bd) / 3; why.push(bd < .5 ? 'right on a temperature break' : `${bd.toFixed(1)} nm from a temperature break`); } }
+    const cd = C ? curDesc(curAt(c.lat, c.lon, 'now')) : null;
+    if (cd && x.pat && x.pat.cur.length && curSimple(cd.word) === x.pat.cur[0][0]) { sc += .5; why.push(`${curShort(cd)}: how you catch them`); }
+    const near = x.log.filter(e => nmBetween(L.latLng(e.lat, e.lon), ll) < 1).reduce((n, e) => n + (e.count || 1), 0);
+    if (near) { sc += Math.min(1, near * .25); why.push(`you’ve logged ${near} here`); }
+    if (c.mine) sc += .2;
+    out.push({ ...c, ll, nm, t, cd, sc: sc - nm * .02, why });
+  }
+  if (F.pel && x.brk && x.temp) {   // open-water fish: the best stretch of temperature break within range is a spot of its own
+    let best = null;
+    for (const line of x.brk) for (let i = 0; i < line.length; i += 2) {
+      const ll = L.latLng(line[i][1], line[i][0]), nm = nmBetween(x.harbor, ll); if (nm > x.range || (MPAS && mpaAt(ll))) continue;
+      const t = x.temp(ll.lat, ll.lng); if (t == null) continue;
+      const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0, sc = 2 * Math.max(0, 1 - off / 4) + 1 - nm * .02;
+      if (!best || sc > best.sc) best = { ll, nm, t, sc };
+    }
+    if (best) {
+      const d = 1 / 60, around = [[d, 0], [-d, 0], [0, d], [0, -d]].map(([a, b]) => x.temp(best.ll.lat + a, best.ll.lng + b / Math.cos(best.ll.lat * Math.PI / 180))).filter(v => v != null);
+      const lo = Math.min(best.t, ...around), hi = Math.max(best.t, ...around), dir = COMPASS[Math.round(bearing(x.harbor, best.ll) / 22.5) % 16];
+      out.push({ n: `Temperature break ${best.nm.toFixed(0)} nm ${dir}`, lat: best.ll.lat, lon: best.ll.lng, ll: best.ll, nm: best.nm, t: best.t, sc: best.sc + .3, brk: true,
+        why: [`${lo.toFixed(1)}–${hi.toFixed(1)}°F across it`, gps(best.ll)], spot: { n: 'Temperature break', s: 'Break', note: `${lo.toFixed(1)}–${hi.toFixed(1)}°F across the break` } });
+    }
+  }
+  return out.sort((a, b) => b.sc - a.sc);
+}
+async function planForecast() {   // the same NWS forecast the Today tab shows; fetched again if it's over 3 hours old
+  const p = harborPoint(3); if (!p) return null;
+  const key = `fc.${p.lat},${p.lng}`; let f = store.get(key, null);
+  if (!f || Date.now() - f.at > 3 * 3600e3) { await loadForecast(true); f = store.get(key, null); }
+  return f;
+}
+function planWeather(f, rise, set) {
+  const at = (sr, t) => { for (const v of sr || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
+  const hrs = [];
+  for (let t = Math.ceil(rise / 3600e3) * 3600e3; t <= set; t += 3600e3) { const k = at(f.wind, t); if (k == null) continue; const w = at(f.wave, t); hrs.push({ t, kn: k / 1.852, ft: w == null ? null : w * 3.28084 }); }
+  if (hrs.length < 3) return null;
+  const kn = hrs.map(h => h.kn), ft = hrs.map(h => h.ft).filter(v => v != null), mx = Math.max(...kn), mn = Math.min(...kn), seas = ft.length ? Math.max(...ft) : null, r = Math.round;
+  const hr = h => +laParts(new Date(h.t)).hour, am = hrs.filter(h => hr(h) < 11), pm = hrs.filter(h => hr(h) >= 12);
+  const amMax = am.length ? Math.max(...am.map(h => h.kn)) : mx, pmMax = pm.length ? Math.max(...pm.map(h => h.kn)) : mx, first = hrs.find(h => h.kn >= 12), sea = seas != null ? `, seas to ${r(seas)} ft` : '';
+  if (mx >= 20 || (seas != null && seas >= 8)) return { cls: 'rough', txt: `⚠️ Rough: wind to ${r(mx)} kn${sea}. Stay close in, or pick another day.` };
+  if (amMax < 12 && pmMax >= 15 && first) return { cls: 'early', txt: `🌅 Go early: under 12 kn until about ${fmtClock.format(new Date(first.t))}, then up to ${r(pmMax)} kn${sea}.` };
+  if (mx < 12 && (seas == null || seas < 5)) return { cls: 'good', txt: `✅ Good day on the water: ${r(mn)}–${r(mx)} kn${sea}.` };
+  return { cls: 'breezy', txt: `💨 Breezy: ${r(mn)}–${r(mx)} kn${sea}.` };
+}
+function planTides(ev, dawn, dusk, pref) {   // the daylight stretch of moving water: the middle of a run between turns moves the most
+  const day = ev.filter(e => e[0] >= dawn - 36e5 && e[0] <= dusk + 36e5), runs = [];
+  for (let i = 0; i < ev.length - 1; i++) {
+    const a = ev[i], b = ev[i + 1], from = Math.max(a[0] + (b[0] - a[0]) * .2, dawn), to = Math.min(a[0] + (b[0] - a[0]) * .8, dusk);
+    if (to - from >= 36e5) runs.push({ from, to, word: b[2] ? 'incoming' : 'outgoing', swing: Math.abs(b[1] - a[1]) });
+  }
+  return { day, best: runs.sort((x, y) => (pref ? (y.word === pref) - (x.word === pref) : 0) || y.swing - x.swing)[0] || null };
+}
+async function makePlan() {
+  const port = SP.ports[S.port]; if (!port || !D) { toast('Today’s data isn’t loaded yet.'); return; }
+  const fishSel = $('#planFish').value, range = +$('#planRange').value || 15;
+  S.planFish = fishSel; S.planRange = range; save();
+  $('#planOut').innerHTML = '<p class="fine">Working it out…</p>';
+  if (!MPAS) try { MPAS = await fetch('data/mpa.json').then(r => r.json()); } catch (e) { /* no reserve map: plan without that check */ }
+  const lp = laParts(new Date()), day = new Date(Date.UTC(+lp.year, +lp.month - 1, +lp.day + 1, 20));   // tomorrow around noon in San Diego
+  const sn = sunTimes(day, port.lat, port.lon), sun = { dawn: +sn.dawn, rise: +sn.rise, set: +sn.set, dusk: +sn.dusk };
+  const f = await planForecast(), wx = f ? planWeather(f, sun.rise, sun.set) : null;
+  const adv = ALERTS.filter(a => Date.parse(a.ends || a.expires || 0) > sun.rise && Date.parse(a.onset || a.effective || 0) < sun.set)
+    .map(a => `${a.event}${a.ends ? ` until ${fmtStamp.format(new Date(a.ends))}` : ''}`)[0] || '';
+  const st = nearestTide(port.lat, port.lon); let ev = [];
+  try { ev = await tideEvents(st.id, +day); } catch (e) { /* no tide table saved yet */ }
+  const harbor = L.latLng(port.lat, port.lon), tNow = (NOWD && NOWD.temp) || temp, brk = (NOWD && NOWD.brk) || D.brk, month = day.getUTCMonth() + 1;
+  const inSeason = F => F.m[0] <= month && month <= F.m[1];
+  const ctxFor = name => { const F = FISH[name], log = catches.filter(e => !e.obs && e.species === name), pat = log.length >= 3 ? patterns(log) : null;
+    return { F, name, log, pat, mine: !!(pat && pat.sst), rng: F.t ? (pat && pat.sst ? [pat.sst[0] - .5, pat.sst[2] + .5] : F.t) : null, harbor, range, temp: tNow, brk }; };
+  let pick = fishSel, alts = [];
+  if (fishSel === 'best') {   // every fish in season, scored at its best spot within range; fish they log often get a small nudge
+    const scored = Object.keys(FISH).filter(n => inSeason(FISH[n]) && !(FISH[n].closed && FISH[n].closed(day)))
+      .map(n => { const c = ctxFor(n), sp = planSpots(c)[0]; return sp ? { n, sc: sp.sc + Math.min(.6, c.log.length * .05) } : null; }).filter(Boolean).sort((a, b) => b.sc - a.sc);
+    if (!scored.length) { $('#planOut').innerHTML = `<p class="fine">Nothing in season scores within ${range} nm. Try a longer run.</p>`; return; }
+    pick = scored[0].n; alts = scored.slice(1, 3).map(x => x.n);
+  }
+  const ctx = ctxFor(pick), spots = planSpots(ctx).slice(0, 3);
+  renderPlan({ port, day, sun, wx, adv, st, mo: moon(day), pick, alts, ctx, spots, best: fishSel === 'best', tides: planTides(ev, sun.dawn, sun.dusk, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
+}
+function renderPlan(P) {
+  const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
+  h.push(`<div class="plantitle">${WEEKDAY[P.day.getUTCDay()]} ${esc(lab(laDay(P.day)))} from ${esc(P.port.n)}: <b>${esc(P.pick)}</b>${P.best ? ' <span class="fine">(best bet)</span>' : ''}</div>`);
+  h.push(`<div class="planverdict ${P.wx ? P.wx.cls : 'unk'}">${esc(P.wx ? P.wx.txt : 'No wind forecast saved yet: check the NWS forecast before you go.')}</div>`);
+  if (P.adv) h.push(`<div class="planverdict rough">⚠️ ${esc(P.adv)}</div>`);
+  if (F.closed && F.closed(P.day)) h.push(`<div class="planverdict rough">⛔ ${esc(F.closedTxt)}</div>`);
+  const when = [`First light ${tm(P.sun.dawn)}, sunrise ${tm(P.sun.rise)}, sunset ${tm(P.sun.set)}.`];
+  if (P.tides.best) when.push(`Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}, ${P.tides.best.swing.toFixed(1)} ft swing)${pt && pt.tide.length && pt.tide[0][0] === P.tides.best.word ? ', your best tide for these' : ''}.`);
+  if (P.tides.day.length) when.push(`Tides at ${esc(P.st.name)}: ${P.tides.day.map(e => `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}`).join(' · ')}.`);
+  when.push(`Moon: ${esc(P.mo.name)}, ${Math.round(P.mo.lit * 100)}% lit.`);
+  h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
+  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.nm.toFixed(1)} nm${x.mine ? ' · your spot' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div></li>`).join('')}</ol>`
+    : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. Try a longer run or another fish.</p>`));
+  if (pt) {
+    const bits = []; if (pt.sst) bits.push(`${pt.sst[0].toFixed(0)}–${pt.sst[2].toFixed(0)}°F water`); if (pt.cur.length) bits.push(`${pt.cur[0][0]} current`);
+    if (pt.tide.length) bits.push(`${pt.tide[0][0]} tide`); if (pt.light.length) bits.push(`mostly ${pt.light[0][0]}`); if (pt.bait.length) bits.push(`best bait: ${pt.bait[0][0]}`);
+    h.push(`<h3>Your pattern</h3><p>From your log (${nOf(pt.n, 'fish', 'fish')}): ${esc(bits.join(' · ') || 'not enough detail yet')}.</p>`);
+  } else if (!P.best || P.ctx.log.length) h.push(`<p class="fine">Log 3 or more ${esc(P.pick.toLowerCase())} with the 🐟 button and the plan uses your own pattern instead of rules of thumb.</p>`);
+  if (P.alts.length) h.push(`<p class="fine">Also worth a look tomorrow: ${P.alts.map(esc).join(', ')}.</p>`);
+  if (F.rule) h.push(`<p class="fine">📋 ${esc(F.rule())}</p>`);
+  h.push(`<p class="fine">Water and currents are today’s readings (in a month of tests they beat NOAA’s forecast for the next day). Made on your phone: nothing was sent anywhere. ${esc(CHECK)}</p>`);
+  h.push(`<div class="row"><button type="button" class="btn ghost" id="planShare">📤 Share this plan</button></div>`);
+  $('#planOut').innerHTML = h.join('');
+  $$('[data-plan-spot]').forEach(b => b.onclick = () => { const x = P.spots[+b.dataset.planSpot]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
+  $('#planShare').onclick = () => {   // names only: no coordinates leave unless the fisherman adds them
+    const text = [`Fishing plan for ${WEEKDAY[P.day.getUTCDay()]} ${lab(laDay(P.day))} from ${P.port.n}: ${P.pick}.`, P.wx ? P.wx.txt : '', P.tides.best ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
+      P.spots.length ? `Spots: ${P.spots.map(x => x.n).join(', ')}.` : '', '(SoCal Fish Charts)'].filter(Boolean).join('\n');
+    if (NATIVE) SFCN.share({ title: 'Fishing plan', text }).catch(() => copy(text));
+    else if (navigator.share) navigator.share({ title: 'Fishing plan', text }).catch(() => {});
+    else copy(text);
+  };
+  lastPlan = P;
+}
+$('#planGo').onclick = () => makePlan().catch(e => { console.error(e); $('#planOut').innerHTML = '<p class="fine">Couldn’t make the plan just now. Try again in a minute.</p>'; });
 
 // ---------- live weather: NWS marine warnings, the NWS marine forecast and live wind (api.weather.gov, NOAA CO-OPS) ----------
 const NWS_H = { headers: { Accept: 'application/geo+json' } };
@@ -1485,7 +1657,7 @@ function condRows(c) {
   if (!c.live) r.push(['Note', 'Logged later: water temp, current, waves and wind are only saved for catches logged within 6 hours.']);
   return r;
 }
-async function loadCatches() { try { catches = (await DB.all()).sort((a, b) => b.t.localeCompare(a.t)); } catch (e) { catches = []; } drawCatches(); renderLog(); }
+async function loadCatches() { try { catches = (await DB.all()).sort((a, b) => b.t.localeCompare(a.t)); } catch (e) { catches = []; } drawCatches(); renderLog(); planInit(); }   // the plan's fish list puts the fisherman's own fish first
 function drawCatches() {
   catchesL.clearLayers();
   for (const e of catches) {
@@ -1743,9 +1915,53 @@ async function backupAll() {
   toast('Building your backup…', 0);
   const log = await DB.all().catch(() => []), photos = {};
   for (const e of log) if (e.photo) { const b = await DB.photo(e.photo).catch(() => null); if (b) photos[e.photo] = await blobToData(b); }
-  download(`socal-fish-backup-${laDay(new Date())}.json`, JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log, photos }), 'application/json');
-  store.set('lastBackup', Date.now());
-  toast(`Backup saved (${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}). Keep it somewhere private: it has your exact spots.`, 6000);
+  const name = `socal-fish-backup-${laDay(new Date())}.json`, text = JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log, photos });
+  const counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
+  $('#toast').hidden = true;
+  if (!NATIVE) {   // phones: the share menu (Save to Files for iCloud Drive or Google Drive, the Drive app, AirDrop) needs a fresh tap
+    const file = new File([text], name, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts }); return; }
+  }
+  if (await download(name, text, 'application/json')) bkDone(counts);
+}
+// ---------- backups to Google Drive, iCloud Drive or Files (the phone's share menu), or a download on a computer ----------
+const BK_DAYS = NATIVE ? 30 : 14;   // the iPhone app also keeps its own saved copy, so it reminds less often
+let bkState = null;
+const agoTxt = t => { if (!t) return 'never'; const d = Math.floor((Date.now() - t) / 864e5);
+  return d < 1 ? 'today' : d === 1 ? 'yesterday' : d < 14 ? `${d} days ago` : d < 60 ? `${Math.round(d / 7)} weeks ago` : `${Math.round(d / 30.4)} months ago`; };
+const bkDue = () => marks.length + routes.length + tracks.length + catches.length > 0 && Date.now() - store.get('lastBackup', 0) >= BK_DAYS * 864e5;
+function bkLast() {   // in Mine: when the last backup was, and a button when one is due
+  const n = marks.length + routes.length + tracks.length + catches.length, el = $('#bkLast'); if (!el) return;
+  el.parentElement.classList.toggle('bkdue', bkDue());
+  el.innerHTML = !n ? '' : `${bkDue() ? '💾 ' : ''}Last backup: ${esc(agoTxt(store.get('lastBackup', 0)))}.${bkDue() ? ' <button type="button" class="btn small" id="bkNow">Back up now</button>' : ''}`;
+  const b = $('#bkNow'); if (b) b.onclick = backupAll;
+}
+function bkDone(counts) { store.set('lastBackup', Date.now()); bkLast(); toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000); }
+function bkOpen(mode, o = {}) {   // the backup is ready: a fresh tap opens the share menu
+  bkState = { mode, ...o };
+  $('#bkTitle').textContent = '💾 Your backup is ready';
+  $('#bkInfo').textContent = `${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Mine › Restore a backup.`;
+  $('#bkCard').hidden = false;
+}
+function bkClose() { $('#bkCard').hidden = true; bkState = null; }
+$('#bkClose').onclick = bkClose;
+$('#bkShare').onclick = async () => {
+  const st = bkState; if (!st) return;
+  try { await navigator.share({ files: [st.file], title: st.file.name }); bkClose(); bkDone(st.counts); }
+  catch (e) {
+    if (e && e.name === 'AbortError') return;   // the share menu was closed without saving: keep the card
+    toast('The share menu didn’t open, so it’s downloading instead.', 4000); $('#bkDown').onclick();
+  }
+};
+$('#bkDown').onclick = async () => {
+  const st = bkState; if (!st) return;
+  bkClose(); if (await download(st.file.name, await st.file.text(), st.file.type)) bkDone(st.counts);
+};
+function bkNudge() {   // once a week while a backup is due: a short note at the top, nothing that covers the map
+  bkLast();
+  if (!bkDue() || Date.now() - store.get('bkNudge', 0) < 7 * 864e5) return;
+  store.set('bkNudge', Date.now());
+  toast(`💾 Time for a backup (last one: ${agoTxt(store.get('lastBackup', 0))}). Mine › Back up everything saves it to Google Drive or Files.`, 7000);
 }
 const okNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
@@ -1818,6 +2034,7 @@ async function importGpx(file) {
 const pickFile = (accept, fn) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => { if (i.files && i.files[0]) fn(i.files[0]); }; i.click(); };
 $('#importGpx').onclick = () => pickFile('.gpx,.kml,.csv,.txt,application/gpx+xml,application/vnd.google-earth.kml+xml,text/csv,text/plain,application/xml,text/xml', importAny);
 $('#backupBtn').onclick = backupAll; $('#logBackup').onclick = backupAll;
+$$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 $('#restoreBtn').onclick = () => pickFile('.json,application/json', restoreFile);
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
 function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); toast(v ? 'Your marks, routes, tracks and catches are hidden.' : 'Showing your stuff again.'); }
@@ -2226,6 +2443,8 @@ async function load() {
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
   }
   if (NATIVE) mirrorCheck();
+  planInit();
+  setTimeout(() => { bkLast(); bkNudge(); }, 9000);   // after the log has loaded
 }
 // fresh data while the app stays open (NOAA data is rebuilt every 2 hours)
 let lastRefresh = Date.now();

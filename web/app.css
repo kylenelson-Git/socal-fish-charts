@@ -366,3 +366,27 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 #lfSpecies button.obs { border-style: dashed; }
 .hs { width: 20px; height: 20px; font-size: 17px; line-height: 20px; text-align: center; color: #ffd400; text-shadow: 0 0 2px #0b2239, 0 0 2px #0b2239, 0 1px 3px #0b2239; cursor: pointer; }
 .lg .hsi { background: none; border: 0; color: #ffd400; text-shadow: 0 0 2px #0b2239; font-style: normal; text-align: center; line-height: 12px; }
+
+/* tomorrow's plan (high-contrast verdict colors) */
+.planbox h2 { margin: 6px 0 4px; }
+.planpick { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 4px 0 8px; }
+.planpick label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; font-weight: 600; color: var(--sub); }
+.planpick select { font: inherit; font-size: 15px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); min-height: 42px; }
+.plantitle { font-size: 16px; margin: 8px 0 6px; }
+.planverdict { padding: 9px 12px; border-radius: 10px; font-weight: 700; margin: 6px 0; border: 1px solid; line-height: 1.35; }
+.planverdict.good { background: #dff6e6; color: #0b3d1e; border-color: #7fd39b; }
+.planverdict.early { background: #fff1d0; color: #3d2a00; border-color: #f2c94c; }
+.planverdict.breezy { background: #e1eefc; color: #0b2a4a; border-color: #8fb8ea; }
+.planverdict.rough { background: #ffe1e5; color: #4a0b16; border-color: #f08a9b; }
+.planverdict.unk { background: var(--chip); color: var(--ink); border-color: var(--line); }
+.planbox h3 { font-size: 13px; margin: 12px 0 2px; text-transform: uppercase; letter-spacing: .05em; color: var(--sub); }
+.planlist, .planspots { margin: 2px 0 6px; padding-left: 20px; } .planlist li, .planspots li { margin: 4px 0; line-height: 1.4; }
+.planspot { font: inherit; font-weight: 700; color: #1558c0; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; text-align: left; }
+@media (prefers-color-scheme: dark) {
+  .planverdict.good { background: #12351f; color: #d2f7dd; border-color: #2f7a4a; } .planverdict.early { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; }
+  .planverdict.breezy { background: #10263f; color: #d6e8ff; border-color: #2c5687; } .planverdict.rough { background: #3a1420; color: #ffd6dc; border-color: #6b2333; }
+  .planspot { color: #8cc0ff; }
+}
+.bkdue { background: #fff1d0; color: #3d2a00; border: 1px solid #f2c94c; border-radius: 10px; padding: 8px 10px; }
+.bkdue .btn { margin-left: 6px; }
+@media (prefers-color-scheme: dark) { .bkdue { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } }

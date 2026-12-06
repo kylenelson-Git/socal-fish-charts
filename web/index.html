@@ -205,6 +205,13 @@
 
   <div class="panel" id="p-today" hidden>
     <div class="tidehead todayhead"><h2>Conditions for</h2><select id="port2" aria-label="Harbor"></select><button type="button" class="refresh" data-refresh aria-label="Refresh everything" title="Refresh everything">↻</button></div>
+    <section class="curbox planbox" id="planBox">
+      <div class="planhead"><h2>🗓️ Tomorrow’s plan</h2></div>
+      <div class="planpick"><label>Fish <select id="planFish" aria-label="Fish to target"></select></label><label>Run up to <select id="planRange" aria-label="How far you’ll run">
+        <option value="5">5 nm</option><option value="10">10 nm</option><option value="15">15 nm</option><option value="25">25 nm</option><option value="40">40 nm</option><option value="70">70 nm</option></select></label>
+        <button type="button" class="btn" id="planGo">Make my plan</button></div>
+      <div id="planOut" aria-live="polite"></div>
+    </section>
     <section id="alertBox" class="alertbox" hidden></section>
     <section class="curbox" id="nowBox" hidden>
       <h2>Conditions now</h2>
@@ -269,7 +276,8 @@
       <button type="button" class="btn ghost" id="backupBtn">Back up everything</button>
       <button type="button" class="btn ghost" id="restoreBtn">Restore a backup</button>
     </div>
-    <p class="fine" id="backupNote">On iPhone, add this app to your home screen and back up now and then: Safari can clear a website’s saved data if you don’t use it for a while. Backups and exports contain your exact spots, so keep them private.</p>
+    <p class="fine"><b id="bkLast"></b></p>
+    <p class="fine" id="backupNote">Back up now and then to Google Drive, iCloud Drive or Files: Safari can clear a website’s saved data if you don’t use it for a while, and a backup is how you move to a new phone or computer (Restore a backup there). Backups contain your exact spots, so keep them private.</p>
   </div>
 
   <div class="panel" id="p-log" hidden>
@@ -301,6 +309,12 @@
   <textarea id="asText" rows="6" placeholder="Box Canyon 32 45.123 N 117 22.456 W&#10;Kelp edge 32.7520, -117.3743" aria-label="Spots to add"></textarea>
   <p class="fine" id="asFound" aria-live="polite"></p>
   <div class="row"><button type="button" class="btn" id="asAdd">Add these spots</button><button type="button" class="btn ghost" id="asFile">Or choose a file (GPX, KML, CSV)</button></div>
+</section>
+
+<section id="bkCard" class="card" hidden aria-label="Back up">
+  <div class="lf-head"><strong id="bkTitle">💾 Your backup is ready</strong><button class="x" type="button" id="bkClose" aria-label="Close">×</button></div>
+  <p class="fine" id="bkInfo"></p>
+  <div class="row"><button type="button" class="btn big" id="bkShare">📤 Save to Drive or Files</button><button type="button" class="btn ghost" id="bkDown">⬇️ Download</button></div>
 </section>
 
 <section id="shareIn" class="card" hidden aria-label="Spots shared with you">
