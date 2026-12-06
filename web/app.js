@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.8.7 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.8.8 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.8.7';
+const VERSION = '0.8.8';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -116,7 +116,7 @@ const map = L.map('map', { zoomControl: false, minZoom: 7, maxZoom: 17, maxBound
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', metric: false, imperial: true, maxWidth: 110 }).addTo(map);
 map.attributionControl.setPrefix(false);
-for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;
+for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;
 for (const n of ['water', 'depth', 'cur']) map.getPane(n).style.pointerEvents = 'none';
 
 // NOAA's services render each tile on request: we ask for the tile's exact Web Mercator box, at the screen's pixel density.
@@ -197,7 +197,7 @@ relief.addTo(map); chart.addTo(map);
 // ---------- state ----------
 const S = Object.assign({ mode: 'gray', tone: 'color', contrast: 1.5, chartOp: .7, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, legMini: false, curLast: 'now', wxCur: false }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, places: true, legMini: false, curLast: 'now', wxCur: false }, store.get('state', {}));
 const save = () => store.set('state', S);
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }   // v0.7: gray was only ever the default; dark was a choice, so it stays
 let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { spots: [], ports: [] };
@@ -600,7 +600,7 @@ function apply() {
   $('#chartOp').value = S.chartOp; $('#chartOpOut').textContent = `${Math.round(S.chartOp * 100)}%`;
   $('#ovOp').value = S.ovOp; $('#ovOpOut').textContent = `${Math.round(S.ovOp * 100)}%`;
   $('#stretch').checked = S.stretch;
-  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
+  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lPlaces', 'places'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
   for (const k of ['dMin', 'dMax', 'dShallowFt', 'tMin', 'tMax']) if (document.activeElement !== $('#' + k)) $('#' + k).value = S[k];
   for (const b of ['#hideBtn', '#hideBtn2']) $(b).textContent = S.hide ? 'Show my stuff' : 'Hide my stuff';
   $('#btnCross').classList.toggle('on', S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
@@ -1308,7 +1308,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.8.7', ['🗺️ Save the whole map (Today › Ready for the boat): every area from Newport to Isla San Martín, sharper over the coast, islands and banks. About 170 MB, so use Wi-Fi. You can stop it and finish later, or remove it.']],
+  const NEWS = [['0.8.8', ['🏘️ Town and pier names along the coast, from Malibu to San Quintín: the big towns when zoomed out, the rest and the fishing piers as you zoom in. Turn them off in Layers.']],
+    ['0.8.7', ['🗺️ Save the whole map (Today › Ready for the boat): every area from Newport to Isla San Martín, sharper over the coast, islands and banks. About 170 MB, so use Wi-Fi. You can stop it and finish later, or remove it.']],
     ['0.8.6', ['📥 Bring your spots from Navionics (Mine): the steps, and one button that takes the .gpx files. Names, notes and dates come along, and importing twice is safe. Tap a spot to see its note.']],
     ['0.8.5', ['▾ The Temps, Wind and Bottom bars fold away: tap ▾ in the corner for more map, and tap the one-line bar to open it again.']],
     ['0.8.3', ['🛥️ Ready for the boat (Today): one tap saves the map around your harbor out to your trip range, plus the latest chart, wind, currents and tides, with a checklist of what will work with no signal.']],
@@ -1460,6 +1461,31 @@ function modeTip(m) {   // the first time each view is picked, one short line un
 $('#legend').addEventListener('click', e => { if (e.target.closest('a,button,input')) return; S.legMini = !S.legMini; save(); legend(); });
 $('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) { drawWx(); loadLive(); } };
 $('#lBait').onchange = e => { S.bait = e.target.checked; apply(); };
+$('#lPlaces').onchange = e => { S.places = e.target.checked; save(); drawPlaces(); };
+// ---------- towns and piers along the coast (data/places.json: NOAA's charts, built by pipeline/places.py) ----------
+// Big and landmark towns from zoom 8, the rest from 10, piers from 11. Labels that would overlap one already placed are
+// left out (the bigger towns go first), so the coast never turns into a pile of names.
+let PLACES = null;
+const placesL = L.layerGroup().addTo(map);
+async function loadPlaces() { try { PLACES = await fetch('data/places.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { PLACES = null; } drawPlaces(); }
+function drawPlaces() {
+  placesL.clearLayers(); if (!PLACES || S.places === false) return;
+  const z = map.getZoom(), vb = map.getBounds().pad(.15), taken = [];
+  const items = [...PLACES.towns.map(t => ({ n: t[0], ll: L.latLng(t[1], t[2]), r: t[3], k: 'town' })), ...PLACES.piers.map(p => ({ n: p[0], ll: L.latLng(p[1], p[2]), r: 1.5, k: 'pier' }))]   // piers after the big towns, before the small ones
+    .filter(x => (x.k === 'pier' ? z >= 11 : x.r === 1 ? z >= 8 : z >= 10) && vb.contains(x.ll)).sort((a, b) => a.r - b.r);
+  for (const x of items) {
+    const pt = map.latLngToContainerPoint(x.ll), w = x.n.length * (x.r === 1 ? 7.6 : 6.8) + (x.k === 'pier' ? 14 : 0), h = 17;
+    // a pier's name sits seaward (west) of it; a town's name goes on its spot, or just above or below it when that's taken
+    const tries = x.k === 'pier' ? [0] : [0, -15, 15], free = dy => { const bx = x.k === 'pier' ? { l: pt.x - w, r: pt.x + 6, t: pt.y - h / 2, b: pt.y + h / 2 }
+      : { l: pt.x - w / 2, r: pt.x + w / 2, t: pt.y + dy - h / 2, b: pt.y + dy + h / 2 }; return taken.some(o => bx.l < o.r + 4 && bx.r > o.l - 4 && bx.t < o.b && bx.b > o.t) ? null : bx; };
+    let dy = null, bx = null; for (const t of tries) { bx = free(t); if (bx) { dy = t; break; } }
+    if (!bx) continue;
+    taken.push(bx);
+    placesL.addLayer(L.marker(x.ll, { pane: 'places', interactive: false, keyboard: false,
+      icon: L.divIcon({ className: `plc ${x.k} r${Math.floor(x.r)}`, html: `<span${dy ? ` style="margin-top:${dy}px"` : ''}>${esc(x.n)}${x.k === 'pier' ? '<i></i>' : ''}</span>`, iconSize: [0, 0] }) }));
+  }
+}
+map.on('zoomend moveend', () => drawPlaces());
 $('#tBand').onchange = e => { S.tBand = e.target.checked; S.preset = null; if (S.tBand && S.mode !== 'temps') { S.mode = 'temps'; if (S.ov !== 'temp') S.ov = 'temp'; } apply(); };
 for (const id of ['tMin', 'tMax']) $('#' + id).addEventListener('change', e => { const v = +e.target.value; if (Number.isFinite(v) && v >= 45 && v <= 90) S[id] = Math.round(v * 2) / 2; S.tBand = true; S.preset = null; apply(); });
 // depth controls
@@ -3415,7 +3441,7 @@ async function load() {
     const opts = SP.ports.map((p, i) => `<option value="${i}">${esc(p.n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks);
+    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks); loadPlaces();
     document.body.dataset.ready = '1';
   } catch (e) {
     console.error(e); $('#stamp').textContent = 'Couldn’t load today’s data';

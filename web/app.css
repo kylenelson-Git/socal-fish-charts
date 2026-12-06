@@ -542,3 +542,13 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .navbox summary { font-weight: 700; font-size: 16px; cursor: pointer; list-style: revert; }
 .navbox .steps { margin: 8px 0 10px; padding-left: 22px; font-size: 14.5px; line-height: 1.4; } .navbox .steps li { margin: 3px 0; }
 .wholerow { display: flex; align-items: center; gap: 12px; margin: 6px 0 2px; } .wholerow .btn { min-height: 40px; }
+/* town and pier names along the coast */
+.plc { pointer-events: none; }
+.plc span { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); white-space: nowrap; font: 650 12.5px/1.1 system-ui, -apple-system, "Segoe UI", sans-serif; color: #14283c;
+  text-shadow: 0 0 2px #fff, 0 0 3px #fff, 0 0 5px #fff, 0 0 6px rgba(255,255,255,.9); letter-spacing: .01em; }
+.plc.r1 span { font-size: 14px; font-weight: 750; }
+.plc.pier span { transform: translate(calc(-100% + 6px), -50%); font-size: 12px; font-style: italic; font-weight: 600; color: #0b3a66; }
+.plc.pier i { display: inline-block; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: #0b3a66; border: 1.5px solid #fff; vertical-align: -1px; }
+@media (prefers-color-scheme: dark) {
+  .plc span { color: #f1f6fb; text-shadow: 0 0 2px #0b1a2a, 0 0 3px #0b1a2a, 0 0 5px #0b1a2a, 0 0 6px rgba(11,26,42,.9); }
+  .plc.pier span { color: #cfe6ff; } .plc.pier i { background: #cfe6ff; border-color: #0b1a2a; } }
