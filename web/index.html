@@ -62,6 +62,15 @@
 
 <div id="legend" hidden></div>
 
+<div id="botBar" hidden>
+  <div class="optline"><span class="optlbl">Map</span><div class="optrow" id="botStyle" role="group" aria-label="Bottom map style">
+    <button type="button" data-tone="color">Blue</button><button type="button" data-tone="bands">Depth colors</button><button type="button" data-tone="sharp">Sharp</button><button type="button" data-tone="gray">Gray</button><button type="button" data-tone="dark">Dark</button>
+  </div></div>
+  <div class="optline"><span class="optlbl">Show</span><div class="optrow" id="botOpts" role="group" aria-label="Show on the bottom map">
+    <button type="button" data-opt="dBand" id="obBand">Depth band</button><button type="button" data-opt="lHigh">▲ High spots</button><button type="button" data-opt="lSteep">Steep edges</button><button type="button" data-opt="dHard">Rocky bottom</button><button type="button" data-opt="lStruct">⚓ Wrecks and reefs</button>
+  </div></div>
+</div>
+
 <div id="dayBar" hidden>
   <div class="tbrow">
     <div id="ovPick" class="seg" role="tablist" aria-label="Water map">
@@ -73,12 +82,15 @@
       <button type="button" data-src="best" class="on">Best guess</button><button type="button" data-src="sat">Latest satellite</button>
     </div>
   </div>
+  <div class="optline" id="tbOpts"><span class="optlbl">Show</span><div class="optrow" id="tempOpts" role="group" aria-label="Show on the temperature map">
+    <button type="button" data-opt="lBreaks">Breaks</button><button type="button" data-opt="lIso">Degree lines</button><button type="button" data-opt="tBand" id="obTemp">Highlight</button><button type="button" data-opt="stretch">Fit colors</button>
+  </div></div>
   <div class="tbrow" id="tbDays" hidden>
     <button type="button" id="dayPlay" aria-label="Play the last six days">▶</button>
     <input type="range" id="daySlider" min="0" max="5" step="1" value="5" aria-label="Satellite day to show">
     <span id="dayLabel"></span>
   </div>
-  <p id="tbNote"></p>
+  <p id="tbNote" role="button" tabindex="0" aria-label="Where this map comes from. Tap to read it all."></p>
 </div>
 
 <div id="wxBar" hidden>
@@ -206,7 +218,9 @@
 
       <h2>Bottom relief</h2>
       <div class="chips" id="tones">
-        <button type="button" data-tone="color" class="on">Color</button>
+        <button type="button" data-tone="color" class="on">Blue</button>
+        <button type="button" data-tone="bands">Depth colors</button>
+        <button type="button" data-tone="sharp">Sharp</button>
         <button type="button" data-tone="gray">Gray</button>
         <button type="button" data-tone="dark">Dark gray</button>
       </div>

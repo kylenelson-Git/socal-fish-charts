@@ -361,18 +361,27 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 #readout .btn.go { background: #ff00c8; color: #fff; }
 .blk { display: inline-block; font: 800 12px/1 system-ui, sans-serif; color: #0b2239; background: rgba(255, 255, 255, .85); border: 1px solid #1e293b; border-radius: 6px; padding: 2px 5px; }
 @media (min-width: 900px) { #navbar { left: calc(390px + var(--safe-l)); right: calc(70px + var(--safe-r)); border-radius: 0 0 14px 14px; } body.navigating #tools { top: calc(140px + var(--safe-t)); } }
-#dayBar { position: fixed; z-index: 890; left: calc(10px + var(--safe-l)); right: calc(64px + var(--safe-r)); bottom: calc(86px + var(--safe-b)); background: var(--panel); color: var(--ink);
+#dayBar, #botBar { position: fixed; z-index: 890; left: calc(10px + var(--safe-l)); right: calc(64px + var(--safe-r)); bottom: calc(86px + var(--safe-b)); background: var(--panel); color: var(--ink);
   border-radius: 16px; box-shadow: var(--shadow); padding: 7px 10px 6px; max-width: 520px; }
 #dayBar .tbrow { display: flex; align-items: center; gap: 10px; }
 #dayBar .tbrow + .tbrow { margin-top: 6px; }
 #dayBar .seg { display: flex; background: var(--chip); border-radius: 18px; padding: 2px; }
 #dayBar .seg button { min-height: 34px; padding: 0 11px; border: 0; border-radius: 16px; background: none; color: var(--ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
 #dayBar .seg button.on { background: var(--navy); color: #fff; }
-#tbNote { margin: 6px 2px 0; font-size: 12px; line-height: 1.35; color: var(--sub); }
+#tbNote { margin: 6px 2px 0; font-size: 12px; line-height: 1.35; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+#tbNote.open { white-space: normal; }   /* one line until tapped, so the bar stays short */
+/* a view's options: a small label, then a strip of buttons that scrolls sideways (the fade at the right says there's more) */
+.optline { display: flex; align-items: center; gap: 7px; } .optline + .optline, .tbrow + .optline, .optline + .tbrow { margin-top: 6px; }
+.optlbl { flex: none; width: 34px; font-size: 10.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--sub); }
+.optrow { flex: 1; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 1px 22px 1px 1px;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 26px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 26px), transparent); }
+.optrow::-webkit-scrollbar { display: none; }
+.optrow button { flex: none; min-height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 17px; background: var(--chip); color: var(--ink); font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.optrow button.on { background: #1d6fe0; border-color: #1d6fe0; color: #fff; }
 #dayPlay { flex: none; width: 38px; height: 38px; border-radius: 19px; border: 0; background: #0b2239; color: #fff; font-size: 16px; }
 #daySlider { flex: 1; min-width: 60px; accent-color: #1d6fe0; height: 30px; }
 #dayLabel { flex: none; font-weight: 800; font-size: 14px; white-space: nowrap; }
-@media (min-width: 900px) { #dayBar { left: calc(400px + var(--safe-l)); bottom: 20px; } }
+@media (min-width: 900px) { #dayBar, #botBar { left: calc(400px + var(--safe-l)); bottom: 20px; } }
 
 /* feedback */
 .fbbtn { display: block; width: 100%; margin-top: 16px; }
@@ -457,6 +466,7 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 #legend .ticks { position: relative; height: 15px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
 #legend .ticks span { position: absolute; top: 0; transform: translateX(-50%); }
 #legend .ticks span:first-child { transform: none; }
+#legend .ticks.t2 { height: 13px; } #legend .ticks.t2 span:first-child { transform: translateX(-50%); }   /* two rows of numbers, so neighbors don't collide */
 #legend .fine { font-size: 11px; color: var(--sub); line-height: 1.3; margin-top: 2px; }
 #readout .wxro { margin: 8px 0 2px; font-size: 15px; }
 #readout .wxbig { font-size: 20px; display: inline-flex; align-items: center; gap: 2px; }
@@ -484,11 +494,12 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
   .stamp { white-space: normal; text-overflow: clip; font-size: 12.5px; line-height: 1.2; padding: 3px 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-align: left; }
 }
 /* a phone on its side: the round buttons go two- or three-up so they don't run under the tab bar, and the bars leave them room */
-@media (orientation: landscape) and (max-height: 620px) { #tools { grid-template-columns: repeat(2, 46px); } #wxBar, #dayBar { right: calc(118px + var(--safe-r)); } }
-@media (orientation: landscape) and (max-height: 480px) { #tools { grid-template-columns: repeat(3, 46px); } #wxBar, #dayBar { right: calc(172px + var(--safe-r)); } }
+@media (orientation: landscape) and (max-height: 620px) { #tools { grid-template-columns: repeat(2, 46px); } #wxBar, #dayBar, #botBar { right: calc(118px + var(--safe-r)); } }
+@media (orientation: landscape) and (max-height: 480px) { #tools { grid-template-columns: repeat(3, 46px); } #wxBar, #dayBar, #botBar { right: calc(172px + var(--safe-r)); } }
 /* short upright screens (small phones, or Safari with its toolbars showing): smaller round buttons, then two-up, so the last ones stay above the tab bar */
 @media (orientation: portrait) and (max-height: 640px) { #tools { gap: 5px; } #tools button { width: 42px; height: 42px; border-radius: 21px; } }
 @media (orientation: portrait) and (max-height: 580px) { #tools { grid-template-columns: repeat(2, 42px); } }
 /* links read on both the light and the dark panel (the browser's default blue disappears on dark) */
 a { color: #1d6fe0; }
 @media (prefers-color-scheme: dark) { a { color: #7db5ff; } }
+body.routing #btnCatch { display: none; }   /* measuring a route: the route bar sits where the catch button is */

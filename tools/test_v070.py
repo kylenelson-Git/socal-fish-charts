@@ -124,7 +124,7 @@ async def run():
                 await p2.wait_for_timeout(2200)
                 check("old_phone_no_tips", await p2.is_hidden("#tipsCard"))
                 items = await p2.eval_on_selector_all("#newsList li", "l => l.map(x => x.textContent)")
-                check("whats_new_card", await p2.is_visible("#newsCard") and len(items) >= 4 and any("Satellite" in x for x in items) and not (await p2.text_content("#toast") or "").startswith("New:"), items)
+                check("whats_new_card", await p2.is_visible("#newsCard") and 4 <= len(items) <= 6 and any("Bottom view has its own bar" in x for x in items) and not (await p2.text_content("#toast") or "").startswith("New:"), items)
                 await p2.click("#newsOk"); check("whats_new_closes", await p2.is_hidden("#newsCard"))
             await c2.close()
         await b.close()

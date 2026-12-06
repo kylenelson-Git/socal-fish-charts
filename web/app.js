@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.7.6 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.7.7 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.7.6';
+const VERSION = '0.7.7';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -144,6 +144,25 @@ const ExportLayer = L.TileLayer.extend({
 // crossOrigin: NOAA allows CORS, and CORS responses (unlike opaque ones) cost the offline cache only their real size
 // relief as JPEG: 8-13x smaller than PNG with no visible difference (measured Dec 2026), so it loads faster on a weak signal and
 // offline areas take far less room. The chart stays PNG: it needs transparency to sit over the relief.
+// Bottom map styles. Blue and Depth colors are NOAA's two color hillshades. Sharp is a side-lit gray hillshade the same server
+// makes from the depth data with the relief exaggerated, so ledges, banks and canyon walls stand out. Gray and Dark gray are
+// the blue map through a filter. Other views keep the blue one underneath (Temps keeps Sharp).
+const RELIEF = {
+  color: [CFG.relief, { rasterFunction: 'ColorHillshade' }],
+  color2: [CFG.relief, { rasterFunction: 'ColorHillshade2' }],   // warm shallows: stands in for Depth colors when zoomed out past the depth tiles
+  sharp: [CFG.dem + '/exportImage', { rasterFunction: 'Hillshade', rasterFunctionArguments: { Azimuth: 315, Altitude: 45, ZFactor: 1e-4 } }],
+};
+const reliefKind = () => S.mode === 'gray' && S.tone === 'bands' ? (map.getZoom() >= 9 ? 'sharp' : 'color2') : S.mode === 'gray' && S.tone === 'sharp' ? 'sharp' : S.mode === 'temps' && S.tone === 'sharp' ? 'sharp' : 'color';
+let reliefSig = 'color';
+function reliefSync() {   // point the relief layer at the style in use (called when settings or the zoom change)
+  const rk = reliefKind(); if (rk === reliefSig) return; reliefSig = rk;
+  relief.options.base = RELIEF[rk][0]; relief.options.extra = '&compressionQuality=80&renderingRule=' + encodeURIComponent(JSON.stringify(RELIEF[rk][1]));
+  if (map.hasLayer(relief)) relief.redraw();
+}
+// Depth colors: [down to this many feet, r, g, b]. The breaks are ones fishermen use: 60 and 120 ft (10 and 20 fm), 300 ft (50 fm),
+// 600 ft (100 fm) and 1,200 ft (200 fm).
+const DSHADE = [[30, 232, 69, 44], [60, 242, 138, 46], [120, 242, 201, 76], [200, 163, 220, 74], [300, 63, 191, 138], [600, 58, 160, 216], [1200, 47, 95, 208], [Infinity, 43, 47, 143]];
+const dShade = d => { for (const b of DSHADE) if (d < b[0]) return [b[1], b[2], b[3], 140]; return null; };
 const relief = new ExportLayer('', { base: CFG.relief, fmt: 'jpg', extra: '&compressionQuality=80&renderingRule=' + RR, pane: 'relief', tileSize: 256, maxZoom: 17, maxNativeZoom: 16, crossOrigin: true, attribution: 'Relief and depths: NOAA NCEI' });
 const chart = new ExportLayer('', { base: CFG.chart, dpi: true, pane: 'chart', tileSize: 512, maxZoom: 17, maxNativeZoom: 17, crossOrigin: true, attribution: 'Chart: NOAA Office of Coast Survey · not for navigation' });
 // Satellite: aerial photos over the color relief, like Navionics' satellite overlay on land and shallows. Where there's no photo
@@ -227,13 +246,14 @@ function levels(step) {
   for (let f = Math.ceil((FINE + 1) / (5 * step)) * 5 * step; f <= 14000; f += 5 * step) out.push(f);
   return out;
 }
-const depthWanted = () => S.dBand || S.dShallow || ((S.hard || S.steep) && S.mode !== 'temps') || (S.dCont !== 'off' && !(S.dCont === 'auto' && S.mode !== 'gray' && S.mode !== 'sat'));
+const depthWanted = () => (S.tone === 'bands' && S.mode === 'gray') || S.dBand || S.dShallow || ((S.hard || S.steep) && S.mode !== 'temps') || (S.dCont !== 'off' && !(S.dCont === 'auto' && S.mode !== 'gray' && S.mode !== 'sat'));
 // Fills (depth band, shallow water, rough bottom) are computed for every canvas pixel and written straight into the tile with
 // putImageData. No shared scratch canvas: Safari can carry out a drawImage after the call returns, so a scratch canvas reused by
 // the next tile handed one tile another tile's shading (that put depth color on land on iPhones).
 function fillDepth(t, g, z, temps) {
   const band = !temps && S.dBand, shallow = !temps && S.dShallow, hard = S.hard && !temps && z >= 13, steep = S.steep && !temps && z >= 13;
-  if (!band && !shallow && !hard && !steep) return;
+  const shade = S.tone === 'bands' && S.mode === 'gray';   // "Depth colors": every depth range gets its own color
+  if (!band && !shallow && !hard && !steep && !shade) return;
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax), sh = S.dShallowFt;
   let Rs = null;
   if (hard) {   // rough bottom (likely rock, reef, boulders or ledges): survey texture, box-blurred so patches read as areas
@@ -246,8 +266,8 @@ function fillDepth(t, g, z, temps) {
   const W = t.width, ctx = t.getContext('2d'), img = ctx.createImageData(W, W), px = img.data, k = 256 / W; let any = false;
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
     const sx = (x + .5) * k, sy = (y + .5) * k; let r = 0, gr = 0, b = 0, a = 0;
-    if (band || shallow) { const d = DL.sample(g, sx, sy);
-      if (d != null && d > 0) { const col = shallow && d < sh ? SHALLOW : band && d >= lo && d <= hi ? BAND : null; if (col) { r = col[0]; gr = col[1]; b = col[2]; a = col[3] / 255; } } }
+    if (band || shallow || shade) { const d = DL.sample(g, sx, sy);
+      if (d != null && d > 0) { const col = shallow && d < sh ? SHALLOW : band && d >= lo && d <= hi ? BAND : shade ? dShade(d) : null; if (col) { r = col[0]; gr = col[1]; b = col[2]; a = col[3] / 255; } } }
     if (Rs) { const v = Rs[(sy | 0) * 256 + (sx | 0)], dft = -g[((sy | 0) + 1) * 258 + (sx | 0) + 1] / DL.SCALE * DL.FT;
       // texture threshold grows with depth past ~110 ft: deep survey noise is larger and would otherwise read as rock
       const thr = Math.max(.45, dft * .004);
@@ -514,6 +534,7 @@ function legend() {
   else if (D && S.mode === 'temps' && S.ov === 'temp') parts.push(`<div class="sc"><div class="lt">Water temperature, °F${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div></div>`);
   if (D && S.mode === 'temps' && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax);
+  if (S.mode === 'gray' && S.tone === 'bands') parts.push(`<div class="sc"><div class="lt">Depth, feet</div><div class="bar" style="background:linear-gradient(90deg, ${DSHADE.map((b, i) => `rgb(${b[1]},${b[2]},${b[3]}) ${i * 12.5}% ${(i + 1) * 12.5}%`).join(',')})"></div>${[0, 1].map(r => `<div class="ticks t2">${DSHADE.slice(0, -1).map((b, i) => i % 2 === r ? `<span style="left:${(i + 1) * 12.5}%">${b[0]}</span>` : '').join('')}</div>`).join('')}${map.getZoom() < 9 ? '<div class="fine">Zoom in for the depth colors.</div>' : ''}</div>`);
   const wx = S.mode === 'wind';   // Wind view hides the fishing layers, so their lines leave the key too
   if (S.dBand && !wx) parts.push(`<div class="lg"><i style="background:${S.mode === 'temps' ? '#c8ff00' : 'rgba(196,255,24,.75)'}"></i>${lo}–${hi} ft${S.mode === 'temps' ? ' (edges)' : ''}</div>`);
   if (S.dShallow && S.mode !== 'temps' && !wx) parts.push(`<div class="lg"><i style="background:rgba(255,64,40,.75)"></i>under ${S.dShallowFt} ft</div>`);
@@ -531,7 +552,7 @@ function legend() {
 }
 let rt = null;
 map.on('moveend', () => { if (!D || !S.stretch || S.ov !== 'temp') return; clearTimeout(rt); rt = setTimeout(() => { const o = range.join(); computeRange(); if (range.join() !== o) { water.redraw(); legend(); } }, 250); });
-map.on('zoomend', () => { if (D && S.spots) buildMarkers(); });
+map.on('zoomend', () => { if (D && S.spots) buildMarkers(); if (S.tone === 'bands' && S.mode === 'gray') { reliefSync(); legend(); } });
 
 // ---------- apply settings ----------
 let depthSig = '', curSig = '', tbSig = '', tagSig = null;
@@ -545,14 +566,14 @@ function apply() {
   rp.style.setProperty('--c', S.contrast);
   const cp = map.getPane('chart'), over = S.mode !== 'chart';
   cp.classList.toggle('blend', over && (S.tone !== 'dark' || sat)); cp.classList.toggle('blend-dark', over && S.tone === 'dark' && !sat);
-  const showRelief = S.mode !== 'chart';
+  const showRelief = S.mode !== 'chart'; reliefSync();
   if (showRelief && !map.hasLayer(relief)) relief.addTo(map); if (!showRelief && map.hasLayer(relief)) map.removeLayer(relief);
   chart.setOpacity(S.mode === 'chart' ? 1 : sat ? S.chartOp * .6 : wx ? S.chartOp * .4 : S.chartOp);
   const wantWater = S.mode === 'temps' && S.ov !== 'none';
   if (wantWater && !map.hasLayer(water)) water.addTo(map); if (!wantWater && map.hasLayer(water)) map.removeLayer(water);
   water.setOpacity(S.ovOp);
   const tsig = [S.tBand, S.tMin, S.tMax].join(); if (tsig !== tbSig) { tbSig = tsig; if (D && map.hasLayer(water)) water.redraw(); }
-  const wantDepth = depthWanted() && !wx, sig = [S.mode === 'sat' ? 'gray' : S.mode, S.tone, S.dBand, S.dMin, S.dMax, S.dShallow, S.dShallowFt, S.dCont, S.hard, S.steep].join();
+  const wantDepth = depthWanted() && !wx, sig = [S.mode === 'sat' ? 'gray' : S.mode, S.tone, S.dBand, S.dMin, S.dMax, S.dShallow, S.dShallowFt, S.dCont, S.hard, S.steep, S.tone === 'bands' && S.mode === 'gray'].join();
   if (wantDepth && !map.hasLayer(depthL)) { depthL.addTo(map); depthSig = sig; }
   if (!wantDepth && map.hasLayer(depthL)) map.removeLayer(depthL);
   if (wantDepth && sig !== depthSig) { depthSig = sig; depthL.redraw(); }
@@ -584,7 +605,7 @@ function apply() {
   $('#btnCross').classList.toggle('on', S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
   $('#tip').textContent = TIPS[S.preset] ? TIPS[S.preset]() : '';
   if (dayIdx != null && !(S.mode === 'temps' && S.ov === 'temp')) setDay(null); else dayUI();
-  wxUI(); legend(); save(); hud(); scheduleHighSpots();
+  wxUI(); botUI(); optsUI(); legend(); save(); hud(); scheduleHighSpots();
 }
 // Limits from CDFW's Southern Region summary (checked Dec 2026); the dated ones switch to a reminder when the season ends.
 const inSeason2026 = (d = new Date()) => d <= new Date('2026-12-31T23:59:59-08:00');   // d: the day being fished (the plan can look past New Year)
@@ -1007,7 +1028,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.7.6', ['⏱️ Trip length in the plan: Half day, Full day or Long day sets how far it looks, using your boat speed. Every spot shows its run time and when to leave.']],
+  const NEWS = [['0.7.7', ['🗺️ Bottom view has its own bar: pick the map (Blue, Depth colors, Sharp, Gray, Dark) and tap extras on and off (depth highlight, high spots, steep edges, rocky bottom, wrecks).', '🌡️ Temps bar: Breaks, Degree lines and Highlight a range are one tap now.']],
+    ['0.7.6', ['⏱️ Trip length in the plan: Half day, Full day or Long day sets how far it looks, using your boat speed. Every spot shows its run time and when to leave.']],
     ['0.7.5', ['🗓️ Plan for any day: in Today, tap a day (or 📅 Later for a date) and the plan is made for it. The wind map opens on that morning.']],
     ['0.7.4', ['🌊 New button on the right: one tap shows the current arrows, one tap hides them. It works in every view, Wind included.']],
     ['0.7.3', ['💨 A cleaner Wind view: just wind, seas and rain. The crosshair box leads with them at the slider’s time; depth, temperature and current are still there in small type.']],
@@ -1086,6 +1108,23 @@ $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) retur
     else { windL.repaint(); wxAt(go); } loadLive(); wxUI(); legend(); hud(); } };
 $('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setPreset(b.dataset.preset); };
 $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; apply(); };
+// ---------- each view's options bar: Bottom's map styles and one-tap extras; the same strip of extras in Temps ----------
+// The extras are the Layers checkboxes by another door: a tap flips the checkbox and lets its own handler do the work.
+function botUI() { $('#botBar').hidden = !(S.mode === 'gray' && !navTo && !measuring && $('#readout').hidden); }
+function optsUI() {
+  $$('.optrow button[data-opt]').forEach(b => { const on = !!$('#' + b.dataset.opt).checked; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $$('#botStyle button').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('#obBand').textContent = `Highlight ${Math.min(S.dMin, S.dMax)}–${Math.max(S.dMin, S.dMax)} ft`;
+  $('#obTemp').textContent = `Highlight ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°`;
+}
+$('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]'); if (!b) return; S.tone = b.dataset.tone; apply();
+  if (S.tone === 'sharp') toast('Sharp: light from the northwest, relief exaggerated. Ledges, banks and canyon walls stand out.', 3200, 'under');
+  else if (S.tone === 'bands') toast(map.getZoom() < 9 ? 'Depth colors: zoom in a little to see them.' : 'Depth colors: each depth range has its own color. The key has the numbers.', 3200, 'under'); };
+for (const id of ['botOpts', 'tempOpts']) $('#' + id).onclick = e => { const b = e.target.closest('button[data-opt]'); if (!b) return;
+  const c = $('#' + b.dataset.opt); c.checked = !c.checked; c.dispatchEvent(new Event('change', { bubbles: true })); optsUI(); };
+$('#tbNote').onclick = () => $('#tbNote').classList.toggle('open');
+new MutationObserver(() => botUI()).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
+new MutationObserver(() => { botUI(); document.body.classList.toggle('routing', !$('#routebar').hidden); }).observe($('#routebar'), { attributes: true, attributeFilter: ['hidden'] });   // the route bar needs the room the last round button takes
 function setOv(v) {
   S.ov = v; S.preset = null; if (S.ov === 'chl' && !(D && D.chl)) { S.ov = 'temp'; toast('No water-color data in today’s build.'); }
   if (S.ov === 'chl' && dayIdx != null) setDay(null);   // water color has no satellite days: back to today
@@ -2803,7 +2842,7 @@ function dayUI() {
   const chl = S.ov === 'chl', sat = !chl && dayIdx != null && HIST;
   $$('#ovPick button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
   $$('#srcPick button').forEach(b => b.classList.toggle('on', b.dataset.src === (sat ? 'sat' : 'best')));
-  $('#tbSrc').hidden = chl; $('#tbDays').hidden = !sat;
+  $('#tbSrc').hidden = chl; $('#tbDays').hidden = !sat; $('#tbOpts').hidden = chl;
   const st = D.stats || {}, h = D.headline || {};
   if (chl) {
     const days = (D.chl && D.chl.days) || [];
