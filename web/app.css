@@ -142,7 +142,8 @@ table.buoys .n { text-align: right; font-variant-numeric: tabular-nums; white-sp
 #tools button.rec { background: #d61f45; color: #fff; animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 7px rgba(214, 31, 69, .28), var(--shadow); } }
 
-.check { flex-wrap: wrap; row-gap: 4px; }
+.check:has(.num), .check:has(select) { flex-wrap: wrap; row-gap: 4px; }   /* only rows with number boxes wrap: a plain long label stays beside its checkbox and wraps inside itself */
+.check { line-height: 1.3; padding: 4px 0; }
 .num { flex: none; width: 4.8em; min-width: 68px; min-height: 38px; font: inherit; font-size: 16px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--chip); color: var(--ink); text-align: center; font-variant-numeric: tabular-nums; -moz-appearance: textfield; appearance: textfield; }
 .num::-webkit-inner-spin-button, .num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -487,7 +488,7 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 .tipscard ul { margin: 6px 0 12px; padding-left: 18px; } .tipscard li { margin: 6px 0; line-height: 1.4; }
 .linkbtn { border: 0; background: none; padding: 0; font: inherit; color: #1d6fe0; text-decoration: underline; cursor: pointer; }
 @media (prefers-color-scheme: dark) {   /* after the base rules, so the chosen view stands out from the dark bar */
-  #modes button.on, #wxView button.on, #dayBar .seg button.on { background: #1d6fe0; color: #fff; }
+  #modes button.on, #wxView button.on, #dayBar .seg button.on, .chips button.on { background: #1d6fe0; border-color: #1d6fe0; color: #fff; }   /* (.chips: the rule up top loses to the later light-mode one) */
   .linkbtn, #baitNote a, #tbNote a { color: #7db5ff; }
 }
 @media (max-width: 480px) {
