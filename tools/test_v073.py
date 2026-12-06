@@ -56,9 +56,10 @@ async def run():
         out["wind"] = wx
         check("wind_hides_fishing_layers", wx["cur"] == 0 and wx["spots"] == 0 and wx["reefs"] == 0 and wx["depth"] == 0 and wx["wind"] > 0, wx)
         check("wind_quiet_gray_bottom", " wx" in wx["relief"] and " gray" not in wx["relief"], wx["relief"])
-        check("wind_key_scale_only", "Seas" in wx["legend"] and "ft" not in wx["legend"].replace("feet", "") and "reserve" not in wx["legend"] and "Current" not in wx["legend"], wx["legend"])
+        check("wind_key_scale_only", "Seas" in wx["legend"] and not __import__('re').search(r"\d+–\d+ ft", wx["legend"]) and "reserve" not in wx["legend"] and "Current" not in wx["legend"], wx["legend"])
         lines = wx["hud"].split("\n")
-        check("hud_leads_with_seas", lines[0].endswith("ft seas") and lines[1].startswith("Wind ") and any("°F" in l for l in lines[2:]) and any(l.startswith("Current") for l in lines[2:]), lines)
+        check("hud_seas_period_direction", bool(__import__('re').search(r"ft seas at \d+ s from [NESW]{1,3}", lines[0])), lines[0])   # v0.8.2: WaveWatch III
+        check("hud_leads_with_seas", __import__('re').sub(r" at \d+ s from [NESW]{1,3}( \(short and steep\))?$", "", lines[0]).endswith("ft seas") and lines[1].startswith("Wind ") and any("°F" in l for l in lines[2:]) and any(l.startswith("Current") for l in lines[2:]), lines)
         await pg.click("#wxView [data-v=wind]"); await pg.wait_for_timeout(500)
         h = (await pg.text_content("#hud")) or ""
         check("hud_follows_pick", " kn" in h.split("ft")[0] or h.startswith("Calm"), h)

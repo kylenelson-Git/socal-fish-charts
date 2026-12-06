@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.8.1 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SoCal Fish Charts v0.8.2 — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.8.1';
+const VERSION = '0.8.2';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -1055,7 +1055,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.8.1', ['📤 Send to plotter: in Mine, one button puts all your spots, routes and tracks in a file your chartplotter reads (GPX), or KML for Google Earth.']],
+  const NEWS = [['0.8.2', ['🌊 Wave period and direction: the crosshair box says “6 ft seas at 17 s from NW”, the Seas map labels read 6′ 17s with an arrow the way the waves are going, and the plan flags short, steep seas.']],
+    ['0.8.1', ['📤 Send to plotter: in Mine, one button puts all your spots, routes and tracks in a file your chartplotter reads (GPX), or KML for Google Earth.']],
     ['0.8.0', ['🛟 When NOAA has a bad day, the chart keeps the last good copy of that layer and tells you in a Heads up line. Past 24 hours old, the top of the screen says so. It never swaps in a different product.']],
     ['0.7.8', ['💨 Wind map fixed on iPhones: no more missing or mismatched squares of color, and the color now runs to the beach.', '🌬️ Each spot in the plan shows the wind and seas forecast out there, and the plan warns you when it’s rougher offshore than at the harbor.']],
     ['0.7.7', ['🗺️ Bottom view has its own bar: pick the map (Blue, Depth colors, Sharp, Gray, Dark) and tap extras on and off (depth highlight, high spots, steep edges, rocky bottom, wrecks).', '🌡️ Temps bar: Breaks, Degree lines and Highlight a range are one tap now.']],
@@ -1550,10 +1551,11 @@ function planWeather(f, rise, set) {
   return { cls: 'breezy', txt: `💨 Breezy: ${r(mn)}–${r(mx)} kn${sea}.` };
 }
 function spotWx(ll, from, to) {   // the wind map's forecast at a spot over the day's light: calmest and windiest knots, biggest seas
-  if (!W) return null; let lo = Infinity, hi = -1, seas = null;
+  if (!W) return null; let lo = Infinity, hi = -1, seas = null, at = null;
   for (let i = 0; i < W.T.length; i++) { if (W.T[i] < from - 1.5 * 36e5 || W.T[i] > to + 1.5 * 36e5) continue; const p = wxPoint(ll, i); if (!p) continue;
-    lo = Math.min(lo, p.kt); hi = Math.max(hi, p.kt); if (p.seas != null) seas = Math.max(seas == null ? 0 : seas, p.seas); }
-  return hi < 0 ? null : { lo, hi, seas, rough: hi >= 20 || (seas != null && seas >= 8) };
+    lo = Math.min(lo, p.kt); hi = Math.max(hi, p.kt); if (p.seas != null && (seas == null || p.seas > seas)) { seas = p.seas; at = p; } }
+  const steep = !!at && at.per != null && at.per < 7 && seas >= 4;   // short-period seas this big are rough going whatever the wind
+  return hi < 0 ? null : { lo, hi, seas, per: at && at.per, rough: hi >= 20 || (seas != null && seas >= 8) || steep };
 }
 function planTides(ev, dawn, dusk, pref) {   // the daylight stretch of moving water: the middle of a run between turns moves the most
   const day = ev.filter(e => e[0] >= dawn - 36e5 && e[0] <= dusk + 36e5), runs = [];
@@ -1612,7 +1614,7 @@ function renderPlan(P) {
   if (wxOn) h.push(`<p class="planwx"><button type="button" class="linkbtn" id="planWxBtn">💨 See the wind map for ${P.isToday ? 'right now' : `${WEEKDAY[P.day.getUTCDay()]} morning`} ›</button></p>`);
   if (P.adv) h.push(`<div class="planverdict rough">⚠️ ${esc(P.adv)}</div>`);
   const worse = P.spots.filter(x => x.wx && x.wx.rough).sort((a, b) => b.wx.hi - a.wx.hi)[0];   // calm at the harbor can still be rough at the bank
-  if (worse && !(P.wx && P.wx.cls === 'rough')) h.push(`<div class="planverdict rough">⚠️ Rougher out at ${esc(worse.n)}: wind to ${Math.round(worse.wx.hi)} kn${worse.wx.seas != null ? `, seas to ${Math.round(worse.wx.seas)} ft` : ''}. The line above is for the water off the harbor.</div>`);
+  if (worse && !(P.wx && P.wx.cls === 'rough')) h.push(`<div class="planverdict rough">⚠️ Rougher out at ${esc(worse.n)}: wind to ${Math.round(worse.wx.hi)} kn${worse.wx.seas != null ? `, seas to ${Math.round(worse.wx.seas)} ft${worse.wx.per != null ? ` at ${Math.round(worse.wx.per)} s` : ''}` : ''}. The line above is for the water off the harbor.</div>`);
   if (F.closed && F.closed(P.day)) h.push(`<div class="planverdict rough">⛔ ${esc(F.closedTxt)}</div>`);
   const when = [`First light ${tm(P.sun.dawn)}, sunrise ${tm(P.sun.rise)}, sunset ${tm(P.sun.set)}.`];
   if (P.spots.length && !P.isToday) when.push(`Leave the harbor by ${tm(P.sun.dawn - P.spots[0].nm / (S.speed || 20) * 36e5)} to be at ${esc(P.spots[0].n)} for first light (${runTxt(P.spots[0].nm)} at ${S.speed || 20} kn).`);
@@ -1622,7 +1624,7 @@ function renderPlan(P) {
   when.push(`Moon: ${esc(P.mo.name)}, ${Math.round(P.mo.lit * 100)}% lit.`);
   const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
-  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run${x.mine ? ' · your spot' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '⚠️ ' : ''}Forecast there: ${Math.round(x.wx.lo)}–${Math.round(x.wx.hi)} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft` : ''}</div>` : ''}</li>`).join('')}</ol>`
+  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run${x.mine ? ' · your spot' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '⚠️ ' : ''}Forecast there: ${Math.round(x.wx.lo)}–${Math.round(x.wx.hi)} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : ''}</div>` : ''}</li>`).join('')}</ol>`
     : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. Try a longer run or another fish.</p>`));
   if (pt) {
     const bits = []; if (pt.sst) bits.push(`${pt.sst[0].toFixed(0)}–${pt.sst[2].toFixed(0)}°F water`); if (pt.cur.length) bits.push(`${pt.cur[0][0]} current`);
@@ -1819,7 +1821,7 @@ map.on('zoomend', () => { if (S.mode === 'sat' && map.getZoom() < 10 && !satHint
 let W = null, wxF = null, wxPlayT = null;
 const wxMasks = new Map();
 const WCH = (() => { const m = new Uint8Array(128).fill(255); let v = 0; for (let c = 35; c < 127; c++) if (c !== 92) m[c] = v++; return m; })();
-const WSC = { s: 1, g: 1, w: .5, r: 2, d: 4, x: 1 };   // stored steps to knots, feet, percent, degrees
+const WSC = { s: 1, g: 1, w: .5, r: 2, d: 4, x: 1, p: .5, q: 4 };   // stored steps to knots, feet, percent, degrees, seconds (p: wave period; q: wave direction)
 const WIND_STOPS = [[0, '#3fbf8a'], [9.5, '#a3dc4a'], [10, '#f2c94c'], [14.5, '#f5ad2f'], [15, '#ff8c2b'], [19.5, '#ff6b2c'], [20, '#e8344e'], [27, '#b51f7a'], [34, '#6b2bb8'], [40, '#4a1f8f']];
 const WXV = {
   wind: { k: 's', title: 'Wind, knots', top: 40, stops: WIND_STOPS, ticks: [[0, '0'], [10, '10'], [15, '15'], [20, '20'], [27, '27'], [34, '34+']], alpha: () => .7 },
@@ -1872,8 +1874,16 @@ function wxPoint(ll, f) {   // everything the forecast has for one place and tim
   const [x, y] = wxXY(ll.lat, ll.lng), vec = wxVec(f, x, y); if (!vec) return null;
   const g = wS(wF('g', f), x, y), w = wS(wF('w', f), x, y), r = wS(wF('r', f), x, y);
   const xi = Math.round(x), yi = Math.round(y), xc = wF('x', f)[yi * W.nx + xi], code = xc === 255 || xc == null ? 0 : xc;
+  const pv = W.p && w != null ? wS(wF('p', f), x, y) : null, qc = W.q && w != null ? wF('q', f)[yi * W.nx + xi] : 255;   // wave period and direction (WaveWatch III)
   return { kt: vec.kt, dir: (Math.atan2(vec.u, vec.v) * 180 / Math.PI + 540) % 360, gust: g, seas: w == null ? null : w * WSC.w,
+    per: pv == null ? null : pv * WSC.p, pdir: qc === 255 || qc == null ? null : qc * WSC.q,
     rain: r == null ? null : Math.round(r * WSC.r / 10) * 10, fog: code & 3, storm: !!(code & 4) };
+}
+// "4 ft at 9 s from W": height from the NWS, period and direction from the wave model; short steep seas get a word of warning
+function seasTxt(p, withFt = true) {
+  if (p.seas == null) return null;
+  const h = p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0), steep = p.per != null && p.per < 7 && p.seas >= 3;
+  return `${h}${withFt ? ' ft' : ''}${p.per != null ? ` at ${Math.round(p.per)} s` : ''}${p.pdir != null ? ` from ${fromDir(p.pdir)}` : ''}${steep ? ' (short and steep)' : ''}`;
 }
 const wxNowIdx = () => { if (!W) return 0; const now = Date.now(); let b = 0; W.T.forEach((t, i) => { if (Math.abs(t - now) < Math.abs(W.T[b] - now)) b = i; }); return b; };
 const wxFrame = () => !W ? 0 : wxF == null ? wxNowIdx() : Math.min(wxF, W.t.length - 1);
@@ -1896,6 +1906,13 @@ function wArrow(ctx, x, y, u, v, kt) {   // white wind arrow with a dark edge, l
   shaft(); ctx.lineWidth = 4.6; ctx.strokeStyle = 'rgba(11,34,57,.85)'; ctx.stroke();
   head(); ctx.lineWidth = 2.8; ctx.stroke(); ctx.fillStyle = '#fff'; ctx.fill();
   shaft(); ctx.lineWidth = 2.2; ctx.strokeStyle = '#fff'; ctx.stroke();
+}
+function wTick(ctx, x, y, from) {   // a short arrow the way the waves are heading (they come FROM `from`)
+  const a = (from + 180) * Math.PI / 180, hx = Math.sin(a), hy = -Math.cos(a), L2 = 7, h = 5;
+  const x0 = x - hx * L2, y0 = y - hy * L2, x1 = x + hx * L2, y1 = y + hy * L2;
+  const path = () => { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.moveTo(x1 - hx * h - hy * h * .7, y1 - hy * h + hx * h * .7); ctx.lineTo(x1, y1); ctx.lineTo(x1 - hx * h + hy * h * .7, y1 - hy * h - hx * h * .7); };
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  path(); ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(11,34,57,.85)'; ctx.stroke(); path(); ctx.lineWidth = 1.8; ctx.strokeStyle = '#fff'; ctx.stroke();
 }
 function wLabel(ctx, x, y, txt) {
   ctx.font = '800 13px system-ui, -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1940,7 +1957,7 @@ function paintWind(t, c) {
     ctx.putImageData(img, 0, 0);
   }
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  const arrows = V.k === 's' || V.k === 'g', sp = arrows ? 62 : 110, mg = 24;   // spaced so the colors carry the map and the arrows don't crowd it
+  const arrows = V.k === 's' || V.k === 'g', sp = arrows ? 62 : 110, mg = arrows ? 24 : 36;   // spaced so the colors carry the map; labels reach further past the tile edge (they're wider)
   for (let gy = Math.floor((oy - mg) / sp) * sp; gy <= oy + 256 + mg; gy += sp) {
     const st = (Math.round(gy / sp) & 1) ? sp / 2 : 0;   // every other row shifted half a step
     for (let gx = Math.floor((ox - mg - st) / sp) * sp + st; gx <= ox + 256 + mg; gx += sp) {
@@ -1948,7 +1965,9 @@ function paintWind(t, c) {
       const [x, y] = wxXY(lat, lon);
       if (arrows) { const vec = wxVec(f, x, y); if (!vec) continue; const g = V.k === 'g' ? wS(a, x, y) : null; wArrow(ctx, gx - ox, gy - oy, vec.u, vec.v, g != null ? g : vec.kt); continue; }
       const v = wS(a, x, y); if (v == null) continue; const val = v * sc;
-      if (V.k === 'w') wLabel(ctx, gx - ox, gy - oy, `${Math.round(val)}′`);
+      if (V.k === 'w') { const pp = W.p ? wS(wF('p', f), x, y) : null, xi = Math.round(x), yi = Math.round(y), qc = W.q ? wF('q', f)[yi * W.nx + xi] : 255;
+        wLabel(ctx, gx - ox, gy - oy, pp == null ? `${Math.round(val)}′` : `${Math.round(val)}′ ${Math.round(pp * WSC.p)}s`);
+        if (qc !== 255 && qc != null) wTick(ctx, gx - ox, gy - oy - 17, qc * WSC.q); }
       else if (val >= 15) wLabel(ctx, gx - ox, gy - oy, `${Math.round(val / 10) * 10}%`);
     }
   }
@@ -2002,7 +2021,7 @@ function wxUI() {
 function wxLegend() {
   const V = WXV[S.wxv] || WXV.wind;
   return `<div class="sc"><div class="lt">${esc(V.title)}</div><div class="bar" style="background:${V.css}"></div><div class="ticks">${V.ticks.map(([v, l]) => `<span style="left:${(v / V.top * 100).toFixed(1)}%">${l}</span>`).join('')}</div></div>`
-    + (V.k === 'r' ? wxRainNote() : '')
+    + (V.k === 'r' ? wxRainNote() : '') + (V.k === 'w' && W && W.p ? '<div class="fine">4′ 9s = 4 ft at 9 seconds apart. Arrows: the way the waves are heading.</div>' : '')
     + `<div class="fine">${V.k === 's' || V.k === 'g' ? 'Arrows point where the wind blows. ' : ''}NWS forecast${wxAge()} · tap the water for that spot’s next 5 days</div>`;
 }
 function wxAge() { const h = (Date.now() - Date.parse(W.built)) / 36e5; return h > 4 ? ` from ${fmtStamp.format(Date.parse(W.built))}` : ''; }
@@ -2030,20 +2049,20 @@ function wxRow(ll) {
   const f = wxFrame(), p = wxPoint(ll, f); if (!p) return '';
   const fogTxt = ['', 'patchy fog', 'areas of fog', 'widespread fog'][p.fog];
   return `${p.kt < 1 ? '<strong>Calm</strong>' : `<b class="${wcls(p.kt)} wxbig">${windArrow(p.dir)}${Math.round(p.kt)} kn</b> from ${fromDir(p.dir)}`}${p.gust != null && p.gust > p.kt + 2 ? `, gusts ${Math.round(p.gust)}` : ''}`
-    + `${p.seas != null ? ` · seas ${p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)} ft` : ''}${p.rain != null && p.rain >= 20 ? ` · ☔ ${p.rain}% rain` : ''}${fogTxt ? ` · 🌫 ${fogTxt}` : ''}${p.storm ? ' · ⚡ thunderstorms possible' : ''}`
-    + `<br><span class="fine">NWS forecast for ${esc(wxWhen(W.T[f]))}${f === wxNowIdx() ? ' (now)' : ''}</span>`;
+    + `${p.seas != null ? ` · seas ${seasTxt(p)}` : ''}${p.rain != null && p.rain >= 20 ? ` · ☔ ${p.rain}% rain` : ''}${fogTxt ? ` · 🌫 ${fogTxt}` : ''}${p.storm ? ' · ⚡ thunderstorms possible' : ''}`
+    + `<br><span class="fine">NWS forecast for ${esc(wxWhen(W.T[f]))}${f === wxNowIdx() ? ' (now)' : ''}${p.per != null ? '; wave period and direction from NOAA’s WaveWatch III model' : ''}</span>`;
 }
 function wxHud(ll) {   // the crosshair box in Wind view: the forecast you picked, big, then the rest of the weather there
   if (!W) return null;
   const p = wxPoint(ll, wxFrame()); if (!p) return null;
   const wind = p.kt < 1 ? 'calm' : `${Math.round(p.kt)} kn from ${fromDir(p.dir)}`, gust = p.gust != null && p.gust > p.kt + 2 ? Math.round(p.gust) : null;
-  const seas = p.seas == null ? null : p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0);
+  const seas = seasTxt(p, false), sp = p.seas == null ? '' : seasTxt(p).replace(/^[^ ]+ ft/, '');   // sp: " at 9 s from W"
   const extra = [S.wxv !== 'rain' && p.rain != null && p.rain >= 20 ? `${p.rain}% rain` : '', p.storm ? '⚡ thunderstorms possible' : '', ['', 'patchy fog', 'fog', 'thick fog'][p.fog] || ''];
   let big, sub;
-  if (S.wxv === 'seas') { big = seas != null ? `${seas} ft <small>seas</small>` : '<small>No seas forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}` : ''}`]; }
-  else if (S.wxv === 'gust') { big = p.gust != null ? `${Math.round(p.gust)} kn <small>gusts</small>` : '<small>No gust forecast here</small>'; sub = [`wind ${wind}`, seas != null ? `seas ${seas} ft` : '']; }
-  else if (S.wxv === 'rain') { big = p.rain != null ? `${p.rain}% <small>chance of rain</small>` : '<small>No rain forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}` : ''}`, seas != null ? `seas ${seas} ft` : '']; }
-  else { big = p.kt < 1 ? 'Calm' : `<span class="${wcls(p.kt)}">${windArrow(p.dir)}${Math.round(p.kt)} kn</span> <small>from ${fromDir(p.dir)}</small>`; sub = [gust ? `gusts ${gust} kn` : '', seas != null ? `seas ${seas} ft` : '']; }
+  if (S.wxv === 'seas') { big = seas != null ? `${p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)} ft <small>seas${sp}</small>` : '<small>No seas forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}` : ''}`]; }
+  else if (S.wxv === 'gust') { big = p.gust != null ? `${Math.round(p.gust)} kn <small>gusts</small>` : '<small>No gust forecast here</small>'; sub = [`wind ${wind}`, seas != null ? `seas ${seasTxt(p)}` : '']; }
+  else if (S.wxv === 'rain') { big = p.rain != null ? `${p.rain}% <small>chance of rain</small>` : '<small>No rain forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}` : ''}`, seas != null ? `seas ${seasTxt(p)}` : '']; }
+  else { big = p.kt < 1 ? 'Calm' : `<span class="${wcls(p.kt)}">${windArrow(p.dir)}${Math.round(p.kt)} kn</span> <small>from ${fromDir(p.dir)}</small>`; sub = [gust ? `gusts ${gust} kn` : '', seas != null ? `seas ${seasTxt(p)}` : '']; }
   let line = [...sub, ...extra].filter(Boolean).join(' · ');
   line = line.charAt(0).toUpperCase() + line.slice(1);
   if (wxF != null) line = `${wxWhen(W.T[wxFrame()])}: ${line}`;   // scrubbed ahead: the weather lines are for that time, not now

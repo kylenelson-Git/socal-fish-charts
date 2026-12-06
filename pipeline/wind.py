@@ -13,6 +13,12 @@ Packing: one JSON-safe character per point per frame (characters 35-126 without 
 rows from the south, west to east, so gzip squeezes the smooth fields hard. Units: s, g = knots; d = direction the wind comes FROM
 in 4-degree steps; w = significant wave height in half feet; r = chance of rain in the 12 hours around the frame, in 2% steps;
 x = 1-3 for patchy fog, areas of fog, widespread or dense fog, plus 4 when thunderstorms are possible.
+
+Wave period and direction (p, q) come from NOAA's WaveWatch III wave model (the global 0.5-degree run, hourly to about 6 days
+out), served by PacIOOS's ERDDAP, because the NDFD has wave height only. They're interpolated onto the same grid and kept only
+where the NWS forecasts seas, so the height stays the NWS forecaster's and the model adds how long and from where:
+p = peak wave period in half seconds; q = the direction the waves come FROM, in 4-degree steps. If the model doesn't answer,
+the file goes out without them and the app shows height alone.
 """
 import bisect, datetime as dt, json, os, sys, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
@@ -125,6 +131,62 @@ def x_at(seq, t):
     return best
 
 
+WW3 = "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ww3_global.csv"
+WLAT0, WLON0, WRES = 29.5, 239.5, 0.5   # the model's nodes that cover the map, longitude 0-360 east
+WNY, WNX = 11, 12
+
+
+def waves(frames, pts, seas):
+    """Peak wave period (s) and direction (degrees FROM) at each point and frame, or None. seas[f][k] is the NDFD seas character."""
+    t0 = frames[0].strftime("%Y-%m-%dT%H:00:00Z")
+    sel = f"[({t0}):3:last][(0.0)][({WLAT0}):1:({WLAT0 + WRES * (WNY - 1)})][({WLON0}):1:({WLON0 + WRES * (WNX - 1)})]"
+    url = WW3 + "?" + urllib.parse.quote(f"Tper{sel},Tdir{sel}", safe="[]():,=")
+    text = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "SoCalFishCharts/1.0 (github.com/kylenelson-Git/socal-fish-charts)"}), timeout=90) as r:
+                text = r.read().decode(); break
+        except Exception as e:  # noqa: BLE001
+            print(f"waves: WaveWatch III try {attempt + 1}: {e}"); time.sleep(5)
+    if not text: return None
+    grid = {}   # time -> {(j, i): (period, direction)}
+    for line in text.splitlines()[2:]:
+        c = line.split(",")
+        if len(c) < 6 or c[4] in ("NaN", "") or c[5] in ("NaN", ""): continue
+        j, i = round((float(c[2]) - WLAT0) / WRES), round((float(c[3]) - WLON0) / WRES)
+        grid.setdefault(c[0], {})[(j, i)] = (float(c[4]), float(c[5]))
+    if not grid: return None
+    for g in grid.values():   # one ring of reach past the model's coastline, so near-shore points have a value to lean on
+        add = {}
+        for j in range(WNY):
+            for i in range(WNX):
+                if (j, i) in g: continue
+                nb = [g[(j + dj, i + di)] for dj in (-1, 0, 1) for di in (-1, 0, 1) if (j + dj, i + di) in g]
+                if nb: add[(j, i)] = (sum(v[0] for v in nb) / len(nb), circ([v[1] for v in nb]))
+        g.update(add)
+    per, dirs = [], []
+    for f, fr in enumerate(frames):
+        g = grid.get(fr.strftime("%Y-%m-%dT%H:00:00Z"))
+        rp, rd = [], []
+        for k, (lat, lon) in enumerate(pts):
+            if not g or seas[f][k] == "!": rp.append(None); rd.append(None); continue
+            y, x = (lat - WLAT0) / WRES, (lon + 360 - WLON0) / WRES
+            j0, i0 = min(WNY - 2, max(0, int(y))), min(WNX - 2, max(0, int(x))); ty, tx = y - j0, x - i0
+            acc = [(g[(j0 + dj, i0 + di)], (ty if dj else 1 - ty) * (tx if di else 1 - tx)) for dj in (0, 1) for di in (0, 1) if (j0 + dj, i0 + di) in g]
+            w = sum(a[1] for a in acc)
+            if w < .05: rp.append(None); rd.append(None); continue
+            rp.append(sum(a[0][0] * a[1] for a in acc) / w); rd.append(circ([a[0][1] for a in acc], [a[1] for a in acc]))
+        per.append(rp); dirs.append(rd)
+    return per, dirs
+
+
+def circ(angles, weights=None):   # the average of directions, the short way round
+    import math
+    weights = weights or [1] * len(angles)
+    x = sum(w * math.cos(math.radians(a)) for a, w in zip(angles, weights)); y = sum(w * math.sin(math.radians(a)) for a, w in zip(angles, weights))
+    return math.degrees(math.atan2(y, x)) % 360
+
+
 def ch(v, scale=1.0):
     return "!" if v is None else ALPHA[max(0, min(90, round(v * scale)))]
 
@@ -171,10 +233,22 @@ def main():
             row["r"].append(ch(rain_at(r["r"], t) if "r" in r else None, .5))
             row["x"].append(ch(x_at(r["x"], t) if "x" in r else None))
         for k in out: out[k].append("".join(row[k]))
+    wsrc = None
+    try:
+        wv = waves(frames, pts, out["w"])
+        if wv:
+            out["p"] = ["".join(ch(v, 2) for v in row) for row in wv[0]]
+            out["q"] = ["".join("!" if d is None else ALPHA[round(d / 4) % 90] for d in row) for row in wv[1]]
+            wsrc = "NOAA WaveWatch III (global, 0.5°), from PacIOOS ERDDAP"
+            have = sum(c != "!" for c in out["p"][0]); print(f"waves: period and direction at {have} points in the first frame")
+        else: print("::warning::Wave period and direction unavailable (WaveWatch III); wind.json goes out without them")
+    except Exception as e:  # noqa: BLE001
+        print(f"::warning::Wave period and direction failed ({e}); wind.json goes out without them")
     # drop frames past the end of the forecast (no wind anywhere)
     keep = [i for i in range(len(frames)) if sum(c != "!" for c in out["s"][i]) > .5 * len(pts)]
     frames = [frames[i] for i in keep]; out = {k: [v[i] for i in keep] for k, v in out.items()}
     res = {"built": now.isoformat(timespec="seconds"), "src": "National Weather Service gridded forecast (NDFD)",
+           **({"wsrc": wsrc} if wsrc else {}),
            "lat0": LAT0, "lon0": LON0, "res": RES, "nx": NX, "ny": NY, "t": [f.isoformat(timespec="seconds") for f in frames], **out}
     json.dump(res, open(OUT, "w"), separators=(",", ":"))
     sea = sum(c != "!" for c in out["w"][0]); top = max(ALPHA.index(c) for s in out["s"] for c in s if c != "!")
