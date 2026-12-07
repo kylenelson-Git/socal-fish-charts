@@ -107,6 +107,11 @@ G = {g[0]: g for g in fetch.GRID}
 u20 = next(fetch.grid_urls(*G["v_N20"][1:])) if "v_N20" in G else ""
 check("fetch_asks_for_both_viirs", "v_N20" in G and "v_N21" in G and "noaacwN20VIIRSchlaSectorUSDaily.csv?chlor_a" in u20 and "%2834.50625%29:3:%2830.29625%29" in u20
       and "%28-120.60625%29:3:%28-115.79625%29" in u20 and fetch.EXPECT["v_N21"] == fetch.EXPECT["m_S3A"] and fetch.MIN_TIMES["v_N20"] == 1, u20)
+# v0.18: Sentinel-3's West Coast sector stops at 120.036 W, west of which NOAA refuses the whole request; start on the same
+# 0.02-degree lattice just inside it (the inner box and VIIRS keep their own boxes)
+s3 = [next(fetch.grid_urls(*G[k][1:])) for k in ("m_S3A", "m_S3B")]
+check("sentinel3_request_inside_its_sector", all("%5B%28-120.01875%29:8:%28-115.79875%29%5D" in u for u in s3)
+      and fetch.east_of(-117.29875, 0.02, fetch.S3_WEST) == -117.29875 and fetch.east_of(-120.59875, 0.02, -120.03625) == -120.01875, s3)
 rep = {"run_utc": fetch.iso(), **{k: {"ok": True} for k in ("m_l3s", "m_mur", "m_buoy", "m_S3A", "m_S3B", "olci_S3A", "olci_S3B")}, "v_N20": {"ok": False}, "v_N21": {"ok": False}}
 h, _ = heads.lines(rep, {"v_N20": {"unknownSince": fetch.iso(fetch.NOW - dt.timedelta(hours=50))}}, False)
 check("viirs_down_is_not_a_heads_up", h == [], h)

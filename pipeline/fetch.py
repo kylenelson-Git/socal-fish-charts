@@ -19,7 +19,7 @@ Usage: python3 fetch.py            (download)
        python3 fetch.py --ostia-only (just download OSTIA into in/m_mur.csv: the weekly Copernicus login check)
        SFC_FORCE_OSTIA=1 python3 fetch.py (skip NOAA's blends and chlorophyll so the chart is built from OSTIA: a test)
 """
-import csv, datetime as dt, json, os, re, shutil, subprocess, sys, time, urllib.parse
+import csv, datetime as dt, json, math, os, re, shutil, subprocess, sys, time, urllib.parse
 from big_cfg import LON0, LAT0, LON1, LAT1      # the chart box; every download below follows it
 
 SRV = {"cw": "https://coastwatch.noaa.gov/erddap", "pfeg": "https://coastwatch.pfeg.noaa.gov/erddap",
@@ -32,6 +32,15 @@ def enc(q):
         q = q.replace(a, b)
     return q
 
+# Sentinel-3's West Coast sector (SectorDI, both satellites) stops at 120.036 W, short of the chart's west edge since v0.18
+# (120.6 W, past San Miguel Island), and ERDDAP refuses a request that starts outside a dataset. So the big Sentinel-3 request
+# starts at the first point of its own 0.02-degree lattice inside the sector: big_chl.py places rows by their lat/lon, and
+# VIIRS (SectorUS, which covers the whole box) fills the strip west of it.
+S3_WEST = -120.03625
+def east_of(start, step, edge):
+    """The first point of the lattice start + k*step (k >= 0) at or east of edge."""
+    return round(start + max(0, math.ceil(round((edge - start) / step, 6))) * step, 5)
+
 # griddap: (out name, dataset id, servers, variables, time hour, days back, other dims [(hi, stride, lo) per lat; lon], has altitude)
 GRID = [
     ("m_l3s", "noaacwLEOACSPOSSTL3SnrtCDaily", ["cw", "pfeg"], ["sea_surface_temperature", "quality_level"], "12:00:00", 6,
@@ -39,9 +48,9 @@ GRID = [
     ("m_mur", "jplMURSST41", ["pfeg", "upwell"], ["analysed_sst"], "09:00:00", 6,
      (LAT1, 2, LAT0), (LON0, 2, LON1), False, True),
     ("m_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
-     (LAT1 - 0.00125, 8, LAT0 - 0.00125), (LON0 + 0.00125, 8, LON1 + 0.00125), True, False),
+     (LAT1 - 0.00125, 8, LAT0 - 0.00125), (east_of(LON0 + 0.00125, 0.02, S3_WEST), 8, LON1 + 0.00125), True, False),
     ("m_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
-     (LAT1 - 0.00125, 8, LAT0 - 0.00125), (LON0 + 0.00125, 8, LON1 + 0.00125), True, False),
+     (LAT1 - 0.00125, 8, LAT0 - 0.00125), (east_of(LON0 + 0.00125, 0.02, S3_WEST), 8, LON1 + 0.00125), True, False),
     ("olci_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
      (33.55875, 4, 32.99875), (-118.15125, 4, -117.25125), True, False),
     ("olci_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
