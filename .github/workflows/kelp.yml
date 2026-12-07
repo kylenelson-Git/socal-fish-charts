@@ -28,7 +28,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install (pinned versions)
-        run: pip install numpy==2.5.3 pillow==12.3.0
+        run: pip install numpy==2.5.3 scipy==1.18.1 pillow==12.3.0
       - name: Find the kelp canopy (about 120 days of clear looks along the coast)
         run: timeout 5400 python3 pipeline/kelp.py
       - name: Keep it for the daily deploy

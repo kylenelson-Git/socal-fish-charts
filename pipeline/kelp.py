@@ -20,6 +20,7 @@ The daily workflow rebuilds it once a week (a cache keyed by the week) and keeps
 import argparse, datetime as dt, io, json, math, os, struct, sys, time, urllib.parse, urllib.request, zlib
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
+from scipy import ndimage
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
@@ -29,6 +30,8 @@ NOAA = "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mo
 BOX = (-119.9, 30.3, -116.6, 34.15)          # lon0, lat0, lon1, lat1: the app's waters, Santa Monica Bay and the islands to Isla San Martín
 UA = {"User-Agent": "SCB-SoCalBight kelp (github.com/kylenelson-Git/socal-fish-charts)"}
 DMIN, DMAX = 2.0, 45.0                        # meters of water where giant kelp canopy shows up (about 6.5 to 150 ft)
+OCEAN_M = 150                                 # the open sea: water at least this deep (the Salton Sea and other basins aren't)
+MAX_KM2 = 120                                 # more canopy than this means something's wrong: keep last week's
 # enclosed harbors and bays, left out: eelgrass, algae and mud seen through shallow, clear water there read like kelp
 # (the same boxes as the app's harbor list, pipeline/rock.py APP_BOXES: south, west, north, east)
 HARBORS = [[33.955, -118.462, 33.990, -118.428], [33.838, -118.400, 33.852, -118.388], [33.710, -118.290, 33.790, -118.135], [33.715, -118.125, 33.770, -118.045],
@@ -145,6 +148,11 @@ def depth_mask(transform, size):
     im = Image.open(io.BytesIO(http(NOAA + "?" + urllib.parse.urlencode(q), timeout=300)))
     z = np.array(im).astype(np.float32)
     cand = (z <= -DMIN * 4) & (z >= -DMAX * 4) & (z > -32768)
+    # only the ocean: water joined to deep sea inside this square. Land below sea level (the Coachella and Imperial valleys,
+    # the Salton Sea) has negative heights in the mosaic too, and its farms and golf courses look just like kelp.
+    lab, _ = ndimage.label((z < 0) & (z > -32768))
+    deep = np.unique(lab[(z <= -OCEAN_M * 4) & (z > -32768)]); deep = deep[deep > 0]
+    cand &= np.isin(lab, deep)
     E = x0 + (np.arange(px) + .5) * 40; N = y1 - (np.arange(px) + .5) * 40
     for s_, w_, n_, e_ in HARBORS:   # out with the harbors (box corners to UTM; the boxes are small, so straight edges are fine)
         (ea, na), (eb, nb) = [ll2utm(np.array(la), np.array(lo)) for la, lo in ((s_, w_), (n_, e_))]
@@ -241,6 +249,9 @@ def main():
             if r: results.append(r); days |= set(r["days"])
     tiles = tiles_from(results)
     if not tiles: raise SystemExit("no kelp found: keeping what's there")
+    km2 = sum(int((r["share"] > 0).sum()) for r in results) * 400 / 1e6   # (grid squares overlap a little, so a slight overcount)
+    print(f"kelp canopy: about {km2:.1f} km²", flush=True)
+    if km2 > MAX_KM2: raise SystemExit(f"{km2:.0f} km² of kelp is more than SoCal ever has: something's off, keeping what's there")
     tdir = os.path.join(OUT_T, str(Z)); os.makedirs(tdir, exist_ok=True)
     for root, _, files in os.walk(tdir):   # replace last run's tiles
         for f in files: os.remove(os.path.join(root, f))
