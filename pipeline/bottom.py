@@ -1,6 +1,8 @@
 """What's on the bottom, for the app's Bottom type layer (web/data/bottom.json). These change rarely: re-run with static_layers.py.
 
-  pts    NOAA chart bottom samples (sand, mud, gravel, rock, shells and so on) from the coastal, approach and harbor charts
+  pts    NOAA chart bottom samples (sand, mud, gravel, rock, shells and so on) from the coastal, approach and harbor charts,
+         then USGS seafloor sediment samples (usSEABED Pacific, Data Series 182: lab-measured sand, mud and gravel shares and
+         descriptions of rock and shell, decades of surveys) where no NOAA sample is within about 100 m; a 4th field "u" marks those
   rock   NOAA charted rock areas near shore (mostly ledges that cover and uncover with the tide)
   kelp   NOAA charted kelp beds; kp: the chart's kelp symbols (a few are sea weed or sea grass)
   grass  eelgrass beds: the most ever mapped in each bay (West Coast eelgrass compilation by PMEP and The Nature
@@ -11,7 +13,7 @@ their own marks instead.
 
 Usage: python3 bottom.py
 """
-import datetime as dt, json, math, os, time
+import csv, datetime as dt, io, json, math, os, time, urllib.request, zipfile
 import static_layers
 from static_layers import BOX, OUT, query, rdp, text
 
@@ -92,6 +94,7 @@ def centroid(ring): return sum(p[0] for p in ring) / len(ring), sum(p[1] for p i
 
 def samples():
     out, near = [], Near(40)
+    anyn = Near(100)   # any NOAA sample within ~100 m: the USGS samples skip those spots
     for layer in PTS:
         feats = query(layer, BOX); n = 0
         for f in feats:
@@ -103,8 +106,52 @@ def samples():
             if not nat: continue
             tag = nat.split(" ")[-1].split(",")[0]
             if near.hit(la, lo, tag): continue
-            near.add(la, lo, tag); out.append([round(la, 5), round(lo, 5), nat]); n += 1
+            near.add(la, lo, tag); anyn.add(la, lo, "any"); out.append([round(la, 5), round(lo, 5), nat]); n += 1
         print(f"{layer}: {len(feats)} samples, {n} kept")
+    u = usseabed(anyn); print(f"usSEABED: {len(u)} added")
+    return out + u
+
+
+USSEABED = "https://pubs.usgs.gov/ds/2006/182/data/{}.zip"   # usSEABED Pacific Coast (USGS Data Series 182)
+FOLK = {"M": "mud", "sM": "mud,sand", "(g)sM": "mud,sand", "gM": "mud,gravel", "mS": "sand,mud", "(g)mS": "sand,mud", "gmS": "sand,mud,gravel",
+        "S": "sand", "(g)S": "sand", "gS": "sand,gravel", "mG": "gravel,mud", "msG": "gravel,sand,mud", "smG": "gravel,sand,mud", "sG": "gravel,sand", "G": "gravel",
+        "(g)M": "mud", "Z": "mud", "C": "clay", "H": "rock"}
+
+
+def usseabed(near):
+    """USGS samples near the surface (top 10 cm) inside the box, one per site: lab-measured texture (EXT) first, then the parsed
+    descriptions (PRS), which also say rock and shell. Folk's names in the app's words; rock where rock is the sample's main part."""
+    def rows(name):
+        z = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(urllib.request.Request(USSEABED.format(name.lower()), headers=static_layers.UA), timeout=300).read()))   # USGS turns away Python's default agent
+        txt = next(n for n in z.namelist() if n.upper().endswith(name.upper() + ".TXT"))
+        yield from csv.DictReader(io.TextIOWrapper(z.open(txt), encoding="latin-1"))
+    def num(v):
+        try: x = float(v)
+        except (TypeError, ValueError): return None
+        return None if x == -99 else x
+    sites, out = {}, []
+    for name in ("PAC_EXT", "PAC_PRS"):
+        n = 0
+        for r in rows(name):
+            la, lo, top = num(r.get("Latitude")), num(r.get("Longitude")), num(r.get("SampleTop"))
+            if la is None or lo is None or not (BOX[1] <= la <= BOX[3] and BOX[0] <= lo <= BOX[2]) or (top is not None and top > 0.1): continue
+            key = (round(la, 4), round(lo, 4))
+            rock = (num(r.get("RockMshp")) or 0) >= 50 or r.get("FolkCode", "").strip() == "H"
+            nat = "rock" if rock else FOLK.get(r.get("FolkCode", "").strip())
+            if not nat:
+                g, sd, m = (num(r.get(k)) for k in ("Gravel", "Sand", "Mud"))
+                if sd is None and m is None and g is None: continue
+                parts = sorted([(sd or 0, "sand"), (m or 0, "mud"), (g or 0, "gravel")], reverse=True)
+                nat = ",".join(w for v, w in parts if v >= 25) or parts[0][1]
+            if (r.get("SeabedCls") or "").strip().lower() == "shell" and "shells" not in nat: nat += ",shells"
+            if key in sites:
+                if name == "PAC_PRS" and nat == "rock": sites[key][2] = "rock"   # a description of rock beats a texture count
+                continue
+            sites[key] = [round(la, 5), round(lo, 5), nat, "u"]; n += 1
+        print(f"usSEABED {name}: {n} sites")
+    for p in sites.values():
+        if near.hit(p[0], p[1], "any"): continue   # a NOAA sample is already there
+        out.append(p)
     return out
 
 
@@ -170,9 +217,10 @@ def main():
     pts = samples(); rock = rock_areas(); kareas, kpts = kelp(); grass = eelgrass()
     counts = {}
     for p in pts:
-        k = p[2].split(" ")[-1].split(",")[0]; counts[k] = counts.get(k, 0) + 1
+        k = p[2].split(" ")[-1].split(",")[0] + ("/usgs" if len(p) > 3 else ""); counts[k] = counts.get(k, 0) + 1
     d = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"),
          "source": {"noaa": "NOAA Office of Coast Survey electronic charts (ENC Direct to GIS): bottom samples, charted rock areas, kelp",
+                    "usgs": "USGS usSEABED Pacific Coast offshore surficial-sediment data (Data Series 182): samples marked u",
                     "eelgrass": "West Coast eelgrass maximum observed extent (PMEP / The Nature Conservancy), via CDFW [ds2795]"},
          "note": "Charted bottom samples are old, single grabs: a guide to the bottom, not a survey of it. Not for navigation.",
          "counts": {**counts, "rockAreas": len(rock), "kelpAreas": len(kareas), "kelpSymbols": len(kpts), "eelgrassBeds": len(grass)},

@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.7';
+const VERSION = '0.9.8';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -411,13 +411,50 @@ const depthWanted = () => (S.tone === 'bands' && S.mode === 'gray') || (S.tone =
 // Fills (depth band, shallow water, rough bottom) are computed for every canvas pixel and written straight into the tile with
 // putImageData. No shared scratch canvas: Safari can carry out a drawImage after the call returns, so a scratch canvas reused by
 // the next tile handed one tile another tile's shading (that put depth color on land on iPhones).
+// Relief smooths the depths inside their own rounding. NOAA's and the USGS tiles both store quarter meters, so a gentle slope
+// comes out as terraces, and the hillshade turned those into stripes (worst zoomed in close). Each water sample may move at
+// most half a step (±0.125 m) from its stored value, so anything with real height, a rock pile or a ledge, keeps its shape.
+const DQ_K = [1, 4, 6, 4, 1];
+function dequant(g, iters) {
+  const n = DL.M, len = n * n, v0 = new Float32Array(len), wm = new Float32Array(len), cur = new Float32Array(len);
+  for (let i = 0; i < len; i++) { const q = g[i]; cur[i] = q === DL.NODATA ? NaN : q; if (q < 0 && q !== DL.NODATA) { v0[i] = q; wm[i] = 1; } }
+  const tmp = new Float32Array(len), blur = (src, dst) => {   // separable 5-tap binomial, ignoring what's off the grid
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { let a = 0; for (let k = -2; k <= 2; k++) { const xx = x + k; if (xx >= 0 && xx < n) a += src[y * n + xx] * DQ_K[k + 2]; } tmp[y * n + x] = a; }
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { let a = 0; for (let k = -2; k <= 2; k++) { const yy = y + k; if (yy >= 0 && yy < n) a += tmp[yy * n + x] * DQ_K[k + 2]; } dst[y * n + x] = a; }
+  };
+  const den = new Float32Array(len), num = new Float32Array(len), cw = new Float32Array(len); blur(wm, den);   // water only: land doesn't pull the bottom up
+  for (let it = 0; it < iters; it++) {
+    for (let i = 0; i < len; i++) cw[i] = wm[i] ? cur[i] : 0;
+    blur(cw, num);
+    for (let i = 0; i < len; i++) if (wm[i]) { const r = num[i] / den[i], q = v0[i]; cur[i] = r < q - .5 ? q - .5 : r > q + .5 ? q + .5 : r; }
+  }
+  return cur;   // quarter meters like g (land as stored, no data NaN)
+}
+function sampleF(G, px, py) {   // DL.sample on a smoothed grid
+  const M = DL.M, gx = px + DL.PAD - .5, gy = py + DL.PAD - .5, i = Math.max(0, Math.min(M - 2, Math.floor(gx))), j = Math.max(0, Math.min(M - 2, Math.floor(gy)));
+  const fx = Math.min(1, Math.max(0, gx - i)), fy = Math.min(1, Math.max(0, gy - j)), k = j * M + i;
+  const v = (G[k] * (1 - fx) + G[k + 1] * fx) * (1 - fy) + (G[k + M] * (1 - fx) + G[k + M + 1] * fx) * fy;
+  return v === v ? -v / DL.SCALE * DL.FT : null;
+}
+function shadeF(G, pxM, zf) {   // DL.shade (Horn's method, light from the northwest) on a smoothed grid
+  const M = DL.M, N = DL.N, out = new Float32Array(N * N), k = zf / (8 * pxM * DL.SCALE), zen = Math.PI / 4, az = (360 - 315 + 90) * Math.PI / 180, cz = Math.cos(zen), sz = Math.sin(zen);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const c = (y + DL.PAD) * M + x + DL.PAD, a = G[c - M - 1], b = G[c - M], cc = G[c - M + 1], d = G[c - 1], f = G[c + 1], gg = G[c + M - 1], h = G[c + M], i = G[c + M + 1];
+    if (!(G[c] < 0) || (a + b + cc + d + f + gg + h + i) !== (a + b + cc + d + f + gg + h + i)) { out[y * N + x] = NaN; continue; }
+    const dx = ((cc + 2 * f + i) - (a + 2 * d + gg)) * k, dy = ((gg + 2 * h + i) - (a + 2 * b + cc)) * k;
+    const sl = Math.atan(Math.sqrt(dx * dx + dy * dy)), asp = Math.atan2(dy, -dx);
+    out[y * N + x] = Math.max(0, cz * Math.cos(sl) + sz * Math.sin(sl) * Math.cos(az - asp));
+  }
+  return out;
+}
 function fillDepth(t, g, z, temps, c) {
   const band = !temps && S.dBand, shallow = !temps && S.dShallow, hard = S.hard && !temps && z >= 13, steep = S.steep && !temps && z >= 13;
   const shade = S.tone === 'bands' && S.mode === 'gray';   // "Depth colors": every depth range gets its own color
   const relief = S.tone === 'relief' && S.mode === 'gray';   // "Relief": smooth depth colors, lit from the northwest
   if (!band && !shallow && !hard && !steep && !shade && !relief) return;
-  let HS = null;
-  if (relief) { const lat = c ? map.unproject([(c.x + .5) * 256, (c.y + .5) * 256], z).lat : 33; HS = DL.shade(g, pxMeters(z, lat), reliefZf(z)); }
+  let HS = null, SG = null;
+  if (relief) { const lat = c ? map.unproject([(c.x + .5) * 256, (c.y + .5) * 256], z).lat : 33;
+    SG = dequant(g, z >= 15 ? 6 : z >= 14 ? 4 : z >= 12 ? 2 : 1); HS = shadeF(SG, pxMeters(z, lat), reliefZf(z)); }
   const lightAt = (sx, sy) => {   // the hillshade between grid cells; the shore (no shade) counts as flat
     const fx = Math.min(254.999, Math.max(0, sx - .5)), fy = Math.min(254.999, Math.max(0, sy - .5)), x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0;
     let s = 0, w = 0; for (const [dx, dy, ww] of [[0, 0, (1 - tx) * (1 - ty)], [1, 0, tx * (1 - ty)], [0, 1, (1 - tx) * ty], [1, 1, tx * ty]]) { const v = HS[(y0 + dy) * 256 + x0 + dx]; if (v === v) { s += v * ww; w += ww; } }
@@ -447,7 +484,7 @@ function fillDepth(t, g, z, temps, c) {
     const sx = (x + .5) * k, sy = (y + .5) * k; let r = 0, gr = 0, b = 0, a = 0;
     if (band || shallow || shade || relief) { const d = DL.sample(g, sx, sy);
       if (d != null && d > 0) {
-        if (relief) { const k = Math.min(6000, Math.round(d)) * 3, li = Math.max(LA, Math.min(1.25, LA + LB * lightAt(sx, sy)));   // flat bottom (0.707) comes out at its own color
+        if (relief) { const ds = sampleF(SG, sx, sy), k = Math.min(6000, Math.max(0, Math.round(ds != null && ds > 0 ? ds : d))) * 3, li = Math.max(LA, Math.min(1.25, LA + LB * lightAt(sx, sy)));   // flat bottom (0.707) comes out at its own color
           r = Math.min(255, FLUT[k] * li); gr = Math.min(255, FLUT[k + 1] * li); b = Math.min(255, FLUT[k + 2] * li); a = 1;
           if (shallow && d < sh && (gx0 + x + gy0 + y) % HSP < HW) { r = 168; gr = 8; b = 18; } }   // shallow water: red hash lines, like a plotter's danger shading
         const col = shallow && d < sh && !relief ? SHALLOW : band && d >= lo && d <= hi ? BAND : shade ? dShade(d) : null;
@@ -515,7 +552,8 @@ function drawDepth(t, g, z, c) {
 const DepthLayer = L.GridLayer.extend({
   createTile(c, done) {
     const t = document.createElement('canvas'); t.width = t.height = 256 * DPR;
-    DL.get(c.z, c.x, c.y).then(g => { try { if (t.width) drawDepth(t, g, c.z, c); } catch (e) { console.error(e); } done(null, t); if (reliefOn() && S.rfit) fitSoon(); }, () => done(null, t));   // width 0: the map dropped this tile while its depths were loading
+    const wait = c.z >= 14 && usgsP ? Promise.race([usgsP, new Promise(r => setTimeout(r, 2500))]) : Promise.resolve();   // close in, the USGS list decides where the grid comes from
+    wait.then(() => DL.get(c.z, c.x, c.y)).then(g => { try { if (t.width) drawDepth(t, g, c.z, c); } catch (e) { console.error(e); } done(null, t); if (reliefOn() && S.rfit) fitSoon(); }, () => done(null, t));   // width 0: the map dropped this tile while its depths were loading
     return t;
   },
 });
@@ -526,15 +564,23 @@ const depthL = new DepthLayer({ pane: 'depth', minZoom: 9, maxZoom: 17, maxNativ
 // covers it is the rock layer and the texture shading steps aside; farther out (the outer banks, Mexico) the texture stays.
 let ROCK = null;
 const rockPx = new Map();   // zoom-14 rock tiles read for the tap readout: "z/x/y" -> 256x256 opacity (null while loading)
-// the app's own near-shore depth tiles (USGS 1 m + NOAA, data/usgs.json; depth.js): once the list is in, the depth and relief
-// tiles that should come from them are drawn again
-async function loadUsgs() {
-  try {
-    const ix = await fetch('data/usgs.json').then(x => { if (!x.ok) throw new Error(x.status); return x.json(); });
-    if (!DL.setUsgs(ix)) return;
-  } catch (e) { return; }
-  depthSig = null; if (map.hasLayer(depthL)) depthL.redraw(); if (map.hasLayer(relief)) relief.redraw(); hsSig = ''; apply();
+// the app's own near-shore depth tiles (USGS 1 m + NOAA, data/usgs.json; depth.js). The list is asked for as soon as the app
+// starts, and the first depth tiles wait for it (up to 2.5 s), so they come from the right place the first time; if it comes
+// later, the tiles that should come from it are drawn again. (Before v0.9.8 the list waited for today's data, and on a phone
+// connection the zoomed-in tiles often stayed NOAA's.)
+let usgsP = null;
+function loadUsgs() {
+  if (usgsP) return usgsP;
+  usgsP = (async () => {
+    try {
+      const ix = await fetch('data/usgs.json').then(x => { if (!x.ok) throw new Error(x.status); return x.json(); });
+      if (!DL.setUsgs(ix)) return;
+    } catch (e) { return; }
+    depthSig = null; if (map.hasLayer(depthL)) depthL.redraw(); if (map.hasLayer(relief)) relief.redraw(); hsSig = ''; apply();
+  })();
+  return usgsP;
 }
+loadUsgs();
 async function loadRock() {
   try {
     const r = await fetch('data/rock.json').then(x => { if (!x.ok) throw new Error(x.status); return x.json(); });
@@ -845,7 +891,7 @@ function legend() {
     else if (z >= 13) parts.push(`<div class="lg"><i style="background:rgba(255,106,0,.7)"></i>rough bottom: rock, reef or ledges</div>`);
   }
   if (BOT && btOn()) { const v = map.getBounds(), inState = !!ROCK && ROCK.box.intersects(v);
-    parts.push(`<div class="lg btk"><i style="background:${BT_COL.sand}"></i><span>NOAA bottom samples</span></div>`);
+    parts.push(`<div class="lg btk"><i style="background:${BT_COL.sand}"></i><span>NOAA &amp; USGS bottom samples</span></div>`);
     if (inState) parts.push(`<div class="lg btk"><i class="rk"></i><span>rock · <em>sand/mud</em>: state map</span></div>`);
     const more = [BOT.kp.some(p => v.contains([p[0], p[1]])) || BOT.kelp.some(k => v.intersects(k.bb)) ? '<span class="it">🌿 kelp</span>' : '', BOT.grass.some(g => v.intersects(g.bb)) ? `<span class="it"><i class="eel" style="background-image:url(${GRASS.url})"></i>eelgrass</span>` : ''].filter(Boolean);
     if (more.length) parts.push(`<div class="lg btk wrap">${more.join('')}</div>`); }
@@ -1731,7 +1777,10 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.7', ['⛰️ New Relief bottom, like a plotter: red shallows to blue deep water, lit from the northwest, with the chart hidden. 🎨 Fit colors stretches the colors over the depths on screen, so a 30–60 ft reef runs red to blue. Your old styles are still under Map.',
+  const NEWS = [['0.9.8', ['🗺️ The sharp 1-meter bottom now loads reliably on a phone connection. Before, a slow connection could leave the zoomed-in map on NOAA’s coarser survey.',
+    '✨ Smoother Relief: the faint stripes on flat bottom are gone (the depth data comes in 9-inch steps), and reefs and ledges keep their shape.',
+    '🐚 4,000 more bottom samples from USGS seafloor surveys, so La Jolla, San Clemente, Oceanside and the banks show sand, mud, gravel or rock in many more places.']],
+    ['0.9.7', ['⛰️ New Relief bottom, like a plotter: red shallows to blue deep water, lit from the northwest, with the chart hidden. 🎨 Fit colors stretches the colors over the depths on screen, so a 30–60 ft reef runs red to blue. Your old styles are still under Map.',
     '🐚 Bottom type, zoomed in close: words for NOAA’s bottom samples (sand, mud, gravel, rock, shells), the state’s rock map in dots, kelp, and eelgrass beds in the bays. Tap anywhere for what’s on the bottom and where that comes from.',
     '🦪 Your own bottom notes: when you save a spot, tag what’s down there (mussels, clams, eelgrass, surfgrass, sand…). Only you see them unless you share the spot.',
     '🔴 Shallow-water warning as red hash lines, set to your depth (Layers or the Bottom bar).',
@@ -3717,12 +3766,15 @@ function drawBottom() {
   };
   const tw = w => w.length * 6.9 + 4;
   const word = (ll, html) => btL.addLayer(L.marker(ll, { pane: 'marks', interactive: false, keyboard: false, icon: L.divIcon({ className: '', html, iconSize: [0, 0], iconAnchor: [0, 0] }) }));
-  // 1. NOAA's samples: a dot at each, and its words where they fit
+  // 1. the samples (NOAA's charts, then USGS's): words where they fit, rarer bottoms first, and the same word not again within
+  // ~110 px, so a sand flat says "Sand" a few times, not forty; dots for the rest unless the view is crowded with them
   const pts = BOT.pts.filter(p => b.contains([p[0], p[1]])).sort((a, c) => (BT_RANK[btMain(a[2])] ?? 3) - (BT_RANK[btMain(c[2])] ?? 3));
+  const said = [], dots = pts.length <= 140;
   for (const [la, lo, nat] of pts) {
     const p = map.latLngToContainerPoint([la, lo]), w = btWord(nat), col = BT_COL[btMain(nat)] || '#888';
-    if (free(p.x - 9, p.y - 10, p.x + 16 + tw(w), p.y + 10)) word([la, lo], `<span class="btw"><i style="background:${col}"></i>${esc(w)}</span>`);
-    else btL.addLayer(L.circleMarker([la, lo], { renderer: btDotCv, interactive: false, radius: 4.2, color: '#fff', weight: 1.5, fillColor: col, fillOpacity: 1 }));
+    if (said.length < 45 && !said.some(q => q[2] === w && Math.abs(q[0] - p.x) < 110 && Math.abs(q[1] - p.y) < 110) && free(p.x - 9, p.y - 10, p.x + 16 + tw(w), p.y + 10)) {
+      said.push([p.x, p.y, w]); word([la, lo], `<span class="btw"><i style="background:${col}"></i>${esc(w)}</span>`); }
+    else if (dots) btL.addLayer(L.circleMarker([la, lo], { renderer: btDotCv, interactive: false, radius: 3.6, color: '#fff', weight: 1.3, fillColor: col, fillOpacity: .95 }));
   }
   // 2. the chart's kelp symbols, with the word where it fits
   for (const [la, lo, k] of BOT.kp) {
@@ -3790,7 +3842,7 @@ function bottomAt(ll) {   // what's on the bottom here: the angler's own note, N
   else {
     let best = null;
     for (const p of BOT.pts) { if (Math.abs(p[0] - ll.lat) > .006 || Math.abs(p[1] - ll.lng) > .0072) continue; const d = nmBetween(ll, L.latLng(p[0], p[1])); if (d < .3 && (!best || d < best.d)) best = { d, p }; }
-    if (best) out.push(`${btWord(best.p[2]).toLowerCase()} (NOAA chart sample, ${best.d < .05 ? 'here' : best.d.toFixed(1) + ' nm away'})`);
+    if (best) out.push(`${btWord(best.p[2]).toLowerCase()} (${best.p[3] === 'u' ? 'USGS seafloor sample' : 'NOAA chart sample'}, ${best.d < .05 ? 'here' : best.d.toFixed(1) + ' nm away'})`);
     const g = BOT.grass.find(x => x.bb.contains(ll) && inPoly(x.rings, ll)); if (g) out.push(`eelgrass${g.n ? ` (${g.n}` : ''}${g.y ? `${g.n ? ', ' : ' ('}mapped as late as ${g.y}` : ''}${g.n || g.y ? ')' : ''}`);
     if (BOT.kelp.some(x => x.bb.contains(ll) && inPoly(x.rings, ll)) || BOT.kp.some(p => Math.abs(p[0] - ll.lat) < .0015 && Math.abs(p[1] - ll.lng) < .0018 && nmBetween(ll, L.latLng(p[0], p[1])) < .08)) out.push('kelp on NOAA’s chart');
     if (BOT.rock.some(x => x.bb.contains(ll) && inPoly(x.rings, ll))) out.push('charted rock ledge');

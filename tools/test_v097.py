@@ -64,11 +64,11 @@ async def run():
         await pg.click("#legend"); await pg.wait_for_timeout(600)
         key = await pg.evaluate("document.querySelector('#legend').innerText")
         out["key"] = key
-        check("key_names_sources_and_fit", "NOAA bottom samples" in key and "state map" in key and "fit to view" in key, key)
+        check("key_names_sources_and_fit", "USGS bottom samples" in key and "state map" in key and "fit to view" in key, key)
         await pg.click("#legend"); await pg.wait_for_timeout(300)
         rd = await pg.evaluate("sfcT.bottomAt(32.6905, -117.2585)")
         out["tap_bottom"] = rd
-        check("tap_says_whats_on_the_bottom", ("NOAA chart sample" in rd or "seafloor map" in rd) and "checking" not in rd, rd)
+        check("tap_says_whats_on_the_bottom", ("NOAA chart sample" in rd or "USGS seafloor sample" in rd or "seafloor map" in rd) and "checking" not in rd, rd)
         # Fit colors off: the full scale
         await pg.evaluate("document.querySelector('#lFit').click()"); await pg.wait_for_timeout(1500)
         k2 = await pg.evaluate("({ t: document.querySelector('#legend .lt').textContent, fit: sfcT.RFIT })")
@@ -105,7 +105,7 @@ async def run():
         b, pg, errs = await page(p, state={**QUIET, "mode": "gray", "tone": "color", "hard": True, "legMini": False, "fold": {}}, ver="0.9.6")
         mg = await pg.evaluate("({ tone: sfcT.S.tone, hard: sfcT.S.hard, legMini: sfcT.S.legMini, fold: sfcT.S.fold, ver: JSON.parse(localStorage.getItem('sfc.ver')) })")
         out["migrated"] = mg
-        check("existing_user_moves_once", mg["tone"] == "relief" and mg["hard"] is False and mg["legMini"] is True and mg["fold"].get("bottom") is True and mg["ver"] == "0.9.7", mg)
+        check("existing_user_moves_once", mg["tone"] == "relief" and mg["hard"] is False and mg["legMini"] is True and mg["fold"].get("bottom") is True and mg["ver"] not in ("0.9.6", None), mg)   # the stored version moves on to the current one
         await pg.evaluate("document.querySelector('#botStyle [data-tone=color]').click()"); await pg.wait_for_timeout(300)
         await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
         again = await pg.evaluate("sfcT.S.tone")

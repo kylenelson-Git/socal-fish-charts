@@ -89,14 +89,15 @@ function readTiff(buf) {
 
 // ---------- the app's own tiles (USGS + NOAA blend): "SFD1", then a zlib stream of 16-bit differences ----------
 // Each sample minus the one to its left; a row's first sample minus the first of the row above; 16-bit wrap-around.
-let U14 = null, U15 = null; const SRC = new Set();   // tiles built (zoom 14 and 15, "x/y"); grids in the cache that came from them
+let U14 = null, U15 = null, gen = 0; const SRC = new Set();   // tiles built (zoom 14 and 15, "x/y"); grids in the cache that came from them
 function setUsgs(ix) {
   if (!ix || !Array.isArray(ix.tiles) || typeof DecompressionStream === 'undefined') return false;   // older phones: NOAA's tiles
   const a = new Set(), b = new Set();
   for (const [x, y, kids, has14] of ix.tiles) { if (has14) a.add(x + '/' + y); for (let k = 0; k < 4; k++) if (kids >> k & 1) b.add((2 * x + (k & 1)) + '/' + (2 * y + (k >> 1))); }
-  U14 = a; U15 = b;
+  U14 = a; U15 = b; gen++;
   for (const k of [...cache.keys()]) { const [z, x, y] = k.split('/').map(Number); if (usgsOf(z, x, y)) cache.delete(k); }   // NOAA copies loaded before the list came
-  return true;
+  for (const k of [...pending.keys()]) { const [z, x, y] = k.split('/').map(Number); if (usgsOf(z, x, y)) pending.delete(k); }   // and ones still on the way (v0.9.8: on a slow
+  return true;                                                                                     // connection they used to land after the list and stick)
 }
 // the app tile that holds this map tile's grid: [z, x, y], or null where NOAA's is used
 function usgsOf(z, x, y) {
@@ -154,13 +155,14 @@ function get(z, x, y) {
   const k = z + '/' + x + '/' + y;
   if (cache.has(k)) { const v = cache.get(k); cache.delete(k); cache.set(k, v); return Promise.resolve(v); }
   if (pending.has(k)) return pending.get(k);
-  const u = usgsOf(z, x, y);
+  const u = usgsOf(z, x, y), g0 = gen;
   let from = !!u;
   const mine = !u ? null : z === 16 ? get(15, x >> 1, y >> 1).then(g => { if (!SRC.has(15 + '/' + (x >> 1) + '/' + (y >> 1))) throw new Error('parent from NOAA'); return upsample(g, x & 1, y & 1); })
     : fetch(usgsUrl(u[0], u[1], u[2])).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then(readSfd);
   const p = (mine ? mine.catch(e => { from = false; if (usgsErrs++ < 3) console.warn('depth tile ' + k + ': ' + e.message + ', using NOAA'); return noaa(z, x, y); }) : noaa(z, x, y))
-    .then(g => { cache.set(k, g); if (from) SRC.add(k); else SRC.delete(k); while (cache.size > MAXC) { const old = cache.keys().next().value; cache.delete(old); SRC.delete(old); } return g; })
-    .finally(() => pending.delete(k));
+    .then(g => { if (!from && gen !== g0 && usgsOf(z, x, y)) return g;   // a NOAA copy that the list has since replaced: draw it once, don't keep it
+      cache.set(k, g); if (from) SRC.add(k); else SRC.delete(k); while (cache.size > MAXC) { const old = cache.keys().next().value; cache.delete(old); SRC.delete(old); } return g; })
+    .finally(() => { if (pending.get(k) === p) pending.delete(k); });
   pending.set(k, p); return p;
 }
 const isUsgs = (z, x, y) => SRC.has(z + '/' + x + '/' + y);   // this cached grid came from the app's own tiles
