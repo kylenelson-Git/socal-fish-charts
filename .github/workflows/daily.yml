@@ -2,8 +2,8 @@
 #   satellite temperature and water color (picked up within 2 hours of NOAA posting each new day),
 #   buoy temperatures, HF-radar surface currents (NOAA's WCOFS model past the radar's reach, and at 50, 100 and 200 ft), the latest waves and wind, the NWS wind/seas forecast grid and the bait barges' report.
 # Generated data is published with the site, not committed, so the repository doesn't grow.
-# If NASA's and NOAA's temperature blends both fail, Europe's (the Met Office's OSTIA via E.U. Copernicus Marine) fills in,
-# using the COPERNICUSMARINE_SERVICE_USERNAME / _PASSWORD repository secrets (copernicus-check.yml tests it weekly).
+# A last resort if NASA's and NOAA's temperature blends both fail, Europe's OSTIA (pipeline/copernicus.py, via E.U. Copernicus
+# Marine), is off: it needs a Copernicus Marine login added as repository secrets and passed to the build step's env.
 # If NOAA is down, or a file fails the publish checks (check.py), the copy already on the live site is reused.
 name: Daily data and deploy
 on:

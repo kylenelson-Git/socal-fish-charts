@@ -133,10 +133,11 @@ MIX = {1.0: "NOAA’s sharp 2 km map alone", 0.75: f"NOAA’s sharp 2 km map (3 
        0.5: f"NOAA’s sharp 2 km map and the {BLEND_KM} satellite blend, half and half", 0.25: f"the {BLEND_KM} satellite blend (3 parts) mixed with NOAA’s sharp 2 km map (1 part)"}[w]
 cooler_west = tc_mean < X - 1.5
 h1 = f"Coronados to Catalina: about {X:.0f}°F on the inner banks" + (f", {tc_lo:.0f}–{tc_hi:.0f}°F out at Tanner and Cortes" if cooler_west else "")
+span = lambda a, b: f1(min(a, b)) if f1(a) == f1(b) else f"{f1(min(a, b))}–{f1(max(a, b))}"   # "71.9", not "71.9–71.9"
 spot_bits = [f"Box Canyon reads {f1(SV['Box Canyon'])}°F", f"the 182 {f1(SV['the 182'])}°F", f"the 43 {f1(SV['the 43'])}°F",
-             f"9 Mile Bank {f1(min(SV['9 Mile N'], SV['9 Mile S']))}–{f1(max(SV['9 Mile N'], SV['9 Mile S']))}°F", f"Avalon Bank {f1(SV['Avalon Bank'])}°F"]
+             f"9 Mile Bank {span(SV['9 Mile N'], SV['9 Mile S'])}°F", f"Avalon Bank {f1(SV['Avalon Bank'])}°F"]
 lede = (f"Tuned to {nb} buoys through {short_end}: from the Coronados to Catalina the water is about <strong>{X:.0f}°F</strong> "
-        f"({f1(lo_i)}–{f1(hi_i)}°F across the inner banks). " + ", ".join(spot_bits[:-1]) + " and " + spot_bits[-1]
+        f"({span(lo_i, hi_i)}°F across the inner banks). " + ", ".join(spot_bits[:-1]) + " and " + spot_bits[-1]
         + f"; inside 1.5 nm of the mainland beach it averages {f1(INSIDE)}°F. ")
 tparts = [p for p in ((f"the offshore buoys {phrase(off)}" if off else None), (f"the beach buoys {phrase(beach)}" if beach else None)) if p]
 if tparts: lede += "Over the past 3 days " + " and ".join(tparts) + ". "

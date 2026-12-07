@@ -595,3 +595,10 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .nokeep { margin: 6px 0 0; padding: 6px 9px; border-radius: 9px; font-size: 13px; background: #fde8ea; color: #7a0f22; border: 1px solid #f3b4bd; }
 .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; font-weight: 700; }
 @media (prefers-color-scheme: dark) { .nokeep { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; } }
+/* v0.9.6: the quick current-depth switch beside the current button; a compact warning pill on wide screens */
+.curpick { position: fixed; z-index: 900; display: flex; gap: 4px; padding: 4px; max-width: calc(100vw - 76px); overflow-x: auto; border-radius: 22px; background: rgba(255, 255, 255, .97); box-shadow: var(--shadow); }
+.curpick button { min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--chip); color: var(--ink); font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.curpick button.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+@media (prefers-color-scheme: dark) { .curpick { background: rgba(15, 29, 46, .97); } .curpick button.on { background: #1d6fe0; border-color: #1d6fe0; } }
+@media (min-width: 700px) { .stamp { flex: 0 1 auto; max-width: 56%; } }
+.nw { white-space: nowrap; }

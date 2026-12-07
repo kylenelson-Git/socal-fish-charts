@@ -20,7 +20,6 @@ jobs:
         run: |
           gh workflow enable daily.yml -R "$GITHUB_REPOSITORY" || true
           gh workflow enable keepalive.yml -R "$GITHUB_REPOSITORY" || true
-          gh workflow enable copernicus-check.yml -R "$GITHUB_REPOSITORY" || true
       - name: Empty commit if the repository has been quiet for 45 days
         run: |
           days=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))

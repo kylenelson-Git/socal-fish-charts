@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.5';
+const VERSION = '0.9.6';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -244,15 +244,22 @@ const SatLayer = L.TileLayer.extend({
   createTile(c, done) {
     const cv = document.createElement('canvas'); cv.width = cv.height = 256;
     const img = new Image(); img.crossOrigin = 'anonymous';
-    img.onload = () => {
+    // Past the shallows the photo is only dark water with seams between flights, so it fades out from 33 to 66 ft deep (NOAA's
+    // depth grid, quarter meters) and the relief takes over; land, kelp and shallow reef keep the photo. No grid: the whole photo.
+    const grid = SFCDepth.get(c.z, c.x, c.y).catch(() => null);
+    img.onload = () => grid.then(gd => {
       try {
         const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, 256, 256);
-        const d = g.getImageData(0, 0, 256, 256), p = d.data; let n = 0;
-        for (let i = 0; i < p.length; i += 4) if (p[i] > 247 && p[i + 1] > 247 && p[i + 2] > 247) { p[i + 3] = 0; n++; }
+        const d = g.getImageData(0, 0, 256, 256), p = d.data, M = 258; let n = 0;
+        for (let y = 0, i = 0; y < 256; y++) for (let x = 0; x < 256; x++, i += 4) {
+          if (p[i] > 247 && p[i + 1] > 247 && p[i + 2] > 247) { p[i + 3] = 0; n++; continue; }
+          const q = gd ? gd[(y + 1) * M + x + 1] : 0;
+          if (q < -40 && q !== SFCDepth.NODATA) { p[i + 3] = q <= -80 ? 0 : Math.round(255 * (q + 80) / 40); n++; }
+        }
         if (n) g.putImageData(d, 0, 0);
         done(null, cv);
       } catch (e) { done(e, cv); }
-    };
+    });
     img.onerror = () => done(new Error('tile'), cv);
     if (NATIVE) fetch(this.getTileUrl(c), { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })   // native.js keeps a copy
       .then(b => { img.src = cv._blob = URL.createObjectURL(b); }).catch(e => done(e, cv));
@@ -492,6 +499,8 @@ const RockLayer = L.TileLayer.extend({   // only asks for tiles that have rock i
   },
 });
 const rockL = new RockLayer('tiles/rock/{z}/{x}/{y}.png', { pane: 'depth', minZoom: 9, maxZoom: 18, maxNativeZoom: 14, keepBuffer: 1 });
+const rockOp = () => map.getZoom() >= 14 ? .55 : 1;   // zoomed in close, the orange lets the 1 m relief show through it
+map.on('zoomend', () => rockL.setOpacity(rockOp()));
 function rockAt(ll) {   // true = rock, false = sand or mud, undefined = the tile is still loading (the readout updates itself)
   const p = map.project(ll, 14), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), k = `14/${tx}/${ty}`;
   if (!ROCK || !ROCK.has.has(k)) return false;
@@ -553,9 +562,10 @@ function curAtDepth(lat, lon, ft, which = 'now') {
   const dm = depth ? depth(lat, lon) : null; if (dm != null && dm * 3.28084 < ft * 1.1) return null;
   const s = gridSample(g, which, lat, lon); return s ? { ...s, model: true } : null;
 }
-const deepNote = () => { const g = curModel(), a = g && g.qc && g.qc.nAll >= 30 ? g.qc.agreeAll : null;
+const deepNote = () => { const g = curModel(), q = (g && g.qc) || {}, a = q.nAll >= 30 ? q.agreeAll : null, o = q.nNow >= 30 ? q.agreeNow : null;
   return 'Below the surface nothing measures the current day to day, so these are NOAA’s ocean model (WCOFS), not measurements.'
-    + (a != null ? ` At the surface, where the radar can check it, the same model gets uphill vs downhill right ${Math.round(a * 100)}% of the time.` : ''); };
+    + (a != null ? ` At the surface, where the radar can check it, the same model got uphill vs downhill right ${o != null ? `${Math.round(o * 100)}% of the time out past the islands and ` : ''}${Math.round(a * 100)}% across all the radar’s water today.` : ''); };
+const curAgo = () => { if (!C || !C.G.length) return ''; const h = (Date.now() - Date.parse(C.G[0].nowEnd.replace('Z', ':00Z'))) / 36e5; return h >= 2 ? ` (${Math.round(h)} h ago)` : ''; };   // NOAA posts the radar a few hours late
 function gridSample(g, which, lat, lon) {   // bilinear, skipping empty cells
   const U = which === 'now' ? g.NU : g.DU, V = which === 'now' ? g.NV : g.DV;
   const x = (lon - g.lon0) / g.dlon, y = (lat - g.lat0) / g.dlat;
@@ -762,7 +772,7 @@ function legend() {
   }
   if (S.mpa && !wx && MPAS && MPAS.areas.some(a => a.bb && map.getBounds().intersects(a.bb))) parts.push(`<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no-fishing reserve</div>`);
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
-  if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curDepthOn() ? `at ${curDepthOn()} ft (<b class="hollow">△</b> model) ` : ''}${curShown() === 'now' ? 'now' : '24 h avg'}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() && !curDepthOn() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
+  if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curDepthOn() ? `at ${curDepthOn()} ft ` : ''}${curShown() === 'now' ? 'now' : '24 h avg'}${curDepthOn() ? ' <span class="nw">(<b class="hollow">△</b> model)</span>' : ''}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() && !curDepthOn() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
   const sc = parts.length && parts[0].startsWith('<div class="sc">');   // folded, a color scale stays: the colors need their numbers
   el.innerHTML = parts.join('') + (parts.length && !(S.legMini && sc) ? `<div class="legtog" aria-hidden="true">${S.legMini ? '▸ tap for the key' : '▾ tap to fold'}</div>` : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini); el.classList.toggle('hassc', !!sc);
@@ -807,7 +817,8 @@ function apply() {
   if (wantCur && csig !== curSig) { curSig = csig; curL.redraw(); }
   $$('#curMode button').forEach(b => b.classList.toggle('on', b.dataset.cur === S.cur));
   const hasDeep = !!(C && C.D && C.D.length); $('#curDepth').hidden = !hasDeep; $('#curDepthNote').hidden = !hasDeep || !curDepthOn();
-  if (hasDeep) { $$('#curDepth button').forEach(b => b.classList.toggle('on', +b.dataset.depth === curDepthOn())); $('#curDepthNote').textContent = deepNote(); }
+  if (hasDeep) { $$('#curDepth button, #curPick button').forEach(b => b.classList.toggle('on', +b.dataset.depth === curDepthOn())); $('#curDepthNote').textContent = deepNote(); }
+  rockL.setOpacity(rockOp());
   $('#btnCur').classList.toggle('on', wantCur); $('#btnCur').setAttribute('aria-pressed', wantCur ? 'true' : 'false');
   const wantWx = S.mode === 'wind';
   if (wantWx && !map.hasLayer(windL)) windL.addTo(map); if (!wantWx && map.hasLayer(windL)) { map.removeLayer(windL); wxStop(); }
@@ -982,7 +993,7 @@ function showReadout(ll, spot = null, buoy = null) {
       <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
       ${C ? (() => { const n = curDesc(curAt(ll.lat, ll.lng, 'now')), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
         if (n && n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">No radar reaches here, so this is NOAA’s West Coast ocean model (WCOFS), not a measurement${dd ? `; 24-h avg ${esc(curShort(dd))}` : ''}. ${esc(modelNote('now'))}</span></dd>`;
-        return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">last 3 h to ${esc(curWhen())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}</dd>`; })() : ''}
+        return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">HF radar, last 3 h to ${esc(curWhen())}${esc(curAgo())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}</dd>`; })() : ''}
       ${C && C.D && C.D.length ? (() => { const rows = C.D.map(g => { const d = curDesc(curAtDepth(ll.lat, ll.lng, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean);
         return rows.length ? `<dt>Below</dt><dd id="rdCurDeep">${esc(rows.join(' · '))}<br><span class="fine">NOAA’s ocean model, not measured. ${esc(deepNote().split('. ')[1] || '')}</span></dd>` : ''; })() : ''}
       ${S.mode !== 'wind' ? wxReadout(ll) : ''}
@@ -1623,7 +1634,11 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.5', ['🗺️ Sharper bottom near shore: zoom in close (U.S. waters out to about 400 ft) and the depths, contours and shading come from the USGS 1-meter survey where it beats NOAA’s, so reefs, ledges and rock piles show. Inside kelp beds and out on the banks, where NOAA’s data is better, it stays NOAA’s.',
+  const NEWS = [['0.9.6', ['🌊 Quick current depth: with the current arrows on, Surface · 50 · 100 · 200 ft sits right beside the current button.',
+    '🧭 A tapped current says it’s from the radar and how old it is (NOAA posts the radar a few hours late), and the model’s score shows how it does out past the islands and near shore.',
+    '🪨 Zoomed in close, the orange rock is lighter, so the new 1-meter bottom shows through it.',
+    '🧹 Fish in Today’s plan are grouped like the Layers buttons, the offline and catch-log text is tidier, the warning pill stays compact on big screens, and a stray test line at the bottom of Layers is gone.']],
+    ['0.9.5', ['🗺️ Sharper bottom near shore: zoom in close (U.S. waters out to about 400 ft) and the depths, contours and shading come from the USGS 1-meter survey where it beats NOAA’s, so reefs, ledges and rock piles show. Inside kelp beds and out on the banks, where NOAA’s data is better, it stays NOAA’s.',
     '🌊 Currents below the surface: Layers › Current arrows › 50, 100 or 200 ft. They come from NOAA’s ocean model (nothing measures them day to day), so they’re hollow arrows. Tap the water to see all three depths.',
     '🎣 14 more fish under Layers › Target species, now grouped (offshore, coast, deep reef, bays and surf, cold water): swordfish, opah, barracuda, whitefish, triggerfish, black (giant) sea bass, vermilion, bocaccio, lingcod, spotted bay bass, bonefish, striped bass, and Chinook and coho salmon, each with where to look and CDFW’s current rules. They’re in Today’s plan and the catch log too. Black sea bass and coho can’t be kept, and the app says so.',
     '🛥️ The bait barges have a bait-boat icon now.',
@@ -1729,7 +1744,15 @@ $('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setP
 $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; apply(); };
 // ---------- each view's options bar: Bottom's map styles and one-tap extras; the same strip of extras in Temps ----------
 // The extras are the Layers checkboxes by another door: a tap flips the checkbox and lets its own handler do the work.
-function botUI() { $('#botBar').hidden = !(S.mode === 'gray' && !navTo && !measuring && $('#readout').hidden); foldUI(); }
+function botUI() { $('#botBar').hidden = !(S.mode === 'gray' && !navTo && !measuring && $('#readout').hidden); foldUI(); curPickUI(); }
+function curPickUI() {   // while the arrows are on, a quick depth switch sits beside the current button (Layers › Current arrows has the rest)
+  const el = $('#curPick'), btn = $('#btnCur'); if (!el || !btn) return;
+  const show = !!(C && C.D && C.D.length) && curShown() !== 'off' && !navTo && !measuring && $('#readout').hidden && btn.offsetParent !== null;
+  el.hidden = !show; if (!show) return;
+  const r = btn.getBoundingClientRect();
+  el.style.top = `${Math.round(r.top + r.height / 2 - el.offsetHeight / 2)}px`; el.style.right = `${Math.round(innerWidth - r.left + 8)}px`;
+}
+addEventListener('resize', () => curPickUI());
 // ---------- the view bars fold away ----------
 // Each view's bar (Bottom, Temps, Wind) folds down to one line with its ▾ and opens again with a tap on that line. Remembered
 // per view (S.fold), so the map can have the room while the choices stay one tap away.
@@ -1780,7 +1803,7 @@ for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['
 const MODE_TIP = {
   chart: 'Chart: the NOAA nautical chart.',
   gray: 'Bottom: the seafloor, blue by depth. Reefs, ledges and humps stand out.',
-  sat: `Satellite: aerial photos of the coast and shallows. Zoom in to see them.`,
+  sat: `Satellite: aerial photos of the coast and shallows (they fade out past about 50 ft). Zoom in to see them.`,
   temps: 'Temps: water temperature, or tap 🟢 Water color at the bottom for plankton and bait water.',
   wind: 'Wind: the 5-day forecast. Tap the water for that spot hour by hour.',
 };
@@ -1842,7 +1865,7 @@ $('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is
     : windArrows ? 'Current arrows on: the colored ones. The white arrows are the wind.'
     : `Current arrows on${curDepthOn() ? ` at ${curDepthOn()} ft (model)` : ''}${curShown() === 'day' ? ' (24-hour average)' : ''}. They point where the water is going.`, 2800, 'under');
 };
-$('#curDepth').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return;
+$('#curDepth').onclick = $('#curPick').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return;
   S.curDepth = +b.dataset.depth; if (S.cur === 'off') S.cur = S.curLast || 'now'; apply(); legend();
   toast(S.curDepth ? `Current at ${S.curDepth} ft: NOAA’s ocean model (hollow arrows), not a measurement. Tap the water to compare depths.` : 'Current at the surface: HF radar where it reaches.', 4000); };
 $('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; if (S.cur !== 'off') S.curLast = S.cur; apply();
@@ -1853,7 +1876,7 @@ $('#port2').onchange = e => setPort(e.target.value);
 function renderSpots() {
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
   const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, d: pp ? nmBetween(pp, L.latLng(s.lat, s.lon)) : 0, t: tt ? tt(s.lat, s.lon) : null })).sort((a, b) => a.d - b.d);
-  const cur = s => { if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? ` · current ${esc(curShort(cd))}` : ''; };
+  const cur = s => { if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? ` · ${cd.word === 'Cross-current' ? '' : 'current '}${esc(curShort(cd))}` : ''; };
   $('#spotList').innerHTML = rows.map(({ s, d, t }) => `<li><span class="t">${esc(s.n)}<small>${s.dep ? esc(s.dep) + ' · ' : ''}${d.toFixed(1)} nm at ${pp ? brg3(bearing(pp, L.latLng(s.lat, s.lon))) : '—'}°T${cur(s)}</small></span>
     <span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span><button type="button" data-spot="${esc(s.id)}">Show</button><button type="button" data-nav="${esc(s.id)}">➤</button></li>`).join('');
   $('#spotsNote').textContent = port ? `${rows.length} spots, nearest first from ${port.n}. Temperatures are today’s best guess.` : '';
@@ -2077,6 +2100,10 @@ const FISH = {
   // daytime deep-drop: bait at 650-1,200 ft over the slopes of banks, ridges, seamounts and canyons (CDFW 2022: catches July-December, peak September)
   'Swordfish': { t: null, m: [7, 12], hab: /canyon|ridge|bank|knoll|escarpment|esc\.|seamount|fathom|high spot|the \d{3}/i, min: 900, max: 3000 },
 };
+const PLAN_GROUPS = [['Offshore', ['Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Dorado', 'Swordfish', 'Opah']],   // the same groups as Layers › Target species
+  ['Coast, kelp and islands', ['Yellowtail', 'White seabass', 'Calico bass', 'Sand bass', 'Halibut', 'Sheephead', 'Bonito', 'Barracuda', 'Whitefish', 'Triggerfish', 'Black sea bass']],
+  ['Deep reef', ['Vermilion rockfish', 'Bocaccio', 'Rockfish', 'Lingcod']], ['Bays and surf', ['Spotted bay bass', 'Bonefish', 'Striped bass']],
+  ['Cold water (rare this far south)', ['Chinook salmon', 'Coho salmon']]];
 let lastPlan = null, planDay = null, planWx = null, planDaysSig = '';   // planDay: 'YYYY-MM-DD' in San Diego time (tomorrow until picked); planWx: a time the wind map should open at next
 const dayAdd = (s, n) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + n, 12)).toISOString().slice(0, 10);
 const dayNoon = s => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10), 20));   // around noon in San Diego
@@ -2127,7 +2154,10 @@ function setSpeed(v) {   // boat cruising speed, shared by the plan and the rout
 function planInit() {
   planDaysUI();
   const fish = Object.keys(FISH), mine = [...new Set(catches.filter(e => !e.obs && FISH[e.species]).map(e => e.species))];
-  $('#planFish').innerHTML = `<option value="best">Best bet</option>${[...mine, ...fish.filter(f => !mine.includes(f))].map(f => `<option>${esc(f)}</option>`).join('')}`;
+  const opt = f => `<option value="${esc(f)}">${esc(f === 'Rockfish' ? 'Other rockfish' : f)}</option>`, seen = new Set(mine);
+  const grp = PLAN_GROUPS.map(([name, list]) => { const l = list.filter(f => FISH[f] && !seen.has(f)); l.forEach(f => seen.add(f)); return l.length ? `<optgroup label="${esc(name)}">${l.map(opt).join('')}</optgroup>` : ''; }).join('');
+  const rest = fish.filter(f => !seen.has(f));
+  $('#planFish').innerHTML = `<option value="best">Best bet</option>${mine.length ? `<optgroup label="In your log">${mine.map(opt).join('')}</optgroup>` : ''}${grp}${rest.length ? `<optgroup label="More">${rest.map(opt).join('')}</optgroup>` : ''}`;
   $('#planFish').value = FISH[S.planFish] ? S.planFish : 'best';
   $('#planRange').value = String(S.planRange || 15); if (!$('#planRange').value) $('#planRange').value = '15';
   planTripUI();
@@ -3169,6 +3199,7 @@ async function renderLog() {
   const fishN = fishOnly.reduce((s, e) => s + (e.count || 1), 0), days = new Set(catches.map(e => laDay(new Date(e.t)))).size;
   const bySp = {}; for (const e of fishOnly) bySp[e.species] = (bySp[e.species] || 0) + (e.count || 1);
   const sps = Object.entries(bySp).sort((a, b) => b[1] - a[1]);
+  $('#logAbout').hidden = !catches.length;
   $('#logStats').innerHTML = catches.length ? `<strong>${fishN}</strong> fish · ${catches.length} entries${obsN ? ` (${obsN} conditions only)` : ''} · ${days} day${days === 1 ? '' : 's'}${sps.length ? ` · top: ${esc(sps[0][0])}` : ''}` : 'No catches logged yet.';
   if (logFilter !== 'All' && !bySp[logFilter]) logFilter = 'All';
   $('#logFilter').innerHTML = catches.length ? ['All', ...sps.map(s => s[0])].map(s => `<button type="button" data-f="${esc(s)}" class="${s === logFilter ? 'on' : ''}">${esc(s)}${s !== 'All' ? ` ${bySp[s]}` : ''}</button>`).join('') : '';
@@ -3191,7 +3222,7 @@ async function renderLog() {
     return `<li class="le ${openEntry === e.id ? 'open' : ''}" data-id="${esc(e.id)}"><button type="button" class="lhead" data-open="${esc(e.id)}">
       <span class="t"><strong>${esc(e.species)}${e.count > 1 ? ' ×' + e.count : ''}</strong>${e.kept === 'released' ? ' · released' : e.kept === 'both' ? ' · some released' : ''}${e.size ? ` · ${e.size.v} ${e.size.u}` : ''}
       <small>${esc(fmtStamp.format(d))}${e.seen && e.seen.cur ? ` · 👁 current ${SEEN_CUR[e.seen.cur]}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.tide ? ` · ${tideWord(c.tide)}` : ''}${c.moon && MOON_ICON[c.moon.name] ? ` ${MOON_ICON[c.moon.name]}` : ''}${c.spot ? ` · ${esc(c.spot.n)}` : ''}</small></span>${e.photo ? '<span class="ph">📷</span>' : ''}</button>
-      ${openEntry === e.id ? `<div class="ldetail" id="ld-${esc(e.id)}"></div>` : ''}</li>`; }).join('') : (catches.length ? '' : '<li><span class="t">Tap <strong>🎣</strong> on the chart when a fish hits the deck. The app saves the spot and the conditions: water temp, depth, tide, current, waves, wind, light and moon.</span></li>');
+      ${openEntry === e.id ? `<div class="ldetail" id="ld-${esc(e.id)}"></div>` : ''}</li>`; }).join('') : (catches.length ? '' : '<li><span class="t">Tap the orange <strong>🐟</strong> button on the map when a fish hits the deck. The app saves the spot and the conditions: water temp, depth, tide, current, waves, wind, light and moon.</span></li>');
   if (openEntry) renderDetail(openEntry);
 }
 // how the app's current and water temperature matched what you saw yourself, over every entry logged live with your own readings
@@ -4223,7 +4254,8 @@ $('#ver').textContent = VERSION;
 { const cs = getComputedStyle(document.documentElement), px = k => Math.round(parseFloat(cs.getPropertyValue(k)) || 0), pr = document.createElement('div');
   pr.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)'; document.documentElement.appendChild(pr);
   const pc = getComputedStyle(pr), fit = () => { $('#scr').textContent = `Screen ${innerWidth}×${innerHeight} of ${screen.width}×${screen.height}, page bottom ${Math.round(pr.getBoundingClientRect().bottom)}, edges ${Math.round(parseFloat(pc.paddingTop) || 0)}/${Math.round(parseFloat(pc.paddingBottom) || 0)}, bar ${px('--safe-b')}${navigator.standalone === true ? ', home-screen app' : ''}${document.documentElement.classList.contains('iosgap') ? ', gap fix on' : ''}.`; };
-  fit(); addEventListener('resize', fit); setTimeout(fit, 1500); }
+  const show = () => { $('#scr').hidden = !document.documentElement.classList.contains('iosgap'); };   // only where the iPhone gap fix is in play; feedback sends these numbers anyway
+  fit(); show(); addEventListener('resize', fit); setTimeout(() => { fit(); show(); }, 1500); }
 { // home-screen iPhones that leave a strip under the page: a switch to try filling it (see app.css, html.iosgap.fullbot)
   const b = $('#fullBot'), sync = () => { b.hidden = !document.documentElement.classList.contains('iosgap'); b.textContent = document.documentElement.classList.contains('fullbot') ? '🧪 Back to the normal bottom' : '🧪 Test: use the strip at the bottom of the screen'; };
   b.onclick = () => { let on = false; try { on = localStorage.getItem('sfc.fullBottom') === '1'; } catch (e) { /* private mode */ } try { localStorage.setItem('sfc.fullBottom', on ? '0' : '1'); } catch (e) { /* private mode */ }

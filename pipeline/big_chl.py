@@ -3,6 +3,7 @@ inner-box files (in/olci_S3A.csv, in/olci_S3B.csv) used inside the Dana Point-Oc
 Where Sentinel-3 saw cloud, NOAA-20/21 VIIRS (in/v_N20.csv, in/v_N21.csv; early afternoon) fill in, shifted to Sentinel-3's
 level; a hidden-look test each run drops them if they make the map worse.
 Outputs b_chl.json (page keys + text) and b_chl_*.npy"""
+import warnings
 import json, math, os, numpy as np, pandas as pd, matplotlib
 matplotlib.use("Agg"); import matplotlib.pyplot as plt
 from scipy.ndimage import gaussian_filter, binary_dilation, uniform_filter, label, distance_transform_edt
@@ -65,7 +66,8 @@ for s_ in VIIRS:
 for p in rep["passes"]: print(p)
 def mean_of(S_):
     if len(S_) == 1: return S_[0]
-    with np.errstate(all="ignore"): return np.nanmean(np.array(S_), axis=0)
+    with np.errstate(all="ignore"), warnings.catch_warnings():   # a cell no pass saw clear is NaN, quietly
+        warnings.simplefilter("ignore", RuntimeWarning); return np.nanmean(np.array(S_), axis=0)
 olci_d, viirs_d = {}, {s_: {} for s_ in VIIRS}
 for d_ in sorted(set(p["date"] for p in passes)):
     S_ = [p["A"] for p in passes if p["date"] == d_ and p["sat"] in ("S3A", "S3B") and p["cov"] > 0]
