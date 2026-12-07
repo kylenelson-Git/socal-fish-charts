@@ -38,3 +38,4 @@ pipeline/gate_kept_app
 # this season's kelp canopy (pipeline/kelp.py): built weekly by kelp.yml and kept in the Actions cache, not committed
 web/data/kelp.json
 web/tiles/kelp/
+web/vendor/ocr/

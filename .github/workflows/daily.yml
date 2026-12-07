@@ -115,6 +115,16 @@ jobs:
             web/tiles/kelp
           key: kelp-latest
           restore-keys: kelp-
+      # "Add spots from a screenshot" reads the picture on the phone with Tesseract (WebAssembly). Its 15 MB of files are hosted
+      # with the app but kept out of the repository: fetched here at exact versions and checked against pinned hashes
+      # (pipeline/vendor_ocr.py). Kept from run to run, so npm is only asked when the version changes.
+      - name: The text reader for screenshots (kept from the last run)
+        uses: actions/cache@v5
+        with:
+          path: web/vendor/ocr
+          key: ocr-7.0.0-a
+      - name: The text reader for screenshots (pinned versions, checked by hash)
+        run: timeout 300 python3 pipeline/vendor_ocr.py || echo "::warning::No screenshot text reader this run"
       # Smaller code for phones (v0.10.0): comments and spaces out, nothing renamed, and every file checked before it replaces
       # the original. Any problem: the code goes out as written.
       - name: Minify the app's code
