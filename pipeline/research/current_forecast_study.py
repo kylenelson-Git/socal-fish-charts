@@ -201,7 +201,7 @@ def study(name, U, V, hours0, clat, clon, wind, wfc=None):
             sx = (ox[m + 1] - ox[a] if m >= a else 0) + fx[t + 1] - fx[max(a, t0 + 1)]; sy = (oy[m + 1] - oy[a] if m >= a else 0) + fy[t + 1] - fy[max(a, t0 + 1)]
             return sx / w, sy / w
         return np.array([*mean(6), *mean(24)])
-    methods = ["now3", "day25", "month", "tide+bg", "tide+bg48", "tide+bg96", "tide+day+bg96", "tideonly", "blend3", "blend6", "blend12", "wind(perfect)", "wind+blend6"] + (["wind(real fc)", "wind(real)+blend6"] if wfc else [])
+    methods = ["now3", "day25", "month", "tide+bg", "tide+bg48", "tide+bg96", "tide+day+bg96", "tideonly", "blend3", "blend6", "blend12", "wind(perfect)", "wind+blend6"] + (["wind(real fc)", "wind(real)+blend6", "wind(real x.7)+blend6", "wind(real x.5)+blend6", "wind(real x.3)+blend6"] if wfc else [])
     acc = {m: {L: np.zeros(8) for L in LEADS} for m in methods}   # n, se, both, agree, obs3, commit, cls_n, cls_ok
     tidefrac, fits = [], {}
     for t0 in range(first, T - MAXLEAD, 3):
@@ -247,10 +247,13 @@ def study(name, U, V, hours0, clat, clon, wind, wfc=None):
             f["wind(perfect)"] = (nanmean(wa[sl], 0) + eta_a * k, nanmean(wc[sl], 0) + eta_c * k)   # the wind that really blew at that hour
             kf = np.exp(-L / 6); f["wind+blend6"] = (f["wind(perfect)"][0] + w0_a * kf, f["wind(perfect)"][1] + w0_c * kf)
             if wfc:   # the same, with the wind forecast as it was issued
-                ra, rc = np.full(C, np.nan), np.full(C, np.nan)
+                ra, rc = np.full(C, np.nan), np.full(C, np.nan); sh = {lam: (np.full(C, np.nan), np.full(C, np.nan)) for lam in (.7, .5, .3)}
                 for g, (cells, ka, kc, P) in KW.items():
                     reg = wreg_real(g, t0, t); ra[cells] = A[t] @ ka[:, :P].T + ka[:, P:] @ reg; rc[cells] = A[t] @ kc[:, :P].T + kc[:, P:] @ reg
+                    for lam, (xa, xc) in sh.items():   # a wind forecast is never perfect: lean part of the way back to the wind blowing now
+                        mix = lam * reg + (1 - lam) * WREG[g][t0]; xa[cells] = A[t] @ ka[:, :P].T + ka[:, P:] @ mix; xc[cells] = A[t] @ kc[:, :P].T + kc[:, P:] @ mix
                 f["wind(real fc)"] = (ra + eta_a * k, rc + eta_c * k); f["wind(real)+blend6"] = (ra + eta_a * k + w0_a * kf, rc + eta_c * k + w0_c * kf)
+                for lam, (xa, xc) in sh.items(): f[f"wind(real x{str(lam)[1:]})+blend6"] = (xa + eta_a * k + w0_a * kf, xc + eta_c * k + w0_c * kf)
             for m, (fa, fc) in f.items():
                 ok = np.isfinite(oa) & np.isfinite(oc) & np.isfinite(fa) & np.isfinite(fc)
                 if not ok.any(): continue

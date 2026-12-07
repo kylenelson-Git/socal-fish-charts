@@ -703,7 +703,7 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; font-weight: 700; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .nokeep { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html:not(.day):not(.sun)) .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; } } :where(html.night) .nokeep { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html.night) .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; }
 /* v0.9.6: the quick current-depth switch beside the current button; a compact warning pill on wide screens */
-.curpick { position: fixed; z-index: 900; display: flex; gap: 4px; padding: 4px; max-width: calc(100vw - 76px); overflow-x: auto; border-radius: 22px; background: rgba(255, 255, 255, .97); box-shadow: var(--shadow); }
+.curpick { position: fixed; z-index: 900; display: flex; flex-direction: column; gap: 4px; padding: 4px; max-width: calc(100vw - 76px); border-radius: 22px; background: rgba(255, 255, 255, .97); box-shadow: var(--shadow); }
 .curpick button { min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--chip); color: var(--ink); font-size: 13.5px; font-weight: 600; white-space: nowrap; }
 .curpick button.on { background: var(--navy); border-color: var(--navy); color: #fff; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .curpick { background: rgba(15, 29, 46, .97); } :where(html:not(.day):not(.sun)) .curpick button.on { background: #1d6fe0; border-color: #1d6fe0; } } :where(html.night) .curpick { background: rgba(15, 29, 46, .97); } :where(html.night) .curpick button.on { background: #1d6fe0; border-color: #1d6fe0; }
@@ -785,3 +785,35 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .nd-steer.denied { flex-direction: column; gap: 8px; padding: 12px 10px; background: rgba(255, 210, 63, .14); } .nd-steer.denied .nd-t { font-size: 24px; } .nd-steer.denied .nd-t small { font-size: 13.5px; }
 .nd-steer .lochelp { display: none; } .nd-steer.denied .lochelp { display: block; min-height: 46px; padding: 0 22px; font-size: 16.5px; }
 #anchorBar .lochelp { min-height: 34px; padding: 0 12px; font-size: 13.5px; margin-left: 6px; }
+
+/* ---------- v0.14: code groups get their own tab ---------- */
+.tabs button { position: relative; }
+.tabdot { position: absolute; top: 3px; right: 3px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #ff3d9a; color: #fff; font-size: 11px; font-weight: 800; font-style: normal; line-height: 17px; text-align: center; }
+@media (max-width: 400px) { .tabs { gap: 0; padding-left: 3px; padding-right: 3px; } .tabs button { font-size: 13.5px; } }
+.grphead { align-items: center; justify-content: space-between; } .grphead h2 { margin: 6px 0; font-size: 16px; color: var(--ink); } .grphead .btn { min-height: 38px; }
+.grphow { margin: 12px 0 4px; padding: 9px 11px; border-radius: 10px; background: var(--chip); font-size: 14px; line-height: 1.4; }
+#grpFeed li { cursor: default; } #grpFeed .cwt small button { border: 0; background: none; padding: 0; font: inherit; color: #1d6fe0; text-decoration: underline; }
+#crewList li { padding: 2px 0; } #crewList .cwrow { padding: 8px 0; }
+#cwWhich button { min-height: 38px; } #cwWhich button.on::before { content: '✓ '; }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) #grpFeed .cwt small button { color: #7db5ff; } } :where(html.night) #grpFeed .cwt small button { color: #7db5ff; }
+/* the Groups tab's list of newest posts looks like a group's own list */
+.cwfeed { list-style: none; margin: 4px 0 8px; padding: 0; }
+.cwfeed li { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.cwfeed li.cwnone { display: block; color: var(--sub); font-weight: 400; }
+.cwfeed .cwi { font-size: 22px; line-height: 1.1; } .cwfeed .cwt { flex: 1; min-width: 0; }
+.cwfeed .cwt b { font-size: 16px; } .cwfeed .cwt small { color: var(--sub); } .cwfeed .cwt p { margin: 3px 0 0; }
+
+/* ---------- v0.15: the current forecast ---------- */
+.curpick .cprow { display: flex; gap: 4px; overflow-x: auto; } .curpick .cprow[hidden] { display: none; }
+.fcbox { margin-top: 8px; }
+.fcrow { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
+.fcc { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 5px 1px 4px; border-radius: 9px; background: var(--chip); text-align: center; min-width: 0; }
+.fcc small { font-size: 10.5px; line-height: 1.15; color: var(--sub); white-space: nowrap; letter-spacing: -.2px; }
+.fcc i { font-style: normal; font-size: 19px; line-height: 1.05; font-weight: 800; display: block; }
+.fcc b { font-size: 12.5px; } .fcc em { font-style: normal; font-size: 11.5px; color: var(--sub); white-space: nowrap; }
+.fcc.up { background: #dff3e6; } .fcc.up i, .fcc.up b { color: #0b6b34; } .fcc.down { background: #fde4ec; } .fcc.down i, .fcc.down b { color: #a3123f; }
+.fcbox .fine { margin: 6px 0 0; }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .fcc.up { background: #12351f; } :where(html:not(.day):not(.sun)) .fcc.up i, :where(html:not(.day):not(.sun)) .fcc.up b { color: #7be3a1; } :where(html:not(.day):not(.sun)) .fcc.down { background: #3a1422; } :where(html:not(.day):not(.sun)) .fcc.down i, :where(html:not(.day):not(.sun)) .fcc.down b { color: #ff9dbb; } }
+:where(html.night) .fcc.up { background: #12351f; } :where(html.night) .fcc.up i, :where(html.night) .fcc.up b { color: #7be3a1; } :where(html.night) .fcc.down { background: #3a1422; } :where(html.night) .fcc.down i, :where(html.night) .fcc.down b { color: #ff9dbb; }
+.fcc small span { display: block; }
+.fcturn { margin: 6px 0 0; font-size: 13.5px; line-height: 1.35; } .fcturn span { color: var(--sub); }

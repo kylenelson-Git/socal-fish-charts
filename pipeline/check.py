@@ -134,11 +134,33 @@ def live_copy(name):
 def warn(msg): print(f"::warning::{msg}" if os.environ.get("GITHUB_ACTIONS") else f"WARNING: {msg}")
 
 
+def check_curfc(d, live=False):
+    """The current forecast: the pieces per radar cell, and its own two-week score. Too old to use is a failure for a new build
+    and for the live copy alike (the app stops using a forecast 72 hours past its start)."""
+    import base64, time
+    p = []
+    if d.get("v") != 1 or d.get("hours") != 72 or len(d.get("per") or []) != 5: p.append("not the format the app reads")
+    age = time.time() / 3600 - (d.get("t0h") or 0)
+    if not -2 <= age <= (48 if live else 20): p.append(f"its newest radar hour is {age:.0f} hours old")
+    grids = d.get("grids") or []
+    if not grids or sum(g.get("cells", 0) for g in grids) < 300: p.append("too few cells with a forecast")
+    for g in grids:
+        try: n = len(base64.b64decode(g["p"]))
+        except Exception: n = -1  # noqa: BLE001
+        if n != g.get("nx", 0) * g.get("ny", 0) * 26: p.append(f"{g.get('name')}: the cell data is the wrong size")
+        w = g.get("wind")
+        if w and (len(base64.b64decode(w["g"])) != g["nx"] * g["ny"] * 8 or len(base64.b64decode(w["grp"])) != g["nx"] * g["ny"] or any(len(x) != 73 for x in w["w"])): p.append("the wind part is the wrong size")
+    sc = (d.get("score") or {}).get("near") or {}
+    if not all(str(L) in sc and 50 <= sc[str(L)].get("dir", 0) <= 100 for L in (6, 12, 24)): p.append("no two-week score near shore")
+    elif sc["12"]["dir"] < 70: p.append(f"it called the way the water runs right only {sc['12']['dir']}% of the time 12 hours out: not good enough to show")
+    return p
+
+
 def main():
     dry = "--dry" in sys.argv; failed = 0
     for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
                                ("wind.json", check_wind, False), ("bait.json", check_bait, False),
-                               ("landings.json", check_landings, False)):
+                               ("landings.json", check_landings, False), ("curfc.json", check_curfc, False)):
         path = os.path.join(DATA, name)
         if not os.path.exists(path):
             print(f"{name}: not built this run"); continue

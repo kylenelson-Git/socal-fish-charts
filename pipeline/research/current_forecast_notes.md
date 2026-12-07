@@ -50,6 +50,27 @@ against the radar's 3-hour average 1 to 72 hours later).
 - NOAA's ocean model (WCOFS) was tested earlier (see model_currents.py): its next-day forecast lost to today's radar held still.
 - Strength class (light, medium, strong) is right about 2 times in 3 a day out, so the app should say "about".
 
+## Wind forecasts as they were really issued (same study, third and fourth runs)
+A perfect wind forecast is the ceiling. For the real thing the study used Open-Meteo's archive of past model runs (the forecast
+made one, two and three days earlier for each hour) at the four offshore buoys, scaled to the buoys' own wind speeds.
+
+| Outer waters, hours ahead | 6 | 12 | 24 | 36 | 48 | 72 |
+|---|---|---|---|---|---|---|
+| right way, %: blend6 (no wind) | 82.2 | 80.3 | 77.7 | 75.7 | 76.9 | 74.5 |
+| wind forecast as issued | 85.0 | 86.0 | 84.8 | 82.7 | 81.9 | 80.3 |
+| **leaned 30% back to the wind blowing now** | 85.6 | 85.9 | 85.7 | 81.4 | 81.0 | 79.8 |
+| perfect wind | 87.1 | 87.6 | 86.2 | 85.0 | 84.1 | 82.9 |
+| vector error, cm/s: blend6 (no wind) | 16.0 | 16.2 | 16.9 | 17.4 | 17.2 | 17.4 |
+| wind forecast as issued | 16.7 | 16.6 | 16.9 | 17.3 | 17.6 | 17.5 |
+| **leaned 30% back** | 15.8 | 15.7 | 15.4 | 16.9 | 16.9 | 17.0 |
+
+- Taken whole, a real wind forecast gets the way the water runs right more often but its errors cost as much speed accuracy as
+  they gain. Leaning it part of the way back to the wind now (a forecast is never perfect, so don't follow it all the way) keeps
+  the gain on direction (4 to 8 points) and lowers the error too. That is what the daily build does, outer waters only.
+- Near shore every wind version raised the error, so the near-shore forecast has no wind in it.
+- The daily build saves each NWS wind forecast it uses, so after about two weeks its own score for the outer waters is made with
+  forecasts as issued; if the wind part falls a point behind the windless forecast it switches itself off.
+
 ## Papers behind the method
 - Kim, Cornuelle, Terrill (2010), JGR: decomposing HF radar surface currents off San Diego by what drives them (wind-coherent
   part about 30% of the variance; diurnal and semidiurnal peaks on a red spectrum).

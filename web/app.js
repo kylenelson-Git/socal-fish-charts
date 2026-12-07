@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.13.0';
+const VERSION = '0.14.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -731,6 +731,86 @@ function curDesc(c) {
   return { kn, dir, along, word, comp: COMPASS[Math.round(dir / 22.5) % 16], model: !!c.model };
 }
 const curModel = () => C && C.G.find(g => g.model);
+
+// ---------- current forecast (data/curfc.json, pipeline/forecast_currents.py) ----------
+// The phone gets the pieces for every radar cell (steady tide, background, what the water is doing now, and in the outer waters
+// how it answers to the wind) and works out any hour to three days ahead right here, with no network. The file also carries
+// how the same forecast scored against the radar over the last two weeks, so the app never claims more than that.
+let FC = null, curAhead = 0;   // curAhead: hours ahead the map's arrows show (0 = what the radar measured)
+function setFc(d) {
+  FC = null; if (!d || d.v !== 1 || !Array.isArray(d.grids) || !Array.isArray(d.per) || d.per.length !== 5) return;
+  const dec = b64 => { const b = atob(b64), a = new Int8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
+  try {
+    const G = d.grids.map(g => { const P = dec(g.p); if (P.length !== g.nx * g.ny * 26) throw new Error('size'); const w = g.wind && Array.isArray(g.wind.w) ? g.wind : null;
+      return { ...g, P, WG: w ? dec(w.g) : null, GRP: w ? dec(w.grp) : null, W: w ? w.w : null, gq: w ? +w.gq || .01 : 0 }; });
+    FC = { ...d, G, om: d.per.map(x => 2 * Math.PI / x), memo: new Map() };
+  } catch (e) { FC = null; }
+}
+const fcOk = tMs => !!FC && FC.G.some(g => { const L = tMs / 36e5 - g.t0h; return L >= 0 && L <= FC.hours; });
+const fcCs = th => FC.om.flatMap(w => [Math.cos(w * th), Math.sin(w * th)]);
+function fcCell(g, k, L, cs) {   // one cell, L hours after the grid's newest radar hour: [east, north] in cm/s, or null where there's no forecast
+  const P = g.P, o = k * 26; if (P[o] === -128) return null;
+  const eb = Math.exp(-L / FC.tauB), ef = Math.exp(-L / FC.tauF); let u = P[o] + P[o + 1] * eb + P[o + 2] * ef, v = P[o + 13] + P[o + 14] * eb + P[o + 15] * ef;
+  for (let i = 0; i < 5; i++) { u += .5 * (P[o + 3 + 2 * i] * cs[2 * i] + P[o + 4 + 2 * i] * cs[2 * i + 1]); v += .5 * (P[o + 16 + 2 * i] * cs[2 * i] + P[o + 17 + 2 * i] * cs[2 * i + 1]); }
+  if (g.GRP && g.GRP[k] > 0 && g.W[g.GRP[k] - 1]) {   // the outer waters: the wind forecast's push
+    const W = g.W[g.GRP[k] - 1], a = Math.min(W.length - 1, Math.floor(L)), b = Math.min(W.length - 1, a + 1), f = L - Math.floor(L), w = k * 8;
+    for (let j = 0; j < 4; j++) { const r = W[a][j] * (1 - f) + W[b][j] * f; u += g.WG[w + j] * g.gq * r; v += g.WG[w + 4 + j] * g.gq * r; }
+  }
+  return [u, v];
+}
+function fcAt(lat, lon, tMs) {   // like curAt, for a time ahead: { u, v (m/s), g, zone, lead (hours past the radar's newest hour) } or null
+  if (!FC) return null; const th = tMs / 36e5, cs = fcCs(th);
+  for (const g of FC.G) {
+    const L = th - g.t0h; if (L < 0 || L > FC.hours) continue;
+    const x = (lon - g.lon0) / g.dlon, y = (lat - g.lat0) / g.dlat; if (x < -2 || y < -2 || x > g.nx + 1 || y > g.ny + 1) continue;
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j; let su = 0, sv = 0, w = 0;
+    for (const [ii, jj, ww] of [[i, j, (1 - fx) * (1 - fy)], [i + 1, j, fx * (1 - fy)], [i, j + 1, (1 - fx) * fy], [i + 1, j + 1, fx * fy]]) {
+      if (ii < 0 || jj < 0 || ii >= g.nx || jj >= g.ny || ww <= 0) continue; const c = fcCell(g, jj * g.nx + ii, L, cs); if (!c) continue; su += c[0] * ww; sv += c[1] * ww; w += ww; }
+    if (w < .3) {   // gaps right at the coast: the nearest cell with a forecast, as the readings do
+      let best = null;
+      for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) { const ii = Math.round(x) + di, jj = Math.round(y) + dj, d2 = di * di + dj * dj; if (ii < 0 || jj < 0 || ii >= g.nx || jj >= g.ny || (best && d2 >= best.d2)) continue;
+        const c = fcCell(g, jj * g.nx + ii, L, cs); if (c) best = { d2, c }; }
+      if (!best) continue; su = best.c[0]; sv = best.c[1]; w = 1;
+    }
+    const B = FC.box || [0, 0, 0, 0], zone = g.name === '2 km' ? 'near' : lat >= B[0] && lat <= B[1] && lon >= B[2] && lon <= B[3] ? 'mid' : 'outer';
+    return { u: su / w / 100, v: sv / w / 100, g: g.name, zone, lead: L, fc: true };
+  }
+  return null;
+}
+// how often the forecast had uphill vs downhill right this far ahead, over the last two weeks (a whole percent, or null)
+function fcSure(zone, lead) {
+  const sc = FC && FC.score && (FC.score[zone] || FC.score.mid); if (!sc) return null;
+  const pts = (FC.leads || []).filter(l => sc[l]).map(l => [l, sc[l].dir]); if (!pts.length) return null;
+  if (lead <= pts[0][0]) return Math.round(pts[0][1]); for (let i = 1; i < pts.length; i++) if (lead <= pts[i][0]) { const [a, pa] = pts[i - 1], [b, pb] = pts[i]; return Math.round(pa + (pb - pa) * (lead - a) / (b - a)); }
+  return Math.round(pts[pts.length - 1][1]);
+}
+const fcDay = tMs => { const d = new Date(tMs), same = laDay(d) === laDay(new Date()); return `${same ? '' : new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'America/Los_Angeles' }).format(d) + ' '}${fmtClock.format(d).replace(':00', '')}`; };
+const FC_STEPS = [6, 12, 24, 36, 48, 60];
+// the strip under a current reading: the next three days at this spot, when the water turns, and how far to trust it
+function fcStrip(lat, lon) {
+  const now = Math.ceil(Date.now() / 36e5) * 36e5; if (!fcOk(now + 6 * 36e5)) return '';   // whole hours read better: "3 PM", not "3:16 PM"
+  const wd = t => laDay(new Date(t)) === laDay(new Date()) ? 'Today' : new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'America/Los_Angeles' }).format(new Date(t));
+  const cells = FC_STEPS.map(h => { const t = now + h * 36e5, f = fcAt(lat, lon, t), d = f && curDesc(f); return d ? { h, t, f, d } : null; }).filter(Boolean); if (cells.length < 2) return '';
+  const cls = d => d.word === 'Slack' || d.word === 'Cross-current' ? '' : d.along > 0 ? 'up' : 'down';
+  const row = cells.map(c => `<span class="fcc ${cls(c.d)}"><small><span>${esc(wd(c.t))}</span><span>${esc(fmtClock.format(new Date(c.t)).replace(':00', ''))}</span></small>${c.d.word === 'Slack' ? '<i aria-hidden="true">·</i>' : `<i style="transform:rotate(${Math.round(c.d.dir)}deg)" aria-hidden="true">↑</i>`}<b>${c.d.word === 'Slack' ? 'Slack' : c.d.word === 'Cross-current' ? 'Cross' : c.d.along > 0 ? 'Up' : 'Down'}</b><em>${c.d.kn.toFixed(1)} kn</em></span>`).join('');
+  // when it turns: the first hour the water runs the other way along the coast and stays that way 3 hours
+  let turn = ''; const al = []; for (let h = 0; h <= 48; h++) { const f = fcAt(lat, lon, now + h * 36e5); al.push(f ? curDesc(f).along : null); }
+  const s0 = al.find(a => a != null && Math.abs(a) >= .1);
+  if (s0 != null) { let at = -1; for (let h = 1; h + 2 < al.length; h++) if ([0, 1, 2].every(k => al[h + k] != null && Math.abs(al[h + k]) >= .1 && Math.sign(al[h + k]) !== Math.sign(s0))) { at = h; break; }
+    turn = at > 0 ? `Turns ${s0 > 0 ? 'downhill' : 'uphill'} about ${fcDay(now + at * 36e5)}.` : `Holds ${s0 > 0 ? 'uphill' : 'downhill'} through ${new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'America/Los_Angeles' }).format(new Date(now + 48 * 36e5))}.`; }
+  const z = cells[0].f.zone, a = fcSure(z, cells[0].f.lead + 6), b = fcSure(z, cells[0].f.lead + 42);
+  return `<div class="fcbox"><div class="fcrow">${row}</div><p class="fcturn">${turn ? `<b>${esc(turn)}</b> ` : ''}<span>Forecast${a != null ? `, right about ${Math.round(a / 10)} times in 10 this far out` : ''}.</span></p><p class="fine">Made from the radar’s last 30 days${cells[0].f.zone === 'outer' && FC.G.some(g => g.W) ? ' and the wind forecast' : ''}${a != null ? `: it had uphill vs downhill right ${a}% of the time this far out${b != null ? `, ${b}% two days out` : ''} (last ${FC.scoreDays || 14} days). Strength is rougher` : ''}.</p></div>`;
+}
+// the whole map at one hour ahead, for the arrows (kept for the last few hours looked at)
+function fcGrids(tMs) {
+  const key = Math.round(tMs / 36e5); let m = FC.memo.get(key); if (m) return m; m = {}; const cs = fcCs(key);
+  for (const g of FC.G) { const L = key - g.t0h, n = g.nx * g.ny, NU = new Int8Array(n).fill(-128), NV = new Int8Array(n).fill(-128);
+    if (L >= 0 && L <= FC.hours) for (let k = 0; k < n; k++) { const c = fcCell(g, k, L, cs); if (c) { NU[k] = Math.max(-127, Math.min(127, Math.round(c[0]))); NV[k] = Math.max(-127, Math.min(127, Math.round(c[1]))); } }
+    m[g.name] = { name: g.name, lat0: g.lat0, lon0: g.lon0, dlat: g.dlat, dlon: g.dlon, nx: g.nx, ny: g.ny, NU, NV, DU: NU, DV: NV }; }
+  if (FC.memo.size > 5) FC.memo.clear(); FC.memo.set(key, m); return m;
+}
+// hours ahead the arrows are showing right now (0 = the radar's own reading)
+const fcAhead = () => curAhead > 0 && fcOk(Date.now() + curAhead * 36e5) && !curDepthOn() ? curAhead : 0;
 function modelNote(which = 'now') {   // how well the model matched the radar today, out where both reach
   const g = curModel(); if (!g) return ''; const q = g.qc || {}, a = which === 'day' ? q.agreeDay : q.agreeNow, n = which === 'day' ? q.nDay : q.nNow;
   if (which === 'now' && g.nowFrom === 'day' && a != null && n >= 30)   // the pipeline swapped in the 24-hour average (pipeline/model_currents.py)
@@ -763,7 +843,7 @@ const CurLayer = L.GridLayer.extend({
     const cm = curShown(); if (cm === 'off') return t;
     const ctx = t.getContext('2d'); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     const z = c.z, ox = c.x * 256, oy = c.y * 256, nw = map.unproject([ox - 24, oy - 24], z), se = map.unproject([ox + 280, oy + 280], z);
-    const ft = curDepthOn();
+    const ft = curDepthOn(), fa = fcAhead(), F = fa ? fcGrids(Date.now() + fa * 36e5) : null;
     if (ft) {   // below the surface: the model everywhere the bottom is deeper than this
       const g = C.D.find(d => d.depthFt === ft), U = cm === 'now' ? g.NU : g.DU, V = cm === 'now' ? g.NV : g.DV, st = z <= 8 ? 3 : z === 9 ? 2 : 1;
       const i0 = Math.max(0, Math.floor((nw.lng - g.lon0) / g.dlon)), i1 = Math.min(g.nx - 1, Math.ceil((se.lng - g.lon0) / g.dlon));
@@ -775,7 +855,7 @@ const CurLayer = L.GridLayer.extend({
       }
       return t;
     }
-    const g2 = C.G.find(g => g.name === '2 km'), g6 = C.G.find(g => g.name === '6 km');
+    const g2 = F ? F['2 km'] : C.G.find(g => g.name === '2 km'), g6 = F ? F['6 km'] : C.G.find(g => g.name === '6 km');   // a forecast is drawn hollow, like the model: an estimate, not a measurement
     // gap: where a fine cell has no reading, fill from the coarser grid (if it has one there)
     const draw = (g, stride, skip, gap) => {
       const U = cm === 'now' ? g.NU : g.DU, V = cm === 'now' ? g.NV : g.DV;
@@ -790,13 +870,13 @@ const CurLayer = L.GridLayer.extend({
           const dm = depth ? depth(lat, lon) : null; if (dm == null || dm < 3) continue;   // only over water
           const s = gridSample(gap, cm, lat, lon); if (!s) continue; u = s.u; v = s.v; }
         else continue;
-        const p = map.project([lat, lon], z); arrow(ctx, p.x - ox, p.y - oy, u, v);
+        const p = map.project([lat, lon], z); arrow(ctx, p.x - ox, p.y - oy, u, v, !!F);
       }
     };
     const inside2 = (lat, lon) => g2 && lat >= g2.lat0 && lat <= g2.lat0 + (g2.ny - 1) * g2.dlat && lon >= g2.lon0 && lon <= g2.lon0 + (g2.nx - 1) * g2.dlon;
     if (z >= 11 && g2) { draw(g2, z >= 12 ? 1 : 2, null, g6); if (g6) draw(g6, 1, inside2); }
     else if (g6) draw(g6, z <= 8 ? 3 : z === 9 ? 2 : 1);
-    const gm = C.G.find(g => g.model);
+    const gm = F ? null : C.G.find(g => g.model);
     if (gm) {   // model arrows out in the banks and outer waters, only where no radar cell nearby has a reading
       const U = cm === 'now' ? gm.NU : gm.DU, V = cm === 'now' ? gm.NV : gm.DV, st = z <= 8 ? 3 : z === 9 ? 2 : 1;
       const radarNear = (lat, lon) => [g2, g6].some(g => { if (!g) return false; const RU = cm === 'now' ? g.NU : g.DU, x = Math.round((lon - g.lon0) / g.dlon), y = Math.round((lat - g.lat0) / g.dlat);
@@ -820,6 +900,7 @@ async function loadCurrents() {
   $('#curBox').hidden = false; $('#curLayers').hidden = false;
   $('#curNote').textContent = `Measured by NOAA/Scripps HF radar, newest reading ${curWhen()}. The app refreshes it every 2 hours. Uphill means flowing up the coast toward LA (about ${C.uphill}°T); downhill means toward Mexico.`
     + (curModel() ? ` Out past the radar's reach (Cortes, Tanner and the far side of the islands) hollow arrows show NOAA's ocean model instead. ${modelNote('now')}` : '');
+  try { setFc(await fetch('data/curfc.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null)); } catch (e) { /* no forecast this time: the readings stand alone */ }
   const had = map.hasLayer(curL); apply(); if (had) curL.redraw();
   renderCurrent(); renderSpots(); renderNow(); if (!$('#p-log').hidden) renderSpotMatch();
 }
@@ -832,7 +913,7 @@ function renderCurrent() {
   const cls = !now || now.word === 'Slack' || now.word === 'Cross-current' ? '' : now.along > 0 ? 'up' : 'down';
   const deep = C.D && C.D.length ? C.D.map(g => { const d = curDesc(curAtDepth(lat, lon, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean) : [];
   $('#curNow').innerHTML = (now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">last 3 hours, to ${esc(curWhen())} · 24-hour average: ${esc(day ? curLine(day) : '—')}</span>` : 'No radar reading near this harbor right now.')
-    + (deep.length ? `<br><span class="fine">Below (NOAA’s model, not measured): ${esc(deep.join(' · '))}</span>` : '');
+    + (deep.length ? `<br><span class="fine">Below (NOAA’s model, not measured): ${esc(deep.join(' · '))}</span>` : '') + (now ? fcStrip(lat, lon) : '');
 }
 
 const breaks = L.layerGroup(), iso = L.layerGroup(), fm = L.layerGroup(), spotsL = L.layerGroup(), buoysL = L.layerGroup(), marksL = L.layerGroup();
@@ -919,7 +1000,8 @@ function legend() {
     if (more.length) parts.push(`<div class="lg btk wrap">${more.join('')}</div>`); }
   if (S.mpa && !wx && MPAS && MPAS.areas.some(a => a.bb && map.getBounds().intersects(a.bb))) parts.push(`<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no-fishing reserve</div>`);
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
-  if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curDepthOn() ? `at ${curDepthOn()} ft ` : ''}${curShown() === 'now' ? 'now' : '24 h avg'}${curDepthOn() ? ' <span class="nw">(<b class="hollow">△</b> model)</span>' : ''}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() && !curDepthOn() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
+  if (curShown() !== 'off' && fcAhead()) parts.push(`<div class="lg cur">Current <b>forecast</b> for ${esc(fcDay(Date.now() + fcAhead() * 36e5))} (<b class="hollow">△</b> not measured): <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn</div>`);
+  else if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curDepthOn() ? `at ${curDepthOn()} ft ` : ''}${curShown() === 'now' ? 'now' : '24 h avg'}${curDepthOn() ? ' <span class="nw">(<b class="hollow">△</b> model)</span>' : ''}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() && !curDepthOn() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
   const sc = parts.length && parts[0].startsWith('<div class="sc">');   // folded, a color scale stays: the colors need their numbers
   el.innerHTML = parts.join('') + (parts.length && !(S.legMini && sc) ? `<div class="legtog" aria-hidden="true">${S.legMini ? '▸ tap for the key' : '▾ tap to fold'}</div>` : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini); el.classList.toggle('hassc', !!sc);
@@ -962,13 +1044,14 @@ function apply() {
   if (wantDepth && sig !== depthSig) { depthSig = sig; depthL.redraw(); }
   const wantRock = S.hard && !!ROCK && !wx && S.mode !== 'temps';
   if (wantRock && !map.hasLayer(rockL)) rockL.addTo(map); if (!wantRock && map.hasLayer(rockL)) map.removeLayer(rockL);
-  const cm = curShown(), wantCur = cm !== 'off', csig = cm + '@' + curDepthOn();
+  const cm = curShown(), wantCur = cm !== 'off', csig = cm + '@' + curDepthOn() + (fcAhead() ? `+${fcAhead()}:${Math.round(Date.now() / 36e5)}` : '');
   if (wantCur && !map.hasLayer(curL)) { curL.addTo(map); curSig = csig; }
   if (!wantCur && map.hasLayer(curL)) map.removeLayer(curL);
   if (wantCur && csig !== curSig) { curSig = csig; curL.redraw(); }
   $$('#curMode button').forEach(b => b.classList.toggle('on', b.dataset.cur === S.cur));
   const hasDeep = !!(C && C.D && C.D.length); $('#curDepth').hidden = !hasDeep; $('#curDepthNote').hidden = !hasDeep || !curDepthOn();
-  if (hasDeep) { $$('#curDepth button, #curPick button').forEach(b => b.classList.toggle('on', +b.dataset.depth === curDepthOn())); $('#curDepthNote').textContent = deepNote(); }
+  if (hasDeep) { $$('#curDepth button, #curPick button[data-depth]').forEach(b => b.classList.toggle('on', +b.dataset.depth === curDepthOn())); $('#curDepthNote').textContent = deepNote(); }
+  $$('#curPick button[data-ahead]').forEach(b => { const on = +b.dataset.ahead === fcAhead(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   rockL.setOpacity(rockOp()); btSync(); if (!reliefOn() || !S.rfit) { if (RFIT) fitSync(); } else fitSoon();
   $('#btnCur').classList.toggle('on', wantCur); $('#btnCur').setAttribute('aria-pressed', wantCur ? 'true' : 'false');
   const wantWx = S.mode === 'wind';
@@ -1161,7 +1244,7 @@ function showReadout(ll, spot = null, buoy = null) {
       ${C ? (() => { const n = curDesc(curAt(ll.lat, ll.lng, 'now')), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
         if (n && n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">No radar reaches here, so this is NOAA’s West Coast ocean model (WCOFS), not a measurement${dd ? `; 24-h avg ${esc(curShort(dd))}` : ''}. ${esc(modelNote('now'))}</span></dd>`;
         if (!n) return '<dt class="xr">Current</dt><dd id="rdCur" class="xr">no radar reading here</dd>';
-        return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">HF radar, last 3 h to ${esc(curWhen())}${esc(curAgo())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}</dd>`; })() : ''}
+        return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">HF radar, last 3 h to ${esc(curWhen())}${esc(curAgo())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}${n ? fcStrip(ll.lat, ll.lng) : ''}</dd>`; })() : ''}
       ${C && C.D && C.D.length ? (() => { const rows = C.D.map(g => { const d = curDesc(curAtDepth(ll.lat, ll.lng, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean);
         return rows.length ? `<dt class="xr">Below</dt><dd id="rdCurDeep" class="xr">${esc(rows.join(' · '))}<br><span class="fine">NOAA’s ocean model, not measured. ${esc(deepNote().split('. ')[1] || '')}</span></dd>` : ''; })() : ''}
       ${S.mode !== 'wind' ? wxReadout(ll) : ''}
@@ -1865,7 +1948,11 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.13.0', ['⚙️ Settings, up top: Screen (day, bright sun, night), color-blind colors, your home port and cruising speed, the navigation dashboard, your name in code groups, backups and what’s new. Layers is just the map now.',
+  const NEWS = [['0.14.0', ['🌊 Current forecast: tap the water (or look at Today) and under the current you get the next three days at that spot, when it turns uphill or downhill, and how often the forecast has been right. It’s made from the radar’s own last 30 days and scored against the radar every day: near shore it has the way the water runs right about 9 times in 10 half a day out.',
+    '🧭 Forecast arrows: with the current arrows on, tap +6 h, +12 h, +24 h or +48 h beside the button. Hollow arrows are the forecast; Now goes back to what the radar measured. Plans for a later day use it too.',
+    '👥 Groups has its own tab at the bottom: your code groups, the newest posts from all of them in one list, and a count on the tab when something new comes in.',
+    '🔥 In more than one group? Tell my group lets you pick which ones get a hot bite or a spot, and one tap sends it to several.']],
+    ['0.13.0', ['⚙️ Settings, up top: Screen (day, bright sun, night), color-blind colors, your home port and cruising speed, the navigation dashboard, your name in code groups, backups and what’s new. Layers is just the map now.',
     '📍 Location is off? The app says so in three words with a Show me how button: the steps for your phone (iPhone Home Screen app, Safari, Android or a computer), then Try again. No more hunting through Settings.',
     '👑 A code group whose leader hasn’t opened it in two weeks (a lost or new phone) can be taken over by a member, so no group gets stuck. Backups carry your groups to a new phone.',
     '🎯 Spot match is stricter: a spot that only bites on one current direction says Not today when the water runs the other way.']],
@@ -1994,8 +2081,10 @@ $('#btnMore').onclick = () => { S.toolsOpen = !S.toolsOpen; save(); toolsUI(); }
 toolsUI(true);
 $('#sheetClose').onclick = () => setSheet('closed');
 $('#stamp').onclick = () => { tab('today'); sheet(true); };
+let grpMark = null;   // Groups tab: what counted as seen when the tab was opened (its "new" marks stay while it's open)
 const tab = name => { $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); $$('.panel').forEach(p => { p.hidden = p.id !== 'p-' + name; });
-  if (name === 'today') { planDaysUI(); renderBoat(); anchorCard(); renderTides(); renderNow(); loadForecast(); loadMarine(); loadLive(); renderAlerts(); } if (name === 'log') renderLog(); };
+  if (name === 'today') { planDaysUI(); renderBoat(); anchorCard(); renderTides(); renderNow(); loadForecast(); loadMarine(); loadLive(); renderAlerts(); } if (name === 'log') renderLog();
+  if (name === 'groups') grpTab(); else grpMark = null; };
 $$('.tabs button').forEach(b => b.onclick = () => { if (swallowClick) return; tab(b.dataset.tab); sheet(true); });
 $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.mode = b.dataset.mode; S.preset = null;
   if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; apply(); if (D) { water.redraw(); }
@@ -2012,8 +2101,10 @@ $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) retur
 function botUI() { $('#botBar').hidden = !(S.mode === 'gray' && !navTo && !measuring && $('#readout').hidden); foldUI(); curPickUI(); }
 function curPickUI() {   // while the arrows are on, a quick depth switch sits beside the current button (Layers › Current arrows has the rest)
   const el = $('#curPick'), btn = $('#btnCur'); if (!el || !btn) return;
-  const show = !!(C && C.D && C.D.length) && curShown() !== 'off' && !navTo && !measuring && $('#readout').hidden && btn.offsetParent !== null;
+  const deep = !!(C && C.D && C.D.length), ahead = fcOk(Date.now() + 6 * 36e5);
+  const show = (deep || ahead) && curShown() !== 'off' && !navTo && !measuring && $('#readout').hidden && btn.offsetParent !== null;
   el.hidden = !show; if (!show) return;
+  $('#cpDepth').hidden = !deep; $('#cpAhead').hidden = !ahead;
   const r = btn.getBoundingClientRect();
   el.style.top = `${Math.round(r.top + r.height / 2 - el.offsetHeight / 2)}px`; el.style.right = `${Math.round(innerWidth - r.left + 8)}px`;
 }
@@ -2133,7 +2224,12 @@ $('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is
     : windArrows ? 'Current arrows on: the colored ones. The white arrows are the wind.'
     : `Current arrows on${curDepthOn() ? ` at ${curDepthOn()} ft (model)` : ''}${curShown() === 'day' ? ' (24-hour average)' : ''}. They point where the water is going.`, 2800, 'under');
 };
-$('#curDepth').onclick = $('#curPick').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return;
+$('#cpAhead').onclick = e => { const b = e.target.closest('button[data-ahead]'); if (!b) return;   // the arrows, some hours ahead (surface only: nothing forecasts the water below)
+  curAhead = +b.dataset.ahead; if (curAhead) { S.curDepth = 0; if (S.cur === 'off') S.cur = S.curLast || 'now'; } apply(); legend();
+  if (curAhead) { const f = fcAt(map.getCenter().lat, map.getCenter().lng, Date.now() + curAhead * 36e5), sure = f ? fcSure(f.zone, f.lead) : null;
+    toast(`Current forecast for ${fcDay(Date.now() + curAhead * 36e5)}: hollow arrows, made from the radar’s last 30 days.${sure != null ? ` Uphill vs downhill was right ${sure}% of the time this far out.` : ''}`, 5200, 'under'); }
+  else toast('Current now: what the radar measured.', 2400, 'under'); };
+$('#curDepth').onclick = $('#curPick').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; curAhead = 0;
   S.curDepth = +b.dataset.depth; if (S.cur === 'off') S.cur = S.curLast || 'now'; apply(); legend();
   toast(S.curDepth ? `Current at ${S.curDepth} ft: NOAA’s ocean model (hollow arrows), not a measurement. Tap the water to compare depths.` : 'Current at the surface: HF radar where it reaches.', 4000); };
 $('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; if (S.cur !== 'off') S.curLast = S.cur; apply();
@@ -2372,6 +2468,7 @@ const PLAN_GROUPS = [['Offshore', ['Bluefin tuna', 'Yellowfin tuna', 'Albacore',
   ['Coast, kelp and islands', ['Yellowtail', 'White seabass', 'Calico bass', 'Sand bass', 'Halibut', 'Sheephead', 'Bonito', 'Barracuda', 'Whitefish', 'Triggerfish', 'Black sea bass']],
   ['Deep reef', ['Vermilion rockfish', 'Bocaccio', 'Rockfish', 'Lingcod']], ['Bays and surf', ['Spotted bay bass', 'Bonefish', 'Striped bass']],
   ['Cold water (rare this far south)', ['Chinook salmon', 'Coho salmon']]];
+let planCurT = 0, planCurUsed = null;   // the time the plan's currents are forecast for (0 = today's readings), and one forecast it used
 let lastPlan = null, planDay = null, planWx = null, planDaysSig = '';   // planDay: 'YYYY-MM-DD' in San Diego time (tomorrow until picked); planWx: a time the wind map should open at next
 const dayAdd = (s, n) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + n, 12)).toISOString().slice(0, 10);
 const dayNoon = s => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10), 20));   // around noon in San Diego
@@ -2477,7 +2574,8 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     } else sc += 1;
     if (F.hab && F.hab.test(c.txt)) { sc += .8; why.push('the right kind of bottom'); }
     if (F.pel) { const bd = breakNm(ll, x.brk); if (bd != null && bd < 3) { sc += (3 - bd) / 3; why.push(bd < .5 ? 'right on a temperature break' : `${bd.toFixed(1)} nm from a temperature break`); } }
-    const cd = C ? curDesc(curAt(c.lat, c.lon, 'now')) : null;
+    const fcd = planCurT ? fcAt(c.lat, c.lon, planCurT) : null; if (fcd) planCurUsed = fcd;   // a later day: the current forecast for that morning, where the radar reaches
+    const cd = C ? curDesc(fcd || curAt(c.lat, c.lon, 'now')) : null;
     if (cd && x.pat && x.pat.cur.length && curSimple(cd.word) === x.pat.cur[0][0]) { sc += .5; why.push(`${curShort(cd)}: how you catch them`); }
     const near = x.log.filter(e => nmBetween(L.latLng(e.lat, e.lon), ll) < 1).reduce((n, e) => n + (e.count || 1), 0);
     if (near) { sc += Math.min(1, near * .25); why.push(`you’ve logged ${near} here`); }
@@ -2548,6 +2646,7 @@ async function makePlan() {
   const day = dayNoon(planDay), ahead = Math.round((day - dayNoon(today)) / 864e5), isToday = ahead === 0;   // the day picked in "Plan for"
   const sn = sunTimes(day, port.lat, port.lon), sun = { dawn: +sn.dawn, rise: +sn.rise, set: +sn.set, dusk: +sn.dusk };
   const from = isToday ? Math.max(sun.rise, Date.now()) : sun.rise;   // today: what's left of the daylight
+  planCurT = !isToday && fcOk(sun.rise + 2 * 36e5) ? sun.rise + 2 * 36e5 : 0; planCurUsed = null;   // currents for a later day: forecast for two hours after sunrise
   const f = await planForecast();
   let wx = f ? planWeather(f, from, sun.set) : null;
   if (!wx && W) { const f2 = wxAsForecast(harborPoint(3)); if (f2) wx = planWeather(f2, from, sun.set); }   // out of signal, or past the point forecast: the wind map's copy
@@ -2605,7 +2704,9 @@ function renderPlan(P) {
   } else if (!P.best || P.ctx.log.length) h.push(`<p class="fine">Log 3 or more ${esc(P.pick.toLowerCase())} with the 🐟 button and the plan uses your own pattern instead of rules of thumb.</p>`);
   if (P.alts.length) h.push(`<p class="fine">Also worth a look ${P.isToday ? 'today' : P.ahead === 1 ? 'tomorrow' : 'that day'}: ${P.alts.map(esc).join(', ')}.</p>`);
   if (F.rule) h.push(`<p class="fine">📋 ${esc(F.rule(P.day))}</p>`);
+  const fcs = planCurUsed ? fcSure(planCurUsed.zone, planCurUsed.lead) : null;
   const water = P.isToday ? 'Water and currents are today’s readings.'
+    : planCurUsed ? `Currents are the app’s forecast for that morning, made from the radar’s last 30 days${fcs != null ? ` (uphill vs downhill was right ${fcs}% of the time that far out)` : ''}. Water temperatures are today’s readings.`
     : P.ahead === 1 ? 'Water and currents are today’s readings (in a month of tests they beat NOAA’s forecast for the next day).'
     : P.wxWhy === 'beyond' ? 'The spots are ranked on today’s water and currents, which will have changed by then. Make the plan again a day or two before you go.'
     : 'Water and currents are today’s readings: a good guide for a day or two, then they drift. Make the plan again the night before.';
@@ -4904,7 +5005,7 @@ function crewJoinCard(c) {
       if (!crews.some(x => x.i === j.i)) { crews.push({ ...j, at: Date.now(), own: false }); saveCrews(); }
       const seen = store.get('crewSeen', {}); seen[j.i] = Date.now(); store.set('crewSeen', seen);
       const c = crews.find(x => x.i === j.i);
-      try { await crewSync(c, true); toast(`You’re in “${c.n}”. Its posts show in Mine › Code groups and on the map.`, 4500); crewOpen(c.i); }
+      try { await crewSync(c, true); toast(`You’re in “${c.n}”. Its posts show in the Groups tab and on the map.`, 4500); crewOpen(c.i); }
       catch (e) { if (e.status === 401) { crewLeave(c, true); toast('That invite link doesn’t work: the group isn’t on the server, or its leader replaced the link. Ask for a new one.', 6000); $('#crewCard').hidden = true; } else { toast('Joined. Can’t reach the group right now; you’ll be added when you’re back online.', 5000); crewOpen(c.i); } }
       renderCrews(); drawCrew();
     };
@@ -4992,8 +5093,9 @@ function crewNewCard() {
 }
 function crewTellCard(ll) {
   if (!crews.length) { crewNewCard(); return; }
+  let last = store.get('crewLast', []).filter(i => crews.some(c => c.i === i)); if (!last.length) last = [crews[0].i];   // the groups that got your last post
   crewCard(`${cwHead('👥 Tell my group')}<p class="fine">${esc(gps(ll))}</p>
-    ${crews.length > 1 ? `<label class="lf">Group <select id="cwWhich">${crews.map(c => `<option value="${esc(c.i)}">${esc(c.n)}</option>`).join('')}</select></label>` : `<p><b>${esc(crews[0].n)}</b></p>`}
+    ${crews.length > 1 ? `<p class="lf">Send to</p><div class="chips" id="cwWhich" role="group" aria-label="Send to">${crews.map(c => `<button type="button" data-g="${esc(c.i)}" aria-pressed="${last.includes(c.i)}"${last.includes(c.i) ? ' class="on"' : ''}>${esc(c.n)}</button>`).join('')}</div>` : `<p><b>${esc(crews[0].n)}</b></p>`}
     <div class="chips" id="cwKind" role="group" aria-label="What to send"><button type="button" data-k="bite" class="on">🔥 Hot bite here</button><button type="button" data-k="spot">📍 A spot</button></div>
     <label class="lf" data-k="bite">Fish <select id="cwSp">${SPECIES.map(s => `<option>${esc(s)}</option>`).join('')}</select></label>
     <label class="lf" data-k="bite">How many (optional) <input class="txt" id="cwN" type="number" min="0" max="999" inputmode="numeric"></label>
@@ -5001,28 +5103,56 @@ function crewTellCard(ll) {
     <label class="lf">Note (optional) <input class="txt" id="cwNote" maxlength="200" placeholder="bait, depth, what’s working"></label>${meField()}
     <div class="row"><button type="button" class="btn big" id="cwSend">Send to the group</button></div><p class="fine">Only the group sees it. It’s scrambled before it leaves your phone.</p>`, el => {
     let kind = 'bite';
+    const which = el.querySelector('#cwWhich'), picked = () => which ? [...which.querySelectorAll('button.on')].map(b => crews.find(c => c.i === b.dataset.g)).filter(Boolean) : [crews[0]];
+    const sendLbl = () => { const n = picked().length; el.querySelector('#cwSend').textContent = n > 1 ? `Send to ${n} groups` : 'Send to the group'; };
+    if (which) which.onclick = e => { const b = e.target.closest('button[data-g]'); if (!b) return; const on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); sendLbl(); };
+    sendLbl();
     el.querySelector('#cwKind').onclick = e => { const b = e.target.closest('button[data-k]'); if (!b) return; kind = b.dataset.k;
       el.querySelectorAll('#cwKind button').forEach(x => x.classList.toggle('on', x === b)); el.querySelectorAll('label[data-k]').forEach(l => { l.hidden = l.dataset.k !== kind; }); };
     el.querySelector('#cwSend').onclick = async e => {
       if (!takeMe(el)) return;
-      const c = crews.find(x => x.i === (el.querySelector('#cwWhich') || {}).value) || crews[0], b = e.target, note = el.querySelector('#cwNote').value.trim().slice(0, 200);
+      const to = picked(), b = e.target, note = el.querySelector('#cwNote').value.trim().slice(0, 200);
+      if (!to.length) { toast('Pick at least one group to send it to.'); return; }
       const body = kind === 'bite' ? { t: 'bite', sp: el.querySelector('#cwSp').value, c: Math.max(0, Math.min(999, Math.round(+el.querySelector('#cwN').value) || 0)) }
         : { t: 'spot', n: el.querySelector('#cwSpot').value.trim().slice(0, 60) || 'Spot' };
-      b.disabled = true; b.textContent = 'Sending…';
-      try { await crewSend(c, { ...body, note, la: +ll.lat.toFixed(5), lo: +ll.lng.toFixed(5) }); toast(`Sent to “${c.n}”.`); crewOpen(c.i, false); renderCrews(); drawCrew(); }
-      catch (err) { b.disabled = false; b.textContent = 'Send to the group'; toast(err.status === 429 ? 'That group is busy: try again in a few minutes.' : 'Couldn’t reach the group. Check your signal and try again.', 4500); }
+      b.disabled = true; b.textContent = 'Sending…'; const sent = [], failed = [];
+      for (const c of to) { try { await crewSend(c, { ...body, note, la: +ll.lat.toFixed(5), lo: +ll.lng.toFixed(5) }); sent.push(c); } catch (err) { failed.push([c, err]); } }
+      if (sent.length) store.set('crewLast', sent.map(c => c.i));
+      renderCrews(); drawCrew();
+      if (!failed.length) { toast(sent.length > 1 ? `Sent to ${sent.length} groups.` : `Sent to “${sent[0].n}”.`); if (sent.length === 1) crewOpen(sent[0].i, false); else { $('#crewCard').hidden = true; crewView = null; } return; }
+      b.disabled = false; sendLbl();
+      if (which) for (const x of which.querySelectorAll('button')) { const ok = sent.some(c => c.i === x.dataset.g); if (ok) { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); } }   // only the ones that didn't go stay picked
+      sendLbl();
+      toast(`${sent.length ? `Sent to ${sent.map(c => `“${c.n}”`).join(', ')}. ` : ''}${failed.some(([, e2]) => e2.status === 429) ? 'A group is busy: try it again in a few minutes.' : `Couldn’t reach ${failed.length > 1 ? 'the others' : sent.length ? `“${failed[0][0].n}”` : 'the group'}. Check your signal and try again.`}`, 5500);
     };
   });
 }
 const crewSpot = (c, p) => ({ n: `${p.t === 'bite' ? '🔥' : '📍'} ${crewTitle(p)}`, s: crewTitle(p), note: `${p.by} · ${c.n} · ${crewAgo(p.ts)}${p.note ? ` · ${p.note}` : ''}` });
-// ----- Mine › Crews -----
+// ----- the Groups tab: your groups, the newest posts from all of them, and joining one -----
+const grpNew = () => { const seen = store.get('crewSeen', {}); return crews.reduce((n, c) => n + crewPosts(c.i).filter(p => p.ts > (seen[c.i] || 0) && !crewMine(p.id)).length, 0); };
 function renderCrews() {
-  const sec = $('#crewSec'); if (!sec) return; sec.hidden = !crewApi(); if (!crewApi()) return;
-  const seen = store.get('crewSeen', {});
-  $('#crewList').innerHTML = crews.map(c => { const ps = crewPosts(c.i), nw = ps.filter(p => p.ts > (seen[c.i] || 0) && !crewMine(p.id)).length;
+  const sec = $('#crewSec'); if (!sec) return; const on = !!crewApi(); sec.hidden = !on; $('#tabGroups').hidden = !on; $('#grpMoved').hidden = !on; if (!on) return;
+  const seen = store.get('crewSeen', {}), mark = (!$('#p-groups').hidden && grpMark) || seen, isNew = (c, p) => p.ts > (mark[c.i] || 0) && !crewMine(p.id);   // while the tab stays open, what was new when it opened stays marked
+  $('#crewList').innerHTML = crews.map(c => { const ps = crewPosts(c.i), nw = ps.filter(p => isNew(c, p)).length;
     return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>${crewLeads(c) ? '👑' : '👥'} <b>${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}</span><small>${ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small></button></li>`; }).join('')
     || '<li class="cwnone">No code groups yet. Make one and send the invite link to your fishing buddies.</li>';
+  // every group's newest posts in one list, so being in several is as easy as being in one
+  const feed = crews.flatMap(c => crewPosts(c.i).map(p => [c, p])).sort((a, b) => b[1].ts - a[1].ts).slice(0, 12);
+  $('#grpFeedBox').hidden = !feed.length;
+  $('#grpFeed').innerHTML = feed.map(([c, p]) => `<li data-g="${esc(c.i)}" data-p="${esc(p.id)}"><span class="cwi">${p.t === 'bite' ? '🔥' : '📍'}</span><div class="cwt"><b>${esc(crewTitle(p))}</b>${isNew(c, p) ? ' <em class="cwnew">new</em>' : ''} <small>${esc(p.by)} · <button type="button" data-open>${esc(c.n)}</button> · ${crewAgo(p.ts)}</small>
+    ${p.note ? `<p>${esc(p.note)}</p>` : ''}<div class="cwb">${p.la != null ? '<button type="button" class="btn ghost" data-show>Show</button>' : ''}${p.t === 'spot' && p.la != null ? '<button type="button" class="btn ghost" data-save>Save to my spots</button>' : ''}</div></div></li>`).join('');
+  const looking = !$('#p-groups').hidden && sheetEl.dataset.state !== 'closed';   // on screen right now: what's new has been seen (its marks stay until the next look)
+  if (looking) { const now = Date.now(); for (const c of crews) seen[c.i] = now; store.set('crewSeen', seen); }
+  const n = looking ? 0 : grpNew(), dot = $('#grpDot'); dot.hidden = !n; dot.textContent = n > 9 ? '9+' : String(n); $('#tabGroups').setAttribute('aria-label', n ? `Groups, ${n} new` : 'Groups');
 }
+function grpTab() { grpMark = { ...store.get('crewSeen', {}) }; renderCrews(); setTimeout(() => { renderCrews(); crewPoll(); }, 0); }   // opening the tab: what's here now (again once the panel is up, so what's new counts as seen), then a check for more
+$('#grpFeed').onclick = e => {
+  const li = e.target.closest('li[data-p]'); if (!li) return; const c = crews.find(x => x.i === li.dataset.g), p = c && crewPosts(c.i).find(x => x.id === li.dataset.p); if (!p) return;
+  if (e.target.closest('[data-open]')) crewOpen(c.i);
+  else if (e.target.closest('[data-show]')) { sheet(false); map.setView([p.la, p.lo], Math.max(map.getZoom(), 13)); showReadout(L.latLng(p.la, p.lo), crewSpot(c, p)); }
+  else if (e.target.closest('[data-save]')) addSpots([{ name: p.n || `${p.by}’s spot`, lat: p.la, lon: p.lo, type: 'fish' }], c.n);
+};
+$$('[data-grp]').forEach(b => b.onclick = () => { tab('groups'); sheet(true); });
 $('#crewList').onclick = e => { const b = e.target.closest('[data-crew]'); if (!b) return; const seen = store.get('crewSeen', {}); seen[b.dataset.crew] = Date.now(); store.set('crewSeen', seen); crewOpen(b.dataset.crew); };
 $('#crewNew').onclick = () => crewNewCard();
 $('#crewPasteGo').onclick = () => { const c = crewFromLink($('#crewPaste').value); if (!c) { toast('Paste the whole invite link (it has #crew= in it).'); return; } $('#crewPaste').value = ''; crewAsk(c); };
@@ -5048,7 +5178,7 @@ async function crewPoll(full = false) {
   } finally { crewBusy = false; }
   renderCrews(); drawCrew();
   if (crewView && !$('#crewCard').hidden) crewOpen(crewView, false);
-  if (fresh.length) { const [c, p] = fresh[0]; toast(`${p.t === 'bite' ? '🔥' : '📍'} ${p.by} · ${c.n}: ${crewTitle(p)}${fresh.length > 1 ? ` (and ${fresh.length - 1} more in Mine › Code groups)` : ''}`, 6000); }
+  if (fresh.length) { const [c, p] = fresh[0]; toast(`${p.t === 'bite' ? '🔥' : '📍'} ${p.by} · ${c.n}: ${crewTitle(p)}${fresh.length > 1 ? ` (and ${fresh.length - 1} more in Groups)` : ''}`, 6000); }
 }
 setInterval(() => { if (document.visibilityState === 'visible') crewPoll(); }, 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') crewPoll(); });
@@ -5241,7 +5371,7 @@ $('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500);
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
-try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
+try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)) }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();

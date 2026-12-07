@@ -35,7 +35,7 @@ async def page(p, w=390, h=844, test=True):
     return b, pg, errs
 
 PICK = """() => { const p = document.querySelector('#curPick'), b = document.querySelector('#btnCur').getBoundingClientRect(), r = p.getBoundingClientRect();
-  return { shown: !p.hidden, n: p.querySelectorAll('button').length, on: [...p.querySelectorAll('button.on')].map(x => x.dataset.depth), right: r.right, btnLeft: b.left,
+  return { shown: !p.hidden, n: p.querySelectorAll('button[data-depth]').length, on: [...p.querySelectorAll('button[data-depth].on')].map(x => x.dataset.depth), right: r.right, btnLeft: b.left,
     dy: Math.abs((r.top + r.height / 2) - (b.top + b.height / 2)), left: r.left }; }"""
 
 async def run():
@@ -49,7 +49,7 @@ async def run():
         k1 = await pg.evaluate(PICK); out["pick_on"] = k1
         check("switch_beside_the_button", k1["shown"] and k1["n"] == 4 and k1["right"] <= k1["btnLeft"] and k1["dy"] < 6 and k1["left"] >= 0 and k1["on"] == ["0"], k1)
         await pg.evaluate("document.querySelector('#curPick [data-depth=\"100\"]').click()"); await pg.wait_for_timeout(1500)
-        st = await pg.evaluate("({ d: sfcT.S.curDepth, pick: [...document.querySelectorAll('#curPick button.on')].map(x => x.dataset.depth), layers: [...document.querySelectorAll('#curDepth button.on')].map(x => x.dataset.depth), key: (document.querySelector('.lg.cur') || {}).textContent || '' })")
+        st = await pg.evaluate("({ d: sfcT.S.curDepth, pick: [...document.querySelectorAll('#curPick button[data-depth].on')].map(x => x.dataset.depth), layers: [...document.querySelectorAll('#curDepth button.on')].map(x => x.dataset.depth), key: (document.querySelector('.lg.cur') || {}).textContent || '' })")
         out["pick_100"] = st; check("picking_100_switches_everything", st["d"] == 100 and st["pick"] == ["100"] and st["layers"] == ["100"] and "100 ft" in st["key"], st)
         # a tap readout: the switch steps aside, and the readout names the radar
         await pg.evaluate(VIEW % (32.70, -117.40, 12)); await pg.wait_for_timeout(2000)

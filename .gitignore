@@ -39,3 +39,4 @@ pipeline/gate_kept_app
 web/data/kelp.json
 web/tiles/kelp/
 web/vendor/ocr/
+web/data/curfc.json

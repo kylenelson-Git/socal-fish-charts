@@ -1,0 +1,395 @@
+"""Surface current forecast for the app (web/data/curfc.json), made from the HF radar's own record.
+
+Why this way: NOAA's ocean model lost to "tomorrow looks like today" here (see model_currents.py), so the forecast is built the
+way search-and-rescue short-term prediction is, from the radar itself. For every radar cell it adds up
+  * the steady tide: five tidal rhythms (M2, S2, N2, K1, O1) fitted to the cell's last 30 days,
+  * the background: the last 25 hours with that tide taken out, fading toward the 30-day average (96-hour time constant),
+  * what the water is doing right now beyond those two, fading fast (6 hours),
+  * and, in the outer waters only (past the near-shore radar), how the cell answers to the wind: fitted against the nearest
+    offshore buoy's wind, then driven by the National Weather Service wind forecast (the app's own wind map), leaning 30% back
+    to the wind blowing now because no wind forecast is perfect.
+A two-month hindcast (pipeline/research/current_forecast_notes.md) picked these pieces: near shore the forecast calls uphill or
+downhill right 93% of the time 12 hours out against 85% for today's reading held still; wind adds nothing there but 4 to 8 points
+in the outer waters.
+
+Honesty check every run: the same forecast is re-made for start times over the last 14 days, each only from data before its start,
+and scored against what the radar then measured. The app shows those scores, so it never claims more than the last two weeks
+earned. Wind forecasts are saved each run so the wind part is scored with the forecasts as they were really issued; if it stops
+beating the windless forecast, it's switched off until it does again.
+
+The phone gets the pieces, not maps: 26 small numbers per cell (35 where wind counts), so it can work out any hour to 72 hours
+ahead, anywhere the radar reaches, with no network.
+
+Keeps 48 days of hourly radar in pipeline/in (a few MB), adding only the new hours each run. If the radar can't be read, the
+last good forecast on the live site stays (it knows its own start time, and the app stops using it once it's too old).
+"""
+import base64, datetime as dt, io, json, os, sys, time, urllib.request
+import numpy as np
+from scipy.io import netcdf_file
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+IN, OUT, WINDJSON = os.path.join(HERE, "in"), os.path.join(HERE, "..", "web", "data", "curfc.json"), os.path.join(HERE, "..", "web", "data", "wind.json")
+SERVERS = ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
+GRIDS = [("2 km", "ucsdHfrW2", (32.40, 33.62), (-118.70, -117.05)), ("6 km", "ucsdHfrW6", (30.30, 33.62), (-119.60, -115.80))]
+NEAR = (32.40, 33.62, -118.70, -117.05)          # the near-shore radar's box: inside it the wind part is off
+UA = {"User-Agent": "SoCalFishCharts/0.15 (github.com/kylenelson-Git/socal-fish-charts)"}
+UPHILL = 330.0
+TIDES = [12.4206012, 12.0, 12.65834751, 23.93447213, 25.81933871]   # hours: M2, S2, N2, K1, O1
+FIT_DAYS, SCORE_DAYS, KEEP_DAYS, HOURS, TAU_B, TAU_F = 30, 14, 48, 72, 96.0, 6.0
+LEADS = [3, 6, 12, 24, 36, 48, 72]
+STATIONS = ["46086", "46025", "46047", "46069"]   # offshore buoys with wind
+LAM, WSCALE = 0.7, 0.95                            # trust in the wind forecast; forecast wind (10 m) to buoy height
+ALPHA = "".join(chr(c) for c in range(35, 127) if c != 92)   # wind.json's packing (wind.py)
+H = 3600
+
+
+def get(u, timeout=120, tries=2):
+    err = None
+    for a in range(tries):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=timeout) as r: return r.read()
+        except Exception as e:  # noqa: BLE001
+            err = e; time.sleep(3 * (a + 1))
+    raise err
+
+
+# ---------- the radar's record: 48 days of hourly maps, kept between runs ----------
+def newest_hour(ds):
+    for s in SERVERS:
+        try: return int(dt.datetime.fromisoformat(get(f"{s}/griddap/{ds}.csv?time%5B(last)%5D", 30).decode().strip().splitlines()[-1].replace("Z", "+00:00")).timestamp() // H)
+        except Exception as e:  # noqa: BLE001
+            print(f"  {s.split('/')[2]}: {e}")
+    return None
+
+
+def fetch(ds, la, lo, a, b):
+    """Hours a..b (epoch hours): (hours[n], lat, lon, u[n, y, x], v) in cm/s with NaN."""
+    iso = lambda h: dt.datetime.fromtimestamp(h * H, dt.timezone.utc).strftime("%Y-%m-%dT%H:00:00Z")
+    q = f"[({iso(a)}):1:({iso(b)})][({la[0]}):1:({la[1]})][({lo[0]}):1:({lo[1]})]"
+    raw = None
+    for s in SERVERS:
+        try: raw = get(f"{s}/griddap/{ds}.nc?water_u{q},water_v{q}".replace("[", "%5B").replace("]", "%5D"), 180); break
+        except Exception as e:  # noqa: BLE001
+            print(f"  {s.split('/')[2]}: {e}")
+    if raw is None: raise RuntimeError("no server answered")
+    with netcdf_file(io.BytesIO(raw), mmap=False) as f:
+        hrs = (np.array(f.variables["time"][:], dtype="float64") // H).astype("int64"); lat = np.array(f.variables["latitude"][:], dtype="float64"); lon = np.array(f.variables["longitude"][:], dtype="float64")
+        def var(n):
+            v = f.variables[n]; x = np.array(v[:], dtype="float32"); fill = getattr(v, "_FillValue", None)
+            if fill is not None: x[x == fill] = np.nan
+            x[np.abs(x) > 5] = np.nan   # m/s: past 10 knots is junk
+            return x * 100
+        return hrs, lat, lon, var("water_u"), var("water_v")
+
+
+def record(ds, la, lo, now_h):
+    """The cell-by-hour record ending at the radar's newest hour: (h0, lat, lon, U[T, C], V[T, C]) in cm/s, NaN where missing."""
+    path = os.path.join(IN, f"hfr_{ds}.npz"); old = None
+    try:
+        z = np.load(path); old = (int(z["h0"]), z["lat"], z["lon"], z["u"], z["v"])
+    except Exception:  # noqa: BLE001
+        pass
+    last = newest_hour(ds)
+    if last is None or last > now_h + 2: last = None
+    T = KEEP_DAYS * 24 + 1
+    end = last if last is not None else (old[0] + len(old[3]) - 1 if old else None)
+    if end is None: raise RuntimeError(f"{ds}: no radar record and no server")
+    h0 = end - T + 1; lat = lon = None; U = V = None
+    def place(hrs, la_, lo_, u, v):
+        nonlocal lat, lon, U, V
+        if U is None: lat, lon = la_, lo_; U = np.full((T, len(la_) * len(lo_)), np.nan, "float32"); V = U.copy()
+        if len(la_) != len(lat) or len(lo_) != len(lon): return   # the grid changed: start over from the downloads
+        i = hrs - h0; ok = (i >= 0) & (i < T); U[i[ok]] = u[ok].reshape(ok.sum(), -1); V[i[ok]] = v[ok].reshape(ok.sum(), -1)
+    have = h0 - 1
+    if old:
+        oh0, ola, olo, ou, ov = old; hrs = oh0 + np.arange(len(ou))
+        place(hrs, ola, olo, np.where(ou == -128, np.nan, ou.astype("float32")).reshape(len(ou), len(ola), len(olo)), np.where(ov == -128, np.nan, ov.astype("float32")).reshape(len(ov), len(ola), len(olo)))
+        have = min(end, oh0 + len(ou) - 1)
+    a = max(h0, have - 5)   # the last few hours again: the radar fills in late
+    while last is not None and a <= end:
+        b = min(a + 4 * 24 - 1, end)
+        try: place(*fetch(ds, la, lo, a, b)); print(f"  {ds}: hours {a - h0} to {b - h0} of {T - 1}", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"  {ds}: stopped at hour {a - h0} of {T - 1} ({e})"); break
+        a = b + 1
+    if U is None: raise RuntimeError(f"{ds}: nothing to work with")
+    q = lambda x: np.where(np.isfinite(x), np.clip(np.rint(x), -127, 127), -128).astype("int8")
+    os.makedirs(IN, exist_ok=True); np.savez_compressed(path, h0=h0, lat=lat, lon=lon, u=q(U), v=q(V))
+    return h0, lat, lon, U, V
+
+
+# ---------- the pieces ----------
+def design(hours):
+    cols = [np.ones_like(hours, dtype="float64")]
+    for p in TIDES: w = 2 * np.pi / p; cols += [np.cos(w * hours), np.sin(w * hours)]
+    return np.stack(cols, 1)
+
+
+def fit(A, Y, need=0.4):
+    """Least squares per cell with gaps: Y[t, c] (NaN where missing) on A[t, p] -> coef[c, p] (NaN where the cell has too few hours)."""
+    M = np.isfinite(Y); Y0 = np.where(M, Y, 0).astype("float64"); P = A.shape[1]
+    AA = (A[:, :, None] * A[:, None, :]).reshape(len(A), P * P)
+    N = (M.T.astype("float64") @ AA).reshape(-1, P, P) + 1e-6 * np.eye(P)
+    coef = np.linalg.solve(N, (Y0.T @ A)[:, :, None])[:, :, 0]
+    coef[M.sum(0) < need * len(A)] = np.nan
+    return coef
+
+
+def nanmean(a, need=1):
+    n = np.isfinite(a).sum(0); s = np.nansum(a, 0)
+    with np.errstate(invalid="ignore", divide="ignore"): m = s / n
+    m[n < need] = np.nan
+    return m
+
+
+def pieces(A, Y, t, R=None):
+    """For one component Y[T, C] with design A[T, P] (tide, plus wind columns R[T, 4] when given), fitted on the 30 days up to
+    hour index t: (coef[C, P(+4)], background[C], now-extra[C]). The forecast for hour index t+L is
+    A[t+L] @ tide coefs (+ wind) + background * exp(-L/96) + extra * exp(-L/6), with the fitted average inside the first coef."""
+    AW = A if R is None else np.concatenate([A[:len(R)], R], 1); w = slice(max(0, t - FIT_DAYS * 24 + 1), t + 1)
+    k = fit(AW[w], Y[w]); res = Y[t - 24:t + 1] - AW[t - 24:t + 1] @ k.T
+    bg = nanmean(res, 12); extra = np.nan_to_num(nanmean(res[-3:], 2) - bg)
+    return k, bg, extra
+
+
+def forecast(A, k, bg, extra, t, L, R=None):
+    """The forecast for hour index t+L from pieces made at t. R[4] = the wind numbers to use (already leaned toward now)."""
+    P = A.shape[1]; f = A[t + L] @ k[:, :P].T + bg * np.exp(-L / TAU_B) + extra * np.exp(-L / TAU_F)
+    return f if R is None else f + k[:, P:] @ R
+
+
+# ---------- wind: the offshore buoys' record, and the NWS forecast at them ----------
+def runmean(x, w, need):
+    ok = np.isfinite(x); c = np.concatenate([[0], np.cumsum(np.where(ok, x, 0))]); n = np.concatenate([[0], np.cumsum(ok)])
+    i = np.arange(len(x)) + 1; j = np.maximum(i - w, 0); cnt = n[i] - n[j]
+    with np.errstate(invalid="ignore", divide="ignore"): m = (c[i] - c[j]) / cnt
+    m[cnt < need] = np.nan
+    return m
+
+
+def buoy_wind(h0, T):
+    """{station: (lat, lon, PX[T], PY[T])}: hourly pseudo-stress (speed x wind vector, toward east/north, m2/s2), NaN where missing."""
+    a = dt.datetime.fromtimestamp(h0 * H, dt.timezone.utc)
+    q = f"station,latitude,longitude,time,WSPU,WSPV&station=~%22({'|'.join(STATIONS)})%22&time%3E={a:%Y-%m-%dT%H}:00:00Z"
+    rows = get(f"{SERVERS[0]}/tabledap/cwwcNDBCMet.csv?{q}", 240).decode().splitlines()[2:]
+    acc = {}
+    for r in rows:
+        st, la, lo, tm, wu, wv = r.split(",")
+        if wu in ("", "NaN") or wv in ("", "NaN"): continue
+        i = int(dt.datetime.fromisoformat(tm.replace("Z", "+00:00")).timestamp() // H) - h0
+        if not 0 <= i < T: continue
+        wu, wv = float(wu), float(wv); sp = (wu * wu + wv * wv) ** .5
+        x = acc.setdefault(st, [float(la), float(lo), np.zeros(T), np.zeros(T), np.zeros(T)]); x[2][i] += sp * wu; x[3][i] += sp * wv; x[4][i] += 1
+    out = {}
+    for st, (la, lo, sx, sy, n) in acc.items():
+        with np.errstate(invalid="ignore", divide="ignore"): out[st] = (la, lo, np.where(n > 0, sx / n, np.nan), np.where(n > 0, sy / n, np.nan))
+    return out
+
+
+def nws_wind(stations):
+    """The NWS wind forecast (wind.json, made earlier this run) at each station: (first hour, {station: (PX[n], PY[n])}), hourly
+    pseudo-stress at buoy height from the forecast's first frame to its last. None if there's no usable forecast."""
+    try:
+        w = json.load(open(WINDJSON)); t = np.array([dt.datetime.fromisoformat(x).timestamp() / H for x in w["t"]])
+        if dt.datetime.now(dt.timezone.utc).timestamp() / H - t[0] > 30: return None   # an old wind file isn't a forecast
+        out = {}; hrs = np.arange(int(np.ceil(t[0])), int(t[-1]) + 1)
+        for st, (la, lo) in stations.items():
+            i = int(round((lo - w["lon0"]) / w["res"])); j = int(round((la - w["lat0"]) / w["res"]))
+            if not (0 <= i < w["nx"] and 0 <= j < w["ny"]): return None
+            k = j * w["nx"] + i; u, v = [], []
+            for s, d in zip(w["s"], w["d"]):
+                a, b = ALPHA.find(s[k]), ALPHA.find(d[k])
+                if a < 0 or b < 0: u.append(np.nan); v.append(np.nan); continue
+                sp = a * 0.514444 * WSCALE; di = np.deg2rad(b * 4.0); u.append(-sp * np.sin(di)); v.append(-sp * np.cos(di))
+            u, v = np.array(u), np.array(v); ok = np.isfinite(u)
+            if ok.sum() < 8: return None
+            hu, hv = np.interp(hrs, t[ok], u[ok]), np.interp(hrs, t[ok], v[ok]); sp = np.hypot(hu, hv); out[st] = (sp * hu, sp * hv)
+        return int(hrs[0]), out
+    except Exception as e:  # noqa: BLE001
+        print(f"  no NWS wind forecast to use ({e})"); return None
+
+
+def wind_archive(fc, now_h):
+    """Forecasts as issued, kept 20 days (in/wind_fc_hist.json: {issue hour: [first hour, {station: [px, py]}]}), for the scoring."""
+    path = os.path.join(IN, "wind_fc_hist.json")
+    try: hist = json.load(open(path))
+    except Exception:  # noqa: BLE001
+        hist = {}
+    if fc:
+        f0, by = fc; n = HOURS + 30
+        hist[str(now_h)] = [f0, {st: [[round(float(x), 2) for x in px[:n]], [round(float(x), 2) for x in py[:n]]] for st, (px, py) in by.items()}]
+    hist = {k: v for k, v in hist.items() if now_h - int(k) <= 20 * 24}
+    # one every 3 hours is plenty
+    keep, lastk = {}, None
+    for k in sorted(hist, key=int):
+        if lastk is None or int(k) - lastk >= 3 or int(k) == now_h: keep[k] = hist[k]; lastk = int(k)
+    os.makedirs(IN, exist_ok=True); json.dump(keep, open(path, "w"))
+    return keep
+
+
+class Wind:
+    """Each outer cell answers to its nearest buoy. reg(g, t0, t) = the four wind numbers (last 6 h and last 24 h of pseudo-stress,
+    east and north) at hour index t as known at t0: measured through t0, forecast after."""
+    def __init__(self, obs, h0, T, clat, clon):
+        self.names = [s for s in STATIONS if s in obs]; self.h0, self.T = h0, T
+        la = np.array([obs[s][0] for s in self.names]); lo = np.array([obs[s][1] for s in self.names])
+        self.grp = np.argmin(np.hypot((clat[:, None] - la[None]) * 60, (clon[:, None] - lo[None]) * 50), 1)
+        self.px, self.py = [], []
+        for g in range(len(self.names)):   # holes filled from the next nearest buoy, then by carrying the last value
+            px, py = obs[self.names[g]][2].copy(), obs[self.names[g]][3].copy()
+            for alt in np.argsort(np.hypot((la - la[g]) * 60, (lo - lo[g]) * 50))[1:]:
+                hole = ~np.isfinite(px); px[hole], py[hole] = obs[self.names[alt]][2][hole], obs[self.names[alt]][3][hole]
+            for x in (px, py):
+                ok = np.isfinite(x)
+                if ok.any(): idx = np.maximum.accumulate(np.where(ok, np.arange(len(x)), 0)); x[:] = np.where(ok | (idx > 0), x[idx], x[ok][0])
+                else: x[:] = 0
+            self.px.append(px); self.py.append(py)
+        self.R = [np.stack([runmean(px, 6, 1), runmean(py, 6, 1), runmean(px, 24, 1), runmean(py, 24, 1)], 1) for px, py in zip(self.px, self.py)]   # measured, every hour
+
+    def reg(self, g, t0, t, fc):
+        """fc = (first hour, {station: (px, py)}) as issued near t0, or None (then the wind now is carried)."""
+        if t <= t0 or not fc: return self.R[g][min(t, t0)]
+        f0, by = fc; fx, fy = by[self.names[g]]
+        def at(i):   # hour index i: measured through t0, forecast after (carried from its ends where it doesn't reach)
+            if i <= t0: return self.px[g][i], self.py[g][i]
+            j = min(max(i + self.h0 - f0, 0), len(fx) - 1); return fx[j], fy[j]
+        xs = [at(i) for i in range(t - 23, t + 1)]
+        m6 = np.mean(xs[-6:], 0); m24 = np.mean(xs, 0)
+        return LAM * np.array([m6[0], m6[1], m24[0], m24[1]]) + (1 - LAM) * self.R[g][t0]
+
+
+# ---------- the daily score: forecasts re-made over the last two weeks, against what the radar then measured ----------
+def along(u, v): r = np.deg2rad(UPHILL); return u * np.sin(r) + v * np.cos(r)
+
+
+def score(A, U, V, mask, wind=None, archive=None):
+    """{lead: {dir, hold, rms, n}} over cells in mask; with wind (and forecasts as issued in archive) for the wind variant.
+    dir = of the cells where forecast and radar both run 3 cm/s or more along the coast, how often the forecast has the way right;
+    hold = the same for the newest 3-hour reading held still."""
+    T = len(U); cells = np.where(mask)[0]; acc = {L: np.zeros(7) for L in LEADS}; made = 0
+    Uc, Vc = U[:, cells], V[:, cells]; fits = {}
+    for t0 in range(T - 1 - SCORE_DAYS * 24, T - 1 - 3, 6):
+        fc = None
+        if wind is not None:
+            keys = [int(k) for k in (archive or {}) if 0 <= (t0 + wind.h0) - int(k) <= 4]
+            if not keys: continue
+            f0, by = archive[str(max(keys))]; fc = (f0, {st: (np.array(x[0]), np.array(x[1])) for st, x in by.items()})
+        day = t0 // 24
+        if day not in fits:   # the fit: once a day, from the 30 days before it
+            tf = day * 24 - 1; fits = {day: {}}
+            if wind is None: fits[day][None] = (tf, np.arange(len(cells)), pieces(A, Uc, tf), pieces(A, Vc, tf))
+            else:
+                for g in np.unique(wind.grp[cells]):
+                    idx = np.where(wind.grp[cells] == g)[0]; fits[day][g] = (tf, idx, pieces(A, Uc[:, idx], tf, wind.R[g]), pieces(A, Vc[:, idx], tf, wind.R[g]))
+        made += 1; start = []   # per group: the day's tide (and wind) fit, with the background and "now" from the start hour itself
+        for g, (tf, idx, (ku, _, _), (kv, _, _)) in fits[day].items():
+            R = None if g is None else wind.R[g]; AW = A if R is None else np.concatenate([A[:len(R)], R], 1)
+            ru, rv = Uc[t0 - 24:t0 + 1][:, idx] - AW[t0 - 24:t0 + 1] @ ku.T, Vc[t0 - 24:t0 + 1][:, idx] - AW[t0 - 24:t0 + 1] @ kv.T
+            bu, bv = nanmean(ru, 12), nanmean(rv, 12); start.append((g, idx, ku, kv, bu, bv, np.nan_to_num(nanmean(ru[-3:], 2) - bu), np.nan_to_num(nanmean(rv[-3:], 2) - bv)))
+        for L in LEADS:
+            t = t0 + L
+            if t + 1 >= T: continue
+            fu, fv = np.full(len(cells), np.nan), np.full(len(cells), np.nan)
+            for g, idx, ku, kv, bu, bv, eu, ev in start:
+                Rf = None if g is None else wind.reg(g, t0, t, fc)
+                fu[idx], fv[idx] = forecast(A, ku, bu, eu, t0, L, Rf), forecast(A, kv, bv, ev, t0, L, Rf)
+            ou, ov = nanmean(Uc[t - 1:t + 2], 2), nanmean(Vc[t - 1:t + 2], 2); hu, hv = nanmean(Uc[t0 - 2:t0 + 1], 2), nanmean(Vc[t0 - 2:t0 + 1], 2)
+            ok = np.isfinite(ou) & np.isfinite(fu) & np.isfinite(hu)
+            if not ok.any(): continue
+            oa, fa, ha = along(ou, ov)[ok], along(fu, fv)[ok], along(hu, hv)[ok]
+            both = (np.abs(oa) >= 3) & (np.abs(fa) >= 3); hb = (np.abs(oa) >= 3) & (np.abs(ha) >= 3)
+            acc[L] += [ok.sum(), ((fu - ou)[ok] ** 2 + (fv - ov)[ok] ** 2).sum(), both.sum(), (np.sign(oa[both]) == np.sign(fa[both])).sum(), hb.sum(), (np.sign(oa[hb]) == np.sign(ha[hb])).sum(), ((hu - ou)[ok] ** 2 + (hv - ov)[ok] ** 2).sum()]
+    out = {}
+    for L in LEADS:
+        n, se, both, agree, hb, hagree, hse = acc[L]
+        if both >= 200: out[str(L)] = {"dir": round(100 * agree / both, 1), "hold": round(100 * hagree / max(hb, 1), 1), "rms": round(float((se / n) ** .5), 1), "holdRms": round(float((hse / n) ** .5), 1), "n": int(both)}
+    return out, made
+
+
+def b64(a): return base64.b64encode(a.astype("int8").tobytes()).decode()
+
+
+def main():
+    now_h = int(dt.datetime.now(dt.timezone.utc).timestamp() // H); grids, scores, t0s = [], {}, []
+    wind_ok = True
+    for name, ds, la, lo in GRIDS:
+        h0, lat, lon, U, V = record(ds, la, lo, now_h); T = len(U)
+        filled = np.isfinite(U).any(1); t = int(np.where(filled)[0].max())          # the newest hour with any radar
+        if now_h - (h0 + t) > 18: raise RuntimeError(f"{name}: the radar's newest hour is {now_h - (h0 + t)} hours old")
+        U, V = U[:t + 1], V[:t + 1]; T = t + 1
+        if T < (FIT_DAYS + 1) * 24: raise RuntimeError(f"{name}: only {T // 24} days of record so far")
+        hours = (h0 + np.arange(T + HOURS + 1)).astype("float64"); A = design(hours)   # phases counted from 1970, so the phone can use the clock
+        LA, LO = np.meshgrid(lat, lon, indexing="ij"); LA, LO = LA.ravel(), LO.ravel()
+        seen = np.isfinite(U[-FIT_DAYS * 24:]).mean(0) >= 0.4
+        outer = seen & ~((LA >= NEAR[0]) & (LA <= NEAR[1]) & (LO >= NEAR[2]) & (LO <= NEAR[3])) if name == "6 km" else np.zeros(len(LA), bool)
+        ku, bu, eu = pieces(A, U, t); kv, bv, ev = pieces(A, V, t)
+        sc, made = score(A, U, V, seen & ~outer if name == "6 km" else seen); zone = "near" if name == "2 km" else "mid"
+        scores[zone] = {**sc, "starts": made}; print(f"{name}: {int(seen.sum())} cells; {zone} " + ", ".join(f"{L}h {sc[str(L)]['dir']}% (held {sc[str(L)]['hold']}%)" for L in LEADS if str(L) in sc), flush=True)
+        g = {"name": name, "lat0": float(lat[0]), "lon0": float(lon[0]), "dlat": float(lat[1] - lat[0]), "dlon": float(lon[1] - lon[0]), "ny": len(lat), "nx": len(lon)}
+        P = A.shape[1]; pack = np.zeros((len(LA), 26), "float64")
+        ok = seen & np.isfinite(ku[:, 0]) & np.isfinite(kv[:, 0]) & np.isfinite(bu) & np.isfinite(bv)
+        # per cell: [mean, background, now-extra, 10 tide numbers] for east, then north. cm/s; tide numbers in half cm/s
+        for o, (k, b, e) in ((0, (ku, bu, eu)), (13, (kv, bv, ev))):
+            pack[:, o] = k[:, 0]; pack[:, o + 1] = b; pack[:, o + 2] = e; pack[:, o + 3:o + 13] = k[:, 1:P] * 2
+        wg = None
+        if name == "6 km" and outer.sum() >= 30:
+            try:
+                obs = buoy_wind(h0, T); wind = Wind(obs, h0, T, LA, LO) if len(obs) >= 2 else None
+                if wind is None: raise RuntimeError("too few buoys reporting wind")
+                fc = nws_wind({s: (obs[s][0], obs[s][1]) for s in wind.names}); arch = wind_archive(fc, now_h)
+                plain, _ = score(A, U, V, outer); withw, wmade = score(A, U, V, outer, wind, arch)
+                scores["outer"] = {**plain, "starts": made}
+                if wmade >= 20 and withw:   # enough forecasts-as-issued on file to judge the wind part here
+                    better = np.mean([withw[L]["dir"] - plain[L]["dir"] for L in withw if L in plain and int(L) >= 12] or [0])
+                    print(f"  outer waters with wind, scored on {wmade} starts: {better:+.1f} points on the way the water runs from 12 hours on")
+                    if better < -1: wind_ok = False
+                    else: scores["outer"] = {**withw, "starts": wmade, "wind": True}
+                if fc is None: wind_ok = False
+                print(f"  outer {int(outer.sum())} cells: " + ", ".join(f"{L}h {scores['outer'][str(L)]['dir']}%" for L in LEADS if str(L) in scores["outer"]) + ("" if wind_ok else " (wind part off this run)"))
+                if wind_ok:
+                    gains = np.zeros((len(LA), 8)); grp = np.zeros(len(LA), "int8"); W = []
+                    for gi in range(len(wind.names)):
+                        idx = np.where(outer & (wind.grp == gi))[0]
+                        if len(idx):
+                            (k1, b1, e1), (k2, b2, e2) = pieces(A, U[:, idx], t, wind.R[gi]), pieces(A, V[:, idx], t, wind.R[gi])
+                            good = np.isfinite(k1[:, 0]) & np.isfinite(k2[:, 0]) & np.isfinite(b1) & np.isfinite(b2); idx = idx[good]
+                            for o, (k, b, e) in ((0, (k1, b1, e1)), (13, (k2, b2, e2))):
+                                pack[idx, o] = k[good, 0]; pack[idx, o + 1] = b[good]; pack[idx, o + 2] = e[good]; pack[idx, o + 3:o + 13] = k[good, 1:P] * 2
+                            gains[idx, :4] = k1[good, P:]; gains[idx, 4:] = k2[good, P:]; grp[idx] = gi + 1; ok[idx] = True
+                        W.append([[round(float(x), 2) for x in wind.reg(gi, t, t + L, fc)] for L in range(HOURS + 1)])
+                    print(f"  wind answers: biggest {np.abs(gains).max():.2f} cm/s per m2/s2, typical {np.median(np.abs(gains[grp > 0])):.2f}")
+                    wg = {"names": wind.names, "w": W, "gq": 0.01, "g": b64(np.clip(np.rint(gains / 0.01), -127, 127)), "grp": b64(grp)}
+            except Exception as e:  # noqa: BLE001
+                print(f"  outer waters: no wind part this run ({e})"); scores.setdefault("outer", scores["mid"]); wg = None
+        elif name == "6 km": scores["outer"] = scores["mid"]
+        pack[~ok] = 0; q = np.clip(np.rint(pack), -127, 127); q[~ok, 0] = -128   # -128 in the first slot = no forecast in this cell
+        g["p"] = b64(q); g["cells"] = int(ok.sum())
+        if wg: g["wind"] = wg
+        grids.append(g); t0s.append(h0 + t)
+    iso = lambda h: dt.datetime.fromtimestamp(h * H, dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+    out = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "t0": iso(min(t0s)), "t0h": int(min(t0s)), "hours": HOURS, "per": TIDES, "tauB": TAU_B, "tauF": TAU_F,
+           "uphill": UPHILL, "leads": LEADS, "box": list(NEAR), "score": scores, "scoreDays": SCORE_DAYS, "grids": grids,
+           "src": "Made from the last 30 days of NOAA/Scripps HF radar (steady tide + background + what the water is doing now)" + ("; outer waters also use the NWS wind forecast" if any("wind" in g for g in grids) else "")}
+    for g, h in zip(grids, t0s): g["t0h"] = int(h)
+    json.dump(out, open(OUT, "w"), separators=(",", ":"))
+    print(f"wrote curfc.json: {os.path.getsize(OUT) // 1024} KB, from {out['t0']}")
+
+
+def keep_live():
+    """No new forecast: the one on the live site carries on if it's still young enough to be useful."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if "/" not in repo: return False
+    owner, name = repo.split("/", 1)
+    try:
+        raw = get(f"https://{owner.lower()}.github.io/{name}/data/curfc.json", 60, 1); d = json.loads(raw)
+        if time.time() / H - d["t0h"] > 40: return False
+        open(OUT, "wb").write(raw); return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+if __name__ == "__main__":
+    try: main()
+    except Exception as e:  # noqa: BLE001
+        print(f"::warning::No new current forecast this run ({e}); " + ("the last good one stays." if keep_live() else "none to fall back on, so the app shows readings only."))
+        sys.exit(0)
