@@ -14,6 +14,14 @@ rows from the south, west to east, so gzip squeezes the smooth fields hard. Unit
 in 4-degree steps; w = significant wave height in half feet; r = chance of rain in the 12 hours around the frame, in 2% steps;
 x = 1-3 for patchy fog, areas of fog, widespread or dense fog, plus 4 when thunderstorms are possible.
 
+Baja (since v0.16): a second, coarser grid ("far": every 1/4 degree, 22-30 N, 118.75-109 W) down past Cabo, with its own
+frame times. South of the border the same NDFD grids are made by the NWS's National Hurricane Center (its offshore forecasters
+cover Mexico's Pacific waters and the Gulf of California); they carry wind, gusts and seas but no rain chance or fog.
+
+Time budget (a run that NWS slowness killed from outside once left the app with no wind at all): the NWS requests get a fixed
+number of seconds; whatever hasn't come back by then counts as missing. A grid short of data falls back to the last good copy,
+kept in pipeline/in (it rides from run to run) and on the live site, as long as it still reaches a day ahead.
+
 Wave period and direction (p, q) come from NOAA's WaveWatch III wave model (the global 0.5-degree run, hourly to about 6 days
 out), served by PacIOOS's ERDDAP, because the NDFD has wave height only. They're interpolated onto the same grid and kept only
 where the NWS forecasts seas, so the height stays the NWS forecaster's and the model adds how long and from where:
@@ -22,12 +30,16 @@ the file goes out without them and the app shows height alone.
 """
 import bisect, datetime as dt, json, math, os, sys, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 
 OUT = "../web/data/wind.json"
 API = "https://digital.weather.gov/xml/sample_products/browser_interface/ndfdXMLclient.php"
 UA = "socal-fish-charts (github.com/kylenelson-Git/socal-fish-charts)"
 LAT0, LON0, RES, NY, NX = 29.875, -120.5, 0.125, 36, 43   # the map's bounds (29.9-34.1 N, 120.3-115.4 W) plus a cell
+FAR = (22.0, -118.75, 0.25, 33, 40)                          # Baja: 22-30 N, 118.75-109 W (lat0, lon0, res, ny, nx)
+LAST = "in/wind_last.json"                                    # the last good file, kept between runs (the actions cache)
+BUDGET = float(os.environ.get("WIND_BUDGET", "190"))         # seconds for the NWS requests, main grid; Baja gets what's left of BUDGET_ALL
+BUDGET_ALL = float(os.environ.get("WIND_BUDGET_ALL", "330"))
 CHUNK = 100
 ELEMENTS = "wspd=wspd&wdir=wdir&wgust=wgust&waveh=waveh&pop12=pop12&wx=wx"
 HOURS = [3 * i for i in range(25)] + [72 + 6 * i for i in range(1, 9)]
@@ -177,12 +189,12 @@ def x_at(seq, t):
 
 
 WW3 = "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ww3_global.csv"
-WLAT0, WLON0, WRES = 29.5, 239.5, 0.5   # the model's nodes that cover the map, longitude 0-360 east
-WNY, WNX = 11, 12
+WLAT0, WLON0, WRES = 21.5, 239.5, 0.5   # the model's nodes that cover the map and Baja, longitude 0-360 east
+WNY, WNX = 27, 25
 
 
-def waves(frames, pts, seas):
-    """Peak wave period (s) and direction (degrees FROM) at each point and frame, or None. seas[f][k] is the NDFD seas character."""
+def ww3(frames):
+    """WaveWatch III at its nodes over the map and Baja: {time: {(j, i): (period, direction)}}, or None."""
     t0 = frames[0].strftime("%Y-%m-%dT%H:00:00Z")
     sel = f"[({t0}):3:last][(0.0)][({WLAT0}):1:({WLAT0 + WRES * (WNY - 1)})][({WLON0}):1:({WLON0 + WRES * (WNX - 1)})]"
     url = WW3 + "?" + urllib.parse.quote(f"Tper{sel},Tdir{sel}", safe="[]():,=")
@@ -209,9 +221,14 @@ def waves(frames, pts, seas):
                 nb = [g[(j + dj, i + di)] for dj in (-1, 0, 1) for di in (-1, 0, 1) if (j + dj, i + di) in g]
                 if nb: add[(j, i)] = (sum(v[0] for v in nb) / len(nb), circ([v[1] for v in nb]))
         g.update(add)
+    return grid
+
+
+def waves(grid, frames, pts, seas):
+    """Peak wave period (s) and direction (degrees FROM) at each point and frame. seas[f][k] is the NDFD seas character."""
     per, dirs = [], []
     for f, fr in enumerate(frames):
-        g = grid.get(fr.strftime("%Y-%m-%dT%H:00:00Z"))
+        g = grid.get(fr.strftime("%Y-%m-%dT%H:00:00Z")) if grid else None
         rp, rd = [], []
         for k, (lat, lon) in enumerate(pts):
             if not g or seas[f][k] == "!": rp.append(None); rd.append(None); continue
@@ -246,64 +263,125 @@ def live_copy():
         return None
 
 
-def main():
-    now = dt.datetime.now(dt.timezone.utc)
-    pts = [(LAT0 + RES * j, LON0 + RES * i) for j in range(NY) for i in range(NX)]
+def grid_pts(lat0, lon0, res, ny, nx): return [(lat0 + res * j, lon0 + res * i) for j in range(ny) for i in range(nx)]
+
+
+def fetch_all(pts, ex, deadline):
+    """NDFD records for the points, asked in chunks of 100 at once (4 at a time). Chunks not back by the deadline count as missing."""
     chunks = [pts[k:k + CHUNK] for k in range(0, len(pts), CHUNK)]
-    try:
-        with ThreadPoolExecutor(4) as ex: recs = [r for part in ex.map(lambda c: parse(fetch(c), c), chunks) for r in part]
-        have = sum(1 for r in recs if r and r.get("s") and r["s"][0])
-        if have < .7 * len(pts): raise ValueError(f"wind at only {have} of {len(pts)} points")
-    except Exception as e:  # noqa: BLE001
-        print(f"wind: NWS forecast unavailable ({e})")
-        old = live_copy()
-        if old:
-            d = json.loads(old)
-            if dt.datetime.fromisoformat(d["t"][-1]) > now + dt.timedelta(hours=24):
-                open(OUT, "wb").write(old); print("wind: kept the last good copy from the live site"); return
-        sys.exit(1)
-    t0 = now.replace(minute=0, second=0, microsecond=0)
-    frames = [t0 + h * H for h in HOURS]
-    try:
-        up = upwelling(recs, t0)
-        print(f"upwelling outlook: {up}")
-    except Exception as e:  # noqa: BLE001
-        up = None; print(f"::warning::Upwelling outlook failed ({e})")
-    out = {k: [] for k in "sgdwrx"}
+    futs = {ex.submit(lambda c: parse(fetch(c), c), c): n for n, c in enumerate(chunks)}
+    done, late = wait(futs, timeout=max(1.0, deadline - time.time()))
+    recs = [None] * len(pts)
+    for fu in done:
+        n = futs[fu]
+        try: part = fu.result()
+        except Exception as e:  # noqa: BLE001
+            print(f"wind: chunk {n + 1} of {len(chunks)} failed ({str(e)[:120]})"); continue
+        recs[n * CHUNK:n * CHUNK + len(part)] = part
+    for fu in late: fu.cancel()
+    if late: print(f"wind: {len(late)} of {len(chunks)} requests still out at the deadline")
+    return recs
+
+
+def pack(recs, frames, keys):
+    out = {k: [] for k in keys}
     for f in frames:
-        t = f.timestamp()
-        row = {k: [] for k in "sgdwrx"}
+        t = f.timestamp(); row = {k: [] for k in keys}
         for r in recs:
             r = r or {}
-            row["s"].append(ch(at(r["s"], t) if "s" in r else None))
-            row["g"].append(ch(at(r["g"], t) if "g" in r else None))
-            d = at(r["d"], t, angle=True) if "d" in r else None
-            row["d"].append("!" if d is None else ALPHA[round(d / 4) % 90])
-            row["w"].append(ch(at(r["w"], t) if "w" in r else None, 2))
-            row["r"].append(ch(rain_at(r["r"], t) if "r" in r else None, .5))
-            row["x"].append(ch(x_at(r["x"], t) if "x" in r else None))
+            if "s" in row: row["s"].append(ch(at(r["s"], t) if "s" in r else None))
+            if "g" in row: row["g"].append(ch(at(r["g"], t) if "g" in r else None))
+            if "d" in row: d = at(r["d"], t, angle=True) if "d" in r else None; row["d"].append("!" if d is None else ALPHA[round(d / 4) % 90])
+            if "w" in row: row["w"].append(ch(at(r["w"], t) if "w" in r else None, 2))
+            if "r" in row: row["r"].append(ch(rain_at(r["r"], t) if "r" in r else None, .5))
+            if "x" in row: row["x"].append(ch(x_at(r["x"], t) if "x" in r else None))
         for k in out: out[k].append("".join(row[k]))
+    return out
+
+
+def last_good(now):
+    """The newest earlier wind.json that still reaches a day ahead: the one kept in pipeline/in, else the live site's."""
+    best = None
+    for src, raw in (("kept copy", open(LAST, "rb").read() if os.path.exists(LAST) else None), ("live site", None)):
+        if src == "live site": raw = live_copy()
+        if not raw: continue
+        try:
+            d = json.loads(raw)
+            if dt.datetime.fromisoformat(d["t"][-1]) > now + dt.timedelta(hours=24) and (best is None or d["built"] > best[1]["built"]): best = (src, d)
+        except Exception:  # noqa: BLE001
+            continue
+    return best
+
+
+def main():
+    t_start = time.time(); now = dt.datetime.now(dt.timezone.utc)
+    t0 = now.replace(minute=0, second=0, microsecond=0)
+    frames = [t0 + h * H for h in HOURS]
+    pts = grid_pts(LAT0, LON0, RES, NY, NX); fpts = grid_pts(*FAR)
+    ex = ThreadPoolExecutor(4)
+    recs = fetch_all(pts, ex, t_start + BUDGET)
+    have = sum(1 for r in recs if r and r.get("s") and r["s"][0])
+    old = None
+    if have < .7 * len(pts):
+        print(f"wind: NWS forecast at only {have} of {len(pts)} points")
+        old = last_good(now)
+        if old:
+            src, d = old; d.pop("far", None) if "far" in d and dt.datetime.fromisoformat(d["far"]["t"][-1]) < now + dt.timedelta(hours=24) else None
+            json.dump(d, open(OUT, "w"), separators=(",", ":")); print(f"wind: kept the last good copy ({src}, built {d['built']})")
+            os._exit(0)   # (requests still hanging in their threads must not hold the step open)
+        print("::warning::wind: no NWS forecast and no good copy to fall back on"); os._exit(1)
+    try:
+        up = upwelling(recs, t0); print(f"upwelling outlook: {up}")
+    except Exception as e:  # noqa: BLE001
+        up = None; print(f"::warning::Upwelling outlook failed ({e})")
+    out = pack(recs, frames, "sgdwrx")
+    # Baja: the same forecast from the NHC's offshore grids, with whatever time is left
+    far = None
+    left = t_start + BUDGET_ALL - 70 - time.time()   # (70 s kept for the wave model and writing)
+    if left > 40:
+        frecs = fetch_all(fpts, ex, time.time() + left); fhave = sum(1 for r in frecs if r and r.get("s") and r["s"][0])
+        if fhave >= .5 * len(fpts):
+            far = {"lat0": FAR[0], "lon0": FAR[1], "res": FAR[2], "ny": FAR[3], "nx": FAR[4], "t": [f.isoformat(timespec="seconds") for f in frames], **pack(frecs, frames, "sgdw")}
+            print(f"wind, Baja: {fhave} of {len(fpts)} points")
+        else: print(f"wind, Baja: forecast at only {fhave} of {len(fpts)} points")
+    else: print("wind, Baja: no time left this run")
+    if far is None:   # the last good Baja grid, if it still reaches a day ahead (it keeps its own frame times)
+        lg = last_good(now); fo = lg and lg[1].get("far")
+        if fo and dt.datetime.fromisoformat(fo["t"][-1]) > now + dt.timedelta(hours=24): far = fo; print(f"wind, Baja: kept the last good grid ({lg[0]})")
+    ex.shutdown(wait=False, cancel_futures=True)
     wsrc = None
     try:
-        wv = waves(frames, pts, out["w"])
-        if wv:
+        grid = ww3(frames)
+        if grid:
+            wv = waves(grid, frames, pts, out["w"])
             out["p"] = ["".join(ch(v, 2) for v in row) for row in wv[0]]
             out["q"] = ["".join("!" if d is None else ALPHA[round(d / 4) % 90] for d in row) for row in wv[1]]
+            if far is not None and far["t"][0] == frames[0].isoformat(timespec="seconds"):
+                fw = waves(grid, frames, fpts, far["w"])
+                far["p"] = ["".join(ch(v, 2) for v in row) for row in fw[0]]
+                far["q"] = ["".join("!" if d is None else ALPHA[round(d / 4) % 90] for d in row) for row in fw[1]]
             wsrc = "NOAA WaveWatch III (global, 0.5°), from PacIOOS ERDDAP"
-            have = sum(c != "!" for c in out["p"][0]); print(f"waves: period and direction at {have} points in the first frame")
+            print(f"waves: period and direction at {sum(c != '!' for c in out['p'][0])} points in the first frame")
         else: print("::warning::Wave period and direction unavailable (WaveWatch III); wind.json goes out without them")
     except Exception as e:  # noqa: BLE001
         print(f"::warning::Wave period and direction failed ({e}); wind.json goes out without them")
     # drop frames past the end of the forecast (no wind anywhere)
     keep = [i for i in range(len(frames)) if sum(c != "!" for c in out["s"][i]) > .5 * len(pts)]
     frames = [frames[i] for i in keep]; out = {k: [v[i] for i in keep] for k, v in out.items()}
+    if far is not None and far["t"][0] == t0.isoformat(timespec="seconds"):
+        fk = [i for i in range(len(far["t"])) if sum(c != "!" for c in far["s"][i]) > .3 * len(fpts)]
+        far = {**{k: v for k, v in far.items() if not isinstance(v, list)}, "t": [far["t"][i] for i in fk], **{k: [far[k][i] for i in fk] for k in far if isinstance(far[k], list) and k != "t"}}
     res = {"built": now.isoformat(timespec="seconds"), "src": "National Weather Service gridded forecast (NDFD)",
            **({"wsrc": wsrc} if wsrc else {}), **({"up": up} if up else {}),
-           "lat0": LAT0, "lon0": LON0, "res": RES, "nx": NX, "ny": NY, "t": [f.isoformat(timespec="seconds") for f in frames], **out}
+           "lat0": LAT0, "lon0": LON0, "res": RES, "nx": NX, "ny": NY, "t": [f.isoformat(timespec="seconds") for f in frames], **out,
+           **({"far": far} if far else {})}
     json.dump(res, open(OUT, "w"), separators=(",", ":"))
-    sea = sum(c != "!" for c in out["w"][0]); top = max(ALPHA.index(c) for s in out["s"] for c in s if c != "!")
+    os.makedirs("in", exist_ok=True); json.dump(res, open(LAST, "w"), separators=(",", ":"))
+    sea = sum(c != "!" for c in out["w"][0]); top = max(ALPHA.index(c) for s_ in out["s"] for c in s_ if c != "!")
     print(f"wind.json: {NX}x{NY} grid, {len(frames)} frames to {frames[-1]:%a %H:%M} UTC, waves at {sea} points, "
-          f"strongest sustained wind {top} kn, {os.path.getsize(OUT) // 1024} KB")
+          f"strongest sustained wind {top} kn{f', Baja {FAR[4]}x{FAR[3]}, {len(far[chr(116)])} frames' if far else ', no Baja grid'}, "
+          f"{os.path.getsize(OUT) // 1024} KB, {time.time() - t_start:.0f} s")
+    os._exit(0)
 
 
 if __name__ == "__main__":

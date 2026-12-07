@@ -88,8 +88,13 @@ def check_wind(d, live=False):
     seas = max((WIND_CHARS.index(c) for f in d["w"] for c in f if c != "!"), default=0) / 2
     if seas > 40: bad.append(f"{seas:.0f} ft seas somewhere")
     end = dt.datetime.fromisoformat(d["t"][-1])
-    if end < dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=24 if live else 48): bad.append(f"forecast ends {d['t'][-1]}")
-    if hours_old(d["built"]) > (30 if live else 3): bad.append(f"built {d['built']}")
+    if end < dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=24 if live else 36): bad.append(f"forecast ends {d['t'][-1]}")
+    if hours_old(d["built"]) > 30: bad.append(f"built {d['built']}")   # (a run that couldn't reach the NWS ships its kept copy: fine while it reaches ahead)
+    f = d.get("far")
+    if f:   # Baja (v0.16): its own grid and frame times
+        fn, fT = f["nx"] * f["ny"], len(f.get("t") or [])
+        if fT < 9 or any(len(f.get(k) or []) != fT or any(len(x) != fn for x in f[k]) for k in "sgdw"): bad.append("the Baja grid is the wrong size")
+        elif max((WIND_CHARS.index(c) for x in f["s"] for c in x if c != "!"), default=0) > 90: bad.append("Baja wind out of range")
     return bad
 
 
