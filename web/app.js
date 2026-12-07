@@ -456,8 +456,12 @@ function fillDepth(t, g, z, temps, c) {
   if (relief) { const lat = c ? map.unproject([(c.x + .5) * 256, (c.y + .5) * 256], z).lat : 33;
     SG = dequant(g, z >= 15 ? 6 : z >= 14 ? 4 : z >= 12 ? 2 : 1); HS = shadeF(SG, pxMeters(z, lat), reliefZf(z)); }
   const lightAt = (sx, sy) => {   // the hillshade between grid cells; the shore (no shade) counts as flat
-    const fx = Math.min(254.999, Math.max(0, sx - .5)), fy = Math.min(254.999, Math.max(0, sy - .5)), x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0;
-    let s = 0, w = 0; for (const [dx, dy, ww] of [[0, 0, (1 - tx) * (1 - ty)], [1, 0, tx * (1 - ty)], [0, 1, (1 - tx) * ty], [1, 1, tx * ty]]) { const v = HS[(y0 + dy) * 256 + x0 + dx]; if (v === v) { s += v * ww; w += ww; } }
+    // (unrolled: this runs for every screen pixel, and the old loop built five little arrays each time)
+    const fx = Math.min(254.999, Math.max(0, sx - .5)), fy = Math.min(254.999, Math.max(0, sy - .5)), x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0, k = y0 * 256 + x0;
+    let s = 0, w = 0, v = HS[k], ww = (1 - tx) * (1 - ty); if (v === v) { s += v * ww; w += ww; }
+    v = HS[k + 1]; ww = tx * (1 - ty); if (v === v) { s += v * ww; w += ww; }
+    v = HS[k + 256]; ww = (1 - tx) * ty; if (v === v) { s += v * ww; w += ww; }
+    v = HS[k + 257]; ww = tx * ty; if (v === v) { s += v * ww; w += ww; }
     return w > 0 ? s / w : .707; };
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax), sh = S.dShallowFt;
   let Rs = null;
