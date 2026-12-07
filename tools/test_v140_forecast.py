@@ -89,7 +89,7 @@ async def run():
         k, lat, lon = a_cell(g2); await tap(pg, lat, lon)
         rd = await pg.evaluate("(() => { const b = document.querySelector('#rdCur .fcbox'); return b ? { cells: [...b.querySelectorAll('.fcc')].map(c => c.textContent.replace(/\\s+/g, ' ').trim()), kn: [...b.querySelectorAll('.fcc em')].every(e => /^\\d\\.\\d kn$/.test(e.textContent)), note: b.querySelector('.fcturn').textContent + ' ' + b.querySelector('.fine').textContent, w: b.getBoundingClientRect().width, over: [...b.querySelectorAll('.fcc')].some(c => c.scrollWidth > c.clientWidth + 1) } : null; })()")
         check("readout_strip", rd and len(rd["cells"]) >= 5 and rd["kn"] and not rd["over"], rd)
-        check("readout_says_when_and_how_sure", rd and ("Turns " in rd["note"] or "Holds " in rd["note"]) and "times in 10" in rd["note"] and "% of the time" in rd["note"] and "last 14 days" in rd["note"], rd and rd["note"])
+        check("readout_says_when_and_how_sure", rd and ("Turns " in rd["note"] or "No turn " in rd["note"] or "Little current" in rd["note"]) and "times in 10" in rd["note"] and "% of the time" in rd["note"] and "last 14 days" in rd["note"], rd and rd["note"])
         await pg.screenshot(path="/tmp/v140_fc_readout.png")
         # Today
         await pg.evaluate("document.querySelector('#readout').hidden || document.querySelector('#readout .x, #rdClose') && document.querySelector('#readout .x, #rdClose').click()")

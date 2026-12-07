@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.15.1';
+const VERSION = '0.15.2';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -795,9 +795,11 @@ function fcStrip(lat, lon) {
   const row = cells.map(c => `<span class="fcc ${cls(c.d)}"><small><span>${esc(wd(c.t))}</span><span>${esc(fmtClock.format(new Date(c.t)).replace(':00', ''))}</span></small>${c.d.word === 'Slack' ? '<i aria-hidden="true">·</i>' : `<i style="transform:rotate(${Math.round(c.d.dir)}deg)" aria-hidden="true">↑</i>`}<b>${c.d.word === 'Slack' ? 'Slack' : c.d.word === 'Cross-current' ? 'Cross' : c.d.along > 0 ? 'Up' : 'Down'}</b><em>${c.d.kn.toFixed(1)} kn</em></span>`).join('');
   // when it turns: the first hour the water runs the other way along the coast and stays that way 3 hours
   let turn = ''; const al = []; for (let h = 0; h <= 48; h++) { const f = fcAt(lat, lon, now + h * 36e5); al.push(f ? curDesc(f).along : null); }
-  const s0 = al.find(a => a != null && Math.abs(a) >= .1);
-  if (s0 != null) { let at = -1; for (let h = 1; h + 2 < al.length; h++) if ([0, 1, 2].every(k => al[h + k] != null && Math.abs(al[h + k]) >= .1 && Math.sign(al[h + k]) !== Math.sign(s0))) { at = h; break; }
-    turn = at > 0 ? `Turns ${s0 > 0 ? 'downhill' : 'uphill'} about ${fcDay(now + at * 36e5)}.` : `Holds ${s0 > 0 ? 'uphill' : 'downhill'} through ${new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'America/Los_Angeles' }).format(new Date(now + 48 * 36e5))}.`; }
+  // (0.15 kn is the least that counts as running a way: in nearly slack water the sign flips back and forth and means nothing)
+  const RUN = .15, live = al.filter(a => a != null), s0 = al.find(a => a != null && Math.abs(a) >= RUN), thru = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'America/Los_Angeles' }).format(new Date(now + 48 * 36e5));
+  if (live.length > 24 && s0 == null) turn = `Little current along the coast through ${thru}.`;
+  else if (s0 != null) { let at = -1; for (let h = 1; h + 2 < al.length; h++) if ([0, 1, 2].every(k => al[h + k] != null && Math.abs(al[h + k]) >= RUN && Math.sign(al[h + k]) !== Math.sign(s0))) { at = h; break; }
+    turn = at > 0 ? `Turns ${s0 > 0 ? 'downhill' : 'uphill'} about ${fcDay(now + at * 36e5)}.` : `No turn ${s0 > 0 ? 'downhill' : 'uphill'} in sight through ${thru}.`; }
   const z = cells[0].f.zone, a = fcSure(z, cells[0].f.lead + 6), b = fcSure(z, cells[0].f.lead + 42);
   return `<div class="fcbox"><div class="fcrow">${row}</div><p class="fcturn">${turn ? `<b>${esc(turn)}</b> ` : ''}<span>Forecast${a != null ? `, right about ${Math.round(a / 10)} times in 10 this far out` : ''}.</span></p><p class="fine">Made from the radar’s last 30 days${cells[0].f.zone === 'outer' && FC.G.some(g => g.W) ? ' and the wind forecast' : ''}${a != null ? `: it had uphill vs downhill right ${a}% of the time this far out${b != null ? `, ${b}% two days out` : ''} (last ${FC.scoreDays || 14} days). Strength is rougher` : ''}.</p></div>`;
 }
