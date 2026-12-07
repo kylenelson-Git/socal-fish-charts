@@ -47,11 +47,15 @@ LANDINGS = [
     (r"dana wharf", "dw", "dp"),
     (r"davey.?s locker", "dl", "nb"), (r"newport landing", "nl", "nb"),
     (r"long beach sport", "lbs", "lb"), (r"pierpoint", "pp", "lb"),
-    (r"22nd street", "22", "sp"), (r"l\.?\s?a\.? harbor|los angeles harbor", "lah", "sp"),
+    (r"22nd street", "22", "sp"), (r"l\.?\s?a\.? harbor|los angeles harbor", "lah", "sp"), (r"l\.?\s?a\.? waterfront", "law", "sp"),
     (r"redondo", "rb", "rb"), (r"marina del rey", "mdr", "mdr"),
     (r"channel islands sport", "ci", "ox"), (r"hook.?s landing", "hook", "ox"),
     (r"ventura sport", "vs", "ve"), (r"santa barbara landing|sea landing", "sbl", "sb"),
 ]
+# a landing that isn't listed goes with its town's harbor (San Diego has two, so it gets no icon)
+CITY_PORT = {"oceanside": "os", "dana point": "dp", "newport beach": "nb", "balboa": "nb", "long beach": "lb", "san pedro": "sp",
+             "wilmington": "sp", "redondo beach": "rb", "marina del rey": "mdr", "oxnard": "ox", "port hueneme": "ox", "ventura": "ve",
+             "santa barbara": "sb"}
 # central and northern coast: outside the Bight
 SKIP = re.compile(r"morro bay|avila|patriot sport|port san luis|san simeon|cayucos|monterey|santa cruz|half moon|emeryville|"
                   r"berkeley|bodega|sausalito|san francisco|fort bragg|eureka", re.I)
@@ -204,7 +208,7 @@ def section_title(tr):
     return ""
 
 
-def trips(root, base, day):
+def trips(root, base):
     """Every boat row on the page: the landing, the boat, the trip, the anglers and the fish."""
     out = []
     for tr in root.iter("tr"):
@@ -221,10 +225,10 @@ def trips(root, base, day):
         if not land: land = section_title(tr)
         if not boat: boat = clean(t0.replace(land or "", "").replace(rest, "")) or t0
         city = re.search(r"([A-Za-z][A-Za-z .']*?),\s*(CA|California|BC|B\.C\.|Mexico|B\.?C\.?N?)\b", rest or t0)
-        when = day
+        when = None      # the trip's date, from its link ("?select=12-06-2026"); the page's date if it has none
         for a in cells[1].iter("a"):
             s = re.search(r"select=(\d{2})-(\d{2})-(\d{4})", a.attrs.get("href", ""))
-            if s: when = ymd(s[3], s[1], s[2]) or day; break
+            if s: when = ymd(s[3], s[1], s[2]); break
         out.append({"d": when, "land": clean(land), "lurl": lurl, "city": clean(city[1]) if city else "", "b": clean(boat)[:40],
                     "t": clean(t1[:m.start()] + " " + t1[m.end():])[:60], "a": int(m[1]), "f": fish(cells[2].text())})
     return out
@@ -279,21 +283,30 @@ def old_rows(old, sid, day=None):
             for t in old.get("trips", []) if t["l"] in lands and (day is None or t["d"] == day)]
 
 
+def dated(root, base, fallback=None):
+    """A page's trips and the day they're for. "Fish Counts for Today" pages can show yesterday's trips early in the morning,
+    so the trips' own dates win over the page's."""
+    rows = trips(root, base)
+    own = sorted({r["d"] for r in rows if r["d"]})
+    day = own[-1] if own else (page_date(root) or fallback)
+    for r in rows: r["d"] = r["d"] or day
+    return day, rows
+
+
 def read_source(src, old, today):
     """The latest DAYS days with counts on one site: [(date, [trip])], newest first. Days before yesterday come from the
     live copy when it has them (they're final), so a run usually reads one page per site."""
     days, url = [], src["base"] + PAGE
-    root = tree(get(url)); day = page_date(root)
-    rows = trips(root, src["base"], day)
-    day = day or max((r["d"] for r in rows if r["d"]), default=None)
+    root = tree(get(url)); day, rows = dated(root, src["base"])
     if not day: raise ValueError("no date on the page")
     days.append((day, rows)); back = [d for d in prev_dates(root) if d < day]
     while len(days) < DAYS and back:
         d = back[0]
         if d < (today - dt.timedelta(days=1)).isoformat() and d in old.get("have", {}).get(src["id"], []):
-            days.append((d, old_rows(old, src["id"], d))); back = back[1:]; continue
-        r2 = tree(get(f"{url}?date={d}")); rows2 = trips(r2, src["base"], d)
-        days.append((d, rows2)); back = [x for x in prev_dates(r2) if x < d] or back[1:]
+            days.append((d, old_rows(old, src["id"], d)))
+            back = [x for x in old["have"][src["id"]] if x < d] or back[1:]; continue      # the days before it, as the live copy has them
+        r2 = tree(get(f"{url}?date={d}")); d2, rows2 = dated(r2, src["base"], d)
+        days.append((d2 or d, rows2)); back = [x for x in prev_dates(r2) if x < min(d, d2 or d)] or back[1:]
     return days
 
 
@@ -315,7 +328,7 @@ def build(old):
     trips_out, seen = [], set()
     for t in raw:
         lid, port = next(((i, p) for pat, i, p in LANDINGS if re.search(pat, t["land"], re.I)), (None, None))
-        if not lid: lid = re.sub(r"[^a-z0-9]+", "", t["land"].lower())[:12] or "x"
+        if not lid: lid, port = re.sub(r"[^a-z0-9]+", "", t["land"].lower())[:12] or "x", CITY_PORT.get(t.get("city", "").lower())
         if lid not in lands:
             lands[lid] = {"id": lid, "n": t["land"], "port": port, "city": t.get("city", ""), "url": t.get("lurl") or "", "src": t["src"]}
         key = (t["d"], lid, t["b"], t["t"], t["a"], json.dumps(t["f"], sort_keys=True))
@@ -347,7 +360,7 @@ def probe():
         root = tree(get(url))
         print("title/headings:", [n.text()[:90] for tag in ("title", "h1", "h2") for n in root.iter(tag)][:8])
         print("page date:", page_date(root), "| linked dates:", prev_dates(root)[:6])
-        rows = trips(root, src["base"], page_date(root))
+        day, rows = dated(root, src["base"]); print("trips are for:", day)
         print(f"trips: {len(rows)}")
         for r in rows[:6]: print("  ", json.dumps(r)[:400])
         tr = next((tr for tr in root.iter("tr") if re.search(r"\d+\s+Anglers?", tr.text(), re.I)), None)

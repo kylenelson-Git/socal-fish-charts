@@ -26,3 +26,8 @@ jobs:
           for t in d['trips'][:14]: print(json.dumps(t))
           print(json.dumps(d['landings']))
           P
+      - uses: actions/upload-artifact@v4
+        with:
+          name: landings
+          path: web/data/landings.json
+          retention-days: 1
