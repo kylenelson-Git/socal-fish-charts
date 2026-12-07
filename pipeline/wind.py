@@ -205,6 +205,13 @@ def ww3(frames):
                 text = r.read().decode(); break
         except Exception as e:  # noqa: BLE001
             print(f"waves: WaveWatch III try {attempt + 1}: {e}"); time.sleep(5)
+    if not text:   # some networks reset Python's connection to this server but not curl's
+        import subprocess
+        try:
+            p = subprocess.run(["curl", "-sS", "--max-time", "90", "-A", "SoCalFishCharts/1.0", url], capture_output=True, text=True, timeout=100)
+            if p.returncode == 0 and p.stdout.count("\n") > 3: text = p.stdout; print("waves: WaveWatch III through curl")
+        except Exception as e:  # noqa: BLE001
+            print(f"waves: curl: {e}")
     if not text: return None
     grid = {}   # time -> {(j, i): (period, direction)}
     for line in text.splitlines()[2:]:
@@ -328,8 +335,8 @@ def main():
         if old:
             src, d = old; d.pop("far", None) if "far" in d and dt.datetime.fromisoformat(d["far"]["t"][-1]) < now + dt.timedelta(hours=24) else None
             json.dump(d, open(OUT, "w"), separators=(",", ":")); print(f"wind: kept the last good copy ({src}, built {d['built']})")
-            os._exit(0)   # (requests still hanging in their threads must not hold the step open)
-        print("::warning::wind: no NWS forecast and no good copy to fall back on"); os._exit(1)
+            sys.stdout.flush(); os._exit(0)   # (requests still hanging in their threads must not hold the step open)
+        print("::warning::wind: no NWS forecast and no good copy to fall back on"); sys.stdout.flush(); os._exit(1)
     try:
         up = upwelling(recs, t0); print(f"upwelling outlook: {up}")
     except Exception as e:  # noqa: BLE001
@@ -381,7 +388,7 @@ def main():
     print(f"wind.json: {NX}x{NY} grid, {len(frames)} frames to {frames[-1]:%a %H:%M} UTC, waves at {sea} points, "
           f"strongest sustained wind {top} kn{f', Baja {FAR[4]}x{FAR[3]}, {len(far[chr(116)])} frames' if far else ', no Baja grid'}, "
           f"{os.path.getsize(OUT) // 1024} KB, {time.time() - t_start:.0f} s")
-    os._exit(0)
+    sys.stdout.flush(); os._exit(0)   # (os._exit skips the flush: without it the build log loses every line above)
 
 
 if __name__ == "__main__":

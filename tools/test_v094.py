@@ -70,7 +70,7 @@ async def run():
         G = """() => { const r = k => { const e = document.querySelector(k); return e ? e.getBoundingClientRect() : null; }, s = r('#sheet'), t = r('#sheet .tabs');
           return { state: document.querySelector('#sheet').dataset.state, sheetTop: s.top, tabsTop: t.top, tabsBottom: t.bottom, vh: innerHeight, grab: r('#grab').height,
             btn: Math.min(...[...document.querySelectorAll('#sheet .tabs button')].map(b => b.getBoundingClientRect().height)), peek: getComputedStyle(document.documentElement).getPropertyValue('--peek').trim(),
-            fullBot: document.querySelector('#fullBot').hidden, iosgap: document.documentElement.classList.contains('iosgap') }; }"""
+            fullBot: !document.querySelector('#fullBot'), iosgap: document.documentElement.classList.contains('iosgap') }; }"""
         g = await pg.evaluate(G); out["closed"] = g
         check("closed_panel_is_60px", g["state"] == "closed" and abs(g["vh"] - g["sheetTop"] - 60) <= 1 and g["peek"] == "60px", g)
         check("whole_tab_row_shows", g["tabsTop"] >= g["sheetTop"] and g["tabsBottom"] <= g["vh"] + .5, g)

@@ -12,7 +12,7 @@ async def run():
         for name, mode, preset, lat, lon, z in VIEWS:
             if preset: await pg.evaluate(f"document.querySelector('#presets [data-preset={preset}]').click()")
             elif mode == 'dark':
-                await pg.evaluate("document.querySelector('#modes [data-mode=gray]').click()"); await pg.evaluate("document.querySelector('#tones [data-tone=dark]').click()")
+                await pg.evaluate("document.querySelector('#modes [data-mode=gray]').click()"); await pg.evaluate("document.querySelector('#tones [data-tone=gray]').click()")   # (Dark gray was removed in v0.15.3: Gray stands in)
             else: await pg.evaluate(f"document.querySelector('#modes [data-mode={mode}]').click()")
             await pg.evaluate(f"window.__map && 0")
             await pg.evaluate("""([lat,lon,z]) => { const m = document.querySelector('#map')._leaflet_map; }""", [lat, lon, z])

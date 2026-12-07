@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.15.2';
+const VERSION = '0.15.3';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -43,8 +43,8 @@ const ONBOARD = navigator.webdriver !== true;
   const fit = () => { const portrait = innerHeight > innerWidth, full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height), gap = full - innerHeight;
     const on = phone && sb > 0 && gap >= sb - 1 && gap <= 120;
     de.classList.toggle('iosgap', on); de.style.setProperty('--gap', (on ? gap : 0) + 'px');
-    let full2 = false; try { full2 = localStorage.getItem('sfc.fullBottom') === '1'; } catch (e) { /* private mode */ }
-    de.classList.toggle('fullbot', on && full2); };
+    };
+  try { localStorage.removeItem('sfc.fullBottom'); } catch (e) { /* private mode */ }   // (a v0.9 test switch, gone in v0.15.3)
   window.sfcGapFit = fit; void st;
   fit(); for (const ev of ['resize', 'pageshow', 'load']) addEventListener(ev, fit); addEventListener('orientationchange', () => setTimeout(fit, 300));
   for (const t of [300, 1200, 3000]) setTimeout(fit, t);
@@ -352,7 +352,8 @@ const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'gr
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
   dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
 const save = () => store.set('state', S);
-if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }   // v0.7: gray was only ever the default; dark was a choice, so it stays
+if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
+if (S.tone === 'dark') { S.tone = 'gray'; save(); }   // v0.15.3: Dark gray is gone (Settings › Night darkens the whole app)   // v0.7: gray was only ever the default; dark was a choice, so it stays
 const verLess = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
   for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return false; };
 { const v = store.get('ver', null); if (v && verLess(v, '0.9.7')) { S.tone = 'relief'; S.hard = false; S.legMini = true; S.fold = { ...(S.fold || {}), bottom: true }; save(); } }   // v0.9.7, once: everyone moves to the new Relief map, rock off, the key and the bottom options folded
@@ -1547,7 +1548,6 @@ async function plotterSend(kind) {
   await download(name, text, type);
 }
 $('#plotGpx').onclick = () => plotterSend('gpx'); $('#plotKml').onclick = () => plotterSend('kml'); $('#plotCsv').onclick = () => plotterSend('csv');
-$('#copyMarks').onclick = () => copy(marks.map(m => `${m.name}: ${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}`).join('\n') || 'No marks yet');
 
 // ---------- your boat on the map ----------
 // One marker for everything that follows the GPS (the locate button, track recording, Go to): a red arrow with a white rim, like a
@@ -1658,34 +1658,6 @@ async function saveTiles(jobs, progress, stop) {   // fetch each tile through th
 }
 const jobsMB = jobs => Math.max(1, Math.round(jobs.reduce((t, j) => t + TILE_KB[j[1] === 'depth' && j[0].includes('/tiles/usgs/') ? 'usgs' : j[1]], 0) / 1024));
 const offlineReady = () => NATIVE || ('serviceWorker' in navigator && !!navigator.serviceWorker.controller);
-$('#btnOffline').onclick = async () => {
-  if (!offlineReady()) { toast('Offline saving starts working after the app is installed or reloaded once.', 4000); return; }
-  const z0 = map.getZoom(), z1 = Math.min(z0 + 2, 16), b = map.getBounds(), jobs = [];
-  const layers = S.mode === 'chart' ? [chart] : [relief, ...(S.mode === 'sat' ? [satL] : []), ...(chartOpNow() > 0 ? [chart] : [])];
-  for (let z = z0; z <= z1; z++) {
-    for (const L1 of layers) {
-      const ts = L1.getTileSize().x, p1 = map.project(b.getNorthWest(), z).divideBy(ts).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(ts).floor();
-      for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([L1.getTileUrl({ x, y, z }), L1 === relief ? 'relief' : L1 === satL ? 'sat' : 'chart']);
-    }
-    if (depthWanted() && z >= 9) {   // depth tiles power the highlight, contours and depth readouts
-      const p1 = map.project(b.getNorthWest(), z).divideBy(256).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(256).floor();
-      for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([DL.tileUrl(z, x, y), 'depth']);
-    }
-    if (S.mode !== 'temps') jobs.push(...rockJobs(b, z));
-    if (map.hasLayer(landL) && z >= LAND_Z && z <= 16) { const p1 = map.project(b.getNorthWest(), z).divideBy(256).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(256).floor();
-      for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) jobs.push([landL.getTileUrl({ x, y, z }), 'sat']); }
-  }
-  if (jobs.length > 1500) { toast(`That’s ${jobs.length} map tiles. Zoom in a little and save in pieces (1,500 max).`, 4500); return; }
-  const btn = $('#btnOffline'), mb = jobsMB(jobs);
-  if (mb > 150 && btn.dataset.armed !== '1') {   // a big download on cell data: make it a deliberate second tap
-    btn.dataset.armed = '1'; clearTimeout(btn.armT); btn.armT = setTimeout(() => { btn.dataset.armed = ''; }, 8000);
-    toast(`That’s about ${mb} MB (${jobs.length} map tiles). Wi-Fi is best. Tap Save again to start.`, 7000); return;
-  }
-  btn.dataset.armed = ''; clearTimeout(btn.armT);
-  toast(`Saving ${jobs.length} map tiles (about ${mb} MB)…`, 0);
-  const { done, failed } = await saveTiles(jobs, (d, n) => toast(`Saving map tiles… ${d}/${n}`, 0));
-  toast(failed ? `Saved ${done - failed} tiles; ${failed} failed (no signal?)` : `Saved ${done} tiles for offline use`, 4000);
-};
 
 // ---------- Ready for the boat: one tap saves what the app needs with no signal ----------
 // The map around the harbor out to the trip's range (as far in as about 1,200 tiles allows), close-ups around your own spots and
@@ -1954,7 +1926,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.15.0', ['📷 Add spots from a screenshot (Mine › Add spots): pick screenshots or photos of a marker or waypoint list and the app reads the names and numbers right on your phone. Nothing is uploaded. It lists them and pins them on the map so you can check before saving.',
+  const NEWS = [['0.15.3', ['🧹 Tidier: each button lives in one place now. Back up and restore are in ⚙️ Settings, feedback is the beta pill or Settings, files come in through Mine › Add spots, and offline maps are in Today › Ready for the boat. The Bottom view’s switches live on its own bar, so Layers is shorter. The Dark gray map style is gone: ⚙️ Settings › Night darkens everything.']],
+    ['0.15.0', ['📷 Add spots from a screenshot (Mine › Add spots): pick screenshots or photos of a marker or waypoint list and the app reads the names and numbers right on your phone. Nothing is uploaded. It lists them and pins them on the map so you can check before saving.',
     '📥 More ways in: KMZ files, Google Maps saved places, spreadsheets saved as CSV, and pasted lists with the name on one line and the numbers on the next. Steps for Navionics, plotters and other apps are in Mine.',
     '📤 Send my spots to… (Mine): GPX for plotters and Navionics, KML for Google Earth, and now CSV for a spreadsheet, with how to get the file onto each.']],
     ['0.14.0', ['🌊 Current forecast: tap the water (or look at Today) and under the current you get the next three days at that spot, when it turns uphill or downhill, and how often the forecast has been right. It’s made from the radar’s own last 30 days and scored against the radar every day: near shore it has the way the water runs right about 9 times in 10 half a day out.',
@@ -4054,11 +4027,8 @@ const pickFile = (accept, fn, many = false, always = false) => { const i = docum
   i.onchange = () => { if (i.files && i.files.length) (many ? fn([...i.files]) : fn(i.files[0])); }; i.click(); };
 const IMPORT_TYPES = '.gpx,.kml,.kmz,.csv,.txt,.json,.geojson,application/gpx+xml,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/geo+json,application/json,text/csv,text/plain,application/xml,text/xml';
 async function importMany(files) { for (const f of files) await importAny(f); }
-$('#importGpx').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
 $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
-$('#backupBtn').onclick = backupAll; $('#logBackup').onclick = backupAll;
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
-$('#restoreBtn').onclick = () => pickFile('.json,application/json', restoreFile);
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
 function setHide(v) { S.hide = v; apply(); renderMine(); renderLog(); toast(v ? 'Your marks, routes, tracks and catches are hidden.' : 'Showing your stuff again.'); }
 $('#hideBtn').onclick = () => setHide(!S.hide); $('#hideBtn2').onclick = () => setHide(!S.hide);
@@ -5498,6 +5468,7 @@ $('#setLoc').onclick = () => { setClose(); locHelp(''); };
 $('#setBackup').onclick = () => { setClose(); backupAll(); };
 $('#setRestore').onclick = () => { setClose(); pickFile('.json,application/json', restoreFile); };
 $('#setNews').onclick = () => { setClose(); newsShow(); };
+$('#setCard [data-fb]').onclick = () => { setClose(); fbOpen(); };   // (the feedback form opens under Settings otherwise)
 $('#setMe').addEventListener('change', e => crewRename(e.target.value));
 $('#fbClose').onclick = () => fbClose(false);
 $('#fbSend').onclick = fbSend;
@@ -5508,16 +5479,6 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setTimeout(fbFlush, 8000); setTimeout(tidePrefetch, 12000);
 
 $('#ver').textContent = VERSION;
-{ const cs = getComputedStyle(document.documentElement), px = k => Math.round(parseFloat(cs.getPropertyValue(k)) || 0), pr = document.createElement('div');
-  pr.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)'; document.documentElement.appendChild(pr);
-  const pc = getComputedStyle(pr), fit = () => { $('#scr').textContent = `Screen ${innerWidth}×${innerHeight} of ${screen.width}×${screen.height}, page bottom ${Math.round(pr.getBoundingClientRect().bottom)}, edges ${Math.round(parseFloat(pc.paddingTop) || 0)}/${Math.round(parseFloat(pc.paddingBottom) || 0)}, bar ${px('--safe-b')}${navigator.standalone === true ? ', home-screen app' : ''}${document.documentElement.classList.contains('iosgap') ? ', gap fix on' : ''}.`; };
-  const show = () => { $('#scr').hidden = !document.documentElement.classList.contains('iosgap'); };   // only where the iPhone gap fix is in play; feedback sends these numbers anyway
-  fit(); show(); addEventListener('resize', fit); setTimeout(() => { fit(); show(); }, 1500); }
-{ // home-screen iPhones that leave a strip under the page: a switch to try filling it (see app.css, html.iosgap.fullbot)
-  const b = $('#fullBot'), sync = () => { b.hidden = !document.documentElement.classList.contains('iosgap'); b.textContent = document.documentElement.classList.contains('fullbot') ? '🧪 Back to the normal bottom' : '🧪 Test: use the strip at the bottom of the screen'; };
-  b.onclick = () => { let on = false; try { on = localStorage.getItem('sfc.fullBottom') === '1'; } catch (e) { /* private mode */ } try { localStorage.setItem('sfc.fullBottom', on ? '0' : '1'); } catch (e) { /* private mode */ }
-    if (window.sfcGapFit) window.sfcGapFit(); sync(); map.invalidateSize(); toast(on ? 'Back to normal.' : 'If the tabs look cut off or stop working, tap this again.', 5000); };
-  sync(); setTimeout(sync, 3500); }
 if (NATIVE) {   // the iPhone app keeps its own saved copy, so the website's "add to home screen and back up" advice changes
   document.documentElement.classList.add('native');
   $('#backupNote').textContent = 'The iPhone app also keeps a copy of your spots and log in its own files, so they survive iOS clearing storage and come along in your iPhone backup. Backup files are for moving to another phone or a computer. They contain your exact spots, so keep them private.';

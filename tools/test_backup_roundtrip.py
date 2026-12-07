@@ -48,7 +48,8 @@ async def run():
             await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(500)
             return ctx, pg, errs
         async def restore(pg, path):
-            async with pg.expect_file_chooser() as fc: await pg.click("#restoreBtn")
+            await pg.click("#btnSet"); await pg.wait_for_timeout(300)
+            async with pg.expect_file_chooser() as fc: await pg.click("#setRestore")
             await (await fc.value).set_files(str(path))
             for _ in range(80):
                 t = await pg.text_content("#toast") or ""
@@ -60,7 +61,8 @@ async def run():
         ctxA, A, errA = await device()
         out["A_restore"] = await restore(A, seed); await A.wait_for_timeout(1000)
         a = await A.evaluate(READ); out["A"] = a
-        async with A.expect_download() as dl: await A.click("#backupBtn")
+        await A.click("#btnSet"); await A.wait_for_timeout(300)
+        async with A.expect_download() as dl: await A.click("#setBackup")
         f = tmp / "backup.json"; await (await dl.value).save_as(str(f))
         bk = json.loads(f.read_text()); out["backup_file"] = {k: len(v) if isinstance(v, (list, dict)) else v for k, v in bk.items()}
         check("backup_has_everything", len(bk["marks"]) == 2 and len(bk["routes"]) == 1 and len(bk["tracks"]) == 1 and len(bk["log"]) == 2 and len(bk["photos"]) == 1, out["backup_file"])

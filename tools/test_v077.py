@@ -42,7 +42,7 @@ async def run():
             return { shown: !document.querySelector('#botBar').hidden, styles: [...document.querySelectorAll('#botStyle button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')),
               opts: [...document.querySelectorAll('#botOpts button')].map(b => b.textContent), right: a.right, toolsLeft: t.left, bottom: a.bottom, sheetTop: s.top, h: Math.min(...[...document.querySelectorAll('#botBar .optrow button')].filter(b => !b.hidden).map(b => b.offsetHeight)) }; }""")
         out["bar"] = bar
-        check("bottom_bar_shows", bar["shown"] and bar["styles"] == ["Relief", "Blue*", "Depth colors", "Sharp", "Gray", "Dark"] and len(bar["opts"]) == 8 and bar["opts"][0] == "🐚 Bottom type" and any(o.startswith("Highlight ") for o in bar["opts"]), bar)   # v0.9.7 styles and extras
+        check("bottom_bar_shows", bar["shown"] and bar["styles"] == ["Relief", "Blue*", "Depth colors", "Sharp", "Gray"] and len(bar["opts"]) == 8 and bar["opts"][0] == "🐚 Bottom type" and any(o.startswith("Highlight ") for o in bar["opts"]), bar)   # v0.9.7 styles and extras
         check("bar_clear_of_buttons_and_tabs", bar["right"] <= bar["toolsLeft"] and bar["bottom"] <= bar["sheetTop"] and bar["h"] >= 34, bar)
         for m in ("chart", "sat", "temps", "wind"):
             await pg.click(f"#modes [data-mode={m}]"); await pg.wait_for_timeout(400)
@@ -62,7 +62,8 @@ async def run():
         check("depth_colors_only_in_bottom", px2 < 50, px2)
         await pg.click("#modes [data-mode=gray]"); await pg.wait_for_timeout(800)
         reqs.clear(); await pg.click("#botStyle [data-tone=color]"); await pg.wait_for_timeout(2500)
-        check("blue_back", any("DEM_global_mosaic_hillshade" in u and "ColorHillshade" in u for u in reqs) and "Depth, feet" not in await pg.inner_text("#legend"))
+        srcs = await pg.evaluate("[...document.querySelectorAll('.leaflet-relief-pane img')].map(i => i.src).filter(u => u.includes('DEM_global_mosaic_hillshade'))")   # (tiles seen earlier come from the browser's memory cache, with no request)
+        check("blue_back", (any("DEM_global_mosaic_hillshade" in u and "ColorHillshade" in u for u in reqs) or (srcs and all("ColorHillshade" in u for u in srcs))) and "Depth, feet" not in await pg.inner_text("#legend"))
 
         # extras: the chips and the Layers checkboxes stay in step
         await pg.click("#botOpts [data-opt=lHigh]"); await pg.wait_for_timeout(600)

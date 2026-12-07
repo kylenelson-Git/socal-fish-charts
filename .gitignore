@@ -40,3 +40,6 @@ web/data/kelp.json
 web/tiles/kelp/
 web/vendor/ocr/
 web/data/curfc.json
+# Baja to Cabo (pipeline/baja.py) and active hurricanes (pipeline/storms.py): rebuilt with the site
+web/data/baja.json
+web/data/storms.json

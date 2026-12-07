@@ -23,7 +23,11 @@ def _rdp(pts, eps):
 def thin(lines, tol=0.0012):
     out = []
     for l in lines:
-        s_ = _rdp(np.array(l, float), tol) if len(l) > 2 else np.array(l, float)
+        a_ = np.array(l, float)
+        if len(a_) > 3 and np.allclose(a_[0], a_[-1]):   # a closed ring (an eddy's isotherm): split at its farthest point first, or the
+            k = int(np.argmax(np.hypot(*(a_ - a_[0]).T)))   # two identical ends make every point look on the line and the ring vanishes
+            s_ = np.vstack([_rdp(a_[:k + 1], tol)[:-1], _rdp(a_[k:], tol)])
+        else: s_ = _rdp(a_, tol) if len(l) > 2 else a_
         if len(s_) >= 2: out.append([[round(float(x), 4), round(float(y), 4)] for x, y in s_])
     return out
 def cont(field, levels, minlen=4):

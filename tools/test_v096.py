@@ -81,7 +81,7 @@ async def run():
         await pg.evaluate("document.querySelector('#modes [data-mode=gray]').click()"); await pg.wait_for_timeout(800)
         # panels
         await pg.evaluate("document.querySelector('#sheet').dataset.state = 'full'"); await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(500)
-        check("screen_line_hidden", await pg.evaluate("document.querySelector('#scr').hidden"))
+        check("screen_line_gone", await pg.evaluate("!document.querySelector('#scr')"))
         await pg.evaluate("document.querySelector('.tabs [data-tab=spots]').click()"); await pg.wait_for_timeout(1200)
         sp = await pg.evaluate("document.querySelector('#p-spots').innerText")
         check("no_current_cross_current", "current cross-current" not in sp.lower(), [l for l in sp.split("\n") if "cross" in l.lower()][:3])
@@ -98,7 +98,7 @@ async def run():
         await b.close()
         # a wide screen: the warning pill stays compact
         b, pg, errs = await page(p, 1280, 800, test=False)
-        wd = await pg.evaluate("(() => { const s = document.querySelector('#stamp').getBoundingClientRect(), h = document.querySelector('#top').getBoundingClientRect(); return { stamp: s.width, header: h.width, scr: document.querySelector('#scr').hidden }; })()")
+        wd = await pg.evaluate("(() => { const s = document.querySelector('#stamp').getBoundingClientRect(), h = document.querySelector('#top').getBoundingClientRect(); return { stamp: s.width, header: h.width, scr: !document.querySelector('#scr') }; })()")
         out["wide"] = wd; check("pill_compact_on_wide_screens", wd["stamp"] <= wd["header"] * 0.6, wd)
         check("screen_line_hidden_normally", wd["scr"])
         check("no_page_errors_wide", not errs, errs[:3])

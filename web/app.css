@@ -26,8 +26,6 @@ html { background: var(--panel); }   /* any strip the phone leaves below the pag
 html.iosgap { --safe-b: 0px; }
 /* a test switch (Layers, last line, home-screen iPhones only): push the bottom of the app down into that strip, so the tabs sit
    at the real bottom of the screen. Off until it's been seen working on a phone. */
-html.iosgap.fullbot { --safe-b: calc(env(safe-area-inset-bottom, 0px) - var(--gap, 0px)); }
-html.iosgap.fullbot #sheet { padding-bottom: 0; }
 button { font: inherit; color: inherit; cursor: pointer; }
 
 #top { position: fixed; z-index: 1000; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 10px;

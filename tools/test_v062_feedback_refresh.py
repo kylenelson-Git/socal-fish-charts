@@ -83,7 +83,7 @@ async def run():
         ctx, pg, errs = await ctx_page(None)
         await pg.add_init_script("window.__shared = null; navigator.share = d => { window.__shared = d; return Promise.resolve(); };")
         await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(3500)
-        await pg.click(".tabs [data-tab=layers]"); await pg.click("#p-layers .fbbtn"); await pg.wait_for_timeout(300)
+        await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setCard [data-fb]"); await pg.wait_for_timeout(300)
         out["info_nokey"] = await pg.text_content("#fbInfo")
         await pg.fill("#fbText", "Tide was wrong at Oceanside"); await pg.click("#fbSend"); await pg.wait_for_timeout(600)
         out["shared"] = await pg.evaluate("window.__shared"); out["closed_after_share"] = await pg.evaluate("document.querySelector('#fbForm').hidden")

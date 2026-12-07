@@ -78,7 +78,7 @@ async def run():
     check("no_page_errors", not errs, errs)
 asyncio.run(run())
 src = (WEB / "app.js").read_text()
-check("offline_saves_carry_rock", "out.push(...rockJobs(b, z));" in src and "add([rockUrl(+z, x, y), 'rock'])" in src and "jobs.push(...rockJobs(b, z));" in src and re.search(r"rock: 3[ ,}]", src) is not None)
+check("offline_saves_carry_rock", "out.push(...rockJobs(b, z));" in src and "add([rockUrl(+z, x, y), 'rock'])" in src and re.search(r"rock: 3[ ,}]", src) is not None)
 check("texture_steps_aside_in_state_waters", "if (Rs && !(CV && CV[(sy | 0) * 256 + (sx | 0)]))" in (WEB / "relief.js").read_text() and "cv: hard ? rockMask(z, c) : null" in src)   # v0.9.12: the drawing moved to relief.js
 print(json.dumps(out, indent=1, ensure_ascii=False))
 print("\nALL PASSED" if not fails else f"\nFAILED: {fails}")

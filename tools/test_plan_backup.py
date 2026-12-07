@@ -41,7 +41,8 @@ async def run():
         await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         await pg.evaluate("localStorage.setItem('sfc.bkNudge', String(Date.now()))")   # keep the reminder out of the way for now
         await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(400)
-        async with pg.expect_file_chooser() as fc: await pg.click("#restoreBtn")
+        await pg.click("#btnSet"); await pg.wait_for_timeout(300)
+        async with pg.expect_file_chooser() as fc: await pg.click("#setRestore")
         await (await fc.value).set_files(str(seed)); await pg.wait_for_timeout(2500)
 
         # plan for calico bass from the default harbor
@@ -82,7 +83,7 @@ async def run():
 
         # backup on a phone: share menu on a fresh tap
         await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(400)
-        await pg.click("#backupBtn"); await pg.wait_for_selector("#bkCard:not([hidden])", timeout=15000)
+        await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setBackup"); await pg.wait_for_selector("#bkCard:not([hidden])", timeout=15000)
         info = await pg.text_content("#bkInfo"); out["bk_info"] = info
         await pg.screenshot(path=str(SHOTS / "backup_card.png"))
         await pg.click("#bkShare"); await pg.wait_for_timeout(800)
@@ -108,7 +109,8 @@ async def run():
         p2 = await c2.new_page(); await p2.goto(BASE + "index.html", wait_until="domcontentloaded"); await p2.wait_for_selector("body[data-ready='1']", timeout=45000)
         await p2.evaluate("localStorage.setItem('sfc.marks', JSON.stringify([{name:'a',lat:32.7,lon:-117.3,type:'pin'}]))")
         await p2.click("[data-tab=marks]"); await p2.wait_for_timeout(400)
-        async with p2.expect_download() as dl: await p2.click("#backupBtn")
+        await p2.click("#btnSet"); await p2.wait_for_timeout(300)
+        async with p2.expect_download() as dl: await p2.click("#setBackup")
         check("computer_downloads", (await dl.value).suggested_filename.startswith("socal-fish-backup-"))
         await b.close()
     print(json.dumps(out, indent=1, default=str)[:4000])

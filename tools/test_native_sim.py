@@ -129,20 +129,25 @@ async def run():
         await pg.screenshot(path=str(SHOTS / "1_open.png"))
 
         # 2. Save offline without a service worker
-        await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(600)
+        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(600)   # (Mine's "Save this map area" went in v0.15.3: Ready for the boat it is)
+        await pg.evaluate("document.querySelector('#planRange').value = '5'; document.querySelector('#planRange').dispatchEvent(new Event('change'))"); await pg.wait_for_timeout(300)
         before = await pg.evaluate("SFCN.tileCount()")
-        await pg.click("#btnOffline"); t = await toast_until("for offline use", 60000)
+        await pg.evaluate("document.querySelector('#boatGo').click()"); await pg.wait_for_timeout(500)
+        if "Tap again" in (await pg.evaluate("document.querySelector('#toast').textContent") or ""): await pg.evaluate("document.querySelector('#boatGo').click()")
+        t = await toast_until("Ready for the boat", 240000)
         await pg.wait_for_timeout(1500); after = await pg.evaluate("SFCN.tileCount()")
         out["save_offline_toast"] = t; out["tiles_after_save"] = after
-        check("save_offline", "for offline use" in (t or "") and after >= before, f"{t} {before}->{after}")
+        check("save_offline", "Ready for the boat" in (t or "") and after >= before, f"{t} {before}->{after}")
+        await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(600)
         pinned = await pg.evaluate("""() => new Promise(r => { const q = indexedDB.open('sfc-native'); q.onsuccess = () => { const g = q.result.transaction('tiles').objectStore('tiles').getAll(); g.onsuccess = () => r(g.result.filter(x => x.p).length); }; q.onerror = () => r(-1); })""")
         out["pinned_tiles"] = pinned
         check("saved_tiles_pinned", pinned > 50, pinned)
 
         # 3. restore a backup: marks + a catch with a photo, then the app writes its saved copy
         bk = Path(tempfile.mkdtemp()) / "backup.json"; bk.write_text(json.dumps(BACKUP))
+        await pg.click("#btnSet"); await pg.wait_for_timeout(300)
         async with pg.expect_file_chooser() as fc:
-            await pg.click("#restoreBtn")
+            await pg.click("#setRestore")
         await (await fc.value).set_files(str(bk))
         t = await toast_until("Restored"); out["restore_toast"] = t
         await pg.wait_for_timeout(5000)
@@ -153,7 +158,7 @@ async def run():
         check("saved_copy_marker", bool(await pg.evaluate("localStorage.getItem('sfc.mirrorT')")))
 
         # 4. export and shares use the share sheet, links point at the website
-        await pg.click("#backupBtn"); await pg.wait_for_timeout(2500)
+        await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setBackup"); await pg.wait_for_timeout(2500)
         last = shares[-1] if shares else {}
         check("export_to_share_sheet", bool(last.get("files")) and last["files"][0].startswith("file:///mock/CACHE:share/socal-fish-backup-"), last)
         await pg.click("#mineShare"); await pg.wait_for_timeout(300); await pg.click("#mineShare"); await pg.wait_for_timeout(1500)

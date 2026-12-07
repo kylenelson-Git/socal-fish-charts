@@ -74,7 +74,7 @@
 <div id="botBar" hidden>
   <button type="button" class="barfold" aria-expanded="true" aria-label="Hide these options">▾</button><p class="barsum"></p>
   <div class="optline"><span class="optlbl">Map</span><div class="optrow" id="botStyle" role="group" aria-label="Bottom map style">
-    <button type="button" data-tone="relief">Relief</button><button type="button" data-tone="color">Blue</button><button type="button" data-tone="bands">Depth colors</button><button type="button" data-tone="sharp">Sharp</button><button type="button" data-tone="gray">Gray</button><button type="button" data-tone="dark">Dark</button>
+    <button type="button" data-tone="relief">Relief</button><button type="button" data-tone="color">Blue</button><button type="button" data-tone="bands">Depth colors</button><button type="button" data-tone="sharp">Sharp</button><button type="button" data-tone="gray">Gray</button>
   </div></div>
   <div class="optline"><span class="optlbl">Show</span><div class="optrow" id="botOpts" role="group" aria-label="Show on the bottom map">
     <button type="button" data-opt="lBtype">🐚 Bottom type</button><button type="button" data-opt="lFit" id="obFit">🎨 Fit colors</button><button type="button" data-opt="dShallow" id="obShallow">Shallow: under 10 ft</button><button type="button" data-opt="dBand" id="obBand">Depth band</button><button type="button" data-opt="lHigh">▲ High spots</button><button type="button" data-opt="lSteep">Steep edges</button><button type="button" data-opt="dHard">Rocky bottom</button><button type="button" data-opt="lStruct">⚓ Wrecks and reefs</button>
@@ -94,7 +94,7 @@
     </div>
   </div>
   <div class="optline" id="tbOpts"><span class="optlbl">Show</span><div class="optrow" id="tempOpts" role="group" aria-label="Show on the temperature map">
-    <button type="button" data-opt="lBreaks">Breaks</button><button type="button" data-opt="lIso">Degree lines</button><button type="button" data-opt="tBand" id="obTemp">Highlight</button><button type="button" data-opt="stretch">Fit colors</button>
+    <button type="button" data-opt="lBreaks">Breaks</button><button type="button" data-opt="lIso">Degree lines</button><button type="button" data-opt="tBand" id="obTemp">Highlight</button><button type="button" data-opt="stretch">Stretch colors</button>
   </div></div>
   <div class="tbrow" id="tbDays" hidden>
     <button type="button" id="dayPlay" aria-label="Play the last six days">▶</button>
@@ -215,12 +215,14 @@
     <p class="tip" id="tip"></p>
 
     <h2>On the map</h2>
+<div hidden id="botKeep">   <!-- the Bottom bar's switches: in the bar since v0.7.7, out of the Layers list since v0.15.3 -->
     <label class="check"><input type="checkbox" id="lHigh"> ⛰️ High spots: rock piles, pinnacles and humps (zoom in)</label>
     <label class="check"><input type="checkbox" id="lSteep"> 🟪 Steep edges and drop-offs (zoom in)</label>
     <label class="check"><input type="checkbox" id="lBtype" checked> 🐚 Bottom type, zoomed in close: sand, mud, gravel, rock and shells from NOAA and USGS samples, the state’s rock map, kelp now (satellite), eelgrass, and your own bottom notes</label>
     <label class="check"><input type="checkbox" id="lFit" checked> 🎨 Fit colors: on the Relief map, red to blue spans the depths on screen, like a plotter’s depth shading (off: one scale for 0–4,800 ft)</label>
     <label class="check"><input type="checkbox" id="dHard"> 🟧 Rock in orange: the state’s seafloor map near shore, bottom texture farther out (zoom in)</label>
     <label class="check"><input type="checkbox" id="lStruct"> ⚓ Wrecks, artificial reefs and charted rocks</label>
+</div>
     <label class="check"><input type="checkbox" id="lMpa" checked> 🚫 No-fishing reserves (MPAs)</label>
     <label class="check"><input type="checkbox" id="lBlocks"> 🔢 CDFW fishing blocks (logbook numbers)</label>
     <label class="check"><input type="checkbox" id="lWind"> 💨 Live wind and waves (buoys and stations; the Wind button up top shows the forecast)</label>
@@ -285,7 +287,7 @@
         <button type="button" data-tone="bands">Depth colors</button>
         <button type="button" data-tone="sharp">Sharp</button>
         <button type="button" data-tone="gray">Gray</button>
-        <button type="button" data-tone="dark">Dark gray</button>
+        
       </div>
       <label class="slider">Contrast <input type="range" id="contrast" min="0.8" max="2.4" step="0.1" value="1.5"><output id="contrastOut">1.5×</output></label>
       <label class="slider">Chart on top <input type="range" id="chartOp" min="0" max="1" step="0.05" value="0.7"><output id="chartOpOut">70%</output></label>
@@ -310,10 +312,7 @@
     </details>
 
     <button type="button" class="btn ghost setlink" data-set>⚙️ Screen, home port and more: Settings</button>
-    <button type="button" class="btn ghost fbbtn" data-fb>💬 Ideas or bugs? Send feedback</button>
     <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas and fishing blocks: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic; near shore in U.S. waters, zoomed in, blended with the USGS CoNED Topobathymetric Model for Southern California and the Channel Islands (1 m). Satellite photos: USGS The National Map (USDA NAIP). Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Landing fish counts: the landings’ dock totals on the Fish Reports Network (SanDiegoFishReports.com, SoCalFishReports.com). Currents: NOAA/Scripps HF radar; past its reach and below the surface, NOAA’s West Coast Operational Forecast System (WCOFS) model. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations; wind map: the National Weather Service forecast; wave period and direction: NOAA’s WaveWatch III model, via PacIOOS. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys. Rock near shore: California Department of Fish and Wildlife, Predicted Nearshore Benthic Substrates of California (ds3091), CC BY 4.0. Bottom samples: NOAA charts and USGS usSEABED (Data Series 182). Eelgrass: PMEP / The Nature Conservancy via CDFW (ds2795). Kelp now: contains modified Copernicus Sentinel data, found by this app in Sentinel-2 images. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>; gaps filled from NOAA-20/21 VIIRS via NOAA CoastWatch. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
-    <p class="fine" id="scr"></p>
-    <button type="button" class="btn ghost" id="fullBot" hidden>🧪 Test: use the strip at the bottom of the screen</button>
   </div>
 
   <div class="panel" id="p-today" hidden>
@@ -392,7 +391,6 @@
     <dl class="facts" id="facts"></dl>
     <h2>Buoys</h2>
     <table class="buoys" id="buoyTable"><thead><tr><th>Buoy</th><th class="n">Latest</th><th class="n">24 h</th></tr></thead><tbody></tbody></table>
-    <button type="button" class="btn ghost fbbtn" data-fb>💬 Ideas or bugs? Send feedback</button>
   </div>
 
   <div class="panel" id="p-spots" hidden>
@@ -452,22 +450,14 @@
     </section>
     <h2>My spots</h2>
     <ul class="list" id="markList"></ul>
-    <div class="row">
-      <button type="button" class="btn ghost" id="importGpx">Import a file (GPX, KML, KMZ, CSV)</button>
-      <button type="button" class="btn ghost" id="copyMarks">Copy as text</button>
-    </div>
     <h2>Routes</h2>
     <ul class="list" id="routeList"></ul>
     <h2>Tracks</h2>
     <ul class="list" id="trackList"></ul>
     <p class="fine">Tracks record while the app is open on screen (it keeps the screen awake). Background recording comes with the iPhone app.</p>
     <p class="fine" id="grpMoved" hidden>👥 Code groups have their own tab now: <button type="button" class="linkbtn" data-grp>open Groups</button></p>
-    <h2>Offline and backup</h2>
-    <div class="row">
-      <button type="button" class="btn ghost" id="btnOffline">Save this map area offline</button>
-      <button type="button" class="btn ghost" id="backupBtn">Back up everything</button>
-      <button type="button" class="btn ghost" id="restoreBtn">Restore a backup</button>
-    </div>
+    <h2>Backup</h2>
+    <p class="fine"><button type="button" class="linkbtn" data-set>⚙️ Settings</button> has Back up everything and Restore a backup. Saving maps for offline use is in Today › Ready for the boat.</p>
     <p class="fine"><b id="bkLast"></b></p>
     <p class="fine" id="backupNote">Back up now and then to Google Drive, iCloud Drive or Files: Safari can clear a website’s saved data if you don’t use it for a while, and a backup is how you move to a new phone or computer (Restore a backup there). Backups contain your exact spots, so keep them private.</p>
   </div>
@@ -495,7 +485,6 @@
     <ul class="list loglist" id="logList"></ul>
     <div class="row">
       <button type="button" class="btn ghost" id="logCsv">Export spreadsheet (CSV)</button>
-      <button type="button" class="btn ghost" id="logBackup">Back up everything</button>
       <button type="button" class="btn ghost" id="hideBtn2">Hide my stuff</button>
     </div>
     <p class="fine" id="logAbout">Each catch saves the spot and the conditions at that moment: depth, water temperature and color, current, tide, light, moon, waves and wind.</p>
