@@ -18,7 +18,7 @@ out, fails = {}, []
 def check(name, ok, detail=""):
     out[name] = "PASS" if ok else f"FAIL {str(detail)[:500]}"
     if not ok: fails.append(name)
-STATE = {"mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0, "places": False}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0, "places": False}
 VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s, lon: %s, z: %s}}))"
 BOAT = """() => { const e = document.querySelector('.boat'); if (!e) return null; const r = e.getBoundingClientRect(), m = document.querySelector('#map').getBoundingClientRect(), s = e.querySelector('svg');
   const vis = k => getComputedStyle(e.querySelector(k)).display !== 'none';

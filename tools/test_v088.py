@@ -9,7 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh imp
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-STATE = {"mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0}
 VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s, lon: %s, z: %s}}))"
 LAB = """() => { const els = [...document.querySelectorAll('.plc span')], r = els.map(e => e.getBoundingClientRect()); let over = 0;
   for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) if (r[i].left < r[j].right && r[i].right > r[j].left && r[i].top < r[j].bottom && r[i].bottom > r[j].top) over++;
@@ -40,7 +40,7 @@ async def run():
         mx = await pg.evaluate(LAB)
         check("mexico_towns", "Ensenada" in mx["names"], mx["names"])
         await pg.evaluate(VIEW % (32.80, -117.25, 11)); await pg.wait_for_timeout(800)
-        await pg.click("#btnSheet"); await pg.wait_for_timeout(400)
+        await pg.click("#sheet .tabs [data-tab=layers]"); await pg.wait_for_timeout(400)
         await pg.evaluate("(() => { const c = document.querySelector('#lPlaces'); c.checked = false; c.dispatchEvent(new Event('change', { bubbles: true })); })()"); await pg.wait_for_timeout(400)
         check("turns_off", await pg.evaluate("document.querySelectorAll('.plc').length") == 0 and json.loads(await pg.evaluate("localStorage.getItem('sfc.state')"))["places"] is False)
         await pg.evaluate("(() => { const c = document.querySelector('#lPlaces'); c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); })()"); await pg.wait_for_timeout(400)

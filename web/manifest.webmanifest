@@ -1,15 +1,28 @@
 {
-  "name": "SoCal Fish Charts",
-  "short_name": "Fish Charts",
-  "description": "NOAA charts, gray bottom relief and buoy-tuned water temperatures for Southern California anglers.",
+  "name": "SCB · SoCal Bight",
+  "short_name": "SoCal Bight",
+  "description": "Plotter-style bottom relief, what’s on the bottom, NOAA charts and buoy-tuned water temperatures for Southern California anglers.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#0b2239",
   "theme_color": "#0b2239",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }

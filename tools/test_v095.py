@@ -27,7 +27,7 @@ out, fails = {}, []
 def check(name, ok, detail=""):
     out[name] = "PASS" if ok else f"FAIL {str(detail)[:600]}"
     if not ok: fails.append(name)
-STATE = {"mode": "gray", "tone": "bands", "cross": False, "cur": "off", "legMini": True, "port": 3, "places": False, "hard": False, "struct": False, "high": False}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "bands", "cross": False, "cur": "off", "legMini": True, "port": 3, "places": False, "hard": False, "struct": False, "high": False}
 VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s, lon: %s, z: %s}}))"
 LJ = (32.849, -117.281)   # La Jolla's reefs: built tiles
 

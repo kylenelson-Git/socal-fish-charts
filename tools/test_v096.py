@@ -20,7 +20,7 @@ out, fails = {}, []
 def check(name, ok, detail=""):
     out[name] = "PASS" if ok else f"FAIL {str(detail)[:500]}"
     if not ok: fails.append(name)
-STATE = {"mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 3, "places": False}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 3, "places": False}
 VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s, lon: %s, z: %s}}))"
 
 async def page(p, w=390, h=844, test=True):

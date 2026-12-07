@@ -53,7 +53,7 @@ async def server(route):
             c["posts"].remove(p); return await reply(200, {"ok": True})
     return await reply(404, {"error": "not found"})
 
-STATE = {"mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0, "places": False}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0, "places": False}
 VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s, lon: %s, z: %s}}))"
 async def phone(b):
     ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")

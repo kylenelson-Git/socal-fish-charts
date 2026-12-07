@@ -16,7 +16,7 @@ _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent)); from fresh import
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s, lon: %s, z: %s}}))"
-STATE = {"mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": False, "port": 0}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": False, "port": 0}
 ST = "JSON.parse(localStorage.getItem('sfc.state'))"
 
 async def run():
@@ -40,9 +40,9 @@ async def run():
         # the bar: in Bottom view only, two rows, clear of the buttons and the tabs
         bar = await pg.evaluate("""() => { const R = s => document.querySelector(s).getBoundingClientRect(), a = R('#botBar'), t = R('#tools'), s = R('#sheet');
             return { shown: !document.querySelector('#botBar').hidden, styles: [...document.querySelectorAll('#botStyle button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')),
-              opts: [...document.querySelectorAll('#botOpts button')].map(b => b.textContent), right: a.right, toolsLeft: t.left, bottom: a.bottom, sheetTop: s.top, h: Math.min(...[...document.querySelectorAll('#botBar .optrow button')].map(b => b.offsetHeight)) }; }""")
+              opts: [...document.querySelectorAll('#botOpts button')].map(b => b.textContent), right: a.right, toolsLeft: t.left, bottom: a.bottom, sheetTop: s.top, h: Math.min(...[...document.querySelectorAll('#botBar .optrow button')].filter(b => !b.hidden).map(b => b.offsetHeight)) }; }""")
         out["bar"] = bar
-        check("bottom_bar_shows", bar["shown"] and bar["styles"] == ["Blue*", "Depth colors", "Sharp", "Gray", "Dark"] and len(bar["opts"]) == 5 and bar["opts"][0].startswith("Highlight "), bar)
+        check("bottom_bar_shows", bar["shown"] and bar["styles"] == ["Relief", "Blue*", "Depth colors", "Sharp", "Gray", "Dark"] and len(bar["opts"]) == 8 and bar["opts"][0] == "🐚 Bottom type" and any(o.startswith("Highlight ") for o in bar["opts"]), bar)   # v0.9.7 styles and extras
         check("bar_clear_of_buttons_and_tabs", bar["right"] <= bar["toolsLeft"] and bar["bottom"] <= bar["sheetTop"] and bar["h"] >= 34, bar)
         for m in ("chart", "sat", "temps", "wind"):
             await pg.click(f"#modes [data-mode={m}]"); await pg.wait_for_timeout(400)

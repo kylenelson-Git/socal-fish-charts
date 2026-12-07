@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-STATE = {"mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0, "speed": 20}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0, "speed": 20}
 
 async def settle(pg, want, tries=150):   # wait until the plan's text holds `want` (polling: the page's CSP forbids string evals)
     for _ in range(tries):

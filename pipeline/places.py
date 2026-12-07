@@ -83,7 +83,7 @@ def main():
         else:
             moved[n] = None; piers.append([n, la, lo, 0])   # 0: not checked against a charted pier
     print("piers moved onto the charted pier (m):", moved)
-    json.dump({"v": 1, "built": dt.date.today().isoformat(), "source": "Towns: NOAA nautical charts (ENC Direct); Mexico and pier names: SoCal Fish Charts",
+    json.dump({"v": 1, "built": dt.date.today().isoformat(), "source": "Towns: NOAA nautical charts (ENC Direct); Mexico and pier names: SCB · SoCal Bight",
                "towns": rows, "piers": piers}, open(OUT, "w"), ensure_ascii=False, separators=(",", ":"))
     print(f"{OUT}: {len(rows)} towns, {len(piers)} piers")
 

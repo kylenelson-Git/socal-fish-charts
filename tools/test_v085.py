@@ -11,7 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh imp
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-STATE = {"mode": "temps", "ov": "temp", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "temps", "ov": "temp", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0}
 BAR = """id => { const b = document.querySelector('#' + id); return { folded: b.classList.contains('folded'), h: b.offsetHeight, sum: b.querySelector('.barsum').textContent,
   btn: b.querySelector('.barfold').textContent, exp: b.querySelector('.barfold').getAttribute('aria-expanded') }; }"""
 CLEAR = """id => { const b = document.querySelector('#' + id), f = b.querySelector('.barfold').getBoundingClientRect(); const row = b.querySelector(':scope > div');

@@ -15,7 +15,7 @@ from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 HOSTS = ("gis.charttools.noaa.gov", "gis.ngdc.noaa.gov", "basemap.nationalmap.gov", "ibasemaps-api.arcgis.com")
-STATE = {"mode": "gray", "tone": "color", "chartOp": .5, "cross": False, "cur": "off", "legMini": True, "port": 0}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "chartOp": .5, "cross": False, "cur": "off", "legMini": True, "port": 0}
 def xmin12(lat, lon):   # the left edge (EPSG:3857 m) of the zoom-12 tile holding a point, as the relief URL writes it
     x = math.floor((lon + 180) / 360 * 4096); return f"bbox={-20037508.342789244 + x * 40075016.68557849 / 4096:.1f},"
 def ymax12(lat):

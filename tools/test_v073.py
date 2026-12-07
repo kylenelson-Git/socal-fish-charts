@@ -14,7 +14,7 @@ from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s, lon: %s, z: %s}}))"
-STATE = {"mode": "gray", "tone": "color", "contrast": 1.9, "chartOp": .5, "fm": True, "dBand": True, "dMin": 150, "dMax": 300, "preset": "yellowtail",
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "contrast": 1.9, "chartOp": .5, "fm": True, "dBand": True, "dMin": 150, "dMax": 300, "preset": "yellowtail",
          "cross": True, "cur": "now", "spots": True, "mpa": True, "struct": True, "bait": True, "wxv": "seas", "legMini": False, "port": 0}
 
 LAYERS = """() => ({
@@ -107,8 +107,9 @@ async def run():
         check("long_key_clear_of_box", geo2["legendBottom"] <= geo2["hudTop"] or geo2["legendRight"] <= geo2["hudLeft"], geo2)
 
         # zoom buttons clear the round buttons
-        z = await pg.evaluate("() => { const a = document.querySelector('.leaflet-control-zoom').getBoundingClientRect(), b = document.querySelector('#tools').getBoundingClientRect(), m = document.querySelector('#modes').getBoundingClientRect(); return { zoomBottom: a.bottom, toolsTop: b.top, zoomLeft: a.left, modesRight: m.right }; }")
-        check("zoom_clear_of_tools", z["zoomBottom"] <= z["toolsTop"] - 2 and z["modesRight"] < z["zoomLeft"] - 4, z)
+        # v0.9.7: phones have no zoom buttons (pinch); the view buttons clear the round buttons instead
+        z = await pg.evaluate("() => { const zc = document.querySelector('.leaflet-control-zoom'), b = document.querySelector('#tools').getBoundingClientRect(), m = document.querySelector('#modes').getBoundingClientRect(); return { zoomShown: getComputedStyle(zc).display !== 'none', toolsLeft: b.left, modesRight: m.right }; }")
+        check("zoom_clear_of_tools", not z["zoomShown"] and z["modesRight"] < z["toolsLeft"] - 4, z)
         check("no_errors", not errs, errs[:5])
         await b.close()
     print(json.dumps(out, indent=1))

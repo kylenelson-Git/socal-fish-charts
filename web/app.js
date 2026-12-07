@@ -1,8 +1,8 @@
-/* SoCal Fish Charts v0.8.8 — Leaflet app (also runs inside the iPhone app; see native.js).
+/* SCB · SoCal Bight (formerly SoCal Fish Charts) — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.6';
+const VERSION = '0.9.7';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -75,7 +75,7 @@ function download(name, text, type) {   // resolves true once the file is saved 
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   return Promise.resolve(true);
 }
-const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="SoCal Fish Charts" xmlns="http://www.topografix.com/GPX/1/1">\n${body}\n</gpx>\n`;
+const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="SCB SoCal Bight" xmlns="http://www.topografix.com/GPX/1/1">\n${body}\n</gpx>\n`;
 const fileSafe = s => String(s).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'export';
 
 // ---------- Pacific time helpers ----------
@@ -175,7 +175,7 @@ const RELIEF = {
   color2: [CFG.relief, { rasterFunction: 'ColorHillshade2' }],   // warm shallows: stands in for Depth colors when zoomed out past the depth tiles
   sharp: [CFG.dem + '/exportImage', { rasterFunction: 'Hillshade', rasterFunctionArguments: { Azimuth: 315, Altitude: 45, ZFactor: 1e-4 } }],
 };
-const reliefKind = () => S.mode === 'gray' && S.tone === 'bands' ? (map.getZoom() >= 9 ? 'sharp' : 'color2') : S.mode === 'gray' && S.tone === 'sharp' ? 'sharp' : S.mode === 'temps' && S.tone === 'sharp' ? 'sharp' : 'color';
+const reliefKind = () => S.mode === 'gray' && S.tone === 'relief' ? (map.getZoom() >= 9 ? 'color' : 'color2') : S.mode === 'gray' && S.tone === 'bands' ? (map.getZoom() >= 9 ? 'sharp' : 'color2') : S.mode === 'gray' && S.tone === 'sharp' ? 'sharp' : S.mode === 'temps' && S.tone === 'sharp' ? 'sharp' : 'color';
 let reliefSig = 'color';
 function reliefSync() {   // point the relief layer at the style in use (called when settings or the zoom change)
   const rk = reliefKind(); if (rk === reliefSig) return; reliefSig = rk;
@@ -186,6 +186,29 @@ function reliefSync() {   // point the relief layer at the style in use (called 
 // 600 ft (100 fm) and 1,200 ft (200 fm).
 const DSHADE = [[30, 232, 69, 44], [60, 242, 138, 46], [120, 242, 201, 76], [200, 163, 220, 74], [300, 63, 191, 138], [600, 58, 160, 216], [1200, 47, 95, 208], [Infinity, 43, 47, 143]];
 const dShade = d => { for (const b of DSHADE) if (d < b[0]) return [b[1], b[2], b[3], 140]; return null; };
+// Relief (the default Bottom map, v0.9.7): depth colors that run smoothly from red in the shallows through orange, yellow and
+// green to blue offshore (on a log scale, so the fishing depths get most of the colors), lit from the northwest with a hillshade
+// worked out from the app's own depth grid (the USGS 1 m survey near shore), and no chart on top: like a plotter's relief map.
+const RELIEF_RAMP = [[0, 214, 38, 38], [8, 236, 82, 40], [20, 248, 150, 48], [40, 247, 211, 72], [70, 205, 228, 84], [110, 135, 214, 98], [170, 82, 198, 138],
+  [260, 62, 182, 186], [400, 70, 156, 218], [700, 58, 118, 206], [1200, 48, 84, 182], [2400, 38, 56, 148], [4800, 28, 36, 108]];
+const RLUT = (() => { const n = 6001, o = new Uint8Array(n * 3), L = v => Math.log(v + 10);   // one entry per foot, 0-6,000 ft
+  for (let d = 0, k = 0; d < n; d++) { while (k < RELIEF_RAMP.length - 2 && d > RELIEF_RAMP[k + 1][0]) k++;
+    const a = RELIEF_RAMP[k], b = RELIEF_RAMP[k + 1], t = Math.max(0, Math.min(1, (L(d) - L(a[0])) / (L(b[0]) - L(a[0]))));
+    for (let j = 1; j <= 3; j++) o[d * 3 + j - 1] = Math.round(a[j] + (b[j] - a[j]) * t); }
+  return o; })();
+const reliefZf = z => z >= 15 ? 4 : z >= 13 ? 6 : z >= 11 ? 8 : 10;   // how much the relief is exaggerated: more when zoomed out
+const RELIEF_TICKS = [0, 30, 60, 120, 300, 600, 1200, 3000];
+// "Fit colors" (on by default from zoom 11): the whole red-to-blue ramp spans the depths on screen, the way a plotter's depth
+// shading range does, so a 30-60 ft reef runs red to blue instead of all orange. The range is rounded out to fishermen's numbers
+// and the key shows it; the shallow-water hash stays at its real depth.
+const NICE = [0, 5, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 120, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000, 3000, 4800];
+const Lf = v => Math.log(v + 10);
+let RFIT = null, FLUT = RLUT, fitT = null;
+function buildFlut(f) {
+  const o = new Uint8Array(6001 * 3), L0 = Lf(0), L1 = Lf(f.hi >= 1500 ? 4800 : 900), a = Lf(f.lo), b = Lf(f.hi);   // a close-in range stops at mid blue, not navy, as plotters do
+  for (let d = 0; d <= 6000; d++) { const t = Math.max(0, Math.min(1, (Lf(d) - a) / (b - a))), dn = Math.min(6000, Math.max(0, Math.round(Math.exp(L0 + t * (L1 - L0)) - 10))); o.set(RLUT.subarray(dn * 3, dn * 3 + 3), d * 3); }
+  return o;
+}
 // Near shore, where the app has its own depth tiles (USGS 1 m survey blended with NOAA; depth.js), the relief picture is
 // redrawn from them, so the shading shows the same reefs and ledges as the contours. Sharp (the Depth colors and Sharp maps) is
 // worked out exactly as NOAA's server draws it (same light, same exaggeration), so it meets NOAA's own tiles without a seam.
@@ -308,11 +331,35 @@ if (NATIVE) for (const l of [relief, chart, satL, landL]) l.on('tileunload', e =
 relief.addTo(map); chart.addTo(map);
 
 // ---------- state ----------
-const S = Object.assign({ mode: 'gray', tone: 'color', contrast: 1.5, chartOp: .7, ov: 'temp', ovOp: .8, stretch: true,
+const S = Object.assign({ mode: 'gray', tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, places: true, crew: true, landPhoto: true, legMini: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
 const save = () => store.set('state', S);
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }   // v0.7: gray was only ever the default; dark was a choice, so it stays
+const verLess = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return false; };
+{ const v = store.get('ver', null); if (v && verLess(v, '0.9.7')) { S.tone = 'relief'; S.hard = false; S.legMini = true; S.fold = { ...(S.fold || {}), bottom: true }; save(); } }   // v0.9.7, once: everyone moves to the new Relief map, rock off, the key and the bottom options folded
+const reliefOn = () => S.mode === 'gray' && S.tone === 'relief';
+function computeFit() {   // the depths on screen, 3rd to 97th percentile, rounded out to NICE numbers; null = the full scale
+  if (!reliefOn() || !S.rfit || map.getZoom() < 11) return null;
+  const z = Math.min(16, Math.round(map.getZoom())), pb = map.getPixelBounds(), sc = map.getZoomScale(z, map.getZoom()), p0 = pb.min.multiplyBy(sc), p1 = pb.max.multiplyBy(sc), v = [];
+  for (let tx = Math.floor(p0.x / 256); tx <= Math.floor(p1.x / 256); tx++) for (let ty = Math.floor(p0.y / 256); ty <= Math.floor(p1.y / 256); ty++) {
+    const g = DL.peek(z, tx, ty); if (!g) continue;
+    const x0 = Math.max(0, Math.floor(p0.x - tx * 256)), x1 = Math.min(255, Math.ceil(p1.x - tx * 256)), y0 = Math.max(0, Math.floor(p0.y - ty * 256)), y1 = Math.min(255, Math.ceil(p1.y - ty * 256));
+    for (let y = y0; y <= y1; y += 6) for (let x = x0; x <= x1; x += 6) { const q = g[(y + 1) * 258 + x + 1]; if (q < 0 && q !== DL.NODATA) v.push(-q / DL.SCALE * DL.FT); }
+  }
+  if (v.length < 40) return RFIT;   // not enough water loaded yet: keep what's showing
+  v.sort((a, c) => a - c); const lo = v[Math.floor(v.length * .03)], hi = v[Math.floor(v.length * .97)];
+  let i = 0, j = NICE.length - 1; while (i + 1 < NICE.length && NICE[i + 1] <= lo) i++; while (j > 0 && NICE[j - 1] >= hi) j--;
+  while (Lf(NICE[j]) - Lf(NICE[i]) < .6 && (i > 0 || j < NICE.length - 1)) { if (j < NICE.length - 1) j++; if (Lf(NICE[j]) - Lf(NICE[i]) < .6 && i > 0) i--; }   // never stretch a flat bottom into noise
+  return { lo: NICE[i], hi: NICE[j] };
+}
+function fitSync() {   // refit; the depth tiles redraw only when the rounded range changes
+  const f = computeFit(), k = f ? `${f.lo}-${f.hi}` : 'full', had = RFIT ? `${RFIT.lo}-${RFIT.hi}` : 'full'; if (k === had) return;
+  RFIT = f; FLUT = f ? buildFlut(f) : RLUT; if (map.hasLayer(depthL)) depthL.redraw(); legend();
+}
+const fitSoon = () => { clearTimeout(fitT); fitT = setTimeout(fitSync, 260); };
+const chartOpNow = () => reliefOn() ? (S.chartOpR || 0) : S.chartOp;   // Relief hides the chart unless it's turned up; the other styles keep their own setting
 let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { spots: [], ports: [] };
 let range = [60, 75];
 
@@ -360,14 +407,21 @@ function levels(step) {
   for (let f = Math.ceil((FINE + 1) / (5 * step)) * 5 * step; f <= 14000; f += 5 * step) out.push(f);
   return out;
 }
-const depthWanted = () => (S.tone === 'bands' && S.mode === 'gray') || S.dBand || S.dShallow || ((S.hard || S.steep) && S.mode !== 'temps') || (S.dCont !== 'off' && !(S.dCont === 'auto' && S.mode !== 'gray' && S.mode !== 'sat'));
+const depthWanted = () => (S.tone === 'bands' && S.mode === 'gray') || (S.tone === 'relief' && S.mode === 'gray') || S.dBand || S.dShallow || ((S.hard || S.steep) && S.mode !== 'temps') || (S.dCont !== 'off' && !(S.dCont === 'auto' && S.mode !== 'gray' && S.mode !== 'sat'));
 // Fills (depth band, shallow water, rough bottom) are computed for every canvas pixel and written straight into the tile with
 // putImageData. No shared scratch canvas: Safari can carry out a drawImage after the call returns, so a scratch canvas reused by
 // the next tile handed one tile another tile's shading (that put depth color on land on iPhones).
 function fillDepth(t, g, z, temps, c) {
   const band = !temps && S.dBand, shallow = !temps && S.dShallow, hard = S.hard && !temps && z >= 13, steep = S.steep && !temps && z >= 13;
   const shade = S.tone === 'bands' && S.mode === 'gray';   // "Depth colors": every depth range gets its own color
-  if (!band && !shallow && !hard && !steep && !shade) return;
+  const relief = S.tone === 'relief' && S.mode === 'gray';   // "Relief": smooth depth colors, lit from the northwest
+  if (!band && !shallow && !hard && !steep && !shade && !relief) return;
+  let HS = null;
+  if (relief) { const lat = c ? map.unproject([(c.x + .5) * 256, (c.y + .5) * 256], z).lat : 33; HS = DL.shade(g, pxMeters(z, lat), reliefZf(z)); }
+  const lightAt = (sx, sy) => {   // the hillshade between grid cells; the shore (no shade) counts as flat
+    const fx = Math.min(254.999, Math.max(0, sx - .5)), fy = Math.min(254.999, Math.max(0, sy - .5)), x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0;
+    let s = 0, w = 0; for (const [dx, dy, ww] of [[0, 0, (1 - tx) * (1 - ty)], [1, 0, tx * (1 - ty)], [0, 1, (1 - tx) * ty], [1, 1, tx * ty]]) { const v = HS[(y0 + dy) * 256 + x0 + dx]; if (v === v) { s += v * ww; w += ww; } }
+    return w > 0 ? s / w : .707; };
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax), sh = S.dShallowFt;
   let Rs = null;
   if (hard) {   // rough bottom (likely rock, reef, boulders or ledges): survey texture, box-blurred so patches read as areas
@@ -387,10 +441,17 @@ function fillDepth(t, g, z, temps, c) {
   }
   const SL = steep ? DL.slope(g, pxMeters(z, 33)) : null;   // steep edges and drop-offs: slope in degrees
   const W = t.width, ctx = t.getContext('2d'), img = ctx.createImageData(W, W), px = img.data, k = 256 / W; let any = false;
+  const gx0 = c ? c.x * W : 0, gy0 = c ? c.y * W : 0, HSP = Math.round(9 * W / 256), HW = 1.7 * W / 256;   // the hash runs on across tiles
+  const LA = z >= 14 ? .3 : .42, LB = z >= 14 ? .98 : .8;   // close in, more light and shadow
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
     const sx = (x + .5) * k, sy = (y + .5) * k; let r = 0, gr = 0, b = 0, a = 0;
-    if (band || shallow || shade) { const d = DL.sample(g, sx, sy);
-      if (d != null && d > 0) { const col = shallow && d < sh ? SHALLOW : band && d >= lo && d <= hi ? BAND : shade ? dShade(d) : null; if (col) { r = col[0]; gr = col[1]; b = col[2]; a = col[3] / 255; } } }
+    if (band || shallow || shade || relief) { const d = DL.sample(g, sx, sy);
+      if (d != null && d > 0) {
+        if (relief) { const k = Math.min(6000, Math.round(d)) * 3, li = Math.max(LA, Math.min(1.25, LA + LB * lightAt(sx, sy)));   // flat bottom (0.707) comes out at its own color
+          r = Math.min(255, FLUT[k] * li); gr = Math.min(255, FLUT[k + 1] * li); b = Math.min(255, FLUT[k + 2] * li); a = 1;
+          if (shallow && d < sh && (gx0 + x + gy0 + y) % HSP < HW) { r = 168; gr = 8; b = 18; } }   // shallow water: red hash lines, like a plotter's danger shading
+        const col = shallow && d < sh && !relief ? SHALLOW : band && d >= lo && d <= hi ? BAND : shade ? dShade(d) : null;
+        if (col) { const ca = col[3] / 255; if (relief) { r = r * (1 - ca) + col[0] * ca; gr = gr * (1 - ca) + col[1] * ca; b = b * (1 - ca) + col[2] * ca; } else { r = col[0]; gr = col[1]; b = col[2]; a = ca; } } } }
     if (Rs && !(CV && CV[(sy | 0) * 256 + (sx | 0)])) { const v = Rs[(sy | 0) * 256 + (sx | 0)], dft = -g[((sy | 0) + 1) * 258 + (sx | 0) + 1] / DL.SCALE * DL.FT;
       // texture threshold grows with depth past ~110 ft: deep survey noise is larger and would otherwise read as rock
       const thr = Math.max(.45, dft * .004);
@@ -454,7 +515,7 @@ function drawDepth(t, g, z, c) {
 const DepthLayer = L.GridLayer.extend({
   createTile(c, done) {
     const t = document.createElement('canvas'); t.width = t.height = 256 * DPR;
-    DL.get(c.z, c.x, c.y).then(g => { try { if (t.width) drawDepth(t, g, c.z, c); } catch (e) { console.error(e); } done(null, t); }, () => done(null, t));   // width 0: the map dropped this tile while its depths were loading
+    DL.get(c.z, c.x, c.y).then(g => { try { if (t.width) drawDepth(t, g, c.z, c); } catch (e) { console.error(e); } done(null, t); if (reliefOn() && S.rfit) fitSoon(); }, () => done(null, t));   // width 0: the map dropped this tile while its depths were loading
     return t;
   },
 });
@@ -505,19 +566,24 @@ function rockAt(ll) {   // true = rock, false = sand or mud, undefined = the til
   const p = map.project(ll, 14), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), k = `14/${tx}/${ty}`;
   if (!ROCK || !ROCK.has.has(k)) return false;
   const a = rockPx.get(k);
-  if (!a) {
-    if (!rockPx.has(k)) {
-      rockPx.set(k, null); const im = new Image();
-      im.onload = () => { try { const cv = document.createElement('canvas'); cv.width = cv.height = 256; const cx = cv.getContext('2d'); cx.drawImage(im, 0, 0);
-        const d = cx.getImageData(0, 0, 256, 256).data, al = new Uint8Array(65536); for (let i = 0; i < 65536; i++) al[i] = d[i * 4 + 3];
-        rockPx.set(k, al); const el = $('#rdBottom'); if (el && el.dataset.lat) el.textContent = bottomAt(L.latLng(+el.dataset.lat, +el.dataset.lon)) || '—'; } catch (e) { rockPx.delete(k); } };
-      im.onerror = () => rockPx.delete(k); im.src = rockUrl(14, tx, ty);
-    }
-    return undefined;
-  }
+  if (!a) { if (!rockPx.has(k)) loadRockPx(k, tx, ty); return undefined; }
   const x = Math.floor(p.x - tx * 256), y = Math.floor(p.y - ty * 256); let hit = false;   // half or more rock within ~10 m
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && xx < 256 && yy >= 0 && yy < 256 && a[yy * 256 + xx] >= 100) hit = true; }
   return hit;
+}
+function loadRockPx(k, tx, ty) {   // read a zoom-14 rock tile's opacity; then the readout and the Bottom type words catch up
+  rockPx.set(k, null); const im = new Image();
+  im.onload = () => { try { const cv = document.createElement('canvas'); cv.width = cv.height = 256; const cx = cv.getContext('2d'); cx.drawImage(im, 0, 0);
+    const d = cx.getImageData(0, 0, 256, 256).data, al = new Uint8Array(65536); for (let i = 0; i < 65536; i++) al[i] = d[i * 4 + 3];
+    rockPx.set(k, al); const el = $('#rdBottom'); if (el && el.dataset.lat) el.textContent = bottomAt(L.latLng(+el.dataset.lat, +el.dataset.lon)) || '—';
+    if (BOT && btOn()) btSoon(); } catch (e) { rockPx.delete(k); } };
+  im.onerror = () => rockPx.delete(k); im.src = rockUrl(14, tx, ty);
+}
+function rockPxAt(ll) {   // the state map's rock opacity (0-255) right here, from the zoom-14 tile; undefined while it loads
+  const p = map.project(ll, 14), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), k = `14/${tx}/${ty}`;
+  if (!ROCK || !ROCK.has.has(k)) return 0;
+  const a = rockPx.get(k); if (!a) { if (!rockPx.has(k)) loadRockPx(k, tx, ty); return undefined; }
+  return a[Math.min(255, Math.floor(p.y - ty * 256)) * 256 + Math.min(255, Math.floor(p.x - tx * 256))];
 }
 function rockJobs(b, z) {   // the rock tiles over bounds b at zoom z, for saving offline
   if (!ROCK || !S.hard) return [];
@@ -760,9 +826,17 @@ function legend() {
   if (D && S.mode === 'temps' && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax);
   if (S.mode === 'gray' && S.tone === 'bands') parts.push(`<div class="sc"><div class="lt">Depth, feet</div><div class="bar" style="background:linear-gradient(90deg, ${DSHADE.map((b, i) => `rgb(${b[1]},${b[2]},${b[3]}) ${i * 12.5}% ${(i + 1) * 12.5}%`).join(',')})"></div>${[0, 1].map(r => `<div class="ticks t2">${DSHADE.slice(0, -1).map((b, i) => i % 2 === r ? `<span style="left:${(i + 1) * 12.5}%">${b[0]}</span>` : '').join('')}</div>`).join('')}${map.getZoom() < 9 ? '<div class="fine">Zoom in for the depth colors.</div>' : ''}</div>`);
+  if (reliefOn()) { const pos = d => ((Lf(d) - Lf(0)) / (Lf(4800) - Lf(0)) * 100).toFixed(1);   // the ramp itself always fills the bar
+    let ticks;
+    const top = RFIT && RFIT.hi < 1500 ? 900 : 4800, bp = d => ((Lf(d) - Lf(0)) / (Lf(top) - Lf(0)) * 100).toFixed(1);   // a close-in fit uses the ramp up to mid blue
+    if (RFIT) { const fp = d => (Lf(d) - Lf(RFIT.lo)) / (Lf(RFIT.hi) - Lf(RFIT.lo)) * 100; ticks = [[RFIT.lo, 0]];
+      for (const v of NICE) if (v > RFIT.lo && v < RFIT.hi && fp(v) - ticks[ticks.length - 1][1] >= 11 && 100 - fp(v) >= 11) ticks.push([v, fp(v)]);
+      ticks.push([RFIT.hi, 100]); ticks = ticks.map(([v, q]) => [v, q.toFixed(1)]); }
+    else ticks = RELIEF_TICKS.slice(1).map(v => [v, pos(v)]);
+    parts.push(`<div class="sc"><div class="lt">Depth, feet${RFIT ? ' · fit to view' : ''}</div><div class="bar" style="background:linear-gradient(90deg, ${RELIEF_RAMP.map(r => `rgb(${r[1]},${r[2]},${r[3]}) ${bp(r[0])}%`).join(',')})"></div>${[0, 1].map(r => `<div class="ticks t2">${ticks.map(([v, q], i) => i % 2 === r ? `<span class="${+q <= 0 ? 'st' : +q >= 99 ? 'en' : ''}" style="left:${q}%">${v.toLocaleString('en-US')}</span>` : '').join('')}</div>`).join('')}${map.getZoom() < 9 ? '<div class="fine">Zoom in for the depth colors.</div>' : ''}${S.dShallow ? `<div class="fine"><b class="shh"></b>red hash: under ${S.dShallowFt} ft</div>` : ''}</div>`); }
   const wx = S.mode === 'wind';   // Wind view hides the fishing layers, so their lines leave the key too
   if (S.dBand && !wx) parts.push(`<div class="lg"><i style="background:${S.mode === 'temps' ? '#c8ff00' : 'rgba(196,255,24,.75)'}"></i>${lo}–${hi} ft${S.mode === 'temps' ? ' (edges)' : ''}</div>`);
-  if (S.dShallow && S.mode !== 'temps' && !wx) parts.push(`<div class="lg"><i style="background:rgba(255,64,40,.75)"></i>under ${S.dShallowFt} ft</div>`);
+  if (S.dShallow && S.mode !== 'temps' && !wx && !reliefOn()) parts.push(`<div class="lg"><i style="background:rgba(255,64,40,.75)"></i>under ${S.dShallowFt} ft</div>`);
   if (S.high && S.mode !== 'temps' && !wx && map.getZoom() >= 11) parts.push(`<div class="lg"><i class="hsi">▲</i>high spot: top depth ▲ rise</div>`);
   if (S.steep && S.mode !== 'temps' && !wx && map.getZoom() >= 13) parts.push(`<div class="lg"><i style="background:rgba(176,48,255,.6)"></i>steep edge or drop-off</div>`);
   if (S.hard && S.mode !== 'temps' && !wx) {
@@ -770,6 +844,11 @@ function legend() {
     if (inState) parts.push(`<div class="lg"><i style="background:rgba(255,106,0,.7)"></i>rock: the state’s seafloor map${z >= 13 ? '; rough texture beyond it' : ''}</div>`);
     else if (z >= 13) parts.push(`<div class="lg"><i style="background:rgba(255,106,0,.7)"></i>rough bottom: rock, reef or ledges</div>`);
   }
+  if (BOT && btOn()) { const v = map.getBounds(), inState = !!ROCK && ROCK.box.intersects(v);
+    parts.push(`<div class="lg btk"><i style="background:${BT_COL.sand}"></i><span>NOAA bottom samples</span></div>`);
+    if (inState) parts.push(`<div class="lg btk"><i class="rk"></i><span>rock · <em>sand/mud</em>: state map</span></div>`);
+    const more = [BOT.kp.some(p => v.contains([p[0], p[1]])) || BOT.kelp.some(k => v.intersects(k.bb)) ? '<span class="it">🌿 kelp</span>' : '', BOT.grass.some(g => v.intersects(g.bb)) ? `<span class="it"><i class="eel" style="background-image:url(${GRASS.url})"></i>eelgrass</span>` : ''].filter(Boolean);
+    if (more.length) parts.push(`<div class="lg btk wrap">${more.join('')}</div>`); }
   if (S.mpa && !wx && MPAS && MPAS.areas.some(a => a.bb && map.getBounds().intersects(a.bb))) parts.push(`<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no-fishing reserve</div>`);
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
   if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curDepthOn() ? `at ${curDepthOn()} ft ` : ''}${curShown() === 'now' ? 'now' : '24 h avg'}${curDepthOn() ? ' <span class="nw">(<b class="hollow">△</b> model)</span>' : ''}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() && !curDepthOn() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
@@ -781,7 +860,8 @@ function legend() {
 }
 let rt = null;
 map.on('moveend', () => { if (!D || !S.stretch || S.ov !== 'temp') return; clearTimeout(rt); rt = setTimeout(() => { const o = range.join(); computeRange(); if (range.join() !== o) { water.redraw(); legend(); } }, 250); });
-map.on('zoomend', () => { if (D && S.spots) buildMarkers(); if (S.tone === 'bands' && S.mode === 'gray') { reliefSync(); legend(); } });
+map.on('zoomend', () => { if (D && S.spots) buildMarkers(); if ((S.tone === 'bands' || S.tone === 'relief') && S.mode === 'gray') { reliefSync(); legend(); } });
+map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 
 // ---------- apply settings ----------
 let depthSig = '', curSig = '', tbSig = '', tagSig = null;
@@ -800,12 +880,13 @@ function apply() {
   cp.classList.toggle('blend', over && (S.tone !== 'dark' || sat)); cp.classList.toggle('blend-dark', over && S.tone === 'dark' && !sat);
   const showRelief = S.mode !== 'chart'; reliefSync();
   if (showRelief && !map.hasLayer(relief)) relief.addTo(map); if (!showRelief && map.hasLayer(relief)) map.removeLayer(relief);
-  chart.setOpacity(S.mode === 'chart' ? 1 : sat ? S.chartOp * .6 : wx ? S.chartOp * .4 : S.chartOp);
+  const cOp = S.mode === 'chart' ? 1 : sat ? S.chartOp * .6 : wx ? S.chartOp * .4 : chartOpNow(); chart.setOpacity(cOp);
+  if (cOp > 0 && !map.hasLayer(chart)) chart.addTo(map); if (!(cOp > 0) && map.hasLayer(chart)) map.removeLayer(chart);   // a hidden chart downloads nothing
   const wantWater = S.mode === 'temps' && S.ov !== 'none';
   if (wantWater && !map.hasLayer(water)) water.addTo(map); if (!wantWater && map.hasLayer(water)) map.removeLayer(water);
   water.setOpacity(S.ovOp);
   const tsig = [S.tBand, S.tMin, S.tMax].join(); if (tsig !== tbSig) { tbSig = tsig; if (D && map.hasLayer(water)) water.redraw(); }
-  const wantDepth = depthWanted() && !wx, sig = [S.mode === 'sat' ? 'gray' : S.mode, S.tone, S.dBand, S.dMin, S.dMax, S.dShallow, S.dShallowFt, S.dCont, S.hard, S.steep, S.tone === 'bands' && S.mode === 'gray'].join();
+  const wantDepth = depthWanted() && !wx, sig = [S.mode === 'sat' ? 'gray' : S.mode, S.tone, S.dBand, S.dMin, S.dMax, S.dShallow, S.dShallowFt, S.dCont, S.hard, S.steep, S.tone === 'bands' && S.mode === 'gray', S.rfit].join();
   if (wantDepth && !map.hasLayer(depthL)) { depthL.addTo(map); depthSig = sig; }
   if (!wantDepth && map.hasLayer(depthL)) map.removeLayer(depthL);
   if (wantDepth && sig !== depthSig) { depthSig = sig; depthL.redraw(); }
@@ -818,7 +899,7 @@ function apply() {
   $$('#curMode button').forEach(b => b.classList.toggle('on', b.dataset.cur === S.cur));
   const hasDeep = !!(C && C.D && C.D.length); $('#curDepth').hidden = !hasDeep; $('#curDepthNote').hidden = !hasDeep || !curDepthOn();
   if (hasDeep) { $$('#curDepth button, #curPick button').forEach(b => b.classList.toggle('on', +b.dataset.depth === curDepthOn())); $('#curDepthNote').textContent = deepNote(); }
-  rockL.setOpacity(rockOp());
+  rockL.setOpacity(rockOp()); btSync(); if (!reliefOn() || !S.rfit) { if (RFIT) fitSync(); } else fitSoon();
   $('#btnCur').classList.toggle('on', wantCur); $('#btnCur').setAttribute('aria-pressed', wantCur ? 'true' : 'false');
   const wantWx = S.mode === 'wind';
   if (wantWx && !map.hasLayer(windL)) windL.addTo(map); if (!wantWx && map.hasLayer(windL)) { map.removeLayer(windL); wxStop(); }
@@ -833,10 +914,10 @@ function apply() {
   $$('#dCont button').forEach(b => b.classList.toggle('on', b.dataset.c === String(S.dCont)));
   $$('#dQuick button').forEach(b => b.classList.toggle('on', S.dBand && b.dataset.r === `${S.dMin},${S.dMax}`));
   $('#contrast').value = S.contrast; $('#contrastOut').textContent = `${(+S.contrast).toFixed(1)}×`;
-  $('#chartOp').value = S.chartOp; $('#chartOpOut').textContent = `${Math.round(S.chartOp * 100)}%`;
+  { const co = chartOpNow(); $('#chartOp').value = co; $('#chartOpOut').textContent = `${Math.round(co * 100)}%`; }
   $('#ovOp').value = S.ovOp; $('#ovOpOut').textContent = `${Math.round(S.ovOp * 100)}%`;
   $('#stretch').checked = S.stretch;
-  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lLand', 'landPhoto'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
+  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lLand', 'landPhoto'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lBtype', 'btype'], ['lFit', 'rfit'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
   for (const k of ['dMin', 'dMax', 'dShallowFt', 'tMin', 'tMax']) if (document.activeElement !== $('#' + k)) $('#' + k).value = S[k];
   for (const b of ['#hideBtn', '#hideBtn2']) $(b).textContent = S.hide ? 'Show my stuff' : 'Hide my stuff';
   $('#btnCross').classList.toggle('on', S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
@@ -920,7 +1001,7 @@ const TIPS = {
   chinook: () => 'Bright water is 50–56°F, the coldest water on the map; the rest is dimmed. Chinook salmon are uncommon south of Point Conception (the main ocean fishery is from Monterey north). If they show, look in the coldest water near bait.\n' + salmonRule() + ' ' + CHECK,
   coho: () => 'Bright water is 50–56°F, the coldest water on the map; the rest is dimmed. Coho (silver) salmon are rare this far south.\n' + REG.coho,
   chart: () => 'NOAA’s nautical chart with soundings, depth contours, hazards and kelp. Not for navigation.',
-  rocks: () => 'Zoom in close. ▲ marks high spots (rock piles, pinnacles and humps: the top’s depth and how far it rises), purple shades steep edges and drop-offs, and orange shading marks rough bottom (likely rock, reef or boulders) where NOAA’s survey is detailed, mostly inside 3 nm; smooth gray is usually sand or mud. Letters are NOAA bottom samples: R rock, G gravel, S sand, M mud. ⚓ wrecks (red = dangerous), ◆ artificial reefs, dots are rocks and obstructions. Red areas are no-fishing reserves.',
+  rocks: () => 'Zoom in close. ▲ marks high spots (rock piles, pinnacles and humps: the top’s depth and how far it rises), purple shades steep edges and drop-offs, and orange shading marks rough bottom (likely rock, reef or boulders) where NOAA’s survey is detailed, mostly inside 3 nm; smooth gray is usually sand or mud. With Bottom type on, words show NOAA’s bottom samples (sand, mud, gravel, rock, shells). ⚓ wrecks (red = dangerous), ◆ artificial reefs, dots are rocks and obstructions. Red areas are no-fishing reserves.',
 };
 const species = (dMin, dMax, contrast, chartOp, fmOn) => ({ mode: 'gray', contrast, chartOp, fm: fmOn, dBand: true, dMin, dMax, dShallow: false, dCont: 'auto', tBand: false });
 const tuna = (tMin, tMax) => ({ mode: 'temps', contrast: 1.2, chartOp: .15, ov: 'temp', ovOp: .85, breaks: true, fm: true, dBand: false, dShallow: false, dCont: 'auto', cur: 'now', tBand: true, tMin, tMax, stretch: false });
@@ -968,8 +1049,18 @@ function setPreset(p) {
 // Privacy: depths come from NOAA map tiles (the same image squares any online map loads for the area on screen).
 // The app never sends an exact point anywhere, so a tap, mark or catch can't be pinned down from a server log.
 let tapMarker = null;
-const TYPES = { pin: ['📍', 'Mark'], fish: ['🐟', 'Fish'], reef: ['🪨', 'Reef or rock'], wreck: ['⚓', 'Wreck'], kelp: ['🌿', 'Kelp'], bait: ['🦑', 'Bait'], hazard: ['⚠️', 'Hazard'] };
-const SYM = { pin: 'Waypoint', fish: 'Fishing Area', reef: 'Reef', wreck: 'Shipwreck', kelp: 'Kelp', bait: 'Bait', hazard: 'Danger Area' };
+const TYPES = { pin: ['📍', 'Mark'], fish: ['🐟', 'Fish'], reef: ['🪨', 'Reef or rock'], wreck: ['⚓', 'Wreck'], kelp: ['🌿', 'Kelp'], bottom: ['🐚', 'Bottom note'], bait: ['🦑', 'Bait'], hazard: ['⚠️', 'Hazard'] };
+// what's on the bottom at a mark, in the angler's own words: the things no public map has (mussel and clam beds, grass).
+// Kept with the mark on this phone; it goes to someone else only when the mark is shared.
+const BTAGS = { sand: 'Sand', mud: 'Mud', gravel: 'Gravel', rock: 'Rock', boulders: 'Boulders', shells: 'Shells', mussels: 'Mussels', clams: 'Clams', kelp: 'Kelp', eelgrass: 'Eelgrass', surfgrass: 'Surfgrass' };
+const btagList = v => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : []).map(k => String(k).trim().toLowerCase()).filter((k, i, a) => BTAGS[k] && a.indexOf(k) === i).slice(0, 6);
+const btagTxt = m => btagList(m && m.bot).map(k => BTAGS[k]).join(', ');
+function splitBot(note) {   // "Bottom: Mussels, Rock. the rest" (how this app writes it into GPX and KML) back into tags and the note
+  const mt = /^\s*Bottom:\s*([A-Za-z ,]+?)\s*(?:\.|$)\s*/.exec(note || ''); if (!mt) return { bot: [], note: note || '' };
+  const bot = btagList(mt[1].split(',')); return bot.length ? { bot, note: (note || '').slice(mt[0].length) } : { bot: [], note: note || '' };
+}
+const markDesc = m => [btagTxt(m) && `Bottom: ${btagTxt(m)}.`, m.note].filter(Boolean).join(' ');
+const SYM = { pin: 'Waypoint', fish: 'Fishing Area', reef: 'Reef', wreck: 'Shipwreck', kelp: 'Kelp', bottom: 'Waypoint', bait: 'Bait', hazard: 'Danger Area' };
 function showReadout(ll, spot = null, buoy = null) {
   const r = $('#readout');
   if (tapMarker) map.removeLayer(tapMarker);
@@ -1014,7 +1105,7 @@ function showReadout(ll, spot = null, buoy = null) {
   r.querySelector('#logIt').onclick = () => { close(); openForm(ll, 'map'); };
   if (r.querySelector('#crewIt')) r.querySelector('#crewIt').onclick = () => { close(); crewTellCard(ll); };
   r.querySelector('#obsIt').onclick = () => { close(); openForm(ll, 'map'); form.obs = true; formUI(); };
-  r.querySelector('.types').onclick = e => { const b = e.target.closest('button[data-type]'); if (b) addMark(ll, spot ? spot.s : '', b.dataset.type); };
+  r.querySelector('.types').onclick = e => { const b = e.target.closest('button[data-type]'); if (!b) return; if (b.dataset.type === 'bottom') openSpotForm(ll, 'where you tapped', spot ? spot.s : '', 'bottom'); else addMark(ll, spot ? spot.s : '', b.dataset.type); };
   // a tap on land: the temperature grid carries the nearest water's reading inland, and radar and color have nothing there
   function onLand() {
     const w = $('#rdWater'), cu = $('#rdCur'), co = $('#rdColor'); if (!w) return;
@@ -1210,15 +1301,16 @@ function drawMarks() {
     const ty = TYPES[m.type] ? m.type : 'pin';
     const mk = many ? L.circleMarker([m.lat, m.lon], { renderer: marksCanvas, radius: 5, color: '#fff', weight: 1.5, fillColor: ty === 'hazard' ? '#d61f45' : '#1d6fe0', fillOpacity: 1 })
       : L.marker([m.lat, m.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="mk ${ty}">${TYPES[ty][0]}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) });
-    mk.bindTooltip(esc(m.name), { className: 'lbl', direction: 'right', offset: [many ? 6 : 14, 0], permanent: !many && marks.length <= 60 });
-    mk.on('click', e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(L.latLng(m.lat, m.lon)); return; } showReadout(L.latLng(m.lat, m.lon), { n: m.name, s: m.name, note: m.note || '' }); });
+    const bt = btagTxt(m);
+    mk.bindTooltip(esc(m.name) + (bt ? ` <span class="btt">${esc(bt)}</span>` : ''), { className: 'lbl', direction: 'right', offset: [many ? 6 : 14, 0], permanent: !many && marks.length <= 60 });
+    mk.on('click', e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(L.latLng(m.lat, m.lon)); return; } showReadout(L.latLng(m.lat, m.lon), { n: m.name, s: m.name, note: [bt && `Bottom: ${bt} (your note)`, m.note].filter(Boolean).join(' · ') }); });
     marksL.addLayer(mk);
   });
   renderMine();
 }
 function renderMine() {
   if (S.hide) { for (const id of ['#markList', '#routeList', '#trackList']) $(id).innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> above.</span></li>'; return; }
-  $('#markList').innerHTML = marks.length ? marks.map((m, i) => `<li><span class="ic">${(TYPES[m.type] || TYPES.pin)[0]}</span><span class="t">${esc(m.name)}<small>${esc(gps(L.latLng(m.lat, m.lon)))}${m.note ? ` · ${esc(m.note.length > 70 ? m.note.slice(0, 68) + '…' : m.note)}` : ''}</small></span>
+  $('#markList').innerHTML = marks.length ? marks.map((m, i) => `<li><span class="ic">${(TYPES[m.type] || TYPES.pin)[0]}</span><span class="t">${esc(m.name)}<small>${esc(gps(L.latLng(m.lat, m.lon)))}${btagTxt(m) ? ` · 🐚 ${esc(btagTxt(m))}` : ''}${m.note ? ` · ${esc(m.note.length > 70 ? m.note.slice(0, 68) + '…' : m.note)}` : ''}</small></span>
     <button type="button" data-go="${i}">Go</button><button type="button" data-share="${i}" aria-label="Share">📤</button><button type="button" data-ed="${i}">Edit</button><button type="button" data-del="${i}" aria-label="Delete">✕</button></li>`).join('')
     : '<li><span class="t">No spots yet. Tap <strong>📍 Save a spot</strong> on the water, press and hold the chart, or paste spots with <strong>Add spots</strong>.</span></li>';
   $('#routeList').innerHTML = routes.length ? routes.map((r, i) => { const pts = r.pts.map(p => L.latLng(p[0], p[1])), d = routeNm(pts);
@@ -1229,20 +1321,25 @@ function renderMine() {
     <button type="button" data-tshow="${i}" class="${shown.tracks.has(t.id) ? 'on' : ''}">Show</button><button type="button" data-tgpx="${i}">GPX</button><button type="button" data-tdel="${i}" aria-label="Delete">✕</button></li>`).join('')
     : '<li><span class="t">No tracks yet. Tap the record button to log a drift or a run.</span></li>';
 }
-function addMark(ll, name, type = 'pin') {
-  marks.push({ name: name || `${type === 'pin' ? 'Mark' : TYPES[type][1]} ${marks.length + 1}`, lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), type, t: new Date().toISOString() });
+function addMark(ll, name, type = 'pin', bot = []) {
+  const tags = btagList(bot);
+  marks.push({ name: name || `${type === 'pin' ? 'Mark' : TYPES[type][1]} ${marks.length + 1}`, lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), type, t: new Date().toISOString(), ...(tags.length ? { bot: tags } : {}) });
   store.set('marks', marks); drawMarks(); toast(`Saved ${marks[marks.length - 1].name}`);
 }
 const fitTo = pts => { if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 14 }); };
 $('#p-marks').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const ds = b.dataset;
+  if (ds.bt) { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); return; }   // a bottom tag in the editor
   if (ds.go) { const m = marks[+ds.go]; startNav(L.latLng(m.lat, m.lon), m.name); }
   if (ds.share) { const m = marks[+ds.share]; shareSpots([m], m.name); }
   if (ds.del) { const gone = marks.splice(+ds.del, 1)[0]; store.set('marks', marks); drawMarks(); toast(`Deleted ${gone.name}`); }
   if (ds.ed) { const i = +ds.ed, li = b.closest('li');
-    li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[0]} ${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>`;
+    li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[0]} ${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>
+      <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => { const on = btagList(marks[i].bot).includes(k); return `<button type="button" data-bt="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}">${v}</button>`; }).join('')}</div>`;
     li.querySelector('input').focus(); }
-  if (ds.ok) { const i = +ds.ok, li = b.closest('li'), v = li.querySelector('input').value.trim(); if (v) marks[i].name = v; marks[i].type = li.querySelector('select').value; store.set('marks', marks); drawMarks(); }
+  if (ds.ok) { const i = +ds.ok, li = b.closest('li'), v = li.querySelector('input').value.trim(); if (v) marks[i].name = v; marks[i].type = li.querySelector('select').value;
+    const tags = btagList([...li.querySelectorAll('button[data-bt].on')].map(x => x.dataset.bt)); if (tags.length) marks[i].bot = tags; else delete marks[i].bot;
+    store.set('marks', marks); drawMarks(); if (BOT && btOn()) btSoon(); }
   if (ds.rshow) { const r = routes[+ds.rshow]; if (shown.routes.has(r.id)) shown.routes.delete(r.id); else { shown.routes.add(r.id); fitTo(r.pts); sheet(false); } drawSaved(); renderMine(); }
   if (ds.rgpx) { const r = routes[+ds.rgpx];
     download(`${fileSafe(r.name)}.gpx`, gpxWrap(`  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml'); }
@@ -1257,12 +1354,12 @@ $('#p-marks').addEventListener('click', e => {
 // apps. On a phone the share sheet takes the file (AirDrop, Files, a card reader); elsewhere it downloads. Nothing is uploaded.
 function plotterFile(kind) {
   if (kind === 'kml') {
-    const pt = m => `  <Placemark><name>${esc(m.name || 'Spot')}</name><description>${esc(m.note || (TYPES[m.type] || TYPES.pin)[1])}</description><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
+    const pt = m => `  <Placemark><name>${esc(m.name || 'Spot')}</name><description>${esc(markDesc(m) || (TYPES[m.type] || TYPES.pin)[1])}</description><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
     const line = (name, pts) => `  <Placemark><name>${esc(name || 'Line')}</name><LineString><tessellate>1</tessellate><coordinates>${pts.map(p => `${p[1]},${p[0]},0`).join(' ')}</coordinates></LineString></Placemark>`;
     return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>My fishing spots</name>\n${[...marks.map(pt), ...routes.map(r => line(r.name, r.pts)), ...tracks.map(t => line(t.name, t.pts))].join('\n')}\n</Document>\n</kml>\n`;
   }
   return gpxWrap([   // GPX wants waypoints, then routes, then tracks
-    ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${esc(m.name)}</name>${m.note ? `<desc>${esc(m.note)}</desc>` : ''}<sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
+    ...marks.map(m => `  <wpt lat="${m.lat}" lon="${m.lon}"><time>${m.t}</time><name>${esc(m.name)}</name>${markDesc(m) ? `<desc>${esc(markDesc(m))}</desc>` : ''}<sym>${SYM[m.type] || SYM.pin}</sym><type>${esc((TYPES[m.type] || TYPES.pin)[1])}</type></wpt>`),
     ...routes.map(r => `  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`),
     ...tracks.map(t => `  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`),
   ].join('\n'));
@@ -1342,7 +1439,7 @@ const offlineReady = () => NATIVE || ('serviceWorker' in navigator && !!navigato
 $('#btnOffline').onclick = async () => {
   if (!offlineReady()) { toast('Offline saving starts working after the app is installed or reloaded once.', 4000); return; }
   const z0 = map.getZoom(), z1 = Math.min(z0 + 2, 16), b = map.getBounds(), jobs = [];
-  const layers = S.mode === 'chart' ? [chart] : [relief, ...(S.mode === 'sat' ? [satL] : []), ...(S.chartOp > 0 ? [chart] : [])];
+  const layers = S.mode === 'chart' ? [chart] : [relief, ...(S.mode === 'sat' ? [satL] : []), ...(chartOpNow() > 0 ? [chart] : [])];
   for (let z = z0; z <= z1; z++) {
     for (const L1 of layers) {
       const ts = L1.getTileSize().x, p1 = map.project(b.getNorthWest(), z).divideBy(ts).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(ts).floor();
@@ -1376,9 +1473,9 @@ const KEEP = 'sfc-keep', TILE_CACHE = 'sfc-tiles2';
 function reliefUrlFor(kind, c) { const k = RELIEF[kind]; return ExportLayer.prototype.getTileUrl.call({ getTileSize: () => relief.getTileSize(), options: { ...relief.options, base: k[0], extra: '&compressionQuality=80&renderingRule=' + encodeURIComponent(JSON.stringify(k[1])) } }, c); }
 function boatJobs(b, z) {   // the tiles every view needs over bounds b at zoom z: blue relief, the Bottom style picked, chart, depths
   const out = [], tiles = size => { const p1 = map.project(b.getNorthWest(), z).divideBy(size).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(size).floor(), r = []; for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) r.push({ x, y, z }); return r; };
-  const style = S.tone === 'bands' ? (z >= 9 ? 'sharp' : 'color2') : S.tone === 'sharp' ? 'sharp' : 'color';
+  const style = S.tone === 'relief' ? (z >= 9 ? 'color' : 'color2') : S.tone === 'bands' ? (z >= 9 ? 'sharp' : 'color2') : S.tone === 'sharp' ? 'sharp' : 'color';
   for (const k of new Set(['color', style])) for (const c of tiles(256)) out.push([reliefUrlFor(k, c), 'relief']);
-  if (S.chartOp > 0 || S.mode === 'chart') for (const c of tiles(512)) out.push([chart.getTileUrl(c), 'chart']);
+  if (chartOpNow() > 0 || S.mode === 'chart') for (const c of tiles(512)) out.push([chart.getTileUrl(c), 'chart']);
   if (z >= 9) for (const c of tiles(256)) out.push([DL.tileUrl(c.z, c.x, c.y), 'depth']);
   out.push(...rockJobs(b, z));
   return out;
@@ -1423,14 +1520,14 @@ function wholeJobs() {
     }
     return !shallow && unknown > 0;
   };
-  const style = z => S.tone === 'bands' ? (z >= 9 ? 'sharp' : 'color2') : S.tone === 'sharp' ? 'sharp' : 'color';
+  const style = z => S.tone === 'relief' ? (z >= 9 ? 'color' : 'color2') : S.tone === 'bands' ? (z >= 9 ? 'sharp' : 'color2') : S.tone === 'sharp' ? 'sharp' : 'color';
   for (let z = 7; z <= 12; z++) for (const size of [256, 512]) {
     const p1 = map.project(b.getNorthWest(), z).divideBy(size).floor(), p2 = map.project(b.getSouthEast(), z).divideBy(size).floor();
     for (let x = p1.x; x <= p2.x; x++) for (let y = p1.y; y <= p2.y; y++) {
       const tb = L.latLngBounds(map.unproject([x * size, (y + 1) * size], z), map.unproject([(x + 1) * size, y * size], z));
       if (z >= 11 && !water(tb, z >= 12)) continue;
       const c = { x, y, z };
-      if (size === 512) { if (S.chartOp > 0 || S.mode === 'chart') add([chart.getTileUrl(c), 'chart']); continue; }
+      if (size === 512) { if (chartOpNow() > 0 || S.mode === 'chart') add([chart.getTileUrl(c), 'chart']); continue; }
       for (const k of new Set(['color', style(z)])) add([reliefUrlFor(k, c), 'relief']);
       if (z >= 9 && water(tb, false)) add([DL.tileUrl(z, x, y), 'depth']);
     }
@@ -1634,7 +1731,13 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.6', ['🌊 Quick current depth: with the current arrows on, Surface · 50 · 100 · 200 ft sits right beside the current button.',
+  const NEWS = [['0.9.7', ['⛰️ New Relief bottom, like a plotter: red shallows to blue deep water, lit from the northwest, with the chart hidden. 🎨 Fit colors stretches the colors over the depths on screen, so a 30–60 ft reef runs red to blue. Your old styles are still under Map.',
+    '🐚 Bottom type, zoomed in close: words for NOAA’s bottom samples (sand, mud, gravel, rock, shells), the state’s rock map in dots, kelp, and eelgrass beds in the bays. Tap anywhere for what’s on the bottom and where that comes from.',
+    '🦪 Your own bottom notes: when you save a spot, tag what’s down there (mussels, clams, eelgrass, surfgrass, sand…). Only you see them unless you share the spot.',
+    '🔴 Shallow-water warning as red hash lines, set to your depth (Layers or the Bottom bar).',
+    '🧹 Less clutter: 4 buttons on the right (tap ⋯ for crosshair, currents, route and track), no zoom buttons on phones (pinch), the key and the Bottom options start folded, and rock is off until you want it.',
+    '🏷️ New name: SCB · SoCal Bight. Your spots, catches and settings are all still here.']],
+    ['0.9.6', ['🌊 Quick current depth: with the current arrows on, Surface · 50 · 100 · 200 ft sits right beside the current button.',
     '🧭 A tapped current says it’s from the radar and how old it is (NOAA posts the radar a few hours late), and the model’s score shows how it does out past the islands and near shore.',
     '🪨 Zoomed in close, the orange rock is lighter, so the new 1-meter bottom shows through it.',
     '🧹 Fish in Today’s plan are grouped like the Layers buttons, the offline and catch-log text is tidier, the warning pill stays compact on big screens, and a stray test line at the bottom of Layers is gone.']],
@@ -1726,7 +1829,13 @@ sheetEl.addEventListener('touchmove', e => {
 }, { passive: false });
 sheetEl.addEventListener('touchend', () => { if (pull && pull.on) dragEnd(); pull = null; });
 $('#grab').onclick = () => { if (!swallowClick) sheet(); };
-$('#btnSheet').onclick = () => sheet();
+function toolsUI(first) {   // ⋯ folds the occasional tools away; one that's on (crosshair, currents, a route, a recording) stays out
+  const open = !!S.toolsOpen, b = $('#btnMore'); $('#tools').classList.toggle('open', open); b.setAttribute('aria-expanded', String(open));
+  b.setAttribute('aria-label', open ? 'Fewer map tools' : 'More map tools: crosshair, currents, route and track'); b.title = open ? 'Fewer tools' : 'More tools';
+  if (!first) curPickUI();   // the current depth switch sits beside the current button, which may have moved
+}
+$('#btnMore').onclick = () => { S.toolsOpen = !S.toolsOpen; save(); toolsUI(); };
+toolsUI(true);
 $('#sheetClose').onclick = () => setSheet('closed');
 $('#stamp').onclick = () => { tab('today'); sheet(true); };
 const tab = name => { $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); $$('.panel').forEach(p => { p.hidden = p.id !== 'p-' + name; });
@@ -1761,7 +1870,7 @@ function foldSum(k) {
   if (k === 'temps') { const src = $('#srcPick button.on'), warn = $('#tbNote').classList.contains('warn');
     return `${warn ? '⚠️ ' : ''}${S.ov === 'chl' ? '🟢 Water color' : `🌡️ Temperature${src ? ` · ${src.textContent.trim()}` : ''}`}`; }
   if (k === 'bottom') { const n = $$('#botOpts button.on').length;
-    return `🗺️ ${{ color: 'Blue', bands: 'Depth colors', sharp: 'Sharp', gray: 'Gray', dark: 'Dark' }[S.tone] || 'Blue'} map${n ? ` · ${n} extra${n > 1 ? 's' : ''} on` : ''}`; }
+    return `🗺️ ${{ relief: 'Relief', color: 'Blue', bands: 'Depth colors', sharp: 'Sharp', gray: 'Gray', dark: 'Dark' }[S.tone] || 'Relief'} map${n ? ` · ${n} extra${n > 1 ? 's' : ''} on` : ''}`; }
   return `💨 ${{ wind: 'Wind', gust: 'Gusts', seas: 'Seas', rain: 'Rain' }[S.wxv] || 'Wind'} · ${$('#wxLabel').textContent}`;
 }
 function foldUI() {
@@ -1781,10 +1890,12 @@ function optsUI() {
   $$('.optrow button[data-opt]').forEach(b => { const on = !!$('#' + b.dataset.opt).checked; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $$('#botStyle button').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#obBand').textContent = `Highlight ${Math.min(S.dMin, S.dMax)}–${Math.max(S.dMin, S.dMax)} ft`;
+  $('#obFit').hidden = S.tone !== 'relief'; $('#obShallow').textContent = `Shallow: under ${S.dShallowFt} ft`;
   $('#obTemp').textContent = `Highlight ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°`;
 }
 $('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]'); if (!b) return; S.tone = b.dataset.tone; apply();
-  if (S.tone === 'sharp') toast('Sharp: light from the northwest, relief exaggerated. Ledges, banks and canyon walls stand out.', 3200, 'under');
+  if (S.tone === 'relief') toast(map.getZoom() < 9 ? 'Relief: zoom in a little for the depth colors.' : 'Relief: red shallows to blue deep water, lit from the northwest, with the chart hidden. Slide “Chart on top” to bring it back.', 3600, 'under');
+  else if (S.tone === 'sharp') toast('Sharp: light from the northwest, relief exaggerated. Ledges, banks and canyon walls stand out.', 3200, 'under');
   else if (S.tone === 'bands') toast(map.getZoom() < 9 ? 'Depth colors: zoom in a little to see them.' : 'Depth colors: each depth range has its own color. The key has the numbers.', 3200, 'under'); };
 for (const id of ['botOpts', 'tempOpts']) $('#' + id).onclick = e => { const b = e.target.closest('button[data-opt]'); if (!b) return;
   const c = $('#' + b.dataset.opt); c.checked = !c.checked; c.dispatchEvent(new Event('change', { bubbles: true })); optsUI(); };
@@ -1797,12 +1908,12 @@ function setOv(v) {
   if (S.ov !== 'none') S.mode = 'temps'; else if (S.mode === 'temps') S.mode = 'gray'; apply(); if (D) { computeRange(); water.redraw(); legend(); }
 }
 $('#overlays').onclick = e => { const b = e.target.closest('button'); if (b) setOv(b.dataset.ov); };
-for (const [id, k] of [['contrast', 'contrast'], ['chartOp', 'chartOp'], ['ovOp', 'ovOp']]) $('#' + id).addEventListener('input', e => { S[k] = +e.target.value; apply(); });
+for (const [id, k] of [['contrast', 'contrast'], ['chartOp', 'chartOp'], ['ovOp', 'ovOp']]) $('#' + id).addEventListener('input', e => { S[k === 'chartOp' && reliefOn() ? 'chartOpR' : k] = +e.target.value; apply(); });
 $('#stretch').onchange = e => { S.stretch = e.target.checked; computeRange(); water.redraw(); apply(); };
 for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lMarks', 'marks'], ['lCatches', 'catches']]) $('#' + id).onchange = e => { S[k] = e.target.checked; apply(); };
 const MODE_TIP = {
   chart: 'Chart: the NOAA nautical chart.',
-  gray: 'Bottom: the seafloor, blue by depth. Reefs, ledges and humps stand out.',
+  gray: 'Bottom: the seafloor, colored by depth like a plotter’s relief map. Reefs, ledges and humps stand out.',
   sat: `Satellite: aerial photos of the coast and shallows (they fade out past about 50 ft). Zoom in to see them.`,
   temps: 'Temps: water temperature, or tap 🟢 Water color at the bottom for plankton and bait water.',
   wind: 'Wind: the 5-day forecast. Tap the water for that spot hour by hour.',
@@ -2348,7 +2459,7 @@ function renderPlan(P) {
   if (wxOn) $('#planWxBtn').onclick = () => { planWx = P.from; setSheet('closed'); $('#modes [data-mode=wind]').click(); };
   $('#planShare').onclick = () => {   // names only: no coordinates leave unless the fisherman adds them
     const text = [`Fishing plan for ${WEEKDAY[P.day.getUTCDay()]} ${lab(laDay(P.day))} from ${P.port.n}: ${P.pick}.`, P.wx ? P.wx.txt : '', P.tides.best ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
-      P.spots.length ? `Spots: ${P.spots.map(x => x.n).join(', ')}.` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', '(SoCal Fish Charts)'].filter(Boolean).join('\n');
+      P.spots.length ? `Spots: ${P.spots.map(x => x.n).join(', ')}.` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', '(SCB · SoCal Bight)'].filter(Boolean).join('\n');
     if (NATIVE) SFCN.share({ title: 'Fishing plan', text }).catch(() => copy(text));
     else if (navigator.share) navigator.share({ title: 'Fishing plan', text }).catch(() => {});
     else copy(text);
@@ -3355,12 +3466,13 @@ const okNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >=
 const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
 async function restoreFile(file) {
   if (file.size > 300e6) { toast('That file is too big to be a backup.'); return; }
-  let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t a SoCal Fish Charts backup file.'); return; }
-  if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t a SoCal Fish Charts backup file.'); return; }
+  let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t an SCB backup file.'); return; }
+  if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t an SCB backup file.'); return; }   // the id inside stays the old one, so old backups still restore
   let nm = 0, nr = 0, nt = 0, nc = 0;
   for (const m of Array.isArray(d.marks) ? d.marks : []) {
     if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180) || marks.some(x => x.lat === m.lat && x.lon === m.lon)) continue;
-    marks.push({ name: cleanStr(m.name, 80) || `Mark ${marks.length + 1}`, lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40) }); nm++; }
+    const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
+    marks.push({ name: cleanStr(m.name, 80) || `Mark ${marks.length + 1}`, lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }); nm++; }
   for (const r of Array.isArray(d.routes) ? d.routes : []) {
     if (!r || typeof r.id !== 'string' || routes.some(x => x.id === r.id) || !Array.isArray(r.pts)) continue;
     const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); if (pts.length < 2) continue;
@@ -3403,9 +3515,9 @@ async function importGpx(file) {
     if (lat < 31.5 || lat > 34.5 || lon < -121 || lon > -116.4) far++;
     const la = +lat.toFixed(6), lo = +lon.toFixed(6); if (marks.some(m => m.lat === la && m.lon === lo)) { dup++; continue; }
     const sym = `${txt(w, 'sym')} ${txt(w, 'type')}`.toLowerCase(), note = (txt2(w, 'desc') || txt2(w, 'cmt')).replace(/\s+/g, ' ');
-    const type = /wreck/.test(sym) ? 'wreck' : /danger|hazard|obstruct/.test(sym) ? 'hazard' : /reef|rock/.test(sym) ? 'reef' : /kelp/.test(sym) ? 'kelp' : /bait/.test(sym) ? 'bait' : /fish/.test(sym) ? 'fish' : 'pin';
-    const tm = Date.parse(txt(w, 'time'));
-    marks.push({ name: txt(w, 'name') || `Imported ${marks.length + 1}`, lat: la, lon: lo, type, t: Number.isFinite(tm) ? new Date(tm).toISOString() : new Date().toISOString(), ...(note ? { note: note.slice(0, 300) } : {}) }); nm++;
+    const type = /bottom note/.test(sym) ? 'bottom' : /wreck/.test(sym) ? 'wreck' : /danger|hazard|obstruct/.test(sym) ? 'hazard' : /reef|rock/.test(sym) ? 'reef' : /kelp/.test(sym) ? 'kelp' : /bait/.test(sym) ? 'bait' : /fish/.test(sym) ? 'fish' : 'pin';
+    const tm = Date.parse(txt(w, 'time')), sb = splitBot(note);   // "Bottom: Mussels." from this app's own files comes back as tags
+    marks.push({ name: txt(w, 'name') || `Imported ${marks.length + 1}`, lat: la, lon: lo, type, t: Number.isFinite(tm) ? new Date(tm).toISOString() : new Date().toISOString(), ...(sb.note ? { note: sb.note.slice(0, 300) } : {}), ...(sb.bot.length ? { bot: sb.bot } : {}) }); nm++;
   }
   for (const r of [...doc.getElementsByTagName('rte')].slice(0, 200)) {
     const pts = [...r.getElementsByTagName('rtept')].map(p => [num(p.getAttribute('lat')), num(p.getAttribute('lon'))]).filter(p => ok(p[0], p[1])).map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]);
@@ -3475,16 +3587,13 @@ function drawStruct() {
   let small = 0; const placed = [];   // labels on rocks and obstructions, capped so a crowded harbor stays readable
   for (const [t, la, lo, name, dft, info] of STRUCT.items) {
     if (!b.contains([la, lo])) continue;
-    const bottom = t in BLET;
-    if ((bottom || t === 'rock') && z < 12) continue;
+    if (t in BLET) continue;   // bottom samples are drawn by the Bottom type layer now (bottom.json has more of them)
+    if (t === 'rock' && z < 12) continue;
     if ((t === 'obstruction' || t === 'foul') && z < 11) continue;
     if (z < 10 && t !== 'reef') continue;
     const ft = dft != null && dft !== '' ? ` · ${Number(dft).toLocaleString('en-US')} ft` : '';
     let m;
-    if (bottom) m = z >= 14   // close in, the letter becomes the chart's words: "Sand, shells"
-      ? L.marker([la, lo], { pane: 'marks', keyboard: false, icon: L.divIcon({ className: '', html: `<span class="bs wide ${t}">${esc(capw(info))}</span>`, iconSize: [0, 0], iconAnchor: [0, 0] }) })
-      : L.marker([la, lo], { pane: 'marks', keyboard: false, icon: L.divIcon({ className: '', html: `<span class="bs ${t}">${BLET[t]}</span>`, iconSize: [18, 18], iconAnchor: [9, 9] }) });
-    else if (t === 'rock' || t === 'obstruction' || t === 'foul') {
+    if (t === 'rock' || t === 'obstruction' || t === 'foul') {
       m = L.circleMarker([la, lo], { renderer: structCv, radius: t === 'rock' ? 3.6 : 4.6, color: '#fff', weight: 1.3, fillColor: t === 'rock' ? '#6b4a1f' : t === 'foul' ? '#9a7b2f' : '#3d2a12', fillOpacity: .95 });
       // rocks that dry at low tide line the beach by the dozen: their dots stay, but only named, charted-depth,
       // submerged rocks and obstructions get words, and the same words aren't repeated within ~110 px
@@ -3506,6 +3615,161 @@ function drawStruct() {
     structL.addLayer(m);
   }
 }
+
+// ---------- what's on the bottom (data/bottom.json; pipeline/bottom.py) ----------
+// Words on the map from zoom 13: NOAA's chart bottom samples (sand, mud, gravel, rock, shells: single grabs, many decades old),
+// the chart's kelp and near-shore rock ledges, eelgrass beds in the bays (the most ever mapped) and, in the state's mapped waters,
+// its seafloor map: rock outlined and hatched, with "Rock" and "Sand or mud" written on the bigger patches. No public map has
+// mussel or clam beds; the angler's own bottom notes on marks fill that in.
+let BOT = null, botP = null, btTimer = null;
+const BT_Z = 13;
+const BT_COL = { sand: '#e0ae45', mud: '#7a5636', clay: '#a3683e', silt: '#8d6e52', gravel: '#8f969c', pebbles: '#8f969c', cobbles: '#7d858c', stone: '#5a5f63',
+  rock: '#2b2f33', boulder: '#2b2f33', boulders: '#2b2f33', lava: '#2b2f33', shells: '#f0c4ae', coral: '#ff7f8f', weed: '#2f8f46' };
+const BT_RANK = { shells: 0, gravel: 1, pebbles: 1, cobbles: 1, coral: 1, rock: 2, boulder: 2, boulders: 2, stone: 2, clay: 3, silt: 3, mud: 4, sand: 5 };   // rarer bottoms get their words first
+const btMain = nat => nat.split(' ').pop().split(',')[0];
+const btWord = nat => { const p = nat.split(' '), q = p.length > 1 ? p[0] + ' ' : '', w = p[p.length - 1].split(',');
+  return capw(q + (w.length > 1 ? `${w.slice(0, -1).join(', ')} & ${w[w.length - 1]}` : w[0])); };
+const decR = r => { const o = []; let a = 0, b = 0; for (let i = 0; i + 1 < r.length; i += 2) { a += r[i]; b += r[i + 1]; o.push([a / 1e5, b / 1e5]); } return o; };
+const inPoly = (rings, ll) => { let c = false; for (const r of rings) if (inRing(r, ll.lat, ll.lng)) c = !c; return c; };
+const btOn = () => !!S.btype && (S.mode === 'gray' || S.mode === 'sat') && map.getZoom() >= BT_Z;
+const btL = L.layerGroup(), btPolyL = L.layerGroup(), btCv = L.canvas({ pane: 'lines', padding: .3 }), btDotCv = L.canvas({ pane: 'lines', padding: .2 });
+const btSoon = () => { clearTimeout(btTimer); btTimer = setTimeout(drawBottom, 140); };
+function loadBottom() {
+  if (BOT || botP) return botP;
+  botP = fetch('data/bottom.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
+    const poly = rings => { const rr = rings.map(decR).filter(r => r.length > 2); return { rings: rr, bb: L.latLngBounds(rr[0]) }; };
+    BOT = { pts: d.pts || [], kp: d.kp || [], rock: (d.rock || []).map(([r, t]) => ({ ...poly(r), t })), kelp: (d.kelp || []).map(poly), grass: (d.grass || []).map(g => ({ ...poly(g.r), n: g.n, y: g.y })) };
+    btPolys(); btSync(); legend();
+    const el = $('#rdBottom'); if (el && el.dataset.lat) el.textContent = bottomAt(L.latLng(+el.dataset.lat, +el.dataset.lon)) || '—';
+  }).catch(() => { botP = null; });
+  return botP;
+}
+// grass and kelp are drawn as little pictures, not a green tint: with Fit colors, any depth can come out green
+function patt(draw, n) {   // a small repeating picture to fill an area with, crisp on retina screens
+  const cv = document.createElement('canvas'); cv.width = cv.height = n * DPR; const x = cv.getContext('2d'); x.scale(DPR, DPR); draw(x);
+  const p = x.createPattern(cv, 'repeat'); try { p.setTransform(new DOMMatrix().scale(1 / DPR)); } catch (e) { /* older browsers: a little soft */ }
+  return { p, url: cv.toDataURL() };
+}
+const GRASS = patt(x => { x.lineCap = 'round';   // tufts of grass
+  const tuft = (cx, cy) => [[-2.3, 4], [0, 5.3], [2.3, 4]].forEach(([dx, h]) => { x.beginPath(); x.moveTo(cx, cy); x.lineTo(cx + dx, cy - h); x.stroke(); });
+  for (const [w, c] of [[2.9, 'rgba(255,255,255,.85)'], [1.35, '#11591b']]) { x.lineWidth = w; x.strokeStyle = c; tuft(4.5, 7.5); tuft(13.5, 16.8); } }, 18);
+const KELPP = patt(x => { x.lineCap = 'round';   // wavy fronds
+  for (const [w, c] of [[2.8, 'rgba(255,255,255,.8)'], [1.3, '#0d4a21']]) { x.lineWidth = w; x.strokeStyle = c;
+    for (const [ox, oy] of [[1.5, 5], [8.5, 12.5]]) { x.beginPath(); x.moveTo(ox, oy); x.bezierCurveTo(ox + 1.5, oy - 2.6, ox + 3, oy + 2.6, ox + 4.5, oy); x.stroke(); } } }, 14);
+function btPolys() {   // kelp beds, eelgrass and charted rock ledges, so the relief still shows through
+  btPolyL.clearLayers(); if (!BOT) return;
+  for (const g of BOT.grass) btPolyL.addLayer(L.polygon(g.rings, { renderer: btCv, interactive: false, stroke: false, fillColor: GRASS.p, fillOpacity: 1 }));   // no outlines: a bay's beds run together
+  for (const k of BOT.kelp) btPolyL.addLayer(L.polygon(k.rings, { renderer: btCv, interactive: false, color: '#0d4a21', weight: 1.5, dashArray: '5 3', fillColor: KELPP.p, fillOpacity: 1 }));
+  for (const r of BOT.rock) btPolyL.addLayer(L.polygon(r.rings, { renderer: btCv, interactive: false, color: '#1c1610', weight: 1.2, fillColor: '#2b2f33', fillOpacity: .3 }));
+}
+// the state's rock, outlined and dotted (drawn from the same tiles as the orange rock layer, which it stands in for)
+const rockImg = new Map();
+function rockImage(z, x, y) {
+  const k = `${z}/${x}/${y}`; let p = rockImg.get(k);
+  if (!p) { p = new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = rockUrl(z, x, y); }); rockImg.set(k, p);
+    if (rockImg.size > 96) rockImg.delete(rockImg.keys().next().value); }
+  return p;
+}
+const RockHatch = L.GridLayer.extend({
+  createTile(c, done) {
+    const cv = document.createElement('canvas'), W = 256 * DPR; cv.width = cv.height = W;
+    const dz = Math.max(0, c.z - 14), sx = c.x >> dz, sy = c.y >> dz, sz = c.z - dz;
+    if (!ROCK || !ROCK.has.has(`${sz}/${sx}/${sy}`)) { setTimeout(() => done(null, cv), 0); return cv; }
+    rockImage(sz, sx, sy).then(im => {
+      if (!im) { done(null, cv); return; }
+      try {
+        const part = 256 >> dz, ox = (c.x - (sx << dz)) * part, oy = (c.y - (sy << dz)) * part;
+        const tmp = document.createElement('canvas'); tmp.width = tmp.height = W; const tc = tmp.getContext('2d'); tc.imageSmoothingEnabled = true;
+        tc.filter = `blur(${(W / part * (dz ? .45 : .6)).toFixed(1)}px)`;   // rounds off the survey's 10 m steps and closes pinholes (ignored where unsupported)
+        tc.drawImage(im, ox, oy, part, part, 0, 0, W, W);
+        const src = tc.getImageData(0, 0, W, W).data, m = new Uint8Array(W * W); for (let i = 0; i < W * W; i++) m[i] = src[i * 4 + 3] >= 100 ? 1 : 0;
+        const cx = cv.getContext('2d'), img = cx.createImageData(W, W), o = img.data, sp = 11 * DPR, ds = 1.5 * DPR, gx0 = c.x * W, gy0 = c.y * W;
+        for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+          const i = y * W + x; if (!m[i]) continue;
+          const edge = x > 0 && y > 0 && x < W - 1 && y < W - 1 && (!m[i - 1] || !m[i + 1] || !m[i - W] || !m[i + W]);   // no lines along tile seams
+          const gy = gy0 + y, gx = gx0 + x + (Math.floor(gy / sp) & 1 ? sp / 2 : 0), dot = gx % sp < ds && gy % sp < ds;   // staggered dots: hash lines mean shallow water on a plotter
+          const j = i * 4; o[j] = 26; o[j + 1] = 20; o[j + 2] = 14; o[j + 3] = edge ? 160 : dot ? 125 : 12;
+        }
+        cx.putImageData(img, 0, 0);
+      } catch (e) { /* leave the tile empty */ }
+      done(null, cv);
+    });
+    return cv;
+  },
+});
+const btHatchL = new RockHatch({ pane: 'depth', zIndex: 6, minZoom: BT_Z, tileSize: 256, keepBuffer: 1 });
+function btSync() {   // which pieces show, for the zoom and settings now
+  const on = btOn(); if (on && !BOT) loadBottom();
+  for (const [layer, want] of [[btPolyL, on && !!BOT], [btL, on && !!BOT], [btHatchL, on && !!ROCK && !S.hard]]) {
+    if (want && !map.hasLayer(layer)) layer.addTo(map); if (!want && map.hasLayer(layer)) map.removeLayer(layer);
+  }
+  if (on && BOT) btSoon(); else btL.clearLayers();
+}
+function drawBottom() {
+  btL.clearLayers(); if (!BOT || !btOn()) return;
+  const sz = map.getSize(), view = map.getBounds(), b = view.pad(.1), boxes = [], mr = map.getContainer().getBoundingClientRect();
+  for (const el of [$('#legend'), $('#modes'), $('#botBar'), $('#readout'), $('#sheet')]) {   // the panels over the map: no words under them
+    if (!el || el.hidden) continue; const r = el.getBoundingClientRect(); if (r.width && r.height) boxes.push([r.left - mr.left, r.top - mr.top, r.right - mr.left, r.bottom - mr.top]); }
+  const free = (x0, y0, x1, y1) => {   // room for a word here? (not under the round buttons on the right, not on another word)
+    if (x0 < 2 || y0 < 2 || x1 > sz.x - 60 || y1 > sz.y - 2) return false;
+    for (const q of boxes) if (x0 < q[2] + 3 && x1 > q[0] - 3 && y0 < q[3] + 2 && y1 > q[1] - 2) return false;
+    boxes.push([x0, y0, x1, y1]); return true;
+  };
+  const tw = w => w.length * 6.9 + 4;
+  const word = (ll, html) => btL.addLayer(L.marker(ll, { pane: 'marks', interactive: false, keyboard: false, icon: L.divIcon({ className: '', html, iconSize: [0, 0], iconAnchor: [0, 0] }) }));
+  // 1. NOAA's samples: a dot at each, and its words where they fit
+  const pts = BOT.pts.filter(p => b.contains([p[0], p[1]])).sort((a, c) => (BT_RANK[btMain(a[2])] ?? 3) - (BT_RANK[btMain(c[2])] ?? 3));
+  for (const [la, lo, nat] of pts) {
+    const p = map.latLngToContainerPoint([la, lo]), w = btWord(nat), col = BT_COL[btMain(nat)] || '#888';
+    if (free(p.x - 9, p.y - 10, p.x + 16 + tw(w), p.y + 10)) word([la, lo], `<span class="btw"><i style="background:${col}"></i>${esc(w)}</span>`);
+    else btL.addLayer(L.circleMarker([la, lo], { renderer: btDotCv, interactive: false, radius: 4.2, color: '#fff', weight: 1.5, fillColor: col, fillOpacity: 1 }));
+  }
+  // 2. the chart's kelp symbols, with the word where it fits
+  for (const [la, lo, k] of BOT.kp) {
+    if (!b.contains([la, lo])) continue;
+    const p = map.latLngToContainerPoint([la, lo]), w = k === 'g' ? 'Sea grass' : k === 'w' ? 'Seaweed' : 'Kelp';
+    word([la, lo], `<span class="kg">🌿${free(p.x - 8, p.y - 9, p.x + 14 + tw(w), p.y + 9) ? `<b>${w}</b>` : ''}</span>`);
+  }
+  // 3. a word in the middle of each kelp bed and eelgrass bed big enough to hold one
+  const areaWord = (a, w, cls) => {
+    if (!b.intersects(a.bb)) return;
+    const p0 = map.latLngToContainerPoint(a.bb.getNorthWest()), p1 = map.latLngToContainerPoint(a.bb.getSouthEast());
+    if ((p1.x - p0.x) * (p1.y - p0.y) < 2600) return;
+    const vb = L.latLngBounds([Math.max(a.bb.getSouth(), view.getSouth()), Math.max(a.bb.getWest(), view.getWest())], [Math.min(a.bb.getNorth(), view.getNorth()), Math.min(a.bb.getEast(), view.getEast())]);
+    const m = vb.getCenter(); let c = inPoly(a.rings, m) ? m : null;
+    if (!c) { let bd = Infinity; const sw = vb.getSouthWest(), ne = vb.getNorthEast();   // a bent bed: the inside point nearest the middle of what's on screen
+      for (let i = 1; i < 8; i++) for (let j = 1; j < 8; j++) { const q = L.latLng(sw.lat + (ne.lat - sw.lat) * i / 8, sw.lng + (ne.lng - sw.lng) * j / 8), d = (q.lat - m.lat) ** 2 + (q.lng - m.lng) ** 2;
+        if (d < bd && inPoly(a.rings, q)) { bd = d; c = q; } } }
+    if (!c) return;
+    const p = map.latLngToContainerPoint(c), h = (tw(w) + 8) / 2;
+    if (free(p.x - h, p.y - 9, p.x + h, p.y + 9)) word(c, `<span class="bta ${cls}">${w}</span>`);
+  };
+  for (const g of BOT.grass) areaWord(g, 'Eelgrass', 'eel');
+  for (const k of BOT.kelp) areaWord(k, 'Kelp', 'kelp');
+  // 4. the state's map: one word on each bigger patch of rock, or of sand and mud, found on a 26 px grid
+  if (ROCK && ROCK.box.intersects(view)) {
+    const C = 26, nx = Math.floor((sz.x - 60) / C), ny = Math.floor(sz.y / C), cls = new Int8Array(nx * ny);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const ll = map.containerPointToLatLng([i * C + C / 2, j * C + C / 2]); if (!rockCov(ll.lat, ll.lng)) continue;
+      const a = rockPxAt(ll); if (a !== undefined) cls[j * nx + i] = a >= 100 ? 1 : 2;   // still loading: its tile's loader redraws the words
+    }
+    const seen = new Uint8Array(nx * ny);
+    for (let s0 = 0; s0 < nx * ny; s0++) {
+      const t = cls[s0]; if (!t || seen[s0]) continue;
+      const q = [s0], cells = []; seen[s0] = 1;
+      while (q.length) { const s1 = q.pop(); cells.push(s1); const i = s1 % nx, j = (s1 / nx) | 0;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ii = i + di, jj = j + dj, k = jj * nx + ii; if (ii >= 0 && jj >= 0 && ii < nx && jj < ny && !seen[k] && cls[k] === t) { seen[k] = 1; q.push(k); } } }
+      if (cells.length < (t === 1 ? 5 : 12)) continue;
+      let mx = 0, my = 0; for (const c of cells) { mx += c % nx; my += (c / nx) | 0; } mx /= cells.length; my /= cells.length;
+      let best = cells[0], bd = Infinity; for (const c of cells) { const d = (c % nx - mx) ** 2 + (((c / nx) | 0) - my) ** 2; if (d < bd) { bd = d; best = c; } }
+      const x = (best % nx) * C + C / 2, y = ((best / nx) | 0) * C + C / 2, w = t === 1 ? 'Rock' : 'Sand or mud', h = (tw(w) + 8) / 2;
+      if (free(x - h, y - 9, x + h, y + 9)) word(map.containerPointToLatLng([x, y]), `<span class="bta ${t === 1 ? 'rk' : 'soft'}">${w}</span>`);
+    }
+  }
+}
+map.on('zoomend', () => { if (S.btype) btSync(); });
+map.on('moveend', () => { if (BOT && btOn()) btSoon(); });
+
 function drawMpa() {
   mpaL.clearLayers(); if (!MPAS || !S.mpa) return;
   for (const a of MPAS.areas) mpaL.addLayer(L.polygon(a.rings, { renderer: mpaCv, interactive: false, color: a.noTake ? '#d61f45' : '#7b2ff7', weight: a.noTake ? 2.2 : 1.8,
@@ -3518,11 +3782,19 @@ function mpaAt(ll) {   // even-odd over every ring, so holes stay open
   for (const a of MPAS.areas) { let c = false; for (const r of a.rings) if (inRing(r, ll.lat, ll.lng)) c = !c; if (c) return a; }
   return null;
 }
-function bottomAt(ll) {   // NOAA chart bottom sample within 0.3 nm, plus the survey's texture right here
+function bottomAt(ll) {   // what's on the bottom here: the angler's own note, NOAA's nearest sample, kelp, eelgrass, then the state's map or the survey's texture
   const out = [];
-  if (STRUCT) { let best = null;
-    for (const r of STRUCT.items) if (r[0] in BLET) { const d = nmBetween(ll, L.latLng(r[1], r[2])); if (d < .3 && (!best || d < best.d)) best = { d, r }; }
-    if (best) out.push(`${best.r[5]} (chart sample ${best.d < .05 ? 'here' : best.d.toFixed(1) + ' nm away'})`); }
+  if (!S.hide) { const mine = marks.filter(m => btagList(m.bot).length).map(m => ({ m, d: nmBetween(ll, L.latLng(m.lat, m.lon)) })).filter(x => x.d < .06).sort((a, c) => a.d - c.d)[0];
+    if (mine) out.push(`your note: ${btagTxt(mine.m).toLowerCase()}${mine.d > .012 ? ` (${Math.round(mine.d * 6076 / 10) * 10} ft away)` : ''}`); }
+  if (!BOT) { loadBottom(); out.push('checking NOAA’s bottom samples…'); }
+  else {
+    let best = null;
+    for (const p of BOT.pts) { if (Math.abs(p[0] - ll.lat) > .006 || Math.abs(p[1] - ll.lng) > .0072) continue; const d = nmBetween(ll, L.latLng(p[0], p[1])); if (d < .3 && (!best || d < best.d)) best = { d, p }; }
+    if (best) out.push(`${btWord(best.p[2]).toLowerCase()} (NOAA chart sample, ${best.d < .05 ? 'here' : best.d.toFixed(1) + ' nm away'})`);
+    const g = BOT.grass.find(x => x.bb.contains(ll) && inPoly(x.rings, ll)); if (g) out.push(`eelgrass${g.n ? ` (${g.n}` : ''}${g.y ? `${g.n ? ', ' : ' ('}mapped as late as ${g.y}` : ''}${g.n || g.y ? ')' : ''}`);
+    if (BOT.kelp.some(x => x.bb.contains(ll) && inPoly(x.rings, ll)) || BOT.kp.some(p => Math.abs(p[0] - ll.lat) < .0015 && Math.abs(p[1] - ll.lng) < .0018 && nmBetween(ll, L.latLng(p[0], p[1])) < .08)) out.push('kelp on NOAA’s chart');
+    if (BOT.rock.some(x => x.bb.contains(ll) && inPoly(x.rings, ll))) out.push('charted rock ledge');
+  }
   if (rockCov(ll.lat, ll.lng)) {   // the state's seafloor map covers this spot
     const r = rockAt(ll); out.push(r === undefined ? 'checking the state’s seafloor map…' : r ? 'rock or reef, on the state’s seafloor map' : 'sand or mud, on the state’s seafloor map');
     return out.join(' · ');
@@ -3535,9 +3807,13 @@ function bottomAt(ll) {   // NOAA chart bottom sample within 0.3 nm, plus the su
     if (n && d != null && d > 0 && d <= 700 && a >= Math.max(.6, d * .0053)) out.push('rough texture: likely rock, reef or boulders'); }
   return out.join(' · ');
 }
-map.on('moveend', () => { if (S.struct && STRUCT) drawStruct(); if (S.mpa || S.hard) legend(); });
+map.on('moveend', () => { if (S.struct && STRUCT) drawStruct(); if (S.mpa || S.hard || S.btype) legend(); });
 $('#lStruct').onchange = e => { S.struct = e.target.checked; apply(); if (S.struct) loadStruct(); };
 $('#lMpa').onchange = e => { S.mpa = e.target.checked; apply(); if (S.mpa) loadMpa(); };
+$('#lFit').onchange = e => { S.rfit = e.target.checked; apply();
+  if (S.rfit && !reliefOn()) toast('Fit colors works with the Relief map.'); else if (S.rfit && map.getZoom() < 11) toast('Zoom in and the colors stretch to fit the depths on screen.'); };
+$('#lBtype').onchange = e => { S.btype = e.target.checked; apply(); legend();
+  if (S.btype && (S.mode === 'temps' || S.mode === 'wind' || S.mode === 'chart')) toast('Bottom type shows in the Bottom and Satellite views.'); else if (S.btype && map.getZoom() < BT_Z) toast('Zoom in close to see what’s on the bottom: sand, mud, gravel, rock, shells, kelp and eelgrass.', 4200); };
 $('#dHard').onchange = e => { S.hard = e.target.checked; apply(); if (S.hard && S.mode === 'temps') toast('Rock and reef shading shows in Bottom and Chart views.'); else if (S.hard && map.getZoom() < 13) toast('Zoom in close to see rock and reef shading.'); };
 
 // ---------- high spots: rock piles, pinnacles and humps found in NOAA's depth survey ----------
@@ -3742,8 +4018,9 @@ async function saveSpotHere() {
   }
   openSpotForm(ll, how);
 }
-function openSpotForm(ll, how, name = '') {
-  spotLL = L.latLng(ll); spotType = 'pin';
+function openSpotForm(ll, how, name = '', type = 'pin') {
+  spotLL = L.latLng(ll); spotType = TYPES[type] ? type : 'pin';
+  $$('#sfBot button').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); });
   $('#sfPos').textContent = `${gps(spotLL)} · ${how}`;
   $('#sfName').value = name || '';
   $$('#sfType button').forEach(b => b.classList.toggle('on', b.dataset.t === spotType));
@@ -3751,7 +4028,10 @@ function openSpotForm(ll, how, name = '') {
 }
 $('#sfType').innerHTML = Object.entries(TYPES).map(([k, v]) => `<button type="button" data-t="${k}">${v[0]}<small>${esc(v[1].split(' ')[0])}</small></button>`).join('');
 $('#sfType').onclick = e => { const b = e.target.closest('button[data-t]'); if (!b) return; spotType = b.dataset.t; $$('#sfType button').forEach(x => x.classList.toggle('on', x === b)); };
-$('#sfSave').onclick = () => { if (!spotLL) return; addMark(spotLL, $('#sfName').value.trim().slice(0, 80), spotType); $('#spotForm').hidden = true; spotLL = null; };
+$('#sfBot').innerHTML = Object.entries(BTAGS).map(([k, v]) => `<button type="button" data-b="${k}" aria-pressed="false">${v}</button>`).join('');
+$('#sfBot').onclick = e => { const b = e.target.closest('button[data-b]'); if (!b) return; b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on'));
+  if (spotType === 'pin' && $$('#sfBot button.on').length) { spotType = 'bottom'; $$('#sfType button').forEach(x => x.classList.toggle('on', x.dataset.t === 'bottom')); } };   // a plain pin with a bottom picked becomes a bottom note
+$('#sfSave').onclick = () => { if (!spotLL) return; addMark(spotLL, $('#sfName').value.trim().slice(0, 80), spotType, $$('#sfBot button.on').map(b => b.dataset.b)); $('#spotForm').hidden = true; spotLL = null; if (BOT && btOn()) btSoon(); };
 $('#sfClose').onclick = () => { $('#spotForm').hidden = true; spotLL = null; };
 $('#btnSpot').onclick = saveSpotHere;
 $('#mineSave').onclick = () => { sheet(false); saveSpotHere(); };
@@ -3797,7 +4077,8 @@ function addSpots(list, from) {   // skips any spot already saved within about 1
   let n = 0, dup = 0;
   for (const x of list) {
     if (marks.some(m => Math.abs(m.lat - x.lat) < 1.4e-4 && Math.abs(m.lon - x.lon) < 1.6e-4)) { dup++; continue; }
-    marks.push({ name: x.name || `Spot ${marks.length + 1}`, lat: x.lat, lon: x.lon, type: TYPES[x.type] ? x.type : 'pin', t: new Date().toISOString(), ...(x.note ? { note: x.note } : {}) }); n++;
+    const sb = splitBot(x.note), tags = btagList([...btagList(x.bot), ...sb.bot]);
+    marks.push({ name: x.name || `Spot ${marks.length + 1}`, lat: x.lat, lon: x.lon, type: TYPES[x.type] ? x.type : 'pin', t: new Date().toISOString(), ...(sb.note ? { note: sb.note } : {}), ...(tags.length ? { bot: tags } : {}) }); n++;
   }
   store.set('marks', marks); drawMarks();
   if (n) fitTo(list.map(x => [x.lat, x.lon]));
@@ -3826,8 +4107,8 @@ const b64u = str => { let bin = ''; for (const x of new TextEncoder().encode(str
 const unb64u = str => new TextDecoder().decode(Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));
 function shareSpots(list, label) {
   if (!list.length) { toast('No spots to share yet.'); return; }
-  const url = `${NATIVE ? SFCN.site : location.origin + location.pathname}#spots=${b64u(JSON.stringify({ v: 1, s: list.slice(0, 300).map(m => [String(m.name || '').slice(0, 60), +(+m.lat).toFixed(5), +(+m.lon).toFixed(5), m.type || 'pin']) }))}`;
-  const text = `${list.length === 1 ? `Fishing spot: ${label}` : `${list.length} fishing spots`} (SoCal Fish Charts). Open the link to add ${list.length === 1 ? 'it' : 'them'} to your map:`;
+  const url = `${NATIVE ? SFCN.site : location.origin + location.pathname}#spots=${b64u(JSON.stringify({ v: 1, s: list.slice(0, 300).map(m => { const a = [String(m.name || '').slice(0, 60), +(+m.lat).toFixed(5), +(+m.lon).toFixed(5), m.type || 'pin'], t = btagList(m.bot); return t.length ? [...a, t.join(',')] : a; }) }))}`;
+  const text = `${list.length === 1 ? `Fishing spot: ${label}` : `${list.length} fishing spots`} (SCB · SoCal Bight). Open the link to add ${list.length === 1 ? 'it' : 'them'} to your map:`;
   const title = list.length === 1 ? label : `${list.length} fishing spots`;
   if (NATIVE) SFCN.share({ title, text, url }).catch(() => copy(`${text} ${url}`));
   else if (navigator.share) navigator.share({ title, text, url }).catch(() => {});
@@ -3847,7 +4128,7 @@ function checkShared() {
   history.replaceState(null, '', location.pathname + location.search);
   let list = [];
   try { const d = JSON.parse(unb64u(m[1]));
-    list = (Array.isArray(d.s) ? d.s : []).slice(0, 300).map(a => ({ name: cleanStr(a[0], 60), lat: +a[1], lon: +a[2], type: TYPES[a[3]] ? a[3] : 'pin' })).filter(x => Number.isFinite(x.lat) && Number.isFinite(x.lon) && inBox(x.lat, x.lon)); } catch (e) { list = []; }
+    list = (Array.isArray(d.s) ? d.s : []).slice(0, 300).map(a => ({ name: cleanStr(a[0], 60), lat: +a[1], lon: +a[2], type: TYPES[a[3]] ? a[3] : 'pin', bot: btagList(cleanStr(a[4], 120)) })).filter(x => Number.isFinite(x.lat) && Number.isFinite(x.lon) && inBox(x.lat, x.lon)); } catch (e) { list = []; }
   if (!list.length) { toast('That spot link was empty or damaged.'); return; }
   pendingShare = list;
   $('#siTitle').textContent = `${list.length} spot${list.length === 1 ? '' : 's'} shared with you`;
@@ -3943,7 +4224,7 @@ async function crewCreate(name) {
 }
 const crewLink = c => `${NATIVE ? SFCN.site : location.origin + location.pathname}#crew=${b64u(JSON.stringify({ v: 1, i: c.i, k: c.k, n: c.n }))}`;
 function crewInvite(c) {
-  const url = crewLink(c), text = `Join my fishing crew “${c.n}” on SoCal Fish Charts. We share spots and hot bites, private to the crew. Open the link to join:`;
+  const url = crewLink(c), text = `Join my fishing crew “${c.n}” on SCB · SoCal Bight. We share spots and hot bites, private to the crew. Open the link to join:`;
   if (NATIVE) SFCN.share({ title: c.n, text, url }).catch(() => copy(`${text} ${url}`));
   else if (navigator.share) navigator.share({ title: c.n, text, url }).catch(() => {});
   else copy(`${text} ${url}`);
@@ -4203,7 +4484,7 @@ function fbClose(sent) { if (sent) { store.set('fbDraft', null); $('#fbText').va
 async function fbPost(item) {
   if (navigator.onLine === false) return 'offline';
   const { id, ...fields } = item, ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
-  const body = { access_key: CFG.feedbackKey, subject: `SoCal Fish Charts: ${item.kind}${item.from ? ' from ' + item.from : ''}`, from_name: 'SoCal Fish Charts app', ...fields };
+  const body = { access_key: CFG.feedbackKey, subject: `SCB: ${item.kind}${item.from ? ' from ' + item.from : ''}`, from_name: 'SCB app', ...fields };
   if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(item.from)) body.replyto = item.from;   // an email address: reply straight from the inbox
   try {
     const r = await fetch(FB_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
@@ -4225,10 +4506,10 @@ async function fbSend() {
   const kind = FB_KINDS[fbKind] || 'Feedback';
   const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind, message: text, from: who, ...fbContext(), written: new Date().toISOString() };
   if (!CFG.feedbackKey) {   // no inbox connected: hand it to the phone's share menu
-    const msg = `SoCal Fish Charts: ${kind}\n\n${text}\n\n${who ? 'From ' + who + '\n' : ''}App ${VERSION} · ${item.device} · ${item.screen}`;
+    const msg = `SCB: ${kind}\n\n${text}\n\n${who ? 'From ' + who + '\n' : ''}App ${VERSION} · ${item.device} · ${item.screen}`;
     try {
-      if (NATIVE) { if (!await SFCN.share({ title: 'SoCal Fish Charts feedback', text: msg })) return; }
-      else if (navigator.share) await navigator.share({ title: 'SoCal Fish Charts feedback', text: msg });
+      if (NATIVE) { if (!await SFCN.share({ title: 'SCB feedback', text: msg })) return; }
+      else if (navigator.share) await navigator.share({ title: 'SCB feedback', text: msg });
       else { await navigator.clipboard.writeText(msg); toast('Copied. Paste it in a text or email to whoever sent you the app.', 6000); }
       fbClose(true);
     } catch (e) { /* share menu closed without sending: keep the message */ }
@@ -4269,6 +4550,7 @@ $('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500);
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
-try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { map, depthL, relief, curL, get S() { return S; } }; } catch (e) { /* private mode */ }   // tests only: a look inside
+try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
+  plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)) }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();

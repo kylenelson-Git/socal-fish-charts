@@ -35,7 +35,7 @@ check("point_loma_reef_is_rock", a is not None and a[int(Y % 256), int(X % 256),
 check("credit", "CC BY 4.0" in R["src"] and "ds3091" in R["src"] and "Department of Fish and Wildlife" in (WEB / "index.html").read_text())
 
 # ---------- the app ----------
-STATE = {"mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": False, "port": 0, "hard": True, "places": False}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": False, "port": 0, "hard": True, "places": False}
 VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s, lon: %s, z: %s}}))"
 async def run():
     async with async_playwright() as pw:

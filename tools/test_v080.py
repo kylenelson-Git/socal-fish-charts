@@ -11,7 +11,7 @@ import asyncio, datetime as dt, json, sys
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
-STATE = {"mode": "temps", "ov": "temp", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "temps", "ov": "temp", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0}
 HEADS = ["The sharp satellite temperature map (NOAA ACSPO) didn’t download this time. The chart is using the last good copy, from Fri Dec 4, 6 PM.",
          "NOAA’s servers haven’t listed the water color map (Sentinel-3) for 40 hours. It may have been retired or renamed, and the chart will need an update to follow it."]
 

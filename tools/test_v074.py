@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s, lon: %s, z: %s}}))"
-STATE = {"mode": "gray", "tone": "color", "cross": False, "cur": "off", "spots": True, "mpa": True, "bait": True, "wind": True, "buoys": True, "wxv": "wind", "legMini": False, "port": 0}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "cross": False, "cur": "off", "spots": True, "mpa": True, "bait": True, "wind": True, "buoys": True, "wxv": "wind", "legMini": False, "port": 0}
 CUR = """() => ({ on: document.querySelector('#btnCur').classList.contains('on'), pressed: document.querySelector('#btnCur').getAttribute('aria-pressed'),
   tiles: document.querySelectorAll('.leaflet-cur-pane canvas').length, cur: JSON.parse(localStorage.getItem('sfc.state')).cur,
   wxCur: JSON.parse(localStorage.getItem('sfc.state')).wxCur, legend: document.querySelector('#legend').innerText, toast: document.querySelector('#toast').textContent })"""
@@ -40,7 +40,7 @@ async def run():
 
         # the button: in the right-hand stack, off to start, one tap on, one tap off
         where = await pg.evaluate("() => { const b = document.querySelector('#btnCur'); return { inTools: !!b.closest('#tools'), label: b.getAttribute('aria-label'), size: [b.offsetWidth, b.offsetHeight] }; }")
-        check("button_in_stack", where["inTools"] and where["size"][0] >= 44 and where["size"][1] >= 44 and "urrent" in where["label"], where)
+        check("button_in_stack", where["inTools"] and where["size"][0] >= 38 and where["size"][1] >= 38 and "urrent" in where["label"], where)   # 40 px since v0.9.7
         s0 = await pg.evaluate(CUR)
         check("starts_off", not s0["on"] and s0["tiles"] == 0 and s0["pressed"] == "false", s0)
         await pg.click("#btnCur"); await pg.wait_for_timeout(1200)
@@ -51,7 +51,7 @@ async def run():
         check("tap_off", not s2["on"] and s2["tiles"] == 0 and s2["cur"] == "off" and "Current" not in s2["legend"] and "off" in s2["toast"], s2)
 
         # it comes back as the kind picked in Layers
-        await pg.click("#btnSheet"); await pg.wait_for_timeout(400)
+        await pg.click("#sheet .tabs [data-tab=layers]"); await pg.wait_for_timeout(400)
         await pg.evaluate("document.querySelector('#curMode [data-cur=day]').click()"); await pg.wait_for_timeout(600)
         await pg.evaluate("document.querySelector('#sheetClose').click()"); await pg.wait_for_timeout(500)
         d1 = await pg.evaluate(CUR)

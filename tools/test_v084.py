@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 A = (32.6650, -117.2400)   # off Point Loma
-STATE = {"mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 0}
 def off(m, brg=90):   # a point m meters from the anchor
     return {"latitude": A[0] + m * math.cos(math.radians(brg)) / 111320, "longitude": A[1] + m * math.sin(math.radians(brg)) / (111320 * math.cos(math.radians(A[0])))}
 

@@ -1,6 +1,6 @@
 {
   "appId": "com.socalfishcharts.app",
-  "appName": "Fish Charts",
+  "appName": "SoCal Bight",
   "webDir": "../web",
   "backgroundColor": "#0b2239",
   "ios": {
@@ -9,6 +9,8 @@
     "scrollEnabled": false
   },
   "plugins": {
-    "StatusBar": { "style": "DARK" }
+    "StatusBar": {
+      "style": "DARK"
+    }
   }
 }

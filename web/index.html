@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b2239">
 <meta name="description" content="Southern California and northern Baja fishing charts: NOAA charts, gray bottom relief, depth highlighting, fine contours, currents, tides, forecasts, a catch log and buoy-tuned water temperatures updated daily.">
-<title>SoCal Fish Charts</title>
+<title>SCB · SoCal Bight</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -18,7 +18,7 @@
 </head>
 <body>
 <header id="top">
-  <div class="brand"><strong>SoCal Fish Charts</strong><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> 💬</span></button></div>
+  <div class="brand"><strong>SCB</strong><span class="bsub">SoCal Bight</span><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> 💬</span></button></div>
   <button id="stamp" class="stamp" type="button" aria-label="Today's conditions">Loading today's data…</button>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
 </header>
@@ -37,19 +37,20 @@
   <button type="button" id="btnLocate" aria-label="Show my position" title="My position">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7.5" fill="none"/></svg>
   </button>
-  <button type="button" id="btnSheet" aria-label="Layers and settings" title="Layers">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5M2 16l10 5 10-5" fill="none"/></svg>
+  <button type="button" id="btnMore" aria-label="More map tools: crosshair, currents, route and track" aria-expanded="false" title="More tools">
+    <svg viewBox="0 0 24 24" aria-hidden="true" class="i-more"><circle cx="5" cy="12" r="2.1"/><circle cx="12" cy="12" r="2.1"/><circle cx="19" cy="12" r="2.1"/></svg>
+    <svg viewBox="0 0 24 24" aria-hidden="true" class="i-less"><path d="m6 15 6-6 6 6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
-  <button type="button" id="btnCross" aria-label="Crosshair readout" title="Crosshair">
+  <button type="button" id="btnCross" class="opt" aria-label="Crosshair readout" title="Crosshair">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v7M12 15v7M2 12h7M15 12h7" fill="none"/><circle cx="12" cy="12" r="1.6"/></svg>
   </button>
-  <button type="button" id="btnCur" aria-label="Current arrows on or off" aria-pressed="false" title="Current arrows">
+  <button type="button" id="btnCur" class="opt" aria-label="Current arrows on or off" aria-pressed="false" title="Current arrows">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 8.5c2.2-2.6 4.3-2.6 6.5 0s4.3 2.6 6.5 0h4.5M17 5.5l3 3-3 3M2.5 16.5c2.2-2.6 4.3-2.6 6.5 0s4.3 2.6 6.5 0h4.5M17 13.5l3 3-3 3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
-  <button type="button" id="btnRuler" aria-label="Measure a route" title="Route and ruler">
+  <button type="button" id="btnRuler" class="opt" aria-label="Measure a route" title="Route and ruler">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="18" r="2.4"/><circle cx="19" cy="6" r="2.4"/><path d="M7 16.5 17 7.5" fill="none" stroke-dasharray="2.6 2.4"/></svg>
   </button>
-  <button type="button" id="btnTrack" aria-label="Record a track" title="Record track">
+  <button type="button" id="btnTrack" class="opt" aria-label="Record a track" title="Record track">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none"/><circle cx="12" cy="12" r="4.2"/></svg>
   </button>
   <button type="button" id="btnSpot" class="spotbtn" aria-label="Save this spot" title="Save a spot">
@@ -69,10 +70,10 @@
 <div id="botBar" hidden>
   <button type="button" class="barfold" aria-expanded="true" aria-label="Hide these options">▾</button><p class="barsum"></p>
   <div class="optline"><span class="optlbl">Map</span><div class="optrow" id="botStyle" role="group" aria-label="Bottom map style">
-    <button type="button" data-tone="color">Blue</button><button type="button" data-tone="bands">Depth colors</button><button type="button" data-tone="sharp">Sharp</button><button type="button" data-tone="gray">Gray</button><button type="button" data-tone="dark">Dark</button>
+    <button type="button" data-tone="relief">Relief</button><button type="button" data-tone="color">Blue</button><button type="button" data-tone="bands">Depth colors</button><button type="button" data-tone="sharp">Sharp</button><button type="button" data-tone="gray">Gray</button><button type="button" data-tone="dark">Dark</button>
   </div></div>
   <div class="optline"><span class="optlbl">Show</span><div class="optrow" id="botOpts" role="group" aria-label="Show on the bottom map">
-    <button type="button" data-opt="dBand" id="obBand">Depth band</button><button type="button" data-opt="lHigh">▲ High spots</button><button type="button" data-opt="lSteep">Steep edges</button><button type="button" data-opt="dHard">Rocky bottom</button><button type="button" data-opt="lStruct">⚓ Wrecks and reefs</button>
+    <button type="button" data-opt="lBtype">🐚 Bottom type</button><button type="button" data-opt="lFit" id="obFit">🎨 Fit colors</button><button type="button" data-opt="dShallow" id="obShallow">Shallow: under 10 ft</button><button type="button" data-opt="dBand" id="obBand">Depth band</button><button type="button" data-opt="lHigh">▲ High spots</button><button type="button" data-opt="lSteep">Steep edges</button><button type="button" data-opt="dHard">Rocky bottom</button><button type="button" data-opt="lStruct">⚓ Wrecks and reefs</button>
   </div></div>
 </div>
 
@@ -210,8 +211,10 @@
     <h2>On the map</h2>
     <label class="check"><input type="checkbox" id="lHigh"> ⛰️ High spots: rock piles, pinnacles and humps (zoom in)</label>
     <label class="check"><input type="checkbox" id="lSteep"> 🟪 Steep edges and drop-offs (zoom in)</label>
-    <label class="check"><input type="checkbox" id="dHard" checked> 🟧 Rock: the state’s seafloor map near shore, bottom texture farther out (zoom in)</label>
-    <label class="check"><input type="checkbox" id="lStruct"> ⚓ Wrecks, artificial reefs, rocks and bottom type (R rock, S sand, M mud)</label>
+    <label class="check"><input type="checkbox" id="lBtype" checked> 🐚 Bottom type, zoomed in close: sand, mud, gravel, rock and shells from NOAA’s charts, the state’s rock map, kelp, eelgrass, and your own bottom notes</label>
+    <label class="check"><input type="checkbox" id="lFit" checked> 🎨 Fit colors: on the Relief map, red to blue spans the depths on screen, like a plotter’s depth shading (off: one scale for 0–4,800 ft)</label>
+    <label class="check"><input type="checkbox" id="dHard"> 🟧 Rock in orange: the state’s seafloor map near shore, bottom texture farther out (zoom in)</label>
+    <label class="check"><input type="checkbox" id="lStruct"> ⚓ Wrecks, artificial reefs and charted rocks</label>
     <label class="check"><input type="checkbox" id="lMpa" checked> 🚫 No-fishing reserves (MPAs)</label>
     <label class="check"><input type="checkbox" id="lBlocks"> 🔢 CDFW fishing blocks (logbook numbers)</label>
     <label class="check"><input type="checkbox" id="lWind"> 💨 Live wind and waves (buoys and stations; the Wind button up top shows the forecast)</label>
@@ -253,7 +256,7 @@
         <button type="button" data-r="150,300">150–300 ft</button>
         <button type="button" data-r="300,600">300–600 ft</button>
       </div>
-      <label class="check"><input type="checkbox" id="dShallow"> Shade water shallower than
+      <label class="check"><input type="checkbox" id="dShallow"> Shallow-water warning (red hash lines on Relief) under
         <input type="number" class="num" id="dShallowFt" inputmode="numeric" min="1" max="200" step="1" aria-label="Shallow-water depth, feet"> ft</label>
 
       <h2>Contour lines</h2>
@@ -270,7 +273,8 @@
 
       <h2>Bottom relief</h2>
       <div class="chips" id="tones">
-        <button type="button" data-tone="color" class="on">Blue</button>
+        <button type="button" data-tone="relief" class="on">Relief</button>
+        <button type="button" data-tone="color">Blue</button>
         <button type="button" data-tone="bands">Depth colors</button>
         <button type="button" data-tone="sharp">Sharp</button>
         <button type="button" data-tone="gray">Gray</button>
@@ -478,6 +482,8 @@
   <p class="fine" id="sfPos"></p>
   <input type="text" id="sfName" maxlength="80" placeholder="Name it (optional)" autocomplete="off" aria-label="Spot name">
   <div class="typechips" id="sfType" aria-label="Icon"></div>
+  <p class="fine sfbl">What’s on the bottom here? <span>Optional. Only you see it unless you share the spot.</span></p>
+  <div class="chips btags" id="sfBot" role="group" aria-label="What’s on the bottom here"></div>
   <button type="button" class="btn big" id="sfSave">Save spot</button>
 </section>
 

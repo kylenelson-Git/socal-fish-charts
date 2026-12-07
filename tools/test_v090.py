@@ -38,7 +38,7 @@ check("thresholds_for_10m_wind", abs(wind.UP_STRONG - 1.19) < 0.01 and abs(wind.
 
 # ---------- the app ----------
 from playwright.async_api import async_playwright
-STATE = {"mode": "temps", "ov": "temp", "cross": False, "cur": "off", "legMini": True, "port": 0}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "temps", "ov": "temp", "cross": False, "cur": "off", "legMini": True, "port": 0}
 async def look(up):
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])

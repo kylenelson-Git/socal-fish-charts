@@ -19,7 +19,7 @@ _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent)); from fresh import
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 TILE_HOSTS = ("gis.charttools.noaa.gov", "gis.ngdc.noaa.gov", "basemap.nationalmap.gov", "ibasemaps-api.arcgis.com")
-STATE = {"mode": "gray", "tone": "sharp", "chartOp": .5, "cross": False, "cur": "off", "legMini": True, "port": 0, "planRange": 15}
+STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "sharp", "chartOp": .5, "cross": False, "cur": "off", "legMini": True, "port": 0, "planRange": 15}
 MARKS = [{"id": "m1", "name": "Close one", "lat": 0, "lon": 0, "type": "fish", "t": "2026-12-01T15:00:00.000Z"},
          {"id": "m2", "name": "Far away", "lat": 34.0, "lon": -120.4, "type": "reef", "t": "2026-12-01T15:00:00.000Z"}]
 

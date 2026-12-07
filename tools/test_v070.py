@@ -41,15 +41,15 @@ async def run():
         modes = await pg.eval_on_selector_all("#modes button", "b => b.map(x => [x.dataset.mode, x.querySelector('span').textContent, x.querySelector('i').textContent])")
         out["modes"] = modes
         check("five_views", [m[0] for m in modes] == ["chart", "gray", "sat", "temps", "wind"] and [m[1] for m in modes] == ["Chart", "Bottom", "Satellite", "Temps", "Wind"] and all(m[2] for m in modes), modes)
-        box = await pg.eval_on_selector("#modes", "e => { const r = e.getBoundingClientRect(), z = document.querySelector('.leaflet-control-zoom').getBoundingClientRect(); return { right: r.right, zoomLeft: z.left }; }")
-        check("views_fit_beside_zoom", box["right"] < box["zoomLeft"] - 4, box)
+        box = await pg.eval_on_selector("#modes", "e => { const r = e.getBoundingClientRect(), t = document.querySelector('#tools').getBoundingClientRect(); return { right: r.right, toolsLeft: t.left }; }")
+        check("views_fit_beside_zoom", box["right"] < box["toolsLeft"] - 4, box)   # v0.9.7: beside the round buttons (no zoom buttons on phones)
         state = json.loads(await pg.evaluate("localStorage.getItem('sfc.state')") or "{}")
-        check("color_default", state.get("tone") == "color" and await pg.evaluate("!document.querySelector('.leaflet-pane.leaflet-relief-pane').classList.contains('gray')"), state.get("tone"))
+        check("color_default", state.get("tone") == "relief" and await pg.evaluate("!document.querySelector('.leaflet-pane.leaflet-relief-pane').classList.contains('gray')"), state.get("tone"))   # Relief since v0.9.7
         await pg.click("#tipsOk"); await pg.wait_for_timeout(300)
         await pg.evaluate("localStorage.setItem('sfc.bkNudge', String(Date.now()))")
         await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1800)
         check("tips_once", await pg.is_hidden("#tipsCard"))
-        await pg.click("#btnSheet"); await pg.wait_for_timeout(400); await pg.click("#tipsOpen"); await pg.wait_for_timeout(400)
+        await pg.click("#sheet .tabs [data-tab=layers]"); await pg.wait_for_timeout(400); await pg.click("#tipsOpen"); await pg.wait_for_timeout(400)
         check("tips_again_from_layers", await pg.is_visible("#tipsCard")); await pg.click("#tipsOk")
 
         # a line about the view the first time it's picked; the key folds and stays folded
@@ -64,10 +64,11 @@ async def run():
         await pg.click("#modes [data-mode=chart]"); await pg.wait_for_timeout(300)
         check("note_once_per_view", "nautical chart" not in (await pg.text_content("#toast") or "") or await pg.is_hidden("#toast"), await pg.text_content("#toast"))
         await pg.click("#modes [data-mode=gray]"); await pg.wait_for_timeout(300)
-        await pg.click("#legend"); await pg.wait_for_timeout(200)
-        folded = await pg.evaluate("({ mini: document.querySelector('#legend').classList.contains('mini'), saved: JSON.parse(localStorage.getItem('sfc.state')).legMini, shown: [...document.querySelectorAll('#legend > *')].filter(e => getComputedStyle(e).display !== 'none').length })")
-        check("key_folds", folded["mini"] and folded["saved"] and folded["shown"] <= 2, folded)
-        await pg.click("#legend"); await pg.wait_for_timeout(200)
+        # v0.9.7: the key starts folded; a tap opens it (and remembers), another folds it again
+        KEY = "({ mini: document.querySelector('#legend').classList.contains('mini'), saved: JSON.parse(localStorage.getItem('sfc.state')).legMini, shown: [...document.querySelectorAll('#legend > *')].filter(e => getComputedStyle(e).display !== 'none').length })"
+        start = await pg.evaluate(KEY); await pg.click("#legend"); await pg.wait_for_timeout(200); opened = await pg.evaluate(KEY)
+        await pg.click("#legend"); await pg.wait_for_timeout(200); folded = await pg.evaluate(KEY)
+        check("key_folds", start["mini"] and not opened["mini"] and opened["saved"] is False and folded["mini"] and folded["saved"] and folded["shown"] <= 2, [start, opened, folded])
 
         # satellite: USGS photos only from zoom 10 in
         await pg.evaluate(VIEW % (32.84, -117.29, 9)); await pg.wait_for_timeout(500); reqs.clear()
@@ -106,7 +107,7 @@ async def run():
         cur = json.loads(Path("web/data/currents.json").read_text())
         model = next((g for g in cur["grids"] if g.get("model")), None)
         check("model_grid_in_data", model is not None and model.get("west") == -118.3)
-        await pg.click("#btnSheet"); await pg.wait_for_timeout(300); await pg.click("#curMode [data-cur=now]"); await pg.click("#sheetClose"); await pg.wait_for_timeout(300)
+        await pg.click("#sheet .tabs [data-tab=layers]"); await pg.wait_for_timeout(300); await pg.click("#curMode [data-cur=now]"); await pg.click("#sheetClose"); await pg.wait_for_timeout(300)
         leg = await pg.text_content("#legend")
         check("legend_says_model", "model" in leg, leg[-120:])
         await pg.evaluate(VIEW % (32.43, -119.12, 11)); await pg.wait_for_timeout(2500)
@@ -120,7 +121,7 @@ async def run():
         await ctx.close()
 
         # an old phone on the gray default moves to color; dark gray stays
-        for old, want in (("gray", "color"), ("dark", "dark")):
+        for old, want in (("gray", "relief"), ("dark", "relief")):   # v0.9.7: everyone below 0.9.7 moves to Relief once
             c2 = await mk(); await c2.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => false })"); await c2.add_init_script(f"if (!localStorage.getItem('sfc.ver')) {{ localStorage.setItem('sfc.ver', JSON.stringify('0.6.9')); localStorage.setItem('sfc.state', JSON.stringify({{ mode: 'gray', tone: '{old}' }})); }}")
             p2 = await c2.new_page(); await p2.goto(BASE + "index.html", wait_until="domcontentloaded"); await p2.wait_for_selector("body[data-ready='1']", timeout=45000)
             t = json.loads(await p2.evaluate("localStorage.getItem('sfc.state')"))["tone"]
