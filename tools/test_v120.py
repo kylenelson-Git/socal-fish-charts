@@ -5,7 +5,9 @@ Four phones against the group server's own code run here (tools/crew_dev_server.
 - Kyle removes Pat: Pat's phone drops the group the next time it looks, his old link no longer joins, Bennett's phone picks up
   the new link by itself, and Sam joins with it
 - Kyle hands the lead to Bennett: now only Bennett can remove people; as leader he deletes Sam's post
-- a group made before leaders (the old kind): its maker's phone joins and takes the lead by itself; another phone joins as a member
+- Kyle's backup file carries the group: a fresh phone restored from it is still in the group and still leads it
+- a group made before leaders (the old kind): its maker's phone joins and takes the lead by itself; another phone joins as a member;
+  when that leader's phone hasn't checked in for two weeks, the member is offered the lead and takes it
 - the server holds no names, keys, tokens or invite secrets it could read
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v120.py http://127.0.0.1:8796/
@@ -25,7 +27,7 @@ b64u = lambda b: base64.urlsafe_b64encode(b).decode().rstrip("=")
 link_of = lambda u: json.loads(base64.urlsafe_b64decode(u.split("#crew=")[1] + "==="))
 
 async def phone(b, name, crews=None):
-    ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
+    ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles", accept_downloads=True)
     await fresh_data(ctx); await DEV.route(ctx)
     extra = f"localStorage.setItem('sfc.crews', {json.dumps(json.dumps(crews))});" if crews else ""
     await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(STATE))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.crewMe', JSON.stringify('{name}')); {extra} }}")
@@ -79,6 +81,19 @@ async def run():
         check("members_get_the_new_link", link_of(blink)["j"] == d2["j"], (link_of(blink).get("j"), d2["j"]))
         await join(sp, blink); sc = await sp.evaluate("JSON.parse(localStorage.getItem('sfc.crews') || '[]')")
         check("new_link_joins", len(sc) == 1 and sc[0].get("mid"), sc)
+        # Kyle's backup carries the group: a fresh phone restored from it is still in the group, still its leader, and not a second member
+        await kp.evaluate("document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()")
+        await kp.click(".tabs [data-tab=marks]"); await kp.wait_for_timeout(300)
+        async with kp.expect_download() as dl: await kp.click("#backupBtn")
+        import tempfile; f = pathlib.Path(tempfile.mkdtemp()) / "backup.json"; await (await dl.value).save_as(str(f)); bk = json.loads(f.read_text())
+        g = (bk.get("groups") or [{}])[0]
+        check("backup_holds_the_group", len(bk.get("groups") or []) == 1 and g.get("i") == d1["i"] and g.get("j") == d2["j"] and len(g.get("m", "")) == 43 and g.get("mid") and bk.get("me") == "Kyle", {k: (v if k in ("n", "own") else "…") for k, v in g.items()})
+        k2, k2err = await phone(b, ""); await ready(k2, BASE + "index.html"); await k2.click(".tabs [data-tab=marks]"); await k2.wait_for_timeout(300)
+        async with k2.expect_file_chooser() as fc: await k2.click("#restoreBtn")
+        await (await fc.value).set_files(str(f)); await k2.wait_for_timeout(2500)
+        t2 = await k2.text_content("#toast") or ""
+        await open_group(k2); k2m = await k2.evaluate(MEMBERS); k2lead = await k2.evaluate("!document.querySelector('.cwlead').hidden")
+        check("restored_phone_still_leads", "1 code group came back" in t2 and k2lead and len(k2m) == 3 and sum("Kyle" in m["t"] for m in k2m) == 1, (t2, k2lead, k2m))
         # Sam posts; Kyle hands the lead to Bennett, who deletes Sam's post
         st, _ = DEV.call("GET", "/v1/health"); check("server_up", st == 200, st)
         await open_group(kp); await press(kp, "Bennett", "handoff")
@@ -109,9 +124,17 @@ async def run():
         mc = await mp.evaluate("JSON.parse(localStorage.getItem('sfc.crews') || '[]')")
         check("old_group_member_joins", len(mc) == 1 and mc[0].get("mid") and mc[0].get("lead") == oc[0]["mid"], mc)
         st, _ = DEV.call("GET", f"/v1/crews/{i3}/posts?since=0", token=inv3); check("old_group_now_needs_membership", st == 401, st)
+        # the old group's leader goes quiet for two weeks: a member can take over
+        DEV.days_later(15)
+        await ready(mp, BASE + "index.html")   # a fresh start: the members list is remembered for a few minutes while the app stays open
+        await open_group(mp); note = await mp.evaluate("(document.querySelector('#cwMemList .cwnone') || {}).textContent || ''")
+        check("leader_gone_two_weeks_offer", "hasn’t opened the group in two weeks" in note and await mp.evaluate("!!document.querySelector('#cwMemList [data-claim]')"), note)
+        await mp.click("#cwMemList [data-claim]"); await mp.wait_for_timeout(1800)
+        mc2 = await mp.evaluate("JSON.parse(localStorage.getItem('sfc.crews') || '[]')")
+        check("member_takes_over", mc2 and mc2[0].get("lead") == mc2[0].get("mid") and await mp.evaluate("!document.querySelector('.cwlead').hidden"), mc2)
         dump = json.dumps(DEV.dump())
         check("server_holds_nothing_readable", not any(w in dump for w in ("Kyle", "Bennett", "Pat", "Sam", "Dana Point", d1["k"], d1["j"], d2["j"])), "")
-        check("no_page_errors", not (kerr or berr or perr or serr or oerr or merr), (kerr + berr + perr + serr + oerr + merr)[:3])
+        check("no_page_errors", not (kerr or berr or perr or serr or oerr or merr or k2err), (kerr + berr + perr + serr + oerr + merr + k2err)[:3])
         await b.close()
 
 try: asyncio.run(run())

@@ -3,8 +3,9 @@
    A group's posts (spots and hot-bite reports) and its members' names are encrypted on the phone with a key that lives only in
    the group's invite link, in the part after "#", which browsers never send to any server. So this server stores scrambled data
    it cannot read. What it does know: a group's random id; a hash of the group's invite token and of each member's own access
-   token (both made on phones from random values, useless for decrypting); which member leads the group; when each post was made
-   and how big it is. Posts expire after 30 days. Nothing here logs who connects; the only use of an address is a daily, hashed
+   token (both made on phones from random values, useless for decrypting); which member leads the group; the day each member's
+   phone last checked the group (so a leader who's gone can be replaced); when each post was made and how big it is. Posts expire
+   after 30 days. Nothing here logs who connects; the only use of an address is a daily, hashed
    counter that limits how many new groups one address can make.
 
    Each phone that joins gets its own member token, so the leader (whoever made the group) can remove one phone: its token stops
@@ -21,13 +22,16 @@
    POST   /v1/crews/:id/posts                 { ct, iv, del }   del: SHA-256 hex of the post's own delete token (optional)
    DELETE /v1/crews/:id/posts/:pid            X-Delete-Token: <the post's own>, or the leader's member token alone
    GET    /v1/crews/:id/members               -> { me, lead, rev, members: [{ mid, ts, name }] }
+   POST   /v1/crews/:id/members/me/name       { name }   a member changes the name the group sees (scrambled, like the rest)
    POST   /v1/crews/:id/members/:mid/remove   { auth, inv }   the leader only: their token stops working, and the invite is
                                               replaced (auth: the new invite token's hash; inv: the new invite secret, scrambled)
    POST   /v1/crews/:id/members/:mid/lead     the leader only: hands the lead to another member
-   POST   /v1/crews/:id/claim                 a member takes the lead of a group nobody leads (groups made before leaders)
+   POST   /v1/crews/:id/claim                 a member takes the lead of a group nobody leads (groups made before leaders), or
+                                              whose leader's phone hasn't checked it in 14 days (a lost or reset phone)
    DELETE /v1/crews/:id/members/me            leave; when the leader leaves, the longest-standing member takes over
 */
 const POST_DAYS = 30, MAX_CT = 8192, MAX_POSTS = 2000, POSTS_PER_HOUR = 120, CREWS_PER_DAY = 20, MAX_MEMBERS = 200, MAX_BOX = 400;
+const DAY = 864e5, LEAD_AWAY_DAYS = 14;   // a leader whose phone hasn't checked the group in this long can be replaced by a member
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Delete-Token', 'Access-Control-Max-Age': '86400' };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS } });
@@ -71,8 +75,11 @@ export default {
 // One per group: its invite-token hash, its members (each a member-token hash and a scrambled name; "h:<hash>" finds the member),
 // who leads it, and its posts, keyed by time. SQLite-backed (the free plan's kind), used through the key-value calls.
 export class Crew {
-  constructor(ctx, env) { this.ctx = ctx; this.s = ctx.storage; }
-  async fetch(req) {
+  constructor(ctx, env) { this.ctx = ctx; this.s = ctx.storage; this.q = Promise.resolve(); }
+  // One request at a time per group. A request reads the group's record, may wait on its body or a hash, then writes the record
+  // back; two overlapping requests could otherwise undo each other (a post landing mid-removal would bring the old invite back).
+  fetch(req) { const run = this.q.then(() => this.handle(req)); this.q = run.catch(() => {}); return run; }
+  async handle(req) {
     const url = new URL(req.url), path = url.pathname.split('/').filter(Boolean), M = req.method, t = now();
     const meta = await this.s.get('meta');
     if (path[0] === 'create') {
@@ -89,6 +96,7 @@ export class Crew {
     if (!meta) return json({ error: 'not allowed' }, 401);
     const auth = req.headers.get('X-Auth') || '', me = HEX64.test(auth) ? (await this.s.get('h:' + auth)) || null : null;
     const invite = !!auth && auth === meta.auth, lead = !!me && meta.lead === me, rev = meta.rev || 0;
+    if (me) { const rec = await this.s.get('m:' + me); if (rec && t - (rec.seen || rec.ts) >= DAY) await this.s.put('m:' + me, { ...rec, seen: t }); }   // to the day, no finer
     const open = !meta.lead && meta.v !== 2;   // an old group nobody leads: its invite token still reads and posts
     const body = () => req.json().catch(() => null);
     if (path[0] === 'join' && path.length === 1 && M === 'POST') {
@@ -129,14 +137,18 @@ export class Crew {
     }
     if (path[0] === 'members') {
       if (path.length === 1 && M === 'GET') {
-        const m = [...(await this.s.list({ prefix: 'm:' })).values()].sort((a, b) => a.ts - b.ts);
-        return json({ me, lead: meta.lead || null, rev, members: m.map(({ mid, ts, name }) => ({ mid, ts, name })) });
+        const m = [...(await this.s.list({ prefix: 'm:' })).values()].sort((a, b) => a.ts - b.ts), L = m.find(x => x.mid === meta.lead);
+        return json({ me, lead: meta.lead || null, rev, leadAway: !!meta.lead && (!L || t - (L.seen || L.ts) >= LEAD_AWAY_DAYS * DAY), members: m.map(({ mid, ts, name }) => ({ mid, ts, name })) });
       }
       if (path.length === 2 && path[1] === 'me' && M === 'DELETE') {   // leave
         await this.s.delete(['m:' + me, 'h:' + auth]);
         const m = { ...meta, mn: Math.max(0, (meta.mn || 1) - 1), rev: rev + 1 };
         if (lead) { const rest = [...(await this.s.list({ prefix: 'm:' })).values()].sort((a, b) => a.ts - b.ts); m.lead = rest.length ? rest[0].mid : null; if (!m.lead) m.v = 2; }
         await this.s.put('meta', m); return json({ ok: true, lead: m.lead || null });
+      }
+      if (path.length === 3 && path[1] === 'me' && path[2] === 'name' && M === 'POST') {   // a member changes the name the group sees
+        const b = await body(), rec = await this.s.get('m:' + me); if (!b || !box(b.name) || !rec) return json({ error: 'bad name' }, 400);
+        await this.s.put({ ['m:' + me]: { ...rec, name: b.name }, meta: { ...meta, rev: rev + 1 } }); return json({ ok: true });
       }
       if (path.length === 3 && MID.test(path[1]) && M === 'POST' && (path[2] === 'remove' || path[2] === 'lead')) {
         if (!lead) return json({ error: 'only the leader can' }, 403);
@@ -149,7 +161,10 @@ export class Crew {
       }
     }
     if (path[0] === 'claim' && path.length === 1 && M === 'POST') {
-      if (meta.lead) return json({ error: 'the group has a leader', lead: meta.lead }, 409);
+      if (meta.lead && meta.lead !== me) {   // only when its leader is gone: their phone hasn't checked the group in two weeks
+        const L = await this.s.get('m:' + meta.lead);
+        if (L && t - (L.seen || L.ts) < LEAD_AWAY_DAYS * DAY) return json({ error: 'the group has a leader', lead: meta.lead }, 409);
+      }
       await this.s.put('meta', { ...meta, lead: me, v: 2, rev: rev + 1 }); return json({ ok: true, lead: me });
     }
     return json({ error: 'not found' }, 404);

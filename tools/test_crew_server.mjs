@@ -100,7 +100,29 @@ r = await call('POST', `/v1/crews/${id2}/members/${mid2}/lead`, { token: m1, bod
 r = await call('POST', `/v1/crews/${id2}/members/${mid4}/remove`, { body: { auth: await sha(b64u(32)), inv: box() }, token: m1 }); check('v2: the old leader can’t remove any more', r.status === 403, r);
 r = await call('DELETE', `/v1/crews/${id2}/members/me`, { token: m2 }); check('v2: the leader leaves; the longest-standing member takes over', r.status === 200 && r.j.lead === mid1, r);
 r = await call('GET', `/v1/crews/${id2}/posts?since=0`, { token: m2 }); check('v2: gone after leaving', r.status === 401, r);
-r = await call('POST', `/v1/crews/${id2}/claim`, { token: m1, body: {} }); check('v2: no claiming a group that has a leader', r.status === 409, r);
+r = await call('POST', `/v1/crews/${id2}/claim`, { token: m4, body: {} }); check('v2: no claiming a group that has a leader', r.status === 409, r);
+r = await call('GET', `/v1/crews/${id2}/members`, { token: m4 }); check('v2: leader not away', r.j.leadAway === false, r.j);
+clock += 13 * 864e5; r = await call('POST', `/v1/crews/${id2}/claim`, { token: m4, body: {} }); check('v2: 13 days without the leader: still theirs', r.status === 409, r);
+clock += 2 * 864e5; r = await call('GET', `/v1/crews/${id2}/members`, { token: m4 }); check('v2: 15 days: the leader shows as away', r.j.leadAway === true, r.j);
+r = await call('POST', `/v1/crews/${id2}/claim`, { token: m4, body: {} }); check('v2: a member takes over from a leader who is gone', r.status === 200 && r.j.lead === mid4, r);
+r = await call('POST', `/v1/crews/${id2}/members/${mid4}/remove`, { body: { auth: await sha(b64u(32)), inv: box() }, token: m1 }); check('v2: the old leader is a plain member when they come back', r.status === 403, r);
+// requests that overlap (posts and joins landing while the leader removes someone) must not undo each other
+{
+  const m6 = b64u(32); clock += 1000; r = await call('POST', `/v1/crews/${id2}/join`, { body: { mtok: await sha(m6), name: box() }, token: inv2 }); const mid6 = r.j.mid;
+  const inv9 = b64u(32), auth9 = await sha(inv9), joiners = [b64u(32), b64u(32), b64u(32)];
+  const before = env.CREW.objs.get(id2).st.m.get('meta');
+  const all = await Promise.all([
+    ...Array.from({ length: 12 }, () => call('POST', `/v1/crews/${id2}/posts`, { body: { ct: b64u(60), iv: b64u(12) }, token: m1 })),
+    call('POST', `/v1/crews/${id2}/members/${mid6}/remove`, { body: { auth: auth9, inv: box() }, token: m4 }),
+    ...await Promise.all(joiners.map(async j => call('POST', `/v1/crews/${id2}/join`, { body: { mtok: await sha(j), name: box() }, token: inv2 }))),
+    ...Array.from({ length: 12 }, () => call('POST', `/v1/crews/${id2}/posts`, { body: { ct: b64u(60), iv: b64u(12) }, token: m4 })),
+  ]);
+  const st = env.CREW.objs.get(id2).st.m, meta = st.get('meta'), members = [...st.keys()].filter(k => k.startsWith('m:')).length, posts = [...st.keys()].filter(k => k.startsWith('p:')).length;
+  const posted = all.filter(x => x.status === 201 && x.j.id).length;
+  check('overlapping requests: the new invite sticks', meta.auth === auth9, { auth: meta.auth === before.auth ? 'old' : 'other' });
+  check('overlapping requests: member count is right', meta.mn === members, { mn: meta.mn, members });
+  check('overlapping requests: post count is right', meta.n === posts && posts >= posted, { n: meta.n, posts, posted });
+}
 const dump2 = JSON.stringify([...env.CREW.objs.get(id2).st.m.entries()]);
 check('v2: the server keeps no token, key or name it could use', ![m1, m2, m3, m4, inv1, inv2].some(x => dump2.includes(x)), '');
 // an old group (made before members): its invite reads until someone takes the lead
@@ -111,6 +133,14 @@ r = await call('POST', `/v1/crews/${id3}/join`, { body: { mtok: await sha(m5), n
 r = await call('POST', `/v1/crews/${id3}/claim`, { token: inv3, body: {} }); check('old kind: the invite alone can’t take the lead', r.status === 401, r);
 r = await call('POST', `/v1/crews/${id3}/claim`, { token: m5, body: {} }); check('old kind: a member takes the lead', r.status === 200 && r.j.lead === mid5, r);
 r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check('old kind: once led, the invite alone can’t read', r.status === 401, r);
+// a member changes the name the group sees
+{ const nb = box(), before = (await call('GET', `/v1/crews/${id3}/members`, { token: m5 })).j;
+  r = await call('POST', `/v1/crews/${id3}/members/me/name`, { body: { name: nb }, token: m5 }); check('rename: a member changes their own name', r.status === 200 && r.j.ok, r);
+  r = await call('GET', `/v1/crews/${id3}/members`, { token: m5 });
+  check('rename: the group sees the new name, and knows the list changed', r.j.members.length === 1 && r.j.members[0].name.ct === nb.ct && r.j.rev === before.rev + 1 && r.j.lead === mid5, r);
+  r = await call('POST', `/v1/crews/${id3}/members/me/name`, { body: { name: nb }, token: inv3 }); check('rename: the invite alone can’t', r.status === 401, r);
+  r = await call('POST', `/v1/crews/${id3}/members/me/name`, { body: { name: { ct: 'x'.repeat(500), iv: 'y' } }, token: m5 }); check('rename: a name too long to be a name is refused', r.status === 400, r);
+  r = await call('POST', `/v1/crews/${id3}/members/me/name`, { body: { name: 'Kyle' }, token: m5 }); check('rename: a readable name is refused (only scrambled ones)', r.status === 400, r); }
 
 let made = 0;   // 20 new crews a day per address
 for (let i = 0; i < 25; i++) { const x = await call('POST', '/v1/crews', { body: { id: b64u(16).slice(0, 22), auth }, ip: '198.51.100.9' }); if (x.status === 201) made++; else break; }

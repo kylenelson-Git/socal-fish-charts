@@ -24,6 +24,9 @@ class DevServer:
             with urllib.request.urlopen(req, timeout=5) as r: return r.status, json.loads(r.read() or b"null")
         except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b"null")
 
+    def days_later(self, n):   # move the server's clock ahead
+        return json.loads(urllib.request.urlopen(f"{self.base}/__clock?days={n}", timeout=5).read())
+
     async def route(self, ctx):
         async def handler(route):
             req = route.request; u = req.url[len(API):]; self.calls.append((req.method, u.split("?")[0]))

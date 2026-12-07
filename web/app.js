@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.12.0';
+const VERSION = '0.13.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -1328,7 +1328,7 @@ function startTrack() {
   rec.casing = L.polyline([], { pane: 'trk', color: '#fff', weight: 7, opacity: .85, interactive: false }).addTo(map);
   rec.line = L.polyline([], { pane: 'trk', color: '#ff7a1a', weight: 3.6, interactive: false }).addTo(map);
   rec.watch = navigator.geolocation.watchPosition(onFix, err => {
-    if (err.code === 1) { toast('Location is blocked for this site in your settings.', 4000); stopTrack(); } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+    if (err.code === 1) { stopTrack(true); locHelp('track'); } }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
   rec.tick = setInterval(trackUI, 1000); wakeOn(); trackUI(); userMoved = 0;
   if (lastFix && Date.now() - lastFix.t < 120000) boatFix('track', lastFix.ll, 30, null, null, true);   // the boat shows right away where it was last seen
   toast('Recording. The red arrow is your boat. Keep the app open: the screen stays on.', 4500);
@@ -1353,12 +1353,12 @@ function saveTrack(t) {
   while (!store.set('tracks', tracks) && tracks.length > 1) tracks.shift();   // storage full: drop the oldest
   return tr;
 }
-function stopTrack() {
+function stopTrack(quiet) {
   if (!rec) return;
   navigator.geolocation.clearWatch(rec.watch); clearInterval(rec.tick); const r0 = rec; rec = null; wakeOff(); rec = r0;
   map.removeLayer(rec.line); map.removeLayer(rec.casing); boatDone('track');
   if (rec.pts.length >= 2) { const tr = saveTrack(rec); shown.tracks.add(tr.id); toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm`); }
-  else toast('Track too short to save.');
+  else if (quiet !== true) toast('Track too short to save.');
   store.set('trackLive', null); rec = null; $('#recPill').classList.remove('confirm'); trackUI(); renderMine(); drawSaved();
 }
 $('#btnTrack').onclick = () => rec ? stopTrack() : startTrack();
@@ -1487,6 +1487,60 @@ function boatDone(who) {
   boatUsers.delete(who); if (boatUsers.size) return;
   for (const l of [boatM, boatAcc]) if (l) map.removeLayer(l); boatM = boatAcc = boatPrev = null;
 }
+// ---------- location help: when the phone blocks GPS for the app, a short line where it matters and a card that shows how to turn it on ----------
+const HOME_APP = !NATIVE && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches);   // opened from the Home Screen icon
+const locBtn = what => `<button type="button" class="lochelp" data-lochelp="${what}">Show me how</button>`;
+const LOC_WHY = { nav: 'navigate to your spot', locate: 'show where you are', track: 'record a track', anchor: 'watch your anchor', anwatch: 'watch your anchor' };
+const LOC_RETRY = { nav: () => navRetry(), locate: () => { if (watch == null) $('#btnLocate').click(); }, track: () => { if (!rec) startTrack(); }, anchor: () => anStart(),
+  anwatch: () => { if (anWatch != null) { navigator.geolocation.clearWatch(anWatch); anWatch = null; } anWatchOn(); } };
+let locWhat = '', locBusy = false;
+function locSteps() {   // the steps for this phone and the way the app was opened: { dev, lead, steps, warn, still, more: [title, text, offer a backup] }
+  const ua = navigator.userAgent, dev = IOS ? (/iPhone/.test(ua) ? 'iPhone' : 'iPad') : /Android/i.test(ua) ? 'phone' : 'browser';
+  const SET = `Open the ${dev}’s <b>Settings</b> › <b>Privacy &amp; Security</b> › <b>Location Services</b> and make sure the switch at the top is on.`;
+  const SAF = 'Go to <b>Settings</b> › <b>Apps</b> › <b>Safari</b> › <b>Location</b> and choose <b>Ask</b> or <b>Allow</b>. (Older iPhones: Settings › Safari › Location.)';
+  if (NATIVE) return { dev, steps: [SET, 'In the list of apps, tap <b>SCB</b>. Choose <b>While Using the App</b> and turn on <b>Precise Location</b>.', 'Come back here and tap <b>Try again</b>.'] };
+  if (IOS && HOME_APP) return { dev, lead: 'Home Screen apps use Safari’s location setting, so that’s where the fix is.',
+    steps: [SET, 'In that list, tap <b>Safari Websites</b>. Choose <b>While Using the App</b> and turn on <b>Precise Location</b>.',
+      'At the bottom of the same list, tap <b>System Services</b> and turn on <b>In-App Web Browsing</b>.', SAF,
+      'Close SCB all the way: swipe up from the bottom of the screen, flick SCB off the top, then open it again and tap <b>Allow</b> when it asks.'],
+    warn: '⚠️ Don’t delete the SCB icon to fix this. Your spots and logs are stored inside it, so deleting it deletes them.',
+    still: 'Still blocked. After you change Settings, SCB has to be closed all the way and opened again before the iPhone asks.',
+    more: ['Still blocked after all five steps?', 'Then it’s likely the iPhone, not you: some iPhone software versions block location in Home Screen apps while Safari keeps working. Use SCB in Safari until an iPhone update fixes it. To bring your spots along, back up here, then open SCB in Safari and choose ⚙️ › Restore a backup.', true] };
+  if (IOS) { const other = /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/.test(ua);
+    return { dev, steps: [SET, other ? 'In that list, tap your browser (Chrome, Firefox…). Choose <b>While Using the App</b> and turn on <b>Precise Location</b>.' : 'In that list, tap <b>Safari Websites</b>. Choose <b>While Using the App</b> and turn on <b>Precise Location</b>.',
+      ...(other ? [] : [SAF]), 'Come back to this page, tap <b>Try again</b>, and tap <b>Allow</b> when it asks.'],
+      still: 'Still blocked. Reload this page after changing Settings, then tap Allow when it asks.',
+      more: other ? null : ['Still blocked?', 'This site may be set to Deny on its own. In Safari, tap the page menu next to the address (<b>ᴀA</b> or <b>⋯</b>) › <b>Website Settings</b> › <b>Location</b> › <b>Allow</b>, then reload the page.'] }; }
+  if (dev === 'phone') return { dev, steps: ['Swipe down from the top of the phone and make sure <b>Location</b> is on.',
+      'Open <b>Chrome</b> › <b>⋮</b> › <b>Settings</b> › <b>Site settings</b> › <b>Location</b>. Find this site under <b>Not allowed</b>, tap it and choose <b>Allow</b>.',
+      'Come back here and tap <b>Try again</b>.'],
+    still: 'Still blocked. The phone may be blocking Chrome itself: see below.',
+    more: ['Still blocked?', 'The phone can block Chrome itself. Open the phone’s <b>Settings</b> › <b>Apps</b> › <b>Chrome</b> › <b>Permissions</b> › <b>Location</b> and choose <b>Allow only while using the app</b>.'] };
+  return { dev, steps: ['Click the icon at the left end of the address bar (a lock or two sliders), find <b>Location</b> and switch it to <b>Allow</b>.', 'Reload the page.'],
+    still: 'Still blocked. Reload the page after changing the setting.',
+    more: ['On a Mac or a Windows PC', 'The computer can block the browser too. Mac: System Settings › Privacy &amp; Security › Location Services, on for your browser. Windows: Settings › Privacy &amp; security › Location, on for desktop apps.'] };
+}
+function locHelp(what) {
+  locWhat = what || ''; const P = locSteps(), el = $('#locCard'), why = LOC_WHY[locWhat];
+  el.innerHTML = `<div class="lf-head"><strong>📍 Turn on location</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
+    <p class="why">${why ? `Your ${P.dev} is blocking location for SCB, so it can’t ${why}.` : 'SCB needs your location to show the boat, navigate to a spot, record a track and watch your anchor.'} ${P.lead || ''} Here’s how to turn it on:</p>
+    <ol class="steps">${P.steps.map(x => `<li>${x}</li>`).join('')}</ol>${P.warn ? `<p class="locwarn">${P.warn}</p>` : ''}
+    <p class="locstill" id="locStill" hidden></p>
+    <div class="row"><button type="button" class="btn big" id="locTry">Try again</button></div>
+    ${P.more ? `<details><summary>${P.more[0]}</summary><p>${P.more[1]}</p>${P.more[2] ? '<div class="row"><button type="button" class="btn ghost" id="locBk">💾 Back up everything</button></div>' : ''}</details>` : ''}`;
+  el.hidden = false; el.scrollTop = 0;
+  el.querySelector('[data-lx]').onclick = () => { el.hidden = true; };
+  const bk = el.querySelector('#locBk'); if (bk) bk.onclick = () => { el.hidden = true; backupAll(); };
+  el.querySelector('#locTry').onclick = () => {
+    const b = el.querySelector('#locTry'); if (locBusy || !('geolocation' in navigator)) return; locBusy = true; b.disabled = true; b.textContent = 'Checking…';
+    const done = ok => { locBusy = false; if (el.hidden || !b.isConnected) return;   // closed, or opened again, while it was checking
+      if (ok) { el.hidden = true; toast('✅ Location is on.'); const f = LOC_RETRY[locWhat]; if (f) f(); }
+      else { b.disabled = false; b.textContent = 'Try again'; const st = el.querySelector('#locStill'); st.textContent = P.still || 'Still blocked.'; st.hidden = false; if (st.scrollIntoView) st.scrollIntoView({ block: 'nearest' }); } };
+    navigator.geolocation.getCurrentPosition(() => done(true), e => done(e.code !== 1), { enableHighAccuracy: false, maximumAge: 60000, timeout: 12000 });   // no fix yet is fine: only "blocked" counts
+  };
+}
+document.addEventListener('click', e => { const b = e.target.closest ? e.target.closest('[data-lochelp]') : null; if (b) { e.preventDefault(); locHelp(b.dataset.lochelp); } });
+
 // ---------- GPS ----------
 let watch = null, firstFix = true;
 $('#btnLocate').onclick = () => {
@@ -1499,7 +1553,8 @@ $('#btnLocate').onclick = () => {
     boatFix('locate', ll, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, !firstFix);
     if (p.coords.accuracy < 100) lastFix = { ll, t: Date.now() };
     if (firstFix) { map.setView(ll, Math.max(map.getZoom(), 12)); firstFix = false; const kn = p.coords.speed != null ? ` · ${(p.coords.speed * 1.94384).toFixed(1)} kn` : ''; toast(`You’re here (±${Math.round(p.coords.accuracy)} m)${kn}`); }
-  }, err => { toast(err.code === 1 ? 'Location is blocked for this site in your settings.' : 'Couldn’t get a GPS fix.'); btn.classList.remove('on'); watch = null; boatDone('locate'); },
+  }, err => { if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; btn.classList.remove('on'); boatDone('locate');
+    if (err.code === 1) { $('#toast').hidden = true; locHelp('locate'); } else toast('Couldn’t get a GPS fix. Try again in the open.'); },
   { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 };
 
@@ -1742,7 +1797,7 @@ function anAlarmOn(d) {
 function anAlarmOff(quietMs) { anAlarm = false; $('#anAlarm').hidden = true; document.body.classList.remove('anchorAlarm'); anSound(false); anQuiet = Date.now() + quietMs; anDraw(); }
 function anWatchOn() {
   if (anWatch != null || !anchor || !('geolocation' in navigator)) return;
-  anWatch = navigator.geolocation.watchPosition(onAnFix, e => { anLast = null; $('#anStatus').textContent = e.code === 1 ? 'Location is off for this app: the anchor watch can’t see the boat. Turn it on in Settings.' : 'Waiting for GPS…'; },
+  anWatch = navigator.geolocation.watchPosition(onAnFix, e => { anLast = null; if (e.code === 1) $('#anStatus').innerHTML = `Location is off: can’t see the boat. ${locBtn('anwatch')}`; else $('#anStatus').textContent = 'Waiting for GPS…'; },
     { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
   wakeOn(); anDraw(); anBar();
 }
@@ -1754,7 +1809,7 @@ function anStart() {
     anchor = { lat: +p.coords.latitude.toFixed(6), lon: +p.coords.longitude.toFixed(6), r: (S.anFt || 200) * FT, t: Date.now() }; store.set('anchor', anchor);
     anTrail = []; anMax = 0; anOut = 0; anLast = null; anWatchOn(); setSheet('closed'); map.setView([anchor.lat, anchor.lon], Math.max(map.getZoom(), 16));
     toast('Anchor watch on. Keep the app open and the screen on (plug the phone in). You’ll hear an alarm if the boat leaves the circle.', 6000);
-  }, e => { anchorCard(); toast(e.code === 1 ? 'Location is off for this app. Turn it on in Settings to use the anchor watch.' : 'Couldn’t get a GPS fix. Try again in the open.', 5000); },
+  }, e => { anchorCard(); if (e.code === 1) locHelp('anchor'); else toast('Couldn’t get a GPS fix. Try again in the open.', 5000); },
   { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
 }
 function anStop() {
@@ -1807,9 +1862,14 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 function showTips() { $('#tipsCard').hidden = false; }
 $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen', 1); };
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
+let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.12.0', ['👑 Code group leaders: whoever makes a group leads it. Open the group › Members: the leader can remove someone (their phone stops getting posts, and the old invite link stops working; everyone still in the group gets the new link by itself), hand the lead to someone else, and delete any post. In a group made before today, its maker’s phone takes the lead the next time it opens.',
+  const NEWS = [['0.13.0', ['⚙️ Settings, up top: Screen (day, bright sun, night), color-blind colors, your home port and cruising speed, the navigation dashboard, your name in code groups, backups and what’s new. Layers is just the map now.',
+    '📍 Location is off? The app says so in three words with a Show me how button: the steps for your phone (iPhone Home Screen app, Safari, Android or a computer), then Try again. No more hunting through Settings.',
+    '👑 A code group whose leader hasn’t opened it in two weeks (a lost or new phone) can be taken over by a member, so no group gets stuck. Backups carry your groups to a new phone.',
+    '🎯 Spot match is stricter: a spot that only bites on one current direction says Not today when the water runs the other way.']],
+    ['0.12.0', ['👑 Code group leaders: whoever makes a group leads it. Open the group › Members: the leader can remove someone (their phone stops getting posts, and the old invite link stops working; everyone still in the group gets the new link by itself), hand the lead to someone else, and delete any post. In a group made before today, its maker’s phone takes the lead the next time it opens.',
       '🧭 Navigation dashboard: ➤ Go to opens big tiles for the helm: your heading, the course to the spot and which way to steer, speed, distance, time to go, arrival time, how fast you’re really closing, how far off the straight line you’ve drifted, and the depth under you, with the water temperature and current. Hide folds it back to the thin bar, and the app remembers.',
       '🌊 Currents out past the radar: on days the NOAA model’s latest hours miss the radar’s uphill/downhill, the map uses the model’s 24-hour average out there when that matches the radar better, and says so.']],
     ['0.11.0', ['🚤 Landing fish counts: a boat at each landing (Point Loma, Mission Bay, Oceanside, Dana Point, up to Marina del Rey and Oxnard) shows the day’s best catch. Tap it for every boat’s count, the last 3 days, and the top boat. The Today tab adds your harbor’s counts and what’s biting around the Bight. Pick a target fish and the boats show that fish first.',
@@ -1873,7 +1933,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
   const news = NEWS.filter(([v]) => vnum(v) > vnum(seen)).flatMap(([, l]) => l).slice(0, 6);
   if (seen && seen !== VERSION && ONBOARD && news.length && !/^#(spots|crew)=/.test(location.hash)) setTimeout(() => {
     $('#newsList').innerHTML = news.map(x => `<li>${esc(x)}</li>`).join(''); $('#newsCard').hidden = false; }, 1500);
-  $('#newsOk').onclick = () => { $('#newsCard').hidden = true; }; }
+  $('#newsOk').onclick = () => { $('#newsCard').hidden = true; };
+  newsShow = () => { $('#newsList').innerHTML = NEWS.slice(0, 2).flatMap(([, l]) => l).slice(0, 8).map(x => `<li>${esc(x)}</li>`).join(''); $('#newsCard').hidden = false; $('#newsCard').scrollTop = 0; }; }
 
 // ---------- panel ----------
 const sheetEl = $('#sheet');
@@ -3092,10 +3153,13 @@ const PRESET_SP = { yellowtail: 'Yellowtail', wsb: 'White seabass', calico: 'Cal
   barracuda: 'Barracuda', opah: 'Opah', chinook: 'Chinook salmon', coho: 'Coho salmon', bluefin: 'Bluefin tuna', yellowfin: 'Yellowfin tuna', albacore: 'Albacore',
   marlin: 'Striped marlin', wahoo: 'Wahoo' };
 const landTarget = () => PRESET_SP[S.preset] || null;
+const httpsUrl = u => typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : '';   // links from the data file: plain https addresses only
 async function loadLandings() {
   try { LAND = await fetch('data/landings.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
-  LAND.byId = {}; for (const l of LAND.landings || []) LAND.byId[l.id] = l;
-  LAND.trips = (LAND.trips || []).filter(t => LAND.byId[t.l] && Array.isArray(t.f));
+  LAND.byId = {}; for (const l of Array.isArray(LAND.landings) ? LAND.landings : []) if (l && typeof l.id === 'string') LAND.byId[l.id] = l;
+  LAND.ports = (Array.isArray(LAND.ports) ? LAND.ports : []).filter(p => p && typeof p.id === 'string' && okNum(p.lat, -90, 90) && okNum(p.lon, -180, 180));
+  LAND.trips = (Array.isArray(LAND.trips) ? LAND.trips : []).filter(t => t && LAND.byId[t.l] && Array.isArray(t.f) && /^\d{4}-\d{2}-\d{2}$/.test(t.d))   // only well-formed rows get in
+    .map(t => ({ ...t, b: String(t.b || ''), t: String(t.t || ''), a: Math.max(0, +t.a || 0), f: t.f.filter(x => Array.isArray(x) && typeof x[0] === 'string').map(x => [x[0], Math.max(0, +x[1] || 0), Math.max(0, +x[2] || 0), typeof x[3] === 'string' ? x[3] : '']) }));
   landPre = S.preset; drawLandings(); renderLand();
   if (landPort && !$('#landCard').hidden) landOpen(landPort, landDay);
 }
@@ -3158,9 +3222,9 @@ function landOpen(pid, day) {
     <div class="chips small" id="ldDays" role="group" aria-label="Day">${days.map(d => `<button type="button" data-d="${d}"${d === day ? ' class="on"' : ''}>${esc(landDayName(d))}</button>`).join('')}</div>
     <p class="ldsum"><b>${plural(s.boats, 'boat')} · ${plural(s.a, 'angler')}</b><br>${landList(s.f, 6) || 'No fish counted yet.'}${best ? `<br><span class="mut">Top boat for ${esc(spLow(h))}:</span> <b>${esc(best.b)}</b> <span class="mut">(${esc(LAND.byId[best.l].n)})</span>, ${kept(best)} ${best.a ? `for ${plural(best.a, 'angler')}` : ''}` : ''}</p>
     ${Object.entries(byLand).map(([id, ts]) => { const l = LAND.byId[id];
-      return `<h3 class="ldland">${esc(l.n)}${l.url ? ` <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">counts ↗</a>` : ''}</h3><ul class="ldboats">${ts.map(t => `<li><b>${esc(t.b)}</b> <span class="mut">· ${esc(tripTxt(t.t))}${t.a ? ` · ${plural(t.a, 'angler')}` : ''}</span><br>${t.f.length ? landList(Object.fromEntries(t.f.map(x => [x[0], [x[1], x[2], x[3] || '']]))) : '<span class="mut">No count posted yet.</span>'}</li>`).join('')}</ul>`; }).join('')}
+      return `<h3 class="ldland">${esc(l.n)}${httpsUrl(l.url) ? ` <a href="${esc(httpsUrl(l.url))}" target="_blank" rel="noopener noreferrer">counts ↗</a>` : ''}</h3><ul class="ldboats">${ts.map(t => `<li><b>${esc(t.b)}</b> <span class="mut">· ${esc(tripTxt(t.t))}${t.a ? ` · ${plural(t.a, 'angler')}` : ''}</span><br>${t.f.length ? landList(Object.fromEntries(t.f.map(x => [x[0], [x[1], x[2], x[3] || '']]))) : '<span class="mut">No count posted yet.</span>'}</li>`).join('')}</ul>`; }).join('')}
     ${ports.length > 1 ? `<label class="lf">Another harbor <select id="ldPort">${ports.map(x => `<option value="${esc(x.id)}"${x.id === pid ? ' selected' : ''}>${esc(x.n)}</option>`).join('')}</select></label>` : ''}
-    <p class="fine">Dock totals as the landings post them${srcs.length ? ` on ${srcs.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a>`).join(' and ')}` : ''} (Fish Reports Network): fish kept, with released fish in brackets. Checked every couple of hours${srcs.some(x => x.stale) ? '; the last check couldn’t reach the site, so these may be behind' : ''}.</p>`;
+    <p class="fine">Dock totals as the landings post them${srcs.length ? ` on ${srcs.map(x => httpsUrl(x.url) ? `<a href="${esc(httpsUrl(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a>` : esc(x.name)).join(' and ')}` : ''} (Fish Reports Network): fish kept, with released fish in brackets. Checked every couple of hours${srcs.some(x => x.stale) ? '; the last check couldn’t reach the site, so these may be behind' : ''}.</p>`;
   el.hidden = false; el.scrollTop = 0;
   el.querySelector('[data-lx]').onclick = () => { el.hidden = true; landPort = null; };
   el.querySelector('#ldDays').onclick = e => { const b = e.target.closest('[data-d]'); if (b) landOpen(pid, b.dataset.d); };
@@ -3201,10 +3265,14 @@ const TIDE_ST = [['9410580', 'Newport Bay Entrance', 33.6033, -117.883], ['TWC04
   ['TWC0463', 'Santa Barbara Island', 33.4833, -119.0333], ['9410068', 'San Nicolas Island', 33.2667, -119.497], ['9410660', 'Los Angeles Outer Harbor', 33.72, -118.272],
   ['TWC0403', 'Ensenada, Todos Santos Bay', 31.85, -116.6333]];
 const nearestTide = (lat, lon) => { let b = null; for (const s of TIDE_ST) { const d = map.distance([lat, lon], [s[2], s[3]]); if (!b || d < b.d) b = { id: s[0], name: s[1], d }; } return b; };
-const tideMem = {};
+const tideMem = {}, tideBusy = {};
 async function tideEvents(id, when) {   // hi/lo events [utc ms, ft, isHigh] from the day before `when` through about 3 days after
   const p = laParts(new Date(when - 864e5)), begin = `${p.year}${p.month}${p.day}`, key = `tg.${id}.${begin}`;
   if (tideMem[key]) return tideMem[key];
+  if (tideBusy[key]) return tideBusy[key];   // already on its way: share that one download
+  return (tideBusy[key] = tideLoad(id, when, begin, key).finally(() => { delete tideBusy[key]; }));
+}
+async function tideLoad(id, when, begin, key) {
   let ev = store.get(key, null);
   if (!ev) {
     let j;
@@ -3286,7 +3354,7 @@ async function mirrorNow() {
     for (const f of have) if (!need.has(f)) SFCN.remove(`${MIRROR_PH}/${f}`).catch(() => {});
     const n = marks.length + routes.length + tracks.length + log.length;
     if (mirrorLast >= 3 && n < mirrorLast / 2) await SFCN.remove(MIRROR + '.prev').catch(() => {}).then(() => SFCN.rename(MIRROR, MIRROR + '.prev')).catch(() => {});   // big drop: keep the previous copy too
-    await SFCN.write(MIRROR, JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log }));
+    await SFCN.write(MIRROR, JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log, ...groupsOut() }));
     mirrorLast = n; store.set('mirrorT', Date.now());
   } catch (e) { console.warn('saved copy', e); mirrorSoon(30000); }
   finally { mirrorBusy = false; }
@@ -3308,7 +3376,7 @@ async function mirrorCheck() {   // at start-up, before anything is written over
   mirrorReady = true; mirrorSoon(500);
 }
 if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedules a fresh copy
-  const set0 = store.set; store.set = (k, v) => { const ok = set0.call(store, k, v); if (k === 'marks' || k === 'routes' || k === 'tracks') mirrorSoon(); return ok; };
+  const set0 = store.set; store.set = (k, v) => { const ok = set0.call(store, k, v); if (k === 'marks' || k === 'routes' || k === 'tracks' || k === 'crews') mirrorSoon(); return ok; };
   for (const k of ['put', 'del', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
   document.addEventListener('visibilitychange', () => { if (document.hidden && mirrorT) mirrorNow(); });   // leaving the app: write now
 }
@@ -3620,7 +3688,8 @@ async function spotNow(g) {   // right now at the spot: the radar's current (or 
 }
 const SM_WORD = { dir: v => v, str: v => `${SEEN_STR[v] || v} current`, tide: v => `${v} tide` };
 function spotJudge(t, n) {   // reasons [{ ok: true|false|null, txt }] and a score: current direction counts double
-  const why = []; let score = 0, known = 0;
+  const why = []; let score = 0, known = 0, dirOk = null;
+  if (!n.dir && Object.values(t.dir).reduce((a, b) => a + b[0] + b[1], 0) >= 2) why.push({ ok: null, txt: 'No current reading here right now, and the current matters most' });
   for (const [k, wt] of [['dir', 2], ['str', 1], ['tide', 1]]) {
     const v = n[k], all = Object.entries(t[k]); if (!v || !all.length) continue;
     const fishT = all.reduce((a, [, b]) => a + b[0], 0), oddsT = all.reduce((a, [, b]) => a + b[2], 0), noneT = all.reduce((a, [, b]) => a + b[1], 0);
@@ -3631,15 +3700,16 @@ function spotJudge(t, n) {   // reasons [{ ok: true|false|null, txt }] and a sco
       : k === 'str' ? `${(SEEN_STR[v] || v)[0].toUpperCase() + (SEEN_STR[v] || v).slice(1)} current now` : `${v[0].toUpperCase() + v.slice(1)} tide now`;
     const none = !b[1] ? '' : b[1] < noneT ? `${b[1]} of ${noneT} no-bite stops here were too` : noneT === 1 ? 'your no-bite stop here was too' : noneT === 2 ? 'both no-bite stops here were too' : `all ${noneT} no-bite stops here were too`;
     const hist = [fishT ? `${b[0]} of ${fishT} fish here came on ${SM_WORD[k](v)}` : '', none].filter(Boolean).join('; ');
-    why.push({ ok, txt: `${nowTxt} · ${hist || 'nothing logged here on it yet'}` }); known++;
+    why.push({ ok, txt: `${nowTxt} · ${hist || 'nothing logged here on it yet'}` }); known++; if (k === 'dir') dirOk = ok;
     if (ok === true) score += wt; else if (ok === false) score -= wt;
   }
   if (n.f != null && t.ff.length >= 2) {
-    const lo = Math.min(...t.ff), hi = Math.max(...t.ff), ok = n.f >= lo - .5 && n.f <= hi + .5 ? true : n.f < lo - 1.5 || n.f > hi + 1.5 ? false : null;
+    const lo = Math.min(...t.ff), hi = Math.max(...t.ff), ok = n.f >= lo - .5 && n.f <= hi + .5 ? true : t.ff.length >= 3 && (n.f < lo - 1.5 || n.f > hi + 1.5) ? false : null;   // two readings aren't enough to rule a temperature out
     why.push({ ok, txt: `${n.f.toFixed(1)}°F now · your fish here came at ${lo.toFixed(1)}${hi - lo >= .1 ? `–${hi.toFixed(1)}` : ''}°F` }); known++;
     if (ok === true) score += 1; else if (ok === false) score -= 1;
   }
-  const verdict = !known ? 'unk' : score >= 2 ? 'go' : score <= -1 ? 'no' : 'meh';
+  const blind = !n.dir && why.length && why[0].ok === null && /^No current reading/.test(why[0].txt);   // can't see the thing that matters most
+  const verdict = !known ? 'unk' : dirOk === false || score <= -1 ? 'no' : score >= 2 && !blind ? 'go' : 'meh';
   return { why, score, verdict };
 }
 const SM_V = { go: ['✅', 'Looks good'], meh: ['➖', 'Mixed'], no: ['⛔', 'Not today'], unk: ['❔', 'Not enough logged yet'] };
@@ -3744,7 +3814,7 @@ async function backupAll() {
   toast('Building your backup…', 0);
   const log = await DB.all().catch(() => []), photos = {};
   for (const e of log) if (e.photo) { const b = await DB.photo(e.photo).catch(() => null); if (b) photos[e.photo] = await blobToData(b); }
-  const name = `socal-fish-backup-${laDay(new Date())}.json`, text = JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log, photos });
+  const name = `socal-fish-backup-${laDay(new Date())}.json`, text = JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log, photos, ...groupsOut() });
   const counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
   $('#toast').hidden = true;
   if (!NATIVE) {   // phones: the share menu (Save to Files for iCloud Drive or Google Drive, the Drive app, AirDrop) needs a fresh tap
@@ -3823,8 +3893,9 @@ async function restoreFile(file) {
     if (typeof src === 'string' && src.startsWith('data:image/')) { const pid = 'p' + Date.now().toString(36) + nc; await DB.putPhoto(pid, await dataToBlob(src)); entry.photo = pid; }
     await DB.put(entry); nc++; }
   store.set('marks', marks); store.set('routes', routes); store.set('tracks', tracks);
+  const ng = groupsIn(d);
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
-  toast(`Restored ${nOf(nm, 'mark')}, ${nOf(nr, 'route')}, ${nOf(nt, 'track')} and ${nOf(nc, 'catch', 'catches')} (duplicates skipped).`, 5000);
+  toast(`Restored ${nOf(nm, 'mark')}, ${nOf(nr, 'route')}, ${nOf(nt, 'track')} and ${nOf(nc, 'catch', 'catches')} (duplicates skipped).${ng ? ` ${nOf(ng, 'code group')} came back too.` : ''}`, 5000);
 }
 function sanitizeCond(c) {   // keep only plain numbers and short strings from a backup file
   const walk = (v, depth) => { if (depth > 3) return undefined; if (typeof v === 'number') return Number.isFinite(v) ? v : undefined; if (typeof v === 'boolean') return v; if (typeof v === 'string') return v.slice(0, 120);
@@ -4228,7 +4299,7 @@ function screenApply() {
   const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = night ? '#000000' : '#0b2239';
   $$('#screenMode button').forEach(b => { const on = b.dataset.screen === (S.screen || 'auto'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#lRed').checked = !!S.nightRed;
-  if (m === 'autonight' && !store.get('autoNightSeen', false)) { store.set('autoNightSeen', true); toast('Night screen: it’s dark out, so the app went dark and dimmed the map. Layers → Screen to change it.', 5200); }
+  if (m === 'autonight' && !store.get('autoNightSeen', false)) { store.set('autoNightSeen', true); toast('Night screen: it’s dark out, so the app went dark and dimmed the map. ⚙️ Settings to change it.', 5200); }
 }
 $('#screenMode').onclick = e => { const b = e.target.closest('button[data-screen]'); if (!b) return; S.screen = b.dataset.screen; save(); screenApply();
   toast({ auto: 'Auto: the phone’s look by day, Night after dark.', day: 'Day: light panels, whatever the phone is set to.', sun: 'Bright sun: black text, firmer lines and stronger map colors for direct sun.', night: `Night: dark panels and a dimmed map${S.nightRed ? ', all in red' : ''}.` }[S.screen], 3600, 'under'); };
@@ -4316,15 +4387,19 @@ map.on('moveend', () => { if (S.blocks && BLOCKS) drawBlocks(); });
 $('#lBlocks').onchange = e => { S.blocks = e.target.checked; apply(); if (S.blocks) loadBlocks().then(drawBlocks); };
 
 // ---------- go-to navigation: bearing, distance and ETA to any spot, from the phone's GPS ----------
-let navTo = store.get('navTo', null), navWatch = null, navFix = null, navLine = null, navTarget = null, navMe = null, navHead = null, navArrived = false, navFitted = false;
+let navTo = store.get('navTo', null), navWatch = null, navFix = null, navLine = null, navTarget = null, navMe = null, navHead = null, navArrived = false, navFitted = false, navDenied = false;
+function navWatchOn() {   // (a watch the phone refused is over: turning location on means starting a new one, which navRetry does)
+  if (navWatch == null && 'geolocation' in navigator)
+    navWatch = navigator.geolocation.watchPosition(onNavFix, e => { navDenied = e.code === 1; navHud(navDenied ? '' : 'Waiting for GPS…'); }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+}
+function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } navDenied = false; navWatchOn(); navHud(); }
 function startNav(ll, name) {
   ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll) }; store.set('navTo', navTo); navArrived = false;
   $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false);
   $('#navbar').hidden = false; document.body.classList.add('navigating');
   if (navTarget) map.removeLayer(navTarget);
   navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
-  if (navWatch == null && 'geolocation' in navigator)
-    navWatch = navigator.geolocation.watchPosition(onNavFix, e => navHud(e.code === 1 ? 'Location is off for this app. Turn it on in Settings to navigate.' : 'Waiting for GPS…'), { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  navDenied = false; navWatchOn();
   wakeOn();
   const T = L.latLng(navTo.lat, navTo.lon);
   navFitted = false;
@@ -4333,7 +4408,7 @@ function startNav(ll, name) {
   navHud();
 }
 function stopNav() {
-  navTo = null; navFix = null; store.set('navTo', null);
+  navTo = null; navFix = null; navDenied = false; store.set('navTo', null);
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
   for (const l of [navLine, navTarget, navMe, navHead]) if (l) map.removeLayer(l); navLine = navTarget = navMe = navHead = null; boatDone('nav');
   $('#navbar').hidden = true; document.body.classList.remove('navigating', 'navdash'); wakeOff();
@@ -4346,7 +4421,7 @@ function onNavFix(p) {
   if (sog != null && sog > 60) { sog = navFix ? navFix.sog : null; cog = navFix ? navFix.cog : null; }   // a GPS jump, not a boat
   if (navFix && navFix.sog != null && sog != null) sog = .6 * navFix.sog + .4 * sog;                      // steady the numbers
   if (navFix && navFix.cog != null && cog != null) { const r = Math.PI / 180, x = .6 * Math.cos(navFix.cog * r) + .4 * Math.cos(cog * r), y = .6 * Math.sin(navFix.cog * r) + .4 * Math.sin(cog * r); cog = (Math.atan2(y, x) / r + 360) % 360; }
-  navFix = { ll, t: now, sog, cog, acc: p.coords.accuracy };
+  navFix = { ll, t: now, sog, cog, acc: p.coords.accuracy }; navDenied = false;
   if (p.coords.accuracy < 100) lastFix = { ll, t: now };
   if (navTo && !navTo.from && p.coords.accuracy < 100) { navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; store.set('navTo', navTo); }   // the start of the line
   navHud();
@@ -4354,7 +4429,8 @@ function onNavFix(p) {
 function navHud(msg) {
   if (!navTo) return; const T = L.latLng(navTo.lat, navTo.lon);
   $('#navName').textContent = navTo.name; navDash(msg);
-  if (!navFix) { $('#navNums').innerHTML = '<span class="nb"><b>—</b><small>BEARING</small></span><span class="nb"><b>—</b><small>NM</small></span><span class="nb"><b>—</b><small>ETA</small></span>'; $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
+  if (!navFix || navDenied) { $('#navNums').innerHTML = '<span class="nb"><b>—</b><small>BEARING</small></span><span class="nb"><b>—</b><small>NM</small></span><span class="nb"><b>—</b><small>ETA</small></span>';
+    if (navDenied) $('#navSub').innerHTML = `📍 Location is off. ${locBtn('nav')}`; else $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
   const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
   $('#navNums').innerHTML = `<span class="nb"><b>${brg3(brg)}°</b><small>BEARING °T</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${nm < .1 ? 'Here' : fmtHM(nm / spd)}</b><small>${moving ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
@@ -4379,13 +4455,22 @@ function navDepthFt(ll) {
   return navDep && navDep.ft != null && map.distance(navDep.ll, ll) < 400 ? navDep.ft : null;
 }
 const hmTile = h => { const m = Math.round(h * 60); return m < 60 ? [String(m), 'min'] : [`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 'hr:min']; };
+const ND_TILES = ['HEADING', 'TO SPOT', 'SPEED', 'DISTANCE', 'TIME TO GO', 'ARRIVE', 'CLOSING', 'OFF LINE', 'DEPTH'];
+function navDashBuild(box) {   // built once; every GPS fix then only changes the words, so the arrow turns smoothly and the phone does little work
+  box.innerHTML = `<div class="nd-msg" hidden></div><div class="nd-steer idle"><svg class="nd-arrow" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 2 L33 33 L20 25 L7 33 Z"/></svg><span class="nd-t"><span class="nd-big"></span><small></small></span>${locBtn('nav')}</div>
+    <div class="nd-grid">${ND_TILES.map((k, i) => `<div class="nd${i === 1 ? ' go' : ''}"><small>${k}</small><b></b><i></i></div>`).join('')}</div><div class="nd-more"></div>`;
+  box._el = { msg: box.querySelector('.nd-msg'), steer: box.querySelector('.nd-steer'), arrow: box.querySelector('.nd-arrow'), big: box.querySelector('.nd-big'), sub: box.querySelector('.nd-t small'),
+    tiles: [...box.querySelectorAll('.nd')].map(d => ({ d, b: d.querySelector('b'), i: d.querySelector('i') })), more: box.querySelector('.nd-more'), rot: 0 };
+}
 function navDash(msg) {
   const on = S.navDash !== false, box = $('#navDash'), btn = $('#navDashBtn');
-  box.hidden = !on; $('#navNums').hidden = on; $('#navSub').hidden = on; document.body.classList.toggle('navdash', on);
-  btn.textContent = on ? 'Hide ▴' : 'Dash ▾'; btn.setAttribute('aria-expanded', String(on));
+  box.hidden = !on; $('#navNums').hidden = on; $('#navSub').hidden = on; document.body.classList.toggle('navdash', on); btn.textContent = on ? 'Hide ▴' : 'Dash ▾'; btn.setAttribute('aria-expanded', String(on));
   if (!on || !navTo) return;
-  const tile = (k, v, u, cls = '') => `<div class="nd${cls ? ' ' + cls : ''}"><small>${k}</small><b>${v}</b><i>${u || '&nbsp;'}</i></div>`;
-  if (!navFix) { box.innerHTML = `<div class="nd-steer idle"><span class="nd-t">${esc(msg || 'Waiting for GPS…')}</span></div>`; return; }
+  if (!box._el) navDashBuild(box);
+  const E = box._el, set = (el, v) => { if (el.textContent !== v) el.textContent = v; }, tiles = v => v.forEach(([b, i, bad], k) => { set(E.tiles[k].b, b); set(E.tiles[k].i, i || ' '); if (k === 6) E.tiles[k].d.classList.toggle('bad', !!bad); });
+  E.msg.hidden = !msg; if (msg) set(E.msg, msg);
+  if (!navFix || navDenied) { E.steer.className = navDenied ? 'nd-steer idle denied' : 'nd-steer idle'; set(E.big, navDenied ? '📍 Location is off' : msg || 'Waiting for GPS…'); set(E.sub, navDenied ? 'The app can’t see the boat.' : '');
+    E.msg.hidden = true; tiles(ND_TILES.map(() => ['—', ''])); set(E.more, ''); return; }
   const T = L.latLng(navTo.lat, navTo.lon), from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), r = Math.PI / 180;
   const moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed, hrs = nm / spd;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
@@ -4394,22 +4479,21 @@ function navDash(msg) {
   if (navTo.from) { const A = L.latLng(navTo.from[0], navTo.from[1]), R = 3440.065, d13 = nmBetween(A, from) / R;
     if (d13 * R > .02 && nmBetween(A, T) > .05) xte = Math.asin(Math.sin(d13) * Math.sin((bearing(A, from) - bearing(A, T)) * r)) * R; }
   const dep = navDepthFt(from), tt = todayTemp(), wt = tt ? tt(from.lat, from.lng) : null, cd = C ? curDesc(curAt(from.lat, from.lng, 'now')) : null;
-  const cls = rel == null ? 'idle' : Math.abs(rel) < 5 ? 'ok' : Math.abs(rel) < 30 ? 'near' : 'off';
-  const steer = nm < .1 ? '🎯 You’re there' : rel == null ? `Steer ${brg3(brg)}°<small>${moving ? 'waiting for your course' : 'get moving to see left or right'}</small>`
-    : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`;
-  const [tv, tu] = nm < .1 ? ['Here', ''] : hmTile(hrs);
-  box.innerHTML = `${msg ? `<div class="nd-msg">${esc(msg)}</div>` : ''}<div class="nd-steer ${cls}"><svg class="nd-arrow" viewBox="0 0 40 40" style="transform:rotate(${rel == null ? 0 : Math.round(rel)}deg)" aria-hidden="true"><path d="M20 2 L33 33 L20 25 L7 33 Z"/></svg><span class="nd-t">${steer}</span></div>
-    <div class="nd-grid">${[
-      tile('HEADING', moving && navFix.cog != null ? `${brg3(navFix.cog)}°` : '—', moving ? 'your course' : 'not moving'),
-      tile('TO SPOT', `${brg3(brg)}°`, 'steer for this', 'go'),
-      tile('SPEED', navFix.sog != null ? navFix.sog.toFixed(1) : '—', 'kn'),
-      tile('DISTANCE', nm < 10 ? nm.toFixed(2) : nm.toFixed(1), 'nm'),
-      tile('TIME TO GO', tv, moving ? tu : `${tu} at ${S.speed} kn`),
-      tile('ARRIVE', nm < .1 ? 'Now' : fmtClock.format(new Date(Date.now() + hrs * 3600e3)).replace(/\s?[AP]M$/, ''), nm < .1 ? '' : fmtClock.format(new Date(Date.now() + hrs * 3600e3)).slice(-2)),
-      tile('CLOSING', vmg == null ? '—' : vmg.toFixed(1), vmg == null ? 'speed to spot' : vmg < 0 ? 'kn · going away' : 'kn toward it', vmg != null && vmg < 0 ? 'bad' : ''),
-      tile('OFF LINE', xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? 'from your start' : Math.abs(xte) < .01 ? 'nm · on it' : `nm ${xte > 0 ? 'right' : 'left'}`),
-      tile('DEPTH', dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you')].join('')}</div>
-    <div class="nd-more">${[wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`].filter(Boolean).map(esc).join(' · ')}</div>`;
+  E.steer.className = `nd-steer ${nm < .1 || rel == null ? 'idle' : Math.abs(rel) < 5 ? 'ok' : Math.abs(rel) < 30 ? 'near' : 'off'}`;
+  if (rel != null) { E.rot += ((rel - E.rot + 540) % 360) - 180; E.arrow.style.transform = `rotate(${Math.round(E.rot)}deg)`; }   // the short way round, never a spin through 360
+  set(E.big, nm < .1 ? '🎯 You’re there' : rel == null ? `Steer ${brg3(brg)}°` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
+  set(E.sub, nm < .1 || rel != null ? '' : moving ? 'waiting for your course' : 'get moving to see left or right');
+  const [tv, tu] = nm < .1 ? ['Here', ''] : hmTile(hrs), eta = nm < .1 ? null : fmtClock.format(new Date(Date.now() + hrs * 3600e3));
+  tiles([[moving && navFix.cog != null ? `${brg3(navFix.cog)}°` : '—', moving ? 'your course' : 'not moving'],
+    [`${brg3(brg)}°`, 'steer for this'],
+    [navFix.sog != null ? navFix.sog.toFixed(1) : '—', 'kn'],
+    [nm < 10 ? nm.toFixed(2) : nm.toFixed(1), 'nm'],
+    [tv, moving || !tu ? tu : `${tu} at ${S.speed} kn`],
+    [eta ? eta.replace(/\s?[AP]M$/, '') : 'Now', eta ? eta.slice(-2) : ''],
+    [vmg == null ? '—' : vmg.toFixed(1), vmg == null ? 'speed to spot' : vmg < 0 ? 'kn · going away' : 'kn toward it', vmg != null && vmg < 0],
+    [xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? 'from your start' : Math.abs(xte) < .01 ? 'nm · on it' : `nm ${xte > 0 ? 'right' : 'left'}`],
+    [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']]);
+  set(E.more, [wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`].filter(Boolean).join(' · '));
 }
 $('#navDashBtn').onclick = () => { S.navDash = S.navDash === false; save(); navHud(); };
 
@@ -4650,7 +4734,7 @@ async function crewFetch(path, opt = {}) {
   if (!r.ok) { const e = new Error((j && j.error) || 'HTTP ' + r.status); e.status = r.status; throw e; }
   return j;
 }
-const saveCrews = () => store.set('crews', crews.map(({ i, k, j, n, at, own, m, mid, lead }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}), ...(lead ? { lead } : {}) })));
+const saveCrews = () => store.set('crews', crews.map(({ i, k, j, n, at, own, m, mid, lead, rn }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}), ...(lead ? { lead } : {}), ...(rn ? { rn: 1 } : {}) })));
 const crewMe = () => cleanStr(store.get('crewMe', ''), 30);
 const crewPosts = id => (store.get('crewPosts', {})[id] || []);
 function setCrewPosts(id, list) { const all = store.get('crewPosts', {}); if (list) all[id] = list; else delete all[id]; store.set('crewPosts', all); }
@@ -4681,8 +4765,21 @@ async function crewJoin(c) {   // this phone's own member token, made here (the 
   c.mid = r.mid; if (r.lead) c.lead = r.mid; saveCrews(); return r;
 }
 const crewReady = c => c.mid ? Promise.resolve() : crewJoin(c);   // phones in a group from before v0.12 (or that joined offline) join here, once
+async function crewName(c) {   // this phone's name changed (Settings): tell the group, scrambled like the rest. c.rn marks a group still to be told
+  if (!c.rn) return; await crewReady(c);
+  await crewFetch(`/v1/crews/${c.i}/members/me/name`, { method: 'POST', headers: { Authorization: 'Bearer ' + c.m }, body: JSON.stringify({ name: await crewSeal(c, 'name', { n: crewMe() || 'Member' }) }) });
+  delete c.rn; saveCrews(); crewMemMemo.delete(c.i);
+}
+async function crewRename(v) {
+  v = cleanStr(String(v || '').trim(), 30); if (!v) { $('#setMe').value = crewMe(); toast('Your groups need a name to show next to what you send.', 3600); return; }
+  if (v === crewMe()) return;
+  store.set('crewMe', v); for (const c of crews) c.rn = 1; saveCrews(); toast('Saved. Your groups will see the new name.', 3200);
+  for (const c of crews.slice()) { try { await crewName(c); } catch (e) { /* offline, or the server is a step behind: it goes with the next check */ } }
+  if (crewView && !$('#crewCard').hidden) crewOpen(crewView, false);
+}
 async function crewState(c, s) {   // who leads, and the current invite (the leader replaces it when they remove someone)
   let ch = false;
+  if (typeof s.rev === 'number') c.rev = s.rev;   // counts the group's membership changes: the members list is fetched again only when it moves
   if ('lead' in s && (s.lead || null) !== (c.lead || null)) { c.lead = s.lead || null; ch = true; }
   if (s.inv) { const x = await crewUnseal(c, 'inv', s.inv); if (x && CREW_KEY.test(x.j || '') && x.j !== c.j) { c.j = x.j; ch = true; } }
   if (ch) saveCrews();
@@ -4692,7 +4789,7 @@ async function crewState(c, s) {   // who leads, and the current invite (the lea
   }
 }
 async function crewSync(c, full = false) {   // new posts (all of them when full, which also drops deleted ones); returns those new here
-  await crewReady(c);
+  await crewReady(c); if (c.rn) await crewName(c).catch(() => {});
   const rt = await crewKeys(c), old = crewPosts(c.i), seen = new Set(old.map(p => p.id)), got = [], aad = new TextEncoder().encode(c.i);
   let since = full ? 0 : old.reduce((m, p) => Math.max(m, p.ts), 0), j = null;
   for (let page = 0; page < 12; page++) {
@@ -4734,21 +4831,26 @@ async function crewCreate(name) {   // the maker leads it
   crews.push(c); saveCrews(); const seen = store.get('crewSeen', {}); seen[c.i] = Date.now(); store.set('crewSeen', seen);
   return c;
 }
+const crewMemMemo = new Map();   // group id -> { rev, t, ms }: the list as of the group's last change (the server counts changes in rev)
 async function crewMembers(c) {   // [{ mid, ts, n, lead, me }], oldest first; names unscrambled here
+  const hit = crewMemMemo.get(c.i); if (hit && c.rev != null && hit.rev === c.rev && Date.now() - hit.t < 10 * 60000) return hit.ms;
   await crewReady(c); const rt = await crewKeys(c);
   const r = await crewFetch(`/v1/crews/${c.i}/members`, { headers: { Authorization: 'Bearer ' + rt.tok } });
   if ((r.lead || null) !== (c.lead || null)) { c.lead = r.lead || null; saveCrews(); }
-  return Promise.all((r.members || []).map(async m => { const x = m.name ? await crewUnseal(c, 'name', m.name) : null;
+  const ms = await Promise.all((r.members || []).map(async m => { const x = m.name ? await crewUnseal(c, 'name', m.name) : null;
     return { mid: m.mid, ts: m.ts, n: cleanStr(x && x.n, 30) || 'Someone', lead: m.mid === r.lead, me: m.mid === r.me }; }));
+  ms.leadAway = !!r.leadAway;   // the leader's phone hasn't checked the group in two weeks: a member can take over
+  if (typeof r.rev === 'number') { c.rev = r.rev; crewMemMemo.set(c.i, { rev: r.rev, t: Date.now(), ms }); }
+  return ms;
 }
 async function crewRemove(c, mid) {   // the leader: that phone's token stops working, and a new invite replaces the old link
   const j = randB64u(32), inv = bytesB64u(await sha256('sfc-join:' + j)), rt = await crewKeys(c);
   await crewFetch(`/v1/crews/${c.i}/members/${mid}/remove`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok },
     body: JSON.stringify({ auth: toHex(await sha256(inv)), inv: await crewSeal(c, 'inv', { j }) }) });
-  c.j = j; saveCrews();
+  c.j = j; saveCrews(); crewMemMemo.delete(c.i);
 }
-async function crewHandOff(c, mid) { const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/members/${mid}/lead`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); }
-async function crewClaim(c) { await crewReady(c); const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/claim`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); }
+async function crewHandOff(c, mid) { const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/members/${mid}/lead`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); crewMemMemo.delete(c.i); }
+async function crewClaim(c) { await crewReady(c); const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/claim`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); crewMemMemo.delete(c.i); }
 const crewLink = c => `${NATIVE ? SFCN.site : location.origin + location.pathname}#crew=${b64u(JSON.stringify({ v: c.j ? 2 : 1, i: c.i, k: c.k, ...(c.j ? { j: c.j } : {}), n: c.n }))}`;
 function crewInvite(c) {
   const url = crewLink(c), text = `Join my code group “${c.n}” on SCB · SoCal Bight. We share spots and hot bites, private to the group. Open the link to join:`;
@@ -4760,6 +4862,19 @@ function crewFromLink(s) {   // "#crew=…" or a pasted message with the link in
   const m = /#crew=([\w-]+)/.exec(s || ''); if (!m) return null;
   try { const d = JSON.parse(unb64u(m[1])); if (CREW_ID.test(d.i) && CREW_KEY.test(d.k) && (d.j == null || CREW_KEY.test(d.j))) return { i: d.i, k: d.k, ...(d.j ? { j: d.j } : {}), n: cleanStr(d.n, 40) || 'Fishing group' }; } catch (e) { /* damaged */ }
   return null;
+}
+// backups: the groups' keys and this phone's place in them (its member token), so a restored phone is still in its groups
+const groupsOut = () => crews.length ? { groups: crews.map(({ i, k, j, n, at, own, m, mid }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}) })), me: crewMe() } : {};
+function groupsIn(d) {   // from a backup file: the groups this phone isn't already in; returns how many
+  let n = 0;
+  for (const g of Array.isArray(d.groups) ? d.groups.slice(0, 50) : []) {
+    if (!g || !CREW_ID.test(g.i || '') || !CREW_KEY.test(g.k || '') || crews.some(x => x.i === g.i)) continue;
+    const m = CREW_KEY.test(g.m || '') ? g.m : null;
+    crews.push({ i: g.i, k: g.k, n: cleanStr(g.n, 40) || 'Fishing group', at: okNum(g.at, 0, 1e14) ? g.at : Date.now(), own: g.own === true,
+      ...(CREW_KEY.test(g.j || '') ? { j: g.j } : {}), ...(m ? { m } : {}), ...(m && /^[\w-]{16}$/.test(g.mid || '') ? { mid: g.mid } : {}) }); n++;
+  }
+  if (n) { saveCrews(); if (!crewMe() && cleanStr(d.me, 30)) store.set('crewMe', cleanStr(d.me, 30)); renderCrews(); drawCrew(); crewPoll(true); }
+  return n;
 }
 function crewGone(c) {   // the server doesn't know this phone in the group any more: removed by its leader, or the link was replaced
   crewLeave(c, true); if (crewView === c.i) { $('#crewCard').hidden = true; crewView = null; }
@@ -4808,8 +4923,8 @@ function crewPostHtml(c, p) {
     ${p.note ? `<p>${esc(p.note)}</p>` : ''}<div class="cwb">${p.la != null ? '<button type="button" class="btn ghost" data-show>Show</button>' : ''}${p.t === 'spot' && p.la != null ? '<button type="button" class="btn ghost" data-save>Save to my spots</button>' : ''}${crewMine(p.id) || crewLeads(c) ? '<button type="button" class="btn ghost" data-del>Delete</button>' : ''}</div></div></li>`;
 }
 function crewMemHtml(c, ms) {   // everyone in the group; the leader gets Make leader and Remove beside the others
-  const L = crewLeads(c);
-  return (!ms.some(m => m.lead) ? `<li class="cwnone">Nobody leads this group yet.${c.mid ? ' <button type="button" class="btn ghost" data-claim>👑 Lead it</button>' : ''}</li>` : '')
+  const L = crewLeads(c), take = c.mid ? ' <button type="button" class="btn ghost" data-claim>👑 Lead it</button>' : '';
+  return (!ms.some(m => m.lead) ? `<li class="cwnone">Nobody leads this group yet.${take}</li>` : ms.leadAway && !L ? `<li class="cwnone">Its leader hasn’t opened the group in two weeks, so someone else can take over.${take}</li>` : '')
     + ms.map(m => `<li data-m="${esc(m.mid)}"><span class="cwmn"><b>${esc(m.n)}</b>${m.me ? ' (you)' : ''}${m.lead ? ' · 👑 leader' : ''} <small>joined ${crewAgo(m.ts)}</small></span>
       ${L && !m.me ? '<span class="cwmb"><button type="button" class="btn ghost" data-handoff>👑 Make leader</button><button type="button" class="btn ghost cwrm" data-rm>Remove</button></span>' : ''}</li>`).join('');
 }
@@ -4840,12 +4955,12 @@ function crewOpen(id, refresh = true) {
     if (crewApi()) crewMembers(c).then(ms => {
       if (crewView !== id || !list.isConnected) return;
       el.querySelector('#cwMemN').textContent = ` (${ms.length})`; list.innerHTML = crewMemHtml(c, ms); el.querySelector('.cwlead').hidden = !crewLeads(c);
-      if (crewLeads(c) || !ms.some(m => m.lead)) el.querySelector('#cwMem').open = true;   // the leader (or a group nobody leads) sees it open
+      if (crewLeads(c) || !ms.some(m => m.lead) || ms.leadAway) el.querySelector('#cwMem').open = true;   // the leader sees it open; so does a group that needs one
       el.querySelector('#cwLink').value = crewLink(c);
     }).catch(err => { if (err.status === 401) crewGone(c); else if (list.isConnected) list.innerHTML = '<li class="cwnone">Can’t reach the group right now.</li>'; });
     list.onclick = async e => {
       const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.claim != null) { try { await crewClaim(c); toast(`You lead “${c.n}” now.`); } catch (err) { toast(err.status === 409 ? 'Someone else leads it already.' : 'Couldn’t reach the group.'); } crewOpen(id, false); return; }
+      if (b.dataset.claim != null) { try { await crewClaim(c); toast(`You lead “${c.n}” now.`); } catch (err) { toast(err.status === 409 ? 'Its leader is back, or someone else just took over.' : 'Couldn’t reach the group.'); } crewOpen(id, false); renderCrews(); return; }
       const li = b.closest('[data-m]'); if (!li) return; const mid = li.dataset.m, name = li.querySelector('b').textContent;
       if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = b.dataset.rm != null ? `Tap again to remove ${name}` : `Tap again: ${name} leads`; return; }
       b.disabled = true;
@@ -4860,7 +4975,7 @@ function crewOpen(id, refresh = true) {
 }
 function crewLeave(c, quiet) {   // quiet: the server already doesn't know this phone in it (removed), so there's nothing to tell it
   if (!quiet && c.mid && c.m && crewApi()) crewFetch(`/v1/crews/${c.i}/members/me`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + c.m } }).catch(() => {});
-  crews = crews.filter(x => x.i !== c.i); saveCrews(); setCrewPosts(c.i, null); crewRT.delete(c.i);
+  crews = crews.filter(x => x.i !== c.i); saveCrews(); setCrewPosts(c.i, null); crewRT.delete(c.i); crewMemMemo.delete(c.i);
   renderCrews(); drawCrew();
 }
 function crewNewCard() {
@@ -5080,6 +5195,25 @@ async function fbSend() {
   fbClose(true);
 }
 $$('[data-fb]').forEach(b => b.onclick = fbOpen);
+
+// ---------- settings (the ⚙️ up top): everything that isn't a map layer ----------
+function setOpen() {
+  $('#setKn').value = S.speed || 20; $('#setDash').checked = S.navDash !== false;
+  $('#setGroup').hidden = !crews.length; $('#setMe').value = crewMe();
+  $('#setVer').textContent = `SCB ${VERSION}${NATIVE ? ' · iPhone app' : HOME_APP ? ' · Home Screen app' : ''}`;
+  const c = $('#setCard'); c.hidden = false; c.scrollTop = 0; $('#btnSet').setAttribute('aria-expanded', 'true');
+}
+function setClose() { $('#setCard').hidden = true; $('#btnSet').setAttribute('aria-expanded', 'false'); }
+$('#btnSet').onclick = () => { if ($('#setCard').hidden) setOpen(); else setClose(); };
+$('#setClose').onclick = setClose;
+$$('[data-set]').forEach(b => b.onclick = () => { sheet(false); setOpen(); });
+$('#setKn').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { e.target.value = S.speed || 20; toast('Cruising speed: 3 to 60 knots.'); } else { if (lastPlan) planRun(); if (navTo) navHud(); } });
+$('#setDash').onchange = e => { S.navDash = e.target.checked; save(); if (navTo) navHud(); };
+$('#setLoc').onclick = () => { setClose(); locHelp(''); };
+$('#setBackup').onclick = () => { setClose(); backupAll(); };
+$('#setRestore').onclick = () => { setClose(); pickFile('.json,application/json', restoreFile); };
+$('#setNews').onclick = () => { setClose(); newsShow(); };
+$('#setMe').addEventListener('change', e => crewRename(e.target.value));
 $('#fbClose').onclick = () => fbClose(false);
 $('#fbSend').onclick = fbSend;
 $('#fbText').oninput = () => store.set('fbDraft', { text: $('#fbText').value });

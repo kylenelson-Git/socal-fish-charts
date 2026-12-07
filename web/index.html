@@ -21,6 +21,9 @@
   <div class="brand"><strong>SCB</strong><span class="bsub">SoCal Bight</span><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> 💬</span></button></div>
   <button id="stamp" class="stamp" type="button" aria-label="Today's conditions">Loading today's data…</button>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
+  <button id="btnSet" class="setbtn" type="button" aria-label="Settings" aria-haspopup="dialog" title="Settings">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 2.5h3.4l.5 2.6 1.7.7 2.2-1.5 2.4 2.4-1.5 2.2.7 1.7 2.6.5v3.4l-2.6.5-.7 1.7 1.5 2.2-2.4 2.4-2.2-1.5-1.7.7-.5 2.6h-3.4l-.5-2.6-1.7-.7-2.2 1.5-2.4-2.4 1.5-2.2-.7-1.7-2.6-.5v-3.4l2.6-.5.7-1.7-1.5-2.2 2.4-2.4 2.2 1.5 1.7-.7z" fill="none" stroke-linejoin="round"/><circle cx="12" cy="12.8" r="3.1" fill="none"/></svg>
+  </button>
 </header>
 
 <div id="map" aria-label="Chart"></div>
@@ -209,21 +212,10 @@
     </div>
     <p class="tip" id="tip"></p>
 
-    <h2>Screen</h2>
-    <div class="chips" id="screenMode" role="group" aria-label="Screen">
-      <button type="button" data-screen="auto" class="on">Auto</button>
-      <button type="button" data-screen="day">Day</button>
-      <button type="button" data-screen="sun">☀️ Bright sun</button>
-      <button type="button" data-screen="night">🌙 Night</button>
-    </div>
-    <label class="check"><input type="checkbox" id="lRed"> 🔴 Red at night (keeps your night vision)</label>
-    <p class="fine">Auto follows the phone by day and goes to Night after dark.</p>
-
     <h2>On the map</h2>
     <label class="check"><input type="checkbox" id="lHigh"> ⛰️ High spots: rock piles, pinnacles and humps (zoom in)</label>
     <label class="check"><input type="checkbox" id="lSteep"> 🟪 Steep edges and drop-offs (zoom in)</label>
     <label class="check"><input type="checkbox" id="lBtype" checked> 🐚 Bottom type, zoomed in close: sand, mud, gravel, rock and shells from NOAA and USGS samples, the state’s rock map, kelp now (satellite), eelgrass, and your own bottom notes</label>
-    <label class="check"><input type="checkbox" id="lCvd"> 👁 Color-blind safe colors for depth, water temperature and wind (red-green color blindness affects about 1 in 12 men)</label>
     <label class="check"><input type="checkbox" id="lFit" checked> 🎨 Fit colors: on the Relief map, red to blue spans the depths on screen, like a plotter’s depth shading (off: one scale for 0–4,800 ft)</label>
     <label class="check"><input type="checkbox" id="dHard"> 🟧 Rock in orange: the state’s seafloor map near shore, bottom texture farther out (zoom in)</label>
     <label class="check"><input type="checkbox" id="lStruct"> ⚓ Wrecks, artificial reefs and charted rocks</label>
@@ -315,8 +307,7 @@
       <label class="check"><input type="checkbox" id="lBuoys" checked> Buoy temperatures</label>
     </details>
 
-    <h2>Distances, tides and forecasts from</h2>
-    <select id="port" aria-label="Harbor"></select>
+    <button type="button" class="btn ghost setlink" data-set>⚙️ Screen, home port and more: Settings</button>
     <button type="button" class="btn ghost fbbtn" data-fb>💬 Ideas or bugs? Send feedback</button>
     <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas and fishing blocks: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic; near shore in U.S. waters, zoomed in, blended with the USGS CoNED Topobathymetric Model for Southern California and the Channel Islands (1 m). Satellite photos: USGS The National Map (USDA NAIP). Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Landing fish counts: the landings’ dock totals on the Fish Reports Network (SanDiegoFishReports.com, SoCalFishReports.com). Currents: NOAA/Scripps HF radar; past its reach and below the surface, NOAA’s West Coast Operational Forecast System (WCOFS) model. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations; wind map: the National Weather Service forecast; wave period and direction: NOAA’s WaveWatch III model, via PacIOOS. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys. Rock near shore: California Department of Fish and Wildlife, Predicted Nearshore Benthic Substrates of California (ds3091), CC BY 4.0. Bottom samples: NOAA charts and USGS usSEABED (Data Series 182). Eelgrass: PMEP / The Nature Conservancy via CDFW (ds2795). Kelp now: contains modified Copernicus Sentinel data, found by this app in Sentinel-2 images. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>; gaps filled from NOAA-20/21 VIIRS via NOAA CoastWatch. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
     <p class="fine" id="scr"></p>
@@ -519,6 +510,40 @@
   <p class="fine" id="bkInfo"></p>
   <div class="row"><button type="button" class="btn big" id="bkShare">📤 Save to Drive or Files</button><button type="button" class="btn ghost" id="bkDown">⬇️ Download</button></div>
 </section>
+
+<section id="setCard" class="card setcard" hidden aria-label="Settings">
+  <div class="lf-head"><strong>⚙️ Settings</strong><button class="x" type="button" id="setClose" aria-label="Close">×</button></div>
+  <h2>Screen</h2>
+  <div class="chips" id="screenMode" role="group" aria-label="Screen">
+    <button type="button" data-screen="auto" class="on">Auto</button>
+    <button type="button" data-screen="day">Day</button>
+    <button type="button" data-screen="sun">☀️ Bright sun</button>
+    <button type="button" data-screen="night">🌙 Night</button>
+  </div>
+  <label class="check"><input type="checkbox" id="lRed"> 🔴 Red at night (keeps your night vision)</label>
+  <label class="check"><input type="checkbox" id="lCvd"> 👁 Color-blind safe colors for depth, water temperature and wind</label>
+  <p class="fine">Auto follows the phone by day and goes to Night after dark.</p>
+  <h2>Your boat</h2>
+  <label class="setrow"><span>Home port</span><select id="port" aria-label="Home port"></select></label>
+  <label class="setrow"><span>Cruising speed</span><span class="setnum"><input type="number" id="setKn" inputmode="decimal" min="3" max="60" step="1" aria-label="Cruising speed in knots"> kn</span></label>
+  <p class="fine">Distances, tides and forecasts are from your home port. Run times and arrival times use your cruising speed until the boat is moving.</p>
+  <h2>Navigation</h2>
+  <label class="check"><input type="checkbox" id="setDash"> 🧭 Open the big dashboard when I tap Go to (heading, speed, time to go)</label>
+  <button type="button" class="btn ghost setbtnrow" id="setLoc">📍 Location not working? Show me how to turn it on</button>
+  <section id="setGroup" hidden>
+    <h2>Code groups</h2>
+    <label class="setrow"><span>Your name</span><input class="txt" type="text" id="setMe" maxlength="30" autocomplete="nickname" placeholder="like Kyle" aria-label="Your name in code groups"></label>
+    <p class="fine">Shown to the people in your code groups, next to what you send.</p>
+  </section>
+  <h2>Your data</h2>
+  <div class="row"><button type="button" class="btn ghost" id="setBackup">💾 Back up everything</button><button type="button" class="btn ghost" id="setRestore">Restore a backup</button></div>
+  <p class="fine" id="setBkNote">Your spots, logs, routes and tracks live on this phone only. A backup is how you keep them safe and move them to a new phone.</p>
+  <h2>About</h2>
+  <div class="row"><button type="button" class="btn ghost" id="setNews">✨ What’s new</button><button type="button" class="btn ghost" data-fb>💬 Send feedback</button><a class="btn ghost" href="privacy.html" target="_blank" rel="noopener">🔒 Privacy</a></div>
+  <p class="fine" id="setVer"></p>
+</section>
+
+<section id="locCard" class="card loccard" hidden aria-label="Turn on location" aria-live="polite"></section>
 
 <section id="crewCard" class="card" hidden aria-label="Code group" aria-live="polite"></section>
 <section id="landCard" class="card" hidden aria-label="Landing fish counts"></section>

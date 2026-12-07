@@ -220,7 +220,9 @@ def trips(root, base):
         for a in cells[0].iter("a"):
             h = a.attrs.get("href", "")
             if "/charter_boats/" in h and not boat: boat = a.text()
-            elif "/landings/" in h and not land: land, lurl = a.text(), urllib.parse.urljoin(base + "/", h)
+            elif "/landings/" in h and not land:
+                land, lurl = a.text(), urllib.parse.urljoin(base + "/", h)
+                if not lurl.startswith(base + "/landings/"): lurl = None      # only a link back to the same site's landing page
         t0, rest = cells[0].text(), cells[0].text(links=False)     # rest: the words outside the links, like "San Diego, CA"
         if not land: land = section_title(tr)
         if not boat: boat = clean(t0.replace(land or "", "").replace(rest, "")) or t0
@@ -337,6 +339,8 @@ def build(old):
         trips_out.append({"d": t["d"], "l": lid, "b": t["b"], "t": t["t"], "a": t["a"],
                           "f": sorted(([k, *v] for k, v in t["f"].items()), key=lambda x: -(x[1] + x[2]))})
     trips_out.sort(key=lambda t: (t["d"], t["l"], t["b"]), reverse=True)
+    for l in lands.values():   # a landing the list above doesn't know: its counts are kept, but it has no place on the map until it's added
+        if not l["port"]: print(f"::warning::landings: no harbor known for {l['n']} ({l['city'] or 'no town given'}); add it to LANDINGS")
     used = {l["port"] for l in lands.values() if l["port"]}
     res = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
            "source": "Fish Reports Network", "note": "Dock totals as the landings report them.",

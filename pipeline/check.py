@@ -109,6 +109,8 @@ def check_landings(d, live=False):
     if len(t) > 1500: bad.append(f"{len(t)} trips")
     for p in d.get("ports") or []:
         if not (32 < p.get("lat", 0) < 35 and -120.5 < p.get("lon", 0) < -117): bad.append(f"{p.get('n')} position")
+    for l in d.get("landings") or []:   # links only back to the two source sites
+        if l.get("url") and not re.match(r"https://www\.(sandiegofishreports|socalfishreports)\.com/landings/[^\s\"'<>]+$", l["url"]): bad.append(f"{l.get('n')} link")
     for x in t[:1500]:
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(x.get("d"))) or not (0 <= x.get("a", -1) <= 600): bad.append(f"trip {x.get('b')}"); break
         if any(not (isinstance(f, list) and len(f) >= 3 and isinstance(f[0], str) and len(f[0]) <= 40 and 0 <= f[1] <= 20000 and 0 <= f[2] <= 20000)

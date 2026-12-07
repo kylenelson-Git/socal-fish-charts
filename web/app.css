@@ -296,6 +296,8 @@ textarea.txt { min-height: 64px; resize: vertical; }
 .smwhy li { position: relative; padding: 2px 0 2px 20px; }
 .smwhy li::before { position: absolute; left: 3px; top: 2px; font-weight: 800; }
 .smwhy li.ok::before { content: '✓'; color: #0f8a5f; } .smwhy li.no::before { content: '✗'; color: #d0402b; } .smwhy li.na::before { content: '·'; color: var(--sub); }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .smwhy li.ok::before { color: #4fd48e; } :where(html:not(.day):not(.sun)) .smwhy li.no::before { color: #ff8a73; } }
+:where(html.night) .smwhy li.ok::before { color: #4fd48e; } :where(html.night) .smwhy li.no::before { color: #ff8a73; }
 .smhist { font-size: 13px; line-height: 1.5; color: var(--sub); margin: 2px 0 6px; }
 .smh span { display: inline-block; min-width: 66px; font-weight: 700; color: var(--ink); }
 .smh em { font-style: normal; font-weight: 600; color: var(--ink); } .smh i { font-style: normal; margin: 0 6px; opacity: .45; }
@@ -425,7 +427,7 @@ details.more summary::-webkit-details-marker { display: none; }
 .nd-steer { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 6px 10px; border-radius: 12px; background: rgba(255, 255, 255, .08); min-height: 58px; }
 .nd-arrow { width: 46px; height: 46px; flex: none; fill: #ffd23f; transition: transform .5s ease; }
 .nd-steer .nd-t { font-size: 30px; font-weight: 800; line-height: 1.1; text-align: center; }
-.nd-steer .nd-t small { display: block; font-size: 12.5px; font-weight: 600; color: #b9cbe0; }
+.nd-steer .nd-t small { display: block; font-size: 12.5px; font-weight: 600; color: #b9cbe0; } .nd-steer .nd-t small:empty { display: none; }
 .nd-steer.ok { background: rgba(24, 163, 74, .35); } .nd-steer.ok .nd-arrow { fill: #6df59a; }
 .nd-steer.off { background: rgba(255, 0, 200, .25); } .nd-steer.off .nd-arrow { fill: #ff7ae3; }
 .nd-steer.idle .nd-arrow { display: none; }
@@ -469,7 +471,7 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 @media (min-width: 900px) { #dayBar, #botBar { left: calc(400px + var(--safe-l)); bottom: 20px; } }
 
 /* feedback */
-.fbbtn { display: block; width: 100%; margin-top: 16px; }
+.fbbtn, .setlink { display: block; width: 100%; margin-top: 16px; }
 #fbForm .lbl2 { margin-top: 12px; }
 #fbText { min-height: 120px; resize: vertical; }
 #fbInfo { margin-top: 6px; }
@@ -753,3 +755,33 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .night #tools button.spotbtn { background: #173f78; } .night #tools button.catchbtn { background: #8a4210; } .night #tools button.on { background: #173f78; }
 .night .beta { background: #7d0f5c; } .night .stamp.adv { background: #6b4a00; border-color: #8a6400; color: #ffe8a8; } .night .stamp.warn { background: #6b0f22; border-color: #8a1a30; }
 .night.red #nightRed { display: block; }
+
+/* ---------- v0.13: settings (the ⚙️ in the top bar) and the location help ---------- */
+.setbtn { flex: none; width: 38px; height: 38px; padding: 0; border: 1px solid #36597d; border-radius: 19px; background: var(--navy2); display: grid; place-items: center; position: relative; }
+.setbtn svg { width: 21px; height: 21px; stroke: #e9f2fb; stroke-width: 1.7; }
+.setbtn::after { content: ''; position: absolute; inset: -5px; }   /* a full-size tap area */
+.setbtn[aria-expanded=true] { background: #1d6fe0; border-color: #1d6fe0; }
+.setcard h2, .loccard h2 { font-size: 13px; letter-spacing: .2px; color: var(--sub); margin: 16px 0 6px; font-weight: 600; }
+.setcard h2:first-of-type { margin-top: 8px; }
+.setcard .fine { margin: 4px 0 0; }
+.setrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; font-size: 15px; }
+.setrow > span:first-child { flex: none; }
+.setrow select, .setrow .txt { flex: 0 1 62%; width: auto; min-width: 0; margin: 0; }
+.setnum { display: flex; align-items: center; gap: 6px; }
+.setnum input { width: 84px; min-height: 42px; font: inherit; font-size: 16px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); text-align: right; }
+.setbtnrow { display: block; width: 100%; margin-top: 8px; text-align: left; line-height: 1.25; padding-top: 8px; padding-bottom: 8px; }
+.setcard .row .btn { flex: 1 1 auto; } .setcard a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.loccard .why { font-size: 15.5px; line-height: 1.4; margin: 6px 0 2px; }
+.loccard .steps { margin: 8px 0 10px; padding-left: 24px; font-size: 15px; line-height: 1.45; } .loccard .steps li { margin: 7px 0; } .loccard .steps b { white-space: nowrap; }
+.loccard .locwarn { margin: 10px 0; padding: 9px 11px; border-radius: 10px; background: #fff4d6; color: #3d2c00; font-size: 14px; line-height: 1.4; }
+.loccard .locstill { margin: 10px 0 0; padding: 9px 11px; border-radius: 10px; background: #fde2e6; color: #5c0b19; font-size: 14.5px; line-height: 1.4; font-weight: 600; }
+.loccard details { margin-top: 10px; font-size: 14.5px; line-height: 1.45; } .loccard details summary { font-weight: 700; min-height: 40px; display: flex; align-items: center; cursor: pointer; }
+.loccard .row { margin-top: 12px; } .loccard .row .btn { flex: 1 1 auto; min-height: 46px; }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .loccard .locwarn { background: #3d3210; color: #ffe9a8; } :where(html:not(.day):not(.sun)) .loccard .locstill { background: #3a1420; color: #ffd6dc; } }
+:where(html.night) .loccard .locwarn { background: #3d3210; color: #ffe9a8; } :where(html.night) .loccard .locstill { background: #3a1420; color: #ffd6dc; }
+/* "location is off" where the app needs GPS: a short line and one button, never a wall of text at the helm */
+.lochelp { min-height: 40px; padding: 0 16px; border: 0; border-radius: 20px; background: #ffd23f; color: #1b1300; font: inherit; font-size: 15px; font-weight: 800; white-space: nowrap; }
+.navsub .lochelp { min-height: 34px; margin-left: 8px; padding: 0 12px; font-size: 13.5px; }
+.nd-steer.denied { flex-direction: column; gap: 8px; padding: 12px 10px; background: rgba(255, 210, 63, .14); } .nd-steer.denied .nd-t { font-size: 24px; } .nd-steer.denied .nd-t small { font-size: 13.5px; }
+.nd-steer .lochelp { display: none; } .nd-steer.denied .lochelp { display: block; min-height: 46px; padding: 0 22px; font-size: 16.5px; }
+#anchorBar .lochelp { min-height: 34px; padding: 0 12px; font-size: 13.5px; margin-left: 6px; }
