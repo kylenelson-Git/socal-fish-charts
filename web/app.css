@@ -418,6 +418,26 @@ details.more summary::-webkit-details-marker { display: none; }
 .navnums .nb { display: grid; } .navnums b { font-size: 32px; line-height: 1.05; font-variant-numeric: tabular-nums; letter-spacing: -.5px; }
 .navnums small { font-size: 11px; font-weight: 700; letter-spacing: .6px; color: #b9cbe0; }
 .navsub { text-align: center; font-size: 15px; color: #e6eef8; } .navsub b { color: #ffd23f; }
+/* the navigation dashboard: big tiles for the helm, hidden with one tap */
+#navDashBtn { min-height: 38px; padding: 0 12px; border: 1.5px solid rgba(255, 255, 255, .55); border-radius: 19px; background: transparent; color: #fff; font-weight: 800; font-size: 14px; }
+.navdash { margin-top: 6px; }
+.nd-msg { text-align: center; font-size: 14px; color: #ffd23f; margin-bottom: 4px; }
+.nd-steer { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 6px 10px; border-radius: 12px; background: rgba(255, 255, 255, .08); min-height: 58px; }
+.nd-arrow { width: 46px; height: 46px; flex: none; fill: #ffd23f; transition: transform .5s ease; }
+.nd-steer .nd-t { font-size: 30px; font-weight: 800; line-height: 1.1; text-align: center; }
+.nd-steer .nd-t small { display: block; font-size: 12.5px; font-weight: 600; color: #b9cbe0; }
+.nd-steer.ok { background: rgba(24, 163, 74, .35); } .nd-steer.ok .nd-arrow { fill: #6df59a; }
+.nd-steer.off { background: rgba(255, 0, 200, .25); } .nd-steer.off .nd-arrow { fill: #ff7ae3; }
+.nd-steer.idle .nd-arrow { display: none; }
+.nd-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+.nd { display: grid; text-align: center; padding: 4px 2px 5px; border-radius: 10px; background: rgba(255, 255, 255, .08); min-width: 0; }
+.nd small { font-size: 10.5px; font-weight: 800; letter-spacing: .6px; color: #b9cbe0; }
+.nd b { font-size: 28px; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd i { font-style: normal; font-size: 11.5px; color: #d5e2f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd.go { background: rgba(255, 0, 200, .2); } .nd.bad b { color: #ff9e9e; }
+.nd-more { text-align: center; font-size: 14px; color: #e6eef8; margin-top: 6px; }
+body.navdash #tools { display: none; }
+@media (max-height: 720px) { .nd b { font-size: 23px; } .nd-steer .nd-t { font-size: 24px; } .nd-steer { min-height: 48px; } .nd-arrow { width: 38px; height: 38px; } }
 body.navigating #modes, body.navigating #legend { display: none; }
 body.navigating #tools { top: calc(196px + var(--safe-t)); }
 #readout .btn.go { background: #ff00c8; color: #fff; }
@@ -652,6 +672,16 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 #crewCard > p, #crewCard > label, #crewCard > .row, #crewCard > .chips, #crewCard > ul, #crewCard > details { margin-left: 14px; margin-right: 14px; }
 #crewCard .lf { display: block; margin-top: 10px; margin-bottom: 4px; font-size: 13px; font-weight: 600; color: var(--sub); } #crewCard .lf .txt, #crewCard .lf select { display: block; margin-top: 5px; font-weight: 400; color: var(--ink); }
 #crewCard .chips { margin: 8px 0; }
+/* members: the leader removes people and hands over the lead */
+#crewCard .cwlead { font-size: 14px; font-weight: 600; margin-top: 2px; margin-bottom: 2px; }
+#crewCard .cwmem summary { cursor: pointer; font-weight: 700; padding: 8px 0 4px; }
+.cwmlist { list-style: none; padding: 0; margin: 0 0 6px; }
+.cwmlist li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.cwmlist .cwmn small { color: var(--sub); font-size: 12.5px; margin-left: 2px; }
+.cwmlist .cwmb { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.cwmlist .btn { padding: 6px 10px; font-size: 13px; min-height: 36px; }
+.cwmlist .cwrm { color: #c62828; border-color: rgba(198, 40, 40, .45); }
+:where(html.night) .cwmlist .cwrm { color: #ff8a80; } @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .cwmlist .cwrm { color: #ff8a80; } }
 .cwlist { list-style: none; margin: 4px 0 8px; padding: 0; }
 .cwlist li { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .cwlist li.cwnone, #crewList li.cwnone { display: block; color: var(--sub); font-weight: 400; }

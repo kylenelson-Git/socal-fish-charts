@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.11.0';
+const VERSION = '0.12.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -733,6 +733,8 @@ function curDesc(c) {
 const curModel = () => C && C.G.find(g => g.model);
 function modelNote(which = 'now') {   // how well the model matched the radar today, out where both reach
   const g = curModel(); if (!g) return ''; const q = g.qc || {}, a = which === 'day' ? q.agreeDay : q.agreeNow, n = which === 'day' ? q.nDay : q.nNow;
+  if (which === 'now' && g.nowFrom === 'day' && a != null && n >= 30)   // the pipeline swapped in the 24-hour average (pipeline/model_currents.py)
+    return `Out there, “now” shows the model’s 24-hour average: it matched the radar’s latest hours on uphill vs downhill ${Math.round(a * 100)}% of the time today, better than the model’s own latest hours (${Math.round((q.modelNow || 0) * 100)}%).`;
   return a != null && n >= 30 ? `Out where the radar does reach, the model matched it on uphill vs downhill ${Math.round(a * 100)}% of the time today.` : 'Not enough radar out there to check the model today.';
 }
 const curLine = d => !d ? 'no radar reading here' : (d.word === 'Slack' ? 'Slack (under 0.1 kn)' : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`) + (d.model ? ' · model' : '');
@@ -1807,7 +1809,10 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.11.0', ['🚤 Landing fish counts: a boat at each landing (Point Loma, Mission Bay, Oceanside, Dana Point, up to Marina del Rey and Oxnard) shows the day’s best catch. Tap it for every boat’s count, the last 3 days, and the top boat. The Today tab adds your harbor’s counts and what’s biting around the Bight. Pick a target fish and the boats show that fish first.',
+  const NEWS = [['0.12.0', ['👑 Code group leaders: whoever makes a group leads it. Open the group › Members: the leader can remove someone (their phone stops getting posts, and the old invite link stops working; everyone still in the group gets the new link by itself), hand the lead to someone else, and delete any post. In a group made before today, its maker’s phone takes the lead the next time it opens.',
+      '🧭 Navigation dashboard: ➤ Go to opens big tiles for the helm: your heading, the course to the spot and which way to steer, speed, distance, time to go, arrival time, how fast you’re really closing, how far off the straight line you’ve drifted, and the depth under you, with the water temperature and current. Hide folds it back to the thin bar, and the app remembers.',
+      '🌊 Currents out past the radar: on days the NOAA model’s latest hours miss the radar’s uphill/downhill, the map uses the model’s 24-hour average out there when that matches the radar better, and says so.']],
+    ['0.11.0', ['🚤 Landing fish counts: a boat at each landing (Point Loma, Mission Bay, Oceanside, Dana Point, up to Marina del Rey and Oxnard) shows the day’s best catch. Tap it for every boat’s count, the last 3 days, and the top boat. The Today tab adds your harbor’s counts and what’s biting around the Bight. Pick a target fish and the boats show that fish first.',
       '📍 Spot match (Log tab): your spots ranked for right now. Each spot’s own record (current direction and strength, tide, water) against the current, tide and water now, with why. Log the slow stops too (😴 No bite here now) so it learns which current a spot hates.',
       '👥 Crews are now Code groups. Same groups, same invite links.']],
     ['0.10.1', ['⚡ Smoother zooming close in: the rock dots, kelp and shore photos are now drawn in the background too.']],
@@ -4323,7 +4328,7 @@ function startNav(ll, name) {
   wakeOn();
   const T = L.latLng(navTo.lat, navTo.lon);
   navFitted = false;
-  if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50 }; }
+  if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50 }; navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; store.set('navTo', navTo); }
   else map.setView(T, Math.max(map.getZoom(), 11));
   navHud();
 }
@@ -4331,7 +4336,7 @@ function stopNav() {
   navTo = null; navFix = null; store.set('navTo', null);
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
   for (const l of [navLine, navTarget, navMe, navHead]) if (l) map.removeLayer(l); navLine = navTarget = navMe = navHead = null; boatDone('nav');
-  $('#navbar').hidden = true; document.body.classList.remove('navigating'); wakeOff();
+  $('#navbar').hidden = true; document.body.classList.remove('navigating', 'navdash'); wakeOff();
 }
 function onNavFix(p) {
   const ll = L.latLng(p.coords.latitude, p.coords.longitude), now = Date.now();
@@ -4343,11 +4348,12 @@ function onNavFix(p) {
   if (navFix && navFix.cog != null && cog != null) { const r = Math.PI / 180, x = .6 * Math.cos(navFix.cog * r) + .4 * Math.cos(cog * r), y = .6 * Math.sin(navFix.cog * r) + .4 * Math.sin(cog * r); cog = (Math.atan2(y, x) / r + 360) % 360; }
   navFix = { ll, t: now, sog, cog, acc: p.coords.accuracy };
   if (p.coords.accuracy < 100) lastFix = { ll, t: now };
+  if (navTo && !navTo.from && p.coords.accuracy < 100) { navTo.from = [+ll.lat.toFixed(6), +ll.lng.toFixed(6)]; store.set('navTo', navTo); }   // the start of the line
   navHud();
 }
 function navHud(msg) {
   if (!navTo) return; const T = L.latLng(navTo.lat, navTo.lon);
-  $('#navName').textContent = navTo.name;
+  $('#navName').textContent = navTo.name; navDash(msg);
   if (!navFix) { $('#navNums').innerHTML = '<span class="nb"><b>—</b><small>BEARING</small></span><span class="nb"><b>—</b><small>NM</small></span><span class="nb"><b>—</b><small>ETA</small></span>'; $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
   const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
@@ -4358,10 +4364,54 @@ function navHud(msg) {
   boatFix('nav', from, navFix.acc, navFix.sog, navFix.cog, false);
   if (moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
     if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#e8112d', weight: 4, interactive: false }).addTo(map); }
-  if (!navFitted) { navFitted = true; map.fitBounds(L.latLngBounds([from, T]), { paddingTopLeft: [40, 190], paddingBottomRight: [70, 100], maxZoom: 13 }); }
+  if (!navFitted) { navFitted = true; map.fitBounds(L.latLngBounds([from, T]), { paddingTopLeft: [40, Math.max(190, $('#navbar').offsetHeight + 70)], paddingBottomRight: [70, 100], maxZoom: 13 }); }
   if (nm < .1 && !navArrived) { navArrived = true; toast(`🎯 You’re at ${navTo.name}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
 $('#navEnd').onclick = stopNav;
+// the dashboard: big tiles for the helm (open or hidden with one tap, remembered); the thin bar is what's left when it's hidden
+let navDep = null;   // { ll, ft, busy, t } the chart's depth under the boat
+function navDepthFt(ll) {
+  const d = depthAt(ll); if (d !== undefined) { navDep = { ll, ft: d, t: Date.now() }; return d; }
+  if (!navDep || (!navDep.busy && (map.distance(navDep.ll, ll) > 150 || Date.now() - navDep.t > 20000))) {
+    navDep = { ...(navDep || { ll, ft: null }), busy: true, t: Date.now() };
+    fetchDepth(ll).then(ft => { navDep = { ll, ft: ft == null ? null : ft, t: Date.now() }; if (navTo) navDash(); }).catch(() => { navDep = { ll, ft: null, t: Date.now() }; });
+  }
+  return navDep && navDep.ft != null && map.distance(navDep.ll, ll) < 400 ? navDep.ft : null;
+}
+const hmTile = h => { const m = Math.round(h * 60); return m < 60 ? [String(m), 'min'] : [`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 'hr:min']; };
+function navDash(msg) {
+  const on = S.navDash !== false, box = $('#navDash'), btn = $('#navDashBtn');
+  box.hidden = !on; $('#navNums').hidden = on; $('#navSub').hidden = on; document.body.classList.toggle('navdash', on);
+  btn.textContent = on ? 'Hide ▴' : 'Dash ▾'; btn.setAttribute('aria-expanded', String(on));
+  if (!on || !navTo) return;
+  const tile = (k, v, u, cls = '') => `<div class="nd${cls ? ' ' + cls : ''}"><small>${k}</small><b>${v}</b><i>${u || '&nbsp;'}</i></div>`;
+  if (!navFix) { box.innerHTML = `<div class="nd-steer idle"><span class="nd-t">${esc(msg || 'Waiting for GPS…')}</span></div>`; return; }
+  const T = L.latLng(navTo.lat, navTo.lon), from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), r = Math.PI / 180;
+  const moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed, hrs = nm / spd;
+  const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
+  const vmg = rel == null ? null : navFix.sog * Math.cos(rel * r);   // how fast the distance is really closing
+  let xte = null;   // off the straight line from where navigation started: + right of it, - left (nm)
+  if (navTo.from) { const A = L.latLng(navTo.from[0], navTo.from[1]), R = 3440.065, d13 = nmBetween(A, from) / R;
+    if (d13 * R > .02 && nmBetween(A, T) > .05) xte = Math.asin(Math.sin(d13) * Math.sin((bearing(A, from) - bearing(A, T)) * r)) * R; }
+  const dep = navDepthFt(from), tt = todayTemp(), wt = tt ? tt(from.lat, from.lng) : null, cd = C ? curDesc(curAt(from.lat, from.lng, 'now')) : null;
+  const cls = rel == null ? 'idle' : Math.abs(rel) < 5 ? 'ok' : Math.abs(rel) < 30 ? 'near' : 'off';
+  const steer = nm < .1 ? '🎯 You’re there' : rel == null ? `Steer ${brg3(brg)}°<small>${moving ? 'waiting for your course' : 'get moving to see left or right'}</small>`
+    : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`;
+  const [tv, tu] = nm < .1 ? ['Here', ''] : hmTile(hrs);
+  box.innerHTML = `${msg ? `<div class="nd-msg">${esc(msg)}</div>` : ''}<div class="nd-steer ${cls}"><svg class="nd-arrow" viewBox="0 0 40 40" style="transform:rotate(${rel == null ? 0 : Math.round(rel)}deg)" aria-hidden="true"><path d="M20 2 L33 33 L20 25 L7 33 Z"/></svg><span class="nd-t">${steer}</span></div>
+    <div class="nd-grid">${[
+      tile('HEADING', moving && navFix.cog != null ? `${brg3(navFix.cog)}°` : '—', moving ? 'your course' : 'not moving'),
+      tile('TO SPOT', `${brg3(brg)}°`, 'steer for this', 'go'),
+      tile('SPEED', navFix.sog != null ? navFix.sog.toFixed(1) : '—', 'kn'),
+      tile('DISTANCE', nm < 10 ? nm.toFixed(2) : nm.toFixed(1), 'nm'),
+      tile('TIME TO GO', tv, moving ? tu : `${tu} at ${S.speed} kn`),
+      tile('ARRIVE', nm < .1 ? 'Now' : fmtClock.format(new Date(Date.now() + hrs * 3600e3)).replace(/\s?[AP]M$/, ''), nm < .1 ? '' : fmtClock.format(new Date(Date.now() + hrs * 3600e3)).slice(-2)),
+      tile('CLOSING', vmg == null ? '—' : vmg.toFixed(1), vmg == null ? 'speed to spot' : vmg < 0 ? 'kn · going away' : 'kn toward it', vmg != null && vmg < 0 ? 'bad' : ''),
+      tile('OFF LINE', xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? 'from your start' : Math.abs(xte) < .01 ? 'nm · on it' : `nm ${xte > 0 ? 'right' : 'left'}`),
+      tile('DEPTH', dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you')].join('')}</div>
+    <div class="nd-more">${[wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`].filter(Boolean).map(esc).join(' · ')}</div>`;
+}
+$('#navDashBtn').onclick = () => { S.navDash = S.navDash === false; save(); navHud(); };
 
 // ---------- temperature history: the last six days (data/history.json, loaded the first time you use the slider) ----------
 let HIST = null, histP = null, dayIdx = null, NOWD = null, playT = null;
@@ -4565,14 +4615,18 @@ $('#siCopy').onclick = () => { if (pendingShare) copy(pendingShare.map(x => `${x
 $('#siNo').onclick = () => { pendingShare = null; $('#shareIn').hidden = true; };
 window.addEventListener('hashchange', checkShared);
 
-// ---------- crews: private groups that share spots and hot bites (server/: a Cloudflare Worker that keeps scrambled posts) ----------
-// A crew's secret key lives only in its invite link, after the "#", which browsers never send anywhere. Each post is scrambled on
-// the phone with that key (AES-GCM, bound to the crew's id) before it leaves; the server keeps the scrambled text, a random crew id
-// and a hash of an access token made from the key (the token can't unscramble anything), and drops posts after 30 days. Nothing
-// goes to a crew unless the fisherman sends it there.
+// ---------- code groups (crews in the code): private groups that share spots and hot bites (server/: a Cloudflare Worker) ----------
+// A group's secret key lives only in its invite link, after the "#", which browsers never send anywhere. Each post, and each member's
+// name, is scrambled on the phone with that key (AES-GCM, bound to the group's id) before it leaves; the server keeps the scrambled
+// text, a random group id and hashes of the invite token and of each phone's own member token (none of which can unscramble
+// anything), and drops posts after 30 days. Whoever makes a group leads it: they can remove a phone (its token stops working and the
+// invite is replaced, so the old link can't get it back in; everyone still in it picks up the new link), delete any post, and hand
+// the lead to someone else. Nothing goes to a group unless the fisherman sends it there.
 const crewApi = () => String(store.get('crewApi', '') || CFG.crewApi || '').replace(/\/+$/, '');   // the setting is for tests
-let crews = store.get('crews', []);        // [{ i: id, k: key, n: name, at: joined, own: made on this phone }]
-const crewRT = new Map();                  // crew id -> { key: CryptoKey, tok: access token }
+// [{ i: id, k: key, j: invite secret (none in groups made before v0.12: their invite token comes from the key), n: name,
+//    at: joined, own: made on this phone, m: this phone's member token, mid: its member id, lead: the leader's member id }]
+let crews = store.get('crews', []);
+const crewRT = new Map();                  // group id -> { key: CryptoKey, inv: invite token, tok: the token this phone uses }
 let crewPending = null, crewBusy = false, crewView = null;
 const CREW_ID = /^[A-Za-z0-9_-]{22}$/, CREW_KEY = /^[A-Za-z0-9_-]{43}$/, CREW_DAYS = 30, CREW_BITE_H = 48;
 const bytesB64u = a => { let s = ''; for (const x of a) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
@@ -4582,10 +4636,12 @@ const sha256 = async s => new Uint8Array(await crypto.subtle.digest('SHA-256', n
 const toHex = a => [...a].map(b => b.toString(16).padStart(2, '0')).join('');
 async function crewKeys(c) {
   let rt = crewRT.get(c.i);
-  if (!rt) {
-    rt = { key: await crypto.subtle.importKey('raw', b64uBytes(c.k), 'AES-GCM', false, ['encrypt', 'decrypt']), tok: bytesB64u(await sha256('sfc-crew-token:' + c.k)) };
+  if (!rt || rt.k !== c.k || rt.j !== c.j) {
+    rt = { k: c.k, j: c.j, key: await crypto.subtle.importKey('raw', b64uBytes(c.k), 'AES-GCM', false, ['encrypt', 'decrypt']),
+      inv: bytesB64u(await sha256(c.j ? 'sfc-join:' + c.j : 'sfc-crew-token:' + c.k)) };
     crewRT.set(c.i, rt);
   }
+  rt.tok = c.mid && c.m ? c.m : rt.inv;   // this phone's own token once it has joined; the invite token only in an old group before that
   return rt;
 }
 async function crewFetch(path, opt = {}) {
@@ -4594,11 +4650,12 @@ async function crewFetch(path, opt = {}) {
   if (!r.ok) { const e = new Error((j && j.error) || 'HTTP ' + r.status); e.status = r.status; throw e; }
   return j;
 }
-const saveCrews = () => store.set('crews', crews.map(({ i, k, n, at, own }) => ({ i, k, n, at, own })));
+const saveCrews = () => store.set('crews', crews.map(({ i, k, j, n, at, own, m, mid, lead }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}), ...(lead ? { lead } : {}) })));
 const crewMe = () => cleanStr(store.get('crewMe', ''), 30);
 const crewPosts = id => (store.get('crewPosts', {})[id] || []);
 function setCrewPosts(id, list) { const all = store.get('crewPosts', {}); if (list) all[id] = list; else delete all[id]; store.set('crewPosts', all); }
 const crewMine = id => !!store.get('crewDel', {})[id];
+const crewLeads = c => !!c.mid && c.lead === c.mid;
 const crewTitle = p => p.t === 'bite' ? `${p.sp || 'Fish'}${p.c ? ' ×' + p.c : ''}` : (p.n || 'Spot');
 const crewAgo = ts => { const m = Math.max(0, Math.round((Date.now() - ts) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 const crewAgoShort = ts => { const m = Math.max(0, Math.round((Date.now() - ts) / 60000)); return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };
@@ -4607,24 +4664,54 @@ function cleanPost(d, p) {
   return { id: String(p.id), ts: +p.ts, t: d.t === 'spot' ? 'spot' : 'bite', by: cleanStr(d.by, 30) || 'Someone', n: cleanStr(d.n, 60), sp: cleanStr(d.sp, 40),
     c: Math.max(0, Math.min(999, Math.round(+d.c) || 0)), note: cleanStr(d.note, 300), ...(ok ? { la, lo } : {}) };
 }
+async function crewSeal(c, what, obj) {   // a member's name or the invite secret, scrambled for the group (the server keeps it, can't read it)
+  const rt = await crewKeys(c), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(`${what}:${c.i}`) }, rt.key, new TextEncoder().encode(JSON.stringify(obj))));
+  return { ct: bytesB64u(ct), iv: bytesB64u(iv) };
+}
+async function crewUnseal(c, what, b) {
+  try { const rt = await crewKeys(c); return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64uBytes(b.iv), additionalData: new TextEncoder().encode(`${what}:${c.i}`) }, rt.key, b64uBytes(b.ct)))); }
+  catch (e) { return null; }
+}
+async function crewJoin(c) {   // this phone's own member token, made here (the server keeps only its hash); safe to repeat
+  if (!c.m) { c.m = randB64u(32); saveCrews(); }
+  const rt = await crewKeys(c);
+  const r = await crewFetch(`/v1/crews/${c.i}/join`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.inv },
+    body: JSON.stringify({ mtok: toHex(await sha256(c.m)), name: await crewSeal(c, 'name', { n: crewMe() || 'Member' }) }) });
+  c.mid = r.mid; if (r.lead) c.lead = r.mid; saveCrews(); return r;
+}
+const crewReady = c => c.mid ? Promise.resolve() : crewJoin(c);   // phones in a group from before v0.12 (or that joined offline) join here, once
+async function crewState(c, s) {   // who leads, and the current invite (the leader replaces it when they remove someone)
+  let ch = false;
+  if ('lead' in s && (s.lead || null) !== (c.lead || null)) { c.lead = s.lead || null; ch = true; }
+  if (s.inv) { const x = await crewUnseal(c, 'inv', s.inv); if (x && CREW_KEY.test(x.j || '') && x.j !== c.j) { c.j = x.j; ch = true; } }
+  if (ch) saveCrews();
+  if (c.own && !c.lead && c.mid) {   // the maker of a group from before leaders takes the lead
+    try { const r = await crewFetch(`/v1/crews/${c.i}/claim`, { method: 'POST', headers: { Authorization: 'Bearer ' + c.m }, body: '{}' }); c.lead = r.lead; saveCrews(); }
+    catch (e) { /* someone else got there first, or offline */ }
+  }
+}
 async function crewSync(c, full = false) {   // new posts (all of them when full, which also drops deleted ones); returns those new here
+  await crewReady(c);
   const rt = await crewKeys(c), old = crewPosts(c.i), seen = new Set(old.map(p => p.id)), got = [], aad = new TextEncoder().encode(c.i);
-  let since = full ? 0 : old.reduce((m, p) => Math.max(m, p.ts), 0);
+  let since = full ? 0 : old.reduce((m, p) => Math.max(m, p.ts), 0), j = null;
   for (let page = 0; page < 12; page++) {
-    const j = await crewFetch(`/v1/crews/${c.i}/posts?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } });
+    j = await crewFetch(`/v1/crews/${c.i}/posts?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } });
     for (const p of j.posts || []) {
       since = Math.max(since, +p.ts || 0);
       try { const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64uBytes(p.iv), additionalData: aad }, rt.key, b64uBytes(p.ct)); got.push(cleanPost(JSON.parse(new TextDecoder().decode(pt)), p)); }
-      catch (e) { /* not made with this crew's key: skipped */ }
+      catch (e) { /* not made with this group's key: skipped */ }
     }
     if (!j.posts || j.posts.length < 200) break;
   }
+  if (j) await crewState(c, j);
   const cut = Date.now() - CREW_DAYS * 864e5;
   const list = (full ? got : old.concat(got.filter(p => !seen.has(p.id)))).filter(p => p.ts >= cut).sort((a, b) => b.ts - a.ts).slice(0, 400);
   setCrewPosts(c.i, list);
   return got.filter(p => !seen.has(p.id));
 }
 async function crewSend(c, body) {
+  await crewReady(c);
   const rt = await crewKeys(c), iv = crypto.getRandomValues(new Uint8Array(12)), del = randB64u(24);
   const pt = new TextEncoder().encode(JSON.stringify({ v: 1, ...body, by: crewMe() }));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(c.i) }, rt.key, pt));
@@ -4633,33 +4720,54 @@ async function crewSend(c, body) {
   const seen = store.get('crewSeen', {}); seen[c.i] = Math.max(seen[c.i] || 0, r.ts); store.set('crewSeen', seen);
   await crewSync(c);
 }
-async function crewDelete(c, pid) {
-  const dels = store.get('crewDel', {}), del = dels[pid]; if (!del) return;
+async function crewDelete(c, pid) {   // their own post (its delete token), or any post when they lead the group
+  const dels = store.get('crewDel', {}), del = dels[pid]; if (!del && !crewLeads(c)) return;
   const rt = await crewKeys(c);
-  await crewFetch(`/v1/crews/${c.i}/posts/${pid}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + rt.tok, 'X-Delete-Token': del } });
-  delete dels[pid]; store.set('crewDel', dels); setCrewPosts(c.i, crewPosts(c.i).filter(p => p.id !== pid));
+  await crewFetch(`/v1/crews/${c.i}/posts/${pid}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + rt.tok, ...(del ? { 'X-Delete-Token': del } : {}) } });
+  if (del) { delete dels[pid]; store.set('crewDel', dels); }
+  setCrewPosts(c.i, crewPosts(c.i).filter(p => p.id !== pid));
 }
-async function crewCreate(name) {
-  const c = { i: randB64u(16), k: randB64u(32), n: name, at: Date.now(), own: true }, rt = await crewKeys(c);
-  await crewFetch('/v1/crews', { method: 'POST', body: JSON.stringify({ id: c.i, auth: toHex(await sha256(rt.tok)) }) });
+async function crewCreate(name) {   // the maker leads it
+  const c = { i: randB64u(16), k: randB64u(32), j: randB64u(32), m: randB64u(32), n: name, at: Date.now(), own: true }, rt = await crewKeys(c);
+  const r = await crewFetch('/v1/crews', { method: 'POST', body: JSON.stringify({ id: c.i, auth: toHex(await sha256(rt.inv)), mtok: toHex(await sha256(c.m)), name: await crewSeal(c, 'name', { n: crewMe() || 'Leader' }) }) });
+  c.mid = r.mid; c.lead = r.mid;
   crews.push(c); saveCrews(); const seen = store.get('crewSeen', {}); seen[c.i] = Date.now(); store.set('crewSeen', seen);
   return c;
 }
-const crewLink = c => `${NATIVE ? SFCN.site : location.origin + location.pathname}#crew=${b64u(JSON.stringify({ v: 1, i: c.i, k: c.k, n: c.n }))}`;
+async function crewMembers(c) {   // [{ mid, ts, n, lead, me }], oldest first; names unscrambled here
+  await crewReady(c); const rt = await crewKeys(c);
+  const r = await crewFetch(`/v1/crews/${c.i}/members`, { headers: { Authorization: 'Bearer ' + rt.tok } });
+  if ((r.lead || null) !== (c.lead || null)) { c.lead = r.lead || null; saveCrews(); }
+  return Promise.all((r.members || []).map(async m => { const x = m.name ? await crewUnseal(c, 'name', m.name) : null;
+    return { mid: m.mid, ts: m.ts, n: cleanStr(x && x.n, 30) || 'Someone', lead: m.mid === r.lead, me: m.mid === r.me }; }));
+}
+async function crewRemove(c, mid) {   // the leader: that phone's token stops working, and a new invite replaces the old link
+  const j = randB64u(32), inv = bytesB64u(await sha256('sfc-join:' + j)), rt = await crewKeys(c);
+  await crewFetch(`/v1/crews/${c.i}/members/${mid}/remove`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok },
+    body: JSON.stringify({ auth: toHex(await sha256(inv)), inv: await crewSeal(c, 'inv', { j }) }) });
+  c.j = j; saveCrews();
+}
+async function crewHandOff(c, mid) { const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/members/${mid}/lead`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); }
+async function crewClaim(c) { await crewReady(c); const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/claim`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); }
+const crewLink = c => `${NATIVE ? SFCN.site : location.origin + location.pathname}#crew=${b64u(JSON.stringify({ v: c.j ? 2 : 1, i: c.i, k: c.k, ...(c.j ? { j: c.j } : {}), n: c.n }))}`;
 function crewInvite(c) {
   const url = crewLink(c), text = `Join my code group “${c.n}” on SCB · SoCal Bight. We share spots and hot bites, private to the group. Open the link to join:`;
   if (NATIVE) SFCN.share({ title: c.n, text, url }).catch(() => copy(`${text} ${url}`));
   else if (navigator.share) navigator.share({ title: c.n, text, url }).catch(() => {});
   else copy(`${text} ${url}`);
 }
-function crewFromLink(s) {   // "#crew=…" or a pasted message with the link in it -> { i, k, n }, or null
+function crewFromLink(s) {   // "#crew=…" or a pasted message with the link in it -> { i, k, j, n }, or null
   const m = /#crew=([\w-]+)/.exec(s || ''); if (!m) return null;
-  try { const d = JSON.parse(unb64u(m[1])); if (CREW_ID.test(d.i) && CREW_KEY.test(d.k)) return { i: d.i, k: d.k, n: cleanStr(d.n, 40) || 'Fishing group' }; } catch (e) { /* damaged */ }
+  try { const d = JSON.parse(unb64u(m[1])); if (CREW_ID.test(d.i) && CREW_KEY.test(d.k) && (d.j == null || CREW_KEY.test(d.j))) return { i: d.i, k: d.k, ...(d.j ? { j: d.j } : {}), n: cleanStr(d.n, 40) || 'Fishing group' }; } catch (e) { /* damaged */ }
   return null;
 }
-// ----- the crew card: join, a crew's posts, a new crew, telling the crew -----
+function crewGone(c) {   // the server doesn't know this phone in the group any more: removed by its leader, or the link was replaced
+  crewLeave(c, true); if (crewView === c.i) { $('#crewCard').hidden = true; crewView = null; }
+  toast(`You’re no longer in “${c.n}”. If that’s a mistake, ask someone in it for the group’s new invite link.`, 6500);
+}
+// ----- the group card: join, a group's posts and members, a new group, telling the group -----
 const cwHead = t => `<div class="lf-head"><strong>${t}</strong><button class="x" type="button" data-cx aria-label="Close">×</button></div>`;
-const PRIV = 'Only phones with the group’s invite link can read it. Posts are scrambled on the phone before they leave it, so not even our server can read them, and they’re gone after 30 days.';
+const PRIV = 'Only phones with the group’s invite link can read it. Posts are scrambled on the phone before they leave it, so not even our server can read them, and they’re gone after 30 days. Whoever made the group leads it and can remove people.';
 function crewCard(html, wire) {
   const el = $('#crewCard'); el.innerHTML = html; el.hidden = false; el.scrollTop = 0;
   el.querySelectorAll('[data-cx]').forEach(b => b.onclick = () => { el.hidden = true; crewView = null; crewPending = null; });
@@ -4682,7 +4790,7 @@ function crewJoinCard(c) {
       const seen = store.get('crewSeen', {}); seen[j.i] = Date.now(); store.set('crewSeen', seen);
       const c = crews.find(x => x.i === j.i);
       try { await crewSync(c, true); toast(`You’re in “${c.n}”. Its posts show in Mine › Code groups and on the map.`, 4500); crewOpen(c.i); }
-      catch (e) { if (e.status === 401) { crewLeave(c, true); toast('That group isn’t on the server. Ask for a new invite link.', 5000); $('#crewCard').hidden = true; } else { toast('Joined. Can’t reach the group right now; its posts will come in when you’re online.', 5000); crewOpen(c.i); } }
+      catch (e) { if (e.status === 401) { crewLeave(c, true); toast('That invite link doesn’t work: the group isn’t on the server, or its leader replaced the link. Ask for a new one.', 6000); $('#crewCard').hidden = true; } else { toast('Joined. Can’t reach the group right now; you’ll be added when you’re back online.', 5000); crewOpen(c.i); } }
       renderCrews(); drawCrew();
     };
   });
@@ -4697,21 +4805,28 @@ function checkCrewLink() {
 }
 function crewPostHtml(c, p) {
   return `<li data-p="${esc(p.id)}"><span class="cwi">${p.t === 'bite' ? '🔥' : '📍'}</span><div class="cwt"><b>${esc(crewTitle(p))}</b> <small>${esc(p.by)} · ${crewAgo(p.ts)}</small>
-    ${p.note ? `<p>${esc(p.note)}</p>` : ''}<div class="cwb">${p.la != null ? '<button type="button" class="btn ghost" data-show>Show</button>' : ''}${p.t === 'spot' && p.la != null ? '<button type="button" class="btn ghost" data-save>Save to my spots</button>' : ''}${crewMine(p.id) ? '<button type="button" class="btn ghost" data-del>Delete</button>' : ''}</div></div></li>`;
+    ${p.note ? `<p>${esc(p.note)}</p>` : ''}<div class="cwb">${p.la != null ? '<button type="button" class="btn ghost" data-show>Show</button>' : ''}${p.t === 'spot' && p.la != null ? '<button type="button" class="btn ghost" data-save>Save to my spots</button>' : ''}${crewMine(p.id) || crewLeads(c) ? '<button type="button" class="btn ghost" data-del>Delete</button>' : ''}</div></div></li>`;
+}
+function crewMemHtml(c, ms) {   // everyone in the group; the leader gets Make leader and Remove beside the others
+  const L = crewLeads(c);
+  return (!ms.some(m => m.lead) ? `<li class="cwnone">Nobody leads this group yet.${c.mid ? ' <button type="button" class="btn ghost" data-claim>👑 Lead it</button>' : ''}</li>` : '')
+    + ms.map(m => `<li data-m="${esc(m.mid)}"><span class="cwmn"><b>${esc(m.n)}</b>${m.me ? ' (you)' : ''}${m.lead ? ' · 👑 leader' : ''} <small>joined ${crewAgo(m.ts)}</small></span>
+      ${L && !m.me ? '<span class="cwmb"><button type="button" class="btn ghost" data-handoff>👑 Make leader</button><button type="button" class="btn ghost cwrm" data-rm>Remove</button></span>' : ''}</li>`).join('');
 }
 function crewOpen(id, refresh = true) {
   const c = crews.find(x => x.i === id); if (!c) return;
   crewView = id; const ps = crewPosts(id);
-  crewCard(`${cwHead(`👥 ${esc(c.n)}`)}
+  crewCard(`${cwHead(`👥 ${esc(c.n)}`)}<p class="cwlead"${crewLeads(c) ? '' : ' hidden'}>👑 You lead this group: you can remove people and delete any post.</p>
     <ul class="cwlist">${ps.length ? ps.map(p => crewPostHtml(c, p)).join('') : '<li class="cwnone">No posts yet. Tap the map and use 👥 Tell my group to post a hot bite or a spot.</li>'}</ul>
     <p class="fine">${ps.length} post${ps.length === 1 ? '' : 's'} in the last 30 days. ${PRIV}</p>
+    <details class="cwmem" id="cwMem"><summary>👥 Members<span id="cwMemN"></span></summary><ul class="cwmlist" id="cwMemList"><li class="cwnone">${crewApi() ? 'Loading…' : 'Not available.'}</li></ul></details>
     <div class="row"><button type="button" class="btn" id="cwInv">📨 Invite someone</button><button type="button" class="btn ghost" id="cwRe">↻ Refresh</button><button type="button" class="btn ghost" id="cwLeave">Leave</button></div>
     <details class="cwlink"><summary>Invite link</summary><input class="txt" readonly id="cwLink" value="${esc(crewLink(c))}" aria-label="Invite link"></details>`, el => {
     el.querySelector('#cwInv').onclick = () => crewInvite(c);
-    el.querySelector('#cwRe').onclick = async () => { try { await crewSync(c, true); crewOpen(id, false); renderCrews(); drawCrew(); } catch (e) { toast('Can’t reach the group right now.'); } };
+    el.querySelector('#cwRe').onclick = async () => { try { await crewSync(c, true); crewOpen(id, false); renderCrews(); drawCrew(); } catch (e) { if (e.status === 401) crewGone(c); else toast('Can’t reach the group right now.'); } };
     el.querySelector('#cwLink').onfocus = e => e.target.select();
     const lv = el.querySelector('#cwLeave');
-    lv.onclick = () => { if (lv.dataset.armed !== '1') { lv.dataset.armed = '1'; lv.textContent = 'Tap again to leave'; setTimeout(() => { lv.dataset.armed = ''; lv.textContent = 'Leave'; }, 5000); return; }
+    lv.onclick = () => { if (lv.dataset.armed !== '1') { lv.dataset.armed = '1'; lv.textContent = crewLeads(c) ? 'Tap again to leave (the longest-standing member leads)' : 'Tap again to leave'; setTimeout(() => { lv.dataset.armed = ''; lv.textContent = 'Leave'; }, 5000); return; }
       crewLeave(c); el.hidden = true; toast(`You left “${c.n}”.`); };
     el.querySelector('.cwlist').onclick = async e => {
       const li = e.target.closest('li[data-p]'); if (!li) return; const p = crewPosts(id).find(x => x.id === li.dataset.p); if (!p) return;
@@ -4721,12 +4836,31 @@ function crewOpen(id, refresh = true) {
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete'; return; }
         try { await crewDelete(c, p.id); crewOpen(id, false); renderCrews(); drawCrew(); toast('Deleted for the whole group.'); } catch (err) { toast('Couldn’t delete it right now.'); } }
     };
+    const list = el.querySelector('#cwMemList');
+    if (crewApi()) crewMembers(c).then(ms => {
+      if (crewView !== id || !list.isConnected) return;
+      el.querySelector('#cwMemN').textContent = ` (${ms.length})`; list.innerHTML = crewMemHtml(c, ms); el.querySelector('.cwlead').hidden = !crewLeads(c);
+      if (crewLeads(c) || !ms.some(m => m.lead)) el.querySelector('#cwMem').open = true;   // the leader (or a group nobody leads) sees it open
+      el.querySelector('#cwLink').value = crewLink(c);
+    }).catch(err => { if (err.status === 401) crewGone(c); else if (list.isConnected) list.innerHTML = '<li class="cwnone">Can’t reach the group right now.</li>'; });
+    list.onclick = async e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.claim != null) { try { await crewClaim(c); toast(`You lead “${c.n}” now.`); } catch (err) { toast(err.status === 409 ? 'Someone else leads it already.' : 'Couldn’t reach the group.'); } crewOpen(id, false); return; }
+      const li = b.closest('[data-m]'); if (!li) return; const mid = li.dataset.m, name = li.querySelector('b').textContent;
+      if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = b.dataset.rm != null ? `Tap again to remove ${name}` : `Tap again: ${name} leads`; return; }
+      b.disabled = true;
+      try {
+        if (b.dataset.rm != null) { await crewRemove(c, mid); toast(`Removed ${name}. The old invite link no longer works; everyone still in “${c.n}” gets the new one.`, 6500); }
+        else { await crewHandOff(c, mid); toast(`${name} leads “${c.n}” now.`); }
+      } catch (err) { toast(err.status === 403 ? 'Only the group’s leader can do that.' : 'Couldn’t reach the group. Try again.'); }
+      crewOpen(id, false); renderCrews();
+    };
   });
-  if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(() => {});
+  if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(e => { if (e.status === 401) crewGone(c); });
 }
-function crewLeave(c, quiet) {
+function crewLeave(c, quiet) {   // quiet: the server already doesn't know this phone in it (removed), so there's nothing to tell it
+  if (!quiet && c.mid && c.m && crewApi()) crewFetch(`/v1/crews/${c.i}/members/me`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + c.m } }).catch(() => {});
   crews = crews.filter(x => x.i !== c.i); saveCrews(); setCrewPosts(c.i, null); crewRT.delete(c.i);
-  const dels = store.get('crewDel', {}); if (!quiet) store.set('crewDel', dels);
   renderCrews(); drawCrew();
 }
 function crewNewCard() {
@@ -4771,7 +4905,7 @@ function renderCrews() {
   const sec = $('#crewSec'); if (!sec) return; sec.hidden = !crewApi(); if (!crewApi()) return;
   const seen = store.get('crewSeen', {});
   $('#crewList').innerHTML = crews.map(c => { const ps = crewPosts(c.i), nw = ps.filter(p => p.ts > (seen[c.i] || 0) && !crewMine(p.id)).length;
-    return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>👥 <b>${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}</span><small>${ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small></button></li>`; }).join('')
+    return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>${crewLeads(c) ? '👑' : '👥'} <b>${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}</span><small>${ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small></button></li>`; }).join('')
     || '<li class="cwnone">No code groups yet. Make one and send the invite link to your fishing buddies.</li>';
 }
 $('#crewList').onclick = e => { const b = e.target.closest('[data-crew]'); if (!b) return; const seen = store.get('crewSeen', {}); seen[b.dataset.crew] = Date.now(); store.set('crewSeen', seen); crewOpen(b.dataset.crew); };
@@ -4794,7 +4928,7 @@ async function crewPoll(full = false) {
   try {
     for (const c of crews.slice()) {
       try { const seen = store.get('crewSeen', {})[c.i] || 0; for (const p of await crewSync(c, full)) if (!crewMine(p.id) && p.ts > seen) fresh.push([c, p]); }
-      catch (e) { if (e.status === 401) toast(`Can’t open “${c.n}” any more: ask for a new invite link.`, 5000); }
+      catch (e) { if (e.status === 401) crewGone(c); }
     }
   } finally { crewBusy = false; }
   renderCrews(); drawCrew();
