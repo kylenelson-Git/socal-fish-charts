@@ -25,6 +25,7 @@ web/data/now.json
 # the wind map and the bait report: rebuilt every 2 hours with the site
 web/data/wind.json
 web/data/bait.json
+web/data/landings.json
 
 # DEM download cache for make_base.py
 pipeline/dem_*.npy

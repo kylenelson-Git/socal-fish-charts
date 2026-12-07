@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.10.1';
+const VERSION = '0.11.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -350,7 +350,7 @@ relief.addTo(map); chart.addTo(map);
 // ---------- state ----------
 const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'gray', tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
 const save = () => store.set('state', S);
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }   // v0.7: gray was only ever the default; dark was a choice, so it stays
 const verLess = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
@@ -622,6 +622,8 @@ const RockLayer = L.TileLayer.extend({   // only asks for tiles that have rock i
 const rockL = new RockLayer('tiles/rock/{z}/{x}/{y}.png', { pane: 'depth', minZoom: 9, maxZoom: 18, maxNativeZoom: 14, keepBuffer: 1 });
 const rockOp = () => map.getZoom() >= 14 ? .55 : 1;   // zoomed in close, the orange lets the 1 m relief show through it
 map.on('zoomend', () => rockL.setOpacity(rockOp()));
+const zoomCls = () => map.getContainer().classList.toggle('lz', map.getZoom() < 9);   // map labels that only fit from zoom 9 in
+map.on('zoomend', zoomCls); zoomCls();
 function rockAt(ll) {   // true = rock, false = sand or mud, undefined = the tile is still loading (the readout updates itself)
   const p = map.project(ll, 14), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), k = `14/${tx}/${ty}`;
   if (!ROCK || !ROCK.has.has(k)) return false;
@@ -817,7 +819,7 @@ async function loadCurrents() {
   $('#curNote').textContent = `Measured by NOAA/Scripps HF radar, newest reading ${curWhen()}. The app refreshes it every 2 hours. Uphill means flowing up the coast toward LA (about ${C.uphill}°T); downhill means toward Mexico.`
     + (curModel() ? ` Out past the radar's reach (Cortes, Tanner and the far side of the islands) hollow arrows show NOAA's ocean model instead. ${modelNote('now')}` : '');
   const had = map.hasLayer(curL); apply(); if (had) curL.redraw();
-  renderCurrent(); renderSpots(); renderNow();
+  renderCurrent(); renderSpots(); renderNow(); if (!$('#p-log').hidden) renderSpotMatch();
 }
 function renderCurrent() {
   const port = SP.ports[S.port]; if (!C || !port) return;
@@ -931,6 +933,7 @@ map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 let depthSig = '', curSig = '', tbSig = '', tagSig = null;
 function apply() {
   if (!!S.cvd !== palNow) palApply();   // the color-blind safe setting changed
+  if (LAND && S.preset !== landPre) { landPre = S.preset; drawLandings(); renderLand(); }   // the landings' map labels follow the target fish
   const rp = map.getPane('relief'), sat = S.mode === 'sat', wx = S.mode === 'wind';
   // Wind view is about the weather: the bottom goes a quiet gray so the colors read true against the key, and the fishing
   // layers step aside (the crosshair box and a tap on the water still give depth, temperature and current)
@@ -968,7 +971,7 @@ function apply() {
   $('#btnCur').classList.toggle('on', wantCur); $('#btnCur').setAttribute('aria-pressed', wantCur ? 'true' : 'false');
   const wantWx = S.mode === 'wind';
   if (wantWx && !map.hasLayer(windL)) windL.addTo(map); if (!wantWx && map.hasLayer(windL)) { map.removeLayer(windL); wxStop(); }
-  for (const [layer, on] of [[baitL, S.bait && !wx], [breaks, S.breaks && S.mode === 'temps'], [iso, S.iso && S.mode === 'temps'], [fm, S.fm && S.mode !== 'chart' && !wx], [spotsL, S.spots && !wx], [buoysL, S.buoys && !wx], [wxL, wxLiveOn()], [structL, S.struct && !wx], [mpaL, S.mpa && !wx], [blockL, S.blocks && !wx], [highL, S.high && S.mode !== 'temps' && !wx], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [catchesL, S.catches && !S.hide]]) {
+  for (const [layer, on] of [[baitL, S.bait && !wx], [countsL, S.counts !== false && !wx], [breaks, S.breaks && S.mode === 'temps'], [iso, S.iso && S.mode === 'temps'], [fm, S.fm && S.mode !== 'chart' && !wx], [spotsL, S.spots && !wx], [buoysL, S.buoys && !wx], [wxL, wxLiveOn()], [structL, S.struct && !wx], [mpaL, S.mpa && !wx], [blockL, S.blocks && !wx], [highL, S.high && S.mode !== 'temps' && !wx], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [catchesL, S.catches && !S.hide]]) {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
   const tg = S.buoys && !wx; if (tg !== tagSig) { const first = tagSig === null; tagSig = tg; if (!first && wxLiveOn()) drawWx(); }   // labels move beside or off the temperature tags
@@ -982,7 +985,7 @@ function apply() {
   { const co = chartOpNow(); $('#chartOp').value = co; $('#chartOpOut').textContent = `${Math.round(co * 100)}%`; }
   $('#ovOp').value = S.ovOp; $('#ovOpOut').textContent = `${Math.round(S.ovOp * 100)}%`;
   $('#stretch').checked = S.stretch;
-  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lLand', 'landPhoto'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lBtype', 'btype'], ['lFit', 'rfit'], ['lCvd', 'cvd'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
+  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lCounts', 'counts'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lLand', 'landPhoto'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lBtype', 'btype'], ['lFit', 'rfit'], ['lCvd', 'cvd'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
   for (const k of ['dMin', 'dMax', 'dShallowFt', 'tMin', 'tMax']) if (document.activeElement !== $('#' + k)) $('#' + k).value = S[k];
   for (const b of ['#hideBtn', '#hideBtn2']) $(b).textContent = S.hide ? 'Show my stuff' : 'Hide my stuff';
   $('#btnCross').classList.toggle('on', S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
@@ -1165,7 +1168,7 @@ function showReadout(ll, spot = null, buoy = null) {
       ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
       ${(() => { const b = blockAt(ll); return b ? `<dt class="xr">Block</dt><dd class="xr">CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
     </dl>
-    <div class="row"><button class="btn go" type="button" id="goIt">➤ Go to</button><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button><button class="btn ghost xb" type="button" id="routeIt">Route here</button>${crewApi() ? '<button class="btn ghost xb" type="button" id="crewIt">👥 Tell my crew</button>' : ''}<button class="btn ghost xb" type="button" id="logIt">🎣 Log catch</button><button class="btn ghost xb" type="button" id="obsIt">👁 Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
+    <div class="row"><button class="btn go" type="button" id="goIt">➤ Go to</button><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button><button class="btn ghost xb" type="button" id="routeIt">Route here</button>${crewApi() ? '<button class="btn ghost xb" type="button" id="crewIt">👥 Tell my group</button>' : ''}<button class="btn ghost xb" type="button" id="logIt">🎣 Log catch</button><button class="btn ghost xb" type="button" id="obsIt">👁 Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${v[0]}</button>`).join('')}</div>`;
   r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; wxReadoutWire(r);   // short first: the numbers; where they come from and the other buttons under More
   r.querySelector('#rdMore').onclick = e => { const more = r.classList.toggle('brief') === false; e.currentTarget.textContent = more ? 'Less ▴' : 'More ▾'; e.currentTarget.setAttribute('aria-expanded', more); };
@@ -1777,7 +1780,7 @@ $('#boatGo').onclick = async () => {
   btn.dataset.armed = ''; btn.disabled = true; const label = btn.textContent;
   try {
     btn.textContent = 'Getting the latest data…';
-    await Promise.all([refreshData().catch(() => {}), loadWind().catch(() => {}), loadBait().catch(() => {}), loadTides().catch(() => {}),
+    await Promise.all([refreshData().catch(() => {}), loadWind().catch(() => {}), loadBait().catch(() => {}), loadLandings().catch(() => {}), loadTides().catch(() => {}),
       ...TIDE_ST.map(t => tideEvents(t[0], Date.now()).catch(() => null)), ...TIDE_ST.map(t => tideEvents(t[0], Date.now() + 2 * 864e5).catch(() => null))]);
     const { done, failed } = await saveTiles(P.jobs, (d, n) => { btn.textContent = `Saving the map… ${Math.round(d / n * 100)}%`; });
     btn.textContent = 'Finishing…'; await keepTiles(P.jobs.map(j => j[0])).catch(() => {});
@@ -1804,7 +1807,10 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.10.1', ['⚡ Smoother zooming close in: the rock dots, kelp and shore photos are now drawn in the background too.']],
+  const NEWS = [['0.11.0', ['🚤 Landing fish counts: a boat at each landing (Point Loma, Mission Bay, Oceanside, Dana Point, up to Marina del Rey and Oxnard) shows the day’s best catch. Tap it for every boat’s count, the last 3 days, and the top boat. The Today tab adds your harbor’s counts and what’s biting around the Bight. Pick a target fish and the boats show that fish first.',
+      '📍 Spot match (Log tab): your spots ranked for right now. Each spot’s own record (current direction and strength, tide, water) against the current, tide and water now, with why. Log the slow stops too (😴 No bite here now) so it learns which current a spot hates.',
+      '👥 Crews are now Code groups. Same groups, same invite links.']],
+    ['0.10.1', ['⚡ Smoother zooming close in: the rock dots, kelp and shore photos are now drawn in the background too.']],
     ['0.10.0', ['🌙 Screen (Layers → Screen): Bright sun for direct sun (black text, stronger colors), Night for the dark (dark panels, dimmed map, red if you like), and Auto, which goes to Night after dark.',
     '📶 About 40% less data for the depth map: NOAA’s depth tiles now come in a smaller format with the same depths.']],
     ['0.9.12', ['⚡ Smoother zooming: the depth map is now drawn in the background. On a mid-range phone the screen used to freeze for up to 2 seconds while zooming in close; now it’s about a quarter second.']],
@@ -2009,6 +2015,7 @@ function modeTip(m) {   // the first time each view is picked, one short line un
 $('#legend').addEventListener('click', e => { if (e.target.closest('a,button,input')) return; S.legMini = !S.legMini; save(); legend(); });
 $('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) { drawWx(); loadLive(); } };
 $('#lBait').onchange = e => { S.bait = e.target.checked; apply(); };
+$('#lCounts').onchange = e => { S.counts = e.target.checked; apply(); renderLand(); if (!S.counts) $('#landCard').hidden = true; };
 $('#lPlaces').onchange = e => { S.places = e.target.checked; save(); drawPlaces(); };
 $('#lCrew').onchange = e => { S.crew = e.target.checked; save(); drawCrew(); };
 $('#lLand').onchange = e => { S.landPhoto = e.target.checked; apply(); if (S.landPhoto && S.mode !== 'gray') toast('Land photos show in the Bottom view when you zoom in on the coast.', 3500); };
@@ -2048,7 +2055,7 @@ $('#dQuick').onclick = e => { const b = e.target.closest('button[data-r]'); if (
   if (map.getZoom() < 11) toast('Zoom in to see the shaded depths in detail.'); };
 $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; S.dCont = b.dataset.c; S.preset = null; apply();
   if (S.dCont === 'auto' && S.mode !== 'gray') toast('Auto contours show in Gray bottom mode. Pick a spacing to see them here.', 4000); };
-const setPort = v => { S.port = +v; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); hud(); };
+const setPort = v => { S.port = +v; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); hud(); };
 $('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is showing
   if (!C) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
   const on = curShown() !== 'off';
@@ -3063,6 +3070,125 @@ function drawBait() {
   }
 }
 
+// ---------- party-boat fish counts at the landings (data/landings.json: the Fish Reports Network's dock totals, read every 2 hours) ----------
+// A sportfishing boat (hull, cabin, bridge and mast), drawn for this app
+const LAND_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="1.4 0.6 30 21" aria-hidden="true"><path d="M18.6 6.4V2M16.9 3.2h3.4" stroke="#0b2239" stroke-width="1.1" stroke-linecap="round"/><rect x="16.7" y="1" width="3.8" height="1" rx=".5" fill="#0b2239"/><path d="M14.8 9.5V6.2h6.4l2.1 3.3z" fill="#fff" stroke="#0b2239" stroke-width="1" stroke-linejoin="round"/><path d="M15.9 7.1h1.5v1.4h-1.5zM18.1 7.1h1.5v1.4h-1.5zM20.3 7.1h.9l.9 1.4h-1.8z" fill="#0b2239"/><path d="M10.6 13.8V9.5h13.1l2.6 3.4z" fill="#fff" stroke="#0b2239" stroke-width="1" stroke-linejoin="round"/><path d="M11.8 10.6h1.6v1.5h-1.6zM14.2 10.6h1.6v1.5h-1.6zM16.6 10.6h1.6v1.5h-1.6zM19 10.6h1.6v1.5h-1.6zM21.4 10.6h1.4l1 1.5h-2.4z" fill="#0b2239"/><path d="M2.8 12.5L10.6 12M4.7 12.4v1.6M6.7 12.3v1.7M8.7 12.1v1.8" stroke="#0b2239" stroke-width=".8" stroke-linecap="round"/><path d="M2 14.2L30.8 12.6Q29.8 18 27.4 20.6Q16 21.7 4.6 20.6Z" fill="#0b2239"/><path d="M4.2 17.4L28.8 15.8" stroke="#fff" stroke-width="1" stroke-linecap="round"/></svg>';
+for (const el of document.querySelectorAll('.landsvg')) el.innerHTML = LAND_ICON;
+let LAND = null, landPort = null, landDay = null, landPre;
+const countsL = L.layerGroup();
+// the big game, in the order worth a headline; the first LAND_HEAD make one even when a single fish was caught
+const LAND_STARS = ['Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Dorado', 'Yellowtail', 'White seabass', 'Swordfish', 'Striped marlin', 'Wahoo', 'Opah',
+  'Halibut', 'Lingcod', 'Black sea bass', 'Barracuda', 'Bonito', 'Calico bass', 'Sand bass', 'Sheephead', 'Vermilion rockfish', 'Bocaccio', 'Lobster'];
+const LAND_HEAD = 13;
+// Layers › Target species -> the counts' names
+const PRESET_SP = { yellowtail: 'Yellowtail', wsb: 'White seabass', calico: 'Calico bass', sandbass: 'Sand bass', halibut: 'Halibut', sheephead: 'Sheephead',
+  rockfish: 'Rockfish', vermilion: 'Vermilion rockfish', bocaccio: 'Bocaccio', lingcod: 'Lingcod', blackseabass: 'Black sea bass', whitefish: 'Whitefish',
+  triggerfish: 'Triggerfish', spottedbass: 'Spotted bay bass', bonefish: 'Bonefish', stripedbass: 'Striped bass', lobster: 'Lobster', swordfish: 'Swordfish',
+  barracuda: 'Barracuda', opah: 'Opah', chinook: 'Chinook salmon', coho: 'Coho salmon', bluefin: 'Bluefin tuna', yellowfin: 'Yellowfin tuna', albacore: 'Albacore',
+  marlin: 'Striped marlin', wahoo: 'Wahoo' };
+const landTarget = () => PRESET_SP[S.preset] || null;
+async function loadLandings() {
+  try { LAND = await fetch('data/landings.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
+  LAND.byId = {}; for (const l of LAND.landings || []) LAND.byId[l.id] = l;
+  LAND.trips = (LAND.trips || []).filter(t => LAND.byId[t.l] && Array.isArray(t.f));
+  landPre = S.preset; drawLandings(); renderLand();
+  if (landPort && !$('#landCard').hidden) landOpen(landPort, landDay);
+}
+const landOf = t => LAND.byId[t.l];
+const landPortTrips = (pid, day) => LAND.trips.filter(t => landOf(t).port === pid && (!day || t.d === day));
+const landDays = pid => [...new Set(landPortTrips(pid).map(t => t.d))].sort().reverse();
+const spLow = n => n.toLowerCase();
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+function landSum(trips) {   // { f: { fish: [kept, released] }, a: anglers, boats }
+  const f = {}; let a = 0;
+  for (const t of trips) { a += t.a || 0; for (const [n, k, r] of t.f) { const e = f[n] || (f[n] = [0, 0, '']); e[0] += k; e[1] += r; } }
+  return { f, a, boats: trips.length };
+}
+function landOrder(f) {   // the target fish, then the big game, then the rest by how many were kept
+  const key = n => { const i = LAND_STARS.indexOf(n); return i >= 0 && i < LAND_HEAD ? [0, i, 0] : [1, -f[n][0], -f[n][1]]; }, tg = landTarget();
+  const names = Object.keys(f).filter(n => f[n][0] + f[n][1] > 0).sort((a, b) => { const x = key(a), y = key(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
+  return tg && f[tg] && names.includes(tg) ? [tg, ...names.filter(n => n !== tg)] : names;
+}
+function landList(f, max = 99) {
+  const names = landOrder(f), out = names.slice(0, max).map(n => { const [k, r, up] = f[n];
+    return (k ? `${k} ${esc(spLow(n))}` : `${r} ${esc(spLow(n))} <span class="mut">released</span>`) + (up ? ` <span class="mut">to ${esc(up)}</span>` : '') + (k && r ? ` <span class="mut">(+${r} released)</span>` : ''); });
+  if (names.length > max) out.push(`<span class="mut">+${names.length - max} more</span>`);
+  return out.join(' · ');
+}
+// how much a catch says about the day: the big game counts most (61 yellowtail beat 1 dorado), then the bass and bonito,
+// then the rest (120 sculpin beat 1 halibut)
+const landPts = (n, k) => { const i = LAND_STARS.indexOf(n); return k * (i < 0 ? .04 : i < LAND_HEAD ? 1 / (1 + .15 * i) : .1); };
+function landHeadline(f) {   // what to put on the map: their target fish if it was caught, else the catch that says most about the day
+  const tg = landTarget(); if (tg && f[tg] && f[tg][0] + f[tg][1]) return tg;
+  return Object.keys(f).filter(n => f[n][0] > 0).sort((a, b) => landPts(b, f[b][0]) - landPts(a, f[a][0]))[0] || null;
+}
+function landDayName(d, short) {
+  if (d === laDay(new Date())) return 'Today'; if (d === laDay(new Date(Date.now() - 864e5))) return 'Yesterday';
+  return new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', short ? { weekday: 'short', timeZone: 'UTC' } : { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+const tripTxt = s => (s || '').replace(/\b1\/2\b/g, '½').replace(/\b3\/4\b/g, '¾').replace(/\bDay\b/g, 'day');
+function drawLandings() {
+  countsL.clearLayers(); if (!LAND) return;
+  for (const p of LAND.ports || []) {
+    const days = landDays(p.id); if (!days.length) continue;
+    const s = landSum(landPortTrips(p.id, days[0])), h = landHeadline(s.f), old = days[0] < laDay(new Date(Date.now() - 864e5));
+    const lab = (h ? (s.f[h][0] ? `${s.f[h][0]} ${spLow(h)}` : `${s.f[h][1]} ${spLow(h)} released`) : 'no count yet') + (old ? ` · ${landDayName(days[0], true)}` : '');
+    const m = L.marker([p.lat, p.lon], { pane: 'marks', zIndexOffset: 300, keyboard: false, title: `${p.n} landings: fish counts`,
+      icon: L.divIcon({ className: 'landicon', html: `<div class="lm${old ? ' old' : ''}"><div class="lmc">${LAND_ICON}</div><span class="lml">${esc(lab)}</span></div>`, iconSize: null, iconAnchor: [17, 44] }) });
+    m.on('click', e => { L.DomEvent.stopPropagation(e); landOpen(p.id); });
+    countsL.addLayer(m);
+  }
+}
+function landOpen(pid, day) {
+  if (!LAND) return; const p = (LAND.ports || []).find(x => x.id === pid); if (!p) return;
+  const days = landDays(pid); if (!days.length) return; if (!day || !days.includes(day)) day = days[0];
+  landPort = pid; landDay = day;
+  const trips = landPortTrips(pid, day), s = landSum(trips), h = landHeadline(s.f), byLand = {};
+  for (const t of trips) (byLand[t.l] || (byLand[t.l] = [])).push(t);
+  const ports = (LAND.ports || []).filter(x => landDays(x.id).length), used = new Set(Object.keys(byLand).map(id => LAND.byId[id].src));
+  const srcs = (LAND.srcs || []).filter(x => used.has(x.id)), kept = t => (t.f.find(x => x[0] === h) || [0, 0])[1];
+  const best = h && s.f[h][0] ? trips.filter(t => kept(t) > 0).sort((x, y) => kept(y) - kept(x))[0] : null;   // the boat to look at for the headline fish
+  const el = $('#landCard');
+  el.innerHTML = `<div class="lf-head"><strong><span class="landsvg" aria-hidden="true">${LAND_ICON}</span> ${esc(p.n)} landings</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
+    <div class="chips small" id="ldDays" role="group" aria-label="Day">${days.map(d => `<button type="button" data-d="${d}"${d === day ? ' class="on"' : ''}>${esc(landDayName(d))}</button>`).join('')}</div>
+    <p class="ldsum"><b>${plural(s.boats, 'boat')} · ${plural(s.a, 'angler')}</b><br>${landList(s.f, 6) || 'No fish counted yet.'}${best ? `<br><span class="mut">Top boat for ${esc(spLow(h))}:</span> <b>${esc(best.b)}</b> <span class="mut">(${esc(LAND.byId[best.l].n)})</span>, ${kept(best)} ${best.a ? `for ${plural(best.a, 'angler')}` : ''}` : ''}</p>
+    ${Object.entries(byLand).map(([id, ts]) => { const l = LAND.byId[id];
+      return `<h3 class="ldland">${esc(l.n)}${l.url ? ` <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">counts ↗</a>` : ''}</h3><ul class="ldboats">${ts.map(t => `<li><b>${esc(t.b)}</b> <span class="mut">· ${esc(tripTxt(t.t))}${t.a ? ` · ${plural(t.a, 'angler')}` : ''}</span><br>${t.f.length ? landList(Object.fromEntries(t.f.map(x => [x[0], [x[1], x[2], x[3] || '']]))) : '<span class="mut">No count posted yet.</span>'}</li>`).join('')}</ul>`; }).join('')}
+    ${ports.length > 1 ? `<label class="lf">Another harbor <select id="ldPort">${ports.map(x => `<option value="${esc(x.id)}"${x.id === pid ? ' selected' : ''}>${esc(x.n)}</option>`).join('')}</select></label>` : ''}
+    <p class="fine">Dock totals as the landings post them${srcs.length ? ` on ${srcs.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a>`).join(' and ')}` : ''} (Fish Reports Network): fish kept, with released fish in brackets. Checked every couple of hours${srcs.some(x => x.stale) ? '; the last check couldn’t reach the site, so these may be behind' : ''}.</p>`;
+  el.hidden = false; el.scrollTop = 0;
+  el.querySelector('[data-lx]').onclick = () => { el.hidden = true; landPort = null; };
+  el.querySelector('#ldDays').onclick = e => { const b = e.target.closest('[data-d]'); if (b) landOpen(pid, b.dataset.d); };
+  const sel = el.querySelector('#ldPort'); if (sel) sel.onchange = () => { const q = LAND.ports.find(x => x.id === sel.value); if (q) map.panTo([q.lat, q.lon]); landOpen(sel.value); };
+}
+function landNear(port) {   // the landings' harbor for the app's home port, if there's one within 15 km (Point Loma's is in the bay, 6 nm in)
+  if (!LAND || !port) return null; let b = null;
+  for (const p of LAND.ports || []) { const d = map.distance([port.lat, port.lon], [p.lat, p.lon]); if (d < 15000 && (!b || d < b.d)) b = { p, d }; }
+  return b && b.p;
+}
+function renderLand() {
+  const box = $('#landBox'); if (!box) return;
+  if (!LAND || !LAND.trips.length || S.counts === false) { box.hidden = true; return; }
+  const near = landNear(SP && SP.ports[S.port]); let html = '';
+  if (near) { const days = landDays(near.id); if (days.length) { const s = landSum(landPortTrips(near.id, days[0]));
+    html += `<div class="ldhere"><strong>${esc(near.n)}</strong> · ${esc(landDayName(days[0]))}: ${plural(s.boats, 'boat')}, ${plural(s.a, 'angler')}<br>${landList(s.f, 6) || 'No fish counted yet.'}
+      <div><button type="button" class="btn ghost" data-lp="${esc(near.id)}">Every boat ›</button></div></div>`; } }
+  // around the Bight: the latest day most harbors have counts for, its best catches and where
+  const dayN = {}; for (const t of LAND.trips) { const l = landOf(t); if (l.port) (dayN[t.d] || (dayN[t.d] = new Set())).add(l.port); }
+  const ds = Object.keys(dayN).sort().reverse(), D = ds.find(d => dayN[d].size >= 3) || ds[0], tot = {};
+  for (const t of LAND.trips) { const l = landOf(t); if (t.d !== D || !l.port) continue;
+    for (const [n, k] of t.f) if (k) { const e = tot[n] || (tot[n] = { k: 0, at: {} }); e.k += k; e.at[l.port] = (e.at[l.port] || 0) + k; } }
+  const tg = landTarget(); let top = LAND_STARS.slice(0, LAND_HEAD).filter(n => tot[n]).sort((a, b) => landPts(b, tot[b].k) - landPts(a, tot[a].k));
+  if (tg && tot[tg]) top = [tg, ...top.filter(n => n !== tg)];
+  const pn = id => (LAND.ports.find(x => x.id === id) || {}).n || id;
+  if (top.length) html += `<div class="ldbight"><b>Around the Bight</b> · ${esc(landDayName(D))}${top.slice(0, 3).map(n => { const at = Object.entries(tot[n].at).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    return `<div>${tot[n].k} ${esc(spLow(n))}: ${at.map(([id, k]) => `<button type="button" class="linkbtn" data-lp="${esc(id)}">${esc(pn(id))}</button> ${k}`).join(', ')}</div>`; }).join('')}</div>`;
+  $('#landList').innerHTML = html;
+  $('#landNote').textContent = 'Party-boat dock totals, as the landings post them on the Fish Reports Network. Tap a landing’s boat on the map for every boat’s count.';
+  box.hidden = !html;
+}
+$('#landList').onclick = e => { const b = e.target.closest('[data-lp]'); if (b) landOpen(b.dataset.lp); };
+
 // ---------- tides at any station and time (NOAA CO-OPS, GMT) ----------
 const TIDE_ST = [['9410580', 'Newport Bay Entrance', 33.6033, -117.883], ['TWC0419', 'San Clemente', 33.4167, -117.6167], ['9410230', 'La Jolla', 32.8669, -117.2571],
   ['TWC0413', 'Quivira Basin, Mission Bay', 32.7667, -117.2333], ['TWC0405', 'Point Loma', 32.6667, -117.2333], ['9410120', 'Imperial Beach', 32.5783, -117.135],
@@ -3278,7 +3404,7 @@ function openForm(ll, src, entry = null) {
   if (form.photo) DB.photo(form.photo).then(b => { if (b && form) { $('#lfThumb').src = URL.createObjectURL(b); $('#lfThumb').hidden = false; } }).catch(() => {});
   $('#lfDelete').hidden = !entry;
   formUI(); $('#logForm').hidden = false; $('#lfSave').disabled = false;
-  $('#lfPos').innerHTML = `<strong>${esc(gps(ll))}</strong> <span class="fine">${src === 'gps' ? 'your GPS position' : src === 'edit' ? 'saved position' : 'center of the map (no GPS fix)'}</span>`;
+  $('#lfPos').innerHTML = `<strong>${esc(gps(ll))}</strong> <span class="fine">${src === 'gps' ? 'your GPS position' : src === 'edit' ? 'saved position' : src === 'spot' ? 'the spot (from Spot match)' : 'center of the map (no GPS fix)'}</span>`;
   if (entry) renderCond(entry.cond); else refreshCond();
 }
 function formUI() {
@@ -3397,7 +3523,7 @@ async function todayVsPattern(list, pt) {
   return out.length ? `<div class="tvp"><div class="lbl2">Right now at your best spot (${esc(best.cond && best.cond.spot ? best.cond.spot.n : gpsC(ll))})</div><ul>${out.join('')}</ul></div>` : '';
 }
 async function renderLog() {
-  if (S.hide) { $('#logStats').textContent = ''; $('#logFilter').innerHTML = ''; $('#logPatterns').innerHTML = ''; $('#logList').innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> to see your log.</span></li>'; return; }
+  if (S.hide) { $('#logStats').textContent = ''; $('#logFilter').innerHTML = ''; $('#logPatterns').innerHTML = ''; $('#logSpots').innerHTML = ''; $('#logList').innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> to see your log.</span></li>'; return; }
   const fishOnly = catches.filter(e => !e.obs), obsN = catches.length - fishOnly.length;
   const fishN = fishOnly.reduce((s, e) => s + (e.count || 1), 0), days = new Set(catches.map(e => laDay(new Date(e.t)))).size;
   const bySp = {}; for (const e of fishOnly) bySp[e.species] = (bySp[e.species] || 0) + (e.count || 1);
@@ -3419,7 +3545,7 @@ async function renderLog() {
       ${pt.bait.length ? `<div class="pr"><span>Bait</span>${bar(pt.bait, pt.n)}</div>` : ''}
       <div id="tvp"></div></div>`;
   } else if (list.length) pat = '<p class="fine">Log 3 or more catches to see your patterns: water temperature, depth, tide, current, light and moon.</p>';
-  $('#logPatterns').innerHTML = pat + appVsSeen(catches);
+  $('#logPatterns').innerHTML = pat + appVsSeen(catches); renderSpotMatch();
   if (pt) todayVsPattern(fishList, pt).then(h => { const el = $('#tvp'); if (el) el.innerHTML = h; });
   $('#logList').innerHTML = list.length ? list.map(e => { const c = e.cond || {}, d = new Date(e.t);
     return `<li class="le ${openEntry === e.id ? 'open' : ''}" data-id="${esc(e.id)}"><button type="button" class="lhead" data-open="${esc(e.id)}">
@@ -3439,6 +3565,113 @@ function appVsSeen(all) {
     rows.push(`<div class="pr"><span>Water</span><strong>${Math.abs(avg) < .15 ? 'right on' : `gauge ${Math.abs(avg).toFixed(1)}°F ${avg > 0 ? 'warmer' : 'cooler'}`}</strong> <span class="fine">than the chart on average, ${typ.toFixed(1)}°F typical gap (${wat.length} reading${wat.length > 1 ? 's' : ''})</span></div>`); }
   return `<div class="patterns"><div class="lbl2">The app vs what you saw</div>${rows.join('')}</div>`;
 }
+// ---------- Spot match: each spot's own history (current, tide, water) against right now, to pick where to go ----------
+// A spot is one of their marks (entries within SPOT_R of it), or else entries within SPOT_R of each other. Catches are the good
+// days; "👁 No fish, just conditions" entries are the slow ones. What they saw (current, gauge) wins over the app's reading.
+const SPOT_R = .35;   // nm
+const strBucket = kn => kn < .3 ? 'light' : kn < .6 ? 'medium' : 'strong';   // the same words as what they saw (SEEN_STR)
+let smSeq = 0;
+function entryFacts(e) {
+  const s = e.seen || {}, c = e.cond || {}, o = {};
+  if (s.cur) o.dir = seenCurBucket(s.cur); else if (c.cur) o.dir = curSimple(c.cur.word);
+  if (s.str) o.str = s.str; else if (c.cur) o.str = c.cur.word === 'Slack' ? 'light' : strBucket(c.cur.kn);
+  if (c.tide) o.tide = tideWord(c.tide);
+  const f = s.f != null ? s.f : c.sst ? c.sst.f : null; if (f != null) o.f = f;
+  return o;
+}
+function spotGroups(entries) {
+  const groups = [], byMark = new Map();
+  for (const e of entries) {
+    const ll = L.latLng(e.lat, e.lon); let m = null, md = SPOT_R;
+    for (const k of marks) { const d = nmBetween(ll, L.latLng(k.lat, k.lon)); if (d <= md) { md = d; m = k; } }
+    if (m) { let g = byMark.get(m); if (!g) { g = { n: m.name, lat: m.lat, lon: m.lon, mark: true, es: [] }; byMark.set(m, g); groups.push(g); } g.es.push(e); continue; }
+    let g = groups.find(x => !x.mark && x.es.some(y => nmBetween(ll, L.latLng(y.lat, y.lon)) <= SPOT_R));
+    if (!g) { g = { es: [] }; groups.push(g); } g.es.push(e);
+  }
+  for (const g of groups) if (!g.mark) {   // no mark there: the middle of its entries, named for the nearest known spot
+    g.lat = g.es.reduce((a, e) => a + e.lat, 0) / g.es.length; g.lon = g.es.reduce((a, e) => a + e.lon, 0) / g.es.length;
+    const near = g.es.map(e => e.cond && e.cond.spot).find(x => x && x.nm <= 1);
+    g.n = near ? `Near ${near.n}` : gpsC(L.latLng(g.lat, g.lon));
+  }
+  return groups;
+}
+function spotTally(g) {   // per bucket: [fish, no-fish logs, fish counted for the odds (10 at most per entry, so one limit-style day doesn't swamp the rest)]
+  const t = { fish: 0, trips: 0, none: 0, dir: {}, str: {}, tide: {}, ff: [], nf: [], last: '' };
+  for (const e of g.es) {
+    const o = entryFacts(e), n = e.obs ? 0 : (e.count || 1);
+    if (e.obs) t.none++; else { t.fish += n; t.trips++; }
+    for (const k of ['dir', 'str', 'tide']) if (o[k]) { const b = t[k][o[k]] || (t[k][o[k]] = [0, 0, 0]); if (e.obs) b[1]++; else { b[0] += n; b[2] += Math.min(n, 10); } }
+    if (o.f != null) (e.obs ? t.nf : t.ff).push(o.f);
+    if (e.t > t.last) t.last = e.t;
+  }
+  return t;
+}
+async function spotNow(g) {   // right now at the spot: the radar's current (or the model's), the tide, today's water
+  const n = {}, cd = C ? curDesc(curAt(g.lat, g.lon, 'now')) : null;
+  if (cd) { n.dir = curSimple(cd.word); n.str = cd.word === 'Slack' ? 'light' : strBucket(cd.kn); n.cd = cd; }
+  try { const td = await tideAt(g.lat, g.lon, Date.now()); if (td) n.tide = tideWord(td); } catch (e) { /* offline: no tide */ }
+  const tt = todayTemp(), f = tt ? tt(g.lat, g.lon) : null; if (f != null) n.f = f;
+  return n;
+}
+const SM_WORD = { dir: v => v, str: v => `${SEEN_STR[v] || v} current`, tide: v => `${v} tide` };
+function spotJudge(t, n) {   // reasons [{ ok: true|false|null, txt }] and a score: current direction counts double
+  const why = []; let score = 0, known = 0;
+  for (const [k, wt] of [['dir', 2], ['str', 1], ['tide', 1]]) {
+    const v = n[k], all = Object.entries(t[k]); if (!v || !all.length) continue;
+    const fishT = all.reduce((a, [, b]) => a + b[0], 0), oddsT = all.reduce((a, [, b]) => a + b[2], 0), noneT = all.reduce((a, [, b]) => a + b[1], 0);
+    if (fishT + noneT < 2) continue;
+    const b = t[k][v] || [0, 0, 0], share = oddsT ? b[2] / oddsT : 0, top = all.slice().sort((x, y) => y[1][2] - x[1][2])[0][0];
+    const ok = b[0] > 0 && (top === v || share >= .4) ? true : (b[0] === 0 && b[1] > 0) || (fishT >= 3 && share < .15) ? false : null;
+    const nowTxt = k === 'dir' ? `${v === 'slack or cross' ? 'Slack or sideways' : v[0].toUpperCase() + v.slice(1)} now${n.cd && n.cd.word !== 'Slack' ? ` (${n.cd.kn.toFixed(1)} kn)` : ''}`
+      : k === 'str' ? `${(SEEN_STR[v] || v)[0].toUpperCase() + (SEEN_STR[v] || v).slice(1)} current now` : `${v[0].toUpperCase() + v.slice(1)} tide now`;
+    const none = !b[1] ? '' : b[1] < noneT ? `${b[1]} of ${noneT} no-bite stops here were too` : noneT === 1 ? 'your no-bite stop here was too' : noneT === 2 ? 'both no-bite stops here were too' : `all ${noneT} no-bite stops here were too`;
+    const hist = [fishT ? `${b[0]} of ${fishT} fish here came on ${SM_WORD[k](v)}` : '', none].filter(Boolean).join('; ');
+    why.push({ ok, txt: `${nowTxt} · ${hist || 'nothing logged here on it yet'}` }); known++;
+    if (ok === true) score += wt; else if (ok === false) score -= wt;
+  }
+  if (n.f != null && t.ff.length >= 2) {
+    const lo = Math.min(...t.ff), hi = Math.max(...t.ff), ok = n.f >= lo - .5 && n.f <= hi + .5 ? true : n.f < lo - 1.5 || n.f > hi + 1.5 ? false : null;
+    why.push({ ok, txt: `${n.f.toFixed(1)}°F now · your fish here came at ${lo.toFixed(1)}${hi - lo >= .1 ? `–${hi.toFixed(1)}` : ''}°F` }); known++;
+    if (ok === true) score += 1; else if (ok === false) score -= 1;
+  }
+  const verdict = !known ? 'unk' : score >= 2 ? 'go' : score <= -1 ? 'no' : 'meh';
+  return { why, score, verdict };
+}
+const SM_V = { go: ['✅', 'Looks good'], meh: ['➖', 'Mixed'], no: ['⛔', 'Not today'], unk: ['❔', 'Not enough logged yet'] };
+function smHistory(t) {   // the spot's record, bucket by bucket: what a fisherman would want to see before going
+  const line = (k, label, word) => { const all = Object.entries(t[k]).sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1]); if (!all.length) return '';
+    return `<div class="smh"><span>${label}</span>${all.map(([v, b]) => `<em>${esc(word(v))}</em> ${b[0]} fish${b[1] ? ` · ${b[1]} no-bite` : ''}`).join('<i>|</i>')}</div>`; };
+  return line('dir', 'Current', v => v) + line('str', 'Strength', v => SEEN_STR[v] || v) + line('tide', 'Tide', v => v)
+    + (t.ff.length ? `<div class="smh"><span>Water</span>fish at ${Math.min(...t.ff).toFixed(1)}–${Math.max(...t.ff).toFixed(1)}°F${t.nf.length ? `<i>|</i>no-bite at ${Math.min(...t.nf).toFixed(1)}–${Math.max(...t.nf).toFixed(1)}°F` : ''}</div>` : '');
+}
+async function renderSpotMatch() {
+  const box = $('#logSpots'); if (!box || $('#p-log').hidden) return;   // only while the Log tab is open (it reads the tide for every spot)
+  if (S.hide) { box.innerHTML = ''; return; }
+  const sp = logFilter === 'All' ? null : logFilter, es = catches.filter(e => e.obs || !sp || e.species === sp);
+  const groups = spotGroups(es).map(g => ({ g, t: spotTally(g) })).filter(x => x.t.trips >= 1 && x.g.es.length >= 2);
+  if (!groups.length) {
+    box.innerHTML = catches.length ? `<div class="patterns smatch"><div class="lbl2">📍 Spot match</div><p class="fine">Log two or more times at a spot (catches, and the stops with no bite: 👁 No fish, just conditions) and this ranks your spots against the current, tide and water right now. Current direction matters most: lots of spots only bite on one.</p></div>` : '';
+    return;
+  }
+  const my = ++smSeq;
+  const rows = await Promise.all(groups.map(async x => { const n = await spotNow(x.g); return { ...x, n, ...spotJudge(x.t, n) }; }));
+  if (my !== smSeq || !$('#logSpots')) return;   // a newer render won
+  const rank = { go: 0, meh: 1, unk: 2, no: 3 };
+  rows.sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.score - a.score || b.t.fish - a.t.fish || b.t.last.localeCompare(a.t.last));
+  box.innerHTML = `<div class="patterns smatch"><div class="lbl2">📍 Spot match${sp ? ` for ${esc(sp)}` : ''} · where to go right now</div>
+    <ol class="smlist">${rows.slice(0, 8).map((r, i) => `<li class="sm sm-${r.verdict}"><details${i < 3 ? ' open' : ''}><summary><span class="smv">${SM_V[r.verdict][0]} ${SM_V[r.verdict][1]}</span> <b>${esc(r.g.n)}</b>
+      <small>${r.t.fish} fish${r.t.none ? ` · ${r.t.none} no-bite` : ''}</small></summary>
+      <ul class="smwhy">${r.why.map(w => `<li class="${w.ok === true ? 'ok' : w.ok === false ? 'no' : 'na'}">${esc(w.txt)}</li>`).join('') || '<li class="na">No current, tide or water reading here right now.</li>'}</ul>
+      <div class="smhist">${smHistory(r.t)}</div>
+      <div class="row"><button type="button" class="btn ghost" data-smshow="${i}">Show on chart</button><button type="button" class="btn ghost" data-smnone="${i}">😴 No bite here now</button></div></details></li>`).join('')}</ol>
+    <p class="fine">From your own log: the fish you caught at each spot and the times it didn’t bite, against the radar current${curWhen() ? ` (to ${esc(curWhen())})` : ''}, the tide and today’s water. The current reading you log yourself wins over the app’s.</p></div>`;
+  box._rows = rows;
+}
+$('#logSpots').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return; const rows = $('#logSpots')._rows || [], r = rows[+(b.dataset.smshow ?? b.dataset.smnone)]; if (!r) return;
+  if (b.dataset.smshow != null) { map.setView([r.g.lat, r.g.lon], Math.max(map.getZoom(), 13)); sheet(false); }
+  else { openForm(L.latLng(r.g.lat, r.g.lon), 'spot'); form.obs = true; formUI(); }   // a slow stop, logged where the spot is
+};
 async function thenVsNow(e) {
   const c = e.cond || {}, rows = [], now = Date.now();
   const tNow = temp ? temp(e.lat, e.lon) : null; if (c.sst || tNow != null) rows.push(['Water', c.sst ? c.sst.f.toFixed(1) + '°F' : '—', tNow != null ? tNow.toFixed(1) + '°F' : '—', c.sst && tNow != null ? Math.abs(tNow - c.sst.f) <= 1 : null]);
@@ -4414,42 +4647,42 @@ async function crewCreate(name) {
 }
 const crewLink = c => `${NATIVE ? SFCN.site : location.origin + location.pathname}#crew=${b64u(JSON.stringify({ v: 1, i: c.i, k: c.k, n: c.n }))}`;
 function crewInvite(c) {
-  const url = crewLink(c), text = `Join my fishing crew “${c.n}” on SCB · SoCal Bight. We share spots and hot bites, private to the crew. Open the link to join:`;
+  const url = crewLink(c), text = `Join my code group “${c.n}” on SCB · SoCal Bight. We share spots and hot bites, private to the group. Open the link to join:`;
   if (NATIVE) SFCN.share({ title: c.n, text, url }).catch(() => copy(`${text} ${url}`));
   else if (navigator.share) navigator.share({ title: c.n, text, url }).catch(() => {});
   else copy(`${text} ${url}`);
 }
 function crewFromLink(s) {   // "#crew=…" or a pasted message with the link in it -> { i, k, n }, or null
   const m = /#crew=([\w-]+)/.exec(s || ''); if (!m) return null;
-  try { const d = JSON.parse(unb64u(m[1])); if (CREW_ID.test(d.i) && CREW_KEY.test(d.k)) return { i: d.i, k: d.k, n: cleanStr(d.n, 40) || 'Fishing crew' }; } catch (e) { /* damaged */ }
+  try { const d = JSON.parse(unb64u(m[1])); if (CREW_ID.test(d.i) && CREW_KEY.test(d.k)) return { i: d.i, k: d.k, n: cleanStr(d.n, 40) || 'Fishing group' }; } catch (e) { /* damaged */ }
   return null;
 }
 // ----- the crew card: join, a crew's posts, a new crew, telling the crew -----
 const cwHead = t => `<div class="lf-head"><strong>${t}</strong><button class="x" type="button" data-cx aria-label="Close">×</button></div>`;
-const PRIV = 'Only phones with the crew’s invite link can read it. Posts are scrambled on the phone before they leave it, so not even our server can read them, and they’re gone after 30 days.';
+const PRIV = 'Only phones with the group’s invite link can read it. Posts are scrambled on the phone before they leave it, so not even our server can read them, and they’re gone after 30 days.';
 function crewCard(html, wire) {
   const el = $('#crewCard'); el.innerHTML = html; el.hidden = false; el.scrollTop = 0;
   el.querySelectorAll('[data-cx]').forEach(b => b.onclick = () => { el.hidden = true; crewView = null; crewPending = null; });
   if (wire) wire(el);
 }
-const meField = () => crewMe() ? '' : `<label class="lf">Your name in the crew <input class="txt" id="cwMe" maxlength="30" autocomplete="nickname" placeholder="like Kyle"></label>`;
+const meField = () => crewMe() ? '' : `<label class="lf">Your name in the group <input class="txt" id="cwMe" maxlength="30" autocomplete="nickname" placeholder="like Kyle"></label>`;
 function takeMe(el) {
   const f = el.querySelector('#cwMe'); if (!f) return true;
-  const v = f.value.trim().slice(0, 30); if (!v) { toast('Add your name so the crew knows who posted.'); f.focus(); return false; }
+  const v = f.value.trim().slice(0, 30); if (!v) { toast('Add your name so the group knows who posted.'); f.focus(); return false; }
   store.set('crewMe', v); return true;
 }
 function crewJoinCard(c) {
   crewPending = c;
-  crewCard(`${cwHead(`👥 Join “${esc(c.n)}”?`)}<p>A private crew: its members share spots and hot bites. ${PRIV}</p>${meField()}
-    <div class="row"><button type="button" class="btn big" id="cwJoin">Join the crew</button><button type="button" class="btn ghost" data-cx>Not now</button></div>`, el => {
+  crewCard(`${cwHead(`👥 Join “${esc(c.n)}”?`)}<p>A private code group: its members share spots and hot bites. ${PRIV}</p>${meField()}
+    <div class="row"><button type="button" class="btn big" id="cwJoin">Join the group</button><button type="button" class="btn ghost" data-cx>Not now</button></div>`, el => {
     el.querySelector('#cwJoin').onclick = async () => {
       if (!takeMe(el)) return;
       const j = crewPending; crewPending = null; if (!j) return;
       if (!crews.some(x => x.i === j.i)) { crews.push({ ...j, at: Date.now(), own: false }); saveCrews(); }
       const seen = store.get('crewSeen', {}); seen[j.i] = Date.now(); store.set('crewSeen', seen);
       const c = crews.find(x => x.i === j.i);
-      try { await crewSync(c, true); toast(`You’re in “${c.n}”. Its posts show in Mine › Crews and on the map.`, 4500); crewOpen(c.i); }
-      catch (e) { if (e.status === 401) { crewLeave(c, true); toast('That crew isn’t on the server. Ask for a new invite link.', 5000); $('#crewCard').hidden = true; } else { toast('Joined. Can’t reach the crew right now; its posts will come in when you’re online.', 5000); crewOpen(c.i); } }
+      try { await crewSync(c, true); toast(`You’re in “${c.n}”. Its posts show in Mine › Code groups and on the map.`, 4500); crewOpen(c.i); }
+      catch (e) { if (e.status === 401) { crewLeave(c, true); toast('That group isn’t on the server. Ask for a new invite link.', 5000); $('#crewCard').hidden = true; } else { toast('Joined. Can’t reach the group right now; its posts will come in when you’re online.', 5000); crewOpen(c.i); } }
       renderCrews(); drawCrew();
     };
   });
@@ -4458,8 +4691,8 @@ function crewAsk(c) { if (crews.some(x => x.i === c.i)) { toast(`You’re alread
 function checkCrewLink() {
   if (!/^#crew=/.test(location.hash)) return;
   const c = crewFromLink(location.hash); history.replaceState(null, '', location.pathname + location.search);
-  if (!crewApi()) { toast('Crews aren’t switched on in this version yet.'); return; }
-  if (!c) { toast('That crew link was damaged. Ask for a new one.'); return; }
+  if (!crewApi()) { toast('Code groups aren’t switched on in this version yet.'); return; }
+  if (!c) { toast('That group link was damaged. Ask for a new one.'); return; }
   crewAsk(c);
 }
 function crewPostHtml(c, p) {
@@ -4470,12 +4703,12 @@ function crewOpen(id, refresh = true) {
   const c = crews.find(x => x.i === id); if (!c) return;
   crewView = id; const ps = crewPosts(id);
   crewCard(`${cwHead(`👥 ${esc(c.n)}`)}
-    <ul class="cwlist">${ps.length ? ps.map(p => crewPostHtml(c, p)).join('') : '<li class="cwnone">No posts yet. Tap the map and use 👥 Tell my crew to post a hot bite or a spot.</li>'}</ul>
+    <ul class="cwlist">${ps.length ? ps.map(p => crewPostHtml(c, p)).join('') : '<li class="cwnone">No posts yet. Tap the map and use 👥 Tell my group to post a hot bite or a spot.</li>'}</ul>
     <p class="fine">${ps.length} post${ps.length === 1 ? '' : 's'} in the last 30 days. ${PRIV}</p>
     <div class="row"><button type="button" class="btn" id="cwInv">📨 Invite someone</button><button type="button" class="btn ghost" id="cwRe">↻ Refresh</button><button type="button" class="btn ghost" id="cwLeave">Leave</button></div>
     <details class="cwlink"><summary>Invite link</summary><input class="txt" readonly id="cwLink" value="${esc(crewLink(c))}" aria-label="Invite link"></details>`, el => {
     el.querySelector('#cwInv').onclick = () => crewInvite(c);
-    el.querySelector('#cwRe').onclick = async () => { try { await crewSync(c, true); crewOpen(id, false); renderCrews(); drawCrew(); } catch (e) { toast('Can’t reach the crew right now.'); } };
+    el.querySelector('#cwRe').onclick = async () => { try { await crewSync(c, true); crewOpen(id, false); renderCrews(); drawCrew(); } catch (e) { toast('Can’t reach the group right now.'); } };
     el.querySelector('#cwLink').onfocus = e => e.target.select();
     const lv = el.querySelector('#cwLeave');
     lv.onclick = () => { if (lv.dataset.armed !== '1') { lv.dataset.armed = '1'; lv.textContent = 'Tap again to leave'; setTimeout(() => { lv.dataset.armed = ''; lv.textContent = 'Leave'; }, 5000); return; }
@@ -4486,7 +4719,7 @@ function crewOpen(id, refresh = true) {
       else if (e.target.closest('[data-save]')) addSpots([{ name: p.n || `${p.by}’s spot`, lat: p.la, lon: p.lo, type: 'fish' }], c.n);
       else if (e.target.closest('[data-del]')) { const b = e.target.closest('[data-del]');
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete'; return; }
-        try { await crewDelete(c, p.id); crewOpen(id, false); renderCrews(); drawCrew(); toast('Deleted for the whole crew.'); } catch (err) { toast('Couldn’t delete it right now.'); } }
+        try { await crewDelete(c, p.id); crewOpen(id, false); renderCrews(); drawCrew(); toast('Deleted for the whole group.'); } catch (err) { toast('Couldn’t delete it right now.'); } }
     };
   });
   if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(() => {});
@@ -4497,27 +4730,27 @@ function crewLeave(c, quiet) {
   renderCrews(); drawCrew();
 }
 function crewNewCard() {
-  crewCard(`${cwHead('👥 New crew')}<p>A private group for your fishing buddies to share spots and hot bites. ${PRIV}</p>
-    <label class="lf">Crew name <input class="txt" id="cwName" maxlength="40" placeholder="like Dana Point boys"></label>${meField()}
+  crewCard(`${cwHead('👥 New code group')}<p>A private group for your fishing buddies to share spots and hot bites. ${PRIV}</p>
+    <label class="lf">Group name <input class="txt" id="cwName" maxlength="40" placeholder="like Dana Point boys"></label>${meField()}
     <div class="row"><button type="button" class="btn big" id="cwMake">Make it and invite</button></div>`, el => {
     el.querySelector('#cwMake').onclick = async e => {
-      const n = el.querySelector('#cwName').value.trim().slice(0, 40); if (!n) { toast('Give the crew a name.'); return; }
+      const n = el.querySelector('#cwName').value.trim().slice(0, 40); if (!n) { toast('Give the group a name.'); return; }
       if (!takeMe(el)) return; const b = e.target; b.disabled = true; b.textContent = 'Making it…';
       try { const c = await crewCreate(n); renderCrews(); crewOpen(c.i, false); crewInvite(c); }
-      catch (err) { b.disabled = false; b.textContent = 'Make it and invite'; toast(err.status === 429 ? 'Too many new crews from here today. Try tomorrow.' : 'Couldn’t reach the crew server. Try again in a minute.', 4500); }
+      catch (err) { b.disabled = false; b.textContent = 'Make it and invite'; toast(err.status === 429 ? 'Too many new groups from here today. Try tomorrow.' : 'Couldn’t reach the group server. Try again in a minute.', 4500); }
     };
   });
 }
 function crewTellCard(ll) {
   if (!crews.length) { crewNewCard(); return; }
-  crewCard(`${cwHead('👥 Tell my crew')}<p class="fine">${esc(gps(ll))}</p>
-    ${crews.length > 1 ? `<label class="lf">Crew <select id="cwWhich">${crews.map(c => `<option value="${esc(c.i)}">${esc(c.n)}</option>`).join('')}</select></label>` : `<p><b>${esc(crews[0].n)}</b></p>`}
+  crewCard(`${cwHead('👥 Tell my group')}<p class="fine">${esc(gps(ll))}</p>
+    ${crews.length > 1 ? `<label class="lf">Group <select id="cwWhich">${crews.map(c => `<option value="${esc(c.i)}">${esc(c.n)}</option>`).join('')}</select></label>` : `<p><b>${esc(crews[0].n)}</b></p>`}
     <div class="chips" id="cwKind" role="group" aria-label="What to send"><button type="button" data-k="bite" class="on">🔥 Hot bite here</button><button type="button" data-k="spot">📍 A spot</button></div>
     <label class="lf" data-k="bite">Fish <select id="cwSp">${SPECIES.map(s => `<option>${esc(s)}</option>`).join('')}</select></label>
     <label class="lf" data-k="bite">How many (optional) <input class="txt" id="cwN" type="number" min="0" max="999" inputmode="numeric"></label>
     <label class="lf" data-k="spot" hidden>Spot name <input class="txt" id="cwSpot" maxlength="60" placeholder="like Kelp edge"></label>
     <label class="lf">Note (optional) <input class="txt" id="cwNote" maxlength="200" placeholder="bait, depth, what’s working"></label>${meField()}
-    <div class="row"><button type="button" class="btn big" id="cwSend">Send to the crew</button></div><p class="fine">Only the crew sees it. It’s scrambled before it leaves your phone.</p>`, el => {
+    <div class="row"><button type="button" class="btn big" id="cwSend">Send to the group</button></div><p class="fine">Only the group sees it. It’s scrambled before it leaves your phone.</p>`, el => {
     let kind = 'bite';
     el.querySelector('#cwKind').onclick = e => { const b = e.target.closest('button[data-k]'); if (!b) return; kind = b.dataset.k;
       el.querySelectorAll('#cwKind button').forEach(x => x.classList.toggle('on', x === b)); el.querySelectorAll('label[data-k]').forEach(l => { l.hidden = l.dataset.k !== kind; }); };
@@ -4528,7 +4761,7 @@ function crewTellCard(ll) {
         : { t: 'spot', n: el.querySelector('#cwSpot').value.trim().slice(0, 60) || 'Spot' };
       b.disabled = true; b.textContent = 'Sending…';
       try { await crewSend(c, { ...body, note, la: +ll.lat.toFixed(5), lo: +ll.lng.toFixed(5) }); toast(`Sent to “${c.n}”.`); crewOpen(c.i, false); renderCrews(); drawCrew(); }
-      catch (err) { b.disabled = false; b.textContent = 'Send to the crew'; toast(err.status === 429 ? 'That crew is busy: try again in a few minutes.' : 'Couldn’t reach the crew. Check your signal and try again.', 4500); }
+      catch (err) { b.disabled = false; b.textContent = 'Send to the group'; toast(err.status === 429 ? 'That group is busy: try again in a few minutes.' : 'Couldn’t reach the group. Check your signal and try again.', 4500); }
     };
   });
 }
@@ -4539,7 +4772,7 @@ function renderCrews() {
   const seen = store.get('crewSeen', {});
   $('#crewList').innerHTML = crews.map(c => { const ps = crewPosts(c.i), nw = ps.filter(p => p.ts > (seen[c.i] || 0) && !crewMine(p.id)).length;
     return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>👥 <b>${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}</span><small>${ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small></button></li>`; }).join('')
-    || '<li class="cwnone">No crews yet. Make one and send the invite link to your fishing buddies.</li>';
+    || '<li class="cwnone">No code groups yet. Make one and send the invite link to your fishing buddies.</li>';
 }
 $('#crewList').onclick = e => { const b = e.target.closest('[data-crew]'); if (!b) return; const seen = store.get('crewSeen', {}); seen[b.dataset.crew] = Date.now(); store.set('crewSeen', seen); crewOpen(b.dataset.crew); };
 $('#crewNew').onclick = () => crewNewCard();
@@ -4566,7 +4799,7 @@ async function crewPoll(full = false) {
   } finally { crewBusy = false; }
   renderCrews(); drawCrew();
   if (crewView && !$('#crewCard').hidden) crewOpen(crewView, false);
-  if (fresh.length) { const [c, p] = fresh[0]; toast(`${p.t === 'bite' ? '🔥' : '📍'} ${p.by} · ${c.n}: ${crewTitle(p)}${fresh.length > 1 ? ` (and ${fresh.length - 1} more in Mine › Crews)` : ''}`, 6000); }
+  if (fresh.length) { const [c, p] = fresh[0]; toast(`${p.t === 'bite' ? '🔥' : '📍'} ${p.by} · ${c.n}: ${crewTitle(p)}${fresh.length > 1 ? ` (and ${fresh.length - 1} more in Mine › Code groups)` : ''}`, 6000); }
 }
 setInterval(() => { if (document.visibilityState === 'visible') crewPoll(); }, 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') crewPoll(); });
@@ -4583,7 +4816,7 @@ async function load() {
     const opts = SP.ports.map((p, i) => `<option value="${i}">${esc(p.n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
+    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1';
   } catch (e) {
     console.error(e); $('#stamp').textContent = 'Couldn’t load today’s data';
@@ -4608,7 +4841,7 @@ async function refreshData() {
       buildLines(); buildMarkers(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend(); fresh = true;
     }
   } catch (e) { ok = false; /* offline: keep what we have */ }
-  await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait()]);
+  await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings()]);
   return { fresh, ok };
 }
 // ↻ Refresh: everything new, right now. Home-screen apps have no reload button, and boats come back into signal after hours away.
@@ -4740,7 +4973,7 @@ $('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500);
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
-try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { kelpL, landL, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
+try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)) }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();

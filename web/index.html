@@ -230,9 +230,10 @@
     <label class="check"><input type="checkbox" id="lBlocks"> 🔢 CDFW fishing blocks (logbook numbers)</label>
     <label class="check"><input type="checkbox" id="lWind"> 💨 Live wind and waves (buoys and stations; the Wind button up top shows the forecast)</label>
     <label class="check"><input type="checkbox" id="lBait" checked> <span class="baitsvg" aria-hidden="true"></span> Bait barges (tap one for today’s bait)</label>
+    <label class="check"><input type="checkbox" id="lCounts" checked> <span class="landsvg" aria-hidden="true"></span> Landing fish counts (tap a boat for every party boat’s count)</label>
     <label class="check"><input type="checkbox" id="lPlaces" checked> 🏘️ Town and pier names along the coast</label>
     <label class="check"><input type="checkbox" id="lLand" checked> 🛰️ Photos on land when zoomed in (harbors, jetties, piers; Bottom view)</label>
-    <label class="check"><input type="checkbox" id="lCrew" checked> 👥 Crew posts (hot bites from the last 2 days, shared spots)</label>
+    <label class="check"><input type="checkbox" id="lCrew" checked> 👥 Code group posts (hot bites from the last 2 days, shared spots)</label>
     <p class="fine"><button type="button" class="linkbtn" id="tipsOpen">👋 Show the quick tips again</button></p>
     <label class="check"><input type="checkbox" id="lSpots" checked> 📌 Fishing spots</label>
     <label class="check"><input type="checkbox" id="lMarks" checked> 📍 My spots, routes and tracks</label>
@@ -316,7 +317,7 @@
     <h2>Distances, tides and forecasts from</h2>
     <select id="port" aria-label="Harbor"></select>
     <button type="button" class="btn ghost fbbtn" data-fb>💬 Ideas or bugs? Send feedback</button>
-    <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas and fishing blocks: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic; near shore in U.S. waters, zoomed in, blended with the USGS CoNED Topobathymetric Model for Southern California and the Channel Islands (1 m). Satellite photos: USGS The National Map (USDA NAIP). Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Currents: NOAA/Scripps HF radar; past its reach and below the surface, NOAA’s West Coast Operational Forecast System (WCOFS) model. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations; wind map: the National Weather Service forecast; wave period and direction: NOAA’s WaveWatch III model, via PacIOOS. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys. Rock near shore: California Department of Fish and Wildlife, Predicted Nearshore Benthic Substrates of California (ds3091), CC BY 4.0. Bottom samples: NOAA charts and USGS usSEABED (Data Series 182). Eelgrass: PMEP / The Nature Conservancy via CDFW (ds2795). Kelp now: contains modified Copernicus Sentinel data, found by this app in Sentinel-2 images. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>; gaps filled from NOAA-20/21 VIIRS via NOAA CoastWatch. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
+    <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas and fishing blocks: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic; near shore in U.S. waters, zoomed in, blended with the USGS CoNED Topobathymetric Model for Southern California and the Channel Islands (1 m). Satellite photos: USGS The National Map (USDA NAIP). Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Landing fish counts: the landings’ dock totals on the Fish Reports Network (SanDiegoFishReports.com, SoCalFishReports.com). Currents: NOAA/Scripps HF radar; past its reach and below the surface, NOAA’s West Coast Operational Forecast System (WCOFS) model. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations; wind map: the National Weather Service forecast; wave period and direction: NOAA’s WaveWatch III model, via PacIOOS. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys. Rock near shore: California Department of Fish and Wildlife, Predicted Nearshore Benthic Substrates of California (ds3091), CC BY 4.0. Bottom samples: NOAA charts and USGS usSEABED (Data Series 182). Eelgrass: PMEP / The Nature Conservancy via CDFW (ds2795). Kelp now: contains modified Copernicus Sentinel data, found by this app in Sentinel-2 images. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>; gaps filled from NOAA-20/21 VIIRS via NOAA CoastWatch. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
     <p class="fine" id="scr"></p>
     <button type="button" class="btn ghost" id="fullBot" hidden>🧪 Test: use the strip at the bottom of the screen</button>
   </div>
@@ -374,6 +375,11 @@
       <h2><span class="baitsvg" aria-hidden="true"></span> Live bait</h2>
       <div id="baitList"></div>
       <p class="fine" id="baitNote"></p>
+    </section>
+    <section class="curbox" id="landBox" hidden>
+      <h2><span class="landsvg" aria-hidden="true"></span> Landing fish counts</h2>
+      <div id="landList"></div>
+      <p class="fine" id="landNote"></p>
     </section>
     <section class="tidebox">
       <h2>Tides and sun</h2>
@@ -439,11 +445,11 @@
     <ul class="list" id="trackList"></ul>
     <p class="fine">Tracks record while the app is open on screen (it keeps the screen awake). Background recording comes with the iPhone app.</p>
     <section id="crewSec" hidden>
-      <h2>👥 Crews</h2>
+      <h2>👥 Code groups</h2>
       <ul class="list" id="crewList"></ul>
-      <div class="row"><button type="button" class="btn" id="crewNew">＋ New crew</button></div>
-      <div class="row cwpaste"><input class="txt" id="crewPaste" type="text" inputmode="url" placeholder="Paste a crew invite link" aria-label="Crew invite link"><button type="button" class="btn ghost" id="crewPasteGo">Join</button></div>
-      <p class="fine">A crew is a private group for your fishing buddies: share a hot bite or a spot in two taps. Only phones with its invite link can read it, posts are scrambled on the phone before they leave it (not even our server can read them), and they’re gone after 30 days. Nothing goes to a crew unless you send it.</p>
+      <div class="row"><button type="button" class="btn" id="crewNew">＋ New code group</button></div>
+      <div class="row cwpaste"><input class="txt" id="crewPaste" type="text" inputmode="url" placeholder="Paste a group invite link" aria-label="Group invite link"><button type="button" class="btn ghost" id="crewPasteGo">Join</button></div>
+      <p class="fine">A code group is a private group for your fishing buddies: share a hot bite or a spot in two taps. Only phones with its invite link can read it, posts are scrambled on the phone before they leave it (not even our server can read them), and they’re gone after 30 days. Nothing goes to a crew unless you send it.</p>
     </section>
     <h2>Offline and backup</h2>
     <div class="row">
@@ -458,6 +464,7 @@
   <div class="panel" id="p-log" hidden>
     <div class="row logtop"><div id="logStats" class="logstats"></div><button type="button" class="btn" id="logNew">🎣 Log a catch</button></div>
     <div class="chips small" id="logFilter"></div>
+    <div id="logSpots"></div>
     <div id="logPatterns"></div>
     <ul class="list loglist" id="logList"></ul>
     <div class="row">
@@ -512,7 +519,8 @@
   <div class="row"><button type="button" class="btn big" id="bkShare">📤 Save to Drive or Files</button><button type="button" class="btn ghost" id="bkDown">⬇️ Download</button></div>
 </section>
 
-<section id="crewCard" class="card" hidden aria-label="Crew" aria-live="polite"></section>
+<section id="crewCard" class="card" hidden aria-label="Code group" aria-live="polite"></section>
+<section id="landCard" class="card" hidden aria-label="Landing fish counts"></section>
 <section id="shareIn" class="card" hidden aria-label="Spots shared with you">
   <div class="lf-head"><strong id="siTitle">Spots shared with you</strong><button class="x" type="button" id="siNo" aria-label="Close">×</button></div>
   <ul class="silist" id="siList"></ul>

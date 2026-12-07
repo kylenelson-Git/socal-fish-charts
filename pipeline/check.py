@@ -7,7 +7,7 @@ app hides those boxes. Every problem shows as a warning on the GitHub Actions ru
 Usage:  python3 check.py            # check ../web/data, restore from the live site if needed
         python3 check.py --dry      # check only
 """
-import base64, datetime as dt, json, math, os, sys, urllib.request
+import base64, datetime as dt, json, math, os, re, sys, urllib.request
 
 DATA = "../web/data"
 NOW = dt.datetime.now(dt.timezone.utc)
@@ -103,6 +103,22 @@ def check_bait(d, live=False):
     return bad
 
 
+def check_landings(d, live=False):
+    bad, t = [], d.get("trips") or []
+    if not t: bad.append("no trips")
+    if len(t) > 1500: bad.append(f"{len(t)} trips")
+    for p in d.get("ports") or []:
+        if not (32 < p.get("lat", 0) < 35 and -120.5 < p.get("lon", 0) < -117): bad.append(f"{p.get('n')} position")
+    for x in t[:1500]:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(x.get("d"))) or not (0 <= x.get("a", -1) <= 600): bad.append(f"trip {x.get('b')}"); break
+        if any(not (isinstance(f, list) and len(f) >= 3 and isinstance(f[0], str) and len(f[0]) <= 40 and 0 <= f[1] <= 20000 and 0 <= f[2] <= 20000)
+               for f in x.get("f", [])): bad.append(f"fish on {x.get('b')}"); break
+    newest = max((x.get("d", "") for x in t), default="")
+    if newest and dt.date.fromisoformat(newest) < dt.date.today() - dt.timedelta(days=21 if live else 10): bad.append(f"newest count {newest}")
+    if hours_old(d["built"]) > (24 * 7 if live else 3): bad.append(f"built {d['built']}")
+    return bad
+
+
 def live_copy(name):
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return None
@@ -119,7 +135,8 @@ def warn(msg): print(f"::warning::{msg}" if os.environ.get("GITHUB_ACTIONS") els
 def main():
     dry = "--dry" in sys.argv; failed = 0
     for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
-                               ("wind.json", check_wind, False), ("bait.json", check_bait, False)):
+                               ("wind.json", check_wind, False), ("bait.json", check_bait, False),
+                               ("landings.json", check_landings, False)):
         path = os.path.join(DATA, name)
         if not os.path.exists(path):
             print(f"{name}: not built this run"); continue
