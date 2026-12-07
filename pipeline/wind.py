@@ -35,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 OUT = "../web/data/wind.json"
 API = "https://digital.weather.gov/xml/sample_products/browser_interface/ndfdXMLclient.php"
 UA = "socal-fish-charts (github.com/kylenelson-Git/socal-fish-charts)"
-LAT0, LON0, RES, NY, NX = 29.875, -120.5, 0.125, 36, 43   # the map's bounds (29.9-34.1 N, 120.3-115.4 W) plus a cell
+LAT0, LON0, RES, NY, NX = 29.875, -120.75, 0.125, 39, 45   # the map's bounds (29.9-34.5 N, 120.6-115.4 W) plus a cell
 FAR = (22.0, -118.75, 0.25, 41, 40)                          # Baja: 22-32 N (the whole Sea of Cortez), 118.75-109 W (lat0, lon0, res, ny, nx)
 LAST = "in/wind_last.json"                                    # the last good file, kept between runs (the actions cache)
 BUDGET = float(os.environ.get("WIND_BUDGET", "190"))         # seconds for the NWS requests, main grid; Baja gets what's left of BUDGET_ALL

@@ -33,7 +33,7 @@ SKIP = [x for x in os.environ.get("SFC_SKIP", "").split(",") if x]   # pretend t
 SERVERS = [x for x in ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"] if x.split("/")[2] not in SKIP]
 NDBC = "https://dods.ndbc.noaa.gov/thredds/dodsC"   # the same radar maps on NOAA's buoy center's server: often an hour or two fresher, and it answers when CoastWatch won't
 NDS = {"ucsdHfrW2": "hfradar_uswc_2km", "ucsdHfrW6": "hfradar_uswc_6km"}
-GRIDS = [("2 km", "ucsdHfrW2", (32.40, 33.62), (-118.70, -117.05)), ("6 km", "ucsdHfrW6", (30.30, 33.62), (-119.60, -115.80))]
+GRIDS = [("2 km", "ucsdHfrW2", (32.40, 33.62), (-118.70, -117.05)), ("6 km", "ucsdHfrW6", (30.30, 34.50), (-120.60, -115.80))]   # (the same boxes as currents.py)
 NEAR = (32.40, 33.62, -118.70, -117.05)          # the near-shore radar's box: inside it the wind part is off
 UA = {"User-Agent": "SoCalFishCharts/0.15 (github.com/kylenelson-Git/socal-fish-charts)"}
 UPHILL = 330.0
@@ -118,6 +118,8 @@ def record(ds, la, lo, now_h):
     path = os.path.join(IN, f"hfr_{ds}.npz"); old = None
     try:
         z = np.load(path); old = (int(z["h0"]), z["lat"], z["lon"], z["u"], z["v"])
+        if old[1].min() > la[0] + .1 or old[1].max() < la[1] - .1 or old[2].min() > lo[0] + .1 or old[2].max() < lo[1] - .1:   # saved for a smaller box (v0.18 widened the chart)
+            print(f"  {ds}: the saved record is for another box; reading the whole {KEEP_DAYS} days again"); old = None
     except Exception:  # noqa: BLE001
         pass
     srcs = []   # (newest hour, who, how to fetch hours a..b): the freshest first, the other as a spare
@@ -137,7 +139,7 @@ def record(ds, la, lo, now_h):
     def place(hrs, la_, lo_, u, v):
         nonlocal lat, lon, U, V
         if U is None: lat, lon = la_, lo_; U = np.full((T, len(la_) * len(lo_)), np.nan, "float32"); V = U.copy()
-        if len(la_) != len(lat) or len(lo_) != len(lon): return   # the grid changed: start over from the downloads
+        if len(la_) != len(lat) or len(lo_) != len(lon): return   # (a download on another grid than the first: skipped)
         i = hrs - h0; ok = (i >= 0) & (i < T); U[i[ok]] = u[ok].reshape(ok.sum(), -1); V[i[ok]] = v[ok].reshape(ok.sum(), -1)
     have = h0 - 1
     if old:
@@ -209,7 +211,8 @@ def runmean(x, w, need):
     return m
 
 
-BUOYS = {"46086": (32.491, -118.034), "46025": (33.749, -119.053), "46047": (32.433, -119.533), "46069": (33.67, -120.2)}
+BUOYS = {"46086": (32.491, -118.034), "46025": (33.749, -119.053), "46047": (32.433, -119.533), "46069": (33.67, -120.2),
+         "46053": (34.241, -119.839), "46054": (34.265, -120.477)}   # (v0.18: the Santa Barbara Channel's two, for the wider chart)
 
 
 def buoy_wind(h0, T):

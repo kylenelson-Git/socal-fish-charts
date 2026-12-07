@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.17.0';
+const VERSION = '0.18.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -13,8 +13,8 @@ const CFG = {
   // the crew server (server/, a Cloudflare Worker): private crews that share spots and hot bites, scrambled on the phone
   crewApi: 'https://scb-api.socalbight.workers.dev',
   start: { lat: 33.22, lon: -117.78, z: 9 },
-  bounds: [[21.9, -120.3], [34.1, -108.9]],   // how far the map goes: Santa Monica Bay south past Cabo and the East Cape (v0.16)
-  home: [[29.9, -120.3], [34.1, -115.4]],      // the chart's own area, Newport and Catalina south to Isla San Martín: "Save the whole map" covers this
+  bounds: [[21.9, -120.8], [34.6, -108.9]],   // how far the map goes: Point Conception and San Miguel Island south past Cabo and the East Cape (v0.18)
+  home: [[29.9, -120.6], [34.5, -115.4]],      // the chart's own area (pipeline/big_cfg.py), the Santa Barbara Channel south to Isla San Martín: "Save the whole map" covers this
   chart: 'https://gis.charttools.noaa.gov/arcgis/rest/services/MCS/NOAAChartDisplay/MapServer/exts/MaritimeChartService/MapServer/export',
   relief: 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic_hillshade/ImageServer/exportImage',
   dem: 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer',
@@ -2018,7 +2018,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.17.0', ['📡 See where your buddies are fishing: in a code group, tap 📡 on the map (or Groups › Share my location), pick the groups and how long (1 hour, 4 hours or all day), and they see your boat on their map with your name and the way you’re heading, while the app is open on your screen. Theirs show on yours the same way, with how old each fix is. It’s scrambled on your phone like a post, the server forgets it after 20 minutes, and it stops by itself when the time’s up.']],
+  const NEWS = [['0.18.0', ['🗺️ More water: the chart now runs north to Point Conception and out past San Miguel and San Nicolas, so Santa Monica Bay, the Ventura and Santa Barbara coast, the Santa Barbara Channel and the northern Channel Islands get the buoy-tuned temps (with their own buoys), breaks, water color, radar and model currents, the wind map and the current forecast. Catches up there get their tide from the nearest NOAA station.', '🧹 The current arrows’ time and depth switch folds into a small pill beside the current button (it says what the arrows show, like “Now” or “+12 h”): tap it to change, and it folds again after you pick.']],
+    ['0.17.0', ['📡 See where your buddies are fishing: in a code group, tap 📡 on the map (or Groups › Share my location), pick the groups and how long (1 hour, 4 hours or all day), and they see your boat on their map with your name and the way you’re heading, while the app is open on your screen. Theirs show on yours the same way, with how old each fix is. It’s scrambled on your phone like a post, the server forgets it after 20 minutes, and it stops by itself when the time’s up.']],
     ['0.16.0', ['🇲🇽 Baja, all the way to Cabo: pan south (or zoom out a step) for water temperature with breaks and degree lines, the wind and seas forecast, and the current, down past Cabo, the Gordo Banks and the East Cape. Down there it’s NASA’s satellite map, a day behind with no buoys to check it, and the current is the Navy’s ocean model, a rough guide: each says so when you tap the water.',
       '🌀 Hurricanes: when the National Hurricane Center has a storm in the eastern Pacific near these waters, it’s on the map with its forecast track and cone, at the top of the screen when it’s near what you’re looking at, and in Today with a link to the advisory.']],
     ['0.15.3', ['🧹 Tidier: each button lives in one place now. Back up and restore are in ⚙️ Settings, feedback is the beta pill or Settings, files come in through Mine › Add spots, and offline maps are in Today › Ready for the boat. The Bottom view’s switches live on its own bar, so Layers is shorter. The Dark gray map style is gone: ⚙️ Settings › Night darkens everything.']],
@@ -2176,12 +2177,20 @@ $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) retur
 // ---------- each view's options bar: Bottom's map styles and one-tap extras; the same strip of extras in Temps ----------
 // The extras are the Layers checkboxes by another door: a tap flips the checkbox and lets its own handler do the work.
 function botUI() { $('#botBar').hidden = !(S.mode === 'gray' && !navTo && !measuring && $('#readout').hidden); foldUI(); curPickUI(); }
-function curPickUI() {   // while the arrows are on, a quick depth switch sits beside the current button (Layers › Current arrows has the rest)
+// While the arrows are on, a quick switch for the time (now or a forecast) and the depth sits beside the current button (Layers ›
+// Current arrows has the rest). Folded to one small pill that says what the arrows show ("Now", "+12 h", "Now · 50 ft") until
+// it's tapped (v0.18: the open rows hid a good piece of the map); a pick, or a tap on the map, folds it again.
+let cpOpen = false;
+const cpFold = (ms = 0) => { clearTimeout(cpFold.t); cpFold.t = setTimeout(() => { if (cpOpen) { cpOpen = false; curPickUI(); } }, ms); };
+function curPickUI() {
   const el = $('#curPick'), btn = $('#btnCur'); if (!el || !btn) return;
   const deep = !!(C && C.D && C.D.length), ahead = fcOk(Date.now() + 6 * 36e5);
   const show = (deep || ahead) && curShown() !== 'off' && !navTo && !measuring && $('#readout').hidden && btn.offsetParent !== null;
-  el.hidden = !show; if (!show) return;
+  el.hidden = !show; if (!show) { cpOpen = false; return; }
   $('#cpDepth').hidden = !deep; $('#cpAhead').hidden = !ahead;
+  const d = curDepthOn(), sum = `${fcAhead() ? `+${fcAhead()} h` : deep && !ahead ? 'Surface' : 'Now'}${d ? ` · ${d} ft` : ''}`, mini = $('#cpMini');
+  el.classList.toggle('open', cpOpen); mini.textContent = `${sum} ▾`; mini.setAttribute('aria-expanded', String(cpOpen));
+  mini.setAttribute('aria-label', `Current arrows: ${sum}. Tap to change the time or depth.`);
   const r = btn.getBoundingClientRect();
   el.style.top = `${Math.round(r.top + r.height / 2 - el.offsetHeight / 2)}px`; el.style.right = `${Math.round(innerWidth - r.left + 8)}px`;
 }
@@ -2301,12 +2310,14 @@ $('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is
     : windArrows ? 'Current arrows on: the colored ones. The white arrows are the wind.'
     : `Current arrows on${curDepthOn() ? ` at ${curDepthOn()} ft (model)` : ''}${curShown() === 'day' ? ' (24-hour average)' : ''}. They point where the water is going.`, 2800, 'under');
 };
+$('#cpMini').onclick = e => { e.stopPropagation(); cpOpen = true; curPickUI(); };
+map.on('click movestart', () => cpFold());
 $('#cpAhead').onclick = e => { const b = e.target.closest('button[data-ahead]'); if (!b) return;   // the arrows, some hours ahead (surface only: nothing forecasts the water below)
-  curAhead = +b.dataset.ahead; if (curAhead) { S.curDepth = 0; if (S.cur === 'off') S.cur = S.curLast || 'now'; } apply(); legend();
+  cpFold(450); curAhead = +b.dataset.ahead; if (curAhead) { S.curDepth = 0; if (S.cur === 'off') S.cur = S.curLast || 'now'; } apply(); legend();
   if (curAhead) { const f = fcAt(map.getCenter().lat, map.getCenter().lng, Date.now() + curAhead * 36e5), sure = f ? fcSure(f.zone, f.lead) : null;
     toast(`Current forecast for ${fcDay(Date.now() + curAhead * 36e5)}: hollow arrows, made from the radar’s last 30 days.${sure != null ? ` Uphill vs downhill was right ${sure}% of the time this far out.` : ''}`, 5200, 'under'); }
   else toast('Current now: what the radar measured.', 2400, 'under'); };
-$('#curDepth').onclick = $('#curPick').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; curAhead = 0;
+$('#curDepth').onclick = $('#curPick').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; curAhead = 0; cpFold(450);
   S.curDepth = +b.dataset.depth; if (S.cur === 'off') S.cur = S.curLast || 'now'; apply(); legend();
   toast(S.curDepth ? `Current at ${S.curDepth} ft: NOAA’s ocean model (hollow arrows), not a measurement. Tap the water to compare depths.` : 'Current at the surface: HF radar where it reaches.', 4000); };
 $('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; if (S.cur !== 'off') S.curLast = S.cur; apply();
@@ -2658,7 +2669,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     if (near) { sc += Math.min(1, near * .25); why.push(`you’ve logged ${near} here`); }
     if (c.mine) sc += .2;
     if (c.chart) { sc -= .15; why.push('on NOAA’s chart'); }   // a named spot or one of their own marks wins a tie
-    if (inMexico(ll)) why.push('🇲🇽 Mexican waters: license and boat permit needed');
+    if (inMexico(ll)) why.unshift('🇲🇽 Mexican waters: license and boat permit needed');   // first: the list shows three reasons, and this one must never be cut
     out.push({ ...c, ll, nm, t, cd, sc: sc - nm / x.range * .4, why });
   }
   if (F.pel && x.brk && x.temp) {   // open-water fish: the best stretch of temperature break within range is a spot of its own
@@ -3467,6 +3478,9 @@ const TIDE_ST = [['9410580', 'Newport Bay Entrance', 33.6033, -117.883], ['TWC04
   ['TWC0413', 'Quivira Basin, Mission Bay', 32.7667, -117.2333], ['TWC0405', 'Point Loma', 32.6667, -117.2333], ['9410120', 'Imperial Beach', 32.5783, -117.135],
   ['9410079', 'Avalon, Catalina', 33.345, -118.325], ['9410092', 'Catalina Harbor', 33.4317, -118.503], ['9410032', 'Wilson Cove, San Clemente Island', 33.005, -118.557],
   ['TWC0463', 'Santa Barbara Island', 33.4833, -119.0333], ['9410068', 'San Nicolas Island', 33.2667, -119.497], ['9410660', 'Los Angeles Outer Harbor', 33.72, -118.272],
+  // the wider chart (v0.18): Santa Monica Bay, the Santa Barbara Channel and the northern islands
+  ['9410840', 'Santa Monica', 34.0083, -118.5], ['9411065', 'Port Hueneme', 34.1483, -119.203], ['9411340', 'Santa Barbara', 34.4046, -119.6925],
+  ['9410971', 'Prisoners Harbor, Santa Cruz Island', 34.02, -119.683], ['9410962', 'Bechers Bay, Santa Rosa Island', 34.0083, -120.047], ['9410988', 'Cuyler Harbor, San Miguel Island', 34.0567, -120.355],
   ['TWC0403', 'Ensenada, Todos Santos Bay', 31.85, -116.6333],
   // Baja (v0.16): NOAA's prediction stations down there. None at Cabo, Cedros or Turtle Bay: a catch over 75 nm from every station gets no tide
   ['TWC0401', 'Isla Guadalupe', 28.8833, -116.3], ['TWC0399', 'San Carlos, Bahía Magdalena', 24.7833, -112.1167], ['TWC0397', 'La Paz', 24.167, -110.35],

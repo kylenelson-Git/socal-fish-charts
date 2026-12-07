@@ -1,6 +1,7 @@
-"""Shared settings for the chart: Newport and Catalina south to Isla San Martín, out to Tanner and Cortes Banks."""
+"""Shared settings for the chart: Point Conception and the Santa Barbara Channel south to Isla San Martín, out past San Miguel,
+San Nicolas, Tanner and Cortes Banks (v0.18; before it, Newport south, and west only to 119.6 W)."""
 import math, numpy as np
-LON0, LAT0, LON1, LAT1, RES = -119.60, 30.30, -115.80, 33.62, 0.01   # Tanner and Cortes to the coast, Newport south to San Martín Island
+LON0, LAT0, LON1, LAT1, RES = -120.60, 30.30, -115.80, 34.50, 0.01   # San Miguel Island and Point Conception to the coast, the Santa Barbara Channel south to San Martín Island
 NX = int(round((LON1 - LON0) / RES)) + 1; NY = int(round((LAT1 - LAT0) / RES)) + 1
 lons = np.round(LON0 + np.arange(NX) * RES, 4); lats = np.round(LAT0 + np.arange(NY) * RES, 4)
 LON, LAT = np.meshgrid(lons, lats)

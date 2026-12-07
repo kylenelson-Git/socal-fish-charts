@@ -22,7 +22,7 @@ from model_currents import BASE, LAT0, LON0, DLAT, DLON, NY, NX, H, get, latest_
 
 DEPTHS = [(50, 15.0), (100, 30.0), (200, 60.0)]   # feet shown, model depth used (m): 15 m = 49 ft, 30 m = 98 ft, 60 m = 197 ft
 LEVELS = [0.0, 1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0]   # the file's first 17 depths (m)
-J0, J1, I0, I1 = 282, 398, 621, 755     # rows/columns of the 0.04 degree grid around the map (29.7-34.3 N, 120.5-115.2 W)
+J0, J1, I0, I1 = 282, 405, 612, 755     # rows/columns of the 0.04 degree grid around the map (29.7-34.6 N, 120.9-115.2 W; v0.18 wider)
 GLAT0, GLON0, GSTEP = 18.42, -145.38, 0.04
 
 

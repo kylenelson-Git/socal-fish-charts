@@ -43,13 +43,20 @@ check("dropped_connection_codes", set(fetch.DROPPED) >= {18, 52, 56})
 # a good download: remembered, and the old copy is dropped
 st = {}; blend("in/m_mur.csv"); blend("in/m_mur.last")
 ok = fetch.settle("m_mur", {"m_mur": {"ok": True}}, st)
-check("good_download_recorded", ok and st["m_mur"]["good"] == fetch.iso() and st["m_mur"]["fails"] == 0 and not os.path.exists("in/m_mur.last"), st)
+BOX = [fetch.LON0, fetch.LAT0, fetch.LON1, fetch.LAT1]
+check("good_download_recorded", ok and st["m_mur"]["good"] == fetch.iso() and st["m_mur"]["fails"] == 0 and st["m_mur"].get("box") == BOX and not os.path.exists("in/m_mur.last"), st)
 
 # a failed download with a young last good copy: that copy is used, and says so
-os.remove("in/m_mur.csv"); blend("in/m_mur.last"); st = {"m_mur": {"good": ago(20), "fails": 0}}
+os.remove("in/m_mur.csv"); blend("in/m_mur.last"); st = {"m_mur": {"good": ago(20), "fails": 0, "box": BOX}}
 rep = {"m_mur": {"ok": False, "errors": [{"url": "u", "curl": "curl: (56) Recv failure", "unknown": False}], "unknown": False}}
 ok = fetch.settle("m_mur", rep, st)
 check("last_good_copy_used", ok and rep["m_mur"].get("stale") and rep["m_mur"]["from"] == ago(20) and os.path.exists("in/m_mur.csv") and not os.path.exists("in/m_mur.last") and st["m_mur"]["good"] == ago(20) and st["m_mur"]["fails"] == 1, (rep, st))
+
+# saved for another chart box (v0.18 widened it): not used, however young
+os.replace("in/m_mur.csv", "in/m_mur.keep"); blend("in/m_mur.last"); st = {"m_mur": {"good": ago(5), "fails": 0, "box": [-119.6, 30.3, -115.8, 33.62]}}
+rep = {"m_mur": {"ok": False, "errors": [], "unknown": False}}
+check("copy_for_another_box_not_used", not fetch.settle("m_mur", rep, st) and not os.path.exists("in/m_mur.csv") and not os.path.exists("in/m_mur.last"), (rep, st))
+os.replace("in/m_mur.keep", "in/m_mur.csv")
 
 # too old: not used
 os.remove("in/m_mur.csv"); blend("in/m_mur.last"); st = {"m_mur": {"good": ago(100)}}

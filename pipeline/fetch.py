@@ -138,14 +138,16 @@ def settle(name, report, status):
     """After the download attempts for one feed: note the result in the status, and when the download failed, fall back to the
     feed's last good copy (kept as in/NAME.last) if there is one and it isn't too old. Never to another product."""
     st, r, last = status.setdefault(name, {}), report.get(name, {}), f"in/{name}.last"
+    box = [LON0, LAT0, LON1, LAT1]   # a copy saved for another chart box (v0.18 widened it) can't stand in: it doesn't cover this one
     if r.get("ok"):
-        st.update(good=iso(), fails=0, unknownSince=None); st.pop("error", None)
+        st.update(good=iso(), fails=0, unknownSince=None, box=box); st.pop("error", None)
         if os.path.exists(last): os.remove(last)
         return True
     st["fails"] = st.get("fails", 0) + 1; st["tried"] = iso()
     if r.get("unknown"): st["unknownSince"] = st.get("unknownSince") or iso()
     errs = r.get("errors") or []; st["error"] = (str(errs[-1].get("curl") or errs[-1].get("check") or "")[-160:] if errs and isinstance(errs[-1], dict) else str(errs[-1])[-160:] if errs else "no answer")
     age = hours_since(st.get("good"))
+    if os.path.exists(last) and st.get("box") != box: os.remove(last); print(f"{name}: the last good copy is for another chart box, so it can't stand in")
     if os.path.exists(last) and age is not None and age <= MAX_AGE_H.get(name, 72):
         ok, info = check(name, last)
         if ok:

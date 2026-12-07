@@ -62,7 +62,7 @@ async def run():
             widths[w] = widths.get(w, 0) + 1
         out["relief_tiles_by_width"] = widths
         z12 = [u for u in relief if abs(float(re.search(r"bbox=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),", u).group(3)) - float(re.search(r"bbox=(-?[\d.]+),", u).group(1)) - 9783.9) < 1]
-        check("z12_only_some", 200 < len(z12) < 3306 and widths.get(313086) == 4 and widths.get(19568, 0) > 500, (len(z12), widths))
+        check("z12_only_some", 200 < len(z12) < 3306 and widths.get(313086) == 6 and widths.get(19568, 0) > 500, (len(z12), widths))   # (v0.18: the wider chart takes 6 zoom-7 tiles)
         has = lambda lat, lon: any(xmin12(lat, lon) in u and ymax12(lat) in u for u in z12)
         check("deep_basin_skipped", not has(32.55, -118.05))
         check("point_loma_kelp_in", has(32.68, -117.27))

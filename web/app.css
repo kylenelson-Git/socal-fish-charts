@@ -822,6 +822,11 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 
 /* ---------- v0.15: the current forecast ---------- */
 .curpick .cprow { display: flex; gap: 4px; overflow-x: auto; } .curpick .cprow[hidden] { display: none; }
+/* v0.18: folded to one small pill ("Now", "+12 h", "Now · 50 ft") until it's tapped; a pick or a tap on the map folds it again */
+.curpick:not(.open) { padding: 0; background: none; box-shadow: none; }
+.curpick:not(.open) .cprow { display: none; }
+.curpick.open .cpmini { display: none; }
+.curpick button.cpmini { min-height: 34px; padding: 0 12px; border-color: var(--navy); background: var(--navy); color: #fff; box-shadow: var(--shadow); font-variant-numeric: tabular-nums; }
 .fcbox { margin-top: 8px; }
 .fcrow { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
 .fcc { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 5px 1px 4px; border-radius: 9px; background: var(--chip); text-align: center; min-width: 0; }

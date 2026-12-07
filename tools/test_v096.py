@@ -48,7 +48,11 @@ async def run():
         await pg.evaluate("document.querySelector('#btnCur').click()"); await pg.wait_for_timeout(1500)
         k1 = await pg.evaluate(PICK); out["pick_on"] = k1
         check("switch_beside_the_button", k1["shown"] and k1["n"] == 4 and k1["right"] <= k1["btnLeft"] and k1["dy"] < 6 and k1["left"] >= 0 and k1["on"] == ["0"], k1)
-        await pg.evaluate("document.querySelector('#curPick [data-depth=\"100\"]').click()"); await pg.wait_for_timeout(1500)
+        FOLD = "(() => { const p = document.querySelector('#curPick'), m = document.querySelector('#cpMini'); return { open: p.classList.contains('open'), rows: [...p.querySelectorAll('.cprow')].some(r => getComputedStyle(r).display !== 'none'), pill: getComputedStyle(m).display !== 'none' ? m.textContent : '' }; })()"
+        f0 = await pg.evaluate(FOLD); check("folded_to_a_pill", not f0["open"] and not f0["rows"] and f0["pill"].startswith("Now"), f0)   # v0.18
+        await pg.click("#cpMini"); await pg.wait_for_timeout(300); f1 = await pg.evaluate(FOLD); check("pill_opens_the_rows", f1["open"] and f1["rows"] and not f1["pill"], f1)
+        await pg.click('#curPick [data-depth="100"]'); await pg.wait_for_timeout(1500)
+        f2 = await pg.evaluate(FOLD); check("a_pick_folds_it_and_says_so", not f2["open"] and not f2["rows"] and "100 ft" in f2["pill"], f2)
         st = await pg.evaluate("({ d: sfcT.S.curDepth, pick: [...document.querySelectorAll('#curPick button[data-depth].on')].map(x => x.dataset.depth), layers: [...document.querySelectorAll('#curDepth button.on')].map(x => x.dataset.depth), key: (document.querySelector('.lg.cur') || {}).textContent || '' })")
         out["pick_100"] = st; check("picking_100_switches_everything", st["d"] == 100 and st["pick"] == ["100"] and st["layers"] == ["100"] and "100 ft" in st["key"], st)
         # a tap readout: the switch steps aside, and the readout names the radar

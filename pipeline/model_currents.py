@@ -22,8 +22,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from currents import pack, UPHILL, OUT  # noqa: E402
 
 BASE = "https://opendap.co-ops.nos.noaa.gov/thredds/dodsC/NOAA/WCOFS/MODELS"
-E0, E1, X0, X1, ST = 172, 356, 198, 346, 2          # model cells covering the map (29.9-34.1 N, 120.3-115.4 W), every other one
-LAT0, LON0, DLAT, DLON, NY, NX = 29.85, -120.35, 0.05, 0.0625, 87, 81
+E0, E1, X0, X1, ST = 172, 372, 194, 346, 2          # model cells covering the map (29.9-34.5 N, 120.8-115.4 W), every other one
+LAT0, LON0, DLAT, DLON, NY, NX = 29.85, -120.85, 0.05, 0.0625, 95, 89   # to 34.55 N, 115.35 W (v0.18: the Santa Barbara Channel and San Miguel)
 WEST = -118.3   # model arrows only out here: the outer waters and banks (Cortes, Tanner, the islands' far sides). Closer in, a check
                 # on Dec 5, 2026 had the model matching the radar's uphill/downhill only 45% of the time, worse than a coin toss.
 H = dt.timedelta(hours=1)
