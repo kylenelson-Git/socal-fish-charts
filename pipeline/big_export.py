@@ -1,4 +1,5 @@
 """Write site/data.json for the big chart. Big arrays are packed as base64 int16/uint8 strings ("i16:..."/"u8:...")."""
+import warnings
 import json, math, os, base64, pickle, numpy as np, matplotlib
 matplotlib.use("Agg"); import matplotlib.pyplot as plt
 from scipy.ndimage import gaussian_filter, distance_transform_edt
@@ -75,7 +76,8 @@ out["land"] = base["land"]; out["rings"] = base["rings"]; out["contFm"] = base["
 out["depth"] = i16(np.clip(depth, 0, 32000).ravel()); out["sea"] = u8(sea.ravel())
 # ---------- summary ----------
 m = (cntS >= REP_S) & OFF
-gm = np.nanmean(np.where(np.array([~np.isnan(SC[k]) for k in range(nS)]), np.array(gS), np.nan), axis=0)
+with warnings.catch_warnings():   # cells no sharp map saw clear come out NaN, quietly
+    warnings.simplefilter("ignore", RuntimeWarning); gm = np.nanmean(np.where(np.array([~np.isnan(SC[k]) for k in range(nS)]), np.array(gS), np.nan), axis=0)
 if m.any():
     i, j = np.unravel_index(np.nanargmax(np.where(m, gm, -1)), m.shape)
     out["edge"] = {"lat": round(float(lats[i]), 3), "lon": round(float(lons[j]), 3), "days": int(cntS[i, j]), "of": nS, "off": round(float(ds[i, j]), 1)}
