@@ -32,3 +32,4 @@ web/data/history.json
 web/data/status.json
 pipeline/build_failed
 pipeline/gate_kept_app
+*.bin.tmp

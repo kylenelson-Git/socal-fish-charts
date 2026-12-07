@@ -6,7 +6,7 @@
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v091.py http://127.0.0.1:8796/
 """
-import asyncio, base64, json, math, os, sys, pathlib
+import asyncio, re, base64, json, math, os, sys, pathlib
 import numpy as np
 from PIL import Image
 ROOT = pathlib.Path(__file__).resolve().parent.parent; WEB = ROOT / "web"
@@ -78,7 +78,7 @@ async def run():
     check("no_page_errors", not errs, errs)
 asyncio.run(run())
 src = (WEB / "app.js").read_text()
-check("offline_saves_carry_rock", "out.push(...rockJobs(b, z));" in src and "add([rockUrl(+z, x, y), 'rock'])" in src and "jobs.push(...rockJobs(b, z));" in src and "rock: 3 }" in src)
+check("offline_saves_carry_rock", "out.push(...rockJobs(b, z));" in src and "add([rockUrl(+z, x, y), 'rock'])" in src and "jobs.push(...rockJobs(b, z));" in src and re.search(r"rock: 3[ ,}]", src) is not None)
 check("texture_steps_aside_in_state_waters", "if (Rs && !(CV && CV[(sy | 0) * 256 + (sx | 0)]))" in src)
 print(json.dumps(out, indent=1, ensure_ascii=False))
 print("\nALL PASSED" if not fails else f"\nFAILED: {fails}")

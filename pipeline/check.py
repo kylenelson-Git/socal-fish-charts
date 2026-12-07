@@ -54,7 +54,9 @@ def check_currents(d, live=False):
         if hours_old(g["nowEnd"]) > (48 if live or g.get("reused") else 12): bad.append(f"{g['name']} newest hour is {g['nowEnd']}")
     if sum(g.get("cellsNow", 0) for g in d["grids"] if not g.get("model")) < 50: bad.append("fewer than 50 radar cells")
     for g in d["grids"]:
-        if g.get("model") and not (g.get("west", 0) < -118 and g.get("cellsNow", 0) > 500): bad.append("model grid looks wrong")
+        if g.get("depthFt"):   # model currents below the surface (model_depth.py): whole map, so no "west" line
+            if not (g.get("cellsNow", 0) > 1000 and g.get("cellsDay", 0) > 1000): bad.append(f"{g['name']} grid looks wrong")
+        elif g.get("model") and not (g.get("west", 0) < -118 and g.get("cellsNow", 0) > 500): bad.append("model grid looks wrong")
     return bad
 
 

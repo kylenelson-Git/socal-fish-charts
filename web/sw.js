@@ -1,8 +1,8 @@
 /* Offline support: app shell cached on install, map and depth tiles cached as you look at them (or when you tap Save offline).
    Tiles are fetched with CORS, so the cache stores real responses (opaque ones count as megabytes each against storage). */
-const SHELL = 'sfc-shell-v41', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', MAX_TILES = 4000;   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
+const SHELL = 'sfc-shell-v42', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', MAX_TILES = 4000;   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'depth.js', 'native.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'data/spots.json', 'data/app.json', 'data/mpa.json', 'data/structure.json', 'data/blocks.json', 'data/places.json', 'data/rock.json', 'privacy.html'];
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'data/spots.json', 'data/app.json', 'data/mpa.json', 'data/structure.json', 'data/blocks.json', 'data/places.json', 'data/rock.json', 'data/usgs.json', 'privacy.html'];
 const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nationalmap.gov', 'ibasemaps-api.arcgis.com'];
 
 // install fetches every file fresh from the server (cache: 'reload'), so a new version never picks up old copies from the browser's HTTP cache
@@ -24,7 +24,7 @@ let puts = 0;
 self.addEventListener('fetch', e => {
   const req = e.request; if (req.method !== 'GET') return;
   const u = new URL(req.url);
-  if (TILE_HOSTS.includes(u.hostname)) {
+  if (TILE_HOSTS.includes(u.hostname) || (u.origin === location.origin && u.pathname.includes('/tiles/usgs/'))) {   // the app's own depth tiles live with the map tiles
     if (u.pathname.endsWith('/identify')) return;                     // depth lookups need the network
     e.respondWith((async () => {
       const c = await caches.open(TILES);

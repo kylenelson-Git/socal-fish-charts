@@ -64,7 +64,7 @@ async def run():
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1500)
-        check("version", await pg.evaluate("document.body.innerText.includes('0.9.4') || [...document.querySelectorAll('*')].some(e => e.children.length === 0 && /0\\.9\\.4/.test(e.textContent))"))
+        check("version", await pg.evaluate("[...document.querySelectorAll('*')].some(e => e.children.length === 0 && /0\\.9\\.([4-9]|\\d\\d)|0\\.(1\\d|[1-9]\\d)\\./.test(e.textContent))"))   # this release or a later one
 
         # ----- the slimmer closed panel -----
         G = """() => { const r = k => { const e = document.querySelector(k); return e ? e.getBoundingClientRect() : null; }, s = r('#sheet'), t = r('#sheet .tabs');

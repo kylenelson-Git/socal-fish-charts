@@ -1,6 +1,6 @@
 # Rebuilds the water data from NOAA every 2 hours, around the clock, and publishes the app to GitHub Pages:
 #   satellite temperature and water color (picked up within 2 hours of NOAA posting each new day),
-#   buoy temperatures, HF-radar surface currents (NOAA's WCOFS model past the radar's reach), the latest waves and wind, the NWS wind/seas forecast grid and the bait barges' report.
+#   buoy temperatures, HF-radar surface currents (NOAA's WCOFS model past the radar's reach, and at 50, 100 and 200 ft), the latest waves and wind, the NWS wind/seas forecast grid and the bait barges' report.
 # Generated data is published with the site, not committed, so the repository doesn't grow.
 # If NASA's and NOAA's temperature blends both fail, Europe's (the Met Office's OSTIA via E.U. Copernicus Marine) fills in,
 # using the COPERNICUSMARINE_SERVICE_USERNAME / _PASSWORD repository secrets (copernicus-check.yml tests it weekly).
@@ -84,6 +84,7 @@ jobs:
         run: |
           timeout 420 python3 currents.py || echo "::warning::No current data this run"
           timeout 300 python3 model_currents.py || echo "::warning::No model currents for the outer waters this run"
+          timeout 240 python3 model_depth.py || echo "::warning::No model currents below the surface this run"
           timeout 420 python3 now.py || echo "::warning::No buoy readings this run"
           timeout 300 python3 wind.py || echo "::warning::No wind forecast this run"
           timeout 120 python3 bait.py || echo "::warning::No bait report this run"

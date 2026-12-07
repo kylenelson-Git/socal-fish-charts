@@ -1,7 +1,10 @@
 /* SoCal Fish Charts — depth tiles from the NOAA NCEI depth mosaic (no libraries).
    Each map tile asks NOAA for a 258×258 grid of 16-bit integers: depth in quarter-meters,
    with one extra sample on every side so contour lines join up across tile edges.
-   NOAA sends a small LZW-compressed TIFF (about 70 KB), decoded here. */
+   NOAA sends a small LZW-compressed TIFF (about 70 KB), decoded here.
+   Near shore in U.S. waters (to about 400 ft), zoom 14 and closer use the app's own tiles instead (tiles/usgs, listed in
+   data/usgs.json): the USGS 1 m Southern California survey model blended with NOAA's mosaic (pipeline/usgs_depth.py),
+   the same 258×258 grid, about 10 KB each. Zoom 16 is made from the zoom-15 tile. Any problem with one: NOAA's tile instead. */
 (() => {
 'use strict';
 const SCALE = 4;                 // NOAA multiplies meters by 4 before rounding to 16-bit integers (quarter-meter steps)
@@ -84,8 +87,58 @@ function readTiff(buf) {
   return { w: W, h: H, data: out };
 }
 
+// ---------- the app's own tiles (USGS + NOAA blend): "SFD1", then a zlib stream of 16-bit differences ----------
+// Each sample minus the one to its left; a row's first sample minus the first of the row above; 16-bit wrap-around.
+let U14 = null, U15 = null; const SRC = new Set();   // tiles built (zoom 14 and 15, "x/y"); grids in the cache that came from them
+function setUsgs(ix) {
+  if (!ix || !Array.isArray(ix.tiles) || typeof DecompressionStream === 'undefined') return false;   // older phones: NOAA's tiles
+  const a = new Set(), b = new Set();
+  for (const [x, y, kids, has14] of ix.tiles) { if (has14) a.add(x + '/' + y); for (let k = 0; k < 4; k++) if (kids >> k & 1) b.add((2 * x + (k & 1)) + '/' + (2 * y + (k >> 1))); }
+  U14 = a; U15 = b;
+  for (const k of [...cache.keys()]) { const [z, x, y] = k.split('/').map(Number); if (usgsOf(z, x, y)) cache.delete(k); }   // NOAA copies loaded before the list came
+  return true;
+}
+// the app tile that holds this map tile's grid: [z, x, y], or null where NOAA's is used
+function usgsOf(z, x, y) {
+  if (!U15) return null;
+  if (z === 14) return U14.has(x + '/' + y) ? [14, x, y] : null;
+  if (z === 15) return U15.has(x + '/' + y) ? [15, x, y] : null;
+  if (z === 16) return U15.has((x >> 1) + '/' + (y >> 1)) ? [15, x >> 1, y >> 1] : null;
+  return null;
+}
+const usgsUrl = (z, x, y) => new URL(`tiles/usgs/${z}/${x}/${y}.bin`, document.baseURI).href;   // absolute, like NOAA's: the offline caches compare full addresses
+async function readSfd(buf) {
+  const b = new Uint8Array(buf);
+  if (b.length < 8 || b[0] !== 83 || b[1] !== 70 || b[2] !== 68 || b[3] !== 49) throw new Error('not a depth tile');
+  const raw = new Uint8Array(await new Response(new Blob([b.subarray(4)]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+  if (raw.length !== M * M * 2) throw new Error('unexpected size');
+  const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength), out = new Int16Array(M * M);
+  let first = 0;
+  for (let j = 0; j < M; j++) {
+    first = (first + dv.getInt16(j * M * 2, true)) << 16 >> 16; let acc = first; out[j * M] = acc;
+    for (let i = 1; i < M; i++) { acc = (acc + dv.getInt16((j * M + i) * 2, true)) << 16 >> 16; out[j * M + i] = acc; }
+  }
+  return out;
+}
+// a zoom-16 grid from the quarter (qx, qy) of its zoom-15 parent, bilinear; next to missing data, the nearest sample
+function upsample(p, qx, qy) {
+  const out = new Int16Array(M * M);
+  for (let j = 0; j < M; j++) {
+    const fy = qy * 128 + (j - PAD + .5) / 2 + PAD - .5, j0 = Math.max(0, Math.min(M - 2, Math.floor(fy))), ty = Math.min(1, Math.max(0, fy - j0));
+    for (let i = 0; i < M; i++) {
+      const fx = qx * 128 + (i - PAD + .5) / 2 + PAD - .5, i0 = Math.max(0, Math.min(M - 2, Math.floor(fx))), tx = Math.min(1, Math.max(0, fx - i0));
+      const k = j0 * M + i0, a = p[k], b = p[k + 1], c = p[k + M], d = p[k + M + 1];
+      out[j * M + i] = a === NODATA || b === NODATA || c === NODATA || d === NODATA ? (ty < .5 ? (tx < .5 ? a : b) : (tx < .5 ? c : d))
+        : Math.round((a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty);
+    }
+  }
+  return out;
+}
+let usgsErrs = 0;
+
 // ---------- tiles ----------
-function tileUrl(z, x, y) {
+function tileUrl(z, x, y) { const u = usgsOf(z, x, y); return u ? usgsUrl(u[0], u[1], u[2]) : noaaUrl(z, x, y); }
+function noaaUrl(z, x, y) {
   const W = 2 * Math.PI * 6378137, ts = W / 2 ** z, px = ts / N;
   const xmin = -W / 2 + x * ts - PAD * px, ymax = W / 2 - y * ts + PAD * px;
   return `${BASE}?bbox=${xmin.toFixed(2)},${(ymax - ts - 2 * PAD * px).toFixed(2)},${(xmin + ts + 2 * PAD * px).toFixed(2)},${ymax.toFixed(2)}`
@@ -93,16 +146,24 @@ function tileUrl(z, x, y) {
     + `&noData=${NODATA}&renderingRule=${RR}&f=image`;
 }
 const cache = new Map(), pending = new Map(), MAXC = 90;
+function noaa(z, x, y) {
+  return fetch(noaaUrl(z, x, y)).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+    .then(buf => { const t = readTiff(buf); if (t.w !== M || t.h !== M) throw new Error('unexpected size'); return t.data; });
+}
 function get(z, x, y) {
   const k = z + '/' + x + '/' + y;
   if (cache.has(k)) { const v = cache.get(k); cache.delete(k); cache.set(k, v); return Promise.resolve(v); }
   if (pending.has(k)) return pending.get(k);
-  const p = fetch(tileUrl(z, x, y)).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
-    .then(buf => { const t = readTiff(buf); if (t.w !== M || t.h !== M) throw new Error('unexpected size');
-      cache.set(k, t.data); while (cache.size > MAXC) cache.delete(cache.keys().next().value); return t.data; })
+  const u = usgsOf(z, x, y);
+  let from = !!u;
+  const mine = !u ? null : z === 16 ? get(15, x >> 1, y >> 1).then(g => { if (!SRC.has(15 + '/' + (x >> 1) + '/' + (y >> 1))) throw new Error('parent from NOAA'); return upsample(g, x & 1, y & 1); })
+    : fetch(usgsUrl(u[0], u[1], u[2])).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then(readSfd);
+  const p = (mine ? mine.catch(e => { from = false; if (usgsErrs++ < 3) console.warn('depth tile ' + k + ': ' + e.message + ', using NOAA'); return noaa(z, x, y); }) : noaa(z, x, y))
+    .then(g => { cache.set(k, g); if (from) SRC.add(k); else SRC.delete(k); while (cache.size > MAXC) { const old = cache.keys().next().value; cache.delete(old); SRC.delete(old); } return g; })
     .finally(() => pending.delete(k));
   pending.set(k, p); return p;
 }
+const isUsgs = (z, x, y) => SRC.has(z + '/' + x + '/' + y);   // this cached grid came from the app's own tiles
 const peek = (z, x, y) => cache.get(z + '/' + x + '/' + y) || null;
 
 // depth in feet (positive down; negative = land) at fractional pixel (px, py) inside tile, 0..256
@@ -240,5 +301,20 @@ function highSpots(E, W, H, o) {
   return kept;
 }
 
-window.SFCDepth = { get, peek, sample, contours, roughness, slope, highSpots, tileUrl, readTiff, lzw, SCALE, FT, NODATA, N, PAD, M };
+// ---------- shaded relief from a grid (for the app's own tiles; the same light as NOAA's Sharp relief) ----------
+// Horn's method, sun from the northwest 45° up, heights exaggerated zf times; 0 = full shadow, 1 = facing the sun.
+// NaN on land and where data are missing. pxM = meters per pixel.
+function shade(g, pxM, zf = 10) {
+  const out = new Float32Array(N * N), k = zf / (8 * pxM * SCALE), zen = Math.PI / 4, az = (360 - 315 + 90) * Math.PI / 180, cz = Math.cos(zen), sz = Math.sin(zen);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const c = (y + PAD) * M + x + PAD;
+    const a = g[c - M - 1], b = g[c - M], cc = g[c - M + 1], d = g[c - 1], f = g[c + 1], gg = g[c + M - 1], h = g[c + M], i = g[c + M + 1];
+    if (g[c] >= 0 || a === NODATA || b === NODATA || cc === NODATA || d === NODATA || f === NODATA || gg === NODATA || h === NODATA || i === NODATA || g[c] === NODATA) { out[y * N + x] = NaN; continue; }
+    const dx = ((cc + 2 * f + i) - (a + 2 * d + gg)) * k, dy = ((gg + 2 * h + i) - (a + 2 * b + cc)) * k;
+    const sl = Math.atan(Math.sqrt(dx * dx + dy * dy)), asp = Math.atan2(dy, -dx);
+    out[y * N + x] = Math.max(0, cz * Math.cos(sl) + sz * Math.sin(sl) * Math.cos(az - asp));
+  }
+  return out;
+}
+window.SFCDepth = { get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, lzw, setUsgs, usgsOf, isUsgs, SCALE, FT, NODATA, N, PAD, M };
 })();

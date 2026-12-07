@@ -636,6 +636,32 @@
    "src": "NOAA chart named area (center)",
    "approx": true,
    "private": false
+  },
+  {
+   "id": "sdsouthbay",
+   "g": null,
+   "n": "San Diego Bay: South Bay flats",
+   "s": "South Bay flats",
+   "lat": 32.62,
+   "lon": -117.12,
+   "dep": "≈2–10 ft",
+   "note": "Shallow eelgrass and mud flats: spotted bay bass, halibut and California bonefish. Mind the posted wildlife-refuge areas and no-wake zones.",
+   "src": "General area from public bay fishing reports; depth from the USGS 1 m survey",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "fiestabay",
+   "g": null,
+   "n": "Mission Bay: Fiesta Bay",
+   "s": "Fiesta Bay",
+   "lat": 32.783,
+   "lon": -117.222,
+   "dep": "≈5–15 ft",
+   "note": "Grass flats and channel edges around Fiesta Island: spotted bay bass, halibut and the odd bonefish.",
+   "src": "General area from public bay fishing reports; depth from the USGS 1 m survey",
+   "approx": true,
+   "private": false
   }
  ],
  "ports": [

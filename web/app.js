@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.4';
+const VERSION = '0.9.5';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -55,6 +55,9 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('sfc.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { if (v == null) localStorage.removeItem('sfc.' + k); else localStorage.setItem('sfc.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
 };
+// Bait barges: a small purse seiner (the boats that net the live bait), drawn for this app
+const BAIT_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2.6 28 24.2" aria-hidden="true"><path d="M8.6 15.2 L19.8 4.6" stroke="#0b2239" stroke-width="1.5" stroke-linecap="round"/><path d="M20.4 11.6 V3.6 M18.6 5.6 H22.2" stroke="#0b2239" stroke-width="1.3" stroke-linecap="round"/><rect x="16.8" y="10.6" width="9.4" height="1.6" rx=".5" fill="#0b2239"/><rect x="17.4" y="12" width="8.2" height="6.4" fill="#fff" stroke="#0b2239" stroke-width="1.1"/><path d="M18.6 13.4h1.7v1.7h-1.7zM21.1 13.4h1.7v1.7h-1.7zM23.5 13.4h1.4v1.7h-1.4z" fill="#0b2239"/><circle cx="8.6" cy="15.6" r="3.7" fill="#6b8aa8" stroke="#0b2239" stroke-width="1.2"/><path d="M8.6 11.9 V19.3 M4.9 15.6 H12.3" stroke="#0b2239" stroke-width=".8"/><circle cx="8.6" cy="15.6" r="1.1" fill="#0b2239"/><path d="M2.6 19.2 L29.4 17.2 L26.8 24.6 Q16 25.8 5.4 24.6 Z" fill="#0b2239"/><path d="M4.6 21.2 L27.6 19.3" stroke="#fff" stroke-width="1" stroke-linecap="round"/></svg>';
+for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
 const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); t.textContent = msg; t.classList.toggle('under', where === 'under'); t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const lab = s => `${MON[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
@@ -124,6 +127,14 @@ const cssRamp = lut => `linear-gradient(90deg, ${[0, 32, 64, 96, 128, 160, 192, 
 // ---------- map ----------
 const map = L.map('map', { zoomControl: false, minZoom: 7, maxZoom: 17, maxBounds: CFG.bounds, maxBoundsViscosity: .7, worldCopyJump: false })
   .setView([CFG.start.lat, CFG.start.lon], CFG.start.z);
+// The map can't wander off the app's area, but the middle of the screen (where the crosshair sits) can reach every edge of it:
+// the limit is the area plus a screen all round, worked out again at each zoom. (A fixed limit stopped the crosshair half
+// a screen short of the top, so zoomed out it couldn't reach Santa Monica Bay.)
+function fitMaxBounds() {
+  const b = L.latLngBounds(CFG.bounds), v = map.getBounds(), h = v.getNorth() - v.getSouth(), w = v.getEast() - v.getWest();   // a whole screen, so zooming out a step still reaches the edge
+  map.setMaxBounds(L.latLngBounds([b.getSouth() - h, b.getWest() - w], [b.getNorth() + h, b.getEast() + w]));
+}
+map.on('zoomend resize', fitMaxBounds); fitMaxBounds();
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', metric: false, imperial: true, maxWidth: 110 }).addTo(map);
 map.attributionControl.setPrefix(false);
@@ -175,7 +186,56 @@ function reliefSync() {   // point the relief layer at the style in use (called 
 // 600 ft (100 fm) and 1,200 ft (200 fm).
 const DSHADE = [[30, 232, 69, 44], [60, 242, 138, 46], [120, 242, 201, 76], [200, 163, 220, 74], [300, 63, 191, 138], [600, 58, 160, 216], [1200, 47, 95, 208], [Infinity, 43, 47, 143]];
 const dShade = d => { for (const b of DSHADE) if (d < b[0]) return [b[1], b[2], b[3], 140]; return null; };
-const relief = new ExportLayer('', { base: CFG.relief, fmt: 'jpg', extra: '&compressionQuality=80&renderingRule=' + RR, pane: 'relief', tileSize: 256, maxZoom: 17, maxNativeZoom: 16, crossOrigin: true, attribution: 'Relief and depths: NOAA NCEI' });
+// Near shore, where the app has its own depth tiles (USGS 1 m survey blended with NOAA; depth.js), the relief picture is
+// redrawn from them, so the shading shows the same reefs and ledges as the contours. Sharp (the Depth colors and Sharp maps) is
+// worked out exactly as NOAA's server draws it (same light, same exaggeration), so it meets NOAA's own tiles without a seam.
+// Blue keeps NOAA's colors and broad shading and gets the finer shading added; land stays NOAA's picture. Any problem: NOAA's.
+const ReliefLayer = ExportLayer.extend({
+  createTile(c, done) {
+    const D = window.SFCDepth;
+    if (!(c.z >= 14 && D && D.usgsOf(c.z, c.x, c.y)) || typeof createImageBitmap !== 'function') return ExportLayer.prototype.createTile.call(this, c, done);
+    const s = this.getTileSize(), t = document.createElement('canvas'); t.width = s.x * DPR; t.height = s.y * DPR;
+    const style = reliefSig;
+    const pic = fetch(this.getTileUrl(c), { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(b => createImageBitmap(b));
+    Promise.all([pic, D.get(c.z, c.x, c.y).catch(() => null)]).then(([bm, g]) => {
+      if (!t.width) { if (bm.close) bm.close(); return done(null, t); }   // Leaflet dropped this tile while it was loading
+      const ctx = t.getContext('2d'); ctx.drawImage(bm, 0, 0, t.width, t.height); if (bm.close) bm.close();
+      if (g && D.isUsgs(c.z, c.x, c.y)) try { reliefDetail(ctx, t.width, g, c, style); } catch (e) { console.error(e); }
+      done(null, t);
+    }).catch(e => done(e, t));
+    return t;
+  },
+});
+function reliefDetail(ctx, W, g, c, style) {
+  const D = window.SFCDepth, N = D.N, lat = map.unproject([(c.x + .5) * 256, (c.y + .5) * 256], c.z).lat;
+  const hs = D.shade(g, pxMeters(c.z, lat)), sharp = style === 'sharp';
+  let hp = null;
+  if (!sharp) {   // the fine shading only: the shade minus its own average over 5 x 5 pixels (two passes; land left out)
+    const S1 = new Float32Array(N * N), C1 = new Float32Array(N * N); hp = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let s1 = 0, c1 = 0; for (let dx = -2; dx <= 2; dx++) { const xx = x + dx; if (xx < 0 || xx >= N) continue; const w = hs[y * N + xx]; if (w === w) { s1 += w; c1++; } } S1[y * N + x] = s1; C1[y * N + x] = c1; }
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const v = hs[y * N + x]; if (!(v === v)) { hp[y * N + x] = NaN; continue; }
+      let s2 = 0, c2 = 0; for (let dy = -2; dy <= 2; dy++) { const yy = y + dy; if (yy < 0 || yy >= N) continue; s2 += S1[yy * N + x]; c2 += C1[yy * N + x]; }
+      hp[y * N + x] = v - s2 / c2;
+    }
+  }
+  const A = sharp ? hs : hp, im = ctx.getImageData(0, 0, W, W), p = im.data, k = N / W;
+  for (let Y = 0; Y < W; Y++) {
+    const fy = Math.min(N - 1.001, Math.max(0, (Y + .5) * k - .5)), y0 = Math.floor(fy), ty = fy - y0, y1 = Math.min(N - 1, y0 + 1);
+    for (let X = 0; X < W; X++) {
+      const fx = Math.min(N - 1.001, Math.max(0, (X + .5) * k - .5)), x0 = Math.floor(fx), tx = fx - x0, x1 = Math.min(N - 1, x0 + 1);
+      const a = A[y0 * N + x0], b = A[y0 * N + x1], cc = A[y1 * N + x0], d = A[y1 * N + x1];
+      let v;
+      if (a === a && b === b && cc === cc && d === d) v = (a * (1 - tx) + b * tx) * (1 - ty) + (cc * (1 - tx) + d * tx) * ty;
+      else { v = ty < .5 ? (tx < .5 ? a : b) : (tx < .5 ? cc : d); if (!(v === v)) continue; }   // the shore: nearest sample, land stays NOAA's
+      const i = (Y * W + X) * 4;
+      if (sharp) { const gr = v * 255; p[i] = gr; p[i + 1] = gr; p[i + 2] = gr; }
+      else { const f = Math.max(.45, Math.min(1.7, 1 + 1.4 * v)); p[i] = Math.min(255, p[i] * f); p[i + 1] = Math.min(255, p[i + 1] * f); p[i + 2] = Math.min(255, p[i + 2] * f); }
+    }
+  }
+  ctx.putImageData(im, 0, 0);
+}
+const relief = new ReliefLayer('', { base: CFG.relief, fmt: 'jpg', extra: '&compressionQuality=80&renderingRule=' + RR, pane: 'relief', tileSize: 256, maxZoom: 17, maxNativeZoom: 16, crossOrigin: true, attribution: 'Relief and depths: NOAA NCEI' });
 const chart = new ExportLayer('', { base: CFG.chart, dpi: true, pane: 'chart', tileSize: 512, maxZoom: 17, maxNativeZoom: 17, crossOrigin: true, attribution: 'Chart: NOAA Office of Coast Survey · not for navigation' });
 // Satellite: aerial photos over the color relief, like Navionics' satellite overlay on land and shallows. Where there's no photo
 // (open water, Mexico: USGS sends white or empty tiles) the white is made see-through, so the blue relief shows instead.
@@ -243,7 +303,7 @@ relief.addTo(map); chart.addTo(map);
 // ---------- state ----------
 const S = Object.assign({ mode: 'gray', tone: 'color', contrast: 1.5, chartOp: .7, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, places: true, crew: true, landPhoto: true, legMini: false, curLast: 'now', wxCur: false }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, places: true, crew: true, landPhoto: true, legMini: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
 const save = () => store.set('state', S);
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }   // v0.7: gray was only ever the default; dark was a choice, so it stays
 let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { spots: [], ports: [] };
@@ -398,6 +458,15 @@ const depthL = new DepthLayer({ pane: 'depth', minZoom: 9, maxZoom: 17, maxNativ
 // covers it is the rock layer and the texture shading steps aside; farther out (the outer banks, Mexico) the texture stays.
 let ROCK = null;
 const rockPx = new Map();   // zoom-14 rock tiles read for the tap readout: "z/x/y" -> 256x256 opacity (null while loading)
+// the app's own near-shore depth tiles (USGS 1 m + NOAA, data/usgs.json; depth.js): once the list is in, the depth and relief
+// tiles that should come from them are drawn again
+async function loadUsgs() {
+  try {
+    const ix = await fetch('data/usgs.json').then(x => { if (!x.ok) throw new Error(x.status); return x.json(); });
+    if (!DL.setUsgs(ix)) return;
+  } catch (e) { return; }
+  depthSig = null; if (map.hasLayer(depthL)) depthL.redraw(); if (map.hasLayer(relief)) relief.redraw(); hsSig = ''; apply();
+}
 async function loadRock() {
   try {
     const r = await fetch('data/rock.json').then(x => { if (!x.ok) throw new Error(x.status); return x.json(); });
@@ -449,6 +518,11 @@ function rockJobs(b, z) {   // the rock tiles over bounds b at zoom z, for savin
   return out;
 }
 // depth in feet at a point (positive down, negative on land); null = no data; undefined = that tile isn't loaded yet
+function depthSrcUsgs(ll) {   // was that depth from the app's own (USGS + NOAA) tiles?
+  const z0 = Math.max(9, Math.min(16, Math.round(map.getZoom())));
+  for (let z = z0; z >= 9; z--) { const p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256); if (DL.peek(z, tx, ty)) return DL.isUsgs(z, tx, ty); }
+  return false;
+}
 function depthAt(ll) {
   const z0 = Math.max(9, Math.min(16, Math.round(map.getZoom())));
   for (let z = z0; z >= 9; z--) {
@@ -466,7 +540,22 @@ const ftText = ft => ft == null ? '—' : ft <= 0 ? 'land or dry' : `${Math.roun
 // ---------- surface current from NOAA/Scripps HF radar (data/currents.json, rebuilt every 2 hours) ----------
 // "now" = newest 3 hours; "day" = 25-hour average. Uphill = up the coast toward LA (about 330°T), downhill = toward Mexico.
 let C = null;
-function setCurrents(c) { C = c; C.G = c.grids.map(g => ({ ...g, NU: unpack(g.nu), NV: unpack(g.nv), DU: unpack(g.du), DV: unpack(g.dv) })); }
+function setCurrents(c) {
+  C = c; const all = c.grids.map(g => ({ ...g, NU: unpack(g.nu), NV: unpack(g.nv), DU: unpack(g.du), DV: unpack(g.dv) }));
+  C.G = all.filter(g => !g.depthFt);                                        // the surface: radar, and the model past its reach
+  C.D = all.filter(g => g.depthFt).sort((a, b) => a.depthFt - b.depthFt);    // NOAA's model at 50, 100 and 200 ft (pipeline/model_depth.py)
+}
+// the depth the arrows show: 0 (the surface) unless a depth is picked and the model has it this run
+const curDepthOn = () => S.curDepth > 0 && C && C.D && C.D.some(g => g.depthFt === S.curDepth) ? S.curDepth : 0;
+// the model's current at a depth here, or null (no model data, or the bottom is shallower than that)
+function curAtDepth(lat, lon, ft, which = 'now') {
+  const g = C && C.D && C.D.find(d => d.depthFt === ft); if (!g) return null;
+  const dm = depth ? depth(lat, lon) : null; if (dm != null && dm * 3.28084 < ft * 1.1) return null;
+  const s = gridSample(g, which, lat, lon); return s ? { ...s, model: true } : null;
+}
+const deepNote = () => { const g = curModel(), a = g && g.qc && g.qc.nAll >= 30 ? g.qc.agreeAll : null;
+  return 'Below the surface nothing measures the current day to day, so these are NOAA’s ocean model (WCOFS), not measurements.'
+    + (a != null ? ` At the surface, where the radar can check it, the same model gets uphill vs downhill right ${Math.round(a * 100)}% of the time.` : ''); };
 function gridSample(g, which, lat, lon) {   // bilinear, skipping empty cells
   const U = which === 'now' ? g.NU : g.DU, V = which === 'now' ? g.NV : g.DV;
   const x = (lon - g.lon0) / g.dlon, y = (lat - g.lat0) / g.dlat;
@@ -534,6 +623,18 @@ const CurLayer = L.GridLayer.extend({
     const cm = curShown(); if (cm === 'off') return t;
     const ctx = t.getContext('2d'); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     const z = c.z, ox = c.x * 256, oy = c.y * 256, nw = map.unproject([ox - 24, oy - 24], z), se = map.unproject([ox + 280, oy + 280], z);
+    const ft = curDepthOn();
+    if (ft) {   // below the surface: the model everywhere the bottom is deeper than this
+      const g = C.D.find(d => d.depthFt === ft), U = cm === 'now' ? g.NU : g.DU, V = cm === 'now' ? g.NV : g.DV, st = z <= 8 ? 3 : z === 9 ? 2 : 1;
+      const i0 = Math.max(0, Math.floor((nw.lng - g.lon0) / g.dlon)), i1 = Math.min(g.nx - 1, Math.ceil((se.lng - g.lon0) / g.dlon));
+      const j0 = Math.max(0, Math.floor((se.lat - g.lat0) / g.dlat)), j1 = Math.min(g.ny - 1, Math.ceil((nw.lat - g.lat0) / g.dlat));
+      for (let j = Math.ceil(j0 / st) * st; j <= j1; j += st) for (let i = Math.ceil(i0 / st) * st; i <= i1; i += st) {
+        const k = j * g.nx + i, lat = g.lat0 + j * g.dlat, lon = g.lon0 + i * g.dlon; if (U[k] === -128) continue;
+        const dm = depth ? depth(lat, lon) : null; if (dm != null && dm * 3.28084 < ft * 1.1) continue;
+        const p = map.project([lat, lon], z); arrow(ctx, p.x - ox, p.y - oy, U[k] / 100, V[k] / 100, true);
+      }
+      return t;
+    }
     const g2 = C.G.find(g => g.name === '2 km'), g6 = C.G.find(g => g.name === '6 km');
     // gap: where a fine cell has no reading, fill from the coarser grid (if it has one there)
     const draw = (g, stride, skip, gap) => {
@@ -589,7 +690,9 @@ function renderCurrent() {
   const now = curDesc(curAt(lat, lon, 'now', 3)), day = curDesc(curAt(lat, lon, 'day', 3));
   $('#curHead').textContent = `Current off ${port.n}`;
   const cls = !now || now.word === 'Slack' || now.word === 'Cross-current' ? '' : now.along > 0 ? 'up' : 'down';
-  $('#curNow').innerHTML = now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">last 3 hours, to ${esc(curWhen())} · 24-hour average: ${esc(day ? curLine(day) : '—')}</span>` : 'No radar reading near this harbor right now.';
+  const deep = C.D && C.D.length ? C.D.map(g => { const d = curDesc(curAtDepth(lat, lon, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean) : [];
+  $('#curNow').innerHTML = (now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">last 3 hours, to ${esc(curWhen())} · 24-hour average: ${esc(day ? curLine(day) : '—')}</span>` : 'No radar reading near this harbor right now.')
+    + (deep.length ? `<br><span class="fine">Below (NOAA’s model, not measured): ${esc(deep.join(' · '))}</span>` : '');
 }
 
 const breaks = L.layerGroup(), iso = L.layerGroup(), fm = L.layerGroup(), spotsL = L.layerGroup(), buoysL = L.layerGroup(), marksL = L.layerGroup();
@@ -659,7 +762,7 @@ function legend() {
   }
   if (S.mpa && !wx && MPAS && MPAS.areas.some(a => a.bb && map.getBounds().intersects(a.bb))) parts.push(`<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no-fishing reserve</div>`);
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
-  if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curShown() === 'now' ? 'now' : '24 h avg'}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
+  if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curDepthOn() ? `at ${curDepthOn()} ft (<b class="hollow">△</b> model) ` : ''}${curShown() === 'now' ? 'now' : '24 h avg'}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() && !curDepthOn() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
   const sc = parts.length && parts[0].startsWith('<div class="sc">');   // folded, a color scale stays: the colors need their numbers
   el.innerHTML = parts.join('') + (parts.length && !(S.legMini && sc) ? `<div class="legtog" aria-hidden="true">${S.legMini ? '▸ tap for the key' : '▾ tap to fold'}</div>` : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini); el.classList.toggle('hassc', !!sc);
@@ -698,11 +801,13 @@ function apply() {
   if (wantDepth && sig !== depthSig) { depthSig = sig; depthL.redraw(); }
   const wantRock = S.hard && !!ROCK && !wx && S.mode !== 'temps';
   if (wantRock && !map.hasLayer(rockL)) rockL.addTo(map); if (!wantRock && map.hasLayer(rockL)) map.removeLayer(rockL);
-  const cm = curShown(), wantCur = cm !== 'off';
-  if (wantCur && !map.hasLayer(curL)) { curL.addTo(map); curSig = cm; }
+  const cm = curShown(), wantCur = cm !== 'off', csig = cm + '@' + curDepthOn();
+  if (wantCur && !map.hasLayer(curL)) { curL.addTo(map); curSig = csig; }
   if (!wantCur && map.hasLayer(curL)) map.removeLayer(curL);
-  if (wantCur && cm !== curSig) { curSig = cm; curL.redraw(); }
+  if (wantCur && csig !== curSig) { curSig = csig; curL.redraw(); }
   $$('#curMode button').forEach(b => b.classList.toggle('on', b.dataset.cur === S.cur));
+  const hasDeep = !!(C && C.D && C.D.length); $('#curDepth').hidden = !hasDeep; $('#curDepthNote').hidden = !hasDeep || !curDepthOn();
+  if (hasDeep) { $$('#curDepth button').forEach(b => b.classList.toggle('on', +b.dataset.depth === curDepthOn())); $('#curDepthNote').textContent = deepNote(); }
   $('#btnCur').classList.toggle('on', wantCur); $('#btnCur').setAttribute('aria-pressed', wantCur ? 'true' : 'false');
   const wantWx = S.mode === 'wind';
   if (wantWx && !map.hasLayer(windL)) windL.addTo(map); if (!wantWx && map.hasLayer(windL)) { map.removeLayer(windL); wxStop(); }
@@ -729,6 +834,8 @@ function apply() {
   wxUI(); botUI(); optsUI(); legend(); save(); hud(); scheduleHighSpots();
 }
 // Limits from CDFW's Southern Region summary (checked Dec 2026); the dated ones switch to a reminder when the season ends.
+// When CDFW posts the 2027 rules, update together: rockRule, sheepRule, verRule, bocRule, lingRule, NO_GF, shelfMin, the FISH legalMin and
+// closed/GF_NEXT on Rockfish, Vermilion rockfish, Bocaccio and Lingcod; and salmonRule/SALMON_SET once the April 2027 salmon seasons are set.
 const inSeason2026 = (d = new Date()) => d <= new Date('2026-12-31T23:59:59-08:00');   // d: the day being fished (the plan can look past New Year)
 const rockRule = d => inSeason2026(d)
   ? 'CDFW, through Dec 31: shelf rockfish (vermilion, bocaccio and others) and lingcod only seaward of the 50 fm boundary line. Nearshore rockfish (gopher, copper, kelp, grass, calico, treefish and others), cabezon and greenlings are closed. The yellow 50 fm line here is a depth contour, not the legal line, which is a set of waypoints.'
@@ -737,6 +844,31 @@ const sheepRule = d => inSeason2026(d)
   ? 'CDFW: 2 fish, 12 in minimum. Open to boat anglers through Dec 31, 2026 (shore anglers and divers year-round).'
   : 'The boat-based sheephead season closed Jan 1. Check CDFW for the reopening date (shore anglers and divers can fish year-round).';
 const CHECK = 'Limits change: check CDFW before keeping fish.';
+// Southern Management Area, Oct 1–Dec 31, 2026: shelf rockfish and lingcod only seaward of the 50 fm line, nearshore closed (CDFW groundfish summary).
+const shelfMin = after => inSeason2026() ? 300 : after;   // where the deep-reef presets start: the 50 fm rule while it's in force, the fish's own depth after
+const GF_NEXT = 'The 2027 rockfish and lingcod rules start Jan 1 and aren’t in the app yet: check CDFW’s groundfish page before you go.';
+const NO_GF = 'Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept, and CDFW requires a descending device for taking rockfish and lingcod from a boat.';
+const LINE50 = 'The yellow 50 fm line here is a depth contour, not the legal line, which is a set of waypoints.';
+const verRule = d => inSeason2026(d) ? `CDFW, through Dec 31: vermilion only seaward of the 50 fm boundary line, and no more than 2 vermilion (sunset rockfish count as vermilion) in the 10-fish rockfish bag. ${LINE50} ${NO_GF}` : GF_NEXT;
+const bocRule = d => inSeason2026(d) ? `CDFW, through Dec 31: bocaccio only seaward of the 50 fm boundary line. They count in the 10-fish rockfish bag, with no separate limit. ${LINE50} ${NO_GF}` : GF_NEXT;
+const lingRule = d => inSeason2026(d) ? `CDFW: 2 lingcod, 22 in minimum. Through Dec 31, boats may keep them only seaward of the 50 fm boundary line. ${LINE50} CDFW requires a descending device for taking rockfish and lingcod from a boat.` : GF_NEXT;
+// ocean salmon: the 2026 season is over; 2027's comes out of the March–April 2027 PFMC meetings
+const SALMON_SET = new Date('2027-04-01T00:00:00-07:00');
+const salmonRule = (d = new Date()) => d < SALMON_SET
+  ? 'CDFW: the 2026 ocean salmon season is over. The 2027 season is set at the March and April 2027 PFMC meetings. In 2026, south of Pigeon Point, it was 2 salmon a day, 20 in minimum, no coho.'
+  : 'CDFW sets ocean salmon seasons every spring: check the open dates and limits before you go. Coho can never be kept.';
+const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
+  bsb: 'CDFW: take is prohibited. Black (giant) sea bass are protected: release every one right away.',
+  coho: 'CDFW: coho (silver) salmon may not be taken or kept anywhere in California. Release them.',
+  bays: 'CDFW: 5 bass combined (spotted bay, calico and barred sand bass, with no more than 4 barred sand bass), 14 in minimum (10 in alternate length).',
+  bonefish: 'CDFW has no bonefish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
+  striper: 'CDFW, south of Point Conception: 2 striped bass, no minimum size (18 in minimum north of it), open all year.',
+  whitefish: 'CDFW: 10 ocean whitefish within the 20-fish general bag, no size limit, open all year at all depths.',
+  trigger: 'CDFW has no triggerfish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
+  barracuda: 'CDFW: 10 barracuda within the 20-fish general bag; 28 in minimum (17 in alternate length).',
+  opah: 'CDFW has no opah rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
+};
+const NO_KEEP = { 'Black sea bass': 'Black (giant) sea bass are protected in California: catch and release only.', 'Coho salmon': 'Coho (silver) salmon can’t be kept anywhere in California: release them.' };
 // lobster season: 6 PM on the Friday before the first Wednesday in October, through the first Wednesday after March 15
 const lobsterRule = () => {
   const now = new Date(), md = d => `${MON[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
@@ -760,8 +892,22 @@ const TIPS = {
   albacore: () => 'Bright water is 60–65°F; the rest is dimmed. Albacore run offshore in cool, clean blue water: look along temperature breaks (pink lines) and current edges, often far outside the islands and around Tanner, Cortes and the outer banks. Troll feathers and cedar plugs at 6–8 kn, then switch to live bait on a stop.\nCDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit. ' + CHECK,
   marlin: () => 'Bright water is 68–75°F; the rest is dimmed. Striped marlin show on warm breaks and around high spots and banks like the 9 Mile, the 43, the 182 and the back sides of Catalina and San Clemente Island, mostly late summer and fall. Watch for birds, bait balls and tailing fish; troll lures at 7–9 kn or pitch live bait to a sighted fish.\nCDFW: 1 marlin per person (striped, blue or black), no size limit; many anglers release them. ' + CHECK,
   wahoo: () => 'Bright water is 72–80°F, the warmest water on the map. Wahoo are rare north of the border except in very warm years; most bite off Baja around islands, high spots and kelp paddies. Troll fast (12–16 kn) on wire leaders: they cut monofilament.\nCDFW has no wahoo-specific rule, so the general limit applies: 10 per person within the 20-fish general bag. South of the border, a Mexican license and Mexican rules apply. ' + CHECK,
+  swordfish: () => 'Green marks bottom 1,000–2,500 ft: the slopes of banks, ridges, seamounts and canyon walls where daytime swordfish feed. By day they hold deep, mostly 700–1,400 ft, so deep-drop a bait to about 650–1,200 ft along those edges (calm days are easiest); at night they come up toward the surface. The local bite runs July through December and peaks in September. Flip to Temps for breaks over the deep edges.\nCDFW: 2 swordfish, no size limit, open all year. ' + CHECK,
   lobster: () => 'Green marks 15–80 ft. Set hoop nets on rocky reef edges, boulder fields and kelp edges (rough, blotchy texture in the relief), and along jetties; most lobster are caught at night.\n' + lobsterRule() + ' ' + CHECK,
-  rockfish: () => 'Green marks 300–600 ft (50–100 fm). Reefs, ridges and high spots stand out as rough texture with hard light and shadow edges.\n' + rockRule(),
+  rockfish: () => `Green marks ${inSeason2026() ? '300–600 ft (50–100 fm)' : '100–600 ft'}. Every rockfish except vermilion and bocaccio, which have their own buttons. Reefs, ridges and high spots stand out as rough texture with hard light and shadow edges.\n` + rockRule() + (inSeason2026() ? ' ' + NO_GF : ''),
+  vermilion: () => `Green marks ${shelfMin(150)}–600 ft. Vermilion (and their deeper twin, sunset rockfish) live on high, rocky relief: pinnacles, ridges and boulder piles, which show as ▲ high spots and rough texture. The big ones are mostly deeper than 100 ft. Drop right on the structure.\n` + verRule(),
+  bocaccio: () => `Green marks ${shelfMin(250)}–800 ft. Adult bocaccio live on rocky reefs, banks and oil-platform bases from about 130 to 980 ft, and often hold a little off the bottom. The biggest are usually the deepest.\n` + bocRule(),
+  lingcod: () => `Green marks ${shelfMin(100)}–600 ft. Lingcod lie on rocky reefs, ledges and pinnacles: work the edges of the structure close to the bottom with a big live bait, a heavy swimbait or a jig.\n` + lingRule(),
+  blackseabass: () => 'Green marks 30–150 ft. Black (giant) sea bass hold on the edges of rocky reef next to kelp, and gather there to spawn from late spring through summer. Some move off the reef over sand to feed on spawning squid.\n' + REG.bsb + ' ' + CHECK,
+  whitefish: () => 'Green marks 60–300 ft. Ocean whitefish feed over rocky reef and the sand and gravel next to it, around the islands, the Coronados and offshore reefs. Fish close to the bottom with squid or small strip baits.\n' + REG.whitefish + ' ' + CHECK,
+  triggerfish: () => 'Green marks 15–120 ft. Finescale triggerfish are a warm-water reef fish, common off Baja but uncommon here except in warm years. Look on rocky reef and kelp edges next to sand. Use small, strong hooks: they pick baits apart.\n' + REG.trigger + ' ' + CHECK,
+  barracuda: () => 'Bright water is 62–72°F; the rest is dimmed. Barracuda school along the coast, the kelp beds and the islands as the water warms in spring and summer: look for that warm water near shore, and watch for birds and bait.\n' + REG.barracuda + ' ' + CHECK,
+  opah: () => 'Bright water is 60–68°F; the rest is dimmed. That’s where the offshore tuna boats work, and opah are rare, prized catches on those trips: mostly at dawn and dusk, often on a heavy jig fished 200–300 ft down near breaks and banks.\n' + REG.opah + ' ' + CHECK,
+  spottedbass: () => 'Green marks 3–30 ft. Spotted bay bass live in the bays and harbors (San Diego Bay, Mission Bay, Newport, Alamitos and others): work eelgrass flats, channel edges, docks, pilings and rock piles, best on a moving tide.\n' + REG.bays + ' ' + CHECK,
+  bonefish: () => 'Green marks 1–15 ft. California bonefish cruise the shallow mud and sand flats of San Diego Bay (the back of the south bay especially) and Mission Bay, all year. Fish the flats and channel edges as the tide comes in; ghost shrimp is the bait.\n' + REG.bonefish + ' ' + CHECK,
+  stripedbass: () => 'Green marks 3–30 ft. Striped bass are rare in SoCal salt water: most live from San Francisco Bay to Monterey and in inland lakes. Down here a few turn up in the surf, bays and harbors most years.\n' + REG.striper + ' ' + CHECK,
+  chinook: () => 'Bright water is 50–56°F, the coldest water on the map; the rest is dimmed. Chinook salmon are uncommon south of Point Conception (the main ocean fishery is from Monterey north). If they show, look in the coldest water near bait.\n' + salmonRule() + ' ' + CHECK,
+  coho: () => 'Bright water is 50–56°F, the coldest water on the map; the rest is dimmed. Coho (silver) salmon are rare this far south.\n' + REG.coho,
   chart: () => 'NOAA’s nautical chart with soundings, depth contours, hazards and kelp. Not for navigation.',
   rocks: () => 'Zoom in close. ▲ marks high spots (rock piles, pinnacles and humps: the top’s depth and how far it rises), purple shades steep edges and drop-offs, and orange shading marks rough bottom (likely rock, reef or boulders) where NOAA’s survey is detailed, mostly inside 3 nm; smooth gray is usually sand or mud. Letters are NOAA bottom samples: R rock, G gravel, S sand, M mud. ⚓ wrecks (red = dangerous), ◆ artificial reefs, dots are rocks and obstructions. Red areas are no-fishing reserves.',
 };
@@ -775,8 +921,22 @@ const PRESETS = {
   sandbass: species(40, 120, 1.8, .55, false),
   halibut: species(20, 80, 1.8, .55, false),
   sheephead: species(30, 150, 2.1, .55, false),
-  rockfish: species(300, 600, 2.0, .5, true),
+  get rockfish() { return species(shelfMin(100), 600, 2.0, .5, true); },   // getters: the deep-reef bands follow the 50 fm rule while it's in force
+  get vermilion() { return species(shelfMin(150), 600, 2.0, .5, true); },
+  get bocaccio() { return species(shelfMin(250), 800, 2.0, .45, true); },
+  get lingcod() { return species(shelfMin(100), 600, 2.0, .5, true); },
+  blackseabass: species(30, 150, 2.0, .6, false),
+  whitefish: species(60, 300, 1.9, .55, false),
+  triggerfish: species(15, 120, 2.0, .6, false),
+  spottedbass: species(3, 30, 1.8, .7, false),
+  bonefish: species(1, 15, 1.8, .7, false),
+  stripedbass: species(3, 30, 1.8, .6, false),
   lobster: species(15, 80, 2.1, .6, false),
+  swordfish: species(1000, 2500, 1.8, .4, true),
+  barracuda: tuna(62, 72),
+  opah: tuna(60, 68),
+  chinook: tuna(50, 56),
+  coho: tuna(50, 56),
   bluefin: tuna(61, 67),
   yellowfin: tuna(68, 76),
   albacore: tuna(60, 65),
@@ -808,7 +968,7 @@ function showReadout(ll, spot = null, buoy = null) {
   const cls = v => v < .12 ? 'clear blue' : v < .25 ? 'blue-green' : v < .6 ? 'green' : 'dirty green';
   const ageI = c != null && chlAge ? chlAge[Math.round((ll.lat - G.lat0) / G.res) * G.nx + Math.round((ll.lng - G.lon0) / G.res)] : -1;
   const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null;
-  const depthHtml = ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">NOAA depth survey</span>`
+  const depthHtml = ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${depthSrcUsgs(ll) ? 'USGS 1 m survey' : 'NOAA depth survey'}</span>`
     : `${dCoarse == null ? '—' : '≈' + ftText(dCoarse * 3.28084)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
     <div class="pos"><span>${esc(gps(ll))}</span><button class="x" type="button" aria-label="Close">×</button></div>
@@ -823,6 +983,8 @@ function showReadout(ll, spot = null, buoy = null) {
       ${C ? (() => { const n = curDesc(curAt(ll.lat, ll.lng, 'now')), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
         if (n && n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">No radar reaches here, so this is NOAA’s West Coast ocean model (WCOFS), not a measurement${dd ? `; 24-h avg ${esc(curShort(dd))}` : ''}. ${esc(modelNote('now'))}</span></dd>`;
         return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">last 3 h to ${esc(curWhen())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}</dd>`; })() : ''}
+      ${C && C.D && C.D.length ? (() => { const rows = C.D.map(g => { const d = curDesc(curAtDepth(ll.lat, ll.lng, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean);
+        return rows.length ? `<dt>Below</dt><dd id="rdCurDeep">${esc(rows.join(' · '))}<br><span class="fine">NOAA’s ocean model, not measured. ${esc(deepNote().split('. ')[1] || '')}</span></dd>` : ''; })() : ''}
       ${S.mode !== 'wind' ? wxReadout(ll) : ''}
       ${(() => { const b = bottomAt(ll); return b ? `<dt>Bottom</dt><dd id="rdBottom" data-lat="${ll.lat}" data-lon="${ll.lng}">${esc(b)}</dd>` : ''; })()}
       <dt>Color</dt><dd id="rdColor">${c != null ? `${(10 ** c).toFixed(2)} mg/m³ · ${cls(10 ** c)}${ageI >= 0 && D.chl ? ` · seen ${esc(D.chl.days[ageI])}` : ''}` : 'cloud or no reading'}</dd>
@@ -1156,7 +1318,7 @@ $('#btnLocate').onclick = () => {
 };
 
 // ---------- offline: save the tiles for this view (cached by the service worker) ----------
-const TILE_KB = { relief: 30, chart: 180, depth: 45, sat: 25, rock: 3 };   // typical tile sizes, measured Dec 2026 (relief JPEG, chart PNG, depth TIFF, USGS photo JPEG)
+const TILE_KB = { relief: 30, chart: 180, depth: 45, sat: 25, rock: 3, usgs: 11 };   // typical tile sizes, measured Dec 2026 (relief JPEG, chart PNG, depth TIFF, USGS photo JPEG)
 async function saveTiles(jobs, progress, stop) {   // fetch each tile through the service worker (or the iPhone app), four at a time; stop.now ends it early
   let done = 0, failed = 0; const queue = jobs.slice();
   // sfcPin: in the iPhone app these tiles are kept ahead of ones you just scrolled past (the website ignores it)
@@ -1164,7 +1326,7 @@ async function saveTiles(jobs, progress, stop) {   // fetch each tile through th
   await Promise.all([worker(), worker(), worker(), worker()]);
   return { done, failed };
 }
-const jobsMB = jobs => Math.max(1, Math.round(jobs.reduce((t, j) => t + TILE_KB[j[1]], 0) / 1024));
+const jobsMB = jobs => Math.max(1, Math.round(jobs.reduce((t, j) => t + TILE_KB[j[1] === 'depth' && j[0].includes('/tiles/usgs/') ? 'usgs' : j[1]], 0) / 1024));
 const offlineReady = () => NATIVE || ('serviceWorker' in navigator && !!navigator.serviceWorker.controller);
 $('#btnOffline').onclick = async () => {
   if (!offlineReady()) { toast('Offline saving starts working after the app is installed or reloaded once.', 4000); return; }
@@ -1461,7 +1623,12 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.4', ['🏝️ New marks around the Coronado Islands: the Rockpile, the Middle Grounds, Pukey Point, Ribbon Kelp and South Kelp Ridge, plus the 371 offshore. They are from public fishing reports, so tap one to see how exact it is.',
+  const NEWS = [['0.9.5', ['🗺️ Sharper bottom near shore: zoom in close (U.S. waters out to about 400 ft) and the depths, contours and shading come from the USGS 1-meter survey where it beats NOAA’s, so reefs, ledges and rock piles show. Inside kelp beds and out on the banks, where NOAA’s data is better, it stays NOAA’s.',
+    '🌊 Currents below the surface: Layers › Current arrows › 50, 100 or 200 ft. They come from NOAA’s ocean model (nothing measures them day to day), so they’re hollow arrows. Tap the water to see all three depths.',
+    '🎣 14 more fish under Layers › Target species, now grouped (offshore, coast, deep reef, bays and surf, cold water): swordfish, opah, barracuda, whitefish, triggerfish, black (giant) sea bass, vermilion, bocaccio, lingcod, spotted bay bass, bonefish, striped bass, and Chinook and coho salmon, each with where to look and CDFW’s current rules. They’re in Today’s plan and the catch log too. Black sea bass and coho can’t be kept, and the app says so.',
+    '🛥️ The bait barges have a bait-boat icon now.',
+    '✛ The crosshair can reach every edge of the map, even zoomed out (Santa Monica Bay).']],
+    ['0.9.4', ['🏝️ New marks around the Coronado Islands: the Rockpile, the Middle Grounds, Pukey Point, Ribbon Kelp and South Kelp Ridge, plus the 371 offshore. They are from public fishing reports, so tap one to see how exact it is.',
     '🎯 Every public spot was checked against NOAA’s depth survey. 21 marks moved onto the real high spot (most by a few hundred yards; the 152, the 302, the 711 and Sixtymile Bank by more), and depths now show what NOAA measured.',
     '🗺️ More map: the panel at the bottom is slimmer when it’s closed.']],
     ['0.9.3', ['🔴 Your boat is easy to see now: a big red arrow that points the way you’re moving (a dot when stopped). It shows as soon as you record a track or use Go to, and the map keeps it on screen.',
@@ -1673,8 +1840,11 @@ $('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is
   const windArrows = S.mode === 'wind' && (S.wxv === 'wind' || S.wxv === 'gust');
   toast(on ? 'Current arrows off.' : map.getZoom() > 13 ? 'Current arrows on. Zoom out a little to see them (one every 2 km).'
     : windArrows ? 'Current arrows on: the colored ones. The white arrows are the wind.'
-    : `Current arrows on${curShown() === 'day' ? ' (24-hour average)' : ''}. They point where the water is going.`, 2800, 'under');
+    : `Current arrows on${curDepthOn() ? ` at ${curDepthOn()} ft (model)` : ''}${curShown() === 'day' ? ' (24-hour average)' : ''}. They point where the water is going.`, 2800, 'under');
 };
+$('#curDepth').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return;
+  S.curDepth = +b.dataset.depth; if (S.cur === 'off') S.cur = S.curLast || 'now'; apply(); legend();
+  toast(S.curDepth ? `Current at ${S.curDepth} ft: NOAA’s ocean model (hollow arrows), not a measurement. Tap the water to compare depths.` : 'Current at the surface: HF radar where it reaches.', 4000); };
 $('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; if (S.cur !== 'off') S.curLast = S.cur; apply();
   if (S.cur !== 'off' && map.getZoom() > 13) toast('Zoom out a little to see the current arrows (one every 2 km).'); };
 $('#port').onchange = e => setPort(e.target.value);
@@ -1883,15 +2053,29 @@ const FISH = {
     closedTxt: 'White seabass season is closed March 15 to June 15 south of Point Conception.' },
   'Halibut': { t: [58, 68], m: [1, 12], hab: /sand|flat|bay|harbor|beach|bar\b|strand/i, max: 120 },
   'Sheephead': { t: [55, 70], m: [1, 12], hab: /reef|rock|kelp|point|wreck|bank/i, max: 180, rule: d => sheepRule(d) },
-  'Rockfish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|hole|fathom|canyon|wreck|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => rockRule(d) },   // legalMin: the 50 fm rule in rockRule
-  'Lingcod': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|fathom|canyon|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => rockRule(d) },
-  'Whitefish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|fathom|high spot/i, min: 60, max: 400 },
+  // legalMin: the 50 fm rule in rockRule; closed after 2026 until the 2027 groundfish rules are in the app (GF_NEXT)
+  'Rockfish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|hole|fathom|canyon|wreck|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => rockRule(d), closed: d => !inSeason2026(d), closedTxt: GF_NEXT },
+  'Vermilion rockfish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|pinnacle|fathom|canyon|wreck|high spot/i, min: 120, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => verRule(d), closed: d => !inSeason2026(d), closedTxt: GF_NEXT },
+  'Bocaccio': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|pinnacle|fathom|canyon|wreck|platform|high spot/i, min: 150, max: 1000, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => bocRule(d), closed: d => !inSeason2026(d), closedTxt: GF_NEXT },
+  'Lingcod': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|fathom|canyon|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => lingRule(d), closed: d => !inSeason2026(d), closedTxt: GF_NEXT },
+  'Whitefish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|fathom|high spot/i, min: 60, max: 400, rule: () => REG.whitefish },
   'Bonito': { t: [62, 70], m: [5, 11], pel: 1 },
-  'Barracuda': { t: [64, 72], m: [4, 9], pel: 1, max: 250 },
+  'Barracuda': { t: [62, 72], m: [4, 9], pel: 1, max: 250, rule: () => REG.barracuda },
+  // rare: never the "best bet" unless it's in their own log; closed: always, for the two that can't be kept
+  'Black sea bass': { t: null, m: [5, 9], hab: /kelp|reef|rock|point|island|bed|wreck/i, min: 25, max: 160, closed: () => true, closedTxt: NO_KEEP['Black sea bass'] },
+  'Triggerfish': { t: [64, 74], m: [6, 11], hab: /kelp|reef|rock|jetty|breakwater|island|point|wreck/i, max: 180, rare: 1, rule: () => REG.trigger },
+  'Spotted bay bass': { t: null, m: [1, 12], hab: /\bbay\b|harbou?r|marina|eelgrass|channel|lagoon|flats?\b|slough/i, max: 40, rule: () => REG.bays },
+  'Bonefish': { t: null, m: [1, 12], hab: /\bbay\b|flats?\b|lagoon|channel|slough/i, max: 20, rare: 1, rule: () => REG.bonefish },
+  'Striped bass': { t: null, m: [1, 12], hab: /surf|beach|\bbay\b|harbou?r|jetty|lagoon|pier/i, max: 40, rare: 1, rule: () => REG.striper },
+  'Chinook salmon': { t: [50, 57], m: [4, 9], pel: 1, rare: 1, closed: d => d < SALMON_SET, closedTxt: 'The 2026 ocean salmon season is over; the 2027 dates are set at the March and April 2027 PFMC meetings.', rule: d => salmonRule(d) },
+  'Coho salmon': { t: [50, 57], m: [4, 9], pel: 1, rare: 1, closed: () => true, closedTxt: NO_KEEP['Coho salmon'] },
+  'Opah': { t: [60, 68], m: [5, 11], pel: 1, min: 600, rare: 1, rule: () => REG.opah },
   'Bluefin tuna': { t: [60, 68], m: [5, 12], pel: 1, min: 300 },
   'Yellowfin tuna': { t: [68, 76], m: [7, 11], pel: 1, min: 300 },
   'Albacore': { t: [61, 66], m: [7, 10], pel: 1, min: 600 },
   'Dorado': { t: [70, 78], m: [7, 10], pel: 1, min: 300 },
+  // daytime deep-drop: bait at 650-1,200 ft over the slopes of banks, ridges, seamounts and canyons (CDFW 2022: catches July-December, peak September)
+  'Swordfish': { t: null, m: [7, 12], hab: /canyon|ridge|bank|knoll|escarpment|esc\.|seamount|fathom|high spot|the \d{3}/i, min: 900, max: 3000 },
 };
 let lastPlan = null, planDay = null, planWx = null, planDaysSig = '';   // planDay: 'YYYY-MM-DD' in San Diego time (tomorrow until picked); planWx: a time the wind map should open at next
 const dayAdd = (s, n) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + n, 12)).toISOString().slice(0, 10);
@@ -2082,7 +2266,7 @@ async function makePlan() {
     return { F, name, log, pat, mine: !!(pat && pat.sst), rng: F.t ? (pat && pat.sst ? [pat.sst[0] - .5, pat.sst[2] + .5] : F.t) : null, harbor, range, temp: tNow, brk, day }; };
   let pick = fishSel, alts = [];
   if (fishSel === 'best') {   // every fish in season, scored at its best spot within range; fish they log often get a small nudge
-    const scored = Object.keys(FISH).filter(n => inSeason(FISH[n]) && !(FISH[n].closed && FISH[n].closed(day)))
+    const scored = Object.keys(FISH).filter(n => inSeason(FISH[n]) && !(FISH[n].closed && FISH[n].closed(day)) && (!FISH[n].rare || catches.some(e => !e.obs && e.species === n)))
       .map(n => { const c = ctxFor(n), sp = planSpots(c)[0]; return sp ? { n, sc: sp.sc + Math.min(.6, c.log.length * .05) } : null; }).filter(Boolean).sort((a, b) => b.sc - a.sc);
     if (!scored.length) { $('#planOut').innerHTML = `<p class="fine">No spots for what’s in season within ${range} nm. Try a longer run, or save your own spots (tap the map, then Mark it): the plan uses them.</p>`; return; }
     pick = scored[0].n; alts = scored.slice(1, 3).map(x => x.n);
@@ -2469,7 +2653,7 @@ const WindLayer = L.GridLayer.extend({
 const windL = new WindLayer({ pane: 'wind', maxZoom: 17, tileSize: 256, attribution: 'Wind and seas: NWS forecast' });
 // iPhones count a canvas's memory until it's garbage-collected, and past a cap new canvases come up blank: whole squares of a
 // layer go missing. Emptying each tile's canvas as Leaflet drops it gives that memory back right away.
-for (const lyr of [water, depthL, curL, windL, satL, landL]) lyr.on('tileunload', e => { const t = e.tile; if (t && t.getContext) t.width = t.height = 0; });
+for (const lyr of [water, depthL, curL, windL, satL, landL, relief]) lyr.on('tileunload', e => { const t = e.tile; if (t && t.getContext) t.width = t.height = 0; });
 async function loadWind() {   // true when there's a forecast to show
   let w;
   try { w = await fetch('data/wind.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return !!W; }
@@ -2640,8 +2824,8 @@ function renderBait() {
 function drawBait() {
   baitL.clearLayers(); if (!BAIT) return;
   for (const b of BAIT.barges || []) {
-    const m = L.marker([b.lat, b.lon], { pane: 'marks', icon: L.divIcon({ className: 'baiticon', html: '<div class="bm">🦑</div>', iconSize: [30, 30], iconAnchor: [15, 15] }), keyboard: false, title: b.name });
-    m.on('click', e => { L.DomEvent.stopPropagation(e); toast(`🦑 ${b.name}: ${baitTxt(b)}, as of ${baitWhen(b)}. Bait can change during the day; boat access only.`, 7000); });
+    const m = L.marker([b.lat, b.lon], { pane: 'marks', icon: L.divIcon({ className: 'baiticon', html: `<div class="bm">${BAIT_ICON}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }), keyboard: false, title: b.name });
+    m.on('click', e => { L.DomEvent.stopPropagation(e); toast(`${b.name}: ${baitTxt(b)}, as of ${baitWhen(b)}. Bait can change during the day; boat access only.`, 7000); });
     baitL.addLayer(m);
   }
 }
@@ -2764,8 +2948,9 @@ if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedu
   for (const k of ['put', 'del', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
   document.addEventListener('visibilitychange', () => { if (document.hidden && mirrorT) mirrorNow(); });   // leaving the app: write now
 }
-const SPECIES = ['Yellowtail', 'Calico bass', 'Sand bass', 'White seabass', 'Halibut', 'Sheephead', 'Rockfish', 'Lingcod', 'Sculpin', 'Bonito', 'Barracuda',
-  'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Dorado', 'Striped marlin', 'Wahoo', 'Whitefish', 'Lobster'];
+const SPECIES = ['Yellowtail', 'Calico bass', 'Sand bass', 'Spotted bay bass', 'White seabass', 'Halibut', 'Sheephead', 'Rockfish', 'Vermilion rockfish', 'Bocaccio', 'Lingcod',
+  'Sculpin', 'Whitefish', 'Triggerfish', 'Bonito', 'Barracuda', 'Black sea bass', 'Bonefish', 'Striped bass',
+  'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Dorado', 'Striped marlin', 'Swordfish', 'Opah', 'Wahoo', 'Chinook salmon', 'Coho salmon', 'Lobster'];
 // a typed fish that matches a known one (any capitalization) becomes that one, so "bonito" and "Bonito" count together in Patterns
 const canonSpecies = v => { const t = String(v || '').trim().replace(/\s+/g, ' ').slice(0, 40); if (!t) return '';
   return [...SPECIES, ...store.get('logSpecies', [])].find(s => s.toLowerCase() === t.toLowerCase()) || t.charAt(0).toUpperCase() + t.slice(1); };
@@ -2845,7 +3030,8 @@ function openForm(ll, src, entry = null) {
   form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
     obs: !!(entry && entry.obs), seen: entry && entry.seen ? { ...entry.seen } : {},
     count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb') };
-  const extra = store.get('logSpecies', []), list = [...new Set([...SPECIES, ...extra])];
+  const n = {}; for (const e of catches) if (!e.obs) n[e.species] = (n[e.species] || 0) + (e.count || 1);   // their own fish first, most-logged first
+  const extra = store.get('logSpecies', []), list = [...new Set([...SPECIES, ...extra])].map((s, i) => [s, i]).sort((a, b) => (n[b[0]] || 0) - (n[a[0]] || 0) || a[1] - b[1]).map(x => x[0]);
   if (!list.includes(form.species)) list.push(form.species);
   $('#lfSpecies').innerHTML = list.map(s => `<button type="button" data-s="${esc(s)}">${esc(s)}</button>`).join('')
     + '<button type="button" class="other" data-other="1">Other…</button><button type="button" class="obs" data-obs="1">👁 No fish, just conditions</button>';
@@ -2872,6 +3058,8 @@ function formUI() {
   $('#lfSave').textContent = form.obs ? 'Save conditions' : 'Save catch';
   for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']]) $$(id + ' button').forEach(b => b.classList.toggle('on', form.seen[k] === b.dataset.v));
   $$('#lfKept button').forEach(b => b.classList.toggle('on', b.dataset.k === form.kept));
+  const nk = !form.obs && NO_KEEP[form.species], nkEl = $('#lfNoKeep');   // the two that can't be kept say so, louder if marked kept
+  nkEl.hidden = !nk; if (nk) { nkEl.textContent = (form.kept === 'released' ? '🚫 ' : '⚠️ ') + nk; nkEl.classList.toggle('warn', form.kept !== 'released'); }
   $$('#lfUnit button').forEach(b => b.classList.toggle('on', b.dataset.u === form.unit));
   $('#lfCount').textContent = form.count;
 }
@@ -2888,7 +3076,7 @@ $('#lfSpecies').onclick = e => {
   if (e.target.closest('button[data-other]')) {   // "Other…": type any fish; it gets its own button next time
     const inp = $('#lfOther'); form.other = true; inp.hidden = false; form.species = canonSpecies(inp.value); formUI(); inp.focus(); return; }
   const b = e.target.closest('button[data-s]'); if (!b) return;
-  form.other = false; $('#lfOther').hidden = true; form.species = b.dataset.s; formUI(); };
+  form.other = false; $('#lfOther').hidden = true; form.species = b.dataset.s; if (NO_KEEP[form.species]) form.kept = 'released'; formUI(); };
 $('#lfOther').addEventListener('input', e => { if (!form) return; form.other = true; form.species = canonSpecies(e.target.value); formUI(); });
 for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']])
   $(id).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b || !form) return; form.seen[k] = form.seen[k] === b.dataset.v ? null : b.dataset.v; formUI(); };
@@ -3325,7 +3513,7 @@ $('#dHard').onchange = e => { S.hard = e.target.checked; apply(); if (S.hard && 
 // The depth tiles covering the screen (plus a margin) are stitched into one grid and searched for tops that rise above the
 // bottom around them (depth.js highSpots). The search scale follows the zoom: close in it finds rock piles a few feet high,
 // zoomed out the bigger humps and bank tops. Everything is computed on the phone; nothing but map tiles is downloaded.
-const pxMeters = (z, lat) => 40075016.686 * Math.cos(lat * Math.PI / 180) / 2 ** (z + 8);
+function pxMeters(z, lat) { return 40075016.686 * Math.cos(lat * Math.PI / 180) / 2 ** (z + 8); }
 const highL = L.layerGroup();
 let hsSig = '', hsJob = 0, hsT = null;
 function scheduleHighSpots() { clearTimeout(hsT); hsT = setTimeout(findHighSpots, 300); }
@@ -3893,7 +4081,7 @@ async function load() {
     const opts = SP.ports.map((p, i) => `<option value="${i}">${esc(p.n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock();
+    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1';
   } catch (e) {
     console.error(e); $('#stamp').textContent = 'Couldn’t load today’s data';
@@ -4049,5 +4237,6 @@ $('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500);
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
+try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { map, depthL, relief, curL, get S() { return S; } }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();

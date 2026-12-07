@@ -495,7 +495,10 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 .fc.sel { background: rgba(29, 111, 224, .16); box-shadow: inset 0 0 0 2px #1d6fe0; }
 /* live bait */
 .bait { margin: 4px 0; } .bait.here { margin: 2px 0 8px; } .bait .baitlist { font-size: 18px; font-weight: 800; }
-.baiticon .bm { width: 30px; height: 30px; border-radius: 15px; background: #fff; border: 2px solid #0b2239; display: grid; place-items: center; font-size: 17px; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.baiticon .bm { width: 34px; height: 34px; border-radius: 17px; background: #fff; border: 2px solid #0b2239; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.baiticon .bm svg { width: 27px; height: 24px; display: block; }
+.baitsvg { display: inline-block; width: 1.35em; height: 1.15em; vertical-align: -.2em; }
+.baitsvg svg { width: 100%; height: 100%; display: block; }
 /* v0.7: the satellite view's blend, the folding legend, quick tips */
 #legend .legtog { font-size: 11px; color: var(--sub); margin-top: 2px; font-weight: 600; }
 #legend.mini > :not(:first-child):not(.legtog) { display: none; }
@@ -587,3 +590,8 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .cwm { display: flex; align-items: center; gap: 3px; white-space: nowrap; pointer-events: auto; }
 .cwm b { font-size: 20px; line-height: 1; filter: drop-shadow(0 1px 1px rgba(0,0,0,.45)); }
 .cwm span { background: rgba(11, 34, 57, .88); color: #fff; font: 700 11px/1 system-ui, sans-serif; padding: 3px 6px; border-radius: 8px; }
+/* v0.9.5: species chips in groups, and the catch log's "can't keep" line */
+.panel h3.chipgrp { font-size: 12px; font-weight: 700; color: var(--sub); margin: 10px 0 5px; letter-spacing: .3px; }
+.nokeep { margin: 6px 0 0; padding: 6px 9px; border-radius: 9px; font-size: 13px; background: #fde8ea; color: #7a0f22; border: 1px solid #f3b4bd; }
+.nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; font-weight: 700; }
+@media (prefers-color-scheme: dark) { .nokeep { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; } }

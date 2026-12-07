@@ -158,20 +158,47 @@
         <button type="button" data-preset="chart">🗺️ Chart only</button>
       </div>
       <h2>Target species</h2>
+      <h3 class="chipgrp">Offshore</h3>
       <div class="chips">
-        <button type="button" data-preset="yellowtail">Yellowtail</button>
         <button type="button" data-preset="bluefin">Bluefin tuna</button>
         <button type="button" data-preset="yellowfin">Yellowfin tuna</button>
         <button type="button" data-preset="albacore">Albacore</button>
         <button type="button" data-preset="marlin">Striped marlin</button>
+        <button type="button" data-preset="swordfish">Swordfish</button>
+        <button type="button" data-preset="opah">Opah</button>
         <button type="button" data-preset="wahoo">Wahoo</button>
+      </div>
+      <h3 class="chipgrp">Coast, kelp and islands</h3>
+      <div class="chips">
+        <button type="button" data-preset="yellowtail">Yellowtail</button>
         <button type="button" data-preset="wsb">White seabass</button>
         <button type="button" data-preset="calico">Calico bass</button>
         <button type="button" data-preset="sandbass">Sand bass</button>
         <button type="button" data-preset="halibut">Halibut</button>
         <button type="button" data-preset="sheephead">Sheephead</button>
-        <button type="button" data-preset="rockfish">Rockfish</button>
+        <button type="button" data-preset="barracuda">Barracuda</button>
+        <button type="button" data-preset="whitefish">Whitefish</button>
+        <button type="button" data-preset="triggerfish">Triggerfish</button>
+        <button type="button" data-preset="blackseabass" title="Giant sea bass: catch and release only">Black sea bass</button>
         <button type="button" data-preset="lobster">Lobster</button>
+      </div>
+      <h3 class="chipgrp">Deep reef</h3>
+      <div class="chips">
+        <button type="button" data-preset="vermilion">Vermilion</button>
+        <button type="button" data-preset="bocaccio">Bocaccio</button>
+        <button type="button" data-preset="rockfish">Other rockfish</button>
+        <button type="button" data-preset="lingcod">Lingcod</button>
+      </div>
+      <h3 class="chipgrp">Bays and surf</h3>
+      <div class="chips">
+        <button type="button" data-preset="spottedbass">Spotted bay bass</button>
+        <button type="button" data-preset="bonefish">Bonefish</button>
+        <button type="button" data-preset="stripedbass">Striped bass</button>
+      </div>
+      <h3 class="chipgrp">Cold water (rare this far south)</h3>
+      <div class="chips">
+        <button type="button" data-preset="chinook">Chinook salmon</button>
+        <button type="button" data-preset="coho" title="Coho: release only">Coho salmon</button>
       </div>
     </div>
     <p class="tip" id="tip"></p>
@@ -184,7 +211,7 @@
     <label class="check"><input type="checkbox" id="lMpa" checked> 🚫 No-fishing reserves (MPAs)</label>
     <label class="check"><input type="checkbox" id="lBlocks"> 🔢 CDFW fishing blocks (logbook numbers)</label>
     <label class="check"><input type="checkbox" id="lWind"> 💨 Live wind and waves (buoys and stations; the Wind button up top shows the forecast)</label>
-    <label class="check"><input type="checkbox" id="lBait" checked> 🦑 Bait barges (tap one for today’s bait)</label>
+    <label class="check"><input type="checkbox" id="lBait" checked> <span class="baitsvg" aria-hidden="true"></span> Bait barges (tap one for today’s bait)</label>
     <label class="check"><input type="checkbox" id="lPlaces" checked> 🏘️ Town and pier names along the coast</label>
     <label class="check"><input type="checkbox" id="lLand" checked> 🛰️ Photos on land when zoomed in (harbors, jetties, piers; Bottom view)</label>
     <label class="check"><input type="checkbox" id="lCrew" checked> 👥 Crew posts (hot bites from the last 2 days, shared spots)</label>
@@ -194,12 +221,19 @@
     <label class="check"><input type="checkbox" id="lCatches" checked> 🎣 My catches</label>
 
     <div id="curLayers" hidden>
-      <h2>Current arrows (HF radar)</h2>
+      <h2>Current arrows</h2>
       <div class="chips" id="curMode">
         <button type="button" data-cur="off">Off</button>
         <button type="button" data-cur="now">Now (last 3 h)</button>
         <button type="button" data-cur="day">24-hour average</button>
       </div>
+      <div class="chips" id="curDepth" hidden aria-label="Depth">
+        <button type="button" data-depth="0">Surface</button>
+        <button type="button" data-depth="50">50 ft</button>
+        <button type="button" data-depth="100">100 ft</button>
+        <button type="button" data-depth="200">200 ft</button>
+      </div>
+      <p class="fine" id="curDepthNote" hidden></p>
       <p class="fine">Tap anywhere to see whether the current there runs uphill (up the coast toward LA) or downhill (toward Mexico).</p>
     </div>
 
@@ -263,7 +297,7 @@
     <h2>Distances, tides and forecasts from</h2>
     <select id="port" aria-label="Harbor"></select>
     <button type="button" class="btn ghost fbbtn" data-fb>💬 Ideas or bugs? Send feedback</button>
-    <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas and fishing blocks: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic. Satellite photos: USGS The National Map (USDA NAIP). Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Currents: NOAA/Scripps HF radar; past its reach, NOAA’s West Coast Operational Forecast System (WCOFS) model. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations; wind map: the National Weather Service forecast; wave period and direction: NOAA’s WaveWatch III model, via PacIOOS. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys. Rock near shore: California Department of Fish and Wildlife, Predicted Nearshore Benthic Substrates of California (ds3091), CC BY 4.0. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>; gaps filled from NOAA-20/21 VIIRS via NOAA CoastWatch. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
+    <p class="fine">Charts, wrecks, rocks and bottom samples: NOAA Office of Coast Survey. Marine protected areas and fishing blocks: California Department of Fish and Wildlife. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic; near shore in U.S. waters, zoomed in, blended with the USGS CoNED Topobathymetric Model for Southern California and the Channel Islands (1 m). Satellite photos: USGS The National Map (USDA NAIP). Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Currents: NOAA/Scripps HF radar; past its reach, NOAA’s West Coast Operational Forecast System (WCOFS) model. Waves and wind: NOAA NDBC, Scripps CDIP and NOS stations; wind map: the National Weather Service forecast; wave period and direction: NOAA’s WaveWatch III model, via PacIOOS. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys. Rock near shore: California Department of Fish and Wildlife, Predicted Nearshore Benthic Substrates of California (ds3091), CC BY 4.0. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>; gaps filled from NOAA-20/21 VIIRS via NOAA CoastWatch. Not for navigation. <a href="privacy.html">Privacy</a> · version <span id="ver"></span></p>
     <p class="fine" id="scr"></p>
     <button type="button" class="btn ghost" id="fullBot" hidden>🧪 Test: use the strip at the bottom of the screen</button>
   </div>
@@ -318,7 +352,7 @@
       <div id="mfText"></div>
     </section>
     <section class="curbox" id="baitBox" hidden>
-      <h2>🦑 Live bait</h2>
+      <h2><span class="baitsvg" aria-hidden="true"></span> Live bait</h2>
       <div id="baitList"></div>
       <p class="fine" id="baitNote"></p>
     </section>
@@ -473,7 +507,7 @@
     <input type="text" id="lfOther" class="txt" maxlength="40" placeholder="Type the fish (opaleye, thresher shark…)" aria-label="Other fish" autocomplete="off" hidden>
     <div class="lf-row">
       <div><div class="lbl2">How many</div><div class="stepper" id="lfStep"><button type="button" data-d="-1" aria-label="One less">−</button><output id="lfCount">1</output><button type="button" data-d="1" aria-label="One more">+</button></div></div>
-      <div><div class="lbl2">Kept or released</div><div class="chips small" id="lfKept"><button type="button" data-k="kept">Kept</button><button type="button" data-k="released">Released</button><button type="button" data-k="both">Some of each</button></div></div>
+      <div><div class="lbl2">Kept or released</div><div class="chips small" id="lfKept"><button type="button" data-k="kept">Kept</button><button type="button" data-k="released">Released</button><button type="button" data-k="both">Some of each</button></div><p class="nokeep" id="lfNoKeep" role="status" hidden></p></div>
     </div>
     <div class="lf-row">
       <label class="lf-size">Size <input type="number" class="num" id="lfSize" inputmode="decimal" min="0" step="0.1" aria-label="Size"></label>
