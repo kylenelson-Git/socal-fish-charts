@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.14.0';
+const VERSION = '0.15.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -1514,6 +1514,10 @@ $('#p-marks').addEventListener('click', e => {
 // GPX is what plotters read (Garmin, Simrad, Lowrance, B&G, Raymarine, Furuno, Humminbird); KML is for Google Earth and some
 // apps. On a phone the share sheet takes the file (AirDrop, Files, a card reader); elsewhere it downloads. Nothing is uploaded.
 function plotterFile(kind) {
+  if (kind === 'csv') {   // spots only, one row each, for Excel, Numbers or Google Sheets
+    const q = v => { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+    return '\ufeff' + ['Name,Latitude,Longitude,Position,Type,Note,Saved'].concat(marks.map(m => [q(m.name || 'Spot'), m.lat.toFixed(6), m.lon.toFixed(6), q(gpsC(L.latLng(m.lat, m.lon))), q((TYPES[m.type] || TYPES.pin)[1]), q(markDesc(m)), q((m.t || '').slice(0, 10))].join(','))).join('\r\n') + '\r\n';
+  }
   if (kind === 'kml') {
     const pt = m => `  <Placemark><name>${esc(m.name || 'Spot')}</name><description>${esc(markDesc(m) || (TYPES[m.type] || TYPES.pin)[1])}</description><Point><coordinates>${m.lon},${m.lat},0</coordinates></Point></Placemark>`;
     const line = (name, pts) => `  <Placemark><name>${esc(name || 'Line')}</name><LineString><tessellate>1</tessellate><coordinates>${pts.map(p => `${p[1]},${p[0]},0`).join(' ')}</coordinates></LineString></Placemark>`;
@@ -1528,19 +1532,19 @@ function plotterFile(kind) {
 function plotterUI() {
   const n = marks.length, r = routes.length, t = tracks.length, any = n + r + t > 0;
   $('#plotWhat').textContent = any ? `One file with ${[n ? nOf(n, 'spot', 'spots') : '', r ? nOf(r, 'route', 'routes') : '', t ? nOf(t, 'track', 'tracks') : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : 'Nothing to send yet: save a spot, a route or a track first.';
-  $('#plotGpx').disabled = $('#plotKml').disabled = !any;
+  $('#plotGpx').disabled = $('#plotKml').disabled = !any; $('#plotCsv').disabled = !n;
 }
 $('#gpxBtn').onclick = () => { const box = $('#plotBox'); box.hidden = !box.hidden; if (!box.hidden) { plotterUI(); box.scrollIntoView({ block: 'nearest' }); } };
 async function plotterSend(kind) {
-  if (!(marks.length + routes.length + tracks.length)) { toast('Nothing to send yet.'); return; }
-  const name = `my-fishing-spots.${kind}`, type = kind === 'kml' ? 'application/vnd.google-earth.kml+xml' : 'application/gpx+xml', text = plotterFile(kind);
+  if (!(marks.length + routes.length + tracks.length) || (kind === 'csv' && !marks.length)) { toast('Nothing to send yet.'); return; }
+  const name = `my-fishing-spots.${kind}`, type = kind === 'kml' ? 'application/vnd.google-earth.kml+xml' : kind === 'csv' ? 'text/csv' : 'application/gpx+xml', text = plotterFile(kind);
   if (!NATIVE && typeof File === 'function' && navigator.canShare) {   // phones: the share sheet (AirDrop, Save to Files, a card reader)
     const file = new File([text], name, { type });
     if (navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: 'My fishing spots' }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
   }
   await download(name, text, type);
 }
-$('#plotGpx').onclick = () => plotterSend('gpx'); $('#plotKml').onclick = () => plotterSend('kml');
+$('#plotGpx').onclick = () => plotterSend('gpx'); $('#plotKml').onclick = () => plotterSend('kml'); $('#plotCsv').onclick = () => plotterSend('csv');
 $('#copyMarks').onclick = () => copy(marks.map(m => `${m.name}: ${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}`).join('\n') || 'No marks yet');
 
 // ---------- your boat on the map ----------
@@ -1948,7 +1952,10 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.14.0', ['🌊 Current forecast: tap the water (or look at Today) and under the current you get the next three days at that spot, when it turns uphill or downhill, and how often the forecast has been right. It’s made from the radar’s own last 30 days and scored against the radar every day: near shore it has the way the water runs right about 9 times in 10 half a day out.',
+  const NEWS = [['0.15.0', ['📷 Add spots from a screenshot (Mine › Add spots): pick screenshots or photos of a marker or waypoint list and the app reads the names and numbers right on your phone. Nothing is uploaded. It lists them and pins them on the map so you can check before saving.',
+    '📥 More ways in: KMZ files, Google Maps saved places, spreadsheets saved as CSV, and pasted lists with the name on one line and the numbers on the next. Steps for Navionics, plotters and other apps are in Mine.',
+    '📤 Send my spots to… (Mine): GPX for plotters and Navionics, KML for Google Earth, and now CSV for a spreadsheet, with how to get the file onto each.']],
+    ['0.14.0', ['🌊 Current forecast: tap the water (or look at Today) and under the current you get the next three days at that spot, when it turns uphill or downhill, and how often the forecast has been right. It’s made from the radar’s own last 30 days and scored against the radar every day: near shore it has the way the water runs right about 9 times in 10 half a day out.',
     '🧭 Forecast arrows: with the current arrows on, tap +6 h, +12 h, +24 h or +48 h beside the button. Hollow arrows are the forecast; Now goes back to what the radar measured. Plans for a later day use it too.',
     '👥 Groups has its own tab at the bottom: your code groups, the newest posts from all of them in one list, and a count on the tab when something new comes in.',
     '🔥 In more than one group? Tell my group lets you pick which ones get a hot bite or a spot, and one tap sends it to several.']],
@@ -4041,12 +4048,12 @@ async function importGpx(file) {
   return got;
 }
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const pickFile = (accept, fn, many = false) => { const i = document.createElement('input'); i.type = 'file'; if (!IOS) i.accept = accept; i.multiple = many;   // iPhones: any file (the content decides)
+const pickFile = (accept, fn, many = false, always = false) => { const i = document.createElement('input'); i.type = 'file'; if (!IOS || always) i.accept = accept; i.multiple = many;   // iPhones: any file (the content decides), except pictures, where naming the kind brings up the photo library
   i.onchange = () => { if (i.files && i.files.length) (many ? fn([...i.files]) : fn(i.files[0])); }; i.click(); };
-const IMPORT_TYPES = '.gpx,.kml,.csv,.txt,application/gpx+xml,application/vnd.google-earth.kml+xml,text/csv,text/plain,application/xml,text/xml';
+const IMPORT_TYPES = '.gpx,.kml,.kmz,.csv,.txt,.json,.geojson,application/gpx+xml,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/geo+json,application/json,text/csv,text/plain,application/xml,text/xml';
 async function importMany(files) { for (const f of files) await importAny(f); }
 $('#importGpx').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
-$('#navImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
+$('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
 $('#backupBtn').onclick = backupAll; $('#logBackup').onclick = backupAll;
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 $('#restoreBtn').onclick = () => pickFile('.json,application/json', restoreFile);
@@ -4709,17 +4716,86 @@ function parseLine(line) {
     } else if (a.length >= 2 && a[0].dec && a[1].dec && LONR(a[0].v) && LATR(a[1].v)) { lat = a[1].v; lon = a[0].v; used = 2;   // longitude first
     }
     if (lat == null) continue;
-    const i0 = a[0].i, j0 = a[used - 1].j;
-    const pre = line.slice(0, i0).replace(/(^|[^A-Za-z])[NSEW][\s°º˚′’'″”"]*$/i, '$1'), post = line.slice(j0).replace(/^[\s°º˚′’'″”"]*[NSEW](?![A-Za-z])/i, '');   // hemisphere letters
+    const i0 = a[0].i, j0 = a[used - 1].j;   // (before the numbers only N and W count as hemisphere letters: on this coast a lone S or E there is the end of a name, like "Kelp edge S")
+    const pre = line.slice(0, i0).replace(/(^|[^A-Za-z])[NW][\s°º˚′’'″”"]*$/i, '$1'), post = line.slice(j0).replace(/^[\s°º˚′’'″”"]*[NSEW](?![A-Za-z])/i, '');   // hemisphere letters
     const name = (pre + ' ' + post).replace(/[°º˚′’'″”"]/g, ' ').replace(/^[\s,;:|\-–—]+|[\s,;:|\-–—]+$/g, '').replace(/\s{2,}/g, ' ').slice(0, 60);
     return { name, lat: +lat.toFixed(6), lon: -+lon.toFixed(6) };   // this coast is north and west
   }
   return null;
 }
-function parseSpots(text) {
-  const spots = [], bad = [];
-  for (const raw of String(text).split(/\r?\n|;/)) { const line = raw.trim(); if (!line) continue; const r = parseLine(line); if (r && inBox(r.lat, r.lon)) spots.push(r); else if (/\d{2}/.test(line)) bad.push(line); }
+// Lists copied from another app, and text read from a screenshot, often put the name on the line above the numbers and the
+// latitude and longitude on separate lines. parseBlock handles those, tidies what a text reader commonly gets wrong inside a
+// number (a letter O for a zero, a comma for the decimal point, odd degree and minute marks), and passes along how sure the
+// reader was (c, 0-100) so doubtful ones can be flagged.
+const ocrFix = t => String(t).replace(/[º˚*]/g, '°').replace(/[’‘`´′]/g, '\'').replace(/[”“″]/g, '"')
+  .replace(/(\d)[oO](?=[\d.°'])/g, '$10').replace(/(\d)[lI|](?=[\d.°'])/g, '$11')
+  .replace(/(\d{1,3})\s*°\s*(\d{1,2}),(\d{2,4})(?!\d)/g, '$1°$2.$3')            // 32°45,123 → 32°45.123
+  .replace(/\b(\d{2,3})\s*°?\s*(\d{2})\s*[.,]\s+(\d{2,4})(?!\d)/g, '$1 $2.$3');  // 45. 123 → 45.123
+const NOT_NAME = /^(markers?|waypoints?|way ?points|routes?|tracks?|archive|favou?rites|edit|done|search|cancel|back|sort|select( all)?|share|export|import|name|position|coordinates?|latitude|longitude|lat|lon|long|depth|distance|bearing|icon|symbol|notes?|details|today|yesterday|menu|map|chart|delete|ok|close)$/i;
+const nameLike = t => { const x = t.replace(/[^\p{L}\p{N} '&#./()-]/gu, ' ').replace(/\s{2,}/g, ' ').trim(); return x.length >= 2 && x.length <= 60 && (x.match(/\p{L}/gu) || []).length >= 2 && !NOT_NAME.test(x) && !/^\d[\d\s:%.]*$/.test(x) ? x : ''; };
+function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, lon, c, raw }], bad }
+  const spots = [], bad = []; let pend = '';
+  for (let i = 0; i < lines.length; i++) {
+    const L = ocrFix(lines[i].t).trim(); if (!L) { pend = ''; continue; }
+    let r = parseLine(L), c = lines[i].c, raw = L;
+    if (!r && i + 1 < lines.length) {   // latitude on this line, longitude on the next
+      const N = ocrFix(lines[i + 1].t).trim(), two = N && !parseLine(N) ? parseLine(`${L} ${N}`) : null;
+      if (two) { r = two; raw = `${L} ${N}`; c = c == null || lines[i + 1].c == null ? c ?? lines[i + 1].c : Math.min(c, lines[i + 1].c); i++; }
+    }
+    if (r && inBox(r.lat, r.lon)) {
+      let name = nameLike(r.name); if (!name && pend) { name = pend; raw = `${pend}, ${raw}`; }   // (the comma keeps a name ending in N or W from being read as a hemisphere)
+      spots.push({ name: name.slice(0, 60), lat: r.lat, lon: r.lon, c: c ?? null, raw }); pend = '';
+    } else { const nm = r ? '' : nameLike(L); if (nm) pend = nm; else { pend = ''; if (/\d{2}/.test(L)) bad.push(L); } }
+  }
+  // an icon beside every name reads as the same stray letters ("PY Box Canyon", "PY Kelp edge"): drop them
+  const firsts = spots.map(x => (x.name.match(/^(\S{1,3})\s+\S/) || [])[1]);
+  if (spots.length >= 3 && firsts[0] && firsts.every(f => f === firsts[0])) for (const x of spots) { x.raw = x.raw.replace(new RegExp(`^${firsts[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+`), ''); x.name = x.name.slice(firsts[0].length).trim(); }
   return { spots, bad };
+}
+const parseSpots = text => parseBlock(String(text).split(/\r?\n|;/).map(t => ({ t, c: null })));
+// files other apps make: Google Maps saved places and anything else in GeoJSON; a spreadsheet saved as CSV with named columns; KMZ
+function parseGeo(text) {
+  let j; try { j = JSON.parse(text); } catch (e) { return null; }
+  const feats = j && j.type === 'FeatureCollection' && Array.isArray(j.features) ? j.features : j && j.type === 'Feature' ? [j] : null; if (!feats) return null;
+  const out = [], str = v => typeof v === 'string' ? v.trim() : '';
+  for (const f of feats.slice(0, 5000)) {
+    const g = f && f.geometry, p = (f && f.properties) || {}, loc = p.Location || p.location || {}, gc = loc['Geo Coordinates'] || {}; let lo = NaN, la = NaN;
+    if (g && g.type === 'Point' && Array.isArray(g.coordinates)) { lo = +g.coordinates[0]; la = +g.coordinates[1]; }
+    if (!(Number.isFinite(la) && Number.isFinite(lo)) || (la === 0 && lo === 0)) { la = parseFloat(gc.Latitude); lo = parseFloat(gc.Longitude); }   // Google Takeout keeps them here
+    if (!Number.isFinite(la) || !Number.isFinite(lo) || !inBox(la, lo)) continue;
+    const name = (str(p.name) || str(p.Name) || str(p.Title) || str(p.title) || str(loc['Business Name'])).slice(0, 60), note = (str(p.description) || str(p.desc) || str(p.Comment) || str(p.note) || str(loc.Address)).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 300);
+    out.push({ name, lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}) });
+  }
+  return out;
+}
+function parseTable(text) {   // CSV (or tab-separated) with a header row naming the latitude and longitude columns; null if it isn't one
+  const rows = String(text).replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim()); if (rows.length < 2) return null;
+  const sep = (rows[0].match(/\t/g) || []).length ? '\t' : (rows[0].match(/;/g) || []).length > (rows[0].match(/,/g) || []).length ? ';' : ',';
+  const cut = l => { const out = []; let cur = '', q = false; for (let i = 0; i < l.length; i++) { const ch = l[i]; if (q) { if (ch === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"') q = true; else if (ch === sep) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map(x => x.trim()); };
+  const head = cut(rows[0]).map(h => h.toLowerCase()), col = re => head.findIndex(h => re.test(h));
+  const iLa = col(/^(lat|latitude|y)(\s*\(.*\))?$/), iLo = col(/^(lon|lng|long|longitude|x)(\s*\(.*\))?$/); if (iLa < 0 || iLo < 0) return null;
+  const iN = col(/^(name|title|waypoint|label|spot|mark)$/), iD = col(/^(desc|description|notes?|comments?)$/), out = [];
+  const deg = (v, isLon) => { const m = String(v).match(/-?\d+(?:\.\d+)?/g); if (!m) return NaN; let x = Math.abs(parseFloat(m[0])) + (m[1] ? parseFloat(m[1]) / 60 : 0) + (m[2] ? parseFloat(m[2]) / 3600 : 0); if (isLon) x = -x; return x; };   // this coast: north and west
+  for (const l of rows.slice(1, 5001)) { const c = cut(l), la = deg(c[iLa], false), lo = deg(c[iLo], true); if (!Number.isFinite(la) || !Number.isFinite(lo) || !inBox(la, lo)) continue;
+    const note = iD >= 0 ? (c[iD] || '').slice(0, 300) : ''; out.push({ name: iN >= 0 ? (c[iN] || '').slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}) }); }
+  return out;
+}
+async function unzipKml(buf) {   // KMZ is a zipped KML: find the first .kml inside and unpack it with the browser's own unzipper
+  const dv = new DataView(buf), n8 = buf.byteLength; let e = -1; for (let i = n8 - 22; i >= Math.max(0, n8 - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) return null; let p = dv.getUint32(e + 16, true); const count = dv.getUint16(e + 10, true);
+  for (let k = 0; k < count && p + 46 <= n8; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(new Uint8Array(buf, p + 46, nl));
+    if (/\.kml$/i.test(name) && off + 30 <= n8 && usize <= 60e6) {
+      const start = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true); if (start + csize > n8) return null; const data = new Uint8Array(buf, start, csize);
+      if (method === 0) return new TextDecoder().decode(data);
+      if (method === 8 && typeof DecompressionStream === 'function') { try { return await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text(); } catch (err) { return null; } }
+      return null;
+    }
+    p += 46 + nl + xl + cl;
+  }
+  return null;
 }
 function parseKml(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml'), out = [];
@@ -4743,19 +4819,93 @@ function addSpots(list, from) {   // skips any spot already saved within about 1
   toast(n ? `Added ${n} spot${n === 1 ? '' : 's'}${from ? ` from ${from}` : ''}${dup ? ` (${dup} already saved)` : ''}.` : dup ? 'You already have those spots.' : 'No spots found.', 4500);
   return n;
 }
-const asCount = () => { const r = parseSpots($('#asText').value);
-  $('#asFound').textContent = r.spots.length ? `Found ${r.spots.length} spot${r.spots.length === 1 ? '' : 's'}${r.bad.length ? `; ${r.bad.length} line${r.bad.length === 1 ? '' : 's'} didn’t look like a position in this area` : ''}.` : r.bad.length ? 'No positions recognized yet. Try 32 45.123 N 117 22.456 W.' : ''; return r; };
+const asL = L.layerGroup(); let asRead = new Map(), asFit = '';   // asRead: how sure the reader was, for spots that came from a picture
+const asKey = x => `${x.lat.toFixed(5)},${x.lon.toFixed(5)}`;
+function asCount() {
+  const r = parseSpots($('#asText').value), n = r.spots.length;
+  $('#asFound').textContent = n ? `Found ${n} spot${n === 1 ? '' : 's'}${r.bad.length ? `; ${r.bad.length} line${r.bad.length === 1 ? '' : 's'} didn’t look like a position in this area` : ''}.` : r.bad.length ? 'No positions recognized yet. Try 32 45.123 N 117 22.456 W.' : '';
+  const doubt = x => { const c = asRead.get(asKey(x)); return c != null && c < 60; };
+  $('#asList').innerHTML = r.spots.slice(0, 80).map((x, i) => `<li data-i="${i}"${doubt(x) ? ' class="doubt"' : ''}><b>${esc(x.name || `Spot ${i + 1}`)}</b><small>${esc(gps(L.latLng(x.lat, x.lon)))}${doubt(x) ? ' · ⚠ hard to read: check it' : ''}</small></li>`).join('') + (n > 80 ? `<li class="more">and ${n - 80} more</li>` : '');
+  $('#asCheck').hidden = !(n && r.spots.some(x => asRead.has(asKey(x)))); $('#addSpots').classList.toggle('has', n > 0);   // with spots found the card shrinks so the map and its pins show above it
+  // numbered pins where they'd land, and the map moved to show them above this card
+  asL.clearLayers(); if (!$('#addSpots').hidden && n) {
+    r.spots.slice(0, 200).forEach((x, i) => asL.addLayer(L.marker([x.lat, x.lon], { pane: 'marks', interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: `<span class="aspin${doubt(x) ? ' doubt' : ''}">${i + 1}</span>`, iconSize: [24, 24], iconAnchor: [12, 12] }) })));
+    if (!map.hasLayer(asL)) asL.addTo(map);
+    const sig = r.spots.map(asKey).join('|'); if (sig !== asFit) { asFit = sig; const h = $('#addSpots').offsetHeight || 0;
+      map.fitBounds(L.latLngBounds(r.spots.map(x => [x.lat, x.lon])).pad(.15), { paddingTopLeft: [30, 110], paddingBottomRight: [30, Math.min(h + 20, innerHeight * .62)], maxZoom: 13, animate: false }); }
+  } else { asFit = ''; if (map.hasLayer(asL)) map.removeLayer(asL); }
+  return r;
+}
+function asShut() { $('#addSpots').hidden = true; asL.clearLayers(); if (map.hasLayer(asL)) map.removeLayer(asL); asFit = ''; }
 $('#asText').addEventListener('input', asCount);
-$('#mineAdd').onclick = () => { $('#asText').value = ''; $('#asFound').textContent = ''; $('#addSpots').hidden = false; };
-$('#asClose').onclick = () => { $('#addSpots').hidden = true; };
-$('#asAdd').onclick = () => { const r = asCount(); if (!r.spots.length) { toast('No positions recognized. Put one spot per line.'); return; } if (addSpots(r.spots, 'your paste')) { $('#addSpots').hidden = true; sheet(false); } };
+$('#asList').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li) return; const x = parseSpots($('#asText').value).spots[+li.dataset.i]; if (x) map.setView([x.lat, x.lon], Math.max(map.getZoom(), 13)); };
+$('#mineAdd').onclick = () => { $('#asText').value = ''; asRead = new Map(); $('#asFound').textContent = ''; $('#asNoOcr').hidden = true; $('#asBusy').hidden = true; $('#addSpots').hidden = false; sheet(false); asCount(); };
+$('#asClose').onclick = asShut;
+$('#asAdd').onclick = () => { const r = asCount(); if (!r.spots.length) { toast('No positions recognized. Put one spot per line.'); return; } const shots = r.spots.some(x => asRead.has(asKey(x))); if (addSpots(r.spots, shots ? 'your screenshot' : 'your paste')) { asShut(); sheet(false); } };
+
+// ---------- spots from a screenshot: the picture is read on this phone, never uploaded ----------
+// The reader is Tesseract compiled to WebAssembly, hosted with the app (web/vendor/ocr, put there by the build: see
+// pipeline/vendor_ocr.py) and fetched the first time it's used, about 5 MB. It runs in its own worker.
+const OCR_BASE = new URL('vendor/ocr/', location.href).href; let ocrLib = null;
+function ocrLoad() {
+  if (!ocrLib) ocrLib = (async () => {
+    const ok = await fetch(OCR_BASE + 'ok.json').then(r => r.ok ? r.json() : null).catch(() => null); if (!ok || !ok.v) throw new Error('not here');
+    if (!window.Tesseract) await new Promise((res, rej) => { const el = document.createElement('script'); el.src = OCR_BASE + 'tesseract.min.js'; el.onload = res; el.onerror = () => rej(new Error('script')); document.head.appendChild(el); });
+    if (!window.Tesseract || !window.Tesseract.createWorker) throw new Error('script'); return window.Tesseract;
+  })().catch(e => { ocrLib = null; throw e; });
+  return ocrLib;
+}
+async function shotCanvas(file) {   // the picture sized for reading, and turned dark-on-light (dark-mode screenshots read worse)
+  let bm = null; try { bm = await createImageBitmap(file); } catch (e) { /* some browsers: through an <img> */ }
+  if (!bm) bm = await new Promise(res => { const im = new Image(), u = URL.createObjectURL(file); im.onload = () => { URL.revokeObjectURL(u); res(im); }; im.onerror = () => { URL.revokeObjectURL(u); res(null); }; im.src = u; });
+  if (!bm || !bm.width) return null;
+  const long = Math.max(bm.width, bm.height), k = long > 2600 ? 2600 / long : long < 1100 ? Math.min(2.2, 1700 / long) : 1;
+  const c = document.createElement('canvas'); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k); const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high'; x.drawImage(bm, 0, 0, c.width, c.height); if (bm.close) bm.close();
+  const t = document.createElement('canvas'); t.width = t.height = 48; const tx = t.getContext('2d', { willReadFrequently: true }); tx.drawImage(c, 0, 0, 48, 48);
+  const d = tx.getImageData(0, 0, 48, 48).data; let lum = 0; for (let i = 0; i < d.length; i += 4) lum += .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2];
+  if (lum / (48 * 48) < 110) { x.globalCompositeOperation = 'difference'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; }
+  return c;
+}
+async function readShots(files) {
+  files = files.filter(f => /^image\//.test(f.type) || /\.(png|jpe?g|heic|heif|webp|gif|bmp)$/i.test(f.name)).slice(0, 12);
+  if (!files.length) { toast('Choose a screenshot or a photo of the list.'); return; }
+  const busy = $('#asBusy'), say = t => { busy.hidden = !t; busy.textContent = t || ''; }; $('#asNoOcr').hidden = true;
+  say('Getting the reader ready (about 5 MB the first time)…');
+  let T; try { T = await ocrLoad(); } catch (e) { say(''); $('#asNoOcr').hidden = false; return; }
+  let w = null, k = 0; const lines = [];
+  try {
+    w = await T.createWorker('eng', 1, { workerPath: OCR_BASE + 'worker.min.js', corePath: OCR_BASE, langPath: OCR_BASE, workerBlobURL: false, gzip: true,
+      logger: m => { if (m && m.status === 'recognizing text') say(`Reading ${files.length > 1 ? `picture ${k + 1} of ${files.length}` : 'the picture'}… ${Math.round((m.progress || 0) * 100)}%`); } });
+    for (k = 0; k < files.length; k++) {
+      say(`Reading ${files.length > 1 ? `picture ${k + 1} of ${files.length}` : 'the picture'}…`);
+      const c = await shotCanvas(files[k]); if (!c) continue;
+      const r = await w.recognize(c, {}, { text: true, blocks: true }), D = (r && r.data) || {};
+      if (Array.isArray(D.blocks) && D.blocks.length) { for (const b of D.blocks) for (const pg of b.paragraphs || []) for (const l of pg.lines || []) lines.push({ t: l.text || '', c: Math.min(...(l.words || []).filter(x => /\d/.test(x.text || '')).map(x => x.confidence), 100) }); }
+      else for (const t of String(D.text || '').split('\n')) lines.push({ t, c: null });
+      lines.push({ t: '', c: null });   // a picture's last name never names the next picture's first spot
+    }
+  } catch (e) { say(''); toast('Couldn’t read that picture. Try a sharper screenshot, or paste the text instead.', 5000); if (w) w.terminate().catch(() => {}); return; }
+  w.terminate().catch(() => {}); say('');
+  const got = parseBlock(lines).spots;
+  if (!got.length) { toast('No positions found in that picture. It needs to show the numbers, like 32°45.123′N 117°22.456′W.', 6000); return; }
+  for (const x of got) asRead.set(asKey(x), x.c == null ? 100 : x.c);
+  const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + got.map(x => x.raw).join('\n'); asFit = ''; asCount();
+  toast(`Read ${nOf(got.length, 'spot', 'spots')} from ${files.length > 1 ? `${files.length} pictures` : 'the picture'}. Check the numbers, then Add.`, 5000);
+}
+$('#asShot').onclick = () => pickFile('image/*', readShots, true, true);
 async function importAny(file) {
   if (file.size > 20e6) { toast('That file is too big (20 MB max).'); return; }
-  const text = await file.text();
-  if (/<gpx[\s>]/i.test(text)) { if (await importGpx(file)) { $('#addSpots').hidden = true; } return; }
-  if (!/<kml[\s>]/i.test(text) && !/-?\d{1,3}[.°]\d*/.test(text)) { toast(`${file.name} isn’t a GPX, KML or CSV file of spots.`, 5000); return; }
-  const list = /<kml[\s>]/i.test(text) ? parseKml(text) : parseSpots(text).spots;
-  if (addSpots(list, file.name.slice(0, 40))) { $('#addSpots').hidden = true; sheet(false); }
+  if (/^image\//.test(file.type)) { $('#addSpots').hidden = false; sheet(false); await readShots([file]); return; }   // a picture picked as a file: read it
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer()), zip = head[0] === 0x50 && head[1] === 0x4b;
+  let text;
+  if (zip) { text = await unzipKml(await file.arrayBuffer()); if (text == null) { toast(`Couldn’t open ${file.name}. If it’s from Google Earth, save it as KML instead of KMZ and try again.`, 6000); return; } }
+  else text = await file.text();
+  if (/<gpx[\s>]/i.test(text)) { if (await importGpx(zip ? new File([text], file.name.replace(/\.\w+$/, '.gpx')) : file)) asShut(); return; }
+  const kml = /<kml[\s>]/i.test(text), geo = !kml && /^\s*\{/.test(text) ? parseGeo(text) : null, table = !kml && !geo ? parseTable(text) : null;
+  if (!kml && !geo && !table && !/-?\d{1,3}[.°]\d*/.test(text)) { toast(`${file.name} isn’t a file of spots this app reads (GPX, KML, KMZ, CSV or Google Maps saved places).`, 6000); return; }
+  const list = kml ? parseKml(text) : geo || table || parseSpots(text).spots;
+  if (addSpots(list, file.name.slice(0, 40))) { asShut(); sheet(false); }
 }
 $('#asFile').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
 if (marks.length < 5) $('#navBox').open = true;   // new here: the Navionics steps start open
@@ -5371,7 +5521,7 @@ $('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500);
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
-try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
+try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)) }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();

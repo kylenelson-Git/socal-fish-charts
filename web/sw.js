@@ -1,6 +1,6 @@
 /* Offline support: app shell cached on install, map and depth tiles cached as you look at them (or when you tap Save offline).
    Tiles are fetched with CORS, so the cache stores real responses (opaque ones count as megabytes each against storage). */
-const SHELL = 'sfc-shell-v57', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', MAX_TILES = 4000;   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
+const SHELL = 'sfc-shell-v58', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', OCR = 'sfc-ocr-7', MAX_TILES = 4000;   // OCR: the screenshot text reader (15 MB of big files that only change with its version, so they outlive app updates)   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'data/spots.json', 'data/app.json', 'data/mpa.json', 'data/structure.json', 'data/blocks.json', 'data/places.json', 'data/rock.json', 'data/usgs.json', 'data/bottom.json', 'privacy.html'];
 const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nationalmap.gov', 'ibasemaps-api.arcgis.com'];
@@ -8,7 +8,7 @@ const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nat
 // install fetches every file fresh from the server (cache: 'reload'), so a new version never picks up old copies from the browser's HTTP cache
 self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys()   // drops old caches, including v0.1's opaque tile cache
-  .then(ks => Promise.all(ks.filter(k => ![SHELL, DATA, TILES, KEEP, KEEP_ALL].includes(k)).map(k => caches.delete(k))))
+  .then(ks => Promise.all(ks.filter(k => ![SHELL, DATA, TILES, KEEP, KEEP_ALL, OCR].includes(k)).map(k => caches.delete(k))))
   // v0.6.7 loads relief as JPEG: the old PNG relief tiles (about 10x bigger) will never be asked for again
   .then(() => caches.open(TILES)).then(c => c.keys().then(ks => Promise.all(ks.filter(r => r.url.includes('DEM_global_mosaic_hillshade') && r.url.includes('format=png')).map(r => c.delete(r)))))
   .catch(() => {})
@@ -39,6 +39,12 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (u.origin !== location.origin) return;
+  if (u.pathname.includes('/vendor/ocr/')) {   // the text reader: fetched once, then kept (ok.json is asked fresh when there's a network, so a missing reader is noticed)
+    const fresh = u.pathname.endsWith('/ok.json');
+    e.respondWith(caches.open(OCR).then(async c => { const hit = await c.match(req, { ignoreSearch: true }); if (hit && !fresh) return hit;
+      try { const r = await fetch(req); if (r.ok) c.put(req, r.clone()).catch(() => {}); return r.ok || !hit ? r : hit; } catch (err) { return hit || Response.error(); } }));
+    return;
+  }
   if (/\/data\/(app|currents|curfc|now|history|wind|bait|landings|kelp)\.json$/.test(u.pathname) || u.pathname.includes('/tiles/kelp/')) {   // newest data when online, last good copy offline (kelp: rebuilt weekly)
     const last = () => caches.match(req, { ignoreSearch: true }).then(saved);
     e.respondWith(fetch(req).then(r => {

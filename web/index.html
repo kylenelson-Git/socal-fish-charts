@@ -416,21 +416,44 @@
         <li>Back here, tap <b>Choose the files</b> and pick the .gpx files. You can pick several at once.</li>
       </ol>
       <button type="button" class="btn big" id="navImport">📂 Choose the files</button>
-      <p class="fine">Names, notes and dates come along. Spots you already have are skipped, so importing twice is safe. From a chartplotter (Garmin, Lowrance, Simrad, Raymarine): save the waypoints as GPX on its memory card and choose that file. Everything stays on this phone.</p>
+      <p class="fine">Names, notes and dates come along. Spots you already have are skipped, so importing twice is safe. Everything stays on this phone.</p>
+      <p class="fine"><b>No Navionics subscription any more?</b> Its export is locked, but your markers are still on the screen: take screenshots of the marker list (or of each marker’s details) and use <b>➕ Add spots › 📷 From a screenshot</b>.</p>
     </details>
-    <button type="button" class="btn big plotbtn" id="gpxBtn">📤 Send to plotter</button>
+    <details class="curbox navbox" id="otherBox">
+      <summary>📥 From a chartplotter, Google Maps or another app</summary>
+      <ul class="steps">
+        <li><b>Garmin, Simrad, Lowrance, B&amp;G, Raymarine, Furuno, Humminbird:</b> on the plotter, save or export your waypoints (user data) to the memory card as <b>GPX</b>, then choose that file here.</li>
+        <li><b>Google Earth or Google My Maps:</b> export as <b>KML or KMZ</b> and choose the file.</li>
+        <li><b>Google Maps saved places:</b> Google Takeout gives you a <b>Saved Places.json</b> file: choose it.</li>
+        <li><b>Other fishing and boating apps</b> (C-MAP, Aqua Map, iNavX, Savvy Navvy, Fishidy, onX…): look for Export or Share › <b>GPX</b>.</li>
+        <li><b>A spreadsheet:</b> save it as <b>CSV</b> with columns for name, latitude and longitude.</li>
+        <li><b>Nothing exports?</b> Screenshot the list and use <b>➕ Add spots › 📷 From a screenshot</b>, or paste the text.</li>
+      </ul>
+      <button type="button" class="btn big" id="otherImport">📂 Choose the files</button>
+    </details>
+    <button type="button" class="btn big plotbtn" id="gpxBtn">📤 Send my spots to…</button>
     <section class="curbox" id="plotBox" hidden>
       <p id="plotWhat"></p>
       <div class="row">
-        <button type="button" class="btn" id="plotGpx">GPX file<small>chartplotters</small></button>
+        <button type="button" class="btn" id="plotGpx">GPX file<small>plotters, Navionics, most apps</small></button>
         <button type="button" class="btn ghost" id="plotKml">KML file<small>Google Earth</small></button>
+        <button type="button" class="btn ghost" id="plotCsv">CSV file<small>a spreadsheet</small></button>
       </div>
-      <p class="fine">Garmin, Simrad, Lowrance, B&amp;G, Raymarine, Furuno and Humminbird all read GPX. Put the file on the plotter’s memory card (AirDrop it to a computer or save it to Files first), then import it from the plotter’s user-data or waypoints menu. Nothing is uploaded: the file goes only where you send it.</p>
+      <details class="plothow"><summary>How to get it there</summary>
+        <ul class="steps">
+          <li><b>Navionics Boating app:</b> tap GPX file, then pick <b>Boating</b> in the share menu. Your spots show up under Menu › Markers. Navionics needs an active subscription for this, and a big file can take a few minutes.</li>
+          <li><b>Garmin plotter:</b> the easy way is the free <b>ActiveCaptain</b> app: share the GPX file to it, tap Import, and it syncs to the plotter. Or put the file on the memory card (in a folder named Garmin › UserData) and on the plotter go to <b>Nav Info › Manage Data › Data Transfer › Merge from Card</b>.</li>
+          <li><b>Simrad, Lowrance, B&amp;G, Raymarine, Furuno, Humminbird:</b> put the GPX file on the memory card (AirDrop it to a computer or save it to Files first), then import it from the plotter’s waypoints, user-data or files menu.</li>
+          <li><b>Google Earth:</b> open the KML file. <b>A spreadsheet:</b> open the CSV file in Excel, Numbers or Google Sheets.</li>
+          <li><b>A fishing buddy with this app:</b> use 📤 Share all my spots above, or a code group.</li>
+        </ul>
+      </details>
+      <p class="fine">Nothing is uploaded: the file goes only where you send it.</p>
     </section>
     <h2>My spots</h2>
     <ul class="list" id="markList"></ul>
     <div class="row">
-      <button type="button" class="btn ghost" id="importGpx">Import a file (GPX, KML, CSV)</button>
+      <button type="button" class="btn ghost" id="importGpx">Import a file (GPX, KML, KMZ, CSV)</button>
       <button type="button" class="btn ghost" id="copyMarks">Copy as text</button>
     </div>
     <h2>Routes</h2>
@@ -510,10 +533,18 @@
 
 <section id="addSpots" class="card" hidden aria-label="Add spots">
   <div class="lf-head"><strong>Add spots</strong><button class="x" type="button" id="asClose" aria-label="Close">×</button></div>
-  <p class="fine">Paste spots from a text, an email or your notes, one per line. Common formats work, like <b>32 45.123 N 117 22.456 W</b> or <b>32.7520, -117.3743</b>. Words before or after the numbers become the name.</p>
-  <textarea id="asText" rows="6" placeholder="Box Canyon 32 45.123 N 117 22.456 W&#10;Kelp edge 32.7520, -117.3743" aria-label="Spots to add"></textarea>
+  <div class="aspick">
+    <button type="button" class="btn" id="asShot">📷 From a screenshot</button>
+    <button type="button" class="btn ghost" id="asFile">📂 From a file</button>
+  </div>
+  <p class="fine" id="asIntro">Screenshots and photos of a marker or waypoint list are read right here on your phone: nothing is uploaded. Files: GPX, KML, KMZ, CSV, or Google Maps saved places. Or paste or type them below, like <b>32 45.123 N 117 22.456 W</b> or <b>32.7520, -117.3743</b>; words around the numbers become the name.</p>
+  <p class="asbusy" id="asBusy" hidden aria-live="polite"></p>
+  <p class="aswarn" id="asNoOcr" hidden>The screenshot reader isn’t available right now. On an iPhone you can still do it: open the screenshot in Photos, press and hold on the text, tap <b>Select All</b> then <b>Copy</b>, and paste it in the box below.</p>
+  <textarea id="asText" rows="4" placeholder="Box Canyon 32 45.123 N 117 22.456 W&#10;Kelp edge 32.7520, -117.3743" aria-label="Spots to add"></textarea>
+  <p class="aswarn" id="asCheck" hidden>👀 Read from a picture: check each number against your screenshot before you add them. One wrong digit moves the spot. The pins on the map show where each one lands; fix any line in the box above.</p>
+  <ol class="aslist" id="asList"></ol>
   <p class="fine" id="asFound" aria-live="polite"></p>
-  <div class="row"><button type="button" class="btn" id="asAdd">Add these spots</button><button type="button" class="btn ghost" id="asFile">Or choose a file (GPX, KML, CSV)</button></div>
+  <div class="row"><button type="button" class="btn big" id="asAdd">Add these spots</button></div>
 </section>
 
 <section id="bkCard" class="card" hidden aria-label="Back up">

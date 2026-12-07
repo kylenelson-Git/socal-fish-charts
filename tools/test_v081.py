@@ -34,7 +34,7 @@ async def run():
             return pg, errs
         pg, errs = await page(True)
         btn = await pg.evaluate("(() => { const b = document.querySelector('#gpxBtn'), p = document.querySelector('#p-marks'); return { text: b.textContent.trim(), wide: b.offsetWidth >= p.clientWidth * .8, box: document.querySelector('#plotBox').hidden }; })()")
-        check("send_to_plotter_button", "Send to plotter" in btn["text"] and btn["wide"] and btn["box"], btn)
+        check("send_to_plotter_button", "Send my spots to" in btn["text"] and btn["wide"] and btn["box"], btn)   # (called "Send to plotter" until v0.15)
         await pg.click("#gpxBtn"); await pg.wait_for_timeout(300)
         what = await pg.inner_text("#plotWhat")
         check("says_what_goes", what == "One file with 2 spots, 1 route and 1 track.", what)

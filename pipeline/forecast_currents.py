@@ -23,13 +23,16 @@ ahead, anywhere the radar reaches, with no network.
 Keeps 48 days of hourly radar in pipeline/in (a few MB), adding only the new hours each run. If the radar can't be read, the
 last good forecast on the live site stays (it knows its own start time, and the app stops using it once it's too old).
 """
-import base64, datetime as dt, io, json, os, sys, time, urllib.request
+import base64, datetime as dt, io, json, os, re, sys, time, urllib.request
 import numpy as np
 from scipy.io import netcdf_file
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IN, OUT, WINDJSON = os.path.join(HERE, "in"), os.path.join(HERE, "..", "web", "data", "curfc.json"), os.path.join(HERE, "..", "web", "data", "wind.json")
-SERVERS = ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
+SKIP = [x for x in os.environ.get("SFC_SKIP", "").split(",") if x]   # pretend these hosts are down (testing), as in currents.py
+SERVERS = [x for x in ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"] if x.split("/")[2] not in SKIP]
+NDBC = "https://dods.ndbc.noaa.gov/thredds/dodsC"   # the same radar maps on NOAA's buoy center's server: often an hour or two fresher, and it answers when CoastWatch won't
+NDS = {"ucsdHfrW2": "hfradar_uswc_2km", "ucsdHfrW6": "hfradar_uswc_6km"}
 GRIDS = [("2 km", "ucsdHfrW2", (32.40, 33.62), (-118.70, -117.05)), ("6 km", "ucsdHfrW6", (30.30, 33.62), (-119.60, -115.80))]
 NEAR = (32.40, 33.62, -118.70, -117.05)          # the near-shore radar's box: inside it the wind part is off
 UA = {"User-Agent": "SoCalFishCharts/0.15 (github.com/kylenelson-Git/socal-fish-charts)"}
@@ -82,6 +85,34 @@ def fetch(ds, la, lo, a, b):
         return hrs, lat, lon, var("water_u"), var("water_v")
 
 
+def dods(raw):
+    """An OPeNDAP binary reply -> {name: array}: the arrays its header lists, in order (a grid's values, then its time, lat and lon)."""
+    head, data = raw.split(b"\nData:\n", 1); out, pos = {}, 0
+    for typ, name, dims in re.findall(r"(Byte|Int16|UInt16|Int32|UInt32|Float32|Float64)\s+(\w+)((?:\[\w+ = \d+\])+);", head.decode()):
+        n = int(np.prod([int(x) for x in re.findall(r"= (\d+)", dims)])); pos += 8   # the count, sent twice
+        code = {"Byte": "u1", "Int16": ">i4", "UInt16": ">u4", "Int32": ">i4", "UInt32": ">u4", "Float32": ">f4", "Float64": ">f8"}[typ]   # 16-bit numbers travel as 32
+        size = np.dtype(code).itemsize * n; arr = np.frombuffer(data, code, n, pos); pos += size + ((4 - size % 4) % 4 if typ == "Byte" else 0)
+        out.setdefault(name, arr)   # the time, lat and lon repeat with every grid: the first copy will do
+    return out
+
+
+def ndbc_axes(nds):
+    a = dods(get(f"{NDBC}/{nds}.dods?lat,lon,time", 90)); das = get(f"{NDBC}/{nds}.das", 60).decode()
+    blk = re.search(r"\n\s*u \{(.*?)\n\s*\}", das, re.S).group(1)
+    return a["lat"].astype("float64"), a["lon"].astype("float64"), (a["time"].astype("int64") // H), float(re.search(r"scale_factor ([-\d.eE]+);", blk).group(1)), float(re.search(r"_FillValue (-?\d+);", blk).group(1))
+
+
+def fetch_ndbc(nds, la, lo, a, b, axes):
+    """The same as fetch(), from NDBC's copy (picked by index: nearest grid lines, the way ERDDAP picks its range)."""
+    lat, lon, hrs, scale, fill = axes; near = lambda x, v: int(np.abs(x - v).argmin())
+    j0, j1 = sorted((near(lat, la[0]), near(lat, la[1]))); i0, i1 = sorted((near(lon, lo[0]), near(lon, lo[1])))
+    t0, t1 = int(np.searchsorted(hrs, a)), int(np.searchsorted(hrs, b, "right")) - 1
+    if t1 < t0: raise RuntimeError("no hours in that range")
+    sel = f"%5B{t0}:1:{t1}%5D%5B{j0}:1:{j1}%5D%5B{i0}:1:{i1}%5D"; d = dods(get(f"{NDBC}/{nds}.dods?u{sel},v{sel}", 180)); shape = (t1 - t0 + 1, j1 - j0 + 1, i1 - i0 + 1)
+    conv = lambda x: np.where(x == fill, np.nan, x.astype("float32") * scale * 100).reshape(shape)
+    return hrs[t0:t1 + 1], lat[j0:j1 + 1], lon[i0:i1 + 1], conv(d["u"]), conv(d["v"])
+
+
 def record(ds, la, lo, now_h):
     """The cell-by-hour record ending at the radar's newest hour: (h0, lat, lon, U[T, C], V[T, C]) in cm/s, NaN where missing."""
     path = os.path.join(IN, f"hfr_{ds}.npz"); old = None
@@ -89,8 +120,16 @@ def record(ds, la, lo, now_h):
         z = np.load(path); old = (int(z["h0"]), z["lat"], z["lon"], z["u"], z["v"])
     except Exception:  # noqa: BLE001
         pass
-    last = newest_hour(ds)
-    if last is None or last > now_h + 2: last = None
+    srcs = []   # (newest hour, who, how to fetch hours a..b): the freshest first, the other as a spare
+    e = newest_hour(ds) if SERVERS else None
+    if e is not None and e <= now_h + 2: srcs.append((e, "CoastWatch", lambda a, b: fetch(ds, la, lo, a, b)))
+    if "dods.ndbc.noaa.gov" not in SKIP:
+        try:
+            ax = ndbc_axes(NDS[ds])
+            if int(ax[2][-1]) <= now_h + 2: srcs.append((int(ax[2][-1]), "NDBC", lambda a, b: fetch_ndbc(NDS[ds], la, lo, a, b, ax)))
+        except Exception as ex:  # noqa: BLE001
+            print(f"  dods.ndbc.noaa.gov: {ex}")
+    srcs.sort(key=lambda x: -x[0]); last = srcs[0][0] if srcs else None
     T = KEEP_DAYS * 24 + 1
     end = last if last is not None else (old[0] + len(old[3]) - 1 if old else None)
     if end is None: raise RuntimeError(f"{ds}: no radar record and no server")
@@ -106,11 +145,14 @@ def record(ds, la, lo, now_h):
         place(hrs, ola, olo, np.where(ou == -128, np.nan, ou.astype("float32")).reshape(len(ou), len(ola), len(olo)), np.where(ov == -128, np.nan, ov.astype("float32")).reshape(len(ov), len(ola), len(olo)))
         have = min(end, oh0 + len(ou) - 1)
     a = max(h0, have - 5)   # the last few hours again: the radar fills in late
-    while last is not None and a <= end:
-        b = min(a + 4 * 24 - 1, end)
-        try: place(*fetch(ds, la, lo, a, b)); print(f"  {ds}: hours {a - h0} to {b - h0} of {T - 1}", flush=True)
-        except Exception as e:  # noqa: BLE001
-            print(f"  {ds}: stopped at hour {a - h0} of {T - 1} ({e})"); break
+    while srcs and a <= end:
+        b = min(a + 4 * 24 - 1, end); got = False
+        for src in list(srcs):
+            if b > src[0] and a > src[0]: continue   # this source doesn't reach these hours yet
+            try: place(*src[2](a, min(b, src[0]))); got = True; print(f"  {ds}: hours {a - h0} to {min(b, src[0]) - h0} of {T - 1} ({src[1]})", flush=True); break
+            except Exception as ex:  # noqa: BLE001
+                print(f"  {ds}: {src[1]} failed at hour {a - h0} ({ex})"); srcs.remove(src)   # down once is down for this run
+        if not got: break
         a = b + 1
     if U is None: raise RuntimeError(f"{ds}: nothing to work with")
     q = lambda x: np.where(np.isfinite(x), np.clip(np.rint(x), -127, 127), -128).astype("int8")
@@ -167,22 +209,39 @@ def runmean(x, w, need):
     return m
 
 
+BUOYS = {"46086": (32.491, -118.034), "46025": (33.749, -119.053), "46047": (32.433, -119.533), "46069": (33.67, -120.2)}
+
+
 def buoy_wind(h0, T):
-    """{station: (lat, lon, PX[T], PY[T])}: hourly pseudo-stress (speed x wind vector, toward east/north, m2/s2), NaN where missing."""
-    a = dt.datetime.fromtimestamp(h0 * H, dt.timezone.utc)
-    q = f"station,latitude,longitude,time,WSPU,WSPV&station=~%22({'|'.join(STATIONS)})%22&time%3E={a:%Y-%m-%dT%H}:00:00Z"
-    rows = get(f"{SERVERS[0]}/tabledap/cwwcNDBCMet.csv?{q}", 240).decode().splitlines()[2:]
+    """{station: (lat, lon, PX[T], PY[T])}: hourly pseudo-stress (speed x wind vector, toward east/north, m2/s2), NaN where missing.
+    From CoastWatch's copy of the buoy records in one request, or, if it won't answer, each buoy's own file at the buoy center
+    (the last 45 days, enough for the 30-day fit)."""
     acc = {}
-    for r in rows:
-        st, la, lo, tm, wu, wv = r.split(",")
-        if wu in ("", "NaN") or wv in ("", "NaN"): continue
-        i = int(dt.datetime.fromisoformat(tm.replace("Z", "+00:00")).timestamp() // H) - h0
-        if not 0 <= i < T: continue
-        wu, wv = float(wu), float(wv); sp = (wu * wu + wv * wv) ** .5
-        x = acc.setdefault(st, [float(la), float(lo), np.zeros(T), np.zeros(T), np.zeros(T)]); x[2][i] += sp * wu; x[3][i] += sp * wv; x[4][i] += 1
+    def add(st, tm, wu, wv):
+        i = int(tm // H) - h0
+        if 0 <= i < T: sp = (wu * wu + wv * wv) ** .5; x = acc.setdefault(st, [np.zeros(T), np.zeros(T), np.zeros(T)]); x[0][i] += sp * wu; x[1][i] += sp * wv; x[2][i] += 1
+    try:
+        if not SERVERS: raise RuntimeError("skipped")
+        a = dt.datetime.fromtimestamp(h0 * H, dt.timezone.utc)
+        q = f"station,time,WSPU,WSPV&station=~%22({'|'.join(STATIONS)})%22&time%3E={a:%Y-%m-%dT%H}:00:00Z"
+        for r in get(f"{SERVERS[0]}/tabledap/cwwcNDBCMet.csv?{q}", 240).decode().splitlines()[2:]:
+            st, tm, wu, wv = r.split(",")
+            if wu not in ("", "NaN") and wv not in ("", "NaN"): add(st, dt.datetime.fromisoformat(tm.replace("Z", "+00:00")).timestamp(), float(wu), float(wv))
+    except Exception as e:  # noqa: BLE001
+        print(f"  buoy winds from CoastWatch: {e}; asking the buoy center"); acc = {}
+        for st in STATIONS:
+            try:
+                for r in get(f"https://www.ndbc.noaa.gov/data/realtime2/{st}.txt", 90).decode().splitlines():
+                    c = r.split()
+                    if r.startswith("#") or len(c) < 7 or c[5] == "MM" or c[6] == "MM": continue
+                    sp, di = float(c[6]), np.deg2rad(float(c[5]))   # speed, and the direction it blows FROM
+                    add(st, dt.datetime(int(c[0]), int(c[1]), int(c[2]), int(c[3]), int(c[4]), tzinfo=dt.timezone.utc).timestamp(), -sp * np.sin(di), -sp * np.cos(di))
+            except Exception as e2:  # noqa: BLE001
+                print(f"  buoy {st}: {e2}")
     out = {}
-    for st, (la, lo, sx, sy, n) in acc.items():
-        with np.errstate(invalid="ignore", divide="ignore"): out[st] = (la, lo, np.where(n > 0, sx / n, np.nan), np.where(n > 0, sy / n, np.nan))
+    for st, (sx, sy, n) in acc.items():
+        if st in BUOYS and (n > 0).sum() >= 24 * 20:   # a buoy with under 20 days of wind can't teach the cells much
+            with np.errstate(invalid="ignore", divide="ignore"): out[st] = (*BUOYS[st], np.where(n > 0, sx / n, np.nan), np.where(n > 0, sy / n, np.nan))
     return out
 
 
@@ -313,6 +372,7 @@ def main():
     now_h = int(dt.datetime.now(dt.timezone.utc).timestamp() // H); grids, scores, t0s = [], {}, []
     wind_ok = True
     for name, ds, la, lo in GRIDS:
+      try:   # one radar grid failing doesn't cost the other
         h0, lat, lon, U, V = record(ds, la, lo, now_h); T = len(U)
         filled = np.isfinite(U).any(1); t = int(np.where(filled)[0].max())          # the newest hour with any radar
         if now_h - (h0 + t) > 18: raise RuntimeError(f"{name}: the radar's newest hour is {now_h - (h0 + t)} hours old")
@@ -360,12 +420,15 @@ def main():
                     print(f"  wind answers: biggest {np.abs(gains).max():.2f} cm/s per m2/s2, typical {np.median(np.abs(gains[grp > 0])):.2f}")
                     wg = {"names": wind.names, "w": W, "gq": 0.01, "g": b64(np.clip(np.rint(gains / 0.01), -127, 127)), "grp": b64(grp)}
             except Exception as e:  # noqa: BLE001
-                print(f"  outer waters: no wind part this run ({e})"); scores.setdefault("outer", scores["mid"]); wg = None
+                import traceback; print(f"  outer waters: no wind part this run ({e}; line {traceback.extract_tb(e.__traceback__)[-1].lineno})"); scores.setdefault("outer", scores["mid"]); wg = None
         elif name == "6 km": scores["outer"] = scores["mid"]
         pack[~ok] = 0; q = np.clip(np.rint(pack), -127, 127); q[~ok, 0] = -128   # -128 in the first slot = no forecast in this cell
         g["p"] = b64(q); g["cells"] = int(ok.sum())
         if wg: g["wind"] = wg
         grids.append(g); t0s.append(h0 + t)
+      except Exception as ex:  # noqa: BLE001
+        print(f"::warning::Current forecast: no {name} radar grid this run ({ex})")
+    if not grids: raise RuntimeError("neither radar grid could be read")
     iso = lambda h: dt.datetime.fromtimestamp(h * H, dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
     out = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "t0": iso(min(t0s)), "t0h": int(min(t0s)), "hours": HOURS, "per": TIDES, "tauB": TAU_B, "tauF": TAU_F,
            "uphill": UPHILL, "leads": LEADS, "box": list(NEAR), "score": scores, "scoreDays": SCORE_DAYS, "grids": grids,
