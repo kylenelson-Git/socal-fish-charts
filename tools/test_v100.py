@@ -4,6 +4,8 @@
   brings the classic colors back
 - a tap shows the short readout: no source notes or extra buttons until More, then all of them
 - depth tiles are drawn in background workers (v0.9.12), with no failures
+- NOAA depth tiles come as LERC (v0.10.0); with LERC failing, the TIFF gives the same picture
+- Screen (v0.10.0), with the phone in dark mode: Auto, Day (light anyway), Bright sun (black text), Night (dark, dimmed), red
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v100.py http://127.0.0.1:8796/
 """
@@ -28,6 +30,7 @@ async def run():
         await fresh_data(ctx)
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(ST))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.test', '1'); }}")
         pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+        reqs = []; pg.on("request", lambda r: reqs.append(r.url) if "DEM_global_mosaic/ImageServer/exportImage" in r.url else None)
         await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
         # La Jolla Shores: a wide shallow shelf (20-60 ft) right off the beach
         await pg.evaluate(VIEW % (32.858, -117.262, 15)); await pg.wait_for_timeout(9000)
@@ -76,11 +79,61 @@ async def run():
         # a new tap starts short again
         await pg.evaluate("sfcT.map.fire('click', { latlng: L.latLng(33.06, -117.44) }), 0"); await pg.wait_for_timeout(1500)
         check("new_tap_short_again", await pg.evaluate("document.querySelector('#readout').classList.contains('brief') && document.querySelector('#rdMore').textContent.includes('More')"))
+        # NOAA depth tiles come as LERC (v0.10.0), not the TIFF
+        lerc = sum("format=lerc" in x for x in reqs); tiff = sum("format=tiff" in x for x in reqs); out["noaa_requests"] = {"lerc": lerc, "tiff": tiff}
+        check("noaa_depth_as_lerc", lerc >= 4 and tiff == 0, out["noaa_requests"])
         # depth tiles drawn in background workers: jobs went out and came back, none failed, and zooming past skips work
         dw = await pg.evaluate("sfcT.dw()"); out["workers"] = dw
         check("depth_drawn_in_workers", dw["workers"] >= 1 and not dw["dead"] and dw["back"] >= 8 and dw["failed"] == 0, dw)
         check("no_page_errors", not errs, errs[:3])
         await b.close()
 
-asyncio.run(run())
+async def lerc_fallback():   # NOAA's LERC failing (or a map saved before v0.10.0, offline): the TIFF, same picture
+    async with async_playwright() as p:
+        res = {}
+        for mode in ("lerc", "broken"):
+            b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+            ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 760}, device_scale_factor=2)
+            await fresh_data(ctx)
+            if mode == "broken":
+                async def fail(route): await route.fulfill(status=500, body="no")
+                await ctx.route("**/exportImage?*format=lerc*", fail)
+            await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(ST))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.test', '1'); }}")
+            pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+            await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+            await pg.evaluate(VIEW % (32.65, -117.40, 12)); await pg.wait_for_timeout(9000)
+            res[mode] = await pg.evaluate("""(() => { const o = {}; for (const [k, t] of Object.entries(sfcT.depthL._tiles)) { const d = t.el.getContext('2d').getImageData(0, 0, t.el.width, t.el.height).data; let h = 2166136261 >>> 0; for (let i = 0; i < d.length; i++) { h ^= d[i]; h = Math.imul(h, 16777619) >>> 0; } o[k] = h; } return o; })()""")
+            res[mode + "_errs"] = errs; await b.close()
+        common = set(res["lerc"]) & set(res["broken"]); same = sum(res["lerc"][k] == res["broken"][k] for k in common)
+        out["lerc_fallback"] = {"tiles": len(common), "same": same}
+        check("tiff_fallback_same_picture", len(common) >= 6 and same == len(common) and not res["broken_errs"], (out["lerc_fallback"], res["broken_errs"][:2]))
+
+async def screens():   # Layers → Screen (v0.10.0), with the phone in dark mode
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+        ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 760}, device_scale_factor=2, color_scheme="dark")
+        await fresh_data(ctx)
+        await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(ST))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.test', '1'); }}")
+        pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+        ST_JS = """(() => { const r = document.documentElement, cs = getComputedStyle(r); return { cls: r.className, screen: sfcT.S.screen, now: sfcT.screenNow(), panel: cs.getPropertyValue('--panel').trim(), ink: cs.getPropertyValue('--ink').trim(),
+          dim: +getComputedStyle(document.querySelector('#nightDim')).opacity, red: getComputedStyle(document.querySelector('#nightRed')).display }; })()"""
+        st = await pg.evaluate(ST_JS); out["screen_auto"] = st
+        night = st["now"] == "autonight"
+        check("auto_follows_phone_or_dark_out", st["screen"] == "auto" and ("night" in st["cls"]) == night and st["panel"] == "#0f1d2e", st)   # the phone is dark: dark panels either way
+        async def pick(v): await pg.evaluate(f"document.querySelector('#screenMode button[data-screen=\"{v}\"]').click()"); await pg.wait_for_timeout(900); return await pg.evaluate(ST_JS)
+        st = await pick("day"); out["screen_day"] = st
+        check("day_light_despite_dark_phone", "day" in st["cls"] and st["panel"] == "#ffffff" and st["dim"] == 0, st)
+        st = await pick("sun"); out["screen_sun"] = st
+        check("bright_sun_black_text", "sun" in st["cls"] and st["ink"] == "#000" and st["panel"] == "#fff", st)
+        st = await pick("night"); out["screen_night"] = st
+        check("night_dark_and_dimmed", "night" in st["cls"] and st["panel"] == "#0f1d2e" and abs(st["dim"] - .45) < .02 and st["red"] == "none", st)
+        await pg.evaluate("document.querySelector('#lRed').click()"); await pg.wait_for_timeout(600); st = await pg.evaluate(ST_JS); out["screen_red"] = st
+        check("red_at_night", "red" in st["cls"] and st["red"] == "block", st)
+        await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+        st = await pg.evaluate(ST_JS); check("screen_survives_reload", st["screen"] == "night" and "red" in st["cls"], st)
+        st = await pick("auto"); check("back_to_auto", st["screen"] == "auto" and "day" not in st["cls"] and "sun" not in st["cls"], st)
+        check("screen_no_page_errors", not errs, errs[:3]); await b.close()
+
+asyncio.run(run()); asyncio.run(lerc_fallback()); asyncio.run(screens())
 print(json.dumps(out, indent=1)); print("FAILS:", fails or "none"); sys.exit(1 if fails else 0)

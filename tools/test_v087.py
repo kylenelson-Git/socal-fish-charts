@@ -55,7 +55,7 @@ async def run():
         rec = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.wholeMap'))"); out["record"] = rec
         check("second_tap_starts", started)
         check("saved_all", rec and rec["n"] == total and not rec["stopped"], rec)
-        relief = [u for u in seen if "exportImage" in u and "format=tiff" not in u and "DEM_global_mosaic" in u]
+        relief = [u for u in seen if "exportImage" in u and "format=tiff" not in u and "format=lerc" not in u and "DEM_global_mosaic" in u]
         widths = {}
         for u in relief:
             mm = re.search(r"bbox=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),", u); w = round(float(mm.group(3)) - float(mm.group(1)))
@@ -66,7 +66,7 @@ async def run():
         has = lambda lat, lon: any(xmin12(lat, lon) in u and ymax12(lat) in u for u in z12)
         check("deep_basin_skipped", not has(32.55, -118.05))
         check("point_loma_kelp_in", has(32.68, -117.27))
-        chart = [u for u in seen if "charttools" in u]; depth = [u for u in seen if "format=tiff" in u]
+        chart = [u for u in seen if "charttools" in u]; depth = [u for u in seen if "format=tiff" in u or "format=lerc" in u]   # LERC since v0.10.0
         check("chart_and_depths", len(chart) > 100 and len(depth) > 500, (len(chart), len(depth)))
         kept = await pg.evaluate("async () => (await (await caches.open('sfc-keep-all')).keys()).length")
         check("own_cache", kept >= total * .98, (kept, total))

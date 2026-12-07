@@ -114,6 +114,17 @@ jobs:
             web/tiles/kelp
           key: kelp-latest
           restore-keys: kelp-
+      # Smaller code for phones (v0.10.0): comments and spaces out, nothing renamed, and every file checked before it replaces
+      # the original. Any problem: the code goes out as written.
+      - name: Minify the app's code
+        run: |
+          rm -rf /tmp/min && mkdir -p /tmp/min && ok=1
+          if ! npx --yes esbuild@0.25.0 web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js --minify-whitespace --minify-syntax --outdir=/tmp/min --log-level=warning; then ok=0; fi
+          if [ "$ok" = 1 ] && ! npx --yes esbuild@0.25.0 web/app.css --minify --outfile=/tmp/min/app.css --log-level=warning; then ok=0; fi
+          if [ "$ok" = 1 ]; then for f in /tmp/min/*.js; do if ! node --check "$f"; then ok=0; fi; done; fi
+          if [ "$ok" = 1 ] && [ -s /tmp/min/app.js ] && [ -s /tmp/min/app.css ]; then
+            wc -c web/app.js web/app.css; cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css
+          else echo "::warning::Minifying didn't work this time: the code goes out as written"; fi
       - name: Is GitHub Pages on?
         id: pages
         env:

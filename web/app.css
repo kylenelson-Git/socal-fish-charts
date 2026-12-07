@@ -8,11 +8,15 @@
   --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);   /* sideways iPhones: keep clear of the camera cut-out */
 }
 @media (prefers-color-scheme: dark) {
-  :root { --ink: #eaf1f8; --sub: #b7c6d8; --line: #2a3b52; --panel: #0f1d2e; --chip: #1a2b40; }
+  :root:not(.day):not(.sun) { --ink: #eaf1f8; --sub: #b7c6d8; --line: #2a3b52; --panel: #0f1d2e; --chip: #1a2b40; }
   /* selected buttons need to stand out from the dark panel */
-  .chips button.on, #modes button.on, .btn:not(.ghost) { background: #1d6fe0; border-color: #1d6fe0; color: #fff; }
-  .tabs button.on { background: #24405f; }
+  :where(html:not(.day):not(.sun)) .chips button.on, :where(html:not(.day):not(.sun)) #modes button.on, :where(html:not(.day):not(.sun)) .btn:not(.ghost) { background: #1d6fe0; border-color: #1d6fe0; color: #fff; }
+  :where(html:not(.day):not(.sun)) .tabs button.on { background: #24405f; }
 }
+:root.night { --ink: #eaf1f8; --sub: #b7c6d8; --line: #2a3b52; --panel: #0f1d2e; --chip: #1a2b40; }
+  /* selected buttons need to stand out from the dark panel */
+  :where(html.night) .chips button.on, :where(html.night) #modes button.on, :where(html.night) .btn:not(.ghost) { background: #1d6fe0; border-color: #1d6fe0; color: #fff; }
+  :where(html.night) .tabs button.on { background: #24405f; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }   /* hidden always wins over display rules (the catch form, panels) */
@@ -225,7 +229,7 @@ table.buoys .n { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .tc-night { fill: rgba(11, 34, 57, .09); } .tc-curve { fill: rgba(29, 111, 224, .2); stroke: #1d6fe0; stroke-width: 2; }
 .tc-now { stroke: #ff3d9a; stroke-width: 2; } .tc-axis { stroke: var(--line); stroke-width: 1; } .tc-txt { fill: var(--sub); font-size: 10px; }
 .tc-lbl { fill: var(--ink); font-size: 10.5px; font-weight: 600; }
-@media (prefers-color-scheme: dark) { .tc-night { fill: rgba(255, 255, 255, .06); } }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .tc-night { fill: rgba(255, 255, 255, .06); } } :where(html.night) .tc-night { fill: rgba(255, 255, 255, .06); }
 .curbox { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .curbox p { margin: 4px 0; }
 .upbox #upNote { border-left: 4px solid #1d6fe0; padding: 4px 0 4px 10px; font-weight: 500; }
@@ -242,7 +246,7 @@ table.buoys .n { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .alertbox { margin: 10px 0 2px; }
 .alertbox .al { padding: 8px 10px; border-radius: 10px; background: #fde8ea; color: #7a0f22; border: 1px solid #f3b4bd; margin-bottom: 6px; font-size: 14px; }
 .alertbox .al .fine { color: #7a0f22; }
-@media (prefers-color-scheme: dark) { .alertbox .al { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } .alertbox .al .fine { color: #ffd6dc; } }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .alertbox .al { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html:not(.day):not(.sun)) .alertbox .al .fine { color: #ffd6dc; } } :where(html.night) .alertbox .al { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html.night) .alertbox .al .fine { color: #ffd6dc; }
 #tools button.catchbtn { background: #ff7a1a; color: #fff; }
 #tools button.catchbtn svg { fill: #fff; stroke: none; }
 .ck { width: 28px; height: 28px; border-radius: 14px; background: #fff; border: 2px solid #ff7a1a; display: grid; place-items: center; font-size: 15px; line-height: 1; box-shadow: 0 1px 4px rgba(0, 0, 0, .4); }
@@ -302,7 +306,7 @@ textarea.txt { min-height: 64px; resize: vertical; }
 .fc .fg { color: var(--sub); font-size: 11px; } .fc .fv { font-weight: 700; font-size: 14px; } .fc .fp { color: var(--sub); font-size: 11px; }
 .fc.keycol { width: 40px; color: var(--sub); } .fc.keycol .fw, .fc.keycol .fv { font-size: 11px; font-weight: 600; }
 .w0 { color: #0f8a5f; } .w1 { color: #b7791f; } .w2 { color: #dd6b20; } .w3 { color: #d61f45; }
-@media (prefers-color-scheme: dark) { .w0 { color: #3fd39a; } .w1 { color: #f2c94c; } .w2 { color: #ff9a4d; } .w3 { color: #ff6b81; } }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .w0 { color: #3fd39a; } :where(html:not(.day):not(.sun)) .w1 { color: #f2c94c; } :where(html:not(.day):not(.sun)) .w2 { color: #ff9a4d; } :where(html:not(.day):not(.sun)) .w3 { color: #ff6b81; } } :where(html.night) .w0 { color: #3fd39a; } :where(html.night) .w1 { color: #f2c94c; } :where(html.night) .w2 { color: #ff9a4d; } :where(html.night) .w3 { color: #ff6b81; }
 
 @media (min-width: 900px) {
   #sheet { left: calc(10px + var(--safe-l)); right: auto; top: calc(62px + var(--safe-t)); bottom: 10px; width: 370px; height: auto; max-height: none; border-radius: 16px; transform: none !important; }
@@ -322,7 +326,7 @@ textarea.txt { min-height: 64px; resize: vertical; }
 .todayhead { margin-top: 6px; } .todayhead h2 { margin: 6px 0; }
 .alertbox .al.adv { background: #fff4d6; color: #4a3000; border-color: #f2c94c; }
 .alertbox .al .when { font-weight: 600; } .alertbox .al .where { font-weight: 600; font-size: 13px; }
-@media (prefers-color-scheme: dark) { .alertbox .al.adv { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .alertbox .al.adv { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } } :where(html.night) .alertbox .al.adv { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; }
 .mfhead { display: flex; align-items: center; gap: 8px; margin-top: 10px; } .mfhead h2 { margin: 0; flex: none; } .mfhead .chips { margin: 0 0 0 auto; flex-wrap: nowrap; }
 #mfText p { margin: 6px 0; font-size: 14.5px; }
 .livewind { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 2px; }
@@ -342,7 +346,7 @@ textarea.txt { min-height: 64px; resize: vertical; }
 /* color-blind safe colors (v0.10): the wind steps told apart by lightness too, gold to purple like the map */
 .cvd .w0, .cvd .wxm .w0, .cvd #legend .lg.cur b.w0 { color: #8a6a00; } .cvd .w1, .cvd .wxm .w1, .cvd #legend .lg.cur b.w1 { color: #c25400; }
 .cvd .w2, .cvd .wxm .w2, .cvd #legend .lg.cur b.w2 { color: #b52d7d; } .cvd .w3, .cvd .wxm .w3, .cvd #legend .lg.cur b.w3 { color: #5b1fa6; }
-@media (prefers-color-scheme: dark) { .cvd .w0 { color: #f4d03f; } .cvd .w1 { color: #fca636; } .cvd .w2 { color: #f27bb5; } .cvd .w3 { color: #b48cff; } }
+@media (prefers-color-scheme: dark) { .cvd:where(:not(.day):not(.sun)) .w0 { color: #f4d03f; } .cvd:where(:not(.day):not(.sun)) .w1 { color: #fca636; } .cvd:where(:not(.day):not(.sun)) .w2 { color: #f27bb5; } .cvd:where(:not(.day):not(.sun)) .w3 { color: #b48cff; } } .cvd:where(.night) .w0 { color: #f4d03f; } .cvd:where(.night) .w1 { color: #fca636; } .cvd:where(.night) .w2 { color: #f27bb5; } .cvd:where(.night) .w3 { color: #b48cff; }
 .cvd #hud .w0 { color: #f4d03f; } .cvd #hud .w1 { color: #fca636; } .cvd #hud .w2 { color: #f27bb5; } .cvd #hud .w3 { color: #b48cff; }
 
 /* v0.4 spots */
@@ -381,12 +385,12 @@ details.more summary::-webkit-details-marker { display: none; }
 .stk.dw { background: #d61f45; } .stk.reef { background: #7b2ff7; font-size: 13px; }
 .mparow { margin: 6px 0 4px; padding: 7px 10px; border-radius: 10px; background: #f3e8ff; color: #3b0a75; font-size: 14px; border: 1px solid #c9a7f5; }
 .mparow.nt { background: #fde8ea; color: #7a0f22; border-color: #f3b4bd; }
-@media (prefers-color-scheme: dark) { .mparow { background: #2a1842; color: #e9d8ff; border-color: #4b2b7a; } .mparow.nt { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .mparow { background: #2a1842; color: #e9d8ff; border-color: #4b2b7a; } :where(html:not(.day):not(.sun)) .mparow.nt { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } } :where(html.night) .mparow { background: #2a1842; color: #e9d8ff; border-color: #4b2b7a; } :where(html.night) .mparow.nt { background: #3a1420; color: #ffd6dc; border-color: #6b2333; }
 
 /* v0.5 Mexico */
 .borderlbl { display: inline-block; font: 800 11.5px/1 system-ui, sans-serif; color: #7c2d12; background: rgba(255, 255, 255, .9); border: 1.5px solid #b45309; border-radius: 7px; padding: 3px 7px; white-space: nowrap; }
 .mxrow { margin: 6px 0 4px; padding: 7px 10px; border-radius: 10px; background: #fff4d6; color: #4a3000; font-size: 14px; border: 1px solid #f2c94c; }
-@media (prefers-color-scheme: dark) { .mxrow { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .mxrow { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } } :where(html.night) .mxrow { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; }
 
 /* v0.6 navigation and blocks */
 #navbar { position: fixed; z-index: 960; left: 0; right: 0; top: calc(52px + var(--safe-t)); background: #0b2239; color: #fff; padding: 8px calc(12px + var(--safe-r)) 10px calc(12px + var(--safe-l));
@@ -414,7 +418,7 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 #tbNote.open { white-space: normal; }   /* one line until tapped, so the bar stays short */
 #tbNote.upw { color: var(--ink); font-weight: 600; }   /* a strong upwelling outlook leads the line; tapping opens Today */
 #tbNote.warn { white-space: normal; background: #fff4d6; color: #4a3000; border: 1px solid #f2c94c; border-radius: 9px; padding: 5px 8px; font-weight: 600; }   /* a heads-up is shown in full */
-@media (prefers-color-scheme: dark) { #tbNote.warn { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) #tbNote.warn { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } } :where(html.night) #tbNote.warn { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; }
 /* a view's options: a small label, then a strip of buttons that scrolls sideways (the fade at the right says there's more) */
 .optline { display: flex; align-items: center; gap: 7px; } .optline + .optline, .tbrow + .optline, .optline + .tbrow { margin-top: 6px; }
 .optlbl { flex: none; width: 34px; font-size: 10.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--sub); }
@@ -481,13 +485,16 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 .planlist, .planspots { margin: 2px 0 6px; padding-left: 20px; } .planlist li, .planspots li { margin: 4px 0; line-height: 1.4; }
 .planspot { font: inherit; font-weight: 700; color: #1558c0; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; text-align: left; }
 @media (prefers-color-scheme: dark) {
-  .planverdict.good { background: #12351f; color: #d2f7dd; border-color: #2f7a4a; } .planverdict.early { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; }
-  .planverdict.breezy { background: #10263f; color: #d6e8ff; border-color: #2c5687; } .planverdict.rough { background: #3a1420; color: #ffd6dc; border-color: #6b2333; }
-  .planspot { color: #8cc0ff; }
+  :where(html:not(.day):not(.sun)) .planverdict.good { background: #12351f; color: #d2f7dd; border-color: #2f7a4a; } :where(html:not(.day):not(.sun)) .planverdict.early { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; }
+  :where(html:not(.day):not(.sun)) .planverdict.breezy { background: #10263f; color: #d6e8ff; border-color: #2c5687; } :where(html:not(.day):not(.sun)) .planverdict.rough { background: #3a1420; color: #ffd6dc; border-color: #6b2333; }
+  :where(html:not(.day):not(.sun)) .planspot { color: #8cc0ff; }
 }
+:where(html.night) .planverdict.good { background: #12351f; color: #d2f7dd; border-color: #2f7a4a; } :where(html.night) .planverdict.early { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; }
+  :where(html.night) .planverdict.breezy { background: #10263f; color: #d6e8ff; border-color: #2c5687; } :where(html.night) .planverdict.rough { background: #3a1420; color: #ffd6dc; border-color: #6b2333; }
+  :where(html.night) .planspot { color: #8cc0ff; }
 .bkdue { background: #fff1d0; color: #3d2a00; border: 1px solid #f2c94c; border-radius: 10px; padding: 8px 10px; }
 .bkdue .btn { margin-left: 6px; }
-@media (prefers-color-scheme: dark) { .bkdue { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .bkdue { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } } :where(html.night) .bkdue { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; }
 
 /* Wind mode: the forecast time bar, the legend's scale and the readout's 5-day strip */
 #wxBar { position: fixed; z-index: 890; left: calc(10px + var(--safe-l)); right: calc(64px + var(--safe-r)); bottom: calc(var(--peek) + 8px + var(--safe-b)); background: var(--panel); color: var(--ink);
@@ -536,9 +543,12 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 .tipscard ul { margin: 6px 0 12px; padding-left: 18px; } .tipscard li { margin: 6px 0; line-height: 1.4; }
 .linkbtn { border: 0; background: none; padding: 0; font: inherit; color: #1d6fe0; text-decoration: underline; cursor: pointer; }
 @media (prefers-color-scheme: dark) {   /* after the base rules, so the chosen view stands out from the dark bar */
-  #modes button.on, #wxView button.on, #dayBar .seg button.on, .chips button.on { background: #1d6fe0; border-color: #1d6fe0; color: #fff; }   /* (.chips: the rule up top loses to the later light-mode one) */
-  .linkbtn, #baitNote a, #tbNote a { color: #7db5ff; }
+  :where(html:not(.day):not(.sun)) #modes button.on, :where(html:not(.day):not(.sun)) #wxView button.on, :where(html:not(.day):not(.sun)) #dayBar .seg button.on, :where(html:not(.day):not(.sun)) .chips button.on { background: #1d6fe0; border-color: #1d6fe0; color: #fff; }   /* (.chips: the rule up top loses to the later light-mode one) */
+  :where(html:not(.day):not(.sun)) .linkbtn, :where(html:not(.day):not(.sun)) #baitNote a, :where(html:not(.day):not(.sun)) #tbNote a { color: #7db5ff; }
 }
+/* after the base rules, so the chosen view stands out from the dark bar */
+  :where(html.night) #modes button.on, :where(html.night) #wxView button.on, :where(html.night) #dayBar .seg button.on, :where(html.night) .chips button.on { background: #1d6fe0; border-color: #1d6fe0; color: #fff; }   /* (.chips: the rule up top loses to the later light-mode one) */
+  :where(html.night) .linkbtn, :where(html.night) #baitNote a, :where(html.night) #tbNote a { color: #7db5ff; }
 @media (max-width: 480px) {
   .stamp { white-space: normal; text-overflow: clip; font-size: 12.5px; line-height: 1.2; padding: 3px 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-align: left; }
 }
@@ -550,7 +560,7 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 @media (orientation: portrait) and (max-height: 580px) { #tools { grid-template-columns: repeat(2, 48px); } }
 /* links read on both the light and the dark panel (the browser's default blue disappears on dark) */
 a { color: #1d6fe0; }
-@media (prefers-color-scheme: dark) { a { color: #7db5ff; } }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) a { color: #7db5ff; } } :where(html.night) a { color: #7db5ff; }
 body.routing #btnCatch { display: none; }   /* measuring a route: the route bar sits where the catch button is */
 /* Send to plotter */
 .plotbtn { display: block; width: 100%; margin: 8px 0 4px; }
@@ -596,8 +606,10 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .plc.pier span { transform: translate(calc(-100% + 6px), -50%); font-size: 12px; font-style: italic; font-weight: 600; color: #0b3a66; }
 .plc.pier i { display: inline-block; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: #0b3a66; border: 1.5px solid #fff; vertical-align: -1px; }
 @media (prefers-color-scheme: dark) {
-  .plc span { color: #f1f6fb; text-shadow: 0 0 2px #0b1a2a, 0 0 3px #0b1a2a, 0 0 5px #0b1a2a, 0 0 6px rgba(11,26,42,.9); }
-  .plc.pier span { color: #cfe6ff; } .plc.pier i { background: #cfe6ff; border-color: #0b1a2a; } }
+  :where(html:not(.day):not(.sun)) .plc span { color: #f1f6fb; text-shadow: 0 0 2px #0b1a2a, 0 0 3px #0b1a2a, 0 0 5px #0b1a2a, 0 0 6px rgba(11,26,42,.9); }
+  :where(html:not(.day):not(.sun)) .plc.pier span { color: #cfe6ff; } :where(html:not(.day):not(.sun)) .plc.pier i { background: #cfe6ff; border-color: #0b1a2a; } }
+:where(html.night) .plc span { color: #f1f6fb; text-shadow: 0 0 2px #0b1a2a, 0 0 3px #0b1a2a, 0 0 5px #0b1a2a, 0 0 6px rgba(11,26,42,.9); }
+  :where(html.night) .plc.pier span { color: #cfe6ff; } :where(html.night) .plc.pier i { background: #cfe6ff; border-color: #0b1a2a; }
 
 /* crews */
 #crewCard { max-height: calc(100vh - 110px - var(--safe-b)); overflow: auto; }
@@ -621,12 +633,12 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .panel h3.chipgrp { font-size: 12px; font-weight: 700; color: var(--sub); margin: 10px 0 5px; letter-spacing: .3px; }
 .nokeep { margin: 6px 0 0; padding: 6px 9px; border-radius: 9px; font-size: 13px; background: #fde8ea; color: #7a0f22; border: 1px solid #f3b4bd; }
 .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; font-weight: 700; }
-@media (prefers-color-scheme: dark) { .nokeep { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; } }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .nokeep { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html:not(.day):not(.sun)) .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; } } :where(html.night) .nokeep { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html.night) .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; }
 /* v0.9.6: the quick current-depth switch beside the current button; a compact warning pill on wide screens */
 .curpick { position: fixed; z-index: 900; display: flex; gap: 4px; padding: 4px; max-width: calc(100vw - 76px); overflow-x: auto; border-radius: 22px; background: rgba(255, 255, 255, .97); box-shadow: var(--shadow); }
 .curpick button { min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--chip); color: var(--ink); font-size: 13.5px; font-weight: 600; white-space: nowrap; }
 .curpick button.on { background: var(--navy); border-color: var(--navy); color: #fff; }
-@media (prefers-color-scheme: dark) { .curpick { background: rgba(15, 29, 46, .97); } .curpick button.on { background: #1d6fe0; border-color: #1d6fe0; } }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .curpick { background: rgba(15, 29, 46, .97); } :where(html:not(.day):not(.sun)) .curpick button.on { background: #1d6fe0; border-color: #1d6fe0; } } :where(html.night) .curpick { background: rgba(15, 29, 46, .97); } :where(html.night) .curpick button.on { background: #1d6fe0; border-color: #1d6fe0; }
 @media (min-width: 700px) { .stamp { flex: 0 1 auto; max-width: 56%; } }
 .nw { white-space: nowrap; }
 
@@ -659,3 +671,19 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .chips.btags.sm { flex-basis: 100%; margin: 6px 0 2px; }
 .chips.btags.sm button { min-height: 30px; padding: 3px 9px; font-size: 12px; }
 .kg.old { opacity: .6; } .kg.in { transform: none; display: inline; filter: none; }
+/* Screen (v0.10.0; Layers → Screen). Auto: the phone's light or dark by day, Night after dark (dimmed less). Day and Bright sun
+   keep the light panels even when the phone is dark. Bright sun: black text, firmer lines and stronger map colors (bright
+   surroundings wash out subtle light colors; plotters do the same with a darker "bright sun" palette). Night: dark panels and
+   the map dimmed; "Red at night" turns the whole screen red, the color that spoils night vision least. */
+:root.sun { --ink: #000; --sub: #17222e; --line: #8396aa; --panel: #fff; --chip: #dfe7f0; }
+.sun .fine, .sun small, .sun .mut, .sun .snote { color: #17222e; }
+.sun #map .leaflet-depth-pane, .sun #map .leaflet-water-pane, .sun #map .leaflet-relief-pane, .sun #map .leaflet-wind-pane { filter: contrast(1.14) saturate(1.3); }
+.sun #legend, .sun #readout, .sun #dayBar, .sun #botBar, .sun #wxBar { box-shadow: 0 0 0 1.5px #000, 0 2px 10px rgba(0,0,0,.35); }
+#nightDim { position: absolute; inset: 0; z-index: 1000; pointer-events: none; background: #000; opacity: 0; transition: opacity .5s; }
+.night #nightDim { opacity: .45; } .night.autonight #nightDim { opacity: .3; }
+#nightRed { position: fixed; inset: 0; z-index: 100000; pointer-events: none; background: #a80000; mix-blend-mode: multiply; display: none; }
+/* at night the bright accents go deep, so nothing on the screen glares */
+.night #readout .btn.go { background: #7d0f5c; } .night .btn:not(.ghost), .night .chips button.on, .night #modes button.on { background: #173f78; border-color: #173f78; }
+.night #tools button.spotbtn { background: #173f78; } .night #tools button.catchbtn { background: #8a4210; } .night #tools button.on { background: #173f78; }
+.night .beta { background: #7d0f5c; } .night .stamp.adv { background: #6b4a00; border-color: #8a6400; color: #ffe8a8; } .night .stamp.warn { background: #6b0f22; border-color: #8a1a30; }
+.night.red #nightRed { display: block; }

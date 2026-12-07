@@ -62,9 +62,9 @@ async def run():
         out["after"] = after; out["record"] = rec
         check("saved_and_ticked", (await pg.text_content("#boatGo")) == "Update" and rec and rec["nm"] == 15 and rec["near"] == 1 and rec["failed"] == 0 and all(x.startswith("✅") for x in after[:4]) and f"out to 15 nm" in after[0], (after, rec))
         check("tides_saved", after[4].startswith("✅"), after[4])
-        relief = [u for u in seen if "exportImage" in u and "DEM_global_mosaic" in u and "format=tiff" not in u]
+        relief = [u for u in seen if "exportImage" in u and "DEM_global_mosaic" in u and "format=tiff" not in u and "format=lerc" not in u]
         sharp = [u for u in relief if "Hillshade%22" in u and "ColorHillshade" not in u]; blue = [u for u in relief if "ColorHillshade%22" in u]
-        chart = [u for u in seen if "charttools" in u]; depth = [u for u in seen if "gis.ngdc.noaa.gov" in u and "format=tiff" in u]   # the depth tiles (16-bit TIFF)
+        chart = [u for u in seen if "charttools" in u]; depth = [u for u in seen if "gis.ngdc.noaa.gov" in u and ("format=tiff" in u or "format=lerc" in u)]   # the depth tiles (16-bit LERC since v0.10.0, TIFF before)
         out["counts"] = {"all": len(seen), "blue": len(blue), "sharp": len(sharp), "chart": len(chart), "depth": len(depth)}
         check("every_layer_saved", blue and sharp and chart and depth and len(seen) <= 1700, out["counts"])
         # zoom reach: the bbox widths say which zooms came (a z12 tile is 9,784 m wide; z13 half that)

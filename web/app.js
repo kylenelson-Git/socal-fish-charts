@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.12';
+const VERSION = '0.10.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -346,7 +346,7 @@ if (NATIVE) for (const l of [relief, chart, satL, landL]) l.on('tileunload', e =
 relief.addTo(map); chart.addTo(map);
 
 // ---------- state ----------
-const S = Object.assign({ cvd: false, mode: 'gray', tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
+const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'gray', tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
   dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
 const save = () => store.set('state', S);
@@ -1491,7 +1491,7 @@ $('#btnLocate').onclick = () => {
 };
 
 // ---------- offline: save the tiles for this view (cached by the service worker) ----------
-const TILE_KB = { relief: 30, chart: 180, depth: 45, sat: 25, rock: 3, usgs: 11 };   // typical tile sizes, measured Dec 2026 (relief JPEG, chart PNG, depth TIFF, USGS photo JPEG)
+const TILE_KB = { relief: 30, chart: 180, depth: 28, sat: 25, rock: 3, usgs: 11 };   // typical tile sizes, measured Dec 2026 (relief JPEG, chart PNG, depth LERC (61% of the old TIFF's 45), USGS photo JPEG)
 async function saveTiles(jobs, progress, stop) {   // fetch each tile through the service worker (or the iPhone app), four at a time; stop.now ends it early
   let done = 0, failed = 0; const queue = jobs.slice();
   // sfcPin: in the iPhone app these tiles are kept ahead of ones you just scrolled past (the website ignores it)
@@ -1796,7 +1796,9 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.12', ['⚡ Smoother zooming: the depth map is now drawn in the background. On a mid-range phone the screen used to freeze for up to 2 seconds while zooming in close; now it’s about a quarter second.']],
+  const NEWS = [['0.10.0', ['🌙 Screen (Layers → Screen): Bright sun for direct sun (black text, stronger colors), Night for the dark (dark panels, dimmed map, red if you like), and Auto, which goes to Night after dark.',
+    '📶 About 40% less data for the depth map: NOAA’s depth tiles now come in a smaller format with the same depths.']],
+    ['0.9.12', ['⚡ Smoother zooming: the depth map is now drawn in the background. On a mid-range phone the screen used to freeze for up to 2 seconds while zooming in close; now it’s about a quarter second.']],
     ['0.9.11', ['👁 Color-blind safe colors (Layers → On the map): depth runs yellow to blue, water temperature dark blue to yellow, wind light to dark. About 1 in 12 men can’t tell the classic reds from greens.',
     '👆 Bigger buttons on the right: easier to hit on a rocking boat.']],
     ['0.9.10', ['👆 A tap on the map now shows just the numbers: depth, water, current, wind, bottom. Tap More for where each one comes from and the other buttons (copy GPS, route, log).']],
@@ -3975,6 +3977,30 @@ function bottomAt(ll) {   // what's on the bottom here: the angler's own note, N
 map.on('moveend', () => { if (S.struct && STRUCT) drawStruct(); if (S.mpa || S.hard || S.btype) legend(); });
 $('#lStruct').onchange = e => { S.struct = e.target.checked; apply(); if (S.struct) loadStruct(); };
 $('#lMpa').onchange = e => { S.mpa = e.target.checked; apply(); if (S.mpa) loadMpa(); };
+// ---------- Screen: Auto, Day, Bright sun, Night (v0.10.0) ----------
+// Auto keeps the phone's light or dark look by day and goes to Night after dark (civil dusk to first light where the map is),
+// dimmed a little less than a chosen Night. The classes go on <html>; app.css does the rest.
+const dimEl = L.DomUtil.create('div', '', map.getContainer()); dimEl.id = 'nightDim';
+const redEl = document.createElement('div'); redEl.id = 'nightRed'; document.body.appendChild(redEl);
+function screenNow() {
+  if (S.screen === 'day' || S.screen === 'sun' || S.screen === 'night') return S.screen;
+  const c = map.getCenter(); return sunPhase(c.lat, c.lng, Date.now()).phase === 'night' ? 'autonight' : 'auto';
+}
+function screenApply() {
+  const m = screenNow(), root = document.documentElement, night = m === 'night' || m === 'autonight';
+  root.classList.toggle('day', m === 'day'); root.classList.toggle('sun', m === 'sun'); root.classList.toggle('night', night);
+  root.classList.toggle('autonight', m === 'autonight'); root.classList.toggle('red', night && !!S.nightRed);
+  const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = night ? '#000000' : '#0b2239';
+  $$('#screenMode button').forEach(b => { const on = b.dataset.screen === (S.screen || 'auto'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('#lRed').checked = !!S.nightRed;
+  if (m === 'autonight' && !store.get('autoNightSeen', false)) { store.set('autoNightSeen', true); toast('Night screen: it’s dark out, so the app went dark and dimmed the map. Layers → Screen to change it.', 5200); }
+}
+$('#screenMode').onclick = e => { const b = e.target.closest('button[data-screen]'); if (!b) return; S.screen = b.dataset.screen; save(); screenApply();
+  toast({ auto: 'Auto: the phone’s look by day, Night after dark.', day: 'Day: light panels, whatever the phone is set to.', sun: 'Bright sun: black text, firmer lines and stronger map colors for direct sun.', night: `Night: dark panels and a dimmed map${S.nightRed ? ', all in red' : ''}.` }[S.screen], 3600, 'under'); };
+$('#lRed').onchange = e => { S.nightRed = e.target.checked; save(); screenApply(); if (S.nightRed && !document.documentElement.classList.contains('night')) toast('Red at night: the screen turns red when it’s on Night (or Auto after dark).', 3600, 'under'); };
+screenApply(); setInterval(screenApply, 5 * 60e3); document.addEventListener('visibilitychange', () => { if (!document.hidden) screenApply(); });
+map.on('moveend', () => { if (S.screen === 'auto') { const was = document.documentElement.classList.contains('autonight'); if ((screenNow() === 'autonight') !== was) screenApply(); } });
+
 $('#lCvd').onchange = e => { S.cvd = e.target.checked; apply();
   toast(S.cvd ? 'Color-blind safe colors: depth runs yellow to blue, water temperature dark blue to yellow, and wind light to dark. Lightness alone keeps the order.' : 'Classic colors back on.', 4200, 'under'); };
 $('#lFit').onchange = e => { S.rfit = e.target.checked; apply();
@@ -4717,7 +4743,7 @@ $('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500);
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
-try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
+try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)) }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();

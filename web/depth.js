@@ -1,7 +1,7 @@
 /* SoCal Fish Charts — depth tiles from the NOAA NCEI depth mosaic (no libraries).
    Each map tile asks NOAA for a 258×258 grid of 16-bit integers: depth in quarter-meters,
    with one extra sample on every side so contour lines join up across tile edges.
-   NOAA sends a small LZW-compressed TIFF (about 70 KB), decoded here.
+   NOAA sends it as LERC (about 55 KB; v0.10.0) or, as a fallback, an LZW-compressed TIFF (about 95 KB), both decoded here.
    Near shore in U.S. waters (to about 400 ft), zoom 14 and closer use the app's own tiles instead (tiles/usgs, listed in
    data/usgs.json): the USGS 1 m Southern California survey model blended with NOAA's mosaic (pipeline/usgs_depth.py),
    the same 258×258 grid, about 10 KB each. Zoom 16 is made from the zoom-15 tile. Any problem with one: NOAA's tile instead. */
@@ -139,17 +139,112 @@ let usgsErrs = 0;
 
 // ---------- tiles ----------
 function tileUrl(z, x, y) { const u = usgsOf(z, x, y); return u ? usgsUrl(u[0], u[1], u[2]) : noaaUrl(z, x, y); }
-function noaaUrl(z, x, y) {
+function noaaUrl(z, x, y, tiff = false) {   // LERC (smaller); the TIFF for older saved maps and if LERC ever fails
   const W = 2 * Math.PI * 6378137, ts = W / 2 ** z, px = ts / N;
   const xmin = -W / 2 + x * ts - PAD * px, ymax = W / 2 - y * ts + PAD * px;
   return `${BASE}?bbox=${xmin.toFixed(2)},${(ymax - ts - 2 * PAD * px).toFixed(2)},${(xmin + ts + 2 * PAD * px).toFixed(2)},${ymax.toFixed(2)}`
-    + `&bboxSR=3857&imageSR=3857&size=${M},${M}&format=tiff&pixelType=S16&compression=LZ77&interpolation=RSP_BilinearInterpolation`
+    + `&bboxSR=3857&imageSR=3857&size=${M},${M}&${tiff ? 'format=tiff&pixelType=S16&compression=LZ77' : 'format=lerc&pixelType=S16&compressionTolerance=0.5&lercVersion=2'}&interpolation=RSP_BilinearInterpolation`
     + `&noData=${NODATA}&renderingRule=${RR}&f=image`;
 }
+// ---------- LERC (v0.10.0) ----------
+// NOAA's server also sends the grid as LERC 2 (Esri's Limited Error Raster Compression; with a 0.5 tolerance on whole numbers
+// it's lossless): about 40% smaller than its LZW TIFF, which has no predictor. Checked against the TIFF on 32 tiles from zoom
+// 9 to 16 (harbors, land, the border): every value the same, every kind of block used. Masked pixels (no data) -> NODATA.
+function readLerc(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  if (String.fromCharCode(...u8.subarray(0, 6)) !== 'Lerc2 ') throw new Error('not LERC');
+  let p = 6; const ver = dv.getInt32(p, true); p += 4;
+  if (ver < 2 || ver > 3) throw new Error('LERC version ' + ver);
+  let check = 0; if (ver >= 3) { check = dv.getUint32(p, true); p += 4; }
+  const H = dv.getUint32(p, true), W = dv.getUint32(p + 4, true); p += 8;
+  const nValid = dv.getUint32(p, true), mb = dv.getInt32(p + 4, true), blobSize = dv.getInt32(p + 8, true), type = dv.getInt32(p + 12, true);
+  const maxZErr = dv.getFloat64(p + 16, true), zMin = dv.getFloat64(p + 24, true), zMax = dv.getFloat64(p + 32, true); p += 40;
+  if (type !== 2) throw new Error('LERC type ' + type);   // 2: 16-bit signed
+  if (blobSize > u8.length) throw new Error('LERC cut short');
+  if (ver >= 3) {   // Fletcher-32 over everything after the checksum
+    let s1 = 0xffff, s2 = 0xffff, i = 14; const end = blobSize; let words = (end - 14) >> 1;
+    while (words) { let t = words >= 359 ? 359 : words; words -= t; do { s1 += u8[i++] << 8; s2 += s1 += u8[i++]; } while (--t); s1 = (s1 & 0xffff) + (s1 >>> 16); s2 = (s2 & 0xffff) + (s2 >>> 16); }
+    if ((end - 14) & 1) s2 += s1 += u8[i] << 8;
+    s1 = (s1 & 0xffff) + (s1 >>> 16); s2 = (s2 & 0xffff) + (s2 >>> 16);
+    if (((s2 << 16 | s1) >>> 0) !== check) throw new Error('LERC checksum');
+  }
+  const n = W * H, out = new Int16Array(n);
+  // the mask: run-length coded bits, 1 = has data
+  const mBytes = dv.getUint32(p, true); p += 4; let mask = null;
+  if (nValid === 0) mask = new Uint8Array(n);
+  else if (mBytes > 0) {
+    const bits = new Uint8Array(Math.ceil(n / 8)); let ip = p, op = 0, cnt = dv.getInt16(ip, true); ip += 2;
+    for (;;) {
+      if (cnt === -32768) break;
+      if (cnt > 0) { while (cnt--) bits[op++] = u8[ip++]; } else { const v = u8[ip++]; cnt = -cnt; while (cnt--) bits[op++] = v; }
+      cnt = dv.getInt16(ip, true); ip += 2;
+    }
+    if (op < bits.length) throw new Error('LERC mask');
+    mask = new Uint8Array(n); for (let k = 0; k < n; k++) mask[k] = (bits[k >> 3] << (k & 7)) & 128 ? 1 : 0;
+    p += mBytes;
+  }
+  if (nValid === 0) { out.fill(NODATA); return { w: W, h: H, data: out }; }
+  if (zMin === zMax) { for (let k = 0; k < n; k++) out[k] = !mask || mask[k] ? zMin : NODATA; return { w: W, h: H, data: out }; }
+  const sweep = u8[p++];
+  if (sweep) {   // every valid value, raw
+    for (let k = 0; k < n; k++) { if (!mask || mask[k]) { out[k] = dv.getInt16(p, true); p += 2; } else out[k] = NODATA; }
+    return { w: W, h: H, data: out };
+  }
+  const scale = 2 * maxZErr, nbx = Math.ceil(W / mb), nby = Math.ceil(H / mb), lastH = H % mb || mb, lastW = W % mb || mb;
+  const buf2 = new Float64Array(mb * mb);
+  const unstuff = (nBits, count, off, dst, lut) => {   // LSB-first bit stuffing (LERC2 v3); lut: index into a value table
+    const nWords = Math.ceil(count * nBits / 32), w32 = new Uint32Array(nWords), nB = Math.ceil(count * nBits / 8);
+    new Uint8Array(w32.buffer).set(u8.subarray(p, p + nB)); p += nB;
+    const msk = nBits >= 32 ? 0xffffffff : (1 << nBits) - 1, nmax = lut ? 0 : Math.ceil((zMax - off) / scale);
+    let i = 0, bitPos = 0, word = 0;
+    for (let o = 0; o < count; o++) {
+      let v;
+      if (bitPos === 0) { word = w32[i++]; bitPos = 32; }
+      if (bitPos >= nBits) { v = (word >>> (32 - bitPos)) & msk; bitPos -= nBits; }
+      else { const miss = nBits - bitPos; v = (word >>> (32 - bitPos)) & msk; word = w32[i++]; bitPos = 32 - miss; v |= (word & ((1 << miss) - 1)) << (nBits - miss); }
+      dst[o] = lut ? lut[v] : v < nmax ? off + v * scale : zMax;
+    }
+  };
+  const offType = b67 => 2 - b67;   // 16-bit signed: the offset is stored as int16 (b67 0), int8 (1) or uint8 (2)
+  for (let by = 0; by < nby; by++) {
+    const bh = by < nby - 1 ? mb : lastH;
+    for (let bx = 0; bx < nbx; bx++) {
+      const bw = bx < nbx - 1 ? mb : lastW, o0 = by * W * mb + bx * mb, stride = W - bw;
+      const hb = u8[p++], b67 = hb >> 6, test = (hb >> 2) & 15, enc = hb & 3;
+      if (test !== (((bx * mb) >> 3) & 15)) throw new Error('LERC block');
+      let k = o0;
+      if (enc === 2) { for (let r = 0; r < bh; r++, k += stride) for (let c = 0; c < bw; c++, k++) out[k] = !mask || mask[k] ? 0 : NODATA; continue; }   // all zero
+      if (enc === 0) {   // raw
+        for (let r = 0; r < bh; r++, k += stride) for (let c = 0; c < bw; c++, k++) { if (!mask || mask[k]) { out[k] = dv.getInt16(p, true); p += 2; } else out[k] = NODATA; }
+        continue;
+      }
+      const ot = offType(b67); let off;
+      if (ot === 2) { off = dv.getInt16(p, true); p += 2; } else if (ot === 1) { off = u8[p]; p += 1; } else if (ot === 0) { off = dv.getInt8(p); p += 1; } else throw new Error('LERC offset');
+      if (enc === 3) { for (let r = 0; r < bh; r++, k += stride) for (let c = 0; c < bw; c++, k++) out[k] = !mask || mask[k] ? off : NODATA; continue; }   // all the same
+      // enc 1: bit-stuffed differences from the offset (maybe through a table of values)
+      const h2 = u8[p++], cb = h2 >> 6, nCount = cb === 0 ? 4 : 3 - cb, useLut = (h2 & 32) !== 0, nBits = h2 & 31;
+      let count; if (nCount === 1) { count = u8[p]; p += 1; } else if (nCount === 2) { count = dv.getUint16(p, true); p += 2; } else if (nCount === 4) { count = dv.getUint32(p, true); p += 4; } else throw new Error('LERC count');
+      if (useLut) {
+        const lutN = u8[p++] - 1, lut = new Float64Array(lutN + 1); lut[0] = off;
+        const tmp = new Float64Array(lutN); unstuff(nBits, lutN, off, tmp, null); lut.set(tmp, 1);
+        let bpp = 0; while ((lutN) >>> bpp) bpp++;
+        unstuff(bpp, count, off, buf2, lut);
+      } else if (nBits > 0) unstuff(nBits, count, off, buf2, null);
+      else buf2.fill(off, 0, count);
+      let q = 0;
+      for (let r = 0; r < bh; r++, k += stride) for (let c = 0; c < bw; c++, k++) out[k] = !mask || mask[k] ? buf2[q++] : NODATA;
+    }
+  }
+  return { w: W, h: H, data: out };
+}
+
 const cache = new Map(), pending = new Map(), MAXC = 90;
+let lercErrs = 0;
 function noaa(z, x, y) {
-  return fetch(noaaUrl(z, x, y)).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
-    .then(buf => { const t = readTiff(buf); if (t.w !== M || t.h !== M) throw new Error('unexpected size'); return t.data; });
+  const grid = (url, read) => fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+    .then(buf => { const t = read(buf); if (t.w !== M || t.h !== M) throw new Error('unexpected size'); return t.data; });
+  // offline, a map saved before v0.10.0 has the TIFF: that's what the fallback finds there
+  return grid(noaaUrl(z, x, y), readLerc).catch(e => { if (lercErrs++ < 3) console.warn('depth tile ' + z + '/' + x + '/' + y + ' (LERC): ' + e.message + ', trying the TIFF'); return grid(noaaUrl(z, x, y, true), readTiff); });
 }
 function get(z, x, y) {
   const k = z + '/' + x + '/' + y;
@@ -318,5 +413,5 @@ function shade(g, pxM, zf = 10) {
   }
   return out;
 }
-window.SFCDepth = { get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, lzw, setUsgs, usgsOf, isUsgs, SCALE, FT, NODATA, N, PAD, M };
+window.SFCDepth = { get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, SCALE, FT, NODATA, N, PAD, M };
 })();
