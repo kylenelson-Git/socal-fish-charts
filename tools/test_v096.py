@@ -54,7 +54,7 @@ async def run():
         # a tap readout: the switch steps aside, and the readout names the radar
         await pg.evaluate(VIEW % (32.70, -117.40, 12)); await pg.wait_for_timeout(2000)
         await pg.mouse.click(195, 300); await pg.wait_for_timeout(3000)
-        rd = await pg.evaluate("({ open: !document.querySelector('#readout').hidden, cur: (document.querySelector('#rdCur') || {}).innerText || '', deep: (document.querySelector('#rdCurDeep') || {}).innerText || '', note: document.querySelector('#curDepthNote').textContent })")
+        rd = await pg.evaluate("({ open: !document.querySelector('#readout').hidden, cur: (document.querySelector('#rdCur') || {}).textContent || '', deep: (document.querySelector('#rdCurDeep') || {}).innerText || '', note: document.querySelector('#curDepthNote').textContent })")
         out["readout"] = rd; k2 = await pg.evaluate(PICK)
         check("switch_hides_under_readout", rd["open"] and not k2["shown"], k2)
         check("readout_says_hf_radar", "HF radar, last 3 h to" in rd["cur"] or "model" in rd["cur"], rd["cur"])

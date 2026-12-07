@@ -98,6 +98,7 @@ async def run():
         if pt:
             await pg.touchscreen.tap(pt[0], pt[1]); await pg.wait_for_timeout(1200)
             if await pg.evaluate("document.querySelector('#readout').hidden"): await pg.touchscreen.tap(pt[0], pt[1]); await pg.wait_for_timeout(1200)
+        await pg.evaluate("document.querySelector('#rdMore') && document.querySelector('#rdMore').click()"); await pg.wait_for_timeout(300)   # v0.10: the notes sit under More
         ro = await pg.evaluate("document.querySelector('#readout').hidden ? '' : document.querySelector('#readout').innerText"); out["rockpile_readout"] = ro[:300]
         check("rockpile_readout", "The Rockpile" in ro and "Mexican waters" in ro and "gets you to the area" in ro and "sounder" in ro, ro[:400])
         rb = await pg.evaluate("(() => { const s = document.querySelector('#sheet').getBoundingClientRect().top, r = document.querySelector('#readout').getBoundingClientRect(); return [Math.round(s - r.bottom), Math.round(r.top)]; })()")

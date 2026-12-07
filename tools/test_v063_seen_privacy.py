@@ -43,7 +43,7 @@ async def run():
         # 3. conditions only, from a tapped point
         await pg.evaluate("document.querySelector('#toast').hidden = true")
         await pg.mouse.click(150, 420); await pg.wait_for_timeout(2500)
-        await pg.click("#obsIt"); await pg.wait_for_timeout(3500); out["readout_obs_title"] = await pg.text_content("#lfTitle")
+        await pg.click("#rdMore"); await pg.click("#obsIt"); await pg.wait_for_timeout(3500); out["readout_obs_title"] = await pg.text_content("#lfTitle")
         await pg.click("#lfSeenCur [data-v=slack]"); await pg.click("#lfSave"); await pg.wait_for_timeout(1500)
         # 4. the log
         await pg.click(".tabs [data-tab=log]"); await pg.wait_for_timeout(1200)

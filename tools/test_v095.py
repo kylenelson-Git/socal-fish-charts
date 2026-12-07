@@ -89,7 +89,7 @@ async def run():
         check("z16_no_noaa_depth_for_covered", not z16_noaa, len(z16_noaa))
         # tapped depth says where it came from
         await pg.touchscreen.tap(195, 470); await pg.wait_for_timeout(1500)
-        rd = await pg.evaluate("document.querySelector('#rdDepth') ? document.querySelector('#rdDepth').innerText : ''"); out["readout_depth"] = rd
+        rd = await pg.evaluate("document.querySelector('#rdDepth') ? document.querySelector('#rdDepth').textContent : ''"); out["readout_depth"] = rd   # the source sits under More (v0.10)
         check("readout_names_usgs", "USGS 1 m survey" in rd and re.search(r"\d+ ft", rd), rd)
         if await pg.evaluate("!!document.querySelector('#readout .pos .x')"): await pg.click("#readout .pos .x")
         # offline lists use the same addresses

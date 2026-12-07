@@ -101,7 +101,7 @@ async def run():
         await bp.evaluate("document.querySelector('#crewCard [data-cx]').click()")
         # Bennett sends a hot bite from the map
         ok = await tap(bp, SPOT); check("tell_my_crew_on_tap", ok)
-        await bp.click("#crewIt"); await bp.wait_for_timeout(500)
+        await bp.click("#rdMore"); await bp.click("#crewIt"); await bp.wait_for_timeout(500)
         await bp.select_option("#cwSp", "Yellowtail"); await bp.fill("#cwN", "3"); await bp.fill("#cwNote", "on the yoyo, 120 ft")
         await bp.click("#cwSend"); await bp.wait_for_timeout(1500)
         posts = DB[crew_id]["posts"]

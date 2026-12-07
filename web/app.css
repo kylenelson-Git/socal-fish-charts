@@ -100,6 +100,13 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #readout dt { color: var(--sub); }
 #readout dd { margin: 0; font-variant-numeric: tabular-nums; }
 #readout .big { font-size: 20px; font-weight: 700; }
+/* short first (v0.10): the numbers only; sources, notes, the extra rows and buttons under More */
+#readout.brief .fine, #readout.brief .xr, #readout.brief .xb, #readout.brief .types, #readout.brief dd br, #readout.brief .mxrow br { display: none; }
+#readout.brief dl { margin: 6px 0 8px; gap: 2px 12px; }
+#readout .mut { color: var(--sub); font-size: 13px; }
+#readout .snote { display: block; color: var(--sub); font-size: 13px; }
+#readout.brief .snote { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a mark's note: one line, all of it under More */
+#readout.brief .snote.fine { display: none; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .btn { min-height: 42px; padding: 0 16px; border: 0; border-radius: 21px; background: var(--navy); color: #fff; font-weight: 600; }
 .btn.ghost { background: var(--chip); color: var(--ink); }

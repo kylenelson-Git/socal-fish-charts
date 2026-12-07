@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.9';
+const VERSION = '0.9.10';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -625,7 +625,7 @@ function loadRockPx(k, tx, ty) {   // read a zoom-14 rock tile's opacity; then t
   rockPx.set(k, null); const im = new Image();
   im.onload = () => { try { const cv = document.createElement('canvas'); cv.width = cv.height = 256; const cx = cv.getContext('2d'); cx.drawImage(im, 0, 0);
     const d = cx.getImageData(0, 0, 256, 256).data, al = new Uint8Array(65536); for (let i = 0; i < 65536; i++) al[i] = d[i * 4 + 3];
-    rockPx.set(k, al); const el = $('#rdBottom'); if (el && el.dataset.lat) el.textContent = bottomAt(L.latLng(+el.dataset.lat, +el.dataset.lon)) || '—';
+    rockPx.set(k, al); const el = $('#rdBottom'); if (el && el.dataset.lat) botSet(el);
     if (BOT && btOn()) btSoon(); } catch (e) { rockPx.delete(k); } };
   im.onerror = () => rockPx.delete(k); im.src = rockUrl(14, tx, ty);
 }
@@ -1113,6 +1113,12 @@ function splitBot(note) {   // "Bottom: Mussels, Rock. the rest" (how this app w
 }
 const markDesc = m => [btagTxt(m) && `Bottom: ${btagTxt(m)}.`, m.note].filter(Boolean).join(' ');
 const SYM = { pin: 'Waypoint', fish: 'Fishing Area', reef: 'Reef', wreck: 'Shipwreck', kelp: 'Kelp', bottom: 'Waypoint', bait: 'Bait', hazard: 'Danger Area' };
+// the bottom line in the readout: what's there up front; where each word came from only under More
+function botSet(el) {   // refresh the readout's bottom line as more data loads; a row with nothing to say hides until More
+  const b = bottomAt(L.latLng(+el.dataset.lat, +el.dataset.lon)); el.innerHTML = botHtml(b);
+  for (const e of [el, el.previousElementSibling]) if (e) e.classList.toggle('xr', !b);
+}
+const botHtml = b => (b || '—').split(' · ').map(p => { const i = p.search(/ \(|, on the |; /); return i > 0 ? `${esc(p.slice(0, i))}<span class="fine">${esc(p.slice(i))}</span>` : esc(p); }).join(' · ');
 function showReadout(ll, spot = null, buoy = null) {
   const r = $('#readout');
   if (tapMarker) map.removeLayer(tapMarker);
@@ -1126,28 +1132,30 @@ function showReadout(ll, spot = null, buoy = null) {
     : `${dCoarse == null ? '—' : '≈' + ftText(dCoarse * 3.28084)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
     <div class="pos"><span>${esc(gps(ll))}</span><button class="x" type="button" aria-label="Close">×</button></div>
-    ${inMexico(ll) ? '<div class="mxrow">🇲🇽 <strong>Mexican waters.</strong> You need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</div>' : ''}
+    ${inMexico(ll) ? '<div class="mxrow">🇲🇽 <strong>Mexican waters</strong><span class="fine">: you need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</span></div>' : ''}
     ${(() => { const a = mpaAt(ll); return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '🚫' : '⚠️'} Inside <strong>${esc(a.name)}</strong>: ${esc(a.rule)}.</div>` : ''; })()}
-    ${spot ? `<div><strong>${esc(spot.n)}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<br><span class="fine">${esc(spot.note)}</span>` : ''}${spot.approx ? '<br><span class="fine">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
-    ${buoy ? `<div><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)}<br><span class="fine">Latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
+    ${spot ? `<div><strong>${esc(spot.n)}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<span class="snote">${esc(spot.note)}</span>` : ''}${spot.approx ? '<span class="fine snote">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
+    ${buoy ? `<div><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)} · latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}<span class="fine">, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
     ${S.mode === 'wind' ? wxReadout(ll) : ''}
     <dl>
       <dt>Depth</dt><dd id="rdDepth">${depthHtml}</dd>
       <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
       ${C ? (() => { const n = curDesc(curAt(ll.lat, ll.lng, 'now')), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
         if (n && n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">No radar reaches here, so this is NOAA’s West Coast ocean model (WCOFS), not a measurement${dd ? `; 24-h avg ${esc(curShort(dd))}` : ''}. ${esc(modelNote('now'))}</span></dd>`;
+        if (!n) return '<dt class="xr">Current</dt><dd id="rdCur" class="xr">no radar reading here</dd>';
         return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">HF radar, last 3 h to ${esc(curWhen())}${esc(curAgo())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}</dd>`; })() : ''}
       ${C && C.D && C.D.length ? (() => { const rows = C.D.map(g => { const d = curDesc(curAtDepth(ll.lat, ll.lng, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean);
-        return rows.length ? `<dt>Below</dt><dd id="rdCurDeep">${esc(rows.join(' · '))}<br><span class="fine">NOAA’s ocean model, not measured. ${esc(deepNote().split('. ')[1] || '')}</span></dd>` : ''; })() : ''}
+        return rows.length ? `<dt class="xr">Below</dt><dd id="rdCurDeep" class="xr">${esc(rows.join(' · '))}<br><span class="fine">NOAA’s ocean model, not measured. ${esc(deepNote().split('. ')[1] || '')}</span></dd>` : ''; })() : ''}
       ${S.mode !== 'wind' ? wxReadout(ll) : ''}
-      ${(() => { const b = bottomAt(ll); return b ? `<dt>Bottom</dt><dd id="rdBottom" data-lat="${ll.lat}" data-lon="${ll.lng}">${esc(b)}</dd>` : ''; })()}
-      <dt>Color</dt><dd id="rdColor">${c != null ? `${(10 ** c).toFixed(2)} mg/m³ · ${cls(10 ** c)}${ageI >= 0 && D.chl ? ` · seen ${esc(D.chl.days[ageI])}` : ''}` : 'cloud or no reading'}</dd>
+      ${(() => { const b = bottomAt(ll); return b ? `<dt>Bottom</dt><dd id="rdBottom" data-lat="${ll.lat}" data-lon="${ll.lng}">${botHtml(b)}</dd>` : ''; })()}
+      ${c != null ? `<dt>Color</dt><dd id="rdColor"><strong>${cls(10 ** c)}</strong><span class="fine"> · ${(10 ** c).toFixed(2)} mg/m³${ageI >= 0 && D.chl ? ` · seen ${esc(D.chl.days[ageI])}` : ''}</span></dd>` : '<dt class="xr">Color</dt><dd id="rdColor" class="xr">cloud or no reading</dd>'}
       ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
-      ${(() => { const b = blockAt(ll); return b ? `<dt>Block</dt><dd>CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
+      ${(() => { const b = blockAt(ll); return b ? `<dt class="xr">Block</dt><dd class="xr">CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
     </dl>
-    <div class="row"><button class="btn go" type="button" id="goIt">➤ Go to</button><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost" type="button" id="copyIt">Copy GPS</button><button class="btn ghost" type="button" id="routeIt">Route here</button>${crewApi() ? '<button class="btn ghost" type="button" id="crewIt">👥 Tell my crew</button>' : ''}<button class="btn ghost" type="button" id="logIt">🎣 Log catch</button><button class="btn ghost" type="button" id="obsIt">👁 Log conditions</button></div>
+    <div class="row"><button class="btn go" type="button" id="goIt">➤ Go to</button><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button><button class="btn ghost xb" type="button" id="routeIt">Route here</button>${crewApi() ? '<button class="btn ghost xb" type="button" id="crewIt">👥 Tell my crew</button>' : ''}<button class="btn ghost xb" type="button" id="logIt">🎣 Log catch</button><button class="btn ghost xb" type="button" id="obsIt">👁 Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${v[0]}</button>`).join('')}</div>`;
-  r.hidden = false; wxReadoutWire(r);
+  r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; wxReadoutWire(r);   // short first: the numbers; where they come from and the other buttons under More
+  r.querySelector('#rdMore').onclick = e => { const more = r.classList.toggle('brief') === false; e.currentTarget.textContent = more ? 'Less ▴' : 'More ▾'; e.currentTarget.setAttribute('aria-expanded', more); };
   const close = () => { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } };
   r.querySelector('.x').onclick = close;
   r.querySelector('#markIt').onclick = () => openSpotForm(ll, 'where you tapped', spot ? spot.s : '');
@@ -1161,8 +1169,8 @@ function showReadout(ll, spot = null, buoy = null) {
   // a tap on land: the temperature grid carries the nearest water's reading inland, and radar and color have nothing there
   function onLand() {
     const w = $('#rdWater'), cu = $('#rdCur'), co = $('#rdColor'); if (!w) return;
-    w.innerHTML = t != null ? `<span class="big">${t.toFixed(1)}°F</span> <span class="fine">nearest water (this spot is on land)</span>` : '<span class="fine">on land</span>';
-    if (cu) cu.innerHTML = '<span class="fine">on land</span>'; if (co) co.innerHTML = '<span class="fine">on land</span>';
+    w.innerHTML = t != null ? `<span class="big">${t.toFixed(1)}°F</span> <span class="mut">nearest water (this spot is on land)</span>` : '<span class="mut">on land</span>';
+    if (cu) cu.innerHTML = '<span class="mut">on land</span>'; if (co) co.innerHTML = '<span class="mut">on land</span>';
   }
   if (ftNow != null && ftNow <= 0) onLand();
   if (ftNow === undefined) {
@@ -1783,7 +1791,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.9', ['🌿 Kelp now: the app finds this season’s kelp canopy in Sentinel-2 satellite images (refreshed weekly) and draws it as green fronds; tap it to see when the satellite saw it. NOAA’s chart kelp (old surveys) stays as faint symbols.']],
+  const NEWS = [['0.9.10', ['👆 A tap on the map now shows just the numbers: depth, water, current, wind, bottom. Tap More for where each one comes from and the other buttons (copy GPS, route, log).']],
+    ['0.9.9', ['🌿 Kelp now: the app finds this season’s kelp canopy in Sentinel-2 satellite images (refreshed weekly) and draws it as green fronds; tap it to see when the satellite saw it. NOAA’s chart kelp (old surveys) stays as faint symbols.']],
     ['0.9.8', ['🗺️ The sharp 1-meter bottom now loads reliably on a phone connection. Before, a slow connection could leave the zoomed-in map on NOAA’s coarser survey.',
     '✨ Smoother Relief: the faint stripes on flat bottom are gone (the depth data comes in 9-inch steps), and reefs and ledges keep their shape.',
     '🐚 4,000 more bottom samples from USGS seafloor surveys, so La Jolla, San Clemente, Oceanside and the banks show sand, mud, gravel or rock in many more places.']],
@@ -3696,7 +3705,7 @@ function loadBottom() {
     const poly = rings => { const rr = rings.map(decR).filter(r => r.length > 2); return { rings: rr, bb: L.latLngBounds(rr[0]) }; };
     BOT = { pts: d.pts || [], kp: d.kp || [], rock: (d.rock || []).map(([r, t]) => ({ ...poly(r), t })), kelp: (d.kelp || []).map(poly), grass: (d.grass || []).map(g => ({ ...poly(g.r), n: g.n, y: g.y })) };
     btPolys(); btSync(); legend();
-    const el = $('#rdBottom'); if (el && el.dataset.lat) el.textContent = bottomAt(L.latLng(+el.dataset.lat, +el.dataset.lon)) || '—';
+    const el = $('#rdBottom'); if (el && el.dataset.lat) botSet(el);
   }).catch(() => { botP = null; });
   return botP;
 }
@@ -3812,7 +3821,7 @@ function kelpAt(ll) {   // the share of clear satellite looks that saw kelp cano
       kelpImage(tx, ty).then(im => { if (!im) { kelpPx.delete(k); return; }
         try { const cv = document.createElement('canvas'); cv.width = cv.height = 256; const cx = cv.getContext('2d'); cx.drawImage(im, 0, 0);
           const d = cx.getImageData(0, 0, 256, 256).data, al = new Uint8Array(65536); for (let i = 0; i < 65536; i++) al[i] = d[i * 4 + 3] > 127 ? Math.max(1, d[i * 4]) : 0; kelpPx.set(k, al); } catch (e) { kelpPx.delete(k); return; }   // the gray is the share
-        const el = $('#rdBottom'); if (el && el.dataset.lat) el.textContent = bottomAt(L.latLng(+el.dataset.lat, +el.dataset.lon)) || '—';
+        const el = $('#rdBottom'); if (el && el.dataset.lat) botSet(el);
         if (BOT && btOn()) btSoon(); }); }
     return undefined;
   }
