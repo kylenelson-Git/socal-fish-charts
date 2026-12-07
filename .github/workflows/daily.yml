@@ -1,6 +1,7 @@
 # Rebuilds the water data from NOAA every 2 hours, around the clock, and publishes the app to GitHub Pages:
 #   satellite temperature and water color (picked up within 2 hours of NOAA posting each new day),
 #   buoy temperatures, HF-radar surface currents (NOAA's WCOFS model past the radar's reach, and at 50, 100 and 200 ft), the latest waves and wind, the NWS wind/seas forecast grid and the bait barges' report.
+#   This season's kelp canopy (Sentinel-2) is built once a week by kelp.yml and kept in the Actions cache; each deploy takes the newest copy.
 # Generated data is published with the site, not committed, so the repository doesn't grow.
 # A last resort if NASA's and NOAA's temperature blends both fail, Europe's OSTIA (pipeline/copernicus.py, via E.U. Copernicus
 # Marine), is off: it needs a Copernicus Marine login added as repository secrets and passed to the build step's env.
@@ -14,6 +15,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+  workflow_run:               # a new week's kelp (kelp.yml) goes out as soon as it's built
+    workflows: ["Kelp canopy (weekly)"]
+    types: [completed]
 permissions:
   contents: read
   pages: write
@@ -23,6 +27,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   fresh:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -99,6 +104,16 @@ jobs:
           if [ -f build_failed ] || [ -f gate_kept_app ]; then flag=--failed; else flag=; fi
           python3 heads.py $flag || echo "::warning::Couldn't write the heads-up lines"
 
+      # This season's kelp canopy (pipeline/kelp.py), built once a week by kelp.yml and kept in the Actions cache: the newest copy
+      # goes out with the site. If there isn't one yet, the app simply shows no satellite kelp.
+      - name: This season's kelp (from the weekly kelp run)
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            web/data/kelp.json
+            web/tiles/kelp
+          key: kelp-latest
+          restore-keys: kelp-
       - name: Is GitHub Pages on?
         id: pages
         env:

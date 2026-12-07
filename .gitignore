@@ -33,3 +33,7 @@ web/data/status.json
 pipeline/build_failed
 pipeline/gate_kept_app
 *.bin.tmp
+
+# this season's kelp canopy (pipeline/kelp.py): built weekly by kelp.yml and kept in the Actions cache, not committed
+web/data/kelp.json
+web/tiles/kelp/

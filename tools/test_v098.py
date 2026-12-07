@@ -43,6 +43,17 @@ async def run():
                 await pg.evaluate("sfcT.map.setView([32.86, -117.27], 14, { animate: false }), 0"); await pg.wait_for_timeout(2500)
                 u = await pg.evaluate("(() => { const d = sfcT.BOT; const p = d.pts.find(p => p[3] === 'u' && p[0] > 32.84 && p[0] < 32.88 && p[1] > -117.30 && p[1] < -117.25); return p ? sfcT.bottomAt(p[0] + 0.00005, p[1]) : 'none'; })()")
                 out["tap_usgs"] = u; check("tap_names_usgs", "USGS seafloor sample" in u, u)
+                # this season's kelp (only when a kelp build is here: it's made weekly on GitHub, not kept in the repository)
+                if await pg.evaluate("fetch('data/kelp.json').then(r => r.ok)"):
+                    await pg.evaluate("sfcT.map.setView([32.670, -117.261], 16, { animate: false }), 0"); await pg.wait_for_timeout(5000)
+                    await pg.click("#legend"); await pg.wait_for_timeout(500)
+                    kk = await pg.evaluate("({ key: document.querySelector('#legend').innerText, words: document.querySelectorAll('.bta.kelp').length })")
+                    pts = "[...Array(9)].flatMap((_, i) => [...Array(9)].map((_, j) => [32.6655 + i * 0.0012, -117.2625 + j * 0.00045]))"
+                    await pg.evaluate(f"{pts}.forEach(([a, b]) => sfcT.bottomAt(a, b))"); await pg.wait_for_timeout(2000)
+                    taps = await pg.evaluate(f"{pts}.map(([a, b]) => sfcT.bottomAt(a, b)).filter(t => t.includes('kelp canopy now'))")
+                    out["kelp"] = {"key": "kelp now (satellite)" in kk["key"], "words": kk["words"], "taps": len(taps), "eg": taps[:1]}
+                    check("kelp_drawn_named_and_tapped", "kelp now (satellite)" in kk["key"] and kk["words"] >= 1 and len(taps) >= 1, out["kelp"])
+                else: out["kelp"] = "no kelp build here (skipped)"
             check(f"no_page_errors_{name}", not errs, errs[:3]); await b.close()
     for k, v in out.items(): print(k, v if isinstance(v, str) else json.dumps(v)[:300])
     print("FAILS:", fails if fails else "none"); sys.exit(1 if fails else 0)

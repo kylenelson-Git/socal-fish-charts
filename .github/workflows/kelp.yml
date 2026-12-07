@@ -1,0 +1,40 @@
+# This season's kelp canopy, found in Sentinel-2 satellite images (pipeline/kelp.py), rebuilt once a week.
+# Like the app's other generated data it isn't committed: it's kept in the Actions cache, and the daily deploy (daily.yml)
+# takes the newest copy from there. Free to run on a public repository; no keys needed (ESA's Copernicus data, read from the
+# public copy on AWS through Element 84's Earth Search).
+name: Kelp canopy (weekly)
+on:
+  workflow_dispatch:
+  push:                       # and right away when the kelp finder changes
+    branches: [main]
+    paths: [pipeline/kelp.py, .github/workflows/kelp.yml]
+  schedule:
+    - cron: "23 10 * * 1"     # Mondays 10:23 UTC (2:23 AM Pacific)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kelp
+  cancel-in-progress: false
+
+jobs:
+  kelp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install (pinned versions)
+        run: pip install numpy==2.5.3 pillow==12.3.0
+      - name: Find the kelp canopy (about 120 days of clear looks along the coast)
+        run: timeout 5400 python3 pipeline/kelp.py
+      - name: Keep it for the daily deploy
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            web/data/kelp.json
+            web/tiles/kelp
+          key: kelp-${{ github.run_id }}-${{ github.run_attempt }}

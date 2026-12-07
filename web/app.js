@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.8';
+const VERSION = '0.9.9';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -893,7 +893,9 @@ function legend() {
   if (BOT && btOn()) { const v = map.getBounds(), inState = !!ROCK && ROCK.box.intersects(v);
     parts.push(`<div class="lg btk"><i style="background:${BT_COL.sand}"></i><span>NOAA &amp; USGS bottom samples</span></div>`);
     if (inState) parts.push(`<div class="lg btk"><i class="rk"></i><span>rock · <em>sand/mud</em>: state map</span></div>`);
-    const more = [BOT.kp.some(p => v.contains([p[0], p[1]])) || BOT.kelp.some(k => v.intersects(k.bb)) ? '<span class="it">🌿 kelp</span>' : '', BOT.grass.some(g => v.intersects(g.bb)) ? `<span class="it"><i class="eel" style="background-image:url(${GRASS.url})"></i>eelgrass</span>` : ''].filter(Boolean);
+    const more = [kelpInView() ? `<span class="it"><i class="eel kmat" style="background-image:url(${KELPP.url})"></i>kelp now (satellite)</span>` : '',
+      BOT.kp.some(p => v.contains([p[0], p[1]])) || BOT.kelp.some(k => v.intersects(k.bb)) ? '<span class="it"><span class="kg old in">🌿</span> charted kelp</span>' : '',
+      BOT.grass.some(g => v.intersects(g.bb)) ? `<span class="it"><i class="eel" style="background-image:url(${GRASS.url})"></i>eelgrass</span>` : ''].filter(Boolean);
     if (more.length) parts.push(`<div class="lg btk wrap">${more.join('')}</div>`); }
   if (S.mpa && !wx && MPAS && MPAS.areas.some(a => a.bb && map.getBounds().intersects(a.bb))) parts.push(`<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no-fishing reserve</div>`);
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
@@ -1777,7 +1779,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.8', ['🗺️ The sharp 1-meter bottom now loads reliably on a phone connection. Before, a slow connection could leave the zoomed-in map on NOAA’s coarser survey.',
+  const NEWS = [['0.9.9', ['🌿 Kelp now: the app finds this season’s kelp canopy in Sentinel-2 satellite images (refreshed weekly) and draws it as green fronds; tap it to see when the satellite saw it. NOAA’s chart kelp (old surveys) stays as faint symbols.']],
+    ['0.9.8', ['🗺️ The sharp 1-meter bottom now loads reliably on a phone connection. Before, a slow connection could leave the zoomed-in map on NOAA’s coarser survey.',
     '✨ Smoother Relief: the faint stripes on flat bottom are gone (the depth data comes in 9-inch steps), and reefs and ledges keep their shape.',
     '🐚 4,000 more bottom samples from USGS seafloor surveys, so La Jolla, San Clemente, Oceanside and the banks show sand, mud, gravel or rock in many more places.']],
     ['0.9.7', ['⛰️ New Relief bottom, like a plotter: red shallows to blue deep water, lit from the northwest, with the chart hidden. 🎨 Fit colors stretches the colors over the depths on screen, so a 30–60 ft reef runs red to blue. Your old styles are still under Map.',
@@ -3697,7 +3700,7 @@ function loadBottom() {
 function patt(draw, n) {   // a small repeating picture to fill an area with, crisp on retina screens
   const cv = document.createElement('canvas'); cv.width = cv.height = n * DPR; const x = cv.getContext('2d'); x.scale(DPR, DPR); draw(x);
   const p = x.createPattern(cv, 'repeat'); try { p.setTransform(new DOMMatrix().scale(1 / DPR)); } catch (e) { /* older browsers: a little soft */ }
-  return { p, url: cv.toDataURL() };
+  return { p, url: cv.toDataURL(), px: x.getImageData(0, 0, n * DPR, n * DPR).data, n: n * DPR };
 }
 const GRASS = patt(x => { x.lineCap = 'round';   // tufts of grass
   const tuft = (cx, cy) => [[-2.3, 4], [0, 5.3], [2.3, 4]].forEach(([dx, h]) => { x.beginPath(); x.moveTo(cx, cy); x.lineTo(cx + dx, cy - h); x.stroke(); });
@@ -3747,9 +3750,77 @@ const RockHatch = L.GridLayer.extend({
   },
 });
 const btHatchL = new RockHatch({ pane: 'depth', zIndex: 6, minZoom: BT_Z, tileSize: 256, keepBuffer: 1 });
+// ---------- this season's kelp canopy, seen by satellite (data/kelp.json, tiles/kelp; pipeline/kelp.py) ----------
+// Sentinel-2 looks from the last ~4 months: a pixel is kelp where its near-infrared beat its red in at least 2 clear looks and a
+// quarter of them. Drawn as fronds with a dark green edge; the tap says when the satellite saw it.
+let KELP = null, kelpP = null; const kelpPx = new Map(), kelpImg = new Map();
+function loadKelp() {
+  if (KELP || kelpP) return kelpP;
+  kelpP = fetch('data/kelp.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(k => { k.has = new Set((k.tiles || []).map(([x, y]) => `${x}/${y}`)); KELP = k; btSync(); legend(); }).catch(() => {});   // none yet (or offline): not asked again this visit
+  return kelpP;
+}
+const kelpWhen = () => KELP && KELP.from ? `${lab(KELP.from)}–${lab(KELP.to)}` : 'recent months';
+function kelpImage(x, y) {
+  const k = `${x}/${y}`; let p = kelpImg.get(k);
+  if (!p) { p = new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = new URL(`tiles/kelp/14/${x}/${y}.png`, location.href).href; });
+    kelpImg.set(k, p); if (kelpImg.size > 96) kelpImg.delete(kelpImg.keys().next().value); }
+  return p;
+}
+const KelpLayer = L.GridLayer.extend({
+  createTile(c, done) {
+    const cv = document.createElement('canvas'), W = 256 * DPR, parts = []; cv.width = cv.height = W;
+    if (KELP && c.z >= 14) { const dz = c.z - 14, sx = c.x >> dz, sy = c.y >> dz, part = 256 >> dz;
+      if (KELP.has.has(`${sx}/${sy}`)) parts.push({ x: sx, y: sy, sx: (c.x - (sx << dz)) * part, sy: (c.y - (sy << dz)) * part, sw: part, dx: 0, dy: 0, dw: W }); }
+    else if (KELP && c.z === 13) for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { const x = c.x * 2 + i, y = c.y * 2 + j;   // zoom 13: its four zoom-14 tiles
+      if (KELP.has.has(`${x}/${y}`)) parts.push({ x, y, sx: 0, sy: 0, sw: 256, dx: i * W / 2, dy: j * W / 2, dw: W / 2 }); }
+    if (!parts.length) { setTimeout(() => done(null, cv), 0); return cv; }
+    Promise.all(parts.map(p => kelpImage(p.x, p.y))).then(ims => {
+      try {
+        const tmp = document.createElement('canvas'); tmp.width = tmp.height = W; const tc = tmp.getContext('2d'); tc.imageSmoothingEnabled = true;
+        if (c.z > 14) tc.filter = `blur(${(W / parts[0].sw * .45).toFixed(1)}px)`;   // softens the 20 m pixels zoomed in
+        parts.forEach((p, i) => { if (ims[i]) tc.drawImage(ims[i], p.sx, p.sy, p.sw, p.sw, p.dx, p.dy, p.dw, p.dw); });
+        const src = tc.getImageData(0, 0, W, W).data, m = new Uint8Array(W * W); for (let i = 0; i < W * W; i++) m[i] = src[i * 4 + 3] >= 110 ? 1 : 0;   // alpha marks the kelp
+        const cx = cv.getContext('2d'), img = cx.createImageData(W, W), o = img.data, P = KELPP.px, PN = KELPP.n, gx0 = c.x * W, gy0 = c.y * W;
+        for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+          const i = y * W + x, j = i * 4, inner = x > 0 && y > 0 && x < W - 1 && y < W - 1;
+          if (!m[i]) { if (inner && (m[i - 1] || m[i + 1] || m[i - W] || m[i + W])) { o[j] = o[j + 1] = o[j + 2] = 255; o[j + 3] = 175; } continue; }   // a white rim outside
+          if (inner && (!m[i - 1] || !m[i + 1] || !m[i - W] || !m[i + W])) { o[j] = 13; o[j + 1] = 60; o[j + 2] = 25; o[j + 3] = 235; continue; }   // a dark edge inside
+          const q = (((gy0 + y) % PN) * PN + ((gx0 + x) % PN)) * 4;   // the frond picture, running on across tiles
+          // on a darkened olive mat (kelp canopy looks dark from above): it stands out on any depth color, which Fit colors can make anything
+          if (P[q + 3] > 20) { o[j] = P[q]; o[j + 1] = P[q + 1]; o[j + 2] = P[q + 2]; o[j + 3] = P[q + 3]; } else { o[j] = 38; o[j + 1] = 46; o[j + 2] = 16; o[j + 3] = 112; }
+        }
+        cx.putImageData(img, 0, 0);
+      } catch (e) { /* leave the tile empty */ }
+      done(null, cv);
+    });
+    return cv;
+  },
+});
+const kelpL = new KelpLayer({ pane: 'depth', zIndex: 7, minZoom: BT_Z, tileSize: 256, keepBuffer: 1 });
+function kelpAt(ll) {   // the share of clear satellite looks that saw kelp canopy here (0-1); undefined while its tile loads
+  if (!KELP) return 0;
+  const p = map.project(ll, 14), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), k = `${tx}/${ty}`;
+  if (!KELP.has.has(k)) return 0;
+  const a = kelpPx.get(k);
+  if (!a) {
+    if (!kelpPx.has(k)) { kelpPx.set(k, null);
+      kelpImage(tx, ty).then(im => { if (!im) { kelpPx.delete(k); return; }
+        try { const cv = document.createElement('canvas'); cv.width = cv.height = 256; const cx = cv.getContext('2d'); cx.drawImage(im, 0, 0);
+          const d = cx.getImageData(0, 0, 256, 256).data, al = new Uint8Array(65536); for (let i = 0; i < 65536; i++) al[i] = d[i * 4 + 3] > 127 ? Math.max(1, d[i * 4]) : 0; kelpPx.set(k, al); } catch (e) { kelpPx.delete(k); return; }   // the gray is the share
+        const el = $('#rdBottom'); if (el && el.dataset.lat) el.textContent = bottomAt(L.latLng(+el.dataset.lat, +el.dataset.lon)) || '—';
+        if (BOT && btOn()) btSoon(); }); }
+    return undefined;
+  }
+  const x = Math.floor(p.x - tx * 256), y = Math.floor(p.y - ty * 256); let best = 0;   // within ~10 m
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && xx < 256 && yy >= 0 && yy < 256) best = Math.max(best, a[yy * 256 + xx]); }
+  return best / 255;
+}
+const kelpInView = () => { if (!KELP) return false; const b = map.getBounds(), a = map.project(b.getNorthWest(), 14), c = map.project(b.getSouthEast(), 14);
+  for (let x = Math.floor(a.x / 256); x <= Math.floor(c.x / 256); x++) for (let y = Math.floor(a.y / 256); y <= Math.floor(c.y / 256); y++) if (KELP.has.has(`${x}/${y}`)) return true; return false; };
 function btSync() {   // which pieces show, for the zoom and settings now
-  const on = btOn(); if (on && !BOT) loadBottom();
-  for (const [layer, want] of [[btPolyL, on && !!BOT], [btL, on && !!BOT], [btHatchL, on && !!ROCK && !S.hard]]) {
+  const on = btOn(); if (on && !BOT) loadBottom(); if (on && !KELP) loadKelp();
+  for (const [layer, want] of [[btPolyL, on && !!BOT], [btL, on && !!BOT], [btHatchL, on && !!ROCK && !S.hard], [kelpL, on && !!KELP]]) {
     if (want && !map.hasLayer(layer)) layer.addTo(map); if (!want && map.hasLayer(layer)) map.removeLayer(layer);
   }
   if (on && BOT) btSoon(); else btL.clearLayers();
@@ -3776,12 +3847,8 @@ function drawBottom() {
       said.push([p.x, p.y, w]); word([la, lo], `<span class="btw"><i style="background:${col}"></i>${esc(w)}</span>`); }
     else if (dots) btL.addLayer(L.circleMarker([la, lo], { renderer: btDotCv, interactive: false, radius: 3.6, color: '#fff', weight: 1.3, fillColor: col, fillOpacity: .95 }));
   }
-  // 2. the chart's kelp symbols, with the word where it fits
-  for (const [la, lo, k] of BOT.kp) {
-    if (!b.contains([la, lo])) continue;
-    const p = map.latLngToContainerPoint([la, lo]), w = k === 'g' ? 'Sea grass' : k === 'w' ? 'Seaweed' : 'Kelp';
-    word([la, lo], `<span class="kg">🌿${free(p.x - 8, p.y - 9, p.x + 14 + tw(w), p.y + 9) ? `<b>${w}</b>` : ''}</span>`);
-  }
+  // 2. the chart's kelp symbols (old surveys; the satellite's kelp gets the words, step 4)
+  for (const [la, lo] of BOT.kp) if (b.contains([la, lo])) word([la, lo], '<span class="kg old">🌿</span>');
   // 3. a word in the middle of each kelp bed and eelgrass bed big enough to hold one
   const areaWord = (a, w, cls) => {
     if (!b.intersects(a.bb)) return;
@@ -3798,7 +3865,20 @@ function drawBottom() {
   };
   for (const g of BOT.grass) areaWord(g, 'Eelgrass', 'eel');
   for (const k of BOT.kelp) areaWord(k, 'Kelp', 'kelp');
-  // 4. the state's map: one word on each bigger patch of rock, or of sand and mud, found on a 26 px grid
+  // 4. this season's kelp (satellite): a word on each patch big enough, found on a 26 px grid
+  if (KELP && kelpInView()) {
+    const C = 26, nx = Math.floor((sz.x - 60) / C), ny = Math.floor(sz.y / C), on = new Uint8Array(nx * ny), seen = new Uint8Array(nx * ny);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const v = kelpAt(map.containerPointToLatLng([i * C + C / 2, j * C + C / 2])); if (v >= .25) on[j * nx + i] = 1; }
+    for (let s0 = 0; s0 < nx * ny; s0++) {
+      if (!on[s0] || seen[s0]) continue; const q = [s0], cells = []; seen[s0] = 1;
+      while (q.length) { const s1 = q.pop(); cells.push(s1); const i = s1 % nx, j = (s1 / nx) | 0;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ii = i + di, jj = j + dj, k = jj * nx + ii; if (ii >= 0 && jj >= 0 && ii < nx && jj < ny && !seen[k] && on[k]) { seen[k] = 1; q.push(k); } } }
+      if (cells.length < 2) continue;
+      const c = cells[(cells.length / 2) | 0], x = (c % nx) * C + C / 2, y = ((c / nx) | 0) * C + C / 2, h = (tw('Kelp') + 8) / 2;
+      if (free(x - h, y - 9, x + h, y + 9)) word(map.containerPointToLatLng([x, y]), '<span class="bta kelp">Kelp</span>');
+    }
+  }
+  // 5. the state's map: one word on each bigger patch of rock, or of sand and mud, found on a 26 px grid
   if (ROCK && ROCK.box.intersects(view)) {
     const C = 26, nx = Math.floor((sz.x - 60) / C), ny = Math.floor(sz.y / C), cls = new Int8Array(nx * ny);
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -3844,7 +3924,11 @@ function bottomAt(ll) {   // what's on the bottom here: the angler's own note, N
     for (const p of BOT.pts) { if (Math.abs(p[0] - ll.lat) > .006 || Math.abs(p[1] - ll.lng) > .0072) continue; const d = nmBetween(ll, L.latLng(p[0], p[1])); if (d < .3 && (!best || d < best.d)) best = { d, p }; }
     if (best) out.push(`${btWord(best.p[2]).toLowerCase()} (${best.p[3] === 'u' ? 'USGS seafloor sample' : 'NOAA chart sample'}, ${best.d < .05 ? 'here' : best.d.toFixed(1) + ' nm away'})`);
     const g = BOT.grass.find(x => x.bb.contains(ll) && inPoly(x.rings, ll)); if (g) out.push(`eelgrass${g.n ? ` (${g.n}` : ''}${g.y ? `${g.n ? ', ' : ' ('}mapped as late as ${g.y}` : ''}${g.n || g.y ? ')' : ''}`);
-    if (BOT.kelp.some(x => x.bb.contains(ll) && inPoly(x.rings, ll)) || BOT.kp.some(p => Math.abs(p[0] - ll.lat) < .0015 && Math.abs(p[1] - ll.lng) < .0018 && nmBetween(ll, L.latLng(p[0], p[1])) < .08)) out.push('kelp on NOAA’s chart');
+    const kv = kelpAt(ll);
+    if (kv === undefined) out.push('checking the satellite’s kelp…');
+    else if (kv > 0) out.push(`kelp canopy now (satellite, ${kelpWhen()})`);
+    else if (BOT.kelp.some(x => x.bb.contains(ll) && inPoly(x.rings, ll)) || BOT.kp.some(p => Math.abs(p[0] - ll.lat) < .0015 && Math.abs(p[1] - ll.lng) < .0018 && nmBetween(ll, L.latLng(p[0], p[1])) < .08))
+      out.push(`kelp on NOAA’s chart (old surveys)${KELP ? `; none on the satellite ${kelpWhen()}` : ''}`);
     if (BOT.rock.some(x => x.bb.contains(ll) && inPoly(x.rings, ll))) out.push('charted rock ledge');
   }
   if (rockCov(ll.lat, ll.lng)) {   // the state's seafloor map covers this spot
