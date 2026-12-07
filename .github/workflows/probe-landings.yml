@@ -1,0 +1,28 @@
+# Temporary: checks what the landing-count reader sees on the runner (robots rules, page layout, parsed trips). Deleted after.
+name: Probe landing counts
+on:
+  push:
+    branches: ['probe/**']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: What the parser sees
+        working-directory: pipeline
+        run: python3 landings.py --probe
+      - name: A full build
+        working-directory: pipeline
+        run: |
+          python3 landings.py
+          python3 - <<'P'
+          import json
+          d = json.load(open('../web/data/landings.json'))
+          print(json.dumps({k: d[k] for k in ('srcs', 'ports', 'have')}))
+          print('trips', len(d['trips']), 'bytes', len(json.dumps(d, separators=(',', ':'))))
+          for t in d['trips'][:14]: print(json.dumps(t))
+          print(json.dumps(d['landings']))
+          P
