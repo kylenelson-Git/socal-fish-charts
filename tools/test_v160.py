@@ -92,7 +92,7 @@ async def run():
         await pg.wait_for_timeout(800)
         ro = await pg.evaluate("document.querySelector('#readout').textContent")   # (the fine print is folded under More)
         check("readout_names_mur", "NASA’s satellite blend (MUR)" in ro and "no buoy this far south" in ro, ro[:400])
-        check("readout_navy_current", "Navy" in ro and "rough guide" in ro and "≈" in ro, ro[:900])
+        check("readout_navy_current", "Navy" in ro and ("rough guide" in ro or "coin toss" in ro) and "% of the time" in ro and "≈" in ro, ro[:900])
         check("readout_current_strip", await pg.evaluate("!!document.querySelector('#rdCur .fcbox') && /Navy model’s drift ahead/.test(document.querySelector('#rdCur .fcbox').innerText) && document.querySelectorAll('#rdCur .fcc').length >= 4"))
         check("readout_mexican_waters", "Mexican waters" in ro)
         check("readout_wind_from_nhc", "National Hurricane Center" in ro and " kn" in ro, ro[:900])

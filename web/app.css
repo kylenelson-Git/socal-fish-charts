@@ -72,7 +72,22 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #tools button { width: 44px; height: 44px; border: 0; border-radius: 22px; background: var(--panel); box-shadow: var(--shadow); display: grid; place-items: center; color: var(--ink); }
 #tools button.on { background: #1d6fe0; color: #fff; }
 #tools svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 2; fill: currentColor; }
-#tools:not(.open) .opt:not(.on):not(.rec) { display: none; }
+#tools:not(.open) .opt:not(.on):not(.rec):not(.live):not(.buddies) { display: none; }
+/* live location (v0.17): the 📡 button stays out while you share (green, pulsing) or while a buddy does (a count) */
+#tools button#btnLive { position: relative; }
+#tools button.live { background: #12a150; color: #fff; animation: pulse 2.4s ease-in-out infinite; }
+#tools button.buddies { color: #0e8a63; }
+#tools button#btnLive em { position: absolute; right: -4px; top: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #0e8a63; color: #fff; font: 800 11px/18px system-ui, sans-serif; font-style: normal; box-shadow: 0 0 0 2px #fff; }
+#tools button#btnLive em:empty { display: none; }
+.livem { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.livem svg { width: 30px; height: 30px; flex: 0 0 30px; overflow: visible; }
+.livem svg path, .livem svg circle { fill: #10b981; stroke: #fff; stroke-width: 2.4; paint-order: stroke; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .5)); }
+.livem span { font: 800 12.5px/1 system-ui, sans-serif; color: #fff; background: #0b5d43; border: 1.5px solid #fff; border-radius: 8px; padding: 3px 6px; box-shadow: 0 1px 3px rgba(0, 0, 0, .4); }
+.livem.old svg path, .livem.old svg circle { fill: #9aa5b1; } .livem.old span { background: #4b5563; } .livem.old { opacity: .8; }
+.livelist { list-style: none; margin: 4px 0 8px; padding: 0; }
+.livelist li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.livelist li small { flex: 1 1 60%; color: var(--sub); }
+.grplive { margin: 6px 0 2px; }
 #tools .i-less, #tools.open .i-more { display: none; } #tools.open .i-less { display: block; }
 #tools #btnMore { background: var(--chip); }
 #tools button.spotbtn, #tools button.catchbtn { width: 48px; height: 48px; border-radius: 24px; }

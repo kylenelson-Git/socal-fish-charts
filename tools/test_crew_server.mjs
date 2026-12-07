@@ -1,5 +1,6 @@
 // Crew server test, run in Node with a stand-in for Cloudflare's Durable Objects (no account or wrangler needed):
 //   node tools/test_crew_server.mjs
+// v3: live location (members only, scrambled, memory only, the newest per member, 20 minutes, dropped on stop, leave or removal).
 // Checks: health, making a crew (and that a second maker can't take its id), posting and reading with the access token only,
 // wrong or missing tokens refused, deleting only with the post's own delete token, size and rate limits, 30-day expiry, the daily
 // new-crew limit per address, CORS on every answer. v2: members with their own tokens, the maker leads, only the leader removes
@@ -141,6 +142,38 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
   r = await call('POST', `/v1/crews/${id3}/members/me/name`, { body: { name: nb }, token: inv3 }); check('rename: the invite alone can’t', r.status === 401, r);
   r = await call('POST', `/v1/crews/${id3}/members/me/name`, { body: { name: { ct: 'x'.repeat(500), iv: 'y' } }, token: m5 }); check('rename: a name too long to be a name is refused', r.status === 400, r);
   r = await call('POST', `/v1/crews/${id3}/members/me/name`, { body: { name: 'Kyle' }, token: m5 }); check('rename: a readable name is refused (only scrambled ones)', r.status === 400, r); }
+
+// v3: live location. Members only; scrambled positions kept in memory (never in storage), the newest per member, for 20 minutes
+{ const id4 = b64u(16).slice(0, 22), inv4 = b64u(32), ma = b64u(32), mb = b64u(32), mc = b64u(32);
+  r = await call('POST', '/v1/crews', { body: { id: id4, auth: await sha(inv4), mtok: await sha(ma), name: box() } }); const midA = r.j.mid;
+  r = await call('POST', `/v1/crews/${id4}/join`, { body: { mtok: await sha(mb), name: box() }, token: inv4 }); const midB = r.j.mid;
+  r = await call('POST', `/v1/crews/${id4}/join`, { body: { mtok: await sha(mc), name: box() }, token: inv4 }); const midC = r.j.mid;
+  r = await call('GET', '/v1/health'); check('live: health says v3', r.j.v === 3, r);
+  r = await call('GET', `/v1/crews/${id4}/live`, { token: mb }); check('live: nobody sharing yet', r.status === 200 && r.j.live.length === 0, r);
+  const pa = box(); clock += 1000;
+  r = await call('POST', `/v1/crews/${id4}/live`, { body: pa, token: ma }); check('live: a member shares a scrambled position', r.status === 200 && r.j.ok, r);
+  r = await call('POST', `/v1/crews/${id4}/live`, { body: box(), token: inv4 }); check('live: the invite alone can’t share', r.status === 401, r);
+  r = await call('GET', `/v1/crews/${id4}/live`, { token: inv4 }); check('live: the invite alone can’t see', r.status === 401, r);
+  r = await call('GET', `/v1/crews/${id4}/live`, { token: b64u(32) }); check('live: a stranger can’t see', r.status === 401, r);
+  r = await call('POST', `/v1/crews/${id4}/live`, { body: { la: 32.7, lo: -117.2 }, token: mb }); check('live: a readable position is refused', r.status === 400, r);
+  r = await call('POST', `/v1/crews/${id4}/live`, { body: { ct: 'x'.repeat(500), iv: 'y' }, token: mb }); check('live: too big is refused', r.status === 400, r);
+  r = await call('GET', `/v1/crews/${id4}/live`, { token: mb }); check('live: a member sees it, as sent', r.status === 200 && r.j.live.length === 1 && r.j.live[0].mid === midA && r.j.live[0].ct === pa.ct && r.j.live[0].iv === pa.iv, r);
+  r = await call('GET', `/v1/crews/${id4}/posts?since=0`, { token: mc }); check('live: the posts check says how many share', r.status === 200 && r.j.live === 1, r);
+  clock += 3000; r = await call('POST', `/v1/crews/${id4}/live`, { body: box(), token: ma }); check('live: at most one every 10 s', r.status === 429, r);
+  const pa2 = box(); clock += 8000; r = await call('POST', `/v1/crews/${id4}/live`, { body: pa2, token: ma }); check('live: the next one replaces it', r.status === 200, r);
+  r = await call('POST', `/v1/crews/${id4}/live`, { body: box(), token: mb }); clock += 1000;
+  r = await call('GET', `/v1/crews/${id4}/live`, { token: mc }); check('live: one per member, the newest', r.j.live.length === 2 && r.j.live.find(x => x.mid === midA).ct === pa2.ct && r.j.live.some(x => x.mid === midB), r);
+  check('live: never written to storage', !JSON.stringify([...env.CREW.objs.get(id4).st.m.entries()]).includes(pa2.ct) && ![...env.CREW.objs.get(id4).st.m.keys()].some(k => /live/.test(k)), '');
+  r = await call('POST', `/v1/crews/${id4}/live`, { body: { stop: true }, token: mb }); check('live: stop drops it at once', r.status === 200 && (await call('GET', `/v1/crews/${id4}/live`, { token: mc })).j.live.length === 1, r);
+  r = await call('POST', `/v1/crews/${id4}/live`, { body: box(), token: mc }); clock += 1000;
+  r = await call('POST', `/v1/crews/${id4}/members/${midC}/remove`, { body: { auth: await sha(b64u(32)), inv: box() }, token: ma }); check('live: removed by the leader', r.status === 200, r);
+  r = await call('GET', `/v1/crews/${id4}/live`, { token: ma }); check('live: a removed member’s position goes with them', r.j.live.length === 1 && r.j.live[0].mid === midA, r);
+  r = await call('GET', `/v1/crews/${id4}/live`, { token: mc }); check('live: and they can’t see the group’s', r.status === 401, r);
+  clock += 21 * 60000;
+  r = await call('GET', `/v1/crews/${id4}/live`, { token: mb }); check('live: forgotten 20 minutes after it was sent', r.j.live.length === 0, r);
+  r = await call('GET', `/v1/crews/${id4}/posts?since=0`, { token: mb }); check('live: and the count says none', r.j.live === 0, r);
+  r = await call('POST', `/v1/crews/${id4}/live`, { body: box(), token: mb }); clock += 1000;
+  r = await call('DELETE', `/v1/crews/${id4}/members/me`, { token: mb }); r = await call('GET', `/v1/crews/${id4}/live`, { token: ma }); check('live: leaving drops it', r.j.live.length === 0, r); }
 
 let made = 0;   // 20 new crews a day per address
 for (let i = 0; i < 25; i++) { const x = await call('POST', '/v1/crews', { body: { id: b64u(16).slice(0, 22), auth }, ip: '198.51.100.9' }); if (x.status === 201) made++; else break; }

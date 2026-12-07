@@ -88,7 +88,7 @@ async def run():
         fit = {}
         for name, vp in (("tall", {"width": 390, "height": 844}), ("small", {"width": 375, "height": 667}), ("sideways", {"width": 844, "height": 390})):
             pg2, _ = await page(vp)
-            fit[name] = await pg2.evaluate("() => { const t = document.querySelector('#tools').getBoundingClientRect(), s = document.querySelector('#sheet').getBoundingClientRect(), z = document.querySelector('.leaflet-control-zoom').getBoundingClientRect(); return { toolsBottom: t.bottom, sheetTop: s.top, toolsTop: t.top, zoomBottom: z.bottom, n: document.querySelectorAll('#tools button').length }; }")
+            fit[name] = await pg2.evaluate("() => { const t = document.querySelector('#tools').getBoundingClientRect(), s = document.querySelector('#sheet').getBoundingClientRect(), z = document.querySelector('.leaflet-control-zoom').getBoundingClientRect(); return { toolsBottom: t.bottom, sheetTop: s.top, toolsTop: t.top, zoomBottom: z.bottom, n: [...document.querySelectorAll('#tools button')].filter(b => !b.hidden).length }; }")
             await pg2.context.close()
         out["fit"] = fit
         check("stack_above_tab_bar", all(v["toolsBottom"] <= v["sheetTop"] and v["toolsTop"] >= v["zoomBottom"] and v["n"] == 8 for v in fit.values()), fit)

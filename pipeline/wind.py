@@ -194,31 +194,58 @@ WNY, WNX = 27, 25
 
 
 def ww3(frames):
-    """WaveWatch III at its nodes over the map and Baja: {time: {(j, i): (period, direction)}}, or None."""
-    t0 = frames[0].strftime("%Y-%m-%dT%H:00:00Z")
-    sel = f"[({t0}):3:last][(0.0)][({WLAT0}):1:({WLAT0 + WRES * (WNY - 1)})][({WLON0}):1:({WLON0 + WRES * (WNX - 1)})]"
-    url = WW3 + "?" + urllib.parse.quote(f"Tper{sel},Tdir{sel}", safe="[]():,=")
-    text = None
-    for attempt in range(3):
+    """WaveWatch III at its nodes over the map and Baja: {time: {(j, i): (period, direction)}}, or None.
+
+    Asked as NetCDF (about 270 KB, against 1.6 MB of CSV: the server makes it in a couple of seconds instead of ten, which is
+    what timed out from GitHub's machines in Dec 2026), only to the last frame needed; CSV is the fallback."""
+    import io
+    t0, t1 = frames[0].strftime("%Y-%m-%dT%H:00:00Z"), frames[-1].strftime("%Y-%m-%dT%H:00:00Z")
+    sel = f"[({t0}):3:({t1})][(0.0)][({WLAT0}):1:({WLAT0 + WRES * (WNY - 1)})][({WLON0}):1:({WLON0 + WRES * (WNX - 1)})]"
+    q = "?" + urllib.parse.quote(f"Tper{sel},Tdir{sel}", safe="[]():,=")
+    UA = {"User-Agent": "SoCalFishCharts/1.0 (github.com/kylenelson-Git/socal-fish-charts)"}
+
+    def fetch(url, tries=2, timeout=75):
+        for attempt in range(tries):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r: return r.read()
+            except Exception as e:  # noqa: BLE001
+                print(f"waves: WaveWatch III ({url.split('?')[0].rsplit('.', 1)[1]}) try {attempt + 1}: {e}"); time.sleep(4)
+        import subprocess   # some networks reset Python's connection to this server but not curl's
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "SoCalFishCharts/1.0 (github.com/kylenelson-Git/socal-fish-charts)"}), timeout=90) as r:
-                text = r.read().decode(); break
-        except Exception as e:  # noqa: BLE001
-            print(f"waves: WaveWatch III try {attempt + 1}: {e}"); time.sleep(5)
-    if not text:   # some networks reset Python's connection to this server but not curl's
-        import subprocess
-        try:
-            p = subprocess.run(["curl", "-sS", "--max-time", "90", "-A", "SoCalFishCharts/1.0", url], capture_output=True, text=True, timeout=100)
-            if p.returncode == 0 and p.stdout.count("\n") > 3: text = p.stdout; print("waves: WaveWatch III through curl")
+            p = subprocess.run(["curl", "-sS", "--max-time", str(timeout), "-A", UA["User-Agent"], url], capture_output=True, timeout=timeout + 10)
+            if p.returncode == 0 and len(p.stdout) > 200: print("waves: WaveWatch III through curl"); return p.stdout
         except Exception as e:  # noqa: BLE001
             print(f"waves: curl: {e}")
-    if not text: return None
+        return None
+
     grid = {}   # time -> {(j, i): (period, direction)}
-    for line in text.splitlines()[2:]:
-        c = line.split(",")
-        if len(c) < 6 or c[4] in ("NaN", "") or c[5] in ("NaN", ""): continue
-        j, i = round((float(c[2]) - WLAT0) / WRES), round((float(c[3]) - WLON0) / WRES)
-        grid.setdefault(c[0], {})[(j, i)] = (float(c[4]), float(c[5]))
+    raw = fetch(WW3.replace(".csv", ".nc") + q)
+    if raw:
+        try:
+            from scipy.io import netcdf_file
+            with netcdf_file(io.BytesIO(raw), mmap=False) as f:
+                tt = f.variables["time"][:].astype(float); la = f.variables["latitude"][:].astype(float); lo = f.variables["longitude"][:].astype(float)
+                P = f.variables["Tper"][:].astype(float); D = f.variables["Tdir"][:].astype(float)
+                fill = lambda v: getattr(f.variables[v], "_FillValue", None)
+                fp, fd = fill("Tper"), fill("Tdir")
+            if P.ndim == 4: P, D = P[:, 0], D[:, 0]
+            for n, t in enumerate(tt):
+                key = dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:00:00Z"); g = grid.setdefault(key, {})
+                for a, y in enumerate(la):
+                    for b, x in enumerate(lo):
+                        pv, dv = P[n, a, b], D[n, a, b]
+                        if not (math.isfinite(pv) and math.isfinite(dv)) or (fp is not None and pv == fp) or (fd is not None and dv == fd) or pv <= 0: continue
+                        g[(round((y - WLAT0) / WRES), round((x - WLON0) / WRES))] = (float(pv), float(dv))
+            grid = {k: v for k, v in grid.items() if v}
+        except Exception as e:  # noqa: BLE001
+            print(f"waves: couldn't read the NetCDF ({str(e)[:120]})"); grid = {}
+    if not grid:
+        raw = fetch(WW3 + q, tries=1, timeout=90)
+        for line in (raw.decode(errors="replace") if raw else "").splitlines()[2:]:
+            c = line.split(",")
+            if len(c) < 6 or c[4] in ("NaN", "") or c[5] in ("NaN", ""): continue
+            j, i = round((float(c[2]) - WLAT0) / WRES), round((float(c[3]) - WLON0) / WRES)
+            grid.setdefault(c[0], {})[(j, i)] = (float(c[4]), float(c[5]))
     if not grid: return None
     for g in grid.values():   # one ring of reach past the model's coastline, so near-shore points have a value to lean on
         add = {}

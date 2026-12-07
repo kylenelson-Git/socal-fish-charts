@@ -239,7 +239,19 @@ def score_vs_radar(now):
     return {"agree": round(agree / n, 3) if n else None, "n": n, "out": round(oa / on, 3) if on >= 20 else None, "nOut": on, "from": g["dayStart"], "to": g["dayEnd"]}
 
 
-def currents_part(now):
+def score_days(old, qc):
+    """One score per UTC day (the day's newest), the last 14 days, and their total: a single day swings a lot (57% one day, 45%
+    the next in Dec 2026), so the app quotes the two weeks."""
+    days = {h["to"][:10]: h for h in ((old or {}).get("qcDays") or []) if isinstance(h, dict) and h.get("to") and h.get("n")}
+    if qc and qc.get("n"): days[qc["to"][:10]] = qc
+    hist = [days[k] for k in sorted(days)][-14:]
+    n = sum(h["n"] for h in hist); no = sum(h.get("nOut") or 0 for h in hist if h.get("out") is not None)
+    tot = {"agree": round(sum(h["agree"] * h["n"] for h in hist) / n, 3) if n else None, "n": n, "days": len(hist),
+           "out": round(sum(h["out"] * h["nOut"] for h in hist if h.get("out") is not None) / no, 3) if no else None, "nOut": no}
+    return hist, tot
+
+
+def currents_part(now, old=None):
     la0, la1, lo0, lo1 = BOX
     t0 = now.replace(minute=0, second=0, microsecond=0); t0 = t0 - dt.timedelta(hours=t0.hour % 3)
     hrs, lat, lon, U, V = hycom(la1 + 0.05, la0 - 0.05, lo0 - 0.1, lo1 + 0.1, t0 - dt.timedelta(hours=15), t0 + dt.timedelta(hours=87))
@@ -265,6 +277,8 @@ def currents_part(now):
     try: c["qc"] = score_vs_radar(now)
     except Exception as e:  # noqa: BLE001
         print(f"currents: no score against the radar this run ({str(e)[:160]})")
+    c["qcDays"], c["qcAll"] = score_days(old, c.get("qc"))
+    if c["qcAll"]["n"]: print(f"currents: over {c['qcAll']['days']} day(s) the drift had uphill/downhill right {c['qcAll']['agree']:.0%} of the time ({c['qcAll']['n']} radar cells)")
     return c
 
 
@@ -296,11 +310,11 @@ def main():
     # Both sources change once a day, so a young enough live copy is used as is (fewer requests to NASA's and the Navy's
     # servers, and a shorter build): MUR comes out a day behind, so yesterday's map is the newest there is; the model's
     # drift is anchored to the hour it was read and reaches 72 hours ahead, so a copy under 6 hours old loses nothing.
-    if not force and ot and ot.get("day", "") >= (now - dt.timedelta(days=1)).strftime("%Y-%m-%d"):
+    if not force and ot and str(ot.get("src", "")).startswith("NASA JPL MUR") and ot.get("day", "") >= (now - dt.timedelta(days=1)).strftime("%Y-%m-%d"):   # (a stand-in map is replaced as soon as MUR answers)
         out["t"] = ot; print(f"Baja temps: the live copy ({ot['day']}) is the newest MUR day")
     if not force and oc and now.timestamp() / H - oc.get("h0", 0) < 6:
         out["c"] = oc; print("Baja currents: the live copy is under 6 hours old")
-    for key, part, budget, keep_h in (("t", temps_part, 150, 72), ("c", lambda: currents_part(now), 200, 48)):
+    for key, part, budget, keep_h in (("t", temps_part, 150, 72), ("c", lambda: currents_part(now, oc), 200, 48)):
         if key in out: continue
         try: out[key] = timed(part, budget)
         except Exception as e:  # noqa: BLE001

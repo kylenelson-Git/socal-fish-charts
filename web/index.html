@@ -56,6 +56,9 @@
   <button type="button" id="btnTrack" class="opt" aria-label="Record a track" title="Record track">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none"/><circle cx="12" cy="12" r="4.2"/></svg>
   </button>
+  <button type="button" id="btnLive" class="opt" hidden aria-label="Share my location with my group" title="Live location">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.6"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4" fill="none" stroke-linecap="round"/></svg><em aria-hidden="true"></em>
+  </button>
   <button type="button" id="btnSpot" class="spotbtn" aria-label="Save this spot" title="Save a spot">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-7.1 7-12.2A7 7 0 0 0 5 9.8C5 14.9 12 22 12 22Z"/><circle cx="12" cy="9.6" r="2.6" fill="#fff" stroke="none"/></svg>
   </button>
@@ -466,6 +469,11 @@
     <section id="crewSec" hidden>
       <div class="row grphead"><h2>👥 Code groups</h2><button type="button" class="btn" id="crewNew">＋ New group</button></div>
       <ul class="list" id="crewList"></ul>
+      <div class="row grplive" id="liveRow" hidden><button type="button" class="btn ghost" id="liveOpen">📡 Share my location</button></div>
+      <div id="grpLiveBox" hidden>
+        <h2>📡 Live now</h2>
+        <ul class="livelist" id="grpLive"></ul>
+      </div>
       <div id="grpFeedBox" hidden>
         <h2>Newest from your groups</h2>
         <ul class="cwfeed" id="grpFeed"></ul>

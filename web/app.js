@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.16.0';
+const VERSION = '0.17.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -128,6 +128,7 @@ function withBaja(f) {
 }
 const inChartGrid = (lat, lon) => !!G && lat >= G.lat0 && lat <= G.lat0 + G.res * (G.ny - 1) && lon >= G.lon0 && lon <= G.lon0 + G.res * (G.nx - 1);
 const bajaTempHere = (lat, lon) => !!BT && dayIdx == null && !inChartGrid(lat, lon) && BT.f(lat, lon) != null;   // the readout names the source
+const bajaSrc = () => /MUR/.test(BT.src || '') ? 'NASA’s satellite blend (MUR)' : /Geo-Polar/.test(BT.src || '') ? 'NOAA’s Geo-Polar satellite blend' : 'a satellite blend';   // (MUR, or NOAA's stand-in when MUR won't answer)
 // how much the Baja map was eased here to meet the chart's own along its south edge (pipeline/baja.py tie_to_chart), °F
 function bajaTieAt(lat, lon) {
   const t = BT && BT.tie; if (!t || !Array.isArray(t.off)) return 0;
@@ -784,10 +785,12 @@ function bcAt(lat, lon, tMs = Date.now()) {
     const c = cell(jj * BC.nx + ii), d2 = di * di + dj * dj; if (c && (!best || d2 < best.d2)) best = { d2, c }; }
   return best ? { u: best.c[0] / 100, v: best.c[1] / 100, g: 'baja', model: true, baja: true, near: true } : null;
 }
-function bajaCurNote() {   // where the Baja arrows come from, and how far to trust them
-  const q = (BC && BC.qc) || {}, a = q.n >= 30 && q.agree != null ? Math.round(q.agree * 100) : null, o = q.nOut >= 20 && q.out != null ? Math.round(q.out * 100) : null;
+function bajaCurNote() {   // where the Baja arrows come from, and how far to trust them: the model's own score off San Diego, over two weeks when there are
+  const all = BC && BC.qcAll && BC.qcAll.days >= 2 && BC.qcAll.n >= 60 ? BC.qcAll : null, q = all || (BC && BC.qc) || {};
+  const a = q.n >= 30 && q.agree != null ? Math.round(q.agree * 100) : null, o = q.nOut >= 20 && q.out != null ? Math.round(q.out * 100) : null;
+  const when = all ? `over the last ${all.days} days` : 'over the last day', verdict = a == null ? '' : a < 58 ? 'about a coin toss, so take the arrows as a hint at best' : a < 72 ? 'a rough guide, not a reading' : 'a fair guide, still not a reading';
   return 'The U.S. Navy’s global ocean model (HYCOM): the drift averaged over a day, tides smoothed out. No radar reaches this far south to measure it.'
-    + (a != null ? ` Off San Diego, where the radar can check the same model, it had the way the water runs along the coast right ${a}% of the time over the last day${o != null ? ` (${o}% out past the islands)` : ''}: a rough guide, not a reading.` : ' Take it as a rough guide, not a reading.');
+    + (a != null ? ` Off San Diego, where the radar can check the same model, it had the way the water runs along the coast right ${a}% of the time ${when}${o != null ? ` (${o}% out past the islands)` : ''}: ${verdict}.` : ' Take it as a rough guide, not a reading.');
 }
 
 // ---------- current forecast (data/curfc.json, pipeline/forecast_currents.py) ----------
@@ -1330,7 +1333,7 @@ function showReadout(ll, spot = null, buoy = null) {
     ${S.mode === 'wind' ? wxReadout(ll) : ''}
     <dl>
       <dt>Depth</dt><dd id="rdDepth">${depthHtml}</dd>
-      <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `NASA’s satellite blend (MUR) for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
+      <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
       ${C || BC ? (() => { const n = curDesc(curAt(ll.lat, ll.lng, 'now')), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
         if (n && n.baja) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">${esc(bajaCurNote())}</span>${fcStrip(ll.lat, ll.lng)}</dd>`;
         if (n && n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">No radar reaches here, so this is NOAA’s West Coast ocean model (WCOFS), not a measurement${dd ? `; 24-h avg ${esc(curShort(dd))}` : ''}. ${esc(modelNote('now'))}</span></dd>`;
@@ -1667,9 +1670,10 @@ function boatDone(who) {
 // ---------- location help: when the phone blocks GPS for the app, a short line where it matters and a card that shows how to turn it on ----------
 const HOME_APP = !NATIVE && (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches);   // opened from the Home Screen icon
 const locBtn = what => `<button type="button" class="lochelp" data-lochelp="${what}">Show me how</button>`;
-const LOC_WHY = { nav: 'navigate to your spot', locate: 'show where you are', track: 'record a track', anchor: 'watch your anchor', anwatch: 'watch your anchor' };
+const LOC_WHY = { nav: 'navigate to your spot', locate: 'show where you are', track: 'record a track', anchor: 'watch your anchor', anwatch: 'watch your anchor', live: 'share where you are with your group' };
 const LOC_RETRY = { nav: () => navRetry(), locate: () => { if (watch == null) $('#btnLocate').click(); }, track: () => { if (!rec) startTrack(); }, anchor: () => anStart(),
-  anwatch: () => { if (anWatch != null) { navigator.geolocation.clearWatch(anWatch); anWatch = null; } anWatchOn(); } };
+  anwatch: () => { if (anWatch != null) { navigator.geolocation.clearWatch(anWatch); anWatch = null; } anWatchOn(); },
+  live: () => { liveDenied = false; liveWatchOff(); liveWatchOn(); liveTimerOn(); if (!$('#crewCard').hidden) liveCard(false); } };
 let locWhat = '', locBusy = false;
 function locSteps() {   // the steps for this phone and the way the app was opened: { dev, lead, steps, warn, still, more: [title, text, offer a backup] }
   const ua = navigator.userAgent, dev = IOS ? (/iPhone/.test(ua) ? 'iPhone' : 'iPad') : /Android/i.test(ua) ? 'phone' : 'browser';
@@ -2014,7 +2018,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.16.0', ['🇲🇽 Baja, all the way to Cabo: pan south (or zoom out a step) for water temperature with breaks and degree lines, the wind and seas forecast, and the current, down past Cabo, the Gordo Banks and the East Cape. Down there it’s NASA’s satellite map, a day behind with no buoys to check it, and the current is the Navy’s ocean model, a rough guide: each says so when you tap the water.',
+  const NEWS = [['0.17.0', ['📡 See where your buddies are fishing: in a code group, tap 📡 on the map (or Groups › Share my location), pick the groups and how long (1 hour, 4 hours or all day), and they see your boat on their map with your name and the way you’re heading, while the app is open on your screen. Theirs show on yours the same way, with how old each fix is. It’s scrambled on your phone like a post, the server forgets it after 20 minutes, and it stops by itself when the time’s up.']],
+    ['0.16.0', ['🇲🇽 Baja, all the way to Cabo: pan south (or zoom out a step) for water temperature with breaks and degree lines, the wind and seas forecast, and the current, down past Cabo, the Gordo Banks and the East Cape. Down there it’s NASA’s satellite map, a day behind with no buoys to check it, and the current is the Navy’s ocean model, a rough guide: each says so when you tap the water.',
       '🌀 Hurricanes: when the National Hurricane Center has a storm in the eastern Pacific near these waters, it’s on the map with its forecast track and cone, at the top of the screen when it’s near what you’re looking at, and in Today with a link to the advisory.']],
     ['0.15.3', ['🧹 Tidier: each button lives in one place now. Back up and restore are in ⚙️ Settings, feedback is the beta pill or Settings, files come in through Mine › Add spots, and offline maps are in Today › Ready for the boat. The Bottom view’s switches live on its own bar, so Layers is shorter. The Dark gray map style is gone: ⚙️ Settings › Night darkens everything.']],
     ['0.15.0', ['📷 Add spots from a screenshot (Mine › Add spots): pick screenshots or photos of a marker or waypoint list and the app reads the names and numbers right on your phone. Nothing is uploaded. It lists them and pins them on the map so you can check before saving.',
@@ -2246,7 +2251,7 @@ $('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) { 
 $('#lBait').onchange = e => { S.bait = e.target.checked; apply(); };
 $('#lCounts').onchange = e => { S.counts = e.target.checked; apply(); renderLand(); if (!S.counts) $('#landCard').hidden = true; };
 $('#lPlaces').onchange = e => { S.places = e.target.checked; save(); drawPlaces(); };
-$('#lCrew').onchange = e => { S.crew = e.target.checked; save(); drawCrew(); };
+$('#lCrew').onchange = e => { S.crew = e.target.checked; save(); drawCrew(); drawLive(); };
 $('#lLand').onchange = e => { S.landPhoto = e.target.checked; apply(); if (S.landPhoto && S.mode !== 'gray') toast('Land photos show in the Bottom view when you zoom in on the coast.', 3500); };
 // ---------- towns and piers along the coast (data/places.json: NOAA's charts, built by pipeline/places.py) ----------
 // Big and landmark towns from zoom 8, the rest from 10, piers from 11. Labels that would overlap one already placed are
@@ -4816,7 +4821,7 @@ function dayUI() {
     const u = upNow(), upS = !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
     $('#tbNote').textContent = `${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}Satellites${st.fromSharp ? ` (sharpest ${lab(st.fromSharp)})` : ''} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; usually within ${(+st.loo).toFixed(1)}°F` : ''}.`;
     tbBaja = bajaView();   // (the map's moveend asks again, so the line follows the map across the border)
-    if (tbBaja) $('#tbNote').textContent = `Baja: NASA’s satellite blend (MUR) for ${lab(BT.day)}, a day behind, with no buoys down here to check it${BT.tie ? '; near the border it’s eased to meet the chart' : ''}.`;
+    if (tbBaja) $('#tbNote').textContent = `Baja: ${bajaSrc()} for ${lab(BT.day)}, a day behind, with no buoys down here to check it${BT.tie ? '; near the border it’s eased to meet the chart' : ''}.`;
     $('#tbNote').classList.toggle('upw', upS && !bajaView());
   }
   const hd = headsList(), warn = hd.length > 0 && !chl;   // something is older than it should be: say that first, in full
@@ -5229,7 +5234,7 @@ async function crewSync(c, full = false) {   // new posts (all of them when full
     }
     if (!j.posts || j.posts.length < 200) break;
   }
-  if (j) await crewState(c, j);
+  if (j) { await crewState(c, j); if (typeof j.live === 'number') liveCount.set(c.i, j.live); }   // (how many share their location there: v3 servers)
   const cut = Date.now() - CREW_DAYS * 864e5;
   const list = (full ? got : old.concat(got.filter(p => !seen.has(p.id)))).filter(p => p.ts >= cut).sort((a, b) => b.ts - a.ts).slice(0, 400);
   setCrewPosts(c.i, list);
@@ -5311,8 +5316,8 @@ function crewGone(c) {   // the server doesn't know this phone in the group any 
 // ----- the group card: join, a group's posts and members, a new group, telling the group -----
 const cwHead = t => `<div class="lf-head"><strong>${t}</strong><button class="x" type="button" data-cx aria-label="Close">×</button></div>`;
 const PRIV = 'Only phones with the group’s invite link can read it. Posts are scrambled on the phone before they leave it, so not even our server can read them, and they’re gone after 30 days. Whoever made the group leads it and can remove people.';
-function crewCard(html, wire) {
-  const el = $('#crewCard'); el.innerHTML = html; el.hidden = false; el.scrollTop = 0;
+function crewCard(html, wire, kind = '') {
+  const el = $('#crewCard'); el.innerHTML = html; el.hidden = false; el.scrollTop = 0; el.dataset.kind = kind;   // kind: 'live' for the 📡 card, which refreshes itself
   el.querySelectorAll('[data-cx]').forEach(b => b.onclick = () => { el.hidden = true; crewView = null; crewPending = null; });
   if (wire) wire(el);
 }
@@ -5403,8 +5408,9 @@ function crewOpen(id, refresh = true) {
 }
 function crewLeave(c, quiet) {   // quiet: the server already doesn't know this phone in it (removed), so there's nothing to tell it
   if (!quiet && c.mid && c.m && crewApi()) crewFetch(`/v1/crews/${c.i}/members/me`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + c.m } }).catch(() => {});
+  liveDrop(c); LIVEPOS.delete(c.i); liveCount.delete(c.i);
   crews = crews.filter(x => x.i !== c.i); saveCrews(); setCrewPosts(c.i, null); crewRT.delete(c.i); crewMemMemo.delete(c.i);
-  renderCrews(); drawCrew();
+  renderCrews(); drawCrew(); drawLive();
 }
 function crewNewCard() {
   crewCard(`${cwHead('👥 New code group')}<p>A private group for your fishing buddies to share spots and hot bites. ${PRIV}</p>
@@ -5471,8 +5477,9 @@ function renderCrews() {
   const looking = !$('#p-groups').hidden && sheetEl.dataset.state !== 'closed';   // on screen right now: what's new has been seen (its marks stay until the next look)
   if (looking) { const now = Date.now(); for (const c of crews) seen[c.i] = now; store.set('crewSeen', seen); }
   const n = looking ? 0 : grpNew(), dot = $('#grpDot'); dot.hidden = !n; dot.textContent = n > 9 ? '9+' : String(n); $('#tabGroups').setAttribute('aria-label', n ? `Groups, ${n} new` : 'Groups');
+  liveUI();
 }
-function grpTab() { grpMark = { ...store.get('crewSeen', {}) }; renderCrews(); setTimeout(() => { renderCrews(); crewPoll(); }, 0); }   // opening the tab: what's here now (again once the panel is up, so what's new counts as seen), then a check for more
+function grpTab() { grpMark = { ...store.get('crewSeen', {}) }; renderCrews(); setTimeout(() => { renderCrews(); crewPoll(); livePoll(true); }, 0); }   // opening the tab: what's here now (again once the panel is up, so what's new counts as seen), then a check for more
 $('#grpFeed').onclick = e => {
   const li = e.target.closest('li[data-p]'); if (!li) return; const c = crews.find(x => x.i === li.dataset.g), p = c && crewPosts(c.i).find(x => x.id === li.dataset.p); if (!p) return;
   if (e.target.closest('[data-open]')) crewOpen(c.i);
@@ -5504,11 +5511,173 @@ async function crewPoll(full = false) {
     }
   } finally { crewBusy = false; }
   renderCrews(); drawCrew();
+  if ([...liveCount.entries()].some(([i, k]) => k - (liveOn() && liveShare.to.includes(i) ? 1 : 0) > 0) || liveAll().length) { livePoll(); liveTimerOn(); }
   if (crewView && !$('#crewCard').hidden) crewOpen(crewView, false);
   if (fresh.length) { const [c, p] = fresh[0]; toast(`${p.t === 'bite' ? '🔥' : '📍'} ${p.by} · ${c.n}: ${crewTitle(p)}${fresh.length > 1 ? ` (and ${fresh.length - 1} more in Groups)` : ''}`, 6000); }
 }
 setInterval(() => { if (document.visibilityState === 'visible') crewPoll(); }, 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') crewPoll(); });
+
+// ----- live location: your groups' boats on the map while they share where they are (v0.17; server/src/index.js "live") -----
+// You switch it on for the groups you pick and for a set time (1 h, 4 h or the day: 12 h at most, so it never runs on for days).
+// While this app is open on screen it sends where you are every minute (sooner after you move 200 m), scrambled on the phone with
+// each group's key like a post; the server keeps only your newest one, in memory, for 20 minutes. Buddies who share show on your
+// map: an arrow the way they're heading, their name and how old the fix is (gray past 10 minutes, gone at 20). A web page can't
+// send while the phone is locked or the app is in the background, so their buddies see the age grow until it's back on screen.
+const LIVE_EVERY = 60e3, LIVE_SOONER = 20e3, LIVE_MOVE = 200, LIVE_FADE = 10 * 60e3, LIVE_GONE = 20 * 60e3, LIVE_POLL = 45e3;
+let liveShare = store.get('liveShare', null);   // { to: [group ids], until: ms, at: ms } while sharing
+let liveWatch = null, liveFix = null, liveSent = 0, liveSentLL = null, liveDenied = false, liveTimer = null, livePolling = false, livePolled = 0;
+const liveCount = new Map(), LIVEPOS = new Map();   // group id -> how many share there (from the posts check); group id -> [{ mid, ts, la, lo, s, c, n }]
+const liveL = L.layerGroup();
+const liveOn = () => !!liveShare && Date.now() < liveShare.until && liveShare.to.some(i => crews.some(c => c.i === i));
+const liveGroups = () => liveShare ? crews.filter(c => liveShare.to.includes(c.i)) : [];
+const liveAll = () => {   // everyone sharing in any of your groups, newest first; a buddy who shares with two of your groups shows once
+  const now = Date.now(), seen = new Set(), out = [];
+  for (const c of crews) for (const x of LIVEPOS.get(c.i) || []) if (now - x.ts < LIVE_GONE) out.push([c, x]);
+  out.sort((a, b) => b[1].ts - a[1].ts);
+  return out.filter(([, x]) => { const k = `${x.n}|${x.la.toFixed(3)}|${x.lo.toFixed(3)}`; if (seen.has(k)) return false; seen.add(k); return true; });
+};
+const liveSpot = (c, x) => ({ n: `📡 ${x.n}`, s: x.n, note: `${c.n} · ${crewAgo(x.ts)}${x.s != null ? ` · ${x.s < 1 || x.c == null ? 'stopped or drifting' : `${x.s.toFixed(1)} kn toward ${COMPASS[Math.round(x.c / 22.5) % 16]}`}` : ''}` });
+function liveOnFix(p) {   // a GPS fix while sharing: your own boat on the map, and maybe a send
+  const c = p.coords; liveDenied = false; if (!(c.accuracy <= 500)) return;
+  const ll = L.latLng(c.latitude, c.longitude), sog = c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null, cog = c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null;
+  liveFix = { ll, sog, cog, acc: c.accuracy, t: Date.now() }; if (c.accuracy < 100) lastFix = { ll, t: Date.now() };
+  boatFix('live', ll, c.accuracy, sog, cog, false); liveSend();
+}
+const liveErr = e => { if (e && e.code === 1) { liveDenied = true; liveWatchOff(); liveUI(); } };
+function liveWatchOn() {
+  if (liveWatch != null || !liveOn() || document.visibilityState !== 'visible' || !('geolocation' in navigator)) return;
+  liveWatch = navigator.geolocation.watchPosition(liveOnFix, liveErr, { enableHighAccuracy: true, maximumAge: 10000, timeout: 60000 });
+}
+function liveWatchOff() { if (liveWatch != null) { navigator.geolocation.clearWatch(liveWatch); liveWatch = null; } boatDone('live'); }
+async function liveSend(force = false) {   // to each group you picked: every minute, or sooner (20 s at the least) after you move 200 m
+  if (!liveOn() || !liveFix || document.visibilityState !== 'visible') return;
+  const now = Date.now(), f = liveFix;
+  if (now - f.t > 5 * 60e3) return;   // an old fix isn't sent as if it were new
+  if (!force && (now - liveSent < LIVE_SOONER || (now - liveSent < LIVE_EVERY && liveSentLL && map.distance(liveSentLL, f.ll) < LIVE_MOVE))) return;
+  liveSent = now; liveSentLL = f.ll;
+  const body = { v: 1, la: +f.ll.lat.toFixed(5), lo: +f.ll.lng.toFixed(5), s: f.sog != null ? +f.sog.toFixed(1) : null, c: f.cog != null ? Math.round(f.cog) : null, a: Math.round(f.acc), n: crewMe() || 'Member' };
+  for (const c of liveGroups()) {
+    try { await crewReady(c); await crewFetch(`/v1/crews/${c.i}/live`, { method: 'POST', headers: { Authorization: 'Bearer ' + c.m }, body: JSON.stringify(await crewSeal(c, 'live', body)) }); }
+    catch (e) {
+      if (e.status === 404) { liveStop(true); toast('Live location isn’t on the group server yet. Try again later today.', 5000); return; }
+      if (e.status === 401) crewGone(c);   // (429, or no signal: the next fix goes instead)
+    }
+  }
+  liveUI();
+}
+async function livePoll(all = false) {   // the boats of everyone sharing, for each group whose posts check says someone is (all: every group, when you look)
+  if (livePolling || !crewApi() || document.visibilityState !== 'visible' || navigator.onLine === false) return;
+  livePolling = true; livePolled = Date.now();
+  try {
+    for (const c of crews.slice()) {
+      const mine = liveOn() && liveShare.to.includes(c.i) ? 1 : 0;
+      if (!all && (liveCount.get(c.i) || 0) - mine <= 0 && !(LIVEPOS.get(c.i) || []).length) continue;
+      try {
+        await crewReady(c);
+        const r = await crewFetch(`/v1/crews/${c.i}/live`, { headers: { Authorization: 'Bearer ' + c.m } }), out = [], now = +r.now || Date.now();
+        for (const x of r.live || []) {
+          if (x.mid === c.mid) continue; const d = await crewUnseal(c, 'live', x); if (!d) continue;   // (not made with this group's key: skipped)
+          const la = +d.la, lo = +d.lo; if (!Number.isFinite(la) || !Number.isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) continue;
+          const num = v => v != null && Number.isFinite(+v) ? +v : null;
+          out.push({ mid: x.mid, ts: Date.now() - Math.max(0, now - (+x.ts || 0)), la, lo, s: num(d.s), c: num(d.c), n: cleanStr(d.n, 30) || 'Someone' });   // (ages by the server's clock: phones' clocks differ)
+        }
+        LIVEPOS.set(c.i, out); liveCount.set(c.i, out.length + mine);
+      } catch (e) { if (e.status === 401) crewGone(c); else if (e.status === 404) { LIVEPOS.delete(c.i); liveCount.set(c.i, 0); } }
+    }
+  } finally { livePolling = false; }
+  drawLive(); liveUI(); if (liveAll().length) liveTimerOn();
+  const cc = $('#crewCard'); if (!cc.hidden && cc.dataset.kind === 'live') liveCard(false);   // the 📡 card on screen: its list too
+}
+function drawLive() {
+  liveL.clearLayers(); const all = liveAll();
+  if (!crewApi() || S.crew === false || !all.length) { if (map.hasLayer(liveL)) map.removeLayer(liveL); return; }
+  if (!map.hasLayer(liveL)) liveL.addTo(map);
+  for (const [c, x] of all) {
+    const moving = x.s != null && x.s >= 1 && x.c != null, old = Date.now() - x.ts > LIVE_FADE;
+    const icon = L.divIcon({ className: 'livem' + (old ? ' old' : ''), iconSize: null, iconAnchor: [15, 15],
+      html: `<svg viewBox="-15 -15 30 30" aria-hidden="true">${moving ? `<path d="M0-12 8 9 0 4-8 9Z" transform="rotate(${Math.round(x.c)})"/>` : '<circle r="6.5"/>'}</svg><span>${esc(x.n)} · ${crewAgoShort(x.ts)}</span>` });
+    L.marker([x.la, x.lo], { icon, pane: 'marks', zIndexOffset: 1500, keyboard: false, title: `${x.n} (${c.n}), live` })
+      .on('click', e => { L.DomEvent.stopPropagation(e); showReadout(L.latLng(x.la, x.lo), liveSpot(c, x)); }).addTo(liveL);
+  }
+}
+function liveListHtml(withSelf) {   // who's sharing, with distance and bearing from you (from your harbor when the phone has no fix yet)
+  const port = SP.ports[S.port], fix = lastFix && Date.now() - lastFix.t < 5 * 60e3, me = fix ? lastFix.ll : port ? L.latLng(port.lat, port.lon) : null, all = liveAll();
+  const rows = all.map(([c, x], i) => { const ll = L.latLng(x.la, x.lo);
+    return `<li data-li="${i}"><b>📡 ${esc(x.n)}</b><small>${esc(c.n)} · ${esc(crewAgo(x.ts))}${me ? ` · ${nmBetween(me, ll).toFixed(1)} nm at ${brg3(bearing(me, ll))}°T${fix ? '' : ` from ${esc(port.n)}`}` : ''}</small><button type="button" class="btn ghost" data-show>Show</button></li>`; });
+  if (withSelf && liveOn()) rows.unshift(`<li><b>📡 You</b><small>to ${esc(liveGroups().map(c => c.n).join(', '))} until ${esc(fmtClock.format(liveShare.until))}</small></li>`);
+  return rows.join('');
+}
+function liveShow(i) { const x = liveAll()[i]; if (!x) return; $('#crewCard').hidden = true; crewView = null; sheet(false); map.setView([x[1].la, x[1].lo], Math.max(map.getZoom(), 12)); showReadout(L.latLng(x[1].la, x[1].lo), liveSpot(x[0], x[1])); }
+function liveUI() {   // the 📡 button (out while you share, or while a buddy does, with how many) and the Groups tab's live list
+  const b = $('#btnLive'); if (!b) return;
+  const can = !!crewApi() && crews.length > 0, on = liveOn(), n = liveAll().length;
+  b.hidden = !can; b.classList.toggle('live', on); b.classList.toggle('buddies', !on && n > 0); b.querySelector('em').textContent = n ? String(n) : '';
+  b.setAttribute('aria-label', on ? `Sharing your location with ${liveGroups().map(c => c.n).join(', ')}. Tap to see it or stop.` : n ? `${n} from your groups sharing where they are. Tap to see them.` : 'Share my location with my group');
+  $('#liveRow').hidden = !can; $('#liveOpen').textContent = on ? `📡 Sharing until ${fmtClock.format(liveShare.until)} · Stop or change` : '📡 Share my location';
+  $('#grpLiveBox').hidden = !n && !on; $('#grpLive').innerHTML = liveListHtml(true);
+}
+function liveCard(ask = true) {   // ask: also check every group for anyone sharing (you're looking), and redraw when that's back
+  if (!crews.length) { crewNewCard(); return; }
+  if (ask) setTimeout(() => livePoll(true), 0);
+  const on = liveOn(), n = liveAll().length, list = `<h3>Live now</h3>${n ? `<ul class="livelist" id="lvList">${liveListHtml(false)}</ul>` : '<p class="fine">Nobody else in your groups is sharing right now.</p>'}`;
+  let pick = ((liveShare && liveShare.to) || store.get('crewLast', [])).filter(i => crews.some(c => c.i === i)); if (!pick.length) pick = [crews[0].i];
+  const html = on
+    ? `${cwHead('📡 Sharing your location')}<p>With <b>${esc(liveGroups().map(c => c.n).join(', '))}</b> until <b>${esc(fmtClock.format(liveShare.until))}</b> (${esc(fmtHM((liveShare.until - Date.now()) / 36e5))} left).${liveSent ? ` Last sent ${esc(crewAgo(liveSent))}.` : ' Waiting for GPS…'}</p>
+      ${liveDenied ? `<p class="mxrow">📍 Location is off for this app, so nothing is being sent. ${locBtn('live')}</p>` : ''}
+      <div class="row"><button type="button" class="btn big" id="lvStop">Stop sharing</button></div>
+      <p class="fine">Sent only while this app is open on your screen. It’s scrambled on your phone like a post, and the server keeps only your newest position, in memory, for 20 minutes.</p>${list}`
+    : `${cwHead('📡 Share my location')}<p>Your buddies see your boat on their map, with your name and the way you’re heading, while this app is open on your screen.</p>
+      ${crews.length > 1 ? `<p class="lf">Share with</p><div class="chips" id="lvWhich" role="group" aria-label="Share with">${crews.map(c => `<button type="button" data-g="${esc(c.i)}" aria-pressed="${pick.includes(c.i)}"${pick.includes(c.i) ? ' class="on"' : ''}>${esc(c.n)}</button>`).join('')}</div>` : `<p>With <b>${esc(crews[0].n)}</b></p>`}
+      <p class="lf">For</p><div class="chips" id="lvFor" role="group" aria-label="For how long"><button type="button" data-h="1" aria-pressed="false">1 hour</button><button type="button" data-h="4" class="on" aria-pressed="true">4 hours</button><button type="button" data-h="12" aria-pressed="false">All day (12 h)</button></div>${meField()}
+      <div class="row"><button type="button" class="btn big" id="lvGo">Start sharing</button></div>
+      <p class="fine">Only phones in the groups you pick see it. It’s scrambled on your phone before it leaves, like a post, and the server keeps only your newest position, in memory, for 20 minutes. It stops by itself when the time’s up; 📡 on the map stops it sooner.</p>${list}`;
+  crewCard(html, el => {
+    const which = el.querySelector('#lvWhich'), fr = el.querySelector('#lvFor');
+    if (which) which.onclick = e => { const b = e.target.closest('button[data-g]'); if (!b) return; const v = !b.classList.contains('on'); b.classList.toggle('on', v); b.setAttribute('aria-pressed', v); };
+    if (fr) fr.onclick = e => { const b = e.target.closest('button[data-h]'); if (!b) return; fr.querySelectorAll('button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); };
+    const go = el.querySelector('#lvGo');
+    if (go) go.onclick = () => {
+      if (!takeMe(el)) return;
+      const to = which ? [...which.querySelectorAll('button.on')].map(b => crews.find(c => c.i === b.dataset.g)).filter(Boolean) : [crews[0]];
+      if (!to.length) { toast('Pick at least one group to share with.'); return; }
+      liveStart(to, +(fr.querySelector('button.on') || { dataset: { h: 4 } }).dataset.h || 4); liveCard(false);
+    };
+    const st = el.querySelector('#lvStop'); if (st) st.onclick = () => { liveStop(); toast('📡 Stopped sharing your location.'); liveCard(false); };
+    const ls = el.querySelector('#lvList'); if (ls) ls.onclick = e => { const li = e.target.closest('li[data-li]'); if (li && e.target.closest('[data-show]')) liveShow(+li.dataset.li); };
+  }, 'live');
+}
+function liveStart(to, hours) {
+  if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
+  liveShare = { to: to.map(c => c.i), until: Date.now() + Math.min(12, Math.max(.25, hours)) * 36e5, at: Date.now() }; store.set('liveShare', liveShare);
+  liveSent = 0; liveSentLL = null; liveDenied = false; liveFix = null; liveWatchOn(); liveTimerOn(); liveUI();
+  toast(`📡 Sharing your location with ${to.length > 1 ? `${to.length} groups` : `“${to[0].n}”`} until ${fmtClock.format(liveShare.until)}.`, 5000);
+}
+function liveStop(quiet) {   // quiet: nothing to tell the server (it doesn't know this phone any more, or doesn't do live location)
+  const gs = liveGroups(); liveShare = null; store.set('liveShare', null); liveWatchOff(); liveSent = 0; liveSentLL = null; liveFix = null; liveUI();
+  if (!quiet) for (const c of gs) if (c.m) crewFetch(`/v1/crews/${c.i}/live`, { method: 'POST', headers: { Authorization: 'Bearer ' + c.m }, body: JSON.stringify({ stop: true }) }).catch(() => {});
+}
+function liveDrop(c) { if (!liveShare || !liveShare.to.includes(c.i)) return; liveShare.to = liveShare.to.filter(i => i !== c.i); if (!liveShare.to.length) liveStop(true); else { store.set('liveShare', liveShare); liveUI(); } }   // left or removed from a group you share with
+const liveTimerOn = () => { if (!liveTimer) liveTimer = setInterval(liveTick, 15e3); };
+function liveTick() {   // every 15 s while you share or someone in your groups does: the time limit, a send when standing still, their boats
+  const vis = document.visibilityState === 'visible';
+  if (liveShare && Date.now() >= liveShare.until) { liveStop(); toast('📡 Stopped sharing your location: the time you picked is up.', 5000); }
+  else if (liveOn() && vis) {
+    if (liveWatch == null && !liveDenied) liveWatchOn();
+    if (!liveFix || Date.now() - liveFix.t > 50e3) navigator.geolocation.getCurrentPosition(liveOnFix, liveErr, { enableHighAccuracy: true, maximumAge: 20000, timeout: 20000 });   // standing still: some phones stop reporting
+    else if (Date.now() - liveSent >= LIVE_EVERY) liveSend(true);
+  }
+  const others = [...liveCount.entries()].some(([i, k]) => k - (liveOn() && liveShare.to.includes(i) ? 1 : 0) > 0) || liveAll().length > 0;
+  if (vis && others && Date.now() - livePolled >= LIVE_POLL) livePoll(); else { drawLive(); liveUI(); }   // (ages move on and old fixes fade)
+  if (!liveShare && !others) { clearInterval(liveTimer); liveTimer = null; }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') { liveWatchOff(); return; }   // a page in the background can't send: the watch starts again when it's back
+  if (liveShare) { if (Date.now() >= liveShare.until) liveTick(); else { liveWatchOn(); liveTimerOn(); } }
+});
+$('#btnLive').onclick = () => liveCard();
+$('#liveOpen').onclick = () => liveCard();
+$('#grpLive').onclick = e => { const li = e.target.closest('li[data-li]'); if (li && e.target.closest('[data-show]')) liveShow(+li.dataset.li); };
 window.addEventListener('hashchange', checkCrewLink);
 
 // ---------- load ----------
@@ -5687,10 +5856,16 @@ if (NATIVE) {   // the iPhone app keeps its own saved copy, so the website's "ad
 }
 $('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the year of the data in its credit
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500);
+if (liveShare) {   // sharing when the app was last closed: carry on until the time picked, and say so; past it, it's over
+  if (liveOn()) { liveWatchOn(); liveTimerOn(); setTimeout(() => toast(`📡 Still sharing your location with ${liveGroups().map(c => `“${c.n}”`).join(', ')} until ${fmtClock.format(liveShare.until)}. Tap 📡 to stop.`, 6000), 3000); }
+  else liveStop(true);
+}
+liveUI();
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
 try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
+  liveSend, livePoll, liveTick, liveStart: (h = 1) => liveStart(crews, h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   temp: (la, lo) => (temp ? temp(la, lo) : null), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
   get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
