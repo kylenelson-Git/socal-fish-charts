@@ -2,32 +2,15 @@
 //   node tools/test_crew_server.mjs
 // Checks: health, making a crew (and that a second maker can't take its id), posting and reading with the access token only,
 // wrong or missing tokens refused, deleting only with the post's own delete token, size and rate limits, 30-day expiry, the daily
-// new-crew limit per address, CORS on every answer.
+// new-crew limit per address, CORS on every answer. v2: members with their own tokens, the maker leads, only the leader removes
+// people (which replaces the invite) or hands over the lead, the leader deletes any post, leaving passes the lead on, and a group of
+// the old kind reads with its invite until a member takes the lead.
 import worker, { Crew, Gate } from '../server/src/index.js';
+import { namespace } from './do_standin.mjs';
 
 let fails = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' ' + JSON.stringify(detail)}`); if (!ok) fails++; };
 
-class Storage {   // the key-value calls the code uses, kept in sorted order like the real thing
-  constructor() { this.m = new Map(); this.alarm = null; }
-  async get(k) { return Array.isArray(k) ? new Map(k.filter(x => this.m.has(x)).map(x => [x, structuredClone(this.m.get(x))])) : structuredClone(this.m.get(k)); }
-  async put(k, v) { if (typeof k === 'object') { for (const [a, b] of Object.entries(k)) this.m.set(a, structuredClone(b)); } else this.m.set(k, structuredClone(v)); }
-  async delete(k) { let n = 0; for (const x of [].concat(k)) n += this.m.delete(x) ? 1 : 0; return Array.isArray(k) ? n : n > 0; }
-  async deleteAll() { this.m.clear(); }
-  async list({ prefix = '', start, end, limit } = {}) {
-    const ks = [...this.m.keys()].filter(k => k.startsWith(prefix) && (start == null || k >= start) && (end == null || k < end)).sort();
-    return new Map(ks.slice(0, limit ?? ks.length).map(k => [k, structuredClone(this.m.get(k))]));
-  }
-  async setAlarm(t) { this.alarm = t; }
-}
-function namespace(Cls) {
-  const objs = new Map();
-  return {
-    objs, idFromName: n => n,
-    get: id => { if (!objs.has(id)) { const st = new Storage(); objs.set(id, { o: new Cls({ storage: st }, {}), st }); } const { o } = objs.get(id);
-      return { fetch: (u, init) => o.fetch(new Request(u, init)) }; },
-  };
-}
 const env = { CREW: namespace(Crew), GATE: namespace(Gate) };
 const call = async (method, path, { body, token, del, ip = '203.0.113.7' } = {}) => {
   const headers = { 'CF-Connecting-IP': ip }; if (token) headers.Authorization = 'Bearer ' + token; if (del) headers['X-Delete-Token'] = del;
@@ -77,6 +60,57 @@ check('30-day expiry', r.status === 201 && left === 1, { status: r.status, left 
 r = await call('GET', `/v1/crews/${id}/posts?since=0`, { token }); check('read after expiry', r.j.posts.length === 1, r.j.posts.length);
 const meta = env.CREW.objs.get(id).st.m.get('meta');
 check('server keeps no key or text', meta && Object.keys(meta).sort().join() === 'auth,created,last,n' && meta.n === 1, meta);
+
+// ---- v2: members, a leader who can remove people, the invite replaced on removal; old groups until someone takes the lead ----
+clock += 1000;
+const box = () => ({ ct: b64u(40), iv: b64u(12) });
+const id2 = b64u(16).slice(0, 22), inv1 = b64u(32), m1 = b64u(32), m2 = b64u(32), m3 = b64u(32);
+r = await call('POST', '/v1/crews', { body: { id: id2, auth: await sha(inv1), mtok: await sha(m1), name: box() } });
+const mid1 = r.j && r.j.mid; check('v2: make a group, the maker leads', r.status === 201 && /^[\w-]{16}$/.test(mid1 || ''), r);
+r = await call('POST', '/v1/crews', { body: { id: id2, auth: await sha(inv1), mtok: await sha(m1), name: box() } }); check('v2: make again (a retry) returns the same member', r.status === 200 && r.j.mid === mid1, r);
+r = await call('GET', `/v1/crews/${id2}/posts?since=0`, { token: inv1 }); check('v2: the invite alone can’t read', r.status === 401, r);
+r = await call('GET', `/v1/crews/${id2}/posts?since=0`, { token: m1 }); check('v2: the maker reads, and leads', r.status === 200 && r.j.lead === mid1 && r.j.me === mid1, r);
+r = await call('POST', `/v1/crews/${id2}/join`, { body: { mtok: await sha(m2), name: box() }, token: b64u(32) }); check('v2: join needs the invite', r.status === 401, r);
+clock += 1000; r = await call('POST', `/v1/crews/${id2}/join`, { body: { mtok: await sha(m2), name: box() }, token: inv1 }); const mid2 = r.j && r.j.mid;
+check('v2: join with the invite', r.status === 201 && mid2 && mid2 !== mid1 && r.j.lead === false, r);
+r = await call('POST', `/v1/crews/${id2}/join`, { body: { mtok: await sha(m2), name: box() }, token: inv1 }); check('v2: join again (a retry): same member', r.status === 200 && r.j.mid === mid2, r);
+r = await call('POST', `/v1/crews/${id2}/join`, { body: { mtok: 'x', name: box() }, token: inv1 }); check('v2: bad join refused', r.status === 400, r);
+r = await call('GET', `/v1/crews/${id2}/members`, { token: m2 });
+check('v2: members list (names scrambled), oldest first', r.status === 200 && r.j.members.length === 2 && r.j.members[0].mid === mid1 && r.j.lead === mid1 && r.j.me === mid2 && r.j.members[0].name.ct, r);
+r = await call('POST', `/v1/crews/${id2}/members/${mid1}/remove`, { body: { auth: await sha(b64u(32)), inv: box() }, token: m2 }); check('v2: only the leader removes', r.status === 403, r);
+r = await call('POST', `/v1/crews/${id2}/members/${mid1}/lead`, { token: m2, body: {} }); check('v2: only the leader hands over the lead', r.status === 403, r);
+r = await call('POST', `/v1/crews/${id2}/posts`, { body: { ct: b64u(60), iv: b64u(12), del: await sha('d2') }, token: m2 }); const p2 = r.j && r.j.id;
+check('v2: a member posts', r.status === 201, r);
+r = await call('POST', `/v1/crews/${id2}/posts`, { body: { ct: b64u(60), iv: b64u(12), del: await sha('d1') }, token: m1 }); const p1 = r.j && r.j.id;
+r = await call('DELETE', `/v1/crews/${id2}/posts/${p1}`, { token: m2 }); check('v2: a member can’t delete someone else’s post', r.status === 403, r);
+r = await call('DELETE', `/v1/crews/${id2}/posts/${p2}`, { token: m1 }); check('v2: the leader deletes any post', r.status === 200, r);
+clock += 1000; r = await call('POST', `/v1/crews/${id2}/join`, { body: { mtok: await sha(m3), name: box() }, token: inv1 }); const mid3 = r.j && r.j.mid;
+r = await call('POST', `/v1/crews/${id2}/members/${mid3}/remove`, { body: {}, token: m1 }); check('v2: removing needs a new invite', r.status === 400, r);
+r = await call('POST', `/v1/crews/${id2}/members/${mid3}/remove`, { body: { auth: await sha(inv1), inv: box() }, token: m1 }); check('v2: the same invite won’t do', r.status === 400, r);
+r = await call('POST', `/v1/crews/${id2}/members/${mid1}/remove`, { body: { auth: await sha(b64u(32)), inv: box() }, token: m1 }); check('v2: the leader can’t remove themself', r.status === 404, r);
+const inv2 = b64u(32), invBox = box();
+r = await call('POST', `/v1/crews/${id2}/members/${mid3}/remove`, { body: { auth: await sha(inv2), inv: invBox }, token: m1 }); check('v2: the leader removes a member', r.status === 200, r);
+r = await call('GET', `/v1/crews/${id2}/posts?since=0`, { token: m3 }); check('v2: the removed phone can’t read', r.status === 401, r);
+r = await call('POST', `/v1/crews/${id2}/posts`, { body: { ct: b64u(60), iv: b64u(12) }, token: m3 }); check('v2: or post', r.status === 401, r);
+r = await call('POST', `/v1/crews/${id2}/join`, { body: { mtok: await sha(b64u(32)), name: box() }, token: inv1 }); check('v2: the old link no longer joins', r.status === 401, r);
+r = await call('GET', `/v1/crews/${id2}/posts?since=0`, { token: m2 }); check('v2: members get the new invite (scrambled)', r.status === 200 && r.j.inv && r.j.inv.ct === invBox.ct, r);
+const m4 = b64u(32); clock += 1000; r = await call('POST', `/v1/crews/${id2}/join`, { body: { mtok: await sha(m4), name: box() }, token: inv2 }); const mid4 = r.j && r.j.mid;
+check('v2: the new link joins', r.status === 201, r);
+r = await call('POST', `/v1/crews/${id2}/members/${mid2}/lead`, { token: m1, body: {} }); check('v2: the leader hands over the lead', r.status === 200 && r.j.lead === mid2, r);
+r = await call('POST', `/v1/crews/${id2}/members/${mid4}/remove`, { body: { auth: await sha(b64u(32)), inv: box() }, token: m1 }); check('v2: the old leader can’t remove any more', r.status === 403, r);
+r = await call('DELETE', `/v1/crews/${id2}/members/me`, { token: m2 }); check('v2: the leader leaves; the longest-standing member takes over', r.status === 200 && r.j.lead === mid1, r);
+r = await call('GET', `/v1/crews/${id2}/posts?since=0`, { token: m2 }); check('v2: gone after leaving', r.status === 401, r);
+r = await call('POST', `/v1/crews/${id2}/claim`, { token: m1, body: {} }); check('v2: no claiming a group that has a leader', r.status === 409, r);
+const dump2 = JSON.stringify([...env.CREW.objs.get(id2).st.m.entries()]);
+check('v2: the server keeps no token, key or name it could use', ![m1, m2, m3, m4, inv1, inv2].some(x => dump2.includes(x)), '');
+// an old group (made before members): its invite reads until someone takes the lead
+const id3 = b64u(16).slice(0, 22), inv3 = b64u(32), m5 = b64u(32);
+r = await call('POST', '/v1/crews', { body: { id: id3, auth: await sha(inv3) } }); check('old kind: make', r.status === 201 && !r.j.mid, r);
+r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check('old kind: the invite reads', r.status === 200 && r.j.lead === null, r);
+r = await call('POST', `/v1/crews/${id3}/join`, { body: { mtok: await sha(m5), name: box() }, token: inv3 }); const mid5 = r.j && r.j.mid; check('old kind: a phone joins', r.status === 201, r);
+r = await call('POST', `/v1/crews/${id3}/claim`, { token: inv3, body: {} }); check('old kind: the invite alone can’t take the lead', r.status === 401, r);
+r = await call('POST', `/v1/crews/${id3}/claim`, { token: m5, body: {} }); check('old kind: a member takes the lead', r.status === 200 && r.j.lead === mid5, r);
+r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check('old kind: once led, the invite alone can’t read', r.status === 401, r);
 
 let made = 0;   // 20 new crews a day per address
 for (let i = 0; i < 25; i++) { const x = await call('POST', '/v1/crews', { body: { id: b64u(16).slice(0, 22), auth }, ip: '198.51.100.9' }); if (x.status === 201) made++; else break; }

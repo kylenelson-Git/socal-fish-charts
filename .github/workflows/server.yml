@@ -1,4 +1,4 @@
-# Deploys the crew server (server/) to Cloudflare Workers, then checks that it answers.
+# Deploys the code-group server (server/; "crew" in the code) to Cloudflare Workers, then checks that it answers (v2: leaders).
 # Needs the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (Settings > Secrets and variables > Actions).
 # Without them it only runs the server tests and says what's missing.
 name: Server deploy
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['server/**', 'tools/test_crew_server.mjs', '.github/workflows/server.yml']
+    paths: ['server/**', 'tools/test_crew_server.mjs', 'tools/do_standin.mjs', '.github/workflows/server.yml']
 
 permissions:
   contents: read

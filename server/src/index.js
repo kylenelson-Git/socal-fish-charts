@@ -1,25 +1,42 @@
-/* SoCal Fish Charts API: private crews.
+/* SCB API: private code groups (called crews in the code and the routes).
 
-   A crew's posts (spots and hot-bite reports) are encrypted on the phone with a key that lives only in the crew's invite link,
-   in the part after "#", which browsers never send to any server. So this server stores scrambled data it cannot read. What it
-   does know: a crew's random id, a hash of the crew's access token (derived from the key on the phone, and useless for decrypting),
-   when each post was made and how big it is. Posts expire after 30 days. Nothing here logs who connects; the only use of an
-   address is a daily, hashed counter that limits how many new crews one address can make.
+   A group's posts (spots and hot-bite reports) and its members' names are encrypted on the phone with a key that lives only in
+   the group's invite link, in the part after "#", which browsers never send to any server. So this server stores scrambled data
+   it cannot read. What it does know: a group's random id; a hash of the group's invite token and of each member's own access
+   token (both made on phones from random values, useless for decrypting); which member leads the group; when each post was made
+   and how big it is. Posts expire after 30 days. Nothing here logs who connects; the only use of an address is a daily, hashed
+   counter that limits how many new groups one address can make.
+
+   Each phone that joins gets its own member token, so the leader (whoever made the group) can remove one phone: its token stops
+   working, and the invite is replaced so the old link can't get it back in. The new invite secret is kept here scrambled with the
+   group key, so the members' phones can pick up the new link. Groups made before members existed keep working with the invite
+   token alone until someone takes the lead.
 
    GET    /v1/health
-   POST   /v1/crews                     { id, auth }      auth = SHA-256 hex of the crew's access token
-   GET    /v1/crews/:id/posts?since=ms  Authorization: Bearer <token>
-   POST   /v1/crews/:id/posts           { ct, iv, del }   del = SHA-256 hex of the post's own delete token (optional)
-   DELETE /v1/crews/:id/posts/:pid      X-Delete-Token: <token>
+   POST   /v1/crews                           { id, auth, mtok?, name? }   auth: SHA-256 hex of the invite token; mtok: of the
+                                              maker's member token (the maker leads the group); name: { ct, iv }, scrambled
+   POST   /v1/crews/:id/join                  { mtok, name }   Authorization: Bearer <invite token>     -> { mid, lead }
+   GET    /v1/crews/:id/posts?since=ms        Authorization: Bearer <member token> (or the invite token, in an old group nobody
+                                              leads)   -> { posts, lead, me, rev, inv }
+   POST   /v1/crews/:id/posts                 { ct, iv, del }   del: SHA-256 hex of the post's own delete token (optional)
+   DELETE /v1/crews/:id/posts/:pid            X-Delete-Token: <the post's own>, or the leader's member token alone
+   GET    /v1/crews/:id/members               -> { me, lead, rev, members: [{ mid, ts, name }] }
+   POST   /v1/crews/:id/members/:mid/remove   { auth, inv }   the leader only: their token stops working, and the invite is
+                                              replaced (auth: the new invite token's hash; inv: the new invite secret, scrambled)
+   POST   /v1/crews/:id/members/:mid/lead     the leader only: hands the lead to another member
+   POST   /v1/crews/:id/claim                 a member takes the lead of a group nobody leads (groups made before leaders)
+   DELETE /v1/crews/:id/members/me            leave; when the leader leaves, the longest-standing member takes over
 */
-const POST_DAYS = 30, MAX_CT = 8192, MAX_POSTS = 2000, POSTS_PER_HOUR = 120, CREWS_PER_DAY = 20;
+const POST_DAYS = 30, MAX_CT = 8192, MAX_POSTS = 2000, POSTS_PER_HOUR = 120, CREWS_PER_DAY = 20, MAX_MEMBERS = 200, MAX_BOX = 400;
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Delete-Token', 'Access-Control-Max-Age': '86400' };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS } });
-const ID = /^[A-Za-z0-9_-]{22}$/, HEX64 = /^[0-9a-f]{64}$/, B64U = /^[A-Za-z0-9_-]+$/;
+const ID = /^[A-Za-z0-9_-]{22}$/, MID = /^[A-Za-z0-9_-]{16}$/, HEX64 = /^[0-9a-f]{64}$/, B64U = /^[A-Za-z0-9_-]+$/;
+const ROUTES = new Set(['posts', 'join', 'members', 'claim']);
 const now = () => Date.now();
 const key = ts => 'p:' + String(Math.floor(ts)).padStart(14, '0');
 const rid = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(12)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const box = x => !!x && typeof x === 'object' && typeof x.ct === 'string' && typeof x.iv === 'string' && B64U.test(x.ct) && B64U.test(x.iv) && x.ct.length <= MAX_BOX && x.iv.length <= 32;
 async function sha256hex(s) { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join(''); }
 
 export default {
@@ -28,21 +45,22 @@ export default {
     const url = new URL(req.url), parts = url.pathname.split('/').filter(Boolean);
     try {
       if (parts[0] !== 'v1') return json({ error: 'not found' }, 404);
-      if (parts[1] === 'health' && parts.length === 2) return json({ ok: true, v: 1 });
+      if (parts[1] === 'health' && parts.length === 2) return json({ ok: true, v: 2 });
       if (parts[1] !== 'crews') return json({ error: 'not found' }, 404);
-      if (parts.length === 2) {   // make a crew
+      if (parts.length === 2) {   // make a group
         if (req.method !== 'POST') return json({ error: 'not found' }, 404);
         const ip = req.headers.get('CF-Connecting-IP') || 'unknown', day = new Date(now()).toISOString().slice(0, 10);
         const gate = env.GATE.get(env.GATE.idFromName(await sha256hex(`${ip}|${day}|${env.SALT || 'sfc-gate'}`)));
         if (!(await (await gate.fetch('https://gate/hit', { method: 'POST' })).json()).ok) return json({ error: 'too many new crews today' }, 429);
         const b = await req.json().catch(() => null);
-        if (!b || !ID.test(b.id || '') || !HEX64.test(b.auth || '')) return json({ error: 'bad crew' }, 400);
-        return env.CREW.get(env.CREW.idFromName(b.id)).fetch('https://crew/create', { method: 'POST', body: JSON.stringify({ auth: b.auth }) });
+        if (!b || !ID.test(b.id || '') || !HEX64.test(b.auth || '') || (b.mtok != null && (!HEX64.test(b.mtok) || !box(b.name)))) return json({ error: 'bad crew' }, 400);
+        return env.CREW.get(env.CREW.idFromName(b.id)).fetch('https://crew/create', { method: 'POST', body: JSON.stringify({ auth: b.auth, mtok: b.mtok || null, name: b.mtok ? b.name : null }) });
       }
       const id = parts[2], tok = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
-      if (!ID.test(id || '') || parts[3] !== 'posts' || parts.length > 5) return json({ error: 'not found' }, 404);
+      if (!ID.test(id || '') || !ROUTES.has(parts[3]) || parts.length > 6) return json({ error: 'not found' }, 404);
       if (!B64U.test(tok) || tok.length > 100) return json({ error: 'not allowed' }, 401);
       const sub = new URL('https://crew/' + parts.slice(3).join('/')); sub.search = url.search;
+      // the group's own object trusts X-Auth, so it's always made here from the bearer token, never passed through
       const init = { method: req.method, headers: { 'X-Auth': await sha256hex(tok), 'X-Delete-Token': req.headers.get('X-Delete-Token') || '' } };
       if (req.method === 'POST') { const t = await req.text(); if (t.length > MAX_CT * 2) return json({ error: 'too big' }, 413); init.body = t; }
       return env.CREW.get(env.CREW.idFromName(id)).fetch(sub, init);
@@ -50,41 +68,89 @@ export default {
   },
 };
 
-// One per crew: its access-token hash and its posts, keyed by time. SQLite-backed (the free plan's kind), used through the
-// key-value calls.
+// One per group: its invite-token hash, its members (each a member-token hash and a scrambled name; "h:<hash>" finds the member),
+// who leads it, and its posts, keyed by time. SQLite-backed (the free plan's kind), used through the key-value calls.
 export class Crew {
   constructor(ctx, env) { this.ctx = ctx; this.s = ctx.storage; }
   async fetch(req) {
-    const url = new URL(req.url), path = url.pathname.split('/').filter(Boolean), meta = await this.s.get('meta'), t = now();
+    const url = new URL(req.url), path = url.pathname.split('/').filter(Boolean), M = req.method, t = now();
+    const meta = await this.s.get('meta');
     if (path[0] === 'create') {
-      const { auth } = await req.json();
-      if (meta) return meta.auth === auth ? json({ ok: true }) : json({ error: 'crew exists' }, 409);
-      await this.s.put('meta', { auth, created: t, n: 0 }); return json({ ok: true }, 201);
+      const b = await req.json();
+      if (meta) {   // making it again (a retry) is fine with the same invite; nobody else can take the id
+        if (meta.auth !== b.auth) return json({ error: 'crew exists' }, 409);
+        const mid = b.mtok ? await this.s.get('h:' + b.mtok) : null; return json({ ok: true, ...(mid ? { mid } : {}) });
+      }
+      if (!b.mtok) { await this.s.put('meta', { auth: b.auth, created: t, n: 0 }); return json({ ok: true }, 201); }   // the old kind
+      const mid = rid();
+      await this.s.put({ meta: { auth: b.auth, created: t, n: 0, v: 2, lead: mid, mn: 1, rev: 1 }, ['m:' + mid]: { mid, h: b.mtok, ts: t, name: b.name }, ['h:' + b.mtok]: mid });
+      return json({ ok: true, mid }, 201);
     }
-    if (!meta || req.headers.get('X-Auth') !== meta.auth) return json({ error: 'not allowed' }, 401);
-    if (path[0] !== 'posts') return json({ error: 'not found' }, 404);
-    if (path.length === 1 && req.method === 'GET') {
-      const since = Math.max(0, +url.searchParams.get('since') || 0, t - POST_DAYS * 864e5);
-      const m = await this.s.list({ prefix: 'p:', start: key(since + 1), limit: 200 });
-      return json({ now: t, posts: [...m.values()].map(({ id, ts, ct, iv }) => ({ id, ts, ct, iv })) });
+    if (!meta) return json({ error: 'not allowed' }, 401);
+    const auth = req.headers.get('X-Auth') || '', me = HEX64.test(auth) ? (await this.s.get('h:' + auth)) || null : null;
+    const invite = !!auth && auth === meta.auth, lead = !!me && meta.lead === me, rev = meta.rev || 0;
+    const open = !meta.lead && meta.v !== 2;   // an old group nobody leads: its invite token still reads and posts
+    const body = () => req.json().catch(() => null);
+    if (path[0] === 'join' && path.length === 1 && M === 'POST') {
+      if (me) return json({ mid: me, lead });
+      if (!invite) return json({ error: 'not allowed' }, 401);
+      const b = await body(); if (!b || !HEX64.test(b.mtok || '') || !box(b.name)) return json({ error: 'bad member' }, 400);
+      const had = await this.s.get('h:' + b.mtok); if (had) return json({ mid: had, lead: meta.lead === had });   // a retry
+      if ((meta.mn || 0) >= MAX_MEMBERS) return json({ error: 'the group is full' }, 409);
+      const mid = rid();
+      await this.s.put({ ['m:' + mid]: { mid, h: b.mtok, ts: t, name: b.name }, ['h:' + b.mtok]: mid, meta: { ...meta, mn: (meta.mn || 0) + 1, rev: rev + 1 } });
+      return json({ mid, lead: false }, 201);
     }
-    if (path.length === 1 && req.method === 'POST') {
-      const b = await req.json().catch(() => null);
-      if (!b || typeof b.ct !== 'string' || typeof b.iv !== 'string' || !B64U.test(b.ct) || !B64U.test(b.iv) || b.ct.length > MAX_CT || b.iv.length > 32 || (b.del != null && !HEX64.test(b.del)))
-        return json({ error: 'bad post' }, 400);
-      const recent = await this.s.list({ prefix: 'p:', start: key(t - 3600e3) });
-      if (recent.size >= POSTS_PER_HOUR) return json({ error: 'slow down' }, 429);
-      await this.trim(t, meta);
-      const id = rid(), k = `${key(t)}:${id}`;
-      await this.s.put({ [k]: { id, ts: t, ct: b.ct, iv: b.iv, del: b.del || null }, ['ix:' + id]: k, meta: { ...meta, n: (meta.n || 0) + 1, last: t } });
-      return json({ id, ts: t }, 201);
+    if (!me && !(invite && open && path[0] === 'posts')) return json({ error: 'not allowed' }, 401);
+    if (path[0] === 'posts') {
+      if (path.length === 1 && M === 'GET') {
+        const since = Math.max(0, +url.searchParams.get('since') || 0, t - POST_DAYS * 864e5);
+        const m = await this.s.list({ prefix: 'p:', start: key(since + 1), limit: 200 });
+        return json({ now: t, posts: [...m.values()].map(({ id, ts, ct, iv }) => ({ id, ts, ct, iv })), lead: meta.lead || null, me, rev, inv: meta.inv || null });
+      }
+      if (path.length === 1 && M === 'POST') {
+        const b = await body();
+        if (!b || typeof b.ct !== 'string' || typeof b.iv !== 'string' || !B64U.test(b.ct) || !B64U.test(b.iv) || b.ct.length > MAX_CT || b.iv.length > 32 || (b.del != null && !HEX64.test(b.del)))
+          return json({ error: 'bad post' }, 400);
+        const recent = await this.s.list({ prefix: 'p:', start: key(t - 3600e3) });
+        if (recent.size >= POSTS_PER_HOUR) return json({ error: 'slow down' }, 429);
+        await this.trim(t, meta);
+        const id = rid(), k = `${key(t)}:${id}`;
+        await this.s.put({ [k]: { id, ts: t, ct: b.ct, iv: b.iv, del: b.del || null }, ['ix:' + id]: k, meta: { ...meta, n: (meta.n || 0) + 1, last: t } });
+        return json({ id, ts: t }, 201);
+      }
+      if (path.length === 2 && M === 'DELETE') {   // its poster (with the post's own delete token) or the leader
+        const k = await this.s.get('ix:' + path[1]); if (!k) return json({ ok: true });
+        const rec = await this.s.get(k), dt = req.headers.get('X-Delete-Token') || '';
+        if (!rec || (!lead && (!rec.del || !dt || rec.del !== await sha256hex(dt)))) return json({ error: 'not allowed' }, 403);
+        await this.s.delete([k, 'ix:' + path[1]]); await this.s.put('meta', { ...meta, n: Math.max(0, (meta.n || 1) - 1) });
+        return json({ ok: true });
+      }
     }
-    if (path.length === 2 && req.method === 'DELETE') {
-      const k = await this.s.get('ix:' + path[1]); if (!k) return json({ ok: true });
-      const rec = await this.s.get(k), dt = req.headers.get('X-Delete-Token') || '';
-      if (!rec || !rec.del || !dt || rec.del !== await sha256hex(dt)) return json({ error: 'not allowed' }, 403);
-      await this.s.delete([k, 'ix:' + path[1]]); await this.s.put('meta', { ...meta, n: Math.max(0, (meta.n || 1) - 1) });
-      return json({ ok: true });
+    if (path[0] === 'members') {
+      if (path.length === 1 && M === 'GET') {
+        const m = [...(await this.s.list({ prefix: 'm:' })).values()].sort((a, b) => a.ts - b.ts);
+        return json({ me, lead: meta.lead || null, rev, members: m.map(({ mid, ts, name }) => ({ mid, ts, name })) });
+      }
+      if (path.length === 2 && path[1] === 'me' && M === 'DELETE') {   // leave
+        await this.s.delete(['m:' + me, 'h:' + auth]);
+        const m = { ...meta, mn: Math.max(0, (meta.mn || 1) - 1), rev: rev + 1 };
+        if (lead) { const rest = [...(await this.s.list({ prefix: 'm:' })).values()].sort((a, b) => a.ts - b.ts); m.lead = rest.length ? rest[0].mid : null; if (!m.lead) m.v = 2; }
+        await this.s.put('meta', m); return json({ ok: true, lead: m.lead || null });
+      }
+      if (path.length === 3 && MID.test(path[1]) && M === 'POST' && (path[2] === 'remove' || path[2] === 'lead')) {
+        if (!lead) return json({ error: 'only the leader can' }, 403);
+        const them = await this.s.get('m:' + path[1]); if (!them || them.mid === me) return json({ error: 'no such member' }, 404);
+        if (path[2] === 'lead') { await this.s.put('meta', { ...meta, lead: them.mid, rev: rev + 1 }); return json({ ok: true, lead: them.mid }); }
+        const b = await body(); if (!b || !HEX64.test(b.auth || '') || b.auth === meta.auth || !box(b.inv)) return json({ error: 'a new invite is needed' }, 400);
+        await this.s.delete(['m:' + them.mid, 'h:' + them.h]);
+        await this.s.put('meta', { ...meta, auth: b.auth, inv: b.inv, mn: Math.max(0, (meta.mn || 1) - 1), rev: rev + 1 });
+        return json({ ok: true });
+      }
+    }
+    if (path[0] === 'claim' && path.length === 1 && M === 'POST') {
+      if (meta.lead) return json({ error: 'the group has a leader', lead: meta.lead }, 409);
+      await this.s.put('meta', { ...meta, lead: me, v: 2, rev: rev + 1 }); return json({ ok: true, lead: me });
     }
     return json({ error: 'not found' }, 404);
   }
@@ -100,7 +166,7 @@ export class Crew {
   }
 }
 
-// One per address per day (named by a salted hash): counts new crews, then clears itself.
+// One per address per day (named by a salted hash): counts new groups, then clears itself.
 export class Gate {
   constructor(ctx) { this.ctx = ctx; this.s = ctx.storage; }
   async fetch() {

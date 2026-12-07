@@ -1,0 +1,25 @@
+// Stand-ins for Cloudflare's Durable Objects, so the group server (server/src/index.js) runs in Node with no account:
+// used by tools/test_crew_server.mjs and tools/crew_dev_server.mjs.
+export class Storage {   // the key-value calls the server uses, kept in sorted order like the real thing
+  constructor() { this.m = new Map(); this.alarm = null; }
+  async get(k) { return Array.isArray(k) ? new Map(k.filter(x => this.m.has(x)).map(x => [x, structuredClone(this.m.get(x))])) : structuredClone(this.m.get(k)); }
+  async put(k, v) { if (typeof k === 'object') { for (const [a, b] of Object.entries(k)) this.m.set(a, structuredClone(b)); } else this.m.set(k, structuredClone(v)); }
+  async delete(k) { let n = 0; for (const x of [].concat(k)) n += this.m.delete(x) ? 1 : 0; return Array.isArray(k) ? n : n > 0; }
+  async deleteAll() { this.m.clear(); }
+  async list({ prefix = '', start, end, limit } = {}) {
+    const ks = [...this.m.keys()].filter(k => k.startsWith(prefix) && (start == null || k >= start) && (end == null || k < end)).sort();
+    return new Map(ks.slice(0, limit ?? ks.length).map(k => [k, structuredClone(this.m.get(k))]));
+  }
+  async setAlarm(t) { this.alarm = t; }
+}
+export function namespace(Cls) {   // one object per name, each with its own storage, called one request at a time like the real thing
+  const objs = new Map();
+  return {
+    objs, idFromName: n => n,
+    get: id => {
+      if (!objs.has(id)) { const st = new Storage(); objs.set(id, { o: new Cls({ storage: st }, {}), st, q: Promise.resolve() }); }
+      const x = objs.get(id);
+      return { fetch: (u, init) => { const run = x.q.then(() => x.o.fetch(new Request(u, init))); x.q = run.catch(() => {}); return run; } };
+    },
+  };
+}
