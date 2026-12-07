@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.10';
+const VERSION = '0.9.11';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -120,8 +120,14 @@ const ramp = stops => { const lut = new Uint8ClampedArray(256 * 3);
     for (let c = 0; c < 3; c++) lut[k * 3 + c] = a[1][c] + (b[1][c] - a[1][c]) * f; }
   return lut; };
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
-const SST = ramp([[0, hex('#2a0b6e')], [.14, hex('#1d3fb8')], [.3, hex('#1e9be0')], [.44, hex('#2cd2b4')], [.58, hex('#8fe04d')], [.7, hex('#f3e04a')], [.83, hex('#f59a38')], [1, hex('#d4233d')]]);
-const CHL = ramp([[0, hex('#1b3a9b')], [.25, hex('#1a9cc6')], [.45, hex('#20b089')], [.65, hex('#9fcb3a')], [.82, hex('#d9b03a')], [1, hex('#93531f')]]);
+const SST_C = ramp([[0, hex('#2a0b6e')], [.14, hex('#1d3fb8')], [.3, hex('#1e9be0')], [.44, hex('#2cd2b4')], [.58, hex('#8fe04d')], [.7, hex('#f3e04a')], [.83, hex('#f59a38')], [1, hex('#d4233d')]]);
+const CHL_C = ramp([[0, hex('#1b3a9b')], [.25, hex('#1a9cc6')], [.45, hex('#20b089')], [.65, hex('#9fcb3a')], [.82, hex('#d9b03a')], [1, hex('#93531f')]]);
+// Color-blind safe colors (v0.10, the "Color-blind safe colors" setting): about 1 in 12 men can't tell red from green, and the
+// rainbow scales blur for them. These come from matplotlib's plasma (temperature) and viridis (water color, depth): evenly
+// stepped, and their lightness alone keeps the order, so any eye reads which way is warmer or deeper.
+const SST_V = ramp([[0, hex('#260591')], [.14, hex('#5e01a6')], [.3, hex('#9613a1')], [.44, hex('#be3885')], [.58, hex('#dd5e66')], [.7, hex('#f0804e')], [.83, hex('#fdab33')], [1, hex('#f4ed27')]]);
+const CHL_V = ramp([[0, hex('#481d6f')], [.25, hex('#33628d')], [.45, hex('#218f8d')], [.65, hex('#3aba76')], [.82, hex('#90d743')], [1, hex('#fde725')]]);
+let SST = SST_C, CHL = CHL_C;
 const cssRamp = lut => `linear-gradient(90deg, ${[0, 32, 64, 96, 128, 160, 192, 224, 255].map(k => `rgb(${lut[k * 3]},${lut[k * 3 + 1]},${lut[k * 3 + 2]})`).join(',')})`;
 
 // ---------- map ----------
@@ -184,18 +190,25 @@ function reliefSync() {   // point the relief layer at the style in use (called 
 }
 // Depth colors: [down to this many feet, r, g, b]. The breaks are ones fishermen use: 60 and 120 ft (10 and 20 fm), 300 ft (50 fm),
 // 600 ft (100 fm) and 1,200 ft (200 fm).
-const DSHADE = [[30, 232, 69, 44], [60, 242, 138, 46], [120, 242, 201, 76], [200, 163, 220, 74], [300, 63, 191, 138], [600, 58, 160, 216], [1200, 47, 95, 208], [Infinity, 43, 47, 143]];
+const DSHADE_C = [[30, 232, 69, 44], [60, 242, 138, 46], [120, 242, 201, 76], [200, 163, 220, 74], [300, 63, 191, 138], [600, 58, 160, 216], [1200, 47, 95, 208], [Infinity, 43, 47, 143]];
+const DSHADE_V = [[30, 236, 229, 27], [60, 155, 217, 60], [120, 82, 197, 105], [200, 37, 171, 130], [300, 33, 142, 141], [600, 45, 113, 142], [1200, 59, 82, 139], [Infinity, 71, 46, 124]];   // viridis, color-blind safe
+let DSHADE = DSHADE_C;
 const dShade = d => { for (const b of DSHADE) if (d < b[0]) return [b[1], b[2], b[3], 140]; return null; };
 // Relief (the default Bottom map, v0.9.7): depth colors that run smoothly from red in the shallows through orange, yellow and
 // green to blue offshore (on a log scale, so the fishing depths get most of the colors), lit from the northwest with a hillshade
 // worked out from the app's own depth grid (the USGS 1 m survey near shore), and no chart on top: like a plotter's relief map.
-const RELIEF_RAMP = [[0, 214, 38, 38], [8, 236, 82, 40], [20, 248, 150, 48], [40, 247, 211, 72], [70, 205, 228, 84], [110, 135, 214, 98], [170, 82, 198, 138],
+const RAMP_C = [[0, 214, 38, 38], [8, 236, 82, 40], [20, 248, 150, 48], [40, 247, 211, 72], [70, 205, 228, 84], [110, 135, 214, 98], [170, 82, 198, 138],
   [260, 62, 182, 186], [400, 70, 156, 218], [700, 58, 118, 206], [1200, 48, 84, 182], [2400, 38, 56, 148], [4800, 28, 36, 108]];
-const RLUT = (() => { const n = 6001, o = new Uint8Array(n * 3), L = v => Math.log(v + 10);   // one entry per foot, 0-6,000 ft
-  for (let d = 0, k = 0; d < n; d++) { while (k < RELIEF_RAMP.length - 2 && d > RELIEF_RAMP[k + 1][0]) k++;
-    const a = RELIEF_RAMP[k], b = RELIEF_RAMP[k + 1], t = Math.max(0, Math.min(1, (L(d) - L(a[0])) / (L(b[0]) - L(a[0]))));
+// color-blind safe: viridis, yellow in the shallows to green, teal and blue offshore, getting darker the deeper it goes
+const RAMP_V = [[0, 253, 231, 37], [8, 210, 226, 27], [20, 162, 218, 55], [40, 117, 208, 84], [70, 78, 195, 107], [110, 47, 180, 124], [170, 32, 163, 134],
+  [260, 32, 146, 140], [400, 38, 130, 142], [700, 45, 113, 142], [1200, 53, 95, 141], [2400, 62, 76, 138], [4800, 69, 55, 129]];
+let RELIEF_RAMP = RAMP_C;
+const buildRlut = R => { const n = 6001, o = new Uint8Array(n * 3), L = v => Math.log(v + 10);   // one entry per foot, 0-6,000 ft
+  for (let d = 0, k = 0; d < n; d++) { while (k < R.length - 2 && d > R[k + 1][0]) k++;
+    const a = R[k], b = R[k + 1], t = Math.max(0, Math.min(1, (L(d) - L(a[0])) / (L(b[0]) - L(a[0]))));
     for (let j = 1; j <= 3; j++) o[d * 3 + j - 1] = Math.round(a[j] + (b[j] - a[j]) * t); }
-  return o; })();
+  return o; };
+let RLUT = buildRlut(RELIEF_RAMP);
 const reliefZf = z => z >= 15 ? 4 : z >= 13 ? 6 : z >= 11 ? 8 : 10;   // how much the relief is exaggerated: more when zoomed out
 const RELIEF_TICKS = [0, 30, 60, 120, 300, 600, 1200, 3000];
 // "Fit colors" (on by default from zoom 11): the whole red-to-blue ramp spans the depths on screen, the way a plotter's depth
@@ -331,7 +344,7 @@ if (NATIVE) for (const l of [relief, chart, satL, landL]) l.on('tileunload', e =
 relief.addTo(map); chart.addTo(map);
 
 // ---------- state ----------
-const S = Object.assign({ mode: 'gray', tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
+const S = Object.assign({ cvd: false, mode: 'gray', tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
   dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
 const save = () => store.set('state', S);
@@ -340,6 +353,14 @@ const verLess = (a, b) => { const x = String(a).split('.').map(Number), y = Stri
   for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return false; };
 { const v = store.get('ver', null); if (v && verLess(v, '0.9.7')) { S.tone = 'relief'; S.hard = false; S.legMini = true; S.fold = { ...(S.fold || {}), bottom: true }; save(); } }   // v0.9.7, once: everyone moves to the new Relief map, rock off, the key and the bottom options folded
 const reliefOn = () => S.mode === 'gray' && S.tone === 'relief';
+let palNow = false;
+function palApply(redraw = true) {   // Classic or color-blind safe colors (S.cvd), everywhere the app colors water
+  const v = !!S.cvd; palNow = v; document.documentElement.classList.toggle('cvd', v); SST = v ? SST_V : SST_C; CHL = v ? CHL_V : CHL_C; DSHADE = v ? DSHADE_V : DSHADE_C;
+  RELIEF_RAMP = v ? RAMP_V : RAMP_C; RLUT = buildRlut(RELIEF_RAMP); FLUT = RFIT ? buildFlut(RFIT) : RLUT;
+  if (!redraw) return;
+  wxLuts(); if (map.hasLayer(depthL)) depthL.redraw(); if (map.hasLayer(water)) water.redraw(); if (map.hasLayer(windL)) windL.redraw(); legend();
+}
+palApply(false);
 function computeFit() {   // the depths on screen, 3rd to 97th percentile, rounded out to NICE numbers; null = the full scale
   if (!reliefOn() || !S.rfit || map.getZoom() < 11) return null;
   const z = Math.min(16, Math.round(map.getZoom())), pb = map.getPixelBounds(), sc = map.getZoomScale(z, map.getZoom()), p0 = pb.min.multiplyBy(sc), p1 = pb.max.multiplyBy(sc), v = [];
@@ -918,6 +939,7 @@ map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 // ---------- apply settings ----------
 let depthSig = '', curSig = '', tbSig = '', tagSig = null;
 function apply() {
+  if (!!S.cvd !== palNow) palApply();   // the color-blind safe setting changed
   const rp = map.getPane('relief'), sat = S.mode === 'sat', wx = S.mode === 'wind';
   // Wind view is about the weather: the bottom goes a quiet gray so the colors read true against the key, and the fishing
   // layers step aside (the crosshair box and a tap on the water still give depth, temperature and current)
@@ -969,7 +991,7 @@ function apply() {
   { const co = chartOpNow(); $('#chartOp').value = co; $('#chartOpOut').textContent = `${Math.round(co * 100)}%`; }
   $('#ovOp').value = S.ovOp; $('#ovOpOut').textContent = `${Math.round(S.ovOp * 100)}%`;
   $('#stretch').checked = S.stretch;
-  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lLand', 'landPhoto'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lBtype', 'btype'], ['lFit', 'rfit'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
+  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lLand', 'landPhoto'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lBtype', 'btype'], ['lFit', 'rfit'], ['lCvd', 'cvd'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
   for (const k of ['dMin', 'dMax', 'dShallowFt', 'tMin', 'tMax']) if (document.activeElement !== $('#' + k)) $('#' + k).value = S[k];
   for (const b of ['#hideBtn', '#hideBtn2']) $(b).textContent = S.hide ? 'Show my stuff' : 'Hide my stuff';
   $('#btnCross').classList.toggle('on', S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
@@ -1791,7 +1813,9 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.10', ['👆 A tap on the map now shows just the numbers: depth, water, current, wind, bottom. Tap More for where each one comes from and the other buttons (copy GPS, route, log).']],
+  const NEWS = [['0.9.11', ['👁 Color-blind safe colors (Layers → On the map): depth runs yellow to blue, water temperature dark blue to yellow, wind light to dark. About 1 in 12 men can’t tell the classic reds from greens.',
+    '👆 Bigger buttons on the right: easier to hit on a rocking boat.']],
+    ['0.9.10', ['👆 A tap on the map now shows just the numbers: depth, water, current, wind, bottom. Tap More for where each one comes from and the other buttons (copy GPS, route, log).']],
     ['0.9.9', ['🌿 Kelp now: the app finds this season’s kelp canopy in Sentinel-2 satellite images (refreshed weekly) and draws it as green fronds; tap it to see when the satellite saw it. NOAA’s chart kelp (old surveys) stays as faint symbols.']],
     ['0.9.8', ['🗺️ The sharp 1-meter bottom now loads reliably on a phone connection. Before, a slow connection could leave the zoomed-in map on NOAA’s coarser survey.',
     '✨ Smoother Relief: the faint stripes on flat bottom are gone (the depth data comes in 9-inch steps), and reefs and ledges keep their shape.',
@@ -1959,7 +1983,7 @@ function optsUI() {
   $('#obTemp').textContent = `Highlight ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°`;
 }
 $('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]'); if (!b) return; S.tone = b.dataset.tone; apply();
-  if (S.tone === 'relief') toast(map.getZoom() < 9 ? 'Relief: zoom in a little for the depth colors.' : 'Relief: red shallows to blue deep water, lit from the northwest, with the chart hidden. Slide “Chart on top” to bring it back.', 3600, 'under');
+  if (S.tone === 'relief') toast(map.getZoom() < 9 ? 'Relief: zoom in a little for the depth colors.' : `Relief: ${S.cvd ? 'yellow shallows to blue' : 'red shallows to blue'} deep water, lit from the northwest, with the chart hidden. Slide “Chart on top” to bring it back.`, 3600, 'under');
   else if (S.tone === 'sharp') toast('Sharp: light from the northwest, relief exaggerated. Ledges, banks and canyon walls stand out.', 3200, 'under');
   else if (S.tone === 'bands') toast(map.getZoom() < 9 ? 'Depth colors: zoom in a little to see them.' : 'Depth colors: each depth range has its own color. The key has the numbers.', 3200, 'under'); };
 for (const id of ['botOpts', 'tempOpts']) $('#' + id).onclick = e => { const b = e.target.closest('button[data-opt]'); if (!b) return;
@@ -2703,19 +2727,27 @@ const wxMasks = new Map();
 const WCH = (() => { const m = new Uint8Array(128).fill(255); let v = 0; for (let c = 35; c < 127; c++) if (c !== 92) m[c] = v++; return m; })();
 const WSC = { s: 1, g: 1, w: .5, r: 2, d: 4, x: 1, p: .5, q: 4 };   // stored steps to knots, feet, percent, degrees, seconds (p: wave period; q: wave direction)
 const WIND_STOPS = [[0, '#3fbf8a'], [9.5, '#a3dc4a'], [10, '#f2c94c'], [14.5, '#f5ad2f'], [15, '#ff8c2b'], [19.5, '#ff6b2c'], [20, '#e8344e'], [27, '#b51f7a'], [34, '#6b2bb8'], [40, '#4a1f8f']];
+// color-blind safe (plasma, light to dark as it gets rougher): the same steps at 10, 15 and 20 kn, told apart by lightness too
+const WIND_STOPS_V = [[0, '#f4ed27'], [9.5, '#fbd724'], [10, '#fca636'], [14.5, '#f79143'], [15, '#e56a5d'], [19.5, '#d9586a'], [20, '#bf3984'], [27, '#9613a1'], [34, '#6300a7'], [40, '#38049a']];
+const SEAS_STOPS = [[0, '#8fd6ff'], [1.9, '#7ccaf5'], [2, '#3fbf8a'], [3.9, '#a3dc4a'], [4, '#f2c94c'], [5.9, '#f5ad2f'], [6, '#ff8c2b'], [7.9, '#ff6b2c'], [8, '#e8344e'], [12, '#b51f7a'], [16, '#6b2bb8']];
+const SEAS_STOPS_V = [[0, '#f4ed27'], [1.9, '#f9dc24'], [2, '#feb72d'], [3.9, '#fca338'], [4, '#f2844b'], [5.9, '#ea7457'], [6, '#d9586a'], [7.9, '#cd4a76'], [8, '#b6308b'], [12, '#8808a6'], [16, '#4903a0']];
 const WXV = {
   wind: { k: 's', title: 'Wind, knots', top: 40, stops: WIND_STOPS, ticks: [[0, '0'], [10, '10'], [15, '15'], [20, '20'], [27, '27'], [34, '34+']], alpha: () => .7 },
   gust: { k: 'g', title: 'Gusts, knots', top: 40, stops: WIND_STOPS, ticks: [[0, '0'], [10, '10'], [15, '15'], [20, '20'], [27, '27'], [34, '34+']], alpha: () => .7 },
-  seas: { k: 'w', title: 'Seas (wave height), feet', top: 16, stops: [[0, '#8fd6ff'], [1.9, '#7ccaf5'], [2, '#3fbf8a'], [3.9, '#a3dc4a'], [4, '#f2c94c'], [5.9, '#f5ad2f'], [6, '#ff8c2b'], [7.9, '#ff6b2c'], [8, '#e8344e'], [12, '#b51f7a'], [16, '#6b2bb8']],
+  seas: { k: 'w', title: 'Seas (wave height), feet', top: 16, stops: SEAS_STOPS,
     ticks: [[0, '0'], [2, '2'], [4, '4'], [6, '6'], [8, '8'], [12, '12+']], alpha: () => .7 },
   rain: { k: 'r', title: 'Chance of rain (12 h)', top: 100, stops: [[0, '#9bd2ff'], [20, '#8cc8ff'], [40, '#4a90e2'], [60, '#2f5fd0'], [80, '#6b2bb8'], [100, '#4b1a8a']],
     ticks: [[10, '10'], [30, '30'], [50, '50'], [70, '70'], [90, '90%']], alpha: v => v < 10 ? 0 : v < 30 ? .25 + (v - 10) * .015 : .6 },
 };
-for (const V of Object.values(WXV)) {   // a 256-step color table and a matching CSS bar for the legend
-  V.lut = ramp(V.stops.map(([v, c]) => [v / V.top, hex(c)]));
-  V.alut = new Float32Array(256); for (let k = 0; k < 256; k++) V.alut[k] = V.alpha(k / 255 * V.top);
-  V.css = `linear-gradient(90deg, ${V.stops.map(([v, c]) => `${c} ${(v / V.top * 100).toFixed(1)}%`).join(',')})`;
+function wxLuts() {   // a 256-step color table and a matching CSS bar for the legend (Classic or color-blind safe colors)
+  WXV.wind.stops = WXV.gust.stops = S.cvd ? WIND_STOPS_V : WIND_STOPS; WXV.seas.stops = S.cvd ? SEAS_STOPS_V : SEAS_STOPS;
+  for (const V of Object.values(WXV)) {
+    V.lut = ramp(V.stops.map(([v, c]) => [v / V.top, hex(c)]));
+    V.alut = new Float32Array(256); for (let k = 0; k < 256; k++) V.alut[k] = V.alpha(k / 255 * V.top);
+    V.css = `linear-gradient(90deg, ${V.stops.map(([v, c]) => `${c} ${(v / V.top * 100).toFixed(1)}%`).join(',')})`;
+  }
 }
+wxLuts();
 const WNB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
 function wF(k, f) {   // field k at frame f, decoded once: 255 = no value
   const key = k + f; let a = W.cache[key]; if (a) return a;
@@ -3959,6 +3991,8 @@ function bottomAt(ll) {   // what's on the bottom here: the angler's own note, N
 map.on('moveend', () => { if (S.struct && STRUCT) drawStruct(); if (S.mpa || S.hard || S.btype) legend(); });
 $('#lStruct').onchange = e => { S.struct = e.target.checked; apply(); if (S.struct) loadStruct(); };
 $('#lMpa').onchange = e => { S.mpa = e.target.checked; apply(); if (S.mpa) loadMpa(); };
+$('#lCvd').onchange = e => { S.cvd = e.target.checked; apply();
+  toast(S.cvd ? 'Color-blind safe colors: depth runs yellow to blue, water temperature dark blue to yellow, and wind light to dark. Lightness alone keeps the order.' : 'Classic colors back on.', 4200, 'under'); };
 $('#lFit').onchange = e => { S.rfit = e.target.checked; apply();
   if (S.rfit && !reliefOn()) toast('Fit colors works with the Relief map.'); else if (S.rfit && map.getZoom() < 11) toast('Zoom in and the colors stretch to fit the depths on screen.'); };
 $('#lBtype').onchange = e => { S.btype = e.target.checked; apply(); legend();

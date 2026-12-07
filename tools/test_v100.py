@@ -1,0 +1,82 @@
+"""v0.10: color-blind safe colors, the short tap readout
+- off by default; the Layers checkbox turns it on: depth runs yellow (shallow) to blue (viridis) on the Relief map and in the key,
+  water temperature dark blue to yellow (plasma), wind light to dark; <html> gets class "cvd"; it survives a reload; off again
+  brings the classic colors back
+- a tap shows the short readout: no source notes or extra buttons until More, then all of them
+
+    python3 -m http.server 8796 -d web &   then   python3 tools/test_v100.py http://127.0.0.1:8796/
+"""
+import asyncio, json, sys, pathlib
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+out, fails = {}, []
+def check(name, ok, detail=""):
+    out[name] = "PASS" if ok else f"FAIL {str(detail)[:400]}"
+    if not ok: fails.append(name)
+VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s, lon: %s, z: %s}}))"
+ST = {"cur": "off", "places": False, "spots": False, "catches": False, "buoys": False, "bait": False, "mpa": False, "fm": False, "port": 3, "legMini": False}
+# a shallow pixel's color on the Relief map: the depth canvas pixel nearest the screen point
+SHALLOW_PX = """(([x, y]) => { for (const t of Object.values(sfcT.depthL._tiles)) { const r = t.el.getBoundingClientRect(); if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) continue;
+  const k = t.el.width / r.width, d = t.el.getContext('2d').getImageData(Math.floor((x - r.left) * k), Math.floor((y - r.top) * k), 1, 1).data; return [d[0], d[1], d[2], d[3]]; } return null; })"""
+
+async def run():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+        ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 760}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        await fresh_data(ctx)
+        await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(ST))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.test', '1'); }}")
+        pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+        # La Jolla Shores: a wide shallow shelf (20-60 ft) right off the beach
+        await pg.evaluate(VIEW % (32.858, -117.262, 15)); await pg.wait_for_timeout(9000)
+        st = await pg.evaluate("({ cvd: sfcT.S.cvd, cls: document.documentElement.classList.contains('cvd'), box: document.querySelector('#lCvd').checked })")
+        check("off_by_default", st == {"cvd": False, "cls": False, "box": False}, st)
+        px0 = await pg.evaluate(SHALLOW_PX + "([195, 420])"); out["classic_px"] = px0
+        key0 = await pg.evaluate("(document.querySelector('#legend .bar') || {}).outerHTML || ''")
+        check("classic_key_red", "rgb(214, 38, 38)" in key0 or "rgb(214,38,38)" in key0, key0[:200])
+        # turn it on from the Layers sheet
+        await pg.evaluate("document.querySelector('#lCvd').click()"); await pg.wait_for_timeout(6000)
+        st = await pg.evaluate("({ cvd: sfcT.S.cvd, cls: document.documentElement.classList.contains('cvd') })")
+        check("turns_on", st == {"cvd": True, "cls": True}, st)
+        key1 = await pg.evaluate("(document.querySelector('#legend .bar') || {}).outerHTML || ''")
+        check("key_viridis", ("rgb(253, 231, 37)" in key1 or "rgb(253,231,37)" in key1) and "214, 38, 38" not in key1 and "214,38,38" not in key1, key1[:200])
+        px1 = await pg.evaluate(SHALLOW_PX + "([195, 420])"); out["cvd_px"] = px1
+        # viridis has no red: green at least as strong as red, and the pixel changed
+        check("tiles_redrawn_no_red", px0 and px1 and px1 != px0 and px1[1] >= px1[0] * .9 and px1[3] > 0, (px0, px1))
+        # temperature and wind keys
+        await pg.evaluate("document.querySelector('[data-mode=\"temps\"]').click()"); await pg.wait_for_timeout(2500)
+        tk = await pg.evaluate("(document.querySelector('#legend .bar') || {}).outerHTML || ''")
+        check("temps_key_plasma", "rgb(38,5,145)" in tk.replace(' ', ''), tk[:220])
+        await pg.evaluate("document.querySelector('[data-mode=\"wind\"]').click()"); await pg.wait_for_timeout(2500)
+        wk = await pg.evaluate("(document.querySelector('#legend .bar') || {}).outerHTML || ''")
+        check("wind_key_plasma", "#f4ed27" in wk.lower(), wk[:220])
+        # it stays on after a reload
+        await pg.evaluate("document.querySelector('[data-mode=\"gray\"]').click()"); await pg.wait_for_timeout(1000)
+        await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(5000)
+        st = await pg.evaluate("({ cvd: sfcT.S.cvd, cls: document.documentElement.classList.contains('cvd'), box: document.querySelector('#lCvd').checked, key: (document.querySelector('#legend .bar') || {}).outerHTML || '' })")
+        check("survives_reload", st["cvd"] and st["cls"] and st["box"] and ("253, 231, 37" in st["key"] or "253,231,37" in st["key"]), {k: v for k, v in st.items() if k != "key"})
+        # and off again: classic
+        await pg.evaluate("document.querySelector('#lCvd').click()"); await pg.wait_for_timeout(4000)
+        st = await pg.evaluate("({ cvd: sfcT.S.cvd, cls: document.documentElement.classList.contains('cvd'), key: (document.querySelector('#legend .bar') || {}).outerHTML || '' })")
+        check("off_again_classic", not st["cvd"] and not st["cls"] and ("214, 38, 38" in st["key"] or "214,38,38" in st["key"]), {k: v for k, v in st.items() if k != "key"})
+        # the short tap readout
+        await pg.evaluate(VIEW % (33.0747, -117.4548, 10)); await pg.wait_for_timeout(4000)
+        await pg.evaluate("sfcT.map.fire('click', { latlng: L.latLng(33.0747, -117.4548) }), 0"); await pg.wait_for_timeout(3000)
+        ro = await pg.evaluate("""(() => { const r = document.querySelector('#readout'), vis = s => [...r.querySelectorAll(s)].filter(e => e.offsetParent !== null).length;
+          return { open: !r.hidden, brief: r.classList.contains('brief'), h: Math.round(r.getBoundingClientRect().height), fine: vis('.fine'), xb: vis('.xb'), types: vis('.types'), go: vis('#goIt'), mark: vis('#markIt'), more: vis('#rdMore'), text: r.innerText }; })()""")
+        out["readout_brief"] = {k: v for k, v in ro.items() if k != "text"}
+        check("readout_short", ro["open"] and ro["brief"] and ro["fine"] == 0 and ro["xb"] == 0 and ro["types"] == 0 and ro["go"] and ro["mark"] and ro["more"] and "Depth" in ro["text"] and "Water" in ro["text"], out["readout_brief"])
+        await pg.click("#rdMore"); await pg.wait_for_timeout(500)
+        ro2 = await pg.evaluate("""(() => { const r = document.querySelector('#readout'), vis = s => [...r.querySelectorAll(s)].filter(e => e.offsetParent !== null).length;
+          return { brief: r.classList.contains('brief'), fine: vis('.fine'), xb: vis('.xb'), types: vis('.types'), label: document.querySelector('#rdMore').textContent }; })()""")
+        out["readout_more"] = ro2
+        check("readout_more_shows_all", not ro2["brief"] and ro2["fine"] > 0 and ro2["xb"] >= 4 and ro2["types"] == 1 and "Less" in ro2["label"], ro2)
+        # a new tap starts short again
+        await pg.evaluate("sfcT.map.fire('click', { latlng: L.latLng(33.06, -117.44) }), 0"); await pg.wait_for_timeout(1500)
+        check("new_tap_short_again", await pg.evaluate("document.querySelector('#readout').classList.contains('brief') && document.querySelector('#rdMore').textContent.includes('More')"))
+        check("no_page_errors", not errs, errs[:3])
+        await b.close()
+
+asyncio.run(run())
+print(json.dumps(out, indent=1)); print("FAILS:", fails or "none"); sys.exit(1 if fails else 0)
