@@ -1,0 +1,36 @@
+{
+ "activeStorms": [
+  {
+   "id": "ep992026",
+   "binNumber": "EP9",
+   "name": "Testy",
+   "classification": "HU",
+   "intensity": "95",
+   "pressure": "968",
+   "latitude": "19.8N",
+   "longitude": "108.9W",
+   "latitudeNumeric": 19.8,
+   "longitudeNumeric": -108.9,
+   "movementDir": 320,
+   "movementSpeed": 12,
+   "lastUpdate": "2026-09-14T15:00:00.000Z",
+   "publicAdvisory": {
+    "url": "https://www.nhc.noaa.gov/text/MIATCPEP4.shtml"
+   },
+   "forecastTrack": {
+    "kmzFile": "tools/fixtures/test_track.kmz"
+   },
+   "trackCone": {
+    "kmzFile": "tools/fixtures/test_cone.kmz"
+   }
+  },
+  {
+   "id": "al052026",
+   "name": "Atlantic",
+   "classification": "HU",
+   "intensity": "120",
+   "latitudeNumeric": 25,
+   "longitudeNumeric": -70
+  }
+ ]
+}

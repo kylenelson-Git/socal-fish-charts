@@ -1,6 +1,7 @@
 # Rebuilds the water data from NOAA every 2 hours, around the clock, and publishes the app to GitHub Pages:
 #   satellite temperature and water color (picked up within 2 hours of NOAA posting each new day),
-#   buoy temperatures, HF-radar surface currents (NOAA's WCOFS model past the radar's reach, and at 50, 100 and 200 ft), the latest waves and wind, the NWS wind/seas forecast grid, the bait barges' report and the landings' party-boat fish counts (pipeline/landings.py).
+#   buoy temperatures, HF-radar surface currents (NOAA's WCOFS model past the radar's reach, and at 50, 100 and 200 ft), the latest waves and wind, the NWS wind/seas forecast grid, the bait barges' report and the landings' party-boat fish counts (pipeline/landings.py),
+#   Baja to Cabo (NASA MUR temperatures and the Navy's HYCOM drift, pipeline/baja.py) and the National Hurricane Center's active storms (pipeline/storms.py).
 #   This season's kelp canopy (Sentinel-2) is built once a week by kelp.yml and kept in the Actions cache; each deploy takes the newest copy.
 # Generated data is published with the site, not committed, so the repository doesn't grow.
 # A last resort if NASA's and NOAA's temperature blends both fail, Europe's OSTIA (pipeline/copernicus.py, via E.U. Copernicus
@@ -84,7 +85,7 @@ jobs:
           fi
           if [ $status -ne 0 ]; then touch build_failed; fi   # read by the Heads up step below
           exit 0
-      - name: Surface currents, buoy readings, the wind map, live bait and the landings' fish counts
+      - name: Surface currents, buoy readings, the wind map, live bait, the landings' fish counts, Baja and hurricanes
         working-directory: pipeline
         run: |
           timeout 420 python3 currents.py || echo "::warning::No current data this run"
@@ -95,6 +96,8 @@ jobs:
           timeout 900 python3 forecast_currents.py || echo "::warning::No current forecast this run"   # after wind.py: the outer waters use its wind forecast
           timeout 120 python3 bait.py || echo "::warning::No bait report this run"
           timeout 180 python3 landings.py || echo "::warning::No landing fish counts this run"
+          timeout 420 python3 baja.py || echo "::warning::No Baja data this run"   # after currents.py: it scores the Navy model against this run's radar (its own limits: 150 + 200 s)
+          timeout 150 python3 storms.py || echo "::warning::No hurricane check this run"
       - name: Publish gate (sanity checks; keeps the last good data if anything looks wrong)
         working-directory: pipeline
         run: python3 check.py

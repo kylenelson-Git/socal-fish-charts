@@ -161,11 +161,59 @@ def check_curfc(d, live=False):
     return p
 
 
+def check_baja(d, live=False):
+    """Baja to Cabo (baja.py): NASA's satellite temperatures ("t") and the Navy model's drift ("c"). Either part may be missing
+    (the app shows what's there), but what's there must be whole, in a range Baja's water can have, and young enough."""
+    import array
+    if d.get("v") != 1 or not isinstance(d.get("box"), list): return ["not the format the app reads"]
+    t, c, p = d.get("t"), d.get("c"), []
+    if not t and not c: return ["neither temperatures nor currents"]
+    if t:
+        try: v = raw(t["temp"], "t15:")
+        except Exception: v = b""  # noqa: BLE001
+        n = t.get("nx", 0) * t.get("ny", 0)
+        if len(v) != n or n < 10000: p.append("the temperature grid is the wrong size")
+        else:
+            F = sorted(50 + .15 * x for x in v if x != 255)
+            if len(F) < .3 * n: p.append(f"only {len(F)} of {n} cells have a temperature")
+            else:
+                lo, hi = F[len(F) // 100], F[-1 - len(F) // 100]
+                if not (50 <= lo and hi <= 92 and hi - lo >= 1): p.append(f"temperatures of {lo:.1f} to {hi:.1f} F don't look like Baja's")
+        try: age = (NOW - dt.datetime.fromisoformat(t["day"] + "T12:00:00+00:00")).total_seconds() / 3600
+        except Exception: age = 1e9  # noqa: BLE001
+        if age > (96 if live else 72): p.append(f"the satellite map is from {t.get('day')}, too old")
+        if not isinstance(t.get("land"), list) or len(t["land"]) < 20: p.append("no coastline")
+    if c:
+        try: u, v = array.array("b", raw(c["u"], "i8:")), array.array("b", raw(c["v"], "i8:"))
+        except Exception: u = v = array.array("b")  # noqa: BLE001
+        k = c.get("nx", 0) * c.get("ny", 0)
+        if c.get("n", 0) < 5 or len(u) != k * c["n"] or len(v) != len(u): p.append("the current frames are the wrong size")
+        else:
+            sp = sorted((a * a + b * b) ** .5 for a, b in zip(u[:k], v[:k]) if a != -128 and b != -128)
+            if len(sp) < .3 * k: p.append(f"only {len(sp)} of {k} cells have a current")
+            elif sp[len(sp) // 2] > 100: p.append(f"a typical current of {sp[len(sp) // 2]} cm/s is too strong to be real")
+        age = NOW.timestamp() / 3600 - c.get("h0", 0)
+        if not -6 <= age <= (60 if live else 30): p.append(f"the model's first frame is {age:.0f} hours old")
+    return p
+
+
+def check_storms(d, live=False):
+    """Active hurricanes (storms.py). An empty list is fine; a warning too old to trust is not (the app would show it)."""
+    if d.get("v") != 1 or not isinstance(d.get("storms"), list): return ["not the format the app reads"]
+    p = []
+    if hours_old(d.get("built") or "2000-01-01T00:00") > (12 if live else 3): p.append("too old to show")
+    for x in d["storms"]:
+        if not (-60 <= x.get("lat", 99) <= 60 and -180 <= x.get("lon", 999) <= 180): p.append(f"{x.get('name')}: no position")
+        if any(not (-60 <= q.get("lat", 99) <= 60 and -180 <= q.get("lon", 999) <= 180) for q in x.get("track") or []): p.append(f"{x.get('name')}: a track point off the globe")
+    return p
+
+
 def main():
     dry = "--dry" in sys.argv; failed = 0
     for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
                                ("wind.json", check_wind, False), ("bait.json", check_bait, False),
-                               ("landings.json", check_landings, False), ("curfc.json", check_curfc, False)):
+                               ("landings.json", check_landings, False), ("curfc.json", check_curfc, False),
+                               ("baja.json", check_baja, False), ("storms.json", check_storms, False)):
         path = os.path.join(DATA, name)
         if not os.path.exists(path):
             print(f"{name}: not built this run"); continue

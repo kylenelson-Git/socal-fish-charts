@@ -14,7 +14,7 @@ rows from the south, west to east, so gzip squeezes the smooth fields hard. Unit
 in 4-degree steps; w = significant wave height in half feet; r = chance of rain in the 12 hours around the frame, in 2% steps;
 x = 1-3 for patchy fog, areas of fog, widespread or dense fog, plus 4 when thunderstorms are possible.
 
-Baja (since v0.16): a second, coarser grid ("far": every 1/4 degree, 22-30 N, 118.75-109 W) down past Cabo, with its own
+Baja (since v0.16): a second, coarser grid ("far": every 1/4 degree, 22-32 N, 118.75-109 W) down past Cabo, with its own
 frame times. South of the border the same NDFD grids are made by the NWS's National Hurricane Center (its offshore forecasters
 cover Mexico's Pacific waters and the Gulf of California); they carry wind, gusts and seas but no rain chance or fog.
 
@@ -36,7 +36,7 @@ OUT = "../web/data/wind.json"
 API = "https://digital.weather.gov/xml/sample_products/browser_interface/ndfdXMLclient.php"
 UA = "socal-fish-charts (github.com/kylenelson-Git/socal-fish-charts)"
 LAT0, LON0, RES, NY, NX = 29.875, -120.5, 0.125, 36, 43   # the map's bounds (29.9-34.1 N, 120.3-115.4 W) plus a cell
-FAR = (22.0, -118.75, 0.25, 33, 40)                          # Baja: 22-30 N, 118.75-109 W (lat0, lon0, res, ny, nx)
+FAR = (22.0, -118.75, 0.25, 41, 40)                          # Baja: 22-32 N (the whole Sea of Cortez), 118.75-109 W (lat0, lon0, res, ny, nx)
 LAST = "in/wind_last.json"                                    # the last good file, kept between runs (the actions cache)
 BUDGET = float(os.environ.get("WIND_BUDGET", "190"))         # seconds for the NWS requests, main grid; Baja gets what's left of BUDGET_ALL
 BUDGET_ALL = float(os.environ.get("WIND_BUDGET_ALL", "330"))

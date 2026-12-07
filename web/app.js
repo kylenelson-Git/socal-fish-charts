@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.15.3';
+const VERSION = '0.16.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -13,7 +13,8 @@ const CFG = {
   // the crew server (server/, a Cloudflare Worker): private crews that share spots and hot bites, scrambled on the phone
   crewApi: 'https://scb-api.socalbight.workers.dev',
   start: { lat: 33.22, lon: -117.78, z: 9 },
-  bounds: [[29.9, -120.3], [34.1, -115.4]],   // Newport and Catalina south to Isla San Martín
+  bounds: [[21.9, -120.3], [34.1, -108.9]],   // how far the map goes: Santa Monica Bay south past Cabo and the East Cape (v0.16)
+  home: [[29.9, -120.3], [34.1, -115.4]],      // the chart's own area, Newport and Catalina south to Isla San Martín: "Save the whole map" covers this
   chart: 'https://gis.charttools.noaa.gov/arcgis/rest/services/MCS/NOAAChartDisplay/MapServer/exts/MaritimeChartService/MapServer/export',
   relief: 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic_hillshade/ImageServer/exportImage',
   dem: 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer',
@@ -96,21 +97,43 @@ function unpack(s) {
   if (t === 'i16') return new Int16Array(u.buffer); if (t === 'i8') return new Int8Array(u.buffer); if (t === 'u8') return u;
   if (t === 'q8') { const o = new Int16Array(u.length); for (let k = 0; k < u.length; k++) o[k] = u[k] ? Math.round((u[k] / 4.5) ** 2) : 0; return o; }   // depth in m, square-root steps
   const o = new Int16Array(u.length);
-  for (let k = 0; k < u.length; k++) { const v = u[k]; o[k] = t === 'g8' ? v * 10 : v === 255 ? -9999 : t === 't8' ? 5500 + 10 * v : Math.round((v / 60 - 2) * 1000); }
+  for (let k = 0; k < u.length; k++) { const v = u[k]; o[k] = t === 'g8' ? v * 10 : v === 255 ? -9999 : t === 't8' ? 5500 + 10 * v : t === 't15' ? 5000 + 15 * v : Math.round((v / 60 - 2) * 1000); }   // t15: Baja's 50-88 °F in 0.15° steps
   return o;
 }
 let G = null;
-function sampler(arr, scale, floor = -9000) {
+function sampler(arr, scale, floor = -9000, grid = null) {   // grid: the chart's own (G) unless another is given (Baja's)
   return (lat, lon) => {
-    const x = (lon - G.lon0) / G.res, y = (lat - G.lat0) / G.res;
-    if (!(x >= 0 && y >= 0 && x <= G.nx - 1 && y <= G.ny - 1)) return null;
-    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, i1 = Math.min(i + 1, G.nx - 1), j1 = Math.min(j + 1, G.ny - 1);
+    const g = grid || G, x = (lon - g.lon0) / g.res, y = (lat - g.lat0) / g.res;
+    if (!(x >= 0 && y >= 0 && x <= g.nx - 1 && y <= g.ny - 1)) return null;
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, i1 = Math.min(i + 1, g.nx - 1), j1 = Math.min(j + 1, g.ny - 1);
     let s = 0, w = 0;
-    const add = (ii, jj, ww) => { const v = arr[jj * G.nx + ii]; if (v > floor && ww > 0) { s += v * ww; w += ww; } };
+    const add = (ii, jj, ww) => { const v = arr[jj * g.nx + ii]; if (v > floor && ww > 0) { s += v * ww; w += ww; } };
     add(i, j, (1 - fx) * (1 - fy)); add(i1, j, fx * (1 - fy)); add(i, j1, (1 - fx) * fy); add(i1, j1, fx * fy);
     return w > 0.35 ? s / w / scale : null;
   };
 }
+// Baja to Cabo (data/baja.json, pipeline/baja.py; loaded the first time the map goes south of Ensenada): BT = NASA's satellite
+// temperature map (MUR) with its breaks, degree lines and coastline; BC = the Navy model's drift, now and every 6 hours to 3 days.
+let BJ = null, BT = null, BC = null, bjP = null;
+// today's temperature anywhere: the chart's own map wherever it reaches, else the Baja map (south of it, and the Sea of Cortez to
+// its east), the two blended across a strip along the chart's south edge (30.30-30.45° N) so the colors run on with no seam.
+// History days stay the chart's own (Baja has today only).
+const SEAM = .15;
+function withBaja(f) {
+  return (lat, lon) => {
+    const a = f(lat, lon); if (!BT || lat > BT.top || (a != null && lat >= G.lat0 + SEAM)) return a;
+    const b = BT.f(lat, lon); if (b == null) return a; if (a == null) return b;
+    const w = (lat - G.lat0) / SEAM; return w <= 0 ? b : w >= 1 ? a : a * w + b * (1 - w);
+  };
+}
+const inChartGrid = (lat, lon) => !!G && lat >= G.lat0 && lat <= G.lat0 + G.res * (G.ny - 1) && lon >= G.lon0 && lon <= G.lon0 + G.res * (G.nx - 1);
+const bajaTempHere = (lat, lon) => !!BT && dayIdx == null && !inChartGrid(lat, lon) && BT.f(lat, lon) != null;   // the readout names the source
+// how much the Baja map was eased here to meet the chart's own along its south edge (pipeline/baja.py tie_to_chart), °F
+function bajaTieAt(lat, lon) {
+  const t = BT && BT.tie; if (!t || !Array.isArray(t.off)) return 0;
+  const o = t.off[Math.round((lon - BT.lon0) / BT.res)]; return o == null ? 0 : o * Math.max(0, Math.min(1, 1 - (t.lat - lat) / t.deg));
+}
+const bajaView = () => { if (!BT || !G) return false; const c = map.getCenter(); return !inChartGrid(c.lat, c.lng) && c.lat > BT.lat0 - .5 && c.lat < BT.top + .3 && c.lng > BT.lon0 && c.lng < BT.east + .5; };
 
 // ---------- color ramps ----------
 const ramp = stops => { const lut = new Uint8ClampedArray(256 * 3);
@@ -131,7 +154,7 @@ let SST = SST_C, CHL = CHL_C;
 const cssRamp = lut => `linear-gradient(90deg, ${[0, 32, 64, 96, 128, 160, 192, 224, 255].map(k => `rgb(${lut[k * 3]},${lut[k * 3 + 1]},${lut[k * 3 + 2]})`).join(',')})`;
 
 // ---------- map ----------
-const map = L.map('map', { zoomControl: false, minZoom: 7, maxZoom: 17, maxBounds: CFG.bounds, maxBoundsViscosity: .7, worldCopyJump: false })
+const map = L.map('map', { zoomControl: false, minZoom: 6, maxZoom: 17, maxBounds: CFG.bounds, maxBoundsViscosity: .7, worldCopyJump: false })
   .setView([CFG.start.lat, CFG.start.lon], CFG.start.z);
 // The map can't wander off the app's area, but the middle of the screen (where the crosshair sits) can reach every edge of it:
 // the limit is the area plus a screen all round, worked out again at each zoom. (A fixed limit stopped the crosshair half
@@ -411,11 +434,20 @@ const Water = L.GridLayer.extend({
     const ox = c.x * s.x, oy = c.y * s.y, pt = q => map.project([q[1], q[0]], c.z);
     ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath();
     for (const ring of [D.land, ...D.rings]) { ring.forEach((q, k) => { const p = pt(q); k ? ctx.lineTo(p.x - ox, p.y - oy) : ctx.moveTo(p.x - ox, p.y - oy); }); ctx.closePath(); }
-    ctx.fill('evenodd'); ctx.globalCompositeOperation = 'source-over';
+    ctx.fill('evenodd');
+    // Baja: its own coastline (NASA's map's land, every 2 miles), in a pass of its own: in one even-odd pass the strip where the two
+    // coastlines overlap would count twice and come back as water
+    if (BT && S.ov === 'temp' && lats[s.y - 1] <= BT.top + .05) {
+      const la0 = lats[s.y - 1] - .02, la1 = lats[0] + .02, lo0 = lons[0] - .02, lo1 = lons[s.x - 1] + .02; let any = false; ctx.beginPath();
+      for (const { r, bb } of BT.rings) { if (bb[0] > la1 || bb[1] < la0 || bb[2] > lo1 || bb[3] < lo0) continue; any = true;
+        r.forEach((q, k) => { const p = pt(q); k ? ctx.lineTo(p.x - ox, p.y - oy) : ctx.moveTo(p.x - ox, p.y - oy); }); ctx.closePath(); }
+      if (any) ctx.fill('evenodd');
+    }
+    ctx.globalCompositeOperation = 'source-over';
     return t;
   },
 });
-const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, attribution: 'Water: NOAA CoastWatch, NASA JPL, NDBC/CDIP · Copernicus Sentinel-3' });
+const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, attribution: 'Water: NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · Copernicus Sentinel-3' });
 
 // ---------- depth highlight, shallow water and fine contours (from NOAA's depth survey, per tile) ----------
 const DL = window.SFCDepth;
@@ -705,7 +737,9 @@ function gridSample(g, which, lat, lon) {   // bilinear, skipping empty cells
   }
   return w >= .3 ? { u: su / w / 100, v: sv / w / 100, g: g.name } : null;
 }
-function curAt(lat, lon, which = 'now', reach = 2) {
+// the current here: the radar, else NOAA's model out past it (both data/currents.json), else in Baja the Navy model's drift
+function curAt(lat, lon, which = 'now', reach = 2) { return curAtC(lat, lon, which, reach) || bcAt(lat, lon); }
+function curAtC(lat, lon, which = 'now', reach = 2) {
   if (!C) return null;
   for (const g of C.G) {
     if (g.model && lon > (g.west ?? -118.3)) continue;   // the model only fills in the outer waters (see pipeline/model_currents.py)
@@ -726,12 +760,35 @@ const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', '
 function curDesc(c) {
   if (!c) return null;
   const kn = Math.hypot(c.u, c.v) * 1.94384, dir = (Math.atan2(c.u, c.v) * 180 / Math.PI + 360) % 360;
-  const a = (C.uphill || 330) * Math.PI / 180, along = (c.u * Math.sin(a) + c.v * Math.cos(a)) * 1.94384;
+  const a = ((C && C.uphill) || 330) * Math.PI / 180, along = (c.u * Math.sin(a) + c.v * Math.cos(a)) * 1.94384;   // (down Baja's Pacific side the coast runs the same way)
   let word = kn < .1 ? 'Slack' : Math.abs(along) < .1 ? 'Cross-current' : `${Math.abs(along) < .35 * kn ? 'Slight ' : ''}${along > 0 ? 'uphill' : 'downhill'}`;
   word = word[0].toUpperCase() + word.slice(1);
-  return { kn, dir, along, word, comp: COMPASS[Math.round(dir / 22.5) % 16], model: !!c.model };
+  return { kn, dir, along, word, comp: COMPASS[Math.round(dir / 22.5) % 16], model: !!c.model, baja: !!c.baja };
 }
 const curModel = () => C && C.G.find(g => g.model);
+// Baja: the Navy model's drift at a place and time (frames every 6 hours from h0, each the 25-hour average around its hour, so
+// the tide and the daily wind swing are averaged out). { u, v } in m/s like the radar's; near the beach, where the model's cells
+// are land, the nearest cell with water (within one, about 10 miles). Null outside the model's box or its 3 days.
+function bcAt(lat, lon, tMs = Date.now()) {
+  if (!BC) return null;
+  const x = (lon - BC.lon0) / BC.dlon, y = (lat - BC.lat0) / BC.dlat; if (!(x >= 0 && y >= 0 && x <= BC.nx - 1 && y <= BC.ny - 1)) return null;
+  const p = (tMs / 36e5 - BC.h0) / BC.step; if (p < -1 || p > BC.n - .5) return null;   // up to 6 hours before the first frame (each is a day's average)
+  const f0 = Math.max(0, Math.min(BC.n - 1, Math.floor(p))), f1 = Math.min(BC.n - 1, f0 + 1), ft = Math.max(0, Math.min(1, p - f0)), nn = BC.nx * BC.ny;
+  const cell = k => { let u = 0, v = 0, w = 0; for (const [f, fw] of [[f0, 1 - ft], [f1, ft]]) { const q = f * nn + k; if (fw <= 0 || BC.U[q] === -128) continue; u += BC.U[q] * fw; v += BC.V[q] * fw; w += fw; } return w > .5 ? [u / w, v / w] : null; };
+  const i = Math.min(Math.floor(x), BC.nx - 2), j = Math.min(Math.floor(y), BC.ny - 2), fx = x - i, fy = y - j; let su = 0, sv = 0, w = 0;
+  for (const [ii, jj, ww] of [[i, j, (1 - fx) * (1 - fy)], [i + 1, j, fx * (1 - fy)], [i, j + 1, (1 - fx) * fy], [i + 1, j + 1, fx * fy]]) {
+    if (ww <= 0) continue; const c = cell(jj * BC.nx + ii); if (!c) continue; su += c[0] * ww; sv += c[1] * ww; w += ww; }
+  if (w >= .3) return { u: su / w / 100, v: sv / w / 100, g: 'baja', model: true, baja: true };
+  let best = null;
+  for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ii = Math.round(x) + di, jj = Math.round(y) + dj; if (ii < 0 || jj < 0 || ii >= BC.nx || jj >= BC.ny) continue;
+    const c = cell(jj * BC.nx + ii), d2 = di * di + dj * dj; if (c && (!best || d2 < best.d2)) best = { d2, c }; }
+  return best ? { u: best.c[0] / 100, v: best.c[1] / 100, g: 'baja', model: true, baja: true, near: true } : null;
+}
+function bajaCurNote() {   // where the Baja arrows come from, and how far to trust them
+  const q = (BC && BC.qc) || {}, a = q.n >= 30 && q.agree != null ? Math.round(q.agree * 100) : null, o = q.nOut >= 20 && q.out != null ? Math.round(q.out * 100) : null;
+  return 'The U.S. Navy’s global ocean model (HYCOM): the drift averaged over a day, tides smoothed out. No radar reaches this far south to measure it.'
+    + (a != null ? ` Off San Diego, where the radar can check the same model, it had the way the water runs along the coast right ${a}% of the time over the last day${o != null ? ` (${o}% out past the islands)` : ''}: a rough guide, not a reading.` : ' Take it as a rough guide, not a reading.');
+}
 
 // ---------- current forecast (data/curfc.json, pipeline/forecast_currents.py) ----------
 // The phone gets the pieces for every radar cell (steady tide, background, what the water is doing now, and in the outer waters
@@ -760,7 +817,8 @@ function fcCell(g, k, L, cs) {   // one cell, L hours after the grid's newest ra
   return [u, v];
 }
 function fcAt(lat, lon, tMs) {   // like curAt, for a time ahead: { u, v (m/s), g, zone, lead (hours past the radar's newest hour) } or null
-  if (!FC) return null; const th = tMs / 36e5, cs = fcCs(th);
+  const b = () => { const c = bcAt(lat, lon, tMs); return c ? { ...c, zone: 'baja', lead: tMs / 36e5 - BC.h0, fc: true } : null; };   // Baja: the Navy model's drift
+  if (!FC) return b(); const th = tMs / 36e5, cs = fcCs(th);
   for (const g of FC.G) {
     const L = th - g.t0h; if (L < 0 || L > FC.hours) continue;
     const x = (lon - g.lon0) / g.dlon, y = (lat - g.lat0) / g.dlat; if (x < -2 || y < -2 || x > g.nx + 1 || y > g.ny + 1) continue;
@@ -776,10 +834,11 @@ function fcAt(lat, lon, tMs) {   // like curAt, for a time ahead: { u, v (m/s), 
     const B = FC.box || [0, 0, 0, 0], zone = g.name === '2 km' ? 'near' : lat >= B[0] && lat <= B[1] && lon >= B[2] && lon <= B[3] ? 'mid' : 'outer';
     return { u: su / w / 100, v: sv / w / 100, g: g.name, zone, lead: L, fc: true };
   }
-  return null;
+  return b();
 }
 // how often the forecast had uphill vs downhill right this far ahead, over the last two weeks (a whole percent, or null)
 function fcSure(zone, lead) {
+  if (zone === 'baja') return null;   // the radar's score is for its own forecast, not the Navy model's
   const sc = FC && FC.score && (FC.score[zone] || FC.score.mid); if (!sc) return null;
   const pts = (FC.leads || []).filter(l => sc[l]).map(l => [l, sc[l].dir]); if (!pts.length) return null;
   if (lead <= pts[0][0]) return Math.round(pts[0][1]); for (let i = 1; i < pts.length; i++) if (lead <= pts[i][0]) { const [a, pa] = pts[i - 1], [b, pb] = pts[i]; return Math.round(pa + (pb - pa) * (lead - a) / (b - a)); }
@@ -789,7 +848,7 @@ const fcDay = tMs => { const d = new Date(tMs), same = laDay(d) === laDay(new Da
 const FC_STEPS = [6, 12, 24, 36, 48, 60];
 // the strip under a current reading: the next three days at this spot, when the water turns, and how far to trust it
 function fcStrip(lat, lon) {
-  const now = Math.ceil(Date.now() / 36e5) * 36e5; if (!fcOk(now + 6 * 36e5)) return '';   // whole hours read better: "3 PM", not "3:16 PM"
+  const now = Math.ceil(Date.now() / 36e5) * 36e5; if (!fcOk(now + 6 * 36e5) && !BC) return '';   // whole hours read better: "3 PM", not "3:16 PM"
   const wd = t => laDay(new Date(t)) === laDay(new Date()) ? 'Today' : new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'America/Los_Angeles' }).format(new Date(t));
   const cells = FC_STEPS.map(h => { const t = now + h * 36e5, f = fcAt(lat, lon, t), d = f && curDesc(f); return d ? { h, t, f, d } : null; }).filter(Boolean); if (cells.length < 2) return '';
   const cls = d => d.word === 'Slack' || d.word === 'Cross-current' ? '' : d.along > 0 ? 'up' : 'down';
@@ -802,6 +861,7 @@ function fcStrip(lat, lon) {
   else if (s0 != null) { let at = -1; for (let h = 1; h + 2 < al.length; h++) if ([0, 1, 2].every(k => al[h + k] != null && Math.abs(al[h + k]) >= RUN && Math.sign(al[h + k]) !== Math.sign(s0))) { at = h; break; }
     turn = at > 0 ? `Turns ${s0 > 0 ? 'downhill' : 'uphill'} about ${fcDay(now + at * 36e5)}.` : `No turn ${s0 > 0 ? 'downhill' : 'uphill'} in sight through ${thru}.`; }
   const z = cells[0].f.zone, a = fcSure(z, cells[0].f.lead + 6), b = fcSure(z, cells[0].f.lead + 42);
+  if (z === 'baja') return `<div class="fcbox"><div class="fcrow">${row}</div><p class="fcturn">${turn ? `<b>${esc(turn)}</b> ` : ''}<span>The Navy model’s drift ahead.</span></p><p class="fine">Each step is the model’s average over the day around that hour${BC.modelTo ? `; its run reaches ${esc(fcDay(Date.parse(BC.modelTo.replace('Z', ':00Z'))))}` : ''}. Nothing measures the current down here to score it.</p></div>`;
   return `<div class="fcbox"><div class="fcrow">${row}</div><p class="fcturn">${turn ? `<b>${esc(turn)}</b> ` : ''}<span>Forecast${a != null ? `, right about ${Math.round(a / 10)} times in 10 this far out` : ''}.</span></p><p class="fine">Made from the radar’s last 30 days${cells[0].f.zone === 'outer' && FC.G.some(g => g.W) ? ' and the wind forecast' : ''}${a != null ? `: it had uphill vs downhill right ${a}% of the time this far out${b != null ? `, ${b}% two days out` : ''} (last ${FC.scoreDays || 14} days). Strength is rougher` : ''}.</p></div>`;
 }
 // the whole map at one hour ahead, for the arrows (kept for the last few hours looked at)
@@ -839,7 +899,7 @@ function arrow(ctx, x, y, u, v, model) {   // model = hollow head and dashed sha
 }
 // Which current arrows are on the map: 'off', 'now' or 'day'. Wind view keeps its own switch (off until asked for), so it
 // opens clean, and the button on the right flips whichever one applies.
-const curShown = () => !C ? 'off' : S.mode === 'wind' ? (S.wxCur ? (S.cur !== 'off' ? S.cur : S.curLast || 'now') : 'off') : S.cur;
+const curShown = () => !C && !BC ? 'off' : S.mode === 'wind' ? (S.wxCur ? (S.cur !== 'off' ? S.cur : S.curLast || 'now') : 'off') : S.cur;
 const CurLayer = L.GridLayer.extend({
   createTile(c) {
     const t = document.createElement('canvas'); t.width = t.height = 256 * DPR;
@@ -858,6 +918,8 @@ const CurLayer = L.GridLayer.extend({
       }
       return t;
     }
+    if (BC) bajaArrows(ctx, z, ox, oy, nw, se, cm, curAhead > 0 ? Date.now() + curAhead * 36e5 : Date.now());
+    if (!C) return t;
     const g2 = F ? F['2 km'] : C.G.find(g => g.name === '2 km'), g6 = F ? F['6 km'] : C.G.find(g => g.name === '6 km');   // a forecast is drawn hollow, like the model: an estimate, not a measurement
     // gap: where a fine cell has no reading, fill from the coarser grid (if it has one there)
     const draw = (g, stride, skip, gap) => {
@@ -896,7 +958,21 @@ const CurLayer = L.GridLayer.extend({
     return t;
   },
 });
-const curL = new CurLayer({ pane: 'cur', maxZoom: 17, tileSize: 256, attribution: 'Current: NOAA/Scripps HF radar; offshore, NOAA WCOFS model' });
+// Baja: the Navy model's arrows (hollow: a model, not a measurement) wherever the radar and NOAA's model have nothing nearby,
+// spaced about 40 px apart at any zoom (the model's cells are 0.16°: at zoom 6 they'd sit 7 px apart)
+function bajaArrows(ctx, z, ox, oy, nw, se, cm, tMs) {
+  const px = BC.dlon * 256 * 2 ** z / 360, st = Math.max(1, Math.ceil(40 / px));
+  const i0 = Math.max(0, Math.floor((nw.lng - BC.lon0) / BC.dlon)), i1 = Math.min(BC.nx - 1, Math.ceil((se.lng - BC.lon0) / BC.dlon));
+  const j0 = Math.max(0, Math.floor((se.lat - BC.lat0) / BC.dlat)), j1 = Math.min(BC.ny - 1, Math.ceil((nw.lat - BC.lat0) / BC.dlat));
+  for (let j = Math.ceil(j0 / st) * st; j <= j1; j += st) for (let i = Math.ceil(i0 / st) * st; i <= i1; i += st) {
+    const lat = BC.lat0 + j * BC.dlat, lon = BC.lon0 + i * BC.dlon;
+    if (curAtC(lat, lon, cm, 1)) continue;   // the radar or NOAA's model has it
+    if (BT && BT.f(lat, lon) == null && lat <= BT.top) continue;   // on land by NASA's map (the model's coast is coarser)
+    const c = bcAt(lat, lon, tMs); if (!c || c.near) continue;
+    const p = map.project([lat, lon], z); arrow(ctx, p.x - ox, p.y - oy, c.u, c.v, true);
+  }
+}
+const curL = new CurLayer({ pane: 'cur', maxZoom: 17, tileSize: 256, attribution: 'Current: NOAA/Scripps HF radar; offshore, NOAA WCOFS model; Baja, U.S. Navy HYCOM model' });
 async function loadCurrents() {
   try { const c = await fetch('data/currents.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); setCurrents(c); }
   catch (e) { return; }
@@ -928,6 +1004,13 @@ function buildLines() {
   for (const line of D.brk) { breaks.addLayer(L.polyline(ll(line), { renderer: canvasR, color: '#ffffff', weight: 4.5, opacity: .7, interactive: false }));
     breaks.addLayer(L.polyline(ll(line), { renderer: canvasR, color: '#ff3d9a', weight: 2.4, opacity: 1, interactive: false })); }
   for (const g of D.iso || []) for (const line of g.lines) iso.addLayer(L.polyline(ll(line), { renderer: canvasR, color: '#fff', weight: Number.isInteger(g.f) ? 1.4 : .8, opacity: .75, interactive: false }));
+  if (BT && dayIdx == null) {   // Baja's breaks and degree lines where the chart's own don't reach (so no water gets two sets)
+    const mine = p => p[1] <= G.lat0 + .004 || !inChartGrid(p[1], p[0]);
+    const south = line => { const out = []; let run = []; for (const p of line) { if (mine(p)) run.push(p); else { if (run.length > 1) out.push(run); run = []; } } if (run.length > 1) out.push(run); return out; };
+    for (const line of BT.brk || []) for (const seg of south(line)) { breaks.addLayer(L.polyline(ll(seg), { renderer: canvasR, color: '#ffffff', weight: 4.5, opacity: .7, interactive: false }));
+      breaks.addLayer(L.polyline(ll(seg), { renderer: canvasR, color: '#ff3d9a', weight: 2.4, opacity: 1, interactive: false })); }
+    for (const g of BT.iso || []) for (const line of g.lines) for (const seg of south(line)) iso.addLayer(L.polyline(ll(seg), { renderer: canvasR, color: '#fff', weight: Number.isInteger(g.f) ? 1.4 : .8, opacity: .75, interactive: false }));
+  }
   for (const g of D.contFm) for (const line of g.lines) {
     const fifty = g.label === 50;
     fm.addLayer(L.polyline(ll(line), { renderer: canvasR, color: fifty && S.preset === 'rockfish' ? '#ffb020' : '#13283f', weight: fifty && S.preset === 'rockfish' ? 2.6 : 1, opacity: fifty && S.preset === 'rockfish' ? .95 : .55, dashArray: g.label >= 500 ? '4 4' : null, interactive: false }));
@@ -956,12 +1039,15 @@ const visibleSpots = () => SP.spots.filter(s => CFG.showPrivateSpots || !s.priva
 // ---------- stretch the color scale to what's on screen ----------
 function computeRange() {
   if (!D) return;
-  const [lo0, hi0] = D.range;
+  const b = map.getBounds(), gE = G.lon0 + G.res * (G.nx - 1), bj = !!BT && dayIdx == null && (b.getSouth() < G.lat0 || b.getEast() > gE) && b.getSouth() < BT.top && b.getNorth() > BT.lat0 && b.getWest() < BT.east && b.getEast() > BT.lon0;   // Baja on screen
+  const lo0 = bj ? Math.min(D.range[0], BT.range[0]) : D.range[0], hi0 = bj ? Math.max(D.range[1], BT.range[1]) : D.range[1];
   if (!S.stretch) { range = [Math.floor(lo0), Math.ceil(hi0)]; return; }
-  const b = map.getBounds(), vals = [];
-  for (let lat = Math.max(b.getSouth(), G.lat0); lat <= Math.min(b.getNorth(), G.lat0 + G.res * (G.ny - 1)); lat += G.res) {
-    for (let lon = Math.max(b.getWest(), G.lon0); lon <= Math.min(b.getEast(), G.lon0 + G.res * (G.nx - 1)); lon += G.res) { const v = temp(lat, lon); if (v != null) vals.push(v); }
+  const vals = [], st = bj ? Math.min(BT.res, Math.max(G.res, (b.getNorth() - b.getSouth()) / 24)) : G.res;   // (with Baja on screen, one spacing for both maps, so neither counts for more; closer than Baja's own when zoomed in)
+  for (let lat = Math.max(b.getSouth(), G.lat0); lat <= Math.min(b.getNorth(), G.lat0 + G.res * (G.ny - 1)); lat += st) {
+    for (let lon = Math.max(b.getWest(), G.lon0); lon <= Math.min(b.getEast(), G.lon0 + G.res * (G.nx - 1)); lon += st) { const v = temp(lat, lon); if (v != null) vals.push(v); }
   }
+  if (bj) for (let lat = Math.max(b.getSouth(), BT.lat0); lat <= Math.min(b.getNorth(), BT.top); lat += st)
+    for (let lon = Math.max(b.getWest(), BT.lon0); lon <= Math.min(b.getEast(), BT.east); lon += st) { if (inChartGrid(lat, lon)) continue; const v = BT.f(lat, lon); if (v != null) vals.push(v); }
   if (vals.length < 12) { range = [Math.floor(lo0), Math.ceil(hi0)]; return; }
   vals.sort((a, b) => a - b);
   let lo = vals[Math.floor(vals.length * .02)], hi = vals[Math.ceil(vals.length * .98) - 1];
@@ -1004,7 +1090,7 @@ function legend() {
   if (S.mpa && !wx && MPAS && MPAS.areas.some(a => a.bb && map.getBounds().intersects(a.bb))) parts.push(`<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no-fishing reserve</div>`);
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
   if (curShown() !== 'off' && fcAhead()) parts.push(`<div class="lg cur">Current <b>forecast</b> for ${esc(fcDay(Date.now() + fcAhead() * 36e5))} (<b class="hollow">△</b> not measured): <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn</div>`);
-  else if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curDepthOn() ? `at ${curDepthOn()} ft ` : ''}${curShown() === 'now' ? 'now' : '24 h avg'}${curDepthOn() ? ' <span class="nw">(<b class="hollow">△</b> model)</span>' : ''}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${curModel() && !curDepthOn() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
+  else if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curDepthOn() ? `at ${curDepthOn()} ft ` : ''}${curShown() === 'now' ? 'now' : '24 h avg'}${curDepthOn() ? ' <span class="nw">(<b class="hollow">△</b> model)</span>' : ''}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${(curModel() || (BC && map.getBounds().getSouth() < 31)) && !curDepthOn() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
   const sc = parts.length && parts[0].startsWith('<div class="sc">');   // folded, a color scale stays: the colors need their numbers
   el.innerHTML = parts.join('') + (parts.length && !(S.legMini && sc) ? `<div class="legtog" aria-hidden="true">${S.legMini ? '▸ tap for the key' : '▾ tap to fold'}</div>` : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini); el.classList.toggle('hassc', !!sc);
@@ -1236,6 +1322,7 @@ function showReadout(ll, spot = null, buoy = null) {
     : `${dCoarse == null ? '—' : '≈' + ftText(dCoarse * 3.28084)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
     <div class="pos"><span>${esc(gps(ll))}</span><button class="x" type="button" aria-label="Close">×</button></div>
+    ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm">🌀 <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Today has the advisory.</span></div>` : ''; })()}
     ${inMexico(ll) ? '<div class="mxrow">🇲🇽 <strong>Mexican waters</strong><span class="fine">: you need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</span></div>' : ''}
     ${(() => { const a = mpaAt(ll); return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '🚫' : '⚠️'} Inside <strong>${esc(a.name)}</strong>: ${esc(a.rule)}.</div>` : ''; })()}
     ${spot ? `<div><strong>${esc(spot.n)}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<span class="snote">${esc(spot.note)}</span>` : ''}${spot.approx ? '<span class="fine snote">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
@@ -1243,8 +1330,9 @@ function showReadout(ll, spot = null, buoy = null) {
     ${S.mode === 'wind' ? wxReadout(ll) : ''}
     <dl>
       <dt>Depth</dt><dd id="rdDepth">${depthHtml}</dd>
-      <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
-      ${C ? (() => { const n = curDesc(curAt(ll.lat, ll.lng, 'now')), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
+      <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `NASA’s satellite blend (MUR) for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
+      ${C || BC ? (() => { const n = curDesc(curAt(ll.lat, ll.lng, 'now')), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
+        if (n && n.baja) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">${esc(bajaCurNote())}</span>${fcStrip(ll.lat, ll.lng)}</dd>`;
         if (n && n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">No radar reaches here, so this is NOAA’s West Coast ocean model (WCOFS), not a measurement${dd ? `; 24-h avg ${esc(curShort(dd))}` : ''}. ${esc(modelNote('now'))}</span></dd>`;
         if (!n) return '<dt class="xr">Current</dt><dd id="rdCur" class="xr">no radar reading here</dd>';
         return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">HF radar, last 3 h to ${esc(curWhen())}${esc(curAgo())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}${n ? fcStrip(ll.lat, ll.lng) : ''}</dd>`; })() : ''}
@@ -1299,7 +1387,7 @@ function hud() {
   hudRaf = requestAnimationFrame(() => {
     const ll = map.getCenter(), ft = depthAt(ll), t = temp ? temp(ll.lat, ll.lng) : null;
     const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null, far = pp ? `${nmBetween(pp, ll).toFixed(1)} nm ${brg3(bearing(pp, ll))}°T` : '';
-    const cd = C ? curDesc(curAt(ll.lat, ll.lng, 'now')) : null, cur = cd ? `Current ${esc(curShort(cd))}${cd.word !== 'Slack' ? ` toward ${cd.comp}` : ''}` : '';
+    const cd = C || BC ? curDesc(curAt(ll.lat, ll.lng, 'now')) : null, cur = cd ? `Current ${esc(curShort(cd))}${cd.word !== 'Slack' ? ` toward ${cd.comp}` : ''}` : '';
     const w = S.mode === 'wind' ? wxHud(ll) : null;
     hudEl.classList.toggle('wx', !!w);
     if (w) {   // Wind view: the forecast you picked leads, at the slider's time; depth, temperature and current follow in small type
@@ -1705,7 +1793,7 @@ const whenTxt = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return 
 const KEEP_ALL = 'sfc-keep-all';
 let wholeStop = null;
 function wholeJobs() {
-  const b = L.latLngBounds(CFG.bounds), out = [], seen = new Set(), add = j => { if (!seen.has(j[0])) { seen.add(j[0]); out.push(j); } };
+  const b = L.latLngBounds(CFG.home), out = [], seen = new Set(), add = j => { if (!seen.has(j[0])) { seen.add(j[0]); out.push(j); } };
   const water = (tb, shallow) => {   // any water in the tile (or water shallower than 1,000 ft), from the app's depth grid; unknown counts as water
     let unknown = 0;
     for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
@@ -1926,7 +2014,9 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.15.3', ['🧹 Tidier: each button lives in one place now. Back up and restore are in ⚙️ Settings, feedback is the beta pill or Settings, files come in through Mine › Add spots, and offline maps are in Today › Ready for the boat. The Bottom view’s switches live on its own bar, so Layers is shorter. The Dark gray map style is gone: ⚙️ Settings › Night darkens everything.']],
+  const NEWS = [['0.16.0', ['🇲🇽 Baja, all the way to Cabo: pan south (or zoom out a step) for water temperature with breaks and degree lines, the wind and seas forecast, and the current, down past Cabo, the Gordo Banks and the East Cape. Down there it’s NASA’s satellite map, a day behind with no buoys to check it, and the current is the Navy’s ocean model, a rough guide: each says so when you tap the water.',
+      '🌀 Hurricanes: when the National Hurricane Center has a storm in the eastern Pacific near these waters, it’s on the map with its forecast track and cone, at the top of the screen when it’s near what you’re looking at, and in Today with a link to the advisory.']],
+    ['0.15.3', ['🧹 Tidier: each button lives in one place now. Back up and restore are in ⚙️ Settings, feedback is the beta pill or Settings, files come in through Mine › Add spots, and offline maps are in Today › Ready for the boat. The Bottom view’s switches live on its own bar, so Layers is shorter. The Dark gray map style is gone: ⚙️ Settings › Night darkens everything.']],
     ['0.15.0', ['📷 Add spots from a screenshot (Mine › Add spots): pick screenshots or photos of a marker or waypoint list and the app reads the names and numbers right on your phone. Nothing is uploaded. It lists them and pins them on the map so you can check before saving.',
     '📥 More ways in: KMZ files, Google Maps saved places, spreadsheets saved as CSV, and pasted lists with the name on one line and the numbers on the next. Steps for Navionics, plotters and other apps are in Mine.',
     '📤 Send my spots to… (Mine): GPX for plotters and Navionics, KML for Google Earth, and now CSV for a spreadsheet, with how to get the file onto each.']],
@@ -2764,9 +2854,12 @@ function renderHeads() {
   box.innerHTML = list.length ? `<div class="al adv"><strong>⚠️ Heads up</strong>${list.map(x => `<br>${esc(x)}`).join('')}</div>` : '';
 }
 function paintStamp() {
-  const el = $('#stamp'), hit = harborAlert(), age = chartAgeH(), old = !hit && age != null && age > 24;
-  el.classList.toggle('warn', !!hit && hit.rank > 2); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || old);
+  // a hurricane near what's on screen outranks the home harbor's advisories, but not a warning for the harbor itself
+  const hw = harborAlert(), hs = STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null, hit = hs ? null : hw, age = chartAgeH(), old = !hit && !hs && age != null && age > 24;
+  const el = $('#stamp');
+  el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || old);
   if (hit) { el.textContent = `⚠️ ${hit.label}`; el.setAttribute('aria-label', `${hit.event}. Open today’s conditions.`); }
+  else if (hs) { el.textContent = `🌀 ${stormTitle(hs)}${hs.kt != null ? ` · ${hs.kt} kt` : ''}`; el.setAttribute('aria-label', `${stormLine(hs)}. Open today’s conditions.`); }
   else if (old) { el.textContent = `⚠️ Chart is ${ageWords(age)} old`; el.setAttribute('aria-label', `The chart is ${ageWords(age)} old. Open today’s conditions for why.`); }
   else { if (stampTxt) el.textContent = stampTxt; el.setAttribute('aria-label', 'Today’s conditions'); }
   renderHeads();
@@ -2774,10 +2867,10 @@ function paintStamp() {
 function renderAlerts() {
   const now = Date.now(), list = ALERTS.filter(a => a.ends > now).sort((a, b) => mineAlert(b) - mineAlert(a) || b.rank - a.rank || a.onset - b.onset);
   const when = a => a.onset > now + 60e3 ? `from ${fmtStamp.format(a.onset)} to ${fmtStamp.format(a.ends)}` : `until ${fmtStamp.format(a.ends)}`;
-  $('#alertBox').innerHTML = list.slice(0, 6).map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong>⚠️ ${esc(a.event)}</strong> <span class="when">${esc(when(a))}</span>
+  $('#alertBox').innerHTML = stormsHtml() + list.slice(0, 6).map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong>⚠️ ${esc(a.event)}</strong> <span class="when">${esc(when(a))}</span>
     <br><span class="where">${esc(a.zones.map(z => MZ[z]).join('; '))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join('')
     + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="https://forecast.weather.gov/shmrn.php?mz=${portZones()[0].toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
-  $('#alertBox').hidden = !list.length;
+  $('#alertBox').hidden = !list.length && !STORMS.length;
   paintStamp();
 }
 
@@ -2900,20 +2993,23 @@ function wxLuts() {   // a 256-step color table and a matching CSS bar for the l
 }
 wxLuts();
 const WNB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
-function wF(k, f) {   // field k at frame f, decoded once: 255 = no value
-  const key = k + f; let a = W.cache[key]; if (a) return a;
-  const s = W[k][f]; a = new Uint8Array(s.length);
+// The file holds two grids: W, every 1/8° over the chart (NWS), and W.far, every 1/4° from 30° N down past Cabo (wind.py: the
+// NWS's offshore grids, which in Mexican waters are the National Hurricane Center's). Each function takes the grid (W unless
+// given); W.far keeps its own frame times, matched to W's by farF.
+function wF(k, f, g = W) {   // field k at frame f, decoded once: 255 = no value
+  const key = k + f; let a = g.cache[key]; if (a) return a;
+  const s = g[k][f]; a = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 128 ? WCH[c] : 255; }
   if (k !== 'x') {   // one grid cell of reach past the forecast's edge (the nearest cell's value), so the color doesn't stop short of the beach
-    const nx = W.nx, ny = W.ny, b = a.slice();
+    const nx = g.nx, ny = g.ny, b = a.slice();
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const q = j * nx + i; if (b[q] !== 255) continue;
       for (const [dx, dy] of WNB) { const x = i + dx, y = j + dy; if (x < 0 || y < 0 || x >= nx || y >= ny) continue; const v = b[y * nx + x]; if (v !== 255) { a[q] = v; break; } } }
   }
-  return (W.cache[key] = a);
+  return (g.cache[key] = a);
 }
-function wS(a, x, y) {   // bilinear at grid position x, y (columns from the west, rows from the south), skipping empty points
-  if (!(x >= 0 && y >= 0 && x <= W.nx - 1 && y <= W.ny - 1)) return null;
-  const nx = W.nx, i = Math.min(x | 0, nx - 2), j = Math.min(y | 0, W.ny - 2), fx = x - i, fy = y - j, k = j * nx + i;
+function wS(a, x, y, g = W) {   // bilinear at grid position x, y (columns from the west, rows from the south), skipping empty points
+  if (!(x >= 0 && y >= 0 && x <= g.nx - 1 && y <= g.ny - 1)) return null;
+  const nx = g.nx, i = Math.min(x | 0, nx - 2), j = Math.min(y | 0, g.ny - 2), fx = x - i, fy = y - j, k = j * nx + i;
   const v00 = a[k], v10 = a[k + 1], v01 = a[k + nx], v11 = a[k + nx + 1]; let s = 0, w = 0, ww;
   if (v00 !== 255) { ww = (1 - fx) * (1 - fy); s += v00 * ww; w += ww; }
   if (v10 !== 255) { ww = fx * (1 - fy); s += v10 * ww; w += ww; }
@@ -2921,9 +3017,9 @@ function wS(a, x, y) {   // bilinear at grid position x, y (columns from the wes
   if (v11 !== 255) { ww = fx * fy; s += v11 * ww; w += ww; }
   return w > .3 ? s / w : null;
 }
-function wxVec(f, x, y) {   // wind as a vector (knots toward east and north), averaged so direction swings don't cancel speed
-  if (!(x >= 0 && y >= 0 && x <= W.nx - 1 && y <= W.ny - 1)) return null;
-  const SS = wF('s', f), DD = wF('d', f), nx = W.nx, i = Math.min(x | 0, nx - 2), j = Math.min(y | 0, W.ny - 2), fx = x - i, fy = y - j, k = j * nx + i;
+function wxVec(f, x, y, g = W) {   // wind as a vector (knots toward east and north), averaged so direction swings don't cancel speed
+  if (!(x >= 0 && y >= 0 && x <= g.nx - 1 && y <= g.ny - 1)) return null;
+  const SS = wF('s', f, g), DD = wF('d', f, g), nx = g.nx, i = Math.min(x | 0, nx - 2), j = Math.min(y | 0, g.ny - 2), fx = x - i, fy = y - j, k = j * nx + i;
   let u = 0, v = 0, sp = 0, w = 0;
   for (const [kk, ww] of [[k, (1 - fx) * (1 - fy)], [k + 1, fx * (1 - fy)], [k + nx, (1 - fx) * fy], [k + nx + 1, fx * fy]]) {
     const s = SS[kk], d = DD[kk]; if (s === 255 || d === 255 || ww <= 0) continue;
@@ -2931,16 +3027,24 @@ function wxVec(f, x, y) {   // wind as a vector (knots toward east and north), a
   }
   return w > .3 ? { u: u / w, v: v / w, kt: sp / w } : null;
 }
-const wxXY = (lat, lon) => [(lon - W.lon0) / W.res, (lat - W.lat0) / W.res];
+const wxXY = (lat, lon, g = W) => [(lon - g.lon0) / g.res, (lat - g.lat0) / g.res];
+// the Baja grid's frame for W's frame f: the same hour (within 2), or -1
+function farF(f) {
+  const F = W && W.far; if (!F || !F.T || W.T[f] == null) return -1; const t = W.T[f]; let b = -1, d = 72e5;
+  for (let i = 0; i < F.T.length; i++) { const e = Math.abs(F.T[i] - t); if (e <= d) { d = e; b = i; } }
+  return b;
+}
 function wxPoint(ll, f) {   // everything the forecast has for one place and time
   if (!W) return null;
-  const [x, y] = wxXY(ll.lat, ll.lng), vec = wxVec(f, x, y); if (!vec) return null;
-  const g = wS(wF('g', f), x, y), w = wS(wF('w', f), x, y), r = wS(wF('r', f), x, y);
-  const xi = Math.round(x), yi = Math.round(y), xc = wF('x', f)[yi * W.nx + xi], code = xc === 255 || xc == null ? 0 : xc;
-  const pv = W.p && w != null ? wS(wF('p', f), x, y) : null, qc = W.q && w != null ? wF('q', f)[yi * W.nx + xi] : 255;   // wave period and direction (WaveWatch III)
-  return { kt: vec.kt, dir: (Math.atan2(vec.u, vec.v) * 180 / Math.PI + 540) % 360, gust: g, seas: w == null ? null : w * WSC.w,
+  let g = W, ff = f, [x, y] = wxXY(ll.lat, ll.lng), vec = wxVec(f, x, y);
+  if (!vec && W.far) { ff = farF(f); if (ff < 0) return null; g = W.far; [x, y] = wxXY(ll.lat, ll.lng, g); vec = wxVec(ff, x, y, g); }   // Baja
+  if (!vec) return null;
+  const gu = wS(wF('g', ff, g), x, y, g), w = wS(wF('w', ff, g), x, y, g), r = g.r ? wS(wF('r', ff, g), x, y, g) : null;
+  const xi = Math.round(x), yi = Math.round(y), xc = g.x ? wF('x', ff, g)[yi * g.nx + xi] : 255, code = xc === 255 || xc == null ? 0 : xc;
+  const pv = g.p && w != null ? wS(wF('p', ff, g), x, y, g) : null, qc = g.q && w != null ? wF('q', ff, g)[yi * g.nx + xi] : 255;   // wave period and direction (WaveWatch III)
+  return { kt: vec.kt, dir: (Math.atan2(vec.u, vec.v) * 180 / Math.PI + 540) % 360, gust: gu, seas: w == null ? null : w * WSC.w,
     per: pv == null ? null : pv * WSC.p, pdir: qc === 255 || qc == null ? null : qc * WSC.q,
-    rain: r == null ? null : Math.round(r * WSC.r / 10) * 10, fog: code & 3, storm: !!(code & 4) };
+    rain: r == null ? null : Math.round(r * WSC.r / 10) * 10, fog: code & 3, storm: !!(code & 4), far: g !== W };
 }
 // "4 ft at 9 s from W": height from the NWS, period and direction from the wave model; short steep seas get a word of warning
 function seasTxt(p, withFt = true) {
@@ -2953,10 +3057,17 @@ const wxFrame = () => !W ? 0 : wxF == null ? wxNowIdx() : Math.min(wxF, W.t.leng
 const wxLiveOn = () => S.wind || (S.mode === 'wind' && wxF == null);
 const wxWhen = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${WEEKDAY[new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 12)).getUTCDay()]} ${(h % 12) || 12} ${h < 12 ? 'AM' : 'PM'}`; };
 const mercLat = (py, n) => Math.atan(Math.sinh(Math.PI * (1 - 2 * py / n))) * 180 / Math.PI, mercLon = (px, n) => px / n * 360 - 180;
+function wxGrid(lat, lon, f) {   // the grid with a wind forecast here at W's frame f: { g, ff (its frame), x, y }, or null
+  let [x, y] = wxXY(lat, lon); if (wxVec(f, x, y)) return { g: W, ff: f, x, y };
+  const F = W.far, ff = F ? farF(f) : -1; if (ff < 0) return null;
+  [x, y] = wxXY(lat, lon, F); return wxVec(ff, x, y, F) ? { g: F, ff, x, y } : null;
+}
 function wxMask(lat, lon) {   // 1 over water, 0 on land: the app's depth grid where it reaches, else where the NWS forecasts waves
   const dm = depth ? depth(lat, lon) : null;
   if (dm != null) return dm >= .5 ? 1 : dm > 0 ? dm * 2 : 0;
+  if (BT && lat < BT.top && lat >= BT.lat0 && lon >= BT.lon0 && lon <= BT.east) return BT.f(lat, lon) != null ? 1 : 0;   // Baja: NASA's map knows water from land every 2 miles
   const [x, y] = wxXY(lat, lon), f = wS(W.wet, x, y);
+  if ((f == null || f < .7) && W.far) { const [x2, y2] = wxXY(lat, lon, W.far), f2 = wS(W.far.wet, x2, y2, W.far); if (f2 != null && f2 > (f || 0)) return Math.max(0, Math.min(1, (f2 - .3) / .4)); }
   return f == null ? 0 : Math.max(0, Math.min(1, (f - .3) / .4));
 }
 function wArrow(ctx, x, y, u, v, kt) {   // white wind arrow with a dark edge, longer for stronger wind
@@ -2997,9 +3108,12 @@ function paintWind(t, c) {
     wxMasks.set(mk, m); if (wxMasks.size > 400) wxMasks.delete(wxMasks.keys().next().value);
   }
   let some = false;
+  const FG = W.far, fr = FG && FG[V.k] ? farF(f) : -1, fa = fr >= 0 ? wF(V.k, fr, FG) : null;   // Baja's grid fills in where the chart's has nothing
   for (let r = 0; r < WXM; r++) {   // the forecast at the lattice points (NaN where there's none)
-    const y = (mercLat(oy + r * st, n) - W.lat0) / W.res;
-    for (let q = 0; q < WXM; q++) { const k = r * WXM + q, v = m[k] ? wS(a, (mercLon(ox + q * st, n) - W.lon0) / W.res, y) : null; wxVal[k] = v == null ? NaN : v * sc; if (v != null) some = true; }
+    const lat = mercLat(oy + r * st, n), y = (lat - W.lat0) / W.res, y2 = fa ? (lat - FG.lat0) / FG.res : 0;
+    for (let q = 0; q < WXM; q++) { const k = r * WXM + q; let v = null;
+      if (m[k]) { const lon = mercLon(ox + q * st, n); v = wS(a, (lon - W.lon0) / W.res, y); if (v == null && fa) v = wS(fa, (lon - FG.lon0) / FG.res, y2, FG); }
+      wxVal[k] = v == null ? NaN : v * sc; if (v != null) some = true; }
   }
   if (some) {
     const Wd = t.width, img = ctx.createImageData(Wd, Wd), px = img.data, lut = V.lut, alut = V.alut, kx = WXN / Wd, top = 255 / V.top;
@@ -3025,10 +3139,10 @@ function paintWind(t, c) {
     const st = (Math.round(gy / sp) & 1) ? sp / 2 : 0;   // every other row shifted half a step
     for (let gx = Math.floor((ox - mg - st) / sp) * sp + st; gx <= ox + 256 + mg; gx += sp) {
       const lat = mercLat(gy, n), lon = mercLon(gx, n); if (wxMask(lat, lon) < .5) continue;
-      const [x, y] = wxXY(lat, lon);
-      if (arrows) { const vec = wxVec(f, x, y); if (!vec) continue; const g = V.k === 'g' ? wS(a, x, y) : null; wArrow(ctx, gx - ox, gy - oy, vec.u, vec.v, g != null ? g : vec.kt); continue; }
-      const v = wS(a, x, y); if (v == null) continue; const val = v * sc;
-      if (V.k === 'w') { const pp = W.p ? wS(wF('p', f), x, y) : null, xi = Math.round(x), yi = Math.round(y), qc = W.q ? wF('q', f)[yi * W.nx + xi] : 255;
+      const h = wxGrid(lat, lon, f); if (!h) continue; const { g, ff, x, y } = h;
+      if (arrows) { const vec = wxVec(ff, x, y, g), gu = V.k === 'g' ? wS(wF('g', ff, g), x, y, g) : null; wArrow(ctx, gx - ox, gy - oy, vec.u, vec.v, gu != null ? gu : vec.kt); continue; }
+      if (!g[V.k]) continue; const v = wS(wF(V.k, ff, g), x, y, g); if (v == null) continue; const val = v * sc;
+      if (V.k === 'w') { const pp = g.p ? wS(wF('p', ff, g), x, y, g) : null, xi = Math.round(x), yi = Math.round(y), qc = g.q ? wF('q', ff, g)[yi * g.nx + xi] : 255;
         wLabel(ctx, gx - ox, gy - oy, pp == null ? `${Math.round(val)}′` : `${Math.round(val)}′ ${Math.round(pp * WSC.p)}s`);
         if (qc !== 255 && qc != null) wTick(ctx, gx - ox, gy - oy - 17, qc * WSC.q); }
       else if (val >= 15) wLabel(ctx, gx - ox, gy - oy, `${Math.round(val / 10) * 10}%`);
@@ -3047,8 +3161,10 @@ async function loadWind() {   // true when there's a forecast to show
   let w;
   try { w = await fetch('data/wind.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return !!W; }
   if (!w || !w.t || !w.t.length || !w.s || (W && W.built === w.built)) return !!W;
-  w.cache = {}; w.T = w.t.map(s => Date.parse(s)); W = w;
-  const ws = w.w[0]; W.wet = new Uint8Array(ws.length); for (let i = 0; i < ws.length; i++) { const c = ws.charCodeAt(i); W.wet[i] = c < 128 && WCH[c] !== 255 ? 1 : 0; }   // where the NWS forecasts waves, before any reach is added
+  const wetOf = s => { const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 128 && WCH[c] !== 255 ? 1 : 0; } return a; };   // where the NWS forecasts waves, before any reach is added
+  w.cache = {}; w.T = w.t.map(s => Date.parse(s)); W = w; W.wet = wetOf(w.w[0]);
+  const F = w.far; if (F && !(Array.isArray(F.t) && F.t.length && Array.isArray(F.s) && Array.isArray(F.w) && F.w[0] && F.w[0].length === F.nx * F.ny)) delete w.far;   // Baja's grid (wind.py "far"), if whole
+  else if (F) { F.cache = {}; F.T = F.t.map(s => Date.parse(s)); F.wet = wetOf(F.w[0]); }
   wxMasks.clear(); if (wxF != null && wxF >= W.t.length) wxF = null;
   if (S.mode === 'wind') { windL.repaint(); wxUI(); legend(); hud(); }
   planDaysUI(); upUI(); if (S.mode === 'temps' && D) dayUI();
@@ -3135,7 +3251,7 @@ function wxRow(ll) {
   const fogTxt = ['', 'patchy fog', 'areas of fog', 'widespread fog'][p.fog];
   return `${p.kt < 1 ? '<strong>Calm</strong>' : `<b class="${wcls(p.kt)} wxbig">${windArrow(p.dir)}${Math.round(p.kt)} kn</b> from ${fromDir(p.dir)}`}${p.gust != null && p.gust > p.kt + 2 ? `, gusts ${Math.round(p.gust)}` : ''}`
     + `${p.seas != null ? ` · seas ${seasTxt(p)}` : ''}${p.rain != null && p.rain >= 20 ? ` · ☔ ${p.rain}% rain` : ''}${fogTxt ? ` · 🌫 ${fogTxt}` : ''}${p.storm ? ' · ⚡ thunderstorms possible' : ''}`
-    + `<br><span class="fine">NWS forecast for ${esc(wxWhen(W.T[f]))}${f === wxNowIdx() ? ' (now)' : ''}${p.per != null ? '; wave period and direction from NOAA’s WaveWatch III model' : ''}</span>`;
+    + `<br><span class="fine">${p.far ? 'NWS offshore forecast (the National Hurricane Center’s, south of the border; every 15 nm)' : 'NWS forecast'} for ${esc(wxWhen(W.T[f]))}${f === wxNowIdx() ? ' (now)' : ''}${p.per != null ? '; wave period and direction from NOAA’s WaveWatch III model' : ''}</span>`;
 }
 function wxHud(ll) {   // the crosshair box in Wind view: the forecast you picked, big, then the rest of the weather there
   if (!W) return null;
@@ -3346,7 +3462,10 @@ const TIDE_ST = [['9410580', 'Newport Bay Entrance', 33.6033, -117.883], ['TWC04
   ['TWC0413', 'Quivira Basin, Mission Bay', 32.7667, -117.2333], ['TWC0405', 'Point Loma', 32.6667, -117.2333], ['9410120', 'Imperial Beach', 32.5783, -117.135],
   ['9410079', 'Avalon, Catalina', 33.345, -118.325], ['9410092', 'Catalina Harbor', 33.4317, -118.503], ['9410032', 'Wilson Cove, San Clemente Island', 33.005, -118.557],
   ['TWC0463', 'Santa Barbara Island', 33.4833, -119.0333], ['9410068', 'San Nicolas Island', 33.2667, -119.497], ['9410660', 'Los Angeles Outer Harbor', 33.72, -118.272],
-  ['TWC0403', 'Ensenada, Todos Santos Bay', 31.85, -116.6333]];
+  ['TWC0403', 'Ensenada, Todos Santos Bay', 31.85, -116.6333],
+  // Baja (v0.16): NOAA's prediction stations down there. None at Cabo, Cedros or Turtle Bay: a catch over 75 nm from every station gets no tide
+  ['TWC0401', 'Isla Guadalupe', 28.8833, -116.3], ['TWC0399', 'San Carlos, Bahía Magdalena', 24.7833, -112.1167], ['TWC0397', 'La Paz', 24.167, -110.35],
+  ['TWC0389', 'Puerto Peñasco', 31.3, -113.55], ['9507601', 'Guaymas', 27.9217, -110.9083], ['TWC0387', 'Topolobampo', 25.6, -109.05]];
 const nearestTide = (lat, lon) => { let b = null; for (const s of TIDE_ST) { const d = map.distance([lat, lon], [s[2], s[3]]); if (!b || d < b.d) b = { id: s[0], name: s[1], d }; } return b; };
 const tideMem = {}, tideBusy = {};
 async function tideEvents(id, when) {   // hi/lo events [utc ms, ft, isHigh] from the day before `when` through about 3 days after
@@ -3374,7 +3493,7 @@ async function tideLoad(id, when, begin, key) {
   return (tideMem[key] = ev);
 }
 async function tideAt(lat, lon, when) {
-  const st = nearestTide(lat, lon); if (!st) return null;
+  const st = nearestTide(lat, lon); if (!st || st.d > 75 * 1852) return null;   // (another coast's tide would be wrong, not rough)
   // privacy: if this station's table isn't saved yet, load every station's table at once, so no request points at where you are
   const p = laParts(new Date(when - 864e5)), key = `tg.${st.id}.${p.year}${p.month}${p.day}`;
   if (!tideMem[key] && !store.get(key, null)) await Promise.all(TIDE_ST.map(s => tideEvents(s[0], when).catch(() => null)));
@@ -3485,7 +3604,7 @@ async function captureConditions(ll, when) {
   if (live) {   // satellite, radar and buoy readings only describe "now", so they're saved for catches logged within 6 hours
     const tt = todayTemp(), t = tt ? tt(ll.lat, ll.lng) : null; if (t != null) c.sst = { f: +t.toFixed(1), day: D && D.stats.fromSharp };
     const ch = chlNow ? chlNow(ll.lat, ll.lng) : null; if (ch != null) c.chl = { mg: +(10 ** ch).toFixed(2) };
-    const cn = C ? curDesc(curAt(ll.lat, ll.lng, 'now')) : null; if (cn) { c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: C.G[0].nowEnd }; if (cn.model) c.cur.model = true; }
+    const cn = C || BC ? curDesc(curAt(ll.lat, ll.lng, 'now')) : null; if (cn) { c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: cn.baja || !C ? new Date(Math.round(Date.now() / 36e5) * 36e5).toISOString().slice(0, 16) + 'Z' : C.G[0].nowEnd }; if (cn.model) c.cur.model = true; if (cn.baja) c.cur.src = 'navy'; }
     const wv = nearestObs(ll, 'waveFt'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0) };
     const wd = nearestObs(ll, 'windKn'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0) };
     const bw = nearestObs(ll, 'waterF'); if (bw) c.buoy = { f: bw.waterF, at: bw.name, nm: +bw.nm.toFixed(0) };
@@ -3996,7 +4115,7 @@ async function importGpx(file) {
   let nm = 0, nr = 0, nt = 0, far = 0, dup = 0;
   for (const w of [...doc.getElementsByTagName('wpt')].slice(0, 5000)) {
     const lat = num(w.getAttribute('lat')), lon = num(w.getAttribute('lon')); if (!ok(lat, lon)) continue;
-    if (lat < 31.5 || lat > 34.5 || lon < -121 || lon > -116.4) far++;
+    if (!inBox(lat, lon)) far++;
     const la = +lat.toFixed(6), lo = +lon.toFixed(6); if (marks.some(m => m.lat === la && m.lon === lo)) { dup++; continue; }
     const sym = `${txt(w, 'sym')} ${txt(w, 'type')}`.toLowerCase(), note = (txt2(w, 'desc') || txt2(w, 'cmt')).replace(/\s+/g, ' ');
     const type = /bottom note/.test(sym) ? 'bottom' : /wreck/.test(sym) ? 'wreck' : /danger|hazard|obstruct/.test(sym) ? 'hazard' : /reef|rock/.test(sym) ? 'reef' : /kelp/.test(sym) ? 'kelp' : /bait/.test(sym) ? 'bait' : /fish/.test(sym) ? 'fish' : 'pin';
@@ -4019,7 +4138,7 @@ async function importGpx(file) {
   const got = nm + nr + nt;
   toast(got ? `Added ${nOf(nm, 'spot', 'spots')}${nr ? `, ${nOf(nr, 'route', 'routes')}` : ''}${nt ? `, ${nOf(nt, 'track', 'tracks')}` : ''} from ${from}${dup ? ` (${dup} already here)` : ''}${far ? `. ${far} ${far === 1 ? 'is' : 'are'} outside the app’s area, saved anyway` : ''}.`
     : dup ? `Those ${nOf(dup, 'spot is', 'spots are')} already here.` : 'No spots, routes or tracks in that file.', 6000);
-  if (nm) fitTo(marks.slice(-nm).filter(m => m.lat > 27 && m.lat < 35.5 && m.lon > -123.5 && m.lon < -113.5).map(m => [m.lat, m.lon]));
+  if (nm) fitTo(marks.slice(-nm).filter(m => inBox(m.lat, m.lon)).map(m => [m.lat, m.lon]));
   return got;
 }
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -4048,6 +4167,87 @@ function inMexico(ll) {   // south of the treaty line, which runs east to west f
   for (let k = 0; k < b.length - 1; k++) { const [la1, lo1] = b[k], [la2, lo2] = b[k + 1];
     if (ll.lng <= lo1 && ll.lng >= lo2) return ll.lat < la1 + (ll.lng - lo1) / (lo2 - lo1) * (la2 - la1); }
   return ll.lat < b[b.length - 1][0];
+}
+
+// ---------- Baja to Cabo (data/baja.json, pipeline/baja.py): loaded the first time the map goes south of Ensenada ----------
+// What's there: NASA's satellite temperature map (MUR, a day behind, no buoys to check it), its breaks, degree lines and
+// coastline, and the Navy model's drift. Wind and seas ride in wind.json (W.far); hurricanes in storms.json (below).
+const ringBox = r => { let s = 90, n = -90, w = 180, e = -180; for (const q of r) { if (q[1] < s) s = q[1]; if (q[1] > n) n = q[1]; if (q[0] < w) w = q[0]; if (q[0] > e) e = q[0]; } return [s, n, w, e]; };
+function setBaja(b) {
+  BJ = null; BT = null; BC = null; if (!b || b.v !== 1) return;
+  try {
+    if (b.t && typeof b.t.temp === 'string') { const t = b.t, arr = unpack(t.temp);
+      if (arr.length === t.nx * t.ny) { BT = { ...t, top: t.lat0 + t.res * (t.ny - 1), east: t.lon0 + t.res * (t.nx - 1), rings: (t.land || []).map(r => ({ r, bb: ringBox(r) })) }; BT.f = sampler(arr, 100, -9000, BT); } }
+    if (b.c && typeof b.c.u === 'string') { const c = b.c, U = unpack(c.u), V = unpack(c.v);
+      if (c.n >= 2 && U.length === c.n * c.nx * c.ny && V.length === U.length) BC = { ...c, U, V }; }
+    BJ = b;
+  } catch (e) { BT = null; BC = null; }
+}
+const bajaWanted = () => { const b = map.getBounds(); return b.getSouth() < 31.3 || (b.getEast() > -115.6 && b.getSouth() < 32); };   // the screen reaches south of about Ensenada, or the Sea of Cortez
+let bjFail = 0;
+function loadBaja(force = false) {
+  if (bjP && !force) return bjP;
+  bjP = fetch('data/baja.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(b => { if (b && (!BJ || b.built !== BJ.built)) { setBaja(b); bajaRedraw(); } return BJ; })
+    .catch(() => { bjP = null; bjFail = Date.now(); return BJ; });   // offline or not built: try again in a few minutes
+  return bjP;
+}
+function bajaRedraw() {   // everything Baja adds to: temps, lines, the color scale, current arrows, the wind map's coastline
+  wxMasks.clear(); if (D) { buildLines(); computeRange(); water.redraw(); if (S.mode === 'temps') dayUI(); }
+  if (map.hasLayer(curL)) curL.redraw(); else if (curShown() !== 'off') apply();   // (with no radar file, the arrows' layer waits for Baja's)
+  if (S.mode === 'wind' && W) windL.repaint(); legend();
+}
+// NOAA's charts and the U.S. aerial photos stop at the border: said once, the first time the map is well into Mexico in a view that uses them
+let mxNoted = false;
+function mexNote() {
+  if (mxNoted || !(S.mode === 'chart' || (S.mode === 'sat' && !CFG.esriKey))) return;
+  const c = map.getCenter(); if (c.lat > 31.9 || !inMexico(c)) return;
+  mxNoted = true;
+  toast(S.mode === 'sat' ? 'The aerial photos stop at the border: down here the Satellite view has the seafloor relief only.' : 'NOAA’s charts stop at the border: down here you see the seafloor relief, not a nautical chart. Navigate with your plotter’s Mexican charts.', 7000, 'under');
+}
+let tbBaja = false;
+map.on('moveend', () => { if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) loadBaja(); mexNote(); if (STORMS.length) paintStamp();
+  if (S.mode === 'temps' && bajaView() !== tbBaja) dayUI(); });   // the Temps bar's source line follows the map across the border
+
+// ---------- hurricanes: the National Hurricane Center's active storms in the eastern Pacific (data/storms.json, pipeline/storms.py) ----------
+// On the map whenever one is within about 900 nm of the app's waters: where it is, its forecast track and the cone of
+// uncertainty. Within 400 nm of what's on screen it takes the header; Today lists each one with a link to NHC's advisory.
+let STORMS = [];
+const stormL = L.layerGroup().addTo(map);
+const nmToArea = (lat, lon) => { const b = L.latLngBounds(CFG.bounds); return map.distance([lat, lon], [Math.max(b.getSouth(), Math.min(b.getNorth(), lat)), Math.max(b.getWest(), Math.min(b.getEast(), lon))]) / 1852; };
+const stormPts = x => [[x.lat, x.lon], ...(x.track || []).map(q => [q.lat, q.lon])];
+async function loadStorms() {
+  let d;
+  try { d = await fetch('data/storms.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null); } catch (e) { return; }   // offline: keep what's showing
+  const fresh = d && d.v === 1 && Array.isArray(d.storms) && Date.now() - Date.parse(String(d.built).replace('Z', ':00Z')) < 12 * 36e5;   // an old warning isn't shown as if it were current
+  STORMS = fresh ? d.storms.filter(x => Number.isFinite(x.lat) && Number.isFinite(x.lon) && Math.min(...stormPts(x).map(p => nmToArea(p[0], p[1]))) < 900) : [];
+  drawStorms(); renderAlerts();
+}
+const stormTitle = x => `${x.kind || 'Tropical cyclone'} ${x.name || ''}`.trim();
+const stormLine = x => `${stormTitle(x)}: ${x.kt != null ? `${x.kt} kt winds` : 'strength unknown'}${x.dir != null && x.mph != null ? `, moving ${compassTo(x.dir)} at ${Math.round(x.mph * .869)} kn` : ''}`;   // (NHC gives the way it's moving, in mph)
+const compassTo = d => ['north', 'north-northeast', 'northeast', 'east-northeast', 'east', 'east-southeast', 'southeast', 'south-southeast', 'south', 'south-southwest', 'southwest', 'west-southwest', 'west', 'west-northwest', 'northwest', 'north-northwest'][Math.round(d / 22.5) % 16];
+function drawStorms() {
+  stormL.clearLayers();
+  for (const x of STORMS) {
+    if (Array.isArray(x.cone) && x.cone.length > 2) stormL.addLayer(L.polygon(x.cone, { pane: 'lines', color: '#ffffff', weight: 2, dashArray: '6 5', fillColor: '#ffffff', fillOpacity: .16, interactive: false }));
+    const tr = stormPts(x);
+    if (tr.length > 1) { stormL.addLayer(L.polyline(tr, { pane: 'lines', color: '#0b2239', weight: 5, opacity: .8, interactive: false })); stormL.addLayer(L.polyline(tr, { pane: 'lines', color: '#ff4d4d', weight: 2.4, dashArray: '8 6', interactive: false })); }
+    for (const q of x.track || []) stormL.addLayer(L.circleMarker([q.lat, q.lon], { pane: 'marks', radius: 5, color: '#0b2239', weight: 2, fillColor: q.kt >= 64 ? '#ff4d4d' : '#ffb020', fillOpacity: 1 })
+      .bindTooltip(esc(`${q.t || ''}${q.kt != null ? ` · ${q.kt} kt` : ''}`), { className: 'lbl', direction: 'right', offset: [7, 0] }));
+    const m = L.marker([x.lat, x.lon], { pane: 'marks', keyboard: false, title: stormTitle(x), icon: L.divIcon({ className: '', html: `<div class="stormtag">🌀 ${esc(stormTitle(x))}${x.kt != null ? ` · ${x.kt} kt` : ''}</div>`, iconSize: [0, 0] }) });
+    m.on('click', e => { L.DomEvent.stopPropagation(e); toast(`${stormLine(x)}. Dashed line: NHC's forecast track; white area: the cone its center will likely stay in. Today has the advisory link.`, 8000); });
+    stormL.addLayer(m);
+  }
+}
+function stormHit() {   // the nearest storm within 400 nm of the middle of the screen (where it is now or will be), or null
+  const c = map.getCenter(); let best = null;
+  for (const x of STORMS) { const d = Math.min(...stormPts(x).map(p => map.distance(c, p) / 1852)); if (d < 400 && (!best || d < best.d)) best = { x, d }; }
+  return best && best.x;
+}
+const stormConeAt = ll => STORMS.find(   // (inRing: the MPA section's, [lat, lon] rings)
+  x => Array.isArray(x.cone) && x.cone.length > 2 && inRing(x.cone, ll.lat, ll.lng));
+function stormsHtml() {   // Today: each storm near the app's waters, with NHC's advisory
+  return STORMS.map(x => `<div class="al warn"><strong>🌀 ${esc(stormTitle(x))}</strong> <span class="when">${x.updated ? esc(fmtStamp.format(new Date(x.updated))) : ''}</span><br>${esc(stormLine(x))}, ${Math.round(nmToArea(x.lat, x.lon)) < 5 ? 'inside the map’s waters' : `${Math.round(nmToArea(x.lat, x.lon))} nm from the map’s waters`}.${x.mb ? ` Pressure ${x.mb} mb.` : ''}<br><a href="${esc(/^https:\/\/www\.nhc\.noaa\.gov\//.test(x.link || '') ? x.link : 'https://www.nhc.noaa.gov/')}" target="_blank" rel="noopener noreferrer">NHC’s advisory</a> · the map shows its forecast track and cone.</div>`).join('');
 }
 
 // ---------- charted structure (data/structure.json: wrecks, reefs, rocks, bottom samples) and MPAs (data/mpa.json) ----------
@@ -4611,11 +4811,13 @@ function dayUI() {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
     $('#dayPlay').textContent = playT ? '⏸' : '▶'; $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
-    $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ' (newest)' : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.`;
+    $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ' (newest)' : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
   } else {
     const u = upNow(), upS = !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
     $('#tbNote').textContent = `${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}Satellites${st.fromSharp ? ` (sharpest ${lab(st.fromSharp)})` : ''} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; usually within ${(+st.loo).toFixed(1)}°F` : ''}.`;
-    $('#tbNote').classList.toggle('upw', upS);
+    tbBaja = bajaView();   // (the map's moveend asks again, so the line follows the map across the border)
+    if (tbBaja) $('#tbNote').textContent = `Baja: NASA’s satellite blend (MUR) for ${lab(BT.day)}, a day behind, with no buoys down here to check it${BT.tie ? '; near the border it’s eased to meet the chart' : ''}.`;
+    $('#tbNote').classList.toggle('upw', upS && !bajaView());
   }
   const hd = headsList(), warn = hd.length > 0 && !chl;   // something is older than it should be: say that first, in full
   if (chl || sat || warn) $('#tbNote').classList.remove('upw');
@@ -4641,7 +4843,7 @@ $('#dayPlay').onclick = async () => {
 new MutationObserver(() => dayUI()).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
 
 // ---------- spots: one-tap save, paste or import, share by link ----------
-const inBox = (la, lo) => la >= 27 && la <= 35.5 && lo >= -123.5 && lo <= -113.5;   // southern California and northern Baja
+const inBox = (la, lo) => la >= 21.5 && la <= 35.5 && lo >= -123.5 && lo <= -108.5;   // southern California and Baja, to Cabo and the East Cape
 let spotLL = null, spotType = 'pin', pendingShare = null;
 async function saveSpotHere() {
   let ll, how;
@@ -4674,7 +4876,7 @@ $('#btnSpot').onclick = saveSpotHere;
 $('#mineSave').onclick = () => { sheet(false); saveSpotHere(); };
 
 // paste parser: one spot per line, any common format; words around the numbers become the name
-const LATR = v => v >= 27 && v < 36, LONR = v => v >= 113 && v < 124, MIN = v => v >= 0 && v < 60;
+const LATR = v => v >= 21 && v < 36, LONR = v => v >= 108 && v < 124, MIN = v => v >= 0 && v < 60;
 function parseLine(line) {
   const nums = [...line.matchAll(/[-+]?\d+(?:\.\d+)?/g)].map(m => ({ v: Math.abs(parseFloat(m[0])), dec: m[0].includes('.'), i: m.index, j: m.index + m[0].length }));
   const isInt = n => !n.dec;
@@ -5314,13 +5516,13 @@ async function load() {
   try {
     const [a, b] = await Promise.all([fetch('data/app.json', { cache: 'no-cache' }).then(r => r.json()), fetch('data/spots.json').then(r => r.json())]);
     D = a; SP = b; G = D.grid;
-    temp = sampler(unpack(D.temp), 100); depth = sampler(unpack(D.depth), 1, -1);
+    temp = withBaja(sampler(unpack(D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); }
     if (S.port >= SP.ports.length) S.port = 0;
     const opts = SP.ports.map((p, i) => `<option value="${i}">${esc(p.n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
+    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1';
   } catch (e) {
     console.error(e); $('#stamp').textContent = 'Couldn’t load today’s data';
@@ -5340,12 +5542,12 @@ async function refreshData() {
     const a = await r.json();
     if (a && D && a.built !== D.built) {
       if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null;   // a new build: back to today, history reloads on demand
-      D = a; G = D.grid; temp = sampler(unpack(D.temp), 100); depth = sampler(unpack(D.depth), 1, -1);
+      D = a; G = D.grid; temp = withBaja(sampler(unpack(D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); }
       buildLines(); buildMarkers(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend(); fresh = true;
     }
   } catch (e) { ok = false; /* offline: keep what we have */ }
-  await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings()]);
+  await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null]);
   return { fresh, ok };
 }
 // ↻ Refresh: everything new, right now. Home-screen apps have no reload button, and boats come back into signal after hours away.
@@ -5488,6 +5690,8 @@ checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crew
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
 try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
-  plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)) }; } catch (e) { /* private mode */ }   // tests only: a look inside
+  plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
+  temp: (la, lo) => (temp ? temp(la, lo) : null), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
+  get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();

@@ -406,6 +406,10 @@ details.more summary::-webkit-details-marker { display: none; }
 /* v0.5 Mexico */
 .borderlbl { display: inline-block; font: 800 11.5px/1 system-ui, sans-serif; color: #7c2d12; background: rgba(255, 255, 255, .9); border: 1.5px solid #b45309; border-radius: 7px; padding: 3px 7px; white-space: nowrap; }
 .mxrow { margin: 6px 0 4px; padding: 7px 10px; border-radius: 10px; background: #fff4d6; color: #4a3000; font-size: 14px; border: 1px solid #f2c94c; }
+/* hurricanes (v0.16): the storm's label on the map, and the readout's row inside its forecast cone */
+.stormtag { display: inline-block; transform: translate(-50%, -50%); font: 800 12.5px/1 system-ui, sans-serif; color: #fff; background: #b4232f; border: 2px solid #fff; border-radius: 999px; padding: 5px 9px; white-space: nowrap; box-shadow: 0 1px 4px rgba(0, 0, 0, .45); }
+.mxrow.storm { background: #ffe1e1; color: #5c0a12; border-color: #e8344e; }
+:where(html.night) .mxrow.storm { background: #3d0a10; color: #ffd0d4; border-color: #8a1c2a; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .mxrow { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } } :where(html.night) .mxrow { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; }
 
 /* v0.6 navigation and blocks */
