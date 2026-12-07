@@ -95,5 +95,41 @@ function paint(o) {
   }
   return any ? px : null;
 }
-self.SFCRelief = { paint, dequant, sampleF, shadeF };
+// ---------- the Bottom type pictures (v0.10.1): rock dots, kelp mats, photos on land ----------
+// Each starts from a picture's pixels (src: RGBA, W×W) that the caller drew: the page on a canvas, or a worker on an
+// OffscreenCanvas. Same arithmetic either way, so the same pixels.
+function rockDots(src, W, gx0, gy0, dpr) {   // the state's rock: a dark rim and staggered dots (hash lines mean shallow water on a plotter)
+  const m = new Uint8Array(W * W); for (let i = 0; i < W * W; i++) m[i] = src[i * 4 + 3] >= 100 ? 1 : 0;
+  const o = new Uint8ClampedArray(W * W * 4), sp = 11 * dpr, ds = 1.5 * dpr;
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x; if (!m[i]) continue;
+    const edge = x > 0 && y > 0 && x < W - 1 && y < W - 1 && (!m[i - 1] || !m[i + 1] || !m[i - W] || !m[i + W]);   // no lines along tile seams
+    const gy = gy0 + y, gx = gx0 + x + (Math.floor(gy / sp) & 1 ? sp / 2 : 0), dot = gx % sp < ds && gy % sp < ds;
+    const j = i * 4; o[j] = 26; o[j + 1] = 20; o[j + 2] = 14; o[j + 3] = edge ? 160 : dot ? 125 : 12;
+  }
+  return o;
+}
+function kelpMat(src, W, gx0, gy0, P, PN) {   // this season's kelp: a dark olive mat with fronds (P: the frond picture, PN×PN), a dark edge, a white rim
+  const m = new Uint8Array(W * W); for (let i = 0; i < W * W; i++) m[i] = src[i * 4 + 3] >= 110 ? 1 : 0;   // alpha marks the kelp
+  const o = new Uint8ClampedArray(W * W * 4);
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, j = i * 4, inner = x > 0 && y > 0 && x < W - 1 && y < W - 1;
+    if (!m[i]) { if (inner && (m[i - 1] || m[i + 1] || m[i - W] || m[i + W])) { o[j] = o[j + 1] = o[j + 2] = 255; o[j + 3] = 175; } continue; }   // a white rim outside
+    if (inner && (!m[i - 1] || !m[i + 1] || !m[i - W] || !m[i + W])) { o[j] = 13; o[j + 1] = 60; o[j + 2] = 25; o[j + 3] = 235; continue; }   // a dark edge inside
+    const q = (((gy0 + y) % PN) * PN + ((gx0 + x) % PN)) * 4;   // the frond picture, running on across tiles
+    if (P[q + 3] > 20) { o[j] = P[q]; o[j + 1] = P[q + 1]; o[j + 2] = P[q + 2]; o[j + 3] = P[q + 3]; } else { o[j] = 38; o[j + 1] = 46; o[j + 2] = 16; o[j + 3] = 112; }
+  }
+  return o;
+}
+function landMask(p, land) {   // the aerial photo, only on land (land: 258×258 from the depth grid; a soft 3×3 shoreline); p: 256×256 RGBA, changed in place
+  const M = 258;
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+    const i = (y * 256 + x) * 4;
+    if (p[i] > 247 && p[i + 1] > 247 && p[i + 2] > 247) { p[i + 3] = 0; continue; }   // no photo here
+    let a = 0; for (let dy = 0; dy <= 2; dy++) for (let dx = 0; dx <= 2; dx++) a += land[(y + dy) * M + x + dx];
+    p[i + 3] = a >= 9 ? 255 : Math.round(a * 255 / 9);
+  }
+  return p;
+}
+self.SFCRelief = { paint, dequant, sampleF, shadeF, rockDots, kelpMat, landMask };
 })();

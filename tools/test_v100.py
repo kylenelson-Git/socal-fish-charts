@@ -3,7 +3,7 @@
   water temperature dark blue to yellow (plasma), wind light to dark; <html> gets class "cvd"; it survives a reload; off again
   brings the classic colors back
 - a tap shows the short readout: no source notes or extra buttons until More, then all of them
-- depth tiles are drawn in background workers (v0.9.12), with no failures
+- depth tiles are drawn in background workers (v0.9.12), with no failures; so are the rock, kelp and land-photo tiles (v0.10.1)
 - NOAA depth tiles come as LERC (v0.10.0); with LERC failing, the TIFF gives the same picture
 - Screen (v0.10.0), with the phone in dark mode: Auto, Day (light anyway), Bright sun (black text), Night (dark, dimmed), red
 
@@ -85,6 +85,11 @@ async def run():
         # depth tiles drawn in background workers: jobs went out and came back, none failed, and zooming past skips work
         dw = await pg.evaluate("sfcT.dw()"); out["workers"] = dw
         check("depth_drawn_in_workers", dw["workers"] >= 1 and not dw["dead"] and dw["back"] >= 8 and dw["failed"] == 0, dw)
+        # the Bottom type pictures (rock dots, kelp, photos on land) are worked out there too (v0.10.1): zoomed in on Point Loma's rock
+        await pg.evaluate(VIEW % (32.672, -117.258, 15)); await pg.wait_for_timeout(8000)
+        dw2 = await pg.evaluate("({ ...sfcT.dw(), rock: Object.values(sfcT.btHatchL._tiles).filter(t => { const c = t.el; if (!c.width) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 64) if (d[i]) return true; return false; }).length })")
+        out["pictures"] = dw2
+        check("rock_kelp_land_in_workers", dw2["pics"] >= 3 and dw2["failed"] == 0 and dw2["rock"] >= 1, dw2)
         check("no_page_errors", not errs, errs[:3])
         await b.close()
 

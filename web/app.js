@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.10.0';
+const VERSION = '0.10.1';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -317,17 +317,21 @@ const LandLayer = SatLayer.extend({
       const M = 258, land = new Uint8Array(M * M); let any = false;
       for (let i = 0; i < M * M; i++) if (g[i] > 0) { land[i] = 1; any = true; }   // above the waterline (missing data reads -32768)
       if (!any) { done(null, cv); return; }
+      if (!NATIVE && DW.pics()) {   // in a worker: fetched, decoded and masked there
+        DW.run({ kind: 'land', url: this.getTileUrl(c), land }, cv).then(r => { if (r && r.px && cv.width) cv.getContext('2d').putImageData(new ImageData(r.px, 256, 256), 0, 0); done(null, cv); },
+          e => { DW.picFailed(e); this.landHere(cv, c, land, done); });
+        return;
+      }
+      this.landHere(cv, c, land, done);
+    }, e => done(e, cv));
+    return cv;
+  },
+  landHere(cv, c, land, done) {   // on the page
       const img = new Image(); img.crossOrigin = 'anonymous';
       img.onload = () => {
         try {
           const x2 = cv.getContext('2d', { willReadFrequently: true }); x2.drawImage(img, 0, 0, 256, 256);
-          const d = x2.getImageData(0, 0, 256, 256), p = d.data;
-          for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
-            const i = (y * 256 + x) * 4;
-            if (p[i] > 247 && p[i + 1] > 247 && p[i + 2] > 247) { p[i + 3] = 0; continue; }   // no photo here
-            let a = 0; for (let dy = 0; dy <= 2; dy++) for (let dx = 0; dx <= 2; dx++) a += land[(y + dy) * M + x + dx];   // 3x3 around the pixel: a soft shoreline
-            p[i + 3] = a >= 9 ? 255 : Math.round(a * 255 / 9);
-          }
+          const d = x2.getImageData(0, 0, 256, 256); SFCRelief.landMask(d.data, land);
           x2.putImageData(d, 0, 0); done(null, cv);
         } catch (e) { done(e, cv); }
       };
@@ -335,8 +339,6 @@ const LandLayer = SatLayer.extend({
       if (NATIVE) fetch(this.getTileUrl(c), { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
         .then(b => { img.src = cv._blob = URL.createObjectURL(b); }).catch(e => done(e, cv));
       else img.src = this.getTileUrl(c);
-    }, e => done(e, cv));
-    return cv;
   },
 });
 const LAND_Z = 13;
@@ -465,7 +467,7 @@ function fillDepth(t, g, z, temps, c) {   // drawn here (no worker, or it failed
 // the workers: up to three (one fewer than the phone's cores), each with the current Relief colors; tiles the map has dropped
 // while they waited (zoomed past) are skipped, not drawn
 const DW = (() => {
-  let ws = null, dead = false, seq = 0, lv = 0, lutRef = null; const q = [], busy = new Map(), st = { sent: 0, back: 0, skipped: 0, failed: 0 };
+  let ws = null, dead = false, seq = 0, lv = 0, lutRef = null, picFails = 0; const q = [], busy = new Map(), st = { sent: 0, back: 0, skipped: 0, failed: 0, pics: 0 };
   const giveUp = () => { dead = true; for (const w of ws || []) { try { w.terminate(); } catch (e) {} const j = busy.get(w); if (j) j.no(new Error('worker')); } busy.clear(); ws = null; while (q.length) q.shift().no(new Error('worker')); };
   function init() {
     if (ws || dead) return !!ws;
@@ -483,15 +485,19 @@ const DW = (() => {
       let j; while ((j = q.shift()) && !j.t.width) { st.skipped++; j.ok(undefined); }   // dropped while waiting
       if (!j) return;
       if (FLUT !== lutRef) { lutRef = FLUT; lv++; }
-      const g = j.o.g.slice(), job = { ...j.o, g, lv }, msg = { id: j.id, job }, tr = [g.buffer];
-      if (job.cv) tr.push(job.cv.buffer);
+      const job = { ...j.o, lv }, msg = { id: j.id, job }, tr = [];
+      if (job.g) { job.g = job.g.slice(); tr.push(job.g.buffer); }
+      if (job.cv) tr.push(job.cv.buffer); if (job.land) tr.push(job.land.buffer);
       if (w.lv !== lv) { msg.lut = FLUT.slice(); msg.lv = lv; w.lv = lv; tr.push(msg.lut.buffer); }
-      busy.set(w, j); st.sent++; w.postMessage(msg, tr);
+      busy.set(w, j); st.sent++; if (job.kind) st.pics++; w.postMessage(msg, tr);
     }
   }
   return {
     ok: () => init(),
     run(o, t) { return new Promise((ok, no) => { q.push({ id: ++seq, o, t, ok, no }); pump(); }); },
+    // pictures (rock, kelp, land photos) in the workers too, unless the phone's workers can't (no OffscreenCanvas) or keep failing
+    pics: () => init() && picFails < 4,
+    picFailed(e) { if (/OffscreenCanvas|no 2D/.test(String(e && e.message))) picFails = 4; else picFails++; },
     stats: () => ({ ...st, workers: ws ? ws.length : 0, dead }),
   };
 })();
@@ -840,8 +846,10 @@ function buildLines() {
   }
 }
 
+let mkZ = -1;
+const markZ = () => { const z = map.getZoom(); return z >= 13 ? 2 : z >= 11 ? 1 : 0; };
 function buildMarkers() {
-  spotsL.clearLayers(); buoysL.clearLayers();
+  mkZ = markZ(); spotsL.clearLayers(); buoysL.clearLayers();
   for (const s of visibleSpots()) {
     const m = L.circleMarker([s.lat, s.lon], { pane: 'marks', radius: 6, color: '#0b2239', weight: 2, fillColor: '#ffb020', fillOpacity: 1 });
     const z = map.getZoom();   // close in, the label adds the depth
@@ -916,7 +924,7 @@ function legend() {
 }
 let rt = null;
 map.on('moveend', () => { if (!D || !S.stretch || S.ov !== 'temp') return; clearTimeout(rt); rt = setTimeout(() => { const o = range.join(); computeRange(); if (range.join() !== o) { water.redraw(); legend(); } }, 250); });
-map.on('zoomend', () => { if (D && S.spots) buildMarkers(); if ((S.tone === 'bands' || S.tone === 'relief') && S.mode === 'gray') { reliefSync(); legend(); } });
+map.on('zoomend', () => { if (D && S.spots && markZ() !== mkZ) buildMarkers(); if ((S.tone === 'bands' || S.tone === 'relief') && S.mode === 'gray') { reliefSync(); legend(); } });   // spot markers: only when their labels change (v0.10.1)
 map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 
 // ---------- apply settings ----------
@@ -1796,7 +1804,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.10.0', ['🌙 Screen (Layers → Screen): Bright sun for direct sun (black text, stronger colors), Night for the dark (dark panels, dimmed map, red if you like), and Auto, which goes to Night after dark.',
+  const NEWS = [['0.10.1', ['⚡ Smoother zooming close in: the rock dots, kelp and shore photos are now drawn in the background too.']],
+    ['0.10.0', ['🌙 Screen (Layers → Screen): Bright sun for direct sun (black text, stronger colors), Night for the dark (dark panels, dimmed map, red if you like), and Auto, which goes to Night after dark.',
     '📶 About 40% less data for the depth map: NOAA’s depth tiles now come in a smaller format with the same depths.']],
     ['0.9.12', ['⚡ Smoother zooming: the depth map is now drawn in the background. On a mid-range phone the screen used to freeze for up to 2 seconds while zooming in close; now it’s about a quarter second.']],
     ['0.9.11', ['👁 Color-blind safe colors (Layers → On the map): depth runs yellow to blue, water temperature dark blue to yellow, wind light to dark. About 1 in 12 men can’t tell the classic reds from greens.',
@@ -3758,25 +3767,19 @@ const RockHatch = L.GridLayer.extend({
     const cv = document.createElement('canvas'), W = 256 * DPR; cv.width = cv.height = W;
     const dz = Math.max(0, c.z - 14), sx = c.x >> dz, sy = c.y >> dz, sz = c.z - dz;
     if (!ROCK || !ROCK.has.has(`${sz}/${sx}/${sy}`)) { setTimeout(() => done(null, cv), 0); return cv; }
-    rockImage(sz, sx, sy).then(im => {
-      if (!im) { done(null, cv); return; }
+    const part = 256 >> dz, ox = (c.x - (sx << dz)) * part, oy = (c.y - (sy << dz)) * part, gx0 = c.x * W, gy0 = c.y * W;
+    const blur = `blur(${(W / part * (dz ? .45 : .6)).toFixed(1)}px)`;   // rounds off the survey's 10 m steps and closes pinholes (ignored where unsupported)
+    const here = () => rockImage(sz, sx, sy).then(im => {   // on the page (no worker for pictures)
+      if (!im) return;
       try {
-        const part = 256 >> dz, ox = (c.x - (sx << dz)) * part, oy = (c.y - (sy << dz)) * part;
-        const tmp = document.createElement('canvas'); tmp.width = tmp.height = W; const tc = tmp.getContext('2d'); tc.imageSmoothingEnabled = true;
-        tc.filter = `blur(${(W / part * (dz ? .45 : .6)).toFixed(1)}px)`;   // rounds off the survey's 10 m steps and closes pinholes (ignored where unsupported)
+        const tmp = document.createElement('canvas'); tmp.width = tmp.height = W; const tc = tmp.getContext('2d'); tc.imageSmoothingEnabled = true; tc.filter = blur;
         tc.drawImage(im, ox, oy, part, part, 0, 0, W, W);
-        const src = tc.getImageData(0, 0, W, W).data, m = new Uint8Array(W * W); for (let i = 0; i < W * W; i++) m[i] = src[i * 4 + 3] >= 100 ? 1 : 0;
-        const cx = cv.getContext('2d'), img = cx.createImageData(W, W), o = img.data, sp = 11 * DPR, ds = 1.5 * DPR, gx0 = c.x * W, gy0 = c.y * W;
-        for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
-          const i = y * W + x; if (!m[i]) continue;
-          const edge = x > 0 && y > 0 && x < W - 1 && y < W - 1 && (!m[i - 1] || !m[i + 1] || !m[i - W] || !m[i + W]);   // no lines along tile seams
-          const gy = gy0 + y, gx = gx0 + x + (Math.floor(gy / sp) & 1 ? sp / 2 : 0), dot = gx % sp < ds && gy % sp < ds;   // staggered dots: hash lines mean shallow water on a plotter
-          const j = i * 4; o[j] = 26; o[j + 1] = 20; o[j + 2] = 14; o[j + 3] = edge ? 160 : dot ? 125 : 12;
-        }
-        cx.putImageData(img, 0, 0);
+        cv.getContext('2d').putImageData(new ImageData(SFCRelief.rockDots(tc.getImageData(0, 0, W, W).data, W, gx0, gy0, DPR), W, W), 0, 0);
       } catch (e) { /* leave the tile empty */ }
-      done(null, cv);
     });
+    (DW.pics() ? DW.run({ kind: 'rock', url: rockUrl(sz, sx, sy), W, ox, oy, part, blur, gx0, gy0, dpr: DPR }, cv)
+      .then(r => { if (r && r.px && cv.width) cv.getContext('2d').putImageData(new ImageData(r.px, W, W), 0, 0); }, e => { DW.picFailed(e); if (cv.width) return here(); })
+      : here()).then(() => done(null, cv), () => done(null, cv));
     return cv;
   },
 });
@@ -3806,29 +3809,23 @@ const KelpLayer = L.GridLayer.extend({
     else if (KELP && c.z === 13) for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { const x = c.x * 2 + i, y = c.y * 2 + j;   // zoom 13: its four zoom-14 tiles
       if (KELP.has.has(`${x}/${y}`)) parts.push({ x, y, sx: 0, sy: 0, sw: 256, dx: i * W / 2, dy: j * W / 2, dw: W / 2 }); }
     if (!parts.length) { setTimeout(() => done(null, cv), 0); return cv; }
-    Promise.all(parts.map(p => kelpImage(p.x, p.y))).then(ims => {
+    // on a darkened olive mat (kelp canopy looks dark from above): it stands out on any depth color, which Fit colors can make anything
+    const gx0 = c.x * W, gy0 = c.y * W, blur = c.z > 14 ? `blur(${(W / parts[0].sw * .45).toFixed(1)}px)` : '';   // softens the 20 m pixels zoomed in
+    const here = () => Promise.all(parts.map(p => kelpImage(p.x, p.y))).then(ims => {   // on the page (no worker for pictures)
       try {
-        const tmp = document.createElement('canvas'); tmp.width = tmp.height = W; const tc = tmp.getContext('2d'); tc.imageSmoothingEnabled = true;
-        if (c.z > 14) tc.filter = `blur(${(W / parts[0].sw * .45).toFixed(1)}px)`;   // softens the 20 m pixels zoomed in
+        const tmp = document.createElement('canvas'); tmp.width = tmp.height = W; const tc = tmp.getContext('2d'); tc.imageSmoothingEnabled = true; if (blur) tc.filter = blur;
         parts.forEach((p, i) => { if (ims[i]) tc.drawImage(ims[i], p.sx, p.sy, p.sw, p.sw, p.dx, p.dy, p.dw, p.dw); });
-        const src = tc.getImageData(0, 0, W, W).data, m = new Uint8Array(W * W); for (let i = 0; i < W * W; i++) m[i] = src[i * 4 + 3] >= 110 ? 1 : 0;   // alpha marks the kelp
-        const cx = cv.getContext('2d'), img = cx.createImageData(W, W), o = img.data, P = KELPP.px, PN = KELPP.n, gx0 = c.x * W, gy0 = c.y * W;
-        for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
-          const i = y * W + x, j = i * 4, inner = x > 0 && y > 0 && x < W - 1 && y < W - 1;
-          if (!m[i]) { if (inner && (m[i - 1] || m[i + 1] || m[i - W] || m[i + W])) { o[j] = o[j + 1] = o[j + 2] = 255; o[j + 3] = 175; } continue; }   // a white rim outside
-          if (inner && (!m[i - 1] || !m[i + 1] || !m[i - W] || !m[i + W])) { o[j] = 13; o[j + 1] = 60; o[j + 2] = 25; o[j + 3] = 235; continue; }   // a dark edge inside
-          const q = (((gy0 + y) % PN) * PN + ((gx0 + x) % PN)) * 4;   // the frond picture, running on across tiles
-          // on a darkened olive mat (kelp canopy looks dark from above): it stands out on any depth color, which Fit colors can make anything
-          if (P[q + 3] > 20) { o[j] = P[q]; o[j + 1] = P[q + 1]; o[j + 2] = P[q + 2]; o[j + 3] = P[q + 3]; } else { o[j] = 38; o[j + 1] = 46; o[j + 2] = 16; o[j + 3] = 112; }
-        }
-        cx.putImageData(img, 0, 0);
+        cv.getContext('2d').putImageData(new ImageData(SFCRelief.kelpMat(tc.getImageData(0, 0, W, W).data, W, gx0, gy0, KELPP.px, KELPP.n), W, W), 0, 0);
       } catch (e) { /* leave the tile empty */ }
-      done(null, cv);
     });
+    (DW.pics() ? DW.run({ kind: 'kelp', parts: parts.map(p => ({ ...p, url: new URL(`tiles/kelp/14/${p.x}/${p.y}.png`, location.href).href })), W, gx0, gy0, blur, P: KELPP.px, PN: KELPP.n }, cv)
+      .then(r => { if (r && r.px && cv.width) cv.getContext('2d').putImageData(new ImageData(r.px, W, W), 0, 0); }, e => { DW.picFailed(e); if (cv.width) return here(); })
+      : here()).then(() => done(null, cv), () => done(null, cv));
     return cv;
   },
 });
 const kelpL = new KelpLayer({ pane: 'depth', zIndex: 7, minZoom: BT_Z, tileSize: 256, keepBuffer: 1 });
+for (const lyr of [btHatchL, kelpL]) lyr.on('tileunload', e => { const t = e.tile; if (t && t.getContext) t.width = t.height = 0; });   // free the canvas; a worker skips it if still waiting
 function kelpAt(ll) {   // the share of clear satellite looks that saw kelp canopy here (0-1); undefined while its tile loads
   if (!KELP) return 0;
   const p = map.project(ll, 14), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256), k = `${tx}/${ty}`;
@@ -4743,7 +4740,7 @@ $('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500);
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
-try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
+try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { kelpL, landL, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)) }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();

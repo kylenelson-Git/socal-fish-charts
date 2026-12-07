@@ -4,10 +4,37 @@
 self.window = self; self.document = { baseURI: self.location.href };   // depth.js is written for the page
 importScripts('depth.js', 'relief.js');
 let LUT = null, LV = -1;
-onmessage = e => {
+// pictures (v0.10.1): the rock, kelp and land-photo tiles, fetched, decoded and read here instead of on the page
+const PICS = typeof OffscreenCanvas === 'function' && typeof createImageBitmap === 'function';
+const pic = url => fetch(url, { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(b => createImageBitmap(b));
+const board = W => { const oc = new OffscreenCanvas(W, W), x = oc.getContext('2d', { willReadFrequently: true }); if (!x || !x.getImageData) throw new Error('no 2D'); return x; };
+async function picJob(j) {
+  if (!PICS) throw new Error('no OffscreenCanvas');
+  const R = self.SFCRelief;
+  if (j.kind === 'rock') {
+    const im = await pic(j.url), x = board(j.W); x.imageSmoothingEnabled = true; x.filter = j.blur;
+    x.drawImage(im, j.ox, j.oy, j.part, j.part, 0, 0, j.W, j.W); if (im.close) im.close();
+    return R.rockDots(x.getImageData(0, 0, j.W, j.W).data, j.W, j.gx0, j.gy0, j.dpr);
+  }
+  if (j.kind === 'kelp') {
+    const ims = await Promise.all(j.parts.map(p => pic(p.url).catch(() => null))), x = board(j.W); x.imageSmoothingEnabled = true; if (j.blur) x.filter = j.blur;
+    j.parts.forEach((p, i) => { if (ims[i]) { x.drawImage(ims[i], p.sx, p.sy, p.sw, p.sw, p.dx, p.dy, p.dw, p.dw); if (ims[i].close) ims[i].close(); } });
+    return R.kelpMat(x.getImageData(0, 0, j.W, j.W).data, j.W, j.gx0, j.gy0, j.P, j.PN);
+  }
+  if (j.kind === 'land') {
+    const im = await pic(j.url), x = board(256); x.drawImage(im, 0, 0, 256, 256); if (im.close) im.close();
+    return R.landMask(x.getImageData(0, 0, 256, 256).data, j.land);
+  }
+  throw new Error('kind ' + j.kind);
+}
+onmessage = async e => {
   const m = e.data;
   if (m.lut) { LUT = m.lut; LV = m.lv; }
   if (!m.job) return;
+  if (m.job.kind) {   // a picture: one at a time per worker (the page doesn't send another until this one is back)
+    let px = null, err = null; try { px = await picJob(m.job); } catch (x) { err = String((x && x.message) || x); }
+    postMessage({ id: m.id, px, err }, px ? [px.buffer] : []); return;
+  }
   let px = null, cs = null, err = null;
   try {
     if (m.job.relief && m.job.lv !== LV) throw new Error('Relief colors out of step');
