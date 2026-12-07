@@ -28,6 +28,7 @@ OUT_T = os.path.join(ROOT, "web", "tiles", "kelp"); OUT_J = os.path.join(ROOT, "
 STAC = "https://earth-search.aws.element84.com/v1/search"
 NOAA = "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer/exportImage"
 BOX = (-119.9, 30.3, -116.6, 34.15)          # lon0, lat0, lon1, lat1: the app's waters, Santa Monica Bay and the islands to Isla San Martín
+APP = (-120.3, 29.9, -115.4, 34.1)            # the app's map bounds (CFG.bounds in web/app.js), lon0, lat0, lon1, lat1
 UA = {"User-Agent": "SCB-SoCalBight kelp (github.com/kylenelson-Git/socal-fish-charts)"}
 DMIN, DMAX = 2.0, 45.0                        # meters of water where giant kelp canopy shows up (about 6.5 to 150 ft)
 OCEAN_M = 150                                 # the open sea: water at least this deep (the Salton Sea and other basins aren't)
@@ -38,7 +39,8 @@ HARBORS = [[33.955, -118.462, 33.990, -118.428], [33.838, -118.400, 33.852, -118
            [33.593, -117.940, 33.660, -117.865], [33.455, -117.708, 33.466, -117.688], [33.200, -117.403, 33.218, -117.385], [33.136, -117.342, 33.150, -117.300],
            [32.757, -117.252, 32.800, -117.200], [32.590, -117.238, 32.738, -117.085], [31.840, -116.640, 31.870, -116.605],
            [32.738, -117.250, 32.757, -117.190], [32.540, -117.160, 32.590, -117.080],   # plus the San Diego River channel and the south end of San Diego Bay
-           [32.675, -117.246, 32.740, -117.236]]   # and the bay side of Point Loma at the entrance (eelgrass flats by Ballast Point)
+           [32.675, -117.246, 32.740, -117.236],   # and the bay side of Point Loma at the entrance (eelgrass flats by Ballast Point)
+           [30.355, -115.995, 30.530, -115.880]]   # and Bahía San Quintín (Baja's big eelgrass lagoon)
 Z = 14
 
 
@@ -248,8 +250,12 @@ def main():
         for r in ex.map(lambda kv: one_square(*kv), sorted(by.items())):
             if r: results.append(r); days |= set(r["days"])
     tiles = tiles_from(results)
+    def inside(tx, ty):   # the app's map only (the grid squares reach well past it)
+        la0, lo0 = tile_ll(tx, ty, Z); la1, lo1 = tile_ll(tx + 1, ty + 1, Z)
+        return APP[1] <= (la0 + la1) / 2 <= APP[3] and APP[0] <= (lo0 + lo1) / 2 <= APP[2]
+    tiles = {k: v for k, v in tiles.items() if inside(*k)}
     if not tiles: raise SystemExit("no kelp found: keeping what's there")
-    km2 = sum(int((r["share"] > 0).sum()) for r in results) * 400 / 1e6   # (grid squares overlap a little, so a slight overcount)
+    km2 = sum(int((v > 0).sum()) * (156543.034 * math.cos(math.radians(tile_ll(tx, ty, Z)[0])) / 2 ** Z) ** 2 for (tx, ty), v in tiles.items()) / 1e6
     print(f"kelp canopy: about {km2:.1f} km²", flush=True)
     if km2 > MAX_KM2: raise SystemExit(f"{km2:.0f} km² of kelp is more than SoCal ever has: something's off, keeping what's there")
     tdir = os.path.join(OUT_T, str(Z)); os.makedirs(tdir, exist_ok=True)
