@@ -3,6 +3,7 @@
   water temperature dark blue to yellow (plasma), wind light to dark; <html> gets class "cvd"; it survives a reload; off again
   brings the classic colors back
 - a tap shows the short readout: no source notes or extra buttons until More, then all of them
+- depth tiles are drawn in background workers (v0.9.12), with no failures
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v100.py http://127.0.0.1:8796/
 """
@@ -75,6 +76,9 @@ async def run():
         # a new tap starts short again
         await pg.evaluate("sfcT.map.fire('click', { latlng: L.latLng(33.06, -117.44) }), 0"); await pg.wait_for_timeout(1500)
         check("new_tap_short_again", await pg.evaluate("document.querySelector('#readout').classList.contains('brief') && document.querySelector('#rdMore').textContent.includes('More')"))
+        # depth tiles drawn in background workers: jobs went out and came back, none failed, and zooming past skips work
+        dw = await pg.evaluate("sfcT.dw()"); out["workers"] = dw
+        check("depth_drawn_in_workers", dw["workers"] >= 1 and not dw["dead"] and dw["back"] >= 8 and dw["failed"] == 0, dw)
         check("no_page_errors", not errs, errs[:3])
         await b.close()
 

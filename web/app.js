@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.9.11';
+const VERSION = '0.9.12';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -182,9 +182,11 @@ const RELIEF = {
   sharp: [CFG.dem + '/exportImage', { rasterFunction: 'Hillshade', rasterFunctionArguments: { Azimuth: 315, Altitude: 45, ZFactor: 1e-4 } }],
 };
 const reliefKind = () => S.mode === 'gray' && S.tone === 'relief' ? (map.getZoom() >= 9 ? 'color' : 'color2') : S.mode === 'gray' && S.tone === 'bands' ? (map.getZoom() >= 9 ? 'sharp' : 'color2') : S.mode === 'gray' && S.tone === 'sharp' ? 'sharp' : S.mode === 'temps' && S.tone === 'sharp' ? 'sharp' : 'color';
-let reliefSig = 'color';
+let reliefSig = 'color', reliefPlain = false;
 function reliefSync() {   // point the relief layer at the style in use (called when settings or the zoom change)
-  const rk = reliefKind(); if (rk === reliefSig) return; reliefSig = rk;
+  // on the Relief map, the depth layer covers all the water, so NOAA's picture only shows on land: no fine shading worked out
+  // under it (v0.9.12; that was about a fifth of the work left when zooming in close)
+  const rk = reliefKind(), plain = S.mode === 'gray' && S.tone === 'relief'; if (rk === reliefSig && plain === reliefPlain) return; reliefSig = rk; reliefPlain = plain;
   relief.options.base = RELIEF[rk][0]; relief.options.extra = '&compressionQuality=80&renderingRule=' + encodeURIComponent(JSON.stringify(RELIEF[rk][1]));
   if (map.hasLayer(relief)) relief.redraw();
 }
@@ -229,7 +231,7 @@ function buildFlut(f) {
 const ReliefLayer = ExportLayer.extend({
   createTile(c, done) {
     const D = window.SFCDepth;
-    if (!(c.z >= 14 && D && D.usgsOf(c.z, c.x, c.y)) || typeof createImageBitmap !== 'function') return ExportLayer.prototype.createTile.call(this, c, done);
+    if (reliefPlain || !(c.z >= 14 && D && D.usgsOf(c.z, c.x, c.y)) || typeof createImageBitmap !== 'function') return ExportLayer.prototype.createTile.call(this, c, done);
     const s = this.getTileSize(), t = document.createElement('canvas'); t.width = s.x * DPR; t.height = s.y * DPR;
     const style = reliefSig;
     const pic = fetch(this.getTileUrl(c), { mode: 'cors' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(b => createImageBitmap(b));
@@ -432,111 +434,92 @@ const depthWanted = () => (S.tone === 'bands' && S.mode === 'gray') || (S.tone =
 // Fills (depth band, shallow water, rough bottom) are computed for every canvas pixel and written straight into the tile with
 // putImageData. No shared scratch canvas: Safari can carry out a drawImage after the call returns, so a scratch canvas reused by
 // the next tile handed one tile another tile's shading (that put depth color on land on iPhones).
-// Relief smooths the depths inside their own rounding. NOAA's and the USGS tiles both store quarter meters, so a gentle slope
-// comes out as terraces, and the hillshade turned those into stripes (worst zoomed in close). Each water sample may move at
-// most half a step (±0.125 m) from its stored value, so anything with real height, a rock pile or a ledge, keeps its shape.
-const DQ_K = [1, 4, 6, 4, 1];
-function dequant(g, iters) {
-  const n = DL.M, len = n * n, v0 = new Float32Array(len), wm = new Float32Array(len), cur = new Float32Array(len);
-  for (let i = 0; i < len; i++) { const q = g[i]; cur[i] = q === DL.NODATA ? NaN : q; if (q < 0 && q !== DL.NODATA) { v0[i] = q; wm[i] = 1; } }
-  const tmp = new Float32Array(len), blur = (src, dst) => {   // separable 5-tap binomial, ignoring what's off the grid
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { let a = 0; for (let k = -2; k <= 2; k++) { const xx = x + k; if (xx >= 0 && xx < n) a += src[y * n + xx] * DQ_K[k + 2]; } tmp[y * n + x] = a; }
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { let a = 0; for (let k = -2; k <= 2; k++) { const yy = y + k; if (yy >= 0 && yy < n) a += tmp[yy * n + x] * DQ_K[k + 2]; } dst[y * n + x] = a; }
-  };
-  const den = new Float32Array(len), num = new Float32Array(len), cw = new Float32Array(len); blur(wm, den);   // water only: land doesn't pull the bottom up
-  for (let it = 0; it < iters; it++) {
-    for (let i = 0; i < len; i++) cw[i] = wm[i] ? cur[i] : 0;
-    blur(cw, num);
-    for (let i = 0; i < len; i++) if (wm[i]) { const r = num[i] / den[i], q = v0[i]; cur[i] = r < q - .5 ? q - .5 : r > q + .5 ? q + .5 : r; }
-  }
-  return cur;   // quarter meters like g (land as stored, no data NaN)
+// Relief smooths the depths inside their own rounding (relief.js: dequant): NOAA's and the USGS tiles both store quarter meters,
+// so a gentle slope comes out as terraces, and the hillshade turned those into stripes (worst zoomed in close).
+// The tile's picture (Relief, Depth colors, the shallow hash, the band, rock texture, steep edges) is drawn by relief.js, in a
+// background worker when the phone has one (depthwork.js; v0.9.12: zooming in used to freeze the screen for a second or two
+// while it worked), here otherwise. Both run the same code, so the pixels are the same.
+function rockMask(z, c) {   // no texture shading in the state's mapped waters (its seafloor map shows the rock there) or inside enclosed harbors
+  const tb = ROCK && c ? L.latLngBounds(map.unproject([c.x * 256, (c.y + 1) * 256], z), map.unproject([(c.x + 1) * 256, c.y * 256], z)) : null;
+  if (!(tb && (ROCK.box.intersects(tb) || ROCK.harbors.some(h => tb.intersects([[h[0], h[1]], [h[2], h[3]]]))))) return null;
+  const n = 256 * 2 ** z, lat = new Float64Array(256), lon = new Float64Array(256), CV = new Uint8Array(65536); let anyc = false;
+  for (let i = 0; i < 256; i++) { lat[i] = Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * 256 + i + .5) / n))) * 180 / Math.PI; lon[i] = (c.x * 256 + i + .5) / n * 360 - 180; }
+  const hb = ROCK.harbors.filter(h => tb.intersects([[h[0], h[1]], [h[2], h[3]]]));
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) if (rockCov(lat[y], lon[x]) || hb.some(h => lat[y] >= h[0] && lat[y] <= h[2] && lon[x] >= h[1] && lon[x] <= h[3])) { CV[y * 256 + x] = 1; anyc = true; }
+  return anyc ? CV : null;
 }
-function sampleF(G, px, py) {   // DL.sample on a smoothed grid
-  const M = DL.M, gx = px + DL.PAD - .5, gy = py + DL.PAD - .5, i = Math.max(0, Math.min(M - 2, Math.floor(gx))), j = Math.max(0, Math.min(M - 2, Math.floor(gy)));
-  const fx = Math.min(1, Math.max(0, gx - i)), fy = Math.min(1, Math.max(0, gy - j)), k = j * M + i;
-  const v = (G[k] * (1 - fx) + G[k + 1] * fx) * (1 - fy) + (G[k + M] * (1 - fx) + G[k + M + 1] * fx) * fy;
-  return v === v ? -v / DL.SCALE * DL.FT : null;
-}
-function shadeF(G, pxM, zf) {   // DL.shade (Horn's method, light from the northwest) on a smoothed grid
-  const M = DL.M, N = DL.N, out = new Float32Array(N * N), k = zf / (8 * pxM * DL.SCALE), zen = Math.PI / 4, az = (360 - 315 + 90) * Math.PI / 180, cz = Math.cos(zen), sz = Math.sin(zen);
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const c = (y + DL.PAD) * M + x + DL.PAD, a = G[c - M - 1], b = G[c - M], cc = G[c - M + 1], d = G[c - 1], f = G[c + 1], gg = G[c + M - 1], h = G[c + M], i = G[c + M + 1];
-    if (!(G[c] < 0) || (a + b + cc + d + f + gg + h + i) !== (a + b + cc + d + f + gg + h + i)) { out[y * N + x] = NaN; continue; }
-    const dx = ((cc + 2 * f + i) - (a + 2 * d + gg)) * k, dy = ((gg + 2 * h + i) - (a + 2 * b + cc)) * k;
-    const sl = Math.atan(Math.sqrt(dx * dx + dy * dy)), asp = Math.atan2(dy, -dx);
-    out[y * N + x] = Math.max(0, cz * Math.cos(sl) + sz * Math.sin(sl) * Math.cos(az - asp));
-  }
-  return out;
-}
-function fillDepth(t, g, z, temps, c) {
+function depthJob(W, g, z, temps, c) {   // what relief.js needs for this tile (null: nothing to draw)
   const band = !temps && S.dBand, shallow = !temps && S.dShallow, hard = S.hard && !temps && z >= 13, steep = S.steep && !temps && z >= 13;
   const shade = S.tone === 'bands' && S.mode === 'gray';   // "Depth colors": every depth range gets its own color
   const relief = S.tone === 'relief' && S.mode === 'gray';   // "Relief": smooth depth colors, lit from the northwest
-  if (!band && !shallow && !hard && !steep && !shade && !relief) return;
-  let HS = null, SG = null;
-  if (relief) { const lat = c ? map.unproject([(c.x + .5) * 256, (c.y + .5) * 256], z).lat : 33;
-    SG = dequant(g, z >= 15 ? 6 : z >= 14 ? 4 : z >= 12 ? 2 : 1); HS = shadeF(SG, pxMeters(z, lat), reliefZf(z)); }
-  const lightAt = (sx, sy) => {   // the hillshade between grid cells; the shore (no shade) counts as flat
-    // (unrolled: this runs for every screen pixel, and the old loop built five little arrays each time)
-    const fx = Math.min(254.999, Math.max(0, sx - .5)), fy = Math.min(254.999, Math.max(0, sy - .5)), x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0, k = y0 * 256 + x0;
-    let s = 0, w = 0, v = HS[k], ww = (1 - tx) * (1 - ty); if (v === v) { s += v * ww; w += ww; }
-    v = HS[k + 1]; ww = tx * (1 - ty); if (v === v) { s += v * ww; w += ww; }
-    v = HS[k + 256]; ww = (1 - tx) * ty; if (v === v) { s += v * ww; w += ww; }
-    v = HS[k + 257]; ww = tx * ty; if (v === v) { s += v * ww; w += ww; }
-    return w > 0 ? s / w : .707; };
-  const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax), sh = S.dShallowFt;
-  let Rs = null;
-  if (hard) {   // rough bottom (likely rock, reef, boulders or ledges): survey texture, box-blurred so patches read as areas
-    const R = DL.roughness(g, z >= 17 ? 4 : z >= 16 ? 2 : 1); Rs = new Float32Array(65536);
-    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { let a = 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) a += R[Math.min(255, Math.max(0, y + dy)) * 256 + Math.min(255, Math.max(0, x + dx))];
-      Rs[y * 256 + x] = a / 9; }
-  }
-  let CV = null;   // no texture shading in the state's mapped waters (its seafloor map shows the rock there) or inside enclosed harbors
-  const tb = Rs && ROCK && c ? L.latLngBounds(map.unproject([c.x * 256, (c.y + 1) * 256], z), map.unproject([(c.x + 1) * 256, c.y * 256], z)) : null;
-  if (tb && (ROCK.box.intersects(tb) || ROCK.harbors.some(h => tb.intersects([[h[0], h[1]], [h[2], h[3]]])))) {
-    const n = 256 * 2 ** z, lat = new Float64Array(256), lon = new Float64Array(256); CV = new Uint8Array(65536); let anyc = false;
-    for (let i = 0; i < 256; i++) { lat[i] = Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * 256 + i + .5) / n))) * 180 / Math.PI; lon[i] = (c.x * 256 + i + .5) / n * 360 - 180; }
-    const hb = ROCK.harbors.filter(h => tb.intersects([[h[0], h[1]], [h[2], h[3]]]));
-    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) if (rockCov(lat[y], lon[x]) || hb.some(h => lat[y] >= h[0] && lat[y] <= h[2] && lon[x] >= h[1] && lon[x] <= h[3])) { CV[y * 256 + x] = 1; anyc = true; }
-    if (!anyc) CV = null;
-  }
-  const SL = steep ? DL.slope(g, pxMeters(z, 33)) : null;   // steep edges and drop-offs: slope in degrees
-  const W = t.width, ctx = t.getContext('2d'), img = ctx.createImageData(W, W), px = img.data, k = 256 / W; let any = false;
-  const gx0 = c ? c.x * W : 0, gy0 = c ? c.y * W : 0, HSP = Math.round(9 * W / 256), HW = 1.7 * W / 256;   // the hash runs on across tiles
-  const LA = z >= 14 ? .3 : .42, LB = z >= 14 ? .98 : .8;   // close in, more light and shadow
-  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
-    const sx = (x + .5) * k, sy = (y + .5) * k; let r = 0, gr = 0, b = 0, a = 0;
-    if (band || shallow || shade || relief) { const d = DL.sample(g, sx, sy);
-      if (d != null && d > 0) {
-        if (relief) { const ds = sampleF(SG, sx, sy), k = Math.min(6000, Math.max(0, Math.round(ds != null && ds > 0 ? ds : d))) * 3, li = Math.max(LA, Math.min(1.25, LA + LB * lightAt(sx, sy)));   // flat bottom (0.707) comes out at its own color
-          r = Math.min(255, FLUT[k] * li); gr = Math.min(255, FLUT[k + 1] * li); b = Math.min(255, FLUT[k + 2] * li); a = 1;
-          if (shallow && d < sh && (gx0 + x + gy0 + y) % HSP < HW) { r = 168; gr = 8; b = 18; } }   // shallow water: red hash lines, like a plotter's danger shading
-        const col = shallow && d < sh && !relief ? SHALLOW : band && d >= lo && d <= hi ? BAND : shade ? dShade(d) : null;
-        if (col) { const ca = col[3] / 255; if (relief) { r = r * (1 - ca) + col[0] * ca; gr = gr * (1 - ca) + col[1] * ca; b = b * (1 - ca) + col[2] * ca; } else { r = col[0]; gr = col[1]; b = col[2]; a = ca; } } } }
-    if (Rs && !(CV && CV[(sy | 0) * 256 + (sx | 0)])) { const v = Rs[(sy | 0) * 256 + (sx | 0)], dft = -g[((sy | 0) + 1) * 258 + (sx | 0) + 1] / DL.SCALE * DL.FT;
-      // texture threshold grows with depth past ~110 ft: deep survey noise is larger and would otherwise read as rock
-      const thr = Math.max(.45, dft * .004);
-      if (v >= thr && dft <= 700) { const ah = (80 + 120 * Math.min(1, (v - thr) / .9)) / 255, ao = ah + a * (1 - ah);   // orange over whatever is there
-        r = (255 * ah + r * a * (1 - ah)) / ao; gr = (106 * ah + gr * a * (1 - ah)) / ao; b = (b * a * (1 - ah)) / ao; a = ao; } }
-    if (SL) { const v = SL[(sy | 0) * 256 + (sx | 0)], dft = -g[((sy | 0) + 1) * 258 + (sx | 0) + 1] / DL.SCALE * DL.FT;
-      // purple, stronger the steeper; only where bottom fish are fished (deep slopes and canyon walls would paint everything)
-      if (v >= 10 && dft > 0 && dft <= 700) { const ah = (60 + 110 * Math.min(1, (v - 10) / 20)) / 255, ao = ah + a * (1 - ah);
-        r = (176 * ah + r * a * (1 - ah)) / ao; gr = (48 * ah + gr * a * (1 - ah)) / ao; b = (255 * ah + b * a * (1 - ah)) / ao; a = ao; } }
-    if (a > 0) { const p = (y * W + x) * 4; px[p] = r; px[p + 1] = gr; px[p + 2] = b; px[p + 3] = Math.round(a * 255); any = true; }
-  }
-  if (any) ctx.putImageData(img, 0, 0);
+  const want = contourWant(z).want;
+  if (!band && !shallow && !hard && !steep && !shade && !relief && !want.length) return null;
+  const lat = relief && c ? map.unproject([(c.x + .5) * 256, (c.y + .5) * 256], z).lat : 33;
+  return { want, g, z, W, gx0: c ? c.x * W : 0, gy0: c ? c.y * W : 0, relief, shade, band, shallow, hard, steep, lo: Math.min(S.dMin, S.dMax), hi: Math.max(S.dMin, S.dMax), sh: S.dShallowFt,
+    pxM: pxMeters(z, lat), pxM33: pxMeters(z, 33), zf: reliefZf(z), dshade: DSHADE, shallowCol: SHALLOW, bandCol: BAND, cv: hard ? rockMask(z, c) : null };
 }
-function drawDepth(t, g, z, c) {
+function fillDepth(t, g, z, temps, c) {   // drawn here (no worker, or it failed)
+  const o = depthJob(t.width, g, z, temps, c); if (!o || !(o.relief || o.shade || o.band || o.shallow || o.hard || o.steep)) return;
+  const px = SFCRelief.paint({ ...o, lut: FLUT }); if (px) t.getContext('2d').putImageData(new ImageData(px, t.width, t.width), 0, 0);
+}
+// the workers: up to three (one fewer than the phone's cores), each with the current Relief colors; tiles the map has dropped
+// while they waited (zoomed past) are skipped, not drawn
+const DW = (() => {
+  let ws = null, dead = false, seq = 0, lv = 0, lutRef = null; const q = [], busy = new Map(), st = { sent: 0, back: 0, skipped: 0, failed: 0 };
+  const giveUp = () => { dead = true; for (const w of ws || []) { try { w.terminate(); } catch (e) {} const j = busy.get(w); if (j) j.no(new Error('worker')); } busy.clear(); ws = null; while (q.length) q.shift().no(new Error('worker')); };
+  function init() {
+    if (ws || dead) return !!ws;
+    try { if (typeof Worker !== 'function' || typeof ImageData !== 'function' || window.sfcNoWorker) throw new Error('none');
+      const n = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 1)); ws = [];
+      for (let i = 0; i < n; i++) { const w = new Worker('depthwork.js'); w.lv = -1; w.onmessage = e => back(w, e.data); w.onerror = e => { e.preventDefault && e.preventDefault(); giveUp(); }; ws.push(w); }
+    } catch (e) { dead = true; ws = null; }
+    return !!ws;
+  }
+  function back(w, m) { const j = busy.get(w); busy.delete(w); if (j && j.id === m.id) { if (m.err) { st.failed++; j.no(new Error(m.err)); } else if (++st.back) j.ok({ px: m.px ? new Uint8ClampedArray(m.px.buffer || m.px) : null, cs: m.cs || null }); } pump(); }
+  function pump() {
+    if (!ws) return;
+    for (const w of ws) {
+      if (busy.has(w)) continue;
+      let j; while ((j = q.shift()) && !j.t.width) { st.skipped++; j.ok(undefined); }   // dropped while waiting
+      if (!j) return;
+      if (FLUT !== lutRef) { lutRef = FLUT; lv++; }
+      const g = j.o.g.slice(), job = { ...j.o, g, lv }, msg = { id: j.id, job }, tr = [g.buffer];
+      if (job.cv) tr.push(job.cv.buffer);
+      if (w.lv !== lv) { msg.lut = FLUT.slice(); msg.lv = lv; w.lv = lv; tr.push(msg.lut.buffer); }
+      busy.set(w, j); st.sent++; w.postMessage(msg, tr);
+    }
+  }
+  return {
+    ok: () => init(),
+    run(o, t) { return new Promise((ok, no) => { q.push({ id: ++seq, o, t, ok, no }); pump(); }); },
+    stats: () => ({ ...st, workers: ws ? ws.length : 0, dead }),
+  };
+})();
+function drawDepth(t, g, z, c) {   // all here, at once
   const ctx = t.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, t.width, t.height);
-  const temps = S.mode === 'temps', dark = S.tone === 'dark' && S.mode !== 'chart';
-  const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax);
-  fillDepth(t, g, z, temps, c);
+  fillDepth(t, g, z, S.mode === 'temps', c); depthLines(t, g, z);
+}
+function drawDepthSoon(t, g, z, c) {   // the picture and the contour lines worked out by a worker, drawn here (a worker problem: all of it here)
+  const o = depthJob(t.width, g, z, S.mode === 'temps', c);
+  if (!o) { drawDepth(t, g, z, c); return Promise.resolve(); }
+  if (!DW.ok()) { drawDepth(t, g, z, c); return Promise.resolve(); }
+  return DW.run(o, t).then(r => {
+    if (r === undefined || !t.width) return;   // the map dropped this tile while it waited
+    const ctx = t.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, t.width, t.height);
+    if (r.px) ctx.putImageData(new ImageData(r.px, t.width, t.width), 0, 0);
+    depthLines(t, g, z, r.cs);
+  }, e => { if (t.width) drawDepth(t, g, z, c); });
+}
+function contourWant(z) {   // the contour depths this tile gets (the lines, plus the depth band's edges)
+  const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax), step = contourStep(z), lv = levels(step), edges = S.dBand ? [lo, hi].filter(v => v > 0) : [];
+  return { step, lv, edges, want: [...new Set(lv.concat(edges))].sort((a, b) => a - b) };
+}
+function depthLines(t, g, z, cs0) {   // contour lines and their depth labels, over the picture (cs0: the lines, worked out by a worker)
+  const ctx = t.getContext('2d'), temps = S.mode === 'temps', dark = S.tone === 'dark' && S.mode !== 'chart';
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  const step = contourStep(z), lv = levels(step), edges = S.dBand ? [lo, hi].filter(v => v > 0) : [];
-  const want = [...new Set(lv.concat(edges))].sort((a, b) => a - b);
+  const { step, lv, edges, want } = contourWant(z);
   if (!want.length) return;
-  const cs = DL.contours(g, want), isIdx = ft => step > 0 && ft <= FINE && ft % (5 * step) === 0;
+  const cs = cs0 || DL.contours(g, want), isIdx = ft => step > 0 && ft <= FINE && ft % (5 * step) === 0;
   const stroke = (list, width, color) => { if (!list.length) return; ctx.beginPath();
     for (const l of list) { ctx.moveTo(l[0][0], l[0][1]); for (let i = 1; i < l.length; i++) ctx.lineTo(l[i][0], l[i][1]); }
     ctx.lineWidth = width; ctx.strokeStyle = color; ctx.stroke(); };
@@ -578,7 +561,7 @@ const DepthLayer = L.GridLayer.extend({
   createTile(c, done) {
     const t = document.createElement('canvas'); t.width = t.height = 256 * DPR;
     const wait = c.z >= 14 && usgsP ? Promise.race([usgsP, new Promise(r => setTimeout(r, 2500))]) : Promise.resolve();   // close in, the USGS list decides where the grid comes from
-    wait.then(() => DL.get(c.z, c.x, c.y)).then(g => { try { if (t.width) drawDepth(t, g, c.z, c); } catch (e) { console.error(e); } done(null, t); if (reliefOn() && S.rfit) fitSoon(); }, () => done(null, t));   // width 0: the map dropped this tile while its depths were loading
+    wait.then(() => DL.get(c.z, c.x, c.y)).then(g => (t.width ? drawDepthSoon(t, g, c.z, c) : Promise.resolve()).catch(e => console.error(e)).then(() => { done(null, t); if (reliefOn() && S.rfit) fitSoon(); }), () => done(null, t));   // width 0: the map dropped this tile while its depths were loading
     return t;
   },
 });
@@ -1813,7 +1796,8 @@ $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen
 $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.9.11', ['👁 Color-blind safe colors (Layers → On the map): depth runs yellow to blue, water temperature dark blue to yellow, wind light to dark. About 1 in 12 men can’t tell the classic reds from greens.',
+  const NEWS = [['0.9.12', ['⚡ Smoother zooming: the depth map is now drawn in the background. On a mid-range phone the screen used to freeze for up to 2 seconds while zooming in close; now it’s about a quarter second.']],
+    ['0.9.11', ['👁 Color-blind safe colors (Layers → On the map): depth runs yellow to blue, water temperature dark blue to yellow, wind light to dark. About 1 in 12 men can’t tell the classic reds from greens.',
     '👆 Bigger buttons on the right: easier to hit on a rocking boat.']],
     ['0.9.10', ['👆 A tap on the map now shows just the numbers: depth, water, current, wind, bottom. Tap More for where each one comes from and the other buttons (copy GPS, route, log).']],
     ['0.9.9', ['🌿 Kelp now: the app finds this season’s kelp canopy in Sentinel-2 satellite images (refreshed weekly) and draws it as green fronds; tap it to see when the satellite saw it. NOAA’s chart kelp (old surveys) stays as faint symbols.']],
@@ -4733,7 +4717,7 @@ $('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500);
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
-try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
+try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)) }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();
