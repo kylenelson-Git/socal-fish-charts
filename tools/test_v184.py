@@ -13,7 +13,7 @@ async def main():
         ports = await pg.eval_on_selector_all("#port2 option", "o=>o.map(x=>x.value)")
         print('ranges', ranges)
         for port in (ports or [None])[:14]:
-            for r in ['15']:
+            for r in ['15', '20']:
                 if port is not None: await pg.select_option("#port2", port)
                 await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", r)
                 await pg.click("#planGo"); await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(300)

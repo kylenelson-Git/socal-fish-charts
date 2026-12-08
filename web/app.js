@@ -2592,8 +2592,8 @@ const FISH = {
   'Chinook salmon': { t: [50, 57], m: [4, 9], pel: 1, rare: 1, closed: d => d < SALMON_SET, closedTxt: 'The 2026 ocean salmon season is over; the 2027 dates are set at the March and April 2027 PFMC meetings.', rule: d => salmonRule(d) },
   'Coho salmon': { t: [50, 57], m: [4, 9], pel: 1, rare: 1, closed: () => true, closedTxt: NO_KEEP['Coho salmon'] },
   'Opah': { t: [60, 68], m: [5, 11], pel: 1, min: 600, rare: 1, rule: () => REG.opah },
-  'Bluefin tuna': { t: [60, 68], m: [5, 12], pel: 1, min: 300 },
-  'Yellowfin tuna': { t: [68, 76], m: [7, 11], pel: 1, min: 300 },
+  'Bluefin tuna': { t: [60, 68], m: [5, 12], pel: 1, min: 600 },
+  'Yellowfin tuna': { t: [68, 76], m: [7, 11], pel: 1, min: 600 },
   'Albacore': { t: [61, 66], m: [7, 10], pel: 1, min: 600 },
   'Dorado': { t: [70, 78], m: [7, 10], pel: 1, min: 300 },
   // daytime deep-drop: bait at 650-1,200 ft over the slopes of banks, ridges, seamounts and canyons (CDFW 2022: catches July-December, peak September)
@@ -2729,6 +2729,8 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     let best = null;
     for (const line of x.brk) for (let i = 0; i < line.length; i += 2) {
       const ll = L.latLng(line[i][1], line[i][0]), nm = nmBetween(x.harbor, ll); if (nm > x.range || (MPAS && mpaAt(ll))) continue;
+      const bft = planDepthFt({ lat: ll.lat, lon: ll.lng });   // v0.18.4: a break counts only in this fish's water: tuna past the shelf, not on it
+      if (F.min && (bft == null || bft < F.min * .8)) continue; if (F.max && bft != null && bft > F.max * 1.5) continue;
       const t = x.temp(ll.lat, ll.lng); if (t == null) continue;
       const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0, sc = 2 * Math.max(0, 1 - off / 4) + 1 - nm / x.range * .4;
       if (!best || sc > best.sc) best = { ll, nm, t, sc };
