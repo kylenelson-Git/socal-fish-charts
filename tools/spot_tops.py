@@ -7,6 +7,8 @@ marks come from NOAA's survey rather than any fishing list.
 
     python3 tools/spot_tops.py                 every spot below
     python3 tools/spot_tops.py f125=2.5        just these spots, with a wider search radius (nautical miles)
+    python3 tools/spot_tops.py f125=3:125      the local high spot within 3 nm whose top is closest to 125 fathoms
+                                               (for a knoll on a slope, where the shallowest point is just upslope)
 """
 import io, json, math, sys, time, urllib.parse, urllib.request
 import numpy as np
@@ -51,6 +53,8 @@ def main():
         for a in " ".join(sys.argv[1:]).split():
             sid, _, rad = a.partition("=")
             mode, r = JOBS.get(sid, ("top", 1.5))
+            rad, _, target = rad.partition(":")
+            if target: mode = f"knoll{float(target)}"
             jobs[sid] = (mode, float(rad) if rad else r)
     for sid, (mode, r) in jobs.items():
         s = spots.get(sid)
@@ -68,6 +72,26 @@ def main():
                 out = {"id": sid, "n": s["n"], "lat": round(float(lat[i]), 5), "lon": round(float(lon[j]), 5),
                        "top_m": round(-float(a[i, j]), 1), "top_fm": round(-float(a[i, j]) / 1.8288), "moved_nm": round(float(d_nm[i, j]), 2),
                        "old_dep": s.get("dep")}
+            elif mode.startswith("knoll"):
+                want = float(mode[5:]) * 1.8288
+                dla = r / 60; dlo = r / 60 / math.cos(math.radians(la0))
+                a, lat, lon = grid(la0 - dla, lo0 - dlo, la0 + dla, lo0 + dlo)
+                LA, LO = np.meshgrid(lat, lon, indexing="ij")
+                d_nm = np.hypot((LA - la0) * 60, (LO - lo0) * 60 * math.cos(math.radians(la0)))
+                k = 3   # a peak is the highest point within 3 pixels (about 270 m) every way
+                pad = np.pad(np.nan_to_num(a, nan=-1e9), k, constant_values=-1e9)
+                peak = np.ones(a.shape, bool)
+                for di in range(-k, k + 1):
+                    for dj in range(-k, k + 1):
+                        if di or dj: peak &= a >= pad[k + di:k + di + a.shape[0], k + dj:k + dj + a.shape[1]]
+                ok = peak & (d_nm <= r) & (a < 0)
+                if not ok.any(): raise ValueError("no high spot in range")
+                cand = [(abs(-a[i, j] - want) / 1.8288 + d_nm[i, j] * 2, i, j) for i, j in zip(*np.where(ok))]
+                cand.sort()
+                out = {"id": sid, "n": s["n"], "mode": f"knoll near {mode[5:]} fm"}
+                for rank, (_, i, j) in enumerate(cand[:3]):
+                    out[f"c{rank}"] = {"lat": round(float(lat[i]), 5), "lon": round(float(lon[j]), 5), "top_fm": round(-float(a[i, j]) / 1.8288),
+                                       "moved_nm": round(float(d_nm[i, j]), 2)}
             else:
                 a, lat, lon = grid(la0 - r, lo0 - r, la0 + r, lo0 + r)
                 land = a > 0
