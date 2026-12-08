@@ -27,12 +27,13 @@ HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 OUT_T = os.path.join(ROOT, "web", "tiles", "kelp"); OUT_J = os.path.join(ROOT, "web", "data", "kelp.json")
 STAC = "https://earth-search.aws.element84.com/v1/search"
 NOAA = "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer/exportImage"
-BOX = (-119.9, 30.3, -116.6, 34.15)          # lon0, lat0, lon1, lat1: the app's waters, Santa Monica Bay and the islands to Isla San Martín
-APP = (-120.3, 29.9, -115.4, 34.1)            # the app's map bounds (CFG.bounds in web/app.js), lon0, lat0, lon1, lat1
+BOX = (-120.55, 30.3, -116.6, 34.5)          # lon0, lat0, lon1, lat1: the chart's waters, Point Conception and San Miguel (v0.18.1) to Isla San Martín
+APP = (-120.8, 29.9, -115.4, 34.6)            # the chart's part of the map (CFG.home in web/app.js, widened), lon0, lat0, lon1, lat1
 UA = {"User-Agent": "SCB-SoCalBight kelp (github.com/kylenelson-Git/socal-fish-charts)"}
 DMIN, DMAX = 2.0, 45.0                        # meters of water where giant kelp canopy shows up (about 6.5 to 150 ft)
 OCEAN_M = 150                                 # the open sea: water at least this deep (the Salton Sea and other basins aren't)
-MAX_KM2 = 120                                 # more canopy than this means something's wrong: keep last week's
+MAX_KM2 = 220                                 # more canopy than this means something's wrong: keep last week's (was 120 before the
+                                              # Santa Barbara Channel and the northern islands, which hold much of the Bight's kelp, came in)
 # enclosed harbors and bays, left out: eelgrass, algae and mud seen through shallow, clear water there read like kelp
 # (the same boxes as the app's harbor list, pipeline/rock.py APP_BOXES: south, west, north, east)
 HARBORS = [[33.955, -118.462, 33.990, -118.428], [33.838, -118.400, 33.852, -118.388], [33.710, -118.290, 33.790, -118.135], [33.715, -118.125, 33.770, -118.045],
@@ -40,7 +41,11 @@ HARBORS = [[33.955, -118.462, 33.990, -118.428], [33.838, -118.400, 33.852, -118
            [32.757, -117.252, 32.800, -117.200], [32.590, -117.238, 32.738, -117.085], [31.840, -116.640, 31.870, -116.605],
            [32.738, -117.250, 32.757, -117.190], [32.540, -117.160, 32.590, -117.080],   # plus the San Diego River channel and the south end of San Diego Bay
            [32.675, -117.246, 32.740, -117.236],   # and the bay side of Point Loma at the entrance (eelgrass flats by Ballast Point)
-           [30.355, -115.995, 30.530, -115.880]]   # and Bahía San Quintín (Baja's big eelgrass lagoon)
+           [30.355, -115.995, 30.530, -115.880],   # and Bahía San Quintín (Baja's big eelgrass lagoon)
+           # v0.18.1, up the coast: Santa Barbara, Ventura, Channel Islands and Port Hueneme harbors (checked against NOAA's charted
+           # docks and jetties), and Mugu Lagoon (eelgrass)
+           [34.398, -119.700, 34.412, -119.684], [34.236, -119.274, 34.262, -119.252], [34.152, -119.236, 34.186, -119.214],
+           [34.140, -119.218, 34.158, -119.198], [34.088, -119.108, 34.112, -119.040]]
 Z = 14
 
 
@@ -126,7 +131,7 @@ def scenes(days, max_scenes, only, end=None):
     by = {}
     for f in feats:
         p = f["properties"]
-        if p.get("mgrs:utm_zone") != 11: continue
+        if p.get("mgrs:utm_zone") not in (10, 11): continue   # 10: San Miguel and Point Conception, west of 120 W (v0.18.1)
         sq = f"{p['mgrs:utm_zone']}{p['mgrs:latitude_band']}{p['mgrs:grid_square']}"
         if only and sq not in only: continue
         by.setdefault(sq, []).append(f)
@@ -141,11 +146,11 @@ def scenes(days, max_scenes, only, end=None):
     return by
 
 
-def depth_mask(transform, size):
-    """NOAA's depth mosaic over one grid square at 40 m (UTM 11N), as a 20 m candidate mask: water DMIN..DMAX deep."""
+def depth_mask(transform, size, zone=11):
+    """NOAA's depth mosaic over one grid square at 40 m (in the square's own UTM zone), as a 20 m candidate mask: water DMIN..DMAX deep."""
     x0, y1 = transform[2], transform[5]; ext = size * transform[0]; px = 2745
     rr = json.dumps({"rasterFunction": "Arithmetic", "rasterFunctionArguments": {"Raster": "$$", "Raster2": 4, "Operation": 3}, "outputPixelType": "S16"})
-    q = {"bbox": f"{x0},{y1 - ext},{x0 + ext},{y1}", "bboxSR": 32611, "imageSR": 32611, "size": f"{px},{px}", "format": "tiff", "pixelType": "S16",
+    q = {"bbox": f"{x0},{y1 - ext},{x0 + ext},{y1}", "bboxSR": 32600 + zone, "imageSR": 32600 + zone, "size": f"{px},{px}", "format": "tiff", "pixelType": "S16",
          "compression": "LZ77", "interpolation": "RSP_BilinearInterpolation", "noData": -32768, "renderingRule": rr, "f": "image"}   # quarter meters, like the app's tiles
     im = Image.open(io.BytesIO(http(NOAA + "?" + urllib.parse.urlencode(q), timeout=300)))
     z = np.array(im).astype(np.float32)
@@ -157,15 +162,15 @@ def depth_mask(transform, size):
     cand &= np.isin(lab, deep)
     E = x0 + (np.arange(px) + .5) * 40; N = y1 - (np.arange(px) + .5) * 40
     for s_, w_, n_, e_ in HARBORS:   # out with the harbors (box corners to UTM; the boxes are small, so straight edges are fine)
-        (ea, na), (eb, nb) = [ll2utm(np.array(la), np.array(lo)) for la, lo in ((s_, w_), (n_, e_))]
+        (ea, na), (eb, nb) = [ll2utm(np.array(la), np.array(lo), zone) for la, lo in ((s_, w_), (n_, e_))]
         xi = (E >= min(ea, eb)) & (E <= max(ea, eb)); yi = (N >= min(na, nb)) & (N <= max(na, nb))
         cand[np.ix_(yi, xi)] = False
     return np.repeat(np.repeat(cand, 2, axis=0), 2, axis=1)[:size // 2 * 2, :size // 2 * 2]   # 40 m to 20 m
 
 
 def one_square(sq, feats):
-    f0 = feats[0]; scl0 = f0["assets"]["scl"]; tr = scl0["proj:transform"]; n20 = scl0["proj:shape"][0]
-    cand = depth_mask(tr, n20)
+    f0 = feats[0]; scl0 = f0["assets"]["scl"]; tr = scl0["proj:transform"]; n20 = scl0["proj:shape"][0]; zone = int(sq[:2])
+    cand = depth_mask(tr, n20, zone)
     if not cand.any(): return None
     nv = np.zeros((n20, n20), np.uint8); nk = np.zeros((n20, n20), np.uint8); used = []
     TS = 512
@@ -191,7 +196,7 @@ def one_square(sq, feats):
     keep = (nk >= 2) & (nk * 4 >= nv) & (nv > 0)
     share = np.where(keep, np.minimum(255, (nk.astype(np.float32) / np.maximum(nv, 1)) * 255 + .5), 0).astype(np.uint8)
     print(f"  {sq}: {len(used)} scenes ({', '.join(sorted(used))}), {int(keep.sum())} kelp pixels ({keep.sum() * 400 / 1e6:.2f} km²)", flush=True)
-    return {"tr": tr, "n": n20, "share": share, "days": used}
+    return {"tr": tr, "n": n20, "share": share, "days": used, "zone": zone}
 
 
 def tiles_from(results):
@@ -204,7 +209,7 @@ def tiles_from(results):
         # the kelp pixels' tiles: invert UTM roughly by bounding lat/lon from the square's corners, then test each tile
         lat0, lat1, lon0, lon1 = 90, -90, 180, -180
         for e, nn in ((E.min(), N.min()), (E.min(), N.max()), (E.max(), N.min()), (E.max(), N.max())):
-            la, lo = utm2ll(e, nn); lat0, lat1, lon0, lon1 = min(lat0, la), max(lat1, la), min(lon0, lo), max(lon1, lo)
+            la, lo = utm2ll(e, nn, r["zone"]); lat0, lat1, lon0, lon1 = min(lat0, la), max(lat1, la), min(lon0, lo), max(lon1, lo)
         n = 2 ** Z
         tx0, tx1 = int((lon0 + 180) / 360 * n), int((lon1 + 180) / 360 * n)
         ty0 = int((1 - math.log(math.tan(math.radians(lat1)) + 1 / math.cos(math.radians(lat1))) / math.pi) / 2 * n)
@@ -214,7 +219,7 @@ def tiles_from(results):
                 la0, lo0 = tile_ll(tx, ty, Z); la1, lo1 = tile_ll(tx + 1, ty + 1, Z)
                 j = (np.arange(256) + .5) / 256; lons = lo0 + (lo1 - lo0) * j
                 yy = ty + j; lats = np.degrees(np.arctan(np.sinh(np.pi * (1 - 2 * yy / n))))
-                LO, LA = np.meshgrid(lons, lats); Eg, Ng = ll2utm(LA, LO)
+                LO, LA = np.meshgrid(lons, lats); Eg, Ng = ll2utm(LA, LO, r["zone"])
                 cx = ((Eg - tr[2]) / 20).astype(np.int64); cy = ((tr[5] - Ng) / 20).astype(np.int64)
                 inside = (cx >= 0) & (cy >= 0) & (cx < r["n"]) & (cy < r["n"])
                 v = np.zeros((256, 256), np.uint8); v[inside] = r["share"][cy[inside], cx[inside]]

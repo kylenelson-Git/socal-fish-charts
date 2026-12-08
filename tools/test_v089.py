@@ -1,4 +1,5 @@
-"""v0.8.9: NOAA-20/21 VIIRS afternoon looks fill the water-color map's cloud gaps
+"""v0.8.9: NOAA-20/21 VIIRS afternoon looks fill the water-color map's cloud gaps (v0.18.1: and NASA's Aqua MODIS, matched
+with a line, each afternoon satellite tested on its own)
 - big_chl.py on made-up satellite files (no network): VIIRS is shifted to Sentinel-3's level, a day with no clear morning
   look becomes a day of its own, VIIRS only fills where Sentinel-3 saw cloud, and the hidden-look test drops VIIRS when its
   readings are bad
@@ -46,7 +47,13 @@ def write(path, passes):
         for t, rr in passes:
             for la, lo, c in rr: f.write(f"{t},0.0,{la:.5f},{lo:.5f},{c:.4f}\n")
             if not rr: f.write(f"{t},0.0,{LAT0:.5f},{LON0:.5f},NaN\n")   # a pass that saw only cloud still has rows
-def build(work, viirs_noise):
+def write_aq(path, passes):   # Aqua MODIS from erdMWchla1day: "chlorophyll", 0-360 longitudes, one map a day at noon UTC
+    with open(path, "w") as f:
+        f.write("time,altitude,latitude,longitude,chlorophyll\nUTC,m,degrees_north,degrees_east,mg m-3\n")
+        for t, rr in passes:
+            for la, lo, c in rr: f.write(f"{t},0.0,{la:.4f},{lo + 360:.4f},{c:.5f}\n")
+AQ_A, AQ_B = -0.3, 0.7   # Sentinel-3 = AQ_A + AQ_B * Aqua (log10): Aqua reads relatively higher the greener the water
+def build(work, viirs_noise, aq_noise=None):
     rng = np.random.default_rng(7)
     for f in ("big_chl.py", "big_cfg.py", "b_sea.npy", "b_ds.npy"): shutil.copy(PIPE / f, work / f)
     np.save(work / "b_bestF.npy", np.where(sea, 62.0 + 0.5 * np.sin(LO * 3), np.nan))
@@ -60,6 +67,9 @@ def build(work, viirs_noise):
         # on day 4 the afternoon reads 0.3 higher in the band Sentinel-3 also saw: Sentinel-3 must win there
         write(work / f"in/v_{s}.csv", [(f"{d}T19:30:00Z", rows(k, allc, 0.0225, off, viirs_noise, rng, extra=np.where(BAND, 0.3, 0.0) if k == 4 else None))
                                        for k, d in enumerate(DAYS[:5])])
+    if aq_noise is not None:   # Aqua sees everything every day, day 5 included (VIIRS hasn't posted it)
+        write_aq(work / "in/v_AQ.csv", [(f"{d}T12:00:00Z", [(la, lo, 10 ** ((math.log10(c) - AQ_A) / AQ_B + (rng.normal(0, aq_noise) if aq_noise else 0)))
+                                                            for la, lo, c in rows(k, allc, 0.02, 0.0, 0.0, rng)]) for k, d in enumerate(DAYS)])
     p = subprocess.run([sys.executable, "big_chl.py"], cwd=work, capture_output=True, text=True, timeout=900)
     if p.returncode: return None, p.stderr[-1500:]
     return pickle.load(open(work / "b_chl.pkl", "rb")), p.stdout
@@ -98,7 +108,31 @@ if RB:
     check("hidden_look_test_drops_bad_viirs", info.get("used") is False and RB["cpm"] is False and t.get("m1", 0) > t.get("m0", 9) * 1.05, t)
     check("no_afternoon_words_when_dropped", not any("NOAA" in n for n in RB["cnotes"]) and "left out this run" in RB["cstats"]["result"], (RB["cnotes"], RB["cstats"]["result"][-300:]))
     check("cloudy_morning_day_gone_without_viirs", str(DAYS[3]) not in RB["cdays"], RB["cdays"])
-shutil.rmtree(good_dir, ignore_errors=True); shutil.rmtree(bad_dir, ignore_errors=True)
+# v0.18.1: Aqua MODIS, a third afternoon satellite. Good Aqua: matched with a line, used, and the newest look everywhere it
+# saw; bad Aqua (scrambled): its own test (or the match) leaves it out while VIIRS stays
+aq_dir = pathlib.Path(tempfile.mkdtemp()); RA, loga = build(aq_dir, 0.0, 0.0)
+check("pipeline_runs_with_aqua", RA is not None, loga)
+if RA:
+    V = [l for l in loga.splitlines() if l.startswith("VIIRS:")]; info = ast.literal_eval(V[0][len("VIIRS: "):]) if V else {}
+    ma = info.get("match", {}).get("AQ", {})
+    check("aqua_matched_with_a_line", abs(ma.get("slope", 9) - AQ_B) < 0.05 and abs(ma.get("off", 9) - AQ_A) < 0.05 and ma.get("measured") is True, ma)
+    check("aqua_used_and_named", "AQ" in info.get("kept", []) and RA["cpmBy"] == "NOAA-20/21 + Aqua" and "Aqua MODIS" in RA["cstats"]["stamp"]
+          and "Aqua MODIS" in RA["cstats"]["what"] and "matched with a line" in RA["cstats"]["result"], (info.get("kept"), RA.get("cpmBy"), RA["cstats"]["stamp"]))
+    days = RA["cdays"][:-1]; k5 = days.index(str(DAYS[5])) if str(DAYS[5]) in days else -1
+    n5 = RA["cnotes"][k5] if k5 >= 0 else ""
+    check("aqua_note_on_its_day", "Aqua MODIS afternoon filling in" in n5, n5)
+    age = RA["cage"]; ok_ = sea & ~SOUTH_STRIP & (ds > 3)
+    check("aqua_day_is_newest", k5 >= 0 and np.mean(age[ok_] == k5) > 0.9, k5)
+    if k5 >= 0:
+        M5 = RA["ccube"][k5]; m5 = ok_ & ~np.isnan(M5)
+        check("aqua_fills_at_sentinel3_level", m5.sum() > 1000 and float(np.median(np.abs(M5 - truth(5))[m5])) < 0.04, float(np.median(np.abs(M5 - truth(5))[m5])) if m5.sum() else None)
+aqb_dir = pathlib.Path(tempfile.mkdtemp()); RQ, logq = build(aqb_dir, 0.0, 0.35)
+check("pipeline_runs_with_bad_aqua", RQ is not None, logq)
+if RQ:
+    V = [l for l in logq.splitlines() if l.startswith("VIIRS:")]; info = ast.literal_eval(V[0][len("VIIRS: "):]) if V else {}
+    check("bad_aqua_left_out_viirs_kept", info.get("used") is True and "AQ" not in info.get("kept", ["AQ"]) and RQ["cpmBy"] == "NOAA-20/21"
+          and not any("Aqua" in n for n in RQ["cnotes"]), (info.get("kept"), RQ.get("cpmBy"), info.get("solo", {}).get("AQ")))
+shutil.rmtree(good_dir, ignore_errors=True); shutil.rmtree(bad_dir, ignore_errors=True); shutil.rmtree(aq_dir, ignore_errors=True); shutil.rmtree(aqb_dir, ignore_errors=True)
 
 # ---------- fetch.py and heads.py ----------
 cwd = os.getcwd(); os.chdir(tempfile.mkdtemp())
@@ -110,24 +144,27 @@ check("fetch_asks_for_both_viirs", "v_N20" in G and "v_N21" in G and "noaacwN20V
 # v0.18: Sentinel-3's West Coast sector stops at 120.036 W, west of which NOAA refuses the whole request; start on the same
 # 0.02-degree lattice just inside it (the inner box and VIIRS keep their own boxes)
 s3 = [next(fetch.grid_urls(*G[k][1:])) for k in ("m_S3A", "m_S3B")]
+ua = next(fetch.grid_urls(*G["v_AQ"][1:])) if "v_AQ" in G else ""
+check("fetch_asks_for_aqua", "erdMWchla1day.csv?chlorophyll%5Blast-15:1:last%5D%5B%280.0%29%5D%5B%2830.3%29:2:%2834.5%29%5D%5B%28239.4%29:2:%28244.2%29%5D" in ua
+      and G["v_AQ"][2] == ["pfeg", "upwell"] and fetch.EXPECT["v_AQ"][-1] == "chlorophyll" and fetch.MIN_TIMES["v_AQ"] == 1, ua)
 check("sentinel3_request_inside_its_sector", all("%5B%28-120.01875%29:8:%28-115.79875%29%5D" in u for u in s3)
       and fetch.east_of(-117.29875, 0.02, fetch.S3_WEST) == -117.29875 and fetch.east_of(-120.59875, 0.02, -120.03625) == -120.01875, s3)
 rep = {"run_utc": fetch.iso(), **{k: {"ok": True} for k in ("m_l3s", "m_mur", "m_buoy", "m_S3A", "m_S3B", "olci_S3A", "olci_S3B")}, "v_N20": {"ok": False}, "v_N21": {"ok": False}}
 h, _ = heads.lines(rep, {"v_N20": {"unknownSince": fetch.iso(fetch.NOW - dt.timedelta(hours=50))}}, False)
 check("viirs_down_is_not_a_heads_up", h == [], h)
-check("status_lists_viirs", "v_N20" in heads.VIIRS and "v_N21" in heads.VIIRS)
+check("status_lists_viirs", "v_N20" in heads.VIIRS and "v_N21" in heads.VIIRS and "v_AQ" in heads.VIIRS)
 os.chdir(cwd)
 
 # ---------- the app ----------
 from playwright.async_api import async_playwright
-async def note(pm):
+async def note(pm, by=None):
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
         ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
         await fresh_data(ctx)
         async def app_json(route):
             r = await route.fetch(); d = await r.json()
-            if d.get("chl"): d["chl"]["pm"] = pm
+            if d.get("chl"): d["chl"]["pm"] = pm; d["chl"]["pmBy"] = by
             d["built"] = d["asof"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"); d["heads"] = []
             await route.fulfill(response=r, body=json.dumps(d), headers={**r.headers, "content-type": "application/json"})
         await ctx.route("**/data/app.json*", app_json)
@@ -140,12 +177,13 @@ async def note(pm):
           credit: [...document.querySelectorAll('p.fine')].map(p => p.textContent).join(' '), h: document.querySelector('#tbNote').getBoundingClientRect().height })""")
         await b.close(); r["errs"] = errs; return r
 async def run():
-    a = await note(True); b = await note(False)
+    a = await note(True); b = await note(False); c = await note(True, "NOAA-20/21 + Aqua")
     check("note_names_afternoon_satellites", "Sentinel-3 (morning) + NOAA-20/21 (afternoon) satellites" in a["note"] and "newest clear look" in a["note"], a["note"])
     check("note_plain_without_them", b["note"].startswith("Copernicus Sentinel-3 satellites") and "NOAA" not in b["note"], b["note"])
     check("note_fits_three_lines", a["h"] <= 3 * 19 + 2, a["h"])
-    check("credits_and_version", "NOAA-20/21 VIIRS" in a["credit"] and tuple(int(x) for x in a["ver"].split(".")) >= (0, 8, 9), (a["ver"], a["credit"][-200:]))
-    check("no_page_errors", not a["errs"] and not b["errs"], a["errs"] + b["errs"])
+    check("note_names_aqua_when_in", "Sentinel-3 (morning) + NOAA-20/21 + Aqua (afternoon) satellites" in c["note"] and c["h"] <= 3 * 19 + 2, (c["note"], c["h"]))
+    check("credits_and_version", "NOAA-20/21 VIIRS" in a["credit"] and "Aqua MODIS" in a["credit"] and tuple(int(x) for x in a["ver"].split(".")) >= (0, 18, 1), (a["ver"], a["credit"][-200:]))
+    check("no_page_errors", not a["errs"] and not b["errs"] and not c["errs"], a["errs"] + b["errs"] + c["errs"])
 asyncio.run(run())
 print(json.dumps(out, indent=1, ensure_ascii=False))
 print("\nALL PASSED" if not fails else f"\nFAILED: {fails}")

@@ -2,7 +2,8 @@
 
 Writes in/m_l3s.csv, in/m_mur.csv, in/m_buoy.csv (required) and in/m_S3A.csv, in/m_S3B.csv,
 in/olci_S3A.csv, in/olci_S3B.csv (chlorophyll, optional; in/CHL_OK is written only when all four are good), and
-in/v_N20.csv, in/v_N21.csv (NOAA-20/21 VIIRS chlorophyll, extra: they only fill Sentinel-3's cloud gaps).
+in/v_N20.csv, in/v_N21.csv (NOAA-20/21 VIIRS chlorophyll) and in/v_AQ.csv (NASA's Aqua MODIS chlorophyll, v0.18.1): extras,
+they only fill Sentinel-3's cloud gaps.
 Every request is tried on each listed server, with both latitude orders and two time forms, until one works.
 fetch_report.json records the URL, rows and dates of each file. Exit code 0 = temperature + buoy inputs good.
 
@@ -62,12 +63,19 @@ GRID = [
      (round(LAT1 + 0.00625, 5), 3, round(LAT0 - 0.00375, 5)), (round(LON0 - 0.00625, 5), 3, round(LON1 + 0.00375, 5)), True, False),
     ("v_N21", "noaacwN21VIIRSchlaSectorUSDaily", ["cw"], ["chlor_a"], None, 16,
      (round(LAT1 + 0.00625, 5), 3, round(LAT0 - 0.00375, 5)), (round(LON0 - 0.00625, 5), 3, round(LON1 + 0.00375, 5)), True, False),
+    # NASA's Aqua MODIS chlorophyll from NOAA CoastWatch's West Coast node (v0.18.1): one map a day stamped noon UTC (the
+    # afternoon pass), on a 0.0125-deg grid with 0-360 longitudes and latitudes running south to north, sampled every second
+    # pixel (0.025 deg). A third gap filler, matched and tested like VIIRS; added when NOAA's VIIRS chlorophyll stalled on
+    # Dec 2, 2026 while Aqua kept posting.
+    ("v_AQ", "erdMWchla1day", ["pfeg", "upwell"], ["chlorophyll"], "12:00:00", 16,
+     (LAT0, 2, LAT1), (round(LON0 + 360, 4), 2, round(LON1 + 360, 4)), True, True),
 ]
 EXPECT = {"m_l3s": ["time", "latitude", "longitude", "sea_surface_temperature", "quality_level"],
           "m_mur": ["time", "latitude", "longitude", "analysed_sst"],
           "m_buoy": ["station", "longitude", "latitude", "time", "WTMP", "station_name"]}
 for k in ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B", "v_N20", "v_N21"): EXPECT[k] = ["time", "altitude", "latitude", "longitude", "chlor_a"]
-MIN_TIMES = {"m_l3s": 3, "m_mur": 3, "m_buoy": 100, "m_S3A": 1, "m_S3B": 1, "olci_S3A": 1, "olci_S3B": 1, "v_N20": 1, "v_N21": 1}
+EXPECT["v_AQ"] = ["time", "altitude", "latitude", "longitude", "chlorophyll"]
+MIN_TIMES = {"m_l3s": 3, "m_mur": 3, "m_buoy": 100, "m_S3A": 1, "m_S3B": 1, "olci_S3A": 1, "olci_S3B": 1, "v_N20": 1, "v_N21": 1, "v_AQ": 1}
 
 def grid_urls(ds, servers, vs, hh, back, la, lo, alt, daily):
     lat_forms = [f"[({la[0]}):{la[1]}:({la[2]})]", f"[({la[2]}):{la[1]}:({la[0]})]"]

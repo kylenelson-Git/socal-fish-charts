@@ -12,12 +12,13 @@ Usage: python3 places.py
 import datetime as dt, json, math, urllib.parse, urllib.request
 
 ENC = "https://encdirect.noaa.gov/arcgis/rest/services/encdirect"
-BOX = "-120.3,29.9,-115.4,34.1"   # the app's bounds (west, south, east, north)
+BOX = "-120.8,29.9,-115.4,34.6"   # the app's bounds (west, south, east, north): Point Conception since v0.18
 OUT = "../web/data/places.json"
-RANK1 = {"Malibu", "Santa Monica", "Redondo Beach", "San Pedro", "Long Beach", "Huntington Beach", "Newport Beach", "Laguna Beach", "Dana Point",
+RANK1 = {"Santa Barbara", "Ventura", "Oxnard", "Malibu", "Santa Monica", "Redondo Beach", "San Pedro", "Long Beach", "Huntington Beach", "Newport Beach", "Laguna Beach", "Dana Point",
          "San Clemente", "Oceanside", "Carlsbad", "Encinitas", "La Jolla", "San Diego", "Coronado", "Imperial Beach", "Avalon", "Tijuana", "Rosarito",
          "Ensenada", "San Quintín"}
-TOWNS = ["Malibu", "Pacific Palisades", "Santa Monica", "Venice", "Playa del Rey", "El Segundo", "Manhattan Beach", "Hermosa Beach", "Redondo Beach",
+TOWNS = ["Gaviota", "Goleta", "Santa Barbara", "Montecito", "Summerland", "Carpinteria", "Ventura", "Oxnard", "Port Hueneme",
+         "Malibu", "Pacific Palisades", "Santa Monica", "Venice", "Playa del Rey", "El Segundo", "Manhattan Beach", "Hermosa Beach", "Redondo Beach",
          "San Pedro", "Wilmington", "Long Beach", "Belmont Shore", "Seal Beach", "Huntington Harbour", "Huntington Beach", "Newport Beach", "Balboa",
          "Corona del Mar", "Laguna Beach", "South Laguna", "Dana Point", "Capistrano Beach", "San Clemente", "Oceanside", "Carlsbad", "Leucadia",
          "Encinitas", "Cardiff-by-the-Sea", "Solana Beach", "Del Mar", "La Jolla", "Bird Rock", "Pacific Beach", "Ocean Beach", "San Diego", "Coronado",
@@ -25,7 +26,8 @@ TOWNS = ["Malibu", "Pacific Palisades", "Santa Monica", "Venice", "Playa del Rey
 MEXICO = [("Playas de Tijuana", 32.528, -117.121), ("Rosarito", 32.360, -117.060), ("Puerto Nuevo", 32.248, -116.944), ("La Misión", 32.093, -116.866),
           ("Ensenada", 31.862, -116.620), ("La Bufadora", 31.723, -116.719), ("Eréndira", 31.280, -116.410), ("Camalú", 30.846, -116.064),
           ("San Quintín", 30.560, -115.938)]
-PIERS = [("Malibu Pier", 34.0353, -118.6779), ("Santa Monica Pier", 34.0092, -118.4973), ("Venice Pier", 33.9776, -118.4685),
+PIERS = [("Goleta Pier", 34.4160, -119.8289), ("Stearns Wharf", 34.4085, -119.6856), ("Ventura Pier", 34.2740, -119.2905),
+         ("Port Hueneme Pier", 34.1410, -119.1958), ("Malibu Pier", 34.0353, -118.6779), ("Santa Monica Pier", 34.0092, -118.4973), ("Venice Pier", 33.9776, -118.4685),
          ("Manhattan Beach Pier", 33.8842, -118.4125), ("Hermosa Beach Pier", 33.8616, -118.4013), ("Redondo Beach Pier", 33.8411, -118.3920),
          ("Cabrillo Pier", 33.7085, -118.2780), ("Belmont Pier", 33.7567, -118.1478), ("Seal Beach Pier", 33.7357, -118.1066),
          ("Huntington Beach Pier", 33.6553, -118.0049), ("Newport Pier", 33.6066, -117.9302), ("Balboa Pier", 33.5996, -117.9006),
@@ -64,16 +66,19 @@ def main():
     rows = [[n, round(towns[n][0], 4), round(towns[n][1], 4), 1 if n in RANK1 else 2] for n in TOWNS if n in towns]
     rows += [[n, la, lo, 1 if n in RANK1 else 2] for n, la, lo in MEXICO]
     lines = query("enc_approach/MapServer/89", "CATSLC IN ('pier','promenade pier')", "OBJNAM")
-    segs = [[(p[1], p[0]) for p in path] for f in lines for path in f["geometry"]["paths"]]
+    segs = [((f["attributes"].get("OBJNAM") or "").strip().lower(), [(p[1], p[0]) for p in path]) for f in lines for path in f["geometry"]["paths"]]
     piers, moved = [], {}
     for n, la, lo in PIERS:
         best = None
-        for s in segs:
+        # a charted pier carrying this name wins (Stearns Wharf: Santa Barbara Harbor's longer docks are within 500 m of it);
+        # otherwise the longest charted pier within 500 m
+        named = [s for nm, s in segs if nm == n.lower() and min(m((la, lo), p) for p in s) <= 1500]
+        for s in named or [s for _, s in segs]:
             d = min(m((la, lo), p) for p in s)
-            if d > 500: continue
+            if d > (1500 if named else 500): continue
             length = sum(m(s[i], s[i + 1]) for i in range(len(s) - 1))
             if best is None or length > best[0]: best = (length, s)
-        if best and best[0] >= 80:
+        if best and (named or best[0] >= 80):
             s = best[1]; half, acc, mid = best[0] / 2, 0, s[0]
             for i in range(len(s) - 1):
                 step = m(s[i], s[i + 1])

@@ -9,7 +9,8 @@ Usage: python3 static_layers.py
 """
 import datetime as dt, json, math, os, urllib.parse, urllib.request
 
-BOX = (-119.8, 30.2, -115.7, 33.9)        # lon0, lat0, lon1, lat1 (NOAA charts and CDFW stop at the border)
+BOX = (-120.8, 30.2, -115.7, 34.6)        # lon0, lat0, lon1, lat1: the chart since v0.18, Point Conception and San Miguel
+                                          # (it was 119.8 W, 33.9 N; NOAA charts and CDFW stop at the border)
 ENC = "https://encdirect.noaa.gov/arcgis/rest/services/encdirect"
 MPA = "https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds582_fpu/FeatureServer/0/query"
 BLOCKS = "https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds3204_fpu/FeatureServer/0/query"
@@ -91,13 +92,20 @@ def structure():
             "note": "Charted features. Not for navigation.", "counts": counts, "items": items}
 
 
+# Special closures limit where boats may go (seabird and seal and sea lion protection), not what may be caught: each one's own
+# rule, from CDFW's pages (checked Dec 2026; a petition to change both was before the Fish and Game Commission in Oct 2026)
+SPECIAL = {"San Miguel Island Special Closure": "special closure: boats must stay at least 300 yards off this shore all year, with some exceptions; check the CDFW rules",
+           "Anacapa Island Special Closure": "special closure: no boats out to about 120 ft of water Jan 1–Oct 31 (brown pelican nesting), and no nets or traps "
+                                             "in water under 20 ft; check the CDFW rules"}
 def mpas():
     d = get(MPA, {"where": "1=1", "geometry": ",".join(map(str, BOX)), "geometryType": "esriGeometryEnvelope", "inSR": 4326, "spatialRel": "esriSpatialRelIntersects",
                   "outFields": "NAME,FULLNAME,Type,SHORTNAME", "returnGeometry": "true", "outSR": 4326, "geometryPrecision": 5, "maxAllowableOffset": 0.0002, "f": "json"})
     out = []
     for f in d["features"]:
         a = f["attributes"]; ty = a.get("Type") or ""
-        rule = "no fishing of any kind" if ty in ("SMR", "FMR") or "No-Take" in ty else "limited take: check the CDFW rules for what's allowed"
+        rule = ("no fishing of any kind" if ty in ("SMR", "FMR") or "No-Take" in ty else SPECIAL.get(a.get("NAME"))
+                or ("special closure: boats may be kept out, all year or by season; check the CDFW rules" if "Special Closure" in ty
+                    else "limited take: check the CDFW rules for what's allowed"))
         out.append({"name": a.get("NAME"), "full": a.get("FULLNAME"), "type": ty, "noTake": rule.startswith("no fishing"), "rule": rule,
                     "rings": [[[round(p[1], 5), round(p[0], 5)] for p in ring] for ring in f["geometry"]["rings"]]})
     return {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"), "source": "California Department of Fish and Wildlife, Marine Protected Areas [ds582]",

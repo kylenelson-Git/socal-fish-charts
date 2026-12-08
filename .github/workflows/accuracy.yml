@@ -1,0 +1,21 @@
+# A daily independent check of the live app's data (tools/audit_live.py --quick): the chart against the buoys' latest
+# readings, the NWS wind and seas against the buoys (reported, not graded), and the reserve map against CDFW's own service.
+# A red run here (GitHub emails it) means something published disagrees with the measurements, or the data has gone stale
+# (no buoy reading under 6 hours old to compare); the run's log says what. No keys needed.
+name: Accuracy check (daily)
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 15 * * *"     # 15:41 UTC every day (7:41 AM Pacific), after the morning data builds
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check the live data against outside measurements
+        run: python3 tools/audit_live.py --quick

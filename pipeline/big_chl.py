@@ -1,7 +1,8 @@
 """Chlorophyll for the big chart. Sentinel-3A/3B OLCI at 0.02 deg (in/m_S3A.csv, in/m_S3B.csv), with the 0.01-deg
 inner-box files (in/olci_S3A.csv, in/olci_S3B.csv) used inside the Dana Point-Oceanside box for the same passes.
-Where Sentinel-3 saw cloud, NOAA-20/21 VIIRS (in/v_N20.csv, in/v_N21.csv; early afternoon) fill in, shifted to Sentinel-3's
-level; a hidden-look test each run drops them if they make the map worse.
+Where Sentinel-3 saw cloud, the afternoon satellites fill in: NOAA-20/21 VIIRS (in/v_N20.csv, in/v_N21.csv; early afternoon)
+and, since v0.18.1, NASA's Aqua MODIS (in/v_AQ.csv), each shifted to Sentinel-3's level; a hidden-look test each run drops
+any of them that makes the map worse.
 Outputs b_chl.json (page keys + text) and b_chl_*.npy"""
 import warnings
 import json, math, os, numpy as np, pandas as pd, matplotlib
@@ -14,7 +15,9 @@ MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "No
 lab = lambda s: f"{MON[int(s[5:7]) - 1]} {int(s[8:10])}"
 rng = lambda a, b: lab(a) + "–" + (str(int(b[8:10])) if a[5:7] == b[5:7] else lab(b))
 def load(f, sat):
-    d = pd.read_csv(f, skiprows=[1]); d = d.rename(columns={"chlor_a": "c"}); d["sat"] = sat; d["t"] = pd.to_datetime(d.time).dt.tz_localize(None); return d
+    d = pd.read_csv(f, skiprows=[1]); d = d.rename(columns={"chlor_a": "c", "chlorophyll": "c"})   # Aqua MODIS calls it chlorophyll
+    if len(d) and d.longitude.max() > 180: d["longitude"] = d.longitude - 360                          # and runs 0-360
+    d["sat"] = sat; d["t"] = pd.to_datetime(d.time).dt.tz_localize(None); return d
 big = pd.concat([load("in/m_S3A.csv", "S3A"), load("in/m_S3B.csv", "S3B")])
 inner = pd.concat([load("in/olci_S3A.csv", "S3A"), load("in/olci_S3B.csv", "S3B")])
 inner_keys = set(zip(inner.sat, inner.t))
@@ -57,12 +60,17 @@ for (sat, t), g in big.groupby(["sat", "t"]):
     if (sat, t) in inner_keys:
         Ai = to_grid(inner[(inner.sat == sat) & (inner.t == t)], 0.0051); A[inbox] = Ai[inbox]
     add_pass(sat, t, A)
-# NOAA-20/21 VIIRS (fetch.py, optional): early afternoon, after the morning marine layer has often burned off. Sampled every
-# 0.0225 deg, so each point reaches 0.0114 deg. Their times are the middle of NOAA's U.S.-wide composite (~11:30 AM PST);
-# the pass over this chart is ~1:30 PM the same day.
-VIIRS = [s_ for s_ in ("N20", "N21") if os.path.exists(f"in/v_{s_}.csv")]
+# The afternoon gap fillers (fetch.py, all optional), after the morning marine layer has often burned off:
+#  - NOAA-20/21 VIIRS: sampled every 0.0225 deg, so each point reaches 0.0114 deg. Their times are the middle of NOAA's
+#    U.S.-wide composite (~11:30 AM PST); the pass over this chart is ~1:30 PM the same day.
+#  - NASA's Aqua MODIS (v0.18.1, NOAA CoastWatch's West Coast node): one map a day stamped noon UTC, the pass here in the
+#    afternoon; sampled every 0.025 deg, so each point reaches 0.0126 deg. Added when NOAA's VIIRS chlorophyll stalled on
+#    Dec 2, 2026 while Aqua kept posting.
+FILL = {"N20": 0.0114, "N21": 0.0114, "AQ": 0.0126}
+NAME = {"N20": "NOAA-20", "N21": "NOAA-21", "AQ": "Aqua MODIS"}
+VIIRS = [s_ for s_ in FILL if os.path.exists(f"in/v_{s_}.csv")]   # (named when they were all VIIRS; Aqua joined in v0.18.1)
 for s_ in VIIRS:
-    for t, g in load(f"in/v_{s_}.csv", s_).groupby("t"): add_pass(s_, t, to_grid(g, 0.0114))
+    for t, g in load(f"in/v_{s_}.csv", s_).groupby("t"): add_pass(s_, t, to_grid(g, FILL[s_]))
 for p in rep["passes"]: print(p)
 def mean_of(S_):
     if len(S_) == 1: return S_[0]
@@ -75,46 +83,63 @@ for d_ in sorted(set(p["date"] for p in passes)):
     for s_ in VIIRS:
         S_ = [p["A"] for p in passes if p["date"] == d_ and p["sat"] == s_ and p["cov"] > 0]
         if S_: viirs_d[s_][d_] = mean_of(S_)
-# Level match: each VIIRS satellite reads chlorophyll a bit differently from Sentinel-3 (other sensor, other recipe), so it is
-# shifted to Sentinel-3's level by the median difference on spots both saw clear the same day. When they shared too few clear
-# spots in this run's 16 days, the shift measured Nov 16-Dec 2, 2026 stands in (Sentinel-3 / VIIRS: 0.90 NOAA-20, 0.67 NOAA-21).
-DEFAULT_OFF = {"N20": -0.046, "N21": -0.174}
+# Level match: each afternoon satellite reads chlorophyll differently from Sentinel-3 (other sensor, other recipe), so it is
+# matched to Sentinel-3's level on spots both saw clear the same day. VIIRS gets a plain shift (the median difference). Aqua
+# MODIS gets a line: it reads relatively higher the greener the water (about 1.2 times Sentinel-3 in blue water, 2.5 times in
+# green, Nov 21-Dec 6, 2026), so a single shift left it worse on every hidden day, while a line (log Sentinel-3 = a + b log
+# Aqua) brought its typical miss down to VIIRS's. When they shared too few clear spots in this run's 16 days, the match
+# measured in Nov-Dec 2026 stands in (Sentinel-3 / VIIRS: 0.90 NOAA-20, 0.67 NOAA-21, Nov 16-Dec 2; Aqua: the line below).
+DEFAULT_FIT = {"N20": (-0.046, 1.0), "N21": (-0.174, 1.0), "AQ": (-0.486, 0.600)}
+LINEAR = {"AQ"}
+def fit(s_, pairs):
+    """(a, b, spread) for Sentinel-3 ~ a + b * this satellite, in log10 units, from (satellite, Sentinel-3) pairs"""
+    x = np.concatenate([p_[0] for p_ in pairs]); y = np.concatenate([p_[1] for p_ in pairs])
+    if s_ in LINEAR: b, a = np.polyfit(x, y, 1)
+    else: b, a = 1.0, np.median(y - x)
+    return float(a), float(b), float(np.median(np.abs(y - (a + b * x))))
+def unusual(a, b):
+    """a match that moves blue (0.1) or green (1.0) water by more than a factor of 3, or squeezes or stretches it oddly"""
+    return not 0.3 <= b <= 1.5 or max(abs(a + (b - 1) * x) for x in (-1.0, 0.0)) > 0.5
 match = {}
 for s_ in VIIRS:
-    dif = {}
+    pairs = {}
     for d_, V_ in viirs_d[s_].items():
         if d_ not in olci_d: continue
         m_ = sea & ~np.isnan(olci_d[d_]) & ~np.isnan(V_)
-        if m_.sum() >= 50: dif[d_] = (olci_d[d_] - V_)[m_]
-    n_ = sum(len(x) for x in dif.values())
+        if m_.sum() >= 50: pairs[d_] = (V_[m_], olci_d[d_][m_])
+    n_ = sum(len(p_[0]) for p_ in pairs.values())
     if n_ >= 300:
-        allx = np.concatenate(list(dif.values())); off = float(np.median(allx))
-        match[s_] = {"off": off, "spread": float(np.median(np.abs(allx - off))), "n": n_, "days": len(dif), "measured": True}
-    else: match[s_] = {"off": DEFAULT_OFF[s_], "spread": None, "n": n_, "days": len(dif), "measured": False}
-    match[s_]["dif"] = dif
-    if abs(match[s_]["off"]) > 0.5: print(f"VIIRS {s_}: shift {match[s_]['off']:+.2f} is too large to trust; left out"); del match[s_]
+        a, b, sp = fit(s_, list(pairs.values()))
+        match[s_] = {"off": a, "slope": b, "spread": sp, "n": n_, "days": len(pairs), "measured": True}
+    else:
+        a, b = DEFAULT_FIT[s_]; match[s_] = {"off": a, "slope": b, "spread": None, "n": n_, "days": len(pairs), "measured": False}
+    match[s_]["pairs"] = pairs
+    if unusual(match[s_]["off"], match[s_]["slope"]):
+        print(f"{NAME[s_]}: match {match[s_]['off']:+.2f} + {match[s_]['slope']:.2f}x is too large to trust; left out"); del match[s_]
 def lodo(s_, skip):
-    """the shift without day `skip` (so the hidden-look test never grades a day with a shift fitted on it)"""
-    m_ = match[s_]; rest = [x for d_, x in m_["dif"].items() if d_ != skip]
-    return float(np.median(np.concatenate(rest))) if m_["measured"] and sum(len(x) for x in rest) >= 300 else m_["off"]
+    """the match without day `skip` (so the hidden-look test never grades a day with a match fitted on it)"""
+    m_ = match[s_]; rest = [p_ for d_, p_ in m_["pairs"].items() if d_ != skip]
+    if m_["measured"] and sum(len(p_[0]) for p_ in rest) >= 300: return fit(s_, rest)[:2]
+    return (m_["off"], m_["slope"])
 def vday(d_, offs):
-    S_ = [viirs_d[s_][d_] + o_ for s_, o_ in offs.items() if d_ in viirs_d[s_]]
+    S_ = [o_[0] + o_[1] * viirs_d[s_][d_] for s_, o_ in offs.items() if d_ in viirs_d[s_]]
     return mean_of(S_) if S_ else None
 def merged(d_, offs):
-    """Sentinel-3 where it saw the water that day; VIIRS (matched) only where Sentinel-3 didn't"""
+    """Sentinel-3 where it saw the water that day; the afternoon satellites (matched) only where Sentinel-3 didn't"""
     O_, V_ = olci_d.get(d_), (vday(d_, offs) if offs else None)
     if O_ is None or V_ is None: return O_ if V_ is None else V_
     return np.where(np.isnan(O_), V_, O_)
 alld = sorted(set(olci_d) | {d_ for s_ in match for d_ in viirs_d[s_]})
-# Hidden-look test, like the hidden-buoy test for the temps: hide each clear Sentinel-3 day and rebuild the map "as of" that
-# day from everything else up to it (each spot's newest clear look over the previous 10 days), with and without VIIRS. Graded
-# against the hidden day on the spots the Sentinel-3-only map covers, in log10 units (0.1 = a factor of 1.26).
-ht = {"days": 0, "better": 0, "worse": 0, "e0": [], "e1": [], "new": 0}
-if match:
-    for D_ in sorted(olci_d):
+def hidden_test(sats):
+    """Hidden-look test, like the hidden-buoy test for the temps: hide each clear Sentinel-3 day and rebuild the map "as of"
+    that day from everything else up to it (each spot's newest clear look over the previous 10 days), with and without these
+    afternoon satellites. Graded against the hidden day on the spots the Sentinel-3-only map covers, in log10 units (0.1 = a
+    factor of 1.26)."""
+    ht = {"days": 0, "better": 0, "worse": 0, "e0": [], "e1": [], "new": 0}
+    for D_ in (sorted(olci_d) if sats else []):
         truth = olci_d[D_]; tm = ~np.isnan(truth) & sea
         if tm.sum() < 300: continue
-        offs = {s_: lodo(s_, D_) for s_ in match}
+        offs = {s_: lodo(s_, D_) for s_ in sats}
         base = np.full((NY, NX), np.nan); withv = np.full((NY, NX), np.nan)
         for e_ in [x for x in alld if x < D_][-10:]:
             if e_ in olci_d: w_ = ~np.isnan(olci_d[e_]); base[w_] = olci_d[e_][w_]
@@ -127,15 +152,23 @@ if match:
         e0 = np.abs(base - truth)[same]; e1 = np.abs(withv - truth)[same]
         ht["days"] += 1; ht["better"] += int(e1.mean() < e0.mean() - 1e-4); ht["worse"] += int(e1.mean() > e0.mean() + 1e-4)
         ht["e0"].append(e0); ht["e1"].append(e1); ht["new"] += int((tm & np.isnan(base) & ~np.isnan(withv)).sum())
-if ht["days"]:
-    E0, E1 = np.concatenate(ht["e0"]), np.concatenate(ht["e1"])
-    ht.update(m0=float(E0.mean()), m1=float(E1.mean()), x0=float(10 ** np.median(E0)), x1=float(10 ** np.median(E1)))
-# VIIRS stays unless the test shows it making the map more than 5% worse (a sensor or processing fault would show up here);
-# with fewer than 3 days to test, it stays on the strength of the Nov-Dec 2026 test (closer on 7 of 11 hidden days, worse on 1).
-use_viirs = bool(match) and (ht["days"] < 3 or ht["m1"] <= ht["m0"] * 1.05)
-offs = {s_: match[s_]["off"] for s_ in match} if use_viirs else {}
-rep["viirs"] = {"files": VIIRS, "used": use_viirs, "match": {s_: {k: v for k, v in m_.items() if k != "dif"} for s_, m_ in match.items()},
-                "test": {k: v for k, v in ht.items() if k not in ("e0", "e1")}}
+    if ht["days"]:
+        E0, E1 = np.concatenate(ht["e0"]), np.concatenate(ht["e1"])
+        ht.update(m0=float(E0.mean()), m1=float(E1.mean()), x0=float(10 ** np.median(E0)), x1=float(10 ** np.median(E1)))
+    return ht
+# Each afternoon satellite stays unless its own test shows it making the map more than 5% worse (a sensor or processing fault
+# would show up here), and the ones kept stay unless their test together does; with fewer than 3 days to test, they stay on
+# the strength of the Nov-Dec 2026 tests (VIIRS: closer on 7 of 11 hidden days, worse on 1).
+fine = lambda h: h["days"] < 3 or h["m1"] <= h["m0"] * 1.05
+solo = {s_: hidden_test([s_]) for s_ in match} if len(match) > 1 else {}
+kept = [s_ for s_ in match if s_ not in solo or fine(solo[s_])]
+ht = hidden_test(kept or list(match))
+use_viirs = bool(kept) and fine(ht)
+offs = {s_: (match[s_]["off"], match[s_]["slope"]) for s_ in kept} if use_viirs else {}
+strip = lambda h: {k: v for k, v in h.items() if k not in ("e0", "e1")}
+rep["viirs"] = {"files": VIIRS, "used": use_viirs, "kept": kept if use_viirs else [],
+                "match": {s_: {k: v for k, v in m_.items() if k != "pairs"} for s_, m_ in match.items()},
+                "test": strip(ht), "solo": {s_: strip(h_) for s_, h_ in solo.items()}}
 print("VIIRS:", rep["viirs"])
 day = {}
 for d_ in alld:
@@ -174,11 +207,18 @@ labs = [lab(k) for k in keep] + [f"newest clear look (mostly {lab(main)})"]
 short = [lab(k) for k in keep] + [f"mostly {lab(main)}"]
 ticks = [str(int(k[8:10])) for k in keep] + ["new"]
 covs = [day[k]["cov"] for k in keep] + [float((~np.isnan(comp) & sea).sum() / NSEA)]
+def names(sats):   # "NOAA-20", "NOAA-20 and NOAA-21", "NOAA-20, NOAA-21 and Aqua MODIS"
+    n_ = [NAME[s] for s in FILL if s in sats]
+    return "" if not n_ else n_[0] if len(n_) == 1 else ", ".join(n_[:-1]) + " and " + n_[-1]
+def by(sats, sep, kind):   # the afternoon satellites in a map: short for the app's note, long for the stamp
+    v = [s for s in ("N20", "N21") if s in sats]
+    p_ = ([("NOAA-20/21" if len(v) == 2 else NAME[v[0]]) + (" VIIRS" if kind else "")] if v else []) + ([("Aqua MODIS" if kind else "Aqua")] if "AQ" in sats else [])
+    return sep.join(p_)
 def note(k):
-    o = [s for s in day[k]["sats"] if s.startswith("S3")]; v = [s for s in day[k]["sats"] if s.startswith("N")]
+    o = [s for s in day[k]["sats"] if s.startswith("S3")]; v = [s for s in day[k]["sats"] if s in FILL]
     add, clr = day[k]["cov"] - day[k]["covO"], f"{round(day[k]['cov'] * 100)}% of the water clear of cloud."
     po = f"{' and '.join('Sentinel-' + s[1:] for s in o)} pass{'es' if len(o) > 1 else ''}, mid-morning"
-    pv = f"{' and '.join('NOAA-' + s[1:] for s in v)} early afternoon"
+    pv = f"{names(v)} {'afternoon' if 'AQ' in v else 'early afternoon'}"
     if o and v and add >= 0.005: return f"{po}, with {pv} filling in {round(add * 100)}% more; {clr}"
     if o: return f"{po}; {clr}"
     return f"{pv} only (no clear morning look); {clr}"
@@ -211,24 +251,34 @@ def at(la, lo):
     v = C[cell(la, lo)]; return None if np.isnan(v) else float(v)
 cls = lambda c: "clear blue" if c < 0.15 else "blue-green" if c < 0.3 else "green" if c < 1 else "off-color green"
 box = at(33.2795, -117.5747)
-nO = sum(1 for p in P if p["sat"] in ("S3A", "S3B")); nV = len(P) - nO
+def reads(s_, m_):
+    """how an afternoon satellite reads against Sentinel-3, in words"""
+    if s_ in LINEAR:
+        r_ = lambda x: 10 ** (x - (m_["off"] + m_["slope"] * x))   # its reading over Sentinel-3's where it reads 10^x
+        lvl = f"about {r_(-1.0):.1f} times Sentinel-3's level in blue water and {r_(0.0):.1f} times in green (so it is matched with a line, not a shift)"
+    else: lvl = f"{10 ** -m_['off']:.2f} times Sentinel-3's level"
+    if m_["measured"]: return (f"read {lvl} on {m_['n']:,} spots both saw clear the same day ({m_['days']} days), "
+                               f"and once matched the two typically agree within a factor of {10 ** m_['spread']:.2f}")
+    return f"shared only {m_['n']} clear spots with Sentinel-3, so its usual match ({lvl}) was used"
+nO = sum(1 for p in P if p["sat"] in ("S3A", "S3B")); nA = sum(1 for p in P if p["sat"] == "AQ"); nV = len(P) - nO - nA
+PMS = sorted({s for k in keep for s in day[k]["sats"] if s in FILL}, key=list(FILL).index) if PM else []
 vtxt = ""
 if match:
-    vtxt = "VIIRS: " + "; ".join(
-        f"NOAA-{s_[1:]} " + (f"read {10 ** -m_['off']:.2f} times Sentinel-3's level on {m_['n']:,} spots both saw clear the same day ({m_['days']} days), "
-                             f"and once matched the two typically agree within a factor of {10 ** m_['spread']:.2f}" if m_["measured"] else
-                             f"shared only {m_['n']} clear spots with Sentinel-3, so its usual level ({10 ** -m_['off']:.2f} times Sentinel-3) was used")
-        for s_, m_ in match.items()) + ". "
+    vtxt = "Afternoon fill: " + "; ".join(f"{NAME[s_]} {reads(s_, m_)}" for s_, m_ in match.items()) + ". "
     if ht["days"]: vtxt += (f"Hidden-look test (hide each clear Sentinel-3 day and rebuild the map from the other looks, {ht['days']} days): typical miss a factor of "
-                            f"{ht['x1']:.2f} with VIIRS vs {ht['x0']:.2f} without; closer on {ht['better']} days, further on {ht['worse']}"
-                            + ("" if use_viirs else ", so VIIRS was left out this run") + ". ")
-cstats = {"stamp": f"Sentinel-3 OLCI{' + NOAA-20/21 VIIRS' if PM else ''}, newest clear look mostly {lab(main)}" + (f", latest patches {lab(newest)}" if newest != main else ""),
+                            f"{ht['x1']:.2f} with the afternoon satellites vs {ht['x0']:.2f} without; closer on {ht['better']} days, further on {ht['worse']}"
+                            + ("" if use_viirs else ", so the afternoon satellites were left out this run") + ". ")
+    out_ = [s_ for s_ in match if s_ not in kept]
+    if use_viirs and out_: vtxt += f"{names(out_)} left out this run: on {'its' if len(out_) == 1 else 'their'} own the same test made the map worse. "
+what_pm = " and ".join(([f"{names([s for s in PMS if s != 'AQ'])} VIIRS (750 m pixels sampled every 2 km, early afternoon)"] if set(PMS) - {"AQ"} else [])
+                       + (["NASA's Aqua MODIS (1 km pixels sampled every 2.5 km, afternoon)"] if "AQ" in PMS else []))
+cstats = {"stamp": f"Sentinel-3 OLCI{' + ' + by(PMS, ' + ', True) if PM else ''}, newest clear look mostly {lab(main)}" + (f", latest patches {lab(newest)}" if newest != main else ""),
           "range": rng(keep[0], keep[-1]),
           "what": ("Copernicus Sentinel-3A and 3B OLCI chlorophyll: 300 m pixels sampled every 2 km chart-wide and every 1 km between Laguna and Leucadia; mid-morning passes"
-                   + ("; where those were cloudy, NOAA-20 and NOAA-21 VIIRS (750 m pixels sampled every 2 km, early afternoon) shifted to Sentinel-3's level" if PM else "")),
+                   + (f"; where those were cloudy, {what_pm} matched to Sentinel-3's level" if PM else "")),
           "check": ("Cloud on each pass; each pixel vs its neighbors; pixels touching cloud dropped; the same spot from one clear day to the next"
-                    + ("; VIIRS matched to Sentinel-3 on spots both saw clear the same day, and dropped if a hidden-look test says it makes the map worse" if match else "")),
-          "result": (f"{nO} Sentinel-3 passes" + (f" and {nV} VIIRS passes" if nV else "") + f" {rng(dates[0], dates[-1])}: {len(keep)} days were at least 10% clear ({', '.join(lab(k) for k in keep)}). "
+                    + ("; each afternoon satellite matched to Sentinel-3 on spots both saw clear the same day, and dropped if a hidden-look test says it makes the map worse" if match else "")),
+          "result": (f"{nO} Sentinel-3 passes" + (f", {nV} VIIRS passes" if nV else "") + (f", {nA} Aqua MODIS days" if nA else "") + f" {rng(dates[0], dates[-1])}: {len(keep)} days were at least 10% clear ({', '.join(lab(k) for k in keep)}). "
                      f"Dropped {sum(p['speckle'] for p in P)} pixels more than 3 times off their neighbors. "
                      + (f"Between clear days the same spot typically changed by a factor of {10 ** float(np.median(noise)):.2f}. " if noise else "")
                      + vtxt + ("No buoy here measures chlorophyll, so Sentinel-3 itself is the yardstick" if ht["days"] else "No buoy here measures chlorophyll, so there is nothing to score it against"))}
@@ -237,8 +287,8 @@ clede = (f"Water color is older than the temps: the newest clear satellite look 
          + (", with green water along the beach" if green.any() else "") + (f"; Box Canyon sat in {cls(box)} water ({box:.2f})." if box else "."))
 out = {"cdays": keep + ["comp"], "clabs": labs, "cshort": short, "cticks": ticks, "cnotes": notes, "crange": crange,
        "ccube": maps, "cbrk": cbrk, "cedge": cedge, "cbrkCell": cb, "cedgeCell": edge, "cage": age, "cagedays": [lab(k) for k in keep], "cstats": cstats, "clede": clede,
-       "cpm": bool(PM)}   # afternoon (VIIRS) looks are in the map
+       "cpm": bool(PM), "cpmBy": by(PMS, " + ", False) if PM else None}   # afternoon looks are in the map, and whose (for the app's note)
 np.save("b_chl_comp.npy", comp)
 import pickle; pickle.dump(out, open("b_chl.pkl", "wb"))
-print(json.dumps({"viirs_used": use_viirs, "afternoon_in_map": bool(PM), "shares": shares, "core": int(core.sum()), "edge": int(edge.sum()), "cbrk_lines": [len(c) for c in cbrk], "crange_mg": [round(10 ** x, 3) for x in crange],
+print(json.dumps({"viirs_used": use_viirs, "afternoon_in_map": bool(PM), "afternoon_sats": PMS, "shares": shares, "core": int(core.sum()), "edge": int(edge.sum()), "cbrk_lines": [len(c) for c in cbrk], "crange_mg": [round(10 ** x, 3) for x in crange],
                   "blue_pct": round(100 * blue.sum() / max(1, clear.sum())), "box": box}, indent=1)); print(cstats); print(clede)

@@ -27,7 +27,7 @@ def get(url, params, tries=4):   # the map servers drop a connection now and the
 static_layers.get = get   # static_layers.query looks get up at call time, so its box-splitting queries retry too
 
 EEL = "https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds2795_fpu/FeatureServer/0/query"
-EEL_BOX = (-119.8, 32.5, -117.0, 34.6)
+EEL_BOX = (-120.8, 32.5, -117.0, 34.6)   # west to Point Conception since v0.18 (was 119.8 W)
 # biggest scale first, so a harbor chart's sample wins over the same sample on a smaller-scale chart
 PTS = ["enc_harbour/MapServer/71", "enc_approach/MapServer/75", "enc_coastal/MapServer/56"]
 AREAS = ["enc_harbour/MapServer/200", "enc_approach/MapServer/205"]

@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.18.0';
+const VERSION = '0.18.1';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -2018,7 +2018,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.18.0', ['🗺️ More water: the chart now runs north to Point Conception and out past San Miguel and San Nicolas, so Santa Monica Bay, the Ventura and Santa Barbara coast, the Santa Barbara Channel and the northern Channel Islands get the buoy-tuned temps (with their own buoys), breaks, water color, radar and model currents, the wind map and the current forecast. Catches up there get their tide from the nearest NOAA station.', '🧹 The current arrows’ time and depth switch folds into a small pill beside the current button (it says what the arrows show, like “Now” or “+12 h”): tap it to change, and it folds again after you pick.']],
+  const NEWS = [['0.18.1', ['🚫 Reserves now reach Point Conception: every marine protected area from Point Dume and Malibu to the northern Channel Islands shows on the map; the crosshair warns inside them and the Plan keeps its picks out of them, like down south. The state’s rocky-bottom map, fishing blocks, wrecks, charted rocks, bottom types and the town and pier names (Ventura, Santa Barbara, Stearns Wharf, Goleta) cover that water too, and the special closures at Anacapa and San Miguel say what they actually limit: where boats may go.', '🟢 Fresher water color: NASA’s Aqua satellite now fills cloud gaps too, while NOAA’s afternoon feed has been stuck since Dec 2. Aqua is matched to Sentinel-3’s level and dropped on any day a test says it makes the map worse.']],
+    ['0.18.0', ['🗺️ More water: the chart now runs north to Point Conception and out past San Miguel and San Nicolas, so Santa Monica Bay, the Ventura and Santa Barbara coast, the Santa Barbara Channel and the northern Channel Islands get the buoy-tuned temps (with their own buoys), breaks, water color, radar and model currents, the wind map and the current forecast. Catches up there get their tide from the nearest NOAA station.', '🧹 The current arrows’ time and depth switch folds into a small pill beside the current button (it says what the arrows show, like “Now” or “+12 h”): tap it to change, and it folds again after you pick.']],
     ['0.17.0', ['📡 See where your buddies are fishing: in a code group, tap 📡 on the map (or Groups › Share my location), pick the groups and how long (1 hour, 4 hours or all day), and they see your boat on their map with your name and the way you’re heading, while the app is open on your screen. Theirs show on yours the same way, with how old each fix is. It’s scrambled on your phone like a post, the server forgets it after 20 minutes, and it stops by itself when the time’s up.']],
     ['0.16.0', ['🇲🇽 Baja, all the way to Cabo: pan south (or zoom out a step) for water temperature with breaks and degree lines, the wind and seas forecast, and the current, down past Cabo, the Gordo Banks and the East Cape. Down there it’s NASA’s satellite map, a day behind with no buoys to check it, and the current is the Navy’s ocean model, a rough guide: each says so when you tap the water.',
       '🌀 Hurricanes: when the National Hurricane Center has a storm in the eastern Pacific near these waters, it’s on the map with its forecast track and cone, at the top of the screen when it’s near what you’re looking at, and in Today with a link to the advisory.']],
@@ -4825,7 +4826,7 @@ function dayUI() {
   const st = D.stats || {}, h = D.headline || {};
   if (chl) {
     const days = (D.chl && D.chl.days) || [];
-    $('#tbNote').textContent = `${D.chl && D.chl.pm ? 'Sentinel-3 (morning) + NOAA-20/21 (afternoon)' : 'Copernicus Sentinel-3'} satellites: each spot's newest clear look${days.length ? `, ${days[0]}–${days[days.length - 1]}` : ''}. Greener = more plankton (bait often follows).`;
+    $('#tbNote').textContent = `${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites: each spot's newest clear look${days.length ? `, ${days[0]}–${days[days.length - 1]}` : ''}. Greener = more plankton (bait often follows).`;
   } else if (sat) {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;

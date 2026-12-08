@@ -19,7 +19,8 @@ LA = ZoneInfo("America/Los_Angeles")
 NAMES = {"m_l3s": "the sharp satellite temperature map (NOAA ACSPO)", "m_mur": "the gap-free temperature blend (NASA MUR)",
          "m_buoy": "the buoy readings (NOAA NDBC)", "chl": "the water color map (Sentinel-3)"}
 CHL = ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B")
-VIIRS = ("v_N20", "v_N21")   # afternoon gap fill for the water color: in status.json, but no heads-up line (the map works without them)
+VIIRS = ("v_N20", "v_N21", "v_AQ")   # afternoon gap fill for the water color (NOAA-20/21 VIIRS, Aqua MODIS): in status.json,
+                                    # but no heads-up line (the map works without them)
 RETIRED_H = 36
 
 def when(s):
