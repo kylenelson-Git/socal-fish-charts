@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Licenses and credits · SCB · SoCal Bight</title>
+<style>
+  body { font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #0e1726; background: #fff; margin: 0; }
+  main { max-width: 680px; margin: 0 auto; padding: 24px 18px 48px; }
+  h1 { font-size: 26px; margin: 0 0 4px; } h2 { font-size: 19px; margin: 28px 0 6px; }
+  p, li { margin: 6px 0; } ul { padding-left: 20px; } .sub { color: #34465c; font-size: 15px; }
+  a { color: #1d5fbf; }
+  @media (prefers-color-scheme: dark) { body { background: #0f1d2e; color: #eaf1f8; } .sub { color: #b7c6d8; } a { color: #7fb4ff; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Licenses and credits</h1>
+  <p class="sub">SCB · SoCal Bight · last updated December 2026</p>
+
+  <h2>Data</h2>
+  <p>SCB is built from public data. Thanks to the people who collect it. None of it is for navigation.</p>
+  <ul>
+    <li><b>NOAA</b>: satellite water temperature and color (CoastWatch), buoys (NDBC), forecasts (National Weather Service), hurricanes (National Hurricane Center), tides (CO-OPS), charts, wrecks and rocks (Office of Coast Survey), depths and relief (NCEI's depth mosaic), the West Coast Operational Forecast System, and HF radar currents with Scripps. U.S. government work, public domain.</li>
+    <li><b>NASA</b>: JPL's MUR sea surface temperature, and Aqua MODIS chlorophyll through NOAA CoastWatch.</li>
+    <li><b>USGS</b>: The National Map's imagery (USDA NAIP), the CoNED topobathymetric model for Southern California and the Channel Islands, and usSEABED bottom samples (Data Series 182). Public domain.</li>
+    <li><b>Copernicus</b>: water color from Sentinel-3 OLCI, through NOAA CoastWatch, and kelp found by this app in Sentinel-2 images, located with Element 84's Earth Search on AWS. Contains modified Copernicus Sentinel data 2026, used under the <a href="https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice">Copernicus Sentinel data legal notice</a>.</li>
+    <li><b>California Department of Fish and Wildlife</b> (BIOS): Marine Protected Areas [ds582], Commercial Fishing Blocks [ds3204] and Predicted Nearshore Benthic Substrates of California [ds3091], each under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. SCB simplifies the shapes for the map and turns the substrate map into map tiles. Eelgrass Maximum Observed Extent [ds2795] comes from the Pacific Marine and Estuarine Fish Habitat Partnership and The Nature Conservancy, through CDFW.</li>
+    <li><b>Waves</b>: data from <a href="https://cdip.ucsd.edu/">CDIP</a>, Scripps Institution of Oceanography. WaveWatch III Global Wave Model: Cheung, K.F. 2010, updated 2021, distributed by the <a href="https://www.pacioos.hawaii.edu/waves/model-global/">Pacific Islands Ocean Observing System (PacIOOS)</a>.</li>
+    <li><b>Baja currents</b>: the U.S. Navy's global ocean model (ESPC-D-V02, HYCOM), from hycom.org, approved for public release.</li>
+    <li><b>Live bait and landing counts</b>: Everingham Bros. Bait Co.'s bait report and the Fish Reports Network's dock totals. The app links to their pages.</li>
+  </ul>
+
+  <h2>The app's built-in spots</h2>
+  <p>Every built-in spot is a charted feature. Its mark is set from NOAA's depth survey or charts, NOAA's elevation mosaic for islands, or CDFW's published artificial-reef coordinates, not copied from fishing lists or reports.</p>
+
+  <h2>Open-source software</h2>
+  <ul>
+    <li><b>Leaflet</b>, the map engine: BSD 2-Clause License, copyright Volodymyr Agafonkin and CloudMade. <a href="vendor/LEAFLET-LICENSE.txt">Full text</a>.</li>
+    <li><b>Tesseract OCR</b>, <b>tesseract.js</b>, <b>tesseract.js-core</b> and the English language data, the screenshot reader: Apache License 2.0, copyright Google Inc., the Tesseract authors and the tesseract.js authors. <a href="vendor/APACHE-LICENSE-2.0.txt">Full text</a>.</li>
+    <li><b>Capacitor</b> and its plugins, in the iPhone app: MIT License, copyright Drifty Co. and Ionic. <a href="vendor/CAPACITOR-LICENSES.txt">Full texts</a>.</li>
+  </ul>
+
+  <p><a href="privacy.html">Privacy</a> · <a href="./">Back to the chart</a></p>
+</main>
+</body>
+</html>

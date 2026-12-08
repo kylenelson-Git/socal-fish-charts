@@ -1,6 +1,9 @@
 # Forecasting surface currents: what the radar's own record says (Dec 7, 2026)
 
-Run: `python3 pipeline/research/current_forecast_study.py DATA_DIR` (62 days of hourly HF radar, Oct 6 to Dec 7, 2026; tide and
+The study script was removed in v0.18.3 (it's in the repository's history): its wind runs read Open-Meteo's free API, which is for
+non-commercial use only, so a rerun for the paid app would need Open-Meteo's commercial plan or NOAA's own forecast archive.
+
+Ran as: `python3 pipeline/research/current_forecast_study.py DATA_DIR` (62 days of hourly HF radar, Oct 6 to Dec 7, 2026; tide and
 wind response fitted on the 30 days before each forecast, forecasts started every 3 hours over the last 28 days, each scored
 against the radar's 3-hour average 1 to 72 hours later).
 

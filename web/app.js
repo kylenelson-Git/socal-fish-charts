@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.18.2';
+const VERSION = '0.18.3';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -330,7 +330,7 @@ const SatLayer = L.TileLayer.extend({
   },
 });
 const satL = new SatLayer(CFG.esriKey ? CFG.satEsri + encodeURIComponent(CFG.esriKey) : CFG.satUSGS, { pane: 'sat', tileSize: 256, minZoom: 10, maxZoom: 17,
-  maxNativeZoom: CFG.esriKey ? 17 : 16, crossOrigin: true, attribution: CFG.esriKey ? 'Imagery: Esri, Maxar, Earthstar Geographics' : 'Imagery: USGS The National Map (USDA NAIP)' });
+  maxNativeZoom: CFG.esriKey ? 17 : 16, crossOrigin: true, attribution: CFG.esriKey ? 'Powered by Esri · Imagery: Esri, Maxar, Earthstar Geographics' : 'Imagery: USGS The National Map (USDA NAIP)' });
 // Photos on land when zoomed in (Bottom view, zoom 13 and closer): the same aerial photos, but only where NOAA's depth survey says
 // land, so harbors, jetties, piers and launch ramps look like themselves instead of a dark blur. The water keeps the bottom map.
 // The depth tile comes first: a tile with no land in it never asks for a photo.
@@ -367,7 +367,7 @@ const LandLayer = SatLayer.extend({
 });
 const LAND_Z = 13;
 const landL = new LandLayer(CFG.esriKey ? CFG.satEsri + encodeURIComponent(CFG.esriKey) : CFG.satUSGS, { pane: 'sat', tileSize: 256, minZoom: LAND_Z, maxZoom: 17,
-  maxNativeZoom: 16, crossOrigin: true, attribution: CFG.esriKey ? 'Imagery: Esri, Maxar, Earthstar Geographics' : 'Imagery: USGS The National Map (USDA NAIP)' });
+  maxNativeZoom: 16, crossOrigin: true, attribution: CFG.esriKey ? 'Powered by Esri · Imagery: Esri, Maxar, Earthstar Geographics' : 'Imagery: USGS The National Map (USDA NAIP)' });
 if (NATIVE) for (const l of [relief, chart, satL, landL]) l.on('tileunload', e => { if (e.tile._blob) { URL.revokeObjectURL(e.tile._blob); e.tile._blob = null; } });
 relief.addTo(map); chart.addTo(map);
 
@@ -2022,7 +2022,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.18.2', ['⚓ Nine more harbors in Today: Santa Barbara, Ventura, Channel Islands Harbor, Marina del Rey, Redondo Beach, San Pedro, Long Beach, Newport Beach and Ensenada, listed north to south. Each gets its own NOAA tide station, its own NWS marine zones and the forecast 3 nm outside its own entrance; Santa Barbara and Oxnard add three live wind stations. Ensenada gets the National Hurricane Center’s offshore forecast (the NWS writes none for Mexican waters) and the Navy model’s current.']],
+  const NEWS = [['0.18.3', ['📜 Housekeeping for a paid version: every built-in spot is now set from NOAA’s own survey and charts. Pukey Point, the Middle Grounds, Ribbon Kelp, South Kelp Ridge and the Rockpile came from fishing reports, so they’re off the public list; save them as your own marks if you use them. The 9 Mile Bank ends, the 43, the 125, Avalon, Tanner and Cortes banks sit on NOAA’s surveyed tops, and the islands on NOAA’s elevation map. A new Licenses page lists every source and its terms, the credits link each license, and the privacy page names every server the app can talk to.']],
+    ['0.18.2', ['⚓ Nine more harbors in Today: Santa Barbara, Ventura, Channel Islands Harbor, Marina del Rey, Redondo Beach, San Pedro, Long Beach, Newport Beach and Ensenada, listed north to south. Each gets its own NOAA tide station, its own NWS marine zones and the forecast 3 nm outside its own entrance; Santa Barbara and Oxnard add three live wind stations. Ensenada gets the National Hurricane Center’s offshore forecast (the NWS writes none for Mexican waters) and the Navy model’s current.']],
     ['0.18.1', ['🚫 Reserves now reach Point Conception: every marine protected area from Point Dume and Malibu to the northern Channel Islands shows on the map; the crosshair warns inside them and the Plan keeps its picks out of them, like down south. The state’s rocky-bottom map, fishing blocks, wrecks, charted rocks, bottom types and the town and pier names (Ventura, Santa Barbara, Stearns Wharf, Goleta) cover that water too, and the special closures at Anacapa and San Miguel say what they actually limit: where boats may go.', '🟢 Fresher water color: NASA’s Aqua satellite now fills cloud gaps too, while NOAA’s afternoon feed has been stuck since Dec 2. Aqua is matched to Sentinel-3’s level and dropped on any day a test says it makes the map worse.']],
     ['0.18.0', ['🗺️ More water: the chart now runs north to Point Conception and out past San Miguel and San Nicolas, so Santa Monica Bay, the Ventura and Santa Barbara coast, the Santa Barbara Channel and the northern Channel Islands get the buoy-tuned temps (with their own buoys), breaks, water color, radar and model currents, the wind map and the current forecast. Catches up there get their tide from the nearest NOAA station.', '🧹 The current arrows’ time and depth switch folds into a small pill beside the current button (it says what the arrows show, like “Now” or “+12 h”): tap it to change, and it folds again after you pick.']],
     ['0.17.0', ['📡 See where your buddies are fishing: in a code group, tap 📡 on the map (or Groups › Share my location), pick the groups and how long (1 hour, 4 hours or all day), and they see your boat on their map with your name and the way you’re heading, while the app is open on your screen. Theirs show on yours the same way, with how old each fix is. It’s scrambled on your phone like a post, the server forgets it after 20 minutes, and it stops by itself when the time’s up.']],
@@ -5895,7 +5896,7 @@ if (NATIVE) {   // the iPhone app keeps its own saved copy, so the website's "ad
   document.documentElement.classList.add('native');
   $('#backupNote').textContent = 'The iPhone app also keeps a copy of your spots and log in its own files, so they survive iOS clearing storage and come along in your iPhone backup. Backup files are for moving to another phone or a computer. They contain your exact spots, so keep them private.';
 }
-$('#cyear').textContent = new Date().getFullYear();   // Copernicus asks for the year of the data in its credit
+for (const el of document.querySelectorAll('#cyear, #cyear2')) el.textContent = new Date().getFullYear();   // Copernicus asks for the year of the data in its credit (water color, kelp)
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500);
 if (liveShare) {   // sharing when the app was last closed: carry on until the time picked, and say so; past it, it's over
   if (liveOn()) { liveWatchOn(); liveTimerOn(); setTimeout(() => toast(`📡 Still sharing your location with ${liveGroups().map(c => `“${c.n}”`).join(', ')} until ${fmtClock.format(liveShare.until)}. Tap 📡 to stop.`, 6000), 3000); }

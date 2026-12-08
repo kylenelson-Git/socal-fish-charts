@@ -34,7 +34,7 @@ tesseract.js 7.0.0 and tesseract.js-core 7.0.0: Copyright the tesseract.js autho
 Tesseract OCR: Copyright Google Inc. and the Tesseract authors, Apache License 2.0. https://github.com/tesseract-ocr/tesseract
 English language data (tessdata_best, integer): Apache License 2.0. https://github.com/tesseract-ocr/tessdata_best
 
-The Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+The Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0 (the full text ships with the app: vendor/APACHE-LICENSE-2.0.txt)
 These files are unmodified copies from the npm registry (tesseract.js, tesseract.js-core, @tesseract.js-data/eng).
 """
 sha256 = lambda b: base64.b64encode(hashlib.sha256(b).digest()).decode()

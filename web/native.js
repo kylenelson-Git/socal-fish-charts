@@ -18,7 +18,7 @@
   if (!on) return;
 
   const SITE = N.site = 'https://kylenelson-git.github.io/socal-fish-charts/';
-  const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nationalmap.gov', 'ibasemaps-api.arcgis.com'], DATA_WAIT = 9000;
+  const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nationalmap.gov'], DATA_WAIT = 9000;   // not Esri's imagery (its terms: offline only through Esri's own packages)
   // browsing keeps up to 3,000 tiles or 400 MB (oldest-used go first); Save offline tiles are exempt for 60 days
   const MAX_TILES = 3000, MAX_BYTES = 400 * 2 ** 20, PIN_MS = 60 * 864e5, FRESH_MS = 30 * 864e5, DAY = 864e5;
   const call = N.call = (plugin, method, opts = {}) => C.nativePromise(plugin, method, opts);

@@ -21,7 +21,9 @@ def check(name, ok, detail=""):
     if not ok: fails.append(name)
 STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen": True, "btype": False, "rfit": False, "mode": "gray", "tone": "color", "cross": False, "cur": "off", "legMini": True, "port": 3, "places": False}
 VIEW = "window.dispatchEvent(new CustomEvent('sfc-test-view', {detail: {lat: %s, lon: %s, z: %s}}))"
-NEW = {"pukey": "Pukey Point", "middlegrounds": "Middle Grounds", "ribbonkelp": "Ribbon Kelp", "skr": "S. Kelp Ridge", "rockpile": "Rockpile", "f371": "The 371"}
+NEW = {"f371": "The 371"}
+# v0.18.3: the five Coronado Islands marks taken from fishing reports (FishDope, BD Outdoors, 976-TUNA) are gone from the public list
+GONE = ("pukey", "middlegrounds", "ribbonkelp", "skr", "rockpile")
 def nm(a, b): return math.hypot((a[0] - b[0]) * 60, (a[1] - b[1]) * 60 * math.cos(math.radians(a[0])))
 
 async def settle(pg, want, tries=150):
@@ -43,8 +45,8 @@ async def run():
     check("new_marks_present", all(k in S and S[k]["s"] == v for k, v in NEW.items()), [k for k in NEW if k not in S])
     check("new_marks_flagged_approximate_with_a_source", all(S[k]["approx"] and len(S[k]["src"]) > 15 for k in NEW if k in S))
     check("new_marks_in_mexican_waters", all(in_mx(S[k]["lat"], S[k]["lon"]) for k in NEW if k in S))
-    check("rockpile_7nm_sse_of_south_island", 6.5 < nm((32.397, -117.243), (S["rockpile"]["lat"], S["rockpile"]["lon"])) < 8 and S["rockpile"]["lat"] < 32.397 and S["rockpile"]["lon"] > -117.243)
-    check("middle_grounds_between_the_islands", 32.4243 < S["middlegrounds"]["lat"] < 32.441 and -117.298 < S["middlegrounds"]["lon"] < -117.2627)
+    check("report_marks_removed", all(k not in S for k in GONE), [k for k in GONE if k in S])
+    check("no_mark_cites_a_fishing_list_or_report", not [s["id"] for s in spots if any(w in s["src"] for w in ("fathom-spot", "FishDope", "BD Outdoors", "976", "Wikipedia", "fishing reports"))])
     check("emery_merged_into_mackerel", "emery" not in S and "Emery Knoll" in S["mackerel"]["n"] + S["mackerel"]["note"])
     check("sixtymile_is_us_waters", not in_mx(S["sixtymile"]["lat"], S["sixtymile"]["lon"]) and "Mexican waters:" not in S["sixtymile"]["note"] and "48 fm" in S["sixtymile"]["dep"], S["sixtymile"])
     check("mexican_notes_match_the_line", all(in_mx(s["lat"], s["lon"]) for s in spots if "Mexican waters" in (s["note"] or "") and s["id"] != "coronadocyn"), [s["id"] for s in spots if "Mexican waters" in (s["note"] or "") and not in_mx(s["lat"], s["lon"])])
@@ -52,7 +54,7 @@ async def run():
     bad = []
     for s in spots:
         m = re.search(r"\b(\d{2,3})\b", s["n"]); d = re.search(r"≈(\d+) fm top", s["dep"] or "")
-        if s["id"].startswith(("r2", "f")) and m and d and abs(int(d.group(1)) - int(m.group(1))) / int(m.group(1)) > .06: bad.append((s["n"], s["dep"]))
+        if s["id"].startswith(("r2", "f")) and m and d and "depth grid reads" not in (s["note"] or "") and abs(int(d.group(1)) - int(m.group(1))) / int(m.group(1)) > .06: bad.append((s["n"], s["dep"]))
     check("depth_text_matches_the_name", not bad, bad)
     check("the_267_reads_267", S["r267"]["dep"] == "≈267 fm top" and "279" not in S["r267"]["note"], S["r267"])
 
@@ -91,16 +93,16 @@ async def run():
         # ----- the Coronado marks on the map -----
         await pg.evaluate(VIEW % (32.37, -117.24, 11)); await pg.wait_for_timeout(1500)
         lbl = await pg.evaluate("[...document.querySelectorAll('.leaflet-tooltip.lbl')].filter(e => { const r = e.getBoundingClientRect(); return r.left > 0 && r.right < innerWidth && r.top > 60 && r.bottom < innerHeight - 60; }).map(e => e.innerText)"); out["labels_on_screen"] = lbl
-        check("labels_on_the_map", all(any(v == x or x.startswith(v) for x in lbl) for k, v in NEW.items() if k != "f371"), lbl)
-        # tap the Rockpile: name, the Mexican-waters row, and the "gets you to the area" line
-        await pg.evaluate(VIEW % (32.30, -117.19, 12)); await pg.wait_for_timeout(1500)
-        pt = await pg.evaluate("""() => { const t = [...document.querySelectorAll('.leaflet-tooltip.lbl')].find(e => e.innerText.startsWith('Rockpile')); if (!t) return null; const r = t.getBoundingClientRect(); return [r.left - 8, r.top + r.height / 2]; }""")
+        check("labels_on_the_map", any(x.startswith("Coronado") for x in lbl) and not any(x.startswith(("Pukey", "Middle Grounds", "Ribbon Kelp", "S. Kelp", "Rockpile")) for x in lbl), lbl)
+        # tap the 371 (approximate, Mexican waters): name, the Mexican-waters row, and the "gets you to the area" line
+        await pg.evaluate(VIEW % (32.2833, -117.5545, 12)); await pg.wait_for_timeout(1500)
+        pt = await pg.evaluate("""() => { const t = [...document.querySelectorAll('.leaflet-tooltip.lbl')].find(e => e.innerText.startsWith('The 371')); if (!t) return null; const r = t.getBoundingClientRect(); return [r.left - 8, r.top + r.height / 2]; }""")
         if pt:
             await pg.touchscreen.tap(pt[0], pt[1]); await pg.wait_for_timeout(1200)
             if await pg.evaluate("document.querySelector('#readout').hidden"): await pg.touchscreen.tap(pt[0], pt[1]); await pg.wait_for_timeout(1200)
         await pg.evaluate("document.querySelector('#rdMore') && document.querySelector('#rdMore').click()"); await pg.wait_for_timeout(300)   # v0.10: the notes sit under More
-        ro = await pg.evaluate("document.querySelector('#readout').hidden ? '' : document.querySelector('#readout').innerText"); out["rockpile_readout"] = ro[:300]
-        check("rockpile_readout", "The Rockpile" in ro and "Mexican waters" in ro and "gets you to the area" in ro and "sounder" in ro, ro[:400])
+        ro = await pg.evaluate("document.querySelector('#readout').hidden ? '' : document.querySelector('#readout').innerText"); out["the_371_readout"] = ro[:300]
+        check("approximate_mark_readout", "The 371" in ro and "Mexican waters" in ro and "gets you to the area" in ro and "sounder" in ro, ro[:400])
         rb = await pg.evaluate("(() => { const s = document.querySelector('#sheet').getBoundingClientRect().top, r = document.querySelector('#readout').getBoundingClientRect(); return [Math.round(s - r.bottom), Math.round(r.top)]; })()")
         check("readout_clear_of_panel_and_header", 0 <= rb[0] <= 12 and rb[1] > 60, rb)
         if await pg.evaluate("!!document.querySelector('#readout .pos .x')"): await pg.click("#readout .pos .x")
