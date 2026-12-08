@@ -860,3 +860,5 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 :where(html.night) .asbusy { background: #132a45; color: #cfe3ff; } :where(html.night) .aswarn { background: #3d3210; color: #ffe9a8; } :where(html.night) .aslist li.doubt small { color: #ffb86b; }
 #addSpots.has { max-height: 58dvh; } #addSpots.has #asIntro { display: none; } #addSpots.has textarea { min-height: 62px; height: 62px; } #addSpots.has .aslist { max-height: 17vh; }
 #addSpots.has .aswarn { font-size: 13px; padding: 7px 10px; }
+
+.planhow { margin: 8px 0; font-size: 14px; line-height: 1.4; }   /* v0.18.4: how to fish it */

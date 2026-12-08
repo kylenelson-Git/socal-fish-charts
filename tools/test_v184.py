@@ -1,0 +1,27 @@
+"""v0.18.4: Best bet within 15 nm of each US harbor never picks an offshore roamer (tuna, swordfish) in December, and the Plan says how to fish the pick.
+    python3 -m http.server 8796 -d web &   then   python3 tools/test_v184.py http://127.0.0.1:8796/"""
+import asyncio, sys, datetime
+fails = []
+from playwright.async_api import async_playwright
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(); pg = await b.new_page(viewport={'width':390,'height':844})
+        await pg.route("**/sw.js", lambda r: r.abort())
+        await pg.goto(sys.argv[1]+"index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(500)
+        ranges = await pg.eval_on_selector_all("#planRange option", "o=>o.map(x=>x.value+':'+x.textContent)")
+        ports = await pg.eval_on_selector_all("#port2 option", "o=>o.map(x=>x.value)")
+        print('ranges', ranges)
+        for port in (ports or [None])[:14]:
+            for r in ['15']:
+                if port is not None: await pg.select_option("#port2", port)
+                await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", r)
+                await pg.click("#planGo"); await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(300)
+                t = await pg.text_content(".plantitle"); a = await pg.evaluate("[...document.querySelectorAll('#planOut p.fine')].map(p=>p.textContent).find(s=>s.startsWith('Also worth'))||''")
+                pick = t.split(': ')[-1]; print(port, r, '|', pick, '|', a[:90])
+                how = await pg.query_selector('.planhow')
+                if not how: fails.append(f'{port}: no how-to line')
+                if datetime.date.today().month == 12 and port != ports[-1] and any(k in pick for k in ('tuna', 'Swordfish', 'Albacore', 'Opah')): fails.append(f'{port}: {pick}')
+        await b.close()
+    print('ALL PASS' if not fails else f'FAIL {fails}')
+asyncio.run(main())

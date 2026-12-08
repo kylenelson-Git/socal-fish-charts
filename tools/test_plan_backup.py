@@ -53,6 +53,8 @@ async def run():
         await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15")
         reqs.clear()
         await pg.click("#planGo"); await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)
+        how = await pg.text_content(".planhow") if await pg.query_selector(".planhow") else ""
+        check("plan says how to fish calico bass (v0.18.4)", "How to fish it" in how and "swimbait" in how.lower(), how[:120])
         plan = await pg.evaluate("""() => ({ title: document.querySelector('.plantitle').textContent, verdict: [...document.querySelectorAll('.planverdict')].map(v => v.className + ' | ' + v.textContent),
             when: [...document.querySelectorAll('.planlist li')].map(l => l.textContent), where: [...document.querySelectorAll('.planspots li')].map(l => l.textContent.replace(/\\s+/g, ' ').trim()),
             text: document.querySelector('#planOut').textContent })""")

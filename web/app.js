@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.18.3';
+const VERSION = '0.18.4';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -2537,6 +2537,35 @@ function renderForecast(f, stale) {
 // log, the fisherman's own pattern for it. Nothing is sent anywhere.
 // Typical SoCal surface temperatures (°F) where each fish bites best, its usual months and the bottom it likes: rules of thumb that
 // the fisherman's own catches replace. min/max: depth in feet.
+// how to fish each species (v0.18.4): the usual Southern California presentations, shown in the Plan and in its shared text
+const HOW = {
+  "Yellowtail": "Fly-lined sardine or mackerel; surface iron (Salas 7X, Tady 45) on breezing fish; yo-yo iron or a dropper loop when they hold deep.",
+  "Calico bass": "Fly-lined anchovy or sardine along the kelp edge; 4–5 in swimbaits on a 3/4–1 oz leadhead; surface iron over the kelp.",
+  "Sand bass": "Swimbaits or grubs on a leadhead, bounced on the bottom; dropper loop or drop-shot with live squid or anchovy.",
+  "White seabass": "Live squid fly-lined or on a dropper loop near squid boats and kelp, best at dawn, dusk and night; yo-yo iron when they show on the meter.",
+  "Halibut": "Drift slowly over sand with live anchovy or sardine on a sliding-sinker rig; drag swimbaits along the bottom; keep the bait on the bottom.",
+  "Sheephead": "Squid strips, crab, mussels or shrimp on a dropper loop over rocky bottom; small, strong hooks and just enough lead to hold.",
+  "Rockfish": "Dropper loop or shrimp flies baited with squid or fish strips, enough lead to stay on the bottom; reel up a few cranks after a bite.",
+  "Vermilion rockfish": "Shrimp flies or a dropper loop with squid strips on deep rocky high spots; heavy enough lead to hold straight down.",
+  "Bocaccio": "Shrimp flies or a dropper loop with squid strips over rocky bottom, often suspended a little off it.",
+  "Lingcod": "Heavy swimbaits or jigs worked close to the rocks; a live sanddab or small fish on the bottom.",
+  "Whitefish": "Squid strips on a dropper loop near rocky bottom and kelp edges.",
+  "Bonito": "Small iron or Krocodile spoons cast and cranked fast; trolled feathers; fly-lined anchovy.",
+  "Barracuda": "Small iron (Salas 6X Jr.) cast and cranked fast; trolled feathers or Rapalas; fly-lined anchovy.",
+  "Black sea bass": "Keeping one is illegal in California; if one takes a heavy bottom bait, release it quickly and carefully.",
+  "Triggerfish": "Small hooks with squid or shrimp on the bottom near structure, jetties and pipes.",
+  "Spotted bay bass": "Small swimbaits, grubs and drop-shot plastics around eelgrass, docks and channel edges in the bays.",
+  "Bonefish": "Ghost shrimp or bloodworms on a light sliding-sinker rig over shallow sand flats; let them run before setting the hook.",
+  "Striped bass": "Swimbaits and topwater at dawn and dusk; live bait or cut bait in the surf, bays and harbors.",
+  "Chinook salmon": "Troll a flasher with a hoochie or anchovy, or mooch a cut-plug anchovy or herring.",
+  "Coho salmon": "Keeping coho is illegal in California’s ocean; release any you hook.",
+  "Opah": "Usually hooked by chance on deep baits or while tuna fishing; there’s no dependable way to target one.",
+  "Bluefin tuna": "Fly-lined sardine on light fluorocarbon with a small hook; knife jigs and poppers on foaming fish; kite or balloon baits for big ones.",
+  "Yellowfin tuna": "Troll cedar plugs or feathers, then live sardine or chunks on the stop; poppers on breaking fish.",
+  "Albacore": "Troll feathers and cedar plugs at 6–8 knots, then fly-lined anchovy or sardine on the stop.",
+  "Dorado": "Look for kelp paddies: fly-lined sardine or small iron around the paddy.",
+  "Swordfish": "Deep-drop squid or mackerel baits near the bottom by day, or drift baits under lights at night."
+};
 const FISH = {
   'Yellowtail': { t: [63, 70], m: [3, 11], pel: 1, hab: /kelp|bank|island|point|reef|rock|fathom|ridge|high spot/i },
   'Calico bass': { t: [63, 72], m: [3, 11], hab: /kelp|reef|rock|point|bed|jetty|wreck/i, max: 130 },
@@ -2675,9 +2704,13 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     if (legal) why.push(`${Math.round(ft / 6)} fm: deeper than the ${Math.round(legal / 6)} fm rule`);
     if (F.t) {
       if (t == null) continue;
-      const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0; sc += 2 * Math.max(0, 1 - off / 4);
+      const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0;
+      // v0.18.4: warm-enough water alone isn't a sign that open-water fish are there; for offshore fish (tuna, swordfish, opah)
+      // it counts in full only with a temperature break near the spot or their own catches near it
+      const roam = F.pel && (F.min || 0) >= 300, bdT = roam ? breakNm(ll, x.brk) : null, backed = !roam || (bdT != null && bdT < 3) || x.log.some(e => nmBetween(L.latLng(e.lat, e.lon), ll) < 3);
+      sc += (backed ? 2 : .8) * Math.max(0, 1 - off / 4);
       why.push(off < .05 ? `${t.toFixed(1)}°F, right in ${x.mine ? 'your' : 'its'} range` : `${t.toFixed(1)}°F, ${off.toFixed(1)}° ${t < r[0] ? 'cooler' : 'warmer'} than ${x.mine ? 'you usually catch them' : 'ideal'}`);
-    } else sc += 1;
+    } else sc += (F.min || 0) >= 900 ? .8 : 1.6;   // v0.18.4: fish that live on the spot all year (rockfish, sheephead) are a surer bet than 1 point said; deep roamers (swordfish) aren't
     if (F.hab && F.hab.test(c.txt)) { sc += .8; why.push('the right kind of bottom'); }
     if (F.pel) { const bd = breakNm(ll, x.brk); if (bd != null && bd < 3) { sc += (3 - bd) / 3; why.push(bd < .5 ? 'right on a temperature break' : `${bd.toFixed(1)} nm from a temperature break`); } }
     const fcd = planCurT ? fcAt(c.lat, c.lon, planCurT) : null; if (fcd) planCurUsed = fcd;   // a later day: the current forecast for that morning, where the radar reaches
@@ -2688,6 +2721,8 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     if (c.mine) sc += .2;
     if (c.chart) { sc -= .15; why.push('on NOAA’s chart'); }   // a named spot or one of their own marks wins a tie
     if (inMexico(ll)) why.unshift('🇲🇽 Mexican waters: license and boat permit needed');   // first: the list shows three reasons, and this one must never be cut
+    const mo = x.day.getUTCMonth() + 1, edge = F.m[1] - F.m[0] < 11 && (mo === F.m[0] || mo === F.m[1]);   // the first or last month of its season: a thinner bet
+    if (edge) { sc *= .7; why.push('the tail end of its season'); }
     out.push({ ...c, ll, nm, t, cd, sc: sc - nm / x.range * .4, why });
   }
   if (F.pel && x.brk && x.temp) {   // open-water fish: the best stretch of temperature break within range is a spot of its own
@@ -2698,6 +2733,8 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
       const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0, sc = 2 * Math.max(0, 1 - off / 4) + 1 - nm / x.range * .4;
       if (!best || sc > best.sc) best = { ll, nm, t, sc };
     }
+    const mo = x.day.getUTCMonth() + 1;
+    if (best && F.m[1] - F.m[0] < 11 && (mo === F.m[0] || mo === F.m[1])) best.sc *= .7;   // the tail end of its season (v0.18.4)
     if (best) {
       const d = 1 / 60, around = [[d, 0], [-d, 0], [0, d], [0, -d]].map(([a, b]) => x.temp(best.ll.lat + a, best.ll.lng + b / Math.cos(best.ll.lat * Math.PI / 180))).filter(v => v != null);
       const lo = Math.min(best.t, ...around), hi = Math.max(best.t, ...around), dir = COMPASS[Math.round(bearing(x.harbor, best.ll) / 22.5) % 16];
@@ -2809,6 +2846,7 @@ function renderPlan(P) {
     h.push(`<h3>Your pattern</h3><p>From your log (${nOf(pt.n, 'fish', 'fish')}): ${esc(bits.join(' · ') || 'not enough detail yet')}.</p>`);
   } else if (!P.best || P.ctx.log.length) h.push(`<p class="fine">Log 3 or more ${esc(P.pick.toLowerCase())} with the 🐟 button and the plan uses your own pattern instead of rules of thumb.</p>`);
   if (P.alts.length) h.push(`<p class="fine">Also worth a look ${P.isToday ? 'today' : P.ahead === 1 ? 'tomorrow' : 'that day'}: ${P.alts.map(esc).join(', ')}.</p>`);
+  if (HOW[P.pick]) h.push(`<p class="planhow">🎣 <b>How to fish it:</b> ${esc(HOW[P.pick])}</p>`);
   if (F.rule) h.push(`<p class="fine">📋 ${esc(F.rule(P.day))}</p>`);
   const fcs = planCurUsed ? fcSure(planCurUsed.zone, planCurUsed.lead) : null;
   const water = P.isToday ? 'Water and currents are today’s readings.'
@@ -2823,7 +2861,7 @@ function renderPlan(P) {
   if (wxOn) $('#planWxBtn').onclick = () => { planWx = P.from; setSheet('closed'); $('#modes [data-mode=wind]').click(); };
   $('#planShare').onclick = () => {   // names only: no coordinates leave unless the fisherman adds them
     const text = [`Fishing plan for ${WEEKDAY[P.day.getUTCDay()]} ${lab(laDay(P.day))} from ${P.port.n}: ${P.pick}.`, P.wx ? P.wx.txt : '', P.tides.best ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
-      P.spots.length ? `Spots: ${P.spots.map(x => x.n).join(', ')}.` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', '(SCB · SoCal Bight)'].filter(Boolean).join('\n');
+      P.spots.length ? `Spots: ${P.spots.map(x => x.n).join(', ')}.` : '', HOW[P.pick] ? `How: ${HOW[P.pick]}` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', '(SCB · SoCal Bight)'].filter(Boolean).join('\n');
     if (NATIVE) SFCN.share({ title: 'Fishing plan', text }).catch(() => copy(text));
     else if (navigator.share) navigator.share({ title: 'Fishing plan', text }).catch(() => {});
     else copy(text);
