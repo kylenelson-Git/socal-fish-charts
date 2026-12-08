@@ -119,7 +119,7 @@ async def run():
         await pg.click("#screenMode button[data-screen=night]"); await pg.wait_for_timeout(500)
         await pg.evaluate("document.querySelector('#lCvd').click()"); await pg.wait_for_timeout(1500)
         await pg.fill("#setKn", "12"); await pg.evaluate("document.querySelector('#setKn').dispatchEvent(new Event('change'))")
-        await pg.select_option("#port", index=2); await pg.wait_for_timeout(600)
+        await pg.select_option("#port", value="2"); await pg.wait_for_timeout(600)   # Mission Bay (by value: the list runs north to south since v0.18.2)
         await pg.evaluate("document.querySelector('#setDash').click()"); await pg.wait_for_timeout(200)
         s2 = await pg.evaluate("({ night: document.documentElement.classList.contains('night'), screen: sfcT.S.screen, cvd: sfcT.S.cvd && document.documentElement.classList.contains('cvd'), speed: sfcT.S.speed, plan: document.querySelector('#planSpeed').value, port: sfcT.S.port, port2: document.querySelector('#port2').value, dash: sfcT.S.navDash })")
         check("settings_change_things", s2 == {"night": True, "screen": "night", "cvd": True, "speed": 12, "plan": "12", "port": 2, "port2": "2", "dash": False}, s2)

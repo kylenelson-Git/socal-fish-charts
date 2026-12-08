@@ -49,7 +49,7 @@ async def run():
         await pg.click("[data-tab=today]"); await pg.wait_for_timeout(500)
         opts = await pg.eval_on_selector_all("#planFish option", "o => o.map(x => x.value)")
         check("fish_list", opts[0] == "best" and opts[1] == "Calico bass" and "Yellowtail" in opts, opts[:4])
-        await pg.select_option("#port2", index=3)   # Point Loma
+        await pg.select_option("#port2", label="Point Loma")   # (the list runs north to south since v0.18.2)
         await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15")
         reqs.clear()
         await pg.click("#planGo"); await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)

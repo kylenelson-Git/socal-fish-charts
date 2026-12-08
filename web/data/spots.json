@@ -684,6 +684,130 @@
    "n": "Point Loma",
    "lat": 32.62167,
    "lon": -117.245
+  },
+  {
+   "n": "Santa Barbara",
+   "lat": 34.404,
+   "lon": -119.688,
+   "out": 180,
+   "tide": [
+    "9411340",
+    "Santa Barbara"
+   ],
+   "z": [
+    "PZZ650",
+    "PZZ673"
+   ]
+  },
+  {
+   "n": "Ventura",
+   "lat": 34.244,
+   "lon": -119.27,
+   "out": 235,
+   "tide": [
+    "9411065",
+    "Port Hueneme"
+   ],
+   "z": [
+    "PZZ650",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "Channel Islands Harbor",
+   "lat": 34.161,
+   "lon": -119.228,
+   "out": 230,
+   "tide": [
+    "9411065",
+    "Port Hueneme"
+   ],
+   "z": [
+    "PZZ650",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "Marina del Rey",
+   "lat": 33.964,
+   "lon": -118.456,
+   "out": 245,
+   "tide": [
+    "9410840",
+    "Santa Monica"
+   ],
+   "z": [
+    "PZZ655",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "Redondo Beach",
+   "lat": 33.8448,
+   "lon": -118.3957,
+   "out": 270,
+   "tide": [
+    "9410660",
+    "Los Angeles Outer Harbor"
+   ],
+   "z": [
+    "PZZ655",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "San Pedro",
+   "lat": 33.715,
+   "lon": -118.255,
+   "out": 190,
+   "tide": [
+    "9410660",
+    "Los Angeles Outer Harbor"
+   ],
+   "z": [
+    "PZZ655",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "Long Beach",
+   "lat": 33.738,
+   "lon": -118.17,
+   "out": 180,
+   "tide": [
+    "9410660",
+    "Los Angeles Outer Harbor"
+   ],
+   "z": [
+    "PZZ655",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "Newport Beach",
+   "lat": 33.5935,
+   "lon": -117.8815,
+   "out": 200,
+   "tide": [
+    "9410580",
+    "Newport Bay Entrance"
+   ],
+   "z": [
+    "PZZ655",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "Ensenada",
+   "lat": 31.852,
+   "lon": -116.629,
+   "out": 240,
+   "tide": [
+    "TWC0403",
+    "Ensenada, Todos Santos Bay"
+   ],
+   "z": [],
+   "mx": true
   }
  ],
  "boundary": [

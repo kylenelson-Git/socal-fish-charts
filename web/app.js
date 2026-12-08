@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.18.1';
+const VERSION = '0.18.2';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -988,9 +988,13 @@ async function loadCurrents() {
 }
 function renderCurrent() {
   const port = SP.ports[S.port]; if (!C || !port) return;
-  const r = 1.5 / 60, a = 240 * Math.PI / 180;   // a mile and a half outside the harbor
-  const lat = port.lat + r * Math.cos(a), lon = port.lon + r * Math.sin(a) / Math.cos(port.lat * Math.PI / 180);
-  const now = curDesc(curAt(lat, lon, 'now', 3)), day = curDesc(curAt(lat, lon, 'day', 3));
+  const hp = harborPoint(1.5), lat = hp.lat, lon = hp.lng;   // a mile and a half outside the harbor, toward open water
+  const c0 = curAt(lat, lon, 'now', 3), now = curDesc(c0), day = curDesc(curAt(lat, lon, 'day', 3));
+  if (c0 && c0.baja) {   // past the radar's reach (Ensenada and south): the Navy model's drift, said to be a model
+    $('#curHead').textContent = `Current off ${port.n}`;
+    $('#curNow').innerHTML = `<span class="cw">${esc(curLine(now))}</span><br><span class="fine">${esc(bajaCurNote())}</span>` + fcStrip(lat, lon);
+    return;
+  }
   $('#curHead').textContent = `Current off ${port.n}`;
   const cls = !now || now.word === 'Slack' || now.word === 'Cross-current' ? '' : now.along > 0 ? 'up' : 'down';
   const deep = C.D && C.D.length ? C.D.map(g => { const d = curDesc(curAtDepth(lat, lon, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean) : [];
@@ -2018,7 +2022,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.18.1', ['🚫 Reserves now reach Point Conception: every marine protected area from Point Dume and Malibu to the northern Channel Islands shows on the map; the crosshair warns inside them and the Plan keeps its picks out of them, like down south. The state’s rocky-bottom map, fishing blocks, wrecks, charted rocks, bottom types and the town and pier names (Ventura, Santa Barbara, Stearns Wharf, Goleta) cover that water too, and the special closures at Anacapa and San Miguel say what they actually limit: where boats may go.', '🟢 Fresher water color: NASA’s Aqua satellite now fills cloud gaps too, while NOAA’s afternoon feed has been stuck since Dec 2. Aqua is matched to Sentinel-3’s level and dropped on any day a test says it makes the map worse.']],
+  const NEWS = [['0.18.2', ['⚓ Nine more harbors in Today: Santa Barbara, Ventura, Channel Islands Harbor, Marina del Rey, Redondo Beach, San Pedro, Long Beach, Newport Beach and Ensenada, listed north to south. Each gets its own NOAA tide station, its own NWS marine zones and the forecast 3 nm outside its own entrance; Santa Barbara and Oxnard add three live wind stations. Ensenada gets the National Hurricane Center’s offshore forecast (the NWS writes none for Mexican waters) and the Navy model’s current.']],
+    ['0.18.1', ['🚫 Reserves now reach Point Conception: every marine protected area from Point Dume and Malibu to the northern Channel Islands shows on the map; the crosshair warns inside them and the Plan keeps its picks out of them, like down south. The state’s rocky-bottom map, fishing blocks, wrecks, charted rocks, bottom types and the town and pier names (Ventura, Santa Barbara, Stearns Wharf, Goleta) cover that water too, and the special closures at Anacapa and San Miguel say what they actually limit: where boats may go.', '🟢 Fresher water color: NASA’s Aqua satellite now fills cloud gaps too, while NOAA’s afternoon feed has been stuck since Dec 2. Aqua is matched to Sentinel-3’s level and dropped on any day a test says it makes the map worse.']],
     ['0.18.0', ['🗺️ More water: the chart now runs north to Point Conception and out past San Miguel and San Nicolas, so Santa Monica Bay, the Ventura and Santa Barbara coast, the Santa Barbara Channel and the northern Channel Islands get the buoy-tuned temps (with their own buoys), breaks, water color, radar and model currents, the wind map and the current forecast. Catches up there get their tide from the nearest NOAA station.', '🧹 The current arrows’ time and depth switch folds into a small pill beside the current button (it says what the arrows show, like “Now” or “+12 h”): tap it to change, and it folds again after you pick.']],
     ['0.17.0', ['📡 See where your buddies are fishing: in a code group, tap 📡 on the map (or Groups › Share my location), pick the groups and how long (1 hour, 4 hours or all day), and they see your boat on their map with your name and the way you’re heading, while the app is open on your screen. Theirs show on yours the same way, with how old each fix is. It’s scrambled on your phone like a post, the server forgets it after 20 minutes, and it stops by itself when the time’s up.']],
     ['0.16.0', ['🇲🇽 Baja, all the way to Cabo: pan south (or zoom out a step) for water temperature with breaks and degree lines, the wind and seas forecast, and the current, down past Cabo, the Gordo Banks and the East Cape. Down there it’s NASA’s satellite map, a day behind with no buoys to check it, and the current is the Navy’s ocean model, a rough guide: each says so when you tap the water.',
@@ -2299,7 +2304,7 @@ $('#dQuick').onclick = e => { const b = e.target.closest('button[data-r]'); if (
   if (map.getZoom() < 11) toast('Zoom in to see the shaded depths in detail.'); };
 $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; S.dCont = b.dataset.c; S.preset = null; apply();
   if (S.dCont === 'auto' && S.mode !== 'gray') toast('Auto contours show in Gray bottom mode. Pick a spacing to see them here.', 4000); };
-const setPort = v => { S.port = +v; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); hud(); };
+const setPort = v => { S.port = +v; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); };
 $('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is showing
   if (!C) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
   const on = curShown() !== 'off';
@@ -2360,9 +2365,9 @@ function moon(date) {   // mean lunar phase: good to about half a day
   return { lit, name, toFull, toNew };
 }
 let tideData = null, tideErr = '', tideFor = '';
-const tideStation = () => { const port = SP.ports[S.port]; return port ? (CFG.tides[port.n] || CFG.tides['Mission Bay']) : null; };
+const tideStation = () => { const port = SP.ports[S.port]; if (!port) return null; return 'tide' in port ? port.tide : (CFG.tides[port.n] || CFG.tides['Mission Bay']); };   // spots.json "tide" (null: none near)
 async function loadTides() {
-  const st = tideStation(); if (!st) return;
+  const st = tideStation(); if (!st) { tideData = null; tideFor = ''; renderTides(); return; }
   const y = laParts(new Date(Date.now() - 864e5)), begin = `${y.year}${y.month}${y.day}`, key = `tide.${st[0]}.${begin}`;
   tideFor = key; let data = store.get(key, null); tideErr = '';
   if (!data) {
@@ -2379,13 +2384,14 @@ async function loadTides() {
   tideData = data; renderTides();
 }
 function renderTides() {
-  const port = SP.ports[S.port], st = tideStation(); if (!port || !st) return;
+  const port = SP.ports[S.port], st = tideStation(); if (!port) return;
   const now = new Date(), today = laDay(now), nowMin = laMin(now);
   const noon = d => { const p = laParts(d); return new Date(Date.UTC(+p.year, +p.month - 1, +p.day, 20)); };
   const sun = sunTimes(noon(now), port.lat, port.lon), mo = moon(now);
   const moonTxt = `${mo.name}, ${Math.round(mo.lit * 100)}% lit${mo.toFull < 7 && mo.toFull > .5 ? ` · full in ${Math.round(mo.toFull)} day${Math.round(mo.toFull) === 1 ? '' : 's'}` : mo.toNew < 7 && mo.toNew > .5 ? ` · new in ${Math.round(mo.toNew)} day${Math.round(mo.toNew) === 1 ? '' : 's'}` : ''}`;
   $('#sunFacts').innerHTML = [['First light', fmtClock.format(sun.dawn)], ['Sunrise', fmtClock.format(sun.rise)], ['Sunset', fmtClock.format(sun.set)], ['Last light', fmtClock.format(sun.dusk)], ['Moon', moonTxt]]
     .map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
+  if (!st) { $('#tideChart').innerHTML = ''; $('#tideList').innerHTML = ''; $('#tideNote').textContent = `NOAA has no tide prediction station near ${port.n}.`; return; }
   if (!tideData) {
     $('#tideChart').innerHTML = ''; $('#tideList').innerHTML = '';
     $('#tideNote').textContent = tideErr ? (tideErr === 'offline' ? 'Tides need a connection the first time each day.' : `Couldn’t load NOAA tides (${tideErr}).`) : 'Loading NOAA tide predictions…';
@@ -2447,20 +2453,20 @@ async function loadNow() {
   try { NOW = await fetch('data/now.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
   renderNow();
 }
-const harborPoint = (nm = 1.5) => { const port = SP.ports[S.port]; if (!port) return null; const r = nm / 60, a = 240 * Math.PI / 180;
+const harborPoint = (nm = 1.5) => { const port = SP.ports[S.port]; if (!port) return null; const r = nm / 60, a = (port.out ?? 240) * Math.PI / 180;   // out: the harbor's way to open water (spots.json)
   return L.latLng(+(port.lat + r * Math.cos(a)).toFixed(4), +(port.lon + r * Math.sin(a) / Math.cos(port.lat * Math.PI / 180)).toFixed(4)); };
 function renderNow() {
   const port = SP.ports[S.port], hp = harborPoint(); if (!port || !hp) return;
   const rows = [];
   if (NOW) {
-    const wv = nearestObs(hp, 'waveFt', 25), wd = nearestObs(hp, 'windKn', 25), off = NOW.stations.filter(s => s.windKn != null && /Basin|Tanner/.test(s.name)).sort((a, b) => nmBetween(hp, L.latLng(a.lat, a.lon)) - nmBetween(hp, L.latLng(b.lat, b.lon)))[0], wt = nearestObs(hp, 'waterF', 25);
+    const wv = nearestObs(hp, 'waveFt', 25), wd = nearestObs(hp, 'windKn', 25), off = NOW.stations.filter(s => s.windKn != null && /^46/.test(String(s.id)) && !(wd && s.id === wd.id) && nmBetween(hp, L.latLng(s.lat, s.lon)) <= 70).sort((a, b) => nmBetween(hp, L.latLng(a.lat, a.lon)) - nmBetween(hp, L.latLng(b.lat, b.lon)))[0], wt = nearestObs(hp, 'waterF', 25);
     if (wv) rows.push(['Waves', `${wv.waveFt.toFixed(1)} ft${wv.waveS ? ` @ ${wv.waveS} s` : ''}${wv.waveDir != null ? ` from ${fromDir(wv.waveDir)}` : ''}`, `${wv.name} buoy, ${wv.nm.toFixed(0)} nm · ${obsTime(wv.waveT)}`]);
     if (wd) rows.push(['Wind', `${Math.round(wd.windKn)} kn${wd.windDir != null ? ` from ${fromDir(wd.windDir)}` : ''}${wd.gustKn != null ? `, gusts ${Math.round(wd.gustKn)}` : ''}`, `${wd.name}, ${wd.nm.toFixed(0)} nm · ${obsTime(wd.windT)}`]);
     if (off) rows.push(['Offshore wind', `${Math.round(off.windKn)} kn from ${fromDir(off.windDir)}${off.gustKn != null ? `, gusts ${Math.round(off.gustKn)}` : ''}`, `${off.name} buoy · ${obsTime(off.windT)}`]);
     if (wt) rows.push(['Water', `${wt.waterF.toFixed(1)}°F`, `${wt.name} · ${obsTime(wt.waterT)}`]);
   }
   $('#nowFacts').innerHTML = rows.map(([a, b, c]) => `<dt>${esc(a)}</dt><dd><strong>${esc(b)}</strong><br><span class="fine">${esc(c)}</span></dd>`).join('');
-  const live = LIVE.map(o => ({ ...o, nm: nmBetween(hp, L.latLng(o.lat, o.lon)) })).sort((a, b) => a.nm - b.nm).slice(0, 6);
+  const live = LIVE.map(o => ({ ...o, nm: nmBetween(hp, L.latLng(o.lat, o.lon)) })).filter(o => o.nm <= (port.mx ? 40 : 60)).sort((a, b) => a.nm - b.nm).slice(0, 6);   // (none of San Diego's for Ensenada)
   $('#liveWind').innerHTML = live.length ? `<h2>Live wind at shore and island stations</h2><table class="livewind"><tbody>${live.map(o => `<tr>
     <td>${esc(o.name)}<br><span class="fine">${o.nm.toFixed(0)} nm away · ${esc(ageTxt(o.t))}</span></td>
     <td class="n"><b class="${o.kn < 1 ? 'w0' : wcls(o.kn)}">${o.kn < 1 ? 'Calm' : `${windArrow(o.dir)}${Math.round(o.kn)}<small> kn</small>`}</b><br><span class="fine">${o.kn < 1 ? '&nbsp;' : esc(`${o.dir != null ? `from ${fromDir(o.dir)}` : 'variable'}${o.gust != null && o.gust > o.kn + 2 ? `, gusts ${Math.round(o.gust)}` : ''}`)}</span></td></tr>`).join('')}</tbody></table>
@@ -2482,6 +2488,13 @@ const isoDur = s => { const m = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(
 async function loadForecast(force) {
   const port = SP.ports[S.port], p = harborPoint(3); if (!port || !p) return;
   const key = `fc.${p.lat},${p.lng}`, cached = store.get(key, null);
+  if (port.mx) {   // no NWS point forecast in Mexico: the wind map's copy for the same spot (the NHC's offshore grids), saved where the plan looks
+    const g = wxAsForecast(p);
+    if (g) { const data = { at: Date.now(), src: 'grid', updated: W.built, ...g }; store.set(key, data); renderForecast(data); planDaysUI(); }
+    else if (cached && cached.src === 'grid') renderForecast(cached, true);
+    else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = W ? 'The wind map has no forecast for this harbor right now.' : 'Loading the wind map…'; }
+    renderMarine(); return;
+  }
   if (cached && !force && Date.now() - cached.at < 3600e3) { renderForecast(cached); return; }
   try {
     let grid = store.get(`fcgrid.${p.lat},${p.lng}`, null);
@@ -2495,7 +2508,7 @@ async function loadForecast(force) {
 }
 function renderForecast(f, stale) {
   const port = SP.ports[S.port]; if (!port) return;
-  const at = (s, t) => { for (const v of s) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
+  const at = (s, t) => { for (const v of s || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };   // (the wind map's copy has no swell series)
   const t0 = Math.ceil(Date.now() / 10800e3) * 10800e3, cols = [];
   for (let t = t0; t < t0 + 48 * 3600e3; t += 10800e3) {
     const kmh = at(f.wind, t), g = at(f.gust, t), d = at(f.dir, t), w = at(f.wave, t), sw = at(f.swell, t), per = at(f.per, t);
@@ -2505,11 +2518,14 @@ function renderForecast(f, stale) {
     const cls = kn == null ? '' : kn < 10 ? 'w0' : kn < 15 ? 'w1' : kn < 20 ? 'w2' : 'w3';
     cols.push(`<div class="fc ${day ? 'day' : ''}"><div class="fd">${day || '&nbsp;'}</div><div class="ft">${lab}</div>
       <div class="fw ${cls}">${d != null ? `<svg viewBox="0 0 12 12" style="transform:rotate(${(d + 180) % 360}deg)"><path d="M6 1v9M2.6 4.4 6 1l3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>` : ''}${kn != null ? Math.round(kn) : '–'}</div>
-      <div class="fg">${g != null ? `g${Math.round(g / 1.852)}` : '&nbsp;'}</div><div class="fv">${w != null ? (w * 3.28084).toFixed(0) + '′' : '–'}</div><div class="fp">${per != null ? per + 's' : ''}</div></div>`);
+      <div class="fg">${g != null ? `g${Math.round(g / 1.852)}` : '&nbsp;'}</div><div class="fv">${w != null ? (w * 3.28084).toFixed(0) + '′' : '–'}</div><div class="fp">${per != null ? Math.round(per) + 's' : ''}</div></div>`);
   }
   $('#fcStrip').innerHTML = `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}`;
   const up = f.updated ? fmtStamp.format(new Date(f.updated)) : '';
-  $('#fcNote').innerHTML = `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? ' (saved copy; no connection)' : ''}. Arrows point where the wind blows; colors go green under 10 kn, gold 10–15, orange 15–20, red 20+.`;
+  $('#fcNote').innerHTML = (f.src === 'grid'
+    ? `Forecast for 3 nm off ${esc(port.n)} from the wind map: the National Hurricane Center’s offshore forecast (the NWS has no point forecast for Mexican waters), wave period from NOAA’s WaveWatch III${up ? `, built ${esc(up)}` : ''}${stale ? ' (saved copy)' : ''}.`
+    : `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? ' (saved copy; no connection)' : ''}.`)
+    + ' Arrows point where the wind blows; colors go green under 10 kn, gold 10–15, orange 15–20, red 20+.';
   $('#fcBox').hidden = false;
 }
 
@@ -2834,7 +2850,8 @@ const MZ = {   // NWS marine forecast zones that cover the app
   PZZ655: 'Inner waters, Point Mugu to San Mateo Point, incl. Catalina', PZZ676: 'Outer waters, Santa Cruz Island to San Clemente Island, to 60 nm',
   PZZ650: 'East Santa Barbara Channel', PZZ673: 'Point Sal to Santa Cruz Island, incl. San Miguel and Santa Rosa' };
 // [inshore, offshore] zones for the harbor: north of San Mateo Point is NWS Los Angeles' area
-const portZones = () => { const port = SP.ports[S.port]; return port && port.lat > 33.39 ? ['PZZ655', 'PZZ676'] : ['PZZ740', 'PZZ745']; };
+const portZones = () => { const port = SP.ports[S.port]; if (port && Array.isArray(port.z)) return port.z;   // spots.json "z": [inshore, offshore], [] in Mexico
+  return port && port.lat > 33.39 ? ['PZZ655', 'PZZ676'] : ['PZZ740', 'PZZ745']; };
 const sentence = s => s.charAt(0) + s.slice(1).toLowerCase();
 let ALERTS = [], stampTxt = '';
 async function loadAlerts() {
@@ -2886,8 +2903,10 @@ function renderAlerts() {
   const when = a => a.onset > now + 60e3 ? `from ${fmtStamp.format(a.onset)} to ${fmtStamp.format(a.ends)}` : `until ${fmtStamp.format(a.ends)}`;
   $('#alertBox').innerHTML = stormsHtml() + list.slice(0, 6).map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong>⚠️ ${esc(a.event)}</strong> <span class="when">${esc(when(a))}</span>
     <br><span class="where">${esc(a.zones.map(z => MZ[z]).join('; '))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join('')
-    + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="https://forecast.weather.gov/shmrn.php?mz=${portZones()[0].toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
-  $('#alertBox').hidden = !list.length && !STORMS.length;
+    + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
+  const mxp = SP.ports[S.port], mx = !!(mxp && mxp.mx);
+  if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong>🇲🇽 Mexican waters</strong><br>A Mexican fishing license and boat permit are needed.</div>');
+  $('#alertBox').hidden = !list.length && !STORMS.length && !mx;
   paintStamp();
 }
 
@@ -2908,6 +2927,8 @@ async function loadMarine(force) {
 }
 function renderMarine() {
   const zones = portZones(), z = zones[mfPick] || zones[0], f = MF[z], el = $('#mfText');
+  $('#mfZone').hidden = !zones.length;
+  if (!zones.length) { el.innerHTML = '<p class="fine">The NWS writes no zone forecast for Mexican waters. The wind and seas above are the National Hurricane Center’s offshore forecast.</p>'; return; }
   $$('#mfZone button').forEach(b => b.classList.toggle('on', +b.dataset.z === mfPick));
   if (!f) { el.innerHTML = `<p class="fine">${navigator.onLine === false ? 'The NWS marine forecast needs a connection.' : 'Loading the NWS marine forecast…'}</p>`; return; }
   el.innerHTML = f.periods.slice(0, 4).map(([n, t]) => { const [main, wave] = t.split(/Wave Detail:/i);
@@ -2920,7 +2941,8 @@ $('#mfZone').onclick = e => { const b = e.target.closest('button[data-z]'); if (
 const LIVE_ST = [['KNZY', 'North Island, Point Loma', 32.6908, -117.2089, 'nws'], ['9410230', 'Scripps Pier, La Jolla', 32.8669, -117.2571, 'nos'],
   ['KOKB', 'Oceanside airport', 33.2181, -117.3514, 'nws'], ['9410665', 'Long Beach, Pier J', 33.733, -118.1857, 'nos'],
   ['9410840', 'Santa Monica Pier', 34.0083, -118.5, 'nos'], ['KAVX', 'Catalina airport, 1,580 ft up', 33.4042, -118.4146, 'nws'],
-  ['KNUC', 'San Clemente Island', 33.0218, -118.5827, 'nws'], ['KNSI', 'San Nicolas Island', 33.2338, -119.4559, 'nws']];
+  ['KNUC', 'San Clemente Island', 33.0218, -118.5827, 'nws'], ['KNSI', 'San Nicolas Island', 33.2338, -119.4559, 'nws'],
+  ['9411340', 'Santa Barbara harbor', 34.4046, -119.6925, 'nos'], ['KSBA', 'Santa Barbara airport', 34.4261, -119.8436, 'nws'], ['KOXR', 'Oxnard airport', 34.2006, -119.2031, 'nws']];   // v0.18.2: up the coast
 let LIVE = [], liveAt = 0, liveBusy = null;
 const val = o => o && o.value != null && !/^[XQB]$/.test(o.qualityControl || '') ? o.value : null;   // skip readings NWS quality control rejected or questioned
 async function liveObs([id, name, lat, lon, src]) {
@@ -3185,6 +3207,7 @@ async function loadWind() {   // true when there's a forecast to show
   wxMasks.clear(); if (wxF != null && wxF >= W.t.length) wxF = null;
   if (S.mode === 'wind') { windL.repaint(); wxUI(); legend(); hud(); }
   planDaysUI(); upUI(); if (S.mode === 'temps' && D) dayUI();
+  if (SP.ports[S.port] && SP.ports[S.port].mx) loadForecast(true);   // Mexico's forecast strip comes from this map
   return true;
 }
 // ---------- upwelling outlook (wind.json "up", from pipeline/wind.py) ----------
@@ -3201,7 +3224,7 @@ function upDays(u) {
   return !hit.length ? 'the next 3 days' : hit.length > 2 ? `${hit[0]}–${hit[hit.length - 1]}` : hit.join(' and ');
 }
 function upUI() {
-  const u = upNow(); $('#upBox').hidden = !u; if (!u) return;
+  const hb = SP.ports[S.port], u = hb && !hb.mx && hb.lat < 34 ? upNow() : null; $('#upBox').hidden = !u; if (!u) return;   // its record is the coast south of Point Dume
   const dir = COMPASS[Math.round(u.from / 22.5) % 16], when = upDays(u);
   $('#upNote').textContent = u.level === 'strong'
     ? `${dir} winds around ${u.kn} kn offshore ${when} push the surface water away from the coast, and colder water comes up near the beach. When ${u.at} saw 3 days of wind like this in 2025–26, the coast cooled about 1.5°F (by more than 1°F about half the time).`
@@ -3314,11 +3337,12 @@ function wxReadoutWire(r) {
   const sel = r.querySelector('#rdWx .fc.sel'), strip = r.querySelector('#rdWx .wxstrip');
   if (sel && strip) strip.scrollLeft = Math.max(0, sel.offsetLeft - strip.offsetLeft - 60);
 }
-function wxAsForecast(ll) {   // the plan's fallback when the phone has no saved NWS point forecast (out of signal)
-  if (!W || !ll) return null; const wind = [], wave = [];
-  for (let i = 0; i < W.t.length; i++) { const p = wxPoint(ll, i); if (!p) continue; const dur = (W.T[i + 1] || W.T[i] + 108e5) - W.T[i];
-    wind.push([W.T[i], dur, p.kt * 1.852]); if (p.seas != null) wave.push([W.T[i], dur, p.seas / 3.28084]); }
-  return wind.length ? { wind, wave } : null;
+function wxAsForecast(ll) {   // the plan's fallback when the phone has no saved NWS point forecast (out of signal), and Mexico's forecast strip
+  if (!W || !ll) return null; const wind = [], wave = [], gust = [], dir = [], per = [];   // in the NWS API's units: km/h, degrees from, m, s
+  for (let i = 0; i < W.t.length; i++) { const p = wxPoint(ll, i); if (!p) continue; const dur = (W.T[i + 1] || W.T[i] + 108e5) - W.T[i], at = W.T[i];
+    wind.push([at, dur, p.kt * 1.852]); dir.push([at, dur, p.dir]); if (p.gust != null) gust.push([at, dur, p.gust * 1.852]);
+    if (p.seas != null) wave.push([at, dur, p.seas / 3.28084]); if (p.per != null) per.push([at, dur, p.per]); }
+  return wind.length ? { wind, wave, gust, dir, per } : null;
 }
 
 // ---------- live bait at the bait barges (data/bait.json: Everingham Bros. Bait Co.'s report, read every 2 hours) ----------
@@ -3337,6 +3361,7 @@ const baitFor = port => BAIT && port ? (BAIT.barges || []).find(b => b.port === 
 function renderBait() {
   const box = $('#baitBox'); if (!BAIT || !(BAIT.barges || []).length) { box.hidden = true; return; }
   const port = SP.ports[S.port], here = baitFor(port), rest = BAIT.barges.filter(b => b !== here);
+  if (!here && !(port && BAIT.barges.some(b => nmBetween(L.latLng(port.lat, port.lon), L.latLng(b.lat, b.lon)) <= 40))) { box.hidden = true; return; }   // none within a run
   const row = (b, big) => `<div class="bait${big ? ' here' : ''}"><strong>${esc(b.name)}</strong>${big ? '<br>' : ': '}<span class="${big ? 'baitlist' : ''}">${esc(baitTxt(b))}</span> <span class="fine">as of ${esc(baitWhen(b))}</span></div>`;
   $('#baitList').innerHTML = (here ? row(here, true) : `<p class="fine">${esc(port ? port.n : 'This harbor')} doesn’t post its bait online. The barges that do:</p>`) + rest.map(b => row(b, false)).join('');
   $('#baitNote').innerHTML = `Bait can change many times a day, so what’s at the barge may differ from the report. From ${esc(BAIT.source)}; the barges are open around the clock, by boat only. `
@@ -5703,7 +5728,8 @@ async function load() {
     temp = withBaja(sampler(unpack(D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); }
     if (S.port >= SP.ports.length) S.port = 0;
-    const opts = SP.ports.map((p, i) => `<option value="${i}">${esc(p.n)}</option>`).join('');
+    // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
+    const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
     loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
