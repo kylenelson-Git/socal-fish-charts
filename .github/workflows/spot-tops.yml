@@ -1,0 +1,21 @@
+# Manual: prints where built-in spots sit in NOAA's depth survey (tools/spot_tops.py), so their marks can be set from
+# NOAA's data alone. Read-only: it changes nothing in the repository.
+name: Spot marks from NOAA (manual)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tops:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install numpy==2.5.3 pillow
+      - name: Find each spot's top (or island middle) in NOAA's mosaic
+        run: python3 tools/spot_tops.py
