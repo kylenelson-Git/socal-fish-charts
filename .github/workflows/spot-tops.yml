@@ -3,6 +3,11 @@
 name: Spot marks from NOAA (manual)
 on:
   workflow_dispatch:
+    inputs:
+      spots:
+        description: "Optional: spot ids, each with an optional search radius in nautical miles (f125=2.5 nine_n)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -18,4 +23,6 @@ jobs:
           python-version: "3.12"
       - run: pip install numpy==2.5.3 pillow
       - name: Find each spot's top (or island middle) in NOAA's mosaic
-        run: python3 tools/spot_tops.py
+        env:
+          SPOTS: ${{ inputs.spots }}
+        run: python3 tools/spot_tops.py $SPOTS

@@ -5,7 +5,8 @@ mark should go: "top" = the shallowest point within the radius (a bank or high s
 in the box (islands). Nothing is written; the printed JSON lines are copied into web/data/spots.json by hand, so the
 marks come from NOAA's survey rather than any fishing list.
 
-    python3 tools/spot_tops.py
+    python3 tools/spot_tops.py                 every spot below
+    python3 tools/spot_tops.py f125=2.5        just these spots, with a wider search radius (nautical miles)
 """
 import io, json, math, sys, time, urllib.parse, urllib.request
 import numpy as np
@@ -44,7 +45,14 @@ def grid(s, w, n, e):
 
 def main():
     spots = {s["id"]: s for s in json.load(open("web/data/spots.json"))["spots"]}
-    for sid, (mode, r) in JOBS.items():
+    jobs = JOBS
+    if len(sys.argv) > 1:
+        jobs = {}
+        for a in " ".join(sys.argv[1:]).split():
+            sid, _, rad = a.partition("=")
+            mode, r = JOBS.get(sid, ("top", 1.5))
+            jobs[sid] = (mode, float(rad) if rad else r)
+    for sid, (mode, r) in jobs.items():
         s = spots.get(sid)
         if not s: print(json.dumps({"id": sid, "error": "not in spots.json"})); continue
         la0, lo0 = s["lat"], s["lon"]
