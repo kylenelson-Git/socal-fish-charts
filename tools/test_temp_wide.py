@@ -22,6 +22,9 @@ ok('blank stays blank', np.isnan(back[-1]) and v[-1] == 255, v[-1])
 ok('50 to 88.1 °F comes back within 0.075°', np.all(np.abs(back[1:9] - vals[1:9]) <= 0.0751), list(np.round(back[1:9] - vals[1:9], 3)))
 ok('outside the scale pins to its ends, never to blank', back[0] == 50.0 and abs(back[9] - 88.1) < 1e-9, (back[0], back[9]))
 old = np.frombuffer(base64.b64decode(ns['T'](vals).split(':', 1)[1]), 'u1'); ok('the old scale really does stop at 55 and 80.4', 55 + 0.1 * old[2] == 55.0 and abs(55 + 0.1 * old[7] - 80.4) < 1e-9, list(old))
+# big_export.py refuses to write its file unless every key it sets is in its "order" list (this stopped the Dec 9 build when fused15 wasn't)
+order = set(re.findall(r'"(\w+)"', re.search(r"^order = \[(?:.*\n)*?.*\]$", src, re.M).group(0))); made = set(re.findall(r'out\["(\w+)"\]\s*=', src))
+ok('every key the export sets is in its order list', made <= order and 'fused15' in made, sorted(made - order))
 # 2. the publish gate
 d = json.load(open(os.path.join(ROOT, 'web', 'data', 'app.json'))); d.pop('temp15', None); t8 = np.frombuffer(base64.b64decode(d['temp'][3:]), 'u1')
 def wide(a8, move=0):   # the same map on the wide scale, optionally moved by some steps

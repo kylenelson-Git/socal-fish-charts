@@ -103,7 +103,7 @@ out["stats"] = {"buoyEnd": rep["best"]["buoyEnd"], "fromSharp": rep["best"]["fro
                 "wtest": rep["wtest"], "mur": rep["mur"], "sharp": rep["sharp"], "miss": rep["miss"], "swing": rep["swing"], "sharpPx": rep["sharp_px"],
                 "repS": REP_S, "repB": REP_B, "resid": rep["best"]["resid"], "nbuoy": len(B)}
 order = ["bbox", "res", "nx", "ny", "range", "edge", "coolest", "warmest", "bands", "weekChange", "stats", "days", "sdays", "buoys", "land", "rings", "sea",
-         "temp", "std", "fused", "grad", "cnt", "cntS", "depth", "contFm", "contM", "iso", "isoFused", "brk", "steady", "steadyS",
+         "temp", "std", "fused", "fused15", "grad", "cnt", "cntS", "depth", "contFm", "contM", "iso", "isoFused", "brk", "steady", "steadyS",
          "cube", "isoDays", "brkDays", "scube", "isoSharp", "brkSharp"]
 if os.path.exists("b_chl.pkl"):
     ch = pickle.load(open("b_chl.pkl", "rb"))
