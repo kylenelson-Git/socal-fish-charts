@@ -21,6 +21,7 @@ Usage: python3 fetch.py            (download)
        SFC_FORCE_OSTIA=1 python3 fetch.py (skip NOAA's blends and chlorophyll so the chart is built from OSTIA: a test)
 """
 import csv, datetime as dt, json, math, os, re, shutil, subprocess, sys, time, urllib.parse
+UA = "SCB/0.18 (+https://github.com/kylenelson-Git/socal-fish-charts)"   # v0.18.4: NOAA asks apps to say who is calling
 from big_cfg import LON0, LAT0, LON1, LAT1      # the chart box; every download below follows it
 
 SRV = {"cw": "https://coastwatch.noaa.gov/erddap", "pfeg": "https://coastwatch.pfeg.noaa.gov/erddap",
@@ -127,7 +128,7 @@ def dataset_known(u):
     if not m: return None
     key = m.group(1) + "/" + m.group(2)
     if key not in _known:
-        p = subprocess.run(["curl", "-sS", "-L", "--connect-timeout", "15", "-m", "30", "-o", os.devnull, "-w", "%{http_code}", f"{m.group(1)}/info/{m.group(2)}/index.csv"], capture_output=True, text=True)
+        p = subprocess.run(["curl", "-A", UA, "-sS", "-L", "--connect-timeout", "15", "-m", "30", "-o", os.devnull, "-w", "%{http_code}", f"{m.group(1)}/info/{m.group(2)}/index.csv"], capture_output=True, text=True)
         code = p.stdout.strip()[-3:]
         _known[key] = True if code == "200" else False if code == "404" else None
     return _known[key]
@@ -186,7 +187,7 @@ def get(name, urls, report):
         for attempt in range(3):   # a connection dropped part-way (curl 18, 52, 55, 56, 92) gets two more tries at the same address
             left = BUDGET - (dt.datetime.now().timestamp() - t0)
             if os.path.exists(tmp): os.remove(tmp)
-            p = subprocess.run(["curl", "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
+            p = subprocess.run(["curl", "-A", UA, "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
                                 "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
             if p.returncode not in DROPPED or attempt == 2 or left < 40: break
             print(f"     {name}: connection dropped (curl {p.returncode}), trying again"); time.sleep(3)

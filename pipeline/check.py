@@ -8,6 +8,7 @@ Usage:  python3 check.py            # check ../web/data, restore from the live s
         python3 check.py --dry      # check only
 """
 import base64, datetime as dt, json, math, os, re, sys, urllib.request
+import time
 
 DATA = "../web/data"
 NOW = dt.datetime.now(dt.timezone.utc)
@@ -35,7 +36,8 @@ def check_app(d, live=False):
     if not (45 <= lo < hi <= 90): bad.append(f"temperature range {lo}–{hi}°F is impossible here")
     used = sum(1 for b in d["buoys"] if b.get("used"))
     if used < 3: bad.append(f"only {used} buoys tuned the map")
-    if not (0 < d["stats"].get("loo", 99) <= 3.0): bad.append(f"accuracy check failed: {d['stats'].get('loo')}°F typical miss at buoys")
+    if not (0 < d["stats"].get("loo", 99) <= 1.5): bad.append(   # v0.18.4: was 3.0, which let a buoy stuck 8 °F high through (typical is about 0.5)
+        f"accuracy check failed: {d['stats'].get('loo')}°F typical miss at buoys")
     if hours_old(d["sdays"][-1] + "T12:00") > 24 * (10 if live else 7): bad.append(f"newest satellite day is {d['sdays'][-1]}")
     if not live and hours_old(d["built"]) > 6: bad.append(f"built {d['built']}, too old for a fresh build")
     return bad
@@ -130,10 +132,12 @@ def live_copy(name):
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return None
     owner, rname = repo.split("/", 1)
-    try:
-        with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{rname}/data/{name}", timeout=60) as r: return r.read()
-    except Exception:  # noqa: BLE001
-        return None
+    for attempt in range(3):   # v0.18.4: one blip no longer means "no good copy"
+        try:
+            with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{rname}/data/{name}", timeout=60) as r: return r.read()
+        except Exception:  # noqa: BLE001
+            if attempt < 2: time.sleep(5 * (attempt + 1))
+    return None
 
 
 def warn(msg): print(f"::warning::{msg}" if os.environ.get("GITHUB_ACTIONS") else f"WARNING: {msg}")
@@ -209,7 +213,7 @@ def check_storms(d, live=False):
 
 
 def main():
-    dry = "--dry" in sys.argv; failed = 0
+    dry = "--dry" in sys.argv; failed = 0; stop = False
     for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
                                ("wind.json", check_wind, False), ("bait.json", check_bait, False),
                                ("landings.json", check_landings, False), ("curfc.json", check_curfc, False),
@@ -228,9 +232,10 @@ def main():
         if old_ok:
             open(path, "wb").write(old); warn(f"{name}: kept the last good copy from the live site")
             if name == "app.json": open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
-        elif required: warn(f"{name}: no good copy on the live site; publishing the new one anyway")
+        elif required: stop = True; warn(f"{name}: no good copy on the live site either. Nothing is published this run: the live site keeps what it has")   # v0.18.4: was "publishing the new one anyway"
         else: os.remove(path); warn(f"{name}: left out of this update; the app hides it until a good copy arrives")
     print(f"publish checks done: {failed} file(s) failed")
+    if stop: sys.exit(1)   # fails the build before the deploy step
 
 
 if __name__ == "__main__":

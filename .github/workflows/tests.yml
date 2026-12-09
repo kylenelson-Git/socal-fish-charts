@@ -26,6 +26,7 @@ jobs:
       - name: Run the tests
         run: |
           python3 tools/test_now_clean.py   # the buoy wave filter (pipeline/now.py), no network
+          python3 tools/test_check_gate.py   # the publish gate's accuracy limit (pipeline/check.py), no network
           python3 -m http.server 8796 -d web > /dev/null 2>&1 &
           sleep 2
           fail=0
