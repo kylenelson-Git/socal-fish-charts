@@ -42,12 +42,12 @@ jobs:
       - name: Deploy to Cloudflare
         id: deploy
         if: steps.have.outputs.ok == '1'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd   # v3, pinned to its commit (v0.18.4): a moved tag can't run new code with the Cloudflare token
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: server
-          wranglerVersion: "4"
+          wranglerVersion: "4.172.1"   # exact, for the same reason; raise it by hand
           command: deploy
 
       - name: Check that it answers
