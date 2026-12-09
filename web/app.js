@@ -2582,7 +2582,7 @@ const FISH = {
     closed: d => { const m = d.getUTCMonth() + 1, x = d.getUTCDate(); return (m === 3 && x >= 15) || m === 4 || m === 5 || (m === 6 && x <= 15); },
     closedTxt: 'White seabass season is closed March 15 to June 15 south of Point Conception.' },
   'Halibut': { t: [58, 68], m: [1, 12], hab: /sand|flat|bay|harbor|beach|bar\b|strand/i, max: 120 },
-  'Sheephead': { t: [55, 70], m: [1, 12], hab: /reef|rock|kelp|point|wreck|bank/i, max: 180, rule: d => sheepRule(d) },
+  'Sheephead': { t: [55, 70], m: [1, 12], hab: /reef|rock|kelp|point|wreck|bank/i, max: 180, rule: d => sheepRule(d), closed: d => !inSeason2026(d), closedTxt: 'The boat-based sheephead season closed Jan 1. Check CDFW for the reopening date.' },   // v0.18.4: the Plan follows the rule text
   // legalMin: the 50 fm rule in rockRule; closed after 2026 until the 2027 groundfish rules are in the app (GF_NEXT)
   'Rockfish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|hole|fathom|canyon|wreck|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => rockRule(d), closed: d => !inSeason2026(d), closedTxt: GF_NEXT },
   'Vermilion rockfish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|pinnacle|fathom|canyon|wreck|high spot/i, min: 120, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => verRule(d), closed: d => !inSeason2026(d), closedTxt: GF_NEXT },
@@ -2793,7 +2793,7 @@ async function makePlan() {
   const fishSel = $('#planFish').value, range = +$('#planRange').value || 15;
   S.planFish = fishSel; S.planRange = range; save();
   $('#planOut').innerHTML = '<p class="fine">Working it out…</p>';
-  if (!MPAS) try { MPAS = await fetch('data/mpa.json').then(r => r.json()); } catch (e) { /* no reserve map: plan without that check */ }
+  if (!MPAS) await loadMpa();   // v0.18.4: the same loader as the map's; if it fails, the plan says its spots aren't checked
   const today = laDay(new Date()); if (!planDay || planDay < today) planDay = dayAdd(today, 1);
   planDaysUI();
   const day = dayNoon(planDay), ahead = Math.round((day - dayNoon(today)) / 864e5), isToday = ahead === 0;   // the day picked in "Plan for"
@@ -2806,8 +2806,8 @@ async function makePlan() {
   const fcEnd = planFcEnd(), wxWhy = wx ? '' : isToday && sun.set - Date.now() < 3 * 36e5 ? 'late' : fcEnd && sun.rise + 3 * 36e5 > fcEnd ? 'beyond' : 'none';
   planDaysUI();   // the forecast may have just arrived: the day buttons reach as far as it does
   if (S.mode === 'wind') wxAt(from); else planWx = from;   // the wind map goes to that morning (now, or the next time it's opened)
-  const adv = ALERTS.filter(a => Date.parse(a.ends || a.expires || 0) > sun.rise && Date.parse(a.onset || a.effective || 0) < sun.set)
-    .map(a => `${a.event}${a.ends ? ` until ${fmtStamp.format(new Date(a.ends))}` : ''}`)[0] || '';
+  const adv = ALERTS.filter(a => a.ends > sun.rise && a.onset < sun.set)   // v0.18.4: onset and ends are times already (parsing them again gave NaN, so no warning ever showed here)
+    .sort((a, b) => mineAlert(b) - mineAlert(a) || b.rank - a.rank).map(a => `${a.event}${a.ends ? ` until ${fmtStamp.format(new Date(a.ends))}` : ''}`)[0] || '';
   const st = nearestTide(port.lat, port.lon); let ev = [];
   try { ev = await tideEvents(st.id, +day); } catch (e) { /* no tide table saved yet */ }
   const harbor = L.latLng(port.lat, port.lon), tNow = (NOWD && NOWD.temp) || temp, brk = (NOWD && NOWD.brk) || D.brk, month = day.getUTCMonth() + 1;
@@ -2825,7 +2825,7 @@ async function makePlan() {
   const far = range >= 25 ? all.find(sp => sp.nm > range * .5) : null;   // a longer run was asked for: make sure one of the three uses it
   if (far && !spots.includes(far)) spots[spots.length < 3 ? spots.length : 2] = far;
   for (const sp of spots) sp.wx = spotWx(sp.ll, from, sun.set);   // the verdict is for the water off the harbor: each spot gets its own forecast
-  renderPlan({ port, day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, adv, st, mo: moon(day), pick, alts, ctx, spots, best: fishSel === 'best', tides: planTides(ev, sun.dawn, sun.dusk, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
+  renderPlan({ port, day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, adv, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, sun.dawn, sun.dusk, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
 }
 function renderPlan(P) {
   const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
@@ -2837,6 +2837,7 @@ function renderPlan(P) {
   const wxOn = W && P.from >= Date.now() - 2 * 36e5 && P.from <= W.T[W.T.length - 1] + 3 * 36e5;   // the wind map reaches that morning
   if (wxOn) h.push(`<p class="planwx"><button type="button" class="linkbtn" id="planWxBtn">💨 See the wind map for ${P.isToday ? 'right now' : `${WEEKDAY[P.day.getUTCDay()]} morning`} ›</button></p>`);
   if (P.adv) h.push(`<div class="planverdict rough">⚠️ ${esc(P.adv)}</div>`);
+  if (P.noMpa) h.push('<div class="planverdict rough">⚠️ The reserve map didn’t load, so these spots aren’t checked against the no-fishing reserves.</div>');
   const worse = P.spots.filter(x => x.wx && x.wx.rough).sort((a, b) => b.wx.hi - a.wx.hi)[0];   // calm at the harbor can still be rough at the bank
   if (worse && !(P.wx && P.wx.cls === 'rough')) h.push(`<div class="planverdict rough">⚠️ Rougher out at ${esc(worse.n)}: wind to ${Math.round(worse.wx.hi)} kn${worse.wx.seas != null ? `, seas to ${Math.round(worse.wx.seas)} ft${worse.wx.per != null ? ` at ${Math.round(worse.wx.per)} s` : ''}` : ''}. The line above is for the water off the harbor.</div>`);
   if (F.closed && F.closed(P.day)) h.push(`<div class="planverdict rough">⛔ ${esc(F.closedTxt)}</div>`);
@@ -2870,7 +2871,7 @@ function renderPlan(P) {
   $$('[data-plan-spot]').forEach(b => b.onclick = () => { const x = P.spots[+b.dataset.planSpot]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
   if (wxOn) $('#planWxBtn').onclick = () => { planWx = P.from; setSheet('closed'); $('#modes [data-mode=wind]').click(); };
   $('#planShare').onclick = () => {   // names only: no coordinates leave unless the fisherman adds them
-    const text = [`Fishing plan for ${WEEKDAY[P.day.getUTCDay()]} ${lab(laDay(P.day))} from ${P.port.n}: ${P.pick}.`, P.wx ? P.wx.txt : '', P.tides.best ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
+    const text = [`Fishing plan for ${WEEKDAY[P.day.getUTCDay()]} ${lab(laDay(P.day))} from ${P.port.n}: ${P.pick}.`, P.wx ? P.wx.txt : '', P.adv ? `⚠️ ${P.adv}` : '', P.tides.best ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
       P.spots.length ? `Spots: ${P.spots.map(x => x.n).join(', ')}.` : '', HOW[P.pick] ? `How: ${HOW[P.pick]}` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', '(SCB · SoCal Bight)'].filter(Boolean).join('\n');
     if (NATIVE) SFCN.share({ title: 'Fishing plan', text }).catch(() => copy(text));
     else if (navigator.share) navigator.share({ title: 'Fishing plan', text }).catch(() => {});
@@ -2902,7 +2903,8 @@ const MZ = {   // NWS marine forecast zones that cover the app
 const portZones = () => { const port = SP.ports[S.port]; if (port && Array.isArray(port.z)) return port.z;   // spots.json "z": [inshore, offshore], [] in Mexico
   return port && port.lat > 33.39 ? ['PZZ655', 'PZZ676'] : ['PZZ740', 'PZZ745']; };
 const sentence = s => s.charAt(0) + s.slice(1).toLowerCase();
-let ALERTS = [], stampTxt = '';
+let ALERTS = [], stampTxt = '', alertsAt = 0, alertsTried = false;   // alertsAt: when the warnings were last fetched (v0.18.4)
+try { const sv = store.get('alerts'); if (sv && Array.isArray(sv.list) && Date.now() - sv.at < 24 * 36e5) { ALERTS = sv.list; alertsAt = sv.at; } } catch (e) { /* none saved */ }
 async function loadAlerts() {
   try {
     const j = await getJSON(`https://api.weather.gov/alerts/active?zone=${Object.keys(MZ).join(',')}`, NWS_H), now = Date.now();
@@ -2910,8 +2912,9 @@ async function loadAlerts() {
     ALERTS = (j.features || []).map(f => f.properties).filter(a => a && a.event && Date.parse(a.ends || a.expires || 0) > now)
       .map(a => ({ event: a.event, zones: ((a.geocode && a.geocode.UGC) || []).filter(z => MZ[z]), onset: Date.parse(a.onset || a.effective) || now, ends: Date.parse(a.ends || a.expires), what: what(a).slice(0, 300), rank: /Warning/.test(a.event) ? 3 : /Advisory|Watch/.test(a.event) ? 2 : 1 }))
       .filter(a => a.zones.length);
-  } catch (e) { return; }   // offline: keep the last list
-  renderAlerts();
+    alertsAt = now; store.set('alerts', { at: now, list: ALERTS });
+  } catch (e) { /* offline: keep the last list, and say when it's from */ }
+  alertsTried = true; renderAlerts();
 }
 const mineAlert = a => a.zones.some(z => portZones().includes(z));
 function harborAlert() {   // the worst warning in this harbor's waters now or within 12 hours
@@ -2950,12 +2953,14 @@ function paintStamp() {
 function renderAlerts() {
   const now = Date.now(), list = ALERTS.filter(a => a.ends > now).sort((a, b) => mineAlert(b) - mineAlert(a) || b.rank - a.rank || a.onset - b.onset);
   const when = a => a.onset > now + 60e3 ? `from ${fmtStamp.format(a.onset)} to ${fmtStamp.format(a.ends)}` : `until ${fmtStamp.format(a.ends)}`;
-  $('#alertBox').innerHTML = stormsHtml() + list.slice(0, 6).map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong>⚠️ ${esc(a.event)}</strong> <span class="when">${esc(when(a))}</span>
+  const unchecked = alertsTried && now - alertsAt > 30 * 60e3;   // v0.18.4: "no warnings" and "couldn't check" must not look the same
+  const uncheckedHtml = unchecked ? `<div class="al adv"><strong>⚠️ Marine warnings ${alertsAt ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>No answer from the National Weather Service. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
+  $('#alertBox').innerHTML = stormsHtml() + uncheckedHtml + list.slice(0, 6).map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong>⚠️ ${esc(a.event)}</strong> <span class="when">${esc(when(a))}</span>
     <br><span class="where">${esc(a.zones.map(z => MZ[z]).join('; '))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join('')
     + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
   const mxp = SP.ports[S.port], mx = !!(mxp && mxp.mx);
   if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong>🇲🇽 Mexican waters</strong><br>A Mexican fishing license and boat permit are needed.</div>');
-  $('#alertBox').hidden = !list.length && !STORMS.length && !mx;
+  $('#alertBox').hidden = !list.length && !STORMS.length && !mx && !unchecked;
   paintStamp();
 }
 
@@ -3687,13 +3692,14 @@ const METHODS = ['Drift', 'Anchored', 'Slow troll', 'Kelp line', 'Yo-yo', 'Fly-l
 let catches = [], lastFix = null, logFilter = 'All', openEntry = null;
 const catchesL = L.layerGroup();
 const curSimple = w => !w ? null : /uphill/i.test(w) ? 'uphill' : /downhill/i.test(w) ? 'downhill' : 'slack or cross';
+const soon = (p, ms = 5000) => Promise.race([p, new Promise(r => setTimeout(() => r(undefined), ms))]);   // v0.18.4: on a weak signal a catch is saved without the slow extras, not held up by them
 async function captureConditions(ll, when) {
   const live = Math.abs(Date.now() - when) < 6 * 3600e3, c = { live };
   const port = SP.ports[S.port];
   if (port) { const pp = L.latLng(port.lat, port.lon); c.port = { n: port.n, nm: +nmBetween(pp, ll).toFixed(1), brg: Math.round(bearing(pp, ll)) }; }
   const sp = visibleSpots().map(s => ({ s, d: nmBetween(L.latLng(s.lat, s.lon), ll) })).sort((a, b) => a.d - b.d)[0];
   if (sp && sp.d < 3) c.spot = { n: sp.s.n, nm: +sp.d.toFixed(1) };
-  await loadBlocks(); const bk = blockAt(ll); if (bk) c.block = bk.id;
+  await soon(loadBlocks().catch(() => {})); const bk = blockAt(ll); if (bk) c.block = bk.id;
   c.sun = sunPhase(ll.lat, ll.lng, when); const mo = moon(new Date(when)); c.moon = { name: mo.name, lit: Math.round(mo.lit * 100) };
   if (live) {   // satellite, radar and buoy readings only describe "now", so they're saved for catches logged within 6 hours
     const tt = todayTemp(), t = tt ? tt(ll.lat, ll.lng) : null; if (t != null) c.sst = { f: +t.toFixed(1), day: D && D.stats.fromSharp };
@@ -3703,9 +3709,9 @@ async function captureConditions(ll, when) {
     const wd = nearestObs(ll, 'windKn'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0) };
     const bw = nearestObs(ll, 'waterF'); if (bw) c.buoy = { f: bw.waterF, at: bw.name, nm: +bw.nm.toFixed(0) };
   }
-  let ft = depthAt(ll); if (ft === undefined) { try { ft = await fetchDepth(ll, true); } catch (e) { ft = undefined; } }
+  let ft = depthAt(ll); if (ft === undefined) { try { ft = await soon(fetchDepth(ll, true)); } catch (e) { ft = undefined; } }
   if (ft != null) c.depthFt = Math.round(ft);
-  try { c.tide = await tideAt(ll.lat, ll.lng, when); } catch (e) { /* offline: no tide */ }
+  try { const td = await soon(tideAt(ll.lat, ll.lng, when)); if (td !== undefined) c.tide = td; } catch (e) { /* offline: no tide */ }
   return c;
 }
 // what you saw yourself (current, gauge temperature, water color): saved with an entry, beside the app's readings
@@ -3764,7 +3770,7 @@ function openForm(ll, src, entry = null) {
   $('#lfSpecies').innerHTML = list.map(s => `<button type="button" data-s="${esc(s)}">${esc(s)}</button>`).join('')
     + '<button type="button" class="other" data-other="1">Other…</button><button type="button" class="obs" data-obs="1">👁 No fish, just conditions</button>';
   form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true;
-  $('#baitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
+  $('#lfBaitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
   $('#methodList').innerHTML = [...new Set([...store.get('logMethods', []), ...METHODS])].map(b => `<option value="${esc(b)}">`).join('');
   $('#lfBait').value = entry ? (entry.bait || '') : (last.bait || ''); $('#lfMethod').value = entry ? (entry.method || '') : (last.method || '');
   $('#lfSize').value = entry && entry.size ? entry.size.v : ''; $('#lfNotes').value = entry ? (entry.notes || '') : '';
