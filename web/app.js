@@ -1203,7 +1203,7 @@ const shelfMin = after => inSeason2026() ? 300 : after;   // where the deep-reef
 const gfClosed = (d = new Date()) => !inSeason2026(d) && +laParts(d).month <= 3;
 const GF_CLOSED = 'Boat-based fishing for rockfish, cabezon, greenlings and lingcod is closed Jan 1 through Mar 31 south of Point Conception. It reopens Apr 1 (shore anglers and spear divers can fish year-round).';
 const GF_OPEN = 'The boat season for rockfish and lingcod opened Apr 1. This year’s depth limits aren’t in the app: check CDFW’s groundfish page before you go. Bag: 10 rockfish, cabezon and greenlings in total, with no more than 2 vermilion, 2 canary and 1 copper; 2 lingcod, 22 in minimum.';
-const gfNext = (d = new Date()) => gfClosed(d) ? GF_CLOSED : GF_OPEN;
+const gfNext = (d = new Date()) => gfClosed(d) ? GF_CLOSED : `${GF_OPEN} ${NO_GF}`;   // the never-keep fish and the descending device don't expire with the year
 const NO_GF = 'Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept, and CDFW requires a descending device for taking rockfish and lingcod from a boat.';
 const LINE50 = 'The yellow 50 fm line here is a depth contour, not the legal line, which is a set of waypoints.';
 const verRule = d => inSeason2026(d) ? `CDFW, through Dec 31: vermilion only seaward of the 50 fm boundary line, and no more than 2 vermilion (sunset rockfish count as vermilion) in the 10-fish rockfish bag. ${LINE50} ${NO_GF}` : gfNext(d);

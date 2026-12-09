@@ -115,7 +115,7 @@ async def main():
                                  ('Lingcod', '2027-04-02T20:00:00Z', False), ('Vermilion rockfish', '2027-06-10T20:00:00Z', False), ('Bocaccio', '2028-01-20T20:00:00Z', True),
                                  ('Sheephead', '2027-02-28T20:00:00Z', True), ('Sheephead', '2027-03-01T07:59:00Z', True), ('Sheephead', '2027-03-01T08:00:01Z', False), ('Sheephead', '2026-02-10T20:00:00Z', True), ('Sheephead', '2028-01-20T20:00:00Z', True)):
             r = await pg.evaluate(f"([f, d]) => {N}.fishClosed(f, d)", [fish, when]); check(f'{fish} closed at {when}', r == want, r)
-        for fish, when, says in (('Rockfish', '2027-01-15T20:00:00Z', 'closed Jan 1 through Mar 31'), ('Lingcod', '2027-01-15T20:00:00Z', 'reopens Apr 1'), ('Rockfish', '2027-04-15T20:00:00Z', 'check CDFW'),
+        for fish, when, says in (('Rockfish', '2027-01-15T20:00:00Z', 'closed Jan 1 through Mar 31'), ('Lingcod', '2027-01-15T20:00:00Z', 'reopens Apr 1'), ('Rockfish', '2027-04-15T20:00:00Z', 'check CDFW'), ('Lingcod', '2027-04-15T20:00:00Z', 'descending device'), ('Vermilion rockfish', '2027-05-01T20:00:00Z', 'can never be kept'),
                                  ('Sheephead', '2027-01-15T20:00:00Z', 'reopens Mar 1'), ('Sheephead', '2027-05-15T20:00:00Z', 'Mar 1 through Dec 31'), ('Rockfish', '2026-12-15T20:00:00Z', 'through Dec 31')):
             r = await pg.evaluate(f"([f, d]) => {N}.fishRule(f, d)", [fish, when]); check(f'{fish} rule text at {when[:10]}', r and says in r, r and r[:120])
         for fish, dec, jan in (('Rockfish', False, True), ('Sheephead', False, True), ('Lingcod', False, True), ('Calico bass', False, False), ('Black sea bass', True, True), ('Coho salmon', True, True)):
