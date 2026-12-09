@@ -96,7 +96,8 @@ async def main():
               and abs(a.get('lon', 0) + 117.29045) < 1e-6 and a.get('note') == 'bass on the edge' and a.get('type') == 'fish' and str(a.get('t', '')).startswith('2025-07-04') and mk['PL wreck'].get('type') == 'wreck', a)
         check('chart-app GPX: its route and track come too', len(await pg.evaluate(saved('routes'))) == r0 + 1 and len(await pg.evaluate(saved('tracks'))) == t0 + 1, (len(await pg.evaluate(saved('routes'))), len(await pg.evaluate(saved('tracks')))))
         await pg.evaluate("t => sfcT.imp.gpx(t)", cmap); await pg.wait_for_timeout(500)
-        check('chart-app GPX: importing the same file twice adds no second copy of a spot', len([m for m in await pg.evaluate(saved('marks')) if m['name'] == 'LJ kelp north']) == 1)
+        check('chart-app GPX: importing the same file twice adds no second copy of a spot, route or track', len([m for m in await pg.evaluate(saved('marks')) if m['name'] == 'LJ kelp north']) == 1
+              and len(await pg.evaluate(saved('routes'))) == r0 + 1 and len(await pg.evaluate(saved('tracks'))) == t0 + 1, (len(await pg.evaluate(saved('routes'))), len(await pg.evaluate(saved('tracks')))))
 
         # 5. links to CDFW wherever the app says to check CDFW: a tap inside a reserve, a species button's tip, the Plan's rule line
         await pg.evaluate("sfcT.num.tap(34.00547, -119.39481)"); await pg.wait_for_timeout(500)   # inside Anacapa Island SMR

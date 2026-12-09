@@ -4281,6 +4281,7 @@ function sanitizeCond(c) {   // keep only plain numbers and short strings from a
     if (v && typeof v === 'object' && !Array.isArray(v)) { const o = {}; for (const [k, x] of Object.entries(v).slice(0, 40)) { const y = walk(x, depth + 1); if (y !== undefined) o[k.slice(0, 20)] = y; } return o; } return undefined; };
   const o = walk(c, 0); return o && typeof o === 'object' ? o : {};
 }
+const samePath = (a, b) => a.length === b.length && a.every((p, i) => p[0] === b[i][0] && p[1] === b[i][1]);   // the same points in the same order
 async function importGpx(file) {
   if (file.size > 20e6) { toast('That file is too big (20 MB max).'); return; }
   const doc = new DOMParser().parseFromString(await file.text(), 'application/xml');
@@ -4302,20 +4303,23 @@ async function importGpx(file) {
   }
   for (const r of [...doc.getElementsByTagName('rte')].slice(0, 200)) {
     const pts = [...r.getElementsByTagName('rtept')].map(p => [num(p.getAttribute('lat')), num(p.getAttribute('lon'))]).filter(p => ok(p[0], p[1])).map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]);
-    if (pts.length < 2) continue; routes.push({ id: 'r' + Date.now().toString(36) + nr, name: txt(r, 'name') || `Imported route ${routes.length + 1}`, pts, t: new Date().toISOString() }); nr++;
+    if (pts.length < 2) continue;
+    if (routes.some(x => samePath(x.pts, pts))) { dup++; continue; }   // v0.18.4: the same route again (a file imported twice) is skipped, as spots always were
+    routes.push({ id: 'r' + Date.now().toString(36) + nr, name: txt(r, 'name') || `Imported route ${routes.length + 1}`, pts, t: new Date().toISOString() }); nr++;
   }
   for (const t of [...doc.getElementsByTagName('trk')].slice(0, 200)) {
     const raw = [...t.getElementsByTagName('trkpt')].slice(0, 50000).map(p => { const tm = txt(p, 'time'); return [num(p.getAttribute('lat')), num(p.getAttribute('lon')), tm ? Date.parse(tm) : NaN]; }).filter(p => ok(p[0], p[1]));
     if (raw.length < 2) continue;
     const start = Number.isFinite(raw[0][2]) ? raw[0][2] : Date.now(); let dist = 0;
     const pts = raw.map((p, i) => { if (i) dist += map.distance([raw[i - 1][0], raw[i - 1][1]], [p[0], p[1]]) / 1852; return [+p[0].toFixed(6), +p[1].toFixed(6), Number.isFinite(p[2]) ? Math.round((p[2] - start) / 1000) : 0, null]; });
+    if (tracks.some(x => samePath(x.pts, pts))) { dup++; continue; }
     tracks.push({ id: 't' + Date.now().toString(36) + nt, name: txt(t, 'name') || `Imported track ${tracks.length + 1}`, start, pts, dist: +dist.toFixed(3), dur: pts[pts.length - 1][2] }); nt++;
   }
   keep('marks', marks); keep('routes', routes); keep('tracks', tracks);
   drawMarks(); drawSaved(); renderMine();
   const got = nm + nr + nt;
   toast(got ? `Added ${nOf(nm, 'spot', 'spots')}${nr ? `, ${nOf(nr, 'route', 'routes')}` : ''}${nt ? `, ${nOf(nt, 'track', 'tracks')}` : ''} from ${from}${dup ? ` (${dup} already here)` : ''}${far ? `. ${far} ${far === 1 ? 'is' : 'are'} outside the app’s area, saved anyway` : ''}.`
-    : dup ? `Those ${nOf(dup, 'spot is', 'spots are')} already here.` : 'No spots, routes or tracks in that file.', 6000);
+    : dup ? `Everything in that file is already here (${dup}).` : 'No spots, routes or tracks in that file.', 6000);
   if (nm) fitTo(marks.slice(-nm).filter(m => inBox(m.lat, m.lon)).map(m => [m.lat, m.lon]));
   return got;
 }
