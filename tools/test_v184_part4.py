@@ -83,6 +83,21 @@ async def main():
         mk = [m for m in await pg.evaluate(saved('marks')) if m.get('name') == 'Comma']
         check('GPX with decimal commas', len(mk) == 1 and abs(mk[0]['lat'] - 32.7157) < 1e-6 and abs(mk[0]['lon'] + 117.1611) < 1e-6, (mk, n0, await pg.evaluate(toast)))
 
+        # a GPX file the way chart apps such as C-MAP write them: the GPX 1.1 namespace, symbols, notes, extensions, a route and a track
+        cmap = ('<?xml version="1.0" encoding="UTF-8" standalone="no"?><gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="1.1" creator="C-MAP">'
+                '<metadata><time>2026-12-09T20:00:00Z</time></metadata>'
+                '<wpt lat="32.851230" lon="-117.290450"><time>2025-07-04T13:05:00Z</time><name>LJ kelp north</name><desc>bass on the edge</desc><sym>Fish</sym><extensions><color>red</color></extensions></wpt>'
+                '<wpt lat="32.668800" lon="-117.262100"><name>PL wreck</name><sym>Wreck</sym></wpt><wpt lat="32.6001" lon="-117.3502"><name>9 mile high spot</name></wpt>'
+                '<rte><name>Run home</name><rtept lat="32.60" lon="-117.35"/><rtept lat="32.70" lon="-117.25"/></rte>'
+                '<trk><name>Drift 1</name><trkseg><trkpt lat="32.60" lon="-117.35"><time>2025-07-04T13:00:00Z</time></trkpt><trkpt lat="32.61" lon="-117.36"><time>2025-07-04T13:10:00Z</time></trkpt></trkseg></trk></gpx>')
+        r0, t0 = len(await pg.evaluate(saved('routes'))), len(await pg.evaluate(saved('tracks')))
+        await pg.evaluate("t => sfcT.imp.gpx(t)", cmap); await pg.wait_for_timeout(700); mk = {m['name']: m for m in await pg.evaluate(saved('marks'))}
+        a = mk.get('LJ kelp north') or {}; check('chart-app GPX: three waypoints with name, place, note, date and kind', all(n in mk for n in ('LJ kelp north', 'PL wreck', '9 mile high spot')) and abs(a.get('lat', 0) - 32.85123) < 1e-6
+              and abs(a.get('lon', 0) + 117.29045) < 1e-6 and a.get('note') == 'bass on the edge' and a.get('type') == 'fish' and str(a.get('t', '')).startswith('2025-07-04') and mk['PL wreck'].get('type') == 'wreck', a)
+        check('chart-app GPX: its route and track come too', len(await pg.evaluate(saved('routes'))) == r0 + 1 and len(await pg.evaluate(saved('tracks'))) == t0 + 1, (len(await pg.evaluate(saved('routes'))), len(await pg.evaluate(saved('tracks')))))
+        await pg.evaluate("t => sfcT.imp.gpx(t)", cmap); await pg.wait_for_timeout(500)
+        check('chart-app GPX: importing the same file twice adds no second copy of a spot', len([m for m in await pg.evaluate(saved('marks')) if m['name'] == 'LJ kelp north']) == 1)
+
         # 5. links to CDFW wherever the app says to check CDFW: a tap inside a reserve, a species button's tip, the Plan's rule line
         await pg.evaluate("sfcT.num.tap(34.00547, -119.39481)"); await pg.wait_for_timeout(500)   # inside Anacapa Island SMR
         hrefs = await pg.evaluate("[...document.querySelectorAll('#readout .mparow a')].map(a => a.href)"); check('reserve note links to CDFW\'s map', hrefs == ['https://wildlife.ca.gov/OceanSportfishMap'], hrefs)
