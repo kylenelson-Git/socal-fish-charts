@@ -1,6 +1,6 @@
 /* Offline support: app shell cached on install, map and depth tiles cached as you look at them (or when you tap Save offline).
    Tiles are fetched with CORS, so the cache stores real responses (opaque ones count as megabytes each against storage). */
-const SHELL = 'sfc-shell-v69', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', OCR = 'sfc-ocr-7', MAX_TILES = 4000;   // OCR: the screenshot text reader (15 MB of big files that only change with its version, so they outlive app updates)   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
+const SHELL = 'sfc-shell-v70', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', OCR = 'sfc-ocr-7', MAX_TILES = 4000;   // OCR: the screenshot text reader (15 MB of big files that only change with its version, so they outlive app updates)   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'data/spots.json', 'data/app.json', 'data/mpa.json', 'data/structure.json', 'data/blocks.json', 'data/places.json', 'data/rock.json', 'data/usgs.json', 'data/bottom.json', 'privacy.html'];
 const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nationalmap.gov'];   // not Esri's imagery: its terms allow offline use only through Esri's own packages, so its tiles are never kept
@@ -16,6 +16,7 @@ self.addEventListener('activate', e => e.waitUntil(caches.keys()   // drops old 
 // a copy served because the network failed is marked, so ↻ Refresh can say "no connection" instead of "up to date"
 const saved = r => { if (!r) return r; const h = new Headers(r.headers); h.set('X-SFC-Saved', '1'); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h }); };
 
+const DATA_WAIT = 9000;   // how long the data may take to start answering before the saved copy is used (the iPhone app waits the same)
 async function trim(extra = 0) {   // oldest first
   const c = await caches.open(TILES), keys = await c.keys(), n = keys.length - MAX_TILES + extra;
   for (let i = 0; i < n && i < keys.length; i++) await c.delete(keys[i]);
@@ -46,11 +47,19 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (/\/data\/(app|currents|curfc|now|history|wind|bait|landings|kelp|baja|storms)\.json$/.test(u.pathname) || u.pathname.includes('/tiles/kelp/')) {   // newest data when online, last good copy offline (kelp: rebuilt weekly)
-    const last = () => caches.match(req, { ignoreSearch: true }).then(saved);
-    e.respondWith(fetch(req).then(r => {
+    // v0.18.4: the last good copy comes from the data cache first (the copy saved at install can be older), and a network that
+    // hasn't answered in 9 seconds (a weak signal offshore) gives way to it, as in the iPhone app; the answer, if it ever comes,
+    // still updates the saved copy for next time. With no saved copy there's nothing to fall back on, so it keeps waiting.
+    const last = () => caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
+    const net = fetch(req).then(r => {
       if (!r.ok) return last().then(hit => hit || r);   // a server hiccup (404/500 during a deploy) never replaces the last good copy
-      const cp = r.clone(); caches.open(DATA).then(c => c.put(req, cp)).catch(() => {}); return r;
-    }).catch(last));
+      const cp = r.clone(); e.waitUntil(caches.open(DATA).then(c => c.put(req, cp)).catch(() => {})); return r;
+    });
+    e.waitUntil(net.then(() => {}, () => {}));
+    e.respondWith(new Promise(done => {
+      const slow = setTimeout(() => last().then(hit => { if (hit) done(hit); }).catch(() => {}), DATA_WAIT);
+      net.then(r => { clearTimeout(slow); done(r); }, () => { clearTimeout(slow); last().then(hit => done(hit || Response.error()), () => done(Response.error())); });
+    }));
     return;
   }
   e.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => {
