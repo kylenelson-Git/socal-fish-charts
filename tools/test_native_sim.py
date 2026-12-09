@@ -113,7 +113,11 @@ async def run():
         check("native_mode", await pg.evaluate("window.SFCN.on === true && document.documentElement.classList.contains('native')"))
         check("data_from_live_site", any(u.startswith(SITE + "data/app.json") for u in reqs) and not any(u.startswith(BASE + "data/app.json") for u in reqs),
               [u for u in reqs if "app.json" in u])
-        n_blob = await blob_tiles(); out["blob_tiles"] = n_blob
+        n_blob = await blob_tiles()
+        for _ in range(32):   # a slow test machine can take longer than the 4 seconds above to draw its first tiles (this failed once on GitHub, Dec 9)
+            if n_blob >= 4: break
+            await pg.wait_for_timeout(500); n_blob = await blob_tiles()
+        out["blob_tiles"] = n_blob
         check("tiles_via_fetch", n_blob >= 4, n_blob)
         kept = await pg.evaluate("SFCN.tileCount()"); out["tiles_kept"] = kept
         check("tiles_kept", kept >= 4, kept)

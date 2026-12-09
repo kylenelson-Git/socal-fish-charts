@@ -12,13 +12,11 @@ def check(name, ok, got=''):
     if not ok: fails.append(f'{name}: {got}')
 UTC = datetime.timezone.utc; T0 = datetime.datetime(2026, 12, 12, 16, 0, tzinfo=UTC)   # 8 AM Pacific
 ITEMS = json.load(open(os.path.join(ROOT, 'web', 'data', 'structure.json')))['items']
-NOWJ = json.load(open(os.path.join(ROOT, 'web', 'data', 'now.json')))
-def now_at(t):   # the buoy file with every reading stamped t
-    d = json.loads(json.dumps(NOWJ)); stamp = t.strftime('%Y-%m-%dT%H:%MZ'); d['built'] = stamp
-    for s in d['stations']:
-        for k in ('waveT', 'windT', 'waterT'):
-            if s.get(k): s[k] = stamp
-    return d
+def now_at(t, lat, lon):   # a buoy file made here (the real one is built on each deploy and isn't in the repo): one buoy off the harbor, every reading stamped t
+    stamp = t.strftime('%Y-%m-%dT%H:%MZ')
+    return {'v': 1, 'built': stamp, 'source': 'test', 'qc': {'range': 0, 'spike': 0, 'stuck': 0, 'neighbor': 0, 'gust': 0, 'notes': []},
+            'stations': [{'id': '46999', 'name': 'Test', 'lat': lat, 'lon': lon, 'waveFt': 3.1, 'waveS': 12.0, 'waveDir': 270.0, 'waveT': stamp, 'windKn': 8.0, 'gustKn': 10.0, 'windDir': 270.0,
+                          'windT': stamp, 'waterF': 64.2, 'waterT': stamp, 'airF': 60.0}]}
 def forecast(at_ms):   # a calm day in the Weather Service's units (km/h, m), hour by hour
     t0 = int(datetime.datetime(2026, 12, 12, 12, tzinfo=UTC).timestamp() * 1000); ser = lambda v: [[t0 + h * 3600000, 3600000, v] for h in range(30)]
     return {'at': at_ms, 'updated': '2026-12-12T12:00:00+00:00', 'wind': ser(6 * 1.852), 'gust': ser(8 * 1.852), 'dir': ser(270), 'wave': ser(0.6), 'per': ser(12), 'swell': ser(0.5), 'swellDir': ser(280)}
@@ -63,7 +61,8 @@ async def main():
         check('no page errors (structure)', not errs, errs[:2])
 
         # 3a. buoy readings: 9:50 PM Pacific on Dec 11, read 1, 4 and 20 hours later
-        R = datetime.datetime(2026, 12, 12, 5, 50, tzinfo=UTC); feed = lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(now_at(R)))
+        pg, errs = await page(); hlat, hlon = [float(x) for x in (await pg.evaluate("sfcT.plan.fcKey()"))[3:].split(',')]   # just off the harbor the app opens on
+        R = datetime.datetime(2026, 12, 12, 5, 50, tzinfo=UTC); feed = lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(now_at(R, hlat, hlon)))
         facts = "document.querySelector('#nowFacts').innerText"; note = "document.querySelector('#qcNote').innerText"
         pg, errs = await page(fixed=R + datetime.timedelta(hours=1), routes=[("**/data/now.json*", feed)]); f1 = await pg.evaluate(facts)
         check('a 1-hour-old reading shows its time, no warning', '9:50 PM' in f1 and 'old' not in f1, f1[:200])
