@@ -16,7 +16,7 @@ def jpeg(color):
 SEED = {"app": "socal-fish-charts", "v": 1, "exported": "2026-12-05T20:00:00Z",
         "marks": [{"name": "Kelp corner", "lat": 32.81234, "lon": -117.29876, "type": "pin"}, {"name": "Deep rock", "lat": 32.70111, "lon": -117.35222, "type": "pin"}],
         "routes": [{"id": "r1", "name": "Run to the 9", "pts": [[32.71, -117.23], [32.65, -117.44]], "t": "2026-12-01"}],
-        "tracks": [{"id": "k1", "name": "Saturday drift", "start": 1764950000000, "pts": [[32.66, -117.42, 1764950000000, 1.2], [32.661, -117.421, 1764950060000, 1.1]], "dist": 0.1, "dur": 60}],
+        "tracks": [{"id": "k1", "name": "Saturday drift", "start": 1764950000000, "pts": [[32.66, -117.42, 0, 1.2], [32.661, -117.421, 60, 1.1]], "dist": 0.1, "dur": 60}],
         "log": [{"id": "c1", "v": 1, "t": "2026-11-30T15:20:00Z", "lat": 32.80111, "lon": -117.30222, "species": "Calico bass", "count": 3, "kept": "released",
                  "size": {"v": 4.5, "u": "lb"}, "bait": "Swimbait", "notes": "on the edge", "photo": "p1", "cond": {"moon": {"name": "Full", "lit": 99}, "sstF": 71.8}},
                 {"id": "c2", "v": 1, "t": "2026-12-02T16:00:00Z", "lat": 32.70111, "lon": -117.35222, "species": "Conditions only", "count": 0, "kept": None, "obs": True,
@@ -30,6 +30,27 @@ READ = """async () => {
   return { marks: get('marks').map(m => [m.name, m.lat, m.lon]), routes: get('routes').map(x => [x.name, x.pts.length]), tracks: get('tracks').map(x => [x.name, x.pts.length]),
            log: log.map(e => [e.species, e.count, e.kept, !!e.photo, e.obs || false, e.seen ? e.seen.cur : null, e.cond && e.cond.sstF || null]).sort(), photos };
 }"""
+
+# v0.18.4: every field, not only names and counts (the Dec 8 review: "the round trip compares names and counts")
+READ_FULL = """async () => {
+  const log = await new Promise(r => { const q = indexedDB.open('sfc', 1); q.onsuccess = () => { const g = q.result.transaction('log').objectStore('log').getAll(); g.onsuccess = () => r(g.result); }; q.onerror = () => r([]); });
+  const get = k => JSON.parse(localStorage.getItem('sfc.' + k) || '[]'), by = k => (a, b) => String(a[k]).localeCompare(String(b[k]));
+  return { marks: get('marks').sort(by('name')), routes: get('routes').sort(by('name')), tracks: get('tracks').sort(by('name')), log: log.sort(by('id')) };
+}"""
+def lost(seed, got, path=""):
+    """Every key and value in the seeded item must still be there after a restore (the app may add fields, never drop or change them)."""
+    out = []
+    if isinstance(seed, dict):
+        if not isinstance(got, dict): return [f"{path}: {got!r}"]
+        for k, v in seed.items(): out += lost(v, got.get(k, "<missing>"), f"{path}.{k}")
+    elif isinstance(seed, list):
+        if not isinstance(got, list) or len(got) != len(seed): return [f"{path}: length {len(got) if isinstance(got, list) else got!r} vs {len(seed)}"]
+        for i, v in enumerate(seed): out += lost(v, got[i], f"{path}[{i}]")
+    elif isinstance(seed, float): out += [] if isinstance(got, (int, float)) and abs(got - seed) < 1e-9 else [f"{path}: {got!r} vs {seed!r}"]
+    elif path.endswith(".photo"): out += [] if bool(seed) == bool(got) else [f"{path}: {got!r} vs {seed!r}"]   # a restored photo gets a new id
+    elif path.endswith(".t") and isinstance(seed, str) and "T" in seed: out += [] if str(got).replace(".000Z", "Z") == seed else [f"{path}: {got!r} vs {seed!r}"]   # same instant
+    elif seed != got: out.append(f"{path}: {got!r} vs {seed!r}")
+    return out
 
 async def run():
     out, fails = {}, []
@@ -77,6 +98,13 @@ async def run():
         check("same_routes_tracks", bb["routes"] == a["routes"] and bb["tracks"] == a["tracks"], (bb["routes"], bb["tracks"]))
         check("same_catches_and_conditions", bb["log"] == a["log"], (a["log"], bb["log"]))
         check("photo_came_across", len(bb["photos"]) == 1 and bb["photos"][0] > 500, bb["photos"])
+        fa, fb = await A.evaluate(READ_FULL), await B.evaluate(READ_FULL)
+        for f_ in (fa, fb):
+            for e in f_["log"]: e["photo"] = bool(e.get("photo"))   # each restore gives a photo a new id
+        check("every_field_same_on_both_phones", json.dumps(fa, sort_keys=True) == json.dumps(fb, sort_keys=True), [k for k in fa if json.dumps(fa[k], sort_keys=True) != json.dumps(fb[k], sort_keys=True)])
+        key = lambda k: (lambda x: str(x.get("id" if k == "log" else "name")))
+        dropped = [d for k in ("marks", "routes", "tracks", "log") for d in lost(sorted(SEED[k], key=key(k)), sorted(fb[k], key=key(k)), k)]
+        check("no_seeded_field_lost_or_changed", not dropped, dropped[:6])
         out["B_restore_again"] = await restore(B, f); await B.wait_for_timeout(1000)
         b2 = await B.evaluate(READ)
         check("restore_twice_no_duplicates", len(b2["marks"]) == 2 and len(b2["log"]) == 2 and len(b2["photos"]) == 1, b2)

@@ -1216,12 +1216,12 @@ const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
 };
 const NO_KEEP = { 'Black sea bass': 'Black (giant) sea bass are protected in California: catch and release only.', 'Coho salmon': 'Coho (silver) salmon can’t be kept anywhere in California: release them.' };
 // lobster season: 6 PM on the Friday before the first Wednesday in October, through the first Wednesday after March 15
-const lobsterRule = () => {
-  const now = new Date(), md = d => `${MON[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
-  const wedFrom = (yr, m, day) => { const d = new Date(yr, m, day); while (d.getDay() !== 3) d.setDate(d.getDate() + 1); return d; };
-  const opener = yr => { const o = wedFrom(yr, 9, 1); o.setDate(o.getDate() - 5); o.setHours(18, 0, 0, 0); return o; };
-  const closer = yr => { const c = wedFrom(yr, 2, 16); c.setHours(23, 59, 59, 0); return c; };
-  const y = now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1, open = opener(y), close = closer(y + 1);
+const lobsterRule = () => {   // v0.18.4: in Pacific time whatever zone the phone is set to (both ends of the season fall in daylight time, UTC-7)
+  const now = new Date(), md = d => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: TZ }).format(d);
+  const wedFrom = (yr, m, day) => { const d = new Date(Date.UTC(yr, m, day)); while (d.getUTCDay() !== 3) d.setUTCDate(d.getUTCDate() + 1); return d; };
+  const opener = yr => new Date(Date.UTC(yr, 9, wedFrom(yr, 9, 1).getUTCDate() - 5, 18 + 7));   // 6 PM on the Friday before the first Wednesday in October
+  const closer = yr => new Date(Date.UTC(yr, 2, wedFrom(yr, 2, 16).getUTCDate(), 23 + 7, 59, 59));   // the end of the first Wednesday after March 15
+  const lp = laParts(now), y = +lp.month >= 7 ? +lp.year : +lp.year - 1, open = opener(y), close = closer(y + 1);
   if (now >= open && now <= close) return `CDFW: season open through ${md(close)}. 7 lobster per person, 3¼ in carapace minimum, report card required; check hoop nets at least every 2 hours. No take in marine reserves.`;
   return `CDFW: lobster season is closed. It opens at 6 PM on ${md(now < open ? open : opener(y + 1))}.`;
 };
@@ -5970,6 +5970,9 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, 
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
   liveSend, livePoll, liveTick, liveStart: (h = 1) => liveStart(crews, h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   temp: (la, lo) => (temp ? temp(la, lo) : null), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
-  get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
+  get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
+  // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
+  num: { curDesc, ftText, sunTimes, inRing, inSeason2026, lobsterRule, tideAt, depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
+    fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();
