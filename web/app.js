@@ -2763,21 +2763,28 @@ async function planForecast() {   // the same NWS forecast the Today tab shows; 
 function planWeather(f, rise, set) {
   const at = (sr, t) => { for (const v of sr || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
   const hrs = [];
-  for (let t = Math.ceil(rise / 3600e3) * 3600e3; t <= set; t += 3600e3) { const k = at(f.wind, t); if (k == null) continue; const w = at(f.wave, t); hrs.push({ t, kn: k / 1.852, ft: w == null ? null : w * 3.28084 }); }
+  for (let t = Math.ceil(rise / 3600e3) * 3600e3; t <= set; t += 3600e3) { const k = at(f.wind, t); if (k == null) continue; const w = at(f.wave, t), g = at(f.gust, t), pr = at(f.per, t); hrs.push({ t, kn: k / 1.852, ft: w == null ? null : w * 3.28084, g: g == null ? null : g / 1.852, per: pr }); }
   if (hrs.length < 3) return null;
   const kn = hrs.map(h => h.kn), ft = hrs.map(h => h.ft).filter(v => v != null), mx = Math.max(...kn), mn = Math.min(...kn), seas = ft.length ? Math.max(...ft) : null, r = Math.round;
   const hr = h => +laParts(new Date(h.t)).hour, am = hrs.filter(h => hr(h) < 11), pm = hrs.filter(h => hr(h) >= 12);
-  const amMax = am.length ? Math.max(...am.map(h => h.kn)) : mx, pmMax = pm.length ? Math.max(...pm.map(h => h.kn)) : mx, first = hrs.find(h => h.kn >= 12), sea = seas != null ? `, seas to ${r(seas)} ft` : '';
-  if (mx >= 20 || (seas != null && seas >= 8)) return { cls: 'rough', txt: `⚠️ Rough: wind to ${r(mx)} kn${sea}. Stay close in, or pick another day.` };
-  if (amMax < 12 && pmMax >= 15 && first) return { cls: 'early', txt: `🌅 Go early: under 12 kn until about ${fmtClock.format(new Date(first.t))}, then up to ${r(pmMax)} kn${sea}.` };
-  if (mx < 12 && (seas == null || seas < 5)) return { cls: 'good', txt: `✅ Good day on the water: ${r(mn)}–${r(mx)} kn${sea}.` };
-  return { cls: 'breezy', txt: `💨 Breezy: ${r(mn)}–${r(mx)} kn${sea}.` };
+  // v0.18.4: gusts and steep seas count too, by the Weather Service's small-craft rule for these waters (sustained wind or frequent gusts of 21 kn,
+  // "frequent" meaning two hours or more; it has issued advisories off San Diego for 12–18 kn gusting 20–25). Limits are tested on the rounded numbers shown.
+  const gusty = hrs.filter(h => h.g != null && h.g > h.kn + 2), gmx = gusty.length ? Math.max(...gusty.map(h => h.g)) : null, gustHrs = hrs.filter(h => h.g != null && r(h.g) >= 21).length;
+  const big = hrs.filter(h => h.ft != null).sort((a, b) => b.ft - a.ft)[0], steepAt = hrs.find(h => h.ft != null && h.per != null && h.per < 7 && h.ft >= 4);   // the same steepness test as spotWx
+  const amMax = am.length ? Math.max(...am.map(h => h.kn)) : mx, pmMax = pm.length ? Math.max(...pm.map(h => h.kn)) : mx, first = hrs.find(h => h.kn >= 12), amG = Math.max(-1, ...am.filter(h => h.g != null).map(h => h.g));
+  const gust = gmx != null && r(gmx) >= r(mx) + 3 ? `, gusts to ${r(gmx)}` : '', sea = seas != null ? `, seas to ${r(seas)} ft${big.per != null ? ` at ${r(big.per)} s` : ''}` : '';
+  const windRough = r(mx) >= 20 || gustHrs >= 2, seaRough = seas != null && r(seas) >= 8;
+  if (steepAt && !windRough && !seaRough) return { cls: 'rough', txt: `⚠️ Rough: short, steep seas, ${r(steepAt.ft)} ft at ${r(steepAt.per)} s. Wind to ${r(mx)} kn${gust}. Stay close in, or pick another day.` };
+  if (windRough || seaRough) return { cls: 'rough', txt: `⚠️ Rough: wind to ${r(mx)} kn${gust}${sea}. Stay close in, or pick another day.` };
+  if (amMax < 12 && pmMax >= 15 && first && r(amG) < 18) return { cls: 'early', txt: `🌅 Go early: under 12 kn until about ${fmtClock.format(new Date(first.t))}, then up to ${r(pmMax)} kn${gust}${sea}.` };
+  if (r(mx) < 12 && (seas == null || r(seas) < 5) && (gmx == null || r(gmx) < 18)) return { cls: 'good', txt: `✅ Good day on the water: ${r(mn)}–${r(mx)} kn${gust}${sea}.` };
+  return { cls: 'breezy', txt: `💨 Breezy: ${r(mn)}–${r(mx)} kn${gust}${sea}.` };
 }
 function spotWx(ll, from, to) {   // the wind map's forecast at a spot over the day's light: calmest and windiest knots, biggest seas
-  if (!W) return null; let lo = Infinity, hi = -1, seas = null, at = null;
+  if (!W) return null; let lo = Infinity, hi = -1, seas = null, at = null, steep = false;
   for (let i = 0; i < W.T.length; i++) { if (W.T[i] < from - 1.5 * 36e5 || W.T[i] > to + 1.5 * 36e5) continue; const p = wxPoint(ll, i); if (!p) continue;
-    lo = Math.min(lo, p.kt); hi = Math.max(hi, p.kt); if (p.seas != null && (seas == null || p.seas > seas)) { seas = p.seas; at = p; } }
-  const steep = !!at && at.per != null && at.per < 7 && seas >= 4;   // short-period seas this big are rough going whatever the wind
+    lo = Math.min(lo, p.kt); hi = Math.max(hi, p.kt); if (p.seas != null && (seas == null || p.seas > seas)) { seas = p.seas; at = p; }
+    if (p.seas != null && p.per != null && p.per < 7 && p.seas >= 4) steep = true; }   // v0.18.4: at any hour of the day, not only at the biggest seas   // short-period seas this big are rough going whatever the wind
   return hi < 0 ? null : { lo, hi, seas, per: at && at.per, rough: hi >= 20 || (seas != null && seas >= 8) || steep };
 }
 function planTides(ev, dawn, dusk, pref) {   // the daylight stretch of moving water: the middle of a run between turns moves the most
@@ -5972,7 +5979,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, 
   temp: (la, lo) => (temp ? temp(la, lo) : null), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
   get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
-  num: { curDesc, ftText, sunTimes, inRing, inSeason2026, lobsterRule, tideAt, depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
+  num: { curDesc, ftText, sunTimes, inRing, inSeason2026, lobsterRule, tideAt, planWeather, depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();

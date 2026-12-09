@@ -89,6 +89,30 @@ async def main():
             r = await pg.evaluate(f"(f => [{N}.fishClosed(f, '2026-12-15T20:00:00Z'), {N}.fishClosed(f, '2027-01-15T20:00:00Z')])", fish); check(f'{fish} closed Dec/Jan', r == [dec, jan], r)
         # --- lobster: CDFW's season runs from 6 PM on the Friday before the first Wednesday in October through the first Wednesday after March 15
         txt = await pg.evaluate(f"{N}.lobsterRule()"); check('lobster in December', 'season open through Mar 17, 2027' in txt, txt[:70])
+        # --- the Plan's weather line against the National Weather Service's small-craft rule for California waters: sustained wind of
+        # 21 kn or more, or frequent gusts that high (two hours or more), or seas over 10 ft, or steep seas. NWS San Diego has issued
+        # advisories for "winds 12 to 18 kt with gusts 20 to 25 kt". A day that meets the rule must never read as good, breezy or go early.
+        # The forecast arrives in km/h, metres and seconds, hour by hour; the day here runs 7 AM to 5 PM PST.
+        T0 = int(datetime.datetime(2026, 12, 12, 12, tzinfo=UTC).timestamp() * 1000); RISE, SET = T0 + 3 * 3600000, T0 + 13 * 3600000
+        def fc(wind, gust=None, seas=None, per=None):
+            ser = lambda fn, k: [] if fn is None else [[T0 + h * 3600000, 3600000, fn(h + 4) * k] for h in range(24)]   # fn takes the PST hour
+            return {'wind': ser(wind, 1.852), 'gust': ser(gust, 1.852), 'wave': ser(seas, 1 / 3.28084), 'per': ser(per, 1)}
+        WX = (('calm', fc(lambda h: 6, lambda h: 8, lambda h: 2, lambda h: 12), ('good',), None),
+              ('no gust or sea forecast', fc(lambda h: 6), ('good',), None),
+              ('sustained 22 kn', fc(lambda h: 22, lambda h: 26, lambda h: 4, lambda h: 8), ('rough',), None),
+              ('sustained 21 kn exactly', fc(lambda h: 21), ('rough',), None),
+              ('12 to 18 kn with gusts to 25 all afternoon', fc(lambda h: 12 if h < 12 else 18, lambda h: 14 if h < 12 else 25, lambda h: 3, lambda h: 9), ('rough',), 'gusts to 25'),
+              ('seas 10.5 ft, light wind', fc(lambda h: 6, lambda h: 8, lambda h: 10.5, lambda h: 14), ('rough',), 'seas to 11 ft at 14 s'),
+              ('steep seas, 5 ft at 5 s', fc(lambda h: 8, lambda h: 10, lambda h: 5, lambda h: 5), ('rough',), '5 s'),
+              ('long swell, 5 ft at 15 s', fc(lambda h: 8, lambda h: 10, lambda h: 5, lambda h: 15), ('good', 'breezy'), None),
+              ('calm morning, 16 kn from noon', fc(lambda h: 6 if h < 12 else 16, lambda h: 8 if h < 12 else 19, lambda h: 3, lambda h: 10), ('early',), '12'),
+              ('one hour of gusts to 22', fc(lambda h: 8, lambda h: 22 if h == 13 else 10, lambda h: 2, lambda h: 12), ('breezy',), 'gusts to 22'),
+              ('seas 7.4 ft at 12 s, light wind', fc(lambda h: 6, lambda h: 8, lambda h: 7.4, lambda h: 12), ('breezy',), 'seas to 7 ft'),
+              ('19.6 kn, which shows as 20', fc(lambda h: 19.6), ('rough',), 'wind to 20 kn'),
+              ('gusts to 25 in the morning only, calm after', fc(lambda h: 8 if h < 11 else 16, lambda h: 25 if h < 9 else 12 if h < 11 else 18, lambda h: 2, lambda h: 12), ('rough', 'breezy'), 'gusts to 25'))
+        for name, f, want, says in WX:
+            w = await pg.evaluate(f"([f, a, b]) => {N}.planWeather(f, a, b)", [f, RISE, SET])
+            check(f'weather line: {name}', w and w['cls'] in want and (says is None or says in w['txt']), w)
         pg2 = await page(datetime.datetime(2027, 4, 1, 20, 0, 0, tzinfo=UTC)); txt = await pg2.evaluate(f"{N}.lobsterRule()"); check('lobster in April', 'closed' in txt and '6 PM on Oct 1, 2027' in txt, txt[:80])
         # the opener, Oct 2, 2026, on a phone set to Eastern time: 4:30 PM Pacific is still closed, 6:30 PM Pacific is open
         pg3 = await page(datetime.datetime(2026, 10, 2, 23, 30, 0, tzinfo=UTC), tz='America/New_York'); txt = await pg3.evaluate(f"{N}.lobsterRule()"); check('lobster 90 minutes before the opener, Eastern phone', 'closed' in txt and 'Oct 2, 2026' in txt, txt[:80])
