@@ -14,8 +14,8 @@ echo "SoCal Bight $VER ($BUILD)"
 
 set_str() { plutil -replace "$1" -string "$2" "$PL"; }
 set_str CFBundleDisplayName "SoCal Bight"
-set_str NSLocationWhenInUseUsageDescription "Shows where you are on the chart, records your fishing tracks and marks where you logged a catch. Your location stays on this iPhone."
-set_str NSLocationAlwaysAndWhenInUseUsageDescription "SoCal Bight only uses your location while you use the app: your spot on the chart, your tracks and where you logged a catch. It stays on this iPhone."   # the location plugin can ask for "always", so App Store checks want this text too
+set_str NSLocationWhenInUseUsageDescription "Shows where you are on the chart, records your fishing tracks and marks where you logged a catch. Your location stays on this iPhone unless you share it with a code group, and then it's encrypted so only your group can read it."
+set_str NSLocationAlwaysAndWhenInUseUsageDescription "SoCal Bight only uses your location while you use the app: your spot on the chart, your tracks and where you logged a catch. It stays on this iPhone unless you share it with a code group, encrypted so only your group can read it."   # the location plugin can ask for "always", so App Store checks want this text too
 set_str NSCameraUsageDescription "Take a photo of your catch for your log. Photos stay on this iPhone."
 set_str NSPhotoLibraryUsageDescription "Pick a photo of your catch for your log. Photos stay on this iPhone."
 set_str NSPhotoLibraryAddUsageDescription "Save an image you share from the app to your photos."

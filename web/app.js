@@ -56,6 +56,9 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('sfc.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { if (v == null) localStorage.removeItem('sfc.' + k); else localStorage.setItem('sfc.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
 };
+// v0.18.4: marks, routes and tracks are the user's own data: a failed save is said out loud, and nothing is ever dropped to make room
+let keepFailed = false;
+const keep = (k, v) => { const ok = store.set(k, v); keepFailed = !ok; if (!ok) { keepFailed = true; setTimeout(() => toast('⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Mine › Back up everything), then delete some old tracks.', 12000), 50); } return ok; };
 // Bait barges: a small purse seiner (the boats that net the live bait), drawn for this app
 const BAIT_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2.6 28 24.2" aria-hidden="true"><path d="M8.6 15.2 L19.8 4.6" stroke="#0b2239" stroke-width="1.5" stroke-linecap="round"/><path d="M20.4 11.6 V3.6 M18.6 5.6 H22.2" stroke="#0b2239" stroke-width="1.3" stroke-linecap="round"/><rect x="16.8" y="10.6" width="9.4" height="1.6" rx=".5" fill="#0b2239"/><rect x="17.4" y="12" width="8.2" height="6.4" fill="#fff" stroke="#0b2239" stroke-width="1.1"/><path d="M18.6 13.4h1.7v1.7h-1.7zM21.1 13.4h1.7v1.7h-1.7zM23.5 13.4h1.4v1.7h-1.4z" fill="#0b2239"/><circle cx="8.6" cy="15.6" r="3.7" fill="#6b8aa8" stroke="#0b2239" stroke-width="1.2"/><path d="M8.6 11.9 V19.3 M4.9 15.6 H12.3" stroke="#0b2239" stroke-width=".8"/><circle cx="8.6" cy="15.6" r="1.1" fill="#0b2239"/><path d="M2.6 19.2 L29.4 17.2 L26.8 24.6 Q16 25.8 5.4 24.6 Z" fill="#0b2239"/><path d="M4.6 21.2 L27.6 19.3" stroke="#fff" stroke-width="1" stroke-linecap="round"/></svg>';
 for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
@@ -702,8 +705,8 @@ function depthAt(ll) {
   }
   return undefined;
 }
-function fetchDepth(ll) {
-  const z = Math.max(9, Math.min(16, Math.round(map.getZoom()))), p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256);
+function fetchDepth(ll, coarse) {   // coarse (v0.18.4): for a catch or the boat, ask only for a wide zoom-9 tile (about 40 nm across), never one that pins the spot
+  const z = coarse ? 9 : Math.max(9, Math.min(16, Math.round(map.getZoom()))), p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256);
   return DL.get(z, tx, ty).then(g => DL.sample(g, p.x - tx * 256, p.y - ty * 256));
 }
 const ftText = ft => ft == null ? '—' : ft <= 0 ? 'land or dry' : `${Math.round(ft)} ft · ${(ft / 6).toFixed(ft < 60 ? 1 : 0)} fm`;
@@ -1487,7 +1490,7 @@ $('#rbSave').onclick = () => {
     $('#rbSave').textContent = 'Save route'; const inp = $('#rbName'); inp.focus(); inp.select(); return; }
   const name = ($('#rbName').value || '').trim() || `Route ${routes.length + 1}`, id = Date.now().toString(36);
   routes.push({ id, name, pts: rpts.map(p => [+p.lat.toFixed(6), +p.lng.toFixed(6)]), t: new Date().toISOString() });
-  store.set('routes', routes); shown.routes.add(id); stopMeasure(); renderMine(); drawSaved(); toast(`Saved ${name}`);
+  keep('routes', routes); shown.routes.add(id); stopMeasure(); renderMine(); drawSaved(); if (!keepFailed) toast(`Saved ${name}`);
 };
 
 // ---------- track recording ----------
@@ -1531,7 +1534,7 @@ function saveTrack(t) {
   const dur = t.pts.length ? t.pts[t.pts.length - 1][2] : 0;
   const tr = { id, name: `Track ${fmtStamp.format(d)}`, start: t.start, pts: t.pts, dist: +t.dist.toFixed(3), dur };
   tracks.push(tr);
-  while (!store.set('tracks', tracks) && tracks.length > 1) tracks.shift();   // storage full: drop the oldest
+  keep('tracks', tracks);
   return tr;
 }
 function stopTrack(quiet) {
@@ -1583,7 +1586,7 @@ function renderMine() {
 function addMark(ll, name, type = 'pin', bot = []) {
   const tags = btagList(bot);
   marks.push({ name: name || `${type === 'pin' ? 'Mark' : TYPES[type][1]} ${marks.length + 1}`, lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), type, t: new Date().toISOString(), ...(tags.length ? { bot: tags } : {}) });
-  store.set('marks', marks); drawMarks(); toast(`Saved ${marks[marks.length - 1].name}`);
+  keep('marks', marks); drawMarks(); if (!keepFailed) toast(`Saved ${marks[marks.length - 1].name}`);
 }
 const fitTo = pts => { if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 14 }); };
 $('#p-marks').addEventListener('click', e => {
@@ -1591,22 +1594,22 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.bt) { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); return; }   // a bottom tag in the editor
   if (ds.go) { const m = marks[+ds.go]; startNav(L.latLng(m.lat, m.lon), m.name); }
   if (ds.share) { const m = marks[+ds.share]; shareSpots([m], m.name); }
-  if (ds.del) { const gone = marks.splice(+ds.del, 1)[0]; store.set('marks', marks); drawMarks(); toast(`Deleted ${gone.name}`); }
+  if (ds.del) { const gone = marks.splice(+ds.del, 1)[0]; keep('marks', marks); drawMarks(); toast(`Deleted ${gone.name}`); }
   if (ds.ed) { const i = +ds.ed, li = b.closest('li');
     li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[0]} ${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>
       <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => { const on = btagList(marks[i].bot).includes(k); return `<button type="button" data-bt="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}">${v}</button>`; }).join('')}</div>`;
     li.querySelector('input').focus(); }
   if (ds.ok) { const i = +ds.ok, li = b.closest('li'), v = li.querySelector('input').value.trim(); if (v) marks[i].name = v; marks[i].type = li.querySelector('select').value;
     const tags = btagList([...li.querySelectorAll('button[data-bt].on')].map(x => x.dataset.bt)); if (tags.length) marks[i].bot = tags; else delete marks[i].bot;
-    store.set('marks', marks); drawMarks(); if (BOT && btOn()) btSoon(); }
+    keep('marks', marks); drawMarks(); if (BOT && btOn()) btSoon(); }
   if (ds.rshow) { const r = routes[+ds.rshow]; if (shown.routes.has(r.id)) shown.routes.delete(r.id); else { shown.routes.add(r.id); fitTo(r.pts); sheet(false); } drawSaved(); renderMine(); }
   if (ds.rgpx) { const r = routes[+ds.rgpx];
     download(`${fileSafe(r.name)}.gpx`, gpxWrap(`  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml'); }
-  if (ds.rdel) { const gone = routes.splice(+ds.rdel, 1)[0]; shown.routes.delete(gone.id); store.set('routes', routes); drawSaved(); renderMine(); toast(`Deleted ${gone.name}`); }
+  if (ds.rdel) { const gone = routes.splice(+ds.rdel, 1)[0]; shown.routes.delete(gone.id); keep('routes', routes); drawSaved(); renderMine(); toast(`Deleted ${gone.name}`); }
   if (ds.tshow) { const t = tracks[+ds.tshow]; if (shown.tracks.has(t.id)) shown.tracks.delete(t.id); else { shown.tracks.add(t.id); fitTo(t.pts.map(p => [p[0], p[1]])); sheet(false); } drawSaved(); renderMine(); }
   if (ds.tgpx) { const t = tracks[+ds.tgpx];
     download(`${fileSafe(t.name)}.gpx`, gpxWrap(`  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml'); }
-  if (ds.tdel) { const gone = tracks.splice(+ds.tdel, 1)[0]; shown.tracks.delete(gone.id); store.set('tracks', tracks); drawSaved(); renderMine(); toast(`Deleted ${gone.name}`); }
+  if (ds.tdel) { const gone = tracks.splice(+ds.tdel, 1)[0]; shown.tracks.delete(gone.id); keep('tracks', tracks); drawSaved(); renderMine(); toast(`Deleted ${gone.name}`); }
 });
 // ---------- send to a chartplotter: all the fisherman's spots, routes and tracks in one file ----------
 // GPX is what plotters read (Garmin, Simrad, Lowrance, B&G, Raymarine, Furuno, Humminbird); KML is for Google Earth and some
@@ -1776,7 +1779,7 @@ function boatPlan() {
   let jobs = [], zTop = 7;
   for (let z = 8; z <= 12; z++) { const j = boatJobs(area, z); if (jobs.length + j.length > 1200) break; jobs = jobs.concat(j); zTop = z; }
   const near = [...marks.map(m => L.latLng(m.lat, m.lon)), ...(lastPlan && lastPlan.spots ? lastPlan.spots.map(x => x.ll) : [])].filter(ll => area.contains(ll)).slice(0, 30);
-  if (zTop < 13) for (const ll of near) jobs = jobs.concat(boatJobs(ll.toBounds(2 * 1852), 13));
+  if (zTop === 12 && near.length) { const j = boatJobs(area, 13); if (jobs.length + j.length <= 1200) jobs = jobs.concat(j); }   // v0.18.4: close-ups for the whole area or none, so no download is centred on a mark
   const seen = new Set(); jobs = jobs.filter(j => !seen.has(j[0]) && seen.add(j[0]));
   return { port, nm, zTop, near: near.length, jobs };
 }
@@ -3695,7 +3698,7 @@ async function captureConditions(ll, when) {
     const wd = nearestObs(ll, 'windKn'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0) };
     const bw = nearestObs(ll, 'waterF'); if (bw) c.buoy = { f: bw.waterF, at: bw.name, nm: +bw.nm.toFixed(0) };
   }
-  let ft = depthAt(ll); if (ft === undefined) { try { ft = await fetchDepth(ll); } catch (e) { ft = undefined; } }
+  let ft = depthAt(ll); if (ft === undefined) { try { ft = await fetchDepth(ll, true); } catch (e) { ft = undefined; } }
   if (ft != null) c.depthFt = Math.round(ft);
   try { c.tide = await tideAt(ll.lat, ll.lng, when); } catch (e) { /* offline: no tide */ }
   return c;
@@ -4180,10 +4183,10 @@ async function restoreFile(file) {
     const src = d.photos && typeof e.photo === 'string' ? d.photos[e.photo] : null;
     if (typeof src === 'string' && src.startsWith('data:image/')) { const pid = 'p' + Date.now().toString(36) + nc; await DB.putPhoto(pid, await dataToBlob(src)); entry.photo = pid; }
     await DB.put(entry); nc++; }
-  store.set('marks', marks); store.set('routes', routes); store.set('tracks', tracks);
+  keepFailed = false; keep('marks', marks); keep('routes', routes); keep('tracks', tracks);
   const ng = groupsIn(d);
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
-  toast(`Restored ${nOf(nm, 'mark')}, ${nOf(nr, 'route')}, ${nOf(nt, 'track')} and ${nOf(nc, 'catch', 'catches')} (duplicates skipped).${ng ? ` ${nOf(ng, 'code group')} came back too.` : ''}`, 5000);
+  if (!keepFailed) toast(`Restored ${nOf(nm, 'mark')}, ${nOf(nr, 'route')}, ${nOf(nt, 'track')} and ${nOf(nc, 'catch', 'catches')} (duplicates skipped).${ng ? ` ${nOf(ng, 'code group')} came back too.` : ''}`, 5000);
 }
 function sanitizeCond(c) {   // keep only plain numbers and short strings from a backup file
   const walk = (v, depth) => { if (depth > 3) return undefined; if (typeof v === 'number') return Number.isFinite(v) ? v : undefined; if (typeof v === 'boolean') return v; if (typeof v === 'string') return v.slice(0, 120);
@@ -4219,7 +4222,7 @@ async function importGpx(file) {
     const pts = raw.map((p, i) => { if (i) dist += map.distance([raw[i - 1][0], raw[i - 1][1]], [p[0], p[1]]) / 1852; return [+p[0].toFixed(6), +p[1].toFixed(6), Number.isFinite(p[2]) ? Math.round((p[2] - start) / 1000) : 0, null]; });
     tracks.push({ id: 't' + Date.now().toString(36) + nt, name: txt(t, 'name') || `Imported track ${tracks.length + 1}`, start, pts, dist: +dist.toFixed(3), dur: pts[pts.length - 1][2] }); nt++;
   }
-  store.set('marks', marks); store.set('routes', routes); while (!store.set('tracks', tracks) && tracks.length > 1) tracks.shift();
+  keep('marks', marks); keep('routes', routes); keep('tracks', tracks);
   drawMarks(); drawSaved(); renderMine();
   const got = nm + nr + nt;
   toast(got ? `Added ${nOf(nm, 'spot', 'spots')}${nr ? `, ${nOf(nr, 'route', 'routes')}` : ''}${nt ? `, ${nOf(nt, 'track', 'tracks')}` : ''} from ${from}${dup ? ` (${dup} already here)` : ''}${far ? `. ${far} ${far === 1 ? 'is' : 'are'} outside the app’s area, saved anyway` : ''}.`
@@ -4816,7 +4819,7 @@ function navDepthFt(ll) {
   const d = depthAt(ll); if (d !== undefined) { navDep = { ll, ft: d, t: Date.now() }; return d; }
   if (!navDep || (!navDep.busy && (map.distance(navDep.ll, ll) > 150 || Date.now() - navDep.t > 20000))) {
     navDep = { ...(navDep || { ll, ft: null }), busy: true, t: Date.now() };
-    fetchDepth(ll).then(ft => { navDep = { ll, ft: ft == null ? null : ft, t: Date.now() }; if (navTo) navDash(); }).catch(() => { navDep = { ll, ft: null, t: Date.now() }; });
+    fetchDepth(ll, true).then(ft => { navDep = { ll, ft: ft == null ? null : ft, t: Date.now() }; if (navTo) navDash(); }).catch(() => { navDep = { ll, ft: null, t: Date.now() }; });
   }
   return navDep && navDep.ft != null && map.distance(navDep.ll, ll) < 400 ? navDep.ft : null;
 }
@@ -5074,7 +5077,7 @@ function addSpots(list, from) {   // skips any spot already saved within about 1
     const sb = splitBot(x.note), tags = btagList([...btagList(x.bot), ...sb.bot]);
     marks.push({ name: x.name || `Spot ${marks.length + 1}`, lat: x.lat, lon: x.lon, type: TYPES[x.type] ? x.type : 'pin', t: new Date().toISOString(), ...(sb.note ? { note: sb.note } : {}), ...(tags.length ? { bot: tags } : {}) }); n++;
   }
-  store.set('marks', marks); drawMarks();
+  keep('marks', marks); drawMarks();
   if (n) fitTo(list.map(x => [x.lat, x.lon]));
   toast(n ? `Added ${n} spot${n === 1 ? '' : 's'}${from ? ` from ${from}` : ''}${dup ? ` (${dup} already saved)` : ''}.` : dup ? 'You already have those spots.' : 'No spots found.', 4500);
   return n;
@@ -5949,6 +5952,6 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, 
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
   liveSend, livePoll, liveTick, liveStart: (h = 1) => liveStart(crews, h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   temp: (la, lo) => (temp ? temp(la, lo) : null), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
-  get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere }; } catch (e) { /* private mode */ }   // tests only: a look inside
+  get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();
