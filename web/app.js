@@ -62,6 +62,9 @@ const keep = (k, v) => { const ok = store.set(k, v); keepFailed = !ok; if (!ok) 
 // Bait barges: a small purse seiner (the boats that net the live bait), drawn for this app
 const BAIT_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2.6 28 24.2" aria-hidden="true"><path d="M8.6 15.2 L19.8 4.6" stroke="#0b2239" stroke-width="1.5" stroke-linecap="round"/><path d="M20.4 11.6 V3.6 M18.6 5.6 H22.2" stroke="#0b2239" stroke-width="1.3" stroke-linecap="round"/><rect x="16.8" y="10.6" width="9.4" height="1.6" rx=".5" fill="#0b2239"/><rect x="17.4" y="12" width="8.2" height="6.4" fill="#fff" stroke="#0b2239" stroke-width="1.1"/><path d="M18.6 13.4h1.7v1.7h-1.7zM21.1 13.4h1.7v1.7h-1.7zM23.5 13.4h1.4v1.7h-1.4z" fill="#0b2239"/><circle cx="8.6" cy="15.6" r="3.7" fill="#6b8aa8" stroke="#0b2239" stroke-width="1.2"/><path d="M8.6 11.9 V19.3 M4.9 15.6 H12.3" stroke="#0b2239" stroke-width=".8"/><circle cx="8.6" cy="15.6" r="1.1" fill="#0b2239"/><path d="M2.6 19.2 L29.4 17.2 L26.8 24.6 Q16 25.8 5.4 24.6 Z" fill="#0b2239"/><path d="M4.6 21.2 L27.6 19.3" stroke="#fff" stroke-width="1" stroke-linecap="round"/></svg>';
 for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
+// v0.18.4: a spot, route or track deleted with one tap can be taken back for a few seconds
+const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
+  b.onclick = () => { t.hidden = true; clearTimeout(toast.h); undo(); }; t.append(' ', b); };
 const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); t.textContent = msg; t.classList.toggle('under', where === 'under'); t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const lab = s => `${MON[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
@@ -1606,7 +1609,8 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.bt) { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); return; }   // a bottom tag in the editor
   if (ds.go) { const m = marks[+ds.go]; startNav(L.latLng(m.lat, m.lon), m.name); }
   if (ds.share) { const m = marks[+ds.share]; shareSpots([m], m.name); }
-  if (ds.del) { const gone = marks.splice(+ds.del, 1)[0]; keep('marks', marks); drawMarks(); toast(`Deleted ${gone.name}`); }
+  if (ds.del) { const at = +ds.del, gone = marks.splice(at, 1)[0]; keep('marks', marks); drawMarks();
+    toastUndo(`Deleted ${gone.name}`, () => { marks.splice(Math.min(at, marks.length), 0, gone); keep('marks', marks); drawMarks(); toast(`${gone.name} is back`); }); }
   if (ds.ed) { const i = +ds.ed, li = b.closest('li');
     li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[0]} ${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>
       <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => { const on = btagList(marks[i].bot).includes(k); return `<button type="button" data-bt="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}">${v}</button>`; }).join('')}</div>`;
@@ -1617,11 +1621,13 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.rshow) { const r = routes[+ds.rshow]; if (shown.routes.has(r.id)) shown.routes.delete(r.id); else { shown.routes.add(r.id); fitTo(r.pts); sheet(false); } drawSaved(); renderMine(); }
   if (ds.rgpx) { const r = routes[+ds.rgpx];
     download(`${fileSafe(r.name)}.gpx`, gpxWrap(`  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml'); }
-  if (ds.rdel) { const gone = routes.splice(+ds.rdel, 1)[0]; shown.routes.delete(gone.id); keep('routes', routes); drawSaved(); renderMine(); toast(`Deleted ${gone.name}`); }
+  if (ds.rdel) { const at = +ds.rdel, gone = routes.splice(at, 1)[0], was = shown.routes.delete(gone.id); keep('routes', routes); drawSaved(); renderMine();
+    toastUndo(`Deleted ${gone.name}`, () => { routes.splice(Math.min(at, routes.length), 0, gone); if (was) shown.routes.add(gone.id); keep('routes', routes); drawSaved(); renderMine(); toast(`${gone.name} is back`); }); }
   if (ds.tshow) { const t = tracks[+ds.tshow]; if (shown.tracks.has(t.id)) shown.tracks.delete(t.id); else { shown.tracks.add(t.id); fitTo(t.pts.map(p => [p[0], p[1]])); sheet(false); } drawSaved(); renderMine(); }
   if (ds.tgpx) { const t = tracks[+ds.tgpx];
     download(`${fileSafe(t.name)}.gpx`, gpxWrap(`  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml'); }
-  if (ds.tdel) { const gone = tracks.splice(+ds.tdel, 1)[0]; shown.tracks.delete(gone.id); keep('tracks', tracks); drawSaved(); renderMine(); toast(`Deleted ${gone.name}`); }
+  if (ds.tdel) { const at = +ds.tdel, gone = tracks.splice(at, 1)[0], was = shown.tracks.delete(gone.id); keep('tracks', tracks); drawSaved(); renderMine();
+    toastUndo(`Deleted ${gone.name}`, () => { tracks.splice(Math.min(at, tracks.length), 0, gone); if (was) shown.tracks.add(gone.id); keep('tracks', tracks); drawSaved(); renderMine(); toast(`${gone.name} is back`); }); }
 });
 // ---------- send to a chartplotter: all the fisherman's spots, routes and tracks in one file ----------
 // GPX is what plotters read (Garmin, Simrad, Lowrance, B&G, Raymarine, Furuno, Humminbird); KML is for Google Earth and some
@@ -4201,21 +4207,29 @@ async function restoreFile(file) {
     if (!t || typeof t.id !== 'string' || tracks.some(x => x.id === t.id) || !Array.isArray(t.pts)) continue;
     const pts = t.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1], okNum(p[2], 0, 1e7) ? p[2] : 0, okNum(p[3], 0, 200) ? p[3] : null]); if (pts.length < 2) continue;
     tracks.push({ id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }); nt++; }
-  const have = new Set((await DB.all().catch(() => catches)).map(c => c.id));   // what's really stored, not what's on screen
+  // v0.18.4: spots, routes and tracks are saved before the catches go in. They used to be saved after, so one catch or photo that wouldn't store
+  // stopped the restore with nothing saved and nothing said. Now each catch stands alone, the count of what failed is shown, and running the same
+  // file again fills in what's missing (a catch that came back without its photo gets the photo then).
+  keepFailed = false; keep('marks', marks); keep('routes', routes); keep('tracks', tracks);
+  const stored = new Map((await DB.all().catch(() => catches)).map(c => [c.id, c])), have = stored;   // what's really stored, not what's on screen
+  let bad = 0, noPhoto = 0; const photoIn = async src => { const pid = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); await DB.putPhoto(pid, await dataToBlob(src)); return pid; };
   for (const e of Array.isArray(d.log) ? d.log : []) {
-    if (!e || typeof e.id !== 'string' || have.has(e.id) || !okNum(e.lat, -90, 90) || !okNum(e.lon, -180, 180) || isNaN(Date.parse(e.t))) continue;
+    const psrc = e && d.photos && typeof e.photo === 'string' && typeof d.photos[e.photo] === 'string' && d.photos[e.photo].startsWith('data:image/') ? d.photos[e.photo] : null;
+    if (e && typeof e.id === 'string' && have.has(e.id)) {   // already here: only a missing photo is filled in
+      const old = stored.get(e.id); if (psrc && old && !old.photo) { try { old.photo = await photoIn(psrc); await DB.put(old); } catch (err) { noPhoto++; } }
+      continue; }
+    if (!e || typeof e.id !== 'string' || !okNum(e.lat, -90, 90) || !okNum(e.lon, -180, 180) || isNaN(Date.parse(e.t))) continue;
     const entry = { id: cleanStr(e.id, 40), v: 1, t: new Date(Date.parse(e.t)).toISOString(), lat: e.lat, lon: e.lon, src: cleanStr(e.src, 8), species: cleanStr(e.species, 40) || 'Fish',
       count: e.obs === true ? 0 : okNum(e.count, 1, 999) ? Math.round(e.count) : 1, kept: e.obs === true ? null : ['kept', 'released', 'both'].includes(e.kept) ? e.kept : 'kept',
       size: e.size && okNum(e.size.v, 0, 5000) ? { v: e.size.v, u: e.size.u === 'in' ? 'in' : 'lb' } : null, bait: cleanStr(e.bait, 60), method: cleanStr(e.method, 60), notes: cleanStr(e.notes, 2000),
       photo: null, cond: sanitizeCond(e.cond) };
     if (e.obs === true) entry.obs = true; const seen = sanitizeSeen(e.seen); if (seen) entry.seen = seen;
-    const src = d.photos && typeof e.photo === 'string' ? d.photos[e.photo] : null;
-    if (typeof src === 'string' && src.startsWith('data:image/')) { const pid = 'p' + Date.now().toString(36) + nc; await DB.putPhoto(pid, await dataToBlob(src)); entry.photo = pid; }
-    await DB.put(entry); nc++; }
-  keepFailed = false; keep('marks', marks); keep('routes', routes); keep('tracks', tracks);
+    if (psrc) { try { entry.photo = await photoIn(psrc); } catch (err) { noPhoto++; } }
+    try { await DB.put(entry); nc++; } catch (err) { bad++; } }
   const ng = groupsIn(d);
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
-  if (!keepFailed) toast(`Restored ${nOf(nm, 'mark')}, ${nOf(nr, 'route')}, ${nOf(nt, 'track')} and ${nOf(nc, 'catch', 'catches')} (duplicates skipped).${ng ? ` ${nOf(ng, 'code group')} came back too.` : ''}`, 5000);
+  const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
+  if (!keepFailed) toast(`Restored ${nOf(nm, 'mark')}, ${nOf(nr, 'route')}, ${nOf(nt, 'track')} and ${nOf(nc, 'catch', 'catches')} (duplicates skipped).${ng ? ` ${nOf(ng, 'code group')} came back too.` : ''}${short}`, short ? 12000 : 5000);
 }
 function sanitizeCond(c) {   // keep only plain numbers and short strings from a backup file
   const walk = (v, depth) => { if (depth > 3) return undefined; if (typeof v === 'number') return Number.isFinite(v) ? v : undefined; if (typeof v === 'boolean') return v; if (typeof v === 'string') return v.slice(0, 120);
@@ -4226,7 +4240,8 @@ async function importGpx(file) {
   if (file.size > 20e6) { toast('That file is too big (20 MB max).'); return; }
   const doc = new DOMParser().parseFromString(await file.text(), 'application/xml');
   if (doc.querySelector('parsererror') || !doc.getElementsByTagName('gpx').length) { toast('That doesn’t look like a GPX file.'); return; }
-  const num = v => { const x = parseFloat(v); return Number.isFinite(x) ? x : null; }, txt = (el, tag) => { const n = el.getElementsByTagName(tag)[0]; return n ? n.textContent.trim().slice(0, 80) : ''; };
+  const num = v => { const x = parseFloat(/^\s*-?\d+,\d+\s*$/.test(v || '') ? String(v).replace(',', '.') : v); return Number.isFinite(x) ? x : null; },   // v0.18.4: "32,7157" used to read as 32
+  txt = (el, tag) => { const n = el.getElementsByTagName(tag)[0]; return n ? n.textContent.trim().slice(0, 80) : ''; };
   const ok = (lat, lon) => lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
   const txt2 = (el, tag) => { const n = [...el.children].find(c => c.localName === tag); return n ? n.textContent.trim().slice(0, 400) : ''; };   // the point's own note, not a link's
   const from = /navionics/i.test(doc.documentElement.getAttribute('creator') || '') ? 'Navionics' : file.name.replace(/\.gpx$/i, '').slice(0, 40);
@@ -4998,7 +5013,10 @@ $('#mineSave').onclick = () => { sheet(false); saveSpotHere(); };
 
 // paste parser: one spot per line, any common format; words around the numbers become the name
 const LATR = v => v >= 21 && v < 36, LONR = v => v >= 108 && v < 124, MIN = v => v >= 0 && v < 60;
-function parseLine(line) {
+function parseLine(line, asIs = false) {
+  // v0.18.4: decimal commas ("32,45 -117,20"). Read as written, that line was taken for degrees and minutes and landed 18 nm away. A line with no
+  // decimal point and a comma between digits is tried with the commas as decimal points first; if that gives no position it's read as written.
+  if (!asIs && !/\d\.\d/.test(line) && /\d,\d/.test(line)) { const hit = parseLine(line.replace(/(\d),(?=\d)/g, '$1.'), true); if (hit) return hit; }
   const nums = [...line.matchAll(/[-+]?\d+(?:\.\d+)?/g)].map(m => ({ v: Math.abs(parseFloat(m[0])), dec: m[0].includes('.'), i: m.index, j: m.index + m[0].length }));
   const isInt = n => !n.dec;
   for (let k = 0; k < nums.length; k++) {
@@ -5070,7 +5088,8 @@ function parseTable(text) {   // CSV (or tab-separated) with a header row naming
   const head = cut(rows[0]).map(h => h.toLowerCase()), col = re => head.findIndex(h => re.test(h));
   const iLa = col(/^(lat|latitude|y)(\s*\(.*\))?$/), iLo = col(/^(lon|lng|long|longitude|x)(\s*\(.*\))?$/); if (iLa < 0 || iLo < 0) return null;
   const iN = col(/^(name|title|waypoint|label|spot|mark)$/), iD = col(/^(desc|description|notes?|comments?)$/), out = [];
-  const deg = (v, isLon) => { const m = String(v).match(/-?\d+(?:\.\d+)?/g); if (!m) return NaN; let x = Math.abs(parseFloat(m[0])) + (m[1] ? parseFloat(m[1]) / 60 : 0) + (m[2] ? parseFloat(m[2]) / 3600 : 0); if (isLon) x = -x; return x; };   // this coast: north and west
+  const deg = (v, isLon) => { v = String(v).trim(); if (/^-?\d+,\d+$/.test(v)) v = v.replace(',', '.');   // v0.18.4: a decimal comma, not degrees and minutes
+    const m = v.match(/-?\d+(?:\.\d+)?/g); if (!m) return NaN; let x = Math.abs(parseFloat(m[0])) + (m[1] ? parseFloat(m[1]) / 60 : 0) + (m[2] ? parseFloat(m[2]) / 3600 : 0); if (isLon) x = -x; return x; };   // this coast: north and west
   for (const l of rows.slice(1, 5001)) { const c = cut(l), la = deg(c[iLa], false), lo = deg(c[iLo], true); if (!Number.isFinite(la) || !Number.isFinite(lo) || !inBox(la, lo)) continue;
     const note = iD >= 0 ? (c[iD] || '').slice(0, 300) : ''; out.push({ name: iN >= 0 ? (c[iN] || '').slice(0, 60) : '', lat: +la.toFixed(6), lon: +lo.toFixed(6), ...(note ? { note } : {}) }); }
   return out;
@@ -5283,7 +5302,7 @@ async function crewFetch(path, opt = {}) {
   if (!r.ok) { const e = new Error((j && j.error) || 'HTTP ' + r.status); e.status = r.status; throw e; }
   return j;
 }
-const saveCrews = () => keep('crews', crews.map(({ i, k, j, n, at, own, m, mid, lead, rn }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}), ...(lead ? { lead } : {}), ...(rn ? { rn: 1 } : {}) })));
+const saveCrews = () => keep('crews', crews.map(({ i, k, j, n, at, own, m, mid, lead, rn, gone }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}), ...(lead ? { lead } : {}), ...(rn ? { rn: 1 } : {}), ...(gone ? { gone } : {}) })));
 const crewMe = () => cleanStr(store.get('crewMe', ''), 30);
 const crewPosts = id => (store.get('crewPosts', {})[id] || []);
 function setCrewPosts(id, list) { const all = store.get('crewPosts', {}); if (list) all[id] = list; else delete all[id]; store.set('crewPosts', all); }
@@ -5343,6 +5362,7 @@ async function crewSync(c, full = false) {   // new posts (all of them when full
   let since = full ? 0 : old.reduce((m, p) => Math.max(m, p.ts), 0), j = null;
   for (let page = 0; page < 12; page++) {
     j = await crewFetch(`/v1/crews/${c.i}/posts?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } });
+    if (c.gone) { delete c.gone; saveCrews(); renderCrews(); }   // the server knows this phone here after all
     for (const p of j.posts || []) {
       since = Math.max(since, +p.ts || 0);
       try { const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64uBytes(p.iv), additionalData: aad }, rt.key, b64uBytes(p.ct)); got.push(cleanPost(JSON.parse(new TextDecoder().decode(pt)), p)); }
@@ -5425,9 +5445,15 @@ function groupsIn(d) {   // from a backup file: the groups this phone isn't alre
   if (n) { saveCrews(); if (!crewMe() && cleanStr(d.me, 30)) store.set('crewMe', cleanStr(d.me, 30)); renderCrews(); drawCrew(); crewPoll(true); }
   return n;
 }
-function crewGone(c) {   // the server doesn't know this phone in the group any more: removed by its leader, or the link was replaced
+const GONE_DAYS = 3;
+function crewGone(c) {   // the server says this phone isn't in the group: removed by its leader, the link was replaced, or the server is wrong
+  // v0.18.4: one such answer used to wipe the group and its key from the phone at once, so a server fault would have emptied every phone for good.
+  // Now the group stays, marked, and is dropped only if the server still says so three days later. A good answer in between clears the mark.
+  if (!c.gone) { c.gone = Date.now(); saveCrews(); renderCrews();
+    toast(`The server says this phone is no longer in “${c.n}”. It stays here for ${GONE_DAYS} days in case that’s a mistake. If you were removed, ask someone in it for the new invite link.`, 8000); return; }
+  if (Date.now() - c.gone < GONE_DAYS * 864e5) return;
   crewLeave(c, true); if (crewView === c.i) { $('#crewCard').hidden = true; crewView = null; }
-  toast(`You’re no longer in “${c.n}”. If that’s a mistake, ask someone in it for the group’s new invite link.`, 6500);
+  toast(`“${c.n}” was taken off this phone: the server hasn’t known this phone in it for ${GONE_DAYS} days.`, 6500);
 }
 // ----- the group card: join, a group's posts and members, a new group, telling the group -----
 const cwHead = t => `<div class="lf-head"><strong>${t}</strong><button class="x" type="button" data-cx aria-label="Close">×</button></div>`;
@@ -5583,7 +5609,7 @@ function renderCrews() {
   const sec = $('#crewSec'); if (!sec) return; const on = !!crewApi(); sec.hidden = !on; $('#tabGroups').hidden = !on; $('#grpMoved').hidden = !on; if (!on) return;
   const seen = store.get('crewSeen', {}), mark = (!$('#p-groups').hidden && grpMark) || seen, isNew = (c, p) => p.ts > (mark[c.i] || 0) && !crewMine(p.id);   // while the tab stays open, what was new when it opened stays marked
   $('#crewList').innerHTML = crews.map(c => { const ps = crewPosts(c.i), nw = ps.filter(p => isNew(c, p)).length;
-    return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>${crewLeads(c) ? '👑' : '👥'} <b>${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}</span><small>${ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small></button></li>`; }).join('')
+    return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>${crewLeads(c) ? '👑' : '👥'} <b>${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}</span><small>${c.gone ? `⚠️ The server doesn’t know this phone here. Kept until ${fmtWkd.format(new Date(c.gone + GONE_DAYS * 864e5))}.` : ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small></button></li>`; }).join('')
     || '<li class="cwnone">No code groups yet. Make one and send the invite link to your fishing buddies.</li>';
   // every group's newest posts in one list, so being in several is as easy as being in one
   const feed = crews.flatMap(c => crewPosts(c.i).map(p => [c, p])).sort((a, b) => b[1].ts - a[1].ts).slice(0, 12);
@@ -5987,6 +6013,8 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, 
   temp: (la, lo) => (temp ? temp(la, lo) : null), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
   get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
+  imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
+  crew: { poll: () => crewPoll(true), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })) },
   num: { curDesc, ftText, sunTimes, inRing, inSeason2026, fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
