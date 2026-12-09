@@ -64,7 +64,7 @@ async def run():
             ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, accept_downloads=True)
             pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
             pg.on("pageerror", lambda e: errs.append(str(e)))
-            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
+            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text and "blocked by CORS policy" not in m.text else None)   # (an outside service answering badly is not this app's error: NOAA's tide service did on Dec 9)
             await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
             await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(500)
             return ctx, pg, errs

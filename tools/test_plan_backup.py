@@ -36,7 +36,7 @@ async def run():
         await ctx.add_init_script("navigator.canShare = () => true; navigator.share = async d => { window.__shared = (d.files && d.files[0] && d.files[0].name) || d.text || 'x'; };")
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
-        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text and "blocked by CORS policy" not in m.text else None)   # (an outside service answering badly is not this app's error: NOAA's tide service did on Dec 9)
         pg.on("request", lambda r: reqs.append(r.url + " " + (r.post_data or "")))
         await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         await pg.evaluate("localStorage.setItem('sfc.bkNudge', String(Date.now()))")   # keep the reminder out of the way for now
