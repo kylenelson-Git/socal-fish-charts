@@ -65,7 +65,8 @@ for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON
 const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); t.textContent = msg; t.classList.toggle('under', where === 'under'); t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const lab = s => `${MON[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
-const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v), d = Math.floor(a), m = (a - d) * 60; return `${d}°${sp}${m.toFixed(3).padStart(6, '0')}′${sp}${v >= 0 ? pos : neg}`; };
+const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v); let d = Math.floor(a), m = +((a - d) * 60).toFixed(3); if (m >= 60) { d++; m = 0; }   // v0.18.4: 59.9996′ carries into the degree, never "60.000′"
+  return `${d}°${sp}${m.toFixed(3).padStart(6, '0')}′${sp}${v >= 0 ? pos : neg}`; };
 const gps = ll => `${dmStr(ll.lat, 'N', 'S')} · ${dmStr(ll.lng, 'E', 'W')}`;
 const gpsC = ll => `${dmStr(ll.lat, 'N', 'S', '')} ${dmStr(ll.lng, 'E', 'W', '')}`;
 const nmBetween = (a, b) => map.distance(a, b) / 1852;
@@ -888,7 +889,8 @@ function modelNote(which = 'now') {   // how well the model matched the radar to
 }
 const curLine = d => !d ? 'no radar reading here' : (d.word === 'Slack' ? 'Slack (under 0.1 kn)' : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`) + (d.model ? ' · model' : '');
 const curShort = d => !d ? '' : (d.word === 'Slack' ? 'slack' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn`) + (d.model ? ' (model)' : '');
-const curWhen = () => { if (!C || !C.G.length) return ''; const e = new Date(C.G[0].nowEnd.replace('Z', ':00Z')); return fmtClock.format(e); };
+const fmtWkd = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: TZ });
+const curWhen = () => { if (!C || !C.G.length) return ''; const e = new Date(C.G[0].nowEnd.replace('Z', ':00Z')); return (Date.now() - e > 18 * 36e5 ? fmtWkd.format(e) + ' ' : '') + fmtClock.format(e); };   // v0.18.4: an old reading (offline, or the radar down) names its day
 const curColor = kn => kn < .25 ? '#c4e9ff' : kn < .5 ? '#4cc3ff' : kn < .8 ? '#ffd23f' : '#ff7a3d';
 function arrow(ctx, x, y, u, v, model) {   // model = hollow head and dashed shaft: an estimate, not a measurement
   const kn = Math.hypot(u, v) * 1.94384, col = curColor(kn);
@@ -1001,7 +1003,7 @@ function renderCurrent() {
   $('#curHead').textContent = `Current off ${port.n}`;
   const cls = !now || now.word === 'Slack' || now.word === 'Cross-current' ? '' : now.along > 0 ? 'up' : 'down';
   const deep = C.D && C.D.length ? C.D.map(g => { const d = curDesc(curAtDepth(lat, lon, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean) : [];
-  $('#curNow').innerHTML = (now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">last 3 hours, to ${esc(curWhen())} · 24-hour average: ${esc(day ? curLine(day) : '—')}</span>` : 'No radar reading near this harbor right now.')
+  $('#curNow').innerHTML = (now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">last 3 hours, to ${esc(curWhen())}${esc(curAgo())} · 24-hour average: ${esc(day ? curLine(day) : '—')}</span>` : 'No radar reading near this harbor right now.')
     + (deep.length ? `<br><span class="fine">Below (NOAA’s model, not measured): ${esc(deep.join(' · '))}</span>` : '') + (now ? fcStrip(lat, lon) : '');
 }
 
@@ -1067,7 +1069,7 @@ function computeRange() {
 function legend() {
   const el = $('#legend'), parts = [];
   if (S.mode === 'wind' && W) parts.push(wxLegend());
-  if (D && S.mode === 'temps' && S.ov === 'chl') { const [a, b] = D.chl.range; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
+  if (D && D.chl && S.mode === 'temps' && S.ov === 'chl') { const [a, b] = D.chl.range; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
   else if (D && S.mode === 'temps' && S.ov === 'temp') parts.push(`<div class="sc"><div class="lt">Water temperature, °F${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div></div>`);
   if (D && S.mode === 'temps' && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax);
@@ -1334,7 +1336,8 @@ function showReadout(ll, spot = null, buoy = null) {
     <div class="pos"><span>${esc(gps(ll))}</span><button class="x" type="button" aria-label="Close">×</button></div>
     ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm">🌀 <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Today has the advisory.</span></div>` : ''; })()}
     ${inMexico(ll) ? '<div class="mxrow">🇲🇽 <strong>Mexican waters</strong><span class="fine">: you need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</span></div>' : ''}
-    ${(() => { const a = mpaAt(ll); return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '🚫' : '⚠️'} Inside <strong>${esc(a.name)}</strong>: ${esc(a.rule)}.</div>` : ''; })()}
+    ${(() => { if (!MPAS) { loadMpa(); return '<div class="mparow">⚠️ The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
+      const a = mpaAt(ll); return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '🚫' : '⚠️'} Inside <strong>${esc(a.name)}</strong>: ${esc(a.rule)}.</div>` : ''; })()}
     ${spot ? `<div><strong>${esc(spot.n)}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<span class="snote">${esc(spot.note)}</span>` : ''}${spot.approx ? '<span class="fine snote">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
     ${buoy ? `<div><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)} · latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}<span class="fine">, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
     ${S.mode === 'wind' ? wxReadout(ll) : ''}
@@ -1541,9 +1544,10 @@ function stopTrack(quiet) {
   if (!rec) return;
   navigator.geolocation.clearWatch(rec.watch); clearInterval(rec.tick); const r0 = rec; rec = null; wakeOff(); rec = r0;
   map.removeLayer(rec.line); map.removeLayer(rec.casing); boatDone('track');
-  if (rec.pts.length >= 2) { const tr = saveTrack(rec); shown.tracks.add(tr.id); toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm`); }
+  let trSaved = true;   // v0.18.4: if the phone was too full to save it, the copy kept while recording stays, so the track comes back next time
+  if (rec.pts.length >= 2) { const tr = saveTrack(rec); trSaved = !keepFailed; shown.tracks.add(tr.id); if (trSaved) toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm`); }
   else if (quiet !== true) toast('Track too short to save.');
-  store.set('trackLive', null); rec = null; $('#recPill').classList.remove('confirm'); trackUI(); renderMine(); drawSaved();
+  if (trSaved) store.set('trackLive', null); rec = null; $('#recPill').classList.remove('confirm'); trackUI(); renderMine(); drawSaved();
 }
 $('#btnTrack').onclick = () => rec ? stopTrack() : startTrack();
 $('#recPill').onclick = () => {
@@ -1616,7 +1620,8 @@ $('#p-marks').addEventListener('click', e => {
 // apps. On a phone the share sheet takes the file (AirDrop, Files, a card reader); elsewhere it downloads. Nothing is uploaded.
 function plotterFile(kind) {
   if (kind === 'csv') {   // spots only, one row each, for Excel, Numbers or Google Sheets
-    const q = v => { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+    const q = v => { v = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;   // v0.18.4: a name like =HYPERLINK(...) stays text in Excel
+      return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
     return '\ufeff' + ['Name,Latitude,Longitude,Position,Type,Note,Saved'].concat(marks.map(m => [q(m.name || 'Spot'), m.lat.toFixed(6), m.lon.toFixed(6), q(gpsC(L.latLng(m.lat, m.lon))), q((TYPES[m.type] || TYPES.pin)[1]), q(markDesc(m)), q((m.t || '').slice(0, 10))].join(','))).join('\r\n') + '\r\n';
   }
   if (kind === 'kml') {
@@ -4340,7 +4345,7 @@ function stormsHtml() {   // Today: each storm near the app's waters, with NHC's
 }
 
 // ---------- charted structure (data/structure.json: wrecks, reefs, rocks, bottom samples) and MPAs (data/mpa.json) ----------
-let STRUCT = null, MPAS = null;
+let STRUCT = null, MPAS = null;   // MPAS stays null until the reserve map has loaded (v0.18.4: a failed load is never "no reserves")
 const structL = L.layerGroup(), mpaL = L.layerGroup(), structCv = L.canvas({ pane: 'lines', padding: .3 }), mpaCv = L.canvas({ pane: 'lines', padding: .3 });
 const BLET = { 'b-rock': 'R', 'b-gravel': 'G', 'b-sand': 'S', 'b-mud': 'M' };
 // words shown beside the symbols when zoomed in close
@@ -4349,7 +4354,7 @@ const RWORD = { 'rock awash': 'Rock awash', 'rock that covers and uncovers': 'Ro
   obstruction: 'Obstruction', 'snag/stump': 'Snag', 'foul area': 'Foul ground', 'foul ground': 'Foul ground' };
 const capw = s => { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); };
 async function loadStruct() { if (STRUCT) { drawStruct(); return; } try { STRUCT = await fetch('data/structure.json').then(r => r.json()); } catch (e) { STRUCT = { items: [] }; } drawStruct(); }
-async function loadMpa() { if (MPAS) { drawMpa(); return; } try { MPAS = await fetch('data/mpa.json').then(r => r.json()); } catch (e) { MPAS = { areas: [] }; }
+async function loadMpa() { if (MPAS) { drawMpa(); return; } try { MPAS = await fetch('data/mpa.json').then(r => r.json()); } catch (e) { return; }
   for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); }
 function drawStruct() {
   structL.clearLayers(); if (!STRUCT || !S.struct) return;
@@ -5770,13 +5775,13 @@ async function load() {
     const [a, b] = await Promise.all([fetch('data/app.json', { cache: 'no-cache' }).then(r => r.json()), fetch('data/spots.json').then(r => r.json())]);
     D = a; SP = b; G = D.grid;
     temp = withBaja(sampler(unpack(D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
-    if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); }
+    if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     if (S.port >= SP.ports.length) S.port = 0;
     // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
     const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); if (S.mpa) loadMpa(); loadStruct(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
+    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1';
   } catch (e) {
     console.error(e); $('#stamp').textContent = 'Couldn’t load today’s data';
@@ -5797,7 +5802,7 @@ async function refreshData() {
     if (a && D && a.built !== D.built) {
       if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null;   // a new build: back to today, history reloads on demand
       D = a; G = D.grid; temp = withBaja(sampler(unpack(D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
-      chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); }
+      chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
       buildLines(); buildMarkers(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend(); fresh = true;
     }
   } catch (e) { ok = false; /* offline: keep what we have */ }
@@ -5952,6 +5957,6 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, 
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
   liveSend, livePoll, liveTick, liveStart: (h = 1) => liveStart(crews, h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   temp: (la, lo) => (temp ? temp(la, lo) : null), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
-  get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
+  get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr, get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();
