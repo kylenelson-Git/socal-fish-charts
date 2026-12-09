@@ -2599,12 +2599,12 @@ const HOW = {
 };
 const FISH = {
   'Yellowtail': { t: [63, 70], m: [3, 11], pel: 1, hab: /kelp|bank|island|point|reef|rock|fathom|ridge|high spot/i },
-  'Calico bass': { t: [63, 72], m: [3, 11], hab: /kelp|reef|rock|point|bed|jetty|wreck/i, max: 130 },
-  'Sand bass': { t: [64, 73], m: [4, 9], hab: /sand|flat|bay|pipe|jetty|wreck|bar\b/i, max: 130 },
-  'White seabass': { t: [58, 66], m: [6, 10], hab: /kelp|squid|bed|point|island/i, max: 200,
+  'Calico bass': { near: 6, t: [63, 72], m: [3, 11], hab: /kelp|reef|rock|point|bed|jetty|wreck/i, max: 130 },
+  'Sand bass': { near: 8, t: [64, 73], m: [4, 9], hab: /sand|flat|bay|pipe|jetty|wreck|bar\b/i, max: 130 },
+  'White seabass': { near: 6, t: [58, 66], m: [6, 10], hab: /kelp|squid|bed|point|island/i, max: 200,
     closed: d => { const m = d.getUTCMonth() + 1, x = d.getUTCDate(); return (m === 3 && x >= 15) || m === 4 || m === 5 || (m === 6 && x <= 15); },
     closedTxt: 'White seabass season is closed March 15 to June 15 south of Point Conception.' },
-  'Halibut': { t: [58, 68], m: [1, 12], hab: /sand|flat|bay|harbor|beach|bar\b|strand/i, max: 120 },
+  'Halibut': { near: 5, t: [58, 68], m: [1, 12], hab: /sand|flat|bay|harbor|beach|bar\b|strand/i, max: 120 },
   'Sheephead': { t: [55, 70], m: [1, 12], hab: /reef|rock|kelp|point|wreck|bank/i, max: 180, rule: d => sheepRule(d), closed: d => sheepClosed(d), closedTxt: SHEEP_CLOSED },   // v0.18.4: the Plan follows the rule text
   // legalMin: the 50 fm rule in rockRule; after 2026: closed Jan 1–Mar 31 (gfClosed), then open with a note to check CDFW's depth limits (GF_OPEN)
   'Rockfish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|hole|fathom|canyon|wreck|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => rockRule(d), closed: d => gfClosed(d), closedTxt: GF_CLOSED },
@@ -2613,20 +2613,20 @@ const FISH = {
   'Lingcod': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|fathom|canyon|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => lingRule(d), closed: d => gfClosed(d), closedTxt: GF_CLOSED },
   'Whitefish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|fathom|high spot/i, min: 60, max: 400, rule: () => REG.whitefish },
   'Bonito': { t: [62, 70], m: [5, 11], pel: 1 },
-  'Barracuda': { t: [62, 72], m: [4, 9], pel: 1, max: 250, rule: () => REG.barracuda },
+  'Barracuda': { near: 12, t: [62, 72], m: [4, 9], pel: 1, max: 250, rule: () => REG.barracuda },
   // rare: never the "best bet" unless it's in their own log; closed: always, for the two that can't be kept
   'Black sea bass': { t: null, m: [5, 9], hab: /kelp|reef|rock|point|island|bed|wreck/i, min: 25, max: 160, closed: () => true, closedTxt: NO_KEEP['Black sea bass'] },
   'Triggerfish': { t: [64, 74], m: [6, 11], hab: /kelp|reef|rock|jetty|breakwater|island|point|wreck/i, max: 180, rare: 1, rule: () => REG.trigger },
-  'Spotted bay bass': { t: null, m: [1, 12], hab: /\bbay\b|harbou?r|marina|eelgrass|channel|lagoon|flats?\b|slough/i, max: 40, rule: () => REG.bays },
-  'Bonefish': { t: null, m: [1, 12], hab: /\bbay\b|flats?\b|lagoon|channel|slough/i, max: 20, rare: 1, rule: () => REG.bonefish },
-  'Striped bass': { t: null, m: [1, 12], hab: /surf|beach|\bbay\b|harbou?r|jetty|lagoon|pier/i, max: 40, rare: 1, rule: () => REG.striper },
+  'Spotted bay bass': { need: 1, t: null, m: [1, 12], hab: /\bbay\b|harbou?r|marina|eelgrass|channel|lagoon|flats?\b|slough/i, max: 40, rule: () => REG.bays },
+  'Bonefish': { need: 1, t: null, m: [1, 12], hab: /\bbay\b|flats?\b|lagoon|channel|slough/i, max: 20, rare: 1, rule: () => REG.bonefish },
+  'Striped bass': { need: 1, t: null, m: [1, 12], hab: /surf|beach|\bbay\b|harbou?r|jetty|lagoon|pier/i, max: 40, rare: 1, rule: () => REG.striper },
   'Chinook salmon': { t: [50, 57], m: [4, 9], pel: 1, rare: 1, closed: d => d < SALMON_SET, closedTxt: 'The 2026 ocean salmon season is over; the 2027 dates are set at the March and April 2027 PFMC meetings.', rule: d => salmonRule(d) },
   'Coho salmon': { t: [50, 57], m: [4, 9], pel: 1, rare: 1, closed: () => true, closedTxt: NO_KEEP['Coho salmon'] },
-  'Opah': { t: [60, 68], m: [5, 11], pel: 1, min: 600, rare: 1, rule: () => REG.opah },
-  'Bluefin tuna': { t: [60, 68], m: [5, 12], pel: 1, min: 600 },
-  'Yellowfin tuna': { t: [68, 76], m: [7, 11], pel: 1, min: 600 },
-  'Albacore': { t: [61, 66], m: [7, 10], pel: 1, min: 600 },
-  'Dorado': { t: [70, 78], m: [7, 10], pel: 1, min: 300 },
+  'Opah': { off: 10, t: [60, 68], m: [5, 11], pel: 1, min: 600, rare: 1, rule: () => REG.opah },
+  'Bluefin tuna': { off: 8, t: [60, 68], m: [5, 12], pel: 1, min: 600 },
+  'Yellowfin tuna': { off: 8, t: [68, 76], m: [7, 11], pel: 1, min: 600 },
+  'Albacore': { off: 20, t: [61, 66], m: [7, 10], pel: 1, min: 600 },
+  'Dorado': { off: 5, t: [70, 78], m: [7, 10], pel: 1, min: 300 },
   // daytime deep-drop: bait at 650-1,200 ft over the slopes of banks, ridges, seamounts and canyons (CDFW 2022: catches July-December, peak September)
   'Swordfish': { t: null, m: [7, 12], hab: /canyon|ridge|bank|knoll|escarpment|esc\.|seamount|fathom|high spot|the \d{3}/i, min: 900, max: 3000 },
 };
@@ -2703,6 +2703,31 @@ function breakNm(ll, brk) {   // distance to the nearest temperature break, in n
   }
   return best;
 }
+// v0.18.4: where each fish lives, as distances from land (a tester: "each species needs location parameters"). FISH carries:
+//   off:  at least this many nm from the mainland (tuna and dorado aren't a beach fish, however deep a canyon runs close in)
+//   near: at most this many nm from the mainland or an island (calico bass and halibut aren't caught 15 nm out). Kept loose: depth already does
+//         most of this work, and Horseshoe Kelp and the Huntington Flats reefs sit 3 to 7 nm off the beach
+//   need: the spot's name or notes must match the fish's kind of bottom (bay fish only in bays)
+// A spot where the user has logged that fish themselves is never ruled out by these: their own catch beats this table.
+let SHORE = null;
+function shoreSegs() {   // the mainland coast and the islands (and bay shores) as line segments, built once per chart
+  if (!D || !D.land) return null; if (SHORE && SHORE.built === D.built) return SHORE;
+  const seg = ring => ring.map((p, i) => [p, ring[(i + 1) % ring.length]]);
+  return SHORE = { built: D.built, main: seg(D.land), isl: (D.rings || []).flatMap(seg), memo: new Map() };
+}
+const segNm = (lat, lon, [a, b]) => { const k = Math.cos(lat * Math.PI / 180), px = lon * k, ax = a[0] * k, bx = b[0] * k, dx = bx - ax, dy = b[1] - a[1], q = dx * dx + dy * dy,
+  t = q ? Math.max(0, Math.min(1, ((px - ax) * dx + (lat - a[1]) * dy) / q)) : 0; return Math.hypot(px - ax - t * dx, lat - a[1] - t * dy) * 60; };
+function landDist(ll) {   // { main: nm from the mainland, any: nm from the mainland or an island }, or null before the chart has loaded
+  const s = shoreSegs(); if (!s) return null; const key = `${ll.lat.toFixed(3)},${ll.lng.toFixed(3)}`; let v = s.memo.get(key);
+  if (!v) { let m = Infinity, i = Infinity; for (const g of s.main) m = Math.min(m, segNm(ll.lat, ll.lng, g)); for (const g of s.isl) i = Math.min(i, segNm(ll.lat, ll.lng, g)); v = { main: m, any: Math.min(m, i) }; s.memo.set(key, v); }
+  return v;
+}
+function fishHere(F, ll, txt, mineHere) {   // does this place fit the fish's off / near / need? (true when it has none, or the user has caught it here)
+  if (mineHere) return true;
+  if (F.need && !(F.hab && F.hab.test(txt || ''))) return false;
+  if (!F.off && !F.near) return true; const d = landDist(ll); if (!d) return true;
+  return !(F.off && d.main < F.off) && !(F.near && d.any > F.near);
+}
 const planDepthFt = c => { const m = /(\d[\d,]*)(?:\s*[–-]\s*[\d,]+)?\s*(fm|fathom|ft|feet)?/i.exec(c.dep || '');   // "114–116 ft", "≈279 fm", "209 fm top": fathoms are 6 ft
   if (m) return +m[1].replace(/,/g, '') * (/^f(m|athom)/i.test(m[2] || '') ? 6 : 1); const d = depth ? depth(c.lat, c.lon) : null; return d == null ? null : d * 3.28084; };
 // Wrecks and artificial reefs on NOAA's chart (data/structure.json) are places to fish too: public knowledge, and near some harbors
@@ -2733,6 +2758,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     const ft = planDepthFt(c), legal = F.legalMin ? F.legalMin(x.day) : 0;   // a depth rule in force that day is a hard line: no slack, and no spots of unknown depth
     if (legal && (ft == null || ft < legal)) continue;
     if (F.min && ft != null && ft < F.min * .8) continue; if (F.max && ft != null && ft > F.max * 1.5) continue;
+    if (!fishHere(F, ll, c.txt, x.log.some(e => nmBetween(L.latLng(e.lat, e.lon), ll) < 1))) continue;   // v0.18.4: this fish's distance from land, and bay fish in bays
     const t = x.temp ? x.temp(c.lat, c.lon) : null, why = []; let sc = 0;
     if (legal) why.push(`${Math.round(ft / 6)} fm: deeper than the ${Math.round(legal / 6)} fm rule`);
     if (F.t) {
@@ -2764,6 +2790,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
       const ll = L.latLng(line[i][1], line[i][0]), nm = nmBetween(x.harbor, ll); if (nm > x.range || (MPAS && mpaAt(ll))) continue;
       const bft = planDepthFt({ lat: ll.lat, lon: ll.lng });   // v0.18.4: a break counts only in this fish's water: tuna past the shelf, not on it
       if (F.min && (bft == null || bft < F.min * .8)) continue; if (F.max && bft != null && bft > F.max * 1.5) continue;
+      if (!fishHere(F, ll, '', false)) continue;
       const t = x.temp(ll.lat, ll.lng); if (t == null) continue;
       const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0, sc = 2 * Math.max(0, 1 - off / 4) + 1 - nm / x.range * .4;
       if (!best || sc > best.sc) best = { ll, nm, t, sc };
@@ -3796,7 +3823,10 @@ function drawCatches() {
 // --- form ---
 let form = null;
 const pad2 = n => String(n).padStart(2, '0');
-const toLocalInput = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+// v0.18.4: the catch form's time box is in Pacific time, like every other time in the app. It used to follow the phone's own zone.
+const toLocalInput = ms => { const p = laParts(new Date(ms)); return `${p.year}-${p.month}-${p.day}T${pad2(+p.hour % 24)}:${p.minute}`; };
+const laInputMs = v => { const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(v || ''); if (!m) return NaN; const want = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]); let t = want;
+  for (let k = 0; k < 2; k++) { const p = laParts(new Date(t)); t += want - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute); } return t; };
 function openForm(ll, src, entry = null) {
   const last = store.get('logLast', {});
   form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
@@ -3837,7 +3867,7 @@ function formUI() {
 }
 async function refreshCond() {
   const f = form; if (!f) return; $('#lfCond').innerHTML = '<dt>…</dt><dd>reading the conditions</dd>';
-  const when = Date.parse($('#lfTime').value) || Date.now(), c = await captureConditions(f.ll, when);
+  const when = laInputMs($('#lfTime').value) || Date.now(), c = await captureConditions(f.ll, when);
   if (form !== f) return; f.cond = c; renderCond(c);
 }
 const renderCond = c => { $('#lfCond').innerHTML = condRows(c).map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('') || '<dt>—</dt><dd>no readings</dd>'; };
@@ -3877,10 +3907,10 @@ $('#lfSave').onclick = async () => {
   if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
   $('#lfSave').disabled = true;
   try {
-    if (!f.cond) f.cond = await captureConditions(f.ll, Date.parse($('#lfTime').value) || Date.now());
+    if (!f.cond) f.cond = await captureConditions(f.ll, laInputMs($('#lfTime').value) || Date.now());
     const size = parseFloat($('#lfSize').value), id = f.entry ? f.entry.id : 'c' + Date.now().toString(36), gauge = parseFloat($('#lfSeenF').value);
     const seen = sanitizeSeen({ ...f.seen, f: Number.isFinite(gauge) && gauge >= 40 && gauge <= 90 ? gauge : null });
-    const e = { id, v: 1, t: new Date(Date.parse($('#lfTime').value) || Date.now()).toISOString(), lat: +f.ll.lat.toFixed(6), lon: +f.ll.lng.toFixed(6), src: f.src === 'edit' ? (f.entry && f.entry.src) || 'map' : f.src,
+    const e = { id, v: 1, t: new Date(laInputMs($('#lfTime').value) || Date.now()).toISOString(), lat: +f.ll.lat.toFixed(6), lon: +f.ll.lng.toFixed(6), src: f.src === 'edit' ? (f.entry && f.entry.src) || 'map' : f.src,
       species: f.obs ? 'Conditions only' : f.species, count: f.obs ? 0 : f.count, kept: f.obs ? null : f.kept,
       size: !f.obs && Number.isFinite(size) && size > 0 ? { v: +size.toFixed(1), u: f.unit } : null,
       bait: $('#lfBait').value.trim().slice(0, 60), method: $('#lfMethod').value.trim().slice(0, 60), notes: $('#lfNotes').value.trim().slice(0, 2000), photo: f.photo, cond: f.cond };
@@ -6034,9 +6064,9 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, 
   get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
-  plan: { charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
+  plan: { last: () => lastPlan ? { pick: lastPlan.pick, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null }])), charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
   crew: { poll: () => crewPoll(true), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })) },
-  num: { curDesc, ftText, sunTimes, inRing, inSeason2026, fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
+  num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();

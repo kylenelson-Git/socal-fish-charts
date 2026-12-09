@@ -150,6 +150,12 @@ async def main():
         # the opener, Oct 2, 2026, on a phone set to Eastern time: 4:30 PM Pacific is still closed, 6:30 PM Pacific is open
         pg3 = await page(datetime.datetime(2026, 10, 2, 23, 30, 0, tzinfo=UTC), tz='America/New_York'); txt = await pg3.evaluate(f"{N}.lobsterRule()"); check('lobster 90 minutes before the opener, Eastern phone', 'closed' in txt and 'Oct 2, 2026' in txt, txt[:80])
         pg4 = await page(datetime.datetime(2026, 10, 3, 1, 30, 0, tzinfo=UTC), tz='America/New_York'); txt = await pg4.evaluate(f"{N}.lobsterRule()"); check('lobster 30 minutes after the opener, Eastern phone', 'season open through Mar 17, 2027' in txt, txt[:80])
+        # --- the catch form's time box: Pacific time on any phone, there and back, across both clock changes
+        for who, pz in (('Pacific phone', pg), ('Eastern phone', pg3)):
+            for box, utc in (('2026-12-10T06:30', (2026, 12, 10, 14, 30)), ('2026-07-04T05:15', (2026, 7, 4, 12, 15)), ('2026-03-08T03:30', (2026, 3, 8, 10, 30)), ('2026-03-08T01:30', (2026, 3, 8, 9, 30)),
+                             ('2026-11-01T00:30', (2026, 11, 1, 7, 30)), ('2026-11-01T02:30', (2026, 11, 1, 10, 30)), ('2026-12-31T23:59', (2027, 1, 1, 7, 59))):
+                ms = int(datetime.datetime(*utc, tzinfo=UTC).timestamp() * 1000)
+                r = await pz.evaluate(f"([v, ms]) => [{N}.formMs(v), {N}.formTime(ms)]", [box, ms]); check(f'catch form {box} on a {who}', r == [ms, box], r)
         await b.close()
     print('ALL PASS' if not fails else 'FAIL ' + ' | '.join(fails)); sys.exit(1 if fails else 0)
 asyncio.run(main())
