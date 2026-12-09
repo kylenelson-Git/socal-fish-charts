@@ -30,8 +30,8 @@ jobs:
           fail=0
           for t in smoke.py test_v184_privacy.py test_v184.py test_plan_backup.py test_backup_roundtrip.py test_v083.py test_native_sim.py; do
             echo "::group::$t"
-            if [ "$t" = smoke.py ]; then python3 tools/smoke.py web; else python3 "tools/$t" http://127.0.0.1:8796/; fi > "/tmp/$t.log" 2>&1; rc=$?
-            tail -5 "/tmp/$t.log"; echo "::endgroup::"
+            rc=0; if [ "$t" = smoke.py ]; then python3 tools/smoke.py web; else python3 "tools/$t" http://127.0.0.1:8796/; fi > "/tmp/$t.log" 2>&1 || rc=$?
+            tail -25 "/tmp/$t.log"; echo "::endgroup::"
             if [ $rc -ne 0 ] || grep -q "FAIL" "/tmp/$t.log"; then echo "::error::$t failed"; fail=1; fi
           done
           exit $fail
