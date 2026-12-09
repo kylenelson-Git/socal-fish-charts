@@ -2474,7 +2474,11 @@ function nearestObs(ll, key, maxNm = 35) {
   return best;
 }
 const fromDir = deg => deg == null ? '' : COMPASS[Math.round(deg / 22.5) % 16];
-const obsTime = t => t ? fmtClock.format(new Date(t.replace('Z', ':00Z'))) : '';
+// v0.18.4: a buoy reading used to show a clock time only, so last night's 7:50 PM read as tonight's. Now: the day when it isn't today, the age past
+// 90 minutes, a warning past 3 hours, and nothing shown as "now" past 12 hours.
+const obsAgeH = t => t ? (Date.now() - Date.parse(t.replace('Z', ':00Z'))) / 36e5 : Infinity;
+const obsTime = t => { if (!t) return ''; const d = new Date(t.replace('Z', ':00Z')), h = (Date.now() - d) / 36e5;
+  return `${laDay(d) !== laDay(new Date()) ? fmtWkd.format(d) + ' ' : ''}${fmtClock.format(d)}${h >= 1.5 ? ` (${Math.round(h)} h old)` : ''}${h > 3 ? ' ⚠️ old reading' : ''}`; };
 async function loadNow() {
   try { NOW = await fetch('data/now.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return; }
   renderNow();
@@ -2483,9 +2487,11 @@ const harborPoint = (nm = 1.5) => { const port = SP.ports[S.port]; if (!port) re
   return L.latLng(+(port.lat + r * Math.cos(a)).toFixed(4), +(port.lon + r * Math.sin(a) / Math.cos(port.lat * Math.PI / 180)).toFixed(4)); };
 function renderNow() {
   const port = SP.ports[S.port], hp = harborPoint(); if (!port || !hp) return;
-  const rows = [];
+  const rows = []; let tooOld = 0;
   if (NOW) {
-    const wv = nearestObs(hp, 'waveFt', 25), wd = nearestObs(hp, 'windKn', 25), off = NOW.stations.filter(s => s.windKn != null && /^46/.test(String(s.id)) && !(wd && s.id === wd.id) && nmBetween(hp, L.latLng(s.lat, s.lon)) <= 70).sort((a, b) => nmBetween(hp, L.latLng(a.lat, a.lon)) - nmBetween(hp, L.latLng(b.lat, b.lon)))[0], wt = nearestObs(hp, 'waterF', 25);
+    const young = (o, k) => { if (o && obsAgeH(o[k]) > 12) { tooOld++; return null; } return o; };
+    let wv = nearestObs(hp, 'waveFt', 25), wd = nearestObs(hp, 'windKn', 25), off = NOW.stations.filter(s => s.windKn != null && /^46/.test(String(s.id)) && !(wd && s.id === wd.id) && nmBetween(hp, L.latLng(s.lat, s.lon)) <= 70).sort((a, b) => nmBetween(hp, L.latLng(a.lat, a.lon)) - nmBetween(hp, L.latLng(b.lat, b.lon)))[0], wt = nearestObs(hp, 'waterF', 25);
+    wv = young(wv, 'waveT'); wd = young(wd, 'windT'); off = young(off, 'windT'); wt = young(wt, 'waterT');
     if (wv) rows.push(['Waves', `${wv.waveFt.toFixed(1)} ft${wv.waveS ? ` @ ${wv.waveS} s` : ''}${wv.waveDir != null ? ` from ${fromDir(wv.waveDir)}` : ''}`, `${wv.name} buoy, ${wv.nm.toFixed(0)} nm · ${obsTime(wv.waveT)}`]);
     if (wd) rows.push(['Wind', `${Math.round(wd.windKn)} kn${wd.windDir != null ? ` from ${fromDir(wd.windDir)}` : ''}${wd.gustKn != null ? `, gusts ${Math.round(wd.gustKn)}` : ''}`, `${wd.name}, ${wd.nm.toFixed(0)} nm · ${obsTime(wd.windT)}`]);
     if (off) rows.push(['Offshore wind', `${Math.round(off.windKn)} kn from ${fromDir(off.windDir)}${off.gustKn != null ? `, gusts ${Math.round(off.gustKn)}` : ''}`, `${off.name} buoy · ${obsTime(off.windT)}`]);
@@ -2497,7 +2503,7 @@ function renderNow() {
     <td>${esc(o.name)}<br><span class="fine">${o.nm.toFixed(0)} nm away · ${esc(ageTxt(o.t))}</span></td>
     <td class="n"><b class="${o.kn < 1 ? 'w0' : wcls(o.kn)}">${o.kn < 1 ? 'Calm' : `${windArrow(o.dir)}${Math.round(o.kn)}<small> kn</small>`}</b><br><span class="fine">${o.kn < 1 ? '&nbsp;' : esc(`${o.dir != null ? `from ${fromDir(o.dir)}` : 'variable'}${o.gust != null && o.gust > o.kn + 2 ? `, gusts ${Math.round(o.gust)}` : ''}`)}</span></td></tr>`).join('')}</tbody></table>
     <p class="fine">Arrows point where the wind blows. Island and airport readings are hourly; pier readings every 6 minutes.${live.some(o => o.visMi != null && o.visMi < 3) ? ' <strong>Fog or haze:</strong> ' + esc(live.filter(o => o.visMi != null && o.visMi < 3).map(o => `${o.name} ${o.visMi < 1 ? 'under 1' : o.visMi.toFixed(0)} mi`).join(', ')) + ' visibility.' : ''}</p>` : '';
-  $('#qcNote').textContent = qcLine();
+  $('#qcNote').textContent = (tooOld ? `⚠️ The buoy readings saved on this phone are over 12 hours old${NOW && NOW.built ? ` (from ${fmtStamp.format(Date.parse(NOW.built))})` : ''}, so they aren’t shown as the sea right now. ` : '') + qcLine();
   $('#nowBox').hidden = !rows.length && !live.length;
 }
 function qcLine() {   // what the automatic checks threw out in this update
@@ -2514,9 +2520,9 @@ const isoDur = s => { const m = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(
 async function loadForecast(force) {
   const port = SP.ports[S.port], p = harborPoint(3); if (!port || !p) return;
   const key = `fc.${p.lat},${p.lng}`, cached = store.get(key, null);
-  if (port.mx) {   // no NWS point forecast in Mexico: the wind map's copy for the same spot (the NHC's offshore grids), saved where the plan looks
+  if (port.mx) {   // (made: when the wind map itself was built, so the Plan can tell how old this copy is, v0.18.4) no NWS point forecast in Mexico: the wind map's copy for the same spot (the NHC's offshore grids), saved where the plan looks
     const g = wxAsForecast(p);
-    if (g) { const data = { at: Date.now(), src: 'grid', updated: W.built, ...g }; store.set(key, data); renderForecast(data); planDaysUI(); }
+    if (g) { const data = { at: Date.now(), made: Date.parse(W.built) || Date.now(), src: 'grid', updated: W.built, ...g }; store.set(key, data); renderForecast(data); planDaysUI(); }
     else if (cached && cached.src === 'grid') renderForecast(cached, true);
     else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = W ? 'The wind map has no forecast for this harbor right now.' : 'Loading the wind map…'; }
     renderMarine(); return;
@@ -2705,9 +2711,11 @@ function planCharted(known) {
   if (!STRUCT || !STRUCT.items) return [];
   const out = [];
   for (const r of STRUCT.items) {
-    if (r[0] !== 'reef' && r[0] !== 'wreck' && r[0] !== 'wreck!') continue;
+    // v0.18.4: no 'wreck!' (NOAA's "dangerous wreck", a hazard to boats) and no wreck that shows above water: the Plan was sending people to them before first light
+    if ((r[0] !== 'reef' && r[0] !== 'wreck') || /above water/i.test(r[5] || '')) continue;
     const ll = L.latLng(r[1], r[2]); if (inHarbor(r[1], r[2])) continue;
     const dm = depth ? depth(r[1], r[2]) : null, ft = r[4] != null ? r[4] : dm != null ? Math.round(dm * 3.28084) : null; if (ft != null && ft < 15) continue;
+    if (r[0] === 'wreck' && (ft == null || ft < 30)) continue;   // nor a wreck in under 30 ft, or one whose depth nobody knows
     if (known.some(k => nmBetween(ll, L.latLng(k.lat, k.lon)) < .25) || out.some(k => { const d = nmBetween(ll, L.latLng(k.lat, k.lon)); return d < .5 || (r[3] && k.raw === r[3] && d < 3); })) continue;   // one entry for a reef charted in several pieces
     const kind = r[0] === 'reef' ? 'artificial reef' : 'wreck', n = r[3] ? `${r[3]}${new RegExp(kind.split(' ').pop(), 'i').test(r[3]) ? '' : ` (${kind})`}` : `Charted ${kind}`;
     out.push({ n, lat: r[1], lon: r[2], dep: ft != null ? `${ft} ft` : null, txt: `${r[3] || ''} ${kind} ${r[0] === 'reef' ? 'reef rock' : ''}`, chart: true, raw: r[3] || '', spot: { n, s: n } });
@@ -2825,8 +2833,12 @@ async function makePlan() {
   const from = isToday ? Math.max(sun.rise, Date.now()) : sun.rise;   // today: what's left of the daylight
   planCurT = !isToday && fcOk(sun.rise + 2 * 36e5) ? sun.rise + 2 * 36e5 : 0; planCurUsed = null;   // currents for a later day: forecast for two hours after sunrise
   const f = await planForecast();
-  let wx = f ? planWeather(f, from, sun.set) : null;
-  if (!wx && W) { const f2 = wxAsForecast(harborPoint(3)); if (f2) wx = planWeather(f2, from, sun.set); }   // out of signal, or past the point forecast: the wind map's copy
+  let wx = f ? planWeather(f, from, sun.set) : null, fAt = f ? f.made || f.at : null;
+  if (!wx && W) { const f2 = wxAsForecast(harborPoint(3)); if (f2) { wx = planWeather(f2, from, sun.set); fAt = Date.parse(W.built); } }   // out of signal, or past the point forecast: the wind map's copy
+  // v0.18.4: a forecast saved days ago used to drive this line with no age shown ("Good day on the water" from one the Weather Service had since changed).
+  // Past 6 hours it says how old it is and never reads as good or go-early.
+  const fAgeH = wx && fAt ? (Date.now() - fAt) / 36e5 : 0;
+  if (wx && fAgeH > 6) wx = { ...wx, old: true, cls: wx.cls === 'rough' ? 'rough' : 'unk', txt: `⚠️ This forecast was saved ${fAgeH < 48 ? `${Math.round(fAgeH)} hours` : `${Math.round(fAgeH / 24)} days`} ago and couldn’t be updated. It said: ${wx.txt.replace(/^\S+\s/, '')}` };
   const fcEnd = planFcEnd(), wxWhy = wx ? '' : isToday && sun.set - Date.now() < 3 * 36e5 ? 'late' : fcEnd && sun.rise + 3 * 36e5 > fcEnd ? 'beyond' : 'none';
   planDaysUI();   // the forecast may have just arrived: the day buttons reach as far as it does
   if (S.mode === 'wind') wxAt(from); else planWx = from;   // the wind map goes to that morning (now, or the next time it's opened)
@@ -4397,7 +4409,12 @@ const SWORD = { wreck: 'Wreck', 'wreck!': 'Dangerous wreck', reef: 'Artificial r
 const RWORD = { 'rock awash': 'Rock awash', 'rock that covers and uncovers': 'Rock, dries at low tide', 'rock, always under water': 'Submerged rock',
   obstruction: 'Obstruction', 'snag/stump': 'Snag', 'foul area': 'Foul ground', 'foul ground': 'Foul ground' };
 const capw = s => { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); };
-async function loadStruct() { if (STRUCT) { drawStruct(); return; } try { STRUCT = await fetch('data/structure.json').then(r => r.json()); } catch (e) { STRUCT = { items: [] }; } drawStruct(); }
+async function loadStruct() {   // v0.18.4: a failed load used to count as "no wrecks or rocks here" until the page was reloaded, with the switch still on and nothing said
+  if (STRUCT) { drawStruct(); return; }
+  try { STRUCT = await fetch('data/structure.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); if (!STRUCT || !Array.isArray(STRUCT.items)) throw new Error('shape'); }
+  catch (e) { STRUCT = null; if (S.struct || S.preset === 'rocks') toast('⚠️ The wreck and rock marks didn’t load, so none are showing. Switch the layer off and on to try again.', 6500); return; }
+  drawStruct();
+}
 async function loadMpa() { if (MPAS) { drawMpa(); return; } try { MPAS = await fetch('data/mpa.json').then(r => r.json()); } catch (e) { return; }
   for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); }
 function drawStruct() {
@@ -6017,6 +6034,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, 
   get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
+  plan: { charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
   crew: { poll: () => crewPoll(true), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })) },
   num: { curDesc, ftText, sunTimes, inRing, inSeason2026, fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside

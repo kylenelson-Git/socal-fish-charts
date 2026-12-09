@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/.."
 python3 -m http.server 8796 -d web > /dev/null 2>&1 & SRV=$!; trap 'kill $SRV 2>/dev/null' EXIT; sleep 2
-CORE="test_now_clean.py test_check_gate.py smoke.py test_numbers.py test_temp_wide.py test_v184_weak_signal.py test_v184_part1.py test_v184_part2.py test_v184_part3.py test_v184_part4.py test_v184_privacy.py"
+CORE="test_now_clean.py test_check_gate.py test_heads.py smoke.py test_numbers.py test_temp_wide.py test_v184_weak_signal.py test_v184_part1.py test_v184_part2.py test_v184_part3.py test_v184_part4.py test_v184_part5.py test_v184_privacy.py"
 MORE="test_timezone.py test_privacy_audit.py test_sw_offline.py test_v184.py test_plan_backup.py test_backup_roundtrip.py test_native_sim.py"
 list="$CORE"; [ "${1:-core}" = all ] && list="$CORE $MORE"
 fail=0
@@ -13,7 +13,7 @@ for t in $list; do
   echo "::group::$t"; rc=0
   case "$t" in
     smoke.py|test_v184_weak_signal.py) python3 "tools/$t" web > "/tmp/$t.log" 2>&1 || rc=$? ;;
-    test_now_clean.py|test_check_gate.py) python3 "tools/$t" > "/tmp/$t.log" 2>&1 || rc=$? ;;
+    test_now_clean.py|test_check_gate.py|test_heads.py) python3 "tools/$t" > "/tmp/$t.log" 2>&1 || rc=$? ;;
     *) python3 "tools/$t" http://127.0.0.1:8796/ > "/tmp/$t.log" 2>&1 || rc=$? ;;
   esac
   tail -25 "/tmp/$t.log"; echo "::endgroup::"

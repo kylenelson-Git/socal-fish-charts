@@ -22,6 +22,10 @@ CHL = ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B")
 VIIRS = ("v_N20", "v_N21", "v_AQ")   # afternoon gap fill for the water color (NOAA-20/21 VIIRS, Aqua MODIS): in status.json,
                                     # but no heads-up line (the map works without them)
 RETIRED_H = 36
+# v0.18.4: a feed can download without a hitch and still be stuck: the server answers, but with the same old data (NOAA's afternoon passes
+# stopped on Dec 2, 2026 and counted as fresh for days). fetch.py records each file's newest observation as "last"; past these ages it is called out.
+# The satellite maps normally run 1.5 to 2.5 days behind, the water color 2 to 3, the buoys an hour.
+OLD_H = {"m_l3s": 84, "m_mur": 84, "m_buoy": 6, "chl": 120}
 
 def when(s):
     try: return dt.datetime.strptime(s, "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc)
@@ -29,6 +33,9 @@ def when(s):
 def say(t):   # "Fri Dec 4, 6 PM" in San Diego time
     t = t.astimezone(LA); return f"{t.strftime('%a %b')} {t.day}, {t.hour % 12 or 12}{':%02d' % t.minute if t.minute else ''} {'AM' if t.hour < 12 else 'PM'}"
 def hours(t): return (NOW - t).total_seconds() / 3600
+def obs(s):   # fetch_report's "last", "2026-12-06T12:00:00Z"
+    try: return dt.datetime.strptime(s[:16], "%Y-%m-%dT%H:%M").replace(tzinfo=dt.timezone.utc)
+    except (TypeError, ValueError): return None
 
 def lines(report, status, failed):
     """The sentences, most important first, and the time of the oldest last-good copy in use (or None)."""
@@ -50,6 +57,11 @@ def lines(report, status, failed):
         elif stale: out.append(f"{Name} didn’t download this time.{kept}")
         elif missing and not failed and key == "chl": out.append(f"{Name} didn’t download, and there’s no recent copy to fall back on, so it’s missing today.")
         elif missing and failed: out.append(f"{Name} didn’t download, and there’s no recent copy to fall back on.")
+        else:
+            newest = [t for t in (obs(report.get(f, {}).get("last")) for f in feeds) if t]
+            if newest and hours(max(newest)) > OLD_H[key]:
+                h = hours(max(newest)); age = f"{h:.0f} hours" if h < 48 else f"{h / 24:.0f} days"
+                out.append(f"{Name}: nothing new since {say(max(newest))} ({age}). The servers are answering, but with old data.")
     if failed: out.insert(0, "Today’s chart couldn’t be built, so this is the last good one.")
     return out, oldest
 
@@ -67,7 +79,7 @@ def main():
     app["heads"] = heads
     if not failed: app["asof"] = (oldest or NOW).strftime("%Y-%m-%dT%H:%MZ")
     json.dump(app, open(path, "w"), separators=(",", ":"))
-    feeds = {f: {k: v for k, v in status.get(f, {}).items() if k in ("good", "tried", "fails", "unknownSince", "error")} | ({"stale": True} if report.get(f, {}).get("stale") else {})
+    feeds = {f: {k: v for k, v in status.get(f, {}).items() if k in ("good", "tried", "fails", "unknownSince", "error")} | ({"stale": True} if report.get(f, {}).get("stale") else {}) | ({"last": report[f]["last"]} if report.get(f, {}).get("last") else {})
              for f in ("m_l3s", "m_mur", "m_buoy") + CHL + VIIRS}
     json.dump({"checked": NOW.strftime("%Y-%m-%dT%H:%MZ"), "built": not failed, "heads": heads, "feeds": feeds}, open("../web/data/status.json", "w"), indent=1)
     print(f"heads.py: {len(heads)} heads-up line(s){'; chart data as of ' + app.get('asof', '?') if app.get('asof') else ''}")
