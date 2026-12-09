@@ -14,6 +14,9 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(); pg = await b.new_page(viewport={'width': 390, 'height': 844})
         pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
+        code = ('.js', '.css', '.html', '/')
+        pg.on('response', lambda r: errs.append(f'{r.status} {r.url}') if r.url.startswith(BASE) and r.status >= 400 and r.url.split('?')[0].endswith(code) else None)
+        pg.on('requestfailed', lambda r: errs.append(f'failed {r.url}') if r.url.startswith(BASE) and r.url.split('?')[0].endswith(code) and not r.url.endswith('sw.js') else None)
         await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
         await pg.goto(BASE + 'index.html')
         try: await pg.wait_for_selector("body[data-ready='1']", timeout=60000)

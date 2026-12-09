@@ -148,6 +148,10 @@ jobs:
           pip install --quiet playwright==1.63.0
           python3 -m playwright install --with-deps chromium > /dev/null
           python3 tools/smoke.py web
+      # v0.18.4: a code change (a push) must also pass the core tests before it deploys; the hourly data runs skip them
+      - name: Core tests before a code deploy
+        if: github.event_name == 'push'
+        run: bash tools/run_tests.sh core
       - name: Is GitHub Pages on?
         id: pages
         env:

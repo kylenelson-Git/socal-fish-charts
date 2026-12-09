@@ -26,5 +26,5 @@ async def main():
         if r['ok'] or r['n1'] != r['n0'] + 1: fails.append(f'full storage {r}')
         if 'Not saved' not in toast: fails.append(f'no warning: {toast[:80]}')
         await b.close()
-    print('ALL PASS' if not fails else f'FAIL {fails}')
-asyncio.run(main())
+    print('ALL PASS' if not fails else f'FAIL {fails}'); return fails
+sys.exit(1 if asyncio.run(main()) else 0)
