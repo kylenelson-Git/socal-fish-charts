@@ -68,7 +68,7 @@ async def browser():
         await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(800)
         yrs = await pg.evaluate("[document.querySelector('#cyear').textContent, document.querySelector('#cyear2').textContent]")
         check("both_copernicus_years_set", yrs == [str(dt.date.today().year)] * 2, yrs)
-        check("version_0_18_3", await pg.evaluate("/0\\.(18\\.[3-9]|18\\.\\d\\d|19|[2-9]\\d)/.test(document.querySelector('#ver').textContent)"),   # 0.18.3 or later await pg.evaluate("document.querySelector('#ver').textContent"))
+        check("version_0_18_3", await pg.evaluate("/0\\.(18\\.[3-9]|18\\.\\d\\d|19|[2-9]\\d)/.test(document.querySelector('#ver').textContent)"), await pg.evaluate("document.querySelector('#ver').textContent"))
         await pg.goto(BASE + "licenses.html", wait_until="load"); await pg.wait_for_timeout(300)
         hrefs = await pg.evaluate("[...document.querySelectorAll('a')].map(a => a.getAttribute('href'))")
         local = [h for h in hrefs if h and h.startswith("vendor/")]
