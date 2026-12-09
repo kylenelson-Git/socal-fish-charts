@@ -89,9 +89,9 @@ async def main():
             r = await pg.evaluate(f"(f => [{N}.fishClosed(f, '2026-12-15T20:00:00Z'), {N}.fishClosed(f, '2027-01-15T20:00:00Z')])", fish); check(f'{fish} closed Dec/Jan', r == [dec, jan], r)
         # --- lobster: CDFW's season runs from 6 PM on the Friday before the first Wednesday in October through the first Wednesday after March 15
         txt = await pg.evaluate(f"{N}.lobsterRule()"); check('lobster in December', 'season open through Mar 17, 2027' in txt, txt[:70])
-        # --- the Plan's weather line against the National Weather Service's small-craft rule for California waters: sustained wind of
-        # 21 kn or more, or frequent gusts that high (two hours or more), or seas over 10 ft, or steep seas. NWS San Diego has issued
-        # advisories for "winds 12 to 18 kt with gusts 20 to 25 kt". A day that meets the rule must never read as good, breezy or go early.
+        # --- the Plan's weather line against the National Weather Service's small-craft levels for California waters: sustained wind of
+        # 21 kn or more, seas over 10 ft, or steep seas. A day that meets one must never read as good, breezy or go early. The app is
+        # stricter in two ways, tested here as its own rules: two hours of gusts at 21 kn is rough, and so are seas of 8 ft.
         # The forecast arrives in km/h, metres and seconds, hour by hour; the day here runs 7 AM to 5 PM PST.
         T0 = int(datetime.datetime(2026, 12, 12, 12, tzinfo=UTC).timestamp() * 1000); RISE, SET = T0 + 3 * 3600000, T0 + 13 * 3600000
         def fc(wind, gust=None, seas=None, per=None):

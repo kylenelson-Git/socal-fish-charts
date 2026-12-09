@@ -2767,8 +2767,8 @@ function planWeather(f, rise, set) {
   if (hrs.length < 3) return null;
   const kn = hrs.map(h => h.kn), ft = hrs.map(h => h.ft).filter(v => v != null), mx = Math.max(...kn), mn = Math.min(...kn), seas = ft.length ? Math.max(...ft) : null, r = Math.round;
   const hr = h => +laParts(new Date(h.t)).hour, am = hrs.filter(h => hr(h) < 11), pm = hrs.filter(h => hr(h) >= 12);
-  // v0.18.4: gusts and steep seas count too, by the Weather Service's small-craft rule for these waters (sustained wind or frequent gusts of 21 kn,
-  // "frequent" meaning two hours or more; it has issued advisories off San Diego for 12–18 kn gusting 20–25). Limits are tested on the rounded numbers shown.
+  // v0.18.4: gusts and steep seas count too. The Weather Service's small-craft level for these waters is 21 kn of sustained wind, seas over 10 ft, or
+  // steep seas. Treating two daylight hours of gusts at 21 kn as rough is this app's cautious choice, not the Service's wording. Limits are tested on the rounded numbers shown.
   const gusty = hrs.filter(h => h.g != null && h.g > h.kn + 2), gmx = gusty.length ? Math.max(...gusty.map(h => h.g)) : null, gustHrs = hrs.filter(h => h.g != null && r(h.g) >= 21).length;
   const big = hrs.filter(h => h.ft != null).sort((a, b) => b.ft - a.ft)[0], steepAt = hrs.find(h => h.ft != null && h.per != null && h.per < 7 && h.ft >= 4);   // the same steepness test as spotWx
   const amMax = am.length ? Math.max(...am.map(h => h.kn)) : mx, pmMax = pm.length ? Math.max(...pm.map(h => h.kn)) : mx, first = hrs.find(h => h.kn >= 12), amG = Math.max(-1, ...am.filter(h => h.g != null).map(h => h.g));
