@@ -21,10 +21,11 @@ jobs:
           python-version: "3.12"
       - name: Install the browser
         run: |
-          pip install --quiet playwright==1.63.0 pillow==11.3.0
+          pip install --quiet playwright==1.63.0 pillow==11.3.0 pandas==3.0.5
           python3 -m playwright install --with-deps chromium > /dev/null
       - name: Run the tests
         run: |
+          python3 tools/test_now_clean.py   # the buoy wave filter (pipeline/now.py), no network
           python3 -m http.server 8796 -d web > /dev/null 2>&1 &
           sleep 2
           fail=0

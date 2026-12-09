@@ -27,10 +27,13 @@ def clean(g, sid, name):
         bad = g[c].notna() & ((g[c] < lo) | (g[c] > hi))
         if bad.any(): QC["range"] += int(bad.sum()); g.loc[bad, c] = float("nan")
     # spikes: the newest reading vs the median of the rest of the 6 hours (falls back to the reading before)
-    for c, test in (("WTMP", lambda x, m: abs(x - m) > 2.0), ("WVHT", lambda x, m: x > 2 * m + 1.0 or x < m / 3 - 0.3)):
+    # Waves (v0.18.4): too high is a spike only when it also jumps from the reading just before it (within 90 minutes). A sea that
+    # builds over hours is real, and publishing it too low is the dangerous mistake (a rise to 4.2 m used to go out as 2.8 m).
+    for c, test in (("WTMP", lambda x, m, p, gap: abs(x - m) > 2.0), ("WVHT", lambda x, m, p, gap: (x > 2 * m + 1.0 and gap <= 1.5 and x > 1.6 * p + 0.5) or x < m / 3 - 0.3)):
         while g[c].notna().sum() >= 4:
-            v = g[c].dropna(); x, m = float(v.iloc[-1]), float(v.iloc[:-1].median())
-            if not test(x, m): break
+            v = g[c].dropna(); x, m, p = float(v.iloc[-1]), float(v.iloc[:-1].median()), float(v.iloc[-2])
+            gap = abs((pd.Timestamp(g.loc[v.index[-1], "time"]) - pd.Timestamp(g.loc[v.index[-2], "time"])).total_seconds()) / 3600
+            if not test(x, m, p, gap): break
             QC["spike"] += 1; g.loc[v.index[-1], c] = float("nan"); NOTES.append(f"{name}: dropped a {c} spike")
     # stuck sensors: the same wind speed and direction (or wave height to the centimeter) six readings running over 3+ hours
     for cols in (("WSPD", "WD"), ("WVHT",)):
