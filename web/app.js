@@ -1178,7 +1178,7 @@ function apply() {
   for (const k of ['dMin', 'dMax', 'dShallowFt', 'tMin', 'tMax']) if (document.activeElement !== $('#' + k)) $('#' + k).value = S[k];
   for (const b of ['#hideBtn', '#hideBtn2']) $(b).textContent = S.hide ? 'Show my stuff' : 'Hide my stuff';
   $('#btnCross').classList.toggle('on', S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
-  $('#tip').textContent = TIPS[S.preset] ? TIPS[S.preset]() : '';
+  { const tp = $('#tip'), txt = TIPS[S.preset] ? TIPS[S.preset]() : ''; tp.textContent = txt; if (/CDFW/.test(txt)) tp.insertAdjacentHTML('beforeend', ' ' + cdfwLink(txt)); }
   if (dayIdx != null && !(S.mode === 'temps' && S.ov === 'temp')) setDay(null); else dayUI();
   wxUI(); botUI(); optsUI(); legend(); save(); hud(); scheduleHighSpots();
 }
@@ -1186,6 +1186,9 @@ function apply() {
 // When CDFW posts the 2027 depth limits (due before Apr 1, 2027), update together: GF_OPEN, NO_GF (the federal rule lets one cowcod and one yelloweye
 // be kept in December 2027), shelfMin and the FISH legalMin on Rockfish, Vermilion rockfish, Bocaccio and Lingcod; and salmonRule/SALMON_SET once the
 // April 2027 salmon seasons are set.
+// v0.18.4: the app said "check CDFW" in a dozen places and linked to none of them
+const CDFW_REGS = 'https://wildlife.ca.gov/Fishing/Ocean/Regulations/Fishing-Map/Southern', CDFW_GF = 'https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary', CDFW_MPA = 'https://wildlife.ca.gov/OceanSportfishMap';
+const cdfwLink = (txt, label = 'CDFW’s current rules') => `<a href="${/rockfish|lingcod|groundfish/i.test(txt) ? CDFW_GF : CDFW_REGS}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 const inSeason2026 = (d = new Date()) => d <= new Date('2026-12-31T23:59:59-08:00');   // d: the day being fished (the plan can look past New Year)
 const rockRule = d => inSeason2026(d)
   ? 'CDFW, through Dec 31: shelf rockfish (vermilion, bocaccio and others) and lingcod only seaward of the 50 fm boundary line. Nearshore rockfish (gopher, copper, kelp, grass, calico, treefish and others), cabezon and greenlings are closed. The yellow 50 fm line here is a depth contour, not the legal line, which is a set of waypoints.'
@@ -1348,7 +1351,7 @@ function showReadout(ll, spot = null, buoy = null) {
     ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm">🌀 <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Today has the advisory.</span></div>` : ''; })()}
     ${inMexico(ll) ? '<div class="mxrow">🇲🇽 <strong>Mexican waters</strong><span class="fine">: you need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</span></div>' : ''}
     ${(() => { if (!MPAS) { loadMpa(); return '<div class="mparow">⚠️ The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
-      const a = mpaAt(ll); return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '🚫' : '⚠️'} Inside <strong>${esc(a.name)}</strong>: ${esc(a.rule)}.</div>` : ''; })()}
+      const a = mpaAt(ll); return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '🚫' : '⚠️'} Inside <strong>${esc(a.name)}</strong>: ${esc(a.rule)}. These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
     ${spot ? `<div><strong>${esc(spot.n)}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<span class="snote">${esc(spot.note)}</span>` : ''}${spot.approx ? '<span class="fine snote">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
     ${buoy ? `<div><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)} · latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}<span class="fine">, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
     ${S.mode === 'wind' ? wxReadout(ll) : ''}
@@ -2879,7 +2882,7 @@ function renderPlan(P) {
   } else if (!P.best || P.ctx.log.length) h.push(`<p class="fine">Log 3 or more ${esc(P.pick.toLowerCase())} with the 🐟 button and the plan uses your own pattern instead of rules of thumb.</p>`);
   if (P.alts.length) h.push(`<p class="fine">Also worth a look ${P.isToday ? 'today' : P.ahead === 1 ? 'tomorrow' : 'that day'}: ${P.alts.map(esc).join(', ')}.</p>`);
   if (HOW[P.pick]) h.push(`<p class="planhow">🎣 <b>How to fish it:</b> ${esc(HOW[P.pick])}</p>`);
-  if (F.rule) h.push(`<p class="fine">📋 ${esc(F.rule(P.day))}</p>`);
+  if (F.rule) { const rt = F.rule(P.day); h.push(`<p class="fine">📋 ${esc(rt)} ${cdfwLink(rt)}</p>`); }
   const fcs = planCurUsed ? fcSure(planCurUsed.zone, planCurUsed.lead) : null;
   const water = P.isToday ? 'Water and currents are today’s readings.'
     : planCurUsed ? `Currents are the app’s forecast for that morning, made from the radar’s last 30 days${fcs != null ? ` (uphill vs downhill was right ${fcs}% of the time that far out)` : ''}. Water temperatures are today’s readings.`

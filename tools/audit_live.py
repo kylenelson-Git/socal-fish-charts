@@ -34,9 +34,10 @@ def when(s): return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 # ---------- 1. water temperature: the chart vs the buoys' latest readings ----------
 app = json.loads(get(BASE + "data/app.json")); now = json.loads(get(BASE + "data/now.json"))
-g = app["grid"]; kind, b64 = app["temp"].split(":", 1); raw = base64.b64decode(b64)
-assert kind == "t8", kind
-T = [None if v == 255 else 55 + v / 10 for v in raw]       # t8: 55 F + tenths (app.js unpack)
+g = app["grid"]; kind, b64 = (app.get("temp15") or app["temp"]).split(":", 1); raw = base64.b64decode(b64)   # the map the app reads: the wide scale when the file has it
+assert kind in ("t8", "t15"), kind
+F0, STEP = (50, 0.15) if kind == "t15" else (55, 0.1)       # t15: 50 F + 0.15 steps; t8: 55 F + tenths (app.js unpack)
+T = [None if v == 255 else F0 + STEP * v for v in raw]
 def chart(lat, lon):   # bilinear over the cells that have a value, as the app's sampler does
     x, y = (lon - g["lon0"]) / g["res"], (lat - g["lat0"]) / g["res"]
     if not (0 <= x <= g["nx"] - 1 and 0 <= y <= g["ny"] - 1): return None

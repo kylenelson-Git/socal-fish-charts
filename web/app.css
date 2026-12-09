@@ -863,3 +863,5 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 #addSpots.has .aswarn { font-size: 13px; padding: 7px 10px; }
 
 .planhow { margin: 8px 0; font-size: 14px; line-height: 1.4; }   /* v0.18.4: how to fish it */
+
+.mparow a { color: inherit; text-decoration: underline; font-weight: 700; }   /* v0.18.4: the link to CDFW's map keeps the row's own text colour */

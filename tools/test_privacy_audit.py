@@ -68,4 +68,5 @@ async def run():
     print(json.dumps(out, indent=1, ensure_ascii=False))
     ok = not leaks and not point_lookups and all(s["has_hash"] and "spots=" not in s["url_before_hash"] for s in out["shares"]) and out["share_all_after_one_tap"] == 1
     print("PRIVACY AUDIT:", "PASS" if ok else "FAIL")
-asyncio.run(run())
+    return ok
+sys.exit(0 if asyncio.run(run()) else 1)   # v0.18.4: it used to print FAIL and still exit 0, so nothing that ran it could tell

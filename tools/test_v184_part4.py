@@ -83,6 +83,19 @@ async def main():
         mk = [m for m in await pg.evaluate(saved('marks')) if m.get('name') == 'Comma']
         check('GPX with decimal commas', len(mk) == 1 and abs(mk[0]['lat'] - 32.7157) < 1e-6 and abs(mk[0]['lon'] + 117.1611) < 1e-6, (mk, n0, await pg.evaluate(toast)))
 
+        # 5. links to CDFW wherever the app says to check CDFW: a tap inside a reserve, a species button's tip, the Plan's rule line
+        await pg.evaluate("sfcT.num.tap(34.00547, -119.39481)"); await pg.wait_for_timeout(500)   # inside Anacapa Island SMR
+        hrefs = await pg.evaluate("[...document.querySelectorAll('#readout .mparow a')].map(a => a.href)"); check('reserve note links to CDFW\'s map', hrefs == ['https://wildlife.ca.gov/OceanSportfishMap'], hrefs)
+        check('reserve note gives the boundaries\' date', 'as of Jan 1, 2019' in await pg.evaluate("(document.querySelector('#readout .mparow') || {}).innerText || ''"))
+        await pg.click("[data-tab=layers]"); await pg.wait_for_timeout(300)
+        if await pg.query_selector("[data-preset='rockfish']"):
+            await pg.evaluate("document.querySelector(\"[data-preset='rockfish']\").click()"); await pg.wait_for_timeout(500)
+            hrefs = await pg.evaluate("[...document.querySelectorAll('#tip a')].map(a => a.href)"); check('rockfish tip links to the groundfish page', hrefs == ['https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary'], hrefs)
+        else: check('rockfish button found', False)
+        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(300); await pg.select_option("#planFish", "Sheephead"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
+        await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)
+        hrefs = await pg.evaluate("[...document.querySelectorAll('#planOut a')].map(a => a.href).filter(h => h.includes('wildlife.ca.gov'))"); check('the Plan\'s rule line links to CDFW', hrefs == ['https://wildlife.ca.gov/Fishing/Ocean/Regulations/Fishing-Map/Southern'], hrefs)
+
         # 4. a restore with a catch photo that won't store
         pg, errs = await page({})
         await pg.evaluate("t => sfcT.imp.restore(t).catch(e => { window.restoreErr = String(e); })", json.dumps(BACKUP)); await pg.wait_for_timeout(1200)
