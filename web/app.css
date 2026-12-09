@@ -865,3 +865,6 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .planhow { margin: 8px 0; font-size: 14px; line-height: 1.4; }   /* v0.18.4: how to fish it */
 
 .mparow a { color: inherit; text-decoration: underline; font-weight: 700; }   /* v0.18.4: the link to CDFW's map keeps the row's own text colour */
+
+.planbite { margin: 8px 0; font-size: 14.5px; line-height: 1.4; }   /* v0.19.0: what the landings are catching */
+.planbk li { margin: 5px 0; }
