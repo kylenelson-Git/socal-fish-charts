@@ -11,6 +11,10 @@ u8 = lambda a: "u8:" + base64.b64encode(np.clip(np.rint(np.asarray(a, float)), 0
 _b64 = lambda a, dt: base64.b64encode(np.asarray(a).astype(dt).tobytes()).decode()
 def T(A):        # temperatures: 0.1 F steps from 55 F in one byte, 255 = no data  (page unpacks to F x 100)
     A = np.asarray(A, float).ravel(); v = np.clip(np.rint((A - 55) * 10), 0, 254); v[np.isnan(A)] = 255; return "t8:" + _b64(v, "u1")
+def T15(A):      # the same temperatures on the wider scale Baja's map uses: 0.15 F steps from 50 F (50.0 to 88.1 F), 255 = no data.
+    # v0.18.4: T() stops at 55 and 80.4 F, so spring upwelling off Point Conception and a hot August would read wrong. App versions from before
+    # Dec 7, 2026 can't read this scale, so both go out for now: "fused" for them, "fused15" for everyone else.
+    A = np.asarray(A, float).ravel(); v = np.clip(np.rint((A - 50) / 0.15), 0, 254); v[np.isnan(A)] = 255; return "t15:" + _b64(v, "u1")
 def C8(A):       # log10 chlorophyll: steps of 1/60 from -2, 255 = no data  (page unpacks to log10 x 1000)
     A = np.asarray(A, float).ravel(); v = np.clip(np.rint((A + 2) * 60), 0, 254); v[np.isnan(A)] = 255; return "c8:" + _b64(v, "u1")
 g8 = lambda A: "g8:" + _b64(np.clip(np.rint(np.nan_to_num(np.asarray(A, float).ravel()) * 100), 0, 255), "u1")     # gradient F/nm x100 (page unpacks to x1000)
@@ -47,7 +51,7 @@ lvq = lambda f: [x / 4 for x in range(int(np.ceil(np.nanmin(f[sea]) * 4)), int(n
 lvh = lambda f: [x / 2 for x in range(int(np.ceil(np.nanmin(f[sea]) * 2)), int(np.floor(np.nanmax(f[sea]) * 2)) + 1)]
 out = {"bbox": [LON0, LAT0, LON1, LAT1], "res": RES, "nx": NX, "ny": NY}
 bm = np.where(sea, best, np.nan); gB = grad(bm, 1.0); gBm = np.where(OFF, np.nan_to_num(gB), 0)
-out["fused"] = T(best); out["isoFused"] = cont(bm, lvq(best)); out["grad"] = g8(gB)
+out["fused"] = T(best); out["fused15"] = T15(best); out["isoFused"] = cont(bm, lvq(best)); out["grad"] = g8(gB)
 out["brk"] = longlines(cont(gBm, [0.22], 5)[0]["lines"])
 nS = len(dd["sdays"]); gS = [np.where(np.isnan(g), 0, g) for g in (grad(SC[k], 1.0) for k in range(nS))]
 cntS = sum(((g >= 0.22) & OFF).astype(int) for g in gS)

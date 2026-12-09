@@ -16,13 +16,13 @@ import base64
 pub = lambda x: [p for p in check.check_app(x, live=True) if 'published map' in p or 'sit on the published' in p]
 if pub(d): fails.append(f"today's published map fails its buoy check: {pub(d)}")
 def shifted(step):   # every temperature moved by step tenths of a degree
-    x = copy.deepcopy(d); b = bytearray(base64.b64decode(x['temp'][3:]))
+    x = copy.deepcopy(d); x.pop('temp15', None); b = bytearray(base64.b64decode(x['temp'][3:]))   # the old scale on its own; tools/test_temp_wide.py covers the wide one
     for i, v in enumerate(b):
         if v != 255: b[i] = max(0, min(254, v + step))
     x['temp'] = 't8:' + base64.b64encode(bytes(b)).decode(); return x
 for step, want in ((3, False), (30, True), (-30, True)):
     if bool(pub(shifted(step))) != want: fails.append(f'grid moved {step / 10}°F: check {"failed" if pub(shifted(step)) else "passed"}, expected {"fail" if want else "pass"}')
-x = copy.deepcopy(d); g = x['grid']; b = base64.b64decode(x['temp'][3:]); rows = [b[j * g['nx']:(j + 1) * g['nx']] for j in range(g['ny'])]
+x = copy.deepcopy(d); x.pop('temp15', None); g = x['grid']; b = base64.b64decode(x['temp'][3:]); rows = [b[j * g['nx']:(j + 1) * g['nx']] for j in range(g['ny'])]
 x['temp'] = 't8:' + base64.b64encode(b''.join(reversed(rows))).decode()   # north and south swapped
 if not pub(x): fails.append('grid flipped north to south passed the buoy check')
 print('ALL PASS' if not fails else f'FAIL {fails}'); sys.exit(1 if fails else 0)

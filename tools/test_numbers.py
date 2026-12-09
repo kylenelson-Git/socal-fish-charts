@@ -29,15 +29,16 @@ for a in AREAS:
     dy, dx = (la1 - la0) * .15 + .002, (lo1 - lo0) * .15 + .002
     for _ in range(14): PTS.append([round(random.uniform(la0 - dy, la1 + dy), 6), round(random.uniform(lo0 - dx, lo1 + dx), 6)])
 PTS += [[34.00547, -119.39481], [34.0237, -120.42919], [32.5, -118.0], [33.0, -119.9]]   # the two overlaps, and open water
-# --- water temperature: the published grid decoded here, separately from the app (one byte a cell, 55.0 °F plus a tenth per step, 255 blank)
-APPJ = json.load(open(os.path.join(ROOT, 'web', 'data', 'app.json'))); GR = APPJ['grid']; TB = base64.b64decode(APPJ['temp'].split(':', 1)[1])
+# --- water temperature: the published grid decoded here, separately from the app (one byte a cell, 255 blank; 55 °F plus a tenth per step, or the wider 50 °F plus 0.15)
+APPJ = json.load(open(os.path.join(ROOT, 'web', 'data', 'app.json'))); GR = APPJ['grid']
+TKIND, TRAW = (APPJ.get('temp15') or APPJ['temp']).split(':', 1); TB = base64.b64decode(TRAW); F0, STEP = (50, 0.15) if TKIND == 't15' else (55, 0.1)   # t15 when the file has it, as the app does
 def grid_f(lat, lon):
     x, y = (lon - GR['lon0']) / GR['res'], (lat - GR['lat0']) / GR['res']
     if not (0 <= x <= GR['nx'] - 1 and 0 <= y <= GR['ny'] - 1): return None
     i, j = int(x), int(y); fx, fy = x - i, y - j; i1, j1 = min(i + 1, GR['nx'] - 1), min(j + 1, GR['ny'] - 1); sm = w = 0.0
     for ii, jj, ww in ((i, j, (1 - fx) * (1 - fy)), (i1, j, fx * (1 - fy)), (i, j1, (1 - fx) * fy), (i1, j1, fx * fy)):
         v = TB[jj * GR['nx'] + ii]
-        if v != 255 and ww > 0: sm += (55 + 0.1 * v) * ww; w += ww
+        if v != 255 and ww > 0: sm += (F0 + STEP * v) * ww; w += ww
     return sm / w if w > 0.35 else None
 random.seed(46086); TPTS = [[b['lat'], b['lon']] for b in APPJ['buoys']] + [[round(random.uniform(GR['lat0'], GR['lat0'] + GR['res'] * (GR['ny'] - 1)), 5), round(random.uniform(GR['lon0'], GR['lon0'] + GR['res'] * (GR['nx'] - 1)), 5)] for _ in range(400)]
 def iso(dt): return dt.strftime('%Y-%m-%d %H:%M')

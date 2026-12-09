@@ -5827,7 +5827,7 @@ async function load() {
   try {
     const [a, b] = await Promise.all([fetch('data/app.json', { cache: 'no-cache' }).then(r => r.json()), fetch('data/spots.json').then(r => r.json())]);
     D = a; SP = b; G = D.grid;
-    temp = withBaja(sampler(unpack(D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
+    temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     if (S.port >= SP.ports.length) S.port = 0;
     // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
@@ -5855,7 +5855,7 @@ async function refreshData() {
     const a = await r.json();
     if (a && D && a.built !== D.built) {
       if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null;   // a new build: back to today, history reloads on demand
-      D = a; G = D.grid; temp = withBaja(sampler(unpack(D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
+      D = a; G = D.grid; temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
       buildLines(); buildMarkers(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend(); fresh = true;
     }

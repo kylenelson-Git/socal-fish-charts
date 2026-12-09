@@ -14,7 +14,8 @@ out = {
     "v": 1,
     "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
     "grid": {"lat0": D["bbox"][1], "lon0": D["bbox"][0], "res": D["res"], "nx": D["nx"], "ny": D["ny"]},
-    "temp": D["fused"],            # best guess now, t8 (hundredths of °F, south row first)
+    "temp": D["fused"],            # best guess now, t8 (hundredths of °F, south row first): 55 to 80.4 °F, kept for app versions from before Dec 7, 2026
+    **({"temp15": D["fused15"]} if D.get("fused15") else {}),   # the same map on the 50 to 88.1 °F scale; the app reads this one when it's there (v0.18.4)
     "depth": q8(D["depth"]),       # coarse depth in m, square-root steps (1-2 m near shore, ~15 m at 1000 m), used only when NOAA's detailed depth can't be read
     "range": D["range"], "days": D["days"], "sdays": D["sdays"],
     "brk": D["brk"], "iso": D.get("isoFused") or D.get("iso"), "contFm": D["contFm"],

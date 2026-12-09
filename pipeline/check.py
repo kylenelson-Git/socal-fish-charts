@@ -24,14 +24,14 @@ def raw(s, prefix):
     return base64.b64decode(s[len(prefix):])
 
 
-def grid_f(t, g, lat, lon):
-    """°F at a point of the published t8 grid, read the way the app reads it: four nearest cells, blanks left out."""
+def grid_f(t, g, lat, lon, f0=55, step=0.1):
+    """°F at a point of the published grid, read the way the app reads it: four nearest cells, blanks left out. (t8: 55 + 0.1v; t15: 50 + 0.15v)"""
     x, y = (lon - g["lon0"]) / g["res"], (lat - g["lat0"]) / g["res"]
     if not (0 <= x <= g["nx"] - 1 and 0 <= y <= g["ny"] - 1): return None
     i, j = int(x), int(y); fx, fy = x - i, y - j; i1, j1 = min(i + 1, g["nx"] - 1), min(j + 1, g["ny"] - 1); s = w = 0.0
     for ii, jj, ww in ((i, j, (1 - fx) * (1 - fy)), (i1, j, fx * (1 - fy)), (i, j1, (1 - fx) * fy), (i1, j1, fx * fy)):
         v = t[jj * g["nx"] + ii]
-        if v != 255 and ww > 0: s += (55 + 0.1 * v) * ww; w += ww
+        if v != 255 and ww > 0: s += (f0 + step * v) * ww; w += ww
     return s / w if w > 0.35 else None
 
 
@@ -51,7 +51,17 @@ def check_app(d, live=False):
         f"accuracy check failed: {d['stats'].get('loo')}°F typical miss at buoys")
     # v0.18.4: the published grid itself against its buoys. The check above trusts the model's own number; this one reads the file the way
     # the app does, so a grid packed, shifted or flipped wrong on its way into the file is caught before anyone sees it.
-    miss = [(abs(m - b["f"]), b["id"]) for b in d["buoys"] if b.get("used") and isinstance(b.get("f"), (int, float)) for m in [grid_f(t, g, b["lat"], b["lon"])] if m is not None]
+    read = (t, 55, 0.1)
+    if "temp15" in d:   # the wider scale the app reads when it's there: it must be the same map as "temp" wherever "temp" isn't pinned at its ends
+        try: t15 = raw(d["temp15"], "t15:")
+        except ValueError: t15 = b""
+        if len(t15) != n: bad.append(f"temp15 is {len(t15)} cells, expected {n}")
+        else:
+            if sum((a == 255) != (b == 255) for a, b in zip(t, t15)): bad.append("temp15 and temp have water in different places")
+            off = sum(1 for a, b in zip(t, t15) if a not in (0, 254, 255) and b != 255 and abs((50 + 0.15 * b) - (55 + 0.1 * a)) > 0.15)
+            if off: bad.append(f"temp15 and temp disagree at {off} cells")
+            read = (t15, 50, 0.15)
+    miss = [(abs(m - b["f"]), b["id"]) for b in d["buoys"] if b.get("used") and isinstance(b.get("f"), (int, float)) for m in [grid_f(read[0], g, b["lat"], b["lon"], read[1], read[2])] if m is not None]
     if len(miss) < 3: bad.append(f"only {len(miss)} of the buoys sit on the published map")
     elif sum(x for x, _ in miss) / len(miss) > 1.0: bad.append(f"published map misses its buoys by {sum(x for x, _ in miss) / len(miss):.1f}°F on average (limit 1.0); worst is {max(miss)[1]} at {max(miss)[0]:.1f}°F")
     if hours_old(d["sdays"][-1] + "T12:00") > 24 * (10 if live else 7): bad.append(f"newest satellite day is {d['sdays'][-1]}")
