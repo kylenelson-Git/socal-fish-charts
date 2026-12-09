@@ -108,6 +108,15 @@ async def main():
         r = await pg.evaluate(f"(sq => [{N}.inRing(sq, .5, .5), {N}.inRing(sq, 1.5, .5), {N}.inRing(sq, .5, -.01), {N}.inRing(sq, .999, .999)])", sq); check('inRing on a square', r == [True, False, False, True], r)
         # --- seasons by date. 2026 rules end with Dec 31 Pacific time (08:00 UTC on Jan 1)
         r = await pg.evaluate(f"['2026-12-31T20:00:00Z', '2027-01-01T07:59:00Z', '2027-01-01T08:00:01Z', '2027-01-15T20:00:00Z'].map(d => {N}.inSeason2026(new Date(d)))"); check('2026 season boundary', r == [True, True, False, False], r)
+        # 2027: boats are closed for rockfish and lingcod Jan 1–Mar 31 (NOAA's 2027–28 rule and CDFW's standing season) and for sheephead
+        # Jan 1 through February (14 CCR 28.26). Midnight Pacific is 08:00 UTC in winter and 07:00 UTC from mid-March.
+        for fish, when, want in (('Rockfish', '2027-03-31T20:00:00Z', True), ('Rockfish', '2027-04-01T06:59:00Z', True), ('Rockfish', '2027-04-01T07:00:01Z', False), ('Lingcod', '2027-02-10T20:00:00Z', True),
+                                 ('Lingcod', '2027-04-02T20:00:00Z', False), ('Vermilion rockfish', '2027-06-10T20:00:00Z', False), ('Bocaccio', '2028-01-20T20:00:00Z', True),
+                                 ('Sheephead', '2027-02-28T20:00:00Z', True), ('Sheephead', '2027-03-01T07:59:00Z', True), ('Sheephead', '2027-03-01T08:00:01Z', False), ('Sheephead', '2026-02-10T20:00:00Z', True), ('Sheephead', '2028-01-20T20:00:00Z', True)):
+            r = await pg.evaluate(f"([f, d]) => {N}.fishClosed(f, d)", [fish, when]); check(f'{fish} closed at {when}', r == want, r)
+        for fish, when, says in (('Rockfish', '2027-01-15T20:00:00Z', 'closed Jan 1 through Mar 31'), ('Lingcod', '2027-01-15T20:00:00Z', 'reopens Apr 1'), ('Rockfish', '2027-04-15T20:00:00Z', 'check CDFW'),
+                                 ('Sheephead', '2027-01-15T20:00:00Z', 'reopens Mar 1'), ('Sheephead', '2027-05-15T20:00:00Z', 'Mar 1 through Dec 31'), ('Rockfish', '2026-12-15T20:00:00Z', 'through Dec 31')):
+            r = await pg.evaluate(f"([f, d]) => {N}.fishRule(f, d)", [fish, when]); check(f'{fish} rule text at {when[:10]}', r and says in r, r and r[:120])
         for fish, dec, jan in (('Rockfish', False, True), ('Sheephead', False, True), ('Lingcod', False, True), ('Calico bass', False, False), ('Black sea bass', True, True), ('Coho salmon', True, True)):
             r = await pg.evaluate(f"(f => [{N}.fishClosed(f, '2026-12-15T20:00:00Z'), {N}.fishClosed(f, '2027-01-15T20:00:00Z')])", fish); check(f'{fish} closed Dec/Jan', r == [dec, jan], r)
         # --- lobster: CDFW's season runs from 6 PM on the Friday before the first Wednesday in October through the first Wednesday after March 15
