@@ -102,10 +102,12 @@ export class Crew {
       }
       if (!b.mtok) { await this.s.put('meta', { auth: b.auth, created: t, n: 0 }); return json({ ok: true }, 201); }   // the old kind
       const mid = rid();
+      await this.s.setAlarm(t + DAY);
       await this.s.put({ meta: { auth: b.auth, created: t, n: 0, v: 2, lead: mid, mn: 1, rev: 1 }, ['m:' + mid]: { mid, h: b.mtok, ts: t, name: b.name }, ['h:' + b.mtok]: mid });
       return json({ ok: true, mid }, 201);
     }
     if (!meta) return json({ error: 'not allowed' }, 401);
+    if (!(await this.s.getAlarm())) await this.s.setAlarm(t + DAY);   // v0.18.4: the daily sweep (alarm, below), for groups made before it
     const auth = req.headers.get('X-Auth') || '', me = HEX64.test(auth) ? (await this.s.get('h:' + auth)) || null : null;
     const invite = !!auth && auth === meta.auth, lead = !!me && meta.lead === me, rev = meta.rev || 0;
     if (me) { const rec = await this.s.get('m:' + me); if (rec && t - (rec.seen || rec.ts) >= DAY) await this.s.put('m:' + me, { ...rec, seen: t }); }   // to the day, no finer
@@ -193,10 +195,20 @@ export class Crew {
     }
     return json({ error: 'not found' }, 404);
   }
-  async trim(t, meta) {   // posts older than 30 days go, and the oldest go past 2,000
+  // v0.18.4: once a day, posts past 30 days go even when nobody posts again (they used to go only with the next post). It runs in
+  // the same line as requests, and keeps running only while the group has posts; the next request starts it again.
+  alarm() {
+    const run = this.q.then(async () => {
+      const t = now(), meta = await this.s.get('meta'); if (!meta) return;
+      await this.trim(t, meta, true); await this.s.put('meta', meta);
+      if ((await this.s.list({ prefix: 'p:', limit: 1 })).size) await this.s.setAlarm(t + DAY);
+    });
+    this.q = run.catch(() => {}); return run;
+  }
+  async trim(t, meta, sweep) {   // posts older than 30 days go, and the oldest go past 2,000
     const old = [...(await this.s.list({ prefix: 'p:', end: key(t - POST_DAYS * 864e5) })).entries()];
     let n = meta.n || 0;
-    const over = Math.max(0, n - old.length - MAX_POSTS + 1);
+    const over = Math.max(0, n - old.length - MAX_POSTS + (sweep ? 0 : 1));   // + 1: room for the post on its way in
     if (over) old.push(...(await this.s.list({ prefix: 'p:', start: key(t - POST_DAYS * 864e5), limit: over })).entries());
     for (let i = 0; i < old.length; i += 64) {
       const batch = old.slice(i, i + 64); await this.s.delete(batch.flatMap(([k, v]) => [k, 'ix:' + v.id])); n -= batch.length;

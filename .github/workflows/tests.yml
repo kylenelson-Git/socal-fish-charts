@@ -1,0 +1,37 @@
+# v0.18.4: the browser tests run on every push, against a local copy of the site. A red run here means a change broke
+# something users rely on: fix it before the next push. (The deploy's own gate is the smoke test in daily.yml.)
+name: Tests
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests
+  cancel-in-progress: true
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install the browser
+        run: |
+          pip install --quiet playwright==1.63.0
+          python3 -m playwright install --with-deps chromium > /dev/null
+      - name: Run the tests
+        run: |
+          python3 -m http.server 8796 -d web > /dev/null 2>&1 &
+          sleep 2
+          fail=0
+          for t in smoke.py test_v184_privacy.py test_v184.py test_plan_backup.py test_backup_roundtrip.py test_v083.py test_native_sim.py; do
+            echo "::group::$t"
+            if [ "$t" = smoke.py ]; then python3 tools/smoke.py web; else python3 "tools/$t" http://127.0.0.1:8796/; fi > "/tmp/$t.log" 2>&1; rc=$?
+            tail -5 "/tmp/$t.log"; echo "::endgroup::"
+            if [ $rc -ne 0 ] || grep -q "FAIL" "/tmp/$t.log"; then echo "::error::$t failed"; fail=1; fi
+          done
+          exit $fail

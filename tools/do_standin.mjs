@@ -13,6 +13,7 @@ export class Storage {   // the key-value calls the server uses, kept in sorted 
     return new Map(ks.slice(0, limit ?? ks.length).map(k => [k, structuredClone(this.m.get(k))]));
   }
   async setAlarm(t) { this.alarm = t; }
+  async getAlarm() { return this.alarm; }
 }
 export function namespace(Cls) {   // one object per name, each with its own storage. Requests overlap, as on Cloudflare: the object must line them up itself.
   const objs = new Map();
@@ -20,8 +21,8 @@ export function namespace(Cls) {   // one object per name, each with its own sto
     objs, idFromName: n => n,
     get: id => {
       if (!objs.has(id)) { const st = new Storage(); objs.set(id, { o: new Cls({ storage: st }, {}), st }); }
-      const { o } = objs.get(id);
-      return { fetch: (u, init) => o.fetch(new Request(u, init)) };
+      const { o, st } = objs.get(id);
+      return { fetch: (u, init) => o.fetch(new Request(u, init)), alarm: () => { st.alarm = null; return o.alarm && o.alarm(); } };   // alarm(): tests fire it by hand
     },
   };
 }

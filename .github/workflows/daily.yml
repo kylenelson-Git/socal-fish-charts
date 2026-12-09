@@ -133,6 +133,7 @@ jobs:
       # the original. Any problem: the code goes out as written.
       - name: Minify the app's code
         run: |
+          for f in web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js web/sw.js; do node --check "$f" || { echo "::error::$f doesn't parse: nothing deploys until it's fixed"; exit 1; }; done   # v0.18.4: a broken file stops the deploy
           rm -rf /tmp/min && mkdir -p /tmp/min && ok=1
           if ! npx --yes esbuild@0.25.0 web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js --minify-whitespace --minify-syntax --outdir=/tmp/min --log-level=warning; then ok=0; fi
           if [ "$ok" = 1 ] && ! npx --yes esbuild@0.25.0 web/app.css --minify --outfile=/tmp/min/app.css --log-level=warning; then ok=0; fi
@@ -140,6 +141,13 @@ jobs:
           if [ "$ok" = 1 ] && [ -s /tmp/min/app.js ] && [ -s /tmp/min/app.css ]; then
             wc -c web/app.js web/app.css; cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css
           else echo "::warning::Minifying didn't work this time: the code goes out as written"; fi
+      # v0.18.4: the app as built must load with no script errors, with every outside request blocked; if not, nothing deploys
+      # and the live site keeps the last good build
+      - name: Smoke test the build
+        run: |
+          pip install --quiet playwright==1.63.0
+          python3 -m playwright install --with-deps chromium > /dev/null
+          python3 tools/smoke.py web
       - name: Is GitHub Pages on?
         id: pages
         env:

@@ -59,6 +59,13 @@ r = await call('POST', `/v1/crews/${id}/posts`, { body: { ct: b64u(40), iv: b64u
 const left = [...env.CREW.objs.get(id).st.m.keys()].filter(k => k.startsWith('p:')).length;
 check('30-day expiry', r.status === 201 && left === 1, { status: r.status, left });
 r = await call('GET', `/v1/crews/${id}/posts?since=0`, { token }); check('read after expiry', r.j.posts.length === 1, r.j.posts.length);
+// v0.18.4: a group that goes quiet loses its posts after 30 days too, by its daily alarm, with no new post
+{ const o = env.CREW.objs.get(id), al = o.st.alarm; check('sweep is scheduled', al != null, al);
+  clock += 31 * 864e5; await env.CREW.get(id).alarm();
+  const n = [...o.st.m.keys()].filter(k => k.startsWith('p:')).length, m2 = o.st.m.get('meta');
+  check('quiet group swept after 30 days', n === 0 && m2.n === 0 && o.st.m.has('meta'), { n, meta: m2 });
+  check('sweep stops when nothing is left', o.st.alarm == null, o.st.alarm);
+  r = await call('POST', `/v1/crews/${id}/posts`, { body: { ct: b64u(40), iv: b64u(12) }, token }); check('posting after a sweep', r.status === 201, r); }
 const meta = env.CREW.objs.get(id).st.m.get('meta');
 check('server keeps no key or text', meta && Object.keys(meta).sort().join() === 'auth,created,last,n' && meta.n === 1, meta);
 
