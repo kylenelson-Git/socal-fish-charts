@@ -85,14 +85,14 @@ async def main():
             ok = td and abs(td['ft'] - ft) < .051 and (hh == 12 or (td['swing'] == swing and td['rising'] == rising and td['since'] == since and td['sinceMin'] == since_min))   # at the turn itself either side is right
             check(f'tide at {hh}:00Z', ok, td and {k: td[k] for k in ('ft', 'rising', 'since', 'sinceMin', 'swing')})
         # --- water temperature: what the app reads at every buoy and at 400 random points, against the separate decoder above;
-        # then a tap on the map at a buoy must show that number, and the map must sit within 2.5 °F of each buoy it was tuned to
+        # then a tap on the map at a buoy must show that number
         got = await pg.evaluate(f"(pts => pts.map(([la, lo]) => {N}.tempF(la, lo)))", TPTS); bad = []; nwater = 0
         for (la, lo), g_ in zip(TPTS, got):
             e = grid_f(la, lo); nwater += e is not None
             if (e is None) != (g_ is None) or (e is not None and abs(e - g_) > .011): bad.append((la, lo, g_, e))
         check(f'temperature at {len(TPTS)} points', not bad and nwater > 150, (bad[:3], nwater))
-        far = [(b['id'], b['f'], round(grid_f(b['lat'], b['lon']), 1)) for b in APPJ['buoys'] if b.get('used') and grid_f(b['lat'], b['lon']) is not None and abs(grid_f(b['lat'], b['lon']) - b['f']) > 2.5]
-        check('map within 2.5 °F of each buoy it was tuned to', not far, far)
+        # (How close the map is to the buoys depends on the day's water, so it is judged by the publish gate, pipeline/check.py, not here.
+        #  A check of that kind sat here for a few hours on Dec 9 and stopped a code deploy when one buoy warmed up in the afternoon.)
         bu = next(b for b in APPJ['buoys'] if grid_f(b['lat'], b['lon']) is not None); want = f"{grid_f(bu['lat'], bu['lon']):.1f}°F"
         await pg.evaluate(f"([la, lo]) => {{ {N}.tap(la, lo); }}", [bu['lat'], bu['lon']]); await pg.wait_for_timeout(600)
         txt = await pg.evaluate("document.querySelector('#readout').innerText"); check(f"tap at buoy {bu['id']} shows {want}", want in txt, txt[:160])

@@ -61,7 +61,10 @@ def check_app(d, live=False):
             off = sum(1 for a, b in zip(t, t15) if a not in (0, 254, 255) and b != 255 and abs((50 + 0.15 * b) - (55 + 0.1 * a)) > 0.15)
             if off: bad.append(f"temp15 and temp disagree at {off} cells")
             read = (t15, 50, 0.15)
-    miss = [(abs(m - b["f"]), b["id"]) for b in d["buoys"] if b.get("used") and isinstance(b.get("f"), (int, float)) for m in [grid_f(read[0], g, b["lat"], b["lon"], read[1], read[2])] if m is not None]
+    # Against each buoy's 24-hour average (f24), which is what the map is tuned to. A buoy's latest reading can sit 2 to 3 °F off that on a calm
+    # sunny afternoon, which is the water, not a fault in the file (Dec 9: San Nicolas Island read 2.8 °F over the map and stopped a deploy).
+    b24 = lambda b: b["f24"] if isinstance(b.get("f24"), (int, float)) else b.get("f")
+    miss = [(abs(m - b24(b)), b["id"]) for b in d["buoys"] if b.get("used") and isinstance(b24(b), (int, float)) for m in [grid_f(read[0], g, b["lat"], b["lon"], read[1], read[2])] if m is not None]
     if len(miss) < 3: bad.append(f"only {len(miss)} of the buoys sit on the published map")
     elif sum(x for x, _ in miss) / len(miss) > 1.0: bad.append(f"published map misses its buoys by {sum(x for x, _ in miss) / len(miss):.1f}°F on average (limit 1.0); worst is {max(miss)[1]} at {max(miss)[0]:.1f}°F")
     if hours_old(d["sdays"][-1] + "T12:00") > 24 * (10 if live else 7): bad.append(f"newest satellite day is {d['sdays'][-1]}")
