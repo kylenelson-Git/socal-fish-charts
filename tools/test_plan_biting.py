@@ -23,9 +23,9 @@ def landings(day0, half=None, stale=0):   # day0: the newest report day (a date)
     rest = [(1, 'hm', '1/2 Day Twilight', 18, [['Lobster', 44, 0, '']]),
             (1, 'hm', '3/4 Day', 36, [['Yellowfin tuna', 240, 0, ''], ['Skipjack', 166, 0, '']]), (0, 'hm', '3/4 Day', 31, [['Yellowfin tuna', 203, 0, ''], ['Skipjack', 147, 0, '']]),
             (2, 'hm', '3/4 Day', 21, [['Skipjack', 38, 0, ''], ['Yellowfin tuna', 6, 0, '']]),
-            (2, 'hm', 'Overnight', 17, [['Skipjack', 50, 0, ''], ['Yellowfin tuna', 50, 0, '']]), (1, 'hm', '1.5 Day', 21, [['Yellowtail', 55, 0, ''], ['Skipjack', 5, 0, ''], ['Yellowfin tuna', 1, 0, '']]),
+            (2, 'hm', 'Overnight', 17, [['Skipjack', 50, 0, ''], ['Yellowfin tuna', 50, 0, '']]), (1, 'hm', '1.5 Day', 21, [['Yellowtail', 140, 0, ''], ['Skipjack', 5, 0, ''], ['Yellowfin tuna', 1, 0, '']]),
             (0, 'dw', '1/2 Day AM', 50, [['Calico bass', 13, 100, ''], ['Whitefish', 7, 0, ''], ['Sheephead', 7, 0, '']]),
-            (1, 'dw', '3/4 Day', 80, [['Calico bass', 22, 282, ''], ['Whitefish', 160, 0, '']])]
+            (1, 'dw', '3/4 Day', 80, [['Calico bass', 22, 282, ''], ['Whitefish', 207, 0, ''], ['Sculpin', 140, 0, '']])]
     return {'v': 1, 'built': day0.isoformat() + 'T19:15:02+00:00', 'source': 'Fish Reports Network', 'note': 'test', 'srcs': [{'id': 'sd', 'name': 'SanDiegoFishReports.com', 'url': 'https://www.sandiegofishreports.com/'}],
             'ports': [{'id': 'pl', 'n': 'Point Loma', 'lat': 32.7228, 'lon': -117.2278}, {'id': 'mb', 'n': 'Mission Bay', 'lat': 32.7643, 'lon': -117.2343}, {'id': 'dp', 'n': 'Dana Point', 'lat': 33.4595, 'lon': -117.6981}],
             'landings': [{'id': 'hm', 'n': 'H&M Landing', 'port': 'pl', 'city': 'San Diego', 'url': 'https://example.com/', 'src': 'sd'}, {'id': 'sf', 'n': 'Seaforth', 'port': 'mb', 'city': 'San Diego', 'url': 'https://example.com/', 'src': 'sd'},
@@ -70,11 +70,18 @@ async def main():
         P2, txt2 = await plan(pg, 'Mission Bay', 'best', '40')
         check('full day: yellowfin, with skipjack named alongside', P2 and P2['pick'] == 'Yellowfin tuna' and P2['bite']['cls'] == 'mid' and (P2.get('with') or '').lower() == 'skipjack' and 'with skipjack' in txt2.lower() and '449 yellowfin' in txt2, P2 and (P2['pick'], P2.get('with'), txt2[:200]))
         P3, txt3 = await plan(pg, 'Mission Bay', 'best', '70')
-        check('offshore: from the overnight boats', P3 and P3['pick'] in ('Yellowtail', 'Yellowfin tuna') and P3['bite']['cls'] == 'long' and P3['bite']['anglers'] == 38, P3 and (P3['pick'], P3.get('bite')))
+        check('offshore: from the overnight boats', P3 and P3['pick'] == 'Yellowtail' and P3['bite']['cls'] == 'long' and P3['bite']['anglers'] == 38, P3 and (P3['pick'], P3.get('bite')))
         P4, txt4 = await plan(pg, 'Dana Point Harbor', 'best', '15')
         check('another harbor uses its own landing', P4 and P4['pick'] == 'Calico bass' and P4['bite']['anglers'] == 50 and '13 calico bass' in txt4, P4 and (P4['pick'], P4.get('bite')))
-        P5, txt5 = await plan(pg, 'Dana Point Harbor', 'best', '40')   # "with" is for fish that school together (yellowfin and skipjack), not for kelp fish and deep-rock fish off the same boat
-        check('a kelp fish is not paired with a deep-rock fish', P5 and P5['pick'] == 'Calico bass' and not P5.get('with') and 'with whitefish' not in txt5.split('\n')[0].lower() and 'whitefish 160' in txt5, P5 and (P5['pick'], P5.get('with'), txt5[:300]))
+        # Kyle, Dec 9: a released fish counts half. Dana Point's 3/4-day boats kept 22 calico, released 282 and kept 207 whitefish: whitefish is the pick,
+        # the line still gives the real numbers, and a deep-rock fish isn't "paired" with anything ("with" is for fish that school together)
+        P5, txt5 = await plan(pg, 'Dana Point Harbor', 'best', '40')
+        check('released fish count half: whitefish over mostly-released calico', P5 and P5['pick'] == 'Whitefish' and not P5.get('with') and '207 whitefish' in txt5 and 'calico bass 22 (282 released)' in txt5, P5 and (P5['pick'], P5.get('with'), txt5[:420]))
+        fl = await pg.evaluate("sfcT.num.fish()"); rs = await pg.evaluate("[sfcT.num.fishRule('Sculpin', '2026-12-10T20:00:00Z'), sfcT.num.fishRule('Sculpin', '2027-02-10T20:00:00Z'), sfcT.num.fishRule('Skipjack', '2026-12-10T20:00:00Z')]")
+        check('sculpin and skipjack are in the fish list, with CDFW\'s rules', 'Sculpin' in fl and 'Skipjack' in fl and rs[0] and '5 sculpin' in rs[0] and 'no size limit' in rs[0] and 'all depths' in rs[0] and '2027' not in rs[0] and 'check CDFW' in rs[1] and rs[2] and 'no limit' in rs[2].lower(), rs)
+        Ps, txts = await plan(pg, 'Mission Bay', 'Sculpin', '15'); Pk, txtk = await plan(pg, 'Point Loma', 'Skipjack', '40')
+        check('sculpin can be planned: counts, a place, how to fish it', Ps and Ps['pick'] == 'Sculpin' and len(Ps['spots']) > 0 and '23 sculpin' in txts and 'How to fish it' in txts and 'squid' in txts.lower(), txts[:300])
+        check('skipjack can be planned, offshore only', Pk and Pk['pick'] == 'Skipjack' and len(Pk['spots']) > 0 and '351 skipjack' in txtk and not await pg.evaluate("sfcT.plan.fits('Skipjack', 32.70, -117.26, 'Point Loma kelp')"), txtk[:300])
         far = [s for s in (P3 or {}).get('spots', []) if s['nm'] >= 25]
         check('offshore: counts from overnight boats put a long run first, when there is one', P3 and (not far or P3['spots'][0]['nm'] >= 25), P3 and [(s['n'], round(s['nm'], 1)) for s in P3['spots']])
         Pc, txtc = await plan(pg, 'Mission Bay', 'Sheephead', '15')

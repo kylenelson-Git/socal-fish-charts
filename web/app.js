@@ -1224,6 +1224,8 @@ const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
   bonefish: 'CDFW has no bonefish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   striper: 'CDFW, south of Point Conception: 2 striped bass, no minimum size (18 in minimum north of it), open all year.',
   whitefish: 'CDFW: 10 ocean whitefish within the 20-fish general bag, no size limit, open all year at all depths.',
+  sculpin: 'CDFW, south of Point Conception: 5 sculpin (California scorpionfish), no size limit, open all year at all depths. Fillets must keep all of their skin.',   // CDFW Southern Region page and 14 CCR 28.54, checked Dec 9, 2026
+  skipjack: 'CDFW: no limit on skipjack tuna, and no size limit.',   // 14 CCR 28.38(c) and 27.60(b), checked Dec 9, 2026
   trigger: 'CDFW has no triggerfish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
   barracuda: 'CDFW: 10 barracuda within the 20-fish general bag; 28 in minimum (17 in alternate length).',
   opah: 'CDFW has no opah rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
@@ -2581,6 +2583,8 @@ const HOW = {
   "Bocaccio": "Shrimp flies or a dropper loop with squid strips over rocky bottom, often suspended a little off it.",
   "Lingcod": "Heavy swimbaits or jigs worked close to the rocks; a live sanddab or small fish on the bottom.",
   "Whitefish": "Squid strips on a dropper loop near rocky bottom and kelp edges.",
+  "Sculpin": "Squid strips on a dropper loop, fished right on the bottom over rock and rubble. The spines are venomous: don’t grab one bare-handed.",
+  "Skipjack": "Troll small feathers and cedar plugs around the yellowfin; small chrome jigs or a fly-lined sardine on the stop. Bleed and ice them right away.",
   "Bonito": "Small iron or Krocodile spoons cast and cranked fast; trolled feathers; fly-lined anchovy.",
   "Barracuda": "Small iron (Salas 6X Jr.) cast and cranked fast; trolled feathers or Rapalas; fly-lined anchovy.",
   "Black sea bass": "Keeping one is illegal in California; if one takes a heavy bottom bait, release it quickly and carefully.",
@@ -2612,6 +2616,8 @@ const FISH = {
   'Bocaccio': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|pinnacle|fathom|canyon|wreck|platform|high spot/i, min: 150, max: 1000, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => bocRule(d), closed: d => gfClosed(d), closedTxt: GF_CLOSED },
   'Lingcod': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|fathom|canyon|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => lingRule(d), closed: d => gfClosed(d), closedTxt: GF_CLOSED },
   'Whitefish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|fathom|high spot/i, min: 60, max: 400, rule: () => REG.whitefish },
+  // v0.19.0: in the boats' counts every week, so the Plan can pick it. The rule is 2026's; CDFW hadn't posted 2027's when it was checked
+  'Sculpin': { t: null, m: [1, 12], hab: /reef|rock|wreck|pipe|bank|ridge|rubble|high spot/i, min: 40, max: 600, rule: d => inSeason2026(d) ? REG.sculpin : `${REG.sculpin} That’s the 2026 rule: check CDFW for 2027.` },
   'Bonito': { t: [62, 70], m: [5, 11], pel: 1 },
   'Barracuda': { near: 12, t: [62, 72], m: [4, 9], pel: 1, max: 250, rule: () => REG.barracuda },
   // rare: never the "best bet" unless it's in their own log; closed: always, for the two that can't be kept
@@ -2625,6 +2631,7 @@ const FISH = {
   'Opah': { off: 10, t: [60, 68], m: [5, 11], pel: 1, min: 600, rare: 1, rule: () => REG.opah },
   'Bluefin tuna': { off: 8, t: [60, 68], m: [5, 12], pel: 1, min: 600 },
   'Yellowfin tuna': { off: 8, t: [68, 76], m: [7, 11], pel: 1, min: 600 },
+  'Skipjack': { off: 8, t: [68, 78], m: [7, 11], pel: 1, min: 600, rule: () => REG.skipjack },   // v0.19.0: comes in with the yellowfin
   'Albacore': { off: 20, t: [61, 66], m: [7, 10], pel: 1, min: 600 },
   'Dorado': { off: 5, t: [70, 78], m: [7, 10], pel: 1, min: 300 },
   // daytime deep-drop: bait at 650-1,200 ft over the slopes of banks, ridges, seamounts and canyons (CDFW 2022: catches July-December, peak September)
@@ -2863,7 +2870,7 @@ function biteFor(port, range) {   // { cls, fell, ports, days, trips, anglers, l
   for (const cls of want) {
     const tr = mine.filter(t => t.d >= since && BITE_CLS[cls].test(t.t)), anglers = tr.reduce((n, t) => n + t.a, 0); if (anglers < 10) continue;
     const by = new Map(); for (const t of tr) for (const [n, k, r] of t.f) { const o = by.get(n) || { n, kept: 0, rel: 0 }; o.kept += k; o.rel += r; by.set(n, o); }
-    const list = [...by.values()].map(o => ({ ...o, per: (o.kept + o.rel) / anglers })).sort((a, b) => b.kept + b.rel - (a.kept + a.rel));
+    const list = [...by.values()].map(o => { const w = o.kept + o.rel * .5; return { ...o, w, per: w / anglers }; }).sort((a, b) => b.w - a.w);   // a released fish counts half (Kyle, Dec 9): it shows a bite, but fish that came home count for more
     const ports = [...new Set(tr.map(t => landOf(t).port))].map(id => (near.find(p => p.id === id) || {}).n).filter(Boolean);
     return { cls, fell: cls !== want[0], ports, days: [...new Set(tr.map(t => t.d))].sort(), trips: tr.length, anglers, list };
   }
@@ -2873,7 +2880,7 @@ function biteTxt(b, pick) {   // "Half-day boats from Mission Bay and Point Loma
   const a = lab(b.days[0]), z = lab(b.days[b.days.length - 1]), days = a === z ? a : a.split(' ')[0] === z.split(' ')[0] ? `${a}–${z.split(' ')[1]}` : `${a}–${z}`;
   const top = b.list.find(x => x.n === pick), who = nOf(b.anglers, 'angler');
   const lead = top && top.kept + top.rel ? `${who} ${top.kept ? `kept ${top.kept} ${pick.toLowerCase()}${top.rel ? ` and released ${top.rel}` : ''}` : `released ${top.rel} ${pick.toLowerCase()}`}` : `${who}, and no ${pick.toLowerCase()} in the counts`;
-  const also = b.list.filter(x => x.n !== pick && x.kept + x.rel > 0).slice(0, 3).map(x => `${x.n.toLowerCase()} ${x.kept + x.rel}`).join(', ');
+  const also = b.list.filter(x => x.n !== pick && x.kept + x.rel > 0).slice(0, 3).map(x => `${x.n.toLowerCase()} ${x.kept ? `${x.kept}${x.rel ? ` (${x.rel} released)` : ''}` : `${x.rel} released`}`).join(', ');
   return `${b.fell ? 'No counts from longer trips in the last three days, so these are the shorter boats’. ' : ''}${BITE_BOATS[b.cls]} from ${b.ports.join(' and ')}, ${days}: ${lead}.${also ? ` Also ${also}.` : ''}`;
 }
 const BITE_NONE = { old: (p, b) => `No recent counts: the newest from the landings near ${p.n} are ${b.ageD} days old.`, noplace: () => 'No recent counts that fit: none of the fish the boats are catching has a place within range today.' };
@@ -2881,7 +2888,7 @@ const BITE_NONE = { old: (p, b) => `No recent counts: the newest from the landin
 const LURE = { 'Calico bass': 'swimbaits on a leadhead and surface iron work without it.', 'Sand bass': 'swimbaits and grubs on a leadhead work without it.', 'Yellowtail': 'surface iron and yo-yo iron work without it.',
   'Yellowfin tuna': 'troll feathers and cedar plugs, and throw poppers on breaking fish.', 'Bluefin tuna': 'troll, and throw poppers or sinker jigs on breaking fish.', 'Albacore': 'troll feathers and cedar plugs.',
   'Dorado': 'troll feathers past the kelp paddies and throw small jigs.', 'Halibut': 'drag swimbaits or plastics along the bottom.', 'White seabass': 'yo-yo iron and big swimbaits; the tackle shop has fresh-dead squid.',
-  'Bonito': 'small jigs, feathers and spoons work without it.', 'Barracuda': 'chrome jigs and surface iron work without it.', 'Spotted bay bass': 'plastics are the usual way anyway.' };
+  'Bonito': 'small jigs, feathers and spoons work without it.', 'Sculpin': 'cut squid from the tackle shop is the usual bait anyway.', 'Skipjack': 'they come on trolled feathers more than on bait.', 'Whitefish': 'cut squid from the tackle shop is the usual bait anyway.', 'Barracuda': 'chrome jigs and surface iron work without it.', 'Spotted bay bass': 'plastics are the usual way anyway.' };
 function planBackups(ctx, all, main, ctxFor) {
   if (!main) return [];
   const apart = s => nmBetween(s.ll, main.ll) >= 1.5, suits = (F, s) => s.brk || s.mine || !F.hab || F.hab.test(s.txt || '');   // a place that's merely in range isn't a backup: the bottom has to suit the fish
@@ -2944,7 +2951,7 @@ async function makePlan() {
       return { n: x.n, sc: x.per * (.6 + .4 * Math.max(0, 1 - off / 4)) * (1 + Math.min(.1, c.log.length * .01)) }; }).filter(Boolean).sort((a, b) => b.sc - a.sc);
     if (cand.length) { pick = cand[0].n; alts = cand.slice(1, 3).map(x => x.n);
       const top = bite.list.find(x => x.n === pick), mixes = n => FISH[n] ? !!FISH[n].pel : /skipjack|bonito|tuna|dorado/i.test(n),   // named together only when they school together: yellowfin with skipjack, not calico with whitefish
-        nx = FISH[pick].pel && bite.list.find(x => x.n !== pick && mixes(x.n) && x.kept > 0 && !shut(x.n) && x.kept + x.rel >= .5 * (top.kept + top.rel)); if (nx) withFish = nx.n; }
+        nx = FISH[pick].pel && bite.list.find(x => x.n !== pick && mixes(x.n) && x.kept > 0 && !shut(x.n) && x.w >= .5 * top.w); if (nx) withFish = nx.n; }
     else biteWhy = 'noplace';
   }
   if (fishSel === 'best' && pick === 'best') {   // no counts to go by: every fish in season, scored at its best spot within range; fish they log often get a small nudge
@@ -3838,7 +3845,7 @@ if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedu
 }
 const SPECIES = ['Yellowtail', 'Calico bass', 'Sand bass', 'Spotted bay bass', 'White seabass', 'Halibut', 'Sheephead', 'Rockfish', 'Vermilion rockfish', 'Bocaccio', 'Lingcod',
   'Sculpin', 'Whitefish', 'Triggerfish', 'Bonito', 'Barracuda', 'Black sea bass', 'Bonefish', 'Striped bass',
-  'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Dorado', 'Striped marlin', 'Swordfish', 'Opah', 'Wahoo', 'Chinook salmon', 'Coho salmon', 'Lobster'];
+  'Bluefin tuna', 'Yellowfin tuna', 'Skipjack', 'Albacore', 'Dorado', 'Striped marlin', 'Swordfish', 'Opah', 'Wahoo', 'Chinook salmon', 'Coho salmon', 'Lobster'];
 // a typed fish that matches a known one (any capitalization) becomes that one, so "bonito" and "Bonito" count together in Patterns
 const canonSpecies = v => { const t = String(v || '').trim().replace(/\s+/g, ' ').slice(0, 40); if (!t) return '';
   return [...SPECIES, ...store.get('logSpecies', [])].find(s => s.toLowerCase() === t.toLowerCase()) || t.charAt(0).toUpperCase() + t.slice(1); };
