@@ -5979,7 +5979,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, 
   temp: (la, lo) => (temp ? temp(la, lo) : null), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
   get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
-  num: { curDesc, ftText, sunTimes, inRing, inSeason2026, lobsterRule, tideAt, planWeather, depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
+  num: { curDesc, ftText, sunTimes, inRing, inSeason2026, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
 })();

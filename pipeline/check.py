@@ -24,6 +24,17 @@ def raw(s, prefix):
     return base64.b64decode(s[len(prefix):])
 
 
+def grid_f(t, g, lat, lon):
+    """°F at a point of the published t8 grid, read the way the app reads it: four nearest cells, blanks left out."""
+    x, y = (lon - g["lon0"]) / g["res"], (lat - g["lat0"]) / g["res"]
+    if not (0 <= x <= g["nx"] - 1 and 0 <= y <= g["ny"] - 1): return None
+    i, j = int(x), int(y); fx, fy = x - i, y - j; i1, j1 = min(i + 1, g["nx"] - 1), min(j + 1, g["ny"] - 1); s = w = 0.0
+    for ii, jj, ww in ((i, j, (1 - fx) * (1 - fy)), (i1, j, fx * (1 - fy)), (i, j1, (1 - fx) * fy), (i1, j1, fx * fy)):
+        v = t[jj * g["nx"] + ii]
+        if v != 255 and ww > 0: s += (55 + 0.1 * v) * ww; w += ww
+    return s / w if w > 0.35 else None
+
+
 def check_app(d, live=False):
     bad = [f"missing {k}" for k in ("built", "grid", "temp", "range", "buoys", "stats", "headline", "sdays", "days", "land") if k not in d]
     if bad: return bad
@@ -38,6 +49,11 @@ def check_app(d, live=False):
     if used < 3: bad.append(f"only {used} buoys tuned the map")
     if not (0 < d["stats"].get("loo", 99) <= 1.5): bad.append(   # v0.18.4: was 3.0, which let a buoy stuck 8 °F high through (typical is about 0.5)
         f"accuracy check failed: {d['stats'].get('loo')}°F typical miss at buoys")
+    # v0.18.4: the published grid itself against its buoys. The check above trusts the model's own number; this one reads the file the way
+    # the app does, so a grid packed, shifted or flipped wrong on its way into the file is caught before anyone sees it.
+    miss = [(abs(m - b["f"]), b["id"]) for b in d["buoys"] if b.get("used") and isinstance(b.get("f"), (int, float)) for m in [grid_f(t, g, b["lat"], b["lon"])] if m is not None]
+    if len(miss) < 3: bad.append(f"only {len(miss)} of the buoys sit on the published map")
+    elif sum(x for x, _ in miss) / len(miss) > 1.0: bad.append(f"published map misses its buoys by {sum(x for x, _ in miss) / len(miss):.1f}°F on average (limit 1.0); worst is {max(miss)[1]} at {max(miss)[0]:.1f}°F")
     if hours_old(d["sdays"][-1] + "T12:00") > 24 * (10 if live else 7): bad.append(f"newest satellite day is {d['sdays'][-1]}")
     if not live and hours_old(d["built"]) > 6: bad.append(f"built {d['built']}, too old for a fresh build")
     return bad

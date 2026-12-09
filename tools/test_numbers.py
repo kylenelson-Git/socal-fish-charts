@@ -2,7 +2,7 @@
 fathom, published sunrise times, CDFW's lobster season rule, a cosine tide curve worked by hand, charted depths, and a
 second point-in-polygon written here in Python. If one of these fails, the app is showing a wrong number.
     python3 -m http.server 8796 -d web &   then   python3 tools/test_numbers.py http://127.0.0.1:8796/"""
-import asyncio, json, math, os, random, sys, datetime
+import asyncio, base64, json, math, os, random, sys, datetime
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -29,6 +29,17 @@ for a in AREAS:
     dy, dx = (la1 - la0) * .15 + .002, (lo1 - lo0) * .15 + .002
     for _ in range(14): PTS.append([round(random.uniform(la0 - dy, la1 + dy), 6), round(random.uniform(lo0 - dx, lo1 + dx), 6)])
 PTS += [[34.00547, -119.39481], [34.0237, -120.42919], [32.5, -118.0], [33.0, -119.9]]   # the two overlaps, and open water
+# --- water temperature: the published grid decoded here, separately from the app (one byte a cell, 55.0 °F plus a tenth per step, 255 blank)
+APPJ = json.load(open(os.path.join(ROOT, 'web', 'data', 'app.json'))); GR = APPJ['grid']; TB = base64.b64decode(APPJ['temp'].split(':', 1)[1])
+def grid_f(lat, lon):
+    x, y = (lon - GR['lon0']) / GR['res'], (lat - GR['lat0']) / GR['res']
+    if not (0 <= x <= GR['nx'] - 1 and 0 <= y <= GR['ny'] - 1): return None
+    i, j = int(x), int(y); fx, fy = x - i, y - j; i1, j1 = min(i + 1, GR['nx'] - 1), min(j + 1, GR['ny'] - 1); sm = w = 0.0
+    for ii, jj, ww in ((i, j, (1 - fx) * (1 - fy)), (i1, j, fx * (1 - fy)), (i, j1, (1 - fx) * fy), (i1, j1, fx * fy)):
+        v = TB[jj * GR['nx'] + ii]
+        if v != 255 and ww > 0: sm += (55 + 0.1 * v) * ww; w += ww
+    return sm / w if w > 0.35 else None
+random.seed(46086); TPTS = [[b['lat'], b['lon']] for b in APPJ['buoys']] + [[round(random.uniform(GR['lat0'], GR['lat0'] + GR['res'] * (GR['ny'] - 1)), 5), round(random.uniform(GR['lon0'], GR['lon0'] + GR['res'] * (GR['nx'] - 1)), 5)] for _ in range(400)]
 def iso(dt): return dt.strftime('%Y-%m-%d %H:%M')
 D0 = datetime.datetime(2026, 12, 10)
 TIDES = {"predictions": [{"t": iso(D0 + datetime.timedelta(hours=h)), "v": f"{v:.3f}", "type": t} for h, v, t in ((-6, 1.0, 'L'), (0, 5.0, 'H'), (6, 0.0, 'L'), (12, 6.0, 'H'), (18, 1.0, 'L'), (24, 5.0, 'H'), (30, 0.5, 'L'))]}
@@ -72,6 +83,18 @@ async def main():
             td = await pg.evaluate(f"(w => {N}.tideAt(32.72, -117.2, w))", when)
             ok = td and abs(td['ft'] - ft) < .051 and (hh == 12 or (td['swing'] == swing and td['rising'] == rising and td['since'] == since and td['sinceMin'] == since_min))   # at the turn itself either side is right
             check(f'tide at {hh}:00Z', ok, td and {k: td[k] for k in ('ft', 'rising', 'since', 'sinceMin', 'swing')})
+        # --- water temperature: what the app reads at every buoy and at 400 random points, against the separate decoder above;
+        # then a tap on the map at a buoy must show that number, and the map must sit within 2.5 °F of each buoy it was tuned to
+        got = await pg.evaluate(f"(pts => pts.map(([la, lo]) => {N}.tempF(la, lo)))", TPTS); bad = []; nwater = 0
+        for (la, lo), g_ in zip(TPTS, got):
+            e = grid_f(la, lo); nwater += e is not None
+            if (e is None) != (g_ is None) or (e is not None and abs(e - g_) > .011): bad.append((la, lo, g_, e))
+        check(f'temperature at {len(TPTS)} points', not bad and nwater > 150, (bad[:3], nwater))
+        far = [(b['id'], b['f'], round(grid_f(b['lat'], b['lon']), 1)) for b in APPJ['buoys'] if b.get('used') and grid_f(b['lat'], b['lon']) is not None and abs(grid_f(b['lat'], b['lon']) - b['f']) > 2.5]
+        check('map within 2.5 °F of each buoy it was tuned to', not far, far)
+        bu = next(b for b in APPJ['buoys'] if grid_f(b['lat'], b['lon']) is not None); want = f"{grid_f(bu['lat'], bu['lon']):.1f}°F"
+        await pg.evaluate(f"([la, lo]) => {{ {N}.tap(la, lo); }}", [bu['lat'], bu['lon']]); await pg.wait_for_timeout(600)
+        txt = await pg.evaluate("document.querySelector('#readout').innerText"); check(f"tap at buoy {bu['id']} shows {want}", want in txt, txt[:160])
         # --- reserves: the app's answer against the independent test, at 14 random points in and around each of the areas
         got = await pg.evaluate(f"(pts => pts.map(([la, lo]) => {N}.mpaAt(la, lo)))", PTS)
         bad = []
