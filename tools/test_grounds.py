@@ -22,7 +22,7 @@ def forecast(at_ms, t0, kn=6, wave=0.6):
     ser = lambda v: [[t0 + h * 3600000, 3600000, v] for h in range(80)]
     return {'at': at_ms, 'updated': '2026-12-09T18:00:00+00:00', 'wind': ser(kn * 1.852), 'gust': ser((kn + 2) * 1.852), 'dir': ser(270), 'wave': ser(wave), 'per': ser(12), 'swell': ser(0.5), 'swellDir': ser(280)}
 BAYS = {'Mission Bay': ('Mission Bay Channel', 'Quivira Basin', 'Mariners Basin', 'Hidden Anchorage', 'De Anza Cove', 'Mission Bay: Fiesta Bay'),
-        'Point Loma': ('Americas Cup Harbor and Shelter Island', 'North San Diego Bay, off Harbor Island', 'Glorietta Bay', 'Crown Cove', 'San Diego Bay: South Bay flats')}
+        'Point Loma': ('Americas Cup Harbor and Shelter Island', 'North San Diego Bay, off Harbor Island', 'Crown Cove', 'San Diego Bay: South Bay flats')}
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
@@ -50,9 +50,8 @@ async def main():
         # the approved list is in the app's data
         pg = await page([(32.838, -117.290)])   # kelp seen off La Jolla, between the two reserves; none anywhere else
         gl = await pg.evaluate("fetch('data/grounds.json').then(r => r.json()).then(g => g.grounds.map(x => [x.n, x.k]))")
-        check('the grounds are in the data: 4 kelp, 9 sand (4 added Dec 10), 10 bay', sorted(k for _, k in gl) == ['bay'] * 10 + ['kelp'] * 4 + ['sand'] * 9, gl)
-        held = await pg.evaluate("fetch('data/grounds.json').then(r => r.json()).then(g => g.grounds.filter(x => x.hold).map(x => x.n))")
-        check('five grounds are held for re-placing (review, Dec 10)', sorted(held) == sorted(['South of Point Loma', 'Zuñiga Shoal', 'North San Diego Bay, off Harbor Island', 'Glorietta Bay', 'Crown Cove']), held)
+        check('the grounds are in the data: 4 kelp, 8 sand (4 added Dec 10), 8 bay', sorted(k for _, k in gl) == ['bay'] * 8 + ['kelp'] * 4 + ['sand'] * 8, gl)
+        check('the three grounds the owner dropped on Dec 10 are gone', not {'South of Point Loma', 'North San Diego Bay, off Harbor Island', 'Glorietta Bay'} & {n for n, _ in gl}, gl)
         # kelp: offered where the satellite has seen it this season, and nowhere else
         C1, tc1 = await plan(pg, 'Mission Bay', 'Calico bass', '15')
         check('La Jolla kelp is offered for calico when the satellite has seen kelp there', 'La Jolla kelp' in names(C1) and 'kelp seen' in tc1, names(C1))
@@ -70,7 +69,7 @@ async def main():
         H1, th1 = await plan(pg, 'Mission Bay', 'Halibut', '15')
         check('halibut from Mission Bay: the sand off Mission Beach is offered, and no kelp bed', H1 and H1['spots'][0]['n'] == 'Off Mission Beach' and not any('kelp' in x['n'] for x in H1['spots']), names(H1))
         H2, _ = await plan(pg, 'Point Loma', 'Halibut', '5')
-        check('halibut from Point Loma, 5 nm: open-coast sand, never a held ground', 'Silver Strand' in names(H2) and not {'South of Point Loma', 'Zuñiga Shoal'} & set(names(H2)), names(H2))
+        check('halibut from Point Loma, 5 nm: open-coast sand, never a held ground', 'Silver Strand' in names(H2) and 'South of Point Loma' not in names(H2), names(H2))
         # the bay switch: this harbor's own bay only, no boat counts, wind only
         await pg.check('#planBay'); B1, tb1 = await plan(pg, 'Mission Bay', 'best', '15', calm={'wave': 1.0})
         check('in the bay from Mission Bay: halibut, at named places inside Mission Bay only', B1 and B1.get('bay') and B1['pick'] == 'Halibut' and B1['spots'] and all(s['n'] in BAYS['Mission Bay'] for s in B1['spots']) and all(n in BAYS['Mission Bay'] for n in names(B1)), (B1 and B1['pick'], names(B1)))

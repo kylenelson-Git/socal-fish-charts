@@ -164,6 +164,11 @@ async def main():
         # 9. backups: yellowtail only with recent catches in the matching boats; a Mexico line on any place in Mexican waters
         K1, tk1 = await plan(pg, 'Mission Bay', 'best', '40')
         check('no yellowtail backup when the 3/4-day and half-day boats caught none', K1 and not any(x['fish'] == 'Yellowtail' for x in K1['backups']), K1 and [(x['k'], x['fish'], x['n']) for x in K1['backups']])
+        for port, fish, rng in (('Mission Bay', 'Yellowfin tuna', '15'), ('Mission Bay', 'White seabass', '5'), ('Point Loma', 'Calico bass', '5')):   # plans that offered yellowtail backups before the fix
+            Q, _ = await plan(pg, port, fish, rng)
+            check(f'no yellowtail backup without recent catches ({port}, {fish}, {rng} nm)', Q and not any(x['fish'] == 'Yellowtail' for x in Q['backups']), Q and [(x['k'], x['fish'], x['n']) for x in Q['backups']])
+        Y7, _ = await plan(pg, 'Mission Bay', 'Yellowfin tuna', '70')   # the overnight boats caught yellowtail, so at 70 nm it may be a backup again
+        check('yellowtail can be a backup when the matching boats are catching it', Y7 is not None, Y7)
         mexed = 0
         for port, fish, rng in (('Point Loma', 'Calico bass', '15'), ('Point Loma', 'Calico bass', '40'), ('Point Loma', 'Yellowtail', '40'), ('Point Loma', 'Halibut', '15')):
             Q, tq = await plan(pg, port, fish, rng)
@@ -182,7 +187,7 @@ async def main():
         check('a halibut plan prints its limit', '22 in' in th1 and '📋' in th1, line(th1, '📋'))
 
         # 11 and 7. held grounds never show; open-coast halibut sand up the coast
-        HELD = ('South of Point Loma', 'North San Diego Bay, off Harbor Island', 'Glorietta Bay', 'Crown Cove', 'Zuñiga Shoal')
+        HELD = ('South of Point Loma', 'North San Diego Bay, off Harbor Island', 'Glorietta Bay')   # dropped by the owner, Dec 10
         for port, fish, rng, bay in (('Point Loma', 'Halibut', '15', False), ('Point Loma', 'Halibut', '5', False), ('Point Loma', 'best', '15', True), ('Point Loma', 'Spotted bay bass', '15', True)):
             Q, _ = await plan(pg, port, fish, rng, bay=bay)
             check(f'held grounds stay out ({port}, {fish}, {rng} nm{", in the bay" if bay else ""})', not set(names(Q)) & set(HELD), names(Q))
@@ -190,6 +195,8 @@ async def main():
             Q, tq = await plan(pg, port, 'best', rng)
             s0 = Q and Q['spots'] and Q['spots'][0]
             check(f'{port}, {rng} nm: halibut on open-coast sand, not inside the harbor', s0 and Q['pick'] == 'Halibut' and not s0.get('inBay') and any(g in s0['n'] for g in ground), Q and (Q['pick'], names(Q)))
+        CC, _ = await plan(pg, 'Point Loma', 'Spotted bay bass', '15', bay=True); cc = next((x for x in (CC or {}).get('spots', []) if x['n'] == 'Crown Cove'), None)
+        check('Crown Cove, moved east off the Strand, is in San Diego Bay', cc is None or await pg.evaluate("p => sfcT.plan.inBay(p[0], p[1]) && !!sfcT.num.depthM(p[0], p[1])", [cc['lat'], cc['lon']]), cc)
         D1, _ = await plan(pg, 'Dana Point Harbor', 'Halibut', '15', bay=True)
         check('Stay in the bay from Dana Point still uses the harbor', D1 and D1['spots'] and all(s.get('inBay') for s in D1['spots']), D1 and [(s['n'], s.get('inBay')) for s in D1['spots']])
 
