@@ -6,13 +6,14 @@
 // new-crew limit per address, CORS on every answer. v2: members with their own tokens, the maker leads, only the leader removes
 // people (which replaces the invite) or hands over the lead, the leader deletes any post, leaving passes the lead on, and a group of
 // the old kind reads with its invite until a member takes the lead.
-import worker, { Crew, Gate } from '../server/src/index.js';
+import worker, { Crew, Gate, Keys } from '../server/src/index.js';
+import { encryptPush, okEndpoint } from '../server/src/push.js';
 import { namespace } from './do_standin.mjs';
 
 let fails = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' ' + JSON.stringify(detail)}`); if (!ok) fails++; };
 
-const env = { CREW: namespace(Crew), GATE: namespace(Gate) };
+const env = {}; Object.assign(env, { CREW: namespace(Crew, env), GATE: namespace(Gate, env), KEYS: namespace(Keys, env) });
 const call = async (method, path, { body, token, del, ip = '203.0.113.7' } = {}) => {
   const headers = { 'CF-Connecting-IP': ip }; if (token) headers.Authorization = 'Bearer ' + token; if (del) headers['X-Delete-Token'] = del;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -155,7 +156,7 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
   r = await call('POST', '/v1/crews', { body: { id: id4, auth: await sha(inv4), mtok: await sha(ma), name: box() } }); const midA = r.j.mid;
   r = await call('POST', `/v1/crews/${id4}/join`, { body: { mtok: await sha(mb), name: box() }, token: inv4 }); const midB = r.j.mid;
   r = await call('POST', `/v1/crews/${id4}/join`, { body: { mtok: await sha(mc), name: box() }, token: inv4 }); const midC = r.j.mid;
-  r = await call('GET', '/v1/health'); check('live: health says v3', r.j.v === 3, r);
+  r = await call('GET', '/v1/health'); check('live: health says v3 or later', r.j.v >= 3, r);
   r = await call('GET', `/v1/crews/${id4}/live`, { token: mb }); check('live: nobody sharing yet', r.status === 200 && r.j.live.length === 0, r);
   const pa = box(); clock += 1000;
   r = await call('POST', `/v1/crews/${id4}/live`, { body: pa, token: ma }); check('live: a member shares a scrambled position', r.status === 200 && r.j.ok, r);
@@ -181,6 +182,154 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
   r = await call('GET', `/v1/crews/${id4}/posts?since=0`, { token: mb }); check('live: and the count says none', r.j.live === 0, r);
   r = await call('POST', `/v1/crews/${id4}/live`, { body: box(), token: mb }); clock += 1000;
   r = await call('DELETE', `/v1/crews/${id4}/members/me`, { token: mb }); r = await call('GET', `/v1/crews/${id4}/live`, { token: ma }); check('live: leaving drops it', r.j.live.length === 0, r); }
+
+// ---- v4 (app v0.23): chat (members only, scrambled, apart from the posts, 14 days) and notifications (Web Push) ----
+{
+  const subtle = crypto.subtle, te = new TextEncoder(), td = new TextDecoder();
+  const cat = (...as) => { const o = new Uint8Array(as.reduce((n, a) => n + a.length, 0)); let i = 0; for (const a of as) { o.set(a, i); i += a.length; } return o; };
+  const unb = s => new Uint8Array(Buffer.from(s, 'base64url')), enc = a => Buffer.from(a).toString('base64url');
+  const hk = async (salt, ikm, info, n) => new Uint8Array(await subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, await subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']), n * 8));
+  // the receiving phone's side of RFC 8291, written here from the standard: open a push with the phone's own private key
+  async function openPush(body, priv, pub, auth) {
+    const salt = body.slice(0, 16), idlen = body[20], asPub = body.slice(21, 21 + idlen), ct = body.slice(21 + idlen);
+    const ecdh = new Uint8Array(await subtle.deriveBits({ name: 'ECDH', public: await subtle.importKey('raw', asPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []) }, priv, 256));
+    const ikm = await hk(auth, ecdh, cat(te.encode('WebPush: info\0'), pub, asPub), 32);
+    const cek = await hk(salt, ikm, te.encode('Content-Encoding: aes128gcm\0'), 16), nonce = await hk(salt, ikm, te.encode('Content-Encoding: nonce\0'), 12);
+    const pt = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: nonce }, await subtle.importKey('raw', cek, 'AES-GCM', false, ['decrypt']), ct));
+    let i = pt.length - 1; while (i >= 0 && pt[i] === 0) i--; if (pt[i] !== 2) throw new Error('bad padding'); return { rs: new DataView(body.buffer, body.byteOffset + 16, 4).getUint32(0), pt: pt.slice(0, i) };
+  }
+  const ecJwk = (d, pubRaw) => ({ kty: 'EC', crv: 'P-256', ...(d ? { d } : {}), x: enc(pubRaw.slice(1, 33)), y: enc(pubRaw.slice(33)) });
+  // RFC 8291's own worked example (section 5, appendix A): the server's encryption has to give exactly the standard's bytes
+  { const asPub = unb('BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8');
+    const uaPub = unb('BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4'), auth = 'BTBZMqHH6r4Tts7J_aSIgg';
+    const as = { privateKey: await subtle.importKey('jwk', ecJwk('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw', asPub), { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']),
+      publicKey: await subtle.importKey('raw', asPub, { name: 'ECDH', namedCurve: 'P-256' }, true, []) };
+    const got = await encryptPush({ p: enc(uaPub), a: auth }, unb('V2hlbiBJIGdyb3cgdXAsIEkgd2FudCB0byBiZSBhIHdhdGVybWVsb24'), { salt: unb('DGv6ra1nlYgDCS1FRnbzlw'), as });
+    const want = cat(unb('DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8'), unb('8pfeW0KbunFT06SuDKoJH9Ql87S1QUrdirN6GcG7sFz1y1sqLgVi1VhjVkHsUoEsbI_0LpXMuGvnzQ'));
+    check('push: encryption gives RFC 8291’s worked example, byte for byte', Buffer.compare(Buffer.from(got), Buffer.from(want)) === 0, enc(got));
+    const uaPriv = await subtle.importKey('jwk', ecJwk('q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94', uaPub), { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+    const o = await openPush(want, uaPriv, uaPub, unb(auth));
+    check('push: the test’s phone side opens the RFC’s example', td.decode(o.pt) === 'When I grow up, I want to be a watermelon' && o.rs === 4096, td.decode(o.pt)); }
+  // where a push address may point
+  check('push: addresses only at the push services', okEndpoint('https://fcm.googleapis.com/fcm/send/abc') && okEndpoint('https://web.push.apple.com/QX') && okEndpoint('https://updates.push.services.mozilla.com/wpush/v2/x')
+    && okEndpoint('https://wns2-par02p.notify.windows.com/w/?token=x') && !okEndpoint('http://fcm.googleapis.com/x') && !okEndpoint('https://evil.example/x') && !okEndpoint('https://169.254.169.254/latest')
+    && !okEndpoint('https://fcm.googleapis.com:8443/x') && !okEndpoint('https://fcm.googleapis.com.evil.example/x') && !okEndpoint('https://u:p@fcm.googleapis.com/x') && !okEndpoint('http://127.0.0.1:9/x')
+    && okEndpoint('http://127.0.0.1:9/x', { PUSH_DEV_HOSTS: '127.0.0.1:9' }) && !okEndpoint('x'.repeat(2000)), '');
+
+  // the stand-in push services: every push the server sends lands here
+  let sent = [], answer = () => 201; const realFetch = globalThis.fetch;
+  globalThis.fetch = async (u, init = {}) => { sent.push({ url: String(u), h: Object.fromEntries(new Headers(init.headers)), body: new Uint8Array(init.body) }); return new Response(null, { status: answer(String(u)) }); };
+  async function newPhone(host = 'fcm.googleapis.com') {
+    const kp = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']), pub = new Uint8Array(await subtle.exportKey('raw', kp.publicKey)), auth = crypto.getRandomValues(new Uint8Array(16));
+    return { kp, pub, auth, sub: { endpoint: `https://${host}/${host.includes('apple') ? '3/device' : 'fcm/send'}/${b64u(12)}`, p: enc(pub), a: enc(auth) } };
+  }
+  const opened = async (s, ph) => JSON.parse(td.decode((await openPush(s.body, ph.kp.privateKey, ph.pub, ph.auth)).pt));
+  const st = gid => env.CREW.objs.get(gid).st;
+  const keysOf = (gid, pre) => [...st(gid).m.keys()].filter(k => k.startsWith(pre));
+
+  r = await call('GET', '/v1/health'); check('v4: health says v4', r.j.v === 4, r);
+  r = await call('GET', '/v1/push/key'); const vkey = r.j && r.j.key;
+  check('push: the server has a public key for phones to subscribe with', r.status === 200 && r.cors === '*' && /^B[\w-]{86}$/.test(vkey || ''), r);
+  r = await call('GET', '/v1/push/key'); check('push: the same key every time', r.j.key === vkey, r);
+  r = await call('POST', '/v1/push/key', { body: {} }); check('push: only GET', r.status === 404, r);
+  check('push: the private half stays in the Keys object', !!env.KEYS.objs.get('vapid').st.m.get('vapid').jwk.d, '');
+
+  const id5 = b64u(16).slice(0, 22), inv5 = b64u(32), ma = b64u(32), mb = b64u(32), mc = b64u(32); clock += 1000;
+  r = await call('POST', '/v1/crews', { body: { id: id5, auth: await sha(inv5), mtok: await sha(ma), name: box() } }); const midA = r.j.mid;
+  r = await call('POST', `/v1/crews/${id5}/join`, { body: { mtok: await sha(mb), name: box() }, token: inv5 }); const midB = r.j.mid;
+  r = await call('POST', `/v1/crews/${id5}/join`, { body: { mtok: await sha(mc), name: box() }, token: inv5 }); const midC = r.j.mid;
+  // chat
+  const c1 = { ct: b64u(90), iv: b64u(12), del: await sha('cd1') }; clock += 1000;
+  r = await call('POST', `/v1/crews/${id5}/chat`, { body: c1, token: ma }); const cid1 = r.j && r.j.id, ct1 = r.j && r.j.ts;
+  check('chat: a member sends a scrambled message', r.status === 201 && cid1 && r.cors === '*', r);
+  r = await call('GET', `/v1/crews/${id5}/chat?since=0`, { token: mb }); check('chat: another member reads it as sent', r.status === 200 && r.j.chat.length === 1 && r.j.chat[0].ct === c1.ct && r.j.chat[0].iv === c1.iv && !('del' in r.j.chat[0]), r);
+  r = await call('GET', `/v1/crews/${id5}/chat?since=${ct1}`, { token: mb }); check('chat: read since: nothing new', r.j.chat.length === 0, r);
+  r = await call('GET', `/v1/crews/${id5}/chat?since=0`, { token: inv5 }); check('chat: the invite alone can’t read', r.status === 401, r);
+  r = await call('POST', `/v1/crews/${id5}/chat`, { body: box(), token: inv5 }); check('chat: or send', r.status === 401, r);
+  r = await call('GET', `/v1/crews/${id5}/chat?since=0`, { token: b64u(32) }); check('chat: a stranger can’t read', r.status === 401, r);
+  r = await call('POST', `/v1/crews/${id5}/chat`, { body: { ct: b64u(2300), iv: b64u(12) }, token: ma }); check('chat: too big refused', r.status === 400, r);
+  r = await call('POST', `/v1/crews/${id5}/chat`, { body: { ct: 'not base64!', iv: b64u(12) }, token: ma }); check('chat: junk refused', r.status === 400, r);
+  r = await call('POST', `/v1/crews/${id5}/chat`, { body: { text: 'hi' }, token: ma }); check('chat: readable text refused', r.status === 400, r);
+  r = await call('GET', `/v1/crews/${id5}/posts?since=0`, { token: mc }); check('chat: the posts check says when the newest came', r.j.cl === ct1 && r.j.posts.length === 0, r);
+  check('chat: kept apart from the posts', keysOf(id5, 'c:').length === 1 && keysOf(id5, 'p:').length === 0 && st(id5).m.get('meta').n === 0, '');
+  r = await call('DELETE', `/v1/crews/${id5}/chat/${cid1}`, { token: mb }); check('chat: a member can’t delete someone else’s message', r.status === 403, r);
+  clock += 1000; r = await call('POST', `/v1/crews/${id5}/chat`, { body: { ct: b64u(60), iv: b64u(12), del: await sha('cdb') }, token: mb }); const cidB = r.j.id;
+  r = await call('DELETE', `/v1/crews/${id5}/chat/${cidB}`, { token: mb, del: 'wrong' }); check('chat: delete needs the message’s own token', r.status === 403, r);
+  r = await call('DELETE', `/v1/crews/${id5}/chat/${cidB}`, { token: mb, del: 'cdb' }); check('chat: the sender deletes it', r.status === 200, r);
+  clock += 1000; r = await call('POST', `/v1/crews/${id5}/chat`, { body: { ct: b64u(60), iv: b64u(12), del: await sha('cdc') }, token: mc }); const cidC = r.j.id;
+  r = await call('DELETE', `/v1/crews/${id5}/chat/${cidC}`, { token: ma }); check('chat: the leader deletes anyone’s message', r.status === 200, r);
+  r = await call('DELETE', `/v1/crews/${id5}/chat/${cid1}`, { token: ma, del: 'cd1' }); check('chat: and their own, with its token', r.status === 200, r);
+  r = await call('GET', `/v1/crews/${id5}/chat?since=0`, { token: mb }); check('chat: deleted is gone', r.j.chat.length === 0 && st(id5).m.get('meta').cn === 0, r);
+  check('push: nothing queued while nobody has notifications on', keysOf(id5, 'q:').length === 0 && sent.length === 0, keysOf(id5, 'q:'));
+
+  // notifications: B on Android (Google's push service), C on an iPhone (Apple's)
+  const B = await newPhone(), C = await newPhone('web.push.apple.com'), A = await newPhone();
+  r = await call('POST', `/v1/crews/${id5}/push`, { body: { sub: B.sub }, token: mb }); check('push: a phone turns notifications on for a group', r.status === 200 && st(id5).m.get('w:' + midB).e === B.sub.endpoint, r);
+  r = await call('POST', `/v1/crews/${id5}/push`, { body: { sub: C.sub }, token: mc });
+  for (const [why, sub] of [['plain http', { ...B.sub, endpoint: 'http://fcm.googleapis.com/fcm/send/x' }], ['any other host', { ...B.sub, endpoint: 'https://example.com/push' }],
+    ['a key the wrong size', { ...B.sub, p: b64u(40) }], ['no auth secret', { ...B.sub, a: '' }]]) {
+    r = await call('POST', `/v1/crews/${id5}/push`, { body: { sub }, token: mb }); check(`push: refused: ${why}`, r.status === 400, r); }
+  r = await call('POST', `/v1/crews/${id5}/push`, { body: { sub: B.sub }, token: inv5 }); check('push: the invite alone can’t subscribe', r.status === 401, r);
+  const c2 = { ct: b64u(120), iv: b64u(12) }; clock += 1000;
+  r = await call('POST', `/v1/crews/${id5}/chat`, { body: c2, token: ma }); const cid2 = r.j.id, ct2 = r.j.ts;
+  check('push: a message waits for the alarm, which is set to go now', keysOf(id5, 'q:').length === 1 && st(id5).alarm <= clock && sent.length === 0, { q: keysOf(id5, 'q:'), alarm: st(id5).alarm, clock });
+  await env.CREW.get(id5).alarm();
+  check('push: one to each other phone with notifications on', sent.length === 2 && sent.some(s => s.url === B.sub.endpoint) && sent.some(s => s.url === C.sub.endpoint), sent.map(s => s.url));
+  for (const [who, ph] of [['Android', B], ['iPhone', C]]) {
+    const s = sent.find(x => x.url === ph.sub.endpoint); if (!s) continue;
+    const m = /^vapid t=([\w-]+)\.([\w-]+)\.([\w-]+), k=([\w-]+)$/.exec(s.h.authorization || '');
+    const jh = m && JSON.parse(td.decode(unb(m[1]))), jp = m && JSON.parse(td.decode(unb(m[2])));
+    const ok = m && await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, await subtle.importKey('raw', unb(vkey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']), unb(m[3]), te.encode(`${m[1]}.${m[2]}`));
+    check(`push (${who}): signed with the server’s key for that push service`, ok && m[4] === vkey && jh.alg === 'ES256' && jp.aud === new URL(ph.sub.endpoint).origin && jp.exp * 1000 > clock && jp.exp * 1000 <= clock + 24 * 3600e3 && /^https:\/\//.test(jp.sub), { h: s.h.authorization && s.h.authorization.slice(0, 40), jh, jp });
+    check(`push (${who}): encrypted for that phone, kept 12 hours, sent high`, s.h['content-encoding'] === 'aes128gcm' && s.h.ttl === '43200' && s.h.urgency === 'high' && s.h['content-type'] === 'application/octet-stream', s.h);
+    const o = await opened(s, ph);
+    check(`push (${who}): opens to the group’s scrambled message, nothing readable`, o.v === 1 && o.g === id5 && o.k === 'chat' && o.id === cid2 && o.ts === ct2 && o.ct === c2.ct && o.iv === c2.iv && Object.keys(o).sort().join() === 'ct,g,id,iv,k,ts,v', o);
+  }
+  check('push: nothing left waiting, and the daily sweep is next', keysOf(id5, 'q:').length === 0 && st(id5).alarm > clock + 23 * 3600e3, { alarm: st(id5).alarm - clock });
+  r = await call('POST', `/v1/crews/${id5}/push`, { body: { sub: A.sub }, token: ma }); sent = []; clock += 1000;
+  r = await call('POST', `/v1/crews/${id5}/chat`, { body: box(), token: ma }); await env.CREW.get(id5).alarm();
+  check('push: never to the sender’s own phone', sent.length === 2 && !sent.some(s => s.url === A.sub.endpoint), sent.map(s => s.url));
+  // hot bites buzz; spots and plain posts don't
+  sent = []; const bite = { ct: b64u(150), iv: b64u(12), notify: true }; clock += 1000;
+  r = await call('POST', `/v1/crews/${id5}/posts`, { body: bite, token: mb }); const pid5 = r.j.id; await env.CREW.get(id5).alarm();
+  const sb = sent.find(s => s.url === A.sub.endpoint), ob = sb && await opened(sb, A);
+  check('push: a hot bite buzzes the others, kept 6 hours', r.status === 201 && sent.length === 2 && !sent.some(s => s.url === B.sub.endpoint) && ob && ob.k === 'bite' && ob.id === pid5 && ob.ct === bite.ct && sb.h.ttl === '21600', { n: sent.length, ob });
+  sent = []; clock += 1000; r = await call('POST', `/v1/crews/${id5}/posts`, { body: box(), token: mb }); await env.CREW.get(id5).alarm();
+  check('push: a post not marked as a hot bite doesn’t', r.status === 201 && sent.length === 0 && keysOf(id5, 'q:').length === 0, sent.length);
+  // the push service says a phone's address is gone: it's dropped; a phone turns them off; leaving and removal drop it too
+  sent = []; answer = u => (u === C.sub.endpoint ? 410 : 201); clock += 1000;
+  r = await call('POST', `/v1/crews/${id5}/chat`, { body: box(), token: ma }); await env.CREW.get(id5).alarm();
+  check('push: an address the push service says is gone is dropped', !st(id5).m.has('w:' + midC) && st(id5).m.has('w:' + midB), keysOf(id5, 'w:'));
+  answer = () => 201; sent = []; clock += 1000;
+  r = await call('POST', `/v1/crews/${id5}/chat`, { body: box(), token: ma }); await env.CREW.get(id5).alarm(); check('push: and gets nothing more', sent.length === 1 && sent[0].url === B.sub.endpoint, sent.map(s => s.url));
+  r = await call('DELETE', `/v1/crews/${id5}/push`, { token: mb }); check('push: a phone turns them off for the group', r.status === 200 && !st(id5).m.has('w:' + midB), r);
+  sent = []; clock += 1000; r = await call('POST', `/v1/crews/${id5}/chat`, { body: box(), token: mc }); await env.CREW.get(id5).alarm();
+  check('push: off means off', !sent.some(s => s.url === B.sub.endpoint) && sent.length === 1 && sent[0].url === A.sub.endpoint, sent.map(s => s.url));
+  r = await call('POST', `/v1/crews/${id5}/push`, { body: { sub: B.sub }, token: mb }); r = await call('POST', `/v1/crews/${id5}/push`, { body: { sub: C.sub }, token: mc });
+  r = await call('POST', `/v1/crews/${id5}/members/${midB}/remove`, { body: { auth: await sha(b64u(32)), inv: box() }, token: ma }); check('push: removal drops the phone’s address', r.status === 200 && !st(id5).m.has('w:' + midB), keysOf(id5, 'w:'));
+  r = await call('DELETE', `/v1/crews/${id5}/members/me`, { token: mc }); check('push: so does leaving', r.status === 200 && !st(id5).m.has('w:' + midC), keysOf(id5, 'w:'));
+  // a message still waiting hours later (the alarm couldn't run) is no longer news: dropped, not sent
+  const ma6 = b64u(32); r = await call('POST', `/v1/crews/${id5}/join`, { body: { mtok: await sha(ma6), name: box() }, token: inv5 });
+  sent = []; clock += 1000; r = await call('POST', `/v1/crews/${id5}/chat`, { body: box(), token: ma6 }); clock += 7 * 3600e3; await env.CREW.get(id5).alarm();
+  check('push: a message stuck for hours is dropped, not sent late', sent.length === 0 && keysOf(id5, 'q:').length === 0, sent.length);
+  // a big group: 6 pushes a run (the free plan's 10 ms of CPU), the next run a second later, until all have gone
+  { const id6 = b64u(16).slice(0, 22), inv6 = b64u(32), lead6 = b64u(32); clock += 1000;
+    await call('POST', '/v1/crews', { body: { id: id6, auth: await sha(inv6), mtok: await sha(lead6), name: box() } });
+    for (let i = 0; i < 30; i++) { const m = b64u(32); await call('POST', `/v1/crews/${id6}/join`, { body: { mtok: await sha(m), name: box() }, token: inv6 }); await call('POST', `/v1/crews/${id6}/push`, { body: { sub: (await newPhone()).sub }, token: m }); }
+    sent = []; clock += 1000; r = await call('POST', `/v1/crews/${id6}/chat`, { body: box(), token: lead6 });
+    await env.CREW.get(id6).alarm(); const first = sent.length, again = st(id6).alarm; let runs = 1;
+    while (keysOf(id6, 'q:').length && runs < 20) { clock += 1000; await env.CREW.get(id6).alarm(); runs++; }
+    check('push: 6 a run, a second apart, until every phone has it', first === 6 && again != null && again <= clock && runs === 5 && sent.length === 30 && new Set(sent.map(s => s.url)).size === 30 && keysOf(id6, 'q:').length === 0, { first, runs, total: sent.length }); }
+  // 14 days: the chat goes, the posts (30 days) stay
+  clock += 1000; r = await call('POST', `/v1/crews/${id5}/chat`, { body: box(), token: ma }); const before = keysOf(id5, 'c:').length, posts = keysOf(id5, 'p:').length;
+  clock += 15 * 864e5; await env.CREW.get(id5).alarm();
+  check('chat: gone after 14 days, the posts kept', before > 0 && keysOf(id5, 'c:').length === 0 && keysOf(id5, 'cx:').length === 0 && st(id5).m.get('meta').cn === 0 && keysOf(id5, 'p:').length === posts && posts > 0, { before, after: keysOf(id5, 'c:').length, posts, cn: st(id5).m.get('meta').cn });
+  r = await call('GET', `/v1/crews/${id5}/chat?since=0`, { token: ma }); check('chat: and not served', r.j.chat.length === 0, r);
+  let lim = null; for (let i = 0; i < 125; i++) { clock += 1000; const x = await call('POST', `/v1/crews/${id5}/chat`, { body: box(), token: ma }); if (x.status === 429) { lim = i; break; } }
+  check('chat: 120 messages an hour per group', lim === 120, lim);
+  check('push: the server keeps no message it could read', !JSON.stringify([...st(id5).m.entries()]).includes('"text"'), '');
+  globalThis.fetch = realFetch;
+}
 
 let made = 0;   // 20 new crews a day per address
 for (let i = 0; i < 25; i++) { const x = await call('POST', '/v1/crews', { body: { id: b64u(16).slice(0, 22), auth }, ip: '198.51.100.9' }); if (x.status === 201) made++; else break; }

@@ -37,17 +37,40 @@
    POST   /v1/crews/:id/live                  { ct, iv } a member's position, scrambled (at most every 10 s), or { stop: true }
    GET    /v1/crews/:id/live                  -> { now, live: [{ mid, ts, ct, iv }] }   the members sharing, sent in the last 20 min
                                               (GET .../posts also says how many: { live })
+
+   Chat and notifications (v4, app v0.23): a group's chat messages are scrambled on the phone like posts, kept apart from the posts
+   (so a busy chat never pushes out a shared spot) and deleted after 14 days. A phone that turns notifications on gives the server
+   its push address for each group (at Apple, Google, Mozilla or Microsoft; nowhere else is accepted); a new chat message, or a
+   post its sender marks as a hot bite, is pushed to the other members' phones, each push encrypted for that one phone (push.js)
+   and carrying only the scrambled message. The address is dropped when the phone turns notifications off for the group, leaves
+   or is removed, or when the push service says it's gone. The server's key for pushes is made by the server, once (Keys, below).
+   POST   /v1/crews/:id/chat                  { ct, iv, del }   members only                              -> { id, ts }
+   GET    /v1/crews/:id/chat?since=ms         -> { now, chat: [{ id, ts, ct, iv }] }   (GET .../posts says when the newest came: { cl })
+   DELETE /v1/crews/:id/chat/:cid             X-Delete-Token: the message's own, or the leader's member token alone
+   POST   /v1/crews/:id/posts                 { ..., notify: true }   a hot bite: the other members' phones get a notification
+   POST   /v1/crews/:id/push                  { sub: { endpoint, p, a } }   this phone's push address for this group (replaces it)
+   DELETE /v1/crews/:id/push                  this phone's notifications for this group off
+   GET    /v1/push/key                        -> { key }   the server's public key for Web Push, which phones subscribe with
 */
+import { okEndpoint, newVapid, vapidKey, vapidAuth, encryptPush } from './push.js';
 const POST_DAYS = 30, MAX_CT = 8192, MAX_POSTS = 2000, POSTS_PER_HOUR = 120, CREWS_PER_DAY = 20, MAX_MEMBERS = 200, MAX_BOX = 400;
+const CHAT_DAYS = 14, MAX_CHAT_CT = 3000, MAX_CHAT = 2000, CHAT_PER_HOUR = 120;   // a message is at most 500 characters on the phone
+// notifications: sent from the group's alarm, 6 per run, a second apart. Each push costs about half a millisecond of CPU (a fresh
+// key exchange and encryption per phone), and a free-plan run gets 10 ms; on the paid plan this can go up to 40 or so (50
+// requests a run). A push the phone can't get within its TTL is dropped by the push service; one still waiting here after 6 hours too
+const PUSH_BATCH = 6, PUSH_CT_MAX = 3000, PUSH_STALE_MS = 6 * 3600e3, PUSH_TTL = { chat: 12 * 3600, bite: 6 * 3600 };
+const VAPID_SUB = 'https://kylenelson-git.github.io/socal-fish-charts/';   // who the push services can contact about these pushes
 const DAY = 864e5, LEAD_AWAY_DAYS = 14;   // a leader whose phone hasn't checked the group in this long can be replaced by a member
 const LIVE_MS = 20 * 60000, LIVE_EVERY_MS = 10000;   // a shared position is forgotten 20 minutes after it was sent; one per member per 10 s at most
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Delete-Token', 'Access-Control-Max-Age': '86400' };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS } });
 const ID = /^[A-Za-z0-9_-]{22}$/, MID = /^[A-Za-z0-9_-]{16}$/, HEX64 = /^[0-9a-f]{64}$/, B64U = /^[A-Za-z0-9_-]+$/;
-const ROUTES = new Set(['posts', 'join', 'members', 'claim', 'live']);
+const ROUTES = new Set(['posts', 'join', 'members', 'claim', 'live', 'chat', 'push']);
 const now = () => Date.now();
 const key = ts => 'p:' + String(Math.floor(ts)).padStart(14, '0');
+const ckey = ts => 'c:' + String(Math.floor(ts)).padStart(14, '0');   // chat, by time ('cx:' finds one by its id)
+const qkey = ts => 'q:' + String(Math.floor(ts)).padStart(14, '0');   // notifications waiting to go out ('w:' + member: a phone's push address)
 const rid = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(12)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const box = x => !!x && typeof x === 'object' && typeof x.ct === 'string' && typeof x.iv === 'string' && B64U.test(x.ct) && B64U.test(x.iv) && x.ct.length <= MAX_BOX && x.iv.length <= 32;
 async function sha256hex(s) { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join(''); }
@@ -58,7 +81,11 @@ export default {
     const url = new URL(req.url), parts = url.pathname.split('/').filter(Boolean);
     try {
       if (parts[0] !== 'v1') return json({ error: 'not found' }, 404);
-      if (parts[1] === 'health' && parts.length === 2) return json({ ok: true, v: 3 });
+      if (parts[1] === 'health' && parts.length === 2) return json({ ok: true, v: 4 });
+      if (parts[1] === 'push' && parts[2] === 'key' && parts.length === 3) {   // the public half of the server's push key
+        if (req.method !== 'GET' || !env.KEYS) return json({ error: 'not found' }, 404);
+        return env.KEYS.get(env.KEYS.idFromName('vapid')).fetch('https://keys/public');
+      }
       if (parts[1] !== 'crews') return json({ error: 'not found' }, 404);
       if (parts.length === 2) {   // make a group
         if (req.method !== 'POST') return json({ error: 'not found' }, 404);
@@ -74,7 +101,8 @@ export default {
       if (!B64U.test(tok) || tok.length > 100) return json({ error: 'not allowed' }, 401);
       const sub = new URL('https://crew/' + parts.slice(3).join('/')); sub.search = url.search;
       // the group's own object trusts X-Auth, so it's always made here from the bearer token, never passed through
-      const init = { method: req.method, headers: { 'X-Auth': await sha256hex(tok), 'X-Delete-Token': req.headers.get('X-Delete-Token') || '' } };
+      // X-Crew: the group's id, which its object can't see for itself; a push names the group it's from
+      const init = { method: req.method, headers: { 'X-Auth': await sha256hex(tok), 'X-Delete-Token': req.headers.get('X-Delete-Token') || '', 'X-Crew': id } };
       if (req.method === 'POST') { const t = await req.text(); if (t.length > MAX_CT * 2) return json({ error: 'too big' }, 413); init.body = t; }
       return env.CREW.get(env.CREW.idFromName(id)).fetch(sub, init);
     } catch (e) { return json({ error: 'server error' }, 500); }
@@ -86,13 +114,15 @@ export default {
 export class Crew {
   // live: member id -> { ts, ct, iv }, the newest scrambled position of each member sharing theirs. Memory only, on purpose: it's
   // never written to storage, and if the object sleeps the positions are simply gone until the next one comes in (a minute or so).
-  constructor(ctx, env) { this.ctx = ctx; this.s = ctx.storage; this.q = Promise.resolve(); this.live = new Map(); }
+  // vapid: the server's push key, once fetched from Keys; jwt: the signed token per push service, reused for an hour
+  constructor(ctx, env) { this.ctx = ctx; this.env = env || {}; this.s = ctx.storage; this.q = Promise.resolve(); this.live = new Map(); this.vapid = null; this.jwt = new Map(); }
   liveNow(t) { for (const [k, v] of this.live) if (t - v.ts > LIVE_MS) this.live.delete(k); return this.live; }
   // One request at a time per group. A request reads the group's record, may wait on its body or a hash, then writes the record
   // back; two overlapping requests could otherwise undo each other (a post landing mid-removal would bring the old invite back).
-  fetch(req) { const run = this.q.then(() => this.handle(req)); this.q = run.catch(() => {}); return run; }
+  locked(fn) { const run = this.q.then(fn); this.q = run.catch(() => {}); return run; }
+  fetch(req) { return this.locked(() => this.handle(req)); }
   async handle(req) {
-    const url = new URL(req.url), path = url.pathname.split('/').filter(Boolean), M = req.method, t = now();
+    const url = new URL(req.url), path = url.pathname.split('/').filter(Boolean), M = req.method, t = now(), gid = req.headers.get('X-Crew') || '';
     const meta = await this.s.get('meta');
     if (path[0] === 'create') {
       const b = await req.json();
@@ -128,7 +158,7 @@ export class Crew {
       if (path.length === 1 && M === 'GET') {
         const since = Math.max(0, +url.searchParams.get('since') || 0, t - POST_DAYS * 864e5);
         const m = await this.s.list({ prefix: 'p:', start: key(since + 1), limit: 200 });
-        return json({ now: t, posts: [...m.values()].map(({ id, ts, ct, iv }) => ({ id, ts, ct, iv })), lead: meta.lead || null, me, rev, inv: meta.inv || null, live: this.liveNow(t).size });
+        return json({ now: t, posts: [...m.values()].map(({ id, ts, ct, iv }) => ({ id, ts, ct, iv })), lead: meta.lead || null, me, rev, inv: meta.inv || null, live: this.liveNow(t).size, cl: meta.cl || null });
       }
       if (path.length === 1 && M === 'POST') {
         const b = await body();
@@ -139,6 +169,7 @@ export class Crew {
         await this.trim(t, meta);
         const id = rid(), k = `${key(t)}:${id}`;
         await this.s.put({ [k]: { id, ts: t, ct: b.ct, iv: b.iv, del: b.del || null }, ['ix:' + id]: k, meta: { ...meta, n: (meta.n || 0) + 1, last: t } });
+        if (b.notify === true) await this.queuePush(t, { k: 'bite', g: gid, id, ts: t, ct: b.ct, iv: b.iv }, me);   // a hot bite: the others' phones buzz
         return json({ id, ts: t }, 201);
       }
       if (path.length === 2 && M === 'DELETE') {   // its poster (with the post's own delete token) or the leader
@@ -149,13 +180,47 @@ export class Crew {
         return json({ ok: true });
       }
     }
+    if (path[0] === 'chat') {   // members only (never the invite token of an old group, which can't get this far: see above)
+      if (path.length === 1 && M === 'GET') {
+        const since = Math.max(0, +url.searchParams.get('since') || 0, t - CHAT_DAYS * DAY);
+        const m = await this.s.list({ prefix: 'c:', start: ckey(since + 1), limit: 200 });
+        return json({ now: t, chat: [...m.values()].map(({ id, ts, ct, iv }) => ({ id, ts, ct, iv })) });
+      }
+      if (path.length === 1 && M === 'POST') {
+        const b = await body();
+        if (!b || typeof b.ct !== 'string' || typeof b.iv !== 'string' || !B64U.test(b.ct) || !B64U.test(b.iv) || b.ct.length > MAX_CHAT_CT || b.iv.length > 32 || (b.del != null && !HEX64.test(b.del)))
+          return json({ error: 'bad message' }, 400);
+        const recent = await this.s.list({ prefix: 'c:', start: ckey(t - 3600e3) });
+        if (recent.size >= CHAT_PER_HOUR) return json({ error: 'slow down' }, 429);
+        await this.trimChat(t, meta);
+        const id = rid(), k = `${ckey(t)}:${id}`;
+        await this.s.put({ [k]: { id, ts: t, ct: b.ct, iv: b.iv, del: b.del || null }, ['cx:' + id]: k, meta: { ...meta, cn: (meta.cn || 0) + 1, cl: t } });
+        await this.queuePush(t, { k: 'chat', g: gid, id, ts: t, ct: b.ct, iv: b.iv }, me);
+        return json({ id, ts: t }, 201);
+      }
+      if (path.length === 2 && M === 'DELETE') {   // its sender (with the message's own delete token) or the leader
+        const k = await this.s.get('cx:' + path[1]); if (!k) return json({ ok: true });
+        const rec = await this.s.get(k), dt = req.headers.get('X-Delete-Token') || '';
+        if (!rec || (!lead && (!rec.del || !dt || rec.del !== await sha256hex(dt)))) return json({ error: 'not allowed' }, 403);
+        await this.s.delete([k, 'cx:' + path[1]]); await this.s.put('meta', { ...meta, cn: Math.max(0, (meta.cn || 1) - 1) });
+        return json({ ok: true });
+      }
+    }
+    if (path[0] === 'push' && path.length === 1) {   // this phone's notifications for this group
+      if (M === 'DELETE') { await this.s.delete('w:' + me); return json({ ok: true }); }
+      if (M === 'POST') {
+        const b = await body(), s = b && b.sub;
+        if (!s || !okEndpoint(s.endpoint, this.env) || !B64U.test(s.p || '') || s.p.length !== 87 || !B64U.test(s.a || '') || s.a.length !== 22) return json({ error: 'bad subscription' }, 400);
+        await this.s.put('w:' + me, { e: s.endpoint, p: s.p, a: s.a, ts: t }); return json({ ok: true });
+      }
+    }
     if (path[0] === 'members') {
       if (path.length === 1 && M === 'GET') {
         const m = [...(await this.s.list({ prefix: 'm:' })).values()].sort((a, b) => a.ts - b.ts), L = m.find(x => x.mid === meta.lead);
         return json({ me, lead: meta.lead || null, rev, leadAway: !!meta.lead && (!L || t - (L.seen || L.ts) >= LEAD_AWAY_DAYS * DAY), members: m.map(({ mid, ts, name }) => ({ mid, ts, name })) });
       }
       if (path.length === 2 && path[1] === 'me' && M === 'DELETE') {   // leave
-        await this.s.delete(['m:' + me, 'h:' + auth]); this.live.delete(me);
+        await this.s.delete(['m:' + me, 'h:' + auth, 'w:' + me]); this.live.delete(me);
         const m = { ...meta, mn: Math.max(0, (meta.mn || 1) - 1), rev: rev + 1 };
         if (lead) { const rest = [...(await this.s.list({ prefix: 'm:' })).values()].sort((a, b) => a.ts - b.ts); m.lead = rest.length ? rest[0].mid : null; if (!m.lead) m.v = 2; }
         await this.s.put('meta', m); return json({ ok: true, lead: m.lead || null });
@@ -169,7 +234,7 @@ export class Crew {
         const them = await this.s.get('m:' + path[1]); if (!them || them.mid === me) return json({ error: 'no such member' }, 404);
         if (path[2] === 'lead') { await this.s.put('meta', { ...meta, lead: them.mid, rev: rev + 1 }); return json({ ok: true, lead: them.mid }); }
         const b = await body(); if (!b || !HEX64.test(b.auth || '') || b.auth === meta.auth || !box(b.inv)) return json({ error: 'a new invite is needed' }, 400);
-        await this.s.delete(['m:' + them.mid, 'h:' + them.h]); this.live.delete(them.mid);
+        await this.s.delete(['m:' + them.mid, 'h:' + them.h, 'w:' + them.mid]); this.live.delete(them.mid);
         await this.s.put('meta', { ...meta, auth: b.auth, inv: b.inv, mn: Math.max(0, (meta.mn || 1) - 1), rev: rev + 1 });
         return json({ ok: true });
       }
@@ -196,14 +261,84 @@ export class Crew {
     return json({ error: 'not found' }, 404);
   }
   // v0.18.4: once a day, posts past 30 days go even when nobody posts again (they used to go only with the next post). It runs in
-  // the same line as requests, and keeps running only while the group has posts; the next request starts it again.
-  alarm() {
-    const run = this.q.then(async () => {
-      const t = now(), meta = await this.s.get('meta'); if (!meta) return;
-      await this.trim(t, meta, true); await this.s.put('meta', meta);
-      if ((await this.s.list({ prefix: 'p:', limit: 1 })).size) await this.s.setAlarm(t + DAY);
+  // the same line as requests, and keeps running only while the group has posts or chat; the next request starts it again.
+  // v0.23: the alarm also sends notifications. A new message sets it to go off at once; each run sweeps, sends the next few
+  // (outside the line, so the group keeps answering while the push services do), and goes again a second later while more wait.
+  async alarm() {
+    const t = now();
+    const job = await this.locked(async () => {
+      const meta = await this.s.get('meta'); if (!meta) return null;
+      await this.trim(t, meta, true); await this.trimChat(t, meta, true); await this.s.put('meta', meta);
+      return this.pushJob(t);
     });
-    this.q = run.catch(() => {}); return run;
+    if (job && job.length) {
+      let res = null; try { res = await this.pushSend(job, t); } catch (e) { res = null; }   // no key to sign with: these few are dropped, not retried forever
+      await this.locked(() => this.pushDone(job, res || []));
+    }
+    await this.locked(async () => {
+      if (!(await this.s.get('meta'))) return;
+      if ((await this.s.list({ prefix: 'q:', limit: 1 })).size) { await this.s.setAlarm(now() + 1000); return; }
+      if ((await this.s.list({ prefix: 'p:', limit: 1 })).size || (await this.s.list({ prefix: 'c:', limit: 1 })).size) await this.s.setAlarm(t + DAY);
+    });
+  }
+  async trimChat(t, meta, sweep) {   // chat past 14 days goes, and the oldest past 2,000
+    const old = [...(await this.s.list({ prefix: 'c:', end: ckey(t - CHAT_DAYS * DAY) })).entries()];
+    let n = meta.cn || 0;
+    const over = Math.max(0, n - old.length - MAX_CHAT + (sweep ? 0 : 1));
+    if (over) old.push(...(await this.s.list({ prefix: 'c:', start: ckey(t - CHAT_DAYS * DAY), limit: over })).entries());
+    for (let i = 0; i < old.length; i += 64) {
+      const batch = old.slice(i, i + 64); await this.s.delete(batch.flatMap(([k, v]) => [k, 'cx:' + v.id])); n -= batch.length;
+    }
+    if (old.length) meta.cn = Math.max(0, n);
+  }
+  // ----- notifications -----
+  async queuePush(t, msg, from) {   // the message, scrambled as the group sent it, for every phone here with notifications on but the sender's
+    if (!(await this.s.list({ prefix: 'w:', limit: 1 })).size) return;
+    const q = { ...msg, from: from || null, after: '' };
+    if (q.ct && q.ct.length > PUSH_CT_MAX) { delete q.ct; delete q.iv; }   // too big for a push: the phone shows a plain "new message"
+    await this.s.put(`${qkey(t)}:${msg.id}`, q);
+    await this.s.setAlarm(t);
+  }
+  async pushJob(t) {   // the next pushes to send: [{ qk, q, take: [[member id, push address]], done }], PUSH_BATCH at most
+    const qs = await this.s.list({ prefix: 'q:', limit: 20 }); if (!qs.size) return [];
+    const subs = [...(await this.s.list({ prefix: 'w:' })).entries()].map(([k, w]) => [k.slice(2), w]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    const job = []; let left = PUSH_BATCH;
+    for (const [qk, q] of qs) {
+      if (t - q.ts > PUSH_STALE_MS) { job.push({ qk, q, take: [], done: true }); continue; }   // stuck for hours: no longer news
+      const to = subs.filter(([mid]) => mid > (q.after || '') && mid !== q.from), take = to.slice(0, left);
+      job.push({ qk, q, take, done: take.length === to.length }); left -= take.length;
+      if (left <= 0) break;
+    }
+    return job;
+  }
+  async pushSend(job, t) {   // -> [[member id, status, address]]; 0: no answer
+    const v = await this.vapidKey(), out = [];
+    await Promise.all(job.flatMap(j => j.take.map(async ([mid, w]) => {
+      const q = j.q, body = new TextEncoder().encode(JSON.stringify({ v: 1, g: q.g, k: q.k, id: q.id, ts: q.ts, ...(q.ct ? { ct: q.ct, iv: q.iv } : {}) }));
+      let status = 0;
+      try {
+        const r = await fetch(w.e, { method: 'POST', body: await encryptPush({ p: w.p, a: w.a }, body), headers: { Authorization: await this.vapidFor(v, w.e, t),
+          'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: String(PUSH_TTL[q.k] || 3600), Urgency: 'high' } });
+        status = r.status;
+      } catch (e) { status = 0; }
+      out.push([mid, status, w.e]);
+    })));
+    return out;
+  }
+  async pushDone(job, res) {
+    for (const [mid, st, e] of res) if (st === 404 || st === 410) {   // the address is gone (notifications turned off in the phone's settings, or it expired)
+      const w = await this.s.get('w:' + mid); if (w && w.e === e) await this.s.delete('w:' + mid);
+    }
+    for (const j of job) { if (j.done) await this.s.delete(j.qk); else await this.s.put(j.qk, { ...j.q, after: j.take[j.take.length - 1][0] }); }
+  }
+  async vapidKey() {
+    if (!this.vapid) { const r = await this.env.KEYS.get(this.env.KEYS.idFromName('vapid')).fetch('https://keys/private'); this.vapid = await vapidKey(await r.json()); }
+    return this.vapid;
+  }
+  async vapidFor(v, endpoint, t) {   // one signed token per push service, reused for an hour
+    const aud = new URL(endpoint).origin, hit = this.jwt.get(aud);
+    if (hit && hit.exp - t > 11 * 3600e3) return hit.auth;
+    const x = await vapidAuth(v, endpoint, VAPID_SUB, t); this.jwt.set(aud, x); return x.auth;
   }
   async trim(t, meta, sweep) {   // posts older than 30 days go, and the oldest go past 2,000
     const old = [...(await this.s.list({ prefix: 'p:', end: key(t - POST_DAYS * 864e5) })).entries()];
@@ -214,6 +349,21 @@ export class Crew {
       const batch = old.slice(i, i + 64); await this.s.delete(batch.flatMap(([k, v]) => [k, 'ix:' + v.id])); n -= batch.length;
     }
     if (old.length) meta.n = Math.max(0, n);
+  }
+}
+
+// One, named "vapid": the server's own key pair for Web Push, made the first time it's asked for and kept here. Only the
+// public half ever leaves Cloudflare (GET /v1/push/key); the groups' objects ask for the private half to sign their pushes.
+export class Keys {
+  constructor(ctx) { this.s = ctx.storage; this.q = Promise.resolve(); }
+  fetch(req) { const run = this.q.then(() => this.handle(req)); this.q = run.catch(() => {}); return run; }   // one at a time, so it's made once
+  async handle(req) {
+    let v = await this.s.get('vapid');
+    if (!v) { v = await newVapid(); await this.s.put('vapid', v); }
+    const p = new URL(req.url).pathname;
+    if (p === '/public') return json({ key: v.pub });
+    if (p === '/private') return json({ jwk: v.jwk, pub: v.pub });
+    return json({ error: 'not found' }, 404);
   }
 }
 

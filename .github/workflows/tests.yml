@@ -21,7 +21,7 @@ jobs:
           python-version: "3.12"
       - name: Install the browser
         run: |
-          pip install --quiet playwright==1.63.0 pillow==11.3.0 pandas==3.0.5
+          pip install --quiet playwright==1.63.0 pillow==11.3.0 pandas==3.0.5 cryptography==50.0.1   # cryptography: test_v230_chat.py opens the server's pushes with its own RFC 8291 code
           python3 -m playwright install --with-deps chromium > /dev/null || { sudo apt-get update -qq && python3 -m playwright install --with-deps chromium > /dev/null; }   # an apt mirror hiccup failed a data run on Dec 10, 2026: refresh the package lists and try once more
       - name: Run the tests
         run: bash tools/run_tests.sh all

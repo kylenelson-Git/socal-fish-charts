@@ -13,9 +13,17 @@ class_name = "Crew"
 name = "GATE"
 class_name = "Gate"
 
+[[durable_objects.bindings]]   # v0.23: the server's own key for Web Push (made by the server, once)
+name = "KEYS"
+class_name = "Keys"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Crew", "Gate"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Keys"]
 
 # no saved request logs: the server shouldn't keep a record of who talks to it
 [observability]

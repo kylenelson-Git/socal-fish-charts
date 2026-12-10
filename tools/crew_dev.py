@@ -27,6 +27,9 @@ class DevServer:
     def days_later(self, n):   # move the server's clock ahead
         return json.loads(urllib.request.urlopen(f"{self.base}/__clock?days={n}", timeout=5).read())
 
+    def pushes(self):   # v0.23: the pushes the server sent to the stand-in push service since the last look: [{path, headers, body (base64)}]
+        return json.loads(urllib.request.urlopen(self.base + "/__pushes", timeout=5).read())
+
     async def route(self, ctx):
         async def handler(route):
             req = route.request; u = req.url[len(API):]; self.calls.append((req.method, u.split("?")[0]))

@@ -15,12 +15,13 @@ export class Storage {   // the key-value calls the server uses, kept in sorted 
   async setAlarm(t) { this.alarm = t; }
   async getAlarm() { return this.alarm; }
 }
-export function namespace(Cls) {   // one object per name, each with its own storage. Requests overlap, as on Cloudflare: the object must line them up itself.
+export function namespace(Cls, env = {}) {   // one object per name, each with its own storage. Requests overlap, as on Cloudflare: the object must line them up itself.
+  // env: the bindings each object gets (v0.23: a group's object asks the Keys object for the push key)
   const objs = new Map();
   return {
     objs, idFromName: n => n,
     get: id => {
-      if (!objs.has(id)) { const st = new Storage(); objs.set(id, { o: new Cls({ storage: st }, {}), st }); }
+      if (!objs.has(id)) { const st = new Storage(); objs.set(id, { o: new Cls({ storage: st }, env), st }); }
       const { o, st } = objs.get(id);
       return { fetch: (u, init) => o.fetch(new Request(u, init)), alarm: () => { st.alarm = null; return o.alarm && o.alarm(); } };   // alarm(): tests fire it by hand
     },
