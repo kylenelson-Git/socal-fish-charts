@@ -1,4 +1,6 @@
-"""The Plan's Best bet goes by what's being caught and today's water (v0.19.0), as agreed with Kyle on Dec 9, 2026:
+"""The Plan's Best bet (v0.19.0 and v0.20.0), as agreed with Kyle on Dec 9, 2026. v0.20.0: a prized fish headlines whenever the water suits it
+(inside 15 nm halibut, unless yellowtail or white seabass look really good; past 15 nm yellowtail, tuna or dorado), each backup says why, a Small boat
+switch, advisories judged by the Weather Service's zone shapes, and white seabass open all year. v0.19.0:
 1. The pick comes from the counts of the landings near the harbor, last three days, for the trip length that matches the range
    (half-day boats inside 15 nm, 3/4-day and full-day boats to 40 nm, overnight and longer beyond). Counts beat the season table.
 2. A closed fish is never picked, however many were counted. A fish the app doesn't know can be named alongside but can't be the pick.
@@ -25,35 +27,38 @@ def landings(day0, half=None, stale=0):   # day0: the newest report day (a date)
             (2, 'hm', '3/4 Day', 21, [['Skipjack', 38, 0, ''], ['Yellowfin tuna', 6, 0, '']]),
             (2, 'hm', 'Overnight', 17, [['Skipjack', 50, 0, ''], ['Yellowfin tuna', 50, 0, '']]), (1, 'hm', '1.5 Day', 21, [['Yellowtail', 140, 0, ''], ['Skipjack', 5, 0, ''], ['Yellowfin tuna', 1, 0, '']]),
             (0, 'dw', '1/2 Day AM', 50, [['Calico bass', 13, 100, ''], ['Whitefish', 7, 0, ''], ['Sheephead', 7, 0, '']]),
-            (1, 'dw', '3/4 Day', 80, [['Calico bass', 22, 282, ''], ['Whitefish', 207, 0, ''], ['Sculpin', 140, 0, '']])]
+            (1, 'dw', '3/4 Day', 80, [['Calico bass', 22, 282, ''], ['Whitefish', 207, 0, ''], ['Sculpin', 140, 0, ''], ['Bluefin tuna', 1, 0, ''], ['Barracuda', 51, 0, '']])]
     return {'v': 1, 'built': day0.isoformat() + 'T19:15:02+00:00', 'source': 'Fish Reports Network', 'note': 'test', 'srcs': [{'id': 'sd', 'name': 'SanDiegoFishReports.com', 'url': 'https://www.sandiegofishreports.com/'}],
             'ports': [{'id': 'pl', 'n': 'Point Loma', 'lat': 32.7228, 'lon': -117.2278}, {'id': 'mb', 'n': 'Mission Bay', 'lat': 32.7643, 'lon': -117.2343}, {'id': 'dp', 'n': 'Dana Point', 'lat': 33.4595, 'lon': -117.6981}],
             'landings': [{'id': 'hm', 'n': 'H&M Landing', 'port': 'pl', 'city': 'San Diego', 'url': 'https://example.com/', 'src': 'sd'}, {'id': 'sf', 'n': 'Seaforth', 'port': 'mb', 'city': 'San Diego', 'url': 'https://example.com/', 'src': 'sd'},
                          {'id': 'dw', 'n': 'Dana Wharf', 'port': 'dp', 'city': 'Dana Point', 'url': 'https://example.com/', 'src': 'sd'}],
             'trips': [{'d': d(k), 'l': l, 'b': 'Boat', 't': t, 'a': a, 'f': f} for k, l, t, a, f in half + rest], 'have': {'sd': [d(0), d(1), d(2)]}}
-def forecast(at_ms, t0):   # a calm day in the Weather Service's units (km/h, m), hour by hour
+def forecast(at_ms, t0, kn=6, wave=0.6):   # a steady day in the Weather Service's units (km/h, m), hour by hour
     ser = lambda v: [[t0 + h * 3600000, 3600000, v] for h in range(80)]
-    return {'at': at_ms, 'updated': '2026-12-09T18:00:00+00:00', 'wind': ser(6 * 1.852), 'gust': ser(8 * 1.852), 'dir': ser(270), 'wave': ser(0.6), 'per': ser(12), 'swell': ser(0.5), 'swellDir': ser(280)}
+    return {'at': at_ms, 'updated': '2026-12-09T18:00:00+00:00', 'wind': ser(kn * 1.852), 'gust': ser((kn + 2) * 1.852), 'dir': ser(270), 'wave': ser(wave), 'per': ser(12), 'swell': ser(0.5), 'swellDir': ser(280)}
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(now, land, store=None):
+        FIX = "sfcT.plan.fix({ t: %s, chl: %s, cur: { u: %s, v: %s } })"   # the water is pinned so no check depends on the day's data: 66°F, green, a moving current
+        fix = lambda pg, t=66, chl=0.5, u=0.1: pg.evaluate(FIX % (t, chl, u, u))
+        async def page(now, land, store=None, bait=None):
             ctx = await b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); pg.errs = []
             pg.on("pageerror", lambda e: pg.errs.append(str(e)))
             await pg.clock.set_fixed_time(now)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            if bait is not None: await pg.route("**/data/bait.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(bait)))
             if land is not None: await pg.route("**/data/landings.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(land)))
             init = "localStorage.setItem('sfc.test', '1');" + ''.join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});" for k, v in (store or {}).items())
             await pg.add_init_script(init)
             await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
             pg.ports = dict((t, v) for v, t in await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"))
-            await pg.click("[data-tab=today]"); await pg.wait_for_timeout(300)
+            await pg.click("[data-tab=today]"); await pg.wait_for_timeout(300); await fix(pg)
             return pg
         async def plan(pg, port, fish, rng, calm=False):
             await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", pg.ports[port]); await pg.wait_for_timeout(600)
             if calm:
                 now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
-                await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000))])
+                await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000, **(calm if isinstance(calm, dict) else {})))])
             n0 = await pg.evaluate("sfcT.plan.stamp ? sfcT.plan.stamp() : -1")
             await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
             try: await pg.wait_for_function("n => sfcT.plan.stamp && sfcT.plan.stamp() > n", arg=n0, timeout=45000)
@@ -65,17 +70,26 @@ async def main():
         # 1. the counts pick the fish, by trip length; December is outside every one of these fishes' season months in the old table
         pg = await page(NOW, landings(D0))
         P, txt = await plan(pg, 'Mission Bay', 'best', '15')
-        check('half day: calico bass, from the half-day boats', P and P['pick'] == 'Calico bass' and P.get('bite') and P['bite']['cls'] == 'half' and P['bite']['anglers'] == 150, P and (P['pick'], P.get('bite')))
-        check('half day: the plan shows the counts and credits them', all(s in txt for s in ('150 anglers', '89 calico bass', 'released 265', 'Fish Reports Network')) and 'Lobster' not in txt, txt[:600])
+        check('half day: halibut leads (Kyle, Dec 9), with the half-day boats\' counts beside it', P and P['pick'] == 'Halibut' and (P.get('lead') or {}).get('kind') == 'halibut' and P.get('bite') and P['bite']['cls'] == 'half' and P['bite']['anglers'] == 150, P and (P['pick'], P.get('lead'), P.get('bite')))
+        check('half day: it says why halibut, and what yellowtail lacks today', 'Why halibut' in txt and 'recent catches' in txt and 'blue-green' in txt and 'moving current' not in txt, txt[:900])
+        check('half day: the fish the boats are catching are offered next, never a closed one', P and P['alts'][:1] == ['Calico bass'], P and P['alts'])
+        check('halibut ground only, and only in this harbor\'s own bay (the run to another bay crosses land)', P and P['spots'] and all(s.get('ground') for s in P['spots']) and not any('San Diego Bay' in s['n'] for s in P['spots']), P and [(s['n'], s.get('ground')) for s in P['spots']])
+        Pl, _ = await plan(pg, 'Point Loma', 'best', '15')
+        check('Point Loma: halibut in San Diego Bay, not across the point in Mission Bay', Pl and Pl['pick'] == 'Halibut' and Pl['spots'] and not any('Mission Bay' in s['n'] for s in Pl['spots']), Pl and (Pl['pick'], [s['n'] for s in Pl['spots']]))
+        wl = next((l for l in txt.split('\n') if 'If the wind comes up' in l), '')
+        check('a first spot inside the bay is already the sheltered one', 'already inside the bay' in wl, wl)
+        check('half day: the plan shows the counts and credits them', all(s in txt for s in ('150 anglers', 'no halibut in the counts', 'calico bass 89 (265 released)', 'Fish Reports Network')) and 'Lobster' not in txt, txt[:600])
         P2, txt2 = await plan(pg, 'Mission Bay', 'best', '40')
         check('full day: yellowfin, with skipjack named alongside', P2 and P2['pick'] == 'Yellowfin tuna' and P2['bite']['cls'] == 'mid' and (P2.get('with') or '').lower() == 'skipjack' and 'with skipjack' in txt2.lower() and '449 yellowfin' in txt2, P2 and (P2['pick'], P2.get('with'), txt2[:200]))
         P3, txt3 = await plan(pg, 'Mission Bay', 'best', '70')
         check('offshore: from the overnight boats', P3 and P3['pick'] == 'Yellowtail' and P3['bite']['cls'] == 'long' and P3['bite']['anglers'] == 38, P3 and (P3['pick'], P3.get('bite')))
         P4, txt4 = await plan(pg, 'Dana Point Harbor', 'best', '15')
-        check('another harbor uses its own landing', P4 and P4['pick'] == 'Calico bass' and P4['bite']['anglers'] == 50 and '13 calico bass' in txt4, P4 and (P4['pick'], P4.get('bite')))
+        check('no halibut ground in range: the counts decide, from the harbor\'s own landing', P4 and P4['pick'] == 'Calico bass' and not P4.get('lead') and P4['bite']['anglers'] == 50 and 'kept 13 calico bass and released 100' in txt4, P4 and (P4['pick'], P4.get('lead'), P4.get('bite'), txt4[:300]))
         # Kyle, Dec 9: a released fish counts half. Dana Point's 3/4-day boats kept 22 calico, released 282 and kept 207 whitefish: whitefish is the pick,
         # the line still gives the real numbers, and a deep-rock fish isn't "paired" with anything ("with" is for fish that school together)
-        P5, txt5 = await plan(pg, 'Dana Point Harbor', 'best', '40')
+        await fix(pg, t=70); P5, txt5 = await plan(pg, 'Dana Point Harbor', 'best', '40'); await fix(pg)   # one bluefin in the counts is not a bite, and at 70°F the water alone doesn't carry it: the counts decide
+        P6, txt6 = await plan(pg, 'Dana Point Harbor', 'best', '40')   # at 66°F in December bluefin is in season and in its range: it leads, and the plan says none were counted
+        check('past 15 nm a prized fish leads when the water suits it, and says so when none were counted', P6 and P6['pick'] == 'Bluefin tuna' and (P6.get('lead') or {}).get('kind') == 'water' and 'only 1 in the boats' in txt6.lower() and not P6.get('with') and 'whitefish 207' in txt6, P6 and (P6['pick'], P6.get('lead'), txt6[:400]))
         check('released fish count half: whitefish over mostly-released calico', P5 and P5['pick'] == 'Whitefish' and not P5.get('with') and '207 whitefish' in txt5 and 'calico bass 22 (282 released)' in txt5, P5 and (P5['pick'], P5.get('with'), txt5[:420]))
         fl = await pg.evaluate("sfcT.num.fish()"); rs = await pg.evaluate("[sfcT.num.fishRule('Sculpin', '2026-12-10T20:00:00Z'), sfcT.num.fishRule('Sculpin', '2027-02-10T20:00:00Z'), sfcT.num.fishRule('Skipjack', '2026-12-10T20:00:00Z')]")
         check('sculpin and skipjack are in the fish list, with CDFW\'s rules', 'Sculpin' in fl and 'Skipjack' in fl and rs[0] and '5 sculpin' in rs[0] and 'no size limit' in rs[0] and 'all depths' in rs[0] and '2027' not in rs[0] and 'check CDFW' in rs[1] and rs[2] and 'no limit' in rs[2].lower(), rs)
@@ -107,9 +121,12 @@ async def main():
 
         # 2. closed fish are never picked: mid-January, rockfish and sheephead are closed to boats
         J = datetime.datetime(2027, 1, 15, 20, 0, tzinfo=UTC)
-        pj = await page(J, landings(datetime.date(2027, 1, 14), half=[(0, 'hm', '1/2 Day AM', 60, [['Rockfish', 500, 0, ''], ['Sheephead', 90, 0, ''], ['Calico bass', 30, 50, ''], ['Giant sea bass', 0, 9, '']])]))
+        pj = await page(J, landings(datetime.date(2027, 1, 14), half=[(0, 'hm', '1/2 Day AM', 60, [['Rockfish', 500, 0, ''], ['Sheephead', 90, 0, ''], ['Calico bass', 30, 50, ''], ['Giant sea bass', 0, 9, '']]),
+                                                                    (0, 'hm', '3/4 Day', 40, [['Rockfish', 900, 0, ''], ['Whitefish', 100, 0, '']])]))
         Pj, txtj = await plan(pj, 'Mission Bay', 'best', '15')
-        check('closed fish are never the pick, however many were counted', Pj and Pj['pick'] == 'Calico bass', Pj and Pj['pick'])
+        check('closed fish are never offered, however many were counted', Pj and Pj['pick'] == 'Halibut' and Pj['alts'][:1] == ['Calico bass'] and not {'Rockfish', 'Sheephead'} & set(Pj['alts']), Pj and (Pj['pick'], Pj['alts']))
+        await fix(pj, t=80); Pj2, _ = await plan(pj, 'Mission Bay', 'best', '40'); await fix(pj)   # the counts decide: 900 rockfish top them, and rockfish are closed
+        check('closed fish are never the pick when the counts decide', Pj2 and Pj2['pick'] == 'Yellowfin tuna' and not Pj2.get('lead'), Pj2 and (Pj2['pick'], Pj2.get('lead')))
 
         # 3. counts that can't help: a week old, or no landing near the harbor
         ps = await page(NOW, landings(D0, stale=8)); Ps, txts = await plan(ps, 'Mission Bay', 'best', '15')
@@ -117,6 +134,47 @@ async def main():
         Pn, txtn = await plan(pg, 'Santa Barbara', 'best', '15')
         check('no landing near the harbor: the plan says so', Pn and not Pn.get('bite') and 'no recent counts' in txtn.lower(), txtn[:300])
         check('no page errors', not pg.errs and not pj.errs and not ps.errs, (pg.errs + pj.errs + ps.errs)[:2])
+
+        # 6. the headline fish (Kyle, Dec 9): inside 15 nm yellowtail leads only when everything lines up, white seabass in March to July, halibut otherwise
+        py = await page(NOW, landings(D0, half=[(1, 'sf', '1/2 Day PM', 40, [['Calico bass', 20, 60, ''], ['Yellowtail', 12, 0, '']]), (0, 'hm', '1/2 Day AM', 50, [['Calico bass', 29, 55, '']])]))
+        await fix(py, chl=0.2); Y1, ty1 = await plan(py, 'Mission Bay', 'best', '15')
+        check('yellowtail leads inshore with recent catches, a moving current, water in its range and blue-green water', Y1 and Y1['pick'] == 'Yellowtail' and Y1['lead']['kind'] == 'yellowtail' and 'Why yellowtail' in ty1 and 'caught 12' in ty1, Y1 and (Y1['pick'], Y1.get('lead')))
+        for name, kw, miss in (('green water', dict(chl=0.5), 'blue-green'), ('a slack current', dict(chl=0.2, u=0), 'moving current'), ('water out of its range', dict(chl=0.2, t=75), 'water in its range')):
+            await fix(py, **kw); Yx, tyx = await plan(py, 'Mission Bay', 'best', '15')
+            check(f'yellowtail does not lead with {name}: halibut does, and the plan names what was missing', Yx and Yx['pick'] == 'Halibut' and miss in tyx and 'recent catches' not in tyx, Yx and (Yx['pick'], Yx.get('lead')))
+        await fix(py)
+        A27 = datetime.datetime(2027, 4, 20, 20, 0, tzinfo=UTC)
+        squid = {'built': '2027-04-20T15:00:00+00:00', 'source': 'test', 'url': 'https://example.com/', 'phone': '(619) 555-0100', 'insta': 'https://example.com/', 'note': 'test', 'barges': [{'id': 'mb', 'name': 'Mission Bay bait barge', 'port': 'Mission Bay', 'lat': 32.765, 'lon': -117.236, 'bait': ['Live Squid', '4-6 inch Sardine'], 'asof': '4/20 - 8:00a', 'asofIso': '2027-04-20T08:00:00-07:00'}]}
+        pw = await page(A27, landings(datetime.date(2027, 4, 19)), bait=squid); W1, tw1 = await plan(pw, 'Point Loma', 'best', '15')   # its ground in range is the Coronado Islands: the app has no kelp beds yet
+        W0, tw0 = await plan(pw, 'Mission Bay', 'best', '15')
+        check('no white seabass ground in range: halibut leads, and the plan says why', W0 and W0['pick'] == 'Halibut' and 'no white seabass spots in range' in tw0, W0 and (W0['pick'], W0.get('lead')))
+        check('white seabass leads inshore from March to July, and squid at the barge is noted as a good sign', W1 and W1['pick'] == 'White seabass' and W1['lead']['kind'] == 'wsb' and 'Why white seabass' in tw1 and 'good sign' in tw1, W1 and (W1['pick'], W1.get('lead'), tw1[:500]))
+        rw = await pw.evaluate("[sfcT.num.fishRule('White seabass', '2027-04-20T20:00:00Z'), sfcT.num.fishRule('White seabass', '2026-12-10T20:00:00Z'), sfcT.num.fishClosed('White seabass', '2027-04-20T20:00:00Z'), sfcT.num.fishRule('White seabass', '2027-03-14T20:00:00Z'), sfcT.num.fishRule('White seabass', '2027-03-15T20:00:00Z'), sfcT.num.fishRule('White seabass', '2027-06-15T20:00:00Z'), sfcT.num.fishRule('White seabass', '2027-06-16T20:00:00Z')]")
+        check('white seabass is open all year: 1 fish Mar 15 to Jun 15, 3 the rest (CDFW, checked Dec 9, 2026)', rw[2] is False and all(x and '28 in' in x and 'closed' not in x.lower() for x in (rw[0], rw[1])) and [x.startswith('CDFW: 1 white seabass') for x in (rw[0], rw[1], rw[3], rw[4], rw[5], rw[6])] == [True, False, False, True, True, False] and rw[1].startswith('CDFW: 3 white seabass'), rw[:2])
+        check('the spring plan shows the one-fish rule', 'CDFW: 1 white seabass' in tw1, tw1[-500:])
+        # skipjack never leads, even when it tops the counts: the tuna leads and skipjack is named with it; and it never wins on counts alone
+        pk = await page(NOW, landings(D0, half=[(0, 'hm', '3/4 Day', 20, [['Skipjack', 600, 0, '']])])); K1, tk1 = await plan(pk, 'Mission Bay', 'best', '40')
+        check('skipjack tops the counts: yellowfin still leads, with skipjack', K1 and K1['pick'] == 'Yellowfin tuna' and (K1.get('with') or '').lower() == 'skipjack' and 'skipjack 951' in tk1, K1 and (K1['pick'], K1.get('with'), tk1[:300]))
+        await fix(pk, t=80); K2, _ = await plan(pk, 'Mission Bay', 'best', '40'); await fix(pk)
+        check('skipjack is never the pick on counts alone', K2 and K2['pick'] == 'Yellowfin tuna', K2 and K2['pick'])
+        # 7. a backup says why, in a few words
+        lines = {k: next((l for l in txt2.split('\n') if key in l), '') for k, key in (('wind', 'If the wind comes up'), ('bite', 'won’t bite'), ('water', 'If the water is off'))}
+        wb = next((x for x in (P2 or {}).get('backups', []) if x['k'] == 'wind'), {})
+        check('offshore plan: the wind backup is inside the bay, and says so', 'Fiesta' in (wb.get('n') or '') and 'inside the bay' in lines['wind'], (wb, lines['wind']))
+        why = {'wind': ('closer in', 'inside the bay'), 'bite': ('next-best', 'different fish'), 'water': ('different water',)}; placed = [x for x in (P2 or {}).get('backups', []) if x['k'] in why and x.get('lat') is not None]
+        check('the full-day plan has at least two backups with a place', len(placed) >= 2, [x['k'] for x in placed])
+        for x in placed: check(f"the {x['k']} backup says why", any(w in lines[x['k']] for w in why[x['k']]), lines[x['k']])
+        # 8. the small-boat switch: no-go at 15 kn of wind or 3 ft of sea; off, the same day reads as it did
+        pb = await page(NOW, landings(D0))
+        S0, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'kn': 16}); await pb.check('#planSmall'); S1, ts1 = await plan(pb, 'Mission Bay', 'best', '15', calm={'kn': 16})
+        check('16 kn: fine for most boats, a no-go for a small one', S0 and S0['verdict']['cls'] != 'rough' and S1 and S1['verdict']['cls'] == 'rough' and 'small boat' in S1['verdict']['txt'].lower() and '15 kn' in S1['verdict']['txt'], (S0 and S0['verdict'], S1 and S1['verdict']))
+        S2, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'wave': 1.0}); S3, _ = await plan(pb, 'Mission Bay', 'best', '15', calm=True)
+        check('3 ft seas: a no-go for a small boat; 6 kn and 2 ft: a good day for it', S2 and S2['verdict']['cls'] == 'rough' and 'small boat' in S2['verdict']['txt'].lower() and S3 and S3['verdict']['cls'] == 'good', (S2 and S2['verdict'], S3 and S3['verdict']))
+        await pb.reload(); await pb.wait_for_selector("body[data-ready='1']", timeout=60000); await pb.wait_for_timeout(800)
+        check('the switch is remembered', await pb.evaluate("document.querySelector('#planSmall').checked") is True)
+        await pb.click("[data-tab=today]"); await pb.uncheck('#planSmall'); await fix(pb); S4, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'wave': 1.0})
+        check('switch off: 3 ft seas read as they did', S4 and S4['verdict']['cls'] == 'good', S4 and S4['verdict'])
+        check('no page errors (headline, backups, small boat)', not py.errs and not pw.errs and not pk.errs and not pb.errs, (py.errs + pw.errs + pk.errs + pb.errs)[:2])
 
         # 5. an advisory for the waters 10 to 60 nm out, 7 AM Thursday to midnight Thursday night
         ms = lambda *a: int(datetime.datetime(*a, tzinfo=UTC).timestamp() * 1000)
@@ -127,7 +185,22 @@ async def main():
         check('the advisory is said once, with its waters and its end in plain words', txta.count('Small Craft Advisory') == 1 and '10 to 60 nm' in txta and 'midnight Thursday night' in txta and '12:00 AM' not in txta, txta[:500])
         Bq, txtb = await plan(pa, 'Mission Bay', 'best', '15', calm=True)
         check('inshore plan: the same advisory is noted as outside its water, and the day can still read Good', Bq and Bq['adv'] and not Bq['adv']['covers'] and Bq['verdict']['cls'] == 'good' and txtb.count('Small Craft Advisory') == 1 and 'outside' in txtb, Bq and (Bq.get('adv'), Bq.get('verdict'), txtb[:300]))
-        check('no page errors (advisory)', not pa.errs, pa.errs[:2])
+        # the Weather Service's own zone shapes (worked out separately from its raw outlines, Dec 9, 2026)
+        pts = [[32.76, -117.35], [32.62, -117.70], [33.40, -118.00], [33.25, -118.75], [33.6, -119.8], [33.3, -118.9], [34.39, -119.69], [32.783, -117.222]]
+        zt = [await pa.evaluate("p => sfcT.plan.zoneAt(p[0], p[1])", q) for q in pts]
+        check('forecast zones by their real shapes', zt == ['PZZ740', 'PZZ745', 'PZZ655', 'PZZ655', 'PZZ676', 'PZZ676', 'PZZ650', None], zt)
+        # off Long Beach the inner zone runs out past Catalina: an outer-waters advisory doesn't cover a 40 nm plan there, an inner-waters one does
+        outer = {'at': ms(2026, 12, 9, 19, 30), 'list': [dict(adv['list'][0], zones=['PZZ676'])]}; inner = {'at': ms(2026, 12, 9, 19, 30), 'list': [dict(adv['list'][0], zones=['PZZ655'])]}
+        po = await page(NOW, landings(D0), store={'sfc.alerts': outer}); O1, to1 = await plan(po, 'Long Beach', 'best', '40', calm=True)
+        zo = [await po.evaluate("p => sfcT.plan.zoneAt(p[0], p[1])", [x['lat'], x['lon']]) for x in (O1 or {}).get('spots', [])]
+        check('Long Beach, 40 nm: no spot is in the outer waters past Catalina', O1 and zo and 'PZZ655' in zo and 'PZZ676' not in zo and 'not loaded' not in zo, (O1 and [x['n'] for x in O1['spots']], zo))
+        check('an outer-waters advisory is outside that plan, and it says so', O1 and O1['adv'] and O1['adv']['covers'] is False and 'outside' in to1 and O1['verdict']['cls'] == 'good', O1 and (O1.get('adv'), O1.get('verdict')))
+        pi = await page(NOW, landings(D0), store={'sfc.alerts': inner}); I1, ti1 = await plan(pi, 'Long Beach', 'best', '40', calm=True)
+        check('an inner-waters advisory covers it: first, and the day never reads Good', I1 and I1['adv'] and I1['adv']['covers'] is True and I1['verdict']['cls'] not in ('good', 'early') and ti1.count('Small Craft Advisory') == 1, I1 and (I1.get('adv'), I1.get('verdict')))
+        # a long run can end in the next office's water: an advisory there counts, though it isn't one of the harbor's own two zones
+        I2, ti2 = await plan(pa, 'Long Beach', 'best', '40', calm=True); z2 = [await pa.evaluate("p => sfcT.plan.zoneAt(p[0], p[1])", [x['lat'], x['lon']]) for x in (I2 or {}).get('spots', [])]
+        check('an advisory for the water a spot is in counts, whichever harbor the plan starts from', I2 and (bool(I2.get('adv')) and I2['adv']['covers']) == ('PZZ745' in z2) and ('PZZ745' not in z2 or '10 to 60 nm' in ti2), (z2, I2 and I2.get('adv')))
+        check('no page errors (advisory)', not pa.errs and not po.errs and not pi.errs, (pa.errs + po.errs + pi.errs)[:2])
         await b.close()
     print('ALL PASS' if not fails else 'FAIL ' + ' | '.join(fails)); sys.exit(1 if fails else 0)
 asyncio.run(main())

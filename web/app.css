@@ -868,3 +868,8 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 
 .planbite { margin: 8px 0; font-size: 14.5px; line-height: 1.4; }   /* v0.19.0: what the landings are catching */
 .planbk li { margin: 5px 0; }
+
+.planpick label.plansmall { flex-direction: row; align-items: center; gap: 8px; flex-basis: 100%; font-size: 14.5px; color: var(--ink); min-height: 40px; }   /* v0.20.0: the small-boat limit, on a row of its own */
+.plansmall input { width: 22px; height: 22px; flex: none; }
+.plansmall .fine { font-weight: 400; }
+.planwhy { margin: 6px 0 8px; line-height: 1.4; }

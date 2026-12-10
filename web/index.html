@@ -345,6 +345,7 @@
       <p class="fine" id="planTripNote"></p>
       <div class="planpick"><label>Fish <select id="planFish" aria-label="Fish to target"></select></label><label>Run up to <select id="planRange" aria-label="How far you’ll run">
         <option value="5">5 nm</option><option value="10">10 nm</option><option value="15">15 nm</option><option value="20">20 nm</option><option value="25">25 nm</option><option value="30">30 nm</option><option value="40">40 nm</option><option value="50">50 nm</option><option value="60">60 nm</option><option value="70">70 nm</option><option value="80">80 nm</option></select></label><label>Boat speed <span class="spd"><input type="number" id="planSpeed" inputmode="decimal" min="3" max="60" step="1" value="20" aria-label="Boat cruising speed in knots"> kn</span></label>
+        <label class="plansmall"><input type="checkbox" id="planSmall" aria-label="Small boat: no-go at 15 knots of wind or 3 feet of sea"> <span>Small boat <span class="fine">no-go at 15 kn wind or 3 ft seas</span></span></label>
         <button type="button" class="btn" id="planGo">Make my plan</button></div>
       <div id="planOut" aria-live="polite"></div>
     </section>
