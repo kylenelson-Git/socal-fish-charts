@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.20.0';
+const VERSION = '0.20.1';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -2615,7 +2615,7 @@ const FISH = {
   'Sand bass': { near: 8, t: [64, 73], m: [4, 9], hab: /sand|flat|bay|pipe|jetty|wreck|bar\b/i, max: 130 },
   // v0.20.0: open all year. The app had this as closed Mar 15 to Jun 15; CDFW's rule is a smaller limit in those months, not a closure (Southern Region page, updated Nov 2, 2026)
   'White seabass': { open: 1, near: 6, t: [58, 66], m: [6, 10], hab: /kelp|squid|bed|point|island/i, max: 200, rule: d => wsbRule(d) },
-  'Halibut': { near: 5, t: [58, 68], m: [1, 12], hab: /sand|flat|bay|harbor|beach|bar\b|strand/i, max: 120 },
+  'Halibut': { near: 5, t: [58, 75], m: [1, 12], hab: /sand|flat|bay|harbor|beach|bar\b|strand/i, max: 120 },
   'Sheephead': { t: [55, 70], m: [1, 12], hab: /reef|rock|kelp|point|wreck|bank/i, max: 180, rule: d => sheepRule(d), closed: d => sheepClosed(d), closedTxt: SHEEP_CLOSED },   // v0.18.4: the Plan follows the rule text
   // legalMin: the 50 fm rule in rockRule; after 2026: closed Jan 1–Mar 31 (gfClosed), then open with a note to check CDFW's depth limits (GF_OPEN)
   'Rockfish': { t: null, m: [1, 12], hab: /reef|rock|bank|ridge|knoll|hole|fathom|canyon|wreck|high spot/i, min: 100, max: 700, legalMin: d => inSeason2026(d) ? 300 : 0, rule: d => rockRule(d), closed: d => gfClosed(d), closedTxt: GF_CLOSED },
@@ -2921,7 +2921,7 @@ function planBackups(ctx, all, main, ctxFor) {
   const same = all.filter(s => apart(s) && suits(ctx.F, s)).map(s => ({ ...s, fish: ctx.name }));
   const otherFish = n => { const F = FISH[n]; if (n === ctx.name || !F || (F.closed && F.closed(ctx.day))) return [];
     return planSpots(ctxFor(n, false)).filter(s => apart(s) && suits(F, s)).map(s => ({ ...s, fish: n })); };
-  const others = (ctx.F.pel ? ['Yellowtail', 'Halibut'] : ['Halibut', 'Yellowtail']).flatMap(otherFish);
+  const others = (ctx.name === 'Halibut' ? ['Calico bass', 'Sand bass', 'Sheephead'] : ctx.F.pel ? ['Yellowtail', 'Halibut'] : ['Halibut', 'Yellowtail']).flatMap(otherFish);   // v0.20.1 (Kyle): on a halibut plan the other fish is bass or sheephead, not yellowtail
   const used = [], free = s => used.every(u => nmBetween(u.ll, s.ll) >= 1), take = s => { if (s) used.push(s); return s || null; };   // each backup is its own place, whatever the fish
   const off = s => ctx.rng && s.t != null ? (s.t < ctx.rng[0] ? ctx.rng[0] - s.t : s.t > ctx.rng[1] ? s.t - ctx.rng[1] : 0) : 0;
   const closer = l => l.filter(s => s.nm < main.nm - 1).sort((a, b) => a.nm - b.nm)[0], bay = s => inHarbor(s.ll.lat, s.ll.lng), inBay = bay(main);
@@ -3066,6 +3066,9 @@ function renderPlan(P) {
   if (P.tides.day.length) when.push(`Tides at ${esc(P.st.name)}: ${P.tides.day.map(e => `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}`).join(' · ')}.`);
   else when.push(navigator.onLine === false ? 'The tide table for that day isn’t on this phone yet. It needs a connection once.' : 'NOAA’s tide service didn’t answer just now. Make the plan again in a little while for the tides.');
   when.push(`Moon: ${esc(P.mo.name)}, ${Math.round(P.mo.lit * 100)}% lit.`);
+  { const syn = 29.530588853, near = Math.min(P.mo.toNew, syn - P.mo.toNew) <= 3 ? 'new' : Math.min(P.mo.toFull, syn - P.mo.toFull) <= 3 ? 'full' : '';   // v0.20.1 (Kyle, Dec 9): the moon as advice only. He's "pretty sure", so it doesn't change the pick
+    if (P.pick === 'Halibut' && near) when.push(`🌙 Near the ${near} moon, so the tides run bigger: halibut usually bite better on them.`);
+    else if (P.pick === 'Bluefin tuna' && near === 'full') when.push('🌙 Near the full moon bluefin can be slow by day. The night bite on jigs is usually the better one.'); }
   const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
   h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run${x.mine ? ' · your spot' : x.chart ? ' · charted' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '⚠️ ' : ''}Forecast there: ${Math.round(x.wx.lo)}–${Math.round(x.wx.hi)} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : x.wx.bay ? ', inside the bay, out of the swell' : ''}</div>` : ''}</li>`).join('')}</ol>`

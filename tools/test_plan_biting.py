@@ -76,6 +76,12 @@ async def main():
         check('halibut ground only, and only in this harbor\'s own bay (the run to another bay crosses land)', P and P['spots'] and all(s.get('ground') for s in P['spots']) and not any('San Diego Bay' in s['n'] for s in P['spots']), P and [(s['n'], s.get('ground')) for s in P['spots']])
         Pl, _ = await plan(pg, 'Point Loma', 'best', '15')
         check('Point Loma: halibut in San Diego Bay, not across the point in Mission Bay', Pl and Pl['pick'] == 'Halibut' and Pl['spots'] and not any('Mission Bay' in s['n'] for s in Pl['spots']), Pl and (Pl['pick'], [s['n'] for s in Pl['spots']]))
+        bkf = [x['fish'] for x in P['backups'] if x.get('lat') is not None] if P else []
+        check('halibut plan: the backups are bass or sheephead, with a place', bkf and all(f in ('Calico bass', 'Sand bass', 'Sheephead') for f in bkf), bkf)
+        moon = [l for l in txt.split('\n') if '🌙' in l]   # Dec 10, 2026 is a day after the new moon
+        check('near the new moon the halibut plan says the bigger tides help', len(moon) == 1 and 'new moon' in moon[0] and 'halibut' in moon[0].lower(), moon)
+        await fix(pg, t=73); Ph, th = await plan(pg, 'Mission Bay', 'best', '15'); await fix(pg)   # Kyle: halibut bite fine in the low to mid 70s
+        check('73°F is in the halibut range', Ph and Ph['pick'] == 'Halibut' and 'right in its range' in th and 'warmer than ideal' not in th, th[:700])
         wl = next((l for l in txt.split('\n') if 'If the wind comes up' in l), '')
         check('a first spot inside the bay is already the sheltered one', 'already inside the bay' in wl, wl)
         check('half day: the plan shows the counts and credits them', all(s in txt for s in ('150 anglers', 'no halibut in the counts', 'calico bass 89 (265 released)', 'Fish Reports Network')) and 'Lobster' not in txt, txt[:600])
@@ -113,7 +119,8 @@ async def main():
             for x in bk:
                 if x.get('lat') is None: continue   # a line with no place to offer says so in words
                 check(f"{name}: the {x['k']} backup is a different place from the first spot", nm((x['lat'], x['lon']), (main['lat'], main['lon'])) >= 1, (x['n'], main['n']))
-                check(f"{name}: the {x['k']} backup is the same fish, or halibut or yellowtail", x['fish'] in (Q['pick'], 'Halibut', 'Yellowtail'), x['fish'])
+                ok = {Q['pick']} | ({'Calico bass', 'Sand bass', 'Sheephead'} if Q['pick'] == 'Halibut' else {'Halibut', 'Yellowtail'})   # Kyle, Dec 9: on a halibut plan the backup is bass or sheephead, not yellowtail
+                check(f"{name}: the {x['k']} backup is the same fish, or the right other fish", x['fish'] in ok, x['fish'])
                 check(f"{name}: no open-water fish sent into a bay ({x['k']})", not (x['fish'] in ('Yellowtail', 'Yellowfin tuna') and 'Bay' in x['n']), (x['fish'], x['n']))
                 for y in bk:   # and never the same place twice, whatever the fish
                     if y is not x and y.get('lat') is not None: check(f"{name}: the {x['k']} and {y['k']} backups are different places", nm((x['lat'], x['lon']), (y['lat'], y['lon'])) >= 1, (x['n'], y['n']))
@@ -124,6 +131,7 @@ async def main():
         pj = await page(J, landings(datetime.date(2027, 1, 14), half=[(0, 'hm', '1/2 Day AM', 60, [['Rockfish', 500, 0, ''], ['Sheephead', 90, 0, ''], ['Calico bass', 30, 50, ''], ['Giant sea bass', 0, 9, '']]),
                                                                     (0, 'hm', '3/4 Day', 40, [['Rockfish', 900, 0, ''], ['Whitefish', 100, 0, '']])]))
         Pj, txtj = await plan(pj, 'Mission Bay', 'best', '15')
+        check('a closed fish is never a backup either (sheephead in January)', Pj and not any(x['fish'] == 'Sheephead' for x in Pj['backups']), Pj and [x['fish'] for x in Pj['backups']])
         check('closed fish are never offered, however many were counted', Pj and Pj['pick'] == 'Halibut' and Pj['alts'][:1] == ['Calico bass'] and not {'Rockfish', 'Sheephead'} & set(Pj['alts']), Pj and (Pj['pick'], Pj['alts']))
         await fix(pj, t=80); Pj2, _ = await plan(pj, 'Mission Bay', 'best', '40'); await fix(pj)   # the counts decide: 900 rockfish top them, and rockfish are closed
         check('closed fish are never the pick when the counts decide', Pj2 and Pj2['pick'] == 'Yellowfin tuna' and not Pj2.get('lead'), Pj2 and (Pj2['pick'], Pj2.get('lead')))
@@ -175,6 +183,14 @@ async def main():
         await pb.click("[data-tab=today]"); await pb.uncheck('#planSmall'); await fix(pb); S4, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'wave': 1.0})
         check('switch off: 3 ft seas read as they did', S4 and S4['verdict']['cls'] == 'good', S4 and S4['verdict'])
         check('no page errors (headline, backups, small boat)', not py.errs and not pw.errs and not pk.errs and not pb.errs, (py.errs + pw.errs + pk.errs + pb.errs)[:2])
+
+        # 9. the moon, as advice only: first quarter Dec 17, 2026, full moon Dec 24
+        pm = await page(datetime.datetime(2026, 12, 16, 20, 0, tzinfo=UTC), landings(D0)); M1, tm1 = await plan(pm, 'Mission Bay', 'best', '15')
+        check('at the quarter moon the halibut plan gives no moon advice', M1 and M1['pick'] == 'Halibut' and '🌙' not in tm1, [l for l in tm1.split('\n') if 'oon' in l])
+        await pm.clock.set_fixed_time(datetime.datetime(2026, 12, 23, 20, 0, tzinfo=UTC)); M2, tm2 = await plan(pm, 'Mission Bay', 'best', '15'); M3, tm3 = await plan(pm, 'Mission Bay', 'Bluefin tuna', '40'); M4, tm4 = await plan(pm, 'Mission Bay', 'Yellowtail', '40')
+        m2 = [l for l in tm2.split('\n') if '🌙' in l]; m3 = [l for l in tm3.split('\n') if '🌙' in l]
+        check('at the full moon: halibut get the bigger-tides line, bluefin the night-bite line, yellowtail nothing', len(m2) == 1 and 'full moon' in m2[0] and len(m3) == 1 and 'night' in m3[0] and 'by day' in m3[0] and M4 and '🌙' not in tm4 and M2['pick'] == 'Halibut', (m2, m3))
+        check('no page errors (moon)', not pm.errs, pm.errs[:2])
 
         # 5. an advisory for the waters 10 to 60 nm out, 7 AM Thursday to midnight Thursday night
         ms = lambda *a: int(datetime.datetime(*a, tzinfo=UTC).timestamp() * 1000)
