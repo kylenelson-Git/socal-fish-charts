@@ -27,11 +27,12 @@ def landings(day0, half=None, stale=0):   # day0: the newest report day (a date)
             (2, 'hm', '3/4 Day', 21, [['Skipjack', 38, 0, ''], ['Yellowfin tuna', 6, 0, '']]),
             (2, 'hm', 'Overnight', 17, [['Skipjack', 50, 0, ''], ['Yellowfin tuna', 50, 0, '']]), (1, 'hm', '1.5 Day', 21, [['Yellowtail', 140, 0, ''], ['Skipjack', 5, 0, ''], ['Yellowfin tuna', 1, 0, '']]),
             (0, 'dw', '1/2 Day AM', 50, [['Calico bass', 13, 100, ''], ['Whitefish', 7, 0, ''], ['Sheephead', 7, 0, '']]),
-            (1, 'dw', '3/4 Day', 80, [['Calico bass', 22, 282, ''], ['Whitefish', 207, 0, ''], ['Sculpin', 140, 0, ''], ['Bluefin tuna', 1, 0, ''], ['Barracuda', 51, 0, '']])]
+            (1, 'dw', '3/4 Day', 80, [['Calico bass', 22, 282, ''], ['Whitefish', 207, 0, ''], ['Sculpin', 140, 0, ''], ['Bluefin tuna', 1, 0, ''], ['Barracuda', 51, 0, '']]),
+            (0, 'oh', '1/2 Day AM', 30, [['Calico bass', 12, 40, ''], ['Sculpin', 9, 0, '']])]
     return {'v': 1, 'built': day0.isoformat() + 'T19:15:02+00:00', 'source': 'Fish Reports Network', 'note': 'test', 'srcs': [{'id': 'sd', 'name': 'SanDiegoFishReports.com', 'url': 'https://www.sandiegofishreports.com/'}],
-            'ports': [{'id': 'pl', 'n': 'Point Loma', 'lat': 32.7228, 'lon': -117.2278}, {'id': 'mb', 'n': 'Mission Bay', 'lat': 32.7643, 'lon': -117.2343}, {'id': 'dp', 'n': 'Dana Point', 'lat': 33.4595, 'lon': -117.6981}],
+            'ports': [{'id': 'pl', 'n': 'Point Loma', 'lat': 32.7228, 'lon': -117.2278}, {'id': 'mb', 'n': 'Mission Bay', 'lat': 32.7643, 'lon': -117.2343}, {'id': 'dp', 'n': 'Dana Point', 'lat': 33.4595, 'lon': -117.6981}, {'id': 'os', 'n': 'Oceanside', 'lat': 33.2103, 'lon': -117.3951}],
             'landings': [{'id': 'hm', 'n': 'H&M Landing', 'port': 'pl', 'city': 'San Diego', 'url': 'https://example.com/', 'src': 'sd'}, {'id': 'sf', 'n': 'Seaforth', 'port': 'mb', 'city': 'San Diego', 'url': 'https://example.com/', 'src': 'sd'},
-                         {'id': 'dw', 'n': 'Dana Wharf', 'port': 'dp', 'city': 'Dana Point', 'url': 'https://example.com/', 'src': 'sd'}],
+                         {'id': 'dw', 'n': 'Dana Wharf', 'port': 'dp', 'city': 'Dana Point', 'url': 'https://example.com/', 'src': 'sd'}, {'id': 'oh', 'n': 'Oceanside landing', 'port': 'os', 'city': 'Oceanside', 'url': 'https://example.com/', 'src': 'sd'}],
             'trips': [{'d': d(k), 'l': l, 'b': 'Boat', 't': t, 'a': a, 'f': f} for k, l, t, a, f in half + rest], 'have': {'sd': [d(0), d(1), d(2)]}}
 def forecast(at_ms, t0, kn=6, wave=0.6):   # a steady day in the Weather Service's units (km/h, m), hour by hour
     ser = lambda v: [[t0 + h * 3600000, 3600000, v] for h in range(80)]
@@ -46,6 +47,7 @@ async def main():
             pg.on("pageerror", lambda e: pg.errs.append(str(e)))
             await pg.clock.set_fixed_time(now)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            await pg.route("**/data/kelp.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'v': 1, 'z': 14, 'tiles': []})))   # no kelp on the map, so no kelp beds: tools/test_grounds.py covers them
             if bait is not None: await pg.route("**/data/bait.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(bait)))
             if land is not None: await pg.route("**/data/landings.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(land)))
             init = "localStorage.setItem('sfc.test', '1');" + ''.join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});" for k, v in (store or {}).items())
@@ -77,20 +79,22 @@ async def main():
         Pl, _ = await plan(pg, 'Point Loma', 'best', '15')
         check('Point Loma: halibut in San Diego Bay, not across the point in Mission Bay', Pl and Pl['pick'] == 'Halibut' and Pl['spots'] and not any('Mission Bay' in s['n'] for s in Pl['spots']), Pl and (Pl['pick'], [s['n'] for s in Pl['spots']]))
         bkf = [x['fish'] for x in P['backups'] if x.get('lat') is not None] if P else []
-        check('halibut plan: the backups are bass or sheephead, with a place', bkf and all(f in ('Calico bass', 'Sand bass', 'Sheephead') for f in bkf), bkf)
+        check('halibut plan: the backups are more halibut ground first, then bass or sheephead, never yellowtail', bkf and all(f in ('Halibut', 'Calico bass', 'Sand bass', 'Sheephead') for f in bkf), bkf)
         moon = [l for l in txt.split('\n') if '🌙' in l]   # Dec 10, 2026 is a day after the new moon
         check('near the new moon the halibut plan says the bigger tides help', len(moon) == 1 and 'new moon' in moon[0] and 'halibut' in moon[0].lower(), moon)
         await fix(pg, t=73); Ph, th = await plan(pg, 'Mission Bay', 'best', '15'); await fix(pg)   # Kyle: halibut bite fine in the low to mid 70s
         check('73°F is in the halibut range', Ph and Ph['pick'] == 'Halibut' and 'right in its range' in th and 'warmer than ideal' not in th, th[:700])
         wl = next((l for l in txt.split('\n') if 'If the wind comes up' in l), '')
-        check('a first spot inside the bay is already the sheltered one', 'already inside the bay' in wl, wl)
+        check('the first spot is open-coast sand, and the wind backup is inside the bay', P and P['spots'][0]['n'] == 'Off Mission Beach' and 'inside the bay' in wl, (P and P['spots'][0]['n'], wl))
         check('half day: the plan shows the counts and credits them', all(s in txt for s in ('150 anglers', 'no halibut in the counts', 'calico bass 89 (265 released)', 'Fish Reports Network')) and 'Lobster' not in txt, txt[:600])
         P2, txt2 = await plan(pg, 'Mission Bay', 'best', '40')
         check('full day: yellowfin, with skipjack named alongside', P2 and P2['pick'] == 'Yellowfin tuna' and P2['bite']['cls'] == 'mid' and (P2.get('with') or '').lower() == 'skipjack' and 'with skipjack' in txt2.lower() and '449 yellowfin' in txt2, P2 and (P2['pick'], P2.get('with'), txt2[:200]))
         P3, txt3 = await plan(pg, 'Mission Bay', 'best', '70')
         check('offshore: from the overnight boats', P3 and P3['pick'] == 'Yellowtail' and P3['bite']['cls'] == 'long' and P3['bite']['anglers'] == 38, P3 and (P3['pick'], P3.get('bite')))
         P4, txt4 = await plan(pg, 'Dana Point Harbor', 'best', '15')
-        check('no halibut ground in range: the counts decide, from the harbor\'s own landing', P4 and P4['pick'] == 'Calico bass' and not P4.get('lead') and P4['bite']['anglers'] == 50 and 'kept 13 calico bass and released 100' in txt4, P4 and (P4['pick'], P4.get('lead'), P4.get('bite'), txt4[:300]))
+        check('another harbor uses its own landing', P4 and P4['pick'] == 'Halibut' and P4['bite']['anglers'] == 50 and 'calico bass 13 (100 released)' in txt4, P4 and (P4['pick'], P4.get('lead'), P4.get('bite'), txt4[:300]))
+        P4o, txt4o = await plan(pg, 'Oceanside Harbor', 'best', '15')   # the app has no halibut ground off Oceanside
+        check('no halibut ground in range: the counts decide', P4o and P4o['pick'] == 'Calico bass' and not P4o.get('lead') and P4o['bite']['anglers'] == 30 and 'kept 12 calico bass and released 40' in txt4o, P4o and (P4o['pick'], P4o.get('lead'), P4o.get('bite'), txt4o[:300]))
         # Kyle, Dec 9: a released fish counts half. Dana Point's 3/4-day boats kept 22 calico, released 282 and kept 207 whitefish: whitefish is the pick,
         # the line still gives the real numbers, and a deep-rock fish isn't "paired" with anything ("with" is for fish that school together)
         await fix(pg, t=70); P5, txt5 = await plan(pg, 'Dana Point Harbor', 'best', '40'); await fix(pg)   # one bluefin in the counts is not a bite, and at 70°F the water alone doesn't carry it: the counts decide
@@ -168,7 +172,7 @@ async def main():
         # 7. a backup says why, in a few words
         lines = {k: next((l for l in txt2.split('\n') if key in l), '') for k, key in (('wind', 'If the wind comes up'), ('bite', 'won’t bite'), ('water', 'If the water is off'))}
         wb = next((x for x in (P2 or {}).get('backups', []) if x['k'] == 'wind'), {})
-        check('offshore plan: the wind backup is inside the bay, and says so', 'Fiesta' in (wb.get('n') or '') and 'inside the bay' in lines['wind'], (wb, lines['wind']))
+        check('offshore plan: the wind backup is halibut inside the bay, and says so', wb.get('fish') == 'Halibut' and 'inside the bay' in lines['wind'], (wb, lines['wind']))
         why = {'wind': ('closer in', 'inside the bay'), 'bite': ('next-best', 'different fish'), 'water': ('different water',)}; placed = [x for x in (P2 or {}).get('backups', []) if x['k'] in why and x.get('lat') is not None]
         check('the full-day plan has at least two backups with a place', len(placed) >= 2, [x['k'] for x in placed])
         for x in placed: check(f"the {x['k']} backup says why", any(w in lines[x['k']] for w in why[x['k']]), lines[x['k']])
