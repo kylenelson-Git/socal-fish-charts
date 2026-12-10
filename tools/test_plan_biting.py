@@ -40,7 +40,7 @@ def forecast(at_ms, t0, kn=6, wave=0.6):   # a steady day in the Weather Service
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        FIX = "sfcT.plan.fix({ t: %s, chl: %s, cur: { u: %s, v: %s } })"   # the water is pinned so no check depends on the day's data: 66°F, green, a moving current
+        FIX = "sfcT.plan.fix({ t: %s, chl: %s, cur: { u: %s, v: %s }, wx: {} })"   # the water is pinned so no check depends on the day's data: 66°F, green, a moving current
         fix = lambda pg, t=66, chl=0.5, u=0.1: pg.evaluate(FIX % (t, chl, u, u))
         async def page(now, land, store=None, bait=None):
             ctx = await b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); pg.errs = []
@@ -94,7 +94,7 @@ async def main():
         P4, txt4 = await plan(pg, 'Dana Point Harbor', 'best', '15')
         check('another harbor uses its own landing', P4 and P4['pick'] == 'Halibut' and P4['bite']['anglers'] == 50 and 'calico bass 13 (100 released)' in txt4, P4 and (P4['pick'], P4.get('lead'), P4.get('bite'), txt4[:300]))
         P4o, txt4o = await plan(pg, 'Oceanside Harbor', 'best', '15')   # the app has no halibut ground off Oceanside
-        check('no halibut ground in range: the counts decide', P4o and P4o['pick'] == 'Calico bass' and not P4o.get('lead') and P4o['bite']['anglers'] == 30 and 'kept 12 calico bass and released 40' in txt4o, P4o and (P4o['pick'], P4o.get('lead'), P4o.get('bite'), txt4o[:300]))
+        check('Oceanside: halibut leads on the open-coast sand added Dec 10, with its own landing\'s counts beside it', P4o and P4o['pick'] == 'Halibut' and P4o['spots'] and P4o['spots'][0]['n'] == 'Oceanside and Carlsbad flats' and P4o['bite']['anglers'] == 30 and 'calico bass 12 (40 released)' in txt4o, P4o and (P4o['pick'], [x['n'] for x in P4o['spots']], P4o.get('bite'), txt4o[:300]))
         # Kyle, Dec 9: a released fish counts half. Dana Point's 3/4-day boats kept 22 calico, released 282 and kept 207 whitefish: whitefish is the pick,
         # the line still gives the real numbers, and a deep-rock fish isn't "paired" with anything ("with" is for fish that school together)
         await fix(pg, t=70); P5, txt5 = await plan(pg, 'Dana Point Harbor', 'best', '40'); await fix(pg)   # one bluefin in the counts is not a bite, and at 70°F the water alone doesn't carry it: the counts decide
@@ -202,7 +202,7 @@ async def main():
         pa = await page(NOW, landings(D0), store={'sfc.alerts': adv})
         A, txta = await plan(pa, 'Mission Bay', 'best', '40', calm=True)
         check('offshore plan under an advisory: never reads Good, and the forecast is the fresh one', A and A['adv'] and A['adv']['covers'] and A['verdict']['cls'] not in ('good', 'early') and 'saved' not in A['verdict']['txt'] and 'Off the harbor' in A['verdict']['txt'], A and (A.get('adv'), A.get('verdict')))
-        check('the advisory is said once, with its waters and its end in plain words', txta.count('Small Craft Advisory') == 1 and '10 to 60 nm' in txta and 'midnight Thursday night' in txta and '12:00 AM' not in txta, txta[:500])
+        check('the advisory\'s details are said once (the top line names it too), with its waters and its end in plain words', txta.count('Small Craft Advisory:') == 1 and '10 to 60 nm' in txta and 'midnight Thursday night' in txta and '12:00 AM' not in txta, txta[:500])
         Bq, txtb = await plan(pa, 'Mission Bay', 'best', '15', calm=True)
         check('inshore plan: the same advisory is noted as outside its water, and the day can still read Good', Bq and Bq['adv'] and not Bq['adv']['covers'] and Bq['verdict']['cls'] == 'good' and txtb.count('Small Craft Advisory') == 1 and 'outside' in txtb, Bq and (Bq.get('adv'), Bq.get('verdict'), txtb[:300]))
         # the Weather Service's own zone shapes (worked out separately from its raw outlines, Dec 9, 2026)
@@ -216,7 +216,7 @@ async def main():
         check('Long Beach, 40 nm: no spot is in the outer waters past Catalina', O1 and zo and 'PZZ655' in zo and 'PZZ676' not in zo and 'not loaded' not in zo, (O1 and [x['n'] for x in O1['spots']], zo))
         check('an outer-waters advisory is outside that plan, and it says so', O1 and O1['adv'] and O1['adv']['covers'] is False and 'outside' in to1 and O1['verdict']['cls'] == 'good', O1 and (O1.get('adv'), O1.get('verdict')))
         pi = await page(NOW, landings(D0), store={'sfc.alerts': inner}); I1, ti1 = await plan(pi, 'Long Beach', 'best', '40', calm=True)
-        check('an inner-waters advisory covers it: first, and the day never reads Good', I1 and I1['adv'] and I1['adv']['covers'] is True and I1['verdict']['cls'] not in ('good', 'early') and ti1.count('Small Craft Advisory') == 1, I1 and (I1.get('adv'), I1.get('verdict')))
+        check('an inner-waters advisory covers it: first, and the day never reads Good', I1 and I1['adv'] and I1['adv']['covers'] is True and I1['verdict']['cls'] not in ('good', 'early') and ti1.count('Small Craft Advisory:') == 1, I1 and (I1.get('adv'), I1.get('verdict')))
         # a long run can end in the next office's water: an advisory there counts, though it isn't one of the harbor's own two zones
         I2, ti2 = await plan(pa, 'Long Beach', 'best', '40', calm=True); z2 = [await pa.evaluate("p => sfcT.plan.zoneAt(p[0], p[1])", [x['lat'], x['lon']]) for x in (I2 or {}).get('spots', [])]
         check('an advisory for the water a spot is in counts, whichever harbor the plan starts from', I2 and (bool(I2.get('adv')) and I2['adv']['covers']) == ('PZZ745' in z2) and ('PZZ745' not in z2 or '10 to 60 nm' in ti2), (z2, I2 and I2.get('adv')))

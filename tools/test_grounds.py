@@ -9,6 +9,14 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000/"; fails = [
 def check(name, ok, got=''):
     if not ok: fails.append(f"{name}: {got}")
 def tile(lat, lon, z=14): n = 2 ** z; return [int((lon + 180) / 360 * n), int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)]
+def kelp_png(pts):   # a satellite kelp tile with a small patch of kelp pixels (red = the share of looks, alpha = kelp) at each point
+    import io; from PIL import Image
+    im = Image.new('RGBA', (256, 256), (0, 0, 0, 0)); n = 256 * 2 ** 14
+    for lat, lon in pts:
+        X = (lon + 180) / 360 * n; Y = (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n; px, py = int(X) % 256, int(Y) % 256
+        for dx in range(-1, 2):
+            for dy in range(-1, 2): im.putpixel((min(255, max(0, px + dx)), min(255, max(0, py + dy))), (200, 0, 0, 255))
+    b = io.BytesIO(); im.save(b, 'PNG'); return b.getvalue()
 def kelp(pts): return {'v': 1, 'built': '2026-12-08T00:44Z', 'z': 14, 'from': '2026-08-25', 'to': '2026-12-06', 'scenes': 36, 'squares': [], 'tiles': [tile(*p) for p in pts], 'source': 'test', 'method': 'test'}
 def forecast(at_ms, t0, kn=6, wave=0.6):
     ser = lambda v: [[t0 + h * 3600000, 3600000, v] for h in range(80)]
@@ -18,15 +26,16 @@ BAYS = {'Mission Bay': ('Mission Bay Channel', 'Quivira Basin', 'Mariners Basin'
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(kelp_pts):
+        async def page(kelp_pts, pics=True):
             ctx = await b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); pg.errs = []
             pg.on("pageerror", lambda e: pg.errs.append(str(e))); await pg.clock.set_fixed_time(datetime.datetime(2026, 12, 9, 20, 0, tzinfo=datetime.timezone.utc))
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await pg.route("**/data/kelp.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(kelp(kelp_pts))))
+            await pg.route("**/tiles/kelp/14/**", lambda r: r.fulfill(status=200, content_type='image/png', body=kelp_png(kelp_pts)) if pics else r.fulfill(status=404, body=''))
             await pg.add_init_script("localStorage.setItem('sfc.test', '1')")
             await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
             pg.ports = dict((t, v) for v, t in await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"))
-            await pg.click("[data-tab=today]"); await pg.wait_for_timeout(300); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 } })")
+            await pg.click("[data-tab=today]"); await pg.wait_for_timeout(300); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
             return pg
         async def plan(pg, port, fish, rng, calm=None):
             await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", pg.ports[port]); await pg.wait_for_timeout(600)
@@ -41,20 +50,27 @@ async def main():
         # the approved list is in the app's data
         pg = await page([(32.838, -117.290)])   # kelp seen off La Jolla, between the two reserves; none anywhere else
         gl = await pg.evaluate("fetch('data/grounds.json').then(r => r.json()).then(g => g.grounds.map(x => [x.n, x.k]))")
-        check('the approved grounds are in the data: 4 kelp, 5 sand, 10 bay', sorted(k for _, k in gl) == ['bay'] * 10 + ['kelp'] * 4 + ['sand'] * 5, gl)
+        check('the grounds are in the data: 4 kelp, 9 sand (4 added Dec 10), 10 bay', sorted(k for _, k in gl) == ['bay'] * 10 + ['kelp'] * 4 + ['sand'] * 9, gl)
+        held = await pg.evaluate("fetch('data/grounds.json').then(r => r.json()).then(g => g.grounds.filter(x => x.hold).map(x => x.n))")
+        check('five grounds are held for re-placing (review, Dec 10)', sorted(held) == sorted(['South of Point Loma', 'Zuñiga Shoal', 'North San Diego Bay, off Harbor Island', 'Glorietta Bay', 'Crown Cove']), held)
         # kelp: offered where the satellite has seen it this season, and nowhere else
         C1, tc1 = await plan(pg, 'Mission Bay', 'Calico bass', '15')
         check('La Jolla kelp is offered for calico when the satellite has seen kelp there', 'La Jolla kelp' in names(C1) and 'kelp seen' in tc1, names(C1))
         check('a bed with no kelp seen this season is not offered', not any(n in names(C1) for n in ('Point Loma kelp', 'Imperial Beach kelp')), names(C1))
         lj = next((s for s in (C1 or {}).get('spots', []) if s['n'] == 'La Jolla kelp'), None)
-        check('the bed is placed on the kelp the satellite saw', lj is None or (abs(lj['lat'] - 32.838) < 0.03 and abs(lj['lon'] + 117.290) < 0.03), lj)
+        check('the bed is placed on the kelp pixels the satellite saw, not the middle of the map square', lj is not None and abs(lj['lat'] - 32.838) < 0.0015 and abs(lj['lon'] + 117.290) < 0.0015, lj)
+        pf = await page([(32.838, -117.290)], pics=False); C3, tc3 = await plan(pf, 'Mission Bay', 'Calico bass', '15')
+        lf = next((s for s in (C3 or {}).get('spots', []) if s['n'] == 'La Jolla kelp'), None)
+        if lf:
+            ft = await pf.evaluate("p => sfcT.num.depthM(p[0], p[1]) * 3.28084", [lf['lat'], lf['lon']])
+            check('no kelp picture: the bed goes on water at kelp depth in that square, and says "in this square"', 15 <= ft <= 110 and 'in this square' in tc3, (lf, ft))
         pn = await page([]); C2, _ = await plan(pn, 'Mission Bay', 'Calico bass', '15')
         check('no kelp on the map: no kelp bed in the plan', C2 and not any('kelp' in n for n in names(C2)), names(C2))
         # halibut sand on the open coast
         H1, th1 = await plan(pg, 'Mission Bay', 'Halibut', '15')
         check('halibut from Mission Bay: the sand off Mission Beach is offered, and no kelp bed', H1 and H1['spots'][0]['n'] == 'Off Mission Beach' and not any('kelp' in x['n'] for x in H1['spots']), names(H1))
         H2, _ = await plan(pg, 'Point Loma', 'Halibut', '5')
-        check('halibut from Point Loma, 5 nm: the sand south of the point and Zuñiga Shoal', 'South of Point Loma' in names(H2) and 'Zuñiga Shoal' in names(H2), names(H2))
+        check('halibut from Point Loma, 5 nm: open-coast sand, never a held ground', 'Silver Strand' in names(H2) and not {'South of Point Loma', 'Zuñiga Shoal'} & set(names(H2)), names(H2))
         # the bay switch: this harbor's own bay only, no boat counts, wind only
         await pg.check('#planBay'); B1, tb1 = await plan(pg, 'Mission Bay', 'best', '15', calm={'wave': 1.0})
         check('in the bay from Mission Bay: halibut, at named places inside Mission Bay only', B1 and B1.get('bay') and B1['pick'] == 'Halibut' and B1['spots'] and all(s['n'] in BAYS['Mission Bay'] for s in B1['spots']) and all(n in BAYS['Mission Bay'] for n in names(B1)), (B1 and B1['pick'], names(B1)))
@@ -70,7 +86,7 @@ async def main():
         check('a harbor with no bay places says so instead of leaving the bay', B5 is None or all(False for _ in B5.get('spots', [])) or 'bay' in tb5.lower(), tb5[:200])
         await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(800)
         check('the switch is remembered', await pg.evaluate("document.querySelector('#planBay').checked") is True)
-        await pg.click("[data-tab=today]"); await pg.uncheck('#planBay'); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 } })")
+        await pg.click("[data-tab=today]"); await pg.uncheck('#planBay'); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
         A1, ta1 = await plan(pg, 'Mission Bay', 'best', '15')
         check('switch off: halibut leads with open-coast sand among its places again', A1 and not A1.get('bay') and A1['pick'] == 'Halibut' and 'Off Mission Beach' in names(A1), names(A1))
         check('no page errors', not pg.errs and not pn.errs, (pg.errs + pn.errs)[:2])
