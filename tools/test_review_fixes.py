@@ -8,7 +8,7 @@
    catches; a Mexico line on backups. 10. A CDFW line for every headline fish; sculpin carries the descending-device rule.
    11/7. Held grounds never show; open-coast halibut sand up the coast. 12. The counts say what, not where; one boat is flagged.
 Usage: python3 tools/test_review_fixes.py http://127.0.0.1:8796/"""
-import asyncio, json, math, sys, datetime
+import asyncio, json, math, re, sys, datetime
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 fails = []
@@ -132,7 +132,8 @@ async def main():
         O1, to1 = await plan(po, 'Mission Bay', 'best', '15')
         built = await po.evaluate("sfcT.plan.chartAge()")
         if built is not None and built > 30:
-            check('a chart more than a day old is never called today\'s, and its age is printed', O1 and 'today’s readings' not in to1 and 'days old' in to1, (built, line(to1, 'readings'), line(to1, 'old')))
+            # ("1 day old" is right between 30 and 36 hours: the check took only "days old" until the chart was 33 hours old on Dec 11)
+            check('a chart more than a day old is never called today\'s, and its age is printed', O1 and 'today’s readings' not in to1 and re.search(r'\b\d+ days? old', to1), (built, line(to1, 'readings'), line(to1, 'old')))
         else: check('the old-chart test needs the tracked chart to be over a day old on the test clock', False, built)
 
         # 6. long runs only for prized fish, on offshore ground

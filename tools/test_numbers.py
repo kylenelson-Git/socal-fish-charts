@@ -93,9 +93,12 @@ async def main():
         check(f'temperature at {len(TPTS)} points', not bad and nwater > 150, (bad[:3], nwater))
         # (How close the map is to the buoys depends on the day's water, so it is judged by the publish gate, pipeline/check.py, not here.
         #  A check of that kind sat here for a few hours on Dec 9 and stopped a code deploy when one buoy warmed up in the afternoon.)
-        bu = next(b for b in APPJ['buoys'] if grid_f(b['lat'], b['lon']) is not None); want = f"{grid_f(bu['lat'], bu['lon']):.1f}°F"
+        # (A value on a rounding edge, like 70.55, can show as 70.5 or 70.6 depending on the last bit of floating point: either is
+        #  that number. Dec 11, 2026: buoy 46025 sat exactly on one and stopped a code deploy.)
+        bu = next(b for b in APPJ['buoys'] if grid_f(b['lat'], b['lon']) is not None); g = grid_f(bu['lat'], bu['lon'])
+        wants = sorted({f"{g + d:.1f}°F" for d in (-.006, 0, .006)}); want = " or ".join(wants)
         await pg.evaluate(f"([la, lo]) => {{ {N}.tap(la, lo); }}", [bu['lat'], bu['lon']]); await pg.wait_for_timeout(600)
-        txt = await pg.evaluate("document.querySelector('#readout').innerText"); check(f"tap at buoy {bu['id']} shows {want}", want in txt, txt[:160])
+        txt = await pg.evaluate("document.querySelector('#readout').innerText"); check(f"tap at buoy {bu['id']} shows {want}", any(w in txt for w in wants), txt[:300])
         # --- reserves: the app's answer against the independent test, at 14 random points in and around each of the areas
         got = await pg.evaluate(f"(pts => pts.map(([la, lo]) => {N}.mpaAt(la, lo)))", PTS)
         bad = []
