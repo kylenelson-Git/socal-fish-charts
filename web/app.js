@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.23.1';
+const VERSION = '0.24.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -2059,7 +2059,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.23.1', ['Chat fixes from two independent reviews: a deleted message now leaves your buddies’ phones too; the name on a message is the sender’s name in the group, so nobody can write as someone else; kept messages go in your backups; you can have notifications on a phone and a tablet at once.',
+  const NEWS = [['0.24.0', ['📏 How accurate is SCB? (in ⚙️ Settings): every 3 hours SCB now saves what it showed you, then scores it against the buoys and the radar once they catch up. See how close the water temperature map, the current forecast and the wind and seas forecast have been over the last 30 days.']],
+    ['0.23.1', ['Chat fixes from two independent reviews: a deleted message now leaves your buddies’ phones too; the name on a message is the sender’s name in the group, so nobody can write as someone else; kept messages go in your backups; you can have notifications on a phone and a tablet at once.',
       'On an iPhone: ⚙️ › Code groups shows how to bring your groups into the Home Screen app (back up in Safari, restore there), where notifications work. New in ⚙️: turn off the words in notifications so they only say a message came in.']],
     ['0.23.0', ['💬 Chat in every code group: open the group and tap Chat. Messages are scrambled on your phone like posts, and deleted after 14 days. With 2 days left a message shows ⏳ and the day it goes; 📌 Keep saves a copy on your phone.',
       '🔔 Notifications: turn them on in a group’s chat (or Settings › Code groups) and your phone buzzes for new messages and hot bites from your groups, even with SCB closed. Mute any group. On an iPhone, add SCB to your Home Screen first (Share › Add to Home Screen).']],
@@ -6593,6 +6594,66 @@ $('#setLoc').onclick = () => { setClose(); locHelp(''); };
 $('#setBackup').onclick = () => { setClose(); backupAll(); };
 $('#setRestore').onclick = () => { setClose(); pickFile('.json,application/json', restoreFile); };
 $('#setNews').onclick = () => { setClose(); newsShow(); };
+// ---------- 📏 How accurate is SCB? (v0.24.0) ----------
+// Every 3 hours tools/accuracy_log.py (accuracy.yml) opens the live app, saves what it shows (the temperature map at the buoys,
+// the current forecast at 30 fixed radar spots, the NWS wind and seas at the stations) and scores it once the buoys and the
+// radar catch up. data/accuracy.json is its summary. Under it, the checks each build runs on itself, which are there from day one.
+let ACC = null;
+async function accLoad() {
+  try { const d = await fetch('data/accuracy.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null); if (d && d.v === 1 && d.w) ACC = d; }
+  catch (e) { /* offline with no saved copy: keep what this visit already had */ }
+  return ACC;
+}
+const accNum = (x, d) => x != null && Number.isFinite(+x) ? (+x).toFixed(d) : null;
+const accDay = t => { const d = new Date(t); return isNaN(d) ? '' : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Los_Angeles' }).format(d); };
+function accBuiltIn() {   // what today's build measured on itself
+  const S = D && D.stats, out = [], loo = S && accNum(S.loo, 2), worst = S && accNum(S.looMax, 1);
+  if (loo) out.push(`🌡️ Each buoy left out of today’s map and guessed from the rest: typically <b>${loo}°F</b> off${worst ? `, worst ${worst}°F` : ''}${S.nbuoy ? ` (${+S.nbuoy} buoys)` : ''}.`);
+  const sc = FC && FC.score, name = { near: 'near shore', mid: 'mid', outer: 'outer waters' };
+  const z = sc ? ['near', 'mid', 'outer'].map(k => { const c = sc[k] && sc[k]['24'], a = c && accNum(c.dir, 0), h = c && accNum(c.hold, 0); return a ? `${name[k]} ${a}%${h ? ` (held ${h}%)` : ''}` : null; }).filter(Boolean) : [];
+  if (z.length) out.push(`🌀 The current forecast, re-made for each of the last ${+(FC.scoreDays || 14)} days: a day ahead it had the way right ${z.join(', ')}.`);
+  return out.length ? `<h3>Today’s built-in checks</h3><ul class="accl">${out.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
+}
+function accHtml(A, loading) {
+  const show = Object.assign({ temp: 20, cur: 30, wind: 10, seas: 10 }, A && A.show), w = A && A.w && A.w['30'], out = [];
+  const days = A && A.since ? (Date.now() - Date.parse(A.since)) / 864e5 : 0, span = days >= 29 ? 'last 30 days' : `since ${accDay(A && A.since)}`;
+  const thin = '<p class="fine">Not enough checks yet.</p>', cnt = n => (+n).toLocaleString('en-US'), secs = [];
+  if (loading) out.push('<p class="fine">Loading the accuracy log…</p>');
+  else if (!A) out.push(`<p class="fine">${navigator.onLine === false ? 'You’re offline, and this phone has no saved copy of the accuracy log yet.' : 'The accuracy log isn’t available right now. Try again in a little while.'}</p>`);
+  else {
+    if (days < 3) out.push(`<p>Logging started ${accDay(A.since)}. Scores fill in over the first days; a full month by ${accDay(Date.parse(A.since) + 30 * 864e5)}. Until then, lean on the built-in checks below.</p>`);
+    if (A.built && Date.now() - Date.parse(A.built) > 2 * 864e5) out.push(`<p class="fine">⚠️ These scores are from ${accDay(A.built)}: the log hasn’t updated since.</p>`);
+    const t = w && w.temp, miss = t && accNum(t.miss, 2), p9 = t && accNum(t.p90, 1), bias = t ? +t.bias : 0;
+    secs.push(['🌡️ Water temperature map', miss && t.n >= show.temp
+      ? `<p>Against each buoy 3 to 9 hours later: typically <b>${miss}°F</b> off${p9 ? `, and 9 times in 10 within ${p9}°F` : ''} (${span}, ${cnt(t.n)} checks).${Math.abs(bias) >= .2 ? ` It has run a little ${bias > 0 ? 'warm' : 'cool'}, by ${Math.abs(bias).toFixed(1)}°F.` : ''}</p>` : null]);
+    const cur = w && w.cur && w.cur.all, rows = [];
+    for (const L of [3, 6, 12, 24, 48]) {
+      const c = cur && cur[L], a = c && accNum(c.dir, 0), h = c && accNum(c.hold, 0), r = c && accNum(c.rms * .0194384, 2);
+      if (a && c.n >= show.cur) rows.push(`<tr><td>+${L} h</td><td><b>${a}%</b></td><td>${h ? h + '%' : '—'}</td><td>${r ? r + ' kn' : '—'}</td></tr>`);
+    }
+    secs.push(['🌀 Current forecast', rows.length
+      ? `<p>How often it had the way right (uphill toward LA or downhill), next to simply holding the radar’s reading at the time, ${span}:</p><table class="acct"><thead><tr><th>Ahead</th><th>Forecast</th><th>Held</th><th>Off by</th></tr></thead><tbody>${rows.join('')}</tbody></table><p class="fine">At 30 fixed radar spots, counted where the water moved at least 3 cm/s (0.06 kn) along the coast.</p>` : null]);
+    const wb = w && w.wind && w.wind.buoy, sea = w && w.seas, wr = [];
+    for (const L of [3, 12, 24, 48]) {
+      const v = wb && wb[L], s = sea && sea[L], kn = v && v.n >= show.wind && accNum(v.miss, 1), dg = v && v.nd >= show.wind && accNum(v.dir, 0), ft = s && s.n >= show.seas && accNum(s.miss, 1);
+      if (kn || ft) wr.push(`<tr><td>+${L} h</td><td>${kn ? kn + ' kn' : '—'}</td><td>${dg ? dg + '°' : '—'}</td><td>${ft ? ft + ' ft' : '—'}</td></tr>`);
+    }
+    const b24 = wb && wb[24] && wb[24].n >= show.wind ? +wb[24].bias : 0;
+    secs.push(['💨 Wind and seas (NWS forecast)', wr.length
+      ? `<p>Typical miss at the buoys, ${span}:</p><table class="acct"><thead><tr><th>Ahead</th><th>Wind</th><th>Direction</th><th>Seas</th></tr></thead><tbody>${wr.join('')}</tbody></table><p class="fine">Wind at the offshore weather buoys; direction where it blew 5 kn or more.${Math.abs(b24) >= 1 ? ` A day ahead the forecast has run ${Math.abs(b24).toFixed(1)} kn ${b24 > 0 ? 'high' : 'low'} on the median (the buoys measure lower down than the forecast is made for).` : ''}</p>` : null]);
+    if (secs.every(x => !x[1])) out.push('<p class="fine">Not enough checks yet: scores come in as the buoys and the radar catch up, the first within a day.</p>');
+    else for (const [h, x] of secs) out.push(`<h3>${h}</h3>${x || thin}`);
+  }
+  out.push(accBuiltIn());
+  out.push(`<p class="fine">How it works: every 3 hours SCB saves what it showed you, then checks it against the buoys and the radar when their readings come in. ${A && A.built ? `Updated ${accDay(A.built)} · ${cnt(A.runs || 0)} runs saved. ` : ''}Nothing about you is in it.</p>`);
+  return out.join('');
+}
+async function accOpen() {
+  const card = $('#accCard'), body = $('#accBody'); body.innerHTML = accHtml(ACC, !ACC); card.hidden = false; card.scrollTop = 0;
+  await accLoad(); if (!card.hidden) body.innerHTML = accHtml(ACC, false);
+}
+$('#setAcc').onclick = () => { setClose(); accOpen(); };
+$('#accClose').onclick = () => { $('#accCard').hidden = true; };
 $('#setCard [data-fb]').onclick = () => { setClose(); fbOpen(); };   // (the feedback form opens under Settings otherwise)
 $('#setMe').addEventListener('change', e => crewRename(e.target.value));
 $('#fbClose').onclick = () => fbClose(false);
@@ -6622,7 +6683,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, 
   liveSend, livePoll, liveTick, liveStart: (h = 1) => liveStart(crews, h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   tellAt: (la, lo) => crewTellCard(L.latLng(la, lo)),
   chat: { open: i => crewChatOpen(i || crews[0].i), list: i => crewChat(i || crews[0].i), kept: i => crewKept(i || crews[0].i), sync: () => crewPoll(), tick: () => chatTick(), pushCheck, pushBook, out: () => groupsOut(), into: d => groupsIn(d), get crews() { return crews; } },
-  temp: (la, lo) => (temp ? temp(la, lo) : null), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
+  temp: (la, lo) => (temp ? temp(la, lo) : null), get C() { return C; }, get D() { return D; }, get NOW() { return NOW; }, ver: VERSION, accOpen: () => accOpen(), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
   get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },

@@ -108,6 +108,15 @@ jobs:
         run: |
           if [ -f build_failed ] || [ -f gate_kept_app ]; then flag=--failed; else flag=; fi
           python3 heads.py $flag || echo "::warning::Couldn't write the heads-up lines"
+      # v0.24.0: the accuracy log's scores (accuracy.yml keeps the log on its own branch, accuracy-log) go out with the data for
+      # ⚙️ › How accurate is SCB?  None yet, or an unreadable copy: the file is left out and the app says the log isn't available.
+      - name: The accuracy log's scores
+        run: |
+          if git fetch -q --depth=1 origin accuracy-log 2>/dev/null && git show FETCH_HEAD:accuracy/summary.json > /tmp/accuracy.json 2>/dev/null \
+             && python3 -c "import json; d = json.load(open('/tmp/accuracy.json')); assert d['v'] == 1 and isinstance(d['w'], dict)"; then
+            cp /tmp/accuracy.json web/data/accuracy.json
+            python3 -c "import json; d = json.load(open('web/data/accuracy.json')); print('Accuracy scores:', d['runs'], 'runs, built', d['built'])"
+          else echo "No accuracy scores yet (the accuracy-log branch has none)."; fi
 
       # This season's kelp canopy (pipeline/kelp.py), built once a week by kelp.yml and kept in the Actions cache: the newest copy
       # goes out with the site. If there isn't one yet, the app simply shows no satellite kelp.

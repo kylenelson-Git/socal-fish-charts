@@ -24,6 +24,8 @@ web/data/currents.json
 web/data/now.json
 # the wind map and the bait report: rebuilt every 2 hours with the site
 web/data/wind.json
+# the accuracy log's scores: copied from the accuracy-log branch by daily.yml (v0.24.0)
+web/data/accuracy.json
 web/data/bait.json
 web/data/landings.json
 
