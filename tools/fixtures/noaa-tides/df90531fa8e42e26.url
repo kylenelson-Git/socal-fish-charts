@@ -1,0 +1,1 @@
+https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=predictions&application=SoCalFishCharts&begin_date=20261210&range=96&datum=MLLW&station=9410971&time_zone=gmt&units=english&interval=hilo&format=json

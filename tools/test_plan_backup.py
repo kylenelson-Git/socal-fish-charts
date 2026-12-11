@@ -6,12 +6,13 @@
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_plan_backup.py http://127.0.0.1:8796/
 """
-import asyncio, json, sys, tempfile, time
+import asyncio, hashlib, json, re, sys, tempfile, time
 from pathlib import Path
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 SHOTS = Path("/tmp/plan_test"); SHOTS.mkdir(exist_ok=True)
+NOAA_TIDES = Path(__file__).resolve().parent / "fixtures" / "noaa-tides"
 SECRET = ("32.69", "-117.26")   # the seeded catches and mark: must never show up in a request
 
 def catch(i, lat, lon, f, cur, rising):
@@ -33,6 +34,18 @@ async def run():
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
         ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True,
                                   accept_downloads=True, timezone_id="America/Los_Angeles")
+        async def tides(route):   # Dec 11, 2026: NOAA's real tide answers, saved once (tools/fixtures/noaa-tides), so the test gate needs no NOAA
+            key = hashlib.sha1(route.request.url.encode()).hexdigest()[:16]; saved = NOAA_TIDES / f"{key}.json"
+            if saved.is_file():
+                await route.fulfill(status=200, body=saved.read_text(), headers={"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"}); return
+            try:
+                r = await route.fetch(); body = await r.text()   # none saved yet: the real answer (network needed), saved for next time
+            except Exception:
+                await route.abort(); return   # no network (the test gate) and none saved: NOAA is "down" for this station, as the app expects at times
+            if r.status == 200 and '"predictions"' in body:
+                NOAA_TIDES.mkdir(parents=True, exist_ok=True); saved.write_text(body); (NOAA_TIDES / f"{key}.url").write_text(route.request.url)
+            await route.fulfill(response=r, body=body)
+        await ctx.route("**/api.tidesandcurrents.noaa.gov/**", tides)
         await ctx.add_init_script("navigator.canShare = () => true; navigator.share = async d => { window.__shared = (d.files && d.files[0] && d.files[0].name) || d.text || 'x'; };")
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
@@ -77,7 +90,8 @@ async def run():
         # best bet
         await pg.click("[data-tab=today]"); await pg.wait_for_timeout(500)
         await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", "25")
-        await pg.click("#planGo"); await pg.wait_for_function("document.querySelector('.plantitle') && document.querySelector('.plantitle').textContent.includes('best bet')", timeout=40000)
+        # (a selector wait, not wait_for_function: the page's security policy blocks the eval that wait_for_function polls with)
+        await pg.click("#planGo"); await pg.locator('.plantitle', has_text=re.compile('best bet')).first.wait_for(timeout=40000)
         bb = await pg.evaluate("document.querySelector('#planOut').textContent")
         out["best_bet"] = bb[:300]
         check("best_bet", "(best bet)" in bb and "Where" in bb, bb[:200])

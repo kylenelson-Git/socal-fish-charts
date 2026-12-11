@@ -1,0 +1,4 @@
+{
+ "content-type": "image/tiff",
+ "url": "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer/exportImage?bbox=-13051813.67,3864617.93,-13041953.30,3874478.31&bboxSR=3857&imageSR=3857&size=258,258&format=tiff&pixelType=S16&compression=LZ77&interpolation=RSP_BilinearInterpolation&noData=-32768&renderingRule=%7B%22rasterFunction%22%3A%22Arithmetic%22%2C%22rasterFunctionArguments%22%3A%7B%22Raster%22%3A%22%24%24%22%2C%22Raster2%22%3A4%2C%22Operation%22%3A3%7D%2C%22outputPixelType%22%3A%22S16%22%7D&f=image"
+}

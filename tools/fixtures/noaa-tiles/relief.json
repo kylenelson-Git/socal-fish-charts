@@ -1,0 +1,4 @@
+{
+ "content-type": "image/jpeg",
+ "url": "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic_hillshade/ImageServer/exportImage?bbox=-13227886.4,3991847.4,-13149614.8,4070118.9&bboxSR=3857&imageSR=3857&size=512,512&format=jpg&compressionQuality=80&renderingRule=%7B%22rasterFunction%22%3A%22ColorHillshade%22%7D&f=image"
+}

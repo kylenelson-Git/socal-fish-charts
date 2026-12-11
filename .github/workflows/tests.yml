@@ -1,5 +1,6 @@
 # v0.18.4: the browser tests run on every push, against a local copy of the site. A red run here means a change broke
-# something users rely on: fix it before the next push. (The deploy's own gate is the smoke test in daily.yml.)
+# something users rely on: fix it before the next push. Since step 0 of the rebuild plan (Dec 2026) this runs the same test
+# gate a push deploy waits for in daily.yml (tools/run_gate.py, on the pinned data with the clock pinned and the network blocked).
 name: Tests
 on:
   push:
@@ -23,5 +24,6 @@ jobs:
         run: |
           pip install --quiet playwright==1.63.0 pillow==11.3.0 pandas==3.0.5 cryptography==50.0.1   # cryptography: test_v230_chat.py opens the server's pushes with its own RFC 8291 code
           python3 -m playwright install --with-deps chromium > /dev/null || { sudo apt-get update -qq && python3 -m playwright install --with-deps chromium > /dev/null; }   # an apt mirror hiccup failed a data run on Dec 10, 2026: refresh the package lists and try once more
+          sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
       - name: Run the tests
         run: bash tools/run_tests.sh all

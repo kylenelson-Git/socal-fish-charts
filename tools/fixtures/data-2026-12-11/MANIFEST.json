@@ -1,0 +1,108 @@
+{
+ "source": "https://kylenelson-git.github.io/socal-fish-charts/data/ (the live site)",
+ "captured_utc": "2026-12-11T21:41:00Z",
+ "build_stamps": {
+  "app.json built": "2026-12-11T19:35Z",
+  "now.json built": "2026-12-11T19:37Z",
+  "wind.json built": "2026-12-11T19:37:27+00:00",
+  "landings.json built": "2026-12-11T19:42:09+00:00",
+  "history.json built": "2026-12-11T19:35Z",
+  "status.json checked": "2026-12-11T19:42Z"
+ },
+ "clock_utc": "2026-12-11T20:15:00Z",
+ "clock_note": "The gate starts its clock here, 33 minutes after the newest build stamp, so every run sees the data at the same age.",
+ "files": {
+  "accuracy.json": {
+   "bytes": 3571,
+   "sha256": "0cccd5c8639f9b7fcf13d1d54467367eca83bf32ed663d21e34dabb32a6cbc24"
+  },
+  "app.json": {
+   "bytes": 2079418,
+   "sha256": "31130422081b2d0844582cd637861a4f40af4ae935c446cc3f35485386394b14"
+  },
+  "bait.json": {
+   "bytes": 886,
+   "sha256": "b9ba0e9aa3cabb04c27a772d23dcdb61ad003905cac3565a54ccf2843997c287"
+  },
+  "baja.json": {
+   "bytes": 473068,
+   "sha256": "914fb851ae717867e76e813ab187a5001c8c50ef6ee4191522d0eb956f4438f7"
+  },
+  "blocks.json": {
+   "bytes": 49842,
+   "sha256": "e457d2a0efb953439fb04e0262b897fa8b5f6e829a1669b2b81f1be0e0a496cf"
+  },
+  "bottom.json": {
+   "bytes": 989084,
+   "sha256": "f021944444136b5af2c52d54fe89cf7238cb7fa78b30b8defd2214b4702962c3"
+  },
+  "curfc.json": {
+   "bytes": 486698,
+   "sha256": "ffe597321c8cc6840cef516d9ceba1d6adecfe372cb7eeb85ea8f45c459d9b63"
+  },
+  "currents.json": {
+   "bytes": 244837,
+   "sha256": "193a25624a9fe336e7011f30eb1b11e85b17faca77c47955a9978c4b10d89fca"
+  },
+  "grounds.json": {
+   "bytes": 2994,
+   "sha256": "7d70108927086e40523562273c9e5038dda1527f5a8dcceb937e8940ed998e83"
+  },
+  "history.json": {
+   "bytes": 2433777,
+   "sha256": "03758be4c116d83d9a523cf22e4a6d965feef53b5af39914aea460b4c9ebf1f2"
+  },
+  "kelp.json": {
+   "bytes": 4492,
+   "sha256": "6c4814e5f3bc41eed169fc94f7dd44732804250965b9bace5e7a37db099fe820"
+  },
+  "landings.json": {
+   "bytes": 9732,
+   "sha256": "4e5535379ec2eafc4bd5a36fe30f4a5ac1a0fa1c2fc23a725f231df5b1be2401"
+  },
+  "mpa.json": {
+   "bytes": 71622,
+   "sha256": "1522b78c5cef46aa2078617bdcf5483d21d56707b91b0f9b306b17f6de392f17"
+  },
+  "now.json": {
+   "bytes": 5146,
+   "sha256": "9ec302fc44949df38681b0cecea64c4156946c3ee5724d5f38e6157df21b047c"
+  },
+  "places.json": {
+   "bytes": 3288,
+   "sha256": "23c1cf0fa2ea7693b527aa763d61cd2406363b05c3005819a6d48cdbde888a87"
+  },
+  "rock.json": {
+   "bytes": 82767,
+   "sha256": "7400319d8dc141d6efcf09edb26d67d5cb71a32da05d7dbf237dd958003c3876"
+  },
+  "spots.json": {
+   "bytes": 16666,
+   "sha256": "82c457346c2aaba5ee41d0f71d162f74d0717c7bd14f8ecc5acbffac26009b50"
+  },
+  "status.json": {
+   "bytes": 2367,
+   "sha256": "004c471e9d3d058dcad4686fd5f45665437449d5c9dfe9133761de6a6e20818a"
+  },
+  "storms.json": {
+   "bytes": 86,
+   "sha256": "a28230f8be01444265f6bd9b4ec477ced1d50134bfe2c30625462801cb6c9230"
+  },
+  "structure.json": {
+   "bytes": 324854,
+   "sha256": "6635e0facadc0c1c160d727d565c63dfcc8c74168496089ae0a20add04ebfd19"
+  },
+  "usgs.json": {
+   "bytes": 34507,
+   "sha256": "cf3679bdb20adabd4fcfd71d8cfa536074b5f4dabe11a896ca24241edef4f5c6"
+  },
+  "wind.json": {
+   "bytes": 791947,
+   "sha256": "4c17d9a4aea1c116c68f101de690e69e6dcae68d9cb5d631d221e5cb174dd2e3"
+  },
+  "zones.json": {
+   "bytes": 12895,
+   "sha256": "6b4122247d9fc5ef20f2f783e5a7e9023bbf8a9add76679ed4e4e9172d652b1f"
+  }
+ }
+}
