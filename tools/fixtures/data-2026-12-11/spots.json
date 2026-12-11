@@ -1,0 +1,795 @@
+{
+ "spots": [
+  {
+   "id": "r267",
+   "g": null,
+   "n": "The 267",
+   "s": "The 267",
+   "lat": 33.29283,
+   "lon": -117.81695,
+   "dep": "≈267 fm top",
+   "note": "Not the 267 south of San Clemente Island.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "r209",
+   "g": null,
+   "n": "The 209",
+   "s": "The 209",
+   "lat": 33.09529,
+   "lon": -117.87244,
+   "dep": "≈213 fm top",
+   "note": "Offshore high spot.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "pend",
+   "g": null,
+   "n": "Pendleton Artificial Reef",
+   "s": "Pendleton Reef",
+   "lat": 33.325,
+   "lon": -117.52833,
+   "dep": "43 ft",
+   "note": "",
+   "src": "CDFW reef coordinates",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "oar2",
+   "g": null,
+   "n": "Oceanside Artificial Reef 2",
+   "s": "O’side Reef 2",
+   "lat": 33.21116,
+   "lon": -117.42884,
+   "dep": "42–72 ft",
+   "note": "",
+   "src": "CDFW reef coordinates",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "oar1",
+   "g": null,
+   "n": "Oceanside Artificial Reef 1",
+   "s": "O’side Reef 1",
+   "lat": 33.1825,
+   "lon": -117.41667,
+   "dep": "45–100 ft",
+   "note": "",
+   "src": "CDFW reef coordinates",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "carl",
+   "g": null,
+   "n": "Carlsbad Artificial Reef",
+   "s": "Carlsbad Reef",
+   "lat": 33.08658,
+   "lon": -117.3195,
+   "dep": "37–60 ft",
+   "note": "",
+   "src": "CDFW reef coordinates",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "m14",
+   "g": null,
+   "n": "14 Mile Bank",
+   "s": "14 Mile Bank",
+   "lat": 33.40089,
+   "lon": -118.00555,
+   "dep": "≈58 fm top",
+   "note": "Also called Lasuen Knoll. A second 58 fm top lies 0.5 nm east-southeast.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "r277",
+   "g": null,
+   "n": "The 277",
+   "s": "The 277",
+   "lat": 33.19879,
+   "lon": -118.08033,
+   "dep": "≈279 fm top",
+   "note": "Offshore high spot.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "nine_n",
+   "g": null,
+   "n": "9 Mile Bank (north end)",
+   "s": "9 Mile N",
+   "lat": 32.63427,
+   "lon": -117.42855,
+   "dep": "≈78 fm top",
+   "note": "",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "nine_s",
+   "g": null,
+   "n": "9 Mile Bank (south end)",
+   "s": "9 Mile S",
+   "lat": 32.54207,
+   "lon": -117.34306,
+   "dep": "≈53 fm top",
+   "note": "This end of the bank is south of the line: Mexican waters.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "f43",
+   "g": null,
+   "n": "The 43 (43 Fathom Spot)",
+   "s": "The 43",
+   "lat": 32.6546,
+   "lon": -117.97207,
+   "dep": "≈46 fm top",
+   "note": "NOAA’s depth grid reads about 46 fm on top; the name comes from a shallower charted sounding.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "f182",
+   "g": null,
+   "n": "The 182",
+   "s": "The 182",
+   "lat": 32.69005,
+   "lon": -117.70775,
+   "dep": "≈181 fm top",
+   "note": "",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "f181",
+   "g": null,
+   "n": "The 181",
+   "s": "The 181",
+   "lat": 32.90343,
+   "lon": -117.88443,
+   "dep": "≈181 fm top",
+   "note": "",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "f302",
+   "g": null,
+   "n": "The 302",
+   "s": "The 302",
+   "lat": 32.4437,
+   "lon": -117.59074,
+   "dep": "≈309 fm top",
+   "note": "Mexican waters. Also called the Kidney Bean.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "f289",
+   "g": null,
+   "n": "The 289",
+   "s": "The 289",
+   "lat": 32.93519,
+   "lon": -118.09748,
+   "dep": "≈281 fm top",
+   "note": "",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "f152",
+   "g": null,
+   "n": "The 152",
+   "s": "The 152",
+   "lat": 33.25056,
+   "lon": -118.18904,
+   "dep": "≈148 fm top",
+   "note": "Broad, flat bank: NOAA’s survey reads 145–152 fm across about a mile.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "f125",
+   "g": null,
+   "n": "The 125",
+   "s": "The 125",
+   "lat": 33.48573,
+   "lon": -118.7112,
+   "dep": "≈125 fm top",
+   "note": "",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "f172",
+   "g": null,
+   "n": "The 172",
+   "s": "The 172",
+   "lat": 33.50407,
+   "lon": -118.84222,
+   "dep": "≈174 fm top",
+   "note": "",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "f175",
+   "g": null,
+   "n": "The 175",
+   "s": "The 175",
+   "lat": 33.60959,
+   "lon": -118.945,
+   "dep": "≈176 fm top",
+   "note": "",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "f286",
+   "g": null,
+   "n": "The 286",
+   "s": "The 286",
+   "lat": 33.57593,
+   "lon": -118.60389,
+   "dep": "≈287 fm top",
+   "note": "",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "f499",
+   "g": null,
+   "n": "The 499",
+   "s": "The 499",
+   "lat": 33.27338,
+   "lon": -118.73833,
+   "dep": "≈501 fm top",
+   "note": "",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "f711",
+   "g": null,
+   "n": "The 711",
+   "s": "The 711",
+   "lat": 33.14398,
+   "lon": -119.03922,
+   "dep": "≈706 fm top",
+   "note": "Ridge with tops of 699–706 fm.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "f267s",
+   "g": null,
+   "n": "267 Fathom Spot (San Clemente Is.)",
+   "s": "267 (SCI)",
+   "lat": 32.50366,
+   "lon": -118.68112,
+   "dep": "≈276 fm top",
+   "note": "South of San Clemente Island. Not the “267” off Dana Point.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "avalonb",
+   "g": null,
+   "n": "Avalon Bank",
+   "s": "Avalon Bank",
+   "lat": 33.40954,
+   "lon": -118.22327,
+   "dep": "≈229 fm top",
+   "note": "",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "farns",
+   "g": null,
+   "n": "Farnsworth Bank",
+   "s": "Farnsworth",
+   "lat": 33.34333,
+   "lon": -118.5205,
+   "dep": "≈18 fm top",
+   "note": "NOAA’s depth grid reads 18 fm on top; the pinnacles can come shallower than the grid shows.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "mackerel",
+   "g": null,
+   "n": "Mackerel Bank (Emery Knoll)",
+   "s": "Mackerel Bank",
+   "lat": 33.03668,
+   "lon": -118.39363,
+   "dep": "≈357 fm top",
+   "note": "NOAA’s chart calls it Emery Knoll.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "butterfly",
+   "g": null,
+   "n": "Butterfly Bank",
+   "s": "Butterfly Bank",
+   "lat": 32.35667,
+   "lon": -118.25833,
+   "dep": "≈205 fm top",
+   "note": "Wide bank with several tops; the shallowest, about 173 fm, are 2–3 nm west.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "osborn",
+   "g": null,
+   "n": "Osborn Bank",
+   "s": "Osborn Bank",
+   "lat": 33.35963,
+   "lon": -119.0431,
+   "dep": "≈26 fm top",
+   "note": "",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "tanner",
+   "g": null,
+   "n": "Tanner Bank",
+   "s": "Tanner Bank",
+   "lat": 32.69703,
+   "lon": -119.13031,
+   "dep": "≈13 fm top",
+   "note": "",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "cortes",
+   "g": null,
+   "n": "Cortes Bank",
+   "s": "Cortes Bank",
+   "lat": 32.4804,
+   "lon": -119.2154,
+   "dep": "≈12 fm top",
+   "note": "Bishop Rock, about 4.5 nm east-southeast, comes within a few feet of the surface.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "platforms",
+   "g": null,
+   "n": "Mid-Channel Platforms",
+   "s": "Platforms",
+   "lat": 33.5825,
+   "lon": -118.12917,
+   "dep": null,
+   "note": "Platforms Ellen and Elly. Eureka is 1.3 nm south-southeast, Edith 1 nm northwest.",
+   "src": "NOAA’s charted platforms",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "coronados",
+   "g": null,
+   "n": "Coronado Islands (Islas Coronado)",
+   "s": "Coronados",
+   "lat": 32.41179,
+   "lon": -117.2542,
+   "dep": null,
+   "note": "Mexican waters: you need a Mexican fishing license and a boat permit. Kelp, yellowtail, bonito, calico and rockfish.",
+   "src": "Island group position: the middle of the islands’ land in NOAA’s elevation mosaic",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "f371",
+   "g": null,
+   "n": "The 371",
+   "s": "The 371",
+   "lat": 32.28333,
+   "lon": -117.55453,
+   "dep": "≈367 fm top",
+   "note": "Offshore bank southwest of the Coronados. Mexican waters.",
+   "src": "Mark set on the top in NOAA’s depth survey",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "todossantos",
+   "g": null,
+   "n": "Islas de Todos Santos",
+   "s": "Todos Santos",
+   "lat": 31.80269,
+   "lon": -116.7941,
+   "dep": null,
+   "note": "Mexican waters: you need a Mexican fishing license and a boat permit. Off Ensenada.",
+   "src": "Island position: the middle of the island’s land in NOAA’s elevation mosaic",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "sanmartin",
+   "g": null,
+   "n": "Isla San Martín",
+   "s": "San Martín",
+   "lat": 30.4881,
+   "lon": -116.11332,
+   "dep": null,
+   "note": "Mexican waters: you need a Mexican fishing license and a boat permit. Off San Quintín.",
+   "src": "Island position: the middle of the island’s land in NOAA’s elevation mosaic",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "sixtymile",
+   "g": null,
+   "n": "Sixtymile Bank",
+   "s": "Sixtymile Bank",
+   "lat": 32.07703,
+   "lon": -118.25552,
+   "dep": "≈48 fm top",
+   "note": "Offshore bank. U.S. waters, a few miles from the line with Mexico.",
+   "src": "NOAA chart named area; mark set on the shallowest top in NOAA’s depth survey",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "coronadocyn",
+   "g": null,
+   "n": "Coronado Canyon",
+   "s": "Coronado Canyon",
+   "lat": 32.4915,
+   "lon": -117.4386,
+   "dep": null,
+   "note": "Canyon edges off the border; Mexican waters on the south side.",
+   "src": "NOAA chart named area (center)",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "coronadoesc",
+   "g": null,
+   "n": "Coronado Escarpment",
+   "s": "Coronado Esc.",
+   "lat": 32.5929,
+   "lon": -117.3909,
+   "dep": null,
+   "note": "Steep drop west of the 9 Mile Bank.",
+   "src": "NOAA chart named area (center)",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "lajollacyn",
+   "g": null,
+   "n": "La Jolla Canyon",
+   "s": "La Jolla Canyon",
+   "lat": 32.9175,
+   "lon": -117.3748,
+   "dep": null,
+   "note": "Deep canyon off La Jolla; the head is inside the La Jolla reserves.",
+   "src": "NOAA chart named area (center)",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "carlsbadcyn",
+   "g": null,
+   "n": "Carlsbad Canyon",
+   "s": "Carlsbad Canyon",
+   "lat": 33.1018,
+   "lon": -117.4203,
+   "dep": null,
+   "note": "",
+   "src": "NOAA chart named area (center)",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "sanclemcyn",
+   "g": null,
+   "n": "San Clemente Canyon",
+   "s": "San Clemente Canyon",
+   "lat": 32.7469,
+   "lon": -118.2375,
+   "dep": null,
+   "note": "",
+   "src": "NOAA chart named area (center)",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "eaglereef",
+   "g": null,
+   "n": "Eagle Reef",
+   "s": "Eagle Reef",
+   "lat": 33.46125,
+   "lon": -118.51212,
+   "dep": "3 ft over the top",
+   "note": "Reef northwest of the Isthmus. NOAA charts 3 ft over the shallowest rock: keep the boat clear.",
+   "src": "NOAA chart (charted obstruction)",
+   "approx": false,
+   "private": false
+  },
+  {
+   "id": "catcyn",
+   "g": null,
+   "n": "Catalina Canyon",
+   "s": "Catalina Canyon",
+   "lat": 33.3838,
+   "lon": -118.5554,
+   "dep": null,
+   "note": "",
+   "src": "NOAA chart named area (center)",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "catesc",
+   "g": null,
+   "n": "Catalina Escarpment",
+   "s": "Catalina Esc.",
+   "lat": 33.2892,
+   "lon": -118.4575,
+   "dep": null,
+   "note": "",
+   "src": "NOAA chart named area (center)",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "sdsouthbay",
+   "g": null,
+   "n": "San Diego Bay: South Bay flats",
+   "s": "South Bay flats",
+   "lat": 32.62,
+   "lon": -117.12,
+   "dep": "≈2–10 ft",
+   "note": "Shallow eelgrass and mud flats: spotted bay bass, halibut and California bonefish. Mind the posted wildlife-refuge areas and no-wake zones.",
+   "src": "Named area of the bay; depth from the USGS 1 m survey",
+   "approx": true,
+   "private": false
+  },
+  {
+   "id": "fiestabay",
+   "g": null,
+   "n": "Mission Bay: Fiesta Bay",
+   "s": "Fiesta Bay",
+   "lat": 32.783,
+   "lon": -117.222,
+   "dep": "≈5–15 ft",
+   "note": "Grass flats and channel edges around Fiesta Island: spotted bay bass, halibut and the odd bonefish.",
+   "src": "Named area of the bay; depth from the USGS 1 m survey",
+   "approx": true,
+   "private": false
+  }
+ ],
+ "ports": [
+  {
+   "n": "Dana Point Harbor",
+   "lat": 33.4578,
+   "lon": -117.6925
+  },
+  {
+   "n": "Oceanside Harbor",
+   "lat": 33.206,
+   "lon": -117.4045
+  },
+  {
+   "n": "Mission Bay",
+   "lat": 32.759,
+   "lon": -117.2563
+  },
+  {
+   "n": "Point Loma",
+   "lat": 32.62167,
+   "lon": -117.245
+  },
+  {
+   "n": "Santa Barbara",
+   "lat": 34.404,
+   "lon": -119.688,
+   "out": 180,
+   "tide": [
+    "9411340",
+    "Santa Barbara"
+   ],
+   "z": [
+    "PZZ650",
+    "PZZ673"
+   ]
+  },
+  {
+   "n": "Ventura",
+   "lat": 34.244,
+   "lon": -119.27,
+   "out": 235,
+   "tide": [
+    "9411065",
+    "Port Hueneme"
+   ],
+   "z": [
+    "PZZ650",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "Channel Islands Harbor",
+   "lat": 34.161,
+   "lon": -119.228,
+   "out": 230,
+   "tide": [
+    "9411065",
+    "Port Hueneme"
+   ],
+   "z": [
+    "PZZ650",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "Marina del Rey",
+   "lat": 33.964,
+   "lon": -118.456,
+   "out": 245,
+   "tide": [
+    "9410840",
+    "Santa Monica"
+   ],
+   "z": [
+    "PZZ655",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "Redondo Beach",
+   "lat": 33.8448,
+   "lon": -118.3957,
+   "out": 270,
+   "tide": [
+    "9410660",
+    "Los Angeles Outer Harbor"
+   ],
+   "z": [
+    "PZZ655",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "San Pedro",
+   "lat": 33.715,
+   "lon": -118.255,
+   "out": 190,
+   "tide": [
+    "9410660",
+    "Los Angeles Outer Harbor"
+   ],
+   "z": [
+    "PZZ655",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "Long Beach",
+   "lat": 33.738,
+   "lon": -118.17,
+   "out": 180,
+   "tide": [
+    "9410660",
+    "Los Angeles Outer Harbor"
+   ],
+   "z": [
+    "PZZ655",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "Newport Beach",
+   "lat": 33.5935,
+   "lon": -117.8815,
+   "out": 200,
+   "tide": [
+    "9410580",
+    "Newport Bay Entrance"
+   ],
+   "z": [
+    "PZZ655",
+    "PZZ676"
+   ]
+  },
+  {
+   "n": "Ensenada",
+   "lat": 31.852,
+   "lon": -116.629,
+   "out": 240,
+   "tide": [
+    "TWC0403",
+    "Ensenada, Todos Santos Bay"
+   ],
+   "z": [],
+   "mx": true
+  }
+ ],
+ "boundary": [
+  [
+   32.53428,
+   -117.12467
+  ],
+  [
+   32.5275,
+   -117.23906
+  ],
+  [
+   32.5534,
+   -117.2633
+  ],
+  [
+   32.58953,
+   -117.4646
+  ],
+  [
+   32.62699,
+   -117.82617
+  ],
+  [
+   31.88,
+   -118.21947
+  ],
+  [
+   31.13286,
+   -118.60588
+  ],
+  [
+   31.04891,
+   -119.10103
+  ],
+  [
+   30.96307,
+   -119.5953
+  ],
+  [
+   30.87533,
+   -120.08868
+  ],
+  [
+   30.78572,
+   -120.58115
+  ]
+ ],
+ "boundarySource": "NOAA Office of Coast Survey, US Maritime Limits and Boundaries (US/Mexico treaties, 1970 and 1978)"
+}

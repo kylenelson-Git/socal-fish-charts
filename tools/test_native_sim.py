@@ -16,6 +16,7 @@ from PIL import Image
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 WEB = Path(__file__).resolve().parent.parent / "web"
 SITE = "https://kylenelson-git.github.io/socal-fish-charts/"
+NOAA_TILES = Path(__file__).resolve().parent / "fixtures" / "noaa-tiles"
 SHOTS = Path("/tmp/native_sim"); SHOTS.mkdir(exist_ok=True)
 EXTERNAL = ("kylenelson-git.github.io", "noaa.gov", "weather.gov", "web3forms.com")
 
@@ -81,12 +82,21 @@ async def run():
             else: await route.fulfill(status=404, body="not found", headers={"Access-Control-Allow-Origin": "*"})
         await ctx.route(SITE + "**", live)
         tile_cache = {}
-        async def tiles(route):   # NOAA renders each tile on request (slow): the first real tile of each kind stands in for the rest
+        async def tiles(route):   # NOAA renders each tile on request (slow): one real tile of each kind stands in for the rest
             u = route.request.url; kind = "dem" if "format=tiff" in u else "relief" if "ngdc" in u else "chart"
             if kind not in tile_cache:
-                r = await route.fetch()
-                if r.status != 200: await route.fulfill(response=r); return
-                tile_cache[kind] = (await r.body(), r.headers.get("content-type", "image/png"))
+                # Dec 11, 2026: a saved real tile of each kind (tools/fixtures/noaa-tiles), so the test gate needs no NOAA;
+                # with none saved, the first real one is fetched (network needed) and saved for next time
+                saved, meta = NOAA_TILES / f"{kind}.bin", NOAA_TILES / f"{kind}.json"
+                if saved.is_file():
+                    tile_cache[kind] = (saved.read_bytes(), json.loads(meta.read_text())["content-type"])
+                else:
+                    try: r = await route.fetch()
+                    except Exception: await route.abort(); return   # no network (the test gate) and none saved: NOAA is "down"
+                    if r.status != 200: await route.fulfill(response=r); return
+                    tile_cache[kind] = (await r.body(), r.headers.get("content-type", "image/png"))
+                    NOAA_TILES.mkdir(parents=True, exist_ok=True); saved.write_bytes(tile_cache[kind][0])
+                    meta.write_text(json.dumps({"content-type": tile_cache[kind][1], "url": u}, indent=1))
             body, ct = tile_cache[kind]
             await route.fulfill(status=200, body=body, headers={"Content-Type": ct, "Access-Control-Allow-Origin": "*"})
         await ctx.route(lambda u: ("gis.charttools.noaa.gov" in u or "gis.ngdc.noaa.gov" in u) and "/identify" not in u, tiles)

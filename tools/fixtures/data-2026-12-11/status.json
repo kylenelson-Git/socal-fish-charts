@@ -1,0 +1,87 @@
+{
+ "checked": "2026-12-11T19:42Z",
+ "built": true,
+ "heads": [
+  "The sharp satellite temperature map (NOAA ACSPO) didn\u2019t download this time. The chart is using the last good copy, from Fri Dec 11, 2:55 AM.",
+  "NOAA\u2019s servers aren\u2019t listing the water color map (Sentinel-3) right now (since Fri Dec 11, 4:40 AM). That usually clears up within hours. The chart is using the last good copy, from Fri Dec 11, 2:55 AM."
+ ],
+ "feeds": {
+  "m_l3s": {
+   "good": "2026-12-11T10:55Z",
+   "fails": 6,
+   "unknownSince": null,
+   "tried": "2026-12-11T19:33Z",
+   "error": "curl: (22) The requested URL returned error: 404",
+   "stale": true,
+   "last": "2026-12-09T12:00:00Z"
+  },
+  "m_mur": {
+   "good": "2026-12-11T19:33Z",
+   "fails": 0,
+   "unknownSince": null,
+   "tried": "2026-12-09T22:36Z",
+   "last": "2026-12-10T09:00:00Z"
+  },
+  "m_buoy": {
+   "good": "2026-12-11T19:33Z",
+   "fails": 0,
+   "unknownSince": null,
+   "last": "2026-12-11T18:56:00Z"
+  },
+  "m_S3A": {
+   "good": "2026-12-11T10:55Z",
+   "fails": 6,
+   "unknownSince": "2026-12-11T12:40Z",
+   "tried": "2026-12-11T19:33Z",
+   "error": "curl: (22) The requested URL returned error: 404",
+   "stale": true,
+   "last": "2026-12-09T17:50:48Z"
+  },
+  "m_S3B": {
+   "good": "2026-12-11T10:55Z",
+   "fails": 6,
+   "unknownSince": "2026-12-11T12:40Z",
+   "tried": "2026-12-11T19:33Z",
+   "error": "curl: (22) The requested URL returned error: 404",
+   "stale": true,
+   "last": "2026-12-08T16:47:51Z"
+  },
+  "olci_S3A": {
+   "good": "2026-12-11T19:33Z",
+   "fails": 0,
+   "unknownSince": null,
+   "tried": "2026-12-11T18:52Z",
+   "last": "2026-12-10T17:26:07Z"
+  },
+  "olci_S3B": {
+   "good": "2026-12-11T10:55Z",
+   "fails": 6,
+   "unknownSince": "2026-12-11T12:40Z",
+   "tried": "2026-12-11T19:33Z",
+   "error": "curl: (22) The requested URL returned error: 404",
+   "stale": true,
+   "last": "2026-12-08T16:47:51Z"
+  },
+  "v_N20": {
+   "fails": 0,
+   "tried": "2026-12-11T18:52Z",
+   "unknownSince": null,
+   "good": "2026-12-11T19:33Z",
+   "last": "2026-12-05T18:48:26Z"
+  },
+  "v_N21": {
+   "fails": 0,
+   "tried": "2026-12-11T18:52Z",
+   "unknownSince": null,
+   "good": "2026-12-11T19:33Z",
+   "last": "2026-12-05T19:26:51Z"
+  },
+  "v_AQ": {
+   "good": "2026-12-11T19:33Z",
+   "fails": 0,
+   "unknownSince": null,
+   "tried": "2026-12-09T22:36Z",
+   "last": "2026-12-10T12:00:00Z"
+  }
+ }
+}

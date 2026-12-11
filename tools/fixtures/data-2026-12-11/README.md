@@ -1,0 +1,15 @@
+# Pinned sample data, Dec 11, 2026
+
+The test gate (`tools/run_gate.py`) serves these files in place of `web/data/`, and starts the test clock at
+`clock_utc` in `MANIFEST.json`, so a gate run gives the same answer on any day, whatever the ocean is doing.
+
+- **What:** every data file the app reads: the 11 committed to `web/data/` and the 12 the daily build makes
+  (now, currents, wind, bait, landings, kelp, curfc, baja, storms, status, history, accuracy).
+- **From:** the live site, copied in one go on Dec 11, 2026 at 21:41 UTC. Every file is from the 19:35 to 19:42 UTC build.
+- **Size:** 8.1 MB. `history.json` stays whole, because the app always shows its six days.
+- **Refresh:** only on purpose, in the same commit as a change to a data file's format, never automatically.
+  Copy the files from the live site into a new `data-<date>/` folder, write its `MANIFEST.json` (hashes, build
+  stamps, `clock_utc`), point `fixture` in `tools/suites.json` at it, and run the gate.
+- **Credits:** the same as the live data's (see the README's "Data and credits").
+
+The gate fails if a file here is missing, changed since it was pinned, not valid JSON, or not listed in `MANIFEST.json`.

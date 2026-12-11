@@ -1,0 +1,4 @@
+{
+ "content-type": "image/png",
+ "url": "https://gis.charttools.noaa.gov/arcgis/rest/services/MCS/NOAAChartDisplay/MapServer/exts/MaritimeChartService/MapServer/export?bbox=-13306157.9,3913575.8,-13149614.8,4070118.9&bboxSR=3857&imageSR=3857&size=1024,1024&dpi=192&format=png&f=image"
+}

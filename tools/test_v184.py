@@ -1,4 +1,5 @@
-"""v0.18.4: Best bet within 15 nm of each US harbor never picks an offshore roamer (tuna, swordfish) in December, and the Plan says how to fish the pick.
+"""v0.18.4: Best bet within 15 nm of each US harbor never picks an offshore roamer (tuna, swordfish), in any month (until
+Dec 11, 2026 this was checked in December only, and at 20 nm too), and the Plan says how to fish the pick.
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v184.py http://127.0.0.1:8796/"""
 import asyncio, sys, datetime
 fails = []
@@ -21,7 +22,10 @@ async def main():
                 pick = t.split(': ')[-1]; print(port, r, '|', pick, '|', a[:90])
                 how = await pg.query_selector('.planhow')
                 if not how: fails.append(f'{port}: no how-to line')
-                if datetime.date.today().month == 12 and port != ports[-1] and any(k in pick for k in ('tuna', 'Swordfish', 'Albacore', 'Opah')): fails.append(f'{port}: {pick}')
+                # Kyle's rules: inside 15 nm the headline is halibut unless yellowtail or white seabass look really good, so an
+                # offshore roamer never leads there, in any month. Past 15 nm a prized fish the boats are catching may lead (the
+                # Dec 8-10 counts had 180 to 236 yellowfin a full-day trip), and he asked on Dec 10 for no picks by time of year.
+                if r == '15' and port != ports[-1] and any(k in pick for k in ('tuna', 'Swordfish', 'Albacore', 'Opah')): fails.append(f'{port}: {pick}')
         await b.close()
     print('ALL PASS' if not fails else f'FAIL {fails}')
 asyncio.run(main())
