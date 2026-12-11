@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.24.0';
+const VERSION = '0.24.1';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -2059,7 +2059,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.24.0', ['📏 How accurate is SCB? (in ⚙️ Settings): every 3 hours SCB now saves what it showed you, then scores it against the buoys and the radar once they catch up. See how close the water temperature map, the current forecast and the wind and seas forecast have been over the last 30 days.']],
+  const NEWS = [['0.24.1', ['📏 How accurate is SCB? (in ⚙️ Settings): one plain percentage each for the water temperature map, the current’s direction, the wind and the seas. SCB checks itself against the buoys and the radar every 3 hours.']],
+    ['0.24.0', ['Every 3 hours SCB now saves what it showed you and checks it against the buoys and the radar once their readings come in.']],
     ['0.23.1', ['Chat fixes from two independent reviews: a deleted message now leaves your buddies’ phones too; the name on a message is the sender’s name in the group, so nobody can write as someone else; kept messages go in your backups; you can have notifications on a phone and a tablet at once.',
       'On an iPhone: ⚙️ › Code groups shows how to bring your groups into the Home Screen app (back up in Safari, restore there), where notifications work. New in ⚙️: turn off the words in notifications so they only say a message came in.']],
     ['0.23.0', ['💬 Chat in every code group: open the group and tap Chat. Messages are scrambled on your phone like posts, and deleted after 14 days. With 2 days left a message shows ⏳ and the day it goes; 📌 Keep saves a copy on your phone.',
@@ -6606,46 +6607,28 @@ async function accLoad() {
 }
 const accNum = (x, d) => x != null && Number.isFinite(+x) ? (+x).toFixed(d) : null;
 const accDay = t => { const d = new Date(t); return isNaN(d) ? '' : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Los_Angeles' }).format(d); };
-function accBuiltIn() {   // what today's build measured on itself
-  const S = D && D.stats, out = [], loo = S && accNum(S.loo, 2), worst = S && accNum(S.looMax, 1);
-  if (loo) out.push(`🌡️ Each buoy left out of today’s map and guessed from the rest: typically <b>${loo}°F</b> off${worst ? `, worst ${worst}°F` : ''}${S.nbuoy ? ` (${+S.nbuoy} buoys)` : ''}.`);
-  const sc = FC && FC.score, name = { near: 'near shore', mid: 'mid', outer: 'outer waters' };
-  const z = sc ? ['near', 'mid', 'outer'].map(k => { const c = sc[k] && sc[k]['24'], a = c && accNum(c.dir, 0), h = c && accNum(c.hold, 0); return a ? `${name[k]} ${a}%${h ? ` (held ${h}%)` : ''}` : null; }).filter(Boolean) : [];
-  if (z.length) out.push(`🌀 The current forecast, re-made for each of the last ${+(FC.scoreDays || 14)} days: a day ahead it had the way right ${z.join(', ')}.`);
-  return out.length ? `<h3>Today’s built-in checks</h3><ul class="accl">${out.map(x => `<li>${x}</li>`).join('')}</ul>` : '';
+function accFc24() {   // the build's own score of the current forecast (re-made for the last 14 days), a day ahead, all zones together
+  const sc = FC && FC.score; let n = 0, a = 0;
+  if (sc) for (const z of ['near', 'mid', 'outer']) { const c = sc[z] && sc[z]['24']; if (c && Number.isFinite(+c.dir) && +c.n > 0) { n += +c.n; a += +c.dir * +c.n; } }
+  return n ? a / n : null;
 }
+// One percentage per measure, no tables or charts (Kyle, Dec 10): within 1°F / 5 kn / 1 ft, and the current's direction right.
 function accHtml(A, loading) {
-  const show = Object.assign({ temp: 20, cur: 30, wind: 10, seas: 10 }, A && A.show), w = A && A.w && A.w['30'], out = [];
-  const days = A && A.since ? (Date.now() - Date.parse(A.since)) / 864e5 : 0, span = days >= 29 ? 'last 30 days' : `since ${accDay(A && A.since)}`;
-  const thin = '<p class="fine">Not enough checks yet.</p>', cnt = n => (+n).toLocaleString('en-US'), secs = [];
+  const show = Object.assign({ temp: 20, cur: 30, wind: 10, seas: 10 }, A && A.show), tol = Object.assign({ temp: 1, wind: 5, seas: 1 }, A && A.tol), w = A && A.w && A.w['30'];
+  const days = A && A.since ? (Date.now() - Date.parse(A.since)) / 864e5 : 0, out = [];
+  const got = (x, k, f) => x && +x.n >= show[k] && Number.isFinite(+x[f]) ? +x[f] : null;
+  const t = got(w && w.temp, 'temp', 'in'), cl = got(w && w.cur && w.cur.all && w.cur.all['24'], 'cur', 'dir'), fc = cl == null ? accFc24() : null;
+  const v = got(w && w.wind && w.wind.buoy && w.wind.buoy['24'], 'wind', 'in'), s = got(w && w.seas && w.seas['24'], 'seas', 'in');
+  const wait = soon => !A ? 'Not available right now' : days < soon ? (soon < 1 ? 'First score in a few hours' : 'First score in about a day') : 'Not enough checks yet';
+  const tiles = [['🌡️', 'Water temperature map', t, `within ${tol.temp}°F of the buoys`, wait(.5)],
+    ['🌀', 'Current direction', cl ?? fc, `right a day ahead (uphill or downhill)${cl == null ? ' · from the forecast re-run over the last 2 weeks' : ''}`, wait(1.5)],
+    ['💨', 'Wind', v, `within ${tol.wind} kn a day ahead, at the offshore buoys`, wait(1.5)],
+    ['🌊', 'Seas', s, `within ${tol.seas} ft a day ahead, at the buoys`, wait(1.5)]];
   if (loading) out.push('<p class="fine">Loading the accuracy log…</p>');
   else if (!A) out.push(`<p class="fine">${navigator.onLine === false ? 'You’re offline, and this phone has no saved copy of the accuracy log yet.' : 'The accuracy log isn’t available right now. Try again in a little while.'}</p>`);
-  else {
-    if (days < 3) out.push(`<p>Logging started ${accDay(A.since)}. Scores fill in over the first days; a full month by ${accDay(Date.parse(A.since) + 30 * 864e5)}. Until then, lean on the built-in checks below.</p>`);
-    if (A.built && Date.now() - Date.parse(A.built) > 2 * 864e5) out.push(`<p class="fine">⚠️ These scores are from ${accDay(A.built)}: the log hasn’t updated since.</p>`);
-    const t = w && w.temp, miss = t && accNum(t.miss, 2), p9 = t && accNum(t.p90, 1), bias = t ? +t.bias : 0;
-    secs.push(['🌡️ Water temperature map', miss && t.n >= show.temp
-      ? `<p>Against each buoy 3 to 9 hours later: typically <b>${miss}°F</b> off${p9 ? `, and 9 times in 10 within ${p9}°F` : ''} (${span}, ${cnt(t.n)} checks).${Math.abs(bias) >= .2 ? ` It has run a little ${bias > 0 ? 'warm' : 'cool'}, by ${Math.abs(bias).toFixed(1)}°F.` : ''}</p>` : null]);
-    const cur = w && w.cur && w.cur.all, rows = [];
-    for (const L of [3, 6, 12, 24, 48]) {
-      const c = cur && cur[L], a = c && accNum(c.dir, 0), h = c && accNum(c.hold, 0), r = c && accNum(c.rms * .0194384, 2);
-      if (a && c.n >= show.cur) rows.push(`<tr><td>+${L} h</td><td><b>${a}%</b></td><td>${h ? h + '%' : '—'}</td><td>${r ? r + ' kn' : '—'}</td></tr>`);
-    }
-    secs.push(['🌀 Current forecast', rows.length
-      ? `<p>How often it had the way right (uphill toward LA or downhill), next to simply holding the radar’s reading at the time, ${span}:</p><table class="acct"><thead><tr><th>Ahead</th><th>Forecast</th><th>Held</th><th>Off by</th></tr></thead><tbody>${rows.join('')}</tbody></table><p class="fine">At 30 fixed radar spots, counted where the water moved at least 3 cm/s (0.06 kn) along the coast.</p>` : null]);
-    const wb = w && w.wind && w.wind.buoy, sea = w && w.seas, wr = [];
-    for (const L of [3, 12, 24, 48]) {
-      const v = wb && wb[L], s = sea && sea[L], kn = v && v.n >= show.wind && accNum(v.miss, 1), dg = v && v.nd >= show.wind && accNum(v.dir, 0), ft = s && s.n >= show.seas && accNum(s.miss, 1);
-      if (kn || ft) wr.push(`<tr><td>+${L} h</td><td>${kn ? kn + ' kn' : '—'}</td><td>${dg ? dg + '°' : '—'}</td><td>${ft ? ft + ' ft' : '—'}</td></tr>`);
-    }
-    const b24 = wb && wb[24] && wb[24].n >= show.wind ? +wb[24].bias : 0;
-    secs.push(['💨 Wind and seas (NWS forecast)', wr.length
-      ? `<p>Typical miss at the buoys, ${span}:</p><table class="acct"><thead><tr><th>Ahead</th><th>Wind</th><th>Direction</th><th>Seas</th></tr></thead><tbody>${wr.join('')}</tbody></table><p class="fine">Wind at the offshore weather buoys; direction where it blew 5 kn or more.${Math.abs(b24) >= 1 ? ` A day ahead the forecast has run ${Math.abs(b24).toFixed(1)} kn ${b24 > 0 ? 'high' : 'low'} on the median (the buoys measure lower down than the forecast is made for).` : ''}</p>` : null]);
-    if (secs.every(x => !x[1])) out.push('<p class="fine">Not enough checks yet: scores come in as the buoys and the radar catch up, the first within a day.</p>');
-    else for (const [h, x] of secs) out.push(`<h3>${h}</h3>${x || thin}`);
-  }
-  out.push(accBuiltIn());
-  out.push(`<p class="fine">How it works: every 3 hours SCB saves what it showed you, then checks it against the buoys and the radar when their readings come in. ${A && A.built ? `Updated ${accDay(A.built)} · ${cnt(A.runs || 0)} runs saved. ` : ''}Nothing about you is in it.</p>`);
+  else if (A.built && Date.now() - Date.parse(A.built) > 2 * 864e5) out.push(`<p class="fine">⚠️ These scores are from ${accDay(A.built)}: the log hasn’t updated since.</p>`);
+  out.push(`<div class="accg">${tiles.map(([ic, name, p, what, none]) => `<div class="accr"><div class="accp">${p == null ? '—' : Math.round(p) + '%'}</div><div><div class="accn">${ic} ${name}</div><div class="accs">${p == null ? none : what}</div></div></div>`).join('')}</div>`);
+  out.push(`<p class="fine">SCB checks itself every 3 hours against the buoys and the radar${A && A.since ? `: ${days >= 29 ? 'these are the last 30 days' : `these are the checks since ${accDay(A.since)}`}` : ''}. Nothing about you is in it.</p>`);
   return out.join('');
 }
 async function accOpen() {

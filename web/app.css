@@ -896,9 +896,9 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .plansmall .fine { font-weight: 400; }
 .planwhy { margin: 6px 0 8px; line-height: 1.4; }
 /* v0.24.0 📏 How accurate is SCB? */
-.acccard h3 { font-size: 15px; margin: 14px 0 4px; color: var(--ink); }
-.acccard p { margin: 4px 0; line-height: 1.4; }
-.acct { width: 100%; border-collapse: collapse; font-size: 15px; margin: 6px 0 2px; font-variant-numeric: tabular-nums; }
-.acct th { text-align: left; font-size: 13px; font-weight: 600; color: var(--sub); padding: 4px 6px; border-bottom: 1px solid var(--line); }
-.acct td { padding: 6px; border-bottom: 1px solid var(--line); color: var(--ink); }
-.accl { margin: 4px 0; padding-left: 18px; } .accl li { margin: 4px 0; line-height: 1.4; }
+.acccard p { margin: 6px 0; line-height: 1.4; }
+.accg { display: grid; gap: 10px; margin: 10px 0 8px; }
+.accr { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: var(--chip); }
+.accp { flex: 0 0 82px; text-align: center; font-size: 30px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.accn { font-size: 16px; font-weight: 700; color: var(--ink); }
+.accs { font-size: 14px; color: var(--sub); line-height: 1.35; margin-top: 2px; }

@@ -32,7 +32,9 @@ check("temps: each map value is paired with the buoy reading nearest 6 hours lat
 check("temps: the pair is timed by the buoy reading", sorted(round(t - B, 2) for t, _ in tp) == [5.0, 8.0], tp)
 check("temps: a repeated (stale) reading is one reading, and a map with no value is skipped", len(tp) == 2)
 s = A.temp_stats([e for _, e in tp])
-check("temps: typical miss is the median miss, with the bias and 9-in-10", s == {"n": 2, "miss": 0.7, "bias": -0.7, "p90": 0.9}, s)
+check("temps: typical miss is the median miss, with the bias, 9-in-10, and the percentage within 1°F", s == {"n": 2, "miss": 0.7, "bias": -0.7, "p90": 0.9, "in": 100.0}, s)
+s = A.temp_stats([1.0, -1.0, 1.01])
+check("temps: within 1°F counts exactly 1°F as within", s["in"] == 66.7, s)
 
 # ---------- 2. currents: the forecast hour vs the radar's 3-hour mean centered on it; held = the run's own reading ----------
 n0, n1, n2, m0 = 0, 1, 2, 12   # spots: three near (2 km radar), one mid (6 km)
@@ -78,8 +80,9 @@ check("wind: speed and direction misses; direction wraps through north (350° vs
       wp == [(6.0, "buoy", 6, 1.0, None), (12.0, "buoy", 12, 3.0, 20), (24.0, "buoy", 24, 3.0, 20)], wp)
 check("wind and seas: a reading more than 90 minutes from the frame isn't used (+48 h had one 2 hours off)", all(p[2] != 48 for p in wp) and all(p[1] != 48 for p in sp))
 check("seas: each buoy's waves, including buoys with no wind sensor", sp == [(24.0, 24, -1.0), (24.0, 24, 0.5)], sp)
-v = A.wind_stats([(0, "buoy", 24, 3.0, 20), (0, "buoy", 24, -1.0, None), (0, "buoy", 24, 5.0, 40)])
-check("wind: typical miss (median), bias, and direction over the readings it applies to", v == {"n": 3, "miss": 3.0, "bias": 3.0, "nd": 2, "dir": 30.0}, v)
+v = A.wind_stats([(0, "buoy", 24, 3.0, 20), (0, "buoy", 24, -1.0, None), (0, "buoy", 24, 5.0, 40), (0, "buoy", 24, -6.0, 90)])
+check("wind: typical miss (median), bias, direction, and the percentages within 5 kn and 45°",
+      v == {"n": 4, "miss": 4.0, "bias": 1.0, "nd": 3, "dir": 40, "in": 75.0, "din": 66.7}, v)
 
 # ---------- 4. the email limits (spec): over 7 days, temps > 1°F; day-ahead current > 5 points worse than held; day-ahead wind > 8 kn ----------
 def summ(temp=None, cur24=None, wind24=None, runs=10, last_h=0):
@@ -122,6 +125,9 @@ w7, w30 = S["w"]["7"], S["w"]["30"]
 check("summary: temps typically 0.40°F off over 7 days", w7["temp"]["miss"] == 0.4 and w7["temp"]["bias"] == 0.4 and w7["temp"]["n"] >= 50, w7["temp"])
 check("summary: current right way 100% at every lead, and held too (nothing moved)", all(w7["cur"]["all"][str(L)]["dir"] == 100.0 for L in (3, 24, 48)) and w7["cur"]["all"]["24"]["rms"] == 0.0)
 check("summary: wind 2 kn high, seas 0.5 ft high", w7["wind"]["buoy"]["24"]["miss"] == 2.0 and w7["wind"]["buoy"]["24"]["bias"] == 2.0 and w7["seas"]["24"]["miss"] == 0.5, w7["wind"])
+check("summary: the app's percentages (temps within 1°F, wind within 5 kn, seas within 1 ft) and the limits behind them",
+      w7["temp"]["in"] == 100.0 and w7["wind"]["buoy"]["24"]["in"] == 100.0 and w7["seas"]["24"]["in"] == 100.0 and S["tol"] == {"temp": 1.0, "wind": 5.0, "seas": 1.0, "dir": 45},
+      (w7["temp"], S.get("tol")))
 check("summary: the 30-day window holds the 7-day one", w30["temp"]["n"] > w7["temp"]["n"] and w30["cur"]["all"]["24"]["m"] > w7["cur"]["all"]["24"]["m"])
 check("summary: the hidden-buoy test counted once per build", w7["loo"]["n"] == 8 and w7["loo"]["typ"] == 0.4 and w7["loo"]["worst"] == 1.0, w7["loo"])
 check("summary: a daily line per Pacific day", len(S["days"]) >= 9 and all(set(r) >= {"d", "t", "c", "w"} for r in S["days"][1:-1]), S["days"][:2])
@@ -234,15 +240,17 @@ with tempfile.TemporaryDirectory() as d:
             check("collect: the run is one line in this month's file", p.name == r["at"][:7] + ".jsonl" and len(back) == 1 and back[0]["at"] == r["at"])
     finally: srv.shutdown()
 
-# ---------- 8. the page: ⚙️ › 📏 How accurate is SCB? ----------
+# ---------- 8. the page: ⚙️ › 📏 How accurate is SCB?, one percentage per measure (Kyle, Dec 10: "percentages, not charts") ----------
 from playwright.sync_api import sync_playwright
 def acc_json(since_days, built_days=0, thin=False):
     n = lambda k: 5 if thin else k
     return {"v": 1, "built": iso(now_h - 24 * built_days), "runs": 240, "since": iso(now_h - 24 * since_days), "last": iso(now_h - 24 * built_days),
-            "show": A.SHOW_N, "w": {"30": {"temp": {"n": n(4120), "miss": 0.31, "bias": -0.25, "p90": 0.84},
+            "show": A.SHOW_N, "tol": A.TOL, "w": {"30": {"temp": {"n": n(4120), "miss": 0.31, "bias": -0.25, "p90": 0.84, "in": 96.6},
             "cur": {"all": {"3": {"n": n(800), "nh": 800, "dir": 95.2, "hold": 90.1, "rms": 9.1, "holdRms": 10.5},
                             "24": {"n": n(800), "nh": 800, "dir": 88.4, "hold": 86.2, "rms": 14.0, "holdRms": 15.3}}},
-            "wind": {"buoy": {"24": {"n": n(300), "miss": 3.9, "bias": 2.5, "nd": n(250), "dir": 13.0}}}, "seas": {"24": {"n": n(500), "miss": 0.9, "bias": -0.2}}}}}
+            "wind": {"buoy": {"24": {"n": n(300), "miss": 3.9, "bias": 2.5, "nd": n(250), "dir": 13.0, "in": 81.0, "din": 93.0}}},
+            "seas": {"24": {"n": n(500), "miss": 0.9, "bias": -0.2, "in": 63.2}}}}}
+def tiles(pg): return pg.evaluate("() => [...document.querySelectorAll('#accBody .accr')].map(r => [r.querySelector('.accp').textContent, r.querySelector('.accn').textContent, r.querySelector('.accs').textContent])")
 with tempfile.TemporaryDirectory() as d:
     site = made_up_site(d, now_h); srv, base = serve(site)
     try:
@@ -253,30 +261,33 @@ with tempfile.TemporaryDirectory() as d:
             pg.route("**/data/accuracy.json", lambda route: route.fulfill(status=200, content_type="application/json", body=body["v"]) if body["v"] else route.fulfill(status=404, body="no"))
             pg.goto(base); pg.wait_for_function("() => window.sfcT && sfcT.FC && sfcT.D")
             pg.click("#btnSet"); pg.click("#setAcc"); pg.wait_for_function("() => !document.querySelector('#accCard').hidden && !/Loading/.test(document.querySelector('#accBody').textContent)")
-            txt = pg.inner_text("#accBody")
+            T, txt = tiles(pg), pg.inner_text("#accBody")
             check("page: opens from ⚙️ Settings and closes Settings", pg.is_hidden("#setCard") and pg.is_visible("#accCard"))
-            check("page: water temp, typical and 9-in-10, over the last 30 days", "0.31°F" in txt and "0.8°F" in txt and "last 30 days" in txt and "4,120 checks" in txt and "a little cool, by 0.3°F" in txt, txt[:300])
-            check("page: current forecast vs held, by hours ahead, with the miss in knots",
-                  "+24 h" in pg.inner_text(".acct") and "88%" in txt and "86%" in txt and "0.27 kn" in txt, txt)
-            check("page: wind, direction and seas at the buoys", "3.9 kn" in txt and "13°" in txt and "0.9 ft" in txt and "2.5 kn high" in txt, txt)
-            check("page: today's built-in checks (hidden-buoy test, the 14-day current re-run)", "left out of today’s map" in txt and f"{app['stats']['loo']:.2f}°F" in txt and "near shore 88%" in txt, txt[-500:])
+            check("page: one percentage each, rounded: temps 97%, current 88%, wind 81%, seas 63%",
+                  [t[0] for t in T] == ["97%", "88%", "81%", "63%"] and ["Water temperature map" in T[0][1], "Current direction" in T[1][1], "Wind" in T[2][1], "Seas" in T[3][1]] == [True] * 4, T)
+            check("page: each says what it counts (within 1°F of the buoys; right a day ahead; within 5 kn; within 1 ft)",
+                  "within 1°F of the buoys" in T[0][2] and "right a day ahead" in T[1][2] and "within 5 kn a day ahead" in T[2][2] and "within 1 ft a day ahead" in T[3][2], T)
+            check("page: no tables or charts", pg.locator("#accBody table, #accBody canvas, #accBody svg").count() == 0)
+            check("page: says what the scores cover", "last 30 days" in txt and "every 3 hours" in txt, txt[-300:])
             pg.screenshot(path="/tmp/acc_page.png", full_page=False)
             pg.click("#accClose"); check("page: closes", pg.is_hidden("#accCard"))
-            for name, v, want in (("young log", acc_json(1, thin=True), ["Logging started", "Not enough checks yet", "left out of today’s map"]),
-                                  ("stale log", acc_json(40, built_days=3), ["⚠️ These scores are from", "0.31°F"])):
-                body["v"] = json.dumps(v)
-                pg.evaluate("() => sfcT.accOpen()"); pg.wait_for_function("() => !/Loading/.test(document.querySelector('#accBody').textContent)")
-                pg.wait_for_timeout(300); t2 = pg.inner_text("#accBody")
-                if name == "young log": pg.screenshot(path="/tmp/acc_young.png")
-                check(f"page: {name}", all(x in t2 for x in want), t2[:400])
-                pg.click("#accClose")
+            body["v"] = json.dumps(acc_json(0.2, thin=True)); pg.evaluate("() => sfcT.accOpen()")
+            pg.wait_for_function("() => !/Loading/.test(document.querySelector('#accBody').textContent)"); pg.wait_for_timeout(300); T = tiles(pg)
+            pg.screenshot(path="/tmp/acc_young.png")
+            check("page: young log -> the current's percentage from the build's 14-day re-run, the others say when their first score comes",
+                  [t[0] for t in T] == ["—", "88%", "—", "—"] and "re-run" in T[1][2] and "few hours" in T[0][2] and "about a day" in T[2][2], T)
+            pg.click("#accClose")
+            body["v"] = json.dumps(acc_json(40, built_days=3)); pg.evaluate("() => sfcT.accOpen()")
+            pg.wait_for_function("() => !/Loading/.test(document.querySelector('#accBody').textContent)"); pg.wait_for_timeout(300)
+            check("page: stale log -> warns, still shows its percentages", "⚠️ These scores are from" in pg.inner_text("#accBody") and tiles(pg)[0][0] == "97%")
+            pg.click("#accClose")
             body["v"] = None; pg.evaluate("() => sfcT.accOpen()"); pg.wait_for_timeout(500)
-            check("page: once loaded, a later failed fetch keeps showing the last numbers", "0.31°F" in pg.inner_text("#accBody"))
+            check("page: once loaded, a later failed fetch keeps showing the last percentages", tiles(pg)[0][0] == "97%")
             pg2 = ctx.new_page(); pg2.route("**/data/accuracy.json", lambda route: route.fulfill(status=404, body="no"))
             pg2.goto(base); pg2.wait_for_function("() => window.sfcT && sfcT.FC && sfcT.D")
             pg2.evaluate("() => sfcT.accOpen()"); pg2.wait_for_function("() => !/Loading/.test(document.querySelector('#accBody').textContent)")
-            t2 = pg2.inner_text("#accBody")
-            check("page: no log file -> says so, and still shows the built-in checks", "isn’t available right now" in t2 and "left out of today’s map" in t2, t2[:300])
+            T, t2 = tiles(pg2), pg2.inner_text("#accBody")
+            check("page: no log file -> says so; the current's built-in percentage still shows", "isn’t available right now" in t2 and T[1][0] == "88%" and T[0][0] == "—", (t2[:200], T))
             ctx.set_offline(True); pg2.evaluate("() => sfcT.accOpen()"); pg2.wait_for_function("() => !/Loading/.test(document.querySelector('#accBody').textContent)")
             check("page: offline with no saved copy -> says so", "You’re offline" in pg2.inner_text("#accBody"), pg2.inner_text("#accBody")[:200])
             ctx.set_offline(False); b.close()

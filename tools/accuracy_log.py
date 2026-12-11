@@ -26,7 +26,7 @@ How it scores (the currents the same way as the build's 14-day score, pipeline/f
               (330°T) where both run 3 cm/s or more along the coast. The baseline holds the run's own radar reading still
   wind, seas  each forecast frame vs the station's reading nearest it, within 90 minutes; wind direction only where the
               measured wind was 5 kn or more
-"Typical miss" is the median of the misses, as in tools/audit_live.py.
+"Typical miss" is the median of the misses, as in tools/audit_live.py. "in" is the percentage of checks within TOL: what the app shows.
 """
 import bisect, datetime as dt, json, math, os, statistics as st, sys, tempfile
 from pathlib import Path
@@ -45,6 +45,8 @@ LIMITS = {"temp": 1.0, "cur": 5.0, "wind": 8.0}   # the email limits (spec): °F
 MIN_N = {"temp": 50, "cur": 100, "wind": 30}      # fewer 7-day checks than this is too thin to email about
 SHOW_N = {"temp": 20, "cur": 30, "wind": 10, "seas": 10}   # ... or for the app to show (it says "not enough checks yet")
 STALE_H = 24                          # no saved run in this long: the logger itself is broken (that emails too)
+TOL = {"temp": 1.0, "wind": 5.0, "seas": 1.0, "dir": 45}   # the app's percentages: within 1°F, 5 kn, 1 ft, 45° (Kyle, Dec 10:
+                                                           # "percentages, not charts"); the current's is right-way, as scored
 
 # The current forecast's fixed check spots, picked Dec 10, 2026 from the live radar: cells inside steady coverage (the cell and
 # its 8 neighbours had both the newest and the 25-hour reading), spread out within each zone, and read by the app itself as
@@ -277,15 +279,18 @@ def p90(a):
     s = sorted(a); return round(s[min(len(s) - 1, math.ceil(.9 * len(s)) - 1)], 2)
 
 
+def within(E, tol): return pct(sum(abs(e) <= tol + 1e-9 for e in E), len(E))
+
+
 def temp_stats(E):
     if not E: return None
-    A = [abs(e) for e in E]; return {"n": len(E), "miss": med(A), "bias": med(E), "p90": p90(A)}
+    A = [abs(e) for e in E]; return {"n": len(E), "miss": med(A), "bias": med(E), "p90": p90(A), "in": within(E, TOL["temp"])}
 
 
 def wind_stats(P):
     if not P: return None
     E = [p[3] for p in P]; D = [p[4] for p in P if p[4] is not None]
-    return {"n": len(E), "miss": med([abs(e) for e in E]), "bias": med(E), "nd": len(D), "dir": med(D)}
+    return {"n": len(E), "miss": med([abs(e) for e in E]), "bias": med(E), "nd": len(D), "dir": med(D), "in": within(E, TOL["wind"]), "din": within(D, TOL["dir"])}
 
 
 def summarize(recs, now_h):
@@ -295,7 +300,7 @@ def summarize(recs, now_h):
     for p in wp: WG.setdefault((p[1], p[2]), []).append(p)
     for p in sp: SG.setdefault(p[1], []).append(p)
     out = {"v": 1, "built": iso_h(now_h), "runs": len(recs), "since": recs[0]["at"] if recs else None, "last": recs[-1]["at"] if recs else None,
-           "leads": {"cur": LEADS_C, "wind": LEADS_W}, "show": SHOW_N, "limits": LIMITS, "w": {}}
+           "leads": {"cur": LEADS_C, "wind": LEADS_W}, "show": SHOW_N, "tol": TOL, "limits": LIMITS, "w": {}}
     for days in WINDOWS:
         lo = now_h - 24 * days
         def inw(t): return lo < t <= now_h + 1e-9
@@ -323,7 +328,7 @@ def summarize(recs, now_h):
         seas = {}
         for L in LEADS_W:
             E = [p[2] for p in SG.get(L, []) if inw(p[0])]
-            if E: seas[str(L)] = {"n": len(E), "miss": med([abs(e) for e in E]), "bias": med(E)}
+            if E: seas[str(L)] = {"n": len(E), "miss": med([abs(e) for e in E]), "bias": med(E), "in": within(E, TOL["seas"])}
         win["seas"] = seas
         out["w"][str(days)] = win
     out["days"] = daily(tp, cp, wp, sp, now_h)
@@ -390,12 +395,12 @@ def write_json(p, d):
 
 def report(s):
     w = s["w"]["30"]; t = w.get("temp"); lines = [f"Accuracy log: {s['runs']} runs ({s['since']} to {s['last']})"]
-    if t: lines.append(f"  water temp (30 d): typical miss {t['miss']:.2f} F, bias {t['bias']:+.2f}, 9 in 10 within {t['p90']:.2f} ({t['n']} checks)")
+    if t: lines.append(f"  water temp (30 d): {t['in']}% within {TOL['temp']} F; typical miss {t['miss']:.2f} F, bias {t['bias']:+.2f}, 9 in 10 within {t['p90']:.2f} ({t['n']} checks)")
     for L, c in (w.get("cur") or {}).get("all", {}).items():
         lines.append(f"  currents +{L} h (30 d): right way {c['dir']}% vs held {c['hold']}%, rms {c['rms']} vs {c['holdRms']} cm/s ({c['n']} checks)")
     for L, v in (w.get("wind") or {}).get("buoy", {}).items():
-        lines.append(f"  wind +{L} h at buoys (30 d): typical miss {v['miss']} kn, bias {v['bias']:+}, direction {v['dir']}° ({v['n']} checks)")
-    for L, v in (w.get("seas") or {}).items(): lines.append(f"  seas +{L} h (30 d): typical miss {v['miss']} ft ({v['n']} checks)")
+        lines.append(f"  wind +{L} h at buoys (30 d): {v['in']}% within {TOL['wind']} kn; typical miss {v['miss']} kn, bias {v['bias']:+}, direction {v['dir']}° ({v['n']} checks)")
+    for L, v in (w.get("seas") or {}).items(): lines.append(f"  seas +{L} h (30 d): {v['in']}% within {TOL['seas']} ft; typical miss {v['miss']} ft ({v['n']} checks)")
     return "\n".join(lines)
 
 
