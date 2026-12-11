@@ -1,0 +1,55 @@
+# Step 0 of the rebuild plan (Dec 2026): puts a passing build back on the live site in minutes, with today's data.
+# On a phone: GitHub › socal-fish-charts › Actions › "Redeploy a passing build" › Run workflow. Leave "build" empty to go
+# one passing build back; or name one of the kept builds (the green-... tags this run lists, the 5 newest passing ones)
+# to go to it, forward again too. Only a build that passed the test gate can go out.
+# It moves the tag last-green to that build, which every scheduled build deploys from then on, stops a data build that's
+# under way (it would put the old last-green back), and starts a quick deploy: daily.yml with "redeploy" on, which builds
+# last-green with the live site's current data and no data build or tests (that build passed them already).
+# Phones show the build that went back on their second open after it's live (the service worker updates in the background).
+name: Redeploy a passing build
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "Which passing build: a green-... tag or a commit. Empty: one passing build back from the live one."
+        required: false
+        default: ""
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: redeploy
+  cancel-in-progress: false
+jobs:
+  redeploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Pick the build and point last-green at it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ inputs.build }}
+        run: |
+          set -e
+          repo="${{ github.repository }}"
+          gh api "repos/$repo/git/matching-refs/tags/green-" --jq '.[] | .ref + " " + .object.sha' | sed 's#^refs/tags/##' | sort > /tmp/green.txt
+          echo "The kept passing builds, oldest first:"; cat /tmp/green.txt
+          live=$(gh api "repos/$repo/git/ref/tags/last-green" --jq .object.sha 2>/dev/null || true)
+          target=$(python3 tools/redeploy_pick.py "$live" "$WANT" < /tmp/green.txt) || { echo "::error::Nothing was redeployed: see the reason just above."; exit 1; }
+          gh api -X PATCH "repos/$repo/git/refs/tags/last-green" -f sha="$target" -F force=true > /dev/null
+          echo "last-green: ${live:-none} -> $target"
+          echo "TARGET=$target" >> "$GITHUB_ENV"
+      - name: Stop a data build that's under way, then start the quick deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          repo="${{ github.repository }}"
+          for st in in_progress queued waiting pending; do
+            gh run list --repo "$repo" --workflow daily.yml --status "$st" --json databaseId --jq '.[].databaseId' | while read -r id; do
+              gh run cancel "$id" --repo "$repo" && echo "Stopped data build $id (it was building the old last-green)."
+            done
+          done
+          gh workflow run daily.yml --repo "$repo" --ref main -f redeploy=true
+          echo "Quick deploy of $TARGET started: see Actions › Daily data and deploy. It's live in a few minutes; phones show it on their second open."

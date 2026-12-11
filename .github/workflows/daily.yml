@@ -7,6 +7,12 @@
 # A last resort if NASA's and NOAA's temperature blends both fail, Europe's OSTIA (pipeline/copernicus.py, via E.U. Copernicus
 # Marine), is off: it needs a Copernicus Marine login added as repository secrets and passed to the build step's env.
 # If NOAA is down, or a file fails the publish checks (check.py), the copy already on the live site is reused.
+# Step 0 of the rebuild plan (Dec 2026): only a commit that passed the test gate goes live. A push builds its own commit and
+# deploys it only if the gate passes, then records it (mark-green: tag last-green, and green-<time>-<commit> for the 5 newest
+# passing builds). Every other run (the timer, kelp, a manual run, a redeploy) builds the commit at last-green, so a commit
+# that failed or wasn't tested never goes out, and a rollback (redeploy.yml moves last-green back) stays put.
+# Those runs take this file from main but the code from last-green, which can be older: a step that needs a file added after
+# Dec 11, 2026 must skip itself when the file isn't there (see "Name the offline cache").
 name: Daily data and deploy
 on:
   schedule:
@@ -14,6 +20,11 @@ on:
     # and the "fresh" job below skips the rebuild while the live data is under 100 minutes old.
     - cron: "17 * * * *"
   workflow_dispatch:
+    inputs:
+      redeploy:
+        description: "Quick redeploy (redeploy.yml starts this): the build at last-green with the live site's current data; no data build, no tests"
+        type: boolean
+        default: false
   push:
     branches: [main]
   workflow_run:               # a new week's kelp (kelp.yml) goes out as soon as it's built
@@ -33,6 +44,7 @@ jobs:
     timeout-minutes: 3
     outputs:
       go: ${{ steps.age.outputs.go }}
+      ref: ${{ steps.ref.outputs.ref }}
     steps:
       - id: age
         run: |
@@ -42,6 +54,20 @@ jobs:
           age=$(python3 -c "import datetime as d,sys; s=sys.argv[1]; print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(s.replace('Z','+00:00'))).total_seconds()//60))" "$built" 2>/dev/null || echo 9999)
           echo "Live data built $built, $age minutes ago."
           if [ "$age" -ge 100 ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "go=false" >> "$GITHUB_OUTPUT"; fi
+      # Which commit to build: a push builds its own (the test gate below decides if it deploys); anything else builds the
+      # last commit that passed, tag last-green. No passing commit recorded: nothing is built, the live site stays as it is,
+      # and this run fails, which emails Kyle.
+      - id: ref
+        if: steps.age.outputs.go == 'true'
+        run: |
+          if [ "${{ github.event_name }}" = push ]; then echo "ref=${{ github.sha }}" >> "$GITHUB_OUTPUT"; exit 0; fi
+          sha=$(git ls-remote "https://github.com/${{ github.repository }}.git" refs/tags/last-green | cut -f1)
+          if [ -z "$sha" ]; then
+            echo "::error::No passing commit is recorded (the tag last-green is missing), so nothing was built and the live site stays as it is. Push a commit that passes the test gate."
+            exit 1
+          fi
+          echo "Building the last commit that passed the test gate: $sha (tag last-green)."
+          echo "ref=$sha" >> "$GITHUB_OUTPUT"
   build:
     needs: fresh
     if: needs.fresh.outputs.go == 'true'
@@ -51,6 +77,8 @@ jobs:
       pages: ${{ steps.pages.outputs.on }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.fresh.outputs.ref }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -59,12 +87,14 @@ jobs:
       # Each feed's last good download and its status (pipeline/in) ride from run to run, so a feed that won't download
       # today falls back to its own last good copy instead of a different product (fetch.py). A new copy is saved every run.
       - name: Last good copies of the NOAA feeds
+        if: ${{ !inputs.redeploy }}   # a quick redeploy takes the live site's data instead
         uses: actions/cache@v5
         with:
           path: pipeline/in
           key: feeds-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: feeds-
       - name: Build the water data
+        if: ${{ !inputs.redeploy }}   # a quick redeploy takes the live site's data instead
         working-directory: pipeline
         run: |
           set +e
@@ -86,6 +116,7 @@ jobs:
           if [ $status -ne 0 ]; then touch build_failed; fi   # read by the Heads up step below
           exit 0
       - name: Surface currents, buoy readings, the wind map, live bait, the landings' fish counts, Baja and hurricanes
+        if: ${{ !inputs.redeploy }}   # a quick redeploy takes the live site's data instead
         working-directory: pipeline
         run: |
           timeout 420 python3 currents.py || echo "::warning::No current data this run"
@@ -99,11 +130,13 @@ jobs:
           timeout 420 python3 baja.py || echo "::warning::No Baja data this run"   # after currents.py: it scores the Navy model against this run's radar (its own limits: 150 + 200 s)
           timeout 150 python3 storms.py || echo "::warning::No hurricane check this run"
       - name: Publish gate (sanity checks; keeps the last good data if anything looks wrong)
+        if: ${{ !inputs.redeploy }}   # a quick redeploy takes the live site's data instead
         working-directory: pipeline
         run: python3 check.py
       # After the gate, so the lines survive when the gate swaps in the live chart: which layers are last good copies, any
       # dataset NOAA has stopped listing, and "couldn't be built" when the chart on the site is not from this run.
       - name: Heads up lines for the app
+        if: ${{ !inputs.redeploy }}   # a quick redeploy takes the live site's data instead
         working-directory: pipeline
         run: |
           if [ -f build_failed ] || [ -f gate_kept_app ]; then flag=--failed; else flag=; fi
@@ -111,12 +144,25 @@ jobs:
       # v0.24.0: the accuracy log's scores (accuracy.yml keeps the log on its own branch, accuracy-log) go out with the data for
       # ⚙️ › How accurate is SCB?  None yet, or an unreadable copy: the file is left out and the app says the log isn't available.
       - name: The accuracy log's scores
+        if: ${{ !inputs.redeploy }}   # a quick redeploy takes the live site's data instead
         run: |
           if git fetch -q --depth=1 origin accuracy-log 2>/dev/null && git show FETCH_HEAD:accuracy/summary.json > /tmp/accuracy.json 2>/dev/null \
              && python3 -c "import json; d = json.load(open('/tmp/accuracy.json')); assert d['v'] == 1 and isinstance(d['w'], dict)"; then
             cp /tmp/accuracy.json web/data/accuracy.json
             python3 -c "import json; d = json.load(open('web/data/accuracy.json')); print('Accuracy scores:', d['runs'], 'runs, built', d['built'])"
           else echo "No accuracy scores yet (the accuracy-log branch has none)."; fi
+
+      # A quick redeploy (redeploy.yml): the data the live site has now, so the build that goes back shows today's data.
+      # The committed files (spots, reserves, bottom and the rest) come with the build itself.
+      - name: The live site's current data (a quick redeploy only)
+        if: ${{ inputs.redeploy }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"; repo="${GITHUB_REPOSITORY#*/}"; base="https://${owner}.github.io/${repo}/data"
+          for f in app now currents wind bait landings kelp curfc baja storms status history accuracy; do
+            if curl -sf --retry 2 -m 120 "$base/$f.json" -o "/tmp/live-$f.json" && python3 -c "import json, sys; json.load(open(sys.argv[1]))" "/tmp/live-$f.json"; then
+              cp "/tmp/live-$f.json" "web/data/$f.json"
+            else echo "::warning::$f.json: no readable live copy, so this build's own copy (if any) goes out"; fi
+          done
 
       # This season's kelp canopy (pipeline/kelp.py), built once a week by kelp.yml and kept in the Actions cache: the newest copy
       # goes out with the site. If there isn't one yet, the app simply shows no satellite kelp.
@@ -150,6 +196,12 @@ jobs:
           if [ "$ok" = 1 ] && [ -s /tmp/min/app.js ] && [ -s /tmp/min/app.css ]; then
             wc -c web/app.js web/app.css; cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css
           else echo "::warning::Minifying didn't work this time: the code goes out as written"; fi
+      # Step 0 of the rebuild plan: the offline cache is named from the app's code (tools/stamp_sw.py), so a release or a
+      # rollback always installs on phones as one set. A build from before Dec 11, 2026 has no stamper and keeps its own name.
+      - name: Name the offline cache from the app's code
+        run: |
+          if [ -f tools/stamp_sw.py ]; then python3 tools/stamp_sw.py web
+          else echo "This build predates tools/stamp_sw.py: sw.js keeps its own cache name."; fi
       # v0.18.4: the app as built must load with no script errors, with every outside request blocked; if not, nothing deploys
       # and the live site keeps the last good build
       - name: Smoke test the build
@@ -195,3 +247,30 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+  # Step 0 of the rebuild plan: a pushed commit that passed the test gate (in build) becomes the last passing commit, tag
+  # last-green, which every other run builds from then on; and one of the kept passing builds, tags green-<UTC time>-<commit>
+  # (the 5 newest are kept), which redeploy.yml can put back in minutes.
+  mark-green:
+    needs: build
+    if: github.event_name == 'push' && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Record this commit as the last passing one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          sha="${{ github.sha }}"; repo="${{ github.repository }}"; tag="green-$(date -u +%Y%m%d-%H%M)-${sha:0:7}"
+          gh api "repos/$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" > /dev/null
+          if gh api "repos/$repo/git/ref/tags/last-green" > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$repo/git/refs/tags/last-green" -f sha="$sha" -F force=true > /dev/null
+          else
+            gh api "repos/$repo/git/refs" -f ref="refs/tags/last-green" -f sha="$sha" > /dev/null
+          fi
+          echo "last-green and $tag now point at $sha."
+          gh api "repos/$repo/git/matching-refs/tags/green-" --jq '.[].ref' | sort | head -n -5 | while read -r r; do
+            gh api -X DELETE "repos/$repo/git/$r" > /dev/null && echo "Dropped ${r#refs/tags/}: only the 5 newest passing builds are kept."
+          done

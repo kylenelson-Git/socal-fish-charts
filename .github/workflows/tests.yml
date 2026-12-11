@@ -5,11 +5,13 @@ name: Tests
 on:
   push:
     branches: [main]
+  pull_request:          # step 0 of the rebuild plan: work comes in on branches, and main takes a merge only when this passes
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: tests
+  group: tests-${{ github.ref }}   # a newer push cancels an older run on the same branch, never main's
   cancel-in-progress: true
 jobs:
   browser:
