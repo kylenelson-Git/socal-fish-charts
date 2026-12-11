@@ -38,6 +38,8 @@ UA = "socal-fish-charts (github.com/kylenelson-Git/socal-fish-charts)"
 LAT0, LON0, RES, NY, NX = 29.875, -120.75, 0.125, 39, 45   # the map's bounds (29.9-34.5 N, 120.6-115.4 W) plus a cell
 FAR = (22.0, -118.75, 0.25, 41, 40)                          # Baja: 22-32 N (the whole Sea of Cortez), 118.75-109 W (lat0, lon0, res, ny, nx)
 LAST = "in/wind_last.json"                                    # the last good file, kept between runs (the actions cache)
+WAVES_LAST = "in/waves_last.json"                             # the last wave period/direction the model answered with (Dec 11, 2026)
+WAVES_KEEP_H = 12                                             # ... used when it doesn't answer, if under this many hours old
 BUDGET = float(os.environ.get("WIND_BUDGET", "190"))         # seconds for the NWS requests, main grid; Baja gets what's left of BUDGET_ALL
 BUDGET_ALL = float(os.environ.get("WIND_BUDGET_ALL", "330"))
 CHUNK = 100
@@ -212,7 +214,7 @@ def ww3(frames):
                 print(f"waves: WaveWatch III ({url.split('?')[0].rsplit('.', 1)[1]}) try {attempt + 1}: {e}"); time.sleep(4)
         import subprocess   # some networks reset Python's connection to this server but not curl's
         try:
-            p = subprocess.run(["curl", "-sS", "--max-time", str(timeout), "-A", UA["User-Agent"], url], capture_output=True, timeout=timeout + 10)
+            p = subprocess.run(["curl", "-g", "-sS", "--max-time", str(timeout), "-A", UA["User-Agent"], url], capture_output=True, timeout=timeout + 10)   # -g: the brackets are the request, not a pattern
             if p.returncode == 0 and len(p.stdout) > 200: print("waves: WaveWatch III through curl"); return p.stdout
         except Exception as e:  # noqa: BLE001
             print(f"waves: curl: {e}")
@@ -281,6 +283,52 @@ def circ(angles, weights=None):   # the average of directions, the short way rou
     weights = weights or [1] * len(angles)
     x = sum(w * math.cos(math.radians(a)) for a, w in zip(angles, weights)); y = sum(w * math.sin(math.radians(a)) for a, w in zip(angles, weights))
     return math.degrees(math.atan2(y, x)) % 360
+
+
+def map_waves(old, times, n, tol_h=3):
+    """A saved copy's period/direction rows ({t, p, q}) for this run's forecast times: each takes the saved time nearest it within
+    tol_h hours ('!' where none). None if under 8 times line up or the rows are another grid's width."""
+    try:
+        ot = [dt.datetime.fromisoformat(t) for t in old["t"]]; P, Q = old["p"], old["q"]
+    except Exception:  # noqa: BLE001
+        return None
+    if not ot or len(P) < len(ot) or len(Q) < len(ot) or any(len(r) != n for r in P[:len(ot)] + Q[:len(ot)]): return None
+    rp, rq, hit = [], [], 0
+    for t in times:
+        t = dt.datetime.fromisoformat(t); k = min(range(len(ot)), key=lambda i: abs(ot[i] - t))
+        if abs(ot[k] - t) <= dt.timedelta(hours=tol_h): rp.append(P[k]); rq.append(Q[k]); hit += 1
+        else: rp.append("!" * n); rq.append("!" * n)
+    return (rp, rq) if hit >= 8 else None
+
+
+def kept_waves(times, n, now, far_times=None, far_n=None):
+    """When WaveWatch III doesn't answer: the newest saved period/direction under WAVES_KEEP_H hours old, from WAVES_LAST
+    (written whenever the model answers) or the live site's wind.json (its wave time, else its build time).
+    {src, wbuilt, p, q, far: (p, q) or None}, or None."""
+    cands = []
+    try:
+        if os.path.exists(WAVES_LAST): cands.append(("kept copy", json.load(open(WAVES_LAST))))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        raw = live_copy()
+        if raw:
+            d = json.loads(raw)
+            if d.get("p") and d.get("q"): cands.append(("live site", {**d, "wbuilt": d.get("wbuilt") or d.get("built")}))
+    except Exception:  # noqa: BLE001
+        pass
+    best = None
+    for src, c in cands:
+        try: age = now - dt.datetime.fromisoformat(c["wbuilt"])
+        except Exception:  # noqa: BLE001
+            continue
+        if age > dt.timedelta(hours=WAVES_KEEP_H): continue
+        m = map_waves(c, times, n)
+        if m and (best is None or c["wbuilt"] > best["wbuilt"]):
+            fo = c.get("far") or {}
+            fm = map_waves(fo, far_times, far_n) if far_times and fo.get("p") else None
+            best = {"src": src, "wbuilt": c["wbuilt"], "p": m[0], "q": m[1], "far": fm}
+    return best
 
 
 def ch(v, scale=1.0):
@@ -383,7 +431,7 @@ def main():
         lg = last_good(now); fo = lg and lg[1].get("far")
         if fo and dt.datetime.fromisoformat(fo["t"][-1]) > now + dt.timedelta(hours=24): far = fo; print(f"wind, Baja: kept the last good grid ({lg[0]})")
     ex.shutdown(wait=False, cancel_futures=True)
-    wsrc = None
+    wsrc = wbuilt = None
     try:
         grid = ww3(frames)
         if grid:
@@ -394,9 +442,23 @@ def main():
                 fw = waves(grid, frames, fpts, far["w"])
                 far["p"] = ["".join(ch(v, 2) for v in row) for row in fw[0]]
                 far["q"] = ["".join("!" if d is None else ALPHA[round(d / 4) % 90] for d in row) for row in fw[1]]
-            wsrc = "NOAA WaveWatch III (global, 0.5°), from PacIOOS ERDDAP"
+            wsrc = "NOAA WaveWatch III (global, 0.5°), from PacIOOS ERDDAP"; wbuilt = now.isoformat(timespec="seconds")
             print(f"waves: period and direction at {sum(c != '!' for c in out['p'][0])} points in the first frame")
-        else: print("::warning::Wave period and direction unavailable (WaveWatch III); wind.json goes out without them")
+            try:   # for the runs when the server doesn't answer
+                os.makedirs("in", exist_ok=True)
+                json.dump({"wbuilt": wbuilt, "t": [f.isoformat(timespec="seconds") for f in frames], "p": out["p"], "q": out["q"],
+                           "far": {"t": far["t"], "p": far["p"], "q": far["q"]} if far is not None and "p" in far else None}, open(WAVES_LAST, "w"), separators=(",", ":"))
+            except Exception as e:  # noqa: BLE001
+                print(f"waves: couldn't save a copy ({e})")
+        else:
+            k = kept_waves([f.isoformat(timespec="seconds") for f in frames], len(pts), now,
+                           far["t"] if far is not None and "p" not in far else None, len(fpts))
+            if k:
+                out["p"], out["q"] = k["p"], k["q"]
+                if k["far"]: far["p"], far["q"] = k["far"]
+                wsrc = f"NOAA WaveWatch III (global, 0.5°), from PacIOOS ERDDAP; kept from {k['wbuilt'][:16]}Z (no answer this run)"; wbuilt = k["wbuilt"]
+                print(f"::warning::WaveWatch III didn't answer; kept the {k['src']}'s wave period and direction from {k['wbuilt']}")
+            else: print(f"::warning::Wave period and direction unavailable (WaveWatch III, and no copy under {WAVES_KEEP_H} hours old); wind.json goes out without them")
     except Exception as e:  # noqa: BLE001
         print(f"::warning::Wave period and direction failed ({e}); wind.json goes out without them")
     # drop frames past the end of the forecast (no wind anywhere)
@@ -406,7 +468,7 @@ def main():
         fk = [i for i in range(len(far["t"])) if sum(c != "!" for c in far["s"][i]) > .3 * len(fpts)]
         far = {**{k: v for k, v in far.items() if not isinstance(v, list)}, "t": [far["t"][i] for i in fk], **{k: [far[k][i] for i in fk] for k in far if isinstance(far[k], list) and k != "t"}}
     res = {"built": now.isoformat(timespec="seconds"), "src": "National Weather Service gridded forecast (NDFD)",
-           **({"wsrc": wsrc} if wsrc else {}), **({"up": up} if up else {}),
+           **({"wsrc": wsrc, "wbuilt": wbuilt} if wsrc else {}), **({"up": up} if up else {}),
            "lat0": LAT0, "lon0": LON0, "res": RES, "nx": NX, "ny": NY, "t": [f.isoformat(timespec="seconds") for f in frames], **out,
            **({"far": far} if far else {})}
     json.dump(res, open(OUT, "w"), separators=(",", ":"))
