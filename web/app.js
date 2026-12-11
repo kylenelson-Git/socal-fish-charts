@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.23.0';
+const VERSION = '0.23.1';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -2059,7 +2059,9 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.23.0', ['💬 Chat in every code group: open the group and tap Chat. Messages are scrambled on your phone like posts, and deleted after 14 days. With 2 days left a message shows ⏳ and the day it goes; 📌 Keep saves a copy on your phone.',
+  const NEWS = [['0.23.1', ['Chat fixes from two independent reviews: a deleted message now leaves your buddies’ phones too; the name on a message is the sender’s name in the group, so nobody can write as someone else; kept messages go in your backups; you can have notifications on a phone and a tablet at once.',
+      'On an iPhone: ⚙️ › Code groups shows how to bring your groups into the Home Screen app (back up in Safari, restore there), where notifications work. New in ⚙️: turn off the words in notifications so they only say a message came in.']],
+    ['0.23.0', ['💬 Chat in every code group: open the group and tap Chat. Messages are scrambled on your phone like posts, and deleted after 14 days. With 2 days left a message shows ⏳ and the day it goes; 📌 Keep saves a copy on your phone.',
       '🔔 Notifications: turn them on in a group’s chat (or Settings › Code groups) and your phone buzzes for new messages and hot bites from your groups, even with SCB closed. Mute any group. On an iPhone, add SCB to your Home Screen first (Share › Add to Home Screen).']],
     ['0.21.0', ['🪸 Named fishing grounds in the Plan: kelp beds (only where the satellite has seen kelp this season), halibut sand off the beaches, and named places inside Mission Bay, San Diego Bay and Dana Point Harbor.',
       '⚓ A “Stay in the bay” switch: the plan stays inside your harbor’s own bay and judges the day on wind alone.',
@@ -5750,7 +5752,8 @@ function crewFromLink(s) {   // "#crew=…" or a pasted message with the link in
   return null;
 }
 // backups: the groups' keys and this phone's place in them (its member token), so a restored phone is still in its groups
-const groupsOut = () => crews.length ? { groups: crews.map(({ i, k, j, n, at, own, m, mid }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}) })), me: crewMe() } : {};
+// v0.23.1: and the chat messages kept on this phone, and the tokens that let it delete its own posts and messages
+const groupsOut = () => crews.length ? { groups: crews.map(({ i, k, j, n, at, own, m, mid }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}) })), me: crewMe(), kept: store.get('crewKept', {}), dels: store.get('crewDel', {}) } : {};
 function groupsIn(d) {   // from a backup file: the groups this phone isn't already in; returns how many
   let n = 0;
   for (const g of Array.isArray(d.groups) ? d.groups.slice(0, 50) : []) {
@@ -5759,6 +5762,16 @@ function groupsIn(d) {   // from a backup file: the groups this phone isn't alre
     crews.push({ i: g.i, k: g.k, n: cleanStr(g.n, 40) || 'Fishing group', at: okNum(g.at, 0, 1e14) ? g.at : Date.now(), own: g.own === true,
       ...(CREW_KEY.test(g.j || '') ? { j: g.j } : {}), ...(m ? { m } : {}), ...(m && /^[\w-]{16}$/.test(g.mid || '') ? { mid: g.mid } : {}) }); n++;
   }
+  const kept = d.kept && typeof d.kept === 'object' ? d.kept : {}, all = store.get('crewKept', {});   // kept messages, for groups this phone is in
+  for (const [gi, list] of Object.entries(kept)) if (CREW_ID.test(gi) && crews.some(x => x.i === gi) && Array.isArray(list)) {
+    const have = new Set((all[gi] || []).map(k => k.id));
+    all[gi] = (all[gi] || []).concat(list.slice(0, 200).filter(k => k && typeof k.id === 'string' && !have.has(k.id) && typeof k.x === 'string')
+      .map(k => ({ id: cleanStr(k.id, 40), ts: okNum(k.ts, 0, 1e14) ? k.ts : 0, by: cleanStr(k.by, 30) || 'Someone', x: cleanStr(k.x, 500), at: okNum(k.at, 0, 1e14) ? k.at : Date.now() }))).slice(-200);
+  }
+  if (Object.keys(kept).length) keep('crewKept', all);
+  const dels = d.dels && typeof d.dels === 'object' ? d.dels : {}, mine = store.get('crewDel', {}); let nd = 0;
+  for (const [id, tok] of Object.entries(dels).slice(0, 5000)) if (/^[\w-]{1,40}$/.test(id) && /^[\w-]{16,64}$/.test(String(tok)) && !mine[id]) { mine[id] = String(tok); nd++; }
+  if (nd) keep('crewDel', mine);
   if (n) { saveCrews(); if (!crewMe() && cleanStr(d.me, 30)) store.set('crewMe', cleanStr(d.me, 30)); renderCrews(); drawCrew(); crewPoll(true); }
   return n;
 }
@@ -5824,14 +5837,14 @@ function crewOpen(id, refresh = true) {
   const c = crews.find(x => x.i === id); if (!c) return;
   crewView = id; const ps = crewPosts(id);
   const cn = chatNew(c);
-  crewCard(`${cwHead(`👥 ${esc(c.n)}`)}<div class="row"><button type="button" class="btn big cwchat" id="cwChat">💬 Chat${cn ? ` <em class="cwnew">${cn} new</em>` : ''}</button></div><p class="cwlead"${crewLeads(c) ? '' : ' hidden'}>👑 You lead this group: you can remove people and delete any post or message.</p>
+  crewCard(`${cwHead(`👥 ${esc(c.n)}`)}${NATIVE ? '<p class="fine">💬 The group chat is on the SCB website for now; it comes to the iPhone app with Report and Block.</p>' : `<div class="row"><button type="button" class="btn big cwchat" id="cwChat">💬 Chat${cn ? ` <em class="cwnew">${cn} new</em>` : ''}</button></div>`}<p class="cwlead"${crewLeads(c) ? '' : ' hidden'}>👑 You lead this group: you can remove people and delete any post or message.</p>
     <ul class="cwlist">${ps.length ? ps.map(p => crewPostHtml(c, p)).join('') : '<li class="cwnone">No posts yet. Tap the map and use 👥 Tell my group to post a hot bite or a spot.</li>'}</ul>
     <p class="fine">${ps.length} post${ps.length === 1 ? '' : 's'} in the last 30 days. ${PRIV}</p>
     <details class="cwmem" id="cwMem"><summary>👥 Members<span id="cwMemN"></span></summary><ul class="cwmlist" id="cwMemList"><li class="cwnone">${crewApi() ? 'Loading…' : 'Not available.'}</li></ul></details>
     <div class="row"><button type="button" class="btn" id="cwInv">📨 Invite someone</button><button type="button" class="btn ghost" id="cwRe">↻ Refresh</button><button type="button" class="btn ghost" id="cwLeave">Leave</button></div>
     <details class="cwlink"><summary>Invite link</summary><input class="txt" readonly id="cwLink" value="${esc(crewLink(c))}" aria-label="Invite link"></details>`, el => {
     el.querySelector('#cwInv').onclick = () => crewInvite(c);
-    el.querySelector('#cwChat').onclick = () => crewChatOpen(id);
+    if (el.querySelector('#cwChat')) el.querySelector('#cwChat').onclick = () => crewChatOpen(id);
     el.querySelector('#cwRe').onclick = async () => { try { await crewSync(c, true); crewOpen(id, false); renderCrews(); drawCrew(); } catch (e) { if (e.status === 401) crewGone(c); else toast('Can’t reach the group right now.'); } };
     el.querySelector('#cwLink').onfocus = e => e.target.select();
     const lv = el.querySelector('#cwLeave');
@@ -5868,12 +5881,24 @@ function crewOpen(id, refresh = true) {
   if (refresh) crewSync(c, true).then(() => { if (crewView === id && !$('#crewCard').hidden) crewOpen(id, false); renderCrews(); drawCrew(); }).catch(e => { if (e.status === 401) crewGone(c); });
 }
 function crewLeave(c, quiet) {   // quiet: the server already doesn't know this phone in it (removed), so there's nothing to tell it
-  if (!quiet && c.mid && c.m && crewApi()) crewFetch(`/v1/crews/${c.i}/members/me`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + c.m } }).catch(() => {});
+  if (!quiet && c.mid && c.m && crewApi()) crewFetch(`/v1/crews/${c.i}/members/me`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + c.m } }).catch(e => {
+    if (e.status === 401 || e.status === 404) return;   // already out
+    const l = store.get('crewLeaving', []); l.push({ i: c.i, m: c.m, at: Date.now() }); store.set('crewLeaving', l.slice(-20));   // v0.23.1: no signal: tried again with each check
+  });
   liveDrop(c); LIVEPOS.delete(c.i); liveCount.delete(c.i);
   crews = crews.filter(x => x.i !== c.i); saveCrews(); setCrewPosts(c.i, null); crewRT.delete(c.i); crewMemMemo.delete(c.i);
   setCrewChat(c.i, null); setCrewKept(c.i, null); chatCl.delete(c.i); if (chatView === c.i) chatStop();   // v0.23: its chat and kept messages go too (the server drops this phone's push address)
   { const r = store.get('pushReg', {}); delete r[c.i]; store.set('pushReg', r); const mu = store.get('pushMute', {}); delete mu[c.i]; store.set('pushMute', mu); }
   renderCrews(); drawCrew(); drawLive();
+}
+async function leaveRetry() {   // leaves sent with no signal: tried again until the server has them (and drops that phone's push address)
+  const l = store.get('crewLeaving', []); if (!l.length || !crewApi() || !navigator.onLine) return;
+  const left = [];
+  for (const x of l) {
+    try { await crewFetch(`/v1/crews/${x.i}/members/me`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + x.m } }); }
+    catch (e) { if (e.status !== 401 && e.status !== 404 && Date.now() - x.at < 30 * 864e5) left.push(x); }
+  }
+  store.set('crewLeaving', left);
 }
 function crewNewCard() {
   crewCard(`${cwHead('👥 New code group')}<p>A private group for your fishing buddies to share spots and hot bites. ${PRIV}</p>
@@ -5966,6 +5991,7 @@ function drawCrew() {
   }
 }
 async function crewPoll(full = false) {
+  leaveRetry().catch(() => {});
   if (crewBusy || !crewApi() || !crews.length || !navigator.onLine) return; crewBusy = true; const fresh = [], freshChat = [];
   try {
     for (const c of crews.slice()) {
@@ -6151,34 +6177,44 @@ window.addEventListener('hashchange', checkCrewLink);
 // A message is scrambled on the phone with the group's key (bound to "chat:" and the group's id, so a post can't pass for one);
 // the server keeps it 14 days, apart from the posts (server/src/index.js "chat"). With 2 days left a message shows ⏳ and the day
 // it goes; Keep puts a copy on this phone that no deletion touches. Notifications (below) bring new ones while the app is closed.
-const CHAT_DAYS = 14, CHAT_WARN_DAYS = 2, CHAT_LEN = 500, CHAT_POLL = 15e3, CHAT_KEEP = 600;
+const CHAT_DAYS = 14, CHAT_WARN_DAYS = 2, CHAT_LEN = 500, CHAT_POLL = 15e3, CHAT_QUIET = 60e3, CHAT_KEEP = 200;   // v0.23.1: 200 a group (was 600), every 60 s when quiet
 const chatCl = new Map();   // group id -> when its newest message came (the posts check says), so chat is fetched only when there's news
+let chatSkew = 0;   // the server's clock minus this phone's (each chat check says), so ⏳ and the 14 days follow the server, not a wrong phone clock
+const srvNow = () => Date.now() + chatSkew;
 const crewChat = id => (store.get('crewChat', {})[id] || []);
-function setCrewChat(id, list) { const all = store.get('crewChat', {}); if (list) all[id] = list; else delete all[id]; store.set('crewChat', all); }
+function setCrewChat(id, list) { const all = store.get('crewChat', {}); if (list) all[id] = list; else delete all[id]; return store.set('crewChat', all); }
 const crewKept = id => (store.get('crewKept', {})[id] || []);
-function setCrewKept(id, list) { const all = store.get('crewKept', {}); if (list && list.length) all[id] = list; else delete all[id]; store.set('crewKept', all); }
+function setCrewKept(id, list) { const all = store.get('crewKept', {}); if (list && list.length) all[id] = list; else delete all[id]; return keep('crewKept', all); }   // keep(): a full phone says so
 const chatSeenAt = id => store.get('chatSeen', {})[id] || 0;
-function chatSeenNow(id) { const s = store.get('chatSeen', {}); s[id] = Date.now(); store.set('chatSeen', s); }
+function chatSeenNow(id) { const s = store.get('chatSeen', {}); s[id] = Math.max(s[id] || 0, chatNewest(id)); store.set('chatSeen', s); }   // the newest message seen, in the server's time (v0.23.1)
 const chatNew = c => crewChat(c.i).filter(m => m.ts > chatSeenAt(c.i) && !crewMine(m.id)).length;
 const chatNewest = id => crewChat(id).reduce((m, x) => Math.max(m, x.ts), 0);
-const cleanChat = (d, p) => ({ id: String(p.id), ts: +p.ts, by: cleanStr(d.by, 30) || 'Someone', x: cleanStr(d.x, CHAT_LEN) });
-const chatEnd = m => m.ts + CHAT_DAYS * 864e5, chatGoing = (m, now = Date.now()) => chatEnd(m) - now < CHAT_WARN_DAYS * 864e5;
+const cleanChat = (d, p) => ({ id: String(p.id), ts: +p.ts, by: cleanStr(d.by, 30) || 'Someone', x: cleanStr(d.x, CHAT_LEN), ...(/^[\w-]{16}$/.test(p.m || '') ? { m: p.m } : {}) });   // m: who sent it, as the server knows them
+const chatEnd = m => m.ts + CHAT_DAYS * 864e5, chatGoing = (m, now = srvNow()) => chatEnd(m) - now < CHAT_WARN_DAYS * 864e5;
+// the sender's name as the group's member list has it (the server says which member sent each message), so nobody can write under
+// someone else's name; the name inside the message only stands in until the list has loaded
+const chatNames = new Map();   // group id -> Map(member id -> name)
+const chatName = (c, m) => (m.m && chatNames.get(c.i) && chatNames.get(c.i).get(m.m)) || m.by;
+async function chatNamesLoad(c, fresh) { try { if (fresh) crewMemMemo.delete(c.i); const ms = await crewMembers(c); chatNames.set(c.i, new Map(ms.map(x => [x.mid, x.n || 'Someone']))); return true; } catch (e) { return false; } }   // fresh: someone not on the list we had
 const fmtYMD = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }), fmtMDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: TZ });
 const dayGap = ts => Math.round((Date.parse(fmtYMD.format(ts)) - Date.parse(fmtYMD.format(Date.now()))) / 864e5);   // 0 today, 1 tomorrow, -1 yesterday
 const chatWhen = ts => { const d = dayGap(ts); return `${d === 0 ? '' : d === -1 ? 'Yesterday ' : d > -7 ? fmtWkd.format(ts) + ' ' : fmtMDay.format(ts) + ', '}${fmtClock.format(ts)}`; };
-const chatDay = ts => { const d = dayGap(ts); return d <= 0 ? 'today' : d === 1 ? 'tomorrow' : fmtWkd.format(ts); };
-async function chatSync(c, full = false) {   // new messages (all of them when full, which also drops deleted ones); returns those new here
+const chatDay = ts => { const d = dayGap(ts - chatSkew); return d <= 0 ? 'today' : d === 1 ? 'tomorrow' : fmtWkd.format(ts - chatSkew); };
+async function chatSync(c, full = false) {   // new messages, and the deleted ones dropped (every check lists them: v0.23.1); returns those new here
   await crewReady(c);
-  const rt = await crewKeys(c), old = crewChat(c.i), seen = new Set(old.map(m => m.id)), got = [];
+  const rt = await crewKeys(c), old = crewChat(c.i), seen = new Set(old.map(m => m.id)), got = [], gone = new Set();
   let since = full ? 0 : chatNewest(c.i), j = null;
   for (let page = 0; page < 12; page++) {
     j = await crewFetch(`/v1/crews/${c.i}/chat?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } });
+    if (typeof j.now === 'number') chatSkew = j.now - Date.now();
+    for (const id of Array.isArray(j.gone) ? j.gone : []) gone.add(String(id));
     for (const p of j.chat || []) { since = Math.max(since, +p.ts || 0); const d = await crewUnseal(c, 'chat', p); if (d && typeof d.x === 'string') got.push(cleanChat(d, p)); }   // not made with this group's key: skipped
     if (!j.chat || j.chat.length < 200) break;
   }
-  const cut = Date.now() - CHAT_DAYS * 864e5;
-  setCrewChat(c.i, (full ? got : old.concat(got.filter(m => !seen.has(m.id)))).filter(m => m.ts >= cut).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
-  return got.filter(m => !seen.has(m.id));
+  if (got.some(m => m.m && !(chatNames.get(c.i) || new Map()).has(m.m))) await chatNamesLoad(c, true);   // someone new: the member list, fresh
+  const cut = srvNow() - CHAT_DAYS * 864e5;
+  setCrewChat(c.i, (full ? got : old.concat(got.filter(m => !seen.has(m.id)))).filter(m => m.ts >= cut && !gone.has(m.id)).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
+  return got.filter(m => !seen.has(m.id) && !gone.has(m.id));
 }
 async function chatSend(c, x) {
   await crewReady(c);
@@ -6200,18 +6236,18 @@ let chatView = null, chatTimer = null;
 const chatOn = () => !!chatView && !$('#crewCard').hidden && $('#crewCard').dataset.kind === 'chat';
 function chatLi(c, m, keptIds, now) {
   const mine = crewMine(m.id), going = chatGoing(m, now);
-  return `<li data-c="${esc(m.id)}" class="${mine ? 'me' : ''}${going ? ' going' : ''}"><div class="chm"><b>${esc(mine ? 'You' : m.by)}</b> <small>${esc(chatWhen(m.ts))}</small></div><p>${esc(m.x)}</p>
+  return `<li data-c="${esc(m.id)}" class="${mine ? 'me' : ''}${going ? ' going' : ''}"><div class="chm"><b>${esc(mine ? 'You' : chatName(c, m))}</b> <small>${esc(chatWhen(m.ts - chatSkew))}</small></div><p>${esc(m.x)}</p>
     <div class="chb">${going ? `<span class="chgo">⏳ goes ${esc(chatDay(chatEnd(m)))}</span>` : ''}${keptIds.has(m.id) ? '<span class="chkd">📌 Kept</span>' : '<button type="button" class="linkbtn" data-keep>📌 Keep</button>'}${mine || crewLeads(c) ? '<button type="button" class="linkbtn" data-cdel>Delete</button>' : ''}</div></li>`;
 }
 function chatPaint(c) {   // the messages and the kept ones; the box you type in is left alone
   const el = $('#crewCard'); if (!chatOn() || chatView !== c.i) return;
-  const now = Date.now(), list = crewChat(c.i).filter(m => chatEnd(m) > now), kept = crewKept(c.i), keptIds = new Set(kept.map(k => k.id)), going = list.filter(m => chatGoing(m, now)).length;
+  const now = srvNow(), list = crewChat(c.i).filter(m => chatEnd(m) > now), kept = crewKept(c.i), keptIds = new Set(kept.map(k => k.id)), going = list.filter(m => chatGoing(m, now)).length;
   const box = el.querySelector('#chList'), atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   el.querySelector('#chGoing').innerHTML = going ? `⏳ <b>${going} message${going === 1 ? '' : 's'}</b> ${going === 1 ? 'goes' : 'go'} in the next 2 days. Tap 📌 Keep on any you want to save.` : '';
   el.querySelector('#chGoing').hidden = !going;
   box.innerHTML = list.length ? list.map(m => chatLi(c, m, keptIds, now)).join('') : '<li class="cwnone">No messages yet. Say something to the group.</li>';
   const kb = el.querySelector('#chKept'); kb.hidden = !kept.length;
-  if (kept.length) { el.querySelector('#chKeptN').textContent = ` (${kept.length})`; el.querySelector('#chKeptList').innerHTML = kept.slice().sort((a, b) => a.ts - b.ts).map(k => `<li data-k="${esc(k.id)}"><div class="chm"><b>${esc(k.by)}</b> <small>${esc(chatWhen(k.ts))}</small></div><p>${esc(k.x)}</p><div class="chb"><button type="button" class="linkbtn" data-unkeep>Remove from this phone</button></div></li>`).join(''); }
+  if (kept.length) { el.querySelector('#chKeptN').textContent = ` (${kept.length})`; el.querySelector('#chKeptList').innerHTML = kept.slice().sort((a, b) => a.ts - b.ts).map(k => `<li data-k="${esc(k.id)}"><div class="chm"><b>${esc(k.by)}</b> <small>${esc(chatWhen(k.ts - chatSkew))}</small></div><p>${esc(k.x)}</p><div class="chb"><button type="button" class="linkbtn" data-unkeep>Remove from this phone</button></div></li>`).join(''); }
   el.querySelector('#chPush').innerHTML = pushRowHtml(c);
   if (atEnd) el.scrollTop = el.scrollHeight;
 }
@@ -6240,24 +6276,28 @@ function crewChatOpen(id) {
       const pb = e.target.closest('[data-push]');
       if (pb) { const v = pb.dataset.push; pb.disabled = true; if (v === 'on') await pushTurnOn(); else await pushMute(c, v === 'mute'); chatPaint(c); return; }
       const li = e.target.closest('li[data-c]'), m = li && crewChat(id).find(x => x.id === li.dataset.c);
-      if (m && e.target.closest('[data-keep]')) { setCrewKept(id, crewKept(id).filter(k => k.id !== m.id).concat([{ ...m, at: Date.now() }]).slice(-200)); chatPaint(c); toast('📌 Kept on this phone. It stays here after the chat deletes the message.', 4500); return; }
+      if (m && e.target.closest('[data-keep]')) { if (setCrewKept(id, crewKept(id).filter(k => k.id !== m.id).concat([{ id: m.id, ts: m.ts, by: crewMine(m.id) ? (crewMe() || 'Me') : chatName(c, m), x: m.x, at: Date.now() }]).slice(-200))) { chatPaint(c); toast('📌 Kept on this phone, and in your backups. It stays after the chat deletes the message.', 4500); } return; }
       if (m && e.target.closest('[data-cdel]')) { const b = e.target.closest('[data-cdel]');
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete for everyone'; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ''; b.textContent = 'Delete'; } }, 5000); return; }
-        try { await chatDelete(c, m.id); chatPaint(c); renderCrews(); toast('Deleted for the whole group.'); } catch (err) { toast('Couldn’t delete it right now.'); } return; }
+        try { await chatDelete(c, m.id); chatPaint(c); renderCrews(); toast('Deleted from the chat. Anyone who already saw it, got a notification or kept it may still have it.', 6000); } catch (err) { toast('Couldn’t delete it right now.'); } return; }
       const k = e.target.closest('li[data-k]');
       if (k && e.target.closest('[data-unkeep]')) { setCrewKept(id, crewKept(id).filter(x => x.id !== k.dataset.k)); chatPaint(c); }
     };
   }, 'chat');
   chatPaint(c); const el = $('#crewCard'); el.scrollTop = el.scrollHeight;
-  chatSync(c, true).then(() => { if (chatView === id) { chatSeenNow(id); chatPaint(c); renderCrews(); } }).catch(e => { if (e.status === 401) crewGone(c); });
-  clearInterval(chatTimer); chatTimer = setInterval(chatTick, CHAT_POLL);
+  Promise.all([chatSync(c), chatNamesLoad(c)]).then(() => { if (chatView === id) { chatSeenNow(id); chatPaint(c); renderCrews(); } }).catch(e => { if (e.status === 401) crewGone(c); });
+  chatLastNew = Date.now(); clearTimeout(chatTimer); chatTimer = setTimeout(chatTick, CHAT_POLL);
 }
-function chatStop() { clearInterval(chatTimer); chatTimer = null; chatView = null; }
-async function chatTick() {   // every 15 s while a chat is open on screen
+let chatLastNew = 0;
+function chatStop() { clearTimeout(chatTimer); chatTimer = null; chatView = null; }
+async function chatTick() {   // while a chat is open on screen: every 15 s while messages are coming in, every 60 s when it's been quiet 2 minutes
   if (!chatOn()) { chatStop(); return; }
-  if (document.visibilityState !== 'visible' || !navigator.onLine) return;
   const c = crews.find(x => x.i === chatView); if (!c) { chatStop(); return; }
-  try { if ((await chatSync(c)).length) { chatSeenNow(c.i); chatPaint(c); renderCrews(); } } catch (e) { if (e.status === 401) crewGone(c); }
+  if (document.visibilityState === 'visible' && navigator.onLine) {
+    try { const before = crewChat(c.i).length, got = await chatSync(c); if (got.length) chatLastNew = Date.now(); if (got.length || crewChat(c.i).length !== before) { chatSeenNow(c.i); chatPaint(c); renderCrews(); } }
+    catch (e) { if (e.status === 401) crewGone(c); }
+  }
+  if (chatOn()) { clearTimeout(chatTimer); chatTimer = setTimeout(chatTick, Date.now() - chatLastNew < 120e3 ? CHAT_POLL : CHAT_QUIET); }
 }
 
 // ---------- notifications (v0.23): a buzz for new chat messages and hot bites, with SCB closed ----------
@@ -6266,10 +6306,13 @@ async function chatTick() {   // every 15 s while a chat is open on screen
 // group's key, which this page leaves for it in the "sfc-push" cache (same phone, same site). On an iPhone, web pages can do this
 // only once added to the Home Screen (iOS 16.4 or later); inside the App Store wrapper it's not offered (that needs Apple's own).
 const pushCan = () => !NATIVE && !!crewApi() && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-const iosTab = () => !NATIVE && /iPhone|iPad|iPod/.test(navigator.userAgent) && !('PushManager' in window);
+const iosTab = () => !NATIVE && IOS && !HOME_APP && !('PushManager' in window);   // Safari: notifications only from the Home Screen app
+const iosOld = () => !NATIVE && IOS && HOME_APP && !('PushManager' in window);    // a Home Screen app on iOS before 16.4
+const IOS_STEPS = 'On an iPhone, notifications come only from the Home Screen copy of SCB, which starts empty. 1) Here in Safari: ⚙️ › <b>Back up everything</b>. 2) Tap Share › <b>Add to Home Screen</b>. 3) Open SCB from that icon: ⚙️ › <b>Restore a backup</b>, then turn on notifications there (iOS 16.4 or later).';
 const pushIsOn = () => pushCan() && store.get('pushOn', false) === true && Notification.permission === 'granted';
 const b64Url = s => String(s || '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const subOut = s => { const j = s.toJSON(); return { endpoint: j.endpoint, p: b64Url(j.keys && j.keys.p256dh), a: b64Url(j.keys && j.keys.auth) }; };
+const subHash = async ep => toHex(await sha256(ep)).slice(0, 16);   // this device's address, as each group knows it (v0.23.1: a member may have 3 devices)
 const swReg = () => Promise.race([navigator.serviceWorker.ready, new Promise((ok, no) => setTimeout(() => no(new Error('no service worker')), 8000))]);
 let pushKeyMem = null, pushPrepP = null;
 // The server's key and the service worker, fetched before the tap that turns notifications on: Safari on an iPhone lets a page
@@ -6288,34 +6331,39 @@ async function pushSub(make) {   // this phone's push subscription, made with th
   if (!sub && make) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(pushKeyMem) });
   return sub;
 }
-async function pushSync(sub) {   // each group learns this phone's address, or that it's off or muted there; only what changed is sent
-  const reg = store.get('pushReg', {}), mute = store.get('pushMute', {}), want = sub ? subOut(sub) : null;
+async function pushSync(sub) {   // each group learns this device's address, or that it's off or muted here; only what changed is sent.
+  // Returns the groups that couldn't be told (no signal): they're tried again with the next check, and the app says so.
+  const reg = store.get('pushReg', {}), mute = store.get('pushMute', {}), want = sub ? subOut(sub) : null, failed = [];
   for (const c of crews.slice()) {
     const on = !!want && !mute[c.i] && !c.gone;
     try {
       if (on && reg[c.i] !== want.endpoint) { await crewReady(c); const rt = await crewKeys(c); await crewFetch(`/v1/crews/${c.i}/push`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ sub: want }) }); reg[c.i] = want.endpoint; }
-      else if (!on && reg[c.i]) { const rt = await crewKeys(c); await crewFetch(`/v1/crews/${c.i}/push`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + rt.tok } }); delete reg[c.i]; }
-    } catch (e) { if (e.status === 401) crewGone(c); }
+      else if (!on && reg[c.i]) { const rt = await crewKeys(c); await crewFetch(`/v1/crews/${c.i}/push?h=${await subHash(reg[c.i])}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + rt.tok } }); delete reg[c.i]; }   // just this device's
+    } catch (e) { if (e.status === 401) crewGone(c); else failed.push(c); }
     store.set('pushReg', reg);
   }
   for (const i of Object.keys(reg)) if (!crews.some(c => c.i === i)) delete reg[i];
   store.set('pushReg', reg);
+  return failed;
 }
-async function pushBook() {   // each group's key and name, for the service worker to show who said what; gone when notifications are off
+async function pushBook() {   // for the service worker to show who said what: each group's key, name and members' names; only groups that notify
+  // here (not muted, not gone), and whether to show the words at all; gone when notifications are off. sw.js never serves it to a page.
   if (!('caches' in window)) return;
   try {
-    const cache = await caches.open('sfc-push');
+    const cache = await caches.open('sfc-push'), mute = store.get('pushMute', {});
     if (!pushIsOn()) { await cache.delete('push.json'); return; }
-    await cache.put('push.json', new Response(JSON.stringify({ v: 1, g: Object.fromEntries(crews.map(c => [c.i, { k: c.k, n: c.n }])) }), { headers: { 'Content-Type': 'application/json' } }));
+    const g = Object.fromEntries(crews.filter(c => !mute[c.i] && !c.gone).map(c => [c.i, { k: c.k, n: c.n, ...(chatNames.get(c.i) ? { ms: Object.fromEntries(chatNames.get(c.i)) } : {}) }]));
+    await cache.put('push.json', new Response(JSON.stringify({ v: 2, w: store.get('pushWords', true) !== false, g }), { headers: { 'Content-Type': 'application/json' } }));
   } catch (e) { /* storage blocked: notifications say "New message" without the words */ }
 }
 async function pushTurnOn() {
-  if (!pushCan()) { toast(iosTab() ? 'On an iPhone: tap Share › Add to Home Screen, open SCB from that icon, then turn on notifications.' : 'This browser can’t show notifications.', 7000); return false; }
+  if (!pushCan()) { toast(iosOld() ? 'Notifications need iOS 16.4 or later: update this iPhone, then turn them on here.' : iosTab() ? 'On an iPhone, notifications come only from the Home Screen copy of SCB: back up here first, add SCB to your Home Screen, restore the backup there, then turn them on.' : 'This browser can’t show notifications.', 8000); return false; }
   const ready = pushPrep(); ready.catch(() => {});   // normally done already (the chat or Settings started it)
   let perm = Notification.permission;
   if (perm === 'default') perm = await Notification.requestPermission();   // first thing after the tap
   if (perm !== 'granted') { toast(perm === 'denied' ? 'Notifications are blocked for SCB in this phone’s settings. Allow them there, then turn them on here.' : 'Notifications are still off.', 7000); return false; }
-  try { await ready; const sub = await pushSub(true); store.set('pushOn', true); store.set('pushRegAt', Date.now()); await pushSync(sub); await pushBook(); toast('🔔 Notifications on: new messages and hot bites from your groups.', 4500); return true; }
+  try { await ready; const sub = await pushSub(true); store.set('pushOn', true); store.set('pushLost', false); store.set('pushRegAt', Date.now()); const failed = await pushSync(sub); await pushBook();
+    toast(failed.length ? `🔔 Notifications on. ${failed.length === 1 ? `“${failed[0].n}” finds` : `${failed.length} groups find`} out when you have signal.` : crews.length ? '🔔 Notifications on: new messages and hot bites from your groups.' : '🔔 Notifications on. Join or restore your groups and they’ll come from them.', 5500); return true; }
   catch (e) { store.set('pushOn', false); toast('Couldn’t turn on notifications right now. Check your signal and try again.', 5000); return false; }
 }
 async function pushTurnOff() {
@@ -6325,32 +6373,46 @@ async function pushTurnOff() {
 }
 async function pushMute(c, mute) {
   const m = store.get('pushMute', {}); if (mute) m[c.i] = 1; else delete m[c.i]; store.set('pushMute', m);
-  try { await pushSync(await pushSub(false)); toast(mute ? `🔕 No notifications from “${c.n}” on this phone.` : `🔔 Notifications from “${c.n}” are on.`); } catch (e) { toast('Couldn’t reach the group. Try again in a minute.'); }
+  let failed = [c]; try { failed = await pushSync(await pushSub(false)); await pushBook(); } catch (e) { /* no signal: below */ }
+  const here = !failed.some(x => x.i === c.i);
+  toast(mute ? (here ? `🔕 No notifications from “${c.n}” on this phone.` : `🔕 Muted here. “${c.n}” finds out when you have signal, so a buzz may still come until then.`)
+    : (here ? `🔔 Notifications from “${c.n}” are on.` : `🔔 On here. “${c.n}” finds out when you have signal.`), 6000);
+}
+function pushLost(why) {   // notifications stopped without anyone choosing it: said once, and the switch says so until they're back on
+  store.set('pushOn', false); if (store.get('pushLost', false)) return; store.set('pushLost', true);
+  toast(`🔕 Notifications stopped on this phone${why ? ` (${why})` : ''}. Turn them back on in a group’s chat or ⚙️ Settings.`, 9000);
 }
 async function pushCheck() {   // with each check of the groups: still allowed, same address, every group told
   if (!store.get('pushOn', false) || !pushCan()) return;
   try {
-    if (Notification.permission !== 'granted') { store.set('pushOn', false); await pushSync(null); await pushBook(); return; }   // turned off in the phone's settings
+    if (Notification.permission !== 'granted') { pushLost('turned off in the phone’s settings'); await pushSync(null); await pushBook(); return; }
     if (Date.now() - store.get('pushRegAt', 0) > 7 * 864e5) { store.set('pushReg', {}); store.set('pushRegAt', Date.now()); }   // a weekly refresh, in case a group lost it
     const sub = await pushSub(false);
-    if (!sub) { store.set('pushOn', false); await pushSync(null); await pushBook(); return; }   // the phone dropped it: a tap turns them back on
+    if (!sub) { pushLost(''); await pushSync(null); await pushBook(); return; }   // the phone or browser dropped it: a tap turns them back on
     await pushSync(sub); await pushBook();
   } catch (e) { /* offline: next time */ }
 }
 function pushRowHtml(c) {
   if (!crewApi()) return '';
-  if (!pushCan()) return iosTab() ? '<p class="fine chpush">🔔 For a buzz when someone writes: tap Share › <b>Add to Home Screen</b>, open SCB from that icon, then turn on notifications here (iOS 16.4 or later).</p>' : '';
-  if (!pushIsOn()) { pushPrep().catch(() => {}); return '<div class="row chpush"><button type="button" class="btn ghost" data-push="on">🔔 Turn on notifications</button></div><p class="fine">A buzz for new messages and hot bites from your groups, even with SCB closed.</p>'; }
+  if (!pushCan()) return iosOld() ? '<p class="fine chpush">🔔 Notifications need iOS 16.4 or later: update this iPhone.</p>' : iosTab() ? `<p class="fine chpush">🔔 ${IOS_STEPS}</p>` : '';
+  if (!pushIsOn()) { pushPrep().catch(() => {}); const lost = store.get('pushLost', false);
+    return `<div class="row chpush"><button type="button" class="btn ghost" data-push="on">${lost ? '🔕 Notifications stopped · Turn back on' : '🔔 Turn on notifications'}</button></div><p class="fine">A buzz for new messages and hot bites from your groups, even with SCB closed.</p>`; }
   const muted = !!store.get('pushMute', {})[c.i];
   return `<div class="row chpush"><button type="button" class="btn ghost" data-push="${muted ? 'unmute' : 'mute'}">${muted ? '🔕 Muted on this phone · Unmute' : '🔔 Notifications on · Mute this group'}</button></div>`;
 }
 function setPushUI() {   // Settings › Code groups
-  const b = $('#setPush'), n = $('#setPushNote'); if (!b) return;
-  if (!pushCan()) { b.hidden = true; n.innerHTML = iosTab() ? 'Notifications on an iPhone: tap Share › <b>Add to Home Screen</b>, open SCB from that icon, then turn them on here (iOS 16.4 or later).' : NATIVE ? 'Notifications come with a later version of the iPhone app.' : 'This browser can’t show notifications.'; return; }
-  b.hidden = false; b.disabled = false; const on = pushIsOn(); if (!on) pushPrep().catch(() => {});
-  b.textContent = on ? '🔕 Turn off' : '🔔 Turn on'; b.dataset.on = on ? '1' : '';
-  n.textContent = on ? 'On: a buzz for new messages and hot bites from your groups, even with SCB closed. Mute a group in its chat.' : 'A buzz for new messages and hot bites from your groups, even with SCB closed.';
+  const b = $('#setPush'), n = $('#setPushNote'), w = $('#setPushWords'); if (!b) return;
+  w.hidden = !pushIsOn(); w.textContent = store.get('pushWords', true) !== false ? 'On' : 'Off';
+  $('#setPushWordsRow').hidden = !pushIsOn();
+  if (!pushCan()) { b.hidden = true; n.innerHTML = iosOld() ? 'Notifications need iOS 16.4 or later: update this iPhone, then turn them on here.' : iosTab() ? IOS_STEPS : NATIVE ? 'Notifications come with a later version of the iPhone app.' : 'This browser can’t show notifications.'; return; }
+  b.hidden = false; b.disabled = false; const on = pushIsOn(), lost = !on && store.get('pushLost', false); if (!on) pushPrep().catch(() => {});
+  b.textContent = on ? '🔕 Turn off' : lost ? '🔔 Turn back on' : '🔔 Turn on'; b.dataset.on = on ? '1' : '';
+  n.innerHTML = on ? 'On: a buzz for new messages and hot bites from your groups, even with SCB closed. Mute a group in its chat.'
+    : lost ? 'Notifications stopped on this phone (the phone or browser dropped them). Tap to turn them back on.'
+    : !crews.length && HOME_APP ? 'Bring your groups and spots from Safari first: in Safari, ⚙️ › <b>Back up everything</b>; then here, ⚙️ › <b>Restore a backup</b>. Then turn notifications on.'
+    : 'A buzz for new messages and hot bites from your groups, even with SCB closed.';
 }
+$('#setPushWords').onclick = () => { store.set('pushWords', store.get('pushWords', true) === false); pushBook(); setPushUI(); toast(store.get('pushWords', true) !== false ? 'Notifications show who wrote and what.' : 'Notifications say only “New message” and the group: the words stay in the app.', 5000); };
 $('#setPush').onclick = async e => { const b = e.target; b.disabled = true; if (b.dataset.on) await pushTurnOff(); else await pushTurnOn(); setPushUI(); };
 // a notification tapped: "#chat=<group>" opens its chat, "#bite=<group>:<post>" the hot bite on the map
 async function checkPushLink(h = location.hash) {
@@ -6367,6 +6429,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
   const d = e.data || {};
   if (d.sfc === 'open' && typeof d.url === 'string') { try { checkPushLink(new URL(d.url).hash); } catch (err) { /* not ours */ } }
   else if (d.sfc === 'push') { crewPoll(); if (chatView) chatTick(); }
+  else if (d.sfc === 'subchange') pushCheck();
 });
 
 // ---------- load ----------
@@ -6516,7 +6579,7 @@ $$('[data-fb]').forEach(b => b.onclick = fbOpen);
 // ---------- settings (the ⚙️ up top): everything that isn't a map layer ----------
 function setOpen() {
   $('#setKn').value = S.speed || 20; $('#setDash').checked = S.navDash !== false;
-  $('#setGroup').hidden = !crews.length; $('#setMe').value = crewMe(); setPushUI();
+  $('#setGroup').hidden = !crewApi(); $('#setMe').value = crewMe(); setPushUI();   // v0.23.1: even with no groups (a new Home Screen app)
   $('#setVer').textContent = `SCB ${VERSION}${NATIVE ? ' · iPhone app' : HOME_APP ? ' · Home Screen app' : ''}`;
   const c = $('#setCard'); c.hidden = false; c.scrollTop = 0; $('#btnSet').setAttribute('aria-expanded', 'true');
 }
@@ -6558,7 +6621,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, 
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
   liveSend, livePoll, liveTick, liveStart: (h = 1) => liveStart(crews, h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   tellAt: (la, lo) => crewTellCard(L.latLng(la, lo)),
-  chat: { open: i => crewChatOpen(i || crews[0].i), list: i => crewChat(i || crews[0].i), kept: i => crewKept(i || crews[0].i), sync: () => crewPoll(), tick: () => chatTick(), pushCheck, pushBook, get crews() { return crews; } },
+  chat: { open: i => crewChatOpen(i || crews[0].i), list: i => crewChat(i || crews[0].i), kept: i => crewKept(i || crews[0].i), sync: () => crewPoll(), tick: () => chatTick(), pushCheck, pushBook, out: () => groupsOut(), into: d => groupsIn(d), get crews() { return crews; } },
   temp: (la, lo) => (temp ? temp(la, lo) : null), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
   get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.

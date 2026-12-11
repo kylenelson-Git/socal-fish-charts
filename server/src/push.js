@@ -23,6 +23,15 @@ export function okEndpoint(u, env = {}) {
   return x.protocol === 'https:' && (x.port === '' || x.port === '443') && PUSH_HOSTS.some(r => r.test(x.hostname));
 }
 
+export function pushService(u) {   // which push service an address is at, for counting answers
+  let h = ''; try { h = new URL(u).hostname; } catch (e) { return 'other'; }
+  return /push\.apple\.com$/.test(h) ? 'apple' : /googleapis\.com$/.test(h) ? 'google' : /mozilla\.com$/.test(h) ? 'mozilla' : /notify\.windows\.com$/.test(h) ? 'microsoft' : 'other';
+}
+// Pushes are padded to a few sizes (what's encrypted: the message, a 2, then zeros), so a push's size says little about the message.
+// 3,990 is the most that fits in the 4,096 bytes push services take (86 bytes of header, 16 of tag).
+const PAD_SIZES = [512, 1024, 2048, 3072, 3990];
+export const padTo = n => { const want = PAD_SIZES.find(x => x >= n + 1); return want ? want - (n + 1) : 0; };
+
 export async function newVapid() {   // { jwk: the private key, pub: the public key as phones need it (65 bytes, base64url) }
   const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   return { jwk: await crypto.subtle.exportKey('jwk', kp.privateKey), pub: b64u(new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey))) };
@@ -41,8 +50,9 @@ async function hkdf(salt, ikm, info, bytes) {
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, bytes * 8));
 }
 // RFC 8291: the body of one push, for one phone. sub: { p: its p256dh key, a: its auth secret } (base64url). salt and as (an ECDH
-// key pair) are made fresh for every push; tests pass the RFC's own example values to check this against the standard.
-export async function encryptPush(sub, plaintext, { salt, as } = {}) {
+// key pair) are made fresh for every push; tests pass the RFC's own example values to check this against the standard. pad: zero
+// bytes after the record's end mark (RFC 8188 2: the receiver drops them).
+export async function encryptPush(sub, plaintext, { salt, as, pad = 0 } = {}) {
   const ua = unb64u(sub.p), auth = unb64u(sub.a);
   as = as || await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
   const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', as.publicKey));
@@ -52,7 +62,7 @@ export async function encryptPush(sub, plaintext, { salt, as } = {}) {
   salt = salt || crypto.getRandomValues(new Uint8Array(16));
   const cek = await hkdf(salt, ikm, te.encode('Content-Encoding: aes128gcm\0'), 16), nonce = await hkdf(salt, ikm, te.encode('Content-Encoding: nonce\0'), 12);
   const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, cat(plaintext, new Uint8Array([2]))));   // 2: the last (only) record, no padding
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, cat(plaintext, new Uint8Array([2]), new Uint8Array(pad))));   // 2: the last (only) record
   const head = new Uint8Array(21 + asPub.length); head.set(salt, 0); new DataView(head.buffer).setUint32(16, 4096); head[20] = asPub.length; head.set(asPub, 21);
   return cat(head, ct);
 }

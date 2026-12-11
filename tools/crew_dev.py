@@ -32,8 +32,12 @@ class DevServer:
 
     async def route(self, ctx):
         async def handler(route):
+            if getattr(ctx, "_scb_offline", False): await route.abort("internetdisconnected"); return   # v0.23.1: no signal (routed calls skip the browser's own offline mode)
             req = route.request; u = req.url[len(API):]; self.calls.append((req.method, u.split("?")[0]))
             await route.fulfill(response=await route.fetch(url=self.base + u))
         await ctx.route(API + "/**", handler)
+
+    async def offline(self, ctx, on=True):   # a phone with no signal: the server can't be reached, and the page knows it's offline
+        ctx._scb_offline = on; await ctx.set_offline(on)
 
     def close(self): self.p.terminate()

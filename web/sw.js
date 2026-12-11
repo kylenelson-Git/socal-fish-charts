@@ -1,9 +1,12 @@
 /* Offline support: app shell cached on install, map and depth tiles cached as you look at them (or when you tap Save offline).
    Tiles are fetched with CORS, so the cache stores real responses (opaque ones count as megabytes each against storage). */
-const SHELL = 'sfc-shell-v93', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', OCR = 'sfc-ocr-7', MAX_TILES = 4000;   // OCR: the screenshot text reader (15 MB of big files that only change with its version, so they outlive app updates)   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
+const SHELL = 'sfc-shell-v94', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', OCR = 'sfc-ocr-7', MAX_TILES = 4000;   // OCR: the screenshot text reader (15 MB of big files that only change with its version, so they outlive app updates)   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'data/spots.json', 'data/app.json', 'data/mpa.json', 'data/structure.json', 'data/blocks.json', 'data/places.json', 'data/rock.json', 'data/usgs.json', 'data/bottom.json', 'data/zones.json', 'data/grounds.json', 'privacy.html'];
-const PUSH = 'sfc-push';   // v0.23: each code group's key and name, left here by the page while notifications are on, so a push can say who wrote what
+const PUSH = 'sfc-push';
+// v0.23.1: a page's request is answered from every cache but the notifications' one, so the group keys in it are never served
+// as a web address (every GitHub Pages site on this account shares the address's storage)
+async function shellHit(req) { for (const k of await caches.keys()) if (k !== PUSH) { const hit = await (await caches.open(k)).match(req, { ignoreSearch: true }); if (hit) return hit; } return undefined; }   // v0.23: each code group's key and name, left here by the page while notifications are on, so a push can say who wrote what
 const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nationalmap.gov'];   // not Esri's imagery: its terms allow offline use only through Esri's own packages, so its tiles are never kept
 
 // install fetches every file fresh from the server (cache: 'reload'), so a new version never picks up old copies from the browser's HTTP cache
@@ -63,7 +66,7 @@ self.addEventListener('fetch', e => {
     }));
     return;
   }
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => {
+  e.respondWith(shellHit(req).then(hit => {
     const net = fetch(req).then(r => { if (r.ok) { const cp = r.clone(); caches.open(SHELL).then(c => c.put(req, cp)).catch(() => {}); } return r; }).catch(() => hit);
     return hit || net;
   }));
@@ -78,14 +81,17 @@ const clip = (s, n) => (typeof s === 'string' ? s : '').replace(/[\u0000-\u001f\
 async function pushNote(d) {
   if (!d || typeof d.g !== 'string' || !/^[\w-]{22}$/.test(d.g)) return { title: 'SCB · SoCal Bight', body: 'Something new in your code group', tag: 'sfc', url: './' };
   const bite = d.k === 'bite', url = bite ? `./#bite=${d.g}${/^[\w-]{1,40}$/.test(d.id || '') ? ':' + d.id : ''}` : `./#chat=${d.g}`;
-  let g = null; try { const r = await (await caches.open(PUSH)).match('push.json'); g = r && (await r.json()).g[d.g]; } catch (err) { g = null; }
+  let book = null, g = null; try { const r = await (await caches.open(PUSH)).match('push.json'); book = r && await r.json(); g = book && book.g[d.g]; } catch (err) { g = null; }
   const name = g ? clip(g.n, 40) || 'Your group' : 'Your code group';
-  const out = { title: `${bite ? '🔥' : '💬'} ${name}`, body: bite ? 'New hot bite' : 'New message', tag: `${bite ? 'bite' : 'chat'}:${d.g}`, url };
-  if (!g || typeof d.ct !== 'string' || typeof d.iv !== 'string') return out;
+  // v0.23.1: each hot bite its own notification; a group's chat one notification that counts what came in
+  const tag = bite ? `bite:${d.g}:${/^[\w-]{1,40}$/.test(d.id || '') ? d.id : 'x'}` : `chat:${d.g}`;
+  let n = 1; if (!bite) try { const prev = await self.registration.getNotifications({ tag }); if (prev.length) n = ((prev[0].data && prev[0].data.n) || 1) + 1; } catch (err) { n = 1; }
+  const out = { title: `${bite ? '🔥' : '💬'} ${name}${n > 1 ? ` · ${n} new` : ''}`, body: bite ? 'New hot bite' : 'New message', tag, url, n };
+  if (!g || book.w === false || typeof d.ct !== 'string' || typeof d.iv !== 'string') return out;   // w: off = the words stay in the app
   try {
     const key = await crypto.subtle.importKey('raw', ub(g.k), 'AES-GCM', false, ['decrypt']);
     const m = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub(d.iv), additionalData: new TextEncoder().encode(bite ? d.g : `chat:${d.g}`) }, key, ub(d.ct))));
-    const by = clip(m.by, 30) || 'Someone';
+    const by = clip((g.ms && /^[\w-]{16}$/.test(d.m || '') && g.ms[d.m]) || m.by, 30) || 'Someone';   // the member list's name for the sender
     if (bite) { const c = Math.round(+m.c) || 0; out.body = `${by}: ${clip(m.sp, 40) || 'Fish'}${c > 0 ? ' ×' + c : ''}${clip(m.note, 120) ? ' · ' + clip(m.note, 120) : ''}`; }
     else out.body = `${by}: ${clip(m.x, 240)}`;
   } catch (err) { /* not this group's key: the plain line stays */ }
@@ -94,14 +100,19 @@ async function pushNote(d) {
 self.addEventListener('push', e => e.waitUntil((async () => {
   let d = null; try { d = e.data ? e.data.json() : null; } catch (err) { d = null; }
   const n = await pushNote(d);
-  await self.registration.showNotification(n.title, { body: n.body, tag: n.tag, renotify: true, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { url: n.url } });
+  await self.registration.showNotification(n.title, { body: n.body, tag: n.tag, renotify: true, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { url: n.url, n: n.n || 1 } });
   for (const w of await self.clients.matchAll({ type: 'window' })) w.postMessage({ sfc: 'push', g: d && d.g, k: d && d.k });   // an open app checks now
 })()));
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   const url = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
   e.waitUntil((async () => {
-    for (const w of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) if (w.url.startsWith(self.registration.scope)) { await w.focus(); w.postMessage({ sfc: 'open', url }); return; }
+    for (const w of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) if (w.url.startsWith(self.registration.scope)) {
+      try { await w.focus(); } catch (err) { /* refused: the message still goes */ }
+      w.postMessage({ sfc: 'open', url }); return;
+    }
     await self.clients.openWindow(url);
   })());
 });
+// the browser replaced or dropped this phone's push address: an open app checks now (and tells its groups the new one, or says notifications stopped)
+self.addEventListener('pushsubscriptionchange', e => e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(ws => ws.forEach(w => w.postMessage({ sfc: 'subchange' })))));
