@@ -9,7 +9,9 @@
 <meta name="description" content="Southern California and northern Baja fishing charts: NOAA charts, gray bottom relief, depth highlighting, fine contours, currents, tides, forecasts, a catch log and buoy-tuned water temperatures updated daily.">
 <title>Saltwater Dashboard</title>
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="icon" href="icons/icon-192.png">
+<link rel="preload" href="fonts/oswald-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -18,7 +20,7 @@
 </head>
 <body>
 <header id="top">
-  <div class="brand"><strong>SD</strong><span class="bsub">Saltwater Dashboard</span><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> 💬</span></button></div>
+  <div class="brand"><span class="pname" role="img" aria-label="Saltwater Dashboard"><i class="pbar"></i><b class="psd">SD</b><span class="pfull"><b>SALTWATER</b><small>DASHBOARD</small></span></span><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> 💬</span></button></div>
   <button id="stamp" class="stamp" type="button" aria-label="Today's conditions">Loading today's data…</button>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
   <button id="btnSet" class="setbtn" type="button" aria-label="Settings" aria-haspopup="dialog" title="Settings">

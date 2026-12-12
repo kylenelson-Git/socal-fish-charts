@@ -95,9 +95,26 @@ async def run():
         back = await pg.evaluate("sfcT.splitBot('Bottom: Mussels. Big ones at low tide')")
         check("gpx_carries_and_reads_back", "<desc>Bottom: Mussels.</desc>" in gpx and back == {"bot": ["mussels"], "note": "Big ones at low tide"}, [gpx[-400:], back])
         # the name
-        nm = await pg.evaluate("({ title: document.title, brand: document.querySelector('.brand').textContent.replace(/\\s+/g, ' ').trim(), mark: document.querySelector('.brand strong').innerText, mf: fetch('manifest.webmanifest').then(r => r.json()).then(m => m.name) })")
+        # v0.28.0, the Pelagic look (Kyle, Dec 12): on a phone the orange bar and SD in Oswald Bold; the full name from tablet width
+        await pg.evaluate("document.fonts.ready")
+        nm = await pg.evaluate("""(() => { const q = s => document.querySelector(s), cs = s => getComputedStyle(q(s)), r = q('.pbar').getBoundingClientRect();
+          return { title: document.title, label: q('.brand .pname').getAttribute('aria-label'), role: q('.brand .pname').getAttribute('role'),
+            mark: q('.psd').innerText, full: cs('.pfull').display, bar: [Math.round(r.width), Math.round(r.height), cs('.pbar').backgroundColor],
+            font: cs('.psd').fontFamily, weight: cs('.psd').fontWeight, color: cs('.psd').color, w: innerWidth,
+            oswald: [...document.fonts].some(f => /Oswald/.test(f.family) && f.weight === '700' && f.status === 'loaded'),
+            fonts: performance.getEntriesByType('resource').map(e => e.name).filter(u => /woff2|fonts\\.(googleapis|gstatic)/.test(u)) }; })()""")
         nm["mf"] = await pg.evaluate("fetch('manifest.webmanifest').then(r => r.json()).then(m => m.name)")
-        check("renamed", nm["title"] == "Saltwater Dashboard" and nm["brand"].startswith("SDSaltwater Dashboard") and nm["mark"] == "SD" and nm["mf"] == "Saltwater Dashboard", nm)   # a phone shows SD; the full name from tablet width
+        check("renamed", nm["title"] == "Saltwater Dashboard" and nm["label"] == "Saltwater Dashboard" and nm["role"] == "img" and nm["mf"] == "Saltwater Dashboard", nm)
+        check("pelagic_mark_on_a_phone", nm["w"] <= 480 and nm["mark"] == "SD" and nm["full"] == "none" and nm["bar"] == [4, 26, "rgb(255, 90, 31)"]
+              and nm["font"].strip('"').startswith("Oswald") and nm["weight"] == "700" and nm["color"] == "rgb(244, 244, 241)", nm)
+        check("pelagic_font_is_the_apps_own", nm["oswald"] and all("/fonts/oswald-latin-" in u and "googleapis" not in u and "gstatic" not in u for u in nm["fonts"]), nm["fonts"])
+        await pg.set_viewport_size({"width": 820, "height": 1100})
+        wide = await pg.evaluate("""(() => { const cs = s => getComputedStyle(document.querySelector(s)), r = document.querySelector('.pbar').getBoundingClientRect();
+          return { full: cs('.pfull').display, sd: cs('.psd').display, text: document.querySelector('.pfull').innerText.replace(/\\s+/g, ' ').trim(), bar: [Math.round(r.width), Math.round(r.height)],
+            top: cs('.pfull b').color, sub: cs('.pfull small').color }; })()""")
+        check("pelagic_full_name_from_tablet_width", wide["full"] == "flex" and wide["sd"] == "none" and wide["text"] == "SALTWATER DASHBOARD" and wide["bar"] == [5, 40]
+              and wide["top"] == "rgb(244, 244, 241)" and wide["sub"] == "rgb(255, 106, 26)", wide)
+        await pg.set_viewport_size({"width": nm["w"], "height": 844})
         check("no_page_errors_new_user", not errs, errs)
         await b.close()
 
