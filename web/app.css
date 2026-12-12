@@ -31,9 +31,17 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #top { position: fixed; z-index: 1000; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 10px;
   padding: calc(8px + var(--safe-t)) calc(12px + var(--safe-r)) 8px calc(12px + var(--safe-l)); background: var(--navy); color: #fff; }
 .brand { display: flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
-.brand strong { font-size: 18px; letter-spacing: .6px; }
-.brand .bsub { font-size: 13px; font-weight: 600; opacity: .85; }
-@media (max-width: 480px) { .brand .bsub { display: none; } }   /* phones show SD; the full name, Saltwater Dashboard, from tablet width up */
+/* the name, Pelagic (Kyle, Dec 12): an orange bar, then SD in Oswald Bold where space is tight (phones), the full name from
+   tablet width up. Oswald lives in web/fonts (SIL Open Font License), so the name looks the same with no signal. */
+@font-face { font-family: 'Oswald'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/oswald-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Oswald'; font-style: normal; font-weight: 700; font-display: swap; src: url('fonts/oswald-latin-700-normal.woff2') format('woff2'); }
+.pname { display: flex; align-items: center; gap: 6px; }
+.pbar { display: block; width: 4px; height: 26px; background: #FF5A1F; }
+.psd { font: 700 24px/1 'Oswald', 'Arial Narrow', sans-serif; letter-spacing: .02em; color: #F4F4F1; }
+.pfull { display: none; flex-direction: column; gap: 3px; font-family: 'Oswald', 'Arial Narrow', sans-serif; line-height: 1; }
+.pfull b { font-size: 27px; font-weight: 700; letter-spacing: .02em; color: #F4F4F1; }
+.pfull small { font-size: 11px; font-weight: 600; letter-spacing: .5em; color: #FF6A1A; }
+@media (min-width: 481px) { .pname { gap: 9px; } .pbar { width: 5px; height: 40px; } .psd { display: none; } .pfull { display: flex; } }
 .beta { font-size: 11px; padding: 1px 6px; border-radius: 9px; background: var(--accent); color: #fff; }
 button.beta { position: relative; border: 0; font-family: inherit; line-height: inherit; }   /* looks like the old pill; phones need the room for warnings */
 button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* bigger tap area */

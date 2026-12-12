@@ -1,4 +1,5 @@
-"""Builds the iPhone app's icon (1024 px, no transparency, as the App Store requires), its launch screen and the website's icons
+"""Since Dec 12 the master, mobile/assets/icon-1024.png, is the Pelagic SD icon, drawn by the new build's tools/make_icons.py
+(kylenelson-Git/scb). Older note: builds the iPhone app's icon (1024 px, no transparency, as the App Store requires), its launch screen and the website's icons
 from web/icons/icon-512.png. Once mobile/assets/icon-1024.png exists it is the master: later runs only redo the launch screen and
 the website's icons from it (add --retrace to trace again).
 
@@ -50,9 +51,10 @@ def main():
     finish(icon)
 
 def finish(icon):
-    # launch screen: the icon as a rounded square on the same navy, sized for iOS's aspect-fill crop of a square image
+    # launch screen: the icon as a rounded square on the icon's own near-black (Pelagic, Dec 12: the app opens on the dark Home),
+    # sized for iOS's aspect-fill crop of a square image
     S, s = 2732, 640
-    sp = Image.new('RGB', (S, S), tuple(BG.astype(int)))
+    sp = Image.new('RGB', (S, S), icon.getpixel((4, 4)))
     mask = Image.new('L', (s * 4, s * 4), 0); ImageDraw.Draw(mask).rounded_rectangle((0, 0, s * 4 - 1, s * 4 - 1), radius=int(s * 4 * .2237), fill=255)
     sp.paste(icon.resize((s, s), Image.LANCZOS), ((S - s) // 2, (S - s) // 2), mask.resize((s, s), Image.LANCZOS))
     sp.save(OUT / 'splash-2732.png', optimize=True)
