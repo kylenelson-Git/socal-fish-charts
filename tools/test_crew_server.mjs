@@ -390,7 +390,7 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     check('push: a 503 is tried once more, then left', n1 === 2 && others === 3 && sent.filter(x => x.url === E1).length === 2, { n1, others, again: sent.filter(x => x.url === E1).length });
     answer = () => 201;
     r = await call('GET', '/v1/health'); const today = new Date(clock).toISOString().slice(0, 10), g = r.j.push && r.j.push[today] && r.j.push[today].google;
-    check('v5: health says v5 and counts push answers by service and status, nothing else', r.j.v === 5 && g && g['201'] > 0 && g['503'] >= 3 && r.j.push[today].apple && !/fcm\.|push\.apple|w:|"m"/.test(JSON.stringify(r.j.push)), r.j);
+    check('v5: health says v5 (or later) and counts push answers by service and status, nothing else', r.j.v >= 5 && g && g['201'] > 0 && g['503'] >= 3 && r.j.push[today].apple && !/fcm\.|push\.apple|w:|"m"/.test(JSON.stringify(r.j.push)), r.j);
     // a group's 3,000 pushes a day: past that, messages are posted without a buzz
     st(id8).m.set('meta', { ...st(id8).m.get('meta'), pd: { d: new Date(clock).toISOString().slice(0, 10), n: 2998 } });
     sent = []; clock += 1000; r = await call('POST', `/v1/crews/${id8}/chat`, { body: box(), token: L8 }); await drain(id8);
@@ -409,6 +409,9 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     const joinP = async (g, m, tok = g.inv) => call('POST', `/v1/crews/${g.id}/join`, { body: { mtok: await sha(m), name: box() }, token: tok });
     const gone = { status: 401, j: { error: 'not allowed' } };   // what a group that never existed (or an unknown member token) answers today
     const isGone = x => x.status === gone.status && x.j && x.j.error === gone.j.error && Object.keys(x.j).length === 1;
+    const isEnded = x => x.status === 410 && x.j && x.j.error === 'ended' && Object.keys(x.j).length === 1;   // an ended pair, to its own two phones
+    const tomb = id => { const st = stP(id), m = st.get('meta'); return st.size === 1 && m && Object.keys(m).sort().join() === 'ended,hs' && Array.isArray(m.hs) && m.hs.every(h => /^[0-9a-f]{64}$/.test(h)) ? m : null; };   // only when and whose
+    r = await call('GET', '/v1/health'); check('pairs: health says v6, so a phone can tell the server knows pairs', r.j.v === 6, r.j);
 
     // 1. create
     let g = await mkPair(); r = g.r;
@@ -451,13 +454,13 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     const b = await mkPair(); await call('POST', `/v1/crews/${b.id}/posts`, { body: box(), token: b.m1 }); await call('POST', `/v1/crews/${b.id}/chat`, { body: box(), token: b.m1 });
     clock += 14 * DAYS; r = await joinP(b, b.m2);
     check('pairs: at 14 days a join answers 410 expired', r.status === 410 && r.j.error === 'expired' && Object.keys(r.j).length === 1, r);
-    check('pairs: and its stored data is deleted', stP(b.id).size === 0, [...stP(b.id).keys()]);
-    r = await call('GET', `/v1/crews/${b.id}/posts?since=0`, { token: b.m1 }); check('pairs: after expiry it answers as an unknown group', isGone(r), r);
+    check('pairs: and its stored data is deleted but a tombstone (the maker\'s token hash and when)', !!tomb(b.id) && tomb(b.id).hs.length === 1, [...stP(b.id).entries()]);
+    r = await call('GET', `/v1/crews/${b.id}/posts?since=0`, { token: b.m1 }); check('pairs: after expiry the maker hears 410 ended', isEnded(r), r);
     r = await joinP(b, b.m2); check('pairs: a later join too (not 410 again)', isGone(r), r);
     const c = await mkPair(); await call('POST', `/v1/crews/${c.id}/chat`, { body: box(), token: c.m1 });   // the daily alarm sweeps it too
     clock += 5 * DAYS; await env.CREW.get(c.id).alarm(); check('pairs: the sweep leaves an unanswered pair before 14 days', stP(c.id).has('meta') && stP(c.id).size > 1, '');
     check('pairs: and is set to look again', env.CREW.objs.get(c.id).st.alarm != null, env.CREW.objs.get(c.id).st.alarm);
-    clock += 9 * DAYS; await env.CREW.get(c.id).alarm(); check('pairs: the sweep deletes it at 14 days', stP(c.id).size === 0, [...stP(c.id).keys()]);
+    clock += 9 * DAYS; await env.CREW.get(c.id).alarm(); check('pairs: the sweep ends it at 14 days (a tombstone left)', !!tomb(c.id), [...stP(c.id).keys()]);
     const d = await mkPair(); await joinP(d, d.m2); clock += 40 * DAYS; await env.CREW.get(d.id).alarm(); r = await call('GET', `/v1/crews/${d.id}/members`, { token: d.m1 });
     check('pairs: a pair of two never expires', r.status === 200 && r.j.members.length === 2, r);
 
@@ -476,18 +479,22 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
         : await call('POST', `/v1/crews/${p.id}/members/${mid}/remove`, { body: { auth: await sha(b64u(32)), inv: box() }, token: p.m1 });
       const other = how === 'leave' ? p.m1 : p.m2;
       check(`pairs: ${how}: answers ok`, end.status === 200 && end.j.ok === true && had > 8, { end, had });
-      check(`pairs: ${how}: nothing is left in storage (members, posts, chat, pushes, tokens)`, stP(p.id).size === 0, [...stP(p.id).keys()]);
+      check(`pairs: ${how}: nothing is left in storage but the tombstone (members, posts, chat, pushes, names: gone)`, !!tomb(p.id) && tomb(p.id).hs.length === 2, [...stP(p.id).entries()]);
+      for (const tk of [p.m1, p.m2]) { const x = await call('GET', `/v1/crews/${p.id}/posts?since=0`, { token: tk }); check(`pairs: ${how}: each of its two phones hears 410 ended`, isEnded(x), x); }
       for (const [name, x] of [['GET posts', await call('GET', `/v1/crews/${p.id}/posts?since=0`, { token: other })], ['GET members', await call('GET', `/v1/crews/${p.id}/members`, { token: other })],
         ['GET chat', await call('GET', `/v1/crews/${p.id}/chat?since=0`, { token: other })], ['GET live', await call('GET', `/v1/crews/${p.id}/live`, { token: other })],
         ['POST chat', await call('POST', `/v1/crews/${p.id}/chat`, { body: box(), token: other })], ['POST posts', await call('POST', `/v1/crews/${p.id}/posts`, { body: box(), token: other })],
         ['POST push', await call('POST', `/v1/crews/${p.id}/push`, { body: { sub: P.sub }, token: other })], ['POST claim', await call('POST', `/v1/crews/${p.id}/claim`, { token: other })],
         ['join', await joinP(p, p.m3)]])
-        check(`pairs: ${how}: ${name} answers as an unknown group`, isGone(x), x);
-      await env.CREW.get(p.id).alarm(); check(`pairs: ${how}: a leftover alarm does nothing`, stP(p.id).size === 0, '');
-      const never = await call('GET', `/v1/crews/${b64u(16).slice(0, 22)}/posts?since=0`, { token: other }); check(`pairs: ${how}: the same answer as a group that never existed`, never.status === gone.status && JSON.stringify(never.j) === JSON.stringify(gone.j), never);
+        check(`pairs: ${how}: ${name} answers ${name === 'join' ? 'a new phone as an unknown group' : 'ended'}`, name === 'join' ? isGone(x) : isEnded(x), x);
+      const stranger = await call('GET', `/v1/crews/${p.id}/posts?since=0`, { token: b64u(32) });
+      const never = await call('GET', `/v1/crews/${b64u(16).slice(0, 22)}/posts?since=0`, { token: b64u(32) }); check(`pairs: ${how}: anyone else gets the same answer as for a group that never existed`, isGone(stranger) && never.status === stranger.status && JSON.stringify(never.j) === JSON.stringify(stranger.j), { stranger, never });
+      clock += 5 * DAYS; await env.CREW.get(p.id).alarm(); check(`pairs: ${how}: the sweep keeps the tombstone before 30 days`, !!tomb(p.id), '');
+      clock += 26 * DAYS; await env.CREW.get(p.id).alarm(); check(`pairs: ${how}: and deletes it at 30 days`, stP(p.id).size === 0, [...stP(p.id).keys()]);
+      const late = await call('GET', `/v1/crews/${p.id}/posts?since=0`, { token: other }); check(`pairs: ${how}: then it answers as an unknown group`, isGone(late), late);
     };
     await ends('leave'); await ends('leave-lead'); await ends('remove');
-    { const p = await mkPair(); r = await call('DELETE', `/v1/crews/${p.id}/members/me`, { token: p.m1 }); check('pairs: the maker leaving before anyone joined deletes it', r.status === 200 && stP(p.id).size === 0, r); }
+    { const p = await mkPair(); r = await call('DELETE', `/v1/crews/${p.id}/members/me`, { token: p.m1 }); check('pairs: the maker leaving before anyone joined ends it (a tombstone of one)', r.status === 200 && !!tomb(p.id) && tomb(p.id).hs.length === 1, r); }
     { const p = await mkPair(); await joinP(p, p.m2); r = await call('POST', `/v1/crews/${p.id}/members/${(await call('GET', `/v1/crews/${p.id}/members`, { token: p.m1 })).j.members[1].mid}/remove`, { token: p.m2, body: { auth: await sha(b64u(32)), inv: box() } });
       check('pairs: only the leader can remove (the friend can’t)', r.status === 403 && stP(p.id).has('meta'), r); }
 
