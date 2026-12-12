@@ -242,10 +242,13 @@ The test gate (what a code deploy waits for; needs libfaketime, iproute2, iptabl
 ```
 python3 tools/run_gate.py                  # every file in the gate list of tools/suites.json, on the pinned data, clock pinned, network blocked
 python3 tools/run_gate.py --only test_numbers.py   # one file through the same harness
+python3 tools/run_gate.py --minified         # the same on the minified build (tools/minify_web.sh, as the deploy makes it); works with --only and --list
 python3 tools/run_gate.py --repeat 3       # three runs in a row: the flake check before a file joins the gate
 python3 tools/run_gate.py --check-lists    # every test file is in exactly one list (gate, server, audit, known_bugs, unsorted)
 python3 tools/test_safety_net.py           # the gate's own checks
 ```
+
+Which commit a deploy uses (Dec 12, 2026): a push deploys its own commit, after the gate on the minified build. The timed runs, manual runs and the weekly kelp run (data runs) deploy the newest commit on main whose push run of `daily.yml` finished with conclusion success (`tools/gated_commit.py`, run by the `fresh` job), never a newer one whose push run failed, was cancelled or is still running, so code that stopped at the gate can't go live at the next data run. If no passed push run can be found (GitHub keeps run records about 90 days) or GitHub's answer can't be read, the data run uses the newest commit and runs the gate itself, and stops without deploying if it fails. Each run's log says in one line which commit it uses and why. `--minified` runs the gate on a minified copy of the code files, so a test that depends on un-minified source text fails on your machine, not in the deploy; if minifying fails the run stops (it never tests the plain build instead), and the summary line says `Build: minified.` or `Build: as written.`. Tests: `tools/test_gated_commit.py`.
 
 Phone tests (headless Chrome, iPhone-sized screen; each takes the site's address, local or live):
 

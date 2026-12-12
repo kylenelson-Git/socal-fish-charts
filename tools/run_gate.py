@@ -15,6 +15,8 @@ can't start, a test file in no list, a listed file that's missing, or a fixture 
   python3 tools/run_gate.py --repeat 3          the whole list 3 times in a row (the flake check)
   python3 tools/run_gate.py --check-lists       only: every test file is in exactly one list
   python3 tools/run_gate.py --check-fixture     only: the pinned data is complete and unchanged
+  --minified        the code files (app.js, app.css and the rest) minified as the deploy minifies them (tools/minify_web.sh), so the
+                    tests see the build that goes live; if minifying fails the run stops (SETUP FAILED, exit 2), never a plain build
   --allow-network   run with the network on (local debugging only: the summary says it isn't a gate run)
   --port N          the local test server's port (default 8796, which the tests expect)
 Needs: Python 3.10+, libfaketime (apt-get install faketime) and, to block the network, root or passwordless sudo.
@@ -31,6 +33,7 @@ FAKETIME_LIBS = ['/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1', '/usr/li
 PRINTED_FAIL = re.compile(r'^(FAIL\b|FAILED:|FAILS: (?!none\b|\[\]))|^\s*\d+ passed, [1-9]\d* failed', re.M)
 SKIPPED = re.compile(r'^SKIP\b', re.M)
 FIXTURE_EXTRAS = {'MANIFEST.json', 'README.md'}
+CODE_FILES = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'app.css']   # what tools/minify_web.sh reads (it minifies all but sw.js and home.js)
 
 
 def load_suites():
@@ -124,16 +127,39 @@ def outside_reachable():
     return None
 
 
+def minified_web():
+    """A temporary folder with minified copies of the code files, made by tools/minify_web.sh exactly as the deploy makes them.
+    Done before the network namespace: npx needs the network, and inside there is none. Any problem: SETUP FAILED, exit 2."""
+    d = tempfile.mkdtemp(prefix='scb-min-')
+    why = None
+    try:
+        for f in CODE_FILES:
+            shutil.copy2(os.path.join(ROOT, 'web', f), os.path.join(d, f))
+        p = subprocess.run(['bash', os.path.join(TOOLS, 'minify_web.sh'), d], capture_output=True, text=True,
+                           env=dict(os.environ, MINIFY_STRICT='1'), timeout=600)
+        if p.returncode != 0:
+            why = f'tools/minify_web.sh failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[-600:]}'
+        elif os.path.getsize(os.path.join(d, 'app.js')) >= os.path.getsize(os.path.join(ROOT, 'web', 'app.js')):
+            why = 'app.js came out no smaller than the original, so it was not minified'
+    except (OSError, subprocess.TimeoutExpired) as e:
+        why = f'tools/minify_web.sh could not run ({e})'
+    if why:
+        shutil.rmtree(d, ignore_errors=True)
+        print(f'SETUP FAILED: --minified, but the code could not be minified: {why}', flush=True)
+        sys.exit(2)
+    return d
+
+
 def into_netns(argv):
     """Re-run this script in a new network namespace; it brings the loopback interface up as root there
-    (lo_up), then carries on as the user who started it."""
+    (lo_up), then carries on as the user who started it. (The minified copy, if any, is already built: SCB_GATE_MINDIR names it.)"""
     missing = [t for t in ('unshare', 'ip', 'iptables') if not shutil.which(t) and not os.path.exists('/usr/sbin/' + t)]
     if missing:
         print(f'SETUP FAILED: the gate blocks the network with {", ".join(missing)}, which isn\'t installed '
               '(apt-get install util-linux iproute2 iptables).', flush=True)
         sys.exit(2)
     me = pwd.getpwuid(os.getuid()).pw_name
-    inner = ['env', f'SCB_GATE_LO_UP={me}', f'SCB_GATE_PATH={os.environ.get("PATH", "")}',
+    inner = ['env', f'SCB_GATE_LO_UP={me}', f'SCB_GATE_PATH={os.environ.get("PATH", "")}', f'SCB_GATE_MINDIR={os.environ.get("SCB_GATE_MINDIR", "")}',
              sys.executable, os.path.abspath(__file__)] + argv
     if os.geteuid() == 0:
         cmd = ['unshare', '-n', '--'] + inner
@@ -181,13 +207,14 @@ def netns_child():
             subprocess.run(cmd, capture_output=True)
     os.environ['SCB_GATE_NETNS'] = '1'
     if os.geteuid() == 0 and user != 'root':
-        os.execvp('sudo', ['sudo', '-n', '-E', '-u', user, 'env', f'PATH={path}', 'SCB_GATE_NETNS=1',
+        os.execvp('sudo', ['sudo', '-n', '-E', '-u', user, 'env', f'PATH={path}', 'SCB_GATE_NETNS=1', f'SCB_GATE_MINDIR={os.environ.get("SCB_GATE_MINDIR", "")}',
                            sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
 
 
-def build_farm(fixture):
+def build_farm(fixture, minified=None):
     """A throwaway copy of the repository: web/data is the fixture, the kelp tiles (day-dependent) are left out,
-    tools/ holds copies so a test's own path leads back here, and everything else links to the repository."""
+    tools/ holds copies so a test's own path leads back here, and everything else links to the repository
+    (the code files link to the minified copies instead, with --minified)."""
     farm = tempfile.mkdtemp(prefix='scb-gate-')
     for e in os.listdir(ROOT):
         if e not in ('web', 'tools', '.git'):
@@ -203,7 +230,8 @@ def build_farm(fixture):
                 if t != 'kelp':
                     os.symlink(os.path.join(ROOT, 'web', 'tiles', t), os.path.join(web, 'tiles', t))
             continue
-        os.symlink(os.path.join(ROOT, 'web', e), os.path.join(web, e))
+        src = os.path.join(minified, e) if minified and e in CODE_FILES and os.path.exists(os.path.join(minified, e)) else os.path.join(ROOT, 'web', e)
+        os.symlink(src, os.path.join(web, e))
     for e in os.listdir(fixture):
         if e not in FIXTURE_EXTRAS:
             src = os.path.join(fixture, e)
@@ -281,6 +309,7 @@ def main():
     ap.add_argument('--repeat', type=int, default=1)
     ap.add_argument('--port', type=int, default=8796)
     ap.add_argument('--allow-network', action='store_true')
+    ap.add_argument('--minified', action='store_true')
     ap.add_argument('--check-lists', action='store_true')
     ap.add_argument('--check-fixture', action='store_true')
     a = ap.parse_args()
@@ -301,6 +330,12 @@ def main():
         print('SETUP FAILED: nothing was run.\n  ' + '\n  '.join(errs + ferrs), flush=True)
         sys.exit(2)
 
+    minidir = None
+    if a.minified:
+        minidir = os.environ.get('SCB_GATE_MINDIR') or None    # made before the network namespace by the first run of this script
+        if not minidir:
+            minidir = minified_web()
+            os.environ['SCB_GATE_MINDIR'] = minidir
     if not a.allow_network and os.environ.get('SCB_GATE_NETNS') != '1':
         into_netns(sys.argv[1:])            # doesn't return
     leak = None if a.allow_network else outside_reachable()
@@ -315,7 +350,7 @@ def main():
     names = a.lists or ['gate']
     files = a.only or [f for n in names if n not in ('known_bugs', 'unsorted') for f in s['lists'].get(n, [])]
     pin = clock(man)
-    farm = build_farm(os.path.join(ROOT, s['fixture']))
+    farm = build_farm(os.path.join(ROOT, s['fixture']), minidir)
     url = f'http://127.0.0.1:{a.port}/'
     server = start_server(os.path.join(farm, 'web'), a.port)
     # libfaketime starts the wall clock and the monotonic clock at the pin, and both then run at normal speed.
@@ -342,13 +377,16 @@ def main():
     finally:
         stop(server)
         shutil.rmtree(farm, ignore_errors=True)
+        if minidir:
+            shutil.rmtree(minidir, ignore_errors=True)
     n = {v: sum(1 for r in results if r[1] == v) for v in ('passed', 'failed', 'skipped')}
     mins, secs = divmod(int(time.monotonic() - t_all), 60)
     print(f'GATE SUMMARY: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
           f'{n["skipped"]} skipped, {len(s["lists"].get("unsorted", []))} unsorted, in {mins} min {secs} s. '
           f'Lists: {", ".join(names) if not a.only else "only " + ", ".join(a.only)}. '
           f'Data: {os.path.basename(s["fixture"])}, clock {pin:%Y-%m-%d %H:%M} UTC. '
-          f'Network: {"ON (not a gate run)" if a.allow_network else "off"}.', flush=True)
+          f'Network: {"ON (not a gate run)" if a.allow_network else "off"}. '
+          f'Build: {"minified" if minidir else "as written"}.', flush=True)
     for f, v, why in results:
         if v != 'passed':
             print(f'  {v.upper()}: {f} ({why})')

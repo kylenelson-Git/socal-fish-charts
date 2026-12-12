@@ -162,6 +162,61 @@ def unlisted(fx, man):
 rc, out = run(mini({'gate': ['test_ok.py']}, {'test_ok.py': OK}, extra=unlisted))
 check('a file in the fixture folder that MANIFEST.json does not list fails the run', rc != 0 and 'stray.json' in out, out)
 
+# 5b. --minified: a minified copy of the code files is what the tests see, and a failed minify is never a silent plain run.
+# esbuild needs the network (npx), so a fake npx on the PATH stands in: it drops whole-line comments, like the real one.
+FAKE_NPX = """#!/usr/bin/env python3
+import os, sys
+a = sys.argv[1:]
+if os.environ.get('FAKE_NPX_FAIL'): sys.exit(1)
+outdir = next((x.split('=', 1)[1] for x in a if x.startswith('--outdir=')), None)
+outfile = next((x.split('=', 1)[1] for x in a if x.startswith('--outfile=')), None)
+for f in [x for x in a if not x.startswith('-') and not x.startswith('esbuild@')]:
+    keep = [l for l in open(f).read().splitlines() if not l.lstrip().startswith(('//', '/*'))]
+    open(outfile or os.path.join(outdir, os.path.basename(f)), 'w').write('\\n'.join(keep) + '\\n')
+"""
+SEES_MIN = """import os, sys
+root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web')
+rd = lambda n: open(os.path.join(root, n)).read()
+ok = '// a comment' not in rd('app.js') and 'a comment' not in rd('app.css') and '// a comment' in rd('home.js') and '// a comment' in rd('index.html')
+print('app.js', rd('app.js')[:30].replace(chr(10), ' '), 'ok', ok); sys.exit(0 if ok else 1)
+"""
+
+
+def mini_min(test):
+    d = mini({'gate': ['test_min.py']}, {'test_min.py': test})
+    for n in ('app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js'):
+        open(os.path.join(d, 'web', n), 'w').write('// a comment\nvar x = 1;\n')
+    open(os.path.join(d, 'web', 'app.css'), 'w').write('/* a comment */\nbody { margin: 0 }\n')
+    open(os.path.join(d, 'web', 'index.html'), 'w').write('<!doctype html><title>mini</title>\n// a comment\n')
+    shutil.copy(os.path.join(ROOT, 'tools', 'minify_web.sh'), os.path.join(d, 'tools', 'minify_web.sh'))
+    return d
+
+
+fakebin = tempfile.mkdtemp(prefix='scb-npx-'); made.append(fakebin)
+open(os.path.join(fakebin, 'npx'), 'w').write(FAKE_NPX); os.chmod(os.path.join(fakebin, 'npx'), 0o755)
+old_path = os.environ['PATH']
+os.environ['PATH'] = fakebin + os.pathsep + old_path
+try:
+    rc, out = run(mini_min(SEES_MIN), '--minified')
+    check('--minified: the tests see the minified code files, and the summary says so',
+          rc == 0 and 'Build: minified.' in summary(out) and '1 passed' in summary(out), out)
+    rc, out = run(mini_min(OK), '--allow-network')
+    check('a plain run says Build: as written.', 'Build: as written.' in summary(out), out)
+    rc, out = run(mini_min(SEES_MIN), '--minified', '--allow-network')
+    check('--minified works with --allow-network too', rc == 0 and 'Build: minified.' in summary(out), out)
+    os.environ['FAKE_NPX_FAIL'] = '1'
+    rc, out = run(mini_min(OK), '--minified')
+    check('--minified with a minify that fails: SETUP FAILED, exit 2, no test run', rc == 2 and 'SETUP FAILED' in out and 'GATE SUMMARY' not in out, out)
+    del os.environ['FAKE_NPX_FAIL']
+    d = mini_min(OK); open(os.path.join(d, 'web', 'depth.js'), 'w').write('var = ;\n')
+    rc, out = run(d, '--minified')
+    check('--minified with a file that does not parse: SETUP FAILED, exit 2', rc == 2 and 'SETUP FAILED' in out and 'GATE SUMMARY' not in out, out)
+    rc, out = run(mini_min(OK), '--minified', '--check-lists')
+    check('--minified --check-lists still works', rc == 0 and 'LISTS OK' in out, out)
+finally:
+    os.environ['PATH'] = old_path
+    os.environ.pop('FAKE_NPX_FAIL', None)
+
 # 6. the real repository
 p = subprocess.run([sys.executable, RUNNER, '--check-lists'], capture_output=True, text=True, timeout=60)
 check('every test file in this repository is in exactly one list', p.returncode == 0, p.stdout + p.stderr)
