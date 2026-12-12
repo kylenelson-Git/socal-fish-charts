@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.24.1';
+const VERSION = '0.25.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -175,7 +175,7 @@ map.on('zoomend resize', fitMaxBounds); fitMaxBounds();
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', metric: false, imperial: true, maxWidth: 110 }).addTo(map);
 map.attributionControl.setPrefix(false);
-for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;
+for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;
 for (const n of ['water', 'depth', 'cur']) map.getPane(n).style.pointerEvents = 'none';
 
 // NOAA's services render each tile on request: we ask for the tile's exact Web Mercator box, at the screen's pixel density.
@@ -2059,7 +2059,7 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.24.1', ['📏 How accurate is SCB? (in ⚙️ Settings): one plain percentage each for the water temperature map, the current’s direction, the wind and the seas. SCB checks itself against the buoys and the radar every 3 hours.']],
+  const NEWS = [['0.25.0', ['〰️ Pipes on the map: sewer outfalls, intakes and oil lines from NOAA’s charts now show as lines with the wrecks and rocks (⚓ in the layers). Tap one for what it is, how long it is and how deep its far end is. They hold fish like a reef: the Dana Point pipe runs 2.3 miles out from Doheny to about 110 ft.']], ['0.24.1', ['📏 How accurate is SCB? (in ⚙️ Settings): one plain percentage each for the water temperature map, the current’s direction, the wind and the seas. SCB checks itself against the buoys and the radar every 3 hours.']],
     ['0.24.0', ['Every 3 hours SCB now saves what it showed you and checks it against the buoys and the radar once their readings come in.']],
     ['0.23.1', ['Chat fixes from two independent reviews: a deleted message now leaves your buddies’ phones too; the name on a message is the sender’s name in the group, so nobody can write as someone else; kept messages go in your backups; you can have notifications on a phone and a tablet at once.',
       'On an iPhone: ⚙️ › Code groups shows how to bring your groups into the Home Screen app (back up in Safari, restore there), where notifications work. New in ⚙️: turn off the words in notifications so they only say a message came in.']],
@@ -4703,6 +4703,13 @@ function stormsHtml() {   // Today: each storm near the app's waters, with NHC's
 
 // ---------- charted structure (data/structure.json: wrecks, reefs, rocks, bottom samples) and MPAs (data/mpa.json) ----------
 let STRUCT = null, MPAS = null;   // MPAS stays null until the reserve map has loaded (v0.18.4: a failed load is never "no reserves")
+// v0.25.0 (Kyle's request, Dec 11, 2026): pipes on NOAA's charts (data/pipes.json, pipeline/static_layers.py): sewer outfalls,
+// intakes, oil and gas lines, drawn as lines under the wrecks-and-rocks switch. They hold fish the way a reef does.
+let PIPES = null, pipeDrawn = [];
+const PWORD = { sewer: 'Sewer pipe', intake: 'Intake pipe', oil: 'Oil or gas line', pipe: 'Pipeline' };
+// their own pane, above the canvases in 'lines' (the top one of those takes every tap, even where it draws nothing), as SVG whose
+// blank space lets taps through (app.css), each with an invisible 20-pixel strip so a finger can find a 2-pixel line
+const pipeSvg = L.svg({ pane: 'pipes', padding: .3 });
 const structL = L.layerGroup(), mpaL = L.layerGroup(), structCv = L.canvas({ pane: 'lines', padding: .3 }), mpaCv = L.canvas({ pane: 'lines', padding: .3 });
 const BLET = { 'b-rock': 'R', 'b-gravel': 'G', 'b-sand': 'S', 'b-mud': 'M' };
 // words shown beside the symbols when zoomed in close
@@ -4710,7 +4717,15 @@ const SWORD = { wreck: 'Wreck', 'wreck!': 'Dangerous wreck', reef: 'Artificial r
 const RWORD = { 'rock awash': 'Rock awash', 'rock that covers and uncovers': 'Rock, dries at low tide', 'rock, always under water': 'Submerged rock',
   obstruction: 'Obstruction', 'snag/stump': 'Snag', 'foul area': 'Foul ground', 'foul ground': 'Foul ground' };
 const capw = s => { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); };
+async function loadPipes() {   // separate from the wrecks: either file can fail without hiding the other
+  if (PIPES) return;
+  try { const d = await fetch('data/pipes.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); if (!d || !Array.isArray(d.pipes)) throw new Error('shape');
+    PIPES = d.pipes.map(([k, mi, ft, note, pts]) => ({ k, mi, ft, note, pts, bb: L.latLngBounds(pts), own: pts.reduce((a, q, i) => i ? a + map.distance(pts[i - 1], q) : 0, 0) / 1609.344 })); }
+  catch (e) { PIPES = null; if (S.struct) toast('⚠️ The pipe lines didn’t load, so none are showing. Switch the wrecks and rocks off and on to try again.', 6500); return; }
+  drawStruct();
+}
 async function loadStruct() {   // v0.18.4: a failed load used to count as "no wrecks or rocks here" until the page was reloaded, with the switch still on and nothing said
+  loadPipes();
   if (STRUCT) { drawStruct(); return; }
   try { STRUCT = await fetch('data/structure.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); if (!STRUCT || !Array.isArray(STRUCT.items)) throw new Error('shape'); }
   catch (e) { STRUCT = null; if (S.struct || S.preset === 'rocks') toast('⚠️ The wreck and rock marks didn’t load, so none are showing. Switch the layer off and on to try again.', 6500); return; }
@@ -4718,9 +4733,33 @@ async function loadStruct() {   // v0.18.4: a failed load used to count as "no w
 }
 async function loadMpa() { if (MPAS) { drawMpa(); return; } try { MPAS = await fetch('data/mpa.json').then(r => r.json()); } catch (e) { return; }
   for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); }
+function drawPipes(z, b, view) {   // v0.25.0
+  const mid = map.latLngToContainerPoint(view.getCenter()), placed = [];
+  PIPES.forEach((p, i) => {
+    if (!b.intersects(p.bb)) return;
+    const miles = Math.max(.1, Math.round(p.mi * 10) / 10).toLocaleString('en-US');
+    const tap = e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(e.latlng); return; }
+      toast(`${PWORD[p.k] || 'Pipe'}: ${p.mi > p.own * 1.1 ? `part of about ${miles} miles of connected pipe` : `about ${miles} miles long`}${p.ft ? `, its far end in about ${p.ft} ft` : ''}.${p.note ? ` Chart note: ${p.note}${/[.!?]$/.test(p.note) ? '' : '.'}` : ''} From NOAA’s nautical chart. Not for navigation.`, 7000); };
+    for (const [color, weight, opacity] of [['#000', 20, 0], ['#fff', 5.2, .92], ['#14181d', 2.4, .92]])
+      structL.addLayer(L.polyline(p.pts, { renderer: pipeSvg, color, weight, opacity, lineCap: 'round', lineJoin: 'round' }).on('click', tap));
+    pipeDrawn.push({ i, k: p.k, mi: p.mi, ft: p.ft });
+    if (z < 13) return;
+    let best = null;   // the words go where the line passes closest to the middle of the screen
+    for (let j = 0; j + 1 < p.pts.length; j++) {
+      const x = L.LineUtil.closestPointOnSegment(mid, map.latLngToContainerPoint(p.pts[j]), map.latLngToContainerPoint(p.pts[j + 1])), d = x.distanceTo(mid);
+      if (!best || d < best[0]) best = [d, x];
+    }
+    const ll = best && map.containerPointToLatLng(best[1]);
+    if (!ll || !view.contains(ll) || placed.some(q => q.distanceTo(best[1]) < 90)) return;
+    placed.push(best[1]); const left = best[1].x > map.getSize().x * .55;   // words point away from the buttons on the right edge
+    structL.addLayer(L.tooltip({ permanent: true, interactive: false, className: 'lbl sm', direction: left ? 'left' : 'right', offset: [left ? -8 : 8, 0] }).setLatLng(ll).setContent(esc(PWORD[p.k] || 'Pipe')));
+  });
+}
 function drawStruct() {
-  structL.clearLayers(); if (!STRUCT || !S.struct) return;
+  structL.clearLayers(); pipeDrawn = []; if (!S.struct) return;
   const z = map.getZoom(), b = map.getBounds().pad(.25), view = map.getBounds();
+  if (PIPES && z >= 9) drawPipes(z, b, view);
+  if (!STRUCT) return;
   let small = 0; const placed = [];   // labels on rocks and obstructions, capped so a crowded harbor stays readable
   for (const [t, la, lo, name, dft, info] of STRUCT.items) {
     if (!b.contains([la, lo])) continue;
@@ -5017,7 +5056,7 @@ function bottomAt(ll) {   // what's on the bottom here: the angler's own note, N
     if (n && d != null && d > 0 && d <= 700 && a >= Math.max(.6, d * .0053)) out.push('rough texture: likely rock, reef or boulders'); }
   return out.join(' · ');
 }
-map.on('moveend', () => { if (S.struct && STRUCT) drawStruct(); if (S.mpa || S.hard || S.btype) legend(); });
+map.on('moveend', () => { if (S.struct && (STRUCT || PIPES)) drawStruct(); if (S.mpa || S.hard || S.btype) legend(); });
 $('#lStruct').onchange = e => { S.struct = e.target.checked; apply(); if (S.struct) loadStruct(); };
 $('#lMpa').onchange = e => { S.mpa = e.target.checked; apply(); if (S.mpa) loadMpa(); };
 // ---------- Screen: Auto, Day, Bright sun, Night (v0.10.0) ----------
@@ -6661,7 +6700,7 @@ if (liveShare) {   // sharing when the app was last closed: carry on until the t
 liveUI();
 if (navTo) setTimeout(() => startNav(L.latLng(navTo.lat, navTo.lon), navTo.name), 900);   // keep navigating after the app reopens
 window.addEventListener('sfc-test-view', e => map.setView([e.detail.lat, e.detail.lon], e.detail.z, { animate: false }));
-try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
+try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get PIPES() { return PIPES; }, get pipeDrawn() { return pipeDrawn; }, get STRUCT() { return STRUCT; }, structShown: () => map.hasLayer(structL), parseSpots, parseBlock, parseGeo, parseTable, unzipKml, readShots, importAny, fcAt, fcSure, fcGrids, get FC() { return FC; }, curAt, curDesc, kelpL, landL, countsL, DB, loadCatches, renderSpotMatch, landOpen, spotNow: (lat, lon) => spotNow({ lat, lon }), get catches() { return catches; }, screenApply, screenNow, dw: () => DW.stats(), map, depthL, relief, curL, chart, rockL, btHatchL, get S() { return S; }, get marks() { return marks; }, get RFIT() { return RFIT; }, get BOT() { return BOT; },
   plotterFile, splitBot, bottomAt: (la, lo) => bottomAt(L.latLng(la, lo)),
   liveSend, livePoll, liveTick, liveStart: (h = 1) => liveStart(crews, h), get liveShare() { return liveShare; }, set liveUntil(t) { if (liveShare) liveShare.until = t; }, get LIVEPOS() { return LIVEPOS; },
   tellAt: (la, lo) => crewTellCard(L.latLng(la, lo)),

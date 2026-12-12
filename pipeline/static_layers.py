@@ -4,10 +4,12 @@
                            from NOAA's nautical charts (ENC Direct to GIS)
   web/data/mpa.json        California marine protected areas from CDFW (ds582)
   web/data/blocks.json     CDFW commercial fishing blocks, the numbers used on logbooks and fish tickets (ds3204)
+  web/data/pipes.json      pipes on NOAA's charts: sewer outfalls, intakes, oil and gas lines (v0.25.0, Dec 11, 2026)
 
-Usage: python3 static_layers.py
+Usage: python3 static_layers.py          (all four files)
+       python3 static_layers.py pipes    (only pipes.json)
 """
-import datetime as dt, json, math, os, urllib.parse, urllib.request
+import datetime as dt, json, math, os, sys, urllib.parse, urllib.request
 
 BOX = (-120.8, 30.2, -115.7, 34.6)        # lon0, lat0, lon1, lat1: the chart since v0.18, Point Conception and San Miguel
                                           # (it was 119.8 W, 33.9 N; NOAA charts and CDFW stop at the border)
@@ -162,13 +164,106 @@ def blocks():
             "blocks": out}
 
 
+# ---------- pipes (v0.25.0, Kyle's request of Dec 11, 2026: "mark this and other sewage pipes as pipes on the maps") ----------
+# Lines, so they get their own file and no existing file changes shape (the new build reads those). The approach-scale charts
+# are the only ones with pipes as lines (the coastal and harbor charts have none); overlapping charts repeat a pipe, so each is
+# kept once. S-57 CATPIP: 2 outfall, 3 intake, 4 sewer, 6 supply; PRODCT: 1 oil, 2 gas. Most of the Bight's untyped lines are
+# around the oil platforms off Santa Barbara and Long Beach, but the chart doesn't say what they carry, so the app calls
+# them pipelines.
+PIPE_LAYER = "enc_approach/MapServer/119"
+PIPE_KINDS = ("sewer", "intake", "oil", "pipe")
+PIPE_RANGE = (100, 200)   # unique pipe lines in the box (141 on Dec 11, 2026)
+PIPE_EPS = 9e-5           # simplify to about 10 m
+
+
+def pipe_kind(a):
+    cat = {c.strip() for c in str(a.get("CATPIP") or "").split(",") if c.strip()}
+    prod = {c.strip() for c in str(a.get("PRODCT") or "").split(",") if c.strip()}
+    if cat & {"2", "4"}: return "sewer"
+    if "3" in cat: return "intake"
+    if prod & {"1", "2"}: return "oil"
+    return "pipe"
+
+
+def _km(p, q):   # (lat, lon) points
+    kx = 111.32 * math.cos(math.radians((p[0] + q[0]) / 2))
+    return math.hypot((p[0] - q[0]) * 110.95, (p[1] - q[1]) * kx)
+
+
+def pipes_build(feats, depth):
+    """NOAA's answer -> pipes.json. depth(lat, lon): meters, positive down (the chart's depth grid)."""
+    lines = []
+    for f in feats:
+        a = {k.upper().split(".")[-1]: v for k, v in f["attributes"].items()}
+        for path in (f.get("geometry") or {}).get("paths", []):
+            pts = [(round(p[1], 5), round(p[0], 5)) for p in path]
+            if len(pts) < 2 or not any(BOX[1] <= la <= BOX[3] and BOX[0] <= lo <= BOX[2] for la, lo in pts): continue
+            ends = (pts[0], pts[-1])
+            if any(min(_km(ends[0], e[0]) + _km(ends[1], e[1]), _km(ends[0], e[1]) + _km(ends[1], e[0])) < 0.02 for e in (l["ends"] for l in lines)): continue
+            lines.append({"kind": pipe_kind(a), "pts": pts, "ends": ends, "km": sum(_km(pts[i], pts[i + 1]) for i in range(len(pts) - 1)),
+                          "note": text(a.get("INFORM"))[:160]})
+    # pieces of one pipe touch end to end: they share its length and its far end
+    group = list(range(len(lines)))
+    def root(i):
+        while group[i] != i: group[i] = group[group[i]]; i = group[i]
+        return i
+    for i in range(len(lines)):
+        for j in range(i + 1, len(lines)):
+            if lines[i]["kind"] == lines[j]["kind"] and min(_km(x, y) for x in lines[i]["ends"] for y in lines[j]["ends"]) < 0.03:
+                group[root(i)] = root(j)
+    total, deep = {}, {}
+    for i, l in enumerate(lines):
+        g = root(i); total[g] = total.get(g, 0) + l["km"]
+        deep[g] = max([deep.get(g, 0.0)] + [depth(la, lo) for la, lo in l["ends"]])
+    out, counts = [], {}
+    for i, l in enumerate(lines):
+        g = root(i); m = deep[g]
+        ft = int(round(m * 3.28084 / 10) * 10) if m > 1 else None
+        pts = [[la, lo] for lo, la in rdp([(lo, la) for la, lo in l["pts"]], PIPE_EPS)]
+        out.append([l["kind"], round(total[g] / 1.609344, 2), ft, l["note"], pts])
+        counts[l["kind"]] = counts.get(l["kind"], 0) + 1
+    return {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"),
+            "source": "NOAA Office of Coast Survey electronic charts (ENC Direct to GIS), approach charts, submarine pipelines",
+            "note": "Charted pipes. Not for navigation.", "counts": counts, "pipes": out}
+
+
+def pipes_check(d):
+    """What's wrong with a pipes.json, if anything (empty: fine to publish)."""
+    p = d.get("pipes") or []; probs = []
+    if not PIPE_RANGE[0] <= len(p) <= PIPE_RANGE[1]: probs.append(f"{len(p)} pipe lines, expected {PIPE_RANGE[0]} to {PIPE_RANGE[1]}")
+    for k, row in enumerate(p):
+        kind, mi, ft, note, pts = row
+        if kind not in PIPE_KINDS: probs.append(f"pipe {k}: unknown type {kind!r}")
+        if len(pts) < 2: probs.append(f"pipe {k}: fewer than 2 points")
+        if not any(BOX[1] <= la <= BOX[3] and BOX[0] <= lo <= BOX[2] for la, lo in pts): probs.append(f"pipe {k}: outside the chart's box")
+        if not (isinstance(mi, (int, float)) and 0 < mi < 100): probs.append(f"pipe {k}: length {mi} miles")
+    return probs
+
+
+def pipes():
+    import numpy as np
+    from big_cfg import bil, LAT0, LAT1, LON0, LON1
+    grid = np.load("b_depth.npy")   # meters, positive down, 0 on land (make_base.py)
+    def depth(la, lo):
+        return float(bil(grid, la, lo)) if LAT0 <= la < LAT1 and LON0 <= lo < LON1 else 0.0
+    d = pipes_build(query(PIPE_LAYER, BOX), depth)
+    probs = pipes_check(d)
+    if probs: raise SystemExit("pipes.json not written: " + "; ".join(probs[:5]))
+    return d
+
+
 def main():
+    if sys.argv[1:] == ["pipes"]:
+        p = pipes(); json.dump(p, open(os.path.join(OUT, "pipes.json"), "w"), separators=(",", ":"))
+        print("pipes.json", p["counts"], os.path.getsize(os.path.join(OUT, "pipes.json")), "bytes"); return
     s = structure(); json.dump(s, open(os.path.join(OUT, "structure.json"), "w"), separators=(",", ":"))
     print("structure.json", s["counts"], os.path.getsize(os.path.join(OUT, "structure.json")), "bytes")
     k = blocks(); json.dump(k, open(os.path.join(OUT, "blocks.json"), "w"), separators=(",", ":"))
     print("blocks.json", len(k["blocks"]), "blocks,", os.path.getsize(os.path.join(OUT, "blocks.json")), "bytes")
     m = mpas(); json.dump(m, open(os.path.join(OUT, "mpa.json"), "w"), separators=(",", ":"))
     print("mpa.json", len(m["areas"]), "areas,", os.path.getsize(os.path.join(OUT, "mpa.json")), "bytes")
+    p = pipes(); json.dump(p, open(os.path.join(OUT, "pipes.json"), "w"), separators=(",", ":"))
+    print("pipes.json", p["counts"], os.path.getsize(os.path.join(OUT, "pipes.json")), "bytes")
 
 
 if __name__ == "__main__":
