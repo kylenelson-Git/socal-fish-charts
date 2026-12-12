@@ -69,9 +69,9 @@
    "sha256": "9ec302fc44949df38681b0cecea64c4156946c3ee5724d5f38e6157df21b047c"
   },
   "pipes.json": {
-   "bytes": 19009,
-   "sha256": "f5c76ea9bccaa312d4238a97ec19c3f90c84fa1fdca96ac795d94a7b4393ddac",
-   "note": "Added Dec 11, 2026 with v0.25.0: the committed web/data/pipes.json (pipeline/static_layers.py pipes), not from the 21:41 UTC capture"
+   "bytes": 24408,
+   "sha256": "3183454176ca88d8d22edb5554469dc20f374c2ff8f4631f19e8e3381efc2f3d",
+   "note": "Added Dec 11, 2026 with v0.25.0, replaced the same evening with v0.26.0's (outfall positions): the committed web/data/pipes.json (pipeline/static_layers.py pipes), not from the 21:41 UTC capture"
   },
   "places.json": {
    "bytes": 3288,

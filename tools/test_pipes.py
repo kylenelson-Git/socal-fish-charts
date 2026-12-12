@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Pipes on the map (spec: "Pipes on the map", Kyle's request, approved Dec 11, 2026; v0.25.0).
-pipeline/static_layers.py: NOAA's charted pipes into data/pipes.json: one line per pipe though overlapping charts repeat it,
-its type (sewer, intake, oil or gas, untyped), touching pieces of one pipe measured together, the depth at its far end, the
-chart's note, simplification, and the checks. The app: the lines show under the wrecks-and-rocks switch in every view but Wind,
-a "Sewer pipe" label from zoom 13, a tap says what it is, and a pipe file that won't load says so and leaves the wrecks.
+"""Pipes on the map (spec: "Pipes on the map", Kyle's requests of Dec 11, 2026; v0.25.0, v0.26.0).
+pipeline/static_layers.py: NOAA's charted pipes into data/pipes.json: one line per pipe though overlapping charts repeat it
+(whole and in pieces too, v0.26.0), its type (sewer, intake, oil or gas, untyped), touching pieces of one pipe measured
+together, the depth at its far end, the chart's note, simplification, and the checks. v0.26.0: the outfall table (keep, name,
+move, replace, add), the real table's lengths and starts, the shipped file's outfalls measured against their ridges on the
+survey tiles, and far-end depths from those tiles. The app: on the Bottom view the pipes always show, labeled from zoom 13 with
+the outfall's name; elsewhere (not Wind) only with the wrecks-and-rocks switch; a tap says what it is and how its position
+was found; a pipe file that won't load says so and leaves the wrecks.
 Usage: python3 tools/test_pipes.py [http://127.0.0.1:8796/]   (the browser part needs the address; the gate passes it)"""
 import asyncio, json, math, sys
 from pathlib import Path
@@ -32,7 +35,7 @@ EXTRA = [feat("6", "1,2", [[-119.60, 34.30], [-119.55, 34.32], [-119.50, 34.33]]
 depth = lambda la, lo: (33.4617 - la) * 1200 if la < 33.4617 else 0.0   # meters, deeper to the south; Dana Point's far end: 32.9 m
 D = SL.pipes_build(DANA + EXTRA, depth); P = D["pipes"]
 check("file: version, date, source, note, counts and pipes", D.get("v") == 1 and {"built", "source", "note", "counts", "pipes"} <= set(D), list(D))
-check("each pipe is [type, miles, far-end feet, chart note, [[lat, lon], ...]]",
+check("each pipe is [type, miles, far-end feet, chart note, [[lat, lon], ...]] (no outfall record without the table)",
       all(len(p) == 5 and isinstance(p[4], list) and len(p[4]) >= 2 and all(len(q) == 2 for q in p[4]) for p in P), P[:1])
 check("one line per pipe though two charts repeat it; one-point and out-of-box records dropped", len(P) == 7, [(p[0], p[1]) for p in P])
 ends = lambda p: {tuple(p[4][0]), tuple(p[4][-1])}
@@ -60,7 +63,117 @@ bad = {"pipes": good["pipes"][:149] + [["sewer", 1.0, None, "", [[10.0, -100.0],
 check("checks: a pipe nowhere near the chart is caught", any("outside" in x for x in SL.pipes_check(bad)), SL.pipes_check(bad))
 check("checks: an unknown type is caught", any("type" in x for x in SL.pipes_check({"pipes": good["pipes"][:149] + [["cable", 1.0, None, "", [[33.0, -118.0], [33.1, -118.1]]]]})))
 
-# ---------- 2. the app ----------
+# ---------- 2. one count per pipe (v0.26.0): NOAA repeats Point Loma whole and in two halves ----------
+WHOLE = feat("4", None, [[-117.24869, 32.68045], [-117.30, 32.6697], [-117.32361, 32.66539]])
+HALF1 = feat("4", None, [[-117.24869, 32.68045], [-117.30, 32.6697]]); HALF2 = feat("4", None, [[-117.30, 32.6697], [-117.32361, 32.66539]])
+LEGS = feat("4", None, [[-117.32599, 32.67191], [-117.32361, 32.66539], [-117.32505, 32.65852]])   # the diffuser legs: touch, not covered
+P2 = SL.pipes_build([HALF1, WHOLE, HALF2, LEGS], depth)["pipes"]
+check("a pipe NOAA repeats whole and in halves counts once; its legs, which only touch, stay",
+      len(P2) == 2 and sorted(len(p[4]) for p in P2) == [3, 3], [p[4] for p in P2])
+check("so Point Loma measures 5.4 miles with its legs, not 9.9", all(abs(p[1] - 5.43) < 0.05 for p in P2), [p[1] for p in P2])
+
+# ---------- 3. the outfall table on test records (v0.26.0) ----------
+T = [dict(id="t-replace", act="replace", at=[(33.43432, -117.69467)], c=1, name="Test sewer pipe", owner="Test operator", permit="NPDES CA0000001",
+          how="Drawn for the test.", lines=[[(33.46164, -117.68244), (33.43471, -117.69525)]]),
+     dict(id="t-keep", act="keep", at=[(32.68, -117.34)], name="Kept pipe", owner="O", permit="NPDES CA0000002", how="Kept."),
+     dict(id="t-move", act="move", box=(33.595, -118.125, 33.625, -118.095), n=1, de=-70, dn=5, name="Moved pipe", owner="O", permit="NPDES CA0000003", how="Moved."),
+     dict(id="t-add", act="add", name="Added pipe", owner="O", permit="NPDES CA0000004", how="Added.", lines=[[(33.17753, -117.37089), (33.16262, -117.39128)]])]
+D3 = SL.pipes_build(DANA + EXTRA, depth, T); P3 = D3["pipes"]
+named = {p[5]["n"]: p for p in P3 if len(p) == 6}
+check("replace: NOAA's Dana Point line is gone", not [p for p in P3 if ends(p) == {(33.46167, -117.6822), (33.43432, -117.69467)}])
+nw = named.get("Test sewer pipe", [None] * 6)
+check("replace: the new line is in, with its record (name, operator, permit, how, checked)",
+      nw[4] == [[33.46164, -117.68244], [33.43471, -117.69525]] and nw[5] == {"n": "Test sewer pipe", "o": "Test operator", "p": "NPDES CA0000001", "h": "Drawn for the test.", "c": 1}, nw)
+check("replace: its own length (2.0 miles) and far-end depth", abs(nw[1] - 2.0) < 0.02 and nw[2] == 110, nw[:3])
+check("the short pipe beside it is untouched and unnamed", [len(p) for p in P3 if ends(p) == {(33.46145, -117.68868), (33.4541, -117.68814)}] == [5])
+kp = named.get("Kept pipe", [None] * 6)
+check("keep: the record rides on NOAA's line, which doesn't move", kp[4] == [[32.69, -117.32], [32.68, -117.34]] and kp[5]["n"] == "Kept pipe", kp)
+mv = named.get("Moved pipe", [None] * 6)
+dmv = ((mv[4][0][1] + 118.10) * 111320 * math.cos(math.radians(33.6)), (mv[4][0][0] - 33.60) * 110950) if mv[4] else (0, 0)
+check("move: 70 m west and 5 m north", mv[4] and abs(dmv[0] + 70) < 2 and abs(dmv[1] - 5) < 2, (mv[4], dmv))
+ad = named.get("Added pipe", [None] * 6)
+check("add: a pipe NOAA doesn't chart, 1.6 miles", ad[0] == "sewer" and abs(ad[1] - 1.57) < 0.02, ad[:2])
+D4 = SL.pipes_build(DANA + EXTRA, depth, T + [dict(id="t-gone", act="keep", at=[(31.0, -116.0)], name="Gone", owner="O", permit="P", how="H.")])
+check("a table entry whose chart piece is missing stops the build", any("t-gone" in x for x in SL.pipes_check(D4)), SL.pipes_check(D4))
+bad_meta = {"pipes": good["pipes"][:149] + [["sewer", 1.0, None, "", [[33.0, -118.0], [33.1, -118.1]], {"n": "No how", "o": "O", "p": "P"}]]}
+check("checks: an outfall record without how its position was found is caught", any("record" in x for x in SL.pipes_check(bad_meta)), SL.pipes_check(bad_meta))
+
+# ---------- 4. the real outfall table ----------
+O = {e["id"]: e for e in SL.OUTFALLS}
+check("19 outfalls, each named with its operator, its permit and how its position was found",
+      len(O) == 19 and all(e["name"] and e["owner"] and e["permit"].startswith("NPDES CA") and e["how"].endswith(".") for e in O.values()), len(O))
+check("each action is one of keep, name, move, replace, add, with what it needs",
+      all(e["act"] in ("keep", "name", "move", "replace", "add") and (("lines" in e) == (e["act"] in ("replace", "add"))) and (e["act"] == "add" or "at" in e or "box" in e) for e in O.values()))
+L = lambda pl: sum(SL._km(pl[i], pl[i + 1]) for i in range(len(pl) - 1)) * 1000 / 0.3048   # feet
+dms = lambda d, m, s: d + m / 60 + s / 3600
+sjc = O["san-juan-creek"]["lines"][0]
+check("San Juan Creek: from its permit's start (33 27 42 N, 117 40 57 W) within 15 m, 10,550 ft long within 1%",
+      SL._km(sjc[0], (dms(33, 27, 42), -dms(117, 40, 57))) < 0.015 and abs(L(sjc) / 10550 - 1) < 0.01, (sjc, round(L(sjc))))
+check("San Elijo 8,000 ft and Encina 7,800 ft long, within 1%", abs(L(O["san-elijo"]["lines"][0]) / 8000 - 1) < 0.01 and abs(L(O["encina"]["lines"][0]) / 7800 - 1) < 0.01,
+      (round(L(O["san-elijo"]["lines"][0])), round(L(O["encina"]["lines"][0]))))
+sb = O["south-bay"]["lines"]; mh1, mh6 = (dms(32, 32, 20.634), -dms(117, 10, 5.508)), (dms(32, 32, 15.546), -dms(117, 10, 59.928))
+brg = lambda a, b: math.degrees(math.atan2((b[1] - a[1]) * math.cos(math.radians(a[0])), b[0] - a[0])) % 360
+check("South Bay: the seabed pipe from manhole 1 to just past manhole 6, then two diffuser legs of 1,981 ft at 340 and 185 degrees",
+      SL._km(sb[0][0], mh1) < 0.01 and 0.005 < SL._km(sb[0][1], mh6) < 0.03 and all(abs(L(l) / 1981 - 1) < 0.01 for l in sb[1:])
+      and abs(brg(*sb[1]) - 340) < 1 and abs(brg(*sb[2]) - 185) < 1, [(round(L(l)), round(brg(*l))) for l in sb])
+
+# ---------- 5. the shipped file against the survey: each checked outfall sits on its ridge ----------
+def ridge(a, b, half=100.0):
+    """The ridge under segment a-b on the survey tiles, averaged along the segment: (offset in m of the strongest ridge
+    across it within half m, its height above both sides 14 m away, in m)."""
+    import numpy as np
+    from scipy import ndimage as ndi
+    gpx = 156543.03392 / 2 ** 15 * math.cos(math.radians(a[0]))   # meters per zoom-15 pixel here
+    (xa, ya), (xb, yb) = SL.survey_px(*a), SL.survey_px(*b); pad = (half + 90) / gpx
+    x0, x1, y0, y1 = int(min(xa, xb) - pad), int(max(xa, xb) + pad) + 1, int(min(ya, yb) - pad), int(max(ya, yb) + pad) + 1
+    E = np.full((y1 - y0, x1 - x0), np.nan)
+    for ty in range(y0 // 256, (y1 - 1) // 256 + 1):
+        for tx in range(x0 // 256, (x1 - 1) // 256 + 1):
+            t = SL.survey_tile(tx, ty)
+            if t is None: continue
+            gy0, gx0 = max(y0, ty * 256), max(x0, tx * 256); gy1, gx1 = min(y1, ty * 256 + 256), min(x1, tx * 256 + 256)
+            E[gy0 - y0:gy1 - y0, gx0 - x0:gx1 - x0] = t[gy0 - ty * 256:gy1 - ty * 256, gx0 - tx * 256:gx1 - tx * 256]
+    m = np.isfinite(E); s = 25 / gpx
+    with np.errstate(invalid="ignore", divide="ignore"): A = E - ndi.gaussian_filter(np.where(m, E, 0), s) / ndi.gaussian_filter(m * 1.0, s)
+    A[~m] = np.nan; F = np.where(m, A, 0.0); M = m * 1.0
+    n = max(20, int(math.hypot(xb - xa, yb - ya) * gpx / 8)); t = np.linspace(0, 1, n)
+    ux, uy = (xb - xa), (yb - ya); ln = math.hypot(ux, uy); nx, ny = -uy / ln, ux / ln
+    def at(c):
+        X = xa + ux * t + nx * c / gpx - x0; Y = ya + uy * t + ny * c / gpx - y0
+        v = ndi.map_coordinates(F, [Y, X], order=1); ok = ndi.map_coordinates(M, [Y, X], order=1) > .99
+        return np.where(ok, v, np.nan)
+    best = (None, -9.0)
+    for c in np.arange(-half, half + .1, 2.0):
+        con = at(c) - .5 * (at(c + 14) + at(c - 14))
+        if np.isfinite(con).sum() > n * .3 and np.nanmean(con) > best[1]: best = (float(c), float(np.nanmean(con)))
+    return best
+def longest(pl): return max(((pl[i], pl[i + 1]) for i in range(len(pl) - 1)), key=lambda s: SL._km(*s))
+F = json.load(open(ROOT / "web" / "data" / "pipes.json")); FP = F["pipes"]
+by = {}
+for p in FP:
+    if len(p) == 6 and p[5].get("c"): by.setdefault(p[5]["n"], []).append(p)
+check("the shipped file carries the 12 survey-checked outfalls", len(by) == 12, sorted(by))
+for nm, ps in sorted(by.items()):
+    off, h = max((ridge(*longest(p[4])) for p in ps), key=lambda r: r[1])
+    check(f"{nm}: on its ridge (it peaks {off:+.0f} m from the line, {h:.2f} m high)", off is not None and abs(off) <= 30 and h >= 0.2)
+noaa_dana = [[33.43333, -117.69033], [33.46167, -117.6822]]
+off, h = ridge(*noaa_dana)
+check(f"and the check can tell: NOAA's old Dana Point line is off it (peak {off:+.0f} m away, {h:.2f} m high)", off is None or abs(off) > 30 or h < 0.2)
+dana_f = [p for p in FP if len(p) == 6 and p[5]["n"] == "San Juan Creek sewer pipe"]
+check("the shipped Dana Point pipe: 2.0 miles, its far end in about 100 ft", len(dana_f) == 1 and abs(dana_f[0][1] - 2.0) < 0.02 and dana_f[0][2] == 100, dana_f[:1])
+loma_f = [p for p in FP if len(p) == 6 and p[5]["n"] == "Point Loma sewer pipe"]
+check("Point Loma counts once in the shipped file: 5 to 6 miles with its legs (8.97 in v0.25.0)", loma_f and all(p[1] < 6 for p in loma_f) and max(p[1] for p in loma_f) > 5, [p[1] for p in loma_f])
+oc_f = [p for p in FP if len(p) == 6 and p[5]["n"] == "Orange County sewer pipe"]
+check("Orange County counts once: about 5 miles (10.12 in v0.25.0)", len(oc_f) == 1 and 4.5 < oc_f[0][1] < 5.5, [p[1] for p in oc_f])
+check("the shipped file passes its own checks", SL.pipes_check(F) == [], SL.pipes_check(F)[:3])
+check("no pipe repeats another in the shipped file", len(SL.drop_covered([{"kind": p[0], "pts": [tuple(q) for q in p[4]], "km": sum(SL._km(p[4][i], p[4][i + 1]) for i in range(len(p[4]) - 1))} for p in FP])) == len(FP))
+
+# ---------- 6. far-end depths from the survey tiles ----------
+sd = SL.survey_depth(33.43471, -117.69525)
+check("the survey tiles: Dana Point's outlet is about 30 m (100 ft) down", sd is not None and 28 <= sd <= 32, sd)
+check("no survey tile (Mexico): no depth from them", SL.survey_depth(31.0, -116.8) is None)
+
+# ---------- 7. the app ----------
 BASE = sys.argv[1] if len(sys.argv) > 1 else ""
 async def browser():
     from playwright.async_api import async_playwright
@@ -79,35 +192,46 @@ async def browser():
             await pg.evaluate("([la, lo, z]) => { sfcT.map.setView([la, lo], z, { animate: false }); }", [lat, lon, z]); await pg.wait_for_timeout(900)
         labels = lambda pg: pg.evaluate("[...document.querySelectorAll('.leaflet-tooltip')].map(t => t.textContent)")
         pg = await page()
+        shown = lambda pg: pg.evaluate("sfcT.pipesShown()")
+        await go(pg, "sat", 33.447, -117.689, 14)
+        check("Satellite view, wrecks-and-rocks switch off: no pipes", not await shown(pg) and await pg.evaluate("sfcT.pipeDrawn.length") == 0)
         await go(pg, "gray", 33.447, -117.689, 14)
-        check("off at first: no pipe lines until the switch is on", await pg.evaluate("sfcT.pipeDrawn.length") == 0)
-        await pg.evaluate("(() => { const c = document.querySelector('#lStruct'); if (!c.checked) c.click(); })()"); await pg.wait_for_timeout(1500)
         drawn = await pg.evaluate("sfcT.pipeDrawn")
-        check("switch on, Bottom view, Dana Point: the 2.3-mile sewer pipe is drawn", any(d["k"] == "sewer" and abs(d["mi"] - 2.27) < 0.03 for d in drawn), drawn)
+        check("Bottom view with the switch off: the pipes show anyway (Kyle, Dec 11)", await shown(pg) and not await pg.evaluate("sfcT.S.struct"), drawn)
+        check("Dana Point: the 2.0-mile San Juan Creek sewer pipe is drawn", any(d["n"] == "San Juan Creek sewer pipe" and abs(d["mi"] - 2.0) < 0.03 for d in drawn), drawn)
+        check("zoom 14: the line wears its name", "San Juan Creek sewer pipe" in await labels(pg), await labels(pg))
+        await go(pg, "gray", 33.4495, -117.6885, 14)
+        check("Kyle's view off Dana Point: the outfall's name wins the spot over the short harbor pipe beside it", "San Juan Creek sewer pipe" in await labels(pg), await labels(pg))
         check("the switch's words name the pipes", "pipes" in await pg.evaluate("document.querySelector('#lStruct').parentElement.textContent"))
-        check("zoom 14: the line says \"Sewer pipe\"", "Sewer pipe" in await labels(pg), await labels(pg))
+        await pg.evaluate("(() => { const c = document.querySelector('#lStruct'); if (!c.checked) c.click(); })()"); await pg.wait_for_timeout(1200)
         for mode in ("chart", "sat", "temps"):
             await go(pg, mode, 33.447, -117.689, 14)
-            check(f"{mode} view: the pipes show", await pg.evaluate("sfcT.structShown()") and len(await pg.evaluate("sfcT.pipeDrawn")) > 0)
+            check(f"{mode} view with the switch on: the pipes show", await shown(pg))
         await go(pg, "wind", 33.447, -117.689, 14)
-        check("Wind view: hidden, like the wrecks", not await pg.evaluate("sfcT.structShown()"))
+        check("Wind view: hidden, like the wrecks", not await shown(pg) and not await pg.evaluate("sfcT.structShown()"))
         await go(pg, "chart", 33.447, -117.689, 12)
-        check("zoom 12: lines without the words", len(await pg.evaluate("sfcT.pipeDrawn")) > 0 and "Sewer pipe" not in await labels(pg), await labels(pg))
-        await go(pg, "chart", 33.448, -117.6875, 15)
-        xy = await pg.evaluate("(() => { const p = sfcT.map.latLngToContainerPoint([33.446503, -117.686559]), r = sfcT.map.getContainer().getBoundingClientRect(); return [r.left + p.x, r.top + p.y]; })()")
+        check("zoom 12: lines without the words", await shown(pg) and "San Juan Creek sewer pipe" not in await labels(pg), await labels(pg))
+        await go(pg, "gray", 33.4509, -117.6876, 15)
+        xy = await pg.evaluate("(() => { const p = sfcT.map.latLngToContainerPoint([33.45087, -117.68756]), r = sfcT.map.getContainer().getBoundingClientRect(); return [r.left + p.x, r.top + p.y]; })()")
         await pg.mouse.click(xy[0] + 3, xy[1] + 2); await pg.wait_for_timeout(500)
         t = await pg.evaluate("(() => { const t = document.querySelector('#toast'); return t.hidden ? '' : t.textContent; })()")
-        check("a tap 3 pixels off the line says what it is, how long, how deep its far end, and that it's NOAA's chart",
-              all(w in t for w in ("Sewer pipe", "2.3 miles", "110 ft", "NOAA", "Not for navigation")), t)
+        check("a tap 3 pixels off the line names the outfall and its operator, its length and depth, how its position was found",
+              all(w in t for w in ("San Juan Creek sewer pipe", "South Orange County Wastewater Authority", "about 2 miles long", "100 ft", "seafloor survey", "Not for navigation")), t)
+        await go(pg, "chart", 33.447, -117.689, 14)
         await pg.evaluate("document.querySelector('#lStruct').click()"); await pg.wait_for_timeout(500)
-        check("switch off: the lines go", not await pg.evaluate("sfcT.structShown()"))
+        check("switch off on the chart view: the lines go", not await shown(pg) and not await pg.evaluate("sfcT.structShown()"))
+        await go(pg, "gray", 33.447, -117.689, 14)
+        check("back on the Bottom view: they're there, switch still off", await shown(pg) and not await pg.evaluate("sfcT.S.struct"))
+        await go(pg, "gray", 32.6625, -117.3, 13)
+        nb = await pg.evaluate("sfcT.pipeDrawn.map(d => d.n)")
+        check("Point Loma: named, and drawn once (no repeated pieces)", "Point Loma sewer pipe" in nb and len(nb) == len(set(range(len(nb)))) and await pg.evaluate("new Set(sfcT.pipeDrawn.map(d => d.i)).size === sfcT.pipeDrawn.length"), nb)
         check("no script errors", pg.errs == [], pg.errs)
         pg2 = await page(block=True)
-        await go(pg2, "gray", 33.447, -117.689, 14)
-        await pg2.evaluate("document.querySelector('#lStruct').click()"); await pg2.wait_for_timeout(1500)
+        await go(pg2, "gray", 33.447, -117.689, 14); await pg2.wait_for_timeout(800)
         t2 = await pg2.evaluate("(() => { const t = document.querySelector('#toast'); return t.hidden ? '' : t.textContent; })()")
-        check("a pipe file that won't load: no lines, a notice, and the wrecks and rocks still load",
-              await pg2.evaluate("sfcT.pipeDrawn.length") == 0 and "pipe" in t2 and await pg2.evaluate("!!(sfcT.STRUCT && sfcT.STRUCT.items.length)"), t2)
+        check("a pipe file that won't load, on the Bottom view: no lines and a notice", await pg2.evaluate("sfcT.pipeDrawn.length") == 0 and "pipe" in t2, t2)
+        await pg2.evaluate("document.querySelector('#lStruct').click()"); await pg2.wait_for_timeout(1500)
+        check("and the wrecks and rocks still load", await pg2.evaluate("!!(sfcT.STRUCT && sfcT.STRUCT.items.length)"))
         check("no script errors without the pipe file", pg2.errs == [], pg2.errs)
         await b.close()
 if BASE: asyncio.run(browser())

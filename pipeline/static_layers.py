@@ -190,8 +190,136 @@ def _km(p, q):   # (lat, lon) points
     return math.hypot((p[0] - q[0]) * 110.95, (p[1] - q[1]) * kx)
 
 
-def pipes_build(feats, depth):
-    """NOAA's answer -> pipes.json. depth(lat, lon): meters, positive down (the chart's depth grid)."""
+# ---------- outfall positions (v0.26.0, Kyle's request of Dec 11, 2026: "correct the outfall positions ... starting with Dana Point") ----------
+# NOAA's chart misplaces some sewer outfalls and leaves two out, and a permit's coordinates can be off too (Dana Point's outlet
+# in its permit is 305 m west of the pipe). So each large outfall in U.S. waters was checked against the pipe's own ridge on the
+# USGS 1 m seafloor survey, in the depth tiles the app draws its relief from (web/tiles/usgs): the straightest ridge line out
+# from the shore start, then NOAA's line, the permit's coordinates and the agency's published length and depths compared.
+#   keep:    NOAA's line sits on the ridge (within about 20 m): the name and the check are added
+#   name:    NOAA's line, not confirmed (no ridge shows, or the survey there is too coarse): only the name is added
+#   move:    NOAA's lines, shifted de/dn meters east/north onto the ridge
+#   replace: NOAA's line dropped; drawn along the ridge instead ("lines")
+#   add:     not on NOAA's chart; drawn from the survey and the agency's records
+# "at" picks NOAA's pieces, one per point: the piece with an end within 40 m of it. "box" (south, west, north, east) picks every
+# piece wholly inside it, n of them. A piece that isn't there (NOAA changed its chart) stops the build: the entry needs a look.
+# "c": the position was checked on the survey (tools/test_pipes.py measures the ridge under each such line).
+_SURVEY = "From NOAA's nautical chart; it sits on the pipe's ridge on the USGS seafloor survey."
+_NOAA = "From NOAA's nautical chart; not confirmed on a seafloor survey."
+OUTFALLS = [
+    dict(id="san-juan-creek", act="replace", at=[(33.43432, -117.69467)], c=1, name="San Juan Creek sewer pipe",
+         owner="South Orange County Wastewater Authority", permit="NPDES CA0107417",
+         lines=[[(33.46164, -117.68244), (33.43471, -117.69525)]],
+         how="Drawn along the pipe's ridge on the USGS seafloor survey, 10,550 ft out from Doheny State Beach as its discharge permit says. NOAA's chart has it up to 480 m east."),
+    dict(id="aliso-creek", act="keep", at=[(33.49578, -117.77281)], c=1, name="Aliso Creek sewer pipe",
+         owner="South Orange County Wastewater Authority", permit="NPDES CA0107611", how=_SURVEY),
+    dict(id="san-elijo", act="replace", at=[(33.00814, -117.29226)], c=1, name="San Elijo sewer pipe",
+         owner="San Elijo Joint Powers Authority", permit="NPDES CA0107999",
+         lines=[[(33.00993, -117.27959), (33.00573, -117.30520)]],
+         how="Drawn along the pipe's ridge on the USGS seafloor survey, out to the end of its diffuser: 8,000 ft and 148 ft deep, as its discharge permit says. NOAA's chart stops 0.8 miles short."),
+    dict(id="encina", act="replace", at=[(33.11124, -117.34493)], c=1, name="Encina sewer pipe",
+         owner="Encina Wastewater Authority", permit="NPDES CA0107395",
+         lines=[[(33.11514, -117.32500), (33.10965, -117.34962)]],
+         how="Drawn along the pipe's ridge on the USGS seafloor survey, 7,800 ft long as the Encina Wastewater Authority gives it. NOAA's chart is about 50 m north and 470 m short."),
+    dict(id="oceanside", act="add", c=1, name="Oceanside sewer pipe", owner="City of Oceanside", permit="NPDES CA0107433",
+         lines=[[(33.17753, -117.37089), (33.16262, -117.39128)]],
+         how="Not on NOAA's chart. Drawn along the pipe's ridge on the USGS seafloor survey, from the beach to the outlet in its discharge permit."),
+    dict(id="point-loma", act="keep", box=(32.645, -117.335, 32.690, -117.240), n=3, c=1, name="Point Loma sewer pipe",
+         owner="City of San Diego", permit="NPDES CA0107409",
+         how="From NOAA's nautical chart; it sits on the pipe's ridge on the USGS seafloor survey where the survey shows it, the first 2 miles and the diffuser legs."),
+    dict(id="south-bay", act="add", c=1, name="South Bay sewer pipe",
+         owner="City of San Diego and the International Boundary and Water Commission", permit="NPDES CA0109045",
+         lines=[[(32.53907, -117.16820), (32.53764, -117.18347)], [(32.53764, -117.18347), (32.54275, -117.18567)], [(32.53764, -117.18347), (32.53221, -117.18403)]],
+         how="Not on NOAA's chart. From the manhole positions and diffuser legs in the City of San Diego's 2024 inspection report; it sits on the pipe's ridge on the USGS seafloor survey. The 3.6-mile tunnel to shore runs deep under the seabed and isn't drawn."),
+    dict(id="orange-county", act="keep", at=[(33.57590, -118.00900)], c=1, name="Orange County sewer pipe",
+         owner="Orange County Sanitation District", permit="NPDES CA0110604", how=_SURVEY),
+    dict(id="orange-county-78", act="name", at=[(33.61487, -117.97430)], name="Orange County 78-inch sewer pipe",
+         owner="Orange County Sanitation District", permit="NPDES CA0110604",
+         how="From NOAA's nautical chart; no ridge shows on the seafloor survey here."),
+    dict(id="whites-point", act="move", box=(33.685, -118.345, 33.722, -118.312), n=6, de=-70, dn=5, c=1, name="Whites Point sewer pipe",
+         owner="Los Angeles County Sanitation Districts", permit="NPDES CA0053813",
+         how="NOAA's chart lines, moved 70 m west onto the pipes' ridges on the USGS seafloor survey."),
+    dict(id="hyperion-5", act="keep", at=[(33.92482, -118.43444), (33.90050, -118.52732), (33.91938, -118.52856)], c=1, name="Hyperion 5-mile sewer pipe",
+         owner="City of Los Angeles", permit="NPDES CA0109991", how=_SURVEY),
+    dict(id="hyperion-1", act="keep", at=[(33.91811, -118.44768)], c=1, name="Hyperion 1-mile sewer pipe",
+         owner="City of Los Angeles", permit="NPDES CA0109991", how=_SURVEY),
+    dict(id="hyperion-7", act="name", at=[(33.92840, -118.43613), (33.92682, -118.55308)], name="Hyperion 7-mile pipe",
+         owner="City of Los Angeles", permit="NPDES CA0109991", how="From NOAA's nautical chart; no ridge shows on the seafloor survey here."),
+    dict(id="oxnard", act="keep", at=[(34.12526, -119.19851)], c=1, name="Oxnard sewer pipe", owner="City of Oxnard", permit="NPDES CA0054097", how=_SURVEY),
+    dict(id="goleta", act="name", at=[(34.40211, -119.82837)], name="Goleta sewer pipe", owner="Goleta Sanitary District", permit="NPDES CA0048160", how=_NOAA),
+    dict(id="santa-barbara", act="name", at=[(34.39673, -119.66572)], name="Santa Barbara sewer pipe", owner="City of Santa Barbara", permit="NPDES CA0048143", how=_NOAA),
+    dict(id="montecito", act="name", at=[(34.41183, -119.64243)], name="Montecito sewer pipe", owner="Montecito Sanitary District", permit="NPDES CA0047899", how=_NOAA),
+    dict(id="summerland", act="name", at=[(34.41565, -119.59802)], name="Summerland sewer pipe", owner="Summerland Sanitary District", permit="NPDES CA0048054", how=_NOAA),
+    dict(id="carpinteria", act="name", at=[(34.38838, -119.52368)], name="Carpinteria sewer pipe", owner="Carpinteria Sanitary District", permit="NPDES CA0047364", how=_NOAA),
+]
+
+
+def _xy(p, la0):   # (lat, lon) -> km east, north of a nearby origin latitude
+    return p[1] * 111.32 * math.cos(math.radians(la0)), p[0] * 110.95
+
+
+def _seg_km(p, a, b):   # distance from point p to segment a-b, km
+    la0 = p[0]; (px, py), (ax, ay), (bx, by) = _xy(p, la0), _xy(a, la0), _xy(b, la0)
+    dx, dy = bx - ax, by - ay; L2 = dx * dx + dy * dy
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2))
+    return math.hypot(px - ax - t * dx, py - ay - t * dy)
+
+
+def _along(pts, step_km=0.04):   # the line's vertices plus points every ~40 m between them
+    out = []
+    for i in range(len(pts) - 1):
+        n = max(1, int(_km(pts[i], pts[i + 1]) / step_km))
+        out += [(pts[i][0] + (pts[i + 1][0] - pts[i][0]) * k / n, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * k / n) for k in range(n)]
+    return out + [pts[-1]]
+
+
+def drop_covered(lines, tol_km=0.025):
+    """One count per pipe: NOAA repeats some pipes as overlapping pieces with different ends (Point Loma whole and in two
+    halves). Longest first, a piece every point of which lies within 25 m of a piece already kept is dropped."""
+    kept = []
+    for l in sorted(lines, key=lambda l: -l["km"]):
+        if not any(all(min(_seg_km(p, k["pts"][j], k["pts"][j + 1]) for j in range(len(k["pts"]) - 1)) < tol_km for p in _along(l["pts"]))
+                   for k in kept if k["kind"] == l["kind"]):
+            kept.append(l)
+    return [l for l in lines if any(l is k for k in kept)]
+
+
+def _line(kind, pts, meta):
+    pts = [tuple(p) for p in pts]
+    return {"kind": kind, "pts": pts, "ends": (pts[0], pts[-1]), "km": sum(_km(pts[i], pts[i + 1]) for i in range(len(pts) - 1)), "note": "", "meta": meta}
+
+
+def apply_outfalls(lines, outfalls):
+    """Apply the outfall table (see OUTFALLS) to NOAA's lines. Returns (lines, problems): an entry whose pieces aren't found
+    as listed is left out and named in problems."""
+    probs, drop, add = [], set(), []
+    for e in outfalls:
+        meta = {"n": e["name"], "o": e["owner"], "p": e["permit"], "h": e["how"]}
+        if e.get("c"): meta["c"] = 1
+        hit = []
+        for q in e.get("at", []):
+            c = [i for i, l in enumerate(lines) if i not in drop and min(_km(q, l["pts"][0]), _km(q, l["pts"][-1])) < 0.04]
+            if len(c) != 1: probs.append(f"outfall {e['id']}: {len(c)} chart pieces end near {q}, expected 1"); hit = None; break
+            hit += c
+        if hit is not None and "box" in e:
+            s, w, n, ea = e["box"]
+            c = [i for i, l in enumerate(lines) if i not in drop and all(s <= la <= n and w <= lo <= ea for la, lo in l["pts"])]
+            if len(c) != e["n"]: probs.append(f"outfall {e['id']}: {len(c)} chart pieces in its box, expected {e['n']}"); hit = None
+            else: hit = c
+        if hit is None: continue
+        if e["act"] in ("keep", "name", "move"):
+            for i in hit:
+                lines[i]["meta"] = meta
+                if e["act"] == "move":
+                    la0 = lines[i]["pts"][0][0]; dla = e["dn"] / 110950.0; dlo = e["de"] / (111320.0 * math.cos(math.radians(la0)))
+                    lines[i]["pts"] = [(round(la + dla, 5), round(lo + dlo, 5)) for la, lo in lines[i]["pts"]]
+                    lines[i]["ends"] = (lines[i]["pts"][0], lines[i]["pts"][-1])
+        if e["act"] == "replace": drop |= set(hit)
+        if e["act"] in ("replace", "add"): add += [_line("sewer", pl, meta) for pl in e["lines"]]
+    return [l for i, l in enumerate(lines) if i not in drop] + add, probs
+
+
+def pipes_build(feats, depth, outfalls=()):
+    """NOAA's answer -> pipes.json. depth(lat, lon): meters, positive down. outfalls: the outfall table (OUTFALLS)."""
     lines = []
     for f in feats:
         a = {k.upper().split(".")[-1]: v for k, v in f["attributes"].items()}
@@ -202,14 +330,18 @@ def pipes_build(feats, depth):
             if any(min(_km(ends[0], e[0]) + _km(ends[1], e[1]), _km(ends[0], e[1]) + _km(ends[1], e[0])) < 0.02 for e in (l["ends"] for l in lines)): continue
             lines.append({"kind": pipe_kind(a), "pts": pts, "ends": ends, "km": sum(_km(pts[i], pts[i + 1]) for i in range(len(pts) - 1)),
                           "note": text(a.get("INFORM"))[:160]})
-    # pieces of one pipe touch end to end: they share its length and its far end
+    lines = drop_covered(lines)
+    lines, missing = apply_outfalls(lines, outfalls)
+    # pieces of one pipe touch: they share its length and its far end. An end on the other piece's end, or (v0.26.0) on any of
+    # its corners, as diffuser legs meet a pipe's end in the middle of their line
     group = list(range(len(lines)))
     def root(i):
         while group[i] != i: group[i] = group[group[i]]; i = group[i]
         return i
     for i in range(len(lines)):
         for j in range(i + 1, len(lines)):
-            if lines[i]["kind"] == lines[j]["kind"] and min(_km(x, y) for x in lines[i]["ends"] for y in lines[j]["ends"]) < 0.03:
+            if lines[i]["kind"] == lines[j]["kind"] and min(min(_km(x, y) for x in lines[i]["ends"] for y in lines[j]["pts"]),
+                                                            min(_km(x, y) for x in lines[j]["ends"] for y in lines[i]["pts"])) < 0.03:
                 group[root(i)] = root(j)
     total, deep = {}, {}
     for i, l in enumerate(lines):
@@ -220,33 +352,77 @@ def pipes_build(feats, depth):
         g = root(i); m = deep[g]
         ft = int(round(m * 3.28084 / 10) * 10) if m > 1 else None
         pts = [[la, lo] for lo, la in rdp([(lo, la) for la, lo in l["pts"]], PIPE_EPS)]
-        out.append([l["kind"], round(total[g] / 1.609344, 2), ft, l["note"], pts])
+        out.append([l["kind"], round(total[g] / 1.609344, 2), ft, l["note"], pts] + ([l["meta"]] if l.get("meta") else []))
         counts[l["kind"]] = counts.get(l["kind"], 0) + 1
-    return {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"),
-            "source": "NOAA Office of Coast Survey electronic charts (ENC Direct to GIS), approach charts, submarine pipelines",
-            "note": "Charted pipes. Not for navigation.", "counts": counts, "pipes": out}
+    d = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"),
+         "source": "NOAA Office of Coast Survey electronic charts (ENC Direct to GIS), approach charts, submarine pipelines"
+                   + ("; outfall positions checked against the USGS CoNED seafloor survey, with State Water Board discharge permits and the City of San Diego's 2024 South Bay outfall inspection report" if outfalls else ""),
+         "note": "Charted pipes. Not for navigation.", "counts": counts, "pipes": out}
+    if missing: d["missing"] = missing
+    return d
 
 
 def pipes_check(d):
     """What's wrong with a pipes.json, if anything (empty: fine to publish)."""
-    p = d.get("pipes") or []; probs = []
+    p = d.get("pipes") or []; probs = list(d.get("missing") or [])
     if not PIPE_RANGE[0] <= len(p) <= PIPE_RANGE[1]: probs.append(f"{len(p)} pipe lines, expected {PIPE_RANGE[0]} to {PIPE_RANGE[1]}")
     for k, row in enumerate(p):
-        kind, mi, ft, note, pts = row
+        kind, mi, ft, note, pts = row[:5]
         if kind not in PIPE_KINDS: probs.append(f"pipe {k}: unknown type {kind!r}")
         if len(pts) < 2: probs.append(f"pipe {k}: fewer than 2 points")
         if not any(BOX[1] <= la <= BOX[3] and BOX[0] <= lo <= BOX[2] for la, lo in pts): probs.append(f"pipe {k}: outside the chart's box")
         if not (isinstance(mi, (int, float)) and 0 < mi < 100): probs.append(f"pipe {k}: length {mi} miles")
+        if len(row) > 6 or (len(row) == 6 and not (isinstance(row[5], dict) and all(isinstance(row[5].get(x), str) and row[5][x] for x in "noph"))):
+            probs.append(f"pipe {k}: its outfall record needs a name, operator, permit and how its position was found")
     return probs
+
+
+# ---------- the app's own survey depth tiles (pipeline/usgs_depth.py): far-end depths, and the outfall checks ----------
+TILES15 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "tiles", "usgs", "15")
+_tiles = {}
+
+
+def survey_tile(x, y):
+    """One zoom-15 tile of the USGS 1 m survey blend as elevations in meters (256 x 256, NaN = no data), or None."""
+    if (x, y) not in _tiles:
+        import numpy as np, zlib
+        p = os.path.join(TILES15, str(x), f"{y}.bin"); g = None
+        if os.path.exists(p):
+            b = open(p, "rb").read()
+            if b[:4] == b"SFD1":
+                d = np.frombuffer(zlib.decompress(b[4:]), "<i2").astype(np.int64).reshape(258, 258)
+                q = d.copy(); q[:, 0] = np.cumsum(d[:, 0]); q = np.cumsum(q, axis=1); q = (q + 32768) % 65536 - 32768
+                g = q.astype(float) / 4.0; g[q == -32768] = np.nan; g = g[1:257, 1:257]
+        _tiles[(x, y)] = g
+    return _tiles[(x, y)]
+
+
+def survey_px(la, lo):   # zoom-15 global pixel (x, y) of a point, Web Mercator
+    n = 2 ** 15 * 256
+    return (lo + 180) / 360 * n, (1 - math.log(math.tan(math.radians(la)) + 1 / math.cos(math.radians(la))) / math.pi) / 2 * n
+
+
+def survey_depth(la, lo, r=3):
+    """Depth in meters (positive down) from the survey tiles: the median within about 12 m. None: no tile or no water there."""
+    import numpy as np
+    x, y = survey_px(la, lo); vals = []
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            X, Y = int(x) + dx, int(y) + dy; t = survey_tile(X // 256, Y // 256)
+            if t is not None and np.isfinite(t[Y % 256, X % 256]): vals.append(t[Y % 256, X % 256])
+    if len(vals) < (2 * r + 1) ** 2 // 2: return None
+    z = float(np.median(vals)); return -z if z < 0 else 0.0
 
 
 def pipes():
     import numpy as np
     from big_cfg import bil, LAT0, LAT1, LON0, LON1
     grid = np.load("b_depth.npy")   # meters, positive down, 0 on land (make_base.py)
-    def depth(la, lo):
+    def depth(la, lo):   # the survey tiles where they exist (1 m survey, U.S. waters to ~400 ft), else NOAA's depth grid
+        s = survey_depth(la, lo)
+        if s is not None: return s
         return float(bil(grid, la, lo)) if LAT0 <= la < LAT1 and LON0 <= lo < LON1 else 0.0
-    d = pipes_build(query(PIPE_LAYER, BOX), depth)
+    d = pipes_build(query(PIPE_LAYER, BOX), depth, OUTFALLS)
     probs = pipes_check(d)
     if probs: raise SystemExit("pipes.json not written: " + "; ".join(probs[:5]))
     return d
