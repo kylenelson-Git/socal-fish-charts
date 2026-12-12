@@ -1,0 +1,154 @@
+"""The trip planner states conditions, not verdicts (owner's decision Dec 12: "Yes, plain flags"; he asked for a paid app that describes
+conditions and never tells anyone to go, not to go, or that it's safe). Same limits and math as before, new words only:
+"Over your small-boat limit at 10 AM: wind to 18 kn (limit 15 kn)", "Wind 6-6 kn, seas to 2 ft at 12 s", "A 5:30 AM start reaches it at first light".
+Checked here, in the plan's own text (#planOut), the planner's controls and the share/copy text, in a calm morning, a rough one, the
+Small boat switch over its limit, an early-wind day, a closed season, a Mexico port, a Small Craft Advisory and a Watch:
+  - none of the banned words ("no-go", "go for it", "good day", "great day", "safe", "unsafe", "not today", "stay home", "should go",
+    "shouldn't go", and "go" / "don't go" as advice; the "Go to" button is a different thing) appears, in any letter case;
+  - the facts are still there: the wind and seas numbers, the limit, the times, the Weather Service's own product names.
+The deploy runs this on the minified build: nothing here depends on app.js's exact text.
+    python3 tools/run_gate.py --only test_plan_words.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_plan_words.py)"""
+import asyncio, datetime, json, os, re, sys
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+OUT = os.environ.get('BAIT_SHOTS', '/tmp/bait-card'); os.makedirs(OUT, exist_ok=True)
+UTC = datetime.timezone.utc
+FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=UTC)   # where the gate starts the clock: 12:15 PM in San Diego; the plan is for Sat Dec 12
+fails, passes = [], 0
+LOG = open(os.path.join(OUT, 'words-log.txt'), 'w')
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}")
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str)[:700] if info is not None else ''}")
+    LOG.write(f"{'PASS' if ok else 'FAIL'} {name} {json.dumps(info, default=str)[:1200] if not ok else ''}\n"); LOG.flush()
+BANNED = [r"no[- ]?go", r"go for it", r"good day", r"great day", r"\bsafe\b", r"\bunsafe\b", r"not today", r"stay home", r"should go", r"shouldn['’]t go", r"don['’]t go", r"\bgo\b"]
+def banned(text):   # the words that must not appear, in any case; the "Go to" button is not advice
+    t = re.sub(r"(?i)\bGo to\b", "", text)
+    return [w for w in BANNED if re.search(w, t, re.I)]
+def forecast(at_ms, t0, kn=6, wave=0.6, gust=None, later=None, hours=80):   # km/h and m, the Weather Service's units; later=(hour index, kn) steps the wind up
+    ser = lambda f: [[t0 + h * 3600000, 3600000, f(h)] for h in range(hours)]
+    k = lambda h: (later[1] if later and h >= later[0] else kn)
+    return {'at': at_ms, 'updated': '2026-12-11T18:00:00+00:00', 'wind': ser(lambda h: k(h) * 1.852), 'gust': ser(lambda h: (gust or k(h) + 2) * 1.852), 'dir': ser(lambda h: 270),
+            'wave': ser(lambda h: wave), 'per': ser(lambda h: 12), 'swell': ser(lambda h: 0.5), 'swellDir': ser(lambda h: 280)}
+def iso(dt): return dt.strftime('%Y-%m-%dT%H:%M:%S+00:00')
+def alert(event, zones=("PZZ740", "PZZ745")):
+    return {"features": [{"properties": {"event": event, "onset": iso(FIX - datetime.timedelta(hours=2)), "ends": iso(FIX + datetime.timedelta(days=2)), "headline": "test",
+            "description": f"* WHAT...Northwest winds 20 to 30 kt.\n\n* WHERE...test", "geocode": {"UGC": list(zones)}}}]}
+SHARE = "window.__shared = null; navigator.share = async d => { window.__shared = d.text; };"
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        async def page(now=FIX, alerts=None, vp=(390, 844), screen=None):
+            ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); pg.errs = []; pg.ctx = ctx
+            pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.set_fixed_time(now)
+            await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            await pg.route("**/data/kelp.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'v': 1, 'z': 14, 'tiles': []})))
+            if alerts: await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(alerts)))
+            await pg.add_init_script("localStorage.setItem('sfc.test', '1');" + SHARE)
+            await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+            pg.ports = dict((t, v) for v, t in await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"))
+            await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300)
+            await pg.evaluate("o => sfcT.plan.fix(o)", {'t': 66, 'chl': 0.5, 'cur': {'u': 0.1, 'v': 0.1}, 'wx': {}})
+            return pg
+        async def plan(pg, port, fish='best', rng='15', fc=None, small=False, day=None):
+            await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", pg.ports[port]); await pg.wait_for_timeout(500)
+            if await pg.evaluate("document.querySelector('#planSmall').checked") != small: await pg.click('#planSmall')
+            now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
+            await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000, **(fc or {})))])
+            if day: await pg.evaluate("d => document.querySelector(`#planDays [data-day='${d}']`) && document.querySelector(`#planDays [data-day='${d}']`).click()", day)
+            n0 = await pg.evaluate("sfcT.plan.stamp()"); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
+            try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
+            except Exception: return None
+            await pg.wait_for_timeout(300)
+            P = await pg.evaluate("sfcT.plan.last()"); out = await pg.evaluate("document.querySelector('#planOut').innerText")
+            await pg.evaluate("window.__shared = null"); await pg.click('#planShare'); await pg.wait_for_timeout(200); shared = await pg.evaluate("window.__shared") or ''
+            return {'P': P, 'out': out, 'share': shared, 'top': (P or {}).get('verdict') or {}}
+        # ---- the planner's controls: every label and help text in the Plan for box, before any plan is made
+        pg = await page()
+        ctl = await pg.evaluate("""(() => { const b = document.querySelector('#planBox'); const all = [...b.querySelectorAll('*')].flatMap(e => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('placeholder')]).filter(Boolean);
+          return { text: b.innerText, attrs: all, small: document.querySelector('.plansmall:has(#planSmall)').innerText, smallAria: document.querySelector('#planSmall').getAttribute('aria-label') }; })()""")
+        check("the_planners_controls_use_none_of_the_banned_words", not banned(ctl['text'] + '\n' + '\n'.join(ctl['attrs'])), banned(ctl['text'] + '\n'.join(ctl['attrs'])))
+        check("the_small_boat_switch_still_names_its_limits_15_kn_and_3_ft", re.search(r"15 kn", ctl['small']) and re.search(r"3 ft", ctl['small']) and '15' in ctl['smallAria'] and '3 feet' in ctl['smallAria'].replace('3 feet', '3 feet'), ctl)
+        check("the_small_boat_label_says_flag_not_verdict", re.search(r"(?i)flag", ctl['small']) and re.search(r"(?i)flag", ctl['smallAria']), ctl)
+
+        # ---- 1. a calm morning
+        R = await plan(pg, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}); t = R['out']
+        check("calm_plan_has_none_of_the_banned_words_on_screen_or_in_the_share_text", R['out'] and R['share'] and not banned(t) and not banned(R['share']), (banned(t), banned(R['share'])))
+        check("calm_plan_keeps_the_wind_and_seas_numbers", re.search(r"6[–-]6 kn", R['top']['txt']) and 'seas to 2 ft at 12 s' in R['top']['txt'] and R['top']['cls'] == 'good', R['top'])
+        check("calm_plan_states_the_start_time_math_not_an_order", re.search(r"\b\d{1,2}:\d{2} [AP]M start reaches .* at first light \(.*at 20 kn\)", t) and 'Leave the harbor' not in t, [l for l in t.split('\n') if 'light' in l])
+        check("calm_plan_share_text_carries_the_same_facts", R['share'] and '6–6 kn' in R['share'] and 'seas to 2 ft' in R['share'] and 'Fishing plan for' in R['share'], R['share'][:300])
+        check("calm_plan_the_top_line_is_not_a_check_mark_verdict", '✅' not in t and '✅' not in R['share'], t[:200])
+        await pg.evaluate("document.querySelector('#planBox').scrollIntoView()"); await pg.screenshot(path=f"{OUT}/plan-calm.png")
+
+        # ---- 2. a rough one: 24 kn and 10 ft seas at the harbor
+        R = await plan(pg, 'Mission Bay', fc={'kn': 24, 'wave': 3.0}); t = R['out']
+        check("rough_plan_has_none_of_the_banned_words", t and not banned(t) and not banned(R['share']), (banned(t), banned(R['share'])))
+        check("rough_plan_flags_the_numbers_and_is_still_marked_as_a_warning", R['top']['cls'] == 'rough' and R['top']['nogo'] and '24 kn' in R['top']['txt'] and '10 ft' in R['top']['txt'] and R['top']['txt'].startswith('⚠️'), R['top'])
+        check("rough_plan_gives_no_start_time_and_no_order", 'start reaches' not in t and not re.search(r"(?i)pick another day|stay close in", t), [l for l in t.split('\n') if 'start' in l or 'another' in l])
+        check("rough_plan_the_warning_line_has_the_warning_class", await pg.evaluate("document.querySelector('#planOut .planverdict').classList.contains('rough')"))
+
+        # ---- 3. Small boat on, wind over the limit
+        R = await plan(pg, 'Mission Bay', fc={'kn': 16, 'wave': 0.6}, small=True); t = R['out']
+        check("small_boat_over_the_limit_has_none_of_the_banned_words", t and not banned(t) and not banned(R['share']), (banned(t), banned(R['share'])))
+        check("small_boat_over_the_limit_says_so_with_the_wind_and_the_limit", R['top']['cls'] == 'rough' and R['top']['txt'].startswith('⚠️') and re.search(r"(?i)over your small-boat limit", R['top']['txt']) and '16 kn' in R['top']['txt'] and '15 kn' in R['top']['txt'], R['top'])
+        check("small_boat_the_share_text_carries_the_limit_too", '16 kn' in R['share'] and '15 kn' in R['share'], R['share'][:300])
+        await pg.evaluate("document.querySelector('#planBox').scrollIntoView()"); await pg.screenshot(path=f"{OUT}/plan-small-boat-over.png")
+        R = await plan(pg, 'Mission Bay', fc={'kn': 6, 'wave': 1.0}, small=True)
+        check("small_boat_3_ft_seas_flagged_with_the_numbers", R['top']['cls'] == 'rough' and '3 ft' in R['top']['txt'] and re.search(r"seas to 3 ft", R['top']['txt']) and not banned(R['out']), R['top'])
+        R = await plan(pg, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}, small=True)
+        check("small_boat_inside_its_limits_states_the_limits_and_nothing_more", R['top']['cls'] == 'good' and re.search(r"(?i)inside the small-boat limit \(15 kn", R['top']['txt']) and not banned(R['out']), R['top'])
+
+        # ---- 4. calm until midday, then 17 kn: the timing is a statement (a normal boat, then a small one)
+        fc = {'kn': 6, 'later': (44, 17), 'gust': None}
+        R = await plan(pg, 'Mission Bay', fc=fc); t = R['out']
+        check("wind_that_comes_up_at_noon_states_the_hours_without_an_order", R['top']['cls'] == 'early' and re.search(r"(?i)under 12 kn until about 12:\d\d PM, then up to 17 kn", R['top']['txt']) and not banned(t) and not banned(R['share']), R['top'])
+        R = await plan(pg, 'Mission Bay', fc=fc, small=True); t = R['out']
+        check("small_boat_with_the_wind_coming_up_states_the_hours_and_the_limits", R['top']['cls'] == 'early' and re.search(r"(?i)small boat: under 12 kn until about", R['top']['txt']) and '17 kn' in R['top']['txt'] and '15 kn' in R['top']['txt'] and not banned(t), R['top'])
+
+        # ---- 5. a closed season for boats (sheephead, from Jan 1)
+        pj = await page(datetime.datetime(2027, 1, 10, 20, 0, tzinfo=UTC))
+        R = await plan(pj, 'Point Loma', fish='Sheephead', rng='15', fc={'kn': 6, 'wave': 0.6}); t = R['out'] if R else ''
+        check("a_closed_season_plan_says_closed_with_the_date_and_no_banned_words", R and re.search(r"(?i)closed", t) and '⛔' in t and re.search(r"(?i)mar(ch)? 1", t) and not banned(t) and not banned(R['share']), t[:400])
+        await pj.ctx.close()
+
+        # ---- 6. a Mexico port
+        pm = await page(); PORT_MX = next(k for k in pm.ports if k.lower().startswith('ensenada'))
+        R = await plan(pm, PORT_MX, rng='15', fc={'kn': 8, 'wave': 0.6}); t = R['out'] if R else ''
+        check("a_mexico_port_plan_has_none_of_the_banned_words_and_keeps_its_license_note", R and t and not banned(t) and not banned(R['share']) and re.search(r"(?i)Mexic", t), (banned(t), t[:300]))
+        await pm.ctx.close()
+
+        # ---- 7. the Weather Service's own names stay as written
+        pa = await page(alerts=alert("Small Craft Advisory"))
+        R = await plan(pa, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}); t = R['out']
+        check("small_craft_advisory_keeps_its_name_and_the_plan_has_no_banned_words", 'Small Craft Advisory' in t and 'Small Craft Advisory' in R['share'] and not banned(t) and not banned(R['share']), (banned(t), t[:300]))
+        R = await plan(pa, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}, small=True); t = R['out']
+        check("with_small_boat_on_the_advisory_is_flagged_by_name", R['top']['cls'] == 'rough' and R['top']['txt'].startswith('⚠️') and 'Small Craft Advisory' in R['top']['txt'] and not banned(t), R['top'])
+        await pa.ctx.close()
+        pw = await page(alerts=alert("Gale Watch"))
+        R = await plan(pw, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}); t = R['out']
+        check("a_watch_is_named_and_explained_without_banned_words", 'Gale Watch' in t and not banned(t) and not banned(R['share']), (banned(t), t[:300]))
+        await pw.ctx.close()
+        pg2 = await page(alerts=alert("Gale Warning"))
+        R = await plan(pg2, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}); t = R['out']
+        check("a_warning_flags_the_plan_by_name_and_has_no_order", R['top']['cls'] == 'rough' and 'Gale Warning' in R['top']['txt'] and not banned(t) and not re.search(r"(?i)pick another day", t), R['top'])
+        await pg2.ctx.close()
+
+        # ---- 7b. every fish the Plan offers, in two seasons: the rules, how-to and backup lines under each plan are plan text too
+        fish = await pg.eval_on_selector_all("#planFish option", "o => o.map(x => x.value)")
+        hits = []
+        for when, label in ((None, 'winter'), (datetime.datetime(2027, 4, 20, 20, 0, tzinfo=UTC), 'spring')):
+            q = pg if when is None else await page(when)
+            for f in fish[(0 if when is None else 1)::2]:   # every fish once: half in winter, half in spring (the rules differ by date)
+                R = await plan(q, 'Point Loma', fish=f, rng='40', fc={'kn': 6, 'wave': 0.6})
+                if R and (banned(R['out']) or banned(R['share'])): hits.append((label, f, banned(R['out']) + banned(R['share'])))
+            if q is not pg: await q.ctx.close()
+        check("every_fish_in_a_winter_or_spring_plan_without_the_banned_words", not hits, hits)
+
+        # ---- 8. a day past the forecast and a day with no forecast saved: the notes under the plan
+        R = await plan(pg, 'Mission Bay', fc={'kn': 6, 'wave': 0.6, 'hours': 20}, day='2026-12-14')
+        if R: check("a_day_past_the_forecast_says_so_without_banned_words", not banned(R['out']), banned(R['out']))
+        await pg.evaluate("localStorage.removeItem('sfc.' + sfcT.plan.fcKey())")
+        check("no_page_errors", not pg.errs, pg.errs)
+        await pg.ctx.close(); await b.close()
+    print(f"{passes} passed, {len(fails)} failed" + (f": {fails}" if fails else "")); sys.exit(1 if fails else 0)
+asyncio.run(main())
