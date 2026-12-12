@@ -76,7 +76,7 @@ async def main():
         pg, errs = await page(); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()"); now_ms = int(T0.timestamp() * 1000)
         async def verdict(age_h):
             pg, errs = await page(store={key: forecast(now_ms - int(age_h * 3600000))})
-            await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(400)
+            await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(400)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
             await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
             await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)
             return await pg.evaluate("(() => { const v = document.querySelector('.planverdict'); return [v.className, v.textContent]; })()")

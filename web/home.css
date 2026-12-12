@@ -124,9 +124,10 @@ body.homeon button.pname:focus-visible { outline: 3px solid #FF6A1A; outline-off
 body.homeon { --peek: 0px; }
 body.homeon #sheet[data-state="closed"] { transform: translateY(100%); visibility: hidden; }
 body.homeon .tabs button { display: none; }
-body.homeon[data-sec="plan"] .tabs [data-tab="today"], body.homeon[data-sec="plan"] .tabs [data-tab="spots"],
+body.homeon[data-sec="plan"] .tabs [data-tab="today"], body.homeon[data-sec="plan"] .tabs [data-tab="trip"], body.homeon[data-sec="plan"] .tabs [data-tab="spots"],
 body.homeon[data-sec="log"] .tabs [data-tab="marks"], body.homeon[data-sec="log"] .tabs [data-tab="log"] { display: block; }
 body.homeon:not([data-sec="plan"]):not([data-sec="log"]) .tabs { display: none; }
+body.homeon .tabs button { min-height: 44px; white-space: nowrap; }   /* a section's two or three tabs (Plan: Today, Trip plan, Spots): 44 px to tap */
 #tools #btnLayers { display: none; }
 body.homeon #tools #btnLayers { display: grid; }
 #tools #btnLayers svg { fill: none; stroke-linejoin: round; }

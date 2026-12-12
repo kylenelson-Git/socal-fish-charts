@@ -52,7 +52,7 @@ async def main():
         # 4. real plans from three harbors obey it
         ports = await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"); n_spots = 0
         want = [pt for pt in ports if any(w in pt[1] for w in ('Mission Bay', 'Dana', 'Long Beach', 'San Pedro', 'Oceanside'))][:3] or ports[:3]
-        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(400)
+        await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(400)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
         for val, name in want:
             await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", val); await pg.wait_for_timeout(700)   # (the picker lives in Settings)
             for fish, rng in (('Bluefin tuna', '60'), ('Dorado', '40'), ('Calico bass', '25'), ('Halibut', '25'), ('Sand bass', '25'), ('Barracuda', '25'), ('Spotted bay bass', '15')):
