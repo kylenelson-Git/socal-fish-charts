@@ -13,6 +13,7 @@ count's date and links to the landing's page on the source site.
 import datetime as dt, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, urllib.robotparser
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
+import throttle
 
 OUT = "../web/data/landings.json"
 UA = "socal-fish-charts (github.com/kylenelson-Git/socal-fish-charts)"
@@ -382,6 +383,7 @@ def probe():
 def main():
     if "--probe" in sys.argv: probe(); return
     old_raw = live_copy(); old = {}
+    if old_raw and throttle.reuse(old_raw, "trips", OUT, "landings"): return     # at most one fetch every 2 hours (throttle.py)
     try: old = json.loads(old_raw) if old_raw else {}
     except ValueError: old = {}
     try: res, errs = build(old)

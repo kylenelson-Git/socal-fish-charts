@@ -244,7 +244,8 @@ check('the fresh job fetches only the one script, not all of tools/',
       'sparse-checkout: tools/gated_commit.py' in fresh and 'sparse-checkout-cone-mode: false' in fresh, fresh)
 check('the pick step runs tools/gated_commit.py with the workflow token and can\'t fail the job',
       'tools/gated_commit.py' in fresh and 'GITHUB_TOKEN: ${{ github.token }}' in fresh and fresh.count('continue-on-error: true') >= 2, fresh)
-check('the fresh job keeps its 100-minute rule', 'if [ "$age" -ge 100 ]' in fresh and 'go: ${{ steps.age.outputs.go }}' in fresh, fresh)
+check('the fresh job keeps its age rule (45 minutes since Dec 12, 2026, set once as MAX_AGE_MIN; tools/test_safety_net.py checks the number)',
+      'if [ "$age" -ge "$MAX_AGE_MIN" ]' in fresh and 'MAX_AGE_MIN: "45"' in fresh and 'go: ${{ steps.age.outputs.go }}' in fresh, fresh)
 check('the build job waits for fresh and still needs go', re.search(r'needs: fresh\s+if: needs.fresh.outputs.go == \'true\'', build) is not None, build)
 co = block(build, r'^      - id: code\n', r'^      - (?!id: code)')
 check('the build job checks out the picked ref (an empty one falls back to the triggering commit)', 'actions/checkout@v5' in co and 'ref: ${{ needs.fresh.outputs.ref || github.sha }}' in co, co)

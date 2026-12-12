@@ -35,6 +35,7 @@
    "test_native_sim.py",
    "test_v230_chat.py",
    "test_safety_net.py",
+   "test_throttle.py",
     "test_gated_commit.py",
     "test_home.py",
     "test_bait_card.py",

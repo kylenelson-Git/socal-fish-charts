@@ -242,6 +242,17 @@ have = {f[:-5] for f in man['files'] if f.endswith('.json')}
 check('the pinned data holds every file the app reads (the committed ones and the 12 built daily)',
       (daily | committed) <= have, sorted((daily | committed) - have))
 
+# 7. the data schedule (Dec 12, 2026: the data rebuilds every hour): the timer, the age rule and its comment, read as text
+import re
+wf = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
+crons = re.findall(r'^\s*-\s*cron:\s*"([^"]+)"', wf, re.M)
+check('daily.yml: the timer fires twice an hour, at :17 and :47 (and only that timer)', crons == ['17,47 * * * *'], crons)
+ages = re.findall(r'MAX_AGE_MIN:\s*"?(\d+)"?', wf)
+check('daily.yml: the age rule is one number, 45 minutes, set once and used by the check', ages == ['45'] and wf.count('"$age" -ge "$MAX_AGE_MIN"') == 1, ages)
+check('daily.yml: no 100-minute rule is left in the check or in the comments', '-ge 100' not in wf and not re.search(r'\b100 minutes', wf), '')
+timer_comment = wf[wf.index('on:'):wf.index('cron:')]
+check('daily.yml: the timer comment says why twice an hour and mentions 45 minutes', '45 minutes' in timer_comment and 'twice' in timer_comment, timer_comment)
+
 for d in made:
     shutil.rmtree(d, ignore_errors=True)
 print('ALL PASS' if not fails else f'FAILED: {fails}')
