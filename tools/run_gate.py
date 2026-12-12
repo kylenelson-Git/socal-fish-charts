@@ -33,6 +33,7 @@ FAKETIME_LIBS = ['/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1', '/usr/li
 PRINTED_FAIL = re.compile(r'^(FAIL\b|FAILED:|FAILS: (?!none\b|\[\]))|^\s*\d+ passed, [1-9]\d* failed', re.M)
 SKIPPED = re.compile(r'^SKIP\b', re.M)
 FIXTURE_EXTRAS = {'MANIFEST.json', 'README.md'}
+MINIFIED_MARK = '.scb-minified'   # in a folder minified_web() made: the inner run trusts --minified-dir only for a folder with it
 CODE_FILES = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'app.css']   # what tools/minify_web.sh reads (it minifies all but sw.js and home.js)
 
 
@@ -147,19 +148,21 @@ def minified_web():
         shutil.rmtree(d, ignore_errors=True)
         print(f'SETUP FAILED: --minified, but the code could not be minified: {why}', flush=True)
         sys.exit(2)
+    open(os.path.join(d, MINIFIED_MARK), 'w').close()
     return d
 
 
 def into_netns(argv):
     """Re-run this script in a new network namespace; it brings the loopback interface up as root there
-    (lo_up), then carries on as the user who started it. (The minified copy, if any, is already built: SCB_GATE_MINDIR names it.)"""
+    (lo_up), then carries on as the user who started it. (The minified copy, if any, is already built: the hidden --minified-dir argument names it. An argument, not an environment variable, so it
+    can't leak into the tests' own nested runs or be left over in someone's shell.)"""
     missing = [t for t in ('unshare', 'ip', 'iptables') if not shutil.which(t) and not os.path.exists('/usr/sbin/' + t)]
     if missing:
         print(f'SETUP FAILED: the gate blocks the network with {", ".join(missing)}, which isn\'t installed '
               '(apt-get install util-linux iproute2 iptables).', flush=True)
         sys.exit(2)
     me = pwd.getpwuid(os.getuid()).pw_name
-    inner = ['env', f'SCB_GATE_LO_UP={me}', f'SCB_GATE_PATH={os.environ.get("PATH", "")}', f'SCB_GATE_MINDIR={os.environ.get("SCB_GATE_MINDIR", "")}',
+    inner = ['env', f'SCB_GATE_LO_UP={me}', f'SCB_GATE_PATH={os.environ.get("PATH", "")}',
              sys.executable, os.path.abspath(__file__)] + argv
     if os.geteuid() == 0:
         cmd = ['unshare', '-n', '--'] + inner
@@ -207,7 +210,7 @@ def netns_child():
             subprocess.run(cmd, capture_output=True)
     os.environ['SCB_GATE_NETNS'] = '1'
     if os.geteuid() == 0 and user != 'root':
-        os.execvp('sudo', ['sudo', '-n', '-E', '-u', user, 'env', f'PATH={path}', 'SCB_GATE_NETNS=1', f'SCB_GATE_MINDIR={os.environ.get("SCB_GATE_MINDIR", "")}',
+        os.execvp('sudo', ['sudo', '-n', '-E', '-u', user, 'env', f'PATH={path}', 'SCB_GATE_NETNS=1',
                            sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
 
 
@@ -310,6 +313,7 @@ def main():
     ap.add_argument('--port', type=int, default=8796)
     ap.add_argument('--allow-network', action='store_true')
     ap.add_argument('--minified', action='store_true')
+    ap.add_argument('--minified-dir', help=argparse.SUPPRESS)   # the inner re-run's: the minified copy the first run already made
     ap.add_argument('--check-lists', action='store_true')
     ap.add_argument('--check-fixture', action='store_true')
     a = ap.parse_args()
@@ -330,14 +334,23 @@ def main():
         print('SETUP FAILED: nothing was run.\n  ' + '\n  '.join(errs + ferrs), flush=True)
         sys.exit(2)
 
-    minidir = None
+    minidir, argv = None, sys.argv[1:]
+    if a.minified_dir and not a.minified:
+        print('SETUP FAILED: --minified-dir is only for --minified runs.', flush=True)
+        sys.exit(2)
     if a.minified:
-        minidir = os.environ.get('SCB_GATE_MINDIR') or None    # made before the network namespace by the first run of this script
-        if not minidir:
+        if a.minified_dir:    # the inner re-run: only a folder this script made (marker file, ours) is trusted
+            md = a.minified_dir
+            if not (os.path.isdir(md) and os.path.isfile(os.path.join(md, MINIFIED_MARK)) and os.stat(md).st_uid == os.getuid()
+                    and os.path.basename(md.rstrip('/')).startswith('scb-min-')):
+                print(f'SETUP FAILED: --minified-dir {md} is not a minified copy this script made.', flush=True)
+                sys.exit(2)
+            minidir = md
+        else:
             minidir = minified_web()
-            os.environ['SCB_GATE_MINDIR'] = minidir
+            argv = argv + ['--minified-dir', minidir]
     if not a.allow_network and os.environ.get('SCB_GATE_NETNS') != '1':
-        into_netns(sys.argv[1:])            # doesn't return
+        into_netns(argv)            # doesn't return
     leak = None if a.allow_network else outside_reachable()
     if leak:
         print(f'SETUP FAILED: the network isn\'t blocked ({leak} answered).', flush=True)
