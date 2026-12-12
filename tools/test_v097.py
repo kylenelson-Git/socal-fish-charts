@@ -32,7 +32,7 @@ async def page(p, state=None, ver="9.9.9", w=390, h=844):
     await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); {seed} }}")
     pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
-    await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+    await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
     return b, pg, errs
 
 SHOWN = "() => [...document.querySelectorAll('#tools button')].filter(b => getComputedStyle(b).display !== 'none').map(b => b.id)"
@@ -98,13 +98,13 @@ async def run():
         # v0.28.0, the Pelagic look (Kyle, Dec 12): on a phone the orange bar and SD in Oswald Bold; the full name from tablet width
         await pg.evaluate("document.fonts.ready")
         nm = await pg.evaluate("""(() => { const q = s => document.querySelector(s), cs = s => getComputedStyle(q(s)), r = q('.pbar').getBoundingClientRect();
-          return { title: document.title, label: q('.brand .pname').getAttribute('aria-label'), role: q('.brand .pname').getAttribute('role'),
+          return { title: document.title, label: q('.brand .pname').getAttribute('aria-label'), role: q('.brand .pname').tagName,
             mark: q('.psd').innerText, full: cs('.pfull').display, bar: [Math.round(r.width), Math.round(r.height), cs('.pbar').backgroundColor],
             font: cs('.psd').fontFamily, weight: cs('.psd').fontWeight, color: cs('.psd').color, w: innerWidth,
             oswald: [...document.fonts].some(f => /Oswald/.test(f.family) && f.weight === '700' && f.status === 'loaded'),
             fonts: performance.getEntriesByType('resource').map(e => e.name).filter(u => /woff2|fonts\\.(googleapis|gstatic)/.test(u)) }; })()""")
         nm["mf"] = await pg.evaluate("fetch('manifest.webmanifest').then(r => r.json()).then(m => m.name)")
-        check("renamed", nm["title"] == "Saltwater Dashboard" and nm["label"] == "Saltwater Dashboard" and nm["role"] == "img" and nm["mf"] == "Saltwater Dashboard", nm)
+        check("renamed", nm["title"] == "Saltwater Dashboard" and nm["label"] == "Saltwater Dashboard Home" and nm["role"] == "BUTTON" and nm["mf"] == "Saltwater Dashboard", nm)   # v0.29: the name is the Home button
         check("pelagic_mark_on_a_phone", nm["w"] <= 480 and nm["mark"] == "SD" and nm["full"] == "none" and nm["bar"] == [4, 26, "rgb(255, 90, 31)"]
               and nm["font"].strip('"').startswith("Oswald") and nm["weight"] == "700" and nm["color"] == "rgb(244, 244, 241)", nm)
         check("pelagic_font_is_the_apps_own", nm["oswald"] and all("/fonts/oswald-latin-" in u and "googleapis" not in u and "gstatic" not in u for u in nm["fonts"]), nm["fonts"])

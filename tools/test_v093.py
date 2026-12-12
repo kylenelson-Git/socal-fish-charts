@@ -37,7 +37,7 @@ async def run():
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs, sat = [], []
         pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.on("request", lambda r: sat.append(r.url) if "basemap.nationalmap.gov" in r.url else None)
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1500)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1500)
         # ----- the boat -----
         await pg.evaluate(VIEW % (33.30, -117.90, 11)); await pg.wait_for_timeout(800)   # looking somewhere else
         check("no_boat_before", await pg.evaluate(BOAT) is None)

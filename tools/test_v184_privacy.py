@@ -7,7 +7,7 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(); pg = await (await b.new_context(bypass_csp=True, viewport={'width': 390, 'height': 844})).new_page()   # the test injects a script; the app's own policy forbids that
         await pg.route("**/sw.js", lambda r: r.abort())
-        await pg.goto(sys.argv[1] + "index.html"); await pg.evaluate("localStorage.setItem('sfc.test', '1')"); await pg.reload()
+        await pg.goto(sys.argv[1] + "index.html#map"); await pg.evaluate("localStorage.setItem('sfc.test', '1')"); await pg.reload()
         await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
         # 1. depth for a catch asks only for a wide zoom-9 tile, even zoomed right in
         await pg.add_script_tag(content="""window.__z = (async () => { const { mapNow: map, depthLoader: DL, fetchDepth } = sfcT; map.setView([32.7, -117.25], 16); await new Promise(r => setTimeout(r, 4000)); const seen = []; const g = DL.get; DL.get = (z, x, y) => { seen.push(z); return g.call(DL, z, x, y); };

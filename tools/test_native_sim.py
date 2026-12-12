@@ -118,7 +118,7 @@ async def run():
             return await pg.text_content("#toast")
 
         # 1. opens as the iPhone app, data from the live site, tiles through fetch and kept
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await ready()
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await ready()
         await pg.wait_for_timeout(4000)
         check("native_mode", await pg.evaluate("window.SFCN.on === true && document.documentElement.classList.contains('native')"))
         check("data_from_live_site", any(u.startswith(SITE + "data/app.json") for u in reqs) and not any(u.startswith(BASE + "data/app.json") for u in reqs),
@@ -143,7 +143,7 @@ async def run():
         await pg.screenshot(path=str(SHOTS / "1_open.png"))
 
         # 2. Save offline without a service worker
-        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(600)   # (Mine's "Save this map area" went in v0.15.3: Ready for the boat it is)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(600)   # (Mine's "Save this map area" went in v0.15.3: Ready for the boat it is)
         await pg.evaluate("document.querySelector('#planRange').value = '5'; document.querySelector('#planRange').dispatchEvent(new Event('change'))"); await pg.wait_for_timeout(300)
         before = await pg.evaluate("SFCN.tileCount()")
         await pg.evaluate("document.querySelector('#boatGo').click()"); await pg.wait_for_timeout(500)
@@ -152,7 +152,7 @@ async def run():
         await pg.wait_for_timeout(1500); after = await pg.evaluate("SFCN.tileCount()")
         out["save_offline_toast"] = t; out["tiles_after_save"] = after
         check("save_offline", "Ready for the boat" in (t or "") and after >= before, f"{t} {before}->{after}")
-        await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(600)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(600)
         pinned = await pg.evaluate("""() => new Promise(r => { const q = indexedDB.open('sfc-native'); q.onsuccess = () => { const g = q.result.transaction('tiles').objectStore('tiles').getAll(); g.onsuccess = () => r(g.result.filter(x => x.p).length); }; q.onerror = () => r(-1); })""")
         out["pinned_tiles"] = pinned
         check("saved_tiles_pinned", pinned > 50, pinned)
@@ -191,7 +191,7 @@ async def run():
         check("offline_data_from_saved_copy", "Couldn" not in (stamp or "") and not any(u.startswith(BASE + "data/app.json") for u in reqs), stamp)
         n_blob = await blob_tiles(); out["offline_blob_tiles"] = n_blob
         check("offline_tiles_from_saved_copy", n_blob >= 4, n_blob)
-        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(500)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(500)
         await pg.click("#p-today [data-refresh]"); t = await toast_until("reach the server", 25000); out["refresh_no_signal"] = t
         check("refresh_says_no_connection", "reach the server" in (t or ""), t)
         await pg.screenshot(path=str(SHOTS / "2_no_signal.png"))
@@ -201,7 +201,7 @@ async def run():
         await ctx.route(SITE + "**", live)
         await pg.goto(BASE + "icons/icon-192.png")
         await pg.evaluate("""() => { localStorage.clear(); return Promise.all(['sfc', 'sfc-native'].map(n => new Promise(r => { const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = () => r(); }))); }""")
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await ready()
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await ready()
         t = await toast_until("came back", 20000); out["comeback_toast"] = t
         await pg.wait_for_timeout(1500)
         marks = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]').map(m => m.name)")

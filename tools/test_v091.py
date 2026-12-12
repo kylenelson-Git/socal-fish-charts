@@ -46,7 +46,7 @@ async def run():
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs, rock_resp = [], []
         pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.on("response", lambda r: rock_resp.append((r.status, r.url)) if "/tiles/rock/" in r.url else None)
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(2000)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(2000)
         await pg.evaluate(VIEW % (32.75, -117.25, 12)); await pg.wait_for_timeout(3500)
         imgs = await pg.evaluate("[...document.querySelectorAll('.leaflet-depth-pane img')].filter(i => i.src.includes('/tiles/rock/12/') && i.complete && i.naturalWidth === 256).length")
         leg = await pg.evaluate("document.querySelector('#legend').textContent")

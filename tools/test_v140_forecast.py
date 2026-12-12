@@ -59,7 +59,7 @@ async def page(b, block=False, old=False):
             await route.fulfill(status=200, content_type="application/json", body=json.dumps(d))
         await ctx.route("**/data/curfc.json*", aged)
     pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-    await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(2500)
+    await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(2500)
     return ctx, pg, errs
 async def tap(pg, lat, lon, z=12):
     await pg.evaluate("document.querySelector('#sheet').dataset.state !== 'closed' && document.querySelector('#sheetClose').click()"); await pg.wait_for_timeout(200)
@@ -93,7 +93,7 @@ async def run():
         await pg.screenshot(path="/tmp/v140_fc_readout.png")
         # Today
         await pg.evaluate("document.querySelector('#readout').hidden || document.querySelector('#readout .x, #rdClose') && document.querySelector('#readout .x, #rdClose').click()")
-        await pg.click(".tabs [data-tab=today]"); await pg.wait_for_timeout(1200)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(1200)
         td = await pg.evaluate("(() => { const b = document.querySelector('#curNow .fcbox'); return b ? b.querySelectorAll('.fcc').length : (document.querySelector('#curNow') || {}).textContent; })()")
         check("today_strip", isinstance(td, int) and td >= 5, td)
         # the arrows, some hours ahead
@@ -115,7 +115,7 @@ async def run():
         await pg.click("#cpMini"); await pg.click("#cpAhead [data-ahead='0']"); await pg.wait_for_timeout(800)
         check("now_goes_back_to_the_radar", "forecast" not in await pg.evaluate("document.querySelector('#legend .lg.cur').textContent") and await pg.evaluate("document.querySelector('#cpAhead button.on').dataset.ahead") == "0", "")
         # a plan for tomorrow uses it
-        await pg.click(".tabs [data-tab=today]"); await pg.wait_for_timeout(600)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(600)
         await pg.evaluate("(() => { const b = [...document.querySelectorAll('#planDays button')][1]; if (b) b.click(); })()"); await pg.wait_for_timeout(600)
         await pg.evaluate("document.querySelector('#planGo').click()")
         try:

@@ -50,7 +50,7 @@ async def main():
             await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await pg.route("**/data/app.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(appjson)))
             await pg.add_init_script("localStorage.setItem('sfc.test', '1')")
-            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
+            await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
             v = await pg.evaluate("([la, lo]) => sfcT.num.tempF(la, lo)", [lat, lon]); await ctx.close(); return v
         a = await read(with15); ok('app shows 52.0 °F from the wide map', a is not None and abs(a - 52.0) < 0.08, a)
         o = await read(d); want = 55 + 0.1 * float(t8.reshape(g['ny'], g['nx'])[jj + 1, ii + 1]); ok('app still reads the old map when that is all the file has', o is not None and abs(o - want) < 0.011, (o, want))

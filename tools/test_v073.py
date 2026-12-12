@@ -41,7 +41,7 @@ async def run():
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         await pg.wait_for_timeout(1500)
         await pg.evaluate(VIEW % (32.85, -117.45, 10)); await pg.wait_for_timeout(3500)
 

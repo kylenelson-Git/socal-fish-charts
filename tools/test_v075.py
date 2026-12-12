@@ -39,9 +39,9 @@ async def run():
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         await pg.wait_for_timeout(2500)
-        await pg.click(".tabs [data-tab=today]"); await pg.wait_for_timeout(3000)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(3000)
         await pg.evaluate("document.querySelector('#sheet').dataset.state = 'full'"); await pg.wait_for_timeout(500)
 
         # the row: Today, the forecast days, then the calendar; tomorrow picked
@@ -79,7 +79,7 @@ async def run():
         check("then_back_to_now", (await pg.text_content("#wxLabel")).endswith("now"), await pg.text_content("#wxLabel"))
         # picked from another view, the morning waits for the next look at Wind
         await pg.click("#modes [data-mode=gray]"); await pg.wait_for_timeout(500)
-        await pg.click(".tabs [data-tab=today]"); await pg.wait_for_timeout(800)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(800)
         d2 = today + dt.timedelta(days=2)
         await pg.click(f"#planDays button[data-day='{d2.isoformat()}']"); await title_is(pg, f"{WK[d2.weekday()]} ")
         await pg.evaluate("document.querySelector('#sheetClose').click()"); await pg.wait_for_timeout(500)
@@ -89,7 +89,7 @@ async def run():
         await pg.click("#modes [data-mode=gray]"); await pg.wait_for_timeout(500)
 
         # a later date from the calendar: no weather promised, the rest still there, rules for that date
-        await pg.click(".tabs [data-tab=today]"); await pg.wait_for_timeout(800)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(800)
         await pg.select_option("#planFish", "Rockfish")
         far = dt.date(today.year + 1, 1, 5)
         await pg.evaluate(f"() => {{ const i = document.querySelector('#planDate'); i.value = '{far.isoformat()}'; i.dispatchEvent(new Event('change', {{ bubbles: true }})); }}")

@@ -59,7 +59,7 @@ async def phone(b, name, extra="", ua=None, sw=False):
     pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     return ctx, pg, errs
 async def ready(pg, url=None):
-    await pg.goto(url or BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
+    await pg.goto(url or BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
 close = "document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()"
 CHAT = """(() => { const c = document.querySelector('#crewCard'); return { kind: c.dataset.kind, hidden: c.hidden,
   msgs: [...c.querySelectorAll('#chList li[data-c]')].map(li => ({ who: li.querySelector('.chm b').textContent, when: li.querySelector('.chm small').textContent, x: li.querySelector('p').textContent,

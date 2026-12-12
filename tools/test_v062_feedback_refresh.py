@@ -39,7 +39,7 @@ async def run():
             await route.fulfill(status=200, content_type="application/json", body='{"success":true,"message":"Email sent"}',
                                 headers={"Access-Control-Allow-Origin": "*"})
         await pg.route("https://api.web3forms.com/**", w3f)
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(4500)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(4500)
         out["whats_new"] = await pg.evaluate("document.querySelector('#toast').hidden ? '' : document.querySelector('#toast').textContent")
         await pg.screenshot(path=f"{OUT}/1_header.png", clip={"x": 0, "y": 0, "width": 390, "height": 120})
         out["stamp_overflow"] = await pg.evaluate("(() => { const s = document.querySelector('#stamp'); return s.scrollWidth > s.clientWidth + 1; })()")
@@ -62,7 +62,7 @@ async def run():
         out["flushed"] = {"posts_added": len(posts) - n_before, "queue_left": await pg.evaluate("localStorage.getItem('sfc.fbQueue')"),
                           "msg": posts[-1].get("message") if len(posts) > n_before else None, "toast": await pg.text_content("#toast")}
         # ---------- 2. refresh ----------
-        await pg.click(".tabs [data-tab=today]"); await pg.wait_for_timeout(600)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(600)
         await pg.screenshot(path=f"{OUT}/3_today_head.png", clip={"x": 0, "y": 300, "width": 390, "height": 300})
         await pg.click("#p-today .refresh"); await pg.wait_for_timeout(300)
         out["refresh_spinning"] = await pg.evaluate("document.querySelector('#p-today .refresh').classList.contains('spin')")
@@ -75,14 +75,14 @@ async def run():
         out["catch_cond"] = await pg.evaluate("[...document.querySelectorAll('#lfCond dt')].map(dt => dt.textContent + ': ' + dt.nextElementSibling.textContent)")
         await pg.screenshot(path=f"{OUT}/4_catch_form.png")
         await pg.click("#lfSpecies button >> nth=0"); await pg.click("#lfSave"); await pg.wait_for_timeout(1500)
-        await pg.click(".tabs [data-tab=log]"); await pg.wait_for_timeout(800)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=log]').click()"); await pg.wait_for_timeout(800)
         out["log_line"] = await pg.evaluate("(document.querySelector('#p-log .le small') || {}).textContent")
         out["errors_with_key"] = errs[:8]
         await ctx.close()
         # ---------- 4. no key: share menu ----------
         ctx, pg, errs = await ctx_page(None)
         await pg.add_init_script("window.__shared = null; navigator.share = d => { window.__shared = d; return Promise.resolve(); };")
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(3500)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(3500)
         await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setCard [data-fb]"); await pg.wait_for_timeout(300)
         out["info_nokey"] = await pg.text_content("#fbInfo")
         await pg.fill("#fbText", "Tide was wrong at Oceanside"); await pg.click("#fbSend"); await pg.wait_for_timeout(600)

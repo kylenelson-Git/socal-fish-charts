@@ -259,7 +259,7 @@ with tempfile.TemporaryDirectory() as d:
             ctx.add_init_script("try { localStorage.setItem('sfc.test', '1'); } catch (e) {}")
             pg = ctx.new_page(); body = {"v": json.dumps(acc_json(40))}
             pg.route("**/data/accuracy.json", lambda route: route.fulfill(status=200, content_type="application/json", body=body["v"]) if body["v"] else route.fulfill(status=404, body="no"))
-            pg.goto(base); pg.wait_for_function("() => window.sfcT && sfcT.FC && sfcT.D")
+            pg.goto(base + "index.html#map"); pg.wait_for_function("() => window.sfcT && sfcT.FC && sfcT.D")
             pg.click("#btnSet"); pg.click("#setAcc"); pg.wait_for_function("() => !document.querySelector('#accCard').hidden && !/Loading/.test(document.querySelector('#accBody').textContent)")
             T, txt = tiles(pg), pg.inner_text("#accBody")
             check("page: opens from ⚙️ Settings and closes Settings", pg.is_hidden("#setCard") and pg.is_visible("#accCard"))
@@ -284,7 +284,7 @@ with tempfile.TemporaryDirectory() as d:
             body["v"] = None; pg.evaluate("() => sfcT.accOpen()"); pg.wait_for_timeout(500)
             check("page: once loaded, a later failed fetch keeps showing the last percentages", tiles(pg)[0][0] == "97%")
             pg2 = ctx.new_page(); pg2.route("**/data/accuracy.json", lambda route: route.fulfill(status=404, body="no"))
-            pg2.goto(base); pg2.wait_for_function("() => window.sfcT && sfcT.FC && sfcT.D")
+            pg2.goto(base + "index.html#map"); pg2.wait_for_function("() => window.sfcT && sfcT.FC && sfcT.D")
             pg2.evaluate("() => sfcT.accOpen()"); pg2.wait_for_function("() => !/Loading/.test(document.querySelector('#accBody').textContent)")
             T, t2 = tiles(pg2), pg2.inner_text("#accBody")
             check("page: no log file -> says so; the current's built-in percentage still shows", "isn’t available right now" in t2 and T[1][0] == "88%" and T[0][0] == "—", (t2[:200], T))

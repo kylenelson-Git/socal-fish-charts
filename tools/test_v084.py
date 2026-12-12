@@ -34,8 +34,8 @@ async def run():
         await ctx.route("**/app.js*", on)   # the anchor watch is on hold in the app (CFG.anchorWatch false): test it switched on
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1200)
-        await pg.click(".tabs [data-tab=today]"); await pg.wait_for_timeout(800)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1200)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(800)
         card = await pg.evaluate("({ sizes: [...document.querySelectorAll('#anFt button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')), go: document.querySelector('#anGo').textContent })")
         check("card", card["sizes"] == ["100 ft", "150 ft", "200 ft*", "300 ft", "400 ft"] and "Drop anchor here" in card["go"], card)
         await pg.click("#anFt [data-ft='150']"); await pg.click("#anGo"); await pg.wait_for_timeout(1500)

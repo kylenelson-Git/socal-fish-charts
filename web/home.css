@@ -1,0 +1,135 @@
+/* Home (spec: Home screen, approved by Kyle Dec 12; v0.29.0). The first screen of every fresh start, in the Pelagic colors of
+   board "A4 · Numbered"; the rest of the app keeps Day, Bright sun and Night (Kyle's choice A). Every class here starts with h
+   (or lives under #home, #ports), so nothing in app.css reaches in and nothing here reaches out. Off (CFG.home false), none of
+   this shows. */
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 500; font-display: swap; src: url('fonts/barlow-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/barlow-latin-600-normal.woff2') format('woff2'); }
+
+#home, #ports {
+  --hbg: #0A0B0C; --hpanel: #15171A; --hline: #33383F; --hink: #F4F4F1; --hink2: #C9CED5; --hink3: #B9BFC7;
+  --horange: #FF5A1F; --horange-ink: #FF6A1A; --hred: #FF4D4D; --hfocus: #FF6A1A;
+  --hhead: 'Oswald', 'Arial Narrow', sans-serif;
+  font-family: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-weight: 500;
+}
+#home[hidden], #ports[hidden] { display: none; }
+
+/* ---------- Home ---------- */
+#home { position: fixed; inset: 0; z-index: 5000; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  background: var(--hbg); color: var(--hink);
+  padding: calc(12px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) calc(24px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
+  display: flex; flex-direction: column; gap: 14px; }
+#home > * { flex-shrink: 0; max-width: 640px; width: 100%; margin: 0 auto; }
+.hhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.hname { margin: 0; display: flex; align-items: center; gap: 9px; flex: none; outline: none; }
+.hname .hbar { display: block; width: 5px; height: 40px; background: var(--horange); }
+.hname .hfull { display: flex; flex-direction: column; gap: 3px; font-family: var(--hhead); line-height: 1; }
+.hname .hfull b { font-size: 27px; font-weight: 700; letter-spacing: .02em; color: var(--hink); white-space: nowrap; }
+.hname .hfull small { font-size: 11px; font-weight: 600; letter-spacing: .5em; color: var(--horange-ink); white-space: nowrap; }
+
+/* chamfered corners, the board's look: an outer line-colored shape and the panel inside it, both clipped */
+.hchamf, .htile { --c: 8px; border: 0; padding: 1px; margin: 0; background: var(--hline); color: var(--hink); cursor: pointer; font: inherit;
+  clip-path: polygon(var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c)); }
+.hchamf > .hin, .htile > .hinner { display: flex; height: 100%; background: var(--hpanel); clip-path: inherit; }
+.hchamf:focus-visible, .htile:focus-visible, #ports button:focus-visible { outline: 3px solid var(--hfocus); outline-offset: 2px; }
+#portBtn { height: 44px; min-width: 44px; max-width: 56%; font-family: var(--hhead); }
+#portBtn .hin { align-items: center; gap: 6px; padding: 0 12px; font-size: 14px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+#portBtn .hpn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#portBtn svg { flex: none; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+#portBtn .hanchor { stroke: var(--horange-ink); stroke-width: 2.2; } #portBtn .hchev { stroke: var(--hink3); stroke-width: 2.4; }
+
+.htile { display: block; text-decoration: none; text-align: left; --c: 14px; }
+.htile.hbig { --c: 26px; height: 370px; clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)),
+  calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c)); }
+.htile.hbig > .hinner { position: relative; flex-direction: column; overflow: hidden; }
+#homePic { display: block; width: 100%; height: 226px; background: #1E2125; }
+.hchip { position: absolute; top: 16px; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; max-width: calc(100% - 44px);
+  font-family: var(--hhead); font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap;
+  --c: 7px; clip-path: polygon(var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c)); }
+.hchip[hidden] { display: none; }
+.hchip .ht { overflow: hidden; text-overflow: ellipsis; }
+.hchip.warn { left: 22px; background: var(--hred); color: var(--hbg); }          /* a warning or a storm: red, dark text (6:1) */
+.hchip.adv { left: 22px; background: var(--horange-ink); color: var(--hbg); }    /* an advisory, or an old chart: orange, dark text */
+.hchip.unchecked { left: 22px; background: rgba(10,11,12,.9); color: var(--hink); box-shadow: inset 0 0 0 2px var(--horange-ink); text-transform: none; letter-spacing: .02em; font-weight: 600; }
+.hchip.age { right: 22px; background: rgba(10,11,12,.88); color: var(--hink); font-weight: 600; }
+.hchip.age i { width: 7px; height: 7px; background: #3DDC84; } .hchip.age.old i { background: var(--horange-ink); }
+#warnChip:not([hidden]) ~ #ageChip { top: 52px; }   /* both: the time under the warning, so neither is cut short */
+.hbelow { display: flex; flex-direction: column; gap: 12px; flex: 1; padding: 12px 18px 16px; border-top: 1px solid var(--hline); }
+.htrow { display: flex; align-items: center; gap: 10px; }
+.htrow .hnum { font-family: var(--hhead); font-size: 34px; font-weight: 700; line-height: 1; color: var(--horange-ink); }
+.htrow .htname { font-family: var(--hhead); font-size: 25px; font-weight: 700; letter-spacing: .04em; line-height: 1; text-transform: uppercase; }
+.htrow .htsub { margin-left: auto; font-family: var(--hhead); font-size: 12.5px; font-weight: 600; letter-spacing: .1em; color: var(--hink3); text-transform: uppercase; white-space: nowrap; }
+.htrow svg { fill: none; stroke: var(--hink3); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.hcells { display: grid; grid-template-columns: auto 1px auto 1px auto 1px auto; justify-content: space-between; column-gap: 6px; }
+.hcells .hrule { background: var(--hline); }
+.hcells .hcell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.hcells .hlab { font-family: var(--hhead); font-size: 11px; font-weight: 600; letter-spacing: .12em; line-height: 1.2; color: var(--hink3); text-transform: uppercase; }
+.hcells .hval { font-family: var(--hhead); font-size: 18px; font-weight: 700; letter-spacing: .02em; line-height: 1.15; white-space: nowrap; }
+.hcells .hsub { font-size: 12px; font-weight: 500; line-height: 1.25; color: var(--hink3); white-space: nowrap; }
+.hcells .hsub.old { color: var(--horange-ink); }
+.hcells .hwait { grid-column: 1 / -1; font-size: 14px; color: var(--hink2); }
+@media (max-width: 380px) { .hcells .hval { font-size: 16px; } .hcells .hlab { letter-spacing: .08em; } .htrow .htsub { font-size: 11px; letter-spacing: .06em; } }
+
+.htiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 126px; gap: 12px; }
+.htiles .htile.wide { grid-column: 1 / -1; }
+.htiles .hinner { flex-direction: column; padding: 12px 14px 14px; }
+.htiles .htop { display: flex; align-items: flex-start; justify-content: space-between; }
+.htiles .hnum { font-family: var(--hhead); font-size: 30px; font-weight: 700; line-height: 1; color: var(--horange-ink); }
+.htiles svg { fill: none; stroke: var(--hink3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.htiles .htname { margin-top: auto; font-family: var(--hhead); font-size: 21px; font-weight: 700; letter-spacing: .05em; line-height: 1.1; text-transform: uppercase; }
+.htiles .htsub { margin-top: 4px; font-size: 13.5px; font-weight: 500; line-height: 1.35; color: var(--hink2);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }   /* two lines: a long message ends in … */
+.htiles .htsub:has(.hl) { display: block; }
+.htiles .htsub .hl { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* Plan's two facts, a line each */
+.htiles .htsub .hsep { display: none; }
+.htiles .hdot { margin-left: auto; margin-right: 8px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--horange-ink); color: var(--hbg); font: 700 13px/22px var(--hhead); text-align: center; }
+.hnote { margin: 0; font-size: 14px; line-height: 1.4; color: var(--hink2); }
+
+/* ---------- the port picker: the one-time question on a new phone, and the port button's ---------- */
+#ports { position: fixed; inset: 0; z-index: 5100; overflow-y: auto; overscroll-behavior: contain; background: var(--hbg); color: var(--hink);
+  padding: calc(16px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) calc(24px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px)); }
+#ports > * { max-width: 640px; margin-left: auto; margin-right: auto; }
+#ports .hphead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#ports h2 { outline: none; margin: 0; font-family: var(--hhead); font-size: 24px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+#ports p { margin: 8px auto 14px; font-size: 16px; line-height: 1.4; color: var(--hink2); }
+#portsClose { min-width: 44px; min-height: 44px; border: 1px solid var(--hline); border-radius: 6px; background: var(--hpanel); color: var(--hink); font-size: 26px; line-height: 1; }
+#portsClose[hidden] { display: none; }
+#portList { list-style: none; margin: 0 auto; padding: 0; display: grid; gap: 8px; }
+#portList button { width: 100%; min-height: 52px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; text-align: left;
+  border: 1px solid var(--hline); border-radius: 6px; background: var(--hpanel); color: var(--hink); font-family: var(--hhead); font-size: 17px; font-weight: 600;
+  letter-spacing: .05em; text-transform: uppercase; cursor: pointer; }
+#portList button small { font-family: inherit; font-size: 12px; letter-spacing: .1em; color: var(--hink3); }
+#portList button[aria-pressed="true"] { border-color: var(--horange); box-shadow: inset 4px 0 0 var(--horange); }
+#portList .hwait { font-size: 16px; color: var(--hink2); }
+
+/* ---------- the rest of the app with Home on (body.homeon) ---------- */
+/* the SD mark in the top bar is the Home button */
+button.pname { border: 0; padding: 0; margin: 0; background: none; color: inherit; font: inherit; min-height: 44px; }
+button.pname:disabled { cursor: default; opacity: 1; }
+body.homeon button.pname { cursor: pointer; }
+body.homeon button.pname:focus-visible { outline: 3px solid #FF6A1A; outline-offset: 2px; border-radius: 2px; }
+/* the map has no tab bar: the panel only opens for Layers (its button on the right) or a section (Plan, Log book, Groups) */
+body.homeon { --peek: 0px; }
+body.homeon #sheet[data-state="closed"] { transform: translateY(100%); visibility: hidden; }
+body.homeon .tabs button { display: none; }
+body.homeon[data-sec="plan"] .tabs [data-tab="today"], body.homeon[data-sec="plan"] .tabs [data-tab="spots"],
+body.homeon[data-sec="log"] .tabs [data-tab="marks"], body.homeon[data-sec="log"] .tabs [data-tab="log"] { display: block; }
+body.homeon:not([data-sec="plan"]):not([data-sec="log"]) .tabs { display: none; }
+#tools #btnLayers { display: none; }
+body.homeon #tools #btnLayers { display: grid; }
+#tools #btnLayers svg { fill: none; stroke-linejoin: round; }
+@media (min-width: 900px) {
+  body.homeon #sheet[data-state="closed"] { display: none; }
+}
+
+/* ---------- Plan: jump buttons that stay at the top of the panel, one for each part that has something to show ---------- */
+#planJump { position: sticky; top: -4px; z-index: 3; display: flex; gap: 6px; margin: 0 -14px; padding: 6px 14px; background: var(--panel);
+  overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; border-bottom: 1px solid var(--line); }
+#planJump::-webkit-scrollbar { display: none; }
+#planJump button { flex: none; min-height: 44px; min-width: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 22px; background: var(--chip); color: var(--ink);
+  font-size: 14px; font-weight: 600; white-space: nowrap; }
+#planJump button[hidden] { display: none; }
+#planJump button.on { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+
+/* over Home: a note, and the what's-new card (it tells an updating phone about Home) */
+body.homeon #toast { z-index: 5300; }
+body.homeon #newsCard { z-index: 5200; }

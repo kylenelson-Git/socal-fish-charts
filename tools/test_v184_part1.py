@@ -17,7 +17,7 @@ async def main():
             await pg.route("**/sw.js", lambda r: r.abort())
             await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await setup(pg)
-            await pg.goto(BASE + "index.html"); return pg, errs
+            await pg.goto(BASE + "index.html#map"); return pg, errs
         # 1. no water-colour data + saved Water color view
         async def no_chl(pg):
             async def strip(route):

@@ -65,8 +65,8 @@ async def run():
             pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
             pg.on("pageerror", lambda e: errs.append(str(e)))
             pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text and "blocked by CORS policy" not in m.text else None)   # (an outside service answering badly is not this app's error: NOAA's tide service did on Dec 9)
-            await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
-            await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(500)
+            await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+            await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(500)
             return ctx, pg, errs
         async def restore(pg, path):
             await pg.click("#btnSet"); await pg.wait_for_timeout(300)

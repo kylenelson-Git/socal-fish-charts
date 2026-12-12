@@ -1,6 +1,6 @@
 import asyncio
 from playwright.async_api import async_playwright
-URL = "http://127.0.0.1:8790/index.html"
+URL = "http://127.0.0.1:8790/index.html#map"
 VIEWS = [("gray_ptloma", "gray", None, 32.70, -117.275, 14), ("halibut_os", None, "halibut", 33.17, -117.39, 14), ("rock_box", None, "rockfish", 33.278, -117.575, 14), ("dark_ptloma", "dark", None, 32.70, -117.275, 14)]
 async def run():
     async with async_playwright() as p:

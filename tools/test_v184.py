@@ -8,8 +8,8 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(); pg = await b.new_page(viewport={'width':390,'height':844})
         await pg.route("**/sw.js", lambda r: r.abort())
-        await pg.goto(sys.argv[1]+"index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
-        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(500)
+        await pg.goto(sys.argv[1]+"index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(500)
         ranges = await pg.eval_on_selector_all("#planRange option", "o=>o.map(x=>x.value+':'+x.textContent)")
         ports = await pg.eval_on_selector_all("#port2 option", "o=>o.map(x=>x.value)")
         print('ranges', ranges)

@@ -49,7 +49,7 @@ async def new_page(p, routes=None):
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
     pg.on("request", lambda r: reqs.append(r.url))
-    await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(2500)
+    await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(2500)
     return b, pg, errs, reqs
 
 async def run():
@@ -107,7 +107,7 @@ async def run():
         await pg.screenshot(path="/tmp/v095_bait.png")
         # ----- currents below the surface -----
         await pg.evaluate(VIEW % (32.62, -117.45, 11)); await pg.wait_for_timeout(1500)
-        await pg.click(".tabs [data-tab=layers]"); await pg.wait_for_timeout(800)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(800)
         vis = await pg.evaluate("!document.querySelector('#curDepth').hidden && document.querySelectorAll('#curDepth button').length === 4")
         check("depth_picker_shown", vis)
         await pg.evaluate("document.querySelector('#curDepth [data-depth=\"100\"]').click()"); await pg.wait_for_timeout(2500)
@@ -124,7 +124,7 @@ async def run():
         check("readout_currents_below", re.search(r"50 ft .*100 ft .*200 ft", deep.replace("\n", " ")) and "model" in deep, deep)
         if await pg.evaluate("!!document.querySelector('#readout .pos .x')"): await pg.click("#readout .pos .x")
         # ----- swordfish: a preset, a plan fish and a log species -----
-        await pg.evaluate("document.querySelector('#sheet').dataset.state = 'half'"); await pg.click(".tabs [data-tab=layers]"); await pg.wait_for_timeout(600)
+        await pg.evaluate("document.querySelector('#sheet').dataset.state = 'half'"); await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(600)
         has_btn = await pg.evaluate("!!document.querySelector('[data-preset=\"swordfish\"]')")
         if has_btn: await pg.evaluate("document.querySelector('[data-preset=\"swordfish\"]').click()"); await pg.wait_for_timeout(1500)
         sw = await pg.evaluate("({ S: sfcT.S.preset, dMin: sfcT.S.dMin, dMax: sfcT.S.dMax, band: sfcT.S.dBand, tip: (document.querySelector('#tipText') || document.querySelector('.tip') || {}).textContent || document.body.innerText.match(/1,000.2,500 ft[^\\n]*/)?.[0] || '', fish: [...document.querySelectorAll('#planFish option')].map(o => o.value) })")
@@ -164,7 +164,7 @@ async def run():
         plan_fish = await pg.evaluate("[...document.querySelectorAll('#planFish option')].map(o => o.value)")
         check("new_fish_in_plan", all(n in plan_fish for n in names), [n for n in names if n not in plan_fish])
         # the plan says black sea bass can't be kept
-        await pg.click(".tabs [data-tab=today]"); await pg.wait_for_timeout(800)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(800)
         await pg.select_option("#planFish", "Black sea bass"); await pg.click("#planGo")
         for _ in range(100):
             t = await pg.evaluate("document.querySelector('#planOut').innerText")

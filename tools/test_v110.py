@@ -54,7 +54,7 @@ async def run():
         await ctx.route("**/data/landings.json*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(SAMPLE)))
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(ST))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.test', '1'); }}")
         pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
         await pg.wait_for_function("document.querySelectorAll('.landicon').length > 0", timeout=20000)
 
         # ---- the landings ----
@@ -76,7 +76,7 @@ async def run():
         await pg.select_option("#ldPort", "dp"); card3 = await pg.inner_text("#landCard")
         check("another_harbor", "Dana Point landings" in card3 and "Sum Fun" in card3, card3[:300])
         await pg.click("#landCard [data-lx]"); check("card_closes", await pg.evaluate("document.querySelector('#landCard').hidden"))
-        await pg.click('.tabs button[data-tab="today"]'); await pg.wait_for_timeout(800)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(800)
         box = await pg.inner_text("#landBox") if await pg.is_visible("#landBox") else ""
         check("today_box_home_port", "Point Loma" in box and "Yesterday" in box and "Every boat" in box, box[:400])
         check("today_box_around_the_bight", "Around the Bight" in box and "yellowtail" in box and "Long Beach" in box, box[:400])
@@ -98,7 +98,7 @@ async def run():
         es += [dict(id=f"b{i}", t=f"2026-11-1{i + 1}T15:00:00.000Z", lat=B[0] + i * .001, lon=B[1], species="Yellowtail", count=2, kept="kept", seen={"cur": other(nb["dir"])}, cond={"live": True}) for i in range(3)]
         es += [dict(id=f"c{i}", t=f"2026-11-2{i + 1}T15:00:00.000Z", lat=B[0], lon=B[1] + i * .001, obs=True, species="", count=0, seen={"cur": seen(nb["dir"])}, cond={"live": True}) for i in range(2)]
         await pg.evaluate("async es => { for (const e of es) await sfcT.DB.put(e); await sfcT.loadCatches(); }", es)
-        await pg.click('.tabs button[data-tab="log"]'); await pg.wait_for_function("document.querySelectorAll('#logSpots .sm').length === 2", timeout=10000)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=log]').click()"); await pg.wait_for_function("document.querySelectorAll('#logSpots .sm').length === 2", timeout=10000)
         sm = await pg.evaluate("[...document.querySelectorAll('#logSpots .sm')].map(li => [li.className, li.innerText])"); out["spot_match"] = [c for c, _ in sm]
         check("spot_on_todays_current_first", "sm-go" in sm[0][0] and "32°51" in sm[0][1], sm)
         check("spot_that_hates_it_last", "sm-no" in sm[1][0] and "no-bite stops here were too" in sm[1][1], sm[1][1][:300] if len(sm) > 1 else sm)
@@ -109,7 +109,7 @@ async def run():
         await pg.click("#lfClose")
 
         # ---- code groups ----
-        await pg.click('.tabs button[data-tab="marks"]'); await pg.wait_for_timeout(400)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(400)
         mine = await pg.evaluate("(document.querySelector('#crewSec h2') || {}).textContent || ''")
         lay = await pg.evaluate("document.querySelector('#lCrew').closest('label').textContent")
         check("code_groups_named", "Code groups" in mine and "Code group posts" in lay, [mine, lay])

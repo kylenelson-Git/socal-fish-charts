@@ -40,7 +40,7 @@ async def run():
         await fresh_data(ctx)   # the chart as if just built, so its line can be ticked
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         port = await pg.evaluate("fetch('data/spots.json').then(r => r.json()).then(d => d.ports[0])")
         MARKS[0]["lat"], MARKS[0]["lon"] = round(port["lat"] - .05, 4), round(port["lon"] - .05, 4)   # about 4 nm off the harbor
         await pg.evaluate(f"""async () => {{ localStorage.setItem('sfc.state', {json.dumps(json.dumps(STATE))}); localStorage.setItem('sfc.toneV', '1'); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9'));
@@ -48,7 +48,7 @@ async def run():
             await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; }}""")
         await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1500)
         check("service_worker_in_charge", await pg.evaluate("!!navigator.serviceWorker.controller"))
-        await pg.click(".tabs [data-tab=today]"); await pg.wait_for_timeout(1500)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(1500)
         LIST = "[...document.querySelectorAll('#boatList li')].map(l => l.innerText)"
         before = await pg.evaluate(LIST); btn0 = await pg.text_content("#boatGo")
         check("card_and_checklist", len(before) == 6 and "not saved yet" in before[0] and btn0 == "Save for offline", (before, btn0))

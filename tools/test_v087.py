@@ -36,11 +36,11 @@ async def run():
         for h in HOSTS: await ctx.route(f"https://{h}/**", tile)
         pg = await ctx.new_page(); pg.set_default_timeout(60000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         await pg.evaluate(f"""async () => {{ localStorage.setItem('sfc.state', {json.dumps(json.dumps(STATE))}); localStorage.setItem('sfc.toneV', '1'); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9'));
             localStorage.setItem('sfc.bkNudge', String(Date.now())); await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; }}""")
         await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1500)
-        await pg.click(".tabs [data-tab=today]"); await pg.wait_for_timeout(800)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(800)
         seen.clear()
         await pg.click("#wholeGo"); await pg.wait_for_timeout(500)
         t = await pg.text_content("#toast"); out["first_tap"] = t

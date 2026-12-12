@@ -52,7 +52,7 @@ from playwright.async_api import async_playwright
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(); pg = await b.new_page()
-        await pg.goto(sys.argv[1] + 'index.html')
+        await pg.goto(sys.argv[1] + 'index.html#map')
         online = await pg.evaluate('navigator.onLine')
         outside = await pg.evaluate("fetch('https://example.com/', {mode: 'no-cors'}).then(() => 'reached', () => 'refused')")
         local = await pg.evaluate("fetch('index.html').then(r => r.ok, () => false)")

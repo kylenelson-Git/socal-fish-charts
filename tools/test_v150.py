@@ -74,7 +74,7 @@ async def page(b, engine=True):
     elif not engine: await ctx.route("**/vendor/ocr/**", lambda r: r.fulfill(status=404, body="no"))
     pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.on("request", lambda r: sent.append((r.method, r.url, len(r.post_data or ""))) if r.method != "GET" or "data:image" in r.url else None)
-    await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
+    await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
     return ctx, pg, errs, sent
 async def shot_file(pg, style, rows, name):
     return {"name": name, "mimeType": "image/png", "buffer": base64.b64decode(await pg.evaluate(DRAW, [style, rows]))}
@@ -105,7 +105,7 @@ async def run():
         for label, method in (("packed", zipfile.ZIP_DEFLATED), ("stored", zipfile.ZIP_STORED)):
             k = await pg.evaluate("async b64 => { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return sfcT.unzipKml(u.buffer); }", base64.b64encode(kmz(method)).decode())
             check(f"kmz_{label}", k == KML, (k or "")[:80])
-        await pg.click(".tabs [data-tab=marks]"); await pg.wait_for_timeout(300)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(300)
         await pg.evaluate("document.querySelector('#mineAdd').click()"); await pg.wait_for_timeout(300)
         async with pg.expect_file_chooser() as fc: await pg.click("#asFile")
         await (await fc.value).set_files([{"name": "my places.kmz", "mimeType": "application/vnd.google-earth.kmz", "buffer": kmz(zipfile.ZIP_DEFLATED)}, {"name": "Saved Places.json", "mimeType": "application/json", "buffer": json.dumps(TAKEOUT).encode()}, {"name": "spots.csv", "mimeType": "text/csv", "buffer": CSV.encode()}])
@@ -122,7 +122,7 @@ async def run():
         back = await pg.evaluate("t => sfcT.parseTable(t).length", "\n".join(csv)); check("its_csv_reads_back", back == 6, back)
         await pg.evaluate("localStorage.setItem('sfc.marks', '[]')"); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
         # ----- screenshots -----
-        await pg.click(".tabs [data-tab=marks]"); await pg.wait_for_timeout(300)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(300)
         r = await read(pg, [await shot_file(pg, "light", ROWS_DM, "IMG_0001.PNG")])
         check("light_list_read", same(r["spots"], WANT) and not r["noOcr"], (r["spots"][:2], r["toast"], r["noOcr"]))
         check("listed_and_pinned_before_saving", len(r["list"]) == 7 and r["pins"] == 7 and r["check"] and "Found 7 spots" in r["found"] and "Box Canyon" in r["list"][0] and r["saved"] in (0, -1) and await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]').length") == 0, (r["list"][:2], r["pins"], r["check"], r["found"]))
@@ -130,7 +130,7 @@ async def run():
         await pg.click("#asAdd"); await pg.wait_for_timeout(800)
         sv = await pg.evaluate("({ n: JSON.parse(localStorage.getItem('sfc.marks') || '[]').length, card: document.querySelector('#addSpots').hidden, pins: document.querySelectorAll('.aspin').length, toast: document.querySelector('#toast').textContent })")
         check("add_saves_them", sv["n"] == 7 and sv["card"] and sv["pins"] == 0 and "from your screenshot" in sv["toast"], sv)
-        await pg.evaluate("localStorage.setItem('sfc.marks', '[]')"); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1000); await pg.click(".tabs [data-tab=marks]")
+        await pg.evaluate("localStorage.setItem('sfc.marks', '[]')"); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1000); await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()")
         r = await read(pg, [await shot_file(pg, "dark", ROWS_DM[:4], "dark1.png"), await shot_file(pg, "dark", ROWS_DM[4:], "dark2.png")])
         check("two_dark_screenshots_read", same(r["spots"], WANT), (r["spots"], r["toast"]))
         await pg.evaluate("document.querySelector('#asClose').click()")
@@ -142,7 +142,7 @@ async def run():
         check("pictures_never_leave_the_phone", not [x for x in sent if x[0] != "GET"], sent[:3])
         check("no_errors", not errs, errs[:3]); await ctx.close()
         # the reader missing: the card says how to do it by copy and paste
-        ctx, pg, errs, sent = await page(b, engine=False); await pg.click(".tabs [data-tab=marks]"); await pg.wait_for_timeout(300)
+        ctx, pg, errs, sent = await page(b, engine=False); await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(300)
         r = await read(pg, [await shot_file(pg, "light", ROWS_DM[:2], "a.png")], wait=30000)
         check("no_reader_explains_another_way", r["noOcr"] and not r["spots"] and not errs, (r, errs[:2])); await ctx.close()
         await b.close()

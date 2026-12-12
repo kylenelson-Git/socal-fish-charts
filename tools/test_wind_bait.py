@@ -33,7 +33,7 @@ async def run():
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
         pg.on("request", lambda r: reqs.append(r.url))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         await pg.evaluate("localStorage.setItem('sfc.bkNudge', String(Date.now()))")
         await pg.wait_for_timeout(1500)
         wind = json.loads(Path("web/data/wind.json").read_text())
@@ -116,7 +116,7 @@ async def run():
         check("layer_off_other_mode", px_off["sampled"] == 0 or px_off["painted"] == 0, px_off)
 
         # bait: Today tab for Point Loma (its barge first) and Oceanside (no report of its own); markers; the plan's bait line
-        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(500)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(500)
         await pg.select_option("#port2", label="Point Loma"); await pg.wait_for_timeout(500)
         bait = await pg.evaluate("""() => ({ hidden: document.querySelector('#baitBox').hidden, here: (document.querySelector('#baitList .bait.here') || {}).textContent || '',
             all: document.querySelector('#baitList').textContent, note: document.querySelector('#baitNote').textContent,

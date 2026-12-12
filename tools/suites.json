@@ -34,7 +34,8 @@
    "test_backup_roundtrip.py",
    "test_native_sim.py",
    "test_v230_chat.py",
-   "test_safety_net.py"
+   "test_safety_net.py",
+   "test_home.py"
   ],
   "server": [
    "test_crew_server.mjs"

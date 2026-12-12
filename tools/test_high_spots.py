@@ -17,8 +17,8 @@ async def run():
         ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
         pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.add_init_script("window.__hs = []; window.addEventListener('sfc-highspots', e => window.__hs.push(e.detail));")
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(3500)
-        await pg.click(".tabs [data-tab=layers]"); await pg.click("#presets [data-preset=rocks]"); await pg.wait_for_timeout(300)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(3500)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.click("#presets [data-preset=rocks]"); await pg.wait_for_timeout(300)
         await pg.click("#sheetClose"); await pg.wait_for_timeout(300)
         for name, la, lo, top in targets:
             row = {"spot": name, "expect_ft": top}

@@ -25,7 +25,7 @@ async def open_app(b, patch):
         await route.fulfill(response=r, body=json.dumps(d), headers={**r.headers, "content-type": "application/json"})
     await pg.route("**/data/app.json*", app_json)
     await pg.route("**/alerts/active**", lambda route: route.fulfill(status=200, content_type="application/geo+json", body='{"features": []}'))   # no weather warning in the header
-    await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+    await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
     await pg.wait_for_timeout(3000)
     return pg, errs
 

@@ -28,7 +28,7 @@ async def main():
         await pg.clock.set_fixed_time(datetime.datetime(2026, 7, 15, 16, 0, tzinfo=UTC))   # mid-July: everything here is in season
         await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
         await pg.add_init_script("localStorage.setItem('sfc.test', '1')")
-        await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
+        await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
         # 1. the distance from land: the app's against the second calculation at every public spot, and against places whose distance is known
         pts = [[s['lat'], s['lon']] for s in SPOTS['spots']] + [[32.70, -117.45], [33.34, -118.32], [32.85, -117.28]]
         got = await pg.evaluate("pts => pts.map(([la, lo]) => sfcT.plan.landDist(la, lo))", pts)
@@ -52,7 +52,7 @@ async def main():
         # 4. real plans from three harbors obey it
         ports = await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"); n_spots = 0
         want = [pt for pt in ports if any(w in pt[1] for w in ('Mission Bay', 'Dana', 'Long Beach', 'San Pedro', 'Oceanside'))][:3] or ports[:3]
-        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(400)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(400)
         for val, name in want:
             await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", val); await pg.wait_for_timeout(700)   # (the picker lives in Settings)
             for fish, rng in (('Bluefin tuna', '60'), ('Dorado', '40'), ('Calico bass', '25'), ('Halibut', '25'), ('Sand bass', '25'), ('Barracuda', '25'), ('Spotted bay bass', '15')):

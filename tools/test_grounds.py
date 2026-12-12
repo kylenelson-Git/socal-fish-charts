@@ -33,9 +33,9 @@ async def main():
             await pg.route("**/data/kelp.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(kelp(kelp_pts))))
             await pg.route("**/tiles/kelp/14/**", lambda r: r.fulfill(status=200, content_type='image/png', body=kelp_png(kelp_pts)) if pics else r.fulfill(status=404, body=''))
             await pg.add_init_script("localStorage.setItem('sfc.test', '1')")
-            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+            await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
             pg.ports = dict((t, v) for v, t in await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"))
-            await pg.click("[data-tab=today]"); await pg.wait_for_timeout(300); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
+            await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
             return pg
         async def plan(pg, port, fish, rng, calm=None):
             await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", pg.ports[port]); await pg.wait_for_timeout(600)
@@ -85,7 +85,7 @@ async def main():
         check('a harbor with no bay places says so instead of leaving the bay', B5 is None or all(False for _ in B5.get('spots', [])) or 'bay' in tb5.lower(), tb5[:200])
         await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(800)
         check('the switch is remembered', await pg.evaluate("document.querySelector('#planBay').checked") is True)
-        await pg.click("[data-tab=today]"); await pg.uncheck('#planBay'); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.uncheck('#planBay'); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
         A1, ta1 = await plan(pg, 'Mission Bay', 'best', '15')
         check('switch off: halibut leads with open-coast sand among its places again', A1 and not A1.get('bay') and A1['pick'] == 'Halibut' and 'Off Mission Beach' in names(A1), names(A1))
         check('no page errors', not pg.errs and not pn.errs, (pg.errs + pn.errs)[:2])

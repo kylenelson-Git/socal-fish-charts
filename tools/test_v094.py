@@ -65,7 +65,7 @@ async def run():
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(STATE))}); localStorage.setItem('sfc.toneV', '1'); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.tipsSeen', '1'); }}")
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1500)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1500)
         check("version", await pg.evaluate("[...document.querySelectorAll('*')].some(e => e.children.length === 0 && /0\\.9\\.([4-9]|\\d\\d)|0\\.(1\\d|[1-9]\\d)\\./.test(e.textContent))"))   # this release or a later one
 
         # ----- the slimmer closed panel -----
@@ -85,7 +85,7 @@ async def run():
         out["bars_gap_above_panel"] = bars
         check("bars_sit_just_above_the_panel", bars and all(0 <= v <= 12 for v in bars.values()), bars)
         # opening and closing still work
-        await pg.click(".tabs [data-tab=layers]"); await pg.wait_for_timeout(700); g2 = await pg.evaluate(G)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(700); g2 = await pg.evaluate(G)
         check("tab_opens_the_panel", g2["state"] != "closed" and g2["sheetTop"] < g["sheetTop"] - 200, g2)
         await pg.evaluate("document.querySelector('#sheet').dataset.state = 'closed'"); await pg.wait_for_timeout(600); g3 = await pg.evaluate(G)
         check("closes_back_to_60", abs(g3["vh"] - g3["sheetTop"] - 60) <= 1, g3)
@@ -108,7 +108,7 @@ async def run():
         if await pg.evaluate("!!document.querySelector('#readout .pos .x')"): await pg.click("#readout .pos .x")
 
         # ----- the plan says so when a spot is across the line -----
-        await pg.click(".tabs [data-tab=today]"); await pg.wait_for_timeout(1500)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(1500)
         await pg.evaluate("document.querySelector('#sheet').dataset.state = 'full'"); await pg.wait_for_timeout(500)
         await pg.click("#planTrip [data-trip=long]"); await pg.wait_for_timeout(600)
         fish = await pg.evaluate("[...document.querySelectorAll('#planFish option')].map(o => o.value)")

@@ -52,9 +52,9 @@ async def main():
             if land is not None: await pg.route("**/data/landings.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(land)))
             init = "localStorage.setItem('sfc.test', '1');" + ''.join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});" for k, v in (store or {}).items())
             await pg.add_init_script(init)
-            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+            await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
             pg.ports = dict((t, v) for v, t in await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"))
-            await pg.click("[data-tab=today]"); await pg.wait_for_timeout(300); await fix(pg)
+            await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300); await fix(pg)
             return pg
         async def plan(pg, port, fish, rng, calm=False):
             await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", pg.ports[port]); await pg.wait_for_timeout(600)
@@ -184,7 +184,7 @@ async def main():
         check('3 ft seas: a no-go for a small boat; 6 kn and 2 ft: a good day for it', S2 and S2['verdict']['cls'] == 'rough' and 'small boat' in S2['verdict']['txt'].lower() and S3 and S3['verdict']['cls'] == 'good', (S2 and S2['verdict'], S3 and S3['verdict']))
         await pb.reload(); await pb.wait_for_selector("body[data-ready='1']", timeout=60000); await pb.wait_for_timeout(800)
         check('the switch is remembered', await pb.evaluate("document.querySelector('#planSmall').checked") is True)
-        await pb.click("[data-tab=today]"); await pb.uncheck('#planSmall'); await fix(pb); S4, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'wave': 1.0})
+        await pb.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pb.uncheck('#planSmall'); await fix(pb); S4, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'wave': 1.0})
         check('switch off: 3 ft seas read as they did', S4 and S4['verdict']['cls'] == 'good', S4 and S4['verdict'])
         check('no page errors (headline, backups, small boat)', not py.errs and not pw.errs and not pk.errs and not pb.errs, (py.errs + pw.errs + pk.errs + pb.errs)[:2])
 

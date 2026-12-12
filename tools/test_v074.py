@@ -32,7 +32,7 @@ async def run():
             pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
             pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
             pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
-            await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+            await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
             await pg.wait_for_timeout(1500)
             return pg, errs
         pg, errs = await page({"width": 390, "height": 844})
@@ -51,7 +51,7 @@ async def run():
         check("tap_off", not s2["on"] and s2["tiles"] == 0 and s2["cur"] == "off" and "Current" not in s2["legend"] and "off" in s2["toast"], s2)
 
         # it comes back as the kind picked in Layers
-        await pg.click("#sheet .tabs [data-tab=layers]"); await pg.wait_for_timeout(400)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(400)
         await pg.evaluate("document.querySelector('#curMode [data-cur=day]').click()"); await pg.wait_for_timeout(600)
         await pg.evaluate("document.querySelector('#sheetClose').click()"); await pg.wait_for_timeout(500)
         d1 = await pg.evaluate(CUR)

@@ -31,7 +31,7 @@ async def phone(b, name, at):
     pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     return ctx, pg, errs
 async def ready(pg, url=None):
-    await pg.goto(url or BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
+    await pg.goto(url or BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
 close = "document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()"
 MARKS = "[...document.querySelectorAll('.livem')].map(m => ({ t: m.querySelector('span').textContent, arrow: !!m.querySelector('path'), rot: (m.querySelector('path') || { getAttribute: () => '' }).getAttribute('transform') || '', old: m.classList.contains('old') }))"
 LIVEBTN = "(() => { const b = document.querySelector('#btnLive'); return { hidden: b.hidden, live: b.classList.contains('live'), buddies: b.classList.contains('buddies'), n: b.querySelector('em').textContent, shown: getComputedStyle(b).display !== 'none' }; })()"
@@ -72,7 +72,7 @@ async def run():
         ro = await bp.evaluate("document.querySelector('#readout').textContent")
         check("tap_gives_readout_and_go_to", "📡 Kyle" in ro and "Dana Point boys" in ro and "Go to" in ro, ro[:300])
         await bp.click("#readout .x")
-        await bp.click(".tabs [data-tab=groups]"); await bp.wait_for_timeout(900)
+        await bp.evaluate("document.querySelector('.tabs [data-tab=groups]').click()"); await bp.wait_for_timeout(900)
         gl = await bp.evaluate("document.querySelector('#grpLiveBox').hidden ? '' : document.querySelector('#grpLive').textContent")
         check("groups_tab_lists_him_with_bearing", "Kyle" in gl and " nm at " in gl and "°T" in gl, gl)
         await bp.evaluate("document.querySelector('#sheetClose') && document.querySelector('#sheetClose').click()")

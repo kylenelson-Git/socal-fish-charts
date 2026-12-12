@@ -33,7 +33,7 @@ async def run():
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
         pg.on("request", lambda r: reqs.append(r.url))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         await pg.wait_for_timeout(1800)
 
         # first visit: quick tips, the new view buttons, the color default
@@ -49,7 +49,7 @@ async def run():
         await pg.evaluate("localStorage.setItem('sfc.bkNudge', String(Date.now()))")
         await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1800)
         check("tips_once", await pg.is_hidden("#tipsCard"))
-        await pg.click("#sheet .tabs [data-tab=layers]"); await pg.wait_for_timeout(400); await pg.click("#tipsOpen"); await pg.wait_for_timeout(400)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(400); await pg.click("#tipsOpen"); await pg.wait_for_timeout(400)
         check("tips_again_from_layers", await pg.is_visible("#tipsCard")); await pg.click("#tipsOk")
 
         # a line about the view the first time it's picked; the key folds and stays folded
@@ -107,7 +107,7 @@ async def run():
         cur = json.loads(Path("web/data/currents.json").read_text())
         model = next((g for g in cur["grids"] if g.get("model")), None)
         check("model_grid_in_data", model is not None and model.get("west") == -118.3)
-        await pg.click("#sheet .tabs [data-tab=layers]"); await pg.wait_for_timeout(300); await pg.click("#curMode [data-cur=now]"); await pg.click("#sheetClose"); await pg.wait_for_timeout(300)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(300); await pg.click("#curMode [data-cur=now]"); await pg.click("#sheetClose"); await pg.wait_for_timeout(300)
         leg = await pg.text_content("#legend")
         check("legend_says_model", "model" in leg, leg[-120:])
         await pg.evaluate(VIEW % (32.43, -119.12, 11)); await pg.wait_for_timeout(2500)
@@ -123,7 +123,7 @@ async def run():
         # an old phone on the gray default moves to color; dark gray stays
         for old, want in (("gray", "relief"), ("dark", "relief")):   # v0.9.7: everyone below 0.9.7 moves to Relief once
             c2 = await mk(); await c2.add_init_script("Object.defineProperty(navigator, 'webdriver', { get: () => false })"); await c2.add_init_script(f"if (!localStorage.getItem('sfc.ver')) {{ localStorage.setItem('sfc.ver', JSON.stringify('0.6.9')); localStorage.setItem('sfc.state', JSON.stringify({{ mode: 'gray', tone: '{old}' }})); }}")
-            p2 = await c2.new_page(); await p2.goto(BASE + "index.html", wait_until="domcontentloaded"); await p2.wait_for_selector("body[data-ready='1']", timeout=45000)
+            p2 = await c2.new_page(); await p2.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await p2.wait_for_selector("body[data-ready='1']", timeout=45000)
             t = json.loads(await p2.evaluate("localStorage.getItem('sfc.state')"))["tone"]
             check(f"tone_{old}_to_{want}", t == want, t)
             if old == "gray":

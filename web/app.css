@@ -842,6 +842,10 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .grphow { margin: 12px 0 4px; padding: 9px 11px; border-radius: 10px; background: var(--chip); font-size: 14px; line-height: 1.4; }
 #grpFeed li { cursor: default; } #grpFeed .cwt small button { border: 0; background: none; padding: 0; font: inherit; color: #1d6fe0; text-decoration: underline; }
 #crewList li { padding: 2px 0; } #crewList .cwrow { padding: 8px 0; }
+/* v0.29: each group's newest message under its name, and a Chat button beside it that opens the chat directly */
+#crewList li { display: flex; align-items: center; gap: 8px; } #crewList .cwrow { flex: 1; min-width: 0; }
+.cwrow .cwlast { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+#crewList .cwgo { flex: none; min-height: 44px; white-space: nowrap; }
 #cwWhich button { min-height: 38px; } #cwWhich button.on::before { content: '✓ '; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) #grpFeed .cwt small button { color: #7db5ff; } } :where(html.night) #grpFeed .cwt small button { color: #7db5ff; }
 /* the Groups tab's list of newest posts looks like a group's own list */

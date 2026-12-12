@@ -51,7 +51,7 @@ async def run():
         ka, kp, kerr = await phone(b); ba, bp, berr = await phone(b)
         # Kyle makes a crew
         await ready(kp, BASE + "index.html")
-        await kp.click(".tabs [data-tab=marks]"); await kp.wait_for_timeout(600)
+        await kp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await kp.wait_for_timeout(600)
         sec = await kp.evaluate("!document.querySelector('#crewSec').hidden")
         check("crews_section_in_mine", sec, sec)
         await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.wait_for_timeout(500)
@@ -88,7 +88,7 @@ async def run():
         check("bound_to_its_crew", other == "refused", other)
         # Kyle sees it
         await kp.evaluate("document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()")
-        await kp.click(".tabs [data-tab=marks]"); await kp.wait_for_timeout(300)
+        await kp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await kp.wait_for_timeout(300)
         await kp.evaluate("document.querySelector('#crewList [data-crew]').click()"); await kp.wait_for_timeout(1800)
         feed = await kp.evaluate("document.querySelector('.cwlist').innerText")
         check("kyle_reads_it", "Yellowtail ×3" in feed and "Bennett" in feed and "on the yoyo, 120 ft" in feed, feed[:200])
@@ -99,11 +99,11 @@ async def run():
         check("on_kyles_map", any("Bennett" in m and "🔥" in m for m in mk), mk)
         # Bennett deletes it; Kyle's list follows
         await bp.evaluate("document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()")
-        await bp.click(".tabs [data-tab=marks]"); await bp.wait_for_timeout(300)
+        await bp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await bp.wait_for_timeout(300)
         await bp.evaluate("document.querySelector('#crewList [data-crew]').click()"); await bp.wait_for_timeout(1500)
         await bp.click(".cwlist [data-del]"); await bp.click(".cwlist [data-del]"); await bp.wait_for_timeout(1200)
         check("deleted_on_server", len(posts_of(crew_id)) == 0, len(posts_of(crew_id)))
-        await kp.click(".tabs [data-tab=marks]"); await kp.wait_for_timeout(300)
+        await kp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await kp.wait_for_timeout(300)
         await kp.evaluate("document.querySelector('#crewList [data-crew]').click()"); await kp.wait_for_timeout(1800)
         feed2 = await kp.evaluate("document.querySelector('.cwlist').innerText")
         check("delete_reaches_kyle", "Yellowtail" not in feed2 and "No posts yet" in feed2, feed2[:160])

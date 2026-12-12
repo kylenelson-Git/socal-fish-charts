@@ -41,7 +41,7 @@ async def join(pg, url):
     await pg.evaluate("document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()")
 async def open_group(pg):   # Mine › Code groups › the first group; waits for its members
     await pg.evaluate("document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()")
-    await pg.click(".tabs [data-tab=marks]"); await pg.wait_for_timeout(300)
+    await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(300)
     await pg.evaluate("document.querySelector('#crewList [data-crew]') && document.querySelector('#crewList [data-crew]').click()")
     await pg.wait_for_timeout(1800)
 MEMBERS = "[...document.querySelectorAll('#cwMemList li[data-m]')].map(li => ({ t: li.querySelector('.cwmn').textContent.replace(/\s+/g, ' ').trim(), rm: !!li.querySelector('[data-rm]'), lead: !!li.querySelector('[data-handoff]') }))"
@@ -54,7 +54,7 @@ async def run():
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
         kp, kerr = await phone(b, "Kyle"); bp, berr = await phone(b, "Bennett"); pp, perr = await phone(b, "Pat"); sp, serr = await phone(b, "Sam")
         # Kyle makes the group and leads it
-        await ready(kp, BASE + "index.html"); await kp.click(".tabs [data-tab=marks]"); await kp.wait_for_timeout(300)
+        await ready(kp, BASE + "index.html"); await kp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await kp.wait_for_timeout(300)
         await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.fill("#cwName", "Dana Point boys"); await kp.click("#cwMake"); await kp.wait_for_timeout(2000)
         link1 = await kp.evaluate("document.querySelector('#cwLink').value"); d1 = link_of(link1)
         lead_txt = await kp.evaluate("document.querySelector('.cwlead') && !document.querySelector('.cwlead').hidden ? document.querySelector('.cwlead').textContent : ''")
@@ -83,13 +83,13 @@ async def run():
         check("new_link_joins", len(sc) == 1 and sc[0].get("mid"), sc)
         # Kyle's backup carries the group: a fresh phone restored from it is still in the group, still its leader, and not a second member
         await kp.evaluate("document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()")
-        await kp.click(".tabs [data-tab=marks]"); await kp.wait_for_timeout(300)
+        await kp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await kp.wait_for_timeout(300)
         await kp.click("#btnSet"); await kp.wait_for_timeout(300)
         async with kp.expect_download() as dl: await kp.click("#setBackup")
         import tempfile; f = pathlib.Path(tempfile.mkdtemp()) / "backup.json"; await (await dl.value).save_as(str(f)); bk = json.loads(f.read_text())
         g = (bk.get("groups") or [{}])[0]
         check("backup_holds_the_group", len(bk.get("groups") or []) == 1 and g.get("i") == d1["i"] and g.get("j") == d2["j"] and len(g.get("m", "")) == 43 and g.get("mid") and bk.get("me") == "Kyle", {k: (v if k in ("n", "own") else "…") for k, v in g.items()})
-        k2, k2err = await phone(b, ""); await ready(k2, BASE + "index.html"); await k2.click(".tabs [data-tab=marks]"); await k2.wait_for_timeout(300)
+        k2, k2err = await phone(b, ""); await ready(k2, BASE + "index.html"); await k2.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await k2.wait_for_timeout(300)
         await k2.click("#btnSet"); await k2.wait_for_timeout(300)
         async with k2.expect_file_chooser() as fc: await k2.click("#setRestore")
         await (await fc.value).set_files(str(f)); await k2.wait_for_timeout(2500)
