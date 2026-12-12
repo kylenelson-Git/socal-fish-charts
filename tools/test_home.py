@@ -6,7 +6,7 @@ tab bar and a Layers button; the SD mark and the back gesture go Home. Share lin
 app as in v0.28 (CFG.homeScreen = false), and each section's tile has its own switch (Bennett's rule).
 The deploy runs this on the minified build (daily.yml minifies before its gate), so nothing here may depend on app.js's exact text.
     python3 tools/run_gate.py --only test_home.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_home.py)"""
-import asyncio, base64, datetime, json, os, re, sys, time
+import asyncio, base64, datetime, json, os, re, sys, time, urllib.request
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('HOME_SHOTS', '/tmp/home-shots'); os.makedirs(OUT, exist_ok=True)
@@ -31,10 +31,12 @@ PLAN_TILE_OFF = (r"(homeTiles:\s*\{\s*groups:\s*" + ON + r",\s*plan:\s*)" + ON, 
 SMART_OFF = (r"homeSmart:\s*\{[^}]*\}", "homeSmart:{planOrder:false,chatFirst:false,tileNews:false}")
 def seed(**kv): return "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in kv.items())
 fails, passes = [], 0
+LOG = open(os.path.join(OUT, 'test_home.log'), 'w')   # every line, also where the gate's short summary doesn't reach (beside the screenshots)
+def say(line): print(line, flush=True); LOG.write(line + "\n"); LOG.flush()
 def check(name, ok, info=None):
     global passes
-    if ok: passes += 1; print(f"PASS {name}")
-    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str)[:600] if info is not None else ''}")
+    if ok: passes += 1; say(f"PASS {name}")
+    else: fails.append(name); say(f"FAIL {name}: {json.dumps(info, default=str)[:600] if info is not None else ''}")
 
 STATE = """(() => ({ sec: document.body.dataset.sec, home: !document.querySelector('#home').hidden, picker: !document.querySelector('#ports').hidden,
   hash: location.hash, sheet: document.querySelector('#sheet').dataset.state, card: !document.querySelector('#setCard').hidden,
@@ -45,7 +47,7 @@ STATE = """(() => ({ sec: document.body.dataset.sec, home: !document.querySelect
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(state=None, ver=None, alerts=NONE, path="index.html", vp=(390, 844), patch=None, extra=None, tides=None):
+        async def page(state=None, ver=None, alerts=NONE, path="index.html", vp=(390, 844), patch=None, extra=None, tides=None, aborts=(), ready=True, data=None, wait=900):
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True)
             init = "try { localStorage.setItem('sfc.test', '1');" + (f"localStorage.setItem('sfc.state', {json.dumps(json.dumps(state))});" if state else "") \
                 + (f"localStorage.setItem('sfc.ver', {json.dumps(json.dumps(ver))});" if ver else "") + (extra or "") + " } catch (e) {}"
@@ -57,6 +59,12 @@ async def main():
             await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(alerts)))
             if tides: await pg.route("https://api.tidesandcurrents.noaa.gov/**", lambda r: r.fulfill(status=200, content_type='application/json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(tides)))
+            for g in aborts: await pg.route(g, lambda r: r.abort())   # a file that doesn't load
+            if data:   # data/app.json as served, with a change (a fresher or older day)
+                async def changed(route):
+                    resp = await route.fetch(); body = json.loads(await resp.text()); data(body)
+                    await route.fulfill(response=resp, body=json.dumps(body))
+                await pg.route("**/data/app.json", changed)
             if patch:   # the switches: app.js as served, with one value changed. The deploy's gate runs on the minified build
                 # (true is !0 there, with no spaces), so each switch is found by a pattern that reads both, never by exact text.
                 async def served(route):
@@ -66,7 +74,9 @@ async def main():
                         if n != 1: errs.append(f"switch not found in app.js as served: {pat}")   # fails the block's no_page_errors check
                     await route.fulfill(response=resp, body=body)
                 await pg.route("**/app.js", served)
-            await pg.goto(BASE + path, wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(900)
+            await pg.goto(BASE + path, wait_until="domcontentloaded")
+            if ready: await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+            await pg.wait_for_timeout(wait)
             return ctx, pg, errs
         st = lambda pg: pg.evaluate(STATE)
         TILE = """(id => { const t = document.querySelector(`#tiles [data-go="${id}"]`); return { sub: t.querySelector('.htsub').textContent, dot: (t.querySelector('.hdot') || {}).textContent || '' }; })"""
@@ -96,7 +106,11 @@ async def main():
         check("the_one_line_reads_the_buoys_and_current_outside_the_harbor_and_never_says_go_or_safe", bool(re.match(r"^At Mission Bay: .*", h["line"] or ""))
               and all(v and v != "—" for v in h["vals"]) and not re.search(r"\b(go|safe)\b", (h["line"] or "") + " " + h["text"], re.I), {"line": h["line"], "vals": h["vals"]})
         check("a_gale_warning_offshore_shows_as_a_red_chip", h["chip"] == "GALE WARNING OFFSHORE" and h["chipBg"] == "rgb(255, 77, 77)", {"chip": h["chip"], "bg": h["chipBg"]})
-        check("the_picture_shows_temperatures_and_says_how_old_they_are", h["pic"] > 0.3 and bool(re.match(r"^TEMPS (\w{3} )?\d{1,2}:\d{2} [AP]M$", h["age"] or "")), {"pic": h["pic"], "age": h["age"]})
+        # v0.29.1 (review): the chip says what the top bar's stamp says of the temperatures (the sharp satellite day, Dec 9 in the pinned
+        # data, two days before its clock), and it's orange because that day is before yesterday
+        agec = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return { old: c.classList.contains('old'), bg: getComputedStyle(c).backgroundColor }; })()")
+        check("the_picture_shows_temperatures_and_its_chip_says_the_temps_day", h["pic"] > 0.3 and h["age"] == "TEMPS DEC 9", {"pic": h["pic"], "age": h["age"]})
+        check("temps_from_before_yesterday_make_the_chip_orange", agec == {"old": True, "bg": "rgb(255, 106, 26)"}, agec)
         check("home_is_near_black_up_to_the_status_bar", h["theme"] == "#0A0B0C", h["theme"])
         INERT = "Object.fromEntries(['top', 'map', 'modes', 'tools', 'sheet', 'home'].map(i => [i, !!document.getElementById(i).inert]))"
         under = await pg.evaluate(INERT)
@@ -108,7 +122,8 @@ async def main():
         today = await pg.evaluate("[...document.querySelectorAll('#nowFacts dd strong')].map(x => x.textContent)")
         wind = [v for v in h["vals"] if v.endswith(" KN") or v == "CALM"]
         kn = re.search(r"(\d+) KN", wind[0]).group(1) if wind and wind[0] != "CALM" else None
-        check("home_agrees_with_plans_today", kn is None or any(t.startswith(f"{kn} kn") for t in today), {"home": h["vals"], "today": today})
+        # (the pinned data has wind at Mission Bay: a missing wind reading can't pass this)
+        check("home_agrees_with_plans_today", kn is not None and any(t.startswith(f"{kn} kn") for t in today), {"home": h["vals"], "today": today})
         # Home's tap targets and text sizes
         sz = await pg.evaluate("""[...document.querySelectorAll('#home button, #home a')].map(e => { const r = e.getBoundingClientRect(); return [e.id || e.className, Math.round(r.width), Math.round(r.height)]; })""")
         check("home_tap_targets_are_44_px_or_more", all(w >= 44 and hh >= 44 for _, w, hh in sz), sz)
@@ -209,9 +224,13 @@ async def main():
         await ctx.close()
         link = "index.html#spots=" + __import__('base64').urlsafe_b64encode(json.dumps({"s": [["Test reef", 32.70123, -117.30123, "pin", ""]]}).encode()).decode().rstrip("=")
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", path=link)
-        s = await st(pg); card = await pg.evaluate("!document.querySelector('#shareIn').hidden")
+        s = await st(pg); card = await pg.evaluate("(() => { const c = document.querySelector('#shareIn'), r = c.getBoundingClientRect(); return !c.hidden && !c.inert && document.elementFromPoint(r.left + r.width / 2, r.top + 20).closest('#shareIn') !== null; })()")
         check("a_share_link_opens_the_map_and_its_card_not_home", not s["home"] and s["sec"] == "map" and card, {"s": s, "card": card})
-        await pg.click('#siNo'); await pg.click('#brandHome'); await pg.wait_for_timeout(400)
+        await pg.go_back(); await pg.wait_for_timeout(500); sb = await st(pg); url = pg.url
+        check("a_share_link_opened_cold_has_home_one_step_back", sb["home"] and sb["sec"] == "home" and url.startswith(BASE), {"sb": sb, "url": url})
+        await pg.go_forward(); await pg.wait_for_timeout(500)
+        if not await pg.evaluate("document.querySelector('#shareIn').hidden"): await pg.click('#siNo')
+        await pg.click('#brandHome'); await pg.wait_for_timeout(400)
         await pg.evaluate(f"location.hash = {json.dumps(link.split('index.html')[1])}"); await pg.wait_for_timeout(700)
         s = await st(pg); card = await pg.evaluate("!document.querySelector('#shareIn').hidden")
         await pg.go_back(); await pg.wait_for_timeout(400); sb = await st(pg)
@@ -347,8 +366,200 @@ async def main():
         check("no_page_errors_settings", not errs, errs)
         await ctx.close()
 
+        # ---- 14. v0.29.1, after the red-team review
+        VIS = """(sel => { const c = document.querySelector(sel); if (!c || c.hidden) return false; const r = c.getBoundingClientRect(); let inert = false;
+          for (let e = c; e; e = e.parentElement) if (e.inert) inert = true;
+          const hit = document.elementFromPoint(r.left + Math.min(r.width / 2, 60), r.top + Math.min(r.height / 2, 30)); return !inert && !!hit && !!hit.closest(sel); })"""
+        NOINERT = "[...document.querySelectorAll('body *')].filter(e => e.inert).map(e => e.id || e.className)"
+        # when the chat's unread mark is cleared (sfc.chatSeen is written), was the chat already on screen, Home out of the way?
+        SPY = """(() => { const set = Storage.prototype.setItem; window.__seen = [];
+          Storage.prototype.setItem = function (k, v) { if (k === 'sfc.chatSeen' && document.body) window.__seen.push({ home: !document.getElementById('home').hidden, sec: document.body.dataset.sec || '' }); return set.call(this, k, v); }; })();"""
+        SW_OPEN = "(h => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { sfc: 'open', url: location.origin + location.pathname + h } })))"
+        BITE = {"id": "p1", "ts": MS - 50 * 60000, "by": "Max", "t": "bite", "sp": "Yellowtail", "c": 4, "la": 32.70123, "lo": -117.30123}
+        # a notification tapped while Home is up (sw.js posts { sfc: 'open', url }): the chat opens where it can be seen, and only then counts as read
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=one + SPY)
+        t0 = await pg.evaluate(TILE + "('groups')")
+        await pg.evaluate(SW_OPEN + f"('#chat={G1}')"); await pg.wait_for_timeout(900)
+        s, c, seen = await st(pg), await pg.evaluate(CARD), await pg.evaluate("window.__seen")
+        vis = await pg.evaluate(VIS + "('#crewCard')")
+        check("a_notification_tapped_on_home_opens_the_chat_in_groups_where_it_shows", t0["dot"] == "2" and s["sec"] == "groups" and not s["home"] and c["open"] and c["kind"] == "chat" and vis, {"t0": t0, "s": s, "c": c, "vis": vis})
+        check("and_its_messages_count_as_read_only_once_it_shows", len(seen) > 0 and all(not x["home"] and x["sec"] == "groups" for x in seen), seen)
+        await pg.go_back(); await pg.wait_for_timeout(500); s, c = await st(pg), await pg.evaluate(CARD)
+        t1 = await pg.evaluate(TILE + "('groups')")
+        check("back_from_it_is_home_with_the_count_cleared", s["home"] and not c["open"] and t1["dot"] == "", {"s": s, "c": c, "t1": t1})
+        check("no_page_errors_notification", not errs, errs)
+        await ctx.close()
+        # a hot bite's notification tapped while Home is up: the map, with the bite's card
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=one + seed(crewPosts={G1: [BITE]}))
+        await pg.evaluate(SW_OPEN + f"('#bite={G1}:p1')"); await pg.wait_for_timeout(1500)
+        s, vis = await st(pg), await pg.evaluate(VIS + "('#readout')")
+        txt = await pg.evaluate("document.querySelector('#readout').innerText")
+        check("a_hot_bite_tapped_on_home_shows_on_the_map_where_it_can_be_seen", s["sec"] == "map" and not s["home"] and vis and "Yellowtail" in txt, {"s": s, "vis": vis, "txt": txt[:200]})
+        await pg.go_back(); await pg.wait_for_timeout(500)
+        check("and_back_is_home", (await st(pg))["home"])
+        # the safety net: anything else that opens a card while Home is up brings it into view (the first-visit tips wait for the map)
+        await pg.evaluate("document.querySelector('#tipsCard').hidden = false"); await pg.wait_for_timeout(300); s1 = await st(pg)
+        await pg.evaluate("document.querySelector('#tipsCard').hidden = true; document.querySelector('#landCard').hidden = false"); await pg.wait_for_timeout(400)
+        s2, vis = await st(pg), await pg.evaluate(VIS + "('#landCard')")
+        check("a_card_opened_any_other_way_while_home_is_up_brings_the_map_with_it", s1["home"] and s1["sec"] == "home" and s2["sec"] == "map" and not s2["home"] and vis, {"s1": s1, "s2": s2, "vis": vis})
+        await pg.evaluate("document.querySelector('#landCard').hidden = true"); await pg.click('#brandHome'); await pg.wait_for_timeout(400)
+        await pg.evaluate("document.querySelector('#crewCard').hidden = false"); await pg.wait_for_timeout(400)
+        s3 = await st(pg)
+        check("and_a_group_card_brings_groups", s3["sec"] == "groups" and not s3["home"] and await pg.evaluate(VIS + "('#crewCard')"), s3)
+        check("no_page_errors_safety_net", not errs, errs)
+        await ctx.close()
+        # the first-visit tips: about the map, so they wait, unseen, until the map is first opened
+        ctx, pg, errs = await page(state={"port": 2}, extra="Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });" + seed(portSet=1), wait=2000)
+        s, tips = await st(pg), await pg.evaluate("(() => { const c = document.querySelector('#tipsCard'), r = c.getBoundingClientRect(); return { open: !c.hidden, seen: !c.hidden && document.elementFromPoint(r.left + r.width / 2, r.top + 20).closest('#tipsCard') !== null }; })()")
+        await pg.click('#mapTile'); await pg.wait_for_timeout(500)
+        tv = await pg.evaluate(VIS + "('#tipsCard')")
+        check("the_first_visit_tips_wait_under_home_until_the_map_opens", s["home"] and tips == {"open": True, "seen": False} and tv, {"s": s, "tips": tips, "then": tv})
+        tipstxt = await pg.evaluate("document.querySelector('#tipsCard').innerText")
+        check("the_tips_say_where_things_are_now", "bottom tabs" not in tipstxt and "Plan" in tipstxt and "Layers" in tipstxt, tipstxt)
+        await ctx.close()
+
+        # cold notification link (#chat=): Home is put under it, the chat opens where it can be seen, and back reaches Home
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=one, path=f"index.html#chat={G1}", wait=2600)
+        s, c, vis = await st(pg), await pg.evaluate(CARD), await pg.evaluate(VIS + "('#crewCard')")
+        check("a_notification_opened_cold_opens_its_chat_where_it_shows", not s["home"] and s["sec"] in ("groups", "map") and c["open"] and c["kind"] == "chat" and vis, {"s": s, "c": c, "vis": vis})
+        steps = []
+        for _ in range(3):
+            await pg.go_back(); await pg.wait_for_timeout(500); x = await st(pg); steps.append(x)
+            if x["home"]: break
+        check("and_back_reaches_home_in_the_app", steps[-1]["home"] and pg.url.startswith(BASE), {"steps": steps, "url": pg.url})
+        check("no_page_errors_cold_chat", not errs, errs)
+        await ctx.close()
+
+        # Bennett's rule: a broken picture is an empty picture, nothing more
+        BADPIC = "(() => { const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (...a) { if (this.id === 'homePic') throw new Error('test: no canvas'); return g.apply(this, a); }; })();"
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=BADPIC)
+        h = await pg.evaluate("({ tiles: document.querySelectorAll('#tiles .htile').length, cells: document.querySelectorAll('#line .hcell').length, port: document.querySelector('#portBtn .hpn').textContent, scale: !document.querySelector('#picScale').hidden })")
+        await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(500); s1 = await st(pg); in1 = await pg.evaluate(NOINERT)
+        await pg.go_back(); await pg.wait_for_timeout(400); s2 = await st(pg)
+        check("a_picture_that_cant_be_drawn_leaves_home_working", h == {"tiles": 4, "cells": 4, "port": "Mission Bay", "scale": False} and s1["sec"] == "plan" and in1 == [] and s2["home"] and not errs, {"h": h, "s1": s1, "inert": in1, "s2": s2, "errs": errs})
+        await ctx.close()
+
+        # Bennett's rule: if Home's router fails, the app is the v0.28 app, every control in reach
+        FAILS = """(() => { for (const k of ['pushState', 'replaceState']) { const f = History.prototype[k];
+          History.prototype[k] = function (...a) { if (window.__fail === k || (localStorage.getItem('sfc.test.fail') === k)) throw new DOMException('test: refused', 'SecurityError'); return f.apply(this, a); }; } })();"""
+        async def v028(pg, name):
+            r = await pg.evaluate("""(() => { const b = document.querySelector('#brandHome'), body = document.body;
+              const ctl = [...document.querySelectorAll('#top button, #tools button, #modes button, .tabs button')].filter(e => e.offsetParent !== null && !e.hidden)
+                .filter(e => { const r = e.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !(h && (h === e || e.contains(h))); }).map(e => e.id || e.dataset.tab || e.className);
+              return { home: !document.querySelector('#home').hidden, ports: !document.querySelector('#ports').hidden, homeon: body.classList.contains('homeon'), sec: body.dataset.sec || null,
+                inert: [...document.querySelectorAll('body, body *')].filter(e => e.inert).map(e => e.id || e.className), brand: [b.disabled, b.getAttribute('aria-label')], hook: window.sfcHome || null, covered: ctl }; })()""")
+            s = await st(pg)
+            await pg.click('#btnSet'); await pg.wait_for_timeout(300); a = await pg.evaluate("!document.querySelector('#setCard').hidden")
+            await pg.click('#setClose'); await pg.wait_for_timeout(300); b2 = await pg.evaluate("document.querySelector('#setCard').hidden")
+            await pg.click('.tabs [data-tab="today"]'); await pg.wait_for_timeout(400); s2 = await st(pg)
+            await pg.evaluate("dispatchEvent(new PopStateEvent('popstate', { state: { sfc: 'home', d: 0 } })); dispatchEvent(new HashChangeEvent('hashchange', { newURL: location.href }))"); await pg.wait_for_timeout(300); s3 = await st(pg)   # Home's listeners are gone
+            check(name, not r["home"] and not r["ports"] and not r["homeon"] and r["sec"] is None and r["inert"] == [] and r["brand"] == [True, "Saltwater Dashboard"] and r["hook"] is None and r["covered"] == []
+                  and "layers" in s["tabs"] and "today" in s["tabs"] and a and b2 and s2["panel"] == ["p-today"] and s2["sheet"] != "closed" and not s3["home"], {"r": r, "s": s, "settings": [a, b2], "s2": s2, "s3": s3})
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=FAILS)
+        await pg.evaluate("window.__fail = 'pushState'"); await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(500)
+        await pg.evaluate("window.__fail = null")
+        await v028(pg, "if_homes_router_fails_the_app_falls_back_to_the_map_and_its_tab_bar")
+        check("no_page_errors_router_fails", not errs, errs)
+        await ctx.close()
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=FAILS + "localStorage.setItem('sfc.test.fail', 'replaceState');")
+        await v028(pg, "if_home_fails_as_it_starts_the_app_is_the_v028_app")
+        await ctx.close()
+
+        # today's data doesn't load: Home says so, keeps the harbor's name, and Try again does
+        for f, extra, want in (("app.json", seed(homePortName="Mission Bay"), "Mission Bay"), ("spots.json", "", "Home port")):
+            ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=extra, aborts=[f"**/data/{f}"], ready=False, wait=0)
+            await pg.wait_for_selector('#line .hfail', timeout=60000); await pg.wait_for_timeout(400)
+            h = await pg.evaluate("({ line: document.querySelector('#line .hfail').textContent, again: (b => !!b && !b.hidden && b.offsetHeight >= 44)(document.querySelector('#homeRetry')), port: document.querySelector('#portBtn .hpn').textContent })")
+            await pg.click('#portBtn'); await pg.wait_for_timeout(300); picker = await pg.evaluate("!document.querySelector('#ports').hidden")
+            check(f"if_{f.replace('.', '_')}_doesnt_load_home_says_so_plainly", h["line"] == "Couldn’t load today’s data. The map still works." and h["again"] and h["port"] == want and not picker, {"h": h, "picker": picker})
+            await pg.unroute(f"**/data/{f}"); await pg.click('#homeRetry')
+            await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(800)
+            h2 = await pg.evaluate("({ cells: document.querySelectorAll('#line .hcell').length, port: document.querySelector('#portBtn .hpn').textContent, kept: JSON.parse(localStorage.getItem('sfc.homePortName')) })")
+            check(f"and_try_again_brings_it_in_{f.replace('.', '_')}", h2 == {"cells": 4, "port": "Mission Bay", "kept": "Mission Bay"}, h2)
+            await ctx.close()
+
+        # the picture: sharp on a phone, a scale on it, colors fit the way the Temps map fits them, and nothing on the harbor's dot
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0")
+        pic = await pg.evaluate("""(() => { const c = document.querySelector('#homePic'), sc = document.querySelector('#picScale'), cs = getComputedStyle(sc);
+          return { w: c.width, cw: c.clientWidth, h: c.height, ch: c.clientHeight, calls: sfcT.home.picCalls, range: sfcT.home.picRange, scale: !sc.hidden && sc.offsetWidth > 60,
+            lo: sc.querySelector('.hslo').textContent, hi: sc.querySelector('.hshi').textContent, label: c.getAttribute('aria-label'), ink: getComputedStyle(sc.querySelector('.hslo')).color, bg: cs.backgroundColor }; })()""")
+        lo, hi = pic["range"] or [0, 0]
+        stamp = await pg.evaluate("[document.querySelector('#stamp').textContent, document.querySelector('#ageChip').innerText.trim()]")   # (no warning here, so the stamp shows its temps part)
+        check("the_chip_says_what_the_stamp_says_of_the_temps", stamp[0].startswith("Temps Dec 9 ·") and stamp[1] == "TEMPS DEC 9", stamp)
+        check("the_picture_is_drawn_at_the_phones_pixels_with_few_temperature_reads", pic["w"] == pic["cw"] * 2 and pic["h"] == pic["ch"] * 2 and 0 < pic["calls"] < 12000, pic)
+        check("its_colors_are_fit_like_the_temps_maps_and_a_scale_says_the_ends", pic["scale"] and hi - lo >= 2
+              and pic["lo"] == f"{lo:.1f}°F" and pic["hi"] == f"{hi:.1f}°F" and pic["label"] == f"Water temperatures around Mission Bay, {lo:.1f} to {hi:.1f}°F" and pic["ink"] == "rgb(244, 244, 241)", pic)
+        await ctx.close()
+        DOT = """(() => { const c = document.querySelector('#homePic'), r = c.getBoundingClientRect(), [x, y] = (c.dataset.dot || '').split(',').map(Number), R = 6 + 1.25 + 2, out = [];
+          const items = ['#warnChip', '#ageChip', '#picScale'].map(s => document.querySelector(s)).filter(e => !e.hidden).map(e => [e.id, e.getBoundingClientRect()]);
+          for (const [id, b] of items) { const nx = Math.max(b.left, Math.min(r.left + x, b.right)), ny = Math.max(b.top, Math.min(r.top + y, b.bottom));
+            if (Math.hypot(nx - r.left - x, ny - r.top - y) < R) out.push(id + ' covers the dot');
+            if (b.left < r.left || b.right > r.right || b.top < r.top || b.bottom > r.bottom) out.push(id + ' runs off the picture'); }
+          for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) { const a = items[i][1], b = items[j][1];
+            if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) out.push(items[i][0] + ' on ' + items[j][0]); }
+          return { port: document.querySelector('#portBtn .hpn').textContent, dot: Number.isFinite(x) && Number.isFinite(y), warn: !document.querySelector('#warnChip').hidden, out }; })()"""
+        ALL = {"features": [{"properties": {**GALE["features"][0]["properties"], "geocode": {"UGC": [f"PZZ{n}" for n in range(600, 800)]}}}]}
+        bad = []; warned = 0
+        for vp, alerts in (((375, 667), ALL), ((375, 667), NONE), ((390, 844), ALL)):
+            ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", vp=vp, alerts=alerts)
+            for i in range(13):
+                await pg.evaluate(f"(() => {{ const s = document.querySelector('#port'); s.value = '{i}'; s.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()"); await pg.wait_for_timeout(350)
+                d = await pg.evaluate(DOT); warned += d["warn"]
+                if not d["dot"] or d["out"]: bad.append([vp, alerts is ALL, d])
+                if vp == (375, 667) and alerts is ALL and d["port"] == "Dana Point Harbor": await pg.screenshot(path=f"{OUT}/home-dana-point-warning-se.png")
+            await ctx.close()
+        check("nothing_on_the_picture_covers_the_harbors_dot_at_any_of_the_13_harbors", not bad and warned >= 20, {"bad": bad, "warned": warned})
+
+        # temperatures from yesterday aren't old; the satellite stand-in for the water says its day too
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", data=lambda d: d["stats"].update(fromSharp="2026-12-10"))
+        a = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return [c.innerText.trim(), c.classList.contains('old'), document.querySelector('#stamp').textContent]; })()")
+        check("yesterdays_temps_are_not_old", a[0] == "TEMPS DEC 10" and not a[1] and a[2].startswith("Temps Dec 10 ·"), a)
+        await ctx.close()
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", aborts=["**/data/now.json"])
+        w = await pg.evaluate("(() => { const c = [...document.querySelectorAll('#line .hcell')].find(x => x.querySelector('.hlab').textContent === 'Water'); const s = c.querySelector('.hsub'); return [s.textContent, s.classList.contains('old')]; })()")
+        check("the_satellite_water_reading_names_its_day_and_is_old_when_the_temps_are", w == ["Satellite, Dec 9", True], w)
+        await ctx.close()
+
+        # the newest message's words on Home: their own switch in Settings › Code groups, there with notifications off
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=one)
+        t1 = await pg.evaluate(TILE + "('groups')")
+        await pg.click('#tiles [data-go="settings"]'); await pg.wait_for_timeout(400)
+        row = await pg.evaluate("(() => { const b = document.querySelector('#setHomeWords'); return b && b.offsetParent !== null ? [b.closest('.setrow').innerText.replace(/\\s+/g, ' ').trim(), document.querySelector('#setPushWordsRow').hidden] : null; })()")
+        await pg.click('#setHomeWords'); await pg.wait_for_timeout(300)
+        hb = await pg.evaluate("document.querySelector('#setHomeWords').textContent")
+        await pg.click('#setClose'); await pg.wait_for_timeout(400)
+        t2 = await pg.evaluate(TILE + "('groups')")
+        await pg.click('#tiles [data-go="groups"]'); await pg.wait_for_timeout(700); await pg.click('#crewCard [data-cx]'); await pg.wait_for_timeout(300)
+        lst = await pg.evaluate("document.querySelector('#crewList li').innerText")
+        check("newest_message_on_home_is_its_own_setting_shown_without_notifications", row == ["Newest message on Home On", True] and hb == "Off", {"row": row, "b": hb})
+        check("on_the_tile_shows_the_words_off_shows_who_and_when_only", "Yellowtail under the birds" in t1["sub"] and "Bennett" in t2["sub"] and "3 h ago" in t2["sub"] and "Yellowtail" not in t2["sub"]
+              and "Yellowtail under the birds" in lst, {"on": t1, "off": t2, "list": lst})
+        await ctx.close()
+        priv = urllib.request.urlopen(BASE + "privacy.html").read().decode()
+        check("the_privacy_page_says_the_newest_message_can_show_on_home", bool(re.search(r"newest[^.<]*message[^.<]*Home[^.<]*phone only[^.]*Settings", priv)), None)
+
+        # words that pointed to the old tabs
+        html = urllib.request.urlopen(BASE + "index.html").read().decode()
+        appjs = urllib.request.urlopen(BASE + "app.js").read().decode()
+        stale = [w for w in ("bottom tabs", "Today › Ready for the boat", "then go to Mine › Add spots", "have their own tab now") if w in html] + \
+                [w for w in ("in the Groups tab", "more in Today)", "Mine › Back up everything", "Mine › Restore a backup", ". Today has the advisory") if w in appjs]
+        check("no_words_point_to_tabs_that_moved", not stale, stale)
+
+        # the panel's drag floor is Home's (no tab bar: 0 px), read when the drag happens
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0")
+        await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(600)
+        fl = await pg.evaluate("""(() => { const g = document.querySelector('#grab'), r = g.getBoundingClientRect(), sh = document.querySelector('#sheet'), y = r.top + r.height / 2, x = r.left + r.width / 2;
+          const ev = (t, yy) => g.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: x, clientY: yy, pointerId: 7, pointerType: 'touch' }));
+          ev('pointerdown', y); ev('pointermove', y + 40); ev('pointermove', y + 3000); const tr = sh.style.transform, H = sh.offsetHeight; ev('pointercancel', y + 3000); return { tr, H }; })()""")
+        check("the_panels_drag_floor_is_homes", fl["tr"] == f"translateY({fl['H']}px)", fl)
+        await ctx.close()
+        # the one line says "1 knot", not "1 knots"
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0")
+        kn = await pg.evaluate("[sfcT.home.knots(1), sfcT.home.knots(12)]")
+        check("one_knot_is_a_knot", kn == ["1 knot", "12 knots"], kn)
+        await ctx.close()
+
         # ---- 13. Home is the first thing painted (it's in the page itself), and it never traps the app behind it
-        import urllib.request
         html = urllib.request.urlopen(BASE + "index.html").read().decode()
         first = re.search(r'<section id="home"[^>]*>', html).group(0)
         check("home_is_in_the_page_itself_so_it_paints_before_the_maps_code_loads", "hidden" not in first and html.index('src="home.js"') < html.index('src="vendor/leaflet.js"'), first)
@@ -376,5 +587,5 @@ async def main():
             check(f"{name}: no page errors", not errs, errs)
             await ctx.close()
         await b.close()
-    print(f"{passes} passed, {len(fails)} failed" + (f": {fails}" if fails else "")); sys.exit(1 if fails else 0)
+    say(f"{passes} passed, {len(fails)} failed" + (f": {fails}" if fails else "")); sys.exit(1 if fails else 0)
 asyncio.run(main())

@@ -13,7 +13,13 @@
    The map has no tab bar: Layers has its own button. Settings is the settings card. Tests: tools/test_home.py. */
 // Home is in the page itself (index.html), so it's the first thing painted, before the map's code has even loaded. If that
 // code then fails before it can start Home, Home gets out of the way: the app is never stuck behind it.
-window.addEventListener('error', () => { if (!window.sfcHomeUp) { const h = document.getElementById('home'); if (h) h.hidden = true; } });
+// (v0.29.1: and nothing under it stays out of reach either)
+window.addEventListener('error', () => {
+  if (window.sfcHomeUp) return;
+  const h = document.getElementById('home'), p = document.getElementById('ports');
+  if (h) { h.hidden = true; h.inert = false; } if (p) p.hidden = true;
+  if (document.body) for (const el of document.body.children) el.inert = false;
+});
 window.sfcHomeStart = A => {
   'use strict';
   // what Home uses of app.js: its helpers and functions as they are, and its changing data through getters (A.S, A.SP, ...)
@@ -22,6 +28,32 @@ window.sfcHomeStart = A => {
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen } = A;
   const brand = $('#brandHome');
   if (!CFG.homeScreen) { $('#home').hidden = true; return; }   // switched off: the SD mark stays the name (a disabled button), the tab bar stays, nothing below runs
+
+  // ---------- Bennett's rule (v0.29.1, after the red-team review): a mistake in Home puts the app back as it was without Home ----------
+  // Everything Home changes outside itself is undone by uninstall(): its listeners go, the buttons it took over get their own
+  // handlers back, nothing stays out of reach, and the map with the old tab bar is what's left. Every way into the router runs
+  // through guard(), so an exception there uninstalls Home instead of leaving a page that can't be used. app.js calls it too
+  // (window.sfcHomeOff) if starting Home throws.
+  let dead = false;
+  const undo = [];   // what to put back, in the order it was changed
+  const brandLabel = brand.getAttribute('aria-label');
+  function uninstall() {
+    if (dead) return; dead = true;
+    const step = f => { try { f(); } catch (e) { console.error(e); } };
+    while (undo.length) step(undo.pop());
+    step(() => { document.body.classList.remove('homeon'); delete document.body.dataset.sec; });
+    step(() => { for (const el of document.body.children) el.inert = false; });
+    step(() => { const h = $('#home'); h.hidden = true; h.inert = false; $('#ports').hidden = true; });
+    step(() => { brand.disabled = true; brand.setAttribute('aria-label', brandLabel || 'Saltwater Dashboard'); });
+    step(() => { window.sfcHome = null; window.sfcHomeUp = false; });
+    step(() => screenApply());
+  }
+  window.sfcHomeOff = uninstall;
+  const guard = f => function (...a) { if (dead) return undefined; try { return f.apply(this, a); } catch (e) { console.error(e); uninstall(); return undefined; } };
+  const onClick = (el, f) => { if (!el) return; const was = el.onclick; el.onclick = guard(f); undo.push(() => { el.onclick = was; }); };   // (the button's own handler comes back)
+  const listen = (t, ev, f) => { const g = guard(f); t.addEventListener(ev, g); undo.push(() => t.removeEventListener(ev, g)); };
+  try {   // (starting: a mistake uninstalls, and app.js hears of it)
+
   const TILES_ON = Object.assign({ groups: true, plan: true, log: true }, CFG.homeTiles || {});
   document.body.classList.add('homeon');
   brand.disabled = false; brand.setAttribute('aria-label', 'Saltwater Dashboard Home');
@@ -29,8 +61,8 @@ window.sfcHomeStart = A => {
   // ---------- the home port: asked once, on a phone that never ran the app; phones from before v0.29 keep theirs ----------
   if (store.get('portSet', null) == null && VER_BEFORE && verLess(VER_BEFORE, '0.29.0')) store.set('portSet', 1);
   const portSet = () => !!store.get('portSet', 0);
-  for (const s of ['#port', '#port2']) $(s).addEventListener('change', () => store.set('portSet', 1));   // Settings or Plan picks it too
-  let dataReady = !!(A.SP.ports && A.SP.ports.length);
+  for (const s of ['#port', '#port2']) listen($(s), 'change', () => store.set('portSet', 1));   // Settings or Plan picks it too
+  let dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length), failed = false;   // failed: today's data didn't load (app.js said 'ready' without it)
   const port = () => (dataReady ? A.SP.ports[A.S.port] || null : null);
 
   // ---------- the screens ----------
@@ -45,7 +77,7 @@ window.sfcHomeStart = A => {
   let cur = null, depth = 0, routing = false;
   const trail = [];   // the screen at each step of this visit's history (trail[depth] is now's), so leaving a section can step back to the map
 
-  function show(s) {
+  const show = guard(function show(s) {
     const from = cur; cur = s; routing = true;
     try {
       document.body.dataset.sec = s;
@@ -61,42 +93,52 @@ window.sfcHomeStart = A => {
       if (s === 'home') { homeShown(); if (from) $('#home .hname').focus({ preventScroll: true }); }   // a screen reader starts at the top of Home
       else if (from === 'home') brand.focus({ preventScroll: true });
     } finally { routing = false; }
-  }
+  });
   // While Home is up, the map and everything else under it is out of reach of the keyboard and screen readers (notes, the
-  // what's-new card and the night-red tint stay: they show over Home).
+  // what's-new card and the night-red tint stay: they show over Home). Only while Home really shows: never anything out of reach otherwise.
   const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed']);
-  function under(off) { for (const el of document.body.children) if (!OVER.has(el.id) && el.tagName !== 'SCRIPT') el.inert = off; }
-  function go(s) {
-    if (s === cur) return;
-    history.pushState({ sfc: s, d: ++depth }, '', addr(s)); trail.length = depth; trail[depth] = s;
-    show(s);
+  function under() {
+    const off = !dead && cur === 'home' && !$('#home').hidden && document.body.classList.contains('homeon');
+    for (const el of document.body.children) if (!OVER.has(el.id) && el.tagName !== 'SCRIPT') el.inert = off;
   }
-  function replace(s) { history.replaceState({ sfc: s, d: depth }, '', addr(s)); trail[depth] = s; show(s); }
+  const go = guard(function go(s) {
+    if (s === cur) return;
+    history.pushState({ sfc: s, d: depth + 1 }, '', addr(s)); depth++; trail.length = depth; trail[depth] = s;
+    show(s);
+  });
+  const replace = guard(function replace(s) { history.replaceState({ sfc: s, d: depth }, '', addr(s)); trail[depth] = s; show(s); });
   /** a section's panel or Settings closed on its own: back to the map if that's where it was opened from, else the map in its place */
   let afterPop = null;   // what to do once that step back has landed (the browser steps back a moment later)
-  function toMap(then) {
+  const toMap = guard(function toMap(then) {
     if (depth > 0 && trail[depth - 1] === 'map') { afterPop = then || null; history.back(); }
-    else { replace('map'); if (then) then(); }
-  }
+    else { replace('map'); if (then && !dead) then(); }
+  });
   /** a close button: back where the person came from, or Home when there's nothing to go back to */
-  function back() { const st = history.state; if (st && st.sfc && st.d > 0) history.back(); else go('home'); }
-  function popped(hash = location.hash) {
+  const back = guard(function back() { const st = history.state; if (st && st.sfc && st.d > 0) history.back(); else go('home'); });
+  const popped = guard(function popped(hash = location.hash) {
     let st = history.state;
     if (!st || !SECS.includes(st.sfc) || typeof st.d !== 'number') {   // a new step, from a typed or tapped #address or a link: name it, so the back gesture knows it
       st = { sfc: secOf(hash), d: depth + 1 }; history.replaceState(st, '', location.href); trail.length = st.d;
     }
     depth = st.d; trail[depth] = st.sfc;
     if (st.sfc !== cur) show(st.sfc);
-    if (afterPop) { const f = afterPop; afterPop = null; if (cur === 'map') f(); }
-  }
-  addEventListener('popstate', () => popped());
-  addEventListener('hashchange', e => popped(new URL(e.newURL).hash));   // (after a link's own code has cleared the address: the step is named by then, or by the address it came with)
+    if (afterPop && !dead) { const f = afterPop; afterPop = null; if (cur === 'map') f(); }
+  });
+  listen(window, 'popstate', () => popped());
+  listen(window, 'hashchange', e => popped(new URL(e.newURL).hash));   // (after a link's own code has cleared the address: the step is named by then, or by the address it came with)
 
-  // what app.js tells Home (homeHook): fresh data, a new port, and the panel, tab and Settings changes it makes on its own
-  window.sfcHome = (k, v) => {
-    if (k === 'ready') { dataReady = !!(A.SP.ports && A.SP.ports.length); if (closeOpen) { const first = $('#portsClose').hidden; closeOpen(); pickPort(first); } if (cur === 'home') { draw(); askIfNoPort(); } return; }
+  // what app.js tells Home (homeHook): fresh data, a new port, the panel, tab and Settings changes it makes on its own, and
+  // 'show' (v0.29.1): something that didn't start with a tap on Home (a notification, a link) is about to open a card or show a
+  // place, so Home brings that section up first ('groups' for a group's chat or card, 'map' for a place on the map)
+  window.sfcHome = guard((k, v) => {
+    if (k === 'ready') {
+      dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D;
+      if (closeOpen) { const first = $('#portsClose').hidden; closeOpen(); if (dataReady) pickPort(first); }
+      if (cur === 'home') { draw(); askIfNoPort(); } return;
+    }
     if (k === 'draw' || k === 'port') { drawSoon(); return; }
     if (routing) return;
+    if (k === 'show') { const s = v === 'groups' && tileOn('groups') ? 'groups' : 'map'; if (cur !== s) go(s); return; }
     if (k === 'tab') {
       const sec = SEC_OF_TAB[v]; if (!sec) return;
       if (sec === 'map') { if (cur !== 'map') go('map'); return; }   // Layers: a panel on the map
@@ -108,20 +150,42 @@ window.sfcHomeStart = A => {
     if (k === 'setClosed' && cur === 'settings') {   // a Settings button that does something: back where Settings was opened, or the map
       if (depth > 0 && trail[depth - 1] && trail[depth - 1] !== 'home') history.back(); else replace('map');   // (not Home: the card it opened shows over the map)
     }
-  };
+  });
+  undo.push(() => { window.sfcHome = null; });
+
+  // the safety net (v0.29.1): if a card or the readout opens while Home is the screen by any way that didn't ask Home first, Home
+  // steps aside to where it shows (Groups for a group's card, Settings for its card, else the map), so nothing is ever open
+  // unseen behind Home. The first-visit tips wait on purpose: they're about the map, and show when it's first opened.
+  const NET = el => el.id !== 'tipsCard' && el.id !== 'newsCard' && el.matches('section.card, #readout, #navbar, #anAlarm, #logForm, #fbForm');
+  const net = new MutationObserver(guard(recs => {
+    if (cur !== 'home' || routing || $('#home').hidden) return;
+    const el = recs.map(r => r.target).find(t => !t.hidden && NET(t)); if (!el) return;
+    go(el.id === 'crewCard' && tileOn('groups') ? 'groups' : el.id === 'setCard' ? 'settings' : 'map');
+  }));
+  for (const el of document.body.children) if (NET(el)) net.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+  undo.push(() => net.disconnect());
 
   // the map's own doors
-  brand.onclick = () => go('home');
-  $('#btnLayers').onclick = () => {
+  onClick(brand, () => go('home'));
+  onClick($('#btnLayers'), () => {
     if (cur === 'map' && sheetEl.dataset.state !== 'closed' && !$('#p-layers').hidden) { setSheet('closed'); return; }
     const open = () => { routing = true; try { tab('layers'); setSheet('half'); } finally { routing = false; } };
     if (cur !== 'map') toMap(open); else open();   // from a section whose panel is up: the map first, then its Layers
-  };
-  $('#stamp').onclick = () => { lastTab.plan = 'today'; if (cur === 'plan') tab('today'); else go('plan'); };
-  $('#btnSet').onclick = () => { if (cur === 'settings') back(); else go('settings'); };
-  $('#setClose').onclick = () => back();
-  $$('[data-set]').forEach(b => { b.onclick = () => go('settings'); });
-  $$('[data-grp]').forEach(b => { b.onclick = () => go('groups'); });
+  });
+  onClick($('#stamp'), () => { lastTab.plan = 'today'; if (cur === 'plan') tab('today'); else go('plan'); });
+  onClick($('#btnSet'), () => { if (cur === 'settings') back(); else go('settings'); });
+  onClick($('#setClose'), () => back());
+  $$('[data-set]').forEach(b => onClick(b, () => go('settings')));
+  $$('[data-grp]').forEach(b => onClick(b, () => go('groups')));
+
+  // Settings › Code groups: the newest message's words on Home's Groups tile, a switch of its own (shown with or without notifications)
+  const hwRow = $('#setHomeWordsRow'), hwBtn = $('#setHomeWords');
+  const homeWords = () => store.get('homeWords', true) !== false;
+  if (hwRow && hwBtn) {
+    const paint = () => { hwBtn.textContent = homeWords() ? 'On' : 'Off'; hwBtn.setAttribute('aria-pressed', String(homeWords())); };
+    hwRow.hidden = false; paint(); undo.push(() => { hwRow.hidden = true; });
+    onClick(hwBtn, () => { store.set('homeWords', !homeWords()); paint(); tilesWas = ''; });
+  }
 
   // ---------- Plan reads in the order a trip is planned, with jump buttons that stay on top (Kyle, Dec 12) ----------
   // The parts are app.js's own, moved, never changed; with Home off the Today tab keeps the order it had.
@@ -130,7 +194,9 @@ window.sfcHomeStart = A => {
   if (SMART.planOrder) try { arrangePlan(); } catch (e) { console.error(e); }
   function arrangePlan() {
     const pt = $('#p-today'), head = pt && pt.querySelector('.todayhead'); if (!head) return;
-    const nav = document.createElement('nav'); nav.id = 'planJump'; nav.setAttribute('aria-label', 'Jump to a part of Plan');
+    const was = [...pt.children];   // Today's own order, put back if Home uninstalls
+    const nav = document.createElement('nav');
+    undo.push(() => { nav.remove(); for (const el of was) pt.appendChild(el); }); nav.id = 'planJump'; nav.setAttribute('aria-label', 'Jump to a part of Plan');
     nav.innerHTML = PARTS.map(([label, to]) => `<button type="button" data-to="${to}">${label}</button>`).join('');
     head.after(nav);
     let after = nav;
@@ -139,7 +205,7 @@ window.sfcHomeStart = A => {
     }
     const btns = [...nav.querySelectorAll('button')], part = b => $(b.dataset.to);
     const sync = () => btns.forEach(b => { const el = part(b); b.hidden = !el || el.hidden || getComputedStyle(el).display === 'none'; });   // a button only for a part with something to show
-    const mo = new MutationObserver(sync); btns.forEach(b => { const el = part(b); if (el) mo.observe(el, { attributes: true, attributeFilter: ['hidden'] }); });
+    const mo = new MutationObserver(sync); btns.forEach(b => { const el = part(b); if (el) mo.observe(el, { attributes: true, attributeFilter: ['hidden'] }); }); undo.push(() => mo.disconnect());
     sync();
     const line = () => nav.getBoundingClientRect().bottom + 14;   // a part counts as reached once its top is under the buttons
     const mark = () => { let on = null; for (const b of btns) { if (b.hidden) continue; if (part(b).getBoundingClientRect().top <= line()) on = b; } btns.forEach(b => b.classList.toggle('on', b === on)); };
@@ -167,7 +233,8 @@ window.sfcHomeStart = A => {
     settings: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
   };
   // Kyle's sketch: Map on top, then Groups and Plan, then Log book and Settings; numbered in the order they show
-  // Groups says what's waiting: the newest message or post of all the groups (its words only while notifications show words too)
+  // Groups says what's waiting: the newest message or post of all the groups (its words only while Settings' "Newest message on
+  // Home" is on and notifications show words too)
   function groupsLine() {
     if (!A.crews.length) return 'Start a group with your fishing buddies';
     let best = null;
@@ -176,7 +243,7 @@ window.sfcHomeStart = A => {
       for (const q of crewPosts(c.i)) if (!best || q.ts > best.ts) best = { ts: q.ts, by: q.by, words: `${q.t === 'bite' ? 'hot bite, ' : 'spot, '}${crewTitle(q)}` };
     }
     if (!best) return 'No messages yet';
-    return `${best.by}, ${crewAgo(best.ts)}${store.get('pushWords', true) !== false ? `: ${best.words}` : ''}`;
+    return `${best.by}, ${crewAgo(best.ts)}${homeWords() && store.get('pushWords', true) !== false ? `: ${best.words}` : ''}`;   // the words: only with both switches on
   }
   // Plan says what to plan around: the pick once a plan is made, the next tide, and the next morning's wind and seas
   const fcKey = () => { const hp = harborPoint(3); return hp ? `fc.${hp.lat},${hp.lng}` : null; };   // where the app keeps the NWS forecast for this harbor
@@ -232,25 +299,36 @@ window.sfcHomeStart = A => {
     if (html !== tilesWas) { el.innerHTML = html; tilesWas = html; }   // redrawn only when it changed, so a focused tile keeps its focus
   }
   let tilesWas = '';
-  $('#tiles').onclick = e => {
+  onClick($('#tiles'), e => {
     const b = e.target.closest('[data-go]'); if (!b) return;
     go(b.dataset.go);
     // in exactly one group, Groups opens its chat at once (the website: the iPhone app has no chat yet); closing it leaves the Groups list
     if (SMART.chatFirst && b.dataset.go === 'groups' && cur === 'groups' && !NATIVE && A.crews.length === 1 && !A.crews[0].gone) { try { crewChatOpen(A.crews[0].i); } catch (err) { console.error(err); } }
-  };
-  $('#mapTile').onclick = e => { e.preventDefault(); go('map'); };
-  $('#portBtn').onclick = () => pickPort(false);
+  });
+  onClick($('#mapTile'), e => { e.preventDefault(); go('map'); });
+  onClick($('#portBtn'), () => { if (dataReady) pickPort(false); });   // (no harbors to pick from until today's data is in)
 
+  // the home port's name, kept for a start when today's data doesn't load (v0.29.1)
   function drawPort() {
     const p = port(), b = $('#portBtn'), set = p && portSet();
-    b.querySelector('.hpn').textContent = set ? p.n : dataReady ? 'Pick a port' : 'Loading…';
-    b.setAttribute('aria-label', set ? `Home port: ${p.n}. Change it` : 'Pick your home port');
+    if (set && store.get('homePortName', null) !== p.n) store.set('homePortName', p.n);
+    const kept = store.get('homePortName', null);
+    b.querySelector('.hpn').textContent = set ? p.n : dataReady ? 'Pick a port' : kept || (failed ? 'Home port' : 'Loading…');
+    b.setAttribute('aria-label', set ? `Home port: ${p.n}. Change it` : dataReady ? 'Pick your home port' : `Home port${kept ? `: ${kept}` : ''}. The harbors haven’t loaded yet`);
   }
 
   // the one line (F8's, on Home): the same buoys and current as Plan's Today, read just outside the harbor
   const OLD_H = 1.5;
   const ageWords = h => (h < 48 ? `${Math.round(h)} h old` : `${Math.round(h / 24)} days old`);
   const windWord = kn => (kn < 1 ? 'Calm' : kn < 10 ? 'Light' : kn < 15 ? 'Moderate' : kn < 20 ? 'Fresh' : 'Strong');
+  const knots = n => `${n} knot${n === 1 ? '' : 's'}`;
+  // the temperatures' day, as the stamp up top says it (app.js's own: the sharp satellite day), and whether it's old: before
+  // yesterday in Pacific time, or the chart over 24 hours old by the app's own rule (chartAgeH)
+  function tempsOld() {
+    const d = A.tempsDay(), age = A.chartAgeH(), today = laDay(new Date());
+    const yest = new Date(Date.parse(`${today}T12:00:00Z`) - 864e5).toISOString().slice(0, 10);
+    return (!!d && d < yest) || (age != null && age > 24);
+  }
   // the nearest buoy's reading within 25 nm, unless it's over 12 hours old (Plan's Today drops those too: then { stale })
   function young(key, tkey) {
     const o = nearestObs(harborPoint(), key, 25); if (!o) return null;
@@ -264,7 +342,7 @@ window.sfcHomeStart = A => {
     if (wd && wd.o) {
       const kn = Math.round(wd.o.windKn), dir = fromDir(wd.o.windDir), old = wd.h > OLD_H;
       cells.push({ label: 'Wind', value: kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`, sub: old ? ageWords(wd.h) : windWord(wd.o.windKn), old });
-      words.push(kn < 1 ? 'calm wind' : `${windWord(wd.o.windKn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${kn} knots`);
+      words.push(kn < 1 ? 'calm wind' : `${windWord(wd.o.windKn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${knots(kn)}`);
     } else none('Wind', why(wd));
     const wv = A.NOW && young('waveFt', 'waveT');
     if (wv && wv.o) {
@@ -277,9 +355,10 @@ window.sfcHomeStart = A => {
       const old = wt.h > OLD_H;
       cells.push({ label: 'Water', value: `${wt.o.waterF.toFixed(1)}°`, sub: old ? ageWords(wt.h) : 'Surface', old });
       words.push(`water ${wt.o.waterF.toFixed(1)} degrees`);
-    } else if (sat != null && Number.isFinite(sat)) {   // no buoy near: the temperature map at the same point
-      cells.push({ label: 'Water', value: `${sat.toFixed(1)}°`, sub: 'Satellite map', old: false });
-      words.push(`water ${sat.toFixed(1)} degrees on the satellite map`);
+    } else if (sat != null && Number.isFinite(sat)) {   // no buoy near: the temperature map at the same point, and its day
+      const day = A.tempsDay();
+      cells.push({ label: 'Water', value: `${sat.toFixed(1)}°`, sub: day ? `Satellite, ${A.lab(day)}` : 'Satellite map', old: tempsOld() });
+      words.push(`water ${sat.toFixed(1)} degrees on the satellite map${day ? ` of ${A.lab(day)}` : ''}`);
     } else none('Water', why(wt));
     const c = curAt(hp.lat, hp.lng), d = c ? curDesc(c) : null;
     if (d) {
@@ -292,10 +371,26 @@ window.sfcHomeStart = A => {
   }
   function drawLine() {
     const el = $('#line'), l = dataReady && portSet() ? lineCells() : null;
+    if (failed && !dataReady) retryBtn().hidden = false; else if ($('#homeRetry')) $('#homeRetry').hidden = true;
+    if (failed && !dataReady) { el.innerHTML = '<span class="hwait hfail">Couldn’t load today’s data. The map still works.</span>'; el.setAttribute('aria-label', ''); return; }
     if (!l) { el.innerHTML = `<span class="hwait">${dataReady ? (portSet() ? 'No harbor picked' : 'Pick your home port to see the wind, waves, water and current outside it.') : 'Loading today’s readings…'}</span>`; el.setAttribute('aria-label', ''); return; }
     el.setAttribute('aria-label', l.sentence);
     el.innerHTML = l.cells.map(c => `<span class="hcell"><span class="hlab">${esc(c.label)}</span><b class="hval">${esc(c.value)}</b><span class="hsub${c.old ? ' old' : ''}">${esc(c.sub)}</span></span>`)
       .join('<span class="hrule" aria-hidden="true"></span>');
+  }
+
+  // Try again, under the Map tile when today's data didn't load: the app's own retry (refreshData), then Home again
+  let retrying = false;
+  function retryBtn() {
+    let b = $('#homeRetry'); if (b) return b;
+    b = document.createElement('button'); b.type = 'button'; b.id = 'homeRetry'; b.className = 'hretry'; b.textContent = 'Try again'; b.hidden = true;
+    $('#mapTile').after(b); undo.push(() => b.remove());
+    onClick(b, () => {
+      if (retrying) return; retrying = true; b.disabled = true; b.textContent = 'Trying…';
+      const done = () => { retrying = false; b.disabled = false; b.textContent = 'Try again'; if (!dead) { dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D; if (cur === 'home') { draw(); askIfNoPort(); } } };
+      Promise.resolve().then(() => A.refreshData()).then(done, done);
+    });
+    return b;
   }
 
   // the chip: the same order as the stamp up top (a warning for the harbor, a storm near, an advisory, warnings not checked)
@@ -312,73 +407,127 @@ window.sfcHomeStart = A => {
   }
   const when = ms => `${laDay(new Date(ms)) === laDay(new Date()) ? '' : fmtWkd.format(ms) + ' '}${fmtClock.format(ms)}`;
 
-  // the picture: today's temperatures about 20 miles across, centered a little offshore of the port, on its own color scale
+  // the picture: today's temperatures about 20 miles across, centered a little offshore of the port. Its colors are fit to what's
+  // in it by the Temps map's own rule (app.js fitRange: the 2nd to 98th percentile, to the half degree, at least 2°F) and a scale
+  // on it says what they span. Drawn at the phone's pixels (up to 2x) so the coast is sharp; the temperatures are read on a grid
+  // every PIC_STEP CSS pixels and smoothly scaled up (a few thousand reads, not one per pixel). Redrawn only when the data, the
+  // port, the size or the color-blind colors change; the chip's day is checked on every draw.
+  const PIC_STEP = 4;
+  let picKey = '', picCalls = 0, picRange = null;
   function drawPicture() {
-    const cv = $('#homePic'), ctx = cv.getContext('2d'), age = $('#ageChip'), p = port();
-    if (!ctx || !p || !A.temp || !A.D || !portSet()) { age.hidden = true; picKey = ''; if (ctx) { cv.width = cv.clientWidth || 358; cv.height = cv.clientHeight || 226; } return; }
-    const W = Math.round(cv.clientWidth || 358), H = Math.round(cv.clientHeight || 226), key = `${A.D.built}|${A.S.port}|${W}x${H}|${A.palNow}`;
-    const asof = Date.parse(A.D.asof || A.D.built), h = (Date.now() - asof) / 36e5;
-    age.hidden = !Number.isFinite(asof); age.classList.toggle('old', !(h <= 24));
-    age.querySelector('.ht').textContent = `Temps ${when(asof)}`;
+    const cv = $('#homePic'), age = $('#ageChip'), sc = $('#picScale'), p = port();
+    const ok = !!(p && A.temp && A.D && portSet()), day = ok ? A.tempsDay() : null;
+    age.hidden = !day;
+    if (day) { age.querySelector('.ht').textContent = A.tempsLabel(); age.classList.toggle('old', tempsOld()); }
+    if (!ok) { sc.hidden = true; picKey = ''; delete cv.dataset.dot; const ctx = cv.getContext('2d'); if (ctx) { cv.width = cv.clientWidth || 358; cv.height = cv.clientHeight || 226; } return; }
+    const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(cv.clientWidth || 358), H = Math.round(cv.clientHeight || 226);
+    const key = `${A.D.built}|${A.S.port}|${W}x${H}@${dpr}|${A.palNow}`;
     if (key === picKey) return;   // the picture only changes with the data, the port, the size or the color-blind colors
-    picKey = key; cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d'); if (!ctx) return;
+    picKey = key; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     const c = harborPoint(4), lonSpan = 0.72, latSpan = lonSpan * Math.cos(c.lat * Math.PI / 180) * H / W;
-    const lon0 = c.lng - lonSpan / 2, lat1 = c.lat + latSpan / 2, X = lon => (lon - lon0) / lonSpan * W, Y = lat => (lat1 - lat) / latSpan * H;
-    // land first, from the chart's own coastline and islands (the temperature grid runs on over land, smoothed), then the water under it
-    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#1E2125';
+    const lon0 = c.lng - lonSpan / 2, lat1 = c.lat + latSpan / 2, X = lon => (lon - lon0) / lonSpan * W, Y = lat => (lat1 - lat) / latSpan * H;   // CSS pixels
+    const land = new Path2D();   // the chart's own coastline and islands
     for (const r of [A.D.land, ...(A.D.rings || [])]) {
       if (!Array.isArray(r) || r.length < 3) continue;
-      ctx.beginPath(); r.forEach(([lo, la], k) => (k ? ctx.lineTo(X(lo), Y(la)) : ctx.moveTo(X(lo), Y(la)))); ctx.closePath(); ctx.fill();
+      r.forEach(([lo, la], k) => (k ? land.lineTo(X(lo), Y(la)) : land.moveTo(X(lo), Y(la)))); land.closePath();
     }
-    const img = ctx.getImageData(0, 0, W, H), land = k => img.data[k] > 15;   // (a coastline pixel counts as land when it's more than half covered)
-    const at = (x, y) => A.temp(lat1 - y / H * latSpan, lon0 + x / W * lonSpan);
-    const vals = [];
-    for (let y = 0; y < H; y += 6) for (let x = 0; x < W; x += 6) { if (land((y * W + x) * 4)) continue; const v = at(x, y); if (v != null && Number.isFinite(v)) vals.push(v); }
-    vals.sort((a, b) => a - b);
-    const lo = vals.length ? vals[Math.floor(vals.length * 0.02)] : 60, hi = vals.length ? Math.max(lo + 2, vals[Math.ceil(vals.length * 0.98) - 1]) : 75, lut = A.SST;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const k = (y * W + x) * 4;
-      if (land(k)) { img.data[k] = 30; img.data[k + 1] = 33; img.data[k + 2] = 37; img.data[k + 3] = 255; continue; }   // land, #1E2125
-      const v = at(x, y);
-      if (v == null || !Number.isFinite(v)) { img.data[k] = 21; img.data[k + 1] = 23; img.data[k + 2] = 26; }   // no temperature here
-      else { const n = Math.max(0, Math.min(255, Math.round((v - lo) / (hi - lo) * 255))) * 3; img.data[k] = lut[n]; img.data[k + 1] = lut[n + 1]; img.data[k + 2] = lut[n + 2]; }
-      img.data[k + 3] = 255;
+    // which grid points are land (a mask at CSS pixels: a coastline point counts as land when it's more than half covered)
+    const mk = document.createElement('canvas'); mk.width = W; mk.height = H;
+    const mc = mk.getContext('2d'); mc.fillStyle = '#000'; mc.fillRect(0, 0, W, H); mc.fillStyle = '#fff'; mc.fill(land);
+    const mask = mc.getImageData(0, 0, W, H).data, isLand = (x, y) => mask[(Math.min(H - 1, y) * W + Math.min(W - 1, x)) * 4] > 127;
+    // the temperatures on the grid (the grid runs on over land, smoothed, so the coast blends; land is drawn over it)
+    const gw = Math.ceil(W / PIC_STEP) + 1, gh = Math.ceil(H / PIC_STEP) + 1, tv = new Float32Array(gw * gh), vals = [];
+    picCalls = 0;
+    for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+      const x = i * PIC_STEP, y = j * PIC_STEP, v = A.temp(lat1 - y / H * latSpan, lon0 + x / W * lonSpan); picCalls++;
+      const ok2 = v != null && Number.isFinite(v); tv[j * gw + i] = ok2 ? v : NaN;
+      if (ok2 && x < W && y < H && !isLand(x, y)) vals.push(v);
     }
-    ctx.putImageData(img, 0, 0);
+    const r = A.fitRange(vals.slice()) || [Math.floor(A.D.range[0]), Math.ceil(A.D.range[1])], [lo, hi] = r, lut = A.SST; picRange = r;
+    const sm = document.createElement('canvas'); sm.width = gw; sm.height = gh;
+    const sc2 = sm.getContext('2d'), img = sc2.createImageData(gw, gh);
+    for (let k = 0; k < gw * gh; k++) {
+      const v = tv[k], o = k * 4;
+      if (Number.isNaN(v)) { img.data[o] = 21; img.data[o + 1] = 23; img.data[o + 2] = 26; }   // no temperature here
+      else { const n = Math.max(0, Math.min(255, Math.round((v - lo) / (hi - lo) * 255))) * 3; img.data[o] = lut[n]; img.data[o + 1] = lut[n + 1]; img.data[o + 2] = lut[n + 2]; }
+      img.data[o + 3] = 255;
+    }
+    sc2.putImageData(img, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(sm, -PIC_STEP / 2, -PIC_STEP / 2, gw * PIC_STEP, gh * PIC_STEP);   // each grid point's color centered on its point
+    ctx.fillStyle = '#1E2125'; ctx.fill(land);   // land, sharp
     const hx = X(p.lon), hy = Y(p.lat);   // the harbor: an orange dot
     ctx.beginPath(); ctx.arc(hx, hy, 6, 0, 2 * Math.PI); ctx.fillStyle = '#FF5A1F'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#0A0B0C'; ctx.stroke();
-    cv.setAttribute('aria-label', `Water temperatures around ${p.n}, ${lo.toFixed(0)} to ${hi.toFixed(0)}°F`);
+    cv.dataset.dot = `${hx.toFixed(1)},${hy.toFixed(1)}`;
+    cv.setAttribute('aria-label', `Water temperatures around ${p.n}, ${lo.toFixed(1)} to ${hi.toFixed(1)}°F`);
+    // the scale: the colors' ends in °F (the same ramp as the Temps map's key)
+    const stops = []; for (let q = 0; q <= 8; q++) { const n = Math.round(q * 255 / 8) * 3; stops.push(`rgb(${lut[n]},${lut[n + 1]},${lut[n + 2]}) ${q * 12.5}%`); }
+    sc.querySelector('.hsbar').style.background = `linear-gradient(90deg, ${stops.join(', ')})`;
+    sc.querySelector('.hslo').textContent = `${lo.toFixed(1)}°F`; sc.querySelector('.hshi').textContent = `${hi.toFixed(1)}°F`;
+    sc.hidden = false;
   }
-  let picKey = '';
 
-  function draw() { drawPort(); drawTiles(); drawLine(); drawAlert(); drawPicture(); }
+  // the chips and the scale sit where they don't cover the harbor's dot (or each other): each tries its places in turn
+  function placeChips() {
+    const cv = $('#homePic'), W = cv.clientWidth, H = cv.clientHeight, [dx, dy] = String(cv.dataset.dot || '').split(',').map(Number), R = 6 + 1.25 + 4;
+    const hitsDot = (x, y, w, h) => Number.isFinite(dx) && Number.isFinite(dy) && Math.hypot(Math.max(x, Math.min(dx, x + w)) - dx, Math.max(y, Math.min(dy, y + h)) - dy) < R;
+    const placed = [], clear = (x, y, w, h) => x >= 0 && y >= 0 && x + w <= W && y + h <= H && !hitsDot(x, y, w, h) && !placed.some(b => x < b[0] + b[2] + 6 && b[0] < x + w + 6 && y < b[1] + b[3] + 4 && b[1] < y + h + 4);
+    const PLACES = [
+      ['#warnChip', (w, h) => [[22, 16], [22, 52], [22, H - 14 - h]]],
+      ['#ageChip', (w, h) => [[W - 22 - w, 16], [W - 22 - w, 52], [W - 22 - w, H - 14 - h], [22, 16], [22, 52], [22, H - 14 - h]]],
+      ['#picScale', (w, h) => [[12, H - 10 - h], [W - 12 - w, H - 10 - h], [(W - w) / 2, H - 10 - h], [22, 88], [W - 22 - w, 88]]],
+    ];
+    for (const [sel, places] of PLACES) {
+      const el = $(sel); if (el.hidden) continue;
+      el.style.right = 'auto'; el.style.left = '0px'; el.style.top = '0px';
+      const w = el.offsetWidth, h = el.offsetHeight, all = places(w, h), at = all.find(([x, y]) => clear(x, y, w, h)) || all[0];
+      el.style.left = `${Math.round(at[0])}px`; el.style.top = `${Math.round(at[1])}px`; placed.push([at[0], at[1], w, h]);
+    }
+  }
+
+  // each part on its own: a mistake in one leaves that part empty, never Home (and never the app)
+  const EMPTY = {
+    tiles: () => { tilesWas = ''; $('#tiles').innerHTML = ''; },
+    line: () => { $('#line').innerHTML = ''; },
+    alert: () => { $('#warnChip').hidden = true; },
+    picture: () => { picKey = ''; $('#ageChip').hidden = true; $('#picScale').hidden = true; },
+  };
+  function draw() {
+    if (dead) return;
+    for (const [name, f] of [['port', drawPort], ['tiles', drawTiles], ['line', drawLine], ['alert', drawAlert], ['picture', drawPicture], ['places', placeChips]]) {
+      try { f(); } catch (e) { console.error(`Home: the ${name} couldn’t be drawn`, e); try { if (EMPTY[name]) EMPTY[name](); } catch (e2) { /* left as it was */ } }
+    }
+  }
   let drawT = 0;   // fresh data often comes in bursts: one redraw for each burst
-  function drawSoon() { if (drawT) return; drawT = setTimeout(() => { drawT = 0; if (cur === 'home') draw(); }, 60); }
+  function drawSoon() { if (drawT || dead) return; drawT = setTimeout(() => { drawT = 0; if (cur === 'home') draw(); }, 60); }
   let picked = 0;
   function homeShown() { draw(); askIfNoPort(); }
-  setInterval(() => { if (cur === 'home' && document.visibilityState === 'visible') draw(); }, 60e3);   // ages and the warning keep up
+  const tick = setInterval(() => { if (cur === 'home' && document.visibilityState === 'visible') draw(); }, 60e3);   // ages and the warning keep up
+  undo.push(() => { clearInterval(tick); clearTimeout(drawT); });
 
   // ---------- the port picker: the one-time question, the port button's, and Settings' select stays as it was ----------
   let closeOpen = null;
   function askIfNoPort() { if (cur === 'home' && dataReady && !portSet() && !closeOpen) pickPort(true); }
   function pickPort(first) {
+    if (!dataReady || dead) return;   // never an empty list
     const el = $('#ports'), list = $('#portList');
     $('#portsIntro').textContent = first ? 'Pick the harbor you fish out of. Home shows the wind, waves, water and current just outside it, and distances and tides start there. You can change it any time.'
       : 'Home shows the wind, waves, water and current just outside the harbor you pick.';
     $('#portsClose').hidden = first;
     const order = A.SP.ports.map((p, i) => i).sort((a, b) => A.SP.ports[b].lat - A.SP.ports[a].lat);   // north to south, as in Settings
-    list.innerHTML = dataReady ? order.map(i => `<li><button type="button" data-i="${i}" aria-pressed="${portSet() && i === A.S.port}">${esc(A.SP.ports[i].n)}${A.SP.ports[i].mx ? ' <small>Mexico</small>' : ''}</button></li>`).join('')
-      : '<li class="hwait">Loading the harbors…</li>';
+    list.innerHTML = order.map(i => `<li><button type="button" data-i="${i}" aria-pressed="${portSet() && i === A.S.port}">${esc(A.SP.ports[i].n)}${A.SP.ports[i].mx ? ' <small>Mexico</small>' : ''}</button></li>`).join('');
     el.hidden = false; $('#home').inert = true;   // the question is all there is until it's answered or closed
-    const finish = () => { el.hidden = true; $('#home').inert = false; closeOpen = null; if (cur === 'home') $('#portBtn').focus({ preventScroll: true }); };
+    const finish = () => { el.hidden = true; $('#home').inert = false; closeOpen = null; if (cur === 'home' && !dead) $('#portBtn').focus({ preventScroll: true }); };
     closeOpen = finish;
-    list.onclick = e => {
+    list.onclick = guard(e => {
       const b = e.target.closest('button[data-i]'); if (!b) return;
       store.set('portSet', 1); picked++; finish();
       if (+b.dataset.i !== A.S.port) setPort(b.dataset.i); else draw();   // setPort tells everything (and Home, through homeHook)
-    };
-    $('#portsClose').onclick = finish;
-    el.onkeydown = e => { if (e.key === 'Escape' && !first) finish(); };
+    });
+    $('#portsClose').onclick = guard(finish);
+    el.onkeydown = guard(e => { if (e.key === 'Escape' && !first) finish(); });
     $('#portsTitle').focus();
   }
   function closePicker() { if (closeOpen) closeOpen(); }
@@ -386,13 +535,21 @@ window.sfcHomeStart = A => {
   // ---------- go ----------
   function start() {
     const h = HASH_AT_START;
-    if (isLink(h)) { history.replaceState({ sfc: 'map', d: 0 }, '', location.href); trail[0] = 'map'; show('map'); return; }   // a share or notification link: the map, as always; its own code reads the link
+    if (isLink(h)) {   // a share or notification link: the map, as always, with Home one step back (v0.29.1). Its own code reads the link:
+      // #spots= and #crew= are read (and cleared) by now; a #chat= or #bite= is read a moment later, so it stays on the map's step
+      const top = location.hash ? location.href : addr('map');
+      history.replaceState({ sfc: 'home', d: 0 }, '', addr('home')); history.pushState({ sfc: 'map', d: 1 }, '', top);
+      depth = 1; trail.push('home', 'map'); show('map'); return;
+    }
     const s = secOf(h), was = history.state;
     if (was && was.sfc === s && typeof was.d === 'number') { depth = was.d; trail[depth] = s; show(s); return; }   // a reload: the same step of the same visit
     if (s !== 'home') { history.replaceState({ sfc: 'home', d: 0 }, '', addr('home')); history.pushState({ sfc: s, d: 1 }, '', addr(s)); depth = 1; trail.push('home', s); }
     else { history.replaceState({ sfc: 'home', d: 0 }, '', addr('home')); depth = 0; trail.push('home'); }
     show(s);
   }
-  start(); window.sfcHomeUp = true;
-  if (window.sfcT) window.sfcT.home = { get cur() { return cur; }, go, back, lineCells, portSet, fcKey, planLine, groupsLine, get picked() { return picked; }, tiles: () => tiles().map(t => t.id) };
+  start(); if (dead) return; window.sfcHomeUp = true;
+  if (window.sfcT) window.sfcT.home = { get cur() { return cur; }, go, back, lineCells, portSet, fcKey, planLine, groupsLine, get picked() { return picked; }, tiles: () => tiles().map(t => t.id),
+    get picCalls() { return picCalls; }, get picRange() { return picRange; }, knots, uninstall };
+
+  } catch (e) { uninstall(); throw e; }   // (app.js logs it; the app is as it was without Home)
 };

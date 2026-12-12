@@ -1,6 +1,6 @@
 /* Home (spec: Home screen, approved by Kyle Dec 12; v0.29.0). The first screen of every fresh start, in the Pelagic colors of
    board "A4 · Numbered"; the rest of the app keeps Day, Bright sun and Night (Kyle's choice A). Every class here starts with h
-   (or lives under #home, #ports), so nothing in app.css reaches in and nothing here reaches out. Off (CFG.home false), none of
+   (or lives under #home, #ports), so nothing in app.css reaches in and nothing here reaches out. Off (CFG.homeScreen false), none of
    this shows. */
 @font-face { font-family: 'Barlow'; font-style: normal; font-weight: 500; font-display: swap; src: url('fonts/barlow-latin-500-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Barlow'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/barlow-latin-600-normal.woff2') format('woff2'); }
@@ -51,8 +51,21 @@
 .hchip.adv { left: 22px; background: var(--horange-ink); color: var(--hbg); }    /* an advisory, or an old chart: orange, dark text */
 .hchip.unchecked { left: 22px; background: rgba(10,11,12,.9); color: var(--hink); box-shadow: inset 0 0 0 2px var(--horange-ink); text-transform: none; letter-spacing: .02em; font-weight: 600; }
 .hchip.age { right: 22px; background: rgba(10,11,12,.88); color: var(--hink); font-weight: 600; }
-.hchip.age i { width: 7px; height: 7px; background: #3DDC84; } .hchip.age.old i { background: var(--horange-ink); }
-#warnChip:not([hidden]) ~ #ageChip { top: 52px; }   /* both: the time under the warning, so neither is cut short */
+.hchip.age i { width: 7px; height: 7px; background: #3DDC84; }
+.hchip.age.old { background: var(--horange-ink); color: var(--hbg); } .hchip.age.old i { background: var(--hbg); }   /* temps from before yesterday: orange, dark text (7:1) */
+#warnChip:not([hidden]) ~ #ageChip { top: 52px; }   /* both: the day under the warning, so neither is cut short (home.js then moves them off the harbor's dot) */
+/* the picture's scale: what its colors span, in °F; a dark pill so it reads on any color */
+.hscale { position: absolute; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; background: rgba(10,11,12,.88); border-radius: 13px;
+  font-family: var(--hhead); font-size: 13px; font-weight: 600; letter-spacing: .03em; color: var(--hink); white-space: nowrap; }
+.hscale[hidden] { display: none; }
+.hscale .hsbar { display: block; width: 64px; height: 8px; border-radius: 4px; box-shadow: 0 0 0 1px rgba(244,244,241,.55); }
+/* Try again, under the Map tile when today's data didn't load */
+.hretry { min-height: 44px; padding: 0 18px; justify-self: start; align-self: flex-start; border: 2px solid var(--horange-ink); border-radius: 6px; background: var(--hpanel); color: var(--hink);
+  font-family: var(--hhead); font-size: 16px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
+.hretry[hidden] { display: none; }
+.hretry:focus-visible { outline: 3px solid var(--hfocus); outline-offset: 2px; }
+.hretry:disabled { opacity: .7; cursor: default; }
+.hcells .hfail { color: var(--hink); }
 .hbelow { display: flex; flex-direction: column; gap: 12px; flex: 1; padding: 12px 18px 16px; border-top: 1px solid var(--hline); }
 .htrow { display: flex; align-items: center; gap: 10px; }
 .htrow .hnum { font-family: var(--hhead); font-size: 34px; font-weight: 700; line-height: 1; color: var(--horange-ink); }
