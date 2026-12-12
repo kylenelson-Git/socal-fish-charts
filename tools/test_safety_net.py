@@ -89,9 +89,11 @@ def mini(lists, tests, fixture=None, bugs=None, extra=None, timeouts=None, args=
     return d
 
 
-def run(d, *extra_args, timeout=180):
+def run(d, *extra_args, timeout=180, extra_env=None):
+    env = {k: v for k, v in os.environ.items() if k != 'SCB_GATE_MINDIR'}   # nothing of an outer gate run's minified build leaks in
+    env.update(extra_env or {})
     p = subprocess.run([sys.executable, os.path.join(d, 'tools', 'run_gate.py'), '--port', str(free_port()), *extra_args],
-                       capture_output=True, text=True, timeout=timeout)
+                       capture_output=True, text=True, timeout=timeout, env=env)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -211,6 +213,16 @@ try:
     d = mini_min(OK); open(os.path.join(d, 'web', 'depth.js'), 'w').write('var = ;\n')
     rc, out = run(d, '--minified')
     check('--minified with a file that does not parse: SETUP FAILED, exit 2', rc == 2 and 'SETUP FAILED' in out and 'GATE SUMMARY' not in out, out)
+    stray = tempfile.mkdtemp(prefix='scb-min-'); made.append(stray)   # someone's shell, or an outer run: plain files in a leftover variable
+    for n in ('app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js'):
+        open(os.path.join(stray, n), 'w').write('// a comment\nvar x = 1;\n')
+    open(os.path.join(stray, 'app.css'), 'w').write('/* a comment */\nbody { margin: 0 }\n')
+    rc, out = run(mini_min(SEES_MIN), '--minified', extra_env={'SCB_GATE_MINDIR': stray})
+    check('a stray SCB_GATE_MINDIR is not trusted: the run minifies for itself', rc == 0 and 'Build: minified.' in summary(out), out)
+    rc, out = run(mini_min(OK), '--minified', '--minified-dir', stray)
+    check('--minified-dir naming a folder this script did not make is refused', rc == 2 and 'SETUP FAILED' in out and 'GATE SUMMARY' not in out, out)
+    rc, out = run(mini_min(OK), '--minified-dir', stray)
+    check('--minified-dir without --minified is refused', rc == 2 and 'SETUP FAILED' in out, out)
     rc, out = run(mini_min(OK), '--minified', '--check-lists')
     check('--minified --check-lists still works', rc == 0 and 'LISTS OK' in out, out)
 finally:
