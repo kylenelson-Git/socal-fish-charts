@@ -3,7 +3,7 @@
 The test gate (`tools/run_gate.py`) serves these files in place of `web/data/`, and starts the test clock at
 `clock_utc` in `MANIFEST.json`, so a gate run gives the same answer on any day, whatever the ocean is doing.
 
-- **What:** every data file the app reads: the 12 committed to `web/data/` (`pipes.json` added on Dec 11 with v0.25.0 and replaced with v0.26.0's that evening, the same file as committed) and the 12 the daily build makes
+- **What:** every data file the app reads: the 12 committed to `web/data/` (`pipes.json` added on Dec 11 with v0.25.0 and replaced with v0.26.0's and v0.26.1's that evening, the same file as committed) and the 12 the daily build makes
   (now, currents, wind, bait, landings, kelp, curfc, baja, storms, status, history, accuracy).
 - **From:** the live site, copied in one go on Dec 11, 2026 at 21:41 UTC. Every file is from the 19:35 to 19:42 UTC build.
 - **Size:** 8.1 MB. `history.json` stays whole, because the app always shows its six days.

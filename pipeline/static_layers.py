@@ -204,7 +204,6 @@ def _km(p, q):   # (lat, lon) points
 # piece wholly inside it, n of them. A piece that isn't there (NOAA changed its chart) stops the build: the entry needs a look.
 # "c": the position was checked on the survey (tools/test_pipes.py measures the ridge under each such line).
 _SURVEY = "From NOAA's nautical chart; it sits on the pipe's ridge on the USGS seafloor survey."
-_NOAA = "From NOAA's nautical chart; not confirmed on a seafloor survey."
 OUTFALLS = [
     dict(id="san-juan-creek", act="replace", at=[(33.43432, -117.69467)], c=1, name="San Juan Creek sewer pipe",
          owner="South Orange County Wastewater Authority", permit="NPDES CA0107417",
@@ -245,11 +244,19 @@ OUTFALLS = [
     dict(id="hyperion-7", act="name", at=[(33.92840, -118.43613), (33.92682, -118.55308)], name="Hyperion 7-mile pipe",
          owner="City of Los Angeles", permit="NPDES CA0109991", how="From NOAA's nautical chart; no ridge shows on the seafloor survey here."),
     dict(id="oxnard", act="keep", at=[(34.12526, -119.19851)], c=1, name="Oxnard sewer pipe", owner="City of Oxnard", permit="NPDES CA0054097", how=_SURVEY),
-    dict(id="goleta", act="name", at=[(34.40211, -119.82837)], name="Goleta sewer pipe", owner="Goleta Sanitary District", permit="NPDES CA0048160", how=_NOAA),
-    dict(id="santa-barbara", act="name", at=[(34.39673, -119.66572)], name="Santa Barbara sewer pipe", owner="City of Santa Barbara", permit="NPDES CA0048143", how=_NOAA),
-    dict(id="montecito", act="name", at=[(34.41183, -119.64243)], name="Montecito sewer pipe", owner="Montecito Sanitary District", permit="NPDES CA0047899", how=_NOAA),
-    dict(id="summerland", act="name", at=[(34.41565, -119.59802)], name="Summerland sewer pipe", owner="Summerland Sanitary District", permit="NPDES CA0048054", how=_NOAA),
-    dict(id="carpinteria", act="name", at=[(34.38838, -119.52368)], name="Carpinteria sewer pipe", owner="Carpinteria Sanitary District", permit="NPDES CA0047364", how=_NOAA),
+    # Santa Barbara Channel (v0.26.1): north of the app's survey tiles, so checked on the same 1 m USGS survey read straight from
+    # NOAA's copy (pipeline/usgs_depth.py's files). Goleta's ridge runs 165 degrees from the beach; NOAA's line is 7 degrees off.
+    # The three small pipes show no ridge, and their permits put the outlet 550 to 1,700 ft from NOAA's ends.
+    dict(id="goleta", act="replace", at=[(34.40211, -119.82837)], c=1, name="Goleta sewer pipe", owner="Goleta Sanitary District", permit="NPDES CA0048160",
+         lines=[[(34.41668, -119.82994), (34.40147, -119.82507)]],
+         how="Drawn along the pipe's ridge on the USGS seafloor survey, out to where its discharge permit puts the outlet, about 92 ft deep. NOAA's chart has its end about 270 m west."),
+    dict(id="santa-barbara", act="keep", at=[(34.39673, -119.66572)], c=1, name="Santa Barbara sewer pipe", owner="City of Santa Barbara", permit="NPDES CA0048143", how=_SURVEY),
+    dict(id="montecito", act="name", at=[(34.41183, -119.64243)], name="Montecito sewer pipe", owner="Montecito Sanitary District", permit="NPDES CA0047899",
+         how="From NOAA's nautical chart. Not confirmed: no ridge shows on the seafloor survey, and the discharge permit puts the outlet about 1,700 ft west of this line's end."),
+    dict(id="summerland", act="name", at=[(34.41565, -119.59802)], name="Summerland sewer pipe", owner="Summerland Sanitary District", permit="NPDES CA0048054",
+         how="From NOAA's nautical chart. Not confirmed: no ridge shows on the seafloor survey, and the discharge permit puts the outlet about 550 ft northeast of this line's end."),
+    dict(id="carpinteria", act="name", at=[(34.38838, -119.52368)], name="Carpinteria sewer pipe", owner="Carpinteria Sanitary District", permit="NPDES CA0047364",
+         how="From NOAA's nautical chart. Not confirmed: no ridge shows on the seafloor survey, and the discharge permit puts the outlet about 600 ft east of this line's end."),
 ]
 
 
