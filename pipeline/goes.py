@@ -15,7 +15,7 @@ from big_cfg import LAT0, LAT1, LON0, LON1
 SERVER = "https://coastwatch.pfeg.noaa.gov/erddap"   # the only ERDDAP listing GOES-West's hourly sea temperature (Dec 2026)
 HOST = "coastwatch.pfeg.noaa.gov"
 KEEP_DAYS = 8       # the polar map looks back 6 days
-FINAL_H = 3         # NOAA posts each hour within about an hour; 3 hours after a day ends, its file is complete
+FINAL_H = 6         # NOAA usually posts each hour within 1 to 4 hours (4 on Dec 11, 2026); 6 hours after a day ends, its file is complete
 BUDGET_S = 150      # all of GOES-West's downloads in one run (fetch.py runs under a 900-second limit)
 FILE_S = 60         # one day's file (about 6 MB)
 UA = "SCB/0.18 (+https://github.com/kylenelson-Git/socal-fish-charts)"
