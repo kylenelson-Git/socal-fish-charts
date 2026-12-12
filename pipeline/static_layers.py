@@ -245,7 +245,7 @@ OUTFALLS = [
          owner="City of Los Angeles", permit="NPDES CA0109991", how="From NOAA's nautical chart; no ridge shows on the seafloor survey here."),
     dict(id="oxnard", act="keep", at=[(34.12526, -119.19851)], c=1, name="Oxnard sewer pipe", owner="City of Oxnard", permit="NPDES CA0054097", how=_SURVEY),
     # Santa Barbara Channel (v0.26.1): north of the app's survey tiles, so checked on the same 1 m USGS survey read straight from
-    # NOAA's copy (pipeline/usgs_depth.py's files). Goleta's ridge runs 165 degrees from the beach; NOAA's line is 7 degrees off.
+    # NOAA's copy (pipeline/usgs_depth.py's files). Goleta's ridge runs 165 degrees from the beach; NOAA's line is 9 degrees off.
     # The three small pipes show no ridge, and their permits put the outlet 550 to 1,700 ft from NOAA's ends.
     dict(id="goleta", act="replace", at=[(34.40211, -119.82837)], c=1, name="Goleta sewer pipe", owner="Goleta Sanitary District", permit="NPDES CA0048160",
          lines=[[(34.41668, -119.82994), (34.40147, -119.82507)]],
