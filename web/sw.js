@@ -1,6 +1,6 @@
 /* Offline support: app shell cached on install, map and depth tiles cached as you look at them (or when you tap Save offline).
    Tiles are fetched with CORS, so the cache stores real responses (opaque ones count as megabytes each against storage). */
-const SHELL = 'sfc-shell-v99', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', OCR = 'sfc-ocr-7', MAX_TILES = 4000;   // OCR: the screenshot text reader (15 MB of big files that only change with its version, so they outlive app updates)   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
+const SHELL = 'sfc-shell-v100', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', OCR = 'sfc-ocr-7', MAX_TILES = 4000;   // OCR: the screenshot text reader (15 MB of big files that only change with its version, so they outlive app updates)   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'data/spots.json', 'data/app.json', 'data/mpa.json', 'data/structure.json', 'data/pipes.json', 'data/blocks.json', 'data/places.json', 'data/rock.json', 'data/usgs.json', 'data/bottom.json', 'data/zones.json', 'data/grounds.json', 'privacy.html'];
 const PUSH = 'sfc-push';
@@ -79,7 +79,7 @@ self.addEventListener('fetch', e => {
 const ub = s => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const clip = (s, n) => (typeof s === 'string' ? s : '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n);
 async function pushNote(d) {
-  if (!d || typeof d.g !== 'string' || !/^[\w-]{22}$/.test(d.g)) return { title: 'SCB · SoCal Bight', body: 'Something new in your code group', tag: 'sfc', url: './' };
+  if (!d || typeof d.g !== 'string' || !/^[\w-]{22}$/.test(d.g)) return { title: 'Saltwater Dashboard', body: 'Something new in your code group', tag: 'sfc', url: './' };
   const bite = d.k === 'bite', url = bite ? `./#bite=${d.g}${/^[\w-]{1,40}$/.test(d.id || '') ? ':' + d.id : ''}` : `./#chat=${d.g}`;
   let book = null, g = null; try { const r = await (await caches.open(PUSH)).match('push.json'); book = r && await r.json(); g = book && book.g[d.g]; } catch (err) { g = null; }
   const name = g ? clip(g.n, 40) || 'Your group' : 'Your code group';

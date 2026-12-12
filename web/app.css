@@ -33,7 +33,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .brand { display: flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
 .brand strong { font-size: 18px; letter-spacing: .6px; }
 .brand .bsub { font-size: 13px; font-weight: 600; opacity: .85; }
-@media (max-width: 360px) { .brand .bsub { display: none; } }
+@media (max-width: 480px) { .brand .bsub { display: none; } }   /* phones show SD; the full name, Saltwater Dashboard, from tablet width up */
 .beta { font-size: 11px; padding: 1px 6px; border-radius: 9px; background: var(--accent); color: #fff; }
 button.beta { position: relative; border: 0; font-family: inherit; line-height: inherit; }   /* looks like the old pill; phones need the room for warnings */
 button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* bigger tap area */

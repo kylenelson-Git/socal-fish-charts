@@ -174,7 +174,7 @@ async def run():
         # 4. export and shares use the share sheet, links point at the website
         await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setBackup"); await pg.wait_for_timeout(2500)
         last = shares[-1] if shares else {}
-        check("export_to_share_sheet", bool(last.get("files")) and last["files"][0].startswith("file:///mock/CACHE:share/socal-fish-backup-"), last)
+        check("export_to_share_sheet", bool(last.get("files")) and last["files"][0].startswith("file:///mock/CACHE:share/saltwater-dashboard-backup-"), last)
         await pg.click("#mineShare"); await pg.wait_for_timeout(300); await pg.click("#mineShare"); await pg.wait_for_timeout(1500)
         last = shares[-1] if shares else {}
         check("share_link_is_website", str(last.get("url", "")).startswith(SITE + "#spots="), str(last.get("url", ""))[:80])

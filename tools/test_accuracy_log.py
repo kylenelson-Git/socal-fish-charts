@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """v0.24.0 accuracy log (spec: "Accuracy log"): the scorer on made-up logs with known answers, the collector on a local copy of
-the app with made-up data, and the 📏 How accurate is SCB? page.   usage: python3 tools/test_accuracy_log.py [ignored base URL]"""
+the app with made-up data, and the 📏 How accurate is Saltwater Dashboard? page.   usage: python3 tools/test_accuracy_log.py [ignored base URL]"""
 import base64, datetime as dt, functools, http.server, json, math, os, socket, sys, tempfile, threading
 from pathlib import Path
 
@@ -240,7 +240,7 @@ with tempfile.TemporaryDirectory() as d:
             check("collect: the run is one line in this month's file", p.name == r["at"][:7] + ".jsonl" and len(back) == 1 and back[0]["at"] == r["at"])
     finally: srv.shutdown()
 
-# ---------- 8. the page: ⚙️ › 📏 How accurate is SCB?, one percentage per measure (Kyle, Dec 10: "percentages, not charts") ----------
+# ---------- 8. the page: ⚙️ › 📏 How accurate is Saltwater Dashboard?, one percentage per measure (Kyle, Dec 10: "percentages, not charts") ----------
 from playwright.sync_api import sync_playwright
 def acc_json(since_days, built_days=0, thin=False):
     n = lambda k: 5 if thin else k

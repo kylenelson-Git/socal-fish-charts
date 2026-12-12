@@ -64,7 +64,7 @@ async def run():
         await pg.click("#navDash .lochelp"); await pg.wait_for_timeout(400); c = await pg.evaluate(CARD)
         check("home_screen_steps", c and len(c["steps"]) == 5 and "Safari Websites" in c["steps"][1] and "While Using the App" in c["steps"][1] and "Precise Location" in c["steps"][1]
               and "In-App Web Browsing" in c["steps"][2] and "Ask" in c["steps"][3] and "open it again" in c["steps"][4], c)
-        check("home_screen_why_and_warning", c and "navigate to your spot" in c["why"] and "Home Screen apps use Safari" in c["why"] and "Don’t delete the SCB icon" in c["warn"] and "Safari" in c["more"] and c["bk"], c)
+        check("home_screen_why_and_warning", c and "navigate to your spot" in c["why"] and "Home Screen apps use Safari" in c["why"] and "Don’t delete the Saltwater Dashboard icon" in c["warn"] and "Safari" in c["more"] and c["bk"], c)
         await pg.screenshot(path="/tmp/v130_loc_home.png")
         await pg.click("#locTry"); await pg.wait_for_timeout(1500); c2 = await pg.evaluate(CARD)
         check("try_again_still_blocked", c2 and "Still blocked" in c2["still"] and "closed all the way" in c2["still"] and await pg.evaluate("document.querySelector('#locTry').textContent") == "Try again", c2)
@@ -98,7 +98,7 @@ async def run():
         ctx, pg, errs = await phone(b, ua=IPHONE); await ready(pg)
         await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setLoc"); await pg.wait_for_timeout(300); c = await pg.evaluate(CARD)
         check("iphone_safari_steps", c and len(c["steps"]) == 4 and "Safari Websites" in c["steps"][1] and "Try again" in c["steps"][3] and not c["warn"] and "Website Settings" in c["more"] and not c["bk"]
-              and "SCB needs your location" in c["why"] and await pg.evaluate("document.querySelector('#setCard').hidden"), c)
+              and "Saltwater Dashboard needs your location" in c["why"] and await pg.evaluate("document.querySelector('#setCard').hidden"), c)
         await ctx.close()
         ctx, pg, errs = await phone(b, ua=DESKTOP, vp=(1280, 800)); await ready(pg)
         await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setLoc"); await pg.wait_for_timeout(300); c = await pg.evaluate(CARD)
@@ -114,7 +114,7 @@ async def run():
         check("gear_fits_the_top_bar", box["w"] >= 36 and box["h"] >= 36 and 4 <= box["right"] <= 20 and not box["over"] and box["stampW"] >= 110, box)
         await pg.click("#btnSet"); await pg.wait_for_timeout(300)
         op = await pg.evaluate("({ open: !document.querySelector('#setCard').hidden, exp: document.querySelector('#btnSet').getAttribute('aria-expanded'), kn: document.querySelector('#setKn').value, dash: document.querySelector('#setDash').checked, grp: document.querySelector('#setGroup').hidden, ver: document.querySelector('#setVer').textContent, ports: document.querySelector('#port').options.length })")
-        check("settings_open", op["open"] and op["exp"] == "true" and op["kn"] == "20" and op["dash"] and op["grp"] and op["ver"].startswith("SCB 0.") and op["ports"] >= 4, op)
+        check("settings_open", op["open"] and op["exp"] == "true" and op["kn"] == "20" and op["dash"] and op["grp"] and op["ver"].startswith("Saltwater Dashboard 0.") and op["ports"] >= 4, op)
         await pg.screenshot(path="/tmp/v130_settings.png")
         await pg.click("#screenMode button[data-screen=night]"); await pg.wait_for_timeout(500)
         await pg.evaluate("document.querySelector('#lCvd').click()"); await pg.wait_for_timeout(1500)

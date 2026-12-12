@@ -1,8 +1,8 @@
-/* SCB · SoCal Bight (formerly SoCal Fish Charts) — Leaflet app (also runs inside the iPhone app; see native.js).
+/* Saltwater Dashboard (formerly SCB · SoCal Bight, and before that SoCal Fish Charts) — Leaflet app (also runs inside the iPhone app; see native.js).
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.26.1';
+const VERSION = '0.27.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -83,7 +83,7 @@ function download(name, text, type) {   // resolves true once the file is saved 
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   return Promise.resolve(true);
 }
-const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="SCB SoCal Bight" xmlns="http://www.topografix.com/GPX/1/1">\n${body}\n</gpx>\n`;
+const gpxWrap = body => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Saltwater Dashboard" xmlns="http://www.topografix.com/GPX/1/1">\n${body}\n</gpx>\n`;
 const fileSafe = s => String(s).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'export';
 
 // ---------- Pacific time helpers ----------
@@ -1721,14 +1721,14 @@ function locSteps() {   // the steps for this phone and the way the app was open
   const ua = navigator.userAgent, dev = IOS ? (/iPhone/.test(ua) ? 'iPhone' : 'iPad') : /Android/i.test(ua) ? 'phone' : 'browser';
   const SET = `Open the ${dev}’s <b>Settings</b> › <b>Privacy &amp; Security</b> › <b>Location Services</b> and make sure the switch at the top is on.`;
   const SAF = 'Go to <b>Settings</b> › <b>Apps</b> › <b>Safari</b> › <b>Location</b> and choose <b>Ask</b> or <b>Allow</b>. (Older iPhones: Settings › Safari › Location.)';
-  if (NATIVE) return { dev, steps: [SET, 'In the list of apps, tap <b>SCB</b>. Choose <b>While Using the App</b> and turn on <b>Precise Location</b>.', 'Come back here and tap <b>Try again</b>.'] };
+  if (NATIVE) return { dev, steps: [SET, 'In the list of apps, tap <b>Saltwater Dashboard</b>. Choose <b>While Using the App</b> and turn on <b>Precise Location</b>.', 'Come back here and tap <b>Try again</b>.'] };
   if (IOS && HOME_APP) return { dev, lead: 'Home Screen apps use Safari’s location setting, so that’s where the fix is.',
     steps: [SET, 'In that list, tap <b>Safari Websites</b>. Choose <b>While Using the App</b> and turn on <b>Precise Location</b>.',
       'At the bottom of the same list, tap <b>System Services</b> and turn on <b>In-App Web Browsing</b>.', SAF,
-      'Close SCB all the way: swipe up from the bottom of the screen, flick SCB off the top, then open it again and tap <b>Allow</b> when it asks.'],
-    warn: '⚠️ Don’t delete the SCB icon to fix this. Your spots and logs are stored inside it, so deleting it deletes them.',
-    still: 'Still blocked. After you change Settings, SCB has to be closed all the way and opened again before the iPhone asks.',
-    more: ['Still blocked after all five steps?', 'Then it’s likely the iPhone, not you: some iPhone software versions block location in Home Screen apps while Safari keeps working. Use SCB in Safari until an iPhone update fixes it. To bring your spots along, back up here, then open SCB in Safari and choose ⚙️ › Restore a backup.', true] };
+      'Close Saltwater Dashboard all the way: swipe up from the bottom of the screen, flick Saltwater Dashboard off the top, then open it again and tap <b>Allow</b> when it asks.'],
+    warn: '⚠️ Don’t delete the Saltwater Dashboard icon to fix this. Your spots and logs are stored inside it, so deleting it deletes them.',
+    still: 'Still blocked. After you change Settings, Saltwater Dashboard has to be closed all the way and opened again before the iPhone asks.',
+    more: ['Still blocked after all five steps?', 'Then it’s likely the iPhone, not you: some iPhone software versions block location in Home Screen apps while Safari keeps working. Use Saltwater Dashboard in Safari until an iPhone update fixes it. To bring your spots along, back up here, then open Saltwater Dashboard in Safari and choose ⚙️ › Restore a backup.', true] };
   if (IOS) { const other = /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/.test(ua);
     return { dev, steps: [SET, other ? 'In that list, tap your browser (Chrome, Firefox…). Choose <b>While Using the App</b> and turn on <b>Precise Location</b>.' : 'In that list, tap <b>Safari Websites</b>. Choose <b>While Using the App</b> and turn on <b>Precise Location</b>.',
       ...(other ? [] : [SAF]), 'Come back to this page, tap <b>Try again</b>, and tap <b>Allow</b> when it asks.'],
@@ -1746,7 +1746,7 @@ function locSteps() {   // the steps for this phone and the way the app was open
 function locHelp(what) {
   locWhat = what || ''; const P = locSteps(), el = $('#locCard'), why = LOC_WHY[locWhat];
   el.innerHTML = `<div class="lf-head"><strong>📍 Turn on location</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
-    <p class="why">${why ? `Your ${P.dev} is blocking location for SCB, so it can’t ${why}.` : 'SCB needs your location to show the boat, navigate to a spot, record a track and watch your anchor.'} ${P.lead || ''} Here’s how to turn it on:</p>
+    <p class="why">${why ? `Your ${P.dev} is blocking location for Saltwater Dashboard, so it can’t ${why}.` : 'Saltwater Dashboard needs your location to show the boat, navigate to a spot, record a track and watch your anchor.'} ${P.lead || ''} Here’s how to turn it on:</p>
     <ol class="steps">${P.steps.map(x => `<li>${x}</li>`).join('')}</ol>${P.warn ? `<p class="locwarn">${P.warn}</p>` : ''}
     <p class="locstill" id="locStill" hidden></p>
     <div class="row"><button type="button" class="btn big" id="locTry">Try again</button></div>
@@ -2060,7 +2060,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.26.1', ['〰️ The Santa Barbara Channel’s sewer pipes, checked on the seafloor survey too: Goleta’s redrawn on its ridge (NOAA’s chart had its end 270 m west), Santa Barbara’s confirmed, and Montecito, Summerland and Carpinteria marked unconfirmed, with how far their permits disagree.']], ['0.26.0', ['〰️ Pipes show on the Bottom view by themselves now, labeled with the outfall’s name. The big sewer outfalls were checked against their ridges on the seafloor survey: Dana Point, Cardiff and Carlsbad were redrawn on the real pipe (NOAA’s chart had Dana Point’s up to 480 m east), Palos Verdes moved 70 m west, and Oceanside and South Bay, missing from NOAA’s chart, were added. Tap one to see where its position comes from.']], ['0.25.0', ['〰️ Pipes on the map: sewer outfalls, intakes and oil lines from NOAA’s charts now show as lines with the wrecks and rocks (⚓ in the layers). Tap one for what it is, how long it is and how deep its far end is. They hold fish like a reef: the Dana Point pipe runs 2.3 miles out from Doheny to about 110 ft.']], ['0.24.1', ['📏 How accurate is SCB? (in ⚙️ Settings): one plain percentage each for the water temperature map, the current’s direction, the wind and the seas. SCB checks itself against the buoys and the radar every 3 hours.']],
+  const NEWS = [['0.27.0', ['🏷️ New name: Saltwater Dashboard. Same app, same address: your spots, catches and settings are all still here.']],
+    ['0.26.1', ['〰️ The Santa Barbara Channel’s sewer pipes, checked on the seafloor survey too: Goleta’s redrawn on its ridge (NOAA’s chart had its end 270 m west), Santa Barbara’s confirmed, and Montecito, Summerland and Carpinteria marked unconfirmed, with how far their permits disagree.']], ['0.26.0', ['〰️ Pipes show on the Bottom view by themselves now, labeled with the outfall’s name. The big sewer outfalls were checked against their ridges on the seafloor survey: Dana Point, Cardiff and Carlsbad were redrawn on the real pipe (NOAA’s chart had Dana Point’s up to 480 m east), Palos Verdes moved 70 m west, and Oceanside and South Bay, missing from NOAA’s chart, were added. Tap one to see where its position comes from.']], ['0.25.0', ['〰️ Pipes on the map: sewer outfalls, intakes and oil lines from NOAA’s charts now show as lines with the wrecks and rocks (⚓ in the layers). Tap one for what it is, how long it is and how deep its far end is. They hold fish like a reef: the Dana Point pipe runs 2.3 miles out from Doheny to about 110 ft.']], ['0.24.1', ['📏 How accurate is SCB? (in ⚙️ Settings): one plain percentage each for the water temperature map, the current’s direction, the wind and the seas. SCB checks itself against the buoys and the radar every 3 hours.']],
     ['0.24.0', ['Every 3 hours SCB now saves what it showed you and checks it against the buoys and the radar once their readings come in.']],
     ['0.23.1', ['Chat fixes from two independent reviews: a deleted message now leaves your buddies’ phones too; the name on a message is the sender’s name in the group, so nobody can write as someone else; kept messages go in your backups; you can have notifications on a phone and a tablet at once.',
       'On an iPhone: ⚙️ › Code groups shows how to bring your groups into the Home Screen app (back up in Safari, restore there), where notifications work. New in ⚙️: turn off the words in notifications so they only say a message came in.']],
@@ -3201,7 +3202,7 @@ function renderPlan(P) {
   if (wxOn) $('#planWxBtn').onclick = () => { planWx = P.from; setSheet('closed'); $('#modes [data-mode=wind]').click(); };
   $('#planShare').onclick = () => {   // names only: no coordinates leave unless the fisherman adds them
     const text = [`Fishing plan for ${WEEKDAY[P.day.getUTCDay()]} ${lab(laDay(P.day))} from ${P.port.n}: ${P.pick}.`, P.wx ? P.wx.txt : '', ...(P.advs || []).map(a => `${a.covers ? '⚠️ ' : ''}${advTxt(a)}`), P.bite ? `What’s biting: ${biteTxt(P.bite, P.pick)} (Fish Reports Network)` : '', P.lead ? P.lead.why : '', P.tides.best ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
-      P.spots.length ? `Spots: ${P.spots.map(x => x.n).join(', ')}.` : '', HOW[P.pick] ? `How: ${HOW[P.pick]}` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', '(SCB · SoCal Bight)'].filter(Boolean).join('\n');
+      P.spots.length ? `Spots: ${P.spots.map(x => x.n).join(', ')}.` : '', HOW[P.pick] ? `How: ${HOW[P.pick]}` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', '(Saltwater Dashboard)'].filter(Boolean).join('\n');
     if (NATIVE) SFCN.share({ title: 'Fishing plan', text }).catch(() => copy(text));
     else if (navigator.share) navigator.share({ title: 'Fishing plan', text }).catch(() => {});
     else copy(text);
@@ -4453,7 +4454,7 @@ async function backupAll() {
   let log; const photos = {};
   try { log = await DB.all(); } catch (e) { toast('⚠️ Couldn’t read your catch log, so no backup was made. Close the app, open it again and try once more.', 9000); return; }   // v0.18.4: never a "saved" backup that's missing the log
   for (const e of log) if (e.photo) { const b = await DB.photo(e.photo).catch(() => null); if (b) photos[e.photo] = await blobToData(b); }
-  const name = `socal-fish-backup-${laDay(new Date())}.json`, text = JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log, photos, ...groupsOut() });
+  const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, text = JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log, photos, ...groupsOut() });
   const counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
   $('#toast').hidden = true;
   if (!NATIVE) {   // phones: the share menu (Save to Files for iCloud Drive or Google Drive, the Drive app, AirDrop) needs a fresh tap
@@ -4505,8 +4506,8 @@ const okNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >=
 const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
 async function restoreFile(file) {
   if (file.size > 300e6) { toast('That file is too big to be a backup.'); return; }
-  let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t an SCB backup file.'); return; }
-  if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t an SCB backup file.'); return; }   // the id inside stays the old one, so old backups still restore
+  let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t a Saltwater Dashboard backup file.'); return; }
+  if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t a Saltwater Dashboard backup file.'); return; }   // the id inside stays the old one, so old backups still restore
   let nm = 0, nr = 0, nt = 0, nc = 0;
   for (const m of Array.isArray(d.marks) ? d.marks : []) {
     if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180) || marks.some(x => x.lat === m.lat && x.lon === m.lon)) continue;
@@ -4734,7 +4735,7 @@ function loadPipes() {   // separate from the wrecks: either file can fail witho
   })();
   return pipeLoading;
 }
-function pipeNotice() { if (pipeTold !== pipeFail) { pipeTold = pipeFail; toast('⚠️ The pipe lines didn’t load, so none are showing. SCB tries again in a minute.', 6500); } }
+function pipeNotice() { if (pipeTold !== pipeFail) { pipeTold = pipeFail; toast('⚠️ The pipe lines didn’t load, so none are showing. Saltwater Dashboard tries again in a minute.', 6500); } }
 function drawPipeLayer() {   // v0.26.0: the pipes' own layer, drawn for the view
   pipeL.clearLayers(); pipeDrawn = [];
   if (!pipesWanted()) return;
@@ -5616,7 +5617,7 @@ const unb64u = str => new TextDecoder().decode(Uint8Array.from(atob(str.replace(
 function shareSpots(list, label) {
   if (!list.length) { toast('No spots to share yet.'); return; }
   const url = `${NATIVE ? SFCN.site : location.origin + location.pathname}#spots=${b64u(JSON.stringify({ v: 1, s: list.slice(0, 300).map(m => { const a = [String(m.name || '').slice(0, 60), +(+m.lat).toFixed(5), +(+m.lon).toFixed(5), m.type || 'pin'], t = btagList(m.bot); return t.length ? [...a, t.join(',')] : a; }) }))}`;
-  const text = `${list.length === 1 ? `Fishing spot: ${label}` : `${list.length} fishing spots`} (SCB · SoCal Bight). Open the link to add ${list.length === 1 ? 'it' : 'them'} to your map:`;
+  const text = `${list.length === 1 ? `Fishing spot: ${label}` : `${list.length} fishing spots`} (Saltwater Dashboard). Open the link to add ${list.length === 1 ? 'it' : 'them'} to your map:`;
   const title = list.length === 1 ? label : `${list.length} fishing spots`;
   if (NATIVE) SFCN.share({ title, text, url }).catch(() => copy(`${text} ${url}`));
   else if (navigator.share) navigator.share({ title, text, url }).catch(() => {});
@@ -5805,7 +5806,7 @@ async function crewHandOff(c, mid) { const rt = await crewKeys(c); const r = awa
 async function crewClaim(c) { await crewReady(c); const rt = await crewKeys(c); const r = await crewFetch(`/v1/crews/${c.i}/claim`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: '{}' }); c.lead = r.lead; saveCrews(); crewMemMemo.delete(c.i); }
 const crewLink = c => `${NATIVE ? SFCN.site : location.origin + location.pathname}#crew=${b64u(JSON.stringify({ v: c.j ? 2 : 1, i: c.i, k: c.k, ...(c.j ? { j: c.j } : {}), n: c.n }))}`;
 function crewInvite(c) {
-  const url = crewLink(c), text = `Join my code group “${c.n}” on SCB · SoCal Bight. We share spots and hot bites, private to the group. Open the link to join:`;
+  const url = crewLink(c), text = `Join my code group “${c.n}” on Saltwater Dashboard. We share spots and hot bites, private to the group. Open the link to join:`;
   if (NATIVE) SFCN.share({ title: c.n, text, url }).catch(() => copy(`${text} ${url}`));
   else if (navigator.share) navigator.share({ title: c.n, text, url }).catch(() => {});
   else copy(`${text} ${url}`);
@@ -5901,7 +5902,7 @@ function crewOpen(id, refresh = true) {
   const c = crews.find(x => x.i === id); if (!c) return;
   crewView = id; const ps = crewPosts(id);
   const cn = chatNew(c);
-  crewCard(`${cwHead(`👥 ${esc(c.n)}`)}${NATIVE ? '<p class="fine">💬 The group chat is on the SCB website for now; it comes to the iPhone app with Report and Block.</p>' : `<div class="row"><button type="button" class="btn big cwchat" id="cwChat">💬 Chat${cn ? ` <em class="cwnew">${cn} new</em>` : ''}</button></div>`}<p class="cwlead"${crewLeads(c) ? '' : ' hidden'}>👑 You lead this group: you can remove people and delete any post or message.</p>
+  crewCard(`${cwHead(`👥 ${esc(c.n)}`)}${NATIVE ? '<p class="fine">💬 The group chat is on the Saltwater Dashboard website for now; it comes to the iPhone app with Report and Block.</p>' : `<div class="row"><button type="button" class="btn big cwchat" id="cwChat">💬 Chat${cn ? ` <em class="cwnew">${cn} new</em>` : ''}</button></div>`}<p class="cwlead"${crewLeads(c) ? '' : ' hidden'}>👑 You lead this group: you can remove people and delete any post or message.</p>
     <ul class="cwlist">${ps.length ? ps.map(p => crewPostHtml(c, p)).join('') : '<li class="cwnone">No posts yet. Tap the map and use 👥 Tell my group to post a hot bite or a spot.</li>'}</ul>
     <p class="fine">${ps.length} post${ps.length === 1 ? '' : 's'} in the last 30 days. ${PRIV}</p>
     <details class="cwmem" id="cwMem"><summary>👥 Members<span id="cwMemN"></span></summary><ul class="cwmlist" id="cwMemList"><li class="cwnone">${crewApi() ? 'Loading…' : 'Not available.'}</li></ul></details>
@@ -6364,7 +6365,7 @@ async function chatTick() {   // while a chat is open on screen: every 15 s whil
   if (chatOn()) { clearTimeout(chatTimer); chatTimer = setTimeout(chatTick, Date.now() - chatLastNew < 120e3 ? CHAT_POLL : CHAT_QUIET); }
 }
 
-// ---------- notifications (v0.23): a buzz for new chat messages and hot bites, with SCB closed ----------
+// ---------- notifications (v0.23): a buzz for new chat messages and hot bites, with Saltwater Dashboard closed ----------
 // Turned on once per phone (a tap: browsers only ask from one). The phone's push address goes to each of its groups, except the
 // ones it mutes; the server pushes the group's message still scrambled, and the service worker (sw.js) unscrambles it with the
 // group's key, which this page leaves for it in the "sfc-push" cache (same phone, same site). On an iPhone, web pages can do this
@@ -6372,7 +6373,7 @@ async function chatTick() {   // while a chat is open on screen: every 15 s whil
 const pushCan = () => !NATIVE && !!crewApi() && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const iosTab = () => !NATIVE && IOS && !HOME_APP && !('PushManager' in window);   // Safari: notifications only from the Home Screen app
 const iosOld = () => !NATIVE && IOS && HOME_APP && !('PushManager' in window);    // a Home Screen app on iOS before 16.4
-const IOS_STEPS = 'On an iPhone, notifications come only from the Home Screen copy of SCB, which starts empty. 1) Here in Safari: ⚙️ › <b>Back up everything</b>. 2) Tap Share › <b>Add to Home Screen</b>. 3) Open SCB from that icon: ⚙️ › <b>Restore a backup</b>, then turn on notifications there (iOS 16.4 or later).';
+const IOS_STEPS = 'On an iPhone, notifications come only from the Home Screen copy of Saltwater Dashboard, which starts empty. 1) Here in Safari: ⚙️ › <b>Back up everything</b>. 2) Tap Share › <b>Add to Home Screen</b>. 3) Open Saltwater Dashboard from that icon: ⚙️ › <b>Restore a backup</b>, then turn on notifications there (iOS 16.4 or later).';
 const pushIsOn = () => pushCan() && store.get('pushOn', false) === true && Notification.permission === 'granted';
 const b64Url = s => String(s || '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const subOut = s => { const j = s.toJSON(); return { endpoint: j.endpoint, p: b64Url(j.keys && j.keys.p256dh), a: b64Url(j.keys && j.keys.auth) }; };
@@ -6421,11 +6422,11 @@ async function pushBook() {   // for the service worker to show who said what: e
   } catch (e) { /* storage blocked: notifications say "New message" without the words */ }
 }
 async function pushTurnOn() {
-  if (!pushCan()) { toast(iosOld() ? 'Notifications need iOS 16.4 or later: update this iPhone, then turn them on here.' : iosTab() ? 'On an iPhone, notifications come only from the Home Screen copy of SCB: back up here first, add SCB to your Home Screen, restore the backup there, then turn them on.' : 'This browser can’t show notifications.', 8000); return false; }
+  if (!pushCan()) { toast(iosOld() ? 'Notifications need iOS 16.4 or later: update this iPhone, then turn them on here.' : iosTab() ? 'On an iPhone, notifications come only from the Home Screen copy of Saltwater Dashboard: back up here first, add Saltwater Dashboard to your Home Screen, restore the backup there, then turn them on.' : 'This browser can’t show notifications.', 8000); return false; }
   const ready = pushPrep(); ready.catch(() => {});   // normally done already (the chat or Settings started it)
   let perm = Notification.permission;
   if (perm === 'default') perm = await Notification.requestPermission();   // first thing after the tap
-  if (perm !== 'granted') { toast(perm === 'denied' ? 'Notifications are blocked for SCB in this phone’s settings. Allow them there, then turn them on here.' : 'Notifications are still off.', 7000); return false; }
+  if (perm !== 'granted') { toast(perm === 'denied' ? 'Notifications are blocked for Saltwater Dashboard in this phone’s settings. Allow them there, then turn them on here.' : 'Notifications are still off.', 7000); return false; }
   try { await ready; const sub = await pushSub(true); store.set('pushOn', true); store.set('pushLost', false); store.set('pushRegAt', Date.now()); const failed = await pushSync(sub); await pushBook();
     toast(failed.length ? `🔔 Notifications on. ${failed.length === 1 ? `“${failed[0].n}” finds` : `${failed.length} groups find`} out when you have signal.` : crews.length ? '🔔 Notifications on: new messages and hot bites from your groups.' : '🔔 Notifications on. Join or restore your groups and they’ll come from them.', 5500); return true; }
   catch (e) { store.set('pushOn', false); toast('Couldn’t turn on notifications right now. Check your signal and try again.', 5000); return false; }
@@ -6460,7 +6461,7 @@ function pushRowHtml(c) {
   if (!crewApi()) return '';
   if (!pushCan()) return iosOld() ? '<p class="fine chpush">🔔 Notifications need iOS 16.4 or later: update this iPhone.</p>' : iosTab() ? `<p class="fine chpush">🔔 ${IOS_STEPS}</p>` : '';
   if (!pushIsOn()) { pushPrep().catch(() => {}); const lost = store.get('pushLost', false);
-    return `<div class="row chpush"><button type="button" class="btn ghost" data-push="on">${lost ? '🔕 Notifications stopped · Turn back on' : '🔔 Turn on notifications'}</button></div><p class="fine">A buzz for new messages and hot bites from your groups, even with SCB closed.</p>`; }
+    return `<div class="row chpush"><button type="button" class="btn ghost" data-push="on">${lost ? '🔕 Notifications stopped · Turn back on' : '🔔 Turn on notifications'}</button></div><p class="fine">A buzz for new messages and hot bites from your groups, even with Saltwater Dashboard closed.</p>`; }
   const muted = !!store.get('pushMute', {})[c.i];
   return `<div class="row chpush"><button type="button" class="btn ghost" data-push="${muted ? 'unmute' : 'mute'}">${muted ? '🔕 Muted on this phone · Unmute' : '🔔 Notifications on · Mute this group'}</button></div>`;
 }
@@ -6471,10 +6472,10 @@ function setPushUI() {   // Settings › Code groups
   if (!pushCan()) { b.hidden = true; n.innerHTML = iosOld() ? 'Notifications need iOS 16.4 or later: update this iPhone, then turn them on here.' : iosTab() ? IOS_STEPS : NATIVE ? 'Notifications come with a later version of the iPhone app.' : 'This browser can’t show notifications.'; return; }
   b.hidden = false; b.disabled = false; const on = pushIsOn(), lost = !on && store.get('pushLost', false); if (!on) pushPrep().catch(() => {});
   b.textContent = on ? '🔕 Turn off' : lost ? '🔔 Turn back on' : '🔔 Turn on'; b.dataset.on = on ? '1' : '';
-  n.innerHTML = on ? 'On: a buzz for new messages and hot bites from your groups, even with SCB closed. Mute a group in its chat.'
+  n.innerHTML = on ? 'On: a buzz for new messages and hot bites from your groups, even with Saltwater Dashboard closed. Mute a group in its chat.'
     : lost ? 'Notifications stopped on this phone (the phone or browser dropped them). Tap to turn them back on.'
     : !crews.length && HOME_APP ? 'Bring your groups and spots from Safari first: in Safari, ⚙️ › <b>Back up everything</b>; then here, ⚙️ › <b>Restore a backup</b>. Then turn notifications on.'
-    : 'A buzz for new messages and hot bites from your groups, even with SCB closed.';
+    : 'A buzz for new messages and hot bites from your groups, even with Saltwater Dashboard closed.';
 }
 $('#setPushWords').onclick = () => { store.set('pushWords', store.get('pushWords', true) === false); pushBook(); setPushUI(); toast(store.get('pushWords', true) !== false ? 'Notifications show who wrote and what.' : 'Notifications say only “New message” and the group: the words stay in the app.', 5000); };
 $('#setPush').onclick = async e => { const b = e.target; b.disabled = true; if (b.dataset.on) await pushTurnOff(); else await pushTurnOn(); setPushUI(); };
@@ -6600,7 +6601,7 @@ function fbClose(sent) { if (sent) { store.set('fbDraft', null); $('#fbText').va
 async function fbPost(item) {
   if (navigator.onLine === false) return 'offline';
   const { id, ...fields } = item, ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
-  const body = { access_key: CFG.feedbackKey, subject: `SCB: ${item.kind}${item.from ? ' from ' + item.from : ''}`, from_name: 'SCB app', ...fields };
+  const body = { access_key: CFG.feedbackKey, subject: `Saltwater Dashboard: ${item.kind}${item.from ? ' from ' + item.from : ''}`, from_name: 'Saltwater Dashboard app', ...fields };
   if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(item.from)) body.replyto = item.from;   // an email address: reply straight from the inbox
   try {
     const r = await fetch(FB_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
@@ -6622,10 +6623,10 @@ async function fbSend() {
   const kind = FB_KINDS[fbKind] || 'Feedback';
   const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind, message: text, from: who, ...fbContext(), written: new Date().toISOString() };
   if (!CFG.feedbackKey) {   // no inbox connected: hand it to the phone's share menu
-    const msg = `SCB: ${kind}\n\n${text}\n\n${who ? 'From ' + who + '\n' : ''}App ${VERSION} · ${item.device} · ${item.screen}`;
+    const msg = `Saltwater Dashboard: ${kind}\n\n${text}\n\n${who ? 'From ' + who + '\n' : ''}App ${VERSION} · ${item.device} · ${item.screen}`;
     try {
-      if (NATIVE) { if (!await SFCN.share({ title: 'SCB feedback', text: msg })) return; }
-      else if (navigator.share) await navigator.share({ title: 'SCB feedback', text: msg });
+      if (NATIVE) { if (!await SFCN.share({ title: 'Saltwater Dashboard feedback', text: msg })) return; }
+      else if (navigator.share) await navigator.share({ title: 'Saltwater Dashboard feedback', text: msg });
       else { await navigator.clipboard.writeText(msg); toast('Copied. Paste it in a text or email to whoever sent you the app.', 6000); }
       fbClose(true);
     } catch (e) { /* share menu closed without sending: keep the message */ }
@@ -6644,7 +6645,7 @@ $$('[data-fb]').forEach(b => b.onclick = fbOpen);
 function setOpen() {
   $('#setKn').value = S.speed || 20; $('#setDash').checked = S.navDash !== false;
   $('#setGroup').hidden = !crewApi(); $('#setMe').value = crewMe(); setPushUI();   // v0.23.1: even with no groups (a new Home Screen app)
-  $('#setVer').textContent = `SCB ${VERSION}${NATIVE ? ' · iPhone app' : HOME_APP ? ' · Home Screen app' : ''}`;
+  $('#setVer').textContent = `Saltwater Dashboard ${VERSION}${NATIVE ? ' · iPhone app' : HOME_APP ? ' · Home Screen app' : ''}`;
   const c = $('#setCard'); c.hidden = false; c.scrollTop = 0; $('#btnSet').setAttribute('aria-expanded', 'true');
 }
 function setClose() { $('#setCard').hidden = true; $('#btnSet').setAttribute('aria-expanded', 'false'); }
@@ -6657,7 +6658,7 @@ $('#setLoc').onclick = () => { setClose(); locHelp(''); };
 $('#setBackup').onclick = () => { setClose(); backupAll(); };
 $('#setRestore').onclick = () => { setClose(); pickFile('.json,application/json', restoreFile); };
 $('#setNews').onclick = () => { setClose(); newsShow(); };
-// ---------- 📏 How accurate is SCB? (v0.24.0) ----------
+// ---------- 📏 How accurate is Saltwater Dashboard? (v0.24.0) ----------
 // Every 3 hours tools/accuracy_log.py (accuracy.yml) opens the live app, saves what it shows (the temperature map at the buoys,
 // the current forecast at 30 fixed radar spots, the NWS wind and seas at the stations) and scores it once the buoys and the
 // radar catch up. data/accuracy.json is its summary. Under it, the checks each build runs on itself, which are there from day one.
@@ -6690,7 +6691,7 @@ function accHtml(A, loading) {
   else if (!A) out.push(`<p class="fine">${navigator.onLine === false ? 'You’re offline, and this phone has no saved copy of the accuracy log yet.' : 'The accuracy log isn’t available right now. Try again in a little while.'}</p>`);
   else if (A.built && Date.now() - Date.parse(A.built) > 2 * 864e5) out.push(`<p class="fine">⚠️ These scores are from ${accDay(A.built)}: the log hasn’t updated since.</p>`);
   out.push(`<div class="accg">${tiles.map(([ic, name, p, what, none]) => `<div class="accr"><div class="accp">${p == null ? '—' : Math.round(p) + '%'}</div><div><div class="accn">${ic} ${name}</div><div class="accs">${p == null ? none : what}</div></div></div>`).join('')}</div>`);
-  out.push(`<p class="fine">SCB checks itself every 3 hours against the buoys and the radar${A && A.since ? `: ${days >= 29 ? 'these are the last 30 days' : `these are the checks since ${accDay(A.since)}`}` : ''}. Nothing about you is in it.</p>`);
+  out.push(`<p class="fine">Saltwater Dashboard checks itself every 3 hours against the buoys and the radar${A && A.since ? `: ${days >= 29 ? 'these are the last 30 days' : `these are the checks since ${accDay(A.since)}`}` : ''}. Nothing about you is in it.</p>`);
   return out.join('');
 }
 async function accOpen() {

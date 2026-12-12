@@ -104,7 +104,7 @@ async def run():
         await pg.screenshot(path=str(SHOTS / "backup_card.png"))
         await pg.click("#bkShare"); await pg.wait_for_timeout(800)
         shared = await pg.evaluate("window.__shared || null")
-        check("backup_share_menu", bool(shared) and shared.startswith("socal-fish-backup-") and await pg.is_hidden("#bkCard"), shared)
+        check("backup_share_menu", bool(shared) and shared.startswith("saltwater-dashboard-backup-") and await pg.is_hidden("#bkCard"), shared)
         check("backup_last_today", "Last backup: today" in (await pg.text_content("#bkLast") or ""), await pg.text_content("#bkLast"))
 
         # reminder after 14 days: a note at the top once a week and a button in Mine, never a card over the map
@@ -127,7 +127,7 @@ async def run():
         await p2.click("[data-tab=marks]"); await p2.wait_for_timeout(400)
         await p2.click("#btnSet"); await p2.wait_for_timeout(300)
         async with p2.expect_download() as dl: await p2.click("#setBackup")
-        check("computer_downloads", (await dl.value).suggested_filename.startswith("socal-fish-backup-"))
+        check("computer_downloads", (await dl.value).suggested_filename.startswith("saltwater-dashboard-backup-"))
         await b.close()
     print(json.dumps(out, indent=1, default=str)[:4000])
     print("FAILED:" if fails else "ALL PASS", fails)
