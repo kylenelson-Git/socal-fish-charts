@@ -1,6 +1,6 @@
 {
   "appId": "com.socalfishcharts.app",
-  "appName": "SoCal Bight",
+  "appName": "Saltwater Dashboard",
   "webDir": "../web",
   "backgroundColor": "#0b2239",
   "ios": {

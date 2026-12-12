@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b2239">
 <meta name="description" content="Southern California and northern Baja fishing charts: NOAA charts, gray bottom relief, depth highlighting, fine contours, currents, tides, forecasts, a catch log and buoy-tuned water temperatures updated daily.">
-<title>SCB · SoCal Bight</title>
+<title>Saltwater Dashboard</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -18,7 +18,7 @@
 </head>
 <body>
 <header id="top">
-  <div class="brand"><strong>SCB</strong><span class="bsub">SoCal Bight</span><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> 💬</span></button></div>
+  <div class="brand"><strong>SD</strong><span class="bsub">Saltwater Dashboard</span><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> 💬</span></button></div>
   <button id="stamp" class="stamp" type="button" aria-label="Today's conditions">Loading today's data…</button>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
   <button id="btnSet" class="setbtn" type="button" aria-label="Settings" aria-haspopup="dialog" title="Settings">
@@ -516,8 +516,8 @@
   <div class="row"><button type="button" class="btn" id="tipsOk">Got it</button></div>
 </section>
 
-<section id="accCard" class="card setcard acccard" hidden aria-label="How accurate is SCB?">
-  <div class="lf-head"><strong>📏 How accurate is SCB?</strong><button class="x" type="button" id="accClose" aria-label="Close">×</button></div>
+<section id="accCard" class="card setcard acccard" hidden aria-label="How accurate is Saltwater Dashboard?">
+  <div class="lf-head"><strong>📏 How accurate is Saltwater Dashboard?</strong><button class="x" type="button" id="accClose" aria-label="Close">×</button></div>
   <div id="accBody" aria-live="polite"></div>
 </section>
 <section id="newsCard" class="card tipscard" hidden aria-label="What's new">
@@ -582,14 +582,14 @@
     <label class="setrow"><span>Your name</span><input class="txt" type="text" id="setMe" maxlength="30" autocomplete="nickname" placeholder="like Kyle" aria-label="Your name in code groups"></label>
     <p class="fine">Shown to the people in your code groups, next to what you send.</p>
     <div class="setrow"><span>Notifications</span><button type="button" class="btn ghost" id="setPush">🔔 Turn on</button></div>
-    <p class="fine" id="setPushNote">A buzz for new messages and hot bites from your groups, even with SCB closed.</p>
+    <p class="fine" id="setPushNote">A buzz for new messages and hot bites from your groups, even with Saltwater Dashboard closed.</p>
     <div class="setrow" id="setPushWordsRow" hidden><span>Show the words in notifications</span><button type="button" class="btn ghost" id="setPushWords">On</button></div>
   </section>
   <h2>Your data</h2>
   <div class="row"><button type="button" class="btn ghost" id="setBackup">💾 Back up everything</button><button type="button" class="btn ghost" id="setRestore">Restore a backup</button></div>
   <p class="fine" id="setBkNote">Your spots, logs, routes and tracks live on this phone only. A backup is how you keep them safe and move them to a new phone.</p>
   <h2>About</h2>
-  <div class="row"><button type="button" class="btn ghost" id="setAcc">📏 How accurate is SCB?</button></div>
+  <div class="row"><button type="button" class="btn ghost" id="setAcc">📏 How accurate is Saltwater Dashboard?</button></div>
   <div class="row"><button type="button" class="btn ghost" id="setNews">✨ What’s new</button><button type="button" class="btn ghost" data-fb>💬 Send feedback</button><a class="btn ghost" href="privacy.html" target="_blank" rel="noopener">🔒 Privacy</a></div>
   <p class="fine" id="setVer"></p>
 </section>

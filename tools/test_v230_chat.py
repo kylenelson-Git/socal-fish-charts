@@ -8,7 +8,7 @@ Two phones against the group server's own code run here (tools/crew_dev_server.m
 - notifications: Turn on gives each group this phone's push address; a message from someone else, or their hot bite (not a
   spot, not your own), reaches the push service encrypted for this phone only (opened here with Python's own cryptography,
   written from RFC 8291); delivered to the service worker it shows who said what; mute and Turn off take the address back
-- an iPhone in Safari (no push there) is told to add SCB to the Home Screen; a tapped notification's link opens the chat or the bite
+- an iPhone in Safari (no push there) is told to add Saltwater Dashboard to the Home Screen; a tapped notification's link opens the chat or the bite
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v230_chat.py http://127.0.0.1:8796/
 """
@@ -48,7 +48,7 @@ FAKE_PUSH = """(() => { const P = window.PushManager && PushManager.prototype; i
   P.subscribe = async function (o) { const k = new Uint8Array(o.applicationServerKey);
     window.__sub = { endpoint: %(ep)s, options: { applicationServerKey: k.buffer }, toJSON() { return { endpoint: %(ep)s, keys: { p256dh: %(p)s, auth: %(a)s } }; }, async unsubscribe() { window.__sub = null; return true; } };
     return window.__sub; }; })();""" % {"ep": json.dumps(EP), "p": json.dumps(b64u(KPUB)), "a": json.dumps(b64u(KAUTH))}
-NO_PUSH = "try { delete window.PushManager; } catch (e) {}"   # an iPhone in Safari: no Web Push until SCB is on the Home Screen
+NO_PUSH = "try { delete window.PushManager; } catch (e) {}"   # an iPhone in Safari: no Web Push until Saltwater Dashboard is on the Home Screen
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
 
 async def phone(b, name, extra="", ua=None, sw=False):
@@ -264,7 +264,7 @@ async def run():
         await kp.screenshot(path="/tmp/v230_chat.png")
         check("no_page_errors", not kerr and not berr, kerr + berr)
 
-        # an iPhone in Safari (no Web Push): told to add SCB to the Home Screen
+        # an iPhone in Safari (no Web Push): told to add Saltwater Dashboard to the Home Screen
         ictx, ip, ierr = await phone(b, "Brendan", NO_PUSH, ua=IPHONE)
         await ready(ip, link); await ip.click("#cwJoin"); await ip.wait_for_timeout(1500); await ip.evaluate(close)
         ch = await open_chat(ip)

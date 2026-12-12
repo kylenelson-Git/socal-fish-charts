@@ -7,7 +7,7 @@
   "Bottom: Mussels." and reads back from it
 - Fit colors: the key shows the fitted range close in, and the full scale with it off; shallow water: the key names the hash
 - the right side: 4 buttons on a phone (no zoom), ⋯ opens the rest, a tool that's on stays out; zoom stays with a mouse
-- the name: SCB · SoCal Bight in the title, the header and the manifest; no page errors
+- the name: Saltwater Dashboard in the title, the header (SD) and the manifest; no page errors (renamed from SCB · SoCal Bight in v0.27.0)
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v097.py http://127.0.0.1:8796/
 """
@@ -95,9 +95,9 @@ async def run():
         back = await pg.evaluate("sfcT.splitBot('Bottom: Mussels. Big ones at low tide')")
         check("gpx_carries_and_reads_back", "<desc>Bottom: Mussels.</desc>" in gpx and back == {"bot": ["mussels"], "note": "Big ones at low tide"}, [gpx[-400:], back])
         # the name
-        nm = await pg.evaluate("({ title: document.title, brand: document.querySelector('.brand').innerText.replace(/\\s+/g, ' '), mf: fetch('manifest.webmanifest').then(r => r.json()).then(m => m.name) })")
+        nm = await pg.evaluate("({ title: document.title, brand: document.querySelector('.brand').textContent.replace(/\\s+/g, ' ').trim(), mark: document.querySelector('.brand strong').innerText, mf: fetch('manifest.webmanifest').then(r => r.json()).then(m => m.name) })")
         nm["mf"] = await pg.evaluate("fetch('manifest.webmanifest').then(r => r.json()).then(m => m.name)")
-        check("renamed", nm["title"] == "SCB · SoCal Bight" and nm["brand"].startswith("SCB SoCal Bight") and nm["mf"] == "SCB · SoCal Bight", nm)
+        check("renamed", nm["title"] == "Saltwater Dashboard" and nm["brand"].startswith("SDSaltwater Dashboard") and nm["mark"] == "SD" and nm["mf"] == "Saltwater Dashboard", nm)   # a phone shows SD; the full name from tablet width
         check("no_page_errors_new_user", not errs, errs)
         await b.close()
 

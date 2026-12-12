@@ -1,6 +1,6 @@
 {
-  "name": "SCB · SoCal Bight",
-  "short_name": "SoCal Bight",
+  "name": "Saltwater Dashboard",
+  "short_name": "Saltwater",
   "description": "Plotter-style bottom relief, what’s on the bottom, NOAA charts and buoy-tuned water temperatures for Southern California anglers.",
   "start_url": "./",
   "scope": "./",
