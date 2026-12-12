@@ -4,6 +4,7 @@ marine warning, the one line: wind, waves, water, current), then Groups, Plan, L
 harbor once; a phone from before v0.29 keeps its own. Each section opens in the panel with only its own tabs; the map has no
 tab bar and a Layers button; the SD mark and the back gesture go Home. Share links still open the map. CFG.home = false is the
 app as in v0.28 (CFG.homeScreen = false), and each section's tile has its own switch (Bennett's rule).
+The deploy runs this on the minified build (daily.yml minifies before its gate), so nothing here may depend on app.js's exact text.
     python3 tools/run_gate.py --only test_home.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_home.py)"""
 import asyncio, base64, datetime, json, os, re, sys, time
 from playwright.async_api import async_playwright
@@ -23,6 +24,11 @@ def group(gid, name): return {"i": gid, "k": b64u(32), "j": b64u(16), "n": name,
 G1, G2 = "A" * 22, "B" * 22
 CHAT1 = [{"id": "m1", "ts": MS - 26 * 3600000, "by": "Max", "x": "Leaving the dock at 5"}, {"id": "m2", "ts": MS - 3 * 3600000, "by": "Bennett", "x": "Yellowtail under the birds off La Jolla"}]
 CHAT2 = [{"id": "n1", "ts": MS - 40 * 60000, "by": "Brendan", "x": "Bait barge has sardines"}]
+# the switches in app.js as served, plain or minified: (pattern, what it becomes)
+ON = r"(?:true|!0)"
+HOME_OFF = (r"homeScreen:\s*" + ON, "homeScreen:false")
+PLAN_TILE_OFF = (r"(homeTiles:\s*\{\s*groups:\s*" + ON + r",\s*plan:\s*)" + ON, r"\1false")
+SMART_OFF = (r"homeSmart:\s*\{[^}]*\}", "homeSmart:{planOrder:false,chatFirst:false,tileNews:false}")
 def seed(**kv): return "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in kv.items())
 fails, passes = [], 0
 def check(name, ok, info=None):
@@ -51,10 +57,13 @@ async def main():
             await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(alerts)))
             if tides: await pg.route("https://api.tidesandcurrents.noaa.gov/**", lambda r: r.fulfill(status=200, content_type='application/json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(tides)))
-            if patch:   # the switches: app.js as served, with one value changed
+            if patch:   # the switches: app.js as served, with one value changed. The deploy's gate runs on the minified build
+                # (true is !0 there, with no spaces), so each switch is found by a pattern that reads both, never by exact text.
                 async def served(route):
                     resp = await route.fetch(); body = await resp.text()
-                    for a, z in patch: assert a in body, a; body = body.replace(a, z, 1)
+                    for pat, to in patch:
+                        body, n = re.subn(pat, to, body, count=1)
+                        if n != 1: errs.append(f"switch not found in app.js as served: {pat}")   # fails the block's no_page_errors check
                     await route.fulfill(response=resp, body=body)
                 await pg.route("**/app.js", served)
             await pg.goto(BASE + path, wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(900)
@@ -215,12 +224,13 @@ async def main():
         await ctx.close()
 
         # ---- 8. the switches (Bennett's rule): a section's tile off; Home off is the app as in v0.28
-        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", patch=[("homeTiles: { groups: true, plan: true, log: true }", "homeTiles: { groups: true, plan: false, log: true }")])
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", patch=[PLAN_TILE_OFF])
         t = await pg.evaluate("[...document.querySelectorAll('#tiles .htile')].map(t => t.querySelector('.hnum').textContent + ' ' + t.querySelector('.htname').textContent)")
         await pg.evaluate("location.hash = '#plan'"); await pg.wait_for_timeout(400); s = await st(pg)
         check("a_tile_switched_off_is_gone_and_its_address_opens_home", t == ["2 Groups", "3 Log book", "4 Settings"] and s["home"], {"tiles": t, "s": s})
+        check("no_page_errors_tile_off", not errs, errs)
         await ctx.close()
-        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=one, tides=TIDES, patch=[("homeSmart: { planOrder: true, chatFirst: true, tileNews: true }", "homeSmart: { planOrder: false, chatFirst: false, tileNews: false }")])
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=one, tides=TIDES, patch=[SMART_OFF])
         t = [await pg.evaluate(TILE + "('groups')"), await pg.evaluate(TILE + "('plan')")]
         await pg.click('#tiles [data-go="groups"]'); await pg.wait_for_timeout(600)
         c = await pg.evaluate(CARD); kept = await pg.evaluate("({ first: document.querySelector('#p-today .todayhead').nextElementSibling.id, jump: !!document.querySelector('#planJump') })")
@@ -228,7 +238,7 @@ async def main():
               and not c["open"] and kept == {"first": "boatBox", "jump": False}, {"t": t, "c": c, "kept": kept})
         check("no_page_errors_smart_off", not errs, errs)
         await ctx.close()
-        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", patch=[("  homeScreen: true,", "  homeScreen: false,")])
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", patch=[HOME_OFF])
         s = await st(pg)
         off = await pg.evaluate("(() => { const b = document.querySelector('#brandHome'); return { disabled: b.disabled, label: b.getAttribute('aria-label'), layers: document.querySelector('#btnLayers').offsetParent !== null, homeon: document.body.classList.contains('homeon') }; })()")
         kept = await pg.evaluate("({ first: document.querySelector('#p-today .todayhead').nextElementSibling.id, jump: !!document.querySelector('#planJump') })")
