@@ -1,0 +1,153 @@
+"""The bait report as a card (owner's request, Dec 12: "a better way to read the bait report when clicking the bait boat icon").
+Tapping a bait boat opens a card at the bottom (not the old note at the top): the barge's name, each bait BIG as "Sardine · 5–7 inch", when the
+report is from ("As of 8:14 AM"; an old one says its day and age in the warning color), one plain line, the source link, and two buttons:
+"➤ Go to" and "All bait reports". It stays until closed or until another thing on the map opens its own card. A barge with no bait says so.
+A landing's sportboat pin already opens a card (#landCard), so it is only checked here, not changed.
+The deploy runs this on the minified build: nothing here depends on app.js's exact text.
+    python3 tools/run_gate.py --only test_bait_card.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_bait_card.py)"""
+import asyncio, json, os, re, sys, urllib.request
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+OUT = os.environ.get('BAIT_SHOTS', '/tmp/bait-card'); os.makedirs(OUT, exist_ok=True)
+fails, passes = [], 0
+LOG = open(os.path.join(OUT, 'log.txt'), 'w')
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}")
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str)[:700] if info is not None else ''}")
+    LOG.write(f"{'PASS' if ok else 'FAIL'} {name} {json.dumps(info, default=str)[:900] if not ok else ''}\n"); LOG.flush()
+DP = "Dana Point bait barge"
+# the clock is pinned at 2026-12-11 20:15 UTC = 12:15 PM in San Diego; the pinned report says 8:14 AM that day (4 hours old)
+def bait(edit=None):
+    d = json.load(urllib.request.urlopen(BASE + "data/bait.json"))
+    if edit: edit(d)
+    return json.dumps(d)
+def dana(d): return next(b for b in d["barges"] if b["id"] == "dp")
+def two_kinds(d): dana(d)["bait"] = ["5-7 inch Sardine", "3-5 inch Anchovy", "Live Squid (market squid, ask on the dock)"]; dana(d)["hours"] = "Open 24 hours"
+def yesterday(d): dana(d).update(asof="12/10 - 8:14a", asofIso="2026-12-10T08:14:00-08:00")      # 28 hours old, an earlier day
+def this_morning(d): dana(d).update(asof="12/11 - 5:30a", asofIso="2026-12-11T05:30:00-08:00")  # today, but 6 h 45 min old
+def none_listed(d): dana(d)["bait"] = []
+def nothing_at_all(d): dana(d).update(bait=[]); dana(d).pop("asofIso"); dana(d).pop("asof")
+STATE_PRESS = """(() => { const c = document.querySelector('#baitCard'), r = c.getBoundingClientRect(), t = document.querySelector('#top').getBoundingClientRect();
+  const q = s => [...c.querySelectorAll(s)].map(x => x.innerText.replace(/\\s+/g, ' ').trim());
+  return { open: !c.hidden, top: r.top, bottom: r.bottom, left: r.left, right: r.right, vh: innerHeight, vw: innerWidth, topBarBottom: t.bottom, title: (c.querySelector('.lf-head strong') || {}).innerText,
+    bait: q('.bcbait li'), none: q('.bcbait.none'), when: q('.bcwhen')[0], whenOld: !!c.querySelector('.bcwhen.old'), note: q('.bcnote')[0], src: c.querySelector('.bcsrc a') ? { t: c.querySelector('.bcsrc a').innerText, h: c.querySelector('.bcsrc a').href, tg: c.querySelector('.bcsrc a').target, rel: c.querySelector('.bcsrc a').rel } : null,
+    btns: [...c.querySelectorAll('button')].map(b => ({ t: b.innerText.trim(), a: b.getAttribute('aria-label'), w: b.getBoundingClientRect().width, h: b.getBoundingClientRect().height })),
+    fs: (s => { const e = c.querySelector(s); return e ? [parseFloat(getComputedStyle(e).fontSize), getComputedStyle(e).fontWeight] : null; })('.bcbait li'),
+    live: c.getAttribute('aria-live'), toast: !document.querySelector('#toast').hidden, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, bodySw: document.body.scrollWidth,
+    cardFits: r.left >= 0 && r.right <= innerWidth }; })()"""
+# text colors against what's behind them (the card's panel, or the button's own color), WCAG ratio
+CONTRAST = """(() => { const c = document.querySelector('#baitCard'); const lin = v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
+  const rgb = s => (s.match(/[\\d.]+/g) || []).map(Number), lum = a => .2126 * lin(a[0]) + .7152 * lin(a[1]) + .0722 * lin(a[2]);
+  const bg = el => { for (let e = el; e; e = e.parentElement) { const a = rgb(getComputedStyle(e).backgroundColor); if (a.length === 3 || (a.length === 4 && a[3] === 1)) return a; } return [255, 255, 255]; };
+  const out = []; for (const e of c.querySelectorAll('strong, li, small, p, a, button')) { if (!e.innerText.trim() || e.closest('svg')) continue;
+    const f = rgb(getComputedStyle(e).color), b = bg(e), L1 = lum(f), L2 = lum(b); out.push([e.innerText.trim().slice(0, 24), +((Math.max(L1, L2) + .05) / (Math.min(L1, L2) + .05)).toFixed(2)]); }
+  return out; })()"""
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        async def page(edit=None, vp=(390, 844), state=None, screen=None):
+            ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True)
+            await ctx.add_init_script("try { localStorage.setItem('sfc.test', '1');" + (f"localStorage.setItem('sfc.state', {json.dumps(json.dumps(state))});" if state else "") + " } catch (e) {}")
+            pg = await ctx.new_page(); errs = []
+            pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
+            await pg.route("**/sw.js", lambda r: r.abort())
+            await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            body = bait(edit)
+            await pg.route("**/data/bait.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=body))
+            await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+            await pg.wait_for_selector(".baiticon", state="attached", timeout=20000)
+            if screen: await pg.evaluate(f"(() => {{ sfcT.S.screen = '{screen}'; sfcT.screenApply(); }})()")
+            return ctx, pg, errs
+        async def tap(pg, name=DP):   # the icon's place comes from the app's own marker; the map is moved to it first
+            bar = json.loads(bait())["barges"]; bg = next(x for x in bar if x["name"] == name)
+            await pg.evaluate(f"sfcT.map.setView([{bg['lat']}, {bg['lon']}], 11, {{ animate: false }}); 0"); await pg.wait_for_timeout(500)
+            await pg.locator(f'.baiticon[title="{name}"]').tap(); await pg.wait_for_timeout(400)
+        S = lambda pg: pg.evaluate(STATE_PRESS)
+
+        # ---- 1. the card, with several kinds of bait
+        ctx, pg, errs = await page(two_kinds)
+        await tap(pg); s = await S(pg)
+        check("tapping_the_bait_boat_opens_a_card_at_the_bottom", s["open"] and s["bottom"] >= s["vh"] - 24 and s["top"] > s["vh"] * .3 and s["cardFits"], s)
+        check("it_does_not_cover_the_top_bar_and_the_old_note_is_not_used", s["top"] > s["topBarBottom"] + 100 and not s["toast"], s)
+        check("title_has_the_barge_name", s["title"] and s["title"].strip() == DP, s["title"])
+        check("one_big_bold_line_per_kind_of_bait_kind_first_then_size_and_a_squid_note", s["bait"][:2] == ["Sardine · 5–7 inch", "Anchovy · 3–5 inch"] and len(s["bait"]) == 3 and s["bait"][2].startswith("Live Squid")
+              and "market squid, ask on the dock" in s["bait"][2] and s["fs"][0] >= 19.5 and int(s["fs"][1]) >= 700, s)
+        check("as_of_line_on_its_own_and_not_warning_when_fresh", s["when"] == "As of 8:14 AM" and not s["whenOld"], s["when"])
+        check("one_plain_line_and_the_barges_hours", s["note"].startswith("Bait can change during the day. Boat access only.") and "Open 24 hours" in s["note"], s["note"])
+        check("source_link_opens_in_a_new_tab_safely", s["src"] and s["src"]["t"] == "Everingham Bros. Bait Co. report" and s["src"]["h"] == "https://baitbarge.com/bait-report"
+              and s["src"]["tg"] == "_blank" and "noopener" in s["src"]["rel"] and "noreferrer" in s["src"]["rel"], s["src"])
+        check("two_full_size_buttons_and_a_44px_close", [x["t"] for x in s["btns"] if x["a"] != "Close bait report"] == ["➤ Go to", "All bait reports"]
+              and all(x["h"] >= 44 and x["w"] > 120 for x in s["btns"] if x["a"] != "Close bait report") and any(x["a"] == "Close bait report" and x["w"] >= 44 and x["h"] >= 44 for x in s["btns"]), s["btns"])
+        check("announced_when_it_opens", s["live"] == "polite", s["live"])
+        await pg.wait_for_timeout(5500); s2 = await S(pg)
+        check("it_is_still_there_after_5_seconds", s2["open"], s2)
+        await pg.screenshot(path=f"{OUT}/card-day-several.png")
+        await pg.click('#baitCard [data-bx]'); await pg.wait_for_timeout(200)
+        check("the_x_closes_it", not (await S(pg))["open"])
+        check("no_page_errors_card", not errs, errs); await ctx.close()
+
+        # ---- 2. the pinned report: one line, then Go to, All bait reports, and another thing on the map
+        ctx, pg, errs = await page()
+        await tap(pg); s = await S(pg)
+        check("the_pinned_report_reads_anchovy_3_5_inch", s["bait"] == ["Anchovy · 3–5 inch"] and s["when"] == "As of 8:14 AM", s)
+        await pg.click('#baitCard [data-ball]'); await pg.wait_for_timeout(900)
+        v = await pg.evaluate("""(() => { const x = document.querySelector('#baitBox'), r = x.getBoundingClientRect(), sh = document.querySelector('#sheet').getBoundingClientRect();
+          return { card: !document.querySelector('#baitCard').hidden, hidden: x.hidden, top: r.top, bottom: r.bottom, vh: innerHeight, sheetTop: sh.top, panel: [...document.querySelectorAll('.panel')].filter(p => !p.hidden).map(p => p.id),
+            state: document.querySelector('#sheet').dataset.state, txt: x.innerText.slice(0, 80) }; })()""")
+        check("all_bait_reports_shows_the_today_panel_with_the_bait_list_in_view", not v["card"] and v["panel"] == ["p-today"] and v["state"] != "closed" and not v["hidden"]
+              and v["top"] >= v["sheetTop"] - 1 and v["top"] < v["vh"] - 40, v)
+        await pg.screenshot(path=f"{OUT}/all-bait-reports.png"); check("no_page_errors_all", not errs, errs); await ctx.close()
+
+        ctx, pg, errs = await page(state={"port": 0})   # a home port far from every barge: the Today panel's bait list is normally hidden there
+        await tap(pg); await pg.click('#baitCard [data-ball]'); await pg.wait_for_timeout(900)
+        v = await pg.evaluate("(() => { const x = document.querySelector('#baitBox'), r = x.getBoundingClientRect(); return { hidden: x.hidden, top: r.top, vh: innerHeight, n: x.querySelectorAll('.bait').length }; })()")
+        check("all_bait_reports_works_even_when_no_barge_is_near_the_home_port", not v["hidden"] and v["n"] >= 3 and 0 < v["top"] < v["vh"] - 40, v); await ctx.close()
+
+        ctx, pg, errs = await page()
+        await tap(pg); await pg.click('#baitCard [data-bgo]'); await pg.wait_for_timeout(600)
+        v = await pg.evaluate("({ card: !document.querySelector('#baitCard').hidden, nav: !document.querySelector('#navbar').hidden, saved: JSON.parse(localStorage.getItem('sfc.navTo') || 'null'), txt: document.querySelector('#navbar').innerText.slice(0, 120) })")
+        check("go_to_starts_navigation_to_the_barge", not v["card"] and v["nav"] and v["saved"] and abs(v["saved"]["lat"] - 33.45825) < 1e-4 and abs(v["saved"]["lon"] + 117.6907) < 1e-4 and v["saved"]["name"] == DP, v); await ctx.close()
+
+        ctx, pg, errs = await page()
+        await tap(pg); await pg.mouse.click(60, 400); await pg.wait_for_timeout(500)
+        v = await pg.evaluate("({ card: !document.querySelector('#baitCard').hidden, ro: !document.querySelector('#readout').hidden })")
+        check("tapping_the_map_elsewhere_opens_its_own_card_and_closes_the_bait_card", not v["card"] and v["ro"], v)
+        await pg.click('#readout .x'); await tap(pg); v = await pg.evaluate("({ card: !document.querySelector('#baitCard').hidden, ro: !document.querySelector('#readout').hidden })")
+        check("and_a_bait_tap_closes_that_readout", v["card"] and not v["ro"], v); await ctx.close()
+
+        # ---- 3. an old report
+        for nm, ed, want in (("yesterday", yesterday, r"^As of Thu 8:14 AM · 28 hours old$"), ("today_but_six_hours_old", this_morning, r"^As of 5:30 AM · 7 hours old$")):
+            ctx, pg, errs = await page(ed); await tap(pg); s = await S(pg)
+            check(f"old_report_{nm}_says_its_day_and_age_in_the_warning_style", s["whenOld"] and re.match(want, s["when"] or ""), s["when"])
+            cl = await pg.evaluate("getComputedStyle(document.querySelector('#baitCard .bcwhen')).color"); fr = await pg.evaluate("getComputedStyle(document.querySelector('#baitCard .bcsrc')).color")
+            check(f"old_report_{nm}_is_a_different_color_from_a_fresh_one", cl != fr, [cl, fr]); await ctx.close()
+        ctx, pg, errs = await page(yesterday); await tap(pg); await pg.screenshot(path=f"{OUT}/card-day-old.png"); await ctx.close()
+
+        # ---- 4. no bait listed
+        for nm, ed in (("with_a_time", none_listed), ("and_no_time", nothing_at_all)):
+            ctx, pg, errs = await page(ed); await tap(pg); s = await S(pg)
+            check(f"no_bait_{nm}_says_so_and_keeps_the_buttons", s["none"] == ["No bait report right now"] and not s["bait"] and s["when"] and len([x for x in s["btns"] if x["a"] != "Close bait report"]) == 2
+                  and (s["when"] == "As of 8:14 AM" if nm == "with_a_time" else s["when"].startswith("Last read")), s)
+            if nm == "with_a_time": await pg.screenshot(path=f"{OUT}/card-day-none.png")
+            check(f"no_page_errors_no_bait_{nm}", not errs, errs); await ctx.close()
+
+        # ---- 5. readable in every screen mode, and on a small phone
+        for scr in ("day", "sun", "night"):
+            ctx, pg, errs = await page(yesterday, screen=scr); await tap(pg); cr = await pg.evaluate(CONTRAST); low = [x for x in cr if x[1] < 4.5]
+            check(f"{scr}_mode_every_line_has_contrast_of_4_5_or_more", cr and not low, low or cr)
+            await pg.screenshot(path=f"{OUT}/card-{scr}.png"); await ctx.close()
+        ctx, pg, errs = await page(two_kinds, vp=(375, 667)); await tap(pg); s = await S(pg)
+        check("on_a_375_px_screen_nothing_runs_off_the_side_and_the_card_stays_below_the_top_bar", s["cardFits"] and s["sw"] <= s["cw"] and s["bodySw"] <= s["cw"] and s["top"] > s["topBarBottom"] + 20 and s["open"], s)
+        await pg.screenshot(path=f"{OUT}/card-375.png"); check("no_page_errors_375", not errs, errs); await ctx.close()
+
+        # ---- 6. a landing's sportboat pin already opens a card (not a note): the same checks as before, nothing changed
+        ctx, pg, errs = await page()
+        await pg.evaluate("(() => { const m = sfcT.countsL.getLayers()[0]; sfcT.map.setView(m.getLatLng(), 10, { animate: false }); sfcT.map.panBy([0, 120], { animate: false }); })()"); await pg.wait_for_timeout(600)
+        n = await pg.evaluate("document.querySelectorAll('.landicon').length"); await pg.locator('.landicon').first.tap(); await pg.wait_for_timeout(500)
+        v = await pg.evaluate("(() => { const c = document.querySelector('#landCard'); return { n: " + str(n) + ", open: !c.hidden, head: (c.querySelector('.lf-head strong') || {}).innerText, x: !!c.querySelector('[data-lx]'), toast: !document.querySelector('#toast').hidden, bait: !document.querySelector('#baitCard').hidden }; })()")
+        check("a_landing_pin_opens_its_own_card_with_a_close_button_and_no_note", v["n"] > 0 and v["open"] and v["x"] and not v["toast"] and not v["bait"] and "landings" in v["head"], v)
+        check("no_page_errors_landing", not errs, errs); await ctx.close()
+        await b.close()
+    print(f"{passes} passed, {len(fails)} failed" + (f": {fails}" if fails else "")); sys.exit(1 if fails else 0)
+asyncio.run(main())

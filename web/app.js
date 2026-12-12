@@ -1364,7 +1364,7 @@ function botSet(el) {   // refresh the readout's bottom line as more data loads;
 }
 const botHtml = b => (b || '—').split(' · ').map(p => { const i = p.search(/ \(|, on the |; /); return i > 0 ? `${esc(p.slice(0, i))}<span class="fine">${esc(p.slice(i))}</span>` : esc(p); }).join(' · ');
 function showReadout(ll, spot = null, buoy = null) {
-  const r = $('#readout');
+  const r = $('#readout'); baitClose();
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
   const t = temp ? temp(ll.lat, ll.lng) : null, c = chlNow ? chlNow(ll.lat, ll.lng) : null;
@@ -2377,7 +2377,7 @@ $('#dQuick').onclick = e => { const b = e.target.closest('button[data-r]'); if (
   if (map.getZoom() < 11) toast('Zoom in to see the shaded depths in detail.'); };
 $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; S.dCont = b.dataset.c; S.preset = null; apply();
   if (S.dCont === 'auto' && S.mode !== 'gray') toast('Auto contours show in Gray bottom mode. Pick a spacing to see them here.', 4000); };
-const setPort = v => { S.port = +v; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); homeHook('port'); };
+const setPort = v => { S.port = +v; baitAll = false; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); homeHook('port'); };
 $('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is showing
   if (!C) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
   const on = curShown() !== 'off';
@@ -3773,7 +3773,7 @@ const baitFor = port => BAIT && port ? (BAIT.barges || []).find(b => b.port === 
 function renderBait() {
   const box = $('#baitBox'); if (!BAIT || !(BAIT.barges || []).length) { box.hidden = true; return; }
   const port = SP.ports[S.port], here = baitFor(port), rest = BAIT.barges.filter(b => b !== here);
-  if (!here && !(port && BAIT.barges.some(b => nmBetween(L.latLng(port.lat, port.lon), L.latLng(b.lat, b.lon)) <= 40))) { box.hidden = true; return; }   // none within a run
+  if (!here && !baitAll && !(port && BAIT.barges.some(b => nmBetween(L.latLng(port.lat, port.lon), L.latLng(b.lat, b.lon)) <= 40))) { box.hidden = true; return; }   // none within a run
   const row = (b, big) => `<div class="bait${big ? ' here' : ''}"><strong>${esc(b.name)}</strong>${big ? '<br>' : ': '}<span class="${big ? 'baitlist' : ''}">${esc(baitTxt(b))}</span> <span class="fine">as of ${esc(baitWhen(b))}</span></div>`;
   $('#baitList').innerHTML = (here ? row(here, true) : `<p class="fine">${esc(port ? port.n : 'This harbor')} doesn’t post its bait online. The barges that do:</p>`) + rest.map(b => row(b, false)).join('');
   $('#baitNote').innerHTML = `Bait can change many times a day, so what’s at the barge may differ from the report. From ${esc(BAIT.source)}; the barges are open around the clock, by boat only. `
@@ -3784,9 +3784,40 @@ function drawBait() {
   baitL.clearLayers(); if (!BAIT) return;
   for (const b of BAIT.barges || []) {
     const m = L.marker([b.lat, b.lon], { pane: 'marks', icon: L.divIcon({ className: 'baiticon', html: `<div class="bm">${BAIT_ICON}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }), keyboard: false, title: b.name });
-    m.on('click', e => { L.DomEvent.stopPropagation(e); toast(`${b.name}: ${baitTxt(b)}, as of ${baitWhen(b)}. Bait can change during the day; boat access only.`, 7000); });
+    m.on('click', e => { L.DomEvent.stopPropagation(e); baitOpen(b); });
     baitL.addLayer(m);
   }
+}
+// The bait card (a tap on a bait boat): the report in big type, kept until closed. "5-7 inch Sardine" -> "Sardine · 5–7 inch";
+// anything else the report says about that bait (a squid note) goes under it.
+function baitLine(s) {
+  const m = /^\s*(\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?\s*(?:inch(?:es)?|in\b|")?)?\s*(.*)$/i.exec(String(s)), size = (m[1] || '').replace(/\s*[-–]\s*/, '–').replace(/\s+/g, ' ').replace(/^(\d[\d.–]*)(in|")$/i, '$1 inch').trim();
+  const k = /\b(sardines?|anchov(?:y|ies)|squid|mackerel|smelt|queenfish|herring)\b/i.exec(m[2]), end = k ? k.index + k[0].length : 0, kind = k ? m[2].slice(0, end).trim() : m[2].trim(), note = k ? m[2].slice(end).replace(/^[\s,;:()\-–]+|[\s,;:()\-–]+$/g, '') : '';   // "Live Squid (ask first)" -> "Live Squid", the rest under it
+  return { name: kind.charAt(0).toUpperCase() + kind.slice(1), size, note };
+}
+function baitAsof(b) {   // { txt, old, ago }: old = from an earlier day or more than 6 hours ago
+  const t = b.asofIso ? Date.parse(b.asofIso) : NaN; if (!Number.isFinite(t)) return { txt: b.asof ? `As of ${b.asof}` : 'Time of the report unknown', old: false, ago: '' };
+  const h = (Date.now() - t) / 36e5, old = laDay(new Date(t)) !== laDay(new Date()) || h > 6;
+  return { txt: `As of ${h > 48 ? fmtStamp.format(t) : laDay(new Date(t)) !== laDay(new Date()) ? fmtWkd.format(t) + ' ' + fmtClock.format(t) : fmtClock.format(t)}`, old,
+    ago: old ? (h >= 48 ? `${Math.round(h / 24)} days old. Call first` : h >= 1.5 ? `${Math.round(h)} hours old` : '') : '' };
+}
+let baitAll = false;   // "All bait reports" was tapped: the Today panel lists every barge even when none is near the home port
+function baitClose() { $('#baitCard').hidden = true; }
+function baitOpen(b) {
+  const el = $('#baitCard'), a = baitAsof(b), lines = (b.bait || []).filter(x => typeof x === 'string' && x.trim()).map(baitLine);
+  const miss = !lines.length && !b.asofIso && BAIT.built ? Date.parse(BAIT.built) : NaN;
+  $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } $('#landCard').hidden = true; landPort = null; $('#toast').hidden = true;
+  el.innerHTML = `<div class="lf-head"><strong><span class="baitsvg" aria-hidden="true">${BAIT_ICON}</span> ${esc(b.name)}</strong><button class="x" type="button" data-bx aria-label="Close bait report">×</button></div>
+    ${lines.length ? `<ul class="bcbait">${lines.map(x => `<li>${esc(x.name)}${x.size ? ` · ${esc(x.size)}` : ''}${x.note ? `<small>${esc(x.note)}</small>` : ''}</li>`).join('')}</ul>` : '<p class="bcbait none">No bait report right now</p>'}
+    <p class="bcwhen${a.old ? ' old' : ''}">${Number.isFinite(miss) ? `Last read ${esc(fmtClock.format(miss))}` : esc(a.txt)}${a.ago ? ` · ${esc(a.ago)}` : ''}</p>
+    <p class="bcnote">Bait can change during the day. Boat access only.${typeof b.hours === 'string' && b.hours ? ` Hours: ${esc(b.hours)}.` : ''}${typeof b.note === 'string' && b.note ? ` ${esc(b.note)}` : ''}</p>
+    <p class="fine bcsrc">${httpsUrl(BAIT.url) ? `<a href="${esc(httpsUrl(BAIT.url))}" target="_blank" rel="noopener noreferrer">${esc(BAIT.source)} report</a>` : `${esc(BAIT.source)} report`}</p>
+    <div class="bcbtns"><button class="btn big go" type="button" data-bgo>➤ Go to</button><button class="btn big ghost" type="button" data-ball>All bait reports</button></div>`;
+  el.hidden = false; el.scrollTop = 0;
+  el.querySelector('[data-bx]').onclick = baitClose;
+  el.querySelector('[data-bgo]').onclick = () => { baitClose(); startNav([b.lat, b.lon], b.name); };
+  el.querySelector('[data-ball]').onclick = () => { baitClose(); baitAll = true; renderBait(); tab('today'); sheet(true);
+    const see = () => { const x = $('#baitBox'); if (x && !x.hidden) x.scrollIntoView({ block: 'start' }); }; see(); setTimeout(see, 120); setTimeout(see, 450); };
 }
 
 // ---------- party-boat fish counts at the landings (data/landings.json: the Fish Reports Network's dock totals, read every 2 hours) ----------
@@ -3870,7 +3901,7 @@ function landOpen(pid, day) {
   const ports = (LAND.ports || []).filter(x => landDays(x.id).length), used = new Set(Object.keys(byLand).map(id => LAND.byId[id].src));
   const srcs = (LAND.srcs || []).filter(x => used.has(x.id)), kept = t => (t.f.find(x => x[0] === h) || [0, 0])[1];
   const best = h && s.f[h][0] ? trips.filter(t => kept(t) > 0).sort((x, y) => kept(y) - kept(x))[0] : null;   // the boat to look at for the headline fish
-  const el = $('#landCard');
+  const el = $('#landCard'); baitClose();
   el.innerHTML = `<div class="lf-head"><strong><span class="landsvg" aria-hidden="true">${LAND_ICON}</span> ${esc(p.n)} landings</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
     <div class="chips small" id="ldDays" role="group" aria-label="Day">${days.map(d => `<button type="button" data-d="${d}"${d === day ? ' class="on"' : ''}>${esc(landDayName(d))}</button>`).join('')}</div>
     <p class="ldsum"><b>${plural(s.boats, 'boat')} · ${plural(s.a, 'angler')}</b><br>${landList(s.f, 6) || 'No fish counted yet.'}${best ? `<br><span class="mut">Top boat for ${esc(spLow(h))}:</span> <b>${esc(best.b)}</b> <span class="mut">(${esc(LAND.byId[best.l].n)})</span>, ${kept(best)} ${best.a ? `for ${plural(best.a, 'angler')}` : ''}` : ''}</p>
