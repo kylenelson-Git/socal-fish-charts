@@ -398,6 +398,107 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     // deleted-message notes go after 14 days, with the chat
     clock += 15 * 864e5; await env.CREW.get(id8).alarm();
     check('chat: the deleted-message notes go after 14 days too', !keysOf(id8, 'cg:').length, keysOf(id8, 'cg:')); }
+
+  // ---- pairs: a group that only ever holds two (a friendship). One link, one friend; unanswered after 14 days it's gone; either side ends it for both ----
+  { const stP = gid => env.CREW.objs.get(gid).st.m, DAYS = 864e5; let ipn = 0;
+    const mkPair = async (extra = {}) => {   // each one from its own address, so the daily limit of the other tests isn't touched
+      const g = { id: b64u(16).slice(0, 22), inv: b64u(32), m1: b64u(32), m2: b64u(32), m3: b64u(32) }; clock += 1000;
+      const x = await call('POST', '/v1/crews', { body: { id: g.id, auth: await sha(g.inv), mtok: await sha(g.m1), name: box(), max: 2, ...extra }, ip: '192.0.2.' + (++ipn) });
+      return { ...g, mid1: x.j && x.j.mid, r: x };
+    };
+    const joinP = async (g, m, tok = g.inv) => call('POST', `/v1/crews/${g.id}/join`, { body: { mtok: await sha(m), name: box() }, token: tok });
+    const gone = { status: 401, j: { error: 'not allowed' } };   // what a group that never existed (or an unknown member token) answers today
+    const isGone = x => x.status === gone.status && x.j && x.j.error === gone.j.error && Object.keys(x.j).length === 1;
+
+    // 1. create
+    let g = await mkPair(); r = g.r;
+    check('pairs: make a pair with max 2', r.status === 201 && /^[\w-]{16}$/.test(g.mid1 || '') && stP(g.id).get('meta').max === 2, r);
+    r = await call('POST', '/v1/crews', { body: { id: g.id, auth: await sha(g.inv), mtok: await sha(g.m1), name: box(), max: 2 }, ip: '192.0.2.200' }); check('pairs: make again (a retry): same member', r.status === 200 && r.j.mid === g.mid1, r);
+    for (const bad of [3, '2', 1, 0, null, true, [2], 2.5, {}]) { const x = await mkPair({ max: bad }); check(`pairs: max ${JSON.stringify(bad)} is refused`, x.r.status === 400 && !env.CREW.objs.has(x.id), x.r); }
+    { const x = await mkPair({ mtok: undefined, name: undefined }); check('pairs: a pair needs its first member', x.r.status === 400 && !env.CREW.objs.has(x.id), x.r); }
+    { const x = await mkPair({ max: undefined }); check('pairs: no max: an ordinary group, nothing stored about it', x.r.status === 201 && !('max' in stP(x.id).get('meta')), x.r); }
+    { let n = 0, ok = true; const ip = '192.0.2.250';   // a pair counts toward the address's 20 a day, like any group
+      for (let i = 0; i < 25; i++) { const x = await call('POST', '/v1/crews', { body: { id: b64u(16).slice(0, 22), auth: await sha(b64u(8)), mtok: await sha(b64u(8)), name: box(), max: i % 2 ? 2 : undefined }, ip }); if (x.status === 201) n++; else { ok = x.status === 429; break; } }
+      check('pairs: making one counts toward the daily limit per address', n === 20 && ok, n); }
+
+    // 2. one link, one friend
+    clock += 1000; r = await joinP(g, g.m2); const mid2 = r.j && r.j.mid;
+    check('pairs: the friend joins', r.status === 201 && mid2 && r.j.lead === false && stP(g.id).get('meta').mn === 2, r);
+    const before = JSON.stringify([...stP(g.id)]);
+    r = await joinP(g, b64u(32)); check('pairs: a third phone with the same link: 409 used', r.status === 409 && r.j.error === 'used' && Object.keys(r.j).length === 1, r);
+    check('pairs: and nothing changed', JSON.stringify([...stP(g.id)]) === before, '');
+    r = await joinP(g, g.m2); check('pairs: the friend repeating the join (invite): same member, as in a group', r.status === 200 && r.j.mid === mid2 && r.j.lead === false, r);
+    r = await joinP(g, g.m2, g.m2); check('pairs: or with the member token', r.status === 200 && r.j.mid === mid2, r);
+    r = await joinP(g, g.m1, g.m1); check('pairs: the maker repeating it', r.status === 200 && r.j.mid === g.mid1 && r.j.lead === true, r);
+    r = await joinP(g, b64u(32), b64u(32)); check('pairs: a wrong link is still not allowed', r.status === 401, r);
+    r = await call('GET', `/v1/crews/${g.id}/members`, { token: g.m1 }); check('pairs: two members', r.j.members.length === 2, r);
+
+    // 5. a phone can tell it's a pair
+    r = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.m2 }); check('pairs: GET posts says max 2', r.status === 200 && r.j.max === 2, r);
+    r = await call('GET', `/v1/crews/${g.id}/members`, { token: g.m2 }); check('pairs: GET members says max 2', r.status === 200 && r.j.max === 2, r);
+    { const o = await mkPair({ max: undefined }); await joinP(o, o.m2);
+      r = await call('GET', `/v1/crews/${o.id}/posts?since=0`, { token: o.m1 }); const r2 = await call('GET', `/v1/crews/${o.id}/members`, { token: o.m1 });
+      check('pairs: an ordinary group says nothing of max', r.status === 200 && !('max' in r.j) && r2.status === 200 && !('max' in r2.j), { r, r2 }); }
+
+    // 6. the rest works as in a group
+    r = await call('POST', `/v1/crews/${g.id}/posts`, { body: { ...box(), del: await sha('pd1') }, token: g.m2 }); check('pairs: posts work', r.status === 201, r);
+    r = await call('POST', `/v1/crews/${g.id}/chat`, { body: box(), token: g.m1 }); check('pairs: chat works', r.status === 201, r);
+    r = await call('POST', `/v1/crews/${g.id}/live`, { body: box(), token: g.m1 }); check('pairs: live location works', r.status === 200, r);
+    r = await call('GET', `/v1/crews/${g.id}/live`, { token: g.m2 }); check('pairs: and the friend sees it', r.j.live.length === 1, r);
+
+    // 3. unanswered: gone after 14 days (not 13)
+    const a = await mkPair(); clock += 13 * DAYS + 23 * 3600e3; r = await joinP(a, a.m2); check('pairs: still open at 13 days', r.status === 201, r);
+    const b = await mkPair(); await call('POST', `/v1/crews/${b.id}/posts`, { body: box(), token: b.m1 }); await call('POST', `/v1/crews/${b.id}/chat`, { body: box(), token: b.m1 });
+    clock += 14 * DAYS; r = await joinP(b, b.m2);
+    check('pairs: at 14 days a join answers 410 expired', r.status === 410 && r.j.error === 'expired' && Object.keys(r.j).length === 1, r);
+    check('pairs: and its stored data is deleted', stP(b.id).size === 0, [...stP(b.id).keys()]);
+    r = await call('GET', `/v1/crews/${b.id}/posts?since=0`, { token: b.m1 }); check('pairs: after expiry it answers as an unknown group', isGone(r), r);
+    r = await joinP(b, b.m2); check('pairs: a later join too (not 410 again)', isGone(r), r);
+    const c = await mkPair(); await call('POST', `/v1/crews/${c.id}/chat`, { body: box(), token: c.m1 });   // the daily alarm sweeps it too
+    clock += 5 * DAYS; await env.CREW.get(c.id).alarm(); check('pairs: the sweep leaves an unanswered pair before 14 days', stP(c.id).has('meta') && stP(c.id).size > 1, '');
+    check('pairs: and is set to look again', env.CREW.objs.get(c.id).st.alarm != null, env.CREW.objs.get(c.id).st.alarm);
+    clock += 9 * DAYS; await env.CREW.get(c.id).alarm(); check('pairs: the sweep deletes it at 14 days', stP(c.id).size === 0, [...stP(c.id).keys()]);
+    const d = await mkPair(); await joinP(d, d.m2); clock += 40 * DAYS; await env.CREW.get(d.id).alarm(); r = await call('GET', `/v1/crews/${d.id}/members`, { token: d.m1 });
+    check('pairs: a pair of two never expires', r.status === 200 && r.j.members.length === 2, r);
+
+    // 4. either side ends it, for both
+    const ends = async (how) => {
+      const p = await mkPair(); clock += 1000; const j2 = await joinP(p, p.m2), mid = j2.j.mid; const P = await newPhone(), Q = await newPhone('web.push.apple.com');
+      await call('POST', `/v1/crews/${p.id}/push`, { body: { sub: P.sub }, token: p.m1 }); await call('POST', `/v1/crews/${p.id}/push`, { body: { sub: Q.sub }, token: p.m2 });
+      clock += 1000; await call('POST', `/v1/crews/${p.id}/posts`, { body: { ...box(), notify: true }, token: p.m1 });
+      clock += 1000; await call('POST', `/v1/crews/${p.id}/posts`, { body: box(), token: p.m2 });
+      clock += 1000; await call('POST', `/v1/crews/${p.id}/chat`, { body: box(), token: p.m2 });
+      await call('POST', `/v1/crews/${p.id}/live`, { body: box(), token: p.m1 }); await call('POST', `/v1/crews/${p.id}/live`, { body: box(), token: p.m2 });
+      const had = stP(p.id).size;
+      clock += 1000;
+      const end = how === 'leave' ? await call('DELETE', `/v1/crews/${p.id}/members/me`, { token: p.m2 })
+        : how === 'leave-lead' ? await call('DELETE', `/v1/crews/${p.id}/members/me`, { token: p.m1 })
+        : await call('POST', `/v1/crews/${p.id}/members/${mid}/remove`, { body: { auth: await sha(b64u(32)), inv: box() }, token: p.m1 });
+      const other = how === 'leave' ? p.m1 : p.m2;
+      check(`pairs: ${how}: answers ok`, end.status === 200 && end.j.ok === true && had > 8, { end, had });
+      check(`pairs: ${how}: nothing is left in storage (members, posts, chat, pushes, tokens)`, stP(p.id).size === 0, [...stP(p.id).keys()]);
+      for (const [name, x] of [['GET posts', await call('GET', `/v1/crews/${p.id}/posts?since=0`, { token: other })], ['GET members', await call('GET', `/v1/crews/${p.id}/members`, { token: other })],
+        ['GET chat', await call('GET', `/v1/crews/${p.id}/chat?since=0`, { token: other })], ['GET live', await call('GET', `/v1/crews/${p.id}/live`, { token: other })],
+        ['POST chat', await call('POST', `/v1/crews/${p.id}/chat`, { body: box(), token: other })], ['POST posts', await call('POST', `/v1/crews/${p.id}/posts`, { body: box(), token: other })],
+        ['POST push', await call('POST', `/v1/crews/${p.id}/push`, { body: { sub: P.sub }, token: other })], ['POST claim', await call('POST', `/v1/crews/${p.id}/claim`, { token: other })],
+        ['join', await joinP(p, p.m3)]])
+        check(`pairs: ${how}: ${name} answers as an unknown group`, isGone(x), x);
+      await env.CREW.get(p.id).alarm(); check(`pairs: ${how}: a leftover alarm does nothing`, stP(p.id).size === 0, '');
+      const never = await call('GET', `/v1/crews/${b64u(16).slice(0, 22)}/posts?since=0`, { token: other }); check(`pairs: ${how}: the same answer as a group that never existed`, never.status === gone.status && JSON.stringify(never.j) === JSON.stringify(gone.j), never);
+    };
+    await ends('leave'); await ends('leave-lead'); await ends('remove');
+    { const p = await mkPair(); r = await call('DELETE', `/v1/crews/${p.id}/members/me`, { token: p.m1 }); check('pairs: the maker leaving before anyone joined deletes it', r.status === 200 && stP(p.id).size === 0, r); }
+    { const p = await mkPair(); await joinP(p, p.m2); r = await call('POST', `/v1/crews/${p.id}/members/${(await call('GET', `/v1/crews/${p.id}/members`, { token: p.m1 })).j.members[1].mid}/remove`, { token: p.m2, body: { auth: await sha(b64u(32)), inv: box() } });
+      check('pairs: only the leader can remove (the friend can’t)', r.status === 403 && stP(p.id).has('meta'), r); }
+
+    // ordinary groups: unaffected
+    { const o = await mkPair({ max: undefined }); await joinP(o, o.m2); r = await joinP(o, o.m3); check('pairs: an ordinary group still takes a third member', r.status === 201, r);
+      await call('POST', `/v1/crews/${o.id}/posts`, { body: box(), token: o.m1 });
+      r = await call('DELETE', `/v1/crews/${o.id}/members/me`, { token: o.m3 }); check('pairs: leaving an ordinary group deletes only the leaver', r.status === 200 && stP(o.id).has('meta'), r);
+      r = await call('GET', `/v1/crews/${o.id}/posts?since=0`, { token: o.m1 }); check('pairs: the rest of an ordinary group is still there', r.status === 200 && r.j.posts.length === 1, r);
+      const w = await mkPair({ max: undefined }); clock += 20 * DAYS; await env.CREW.get(w.id).alarm(); r = await joinP(w, w.m2);
+      check('pairs: an ordinary group never expires unanswered', r.status === 201, r); }
+  }
   globalThis.fetch = realFetch;
 }
 
