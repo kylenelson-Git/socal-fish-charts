@@ -22,6 +22,7 @@ L = np.full((len(sdays), ny, nx), np.nan)
 for t, g in l.groupby("time"):
     k = sdays.index(t); g = g[(g.quality_level == 5) & g.sea_surface_temperature.notna()]
     L[k, np.rint((g.latitude.values - la0) / R).astype(int), np.rint((g.longitude.values - lo0) / R).astype(int)] = F(g.sea_surface_temperature.values)
+Lraw = L.copy()   # before the checks below: GOES-West's hours are matched to this, as in its back-test
 def speckle(A):
     out = A.copy(); n = 0
     for i in range(ny):
@@ -52,34 +53,35 @@ for k in range(len(sdays)):
         rep["cloud_edge"][sdays[k][:10]] = int(cold_edge.sum()); rep["cold_vs_blend"][sdays[k][:10]] = int(cold.sum()); L[k][cold_edge | cold] = np.nan
     rep["sharp_px"][sdays[k][:10]] = int((~np.isnan(L[k])).sum())
 print("sharp days", rep["sharp_px"], "speckle", rep["speckle"], "cold cloud-edge px dropped", rep["cloud_edge"], "cold vs blend dropped", rep["cold_vs_blend"])
-# ---------- GOES-West night looks fill the sharp map's cloud gaps ----------
-# NOAA's geostationary GOES-West sees the Bight every hour. For each sharp day the night hours (9 PM-5 AM Pacific: no daytime
-# warming) that ACSPO rates best quality are averaged per pixel (2 or more looks), matched to that day's sharp map on the pixels
-# both see clearly (one offset per day), and used only in the sharp map's gaps. The filled pixels then get the same speckle and
-# cold-vs-blend checks. Files: in/goes_YYYY-MM-DD.nc. OFF unless SFC_GOES=1: in the hidden-buoy test (30 days, Nov 6-Dec 5 2026,
-# 375 hidden-buoy predictions) it changed nothing (0.35°F typical miss with or without; it fills a median of 161 pixels a day, mostly
-# offshore, away from the buoys), so by the rule "keep it only if the test shows it helps" the daily build doesn't fetch or use it.
+# ---------- GOES-West fills the sharp map's cloud gaps (Dec 11, 2026) ----------
+# NOAA's geostationary GOES-West sees the Bight every hour (goes.py downloads each day's hours into in/goes_YYYY-MM-DD.nc).
+# For each sharp day, every hour's best-quality looks are matched to that day's polar map, before its checks, on the pixels
+# both see (200 or more), one offset per hour: against it GOES-West reads about 0.3 F cool near dawn and 1.4 F warm at 3 PM.
+# The matched hours are averaged (2 or more looks a pixel, goes_fill.py), matched once more to the checked sharp map (one
+# offset a day) and used only in its gaps, then get the same speckle and cold-vs-blend checks.
+# Back-test (tools/goes_backtest.py, May 15-Sep 30 2026, 3,163 hidden-buoy predictions): where no polar satellite looked within
+# 3 km of the hidden buoy, within 1 F went from 61.2% to 66.2% (95% range +1.9 to +8.3 points) and the typical miss from
+# 0.72 to 0.65 F; all predictions 83.0% -> 83.1%; Nov 6-Dec 5: 97.0% -> 97.3%. The night-only fill tried first (9 PM-5 AM,
+# one offset a day) didn't pass and is gone. SFC_GOES=0 turns this off.
 import os
 from scipy.io import netcdf_file
+from goes_fill import day_hours, looks_on_grid, hourly_composite
 rep["goes"] = {}
-if os.environ.get("SFC_GOES", "0") == "1":
+if os.environ.get("SFC_GOES", "1") == "1":
     gdir = os.environ.get("SFC_GOES_DIR", "in")
     for k, sd in enumerate(sdays):
         path = os.path.join(gdir, f"goes_{sd[:10]}.nc")
-        if not os.path.exists(path): continue
+        if not os.path.exists(path): rep["goes"][sd[:10]] = "no file"; continue
         try:
             f = netcdf_file(path, "r", mmap=False); sst = f.variables["sea_surface_temperature"].data.astype(float); q = f.variables["quality_level"].data
-            glat = f.variables["latitude"].data.astype(float); glon = f.variables["longitude"].data.astype(float); f.close()
+            glat = f.variables["latitude"].data.astype(float); glon = f.variables["longitude"].data.astype(float); gt = f.variables["time"].data.astype(float); f.close()
         except Exception as e:  # noqa: BLE001
             rep["goes"][sd[:10]] = f"unreadable: {e}"; continue
-        good = (q == 5) & np.isfinite(sst) & (sst > -50)
-        n = good.sum(axis=0); G = np.where(n >= 2, np.where(good, sst, 0).sum(axis=0) / np.maximum(n, 1), np.nan)
-        Gg = np.full((ny, nx), np.nan)
-        gi = np.rint((glat - la0) / R).astype(int); gj = np.rint((glon - lo0) / R).astype(int)
-        oki = (gi >= 0) & (gi < ny); okj = (gj >= 0) & (gj < nx)
-        Gg[np.ix_(gi[oki], gj[okj])] = F(G[np.ix_(oki, okj)])
+        mine = day_hours(gt, sd[:10])
+        Gg, hoffs = hourly_composite(looks_on_grid(sst[mine], q[mine], glat, glon, la0, lo0, R, ny, nx, F), Lraw[k])
+        used = sum(o is not None for o in hoffs)
         shared = ~np.isnan(L[k]) & ~np.isnan(Gg) & Lsea
-        if shared.sum() < 200: rep["goes"][sd[:10]] = f"only {int(shared.sum())} pixels to match on"; continue
+        if shared.sum() < 200: rep["goes"][sd[:10]] = f"only {int(shared.sum())} pixels to match on ({used} hours)"; continue
         off = float(np.median(L[k][shared] - Gg[shared])); spread = float(np.median(np.abs(L[k][shared] - Gg[shared] - off)))
         gap = np.isnan(L[k]) & ~np.isnan(Gg) & Lsea
         cand = L[k].copy(); cand[gap] = Gg[gap] + off
@@ -90,9 +92,10 @@ if os.environ.get("SFC_GOES", "0") == "1":
             mp[okp] = [bil(cube[mk], a, b) for a, b in zip(_pla[okp], _plo[okp])]
             cand[okp & (cand < mp - 2.5)] = np.nan
         added = gap & ~np.isnan(cand); L[k][added] = cand[added]
-        rep["goes"][sd[:10]] = {"filled": int(added.sum()), "offset": round(off, 2), "spread": round(spread, 2), "shared": int(shared.sum())}
+        rep["goes"][sd[:10]] = {"filled": int(added.sum()), "offset": round(off, 2), "spread": round(spread, 2), "shared": int(shared.sum()),
+                                "hours": used, "hourOffsets": [None if o is None else round(o, 2) for o in hoffs]}
         rep["sharp_px"][sd[:10]] = int((~np.isnan(L[k])).sum())
-    print("GOES-West fill:", rep["goes"])
+    print("GOES-West fill:", {d: v if isinstance(v, str) else {x: v[x] for x in ("filled", "hours", "offset")} for d, v in rep["goes"].items()})
 FY = (LAT - la0) / R; FX = (LON - lo0) / R
 def sharp01(Lk):
     ni = np.rint(FY).astype(int); nj = np.rint(FX).astype(int); ok = (ni >= 0) & (ni < ny) & (nj >= 0) & (nj < nx)
