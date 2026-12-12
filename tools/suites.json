@@ -37,7 +37,8 @@
    "test_safety_net.py",
     "test_gated_commit.py",
     "test_home.py",
-    "test_bait_card.py"
+    "test_bait_card.py",
+    "test_plan_words.py"
   ],
   "server": [
    "test_crew_server.mjs"

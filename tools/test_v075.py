@@ -66,7 +66,7 @@ async def run():
         plan = await pg.inner_text("#planOut"); out["day3"] = plan[:260]
         chips = await pg.evaluate(CHIPS)
         check("pick_day_makes_plan", [c["t"] for c in chips if c["on"]] == [name(d3)] and plan.startswith(f"{WK[d3.weekday()]} {MON[d3.month - 1]} {d3.day} ") and "First light" in plan and "Moon:" in plan, plan[:200])
-        check("day3_has_weather", any(w in plan for w in ("Good day", "Go early", "Breezy", "Rough")), plan[:200])
+        check("day3_has_weather", any(w in plan for w in ("Forecast, sunrise to sunset", "Under 12 kn until", "Small boat: under 12 kn", "Flagged:", "Flags:", "short and steep")), plan[:200])
         check("day3_no_bait_line", "Bait at the" not in plan, plan[:400])
         check("wind_map_button", f"wind map for {WK[d3.weekday()]} morning" in plan, plan[:300])
 

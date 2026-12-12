@@ -176,12 +176,12 @@ async def main():
         why = {'wind': ('closer in', 'inside the bay'), 'bite': ('next-best', 'different fish'), 'water': ('different water',)}; placed = [x for x in (P2 or {}).get('backups', []) if x['k'] in why and x.get('lat') is not None]
         check('the full-day plan has at least two backups with a place', len(placed) >= 2, [x['k'] for x in placed])
         for x in placed: check(f"the {x['k']} backup says why", any(w in lines[x['k']] for w in why[x['k']]), lines[x['k']])
-        # 8. the small-boat switch: no-go at 15 kn of wind or 3 ft of sea; off, the same day reads as it did
+        # 8. the small-boat switch: flagged at 15 kn of wind or 3 ft of sea; off, the same day reads as it did
         pb = await page(NOW, landings(D0))
         S0, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'kn': 16}); await pb.check('#planSmall'); S1, ts1 = await plan(pb, 'Mission Bay', 'best', '15', calm={'kn': 16})
-        check('16 kn: fine for most boats, a no-go for a small one', S0 and S0['verdict']['cls'] != 'rough' and S1 and S1['verdict']['cls'] == 'rough' and 'small boat' in S1['verdict']['txt'].lower() and '15 kn' in S1['verdict']['txt'], (S0 and S0['verdict'], S1 and S1['verdict']))
+        check('16 kn: not flagged for most boats, flagged over the small-boat limit', S0 and S0['verdict']['cls'] != 'rough' and S1 and S1['verdict']['cls'] == 'rough' and 'small-boat limit' in S1['verdict']['txt'].lower() and '15 kn' in S1['verdict']['txt'], (S0 and S0['verdict'], S1 and S1['verdict']))
         S2, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'wave': 1.0}); S3, _ = await plan(pb, 'Mission Bay', 'best', '15', calm=True)
-        check('3 ft seas: a no-go for a small boat; 6 kn and 2 ft: a good day for it', S2 and S2['verdict']['cls'] == 'rough' and 'small boat' in S2['verdict']['txt'].lower() and S3 and S3['verdict']['cls'] == 'good', (S2 and S2['verdict'], S3 and S3['verdict']))
+        check('3 ft seas: flagged over the small-boat limit; 6 kn and 2 ft: not flagged', S2 and S2['verdict']['cls'] == 'rough' and 'small-boat limit' in S2['verdict']['txt'].lower() and S3 and S3['verdict']['cls'] == 'good', (S2 and S2['verdict'], S3 and S3['verdict']))
         await pb.reload(); await pb.wait_for_selector("body[data-ready='1']", timeout=60000); await pb.wait_for_timeout(800)
         check('the switch is remembered', await pb.evaluate("document.querySelector('#planSmall').checked") is True)
         await pb.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pb.uncheck('#planSmall'); await fix(pb); S4, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'wave': 1.0})

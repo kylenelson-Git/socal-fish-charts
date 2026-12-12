@@ -1,8 +1,8 @@
 """The fixes from the independent review of the Plan (Dec 10, 2026), one check per finding, written before the fixes.
-1. One honest go/no-go line: the worst of the harbor's forecast, the first spot's forecast and every advisory over the plan's water.
-   No leave-by time on a no-go. 2. Every advisory that touches the plan is printed; the harbor's own inner zone always counts unless
+1. One flag line (plain flags, no verdict): the worst of the harbor's forecast, the first spot's forecast and every advisory over the plan's water.
+   No start-time line when the top line is flagged. 2. Every advisory that touches the plan is printed; the harbor's own inner zone always counts unless
    Stay in the bay is on. 3. Small boat: the harbor and the first spot are judged together; no sea forecast means seas not checked;
-   gusts of 20 kn or more are a no-go (Kyle, Dec 10). A Small Craft Advisory over the plan's water is a no-go for a small boat and a
+   gusts of 20 kn or more are flagged (Kyle, Dec 10). A Small Craft Advisory over the plan's water is flagged for a small boat and a
    caution for others (Kyle, Dec 10). 4. "In the bay" means inside the bay's outline, not its box. 5. An old chart is never called
    today's. 6. Long runs only for prized fish, on offshore ground. 8. No run time across land. 9. Yellowtail backups only with recent
    catches; a Mexico line on backups. 10. A CDFW line for every headline fish; sculpin carries the descending-device rule.
@@ -67,18 +67,18 @@ async def main():
         names = lambda P: [s['n'] for s in (P or {}).get('spots', [])] + [x['n'] for x in (P or {}).get('backups', []) if x.get('n')]
         line = lambda txt, key: next((l for l in txt.split('\n') if key in l), '')
 
-        # 1. one honest go/no-go line, from the worst of the harbor and the first spot; no leave-by time on a no-go
+        # 1. one flag line, from the worst of the harbor and the first spot; no start-time line when it is flagged
         pg = await page(NOW, landings(D0))
         P0, t0 = await plan(pg, 'Mission Bay', 'best', '40')
         first = P0 and P0['spots'] and P0['spots'][0]['n']
-        check('a calm day: no no-go, and a leave-by time', P0 and not P0['verdict']['txt'].startswith('⛔') and 'Leave the harbor by' in t0, P0 and P0['verdict'])
+        check('a calm day: not flagged, and a start-time line', P0 and P0['verdict']['cls'] != 'rough' and not P0['verdict']['txt'].startswith('⚠️ Flags') and 'start reaches' in t0, P0 and P0['verdict'])
         await fix(pg, wx={first: ROUGH}); P1, t1 = await plan(pg, 'Mission Bay', 'best', '40'); await fix(pg)
         v1 = (P1 or {}).get('verdict') or {}
-        check('rough at the first spot: the top line says No-go, names the spot and its forecast', v1.get('cls') == 'rough' and v1.get('txt', '').startswith('⛔ No-go') and first in v1.get('txt', '') and '30 kn' in v1.get('txt', '') and '13 ft' in v1.get('txt', ''), v1)
-        check('no leave-by time on a no-go', 'Leave the harbor by' not in t1, line(t1, 'Leave the harbor'))
-        check('the no-go is said once, at the top', t1.count('No-go') == 1, t1.count('No-go'))
+        check('rough at the first spot: the top line is flagged, names the spot and its forecast', v1.get('cls') == 'rough' and v1.get('txt', '').startswith('⚠️ Flags:') and first in v1.get('txt', '') and '30 kn' in v1.get('txt', '') and '13 ft' in v1.get('txt', ''), v1)
+        check('no start-time line when flagged', 'start reaches' not in t1, line(t1, 'start reaches'))
+        check('the flag line is said once, at the top', t1.count('Flags:') == 1, t1.count('Flags:'))
         P2, t2 = await plan(pg, 'Mission Bay', 'best', '40', fc={'kn': 24, 'gust': 30, 'wave': 2.5})
-        check('rough off the harbor: No-go', P2 and P2['verdict']['txt'].startswith('⛔ No-go') and 'Leave the harbor by' not in t2, P2 and P2['verdict'])
+        check('rough off the harbor: flagged', P2 and P2['verdict']['txt'].startswith('⚠️ Flags:') and 'start reaches' not in t2, P2 and P2['verdict'])
 
         # 2. every advisory that touches the plan is printed; the harbor's own inner zone always counts unless Stay in the bay is on
         day = lambda h: ms(2026, 12, 10, h)
@@ -91,9 +91,9 @@ async def main():
         check('both advisories are printed', 'Small Craft Advisory' in ta1 and 'Gale Watch' in ta1 and len(advs) == 2, (advs, ta1[:300]))
         sca = next((a for a in advs if a['event'] == 'Small Craft Advisory'), {})
         check('an advisory for the harbor\'s own inner waters always covers the plan', sca.get('covers') is True, advs)
-        check('a Small Craft Advisory over the plan is a caution for a normal boat, never "Good"', A1 and A1['verdict']['cls'] not in ('good', 'early') and not A1['verdict']['txt'].startswith('⛔') and 'Small Craft Advisory' in A1['verdict']['txt'], A1 and A1['verdict'])
+        check('a Small Craft Advisory over the plan is a caution for a normal boat, never "Good"', A1 and A1['verdict']['cls'] not in ('good', 'early') and not A1['verdict']['txt'].startswith('⚠️ Flags') and 'Small Craft Advisory' in A1['verdict']['txt'], A1 and A1['verdict'])
         A2, _ = await plan(pa, 'Mission Bay', 'Halibut', '5', small=True)
-        check('and a no-go for a small boat', A2 and A2['verdict']['txt'].startswith('⛔ No-go') and 'Small Craft Advisory' in A2['verdict']['txt'], A2 and A2['verdict'])
+        check('and flagged for a small boat', A2 and A2['verdict']['txt'].startswith('⚠️ Flags:') and 'Small Craft Advisory' in A2['verdict']['txt'], A2 and A2['verdict'])
         A3, ta3 = await plan(pa, 'Mission Bay', 'best', '15', bay=True)
         check('Stay in the bay: the ocean advisory is printed as outside the plan, and the day can read Good', A3 and A3['verdict']['cls'] == 'good' and 'Small Craft Advisory' in ta3 and 'outside this plan' in ta3, A3 and (A3['verdict'], line(ta3, 'Small Craft')))
         dana = {'at': ms(2026, 12, 9, 19, 30), 'list': [
@@ -112,14 +112,14 @@ async def main():
         if f0 and not f0.get('inBay'):
             await fix(pg, wx={f0['n']: {'lo': 5, 'hi': 9, 'seas': 3.2, 'per': 12}}); S1, ts1 = await plan(pg, 'Mission Bay', 'Halibut', '15', small=True); await fix(pg)
             v = (S1 or {}).get('verdict') or {}
-            check('seas of 3 ft at the first spot: No-go for a small boat, and never "inside the limit" in the same plan', v.get('txt', '').startswith('⛔ No-go') and f0['n'] in v.get('txt', '') and '3 ft' in v.get('txt', '') and 'Inside the small-boat limit' not in ts1, v)
+            check('seas of 3 ft at the first spot: flagged for a small boat, and never "inside the limit" in the same plan', v.get('txt', '').startswith('⚠️ Flags:') and f0['n'] in v.get('txt', '') and '3 ft' in v.get('txt', '') and 'Inside the small-boat limit' not in ts1, v)
         else: check('the small-boat check needs an ocean first spot', False, f0)
         S2, ts2 = await plan(pg, 'Mission Bay', 'Halibut', '15', small=True, fc={'wave': None})
         check('no sea forecast: seas not checked, and no "inside the limit"', S2 and 'seas not checked' in S2['verdict']['txt'].lower() and 'Inside the small-boat limit' not in ts2, S2 and S2['verdict'])
         S3, _ = await plan(pg, 'Mission Bay', 'Halibut', '15', small=True, fc={'kn': 12, 'gust': 20})
-        check('gusts to 20 kn: No-go for a small boat', S3 and S3['verdict']['txt'].startswith('⛔ No-go') and 'gust' in S3['verdict']['txt'].lower(), S3 and S3['verdict'])
+        check('gusts to 20 kn: flagged for a small boat', S3 and S3['verdict']['txt'].startswith('⚠️ Flags:') and 'gust' in S3['verdict']['txt'].lower(), S3 and S3['verdict'])
         S4, _ = await plan(pg, 'Mission Bay', 'Halibut', '15', fc={'kn': 12, 'gust': 20})
-        check('the same day for a normal boat: not a no-go', S4 and not S4['verdict']['txt'].startswith('⛔'), S4 and S4['verdict'])
+        check('the same day for a normal boat: not flagged', S4 and S4['verdict']['cls'] != 'rough' and not S4['verdict']['txt'].startswith('⚠️ Flags'), S4 and S4['verdict'])
 
         # 4. "in the bay" is the bay's outline, not its box
         ib = [await pg.evaluate("p => sfcT.plan.inBay(p[0], p[1])", q) for q in ([32.672, -117.205], [32.677, -117.2253], [32.718, -117.185], [32.62, -117.12], [32.70, -117.232],
@@ -160,7 +160,7 @@ async def main():
         check('a bay plan from Mission Bay has places the straight line can\'t reach', crossed, [(s['n'], s.get('overLand')) for s in (B1 or {}).get('spots', [])])
         spl = lambda txt, n: next((l for l in txt.split('\n') if l.startswith(n) and ' nm' in l), '')
         for s in crossed: check(f"{s['n']}: no run time across land", ' min run' not in spl(tb1, s['n']) and 'by water' in spl(tb1, s['n']), spl(tb1, s['n']))
-        if B1 and B1['spots'] and B1['spots'][0].get('overLand'): check('no leave-by time when the first spot is across land', 'Leave the harbor by' not in tb1, line(tb1, 'Leave the harbor'))
+        if B1 and B1['spots'] and B1['spots'][0].get('overLand'): check('no start-time line when the first spot is across land', 'start reaches' not in tb1, line(tb1, 'start reaches'))
 
         # 9. backups: yellowtail only with recent catches in the matching boats; a Mexico line on any place in Mexican waters
         K1, tk1 = await plan(pg, 'Mission Bay', 'best', '40')
@@ -175,7 +175,7 @@ async def main():
             Q, tq = await plan(pg, port, fish, rng)
             for s in (Q or {}).get('spots', []) + [x for x in (Q or {}).get('backups', []) if x.get('n')]:
                 if await pg.evaluate("p => sfcT.plan.mex(p[0], p[1])", [s['lat'], s['lon']]):
-                    L_ = tq.split('\n'); near = [L_[i] + ' ' + (L_[i + 1] if i + 1 < len(L_) else '') for i, l in enumerate(L_) if s['n'] in l and not l.startswith('Leave the harbor')]
+                    L_ = tq.split('\n'); near = [L_[i] + ' ' + (L_[i + 1] if i + 1 < len(L_) else '') for i, l in enumerate(L_) if s['n'] in l and 'start reaches' not in l]
                     mexed += 1; check(f"{s['n']} is in Mexican waters and says so", near and all('Mexican waters' in x for x in near), near[:2])
         check('at least one of these plans reaches Mexican waters (so the check means something)', mexed > 0, mexed)
 

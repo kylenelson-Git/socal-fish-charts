@@ -2,8 +2,8 @@
 - a sportboat pin at each landing harbor, labeled with the day's headline catch (an older day is grayed and says which);
   tap it: every boat's count by landing, the day chips, the top boat, another harbor; the Today tab shows the home port's
   counts and what's biting around the Bight; a target fish (Layers) goes first on the labels; the Layers box hides it all
-- Spot match (Log tab): a spot whose catches came on today's current ranks "Looks good" above one whose catches came on the
-  other current and whose no-bite stops came on today's ("Not today"), each with its reasons; "No bite here now" opens the
+- Spot match (Log tab): a spot whose catches came on today's current ranks "Matches your log" above one whose catches came on the
+  other current and whose no-bite stops came on today's ("Differs from your log"), each with its reasons; "No bite here now" opens the
   form as a conditions-only entry at the spot
 - crews are called code groups everywhere you look (Mine, Layers, the tap readout)
 Counts are served from a made-up file in the real layout (pipeline/landings.py), dated from today, so the test runs the same

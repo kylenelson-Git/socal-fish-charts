@@ -1221,7 +1221,7 @@ const shelfMin = after => inSeason2026() ? 300 : after;   // where the deep-reef
 // when this was written, so the text says to check. Bag numbers are the ones in both the federal rule and CDFW's summary.
 const gfClosed = (d = new Date()) => !inSeason2026(d) && +laParts(d).month <= 3;
 const GF_CLOSED = 'Boat-based fishing for rockfish, cabezon, greenlings and lingcod is closed Jan 1 through Mar 31 south of Point Conception. It reopens Apr 1 (shore anglers and spear divers can fish year-round).';
-const GF_OPEN = 'The boat season for rockfish and lingcod opened Apr 1. This year’s depth limits aren’t in the app: check CDFW’s groundfish page before you go. Bag: 10 rockfish, cabezon and greenlings in total, with no more than 2 vermilion, 2 canary and 1 copper; 2 lingcod, 22 in minimum.';
+const GF_OPEN = 'The boat season for rockfish and lingcod opened Apr 1. This year’s depth limits aren’t in the app: check CDFW’s groundfish page before the trip. Bag: 10 rockfish, cabezon and greenlings in total, with no more than 2 vermilion, 2 canary and 1 copper; 2 lingcod, 22 in minimum.';
 const gfNext = (d = new Date()) => gfClosed(d) ? GF_CLOSED : `${GF_OPEN} ${NO_GF}`;   // the never-keep fish and the descending device don't expire with the year
 const NO_GF = 'Bronzespotted rockfish, cowcod, quillback and yelloweye can never be kept, and CDFW requires a descending device for taking rockfish and lingcod from a boat.';
 const LINE50 = 'The yellow 50 fm line here is a depth contour, not the legal line, which is a set of waypoints.';
@@ -1232,7 +1232,7 @@ const lingRule = d => inSeason2026(d) ? `CDFW: 2 lingcod, 22 in minimum. Through
 const SALMON_SET = new Date('2027-04-01T00:00:00-07:00');
 const salmonRule = (d = new Date()) => d < SALMON_SET
   ? 'CDFW: the 2026 ocean salmon season is over. The 2027 season is set at the March and April 2027 PFMC meetings. In 2026, south of Pigeon Point, it was 2 salmon a day, 20 in minimum, no coho.'
-  : 'CDFW sets ocean salmon seasons every spring: check the open dates and limits before you go. Coho can never be kept.';
+  : 'CDFW sets ocean salmon seasons every spring: check the open dates and limits before the trip. Coho can never be kept.';
 const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
   bsb: 'CDFW: take is prohibited. Black (giant) sea bass are protected: release every one right away.',
   coho: 'CDFW: coho (silver) salmon may not be taken or kept anywhere in California. Release them.',
@@ -2934,17 +2934,17 @@ function planWeather(f, rise, set, small) {
   const amMax = am.length ? Math.max(...am.map(h => h.kn)) : mx, pmMax = pm.length ? Math.max(...pm.map(h => h.kn)) : mx, first = hrs.find(h => h.kn >= 12), amG = Math.max(-1, ...am.filter(h => h.g != null).map(h => h.g));
   const gust = gmx != null && r(gmx) >= r(mx) + 3 ? `, gusts to ${r(gmx)}` : '', sea = seas != null ? `, seas to ${r(seas)} ft${big.per != null ? ` at ${r(big.per)} s` : ''}` : '', sum = `${r(mn)}–${r(mx)} kn${gust}${sea}`, out = o => ({ ...o, sum, seasKnown: seas != null });
   const windRough = r(mx) >= 20 || gustHrs >= 2, seaRough = seas != null && r(seas) >= 8;
-  if (steepAt && !windRough && !seaRough) return out({ cls: 'rough', why: `short, steep seas, ${r(steepAt.ft)} ft at ${r(steepAt.per)} s`, txt: `⚠️ Rough: short, steep seas, ${r(steepAt.ft)} ft at ${r(steepAt.per)} s. Wind to ${r(mx)} kn${gust}. Stay close in, or pick another day.` });
-  if (windRough || seaRough) return out({ cls: 'rough', why: `wind to ${r(mx)} kn${gust}${sea}`, txt: `⚠️ Rough: wind to ${r(mx)} kn${gust}${sea}. Stay close in, or pick another day.` });
-  if (small) {   // v0.20.0 (Kyle, Dec 9): the Small boat switch. A no-go at 15 kn of wind or 3 ft of sea, and (Kyle, Dec 10) gusts of 20 kn; when only the afternoon is over, a morning trip
-    const gTop = Math.max(-1, ...hrs.filter(h => h.g != null).map(h => h.g)), gTxt = r(gTop) >= 20 ? `, gusts to ${r(gTop)}` : gust, lim = 'The small-boat limit is 15 kn, gusts to 20, or 3 ft.';
-    const seaNo = seas != null && r(seas) >= 3, windNo = r(mx) >= 15, gustNo = r(gTop) >= 20, bad = hrs.find(h => r(h.kn) >= 12 || (h.g != null && r(h.g) >= 20));
-    if (seaNo || ((windNo || gustNo) && !(amMax < 12 && r(amG) < 20 && bad))) return out({ cls: 'rough', small: true, why: `too much for a small boat: wind to ${r(mx)} kn${gTxt}${sea}`, txt: `⚠️ Too much for a small boat: wind to ${r(mx)} kn${gTxt}${sea}. ${lim}` });
-    if (windNo || gustNo) return out({ cls: 'early', txt: `🌅 Small boat: go early and be in by about ${fmtClock.format(new Date(bad.t))}. Under 12 kn until then, up to ${r(mx)} kn${gTxt} after${sea}. ${lim}` });
+  if (steepAt && !windRough && !seaRough) return out({ cls: 'rough', why: `short, steep seas, ${r(steepAt.ft)} ft at ${r(steepAt.per)} s`, txt: `⚠️ Seas to ${r(steepAt.ft)} ft at ${r(steepAt.per)} s: short and steep. Wind to ${r(mx)} kn${gust}.` });
+  if (windRough || seaRough) return out({ cls: 'rough', why: `wind to ${r(mx)} kn${gust}${sea}`, txt: `⚠️ Flagged: wind to ${r(mx)} kn${gust}${sea}. Flag levels: wind 20 kn, two hours of gusts to 21 kn, or seas 8 ft.` });
+  if (small) {   // v0.20.0 (Kyle, Dec 9): the Small boat switch. Flagged at 15 kn of wind or 3 ft of sea, and (Kyle, Dec 10) gusts of 20 kn; when only the afternoon is over, a morning trip
+    const gTop = Math.max(-1, ...hrs.filter(h => h.g != null).map(h => h.g)), gTxt = r(gTop) >= 20 ? `, gusts to ${r(gTop)}` : gust, lim = 'Small-boat limit: wind 15 kn, gusts 20 kn, seas 3 ft.';
+    const seaNo = seas != null && r(seas) >= 3, windNo = r(mx) >= 15, gustNo = r(gTop) >= 20, bad = hrs.find(h => r(h.kn) >= 12 || (h.g != null && r(h.g) >= 20)), ovr = hrs.find(h => r(h.kn) >= 15 || (h.g != null && r(h.g) >= 20) || (h.ft != null && r(h.ft) >= 3));
+    if (seaNo || ((windNo || gustNo) && !(amMax < 12 && r(amG) < 20 && bad))) return out({ cls: 'rough', small: true, why: `over your small-boat limit${ovr ? ` at ${fmtClock.format(new Date(ovr.t))}` : ''}: wind to ${r(mx)} kn${gTxt}${sea}`, txt: `⚠️ Over your small-boat limit${ovr ? ` at ${fmtClock.format(new Date(ovr.t))}` : ''}: wind to ${r(mx)} kn${gTxt}${sea}. ${lim}` });
+    if (windNo || gustNo) return out({ cls: 'early', txt: `⚠️ Small boat: under 12 kn until about ${fmtClock.format(new Date(bad.t))}, then up to ${r(mx)} kn${gTxt}${sea}. ${lim}` });
   }
-  if (amMax < 12 && pmMax >= 15 && first && r(amG) < 18) return out({ cls: 'early', txt: `🌅 Go early: under 12 kn until about ${fmtClock.format(new Date(first.t))}, then up to ${r(pmMax)} kn${gust}${sea}.` });
-  if (r(mx) < 12 && (seas == null || r(seas) < 5) && (gmx == null || r(gmx) < 18)) return out({ cls: 'good', txt: `✅ Good day on the water: ${r(mn)}–${r(mx)} kn${gust}${sea}.` });
-  return out({ cls: 'breezy', txt: `💨 Breezy: ${r(mn)}–${r(mx)} kn${gust}${sea}.` });
+  if (amMax < 12 && pmMax >= 15 && first && r(amG) < 18) return out({ cls: 'early', txt: `Under 12 kn until about ${fmtClock.format(new Date(first.t))}, then up to ${r(pmMax)} kn${gust}${sea}.` });
+  if (r(mx) < 12 && (seas == null || r(seas) < 5) && (gmx == null || r(gmx) < 18)) return out({ cls: 'good', txt: `Forecast, sunrise to sunset: wind ${r(mn)}–${r(mx)} kn${gust}${sea}.` });
+  return out({ cls: 'breezy', txt: `Forecast, sunrise to sunset: wind ${r(mn)}–${r(mx)} kn${gust}${sea}.` });
 }
 function spotWx(ll, from, to) {   // the wind map's forecast at a spot over the day's light: calmest and windiest knots, biggest seas
   if (!W) return null; let lo = Infinity, hi = -1, seas = null, at = null, steep = false;
@@ -3045,18 +3045,18 @@ function planAdvisories(sun, spots, bayOnly) {
   return list;
 }
 const advTxt = a => `${a.event}: ${a.where}, ${a.when}.${a.covers ? (a.what ? ' ' + a.what : '') : ' That’s outside this plan’s water.'}`;
-function planVerdict(wx, first, advs, small) {   // v0.22.0 (review): one go/no-go line, from the worst of the harbor's forecast, the first spot's forecast and every advisory over the plan's water
+function planVerdict(wx, first, advs, small) {   // v0.22.0 (review): one flag line (Kyle, Dec 12: plain flags, no verdict), from the worst of the harbor's forecast, the first spot's forecast and every advisory over the plan's water
   const r = Math.round, no = [], care = [], fw = first && first.wx, fwTxt = w => `wind to ${r(w.hi)} kn${w.seas != null ? `, seas to ${r(w.seas)} ft` : ''}`;
   for (const a of advs.filter(x => x.covers)) {
     if (a.rank >= 3) no.push(`${a.event} over this plan’s water`);
-    else if (/Small Craft/i.test(a.event)) (small ? no : care).push(small ? `${a.event} over this plan’s water` : `${a.event} over this plan’s water: not a day for a small boat`);   // Kyle, Dec 10
-    else if (/Watch/i.test(a.event)) care.push(`${a.event} over this plan’s water: it could turn into a no-go, so check again before you leave`);
+    else if (/Small Craft/i.test(a.event)) (small ? no : care).push(small ? `${a.event} over this plan’s water` : `${a.event} over this plan’s water`);   // Kyle, Dec 10
+    else if (/Watch/i.test(a.event)) care.push(`${a.event} over this plan’s water: conditions are possible, so check the Weather Service for updates`);
     else care.push(`${a.event} over this plan’s water`);
   }
   if (wx && wx.cls === 'rough') no.push(`off the harbor, ${wx.why || 'rough'}`);
   if (fw && fw.rough) no.push(`at ${first.n}, ${fwTxt(fw)}`);
-  else if (small && fw && (r(fw.hi) >= 15 || (fw.seas != null && r(fw.seas) >= 3))) no.push(`too much for a small boat at ${first.n}: ${fwTxt(fw)}`);
-  if (no.length) return { cls: 'rough', nogo: true, txt: `⛔ No-go: ${no.join('; ')}.${small ? ' The small-boat limit is 15 kn, gusts to 20, or 3 ft.' : ''} Pick another day.` };
+  else if (small && fw && (r(fw.hi) >= 15 || (fw.seas != null && r(fw.seas) >= 3))) no.push(`over your small-boat limit at ${first.n}: ${fwTxt(fw)}`);
+  if (no.length) return { cls: 'rough', nogo: true, txt: `⚠️ Flags: ${no.join('; ')}.${small ? ' Small-boat limit: wind 15 kn, gusts 20 kn, seas 3 ft.' : ''}` };
   if (care.length) return { cls: 'unk', txt: `⚠️ ${care.join('; ')}.${wx ? ` Off the harbor: ${wx.sum}.` : ''}` };
   if (!wx || !small) return wx;
   const spotSeas = fw ? fw.seas != null || fw.bay : null;
@@ -3081,10 +3081,10 @@ async function makePlan() {
   const inBayF = q => bayOnly && q ? { ...q, wave: null, per: null } : q;   // inside the bay the day is judged on wind alone
   let wx = f ? planWeather(inBayF(f), from, sun.set, !!S.planSmall) : null, fAt = f ? f.made || f.at : null;
   if (!wx && W) { const f2 = wxAsForecast(harborPoint(3)); if (f2) { wx = planWeather(inBayF(f2), from, sun.set, !!S.planSmall); fAt = Date.parse(W.built); } }   // out of signal, or past the point forecast: the wind map's copy
-  // v0.18.4: a forecast saved days ago used to drive this line with no age shown ("Good day on the water" from one the Weather Service had since changed).
-  // Past 6 hours it says how old it is and never reads as good or go-early.
+  // v0.18.4: a forecast saved days ago used to drive this line with no age shown (a calm day from one the Weather Service had since changed).
+  // Past 6 hours it says how old it is and is never marked as calm.
   const fAgeH = wx && fAt ? (Date.now() - fAt) / 36e5 : 0;
-  if (wx && fAgeH > 6) wx = { ...wx, old: true, cls: wx.cls === 'rough' ? 'rough' : 'unk', txt: `⚠️ This forecast was saved ${fAgeH < 48 ? `${Math.round(fAgeH)} hours` : `${Math.round(fAgeH / 24)} days`} ago and couldn’t be updated. It said: ${wx.txt.replace(/^\S+\s/, '')}` };
+  if (wx && fAgeH > 6) wx = { ...wx, old: true, cls: wx.cls === 'rough' ? 'rough' : 'unk', txt: `⚠️ This forecast was saved ${fAgeH < 48 ? `${Math.round(fAgeH)} hours` : `${Math.round(fAgeH / 24)} days`} ago and couldn’t be updated. It said: ${wx.txt.replace(/^[^\w\s]+\s/, '')}` };
   const fcEnd = planFcEnd(), wxWhy = wx ? '' : isToday && sun.set - Date.now() < 3 * 36e5 ? 'late' : fcEnd && sun.rise + 3 * 36e5 > fcEnd ? 'beyond' : 'none';
   planDaysUI();   // the forecast may have just arrived: the day buttons reach as far as it does
   if (S.mode === 'wind') wxAt(from); else planWx = from;   // the wind map goes to that morning (now, or the next time it's opened)
@@ -3153,7 +3153,7 @@ async function makePlan() {
     sp.inBay = planInBay(sp); sp.overLand = sp.inBay;   // v0.22.0 (review): the run to a bay place follows the channel, not the straight line
     if (sp.wx && sp.inBay) sp.wx = { ...sp.wx, seas: null, per: null, bay: true, rough: sp.wx.hi >= 20 }; }   // v0.20.0: the wind map's seas are the open ocean's
   const backups = planBackups(ctx, all, spots[0], ctxFor), advs = planAdvisories(sun, spots, bayOnly);
-  wx = planVerdict(wx, spots[0], advs, !!S.planSmall);   // v0.22.0: one go/no-go line
+  wx = planVerdict(wx, spots[0], advs, !!S.planSmall);   // v0.22.0: one flag line
   renderPlan({ port, day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, sun.dawn, sun.dusk, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
 }
 function renderPlan(P) {
@@ -3162,7 +3162,7 @@ function renderPlan(P) {
   h.push(`<div class="plantitle">${WEEKDAY[P.day.getUTCDay()]} ${esc(lab(laDay(P.day)))} from ${esc(P.port.n)}${P.bayOnly ? ', in the bay' : ''}: <b>${esc(P.pick)}</b>${P.withFish ? `, with ${esc(P.withFish.toLowerCase())}` : ''}${P.best ? ' <span class="fine">(best bet)</span>' : ''}</div>`);
   const noWx = P.wxWhy === 'late' ? 'Not much daylight left today. Pick another day for a full plan.'
     : P.wxWhy === 'beyond' ? `Wind and seas aren’t forecast that far out yet: the NWS forecast reaches ${dayWk(laDay(new Date(P.fcEnd)))} ${lab(laDay(new Date(P.fcEnd)))}. The tides, light, moon and rules below are good now. Make the plan again closer in.`
-    : 'No wind forecast saved yet: check the NWS forecast before you go.';
+    : 'No wind forecast saved yet: check the NWS forecast before the trip.';
   h.push(`<div class="planverdict ${P.wx ? P.wx.cls : 'unk'}">${esc(P.wx ? P.wx.txt : noWx)}</div>`);
   const wxOn = W && P.from >= Date.now() - 2 * 36e5 && P.from <= W.T[W.T.length - 1] + 3 * 36e5;   // the wind map reaches that morning
   if (wxOn) h.push(`<p class="planwx"><button type="button" class="linkbtn" id="planWxBtn">💨 See the wind map for ${P.isToday ? 'right now' : `${WEEKDAY[P.day.getUTCDay()]} morning`} ›</button></p>`);
@@ -3171,16 +3171,16 @@ function renderPlan(P) {
   { const age = chartAgeH(); if (age != null && age > 24) h.push(`<div class="planverdict unk">⚠️ The water chart is ${nOf(Math.round(age / 24), 'day')} old, so the spots are ranked on old water. Update the app with a signal, then make the plan again.</div>`); }
   if (P.noMpa) h.push('<div class="planverdict rough">⚠️ The reserve map didn’t load, so these spots aren’t checked against the no-fishing reserves.</div>');
   const over = P.small && !(P.wx && P.wx.cls === 'rough') ? P.spots.slice(1).filter(x => x.wx && !x.wx.rough && (Math.round(x.wx.hi) >= 15 || (x.wx.seas != null && Math.round(x.wx.seas) >= 3))).sort((a, b) => b.wx.hi - a.wx.hi)[0] : null;
-  if (over) h.push(`<div class="planverdict rough">⚠️ Over the small-boat limit at ${esc(over.n)}: wind to ${Math.round(over.wx.hi)} kn${over.wx.seas != null ? `, seas to ${Math.round(over.wx.seas)} ft` : ''}. The limit is 15 kn or 3 ft.</div>`);   // v0.20.0
+  if (over) h.push(`<div class="planverdict rough">⚠️ Over your small-boat limit at ${esc(over.n)}: wind to ${Math.round(over.wx.hi)} kn${over.wx.seas != null ? `, seas to ${Math.round(over.wx.seas)} ft` : ''}. Limit: wind 15 kn or seas 3 ft.</div>`);   // v0.20.0
   const worse = P.spots.slice(1).filter(x => x.wx && x.wx.rough).sort((a, b) => b.wx.hi - a.wx.hi)[0];   // calm at the harbor can still be rough at the bank
-  if (worse && !(P.wx && P.wx.cls === 'rough')) h.push(`<div class="planverdict rough">⚠️ Rougher out at ${esc(worse.n)}: wind to ${Math.round(worse.wx.hi)} kn${worse.wx.seas != null ? `, seas to ${Math.round(worse.wx.seas)} ft${worse.wx.per != null ? ` at ${Math.round(worse.wx.per)} s` : ''}` : ''}. The top line is for the water off the harbor and your first spot.</div>`);
+  if (worse && !(P.wx && P.wx.cls === 'rough')) h.push(`<div class="planverdict rough">⚠️ Wind and seas are higher out at ${esc(worse.n)}: wind to ${Math.round(worse.wx.hi)} kn${worse.wx.seas != null ? `, seas to ${Math.round(worse.wx.seas)} ft${worse.wx.per != null ? ` at ${Math.round(worse.wx.per)} s` : ''}` : ''}. The top line covers the water off the harbor and your first spot.</div>`);
   if (F.closed && F.closed(P.day)) h.push(`<div class="planverdict rough">⛔ ${esc(F.closedTxt)}</div>`);
   if (P.bite) h.push(`<p class="planbite">🐟 <b>What’s biting:</b> ${esc(biteTxt(P.bite, P.pick))} <span class="fine">Counts: Fish Reports Network. They say what’s biting, not where.</span></p>`);
   else if (P.biteWhy) h.push(`<p class="planbite fine">${esc((BITE_NONE[P.biteWhy] || (p => `No recent counts from the landings near ${p.n} for this trip.`))(P.port, P.biteNo))}${P.lead ? '' : ' This pick is from the season and today’s water.'}</p>`);
   if (P.lead) h.push(`<p class="planwhy fine">${esc(P.lead.why)}</p>`);
   const when = [`First light ${tm(P.sun.dawn)}, sunrise ${tm(P.sun.rise)}, sunset ${tm(P.sun.set)}.`];
   if (P.spots.length && !P.isToday && P.spots[0].overLand) when.push(`${esc(P.spots[0].n)} is inside the bay: allow for the run through the channel, which is longer than the straight line.`);
-  else if (P.spots.length && !P.isToday && !(P.wx && P.wx.nogo)) when.push(`Leave the harbor by ${tm(P.sun.dawn - P.spots[0].nm / (S.speed || 20) * 36e5)} to be at ${esc(P.spots[0].n)} for first light (${runTxt(P.spots[0].nm)} at ${S.speed || 20} kn).`);
+  else if (P.spots.length && !P.isToday && !(P.wx && P.wx.nogo)) when.push(`A ${tm(P.sun.dawn - P.spots[0].nm / (S.speed || 20) * 36e5)} start reaches ${esc(P.spots[0].n)} at first light (${runTxt(P.spots[0].nm)} at ${S.speed || 20} kn).`);
   if (P.tides.best) when.push(`Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}, ${P.tides.best.swing.toFixed(1)} ft swing)${pt && pt.tide.length && pt.tide[0][0] === P.tides.best.word ? ', your best tide for these' : ''}.`);
   if (P.tides.day.length) when.push(`Tides at ${esc(P.st.name)}: ${P.tides.day.map(e => `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}`).join(' · ')}.`);
   else when.push(navigator.onLine === false ? 'The tide table for that day isn’t on this phone yet. It needs a connection once.' : 'NOAA’s tide service didn’t answer just now. Make the plan again in a little while for the tides.');
@@ -3202,7 +3202,7 @@ function renderPlan(P) {
     // v0.20.0 (Kyle, Dec 9): one line plus why, from what the app knows: how much closer, whether it's the same fish, how far from the first spot
     const closer = s => planInBay(s) ? 'It’s inside the bay, out of the swell.' : `It’s ${Math.max(1, Math.round(main.nm - s.nm))} nm closer in.`, mainIn = (P.backups.find(b => b.k === 'wind') || {}).inBay, apartNm = s => Math.max(1, Math.round(nmBetween(main.ll, s.ll)));
     h.push(`<h3>If things change</h3><ul class="planlist planbk">
-      <li>💨 <b>If the wind comes up early:</b> ${B.wind ? `${esc(pl(B.wind))}. ${closer(B.wind)}` : mainIn ? 'your first spot is already inside the bay, the most sheltered water in range.' : 'your first spot is already the closest one in. If it blows there, call it a day.'}</li>
+      <li>💨 <b>If the wind comes up early:</b> ${B.wind ? `${esc(pl(B.wind))}. ${closer(B.wind)}` : mainIn ? 'your first spot is already inside the bay, the most sheltered water in range.' : 'your first spot is already the closest one in. There is no closer water in range.'}</li>
       <li>🎣 <b>If the ${esc(P.pick.toLowerCase())} won’t bite:</b> ${B.bite ? `${B.bite.fish === P.pick ? 'move to ' : ''}${esc(pl(B.bite))}. ${B.bite.fish === P.pick ? 'It’s the next-best place for them today.' : 'A different fish on different ground.'}` : 'no other place in range suits them today. A longer run opens more.'}</li>
       <li>🌡️ <b>If the water is off</b> (colder or dirtier than the chart showed): ${B.water ? `${esc(pl(B.water))}. It’s ${apartNm(B.water)} nm from your first spot, so different water.` : 'make the plan again that morning. It reads the water fresh each time.'}</li>
       <li>🪝 <b>If the barge has no bait:</b> ${esc(LURE[P.pick] || 'frozen squid or shrimp from the tackle shop does the job.')}</li></ul>`);
@@ -3217,7 +3217,7 @@ function renderPlan(P) {
     : P.isToday ? 'Water and currents are today’s readings.'
     : planCurUsed ? `Currents are the app’s forecast for that morning, made from the radar’s last 30 days${fcs != null ? ` (uphill vs downhill was right ${fcs}% of the time that far out)` : ''}. Water temperatures are today’s readings.`
     : P.ahead === 1 ? 'Water and currents are today’s readings (in a month of tests they beat NOAA’s forecast for the next day).'
-    : P.wxWhy === 'beyond' ? 'The spots are ranked on today’s water and currents, which will have changed by then. Make the plan again a day or two before you go.'
+    : P.wxWhy === 'beyond' ? 'The spots are ranked on today’s water and currents, which will have changed by then. Make the plan again a day or two before the trip.'
     : 'Water and currents are today’s readings: a good guide for a day or two, then they drift. Make the plan again the night before.';
   h.push(`<p class="fine">${water} Made on your phone: nothing was sent anywhere. ${esc(CHECK)}</p>`);
   h.push(`<div class="row"><button type="button" class="btn ghost" id="planShare">📤 Share this plan</button></div>`);
@@ -4406,7 +4406,7 @@ function spotJudge(t, n) {   // reasons [{ ok: true|false|null, txt }] and a sco
   const verdict = !known ? 'unk' : dirOk === false || score <= -1 ? 'no' : score >= 2 && !blind ? 'go' : 'meh';
   return { why, score, verdict };
 }
-const SM_V = { go: ['✅', 'Looks good'], meh: ['➖', 'Mixed'], no: ['⛔', 'Not today'], unk: ['❔', 'Not enough logged yet'] };
+const SM_V = { go: ['➕', 'Matches your log'], meh: ['➖', 'Mixed'], no: ['⚠️', 'Differs from your log'], unk: ['❔', 'Not enough logged yet'] };
 function smHistory(t) {   // the spot's record, bucket by bucket: what a fisherman would want to see before going
   const line = (k, label, word) => { const all = Object.entries(t[k]).sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1]); if (!all.length) return '';
     return `<div class="smh"><span>${label}</span>${all.map(([v, b]) => `<em>${esc(word(v))}</em> ${b[0]} fish${b[1] ? ` · ${b[1]} no-bite` : ''}`).join('<i>|</i>')}</div>`; };
@@ -4427,7 +4427,7 @@ async function renderSpotMatch() {
   if (my !== smSeq || !$('#logSpots')) return;   // a newer render won
   const rank = { go: 0, meh: 1, unk: 2, no: 3 };
   rows.sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.score - a.score || b.t.fish - a.t.fish || b.t.last.localeCompare(a.t.last));
-  box.innerHTML = `<div class="patterns smatch"><div class="lbl2">📍 Spot match${sp ? ` for ${esc(sp)}` : ''} · where to go right now</div>
+  box.innerHTML = `<div class="patterns smatch"><div class="lbl2">📍 Spot match${sp ? ` for ${esc(sp)}` : ''} · your spots against right now</div>
     <ol class="smlist">${rows.slice(0, 8).map((r, i) => `<li class="sm sm-${r.verdict}"><details${i < 3 ? ' open' : ''}><summary><span class="smv">${SM_V[r.verdict][0]} ${SM_V[r.verdict][1]}</span> <b>${esc(r.g.n)}</b>
       <small>${r.t.fish} fish${r.t.none ? ` · ${r.t.none} no-bite` : ''}</small></summary>
       <ul class="smwhy">${r.why.map(w => `<li class="${w.ok === true ? 'ok' : w.ok === false ? 'no' : 'na'}">${esc(w.txt)}</li>`).join('') || '<li class="na">No current, tide or water reading here right now.</li>'}</ul>
