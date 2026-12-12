@@ -606,6 +606,24 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 .lz .landicon .lml { display: none; }
 .landsvg { display: inline-block; width: 1.45em; height: 1.05em; vertical-align: -.15em; }
 .landsvg svg { width: 100%; height: 100%; display: block; }
+/* the bait card: a tap on a bait boat. The report in big type for a rocking boat; an old report in the warning color */
+#baitCard .lf-head .x { width: 44px; height: 44px; border-radius: 22px; flex: none; }
+#baitCard .lf-head strong { font-size: 18px; line-height: 1.25; }
+#baitCard .baitsvg { width: 1.9em; height: 1.9em; padding: 4px; background: #fff; border-radius: 50%; border: 1px solid var(--line); vertical-align: middle; margin-right: 4px; }   /* the icon is dark: a white badge keeps it visible at night */
+#baitCard p, #baitCard ul { margin: 0; }
+#baitCard .bcbait { list-style: none; padding: 0; margin: 6px 0 4px; font-size: 20px; line-height: 1.3; font-weight: 700; }
+#baitCard .bcbait li { padding: 3px 0; } #baitCard .bcbait small { display: block; font-size: 14px; font-weight: 500; color: var(--sub); }
+#baitCard .bcbait.none { margin: 10px 0 4px; }
+#baitCard .bcwhen { font-size: 17px; font-weight: 600; margin: 4px 0 8px; }
+#baitCard .bcwhen.old { color: #b3112f; font-weight: 700; }
+#baitCard .bcnote { font-size: 16px; line-height: 1.4; margin: 0 0 6px; }
+#baitCard .bcsrc { font-size: 13px; margin: 0 0 10px; } #baitCard .bcsrc a { color: inherit; text-decoration: underline; display: inline-block; padding: 8px 0; }
+#baitCard .bcbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#baitCard .btn.go { background: #b8008f; color: #fff; }
+#baitCard .btn.big { padding: 0 6px; }
+.sun #baitCard { box-shadow: 0 0 0 1.5px #000, 0 2px 10px rgba(0,0,0,.35); } .sun #baitCard .bcwhen.old { color: #a30f2a; }
+.night #baitCard .bcwhen.old { color: #ff9aab; } .night #baitCard .btn.go { background: #7d0f5c; }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) #baitCard .bcwhen.old { color: #ff9aab; } :where(html:not(.day):not(.sun)) #baitCard .btn.go { background: #7d0f5c; } }
 #landCard { max-height: calc(100vh - 110px - var(--safe-b)); overflow: auto; }
 #landCard > p, #landCard > label, #landCard > .chips, #landCard > ul, #landCard > h3 { margin-left: 14px; margin-right: 14px; }
 #landCard .chips { margin-top: 6px; margin-bottom: 4px; }
