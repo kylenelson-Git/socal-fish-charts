@@ -68,8 +68,8 @@ check("same as the back-test: the hour offsets (deg F = 1.8 x deg C)",
 check("same request as the back-test downloaded", G.url("2026-06-13") == BT.goes_url("2026-06-13"), G.url("2026-06-13"))
 
 # ---------- 4. goes.py: when a day is final, and which days it downloads ----------
-check("final: a UTC day counts 3 hours after it ends", G.final("2026-12-10", dt.datetime(2026, 12, 11, 3, 0, tzinfo=UTC))
-      and not G.final("2026-12-10", dt.datetime(2026, 12, 11, 2, 59, tzinfo=UTC)) and not G.final("2026-12-11", NOW))
+check("final: a UTC day counts 6 hours after it ends", G.final("2026-12-10", dt.datetime(2026, 12, 11, 6, 0, tzinfo=UTC))
+      and not G.final("2026-12-10", dt.datetime(2026, 12, 11, 5, 59, tzinfo=UTC)) and not G.final("2026-12-11", NOW))
 
 def nc(path, hours=2):   # a small file shaped like ERDDAP's
     f = netcdf_file(path, "w"); f.createDimension("time", hours); f.createDimension("latitude", 2); f.createDimension("longitude", 2)
