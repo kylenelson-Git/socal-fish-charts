@@ -1,0 +1,113 @@
+"""GOES-West's hourly sea temperatures for the polar map's days -> in/goes_YYYY-MM-DD.nc (Dec 11, 2026).
+
+big_model.py fills the polar map's cloud gaps with them (its GOES-West section; the back-test is tools/goes_backtest.py).
+One file per UTC day in in/m_l3s.csv: every hour of that day over the chart's box, with ACSPO's quality flag, as NOAA's ERDDAP
+sends it (about 6 MB). fetch.py calls fetch_days() after its own downloads.
+Files ride from run to run in in/ (the cache step in daily.yml). A day is downloaded once it has ended plus FINAL_H hours and
+then kept; a day that hasn't is downloaded again next run; files more than KEEP_DAYS days old are deleted.
+It never fails the build: a day NOAA won't send is just missing, and the map is built without it. SFC_GOES=0: nothing is
+downloaded (big_model.py then skips the fill too).
+Usage: python3 goes.py   (the same as fetch.py's call, for a manual run)
+"""
+import datetime as dt, json, os, re, subprocess, time
+from big_cfg import LAT0, LAT1, LON0, LON1
+
+SERVER = "https://coastwatch.pfeg.noaa.gov/erddap"   # the only ERDDAP listing GOES-West's hourly sea temperature (Dec 2026)
+HOST = "coastwatch.pfeg.noaa.gov"
+KEEP_DAYS = 8       # the polar map looks back 6 days
+FINAL_H = 3         # NOAA posts each hour within about an hour; 3 hours after a day ends, its file is complete
+BUDGET_S = 150      # all of GOES-West's downloads in one run (fetch.py runs under a 900-second limit)
+FILE_S = 60         # one day's file (about 6 MB)
+UA = "SCB/0.18 (+https://github.com/kylenelson-Git/socal-fish-charts)"
+
+
+def url(day):
+    t = f"[({day}T00:00:00Z):1:({day}T23:00:00Z)][({LAT1}):1:({LAT0})][({LON0}):1:({LON1})]"
+    return f"{SERVER}/griddap/goes_west.nc?" + f"sea_surface_temperature{t},quality_level{t}".replace("[", "%5B").replace("]", "%5D")
+
+
+def sharp_days(path):
+    """The UTC days of the polar map (the time column of in/m_l3s.csv), oldest first."""
+    days = set()
+    with open(path) as f:
+        next(f, None); next(f, None)
+        for line in f:
+            if len(line) >= 10: days.add(line[:10])
+    return sorted(days)
+
+
+def final(day, now):
+    return now >= dt.datetime.fromisoformat(day + "T00:00:00+00:00") + dt.timedelta(days=1, hours=FINAL_H)
+
+
+def valid(path):
+    """(True, hours) for a readable GOES-West file; (False, 0) for anything else, an error page included."""
+    try:
+        from scipy.io import netcdf_file
+        f = netcdf_file(path, "r", mmap=False)
+        ok = {"time", "latitude", "longitude", "sea_surface_temperature", "quality_level"} <= set(f.variables)
+        n = int(f.variables["time"].shape[0]) if ok else 0; f.close()
+        return (True, n) if ok and n > 0 else (False, 0)
+    except Exception:  # noqa: BLE001
+        return False, 0
+
+
+def download(u, path, timeout, ua=UA):
+    tmp = path + ".part"
+    p = subprocess.run(["curl", "-A", ua, "-sS", "-L", "--fail", "--connect-timeout", "15", "-m", str(int(timeout)), "-o", tmp, u],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        if os.path.exists(tmp): os.remove(tmp)
+        return False, (p.stderr.strip() or f"curl {p.returncode}")[-200:]
+    ok, hours = valid(tmp)
+    if not ok:
+        os.remove(tmp); return False, "not a GOES-West file"
+    os.replace(tmp, path); return True, hours
+
+
+def prune(now, folder, keep=KEEP_DAYS):
+    gone = []
+    for fn in os.listdir(folder):
+        m = re.fullmatch(r"goes_(\d{4}-\d{2}-\d{2})\.nc(\.part)?", fn)
+        if m and (m.group(2) or (now.date() - dt.date.fromisoformat(m.group(1))).days > keep):
+            os.remove(os.path.join(folder, fn)); gone.append(m.group(1))
+    return gone
+
+
+def fetch_days(now=None, folder="in", getter=download, dead=None, budget=BUDGET_S):
+    """Download the polar map's days that aren't here yet, or weren't final when last fetched. Returns a short report."""
+    if os.environ.get("SFC_GOES", "1") != "1": return {"skipped": "SFC_GOES=0"}
+    now = now or dt.datetime.now(dt.timezone.utc)
+    l3s = os.path.join(folder, "m_l3s.csv")
+    if not os.path.exists(l3s): return {"skipped": "no polar map days (in/m_l3s.csv)"}
+    sp = os.path.join(folder, "goes_status.json")
+    try: status = json.load(open(sp))
+    except (OSError, ValueError): status = {}
+    days = sharp_days(l3s); rep = {"days": days, "got": [], "failed": [], "kept": []}
+    t0 = time.time()
+    for d in days:
+        path = os.path.join(folder, f"goes_{d}.nc")
+        if os.path.exists(path) and status.get(d, {}).get("final"): rep["kept"].append(d); continue
+        left = budget - (time.time() - t0)
+        if HOST in (dead or set()): rep["failed"].append([d, "skipped: the server failed earlier this run"]); continue
+        if left < 15: rep["failed"].append([d, "skipped: time budget used up"]); continue
+        try:
+            ok, info = getter(url(d), path, min(FILE_S, left))
+        except Exception as e:  # noqa: BLE001
+            ok, info = False, f"error: {e}"[-200:]
+        if ok:
+            status[d] = {"final": final(d, now), "hours": info, "got": now.strftime("%Y-%m-%dT%H:%MZ")}; rep["got"].append([d, info])
+        else:
+            rep["failed"].append([d, str(info)])
+            if os.path.exists(path + ".part"): os.remove(path + ".part")
+    prune(now, folder)
+    have = {m.group(1) for fn in os.listdir(folder) for m in [re.fullmatch(r"goes_(\d{4}-\d{2}-\d{2})\.nc", fn)] if m}
+    status = {d: v for d, v in status.items() if d in have}
+    json.dump(status, open(sp, "w"), indent=1)
+    print(f"GOES-West: {len(rep['got'])} day(s) downloaded {[x[0] for x in rep['got']]}, {len(rep['kept'])} kept, "
+          f"{len(rep['failed'])} failed {rep['failed'][:3]}")
+    return rep
+
+
+if __name__ == "__main__":
+    fetch_days()

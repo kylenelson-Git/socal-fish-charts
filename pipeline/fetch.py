@@ -4,6 +4,8 @@ Writes in/m_l3s.csv, in/m_mur.csv, in/m_buoy.csv (required) and in/m_S3A.csv, in
 in/olci_S3A.csv, in/olci_S3B.csv (chlorophyll, optional; in/CHL_OK is written only when all four are good), and
 in/v_N20.csv, in/v_N21.csv (NOAA-20/21 VIIRS chlorophyll) and in/v_AQ.csv (NASA's Aqua MODIS chlorophyll, v0.18.1): extras,
 they only fill Sentinel-3's cloud gaps.
+Then goes.py fetches GOES-West's hourly sea temperatures for the same days (in/goes_YYYY-MM-DD.nc, Dec 11, 2026), which fill the
+temperature map's cloud gaps; an extra that never fails the build.
 Every request is tried on each listed server, with both latitude orders and two time forms, until one works.
 fetch_report.json records the URL, rows and dates of each file. Exit code 0 = temperature + buoy inputs good.
 
@@ -270,6 +272,11 @@ def main():
                 print(f"FAIL m_buoy (NDBC direct): {e}")
         for name in EXPECT: settle(name, report, status)   # failed downloads fall back to their own last good copy
         json.dump(status, open(STATUS, "w"), indent=1)
+        try:   # GOES-West's hourly looks for big_model.py's cloud-gap fill (goes.py, Dec 11, 2026): an extra, never fails the build
+            import goes
+            report["goes"] = goes.fetch_days(dead=dead_hosts(), budget=goes.BUDGET_S)
+        except Exception as e:  # noqa: BLE001
+            report["goes"] = {"error": str(e)[-300:]}; print(f"FAIL goes: {e}")
     chl = all(report.get(k, {}).get("ok") for k in ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B"))
     if chl: open("in/CHL_OK", "w").write("ok")
     report["chl_ok"] = chl
