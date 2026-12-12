@@ -6,6 +6,7 @@ and the app always shows the barge's own "as of" time and links to the official 
 """
 import csv, datetime as dt, io, json, os, re, sys, urllib.request
 from zoneinfo import ZoneInfo
+import throttle
 
 OUT = "../web/data/bait.json"
 SHEET = ("https://docs.google.com/spreadsheets/d/e/2PACX-1vSdG-EL9GxlkGH9N26rWvrbzHmXuIeNz1fsI9xGgmdNrqY70tlkIhl-Voh5mMEogdHUh21mKW88dXys"
@@ -63,12 +64,13 @@ def live_copy():
 
 def main():
     now = dt.datetime.now(TZ)
+    old = live_copy()
+    if old and throttle.reuse(old, "barges", OUT, "bait"): return     # at most one fetch every 2 hours (throttle.py)
     try:
         with urllib.request.urlopen(urllib.request.Request(SHEET, headers={"User-Agent": UA}), timeout=60) as r:
             barges, note = parse(r.read().decode("utf-8", "replace"), now)
     except Exception as e:  # noqa: BLE001
         print(f"bait: report unavailable ({e})")
-        old = live_copy()
         if old: open(OUT, "wb").write(old); print("bait: kept the last copy from the live site (the app shows its time)"); return
         sys.exit(1)
     res = {"built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "source": "Everingham Bros. Bait Co.",

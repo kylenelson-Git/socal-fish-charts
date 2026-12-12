@@ -1,18 +1,22 @@
-# Rebuilds the water data from NOAA every 2 hours, around the clock, and publishes the app to GitHub Pages:
-#   satellite temperature and water color (picked up within 2 hours of NOAA posting each new day),
+# Rebuilds the water data from NOAA every hour, around the clock, and publishes the app to GitHub Pages:
+#   satellite temperature and water color (picked up within an hour of NOAA posting each new day),
 #   buoy temperatures, HF-radar surface currents (NOAA's WCOFS model past the radar's reach, and at 50, 100 and 200 ft), the latest waves and wind, the NWS wind/seas forecast grid, the bait barges' report and the landings' party-boat fish counts (pipeline/landings.py),
 #   Baja to Cabo (NASA MUR temperatures and the Navy's HYCOM drift, pipeline/baja.py) and the National Hurricane Center's active storms (pipeline/storms.py).
 #   This season's kelp canopy (Sentinel-2) is built once a week by kelp.yml and kept in the Actions cache; each deploy takes the newest copy.
 # Generated data is published with the site, not committed, so the repository doesn't grow.
 # A last resort if NASA's and NOAA's temperature blends both fail, Europe's OSTIA (pipeline/copernicus.py, via E.U. Copernicus
 # Marine), is off: it needs a Copernicus Marine login added as repository secrets and passed to the build step's env.
+# The landings' fish counts and the bait report are fetched at most once every 2 hours: a copy under 110 minutes old is reused as it is.
 # If NOAA is down, or a file fails the publish checks (check.py), the copy already on the live site is reused.
 name: Daily data and deploy
 on:
   schedule:
-    # GitHub drops or delays some timed runs at busy times, so the timer fires every hour
-    # and the "fresh" job below skips the rebuild while the live data is under 100 minutes old.
-    - cron: "17 * * * *"
+    # The data rebuilds once an hour. The timer fires twice an hour, at 17 and 47 minutes past, and the "fresh" job below
+    # rebuilds only when the live data is 45 minutes old or more (MAX_AGE_MIN, set once, in that job). The :17 firing finds the
+    # data about an hour old and rebuilds it. The :47 firing finds it about 30 minutes old and does nothing, unless the :17 firing
+    # was dropped or delayed (GitHub does that at busy times): then the data is about 90 minutes old and :47 is the second chance.
+    # The landings' fish counts and the bait report keep a slower pace for now (at most one fetch every 2 hours; pipeline/throttle.py).
+    - cron: "17,47 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -45,13 +49,15 @@ jobs:
           sparse-checkout: tools/gated_commit.py
           sparse-checkout-cone-mode: false
       - id: age
+        env:
+          MAX_AGE_MIN: "45"   # a timer run rebuilds when the live data is this many minutes old or more (a push or a manual run always builds)
         run: |
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           owner="${GITHUB_REPOSITORY_OWNER,,}"; repo="${GITHUB_REPOSITORY#*/}"
           built=$(curl -sf -m 30 "https://${owner}.github.io/${repo}/data/now.json" | python3 -c "import json,sys; print(json.load(sys.stdin).get('built',''))" 2>/dev/null || true)
           age=$(python3 -c "import datetime as d,sys; s=sys.argv[1]; print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(s.replace('Z','+00:00'))).total_seconds()//60))" "$built" 2>/dev/null || echo 9999)
           echo "Live data built $built, $age minutes ago."
-          if [ "$age" -ge 100 ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "go=false" >> "$GITHUB_OUTPUT"; fi
+          if [ "$age" -ge "$MAX_AGE_MIN" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "go=false" >> "$GITHUB_OUTPUT"; fi
       # Which commit to build (tools/gated_commit.py): a push uses its own commit. Every other run uses main's newest commit if its
       # push run passed (that run included the test gate); if that run failed or is still going, the newest commit whose push run
       # passed; if it was cancelled or is missing, the newest commit with the gate run on it here, unless an earlier data run already
