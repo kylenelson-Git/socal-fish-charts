@@ -15,7 +15,8 @@ async def main():
         print('ranges', ranges)
         for port in (ports or [None])[:14]:
             for r in ['15', '20']:
-                if port is not None: await pg.select_option("#port2", port)
+                if port is not None: await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(200); await pg.select_option("#port2", port)
+                await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(200)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
                 await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", r)
                 await pg.click("#planGo"); await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(300)
                 t = await pg.text_content(".plantitle"); a = await pg.evaluate("[...document.querySelectorAll('#planOut p.fine')].map(p=>p.textContent).find(s=>s.startsWith('Also worth'))||''")

@@ -22,7 +22,7 @@ async def grab(b, tz, fixed):
         await pg.evaluate(f"document.querySelector('.tabs [data-tab={tab}]').click()"); await pg.wait_for_timeout(700)
         # without the pop-up message, which comes and goes on its own timer
         out[tab] = await pg.evaluate("(() => { const t = document.querySelector('#toast'), d = t && t.style.display; if (t) t.style.display = 'none'; const x = document.body.innerText; if (t) t.style.display = d; return x; })()")
-    await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300)
+    await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
     await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", "25"); await pg.click("#planGo")
     await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(800)
     out['plan'] = await pg.evaluate("document.querySelector('#planOut').innerText")

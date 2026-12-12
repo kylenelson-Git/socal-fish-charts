@@ -67,7 +67,7 @@ window.sfcHomeStart = A => {
 
   // ---------- the screens ----------
   const SECS = ['home', 'map', 'plan', 'log', 'groups', 'settings'];
-  const SEC_OF_TAB = { today: 'plan', spots: 'plan', marks: 'log', log: 'log', groups: 'groups', layers: 'map' };
+  const SEC_OF_TAB = { today: 'plan', trip: 'plan', spots: 'plan', marks: 'log', log: 'log', groups: 'groups', layers: 'map' };
   const PANEL = { plan: 1, log: 1, groups: 1 };          // sections that are the bottom panel
   const lastTab = { plan: 'today', log: 'marks', groups: 'groups' };
   const isLink = h => /=/.test(h || '');                 // #spots=, #crew=, #chat=, #bite=
@@ -137,6 +137,7 @@ window.sfcHomeStart = A => {
       if (cur === 'home') { draw(); askIfNoPort(); } return;
     }
     if (k === 'draw' || k === 'port') { drawSoon(); return; }
+    if (k === 'tab' && v === 'trip') A.planInit();   // the Trip plan tab: its day buttons, trip length and fish drawn fresh each time it opens (app.js's tab() does this only for Today)
     if (routing) return;
     if (k === 'show') { const s = v === 'groups' && tileOn('groups') ? 'groups' : 'map'; if (cur !== s) go(s); return; }
     if (k === 'tab') {
@@ -189,14 +190,23 @@ window.sfcHomeStart = A => {
 
   // ---------- Plan reads in the order a trip is planned, with jump buttons that stay on top (Kyle, Dec 12) ----------
   // The parts are app.js's own, moved, never changed; with Home off the Today tab keeps the order it had.
-  const PARTS = [['Now', '#nowBox'], ['Wind', '#fcBox'], ['Tides', '#p-today .tidebox'], ['Current', '#curBox'], ['Best bet', '#planBox'], ['Bait', '#baitBox'], ['Counts', '#landBox'], ['Offline', '#boatBox']];
+  // v0.29.1 (Kyle): the planner (#planBox, all of it) has its own tab in Plan, Trip plan, between Today and Spots. Not "AI": it
+  // works from seasons, rules, the day's water and the forecast. Off with Home or with homeSmart.planOrder: it stays in Today.
+  const PARTS = [['Now', '#nowBox'], ['Wind', '#fcBox'], ['Tides', '#p-today .tidebox'], ['Current', '#curBox'], ['Bait', '#baitBox'], ['Counts', '#landBox'], ['Offline', '#boatBox']];
   const SMART = Object.assign({ planOrder: true, chatFirst: true, tileNews: true }, CFG.homeSmart || {});
   if (SMART.planOrder) try { arrangePlan(); } catch (e) { console.error(e); }
   function arrangePlan() {
     const pt = $('#p-today'), head = pt && pt.querySelector('.todayhead'); if (!head) return;
     const was = [...pt.children];   // Today's own order, put back if Home uninstalls
     const nav = document.createElement('nav');
-    undo.push(() => { nav.remove(); for (const el of was) pt.appendChild(el); }); nav.id = 'planJump'; nav.setAttribute('aria-label', 'Jump to a part of Plan');
+    undo.push(() => { nav.remove(); for (const el of was) pt.appendChild(el); });
+    const box = $('#planBox'), todayBtn = $('.tabs [data-tab="today"]');
+    if (box && todayBtn) {   // the Trip plan tab: a panel of its own, and its button between Today and Spots
+      const panel = document.createElement('div'); panel.className = 'panel'; panel.id = 'p-trip'; panel.hidden = true; pt.after(panel); panel.appendChild(box);
+      const b = document.createElement('button'); b.type = 'button'; b.dataset.tab = 'trip'; b.textContent = 'Trip plan'; todayBtn.after(b);
+      onClick(b, () => { tab('trip'); if (sheetEl.dataset.state === 'closed') setSheet('half'); });
+      undo.push(() => { const on = !panel.hidden; b.remove(); panel.remove(); if (on) tab('today'); });   // (before Today's order comes back, with the planner in it)
+    } nav.id = 'planJump'; nav.setAttribute('aria-label', 'Jump to a part of Plan');
     nav.innerHTML = PARTS.map(([label, to]) => `<button type="button" data-to="${to}">${label}</button>`).join('');
     head.after(nav);
     let after = nav;
@@ -273,10 +283,12 @@ window.sfcHomeStart = A => {
     if (day == null) return null;
     return `${day === today ? 'This' : fmtWkd.format(new Date(day + 'T20:00:00Z'))} AM: ${dir != null ? fromDir(dir) + ' ' : ''}${Math.round(kn)} kn${ft != null ? `, ${Math.round(ft)} ft` : ''}`;
   }
+  // a plan made for this harbor, for today or later
+  const planMade = () => { const P = A.lastPlan, p = port(); return !!(P && P.pick && p && P.port && P.port.n === p.n && laDay(P.day) >= laDay(new Date())); };
   function planLine() {
-    const parts = [], P = A.lastPlan, p = port();
+    const parts = [], P = A.lastPlan;
     try {
-      if (P && P.pick && p && P.port && P.port.n === p.n && laDay(P.day) >= laDay(new Date())) parts.push(`${P.best ? 'Best bet' : 'Plan'} ${fmtWkd.format(P.day)}: ${P.pick}`);
+      if (planMade()) parts.push(`${P.best ? 'Best bet' : 'Plan'} ${fmtWkd.format(P.day)}: ${P.pick}`);
       const t = portSet() && nextTide(); if (t) parts.push(t);
       const m = portSet() && nextMorning(); if (m) parts.push(m);
     } catch (e) { console.error(e); }
@@ -301,6 +313,7 @@ window.sfcHomeStart = A => {
   let tilesWas = '';
   onClick($('#tiles'), e => {
     const b = e.target.closest('[data-go]'); if (!b) return;
+    if (b.dataset.go === 'plan' && $('#p-trip')) { let made = false; try { made = planMade(); } catch (err) { /* no plan */ } if (made) lastTab.plan = 'trip'; }   // a plan made: the tile opens on it
     go(b.dataset.go);
     // in exactly one group, Groups opens its chat at once (the website: the iPhone app has no chat yet); closing it leaves the Groups list
     if (SMART.chatFirst && b.dataset.go === 'groups' && cur === 'groups' && !NATIVE && A.crews.length === 1 && !A.crews[0].gone) { try { crewChatOpen(A.crews[0].i); } catch (err) { console.error(err); } }

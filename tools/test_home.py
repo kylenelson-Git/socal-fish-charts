@@ -161,7 +161,7 @@ async def main():
         async def tile(name):
             await pg.click(f'#tiles [data-go="{name}"]'); await pg.wait_for_timeout(600); return await st(pg)
         s = await tile("plan")
-        check("plan_opens_today_with_spots_as_its_second_tab", s["sec"] == "plan" and s["hash"] == "#plan" and s["sheet"] == "full" and s["tabs"] == ["today", "spots"] and s["panel"] == ["p-today"], s)
+        check("plan_opens_today_with_trip_plan_and_spots_as_its_tabs", s["sec"] == "plan" and s["hash"] == "#plan" and s["sheet"] == "full" and s["tabs"] == ["today", "trip", "spots"] and s["panel"] == ["p-today"], s)
         await pg.screenshot(path=f"{OUT}/plan-iphone15.png")
         await pg.click('.tabs [data-tab="spots"]'); await pg.wait_for_timeout(400); s = await st(pg)
         check("spots_inside_plan", s["sec"] == "plan" and s["panel"] == ["p-spots"] and s["hash"] == "#plan", s)
@@ -255,13 +255,17 @@ async def main():
         c = await pg.evaluate(CARD); kept = await pg.evaluate("({ first: document.querySelector('#p-today .todayhead').nextElementSibling.id, jump: !!document.querySelector('#planJump') })")
         check("the_smart_pieces_switch_off_one_by_one", t[0]["sub"] == "Group chats, hot bites, live spots" and t[0]["dot"] == "2" and t[1]["sub"] == "Today’s details for your port, and spots"
               and not c["open"] and kept == {"first": "boatBox", "jump": False}, {"t": t, "c": c, "kept": kept})
+        await pg.click('#brandHome'); await pg.wait_for_timeout(400); await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(600)
+        s = await st(pg); pb = await pg.evaluate("({ in: document.querySelector('#planBox').parentElement.id, trip: !!document.querySelector('#p-trip, [data-tab=trip]') })")
+        check("with_plan_order_off_the_planner_stays_in_today_and_plan_has_two_tabs", s["tabs"] == ["today", "spots"] and pb == {"in": "p-today", "trip": False}, {"s": s, "pb": pb})
         check("no_page_errors_smart_off", not errs, errs)
         await ctx.close()
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", patch=[HOME_OFF])
         s = await st(pg)
         off = await pg.evaluate("(() => { const b = document.querySelector('#brandHome'); return { disabled: b.disabled, label: b.getAttribute('aria-label'), layers: document.querySelector('#btnLayers').offsetParent !== null, homeon: document.body.classList.contains('homeon') }; })()")
         kept = await pg.evaluate("({ first: document.querySelector('#p-today .todayhead').nextElementSibling.id, jump: !!document.querySelector('#planJump') })")
-        check("home_switched_off_keeps_todays_own_order", kept == {"first": "boatBox", "jump": False}, kept)
+        pb = await pg.evaluate("({ in: document.querySelector('#planBox').parentElement.id, trip: !!document.querySelector('#p-trip, [data-tab=trip]') })")
+        check("home_switched_off_keeps_todays_own_order", kept == {"first": "boatBox", "jump": False} and pb == {"in": "p-today", "trip": False}, {"kept": kept, "pb": pb})
         check("home_switched_off_is_the_app_as_before", not s["home"] and not s["picker"] and s["tabs"] == ["layers", "today", "spots", "marks", "log", "groups"] and s["sheetShown"] and off == {"disabled": True, "label": "Saltwater Dashboard", "layers": False, "homeon": False}, {"s": s, "off": off})
         check("no_page_errors_switches", not errs, errs)
         await ctx.close()
@@ -329,11 +333,11 @@ async def main():
         await pg.screenshot(path=f"{OUT}/home-smart-tiles.png")
         await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(800)
         order = await pg.evaluate("[...document.querySelector('#p-today').children].map(e => e.id || e.className.split(' ').pop()).filter(Boolean)")
-        want = ["todayhead", "planJump", "headsBox", "alertBox", "nowBox", "fcBox", "upBox", "tidebox", "curBox", "planBox", "baitBox", "landBox", "boatBox", "anchorBox"]
+        want = ["todayhead", "planJump", "headsBox", "alertBox", "nowBox", "fcBox", "upBox", "tidebox", "curBox", "baitBox", "landBox", "boatBox", "anchorBox"]
         check("plan_reads_in_trip_order", order[:len(want)] == want, order)
         jump = await pg.evaluate("""[...document.querySelectorAll('#planJump button')].map(b => ({ label: b.textContent, shown: !b.hidden, part: !document.querySelector(b.dataset.to).hidden && document.querySelector(b.dataset.to).offsetParent !== null }))""")
-        check("jump_buttons_show_only_for_parts_that_have_something", [j["label"] for j in jump] == ["Now", "Wind", "Tides", "Current", "Best bet", "Bait", "Counts", "Offline"] and all(j["shown"] == j["part"] for j in jump)
-              and {"Now", "Tides", "Best bet", "Offline"} <= {j["label"] for j in jump if j["shown"]}, jump)
+        check("jump_buttons_show_only_for_parts_that_have_something", [j["label"] for j in jump] == ["Now", "Wind", "Tides", "Current", "Bait", "Counts", "Offline"] and all(j["shown"] == j["part"] for j in jump)
+              and {"Now", "Tides", "Offline"} <= {j["label"] for j in jump if j["shown"]}, jump)
         await pg.click('#planJump button:has-text("Tides")'); await pg.wait_for_timeout(900)
         pos = await pg.evaluate("""(() => { const p = document.querySelector('#p-today'), j = document.querySelector('#planJump').getBoundingClientRect(), t = document.querySelector('#p-today .tidebox').getBoundingClientRect();
           return { scroll: Math.round(p.scrollTop), gap: Math.round(t.top - j.bottom), jumpTop: Math.round(j.top - p.getBoundingClientRect().top), on: document.querySelector('#planJump button.on') ? document.querySelector('#planJump button.on').textContent : '' }; })()""")
@@ -341,13 +345,32 @@ async def main():
         await pg.screenshot(path=f"{OUT}/plan-smart.png")
         sz = await pg.evaluate("[...document.querySelectorAll('#planJump button')].filter(b => !b.hidden).map(b => { const r = b.getBoundingClientRect(); return [b.textContent, Math.round(r.width), Math.round(r.height)]; })")
         check("jump_buttons_are_44_px_tall", all(h >= 44 and w >= 44 for _, w, h in sz), sz)
-        # a plan made: the tile leads with the pick
-        await pg.click('#planJump button:has-text("Best bet")'); await pg.wait_for_timeout(600)
+        # the planner has its own tab, Trip plan (Kyle, v0.29.1): not in Today; Make my plan works there
+        await pg.click('.tabs [data-tab="trip"]'); await pg.wait_for_timeout(600)
+        s = await st(pg)
+        tp = await pg.evaluate("""({ in: document.querySelector('#planBox').parentElement.id, today: !!document.querySelector('#p-today #planBox'), days: document.querySelectorAll('#planDays button').length,
+          note: document.querySelector('#planTripNote').textContent, fish: document.querySelector('#planFish').options.length, go: document.querySelector('#planGo').offsetParent !== null })""")
+        check("the_planner_is_in_trip_plan_not_today_and_draws_there", s["sec"] == "plan" and s["panel"] == ["p-trip"] and s["tabs"] == ["today", "trip", "spots"] and tp["in"] == "p-trip" and not tp["today"]
+              and tp["days"] >= 2 and "nm from the harbor" in tp["note"] and tp["fish"] > 10 and tp["go"], {"s": s, "tp": tp})
+        await pg.screenshot(path=f"{OUT}/plan-trip-before.png")
         await pg.click('#planGo'); await pg.wait_for_selector('.plantitle', timeout=40000); await pg.wait_for_timeout(400)
-        pick = await pg.evaluate("({ fish: document.querySelector('.plantitle b').textContent, best: /best bet/.test(document.querySelector('.plantitle').textContent) })")
+        pick = await pg.evaluate("({ fish: document.querySelector('.plantitle b').textContent, best: /best bet/.test(document.querySelector('.plantitle').textContent), shown: document.querySelector('.plantitle').offsetParent !== null })")
+        check("make_my_plan_works_in_trip_plan_and_the_plan_shows", bool(pick["fish"]) and pick["shown"] and (await st(pg))["panel"] == ["p-trip"], pick)
+        await pg.screenshot(path=f"{OUT}/plan-trip-after.png")
         await pg.click('#brandHome'); await pg.wait_for_timeout(500)
         t = await pg.evaluate(TILE + "('plan')")
         check("after_a_plan_is_made_the_tile_leads_with_the_pick", bool(pick["fish"]) and t["sub"].startswith("Best bet " if pick["best"] else "Plan ") and pick["fish"] in t["sub"], {"pick": pick, "t": t})
+        await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(700); s = await st(pg)
+        check("after_a_plan_is_made_the_plan_tile_opens_trip_plan", s["sec"] == "plan" and s["panel"] == ["p-trip"] and await pg.evaluate("!!document.querySelector('#p-trip .plantitle')"), s)
+        # a spot in the plan: the panel closes and it shows on the map, with Home under the map
+        await pg.click('#p-trip [data-plan-spot]'); await pg.wait_for_timeout(800)
+        s, vis = await st(pg), await pg.evaluate("!document.querySelector('#readout').hidden && !document.querySelector('#readout').inert")
+        await pg.go_back(); await pg.wait_for_timeout(500); sb = await st(pg)
+        check("a_spot_in_the_plan_shows_on_the_map_with_home_under_it", s["sec"] == "map" and s["sheet"] == "closed" and not s["home"] and vis and sb["home"], {"s": s, "vis": vis, "sb": sb})
+        # the stamp still opens Today
+        await pg.click('#mapTile'); await pg.wait_for_timeout(400); await pg.click('#stamp'); await pg.wait_for_timeout(600); s = await st(pg)
+        check("the_stamp_still_opens_today", s["sec"] == "plan" and s["panel"] == ["p-today"], s)
+        await pg.click('#brandHome'); await pg.wait_for_timeout(500)
         words = await pg.evaluate("document.querySelector('#tiles').innerText")
         check("the_tiles_never_say_go_or_safe", not re.search(r"\b(go|safe)\b", words, re.I), words)
         check("no_page_errors_plan", not errs, errs)
@@ -447,13 +470,13 @@ async def main():
               const ctl = [...document.querySelectorAll('#top button, #tools button, #modes button, .tabs button')].filter(e => e.offsetParent !== null && !e.hidden)
                 .filter(e => { const r = e.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !(h && (h === e || e.contains(h))); }).map(e => e.id || e.dataset.tab || e.className);
               return { home: !document.querySelector('#home').hidden, ports: !document.querySelector('#ports').hidden, homeon: body.classList.contains('homeon'), sec: body.dataset.sec || null,
-                inert: [...document.querySelectorAll('body, body *')].filter(e => e.inert).map(e => e.id || e.className), brand: [b.disabled, b.getAttribute('aria-label')], hook: window.sfcHome || null, covered: ctl }; })()""")
+                inert: [...document.querySelectorAll('body, body *')].filter(e => e.inert).map(e => e.id || e.className), planIn: document.querySelector('#planBox').parentElement.id, trip: !!document.querySelector('#p-trip, [data-tab=trip]'), brand: [b.disabled, b.getAttribute('aria-label')], hook: window.sfcHome || null, covered: ctl }; })()""")
             s = await st(pg)
             await pg.click('#btnSet'); await pg.wait_for_timeout(300); a = await pg.evaluate("!document.querySelector('#setCard').hidden")
             await pg.click('#setClose'); await pg.wait_for_timeout(300); b2 = await pg.evaluate("document.querySelector('#setCard').hidden")
             await pg.click('.tabs [data-tab="today"]'); await pg.wait_for_timeout(400); s2 = await st(pg)
             await pg.evaluate("dispatchEvent(new PopStateEvent('popstate', { state: { sfc: 'home', d: 0 } })); dispatchEvent(new HashChangeEvent('hashchange', { newURL: location.href }))"); await pg.wait_for_timeout(300); s3 = await st(pg)   # Home's listeners are gone
-            check(name, not r["home"] and not r["ports"] and not r["homeon"] and r["sec"] is None and r["inert"] == [] and r["brand"] == [True, "Saltwater Dashboard"] and r["hook"] is None and r["covered"] == []
+            check(name, not r["home"] and not r["ports"] and not r["homeon"] and r["sec"] is None and r["inert"] == [] and r["brand"] == [True, "Saltwater Dashboard"] and r["hook"] is None and r["covered"] == [] and r["planIn"] == "p-today" and not r["trip"]
                   and "layers" in s["tabs"] and "today" in s["tabs"] and a and b2 and s2["panel"] == ["p-today"] and s2["sheet"] != "closed" and not s3["home"], {"r": r, "s": s, "settings": [a, b2], "s2": s2, "s3": s3})
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=FAILS)
         await pg.evaluate("window.__fail = 'pushState'"); await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(500)
@@ -584,6 +607,11 @@ async def main():
             m = await pg.evaluate("({ line: document.querySelector('#line').getBoundingClientRect().bottom, row: document.querySelector('#tiles .htile').getBoundingClientRect().bottom, h: innerHeight, sw: document.querySelector('#home').scrollWidth, cw: document.querySelector('#home').clientWidth })")
             check(f"{name}: the one line shows without scrolling, and nothing runs off the side", m["line"] <= m["h"] and m["sw"] <= m["cw"], m)
             await pg.screenshot(path=f"{OUT}/home-{name.replace(' ', '').lower()}.png")
+            if vp[0] == 375:   # Plan's three tabs fit a small phone: 44 px to tap, no label cut short
+                await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(600); await pg.click('.tabs [data-tab="trip"]'); await pg.wait_for_timeout(500)
+                tb = await pg.evaluate("[...document.querySelectorAll('.tabs button')].filter(b => b.offsetParent !== null).map(b => { const r = b.getBoundingClientRect(); return [b.textContent, Math.round(r.width), Math.round(r.height), b.scrollWidth <= b.clientWidth, r.right <= innerWidth]; })")
+                check(f"{name}: plans_three_tabs_fit_with_44_px_targets", [x[0] for x in tb] == ["Today", "Trip plan", "Spots"] and all(w >= 44 and hh >= 44 and fit and inside for _, w, hh, fit, inside in tb), tb)
+                await pg.screenshot(path=f"{OUT}/plan-trip-se.png")
             check(f"{name}: no page errors", not errs, errs)
             await ctx.close()
         await b.close()

@@ -26,7 +26,8 @@ async def main():
             await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
             await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(800); return pg, errs
         async def plan(pg, fish):
-            await pg.select_option("#port2", label="Point Loma"); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", "15")
+            await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300); await pg.select_option("#port2", label="Point Loma"); await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
+            await pg.select_option("#planFish", fish); await pg.select_option("#planRange", "15")
             await pg.click("#planGo"); await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(400)
             return await pg.text_content("#planOut")
         # 1. a warning shows in the Plan
