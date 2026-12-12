@@ -75,6 +75,8 @@ window.sfcHomeStart = A => {
   const secOf = h => { const k = String(h || '').replace(/^#/, ''); if (!k) return 'home'; return SECS.includes(k) ? (tileOn(k) ? k : 'home') : 'map'; };
   const addr = s => (s === 'home' ? location.pathname + location.search : '#' + s);
   let cur = null, depth = 0, routing = false;
+  let PG = null;   // the section pages (pages.js, v0.31.0): null when they're off or a mistake took them out, and then every section is as in v0.29.1
+  const quiet = f => { const was = routing; routing = true; try { return f(); } finally { routing = was; } };   // a change the router itself makes, so homeHook doesn't answer it
   const trail = [];   // the screen at each step of this visit's history (trail[depth] is now's), so leaving a section can step back to the map
 
   const show = guard(function show(s) {
@@ -86,17 +88,20 @@ window.sfcHomeStart = A => {
       if (s !== 'home') closePicker();
       if (from === 'groups' && s !== 'groups') { const c = $('#crewCard'), x = c.querySelector('[data-cx]'); if (!c.hidden && x) x.click(); }   // leaving Groups closes its chat
       if (s !== 'settings' && !$('#setCard').hidden) setClose();
-      if (PANEL[s]) { tab(lastTab[s]); setSheet('full'); }
+      let paged = false; try { paged = !!(PG && PG.show(s, lastTab[s], from)); } catch (e) { console.error(e); paged = false; }   // a section that is a page draws itself (pages.js); a mistake there leaves the old way
+      if (paged) { /* the page, or the old panel for a part that isn't a page yet */ }
+      else if (PANEL[s]) { tab(lastTab[s]); setSheet('full'); }
       else if (sheetEl.dataset.state !== 'closed') setSheet('closed');
       if (s === 'settings') setOpen();
-      theme(s === 'home');
+      const page = !!(PG && PG.covers());
+      theme(s === 'home' || page);
       if (s === 'home') { homeShown(); if (from) $('#home .hname').focus({ preventScroll: true }); }   // a screen reader starts at the top of Home
-      else if (from === 'home') brand.focus({ preventScroll: true });
+      else if (from === 'home' && !page) brand.focus({ preventScroll: true });
     } finally { routing = false; }
   });
   // While Home is up, the map and everything else under it is out of reach of the keyboard and screen readers (notes, the
   // what's-new card and the night-red tint stay: they show over Home). Only while Home really shows: never anything out of reach otherwise.
-  const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed']);
+  const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed', 'hbar', 'hpage']);   // (hbar: the bottom bar, on Home too; hpage: a section's page, never up with Home)
   function under() {
     const off = !dead && cur === 'home' && !$('#home').hidden && document.body.classList.contains('homeon');
     for (const el of document.body.children) if (!OVER.has(el.id) && el.tagName !== 'SCRIPT') el.inert = off;
@@ -134,9 +139,10 @@ window.sfcHomeStart = A => {
     if (k === 'ready') {
       dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D;
       if (closeOpen) { const first = $('#portsClose').hidden; closeOpen(); if (dataReady) pickPort(first); }
-      if (cur === 'home') { draw(); askIfNoPort(); } return;
+      if (cur === 'home') { draw(); askIfNoPort(); } if (PG) PG.drawSoon(); return;
     }
-    if (k === 'draw' || k === 'port') { drawSoon(); return; }
+    if (k === 'draw' || k === 'port') { drawSoon(); if (PG) PG.drawSoon(); return; }
+    if (k === 'reveal') { if (PG) PG.reveal(v); return; }   // app.js is about to scroll to a part of Plan (All bait reports): a page opens that part's card first
     if (k === 'tab' && v === 'trip') A.planInit();   // the Trip plan tab: its day buttons, trip length and fish drawn fresh each time it opens (app.js's tab() does this only for Today)
     if (routing) return;
     if (k === 'show') { const s = v === 'groups' && tileOn('groups') ? 'groups' : 'map'; if (cur !== s) go(s); return; }
@@ -145,6 +151,12 @@ window.sfcHomeStart = A => {
       if (sec === 'map') { if (cur !== 'map') go('map'); return; }   // Layers: a panel on the map
       lastTab[sec] = v;
       if (cur !== sec) go(sec);    // the stamp, a catch, a group's message: that section, a step the back gesture undoes
+      else if (PG && PG.owns(sec)) quiet(() => PG.show(sec, v, sec));   // a page's own tab (Today, Trip plan, Spots)
+      return;
+    }
+    if (k === 'sheet' && PG && PG.owns(cur)) {   // a section that is a page (pages.js)
+      if (v === 'closed') toMap();   // the panel closed, or something showed a place: the map, as with the panel
+      else if (PG.covers()) quiet(() => setSheet('closed'));   // an old tab button opened the panel: the page shows that part instead
       return;
     }
     if (k === 'sheet' && v === 'closed' && PANEL[cur]) { toMap(); return; }   // closed, or it showed a place: the map
@@ -158,9 +170,12 @@ window.sfcHomeStart = A => {
   // steps aside to where it shows (Groups for a group's card, Settings for its card, else the map), so nothing is ever open
   // unseen behind Home. The first-visit tips wait on purpose: they're about the map, and show when it's first opened.
   const NET = el => el.id !== 'tipsCard' && el.id !== 'newsCard' && el.matches('section.card, #readout, #navbar, #anAlarm, #logForm, #fbForm');
+  const ONMAP = el => el.matches('#readout, #navbar, #anAlarm');   // what only shows on the map (cards show over a section's page)
   const net = new MutationObserver(guard(recs => {
-    if (cur !== 'home' || routing || $('#home').hidden) return;
-    const el = recs.map(r => r.target).find(t => !t.hidden && NET(t)); if (!el) return;
+    const page = !!(PG && PG.covers());
+    if (routing || (cur !== 'home' && !page) || (cur === 'home' && $('#home').hidden)) return;
+    const el = recs.map(r => r.target).find(t => !t.hidden && (page ? ONMAP(t) : NET(t))); if (!el) return;
+    if (page) { go('map'); return; }   // a place shown from a page: the map, where it is
     go(el.id === 'crewCard' && tileOn('groups') ? 'groups' : el.id === 'setCard' ? 'settings' : 'map');
   }));
   for (const el of document.body.children) if (NET(el)) net.observe(el, { attributes: true, attributeFilter: ['hidden'] });
@@ -560,6 +575,14 @@ window.sfcHomeStart = A => {
     else { history.replaceState({ sfc: 'home', d: 0 }, '', addr('home')); depth = 0; trail.push('home'); }
     show(s);
   }
+  // the section pages (pages.js, v0.31.0): their own piece, with their own switches (CFG.pages). They draw a section that is a page and
+  // the bottom bar; everything else stays Home's. A mistake in them takes them out (PG = null) and the section is shown the old way.
+  if (typeof window.sfcPagesStart === 'function') try {
+    PG = window.sfcPagesStart(A, { go, back, quiet, toMap, tileOn, lineCells, nextTide, nextMorning, planMade, port, portSet, fcKey, ICON,
+      get cur() { return cur; }, get depth() { return depth; }, get trail() { return trail; }, get dataReady() { return dataReady; }, get failed() { return failed; },
+      onDead: () => { PG = null; if (dead) return; const s = cur; cur = null; show(s); } }) || null;
+    if (PG) undo.push(() => { const p = PG; PG = null; if (p) p.uninstall(); });
+  } catch (e) { console.error('the section pages couldn’t start', e); PG = null; }
   start(); if (dead) return; window.sfcHomeUp = true;
   if (window.sfcT) window.sfcT.home = { get cur() { return cur; }, go, back, lineCells, portSet, fcKey, planLine, groupsLine, get picked() { return picked; }, tiles: () => tiles().map(t => t.id),
     get picCalls() { return picCalls; }, get picRange() { return picRange; }, knots, uninstall };
