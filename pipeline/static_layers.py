@@ -249,7 +249,7 @@ OUTFALLS = [
     # The three small pipes show no ridge, and their permits put the outlet 550 to 1,700 ft from NOAA's ends.
     dict(id="goleta", act="replace", at=[(34.40211, -119.82837)], c=1, name="Goleta sewer pipe", owner="Goleta Sanitary District", permit="NPDES CA0048160",
          lines=[[(34.41668, -119.82994), (34.40147, -119.82507)]],
-         how="Drawn along the pipe's ridge on the USGS seafloor survey, out to where its discharge permit puts the outlet, about 92 ft deep. NOAA's chart has its end about 270 m west."),
+         how="Drawn along the pipe's ridge on the USGS seafloor survey, out to the outlet in its discharge permit. NOAA's chart has its end about 270 m west."),
     dict(id="santa-barbara", act="keep", at=[(34.39673, -119.66572)], c=1, name="Santa Barbara sewer pipe", owner="City of Santa Barbara", permit="NPDES CA0048143", how=_SURVEY),
     dict(id="montecito", act="name", at=[(34.41183, -119.64243)], name="Montecito sewer pipe", owner="Montecito Sanitary District", permit="NPDES CA0047899",
          how="From NOAA's nautical chart. Not confirmed: no ridge shows on the seafloor survey, and the discharge permit puts the outlet about 1,700 ft west of this line's end."),
