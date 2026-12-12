@@ -37,12 +37,13 @@ jobs:
       ref: ${{ steps.pick.outputs.ref }}
       gate: ${{ steps.pick.outputs.gate }}
     steps:
-      # Only to get tools/gated_commit.py. If this step or the pick below fails, ref and gate stay empty, and the build uses the
-      # commit that started the run and runs the gate.
+      # Only to get tools/gated_commit.py (just that file: tools/ holds big fixtures). If this step or the pick below fails, ref and
+      # gate stay empty, and the build uses the commit that started the run and runs the gate.
       - uses: actions/checkout@v5
         continue-on-error: true
         with:
-          sparse-checkout: tools
+          sparse-checkout: tools/gated_commit.py
+          sparse-checkout-cone-mode: false
       - id: age
         run: |
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; exit 0; fi
@@ -51,9 +52,11 @@ jobs:
           age=$(python3 -c "import datetime as d,sys; s=sys.argv[1]; print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(s.replace('Z','+00:00'))).total_seconds()//60))" "$built" 2>/dev/null || echo 9999)
           echo "Live data built $built, $age minutes ago."
           if [ "$age" -ge 100 ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "go=false" >> "$GITHUB_OUTPUT"; fi
-      # Which commit to build (tools/gated_commit.py): a push uses its own commit. Every other run uses the newest commit on main
-      # whose push run of this workflow passed (that run included the test gate). None found, or GitHub's answer unreadable:
-      # the newest commit, and the build runs the gate itself. The log says which commit and why.
+      # Which commit to build (tools/gated_commit.py): a push uses its own commit. Every other run uses main's newest commit if its
+      # push run passed (that run included the test gate); if that run failed or is still going, the newest commit whose push run
+      # passed; if it was cancelled or is missing, the newest commit with the gate run on it here, unless an earlier data run already
+      # passed the gate on it. Nothing found, or GitHub's answer unreadable: the newest commit, and the build runs the gate itself.
+      # The log and the run's summary page say which commit and why.
       - id: pick
         if: steps.age.outputs.go == 'true'
         continue-on-error: true
@@ -168,8 +171,18 @@ jobs:
         run: timeout 300 python3 pipeline/vendor_ocr.py || echo "::warning::No screenshot text reader this run"
       # Smaller code for phones (v0.10.0): comments and spaces out, nothing renamed, and every file checked before it replaces
       # the original. Any problem: the code goes out as written.
+      # (The same commands are in tools/minify_web.sh for the local gate, python3 tools/run_gate.py --minified; tools/test_gated_commit.py checks they match.
+      # A file the picked commit doesn't have, such as home.js in an older one, is skipped.)
       - name: Minify the app's code
-        run: bash tools/minify_web.sh web
+        run: |
+          for f in web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js web/sw.js web/home.js; do [ -f "$f" ] || continue; node --check "$f" || { echo "::error::$f doesn't parse: nothing deploys until it's fixed"; exit 1; }; done   # v0.18.4: a broken file stops the deploy
+          rm -rf /tmp/min && mkdir -p /tmp/min && ok=1
+          if ! npx --yes esbuild@0.25.0 web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js --minify-whitespace --minify-syntax --outdir=/tmp/min --log-level=warning; then ok=0; fi
+          if [ "$ok" = 1 ] && ! npx --yes esbuild@0.25.0 web/app.css --minify --outfile=/tmp/min/app.css --log-level=warning; then ok=0; fi
+          if [ "$ok" = 1 ]; then for f in /tmp/min/*.js; do if ! node --check "$f"; then ok=0; fi; done; fi
+          if [ "$ok" = 1 ] && [ -s /tmp/min/app.js ] && [ -s /tmp/min/app.css ]; then
+            wc -c web/app.js web/app.css; cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css
+          else echo "::warning::Minifying didn't work this time: the code goes out as written"; fi
       # v0.18.4: the app as built must load with no script errors, with every outside request blocked; if not, nothing deploys
       # and the live site keeps the last good build
       - name: Smoke test the build
@@ -177,8 +190,8 @@ jobs:
           pip install --quiet playwright==1.63.0
           python3 -m playwright install --with-deps chromium > /dev/null || { sudo apt-get update -qq && python3 -m playwright install --with-deps chromium > /dev/null; }   # an apt mirror hiccup failed a data run on Dec 10, 2026: refresh the package lists and try once more
           python3 tools/smoke.py web
-      # v0.18.4: a code change (a push) must also pass the tests before it deploys. The data runs (timer, manual, kelp) build the newest
-      # commit whose push run passed them and skip them; they run them only when no such commit could be found (the "fresh" job's pick).
+      # v0.18.4: a code change (a push) must also pass the tests before it deploys. The data runs (timer, manual, kelp) build a commit
+      # whose push run passed them and skip them; they run them themselves when there isn't one (the "fresh" job's pick).
       # They run on the minified build, as it deploys; locally: python3 tools/run_gate.py --minified
       # Step 0 of the rebuild plan (Dec 2026): this is the test gate, tools/run_gate.py: every file in the gate list of
       # tools/suites.json, on the pinned data in tools/fixtures/ (never this run's data), with the clock pinned and the network blocked.

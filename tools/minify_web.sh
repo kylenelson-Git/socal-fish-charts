@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smaller code for phones (v0.10.0): comments and spaces out, nothing renamed, and every file checked before it replaces
 # the original. Any problem: the code goes out as written.   bash tools/minify_web.sh <web dir>
-# One place for the deploy (daily.yml) and the local gate (python3 tools/run_gate.py --minified).
+# Used by the local gate (python3 tools/run_gate.py --minified). The deploy runs the same commands inline in daily.yml (so it never
+# depends on a helper file an older commit might lack); tools/test_gated_commit.py fails if the two drift apart.
 # A file that doesn't parse stops everything (exit 1); that check runs first, on every code file, home.js included.
 # MINIFY_STRICT=1 (the local gate): "the code goes out as written" is a failure (exit 3) instead, so a --minified run can't test the plain build.
 set -u
