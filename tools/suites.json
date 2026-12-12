@@ -25,6 +25,7 @@
    "test_wind_waves.py",
    "test_goes_fill.py",
    "test_goes_backtest.py",
+   "test_pipes.py",
    "test_timezone.py",
    "test_privacy_audit.py",
    "test_sw_offline.py",

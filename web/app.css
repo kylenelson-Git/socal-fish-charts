@@ -902,3 +902,5 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .accp { flex: 0 0 82px; text-align: center; font-size: 30px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
 .accn { font-size: 16px; font-weight: 700; color: var(--ink); }
 .accs { font-size: 14px; color: var(--sub); line-height: 1.35; margin-top: 2px; }
+/* v0.25.0: pipes (app.js, drawPipes): taps on blank space go through to the layers below */
+.leaflet-pipes-pane > svg { pointer-events: none; }
