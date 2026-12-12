@@ -5,22 +5,48 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://gis.charttools.noaa.gov https://gis.ngdc.noaa.gov https://basemap.nationalmap.gov https://ibasemaps-api.arcgis.com; connect-src 'self' https://gis.ngdc.noaa.gov https://gis.charttools.noaa.gov https://basemap.nationalmap.gov https://ibasemaps-api.arcgis.com https://api.tidesandcurrents.noaa.gov https://api.weather.gov https://api.web3forms.com https://kylenelson-git.github.io https://scb-api.socalbight.workers.dev; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#0b2239">
+<meta name="theme-color" content="#0A0B0C">
 <meta name="description" content="Southern California and northern Baja fishing charts: NOAA charts, gray bottom relief, depth highlighting, fine contours, currents, tides, forecasts, a catch log and buoy-tuned water temperatures updated daily.">
 <title>Saltwater Dashboard</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="preload" href="fonts/oswald-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/barlow-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="home.css">
 </head>
 <body>
+<section id="home" aria-label="Home">
+  <header class="hhead">
+    <h1 class="hname" aria-label="Saltwater Dashboard" tabindex="-1"><i class="hbar" aria-hidden="true"></i><span class="hfull" aria-hidden="true"><b>SALTWATER</b><small>DASHBOARD</small></span></h1>
+    <button id="portBtn" type="button" class="hchamf"><span class="hin"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" class="hanchor"><circle cx="12" cy="5" r="2"/><path d="M12 7v14M5 13a7 7 0 0 0 14 0M9 10h6"/></svg><span class="hpn">Loading…</span><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" class="hchev"><path d="m6 9 6 6 6-6"/></svg></span></button>
+  </header>
+  <a id="mapTile" class="htile hbig" href="#map">
+    <span class="hinner">
+      <canvas id="homePic" role="img" aria-label="Water temperatures around the home port"></canvas>
+      <span id="warnChip" class="hchip warn" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3v18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6 4h13L6 9.5z" fill="currentColor"/><path d="M6 11h13L6 16.5z" fill="currentColor"/></svg><span class="ht"></span></span>
+      <span id="ageChip" class="hchip age" hidden><i aria-hidden="true"></i><span class="ht"></span></span>
+      <span class="hbelow">
+        <span class="htrow"><b class="hnum">1</b><b class="htname">Map</b><span class="htsub">Bottom · Temps · Wind</span><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span>
+        <span id="line" class="hcells" role="group" aria-label=""><span class="hwait">Loading today’s readings…</span></span>
+      </span>
+    </span>
+  </a>
+  <div id="tiles" class="htiles"></div>
+  <p id="homeNote" class="hnote" role="status" hidden></p>
+</section>
+<section id="ports" role="dialog" aria-modal="true" aria-labelledby="portsTitle" hidden>
+  <div class="hphead"><h2 id="portsTitle" tabindex="-1">Which harbor is home?</h2><button id="portsClose" type="button" aria-label="Close">×</button></div>
+  <p id="portsIntro"></p>
+  <ul id="portList"></ul>
+</section>
 <header id="top">
-  <div class="brand"><span class="pname" role="img" aria-label="Saltwater Dashboard"><i class="pbar"></i><b class="psd">SD</b><span class="pfull"><b>SALTWATER</b><small>DASHBOARD</small></span></span><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> 💬</span></button></div>
+  <div class="brand"><button type="button" class="pname" id="brandHome" aria-label="Saltwater Dashboard" disabled><i class="pbar" aria-hidden="true"></i><b class="psd" aria-hidden="true">SD</b><span class="pfull" aria-hidden="true"><b>SALTWATER</b><small>DASHBOARD</small></span></button><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> 💬</span></button></div>
   <button id="stamp" class="stamp" type="button" aria-label="Today's conditions">Loading today's data…</button>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
   <button id="btnSet" class="setbtn" type="button" aria-label="Settings" aria-haspopup="dialog" title="Settings">
@@ -39,6 +65,9 @@
 </div>
 
 <div id="tools">
+  <button type="button" id="btnLayers" aria-label="Layers" title="Layers" aria-haspopup="dialog">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 9 4.8-9 4.8-9-4.8z"/><path d="m3 12.4 9 4.8 9-4.8"/><path d="m3 16.4 9 4.8 9-4.8"/></svg>
+  </button>
   <button type="button" id="btnLocate" aria-label="Show my position" title="My position">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7.5" fill="none"/></svg>
   </button>
@@ -652,6 +681,7 @@
   <div class="lf-foot"><button class="btn" type="button" id="fbSend">Send</button></div>
 </section>
 
+<script src="home.js"></script>
 <script src="native.js"></script>
 <script src="vendor/leaflet.js"></script>
 <script src="depth.js"></script>

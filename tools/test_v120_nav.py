@@ -33,7 +33,7 @@ async def run():
         await fresh_data(ctx)
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(STATE))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.test', '1'); }}")
         pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
         await pg.evaluate(f"sfcT.map.setView([{T[0]}, {T[1]}], 12); sfcT.map.fire('click', {{ latlng: L.latLng({T[0]}, {T[1]}) }}); 0"); await pg.wait_for_timeout(2000)
         await pg.click("#goIt"); await pg.wait_for_timeout(2500)
         st = await pg.evaluate("({ bar: !document.querySelector('#navbar').hidden, dash: !document.querySelector('#navDash').hidden, nums: !document.querySelector('#navNums').hidden, btn: document.querySelector('#navDashBtn').textContent, cls: document.body.classList.contains('navdash') })")

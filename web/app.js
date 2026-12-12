@@ -2,10 +2,13 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.28.0';
+const VERSION = '0.29.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
+  homeScreen: true,               // Home, the first screen (spec: Home screen, Kyle Dec 12; home.js). false = the app as in v0.28: the map first, with the tab bar
+  homeTiles: { groups: true, plan: true, log: true },   // each section's tile on Home (Bennett's rule): false hides one that breaks, and its address opens Home
+  homeSmart: { planOrder: true, chatFirst: true, tileNews: true },   // Plan in trip order with jump buttons; one tap to the chat when in one group; what the Groups and Plan tiles say. false = the plain way
   anchorWatch: false,             // the anchor watch is built (v0.8.4) but on hold: a web page can't sound it with the phone locked. true brings it back
   // Web3Forms access key for the 💬 feedback form (free form-to-email service; the key is public by design and only
   // routes messages to the developer's inbox). Empty = Send opens the phone's share menu instead.
@@ -51,6 +54,8 @@ const ONBOARD = navigator.webdriver !== true;
   for (const t of [300, 1200, 3000]) setTimeout(fit, t);
 })();   // first-visit help is for people; automated test browsers skip it unless a test asks
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+// Home (home.js) hears about the panel, the tabs, Settings and fresh data through this, and a mistake in Home never breaks the caller
+const homeHook = (k, v) => { try { if (typeof window.sfcHome === 'function') window.sfcHome(k, v); } catch (e) { console.error(e); } };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = {
   get(k, d) { try { const v = localStorage.getItem('sfc.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -379,6 +384,8 @@ if (NATIVE) for (const l of [relief, chart, satL, landL]) l.on('tileunload', e =
 relief.addTo(map); chart.addTo(map);
 
 // ---------- state ----------
+const HASH_AT_START = location.hash;          // read before the share-link code below clears it: Home (home.js) opens the map for a link, as always
+const VER_BEFORE = store.get('ver', null);   // the version this phone ran last, before it's updated below (null: never): Home's one-time port question (home.js)
 const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'gray', tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
   dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
@@ -721,6 +728,7 @@ let C = null;
 function setCurrents(c) {
   C = c; const all = c.grids.map(g => ({ ...g, NU: unpack(g.nu), NV: unpack(g.nv), DU: unpack(g.du), DV: unpack(g.dv) }));
   C.G = all.filter(g => !g.depthFt);                                        // the surface: radar, and the model past its reach
+  homeHook('draw');
   C.D = all.filter(g => g.depthFt).sort((a, b) => a.depthFt - b.depthFt);    // NOAA's model at 50, 100 and 200 ft (pipeline/model_depth.py)
 }
 // the depth the arrows show: 0 (the surface) unless a depth is picked and the model has it this run
@@ -2060,7 +2068,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.28.0', ['🟧 The name has its new look: an orange bar and SD in the top bar (the full name on wider screens), and a new SD icon for your Home Screen. An icon already on your Home Screen keeps its old picture; new installs get the new one.']],
+  const NEWS = [['0.29.0', ['🏠 Home: the app opens to Home now, with today’s water temperatures around your port, any marine warning, and the wind, waves, water and current just outside the harbor. Tap Map for the full map, or Groups, Plan, Log book or Settings.', '🗂️ The tabs at the bottom moved: Layers has its own button on the right of the map, Today and Spots are in Plan, and Mine and Log are in Log book. The SD mark at the top left takes you back Home.', '👥 Groups shows the newest message on its tile; in one group, one tap opens its chat, and in several each has its own Chat button.', '🧭 Plan runs in the order you plan a trip, with jump buttons at the top (Now, Wind, Tides, Best bet and more). Its tile shows the next tide and tomorrow morning’s wind and seas.']],
+    ['0.28.0', ['🟧 The name has its new look: an orange bar and SD in the top bar (the full name on wider screens), and a new SD icon for your Home Screen. An icon already on your Home Screen keeps its old picture; new installs get the new one.']],
     ['0.27.0', ['🏷️ New name: Saltwater Dashboard. Same app, same address: your spots, catches and settings are all still here.']],
     ['0.26.1', ['〰️ The Santa Barbara Channel’s sewer pipes, checked on the seafloor survey too: Goleta’s redrawn on its ridge (NOAA’s chart had its end 270 m west), Santa Barbara’s confirmed, and Montecito, Summerland and Carpinteria marked unconfirmed, with how far their permits disagree.']], ['0.26.0', ['〰️ Pipes show on the Bottom view by themselves now, labeled with the outfall’s name. The big sewer outfalls were checked against their ridges on the seafloor survey: Dana Point, Cardiff and Carlsbad were redrawn on the real pipe (NOAA’s chart had Dana Point’s up to 480 m east), Palos Verdes moved 70 m west, and Oceanside and South Bay, missing from NOAA’s chart, were added. Tap one to see where its position comes from.']], ['0.25.0', ['〰️ Pipes on the map: sewer outfalls, intakes and oil lines from NOAA’s charts now show as lines with the wrecks and rocks (⚓ in the layers). Tap one for what it is, how long it is and how deep its far end is. They hold fish like a reef: the Dana Point pipe runs 2.3 miles out from Doheny to about 110 ft.']], ['0.24.1', ['📏 How accurate is SCB? (in ⚙️ Settings): one plain percentage each for the water temperature map, the current’s direction, the wind and the seas. SCB checks itself against the buoys and the radar every 3 hours.']],
     ['0.24.0', ['Every 3 hours SCB now saves what it showed you and checks it against the buoys and the radar once their readings come in.']],
@@ -2164,10 +2173,10 @@ let newsShow = () => {};   // Settings › What's new
 
 // ---------- panel ----------
 const sheetEl = $('#sheet');
-function setSheet(st) { sheetEl.dataset.state = st; sheetEl.classList.toggle('open', st !== 'closed'); }
+function setSheet(st) { sheetEl.dataset.state = st; sheetEl.classList.toggle('open', st !== 'closed'); homeHook('sheet', st); }
 const sheet = open => setSheet(open === undefined ? (sheetEl.dataset.state === 'closed' ? 'half' : 'closed') : open ? (sheetEl.dataset.state === 'closed' ? 'half' : sheetEl.dataset.state) : 'closed');
 let drag = null, swallowClick = false;
-const PEEK = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--peek')) || 60;   // the closed panel's height (app.css)
+const PEEK = (p => (Number.isFinite(p) ? p : 60))(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--peek')));   // (0 with Home: no tab bar)   // the closed panel's height (app.css)
 const visibleH = () => window.innerHeight - sheetEl.getBoundingClientRect().top;
 function dragStart(y) { drag = { y0: y, v0: visibleH(), moved: false, last: y, t: performance.now(), vel: 0 }; }
 function dragMove(y) {
@@ -2223,7 +2232,7 @@ $('#stamp').onclick = () => { tab('today'); sheet(true); };
 let grpMark = null;   // Groups tab: what counted as seen when the tab was opened (its "new" marks stay while it's open)
 const tab = name => { $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); $$('.panel').forEach(p => { p.hidden = p.id !== 'p-' + name; });
   if (name === 'today') { planDaysUI(); renderBoat(); anchorCard(); renderTides(); renderNow(); loadForecast(); loadMarine(); loadLive(); renderAlerts(); } if (name === 'log') renderLog();
-  if (name === 'groups') grpTab(); else grpMark = null; };
+  if (name === 'groups') grpTab(); else grpMark = null; homeHook('tab', name); };
 $$('.tabs button').forEach(b => b.onclick = () => { if (swallowClick) return; tab(b.dataset.tab); sheet(true); });
 $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.mode = b.dataset.mode; S.preset = null;
   if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; apply(); if (D) { water.redraw(); }
@@ -2359,7 +2368,7 @@ $('#dQuick').onclick = e => { const b = e.target.closest('button[data-r]'); if (
   if (map.getZoom() < 11) toast('Zoom in to see the shaded depths in detail.'); };
 $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; S.dCont = b.dataset.c; S.preset = null; apply();
   if (S.dCont === 'auto' && S.mode !== 'gray') toast('Auto contours show in Gray bottom mode. Pick a spacing to see them here.', 4000); };
-const setPort = v => { S.port = +v; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); };
+const setPort = v => { S.port = +v; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); homeHook('port'); };
 $('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is showing
   if (!C) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
   const on = curShown() !== 'off';
@@ -2436,7 +2445,7 @@ async function loadTides() {
     } catch (e) { tideErr = navigator.onLine === false ? 'offline' : String(e.message || e); }
   }
   if (tideFor !== key) return;   // harbor changed while loading
-  tideData = data; renderTides();
+  tideData = data; renderTides(); homeHook('draw');
 }
 function renderTides() {
   const port = SP.ports[S.port], st = tideStation(); if (!port) return;
@@ -2534,6 +2543,7 @@ function renderNow() {
     <p class="fine">Arrows point where the wind blows. Island and airport readings are hourly; pier readings every 6 minutes.${live.some(o => o.visMi != null && o.visMi < 3) ? ' <strong>Fog or haze:</strong> ' + esc(live.filter(o => o.visMi != null && o.visMi < 3).map(o => `${o.name} ${o.visMi < 1 ? 'under 1' : o.visMi.toFixed(0)} mi`).join(', ')) + ' visibility.' : ''}</p>` : '';
   $('#qcNote').textContent = (tooOld ? `⚠️ The buoy readings saved on this phone are over 12 hours old${NOW && NOW.built ? ` (from ${fmtStamp.format(Date.parse(NOW.built))})` : ''}, so they aren’t shown as the sea right now. ` : '') + qcLine();
   $('#nowBox').hidden = !rows.length && !live.length;
+  homeHook('draw');
 }
 function qcLine() {   // what the automatic checks threw out in this update
   const parts = [];
@@ -2569,6 +2579,7 @@ async function loadForecast(force) {
 }
 function renderForecast(f, stale) {
   const port = SP.ports[S.port]; if (!port) return;
+  homeHook('draw');
   const at = (s, t) => { for (const v of s || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };   // (the wind map's copy has no swell series)
   const t0 = Math.ceil(Date.now() / 10800e3) * 10800e3, cols = [];
   for (let t = t0; t < t0 + 48 * 3600e3; t += 10800e3) {
@@ -3282,7 +3293,7 @@ function paintStamp() {
   else if (hs) { el.textContent = `🌀 ${stormTitle(hs)}${hs.kt != null ? ` · ${hs.kt} kt` : ''}`; el.setAttribute('aria-label', `${stormLine(hs)}. Open today’s conditions.`); }
   else if (old) { el.textContent = `⚠️ Chart is ${ageWords(age)} old`; el.setAttribute('aria-label', `The chart is ${ageWords(age)} old. Open today’s conditions for why.`); }
   else { if (stampTxt) el.textContent = stampTxt; el.setAttribute('aria-label', 'Today’s conditions'); }
-  renderHeads();
+  renderHeads(); homeHook('draw');
 }
 function renderAlerts() {
   const now = Date.now(), list = ALERTS.filter(a => a.ends > now).sort((a, b) => mineAlert(b) - mineAlert(a) || b.rank - a.rank || a.onset - b.onset);
@@ -5635,7 +5646,7 @@ $('#mineShare').onclick = () => {   // every spot in one link: make it a deliber
 };
 function checkShared() {
   const m = /^#spots=([\w-]+)$/.exec(location.hash); if (!m) return;
-  history.replaceState(null, '', location.pathname + location.search);
+  history.replaceState(history.state, '', location.pathname + location.search);
   let list = [];
   try { const d = JSON.parse(unb64u(m[1]));
     list = (Array.isArray(d.s) ? d.s : []).slice(0, 300).map(a => ({ name: cleanStr(a[0], 60), lat: +a[1], lon: +a[2], type: TYPES[a[3]] ? a[3] : 'pin', bot: btagList(cleanStr(a[4], 120)) })).filter(x => Number.isFinite(x.lat) && Number.isFinite(x.lon) && inBox(x.lat, x.lon)); } catch (e) { list = []; }
@@ -5884,7 +5895,7 @@ function crewJoinCard(c) {
 function crewAsk(c) { if (crews.some(x => x.i === c.i)) { toast(`You’re already in “${c.n}”.`); crewOpen(c.i); } else crewJoinCard(c); }
 function checkCrewLink() {
   if (!/^#crew=/.test(location.hash)) return;
-  const c = crewFromLink(location.hash); history.replaceState(null, '', location.pathname + location.search);
+  const c = crewFromLink(location.hash); history.replaceState(history.state, '', location.pathname + location.search);
   if (!crewApi()) { toast('Code groups aren’t switched on in this version yet.'); return; }
   if (!c) { toast('That group link was damaged. Ask for a new one.'); return; }
   crewAsk(c);
@@ -6021,7 +6032,10 @@ function renderCrews() {
   const sec = $('#crewSec'); if (!sec) return; const on = !!crewApi(); sec.hidden = !on; $('#tabGroups').hidden = !on; $('#grpMoved').hidden = !on; if (!on) return;
   const seen = store.get('crewSeen', {}), mark = (!$('#p-groups').hidden && grpMark) || seen, isNew = (c, p) => p.ts > (mark[c.i] || 0) && !crewMine(p.id);   // while the tab stays open, what was new when it opened stays marked
   $('#crewList').innerHTML = crews.map(c => { const ps = crewPosts(c.i), nw = ps.filter(p => isNew(c, p)).length, cn = chatNew(c);
-    return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>${crewLeads(c) ? '👑' : '👥'} <b>${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}${cn ? ` <em class="cwnew">💬 ${cn}</em>` : ''}</span><small>${c.gone ? `⚠️ The server doesn’t know this phone here. Kept until ${fmtWkd.format(new Date(c.gone + GONE_DAYS * 864e5))}.` : ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small></button></li>`; }).join('')
+    const lm = NATIVE ? null : crewChat(c.i).reduce((a, m) => (!a || m.ts > a.ts ? m : a), null);   // v0.29: the newest message, and a Chat button that opens the chat directly
+    const last = lm ? `<small class="cwlast">💬 ${crewAgo(lm.ts)} · ${esc(lm.by)}: ${esc(lm.x)}</small>` : '';   // (when first: a long message is cut at the end)
+    const chatBtn = NATIVE || c.gone ? '' : `<button type="button" class="btn ghost cwgo" data-chat="${esc(c.i)}" aria-label="Chat with ${esc(c.n)}">💬 Chat</button>`;
+    return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>${crewLeads(c) ? '👑' : '👥'} <b>${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}${cn ? ` <em class="cwnew">💬 ${cn}</em>` : ''}</span><small>${c.gone ? `⚠️ The server doesn’t know this phone here. Kept until ${fmtWkd.format(new Date(c.gone + GONE_DAYS * 864e5))}.` : ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small>${last}</button>${chatBtn}</li>`; }).join('')
     || '<li class="cwnone">No code groups yet. Make one and send the invite link to your fishing buddies.</li>';
   // every group's newest posts in one list, so being in several is as easy as being in one
   const feed = crews.flatMap(c => crewPosts(c.i).map(p => [c, p])).sort((a, b) => b[1].ts - a[1].ts).slice(0, 12);
@@ -6031,7 +6045,7 @@ function renderCrews() {
   const looking = !$('#p-groups').hidden && sheetEl.dataset.state !== 'closed';   // on screen right now: what's new has been seen (its marks stay until the next look)
   if (looking) { const now = Date.now(); for (const c of crews) seen[c.i] = now; store.set('crewSeen', seen); }
   const n = looking ? 0 : grpNew(), dot = $('#grpDot'); dot.hidden = !n; dot.textContent = n > 9 ? '9+' : String(n); $('#tabGroups').setAttribute('aria-label', n ? `Groups, ${n} new` : 'Groups');
-  liveUI();
+  liveUI(); homeHook('draw');
 }
 function grpTab() { grpMark = { ...store.get('crewSeen', {}) }; renderCrews(); setTimeout(() => { renderCrews(); crewPoll(); livePoll(true); }, 0); }   // opening the tab: what's here now (again once the panel is up, so what's new counts as seen), then a check for more
 $('#grpFeed').onclick = e => {
@@ -6041,7 +6055,8 @@ $('#grpFeed').onclick = e => {
   else if (e.target.closest('[data-save]')) addSpots([{ name: p.n || `${p.by}’s spot`, lat: p.la, lon: p.lo, type: 'fish' }], c.n);
 };
 $$('[data-grp]').forEach(b => b.onclick = () => { tab('groups'); sheet(true); });
-$('#crewList').onclick = e => { const b = e.target.closest('[data-crew]'); if (!b) return; const seen = store.get('crewSeen', {}); seen[b.dataset.crew] = Date.now(); store.set('crewSeen', seen); crewOpen(b.dataset.crew); };
+$('#crewList').onclick = e => { const ch = e.target.closest('[data-chat]'); if (ch) { crewChatOpen(ch.dataset.chat); return; }
+  const b = e.target.closest('[data-crew]'); if (!b) return; const seen = store.get('crewSeen', {}); seen[b.dataset.crew] = Date.now(); store.set('crewSeen', seen); crewOpen(b.dataset.crew); };
 $('#crewNew').onclick = () => crewNewCard();
 $('#crewPasteGo').onclick = () => { const c = crewFromLink($('#crewPaste').value); if (!c) { toast('Paste the whole invite link (it has #crew= in it).'); return; } $('#crewPaste').value = ''; crewAsk(c); };
 // ----- on the map: hot bites from the last 2 days and shared spots -----
@@ -6483,7 +6498,7 @@ $('#setPush').onclick = async e => { const b = e.target; b.disabled = true; if (
 // a notification tapped: "#chat=<group>" opens its chat, "#bite=<group>:<post>" the hot bite on the map
 async function checkPushLink(h = location.hash) {
   const m = /^#(chat|bite)=([\w-]{22})(?::([\w-]{1,40}))?$/.exec(h || ''); if (!m) return;
-  if (location.hash === h) history.replaceState(null, '', location.pathname + location.search);
+  if (location.hash === h) history.replaceState(history.state, '', location.pathname + location.search);
   const c = crews.find(x => x.i === m[2]); if (!c) return;
   if (m[1] === 'chat') { crewChatOpen(c.i); return; }
   try { await crewSync(c); } catch (e) { /* offline: what's here */ }
@@ -6511,10 +6526,10 @@ async function load() {
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
     loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
-    document.body.dataset.ready = '1';
+    document.body.dataset.ready = '1'; homeHook('ready');
   } catch (e) {
     console.error(e); $('#stamp').textContent = 'Couldn’t load today’s data';
-    toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
+    toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks(); homeHook('ready');
   }
   if (NATIVE) mirrorCheck();
   planInit();
@@ -6649,7 +6664,7 @@ function setOpen() {
   $('#setVer').textContent = `Saltwater Dashboard ${VERSION}${NATIVE ? ' · iPhone app' : HOME_APP ? ' · Home Screen app' : ''}`;
   const c = $('#setCard'); c.hidden = false; c.scrollTop = 0; $('#btnSet').setAttribute('aria-expanded', 'true');
 }
-function setClose() { $('#setCard').hidden = true; $('#btnSet').setAttribute('aria-expanded', 'false'); }
+function setClose() { $('#setCard').hidden = true; $('#btnSet').setAttribute('aria-expanded', 'false'); homeHook('setClosed'); }
 $('#btnSet').onclick = () => { if ($('#setCard').hidden) setOpen(); else setClose(); };
 $('#setClose').onclick = setClose;
 $$('[data-set]').forEach(b => b.onclick = () => { sheet(false); setOpen(); });
@@ -6739,4 +6754,14 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get PIPES() 
   num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
 apply(); load();
+// ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
+if (typeof window.sfcHomeStart === 'function') try {
+  window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
+    harborAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
+    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
+    get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },
+    get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
+    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; } });
+} catch (e) { console.error(e); document.body.classList.remove('homeon'); delete document.body.dataset.sec; for (const el of document.body.children) el.inert = false; $('#home').hidden = $('#ports').hidden = true; window.sfcHome = null; }   // a mistake in Home: the app as it was (the map, the tab bar)
+else $('#home').hidden = true;   // home.js didn't load: the same
 })();

@@ -54,7 +54,7 @@ async def main():
             await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await pg.route("https://api.tidesandcurrents.noaa.gov/**", lambda r: r.fulfill(status=200, content_type='application/json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(TIDES)))
             await pg.add_init_script("localStorage.setItem('sfc.test', '1')")
-            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+            await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
             return pg
         UTC = datetime.timezone.utc
         pg = await page(datetime.datetime(2026, 12, 9, 20, 0, 0, tzinfo=UTC))

@@ -19,12 +19,12 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(); ctx = await b.new_context(viewport={'width': 390, 'height': 844}); pg = await ctx.new_page()
         await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
-        await pg.goto(BASE + 'index.html'); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+        await pg.goto(BASE + 'index.html#map'); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
         await pg.evaluate("navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready).then(() => 1)"); await pg.wait_for_timeout(1500)   # (the app registers it only on https)
         await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)   # now controlled: the data is saved
         if not await pg.evaluate('!!navigator.serviceWorker.controller'): fails.append('the worker never took control')
         STALL['on'] = True
-        t0 = time.time(); await pg.goto(BASE + 'index.html')
+        t0 = time.time(); await pg.goto(BASE + 'index.html#map')
         try: await pg.wait_for_selector("body[data-ready='1']", timeout=40000)
         except Exception: fails.append('still waiting after 40 s with the data server stalled')
         took = time.time() - t0

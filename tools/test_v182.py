@@ -81,9 +81,9 @@ async def run():
         await ctx.route("https://api.weather.gov/**", nws); await ctx.route("https://api.tidesandcurrents.noaa.gov/**", coops); await ctx.route("**/data/wind.json*", wind_json)
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         await pg.wait_for_timeout(2500)
-        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(800)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(800)
 
         opts = await pg.evaluate("[...document.querySelectorAll('#port2 option')].map(o => [o.value, o.textContent])")
         names = [o[1] for o in opts]

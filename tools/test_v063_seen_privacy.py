@@ -23,7 +23,7 @@ async def run():
             for k in range(17): t = t0 + dt.timedelta(hours=6.2 * k); preds.append({"t": t.strftime("%Y-%m-%d %H:%M"), "v": "5.1" if k % 2 else "0.4", "type": "H" if k % 2 else "L"})
             await route.fulfill(status=200, content_type="application/json", body=json.dumps({"predictions": preds}), headers={"Access-Control-Allow-Origin": "*"})
         await pg.route("https://api.tidesandcurrents.noaa.gov/**", tides)
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(2500)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(2500)
         await pg.evaluate("document.querySelector('#toast').hidden = true")
         # 1. a catch logged right away (before the 12-second tide save) with what you saw
         t_catch = asyncio.get_event_loop().time()
@@ -46,7 +46,7 @@ async def run():
         await pg.click("#rdMore"); await pg.click("#obsIt"); await pg.wait_for_timeout(3500); out["readout_obs_title"] = await pg.text_content("#lfTitle")
         await pg.click("#lfSeenCur [data-v=slack]"); await pg.click("#lfSave"); await pg.wait_for_timeout(1500)
         # 4. the log
-        await pg.click(".tabs [data-tab=log]"); await pg.wait_for_timeout(1200)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=log]').click()"); await pg.wait_for_timeout(1200)
         out["stats"] = await pg.text_content("#logStats")
         out["app_vs_seen"] = await pg.evaluate("[...document.querySelectorAll('#logPatterns .patterns')].map(p => p.textContent.replace(/\\s+/g, ' ').trim()).filter(t => /app vs what you saw/.test(t))")
         out["list_lines"] = await pg.evaluate("[...document.querySelectorAll('#logList .le .t')].map(t => t.textContent.replace(/\\s+/g, ' ').trim())")

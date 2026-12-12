@@ -29,7 +29,7 @@ async def run():
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(STATE))}); localStorage.setItem('sfc.toneV', '1'); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.bkNudge', String(Date.now())); }}")
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1500)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1500)
         await pg.evaluate(VIEW % (33.2, -117.6, 8)); await pg.wait_for_timeout(1500)
         z8 = await pg.evaluate(LAB); out["z8"] = z8["names"]
         check("z8_big_towns_only", z8["names"] and "Oceanside" in z8["names"] and "Leucadia" not in z8["names"] and z8["piers"] == 0 and z8["over"] == 0, z8)
@@ -40,7 +40,7 @@ async def run():
         mx = await pg.evaluate(LAB)
         check("mexico_towns", "Ensenada" in mx["names"], mx["names"])
         await pg.evaluate(VIEW % (32.80, -117.25, 11)); await pg.wait_for_timeout(800)
-        await pg.click("#sheet .tabs [data-tab=layers]"); await pg.wait_for_timeout(400)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(400)
         await pg.evaluate("(() => { const c = document.querySelector('#lPlaces'); c.checked = false; c.dispatchEvent(new Event('change', { bubbles: true })); })()"); await pg.wait_for_timeout(400)
         check("turns_off", await pg.evaluate("document.querySelectorAll('.plc').length") == 0 and json.loads(await pg.evaluate("localStorage.getItem('sfc.state')"))["places"] is False)
         await pg.evaluate("(() => { const c = document.querySelector('#lPlaces'); c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); })()"); await pg.wait_for_timeout(400)

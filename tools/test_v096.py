@@ -31,7 +31,7 @@ async def page(p, w=390, h=844, test=True):
     await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); {seed} }}")
     pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
-    await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(2500)
+    await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(2500)
     return b, pg, errs
 
 PICK = """() => { const p = document.querySelector('#curPick'), b = document.querySelector('#btnCur').getBoundingClientRect(), r = p.getBoundingClientRect();

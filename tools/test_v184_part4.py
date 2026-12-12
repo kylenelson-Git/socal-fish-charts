@@ -35,7 +35,7 @@ async def main():
                 await pg.route("https://scb-api.socalbight.workers.dev/**", crew)   # the app's own group server address (the page may contact no other), answered here
             init = "localStorage.setItem('sfc.test', '1');" + ''.join(f"if (!localStorage.getItem('sfc.{k}')) localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in store.items())
             await pg.add_init_script(init)
-            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
+            await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
             return pg, errs
         toast = "(() => { const t = document.querySelector('#toast'); return t.hidden ? '' : t.textContent; })()"
         saved = lambda k: f"JSON.parse(localStorage.getItem('sfc.{k}') || '[]')"
@@ -45,7 +45,7 @@ async def main():
         await pg.evaluate("sfcT.crew.poll()"); await pg.wait_for_timeout(500)
         ls = await pg.evaluate("sfcT.crew.list()"); disk = await pg.evaluate(saved('crews'))
         check('group kept after one "not allowed"', len(ls) == 1 and ls[0]['gone'] and len(disk) == 1 and disk[0].get('k') == 'B' * 43 and disk[0].get('gone'), (ls, [list(x) for x in disk]))
-        await pg.click("[data-tab=groups]"); await pg.wait_for_timeout(400); row = await pg.evaluate("document.querySelector('#crewList').innerText")
+        await pg.evaluate("document.querySelector('.tabs [data-tab=groups]').click()"); await pg.wait_for_timeout(400); row = await pg.evaluate("document.querySelector('#crewList').innerText")
         check('the list says so', 'Kept until' in row, row[:160])
         await pg.clock.set_fixed_time(T0 + datetime.timedelta(days=2)); await pg.evaluate("sfcT.crew.poll()"); await pg.wait_for_timeout(400)
         check('still kept on day 2', len(await pg.evaluate("sfcT.crew.list()")) == 1)
@@ -58,7 +58,7 @@ async def main():
 
         # 2. undo a one-tap delete
         pg, errs = await page({'marks': MARKS, 'routes': ROUTES})
-        await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(500)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(500)
         await pg.click("[data-del='1']"); await pg.wait_for_timeout(300)
         check('spot deleted', [m['name'] for m in await pg.evaluate(saved('marks'))] == ['Kelp corner', 'Third'])
         check('the note offers Undo', await pg.evaluate("!!document.querySelector('#toast .undo') && !document.querySelector('#toast').hidden"), await pg.evaluate(toast))
@@ -103,12 +103,12 @@ async def main():
         await pg.evaluate("sfcT.num.tap(34.00547, -119.39481)"); await pg.wait_for_timeout(500)   # inside Anacapa Island SMR
         hrefs = await pg.evaluate("[...document.querySelectorAll('#readout .mparow a')].map(a => a.href)"); check('reserve note links to CDFW\'s map', hrefs == ['https://wildlife.ca.gov/OceanSportfishMap'], hrefs)
         check('reserve note gives the boundaries\' date', 'as of Jan 1, 2019' in await pg.evaluate("(document.querySelector('#readout .mparow') || {}).innerText || ''"))
-        await pg.click("[data-tab=layers]"); await pg.wait_for_timeout(300)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(300)
         if await pg.query_selector("[data-preset='rockfish']"):
             await pg.evaluate("document.querySelector(\"[data-preset='rockfish']\").click()"); await pg.wait_for_timeout(500)
             hrefs = await pg.evaluate("[...document.querySelectorAll('#tip a')].map(a => a.href)"); check('rockfish tip links to the groundfish page', hrefs == ['https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary'], hrefs)
         else: check('rockfish button found', False)
-        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(300); await pg.select_option("#planFish", "Sheephead"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300); await pg.select_option("#planFish", "Sheephead"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
         await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)
         hrefs = await pg.evaluate("[...document.querySelectorAll('#planOut a')].map(a => a.href).filter(h => h.includes('wildlife.ca.gov'))"); check('the Plan\'s rule line links to CDFW', hrefs == ['https://wildlife.ca.gov/Fishing/Ocean/Regulations/Fishing-Map/Southern'], hrefs)
 

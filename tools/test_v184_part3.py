@@ -16,7 +16,7 @@ async def main():
             await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await pg.add_init_script("localStorage.setItem('sfc.test', '1')")
             if setup: await setup(pg)
-            await pg.goto(BASE + "index.html"); return pg
+            await pg.goto(BASE + "index.html#map"); return pg
         # 1 and 2
         async def no_storms(pg): await pg.route("**/data/storms.json*", lambda r: r.fulfill(status=500, body='no'))
         pg = await page(no_storms); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(2500)

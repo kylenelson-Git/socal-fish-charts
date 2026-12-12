@@ -29,8 +29,8 @@ async def run():
             await ctx.add_init_script("localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.bkNudge', String(Date.now()));" + (f"localStorage.setItem('sfc.marks', {json.dumps(json.dumps(MARKS))}); localStorage.setItem('sfc.routes', {json.dumps(json.dumps(ROUTES))}); localStorage.setItem('sfc.tracks', {json.dumps(json.dumps(TRACKS))});" if seed else ""))
             pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
             pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
-            await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1200)
-            await pg.click(".tabs [data-tab=marks]"); await pg.wait_for_timeout(500)
+            await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1200)
+            await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(500)
             return pg, errs
         pg, errs = await page(True)
         btn = await pg.evaluate("(() => { const b = document.querySelector('#gpxBtn'), p = document.querySelector('#p-marks'); return { text: b.textContent.trim(), wide: b.offsetWidth >= p.clientWidth * .8, box: document.querySelector('#plotBox').hidden }; })()")

@@ -27,7 +27,7 @@ async def run_one(p, index_ms, noaa_ms):
     await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(ST))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.test', '1'); }}")
     pg = await ctx.new_page(); errs = []; reqs = []
     pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("request", lambda r: reqs.append(r.url))
-    await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_function("window.sfcT", timeout=30000)
+    await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_function("window.sfcT", timeout=30000)
     await pg.evaluate(VIEW % (32.69, -117.262, 14)); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(14000)
     r = await pg.evaluate("[[2855,6616],[2855,6617],[2854,6616]].map(([x, y]) => SFCDepth.isUsgs(14, x, y))")
     return b, pg, errs, r, sum('tiles/usgs' in u for u in reqs)

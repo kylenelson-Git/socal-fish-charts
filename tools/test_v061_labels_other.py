@@ -22,7 +22,7 @@ async def run():
             await view(pg, 33.325, -117.52833, 13); await pg.wait_for_timeout(1500)
             out["spot_z13"] = await pg.evaluate("[...document.querySelectorAll('.leaflet-tooltip.lbl')].map(t=>t.textContent).filter(t=>/Pendleton/.test(t))")
             # rocks & structure view
-            await pg.click(".tabs [data-tab=layers]"); await pg.wait_for_timeout(300)
+            await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(300)
             await pg.click("#presets [data-preset=rocks]"); await pg.wait_for_timeout(300)
             await pg.click("#sheetClose"); await pg.wait_for_timeout(300)
             # wreck/reef labels at 13 off Huntington (named reef wrecks + unnamed ones)
@@ -41,7 +41,7 @@ async def run():
                 if lab: out["rock_labels_z15"] = lab; out["rock_where"] = [la, lo]; break
             await pg.screenshot(path=f"{OUT}/v_rocks_z15.png")
             # rockfish tip
-            await pg.click(".tabs [data-tab=layers]"); await pg.wait_for_timeout(300)
+            await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(300)
             await pg.click("#presets [data-preset=rockfish]"); await pg.wait_for_timeout(300)
             out["tip_rockfish"] = (await pg.text_content("#tip"))[-330:]
             await pg.click("#sheetClose"); await pg.wait_for_timeout(300)

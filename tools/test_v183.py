@@ -65,7 +65,7 @@ async def browser():
         ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
         pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.on("console", lambda m: errs.append("console: " + m.text) if m.type == "error" and "Content Security Policy" in m.text else None)
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(800)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(800)
         yrs = await pg.evaluate("[document.querySelector('#cyear').textContent, document.querySelector('#cyear2').textContent]")
         check("both_copernicus_years_set", yrs == [str(dt.date.today().year)] * 2, yrs)
         check("version_0_18_3", await pg.evaluate("/0\\.(18\\.[3-9]|18\\.\\d\\d|19|[2-9]\\d)/.test(document.querySelector('#ver').textContent)"), await pg.evaluate("document.querySelector('#ver').textContent"))

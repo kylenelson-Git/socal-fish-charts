@@ -21,9 +21,15 @@ async def main():
         await pg.goto(BASE + 'index.html')
         try: await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
         except Exception: errs.append('never became ready in 60 s')
-        for t in ('today', 'marks', 'log'):
-            el = await pg.query_selector(f'[data-tab={t}]')
-            if el: await el.click(); await pg.wait_for_timeout(300)
+        # v0.29: a new phone opens Home and is asked its harbor once; then each section opens from its tile, and the SD mark goes Home
+        try:
+            await pg.click('#portList button', timeout=10000); await pg.wait_for_timeout(300)
+            for t, tabs in (('plan', ('today', 'spots')), ('log', ('marks', 'log')), ('groups', ())):
+                await pg.click(f'#tiles [data-go={t}]', timeout=10000); await pg.wait_for_timeout(300)
+                for tb in tabs: await pg.click(f'.tabs [data-tab={tb}]', timeout=10000); await pg.wait_for_timeout(300)
+                await pg.click('#brandHome', timeout=10000); await pg.wait_for_timeout(300)
+            await pg.click('#mapTile', timeout=10000); await pg.wait_for_timeout(300); await pg.click('#btnLayers', timeout=10000); await pg.wait_for_timeout(300)
+        except Exception as e: errs.append(f'Home and its sections: {str(e)[:160]}')
         await b.close()
     print('SMOKE PASS' if not errs else f'SMOKE FAIL {errs}'); sys.exit(1 if errs else 0)
 asyncio.run(main())

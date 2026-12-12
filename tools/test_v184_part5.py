@@ -32,7 +32,7 @@ async def main():
             for pat, fn in routes: await pg.route(pat, fn)
             init = "localStorage.setItem('sfc.test', '1');" + ''.join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});" for k, v in (store or {}).items())
             await pg.add_init_script(init)
-            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
+            await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
             return pg, errs
         toast = "(() => { const t = document.querySelector('#toast'); return t.hidden ? '' : t.textContent; })()"
 
@@ -53,7 +53,7 @@ async def main():
             if n['down']: await r.fulfill(status=500, body='nope')
             else: await r.continue_()
         pg, errs = await page(routes=[("**/data/structure.json*", flaky)])
-        await pg.click("[data-tab=layers]"); await pg.wait_for_timeout(300)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(300)
         await pg.evaluate("(() => { const c = document.querySelector('#lStruct'); if (c.checked) c.click(); c.click(); })()"); await pg.wait_for_timeout(700)
         t = await pg.evaluate(toast); check('a failed load is reported', 'didn’t load' in t and await pg.evaluate("sfcT.plan.struct()") is None, (t[:90], await pg.evaluate("sfcT.plan.struct()")))
         n['down'] = False; await pg.evaluate("(() => { const c = document.querySelector('#lStruct'); c.click(); c.click(); })()"); await pg.wait_for_timeout(900)
@@ -76,7 +76,7 @@ async def main():
         pg, errs = await page(); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()"); now_ms = int(T0.timestamp() * 1000)
         async def verdict(age_h):
             pg, errs = await page(store={key: forecast(now_ms - int(age_h * 3600000))})
-            await pg.click("[data-tab=today]"); await pg.wait_for_timeout(400)
+            await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(400)
             await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
             await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)
             return await pg.evaluate("(() => { const v = document.querySelector('.planverdict'); return [v.className, v.textContent]; })()")

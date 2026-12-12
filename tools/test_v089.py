@@ -172,7 +172,7 @@ async def note(pm, by=None):
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(st))}); localStorage.setItem('sfc.toneV', '1'); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.bkNudge', String(Date.now())); }}")
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
-        await pg.goto(BASE); await pg.wait_for_timeout(3500)
+        await pg.goto(BASE + "index.html#map"); await pg.wait_for_timeout(3500)
         r = await pg.evaluate("""() => ({ note: document.querySelector('#tbNote').textContent, ver: document.querySelector('#ver').textContent,
           credit: [...document.querySelectorAll('p.fine')].map(p => p.textContent).join(' '), h: document.querySelector('#tbNote').getBoundingClientRect().height })""")
         await b.close(); r["errs"] = errs; return r

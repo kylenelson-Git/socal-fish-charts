@@ -21,7 +21,7 @@ async def run():
         ctx = await b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded")
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded")
         await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         # an old PNG relief tile and a chart tile in the tile cache, as an older version would have left them
         await pg.evaluate(f"""async () => {{ const c = await caches.open('sfc-tiles2');
@@ -54,7 +54,7 @@ async def run():
 
         # ↻ Refresh while the data host is unreachable (the phone still thinks it's online)
         await ctx.route("**/data/app.json*", down)
-        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(500)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(500)
         await pg.click("#p-today [data-refresh]")
         t = ""
         for _ in range(80):

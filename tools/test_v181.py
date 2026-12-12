@@ -100,7 +100,7 @@ async def run():
         await ctx.route("https://api.weather.gov/alerts/**", lambda r: r.fulfill(status=200, body='{"features": []}', headers={"content-type": "application/geo+json", "access-control-allow-origin": "*"}))
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         await pg.wait_for_timeout(2000)
         await pg.evaluate("document.querySelector('#lMpa') && !document.querySelector('#lMpa').checked && document.querySelector('#lMpa').click()")
         await pg.wait_for_timeout(1200)

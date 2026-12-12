@@ -47,7 +47,7 @@ async def phone(b, ua=None, grant=False, name="", extra="", home=False, dev=Fals
     pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     return ctx, pg, errs
 async def ready(pg, url=None):
-    await pg.goto(url or BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1300)
+    await pg.goto(url or BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1300)
 async def go_to(pg):   # tap the water at the spot, then ➤ Go to
     await pg.evaluate(f"sfcT.map.setView([{T[0]}, {T[1]}], 12); sfcT.map.fire('click', {{ latlng: L.latLng({T[0]}, {T[1]}) }}); 0"); await pg.wait_for_timeout(1800)
     await pg.click("#goIt"); await pg.wait_for_timeout(1800)
@@ -142,7 +142,7 @@ async def run():
         await pg.click("#newsOk"); await pg.click("#btnSet"); await pg.wait_for_timeout(200); await pg.click("#setBackup"); await pg.wait_for_timeout(1500)
         check("backup_from_settings", await pg.evaluate("!document.querySelector('#bkCard').hidden && document.querySelector('#setCard').hidden"), "")
         await pg.evaluate("document.querySelector('#bkClose').click()")
-        await pg.click(".tabs [data-tab=layers]"); await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#p-layers [data-set]').scrollIntoView()"); await pg.click("#p-layers [data-set]"); await pg.wait_for_timeout(400)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#p-layers [data-set]').scrollIntoView()"); await pg.click("#p-layers [data-set]"); await pg.wait_for_timeout(400)
         check("layers_button_opens_settings", await pg.evaluate("!document.querySelector('#setCard').hidden"), "")
         await pg.click("#btnSet"); await pg.wait_for_timeout(200)
         check("gear_closes_too", await pg.evaluate("document.querySelector('#setCard').hidden && document.querySelector('#btnSet').getAttribute('aria-expanded') === 'false'"), "")
@@ -151,7 +151,7 @@ async def run():
         # ---------- a new name in Settings reaches the group ----------
         if DEV:
             kctx, kp, kerr = await phone(b, ua=IPHONE, name="Kyle", dev=True); bctx, bp, berr = await phone(b, ua=ANDROID, name="Bennett", dev=True)
-            await ready(kp); await kp.click(".tabs [data-tab=marks]"); await kp.wait_for_timeout(300)
+            await ready(kp); await kp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await kp.wait_for_timeout(300)
             await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.fill("#cwName", "Dana Point boys"); await kp.click("#cwMake"); await kp.wait_for_timeout(2000)
             link = await kp.evaluate("document.querySelector('#cwLink').value")
             await ready(bp, link); await bp.click("#cwJoin"); await bp.wait_for_timeout(1500)
@@ -163,7 +163,7 @@ async def run():
             after = json.dumps(DEV.dump())
             check("server_never_sees_the_name", "Kyle" not in after and "Capt" not in after and after != before, "")
             await bp.evaluate("document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()")
-            await bp.click(".tabs [data-tab=marks]"); await bp.wait_for_timeout(300); await bp.evaluate("document.querySelector('#crewList [data-crew]').click()"); await bp.wait_for_timeout(2200)
+            await bp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await bp.wait_for_timeout(300); await bp.evaluate("document.querySelector('#crewList [data-crew]').click()"); await bp.wait_for_timeout(2200)
             names = await bp.evaluate("[...document.querySelectorAll('#cwMemList li[data-m] .cwmn')].map(x => x.textContent.replace(/\\s+/g, ' ').trim())")
             check("the_group_sees_the_new_name", any("Capt. Kyle" in n for n in names) and not any(n.startswith("Kyle") for n in names), names)
             await kp.fill("#setMe", "   "); await kp.evaluate("document.querySelector('#setMe').dispatchEvent(new Event('change'))"); await kp.wait_for_timeout(400)

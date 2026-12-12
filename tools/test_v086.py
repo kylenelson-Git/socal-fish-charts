@@ -28,8 +28,8 @@ async def run():
             await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(STATE))}); localStorage.setItem('sfc.toneV', '1'); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.bkNudge', String(Date.now())); }}")
             pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
             pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
-            await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1200)
-            await pg.click(".tabs [data-tab=marks]"); await pg.evaluate("document.querySelector('#sheet').dataset.state = 'full'"); await pg.wait_for_timeout(500)
+            await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1200)
+            await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.evaluate("document.querySelector('#sheet').dataset.state = 'full'"); await pg.wait_for_timeout(500)
             return pg, errs
         pg, errs = await page()
         box = await pg.evaluate("({ open: document.querySelector('#navBox').open, text: document.querySelector('#navBox').innerText })")
@@ -58,7 +58,7 @@ async def run():
         check("note_on_tap", "Yellowtail pile" in ro and "Yellows on the yoyo" in ro, ro[:200])
         # Send to plotter carries the notes
         await pg.evaluate("document.querySelector('#readout .x, #readout [data-close], #roClose') && document.querySelector('#readout .x, #readout [data-close], #roClose').click()")
-        await pg.click(".tabs [data-tab=marks]"); await pg.wait_for_timeout(400); await pg.click("#gpxBtn"); await pg.wait_for_timeout(300)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(400); await pg.click("#gpxBtn"); await pg.wait_for_timeout(300)
         async with pg.expect_download() as dl: await pg.click("#plotGpx")
         gpx = open(await (await dl.value).path(), encoding="utf-8").read()
         check("notes_go_out_again", "<desc>Yellows on the yoyo, 45 ft, 6/12</desc>" in gpx and "<desc>Calicos on the outside edge</desc>" in gpx)

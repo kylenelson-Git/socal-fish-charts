@@ -194,7 +194,7 @@ async def browser():
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             if block: await pg.route("**/data/pipes.json*", lambda r: r.fulfill(status=404, body=''))
             await pg.add_init_script("localStorage.setItem('sfc.test', '1')")
-            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(800)
+            await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(800)
             return pg
         async def go(pg, mode, lat, lon, z):
             await pg.click(f"[data-mode={mode}]"); await pg.wait_for_timeout(300)

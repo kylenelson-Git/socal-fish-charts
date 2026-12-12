@@ -31,7 +31,7 @@ async def phone(b, name):
     pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
     return pg, errs
 async def ready(pg, url=None):
-    await pg.goto(url or BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
+    await pg.goto(url or BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
 close = "document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()"
 async def make(pg, name):
     await pg.evaluate(close); await pg.evaluate("document.querySelector('#crewNew').click()"); await pg.fill("#cwName", name); await pg.click("#cwMake"); await pg.wait_for_timeout(2000)
@@ -53,7 +53,7 @@ async def run():
         await ready(kp)
         tabs = await kp.evaluate("({ tabs: [...document.querySelectorAll('.tabs button')].filter(x => !x.hidden).map(x => x.dataset.tab), fits: [...document.querySelectorAll('.tabs button')].every(x => x.hidden || x.scrollWidth <= x.clientWidth + 1), moved: !document.querySelector('#grpMoved').hidden, inMine: !!document.querySelector('#p-marks #crewSec'), inTab: !!document.querySelector('#p-groups #crewSec') })")
         check("groups_is_its_own_tab", tabs == {"tabs": ["layers", "today", "spots", "marks", "log", "groups"], "fits": True, "moved": True, "inMine": False, "inTab": True}, tabs)
-        await kp.click(".tabs [data-tab=marks]"); await kp.wait_for_timeout(300); await kp.evaluate("document.querySelector('#grpMoved [data-grp]').scrollIntoView()"); await kp.click("#grpMoved [data-grp]"); await kp.wait_for_timeout(400)
+        await kp.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await kp.wait_for_timeout(300); await kp.evaluate("document.querySelector('#grpMoved [data-grp]').scrollIntoView()"); await kp.click("#grpMoved [data-grp]"); await kp.wait_for_timeout(400)
         check("mine_points_to_groups", await kp.evaluate("!document.querySelector('#p-groups').hidden && document.querySelector('.tabs button.on').dataset.tab === 'groups'"), "")
         await kp.screenshot(path="/tmp/v140_empty.png")
         l1 = await make(kp, "Dana Point boys"); l2 = await make(kp, "Work crew")
@@ -79,7 +79,7 @@ async def run():
         await ready(bp); await bp.wait_for_timeout(2500)
         dot = await bp.evaluate(DOT)
         check("tab_counts_whats_new", dot == "2", dot)
-        await bp.click(".tabs [data-tab=groups]"); await bp.wait_for_timeout(1200)
+        await bp.evaluate("document.querySelector('.tabs [data-tab=groups]').click()"); await bp.wait_for_timeout(1200)
         feed = await bp.evaluate(FEED); lst = await bp.evaluate("[...document.querySelectorAll('#crewList .cwrow')].map(x => x.textContent.replace(/\\s+/g, ' ').trim())")
         check("one_list_for_all_groups", len(feed) == 2 and all(f["t"] == "Yellowtail ×4" and "Kyle" in f["by"] and f["nw"] for f in feed) and sorted("Work crew" in f["by"] for f in feed) == [False, True] and any("Dana Point boys" in f["by"] for f in feed), feed)
         check("groups_show_their_new", len(lst) == 2 and all("1 new" in x for x in lst), lst)
@@ -89,10 +89,10 @@ async def run():
         check("show_goes_to_the_map", "Yellowtail" in await bp.evaluate("document.querySelector('#readout').textContent") and await bp.evaluate("document.querySelector('#sheet').dataset.state") == "closed", "")
         await ready(bp); check("seen_stays_seen", await bp.evaluate(DOT) == "", await bp.evaluate(DOT))
         # Pat is only in the first group
-        await ready(pp); await pp.wait_for_timeout(2000); await pp.click(".tabs [data-tab=groups]"); await pp.wait_for_timeout(1000); pf = await pp.evaluate(FEED)
+        await ready(pp); await pp.wait_for_timeout(2000); await pp.evaluate("document.querySelector('.tabs [data-tab=groups]').click()"); await pp.wait_for_timeout(1000); pf = await pp.evaluate(FEED)
         check("one_group_one_post", len(pf) == 1 and "Dana Point boys" in pf[0]["by"], pf)
         # Bennett leaves Work crew: the other group and its post stay
-        await bp.click(".tabs [data-tab=groups]"); await bp.wait_for_timeout(500); await bp.evaluate("[...document.querySelectorAll('#crewList [data-crew]')][1].click()"); await bp.wait_for_timeout(1500)
+        await bp.evaluate("document.querySelector('.tabs [data-tab=groups]').click()"); await bp.wait_for_timeout(500); await bp.evaluate("[...document.querySelectorAll('#crewList [data-crew]')][1].click()"); await bp.wait_for_timeout(1500)
         await bp.click("#cwLeave"); await bp.click("#cwLeave"); await bp.wait_for_timeout(1500)
         left = await bp.evaluate(f"({{ groups: {GROUPS}, feed: {FEED}.length }})")
         check("leaving_one_keeps_the_other", left == {"groups": ["Dana Point boys"], "feed": 1}, left)

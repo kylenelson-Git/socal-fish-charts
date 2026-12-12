@@ -55,13 +55,13 @@ async def look(up):
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(STATE))}); localStorage.setItem('sfc.toneV', '1'); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.bkNudge', String(Date.now())); }}")
         pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(2500)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(2500)
         bar = await pg.evaluate("document.querySelector('#tbNote').textContent"); barUp = await pg.evaluate("document.querySelector('#tbNote').classList.contains('upw')")
         if barUp:   # tapping it opens Today
             await pg.click("#tbNote"); await pg.wait_for_timeout(1200)
             tapped = await pg.evaluate("document.querySelector('.tabs [data-tab=today]').classList.contains('on') && !document.querySelector('#upBox').hidden")
         else: tapped = None
-        await pg.click(".tabs [data-tab=today]"); await pg.wait_for_timeout(1500)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(1500)
         r = await pg.evaluate("""() => ({ shown: !document.querySelector('#upBox').hidden, note: document.querySelector('#upNote').textContent,
           fine: document.querySelector('#upFine').textContent, h2: document.querySelector('#upBox h2').textContent,
           vis: (() => { const e = document.querySelector('#upNote'), r = e.getBoundingClientRect(); return r.height > 0 && r.width > 200; })() })""")

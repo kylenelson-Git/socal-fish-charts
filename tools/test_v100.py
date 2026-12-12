@@ -31,7 +31,7 @@ async def run():
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(ST))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.test', '1'); }}")
         pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         reqs = []; pg.on("request", lambda r: reqs.append(r.url) if "DEM_global_mosaic/ImageServer/exportImage" in r.url else None)
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
         # La Jolla Shores: a wide shallow shelf (20-60 ft) right off the beach
         await pg.evaluate(VIEW % (32.858, -117.262, 15)); await pg.wait_for_timeout(9000)
         st = await pg.evaluate("({ cvd: sfcT.S.cvd, cls: document.documentElement.classList.contains('cvd'), box: document.querySelector('#lCvd').checked })")
@@ -105,7 +105,7 @@ async def lerc_fallback():   # NOAA's LERC failing (or a map saved before v0.10.
                 await ctx.route("**/exportImage?*format=lerc*", fail)
             await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(ST))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.test', '1'); }}")
             pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-            await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+            await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
             await pg.evaluate(VIEW % (32.65, -117.40, 12)); await pg.wait_for_timeout(9000)
             res[mode] = await pg.evaluate("""(() => { const o = {}; for (const [k, t] of Object.entries(sfcT.depthL._tiles)) { const d = t.el.getContext('2d').getImageData(0, 0, t.el.width, t.el.height).data; let h = 2166136261 >>> 0; for (let i = 0; i < d.length; i++) { h ^= d[i]; h = Math.imul(h, 16777619) >>> 0; } o[k] = h; } return o; })()""")
             res[mode + "_errs"] = errs; await b.close()
@@ -120,7 +120,7 @@ async def screens():   # Layers → Screen (v0.10.0), with the phone in dark mod
         await fresh_data(ctx)
         await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); localStorage.setItem('sfc.state', {json.dumps(json.dumps(ST))}); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.test', '1'); }}")
         pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
         ST_JS = """(() => { const r = document.documentElement, cs = getComputedStyle(r); return { cls: r.className, screen: sfcT.S.screen, now: sfcT.screenNow(), panel: cs.getPropertyValue('--panel').trim(), ink: cs.getPropertyValue('--ink').trim(),
           dim: +getComputedStyle(document.querySelector('#nightDim')).opacity, red: getComputedStyle(document.querySelector('#nightRed')).display }; })()"""
         st = await pg.evaluate(ST_JS); out["screen_auto"] = st

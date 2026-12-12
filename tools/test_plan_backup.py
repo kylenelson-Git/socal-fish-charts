@@ -51,15 +51,15 @@ async def run():
         pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text and "blocked by CORS policy" not in m.text else None)   # (an outside service answering badly is not this app's error: NOAA's tide service did on Dec 9)
         pg.on("request", lambda r: reqs.append(r.url + " " + (r.post_data or "")))
-        await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+        await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         await pg.evaluate("localStorage.setItem('sfc.bkNudge', String(Date.now()))")   # keep the reminder out of the way for now
-        await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(400)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(400)
         await pg.click("#btnSet"); await pg.wait_for_timeout(300)
         async with pg.expect_file_chooser() as fc: await pg.click("#setRestore")
         await (await fc.value).set_files(str(seed)); await pg.wait_for_timeout(2500)
 
         # plan for calico bass from the default harbor
-        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(500)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(500)
         opts = await pg.eval_on_selector_all("#planFish option", "o => o.map(x => x.value)")
         check("fish_list", opts[0] == "best" and opts[1] == "Calico bass" and "Yellowtail" in opts, opts[:4])
         await pg.select_option("#port2", label="Point Loma")   # (the list runs north to south since v0.18.2)
@@ -88,7 +88,7 @@ async def run():
         check("plan_spot_shows_on_map", await pg.evaluate("document.querySelector('#sheet').dataset.state") == "closed" and await pg.is_visible("#readout"))
 
         # best bet
-        await pg.click("[data-tab=today]"); await pg.wait_for_timeout(500)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(500)
         await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", "25")
         # (a selector wait, not wait_for_function: the page's security policy blocks the eval that wait_for_function polls with)
         await pg.click("#planGo"); await pg.locator('.plantitle', has_text=re.compile('best bet')).first.wait_for(timeout=40000)
@@ -98,7 +98,7 @@ async def run():
         box = await pg.query_selector("#planBox"); await box.screenshot(path=str(SHOTS / "plan_best.png"))
 
         # backup on a phone: share menu on a fresh tap
-        await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(400)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(400)
         await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setBackup"); await pg.wait_for_selector("#bkCard:not([hidden])", timeout=15000)
         info = await pg.text_content("#bkInfo"); out["bk_info"] = info
         await pg.screenshot(path=str(SHOTS / "backup_card.png"))
@@ -115,16 +115,16 @@ async def run():
             t = await pg.text_content("#toast") or ""
             if "Time for a backup" in t: break
             await pg.wait_for_timeout(250)
-        await pg.click("[data-tab=marks]"); await pg.wait_for_timeout(400)
+        await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(400)
         out["nudge"] = [t, await pg.text_content("#bkLast")]
         check("nudge_note_not_card", "Time for a backup" in t and await pg.is_hidden("#bkCard") and await pg.is_visible("#bkNow"), out["nudge"])
         check("no_page_errors", not errs, errs[:3])
 
         # a computer: plain download
         c2 = await b.new_context(service_workers="block", viewport={"width": 1280, "height": 860}, accept_downloads=True)
-        p2 = await c2.new_page(); await p2.goto(BASE + "index.html", wait_until="domcontentloaded"); await p2.wait_for_selector("body[data-ready='1']", timeout=45000)
+        p2 = await c2.new_page(); await p2.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await p2.wait_for_selector("body[data-ready='1']", timeout=45000)
         await p2.evaluate("localStorage.setItem('sfc.marks', JSON.stringify([{name:'a',lat:32.7,lon:-117.3,type:'pin'}]))")
-        await p2.click("[data-tab=marks]"); await p2.wait_for_timeout(400)
+        await p2.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await p2.wait_for_timeout(400)
         await p2.click("#btnSet"); await p2.wait_for_timeout(300)
         async with p2.expect_download() as dl: await p2.click("#setBackup")
         check("computer_downloads", (await dl.value).suggested_filename.startswith("saltwater-dashboard-backup-"))
