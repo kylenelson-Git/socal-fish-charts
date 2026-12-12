@@ -147,3 +147,10 @@ body.homeon #tools #btnLayers { display: grid; }
 /* over Home: a note, and the what's-new card (it tells an updating phone about Home) */
 body.homeon #toast { z-index: 5300; }
 body.homeon #newsCard { z-index: 5200; }
+
+/* the root's color (v0.29.1, Kyle: "get rid of this white on the bottom"): an iPhone Home Screen app ends the page short of the
+   bottom and tints the status bar from the root (see iosGap in app.js), so the root follows the screen. Home and its port
+   picker: Home's near-black, from the first paint (no script needed); the map with its panel down (and Settings over it): the
+   top bar's navy; a section's panel up, or Home off: the panel's color, as before (app.css). */
+html:has(> body > #home:not([hidden])), html:has(> body > #ports:not([hidden])) { background: #0A0B0C; }
+html:has(> body.homeon:is([data-sec="map"], [data-sec="settings"]) > #sheet[data-state="closed"]) { background: var(--navy); }

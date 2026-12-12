@@ -266,6 +266,8 @@ async def main():
         kept = await pg.evaluate("({ first: document.querySelector('#p-today .todayhead').nextElementSibling.id, jump: !!document.querySelector('#planJump') })")
         pb = await pg.evaluate("({ in: document.querySelector('#planBox').parentElement.id, trip: !!document.querySelector('#p-trip, [data-tab=trip]') })")
         check("home_switched_off_keeps_todays_own_order", kept == {"first": "boatBox", "jump": False} and pb == {"in": "p-today", "trip": False}, {"kept": kept, "pb": pb})
+        root = await pg.evaluate("getComputedStyle(document.documentElement).backgroundColor")
+        check("home_switched_off_the_root_is_the_panels_color_as_before", root == "rgb(255, 255, 255)", root)
         check("home_switched_off_is_the_app_as_before", not s["home"] and not s["picker"] and s["tabs"] == ["layers", "today", "spots", "marks", "log", "groups"] and s["sheetShown"] and off == {"disabled": True, "label": "Saltwater Dashboard", "layers": False, "homeon": False}, {"s": s, "off": off})
         check("no_page_errors_switches", not errs, errs)
         await ctx.close()
@@ -470,13 +472,13 @@ async def main():
               const ctl = [...document.querySelectorAll('#top button, #tools button, #modes button, .tabs button')].filter(e => e.offsetParent !== null && !e.hidden)
                 .filter(e => { const r = e.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !(h && (h === e || e.contains(h))); }).map(e => e.id || e.dataset.tab || e.className);
               return { home: !document.querySelector('#home').hidden, ports: !document.querySelector('#ports').hidden, homeon: body.classList.contains('homeon'), sec: body.dataset.sec || null,
-                inert: [...document.querySelectorAll('body, body *')].filter(e => e.inert).map(e => e.id || e.className), planIn: document.querySelector('#planBox').parentElement.id, trip: !!document.querySelector('#p-trip, [data-tab=trip]'), brand: [b.disabled, b.getAttribute('aria-label')], hook: window.sfcHome || null, covered: ctl }; })()""")
+                inert: [...document.querySelectorAll('body, body *')].filter(e => e.inert).map(e => e.id || e.className), root: getComputedStyle(document.documentElement).backgroundColor, planIn: document.querySelector('#planBox').parentElement.id, trip: !!document.querySelector('#p-trip, [data-tab=trip]'), brand: [b.disabled, b.getAttribute('aria-label')], hook: window.sfcHome || null, covered: ctl }; })()""")
             s = await st(pg)
             await pg.click('#btnSet'); await pg.wait_for_timeout(300); a = await pg.evaluate("!document.querySelector('#setCard').hidden")
             await pg.click('#setClose'); await pg.wait_for_timeout(300); b2 = await pg.evaluate("document.querySelector('#setCard').hidden")
             await pg.click('.tabs [data-tab="today"]'); await pg.wait_for_timeout(400); s2 = await st(pg)
             await pg.evaluate("dispatchEvent(new PopStateEvent('popstate', { state: { sfc: 'home', d: 0 } })); dispatchEvent(new HashChangeEvent('hashchange', { newURL: location.href }))"); await pg.wait_for_timeout(300); s3 = await st(pg)   # Home's listeners are gone
-            check(name, not r["home"] and not r["ports"] and not r["homeon"] and r["sec"] is None and r["inert"] == [] and r["brand"] == [True, "Saltwater Dashboard"] and r["hook"] is None and r["covered"] == [] and r["planIn"] == "p-today" and not r["trip"]
+            check(name, not r["home"] and not r["ports"] and not r["homeon"] and r["sec"] is None and r["inert"] == [] and r["brand"] == [True, "Saltwater Dashboard"] and r["hook"] is None and r["covered"] == [] and r["root"] == "rgb(255, 255, 255)" and r["planIn"] == "p-today" and not r["trip"]
                   and "layers" in s["tabs"] and "today" in s["tabs"] and a and b2 and s2["panel"] == ["p-today"] and s2["sheet"] != "closed" and not s3["home"], {"r": r, "s": s, "settings": [a, b2], "s2": s2, "s3": s3})
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=FAILS)
         await pg.evaluate("window.__fail = 'pushState'"); await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(500)
@@ -580,6 +582,25 @@ async def main():
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0")
         kn = await pg.evaluate("[sfcT.home.knots(1), sfcT.home.knots(12)]")
         check("one_knot_is_a_knot", kn == ["1 knot", "12 knots"], kn)
+        await ctx.close()
+
+        # the root's color follows the screen (the strip an iPhone Home Screen app leaves under the page, and its status bar's tint)
+        ROOT = "[getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.querySelector('#top')).backgroundColor, getComputedStyle(document.body).backgroundColor]"
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0")
+        r0 = await pg.evaluate(ROOT)
+        await pg.click('#mapTile'); await pg.wait_for_timeout(400); r1 = await pg.evaluate(ROOT)
+        await pg.click('#btnLayers'); await pg.wait_for_timeout(400); r1b = await pg.evaluate(ROOT); await pg.click('#btnLayers'); await pg.wait_for_timeout(300)
+        await pg.click('#brandHome'); await pg.wait_for_timeout(300); await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(500); r2 = await pg.evaluate(ROOT)
+        await pg.go_back(); await pg.wait_for_timeout(300)
+        await pg.evaluate("sfcT.S.screen = 'night'; sfcT.screenApply()"); await pg.click('#mapTile'); await pg.wait_for_timeout(400); r3 = await pg.evaluate(ROOT)
+        check("the_root_is_homes_black_on_home_the_top_bars_navy_on_the_map_and_the_panels_color_with_a_panel_up",
+              r0[0] == "rgb(10, 11, 12)" and r1[0] == r1[1] == "rgb(11, 34, 57)" and r1b[0] == r1b[2] and r2[0] == r2[2] == "rgb(255, 255, 255)" and r3[0] == r3[1], {"home": r0, "map": r1, "layers": r1b, "plan": r2, "night map": r3})
+        await ctx.close()
+        ctx = await b.new_context(viewport={'width': 390, 'height': 844}); pg = await ctx.new_page()
+        await pg.route('**/*', lambda r: r.abort() if r.request.url.endswith('.js') or not r.request.url.startswith(BASE) else r.continue_())
+        await pg.goto(BASE + "index.html", wait_until="load"); await pg.wait_for_timeout(300)
+        r = await pg.evaluate("[!document.querySelector('#home').hidden, getComputedStyle(document.documentElement).backgroundColor]")
+        check("homes_black_root_needs_no_script_its_there_from_the_first_paint", r == [True, "rgb(10, 11, 12)"], r)
         await ctx.close()
 
         # ---- 13. Home is the first thing painted (it's in the page itself), and it never traps the app behind it
