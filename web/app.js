@@ -2076,7 +2076,7 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.29.1', ['🔔 A notification tapped while Home is open now opens its chat or hot bite where you can see it, and the chat counts as read only once it shows. A shared link opened from a message has Home one step back.', '🌡️ Home’s picture says the same day for the temperatures as the top of the map (orange when they’re older than yesterday), and a scale on it shows what its colors span, fit the same way as the Temps map’s.', '💬 Settings › Code groups › Newest message on Home: turn off the message’s words on the Groups tile (it then says who and when only).', '🛟 If today’s data doesn’t load, Home says so and has Try again; the map still works.', '🧭 Plan has a Trip plan tab now: the planner moved there from Today.', '📱 On iPhones the strip under Home is dark now, not white.']],
+  const NEWS = [['0.29.1', ['🔔 A notification tapped while Home is open now opens its chat or hot bite where you can see it, and the chat counts as read only once it shows. A shared link opened from a message has Home one step back.', '🌡️ Home’s picture says the same day for the temperatures as the top of the map (orange when they’re older than yesterday), and a scale on it shows what its colors span, fit the same way as the Temps map’s.', '💬 Settings › Code groups › Newest message on Home: turn off the message’s words on the Groups tile (it then says who and when only).', '🛟 If today’s data doesn’t load, Home says so and has Try again; the map still works.', '🧭 Plan has a Trip plan tab now: the planner moved there from Today.', '📱 On iPhones the strip under Home is dark now, not white.', '🦑 The bait report opens as a card you can read.', '🗓️ The trip planner states the conditions, with plain flags where they pass a limit.']],
     ['0.29.0', ['🏠 Home: the app opens to Home now, with today’s water temperatures around your port, any marine warning, and the wind, waves, water and current just outside the harbor. Tap Map for the full map, or Groups, Plan, Log book or Settings.', '🗂️ The tabs at the bottom moved: Layers has its own button on the right of the map, Today and Spots are in Plan, and Mine and Log are in Log book. The SD mark at the top left takes you back Home.', '👥 Groups shows the newest message on its tile; in one group, one tap opens its chat, and in several each has its own Chat button.', '🧭 Plan runs in the order you plan a trip, with jump buttons at the top (Now, Wind, Tides, Best bet and more). Its tile shows the next tide and tomorrow morning’s wind and seas.']],
     ['0.28.0', ['🟧 The name has its new look: an orange bar and SD in the top bar (the full name on wider screens), and a new SD icon for your Home Screen. An icon already on your Home Screen keeps its old picture; new installs get the new one.']],
     ['0.27.0', ['🏷️ New name: Saltwater Dashboard. Same app, same address: your spots, catches and settings are all still here.']],
@@ -2909,7 +2909,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
       const d = 1 / 60, around = [[d, 0], [-d, 0], [0, d], [0, -d]].map(([a, b]) => x.temp(best.ll.lat + a, best.ll.lng + b / Math.cos(best.ll.lat * Math.PI / 180))).filter(v => v != null);
       const lo = Math.min(best.t, ...around), hi = Math.max(best.t, ...around), dir = COMPASS[Math.round(bearing(x.harbor, best.ll) / 22.5) % 16];
       out.push({ n: `Temperature break ${best.nm.toFixed(0)} nm ${dir}`, lat: best.ll.lat, lon: best.ll.lng, ll: best.ll, nm: best.nm, t: best.t, sc: best.sc + .3, brk: true,
-        why: [`${lo.toFixed(1)}–${hi.toFixed(1)}°F across it`, gps(best.ll)], spot: { n: 'Temperature break', s: 'Break', note: `${lo.toFixed(1)}–${hi.toFixed(1)}°F across the break` } });
+        why: [`${span(lo.toFixed(1), hi.toFixed(1))}°F across it`, gps(best.ll)], spot: { n: 'Temperature break', s: 'Break', note: `${span(lo.toFixed(1), hi.toFixed(1))}°F across the break` } });
     }
   }
   return out.sort((a, b) => b.sc - a.sc);
@@ -2920,6 +2920,8 @@ async function planForecast() {   // the same NWS forecast the Today tab shows; 
   if (!f || Date.now() - f.at > 3 * 3600e3) { await loadForecast(true); f = store.get(key, null); }
   return f;
 }
+// a range in the planner's words: "6–9", and one number when its two ends are the same ("wind 8 kn", never "8–8 kn")
+const span = (a, b) => (String(a) === String(b) ? String(a) : `${a}–${b}`);
 function planWeather(f, rise, set, small) {
   const at = (sr, t) => { for (const v of sr || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
   const hrs = [];
@@ -2932,7 +2934,7 @@ function planWeather(f, rise, set, small) {
   const gusty = hrs.filter(h => h.g != null && h.g > h.kn + 2), gmx = gusty.length ? Math.max(...gusty.map(h => h.g)) : null, gustHrs = hrs.filter(h => h.g != null && r(h.g) >= 21).length;
   const big = hrs.filter(h => h.ft != null).sort((a, b) => b.ft - a.ft)[0], steepAt = hrs.find(h => h.ft != null && h.per != null && h.per < 7 && h.ft >= 4);   // the same steepness test as spotWx
   const amMax = am.length ? Math.max(...am.map(h => h.kn)) : mx, pmMax = pm.length ? Math.max(...pm.map(h => h.kn)) : mx, first = hrs.find(h => h.kn >= 12), amG = Math.max(-1, ...am.filter(h => h.g != null).map(h => h.g));
-  const gust = gmx != null && r(gmx) >= r(mx) + 3 ? `, gusts to ${r(gmx)}` : '', sea = seas != null ? `, seas to ${r(seas)} ft${big.per != null ? ` at ${r(big.per)} s` : ''}` : '', sum = `${r(mn)}–${r(mx)} kn${gust}${sea}`, out = o => ({ ...o, sum, seasKnown: seas != null });
+  const gust = gmx != null && r(gmx) >= r(mx) + 3 ? `, gusts to ${r(gmx)}` : '', sea = seas != null ? `, seas to ${r(seas)} ft${big.per != null ? ` at ${r(big.per)} s` : ''}` : '', sum = `${span(r(mn), r(mx))} kn${gust}${sea}`, out = o => ({ ...o, sum, seasKnown: seas != null });
   const windRough = r(mx) >= 20 || gustHrs >= 2, seaRough = seas != null && r(seas) >= 8;
   if (steepAt && !windRough && !seaRough) return out({ cls: 'rough', why: `short, steep seas, ${r(steepAt.ft)} ft at ${r(steepAt.per)} s`, txt: `⚠️ Seas to ${r(steepAt.ft)} ft at ${r(steepAt.per)} s: short and steep. Wind to ${r(mx)} kn${gust}.` });
   if (windRough || seaRough) return out({ cls: 'rough', why: `wind to ${r(mx)} kn${gust}${sea}`, txt: `⚠️ Flagged: wind to ${r(mx)} kn${gust}${sea}. Flag levels: wind 20 kn, two hours of gusts to 21 kn, or seas 8 ft.` });
@@ -2943,8 +2945,8 @@ function planWeather(f, rise, set, small) {
     if (windNo || gustNo) return out({ cls: 'early', txt: `⚠️ Small boat: under 12 kn until about ${fmtClock.format(new Date(bad.t))}, then up to ${r(mx)} kn${gTxt}${sea}. ${lim}` });
   }
   if (amMax < 12 && pmMax >= 15 && first && r(amG) < 18) return out({ cls: 'early', txt: `Under 12 kn until about ${fmtClock.format(new Date(first.t))}, then up to ${r(pmMax)} kn${gust}${sea}.` });
-  if (r(mx) < 12 && (seas == null || r(seas) < 5) && (gmx == null || r(gmx) < 18)) return out({ cls: 'good', txt: `Forecast, sunrise to sunset: wind ${r(mn)}–${r(mx)} kn${gust}${sea}.` });
-  return out({ cls: 'breezy', txt: `Forecast, sunrise to sunset: wind ${r(mn)}–${r(mx)} kn${gust}${sea}.` });
+  if (r(mx) < 12 && (seas == null || r(seas) < 5) && (gmx == null || r(gmx) < 18)) return out({ cls: 'good', txt: `Forecast, sunrise to sunset: wind ${span(r(mn), r(mx))} kn${gust}${sea}.` });
+  return out({ cls: 'breezy', txt: `Forecast, sunrise to sunset: wind ${span(r(mn), r(mx))} kn${gust}${sea}.` });
 }
 function spotWx(ll, from, to) {   // the wind map's forecast at a spot over the day's light: calmest and windiest knots, biggest seas
   if (!W) return null; let lo = Infinity, hi = -1, seas = null, at = null, steep = false;
@@ -3108,7 +3110,7 @@ async function makePlan() {
     const yt = first('Yellowtail', true), boats = biteCount(port, 'Yellowtail', ['half', 'mid']), wk = Date.now() - 7 * 864e5;
     const own = catches.filter(e => !e.obs && e.species === 'Yellowtail' && Date.parse(e.t) > wk && nmBetween(harbor, L.latLng(e.lat, e.lon)) <= range).length;
     const cd = yt ? curHere(yt.sp.ll) : null, mg = yt ? colorAt(yt.sp.ll) : null, r1 = v => +v.toFixed(1);
-    const miss = !yt ? [] : [boats >= 5 || own ? '' : 'recent catches', !cd ? 'a current reading there (none today)' : cd.word !== 'Slack' ? '' : 'a moving current', yt.off === 0 ? '' : `water in its range (${r1(yt.c.rng[0])}–${r1(yt.c.rng[1])}°F)`, mg == null ? 'a water-color reading (none today)' : mg < .25 ? '' : 'blue-green water or better'].filter(Boolean);
+    const miss = !yt ? [] : [boats >= 5 || own ? '' : 'recent catches', !cd ? 'a current reading there (none today)' : cd.word !== 'Slack' ? '' : 'a moving current', yt.off === 0 ? '' : `water in its range (${span(r1(yt.c.rng[0]), r1(yt.c.rng[1]))}°F)`, mg == null ? 'a water-color reading (none today)' : mg < .25 ? '' : 'blue-green water or better'].filter(Boolean);
     const ws = first('White seabass', true), spring = month >= 3 && month <= 7, hb = first('Halibut', true, !bayOnly);   // each needs its own kind of ground; v0.22.0: an ocean plan needs ocean ground, a bay place can't carry it: a halibut plan built on reefs isn't one
     const squid = BAIT && (BAIT.barges || []).find(b => b.lat != null && b.lon != null && nmBetween(harbor, L.latLng(b.lat, b.lon)) <= 15 && (b.bait || []).some(x => /squid/i.test(x)) && (!b.asofIso || Math.abs(+day - Date.parse(b.asofIso)) < 3 * 864e5));
     if (yt && !miss.length) lead = { kind: 'yellowtail', n: 'Yellowtail', why: `Why yellowtail: ${boats >= 5 ? `the boats caught ${boats} in the last three days` : `you logged ${own} this week`}, and at ${yt.sp.n} the current is moving, the water is ${yt.sp.t.toFixed(1)}°F and it’s ${mg < .12 ? 'clear blue' : 'blue-green'}.` };
@@ -3181,7 +3183,7 @@ function renderPlan(P) {
   const when = [`First light ${tm(P.sun.dawn)}, sunrise ${tm(P.sun.rise)}, sunset ${tm(P.sun.set)}.`];
   if (P.spots.length && !P.isToday && P.spots[0].overLand) when.push(`${esc(P.spots[0].n)} is inside the bay: allow for the run through the channel, which is longer than the straight line.`);
   else if (P.spots.length && !P.isToday && !(P.wx && P.wx.nogo)) when.push(`A ${tm(P.sun.dawn - P.spots[0].nm / (S.speed || 20) * 36e5)} start reaches ${esc(P.spots[0].n)} at first light (${runTxt(P.spots[0].nm)} at ${S.speed || 20} kn).`);
-  if (P.tides.best) when.push(`Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}, ${P.tides.best.swing.toFixed(1)} ft swing)${pt && pt.tide.length && pt.tide[0][0] === P.tides.best.word ? ', your best tide for these' : ''}.`);
+  if (P.tides.best) when.push(`Moving water ${span(tm(P.tides.best.from), tm(P.tides.best.to))} (${P.tides.best.word}, ${P.tides.best.swing.toFixed(1)} ft swing)${pt && pt.tide.length && pt.tide[0][0] === P.tides.best.word ? ', your best tide for these' : ''}.`);
   if (P.tides.day.length) when.push(`Tides at ${esc(P.st.name)}: ${P.tides.day.map(e => `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}`).join(' · ')}.`);
   else when.push(navigator.onLine === false ? 'The tide table for that day isn’t on this phone yet. It needs a connection once.' : 'NOAA’s tide service didn’t answer just now. Make the plan again in a little while for the tides.');
   when.push(`Moon: ${esc(P.mo.name)}, ${Math.round(P.mo.lit * 100)}% lit.`);
@@ -3190,10 +3192,10 @@ function renderPlan(P) {
     else if (P.pick === 'Bluefin tuna' && near === 'full') when.push('🌙 Near the full moon bluefin can be slow by day. The night bite on jigs is usually the better one.'); }
   const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
-  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.chart ? ' · charted' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '⚠️ ' : ''}Forecast there: ${Math.round(x.wx.lo)}–${Math.round(x.wx.hi)} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : x.wx.bay ? ', inside the bay, out of the swell' : ''}</div>` : ''}</li>`).join('')}</ol>`
+  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.chart ? ' · charted' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '⚠️ ' : ''}Forecast there: ${span(Math.round(x.wx.lo), Math.round(x.wx.hi))} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : x.wx.bay ? ', inside the bay, out of the swell' : ''}</div>` : ''}</li>`).join('')}</ol>`
     : `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. Try a longer run or another fish.</p>`));
   if (pt) {
-    const bits = []; if (pt.sst) bits.push(`${pt.sst[0].toFixed(0)}–${pt.sst[2].toFixed(0)}°F water`); if (pt.cur.length) bits.push(`${pt.cur[0][0]} current`);
+    const bits = []; if (pt.sst) bits.push(`${span(pt.sst[0].toFixed(0), pt.sst[2].toFixed(0))}°F water`); if (pt.cur.length) bits.push(`${pt.cur[0][0]} current`);
     if (pt.tide.length) bits.push(`${pt.tide[0][0]} tide`); if (pt.light.length) bits.push(`mostly ${pt.light[0][0]}`); if (pt.bait.length) bits.push(`best bait: ${pt.bait[0][0]}`);
     h.push(`<h3>Your pattern</h3><p>From your log (${nOf(pt.n, 'fish', 'fish')}): ${esc(bits.join(' · ') || 'not enough detail yet')}.</p>`);
   } else if (!P.best || P.ctx.log.length) h.push(`<p class="fine">Log 3 or more ${esc(P.pick.toLowerCase())} with the 🐟 button and the plan uses your own pattern instead of rules of thumb.</p>`);

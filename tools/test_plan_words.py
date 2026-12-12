@@ -1,6 +1,6 @@
 """The trip planner states conditions, not verdicts (owner's decision Dec 12: "Yes, plain flags"; he asked for a paid app that describes
 conditions and never tells anyone to go, not to go, or that it's safe). Same limits and math as before, new words only:
-"Over your small-boat limit at 10 AM: wind to 18 kn (limit 15 kn)", "Wind 6-6 kn, seas to 2 ft at 12 s", "A 5:30 AM start reaches it at first light".
+"Over your small-boat limit at 10 AM: wind to 18 kn (limit 15 kn)", "wind 6 kn, seas to 2 ft at 12 s" (a range whose two ends are equal is one number), "A 5:30 AM start reaches it at first light".
 Checked here, in the plan's own text (#planOut), the planner's controls and the share/copy text, in a calm morning, a rough one, the
 Small boat switch over its limit, an early-wind day, a closed season, a Mexico port, a Small Craft Advisory and a Watch:
   - none of the banned words ("no-go", "go for it", "good day", "great day", "safe", "unsafe", "not today", "stay home", "should go",
@@ -47,7 +47,7 @@ async def main():
             await pg.add_init_script("localStorage.setItem('sfc.test', '1');" + SHARE)
             await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
             pg.ports = dict((t, v) for v, t in await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"))
-            await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300)
+            await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
             await pg.evaluate("o => sfcT.plan.fix(o)", {'t': 66, 'chl': 0.5, 'cur': {'u': 0.1, 'v': 0.1}, 'wx': {}})
             return pg
         async def plan(pg, port, fish='best', rng='15', fc=None, small=False, day=None):
@@ -74,9 +74,11 @@ async def main():
         # ---- 1. a calm morning
         R = await plan(pg, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}); t = R['out']
         check("calm_plan_has_none_of_the_banned_words_on_screen_or_in_the_share_text", R['out'] and R['share'] and not banned(t) and not banned(R['share']), (banned(t), banned(R['share'])))
-        check("calm_plan_keeps_the_wind_and_seas_numbers", re.search(r"6[–-]6 kn", R['top']['txt']) and 'seas to 2 ft at 12 s' in R['top']['txt'] and R['top']['cls'] == 'good', R['top'])
+        check("calm_plan_keeps_the_wind_and_seas_numbers", re.search(r"wind 6 kn", R['top']['txt']) and 'seas to 2 ft at 12 s' in R['top']['txt'] and R['top']['cls'] == 'good', R['top'])
+        same = re.findall(r"\b(\d+(?:\.\d+)?)[–-]\1\b", t + "\n" + R['share'])
+        check("a_range_whose_ends_are_equal_reads_as_one_number", not same, same)
         check("calm_plan_states_the_start_time_math_not_an_order", re.search(r"\b\d{1,2}:\d{2} [AP]M start reaches .* at first light \(.*at 20 kn\)", t) and 'Leave the harbor' not in t, [l for l in t.split('\n') if 'light' in l])
-        check("calm_plan_share_text_carries_the_same_facts", R['share'] and '6–6 kn' in R['share'] and 'seas to 2 ft' in R['share'] and 'Fishing plan for' in R['share'], R['share'][:300])
+        check("calm_plan_share_text_carries_the_same_facts", R['share'] and 'wind 6 kn' in R['share'] and 'seas to 2 ft' in R['share'] and 'Fishing plan for' in R['share'], R['share'][:300])
         check("calm_plan_the_top_line_is_not_a_check_mark_verdict", '✅' not in t and '✅' not in R['share'], t[:200])
         await pg.evaluate("document.querySelector('#planBox').scrollIntoView()"); await pg.screenshot(path=f"{OUT}/plan-calm.png")
 
