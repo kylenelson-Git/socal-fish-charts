@@ -109,6 +109,10 @@ dms = lambda d, m, s: d + m / 60 + s / 3600
 sjc = O["san-juan-creek"]["lines"][0]
 check("San Juan Creek: from its permit's start (33 27 42 N, 117 40 57 W) within 15 m, 10,550 ft long within 1%",
       SL._km(sjc[0], (dms(33, 27, 42), -dms(117, 40, 57))) < 0.015 and abs(L(sjc) / 10550 - 1) < 0.01, (sjc, round(L(sjc))))
+gol = O["goleta"]["lines"][0]
+check("Goleta: ends within 100 m of the outlet in its permit (34 24 06 N, 119 49 27 W)", SL._km(gol[1], (dms(34, 24, 6), -dms(119, 49, 27))) < 0.1, gol)
+check("the three small Santa Barbara Channel pipes say they're unconfirmed, and how far their permits disagree",
+      all(O[k]["act"] == "name" and "Not confirmed" in O[k]["how"] and " ft " in O[k]["how"] for k in ("montecito", "summerland", "carpinteria")))
 check("San Elijo 8,000 ft and Encina 7,800 ft long, within 1%", abs(L(O["san-elijo"]["lines"][0]) / 8000 - 1) < 0.01 and abs(L(O["encina"]["lines"][0]) / 7800 - 1) < 0.01,
       (round(L(O["san-elijo"]["lines"][0])), round(L(O["encina"]["lines"][0]))))
 sb = O["south-bay"]["lines"]; mh1, mh6 = (dms(32, 32, 20.634), -dms(117, 10, 5.508)), (dms(32, 32, 15.546), -dms(117, 10, 59.928))
@@ -152,10 +156,15 @@ F = json.load(open(ROOT / "web" / "data" / "pipes.json")); FP = F["pipes"]
 by = {}
 for p in FP:
     if len(p) == 6 and p[5].get("c"): by.setdefault(p[5]["n"], []).append(p)
-check("the shipped file carries the 12 survey-checked outfalls", len(by) == 12, sorted(by))
+check("the shipped file carries the 14 survey-checked outfalls", len(by) == 14, sorted(by))
+no_tiles = []
 for nm, ps in sorted(by.items()):
-    off, h = max((ridge(*longest(p[4])) for p in ps), key=lambda r: r[1])
+    rs = [ridge(*longest(p[4])) for p in ps]
+    if all(r[0] is None for r in rs) and all(min(q[0] for q in p[4]) > 34.15 for p in ps): no_tiles.append(nm); continue
+    off, h = max(rs, key=lambda r: r[1])
     check(f"{nm}: on its ridge (it peaks {off:+.0f} m from the line, {h:.2f} m high)", off is not None and abs(off) <= 30 and h >= 0.2)
+check("north of the app's survey tiles (34.15 N), checked on the same 1 m survey when built: Goleta and Santa Barbara",
+      no_tiles == ["Goleta sewer pipe", "Santa Barbara sewer pipe"], no_tiles)
 noaa_dana = [[33.43333, -117.69033], [33.46167, -117.6822]]
 off, h = ridge(*noaa_dana)
 check(f"and the check can tell: NOAA's old Dana Point line is off it (peak {off:+.0f} m away, {h:.2f} m high)", off is None or abs(off) > 30 or h < 0.2)
