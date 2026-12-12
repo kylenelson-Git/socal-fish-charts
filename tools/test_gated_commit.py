@@ -29,43 +29,98 @@ def run(c, conclusion='success', status='completed', event='push', branch='main'
 
 HEAD = sha('a')
 
-# ---- choose(): the rule
-r = gc.choose({'workflow_runs': [run('a', at='2026-12-12T12:00:00Z'), run('b', at='2026-12-12T11:00:00Z')]}, HEAD)
-check('newest push run passed: that commit, gate skipped', r[:2] == (HEAD, 'skip'), r)
+# ---- choose(): the rule (a to e, in this order)
+D = lambda h, day=13: f'2026-12-{day:02d}T{h:02d}:00:00Z'   # a time; RULE_SINCE is 2026-12-12 20:00
+data = lambda c, h, conclusion='success', status='completed', event='schedule', **kw: run(c, conclusion, status, event, at=D(h), **kw)
+B, C = sha('b'), sha('c')
+P = lambda *a, **kw: gc.choose({'workflow_runs': list(a)}, HEAD, **kw)
 
-r = gc.choose({'workflow_runs': [run('a', 'failure', at='2026-12-12T12:00:00Z'), run('b', at='2026-12-12T11:00:00Z')]}, HEAD)
-check('newest failed, older passed: the older one, gate skipped', r[:2] == (sha('b'), 'skip'), r)
-check('the reason names both commits and why', sha('b')[:7] in r[2] and HEAD[:7] in r[2] and 'failed' in r[2] and r[2].startswith('Using '), r)
+# b. HEAD's own push run passed
+r = P(run('a', at=D(12)), run('b', at=D(11)))
+check('b: HEAD\'s push run passed: HEAD, skip', r[:2] == (HEAD, 'skip') and 'passed the gate' in r[2], r)
+r = P(run('b', at=D(11)), run('a', at=D(10)), data('a', 9, 'failure'))
+check('b: it does not matter that other commits or data runs are newer', r[:2] == (HEAD, 'skip'), r)
 
-r = gc.choose({'workflow_runs': [run('a', None, 'in_progress', at='2026-12-12T12:00:00Z'), run('b', at='2026-12-12T11:00:00Z')]}, HEAD)
-check('newest still running: the older passed one', r[:2] == (sha('b'), 'skip') and 'still running' in r[2], r)
+# c. HEAD's push run failed (or ended badly): the newest push run of ANOTHER commit that passed
+for bad_end in ('failure', 'timed_out', 'startup_failure', 'action_required'):
+    r = P(run('a', bad_end, at=D(12)), run('b', at=D(11)))
+    check(f'c: HEAD\'s push run ended {bad_end}: the older passed commit, skip, reason names both',
+          r[:2] == (B, 'skip') and B[:7] in r[2] and HEAD[:7] in r[2] and r[2].startswith('Using '), r)
+check('c: the reason says failed', 'failed' in P(run('a', 'failure', at=D(12)), run('b', at=D(11)))[2], '')
+r = P(run('a', 'failure', at=D(12)), run('b', 'failure', at=D(11)), run('c', 'cancelled', at=D(10)))
+check('c: none passed: HEAD, run', r[:2] == (HEAD, 'run') and HEAD[:7] in r[2], r)
+r = P(run('a', 'failure', at=D(12)), data('a', 13), run('b', at=D(11)))
+check('c wins over e: a later successful data run on HEAD does not clear a failed push run', r[:2] == (B, 'skip'), r)
+r = P(run('b', at=D(10)), run('c', at=D(12)), run('a', 'failure', at=D(14)))
+check('c: the newest passed push run of another commit is picked by created_at, not list position', r[:2] == (C, 'skip'), r)
+r = P(run('a', 'failure', at=D(14)), run('a', 'success', at=D(10)), run('b', at=D(9)))
+check('c: only the newest push run of HEAD counts, and HEAD itself is never "another commit"', r[:2] == (B, 'skip'), r)
 
-r = gc.choose({'workflow_runs': [run('a', 'cancelled', at='2026-12-12T12:00:00Z'), run('b', at='2026-12-12T11:00:00Z')]}, HEAD)
-check('newest cancelled: the older passed one', r[:2] == (sha('b'), 'skip') and 'cancelled' in r[2], r)
+# d. HEAD's push run isn't finished: its own run will deploy it right after this one
+for st in ('queued', 'in_progress', 'waiting', 'pending', 'requested'):
+    r = P(run('a', None, st, at=D(12)), run('b', at=D(11)))
+    check(f'd: HEAD\'s push run is {st}: the older passed commit, skip', r[:2] == (B, 'skip') and 'still running' in r[2], r)
+r = P(run('a', None, 'in_progress', at=D(12)), run('b', 'failure', at=D(11)))
+check('d: and none passed: HEAD, run', r[:2] == (HEAD, 'run'), r)
+r = P(run('a', None, 'in_progress', at=D(12)), data('a', 13))
+check('d: a data run on HEAD is no evidence while HEAD\'s push run is running', r[:2] == (HEAD, 'run'), r)
 
-r = gc.choose({'workflow_runs': [run('b', at='2026-12-12T11:00:00Z')]}, HEAD)
-check('main has no push run yet: the passed one, and the reason says so', r[:2] == (sha('b'), 'skip') and 'no push' in r[2], r)
+# e. HEAD's push run was cancelled (or skipped, neutral, stale), or there is none: has a data run already gated HEAD?
+for end in ('cancelled', 'skipped', 'neutral', 'stale'):
+    r = P(run('a', end, at=D(12)), run('b', at=D(11)))
+    check(f'e: push run {end}, no data run yet: HEAD, run (not the older commit)', r[:2] == (HEAD, 'run') and HEAD[:7] in r[2], r)
+r = P(run('a', 'cancelled', at=D(12)), run('b', at=D(11)))
+check('e: the reason says why', 'cancelled' in r[2] and 'gate itself' in r[2], r)
+for ev in ('schedule', 'workflow_dispatch', 'workflow_run'):
+    r = P(data('a', 14, event=ev), run('a', 'cancelled', at=D(12)), run('b', at=D(11)))
+    check(f'e: push run cancelled, a later successful {ev} run on HEAD: HEAD, skip', r[:2] == (HEAD, 'skip') and 'earlier data run' in r[2], r)
+r = P(data('a', 10), run('a', 'cancelled', at=D(12)), run('b', at=D(9)))
+check('e: an EARLIER successful data run (created before the push run) is no evidence: HEAD, run', r[:2] == (HEAD, 'run'), r)
+for st, co in (('completed', 'failure'), ('completed', 'cancelled'), ('in_progress', None), ('completed', 'skipped')):
+    r = P(data('a', 14, co, st), run('a', 'cancelled', at=D(12)))
+    check(f'e: a later data run on HEAD that is {st}/{co} is no evidence: HEAD, run', r[:2] == (HEAD, 'run'), r)
+r = P(data('b', 14), run('a', 'cancelled', at=D(12)))
+check('e: a successful data run on ANOTHER commit is no evidence', r[:2] == (HEAD, 'run'), r)
+r = P(data('a', 14, branch='feature'), run('a', 'cancelled', at=D(12)))
+check('e: a data run on another branch is no evidence', r[:2] == (HEAD, 'run'), r)
+r = P(data('a', 14, event='pull_request'), run('a', 'cancelled', at=D(12)))
+check('e: a run of an unexpected event kind is still a data run (not a push): evidence by the same test', r[:2] == (HEAD, 'skip'), r)
+r = P(run('a', 'cancelled', at='2026-12-12T18:00:00Z'), run('a', 'success', event='schedule', at='2026-12-12T19:30:00Z'))
+check('e: evidence older than RULE_SINCE is ignored (data runs then never ran the gate)', r[:2] == (HEAD, 'run'), r)
+r = P(run('a', 'success', event='schedule', at=gc.RULE_SINCE), run('a', 'cancelled', at='2026-12-12T19:00:00Z'))
+check('e: evidence created exactly at RULE_SINCE counts', r[:2] == (HEAD, 'skip'), r)
+r = P(run('b', at=D(11)))
+check('e: no push run for HEAD at all, no data run: HEAD, run', r[:2] == (HEAD, 'run') and 'no push' in r[2], r)
+r = P(data('a', 14), run('b', at=D(11)))
+check('e: no push run for HEAD, a successful data run on it: HEAD, skip (any data run counts when there is no push run)', r[:2] == (HEAD, 'skip'), r)
+r = P(run('a', 'success', event='schedule', at='2026-12-12T05:00:00Z'), run('b', at=D(11)))
+check('e: ... but not one older than RULE_SINCE', r[:2] == (HEAD, 'run'), r)
+r = P(data('a', 14, id=1), data('a', 15, id=2), run('a', 'cancelled', at=D(12)), gate_passed=lambda x: x['id'] == 1)
+check('e: with a check that the gate step ran, one run that did is enough', r[:2] == (HEAD, 'skip'), r)
+r = P(data('a', 14, id=1), run('a', 'cancelled', at=D(12)), gate_passed=lambda x: False)
+check('e: a successful run whose gate step did not run (the hourly skip) is no evidence', r[:2] == (HEAD, 'run'), r)
+def boom(x): raise RuntimeError('x')
+r = P(data('a', 14, id=1), run('a', 'cancelled', at=D(12)), gate_passed=boom)
+check('e: a check that crashes is no evidence', r[:2] == (HEAD, 'run'), r)
 
-r = gc.choose({'workflow_runs': [run('a', 'failure'), run('b', 'failure'), run('c', 'cancelled')]}, HEAD)
-check('none passed: HEAD, gate runs', r[:2] == (HEAD, 'run') and r[2].startswith('Using ' + HEAD[:7]), r)
+# unknown or malformed: HEAD, run
+for what, rr in (('an unknown conclusion string', run('a', 'weird', at=D(12))), ('an unknown status string', run('a', None, 'weird', at=D(12))),
+                 ('a conclusion that is not text', run('a', ['success'], at=D(12))), ('a status that is not text', run('a', 'success', 5, at=D(12))),
+                 ('a missing created_at', run('a', created_at=None)), ('an unreadable created_at', run('a', created_at='yesterday')),
+                 ('a completed run with no conclusion', run('a', None, at=D(12)))):
+    r = P(rr, run('b', at=D(11)), data('a', 14))
+    check(f'{what} on HEAD\'s push run: HEAD, run', r[:2] == (HEAD, 'run') and len(r[2]) > 10, r)
+r = P(run('a', 'failure', at=D(12)), run('b', 'weird', at=D(11)), run('c', at=D(10)))
+check('an unknown conclusion on another commit is not a pass', r[:2] == (C, 'skip'), r)
+r = P(run('a', 'failure', at=D(12)), run('b', head_sha='abc123', at=D(11)), run('c', head_sha=B.upper() + 'ZZ', at=D(10)), run('d', at=D(9)))
+check('a run whose sha is not 40 hex characters is ignored', r[:2] == (sha('d'), 'skip'), r)
+r = P(run('a', 'failure', at=D(12)), run('b', branch='feature', at=D(11)), run('c', event='schedule', at=D(10)), run('d', at=D(9)))
+check('another commit counts only if its push run was on main and was a push', r[:2] == (sha('d'), 'skip'), r)
 
 r = gc.choose({'workflow_runs': []}, HEAD)
 check('empty list: HEAD, gate runs', r[:2] == (HEAD, 'run'), r)
-
-r = gc.choose({'workflow_runs': [run('b', branch='feature', at='2026-12-12T12:00:00Z'), run('c', event='schedule', at='2026-12-12T11:30:00Z'),
-                                run('d', event='workflow_dispatch', at='2026-12-12T11:20:00Z'), run('e', at='2026-12-12T11:00:00Z')]}, HEAD)
-check('a run on another branch or from another event is ignored', r[:2] == (sha('e'), 'skip'), r)
-
-r = gc.choose({'workflow_runs': [run('x' * 1, at='2026-12-12T12:00:00Z', head_sha='nothex'), run('b', head_sha='abc123', at='2026-12-12T11:00:00Z'),
-                                run('c', head_sha=sha('F').upper() + 'ZZ', at='2026-12-12T10:30:00Z'), run('d', at='2026-12-12T10:00:00Z')]}, HEAD)
-check('a run whose sha is not 40 hex characters is ignored', r[:2] == (sha('d'), 'skip'), r)
-
-r = gc.choose({'workflow_runs': [run('b', at='2026-12-12T10:00:00Z'), run('c', at='2026-12-12T12:00:00Z')]}, HEAD)
-check('newest is decided by created_at, not list position', r[:2] == (sha('c'), 'skip'), r)
-
 bad = [None, [], 'text', 5, {}, {'workflow_runs': None}, {'workflow_runs': 'x'}, {'workflow_runs': {'a': 1}}, {'workflow_runs': [None]},
-       {'workflow_runs': ['x']}, {'workflow_runs': [{}]}, {'message': 'Not Found'}, {'workflow_runs': [{'head_sha': sha('b')}]},
-       {'workflow_runs': [run('b', created_at=None)]}, {'workflow_runs': [run('b', conclusion=['success'])]}]
+       {'workflow_runs': ['x']}, {'workflow_runs': [{}]}, {'message': 'Not Found'}, {'workflow_runs': [{'head_sha': sha('b')}]}]
 for b in bad:
     r = gc.choose(b, HEAD)
     check(f'malformed answer {json.dumps(b)[:50]}: HEAD, gate runs, a reason', r[0] == HEAD and r[1] == 'run' and len(r[2]) > 10, r)
@@ -77,11 +132,16 @@ check('only exactly "skip" or "run"', all(gc.choose(b, HEAD)[1] in ('skip', 'run
 
 # ---- the command line
 out_file = os.path.join(tempfile.mkdtemp(prefix='scb-gc-'), 'out')
-state = {'body': b'{}', 'code': 200, 'hits': 0, 'path': '', 'auth': ''}
+state = {'body': b'{}', 'code': 200, 'hits': 0, 'path': '', 'auth': '', 'jobs': {}}
 
 
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
+        m = re.match(r'^/repos/me/repo/actions/runs/(\d+)/jobs', self.path)
+        if m:   # one run's jobs and steps
+            code, body = state['jobs'].get(m.group(1), (404, b'{}'))
+            state['jobs_asked'] = state.get('jobs_asked', []) + [m.group(1)]
+            self.send_response(code); self.end_headers(); self.wfile.write(body); return
         state['hits'] += 1; state['path'] = self.path; state['auth'] = self.headers.get('Authorization', '')
         self.send_response(state['code']); self.end_headers(); self.wfile.write(state['body'])
     def log_message(self, *a): pass
@@ -108,15 +168,25 @@ p, lines = cli('push')
 check('a push run: ref is its own commit, gate=run, no call to GitHub', p.returncode == 0 and lines == [f'ref={HEAD}', 'gate=run'] and state['hits'] == 0, (p.stdout, p.stderr, lines))
 check('a push run still says in one line what it uses', len([l for l in p.stdout.splitlines() if l.strip()]) == 1 and 'push' in p.stdout and HEAD[:7] in p.stdout, p.stdout)
 
-state.update(body=json.dumps({'workflow_runs': [run('a', 'failure', at='2026-12-12T12:00:00Z'), run('b', at='2026-12-12T11:00:00Z')]}).encode(), code=200)
+state.update(body=json.dumps({'workflow_runs': [run('a', 'failure', at=D(12)), run('b', at=D(11))]}).encode(), code=200)
 for ev in ('schedule', 'workflow_dispatch', 'workflow_run'):
     p, lines = cli(ev, extra={'GITHUB_TOKEN': 'tok'})
     check(f'{ev}: the newest passed commit and gate=skip written to $GITHUB_OUTPUT', p.returncode == 0 and lines == [f'ref={sha("b")}', 'gate=skip'], (p.stdout, p.stderr, lines))
-check('the request asks for this workflow\'s push runs on main, 50 at a time, with the token',
-      '/repos/me/repo/actions/workflows/daily.yml/runs' in state['path'] and 'branch=main' in state['path'] and 'event=push' in state['path']
-      and 'per_page=50' in state['path'] and state['auth'] == 'Bearer tok', state)
+check('the request asks for all of this workflow\'s runs on main, 100 at a time, with the token',
+      '/repos/me/repo/actions/workflows/daily.yml/runs' in state['path'] and 'branch=main' in state['path'] and 'event=' not in state['path']
+      and 'per_page=100' in state['path'] and state['auth'] == 'Bearer tok', state)
 check('the log line is one plain line naming both commits', len([l for l in p.stdout.splitlines() if l.strip()]) == 1 and sha('b')[:7] in p.stdout and HEAD[:7] in p.stdout, p.stdout)
 
+summ = os.path.join(os.path.dirname(out_file), 'summary.md')
+open(summ, 'w').write('earlier line\n')
+p, lines = cli('schedule', extra={'GITHUB_STEP_SUMMARY': summ})
+check('the reason line is appended to $GITHUB_STEP_SUMMARY, after what was there',
+      open(summ).read().splitlines() == ['earlier line', p.stdout.strip()] and sha('b')[:7] in open(summ).read(), (open(summ).read(), p.stdout))
+open(summ, 'w').close()
+p, lines = cli('push', extra={'GITHUB_STEP_SUMMARY': summ})
+check('a push run writes its line to the summary too', open(summ).read().strip() == p.stdout.strip() != '', open(summ).read())
+p, lines = cli('schedule', extra={'GITHUB_STEP_SUMMARY': os.path.join(os.path.dirname(out_file), 'no-such-dir', 'x')})
+check('an unwritable summary file does not stop the pick', p.returncode == 0 and lines == [f'ref={sha("b")}', 'gate=skip'], (p.stdout, p.stderr, lines))
 p, lines = cli('schedule', output=False)
 check('no $GITHUB_OUTPUT: still exits 0 and prints the line', p.returncode == 0 and sha('b')[:7] in p.stdout, (p.stdout, p.stderr))
 
@@ -124,6 +194,24 @@ for what, body, code in (('bad JSON', b'<html>', 200), ('an error answer', b'{"m
     state.update(body=body, code=code)
     p, lines = cli('schedule')
     check(f'{what}: HEAD, gate=run, exit 0', p.returncode == 0 and lines == [f'ref={HEAD}', 'gate=run'], (p.stdout, p.stderr, lines))
+
+# a data run counts as evidence only if its build job's gate step really passed (an hourly run that skipped the build also ends "success")
+jobs = lambda conclusion: json.dumps({'jobs': [{'name': 'fresh', 'steps': []}, {'name': 'build', 'steps': [
+    {'name': 'Smoke test the build', 'conclusion': 'success'}, {'name': 'The test gate before a code deploy', 'conclusion': conclusion}]}]}).encode()
+state.update(body=json.dumps({'workflow_runs': [data('a', 14, id=81), data('a', 13, id=80), run('a', 'cancelled', at=D(12)), run('b', at=D(11))]}).encode(), code=200)
+state['jobs'] = {'81': (200, jobs('skipped')), '80': (200, jobs('success'))}
+p, lines = cli('schedule')
+check('cancelled push run + a data run whose gate step passed: HEAD, skip', p.returncode == 0 and lines == [f'ref={HEAD}', 'gate=skip'] and 'earlier data run' in p.stdout, (p.stdout, p.stderr, lines))
+state['jobs'] = {'81': (200, jobs('skipped')), '80': (200, jobs('skipped'))}
+p, lines = cli('schedule')
+check('cancelled push run + data runs that ended "success" without running the gate: HEAD, run', p.returncode == 0 and lines == [f'ref={HEAD}', 'gate=run'], (p.stdout, p.stderr, lines))
+state['jobs'] = {'81': (500, b'oops'), '80': (200, b'<html>')}
+p, lines = cli('schedule')
+check('cancelled push run + the jobs unreadable: HEAD, run, exit 0', p.returncode == 0 and lines == [f'ref={HEAD}', 'gate=run'], (p.stdout, p.stderr, lines))
+state['jobs'] = {}; state['jobs_asked'] = []
+state.update(body=json.dumps({'workflow_runs': [run('a', at=D(12))]}).encode())
+p, lines = cli('schedule')
+check('no jobs are asked about unless the evidence rule needs them', lines == [f'ref={HEAD}', 'gate=skip'] and not state['jobs_asked'], state)
 
 s = HTTPServer(('127.0.0.1', 0), H); dead = s.server_port; s.server_close()   # a port nobody listens on
 p, lines = cli('schedule', api=f'http://127.0.0.1:{dead}')
@@ -152,6 +240,8 @@ check('daily.yml: permissions has actions: read, with a comment saying why', re.
 fresh = block(wf, r'^  fresh:', r'^  \S')
 build = block(wf, r'^  build:', r'^  \S')
 check('the fresh job exposes ref and gate from the pick step', 'ref: ${{ steps.pick.outputs.ref }}' in fresh and 'gate: ${{ steps.pick.outputs.gate }}' in fresh, fresh)
+check('the fresh job fetches only the one script, not all of tools/',
+      'sparse-checkout: tools/gated_commit.py' in fresh and 'sparse-checkout-cone-mode: false' in fresh, fresh)
 check('the pick step runs tools/gated_commit.py with the workflow token and can\'t fail the job',
       'tools/gated_commit.py' in fresh and 'GITHUB_TOKEN: ${{ github.token }}' in fresh and fresh.count('continue-on-error: true') >= 2, fresh)
 check('the fresh job keeps its 100-minute rule', 'if [ "$age" -ge 100 ]' in fresh and 'go: ${{ steps.age.outputs.go }}' in fresh, fresh)
@@ -168,19 +258,46 @@ check('the gate step runs on a push, or when the pick says run (anything but ski
       "github.event_name == 'push'" in ifline and "needs.fresh.outputs.gate != 'skip'" in ifline and "steps.code.outcome == 'failure'" in ifline, ifline)
 check('the gate step still runs tools/run_gate.py', 'python3 tools/run_gate.py' in gate, gate)
 mini = block(build, r'^      - name: Minify the app\'s code', r'^      # |^      - (?!name: Minify)')
-check('the minify step calls tools/minify_web.sh on web', 'bash tools/minify_web.sh web' in mini and 'esbuild' not in mini, mini)
+check('the minify step is inline (the deploy does not depend on a helper file), skips a file an older commit lacks, and checks home.js',
+      'esbuild@0.25.0' in mini and 'tools/minify_web.sh' not in mini and '[ -f "$f" ] || continue' in mini and 'web/home.js' in mini, mini)
 pos = lambda s: build.find(s)
 check('order: minify, then smoke test, then the gate, then the Pages upload',
       0 < pos("name: Minify the app's code") < pos('name: Smoke test the build') < pos('name: The test gate before a code deploy') < pos('uses: actions/upload-pages-artifact'), '')
 
 sh_path = os.path.join(ROOT, 'tools', 'minify_web.sh')
 sh = open(sh_path).read() if os.path.isfile(sh_path) else ''
-check('minify_web.sh pins esbuild@0.25.0', sh.count('esbuild@0.25.0') == 2, sh[:300])
-check('minify_web.sh minifies exactly the five files (and checks home.js and sw.js without minifying them)',
-      'app.js" "$W/depth.js" "$W/relief.js" "$W/depthwork.js" "$W/native.js' in sh and 'app.css' in sh
-      and re.search(r'home\.js', sh) and not re.search(r'esbuild[^\n]*home\.js', sh), sh)
 p = subprocess.run(['bash', '-n', sh_path], capture_output=True, text=True)
 check('bash -n tools/minify_web.sh passes', p.returncode == 0, p.stderr)
+
+# daily.yml's inline minify step and tools/minify_web.sh (used by run_gate.py --minified) must not drift apart
+SEVEN = {'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js'}
+FIVE = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js']
+
+
+def esbuild_lines(text):
+    out = []
+    for l in text.splitlines():
+        if 'npx --yes esbuild@' in l:
+            seg = l[l.index('npx --yes'):]
+            out.append((re.findall(r'esbuild@[\d.]+', seg), sorted(re.findall(r'[\w]+\.(?:js|css)\b', re.sub(r'--out\w+=\S+', '', seg))),
+                        sorted(re.findall(r'(?<=\s)--[a-z-]+(?:=warning)?(?=\s|;|$)', seg))))
+    return out
+
+
+def check_list(text):
+    l = next((l for l in text.splitlines() if re.search(r'for f in .*node --check', l)), '')
+    return set(re.findall(r'[\w]+\.js\b', l.split('; do')[0]))
+
+
+ey, es = esbuild_lines(mini), esbuild_lines(sh)
+check('minify: the same two esbuild commands in daily.yml and minify_web.sh (version pin, flags, files)', len(ey) == 2 and ey == es and ey[0][0] == ['esbuild@0.25.0'], (ey, es))
+check('minify: the JS command takes exactly the five files, the other takes app.css',
+      ey and ey[0][1] == sorted(FIVE) and ey[1][1] == ['app.css'] and '--minify-whitespace' in ' '.join(ey[0][2]) and '--minify-syntax' in ' '.join(ey[0][2]), ey)
+check('minify: both check the same seven files with node --check', check_list(mini) == SEVEN == check_list(sh), (check_list(mini), check_list(sh)))
+check('minify: neither minifies home.js or sw.js', not any({'home.js', 'sw.js'} & set(e[1]) for e in ey + es), (ey, es))
+for what, text in (('daily.yml', mini), ('minify_web.sh', sh)):
+    check(f'minify: {what} copies back only after every output parses and is not empty',
+          'node --check "$f"' in text and '-s ' in text and 'app.css' in text and 'code goes out as written' in text, text[-600:])
 
 print('ALL PASS' if not fails else f'FAILED: {fails}')
 sys.exit(1 if fails else 0)
