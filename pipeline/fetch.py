@@ -134,7 +134,7 @@ def dataset_known(u):
     if not m: return None
     key = m.group(1) + "/" + m.group(2)
     if key not in _known:
-        p = subprocess.run(["curl", "-A", UA, "--compressed", "-sS", "-L", "--connect-timeout", "15", "-m", "30", "-o", os.devnull, "-w", "%{http_code}", f"{m.group(1)}/info/{m.group(2)}/index.csv"], capture_output=True, text=True)
+        with polite.turn(urllib.parse.urlsplit(m.group(1)).hostname): p = subprocess.run(["curl", "-A", UA, "--compressed", "-sS", "-L", "--connect-timeout", "15", "-m", "30", "-o", os.devnull, "-w", "%{http_code}", f"{m.group(1)}/info/{m.group(2)}/index.csv"], capture_output=True, text=True)
         code = p.stdout.strip()[-3:]; polite.note(urllib.parse.urlsplit(m.group(1)).hostname, code in ("200", "404"), f"info page: HTTP {code}")
         _known[key] = True if code == "200" else False if code == "404" else None
     return _known[key]
@@ -195,7 +195,7 @@ def get(name, urls, report):
         for attempt in range(3):   # a connection dropped part-way (curl 18, 52, 55, 56, 92) gets two more tries at the same address
             left = BUDGET - (dt.datetime.now().timestamp() - t0)
             if os.path.exists(tmp): os.remove(tmp)
-            p = subprocess.run(["curl", "-A", UA, "--compressed", "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
+            with polite.turn(host): p = subprocess.run(["curl", "-A", UA, "--compressed", "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
                                 "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
             polite.note(host, p.returncode == 0, (p.stderr.strip().splitlines() or [f"curl {p.returncode}"])[-1][-160:])
             if p.returncode not in DROPPED or attempt == 2 or left < 40: break

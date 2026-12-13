@@ -54,7 +54,7 @@ def _series(sid, days):
 def table(cols, lon0, lon1, lat0, lat1, days):
     """CSV text with ERDDAP's columns `cols` (a subset of UNITS) for every NDBC station in the box."""
     st = stations(lon0, lon1, lat0, lat1)
-    with ThreadPoolExecutor(1) as ex:   # one at a time (Dec 13, 2026): NOAA asks automated users not to ask in parallel
+    with ThreadPoolExecutor(1) as ex:   # one at a time (Dec 13, 2026): NDBC asks users to "limit your retrievals to a minimal level" (ndbc.noaa.gov/faq/rt_data_access.shtml)
         series = list(ex.map(lambda s: _series(s[0], days), st))
     buf = io.StringIO(); buf.write(",".join(cols) + "\n" + ",".join(UNITS[c] for c in cols) + "\n"); n = 0
     for (sid, name, la, lo), rows in zip(st, series):

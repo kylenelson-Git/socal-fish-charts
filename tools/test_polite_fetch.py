@@ -72,6 +72,7 @@ def fake_urlopen(url, timeout=60, data=None, headers=None):
     return ('datasetID,maxTime\n,UTC\n' + ''.join(f'{i},{NEWEST[i]}\n' for i in ids)).encode()
 
 fetch.subprocess.run = fake_run
+PAUSES = dict(polite.PAUSE_S); polite.PAUSE_S.update({k: 0 for k in polite.PAUSE_S})   # no waiting in the simulated builds
 polite.urlopen = fake_urlopen
 goes.fetch_days = lambda **kw: {'skipped': 'test'}
 ndbc_ok = [True]
@@ -203,6 +204,27 @@ for f in ('currents', 'now', 'forecast_currents', 'baja', 'storms', 'ndbc', 'goe
     s = open(os.path.join(ROOT, 'pipeline', f + '.py')).read()
     if 'polite.install()' not in s: check(f'{f}.py installs the polite user agent', False)
 check('every NOAA script installs the polite user agent', True)
+
+# ---- 9. one request at a time per host, with the pause, even from a script's thread pool (wind.py, model_*.py)
+import threading, time as _t
+from concurrent.futures import ThreadPoolExecutor
+class SlowResp(FakeResp):
+    def __init__(self): self.status = 200; self.headers = {}
+    def geturl(self): return 'x'
+def slow(req, data=None, timeout=None, *a, **k): _t.sleep(0.05); return SlowResp()
+polite._orig_urlopen = None; real = urllib.request.urlopen; urllib.request.urlopen = slow; polite.install()
+polite.MAX_ACTIVE.clear(); polite.PAUSE_S.update({'digital.weather.gov': 0.1})
+t0 = _t.monotonic()
+with ThreadPoolExecutor(6) as ex:
+    list(ex.map(lambda k: urllib.request.urlopen(f'https://digital.weather.gov/x?{k}', timeout=5).read(), range(6)))
+    list(ex.map(lambda k: urllib.request.urlopen(f'https://opendap.co-ops.nos.noaa.gov/x?{k}', timeout=5).read(), range(6)))
+took = _t.monotonic() - t0
+urllib.request.urlopen = real
+check('no script opens more than one request to the same host at once', polite.MAX_ACTIVE['digital.weather.gov'] == 1 and polite.MAX_ACTIVE['opendap.co-ops.nos.noaa.gov'] == 1, dict(polite.MAX_ACTIVE))
+check('... and waits the pause between them', took >= 6 * 0.05 + 5 * 0.1, took)
+check('ERDDAP hosts get the 2-second pause their documentation suggests', all(PAUSES[h] >= 2 for h in (polite.CW, polite.PFEG, polite.UPWELL)))
+src = open(os.path.join(ROOT, 'pipeline', 'pace.py')).read()
+check('PACE\'s requests are counted in the build line', 'polite.note(host, True)' in src and 'polite.turn(host)' in src)
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

@@ -98,7 +98,9 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install (pinned versions)
-        run: pip install numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2
+        run: |
+          pip install numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2
+          rm -f /tmp/sfc-requests.log   # polite.py's count of this run's NOAA and NASA requests starts here, before PACE
       # Each feed's last good download and its status (pipeline/in) ride from run to run, so a feed that won't download
       # today falls back to its own last good copy instead of a different product (fetch.py). A new copy is saved every run.
       - name: Last good copies of the NOAA feeds
@@ -124,7 +126,7 @@ jobs:
         run: |
           set +e
           rm -f /tmp/sfc-dead-hosts.txt   # servers found dead this run (fetch.py, currents.py and now.py skip them)
-          rm -f /tmp/sfc-dead-hosts.txt.backoff /tmp/sfc-requests.log /tmp/sfc-newest-*.json   # polite.py: this run's request count and "anything new?" looks
+          rm -f /tmp/sfc-dead-hosts.txt.backoff /tmp/sfc-newest-*.json   # polite.py: this run's request count and "anything new?" looks
           timeout 900 python3 fetch.py \
             && timeout 600 python3 big_model.py \
             && { if [ -f in/CHL_OK ]; then python3 big_chl.py || rm -f b_chl.pkl b_chl_comp.npy; fi; true; } \

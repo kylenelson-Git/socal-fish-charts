@@ -171,7 +171,15 @@ class KeepAuthOnNASA(urllib.request.HTTPRedirectHandler):
 
 def default_http():
     opener = urllib.request.build_opener(KeepAuthOnNASA())
-    return lambda req, timeout: opener.open(req, timeout=timeout)
+    def call(req, timeout):   # counted in the build's request line (polite.py), one at a time per host with polite's pause
+        url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
+        host = urllib.parse.urlsplit(url).hostname or ""
+        with polite.turn(host):
+            try: r = opener.open(req, timeout=timeout)
+            except Exception as e:
+                polite.note(host, False, f"{type(e).__name__}: {e}"); raise
+        polite.note(host, True); return r
+    return call
 
 class Clock:
     def __init__(self, budget): self.end = time.monotonic() + budget

@@ -14,7 +14,7 @@ them if we don't have to." The whole contract is in README.md, "NOAA requests: t
     first error each failing host gave, and updates the backoff (in/polite.json, carried between runs with the rest of in/).
 Nothing here can fail a build: any trouble with the state file means "ask, as before".
 """
-import datetime as dt, gzip, json, os, sys, urllib.error, urllib.parse, urllib.request, zlib
+import contextlib, datetime as dt, gzip, io, json, os, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
 from collections import Counter
 
 UA = "SaltwaterDashboard/1.0 (+https://kylenelson-git.github.io/socal-fish-charts; support@saltwaterdashboard.com)"
@@ -144,7 +144,7 @@ def urlopen(url, timeout=60, data=None, headers=None):
     host = urllib.parse.urlsplit(url).hostname
     h = {"User-Agent": UA, "Accept-Encoding": "gzip", **(headers or {})}
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=timeout) as r:
+        with turn(host), (_orig_urlopen or urllib.request.urlopen)(urllib.request.Request(url, data=data, headers=h), timeout=timeout) as r:
             body = r.read(); enc = (r.headers.get("Content-Encoding") or "").lower()
         if enc == "gzip": body = gzip.decompress(body)
         elif enc == "deflate": body = zlib.decompress(body)
@@ -195,12 +195,42 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--start"]: s = load(); seed_dead(s)
 
 
+# ---------- one request at a time per host, with a pause between ----------
+# ERDDAP's documentation asks scripts to "just make one request at a time" and suggests "a small pause (2 seconds?)" between
+# requests (https://erddap.github.io/docs/server-admin/additional-information). The other NOAA hosts publish no number, so they
+# get one at a time and PAUSE_S["*"]. Threads in one script may still run side by side; they wait their turn per host.
+PAUSE_S = {CW: 2.0, PFEG: 2.0, UPWELL: 2.0, "*": 0.5}
+_locks, _last, _guard = {}, {}, threading.Lock()
+ACTIVE = Counter(); MAX_ACTIVE = Counter()   # requests open at once per host (tools/test_polite_fetch.py reads the high-water mark)
+
+@contextlib.contextmanager
+def turn(host):
+    """Holds `host` for one request: waits for any other request to it in this process, then for the pause since the last one."""
+    with _guard: lock = _locks.setdefault(host, threading.Lock())
+    with lock:
+        wait = PAUSE_S.get(host, PAUSE_S["*"]) - (time.monotonic() - _last.get(host, -1e9))
+        if wait > 0: time.sleep(wait)
+        ACTIVE[host] += 1; MAX_ACTIVE[host] = max(MAX_ACTIVE[host], ACTIVE[host])
+        try: yield
+        finally:
+            ACTIVE[host] -= 1; _last[host] = time.monotonic()
+
+class _Body(io.BytesIO):
+    """A finished answer: the body already read (so the host is free again), with the response's status and headers."""
+    def __init__(self, r, body):
+        super().__init__(body); self.status = getattr(r, "status", 200); self.headers = getattr(r, "headers", {}); self.url = getattr(r, "url", "")
+    def getcode(self): return self.status
+    def geturl(self): return self.url
+    def info(self): return self.headers
+
+
 # ---------- the other scripts: one line each (`import polite; polite.install()`) ----------
 PROVIDERS = ("noaa.gov", "weather.gov", "nasa.gov")   # NOAA's and NASA's hosts get our user agent and are counted
 _orig_urlopen = None
 
 def install():
-    """Wraps urllib.request.urlopen for this process: requests to NOAA's and NASA's hosts carry UA and are counted in LOG.
+    """Wraps urllib.request.urlopen for this process: requests to NOAA's and NASA's hosts carry UA, are counted in LOG, go one at a
+    time per host with the pause above (the answer is read whole before the host is free), and skip hosts that are resting.
     Everything else (other sites keep their own user agent and pace) is passed through untouched."""
     global _orig_urlopen
     import socket
@@ -215,7 +245,8 @@ def install():
         if host in resting: raise urllib.error.URLError(f"{host} failed earlier this run or is resting; skipped")
         req.add_header("User-Agent", UA)
         try:
-            r = _orig_urlopen(req, data, timeout, *a, **kw)
+            with turn(host):
+                with _orig_urlopen(req, data, timeout, *a, **kw) as raw: r = _Body(raw, raw.read())
         except Exception as e:
             note(host, False, f"{type(e).__name__}: {e}")
             code = getattr(e, "code", None)
