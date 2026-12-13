@@ -14,6 +14,9 @@ Inputs are the GOES back-test's downloads (tools/goes_backtest.py fetch), which 
   python3 tools/blend_fallback_evidence.py run  2026-11-06 2026-12-05 /tmp/bt/data_w OUT
   python3 tools/blend_fallback_evidence.py report OUT
 Nothing here changes the app; no network.
+
+One measure (review, Dec 13, 2026): "typical" is the root mean square of the misses, the number the app shows as "usually within
+X°F" and as the Accuracy check's typical miss (big_model.py's loo). The median of the misses is kept as "median", for reference only.
 """
 import json, os, shutil, subprocess, sys, time
 import concurrent.futures as cf
@@ -136,7 +139,7 @@ def length_nm(A):
 
 def stats(e):
     e = np.asarray(e, float); a = np.abs(e)
-    return {"n": int(len(e)), "typical": round(float(np.median(a)), 2), "rms": round(float(np.sqrt((e ** 2).mean())), 2),
+    return {"n": int(len(e)), "typical": round(float(np.sqrt((e ** 2).mean())), 2), "median": round(float(np.median(a)), 2),
             "within1": round(100 * float((a <= 1.0).mean()), 1), "worst": round(float(a.max()), 2), "bias": round(float(e.mean()), 2)}
 
 
@@ -165,8 +168,8 @@ def report(out):
         d = np.abs(eb) - np.abs(es)
         f = lambda k: [w[k] for w in ws if w[k] is not None]
         res[season] = {"windows": len(ws), "days": sum(len(w["days"]) for w in ws), "sharp": stats(es), "blend": stats(eb),
-                       "typical_worse_F": round(float(np.median(np.abs(eb)) - np.median(np.abs(es))), 2),
-                       "rms_worse_F": round(float(np.sqrt((eb ** 2).mean()) - np.sqrt((es ** 2).mean())), 2),
+                       "typical_worse_F": round(float(np.sqrt((eb ** 2).mean()) - np.sqrt((es ** 2).mean())), 2),   # RMS, as the app
+                       "median_worse_F": round(float(np.median(np.abs(eb)) - np.median(np.abs(es))), 2),
                        "share_predictions_blend_worse": round(100 * float((d > 0).mean()), 1),
                        "windows_blend_loo_over_1p5": sum(w["loo_blend"] > 1.5 for w in ws),
                        "window_loo_blend_max": max(w["loo_blend"] for w in ws), "window_loo_sharp_max": max(w["loo_sharp"] for w in ws),
