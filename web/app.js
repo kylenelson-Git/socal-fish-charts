@@ -7,7 +7,7 @@ const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
   planBait: true,                 // the Trip plan's one bait-stop line: live squid when this harbor's barge lists it, else mackerel structure on the run (Kyle, Dec 12). false = no line
-  rankGrounds: true,              // the Trip plan's known grounds: the owner's order, moved by the day only for a clear reason (water under the fish's range, a rougher forecast, a break within 2 nm), said in words (Kyle, Dec 12). false = his order, as in v0.32.1
+  rankGrounds: true,              // the Trip plan's known grounds: the owner's order, moved by the day only for a clear reason (water under the fish's range, a rougher forecast, a moderate or strong break within 2 nm), said in words (Kyle, Dec 12). false = his order, as in v0.32.1
   planBreaks: true,               // the Trip plan's temperature breaks: every one the map draws counts, its strength said in °F a nm and a word; the strongest near a named bank shown, never above structure in range (Kyle, Dec 12). false = as in v0.32.1
   knownGrounds: true,             // the Trip plan's known grounds (spec: Trip plan: known grounds, and no month rules; data/grounds.json "known"). false = the plan without them
   homeScreen: true,               // Home, the first screen (spec: Home screen, Kyle Dec 12; home.js). false = the app as in v0.28: the map first, with the tab bar.
@@ -2895,7 +2895,7 @@ const BRK_FLOOR = .22, BRK_MOD = .30, BRK_STRONG = .45;
 const brkWord = g => g >= BRK_STRONG ? 'strong' : g >= BRK_MOD ? 'moderate' : 'weak';
 const brkF = g => g >= BRK_STRONG ? 1 : g >= BRK_MOD ? .75 : .5;   // how much a break near a place adds
 const BANK_NM = 3;   // "near a named bank": within 3 nm of a public named bank or a known ground (artificial reefs and bay spots aren't banks)
-const KG_BRK_NM = 2, KG_WX_KN = 5, KG_WX_FT = 1;   // known grounds: a break within 2 nm moves one up; a forecast 5 kn windier (top of the range) or seas 1 ft higher than the calmest of the others moves one down
+const KG_BRK_NM = 2, KG_WX_KN = 5, KG_WX_FT = 1;   // known grounds: a moderate or strong break within 2 nm moves one up; a forecast 5 kn windier (top of the range) or seas 1 ft higher than the calmest of the others moves one down
 const BK5 = [1, 4, 6, 4, 1];
 function gradAt(temp, la, lo) {   // °F a nm at a point, on the map smoothed like the pipeline's; null where the map runs out
   const c = G ? G.res : .01, k = Math.cos(la * Math.PI / 180);
@@ -3012,7 +3012,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
           const os = others.filter(r => r.w.seas != null);
           if (w.seas != null && os.length) { const cs = os.reduce((m, r) => r.w.seas < m.w.seas ? r : m), df = w.seas - cs.w.seas; if (df >= KG_WX_FT) down.push(`seas ${df.toFixed(1)} ft higher than ${cs.n}`); }
         }
-        const b = F.pel ? breakNear(q.ll, x) : null, up = !!(b && b.d <= KG_BRK_NM);
+        const b = F.pel ? breakNear(q.ll, x) : null, up = !!(b && b.d <= KG_BRK_NM && (b.g == null || b.g >= BRK_MOD));   // a weak break is common inshore: it is said in the ground's line, and moves nothing
         q.mv = (up ? 1 : 0) - (down.length ? 1 : 0);
         const say = [...(up ? [`moved up: a ${b.g != null ? `${brkWord(b.g)} ` : 'temperature '}break ${b.d < .5 ? 'across it' : `${b.d.toFixed(1)} nm ${b.dir}`}`] : []), ...(down.length ? [`moved down: ${down.join(' and ')}`] : [])];
         const at = q.why.indexOf(`a known ${x.name.toLowerCase()} ground`) + 1; q.why.splice(at + (q.why[at] && /^inside /.test(q.why[at]) ? 1 : 0), 0, ...say);
