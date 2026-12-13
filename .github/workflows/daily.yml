@@ -199,7 +199,7 @@ jobs:
       # A file the picked commit doesn't have, such as home.js or friends.js in an older one, is skipped.)
       - name: Minify the app's code
         run: |
-          for f in web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js web/sw.js web/home.js web/pages.js web/friends.js; do [ -f "$f" ] || continue; node --check "$f" || { echo "::error::$f doesn't parse: nothing deploys until it's fixed"; exit 1; }; done   # v0.18.4: a broken file stops the deploy
+          for f in web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js web/sw.js web/home.js web/pages.js web/friends.js web/logpage.js; do [ -f "$f" ] || continue; node --check "$f" || { echo "::error::$f doesn't parse: nothing deploys until it's fixed"; exit 1; }; done   # v0.18.4: a broken file stops the deploy
           rm -rf /tmp/min && mkdir -p /tmp/min && ok=1
           if ! npx --yes esbuild@0.25.0 web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js --minify-whitespace --minify-syntax --outdir=/tmp/min --log-level=warning; then ok=0; fi
           if [ "$ok" = 1 ] && ! npx --yes esbuild@0.25.0 web/app.css --minify --outfile=/tmp/min/app.css --log-level=warning; then ok=0; fi

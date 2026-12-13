@@ -181,8 +181,9 @@ async def main():
         await tap(pg, '#hbar [data-bar=map]', 500); await tap(pg, '#hchat', 700); s = await st(pg)
         check("the_chat_bubble_opens_groups_todays_screen", s["sec"] == "groups" and s["hash"] == "#groups" and not s["bar"], s)
         await tap(pg, '#brandHome', 400); await tap(pg, '#hbar [data-bar=log]', 600); s = await st(pg)
-        check("log_book_in_the_bar_opens_todays_screen_until_its_slice", s["sec"] == "log" and s["sheet"] == "full" and not s["page"] and not s["bar"], s)
-        await tap(pg, '#brandHome', 400); await tap(pg, '#hbar [data-bar=groups]', 600); s = await st(pg)
+        lg = await pg.evaluate("(p => !!p && !p.hidden)(document.querySelector('#hlog'))")
+        check("log_book_in_the_bar_opens_its_own_page_v034", s["sec"] == "log" and s["sheet"] == "closed" and not s["page"] and lg and s["bar"] and s["mark"] == ["log"], {"s": s, "hlog": lg})   # (tools/test_logbook.py tests the page)
+        await tap(pg, '#hbar [data-bar=home]', 400); await tap(pg, '#hbar [data-bar=groups]', 600); s = await st(pg)
         check("groups_in_the_bar_opens_todays_screen", s["sec"] == "groups" and not s["bar"], s)
         # the stamp opens Plan's page on Today; Spots is v0.29.1's panel, and closing it is the map
         await tap(pg, '#brandHome', 400); await tap(pg, '#mapTile', 400); await tap(pg, '#stamp', 700); s = await st(pg)
