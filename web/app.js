@@ -2901,7 +2901,7 @@ const BRK_FLOOR = .22, BRK_MOD = .30, BRK_STRONG = .45;
 const brkWord = g => g >= BRK_STRONG ? 'strong' : g >= BRK_MOD ? 'moderate' : 'weak';
 const brkF = g => g >= BRK_STRONG ? 1 : g >= BRK_MOD ? .75 : .5;   // how much a break near a place adds
 const BANK_NM = 3;   // "near a named bank": within 3 nm of a public named bank or a known ground (artificial reefs and bay spots aren't banks)
-const KG_BRK_NM = 2, KG_WX_KN = 5, KG_WX_FT = 1;   // known grounds: a moderate or strong break within 2 nm moves one up; a forecast 5 kn windier (top of the range) or seas 1 ft higher than the calmest of the others moves one down
+const KG_BRK_NM = 2, KG_WX_KN = 8, KG_WX_FT = 2;   // known grounds: a moderate or strong break within 2 nm moves one up; a forecast 8 kn windier (top of the range) or seas 2 ft higher than the calmest of the others moves one down (Kyle, Dec 13: was 5 kn or 1 ft)
 const BK5 = [1, 4, 6, 4, 1];
 function gradAt(temp, la, lo) {   // °F a nm at a point, on the map smoothed like the pipeline's; null where the map runs out
   const c = G ? G.res : .01, k = Math.cos(la * Math.PI / 180);
