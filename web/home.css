@@ -156,24 +156,33 @@ html:has(> body > #home:not([hidden])), html:has(> body > #ports:not([hidden])) 
 html:has(> body.homeon:is([data-sec="map"], [data-sec="settings"]) > #sheet[data-state="closed"]) { background: var(--navy); }
 
 /* ---------- the section pages (pages.js, v0.31.0; spec: Section dashboards: the requirement; Round 8 board D, board A's bar) ---------- */
+/* The pages' colors, in one place (the themes slice adds a light theme and day/night ones by redefining these, nothing else).
+   Only today's dark values for now. Every rule below takes its colors from these tokens; tools/test_pages.py fails on a raw color below. */
+:root {
+  --pg-page: #0A0B0C; --pg-panel: #15171A; --pg-bar: #111315; --pg-chip: #1E2125; --pg-line: #33383F;
+  --pg-ink: #F4F4F1; --pg-ink-2: #C9CED5; --pg-ink-3: #B9BFC7; --pg-on-accent: #0A0B0C;
+  --pg-accent: #FF5A1F; --pg-accent-ink: #FF6A1A; --pg-accent-soft: #FF8A3D; --pg-accent-pale: #FFB27D; --pg-focus: #FF6A1A;
+  --pg-warn: #FF4D4D; --pg-warn-ink: #FF8A8A; --pg-warn-bg: #2A1214; --pg-link: #8CC0FF; --pg-chart: #C9CED5;
+  --pg-topbar-ink: #F4F4F1; --pg-topbar-line: rgba(244, 244, 241, .6);
+  --pg-head: 'Oswald', 'Arial Narrow', sans-serif;
+}
+/* end of the pages' tokens */
 /* Every rule here is under #hpage, #hbar, #hchat or body.pgframe, so with CFG.pages off none of it applies. */
-#hpage, #hbar, #hchat { --hbg: #0A0B0C; --hpanel: #15171A; --hline: #33383F; --hink: #F4F4F1; --hink2: #C9CED5; --hink3: #B9BFC7;
-  --horange: #FF5A1F; --horange-ink: #FF6A1A; --hred: #FF4D4D; --hfocus: #FF6A1A; --hhead: 'Oswald', 'Arial Narrow', sans-serif; }
 /* the bottom bar: Home, Map, Plan, Log book, Groups; on Home and the pages, never on the map; above the iPhone's home bar */
 #hbar { position: fixed; z-index: 5050; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-around;
-  padding: 0 var(--safe-r, 0px) var(--safe-b, 0px) var(--safe-l, 0px); background: #111315; border-top: 1px solid var(--hline);
+  padding: 0 var(--safe-r, 0px) var(--safe-b, 0px) var(--safe-l, 0px); background: var(--pg-bar); border-top: 1px solid var(--pg-line);
   font-family: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
 #hbar[hidden] { display: none; }
 #hbar button { position: relative; flex: 1 1 0; min-width: 44px; max-width: 120px; min-height: 60px; padding: 7px 2px 6px; display: flex; flex-direction: column; align-items: center; gap: 3px;
-  border: 0; background: none; color: var(--hink2); font: 600 13px/1.1 'Barlow', sans-serif; cursor: pointer; }
+  border: 0; background: none; color: var(--pg-ink-2); font: 600 13px/1.1 'Barlow', sans-serif; cursor: pointer; }
 #hbar button[hidden] { display: none; }
 #hbar button svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#hbar button.on { color: var(--horange-ink); }
-#hbar button.on::before { content: ''; position: absolute; top: -1px; left: 50%; width: 44px; margin-left: -22px; height: 3px; background: var(--horange); }
-#hbar button:focus-visible, #hchat:focus-visible, #hpage button:focus-visible { outline: 3px solid var(--hfocus); outline-offset: -3px; }
+#hbar button.on { color: var(--pg-accent-ink); }
+#hbar button.on::before { content: ''; position: absolute; top: -1px; left: 50%; width: 44px; margin-left: -22px; height: 3px; background: var(--pg-accent); }
+#hbar button:focus-visible, #hchat:focus-visible, #hpage button:focus-visible { outline: 3px solid var(--pg-focus); outline-offset: -3px; }
 #hbar .hbt { white-space: nowrap; }
 #hbar .hbi { position: relative; display: block; }
-.hbadge { position: absolute; top: -7px; right: -11px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--hred, #FF4D4D); color: #0A0B0C;
+.hbadge { position: absolute; top: -7px; right: -11px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--pg-warn); color: var(--pg-on-accent);
   font: 700 12px/20px 'Oswald', 'Arial Narrow', sans-serif; text-align: center; }
 .hbadge[hidden] { display: none; }
 /* any card or form opened over a page or Home sits above the bar (the bar steps aside while it's open) */
@@ -182,34 +191,34 @@ body.pgframe.hbarup #home { padding-bottom: calc(84px + var(--safe-b, 0px)); }  
 
 /* the map's top bar: a clear Home button where the SD mark was, and the chat bubble */
 body.pgframe button.pname .psd, body.pgframe button.pname .pfull { display: none; }
-body.pgframe button.pname .phome { display: flex; align-items: center; gap: 5px; height: 40px; padding: 0 9px 0 7px; border: 1.5px solid rgba(244,244,241,.6); border-radius: 6px;
-  color: #F4F4F1; font: 700 15px/1 'Oswald', 'Arial Narrow', sans-serif; letter-spacing: .06em; text-transform: uppercase; }
+body.pgframe button.pname .phome { display: flex; align-items: center; gap: 5px; height: 40px; padding: 0 9px 0 7px; border: 1.5px solid var(--pg-topbar-line); border-radius: 6px;
+  color: var(--pg-topbar-ink); font: 700 15px/1 'Oswald', 'Arial Narrow', sans-serif; letter-spacing: .06em; text-transform: uppercase; }
 body.pgframe button.pname .phome svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .phome { display: none; }
-#hchat { position: relative; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 22px; background: none; color: #F4F4F1; padding: 0; cursor: pointer; }
+#hchat { position: relative; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 22px; background: none; color: var(--pg-topbar-ink); padding: 0; cursor: pointer; }
 #hchat[hidden] { display: none; }
 #hchat svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 #hchat .hbadge { top: 2px; right: 0; }
 @media (max-width: 360px) { body.pgframe button.pname .phome b { font-size: 14px; } body.pgframe button.pname .phome { padding: 0 8px 0 7px; gap: 4px; } }
 
 /* the page: Home's look, the section's own title, its tabs, then its cards */
-#hpage { position: fixed; inset: 0; z-index: 1100; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: var(--hbg); color: var(--hink);
+#hpage { position: fixed; inset: 0; z-index: 1100; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: var(--pg-page); color: var(--pg-ink);
   padding: calc(12px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) calc(28px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
   font-family: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-weight: 500;
   /* the old panel's own colors, turned to the page's: its parts draw with these (app.css) */
-  --ink: #F4F4F1; --sub: #C9CED5; --line: #33383F; --panel: #15171A; --chip: #1E2125; }
+  --ink: var(--pg-ink); --sub: var(--pg-ink-2); --line: var(--pg-line); --panel: var(--pg-panel); --chip: var(--pg-chip); }
 #hpage[hidden] { display: none; }
 body.hbarup #hpage { padding-bottom: calc(92px + var(--safe-b, 0px)); }   /* the last card clears the bar */
 #hpage > * { max-width: 640px; margin-left: auto; margin-right: auto; }
 .hpghead { display: flex; align-items: center; gap: 10px; min-height: 52px; }
-#hpgTitle { margin: 0 auto 0 0; display: flex; align-items: center; gap: 12px; font: 700 34px/1 var(--hhead); letter-spacing: .04em; text-transform: uppercase; outline: none; }
-#hpgTitle .hbar2 { display: block; width: 5px; height: 34px; background: var(--horange); }
-.hpgbtn { flex: none; width: 48px; height: 48px; display: grid; place-items: center; border: 1px solid var(--hline); border-radius: 0; background: var(--hpanel); color: var(--hink); padding: 0; cursor: pointer;
+#hpgTitle { margin: 0 auto 0 0; display: flex; align-items: center; gap: 12px; font: 700 34px/1 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; outline: none; }
+#hpgTitle .hbar2 { display: block; width: 5px; height: 34px; background: var(--pg-accent); }
+.hpgbtn { flex: none; width: 48px; height: 48px; display: grid; place-items: center; border: 1px solid var(--pg-line); border-radius: 0; background: var(--pg-panel); color: var(--pg-ink); padding: 0; cursor: pointer;
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
 .hpgbtn svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.hpgtabs { display: flex; gap: 0; margin: 12px auto 14px; padding: 4px; background: var(--hpanel); border: 1px solid var(--hline); }
-.hpgtabs button { flex: 1 1 0; min-height: 48px; padding: 0 4px; border: 0; background: none; color: var(--hink); font: 700 16px/1 var(--hhead); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; white-space: nowrap; }
-.hpgtabs button.on { background: var(--horange); color: var(--hbg); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
+.hpgtabs { display: flex; gap: 0; margin: 12px auto 14px; padding: 4px; background: var(--pg-panel); border: 1px solid var(--pg-line); }
+.hpgtabs button { flex: 1 1 0; min-height: 48px; padding: 0 4px; border: 0; background: none; color: var(--pg-ink); font: 700 16px/1 var(--pg-head); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; white-space: nowrap; }
+.hpgtabs button.on { background: var(--pg-accent); color: var(--pg-on-accent); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
 @media (max-width: 360px) { .hpgtabs button { font-size: 14px; letter-spacing: .03em; } #hpgTitle { font-size: 30px; } }
 
 /* the old panel's parts, on the page */
@@ -218,69 +227,69 @@ body.hbarup #hpage { padding-bottom: calc(92px + var(--safe-b, 0px)); }   /* the
 #hpage .panel h2 { color: var(--sub); }
 #hpage #planJump { display: none; }   /* the cards are the way around the page */
 #hpage .todayhead { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
-#hpage .todayhead h2 { margin: 0; font: 600 13px/1.2 var(--hhead); letter-spacing: .12em; text-transform: uppercase; color: var(--hink3); }
+#hpage .todayhead h2 { margin: 0; font: 600 13px/1.2 var(--pg-head); letter-spacing: .12em; text-transform: uppercase; color: var(--pg-ink-3); }
 #hpage .todayhead select { min-height: 44px; }
 #hpage .refresh { width: 44px; height: 44px; }
 #hpage .curbox, #hpage .tidebox { border-bottom: 0; }
-#hpage a { color: #8CC0FF; }
+#hpage a { color: var(--pg-link); }
 
 /* cards: a chamfered panel; the whole top is one button that opens the part's details below it */
 .hcards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.hcard { grid-column: 1 / -1; display: flex; flex-direction: column; --c: 12px; padding: 1px; background: var(--hline); clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%); }
+.hcard { grid-column: 1 / -1; display: flex; flex-direction: column; --c: 12px; padding: 1px; background: var(--pg-line); clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%); }
 .hcard[hidden] { display: none; }
 .hcard.half:not(.open) { grid-column: auto; }
-.hcard > .hcbtn { display: block; flex: 1 0 auto; width: 100%; padding: 0; margin: 0; border: 0; background: var(--hpanel); color: var(--hink); text-align: left; font: inherit; cursor: pointer; min-height: 44px;
+.hcard > .hcbtn { display: block; flex: 1 0 auto; width: 100%; padding: 0; margin: 0; border: 0; background: var(--pg-panel); color: var(--pg-ink); text-align: left; font: inherit; cursor: pointer; min-height: 44px;
   clip-path: inherit; }
 .hcard.open > .hcbtn { clip-path: none; }
 .hcard > .hcbtn:disabled { cursor: default; }
 .hcin { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 16px; }
 .hctop { display: flex; align-items: center; gap: 8px; }
-.hclab { font: 600 15px/1.2 var(--hhead); letter-spacing: .12em; text-transform: uppercase; color: var(--hink2); }
-.hcaside { margin-left: auto; font-size: 14px; color: var(--hink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hctop svg { flex: none; margin-left: auto; fill: none; stroke: var(--hink2); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+.hclab { font: 600 15px/1.2 var(--pg-head); letter-spacing: .12em; text-transform: uppercase; color: var(--pg-ink-2); }
+.hcaside { margin-left: auto; font-size: 14px; color: var(--pg-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hctop svg { flex: none; margin-left: auto; fill: none; stroke: var(--pg-ink-2); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
 .hcaside:not(:empty) + svg { margin-left: 0; }
 .hcard.open .hctop svg { transform: rotate(180deg); }
 .hcsum { display: flex; flex-direction: column; gap: 6px; }
-.hcline { font-size: 18px; line-height: 1.3; color: var(--hink); }
-.hcline b { font: 700 20px/1.2 var(--hhead); letter-spacing: .04em; text-transform: uppercase; }
-.hcline.old, .hcsub.old, .hccs.old { color: var(--horange-ink); }
-.hcsub { font-size: 14.5px; line-height: 1.35; color: var(--hink2); }
-.hcnote { font-size: 14px; line-height: 1.35; color: var(--hink2); }
+.hcline { font-size: 18px; line-height: 1.3; color: var(--pg-ink); }
+.hcline b { font: 700 20px/1.2 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; }
+.hcline.old, .hcsub.old, .hccs.old { color: var(--pg-accent-ink); }
+.hcsub { font-size: 14.5px; line-height: 1.35; color: var(--pg-ink-2); }
+.hcnote { font-size: 14px; line-height: 1.35; color: var(--pg-ink-2); }
 .hccells { display: grid; grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr) 1px minmax(0, 1fr); column-gap: 12px; }
-.hcrule { background: var(--hline); }
+.hcrule { background: var(--pg-line); }
 .hcc { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.hccl { font: 600 13px/1.2 var(--hhead); letter-spacing: .12em; text-transform: uppercase; color: var(--hink3); }
-.hccv { font: 700 24px/1.1 var(--hhead); letter-spacing: .02em; overflow-wrap: anywhere; }   /* a long reading wraps, never cut */
-.hccs { font-size: 14.5px; line-height: 1.25; color: var(--hink2); }
-.hcbars { display: flex; align-items: flex-end; gap: 4px; height: 64px; margin-top: 4px; border-bottom: 2px solid var(--hline); }
-.hcbars i { flex: 1 1 0; display: block; background: #C9CED5; }
-.hcbars i.hi { background: #FF8A3D; }
-.hcaxis { display: flex; justify-content: space-between; font-size: 13.5px; color: var(--hink2); }
-.hcard.red { background: var(--hred); }
-.hcard.red > .hcbtn { background: #2A1214; }
-.hcard.red .hclab { color: #FF8A8A; font-size: 20px; font-weight: 700; letter-spacing: .05em; }
-.hcard.flagged { background: var(--horange-ink); }
-.hcard.flagged .hclab { color: #FFB27D; font-size: 18px; font-weight: 700; }
-.hcbody { background: var(--hpanel); padding: 0 16px 16px; border-top: 1px solid var(--hline); }
+.hccl { font: 600 13px/1.2 var(--pg-head); letter-spacing: .12em; text-transform: uppercase; color: var(--pg-ink-3); }
+.hccv { font: 700 24px/1.1 var(--pg-head); letter-spacing: .02em; overflow-wrap: anywhere; }   /* a long reading wraps, never cut */
+.hccs { font-size: 14.5px; line-height: 1.25; color: var(--pg-ink-2); }
+.hcbars { display: flex; align-items: flex-end; gap: 4px; height: 64px; margin-top: 4px; border-bottom: 2px solid var(--pg-line); }
+.hcbars i { flex: 1 1 0; display: block; background: var(--pg-chart); }
+.hcbars i.hi { background: var(--pg-accent-soft); }
+.hcaxis { display: flex; justify-content: space-between; font-size: 13.5px; color: var(--pg-ink-2); }
+.hcard.red { background: var(--pg-warn); }
+.hcard.red > .hcbtn { background: var(--pg-warn-bg); }
+.hcard.red .hclab { color: var(--pg-warn-ink); font-size: 20px; font-weight: 700; letter-spacing: .05em; }
+.hcard.flagged { background: var(--pg-accent-ink); }
+.hcard.flagged .hclab { color: var(--pg-accent-pale); font-size: 18px; font-weight: 700; }
+.hcbody { background: var(--pg-panel); padding: 0 16px 16px; border-top: 1px solid var(--pg-line); }
 .hcbody[hidden] { display: none; }
-.hcnone { margin: 14px 0 0; font-size: 16px; color: var(--hink2); }
+.hcnone { margin: 14px 0 0; font-size: 16px; color: var(--pg-ink-2); }
 .hcnone[hidden] { display: none; }
 @media (max-width: 360px) { .hccv { font-size: 20px; } .hccells { column-gap: 8px; } .hcin { padding: 12px 12px 14px; } .hcline { font-size: 17px; } }
 
 /* Trip plan: your plan on top, then the planner's own controls and result */
 #hpage #p-trip .planbox { padding-top: 4px; }
-#hpage .plandays button.on, #hpage .plantrip button.on, #hpage .plandays .later.on { background: var(--horange); border-color: var(--horange); color: var(--hbg); }
-#hpage .plantrip button.on small { color: var(--hbg); }
-#hpage .btn:not(.ghost) { background: var(--horange); border-color: var(--horange); color: var(--hbg); font-family: var(--hhead); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+#hpage .plandays button.on, #hpage .plantrip button.on, #hpage .plandays .later.on { background: var(--pg-accent); border-color: var(--pg-accent); color: var(--pg-on-accent); }
+#hpage .plantrip button.on small { color: var(--pg-on-accent); }
+#hpage .btn:not(.ghost) { background: var(--pg-accent); border-color: var(--pg-accent); color: var(--pg-on-accent); font-family: var(--pg-head); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 #hpage #planGo { min-height: 52px; font-size: 19px; }
 .hyour { margin-bottom: 14px; }
-.hyour.made { background: var(--horange); }
-.hyour.made .hclab { color: #FF8A3D; }
-.hcbig { font: 700 26px/1.15 var(--hhead); letter-spacing: .03em; text-transform: uppercase; }
+.hyour.made { background: var(--pg-accent); }
+.hyour.made .hclab { color: var(--pg-accent-soft); }
+.hcbig { font: 700 26px/1.15 var(--pg-head); letter-spacing: .03em; text-transform: uppercase; }
 .hcrows { display: grid; gap: 6px; }
 .hcrow { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; font-size: 16px; line-height: 1.35; }
-.hcrow > span:first-child { color: var(--hink2); }
-.hcrow .flag { color: #FF8A8A; }
+.hcrow > span:first-child { color: var(--pg-ink-2); }
+.hcrow .flag { color: var(--pg-warn-ink); }
 
 /* the page's root color: near-black up to the status bar, as Home */
-html:has(> body > #hpage:not([hidden])) { background: #0A0B0C; }
+html:has(> body > #hpage:not([hidden])) { background: var(--pg-page); }

@@ -365,6 +365,14 @@ async def main():
         check("and_home_still_works", s["home"], s)
         check("no_page_errors_mistake", not errs, errs); await ctx.close()
 
+        # ---- 9. ready for themes (owner, Dec 12): every color of the pages, the bar, the Home button and the chat badge comes from the
+        # --pg-* tokens in one block of home.css, so a light or night theme only redefines them; no rule after that block has a raw color
+        css = urllib.request.urlopen(BASE + "home.css").read().decode()
+        sec = css[css.index("the section pages (pages.js"):] if "the section pages (pages.js" in css else ""
+        tok = re.search(r":root\s*\{([^}]*)\}", sec); rest = sec[sec.index("end of the pages’ tokens") if "end of the pages’ tokens" in sec else sec.index("end of the pages' tokens"):] if tok else ""
+        raw = [m.group(0)[:80] for m in re.finditer(r":[^;{}]*(?:#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\()[^;{}]*", re.sub(r"/\*.*?\*/", "", rest, flags=re.S))]
+        names = set(re.findall(r"--pg-[\w-]+", tok.group(1))) if tok else set()
+        check("the_new_css_takes_every_color_from_the_pg_tokens_no_raw_hex_after_them", tok and rest and not raw and {"--pg-page", "--pg-panel", "--pg-line", "--pg-ink", "--pg-ink-2", "--pg-ink-3", "--pg-accent", "--pg-accent-ink", "--pg-warn"} <= names, {"raw": raw, "tokens": sorted(names)})
         # ---- 9. the words: the currents refresh every hour now
         appjs = urllib.request.urlopen(BASE + "app.js").read().decode()
         check("the_currents_note_says_every_hour", "The app refreshes it every hour." in appjs and "refreshes it every 2 hours" not in appjs)
