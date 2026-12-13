@@ -276,10 +276,9 @@ def install():
         except Exception as e:
             code = getattr(e, "code", None)
             note(host, False, f"{type(e).__name__}: {e}", refused=refusal(code))
-            if code in (403, 429) or (isinstance(code, int) and code >= 500):   # (a timeout isn't: wind.py's slow chunks must not stop the rest)
-                try:
-                    with open(DEAD_FILE, "a") as f: f.write(host + "\n")   # refused or erring: skip it for the rest of the run
-                except OSError: pass
+            # An ERDDAP host that refuses is skipped for the rest of the run. Not the Weather Service or the CO-OPS model server: one
+            # 5xx there must not stop wind.py's and model_*.py's own retries. And never a timeout (wind.py's slow chunks).
+            if refusal(code) and host in ERDDAP_HOSTS: run_skip(host, e)
             raise
         note(host, True); return r
     urllib.request.urlopen = wrapped

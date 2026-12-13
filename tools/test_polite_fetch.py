@@ -317,5 +317,39 @@ v = hosts_now().get(polite.PFEG, {})
 check('... so the next refusal starts again at the shortest rest (20 min)', v.get('fails') == 1 and polite.mins(polite.parse(v['until']), t11 + dt.timedelta(hours=12)) == 20, v)
 check('every rest in the table is 60 min or less', max(polite.BACKOFF_MIN) <= 60, polite.BACKOFF_MIN)
 
+# ---- 12. finding 3: a 5xx from the Weather Service or the CO-OPS model server never skips that host for the rest of the run
+import types, wind
+def through_polite(fake, fn):
+    """Runs fn() with urllib's network replaced by `fake` and polite.install()'s wrapper on top (the scripts' own path)."""
+    real = urllib.request.urlopen; keep = polite._orig_urlopen
+    polite._orig_urlopen = None; urllib.request.urlopen = fake; polite.install()
+    try: return fn()
+    finally: urllib.request.urlopen = real; polite._orig_urlopen = keep
+answers = []
+def busy_then_ok(req, data=None, timeout=None, *a, **k):
+    answers.append(req.full_url)
+    if len(answers) == 1: raise urllib.error.HTTPError(req.full_url, 503, 'busy', {}, None)
+    return RawResp(b'<?xml version="1.0"?><dwml version="1.0"></dwml>')
+for f in (polite.LOG, polite.DEAD_FILE): open(f, 'w').close()
+real_time = wind.time; wind.time = types.SimpleNamespace(sleep=lambda s: None, time=time.time, monotonic=time.monotonic)
+got = through_polite(busy_then_ok, lambda: wind.fetch([(33.0, -118.0)]))
+wind.time = real_time
+check('wind.py: a 503 from the Weather Service, then its own retry gets the forecast', b'<dwml' in got and len(answers) == 2, answers)
+check('... and the host is not in the run\'s skip file', 'digital.weather.gov' not in open(polite.DEAD_FILE).read())
+answers.clear(); open(polite.DEAD_FILE, 'w').close()
+def call_twice(host):
+    out = []
+    for k in range(2):
+        try: out.append(urllib.request.urlopen(f'https://{host}/x?{k}', timeout=5).read())
+        except Exception as e: out.append(e)
+    return out
+r = through_polite(busy_then_ok, lambda: call_twice('opendap.co-ops.nos.noaa.gov'))
+check('the CO-OPS model server: after a 503 the next request still goes out', len(answers) == 2 and isinstance(r[1], bytes)
+      and 'opendap.co-ops.nos.noaa.gov' not in open(polite.DEAD_FILE).read(), (answers, r))
+answers.clear(); open(polite.DEAD_FILE, 'w').close()
+r = through_polite(busy_then_ok, lambda: call_twice(polite.PFEG))
+check('... while an ERDDAP host\'s 503 still skips it for the rest of the run (one request, not two)', len(answers) == 1
+      and polite.PFEG in open(polite.DEAD_FILE).read(), (answers, r))
+
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)
