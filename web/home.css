@@ -153,6 +153,15 @@ html[data-sd] body:has(> #hlog:not([hidden])) > #nightRed { display: none; }
 html[data-sd="nv"] #hpage .hcbody, html[data-sd="nv"] #hpage #p-trip > :not(#hpgYour),
 html[data-sd="nv"] body:has(> #home:not([hidden])) > :is(.card, #toast, #logForm, #fbForm), html[data-sd="nv"] body:has(> #hpage:not([hidden])) > :is(.card, #toast, #logForm, #fbForm),
 html[data-sd="nv"] body:has(> #hlog:not([hidden])) > :is(.card, #toast, #logForm, #fbForm), html[data-sd="nv"] #hlog img { filter: url(#sdnv); }   /* (#hlog img: a catch's photo) */
+/* Night vision, exactly (v0.34.0, PR #25): no pixel of Home, the pages or the Log book may carry blue, or green above the style's cap.
+   1. What a person typed can hold emoji, and a phone draws emoji in full color whatever the text color: a spot or fish name, a bait,
+      the search box, a message on the Groups tile. Those go through #sdnv too (its blue row is zero, its green an eighth of its red), so
+      their light is red whatever they hold. (The catch's detail rows drop emoji in logpage.js; the old boxes are filtered above.)
+   2. Subpixel (LCD) text smoothing, which desktop Chrome uses on some screens, gives each letter's edge separate red, green and blue
+      coverage, so red text on black leaves green fringes. Promoting the page to its own layer while Home or a page covers the map turns
+      it to plain smoothing, whose edge pixels are blends of the style's own colors (all inside the cap). Phones never smooth that way. */
+html[data-sd="nv"] #hlog :is(.hlt, .hlthead b, .hlogchip, #hlogQ), html[data-sd="nv"] #tiles [data-go="groups"] .htsub { filter: url(#sdnv); }
+html[data-sd="nv"] body:has(> :is(#home, #hpage, #hlog, #ports):not([hidden])) { will-change: transform; }
 /* the Log book page (logpage.css, v0.33.0) in the styles: its colors are the --pg-* tokens, so it follows the style by itself. Its states
    never rest on color alone: a picked filter chip has a tick (logpage.js), a heavier edge and weight; Filters with any on counts them
    and carries a bar; the tab in force is filled, cut at the corner and underlined */

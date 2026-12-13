@@ -127,9 +127,10 @@ def catch(i, sp, day, hour, spot, photo=False, sst=64.5, bait="Sardine"):
             "size": None, "bait": bait, "method": "Drift", "notes": "", "photo": "p000" if photo else None,
             "cond": {"live": True, "spot": {"n": spot[0], "nm": 0.3}, "depthFt": 40, "sst": {"f": sst}, "tide": {"rising": True, "since": "low", "sinceMin": 70, "ft": 1.8, "swing": 4.1, "station": "La Jolla"},
                      "sun": {"phase": "day", "txt": "2 h after sunrise"}, "moon": {"name": "Waxing gibbous", "lit": 70}}}
-LSPOTS = [("Pelican Shelf", 32.861, -117.402), ("Kelp Line North", 32.792, -117.318)]
+LSPOTS = [("Pelican Shelf", 32.861, -117.402), ("Kelp Line North", 32.792, -117.318), ("Rock Pile \U0001F41F", 32.705, -117.331)]   # (a name typed with an emoji)
 CATCHES = [catch(0, "Yellowtail", 9, 7, LSPOTS[0], photo=True), catch(1, "Calico bass", 9, 9, LSPOTS[0], bait="Plastic"), catch(2, "Bonito", 3, 8, LSPOTS[1], sst=66.1, bait="Feather"),
-           catch(3, "Calico bass", 3, 10, LSPOTS[1], sst=65.2), catch(4, "Sculpin", 1, 8, LSPOTS[1], sst=63.4)]
+           catch(3, "Calico bass", 3, 10, LSPOTS[1], sst=65.2), catch(4, "Sculpin", 1, 8, LSPOTS[1], sst=63.4),
+           catch(5, "Bonito", 8, 8, LSPOTS[2], sst=64.9, bait="Live squid \U0001F991\U0001F7E2")]   # emoji in what the user typed: drawn in color on a phone
 
 async def main():
     async with async_playwright() as p:
@@ -515,6 +516,22 @@ async def main():
                 await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#hbar [data-bar=log]', 900)
                 px = await pg.evaluate(NVPIX, b64(await pg.screenshot()))
                 check("nv: back_on_the_log_book_page_no_overlay_and_no_blue_or_green", px["bad"] == 0 and await pg.evaluate("getComputedStyle(document.querySelector('#nightRed')).display") == "none", px)
+                # what the user typed can hold emoji, which a phone draws in full color: a spot name and a bait on the page, a message on
+                # Home's Groups tile, a word in the search box. None of their light may be green or blue.
+                await tap(pg, '#hlogClear', 500)
+                await pg.evaluate("(() => { const h = [...document.querySelectorAll('#hlogList .hlthead')].find(x => /Rock Pile/.test(x.textContent)); h.scrollIntoView({ block: 'center' }); })()"); await pg.wait_for_timeout(400)
+                emo = await pg.evaluate("(() => { const h = [...document.querySelectorAll('#hlogList .hlthead')].find(x => /Rock Pile/.test(x.textContent)); return [h.textContent, h.closest('.hltrip').querySelector('.hlt small').textContent]; })()")
+                px = await pg.evaluate(NVPIX, b64(await pg.screenshot(path=f"{OUT}/nvpix-logbook-emoji.png")))
+                check("nv: log_book_emoji_in_a_spot_name_and_a_bait_show_no_blue_or_green", "\U0001F41F" in emo[0] and "\U0001F991" in emo[1] and px["bad"] == 0, [emo, px])
+                await pg.fill('#hlogQ', 'squid \U0001F991'); await pg.evaluate("document.querySelector('#hlog').scrollTop = 0"); await pg.wait_for_timeout(500)
+                px = await pg.evaluate(NVPIX, b64(await pg.screenshot(path=f"{OUT}/nvpix-logbook-search-emoji.png")))
+                check("nv: log_book_an_emoji_typed_in_the_search_box_shows_no_blue_or_green", px["bad"] == 0, px)
+                await pg.fill('#hlogQ', ''); await pg.wait_for_timeout(300)
+                await tap(pg, '#hbar [data-bar=home]', 600)
+                await pg.evaluate("document.querySelector('#tiles [data-go=groups] .htsub').textContent = 'Birds working \U0001F41F\U0001F7E2 3 h ago'"); await pg.wait_for_timeout(200)
+                px = await pg.evaluate(NVPIX, b64(await pg.screenshot(path=f"{OUT}/nvpix-home-emoji.png")))
+                check("nv: home_an_emoji_in_a_groups_message_on_its_tile_shows_no_blue_or_green", px["bad"] == 0, px)
+                await tap(pg, '#hbar [data-bar=log]', 900)
                 # Log a catch and Edit open the old form over the page: through the red filter
                 for sel, name in (("#hlogNew", "new"), ("#hlogList .hldet [data-act=edit]", "edit")):
                     if name == "edit":
