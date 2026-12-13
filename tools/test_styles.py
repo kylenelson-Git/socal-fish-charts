@@ -297,8 +297,12 @@ async def main():
         for frm in ("plan", "home"):
             if frm == "home": await tap(pg, '#hbar [data-bar=home]', 600)
             await pg.evaluate("(() => { const c = document.querySelector('#crewCard'); c.innerHTML = '<p>test</p>'; c.hidden = false; })()"); await pg.wait_for_timeout(600)
-            r = await pg.evaluate("[document.body.dataset.sec, getComputedStyle(document.querySelector('#nightRed')).display, document.querySelector('meta[name=theme-color]').content, document.querySelector('#home').hidden, !document.querySelector('#hpage') || document.querySelector('#hpage').hidden]")
-            check(f"nv: a_chat_card_opened_from_{frm}_shows_with_the_maps_red_overlay_and_theme_color", r == ["groups", "block", "#000000", True, True], r)
+            r = await pg.evaluate("[document.body.dataset.sec, getComputedStyle(document.querySelector('#nightRed')).display, document.querySelector('meta[name=theme-color]').content, document.querySelector('#home').hidden, !document.querySelector('#hpage') || document.querySelector('#hpage').hidden, getComputedStyle(document.querySelector('#crewCard')).filter]")
+            if frm == "home":   # Home steps aside to Groups on the map: the map's overlay and theme color
+                check("nv: a_chat_card_opened_from_home_shows_on_the_map_with_its_red_overlay_and_theme_color", r[:5] == ["groups", "block", "#000000", True, True], r)
+            else:   # cards show over a page by design: the page stays, no overlay, and the card goes through the red filter
+                px = await pixels("card-over-plan")
+                check("nv: a_chat_card_opened_over_a_page_goes_through_the_red_filter_no_overlay_no_blue_or_green", r[0] == "plan" and r[1] == "none" and r[2] == "#000000" and "url" in r[5] and px["bad"] == 0, [r, px])
             await pg.evaluate("document.querySelector('#crewCard').hidden = true"); await pg.wait_for_timeout(300)
             await tap(pg, '#brandHome', 500)
             if frm == "plan": await tap(pg, '#tiles [data-go=plan]', 700)
