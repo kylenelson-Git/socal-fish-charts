@@ -35,6 +35,7 @@ for g in K5: g['for'] = DP
 BY_RUN = sorted(K5, key=lambda g: nm(HARBOR, (g['lat'], g['lon'])))   # same water, no forecast, no strong break: the run decides
 TRI = (32.25, 32.50, -117.62, -117.20)   # the ground between the Coronado Islands, the 302 and the 371 (lat, lat, lon, lon)
 in_tri = lambda s: s and TRI[0] <= s['lat'] <= TRI[1] and TRI[2] <= s['lon'] <= TRI[3]
+TOWARD = ('Coronado Escarpment', 'Coronado Canyon', 'Coronado Islands (Islas Coronado)', 'The 302', 'The 371')   # the named places on the way to, or in, that ground (not The 182 or 9 Mile Bank, which are off to the west and north)
 # a strong break drawn into the pinned map: a north-south line, with the water west of it dT°F warmer over a strip w degrees wide
 NEAR302 = dict(lon=-117.56, lat0=32.29, lat1=32.47, dT=2.0, w=0.12)   # passes 1.5 nm east of The 302 and about 0.3 nm from The 371
 FARNW = dict(lon=-117.70, lat0=33.08, lat1=33.17, dT=2.0, w=0.12)     # the stretch v0.32.1 led with, 31 nm NW of Mission Bay, made strong; no bank within 3 nm
@@ -145,7 +146,7 @@ async def main():
         for port in ('Mission Bay', 'Point Loma'):
             for rng in ('30', '40'):
                 Q, tq = await plan(sd, 'Yellowfin tuna', rng, port); res[(port, rng)] = Q; L0 = lead(Q); tag = f"{port.split()[0].lower()}_{rng}"
-                check(f"pinned_day_yellowfin_from_{tag}_nm_leads_with_a_named_bank_not_a_break", L0 and not L0['brk'] and L0['n'] in ('Coronado Escarpment', 'Coronado Canyon', 'The 302', 'The 182', 'The 371', '9 Mile Bank (north end)', '9 Mile Bank (south end)'), (names(Q), Q and names(Q, 'all')[:6]))
+                check(f"pinned_day_yellowfin_from_{tag}_nm_leads_with_a_named_bank_not_a_break", L0 and not L0['brk'] and L0['n'] in TOWARD, (names(Q), Q and names(Q, 'all')[:6]))
                 check(f"pinned_day_{tag}_no_weak_break_is_offered_at_all", Q and not any(s['brk'] for s in Q['all']), Q and [(s['n'], s.get('str')) for s in Q['all'] if s['brk']])
         print('PINNED-DAY LEADS', json.dumps({f"{k[0]} {k[1]}": names(v) for k, v in res.items()}), flush=True)
         so = await page(land=None, water=None, patches=[sw('planBreaks')]); Qo, _ = await plan(so, 'Yellowfin tuna', '40', 'Mission Bay')
@@ -176,7 +177,8 @@ async def main():
         hw = await page(land=PL_TRIPS(('Wahoo', 9, 0)), water=74, chl=.1); W1, tw1 = await plan(hw, 'best', '40', 'Point Loma')
         check("with_9_wahoo_in_the_counts_and_74_degree_water_wahoo_lead_past_15_nm", W1 and W1['pick'] == 'Wahoo' and (W1.get('lead') or {}).get('kind') == 'prized' and W1['spots'], W1 and (W1['pick'], W1.get('lead'), names(W1)))
         check("the_wahoo_plan_has_its_how_to_line_and_the_general_limit", 'Troll fast, 12–16 knots, with wire leaders' in tw1 and 'CDFW has no wahoo rule of its own' in tw1 and not W1.get('with'), tw1[-700:])
-        check("no_wahoo_place_is_offered_inside_5_nm_of_the_mainland_or_over_shallow_water", W1 and all(s['nm'] >= 4 for s in W1['spots']), W1 and [(s['n'], round(s['nm'], 1)) for s in W1['spots']])
+        wl = [await hw.evaluate("([a, b]) => { const d = sfcT.plan.landDist(a, b); return d ? d.main : null; }", [s['lat'], s['lon']]) for s in (W1 or {}).get('spots', [])]
+        check("no_wahoo_place_is_offered_inside_5_nm_of_the_mainland", W1 and W1['spots'] and all(d is not None and d >= 5 for d in wl), W1 and [(s['n'], round(s['nm'], 1), d and round(d, 1)) for s, d in zip(W1['spots'], wl)])
         cw = await page(land=PL_TRIPS(('Wahoo', 9, 0)), water=64); W2, _w2 = await plan(cw, 'best', '40', 'Point Loma')
         check("with_the_counts_but_64_degree_water_wahoo_are_not_the_prized_lead_the_counts_alone_name_them", W2 and not W2.get('lead') and 'from today’s water' not in _w2, W2 and (W2['pick'], W2.get('lead')))
         fw = await page(land=PL_TRIPS(('Wahoo', 3, 0), ('Yellowfin tuna', 40, 0)), water=74); W3, _ = await plan(fw, 'best', '40', 'Point Loma')
