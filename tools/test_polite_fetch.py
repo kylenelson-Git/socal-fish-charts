@@ -489,6 +489,18 @@ check('5g. limit=None is main\'s code path (ThreadPoolExecutor(6)), and the limi
 # and downloaded again after its refresh window (a re-post under the same time). Off: no listing request at all (section 1h).
 check('6a. off by default: daily.yml sets "0", and the code reads anything but "1" as off', re.search(r'\n\s+SFC_POLITE_HOLDS: "0"', yml)
       and not polite.holds_on())
+w_side = Side('holds-word', fetch); tw = dt.datetime(2026, 12, 21, 0, 30, tzinfo=dt.timezone.utc); outs = {}
+for val in ('true', 'yes', '0', ''):
+    os.environ['SFC_POLITE_HOLDS'] = val; servers_at(tw, outage=False)
+    try: _, _, cw_, _, ow_ = w_side.build(tw)
+    finally: os.environ.pop('SFC_POLITE_HOLDS', None)
+    outs[val] = ('::warning::' in ow_ and 'SFC_POLITE_HOLDS' in ow_, any(a_ == ['look'] for _, _, _, a_ in cw_))
+check('6a2. SFC_POLITE_HOLDS other than "1", "0" or empty ("true", "yes"): off, with a ::warning:: that it was ignored; "0" and empty: no warning',
+      outs == {'true': (True, False), 'yes': (True, False), '0': (False, False), '': (False, False)}, outs)
+import inspect
+check('6a3. a listing request waits at most 40 s and never marks its host dead (polite.py has no skip file), as the README says',
+      inspect.signature(REAL_NEWEST).parameters['timeout'].default == 40 and 'DEAD' not in open(os.path.join(ROOT, 'pipeline', 'polite.py')).read()
+      and 'up to 40 s' in flat and 'up to 80 s' in flat)
 h_side = Side('holds', fetch, holds=True); t6 = dt.datetime(2026, 12, 22, 0, 30, tzinfo=dt.timezone.utc)
 servers_at(t6, outage=False); h_side.build(t6)
 again, first_hold = {}, None

@@ -325,6 +325,7 @@ def main():
             print(name, report[name])
     else:
         force = os.environ.get("SFC_FORCE_OSTIA") == "1"   # a manual test: build a chart from OSTIA
+        if polite.holds_warning(): print(polite.holds_warning())
         news = newest_times() if polite.holds_on() and not force else {}   # (off by default: no listing request)
         for g in GRID:
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed

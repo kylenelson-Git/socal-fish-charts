@@ -461,6 +461,9 @@ less than its refresh window ago (3 h for the sharp map, 6 h for the water color
 in/status.json's `good`, so it keeps no state of its own). A newly posted day is still downloaded on the next build, and the buoys
 are downloaded every build either way. With "0" none of that code runs and no listing request is made. The trade-off, for Kyle to
 decide:
+- only exactly "1" turns it on; any other value but "0" or empty (say "true") leaves it off and prints a `::warning::`;
+- each listing request can wait up to 40 s and never marks its host dead (a slow listing is just "nothing known": every map is
+  downloaded as usual), so on a bad day the two listings can cost up to 80 s of fetch.py's 900 s;
 - it saves about 126 requests a day (coastwatch.noaa.gov 163 to 54, coastwatch.pfeg.noaa.gov 338 to 321, counted as above);
 - a day NOAA re-posts under the same date with more satellite passes reaches the app up to 3 hours later for the sharp
   temperature map, up to 6 hours later for the water color maps and up to 12 hours later for MUR, because the listing gives only

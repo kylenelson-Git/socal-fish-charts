@@ -96,6 +96,10 @@ def install():
 
 # ---------- optional, off by default: SFC_POLITE_HOLDS=1 ----------
 holds_on = lambda: os.environ.get("SFC_POLITE_HOLDS", "0") == "1"
+def holds_warning():
+    """A ::warning:: line when SFC_POLITE_HOLDS is set to anything but "1", "0" or empty ("true", "yes": off, not on), else ""."""
+    v = os.environ.get("SFC_POLITE_HOLDS", "")
+    return "" if v in ("", "0", "1") else (f"::warning::SFC_POLITE_HOLDS={v!r} was ignored: only \"1\" turns the holds on, so they are off")
 # fetch.py's once-a-day maps: dataset id, the host whose listing is asked, and the refresh window in minutes (a held copy is
 # downloaded again after this long even when the listing shows nothing newer: a day NOAA re-posts under the same time).
 HOLD_REFRESH_MIN = {
