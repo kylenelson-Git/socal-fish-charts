@@ -271,7 +271,7 @@ p = subprocess.run(['bash', '-n', sh_path], capture_output=True, text=True)
 check('bash -n tools/minify_web.sh passes', p.returncode == 0, p.stderr)
 
 # daily.yml's inline minify step and tools/minify_web.sh (used by run_gate.py --minified) must not drift apart
-SEVEN = {'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js'}
+SEVEN = {'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js'}   # v0.31.0: pages.js, checked like home.js (not minified)
 FIVE = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js']
 
 
@@ -294,7 +294,7 @@ ey, es = esbuild_lines(mini), esbuild_lines(sh)
 check('minify: the same two esbuild commands in daily.yml and minify_web.sh (version pin, flags, files)', len(ey) == 2 and ey == es and ey[0][0] == ['esbuild@0.25.0'], (ey, es))
 check('minify: the JS command takes exactly the five files, the other takes app.css',
       ey and ey[0][1] == sorted(FIVE) and ey[1][1] == ['app.css'] and '--minify-whitespace' in ' '.join(ey[0][2]) and '--minify-syntax' in ' '.join(ey[0][2]), ey)
-check('minify: both check the same seven files with node --check', check_list(mini) == SEVEN == check_list(sh), (check_list(mini), check_list(sh)))
+check('minify: both check the same eight files with node --check', check_list(mini) == SEVEN == check_list(sh), (check_list(mini), check_list(sh)))
 check('minify: neither minifies home.js or sw.js', not any({'home.js', 'sw.js'} & set(e[1]) for e in ey + es), (ey, es))
 for what, text in (('daily.yml', mini), ('minify_web.sh', sh)):
     check(f'minify: {what} copies back only after every output parses and is not empty',

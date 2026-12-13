@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.29.1';
+const VERSION = '0.31.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -11,6 +11,10 @@ const CFG = {
                                   // hidden to <section id="home"> in index.html (else Home shows for a moment until this file runs)
   homeTiles: { groups: true, plan: true, log: true },   // each section's tile on Home (Bennett's rule): false hides one that breaks, and its address opens Home
   homeSmart: { planOrder: true, chatFirst: true, tileNews: true },   // Plan in trip order with jump buttons; one tap to the chat when in one group; what the Groups and Plan tiles say. false = the plain way
+  // the sections as their own pages in the Home look (spec: Section dashboards: the requirement; pages.js), each piece its own
+  // switch (Bennett's rule): frame = the bottom bar on Home and the pages, and the map's Home button and chat bubble; plan = Plan
+  // as a page of cards; trip = the Trip plan tab as a page (needs plan). false = that piece exactly as in v0.29.1.
+  pages: { frame: true, plan: true, trip: true },
   anchorWatch: false,             // the anchor watch is built (v0.8.4) but on hold: a web page can't sound it with the phone locked. true brings it back
   // Web3Forms access key for the 💬 feedback form (free form-to-email service; the key is public by design and only
   // routes messages to the developer's inbox). Empty = Send opens the phone's share menu instead.
@@ -724,7 +728,7 @@ function fetchDepth(ll, coarse) {   // coarse (v0.18.4): for a catch or the boat
 }
 const ftText = ft => ft == null ? '—' : ft <= 0 ? 'land or dry' : `${Math.round(ft)} ft · ${(ft / 6).toFixed(ft < 60 ? 1 : 0)} fm`;
 
-// ---------- surface current from NOAA/Scripps HF radar (data/currents.json, rebuilt every 2 hours) ----------
+// ---------- surface current from NOAA/Scripps HF radar (data/currents.json, rebuilt every hour) ----------
 // "now" = newest 3 hours; "day" = 25-hour average. Uphill = up the coast toward LA (about 330°T), downhill = toward Mexico.
 let C = null;
 function setCurrents(c) {
@@ -998,7 +1002,7 @@ async function loadCurrents() {
   try { const c = await fetch('data/currents.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); setCurrents(c); }
   catch (e) { return; }
   $('#curBox').hidden = false; $('#curLayers').hidden = false;
-  $('#curNote').textContent = `Measured by NOAA/Scripps HF radar, newest reading ${curWhen()}. The app refreshes it every 2 hours. Uphill means flowing up the coast toward LA (about ${C.uphill}°T); downhill means toward Mexico.`
+  $('#curNote').textContent = `Measured by NOAA/Scripps HF radar, newest reading ${curWhen()}. The app refreshes it every hour. Uphill means flowing up the coast toward LA (about ${C.uphill}°T); downhill means toward Mexico.`
     + (curModel() ? ` Out past the radar's reach (Cortes, Tanner and the far side of the islands) hollow arrows show NOAA's ocean model instead. ${modelNote('now')}` : '');
   try { setFc(await fetch('data/curfc.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null)); } catch (e) { /* no forecast this time: the readings stand alone */ }
   const had = map.hasLayer(curL); apply(); if (had) curL.redraw();
@@ -2076,7 +2080,7 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.29.1', ['🔔 A notification tapped while Home is open now opens its chat or hot bite where you can see it, and the chat counts as read only once it shows. A shared link opened from a message has Home one step back.', '🌡️ Home’s picture says the same day for the temperatures as the top of the map (orange when they’re older than yesterday), and a scale on it shows what its colors span, fit the same way as the Temps map’s.', '💬 Settings › Code groups › Newest message on Home: turn off the message’s words on the Groups tile (it then says who and when only).', '🛟 If today’s data doesn’t load, Home says so and has Try again; the map still works.', '🧭 Plan has a Trip plan tab now: the planner moved there from Today.', '📱 On iPhones the strip under Home is dark now, not white.', '🦑 The bait report opens as a card you can read.', '🗓️ The trip planner states the conditions, with plain flags where they pass a limit.']],
+  const NEWS = [['0.31.0', ['🧭 Plan opens as its own page now, in the Home look: a card for each part of the day (wind, waves and water, the 48-hour forecast, tides, current, live bait, fish counts, offline). Tap a card for its details.', '🗓️ Trip plan is a page of its own, with your plan at the top once you make one.', '⬇️ A bar along the bottom of Home and Plan takes you Home, to the map, Plan, Log book or Groups in one tap.', '🏠 On the map, the Home button says Home, and a chat bubble shows when your groups have new messages.', '🌊 Currents now refresh every hour.']], ['0.29.1', ['🔔 A notification tapped while Home is open now opens its chat or hot bite where you can see it, and the chat counts as read only once it shows. A shared link opened from a message has Home one step back.', '🌡️ Home’s picture says the same day for the temperatures as the top of the map (orange when they’re older than yesterday), and a scale on it shows what its colors span, fit the same way as the Temps map’s.', '💬 Settings › Code groups › Newest message on Home: turn off the message’s words on the Groups tile (it then says who and when only).', '🛟 If today’s data doesn’t load, Home says so and has Try again; the map still works.', '🧭 Plan has a Trip plan tab now: the planner moved there from Today.', '📱 On iPhones the strip under Home is dark now, not white.', '🦑 The bait report opens as a card you can read.', '🗓️ The trip planner states the conditions, with plain flags where they pass a limit.']],
     ['0.29.0', ['🏠 Home: the app opens to Home now, with today’s water temperatures around your port, any marine warning, and the wind, waves, water and current just outside the harbor. Tap Map for the full map, or Groups, Plan, Log book or Settings.', '🗂️ The tabs at the bottom moved: Layers has its own button on the right of the map, Today and Spots are in Plan, and Mine and Log are in Log book. The SD mark at the top left takes you back Home.', '👥 Groups shows the newest message on its tile; in one group, one tap opens its chat, and in several each has its own Chat button.', '🧭 Plan runs in the order you plan a trip, with jump buttons at the top (Now, Wind, Tides, Best bet and more). Its tile shows the next tide and tomorrow morning’s wind and seas.']],
     ['0.28.0', ['🟧 The name has its new look: an orange bar and SD in the top bar (the full name on wider screens), and a new SD icon for your Home Screen. An icon already on your Home Screen keeps its old picture; new installs get the new one.']],
     ['0.27.0', ['🏷️ New name: Saltwater Dashboard. Same app, same address: your spots, catches and settings are all still here.']],
@@ -3772,6 +3776,11 @@ function baitWhen(b) {
   const age = Date.now() - t; return `${age > 18 * 3600e3 ? fmtStamp.format(t) : fmtClock.format(t)}${age > 48 * 3600e3 ? ' (old report: call first)' : ''}`;
 }
 const baitFor = port => BAIT && port ? (BAIT.barges || []).find(b => b.port === port.n) || null : null;
+// Plan's Live bait card (pages.js): this harbor's barge, its bait in the report's words, and when it was posted; null = no report loaded
+function baitHead() {
+  if (!BAIT) return null; const b = baitFor(SP && SP.ports[S.port]); if (!b) return { none: true };
+  const t = b.asofIso ? Date.parse(b.asofIso) : NaN; return { name: b.name, txt: baitTxt(b), when: baitWhen(b), at: Number.isFinite(t) ? t : null };
+}
 function renderBait() {
   const box = $('#baitBox'); if (!BAIT || !(BAIT.barges || []).length) { box.hidden = true; return; }
   const port = SP.ports[S.port], here = baitFor(port), rest = BAIT.barges.filter(b => b !== here);
@@ -3818,7 +3827,7 @@ function baitOpen(b) {
   el.hidden = false; el.scrollTop = 0;
   el.querySelector('[data-bx]').onclick = baitClose;
   el.querySelector('[data-bgo]').onclick = () => { baitClose(); startNav([b.lat, b.lon], b.name); };
-  el.querySelector('[data-ball]').onclick = () => { baitClose(); baitAll = true; renderBait(); tab('today'); sheet(true);
+  el.querySelector('[data-ball]').onclick = () => { baitClose(); baitAll = true; renderBait(); tab('today'); sheet(true); homeHook('reveal', 'baitBox');   // (Plan as a page: its bait card opens)
     const see = () => { const x = $('#baitBox'); if (x && !x.hidden) x.scrollIntoView({ block: 'start' }); }; see(); setTimeout(see, 120); setTimeout(see, 450); };
 }
 
@@ -3915,6 +3924,14 @@ function landOpen(pid, day) {
   el.querySelector('[data-lx]').onclick = () => { el.hidden = true; landPort = null; };
   el.querySelector('#ldDays').onclick = e => { const b = e.target.closest('[data-d]'); if (b) landOpen(pid, b.dataset.d); };
   const sel = el.querySelector('#ldPort'); if (sel) sel.onchange = () => { const q = LAND.ports.find(x => x.id === sel.value); if (q) map.panTo([q.lat, q.lon]); landOpen(sel.value); };
+}
+// Plan's Fish counts card (pages.js): the nearest landing's latest day, its boats and its headline catch; null = no counts loaded
+function landHead() {
+  if (!LAND || !LAND.trips.length) return null; if (S.counts === false) return { off: true };
+  const near = landNear(SP && SP.ports[S.port]); if (!near) return { none: true };
+  const days = landDays(near.id); if (!days.length) return { none: true };
+  const s = landSum(landPortTrips(near.id, days[0])), top = landOrder(s.f)[0];
+  return { n: near.n, day: landDayName(days[0]), boats: s.boats, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null };
 }
 function landNear(port) {   // the landings' harbor for the app's home port, if there's one within 15 km (Point Loma's is in the bay, 6 nm in)
   if (!LAND || !port) return null; let b = null;
@@ -6614,7 +6631,7 @@ function refreshAll() {
     fbFlush(); tidePrefetch(); crewPoll(true);
     if (newApp) { toast('Getting the newest version of the app…', 6000); return; }   // it reloads itself when ready
     const built = D ? fmtClock.format(new Date(D.built.replace('Z', ':00Z'))) : '', cur = curWhen();
-    toast(`${fresh ? 'Updated ✓ New temps' : 'Up to date ✓ Temps'} from the ${built} update${fresh ? '' : ' (new ones about every 2 hours)'}`
+    toast(`${fresh ? 'Updated ✓ New temps' : 'Up to date ✓ Temps'} from the ${built} update${fresh ? '' : ' (new ones about every hour)'}`
       + `${cur ? `, currents as of ${cur}` : ''}. Warnings, forecasts and wind checked just now.`, 7000);
   })().catch(() => toast('Couldn’t refresh everything. Try again in a minute.', 4000)).finally(() => { refreshing = null; btns.forEach(b => b.classList.remove('spin')); });
   return refreshing;
@@ -6804,7 +6821,7 @@ apply(); load();
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
     harborAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
-    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, refreshData, fitRange, tempsDay, tempsLabel, lab, chartAgeH, planInit, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
+    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, refreshData, fitRange, tempsDay, tempsLabel, lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; } });

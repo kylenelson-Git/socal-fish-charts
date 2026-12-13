@@ -3,7 +3,8 @@
    A group's posts (spots and hot-bite reports) and its members' names are encrypted on the phone with a key that lives only in
    the group's invite link, in the part after "#", which browsers never send to any server. So this server stores scrambled data
    it cannot read. What it does know: a group's random id; a hash of the group's invite token and of each member's own access
-   token (both made on phones from random values, useless for decrypting); which member leads the group; the day each member's
+   token (both made on phones from random values, useless for decrypting); which member leads the group; whether it's a pair (a group that only ever holds two, for a friendship: only that, no names
+   or words); the day each member's
    phone last checked the group (so a leader who's gone can be replaced); when each post was made and how big it is. Posts expire
    after 30 days. Nothing here logs who connects; the only use of an address is a daily, hashed
    counter that limits how many new groups one address can make.
@@ -13,13 +14,23 @@
    stopping, leaving or being removed drops it at once. So while someone shares, the server knows that they're sharing and when
    they last sent, nothing more.
 
+   A pair is a group made with max: 2 that never holds more than two members (a friendship between two phones). Its link takes one
+   friend: a third phone's join answers 409 { error: "used" }, and a member repeating their own join is fine, as in any group.
+   If nobody joins in 14 days the pair is deleted (a join then answers 410 { error: "expired" }; the daily sweep does it too).
+   When either member leaves, or the leader removes the other, the whole pair is deleted at once: members, posts, chat, positions
+   and push addresses. What's left is a tombstone: the time it ended and the hashes of the two phones' member tokens, nothing else
+   (no names, words or addresses), so those two phones get 410 { error: "ended" } and can tell an ended friendship from a server
+   fault; anyone else gets 401 { error: "not allowed" }, as for a group that never existed. A pair that lapses unanswered leaves the
+   same tombstone for its maker. The sweep deletes a tombstone 30 days after the end. GET .../posts
+   and GET .../members say { max: 2 } for a pair, and nothing for other groups. Everything else works as in any group.
+
    Each phone that joins gets its own member token, so the leader (whoever made the group) can remove one phone: its token stops
    working, and the invite is replaced so the old link can't get it back in. The new invite secret is kept here scrambled with the
    group key, so the members' phones can pick up the new link. Groups made before members existed keep working with the invite
    token alone until someone takes the lead.
 
    GET    /v1/health
-   POST   /v1/crews                           { id, auth, mtok?, name? }   auth: SHA-256 hex of the invite token; mtok: of the
+   POST   /v1/crews                           { id, auth, mtok?, name?, max? }   max: only 2, a pair (below); auth: SHA-256 hex of the invite token; mtok: of the
                                               maker's member token (the maker leads the group); name: { ct, iv }, scrambled
    POST   /v1/crews/:id/join                  { mtok, name }   Authorization: Bearer <invite token>     -> { mid, lead }
    GET    /v1/crews/:id/posts?since=ms        Authorization: Bearer <member token> (or the invite token, in an old group nobody
@@ -63,6 +74,7 @@ const CHAT_PER_MEMBER = 30, BITES_PER_MEMBER = 10, PUSH_DAY_MAX = 3000, SUBS_PER
 // requests a run). A push the phone can't get within its TTL is dropped by the push service; one still waiting here after 6 hours too
 const PUSH_BATCH = 6, PUSH_CT_MAX = 3000, PUSH_STALE_MS = 6 * 3600e3, PUSH_TTL = { chat: 12 * 3600, bite: 6 * 3600 };
 const VAPID_SUB = 'https://kylenelson-git.github.io/socal-fish-charts/';   // who the push services can contact about these pushes
+const PAIR_DAYS = 14, ENDED_DAYS = 30;   // a pair (a group of two) nobody joined in this long is deleted; an ended pair's tombstone is kept this long
 const DAY = 864e5, LEAD_AWAY_DAYS = 14;   // a leader whose phone hasn't checked the group in this long can be replaced by a member
 const LIVE_MS = 20 * 60000, LIVE_EVERY_MS = 10000;   // a shared position is forgotten 20 minutes after it was sent; one per member per 10 s at most
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
@@ -87,9 +99,9 @@ export default {
     const url = new URL(req.url), parts = url.pathname.split('/').filter(Boolean);
     try {
       if (parts[0] !== 'v1') return json({ error: 'not found' }, 404);
-      if (parts[1] === 'health' && parts.length === 2) {   // v5: with the last two days' push answers by service and status (counts only), so a failing push service shows
+      if (parts[1] === 'health' && parts.length === 2) {   // v6 (pairs, below; a phone checks this before it makes or accepts a friend link); v5: with the last two days' push answers by service and status (counts only), so a failing push service shows
         let push = null; if (env.KEYS) try { push = await (await env.KEYS.get(env.KEYS.idFromName('vapid')).fetch('https://keys/stats')).json(); } catch (e) { push = null; }
-        return json({ ok: true, v: 5, push });
+        return json({ ok: true, v: 6, push });   // v6: pairs (max: 2) and their 'ended' answer
       }
       if (parts[1] === 'push' && parts[2] === 'key' && parts.length === 3) {   // the public half of the server's push key
         if (req.method !== 'GET' || !env.KEYS) return json({ error: 'not found' }, 404);
@@ -102,8 +114,9 @@ export default {
         const gate = env.GATE.get(env.GATE.idFromName(await sha256hex(`${ip}|${day}|${env.SALT || 'sfc-gate'}`)));
         if (!(await (await gate.fetch('https://gate/hit', { method: 'POST' })).json()).ok) return json({ error: 'too many new crews today' }, 429);
         const b = await req.json().catch(() => null);
-        if (!b || !ID.test(b.id || '') || !HEX64.test(b.auth || '') || (b.mtok != null && (!HEX64.test(b.mtok) || !box(b.name)))) return json({ error: 'bad crew' }, 400);
-        return env.CREW.get(env.CREW.idFromName(b.id)).fetch('https://crew/create', { method: 'POST', body: JSON.stringify({ auth: b.auth, mtok: b.mtok || null, name: b.mtok ? b.name : null }) });
+        if (!b || !ID.test(b.id || '') || !HEX64.test(b.auth || '') || (b.mtok != null && (!HEX64.test(b.mtok) || !box(b.name)))
+          || ('max' in b && (b.max !== 2 || !b.mtok))) return json({ error: 'bad crew' }, 400);   // max: only 2 (a pair), and a pair has its maker from the start
+        return env.CREW.get(env.CREW.idFromName(b.id)).fetch('https://crew/create', { method: 'POST', body: JSON.stringify({ auth: b.auth, mtok: b.mtok || null, name: b.mtok ? b.name : null, ...(b.max === 2 ? { max: 2 } : {}) }) });
       }
       const id = parts[2], tok = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
       if (!ID.test(id || '') || !ROUTES.has(parts[3]) || parts.length > 6) return json({ error: 'not found' }, 404);
@@ -142,10 +155,15 @@ export class Crew {
       if (!b.mtok) { await this.s.put('meta', { auth: b.auth, created: t, n: 0 }); return json({ ok: true }, 201); }   // the old kind
       const mid = rid();
       await this.s.setAlarm(t + DAY);
-      await this.s.put({ meta: { auth: b.auth, created: t, n: 0, v: 2, lead: mid, mn: 1, rev: 1 }, ['m:' + mid]: { mid, h: b.mtok, ts: t, name: b.name }, ['h:' + b.mtok]: mid });
+      await this.s.put({ meta: { auth: b.auth, created: t, n: 0, v: 2, lead: mid, mn: 1, rev: 1, ...(b.max === 2 ? { max: 2 } : {}) }, ['m:' + mid]: { mid, h: b.mtok, ts: t, name: b.name }, ['h:' + b.mtok]: mid });
       return json({ ok: true, mid }, 201);
     }
     if (!meta) return json({ error: 'not allowed' }, 401);
+    if (meta.ended) {   // an ended pair: its two phones hear "ended" for 30 days; anyone else, as for a group that never existed
+      if (t - meta.ended >= ENDED_DAYS * DAY) { await this.s.deleteAll(); return json({ error: 'not allowed' }, 401); }
+      const a = req.headers.get('X-Auth') || '';
+      return HEX64.test(a) && (meta.hs || []).includes(a) ? json({ error: 'ended' }, 410) : json({ error: 'not allowed' }, 401);
+    }
     if (!(await this.s.getAlarm())) await this.s.setAlarm(t + DAY);   // v0.18.4: the daily sweep (alarm, below), for groups made before it
     const auth = req.headers.get('X-Auth') || '', me = HEX64.test(auth) ? (await this.s.get('h:' + auth)) || null : null;
     const invite = !!auth && auth === meta.auth, lead = !!me && meta.lead === me, rev = meta.rev || 0;
@@ -153,10 +171,12 @@ export class Crew {
     const open = !meta.lead && meta.v !== 2;   // an old group nobody leads: its invite token still reads and posts
     const body = () => req.json().catch(() => null);
     if (path[0] === 'join' && path.length === 1 && M === 'POST') {
+      if (this.lapsed(t, meta)) { await this.end(t); return json({ error: 'expired' }, 410); }   // a pair nobody joined in 14 days
       if (me) return json({ mid: me, lead });
       if (!invite) return json({ error: 'not allowed' }, 401);
       const b = await body(); if (!b || !HEX64.test(b.mtok || '') || !box(b.name)) return json({ error: 'bad member' }, 400);
       const had = await this.s.get('h:' + b.mtok); if (had) return json({ mid: had, lead: meta.lead === had });   // a retry
+      if (meta.max && (meta.mn || 0) >= meta.max) return json({ error: 'used' }, 409);   // a pair has its two
       if ((meta.mn || 0) >= MAX_MEMBERS) return json({ error: 'the group is full' }, 409);
       const mid = rid();
       await this.s.put({ ['m:' + mid]: { mid, h: b.mtok, ts: t, name: b.name }, ['h:' + b.mtok]: mid, meta: { ...meta, mn: (meta.mn || 0) + 1, rev: rev + 1 } });
@@ -167,7 +187,7 @@ export class Crew {
       if (path.length === 1 && M === 'GET') {
         const since = Math.max(0, +url.searchParams.get('since') || 0, t - POST_DAYS * 864e5);
         const m = await this.s.list({ prefix: 'p:', start: key(since + 1), limit: 200 });
-        return json({ now: t, posts: [...m.values()].map(({ id, ts, ct, iv, from }) => ({ id, ts, ct, iv, ...(from ? { m: from } : {}) })), lead: meta.lead || null, me, rev, inv: meta.inv || null, live: this.liveNow(t).size, cl: meta.cl || null });
+        return json({ now: t, posts: [...m.values()].map(({ id, ts, ct, iv, from }) => ({ id, ts, ct, iv, ...(from ? { m: from } : {}) })), lead: meta.lead || null, me, rev, inv: meta.inv || null, live: this.liveNow(t).size, cl: meta.cl || null, ...(meta.max ? { max: meta.max } : {}) });
       }
       if (path.length === 1 && M === 'POST') {
         const b = await body();
@@ -242,9 +262,10 @@ export class Crew {
     if (path[0] === 'members') {
       if (path.length === 1 && M === 'GET') {
         const m = [...(await this.s.list({ prefix: 'm:' })).values()].sort((a, b) => a.ts - b.ts), L = m.find(x => x.mid === meta.lead);
-        return json({ me, lead: meta.lead || null, rev, leadAway: !!meta.lead && (!L || t - (L.seen || L.ts) >= LEAD_AWAY_DAYS * DAY), members: m.map(({ mid, ts, name }) => ({ mid, ts, name })) });
+        return json({ me, lead: meta.lead || null, rev, leadAway: !!meta.lead && (!L || t - (L.seen || L.ts) >= LEAD_AWAY_DAYS * DAY), members: m.map(({ mid, ts, name }) => ({ mid, ts, name })), ...(meta.max ? { max: meta.max } : {}) });
       }
       if (path.length === 2 && path[1] === 'me' && M === 'DELETE') {   // leave
+        if (meta.max) { await this.end(t); return json({ ok: true, lead: null }); }   // a pair ends for both
         await this.s.delete(['m:' + me, 'h:' + auth]); await this.dropSubs(me); this.live.delete(me);
         const m = { ...meta, mn: Math.max(0, (meta.mn || 1) - 1), rev: rev + 1 };
         if (lead) { const rest = [...(await this.s.list({ prefix: 'm:' })).values()].sort((a, b) => a.ts - b.ts); m.lead = rest.length ? rest[0].mid : null; if (!m.lead) m.v = 2; }
@@ -258,6 +279,7 @@ export class Crew {
         if (!lead) return json({ error: 'only the leader can' }, 403);
         const them = await this.s.get('m:' + path[1]); if (!them || them.mid === me) return json({ error: 'no such member' }, 404);
         if (path[2] === 'lead') { await this.s.put('meta', { ...meta, lead: them.mid, rev: rev + 1 }); return json({ ok: true, lead: them.mid }); }
+        if (meta.max) { await this.end(t); return json({ ok: true }); }   // a pair ends for both (no new invite: there's no one to send it to)
         const b = await body(); if (!b || !HEX64.test(b.auth || '') || b.auth === meta.auth || !box(b.inv)) return json({ error: 'a new invite is needed' }, 400);
         await this.s.delete(['m:' + them.mid, 'h:' + them.h]); await this.dropSubs(them.mid); this.live.delete(them.mid);
         await this.s.put('meta', { ...meta, auth: b.auth, inv: b.inv, mn: Math.max(0, (meta.mn || 1) - 1), rev: rev + 1 });
@@ -293,6 +315,9 @@ export class Crew {
     const t = now();
     const job = await this.locked(async () => {
       const meta = await this.s.get('meta'); if (!meta) return null;
+      if (meta.ended) { if (t - meta.ended >= ENDED_DAYS * DAY) await this.s.deleteAll(); else await this.s.setAlarm(meta.ended + ENDED_DAYS * DAY); return null; }   // a tombstone's own sweep
+      if (this.lapsed(t, meta)) { await this.end(t); return null; }
+      if (meta.max && (meta.mn || 0) < meta.max) await this.s.setAlarm(t + DAY);   // an unanswered pair looks again tomorrow, whether or not it has posts
       await this.trim(t, meta, true); await this.trimChat(t, meta, true); await this.s.put('meta', meta);
       return this.pushJob(t);
     });
@@ -301,10 +326,16 @@ export class Crew {
       await this.locked(() => this.pushDone(job, res || [], now()));
     }
     await this.locked(async () => {
-      if (!(await this.s.get('meta'))) return;
+      const m2 = await this.s.get('meta'); if (!m2 || m2.ended) return;
       if ((await this.s.list({ prefix: 'q:', limit: 1 })).size) { await this.s.setAlarm(now() + 1000); return; }
       if ((await this.s.list({ prefix: 'p:', limit: 1 })).size || (await this.s.list({ prefix: 'c:', limit: 1 })).size) await this.s.setAlarm(t + DAY);
     });
+  }
+  lapsed(t, meta) { return !!meta.max && (meta.mn || 0) < meta.max && t - meta.created >= PAIR_DAYS * DAY; }   // a pair still waiting for its second member
+  async wipe() { await this.s.deleteAll(); this.live.clear(); }
+  async end(t) {   // a pair that ends: everything goes but a tombstone (when it ended, and its phones' token hashes), deleted 30 days on
+    const hs = [...(await this.s.list({ prefix: 'h:' })).keys()].map(k => k.slice(2)).filter(h => HEX64.test(h)).slice(0, 2);
+    await this.wipe(); await this.s.put('meta', { ended: t, hs }); await this.s.setAlarm(t + ENDED_DAYS * DAY);
   }
   async trimChat(t, meta, sweep) {   // chat past 14 days goes, and the oldest past 2,000
     const old = [...(await this.s.list({ prefix: 'c:', end: ckey(t - CHAT_DAYS * DAY) })).entries()];
@@ -361,6 +392,7 @@ export class Crew {
     return out;
   }
   async pushDone(job, res, t) {
+    const meta = await this.s.get('meta'); if (!meta || meta.ended) return;   // the pair ended (or the group went) while these were out: write nothing back beside the tombstone
     const again = new Map(), stat = {};
     for (const [k, st, e] of res) {
       const svc = pushService(e); stat[svc] = stat[svc] || {}; stat[svc][st] = (stat[svc][st] || 0) + 1;

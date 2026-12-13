@@ -186,7 +186,7 @@ print('app.js', rd('app.js')[:30].replace(chr(10), ' '), 'ok', ok); sys.exit(0 i
 
 def mini_min(test):
     d = mini({'gate': ['test_min.py']}, {'test_min.py': test})
-    for n in ('app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js'):
+    for n in ('app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js'):
         open(os.path.join(d, 'web', n), 'w').write('// a comment\nvar x = 1;\n')
     open(os.path.join(d, 'web', 'app.css'), 'w').write('/* a comment */\nbody { margin: 0 }\n')
     open(os.path.join(d, 'web', 'index.html'), 'w').write('<!doctype html><title>mini</title>\n// a comment\n')
@@ -214,7 +214,7 @@ try:
     rc, out = run(d, '--minified')
     check('--minified with a file that does not parse: SETUP FAILED, exit 2', rc == 2 and 'SETUP FAILED' in out and 'GATE SUMMARY' not in out, out)
     stray = tempfile.mkdtemp(prefix='scb-min-'); made.append(stray)   # someone's shell, or an outer run: plain files in a leftover variable
-    for n in ('app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js'):
+    for n in ('app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js'):
         open(os.path.join(stray, n), 'w').write('// a comment\nvar x = 1;\n')
     open(os.path.join(stray, 'app.css'), 'w').write('/* a comment */\nbody { margin: 0 }\n')
     rc, out = run(mini_min(SEES_MIN), '--minified', extra_env={'SCB_GATE_MINDIR': stray})

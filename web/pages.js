@@ -1,0 +1,306 @@
+/* The section pages (spec: "Section dashboards: the requirement", Kyle Dec 12; v0.31.0, slice 1). Plan, and later Log book, Groups
+   and Settings, open as full pages in the Home look (Round 8 board D), made of cards a thumb can tap; each card shows today's
+   numbers and opens, in place, the detail the app already has (the same boxes, moved, never changed). A bar along the bottom of
+   Home and the pages (board A) moves between sections; the map keeps its own look, with a Home button and a chat bubble in its top bar.
+   Its own piece (Bennett's rule): home.js starts it (window.sfcPagesStart) and asks it to draw a section; each part has its own
+   switch in app.js (CFG.pages: frame, plan, trip), and a part switched off is exactly as in v0.29.1. A mistake in here takes the
+   pages out (everything moved goes back) and Home shows that section the old way. Only finished sections are pages: Log book,
+   Groups and Settings open as before until their slices are built. Tests: tools/test_pages.py. */
+window.sfcPagesStart = (A, H) => {
+  'use strict';
+  const { $, $$, esc, store, CFG, tab, setSheet, sheetEl, laDay, fmtWkd, fmtClock, lab } = A;
+  const ON = Object.assign({ frame: false, plan: false, trip: false }, CFG.pages || {});
+  ON.trip = ON.trip && ON.plan;   // Trip plan is a tab of the Plan page
+  if (!ON.frame && !ON.plan) return null;
+
+  // ---------- Bennett's rule: everything changed outside this file is put back by uninstall() ----------
+  let dead = false;
+  const undo = [];
+  function uninstall() {
+    if (dead) return; dead = true;
+    while (undo.length) { const f = undo.pop(); try { f(); } catch (e) { console.error(e); } }
+    if (window.sfcT) delete window.sfcT.pages;
+  }
+  const fail = e => { console.error('the section pages stopped', e); uninstall(); try { H.onDead(); } catch (e2) { console.error(e2); } };
+  const guard = f => function (...a) { if (dead) return undefined; try { return f.apply(this, a); } catch (e) { fail(e); return undefined; } };
+  const make = (tag, props, parent) => { const el = Object.assign(document.createElement(tag), props || {}); if (parent) parent.appendChild(el); undo.push(() => el.remove()); return el; };
+  const moveInto = (el, parent, before) => {   // moved for the page, put back where it was
+    if (!el) return; const was = el.parentNode, next = el.nextSibling;
+    parent.insertBefore(el, before || null); undo.push(() => { if (was) was.insertBefore(el, next && next.parentNode === was ? next : null); });
+  };
+  const svg = (d, w = 24) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}" aria-hidden="true">${d}</svg>`;
+  const ICONS = Object.assign({}, H.ICON, {
+    home: '<path d="M4 11 12 4l8 7"/><path d="M6 10v10h4v-6h4v6h4V10"/>',
+    map: '<path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>',
+    chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+    chev: '<path d="m6 9 6 6 6-6"/>', right: '<path d="m9 6 6 6-6 6"/>',
+    flag: '<path d="M5 3v18"/><path d="M6 4h13L6 9.5z" fill="currentColor"/>',
+  });
+  document.body.classList.add('pgon'); undo.push(() => document.body.classList.remove('pgon'));
+  try { // (starting: a mistake puts everything back, and home.js carries on without pages)
+
+  // ---------- the frame: the bottom bar, and the map's Home button and chat bubble ----------
+  const unread = () => { try { return A.crews.length ? A.grpNew() : 0; } catch (e) { return 0; } };
+  const groupsOn = () => H.tileOn('groups');
+  let bar = null, chat = null;
+  if (ON.frame) {
+    document.body.classList.add('pgframe'); undo.push(() => document.body.classList.remove('pgframe'));
+    bar = make('nav', { id: 'hbar', className: 'hbar' }, document.body);
+    bar.setAttribute('aria-label', 'Sections'); bar.hidden = true;
+    const ITEMS = [['home', 'Home'], ['map', 'Map'], ['plan', 'Plan'], ['log', 'Log book'], ['groups', 'Groups']];
+    bar.innerHTML = ITEMS.map(([k, t]) => `<button type="button" data-bar="${k}"><span class="hbi">${svg(ICONS[k])}<span class="hbadge" hidden></span></span><span class="hbt">${t}</span></button>`).join('');
+    bar.onclick = guard(e => {
+      const b = e.target.closest('[data-bar]'); if (!b) return; const s = b.dataset.bar;
+      if (s === H.cur) { if (s !== 'home' && covers()) $('#hpage').scrollTo({ top: 0 }); return; }
+      if (s === 'home' && H.depth > 0 && H.trail[H.depth - 1] === 'home') { history.back(); return; }   // Home is one step back: the back gesture's way, so the history doesn't grow
+      H.go(s);
+    });
+    // the map's Home button: the SD mark becomes a house and the word Home (the name shows on Home itself)
+    const brand = $('#brandHome'), lbl = brand.getAttribute('aria-label');
+    const hb = make('span', { className: 'phome' }, brand); hb.setAttribute('aria-hidden', 'true'); hb.innerHTML = `${svg(ICONS.home, 20)}<b>Home</b>`;
+    brand.setAttribute('aria-label', 'Home'); undo.push(() => brand.setAttribute('aria-label', lbl || 'Saltwater Dashboard Home'));
+    // the chat bubble: Groups, with the unread count Home's Groups tile shows; hidden with no groups
+    chat = make('button', { id: 'hchat', type: 'button', className: 'hchat' });
+    brand.parentNode.after(chat); chat.hidden = true;
+    chat.innerHTML = `${svg(ICONS.chat)}<span class="hbadge" hidden></span>`;
+    chat.onclick = guard(() => H.go('groups'));
+  }
+  function drawFrame() {
+    if (!ON.frame) return;
+    const n = unread(), gon = groupsOn();
+    const label = n > 9 ? '9+' : String(n);
+    for (const b of $$('#hbar [data-bar]')) {
+      const s = b.dataset.bar, on = s === H.cur && (s === 'home' || covers());
+      b.hidden = (s === 'plan' || s === 'log' || s === 'groups') && !H.tileOn(s);
+      b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+      const d = b.querySelector('.hbadge');
+      if (s === 'groups') { d.hidden = !(n > 0); d.textContent = label; b.setAttribute('aria-label', n > 0 ? `Groups, ${n} new` : 'Groups'); }
+    }
+    chat.hidden = !(gon && A.crews.length > 0);
+    const cb = chat.querySelector('.hbadge'); cb.hidden = !(n > 0); cb.textContent = label;
+    chat.setAttribute('aria-label', n > 0 ? `Group chats, ${n} new` : 'Group chats');
+  }
+  function showBar(on) { if (bar) { bar.hidden = !on; document.body.classList.toggle('hbarup', on); } }
+  undo.push(() => document.body.classList.remove('hbarup'));
+
+  // ---------- the Plan page ----------
+  let page = null, mode = null, cardsWere = null;   // mode: 'page' (the page shows), 'panel' (a part that isn't a page: the old panel), null
+  const owns = s => s === 'plan' && ON.plan && !!page;
+  const covers = () => !!page && !page.hidden;
+  const open = {};   // which cards are open, for this visit
+  const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'dayBar', 'botBar', 'wxBar', 'routebar', 'navbar', 'anchorBar', 'cross', 'hud'];   // the map, out of reach while a page covers it
+  if (ON.plan) buildPlan();
+  function buildPlan() {
+    const pt = $('#p-today'); if (!pt) return;
+    page = make('section', { id: 'hpage', className: 'hpg' }, document.body);
+    page.hidden = true; page.setAttribute('aria-labelledby', 'hpgTitle');
+    const trip = ON.trip || !!$('#p-trip');   // the Trip plan tab: the page's, or v0.29.1's panel
+    page.innerHTML = `<header class="hpghead"><h1 id="hpgTitle" tabindex="-1"><i class="hbar2" aria-hidden="true"></i>Plan</h1>
+      ${ON.frame ? '' : `<button type="button" class="hpgbtn" id="hpgHome" aria-label="Home">${svg(ICONS.home, 22)}</button>`}
+      <button type="button" class="hpgbtn" id="hpgSet" aria-label="Settings">${svg(ICONS.settings, 22)}</button></header>
+      <div class="hpgtabs" role="group" aria-label="Plan">
+        <button type="button" data-pt="today">Today</button>${trip ? '<button type="button" data-pt="trip">Trip plan</button>' : ''}<button type="button" data-pt="spots">Spots</button></div>
+      <div class="hpgpanes" id="hpgPanes"></div>`;
+    const panes = $('#hpgPanes');
+    page.querySelector('.hpgtabs').onclick = guard(e => { const b = e.target.closest('[data-pt]'); if (b) tab(b.dataset.pt); });   // app.js's own tab(): Home hears it and shows that part
+    $('#hpgSet').onclick = guard(() => H.go('settings'));
+    if ($('#hpgHome')) $('#hpgHome').onclick = guard(() => H.back());
+    // Today: v0.29.1's panel itself, moved onto the page, its parts wrapped in cards
+    moveInto(pt, panes);
+    const was = [...pt.children]; undo.push(() => { for (const el of was) pt.appendChild(el); });   // (its own order back, cards gone)
+    const grid = make('div', { className: 'hcards' }); const head = pt.querySelector('.todayhead');
+    if (head) head.after(grid); else pt.prepend(grid);
+    const bodyOf = {};
+    const CARDS = [
+      ['warn', 'Warnings', ['#headsBox', '#alertBox']], ['now', 'Now', ['#nowBox']], ['wind', 'Wind and seas · 48 h', ['#fcBox', '#upBox']],
+      ['tides', 'Tides', ['#p-today .tidebox']], ['cur', 'Current', ['#curBox'], 1], ['bait', 'Live bait', ['#baitBox'], 1],
+      ['counts', 'Fish counts', ['#landBox'], 1], ['offline', 'Offline', ['#boatBox', '#anchorBox'], 1], ['chart', 'Water temperature chart', null],
+    ];
+    for (const [k, title, sels, half] of CARDS) {
+      const c = document.createElement('div'); c.className = `hcard${half ? ' half' : ''}`; c.dataset.card = k; grid.appendChild(c);
+      c.innerHTML = `<button type="button" class="hcbtn" id="hch-${k}" aria-expanded="false" aria-controls="hcb-${k}"><span class="hcin">
+          <span class="hctop"><span class="hclab">${esc(title)}</span><span class="hcaside"></span>${svg(ICONS.chev, 20)}</span><span class="hcsum"></span></span></button>
+        <div class="hcbody" id="hcb-${k}" role="region" aria-labelledby="hch-${k}" hidden><p class="hcnone" hidden></p></div>`;
+      const body = c.querySelector('.hcbody'); bodyOf[k] = body;
+      const boxes = sels ? sels.map(s => pt.querySelector(s)) : (() => {   // the chart card: what the panel says of today's temperature chart, and the buoys
+        const tbl = $('#buoyTable'), h2 = tbl && tbl.previousElementSibling; return [$('#h1'), $('#lede'), $('#facts'), h2 && h2.tagName === 'H2' ? h2 : null, tbl];
+      })();
+      for (const b of boxes) if (b) body.appendChild(b);
+      c.querySelector('.hcbtn').onclick = guard(() => toggle(k));
+    }
+    // Trip plan: the planner (#planBox), on its own pane
+    if (ON.trip) {
+      let tp = $('#p-trip');
+      if (!tp) { tp = make('div', { className: 'panel', id: 'p-trip' }); tp.hidden = true; moveInto($('#planBox'), tp); }   // (Home's plan order off: the planner was in Today)
+      moveInto(tp, panes);
+      const your = make('div', { id: 'hpgYour', className: 'hcard hyour' }); tp.prepend(your);
+      your.innerHTML = '<button type="button" class="hcbtn" id="hpgYourBtn"><span class="hcin"></span></button>';
+      your.querySelector('.hcbtn').onclick = guard(() => { const o = $('#planOut'); if (o && o.firstChild) o.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
+      const mo = new MutationObserver(guard(() => drawYour())); const out = $('#planOut'); if (out) mo.observe(out, { childList: true }); undo.push(() => mo.disconnect());
+    }
+    cardsWere = bodyOf;
+    darkRules();
+  }
+  function toggle(k, force) {
+    const c = page.querySelector(`[data-card="${k}"]`); if (!c) return;
+    const on = force != null ? force : !open[k]; open[k] = on;
+    c.classList.toggle('open', on); c.querySelector('.hcbtn').setAttribute('aria-expanded', String(on)); c.querySelector('.hcbody').hidden = !on;
+    if (on) drawNone(k);
+  }
+  function drawNone(k) {   // a card opened on a part that has nothing to show right now says so, in its words
+    const body = cardsWere && cardsWere[k]; if (!body) return;
+    const none = body.querySelector('.hcnone'), any = [...body.children].some(el => el !== none && !el.hidden);
+    none.hidden = any; if (!any) none.textContent = body.closest('.hcard').querySelector('.hcsum').textContent || 'Nothing to show right now.';
+  }
+  // the old panel's colors for a dark page: app.css's Night rules, read from the page's own stylesheet and applied under the page
+  // (same order and weight as the originals), so every part keeps its contrast without a second copy of app.css to keep in step
+  function darkRules() {
+    const out = [];
+    for (const sh of document.styleSheets) {
+      let rules; try { rules = sh.cssRules; } catch (e) { continue; }
+      const walk = list => { for (const r of list) { if (r.cssRules && !r.selectorText) { walk(r.cssRules); continue; } if (r.selectorText && /html\.night/.test(r.selectorText)) out.push(r.cssText.replace(/:where\(html\.night\)/g, ':where(#hpage)').replace(/html\.night/g, '#hpage')); } };
+      if (rules) walk(rules);
+    }
+    const st = make('style', { id: 'hpgDark' }, document.head); st.textContent = out.join('\n');
+  }
+
+  // ---------- drawing the cards: today's numbers, their age when old, and plain words when there are none ----------
+  const BAD = 'Couldn’t load today’s data';
+  function state() { return !H.dataReady ? (H.failed ? 'failed' : 'loading') : !H.portSet() ? 'noport' : 'ok'; }
+  const WAIT = { loading: 'Loading…', failed: BAD, noport: 'Pick your home port on Home first' };
+  const cell = c => `<span class="hcc"><span class="hccl">${esc(c.label)}</span><b class="hccv">${esc(c.value)}</b><span class="hccs${c.old ? ' old' : ''}">${esc(c.sub)}</span></span>`;
+  function setCard(k, html, aside, opts = {}) {
+    const c = page.querySelector(`[data-card="${k}"]`); if (!c) return;
+    const sum = c.querySelector('.hcsum'); if (sum.innerHTML !== html) sum.innerHTML = html;
+    c.querySelector('.hcaside').textContent = aside || '';
+    c.hidden = !!opts.hide; c.classList.toggle('red', !!opts.red); c.classList.toggle('flagged', !!opts.flag);
+    if (opts.lab) c.querySelector('.hclab').textContent = opts.lab;
+    if (open[k]) drawNone(k);
+  }
+  const line = (big, rest, cls) => `<span class="hcline${cls ? ' ' + cls : ''}">${big ? `<b>${esc(big)}</b> ` : ''}${rest ? esc(rest) : ''}</span>`;
+  function drawWarn() {
+    let hw = null, hs = null; try { hw = A.harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? A.stormHit() : null; } catch (e) { /* not loaded */ }
+    const boxes = !$('#alertBox').hidden || !$('#headsBox').hidden;
+    if (!hw && !hs && !boxes) { setCard('warn', '', '', { hide: true }); return; }
+    const red = !!((hw && hw.rank > 2) || hs), title = hw ? hw.label : hs ? A.stormTitle(hs) : 'Notices for today';
+    setCard('warn', line('', boxes ? 'Tap for the Weather Service’s words' : ''), '', { red, lab: title, flag: !red });
+  }
+  function drawNow() {
+    const st = state(); if (st !== 'ok') { setCard('now', line('', WAIT[st]), ''); return; }
+    const l = H.lineCells(); if (!l) { setCard('now', line('', 'No harbor picked'), ''); return; }
+    const p = H.port();
+    setCard('now', `<span class="hccells">${l.cells.slice(0, 3).map(cell).join('<i class="hcrule" aria-hidden="true"></i>')}</span>`, p ? `Near ${p.n}` : '');
+    const c = page.querySelector('[data-card="now"] .hcbtn'); c.setAttribute('aria-label', `Now. ${l.sentence}`);
+  }
+  function drawCur() {
+    const st = state(); if (st !== 'ok') { setCard('cur', line('', WAIT[st]), ''); return; }
+    const l = H.lineCells(), c = l && l.cells.find(x => x.label === 'Current');
+    setCard('cur', c ? (c.value === '—' ? line('', c.sub) : line(c.value[0] + c.value.slice(1).toLowerCase(), c.sub)) : line('', 'No harbor picked'), '');
+  }
+  function drawWind() {
+    const st = state(); if (st !== 'ok') { setCard('wind', line('', WAIT[st]), ''); return; }
+    const key = H.fcKey(), f = key ? store.get(key, null) : null, now = Date.now();
+    const fresh = f && Array.isArray(f.wind) && now - (f.at || 0) < 12 * 36e5;
+    if (!fresh) { setCard('wind', line('', f && Array.isArray(f.wind) ? 'The saved forecast is over 12 hours old. Tap to load a new one.' : 'Forecast not loaded yet. Tap to load it.'), ''); return; }
+    const m = H.nextMorning(), at = (ser, t) => { for (const v of ser || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
+    const bars = []; let hi = null;
+    for (let i = 0, t = Math.ceil(now / 36e5) * 36e5; i < 16; i++, t += 3 * 36e5) { const w = at(f.wind, t); const kn = w == null ? null : w / 1.852; bars.push(kn); if (kn != null && (hi == null || kn > hi.kn)) hi = { kn, t }; }
+    const top = Math.max(20, ...bars.filter(x => x != null));
+    const hrs = t => `${fmtWkd.format(t)} ${fmtClock.format(t)}`;
+    const t0 = Math.ceil(now / 36e5) * 36e5;
+    const chart = `<span class="hcbars" aria-hidden="true">${bars.map(kn => `<i class="${kn != null && Math.round(kn) >= 15 ? 'hi' : ''}" style="height:${kn == null ? 2 : Math.max(6, Math.round(kn / top * 100))}%"></i>`).join('')}</span>
+      <span class="hcaxis" aria-hidden="true"><span>Now</span><span>${esc(hrs(t0 + 24 * 36e5))}</span><span>${esc(hrs(t0 + 45 * 36e5))}</span></span>`;
+    const [big, ...rest] = (m || '').split(': ');
+    setCard('wind', (m ? line(big, rest.join(': ')) : line('', 'No morning wind in the forecast yet')) + chart
+      + (hi ? `<span class="hcnote">Strongest: ${Math.round(hi.kn)} kn, ${esc(hrs(hi.t))}. Orange bars: 15 kn or more.</span>` : ''), '');
+  }
+  function drawTides() {
+    const st = state(); if (st === 'loading' || st === 'noport') { setCard('tides', line('', WAIT[st]), ''); return; }
+    const t = H.nextTide();
+    setCard('tides', t ? line('Next', t) : line('', Array.isArray(A.tideData) ? 'No more tides in the saved predictions' : 'Tides didn’t load'), '');
+  }
+  function drawBait() {
+    const b = A.baitHead();
+    if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : 'Bait report didn’t load'), ''); return; }
+    if (b.none) { setCard('bait', line('', 'No bait report near this harbor'), ''); return; }
+    const old = b.at != null && Date.now() - b.at > 18 * 36e5;
+    setCard('bait', line('', b.txt[0].toUpperCase() + b.txt.slice(1)) + `<span class="hcsub${old ? ' old' : ''}">${esc(b.name)}, as of ${esc(b.when)}</span>`, '');
+  }
+  function drawCounts() {
+    const c = A.landHead();
+    if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : 'Counts didn’t load'), ''); return; }
+    if (c.off) { setCard('counts', line('', 'Counts are off in Layers'), ''); return; }
+    if (c.none) { setCard('counts', line('', 'No landing near this harbor'), ''); return; }
+    const recent = c.day === 'Today' || c.day === 'Yesterday';
+    setCard('counts', line('', c.top || 'No fish counted yet') + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>`, '');
+  }
+  function drawOffline() {
+    const rec = store.get('boat', null), p = H.port(), ok = !!(rec && p && rec.port === p.n);
+    setCard('offline', ok ? line('', 'Map saved') + `<span class="hcsub">${esc(A.whenTxt(rec.at))}, ${rec.nm} nm</span>` : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`, '');
+  }
+  function drawChart() {
+    if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : BAD), ''); return; }
+    const age = A.chartAgeH(), old = age != null && age > 24;
+    setCard('chart', line('', A.tempsLabel() || 'Temperatures') + `<span class="hcsub${old ? ' old' : ''}">${age == null ? 'Buoys and satellites' : old ? `Chart ${Math.round(age / 24)} day${Math.round(age / 24) === 1 ? '' : 's'} old` : `Chart ${Math.max(1, Math.round(age))} h old`}</span>`, '');
+  }
+  function drawYour() {
+    const el = $('#hpgYour'); if (!el) return;
+    let made = false; try { made = H.planMade(); } catch (e) { made = false; }
+    const P = A.lastPlan, inn = el.querySelector('.hcin');
+    el.classList.toggle('made', made);
+    if (!made) { inn.innerHTML = '<span class="hclab">Your plan</span><span class="hcline">No plan yet. Pick the day, trip and fish below, then Make my plan.</span>'; el.querySelector('.hcbtn').disabled = true; return; }
+    el.querySelector('.hcbtn').disabled = false;
+    const sp = P.spots && P.spots[0], rough = P.wx && P.wx.cls === 'rough';
+    const rows = [sp ? ['First spot', `${sp.n}, ${sp.nm.toFixed(1)} nm from ${P.port.n}`] : null, ['Conditions', P.wx ? P.wx.txt : 'No wind forecast saved yet: check the Weather Service before the trip.']].filter(Boolean);
+    inn.innerHTML = `<span class="hctop"><span class="hclab">Your plan · ${esc(fmtWkd.format(P.day))} ${esc(lab(laDay(P.day)))}</span>${svg(ICONS.right, 20)}</span>
+      <b class="hcbig">${P.best ? 'Best bet: ' : ''}${esc(P.pick)}</b><span class="hcrows">${rows.map(([a, b], i) => `<span class="hcrow"><span>${esc(a)}</span><span class="${i === rows.length - 1 && rough ? 'flag' : ''}">${esc(b)}</span></span>`).join('')}</span>`;
+    el.querySelector('.hcbtn').setAttribute('aria-label', `Your plan for ${fmtWkd.format(P.day)}: ${P.pick}. Jump to the full plan below`);
+  }
+  const PARTS = [['warn', drawWarn], ['now', drawNow], ['wind', drawWind], ['tides', drawTides], ['cur', drawCur], ['bait', drawBait], ['counts', drawCounts], ['offline', drawOffline], ['chart', drawChart], ['your', drawYour]];
+  function draw() {
+    if (dead) return;
+    try { drawFrame(); } catch (e) { console.error('the bottom bar couldn’t be drawn', e); }
+    if (!covers()) return;
+    for (const [k, f] of PARTS) try { f(); } catch (e) { console.error(`the ${k} card couldn’t be drawn`, e); try { setCard(k, line('', 'Couldn’t show this right now'), ''); } catch (e2) { /* left */ } }   // one card's mistake leaves that card plain, never the page
+  }
+  let drawT = 0;
+  const drawSoon = guard(() => { if (drawT || dead) return; drawT = setTimeout(() => { drawT = 0; draw(); }, 60); });
+  const tick = setInterval(guard(() => { if (document.visibilityState === 'visible') draw(); }), 60e3);   // ages keep up
+  undo.push(() => { clearInterval(tick); clearTimeout(drawT); });
+
+  // ---------- showing a section (home.js asks, inside its router) ----------
+  const inert = [];
+  function setUnder(on) {
+    for (const id of UNDER) { const el = document.getElementById(id); if (!el) continue; if (on) { if (!el.inert) { el.inert = true; inert.push(el); } } }
+    if (!on) { while (inert.length) inert.pop().inert = false; }
+  }
+  undo.push(() => setUnder(false));
+  const show = guard(function show(s, sub, from) {
+    const was = covers();
+    if (!owns(s)) {   // not a page: hidden, and the bar only on Home
+      if (page) page.hidden = true; setUnder(false); mode = null;
+      showBar(s === 'home'); drawFrame(); return false;
+    }
+    const isPage = sub === 'today' || (sub === 'trip' && ON.trip);
+    if (!isPage) {   // a part that isn't a page yet (Spots; Trip plan with its switch off): v0.29.1's panel over the map
+      page.hidden = true; setUnder(false); mode = 'panel'; showBar(false);
+      if (from !== s) tab(sub); setSheet('full'); drawFrame(); return true;
+    }
+    if (sheetEl.dataset.state !== 'closed') setSheet('closed');
+    if (from !== s) tab(sub);   // app.js's own: shows that part's panel (now on the page) and fetches what it needs (asked by a tab of its own, it already has)
+    page.hidden = false; mode = 'page'; setUnder(true); showBar(!!bar);
+    for (const b of page.querySelectorAll('.hpgtabs [data-pt]')) { const on = b.dataset.pt === sub; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+    draw();
+    if (!was) { page.scrollTop = 0; if (from && from !== s) $('#hpgTitle').focus({ preventScroll: true }); }   // a screen reader starts at the page's title
+    return true;
+  });
+  undo.push(() => { if (page) page.hidden = true; showBar(false); });
+  const reveal = guard(id => {   // app.js is about to scroll to this part: its card opens
+    if (!covers()) return; const el = document.getElementById(id), c = el && el.closest('.hcard[data-card]'); if (c) toggle(c.dataset.card, true);
+  });
+
+  if (window.sfcT) window.sfcT.pages = { get mode() { return mode; }, draw, toggle: (k, on) => toggle(k, on), uninstall: () => fail(new Error('test: pages taken out')), on: ON };
+  return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode };
+
+  } catch (e) { uninstall(); throw e; }   // (home.js logs it and goes on without pages)
+};

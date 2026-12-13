@@ -95,8 +95,10 @@ async def main():
         v = await pg.evaluate("""(() => { const x = document.querySelector('#baitBox'), r = x.getBoundingClientRect(), sh = document.querySelector('#sheet').getBoundingClientRect();
           return { card: !document.querySelector('#baitCard').hidden, hidden: x.hidden, top: r.top, bottom: r.bottom, vh: innerHeight, sheetTop: sh.top, panel: [...document.querySelectorAll('.panel')].filter(p => !p.hidden).map(p => p.id),
             state: document.querySelector('#sheet').dataset.state, txt: x.innerText.slice(0, 80) }; })()""")
-        check("all_bait_reports_shows_the_today_panel_with_the_bait_list_in_view", not v["card"] and v["panel"] == ["p-today"] and v["state"] != "closed" and not v["hidden"]
-              and v["top"] >= v["sheetTop"] - 1 and v["top"] < v["vh"] - 40, v)
+        # v0.31.0: with Plan as a page (pages.js), Today is on the page, not in the panel: the bait list is in view there instead
+        onpage = await pg.evaluate("!!document.querySelector('#hpage:not([hidden])')")
+        check("all_bait_reports_shows_the_today_panel_with_the_bait_list_in_view", not v["card"] and v["panel"] == ["p-today"] and not v["hidden"] and v["top"] < v["vh"] - 40
+              and ((onpage and v["state"] == "closed" and v["top"] >= 0) or (not onpage and v["state"] != "closed" and v["top"] >= v["sheetTop"] - 1)), {**v, "page": onpage})
         await pg.screenshot(path=f"{OUT}/all-bait-reports.png"); check("no_page_errors_all", not errs, errs); await ctx.close()
 
         ctx, pg, errs = await page(state={"port": 0})   # a home port far from every barge: the Today panel's bait list is normally hidden there
