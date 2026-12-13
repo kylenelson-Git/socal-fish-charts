@@ -1,11 +1,14 @@
 """Trip plan follow-ups (the spec section "Trip plan follow-ups: ranked grounds, break strength, wahoo, a bait line"; the owner's decisions of Dec 12, 2026).
 What this file holds the planner to, on the pinned data with the clock fixed:
-  1. the known grounds for a fish from a harbor are ranked by the day (water, a strong break near, the forecast there, the run), the owner's order only on a tie,
-     and the first one says why it is first; CFG.rankGrounds = false gives his order back;
-  2. a temperature break counts by its strength on the app's own map (°F across 2 nm), more within 3 nm of a named bank; a weak one is never a place to run to.
-     On the pinned day every offshore break in reach of San Diego is weak, so the yellowfin plans from Mission Bay and Point Loma at 30 and 40 nm lead with a
-     named bank, never the weak break 31 nm northwest that v0.32.1 led with. With a strong break drawn in between the Coronado Islands, the 302 and the 371
-     (the test adds it to the map), they lead toward it; CFG.planBreaks = false gives the v0.32.1 pick back;
+  1. the known grounds for a fish from a harbor start in the owner's order (pipeline/known_grounds.json); the day moves one only for a clear reason, and says so:
+     down when its water is under the fish's low end, or its forecast is 5 kn windier or 1 ft rougher than the calmest of the others; up when a break the map
+     draws is within 2 nm of it. The run never reorders them, so the range setting never flips the lead. CFG.rankGrounds = false: his order, as in v0.32.1.
+     A ground inside a protected area carries the area's rule line wherever the plan names it as a place;
+  2. every temperature break the map draws counts (the pipeline draws from 0.22°F a nm); its strength is read off the app's map (°F a nm at its sharpest,
+     smoothed as the pipeline smooths) and said in a number and a word (weak, moderate, strong). The break shown is the strongest near a named bank, else the
+     strongest; it never ranks above a known ground or named structure in range, and leads only when nothing else is in range. The yellowfin plans from
+     Mission Bay and Point Loma at 30 and 40 nm lead toward the Coronado Islands, the 302 and the 371 on structure, with the day's breaks still listed below it;
+     CFG.planBreaks = false gives the v0.32.1 pick back;
   3. wahoo is a fish the plan knows: a warm-water open-water fish (70°F and up, nothing marked down for warm water), a lead only with 5 or more in the counts and
      the water within 3° of its range;
   4. one bait line, two cases: live squid only when this harbor's own barge lists it (and the line names the report); otherwise, for fish mackerel are a bait for,
@@ -32,14 +35,15 @@ K5 = [dict(n='Box Canyon', lat=33.2795, lon=-117.5747, r=1.0, conf='confirmed'),
       dict(n='Salt Creek', lat=33.4757, lon=-117.7352, r=0.75, conf='likely', mpa='Dana Point SMCA'), dict(n='Yellowtail Kelp', lat=33.3126, lon=-117.5071, r=1.0, conf='confirmed'),
       dict(n='San Mateo Point', lat=33.3805, lon=-117.6027, r=1.0, conf='likely')]
 for g in K5: g['for'] = DP
-BY_RUN = sorted(K5, key=lambda g: nm(HARBOR, (g['lat'], g['lon'])))   # same water, no forecast, no strong break: the run decides
 TRI = (32.25, 32.50, -117.62, -117.20)   # the ground between the Coronado Islands, the 302 and the 371 (lat, lat, lon, lon)
 in_tri = lambda s: s and TRI[0] <= s['lat'] <= TRI[1] and TRI[2] <= s['lon'] <= TRI[3]
 TOWARD = ('Coronado Escarpment', 'Coronado Canyon', 'Coronado Islands (Islas Coronado)', 'The 302', 'The 371')   # the named places on the way to, or in, that ground (not The 182 or 9 Mile Bank, which are off to the west and north)
 # a strong break drawn into the pinned map: a north-south line, with the water west of it dT°F warmer over a strip w degrees wide
 NEAR302 = dict(lon=-117.56, lat0=32.29, lat1=32.47, dT=2.0, w=0.12)   # passes 1.5 nm east of The 302 and about 0.3 nm from The 371
 FARNW = dict(lon=-117.70, lat0=33.08, lat1=33.17, dT=2.0, w=0.12)     # the stretch v0.32.1 led with, 31 nm NW of Mission Bay, made strong; no bank within 3 nm
-NEARBOX = dict(lon=-117.585, lat0=33.255, lat1=33.305, dT=2.0, w=0.08)   # through Box Canyon
+EASTSMP = dict(lon=-117.583, lat0=33.365, lat1=33.395, dT=2.0, w=0.08)   # 1 nm east of San Mateo Point
+FARSMP = dict(lon=-117.555, lat0=33.365, lat1=33.395, dT=2.0, w=0.08)    # 2.4 nm east of it: too far to move it
+OFFMB = dict(lon=-117.415, lat0=32.73, lat1=32.79, dT=2.0, w=0.08)       # 9 nm west of Mission Bay in 1,400 ft, with no named place inside 10 nm
 BANNED = [r"no[- ]?go", r"go for it", r"\bsafe\b", r"\bunsafe\b", r"should go", r"don['’]t go", r"\bgo\b", r"\bAI\b"]
 FLEET = [r"\bfleet\b", r"where the (sport)?boats", r"(sport)?boats (are|were|have been) (fishing|working|sitting|at|on|off|near)", r"landings? (is|are|were) fishing", r"commercial"]
 def words(text, pats): t = re.sub(r"(?i)\bGo to\b", "", text); return [w for w in pats if re.search(w, t, re.I)]
@@ -69,7 +73,7 @@ def add_breaks(j, specs):   # the pinned map with strong breaks drawn in: each a
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(); pages = []; seen = []
-        async def page(known='ship', land='dp', patches=(), brks=(), bait=None, water=66, chl=0.5, wx=None, now=FIX):
+        async def page(known='ship', land='dp', patches=(), brks=(), bait=None, water=66, chl=0.5, wx=None, now=FIX, clear_brk=False, tAt=None):
             ctx = await b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); pg.errs = []; pages.append(pg)
             pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.set_fixed_time(now)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
@@ -82,9 +86,11 @@ async def main():
                     resp = await route.fetch(); j = json.loads(await resp.text()); j['known'] = known
                     await route.fulfill(status=200, content_type='application/json', body=json.dumps(j))
                 await pg.route("**/data/grounds.json*", grounds)
-            if brks:
+            if brks or clear_brk:
                 async def appj(route):
-                    resp = await route.fetch(); await route.fulfill(status=200, content_type='application/json', body=json.dumps(add_breaks(json.loads(await resp.text()), brks)))
+                    resp = await route.fetch(); j = json.loads(await resp.text())
+                    if clear_brk: j['brk'] = []   # no breaks on the map but the ones the test draws
+                    await route.fulfill(status=200, content_type='application/json', body=json.dumps(add_breaks(j, brks)))
                 await pg.route("**/data/app.json*", appj)
             if bait is not None:
                 async def baitj(route):
@@ -105,7 +111,7 @@ async def main():
             await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
             pg.ports = dict((t, v) for v, t in await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"))
             await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)
-            await pg.evaluate("o => sfcT.plan.fix(o)", None if water is None else {'t': water, 'chl': chl, 'cur': {'u': .1, 'v': .1}, 'wx': wx or {}})
+            await pg.evaluate("o => sfcT.plan.fix(o)", None if water is None else {'t': water, 'chl': chl, 'cur': {'u': .1, 'v': .1}, 'wx': wx or {}, **({'tAt': tAt} if tAt else {})})
             return pg
         async def plan(pg, fish='Yellowtail', rng='15', port='Dana Point Harbor'):
             await pg.evaluate("v => { const s = document.querySelector('#port'); if (s.value !== v) { s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); } }", pg.ports[port]); await pg.wait_for_timeout(500)
@@ -115,70 +121,99 @@ async def main():
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: return None, ''
             await pg.wait_for_timeout(300); P = await pg.evaluate("sfcT.plan.last()"); txt = await pg.evaluate("document.querySelector('#planOut').innerText"); seen.append(txt.split('📋')[0]); return P, txt
+        async def done(*pgs):   # close a page the test has finished with (its errors stay counted): keeps memory and time down on a 2-core machine
+            for q in pgs: await q.context.close()
         names = lambda P, k='spots': [s['n'] for s in (P or {}).get(k, [])]
         lead = lambda P: ((P or {}).get('spots') or [None])[0]
 
-        # ---- 1. known grounds ranked by the day
-        k5 = await page(known=K5)
+        # ---- 1. known grounds: the owner's order (pipeline/known_grounds.json) is the starting order; the day moves a ground only for a clear reason
+        GN = [g['n'] for g in K5]
+        kn = lambda P: [s['n'] for s in (P or {}).get('all', []) if s['known']]
+        why_of = lambda P, n: next((s['why'] for s in (P or {}).get('all', []) if s['n'] == n), [])
+        moved = lambda P: [(s['n'], w) for s in (P or {}).get('all', []) for w in s['why'] if w.startswith('moved ')]
+        calm, windy6, windy4 = {'lo': 4, 'hi': 8, 'seas': 2, 'per': 12}, {'lo': 10, 'hi': 14, 'seas': 2, 'per': 12}, {'lo': 8, 'hi': 12, 'seas': 2, 'per': 12}
+        k5 = await page(known=K5, clear_brk=True)
         P, t = await plan(k5)
-        check("same_water_and_no_forecast_the_known_grounds_rank_by_the_run", P and names(P, 'all')[:5] == [g['n'] for g in BY_RUN], P and names(P, 'all')[:5])
-        w0 = (lead(P) or {}).get('why', [])
-        check("the_first_ground_says_why_it_is_first_against_the_next", any(w == f"first of 5 known grounds today: a shorter run than {BY_RUN[1]['n']}" for w in w0) and 'first of 5 known grounds today' in t, w0)
-        check("and_keeps_its_reserve_flag_in_the_three_reasons_shown", w0[:3] and w0[0] == 'a known yellowtail ground' and 'Dana Point SMCA' in w0[1] and w0[2].startswith('first of 5'), w0)
-        calm, rough = {'lo': 4, 'hi': 8, 'seas': 2, 'per': 12}, {'lo': 14, 'hi': 22, 'seas': 6, 'per': 9}
-        kw = await page(known=K5, wx={BY_RUN[0]['n']: rough, BY_RUN[1]['n']: rough, '*': calm}); Pw, tw = await plan(kw)
-        check("a_rough_forecast_at_the_two_nearest_moves_them_down", Pw and names(Pw, 'all')[:3] == [BY_RUN[2]['n'], BY_RUN[3]['n'], BY_RUN[4]['n']] and set(names(Pw, 'all')[3:5]) == {BY_RUN[0]['n'], BY_RUN[1]['n']}, Pw and names(Pw, 'all')[:5])
-        windy = {'lo': 10, 'hi': 16, 'seas': 4, 'per': 9}
-        kc = await page(known=K5, wx={'Aliso pipe': calm, '*': windy}); Pc, _ = await plan(kc)
-        check("calm_at_aliso_pipe_and_16_kn_elsewhere_aliso_pipe_leads_and_says_a_calmer_forecast", lead(Pc) and lead(Pc)['n'] == 'Aliso pipe' and f"first of 5 known grounds today: a calmer forecast than {BY_RUN[0]['n']}" in lead(Pc)['why'], (names(Pc, 'all')[:5], lead(Pc)))
-        kb = await page(known=K5, brks=[NEARBOX], water=None); Pb, _ = await plan(kb)
-        bw = (lead(Pb) or {}).get('why', [])
-        check("a_strong_break_through_box_canyon_puts_it_first_and_says_so", lead(Pb) and lead(Pb)['n'] == 'Box Canyon' and any('nearer a temperature break' in w for w in bw), (names(Pb, 'all')[:5], bw))
+        check("every_ground_equal_gives_the_owners_order_exactly", P and names(P, 'all')[:5] == GN and names(P) == GN[:3], P and names(P, 'all')[:5])
+        check("and_nothing_says_moved_when_nothing_moved", P and not moved(P) and 'first of' not in t, P and moved(P))
+        kr = await page(known=K5, clear_brk=True, wx={'Aliso pipe': windy6, '*': calm}); orders = {}
+        for rng in ('10', '15', '25', '40'):
+            Q, _ = await plan(kr, rng=rng); orders[rng] = kn(Q)
+        full = orders['40']; await done(kr)
+        check("the_range_setting_never_reorders_the_grounds_that_stay_in_range", len(full) == 5 and all(o and o == [n for n in full if n in o] for o in orders.values()), orders)
+        check("and_the_lead_does_not_flip_between_15_25_and_40_nm", orders['15'][:1] == orders['25'][:1] == orders['40'][:1] == ['Box Canyon'], orders)
+        kc = await page(known=K5, clear_brk=True, tAt=[[33.2795, -117.5747, 1.5, 60.0]]); Pc, _ = await plan(kc); await done(kc)
+        check("box_canyon_in_60_degree_water_drops_below_every_ground_in_its_fishs_range", kn(Pc)[:4] == GN[1:] and kn(Pc)[4:5] == ['Box Canyon'], kn(Pc))
+        check("and_says_why_in_plain_words", 'moved down: 60.0°F, below the 63°F low end of its range' in why_of(Pc, 'Box Canyon'), why_of(Pc, 'Box Canyon'))
+        kw = await page(known=K5, clear_brk=True, wx={'Box Canyon': windy6, '*': calm}); Pw, tw = await plan(kw); await done(kw)
+        check("box_canyon_6_kn_windier_than_the_rest_moves_down", kn(Pw) == GN[1:] + ['Box Canyon'], kn(Pw))
+        check("and_says_by_how_much_against_which_ground", 'moved down: forecast 6 kn windier than Aliso pipe' in why_of(Pw, 'Box Canyon'), why_of(Pw, 'Box Canyon'))
+        k4 = await page(known=K5, clear_brk=True, wx={'Box Canyon': windy4, '*': calm}); P4, _ = await plan(k4); await done(k4)
+        check("4_kn_windier_is_not_a_clear_reason_the_order_stays", kn(P4) == GN and not moved(P4), (kn(P4), moved(P4)))
+        ks = await page(known=K5, clear_brk=True, wx={'Box Canyon': dict(calm, seas=3.5), '*': calm}); Ps, _ = await plan(ks); await done(ks)
+        check("seas_1_5_ft_higher_moves_it_down_and_says_so", kn(Ps) == GN[1:] + ['Box Canyon'] and 'moved down: seas 1.5 ft higher than Aliso pipe' in why_of(Ps, 'Box Canyon'), (kn(Ps), why_of(Ps, 'Box Canyon')))
+        kb = await page(known=K5, clear_brk=True, brks=[EASTSMP]); Pb, _ = await plan(kb); await done(kb)
+        bw = why_of(Pb, 'San Mateo Point')
+        check("a_break_1_nm_from_san_mateo_point_moves_it_up_to_first", kn(Pb) == ['San Mateo Point'] + [n for n in GN if n != 'San Mateo Point'], kn(Pb))
+        check("and_says_where_the_break_is_and_how_strong", any(re.fullmatch(r"moved up: a strong break 1\.\d nm E(NE|SE)?", w) for w in bw) and bw[:2] and bw[1].startswith('moved up'), bw)
+        kf = await page(known=K5, clear_brk=True, brks=[FARSMP]); Pf, _ = await plan(kf); await done(kf)
+        check("a_break_2_4_nm_away_moves_nothing", kn(Pf) == GN and not moved(Pf), (kn(Pf), moved(Pf)))
         twin = [dict(K5[1], n='Ground A'), dict(K5[1], n='Ground B')]
-        ta = await page(known=twin); Pa, _ = await plan(ta); tb = await page(known=twin[::-1]); Pb2, _ = await plan(tb)
+        ta = await page(known=twin, clear_brk=True); Pa, _ = await plan(ta); tb = await page(known=twin[::-1], clear_brk=True); Pb2, _ = await plan(tb); await done(ta, tb)
         check("on_a_tie_the_owners_order_decides", Pa and Pb2 and names(Pa, 'all')[:2] == ['Ground A', 'Ground B'] and names(Pb2, 'all')[:2] == ['Ground B', 'Ground A'], (names(Pa, 'all')[:2], names(Pb2, 'all')[:2]))
-        check("and_the_lead_says_it_is_level", any('level with' in w for w in (lead(Pa) or {}).get('why', [])), lead(Pa))
-        # "level with X on water, run and forecast" only when the runs are level too (the pinned day at 25 nm said it of Aliso pipe, 4.6 nm, against Salt Creek, 2.4 nm)
-        lv = await page(land=None, water=None); bad = []
-        for rng_ in ('15', '25'):
-            Ql, _ = await plan(lv, 'Yellowtail', rng_)
-            for w in (lead(Ql) or {}).get('why', []):
-                m_ = re.search(r"level with (.+?) on water, run and forecast", w)
-                o_ = m_ and next((s for s in Ql['all'] if s['n'] == m_.group(1)), None)
-                if m_ and (not o_ or abs(o_['nm'] - lead(Ql)['nm']) >= .5): bad.append((rng_, lead(Ql)['n'], round(lead(Ql)['nm'], 1), m_.group(1), o_ and round(o_['nm'], 1)))
-        check("level_on_the_run_is_said_only_when_the_runs_are_level", not bad, bad)
-        ko = await page(known=K5, patches=[sw('rankGrounds')]); Po, _ = await plan(ko)
-        check("switch_off_the_owners_order_as_in_v0_32_1", Po and names(Po, 'all')[:5] == [g['n'] for g in K5] and not any('first of' in w for s in Po['all'] for w in s['why']), Po and names(Po, 'all')[:5])
+        ko = await page(known=K5, patches=[sw('rankGrounds')], wx={'Box Canyon': windy6, '*': calm}); Po, _ = await plan(ko); await done(ko)
+        check("switch_off_the_owners_order_as_in_v0_32_1", Po and names(Po, 'all')[:5] == GN and not moved(Po), Po and names(Po, 'all')[:5])
+        # Salt Creek is inside Dana Point SMCA: wherever the plan names it as a place, the area's rule line goes with it
+        RULE = "Dana Point SMCA", "limited take: check the CDFW rules for what's allowed"
+        sw_ = [s for Q in (P, Pw, Pc) for s in (Q or {}).get('spots', []) if s['n'] == 'Salt Creek']
+        check("salt_creek_in_where_carries_its_rule_line_in_the_three_reasons_shown", sw_ and all(any(RULE[0] in w and RULE[1] in w for w in s['why'][:3]) for s in sw_), [s['why'][:3] for s in sw_])
+        bl = [l for x_ in (t, tw) for l in x_.split('\n') if 'Salt Creek, ' in l and 'nm from the harbor' in l]
+        check("every_backup_line_that_names_salt_creek_carries_its_rule_line", bl and all(RULE[0] in l and RULE[1] in l for l in bl), bl)
+        # the pinned day itself: Dana Point yellowtail at 15 and 25 nm, the shipped grounds, the day's water, breaks and forecast
+        pd = await page(land=None, water=None); pin = {}
+        for rng in ('15', '25'):
+            Q, _ = await plan(pd, rng=rng); pin[rng] = Q
+            L0 = lead(Q); mv = [w for w in (L0 or {}).get('why', []) if w.startswith('moved up')]
+            check(f"pinned_day_dana_point_yellowtail_{rng}_nm_leads_with_box_canyon_unless_a_clear_reason_moved_another_up", L0 and (L0['n'] == 'Box Canyon' or mv), (names(Q), L0 and L0['why']))
+        check("pinned_day_15_and_25_nm_lead_alike", lead(pin['15']) and lead(pin['25']) and lead(pin['15'])['n'] == lead(pin['25'])['n'], (names(pin['15']), names(pin['25'])))
+        print('PINNED-DAY DANA POINT', json.dumps({r: [(s['n'], [w for w in s['why'] if w.startswith('moved')]) for s in (q or {}).get('all', []) if s['known']] for r, q in pin.items()}), flush=True)
 
-        # ---- 2. breaks by strength, more near a named bank. The pinned day's own counts (yellowfin loaded) and water.
-        sd = await page(land=None, water=None); res = {}
+        # ---- 2. breaks: every break the map draws counts; ranked by strength, the strongest near a named bank shown; never above structure in range
+        BRKW = r"\d\.\d\d°F a nm at its sharpest: a (weak|moderate|strong) break"
+        def brk_ok(Q):   # the break, if listed, sits below every place that is not a backup, and states its strength in numbers and a word
+            a = (Q or {}).get('all', []); bi = [i for i, s in enumerate(a) if s['brk']]
+            return all(not s['brk'] for s in a[:bi[0]]) and not any(not s['bk'] and not s['brk'] for s in a[bi[0]:]) and any(re.fullmatch(BRKW, w) for w in a[bi[0]]['why']) if bi else True
+        sd = pd; res = {}   # the same pinned-day page
         for port in ('Mission Bay', 'Point Loma'):
             for rng in ('30', '40'):
                 Q, tq = await plan(sd, 'Yellowfin tuna', rng, port); res[(port, rng)] = Q; L0 = lead(Q); tag = f"{port.split()[0].lower()}_{rng}"
-                check(f"pinned_day_yellowfin_from_{tag}_nm_leads_with_a_named_bank_not_a_break", L0 and not L0['brk'] and L0['n'] in TOWARD, (names(Q), Q and names(Q, 'all')[:6]))
-                check(f"pinned_day_{tag}_no_weak_break_is_offered_at_all", Q and not any(s['brk'] for s in Q['all']), Q and [(s['n'], s.get('str')) for s in Q['all'] if s['brk']])
+                check(f"pinned_day_yellowfin_from_{tag}_nm_leads_toward_the_coronados_ground_on_structure", L0 and not L0['brk'] and L0['n'] in TOWARD, (names(Q), Q and names(Q, 'all')[:6]))
+                check(f"pinned_day_{tag}_any_break_is_listed_below_the_structure_with_its_strength", Q and brk_ok(Q), Q and [(s['n'], s['brk'], s['why'][:2]) for s in Q['all']])
+                if rng == '40': check(f"pinned_day_{tag}_a_break_the_map_draws_is_still_listed", Q and any(s['brk'] for s in Q['all']), Q and names(Q, 'all'))
         print('PINNED-DAY LEADS', json.dumps({f"{k[0]} {k[1]}": names(v) for k, v in res.items()}), flush=True)
-        so = await page(land=None, water=None, patches=[sw('planBreaks')]); Qo, _ = await plan(so, 'Yellowfin tuna', '40', 'Mission Bay')
-        check("switch_off_the_v0_32_1_pick_the_weak_break_31_nm_northwest", lead(Qo) and lead(Qo)['brk'] and re.match(r"Temperature break 3\d nm NW", lead(Qo)['n']), lead(Qo))
+        so = await page(land=None, water=None, patches=[sw('planBreaks')]); Qo, _ = await plan(so, 'Yellowfin tuna', '40', 'Mission Bay'); await done(so)
+        check("switch_off_the_v0_32_1_pick_the_break_31_nm_northwest", lead(Qo) and lead(Qo)['brk'] and re.match(r"Temperature break 3\d nm NW", lead(Qo)['n']), lead(Qo))
         tri = await page(land=None, water=None, brks=[NEAR302, FARNW]); got = {}
         for port in ('Mission Bay', 'Point Loma'):
             for rng in ('30', '40'):
                 Q, tq = await plan(tri, 'Yellowfin tuna', rng, port); L0 = lead(Q); got[(port, rng)] = Q and names(Q); tag = f"{port.split()[0].lower()}_{rng}"
-                check(f"strong_breaks_drawn_in_yellowfin_from_{tag}_nm_leads_toward_the_coronados_the_302_and_the_371", in_tri(L0), (names(Q), L0))
-                check(f"strong_breaks_drawn_in_{tag}_not_the_equally_strong_break_far_northwest", Q and not any(s['brk'] and s['lat'] > 33 for s in Q['spots'][:1]), names(Q))
+                bs = next((s for s in (Q or {}).get('all', []) if s['brk']), None)
+                check(f"strong_break_near_the_302_drawn_in_{tag}_structure_still_leads_toward_the_coronados", L0 and not L0['brk'] and L0['n'] in TOWARD, (names(Q), L0))
+                check(f"strong_break_near_the_302_drawn_in_{tag}_is_the_break_listed_named_for_its_bank_with_its_strength", bs and re.match(r"Temperature break near (The 302|The 371)", bs['n']) and bs['str'] >= .45 and any(re.fullmatch(BRKW, w) and w.endswith('a strong break') for w in bs['why']) and any(re.search(r"nm from (The 302|The 371)", w) for w in bs['why']) and brk_ok(Q), bs)
+        await done(tri)
         print('STRONG-BREAK LEADS', json.dumps({f"{k[0]} {k[1]}": v for k, v in got.items()}), flush=True)
         try: open('/tmp/plan_followups_leads.json', 'w').write(json.dumps({'pinned': {f"{k[0]} {k[1]}": names(v) for k, v in res.items()}, 'strong': {f"{k[0]} {k[1]}": v for k, v in got.items()}}))
         except OSError: pass   # a note for the person running it; nothing depends on it
-        Qt, tt = await plan(tri, 'Yellowfin tuna', '40', 'Mission Bay'); bs = next((s for s in Qt['all'] if s['brk']), None) if Qt else None
-        check("the_break_is_named_after_its_bank_and_its_strength_is_stated_in_words", bs and re.match(r"Temperature break near (The 302|The 371)", bs['n']) and any(re.search(r"°F across it in 2 nm: a strong break", w) for w in bs['why']) and any(re.search(r"nm from (The 302|The 371)", w) for w in bs['why']) and bs['str'] >= 1.2, bs)
         nw = await page(land=None, water=None, brks=[FARNW]); Qn, _ = await plan(nw, 'Yellowfin tuna', '40', 'Mission Bay')
-        check("with_only_the_far_break_strong_it_leads_a_strong_break_beats_named_ground_without_one", lead(Qn) and lead(Qn)['brk'] and lead(Qn)['lat'] > 33 and lead(Qn)['str'] >= 1.2, (lead(Qn), names(Qn)))
-        Qn3, _ = await plan(nw, 'Yellowfin tuna', '30', 'Mission Bay')
+        bn = next((s for s in (Qn or {}).get('all', []) if s['brk']), None)
+        check("with_only_the_far_break_strong_structure_in_range_still_leads", lead(Qn) and not lead(Qn)['brk'] and bn and brk_ok(Qn), (lead(Qn), names(Qn), bn))
+        Qn3, _ = await plan(nw, 'Yellowfin tuna', '30', 'Mission Bay'); await done(nw)
         check("and_out_of_range_it_is_not_offered", Qn3 and not any(s['brk'] and s['nm'] > 30 for s in Qn3['all']), Qn3 and names(Qn3, 'all')[:5])
-
-        nb = await page(known=K5); Bn, _ = await plan(nb, 'Bonito', '30'); yb = await page(known=K5, land=DP_TRIPS + [(0, 'dw', '3/4 Day', 25, [['Bonito', 8, 0, '']])]); By, _ = await plan(yb, 'Bonito', '30')
+        lone = await page(land=None, water=None, brks=[OFFMB]); Ql, _ = await plan(lone, 'Yellowfin tuna', '10', 'Mission Bay'); await done(lone)
+        check("with_nothing_else_in_range_a_break_may_lead", lead(Ql) and lead(Ql)['brk'] and not any(not s['brk'] and not s['bk'] for s in Ql['all']), Ql and (names(Ql, 'all'), lead(Ql)))
+        nb = await page(known=K5); Bn, _ = await plan(nb, 'Bonito', '30'); yb = await page(known=K5, land=DP_TRIPS + [(0, 'dw', '3/4 Day', 25, [['Bonito', 8, 0, '']])]); By, _ = await plan(yb, 'Bonito', '30'); await done(nb, yb)
         b0 = next((s for s in (Bn or {}).get('all', []) if s['brk']), None); b1 = next((s for s in (By or {}).get('all', []) if s['brk']), None)
-        check("switch_on_the_counts_bonus_for_a_break_counts_by_its_strength_more_than_0_and_at_most_1", b0 and b1 and b0['str'] >= .6 and b0['n'] == b1['n'] and 0 < b1['sc'] - b0['sc'] <= 1.0001 and abs((b1['sc'] - b0['sc']) - min(1, (b0['str'] - .6) / .6)) < .02, (b0, b1))
+        check("the_counts_bonus_for_a_break_is_1_with_5_or_more_in_the_counts", b0 and b1 and b0['n'] == b1['n'] and abs((b1['sc'] - b0['sc']) - 1) < .02, (b0, b1))
 
         # ---- 3. wahoo
         opts = await sd.eval_on_selector_all("#planFish optgroup", "g => g.map(x => [x.label, [...x.querySelectorAll('option')].map(o => o.value)])")
@@ -188,29 +223,30 @@ async def main():
         check("the_wahoo_plan_has_its_how_to_line_and_the_general_limit", 'Troll fast, 12–16 knots, with wire leaders' in tw1 and 'CDFW has no wahoo rule of its own' in tw1 and not W1.get('with'), tw1[-700:])
         wl = [await hw.evaluate("([a, b]) => { const d = sfcT.plan.landDist(a, b); return d ? d.main : null; }", [s['lat'], s['lon']]) for s in (W1 or {}).get('spots', [])]
         check("no_wahoo_place_is_offered_inside_5_nm_of_the_mainland", W1 and W1['spots'] and all(d is not None and d >= 5 for d in wl), W1 and [(s['n'], round(s['nm'], 1), d and round(d, 1)) for s, d in zip(W1['spots'], wl)])
+        await done(hw)
         cw = await page(land=PL_TRIPS(('Wahoo', 9, 0)), water=64); W2, _w2 = await plan(cw, 'best', '40', 'Point Loma')
         check("with_the_counts_but_64_degree_water_wahoo_are_not_the_prized_lead_the_counts_alone_name_them", W2 and not W2.get('lead') and 'from today’s water' not in _w2, W2 and (W2['pick'], W2.get('lead')))
-        fw = await page(land=PL_TRIPS(('Wahoo', 3, 0), ('Yellowfin tuna', 40, 0)), water=74); W3, _ = await plan(fw, 'best', '40', 'Point Loma')
+        fw = await page(land=PL_TRIPS(('Wahoo', 3, 0), ('Yellowfin tuna', 40, 0)), water=74); W3, _ = await plan(fw, 'best', '40', 'Point Loma'); await done(fw)
         check("with_3_wahoo_in_the_counts_yellowfin_lead_not_wahoo", W3 and W3['pick'] == 'Yellowfin tuna', W3 and W3['pick'])
         Wp, _ = await plan(sd, 'best', '60', 'Point Loma')
         check("pinned_day_no_wahoo_in_the_counts_no_wahoo_in_the_best_bet", Wp and Wp['pick'] != 'Wahoo' and 'Wahoo' not in (Wp.get('alts') or []), Wp and (Wp['pick'], Wp.get('alts')))
-        hot = await page(water=80); Wh, _ = await plan(hot, 'Wahoo', '60', 'Point Loma'); Wc, _ = await plan(cw, 'Wahoo', '60', 'Point Loma')
+        hot = await page(water=80); Wh, _ = await plan(hot, 'Wahoo', '60', 'Point Loma'); Wc, _ = await plan(cw, 'Wahoo', '60', 'Point Loma'); await done(hot, cw)
         check("at_80_degrees_no_wahoo_place_is_marked_down_as_too_warm", Wh and Wh['all'] and not any('warmer' in w for s in Wh['all'] for w in s['why']) and any('right in' in w for w in Wh['all'][0]['why']), Wh and Wh['all'][:1])
         check("at_64_degrees_the_wahoo_plan_says_cooler", Wc and Wc['all'] and any('cooler than' in w for w in Wc['all'][0]['why']), Wc and Wc['all'][:1])
         jan = await page(land=PL_TRIPS(('Wahoo', 9, 0)), water=74, chl=.1, now=datetime.datetime(2027, 1, 15, 20, 15, tzinfo=UTC)); jl = await page(land=PL_TRIPS(('Wahoo', 9, 0)), water=74, chl=.1, now=datetime.datetime(2027, 7, 15, 19, 15, tzinfo=UTC))
-        Wj, _ = await plan(jan, 'best', '40', 'Point Loma'); Wl, _ = await plan(jl, 'best', '40', 'Point Loma')
+        Wj, _ = await plan(jan, 'best', '40', 'Point Loma'); Wl, _ = await plan(jl, 'best', '40', 'Point Loma'); await done(jan, jl)
         check("no_month_rule_wahoo_lead_in_january_and_july_alike", Wj and Wl and Wj['pick'] == Wl['pick'] == 'Wahoo', (Wj and Wj['pick'], Wl and Wl['pick']))
 
         # ---- 4. the bait line
         sq = await page(known=K5, bait={'Dana Point Harbor': (['Squid', '3-5 inch Anchovy'], '2026-12-11T07:30:00-08:00')}); S1, ts1 = await plan(sq)
         check("squid_on_this_harbors_barge_the_line_says_so_and_names_the_report", S1 and (S1.get('baitLine') or {}).get('k') == 'squid' and re.search(r"🦑 Bait stop: the Dana Point bait barge lists squid, as of 7:30 AM \(Everingham Bros\. Bait Co\.\)", ts1), (S1 and S1.get('baitLine'), ts1[:900]))
-        So, tso = await plan(sq, 'Calico bass')
+        So, tso = await plan(sq, 'Calico bass'); await done(sq)
         check("squid_is_said_for_any_fish", So and (So.get('baitLine') or {}).get('k') == 'squid', So and So.get('baitLine'))
-        oth = await page(known=K5, bait={'Mission Bay': (['Squid'], '2026-12-11T07:30:00-08:00')}); S2, ts2 = await plan(oth)
+        oth = await page(known=K5, bait={'Mission Bay': (['Squid'], '2026-12-11T07:30:00-08:00')}); S2, ts2 = await plan(oth); await done(oth)
         check("squid_at_another_harbors_barge_is_not_this_harbors", S2 is not None and not S2.get('baitLine') and 'Bait stop' not in ts2, S2 and S2.get('baitLine'))
-        old = await page(known=K5, bait={'Dana Point Harbor': (['Squid'], '2026-12-07T07:30:00-08:00')}); S3, _ = await plan(old)
+        old = await page(known=K5, bait={'Dana Point Harbor': (['Squid'], '2026-12-07T07:30:00-08:00')}); S3, _ = await plan(old); await done(old)
         check("a_squid_report_4_days_old_says_nothing", S3 is not None and not S3.get('baitLine'), S3 and S3.get('baitLine'))
-        und = await page(known=K5, bait={'Dana Point Harbor': (['Squid'], None)}); S4, ts4 = await plan(und)
+        und = await page(known=K5, bait={'Dana Point Harbor': (['Squid'], None)}); S4, ts4 = await plan(und); await done(und)
         check("a_squid_report_with_no_date_says_nothing", S4 is not None and not S4.get('baitLine') and 'Bait stop' not in ts4, S4 and S4.get('baitLine'))
         mk = await page(known=[K5[4]]); M1, tm1 = await plan(mk)
         bl = (M1 or {}).get('baitLine') or {}; L1 = lead(M1)
@@ -219,7 +255,7 @@ async def main():
         mpa = await mk.evaluate("([a, b]) => sfcT.num.mpaAt(a, b)", [bl.get('lat', 0), bl.get('lon', 0)]) if bl.get('lat') else 'none'
         check("and_it_is_outside_every_reserve", mpa is None, mpa)
         # a bait stop is shallow structure: never a wreck hundreds of feet down (the pinned day's San Diego yellowfin plans named a charted wreck in 716 ft)
-        dp_ = await page(land=None, water=None); deep = []
+        dp_ = sd; deep = []
         for port_ in ('Point Loma', 'Mission Bay'):
             Qd, _ = await plan(dp_, 'Yellowfin tuna', '30', port_); bd = (Qd or {}).get('baitLine') or {}
             if bd.get('k') == 'mackerel':
