@@ -8,6 +8,10 @@
     and curl asks for compressed answers; NOAA's hosts get the same user agent from every other script (polite.install)
   - the first error of a feed is kept; no dataset id is asked of a host that didn't list it on Dec 13, 2026
   - with every NOAA host down, the build still finishes on the last good copies, marked stale as before (the app's notes)
+  - review fixes, Dec 13 (sections 10-16): only refusals rest a host, and only with no good answer that build (mixed builds, a
+    timeout, a 404); rests of 60 min at most, reset by a good answer; NDFD and CO-OPS keep their retries after a 5xx; wind.py's
+    budgets, its hang bound and its partial-grid note; the 6-hour safety refresh; the servers' real recorded answers and every
+    script's dataset ids checked against them; every script's requests counted for the day budget
 
     python3 tools/test_polite_fetch.py
 """
@@ -26,7 +30,8 @@ def check(name, ok, info=''):
     print(('PASS ' if ok else 'FAIL ') + name + ('' if ok else '\n     ' + str(info)[-800:]))
     if not ok: fails.append(name)
 
-# What each host listed on Dec 13, 2026 (allDatasets, checked from outside GitHub at about 03:25Z)
+# The fake servers' listings (what an earlier session saw at about 03:25Z Dec 13; not verified: the recorded real answers are in
+# section 15, tools/fixtures/noaa/*T0812Z.csv)
 LISTED = {polite.CW: {'noaacwLEOACSPOSSTL3SnrtCDaily', 'noaacwS3AOLCIchlaSectorDIDaily', 'noaacwS3BOLCIchlaSectorDIDaily',
                       'noaacwN20VIIRSchlaSectorUSDaily', 'noaacwN21VIIRSchlaSectorUSDaily'},
           polite.PFEG: {'jplMURSST41', 'erdMWchla1day', 'cwwcNDBCMet', 'goes_west', 'ucsdHfrW2', 'ucsdHfrW6'},
@@ -35,6 +40,7 @@ LISTED = {polite.CW: {'noaacwLEOACSPOSSTL3SnrtCDaily', 'noaacwS3AOLCIchlaSectorD
 T0 = dt.datetime(2026, 12, 13, 1, 0, tzinfo=dt.timezone.utc)
 NEWEST = {}          # dataset id -> the fake server's newest time
 DOWN = set()         # hosts answering 403
+LOOK_ANSWER = {}     # host -> a recorded allDatasets answer to give instead of the fake server's
 FAULT = {}           # (host, dataset id), dataset id or host -> 'timeout', '404' or a refusal code ('403', '429', '500', '503'), for curl's requests
 CALLS = []           # (host, url) of every request made
 
@@ -83,6 +89,7 @@ def fake_raw(req, timeout=None, *a, **k):
     url = req.full_url; host = urllib.parse.urlsplit(url).hostname; CALLS.append((host, url, ['urlopen']))
     if host in DOWN: raise urllib.error.HTTPError(url, 403, 'Forbidden', {}, None)
     if FAULT.get(host) == 'timeout': raise TimeoutError('timed out')
+    if host in LOOK_ANSWER: return RawResp(LOOK_ANSWER[host])   # a server's real answer, recorded
     ids = [i for i in NEWEST if i in urllib.parse.unquote(url)]
     return RawResp(('datasetID,maxTime\n,UTC\n' + ''.join(f'{i},{NEWEST[i]}\n' for i in ids)).encode())
 def fake_urlopen(*a, **k):
@@ -427,6 +434,43 @@ for k in range(1, 14):
 want = {n: (12 if n == 'm_mur' else 6) for n in polite.FEEDS if n != 'm_buoy'}
 check('safety refresh: with nothing new on the server, the water color and sharp maps come again at 6 h, MUR at 12 h, not before',
       again == want, (again, want))
+
+# ---- 15. finding 6: the servers' real answers. allDatasets answers recorded Dec 13, 2026 at 08:12Z, one request per host
+# (tools/fixtures/noaa/*T0812Z.csv), and every dataset id any script asks of a host checked against them
+import re as _re
+FIX = os.path.join(ROOT, 'tools', 'fixtures', 'noaa')
+REAL = {h: open(os.path.join(FIX, f'alldatasets-{h}-2026-12-13T0812Z.csv'), 'rb').read() for h in (polite.CW, polite.PFEG, polite.UPWELL)}
+REAL_LISTED = {h: {l.split(',')[0] for l in b.decode().splitlines()[2:]} for h, b in REAL.items()}
+got = polite.newest(polite.PFEG, ['jplMURSST41', 'erdMWchla1day', 'cwwcNDBCMet', 'notAdataset'], getter=lambda u, t: REAL[polite.PFEG])
+check('newest times read from coastwatch.pfeg\'s recorded answer (an id it does not list just has no time)',
+      got == {'jplMURSST41': '2026-12-11T09:00:00Z', 'erdMWchla1day': '2026-12-11T12:00:00Z', 'cwwcNDBCMet': '2026-12-13T07:25:00Z'}, got)
+# coastwatch.noaa.gov's answer at 08:12Z listed none of fetch.py's five datasets: those feeds must still come every build
+reset_hosts(); t15 = T0 + dt.timedelta(days=11); set_newest(24); build(t15)
+LOOK_ANSWER[polite.CW] = REAL[polite.CW]
+rs = [build(t15 + dt.timedelta(hours=k))[0] for k in (1, 2)]; LOOK_ANSWER.clear()
+check('a dataset missing from the server\'s listing is not held: it is downloaded every build, as before this branch',
+      all(not r[n].get('held') and r[n]['ok'] for r in rs for n in ('m_l3s', 'm_S3A', 'v_N20')), [{n: r[n] for n in ('m_l3s',)} for r in rs])
+# every (host, dataset id) any script asks
+host = lambda u: urllib.parse.urlsplit(u).hostname
+ASK = {(host(fetch.SRV[sv]), g[1], 'fetch.py') for g in fetch.GRID for sv in g[2]} | {(host(fetch.SRV[sv]), 'cwwcNDBCMet', 'fetch.py') for sv in ('pfeg', 'upwell')}
+ASK |= {(host(sv), g[1], 'currents.py') for sv in currents.SERVERS for g in currents.GRIDS}
+import now as _now
+ASK |= {(host(sv), _re.search(r'/tabledap/(\w+)\.', _now.QUERY).group(1), 'now.py') for sv in _now.SERVERS}
+ASK |= {(goes.HOST, 'goes_west', 'goes.py')}
+src = open(os.path.join(ROOT, 'pipeline', 'forecast_currents.py')).read()
+ASK |= {(h, ds, 'forecast_currents.py') for h in _re.findall(r'https://([a-z.]+)/erddap', src.split('SERVERS =')[1].split('\n')[0]) for ds in set(_re.findall(r'"(ucsdHfr\w+)"', src))}
+src = open(os.path.join(ROOT, 'pipeline', 'baja.py')).read()
+ERD = dict(_re.findall(r'"(\w+)": "https://([a-z.]+)/erddap"', src))
+ASK |= {(ERD[k], ds, 'baja.py') for ds, srv in _re.findall(r'\("[^"]+", "(\w+)", "\w+", \d, \(([^)]*)\)\)', src) for k in _re.findall(r'"(\w+)"', srv)}
+# Known gaps in the 08:12Z listing, each with what happens. Checked to still be gaps, so this list can't go stale silently.
+KNOWN_UNLISTED = {(polite.CW, ds): 'fetch.py: no time from the listing, so the feed is asked every build (above); a real 404 keeps the last good copy'
+                  for ds in ('noaacwLEOACSPOSSTL3SnrtCDaily', 'noaacwS3AOLCIchlaSectorDIDaily', 'noaacwS3BOLCIchlaSectorDIDaily',
+                             'noaacwN20VIIRSchlaSectorUSDaily', 'noaacwN21VIIRSchlaSectorUSDaily')}
+KNOWN_UNLISTED[(polite.PFEG, 'ucsdHfrW2')] = 'currents.py and forecast_currents.py ask upwell next, which lists it (a 404 costs one request, no rest)'
+bad = sorted((h, ds, who) for h, ds, who in ASK if ds not in REAL_LISTED[h] and (h, ds) not in KNOWN_UNLISTED)
+check(f'every one of the {len(ASK)} (host, dataset, script) requests is listed by that host, or is a known gap with its fallback', not bad, bad)
+check('... and every known gap is still a gap in the recording (else take it off the list)', all(ds not in REAL_LISTED[h] for h, ds in KNOWN_UNLISTED))
+check('... and the radar gap on coastwatch.pfeg has a server that lists it', 'ucsdHfrW2' in REAL_LISTED[polite.UPWELL])
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)
