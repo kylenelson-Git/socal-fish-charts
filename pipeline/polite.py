@@ -7,9 +7,10 @@ them if we don't have to." The whole contract is in README.md, "NOAA requests: t
     for once-a-day products, one "anything new?" look per host per build (ERDDAP's allDatasets table: every dataset's newest time
     in one small request). A feed is downloaded only when the server has a newer time than our copy, or our copy is older than
     FEEDS[name]["refresh"] minutes (a safety net for a product NOAA re-posts under the same date).
-  - Back off from a failing host: after a refusal (403, 429), a server error (5xx), a stall or no connection, the host is skipped
-    for BACKOFF_MIN[n-1] minutes after its n-th failure in a row (30 min, 1 h, 2 h, then 4 h at most), then tried again by
-    itself; one good answer resets it. Every feed falls back to its own last good copy meanwhile, exactly as before.
+  - Back off from a refusing host: a host that answered a build only with refusals or server faults (403, 429, 5xx) and gave no
+    good answer at all rests BACKOFF_MIN[n-1] minutes after its n-th such build in a row, then is tried again by itself; any good
+    answer resets it. A timeout, a 404, no connection or an unreadable answer never starts a rest: at most it skips the host for
+    the rest of that one run (run_skip). Every feed falls back to its own last good copy meanwhile, exactly as before.
   - Count: one line per request goes to LOG; `python3 polite.py --end` prints one line per build with the count per host, the
     first error each failing host gave, and updates the backoff (in/polite.json, carried between runs with the rest of in/).
 Nothing here can fail a build: any trouble with the state file means "ask, as before".
@@ -26,6 +27,8 @@ NEWEST_CACHE = os.environ.get("SFC_NEWEST_CACHE", "/tmp/sfc-newest-{host}.json")
 BACKOFF_MIN = (30, 60, 120, 240)
 
 CW, PFEG, UPWELL = "coastwatch.noaa.gov", "coastwatch.pfeg.noaa.gov", "upwell.pfeg.noaa.gov"
+ERDDAP_HOSTS = (CW, PFEG, UPWELL)
+refusal = lambda code: code in (403, 429) or (isinstance(code, int) and 500 <= code <= 599)   # the only answers that can start a rest
 # fetch.py's feeds. every: minutes between downloads at least; refresh: minutes after which our copy is downloaded again even when
 # the server shows nothing newer (None: no "anything new?" look, the feed is downloaded every `every` minutes).
 # Publishing cadence, from each dataset's ERDDAP metadata (time_coverage_resolution / its own summary), is in README's table.
@@ -108,20 +111,35 @@ def record(state, failed, answered, first_errors, now=None):
     """After a build: each host in `failed` (tried and refused, erred or stalled) waits longer; each host that answered and didn't
     fail is reset. Hosts that weren't tried stay as they were."""
     now = now or now_utc()
-    for h in failed:
+    for h in set(failed) - set(answered):
         v = state["hosts"].get(h) or {}
         n = int(v.get("fails", 0)) + 1
         state["hosts"][h] = {"fails": n, "since": v.get("since") or iso(now),
                              "until": iso(now + dt.timedelta(minutes=BACKOFF_MIN[min(n, len(BACKOFF_MIN)) - 1])),
                              "first_error": v.get("first_error") or first_errors.get(h) or "unknown"}
-    for h in set(answered) - set(failed): state["hosts"].pop(h, None)
+    for h in answered: state["hosts"].pop(h, None)
 
 
 # ---------- count every request ----------
-def note(host, ok, err=""):
+def note(host, ok, err="", refused=False):
+    """One line per request: ok, refused (403, 429, 5xx: the only answers that can start a rest) or fail (anything else)."""
     try:
-        with open(LOG, "a") as f: f.write(f"{host}\t{'ok' if ok else 'fail'}\t{str(err).replace(chr(10), ' ')[:200]}\n")
+        with open(LOG, "a") as f: f.write(f"{host}\t{'ok' if ok else 'refused' if refused else 'fail'}\t{str(err).replace(chr(10), ' ')[:200]}\n")
     except OSError: pass
+
+def run_skip(host, exc, write=True):
+    """This run only: should the later requests and scripts skip `host` after `exc`? Yes for a refusal (403, 429, 5xx) from an
+    ERDDAP host, and for no connection or no answer in time (a stall costs every later request its whole timeout). No for a 404 or
+    a 400 (about one query), an unreadable answer, and any HTTP answer from the other hosts (the Weather Service and the CO-OPS
+    model server: the scripts' own retries decide). Writes DEAD_FILE when yes. Never carried to the next build."""
+    code = getattr(exc, "code", None)
+    if isinstance(code, int): yes = refusal(code) and host in ERDDAP_HOSTS
+    else: yes = isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError))
+    if yes and write:
+        try:
+            with open(DEAD_FILE, "a") as f: f.write(host + "\n")
+        except OSError: pass
+    return yes
 
 def read_log():
     try: rows = [l.rstrip("\n").split("\t") for l in open(LOG) if l.strip()]
@@ -131,9 +149,11 @@ def read_log():
 def summary(rows=None):
     rows = read_log() if rows is None else rows
     n, bad, first = Counter(), Counter(), {}
+    summary.refused = Counter()
     for h, ok, err in rows:
         n[h] += 1
         if ok != "ok": bad[h] += 1; first.setdefault(h, err)
+        if ok == "refused": summary.refused[h] += 1
     line = "NOAA requests this build: " + (", ".join(f"{h} {n[h]}" + (f" ({bad[h]} failed)" if bad[h] else "") for h in sorted(n)) or "none")
     return line, n, bad, first
 
@@ -150,7 +170,7 @@ def urlopen(url, timeout=60, data=None, headers=None):
         elif enc == "deflate": body = zlib.decompress(body)
         note(host, True); return body
     except Exception as e:
-        note(host, False, f"{type(e).__name__}: {e}"); raise
+        note(host, False, f"{type(e).__name__}: {e}", refused=refusal(getattr(e, "code", None))); raise
 
 def newest(host, ids, getter=None, timeout=40):
     """{datasetID: newest time} for `ids` on `host`, from one small request to its allDatasets table, asked at most once per run
@@ -177,17 +197,17 @@ def newest(host, ids, getter=None, timeout=40):
 def end(path=None, now=None):
     """The build's closing line and the backoff update (daily.yml runs it after the last NOAA script)."""
     state = load(path); line, n, bad, first = summary()
-    try: dead = set(open(DEAD_FILE).read().split())
-    except OSError: dead = set()
     try: seeded = set(open(SEEDED).read().split())
     except OSError: seeded = set()
-    failed = dead - seeded   # hosts this run's scripts found refusing, erring, stalled or unreachable
     answered = {h for h in n if n[h] > bad[h]}
-    record(state, failed - seeded, answered, first, now)
+    # A rest only for refusals or server faults, and only for a host that gave no good answer at all this build. (The run's skip
+    # file, DEAD_FILE, is about this run only: it is not read here.)
+    failed = {h for h in summary.refused if h not in answered} - seeded
+    record(state, failed, answered, first, now)
     save(state, path)
     print(line)
-    for h in sorted(failed - seeded):
-        print(f"  {h}: first error this build: {first.get(h) or 'skipped after an earlier failure'}; resting until {state['hosts'][h]['until']}")
+    for h in sorted(failed):
+        print(f"  {h}: refused this build ({first.get(h)}); resting until {state['hosts'][h]['until']}")
     return line
 
 if __name__ == "__main__":
@@ -248,8 +268,8 @@ def install():
             with turn(host):
                 with _orig_urlopen(req, data, timeout, *a, **kw) as raw: r = _Body(raw, raw.read())
         except Exception as e:
-            note(host, False, f"{type(e).__name__}: {e}")
             code = getattr(e, "code", None)
+            note(host, False, f"{type(e).__name__}: {e}", refused=refusal(code))
             if code in (403, 429) or (isinstance(code, int) and code >= 500):   # (a timeout isn't: wind.py's slow chunks must not stop the rest)
                 try:
                     with open(DEAD_FILE, "a") as f: f.write(host + "\n")   # refused or erring: skip it for the rest of the run

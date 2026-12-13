@@ -197,7 +197,8 @@ def get(name, urls, report):
             if os.path.exists(tmp): os.remove(tmp)
             with polite.turn(host): p = subprocess.run(["curl", "-A", UA, "--compressed", "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
                                 "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
-            polite.note(host, p.returncode == 0, (p.stderr.strip().splitlines() or [f"curl {p.returncode}"])[-1][-160:])
+            polite.note(host, p.returncode == 0, (p.stderr.strip().splitlines() or [f"curl {p.returncode}"])[-1][-160:],
+                        refused=bool(re.search(r"error: (403|429|5\d\d)\b", p.stderr)))   # only these can start a rest (polite.py)
             if p.returncode not in DROPPED or attempt == 2 or left < 40: break
             print(f"     {name}: connection dropped (curl {p.returncode}), trying again"); time.sleep(3)
         if p.returncode != 0:

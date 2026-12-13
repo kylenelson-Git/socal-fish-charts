@@ -35,6 +35,7 @@ LISTED = {polite.CW: {'noaacwLEOACSPOSSTL3SnrtCDaily', 'noaacwS3AOLCIchlaSectorD
 T0 = dt.datetime(2026, 12, 13, 1, 0, tzinfo=dt.timezone.utc)
 NEWEST = {}          # dataset id -> the fake server's newest time
 DOWN = set()         # hosts answering 403
+FAULT = {}           # (host, dataset id), dataset id or host -> 'timeout', '404' or a refusal code ('403', '429', '500', '503'), for curl's requests
 CALLS = []           # (host, url) of every request made
 
 def csv_for(ds, last):
@@ -59,6 +60,12 @@ def fake_run(args, **kw):
     if host in DOWN: return subprocess.CompletedProcess(args, 22, '', 'curl: (22) The requested URL returned error: 403')
     if '-w' in args: return subprocess.CompletedProcess(args, 0, '200', '')
     ds = url.split('/griddap/')[-1].split('/tabledap/')[-1].split('.')[0]
+    f = FAULT.get((host, ds)) or FAULT.get(ds) or FAULT.get(host)
+    if f == 'timeout': return subprocess.CompletedProcess(args, 28, '', 'curl: (28) Operation timed out after 150000 milliseconds with 0 bytes received')
+    if f in ('403', '429', '500', '503'): return subprocess.CompletedProcess(args, 22, '', f'curl: (22) The requested URL returned error: {f}')
+    if f == '404':
+        open(args[args.index('-o') + 1], 'w').write('Error {\n    code=404;\n    message="Not Found: Your query produced no matching results.";\n}\n')
+        return subprocess.CompletedProcess(args, 22, '', 'curl: (22) The requested URL returned error: 404')
     if ds not in LISTED.get(host, ()):
         return subprocess.CompletedProcess(args, 22, '', 'curl: (22) The requested URL returned error: 404')
     open(args[args.index('-o') + 1], 'w').write(csv_for(ds, NEWEST[ds]))
@@ -66,14 +73,15 @@ def fake_run(args, **kw):
 
 def fake_urlopen(url, timeout=60, data=None, headers=None):
     host = urllib.parse.urlsplit(url).hostname; CALLS.append((host, url, ['urlopen']))
-    if host in DOWN: polite.note(host, False, 'HTTPError: 403'); raise OSError('HTTP Error 403')
+    if host in DOWN: polite.note(host, False, 'HTTPError: 403', refused=True); raise OSError('HTTP Error 403')
+    if FAULT.get(host) == 'timeout': polite.note(host, False, 'TimeoutError: timed out'); raise TimeoutError('timed out')
     polite.note(host, True)
     ids = [i for i in NEWEST if i in urllib.parse.unquote(url)]
     return ('datasetID,maxTime\n,UTC\n' + ''.join(f'{i},{NEWEST[i]}\n' for i in ids)).encode()
 
 fetch.subprocess.run = fake_run
 PAUSES = dict(polite.PAUSE_S); polite.PAUSE_S.update({k: 0 for k in polite.PAUSE_S})   # no waiting in the simulated builds
-polite.urlopen = fake_urlopen
+POLITE_URLOPEN = polite.urlopen; polite.urlopen = fake_urlopen
 goes.fetch_days = lambda **kw: {'skipped': 'test'}
 ndbc_ok = [True]
 def fake_ndbc(cols, *a):
@@ -225,6 +233,61 @@ check('... and waits the pause between them', took >= 6 * 0.05 + 5 * 0.1, took)
 check('ERDDAP hosts get the 2-second pause their documentation suggests', all(PAUSES[h] >= 2 for h in (polite.CW, polite.PFEG, polite.UPWELL)))
 src = open(os.path.join(ROOT, 'pipeline', 'pace.py')).read()
 check('PACE\'s requests are counted in the build line', 'polite.note(host, True)' in src and 'polite.turn(host)' in src)
+
+# ---- 10. finding 1 (review, Dec 13): only refusals (403, 429, 5xx) rest a host, and only when it gave no good answer that build
+import socket, time, urllib.error
+P = os.path.join(WORK, 'in', 'polite.json')
+def reset_hosts(): s = polite.load(P); s['hosts'] = {}; polite.save(s, P)
+hosts_now = lambda: polite.load(P)['hosts']
+reset_hosts(); t10 = T0 + dt.timedelta(days=5)
+# mixed: coastwatch.pfeg answers the "anything new?" look, the chlorophyll and the buoys, and 503s the MUR blend
+set_newest(18); FAULT.update({(polite.PFEG, 'jplMURSST41'): '503'})
+ra, ca, _, la = build(t10); FAULT.clear()
+check('mixed success and 503 in one build: the build keeps going on the other server (upwell) for the blend',
+      ra['m_mur']['ok'] and 'upwell' in ra['m_mur'].get('url', ''), ra['m_mur'])
+check('... and the host that gave good answers does not rest', polite.PFEG not in hosts_now(), hosts_now())
+set_newest(19); rb, cb, _, _ = build(t10 + dt.timedelta(hours=1))
+check('... so the next build asks it as usual, and gets the new day', per_host(cb)[polite.PFEG] >= 2 and rb['m_mur']['ok'] and not rb['m_mur'].get('stale')
+      and polite.PFEG in rb['m_mur'].get('url', ''), (per_host(cb), rb['m_mur']))
+# a timeout: this build falls back to the last good copies, the next build asks as usual
+set_newest(20); FAULT.update({polite.CW: 'timeout'})
+rc_, cc, _, _ = build(t10 + dt.timedelta(hours=2)); FAULT.clear()
+check('a timeout: the feed falls back to its last good copy this build', rc_['m_l3s'].get('stale'), rc_['m_l3s'])
+check('... and starts no rest', polite.CW not in hosts_now(), hosts_now())
+rd, cd, _, _ = build(t10 + dt.timedelta(hours=3))
+check('... the next build asks the host again and the copy is fresh', polite.CW in per_host(cd) and rd['m_l3s']['ok'] and not rd['m_l3s'].get('stale'), (per_host(cd), rd['m_l3s']))
+# a 404 for one dataset: only that feed misses; the host's other feeds download in the same build; no rest
+set_newest(21); FAULT.update({'noaacwS3AOLCIchlaSectorDIDaily': '404'})
+re_, ce, _, _ = build(t10 + dt.timedelta(hours=4)); FAULT.clear()
+check('a 404 for one dataset: the other feeds on that host download in the same build',
+      re_['m_S3B']['ok'] and not re_['m_S3B'].get('stale') and re_['m_l3s']['ok'] and not re_['m_l3s'].get('stale') and not re_['m_S3A'].get('held'), {k: re_[k] for k in ('m_S3A', 'm_S3B', 'm_l3s')})
+check('... and starts no rest', polite.CW not in hosts_now(), hosts_now())
+# the in-run skip list (other scripts): only a refusal from an ERDDAP host, or no connection / no answer in time
+H404 = urllib.error.HTTPError('u', 404, 'Not Found', {}, None); H503 = urllib.error.HTTPError('u', 503, 'busy', {}, None)
+check('run_skip: 503 from ERDDAP yes; 404, a bad answer, or 503 from the Weather Service no; a timeout or no connection yes',
+      polite.run_skip(polite.PFEG, H503, write=False) and not polite.run_skip(polite.PFEG, H404, write=False)
+      and not polite.run_skip(polite.PFEG, ValueError('bad csv'), write=False) and not polite.run_skip('digital.weather.gov', H503, write=False)
+      and polite.run_skip(polite.PFEG, TimeoutError('timed out'), write=False) and polite.run_skip(polite.PFEG, urllib.error.URLError('refused'), write=False))
+import currents
+for f in (polite.LOG, polite.DEAD_FILE): open(f, 'w').close()
+currents.dead.clear()
+def boom(e):
+    def f(): raise e
+    return f
+for e in (H404, ValueError('bad csv')):
+    try: currents.tried(polite.PFEG, boom(e))
+    except RuntimeError: pass
+check('currents.py: a 404 or an unreadable answer does not skip the host for the rest of the run',
+      polite.PFEG not in currents.dead and polite.PFEG not in open(polite.DEAD_FILE).read(), (currents.dead, open(polite.DEAD_FILE).read()))
+src = open(os.path.join(ROOT, 'pipeline', 'now.py')).read()
+check('now.py uses the same rule for its skip list', 'polite.run_skip(' in src and 'f.write(host' not in src)
+# polite.urlopen (fetch.py's "anything new?" look) marks a 503 as a refusal
+polite._orig_urlopen = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError('u', 503, 'busy', {}, None))
+open(polite.LOG, 'w').close()
+try: POLITE_URLOPEN('https://coastwatch.noaa.gov/erddap/tabledap/allDatasets.csv?x')
+except Exception: pass
+polite._orig_urlopen = None
+check('polite.urlopen logs a 503 as a refusal', polite.read_log()[-1][:2] == [polite.CW, 'refused'], polite.read_log())
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

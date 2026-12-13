@@ -67,7 +67,7 @@ def download():
                 return r.read().decode()
         except Exception as e:  # noqa: BLE001
             last = e
-            with open(DEAD_FILE, "a") as f: f.write(host + "\n")
+            polite.run_skip(host, e)   # this run only, and only a refusal, a stall or no connection (not a 404 or a bad answer)
     raise RuntimeError(last)
 
 

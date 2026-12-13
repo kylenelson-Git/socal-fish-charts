@@ -40,12 +40,12 @@ def fetch(u, timeout):
 
 
 def tried(host, fn):
-    """fn() against one host. Any failure (403, 5xx, timeout) marks the host dead for the rest of the run."""
+    """fn() against one host. A refusal (403, 429, 5xx from ERDDAP), a stall or no connection skips the host for the rest of this
+    run (polite.run_skip); a 404 or an unreadable answer is about that one request and doesn't."""
     if host in dead: raise RuntimeError(f"{host}: skipped")
     try: return fn()
     except Exception as e:  # noqa: BLE001
-        dead.add(host)
-        with open(DEAD_FILE, "a") as f: f.write(host + "\n")
+        if polite.run_skip(host, e): dead.add(host)
         raise RuntimeError(f"{host}: {e}") from None
 
 
