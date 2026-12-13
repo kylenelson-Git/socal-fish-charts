@@ -561,12 +561,13 @@ def grid_run(server, through):
     go = lambda: wind.fetch_all(pts, ex, time.time() + wind.BUDGET * SC)
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            if through: polite.MAX_ACTIVE.clear(); recs, miss = through_polite(server, go)
+            if through: polite.MAX_ACTIVE.clear(); recs, miss = through_polite(server, lambda: (go(), ex.shutdown(wait=True))[0])
             else:
                 real = urllib.request.urlopen; urllib.request.urlopen = server
-                try: recs, miss = go()
+                try: recs, miss = go(); ex.shutdown(wait=True)
                 finally: urllib.request.urlopen = real
-    finally: ex.shutdown(wait=False, cancel_futures=True); wind.parse, wind.time = keep
+        ex.shutdown(wait=True, cancel_futures=True)   # (results are taken at the deadline; this only lets stuck tries end inside the fake)
+    finally: wind.parse, wind.time = keep
     return main_n - len(miss)
 GH = [int(x) for x in _re.findall(r"wind_s \['(\d+)'\]", open(os.path.join(FIX, 'github-wind-seconds-2026-12-11to13.txt')).read())]
 check(f'GitHub, main, 4 at a time: {len(GH)} recent runs took {min(GH)}-{max(GH)} s for all of wind.py, inside the main grid\'s {wind.BUDGET:.0f} s',
@@ -577,7 +578,7 @@ cases = {'as on GitHub': lambda u, n: per_req, 'twice as slow': lambda u, n: 2 *
          'one request stuck on all three tries': lambda u, n: 1e9 if 'listLatLon=29.875' in urllib.parse.unquote(u) else per_req}
 lanes = None
 for name, f in cases.items():
-    ours = grid_run(ndfd_server(f), True); lanes = lanes or dict(polite.MAX_ACTIVE); main_ = grid_run(ndfd_server(f), False); time.sleep(4 * 1.2 + 0.5)
+    ours = grid_run(ndfd_server(f), True); lanes = lanes or dict(polite.MAX_ACTIVE); main_ = grid_run(ndfd_server(f), False)
     check(f'wind, {name}: this branch gets {ours} of {main_n} main-grid requests, main {main_}; never fewer, and 70% whenever main has 70%',
           ours >= main_ and (ours >= .7 * main_n or main_ < .7 * main_n), (ours, main_))
 check('... and the Weather Service saw 4 at a time through polite, as on main', lanes.get('digital.weather.gov') == 4, lanes)
