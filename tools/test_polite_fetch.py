@@ -294,6 +294,23 @@ check(f'3b. every one of the {len(ASK)} (host, dataset, script) requests is list
 check('3c. ... and every known gap is still a gap in the recording', all(ds not in REAL_LISTED[h] for h, ds in KNOWN_UNLISTED))
 check('3d. coastwatch.pfeg\'s listing shows ACSPO L3S with an old newest day (its data requests pass through to coastwatch.noaa.gov)',
       b'noaacwLEOACSPOSSTL3SnrtCDaily,2026-12-05' in REAL[PFEG])
+# ERDDAP's page to users: "Don't make multiple simultaneous requests". One ERDDAP request at a time across the whole build: one
+# daily.yml run at a time, its steps and scripts one after another, and no script that names an ERDDAP host runs a pool or a
+# background process. (fetch.py's NDBC fallback pool asks www.ndbc.noaa.gov's files, not ERDDAP.)
+yml_ = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
+erd_scripts = sorted(f for f in os.listdir(os.path.join(ROOT, 'pipeline')) if f.endswith('.py') and f not in ('polite.py', 'ndbc.py')
+                     and re.search(r'https://(coastwatch\.noaa\.gov|coastwatch\.pfeg\.noaa\.gov|upwell\.pfeg\.noaa\.gov)', open(os.path.join(ROOT, 'pipeline', f)).read()))
+pools = [f for f in erd_scripts if re.search(r'ThreadPoolExecutor|ProcessPool|multiprocessing|threading\.Thread|subprocess\.Popen', open(os.path.join(ROOT, 'pipeline', f)).read())]
+# baja.py's timed() runs one part in a daemon thread and gives up on it after its budget; the thread can still be waiting on
+# ERDDAP (MUR, its first part) while the second part runs, but that part asks HYCOM (ncss.hycom.org), not ERDDAP, and the thread
+# ends with baja.py, before the next step.
+bsrc = open(os.path.join(ROOT, 'pipeline', 'baja.py')).read()
+baja_ok = (bsrc.count('threading.Thread') == 1 and 'def timed(' in bsrc and bsrc.count('ERD[') == 1
+           and bsrc.index('ERD[') < bsrc.index('def currents_part') and 'ERD[' not in bsrc[bsrc.index('def currents_part'):])
+check(f'3f. no script that asks ERDDAP ({", ".join(erd_scripts)}) runs ERDDAP requests side by side', erd_scripts and pools == ['baja.py'] and baja_ok, pools)
+check('3g. daily.yml: one run at a time (concurrency group, never cancelled midway), and no step sends a script to the background',
+      re.search(r'\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n', yml_) and not re.search(r'python3 [^\n]*[^&]&\s*$', yml_, re.M)
+      and not re.search(r'^\s+needs: \[', yml_, re.M))
 readme = open(os.path.join(ROOT, 'README.md')).read(); contract = readme.split('## NOAA requests: the contract')[1].split('\n## ')[0]
 flat = ' '.join(contract.split())
 missing = [(h, ds) for h, ds, _ in ASK if f'{h} `{ds}`' not in flat]
