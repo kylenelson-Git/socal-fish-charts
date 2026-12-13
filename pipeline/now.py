@@ -86,7 +86,7 @@ def main():
         try:   # ERDDAP refused the runner: read the same stations straight from NDBC
             import ndbc
             text = ndbc.table(["station", "station_name", "longitude", "latitude", "time", "WD", "WSPD", "GST", "WVHT", "DPD", "MWD", "ATMP", "WTMP"],
-                              -120.7, -115.7, 30.2, 34.6, 0.25)
+                              -120.7, -115.7, 30.2, 34.6, 0.25, budget=240)   # daily.yml gives now.py 420 s
             if text.count("\n") < 12: raise RuntimeError("too few NDBC readings")
             print(f"now: ERDDAP failed ({err}); using NDBC direct")
         except Exception as e3:  # noqa: BLE001

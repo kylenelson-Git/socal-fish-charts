@@ -107,10 +107,10 @@ PAUSES = dict(polite.PAUSE_S); polite.PAUSE_S.update({k: 0 for k in polite.PAUSE
 POLITE_URLOPEN = polite.urlopen; polite.urlopen = fake_urlopen
 GOES_FETCH_DAYS = goes.fetch_days; goes.fetch_days = lambda **kw: {'skipped': 'test'}
 ndbc_ok = [True]
-def fake_ndbc(cols, *a):
+def fake_ndbc(cols, *a, **k):
     if not ndbc_ok[0]: raise OSError('NDBC down too')
     return csv_for('cwwcNDBCMet', NEWEST['cwwcNDBCMet'])
-ndbc.table = fake_ndbc
+NDBC_TABLE = ndbc.table; ndbc.table = fake_ndbc
 
 WORK = os.path.join(TMP, 'pipeline'); os.makedirs(WORK)
 def build(at, took=0):
@@ -217,7 +217,7 @@ check('no dataset id is asked of a host that did not list it', all(ds in LISTED[
 check('polite.FEEDS and fetch.GRID agree on ids and hosts',
       all(polite.FEEDS[g[0]]['ds'] == g[1] and [urllib.parse.urlsplit(fetch.SRV[s]).hostname for s in g[2]] == polite.FEEDS[g[0]]['hosts'] for g in fetch.GRID))
 src = open(os.path.join(ROOT, 'pipeline', 'ndbc.py')).read()
-check('NDBC\'s buoy files are asked one at a time', 'ThreadPoolExecutor(1)' in src)
+check('NDBC\'s buoy files are asked 2 at a time', 'ThreadPoolExecutor(WORKERS)' in src and ndbc.WORKERS == 2)
 seen = {}
 class FakeResp:
     headers = {}
@@ -684,6 +684,34 @@ check('every host: a day at the counted builds per day within polite.BUDGET_DAY'
       {h: (round(after_day[h]), polite.BUDGET_DAY.get(h)) for h in after_day if after_day[h] > polite.BUDGET_DAY.get(h, 0)})
 check('... and no host is asked more than before this branch', all(after_day[h] <= before_day[h] + 1e-9 for h in after_day),
       {h: (round(after_day[h]), round(before_day[h])) for h in after_day if after_day[h] > before_day[h]})
+
+# ---- 23. second review, item 7: the NDBC fallback has its own total time limit, so it can never push fetch.py past its own.
+# 36 stations in the chart box (the real build's ERDDAP buoy table, Dec 13); NDBC lists its stations in one more request.
+import ndbc as _ndbc
+def ndbc_run(delay, n=36, budget=None):
+    keep = _ndbc._get; calls = []
+    st = ''.join(f'<station id="46{k:03d}" lat="33.0" lon="-118.0" name="B{k}" type="buoy"/>' for k in range(n))
+    def fake_get(url, timeout=90):
+        calls.append(timeout)
+        if url.endswith('activestations.xml'): return f'<stations>{st}</stations>'
+        time.sleep(min(delay, timeout))
+        if delay > timeout: raise TimeoutError('timed out')
+        now_ = dt.datetime.now(dt.timezone.utc)
+        return '#YY MM DD hh mm WTMP\n#yr mo dy hr mn degC\n' + now_.strftime('%Y %m %d %H %M') + ' 15.0\n'
+    _ndbc._get = fake_get; t0 = time.monotonic()
+    try:
+        with contextlib.redirect_stdout(io.StringIO()): out = NDBC_TABLE(['station', 'time', 'WTMP'], -121, -115, 30, 35, 1, budget=budget)
+    finally: _ndbc._get = keep
+    return out.count('\n') - 2, time.monotonic() - t0, calls
+rows, took, calls = ndbc_run(0.01)
+check('NDBC fallback, a normal day: all 36 stations, 2 at a time, each with a 30-second timeout', rows == 36 and set(calls[1:]) == {_ndbc.TIMEOUT_S} and _ndbc.WORKERS == 2
+      and _ndbc.TIMEOUT_S == 30, (rows, set(calls), _ndbc.WORKERS))
+rows, took, _ = ndbc_run(5.0, budget=0.6)
+check('... every file stuck: it gives up at its total time limit with what it has', took < 1.5, (rows, took))
+fsrc = open(os.path.join(ROOT, 'pipeline', 'fetch.py')).read(); yml = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
+check('fetch.py\'s limit is the workflow\'s (timeout N python3 fetch.py)', f'timeout {fetch.LIMIT_S} python3 fetch.py' in yml, fetch.LIMIT_S)
+check('... and the fallback\'s limit always ends a minute before it, after the GOES budget', all(fetch.ndbc_budget(e) + e + 60 + goes.BUDGET_S <= fetch.LIMIT_S or fetch.ndbc_budget(e) == 0
+      for e in range(0, fetch.LIMIT_S + 1, 10)), [(e, fetch.ndbc_budget(e)) for e in (0, 300, 600, 700, 900)])
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

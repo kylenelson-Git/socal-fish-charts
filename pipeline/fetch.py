@@ -30,6 +30,13 @@ from big_cfg import LON0, LAT0, LON1, LAT1      # the chart box; every download 
 SRV = {"cw": "https://coastwatch.noaa.gov/erddap", "pfeg": "https://coastwatch.pfeg.noaa.gov/erddap",
        "upwell": "https://upwell.pfeg.noaa.gov/erddap"}
 NOW = dt.datetime.now(dt.timezone.utc)
+T_START = time.monotonic()
+LIMIT_S = 900   # daily.yml: timeout 900 python3 fetch.py
+def ndbc_budget(elapsed=None):
+    """Seconds the NDBC buoy fallback may take: what is left of LIMIT_S after GOES's budget and a minute for the rest (0: none)."""
+    import goes
+    elapsed = time.monotonic() - T_START if elapsed is None else elapsed
+    return max(0, int(LIMIT_S - 60 - goes.BUDGET_S - elapsed))
 day = lambda n: (NOW - dt.timedelta(days=n)).strftime("%Y-%m-%d")
 
 def enc(q):
@@ -311,7 +318,8 @@ def main():
         else:
             try:   # ERDDAP refused: read the same buoys straight from NDBC
                 import ndbc
-                open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], LON0, LON1, LAT0, LAT1, 8))
+                if ndbc_budget() < 20: raise RuntimeError("no time left for it")
+                open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], LON0, LON1, LAT0, LAT1, 8, budget=ndbc_budget()))
                 ok, info = check("m_buoy", "in/.m_buoy.part")
                 if ok: os.replace("in/.m_buoy.part", "in/m_buoy.csv"); report["m_buoy"] = {"ok": True, "url": "NDBC direct", **info}; print(f"OK   m_buoy (NDBC direct): {info}")
                 else: print(f"FAIL m_buoy (NDBC direct): {info}")
