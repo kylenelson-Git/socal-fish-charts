@@ -76,6 +76,10 @@ jobs:
     # 60, not 30: a push run builds the data (up to about 17 minutes when NOAA is slow) and then runs the test gate (about 15
     # minutes and growing). At 30 the Dec 12 push run for the hourly-data change was cut off inside the gate and never deployed.
     timeout-minutes: 60
+    # The switch for NASA's PACE water color (pipeline/pace.py, the spec's "NASA PACE water color: the data contract"): "0" is
+    # off, and with it off the build is byte for byte what it was before PACE. "1" turns it on, only with Kyle's OK.
+    env:
+      SFC_PACE: "0"
     outputs:
       pages: ${{ steps.pages.outputs.on }}
     steps:
@@ -103,6 +107,18 @@ jobs:
           path: pipeline/in
           key: feeds-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: feeds-
+      # NASA's PACE water color, an afternoon fill for the water-color map, runs only when SFC_PACE (above) is "1". The Earthdata
+      # login reaches pace.py alone, as environment variables. It never fails the build: one log line, and the granules it has
+      # already read (pipeline/in/pace, carried by the cache step above) stay in use.
+      - name: NASA PACE water color (only when SFC_PACE is 1)
+        if: env.SFC_PACE == '1'
+        working-directory: pipeline
+        env:
+          EARTHDATA_USERNAME: ${{ secrets.EARTHDATA_USERNAME }}
+          EARTHDATA_PASSWORD: ${{ secrets.EARTHDATA_PASSWORD }}
+        run: |
+          pip install --quiet h5py==3.16.0 || echo "::warning::h5py didn't install, so PACE keeps its last good copy"
+          timeout 300 python3 pace.py || echo "::warning::No new PACE water color this run"
       - name: Build the water data
         working-directory: pipeline
         run: |
@@ -207,7 +223,7 @@ jobs:
         if: github.event_name == 'push' || needs.fresh.outputs.gate != 'skip' || steps.code.outcome == 'failure'
         run: |
           sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
-          pip install --quiet pillow==11.3.0 cryptography==50.0.1   # for the tests that tests.yml ran alone before
+          pip install --quiet pillow==11.3.0 cryptography==50.0.1 h5py==3.16.0   # for the tests that tests.yml ran alone before; h5py: test_pace.py reads a made-up PACE file
           python3 tools/run_gate.py
       - name: Is GitHub Pages on?
         id: pages

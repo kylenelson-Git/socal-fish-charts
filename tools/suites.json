@@ -39,6 +39,7 @@
     "test_gated_commit.py",
     "test_home.py",
     "test_bait_card.py",
+    "test_pace.py",
     "test_pages.py",
     "test_plan_words.py"
   ],
