@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.33.1';
+const VERSION = '0.34.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -22,6 +22,11 @@ const CFG = {
   pages: { frame: true, plan: true, trip: true, log: true },
   friends: true,                  // Friends (spec: Friends, Kyle Dec 12; friends.js): a buddy added once, a chat and sharing for two. false = no Friends anywhere;
                                   // a #friend= link gets a plain note, and friendships already on the phone stay stored, untouched
+  // color styles for Home, the pages, the bar and the harbor picker (spec: Color styles: the requirement, Kyle Dec 12; home.css, boot.js): they
+  // follow the one Screen setting (Day, Bright sun, Night; Night vision = Night with Red at night; Auto by the map's rule). false = as in
+  // v0.33.0. Switching it off in a release also means ON = false at the top of boot.js (else the first paint shows the style for a moment).
+  styles: true,
+  stylesAutoDay: 'day',           // Auto by day: 'day' (Kyle: "Auto switches at sunset") or 'phone' (the phone's light or dark look, as the map does by day)
   anchorWatch: false,             // the anchor watch is built (v0.8.4) but on hold: a web page can't sound it with the phone locked. true brings it back
   // Web3Forms access key for the 💬 feedback form (free form-to-email service; the key is public by design and only
   // routes messages to the developer's inbox). Empty = Send opens the phone's share menu instead.
@@ -2089,7 +2094,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.33.1', ['🧭 Trip plan keeps its known grounds in their listed order, and moves one only for a clear reason it states: water below the fish’s range, a forecast clearly rougher there, or a moderate or strong temperature break within 2 nm.', '🌡️ Temperature breaks show how strong they are, in °F a nm and a word (weak, moderate, strong). The one shown is the strongest near a named bank, and it never ranks above a known ground or a named spot in range.', '🐟 Wahoo are in the Trip plan, for warm water or when the boats are catching them.', '🦑 One bait line: live squid when your harbor’s barge lists it, or charted structure on your run where mackerel often hold.', '⚠️ A backup place inside a protected area now carries that area’s rule.']],
+  const NEWS = [['0.34.0', ['🌅 Auto (Settings › Screen) is the light Day look all day now, even on a phone set to dark mode, then Night after dark (Night vision if Red at night is on). The map’s panels too.', '🌗 Home, Plan and the Log book come in four looks now: Day (light, like the new logo), Night (the dark look), Bright sun (pure white and heavier type for glare) and Night vision (dim red, to keep your eyes adjusted in the dark).', '☀️ The button next to the name on Home picks one in two taps. It is the same setting as Settings › Screen, so the map changes with it. Auto turns to Night after dark, and to Night vision if Red at night is on.', '📱 On iPhones the strip at the very bottom of the screen now matches what is above it in every look: no more navy band under the bar or the map.']], ['0.33.0', ['📒 Log book opens as its own page now, in the Plan look: your newest catches first, grouped by trip (a day at a spot), each trip with the water temperature, tide and moon saved that day.', '🔎 Search your catches by fish, spot, bait or notes, and filter by fish, spot, date, water temperature, tide (incoming, outgoing, or slack at the high or the low) or moon. It says how many catches match, and Clear all brings everything back.', '💾 The Backup button at the top takes you to Back up everything and Restore a backup. Patterns and My spots open where they were for now; their own pages come next.']],
+    ['0.33.1', ['🧭 Trip plan keeps its known grounds in their listed order, and moves one only for a clear reason it states: water below the fish’s range, a forecast clearly rougher there, or a moderate or strong temperature break within 2 nm.', '🌡️ Temperature breaks show how strong they are, in °F a nm and a word (weak, moderate, strong). The one shown is the strongest near a named bank, and it never ranks above a known ground or a named spot in range.', '🐟 Wahoo are in the Trip plan, for warm water or when the boats are catching them.', '🦑 One bait line: live squid when your harbor’s barge lists it, or charted structure on your run where mackerel often hold.', '⚠️ A backup place inside a protected area now carries that area’s rule.']],
     ['0.33.0', ['📒 Log book opens as its own page now, in the Plan look: your newest catches first, grouped by trip (a day at a spot), each trip with the water temperature, tide and moon saved that day.', '🔎 Search your catches by fish, spot, bait or notes, and filter by fish, spot, date, water temperature, tide (incoming, outgoing, or slack at the high or the low) or moon. It says how many catches match, and Clear all brings everything back.', '💾 The Backup button at the top takes you to Back up everything and Restore a backup. Patterns and My spots open where they were for now; their own pages come next.']],
     ['0.32.1', ['🧭 Trip plan now leads with known fishing grounds near your harbor. From Dana Point that is Box Canyon, Aliso pipe, Salt Creek, Yellowtail Kelp and San Mateo Point, each shown as a general area.', '🪸 Artificial reefs and bare temperature breaks are backups for yellowtail now, never the lead.', '📅 No more month rules: a fish is offered whenever the water and the counts fit, so yellowtail and white seabass can lead a December plan.', '🌡️ Yellowtail, tunas, dorado and white seabass are no longer marked down for water warmer than 72°F.']],
     ['0.32.0', ['🤝 Friends: add a fishing buddy once and talk and share with just them, no group needed. In Groups, tap Add a friend and send the link; they tap Accept. Scrambled on the phone like a code group.', '📨 Each friend has a chat (on the website), Share my location, and what they’ve sent you. Tap the water and Tell friends or groups sends a spot or hot bite to friends and groups in one go.', '👥 New group can invite your friends straight in: they get a Join button. Remove friend ends it on both phones.']], ['0.31.0', ['🧭 Plan opens as its own page now, in the Home look: a card for each part of the day (wind, waves and water, the 48-hour forecast, tides, current, live bait, fish counts, offline). Tap a card for its details.', '🗓️ Trip plan is a page of its own, with your plan at the top once you make one.', '⬇️ A bar along the bottom of Home and Plan takes you Home, to the map, Plan, Log book or Groups in one tap.', '🏠 On the map, the Home button says Home, and a chat bubble shows when your groups have new messages.', '🌊 Currents now refresh every hour.']], ['0.29.1', ['🔔 A notification tapped while Home is open now opens its chat or hot bite where you can see it, and the chat counts as read only once it shows. A shared link opened from a message has Home one step back.', '🌡️ Home’s picture says the same day for the temperatures as the top of the map (orange when they’re older than yesterday), and a scale on it shows what its colors span, fit the same way as the Temps map’s.', '💬 Settings › Code groups › Newest message on Home: turn off the message’s words on the Groups tile (it then says who and when only).', '🛟 If today’s data doesn’t load, Home says so and has Try again; the map still works.', '🧭 Plan has a Trip plan tab now: the planner moved there from Today.', '📱 On iPhones the strip under Home is dark now, not white.', '🦑 The bait report opens as a card you can read.', '🗓️ The trip planner states the conditions, with plain flags where they pass a limit.']],
@@ -5306,19 +5312,63 @@ function screenNow() {
   if (S.screen === 'day' || S.screen === 'sun' || S.screen === 'night') return S.screen;
   const c = map.getCenter(); return sunPhase(c.lat, c.lng, Date.now()).phase === 'night' ? 'autonight' : 'auto';
 }
+// v0.34.0: the color style of Home, the pages and the bar (home.css, data-sd on <html>), from this same setting and rule, so the
+// map and Home can never disagree: day and sun as chosen, Night (Night vision with Red at night) when the map is dark, else Auto by day.
+const SD_OK = { day: 1, night: 1, sun: 1, nv: 1 };
+function sdStyle(m = screenNow()) {
+  if (m === 'day' || m === 'sun') return m;
+  if (m === 'night' || m === 'autonight') return S.nightRed ? 'nv' : 'night';
+  return CFG.stylesAutoDay === 'phone' && matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day';
+}
+// what boot.js needs for the next first paint: the style now, and in Auto the next few flips (first light, civil dusk at the map's
+// center, the map's own test) with the style after each. boot.js keeps no rule of its own.
+function sdPlan(now = Date.now(), asAuto = false) {   // (asAuto: what Auto would do, for the quick switch's Auto row)
+  const fixed = S.screen === 'day' || S.screen === 'sun' || S.screen === 'night';
+  if (fixed && !asAuto) return { s: [sdStyle()], t: [] };
+  const c = map.getCenter(), p = laParts(new Date(now)), ev = [];
+  const cur = sdStyle(sunPhase(c.lat, c.lng, now).phase === 'night' ? 'autonight' : 'auto');
+  for (let k = -1; k <= 3; k++) { const st = sunTimes(new Date(Date.UTC(+p.year, +p.month - 1, +p.day + k, 20)), c.lat, c.lng); ev.push([+st.dawn, 'day'], [+st.dusk, 'night']); }
+  const s = [cur], t = [];
+  for (const [at, kind] of ev.filter(e => e[0] > now).sort((a, b) => a[0] - b[0]).slice(0, 6)) { t.push(at); s.push(sdStyle(kind === 'day' ? 'auto' : 'autonight')); }
+  return { s, t };
+}
+// the browser's theme color, one place: the map's (night black, else the top bar's navy, as before) or, with Home or a page up, the style's page color
+let sdCover = () => false;   // home.js says whether Home or a page covers the map
+function screenTheme(cover = sdCover()) {
+  const tc = document.querySelector('meta[name="theme-color"]'); if (!tc) return;
+  const sd = document.documentElement.dataset.sd, m = screenNow();
+  tc.content = cover ? (sd && window.sfcSD ? window.sfcSD.BAR[sd] : '#0A0B0C') : (m === 'night' || m === 'autonight' ? '#000000' : '#0b2239');
+}
+function sdApply() {
+  const root = document.documentElement;
+  if (!CFG.styles) { delete root.dataset.sd; store.set('sd', { off: 1 }); return; }
+  const sd = sdStyle(); root.dataset.sd = SD_OK[sd] ? sd : 'night';
+  const plan = JSON.stringify(sdPlan()); if (plan !== JSON.stringify(store.get('sd', null))) store.set('sd', JSON.parse(plan));
+}
+// the quick switch on Home (home.js): the same setting as Settings › Screen. Auto, Day and Bright sun leave Red at night alone.
+function screenPick(v) {
+  if (v === 'nv') { S.screen = 'night'; S.nightRed = true; } else if (v === 'night') { S.screen = 'night'; S.nightRed = false; } else if (v === 'auto' || v === 'day' || v === 'sun') S.screen = v; else return;
+  save(); screenApply();
+}
+const screenChoice = () => (S.screen === 'day' || S.screen === 'sun' ? S.screen : S.screen === 'night' ? (S.nightRed ? 'nv' : 'night') : 'auto');
 function screenApply() {
   const m = screenNow(), root = document.documentElement, night = m === 'night' || m === 'autonight';
-  root.classList.toggle('day', m === 'day'); root.classList.toggle('sun', m === 'sun'); root.classList.toggle('night', night);
+  // v0.33.0 (Kyle: "Light by day, always"): Auto by day is the Day look for the map's panels too, whatever the phone is set to, by the
+  // same constant as Home and the pages (CFG.stylesAutoDay; 'phone' brings back the phone's own look by day)
+  const dayLook = m === 'day' || (m === 'auto' && CFG.stylesAutoDay !== 'phone');
+  root.classList.toggle('day', dayLook); root.classList.toggle('sun', m === 'sun'); root.classList.toggle('night', night);
   root.classList.toggle('autonight', m === 'autonight'); root.classList.toggle('red', night && !!S.nightRed);
-  const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = night ? '#000000' : '#0b2239';
+  try { sdApply(); } catch (e) { console.error(e); }
+  screenTheme();
   $$('#screenMode button').forEach(b => { const on = b.dataset.screen === (S.screen || 'auto'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#lRed').checked = !!S.nightRed;
   if (m === 'autonight' && !store.get('autoNightSeen', false)) { store.set('autoNightSeen', true); toast('Night screen: it’s dark out, so the app went dark and dimmed the map. ⚙️ Settings to change it.', 5200); }
+  homeHook('screen');
 }
 $('#screenMode').onclick = e => { const b = e.target.closest('button[data-screen]'); if (!b) return; S.screen = b.dataset.screen; save(); screenApply();
-  toast({ auto: 'Auto: the phone’s look by day, Night after dark.', day: 'Day: light panels, whatever the phone is set to.', sun: 'Bright sun: black text, firmer lines and stronger map colors for direct sun.', night: `Night: dark panels and a dimmed map${S.nightRed ? ', all in red' : ''}.` }[S.screen], 3600, 'under'); };
+  toast({ auto: CFG.stylesAutoDay === 'phone' ? 'Auto: the phone’s look by day, Night after dark.' : `Auto: Day until dark, then ${S.nightRed ? 'Night vision (Red at night is on)' : 'Night'}.`, day: 'Day: light panels, whatever the phone is set to.', sun: 'Bright sun: black text, firmer lines and stronger map colors for direct sun.', night: `Night: dark panels and a dimmed map${S.nightRed ? ', all in red' : ''}.` }[S.screen], 3600, 'under'); };
 $('#lRed').onchange = e => { S.nightRed = e.target.checked; save(); screenApply(); if (S.nightRed && !document.documentElement.classList.contains('night')) toast('Red at night: the screen turns red when it’s on Night (or Auto after dark).', 3600, 'under'); };
-screenApply(); setInterval(screenApply, 5 * 60e3); document.addEventListener('visibilitychange', () => { if (!document.hidden) screenApply(); });
+screenApply(); setInterval(screenApply, 5 * 60e3); try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => screenApply()); } catch (e) { /* old Safari */ } document.addEventListener('visibilitychange', () => { if (!document.hidden) screenApply(); });
 map.on('moveend', () => { if (S.screen === 'auto') { const was = document.documentElement.classList.contains('autonight'); if ((screenNow() === 'autonight') !== was) screenApply(); } });
 
 $('#lCvd').onchange = e => { S.cvd = e.target.checked; apply();
@@ -7039,7 +7089,7 @@ apply(); load();
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
     harborAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
-    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, refreshData, fitRange, tempsDay, tempsLabel, lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
+    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, tempsDay, tempsLabel, lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; },
