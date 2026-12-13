@@ -348,8 +348,8 @@ python3 tools/test_v070.py http://127.0.0.1:8000/               # view buttons, 
 Kyle, Dec 13, 2026: "Make sure we are pulling data correctly from noaa. Don't want to bug them if we don't have to." The rules are
 in `pipeline/polite.py`, checked by `tools/test_polite_fetch.py` (no network). Every request to a NOAA or NASA host says
 `SaltwaterDashboard/1.0 (+https://kylenelson-git.github.io/socal-fish-charts; support@saltwaterdashboard.com)`, accepts gzip,
-asks only for the chart box and the fields it uses, and takes turns: one request at a time per host in every script (thread
-pools included), with a 2-second pause on ERDDAP hosts and half a second elsewhere. An ERDDAP host that refuses (403, 429) or
+asks only for the chart box and the fields it uses. NOAA's ERDDAP hosts get one request at a time from every script (thread
+pools included) with a 2-second pause; every other host keeps the pace it had on main. An ERDDAP host that refuses (403, 429) or
 errs (5xx) is skipped for the rest of that run; the Weather Service and the CO-OPS model server never are (their scripts retry).
 A host whose every answer in a build was a refusal or a 5xx rests 20, 40, then 60 min at most after each such build in a row;
 any good answer resets it. A timeout, a 404, no connection or an unreadable answer never starts a rest (a stall or no connection
@@ -371,8 +371,8 @@ Builds run about hourly (a 10-minute timer, a build when the live data is over 4
 | Buoy water temperature (NDBC via ERDDAP) | coastwatch.pfeg `cwwcNDBCMet`, then upwell | every 10-60 min | every build | every 40 min at most | 24 h | NDBC's own files (www.ndbc.noaa.gov, now one at a time), then last good copy | NOAA: public domain |
 | Buoy and shore readings (now.py) | coastwatch.pfeg `cwwcNDBCMet` and NOS stations | every 6-60 min | every build | every build; skips resting hosts | live copy | NDBC direct, then live copy | public domain |
 | Currents now (HF radar) | coastwatch.pfeg / upwell `ucsdHfrW2`, `ucsdHfrW6`; dods.ndbc.noaa.gov THREDDS | hourly | newest-hour look per server, then the freshest | same; skips resting hosts | live copy | NDBC THREDDS, then live copy | free use |
-| Current forecast, outer waters (WCOFS) | opendap.co-ops.nos.noaa.gov | 4 runs a day | every build, 6 at a time | every build, one at a time (about 65 requests, 53 s) | live copy | live copy | public domain |
-| Wind and waves (NDFD) | digital.weather.gov | hourly updates | every build, 4 chunks at a time | every build, 35 requests one at a time: the main grid's 18 within 190 s, Baja's 17 within what is left of 330 s (measured 5.4 s a request, 188 s for all 35); a hung request gives up the host after 20 s without a byte or 40 s in all; a grid with unanswered requests says so in wind.json ("note") | live copy | live copy | public domain |
+| Current forecast, outer waters (WCOFS) | opendap.co-ops.nos.noaa.gov | 4 runs a day | every build, 6 at a time | every build, as on main (72 requests a build, counted Dec 13), now with the user agent and counted | live copy | live copy | public domain |
+| Wind and waves (NDFD) | digital.weather.gov | hourly updates | every build, 4 chunks at a time | every build, as on main: 35 requests 4 at a time, 120 s timeout and 3 tries each, the main grid's 18 within 190 s and Baja's 17 within what is left of 330 s (GitHub, Dec 11-13: the whole of wind.py took 35-87 s); the requests now carry the user agent and are counted, and a grid with unanswered requests says so in wind.json ("note") | live copy | live copy | public domain |
 | Hurricanes | www.nhc.noaa.gov | every 6 h, more in a storm | every build | every build (one small file) | live copy | live copy | public domain |
 | Marine zones (weekly) | api.weather.gov | rarely changes | weekly | weekly | committed copy | committed copy | public domain |
 | Depth, charts, kelp (weekly or one-off) | gis.ngdc.noaa.gov, encdirect.noaa.gov | rarely changes | weekly or by hand | same, with the user agent | committed copy | committed copy | public domain |
@@ -390,10 +390,10 @@ it answered 404 for ACSPO L3S and both Sentinel-3 datasets, their info pages too
 NOAA-20/21 VIIRS (also unlisted) answered. Those feeds run on their last good copies (72 h at most). Not looked into further
 here (one build only).
 
-One at a time costs about 3 minutes a build (measured Dec 13 from outside GitHub: wind.py 188 s, was about 45; model_currents.py
-15 s, was 3; model_depth.py 38 s, was 4), so the data step goes from about 17 to about 20 minutes of the job's 60. wind.py is the
-tight one: on a slow NDFD day its 330 s budget can run out, and the missing points fall back to its last good copy. The lighter
-route for WCOFS and NDFD is NOAA's Open Data buckets on AWS, built for bulk reads (a separate change).
+Only the ERDDAP hosts take turns. The Weather Service and the CO-OPS model server keep main's pace (wind.py 4 at a time, the model
+scripts their own pools): taking turns there made wind.py about 4 times slower in a sandbox build, enough to lose the grid on a
+slow day, and nothing on those services asks for it. The lighter route for WCOFS and NDFD is NOAA's Open Data buckets on AWS,
+built for bulk reads (a separate change).
 
 What the providers ask of automated users, and how the build meets it. Each page was opened on Dec 13, 2026 with a page-reading
 tool that serves a cached copy (the NWS copy dated Dec 12 23:55Z, ERDDAP's Dec 13 01:14Z, the others undated), and only its first

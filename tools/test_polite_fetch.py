@@ -241,15 +241,19 @@ class SlowResp(FakeResp):
     def geturl(self): return 'x'
 def slow(req, data=None, timeout=None, *a, **k): _t.sleep(0.05); return SlowResp()
 polite._orig_urlopen = None; real = urllib.request.urlopen; urllib.request.urlopen = slow; polite.install()
-polite.MAX_ACTIVE.clear(); polite.PAUSE_S.update({'digital.weather.gov': 0.1})
+polite.MAX_ACTIVE.clear(); polite.PAUSE_S.update({polite.PFEG: 0.1})
 t0 = _t.monotonic()
 with ThreadPoolExecutor(6) as ex:
-    list(ex.map(lambda k: urllib.request.urlopen(f'https://digital.weather.gov/x?{k}', timeout=5).read(), range(6)))
-    list(ex.map(lambda k: urllib.request.urlopen(f'https://opendap.co-ops.nos.noaa.gov/x?{k}', timeout=5).read(), range(6)))
+    list(ex.map(lambda k: urllib.request.urlopen(f'https://{polite.PFEG}/x?{k}', timeout=5).read(), range(6)))
 took = _t.monotonic() - t0
+with ThreadPoolExecutor(4) as ex:
+    list(ex.map(lambda k: urllib.request.urlopen(f'https://digital.weather.gov/x?{k}', timeout=5).read(), range(8)))
+    list(ex.map(lambda k: urllib.request.urlopen(f'https://opendap.co-ops.nos.noaa.gov/x?{k}', timeout=5).read(), range(8)))
 urllib.request.urlopen = real
-check('no script opens more than one request to the same host at once', polite.MAX_ACTIVE['digital.weather.gov'] == 1 and polite.MAX_ACTIVE['opendap.co-ops.nos.noaa.gov'] == 1, dict(polite.MAX_ACTIVE))
+check('an ERDDAP host gets one request at a time, even from a thread pool', polite.MAX_ACTIVE[polite.PFEG] == 1, dict(polite.MAX_ACTIVE))
 check('... and waits the pause between them', took >= 6 * 0.05 + 5 * 0.1, took)
+check('the Weather Service and the CO-OPS model server keep main\'s pools (several at once), counted',
+      polite.MAX_ACTIVE['digital.weather.gov'] > 1 and polite.MAX_ACTIVE['opendap.co-ops.nos.noaa.gov'] > 1, dict(polite.MAX_ACTIVE))
 check('ERDDAP hosts get the 2-second pause their documentation suggests', all(PAUSES[h] >= 2 for h in (polite.CW, polite.PFEG, polite.UPWELL)))
 src = open(os.path.join(ROOT, 'pipeline', 'pace.py')).read()
 check('PACE\'s requests are counted in the build line', 'polite.note(host, True)' in src and 'polite.turn(host)' in src)
@@ -366,40 +370,9 @@ check('... while an ERDDAP host\'s 503 still skips it for the rest of the run (o
 readme = open(os.path.join(ROOT, 'README.md')).read()
 row = next((l for l in readme.splitlines() if l.startswith('| Wind and waves (NDFD)')), '')
 check('README\'s wind row names the budgets wind.py really has', f'{wind.BUDGET:.0f} s' in row and f'{wind.BUDGET_ALL:.0f} s' in row, (row, wind.BUDGET, wind.BUDGET_ALL))
-hang = wind.REQ_TIMEOUT + polite.HOLD_MAX_S['digital.weather.gov']   # the longest one hung request can hold the host
 main_n, far_n = -(-wind.NY * wind.NX // wind.CHUNK), -(-wind.FAR[3] * wind.FAR[4] // wind.CHUNK)
-check(f'the main grid ({main_n} requests at the measured {wind.CHUNK_S} s) fits its budget with one hung request',
-      main_n * wind.CHUNK_S + hang <= wind.BUDGET, (main_n * wind.CHUNK_S + hang, wind.BUDGET))
-check(f'both grids ({main_n + far_n} requests) fit the whole budget (less 70 s for the wave model) with one hung request',
-      (main_n + far_n) * wind.CHUNK_S + hang <= wind.BUDGET_ALL - 70, ((main_n + far_n) * wind.CHUNK_S + hang, wind.BUDGET_ALL - 70))
 check('the workflow\'s timeout for wind.py is above its whole budget', any(f'timeout {n} python3 wind.py' in open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
       for n in range(int(wind.BUDGET_ALL) + 60, 1000)))
-class Drip:   # an answer that never finishes: a byte at a time, forever
-    headers = {}; status = 200
-    def read(self, n=-1): time.sleep(0.05); return b'x'
-    def __enter__(self): return self
-    def __exit__(self, *a): return False
-keep_hold = dict(polite.HOLD_MAX_S); polite.HOLD_MAX_S['digital.weather.gov'] = 0.4; open(polite.DEAD_FILE, 'w').close()
-t0 = time.monotonic(); err = None
-try: through_polite(lambda *a, **k: Drip(), lambda: urllib.request.urlopen('https://digital.weather.gov/x', timeout=5))
-except Exception as e: err = e
-held = time.monotonic() - t0; polite.HOLD_MAX_S.update(keep_hold)
-check('a request that drips forever gives up the Weather Service after HOLD_MAX_S (as a timeout)', isinstance(err, TimeoutError) and held < 1.5, (err, held))
-check('... and the lock is free again', not polite._locks['digital.weather.gov'].locked())
-# under the lock: chunks one at a time, the deadline ends the wait, the unanswered ones are counted
-def chunk_ok(c): time.sleep(0.25); return [{'s': ([0.0], [10.0])} for _ in c]
-keep_fetch, keep_parse = wind.fetch, wind.parse
-wind.parse = lambda x, c: x
-def locked_fetch(c):
-    with polite.turn('digital.weather.gov'): return chunk_ok(c)
-wind.fetch = locked_fetch; polite.MAX_ACTIVE.clear(); polite.PAUSE_S['digital.weather.gov'] = 0
-pts = [(33.0 + k * 0.001, -118.0) for k in range(wind.CHUNK * 8)]
-t0 = time.monotonic(); ex = ThreadPoolExecutor(4)
-with contextlib.redirect_stdout(io.StringIO()): recs, miss = wind.fetch_all(pts, ex, time.time() + 1.1)
-took = time.monotonic() - t0; ex.shutdown(wait=True, cancel_futures=True); wind.fetch, wind.parse = keep_fetch, keep_parse
-check('wind under the lock: one request at a time, the deadline ends the wait, the unanswered chunks are counted',
-      polite.MAX_ACTIVE['digital.weather.gov'] == 1 and took < 1.6 and 0 < len(miss) < 8 and all(recs[k * wind.CHUNK] is None for k in miss)
-      and all(recs[k * wind.CHUNK] for k in range(8) if k not in miss), (dict(polite.MAX_ACTIVE), took, miss))
 # a whole run of wind.py with 2 of the main grid's requests failing: wind.json carries a note the app can show
 WD = os.path.join(TMP, 'windrun'); os.makedirs(WD, exist_ok=True)
 prog = f"""
@@ -571,6 +544,47 @@ check('every host: a cold build at or under polite.BUDGET_BUILD', all(per_build[
       {h: (per_build[h], polite.BUDGET_BUILD.get(h)) for h in per_build if per_build[h] > polite.BUDGET_BUILD.get(h, 0)})
 check('every host: a day of every script at or under polite.BUDGET_DAY', all(per_day[h] <= polite.BUDGET_DAY.get(h, 0) for h in per_day),
       {h: (per_day[h], polite.BUDGET_DAY.get(h)) for h in per_day if per_day[h] > polite.BUDGET_DAY.get(h, 0)})
+
+# ---- 19. second review, item 1: wind.py can never end up with less of the grid than main. The Weather Service gets main's
+# 4 at a time and main's 120-second timeout and retries (polite counts and labels the requests, nothing else). Each case runs the
+# same fake server twice: through polite (this branch) and straight (main's path), time scaled 1:100.
+import socket as _socket
+SC = 0.01
+def ndfd_server(delay_for):
+    calls = Counter()
+    def urlopen_(req, data=None, timeout=None, *a, **k):
+        url = req.full_url if hasattr(req, 'full_url') else req; calls[url] += 1
+        d = delay_for(url, calls[url])
+        if d > (timeout or 1e9): time.sleep(timeout * SC); raise _socket.timeout('timed out')
+        time.sleep(d * SC); return RawResp(b'<dwml version="1.0"></dwml>')
+    return urlopen_
+def grid_run(server, through):
+    keep = (wind.parse, wind.time); wind.parse = lambda x, c: [{'s': ([0.0], [10.0])} for _ in c]
+    wind.time = types.SimpleNamespace(sleep=lambda s_: time.sleep(s_ * SC), time=time.time, monotonic=time.monotonic)
+    pts = wind.grid_pts(wind.LAT0, wind.LON0, wind.RES, wind.NY, wind.NX); ex = ThreadPoolExecutor(4)
+    go = lambda: wind.fetch_all(pts, ex, time.time() + wind.BUDGET * SC)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            if through: polite.MAX_ACTIVE.clear(); recs, miss = through_polite(server, go)
+            else:
+                real = urllib.request.urlopen; urllib.request.urlopen = server
+                try: recs, miss = go()
+                finally: urllib.request.urlopen = real
+    finally: ex.shutdown(wait=False, cancel_futures=True); wind.parse, wind.time = keep
+    return main_n - len(miss)
+GH = [int(x) for x in _re.findall(r"wind_s \['(\d+)'\]", open(os.path.join(FIX, 'github-wind-seconds-2026-12-11to13.txt')).read())]
+check(f'GitHub, main, 4 at a time: {len(GH)} recent runs took {min(GH)}-{max(GH)} s for all of wind.py, inside the main grid\'s {wind.BUDGET:.0f} s',
+      GH and max(GH) <= wind.BUDGET, GH)
+per_req = 4 * max(GH) / (main_n + far_n)   # the slowest GitHub run, read as 4 lanes (an upper bound for one request)
+check('wind.py keeps main\'s 120-second timeout', wind.REQ_TIMEOUT == 120)
+cases = {'as on GitHub': lambda u, n: per_req, 'twice as slow': lambda u, n: 2 * per_req,
+         'one request stuck on all three tries': lambda u, n: 1e9 if 'listLatLon=29.875' in urllib.parse.unquote(u) else per_req}
+lanes = None
+for name, f in cases.items():
+    ours = grid_run(ndfd_server(f), True); lanes = lanes or dict(polite.MAX_ACTIVE); main_ = grid_run(ndfd_server(f), False); time.sleep(4 * 1.2 + 0.5)
+    check(f'wind, {name}: this branch gets {ours} of {main_n} main-grid requests, main {main_}; never fewer, and 70% whenever main has 70%',
+          ours >= main_ and (ours >= .7 * main_n or main_ < .7 * main_n), (ours, main_))
+check('... and the Weather Service saw 4 at a time through polite, as on main', lanes.get('digital.weather.gov') == 4, lanes)
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

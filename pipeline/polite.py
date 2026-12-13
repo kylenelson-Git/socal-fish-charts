@@ -57,6 +57,7 @@ BUDGET_BUILD = {CW: 9, PFEG: 50, UPWELL: 3, NDFD: 39, NDBC_DODS: 9, COOPS: 80, N
 BUDGET_DAY = {CW: 70, PFEG: 415, UPWELL: 62, NDFD: 1080, NDBC_DODS: 247, COOPS: 2220, NHC: 31}
 
 now_utc = lambda: dt.datetime.now(dt.timezone.utc)
+enabled = lambda: os.environ.get("SFC_POLITE", "1") != "0"   # SFC_POLITE=0 (daily.yml env): no holds, rests or turns, as on main
 iso = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
 def parse(s):
     try: return dt.datetime.strptime(s, "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc)
@@ -238,38 +239,33 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--start"]: s = load(); seed_dead(s)
 
 
-# ---------- one request at a time per host, with a pause between ----------
-# ERDDAP's documentation asks scripts to "just make one request at a time" and suggests "a small pause (2 seconds?)" between
-# requests (https://erddap.github.io/docs/server-admin/additional-information). The other NOAA hosts publish no number, so they
-# get one at a time and PAUSE_S["*"]. Threads in one script may still run side by side; they wait their turn per host.
+# ---------- one request at a time per ERDDAP host, with a pause between ----------
+# ERDDAP's admin documentation advises admins to ask a script's user to "just make one request at a time" and to put "a small
+# pause (2 seconds?)" between requests (https://erddap.github.io/docs/server-admin/additional-information). That is advice to
+# server admins about their users, applied here to our own scripts by inference; NOAA's ERDDAP servers publish no rule of their
+# own. Only the ERDDAP hosts take turns. The Weather Service's forecast server, the CO-OPS model server and the rest keep the
+# pace main gave them (wind.py 4 at a time, model_*.py their own pools): one at a time made wind.py's grid late on slow days
+# (second review, Dec 13, 2026), and nothing on those services asks for it.
+SERIAL_HOSTS = set(ERDDAP_HOSTS)
 PAUSE_S = {CW: 2.0, PFEG: 2.0, UPWELL: 2.0, "*": 0.5}
-# The longest one request may hold its host's turn while its answer trickles in (seconds; the socket timeout bounds each wait for
-# a byte on top). wind.py's 35 requests share one turn on the Weather Service, so one hung answer must not eat its budget.
-HOLD_MAX_S = {"digital.weather.gov": 40}
 _locks, _last, _guard = {}, {}, threading.Lock()
 ACTIVE = Counter(); MAX_ACTIVE = Counter()   # requests open at once per host (tools/test_polite_fetch.py reads the high-water mark)
 
 @contextlib.contextmanager
 def turn(host):
-    """Holds `host` for one request: waits for any other request to it in this process, then for the pause since the last one."""
-    with _guard: lock = _locks.setdefault(host, threading.Lock())
-    with lock:
-        wait = PAUSE_S.get(host, PAUSE_S["*"]) - (time.monotonic() - _last.get(host, -1e9))
-        if wait > 0: time.sleep(wait)
-        ACTIVE[host] += 1; MAX_ACTIVE[host] = max(MAX_ACTIVE[host], ACTIVE[host])
+    """Holds an ERDDAP `host` for one request: waits for any other request to it in this process, then for the pause since the last
+    one. Any other host: counted as open, nothing else (main's pace)."""
+    serial = host in SERIAL_HOSTS and enabled()
+    with _guard: lock = _locks.setdefault(host, threading.Lock()) if serial else None
+    with (lock or contextlib.nullcontext()):
+        if serial:
+            wait = PAUSE_S.get(host, PAUSE_S["*"]) - (time.monotonic() - _last.get(host, -1e9))
+            if wait > 0: time.sleep(wait)
+        with _guard: ACTIVE[host] += 1; MAX_ACTIVE[host] = max(MAX_ACTIVE[host], ACTIVE[host])
         try: yield
         finally:
-            ACTIVE[host] -= 1; _last[host] = time.monotonic()
-
-def _read_all(raw, t_end, host=""):
-    """The whole answer; with t_end (time.monotonic()), a TimeoutError once it passes, so a trickling answer frees the host."""
-    if t_end is None: return raw.read()
-    parts = []
-    while True:
-        if time.monotonic() > t_end: raise TimeoutError(f"{host}: no whole answer within {HOLD_MAX_S.get(host)} s")
-        b = raw.read(65536)
-        if not b: return b"".join(parts)
-        parts.append(b)
+            with _guard: ACTIVE[host] -= 1
+            _last[host] = time.monotonic()
 
 class _Body(io.BytesIO):
     """A finished answer: the body already read (so the host is free again), with the response's status and headers."""
@@ -302,8 +298,7 @@ def install():
         req.add_header("User-Agent", UA)
         try:
             with turn(host):
-                limit = HOLD_MAX_S.get(host); t_end = time.monotonic() + limit if limit else None
-                with _orig_urlopen(req, data, timeout, *a, **kw) as raw: r = _Body(raw, _read_all(raw, t_end, host))
+                with _orig_urlopen(req, data, timeout, *a, **kw) as raw: r = _Body(raw, raw.read())
         except Exception as e:
             code = getattr(e, "code", None)
             note(host, False, f"{type(e).__name__}: {e}", refused=refusal(code))

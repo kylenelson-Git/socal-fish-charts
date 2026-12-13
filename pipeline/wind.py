@@ -41,13 +41,9 @@ FAR = (22.0, -118.75, 0.25, 41, 40)                          # Baja: 22-32 N (th
 LAST = "in/wind_last.json"                                    # the last good file, kept between runs (the actions cache)
 WAVES_LAST = "in/waves_last.json"                             # the last wave period/direction the model answered with (Dec 11, 2026)
 WAVES_KEEP_H = 12                                             # ... used when it doesn't answer, if under this many hours old
-# Time budget, one request at a time (polite.py): the main grid is 18 requests, Baja 17. CHUNK_S is one request's measured time
-# (README, "NOAA requests: the contract"); tools/test_polite_fetch.py checks that each grid fits its budget with one hung request
-# on top (REQ_TIMEOUT per wait for a byte plus polite.HOLD_MAX_S for the whole answer).
 BUDGET = float(os.environ.get("WIND_BUDGET", "190"))         # seconds for the NWS requests, main grid; Baja gets what's left of BUDGET_ALL
 BUDGET_ALL = float(os.environ.get("WIND_BUDGET_ALL", "330"))
-REQ_TIMEOUT = 20                                              # seconds per wait for a byte (was 120: one hung request held the host 2 min)
-CHUNK_S = 5.4                                                 # one request's time, measured Dec 13, 2026 (35 in 188 s)
+REQ_TIMEOUT = 120   # main's: the Weather Service gets main's 4 at a time, timeout and retries (polite.py only labels and counts them)
 CHUNK = 100
 ELEMENTS = "wspd=wspd&wdir=wdir&wgust=wgust&waveh=waveh&pop12=pop12&wx=wx"
 HOURS = [3 * i for i in range(25)] + [72 + 6 * i for i in range(1, 9)]
@@ -355,8 +351,8 @@ def grid_pts(lat0, lon0, res, ny, nx): return [(lat0 + res * j, lon0 + res * i) 
 
 
 def fetch_all(pts, ex, deadline):
-    """(NDFD records for the points, [chunks with no answer]): asked in chunks of 100 points, one at a time on the host
-    (polite.py). Chunks that failed or weren't back by the deadline are listed as missing; their points stay None."""
+    """(NDFD records for the points, [chunks with no answer]): asked in chunks of 100 points, 4 at a time (the executor). Chunks
+    that failed or weren't back by the deadline are listed as missing; their points stay None."""
     chunks = [pts[k:k + CHUNK] for k in range(0, len(pts), CHUNK)]
     futs = {ex.submit(lambda c: parse(fetch(c), c), c): n for n, c in enumerate(chunks)}
     done, late = wait(futs, timeout=max(1.0, deadline - time.time()))
