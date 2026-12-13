@@ -48,6 +48,7 @@
     "test_plan_words.py",
     "test_friends.py",
     "test_styles.py",
+    "test_release.py",
     "test_fish_art.py"
   ],
   "server": [
