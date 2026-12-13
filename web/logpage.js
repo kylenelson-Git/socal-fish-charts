@@ -52,6 +52,7 @@ window.sfcLogPage = (A, H, K) => {
   el.hidden = true; el.setAttribute('aria-labelledby', 'hlogTitle');
   el.innerHTML = `<header class="hloghead"><h1 id="hlogTitle" tabindex="-1"><i class="hlogmark" aria-hidden="true"></i>Log book</h1>
       <button type="button" class="hlogbtn" id="hlogBackup" aria-label="Backup: back up, restore, import and export">${svg(IC.save, 20)}<span>Backup</span></button></header>
+    <p class="hlogdue" id="hlogDue" role="status" hidden><span id="hlogDueTxt"></span><button type="button" class="hlogbtn" id="hlogBkNow">${svg(IC.save, 20)}<span>Back up now</span></button></p>
     <div class="hlogtabs" role="group" aria-label="Log book">
       <button type="button" data-lt="catches">Catches</button><button type="button" data-lt="patterns">Patterns</button><button type="button" data-lt="spots">My spots</button></div>
     <div id="hlogMain">
@@ -191,8 +192,17 @@ window.sfcLogPage = (A, H, K) => {
     return `<dl class="hlogdl">${[...rows, ...extra].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(noEmoji(b))}</dd>`).join('')}</dl>${miss}
       <div class="hlogacts"><button type="button" class="hlogbtn" data-act="edit" data-id="${esc(e.id)}">Edit</button><button type="button" class="hlogbtn" data-act="chart" data-id="${esc(e.id)}">Show on chart</button></div>`;
   }
+  // a backup that's due (the app's own rule, 14 days; 30 in the iPhone app): the reminder sits beside the Backup button
+  function drawDue() {
+    const n = $('#hlogDue'); let due = false; try { due = !!(LG.backupDue && LG.backupDue()); } catch (e) { due = false; }
+    n.hidden = !due || LG.hidden; if (due) $('#hlogDueTxt').textContent = `Time for a backup. Last one: ${LG.lastBackup()}.`;
+  }
+  $('#hlogBkNow').onclick = guard(() => { Promise.resolve(LG.backup()).then(guard(drawDue), guard(drawDue)); });
+  const bkCard = $('#bkCard');
+  if (bkCard) { const mo = new MutationObserver(guard(drawDue)); mo.observe(bkCard, { attributes: true, attributeFilter: ['hidden'] }); K.undo.push(() => mo.disconnect()); }   // the share menu's backup finishes when its card closes
   let drawMs = -1;
   function draw() {
+    drawDue();
     const t0 = performance.now();
     const msg = $('#hlogMsg'), empty = $('#hlogEmpty'), main = $('#hlogMain');
     if (LG.failed || LG.hidden) {
