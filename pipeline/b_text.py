@@ -134,16 +134,18 @@ MIX = {0.0: f"the {BLEND_KM} satellite blend alone (no sharp map this build)", 1
        0.5: f"NOAA’s sharp 2 km map and the {BLEND_KM} satellite blend, half and half", 0.25: f"the {BLEND_KM} satellite blend (3 parts) mixed with NOAA’s sharp 2 km map (1 part)"}[w]
 cooler_west = tc_mean < X - 1.5
 h1 = f"Coronados to Catalina: about {X:.0f}°F on the inner banks" + (f", {tc_lo:.0f}–{tc_hi:.0f}°F out at Tanner and Cortes" if cooler_west else "")
+if BLEND_ONLY: h1 += " (NASA’s blend: no sharp map today)"   # the review: a blend chart's headline says so too (old cached apps show it as well)
 span = lambda a, b: f1(min(a, b)) if f1(a) == f1(b) else f"{f1(min(a, b))}–{f1(max(a, b))}"   # "71.9", not "71.9–71.9"
 spot_bits = [f"Box Canyon reads {f1(SV['Box Canyon'])}°F", f"the 182 {f1(SV['the 182'])}°F", f"the 43 {f1(SV['the 43'])}°F",
              f"9 Mile Bank {span(SV['9 Mile N'], SV['9 Mile S'])}°F", f"Avalon Bank {f1(SV['Avalon Bank'])}°F"]
-lede = (f"Tuned to {nb} buoys through {short_end}: from the Coronados to Catalina the water is about <strong>{X:.0f}°F</strong> "
+lede = (("NOAA’s sharp satellite map didn’t download, so this chart is NASA’s smoother gap-free blend, with no temperature breaks. " if BLEND_ONLY else "")
+        + f"Tuned to {nb} buoys through {short_end}: from the Coronados to Catalina the water is about <strong>{X:.0f}°F</strong> "
         f"({span(lo_i, hi_i)}°F across the inner banks). " + ", ".join(spot_bits[:-1]) + " and " + spot_bits[-1]
         + f"; inside 1.5 nm of the mainland beach it averages {f1(INSIDE)}°F. ")
 tparts = [p for p in ((f"the offshore buoys {phrase(off)}" if off else None), (f"the beach buoys {phrase(beach)}" if beach else None)) if p]
 if tparts: lede += "Over the past 3 days " + " and ".join(tparts) + ". "
 if cooler_west: lede += f"The coolest water is out west: <strong>{tc_lo:.0f}–{tc_hi:.0f}°F around Tanner and Cortes Banks</strong>. "
-if edge_txt: lede += edge_txt + " "
+if edge_txt and not BLEND_ONLY: lede += edge_txt + " "   # (it counts sharp maps: none in a blend build)
 if CH: lede += CH["clede"]
 cloudiest = sorted(px, key=lambda d: px[d])[:2]
 dropped = sum(rep["speckle"].values()); cold = sum(rep["cloud_edge"].values()) + sum(rep["cold_vs_blend"].values())
