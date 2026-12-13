@@ -207,6 +207,16 @@ async def main():
         check("mackerel_names_charted_structure_on_the_run_to_the_first_place", bl.get('k') == 'mackerel' and L1['n'] == 'San Mateo Point' and o_ <= 1.0 and 0 <= f_ <= 1 and 'Wheeler North Reef' in bl.get('n', '') and 'mackerel often hold on structure like Wheeler North Reef' in tm1 and 'Not a promise they’re there.' in tm1, (bl, L1, f_, o_))
         mpa = await mk.evaluate("([a, b]) => sfcT.num.mpaAt(a, b)", [bl.get('lat', 0), bl.get('lon', 0)]) if bl.get('lat') else 'none'
         check("and_it_is_outside_every_reserve", mpa is None, mpa)
+        # a bait stop is shallow structure: never a wreck hundreds of feet down (the pinned day's San Diego yellowfin plans named a charted wreck in 716 ft)
+        dp_ = await page(land=None, water=None); deep = []
+        for port_ in ('Point Loma', 'Mission Bay'):
+            Qd, _ = await plan(dp_, 'Yellowfin tuna', '30', port_); bd = (Qd or {}).get('baitLine') or {}
+            if bd.get('k') == 'mackerel':
+                ch = await dp_.evaluate("sfcT.plan.charted()"); m_ = next((c for c in ch if abs(c['lat'] - bd['lat']) < 1e-4 and abs(c['lon'] - bd['lon']) < 1e-4), None)
+                ft = int(re.match(r"\d+", m_['dep']).group()) if m_ and m_.get('dep') else None
+                if ft is None: dm_ = await dp_.evaluate("([a, b]) => sfcT.num.depthM(a, b)", [bd['lat'], bd['lon']]); ft = dm_ * 3.28084 if dm_ is not None else None
+                deep.append((port_, bd.get('n'), ft))
+        check("a_mackerel_stop_is_never_structure_deeper_than_200_ft", all(ft is not None and ft <= 200 for _, _, ft in deep), deep)
         M2, _ = await plan(mk, 'Calico bass')
         check("no_mackerel_line_for_a_fish_mackerel_are_not_a_bait_for", M2 is not None and not M2.get('baitLine'), M2 and M2.get('baitLine'))
         Pn, tn = await plan(k5)   # the lead 2.4 nm away, no structure within 1 nm of the run, anchovy at the barge

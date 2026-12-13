@@ -3252,6 +3252,7 @@ async function makePlan() {
 // Mackerel: a charted wreck or artificial reef from the app's public data, within 1 nm of the straight run from the harbor to the first place, outside every
 // reserve, for a fish mackerel are a bait for. Mackerel often hold on such structure; the line never says they're there.
 const MACK_FOR = new Set(['Yellowtail', 'White seabass', 'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Dorado', 'Wahoo', 'Swordfish']);
+const MACK_FT = 200;   // a bait stop is shallow structure: none deeper than this (the chart's depth, else the depth map's). Dec 13 review: the pinned day named a wreck in 716 ft
 function planBaitLine(port, harbor, first, fish, ahead, day) {
   const bb = ahead <= 1 ? baitFor(port) : null, fresh = bb && (!bb.asofIso || Math.abs(+day - Date.parse(bb.asofIso)) < 3 * 864e5);
   const sq = fresh ? (bb.bait || []).find(x => /squid/i.test(x)) : null;
@@ -3264,6 +3265,7 @@ function planBaitLine(port, harbor, first, fish, ahead, day) {
     const px = c.lon * k - ax, py = c.lat - ay, f = l2 ? (px * bx + py * by) / l2 : 0; if (f < 0 || f > 1) continue;   // along the run, not behind the harbor or past the first place
     const off = Math.hypot(px - f * bx, py - f * by) * 60, ll = L.latLng(c.lat, c.lon), nm = nmBetween(harbor, ll);
     if (off > 1 || nm < .5 || inHarbor(c.lat, c.lon) || (MPAS && mpaAt(ll))) continue;
+    const dft = /^\d+ ft$/.test(c.dep || '') ? parseInt(c.dep, 10) : depth && depth(c.lat, c.lon) != null ? depth(c.lat, c.lon) * 3.28084 : null; if (dft == null || dft > MACK_FT) continue;
     if (!best || off < best.off - .05 || (Math.abs(off - best.off) < .05 && nm < best.nm)) best = { c, off, nm };
   }
   if (!best) return null;
