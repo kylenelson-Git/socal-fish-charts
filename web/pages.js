@@ -9,8 +9,9 @@
 window.sfcPagesStart = (A, H) => {
   'use strict';
   const { $, $$, esc, store, CFG, tab, setSheet, sheetEl, laDay, fmtWkd, fmtClock, lab } = A;
-  const ON = Object.assign({ frame: false, plan: false, trip: false }, CFG.pages || {});
+  const ON = Object.assign({ frame: false, plan: false, trip: false, log: false }, CFG.pages || {});
   ON.trip = ON.trip && ON.plan;   // Trip plan is a tab of the Plan page
+  ON.log = ON.log && ON.frame;   // the Log book page (logpage.js, v0.33.0) lives with the bottom bar
   if (!ON.frame && !ON.plan) return null;
 
   // ---------- Bennett's rule: everything changed outside this file is put back by uninstall() ----------
@@ -51,7 +52,7 @@ window.sfcPagesStart = (A, H) => {
     bar.innerHTML = ITEMS.map(([k, t]) => `<button type="button" data-bar="${k}"><span class="hbi">${svg(ICONS[k])}<span class="hbadge" hidden></span></span><span class="hbt">${t}</span></button>`).join('');
     bar.onclick = guard(e => {
       const b = e.target.closest('[data-bar]'); if (!b) return; const s = b.dataset.bar;
-      if (s === H.cur) { if (s !== 'home' && covers()) $('#hpage').scrollTo({ top: 0 }); return; }
+      if (s === H.cur) { if (s !== 'home' && covers()) (LOG && LOG.covers() ? LOG.el : $('#hpage')).scrollTo({ top: 0 }); return; }
       if (s === 'home' && H.depth > 0 && H.trail[H.depth - 1] === 'home') { history.back(); return; }   // Home is one step back: the back gesture's way, so the history doesn't grow
       H.go(s);
     });
@@ -85,8 +86,9 @@ window.sfcPagesStart = (A, H) => {
 
   // ---------- the Plan page ----------
   let page = null, mode = null, cardsWere = null;   // mode: 'page' (the page shows), 'panel' (a part that isn't a page: the old panel), null
-  const owns = s => s === 'plan' && ON.plan && !!page;
-  const covers = () => !!page && !page.hidden;
+  let LOG = null;   // the Log book page (logpage.js): its own file, started below
+  const owns = s => (s === 'plan' && ON.plan && !!page) || (s === 'log' && !!LOG);
+  const covers = () => (!!page && !page.hidden) || !!(LOG && LOG.covers());
   const open = {};   // which cards are open, for this visit
   const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'dayBar', 'botBar', 'wxBar', 'routebar', 'navbar', 'anchorBar', 'cross', 'hud'];   // the map, out of reach while a page covers it
   if (ON.plan) buildPlan();
@@ -140,6 +142,10 @@ window.sfcPagesStart = (A, H) => {
     }
     cardsWere = bodyOf;
     darkRules();
+  }
+  if (ON.log && typeof window.sfcLogPage === 'function') {   // a mistake starting it leaves Log book the old way; the rest of the pages go on
+    try { LOG = window.sfcLogPage(A, H, { make, guard, svg, ICONS, undo, setUnder: on => setUnder(on), showBar: on => showBar(on) }) || null; }
+    catch (e) { console.error('the Log book page couldn’t start', e); LOG = null; }
   }
   function toggle(k, force) {
     const c = page.querySelector(`[data-card="${k}"]`); if (!c) return;
@@ -260,7 +266,7 @@ window.sfcPagesStart = (A, H) => {
   function draw() {
     if (dead) return;
     try { drawFrame(); } catch (e) { console.error('the bottom bar couldn’t be drawn', e); }
-    if (!covers()) return;
+    if (!page || page.hidden) return;
     for (const [k, f] of PARTS) try { f(); } catch (e) { console.error(`the ${k} card couldn’t be drawn`, e); try { setCard(k, line('', 'Couldn’t show this right now'), ''); } catch (e2) { /* left */ } }   // one card's mistake leaves that card plain, never the page
   }
   let drawT = 0;
@@ -276,6 +282,8 @@ window.sfcPagesStart = (A, H) => {
   }
   undo.push(() => setUnder(false));
   const show = guard(function show(s, sub, from) {
+    if (LOG && s !== 'log') LOG.hide();
+    if (s === 'log' && LOG) { if (page) page.hidden = true; const r = LOG.show(sub, from); mode = LOG.mode(); drawFrame(); return !!r; }   // Log book: its own page
     const was = covers();
     if (!owns(s)) {   // not a page: hidden, and the bar only on Home
       if (page) page.hidden = true; setUnder(false); mode = null;
