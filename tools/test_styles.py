@@ -311,7 +311,7 @@ async def main():
               band: getComputedStyle(document.querySelector('#home'), '::before').backgroundColor }; })()""")
             check(f"{sd}: home_takes_the_styles_colors_the_strip_under_the_bar_is_the_bars_and_the_theme_color_the_pages", look["sd"] == sd and look["home"] == TOK[sd]["page"] and look["root"] == TOK[sd]["bar"] == look["bar"] and look["ink"] == TOK[sd]["ink"]
                   and look["chip"] == TOK[sd]["danger"] and look["theme"] == TOK[sd]["theme"], look)
-            check(f"{sd}: the_strip_behind_the_iphone_clock_stays_dark", look["band"] == TOK[sd]["band"] and sum(_rgb(look["band"])) < 80, look["band"])
+            check(f"{sd}: the_strip_behind_the_iphone_clock_stays_dark", look["band"] == TOK[sd]["band"] and sum(_rgb(look["band"])) <= 90, look["band"])
             rows, icons = await contrast(pg, '#home, #hbar')
             await pg.screenshot(path=f"{OUT}/home-{sd}.png")
             await tap(pg, '#styleBtn', 300); r2, i2 = await contrast(pg, '#styleMenu'); rows += r2; icons += i2

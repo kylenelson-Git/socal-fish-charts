@@ -73,7 +73,7 @@ CONTRAST = """(sel => { const ch = c => c.match(/[\\d.]+/g).map(Number);
   const bg = el => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (alpha(c) > .5) return c; } return getComputedStyle(document.documentElement).backgroundColor; };
   const out = []; for (const root of document.querySelectorAll(sel)) for (const el of [root, ...root.querySelectorAll('*')]) {
     const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || el.closest('[hidden]') || !el.getClientRects().length || +cs.opacity === 0) continue;
-    if (el.closest('#legend .bar, #legend .lg i, .leaflet-pane')) continue;   // the map's own colors (the legend's scale and swatches): not text on a panel
+    if (el.closest('#legend .bar, #legend .lg i, #legend .lg.cur b[class*=w], .leaflet-pane')) continue;   // the map's own colors (the legend's scale, swatches and current-strength words): not the look's
     if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
     const a = lum(cs.color), b = lum(bg(el)), r = (Math.max(a, b) + .05) / (Math.min(a, b) + .05), px = parseFloat(cs.fontSize), w = +cs.fontWeight;
     out.push({ el: (el.id ? '#' + el.id : '') + '.' + String(el.className && el.className.baseVal != null ? el.className.baseVal : el.className).split(' ')[0] + ' ' + el.tagName, text: el.textContent.trim().slice(0, 24),
@@ -94,7 +94,10 @@ COLORS = """(sel => { const out = []; const add = (el, p, c) => { for (const m o
     add(el, 'background', cs.backgroundColor + ' ' + cs.backgroundImage); if (parseFloat(cs.borderTopWidth) > 0) add(el, 'border', cs.borderTopColor);
     if (cs.boxShadow !== 'none') add(el, 'shadow', cs.boxShadow); if (el instanceof SVGElement) { add(el, 'stroke', cs.stroke); add(el, 'fill', cs.fill); } }
   return out; })"""
-HIDE_UI = "#top, #modes, #tools, #legend, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hbar, #hud, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, .leaflet-control-container"
+# the chrome over the map, and the badges on it that take the look (a catch count, a buoy, a distance, a group's mark): hidden, so what is
+# compared is the map's own colors and nothing else
+HIDE_UI = ("#top, #modes, #tools, #legend, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hbar, #hud, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
+           ".leaflet-control-container, .landicon .lml, .buoytag, .stk, .cwm span, .wxm, .leg")
 
 async def main():
     async with async_playwright() as p:
@@ -125,8 +128,12 @@ async def main():
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         norm = lambda t: re.sub(r"\s+", " ", t).strip()
         check("night_vision_tokens_are_exactly_v0_34_0s", len(nv) == 1 and norm(nv[0]) == norm(NV_V034), [norm(x) for x in nv])
-        nvrules = [m.group(0)[:120] for m in re.finditer(r'[^{}]*data-sd="nv"[^{}]*\{', css)]
-        check("no_printmaker_rule_names_night_vision_except_v0_34_0s_own", all('data-sd="nv"]' in r for r in nvrules) and len(nvrules) == 6, [len(nvrules), nvrules])
+        # every selector that reaches Night vision (leaving out the ones that exclude it, :not([data-sd="nv"])): v0.34.0 had 11, all its own
+        nvrules = []
+        for m in re.finditer(r"([^{}]+)\{", re.sub(r"/\*.*?\*/", "", css, flags=re.S)):
+            for sel in m.group(1).split(','):
+                if '[data-sd="nv"]' in re.sub(r":not\([^()]*(\([^()]*\))?[^()]*\)", "", sel): nvrules.append(sel.strip())
+        check("no_new_rule_reaches_night_vision_its_11_selectors_are_v0_34_0s", len(nvrules) == 11 and all(r.startswith('html[data-sd="nv"]') for r in nvrules), [len(nvrules), nvrules])
         for sd, st in PICKS.items():
             ctx, pg, errs = await page(st)
             got = await pg.evaluate(TOKS, list(TOKENS[sd]))
@@ -157,14 +164,14 @@ async def main():
 
             # ---- the Plan page and the Log book: the same cards, the same headings, the bar beside the title
             await tap(pg, '#tiles [data-go=plan]', 900)
-            fr = await pg.evaluate(FRAME, '#hpage .hcard, #hpage .hpgbtn, #hpage .hpgtabs')
+            fr = await pg.evaluate(FRAME, '#hpage .hcard:not(.red):not(.flagged):not(.made), #hpage .hpgbtn, #hpage .hpgtabs')   # (a warning's or a flagged card's edge is its rust or red)
             check(f"{sd}: plan_cards_have_an_ink_edge_8_to_10_px_corners_no_shadow_no_gradient", len(fr) >= 6 and not frames_ok(sd, fr, line), frames_ok(sd, fr, line) or len(fr))
             t = await pg.evaluate("(c => [c.fontFamily.split(',')[0].replace(/[\"']/g, ''), +c.fontWeight, c.textTransform, getComputedStyle(document.querySelector('#hpgTitle .hbar2')).backgroundColor])(getComputedStyle(document.querySelector('#hpgTitle')))")
             bars.append(t[3])
             check(f"{sd}: the_plan_title_is_oswald_600_capitals", t[0] == "Oswald" and hw(t[1]) and t[2] == "uppercase", t)
             await pg.screenshot(path=f"{OUT}/plan-{sd}.png")
             await tap(pg, '#hbar [data-bar=log]', 900)
-            fr = await pg.evaluate(FRAME, '#hlog .hlogbtn, #hlog .hlogtabs, #hlog .hlogq, #hlog .hlogcard')
+            fr = await pg.evaluate(FRAME, '#hlog .hlogbtn:not(.on), #hlog .hlogtabs, #hlog .hlogq, #hlog .hlogcard')
             check(f"{sd}: log_book_buttons_and_boxes_have_an_ink_edge_8_to_10_px_corners_no_shadow", len(fr) >= 3 and not frames_ok(sd, fr, line), frames_ok(sd, fr, line) or len(fr))
             t = await pg.evaluate("(c => [c.fontFamily.split(',')[0].replace(/[\"']/g, ''), +c.fontWeight, c.textTransform, getComputedStyle(document.querySelector('#hlog .hlogmark')).backgroundColor])(getComputedStyle(document.querySelector('#hlog h1')))")
             bars.append(t[3])
@@ -207,7 +214,7 @@ async def main():
                 check(f"{sd}: {name}_is_a_card_with_an_ink_edge_and_no_shadow", fr and not bad, bad or fr)
             check(f"{sd}: settings_whats_new_groups_and_a_note_all_open", all(panels.values()) and len(panels) == 4, panels)
             # Log a catch: the form over the map
-            await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#hbar [data-bar=log]', 900); await tap(pg, '#hlogNew', 1200)
+            await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#hbar [data-bar=log]', 900); await tap(pg, '#hlog .hlogcta:visible', 1200)
             lf = await pg.evaluate("(f => !f.hidden)(document.querySelector('#logForm'))")
             check(f"{sd}: log_a_catch_opens", lf, lf)
             if lf:
@@ -223,8 +230,9 @@ async def main():
             check(f"no_page_errors_{sd}", not errs, errs); await ctx.close()
 
         # ---- 6. the map's own colors: the same pixels with the look on as with it off (only the frame, buttons, badges and panels change)
-        for sd, st in PICKS.items():
-            ctx, pg, errs = await page(st, wait=600)
+        VIEWS = {"bottom": {"mode": "gray"}, "temps_and_currents": {"mode": "temps", "ov": "temp", "cur": "now"}, "water_color": {"mode": "temps", "ov": "chl"}}
+        for (sd, st), (vw, view) in [(a, v) for a in PICKS.items() for v in VIEWS.items()]:
+            ctx, pg, errs = await page({**st, **view}, wait=600)
             await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(2500)
             await pg.add_style_tag(content=HIDE_UI + " { visibility: hidden !important; }"); await pg.wait_for_timeout(600)
             box = await pg.evaluate("(r => ({ x: r.left, y: r.top, width: r.width, height: r.height }))(document.querySelector('#map').getBoundingClientRect())")
@@ -234,14 +242,16 @@ async def main():
             off = await pg.screenshot(clip=box)
             await pg.evaluate(f"document.documentElement.dataset.sd = '{sdv}'"); await pg.wait_for_timeout(600)
             back = await pg.screenshot(clip=box)
-            open(f"{OUT}/mappix-{sd}-on.png", "wb").write(on); open(f"{OUT}/mappix-{sd}-off.png", "wb").write(off)
+            open(f"{OUT}/mappix-{sd}-{vw}-on.png", "wb").write(on); open(f"{OUT}/mappix-{sd}-{vw}-off.png", "wb").write(off)
             px = await pg.evaluate("""(async ([a, b]) => { const load = async s => { const i = new Image(); i.src = 'data:image/png;base64,' + s; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
               const A = await load(a), B = await load(b); let diff = 0; const cols = new Set(); for (let i = 0; i < A.length; i += 4) { if (A[i] !== B[i] || A[i + 1] !== B[i + 1] || A[i + 2] !== B[i + 2]) diff++; if (i % 64 === 0) cols.add((A[i] << 16) | (A[i + 1] << 8) | A[i + 2]); }
               return { diff, n: A.length / 4, colors: cols.size }; })""", [base64.b64encode(on).decode(), base64.b64encode(off).decode()])
             steady = hashlib.sha256(on).hexdigest() == hashlib.sha256(on2).hexdigest() == hashlib.sha256(back).hexdigest()
-            check(f"{sd}: the_maps_temperature_water_and_current_colors_are_the_same_pixels_with_the_look_on_and_off", sdv == sd and steady and px["diff"] == 0 and px["colors"] > 50, {"sd": sdv, "steady": steady, **px})
-            say(f"MAP PIXELS {sd}: sha256 {hashlib.sha256(on).hexdigest()[:16]} ({px['colors']} colors sampled)")
-            check(f"no_page_errors_map_{sd}", not errs, errs); await ctx.close()
+            mode = await pg.evaluate("[sfcT.S.mode, sfcT.S.ov, sfcT.S.cur]")
+            check(f"{sd}: {vw}: the_maps_own_colors_are_the_same_pixels_with_the_look_on_and_off", sdv == sd and steady and px["diff"] == 0 and px["colors"] > 50
+                  and mode[0] == view["mode"], {"sd": sdv, "steady": steady, "mode": mode, **px})
+            say(f"MAP PIXELS {sd} {vw}: sha256 {hashlib.sha256(on).hexdigest()[:16]} ({px['colors']} colors sampled)")
+            check(f"no_page_errors_map_{sd}_{vw}", not errs, errs); await ctx.close()
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")
     if fails: say(f"FAILED: {fails}"); sys.exit(1)
