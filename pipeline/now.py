@@ -5,8 +5,10 @@ Usage:  python3 now.py                 # download from ERDDAP
         python3 now.py --local FILE    # use a saved CSV of the same query (testing)
 If the download fails, the copy already on the live site is reused.
 """
-import polite; polite.install()   # Dec 13, 2026
 import datetime as dt, io, json, math, os, sys, time, urllib.request
+T_START = time.monotonic()
+LIMIT_S, NDBC_MARGIN_S = 420, 5   # daily.yml: timeout 420 python3 now.py; the NDBC fallback ends 5 s before it (the rest takes ~1 s)
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import pandas as pd
 
 SERVERS = ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
@@ -62,12 +64,12 @@ def download():
         host = server.split("/")[2]
         if host in dead: last = RuntimeError(f"{host} failed earlier this run"); continue
         try:
-            req = urllib.request.Request(server + QUERY, headers={"User-Agent": polite.UA})
+            req = urllib.request.Request(server + QUERY, headers={"User-Agent": "SoCalFishCharts/0.6 (github.com)"})
             with urllib.request.urlopen(req, timeout=40) as r:
                 return r.read().decode()
         except Exception as e:  # noqa: BLE001
             last = e
-            polite.run_skip(host, e)   # this run only, and only a refusal, a stall or no connection (not a 404 or a bad answer)
+            with open(DEAD_FILE, "a") as f: f.write(host + "\n")
     raise RuntimeError(last)
 
 
@@ -86,7 +88,7 @@ def main():
         try:   # ERDDAP refused the runner: read the same stations straight from NDBC
             import ndbc
             text = ndbc.table(["station", "station_name", "longitude", "latitude", "time", "WD", "WSPD", "GST", "WVHT", "DPD", "MWD", "ATMP", "WTMP"],
-                              -120.7, -115.7, 30.2, 34.6, 0.25, budget=240)   # daily.yml gives now.py 420 s
+                              -120.7, -115.7, 30.2, 34.6, 0.25, limit=max(0.0, LIMIT_S - NDBC_MARGIN_S - (time.monotonic() - T_START)))
             if text.count("\n") < 12: raise RuntimeError("too few NDBC readings")
             print(f"now: ERDDAP failed ({err}); using NDBC direct")
         except Exception as e3:  # noqa: BLE001

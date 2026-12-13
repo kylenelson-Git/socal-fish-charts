@@ -24,19 +24,14 @@ Usage: python3 fetch.py            (download)
 """
 import csv, datetime as dt, json, math, os, re, shutil, subprocess, sys, time, urllib.parse
 import polite
-UA = polite.UA   # the app, its public address and support@saltwaterdashboard.com (Dec 13, 2026: polite.py)
+UA = polite.UA   # Dec 13, 2026: the app, its public address and support@saltwaterdashboard.com (polite.py)
+T_START = time.monotonic()
+LIMIT_S = 900   # daily.yml: timeout 900 python3 fetch.py (the hard limit; the NDBC fallback ends before it)
 from big_cfg import LON0, LAT0, LON1, LAT1      # the chart box; every download below follows it
 
 SRV = {"cw": "https://coastwatch.noaa.gov/erddap", "pfeg": "https://coastwatch.pfeg.noaa.gov/erddap",
        "upwell": "https://upwell.pfeg.noaa.gov/erddap"}
 NOW = dt.datetime.now(dt.timezone.utc)
-T_START = time.monotonic()
-LIMIT_S = 900   # daily.yml: timeout 900 python3 fetch.py
-def ndbc_budget(elapsed=None):
-    """Seconds the NDBC buoy fallback may take: what is left of LIMIT_S after GOES's budget and a minute for the rest (0: none)."""
-    import goes
-    elapsed = time.monotonic() - T_START if elapsed is None else elapsed
-    return max(0, int(LIMIT_S - 60 - goes.BUDGET_S - elapsed))
 day = lambda n: (NOW - dt.timedelta(days=n)).strftime("%Y-%m-%d")
 
 def enc(q):
@@ -53,9 +48,10 @@ def east_of(start, step, edge):
     """The first point of the lattice start + k*step (k >= 0) at or east of edge."""
     return round(start + max(0, math.ceil(round((edge - start) / step, 6))) * step, 5)
 
-# Dec 13, 2026: coastwatch.noaa.gov's datasets are asked there only. coastwatch.pfeg.noaa.gov answers "unknown datasetID" for
-# Sentinel-3's SectorDI and only redirects ACSPO's requests back to coastwatch.noaa.gov (its own ACSPO copy stopped at Dec 5), so
-# asking it too doubled every failed request and could have served a week-old map.
+# Each dataset is asked only on the server that hosts it (Dec 13, 2026). coastwatch.pfeg.noaa.gov answers "unknown datasetID" for
+# Sentinel-3's SectorDI, and lists ACSPO L3S only as an old copy (its newest day Dec 5 on Dec 13) while coastwatch.noaa.gov has
+# the live one, so the pfeg addresses for coastwatch.noaa.gov's datasets are no longer asked. MUR, Aqua and the buoys keep both
+# of their servers (each lists them).
 # griddap: (out name, dataset id, servers, variables, time hour, days back, other dims [(hi, stride, lo) per lat; lon], has altitude)
 GRID = [
     ("m_l3s", "noaacwLEOACSPOSSTL3SnrtCDaily", ["cw"], ["sea_surface_temperature", "quality_level"], "12:00:00", 6,
@@ -141,8 +137,9 @@ def dataset_known(u):
     if not m: return None
     key = m.group(1) + "/" + m.group(2)
     if key not in _known:
-        with polite.turn(urllib.parse.urlsplit(m.group(1)).hostname): p = subprocess.run(["curl", "-A", UA, "--compressed", "-sS", "-L", "--connect-timeout", "15", "-m", "30", "-o", os.devnull, "-w", "%{http_code}", f"{m.group(1)}/info/{m.group(2)}/index.csv"], capture_output=True, text=True)
-        code = p.stdout.strip()[-3:]; polite.note(urllib.parse.urlsplit(m.group(1)).hostname, code in ("200", "404"), f"info page: HTTP {code}")
+        p = subprocess.run(["curl", "-A", UA, "-sS", "-L", "--connect-timeout", "15", "-m", "30", "-o", os.devnull, "-w", "%{http_code}", f"{m.group(1)}/info/{m.group(2)}/index.csv"], capture_output=True, text=True)
+        code = p.stdout.strip()[-3:]
+        polite.note(urllib.parse.urlsplit(m.group(1)).hostname, code in ("200", "404"), f"info page: HTTP {code}")
         _known[key] = True if code == "200" else False if code == "404" else None
     return _known[key]
 def unknown_answer(stderr, body, url=None):
@@ -170,7 +167,7 @@ def settle(name, report, status):
     feed's last good copy (kept as in/NAME.last) if there is one and it isn't too old. Never to another product."""
     st, r, last = status.setdefault(name, {}), report.get(name, {}), f"in/{name}.last"
     box = [LON0, LAT0, LON1, LAT1]   # a copy saved for another chart box (v0.18 widened it) can't stand in: it doesn't cover this one
-    if r.get("held"): return True   # not asked this build (polite.py): the copy and its status stand as they are
+    if r.get("held"): return True   # SFC_POLITE_HOLDS=1: not downloaded this build; the copy and its status stand as they are
     if r.get("ok"):
         st.update(good=iso(), fails=0, unknownSince=None, box=box); st.pop("error", None)
         if os.path.exists(last): os.remove(last)
@@ -184,27 +181,28 @@ def settle(name, report, status):
         ok, info = check(name, last)
         if ok:
             os.replace(last, f"in/{name}.csv")
-            report[name] = {"ok": True, "stale": True, "from": st["good"], "url": "last good copy", "unknown": bool(r.get("unknown")),
-                            "errors": r.get("errors") or [], **info}   # the errors stay on record, the first one included (Dec 13, 2026)
+            report[name] = {"ok": True, "stale": True, "from": st["good"], "url": "last good copy", "unknown": bool(r.get("unknown")), **info}
             print(f"KEEP {name}: download failed, using the last good copy from {st['good']} ({age:.0f} h old)"); return True
     if os.path.exists(last) and (age is None or age > MAX_AGE_H.get(name, 72)): os.remove(last)   # too old to stand in
     return False
 
 def get(name, urls, report, known_gone=False):
-    """Downloads feed `name` from the first of `urls` that works. known_gone: NOAA said last build that it doesn't recognize the
-    dataset; then one info page per server is asked first (fetch.dataset_known, once per dataset per run) and the data addresses
-    only on a server that knows it again (second review, Dec 13, 2026: a gone dataset cost every address form every build)."""
-    tmp = f"in/.{name}.part"; errs = []; t0 = dt.datetime.now().timestamp()
-    if known_gone and polite.enabled():
-        urls = list(urls); keep = [u for u in urls if dataset_known(u) is not False]
+    """Downloads feed `name` from the first of `urls` that works. known_gone (Dec 13, 2026): NOAA said in an earlier build that it
+    doesn't recognize the dataset (status unknownSince). Then its info page is asked first, once per dataset and server this run
+    (dataset_known), and an address is skipped only when that page answers 404; a page that is slow or errors means "ask", and a
+    server already skipped this run is skipped as before, without asking its info page."""
+    if known_gone:
+        urls = list(urls)
+        keep = [u for u in urls if urllib.parse.urlsplit(u).hostname in dead_hosts() or dataset_known(u) is not False]
         if not keep:
-            report[name] = {"ok": False, "unknown": True, "errors": [{"url": urls[0] if urls else "", "check": "NOAA still does not recognize "
-                            "the dataset (its info page: 404); its data addresses were not asked this build"}]}
-            print(f"FAIL {name} (NOAA still does not recognize the dataset; one info page asked)"); return False
+            report[name] = {"ok": False, "unknown": True, "errors": [{"url": urls[0] if urls else "", "check": "NOAA still does not "
+                            "recognize the dataset (its info page answered 404), so its data addresses were not asked this run"}]}
+            print(f"FAIL {name} (NOAA still does not recognize the dataset: its info page answered 404)"); return False
         urls = keep
+    tmp = f"in/.{name}.part"; errs = []; t0 = dt.datetime.now().timestamp()
     for u in urls:
         host = urllib.parse.urlsplit(u).hostname
-        if host in dead_hosts(): errs.append({"url": u, "curl": f"{host} failed earlier this run ({polite.first_error(host) or 'resting'}); skipped"}); continue
+        if host in dead_hosts(): errs.append({"url": u, "curl": f"{host} failed earlier this run; skipped"}); continue
         left = BUDGET - (dt.datetime.now().timestamp() - t0)
         if left < 20: errs.append({"url": u, "curl": "time budget used up"}); break
         if os.path.exists(tmp): os.remove(tmp)   # so a stalled try is seen as zero bytes, not the last try's leftovers
@@ -212,10 +210,9 @@ def get(name, urls, report, known_gone=False):
         for attempt in range(3):   # a connection dropped part-way (curl 18, 52, 55, 56, 92) gets two more tries at the same address
             left = BUDGET - (dt.datetime.now().timestamp() - t0)
             if os.path.exists(tmp): os.remove(tmp)
-            with polite.turn(host): p = subprocess.run(["curl", "-A", UA, "--compressed", "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
+            p = subprocess.run(["curl", "-A", UA, "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
                                 "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
-            polite.note(host, p.returncode == 0, (p.stderr.strip().splitlines() or [f"curl {p.returncode}"])[-1][-160:],
-                        refused=bool(re.search(r"error: (403|429|5\d\d)\b", p.stderr)))   # only these can start a rest (polite.py)
+            polite.note(host, p.returncode == 0, (p.stderr.strip().splitlines() or [""])[-1][-160:])
             if p.returncode not in DROPPED or attempt == 2 or left < 40: break
             print(f"     {name}: connection dropped (curl {p.returncode}), trying again"); time.sleep(3)
         if p.returncode != 0:
@@ -233,31 +230,38 @@ def get(name, urls, report, known_gone=False):
     if any("CONNECT tunnel failed, response 403" in e.get("curl", "") for e in errs):
         report.setdefault("blocked_by_proxy", []).append(name)
     answered = [e for e in errs if "unknown" in e]   # addresses a server actually answered (not skipped, not out of time)
-    # the first error is kept too (Dec 13, 2026): it is the cause; later ones are often "skipped" or "time budget used up"
-    report[name] = {"ok": False, "errors": (errs[:1] + errs[-3:]) if len(errs) > 4 else errs, "unknown": bool(answered) and all(e["unknown"] for e in answered)}
-    print(f"FAIL {name}{' (NOAA does not recognize the dataset)' if report[name]['unknown'] else ''}: {json.dumps(errs[:1] + errs[-1:] if len(errs) > 1 else errs)[:900]}")
+    report[name] = {"ok": False, "errors": errs[-4:], "unknown": bool(answered) and all(e["unknown"] for e in answered)}
+    print(f"FAIL {name}{' (NOAA does not recognize the dataset)' if report[name]['unknown'] else ''}: {json.dumps(errs[-2:])[:900]}")
     return False
 
-def newest_times(pol):
-    """{datasetID: newest time} from one allDatasets look per host that has a once-a-day feed due a look (polite.py)."""
-    out, dead = {}, dead_hosts()
-    if not polite.enabled(): return out   # SFC_POLITE=0: no looks; every feed is downloaded, as on main
-    for host in (polite.CW, polite.PFEG, polite.UPWELL):
-        ids = sorted({f["ds"] for f in polite.FEEDS.values() if f["refresh"] and f["hosts"][0] == host})
-        if host in dead or not ids: continue
-        if all(not polite.due(pol, n)[0] for n, f in polite.FEEDS.items() if f["ds"] in ids): continue   # all inside their gap
-        out.update(polite.newest(host, ids))
+def ndbc_limit(elapsed=None):
+    """Seconds the NDBC buoy fallback may run: until NDBC_MARGIN_S before fetch.py's hard limit (LIMIT_S). It stops only a fallback
+    that would still be running then, which on main would have been killed by the same limit (with GOES and the writing still to
+    do). Main's pace is kept: 6 files at a time, 90 s each (ndbc.py)."""
+    elapsed = time.monotonic() - T_START if elapsed is None else elapsed
+    return max(0.0, LIMIT_S - NDBC_MARGIN_S - elapsed)
+NDBC_MARGIN_S = 5   # fetch.py's own writing after the fallback (the status and the report) takes about a second
+
+# ---------- optional, off by default: SFC_POLITE_HOLDS=1 (polite.py) ----------
+def newest_times():
+    """{datasetID: newest time}: one allDatasets request per host that has a once-a-day map (holds on only)."""
+    out = {}
+    for host in sorted({h for _, h, _ in polite.HOLD_REFRESH_MIN.values()}):
+        out.update(polite.newest(host, [ds for ds, h, _ in polite.HOLD_REFRESH_MIN.values() if h == host]))
     return out
 
-def hold(name, pol, newest, status, report):
-    """True when feed `name` isn't asked this build (polite.py) and its copy from the last run stands, as it is, not marked stale.
-    False (ask) whenever that copy can't stand: missing, unreadable, for another chart box, or no good download on record."""
-    ask, why = polite.due(pol, name, newest=newest)
+def hold(name, news, status, report):
+    """True when feed `name` isn't downloaded this build (holds on, polite.hold_why) and its copy from the last run stands, as it
+    is, not marked stale. False (download as usual) whenever that copy can't stand: missing, unreadable, for another chart box,
+    or the last try failed. The time of the copy's download is status' `good`, so no other state is kept."""
+    if not polite.holds_on() or name not in polite.HOLD_REFRESH_MIN: return False
     last, st = f"in/{name}.last", status.get(name) or {}
-    box = [LON0, LAT0, LON1, LAT1]
-    if ask or not os.path.exists(last) or st.get("box") != box or not st.get("good") or st.get("fails"): return False
+    if not os.path.exists(last) or st.get("box") != [LON0, LAT0, LON1, LAT1] or not st.get("good") or st.get("fails"): return False
     ok, info = check(name, last)
     if not ok: return False
+    age = hours_since(st["good"])
+    why = polite.hold_why(name, news.get(polite.HOLD_REFRESH_MIN[name][0]), info["last"], None if age is None else age * 60)
+    if not why: return False
     os.replace(last, f"in/{name}.csv")
     report[name] = {"ok": True, "held": True, "url": "kept: " + why, **info}
     print(f"KEPT {name}: {why}"); return True
@@ -306,28 +310,23 @@ def main():
             print(name, report[name])
     else:
         force = os.environ.get("SFC_FORCE_OSTIA") == "1"   # a manual test: build a chart from OSTIA
-        pol = polite.load(); polite.seed_dead(pol)          # hosts resting after failures are skipped (their feeds keep their copies)
-        news = newest_times(pol)
+        news = newest_times() if polite.holds_on() and not force else {}   # (off by default: no listing request)
         for g in GRID:
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
             if force and g[0] != "m_l3s": continue            # test: no NOAA blend or chlorophyll, so OSTIA fills in
-            if not force and hold(g[0], pol, news.get(g[1]), status, report): continue
-            if get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince"))): polite.mark(pol, g[0], report[g[0]].get("last"))
+            if news and hold(g[0], news, status, report): continue
+            get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")))
         if force: ostia(report)   # only the Copernicus test build: the daily chart never swaps one product for another
-        if hold("m_buoy", pol, None, status, report): pass
-        elif get("m_buoy", buoy_urls(), report): polite.mark(pol, "m_buoy", report["m_buoy"].get("last"))
-        else:
+        if not get("m_buoy", buoy_urls(), report):
             try:   # ERDDAP refused: read the same buoys straight from NDBC
                 import ndbc
-                if ndbc_budget() < 20: raise RuntimeError("no time left for it")
-                open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], LON0, LON1, LAT0, LAT1, 8, budget=ndbc_budget()))
+                open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], LON0, LON1, LAT0, LAT1, 8, limit=ndbc_limit()))
                 ok, info = check("m_buoy", "in/.m_buoy.part")
                 if ok: os.replace("in/.m_buoy.part", "in/m_buoy.csv"); report["m_buoy"] = {"ok": True, "url": "NDBC direct", **info}; print(f"OK   m_buoy (NDBC direct): {info}")
                 else: print(f"FAIL m_buoy (NDBC direct): {info}")
             except Exception as e:  # noqa: BLE001
                 print(f"FAIL m_buoy (NDBC direct): {e}")
         for name in EXPECT: settle(name, report, status)   # failed downloads fall back to their own last good copy
-        polite.save(pol)
         json.dump(status, open(STATUS, "w"), indent=1)
         try:   # GOES-West's hourly looks for big_model.py's cloud-gap fill (goes.py, Dec 11, 2026): an extra, never fails the build
             import goes

@@ -23,6 +23,7 @@ Both sources change once a day, so a young enough live copy is reused as is (see
     BAJA_FORCE=1 python3 baja.py     # read both again even if the live copy is young
 """
 import base64, datetime as dt, io, json, math, os, re, sys, threading, time, urllib.parse, urllib.request, warnings
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import numpy as np, matplotlib
 matplotlib.use("Agg"); import matplotlib.pyplot as plt
 from scipy.io import netcdf_file
@@ -36,8 +37,7 @@ LAND = os.path.join(HERE, "baja_land.json")
 BOX = (21.9, 31.95, -118.8, -108.9)   # lat0, lat1, lon0, lon1: to the top of the Sea of Cortez (the Pacific side north of 30.3 is the main chart's)
 ERD = {"pfeg": "https://coastwatch.pfeg.noaa.gov/erddap", "upwell": "https://upwell.pfeg.noaa.gov/erddap", "cw": "https://coastwatch.noaa.gov/erddap"}
 HYCOM = "https://ncss.hycom.org/thredds/ncss/FMRC_ESPC-D-V02_uv3z/FMRC_ESPC-D-V02_uv3z_best.ncd"
-import polite; polite.install()   # our user agent with the contact, and every NOAA request counted (Dec 13, 2026)
-UA = {"User-Agent": polite.UA}
+UA = {"User-Agent": "SoCalFishCharts/0.16 (github.com/kylenelson-Git/socal-fish-charts)"}
 UPHILL = 330.0
 H = 3600
 

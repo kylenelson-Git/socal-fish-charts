@@ -5,8 +5,8 @@ Source: https://api.weather.gov/zones/forecast/<zone> (public domain). Each outl
 nautical mile, which is finer than anyone can place a boat against a forecast zone, and written as [lat, lon] rings,
 the same way as the reserves in mpa.json, so the app's own point-in-shape test reads them.
 """
-import polite; polite.install()   # Dec 13, 2026
 import json, sys, datetime, urllib.request
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 ZONES = ['PZZ740', 'PZZ745', 'PZZ655', 'PZZ676', 'PZZ650', 'PZZ673']   # the keys of MZ in web/app.js
 TOL = 0.004   # degrees: about 0.24 nm
 def thin(ring, tol):   # Douglas-Peucker, kept simple: the rings are a few thousand points
@@ -19,7 +19,7 @@ def thin(ring, tol):   # Douglas-Peucker, kept simple: the rings are a few thous
         if at is not None and worst > tol: keep[at] = True; stack += [(a, at), (at, b)]
     return [p for p, k in zip(ring, keep) if k]
 def fetch(z):
-    req = urllib.request.Request(f'https://api.weather.gov/zones/forecast/{z}', headers={'Accept': 'application/geo+json', 'User-Agent': polite.UA})
+    req = urllib.request.Request(f'https://api.weather.gov/zones/forecast/{z}', headers={'Accept': 'application/geo+json', 'User-Agent': 'SCB SoCal Bight (github.com/kylenelson-Git/socal-fish-charts)'})
     return json.load(urllib.request.urlopen(req, timeout=60))
 def main(src=None):
     out = {}

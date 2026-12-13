@@ -18,8 +18,8 @@ KEEP_DAYS = 8       # the polar map looks back 6 days
 FINAL_H = 6         # NOAA usually posts each hour within 1 to 4 hours (4 on Dec 11, 2026); 6 hours after a day ends, its file is complete
 BUDGET_S = 150      # all of GOES-West's downloads in one run (fetch.py runs under a 900-second limit)
 FILE_S = 60         # one day's file (about 6 MB)
-import polite; polite.install()   # Dec 13, 2026
-UA = polite.UA
+import polite
+UA = polite.UA   # Dec 13, 2026: our user agent with support@saltwaterdashboard.com (polite.py)
 
 
 def url(day):
@@ -55,11 +55,9 @@ def valid(path):
 
 def download(u, path, timeout, ua=UA):
     tmp = path + ".part"
-    with polite.turn(HOST):   # one at a time with the pause, and counted in the build line (Dec 13, 2026)
-        p = subprocess.run(["curl", "-A", ua, "-sS", "-L", "--fail", "--connect-timeout", "15", "-m", str(int(timeout)), "-o", tmp, u],
-                           capture_output=True, text=True)
-    polite.note(HOST, p.returncode == 0, (p.stderr.strip().splitlines() or [f"curl {p.returncode}"])[-1][-160:],
-                refused=bool(re.search(r"error: (403|429|5\d\d)\b", p.stderr)))
+    p = subprocess.run(["curl", "-A", ua, "-sS", "-L", "--fail", "--connect-timeout", "15", "-m", str(int(timeout)), "-o", tmp, u],
+                       capture_output=True, text=True)
+    polite.note(HOST, p.returncode == 0, (p.stderr.strip().splitlines() or [""])[-1][-160:])   # counted in the build line
     if p.returncode != 0:
         if os.path.exists(tmp): os.remove(tmp)
         return False, (p.stderr.strip() or f"curl {p.returncode}")[-200:]

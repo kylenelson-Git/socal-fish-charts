@@ -31,8 +31,8 @@ SHORT_NAME = "PACE_OCI_L2_BGC_NRT"
 CMR = "https://cmr.earthdata.nasa.gov/search/granules.json"
 URS_TOKEN = "https://urs.earthdata.nasa.gov/api/users/find_or_create_token"
 CREDIT = "NASA Ocean Biology Processing Group, PACE OCI; data from NASA's Ocean Biology DAAC (OB.DAAC)"
-import polite; polite.install()   # Dec 13, 2026
-UA = polite.UA
+UA = "SCB-pace/1.0 (+https://github.com/kylenelson-Git/socal-fish-charts)"
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 STEP = 0.0225          # the VIIRS filler's lattice (big_chl.py places points by lat/lon, each reaching 0.0114 deg)
 MAX_NEW = 2            # granules downloaded per run at most
 BACK_D = 2             # the catalog is asked for the last 2 days
@@ -171,13 +171,13 @@ class KeepAuthOnNASA(urllib.request.HTTPRedirectHandler):
 
 def default_http():
     opener = urllib.request.build_opener(KeepAuthOnNASA())
-    def call(req, timeout):   # counted in the build's request line (polite.py), one at a time per host with polite's pause
-        url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
-        host = urllib.parse.urlsplit(url).hostname or ""
-        with polite.turn(host):
-            try: r = opener.open(req, timeout=timeout)
-            except Exception as e:
-                polite.note(host, False, f"{type(e).__name__}: {e}"); raise
+    def call(req, timeout):   # Dec 13, 2026: NASA's hosts get polite.UA, and every request is counted (polite.py)
+        host = urllib.parse.urlsplit(req.full_url).hostname or ""
+        if not polite.is_provider(host): return opener.open(req, timeout=timeout)
+        req.add_header("User-Agent", polite.UA)
+        try: r = opener.open(req, timeout=timeout)
+        except Exception as e:
+            polite.note(host, False, f"{type(e).__name__}: {e}"); raise
         polite.note(host, True); return r
     return call
 

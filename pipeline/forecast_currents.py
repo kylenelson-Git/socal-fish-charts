@@ -24,6 +24,7 @@ Keeps 48 days of hourly radar in pipeline/in (a few MB), adding only the new hou
 last good forecast on the live site stays (it knows its own start time, and the app stops using it once it's too old).
 """
 import base64, datetime as dt, io, json, os, re, sys, time, urllib.request
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import numpy as np
 from scipy.io import netcdf_file
 
@@ -35,8 +36,7 @@ NDBC = "https://dods.ndbc.noaa.gov/thredds/dodsC"   # the same radar maps on NOA
 NDS = {"ucsdHfrW2": "hfradar_uswc_2km", "ucsdHfrW6": "hfradar_uswc_6km"}
 GRIDS = [("2 km", "ucsdHfrW2", (32.40, 33.62), (-118.70, -117.05)), ("6 km", "ucsdHfrW6", (30.30, 34.50), (-120.60, -115.80))]   # (the same boxes as currents.py)
 NEAR = (32.40, 33.62, -118.70, -117.05)          # the near-shore radar's box: inside it the wind part is off
-import polite; polite.install()   # our user agent with the contact, and every NOAA request counted (Dec 13, 2026)
-UA = {"User-Agent": polite.UA}
+UA = {"User-Agent": "SoCalFishCharts/0.15 (github.com/kylenelson-Git/socal-fish-charts)"}
 UPHILL = 330.0
 TIDES = [12.4206012, 12.0, 12.65834751, 23.93447213, 25.81933871]   # hours: M2, S2, N2, K1, O1
 FIT_DAYS, SCORE_DAYS, KEEP_DAYS, HOURS, TAU_B, TAU_F = 30, 14, 48, 72, 96.0, 6.0

@@ -18,6 +18,7 @@ Run: python3 pipeline/kelp.py [--days 120] [--max-scenes 8] [--only 11SMS,...]
 The daily workflow rebuilds it once a week (a cache keyed by the week) and keeps last week's copy if a rebuild fails.
 """
 import argparse, datetime as dt, io, json, math, os, struct, sys, time, urllib.parse, urllib.request, zlib
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from scipy import ndimage
@@ -29,8 +30,7 @@ STAC = "https://earth-search.aws.element84.com/v1/search"
 NOAA = "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer/exportImage"
 BOX = (-120.55, 30.3, -116.6, 34.5)          # lon0, lat0, lon1, lat1: the chart's waters, Point Conception and San Miguel (v0.18.1) to Isla San Martín
 APP = (-120.8, 29.9, -115.4, 34.6)            # the chart's part of the map (CFG.home in web/app.js, widened), lon0, lat0, lon1, lat1
-import polite; polite.install()   # Dec 13, 2026
-UA = {"User-Agent": polite.UA}
+UA = {"User-Agent": "SCB-SoCalBight kelp (github.com/kylenelson-Git/socal-fish-charts)"}
 DMIN, DMAX = 2.0, 45.0                        # meters of water where giant kelp canopy shows up (about 6.5 to 150 ft)
 OCEAN_M = 150                                 # the open sea: water at least this deep (the Salton Sea and other basins aren't)
 MAX_KM2 = 220                                 # more canopy than this means something's wrong: keep last week's (was 120 before the

@@ -79,8 +79,8 @@ jobs:
     # The switch for NASA's PACE water color (pipeline/pace.py, the spec's "NASA PACE water color: the data contract"): "0" is
     # off, and with it off the build is byte for byte what it was before PACE. "1" turns it on, only with Kyle's OK.
     env:
-      SFC_POLITE: "1"   # "0" turns off polite.py's holds, "anything new?" looks, rests and ERDDAP turns: requests as before Dec 13, 2026 (user agent and counting stay)
       SFC_PACE: "0"
+      SFC_POLITE_HOLDS: "0"   # "1" lets fetch.py keep a once-a-day map while NOAA's listing shows nothing newer: fewer requests, a re-posted day up to 3/6/12 h later (README, "NOAA requests: the contract")
     outputs:
       pages: ${{ steps.pages.outputs.on }}
     steps:
@@ -101,7 +101,7 @@ jobs:
       - name: Install (pinned versions)
         run: |
           pip install numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2
-          rm -f /tmp/sfc-requests.log   # polite.py's count of this run's NOAA and NASA requests starts here, before PACE
+          rm -f /tmp/sfc-requests.log   # polite.py's count of this run's NOAA, NWS and NASA requests starts here, before PACE
       # Each feed's last good download and its status (pipeline/in) ride from run to run, so a feed that won't download
       # today falls back to its own last good copy instead of a different product (fetch.py). A new copy is saved every run.
       - name: Last good copies of the NOAA feeds
@@ -127,7 +127,6 @@ jobs:
         run: |
           set +e
           rm -f /tmp/sfc-dead-hosts.txt   # servers found dead this run (fetch.py, currents.py and now.py skip them)
-          rm -f /tmp/sfc-dead-hosts.txt.backoff /tmp/sfc-newest-*.json   # polite.py: this run's request count and "anything new?" looks
           timeout 900 python3 fetch.py \
             && timeout 600 python3 big_model.py \
             && { if [ -f in/CHL_OK ]; then python3 big_chl.py || rm -f b_chl.pkl b_chl_comp.npy; fi; true; } \
@@ -157,7 +156,7 @@ jobs:
           timeout 180 python3 landings.py || echo "::warning::No landing fish counts this run"
           timeout 420 python3 baja.py || echo "::warning::No Baja data this run"   # after currents.py: it scores the Navy model against this run's radar (its own limits: 150 + 200 s)
           timeout 150 python3 storms.py || echo "::warning::No hurricane check this run"
-          python3 polite.py --end || echo "::warning::No NOAA request count this run"   # one line: requests per host; resting hosts wait longer (in/polite.json)
+          python3 polite.py --end || echo "::warning::No NOAA request count this run"   # the count per host and per script; a warning over a host's budget (nothing is skipped)
       - name: Publish gate (sanity checks; keeps the last good data if anything looks wrong)
         working-directory: pipeline
         run: python3 check.py

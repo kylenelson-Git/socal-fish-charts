@@ -29,13 +29,13 @@ p = peak wave period in half seconds; q = the direction the waves come FROM, in 
 the file goes out without them and the app shows height alone.
 """
 import bisect, datetime as dt, json, math, os, sys, time, urllib.parse, urllib.request
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, wait
 
 OUT = "../web/data/wind.json"
 API = "https://digital.weather.gov/xml/sample_products/browser_interface/ndfdXMLclient.php"
-import polite; polite.install()   # Dec 13, 2026
-UA = polite.UA
+UA = "socal-fish-charts (github.com/kylenelson-Git/socal-fish-charts)"
 LAT0, LON0, RES, NY, NX = 29.875, -120.75, 0.125, 39, 45   # the map's bounds (29.9-34.5 N, 120.6-115.4 W) plus a cell
 FAR = (22.0, -118.75, 0.25, 41, 40)                          # Baja: 22-32 N (the whole Sea of Cortez), 118.75-109 W (lat0, lon0, res, ny, nx)
 LAST = "in/wind_last.json"                                    # the last good file, kept between runs (the actions cache)
@@ -43,7 +43,6 @@ WAVES_LAST = "in/waves_last.json"                             # the last wave pe
 WAVES_KEEP_H = 12                                             # ... used when it doesn't answer, if under this many hours old
 BUDGET = float(os.environ.get("WIND_BUDGET", "190"))         # seconds for the NWS requests, main grid; Baja gets what's left of BUDGET_ALL
 BUDGET_ALL = float(os.environ.get("WIND_BUDGET_ALL", "330"))
-REQ_TIMEOUT = 120   # main's: the Weather Service gets main's 4 at a time, timeout and retries (polite.py only labels and counts them)
 CHUNK = 100
 ELEMENTS = "wspd=wspd&wdir=wdir&wgust=wgust&waveh=waveh&pop12=pop12&wx=wx"
 HOURS = [3 * i for i in range(25)] + [72 + 6 * i for i in range(1, 9)]
@@ -57,7 +56,7 @@ def fetch(pts):
     err = None
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(urllib.request.Request(q, headers={"User-Agent": UA}), timeout=REQ_TIMEOUT) as r:
+            with urllib.request.urlopen(urllib.request.Request(q, headers={"User-Agent": UA}), timeout=120) as r:
                 x = r.read()
             if b"<dwml" not in x[:2000]: raise ValueError(x[:200].decode("utf-8", "replace"))
             return x
@@ -206,7 +205,7 @@ def ww3(frames):
     t0, t1 = frames[0].strftime("%Y-%m-%dT%H:00:00Z"), frames[-1].strftime("%Y-%m-%dT%H:00:00Z")
     sel = f"[({t0}):3:({t1})][(0.0)][({WLAT0}):1:({WLAT0 + WRES * (WNY - 1)})][({WLON0}):1:({WLON0 + WRES * (WNX - 1)})]"
     q = "?" + urllib.parse.quote(f"Tper{sel},Tdir{sel}", safe="[]():,=")
-    UA = {"User-Agent": polite.UA}
+    UA = {"User-Agent": "SoCalFishCharts/1.0 (github.com/kylenelson-Git/socal-fish-charts)"}
 
     def fetch(url, tries=2, timeout=75):
         for attempt in range(tries):
@@ -351,29 +350,20 @@ def grid_pts(lat0, lon0, res, ny, nx): return [(lat0 + res * j, lon0 + res * i) 
 
 
 def fetch_all(pts, ex, deadline):
-    """(NDFD records for the points, [chunks with no answer]): asked in chunks of 100 points, 4 at a time (the executor). Chunks
-    that failed or weren't back by the deadline are listed as missing; their points stay None."""
+    """NDFD records for the points, asked in chunks of 100 at once (4 at a time). Chunks not back by the deadline count as missing."""
     chunks = [pts[k:k + CHUNK] for k in range(0, len(pts), CHUNK)]
     futs = {ex.submit(lambda c: parse(fetch(c), c), c): n for n, c in enumerate(chunks)}
     done, late = wait(futs, timeout=max(1.0, deadline - time.time()))
-    recs = [None] * len(pts); got = set()
+    recs = [None] * len(pts)
     for fu in done:
         n = futs[fu]
         try: part = fu.result()
         except Exception as e:  # noqa: BLE001
             print(f"wind: chunk {n + 1} of {len(chunks)} failed ({str(e)[:120]})"); continue
-        recs[n * CHUNK:n * CHUNK + len(part)] = part; got.add(n)
+        recs[n * CHUNK:n * CHUNK + len(part)] = part
     for fu in late: fu.cancel()
     if late: print(f"wind: {len(late)} of {len(chunks)} requests still out at the deadline")
-    return recs, [n for n in range(len(chunks)) if n not in got]
-
-
-def gap_note(gaps):
-    """The words for wind.json's "note" when some requests got no answer: {"main": [missing, of], "far": [...]} -> str or None."""
-    parts = [f"{m} of {n} {'Baja ' if k == 'far' else ''}forecast requests" for k, (m, n) in gaps.items() if m]
-    if not parts: return None
-    return ("Wind: " + " and ".join(parts) + " got no answer from the National Weather Service this update, so parts of the map are"
-            " blank until the next one.")
+    return recs
 
 
 def pack(recs, frames, keys):
@@ -412,9 +402,9 @@ def main():
     frames = [t0 + h * H for h in HOURS]
     pts = grid_pts(LAT0, LON0, RES, NY, NX); fpts = grid_pts(*FAR)
     ex = ThreadPoolExecutor(4)
-    recs, miss = fetch_all(pts, ex, t_start + BUDGET)
+    recs = fetch_all(pts, ex, t_start + BUDGET)
     have = sum(1 for r in recs if r and r.get("s") and r["s"][0])
-    old = None; gaps = {"main": [len(miss), -(-len(pts) // CHUNK)]} if miss else {}
+    old = None
     if have < .7 * len(pts):
         print(f"wind: NWS forecast at only {have} of {len(pts)} points")
         old = last_good(now)
@@ -432,9 +422,8 @@ def main():
     far = None
     left = t_start + BUDGET_ALL - 70 - time.time()   # (70 s kept for the wave model and writing)
     if left > 40:
-        frecs, fmiss = fetch_all(fpts, ex, time.time() + left); fhave = sum(1 for r in frecs if r and r.get("s") and r["s"][0])
+        frecs = fetch_all(fpts, ex, time.time() + left); fhave = sum(1 for r in frecs if r and r.get("s") and r["s"][0])
         if fhave >= .5 * len(fpts):
-            if fmiss: gaps["far"] = [len(fmiss), -(-len(fpts) // CHUNK)]
             far = {"lat0": FAR[0], "lon0": FAR[1], "res": FAR[2], "ny": FAR[3], "nx": FAR[4], "t": [f.isoformat(timespec="seconds") for f in frames], **pack(frecs, frames, "sgdw")}
             print(f"wind, Baja: {fhave} of {len(fpts)} points")
         else: print(f"wind, Baja: forecast at only {fhave} of {len(fpts)} points")
@@ -482,8 +471,7 @@ def main():
     res = {"built": now.isoformat(timespec="seconds"), "src": "National Weather Service gridded forecast (NDFD)",
            **({"wsrc": wsrc, "wbuilt": wbuilt} if wsrc else {}), **({"up": up} if up else {}),
            "lat0": LAT0, "lon0": LON0, "res": RES, "nx": NX, "ny": NY, "t": [f.isoformat(timespec="seconds") for f in frames], **out,
-           **({"far": far} if far else {}), **({"gaps": gaps, "note": gap_note(gaps)} if gap_note(gaps) else {})}
-    if res.get("note"): print(f"::warning::wind: partial grid: {res['note']}")
+           **({"far": far} if far else {})}
     json.dump(res, open(OUT, "w"), separators=(",", ":"))
     os.makedirs("in", exist_ok=True); json.dump(res, open(LAST, "w"), separators=(",", ":"))
     sea = sum(c != "!" for c in out["w"][0]); top = max(ALPHA.index(c) for s_ in out["s"] for c in s_ if c != "!")

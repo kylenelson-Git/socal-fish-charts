@@ -13,8 +13,8 @@ shallower than the depth (the model's own bottom, and the app checks its own dep
 Runs after model_currents.py. If WCOFS can't be read, currents.json keeps no depth grids this run (the app then shows the
 surface only).
 """
-import polite; polite.install()   # Dec 13, 2026: our user agent, counted
 import concurrent.futures as cf, datetime as dt, json, os, sys, warnings
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

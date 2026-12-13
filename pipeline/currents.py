@@ -14,6 +14,7 @@ that refuses or times out once is skipped for the rest of the run instead of bei
 any source, that grid alone is kept from the copy on the live site (marked "reused"), so the app keeps its last good currents.
 """
 import base64, datetime as dt, io, json, os, re, sys, urllib.parse, urllib.request, warnings
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import numpy as np, pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 
@@ -25,8 +26,7 @@ GRIDS = [  # name, ERDDAP dataset, NDBC dataset, hours, lat range, lon range
 ]
 UPHILL = 330          # degrees true: "uphill" = up the coast toward Los Angeles; "downhill" = toward Mexico
 OUT = "../web/data/currents.json"
-import polite; polite.install()   # our user agent with the contact, and every NOAA request counted (Dec 13, 2026)
-UA = {"User-Agent": polite.UA}
+UA = {"User-Agent": "SoCalFishCharts/0.6 (github.com/kylenelson-Git/socal-fish-charts)"}
 LABEL = {"coastwatch.pfeg.noaa.gov": "NOAA CoastWatch ERDDAP", "upwell.pfeg.noaa.gov": "NOAA CoastWatch ERDDAP", "dods.ndbc.noaa.gov": "NOAA NDBC THREDDS"}
 DEAD_FILE = os.environ.get("SFC_DEAD_FILE", "/tmp/sfc-dead-hosts.txt")   # shared with now.py, which runs next
 dead = {h for h in os.environ.get("SFC_SKIP", "").split(",") if h}   # hosts that failed this run: never retried, never waited on
@@ -40,12 +40,12 @@ def fetch(u, timeout):
 
 
 def tried(host, fn):
-    """fn() against one host. A refusal (403, 429, 5xx from ERDDAP), a stall or no connection skips the host for the rest of this
-    run (polite.run_skip); a 404 or an unreadable answer is about that one request and doesn't."""
+    """fn() against one host. Any failure (403, 5xx, timeout) marks the host dead for the rest of the run."""
     if host in dead: raise RuntimeError(f"{host}: skipped")
     try: return fn()
     except Exception as e:  # noqa: BLE001
-        if polite.run_skip(host, e): dead.add(host)
+        dead.add(host)
+        with open(DEAD_FILE, "a") as f: f.write(host + "\n")
         raise RuntimeError(f"{host}: {e}") from None
 
 
