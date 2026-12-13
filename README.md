@@ -382,11 +382,15 @@ by `tools/test_polite_fetch.py` with fake servers, no network):
   `NOAA requests this build: host n, ...` and the count by script, and a `::warning::` line for each host over its per-build
   budget (`polite.BUDGET_BUILD`). A budget only warns: nothing is ever skipped because of it.
 - E. NDBC's own buoy files (the fallback when ERDDAP won't give the buoy table, in fetch.py and now.py) keep main's pace, 6 files
-  at a time and 90 s a file, and gain one overall limit: they stop 5 s before the script's own hard limit (fetch.py 900 s,
-  now.py 420 s, daily.yml), so they stop nothing main would have finished in time. The limit is a real stop: the downloads run
-  on daemon threads, no file starts after it, a file's timeout is cut to the time left, and one still hanging is left behind
-  without keeping the script alive. In fetch.py, GOES still runs after the fallback with its own 150 s, as on main, so a
-  fallback that runs to the limit can still end in the hard limit, as it would on main.
+  at a time and 90 s a file, and gain one overall limit before the script's own hard limit (daily.yml: fetch.py 900 s, now.py
+  420 s). The limit is a real stop: the downloads run on daemon threads, no file starts after it, a file's timeout is cut to the
+  time left, and one still hanging is left behind without keeping the script alive. The margins come from the work that follows,
+  measured on Dec 13 (sandbox, real file sizes): fetch.py's fallback ends 10 s before 900 s (settling every feed on its last
+  good copy and writing took at most 2.8 s); now.py's 2 s before 420 s (its quality checks and now.json took 0.2 s). In fetch.py
+  GOES runs after the fallback: it now gets the smaller of its 150 s and what is left less 3 s, so a late fallback no longer
+  ends with the build killed inside GOES (on main it was, and the whole chart build was lost). Either limit can stop something
+  main would have finished only inside its own margin (10 s, 2 s, 3 s) before the hard limit, and only when main's build would
+  then have finished with less than that to spare.
 
 Nothing else changes: no host is skipped beyond what main skips (fetch.py, currents.py and now.py skip a host for the rest of a
 run after it fails them, exactly as on main), nothing waits or takes a pause, and nothing is carried from one build to the next

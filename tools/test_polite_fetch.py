@@ -447,9 +447,23 @@ check('5d. the limit is a real stop: a download still hanging at the limit does 
       'returned' in pr.stdout and took_p < 10, (pr.stdout[-200:], pr.stderr[-300:], took_p))
 yml = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
 check('5e. fetch.py\'s and now.py\'s limits are the workflow\'s', f'timeout {fetch.LIMIT_S} python3 fetch.py' in yml and f'timeout {_now.LIMIT_S} python3 now.py' in yml)
-check('5f. the fallback\'s limit always ends 5 s before the hard limit, never earlier (it stops nothing main would finish in time)',
-      all(abs(fetch.ndbc_limit(e) + e - (fetch.LIMIT_S - 5)) < 1e-9 for e in range(0, fetch.LIMIT_S - 5, 7)) and fetch.ndbc_limit(fetch.LIMIT_S) == 0
-      and fetch.NDBC_MARGIN_S == _now.NDBC_MARGIN_S == 5)
+check('5f. fetch.py: the fallback ends NDBC_MARGIN_S (10 s) before the hard limit, never earlier; now.py: 2 s (the work after it, measured: '
+      'fetch.py at most 2.8 s with every feed on its last good copy at real sizes, now.py 0.2 s)',
+      all(abs(fetch.ndbc_limit(e) + e - (fetch.LIMIT_S - 10)) < 1e-9 for e in range(0, fetch.LIMIT_S - 10, 7)) and fetch.ndbc_limit(fetch.LIMIT_S) == 0
+      and fetch.NDBC_MARGIN_S == 10 and _now.NDBC_MARGIN_S == 2)
+check('5h. GOES after the fallback gets the smaller of its 150 s and what is left less GOES_END_S (3 s): never past the hard limit',
+      [fetch.goes_budget(e) for e in (0, 700, 790, 850, 897, 900)] == [150, 150, 107, 47, 0, 0] and fetch.GOES_END_S == 3)
+# the whole of fetch.main late in its 900 s, both buoy servers down: the limits it really passes
+lim5 = {}
+def tab5(*a, **k): lim5['ndbc'] = k.get('limit'); return csv_for(BUOY, NEWEST[BUOY])
+def goes5(**k): lim5['goes'] = k.get('budget'); return {'skipped': 'test'}
+keep5 = (ndbc.table, goes.fetch_days, fetch.T_START); ndbc.table, goes.fetch_days = tab5, goes5
+try:
+    s5 = Side('e5', fetch); at5 = dt.datetime(2026, 12, 28, 1, 0, tzinfo=dt.timezone.utc)
+    fetch.T_START = time.monotonic() - 800; servers_at(at5, outage=False); MODE.update({PFEG: '503', UPWELL: '503'}); r5_ = s5.build(at5)
+finally: ndbc.table, goes.fetch_days, fetch.T_START = keep5
+check('5i. fetch.main 800 s in, both buoy servers down: the NDBC fallback gets about 90 s, GOES about 97 s (not 150), so the build ends inside 900 s',
+      85 <= lim5.get('ndbc', 0) <= 90 and 92 <= lim5.get('goes', 0) <= 97, lim5)
 nsrc = open(os.path.join(ROOT, 'pipeline', 'ndbc.py')).read()
 check('5g. limit=None is main\'s code path (ThreadPoolExecutor(6)), and the limited path keeps WORKERS 6 and FILE_S 90',
       'with ThreadPoolExecutor(6) as ex:' in nsrc and ndbc.WORKERS == 6 and ndbc.FILE_S == 90)

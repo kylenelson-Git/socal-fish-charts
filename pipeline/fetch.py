@@ -234,13 +234,28 @@ def get(name, urls, report, known_gone=False):
     print(f"FAIL {name}{' (NOAA does not recognize the dataset)' if report[name]['unknown'] else ''}: {json.dumps(errs[-2:])[:900]}")
     return False
 
+# fetch.py runs under a hard limit (LIMIT_S, daily.yml). After the NDBC buoy fallback it still settles every feed (falling back to
+# last good copies), writes the status, runs GOES and writes the report; killed before the end, the whole chart build is lost.
+# Measured Dec 13, 2026 (sandbox, real file sizes, every feed on its last good copy): the settling and writing take at most 2.8 s;
+# the writing after GOES well under 0.1 s.
+NDBC_MARGIN_S = 10   # the NDBC fallback ends this long before the hard limit (the 2.8 s measured, with room for a slower runner)
+GOES_END_S = 3       # GOES ends this long before the hard limit (its own files and the report after it)
+elapsed_s = lambda: time.monotonic() - T_START
+
 def ndbc_limit(elapsed=None):
-    """Seconds the NDBC buoy fallback may run: until NDBC_MARGIN_S before fetch.py's hard limit (LIMIT_S). It stops only a fallback
-    that would still be running then, which on main would have been killed by the same limit (with GOES and the writing still to
-    do). Main's pace is kept: 6 files at a time, 90 s each (ndbc.py)."""
-    elapsed = time.monotonic() - T_START if elapsed is None else elapsed
+    """Seconds the NDBC buoy fallback may run (E): until NDBC_MARGIN_S before the hard limit. A fallback stopped there would have
+    left main no time to settle the feeds before the same limit killed the build. Main's pace is kept (6 files at a time, 90 s
+    each: ndbc.py)."""
+    elapsed = elapsed_s() if elapsed is None else elapsed
     return max(0.0, LIMIT_S - NDBC_MARGIN_S - elapsed)
-NDBC_MARGIN_S = 5   # fetch.py's own writing after the fallback (the status and the report) takes about a second
+
+def goes_budget(elapsed=None):
+    """GOES's budget after the fallback (E): its own BUDGET_S, or what is left before the hard limit less GOES_END_S if that is
+    less. On main GOES always had BUDGET_S: after a late fallback the build could be killed in GOES and lost. GOES stops earlier
+    only where main would have been killed, or within the last GOES_END_S; it skips a day when under 15 s are left (goes.py)."""
+    import goes
+    elapsed = elapsed_s() if elapsed is None else elapsed
+    return int(max(0, min(goes.BUDGET_S, LIMIT_S - GOES_END_S - elapsed)))
 
 # ---------- optional, off by default: SFC_POLITE_HOLDS=1 (polite.py) ----------
 def newest_times():
@@ -330,7 +345,7 @@ def main():
         json.dump(status, open(STATUS, "w"), indent=1)
         try:   # GOES-West's hourly looks for big_model.py's cloud-gap fill (goes.py, Dec 11, 2026): an extra, never fails the build
             import goes
-            report["goes"] = goes.fetch_days(dead=dead_hosts(), budget=goes.BUDGET_S)
+            report["goes"] = goes.fetch_days(dead=dead_hosts(), budget=goes_budget())
         except Exception as e:  # noqa: BLE001
             report["goes"] = {"error": str(e)[-300:]}; print(f"FAIL goes: {e}")
     chl = all(report.get(k, {}).get("ok") for k in ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B"))

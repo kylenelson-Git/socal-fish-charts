@@ -7,7 +7,9 @@ If the download fails, the copy already on the live site is reused.
 """
 import datetime as dt, io, json, math, os, sys, time, urllib.request
 T_START = time.monotonic()
-LIMIT_S, NDBC_MARGIN_S = 420, 5   # daily.yml: timeout 420 python3 now.py; the NDBC fallback ends 5 s before it (the rest takes ~1 s)
+# daily.yml: timeout 420 python3 now.py. The NDBC fallback (E) ends NDBC_MARGIN_S before it: the work after it (reading the
+# table, the quality checks, writing now.json) took 0.2 s for the real fallback's 1,092 readings (measured Dec 13, 2026).
+LIMIT_S, NDBC_MARGIN_S = 420, 2
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import pandas as pd
 
