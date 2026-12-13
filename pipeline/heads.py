@@ -10,6 +10,7 @@ Reads fetch_report.json and in/status.json (both from fetch.py) and puts into ..
             (left alone with --failed: the reused chart keeps its own time)
 A feed NOAA's servers have answered "unknown datasetID" or "not found" for since 36 hours ago is called out as possibly
 retired or renamed. Also writes ../web/data/status.json (the same facts, for looking at from outside).
+The wind forecast (../web/data/wind.json, after check.py) gets a line too when it is a last good copy or missing (Dec 13, 2026).
 """
 import datetime as dt, json, os, sys
 from zoneinfo import ZoneInfo
@@ -71,6 +72,19 @@ def lines(report, status, failed):
     if failed: out.insert(0, "Today’s chart couldn’t be built, so this is the last good one.")
     return out, oldest
 
+WIND_OLD_H = 6   # wind.json is rebuilt every build (about every 2 hours); a copy older than this is called out even when not marked kept
+
+def wind_lines(wind):
+    """The wind forecast's line: [] when it was built this run, one sentence when it is a last good copy (wind.py's or check.py's,
+    marked "kept", or simply old) or missing."""
+    if not wind: return ["The wind forecast didn’t download this time, and there’s no recent copy to fall back on, so the Wind map’s forecast is missing for now."]
+    try: built = dt.datetime.fromisoformat(wind["built"])
+    except (KeyError, TypeError, ValueError): return ["The wind forecast couldn’t be read this time, so the Wind map’s forecast is missing for now."]
+    if not wind.get("kept") and hours(built) <= WIND_OLD_H: return []
+    try: end = f" It runs to {say(dt.datetime.fromisoformat(wind['t'][-1]))}."
+    except (KeyError, IndexError, TypeError, ValueError): end = ""
+    return [f"The wind forecast didn’t download this time. The Wind map is using the last good copy, from {say(built)}.{end}"]
+
 def main():
     failed = "--failed" in sys.argv[1:]
     def load(p, d):
@@ -79,6 +93,8 @@ def main():
     report, status = load("fetch_report.json", {}), load("in/status.json", {})
     if report.get("run_utc") and (when(report["run_utc"]) is None or hours(when(report["run_utc"])) > 3): report = {}   # a report left over from an older run says nothing about this one
     heads, oldest = lines(report, status, failed)
+    wind = load("../web/data/wind.json", None)
+    heads += wind_lines(wind)
     path = "../web/data/app.json"
     app = load(path, None)
     if app is None: print("heads.py: no app.json to write to"); return
@@ -87,7 +103,8 @@ def main():
     json.dump(app, open(path, "w"), separators=(",", ":"))
     feeds = {f: {k: v for k, v in status.get(f, {}).items() if k in ("good", "tried", "fails", "unknownSince", "error")} | ({"stale": True} if report.get(f, {}).get("stale") else {}) | ({"last": report[f]["last"]} if report.get(f, {}).get("last") else {})
              for f in ("m_l3s", "m_mur", "m_buoy") + CHL + VIIRS}
-    json.dump({"checked": NOW.strftime("%Y-%m-%dT%H:%MZ"), "built": not failed, "heads": heads, "feeds": feeds}, open("../web/data/status.json", "w"), indent=1)
+    wst = {"built": wind.get("built"), **({"kept": wind["kept"]} if wind.get("kept") else {})} if isinstance(wind, dict) else {"missing": True}
+    json.dump({"checked": NOW.strftime("%Y-%m-%dT%H:%MZ"), "built": not failed, "heads": heads, "feeds": feeds, "wind": wst}, open("../web/data/status.json", "w"), indent=1)
     print(f"heads.py: {len(heads)} heads-up line(s){'; chart data as of ' + app.get('asof', '?') if app.get('asof') else ''}")
     for h in heads: print("  -", h)
 
