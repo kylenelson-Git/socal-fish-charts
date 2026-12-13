@@ -30,17 +30,19 @@ CW, PFEG, UPWELL = "coastwatch.noaa.gov", "coastwatch.pfeg.noaa.gov", "upwell.pf
 ERDDAP_HOSTS = (CW, PFEG, UPWELL)
 refusal = lambda code: code in (403, 429) or (isinstance(code, int) and 500 <= code <= 599)   # the only answers that can start a rest
 # fetch.py's feeds. every: minutes between downloads at least; refresh: minutes after which our copy is downloaded again even when
-# the server shows nothing newer (None: no "anything new?" look, the feed is downloaded every `every` minutes).
+# the server shows nothing newer (None: no "anything new?" look, the feed is downloaded every `every` minutes). 6 h for every daily
+# map: NOAA can re-post a day under the same time with more passes, and allDatasets gives only the newest time, so a re-posted day
+# reaches the app within 6 hours. 12 h for MUR, a blend made once a day.
 # Publishing cadence, from each dataset's ERDDAP metadata (time_coverage_resolution / its own summary), is in README's table.
 FEEDS = {
     "m_l3s":    {"ds": "noaacwLEOACSPOSSTL3SnrtCDaily",   "hosts": [CW],           "every": 40, "refresh": 360},
     "m_mur":    {"ds": "jplMURSST41",                     "hosts": [PFEG, UPWELL], "every": 40, "refresh": 720},
-    "m_S3A":    {"ds": "noaacwS3AOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 1440},
-    "m_S3B":    {"ds": "noaacwS3BOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 1440},
-    "olci_S3A": {"ds": "noaacwS3AOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 1440},
-    "olci_S3B": {"ds": "noaacwS3BOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 1440},
-    "v_N20":    {"ds": "noaacwN20VIIRSchlaSectorUSDaily", "hosts": [CW],           "every": 40, "refresh": 1440},
-    "v_N21":    {"ds": "noaacwN21VIIRSchlaSectorUSDaily", "hosts": [CW],           "every": 40, "refresh": 1440},
+    "m_S3A":    {"ds": "noaacwS3AOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 360},
+    "m_S3B":    {"ds": "noaacwS3BOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 360},
+    "olci_S3A": {"ds": "noaacwS3AOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 360},
+    "olci_S3B": {"ds": "noaacwS3BOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 360},
+    "v_N20":    {"ds": "noaacwN20VIIRSchlaSectorUSDaily", "hosts": [CW],           "every": 40, "refresh": 360},
+    "v_N21":    {"ds": "noaacwN21VIIRSchlaSectorUSDaily", "hosts": [CW],           "every": 40, "refresh": 360},
     "v_AQ":     {"ds": "erdMWchla1day",                   "hosts": [PFEG, UPWELL], "every": 40, "refresh": 360},
     "m_buoy":   {"ds": "cwwcNDBCMet",                     "hosts": [PFEG, UPWELL], "every": 40, "refresh": None},
 }
@@ -48,7 +50,7 @@ FEEDS = {
 # tools/test_polite_fetch.py. Before Dec 13: cw 7 a build, pfeg about 15 (fetch.py 3, GOES 1-2, currents.py 4, now.py 1,
 # forecast_currents.py about 5, baja.py 1-3).
 BUDGET_BUILD = {CW: 8, PFEG: 16, UPWELL: 2}
-BUDGET_DAY = {CW: 60, PFEG: 330, UPWELL: 10}
+BUDGET_DAY = {CW: 70, PFEG: 330, UPWELL: 10}   # cw: 60 -> 70 for the 6-h refresh of the 6 color maps (finding 7); finding 5 recounts every script
 
 now_utc = lambda: dt.datetime.now(dt.timezone.utc)
 iso = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")

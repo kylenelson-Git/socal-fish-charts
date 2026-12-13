@@ -415,5 +415,18 @@ check('a partial wind grid: wind.json says how many requests went unanswered, in
       wj.get('gaps', {}).get('main') == [2, main_n] and 'note' in wj and '2 of' in wj['note'], {k: wj[k] for k in wj if k in ('gaps', 'note', 'error', 'out')})
 check('... and the build log has a warning line for it', '::warning::' in pr.stdout and 'partial' in pr.stdout, pr.stdout[-400:])
 
+# ---- 14. finding 7: the safety refresh. With nothing newer on the server, every daily satellite map is downloaded again
+# after 6 h (a day NOAA re-posts with more passes under the same time reaches the app within 6 h), MUR after 12 h
+reset_hosts(); t14 = T0 + dt.timedelta(days=9); set_newest(22); NEWEST['cwwcNDBCMet'] = '2026-12-22T00:00:00Z'
+build(t14); again = {}
+for k in range(1, 14):
+    NEWEST['cwwcNDBCMet'] = (t14 + dt.timedelta(hours=k)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    rk, _, _, _ = build(t14 + dt.timedelta(hours=k))
+    for n in polite.FEEDS:
+        if n != 'm_buoy' and not rk[n].get('held') and n not in again: again[n] = k
+want = {n: (12 if n == 'm_mur' else 6) for n in polite.FEEDS if n != 'm_buoy'}
+check('safety refresh: with nothing new on the server, the water color and sharp maps come again at 6 h, MUR at 12 h, not before',
+      again == want, (again, want))
+
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)
