@@ -304,9 +304,7 @@ async def main():
                 px = await pixels("card-over-plan")
                 check("nv: a_chat_card_opened_over_a_page_goes_through_the_red_filter_no_overlay_no_blue_or_green", r[0] == "plan" and r[1] == "none" and r[2] == "#000000" and "url" in r[5] and px["bad"] == 0, [r, px])
             await pg.evaluate("document.querySelector('#crewCard').hidden = true"); await pg.wait_for_timeout(300)
-            await tap(pg, '#brandHome', 500)
-            if frm == "plan": await tap(pg, '#tiles [data-go=plan]', 700)
-        await tap(pg, '#hbar [data-bar=map]', 700)
+        await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(700)
         check("nv: on_the_map_the_red_overlay_is_exactly_as_before", await pg.evaluate("getComputedStyle(document.querySelector('#nightRed')).display") == "block")
         check("no_page_errors_nv", not errs, errs); await ctx.close()
 
