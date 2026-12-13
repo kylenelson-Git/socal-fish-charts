@@ -2,7 +2,7 @@
 inner-box files (in/olci_S3A.csv, in/olci_S3B.csv) used inside the Dana Point-Oceanside box for the same passes.
 Where Sentinel-3 saw cloud, the afternoon satellites fill in: NOAA-20/21 VIIRS (in/v_N20.csv, in/v_N21.csv; early afternoon)
 and, since v0.18.1, NASA's Aqua MODIS (in/v_AQ.csv), each shifted to Sentinel-3's level; a hidden-look test each run drops
-any of them that makes the map worse.
+any of them that makes the map worse. NASA's PACE OCI (in/pace/v_PC.csv, pace.py) joins them only when SFC_PACE=1.
 Outputs b_chl.json (page keys + text) and b_chl_*.npy"""
 import warnings
 import json, math, os, numpy as np, pandas as pd, matplotlib
@@ -68,9 +68,14 @@ for (sat, t), g in big.groupby(["sat", "t"]):
 #    Dec 2, 2026 while Aqua kept posting.
 FILL = {"N20": 0.0114, "N21": 0.0114, "AQ": 0.0126}
 NAME = {"N20": "NOAA-20", "N21": "NOAA-21", "AQ": "Aqua MODIS"}
-VIIRS = [s_ for s_ in FILL if os.path.exists(f"in/v_{s_}.csv")]   # (named when they were all VIIRS; Aqua joined in v0.18.1)
+SRC = {s_: f"in/v_{s_}.csv" for s_ in FILL}
+#  - NASA's PACE OCI (Dec 12, 2026; pace.py): about 1 km, averaged onto the VIIRS filler's 0.0225-deg lattice; passes around
+#    11:40 AM-1:30 PM Pacific. OFF unless SFC_PACE=1: with the switch off its file is never read and nothing here changes.
+PACE_ON = os.environ.get("SFC_PACE") == "1"
+if PACE_ON: FILL["PC"] = 0.0114; NAME["PC"] = "PACE OCI"; SRC["PC"] = "in/pace/v_PC.csv"
+VIIRS = [s_ for s_ in FILL if os.path.exists(SRC[s_])]   # (named when they were all VIIRS; Aqua joined in v0.18.1, PACE in v0.27)
 for s_ in VIIRS:
-    for t, g in load(f"in/v_{s_}.csv", s_).groupby("t"): add_pass(s_, t, to_grid(g, FILL[s_]))
+    for t, g in load(SRC[s_], s_).groupby("t"): add_pass(s_, t, to_grid(g, FILL[s_]))
 for p in rep["passes"]: print(p)
 def mean_of(S_):
     if len(S_) == 1: return S_[0]
@@ -90,6 +95,7 @@ for d_ in sorted(set(p["date"] for p in passes)):
 # Aqua) brought its typical miss down to VIIRS's. When they shared too few clear spots in this run's 16 days, the match
 # measured in Nov-Dec 2026 stands in (Sentinel-3 / VIIRS: 0.90 NOAA-20, 0.67 NOAA-21, Nov 16-Dec 2; Aqua: the line below).
 DEFAULT_FIT = {"N20": (-0.046, 1.0), "N21": (-0.174, 1.0), "AQ": (-0.486, 0.600)}
+if PACE_ON: DEFAULT_FIT["PC"] = (0.0, 1.0)   # PACE: a shift, none until it shares enough clear spots with Sentinel-3 (not yet measured)
 LINEAR = {"AQ"}
 def fit(s_, pairs):
     """(a, b, spread) for Sentinel-3 ~ a + b * this satellite, in log10 units, from (satellite, Sentinel-3) pairs"""
@@ -213,6 +219,7 @@ def names(sats):   # "NOAA-20", "NOAA-20 and NOAA-21", "NOAA-20, NOAA-21 and Aqu
 def by(sats, sep, kind):   # the afternoon satellites in a map: short for the app's note, long for the stamp
     v = [s for s in ("N20", "N21") if s in sats]
     p_ = ([("NOAA-20/21" if len(v) == 2 else NAME[v[0]]) + (" VIIRS" if kind else "")] if v else []) + ([("Aqua MODIS" if kind else "Aqua")] if "AQ" in sats else [])
+    if "PC" in sats: p_.append("PACE OCI" if kind else "PACE")
     return sep.join(p_)
 def note(k):
     o = [s for s in day[k]["sats"] if s.startswith("S3")]; v = [s for s in day[k]["sats"] if s in FILL]
@@ -260,7 +267,7 @@ def reads(s_, m_):
     if m_["measured"]: return (f"read {lvl} on {m_['n']:,} spots both saw clear the same day ({m_['days']} days), "
                                f"and once matched the two typically agree within a factor of {10 ** m_['spread']:.2f}")
     return f"shared only {m_['n']} clear spots with Sentinel-3, so its usual match ({lvl}) was used"
-nO = sum(1 for p in P if p["sat"] in ("S3A", "S3B")); nA = sum(1 for p in P if p["sat"] == "AQ"); nV = len(P) - nO - nA
+nO = sum(1 for p in P if p["sat"] in ("S3A", "S3B")); nA = sum(1 for p in P if p["sat"] == "AQ"); nP = sum(1 for p in P if p["sat"] == "PC"); nV = len(P) - nO - nA - nP
 PMS = sorted({s for k in keep for s in day[k]["sats"] if s in FILL}, key=list(FILL).index) if PM else []
 vtxt = ""
 if match:
@@ -270,15 +277,16 @@ if match:
                             + ("" if use_viirs else ", so the afternoon satellites were left out this run") + ". ")
     out_ = [s_ for s_ in match if s_ not in kept]
     if use_viirs and out_: vtxt += f"{names(out_)} left out this run: on {'its' if len(out_) == 1 else 'their'} own the same test made the map worse. "
-what_pm = " and ".join(([f"{names([s for s in PMS if s != 'AQ'])} VIIRS (750 m pixels sampled every 2 km, early afternoon)"] if set(PMS) - {"AQ"} else [])
-                       + (["NASA's Aqua MODIS (1 km pixels sampled every 2.5 km, afternoon)"] if "AQ" in PMS else []))
+what_pm = " and ".join(([f"{names([s for s in PMS if s not in ('AQ', 'PC')])} VIIRS (750 m pixels sampled every 2 km, early afternoon)"] if set(PMS) - {"AQ", "PC"} else [])
+                       + (["NASA's Aqua MODIS (1 km pixels sampled every 2.5 km, afternoon)"] if "AQ" in PMS else [])
+                       + (["NASA's PACE OCI (1 km pixels averaged every 2.5 km, around midday to early afternoon)"] if "PC" in PMS else []))
 cstats = {"stamp": f"Sentinel-3 OLCI{' + ' + by(PMS, ' + ', True) if PM else ''}, newest clear look mostly {lab(main)}" + (f", latest patches {lab(newest)}" if newest != main else ""),
           "range": rng(keep[0], keep[-1]),
           "what": ("Copernicus Sentinel-3A and 3B OLCI chlorophyll: 300 m pixels sampled every 2 km chart-wide and every 1 km between Laguna and Leucadia; mid-morning passes"
                    + (f"; where those were cloudy, {what_pm} matched to Sentinel-3's level" if PM else "")),
           "check": ("Cloud on each pass; each pixel vs its neighbors; pixels touching cloud dropped; the same spot from one clear day to the next"
                     + ("; each afternoon satellite matched to Sentinel-3 on spots both saw clear the same day, and dropped if a hidden-look test says it makes the map worse" if match else "")),
-          "result": (f"{nO} Sentinel-3 passes" + (f", {nV} VIIRS passes" if nV else "") + (f", {nA} Aqua MODIS days" if nA else "") + f" {rng(dates[0], dates[-1])}: {len(keep)} days were at least 10% clear ({', '.join(lab(k) for k in keep)}). "
+          "result": (f"{nO} Sentinel-3 passes" + (f", {nV} VIIRS passes" if nV else "") + (f", {nA} Aqua MODIS days" if nA else "") + (f", {nP} PACE OCI passes" if nP else "") + f" {rng(dates[0], dates[-1])}: {len(keep)} days were at least 10% clear ({', '.join(lab(k) for k in keep)}). "
                      f"Dropped {sum(p['speckle'] for p in P)} pixels more than 3 times off their neighbors. "
                      + (f"Between clear days the same spot typically changed by a factor of {10 ** float(np.median(noise)):.2f}. " if noise else "")
                      + vtxt + ("No buoy here measures chlorophyll, so Sentinel-3 itself is the yardstick" if ht["days"] else "No buoy here measures chlorophyll, so there is nothing to score it against"))}

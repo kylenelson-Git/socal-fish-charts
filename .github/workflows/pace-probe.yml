@@ -1,0 +1,46 @@
+# Proof against NASA's real data for the PACE water-color fill (pipeline/pace.py; the spec's "NASA PACE water color: the data
+# contract"). Runs ONLY on a push to the pace-layer branch that changes pace.py or this file. It logs in to Earthdata with the
+# two repository secrets (environment variables only; GitHub masks them, and pace.py never prints them), downloads the newest
+# one or two PACE granules over the chart box, prints a short summary (file, pass time, age, swath size, clear share,
+# min / median / max chlorophyll, and how it compares with the same day's Sentinel-3 and VIIRS), and uploads summary.json and
+# a picture as an artifact. Read-only: no Pages, no deploy, no commits, nothing written to the site.
+name: PACE probe (pace-layer branch only)
+on:
+  push:
+    branches: [pace-layer]
+    paths:
+      - pipeline/pace.py
+      - .github/workflows/pace-probe.yml
+permissions:
+  contents: read
+concurrency:
+  group: pace-probe
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install (pinned versions, as daily.yml)
+        run: pip install --quiet numpy==2.5.3 pandas==3.0.5 matplotlib==3.11.2 h5py==3.16.0
+      - name: Download the newest PACE granules and summarize them
+        working-directory: pipeline
+        env:
+          EARTHDATA_USERNAME: ${{ secrets.EARTHDATA_USERNAME }}
+          EARTHDATA_PASSWORD: ${{ secrets.EARTHDATA_PASSWORD }}
+        run: timeout 480 python3 pace.py --probe "$RUNNER_TEMP/pace-probe"
+      - name: Upload the summary and the picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pace-probe
+          path: |
+            ${{ runner.temp }}/pace-probe/summary.json
+            ${{ runner.temp }}/pace-probe/pace.png
+            ${{ runner.temp }}/pace-probe/in/pace/status.json
+          if-no-files-found: warn
+          retention-days: 14
