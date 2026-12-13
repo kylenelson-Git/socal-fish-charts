@@ -150,6 +150,7 @@ web/                  the app (static files; works on any HTTPS host)
   home.js, home.css    Home, the first screen (v0.29): its own piece; app.js hands it what it uses and hears back through homeHook
   boot.js              the color style before the first paint (v0.34.0): reads what app.js stored, sets data-sd on <html>
   pages.js             the section pages and the bottom bar (v0.31.0): its own piece, started by home.js, switches in CFG.pages
+  fish.js, fish.css, fish/   the fish drawings (v0.35.0): every fish name the app shows -> its drawing (96 and 360 px WebP), or the plain fish
   fonts/              Oswald and Barlow (SIL Open Font License), so the name and Home look the same with no signal
   native.js           iPhone app only (does nothing on the website): live data, offline tiles, share sheet, in-app browser, app files
   depth.js            reads NOAA depth tiles (16-bit TIFF, LZW) and traces contours: no libraries
@@ -198,6 +199,8 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
 mobile/               the iPhone app: a Capacitor shell around web/ (see "iPhone app" below)
   capacitor.config.json, package.json, assets/ (icon, launch screen), scripts/ios-setup.sh, scripts/sim-shots.sh
 tools/                headless-browser tests; make_app_icons.py makes the launch screen and every website icon from the master, mobile/assets/icon-1024.png
+                      make_fish_art.py rebuilds web/fish/ (and the service worker's list of it) when more of the owner's drawings arrive:
+                      python3 tools/make_fish_art.py --originals <original cut-outs> --standins <sheet cut-outs>
 ```
 
 ## Go live on GitHub Pages (free)

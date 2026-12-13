@@ -254,7 +254,10 @@ async def main():
 
         # ---- 4. the bait line
         sq = await page(known=K5, bait={'Dana Point Harbor': (['Squid', '3-5 inch Anchovy'], '2026-12-11T07:30:00-08:00')}); S1, ts1 = await plan(sq)
-        check("squid_on_this_harbors_barge_the_line_says_so_and_names_the_report", S1 and (S1.get('baitLine') or {}).get('k') == 'squid' and re.search(r"🦑 Bait stop: the Dana Point bait barge lists squid, as of 7:30 AM \(Everingham Bros\. Bait Co\.\)", ts1), (S1 and S1.get('baitLine'), ts1[:900]))
+        check("squid_on_this_harbors_barge_the_line_says_so_and_names_the_report", S1 and (S1.get('baitLine') or {}).get('k') == 'squid' and re.search(r"🦑 Bait stop: the Dana Point bait barge lists squid, as of 7:30 AM \(Everingham Bros\. Bait Co\.\)", S1['baitLine'].get('txt', '')) and re.search(r"(?m)^\s*Bait stop: the Dana Point bait barge lists squid", ts1), (S1 and S1.get('baitLine'), ts1[:900]))
+        # v0.35.0: on screen the squid's drawing takes the emoji's place (the shared plan keeps the emoji)
+        sqart = await sq.evaluate("[...document.querySelectorAll('#planOut li')].filter(li => /Bait stop/.test(li.textContent)).map(li => { const i = li.firstElementChild; return i && i.matches('img.fishart') ? i.alt : null; })")
+        check("the_squid_line_on_screen_starts_with_the_squids_drawing_not_an_emoji", sqart == ["Squid"], sqart)
         So, tso = await plan(sq, 'Calico bass'); await done(sq)
         check("squid_is_said_for_any_fish", So and (So.get('baitLine') or {}).get('k') == 'squid', So and So.get('baitLine'))
         oth = await page(known=K5, bait={'Mission Bay': (['Squid'], '2026-12-11T07:30:00-08:00')}); S2, ts2 = await plan(oth); await done(oth)

@@ -75,6 +75,8 @@ const TELL = CFG.friends ? 'Tell friends or groups' : 'Tell my group';   // v0.3
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 // Home (home.js) hears about the panel, the tabs, Settings and fresh data through this, and a mistake in Home never breaks the caller
 const homeHook = (k, v) => { try { if (typeof window.sfcHome === 'function') window.sfcHome(k, v); } catch (e) { console.error(e); } };
+// v0.35.0: the fish drawings (fish.js); without it, no drawing and everything else as before
+const FA = window.sfcFish || null, fishImg = (n, px, cls) => FA ? FA.img(n, px, cls) : '';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = {
   get(k, d) { try { const v = localStorage.getItem('sfc.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -2782,7 +2784,7 @@ function planInit() {
   const grp = PLAN_GROUPS.map(([name, list]) => { const l = list.filter(f => FISH[f] && !seen.has(f)); l.forEach(f => seen.add(f)); return l.length ? `<optgroup label="${esc(name)}">${l.map(opt).join('')}</optgroup>` : ''; }).join('');
   const rest = fish.filter(f => !seen.has(f));
   $('#planFish').innerHTML = `<option value="best">Best bet</option>${mine.length ? `<optgroup label="In your log">${mine.map(opt).join('')}</optgroup>` : ''}${grp}${rest.length ? `<optgroup label="More">${rest.map(opt).join('')}</optgroup>` : ''}`;
-  $('#planFish').value = FISH[S.planFish] ? S.planFish : 'best';
+  $('#planFish').value = FISH[S.planFish] ? S.planFish : 'best'; planFishArt();
   $('#planRange').value = String(S.planRange || 15); if (!$('#planRange').value) $('#planRange').value = '15';
   if ($('#planSmall')) $('#planSmall').checked = !!S.planSmall; if ($('#planBay')) $('#planBay').checked = !!S.planBay;   // (a page saved before v0.20.0 has no switch)
   planTripUI();
@@ -3308,7 +3310,7 @@ function planBaitLine(port, harbor, first, fish, ahead, day) {
 function renderPlan(P) {
   const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
   planStamp++;
-  h.push(`<div class="plantitle">${WEEKDAY[P.day.getUTCDay()]} ${esc(lab(laDay(P.day)))} from ${esc(P.port.n)}${P.bayOnly ? ', in the bay' : ''}: <b>${esc(P.pick)}</b>${P.withFish ? `, with ${esc(P.withFish.toLowerCase())}` : ''}${P.best ? ' <span class="fine">(best bet)</span>' : ''}</div>`);
+  h.push(`<div class="plantitle">${WEEKDAY[P.day.getUTCDay()]} ${esc(lab(laDay(P.day)))} from ${esc(P.port.n)}${P.bayOnly ? ', in the bay' : ''}: ${fishImg(P.pick, 40, 'ptart')}<b>${esc(P.pick)}</b>${P.withFish ? `, with ${fishImg(P.withFish, 40, 'ptart')}${esc(P.withFish.toLowerCase())}` : ''}${P.best ? ' <span class="fine">(best bet)</span>' : ''}</div>`);
   const noWx = P.wxWhy === 'late' ? 'Not much daylight left today. Pick another day for a full plan.'
     : P.wxWhy === 'beyond' ? `Wind and seas aren’t forecast that far out yet: the NWS forecast reaches ${dayWk(laDay(new Date(P.fcEnd)))} ${lab(laDay(new Date(P.fcEnd)))}. The tides, light, moon and rules below are good now. Make the plan again closer in.`
     : 'No wind forecast saved yet: check the NWS forecast before the trip.';
@@ -3338,7 +3340,7 @@ function renderPlan(P) {
     if (P.pick === 'Halibut' && near) when.push(`🌙 Near the ${near} moon, so the tides run bigger: halibut usually bite better on them.`);
     else if (P.pick === 'Bluefin tuna' && near === 'full') when.push('🌙 Near the full moon bluefin can be slow by day. The night bite on jigs is usually the better one.'); }
   const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
-  if (P.baitLine) when.push(esc(P.baitLine.txt));
+  if (P.baitLine) when.push(FA ? esc(P.baitLine.txt).replace(/^(🦑|🐟) /, () => fishImg(P.baitLine.k === 'squid' ? 'Squid' : 'Mackerel', 30, 'blart')) : esc(P.baitLine.txt));
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
   h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '⚠️ ' : ''}Forecast there: ${span(Math.round(x.wx.lo), Math.round(x.wx.hi))} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : x.wx.bay ? ', inside the bay, out of the swell' : ''}</div>` : ''}</li>`).join('')}</ol>`
     : (bk => `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`)((P.all || []).filter(q => q.bk))));
@@ -3385,7 +3387,8 @@ function renderPlan(P) {
 }
 $('#planTrip').onclick = e => { const b = e.target.closest('button[data-trip]'); if (!b) return; S.planTrip = b.dataset.trip; $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); planTripUI(); planRun(); };
 $('#planRange').addEventListener('change', () => { S.planTrip = null; S.planRange = +$('#planRange').value; save(); planTripUI(); if (lastPlan) planRun(); });
-$('#planFish').addEventListener('change', () => { if (lastPlan) planRun(); });
+$('#planFish').addEventListener('change', () => { planFishArt(); if (lastPlan) planRun(); });
+function planFishArt() { const el = $('#planFishArt'), v = $('#planFish').value; if (el) el.innerHTML = v && v !== 'best' ? fishImg(v, 34, 'pfart') : ''; }   // v0.35.0: the chosen fish's drawing by the picker
 if ($('#planBay')) $('#planBay').addEventListener('change', e => { S.planBay = e.target.checked; save(); if (lastPlan) planRun(); });   // v0.21.0: keep the plan inside this harbor's bay
 if ($('#planSmall')) $('#planSmall').addEventListener('change', e => { S.planSmall = e.target.checked; save(); if (lastPlan) planRun(); });   // v0.20.0: the small-boat limit, remembered
 $('#planSpeed').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) e.target.value = S.speed || 20; else if (lastPlan) planRun(); });   // once there's a plan, changing the fish or the distance redoes it
@@ -4019,7 +4022,7 @@ function landOrder(f) {   // the target fish, then the big game, then the rest b
 }
 function landList(f, max = 99) {
   const names = landOrder(f), out = names.slice(0, max).map(n => { const [k, r, up] = f[n];
-    return (k ? `${k} ${esc(spLow(n))}` : `${r} ${esc(spLow(n))} <span class="mut">released</span>`) + (up ? ` <span class="mut">to ${esc(up)}</span>` : '') + (k && r ? ` <span class="mut">(+${r} released)</span>` : ''); });
+    return `<span class="cntfish">${fishImg(n, 34, 'cnt')}` + (k ? `${k} ${esc(spLow(n))}` : `${r} ${esc(spLow(n))} <span class="mut">released</span>`) + '</span>' + (up ? ` <span class="mut">to ${esc(up)}</span>` : '') + (k && r ? ` <span class="mut">(+${r} released)</span>` : ''); });
   if (names.length > max) out.push(`<span class="mut">+${names.length - max} more</span>`);
   return out.join(' · ');
 }
@@ -4042,7 +4045,7 @@ function drawLandings() {
     const s = landSum(landPortTrips(p.id, days[0])), h = landHeadline(s.f), old = days[0] < laDay(new Date(Date.now() - 864e5));
     const lab = (h ? (s.f[h][0] ? `${s.f[h][0]} ${spLow(h)}` : `${s.f[h][1]} ${spLow(h)} released`) : 'no count yet') + (old ? ` · ${landDayName(days[0], true)}` : '');
     const m = L.marker([p.lat, p.lon], { pane: 'marks', zIndexOffset: 300, keyboard: false, title: `${p.n} landings: fish counts`,
-      icon: L.divIcon({ className: 'landicon', html: `<div class="lm${old ? ' old' : ''}"><div class="lmc">${LAND_ICON}</div><span class="lml">${esc(lab)}</span></div>`, iconSize: null, iconAnchor: [17, 44] }) });
+      icon: L.divIcon({ className: 'landicon', html: `<div class="lm${old ? ' old' : ''}"><div class="lmc">${LAND_ICON}</div><span class="lml">${h ? fishImg(h, 26, 'lmart') : ''}${esc(lab)}</span></div>`, iconSize: null, iconAnchor: [17, 44] }) });
     m.on('click', e => { L.DomEvent.stopPropagation(e); landOpen(p.id); });
     countsL.addLayer(m);
   }
@@ -4075,7 +4078,7 @@ function landHead() {
   const near = landNear(SP && SP.ports[S.port]); if (!near) return { none: true };
   const days = landDays(near.id); if (!days.length) return { none: true };
   const s = landSum(landPortTrips(near.id, days[0])), top = landOrder(s.f)[0];
-  return { n: near.n, day: landDayName(days[0]), boats: s.boats, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null };
+  return { n: near.n, day: landDayName(days[0]), boats: s.boats, topN: top || null, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null };
 }
 function landNear(port) {   // the landings' harbor for the app's home port, if there's one within 15 km (Point Loma's is in the bay, 6 nm in)
   if (!LAND || !port) return null; let b = null;
@@ -4098,7 +4101,7 @@ function renderLand() {
   if (tg && tot[tg]) top = [tg, ...top.filter(n => n !== tg)];
   const pn = id => (LAND.ports.find(x => x.id === id) || {}).n || id;
   if (top.length) html += `<div class="ldbight"><b>Around the Bight</b> · ${esc(landDayName(D))}${top.slice(0, 3).map(n => { const at = Object.entries(tot[n].at).sort((a, b) => b[1] - a[1]).slice(0, 3);
-    return `<div>${tot[n].k} ${esc(spLow(n))}: ${at.map(([id, k]) => `<button type="button" class="linkbtn" data-lp="${esc(id)}">${esc(pn(id))}</button> ${k}`).join(', ')}</div>`; }).join('')}</div>`;
+    return `<div><span class="cntfish">${fishImg(n, 34, 'cnt')}${tot[n].k} ${esc(spLow(n))}</span>: ${at.map(([id, k]) => `<button type="button" class="linkbtn" data-lp="${esc(id)}">${esc(pn(id))}</button> ${k}`).join(', ')}</div>`; }).join('')}</div>`;
   $('#landList').innerHTML = html;
   $('#landNote').textContent = 'Party-boat dock totals, as the landings post them on the Fish Reports Network. Tap a landing’s boat on the map for every boat’s count.';
   box.hidden = !html;
@@ -4324,7 +4327,7 @@ function openForm(ll, src, entry = null) {
   const n = {}; for (const e of catches) if (!e.obs) n[e.species] = (n[e.species] || 0) + (e.count || 1);   // their own fish first, most-logged first
   const extra = store.get('logSpecies', []), list = [...new Set([...SPECIES, ...extra])].map((s, i) => [s, i]).sort((a, b) => (n[b[0]] || 0) - (n[a[0]] || 0) || a[1] - b[1]).map(x => x[0]);
   if (!list.includes(form.species)) list.push(form.species);
-  $('#lfSpecies').innerHTML = list.map(s => `<button type="button" data-s="${esc(s)}">${esc(s)}</button>`).join('')
+  $('#lfSpecies').innerHTML = list.map(s => `<button type="button" data-s="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`).join('')
     + '<button type="button" class="other" data-other="1">Other…</button><button type="button" class="obs" data-obs="1">👁 No fish, just conditions</button>';
   form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true;
   $('#lfBaitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');

@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="home.css">
 <link rel="stylesheet" href="logpage.css">
 <link rel="stylesheet" href="friends.css">
+<link rel="stylesheet" href="fish.css">
 </head>
 <body>
 <svg id="sdFilters" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0"><filter id="sdnv" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="1 .7152 .0722 0 0  .12 .0858 .0087 0 0  0 0 0 0 0  0 0 0 1 0"/></filter></svg>
@@ -389,7 +390,7 @@
         <button type="button" data-trip="half"><b>Half day</b><small>near the coast</small></button><button type="button" data-trip="full"><b>Full day</b><small>the local banks</small></button><button type="button" data-trip="long"><b>Long day</b><small>the islands</small></button>
       </div>
       <p class="fine" id="planTripNote"></p>
-      <div class="planpick"><label>Fish <select id="planFish" aria-label="Fish to target"></select></label><label>Run up to <select id="planRange" aria-label="How far you’ll run">
+      <div class="planpick"><label><span class="planfishcap">Fish <span id="planFishArt"></span></span><select id="planFish" aria-label="Fish to target"></select></label><label>Run up to <select id="planRange" aria-label="How far you’ll run">
         <option value="5">5 nm</option><option value="10">10 nm</option><option value="15">15 nm</option><option value="20">20 nm</option><option value="25">25 nm</option><option value="30">30 nm</option><option value="40">40 nm</option><option value="50">50 nm</option><option value="60">60 nm</option><option value="70">70 nm</option><option value="80">80 nm</option></select></label><label>Boat speed <span class="spd"><input type="number" id="planSpeed" inputmode="decimal" min="3" max="60" step="1" value="20" aria-label="Boat cruising speed in knots"> kn</span></label>
         <label class="plansmall"><input type="checkbox" id="planBay" aria-label="Stay in the bay: spots inside your harbor's own bay only"> <span>Stay in the bay <span class="fine">spots inside your harbor’s bay only</span></span></label>
         <label class="plansmall"><input type="checkbox" id="planSmall" aria-label="Small boat: flag wind of 15 knots or seas of 3 feet"> <span>Small boat <span class="fine">flag wind of 15 kn or seas of 3 ft</span></span></label>
@@ -702,6 +703,7 @@
   <div class="lf-foot"><button class="btn" type="button" id="fbSend">Send</button></div>
 </section>
 
+<script src="fish.js"></script>
 <script src="home.js"></script>
 <script src="logpage.js"></script>
 <script src="pages.js"></script>

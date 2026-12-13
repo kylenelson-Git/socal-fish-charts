@@ -79,7 +79,7 @@ STATE = """(() => { const p = document.querySelector('#hlog'), bar = document.qu
     title: p ? (p.querySelector('h1') || {}).textContent : '', form: !document.querySelector('#logForm').hidden, set: !document.querySelector('#setCard').hidden }; })()"""
 LIST = """(() => [...document.querySelectorAll('#hlogList .hltrip')].map(t => ({ head: t.querySelector('.hlthead').innerText.replace(/\\s+/g, ' ').trim(),
   cond: (t.querySelector('.hltcond') || { innerText: '' }).innerText.replace(/\\s+/g, ' ').trim(),
-  rows: [...t.querySelectorAll('.hlrow')].map(r => ({ id: r.dataset.id, txt: r.innerText.replace(/\\s+/g, ' ').trim(), img: !!r.querySelector('img'), ph: !!r.querySelector('.hlph.none') })) })))()"""
+  rows: [...t.querySelectorAll('.hlrow')].map(r => ({ id: r.dataset.id, txt: r.innerText.replace(/\\s+/g, ' ').trim(), img: !!r.querySelector('.hlph img:not(.fishart)'), ph: !!r.querySelector('.hlph.none'), art: (r.querySelector('.hlph img.fishart') || {}).alt || null })) })))()"""
 COUNT = "(document.querySelector('#hlogCount') || {}).textContent || ''"
 CONTRAST = """(sel => { const lum = c => { const [r, g, b] = c.match(/[\\d.]+/g).slice(0, 3).map(v => { v = v / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
   const alpha = c => { const m = c.match(/[\\d.]+/g); return m.length > 3 ? +m[3] : 1; };
@@ -160,7 +160,7 @@ async def main():
         check("a_trip_with_no_saved_water_temperature_says_none_rather_than_a_number", t5 is not None and "°F" not in t5["cond"] and re.search(r"tide", t5["cond"], re.I), t5)
         await pg.wait_for_timeout(600); trips = await pg.evaluate(LIST); rows = [r for t in trips for r in t["rows"]]
         r0 = next((r for r in rows if r["id"] == "c0000"), {}); r20 = next((r for r in rows if r["id"] == "c0020"), {})
-        check("rows_show_the_photo_when_there_is_one_and_a_placeholder_when_not", r0.get("img") and r20.get("ph") and not r20.get("img"), {"r0": r0, "r20": r20})
+        check("rows_show_the_photo_when_there_is_one_and_the_fishs_drawing_when_not", r0.get("img") and not r0.get("art") and r20.get("ph") and not r20.get("img") and r20.get("art") == "Calico bass", {"r0": r0, "r20": r20})   # v0.35.0: the drawing, alt = the fish's name
         check("a_row_says_fish_count_time_and_bait", re.search(r"Yellowtail", r0.get("txt", "")) and re.search(r"7:10", r0.get("txt", "")) and re.search(r"Live squid", r0.get("txt", "")), r0)
         txt = await pg.evaluate("document.querySelector('#hlog').innerText")
         check("the_page_never_says_go_safe_ai_or_shows_a_broken_value", not banned(txt), banned(txt))
