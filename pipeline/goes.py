@@ -55,8 +55,11 @@ def valid(path):
 
 def download(u, path, timeout, ua=UA):
     tmp = path + ".part"
-    p = subprocess.run(["curl", "-A", ua, "-sS", "-L", "--fail", "--connect-timeout", "15", "-m", str(int(timeout)), "-o", tmp, u],
-                       capture_output=True, text=True)
+    with polite.turn(HOST):   # one at a time with the pause, and counted in the build line (Dec 13, 2026)
+        p = subprocess.run(["curl", "-A", ua, "-sS", "-L", "--fail", "--connect-timeout", "15", "-m", str(int(timeout)), "-o", tmp, u],
+                           capture_output=True, text=True)
+    polite.note(HOST, p.returncode == 0, (p.stderr.strip().splitlines() or [f"curl {p.returncode}"])[-1][-160:],
+                refused=bool(re.search(r"error: (403|429|5\d\d)\b", p.stderr)))
     if p.returncode != 0:
         if os.path.exists(tmp): os.remove(tmp)
         return False, (p.stderr.strip() or f"curl {p.returncode}")[-200:]

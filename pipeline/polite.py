@@ -126,7 +126,8 @@ def record(state, failed, answered, first_errors, now=None):
 def note(host, ok, err="", refused=False):
     """One line per request: ok, refused (403, 429, 5xx: the only answers that can start a rest) or fail (anything else)."""
     try:
-        with open(LOG, "a") as f: f.write(f"{host}\t{'ok' if ok else 'refused' if refused else 'fail'}\t{str(err).replace(chr(10), ' ')[:200]}\n")
+        with open(LOG, "a") as f: f.write(f"{host}\t{'ok' if ok else 'refused' if refused else 'fail'}\t{str(err).replace(chr(10), ' ').replace(chr(9), ' ')[:200]}"
+                                          f"\t{os.path.basename(sys.argv[0] or '?')}\n")
     except OSError: pass
 
 def run_skip(host, exc, write=True):
@@ -143,10 +144,18 @@ def run_skip(host, exc, write=True):
         except OSError: pass
     return yes
 
-def read_log():
+def read_log(script=False):
+    """[host, ok|refused|fail, error] per request (with script=True, the script's file name as a fourth field)."""
     try: rows = [l.rstrip("\n").split("\t") for l in open(LOG) if l.strip()]
     except OSError: rows = []
-    return [r + [""] * (3 - len(r)) for r in rows]
+    n = 4 if script else 3
+    return [(r + [""] * (n - len(r)))[:n] for r in rows]
+
+def per_script():
+    """{script: Counter({host: requests})} for this run's log: how many requests each script made to each host."""
+    out = {}
+    for h, ok, err, sc in read_log(script=True): out.setdefault(sc or "?", Counter())[h] += 1
+    return out
 
 def first_error(host):
     """The first error `host` gave this run (from LOG), or "" (fetch.py names it when it skips the host for the rest of the run)."""
@@ -161,6 +170,8 @@ def summary(rows=None):
         if ok != "ok": bad[h] += 1; first.setdefault(h, err)
         if ok == "refused": summary.refused[h] += 1
     line = "NOAA requests this build: " + (", ".join(f"{h} {n[h]}" + (f" ({bad[h]} failed)" if bad[h] else "") for h in sorted(n)) or "none")
+    if rows is None:   # by script too, so a real build gives the count per script per host
+        line += "\n  by script: " + "; ".join(f"{sc} " + ", ".join(f"{h} {c[h]}" for h in sorted(c)) for sc, c in sorted(per_script().items()))
     return line, n, bad, first
 
 

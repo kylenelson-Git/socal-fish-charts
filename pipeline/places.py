@@ -10,6 +10,7 @@ Ranks: 1 = shown from zoom 8 (big or landmark towns), 2 = from zoom 10; piers fr
 Usage: python3 places.py
 """
 import datetime as dt, json, math, urllib.parse, urllib.request
+import polite; polite.install()   # Dec 13, 2026: our user agent with the contact on every NOAA request, one at a time per host
 
 ENC = "https://encdirect.noaa.gov/arcgis/rest/services/encdirect"
 BOX = "-120.8,29.9,-115.4,34.6"   # the app's bounds (west, south, east, north): Point Conception since v0.18

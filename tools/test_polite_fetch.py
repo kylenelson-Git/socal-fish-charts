@@ -480,5 +480,27 @@ check('... no older rest (4 h) or refresh (24 h) is left in the contract', '4 h 
 check('... and it says how each provider page was read and what is not verified', 'cached copy' in contract and 'Not verified:' in contract
       and 'from memory' in contract)
 
+# ---- 17. finding 5 (part 1) and the user agent: every script that talks to NOAA or NASA says who we are and is counted, by script
+noaa_scripts = sorted(f for f in os.listdir(os.path.join(ROOT, 'pipeline')) if f.endswith('.py') and f != 'polite.py'
+                      and _re.search(r'https://[a-z0-9.-]*(noaa\.gov|weather\.gov|nasa\.gov)', open(os.path.join(ROOT, 'pipeline', f)).read()))
+no_ua = [f for f in noaa_scripts if 'polite.install()' not in open(os.path.join(ROOT, 'pipeline', f)).read() and f != 'fetch.py']
+check(f'every one of the {len(noaa_scripts)} pipeline scripts that names a NOAA or NASA address installs polite (user agent, counting)', not no_ua, no_ua)
+src = open(os.path.join(ROOT, 'pipeline', 'fetch.py')).read()
+check('fetch.py: every curl call sends the user agent', src.count('["curl"') == src.count('["curl", "-A", UA'), src.count('["curl"'))
+# goes.py downloads with curl: its requests take their turn and are counted
+for f in (polite.LOG,): open(f, 'w').close()
+seen_g = []
+def fake_goes_run(args, **kw):
+    seen_g.append(args); open(args[args.index('-o') + 1], 'wb').write(b'x'); return subprocess.CompletedProcess(args, 0, '', '')
+keep_run = goes.subprocess.run; goes.subprocess.run = fake_goes_run; keep_valid = goes.valid; goes.valid = lambda p: (True, 24)
+try: goes.download(goes.url('2026-12-12'), os.path.join(TMP, 'g.nc'), 30)
+finally: goes.subprocess.run = keep_run; goes.valid = keep_valid
+check('goes.py: its download sends the user agent and is counted in the build line', seen_g and 'support@saltwaterdashboard.com' in seen_g[0][seen_g[0].index('-A') + 1]
+      and [r[:2] for r in polite.read_log()] == [[polite.PFEG, 'ok']], (seen_g[:1], polite.read_log()))
+# each request line names its script, so a real build gives the count per script per host
+open(polite.LOG, 'w').close(); polite.note(polite.PFEG, True); polite.note(polite.PFEG, False, 'HTTP Error 503', refused=True)
+check('the request log names the script, and polite.per_script() counts by script and host',
+      polite.per_script() == {os.path.basename(sys.argv[0]): Counter({polite.PFEG: 2})}, polite.per_script())
+
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

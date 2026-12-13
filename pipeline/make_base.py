@@ -12,6 +12,7 @@ Run once whenever the chart's box changes; the outputs are committed.
 Usage: python3 make_base.py [--compare DIR]    (--compare: report agreement with older layers in DIR)
 """
 import io, json, math, os, sys, urllib.request
+import polite; polite.install()   # Dec 13, 2026: our user agent with the contact on every NOAA request, one at a time per host
 import numpy as np
 from PIL import Image
 from scipy.ndimage import distance_transform_edt, label, gaussian_filter
