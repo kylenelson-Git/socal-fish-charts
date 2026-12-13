@@ -87,7 +87,9 @@ async def main():
         check('the switch is remembered', await pg.evaluate("document.querySelector('#planBay').checked") is True)
         await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.uncheck('#planBay'); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
         A1, ta1 = await plan(pg, 'Mission Bay', 'best', '15')
-        check('switch off: halibut leads with open-coast sand among its places again', A1 and not A1.get('bay') and A1['pick'] == 'Halibut' and 'Off Mission Beach' in names(A1), names(A1))
+        # (until Dec 12, 2026 halibut led this plan: a month rule kept white seabass to spring. No month rules now, and the pinned counts have the Mission Bay half-day boats
+        # with 9 white seabass in three days, with kelp seen off La Jolla: white seabass lead, and halibut's open-coast sand is still among the plan's places)
+        check('switch off: an open-coast plan again, with open-coast sand among its places', A1 and not A1.get('bay') and A1['pick'] == 'White seabass' and (A1.get('lead') or {}).get('kind') == 'wsb' and 'Off Mission Beach' in names(A1), (A1 and A1['pick'], names(A1)))
         check('no page errors', not pg.errs and not pn.errs, (pg.errs + pn.errs)[:2])
         await b.close()
     print('ALL PASS' if not fails else 'FAIL ' + ' | '.join(fails)); sys.exit(1 if fails else 0)

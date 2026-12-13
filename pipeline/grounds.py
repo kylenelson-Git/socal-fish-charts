@@ -16,8 +16,12 @@ kept at the shoal (about 28 ft, shallower than his usual 40-120 ft zone); Crown 
 A ground with hold=reason is left out of every plan.
 Added Dec 10, 2026 (owner's answer): open-coast halibut sand for Dana Point, Oceanside, Newport and Long Beach, each a point on sand in 40-120 ft
 from the app's depth grid and seafloor samples (USGS usSEABED / NOAA chart samples, and the state's seafloor map), outside every reserve.
+Added Dec 12, 2026 (owner's decisions; spec: "Trip plan: known grounds, and no month rules"): known grounds, the general areas local boats fish
+for one kind of fish from one harbor. The list to review is pipeline/known_grounds.json (how each was placed, how sure, whether the owner has seen
+it). Only areas he has seen, with a position that public sources support, are written, under their own key "known": app versions before this one
+read only "grounds", so they are never handed places they have no rules for. An area that touches a no-take reserve stops this script.
 """
-import json, datetime
+import json, datetime, math, os
 K = ['Calico bass', 'Sheephead', 'Yellowtail', 'White seabass']; H = ['Halibut', 'Sand bass']; B = ['Spotted bay bass', 'Halibut']
 G = [  # kelp: box = [lat0, lon0, lat1, lon1]
     dict(n='La Jolla kelp', k='kelp', box=[32.79, -117.33, 32.87, -117.26], fish=K),
@@ -41,6 +45,34 @@ G = [  # kelp: box = [lat0, lon0, lat1, lon1]
     dict(n='Crown Cove', k='bay', lat=32.6370, lon=-117.1310, fish=B + ['Bonefish'], note='bay side of the Silver Strand, about 6 ft (moved east off the Strand, Dec 10)'),
     dict(n='Dana Cove', k='bay', lat=33.4623, lon=-117.7048, fish=B),
 ]
-json.dump({'v': 1, 'built': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'), 'source': 'Names and bay positions: USGS Geographic Names. Fish lists and the list itself: approved by the owner, Dec 9, 2026. Kelp is placed by the app from its satellite kelp map.', 'grounds': G},
+def _off(lat, lon, brg, nm): return lat + nm * math.cos(math.radians(brg)) / 60, lon + nm * math.sin(math.radians(brg)) / (60 * math.cos(math.radians(lat)))
+def _nm(a, b): return math.hypot((a[0] - b[0]) * 60, (a[1] - b[1]) * 60 * math.cos(math.radians((a[0] + b[0]) / 2)))
+def _inring(r, la, lo):
+    c = False
+    for i in range(len(r)):
+        (ya, xa), (yb, xb) = r[i], r[i - 1]
+        if (ya > la) != (yb > la) and lo < (xb - xa) * (la - ya) / (yb - ya) + xa: c = not c
+    return c
+MPA = json.load(open('web/data/mpa.json'))['areas']
+def _mpa(la, lo):   # the protected area at a point, the no-take one where two overlap (as the app reads them)
+    hit = None
+    for a in MPA:
+        if sum(_inring(r, la, lo) for r in a['rings']) % 2:
+            if a['noTake']: return a
+            hit = hit or a
+    return hit
+PORTS = {p['n'] for p in json.load(open('web/data/spots.json'))['ports']}
+KNOWN = []
+for g in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'known_grounds.json')))['grounds']:
+    assert g['conf'] in ('confirmed', 'sure', 'likely', 'needs Kyle') and 0.2 <= g['r'] <= 1.5, f"{g['n']}: conf or radius"
+    assert g['for'] and all(h in PORTS and f for h, f in g['for'].items()), f"{g['n']}: 'for' needs harbors by their names in spots.json, each with its fish"
+    if 'ref' in g: assert _nm((g['lat'], g['lon']), _off(*g['ref'], *g['off'])) < 0.03, f"{g['n']}: the centre is not where ref and off put it"
+    if not (g.get('ok') is True and g['conf'] in ('confirmed', 'sure', 'likely')): continue   # waits in known_grounds.json until the owner has seen it and its position is supported
+    pts = [(g['lat'], g['lon'])] + [_off(g['lat'], g['lon'], b, g['r'] * f) for b in range(0, 360, 10) for f in (.34, .67, 1)]
+    assert not any(m and m['noTake'] for m in (_mpa(*q) for q in pts)), f"{g['n']}: the area touches a no-take reserve"
+    at = _mpa(g['lat'], g['lon'])
+    assert (at['name'] if at else None) == g.get('mpa'), f"{g['n']}: mpa must name the limited-take area its centre is in, and only that"
+    KNOWN.append({k: g[k] for k in ('n', 'lat', 'lon', 'r', 'for', 'conf', 'mpa', 'src') if k in g})
+json.dump({'v': 1, 'built': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'), 'source': 'Names and bay positions: USGS Geographic Names. Fish lists and the list itself: approved by the owner, Dec 9, 2026. Kelp is placed by the app from its satellite kelp map.', 'grounds': G, 'known': KNOWN},
           open('web/data/grounds.json', 'w'), ensure_ascii=False, separators=(',', ':'))
-print(len(G), 'grounds')
+print(len(G), 'grounds;', len(KNOWN), 'known grounds:', ', '.join(g['n'] for g in KNOWN))

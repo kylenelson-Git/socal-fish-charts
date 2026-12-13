@@ -1,0 +1,25 @@
+{
+ "about": [
+  "Known grounds: the general areas local boats fish for one kind of fish from one harbor. The owner names them (Kyle, Dec 12, 2026: 'Box canyon (by San onfre), aliso pipe, salt creek, yellowtail kelp, San Mateo point' for yellowtail from Dana Point).",
+  "Each is a GENERAL AREA: a centre (lat, lon) and a radius r in nautical miles. Never a mark, never anyone's private spot. Positions come from data the app already has or from public place names; src says which. ref and off, where given, are the public point the centre was set from and how far off it (bearing in degrees true, distance in nm).",
+  "for: the harbor (its name in web/data/spots.json) and, under it, the fish (the Trip plan's names). To add a harbor or a fish, add it here and run python3 pipeline/grounds.py. No code changes.",
+  "conf: confirmed (the owner has confirmed the area first-hand), sure (the position is already in the app's data), likely (public sources agree on the area), needs Kyle (no public source gives the position). ok: true only once the owner has seen the area on a map. Only entries with ok: true and conf confirmed, sure or likely go into web/data/grounds.json; one marked needs Kyle is never offered. No one's own numbers go in this file: an area stays a circle.",
+  "mpa: the limited-take marine protected area an area lies in, when it does (the plan then says so). pipeline/grounds.py refuses any area that touches a no-take reserve.",
+  "The order is the owner's, and the plan keeps it: known grounds in range, in water at or above the fish's lower bound, are listed in this order, ahead of everything else."
+ ],
+ "seen": "The owner looked at all five on a map on Dec 12, 2026 ('Looks fine') and moved none. The same day he confirmed Box Canyon and Yellowtail Kelp himself.",
+ "grounds": [
+  {"n": "Box Canyon", "lat": 33.2795, "lon": -117.5747, "r": 1.0, "for": {"Dana Point Harbor": ["Yellowtail", "White seabass"]}, "conf": "confirmed", "ok": true,
+   "src": "The app's own point for Box Canyon (pipeline/b_text.py, in the daily headline since v0.1). On the USGS seafloor survey it sits on hard-bottom ledges in about 250 ft at the edge of the shelf, 5 nm off the San Onofre bluffs. Public reports: a hard-bottom rockfish area 'just below San Onofre', 'off the Border Patrol checkpoint in Camp Pendleton'. Confirmed by the owner on Dec 12, 2026, first-hand: yellowtail and white seabass were caught in this area that day, in water near 71 F. The circle was not moved."},
+  {"n": "Aliso pipe", "lat": 33.4958, "lon": -117.7728, "r": 0.25, "for": {"Dana Point Harbor": ["Yellowtail"]}, "conf": "sure", "ok": true,
+   "src": "The outer end of the Aliso Creek ocean outfall in web/data/pipes.json (NOAA's chart, on the pipe's ridge in the USGS seafloor survey), about 190 ft. A small circle on purpose: the no-take Laguna Beach reserve starts 0.3 nm north of it."},
+  {"n": "Salt Creek", "lat": 33.4757, "lon": -117.7352, "r": 0.75, "for": {"Dana Point Harbor": ["Yellowtail"]}, "conf": "likely", "ok": true, "mpa": "Dana Point SMCA",
+   "ref": [33.48142, -117.72534], "off": [235, 0.6],
+   "src": "0.6 nm off the mouth of Salt Creek (USGS Geographic Names, stream 248759), about 80 ft. A Dana Point landing's public page puts the headlands kelp 'north to Salt Creek' at 33 28.45 N 117 44.50 W, inside this circle. Inside the Dana Point State Marine Conservation Area, where CDFW allows recreational finfish by hook-and-line (wildlife.ca.gov/Conservation/Marine/MPAs/Dana-Point, read Dec 12, 2026)."},
+  {"n": "Yellowtail Kelp", "lat": 33.3126, "lon": -117.5071, "r": 1.0, "for": {"Dana Point Harbor": ["Yellowtail"]}, "conf": "confirmed", "ok": true,
+   "src": "NOAA's charted kelp just below the Pendleton Artificial Reef (web/data/bottom.json), about 40 ft. Public sources give only the neighbourhood: a kelp bed on the Camp Pendleton coast beside Barn Kelp (an Oceanside captain's reports name 'the Barn, Yellowtail Kelp' together; a chart index lists it between Box Canyon and Barn Kelp; a landing's page puts Barn Kelp 1.1 nm down the beach). Confirmed by the owner on Dec 12, 2026: asked whether this circle, just up the beach from Barn Kelp by the artificial reef, is where it is, he answered 'Yes, about right'."},
+  {"n": "San Mateo Point", "lat": 33.3805, "lon": -117.6027, "r": 1.0, "for": {"Dana Point Harbor": ["Yellowtail"]}, "conf": "likely", "ok": true,
+   "ref": [33.38642, -117.59561], "off": [225, 0.5],
+   "src": "0.5 nm off San Mateo Point (USGS Geographic Names, cape 248922), about 40 ft. A Dana Point landing's public page puts San Mateo Kelp at 33 22.50 N 117 35.50 W, 0.6 nm from this centre: the circle is 1 nm so it holds both."}
+ ]
+}
