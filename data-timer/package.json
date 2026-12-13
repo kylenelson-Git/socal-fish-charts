@@ -1,0 +1,7 @@
+{
+  "name": "saltwater-dashboard-data-timer",
+  "private": true,
+  "type": "module",
+  "description": "The outside data timer for Saltwater Dashboard (README.md). No dependencies.",
+  "scripts": { "test": "node --test test/*.test.js" }
+}
