@@ -187,7 +187,7 @@ def get(name, urls, report):
     tmp = f"in/.{name}.part"; errs = []; t0 = dt.datetime.now().timestamp()
     for u in urls:
         host = urllib.parse.urlsplit(u).hostname
-        if host in dead_hosts(): errs.append({"url": u, "curl": f"{host} failed earlier this run; skipped"}); continue
+        if host in dead_hosts(): errs.append({"url": u, "curl": f"{host} failed earlier this run ({polite.first_error(host) or 'resting'}); skipped"}); continue
         left = BUDGET - (dt.datetime.now().timestamp() - t0)
         if left < 20: errs.append({"url": u, "curl": "time budget used up"}); break
         if os.path.exists(tmp): os.remove(tmp)   # so a stalled try is seen as zero bytes, not the last try's leftovers

@@ -11,7 +11,7 @@
 
     python3 tools/test_polite_fetch.py
 """
-import contextlib, datetime as dt, io, json, os, subprocess, sys, tempfile, urllib.parse, urllib.request
+import contextlib, datetime as dt, io, json, os, subprocess, sys, tempfile, urllib.error, urllib.parse, urllib.request
 from collections import Counter
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -71,13 +71,22 @@ def fake_run(args, **kw):
     open(args[args.index('-o') + 1], 'w').write(csv_for(ds, NEWEST[ds]))
     return subprocess.CompletedProcess(args, 0, '', '')
 
-def fake_urlopen(url, timeout=60, data=None, headers=None):
-    host = urllib.parse.urlsplit(url).hostname; CALLS.append((host, url, ['urlopen']))
-    if host in DOWN: polite.note(host, False, 'HTTPError: 403', refused=True); raise OSError('HTTP Error 403')
-    if FAULT.get(host) == 'timeout': polite.note(host, False, 'TimeoutError: timed out'); raise TimeoutError('timed out')
-    polite.note(host, True)
+class RawResp:
+    def __init__(self, body): self.body = body; self.headers = {}; self.status = 200
+    def read(self, *a): return self.body
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+def fake_raw(req, timeout=None, *a, **k):
+    """The server end of polite.urlopen (fetch.py's "anything new?" look): polite's own code runs, only the network is faked."""
+    url = req.full_url; host = urllib.parse.urlsplit(url).hostname; CALLS.append((host, url, ['urlopen']))
+    if host in DOWN: raise urllib.error.HTTPError(url, 403, 'Forbidden', {}, None)
+    if FAULT.get(host) == 'timeout': raise TimeoutError('timed out')
     ids = [i for i in NEWEST if i in urllib.parse.unquote(url)]
-    return ('datasetID,maxTime\n,UTC\n' + ''.join(f'{i},{NEWEST[i]}\n' for i in ids)).encode()
+    return RawResp(('datasetID,maxTime\n,UTC\n' + ''.join(f'{i},{NEWEST[i]}\n' for i in ids)).encode())
+def fake_urlopen(*a, **k):
+    keep = polite._orig_urlopen; polite._orig_urlopen = fake_raw
+    try: return POLITE_URLOPEN(*a, **k)
+    finally: polite._orig_urlopen = keep
 
 fetch.subprocess.run = fake_run
 PAUSES = dict(polite.PAUSE_S); polite.PAUSE_S.update({k: 0 for k in polite.PAUSE_S})   # no waiting in the simulated builds
@@ -148,14 +157,14 @@ r5, c5, code5, log5 = build(t)
 check('a 403 falls back to the last good copy (stale, as before)', code5 == 0 and r5['m_S3A'].get('stale'), r5['m_S3A'])
 st = polite.load(os.path.join(WORK, 'in', 'polite.json'))['hosts'].get(polite.CW, {})
 check('the refusal is remembered with its first error', st.get('fails') == 1 and '403' in st.get('first_error', ''), st)
-r6, c6, _, log6 = build(t + dt.timedelta(minutes=20))
+r6, c6, _, log6 = build(t + dt.timedelta(minutes=10))
 check('the resting host is skipped on the next build', polite.CW not in per_host(c6) and 'resting' in log6, (per_host(c6), log6[:300]))
-r7, c7, _, _ = build(t + dt.timedelta(minutes=40))
+r7, c7, _, _ = build(t + dt.timedelta(minutes=30))
 st = polite.load(os.path.join(WORK, 'in', 'polite.json'))['hosts'].get(polite.CW, {})
 check('after the wait it is tried again by itself, and waits longer when it still refuses',
       polite.CW in per_host(c7) and st.get('fails') == 2 and st.get('first_error', '').find('403') >= 0, (per_host(c7), st))
 DOWN.clear()
-r8, c8, _, _ = build(t + dt.timedelta(minutes=40 + 61))
+r8, c8, _, _ = build(t + dt.timedelta(minutes=30 + 41))
 check('a good answer after the wait resets the host', polite.CW in per_host(c8) and polite.CW not in polite.load(os.path.join(WORK, 'in', 'polite.json'))['hosts']
       and r8['m_S3A']['ok'] and not r8['m_S3A'].get('stale'), r8['m_S3A'])
 
@@ -288,6 +297,25 @@ try: POLITE_URLOPEN('https://coastwatch.noaa.gov/erddap/tabledap/allDatasets.csv
 except Exception: pass
 polite._orig_urlopen = None
 check('polite.urlopen logs a 503 as a refusal', polite.read_log()[-1][:2] == [polite.CW, 'refused'], polite.read_log())
+
+# ---- 11. finding 2: a host refusing for hours is still tried at least once an hour; one good answer resets the wait
+reset_hosts(); t11 = T0 + dt.timedelta(days=7); DOWN.add(polite.PFEG); tried_at = []; longest = 0
+for k in range(8):   # 8 hourly builds with coastwatch.pfeg refusing everything
+    at = t11 + dt.timedelta(hours=k); _, ck, _, _ = build(at)
+    if polite.PFEG in per_host(ck): tried_at.append(k)
+    v = hosts_now().get(polite.PFEG)
+    if v: longest = max(longest, polite.mins(polite.parse(v['until']), at))
+gaps = [b - a for a, b in zip(tried_at, tried_at[1:])]
+check('a host refusing for 8 hours: no rest longer than 60 min, so it is asked again by the next hourly build or the one after',
+      longest <= 60 and tried_at and max(gaps or [0]) <= 2, (longest, tried_at))
+check('... and while resting it gets one request a build at most (the rest of the run skips it)',
+      all(per_host(c)[polite.PFEG] <= 1 for c in [build(t11 + dt.timedelta(hours=9))[1]]))
+DOWN.clear(); _, cg, _, _ = build(t11 + dt.timedelta(hours=11))
+check('... a good answer resets it: no rest left, the count back to zero', polite.PFEG in per_host(cg) and polite.PFEG not in hosts_now(), hosts_now())
+DOWN.add(polite.PFEG); build(t11 + dt.timedelta(hours=12)); DOWN.clear()
+v = hosts_now().get(polite.PFEG, {})
+check('... so the next refusal starts again at the shortest rest (20 min)', v.get('fails') == 1 and polite.mins(polite.parse(v['until']), t11 + dt.timedelta(hours=12)) == 20, v)
+check('every rest in the table is 60 min or less', max(polite.BACKOFF_MIN) <= 60, polite.BACKOFF_MIN)
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

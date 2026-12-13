@@ -8,9 +8,9 @@ them if we don't have to." The whole contract is in README.md, "NOAA requests: t
     in one small request). A feed is downloaded only when the server has a newer time than our copy, or our copy is older than
     FEEDS[name]["refresh"] minutes (a safety net for a product NOAA re-posts under the same date).
   - Back off from a refusing host: a host that answered a build only with refusals or server faults (403, 429, 5xx) and gave no
-    good answer at all rests BACKOFF_MIN[n-1] minutes after its n-th such build in a row, then is tried again by itself; any good
-    answer resets it. A timeout, a 404, no connection or an unreadable answer never starts a rest: at most it skips the host for
-    the rest of that one run (run_skip). Every feed falls back to its own last good copy meanwhile, exactly as before.
+    good answer at all rests BACKOFF_MIN[n-1] minutes after its n-th such build in a row (20, 40, then 60 min at most), then
+    is tried again by itself; any good answer resets it. A timeout, a 404, no connection or an unreadable answer never starts a
+    rest: at most it skips the host for the rest of that one run (run_skip). Every feed falls back to its own last good copy meanwhile, exactly as before.
   - Count: one line per request goes to LOG; `python3 polite.py --end` prints one line per build with the count per host, the
     first error each failing host gave, and updates the backoff (in/polite.json, carried between runs with the rest of in/).
 Nothing here can fail a build: any trouble with the state file means "ask, as before".
@@ -24,7 +24,7 @@ LOG = os.environ.get("SFC_REQ_LOG", "/tmp/sfc-requests.log")
 DEAD_FILE = os.environ.get("SFC_DEAD_FILE", "/tmp/sfc-dead-hosts.txt")
 SEEDED = DEAD_FILE + ".backoff"          # hosts skipped this run only because they are backing off (not tried, so not counted)
 NEWEST_CACHE = os.environ.get("SFC_NEWEST_CACHE", "/tmp/sfc-newest-{host}.json")
-BACKOFF_MIN = (30, 60, 120, 240)
+BACKOFF_MIN = (20, 40, 60)   # never longer than 60 min: the buoys, radar and GOES update hourly, so a rest costs one hourly build at most
 
 CW, PFEG, UPWELL = "coastwatch.noaa.gov", "coastwatch.pfeg.noaa.gov", "upwell.pfeg.noaa.gov"
 ERDDAP_HOSTS = (CW, PFEG, UPWELL)
@@ -146,6 +146,10 @@ def read_log():
     except OSError: rows = []
     return [r + [""] * (3 - len(r)) for r in rows]
 
+def first_error(host):
+    """The first error `host` gave this run (from LOG), or "" (fetch.py names it when it skips the host for the rest of the run)."""
+    return next((e for h, ok, e in read_log() if h == host and ok != "ok"), "")
+
 def summary(rows=None):
     rows = read_log() if rows is None else rows
     n, bad, first = Counter(), Counter(), {}
@@ -170,7 +174,9 @@ def urlopen(url, timeout=60, data=None, headers=None):
         elif enc == "deflate": body = zlib.decompress(body)
         note(host, True); return body
     except Exception as e:
-        note(host, False, f"{type(e).__name__}: {e}", refused=refusal(getattr(e, "code", None))); raise
+        code = getattr(e, "code", None); note(host, False, f"{type(e).__name__}: {e}", refused=refusal(code))
+        if refusal(code): run_skip(host, e)   # a refusal: no more requests to it this run (a timeout here doesn't: the downloads still try)
+        raise
 
 def newest(host, ids, getter=None, timeout=40):
     """{datasetID: newest time} for `ids` on `host`, from one small request to its allDatasets table, asked at most once per run
