@@ -80,6 +80,56 @@ CANVAS = """(() => { const c = document.querySelector('#homePic'), d = c.getCont
   for (let i = 0; i < d.length; i += 16) { n++; const r = d[i], g = d[i + 1], b = d[i + 2]; if (b > 0 || g > .42 * r + .5 || L(r, g, b) > .25) bad++; if (b > r + 30) blue++; }
   return { bad, blue, n, bar: document.querySelector('#picScale .hsbar').style.background, lo: document.querySelector('#picScale .hslo').textContent, hi: document.querySelector('#picScale .hshi').textContent }; })()"""
 SD = "document.documentElement.dataset.sd || null"
+# the search box's hint text against the box behind it (placeholders have no text node of their own)
+PLACEHOLDER = """(() => { const ch = c => c.match(/[\\d.]+/g).map(Number);
+  const lum = c => { const [r, g, b] = ch(c).slice(0, 3).map(v => { v = v / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+  const i = document.querySelector('#hlogQ'), a = lum(getComputedStyle(i, '::placeholder').color), b = lum(getComputedStyle(i.closest('.hlogq')).backgroundColor);
+  return { el: '#hlogQ::placeholder', text: i.placeholder, r: +((Math.max(a, b) + .05) / (Math.min(a, b) + .05)).toFixed(2), large: false, num: false }; })()"""
+# every color an element on the page shows (text, fill, edges, outline, shadow, icon stroke and fill) must be one of the style's own
+# (the --pg-* and --h* tokens as they resolve in force): nothing hard-coded dark or light that would stay put when the style changes
+OWNCOLORS = """(sel => { const de = document.documentElement, rs = getComputedStyle(de), own = new Set(['rgba(0, 0, 0, 0)']);
+  const probe = document.createElement('i'); document.body.appendChild(probe);
+  for (const s of document.styleSheets) { let rules; try { rules = s.cssRules; } catch (e) { continue; } const walk = l => { for (const r of l) { if (r.cssRules) walk(r.cssRules); if (r.style) for (const p of r.style) if (/^--(pg|h)[-a-z0-9]*$/.test(p)) { probe.style.color = ''; probe.style.color = rs.getPropertyValue(p).trim(); if (probe.style.color) own.add(getComputedStyle(probe).color); } } }; walk(rules); }
+  probe.remove();
+  const bad = [], cols = c => (c.match(/rgba?\\([^)]*\\)/g) || []).filter(x => { const v = x.match(/[\\d.]+/g); return !(v.length > 3 && +v[3] === 0); }); let n = 0;   // (fully see-through: nothing shows)
+  const test = (el, prop, c) => { for (const x of cols(c)) { n++; if (!own.has(x)) bad.push([el.id || String(el.className && el.className.baseVal != null ? el.className.baseVal : el.className).slice(0, 24) || el.tagName, prop, x]); } };
+  for (const root of document.querySelectorAll(sel)) for (const el of [root, ...root.querySelectorAll('*')]) {
+    const cs = getComputedStyle(el); if (el.tagName === 'IMG' || cs.visibility === 'hidden' || cs.display === 'none' || el.closest('[hidden]') || !el.getClientRects().length) continue;
+    test(el, 'color', cs.color); test(el, 'background', cs.backgroundColor + ' ' + cs.backgroundImage);
+    for (const sd of ['Top', 'Right', 'Bottom', 'Left']) if (parseFloat(cs['border' + sd + 'Width']) > 0) test(el, 'border' + sd, cs['border' + sd + 'Color']);
+    if (cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0) test(el, 'outline', cs.outlineColor); if (cs.boxShadow !== 'none') test(el, 'shadow', cs.boxShadow);
+    if (el instanceof SVGElement) { test(el, 'stroke', cs.stroke); test(el, 'fill', cs.fill); }
+    for (const pe of ['::before', '::after']) { const p = getComputedStyle(el, pe); if (p.content && p.content !== 'none' && p.content !== 'normal') { test(el, pe + ' color', p.color); test(el, pe + ' background', p.backgroundColor); } } }
+  return { n, bad: bad.slice(0, 20), own: [...own].length }; })"""
+# the Log book page's states, by more than color: the active tab, a picked chip, an active filter, an open row; and no box whose
+# state is only its color (a native checkbox or radio on the page would be one)
+LOGSTATES = """(() => { const q = s => document.querySelector(s), cs = (e, p) => getComputedStyle(e, p);
+  const on = q('#hlog .hlogtabs button.on'), off = q('#hlog .hlogtabs button:not(.on)');
+  const mark = e => { const c = cs(e), a = cs(e, '::after'), b = cs(e, '::before'); return /underline/.test(c.textDecorationLine) || [a, b].some(x => x.content && x.content !== 'none' && x.content !== 'normal' && parseFloat(x.width) > 0); };
+  const tab = { pressed: on.getAttribute('aria-pressed') === 'true', mark: mark(on) && !mark(off), shape: cs(on).clipPath !== cs(off).clipPath, deco: cs(on).textDecorationLine };
+  const c = q('#hlogPanel .hlogchip[aria-pressed=true]'), u = q('#hlogPanel .hlogchip[aria-pressed=false]');
+  const chip = c && u ? { pressed: true, tick: !!c.querySelector('svg') && !u.querySelector('svg'), edge: parseFloat(cs(c).borderTopWidth), edgeOff: parseFloat(cs(u).borderTopWidth), weight: +cs(c).fontWeight, weightOff: +cs(u).fontWeight } : null;
+  const a = q('#hlogActive .hlogchip'); const active = a ? { x: !!a.querySelector('svg'), label: a.getAttribute('aria-label') } : null;
+  const r = q('#hlogList .hlrow[aria-expanded=true]'); const row = r ? { expanded: r.getAttribute('aria-expanded'), turn: cs(r.querySelector(':scope > svg')).transform } : null;
+  return { tab, chip, active, row, filt: q('#hlogFilt').innerText, boxes: document.querySelectorAll('#hlog input[type=checkbox], #hlog input[type=radio]').length }; })()"""
+def b64(png): import base64; return base64.b64encode(png).decode()
+# invented catches at invented spots (made-up names and positions), one with a photo; the seed is the Log book's own store
+LOGSEED = """async ([es]) => { const db = await new Promise((res, rej) => { const r = indexedDB.open('sfc', 1);
+  r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains('log')) d.createObjectStore('log', { keyPath: 'id' }); if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos'); };
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const c = document.createElement('canvas'); c.width = 120; c.height = 90; const g = c.getContext('2d'); g.fillStyle = '#2b5d78'; g.fillRect(0, 0, 120, 90); g.fillStyle = '#c8e8ff'; g.fillRect(20, 40, 70, 14);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  await new Promise((res, rej) => { const tx = db.transaction(['log', 'photos'], 'readwrite'); for (const e of es) tx.objectStore('log').put(e); tx.objectStore('photos').put(blob, 'p000'); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+  db.close(); return true; }"""
+def catch(i, sp, day, hour, spot, photo=False, sst=64.5, bait="Sardine"):
+    t = datetime.datetime(2026, 12, day, hour + 8, 10, tzinfo=UTC)   # (Pacific standard time + 8)
+    return {"id": f"s{i:03d}", "v": 1, "t": t.isoformat().replace("+00:00", "Z"), "lat": spot[1] + i * 0.0001, "lon": spot[2], "src": "gps", "species": sp, "count": 1, "kept": "kept",
+            "size": None, "bait": bait, "method": "Drift", "notes": "", "photo": "p000" if photo else None,
+            "cond": {"live": True, "spot": {"n": spot[0], "nm": 0.3}, "depthFt": 40, "sst": {"f": sst}, "tide": {"rising": True, "since": "low", "sinceMin": 70, "ft": 1.8, "swing": 4.1, "station": "La Jolla"},
+                     "sun": {"phase": "day", "txt": "2 h after sunrise"}, "moon": {"name": "Waxing gibbous", "lit": 70}}}
+LSPOTS = [("Pelican Shelf", 32.861, -117.402), ("Kelp Line North", 32.792, -117.318)]
+CATCHES = [catch(0, "Yellowtail", 9, 7, LSPOTS[0], photo=True), catch(1, "Calico bass", 9, 9, LSPOTS[0], bait="Plastic"), catch(2, "Bonito", 3, 8, LSPOTS[1], sst=66.1, bait="Feather"),
+           catch(3, "Calico bass", 3, 10, LSPOTS[1], sst=65.2), catch(4, "Sculpin", 1, 8, LSPOTS[1], sst=63.4)]
 
 async def main():
     async with async_playwright() as p:
@@ -114,6 +164,12 @@ async def main():
         async def contrast(pg, sel):
             rows = await pg.evaluate(CONTRAST, sel); icons = await pg.evaluate(ICONS, sel)
             return rows, icons
+        async def logbook(st, due=False):   # the app with the invented catches in its store (and a backup that's due, or a recent one)
+            back = "localStorage.setItem('sfc.lastBackup', String(Date.now() - " + ("40 * 86400000" if due else "3600000") + "));"
+            ctx, pg, errs = await page(state={"port": 2, **st}, extra=back)
+            await pg.evaluate(LOGSEED, [CATCHES]); await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+            await pg.wait_for_timeout(900)
+            return ctx, pg, errs
 
         # ---- 1. the setting -> the style: one rule for the whole app (the map's Screen setting)
         ctx, pg, errs = await page()
@@ -271,7 +327,9 @@ async def main():
                 check(f"{sd}: on_screen_the_empty_box_is_empty_and_the_ticked_one_is_not", empty_ok and abs(sum(mids[0]) - sum(mids[1])) > 120, mids)
             await tap(pg, '#hbar [data-bar=map]', 700)
             mp = await pg.evaluate("[getComputedStyle(document.documentElement).backgroundColor, document.querySelector('meta[name=theme-color]').content, getComputedStyle(document.querySelector('#top')).backgroundColor]")
-            check(f"{sd}: on_the_map_the_theme_color_and_strip_are_the_maps_own_as_before", mp[0] == mp[2] and mp[1] == ("#000000" if sd in ("night", "nv") else "#0b2239"), mp)
+            # the theme color (the status bar, over the map's navy top bar) is the map's own as before; the strip under the map is no
+            # longer the top bar's navy (Kyle, Dec 13: a navy band under the map): it is the style's page color (section 12 has every place)
+            check(f"{sd}: on_the_map_the_theme_color_is_the_maps_own_as_before_and_the_strip_under_it_the_styles_page_color", mp[0] == TOK[sd]["page"] and mp[1] == ("#000000" if sd in ("night", "nv") else "#0b2239"), mp)
             check(f"{sd}: the_picker_and_the_plan_and_trip_pages_take_the_style", pk == TOK[sd]["page"] and pl == [TOK[sd]["page"], TOK[sd]["bar"], TOK[sd]["theme"]], [pk, pl])
             low = [x for x in rows if x["r"] < (3 if x["large"] else 4.5)]
             check(f"{sd}: every_text_is_4_5_to_1_large_type_3_to_1", rows and not low, low[:8])
@@ -389,6 +447,106 @@ async def main():
         ctx, pg, errs = await page(state={"port": 2, "screen": "day"}, patch=[STYLES_OFF])
         r = await pg.evaluate(f"[{SD}, getComputedStyle(document.querySelector('#home')).backgroundColor]")
         check("cfg_styles_off_alone_takes_the_style_off_once_the_app_starts", r == [None, "rgb(10, 11, 12)"], r); await ctx.close()
+
+        # ---- 12. the Log book page (logpage.js, PR #23) in each style: its header and Backup button, the due-backup reminder, the tabs,
+        # Log a catch, search, Filters and its chips, the trip list, thumbnails, icons and an open row. Contrast against what is behind;
+        # states by more than color; every color one of the style's own; the theme color, the strip behind the clock and the root
+        # (the strip under the bar) the style's; in Night vision red only, and the old panels it opens red too, with no flash.
+        log_low = {}
+        for sd, st in PICKS.items():
+            ctx, pg, errs = await logbook(st, due=True)
+            await tap(pg, '#hbar [data-bar=log]', 900)
+            await pg.evaluate("document.querySelector('#hlog').scrollTop = 0"); await pg.wait_for_timeout(300)
+            await pg.screenshot(path=f"{OUT}/logbook-due-{sd}.png")
+            due = await pg.evaluate("(n => n && !n.hidden ? [n.innerText, getComputedStyle(n).borderTopWidth] : null)(document.querySelector('#hlogDue'))")
+            check(f"{sd}: log_book_the_due_backup_reminder_shows_in_words", bool(due) and "Time for a backup" in due[0], due)
+            rows, icons = await contrast(pg, '#hlog, #hbar')
+            # a filter picked (Filters open, a chip pressed), a row open, a word in the search box
+            await tap(pg, '#hlogFilt', 400); await tap(pg, '#hlogPanel [data-fk=spot] [data-fv="Pelican Shelf"]', 500)
+            await tap(pg, '#hlogList .hlrow', 500)
+            r2, i2 = await contrast(pg, '#hlog, #hbar'); rows += r2; icons += i2
+            ph = await pg.evaluate(PLACEHOLDER); rows.append(ph)
+            low = [x for x in rows if x["r"] < (3 if x["large"] else 4.5)]
+            check(f"{sd}: log_book_every_text_is_4_5_to_1_large_type_3_to_1_the_search_hint_too", len(rows) > 40 and not low, low[:8])
+            check(f"{sd}: log_book_icons_are_3_to_1", len(icons) > 8 and not [x for x in icons if x["r"] < 3], [x for x in icons if x["r"] < 3][:8])
+            mn = min(rows, key=lambda x: x["r"]); log_low[sd] = mn; say(f"LOWEST LOG BOOK {sd}: {mn}")
+            raw = await pg.evaluate(OWNCOLORS, '#hlog')
+            check(f"{sd}: log_book_every_color_on_the_page_is_one_of_the_styles_own_none_hard_coded", raw["n"] > 100 and not raw["bad"], raw)
+            stt = await pg.evaluate(LOGSTATES)
+            check(f"{sd}: log_book_the_active_tab_is_marked_by_more_than_color", stt["tab"]["pressed"] and stt["tab"]["mark"], stt["tab"])
+            check(f"{sd}: log_book_a_picked_chip_has_a_tick_and_a_heavier_edge_and_weight", stt["chip"] and stt["chip"]["pressed"] and stt["chip"]["tick"] and stt["chip"]["edge"] > stt["chip"]["edgeOff"] and stt["chip"]["weight"] > stt["chip"]["weightOff"], stt["chip"])
+            check(f"{sd}: log_book_an_active_filter_says_so_in_words_with_a_remove_mark_and_the_filters_button_counts", stt["active"] and stt["active"]["x"] and "remove filter" in stt["active"]["label"] and "· 1" in stt["filt"], [stt["active"], stt["filt"]])
+            check(f"{sd}: log_book_an_open_row_turns_its_chevron", stt["row"] and stt["row"]["expanded"] == "true" and stt["row"]["turn"] not in ("none", ""), stt["row"])
+            check(f"{sd}: log_book_no_box_on_the_page_shows_its_state_by_color_alone", stt["boxes"] == 0, stt["boxes"])
+            look = await pg.evaluate("""(() => ({ page: getComputedStyle(document.querySelector('#hlog')).backgroundColor, root: getComputedStyle(document.documentElement).backgroundColor,
+              theme: document.querySelector('meta[name=theme-color]').content, band: getComputedStyle(document.querySelector('#hlog'), '::before').backgroundColor,
+              bar: getComputedStyle(document.querySelector('#hbar')).backgroundColor, red: getComputedStyle(document.querySelector('#nightRed')).display }))()""")
+            check(f"{sd}: log_book_page_theme_color_and_the_strip_under_the_bar_are_the_styles_and_the_clocks_strip_stays_dark",
+                  look["page"] == TOK[sd]["page"] and look["root"] == look["bar"] == TOK[sd]["bar"] and look["theme"] == TOK[sd]["theme"]
+                  and look["band"] in ("rgb(17, 18, 20)", "rgb(0, 0, 0)", "rgb(10, 11, 12)") and look["red"] == "none", look)
+            await pg.evaluate("document.querySelector('#hlogDue').hidden = true; document.querySelector('#hlog').scrollTop = 0"); await pg.wait_for_timeout(200)
+            await pg.screenshot(path=f"{OUT}/logbook-filters-{sd}.png")
+            await tap(pg, '#hlogFilt', 400)   # Filters closed: the list with the picked filter and the open row
+            await pg.screenshot(path=f"{OUT}/logbook-{sd}.png")
+            if sd == "nv":
+                bad = await pg.evaluate(NVCOLORS, '#hlog, #hbar')
+                await pg.evaluate("document.querySelector('#hlog').scrollTop = 0"); await pg.wait_for_timeout(300)
+                px = await pg.evaluate(NVPIX, b64(await pg.screenshot(path=f"{OUT}/nvpix-logbook.png")))
+                im = await pg.evaluate("[...document.querySelectorAll('#hlog .hlogph img')].map(i => [i.complete && i.naturalWidth > 0, getComputedStyle(i).filter])")
+                check("nv: log_book_every_computed_color_is_red_or_amber_under_the_cap_and_no_pixel_has_blue_or_green_light", not bad and px["bad"] == 0, [bad, px])
+                check("nv: log_book_a_catchs_photo_shows_through_the_red_filter", im and all(x[0] and "url" in x[1] for x in im), im)
+                await pg.evaluate("document.querySelector('#hlog').scrollTop = 0"); await pg.wait_for_timeout(200)
+                await tap(pg, '#hlogFilt', 400)
+                px = await pg.evaluate(NVPIX, b64(await pg.screenshot(path=f"{OUT}/nvpix-logbook-filters.png")))
+                check("nv: log_book_the_filters_and_chips_show_no_blue_or_green", px["bad"] == 0, px)
+                await tap(pg, '#hlogFilt', 300)
+                # the old panels it opens (Patterns' catch log, My spots): red from the first frame on, no white flash, nothing unfiltered
+                for lt in ("patterns", "spots"):   # (back to the page the user's way: Home, then Log book on the bar)
+                    await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#hbar [data-bar=log]', 900)
+                    shots = []
+                    await pg.click(f'.hlogtabs [data-lt={lt}]')
+                    for ms in (0, 40, 120, 300, 700):
+                        await pg.wait_for_timeout(ms - (shots[-1][0] if shots else 0) if shots else 0)
+                        shots.append((ms, await pg.evaluate(NVPIX, b64(await pg.screenshot(path=f"{OUT}/nvpix-{lt}-{ms}.png"))),
+                                      await pg.evaluate("[getComputedStyle(document.querySelector('#nightRed')).display, document.querySelector('#hlog').hidden, document.querySelector('#sheet').dataset.state, getComputedStyle(document.documentElement).backgroundColor]")))
+                    check(f"nv: log_book_{lt}_opens_the_old_panel_under_the_red_overlay_every_frame_no_flash_and_the_strip_black",
+                          all(s[1]["bad"] == 0 for s in shots) and shots[-1][2][:3] == ["block", True, "full"] and shots[-1][2][3] == TOK["nv"]["page"], [(s[0], s[1]["bad"], s[1]["worst"], s[2]) for s in shots])
+                # back to the page: the overlay goes, the page is red by its own colors
+                await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#hbar [data-bar=log]', 900)
+                px = await pg.evaluate(NVPIX, b64(await pg.screenshot()))
+                check("nv: back_on_the_log_book_page_no_overlay_and_no_blue_or_green", px["bad"] == 0 and await pg.evaluate("getComputedStyle(document.querySelector('#nightRed')).display") == "none", px)
+                # Log a catch and Edit open the old form over the page: through the red filter
+                for sel, name in (("#hlogNew", "new"), ("#hlogList .hldet [data-act=edit]", "edit")):
+                    if name == "edit":
+                        await pg.evaluate("(() => { const r = document.querySelector('#hlogList .hlrow'); if (r.getAttribute('aria-expanded') !== 'true') r.click(); })()"); await pg.wait_for_timeout(300)
+                    await tap(pg, sel, 1200)
+                    f = await pg.evaluate("(f => [!f.hidden, getComputedStyle(f).filter])(document.querySelector('#logForm'))")
+                    px = await pg.evaluate(NVPIX, b64(await pg.screenshot(path=f"{OUT}/nvpix-logform-{name}.png")))
+                    check(f"nv: log_book_{name}_catch_form_goes_through_the_red_filter_no_blue_or_green", f[0] and "url" in f[1] and px["bad"] == 0, [f, px])
+                    await pg.evaluate("document.querySelector('#logForm').hidden = true"); await pg.wait_for_timeout(300)
+            check(f"no_page_errors_log_book_{sd}", not errs, errs); await ctx.close()
+        # the root's color (the strip an iPhone Home Screen app leaves under the page) in each style, wherever you are: the bar's under
+        # the bar, the page's under the map (Kyle saw a navy band under the black bar and under the map), the panel's under the old panel
+        for sd, st in PICKS.items():
+            ctx, pg, errs = await logbook(st)
+            ROOT = "[getComputedStyle(document.documentElement).backgroundColor, document.querySelector('#sheet').dataset.state, document.body.dataset.sec]"
+            seen = {"home": await pg.evaluate(ROOT)}
+            await tap(pg, '#hbar [data-bar=log]', 900); seen["log"] = await pg.evaluate(ROOT)
+            await pg.evaluate("document.querySelector('#hlogList .hlrow').click()"); await pg.wait_for_timeout(300)
+            await tap(pg, '#hlogList .hldet [data-act=chart]', 900); seen["chart"] = await pg.evaluate(ROOT)
+            await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#hbar [data-bar=log]', 900)
+            await tap(pg, '.hlogtabs [data-lt=patterns]', 900); seen["patterns"] = await pg.evaluate(ROOT)
+            panel = await pg.evaluate("getComputedStyle(document.querySelector('#sheet')).backgroundColor")
+            await pg.evaluate("document.querySelector('#sheet').dataset.state = 'closed'"); await pg.wait_for_timeout(300); seen["log_panel_down"] = await pg.evaluate(ROOT)
+            await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(700); seen["map"] = await pg.evaluate(ROOT)
+            await pg.evaluate("sfcT.home.go('plan')"); await pg.wait_for_timeout(900); seen["plan"] = await pg.evaluate(ROOT)
+            want_panel = TOK[sd]["page"] if sd == "nv" else panel
+            ok = (seen["home"][0] == seen["log"][0] == seen["plan"][0] == TOK[sd]["bar"] and seen["chart"][0] == seen["map"][0] == seen["log_panel_down"][0] == TOK[sd]["page"]
+                  and seen["patterns"][1] != "closed" and seen["patterns"][0] == want_panel)
+            check(f"{sd}: the_root_color_under_the_page_is_always_what_sits_above_it_the_bars_the_pages_under_the_map_never_navy",
+                  ok and not any(v[0] in ("rgb(15, 29, 46)", "rgb(11, 34, 57)") for k, v in seen.items() if not (k == "patterns" and sd == "night")), {"seen": seen, "panel": panel})
+            check(f"no_page_errors_root_{sd}", not errs, errs); await ctx.close()
+        for sd, mn in log_low.items(): say(f"LOWEST LOG BOOK {sd}: {mn['r']} ({mn['el']} '{mn['text']}')")
 
         # ---- 11. the release: boot.js first in <head>, offline, checked and listed like home.js; the Night vision colors in one block
         html = urllib.request.urlopen(BASE + "index.html").read().decode()

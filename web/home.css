@@ -139,18 +139,25 @@ html[data-sd] .hhead { justify-content: flex-start; } html[data-sd] .hhead #port
 .hsmenu button[aria-pressed="true"]::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--horange); }
 .hsmenu button:focus-visible { outline: 3px solid var(--hfocus); outline-offset: -4px; }
 /* the strip behind the iPhone clock: an iPhone Home Screen app always draws the clock white, so the light styles keep it dark */
-html[data-sd] #home::before, html[data-sd] #ports::before, html[data-sd] #hpage::before { content: ''; position: fixed; z-index: 30; top: 0; left: 0; right: 0; height: var(--safe-t, 0px);
+html[data-sd] #home::before, html[data-sd] #ports::before, html[data-sd] #hpage::before, html[data-sd] #hlog::before { content: ''; position: fixed; z-index: 30; top: 0; left: 0; right: 0; height: var(--safe-t, 0px);
   background: var(--hband); pointer-events: none; }
 /* Bright sun: heavier type and slightly bigger small print for glare */
-html[data-sd="sun"] #home, html[data-sd="sun"] #ports, html[data-sd="sun"] #hpage, html[data-sd="sun"] #hbar { font-weight: 600; }
+html[data-sd="sun"] #home, html[data-sd="sun"] #ports, html[data-sd="sun"] #hpage, html[data-sd="sun"] #hlog, html[data-sd="sun"] #hbar { font-weight: 600; }
 html[data-sd="sun"] .hcells .hsub, html[data-sd="sun"] .hcells .hlab { font-size: 13px; } html[data-sd="sun"] .htiles .htsub { font-size: 14.5px; }
 html[data-sd="sun"] .hcbtn, html[data-sd="sun"] .hcard { --c: 12px; }
 /* Night vision: the map's red overlay stays over the map only; Home, the pages and the picker are red and amber by their own colors, and
    whatever they show in app.css's colors (the old boxes in a page's cards, the planner, a card or note over them) goes through #sdnv
    (index.html): its light turned to red (red kept at full, green and blue added to it), green an eighth of that, no blue: white comes out #FF3700 (luminance 0.24), under the cap, so no white, blue or green light ever shows */
-html[data-sd] body:has(> #home:not([hidden])) > #nightRed, html[data-sd] body:has(> #hpage:not([hidden])) > #nightRed, html[data-sd] body:has(> #ports:not([hidden])) > #nightRed { display: none; }
+html[data-sd] body:has(> #home:not([hidden])) > #nightRed, html[data-sd] body:has(> #hpage:not([hidden])) > #nightRed, html[data-sd] body:has(> #ports:not([hidden])) > #nightRed,
+html[data-sd] body:has(> #hlog:not([hidden])) > #nightRed { display: none; }
 html[data-sd="nv"] #hpage .hcbody, html[data-sd="nv"] #hpage #p-trip > :not(#hpgYour),
-html[data-sd="nv"] body:has(> #home:not([hidden])) > :is(.card, #toast, #logForm, #fbForm), html[data-sd="nv"] body:has(> #hpage:not([hidden])) > :is(.card, #toast, #logForm, #fbForm) { filter: url(#sdnv); }
+html[data-sd="nv"] body:has(> #home:not([hidden])) > :is(.card, #toast, #logForm, #fbForm), html[data-sd="nv"] body:has(> #hpage:not([hidden])) > :is(.card, #toast, #logForm, #fbForm),
+html[data-sd="nv"] body:has(> #hlog:not([hidden])) > :is(.card, #toast, #logForm, #fbForm), html[data-sd="nv"] #hlog img { filter: url(#sdnv); }   /* (#hlog img: a catch's photo) */
+/* the Log book page (logpage.css, v0.33.0) in the styles: its colors are the --pg-* tokens, so it follows the style by itself. Its states
+   never rest on color alone: a picked filter chip has a tick (logpage.js), a heavier edge and weight; Filters with any on counts them
+   and carries a bar; the tab in force is filled, cut at the corner and underlined */
+html[data-sd] #hlog .hlogbtn.on { box-shadow: inset 0 -3px 0 var(--pg-accent); }
+html[data-sd] #hlog .hlogtabs button.on { text-decoration: underline 3px; text-underline-offset: 6px; }
 @media (max-width: 360px) { html[data-sd] .hname .hfull b { font-size: 21px; } html[data-sd] .hname .hfull small { letter-spacing: .3em; font-size: 9.5px; } html[data-sd] .hhead { gap: 6px; }
   html[data-sd] #portBtn .hin { padding: 0 7px; gap: 4px; font-size: 13px; letter-spacing: .03em; } html[data-sd] .hname { gap: 6px; } html[data-sd] #portBtn .hanchor { display: none; }
   html[data-sd="sun"] .htiles .htsub { font-size: 13.5px; } }
@@ -211,7 +218,7 @@ body.homeon #newsCard { z-index: 5200; }
    picker: Home's near-black, from the first paint (no script needed); the map with its panel down (and Settings over it): the
    top bar's navy; a section's panel up, or Home off: the panel's color, as before (app.css). */
 html:has(> body > #home:not([hidden])), html:has(> body > #ports:not([hidden])) { background: var(--hbg); }
-html:has(> body.homeon:is([data-sec="map"], [data-sec="settings"]) > #sheet[data-state="closed"]) { background: var(--navy); }
+html:not([data-sd]):has(> body.homeon:is([data-sec="map"], [data-sec="settings"]) > #sheet[data-state="closed"]) { background: var(--navy); }   /* (with a style on: below, at the end) */
 
 /* ---------- the section pages (pages.js, v0.31.0; spec: Section dashboards: the requirement; Round 8 board D, board A's bar) ---------- */
 /* The pages' colors, in one place (the themes slice adds a light theme and day/night ones by redefining these, nothing else).
@@ -402,8 +409,14 @@ html[data-sd] #hpage input[type=radio]:checked::after { content: ''; position: a
 html[data-sd] #hpage input[type=checkbox]:focus-visible, html[data-sd] #hpage input[type=radio]:focus-visible { outline: 3px solid var(--pg-focus); outline-offset: 2px; }
 html[data-sd] #hpage :is(.plandays, .plantrip) button.on::before { content: '\2713\00a0'; font-weight: 700; }
 /* the page's root color: near-black up to the status bar, as Home */
-html:has(> body > #hpage:not([hidden])) { background: var(--pg-page); }
-/* v0.34.0: with a style on and the bottom bar up (Home and the pages), the strip an iPhone Home Screen app leaves under the page is the
-   bar's color; the top strip is the page's own color behind the clock (the light styles' dark band, above), and the theme color is the
-   page's (app.js screenTheme, the one place for it, which also keeps it there when the hour or the app's return re-applies the screen) */
+html:has(> body > #hpage:not([hidden])), html:has(> body > #hlog:not([hidden])) { background: var(--pg-page); }
+/* v0.34.0: with a style on, the root's color (the strip an iPhone Home Screen app leaves under the page) is always what sits above that
+   strip, in the style's colors (Kyle, Dec 13: a navy band showed under the black bar and under the map): the style's page color under
+   the map, Home, a page and the Log book; the map's own panel color while that panel is up (black in Night vision, where the panel is
+   seen through the red overlay and the strip is not); the bar's color while the bottom bar is up. The top strip is the page's own color
+   behind the clock (the light styles' dark band, above), and the theme color is the page's (app.js screenTheme, the one place for it,
+   which also keeps it there when the hour or the app's return re-applies the screen). The panel's rule leaves out the times Home or a
+   page covers it; the bar's comes last. */
+html[data-sd] { background: var(--pg-page); }
+html[data-sd]:not([data-sd="nv"]):has(> body > #sheet:not([data-state="closed"])):not(:has(> body > :is(#home, #ports, #hpage, #hlog):not([hidden]))) { background: var(--panel); }
 html[data-sd]:has(> body.hbarup > #hbar:not([hidden])) { background: var(--pg-bar); }
