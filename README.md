@@ -343,6 +343,41 @@ python3 tools/test_v070.py http://127.0.0.1:8000/               # view buttons, 
     - **Bite reports:** opt-in, blurred to a 2-mile square, shown as a heat map (exact spots stay in crews), with a short daily summary written by Claude once its API key is in.
     - **Android app:** the same Capacitor shell as the iPhone app.
     - **Kelp paddies and VHF:** a paddy post type for crews and a one-tap paddy report; links to public marine VHF streams where any exist.
+## NOAA requests: the contract
+
+Kyle, Dec 13, 2026: "Make sure we are pulling data correctly from noaa. Don't want to bug them if we don't have to." The rules are
+in `pipeline/polite.py`, checked by `tools/test_polite_fetch.py` (no network). Every request to a NOAA or NASA host says
+`SaltwaterDashboard/1.0 (+https://kylenelson-git.github.io/socal-fish-charts; support@saltwaterdashboard.com)`, accepts gzip,
+asks only for the chart box and the fields it uses, one request at a time (exceptions below). A host that refuses (403, 429) or
+errs (5xx) is skipped for the rest of the run and then rests 30 min, 1 h, 2 h, then 4 h at most after each failed build in a row;
+a good answer resets it. Meanwhile each feed uses its own last good copy, exactly as before. Each build logs one line,
+`NOAA requests this build: host n, ...`, with each failing host's first error.
+
+"Every" is the least time between downloads; "new?" means one `allDatasets` look per host per build (every dataset's newest time
+in one small request) and a download only when the server has a newer time than ours, or our copy is older than the refresh.
+Builds run about hourly (a 10-minute timer, a build when the live data is over 45 minutes old), so 40 minutes holds only reruns.
+
+| Feed | Host and dataset id | Provider publishes | We asked (before Dec 13) | We ask now | Oldest copy used | Fallback | License / reuse |
+|---|---|---|---|---|---|---|---|
+| Sharp temperature (ACSPO L3S-LEO, NOAA) | coastwatch.noaa.gov `noaacwLEOACSPOSSTL3SnrtCDaily` | one map a day (time axis 12:00Z daily; newest Dec 11 on Dec 13) | every build, cw then pfeg (pfeg only redirects; its own copy stopped Dec 5) | every build: "new?" look; download when newer or 6 h old; cw only | 72 h | last good copy | GHRSST: free and open |
+| Blend (NASA JPL MUR) | coastwatch.pfeg `jplMURSST41`, then upwell | one map a day (09:00Z) | every build | "new?" look; download when newer or 12 h old | 72 h | last good copy (never another product) | JPL PO.DAAC: free, redistribution allowed |
+| Water color, Sentinel-3A/3B OLCI (EUMETSAT via NOAA) | coastwatch.noaa.gov `noaacwS3AOLCIchlaSectorDIDaily`, `noaacwS3BOLCIchlaSectorDIDaily` (two boxes each) | one pass a day each | every build, cw then pfeg (pfeg: "unknown datasetID") | "new?" look; download when newer or 24 h old; cw only | 72 h | last good copy | "Contains modified Copernicus Sentinel data" |
+| Water color gap fill, NOAA-20/21 VIIRS | coastwatch.noaa.gov `noaacwN20VIIRSchlaSectorUSDaily`, `noaacwN21VIIRSchlaSectorUSDaily` | one pass a day each (stalled at Dec 5) | every build | "new?" look; newer or 24 h | 72 h | last good copy | NOAA: free use and redistribution |
+| Water color gap fill, Aqua MODIS (NASA) | coastwatch.pfeg `erdMWchla1day`, then upwell | one map a day | every build | "new?" look; newer or 6 h | 72 h | last good copy | free use and redistribution |
+| GOES-West hourly SST (cloud-gap fill) | coastwatch.pfeg `goes_west` | hourly | days not yet complete, each build | same (goes.py keeps complete days); skips a resting host | 8 days kept | cached days | NOAA: public domain |
+| Buoy water temperature (NDBC via ERDDAP) | coastwatch.pfeg `cwwcNDBCMet`, then upwell | every 10-60 min | every build | every 40 min at most | 24 h | NDBC's own files (www.ndbc.noaa.gov, now one at a time), then last good copy | NOAA: public domain |
+| Buoy and shore readings (now.py) | coastwatch.pfeg `cwwcNDBCMet` and NOS stations | every 6-60 min | every build | every build; skips resting hosts | live copy | NDBC direct, then live copy | public domain |
+| Currents now (HF radar) | coastwatch.pfeg / upwell `ucsdHfrW2`, `ucsdHfrW6`; dods.ndbc.noaa.gov THREDDS | hourly | newest-hour look per server, then the freshest | same; skips resting hosts | live copy | NDBC THREDDS, then live copy | free use |
+| Current forecast, outer waters (WCOFS) | opendap.co-ops.nos.noaa.gov | 4 runs a day | every build, 6 at a time | every build, still 6 at a time (see below) | live copy | live copy | public domain |
+| Wind and waves (NDFD) | digital.weather.gov | hourly updates | every build, 4 chunks at a time | every build, still 4 at a time (see below) | live copy | live copy | public domain |
+| Hurricanes | www.nhc.noaa.gov | every 6 h, more in a storm | every build | every build (one small file) | live copy | live copy | public domain |
+| Marine zones (weekly) | api.weather.gov | rarely changes | weekly | weekly | committed copy | committed copy | public domain |
+| Depth, charts, kelp (weekly or one-off) | gis.ngdc.noaa.gov, encdirect.noaa.gov | rarely changes | weekly or by hand | same, with the user agent | committed copy | committed copy | public domain |
+
+Not yet one at a time: `model_currents.py`/`model_depth.py` (6 at a time to CO-OPS) and `wind.py` (4 at a time to NDFD) fit their
+time limits only in parallel. The better fix is the same files from NOAA's Open Data Dissemination buckets on AWS, which are meant
+for bulk reads; that is a separate change.
+
 ## Data and credits
 
 - **Charts, wrecks, rocks and bottom samples:** NOAA Office of Coast Survey (Chart Display Service, ENC Direct to GIS).
