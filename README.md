@@ -197,7 +197,7 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
 .github/workflows/ios.yml         builds the iPhone app on a Mac runner and runs it on a simulated iPhone (screenshots under the run's Artifacts)
 mobile/               the iPhone app: a Capacitor shell around web/ (see "iPhone app" below)
   capacitor.config.json, package.json, assets/ (icon, launch screen), scripts/ios-setup.sh, scripts/sim-shots.sh
-tools/                headless-browser tests; make_app_icons.py redraws the iPhone icon and launch screen from web/icons/icon-512.png
+tools/                headless-browser tests; make_app_icons.py makes the launch screen and every website icon from the master, mobile/assets/icon-1024.png
 ```
 
 ## Go live on GitHub Pages (free)
