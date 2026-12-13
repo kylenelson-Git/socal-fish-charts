@@ -333,7 +333,7 @@ window.sfcHomeStart = A => {
     // in exactly one group, Groups opens its chat at once (the website: the iPhone app has no chat yet); closing it leaves the Groups list
     if (SMART.chatFirst && b.dataset.go === 'groups' && cur === 'groups' && !NATIVE && A.crews.length === 1 && !A.crews[0].gone) { try { crewChatOpen(A.crews[0].i); } catch (err) { console.error(err); } }
   });
-  onClick($('#mapTile'), e => { e.preventDefault(); go('map'); });
+  onClick($('#mapTile'), e => { e.preventDefault(); if (e.target && e.target.closest && e.target.closest('#warnChip.unchecked')) { lastTab.plan = 'today'; if (cur === 'plan') tab('today'); else go('plan'); } else go('map'); });   // v0.31.1: an unchecked-warnings chip opens Plan
   onClick($('#portBtn'), () => { if (dataReady) pickPort(false); });   // (no harbors to pick from until today's data is in)
 
   // the home port's name, kept for a start when today's data doesn't load (v0.29.1)
@@ -424,14 +424,21 @@ window.sfcHomeStart = A => {
   // the chip: the same order as the stamp up top (a warning for the harbor, a storm near, an advisory, warnings not checked)
   function drawAlert() {
     const chip = $('#warnChip'), t = chip.querySelector('.ht'), now = Date.now();
-    let hw = null, hs = null; try { hw = harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null; } catch (e) { /* not loaded */ }
-    const unchecked = !hw && !hs && A.alertsTried && now - A.alertsAt > 30 * 60e3;
+    let hw = null, hs = null, failed = false; try { hw = harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null; } catch (e) { failed = !hw; console.error('Home: the warnings couldn’t be read', e); }
+    const unchecked = failed || (!hw && !hs && A.alertsTried && now - A.alertsAt > 30 * 60e3);   // v0.31.1: never "no warnings" when they weren't read
     chip.hidden = !(hw || hs || unchecked) || !portSet();
     if (chip.hidden) return;
     if (hw && hw.rank > 2) { chip.className = 'hchip warn'; t.textContent = hw.label; }
     else if (hs) { chip.className = 'hchip warn'; t.textContent = stormTitle(hs); }
     else if (hw) { chip.className = 'hchip adv'; t.textContent = hw.label; }
-    else { chip.className = 'hchip unchecked'; t.textContent = A.alertsAt ? `Warnings not checked since ${when(A.alertsAt)}` : 'Warnings couldn’t be checked'; }
+    else if (A.alertsAt && !failed) { chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`; }
+    else alertFailed();
+  }
+  // v0.31.1 (review): warnings that couldn't be checked or drawn keep the chip up, saying so (a caution, never the "no warnings" look),
+  // and a tap opens Plan's Today, where the warnings are. Plain DOM only, so it still works when the drawing above broke.
+  function alertFailed() {
+    const chip = document.getElementById('warnChip'), t = chip.getElementsByClassName('ht')[0], words = 'Couldn’t check warnings. Open Plan.';
+    chip.className = 'hchip unchecked failed'; if (t) t.textContent = words; else chip.textContent = words; chip.hidden = false;
   }
   const when = ms => `${laDay(new Date(ms)) === laDay(new Date()) ? '' : fmtWkd.format(ms) + ' '}${fmtClock.format(ms)}`;
 
@@ -444,6 +451,7 @@ window.sfcHomeStart = A => {
   let picKey = '', picCalls = 0, picRange = null;
   function drawPicture() {
     const cv = $('#homePic'), age = $('#ageChip'), sc = $('#picScale'), p = port();
+    picMissing(false);
     const ok = !!(p && A.temp && A.D && portSet()), day = ok ? A.tempsDay() : null;
     age.hidden = !day;
     if (day) { age.querySelector('.ht').textContent = A.tempsLabel(); age.classList.toggle('old', tempsOld()); }
@@ -497,6 +505,12 @@ window.sfcHomeStart = A => {
     sc.hidden = false;
   }
 
+  // v0.31.1 (review): a picture that didn't draw is cleared (never an old one with no day on it) and says so in its place
+  function picMissing(on) {
+    const m = document.getElementById('picMiss'); if (m) m.hidden = !on;
+    if (on) { const cv = document.getElementById('homePic'); cv.width = cv.width; delete cv.dataset.dot; cv.setAttribute('aria-label', 'Temperature picture didn’t load'); }   // a new width clears it, no drawing needed
+  }
+
   // the chips and the scale sit where they don't cover the harbor's dot (or each other): each tries its places in turn
   function placeChips() {
     const cv = $('#homePic'), W = cv.clientWidth, H = cv.clientHeight, [dx, dy] = String(cv.dataset.dot || '').split(',').map(Number), R = 6 + 1.25 + 4;
@@ -519,8 +533,8 @@ window.sfcHomeStart = A => {
   const EMPTY = {
     tiles: () => { tilesWas = ''; $('#tiles').innerHTML = ''; },
     line: () => { $('#line').innerHTML = ''; },
-    alert: () => { $('#warnChip').hidden = true; },
-    picture: () => { picKey = ''; $('#ageChip').hidden = true; $('#picScale').hidden = true; },
+    alert: () => { alertFailed(); },
+    picture: () => { picKey = ''; $('#ageChip').hidden = true; $('#picScale').hidden = true; picMissing(true); },
   };
   function draw() {
     if (dead) return;
