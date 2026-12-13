@@ -351,8 +351,9 @@ in `pipeline/polite.py`, checked by `tools/test_polite_fetch.py` (no network). E
 asks only for the chart box and the fields it uses. NOAA's ERDDAP hosts get one request at a time from every script (thread
 pools included) with a 2-second pause; every other host keeps the pace it had on main. An ERDDAP host that refuses (403, 429) or
 errs (5xx) is skipped for the rest of that run; the Weather Service and the CO-OPS model server never are (their scripts retry).
-A host whose every answer in a build was a refusal or a 5xx rests 20, 40, then 60 min at most after each such build in a row;
-any good answer resets it. A timeout, a 404, no connection or an unreadable answer never starts a rest (a stall or no connection
+A host whose every answer in a build was a refusal or a 5xx skips the next build only, then is
+asked again (a rest counted in builds: a clock time stamped at the end of a build outlasted the start of the next one); any good
+answer resets it. A timeout, a 404, no connection or an unreadable answer never starts a rest (a stall or no connection
 skips the host for the rest of that run only). Meanwhile each feed uses its own last good copy, exactly as before. Each build
 logs one line, `NOAA requests this build: host n, ...`, with each refusing host's first error.
 
@@ -402,7 +403,7 @@ Nothing here is from memory; a rule not found on the page is said so.
 
 | Provider | Their words | How we meet it |
 |---|---|---|
-| ERDDAP ([admin documentation](https://erddap.github.io/docs/server-admin/additional-information)) | to an admin whose server is swamped by one script: ask the user to "just make one request at a time" and to put "a small pause (2 seconds?)" between requests; a blacklisted address gets HTTP 403 with "Your IP address is on this ERDDAP's request blacklist." No rate limit found | one at a time per host, a 2 s pause, and a rest of 20 to 60 min after a build of refusals |
+| ERDDAP ([admin documentation](https://erddap.github.io/docs/server-admin/additional-information)) | to an admin whose server is swamped by one script: ask the user to "just make one request at a time" and to put "a small pause (2 seconds?)" between requests; a blacklisted address gets HTTP 403 with "Your IP address is on this ERDDAP's request blacklist." No rate limit found | one at a time per host, a 2 s pause, and one skipped build after a build of refusals |
 | CoastWatch ERDDAP ([information page](https://coastwatch.pfeg.noaa.gov/erddap/information.html)) | about RSS clients checking for changes: "every minute (don't do it!)", which "would just lead to lots of unnecessary requests to the ERDDAP server". No rate limit found | one "anything new?" look per host per build, at most hourly |
 | NWS API ([documentation](https://www.weather.gov/documentation/services-web-api)) | paraphrased: a User-Agent is required to identify the application, and a website or email in it lets them reach you; "The rate limit is not public information."; after a rate-limit error, a retry works "within 5 seconds" | the build's user agent names the app and support@saltwaterdashboard.com; one request at a time. The phones' browser calls can't set it (see the spec) |
 | CO-OPS ([data API](https://tidesandcurrents.noaa.gov/api/)) | `application` "provides an 'identifier' in automated activity / error logs"; no rate limit found | the build's requests carry the user agent; the app still sends `application=SoCalFishCharts` (a web change) |

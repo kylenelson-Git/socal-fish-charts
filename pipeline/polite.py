@@ -7,10 +7,9 @@ them if we don't have to." The whole contract is in README.md, "NOAA requests: t
     for once-a-day products, one "anything new?" look per host per build (ERDDAP's allDatasets table: every dataset's newest time
     in one small request). A feed is downloaded only when the server has a newer time than our copy, or our copy is older than
     FEEDS[name]["refresh"] minutes (a safety net for a product NOAA re-posts under the same date).
-  - Back off from a refusing host: a host that answered a build only with refusals or server faults (403, 429, 5xx) and gave no
-    good answer at all rests BACKOFF_MIN[n-1] minutes after its n-th such build in a row (20, 40, then 60 min at most), then
-    is tried again by itself; any good answer resets it. A timeout, a 404, no connection or an unreadable answer never starts a
-    rest: at most it skips the host for the rest of that one run (run_skip). Every feed falls back to its own last good copy meanwhile, exactly as before.
+  - Back off from a refusing host: a host whose every answer in a build was a refusal or a server fault (403, 429, 5xx) skips
+    the next build only, then is asked again; any good answer resets it. A timeout, a 404, no connection or an unreadable answer
+    never starts a rest. Every feed falls back to its own last good copy meanwhile, exactly as before.
   - Count: one line per request goes to LOG; `python3 polite.py --end` prints one line per build with the count per host, the
     first error each failing host gave, and updates the backoff (in/polite.json, carried between runs with the rest of in/).
 Nothing here can fail a build: any trouble with the state file means "ask, as before".
@@ -24,7 +23,6 @@ LOG = os.environ.get("SFC_REQ_LOG", "/tmp/sfc-requests.log")
 DEAD_FILE = os.environ.get("SFC_DEAD_FILE", "/tmp/sfc-dead-hosts.txt")
 SEEDED = DEAD_FILE + ".backoff"          # hosts skipped this run only because they are backing off (not tried, so not counted)
 NEWEST_CACHE = os.environ.get("SFC_NEWEST_CACHE", "/tmp/sfc-newest-{host}.json")
-BACKOFF_MIN = (20, 40, 60)   # never longer than 60 min: the buoys, radar and GOES update hourly, so a rest costs one hourly build at most
 
 CW, PFEG, UPWELL = "coastwatch.noaa.gov", "coastwatch.pfeg.noaa.gov", "upwell.pfeg.noaa.gov"
 ERDDAP_HOSTS = (CW, PFEG, UPWELL)
@@ -99,30 +97,33 @@ def mark(state, name, last, now=None):
 
 # ---------- back off from a failing host ----------
 def backing_off(state, now=None):
-    now = now or now_utc()
-    return {h for h, v in state["hosts"].items() if (parse(v.get("until")) or now) > now}
+    """Hosts this build skips: those whose last build ended in refusals only (one build each; SFC_POLITE=0: none)."""
+    if not enabled(): return set()
+    return {h for h, v in state["hosts"].items() if int(v.get("skip", 0) or 0) > 0}
 
-def seed_dead(state, now=None):
-    """Writes the hosts that are backing off into this run's dead-host file (fetch.py, currents.py, now.py and goes.py skip them)."""
+def seed_dead(state, now=None, path=None):
+    """At the start of a build (fetch.py): writes the hosts that rest this build into the run's skip file and SEEDED, and uses up
+    their one skipped build at once (saved now, so a build that dies later can't skip a second one)."""
     hs = sorted(backing_off(state, now))
     try:
         with open(DEAD_FILE, "a") as f: f.writelines(h + "\n" for h in hs)
         with open(SEEDED, "w") as f: f.writelines(h + "\n" for h in hs)
     except OSError: pass
     for h in hs:
-        v = state["hosts"][h]
-        print(f"{h}: resting after {v.get('fails')} failed build(s) in a row, until {v.get('until')} (first error: {v.get('first_error')})")
+        v = state["hosts"][h]; v["skip"] = 0
+        print(f"::warning::{h}: resting this build after {v.get('fails')} refused build(s) in a row (first error: {v.get('first_error')}); "
+              "asked again next build")
+    if hs: save(state, path)
     return hs
 
 def record(state, failed, answered, first_errors, now=None):
-    """After a build: each host in `failed` (tried and refused, erred or stalled) waits longer; each host that answered and didn't
-    fail is reset. Hosts that weren't tried stay as they were."""
+    """After a build: each host in `failed` (refusals only, no good answer) skips the next build, and only that one (a rest counted
+    in builds, not minutes: a clock time stamped at the end of a build outlasted the start of the next one). Each host that gave
+    any good answer is reset. Hosts that weren't tried stay as they were."""
     now = now or now_utc()
     for h in set(failed) - set(answered):
         v = state["hosts"].get(h) or {}
-        n = int(v.get("fails", 0)) + 1
-        state["hosts"][h] = {"fails": n, "since": v.get("since") or iso(now),
-                             "until": iso(now + dt.timedelta(minutes=BACKOFF_MIN[min(n, len(BACKOFF_MIN)) - 1])),
+        state["hosts"][h] = {"fails": int(v.get("fails", 0)) + 1, "since": v.get("since") or iso(now), "skip": 1,
                              "first_error": v.get("first_error") or first_errors.get(h) or "unknown"}
     for h in answered: state["hosts"].pop(h, None)
 
@@ -231,7 +232,7 @@ def end(path=None, now=None):
     save(state, path)
     print(line)
     for h in sorted(failed):
-        print(f"  {h}: refused this build ({first.get(h)}); resting until {state['hosts'][h]['until']}")
+        print(f"::warning::{h}: refused every request this build ({first.get(h)}); the next build skips it, the one after asks again")
     return line
 
 if __name__ == "__main__":

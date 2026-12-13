@@ -9,7 +9,7 @@
   - the first error of a feed is kept; no dataset id is asked of a host that didn't list it on Dec 13, 2026
   - with every NOAA host down, the build still finishes on the last good copies, marked stale as before (the app's notes)
   - review fixes, Dec 13 (sections 10-16): only refusals rest a host, and only with no good answer that build (mixed builds, a
-    timeout, a 404); rests of 60 min at most, reset by a good answer; NDFD and CO-OPS keep their retries after a 5xx; wind.py's
+    timeout, a 404); a rest is the next build only, reset by a good answer; NDFD and CO-OPS keep their retries after a 5xx; wind.py's
     budgets, its hang bound and its partial-grid note; the 6-hour safety refresh; the servers' real recorded answers and every
     script's dataset ids checked against them; every script's requests counted for the day budget
 
@@ -108,8 +108,8 @@ def fake_ndbc(cols, *a):
 ndbc.table = fake_ndbc
 
 WORK = os.path.join(TMP, 'pipeline'); os.makedirs(WORK)
-def build(at):
-    """One build at time `at`: fetch.py's main(), then polite.py --end. Returns (report, calls this build, exit code, log)."""
+def build(at, took=0):
+    """One build starting at `at` and taking `took` minutes: fetch.py's main(), then polite.py --end at its end. Returns (report, calls this build, exit code, log)."""
     for f in (polite.LOG, polite.DEAD_FILE, polite.SEEDED) + tuple(polite.NEWEST_CACHE.format(host=h) for h in LISTED):
         if os.path.exists(f): os.remove(f)
     fetch.NOW = at; polite.now_utc = lambda: at
@@ -119,7 +119,7 @@ def build(at):
             sys.argv = ['fetch.py']
             try: fetch.main()
             except SystemExit as e: code = e.code
-            polite.end(now=at)
+            polite.end(now=at + dt.timedelta(minutes=took))
         report = json.load(open('fetch_report.json'))
     finally: os.chdir(cwd)
     return report, CALLS[n0:], code, out.getvalue()
@@ -172,8 +172,8 @@ r7, c7, _, _ = build(t + dt.timedelta(minutes=30))
 st = polite.load(os.path.join(WORK, 'in', 'polite.json'))['hosts'].get(polite.CW, {})
 check('after the wait it is tried again by itself, and waits longer when it still refuses',
       polite.CW in per_host(c7) and st.get('fails') == 2 and st.get('first_error', '').find('403') >= 0, (per_host(c7), st))
-DOWN.clear()
-r8, c8, _, _ = build(t + dt.timedelta(minutes=30 + 41))
+DOWN.clear(); build(t + dt.timedelta(minutes=30 + 41))   # (skipped: one build after each refused one)
+r8, c8, _, _ = build(t + dt.timedelta(minutes=30 + 101))
 check('a good answer after the wait resets the host', polite.CW in per_host(c8) and polite.CW not in polite.load(os.path.join(WORK, 'in', 'polite.json'))['hosts']
       and r8['m_S3A']['ok'] and not r8['m_S3A'].get('stale'), r8['m_S3A'])
 
@@ -313,24 +313,22 @@ except Exception: pass
 polite._orig_urlopen = None
 check('polite.urlopen logs a 503 as a refusal', polite.read_log()[-1][:2] == [polite.CW, 'refused'], polite.read_log())
 
-# ---- 11. finding 2: a host refusing for hours is still tried at least once an hour; one good answer resets the wait
-reset_hosts(); t11 = T0 + dt.timedelta(days=7); DOWN.add(polite.PFEG); tried_at = []; longest = 0
-for k in range(8):   # 8 hourly builds with coastwatch.pfeg refusing everything
-    at = t11 + dt.timedelta(hours=k); _, ck, _, _ = build(at)
-    if polite.PFEG in per_host(ck): tried_at.append(k)
-    v = hosts_now().get(polite.PFEG)
-    if v: longest = max(longest, polite.mins(polite.parse(v['until']), at))
-gaps = [b - a for a, b in zip(tried_at, tried_at[1:])]
-check('a host refusing for 8 hours: no rest longer than 60 min, so it is asked again by the next hourly build or the one after',
-      longest <= 60 and tried_at and max(gaps or [0]) <= 2, (longest, tried_at))
-check('... and while resting it gets one request a build at most (the rest of the run skips it)',
-      all(per_host(c)[polite.PFEG] <= 1 for c in [build(t11 + dt.timedelta(hours=9))[1]]))
-DOWN.clear(); _, cg, _, _ = build(t11 + dt.timedelta(hours=11))
-check('... a good answer resets it: no rest left, the count back to zero', polite.PFEG in per_host(cg) and polite.PFEG not in hosts_now(), hosts_now())
-DOWN.add(polite.PFEG); build(t11 + dt.timedelta(hours=12)); DOWN.clear()
+# ---- 11. finding 2 and second review item 2: a rest is counted in builds, not minutes. After a build in which a host only
+# refused, the NEXT build skips it, and only that one; the one after asks again. Real timing: builds start every 60 or every
+# 120 minutes (the timer really runs about every 2 hours) and take 5 to 15 minutes each.
+for gap in (60, 120):
+    reset_hosts(); t11 = T0 + dt.timedelta(days=7 if gap == 60 else 8); DOWN.add(polite.PFEG); asked = []
+    for k in range(8):   # 8 builds with coastwatch.pfeg refusing everything
+        _, ck, _, _ = build(t11 + dt.timedelta(minutes=gap * k), took=5 + 10 * (k % 2)); asked.append(polite.PFEG in per_host(ck))
+    DOWN.clear(); rec = []
+    for k in range(8, 11):   # it recovers: the build after its last refusal skips it, the next one asks
+        _, ck, _, _ = build(t11 + dt.timedelta(minutes=gap * k), took=15); rec.append(polite.PFEG in per_host(ck))
+    check(f'builds every {gap} min, a host refusing: asked every other build, never two skipped in a row', asked == [True, False] * 4, asked)
+    check(f'... it recovers: one build skips it at most, the next asks and resets it', rec[1] and polite.PFEG not in hosts_now(), (rec, hosts_now()))
+DOWN.add(polite.PFEG); _, ck, _, _ = build(t11 + dt.timedelta(hours=40), took=10); DOWN.clear()
+check('... while refusing it gets at most one request per build', per_host(ck)[polite.PFEG] <= 2, per_host(ck))
 v = hosts_now().get(polite.PFEG, {})
-check('... so the next refusal starts again at the shortest rest (20 min)', v.get('fails') == 1 and polite.mins(polite.parse(v['until']), t11 + dt.timedelta(hours=12)) == 20, v)
-check('every rest in the table is 60 min or less', max(polite.BACKOFF_MIN) <= 60, polite.BACKOFF_MIN)
+check('... and the state holds a count of builds to skip (1), no clock time', v.get('skip') == 1 and 'until' not in v, v)
 
 # ---- 12. finding 3: a 5xx from the Weather Service or the CO-OPS model server never skips that host for the rest of the run
 import types, wind
@@ -451,9 +449,9 @@ check('... and the radar gap on coastwatch.pfeg has a server that lists it', 'uc
 
 # ---- 16. finding 8: the README says what the code does, and says how the providers' pages were read
 readme = open(os.path.join(ROOT, 'README.md')).read(); contract = readme.split('## NOAA requests: the contract')[1].split('\n## ')[0]
-rests = ', '.join(str(m) for m in polite.BACKOFF_MIN[:-1]) + f', then {polite.BACKOFF_MIN[-1]} min at most'
-check('the README\'s rests are polite.BACKOFF_MIN', rests in ' '.join(contract.split()), rests)
-check('... no older rest (4 h) or refresh (24 h) is left in the contract', '4 h at most' not in contract and 'newer or 24 h' not in contract)
+check('the README says a rest is the next build only', 'skips the next build only' in ' '.join(contract.split()))
+check('... no older rest (minutes, 4 h) or refresh (24 h) is left in the contract', '4 h at most' not in contract and 'newer or 24 h' not in contract
+      and '60 min at most' not in contract)
 check('... and it says how each provider page was read and what is not verified', 'cached copy' in contract and 'Not verified:' in contract
       and 'from memory' in contract)
 
