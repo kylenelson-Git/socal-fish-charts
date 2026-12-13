@@ -468,6 +468,70 @@ async def main():
         check("a_picture_that_cant_be_drawn_leaves_home_working", h == {"tiles": 4, "cells": 4, "port": "Mission Bay", "scale": False} and s1["sec"] == "plan" and in1 == [] and s2["home"] and not errs, {"h": h, "s1": s1, "inert": in1, "s2": s2, "errs": errs})
         await ctx.close()
 
+        # ---- v0.31.1 (review) 1. the toast for a new message or spot shows over Home: with "Newest message on Home" off or the
+        # notifications' words off it says only what came and the group, never the words, who wrote them, or a spot's name
+        SHOTS = os.environ.get('V0311_SHOTS', '/tmp/v0292'); os.makedirs(SHOTS, exist_ok=True)
+        TOASTED = """(([kind, hw, pw]) => { localStorage.setItem('sfc.homeWords', JSON.stringify(hw)); localStorage.setItem('sfc.pushWords', JSON.stringify(pw));
+          const c = { i: 'A'.repeat(22), n: 'The boat' };
+          if (kind === 'chat') sfcT.crew.toast([], [[c, { id: 'z1', ts: Date.now(), by: 'Bennett', x: 'Yellowtail under the birds off La Jolla' }]]);
+          else sfcT.crew.toast([[c, kind === 'bite' ? { t: 'bite', by: 'Max', sp: 'Yellowtail', c: 3 } : { t: 'spot', by: 'Max', n: 'Secret reef', note: 'the kelp edge' }]], []);
+          const t = document.querySelector('#toast'), r = t.getBoundingClientRect(), cs = getComputedStyle(t);   // (the toast lets taps through, so it's never what elementFromPoint finds)
+          return { text: t.textContent, shows: !t.hidden && !t.inert && !t.closest('[inert]') && cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }; })"""
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=one)
+        for where in ("home", "map"):
+            if where == "map": await pg.click('#mapTile'); await pg.wait_for_timeout(600)
+            s = await st(pg)
+            for hw, pw in ((True, True), (False, True), (True, False), (False, False)):
+                both = hw and pw
+                for kind, full, bare in (("chat", "💬 Bennett · The boat: Yellowtail under the birds off La Jolla", "💬 New message in The boat"),
+                                         ("bite", "🔥 Max · The boat: Yellowtail ×3", "🔥 New hot bite in The boat"), ("spot", "📍 Max · The boat: Secret reef", "📍 New spot in The boat")):
+                    r = await pg.evaluate(TOASTED, [kind, hw, pw])
+                    leak = [w for w in ("Yellowtail", "Bennett", "Max", "Secret reef", "kelp") if w in r["text"]]
+                    check(f"toast_{kind}_on_{where}_home_words_{'on' if hw else 'off'}_push_words_{'on' if pw else 'off'}",
+                          s["home"] == (where == "home") and r["shows"] and (r["text"] == full if both else (r["text"] == bare and not leak)), {"r": r, "leak": leak, "s": s})
+                    if where == "home" and kind == "chat" and not hw and pw: await pg.screenshot(path=f"{SHOTS}/toast-home-words-off.png")
+        check("no_page_errors_toasts", not errs, errs)
+        await ctx.close()
+        # the lock screen's words follow the notifications' switch (sw.js shows only "New message" and the group when it's off)
+        sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
+        check("the_notification_text_keeps_the_words_out_when_their_switch_is_off", re.search(r"body:\s*\w+\s*\?\s*'New hot bite'\s*:\s*'New message'", sw) is not None
+              and re.search(r"\w+\.w\s*===\s*(?:false|!1)", sw) is not None, sw[:200])
+
+        # ---- v0.31.1 (review) 2. warnings that couldn't be drawn or read never look like "no warnings": the chip says so, a caution, and opens Plan
+        CHIP = """(() => { const c = document.querySelector('#warnChip'), cs = getComputedStyle(c); return { shown: !c.hidden && cs.display !== 'none', text: c.innerText.replace(/\\s+/g, ' ').trim(),
+          cls: c.className, bg: cs.backgroundColor, ring: cs.boxShadow }; })()"""
+        ALERTBREAK = "(() => { const q = Element.prototype.querySelector; Element.prototype.querySelector = function (s) { if (this.id === 'warnChip') throw new Error('test: the chip broke'); return q.call(this, s); }; })();"
+        for name, kw in (("drawing_the_chip_throws", dict(alerts=GALE, extra=ALERTBREAK)), ("the_warnings_data_is_missing", dict(aborts=("https://api.weather.gov/alerts/active*",)))):
+            ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", **kw)
+            c = await pg.evaluate(CHIP)
+            check(f"{name}: the_chip_stays_and_says_warnings_couldnt_be_checked", c["shown"] and re.fullmatch(r"COULDN['’]T CHECK WARNINGS\. OPEN PLAN\.", c["text"], re.I) is not None
+                  and "unchecked" in c["cls"] and "rgb(255, 106, 26)" in c["ring"] and c["bg"] != "rgb(255, 77, 77)", c)
+            if name == "drawing_the_chip_throws": await pg.screenshot(path=f"{SHOTS}/warn-chip-couldnt-check.png")
+            box = await pg.evaluate("(() => { const r = document.querySelector('#warnChip').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+            await pg.mouse.click(*box); await pg.wait_for_timeout(600); s = await st(pg)
+            check(f"{name}: tapping_it_opens_plan_today", s["sec"] == "plan" and not s["home"] and "today" in s["tabs"] and "p-today" in s["panel"], s)
+            await ctx.close()
+
+        # ---- v0.31.1 (review) 3. a picture that fails after a good one is cleared and says so; the rest of Home keeps working
+        PICBREAK = "(() => { const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (...a) { if (this.id === 'homePic' && window.__picBreak) throw new Error('test: no canvas'); return g.apply(this, a); }; })();"
+        PIX = "(() => { const c = document.querySelector('#homePic'); window.__picBreak = false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n / (d.length / 4); })()"
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=PICBREAK)
+        p0 = await pg.evaluate(PIX)
+        await pg.evaluate("window.__picBreak = true; document.querySelector('#homePic').style.width = '357px'; window.sfcHome('draw')"); await pg.wait_for_timeout(800)
+        m = await pg.evaluate("(() => { const m = document.querySelector('#picMiss'); return { miss: !m.hidden && getComputedStyle(m).display !== 'none' ? m.textContent : null, age: !document.querySelector('#ageChip').hidden, scale: !document.querySelector('#picScale').hidden, tiles: document.querySelectorAll('#tiles .htile').length, cells: document.querySelectorAll('#line .hcell').length }; })()")
+        p1 = await pg.evaluate(PIX)
+        check("a_picture_that_fails_after_a_good_draw_is_cleared_and_says_so", p0 > 0.3 and p1 == 0 and re.fullmatch(r"Temperature picture didn['’]t load", m["miss"] or "") is not None and not m["age"] and not m["scale"], {"before": p0, "after": p1, "m": m})
+        await pg.evaluate("document.querySelector('#homePic').style.width = ''; window.__picBreak = true; window.sfcHome('draw')"); await pg.wait_for_timeout(600)
+        await pg.screenshot(path=f"{SHOTS}/picture-didnt-load.png")
+        await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(500); s1 = await st(pg)
+        check("and_the_rest_of_home_keeps_working", m["tiles"] == 4 and m["cells"] == 4 and s1["sec"] == "plan", {"m": m, "s1": s1})
+        await pg.go_back(); await pg.wait_for_timeout(400)
+        await pg.evaluate("window.__picBreak = false; document.querySelector('#homePic').style.width = '356px'; window.sfcHome('draw')"); await pg.wait_for_timeout(800)
+        back = await pg.evaluate("[document.querySelector('#picMiss').hidden, !document.querySelector('#ageChip').hidden]")
+        check("a_good_draw_after_puts_the_picture_back_without_the_placeholder", back == [True, True], back)
+        check("no_page_errors_picture_fails_later", not errs, errs)
+        await ctx.close()
+
         # Bennett's rule: if Home's router fails, the app is the v0.28 app, every control in reach
         FAILS = """(() => { for (const k of ['pushState', 'replaceState']) { const f = History.prototype[k];
           History.prototype[k] = function (...a) { if (window.__fail === k || (localStorage.getItem('sfc.test.fail') === k)) throw new DOMException('test: refused', 'SecurityError'); return f.apply(this, a); }; } })();"""
