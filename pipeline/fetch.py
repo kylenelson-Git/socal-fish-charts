@@ -49,9 +49,9 @@ def east_of(start, step, edge):
     return round(start + max(0, math.ceil(round((edge - start) / step, 6))) * step, 5)
 
 # Each dataset is asked only on the server that hosts it (Dec 13, 2026). coastwatch.pfeg.noaa.gov answers "unknown datasetID" for
-# Sentinel-3's SectorDI, and lists ACSPO L3S only as an old copy (its newest day Dec 5 on Dec 13) while coastwatch.noaa.gov has
-# the live one, so the pfeg addresses for coastwatch.noaa.gov's datasets are no longer asked. MUR, Aqua and the buoys keep both
-# of their servers (each lists them).
+# Sentinel-3's SectorDI, and passes a request for ACSPO L3S's data through to coastwatch.noaa.gov (answering with that server's
+# answer, its 404 page included), so the pfeg addresses for coastwatch.noaa.gov's datasets are no longer asked. MUR, Aqua and the
+# buoys keep both of their servers (each lists them).
 # griddap: (out name, dataset id, servers, variables, time hour, days back, other dims [(hi, stride, lo) per lat; lon], has altitude)
 GRID = [
     ("m_l3s", "noaacwLEOACSPOSSTL3SnrtCDaily", ["cw"], ["sea_surface_temperature", "quality_level"], "12:00:00", 6,

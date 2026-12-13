@@ -40,10 +40,12 @@ check('0. the reference is main\'s fetch.py at a361f4f, unedited (git show a361f
 CW, PFEG, UPWELL = polite.CW, polite.PFEG, polite.UPWELL
 L3S, MUR, S3A, S3B, N20, N21, AQ, BUOY = ('noaacwLEOACSPOSSTL3SnrtCDaily', 'jplMURSST41', 'noaacwS3AOLCIchlaSectorDIDaily',
     'noaacwS3BOLCIchlaSectorDIDaily', 'noaacwN20VIIRSchlaSectorUSDaily', 'noaacwN21VIIRSchlaSectorUSDaily', 'erdMWchla1day', 'cwwcNDBCMet')
-# What each fake server lists. coastwatch.pfeg keeps an old copy of ACSPO L3S (8 days behind: the real listing on Dec 13 showed
-# Dec 5) and answers "unknown datasetID" for the other coastwatch.noaa.gov datasets.
+# What each fake server lists. coastwatch.pfeg lists ACSPO L3S (its info page answers 200) but passes a request for its data
+# through to coastwatch.noaa.gov and answers with whatever that server answers: its data, its stall, its refusal, or its 404 web
+# page (production, GitHub runs 49086675026 and 49094524587 on Dec 13: main asking pfeg for it got coastwatch.noaa.gov's 404
+# page). For coastwatch.noaa.gov's other datasets pfeg answers "unknown datasetID".
 LISTED = {CW: {L3S, S3A, S3B, N20, N21}, PFEG: {MUR, AQ, BUOY, L3S}, UPWELL: {MUR, AQ, BUOY}}
-STALE_COPY = {(PFEG, L3S): dt.timedelta(days=8)}
+PASSES_THROUGH = {(PFEG, L3S): CW}
 
 # ---------- the fake servers ----------
 NEWEST = {}            # dataset id -> its newest time on the servers
@@ -78,6 +80,9 @@ def fake_run(args, **kw):
     if not (isinstance(args, list) and args and args[0] == 'curl'): return REAL_RUN(args, **kw)
     url = args[-1]; host = urllib.parse.urlsplit(url).hostname; ds = ds_of(url); info = '-w' in args
     CALLS.append((SIDE[0], host, url, args))
+    if not info and (host, ds) in PASSES_THROUGH:   # pfeg's ACSPO: coastwatch.noaa.gov's answer, whatever it is
+        if MODE.get(host): pass
+        else: host = PASSES_THROUGH[(host, ds)]
     if MODE.get(host) == 'stall' or (info and ds in INFO_SLOW):
         return done(args, 28, '000' if info else '', 'curl: (28) Operation timed out after 150000 milliseconds with 0 bytes received')
     if MODE.get(host) == '503': return done(args, 0, '503') if info else done(args, 22, '', 'curl: (22) The requested URL returned error: 503')
@@ -90,9 +95,7 @@ def fake_run(args, **kw):
     if ds not in LISTED.get(host, ()):
         open(out, 'w').write(f'Error {{\n    code=404;\n    message="Not Found: Currently unknown datasetID={ds}";\n}}\n')
         return done(args, 22, '', 'curl: (22) The requested URL returned error: 404')
-    last = NEWEST[ds]
-    if (host, ds) in STALE_COPY: last = (dt.datetime.strptime(last, '%Y-%m-%dT%H:%M:%SZ') - STALE_COPY[(host, ds)]).strftime('%Y-%m-%dT%H:%M:%SZ')
-    open(out, 'w').write(csv_for(ds, last)); return done(args, 0)
+    open(out, 'w').write(csv_for(ds, NEWEST[ds])); return done(args, 0)
 subprocess.run = fake_run   # fetch.py, the main copy and goes.py all call subprocess.run
 
 def fake_look(url, timeout):   # the server end of polite.newest (SFC_POLITE_HOLDS=1 only)
@@ -133,6 +136,7 @@ class Side:
                 try: m.main()
                 except SystemExit as e: code = e.code
                 if m is not fetch_main: polite.end()
+            self.dead = set(open(m.DEAD_FILE).read().split()) if os.path.exists(m.DEAD_FILE) else set()
             report = json.load(open('fetch_report.json'))
             have = {}   # each feed's copy: (its newest time, its rows): newer, or the same day re-posted with more passes, is more
             for n in NAMES:
@@ -178,6 +182,7 @@ main_side, ours = Side('main', fetch_main), Side('branch', fetch)
 warm = DAY[0] - dt.timedelta(hours=2)
 for sd in (main_side, ours): servers_at(warm, outage=False); sd.build(warm)   # both start from the same healthy build's copies
 newer = []
+b_dead = []
 older, req_bad, more, ua_bad, count_bad, rows, extra_info, quiet = [], [], [], [], [], [], [], []
 host = lambda u: urllib.parse.urlsplit(u).hostname
 EVER_GONE = {S3B}
@@ -193,13 +198,17 @@ for at in DAY:
     # requests: per host never more than main; every request main made and this branch didn't is B (a pfeg address for a
     # coastwatch.noaa.gov dataset) or C (a data address of a dataset whose info page answered 404); every request this branch
     # made and main didn't is an info page (C) or an address of a host main had already skipped after a B request failed there
+    # (a host main marked dead after a failed B request, a pfeg address for coastwatch.noaa.gov's ACSPO, which pfeg passes
+    # through: main then skipped it for MUR, Aqua and the buoys; this branch asks it as usual: B's consequence (c), README)
+    main_b_failed = {h for h in main_side.dead - ours.dead if any(B_ROUTE(u) and host(u) == h for u in data_urls(cm))}
+    if main_b_failed: b_dead.append(at.strftime('%H:%M'))
     pb, pm = per_host(cb), per_host(cm); pb_data = pb - Counter(host(u) for u in info_urls(cb))
-    if any(pb_data[h] > pm[h] for h in pb_data): more.append((at.strftime('%H:%M'), dict(pb), dict(pm)))
-    if any(pb[h] > pm[h] for h in pb): extra_info.append(at.strftime('%H:%M'))
+    if any(pb_data[h] > pm[h] for h in pb_data if h not in main_b_failed): more.append((at.strftime('%H:%M'), dict(pb), dict(pm)))
+    if any(pb[h] > pm[h] for h in pb if h not in main_b_failed): extra_info.append(at.strftime('%H:%M'))
     gone_now = {ds_of(u) for u in info_urls(cb)} & GONE
     only_main = set(data_urls(cm)) - set(data_urls(cb)); only_ours = set(data_urls(cb)) - set(data_urls(cm))
-    bad_m = [u for u in only_main if not B_ROUTE(u) and not (ds_of(u) in gone_now)]
-    main_b_failed = {urllib.parse.urlsplit(u).hostname for u in data_urls(cm) if B_ROUTE(u) and MODE.get(PFEG)}
+    bad_m = [u for u in only_main if not B_ROUTE(u) and not (ds_of(u) in gone_now)
+             and not (main_b_failed and host(u) == UPWELL and any(ds_of(v) == ds_of(u) and host(v) in main_b_failed for v in data_urls(cb)))]
     bad_o = [u for u in only_ours if urllib.parse.urlsplit(u).hostname not in main_b_failed]
     bad_o += [u for u in set(info_urls(cb)) - set(info_urls(cm)) if ds_of(u) not in EVER_GONE]
     if bad_m or bad_o: req_bad.append((at.strftime('%H:%M'), bad_m[:2], bad_o[:2]))
@@ -210,7 +219,9 @@ for at in DAY:
     if not MODE and not GONE and not INFO_SLOW: quiet.append((at.strftime('%H:%M'), data_urls(cm) == data_urls(cb)))
 check('1a. every one of the 37 builds ends with every feed at least as new as main\'s (core and chlorophyll too)', not older, older[:6])
 print(f'     ... this branch newer than main in {len(newer)} feed-builds:', sorted({n for _, n in newer}))
-check('1b. no build asks any host more data addresses than main did (info pages are C: next check)', not more, more[:3])
+check('1b. no build asks any host more data addresses than main did (info pages are C: next check), except a host main skipped '
+      'after a failed B request (B\'s consequence (c))', not more, more[:3])
+check('1b1. ... and that happens on this day: coastwatch.noaa.gov stalling or refusing marks pfeg dead on main, not here', b_dead == ['03:23', '03:32', '03:42', '03:52', '13:58'], b_dead)
 check('1b2. ... with its info pages, more than main only on the build the gone dataset came back (C: one info page)',
       extra_info == [next(r[0] for r in rows if r[0].hour + r[0].minute / 60 >= 16 + 10 / 60).strftime('%H:%M')], extra_info)
 check('1c. every request difference is B (route) or C (info page) or follows from them', not req_bad, req_bad[:3])
@@ -273,7 +284,7 @@ KNOWN_UNLISTED[(PFEG, 'ucsdHfrW2')] = 'not listed at 08:12Z, yet served at 08:30
 bad = sorted((h, ds, who) for h, ds, who in ASK if ds not in REAL_LISTED[h] and (h, ds) not in KNOWN_UNLISTED)
 check(f'3b. every one of the {len(ASK)} (host, dataset, script) requests is listed by that host, or is a known gap', not bad, bad)
 check('3c. ... and every known gap is still a gap in the recording', all(ds not in REAL_LISTED[h] for h, ds in KNOWN_UNLISTED))
-check('3d. coastwatch.pfeg lists ACSPO L3S only as an old copy (8 days behind its live one), the reason for B',
+check('3d. coastwatch.pfeg\'s listing shows ACSPO L3S with an old newest day (its data requests pass through to coastwatch.noaa.gov)',
       b'noaacwLEOACSPOSSTL3SnrtCDaily,2026-12-05' in REAL[PFEG])
 readme = open(os.path.join(ROOT, 'README.md')).read(); contract = readme.split('## NOAA requests: the contract')[1].split('\n## ')[0]
 flat = ' '.join(contract.split())
@@ -438,17 +449,20 @@ starts = sorted(P_(r['bstart']) for r in RUNS if ran(r) and P_(r['bstart']) >= E
 BPD = len(starts) / DAYS
 check('7a. builds per day counted from the Actions history is what the README states (163 in 7 days, 23.3 a day)',
       len(starts) == 163 and f'{BPD:.1f} builds a day' in flat and f'({len(starts)} in the {DAYS} days' in flat, (len(starts), BPD))
+CODES = {}
 def replay(side, times, outage=False):
-    tot = Counter(); shift = dt.timedelta(days=60)
+    tot = Counter(); shift = dt.timedelta(days=60); CODES[side.name] = []
     for st_ in times:
         at = st_ + shift; servers_at(at, outage=False)
         if outage: GONE.update({(CW, L3S), (CW, S3A), (CW, S3B)})   # as seen on Dec 13 (pfeg keeps its old ACSPO copy)
-        tot += per_host(side.build(at)[2])
+        r_ = side.build(at); tot += per_host(r_[2]); CODES[side.name].append((r_[3], r_[1]['m_l3s']))
     return tot
 day_n = {}
 for nm, sd in (('main', Side('n-main', fetch_main)), ('default', Side('n-default', fetch)), ('holds', Side('n-holds', fetch, holds=True))):
     day_n[nm] = {h: v / DAYS for h, v in replay(sd, starts).items()}
 out_n = {nm: replay(sd, DAY, outage=True) for nm, sd in (('main', Side('o-main', fetch_main)), ('default', Side('o-default', fetch)))}
+check('7c2. the outage day from an empty cache: main and this branch end every build the same (no sharp map: "core inputs missing")',
+      CODES['o-main'] == CODES['o-default'] and all(c == 2 for c, _ in CODES['o-main']), (CODES['o-main'][:2], CODES['o-default'][:2]))
 check('7b. healthy servers: this branch\'s fetch.py asks exactly what main\'s asks, every host', day_n['main'] == day_n['default'], (day_n['main'], day_n['default']))
 check('7c. the Dec 13 outage day: this branch asks coastwatch.noaa.gov less than main (C), the rest the same',
       out_n['default'][CW] < out_n['main'][CW] and all(out_n['default'][h] == out_n['main'][h] for h in out_n['main'] if h not in (CW, PFEG)), out_n)
@@ -506,17 +520,6 @@ left = [w for w in ('seed_dead', 'backing_off', 'run_skip', 'SEEDED', 'PAUSE_S',
         if w in psrc or any(w in open(os.path.join(ROOT, 'pipeline', f)).read() for f in noaa_scripts)]
 check('8b. ... and the code none of their names', not left, left)
 check('8c. daily.yml: no SFC_POLITE switch, no rest or listing files to clean', 'SFC_POLITE:' not in yml and 'backoff' not in yml and 'sfc-newest' not in yml)
-
-# ---- 9. the one difference from main that cannot be removed without undoing B, pinned so it can't change unnoticed: with
-# coastwatch.noaa.gov not giving ACSPO L3S and no last good copy within 72 h, main takes coastwatch.pfeg's old copy (8 days
-# behind) as if current; this branch has no sharp map and stops the chart build ("core inputs missing"; the site keeps its last
-# published chart). Within 72 h both have a map and this branch's (its last good copy) is the newer one (section 1, 03:20-04:00).
-r9 = {}
-for nm, mod in (('main', fetch_main), ('branch', fetch)):
-    sd = Side('r9-' + nm, mod); at = dt.datetime(2026, 12, 25, 1, 0, tzinfo=dt.timezone.utc)
-    servers_at(at, outage=False); GONE.add((CW, L3S)); rep_, have_, _, code_, _ = sd.build(at); r9[nm] = (code_, have_['m_l3s'], rep_['m_l3s'].get('ok'))
-check('9a. known difference (B): no copy within 72 h and coastwatch.noaa.gov without ACSPO: main publishes pfeg\'s 8-day-old map, this branch stops',
-      r9['main'][0] == 0 and r9['main'][2] and r9['main'][1][0] < NEWEST[L3S] and r9['branch'][0] == 2 and not r9['branch'][2], r9)
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

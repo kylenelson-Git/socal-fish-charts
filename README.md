@@ -354,8 +354,11 @@ by `tools/test_polite_fetch.py` with fake servers, no network):
   `SaltwaterDashboard/1.0 (+https://kylenelson-git.github.io/socal-fish-charts; support@saltwaterdashboard.com)`. The scripts'
   urllib requests get it from `polite.install()`; fetch.py and goes.py pass it to curl; pace.py to its own NASA opener.
 - B. Each dataset is asked only on the server that hosts it (the table below). Before, fetch.py also asked coastwatch.pfeg.noaa.gov
-  for coastwatch.noaa.gov's ACSPO and Sentinel-3 datasets: it answers "unknown datasetID" for Sentinel-3 and lists only an old
-  copy of ACSPO (newest day Dec 5 on Dec 13, recorded in `tools/fixtures/noaa/`).
+  for coastwatch.noaa.gov's ACSPO and Sentinel-3 datasets. pfeg answers "unknown datasetID" for Sentinel-3. For ACSPO its listing
+  shows an old newest day (Dec 5 on Dec 13, recorded in `tools/fixtures/noaa/`) and its info page answers 200, but a request for
+  the data is passed through to coastwatch.noaa.gov and comes back with that server's answer: on Dec 13 (GitHub runs 49086675026
+  and 49094524587, main's code) its 404 web page, so main kept its last good copy, as this branch does. Asking pfeg never gave main
+  a map coastwatch.noaa.gov didn't have.
 - C. A dataset NOAA said it does not recognize (in/status.json's `unknownSince`) costs one info-page request per build instead of
   every address form. Its data is asked in the same build as soon as the info page knows it again, and asked anyway when the
   info page is slow or errors. A server already skipped this run (it stalled or refused earlier) is not asked for the info page.
@@ -375,11 +378,6 @@ but main's own files in `pipeline/in` (the last good copies and in/status.json).
 this one against the same fake servers through the 37 real builds of Dec 9, 2026 (a healthy server, a dataset answering 404, a
 server answering 503 for an hour, one stalling, both buoy servers down) and checks that every build ends with every feed at least
 as new as main's and that every request difference is A to E.
-
-One difference that cannot be removed without undoing B: when coastwatch.noaa.gov cannot give the sharp temperature map (ACSPO
-L3S) and our last good copy is older than 72 h (or there is none), main took coastwatch.pfeg's old copy (8 days behind on
-Dec 13) and published it as if it were current; this branch has no sharp map, so the chart build stops on "core inputs missing"
-and the site keeps its last published chart. Within the 72 h both have a map, and this branch's last good copy is the newer one.
 
 Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks that each is named here):
 
@@ -421,13 +419,14 @@ calls (api.weather.gov, tidesandcurrents.noaa.gov, the chart tiles) are not coun
 
 With every server healthy the default build asks exactly what main asks. The savings by default come on bad days. COUNTED, fetch.py
 alone, over the 37 real builds of Dec 9 with the outage seen on Dec 13 (coastwatch.noaa.gov not recognizing ACSPO L3S and both
-Sentinel-3 datasets, while coastwatch.pfeg keeps its old ACSPO copy), starting from an empty cache. (On that day main publishes
-pfeg's old sharp map every build and this branch has none: the one difference above.)
+Sentinel-3 datasets; coastwatch.pfeg passing ACSPO requests through to it), starting from an empty cache. Neither side has a
+sharp map or Sentinel-3 that day (no copy to fall back on), so both stop on "core inputs missing" and the site keeps its last
+published chart.
 
 | Requests in that day | main | this branch (default) |
 |---|---|---|
 | coastwatch.noaa.gov, fetch.py, Dec 13 outage day | 629 | 197 |
-| coastwatch.pfeg.noaa.gov, fetch.py, Dec 13 outage day | 444 | 111 |
+| coastwatch.pfeg.noaa.gov, fetch.py, Dec 13 outage day | 592 | 111 |
 
 The biggest load is the CO-OPS model server (72 requests a build while WCOFS runs 4 times a day); the lighter route for WCOFS
 and NDFD is NOAA's Open Data buckets on AWS, built for bulk reads. Both are separate changes.
