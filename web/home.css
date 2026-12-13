@@ -50,6 +50,9 @@
 .hchip.warn { left: 22px; background: var(--hred); color: var(--hbg); }          /* a warning or a storm: red, dark text (6:1) */
 .hchip.adv { left: 22px; background: var(--horange-ink); color: var(--hbg); }    /* an advisory, or an old chart: orange, dark text */
 .hchip.unchecked { left: 22px; background: rgba(10,11,12,.9); color: var(--hink); box-shadow: inset 0 0 0 2px var(--horange-ink); text-transform: none; letter-spacing: .02em; font-weight: 600; }
+.hchip.failed { pointer-events: auto; cursor: pointer; }   /* v0.31.1: warnings not read: tap for Plan */
+.hpicmiss { position: absolute; left: 0; right: 0; top: 0; height: 226px; display: flex; align-items: center; justify-content: center; padding: 0 24px; text-align: center; color: var(--hink); font-weight: 600; font-size: 15px; }
+.hpicmiss[hidden] { display: none; }
 .hchip.age { right: 22px; background: rgba(10,11,12,.88); color: var(--hink); font-weight: 600; }
 .hchip.age i { width: 7px; height: 7px; background: #3DDC84; }
 .hchip.age.old { background: var(--horange-ink); color: var(--hbg); } .hchip.age.old i { background: var(--hbg); }   /* temps from before yesterday: orange, dark text (7:1) */

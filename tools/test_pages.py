@@ -376,6 +376,45 @@ async def main():
         # ---- 9. the words: the currents refresh every hour now
         appjs = urllib.request.urlopen(BASE + "app.js").read().decode()
         check("the_currents_note_says_every_hour", "The app refreshes it every hour." in appjs and "refreshes it every 2 hours" not in appjs)
+
+        # ---- 10. v0.31.1 (review): the three Home fixes hold with the bottom bar and over the Plan and Trip plan pages
+        SHOTS = os.environ.get('V0311_SHOTS', '/tmp/v0292'); os.makedirs(SHOTS, exist_ok=True)
+        TOASTED = """(([hw, pw]) => { localStorage.setItem('sfc.homeWords', JSON.stringify(hw)); localStorage.setItem('sfc.pushWords', JSON.stringify(pw));
+          sfcT.crew.toast([], [[{ i: 'A'.repeat(22), n: 'The boat' }, { id: 'z1', ts: Date.now(), by: 'Bennett', x: 'Yellowtail under the birds off La Jolla' }]]);
+          const t = document.querySelector('#toast'), r = t.getBoundingClientRect(), cs = getComputedStyle(t);
+          return { text: t.textContent, shows: !t.hidden && !t.closest('[inert]') && cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }; })"""
+        ctx, pg, errs = await page(extra=ONE)
+        for where in ("home", "plan", "trip"):
+            if where == "plan": await tap(pg, '#hbar [data-bar=plan]', 900)
+            if where == "trip": await tap(pg, '#hpage .hpgtabs [data-pt=trip]', 700)
+            s = await st(pg)
+            for hw, pw in ((True, True), (False, True), (True, False), (False, False)):
+                r = await pg.evaluate(TOASTED, [hw, pw])
+                ok = r["text"] == ("💬 Bennett · The boat: Yellowtail under the birds off La Jolla" if hw and pw else "💬 New message in The boat")
+                where_ok = s["bar"] and (s["home"] if where == "home" else s["page"] and s["tabs"] == ["today" if where == "plan" else "trip"])
+                check(f"v0311_toast_over_{where}_home_words_{'on' if hw else 'off'}_push_words_{'on' if pw else 'off'}", ok and r["shows"] and where_ok, {"r": r, "s": s})
+        check("v0311_no_page_errors_toasts", not errs, errs)
+        await ctx.close()
+        ALERTBREAK = "(() => { const q = Element.prototype.querySelector; Element.prototype.querySelector = function (s) { if (this.id === 'warnChip') throw new Error('test: the chip broke'); return q.call(this, s); }; })();"
+        for name, kw in (("drawing_the_chip_throws", dict(alerts=GALE, extra=ALERTBREAK)), ("the_warnings_data_is_missing", dict(aborts=("https://api.weather.gov/alerts/active*",)))):
+            ctx, pg, errs = await page(**kw)
+            c = await pg.evaluate("(() => { const c = document.querySelector('#warnChip'); return { shown: !c.hidden && getComputedStyle(c).display !== 'none', text: c.innerText.replace(/\\s+/g, ' ').trim() }; })()")
+            s0 = await st(pg)
+            check(f"v0311_{name}: with_the_bar_the_chip_says_warnings_couldnt_be_checked", s0["bar"] and c["shown"] and re.fullmatch(r"COULDN['’]T CHECK WARNINGS\. OPEN PLAN\.", c["text"], re.I) is not None, {"c": c, "s": s0})
+            box = await pg.evaluate("(() => { const r = document.querySelector('#warnChip').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+            await pg.mouse.click(*box); await pg.wait_for_timeout(900); s = await st(pg)
+            check(f"v0311_{name}: tapping_it_opens_the_plan_page_on_today", s["page"] and s["sec"] == "plan" and s["tabs"] == ["today"] and not s["home"], s)
+            await ctx.close()
+        PICBREAK = "(() => { const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (...a) { if (this.id === 'homePic' && window.__picBreak) throw new Error('test: no canvas'); return g.apply(this, a); }; })();"
+        ctx, pg, errs = await page(extra=PICBREAK)
+        await pg.evaluate("window.__picBreak = true; document.querySelector('#homePic').style.width = '357px'; window.sfcHome('draw')"); await pg.wait_for_timeout(800)
+        m = await pg.evaluate("(() => { const m = document.querySelector('#picMiss'), c = document.querySelector('#homePic'); window.__picBreak = false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++;"
+                             " return { miss: !m.hidden ? m.textContent : null, age: !document.querySelector('#ageChip').hidden, ink: n }; })()")
+        s = await st(pg)
+        await tap(pg, '#hbar [data-bar=plan]', 900); s1 = await st(pg)
+        check("v0311_with_the_bar_a_picture_that_fails_later_is_cleared_and_says_so_and_plan_still_opens", s["bar"] and m["ink"] == 0 and not m["age"] and re.fullmatch(r"Temperature picture didn['’]t load", m["miss"] or "") is not None
+              and s1["page"] and s1["sec"] == "plan", {"m": m, "s": s, "s1": s1})
+        await ctx.close()
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")
     if fails: say(f"FAILED: {fails}"); sys.exit(1)
