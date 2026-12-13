@@ -38,7 +38,7 @@ def seed(**kv): return "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(jso
 # v0.34.0 (color styles, tools/test_styles.py): Home's colors come from variables (home.css --h*, from the style in force). These checks read
 # the variable's value in the browser AND pin it to the style the pinned clock gives (Auto at 12:15 PM: Day), so neither can drift.
 TOKC = "(n => { const p = document.createElement('i'); p.style.color = getComputedStyle(document.documentElement).getPropertyValue(n).trim(); document.body.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; })"
-DAY = {"--hred": "rgb(200, 22, 29)", "--hwarn": "rgb(242, 82, 24)", "--horange-ink": "rgb(178, 58, 8)", "--hpill-ink": "rgb(17, 18, 20)", "--hbg": "rgb(244, 244, 241)"}
+DAY = {"--hred": "rgb(190, 84, 49)", "--hwarn": "rgb(190, 84, 49)", "--horange-ink": "rgb(154, 63, 32)", "--hpill-ink": "rgb(17, 29, 34)", "--hbg": "rgb(250, 246, 238)"}   # the printmaker Day (test_printmaker.py)
 fails, passes = [], 0
 LOG = open(os.path.join(OUT, 'test_home.log'), 'w')   # every line, also where the gate's short summary doesn't reach (beside the screenshots)
 def say(line): print(line, flush=True); LOG.write(line + "\n"); LOG.flush()
@@ -123,7 +123,7 @@ async def main():
         check("the_picture_shows_temperatures_and_its_chip_says_the_temps_day", h["pic"] > 0.3 and h["age"] == "TEMPS DEC 9", {"pic": h["pic"], "age": h["age"]})
         hwarn = await pg.evaluate(TOKC, "--hwarn")
         check("temps_from_before_yesterday_make_the_chip_orange", agec == {"old": True, "bg": hwarn} and hwarn == DAY["--hwarn"], [agec, hwarn])
-        check("home_takes_its_styles_page_color_up_to_the_status_bar", h["theme"] == "#F4F4F1", h["theme"])   # (Day's page; v0.31.0's #0A0B0C with the styles off: test_styles.py)
+        check("home_takes_its_styles_page_color_up_to_the_status_bar", h["theme"] == "#FAF6EE", h["theme"])   # (Day's page; v0.31.0's #0A0B0C with the styles off: test_styles.py)
         INERT = "Object.fromEntries(['top', 'map', 'modes', 'tools', 'sheet', 'home'].map(i => [i, !!document.getElementById(i).inert]))"
         under = await pg.evaluate(INERT)
         check("what_is_under_home_is_out_of_reach_of_keyboard_and_screen_readers", under == {"top": True, "map": True, "modes": True, "tools": True, "sheet": True, "home": False}, under)
@@ -670,10 +670,10 @@ async def main():
         await pg.go_back(); await pg.wait_for_timeout(300)
         await pg.evaluate("sfcT.S.screen = 'night'; sfcT.screenApply()"); await pg.click('#mapTile'); await pg.wait_for_timeout(400); r3 = await pg.evaluate(ROOT)
         # v0.34.0 (Kyle, Dec 13: a navy band under the map): with a style on, the strip under the map is the style's page color, no longer
-        # the top bar's navy (Day here, Night after the switch); the panel's color with a panel up, as before (tools/test_styles.py has every style)
+        # the top bar's color (Day here, Night after the switch; the printmaker look's top bar is its dark ink, Dec 13); the panel's color with a panel up, as before (tools/test_styles.py has every style)
         check("the_root_is_homes_color_on_home_the_styles_page_color_on_the_map_never_navy_and_the_panels_color_with_a_panel_up",
-              r0[0] == r0[3] == DAY["--hbg"] and r1[0] == DAY["--hbg"] and r1[1] == "rgb(11, 34, 57)" and r1b[0] == r1b[2] and r2[0] == r2[2] == "rgb(255, 255, 255)"
-              and r3[0] == "rgb(10, 11, 12)" and r3[1] == "rgb(11, 34, 57)", {"home": r0, "map": r1, "layers": r1b, "plan": r2, "night map": r3})
+              r0[0] == r0[3] == DAY["--hbg"] and r1[0] == DAY["--hbg"] and r1[1] == "rgb(17, 29, 34)" and r1b[0] == r1b[2] and r2[0] == r2[2] == "rgb(250, 246, 238)"
+              and r3[0] == "rgb(14, 21, 25)" and r3[1] == "rgb(14, 21, 25)", {"home": r0, "map": r1, "layers": r1b, "plan": r2, "night map": r3})
         await ctx.close()
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}); pg = await ctx.new_page()
         await pg.route('**/*', lambda r: r.abort() if r.request.url.endswith('.js') or not r.request.url.startswith(BASE) else r.continue_())
