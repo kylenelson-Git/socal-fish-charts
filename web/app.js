@@ -1097,7 +1097,7 @@ function legend() {
   const el = $('#legend'), parts = [];
   if (S.mode === 'wind' && W) parts.push(wxLegend());
   if (D && D.chl && S.mode === 'temps' && S.ov === 'chl') { const [a, b] = D.chl.range; parts.push(`<div class="sc"><div class="lt">Water color, mg/m³ chlorophyll</div><div class="bar" style="background:${cssRamp(CHL)}"></div><div class="ends"><span>${(10 ** a).toFixed(2)} clear</span><span>${(10 ** b).toFixed(1)} green</span></div></div>`); }
-  else if (D && S.mode === 'temps' && S.ov === 'temp') parts.push(`<div class="sc"><div class="lt">Water temperature, °F${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div></div>`);
+  else if (D && S.mode === 'temps' && S.ov === 'temp') parts.push(`<div class="sc"><div class="lt">Water temperature, °F${tempsBlend() && dayIdx == null ? ' · blend, no sharp map' : ''}${dayIdx != null && HIST ? ` · <b>${lab(HIST.days[dayIdx].day)}</b>` : ''}</div><div class="bar" style="background:${cssRamp(SST)}"></div><div class="ends"><span>${range[0].toFixed(1)}</span><span>${range[1].toFixed(1)}</span></div></div>`);
   if (D && S.mode === 'temps' && S.ov === 'temp' && S.tBand) parts.push(`<div class="lg"><i style="background:#fff;border-color:#0b2239"></i>bright = ${Math.min(S.tMin, S.tMax)}–${Math.max(S.tMin, S.tMax)}°F</div>`);
   const lo = Math.min(S.dMin, S.dMax), hi = Math.max(S.dMin, S.dMax);
   if (S.mode === 'gray' && S.tone === 'bands') parts.push(`<div class="sc"><div class="lt">Depth, feet</div><div class="bar" style="background:linear-gradient(90deg, ${DSHADE.map((b, i) => `rgb(${b[1]},${b[2]},${b[3]}) ${i * 12.5}% ${(i + 1) * 12.5}%`).join(',')})"></div>${[0, 1].map(r => `<div class="ticks t2">${DSHADE.slice(0, -1).map((b, i) => i % 2 === r ? `<span style="left:${(i + 1) * 12.5}%">${b[0]}</span>` : '').join('')}</div>`).join('')}${map.getZoom() < 9 ? '<div class="fine">Zoom in for the depth colors.</div>' : ''}</div>`);
@@ -2516,7 +2516,7 @@ function renderToday() {
   $('#lede').innerHTML = esc(h.lede).replace(/&lt;(\/?)strong&gt;/g, '<$1strong>');
   $('#facts').innerHTML = [
     ['Buoys through', h.buoyEnd],
-    ['Sharp satellite', `${lab(D.sdays[0])}–${lab(D.sdays[D.sdays.length - 1])}`],
+    ['Sharp satellite', D.sdays.length ? `${lab(D.sdays[0])}–${lab(D.sdays[D.sdays.length - 1])}` : 'not in this build: NOAA’s sharp map didn’t download, so the chart is the blend tuned to the buoys, with no temperature breaks'],
     ['Satellite blend', `${lab(D.days[0])}–${lab(D.days[D.days.length - 1])}`],
     ['Accuracy check', `${st.loo.toFixed(2)}°F typical miss${st.looMax != null ? `, ${(+st.looMax).toFixed(1)}°F at worst,` : ''} with each of the ${st.nbuoy} buoys left out in turn. Most of them sit near shore, so the offshore banks are less sure.`],   // v0.18.4: was "at buoys it never saw", with no worst case
     ['Water color', D.chl ? `newest clear view per spot: ${D.chl.days.join(', ')}` : 'not in today’s build'],
@@ -2525,9 +2525,11 @@ function renderToday() {
   const m = h.buoyEnd.match(/^(\w+) \w+ \d+, (.+?) PST$/);
   stampTxt = `${tempsLabel()} · buoys ${m ? m[1] + ' ' + m[2] : h.buoyEnd}`; paintStamp();
 }
-// the temperatures' day as the stamp says it: the newest sharp satellite day (Home's chip says the same, through these)
-const tempsDay = () => (D && D.stats && D.stats.fromSharp) || null;
-const tempsLabel = () => (tempsDay() ? `Temps ${lab(tempsDay())}` : null);
+// the temperatures' day as the stamp says it: the newest sharp satellite day (Home's chip says the same, through these). A build
+// without NOAA's sharp map (pipeline SFC_BLEND_FALLBACK: stats.src 'blend') has no sharp day: the blend's day, and it says "blend"
+const tempsBlend = () => !!(D && D.stats && D.stats.src === 'blend');
+const tempsDay = () => (D && D.stats && (D.stats.fromSharp || (tempsBlend() && D.stats.blendDay))) || null;
+const tempsLabel = () => (tempsDay() ? `Temps ${lab(tempsDay())}${tempsBlend() ? ' · blend' : ''}` : null);
 
 // ---------- latest buoy and shore readings (data/now.json, rebuilt every 2 hours with quality checks) ----------
 let NOW = null;
@@ -3200,6 +3202,7 @@ function renderPlan(P) {
   if (wxOn) h.push(`<p class="planwx"><button type="button" class="linkbtn" id="planWxBtn">💨 See the wind map for ${P.isToday ? 'right now' : `${WEEKDAY[P.day.getUTCDay()]} morning`} ›</button></p>`);
   for (const a of P.advs || []) h.push(`<div class="planverdict ${a.covers ? 'rough' : 'unk'}">${a.covers ? '⚠️ ' : ''}${esc(advTxt(a))}</div>`);   // v0.22.0: every advisory that touches the plan
   for (const n of (P.advs && P.advs.beyond) || []) h.push(`<div class="planverdict unk">⚠️ ${esc(n)} is past the coastal forecast zones, so no advisories are checked there. Check NOAA’s offshore forecast before you run out.</div>`);
+  if (tempsBlend()) h.push('<div class="planverdict unk">⚠️ No temperature breaks today: NOAA’s sharp satellite map hasn’t downloaded, so spots aren’t scored on breaks. Water temperatures are NASA’s smoother blend tuned to the buoys.</div>');
   { const age = chartAgeH(); if (age != null && age > 24) h.push(`<div class="planverdict unk">⚠️ The water chart is ${nOf(Math.round(age / 24), 'day')} old, so the spots are ranked on old water. Update the app with a signal, then make the plan again.</div>`); }
   if (P.noMpa) h.push('<div class="planverdict rough">⚠️ The reserve map didn’t load, so these spots aren’t checked against the no-fishing reserves.</div>');
   const over = P.small && !(P.wx && P.wx.cls === 'rough') ? P.spots.slice(1).filter(x => x.wx && !x.wx.rough && (Math.round(x.wx.hi) >= 15 || (x.wx.seas != null && Math.round(x.wx.seas) >= 3))).sort((a, b) => b.wx.hi - a.wx.hi)[0] : null;
@@ -5436,7 +5439,7 @@ function dayUI() {
     $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ' (newest)' : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
   } else {
     const u = upNow(), upS = !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
-    $('#tbNote').textContent = `${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}Satellites${st.fromSharp ? ` (sharpest ${lab(st.fromSharp)})` : ''} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; near the buoys it’s usually within ${(+st.loo).toFixed(1)}°F, less sure offshore` : ''}.`;
+    $('#tbNote').textContent = `${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}${tempsBlend() ? `NASA’s gap-free blend${st.blendDay ? ` (${lab(st.blendDay)})` : ''}, no sharp map or breaks this build,` : `Satellites${st.fromSharp ? ` (sharpest ${lab(st.fromSharp)})` : ''}`} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; near the buoys it’s usually within ${(+st.loo).toFixed(1)}°F, less sure offshore` : ''}.`;
     tbBaja = bajaView();   // (the map's moveend asks again, so the line follows the map across the border)
     if (tbBaja) $('#tbNote').textContent = `Baja: ${bajaSrc()} for ${lab(BT.day)}, a day behind, with no buoys down here to check it${BT.tie ? '; near the border it’s eased to meet the chart' : ''}.`;
     $('#tbNote').classList.toggle('upw', upS && !bajaView());
@@ -5451,7 +5454,7 @@ $('#ovPick').onclick = e => { const b = e.target.closest('button[data-ov]'); if 
 $('#srcPick').onclick = async e => {
   const b = e.target.closest('button[data-src]'); if (!b) return; if (playT) { clearInterval(playT); playT = null; }
   if (b.dataset.src === 'best') { setDay(null); return; }
-  const h = HIST || await loadHist(); if (!h || !h.days.length) { toast('The satellite days aren’t available right now.'); return; }
+  const h = HIST || await loadHist(); if (!h || !h.days.length) { toast(tempsBlend() ? 'No sharp satellite days in this build: NOAA’s sharp map hasn’t downloaded.' : 'The satellite days aren’t available right now.'); return; }
   setDay(h.days.length - 1);
 };
 $('#daySlider').addEventListener('input', e => { if (playT) { clearInterval(playT); playT = null; } setDay(+e.target.value); });
@@ -6927,7 +6930,7 @@ apply(); load();
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
     harborAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
-    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, refreshData, fitRange, tempsDay, tempsLabel, lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
+    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, refreshData, fitRange, tempsDay, tempsLabel, tempsBlend, lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; },

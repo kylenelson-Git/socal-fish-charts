@@ -127,9 +127,10 @@ if E:
                 f"on {E['days']} of the last {E['of']} sharp maps.")
 
 # ---------- text ----------
-w = rep["W"]; wt = rep["wtest"][str(w)]; mur = rep["mur"]; sh = rep["sharp"]; px = rep["sharp_px"]; full_px = max(px.values()) or 1
+w = rep["W"]; wt = rep["wtest"][str(w)]; mur = rep["mur"]; sh = rep["sharp"]; px = rep["sharp_px"]; full_px = max(px.values(), default=0) or 1
 days = D["days"]; sdays = D["sdays"]; nb = st["nbuoy"]
-MIX = {1.0: "NOAA’s sharp 2 km map alone", 0.75: f"NOAA’s sharp 2 km map (3 parts) mixed with the {BLEND_KM} satellite blend (1 part)",
+BLEND_ONLY = bool(rep["best"].get("blendOnly"))   # no sharp map this build (SFC_BLEND_FALLBACK)
+MIX = {0.0: f"the {BLEND_KM} satellite blend alone (no sharp map this build)", 1.0: "NOAA’s sharp 2 km map alone", 0.75: f"NOAA’s sharp 2 km map (3 parts) mixed with the {BLEND_KM} satellite blend (1 part)",
        0.5: f"NOAA’s sharp 2 km map and the {BLEND_KM} satellite blend, half and half", 0.25: f"the {BLEND_KM} satellite blend (3 parts) mixed with NOAA’s sharp 2 km map (1 part)"}[w]
 cooler_west = tc_mean < X - 1.5
 h1 = f"Coronados to Catalina: about {X:.0f}°F on the inner banks" + (f", {tc_lo:.0f}–{tc_hi:.0f}°F out at Tanner and Cortes" if cooler_west else "")
@@ -150,11 +151,13 @@ hard = max(rep["looBy"], key=rep["looBy"].get) if rep["looBy"] else None
 best_row = (f"{wt['loo']:.2f}°F typical miss across all buoys, {wt['looMax']:.1f}°F worst."
             + (f" Hardest to predict: {nm_of(hard)} ({rep['looBy'][hard]:.2f}°F typical)." if hard else "")
             + f" A day-old map misses the next day’s buoys by {wt['nextDay']:.1f}°F")
-if rep["best"].get("blendDay") and rep["best"]["blendDay"] != rep["best"]["fromSharp"]:
+if rep["best"].get("blendDay") and rep["best"]["fromSharp"] and rep["best"]["blendDay"] != rep["best"]["fromSharp"]:
     best_row += f". The blend for {lab(rep['best']['fromSharp'])} wasn’t posted yet, so the {lab(rep['best']['blendDay'])} blend fills the gaps"
 checks = [
   ["Best guess now", buoyEnd.split(",")[0], f"{MIX}, tuned to the past 24 hours of {nb} buoys",
-   f"Hide each buoy and predict it from the others, on all {len(sdays)} days ({wt['n']} checks); mix chosen by this test", best_row],
+   f"Hide each buoy and predict it from the others, on all {len(days) if BLEND_ONLY else len(sdays)} days ({wt['n']} checks); mix chosen by this test", best_row],
+  ["Sharp satellite", "—", "NOAA ACSPO daily map, 2 km", "—", "Not in this build: it didn’t download and the last good copy is over 72 hours old, so the chart is the blend tuned to the buoys"]
+  if BLEND_ONLY else
   ["Sharp satellite", rng(sdays[0], sdays[-1]), "NOAA ACSPO daily map, 2 km, several satellites, day and night passes",
    "NOAA quality flag; each pixel vs its neighbors; cold outliers at cloud edges; buoys’ daily averages",
    f"Kept only NOAA’s top quality flag. Dropped {dropped} speckles and {cold} pixels that read 1.5°F+ under the blend at cloud edges (or 2.5°F+ anywhere). "
@@ -169,14 +172,18 @@ checks = [
   ["Left out", "—", "Stations that report water temperature here", "Recent readings; open water or not", ". ".join(left) if left else "None this run"],
   ["Swings near the beach", "Past 24 hours", "Range of 2-hour averages at each buoy", f"All {nb} buoys",
    ", ".join(f"{nm_of(s)} {v:.1f}°F" for s, v in sorted(rep["swing"].items(), key=lambda kv: -kv[1])[:4]) + ". So the chart uses 24-hour averages"],
+  ["Temperature breaks", "—", "Fastest change, 0.22°F+ per nm, lightly smoothed", "—", "Not drawn this build: the blend alone misses most of the breaks the sharp map shows"]
+  if BLEND_ONLY else
   ["Temperature breaks", rng(sdays[0], sdays[-1]), "Fastest change, 0.22°F+ per nm, lightly smoothed", f"Which ones repeat on {repS}+ sharp maps",
    (f"{round(100 * west)}% of the repeat-break area lies west of 118°54′W and {round(100 * coast)}% within 10 nm of the mainland" if nrpt else "No break repeated across the sharp maps")],
   ["Depth lines", "—", "NOAA ETOPO 2022 (15 arc-second, about 450 m) plus detailed NOAA samples at Box Canyon, 14 Mile Bank, the 277 and the Coronados", "Grid depth at the named fathom spots",
    "Fine on slopes and banks, but too coarse for narrow peaks: at the 182 the grid reads 539 m where the peak is 333 m. The spot list shows each spot’s named depth"],
   ["Coastline", "—", "NOAA ETOPO 2022 zero-depth line, USGS shoreline from Laguna to Del Mar, Coronado Islands from detailed NOAA samples", "Island areas vs published figures",
    "Catalina, San Clemente and San Nicolas drawn 8–15% too big; Santa Barbara Island about twice its size; good enough to steer by eye, not to navigate"]]
-mixw = {1.0: "using the sharp map alone", 0.75: "mixing them 3 to 1", 0.5: "mixing the two half and half", 0.25: "mixing them 1 to 3"}[w]
-method = (f"<p><strong>This chart</strong> scores every satellite against buoys before trusting it. Over {rng(days[0], days[-1])} the gap-free blend ({BLEND_SHORT}) "
+mixw = {0.0: "the blend alone", 1.0: "using the sharp map alone", 0.75: "mixing them 3 to 1", 0.5: "mixing the two half and half", 0.25: "mixing them 1 to 3"}[w]
+method = (f"<p><strong>This chart</strong> is the gap-free blend ({BLEND_SHORT}) tuned to the buoys: NOAA’s sharp 2 km map didn’t download and its "
+          f"last good copy is over 72 hours old. Over {rng(days[0], days[-1])} the blend alone missed the buoys’ daily averages by {mur['rms']:.2f}°F typical; "
+          f"tuned to the buoys, {wt['loo']:.2f}°F typical miss at buoys it never saw. No temperature breaks are drawn until the sharp map is back.</p>") if BLEND_ONLY else (f"<p><strong>This chart</strong> scores every satellite against buoys before trusting it. Over {rng(days[0], days[-1])} the gap-free blend ({BLEND_SHORT}) "
           f"missed the buoys’ daily averages by {mur['rms']:.2f}°F typical and kept its breaks soft. NOAA’s sharp 2 km daily map missed by {sh['rms']:.2f}°F, worst at cloud edges, "
           f"but it shows where the warm and cold water sit. The hidden-buoy test favored {mixw}, then tuning to the buoys: {wt['loo']:.2f}°F typical miss at buoys it never saw. "
           "A nearshore buoy’s reading pulls the water near it, fading over about 6 nm alongshore and 1.5 nm offshore; an offshore buoy’s fades over about 16 nm in any direction. "

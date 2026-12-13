@@ -80,6 +80,10 @@ jobs:
     # off, and with it off the build is byte for byte what it was before PACE. "1" turns it on, only with Kyle's OK.
     env:
       SFC_PACE: "0"
+      # The switch for a chart without NOAA's sharp map (the spec's "When the sharp map is gone": pipeline/fetch.py, big_model.py,
+      # heads.py): "1" builds the chart from NASA's blend and the buoys alone, and says so, once the sharp map has no copy under
+      # 72 hours old. "0" is main's behavior before it: the build stops and the site keeps its last chart.
+      SFC_BLEND_FALLBACK: "1"
     outputs:
       pages: ${{ steps.pages.outputs.on }}
     steps:

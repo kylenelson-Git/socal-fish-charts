@@ -282,9 +282,16 @@ def main():
     report["chl_ok"] = chl
     core = all(report.get(k, {}).get("ok") for k in ("m_l3s", "m_mur", "m_buoy"))
     report["core_ok"] = core
+    # SFC_BLEND_FALLBACK=1 (daily.yml): when the sharp map has no copy young enough (settle() above) but the blend and the buoys
+    # do, the chart is built from those two alone and says so (big_model.py, heads.py). Never with a stale sharp copy, never
+    # without the blend or the buoys: then the build stops as before.
+    blend_only = (not core and os.environ.get("SFC_BLEND_FALLBACK") == "1" and not report.get("m_l3s", {}).get("ok")
+                  and all(report.get(k, {}).get("ok") for k in ("m_mur", "m_buoy")))
+    if blend_only: report["blend_only"] = True
     json.dump(report, open("fetch_report.json", "w"), indent=1)
-    print("core inputs ok" if core else "CORE INPUTS MISSING", "| chlorophyll", "ok" if chl else "skipped")
-    sys.exit(0 if core else 2)
+    print("core inputs ok" if core else "SHARP MAP MISSING: building from the blend and the buoys alone (SFC_BLEND_FALLBACK)" if blend_only
+          else "CORE INPUTS MISSING", "| chlorophyll", "ok" if chl else "skipped")
+    sys.exit(0 if core or blend_only else 2)
 
 if __name__ == "__main__":
     main()

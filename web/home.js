@@ -352,11 +352,12 @@ window.sfcHomeStart = A => {
   const windWord = kn => (kn < 1 ? 'Calm' : kn < 10 ? 'Light' : kn < 15 ? 'Moderate' : kn < 20 ? 'Fresh' : 'Strong');
   const knots = n => `${n} knot${n === 1 ? '' : 's'}`;
   // the temperatures' day, as the stamp up top says it (app.js's own: the sharp satellite day), and whether it's old: before
-  // yesterday in Pacific time, or the chart over 24 hours old by the app's own rule (chartAgeH)
+  // yesterday in Pacific time, or the chart over 24 hours old by the app's own rule (chartAgeH). A chart without the sharp map
+  // (the blend alone) is never shown plain: it gets the same warning look
   function tempsOld() {
     const d = A.tempsDay(), age = A.chartAgeH(), today = laDay(new Date());
     const yest = new Date(Date.parse(`${today}T12:00:00Z`) - 864e5).toISOString().slice(0, 10);
-    return (!!d && d < yest) || (age != null && age > 24);
+    return (!!d && d < yest) || (age != null && age > 24) || !!(A.tempsBlend && A.tempsBlend());
   }
   // the nearest buoy's reading within 25 nm, unless it's over 12 hours old (Plan's Today drops those too: then { stale })
   function young(key, tkey) {
@@ -386,8 +387,9 @@ window.sfcHomeStart = A => {
       words.push(`water ${wt.o.waterF.toFixed(1)} degrees`);
     } else if (sat != null && Number.isFinite(sat)) {   // no buoy near: the temperature map at the same point, and its day
       const day = A.tempsDay();
-      cells.push({ label: 'Water', value: `${sat.toFixed(1)}°`, sub: day ? `Satellite, ${A.lab(day)}` : 'Satellite map', old: tempsOld() });
-      words.push(`water ${sat.toFixed(1)} degrees on the satellite map${day ? ` of ${A.lab(day)}` : ''}`);
+      const blend = !!(A.tempsBlend && A.tempsBlend());
+      cells.push({ label: 'Water', value: `${sat.toFixed(1)}°`, sub: day ? `${blend ? 'Blend' : 'Satellite'}, ${A.lab(day)}` : 'Satellite map', old: tempsOld() });
+      words.push(`water ${sat.toFixed(1)} degrees on the ${blend ? 'satellite blend' : 'satellite map'}${day ? ` of ${A.lab(day)}` : ''}`);
     } else none('Water', why(wt));
     const c = curAt(hp.lat, hp.lng), d = c ? curDesc(c) : null;
     if (d) {

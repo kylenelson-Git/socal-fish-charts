@@ -22,6 +22,7 @@ CHL = ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B")
 VIIRS = ("v_N20", "v_N21", "v_AQ")   # afternoon gap fill for the water color (NOAA-20/21 VIIRS, Aqua MODIS): in status.json,
                                     # but no heads-up line (the map works without them)
 RETIRED_H = 36
+MAX_COPY_H = 72   # fetch.py's MAX_AGE_H for the sharp map: past it, a build with SFC_BLEND_FALLBACK=1 uses the blend and buoys alone
 # v0.18.4: a feed can download without a hitch and still be stuck: the server answers, but with the same old data (NOAA's afternoon passes
 # stopped on Dec 2, 2026 and counted as fresh for days). fetch.py records each file's newest observation as "last"; past these ages it is called out.
 # The satellite maps normally run 1.5 to 2.5 days behind, the water color 2 to 3, the buoys an hour.
@@ -50,7 +51,12 @@ def lines(report, status, failed):
         missing = any(not report.get(f, {}).get("ok") for f in feeds) if report else False
         kept = f" The chart is using the last good copy, from {say(min(stale))}." if stale else ""
         if stale and key != "chl": oldest = min([min(stale)] + ([oldest] if oldest else []))
-        if unk:
+        if key == "m_l3s" and report.get("blend_only") and not failed:   # SFC_BLEND_FALLBACK: built without the sharp map (fetch.py)
+            good = when(status.get("m_l3s", {}).get("good"))
+            out.append(f"No sharp satellite map{f' since {say(good)}' if good else ''}: NOAA’s server hasn’t delivered it and the last copy "
+                       f"is over {MAX_COPY_H} hours old. This chart is NASA’s smoother gap-free blend tuned to the buoys, so temperature breaks "
+                       f"aren’t drawn and it’s less sure away from the buoys.")
+        elif unk:
             h = hours(min(unk))
             if h >= RETIRED_H: out.append(f"NOAA’s servers haven’t listed {name} for {h:.0f} hours. It may have been retired or renamed, and the chart will need an update to follow it.{kept}")
             else: out.append(f"NOAA’s servers aren’t listing {name} right now (since {say(min(unk))}). That usually clears up within hours.{kept}")
