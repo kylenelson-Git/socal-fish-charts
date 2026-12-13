@@ -14,6 +14,7 @@ no current forecast at all; this only fills in today's picture where there's no 
 Runs after currents.py; if the model can't be read, currents.json is left as it is (the app then shows radar only).
 """
 import concurrent.futures as cf, datetime as dt, json, os, re, sys, time, urllib.request, warnings
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import numpy as np
 from scipy.interpolate import griddata
 from scipy.spatial import cKDTree
