@@ -4,7 +4,9 @@ switch, advisories judged by the Weather Service's zone shapes, and white seabas
 1. The pick comes from the counts of the landings near the harbor, last three days, for the trip length that matches the range
    (half-day boats inside 15 nm, 3/4-day and full-day boats to 40 nm, overnight and longer beyond). Counts beat the season table.
 2. A closed fish is never picked, however many were counted. A fish the app doesn't know can be named alongside but can't be the pick.
-3. When the counts can't help (old, none near the harbor), the plan says so and falls back to the season and the water.
+3. When the counts can't help (old, none near the harbor), the plan says so and falls back to today's water.
+   (Until Dec 12, 2026 a table of season months stood behind some of these picks. The owner removed it: "Yes, remove month rules". The counts and the water
+   decide now, and warm water is no longer marked down for open-water fish. The checks that pinned the months say so where they changed; tools/test_plan_grounds.py.)
 4. Backups are always a different place: the same fish if another spot suits it, otherwise halibut or yellowtail. One line each for
    wind, no bite, water off and no bait.
 5. An advisory that covers the plan's water is said once, with the waters and the time in plain words, and the day never reads "Good".
@@ -98,8 +100,8 @@ async def main():
         # Kyle, Dec 9: a released fish counts half. Dana Point's 3/4-day boats kept 22 calico, released 282 and kept 207 whitefish: whitefish is the pick,
         # the line still gives the real numbers, and a deep-rock fish isn't "paired" with anything ("with" is for fish that school together)
         await fix(pg, t=70); P5, txt5 = await plan(pg, 'Dana Point Harbor', 'best', '40'); await fix(pg)   # one bluefin in the counts is not a bite, and at 70°F the water alone doesn't carry it: the counts decide
-        P6, txt6 = await plan(pg, 'Dana Point Harbor', 'best', '40')   # at 66°F in December bluefin is in season and in its range: it leads, and the plan says none were counted
-        check('past 15 nm a prized fish leads when the water suits it, and says so when none were counted', P6 and P6['pick'] == 'Bluefin tuna' and (P6.get('lead') or {}).get('kind') == 'water' and 'only 1 in the boats' in txt6.lower() and not P6.get('with') and 'whitefish 207' in txt6, P6 and (P6['pick'], P6.get('lead'), txt6[:400]))
+        P6, txt6 = await plan(pg, 'Dana Point Harbor', 'best', '40')   # at 66°F bluefin used to lead here as "in season" with its water in range. No month rules (Kyle, Dec 12, 2026): one bluefin in three days is not a bite, so the counts decide at 66°F as at 70°F
+        check('past 15 nm a prized fish leads only with 5 or more in the counts: one bluefin is not a bite, and what the boats are catching leads', P6 and P6['pick'] == 'Whitefish' and not P6.get('lead') and not P6.get('with') and '207 whitefish' in txt6 and 'in season' not in txt6, P6 and (P6['pick'], P6.get('lead'), txt6[:400]))
         check('released fish count half: whitefish over mostly-released calico', P5 and P5['pick'] == 'Whitefish' and not P5.get('with') and '207 whitefish' in txt5 and 'calico bass 22 (282 released)' in txt5, P5 and (P5['pick'], P5.get('with'), txt5[:420]))
         fl = await pg.evaluate("sfcT.num.fish()"); rs = await pg.evaluate("[sfcT.num.fishRule('Sculpin', '2026-12-10T20:00:00Z'), sfcT.num.fishRule('Sculpin', '2027-02-10T20:00:00Z'), sfcT.num.fishRule('Skipjack', '2026-12-10T20:00:00Z')]")
         check('sculpin and skipjack are in the fish list, with CDFW\'s rules', 'Sculpin' in fl and 'Skipjack' in fl and rs[0] and '5 sculpin' in rs[0] and 'no size limit' in rs[0] and 'all depths' in rs[0] and '2027' not in rs[0] and 'check CDFW' in rs[1] and rs[2] and 'no limit' in rs[2].lower(), rs)
@@ -137,7 +139,7 @@ async def main():
         Pj, txtj = await plan(pj, 'Mission Bay', 'best', '15')
         check('a closed fish is never a backup either (sheephead in January)', Pj and not any(x['fish'] == 'Sheephead' for x in Pj['backups']), Pj and [x['fish'] for x in Pj['backups']])
         check('closed fish are never offered, however many were counted', Pj and Pj['pick'] == 'Halibut' and Pj['alts'][:1] == ['Calico bass'] and not {'Rockfish', 'Sheephead'} & set(Pj['alts']), Pj and (Pj['pick'], Pj['alts']))
-        await fix(pj, t=80); Pj2, _ = await plan(pj, 'Mission Bay', 'best', '40'); await fix(pj)   # the counts decide: 900 rockfish top them, and rockfish are closed
+        await fix(pj, t=60); Pj2, _ = await plan(pj, 'Mission Bay', 'best', '40'); await fix(pj)   # the counts decide: 900 rockfish top them, and rockfish are closed. (60°F, too cold for yellowfin to lead as a prized fish. It was 80°F until Dec 12, 2026: warm water no longer counts against open-water fish)
         check('closed fish are never the pick when the counts decide', Pj2 and Pj2['pick'] == 'Yellowfin tuna' and not Pj2.get('lead'), Pj2 and (Pj2['pick'], Pj2.get('lead')))
 
         # 3. counts that can't help: a week old, or no landing near the harbor
@@ -147,20 +149,23 @@ async def main():
         check('no landing near the harbor: the plan says so', Pn and not Pn.get('bite') and 'no recent counts' in txtn.lower(), txtn[:300])
         check('no page errors', not pg.errs and not pj.errs and not ps.errs, (pg.errs + pj.errs + ps.errs)[:2])
 
-        # 6. the headline fish (Kyle, Dec 9): inside 15 nm yellowtail leads only when everything lines up, white seabass in March to July, halibut otherwise
+        # 6. the headline fish (Kyle, Dec 9): inside 15 nm yellowtail leads only when everything lines up, white seabass when the boats are catching them (Dec 12: no months), halibut otherwise
         py = await page(NOW, landings(D0, half=[(1, 'sf', '1/2 Day PM', 40, [['Calico bass', 20, 60, ''], ['Yellowtail', 12, 0, '']]), (0, 'hm', '1/2 Day AM', 50, [['Calico bass', 29, 55, '']])]))
         await fix(py, chl=0.2); Y1, ty1 = await plan(py, 'Mission Bay', 'best', '15')
         check('yellowtail leads inshore with recent catches, a moving current, water in its range and blue-green water', Y1 and Y1['pick'] == 'Yellowtail' and Y1['lead']['kind'] == 'yellowtail' and 'Why yellowtail' in ty1 and 'caught 12' in ty1, Y1 and (Y1['pick'], Y1.get('lead')))
-        for name, kw, miss in (('green water', dict(chl=0.5), 'blue-green'), ('a slack current', dict(chl=0.2, u=0), 'moving current'), ('water out of its range', dict(chl=0.2, t=75), 'water in its range')):
+        for name, kw, miss in (('green water', dict(chl=0.5), 'blue-green'), ('a slack current', dict(chl=0.2, u=0), 'moving current'), ('water below its range', dict(chl=0.2, t=58), 'water in its range')):   # (it was 75°F until Dec 12, 2026: yellowtail water has a lower bound only now)
             await fix(py, **kw); Yx, tyx = await plan(py, 'Mission Bay', 'best', '15')
             check(f'yellowtail does not lead with {name}: halibut does, and the plan names what was missing', Yx and Yx['pick'] == 'Halibut' and miss in tyx and 'recent catches' not in tyx, Yx and (Yx['pick'], Yx.get('lead')))
+        await fix(py, chl=0.2, t=75); Yw, tyw = await plan(py, 'Mission Bay', 'best', '15')
+        check('yellowtail still leads at 75°F: warm water is not marked down (Kyle, Dec 12, 2026)', Yw and Yw['pick'] == 'Yellowtail' and Yw['lead']['kind'] == 'yellowtail' and 'warmer' not in tyw, Yw and (Yw['pick'], Yw.get('lead')))
         await fix(py)
         A27 = datetime.datetime(2027, 4, 20, 20, 0, tzinfo=UTC)
         squid = {'built': '2027-04-20T15:00:00+00:00', 'source': 'test', 'url': 'https://example.com/', 'phone': '(619) 555-0100', 'insta': 'https://example.com/', 'note': 'test', 'barges': [{'id': 'mb', 'name': 'Mission Bay bait barge', 'port': 'Mission Bay', 'lat': 32.765, 'lon': -117.236, 'bait': ['Live Squid', '4-6 inch Sardine'], 'asof': '4/20 - 8:00a', 'asofIso': '2027-04-20T08:00:00-07:00'}]}
-        pw = await page(A27, landings(datetime.date(2027, 4, 19)), bait=squid); W1, tw1 = await plan(pw, 'Point Loma', 'best', '15')   # its ground in range is the Coronado Islands: the app has no kelp beds yet
+        pw = await page(A27, landings(datetime.date(2027, 4, 19), half=[(0, 'hm', '1/2 Day AM', 50, [['White seabass', 8, 0, ''], ['Calico bass', 29, 55, '']])]), bait=squid); W1, tw1 = await plan(pw, 'Point Loma', 'best', '15')   # its ground in range is the Coronado Islands: the app has no kelp beds yet
         W0, tw0 = await plan(pw, 'Mission Bay', 'best', '15')
         check('no white seabass ground in range: halibut leads, and the plan says why', W0 and W0['pick'] == 'Halibut' and 'no white seabass spots in range' in tw0, W0 and (W0['pick'], W0.get('lead')))
-        check('white seabass leads inshore from March to July, and squid at the barge is noted as a good sign', W1 and W1['pick'] == 'White seabass' and W1['lead']['kind'] == 'wsb' and 'Why white seabass' in tw1 and 'good sign' in tw1, W1 and (W1['pick'], W1.get('lead'), tw1[:500]))
+        # (until Dec 12, 2026 this was "white seabass leads inshore from March to July", with none in the counts. No month rules now: they lead when the boats are catching them)
+        check('white seabass leads inshore when the boats caught 5 or more, and squid at the barge is noted as a good sign', W1 and W1['pick'] == 'White seabass' and W1['lead']['kind'] == 'wsb' and 'Why white seabass' in tw1 and 'caught 8' in tw1 and 'good sign' in tw1 and 'March' not in tw1, W1 and (W1['pick'], W1.get('lead'), tw1[:500]))
         rw = await pw.evaluate("[sfcT.num.fishRule('White seabass', '2027-04-20T20:00:00Z'), sfcT.num.fishRule('White seabass', '2026-12-10T20:00:00Z'), sfcT.num.fishClosed('White seabass', '2027-04-20T20:00:00Z'), sfcT.num.fishRule('White seabass', '2027-03-14T20:00:00Z'), sfcT.num.fishRule('White seabass', '2027-03-15T20:00:00Z'), sfcT.num.fishRule('White seabass', '2027-06-15T20:00:00Z'), sfcT.num.fishRule('White seabass', '2027-06-16T20:00:00Z')]")
         check('white seabass is open all year: 1 fish Mar 15 to Jun 15, 3 the rest (CDFW, checked Dec 9, 2026)', rw[2] is False and all(x and '28 in' in x and 'closed' not in x.lower() for x in (rw[0], rw[1])) and [x.startswith('CDFW: 1 white seabass') for x in (rw[0], rw[1], rw[3], rw[4], rw[5], rw[6])] == [True, False, False, True, True, False] and rw[1].startswith('CDFW: 3 white seabass'), rw[:2])
         check('the spring plan shows the one-fish rule', 'CDFW: 1 white seabass' in tw1, tw1[-500:])
