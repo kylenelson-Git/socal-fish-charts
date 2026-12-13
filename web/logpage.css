@@ -1,0 +1,72 @@
+/* The Log book page (logpage.js, v0.33.0; spec: "Log book page: the requirement", mockup 1A). Every rule is under #hlog, so with
+   CFG.pages.log off none of it applies. Every color comes from the --pg-* tokens in home.css (the color styles redefine those
+   only); tools/test_logbook.py fails on a raw color here. */
+#hlog { position: fixed; inset: 0; z-index: 1100; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: var(--pg-page); color: var(--pg-ink);
+  padding: calc(12px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) calc(28px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
+  font-family: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-weight: 500; }
+#hlog[hidden], #hlog [hidden] { display: none !important; }
+body.hbarup #hlog { padding-bottom: calc(92px + var(--safe-b, 0px)); }
+#hlog > * { max-width: 640px; margin-left: auto; margin-right: auto; }
+#hlog button { font-family: inherit; cursor: pointer; }
+#hlog button:focus-visible, #hlog input:focus-visible { outline: 3px solid var(--pg-focus); outline-offset: -3px; }
+#hlog svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#hlog .hloghead { display: flex; align-items: center; gap: 10px; min-height: 52px; }
+#hlog h1 { margin: 0 auto 0 0; display: flex; align-items: center; gap: 12px; font: 700 34px/1 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; outline: none; }
+#hlog .hlogmark { display: block; width: 5px; height: 34px; background: var(--pg-accent); }
+#hlog .hlogbtn { min-height: 48px; min-width: 48px; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--pg-line); border-radius: 0;
+  background: var(--pg-panel); color: var(--pg-ink); font: 700 15px/1.1 var(--pg-head); letter-spacing: .05em; text-transform: uppercase;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
+#hlog .hlogbtn.on { border-color: var(--pg-accent); }
+#hlog .hlogfind .hlogbtn { flex: 1 0 auto; }
+#hlog .hlogbtn.wide { display: flex; width: 100%; margin-top: 10px; }
+#hlog .hlogdue { margin: 10px 0 0; padding: 10px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 2px solid var(--pg-accent); background: var(--pg-panel); font-size: 16px; line-height: 1.35; }
+#hlog #hlogDueTxt { flex: 1 1 160px; }
+#hlog .hlogtabs { display: flex; margin: 12px auto 14px; padding: 4px; background: var(--pg-panel); border: 1px solid var(--pg-line); }
+#hlog .hlogtabs button { flex: 1 1 0; min-height: 48px; padding: 0 4px; border: 0; background: none; color: var(--pg-ink); font: 700 16px/1 var(--pg-head); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+#hlog .hlogtabs button.on { background: var(--pg-accent); color: var(--pg-on-accent); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
+#hlog .hlogcta { width: 100%; min-height: 50px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 0; background: var(--pg-accent); color: var(--pg-on-accent);
+  font: 700 17px/1.1 var(--pg-head); letter-spacing: .05em; text-transform: uppercase; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
+#hlog .hlogfind { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+#hlog .hlogq { flex: 1 1 200px; min-width: 0; min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--pg-chip); border: 1px solid var(--pg-line); border-radius: 8px; color: var(--pg-ink-2); }
+#hlog .hlogq input { flex: 1 1 auto; min-width: 0; min-height: 46px; border: 0; background: none; color: var(--pg-ink); font: 500 17px/1.2 'Barlow', sans-serif; outline: none; }
+#hlog .hlogq input::placeholder { color: var(--pg-ink-2); opacity: 1; }
+#hlog .hlogq:focus-within { outline: 3px solid var(--pg-focus); outline-offset: -3px; }
+#hlog .hlogpanel { margin-top: 10px; padding: 4px 14px 12px; background: var(--pg-panel); border: 1px solid var(--pg-line); }
+#hlog .hloggroup h3 { margin: 12px 0 6px; font: 600 14px/1.2 var(--pg-head); letter-spacing: .12em; text-transform: uppercase; color: var(--pg-ink-2); }
+#hlog .hlogchips, #hlog .hlogactive { display: flex; flex-wrap: wrap; gap: 8px; }
+#hlog .hlogactive:not(:empty) { margin-top: 10px; }
+#hlog .hlogchip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; max-width: 100%; padding: 0 14px; border: 1px solid var(--pg-line); border-radius: 22px; background: var(--pg-chip); color: var(--pg-ink); font: 500 16px/1.2 'Barlow', sans-serif; text-align: left; }
+#hlog .hlogchip[aria-pressed="true"], #hlog .hlogchip.on { border: 2px solid var(--pg-accent); font-weight: 600; }
+#hlog .hlogcount { margin: 12px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 16px; color: var(--pg-ink-2); }
+#hlog #hlogCount { color: var(--pg-ink); font-weight: 600; }
+#hlog .hloglink { min-height: 44px; min-width: 44px; padding: 0 4px; border: 0; background: none; color: var(--pg-link); font: 600 16px/1 'Barlow', sans-serif; text-decoration: underline; }
+#hlog .hltrip { margin-top: 18px; }
+#hlog .hlthead { margin: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 2px 7px; border-bottom: 1px solid var(--pg-line); }
+#hlog .hlthead b { font: 700 18px/1.15 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; }
+#hlog .hlthead span { flex: none; font-size: 15px; font-weight: 500; color: var(--pg-ink-2); }
+#hlog .hltcond { margin: 7px 2px 2px; font-size: 15px; line-height: 1.35; color: var(--pg-ink-2); }
+#hlog .hlogitem { border-bottom: 1px solid var(--pg-line); }
+#hlog .hlrow { width: 100%; min-height: 64px; display: flex; align-items: center; gap: 12px; padding: 10px 0; border: 0; background: none; color: var(--pg-ink); text-align: left; }
+#hlog .hlrow > svg { color: var(--pg-ink-2); transition: transform .15s; }
+#hlog .hlrow[aria-expanded="true"] > svg { transform: rotate(180deg); }
+#hlog .hlogph { flex: none; width: 64px; height: 64px; border-radius: 6px; overflow: hidden; display: grid; place-items: center; background: var(--pg-chip); color: var(--pg-ink-3); }
+#hlog .hlogph.none { border: 1px dashed var(--pg-line); }
+#hlog .hlogph.big { width: 56px; height: 56px; }
+#hlog .hlogph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#hlog .hlt { flex: 1 1 auto; min-width: 0; }
+#hlog .hlt b { display: block; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
+#hlog .hlt small { display: block; margin-top: 2px; font-size: 15px; line-height: 1.3; color: var(--pg-ink-2); overflow-wrap: anywhere; }
+#hlog .hldet { padding: 2px 0 14px 76px; }
+#hlog .hlogdl { margin: 0; display: grid; grid-template-columns: minmax(84px, auto) 1fr; gap: 7px 10px; font-size: 15px; line-height: 1.35; }
+#hlog .hlogdl dt { color: var(--pg-ink-2); } #hlog .hlogdl dd { margin: 0; overflow-wrap: anywhere; }
+#hlog .hlogacts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+#hlog .hlognone, #hlog .hlogsub { margin: 10px 0 0; font-size: 15px; line-height: 1.4; color: var(--pg-ink-2); }
+#hlog .hlognone { color: var(--pg-ink); font-size: 16px; }
+#hlog .hlogcard { padding: 1px; background: var(--pg-line); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
+#hlog .hlogcard > div { padding: 16px; background: var(--pg-panel); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
+#hlog .hlogcard h2 { margin: 12px 0 6px; font: 700 24px/1.15 var(--pg-head); letter-spacing: .02em; }
+#hlog .hlogcard p { margin: 6px 0 14px; font-size: 16px; line-height: 1.45; }
+#hlog .hlogcard .hlogsub { margin: 12px 0 0; }
+#hlog .hlogmsg { padding: 14px 16px; border: 1px solid var(--pg-warn); background: var(--pg-warn-bg); color: var(--pg-ink); font-size: 16px; line-height: 1.45; }
+#hlog .hlognote { margin-top: 18px; font-size: 15px; line-height: 1.4; color: var(--pg-ink-2); }
+@media (max-width: 360px) { #hlog .hlogtabs button { font-size: 14px; letter-spacing: .03em; } #hlog h1 { font-size: 30px; } #hlog .hldet { padding-left: 0; } #hlog .hlogph { width: 52px; height: 52px; } }

@@ -46,7 +46,10 @@ async def run():
         await pg.click("#rdMore"); await pg.click("#obsIt"); await pg.wait_for_timeout(3500); out["readout_obs_title"] = await pg.text_content("#lfTitle")
         await pg.click("#lfSeenCur [data-v=slack]"); await pg.click("#lfSave"); await pg.wait_for_timeout(1500)
         # 4. the log
-        await pg.evaluate("document.querySelector('.tabs [data-tab=log]').click()"); await pg.wait_for_timeout(1200)
+        if await pg.query_selector("#hlog"):   # v0.33: the old catch log (its list, patterns and CSV) is Log book's Patterns tab until those slices are built
+            await pg.evaluate("location.hash = 'log'"); await pg.wait_for_timeout(800)   # (Log book's own address: Home would first ask this new phone its harbor)
+            await pg.click(".hlogtabs [data-lt=patterns]"); await pg.wait_for_timeout(1200)
+        else: await pg.evaluate("document.querySelector('.tabs [data-tab=log]').click()"); await pg.wait_for_timeout(1200)
         out["stats"] = await pg.text_content("#logStats")
         out["app_vs_seen"] = await pg.evaluate("[...document.querySelectorAll('#logPatterns .patterns')].map(p => p.textContent.replace(/\\s+/g, ' ').trim()).filter(t => /app vs what you saw/.test(t))")
         out["list_lines"] = await pg.evaluate("[...document.querySelectorAll('#logList .le .t')].map(t => t.textContent.replace(/\\s+/g, ' ').trim())")

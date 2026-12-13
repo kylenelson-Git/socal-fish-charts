@@ -26,6 +26,8 @@ async def main():
             await pg.click('#portList button', timeout=10000); await pg.wait_for_timeout(300)
             for t, tabs in (('plan', ('today', 'spots')), ('log', ('marks', 'log')), ('groups', ())):
                 await pg.click(f'#tiles [data-go={t}]', timeout=10000); await pg.wait_for_timeout(300)
+                if t == 'log' and await pg.query_selector('#hlog:not([hidden])'):   # v0.33.0: Log book is a page; its My spots tab opens Mine, which has the Log tab
+                    await pg.click('#hlog [data-lt=spots]', timeout=10000); await pg.wait_for_timeout(300)
                 for tb in tabs:   # v0.31.0: Plan is a page with its own tabs (pages.js); a section in the panel has the panel's
                     onpage = await pg.query_selector(f'#hpage:not([hidden]) [data-pt={tb}]')
                     await pg.click(f'#hpage [data-pt={tb}]' if onpage else f'.tabs [data-tab={tb}]', timeout=10000); await pg.wait_for_timeout(300)

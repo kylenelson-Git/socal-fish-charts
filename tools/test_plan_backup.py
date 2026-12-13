@@ -115,9 +115,19 @@ async def run():
             t = await pg.text_content("#toast") or ""
             if "Time for a backup" in t: break
             await pg.wait_for_timeout(250)
-        await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(400)
-        out["nudge"] = [t, await pg.text_content("#bkLast")]
-        check("nudge_note_not_card", "Time for a backup" in t and await pg.is_hidden("#bkCard") and await pg.is_visible("#bkNow"), out["nudge"])
+        # v0.33: the user's way in is Log book (Home, then Log book): its page shows the reminder and Back up now under its Backup button;
+        # Mine (the page's My spots) still has its own Back up now. With the Log book page off (no #hlog), Mine is the Log book screen as before.
+        if await pg.query_selector("#hlog"):
+            if not await pg.is_visible("#hlog"):
+                if await pg.is_visible("#brandHome"): await pg.click("#brandHome"); await pg.wait_for_timeout(400)
+                await pg.click("#hbar [data-bar=log]"); await pg.wait_for_timeout(600)
+            page_ok = await pg.is_visible("#hlogBkNow") and "Time for a backup" in (await pg.text_content("#hlogDue") or "")
+            await pg.click(".hlogtabs [data-lt=spots]"); await pg.wait_for_timeout(600)
+        else:
+            page_ok = True
+            await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(400)
+        out["nudge"] = [t, await pg.text_content("#bkLast"), page_ok]
+        check("nudge_note_not_card", "Time for a backup" in t and await pg.is_hidden("#bkCard") and page_ok and await pg.is_visible("#bkNow"), out["nudge"])
         check("no_page_errors", not errs, errs[:3])
 
         # a computer: plain download

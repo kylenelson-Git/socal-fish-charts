@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.32.2';
+const VERSION = '0.33.1';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -17,8 +17,9 @@ const CFG = {
   homeSmart: { planOrder: true, chatFirst: true, tileNews: true },   // Plan in trip order with jump buttons; one tap to the chat when in one group; what the Groups and Plan tiles say. false = the plain way
   // the sections as their own pages in the Home look (spec: Section dashboards: the requirement; pages.js), each piece its own
   // switch (Bennett's rule): frame = the bottom bar on Home and the pages, and the map's Home button and chat bubble; plan = Plan
-  // as a page of cards; trip = the Trip plan tab as a page (needs plan). false = that piece exactly as in v0.29.1.
-  pages: { frame: true, plan: true, trip: true },
+  // as a page of cards; trip = the Trip plan tab as a page (needs plan); log = Log book as a page of recent catches (logpage.js, v0.33.0;
+  // needs frame). false = that piece exactly as before it.
+  pages: { frame: true, plan: true, trip: true, log: true },
   friends: true,                  // Friends (spec: Friends, Kyle Dec 12; friends.js): a buddy added once, a chat and sharing for two. false = no Friends anywhere;
                                   // a #friend= link gets a plain note, and friendships already on the phone stay stored, untouched
   anchorWatch: false,             // the anchor watch is built (v0.8.4) but on hold: a web page can't sound it with the phone locked. true brings it back
@@ -2088,7 +2089,8 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.32.2', ['🧭 Trip plan ranks the known grounds by the day: the water, a strong temperature break nearby, the forecast there and the run. The first one says why it’s first.', '🌡️ A temperature break counts by how strong it is, and more near a named bank. A weak break is no longer offered as a place to run to.', '🐟 Wahoo are in the Trip plan, for warm water or when the boats are catching them.', '🦑 One bait line: live squid when your harbor’s barge lists it, or charted structure on your run where mackerel often hold.']],
+  const NEWS = [['0.33.1', ['🧭 Trip plan keeps its known grounds in their listed order, and moves one only for a clear reason it states: water below the fish’s range, a forecast clearly rougher there, or a moderate or strong temperature break within 2 nm.', '🌡️ Temperature breaks show how strong they are, in °F a nm and a word (weak, moderate, strong). The one shown is the strongest near a named bank, and it never ranks above a known ground or a named spot in range.', '🐟 Wahoo are in the Trip plan, for warm water or when the boats are catching them.', '🦑 One bait line: live squid when your harbor’s barge lists it, or charted structure on your run where mackerel often hold.', '⚠️ A backup place inside a protected area now carries that area’s rule.']],
+    ['0.33.0', ['📒 Log book opens as its own page now, in the Plan look: your newest catches first, grouped by trip (a day at a spot), each trip with the water temperature, tide and moon saved that day.', '🔎 Search your catches by fish, spot, bait or notes, and filter by fish, spot, date, water temperature, tide (incoming, outgoing, or slack at the high or the low) or moon. It says how many catches match, and Clear all brings everything back.', '💾 The Backup button at the top takes you to Back up everything and Restore a backup. Patterns and My spots open where they were for now; their own pages come next.']],
     ['0.32.1', ['🧭 Trip plan now leads with known fishing grounds near your harbor. From Dana Point that is Box Canyon, Aliso pipe, Salt Creek, Yellowtail Kelp and San Mateo Point, each shown as a general area.', '🪸 Artificial reefs and bare temperature breaks are backups for yellowtail now, never the lead.', '📅 No more month rules: a fish is offered whenever the water and the counts fit, so yellowtail and white seabass can lead a December plan.', '🌡️ Yellowtail, tunas, dorado and white seabass are no longer marked down for water warmer than 72°F.']],
     ['0.32.0', ['🤝 Friends: add a fishing buddy once and talk and share with just them, no group needed. In Groups, tap Add a friend and send the link; they tap Accept. Scrambled on the phone like a code group.', '📨 Each friend has a chat (on the website), Share my location, and what they’ve sent you. Tap the water and Tell friends or groups sends a spot or hot bite to friends and groups in one go.', '👥 New group can invite your friends straight in: they get a Join button. Remove friend ends it on both phones.']], ['0.31.0', ['🧭 Plan opens as its own page now, in the Home look: a card for each part of the day (wind, waves and water, the 48-hour forecast, tides, current, live bait, fish counts, offline). Tap a card for its details.', '🗓️ Trip plan is a page of its own, with your plan at the top once you make one.', '⬇️ A bar along the bottom of Home and Plan takes you Home, to the map, Plan, Log book or Groups in one tap.', '🏠 On the map, the Home button says Home, and a chat bubble shows when your groups have new messages.', '🌊 Currents now refresh every hour.']], ['0.29.1', ['🔔 A notification tapped while Home is open now opens its chat or hot bite where you can see it, and the chat counts as read only once it shows. A shared link opened from a message has Home one step back.', '🌡️ Home’s picture says the same day for the temperatures as the top of the map (orange when they’re older than yesterday), and a scale on it shows what its colors span, fit the same way as the Temps map’s.', '💬 Settings › Code groups › Newest message on Home: turn off the message’s words on the Groups tile (it then says who and when only).', '🛟 If today’s data doesn’t load, Home says so and has Try again; the map still works.', '🧭 Plan has a Trip plan tab now: the planner moved there from Today.', '📱 On iPhones the strip under Home is dark now, not white.', '🦑 The bait report opens as a card you can read.', '🗓️ The trip planner states the conditions, with plain flags where they pass a limit.']],
     ['0.31.1', ['💬 With “Newest message on Home” or notification words off, a new message’s note says only “New message” and its group, never the words.', '⚠️ If Home can’t check or show the warnings, its chip says so and opens Plan: it never looks like no warning.', '🌡️ If Home’s temperature picture doesn’t load, it says so in place of an old picture.']],
@@ -4289,7 +4291,9 @@ function condRows(c) {
   if (!c.live) r.push(['Note', 'Logged later: water temp, current, waves and wind are only saved for catches logged within 6 hours.']);
   return r;
 }
-async function loadCatches() { try { catches = (await DB.all()).sort((a, b) => b.t.localeCompare(a.t)); } catch (e) { catches = []; } drawCatches(); renderLog(); planInit(); }   // the plan's fish list puts the fisherman's own fish first
+let logFailed = false; const logSubs = [];   // logFailed: the log couldn't be read (storage blocked); logSubs: the Log book page (logpage.js), told of every change
+async function loadCatches() { try { catches = (await DB.all()).sort((a, b) => b.t.localeCompare(a.t)); logFailed = false; } catch (e) { catches = []; logFailed = true; } drawCatches(); renderLog(); planInit();
+  for (const f of logSubs) try { f(); } catch (e) { console.error(e); } }   // the plan's fish list puts the fisherman's own fish first
 function drawCatches() {
   catchesL.clearLayers();
   for (const e of catches) {
@@ -7038,7 +7042,14 @@ if (typeof window.sfcHomeStart === 'function') try {
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, refreshData, fitRange, tempsDay, tempsLabel, lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
-    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; } });
+    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; },
+    // the Log book page (logpage.js, v0.33.0): the catch log read-only, and the app's own ways to log, edit, show and restore
+    log: { get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, get openEntry() { return openEntry; }, on: f => logSubs.push(f),
+      photo: id => DB.photo(id), condRows, tideWord, moonBucket, MOON_ICON, fmtStamp, logHere, gps: e => gps(L.latLng(e.lat, e.lon)),
+      edit: id => { const x = catches.find(c => c.id === id); if (x) openForm(L.latLng(x.lat, x.lon), 'edit', x); },
+      chart: id => { const x = catches.find(c => c.id === id); if (x) { map.setView([x.lat, x.lon], Math.max(map.getZoom(), 13)); sheet(false); } },
+      restore: () => pickFile('.json,application/json', restoreFile),
+      backupDue: () => bkDue(), lastBackup: () => agoTxt(store.get('lastBackup', 0)), backup: () => backupAll() } });
 } catch (e) { console.error(e); try { if (typeof window.sfcHomeOff === 'function') window.sfcHomeOff(); } catch (e2) { console.error(e2); } document.body.classList.remove('homeon'); delete document.body.dataset.sec; for (const el of document.body.children) el.inert = false; $('#home').hidden = $('#ports').hidden = true; window.sfcHome = null; }   // a mistake in Home: the app as it was (the map, the tab bar)
 else $('#home').hidden = true;   // home.js didn't load: the same
 // ---------- Friends (friends.js, v0.30): it gets exactly these pieces of the app; the app asks it things through friendsCall ----------
