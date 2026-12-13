@@ -11,12 +11,12 @@
 name: Daily data and deploy
 on:
   schedule:
-    # The data rebuilds once an hour. The timer fires twice an hour, at 17 and 47 minutes past, and the "fresh" job below
-    # rebuilds only when the live data is 45 minutes old or more (MAX_AGE_MIN, set once, in that job). The :17 firing finds the
-    # data about an hour old and rebuilds it. The :47 firing finds it about 30 minutes old and does nothing, unless the :17 firing
-    # was dropped or delayed (GitHub does that at busy times): then the data is about 90 minutes old and :47 is the second chance.
+    # The data rebuilds once an hour. The timer fires every 10 minutes (at 7, 17, 27, 37, 47 and 57 past), and the "fresh" job
+    # below rebuilds only when the live data is 45 minutes old or more (MAX_AGE_MIN, set once, in that job). Most firings find
+    # fresh data and stop within seconds. The extra firings are there because GitHub drops or delays timer runs at busy times:
+    # on Dec 12, 2026 it ran only three of this workflow's hourly firings in five hours, and the data sat for over two hours.
     # The landings' fish counts and the bait report keep a slower pace for now (at most one fetch every 2 hours; pipeline/throttle.py).
-    - cron: "17,47 * * * *"
+    - cron: "7,17,27,37,47,57 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -73,7 +73,9 @@ jobs:
     needs: fresh
     if: needs.fresh.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 60, not 30: a push run builds the data (up to about 17 minutes when NOAA is slow) and then runs the test gate (about 15
+    # minutes and growing). At 30 the Dec 12 push run for the hourly-data change was cut off inside the gate and never deployed.
+    timeout-minutes: 60
     outputs:
       pages: ${{ steps.pages.outputs.on }}
     steps:
