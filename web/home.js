@@ -260,7 +260,7 @@ window.sfcHomeStart = A => {
     if (icon) styleBtn.querySelector('svg').innerHTML = icon.innerHTML;
     styleBtn.setAttribute('aria-label', `Screen style: ${SDN[c]}${c === 'auto' ? `, ${SDN[now] || ''} now` : ''}. Change it`);
     for (const b of styleMenu.querySelectorAll('[data-sd-pick]')) b.setAttribute('aria-pressed', String(b.dataset.sdPick === c));
-    let words = 'Night after dark';   // what Auto means right now, in words, so nobody is surprised at dusk
+    let words = `Day until dark, then ${A.S && A.S.nightRed ? 'Night vision' : 'Night'}`;   // what Auto means right now, in words, so nobody is surprised at dusk
     try { const pl = sdPlan(Date.now(), true); if (pl.s[1]) words = `${SDN[pl.s[0]]} now, ${SDN[pl.s[1]]} ${pl.s[1] === 'day' ? 'at first light' : 'after dark'}`; } catch (e) { /* the plain words */ }
     const d = styleMenu.querySelector('[data-sd-pick="auto"] .hsmd'); if (d && d.textContent !== words) d.textContent = words;
   }

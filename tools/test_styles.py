@@ -137,10 +137,27 @@ async def main():
                   and rec["s"][1] == ("day" if want != "day" else ("nv" if red else "night")), rec)
             check(f"no_page_errors_auto_{name}", not errs, errs); await ctx.close()
         # Auto by day ignores the phone's dark mode (CFG.stylesAutoDay 'day'); 'phone' would follow it: one constant, both values tested
-        ctx, pg, errs = await page(state={"port": 2, "screen": "auto"}, scheme='dark')
-        check("auto_by_day_is_day_even_with_the_phone_in_dark_mode", await pg.evaluate(SD) == "day", await pg.evaluate(SD)); await ctx.close()
+        # Kyle, Dec 12: "Light by day, always". Auto by day is Day on Home, a page and the map's panels, even on a phone in dark mode;
+        # after dark Night on all three; Day, Bright sun and Night chosen by hand are as before. CFG.stylesAutoDay is the one constant.
+        LOOK = """(() => { const p = document.createElement('i'); p.style.background = 'var(--panel)'; document.body.appendChild(p); const panel = getComputedStyle(p).backgroundColor; p.remove();
+          const r = document.documentElement; return { sd: r.dataset.sd || null, cls: ['day', 'sun', 'night'].filter(c => r.classList.contains(c)), panel,
+            page: document.querySelector('#hpage') && !document.querySelector('#hpage').hidden ? getComputedStyle(document.querySelector('#hpage')).backgroundColor : null }; })()"""
+        for at, name, st, want in ((FIX, "auto_by_day", {"screen": "auto"}, ("day", ["day"], "rgb(255, 255, 255)")), (AFTER, "auto_after_dark", {"screen": "auto"}, ("night", ["night"], "rgb(15, 29, 46)")),
+                                   (FIX, "night_picked_by_hand", {"screen": "night"}, ("night", ["night"], "rgb(15, 29, 46)")), (FIX, "day_picked_by_hand", {"screen": "day"}, ("day", ["day"], "rgb(255, 255, 255)")),
+                                   (FIX, "bright_sun_picked_by_hand", {"screen": "sun"}, ("sun", ["sun"], "rgb(255, 255, 255)"))):
+            ctx, pg, errs = await page(state={"port": 2, **st}, scheme='dark', at=at)
+            h = await pg.evaluate(LOOK); await tap(pg, '#tiles [data-go=plan]', 700); pl = await pg.evaluate(LOOK)
+            await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(500); mp = await pg.evaluate(LOOK)
+            check(f"phone_in_dark_mode_{name}: home_the_page_and_the_maps_panels_agree", (h["sd"], h["cls"], h["panel"]) == want and pl["sd"] == want[0] and pl["page"] == TOK[want[0]]["page"]
+                  and (mp["sd"], mp["cls"], mp["panel"]) == want and not errs, {"home": h, "page": pl, "map": mp, "errs": errs})
+            await ctx.close()
         ctx, pg, errs = await page(state={"port": 2, "screen": "auto"}, scheme='dark', patch=[AUTO_PHONE])
-        check("with_stylesAutoDay_phone_auto_by_day_follows_the_phones_dark_mode", await pg.evaluate(SD) == "night" and not errs, [await pg.evaluate(SD), errs]); await ctx.close()
+        r = await pg.evaluate(LOOK)
+        check("with_stylesAutoDay_phone_auto_by_day_follows_the_phones_dark_mode_on_home_and_the_map", r["sd"] == "night" and r["cls"] == [] and r["panel"] == "rgb(15, 29, 46)" and not errs, [r, errs]); await ctx.close()
+        ctx, pg, errs = await page(state={"port": 2, "screen": "auto", "nightRed": True})
+        await pg.evaluate("document.querySelector('#screenMode [data-screen=auto]').click()"); await pg.wait_for_timeout(300)
+        t = await pg.evaluate("document.querySelector('#toast').textContent")
+        check("the_settings_toast_says_what_auto_does_day_until_dark_then_night_vision", "Day until dark, then Night vision" in t and "phone" not in t, t); await ctx.close()
 
         # ---- 3. first paint: only boot.js runs (every other script blocked); it reads what the app stored, with Night when there's nothing
         rec = {"s": ["day", "night", "day", "night"], "t": [int(BEFORE.timestamp() * 1000) + 40 * 60000, int(BEFORE.timestamp() * 1000) + 15 * 3600000, int(BEFORE.timestamp() * 1000) + 25 * 3600000]}
