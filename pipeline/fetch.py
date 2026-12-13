@@ -23,7 +23,10 @@ Usage: python3 fetch.py            (download)
        SFC_FORCE_OSTIA=1 python3 fetch.py (skip NOAA's blends and chlorophyll so the chart is built from OSTIA: a test)
 """
 import csv, datetime as dt, json, math, os, re, shutil, subprocess, sys, time, urllib.parse
-UA = "SCB/0.18 (+https://github.com/kylenelson-Git/socal-fish-charts)"   # v0.18.4: NOAA asks apps to say who is calling
+import polite
+UA = polite.UA   # Dec 13, 2026: the app, its public address and support@saltwaterdashboard.com (polite.py)
+T_START = time.monotonic()
+LIMIT_S = 900   # daily.yml: timeout 900 python3 fetch.py (the hard limit; the NDBC fallback ends before it)
 from big_cfg import LON0, LAT0, LON1, LAT1      # the chart box; every download below follows it
 
 SRV = {"cw": "https://coastwatch.noaa.gov/erddap", "pfeg": "https://coastwatch.pfeg.noaa.gov/erddap",
@@ -45,19 +48,23 @@ def east_of(start, step, edge):
     """The first point of the lattice start + k*step (k >= 0) at or east of edge."""
     return round(start + max(0, math.ceil(round((edge - start) / step, 6))) * step, 5)
 
+# Each dataset is asked only on the server that hosts it (Dec 13, 2026). coastwatch.pfeg.noaa.gov answers "unknown datasetID" for
+# Sentinel-3's SectorDI, and passes a request for ACSPO L3S's data through to coastwatch.noaa.gov (answering with that server's
+# answer, its 404 page included), so the pfeg addresses for coastwatch.noaa.gov's datasets are no longer asked. MUR, Aqua and the
+# buoys keep both of their servers (each lists them).
 # griddap: (out name, dataset id, servers, variables, time hour, days back, other dims [(hi, stride, lo) per lat; lon], has altitude)
 GRID = [
-    ("m_l3s", "noaacwLEOACSPOSSTL3SnrtCDaily", ["cw", "pfeg"], ["sea_surface_temperature", "quality_level"], "12:00:00", 6,
+    ("m_l3s", "noaacwLEOACSPOSSTL3SnrtCDaily", ["cw"], ["sea_surface_temperature", "quality_level"], "12:00:00", 6,
      (LAT1 + 0.01, 1, LAT0 - 0.01), (LON0 - 0.01, 1, LON1 + 0.01), False, True),
     ("m_mur", "jplMURSST41", ["pfeg", "upwell"], ["analysed_sst"], "09:00:00", 6,
      (LAT1, 2, LAT0), (LON0, 2, LON1), False, True),
-    ("m_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
+    ("m_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw"], ["chlor_a"], None, 16,
      (LAT1 - 0.00125, 8, LAT0 - 0.00125), (east_of(LON0 + 0.00125, 0.02, S3_WEST), 8, LON1 + 0.00125), True, False),
-    ("m_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
+    ("m_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw"], ["chlor_a"], None, 16,
      (LAT1 - 0.00125, 8, LAT0 - 0.00125), (east_of(LON0 + 0.00125, 0.02, S3_WEST), 8, LON1 + 0.00125), True, False),
-    ("olci_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
+    ("olci_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw"], ["chlor_a"], None, 16,
      (33.55875, 4, 32.99875), (-118.15125, 4, -117.25125), True, False),
-    ("olci_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw", "pfeg"], ["chlor_a"], None, 16,
+    ("olci_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw"], ["chlor_a"], None, 16,
      (33.55875, 4, 32.99875), (-118.15125, 4, -117.25125), True, False),
     # NOAA-20 and NOAA-21 VIIRS chlorophyll, early-afternoon passes (Sentinel-3 is mid-morning, often under the marine layer):
     # 750 m on a 0.0075-deg grid, sampled every third pixel (0.0225 deg). Optional: big_chl.py fills Sentinel-3's cloud gaps
@@ -132,6 +139,7 @@ def dataset_known(u):
     if key not in _known:
         p = subprocess.run(["curl", "-A", UA, "-sS", "-L", "--connect-timeout", "15", "-m", "30", "-o", os.devnull, "-w", "%{http_code}", f"{m.group(1)}/info/{m.group(2)}/index.csv"], capture_output=True, text=True)
         code = p.stdout.strip()[-3:]
+        polite.note(urllib.parse.urlsplit(m.group(1)).hostname, code in ("200", "404"), f"info page: HTTP {code}")
         _known[key] = True if code == "200" else False if code == "404" else None
     return _known[key]
 def unknown_answer(stderr, body, url=None):
@@ -159,6 +167,7 @@ def settle(name, report, status):
     feed's last good copy (kept as in/NAME.last) if there is one and it isn't too old. Never to another product."""
     st, r, last = status.setdefault(name, {}), report.get(name, {}), f"in/{name}.last"
     box = [LON0, LAT0, LON1, LAT1]   # a copy saved for another chart box (v0.18 widened it) can't stand in: it doesn't cover this one
+    if r.get("held"): return True   # SFC_POLITE_HOLDS=1: not downloaded this build; the copy and its status stand as they are
     if r.get("ok"):
         st.update(good=iso(), fails=0, unknownSince=None, box=box); st.pop("error", None)
         if os.path.exists(last): os.remove(last)
@@ -177,7 +186,19 @@ def settle(name, report, status):
     if os.path.exists(last) and (age is None or age > MAX_AGE_H.get(name, 72)): os.remove(last)   # too old to stand in
     return False
 
-def get(name, urls, report):
+def get(name, urls, report, known_gone=False):
+    """Downloads feed `name` from the first of `urls` that works. known_gone (Dec 13, 2026): NOAA said in an earlier build that it
+    doesn't recognize the dataset (status unknownSince). Then its info page is asked first, once per dataset and server this run
+    (dataset_known). Where that page answers 404, only the first data address on that server is asked (its info page and its data
+    can disagree: NOAA's server has listed a dataset late while serving it), not every address form; a page that is slow or
+    errors means "ask every form"; a server already skipped this run is skipped as before, without asking its info page."""
+    if known_gone:
+        urls, keep, firsts = list(urls), [], set()
+        for u in urls:
+            h = urllib.parse.urlsplit(u).hostname
+            if h in dead_hosts() or dataset_known(u) is not False: keep.append(u)
+            elif h not in firsts: firsts.add(h); keep.append(u)   # the info page says gone: its first data address only
+        urls = keep
     tmp = f"in/.{name}.part"; errs = []; t0 = dt.datetime.now().timestamp()
     for u in urls:
         host = urllib.parse.urlsplit(u).hostname
@@ -191,6 +212,7 @@ def get(name, urls, report):
             if os.path.exists(tmp): os.remove(tmp)
             p = subprocess.run(["curl", "-A", UA, "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
                                 "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
+            polite.note(host, p.returncode == 0, (p.stderr.strip().splitlines() or [""])[-1][-160:])
             if p.returncode not in DROPPED or attempt == 2 or left < 40: break
             print(f"     {name}: connection dropped (curl {p.returncode}), trying again"); time.sleep(3)
         if p.returncode != 0:
@@ -211,6 +233,53 @@ def get(name, urls, report):
     report[name] = {"ok": False, "errors": errs[-4:], "unknown": bool(answered) and all(e["unknown"] for e in answered)}
     print(f"FAIL {name}{' (NOAA does not recognize the dataset)' if report[name]['unknown'] else ''}: {json.dumps(errs[-2:])[:900]}")
     return False
+
+# fetch.py runs under a hard limit (LIMIT_S, daily.yml). After the NDBC buoy fallback it still settles every feed (falling back to
+# last good copies), writes the status, runs GOES and writes the report; killed before the end, the whole chart build is lost.
+# Measured Dec 13, 2026 (sandbox, real file sizes, every feed on its last good copy): the settling and writing take at most 2.8 s;
+# the writing after GOES well under 0.1 s.
+NDBC_MARGIN_S = 10   # the NDBC fallback ends this long before the hard limit (the 2.8 s measured, with room for a slower runner)
+GOES_END_S = 3       # GOES ends this long before the hard limit (its own files and the report after it)
+elapsed_s = lambda: time.monotonic() - T_START
+
+def ndbc_limit(elapsed=None):
+    """Seconds the NDBC buoy fallback may run (E): until NDBC_MARGIN_S before the hard limit. A fallback stopped there would have
+    left main no time to settle the feeds before the same limit killed the build. Main's pace is kept (6 files at a time, 90 s
+    each: ndbc.py)."""
+    elapsed = elapsed_s() if elapsed is None else elapsed
+    return max(0.0, LIMIT_S - NDBC_MARGIN_S - elapsed)
+
+def goes_budget(elapsed=None):
+    """GOES's budget after the fallback (E): its own BUDGET_S, or what is left before the hard limit less GOES_END_S if that is
+    less. On main GOES always had BUDGET_S: after a late fallback the build could be killed in GOES and lost. GOES stops earlier
+    only where main would have been killed, or within the last GOES_END_S; it skips a day when under 15 s are left (goes.py)."""
+    import goes
+    elapsed = elapsed_s() if elapsed is None else elapsed
+    return int(max(0, min(goes.BUDGET_S, LIMIT_S - GOES_END_S - elapsed)))
+
+# ---------- optional, off by default: SFC_POLITE_HOLDS=1 (polite.py) ----------
+def newest_times():
+    """{datasetID: newest time}: one allDatasets request per host that has a once-a-day map (holds on only)."""
+    out = {}
+    for host in sorted({h for _, h, _ in polite.HOLD_REFRESH_MIN.values()}):
+        out.update(polite.newest(host, [ds for ds, h, _ in polite.HOLD_REFRESH_MIN.values() if h == host]))
+    return out
+
+def hold(name, news, status, report):
+    """True when feed `name` isn't downloaded this build (holds on, polite.hold_why) and its copy from the last run stands, as it
+    is, not marked stale. False (download as usual) whenever that copy can't stand: missing, unreadable, for another chart box,
+    or the last try failed. The time of the copy's download is status' `good`, so no other state is kept."""
+    if not polite.holds_on() or name not in polite.HOLD_REFRESH_MIN: return False
+    last, st = f"in/{name}.last", status.get(name) or {}
+    if not os.path.exists(last) or st.get("box") != [LON0, LAT0, LON1, LAT1] or not st.get("good") or st.get("fails"): return False
+    ok, info = check(name, last)
+    if not ok: return False
+    age = hours_since(st["good"])
+    why = polite.hold_why(name, news.get(polite.HOLD_REFRESH_MIN[name][0]), info["last"], None if age is None else age * 60)
+    if not why: return False
+    os.replace(last, f"in/{name}.csv")
+    report[name] = {"ok": True, "held": True, "url": "kept: " + why, **info}
+    print(f"KEPT {name}: {why}"); return True
 
 CM_VERSION = "2.5.0"   # Copernicus Marine Toolbox
 def ostia(report, name="m_mur"):
@@ -256,15 +325,18 @@ def main():
             print(name, report[name])
     else:
         force = os.environ.get("SFC_FORCE_OSTIA") == "1"   # a manual test: build a chart from OSTIA
+        if polite.holds_warning(): print(polite.holds_warning())
+        news = newest_times() if polite.holds_on() and not force else {}   # (off by default: no listing request)
         for g in GRID:
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
             if force and g[0] != "m_l3s": continue            # test: no NOAA blend or chlorophyll, so OSTIA fills in
-            get(g[0], grid_urls(*g[1:]), report)
+            if news and hold(g[0], news, status, report): continue
+            get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")))
         if force: ostia(report)   # only the Copernicus test build: the daily chart never swaps one product for another
         if not get("m_buoy", buoy_urls(), report):
             try:   # ERDDAP refused: read the same buoys straight from NDBC
                 import ndbc
-                open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], LON0, LON1, LAT0, LAT1, 8))
+                open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], LON0, LON1, LAT0, LAT1, 8, limit=ndbc_limit()))
                 ok, info = check("m_buoy", "in/.m_buoy.part")
                 if ok: os.replace("in/.m_buoy.part", "in/m_buoy.csv"); report["m_buoy"] = {"ok": True, "url": "NDBC direct", **info}; print(f"OK   m_buoy (NDBC direct): {info}")
                 else: print(f"FAIL m_buoy (NDBC direct): {info}")
@@ -274,7 +346,7 @@ def main():
         json.dump(status, open(STATUS, "w"), indent=1)
         try:   # GOES-West's hourly looks for big_model.py's cloud-gap fill (goes.py, Dec 11, 2026): an extra, never fails the build
             import goes
-            report["goes"] = goes.fetch_days(dead=dead_hosts(), budget=goes.BUDGET_S)
+            report["goes"] = goes.fetch_days(dead=dead_hosts(), budget=goes_budget())
         except Exception as e:  # noqa: BLE001
             report["goes"] = {"error": str(e)[-300:]}; print(f"FAIL goes: {e}")
     chl = all(report.get(k, {}).get("ok") for k in ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B"))

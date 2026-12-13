@@ -10,6 +10,7 @@ Usage: python3 static_layers.py          (all four files)
        python3 static_layers.py pipes    (only pipes.json)
 """
 import datetime as dt, json, math, os, sys, urllib.parse, urllib.request
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 
 BOX = (-120.8, 30.2, -115.7, 34.6)        # lon0, lat0, lon1, lat1: the chart since v0.18, Point Conception and San Miguel
                                           # (it was 119.8 W, 33.9 N; NOAA charts and CDFW stop at the border)

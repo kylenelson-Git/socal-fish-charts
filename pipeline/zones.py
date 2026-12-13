@@ -6,6 +6,7 @@ nautical mile, which is finer than anyone can place a boat against a forecast zo
 the same way as the reserves in mpa.json, so the app's own point-in-shape test reads them.
 """
 import json, sys, datetime, urllib.request
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 ZONES = ['PZZ740', 'PZZ745', 'PZZ655', 'PZZ676', 'PZZ650', 'PZZ673']   # the keys of MZ in web/app.js
 TOL = 0.004   # degrees: about 0.24 nm
 def thin(ring, tol):   # Douglas-Peucker, kept simple: the rings are a few thousand points
