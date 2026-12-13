@@ -246,12 +246,14 @@ check('the pinned data holds every file the app reads (the committed ones and th
 import re
 wf = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
 crons = re.findall(r'^\s*-\s*cron:\s*"([^"]+)"', wf, re.M)
-check('daily.yml: the timer fires twice an hour, at :17 and :47 (and only that timer)', crons == ['17,47 * * * *'], crons)
+check('daily.yml: the timer fires every 10 minutes, so a dropped firing costs minutes, not an hour (and only that timer)', crons == ['7,17,27,37,47,57 * * * *'], crons)
 ages = re.findall(r'MAX_AGE_MIN:\s*"?(\d+)"?', wf)
 check('daily.yml: the age rule is one number, 45 minutes, set once and used by the check', ages == ['45'] and wf.count('"$age" -ge "$MAX_AGE_MIN"') == 1, ages)
 check('daily.yml: no 100-minute rule is left in the check or in the comments', '-ge 100' not in wf and not re.search(r'\b100 minutes', wf), '')
+limits = re.findall(r"if: needs\.fresh\.outputs\.go == 'true'\n\s*runs-on: [^\n]+\n(?:\s*#[^\n]*\n)*\s*timeout-minutes:\s*(\d+)", wf)
+check('daily.yml: the build job has 60 minutes, enough for a slow data build plus the test gate (30 cut a push run off on Dec 12)', limits == ['60'], limits)
 timer_comment = wf[wf.index('on:'):wf.index('cron:')]
-check('daily.yml: the timer comment says why twice an hour and mentions 45 minutes', '45 minutes' in timer_comment and 'twice' in timer_comment, timer_comment)
+check('daily.yml: the timer comment says why every 10 minutes (GitHub drops timer runs) and mentions 45 minutes', '45 minutes' in timer_comment and 'every 10 minutes' in timer_comment and 'drops' in timer_comment, timer_comment)
 
 for d in made:
     shutil.rmtree(d, ignore_errors=True)
