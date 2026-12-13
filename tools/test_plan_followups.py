@@ -1,8 +1,8 @@
 """Trip plan follow-ups (the spec section "Trip plan follow-ups: ranked grounds, break strength, wahoo, a bait line"; the owner's decisions of Dec 12, 2026).
 What this file holds the planner to, on the pinned data with the clock fixed:
   1. the known grounds for a fish from a harbor start in the owner's order (pipeline/known_grounds.json); the day moves one only for a clear reason, and says so:
-     down when its water is under the fish's low end, or its forecast is 5 kn windier or 1 ft rougher than the calmest of the others; up when a break the map
-     draws is within 2 nm of it. The run never reorders them, so the range setting never flips the lead. CFG.rankGrounds = false: his order, as in v0.32.1.
+     down when its water is under the fish's low end, or its forecast is 5 kn windier or 1 ft rougher than the calmest of the others; up when a moderate or
+     strong break is within 2 nm of it (a weak one is said as a fact and moves nothing). The run never reorders them, so the range setting never flips the lead. CFG.rankGrounds = false: his order, as in v0.32.1.
      A ground inside a protected area carries the area's rule line wherever the plan names it as a place;
   2. every temperature break the map draws counts (the pipeline draws from 0.22°F a nm); its strength is read off the app's map (°F a nm at its sharpest,
      smoothed as the pipeline smooths) and said in a number and a word (weak, moderate, strong). The break shown is the strongest near a named bank, else the
@@ -42,6 +42,9 @@ TOWARD = ('Coronado Escarpment', 'Coronado Canyon', 'Coronado Islands (Islas Cor
 NEAR302 = dict(lon=-117.56, lat0=32.29, lat1=32.47, dT=2.0, w=0.12)   # passes 1.5 nm east of The 302 and about 0.3 nm from The 371
 FARNW = dict(lon=-117.70, lat0=33.08, lat1=33.17, dT=2.0, w=0.12)     # the stretch v0.32.1 led with, 31 nm NW of Mission Bay, made strong; no bank within 3 nm
 EASTSMP = dict(lon=-117.583, lat0=33.365, lat1=33.395, dT=2.0, w=0.08)   # 1 nm east of San Mateo Point
+FLATSMP = (33.30, 33.46, -117.70, -117.50)   # level water around San Mateo Point, so a drawn step's strength is the step alone
+WEAKSMP = dict(EASTSMP, dT=0.3, flat=FLATSMP)   # about 0.19°F a nm on the app's map: weak
+MODSMP = dict(EASTSMP, dT=0.6, flat=FLATSMP)    # about 0.37°F a nm: moderate
 FARSMP = dict(lon=-117.555, lat0=33.365, lat1=33.395, dT=2.0, w=0.08)    # 2.4 nm east of it: too far to move it
 OFFMB = dict(lon=-117.432, lat0=32.735, lat1=32.765, dT=2.0, w=0.08)     # 9.7 nm west of Mission Bay, 8.5 nm off the mainland, in 1,400 ft, with no named place inside 10 nm
 BANNED = [r"no[- ]?go", r"go for it", r"\bsafe\b", r"\bunsafe\b", r"should go", r"don['’]t go", r"\bgo\b", r"\bAI\b"]
@@ -62,6 +65,10 @@ def sw(name): return (rf"{name}:\s*(?:true|!0)", f"{name}:false")   # a switch a
 def add_breaks(j, specs):   # the pinned map with strong breaks drawn in: each a line in "brk", and the temperature grid stepped across it
     g = j['grid']; key = 'temp15' if j.get('temp15') else 'temp'; t, b = j[key].split(':', 1); u = bytearray(base64.b64decode(b)); step = 15 if t == 't15' else 10
     for s in specs:
+        if s.get('flat'):   # level the water in a box first (its mean), so the break's strength is the step drawn and nothing else
+            la0, la1, lo0, lo1 = s['flat']; cells = [iy * g['nx'] + ix for iy in range(g['ny']) if la0 <= g['lat0'] + iy * g['res'] <= la1 for ix in range(g['nx']) if lo0 <= g['lon0'] + ix * g['res'] <= lo1 and u[iy * g['nx'] + ix] != 255]
+            m = round(sum(u[c] for c in cells) / len(cells))
+            for c in cells: u[c] = m
         for iy in range(g['ny']):
             la = g['lat0'] + iy * g['res']
             if not (s['lat0'] - .03 <= la <= s['lat1'] + .03): continue
@@ -157,6 +164,13 @@ async def main():
         check("a_break_1_nm_from_san_mateo_point_moves_it_up_to_first", kn(Pb) == ['San Mateo Point'] + [n for n in GN if n != 'San Mateo Point'], kn(Pb))
         check("and_says_where_the_break_is_and_how_strong", any(re.fullmatch(r"moved up: a strong break 1\.\d nm E(NE|SE)?", w) for w in bw) and bw[:2] and bw[1].startswith('moved up'), bw)
         kf = await page(known=K5, clear_brk=True, brks=[FARSMP]); Pf, _ = await plan(kf); await done(kf)
+        kwk = await page(known=K5, clear_brk=True, brks=[WEAKSMP]); Pwk, _ = await plan(kwk); await done(kwk)
+        ww = why_of(Pwk, 'San Mateo Point')
+        check("a_weak_break_1_nm_from_san_mateo_point_moves_nothing", kn(Pwk) == GN and not moved(Pwk), (kn(Pwk), moved(Pwk), ww))
+        check("and_is_still_said_as_a_fact_in_its_line", any(re.fullmatch(r"1\.\d nm from a weak temperature break", w) for w in ww), ww)
+        kmd = await page(known=K5, clear_brk=True, brks=[MODSMP]); Pmd, _ = await plan(kmd); await done(kmd)
+        mw = why_of(Pmd, 'San Mateo Point')
+        check("a_moderate_break_1_nm_from_san_mateo_point_moves_it_up_to_first", kn(Pmd) == ['San Mateo Point'] + [n for n in GN if n != 'San Mateo Point'] and any(re.fullmatch(r"moved up: a moderate break 1\.\d nm E(NE|SE)?", w) for w in mw), (kn(Pmd), mw))
         check("a_break_2_4_nm_away_moves_nothing", kn(Pf) == GN and not moved(Pf), (kn(Pf), moved(Pf)))
         twin = [dict(K5[1], n='Ground A'), dict(K5[1], n='Ground B')]
         ta = await page(known=twin, clear_brk=True); Pa, _ = await plan(ta); tb = await page(known=twin[::-1], clear_brk=True); Pb2, _ = await plan(tb); await done(ta, tb)
@@ -175,6 +189,7 @@ async def main():
             Q, _ = await plan(pd, rng=rng); pin[rng] = Q
             L0 = lead(Q); mv = [w for w in (L0 or {}).get('why', []) if w.startswith('moved up')]
             check(f"pinned_day_dana_point_yellowtail_{rng}_nm_leads_with_box_canyon_unless_a_clear_reason_moved_another_up", L0 and (L0['n'] == 'Box Canyon' or mv), (names(Q), L0 and L0['why']))
+        check("pinned_day_no_ground_moves_up_for_a_weak_break", all(not re.match(r"moved up: a weak", w) for q in pin.values() for s in (q or {}).get('all', []) for w in s['why']), {r: moved(q) for r, q in pin.items()})
         check("pinned_day_15_and_25_nm_lead_alike", lead(pin['15']) and lead(pin['25']) and lead(pin['15'])['n'] == lead(pin['25'])['n'], (names(pin['15']), names(pin['25'])))
         print('PINNED-DAY DANA POINT', json.dumps({r: [(s['n'], [w for w in s['why'] if w.startswith('moved')]) for s in (q or {}).get('all', []) if s['known']] for r, q in pin.items()}), flush=True)
 
