@@ -257,6 +257,8 @@ async def main():
         check("coming_back_lands_on_catches_again", s["page"] and s["tabs"] == ["catches"], s)
         await tap(pg, '.hlogtabs [data-lt=spots]', 900); s = await st(pg)
         check("my_spots_opens_mine_with_spot_match_for_now", s["panel"] == ["p-marks"] and s["sheet"] == "full" and not s["page"], s)
+        await tap(pg, '.tabs [data-tab=log]', 700); s1 = await st(pg); await tap(pg, '.tabs [data-tab=marks]', 700); s2 = await st(pg)
+        check("in_that_panel_its_own_log_and_mine_tabs_switch_it_as_before", s1["panel"] == ["p-log"] and s2["panel"] == ["p-marks"] and s2["sheet"] == "full" and not (await pg.evaluate("!document.querySelector('#hlog').hidden")), [s1, s2])
         marks = [f"{e['lat']:.3f}" for e in SEASON] + [f"{e['lat']:.2f}" for e in SEASON] + [n for n, _, _ in SPOTS] + [n.replace(" ", "%20") for n, _, _ in SPOTS]
         leaked = [u for u in outside if any(m in u for m in marks)]
         check("nothing_about_a_catch_or_a_spot_leaves_the_phone", not leaked, {"leaked": leaked, "outside_hosts": sorted({u.split('/')[2] for u in outside})})

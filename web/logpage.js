@@ -275,7 +275,8 @@ window.sfcLogPage = (A, H, K) => {
     K.undo.push(() => { if (window.sfcHome !== hook && window.sfcHome) window.sfcHome = hook; }); }
   // ---------- showing (pages.js asks, inside home.js's router) ----------
   function show(sub, from) {
-    const w = want || (from !== 'log' && asked === 'marks' ? 'spots' : null) || (from === 'settings' ? lastPanel : null); want = null; asked = null;   // (back from Settings: where it was opened)
+    const inPanel = mode === 'panel' && from === 'log' && asked;   // the old panel's own Mine and Log tabs keep it, as before
+    const w = want || (inPanel ? (asked === 'marks' ? 'spots' : 'patterns') : null) || (from !== 'log' && asked === 'marks' ? 'spots' : null) || (from === 'settings' ? lastPanel : null); want = null; asked = null;   // (back from Settings: where it was opened)
     if (w === 'patterns' || w === 'spots') {
       lastPanel = w;   // the old panel over the map, as Plan's Spots
       el.hidden = true; K.setUnder(false); K.showBar(false); mode = 'panel'; setSheet('full');
