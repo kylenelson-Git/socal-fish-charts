@@ -364,7 +364,7 @@ Builds run about hourly (a 10-minute timer, a build when the live data is over 4
 
 | Feed | Host and dataset id | Provider publishes | We asked (before Dec 13) | We ask now | Oldest copy used | Fallback | License / reuse |
 |---|---|---|---|---|---|---|---|
-| Sharp temperature (ACSPO L3S-LEO, NOAA) | coastwatch.noaa.gov `noaacwLEOACSPOSSTL3SnrtCDaily` | one map a day (time axis 12:00Z daily; newest Dec 11 on Dec 13) | every build, cw then pfeg (pfeg only redirects; its own copy stopped Dec 5) | every build: "new?" look; download when newer or 6 h old; cw only | 72 h | last good copy | GHRSST: free and open |
+| Sharp temperature (ACSPO L3S-LEO, NOAA) | coastwatch.noaa.gov `noaacwLEOACSPOSSTL3SnrtCDaily` | one map a day (time axis 12:00Z daily; newest Dec 11 on Dec 13) | every build, cw then pfeg (pfeg only redirects; its own copy stopped Dec 5) | every build: "new?" look; download when newer or 3 h old; cw only | 72 h | last good copy | GHRSST: free and open |
 | Blend (NASA JPL MUR) | coastwatch.pfeg `jplMURSST41`, then upwell | one map a day (09:00Z) | every build | "new?" look; download when newer or 12 h old | 72 h | last good copy (never another product) | JPL PO.DAAC: free, redistribution allowed |
 | Water color, Sentinel-3A/3B OLCI (EUMETSAT via NOAA) | coastwatch.noaa.gov `noaacwS3AOLCIchlaSectorDIDaily`, `noaacwS3BOLCIchlaSectorDIDaily` (two boxes each) | one pass a day each | every build, cw then pfeg (pfeg: "unknown datasetID") | "new?" look; download when newer or 6 h old; cw only | 72 h | last good copy | "Contains modified Copernicus Sentinel data" |
 | Water color gap fill, NOAA-20/21 VIIRS | coastwatch.noaa.gov `noaacwN20VIIRSchlaSectorUSDaily`, `noaacwN21VIIRSchlaSectorUSDaily` | one pass a day each (stalled at Dec 5) | every build | "new?" look; newer or 6 h | 72 h | last good copy | NOAA: free use and redistribution |
@@ -411,18 +411,31 @@ scripts their own pools): taking turns there made wind.py about 4 times slower i
 slow day, and nothing on those services asks for it. The lighter route for WCOFS and NDFD is NOAA's Open Data buckets on AWS,
 built for bulk reads (a separate change).
 
-What the providers ask of automated users, and how the build meets it. Each page was opened on Dec 13, 2026 with a page-reading
-tool that serves a cached copy (the NWS copy dated Dec 12 23:55Z, ERDDAP's Dec 13 01:14Z, the others undated), and only its first
-100,000 characters for ERDDAP's long page. Words in quotes were returned as the page's own; the rest is marked paraphrased.
-Nothing here is from memory; a rule not found on the page is said so.
+What the providers say, and how the build meets it. Each page was opened on Dec 13, 2026 with a page-reading tool that serves a
+cached copy (the NWS copy dated Dec 12 23:55Z, ERDDAP's Dec 13 01:14Z, the others undated), and only its first 100,000 of
+152,706 characters for ERDDAP's long page. Words in quotes were returned as the page's own; the rest is marked paraphrased.
+Nothing here is from memory. Where a page is about another service than the one we call, applying it is our inference, and is
+marked so.
 
 | Provider | Their words | How we meet it |
 |---|---|---|
-| ERDDAP ([admin documentation](https://erddap.github.io/docs/server-admin/additional-information)) | to an admin whose server is swamped by one script: ask the user to "just make one request at a time" and to put "a small pause (2 seconds?)" between requests; a blacklisted address gets HTTP 403 with "Your IP address is on this ERDDAP's request blacklist." No rate limit found | one at a time per host, a 2 s pause, and one skipped build after a build of refusals |
-| CoastWatch ERDDAP ([information page](https://coastwatch.pfeg.noaa.gov/erddap/information.html)) | about RSS clients checking for changes: "every minute (don't do it!)", which "would just lead to lots of unnecessary requests to the ERDDAP server". No rate limit found | one "anything new?" look per host per build, at most hourly |
-| NWS API ([documentation](https://www.weather.gov/documentation/services-web-api)) | paraphrased: a User-Agent is required to identify the application, and a website or email in it lets them reach you; "The rate limit is not public information."; after a rate-limit error, a retry works "within 5 seconds" | the build's user agent names the app and support@saltwaterdashboard.com; one request at a time. The phones' browser calls can't set it (see the spec) |
-| CO-OPS ([data API](https://tidesandcurrents.noaa.gov/api/)) | `application` "provides an 'identifier' in automated activity / error logs"; no rate limit found | the build's requests carry the user agent; the app still sends `application=SoCalFishCharts` (a web change) |
-| NDBC ([realtime access](https://www.ndbc.noaa.gov/faq/rt_data_access.shtml)) | "We ask that you limit your retrievals to a minimal level."; "most of the data is available by 25 minutes after the hour" | buoy files only as ERDDAP's fallback, one at a time |
+| ERDDAP ([admin documentation](https://erddap.github.io/docs/server-admin/additional-information)) | advice to server admins, not a rule for users: when one script swamps a server, ask its user to "just make one request at a time" and to put "a small pause (2 seconds?)" between requests; a blacklisted address gets HTTP 403 with "Your IP address is on this ERDDAP's request blacklist." No rate limit in the 100,000 of 152,706 characters read (the rest: Not verified) | applied to our own scripts by inference: one at a time per ERDDAP host, a 2 s pause, and one skipped build after a build of refusals |
+| CoastWatch ERDDAP ([information page](https://coastwatch.pfeg.noaa.gov/erddap/information.html)) | about RSS clients checking for changes: "every minute (don't do it!)", which "would just lead to lots of unnecessary requests to the ERDDAP server". No rate limit found | one "anything new?" look per host per build (applying RSS advice to it is our inference) |
+| NWS API ([documentation](https://www.weather.gov/documentation/services-web-api)) | a page about api.weather.gov (zones.py and the phones' forecasts). Paraphrased by the tool, so Not verified word for word: a User-Agent is required to identify the application, and a website or email in it lets them reach you. Quoted: "The rate limit is not public information."; after a rate-limit error a retry works "within 5 seconds" | api.weather.gov: the build's user agent names the app and support@saltwaterdashboard.com. digital.weather.gov (wind.py's NDFD service) is a different service whose own page was not read: sending it the same user agent is our inference, and any rate rule for it is Not verified; it keeps main's 4 at a time |
+| CO-OPS ([data API](https://tidesandcurrents.noaa.gov/api/)) | a page about the tides and currents data API (the phones' tide calls): `application` "provides an 'identifier' in automated activity / error logs"; no rate limit found | the phones still send `application=SoCalFishCharts` (a web change). opendap.co-ops.nos.noaa.gov (model_*.py's WCOFS files) is a different service whose own page was not read: Not verified; it keeps main's pace, with our user agent |
+| NDBC ([realtime access](https://www.ndbc.noaa.gov/faq/rt_data_access.shtml)) | "We ask that you limit your retrievals to a minimal level."; "most of the data is available by 25 minutes after the hour" | buoy files only as ERDDAP's fallback, 2 at a time with a total time limit |
+
+Trade-offs, in plain words, for the owner:
+- A day NOAA re-posts with more passes under the same date reaches the app up to 3 hours later than on main for the sharp
+  temperature map, up to 6 hours for the water color maps, and up to 12 for MUR (main downloaded every build). A newly posted
+  day is not delayed: the "anything new?" look sees it on the next build. The 3 hours for the sharp map cost about 3 requests a
+  day to coastwatch.noaa.gov (49 to 52, at the counted 23.3 builds a day).
+- A build that starts within 40 minutes of the last download of a feed (a push or a manual run soon after another build) keeps
+  the previous copies instead of asking again. On main it asked. Buoys can therefore be up to 40 minutes older on such a build.
+- After a build in which a host refused every request, the next build skips that host (its feeds keep their copies), and the one
+  after asks again. On main the next build would have asked.
+- The wind map's "note" for a partial grid is written into wind.json, but the app does not show it yet (a web change).
+- `SFC_POLITE: "0"` in daily.yml undoes all of the above at once.
 
 Not verified: the "Provider publishes" column above (taken from each dataset's metadata by an earlier session, not re-read for
 this change), the licence column, and the 188 s / 15 s / 38 s timings (measured by an earlier session from outside GitHub).

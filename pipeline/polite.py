@@ -33,7 +33,7 @@ refusal = lambda code: code in (403, 429) or (isinstance(code, int) and 500 <= c
 # reaches the app within 6 hours. 12 h for MUR, a blend made once a day.
 # Publishing cadence, from each dataset's ERDDAP metadata (time_coverage_resolution / its own summary), is in README's table.
 FEEDS = {
-    "m_l3s":    {"ds": "noaacwLEOACSPOSSTL3SnrtCDaily",   "hosts": [CW],           "every": 40, "refresh": 360},
+    "m_l3s":    {"ds": "noaacwLEOACSPOSSTL3SnrtCDaily",   "hosts": [CW],           "every": 40, "refresh": 180},   # the sharp map: 3 h (second review)
     "m_mur":    {"ds": "jplMURSST41",                     "hosts": [PFEG, UPWELL], "every": 40, "refresh": 720},
     "m_S3A":    {"ds": "noaacwS3AOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 360},
     "m_S3B":    {"ds": "noaacwS3BOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 360},

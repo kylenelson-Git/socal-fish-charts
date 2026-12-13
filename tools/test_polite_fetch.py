@@ -407,8 +407,8 @@ for k in range(1, 14):
     rk, _, _, _ = build(t14 + dt.timedelta(hours=k))
     for n in polite.FEEDS:
         if n != 'm_buoy' and not rk[n].get('held') and n not in again: again[n] = k
-want = {n: (12 if n == 'm_mur' else 6) for n in polite.FEEDS if n != 'm_buoy'}
-check('safety refresh: with nothing new on the server, the water color and sharp maps come again at 6 h, MUR at 12 h, not before',
+want = {n: (12 if n == 'm_mur' else 3 if n == 'm_l3s' else 6) for n in polite.FEEDS if n != 'm_buoy'}   # the sharp map: 3 h (second review, item 10)
+check('safety refresh: with nothing new on the server, the sharp map comes again at 3 h, water color at 6 h, MUR at 12 h, not before',
       again == want, (again, want))
 
 # ---- 15. finding 6: the servers' real answers. allDatasets answers recorded Dec 13, 2026 at 08:12Z, one request per host
@@ -728,6 +728,18 @@ check('... a host on a rest is not skipped', 'resting' not in o1[3], o1[3][:300]
 check('... the user agent and the counting stay', all('support@saltwaterdashboard.com' in a[a.index('-A') + 1] for _, _, a in o2[1] if a[0] == 'curl')
       and 'NOAA requests this build: coastwatch.noaa.gov 7' in o2[3], o2[3][-300:])
 check('daily.yml sets SFC_POLITE for the build (the off switch is one line)', _re.search(r'\n\s+SFC_POLITE: "1"', open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()))
+
+# ---- 25. second review, items 9 and 10: the contract marks what is inference, and says the trade-offs in plain words
+contract = open(os.path.join(ROOT, 'README.md')).read().split('## NOAA requests: the contract')[1].split('\n## ')[0]
+flat = ' '.join(contract.split())
+check('the NWS page is marked as applied to digital.weather.gov by inference, and the CO-OPS page to the OPeNDAP server',
+      'api.weather.gov' in flat and 'inference' in flat and 'opendap.co-ops' in flat and flat.count('Not verified') >= 3)
+check('... ERDDAP\'s "no rate limit" covers only the part read', 'in the 100,000 of 152,706 characters read' in flat)
+check('the owner\'s trade-offs: re-posted days 3 h (sharp map) / 6 h / 12 h (MUR) later than main, builds within 40 minutes keep the copies, '
+      'the wind note is not shown yet', all(x in flat for x in ('up to 3 hours later than on main', '6 hours', '12 for MUR', 'within 40 minutes',
+      'does not show it yet')))
+src = open(os.path.join(ROOT, 'pipeline', 'polite.py')).read()
+check('polite.py says ERDDAP\'s one-at-a-time is advice to admins, applied by inference', 'advice to' in src and 'inference' in src)
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)
