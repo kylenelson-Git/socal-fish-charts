@@ -44,7 +44,9 @@
     "test_plan_grounds.py",
     "test_logbook.py",
     "test_plan_words.py",
-    "test_friends.py"
+    "test_friends.py",
+    "test_blend_fallback.py",
+    "test_blend_fallback_app.py"
   ],
   "server": [
    "test_crew_server.mjs"
@@ -112,7 +114,8 @@
   "test_views.py": "none",
   "test_outage.py": "none",
   "rock_test.py": "none",
-  "upwelling_test.py": "none"
+  "upwelling_test.py": "none",
+  "test_blend_fallback.py": "none"
  },
- "timeouts": {}
+ "timeouts": {"test_blend_fallback.py": 600}
 }

@@ -1,0 +1,221 @@
+"""A chart without NOAA's sharp map (SFC_BLEND_FALLBACK, Dec 13, 2026; the requirement: plans/status/outage-fallback-requirement.md).
+No network: fetch.py's downloads are faked, and the map builds run the real pipeline scripts on made-up inputs (a blend, a sharp
+map with a front the blend smooths over, and 12 buoys that read the sharp water), in a throwaway folder.
+
+  1  fetch.py decides, per build, from what downloaded and the existing last-good-copy rule (72 h for the sharp map):
+       a young copy (10 h): used, as today, no fallback; past 72 h with the blend and buoys good: exit 0 and "blend_only" with
+       the switch on, exit 2 ("CORE INPUTS MISSING") with it off; the blend missing too, or the buoys: exit 2 with the switch on.
+  2  The builds (fetch.py --local, big_model, big_export, b_text, make_app_data, check.py, heads.py, as daily.yml runs them):
+       a  the sharp map there, switch off: the chart as main makes it;
+       b  the sharp map missing past its limit, switch on: the build succeeds, says what it was built from (stats.src "blend",
+          the blend's day), claims no sharp day, draws no breaks, no history days, its accuracy is its own hidden-buoy test,
+          the publish checks pass it, and the heads-up line is first and says so;
+       c  the sharp map back, same folder, switch on: the same chart as (a) (only the build time differs), no leftover flag;
+       d  the sharp map missing, switch off: fetch.py stops the build as main does.
+  3  check.py: an honest blend chart passes; a stale blend (8 days), one with no day at all, one that claims a sharp day or
+     breaks, and a normal chart with an old sharp day each fail.
+  4  Only when the repository's history is here (not in CI's one-commit checkout): main's own scripts (commit MAIN) on input (a)
+     make the same app.json, history.json and heads as this branch with the switch off.
+
+    python3 tools/test_blend_fallback.py            (about 3 minutes; the gate: python3 tools/run_gate.py --only test_blend_fallback.py)
+"""
+import datetime as dt, importlib, json, os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent; PIPE = ROOT / "pipeline"
+sys.path.insert(0, str(PIPE))
+from big_cfg import LON0, LAT0, LON1, LAT1   # noqa: E402
+MAIN = "e91c572"   # origin/main when this change was made (Dec 13, 2026)
+SCRIPTS = ("fetch.py", "big_model.py", "big_export.py", "b_text.py", "make_app_data.py", "check.py", "heads.py")
+fails, passes = [], 0
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}", flush=True)
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
+
+NOW = dt.datetime.now(dt.timezone.utc)
+DAYS = [(NOW - dt.timedelta(days=n)).strftime("%Y-%m-%d") for n in range(6, 0, -1)]   # the six newest days, yesterday last
+work = Path(tempfile.mkdtemp(prefix="scb-blend-"))
+
+# ---------------- made-up inputs ----------------
+def water(lat, lon, k, sharp):
+    """deg C: warmer south and east, and a north-south front near 118.6 W that moves east a little each day; the blend sees it soft."""
+    w = 0.03 if sharp else 0.3
+    return 14.0 + 0.9 * (LAT1 - lat) + 0.3 * (lon - LON0) + 1.4 / (1 + np.exp(-(lon - (-118.6 + 0.03 * k)) / w))
+def grid_csv(path, head, units, step, lat0, lat1, lon0, lon1, hh, sharp, box=None):
+    la = np.round(np.arange(lat1, lat0 - 1e-9, -step), 4); lo = np.round(np.arange(lon0, lon1 + 1e-9, step), 4)
+    LA, LO = np.meshgrid(la, lo, indexing="ij"); out = [",".join(head), ",".join(units)]
+    for k, d in enumerate(DAYS):
+        v = water(LA, LO, k, sharp)
+        if box: v = np.where((LA >= box[0]) & (LA <= box[1]) & (LO >= box[2]) & (LO <= box[3]), v, np.nan)
+        cols = [np.char.mod("%.3f", v.ravel())]
+        rows = np.char.add(np.char.add(f"{d}T{hh}Z,", np.char.mod("%.2f", LA.ravel())), np.char.add(",", np.char.mod("%.2f", LO.ravel())))
+        rows = np.char.add(np.char.add(rows, ","), np.char.replace(cols[0], "nan", "NaN"))
+        if sharp: rows = np.char.add(rows, ",5")
+        out += rows.tolist()
+    open(path, "w").write("\n".join(out) + "\n")
+BUOYS = [("46025", 33.749, -119.053), ("46047", 32.433, -119.533), ("46053", 34.248, -119.841), ("46054", 34.274, -120.459),
+         ("46069", 33.67, -120.2), ("46258", 32.75, -117.5), ("46266", 32.957, -117.279), ("46268", 34.022, -118.578),
+         ("46086", 32.499, -118.052), ("46219", 33.221, -119.882), ("46221", 33.855, -118.633), ("46232", 32.517, -117.425)]
+def buoy_csv(path):
+    out = ["station,longitude,latitude,time,WTMP,station_name", ",degrees_east,degrees_north,UTC,degree_C,"]
+    t = NOW.replace(minute=0, second=0, microsecond=0) - dt.timedelta(days=8)
+    while t < NOW - dt.timedelta(minutes=30):
+        k = min(5, max(0, 5 - (NOW.date() - t.date()).days + 1))
+        for s, la, lo in BUOYS:
+            f = float(water(la, lo, k, True)) + 0.15 * np.sin(2 * np.pi * t.hour / 24) + 0.05 * ((int(s) % 7) - 3) / 3
+            out.append(f"{s},{lo},{la},{t.strftime('%Y-%m-%dT%H:%M:%SZ')},{f:.2f},Buoy {s}")
+        t += dt.timedelta(hours=1)
+    open(path, "w").write("\n".join(out) + "\n")
+SRC = work / "src"; SRC.mkdir()
+grid_csv(SRC / "m_mur.csv", ["time", "latitude", "longitude", "analysed_sst"], ["UTC", "degrees_north", "degrees_east", "degree_C"],
+         0.02, LAT0, LAT1, LON0, LON1, "09:00:00", False)
+grid_csv(SRC / "m_l3s.csv", ["time", "latitude", "longitude", "sea_surface_temperature", "quality_level"], ["UTC", "degrees_north", "degrees_east", "degree_C", ""],
+         0.02, LAT0 - 0.01, LAT1 + 0.01, LON0 - 0.01, LON1 + 0.01, "12:00:00", True, box=(32.3, 34.3, -120.0, -117.2))
+buoy_csv(SRC / "m_buoy.csv")
+NOSHARP = work / "src-nosharp"; NOSHARP.mkdir()
+for f in ("m_mur.csv", "m_buoy.csv"): shutil.copy(SRC / f, NOSHARP / f)
+
+# ---------------- 1. fetch.py's decision, downloads faked ----------------
+os.chdir(work); (work / "f" / "in").mkdir(parents=True); os.chdir(work / "f")
+fetch = importlib.import_module("fetch")
+ago = lambda h: (fetch.NOW - dt.timedelta(hours=h)).strftime("%Y-%m-%dT%H:%MZ")
+BOX = [LON0, LAT0, LON1, LAT1]
+def fetch_run(switch, fail, l3s_copy_h=None, mur_copy=True):
+    """fetch.main() with the network faked: the feeds in `fail` don't download; the rest copy the made-up files. The sharp map's
+    last good copy (from the cache, as daily.yml restores it) is l3s_copy_h hours old, or there is none."""
+    shutil.rmtree("in"); os.mkdir("in"); st = {}
+    if l3s_copy_h is not None: shutil.copy(SRC / "m_l3s.csv", "in/m_l3s.csv"); st["m_l3s"] = {"good": ago(l3s_copy_h), "box": BOX}
+    if mur_copy and "m_mur" in fail: shutil.copy(SRC / "m_mur.csv", "in/m_mur.csv"); st["m_mur"] = {"good": ago(100), "box": BOX}   # too old to use
+    json.dump(st, open("in/status.json", "w"))
+    def fake_get(name, urls, report):
+        if name in fail or name not in ("m_l3s", "m_mur", "m_buoy"):
+            report[name] = {"ok": False, "errors": [{"url": "u", "curl": "curl: (22) The requested URL returned error: 404", "unknown": False}], "unknown": False}; return False
+        shutil.copy(SRC / f"{name}.csv", f"in/{name}.csv"); ok, info = fetch.check(name, f"in/{name}.csv"); report[name] = {"ok": ok, "url": "fake", **info}; return ok
+    fetch.get = fake_get
+    env = {"SFC_BLEND_FALLBACK": switch, "SFC_GOES": "0"}; old = {k: os.environ.get(k) for k in env}; os.environ.update(env)
+    sys.argv = ["fetch.py"]; code = None
+    try: fetch.main()
+    except SystemExit as e: code = e.code
+    finally:
+        for k, v in old.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+    return code, json.load(open("fetch_report.json")), os.path.exists("in/m_l3s.csv")
+import ndbc   # noqa: E402  (the buoys' second route: faked to fail too, so a missing buoy feed stays missing)
+ndbc.table = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no network in this test"))
+code, rep, l3s = fetch_run("1", {"m_l3s"}, l3s_copy_h=10)
+check("1a_sharp_map_missing_a_few_hours_uses_its_copy_as_today", code == 0 and rep["core_ok"] and rep["m_l3s"].get("stale") and not rep.get("blend_only") and l3s, (code, rep.get("m_l3s")))
+code, rep, l3s = fetch_run("1", {"m_l3s"}, l3s_copy_h=73)
+check("1b_past_72h_blend_and_buoys_good_switch_on_builds_blend_only", code == 0 and rep.get("blend_only") is True and rep["core_ok"] is False and not l3s, (code, rep.get("blend_only")))
+code, rep, l3s = fetch_run("0", {"m_l3s"}, l3s_copy_h=73)
+check("1c_same_with_switch_off_stops_as_main", code == 2 and "blend_only" not in rep and rep["core_ok"] is False, (code, rep.get("blend_only")))
+code, rep, l3s = fetch_run("1", {"m_l3s"}, l3s_copy_h=71.9)
+check("1d_just_under_72h_the_copy_still_stands_in", code == 0 and rep["core_ok"] and not rep.get("blend_only"), (code, rep.get("blend_only")))
+code, rep, _ = fetch_run("1", {"m_l3s", "m_mur"}, l3s_copy_h=80)
+check("1e_both_maps_missing_switch_on_stops_as_today", code == 2 and not rep.get("blend_only"), (code, rep.get("blend_only")))
+code, rep, _ = fetch_run("1", {"m_l3s", "m_buoy"}, l3s_copy_h=80)
+check("1f_sharp_and_buoys_missing_switch_on_stops_as_today", code == 2 and not rep.get("blend_only"), (code, rep.get("blend_only")))
+code, rep, l3s = fetch_run("1", set())
+check("1g_everything_downloads_no_flag", code == 0 and rep["core_ok"] and "blend_only" not in rep and l3s, (code, rep.get("blend_only")))
+os.chdir(work)
+
+# ---------------- 2. the builds ----------------
+LAYERS = ("b_sea.npy", "b_ds.npy", "b_dmain.npy", "b_U.npy", "b_depth.npy", "b_base.json")
+def folder(name):
+    d = work / name; (d / "pipeline" / "site").mkdir(parents=True); (d / "web" / "data").mkdir(parents=True)
+    for f in LAYERS: os.symlink(PIPE / f, d / "pipeline" / f)
+    return d
+def build(d, src, switch, code_dir=PIPE):
+    """daily.yml's 'Build the water data' chain, then the publish checks and the heads-up step, with fetch.py --local."""
+    env = dict(os.environ, SFC_BLEND_FALLBACK=switch, SFC_GOES="1", MPLBACKEND="Agg", OMP_NUM_THREADS="1", GITHUB_REPOSITORY="", GITHUB_ACTIONS="")
+    pd_ = d / "pipeline"; log = []
+    def run(*a):
+        r = subprocess.run([sys.executable, str(code_dir / a[0]), *a[1:]], cwd=pd_, env=env, capture_output=True, text=True, timeout=900)
+        log.append((a[0], r.returncode, (r.stdout + r.stderr)[-1500:])); return r.returncode
+    status = 0
+    for step in (("fetch.py", "--local", str(src)), ("big_model.py",), ("big_export.py",), ("b_text.py",), ("make_app_data.py",)):
+        status = run(*step)
+        if status: break
+    if status:
+        (pd_ / "build_failed").write_text("1")
+        return {"status": status, "log": log}
+    gate = run("check.py"); heads = run("heads.py")
+    app = json.load(open(d / "web" / "data" / "app.json")); hist = json.load(open(d / "web" / "data" / "history.json"))
+    return {"status": 0, "gate": gate, "heads_rc": heads, "app": app, "hist": hist, "log": log, "report": json.load(open(pd_ / "fetch_report.json"))}
+def same(a, b):   # two charts alike but for when they were built
+    strip = lambda x: {k: v for k, v in x.items() if k not in ("built", "asof")}
+    return strip(a) == strip(b)
+
+A = build(folder("a"), SRC, "0")
+check("2a_sharp_map_there_switch_off_builds", A["status"] == 0 and A["gate"] == 0 and A["app"]["sdays"] == DAYS and A["app"]["stats"].get("fromSharp") and A["app"]["brk"]
+      and "src" not in A["app"]["stats"] and not any("sharp" in x or "blend" in x for x in A["app"]["heads"]), {k: A.get(k) for k in ("status", "gate")} | {"log": A["log"][-2:]})
+
+dB = folder("b"); B = build(dB, NOSHARP, "1")
+ok = B["status"] == 0
+check("2b_no_sharp_map_switch_on_the_build_succeeds", ok, B.get("log"))
+if ok:
+    app, st = B["app"], B["app"]["stats"]
+    check("2b_says_what_it_was_built_from", st.get("src") == "blend" and st.get("blendDay") == DAYS[-1] and st.get("w") == 0.0, st)
+    check("2b_claims_no_sharp_day", app["sdays"] == [] and st.get("fromSharp") is None and B["hist"]["days"] == [], (app["sdays"], st.get("fromSharp")))
+    check("2b_draws_no_breaks", app["brk"] == [], len(app["brk"]))
+    check("2b_accuracy_is_its_own_hidden_buoy_test", 0 < st["loo"] <= 1.5 and st["nbuoy"] >= 3, st)
+    check("2b_publish_checks_pass_it", B["gate"] == 0 and any("app.json: passed" in x[2] for x in B["log"] if x[0] == "check.py"), [x for x in B["log"] if x[0] == "check.py"])
+    h = app.get("heads") or []
+    check("2b_heads_up_first_line_says_so", h and h[0].startswith("No sharp satellite map") and "over 72 hours old" in h[0] and "blend tuned to the buoys" in h[0]
+          and "breaks aren’t drawn" in h[0], h)
+    check("2b_heads_up_words_state_conditions_only", not any(w in " ".join(h).lower() for w in ("no-go", " go ", "safe", " ai ", "a.i.")), h)
+    check("2b_chart_time_is_now_not_an_old_copy", app.get("asof") and abs((dt.datetime.strptime(app["asof"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc)
+          - dt.datetime.now(dt.timezone.utc)).total_seconds()) < 3600, app.get("asof"))
+    check("2b_fetch_report_marks_it", B["report"].get("blend_only") is True, B["report"].get("blend_only"))
+
+C = build(dB, SRC, "1")
+check("2c_sharp_map_back_same_folder_switch_on_same_chart_as_switch_off_no_leftover", C["status"] == 0 and C["gate"] == 0 and same(C["app"], A["app"]) and C["hist"] == {**A["hist"], "built": C["hist"]["built"]}
+      and "blend_only" not in C["report"] and C["app"]["heads"] == A["app"]["heads"], C.get("log", [])[-1:] if C["status"] else
+      {k: (C["app"].get(k), A["app"].get(k)) for k in set(C["app"]) | set(A["app"]) if k not in ("built", "asof") and C["app"].get(k) != A["app"].get(k)})
+dD = folder("d"); D_ = build(dD, NOSHARP, "0")
+check("2d_no_sharp_map_switch_off_stops_at_fetch_as_main", D_["status"] == 2 and len(D_["log"]) == 1 and "CORE INPUTS MISSING" in D_["log"][0][2], D_["log"])
+
+# ---------------- 3. the publish checks ----------------
+check_mod = importlib.import_module("check")
+if B["status"] == 0:
+    good = B["app"]; ca = check_mod.check_app
+    check("3a_honest_blend_chart_passes", ca(good) == [], ca(good))
+    stale = json.loads(json.dumps(good)); stale["stats"]["blendDay"] = (NOW - dt.timedelta(days=8)).strftime("%Y-%m-%d")
+    check("3b_stale_blend_fails_fresh_and_live", any("newest blend day" in x for x in ca(stale)) and any("newest blend day" in x for x in ca(stale, live=False)), ca(stale))
+    old11 = json.loads(json.dumps(good)); old11["stats"]["blendDay"] = (NOW - dt.timedelta(days=11)).strftime("%Y-%m-%d"); old11["built"] = (NOW - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%MZ")
+    check("3c_blend_11_days_old_fails_as_a_live_copy_too", any("newest blend day" in x for x in ca(old11, live=True)), ca(old11, live=True))
+    noday = json.loads(json.dumps(good)); noday["stats"].pop("blendDay")
+    check("3d_no_satellite_day_at_all_fails", "no satellite day" in ca(noday), ca(noday))
+    nosrc = json.loads(json.dumps(good)); nosrc["stats"].pop("src")
+    check("3e_empty_sharp_days_without_the_blend_mark_fails", "no satellite day" in ca(nosrc), ca(nosrc))
+    claim = json.loads(json.dumps(good)); claim["stats"]["fromSharp"] = DAYS[-1]
+    check("3f_blend_chart_claiming_a_sharp_day_fails", any("claims a sharp day" in x for x in ca(claim)), ca(claim))
+    claim = json.loads(json.dumps(good)); claim["brk"] = A["app"]["brk"][:2]
+    check("3g_blend_chart_with_breaks_fails", any("claims a sharp day or breaks" in x for x in ca(claim)), ca(claim))
+    norm = json.loads(json.dumps(A["app"])); norm["sdays"] = [(NOW - dt.timedelta(days=8)).strftime("%Y-%m-%d")]
+    check("3h_normal_chart_with_old_sharp_day_still_fails", any("newest satellite day" in x for x in ca(norm)), ca(norm))
+    check("3i_normal_chart_passes", ca(A["app"]) == [], ca(A["app"]))
+
+# ---------------- 4. switch off = main's scripts, when main's commit is here ----------------
+gitdir = os.path.realpath(PIPE)
+have = subprocess.run(["git", "-C", gitdir, "cat-file", "-e", f"{MAIN}^{{commit}}"], capture_output=True).returncode == 0
+if have:
+    mp = work / "main-pipeline"; mp.mkdir()
+    for f in os.listdir(PIPE):   # main's versions of the scripts this change touches; everything else as here
+        if f.endswith(".py"): shutil.copy(PIPE / f, mp / f)
+    for f in SCRIPTS: (mp / f).write_bytes(subprocess.run(["git", "-C", gitdir, "show", f"{MAIN}:pipeline/{f}"], capture_output=True, check=True).stdout)
+    M = build(folder("m"), SRC, "0", code_dir=mp)
+    check("4a_switch_off_makes_mains_chart", M["status"] == 0 and same(M["app"], A["app"]) and M["hist"]["days"] == A["hist"]["days"],
+          [k for k in set(M["app"]) | set(A["app"]) if M["app"].get(k) != A["app"].get(k)] if M["status"] == 0 else M["log"][-1:])
+    Mn = build(folder("mn"), NOSHARP, "0", code_dir=mp)
+    check("4b_no_sharp_map_main_stops_at_fetch_too", Mn["status"] == 2 and Mn["log"][0][2].splitlines()[-1] == D_["log"][0][2].splitlines()[-1], (Mn["log"], D_["log"]))
+else:
+    print(f"note: commit {MAIN} isn't in this checkout, so section 4 (main's own scripts) wasn't run here")
+
+shutil.rmtree(work, ignore_errors=True)
+print(f"\n{passes} passed, {len(fails)} failed")
+if fails: print("FAILED:", fails)
+sys.exit(1 if fails else 0)
