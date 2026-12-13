@@ -286,6 +286,28 @@ async def main():
         bo = await page(known=[K5[4]], bait={'Dana Point Harbor': (['Squid'], '2026-12-11T07:30:00-08:00')}, patches=[sw('planBait')]); B0, tb0 = await plan(bo)
         check("switch_off_never_a_line", B0 is not None and not B0.get('baitLine') and 'Bait stop' not in tb0, B0 and B0.get('baitLine'))
 
+        # ---- 5. every line that names a place in Mexican waters or inside a protected area carries that place's note, or does not name it
+        async def notes_ok(pg, Q, txt):
+            bad, seen_ = [], 0
+            L_ = txt.split('\n'); places = (Q or {}).get('spots', []) + [x for x in (Q or {}).get('backups', []) if x.get('n')]
+            for s in places:
+                mx = await pg.evaluate("p => sfcT.plan.mex(p[0], p[1])", [s['lat'], s['lon']]); mp = await pg.evaluate("p => sfcT.num.mpaAt(p[0], p[1])", [s['lat'], s['lon']])
+                need = (['Mexican waters'] if mx else []) + ([mp['name']] if mp else [])
+                if not need: continue
+                seen_ += 1
+                for i, l in enumerate(L_):
+                    if s['n'] not in l: continue
+                    whole = l + ' ' + L_[i + 1] if l.startswith(s['n']) and i + 1 < len(L_) else l   # a Where entry: its name, then its reasons on the next line
+                    if not all(n in whole for n in need): bad.append((s['n'], need, l[:160]))
+            return seen_, bad
+        nt = []
+        for pg_, fish_, rng_, port_ in ((sd, 'Wahoo', '60', 'Point Loma'), (sd, 'Yellowtail', '40', 'Point Loma'), (sd, 'Yellowfin tuna', '30', 'Mission Bay'), (sd, 'Yellowtail', '10', 'Dana Point Harbor')):
+            Qx, tx = await plan(pg_, fish_, rng_, port_); nt.append((f"{port_} {fish_} {rng_}",) + await notes_ok(pg_, Qx, tx))
+        sc1 = await page(known=[K5[2]]); Qs, ts = await plan(sc1); nt.append(('Salt Creek alone',) + await notes_ok(sc1, Qs, ts))
+        sc2 = await page(known=[K5[2]], bait={'Dana Point Harbor': (['Squid'], '2026-12-11T07:30:00-08:00')}); Qs2, ts2_ = await plan(sc2); nt.append(('Salt Creek alone, squid',) + await notes_ok(sc2, Qs2, ts2_)); await done(sc1, sc2)
+        check("every_line_naming_a_place_in_mexican_waters_or_a_protected_area_carries_its_note", all(not b for _, _, b in nt), [x for x in nt if x[2]])
+        check("and_the_plans_walked_reach_both_kinds_of_place", sum(n for _, n, _ in nt) >= 4 and lead(Qs) and lead(Qs)['n'] == 'Salt Creek', [(a, n) for a, n, _ in nt])
+
         # ---- the words
         allp = '\n'.join(seen)
         check("the_test_read_at_least_30_plans", len(seen) >= 30, len(seen))
