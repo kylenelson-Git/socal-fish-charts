@@ -50,7 +50,8 @@
     "test_blend_fallback.py",
     "test_blend_fallback_app.py",
     "test_styles.py",
-    "test_wind_safety.py"
+    "test_wind_safety.py",
+    "test_live_check.py"
   ],
   "server": [
    "test_crew_server.mjs"
