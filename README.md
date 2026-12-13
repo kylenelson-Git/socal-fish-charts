@@ -352,7 +352,8 @@ by `tools/test_polite_fetch.py` with fake servers, no network):
 
 - A. Who we are. Every request to a NOAA, Weather Service or NASA host carries the user agent
   `SaltwaterDashboard/1.0 (+https://kylenelson-git.github.io/socal-fish-charts; support@saltwaterdashboard.com)`. The scripts'
-  urllib requests get it from `polite.install()`; fetch.py and goes.py pass it to curl; pace.py to its own NASA opener.
+  urllib requests get it from `polite.install()` (tools/spot_tops.py too, run by its own workflow); fetch.py and goes.py pass
+  it to curl; pace.py to its own NASA opener.
 - B. Each dataset is asked only on the server that hosts it (the table below). Before, fetch.py also asked coastwatch.pfeg.noaa.gov
   for coastwatch.noaa.gov's ACSPO and Sentinel-3 datasets. pfeg answers "unknown datasetID" for Sentinel-3. For ACSPO its listing
   shows an old newest day (Dec 5 on Dec 13, recorded in `tools/fixtures/noaa/`) and its info page answers 200, but a request for
@@ -388,15 +389,16 @@ by `tools/test_polite_fetch.py` with fake servers, no network):
   measured on Dec 13 (sandbox, real file sizes): fetch.py's fallback ends 10 s before 900 s (settling every feed on its last
   good copy and writing took at most 2.8 s); now.py's 2 s before 420 s (its quality checks and now.json took 0.2 s). In fetch.py
   GOES runs after the fallback: it now gets the smaller of its 150 s and what is left less 3 s, so a late fallback no longer
-  ends with the build killed inside GOES (on main it was, and the whole chart build was lost). Either limit can stop something
+  ends with the build killed inside GOES (on main it could be, and then the whole chart build was lost). Either limit can stop something
   main would have finished only inside its own margin (10 s, 2 s, 3 s) before the hard limit, and only when main's build would
   then have finished with less than that to spare.
 
 Nothing else changes: no host is skipped beyond what main skips (fetch.py, currents.py and now.py skip a host for the rest of a
 run after it fails them, exactly as on main), nothing waits or takes a pause, and nothing is carried from one build to the next
 but main's own files in `pipeline/in` (the last good copies and in/status.json). Section 1 of the test runs main's fetch.py and
-this one against the same fake servers through the 37 real builds of Dec 9, 2026 (a healthy server, a dataset answering 404, a
-server answering 503 for an hour, one stalling, both buoy servers down) and checks that every build ends with every feed at least
+this one against the same fake servers through the 37 real builds of Dec 9, 2026 (a healthy server, a dataset answering 404 with
+its info page slow for a while, a server answering 503 for an hour, coastwatch.noaa.gov stalling and refusing one build, both buoy
+servers down, coastwatch.pfeg passing ACSPO through to coastwatch.noaa.gov as in production) and checks that every build ends with every feed at least
 as new as main's and that every request difference is A to E.
 
 Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks that each is named here):
@@ -417,7 +419,7 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 | Outer-waters model currents (WCOFS) | model_currents.py, model_depth.py | opendap.co-ops.nos.noaa.gov | live copy | the live copy |
 | Wind and waves | wind.py | digital.weather.gov (NDFD) | last good copy | the live copy |
 | Hurricanes | storms.py | www.nhc.noaa.gov | live copy | the live copy |
-| Marine zones, charts, depth, kelp (weekly or one-off) | zones.py, static_layers.py, places.py, make_base.py, usgs_depth.py, kelp.py | api.weather.gov, encdirect.noaa.gov, gis.ngdc.noaa.gov | committed copy | committed copy |
+| Marine zones, charts, depth, kelp (weekly or one-off) | zones.py, static_layers.py, places.py, make_base.py, usgs_depth.py, kelp.py, tools/spot_tops.py | api.weather.gov, encdirect.noaa.gov, gis.ngdc.noaa.gov | committed copy | committed copy |
 | PACE water color (off: SFC_PACE) | pace.py | cmr.earthdata.nasa.gov, urs.earthdata.nasa.gov, NASA's file store | its own granules | its own granules |
 
 Requests a day per host, at the 23.3 builds a day that really ran (163 in the 7 days to Dec 13 08:30Z, counted from the Actions
