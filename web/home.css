@@ -412,11 +412,11 @@ html[data-sd] #hpage :is(.plandays, .plantrip) button.on::before { content: '\27
 html:has(> body > #hpage:not([hidden])), html:has(> body > #hlog:not([hidden])) { background: var(--pg-page); }
 /* v0.34.0: with a style on, the root's color (the strip an iPhone Home Screen app leaves under the page) is always what sits above that
    strip, in the style's colors (Kyle, Dec 13: a navy band showed under the black bar and under the map): the style's page color under
-   the map, Home, a page and the Log book; the map's own panel color while that panel is up (black in Night vision, where the panel is
-   seen through the red overlay and the strip is not); the bar's color while the bottom bar is up. The top strip is the page's own color
-   behind the clock (the light styles' dark band, above), and the theme color is the page's (app.js screenTheme, the one place for it,
-   which also keeps it there when the hour or the app's return re-applies the screen). The panel's rule leaves out the times Home or a
-   page covers it; the bar's comes last. */
-html[data-sd] { background: var(--pg-page); }
-html[data-sd]:not([data-sd="nv"]):has(> body > #sheet:not([data-state="closed"])):not(:has(> body > :is(#home, #ports, #hpage, #hlog):not([hidden]))) { background: var(--panel); }
+   the map, Home, a page and the Log book; the map's own panel color while that panel is up, and always with Home off or failed (its
+   tab bar is the panel), as before; black in Night vision always, where the panel is seen through the red overlay and the strip is
+   not; the bar's color while the bottom bar is up. The top strip is the page's own color behind the clock (the light styles' dark
+   band, above), and the theme color is the page's (app.js screenTheme, the one place for it, which also keeps it there when the hour
+   or the app's return re-applies the screen). The panel's rule leaves out the times Home or a page covers it; the bar's comes last. */
+html[data-sd="nv"], html[data-sd]:has(> body.homeon) { background: var(--pg-page); }
+html[data-sd]:not([data-sd="nv"]):has(> body.homeon > #sheet:not([data-state="closed"])):not(:has(> body > :is(#home, #ports, #hpage, #hlog):not([hidden]))) { background: var(--panel); }
 html[data-sd]:has(> body.hbarup > #hbar:not([hidden])) { background: var(--pg-bar); }

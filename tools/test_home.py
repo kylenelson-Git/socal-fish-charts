@@ -669,8 +669,11 @@ async def main():
         await pg.click('#brandHome'); await pg.wait_for_timeout(300); await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(500); r2 = await pg.evaluate(ROOT)
         await pg.go_back(); await pg.wait_for_timeout(300)
         await pg.evaluate("sfcT.S.screen = 'night'; sfcT.screenApply()"); await pg.click('#mapTile'); await pg.wait_for_timeout(400); r3 = await pg.evaluate(ROOT)
-        check("the_root_is_homes_black_on_home_the_top_bars_navy_on_the_map_and_the_panels_color_with_a_panel_up",
-              r0[0] == r0[3] == DAY["--hbg"] and r1[0] == r1[1] == "rgb(11, 34, 57)" and r1b[0] == r1b[2] and r2[0] == r2[2] == "rgb(255, 255, 255)" and r3[0] == r3[1], {"home": r0, "map": r1, "layers": r1b, "plan": r2, "night map": r3})
+        # v0.34.0 (Kyle, Dec 13: a navy band under the map): with a style on, the strip under the map is the style's page color, no longer
+        # the top bar's navy (Day here, Night after the switch); the panel's color with a panel up, as before (tools/test_styles.py has every style)
+        check("the_root_is_homes_color_on_home_the_styles_page_color_on_the_map_never_navy_and_the_panels_color_with_a_panel_up",
+              r0[0] == r0[3] == DAY["--hbg"] and r1[0] == DAY["--hbg"] and r1[1] == "rgb(11, 34, 57)" and r1b[0] == r1b[2] and r2[0] == r2[2] == "rgb(255, 255, 255)"
+              and r3[0] == "rgb(10, 11, 12)" and r3[1] == "rgb(11, 34, 57)", {"home": r0, "map": r1, "layers": r1b, "plan": r2, "night map": r3})
         await ctx.close()
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}); pg = await ctx.new_page()
         await pg.route('**/*', lambda r: r.abort() if r.request.url.endswith('.js') or not r.request.url.startswith(BASE) else r.continue_())
