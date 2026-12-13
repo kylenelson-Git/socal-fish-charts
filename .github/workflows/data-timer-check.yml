@@ -1,0 +1,25 @@
+# The outside data timer's guard (data-timer/README.md). Every 3 hours: has the timer, the Cloudflare Worker
+# saltwater-dashboard-data-timer, started a data build that published in the last 2 hours? A red run (GitHub emails it) means it
+# hasn't: its token may have expired or been refused, or the Worker stopped. GitHub's own timer in daily.yml keeps the data building
+# meanwhile. Quiet until the timer has started its first build or pipeline/lanes.py says TIMER_ON (the switch-on); at most about one
+# email when it stops and one a day after (15 UTC). It reads only data/stamps.json, from our own site.
+name: Outside data timer check
+on:
+  schedule:
+    - cron: "13 */3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: data-timer-check
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: pipeline/lanes.py
+          sparse-checkout-cone-mode: false
+      - run: python3 pipeline/lanes.py timer-check
