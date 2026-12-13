@@ -14,6 +14,7 @@ that refuses or times out once is skipped for the rest of the run instead of bei
 any source, that grid alone is kept from the copy on the live site (marked "reused"), so the app keeps its last good currents.
 """
 import base64, datetime as dt, io, json, os, re, sys, urllib.parse, urllib.request, warnings
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import numpy as np, pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 

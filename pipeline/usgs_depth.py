@@ -22,6 +22,7 @@ only needs to know it's land, and it keeps the tiles small (about 10 KB each).
 Run (resumable; about an hour on a 2-core machine):   python3 pipeline/usgs_depth.py [--workers 2] [--only x,y,...] [--limit N]
 """
 import argparse, concurrent.futures as cf, datetime as dt, io, json, math, multiprocessing as mp, os, struct, sys, threading, time, urllib.parse, urllib.request, zlib
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 from collections import OrderedDict
 import numpy as np
 from scipy.ndimage import gaussian_filter, distance_transform_edt

@@ -80,6 +80,7 @@ jobs:
     # off, and with it off the build is byte for byte what it was before PACE. "1" turns it on, only with Kyle's OK.
     env:
       SFC_PACE: "0"
+      SFC_POLITE_HOLDS: "0"   # "1" lets fetch.py keep a once-a-day map while NOAA's listing shows nothing newer: fewer requests, a re-posted day up to 3/6/12 h later (README, "NOAA requests: the contract")
     outputs:
       pages: ${{ steps.pages.outputs.on }}
     steps:
@@ -98,7 +99,9 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install (pinned versions)
-        run: pip install numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2
+        run: |
+          pip install numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2
+          rm -f /tmp/sfc-requests.log   # polite.py's count of this run's NOAA, NWS and NASA requests starts here, before PACE
       # Each feed's last good download and its status (pipeline/in) ride from run to run, so a feed that won't download
       # today falls back to its own last good copy instead of a different product (fetch.py). A new copy is saved every run.
       - name: Last good copies of the NOAA feeds
@@ -158,6 +161,7 @@ jobs:
           timeout 180 python3 landings.py || echo "::warning::No landing fish counts this run"
           timeout 420 python3 baja.py || echo "::warning::No Baja data this run"   # after currents.py: it scores the Navy model against this run's radar (its own limits: 150 + 200 s)
           timeout 150 python3 storms.py || echo "::warning::No hurricane check this run"
+          python3 polite.py --end || echo "::warning::No NOAA request count this run"   # the count per host and per script; a warning over a host's budget (nothing is skipped)
       - name: Publish gate (sanity checks; keeps the last good data if anything looks wrong)
         working-directory: pipeline
         run: python3 check.py
@@ -204,7 +208,7 @@ jobs:
       # A file the picked commit doesn't have, such as home.js or friends.js in an older one, is skipped.)
       - name: Minify the app's code
         run: |
-          for f in web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js web/sw.js web/home.js web/pages.js web/friends.js web/logpage.js; do [ -f "$f" ] || continue; node --check "$f" || { echo "::error::$f doesn't parse: nothing deploys until it's fixed"; exit 1; }; done   # v0.18.4: a broken file stops the deploy
+          for f in web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js web/sw.js web/home.js web/pages.js web/friends.js web/logpage.js web/boot.js; do [ -f "$f" ] || continue; node --check "$f" || { echo "::error::$f doesn't parse: nothing deploys until it's fixed"; exit 1; }; done   # v0.18.4: a broken file stops the deploy
           rm -rf /tmp/min && mkdir -p /tmp/min && ok=1
           if ! npx --yes esbuild@0.25.0 web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js --minify-whitespace --minify-syntax --outdir=/tmp/min --log-level=warning; then ok=0; fi
           if [ "$ok" = 1 ] && ! npx --yes esbuild@0.25.0 web/app.css --minify --outfile=/tmp/min/app.css --log-level=warning; then ok=0; fi

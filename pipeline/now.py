@@ -6,6 +6,11 @@ Usage:  python3 now.py                 # download from ERDDAP
 If the download fails, the copy already on the live site is reused.
 """
 import datetime as dt, io, json, math, os, sys, time, urllib.request
+T_START = time.monotonic()
+# daily.yml: timeout 420 python3 now.py. The NDBC fallback (E) ends NDBC_MARGIN_S before it: the work after it (reading the
+# table, the quality checks, writing now.json) took 0.2 s for the real fallback's 1,092 readings (measured Dec 13, 2026).
+LIMIT_S, NDBC_MARGIN_S = 420, 2
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import pandas as pd
 
 SERVERS = ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
@@ -85,7 +90,7 @@ def main():
         try:   # ERDDAP refused the runner: read the same stations straight from NDBC
             import ndbc
             text = ndbc.table(["station", "station_name", "longitude", "latitude", "time", "WD", "WSPD", "GST", "WVHT", "DPD", "MWD", "ATMP", "WTMP"],
-                              -120.7, -115.7, 30.2, 34.6, 0.25)
+                              -120.7, -115.7, 30.2, 34.6, 0.25, limit=max(0.0, LIMIT_S - NDBC_MARGIN_S - (time.monotonic() - T_START)))
             if text.count("\n") < 12: raise RuntimeError("too few NDBC readings")
             print(f"now: ERDDAP failed ({err}); using NDBC direct")
         except Exception as e3:  # noqa: BLE001

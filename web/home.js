@@ -25,7 +25,7 @@ window.sfcHomeStart = A => {
   // what Home uses of app.js: its helpers and functions as they are, and its changing data through getters (A.S, A.SP, ...)
   const { $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
     harborAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
-    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen } = A;
+    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, screenPick, screenChoice, screenTheme, sdPlan } = A;
   const convos = () => (A.talks ? A.talks() : A.crews);   // v0.30: the groups and accepted friends (a friend link still waiting isn't one; Friends off: groups only)
   const brand = $('#brandHome');
   if (!CFG.homeScreen) { $('#home').hidden = true; return; }   // switched off: the SD mark stays the name (a disabled button), the tab bar stays, nothing below runs
@@ -86,7 +86,7 @@ window.sfcHomeStart = A => {
       document.body.dataset.sec = s;
       $('#home').hidden = s !== 'home';
       under(s === 'home');
-      if (s !== 'home') closePicker();
+      if (s !== 'home') { closePicker(); if (styleMenu && !styleMenu.hidden) styleOpen(false, false); }
       if (from === 'groups' && s !== 'groups') { const c = $('#crewCard'), x = c.querySelector('[data-cx]'); if (!c.hidden && x) x.click(); }   // leaving Groups closes its chat
       if (s !== 'settings' && !$('#setCard').hidden) setClose();
       let paged = false; try { paged = !!(PG && PG.show(s, lastTab[s], from)); } catch (e) { console.error(e); paged = false; }   // a section that is a page draws itself (pages.js); a mistake there leaves the old way
@@ -144,6 +144,7 @@ window.sfcHomeStart = A => {
     }
     if (k === 'draw' || k === 'port') { drawSoon(); if (PG) PG.drawSoon(); return; }
     if (k === 'reveal') { if (PG) PG.reveal(v); return; }   // app.js is about to scroll to a part of Plan (All bait reports): a page opens that part's card first
+    if (k === 'screen') { paintStyle(); drawSoon(); return; }   // the Screen setting or the hour changed the style (v0.34.0): the switch, and the picture's colors
     if (k === 'tab' && v === 'trip') A.planInit();   // the Trip plan tab: its day buttons, trip length and fish drawn fresh each time it opens (app.js's tab() does this only for Today)
     if (routing) return;
     if (k === 'show') { const s = v === 'groups' && tileOn('groups') ? 'groups' : 'map'; if (cur !== s) go(s); return; }
@@ -245,10 +246,37 @@ window.sfcHomeStart = A => {
     };
   }
 
-  // the address bar's color: Home's near-black, else the app's own (screenApply)
-  function theme(home) {
-    const tc = document.querySelector('meta[name="theme-color"]'); if (!tc) return;
-    if (home) tc.content = '#0A0B0C'; else screenApply();
+  // the address bar's color: app.js decides it in one place (screenTheme), Home only says whether it covers the map (v0.34.0)
+  function theme(home) { try { if (screenTheme) screenTheme(!!home); else screenApply(); } catch (e) { console.error(e); } }
+  if (A.setCover) { A.setCover(() => !dead && (cur === 'home' || !!(PG && PG.covers()))); undo.push(() => A.setCover(() => false)); }
+
+  // ---------- the color styles' quick switch (v0.34.0; spec: Color styles: the requirement): one tap opens five rows, one more picks.
+  // It never cycles (Night vision without a bright flash on the way), and it changes the app's one Screen setting, so the map changes too.
+  const styleBtn = $('#styleBtn'), styleMenu = $('#styleMenu'), SDN = { auto: 'Auto', day: 'Day', sun: 'Bright sun', night: 'Night', nv: 'Night vision' };
+  const styleOn = () => !!(CFG.styles && styleBtn && styleMenu && screenPick && document.documentElement.dataset.sd);
+  function paintStyle() {
+    if (!styleOn()) return;
+    const c = screenChoice(), now = document.documentElement.dataset.sd, icon = styleMenu.querySelector(`[data-sd-pick="${c}"] svg`);
+    if (icon) styleBtn.querySelector('svg').innerHTML = icon.innerHTML;
+    styleBtn.setAttribute('aria-label', `Screen style: ${SDN[c]}${c === 'auto' ? `, ${SDN[now] || ''} now` : ''}. Change it`);
+    for (const b of styleMenu.querySelectorAll('[data-sd-pick]')) b.setAttribute('aria-pressed', String(b.dataset.sdPick === c));
+    let words = `Day until dark, then ${A.S && A.S.nightRed ? 'Night vision' : 'Night'}`;   // what Auto means right now, in words, so nobody is surprised at dusk
+    try { const pl = sdPlan(Date.now(), true); if (pl.s[1]) words = `${SDN[pl.s[0]]} now, ${SDN[pl.s[1]]} ${pl.s[1] === 'day' ? 'at first light' : 'after dark'}`; } catch (e) { /* the plain words */ }
+    const d = styleMenu.querySelector('[data-sd-pick="auto"] .hsmd'); if (d && d.textContent !== words) d.textContent = words;
+  }
+  function styleOpen(on, back) {
+    if (!styleMenu) return;
+    styleMenu.hidden = !on; if (styleBtn) styleBtn.setAttribute('aria-expanded', String(on));
+    if (on) { paintStyle(); const b = styleMenu.querySelector('[aria-pressed="true"]'); if (b && matchMedia('(hover: none)').matches === false) b.focus({ preventScroll: true }); }
+    else if (back && styleBtn) styleBtn.focus({ preventScroll: true });
+  }
+  if (styleOn()) {
+    paintStyle();
+    onClick(styleBtn, () => styleOpen(styleMenu.hidden, true));
+    onClick(styleMenu, e => { const b = e.target.closest('[data-sd-pick]'); if (!b) return; styleOpen(false, true); screenPick(b.dataset.sdPick); paintStyle(); });
+    listen(document, 'keydown', e => { if (e.key === 'Escape' && !styleMenu.hidden) { e.preventDefault(); styleOpen(false, true); } });
+    listen(document, 'pointerdown', e => { if (!styleMenu.hidden && !styleMenu.contains(e.target) && !styleBtn.contains(e.target)) styleOpen(false, false); });
+    undo.push(() => { styleMenu.hidden = true; });
   }
 
   // ---------- Home ----------
@@ -460,8 +488,9 @@ window.sfcHomeStart = A => {
     if (day) { age.querySelector('.ht').textContent = A.tempsLabel(); age.classList.toggle('old', tempsOld()); }
     if (!ok) { sc.hidden = true; picKey = ''; delete cv.dataset.dot; const ctx = cv.getContext('2d'); if (ctx) { cv.width = cv.clientWidth || 358; cv.height = cv.clientHeight || 226; } return; }
     const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(cv.clientWidth || 358), H = Math.round(cv.clientHeight || 226);
-    const key = `${A.D.built}|${A.S.port}|${W}x${H}@${dpr}|${A.palNow}`;
-    if (key === picKey) return;   // the picture only changes with the data, the port, the size or the color-blind colors
+    const pc = picColors();
+    const key = `${A.D.built}|${A.S.port}|${W}x${H}@${dpr}|${A.palNow}|${pc.key}`;
+    if (key === picKey) return;   // the picture only changes with the data, the port, the size, the color-blind colors or the style
     const ctx = cv.getContext('2d'); if (!ctx) return;
     picKey = key; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     const c = harborPoint(4), lonSpan = 0.72, latSpan = lonSpan * Math.cos(c.lat * Math.PI / 180) * H / W;
@@ -483,22 +512,23 @@ window.sfcHomeStart = A => {
       const ok2 = v != null && Number.isFinite(v); tv[j * gw + i] = ok2 ? v : NaN;
       if (ok2 && x < W && y < H && !isLand(x, y)) vals.push(v);
     }
-    const r = A.fitRange(vals.slice()) || [Math.floor(A.D.range[0]), Math.ceil(A.D.range[1])], [lo, hi] = r, lut = A.SST; picRange = r;
+    const r = A.fitRange(vals.slice()) || [Math.floor(A.D.range[0]), Math.ceil(A.D.range[1])], [lo, hi] = r, lut = pc.ramp || A.SST; picRange = r;
     const sm = document.createElement('canvas'); sm.width = gw; sm.height = gh;
     const sc2 = sm.getContext('2d'), img = sc2.createImageData(gw, gh);
     for (let k = 0; k < gw * gh; k++) {
       const v = tv[k], o = k * 4;
-      if (Number.isNaN(v)) { img.data[o] = 21; img.data[o + 1] = 23; img.data[o + 2] = 26; }   // no temperature here
+      if (Number.isNaN(v)) { img.data[o] = pc.none[0]; img.data[o + 1] = pc.none[1]; img.data[o + 2] = pc.none[2]; }   // no temperature here
       else { const n = Math.max(0, Math.min(255, Math.round((v - lo) / (hi - lo) * 255))) * 3; img.data[o] = lut[n]; img.data[o + 1] = lut[n + 1]; img.data[o + 2] = lut[n + 2]; }
       img.data[o + 3] = 255;
     }
     sc2.putImageData(img, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = pc.land; ctx.fillRect(0, 0, W, H);
     ctx.drawImage(sm, -PIC_STEP / 2, -PIC_STEP / 2, gw * PIC_STEP, gh * PIC_STEP);   // each grid point's color centered on its point
-    ctx.fillStyle = '#1E2125'; ctx.fill(land);   // land, sharp
+    ctx.fillStyle = pc.land; ctx.fill(land);   // land, sharp
+    if (pc.coast) { ctx.lineWidth = 1.2; ctx.strokeStyle = pc.coast; ctx.stroke(land); }   // the light styles' coastline
     const hx = X(p.lon), hy = Y(p.lat);   // the harbor: an orange dot
-    ctx.beginPath(); ctx.arc(hx, hy, 6, 0, 2 * Math.PI); ctx.fillStyle = '#FF5A1F'; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#0A0B0C'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(hx, hy, 6, 0, 2 * Math.PI); ctx.fillStyle = pc.dot; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = pc.ring; ctx.stroke();
     cv.dataset.dot = `${hx.toFixed(1)},${hy.toFixed(1)}`;
     cv.setAttribute('aria-label', `Water temperatures around ${p.n}, ${lo.toFixed(1)} to ${hi.toFixed(1)}°F`);
     // the scale: the colors' ends in °F (the same ramp as the Temps map's key)
@@ -512,6 +542,25 @@ window.sfcHomeStart = A => {
   function picMissing(on) {
     const m = document.getElementById('picMiss'); if (m) m.hidden = !on;
     if (on) { const cv = document.getElementById('homePic'); cv.width = cv.width; delete cv.dataset.dot; cv.setAttribute('aria-label', 'Temperature picture didn’t load'); }   // a new width clears it, no drawing needed
+  }
+
+  // the picture's colors in the style in force (home.css --hpic-*; v0.31.0's own with no style): land, coast, no data, the harbor's dot,
+  // and in Night vision a red-to-amber ramp in place of the data colors (the scale then shows that ramp)
+  function rgbOf(c, d) {
+    const m = String(c || '').trim(), h = /^#([0-9a-f]{6})$/i.exec(m); if (h) return [0, 2, 4].map(i => parseInt(h[1].slice(i, i + 2), 16));
+    const r = /rgba?\(([^)]+)\)/.exec(m); return r ? r[1].split(',').slice(0, 3).map(v => Math.round(+v)) : d;
+  }
+  function picColors() {
+    const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim(), hex = a => `rgb(${a.join(',')})`;
+    const land = rgbOf(g('--hpic-land'), [30, 33, 37]), none = rgbOf(g('--hpic-nodata'), [21, 23, 26]), dot = rgbOf(g('--hpic-dot'), [255, 90, 31]), ring = rgbOf(g('--hpic-ring'), [10, 11, 12]);
+    const coast = g('--hpic-coast'), cold = g('--hpic-cold'), warm = g('--hpic-warm');
+    let ramp = null;
+    if (cold && warm && cold !== 'none' && warm !== 'none') {
+      const a = rgbOf(cold, [42, 0, 0]), b = rgbOf(warm, [180, 50, 0]); ramp = new Uint8Array(256 * 3);
+      for (let n = 0; n < 256; n++) for (let k = 0; k < 3; k++) ramp[n * 3 + k] = Math.round(a[k] + (b[k] - a[k]) * n / 255);
+    }
+    return { land: hex(land), none, dot: hex(dot), ring: hex(ring), coast: coast && coast !== 'none' ? hex(rgbOf(coast, [0, 0, 0])) : null, ramp,
+      key: [land, none, dot, ring, coast, cold, warm].join('/') };
   }
 
   // the chips and the scale sit where they don't cover the harbor's dot (or each other): each tries its places in turn

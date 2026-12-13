@@ -16,6 +16,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script src="boot.js"></script>
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="home.css">
@@ -23,11 +24,21 @@
 <link rel="stylesheet" href="friends.css">
 </head>
 <body>
+<svg id="sdFilters" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0"><filter id="sdnv" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="1 .7152 .0722 0 0  .12 .0858 .0087 0 0  0 0 0 0 0  0 0 0 1 0"/></filter></svg>
 <section id="home" aria-label="Home">
   <header class="hhead">
     <h1 class="hname" aria-label="Saltwater Dashboard" tabindex="-1"><i class="hbar" aria-hidden="true"></i><span class="hfull" aria-hidden="true"><b>SALTWATER</b><small>DASHBOARD</small></span></h1>
+    <button id="styleBtn" type="button" class="hchamf hstyle" aria-haspopup="true" aria-expanded="false" aria-controls="styleMenu" aria-label="Screen style"><span class="hin"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"></svg></span></button>
     <button id="portBtn" type="button" class="hchamf"><span class="hin"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" class="hanchor"><circle cx="12" cy="5" r="2"/><path d="M12 7v14M5 13a7 7 0 0 0 14 0M9 10h6"/></svg><span class="hpn">Loading…</span><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" class="hchev"><path d="m6 9 6 6 6-6"/></svg></span></button>
   </header>
+  <div id="styleMenu" class="hsmenu" role="group" aria-labelledby="styleMenuTitle" hidden>
+    <p id="styleMenuTitle" class="hsmt">Screen style</p>
+    <button type="button" data-sd-pick="auto" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" class="fill"/></svg><span class="hsmw"><b>Auto</b><span class="hsmd">Day until dark, then Night</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+    <button type="button" data-sd-pick="day" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg><span class="hsmw"><b>Day</b><span class="hsmd">Light page, black type</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+    <button type="button" data-sd-pick="sun" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="5" class="fill"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4M4.6 4.6l2.8 2.8M16.6 16.6l2.8 2.8M4.6 19.4l2.8-2.8M16.6 7.4l2.8-2.8" stroke-width="2.6"/></svg><span class="hsmw"><b>Bright sun</b><span class="hsmd">Pure white, heaviest type, for glare</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+    <button type="button" data-sd-pick="night" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg><span class="hsmw"><b>Night</b><span class="hsmd">Dark page, today’s look</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+    <button type="button" data-sd-pick="nv" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3" class="fill"/></svg><span class="hsmw"><b>Night vision</b><span class="hsmd">Dim red, keeps your eyes adjusted</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+  </div>
   <a id="mapTile" class="htile hbig" href="#map">
     <span class="hinner">
       <canvas id="homePic" role="img" aria-label="Water temperatures around the home port"></canvas>

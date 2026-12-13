@@ -19,7 +19,8 @@ def land(lat, lon):
 # the limits, as agreed (change the app and this table together): nm from the mainland at least, nm from any land at most, bottom words required
 WHERE = {'Calico bass': (None, 6, False), 'Sand bass': (None, 8, False), 'White seabass': (None, 6, False), 'Halibut': (None, 5, False), 'Barracuda': (None, 12, False),
          'Spotted bay bass': (None, None, True), 'Bonefish': (None, None, True), 'Striped bass': (None, None, True),
-         'Bluefin tuna': (8, None, False), 'Yellowfin tuna': (8, None, False), 'Skipjack': (8, None, False), 'Albacore': (20, None, False), 'Dorado': (5, None, False), 'Opah': (10, None, False)}
+         'Bluefin tuna': (8, None, False), 'Yellowfin tuna': (8, None, False), 'Skipjack': (8, None, False), 'Albacore': (20, None, False), 'Dorado': (5, None, False), 'Opah': (10, None, False),
+         'Wahoo': (5, None, False)}   # v0.33.1: wahoo, an open-water fish kept 5 nm off the mainland like dorado (a distance in nm, not a bag limit)
 UTC = datetime.timezone.utc
 async def main():
     async with async_playwright() as p:

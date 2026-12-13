@@ -12,6 +12,8 @@ window.sfcPagesStart = (A, H) => {
   const ON = Object.assign({ frame: false, plan: false, trip: false, log: false }, CFG.pages || {});
   ON.trip = ON.trip && ON.plan;   // Trip plan is a tab of the Plan page
   ON.log = ON.log && ON.frame;   // the Log book page (logpage.js, v0.33.0) lives with the bottom bar
+  // v0.34.0: app.css's Night rules apply under the page only in the dark styles (see darkRules)
+  const DARK = ':where(html:not([data-sd="day"]):not([data-sd="sun"]) #hpage)', DARK_ID = 'html:not([data-sd="day"]):not([data-sd="sun"]) #hpage';
   if (!ON.frame && !ON.plan) return null;
 
   // ---------- Bennett's rule: everything changed outside this file is put back by uninstall() ----------
@@ -160,11 +162,13 @@ window.sfcPagesStart = (A, H) => {
   }
   // the old panel's colors for a dark page: app.css's Night rules, read from the page's own stylesheet and applied under the page
   // (same order and weight as the originals), so every part keeps its contrast without a second copy of app.css to keep in step
+  // v0.34.0: only in the dark styles (Night, Night vision, or no style at all, as in v0.31.0); in Day and Bright sun the old parts keep
+  // app.css's own light colors, which the page's light tokens (--ink, --panel...) fit. Night vision draws them through its red filter (home.css).
   function darkRules() {
     const out = [];
     for (const sh of document.styleSheets) {
       let rules; try { rules = sh.cssRules; } catch (e) { continue; }
-      const walk = list => { for (const r of list) { if (r.cssRules && !r.selectorText) { walk(r.cssRules); continue; } if (r.selectorText && /html\.night/.test(r.selectorText)) out.push(r.cssText.replace(/:where\(html\.night\)/g, ':where(#hpage)').replace(/html\.night/g, '#hpage')); } };
+      const walk = list => { for (const r of list) { if (r.cssRules && !r.selectorText) { walk(r.cssRules); continue; } if (r.selectorText && /html\.night/.test(r.selectorText)) out.push(r.cssText.replace(/:where\(html\.night\)/g, DARK).replace(/html\.night/g, DARK_ID)); } };
       if (rules) walk(rules);
     }
     const st = make('style', { id: 'hpgDark' }, document.head); st.textContent = out.join('\n');

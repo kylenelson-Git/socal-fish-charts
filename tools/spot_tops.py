@@ -11,6 +11,8 @@ marks come from NOAA's survey rather than any fishing list.
                                                (for a knoll on a slope, where the shallowest point is just upslope)
 """
 import io, json, math, sys, time, urllib.parse, urllib.request
+import os; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pipeline"))
+import polite; polite.install()   # NOAA requests: our user agent with the contact, and counted (pipeline/polite.py)
 import numpy as np
 from PIL import Image
 

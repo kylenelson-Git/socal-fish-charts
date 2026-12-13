@@ -34,7 +34,7 @@ PRINTED_FAIL = re.compile(r'^(FAIL\b|FAILED:|FAILS: (?!none\b|\[\]))|^\s*\d+ pas
 SKIPPED = re.compile(r'^SKIP\b', re.M)
 FIXTURE_EXTRAS = {'MANIFEST.json', 'README.md'}
 MINIFIED_MARK = '.scb-minified'   # in a folder minified_web() made: the inner run trusts --minified-dir only for a folder with it
-CODE_FILES = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js', 'friends.js', 'logpage.js', 'app.css']   # what tools/minify_web.sh reads (it minifies all but sw.js, home.js, pages.js and friends.js)
+CODE_FILES = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js', 'friends.js', 'logpage.js', 'boot.js', 'app.css']   # what tools/minify_web.sh reads (it minifies all but sw.js, home.js, pages.js, friends.js and boot.js)
 
 
 def load_suites():
