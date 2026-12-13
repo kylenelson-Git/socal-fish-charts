@@ -46,11 +46,15 @@ FEEDS = {
     "v_AQ":     {"ds": "erdMWchla1day",                   "hosts": [PFEG, UPWELL], "every": 40, "refresh": 360},
     "m_buoy":   {"ds": "cwwcNDBCMet",                     "hosts": [PFEG, UPWELL], "every": 40, "refresh": None},
 }
-# The most requests one healthy build and one day (24 builds plus a few reruns) may make to each host: README's table, checked by
-# tools/test_polite_fetch.py. Before Dec 13: cw 7 a build, pfeg about 15 (fetch.py 3, GOES 1-2, currents.py 4, now.py 1,
-# forecast_currents.py about 5, baja.py 1-3).
-BUDGET_BUILD = {CW: 8, PFEG: 16, UPWELL: 2}
-BUDGET_DAY = {CW: 70, PFEG: 330, UPWELL: 10}   # cw: 60 -> 70 for the 6-h refresh of the 6 color maps (finding 7); finding 5 recounts every script
+# Requests per host, counted (tools/test_polite_fetch.py sections 7 and 18): every script of the hourly build, from the one real
+# local build of Dec 13, 2026 (tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log) and simulations of fetch.py, goes.py and
+# forecast_currents.py's record. BUDGET_BUILD: the most one healthy build may ask, a cold cache included (a first build reads
+# forecast_currents.py's 48 days of radar: 24 extra coastwatch.pfeg requests). BUDGET_DAY: a day of warm builds (24 hourly and 4
+# reruns), so it is NOT BUDGET_BUILD x 28. Counted Dec 13: a cold build cw 8, pfeg 45, upwell 2, NDFD 35, NDBC THREDDS 8, CO-OPS
+# OPeNDAP 72, NHC 1; a day cw 63, pfeg 376, upwell 56, NDFD 980, NDBC THREDDS 224, CO-OPS 2016, NHC 28. Budgets: those plus ~10%.
+NDFD, NDBC_DODS, COOPS, NHC = "digital.weather.gov", "dods.ndbc.noaa.gov", "opendap.co-ops.nos.noaa.gov", "www.nhc.noaa.gov"
+BUDGET_BUILD = {CW: 9, PFEG: 50, UPWELL: 3, NDFD: 39, NDBC_DODS: 9, COOPS: 80, NHC: 2}
+BUDGET_DAY = {CW: 70, PFEG: 415, UPWELL: 62, NDFD: 1080, NDBC_DODS: 247, COOPS: 2220, NHC: 31}
 
 now_utc = lambda: dt.datetime.now(dt.timezone.utc)
 iso = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
@@ -162,7 +166,7 @@ def first_error(host):
     return next((e for h, ok, e in read_log() if h == host and ok != "ok"), "")
 
 def summary(rows=None):
-    rows = read_log() if rows is None else rows
+    whole_log = rows is None; rows = read_log() if whole_log else rows
     n, bad, first = Counter(), Counter(), {}
     summary.refused = Counter()
     for h, ok, err in rows:
@@ -170,7 +174,7 @@ def summary(rows=None):
         if ok != "ok": bad[h] += 1; first.setdefault(h, err)
         if ok == "refused": summary.refused[h] += 1
     line = "NOAA requests this build: " + (", ".join(f"{h} {n[h]}" + (f" ({bad[h]} failed)" if bad[h] else "") for h in sorted(n)) or "none")
-    if rows is None:   # by script too, so a real build gives the count per script per host
+    if whole_log:   # by script too, so a real build gives the count per script per host
         line += "\n  by script: " + "; ".join(f"{sc} " + ", ".join(f"{h} {c[h]}" for h in sorted(c)) for sc, c in sorted(per_script().items()))
     return line, n, bad, first
 

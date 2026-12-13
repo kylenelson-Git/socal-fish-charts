@@ -100,7 +100,7 @@ def fake_urlopen(*a, **k):
 fetch.subprocess.run = fake_run
 PAUSES = dict(polite.PAUSE_S); polite.PAUSE_S.update({k: 0 for k in polite.PAUSE_S})   # no waiting in the simulated builds
 POLITE_URLOPEN = polite.urlopen; polite.urlopen = fake_urlopen
-goes.fetch_days = lambda **kw: {'skipped': 'test'}
+GOES_FETCH_DAYS = goes.fetch_days; goes.fetch_days = lambda **kw: {'skipped': 'test'}
 ndbc_ok = [True]
 def fake_ndbc(cols, *a):
     if not ndbc_ok[0]: raise OSError('NDBC down too')
@@ -462,11 +462,15 @@ ASK |= {(h, ds, 'forecast_currents.py') for h in _re.findall(r'https://([a-z.]+)
 src = open(os.path.join(ROOT, 'pipeline', 'baja.py')).read()
 ERD = dict(_re.findall(r'"(\w+)": "https://([a-z.]+)/erddap"', src))
 ASK |= {(ERD[k], ds, 'baja.py') for ds, srv in _re.findall(r'\("[^"]+", "(\w+)", "\w+", \d, \(([^)]*)\)\)', src) for k in _re.findall(r'"(\w+)"', srv)}
-# Known gaps in the 08:12Z listing, each with what happens. Checked to still be gaps, so this list can't go stale silently.
-KNOWN_UNLISTED = {(polite.CW, ds): 'fetch.py: no time from the listing, so the feed is asked every build (above); a real 404 keeps the last good copy'
-                  for ds in ('noaacwLEOACSPOSSTL3SnrtCDaily', 'noaacwS3AOLCIchlaSectorDIDaily', 'noaacwS3BOLCIchlaSectorDIDaily',
-                             'noaacwN20VIIRSchlaSectorUSDaily', 'noaacwN21VIIRSchlaSectorUSDaily')}
-KNOWN_UNLISTED[(polite.PFEG, 'ucsdHfrW2')] = 'currents.py and forecast_currents.py ask upwell next, which lists it (a 404 costs one request, no rest)'
+# Known gaps in the 08:12Z listing, each with what happened in the real build 12 minutes later (08:24Z) and what the app gets.
+# Checked to still be gaps in the recording, so this list can't go stale silently.
+KNOWN_UNLISTED = {(polite.CW, ds): 'GONE at 08:24Z: 404 and its info page 404 ("NOAA does not recognize the dataset"); fetch.py keeps '
+                  'the last good copy for 72 h and asks every build (no time from the listing)'
+                  for ds in ('noaacwLEOACSPOSSTL3SnrtCDaily', 'noaacwS3AOLCIchlaSectorDIDaily', 'noaacwS3BOLCIchlaSectorDIDaily')}
+KNOWN_UNLISTED.update({(polite.CW, ds): 'not listed at 08:12Z, yet answered 200 at 08:24Z: the listing can miss a live dataset, so a '
+                       'missing time means "ask" (downloaded every build), never "hold"'
+                       for ds in ('noaacwN20VIIRSchlaSectorUSDaily', 'noaacwN21VIIRSchlaSectorUSDaily')})
+KNOWN_UNLISTED[(polite.PFEG, 'ucsdHfrW2')] = 'not listed at 08:12Z, yet served at 08:30Z (forecast_currents.py read 13 chunks of it there); upwell lists it as the spare'
 bad = sorted((h, ds, who) for h, ds, who in ASK if ds not in REAL_LISTED[h] and (h, ds) not in KNOWN_UNLISTED)
 check(f'every one of the {len(ASK)} (host, dataset, script) requests is listed by that host, or is a known gap with its fallback', not bad, bad)
 check('... and every known gap is still a gap in the recording (else take it off the list)', all(ds not in REAL_LISTED[h] for h, ds in KNOWN_UNLISTED))
@@ -501,6 +505,72 @@ check('goes.py: its download sends the user agent and is counted in the build li
 open(polite.LOG, 'w').close(); polite.note(polite.PFEG, True); polite.note(polite.PFEG, False, 'HTTP Error 503', refused=True)
 check('the request log names the script, and polite.per_script() counts by script and host',
       polite.per_script() == {os.path.basename(sys.argv[0]): Counter({polite.PFEG: 2})}, polite.per_script())
+
+# ---- 18. finding 5 (part 2): every script's requests per build and per day, counted: the one real build (Dec 13, 2026,
+# 08:24-08:34Z, from this sandbox, GOES off; tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log) plus simulations here
+import numpy as np, tempfile as _tf
+open(polite.LOG, 'w').close(); polite.note(polite.PFEG, True); out = io.StringIO()
+with contextlib.redirect_stdout(out): polite.end(os.path.join(TMP, 'end-state.json'))
+check('the build line also counts by script', 'by script: ' + os.path.basename(sys.argv[0]) in out.getvalue(), out.getvalue())
+keep_log = polite.LOG; polite.LOG = os.path.join(FIX, 'build-requests-2026-12-13T0824Z.log'); REAL_BY = polite.per_script(); polite.LOG = keep_log
+yml = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
+step = set(_re.findall(r'python3 (\w+\.py)', yml)) & set(noaa_scripts)
+SIMULATED = {'fetch.py': 'healthy builds simulated above (the real build met coastwatch.noaa.gov with 3 datasets gone)',
+             'goes.py': 'runs inside fetch.py; simulated below', 'pace.py': 'off (SFC_PACE), NASA only'}
+check('every NOAA script of the hourly workflow is counted: in the real build or simulated', step <= set(REAL_BY) | set(SIMULATED), step - set(REAL_BY) - set(SIMULATED))
+# forecast_currents.py: the real build read its 48-day radar record cold (no cache here). Its record() is run here with the network
+# faked, cold and then warm (the record saved, one new hour on the server), and the cold count must equal the real build's.
+import forecast_currents as fc
+def fc_count(warm):
+    n = Counter(); d = _tf.mkdtemp(); keep = (fc.IN, fc.newest_hour, fc.ndbc_axes, fc.fetch, fc.fetch_ndbc)
+    T = fc.KEEP_DAYS * 24 + 1; end = 493000; la, lo = (32.40, 33.62), (-118.70, -117.05)
+    lat, lon = np.arange(32.40, 33.62, 0.1), np.arange(-118.70, -117.05, 0.1)
+    if warm: np.savez_compressed(os.path.join(d, 'hfr_ucsdHfrW2.npz'), h0=end - T, lat=lat, lon=lon,
+                                 u=np.zeros((T, len(lat) * len(lon)), 'int8'), v=np.zeros((T, len(lat) * len(lon)), 'int8'))
+    def grid(a, b): h = np.arange(a, b + 1); return h, lat, lon, np.zeros((len(h), len(lat), len(lon))), np.zeros((len(h), len(lat), len(lon)))
+    fc.IN = d
+    fc.newest_hour = lambda ds: (n.update([polite.PFEG]), end)[1]
+    fc.ndbc_axes = lambda nds: (n.update(['dods.ndbc.noaa.gov'] * 2), (lat, lon, np.arange(end - T, end), 1.0, -999.0))[1]
+    fc.fetch = lambda ds, la_, lo_, a, b: (n.update([polite.PFEG]), grid(a, b))[1]
+    fc.fetch_ndbc = lambda nds, la_, lo_, a, b, ax: (n.update(['dods.ndbc.noaa.gov']), grid(a, b))[1]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()): fc.record('ucsdHfrW2', la, lo, end)
+    finally: fc.IN, fc.newest_hour, fc.ndbc_axes, fc.fetch, fc.fetch_ndbc = keep
+    return n
+cold1, warm1 = fc_count(False), fc_count(True)
+other_fc = REAL_BY['forecast_currents.py'] - cold1 - cold1   # its requests outside the two grids' records (the buoys)
+check('forecast_currents.py: the simulated cold record matches the real build (2 grids + its other requests)',
+      all(v >= 0 for v in other_fc.values()) and sum(other_fc.values()) <= 2, (dict(cold1), dict(REAL_BY['forecast_currents.py'])))
+WARM = {sc: Counter(c) for sc, c in REAL_BY.items() if sc != 'fetch.py'}
+WARM['forecast_currents.py'] = warm1 + warm1 + other_fc
+# goes.py: a day of hourly builds (and the 4 reruns) with the polar map's days on hand, and a cold first build
+def goes_day(cold):
+    d = _tf.mkdtemp(); n = Counter(); days = [f'2026-12-{k:02d}' for k in range(7, 13)]
+    open(os.path.join(d, 'm_l3s.csv'), 'w').write('time,x\nUTC,\n' + ''.join(f'{x}T12:00:00Z,1\n' for x in days))
+    if not cold:
+        json.dump({x: {'final': True, 'hours': 24, 'got': '2026-12-12T00:00Z'} for x in days[:-1]}, open(os.path.join(d, 'goes_status.json'), 'w'))
+        for x in days[:-1]: open(os.path.join(d, f'goes_{x}.nc'), 'w').write('x')
+    def getter(u, path, timeout): n.update([goes.HOST]); open(path, 'w').write('x'); return True, 24
+    at = dt.datetime(2026, 12, 13, 0, 5, tzinfo=dt.timezone.utc)
+    for k in range(1 if cold else 24):
+        for extra in ([0, 15] if k % 6 == 3 else [0]):
+            with contextlib.redirect_stdout(io.StringIO()): GOES_FETCH_DAYS(now=at + dt.timedelta(hours=k, minutes=extra), folder=d, getter=getter)
+    return n
+goes_cold, goes_dayn = goes_day(True), goes_day(False)
+BUILDS = 28   # 24 hourly builds and 4 reruns, as in section 7
+per_build = Counter(per_host(c1)) + goes_cold
+for sc, c in REAL_BY.items():
+    if sc != 'fetch.py': per_build += c
+per_day = Counter(tot) + goes_dayn
+for c in WARM.values():
+    for h, k in c.items(): per_day[h] += k * BUILDS
+print('     per build, cold cache (fetch.py first build + GOES cold + the real build\'s other scripts):', dict(sorted(per_build.items())))
+print('     per day, warm (fetch.py simulated day + GOES simulated day + 28 x each other script):', dict(sorted(per_day.items())))
+print('     forecast_currents.py per build: cold', dict(cold1 + cold1 + other_fc), 'warm', dict(WARM['forecast_currents.py']), '; goes.py: cold build', dict(goes_cold), 'day', dict(goes_dayn))
+check('every host: a cold build at or under polite.BUDGET_BUILD', all(per_build[h] <= polite.BUDGET_BUILD.get(h, 0) for h in per_build),
+      {h: (per_build[h], polite.BUDGET_BUILD.get(h)) for h in per_build if per_build[h] > polite.BUDGET_BUILD.get(h, 0)})
+check('every host: a day of every script at or under polite.BUDGET_DAY', all(per_day[h] <= polite.BUDGET_DAY.get(h, 0) for h in per_day),
+      {h: (per_day[h], polite.BUDGET_DAY.get(h)) for h in per_day if per_day[h] > polite.BUDGET_DAY.get(h, 0)})
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

@@ -377,6 +377,19 @@ Builds run about hourly (a 10-minute timer, a build when the live data is over 4
 | Marine zones (weekly) | api.weather.gov | rarely changes | weekly | weekly | committed copy | committed copy | public domain |
 | Depth, charts, kelp (weekly or one-off) | gis.ngdc.noaa.gov, encdirect.noaa.gov | rarely changes | weekly or by hand | same, with the user agent | committed copy | committed copy | public domain |
 
+Requests per host, counted on Dec 13, 2026 (one real local build from this sandbox, 08:24-08:34Z, plus `tools/test_polite_fetch.py`'s
+simulations of fetch.py's day, GOES and the radar record; the numbers and budgets are in `pipeline/polite.py`): a day of warm
+builds asks coastwatch.noaa.gov 63, coastwatch.pfeg 376, upwell 56, digital.weather.gov 980, dods.ndbc.noaa.gov 224,
+opendap.co-ops.nos.noaa.gov 2,016 and www.nhc.noaa.gov 28. Before this branch fetch.py alone asked coastwatch.noaa.gov 7 and
+coastwatch.pfeg 3 times every build (counted by simulating its code at a361f4f), so 168 and 72 a day at 24 builds; in a healthy
+build the other scripts ask what they asked before (this branch changed their pace, user agent and skip rules, not their requests). The biggest remaining load is the CO-OPS model server (72 a build, every build, while WCOFS
+runs 4 times a day): a separate change.
+
+The real build met an outage: at 08:12Z coastwatch.noaa.gov's dataset listing had none of fetch.py's five datasets, and at 08:24Z
+it answered 404 for ACSPO L3S and both Sentinel-3 datasets, their info pages too ("NOAA does not recognize the dataset"), while
+NOAA-20/21 VIIRS (also unlisted) answered. Those feeds run on their last good copies (72 h at most). Not looked into further
+here (one build only).
+
 One at a time costs about 3 minutes a build (measured Dec 13 from outside GitHub: wind.py 188 s, was about 45; model_currents.py
 15 s, was 3; model_depth.py 38 s, was 4), so the data step goes from about 17 to about 20 minutes of the job's 60. wind.py is the
 tight one: on a slow NDFD day its 330 s budget can run out, and the missing points fall back to its last good copy. The lighter
