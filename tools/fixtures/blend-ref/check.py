@@ -1,0 +1,299 @@
+"""Publish gate: sanity-checks the data files before the app is published.
+
+A file that fails is swapped for the copy already on the live site (if that copy passes), so people keep the last
+good data instead of seeing junk. Live readings (currents, buoys) that fail with no good copy are left out, and the
+app hides those boxes. Every problem shows as a warning on the GitHub Actions run.
+
+Usage:  python3 check.py            # check ../web/data, restore from the live site if needed
+        python3 check.py --dry      # check only
+"""
+import base64, datetime as dt, json, math, os, re, sys, urllib.request
+import time
+
+DATA = "../web/data"
+NOW = dt.datetime.now(dt.timezone.utc)
+
+
+def hours_old(stamp):
+    t = dt.datetime.strptime(stamp[:16], "%Y-%m-%dT%H:%M").replace(tzinfo=dt.timezone.utc)
+    return (NOW - t).total_seconds() / 3600
+
+
+def raw(s, prefix):
+    if not isinstance(s, str) or not s.startswith(prefix): raise ValueError(f"not {prefix} data")
+    return base64.b64decode(s[len(prefix):])
+
+
+def grid_f(t, g, lat, lon, f0=55, step=0.1):
+    """°F at a point of the published grid, read the way the app reads it: four nearest cells, blanks left out. (t8: 55 + 0.1v; t15: 50 + 0.15v)"""
+    x, y = (lon - g["lon0"]) / g["res"], (lat - g["lat0"]) / g["res"]
+    if not (0 <= x <= g["nx"] - 1 and 0 <= y <= g["ny"] - 1): return None
+    i, j = int(x), int(y); fx, fy = x - i, y - j; i1, j1 = min(i + 1, g["nx"] - 1), min(j + 1, g["ny"] - 1); s = w = 0.0
+    for ii, jj, ww in ((i, j, (1 - fx) * (1 - fy)), (i1, j, fx * (1 - fy)), (i, j1, (1 - fx) * fy), (i1, j1, fx * fy)):
+        v = t[jj * g["nx"] + ii]
+        if v != 255 and ww > 0: s += (f0 + step * v) * ww; w += ww
+    return s / w if w > 0.35 else None
+
+
+def check_app(d, live=False):
+    bad = [f"missing {k}" for k in ("built", "grid", "temp", "range", "buoys", "stats", "headline", "sdays", "days", "land") if k not in d]
+    if bad: return bad
+    g = d["grid"]; t = raw(d["temp"], "t8:"); n = g["nx"] * g["ny"]
+    if len(t) != n: return [f"temperature grid is {len(t)} cells, expected {n}"]
+    have = [v for v in t if v != 255]
+    if len(have) < 0.5 * n: bad.append(f"temperatures cover only {len(have) / n:.0%} of the grid")
+    elif sum(v in (0, 254) for v in have) > 0.2 * len(have): bad.append("over 20% of temperatures sit at the scale's ends (55°F or 80.4°F)")
+    lo, hi = d["range"]
+    if not (45 <= lo < hi <= 90): bad.append(f"temperature range {lo}–{hi}°F is impossible here")
+    used = sum(1 for b in d["buoys"] if b.get("used"))
+    if used < 3: bad.append(f"only {used} buoys tuned the map")
+    if not (0 < d["stats"].get("loo", 99) <= 1.5): bad.append(   # v0.18.4: was 3.0, which let a buoy stuck 8 °F high through (typical is about 0.5)
+        f"accuracy check failed: {d['stats'].get('loo')}°F typical miss at buoys")
+    # v0.18.4: the published grid itself against its buoys. The check above trusts the model's own number; this one reads the file the way
+    # the app does, so a grid packed, shifted or flipped wrong on its way into the file is caught before anyone sees it.
+    read = (t, 55, 0.1)
+    if "temp15" in d:   # the wider scale the app reads when it's there: it must be the same map as "temp" wherever "temp" isn't pinned at its ends
+        try: t15 = raw(d["temp15"], "t15:")
+        except ValueError: t15 = b""
+        if len(t15) != n: bad.append(f"temp15 is {len(t15)} cells, expected {n}")
+        else:
+            if sum((a == 255) != (b == 255) for a, b in zip(t, t15)): bad.append("temp15 and temp have water in different places")
+            off = sum(1 for a, b in zip(t, t15) if a not in (0, 254, 255) and b != 255 and abs((50 + 0.15 * b) - (55 + 0.1 * a)) > 0.15)
+            if off: bad.append(f"temp15 and temp disagree at {off} cells")
+            read = (t15, 50, 0.15)
+    # Against each buoy's 24-hour average (f24), which is what the map is tuned to. A buoy's latest reading can sit 2 to 3 °F off that on a calm
+    # sunny afternoon, which is the water, not a fault in the file (Dec 9: San Nicolas Island read 2.8 °F over the map and stopped a deploy).
+    b24 = lambda b: b["f24"] if isinstance(b.get("f24"), (int, float)) else b.get("f")
+    miss = [(abs(m - b24(b)), b["id"]) for b in d["buoys"] if b.get("used") and isinstance(b24(b), (int, float)) for m in [grid_f(read[0], g, b["lat"], b["lon"], read[1], read[2])] if m is not None]
+    if len(miss) < 3: bad.append(f"only {len(miss)} of the buoys sit on the published map")
+    elif sum(x for x, _ in miss) / len(miss) > 1.0: bad.append(f"published map misses its buoys by {sum(x for x, _ in miss) / len(miss):.1f}°F on average (limit 1.0); worst is {max(miss)[1]} at {max(miss)[0]:.1f}°F")
+    if hours_old(d["sdays"][-1] + "T12:00") > 24 * (10 if live else 7): bad.append(f"newest satellite day is {d['sdays'][-1]}")
+    if not live and hours_old(d["built"]) > 6: bad.append(f"built {d['built']}, too old for a fresh build")
+    return bad
+
+
+def check_currents(d, live=False):
+    bad = []
+    if not d.get("grids"): return ["no grids"]
+    for g in d["grids"]:
+        n = g["nx"] * g["ny"]
+        for k in ("nu", "nv", "du", "dv"):
+            if len(raw(g[k], "i8:")) != n: bad.append(f"{g['name']} {k} has the wrong size")
+        sp = [math.hypot(u if u < 128 else u - 256, v if v < 128 else v - 256) for u, v in zip(raw(g["nu"], "i8:"), raw(g["nv"], "i8:")) if u != 128 and v != 128]
+        if sp and max(sp) > 127: bad.append(f"{g['name']}: impossible speed")
+        # a grid kept from the live site (its sources were down) is held to the live copy's 48-hour limit
+        if hours_old(g["nowEnd"]) > (48 if live or g.get("reused") else 12): bad.append(f"{g['name']} newest hour is {g['nowEnd']}")
+    if sum(g.get("cellsNow", 0) for g in d["grids"] if not g.get("model")) < 50: bad.append("fewer than 50 radar cells")
+    for g in d["grids"]:
+        if g.get("depthFt"):   # model currents below the surface (model_depth.py): whole map, so no "west" line
+            if not (g.get("cellsNow", 0) > 1000 and g.get("cellsDay", 0) > 1000): bad.append(f"{g['name']} grid looks wrong")
+        elif g.get("model") and not (g.get("west", 0) < -118 and g.get("cellsNow", 0) > 500): bad.append("model grid looks wrong")
+    return bad
+
+
+LIM = {"waveFt": (0.1, 40), "waveS": (2, 28), "windKn": (0, 78), "gustKn": (0, 97), "waterF": (44, 90), "airF": (23, 113)}
+
+
+def check_now(d, live=False):
+    st = d.get("stations") or []
+    bad = [] if len(st) >= 5 else [f"only {len(st)} stations"]
+    for s in st:
+        for k, (lo, hi) in LIM.items():
+            if s.get(k) is not None and not lo <= s[k] <= hi: bad.append(f"{s.get('name')} {k}={s[k]}")
+    if hours_old(d["built"]) > (12 if live else 3): bad.append(f"built {d['built']}")
+    return bad
+
+
+WIND_CHARS = "".join(chr(c) for c in range(35, 127) if c != 92)
+
+
+def check_wind(d, live=False):
+    live = live or bool(d.get("kept"))   # a last good copy (wind.py's or restore_wind's) is held to the live copy's limits, like currents' kept grids
+    n, T = d["nx"] * d["ny"], len(d["t"]); bad = [] if T >= 9 else [f"only {T} forecast times"]
+    for k in "sgdwrx":
+        if len(d.get(k) or []) != T or any(len(f) != n for f in d[k]): bad.append(f"{k} is the wrong size")
+    if bad: return bad
+    have = sum(c != "!" for c in d["s"][0]) / n
+    if have < .6: bad.append(f"wind at only {have:.0%} of the grid")
+    top = max((WIND_CHARS.index(c) for f in d["s"] for c in f if c != "!"), default=0)
+    if top > 80: bad.append(f"{top} kn sustained somewhere")
+    seas = max((WIND_CHARS.index(c) for f in d["w"] for c in f if c != "!"), default=0) / 2
+    if seas > 40: bad.append(f"{seas:.0f} ft seas somewhere")
+    end = dt.datetime.fromisoformat(d["t"][-1])
+    if end < dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=24 if live else 36): bad.append(f"forecast ends {d['t'][-1]}")
+    if hours_old(d["built"]) > 30: bad.append(f"built {d['built']}")   # (a run that couldn't reach the NWS ships its kept copy: fine while it reaches ahead)
+    f = d.get("far")
+    if f:   # Baja (v0.16): its own grid and frame times
+        fn, fT = f["nx"] * f["ny"], len(f.get("t") or [])
+        if fT < 9 or any(len(f.get(k) or []) != fT or any(len(x) != fn for x in f[k]) for k in "sgdw"): bad.append("the Baja grid is the wrong size")
+        elif max((WIND_CHARS.index(c) for x in f["s"] for c in x if c != "!"), default=0) > 90: bad.append("Baja wind out of range")
+    return bad
+
+
+def check_bait(d, live=False):
+    b = d.get("barges") or []
+    bad = [] if b else ["no barges"]
+    for x in b:
+        if not (32 < x.get("lat", 0) < 34 and -118.5 < x.get("lon", 0) < -117): bad.append(f"{x.get('name')} position")
+        if not isinstance(x.get("bait"), list) or len(x["bait"]) > 6 or any(len(s) > 60 for s in x["bait"]): bad.append(f"{x.get('name')} bait list")
+    if hours_old(d["built"]) > (24 * 7 if live else 3): bad.append(f"built {d['built']}")
+    return bad
+
+
+def check_landings(d, live=False):
+    bad, t = [], d.get("trips") or []
+    if not t: bad.append("no trips")
+    if len(t) > 1500: bad.append(f"{len(t)} trips")
+    for p in d.get("ports") or []:
+        if not (32 < p.get("lat", 0) < 35 and -120.5 < p.get("lon", 0) < -117): bad.append(f"{p.get('n')} position")
+    for l in d.get("landings") or []:   # links only back to the two source sites
+        if l.get("url") and not re.match(r"https://www\.(sandiegofishreports|socalfishreports)\.com/landings/[^\s\"'<>]+$", l["url"]): bad.append(f"{l.get('n')} link")
+    for x in t[:1500]:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(x.get("d"))) or not (0 <= x.get("a", -1) <= 600): bad.append(f"trip {x.get('b')}"); break
+        if any(not (isinstance(f, list) and len(f) >= 3 and isinstance(f[0], str) and len(f[0]) <= 40 and 0 <= f[1] <= 20000 and 0 <= f[2] <= 20000)
+               for f in x.get("f", [])): bad.append(f"fish on {x.get('b')}"); break
+    newest = max((x.get("d", "") for x in t), default="")
+    if newest and dt.date.fromisoformat(newest) < dt.date.today() - dt.timedelta(days=21 if live else 10): bad.append(f"newest count {newest}")
+    if hours_old(d["built"]) > (24 * 7 if live else 3): bad.append(f"built {d['built']}")
+    return bad
+
+
+def live_copy(name):
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if "/" not in repo: return None
+    owner, rname = repo.split("/", 1)
+    for attempt in range(3):   # v0.18.4: one blip no longer means "no good copy"
+        try:
+            with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{rname}/data/{name}", timeout=60) as r: return r.read()
+        except Exception:  # noqa: BLE001
+            if attempt < 2: time.sleep(5 * (attempt + 1))
+    return None
+
+
+def warn(msg): print(f"::warning::{msg}" if os.environ.get("GITHUB_ACTIONS") else f"WARNING: {msg}")
+
+
+WIND_LAST = "in/wind_last.json"   # wind.py's last good file, kept from run to run in the actions cache
+
+
+def restore_wind(path):
+    """The safety net for the wind forecast (Dec 13, 2026: wind.py was stopped from outside and the site went out without
+    wind.json). The newest copy that passes the live copy's checks, of the cache copy (in/wind_last.json) and the live site's,
+    is put in place, marked kept (the app's heads-up line then says so). (source, built), or None when neither is good."""
+    best = None
+    for src, get in (("cache copy", lambda: open(WIND_LAST, "rb").read()), ("live site", lambda: live_copy("wind.json"))):
+        try:
+            d = json.loads(get())
+            if not check_wind(d, live=True) and (best is None or d["built"] > best[1]["built"]): best = (src, d)
+        except Exception: continue  # noqa: BLE001
+    if not best: return None
+    src, d = best; d["kept"] = src
+    json.dump(d, open(path, "w"), separators=(",", ":"))
+    return src, d["built"]
+
+
+def check_curfc(d, live=False):
+    """The current forecast: the pieces per radar cell, and its own two-week score. Too old to use is a failure for a new build
+    and for the live copy alike (the app stops using a forecast 72 hours past its start)."""
+    import base64, time
+    p = []
+    if d.get("v") != 1 or d.get("hours") != 72 or len(d.get("per") or []) != 5: p.append("not the format the app reads")
+    age = time.time() / 3600 - (d.get("t0h") or 0)
+    if not -2 <= age <= (48 if live else 20): p.append(f"its newest radar hour is {age:.0f} hours old")
+    grids = d.get("grids") or []
+    if not grids or sum(g.get("cells", 0) for g in grids) < 300: p.append("too few cells with a forecast")
+    for g in grids:
+        try: n = len(base64.b64decode(g["p"]))
+        except Exception: n = -1  # noqa: BLE001
+        if n != g.get("nx", 0) * g.get("ny", 0) * 26: p.append(f"{g.get('name')}: the cell data is the wrong size")
+        w = g.get("wind")
+        if w and (len(base64.b64decode(w["g"])) != g["nx"] * g["ny"] * 8 or len(base64.b64decode(w["grp"])) != g["nx"] * g["ny"] or any(len(x) != 73 for x in w["w"])): p.append("the wind part is the wrong size")
+    sc = (d.get("score") or {}).get("near") or {}
+    if not all(str(L) in sc and 50 <= sc[str(L)].get("dir", 0) <= 100 for L in (6, 12, 24)): p.append("no two-week score near shore")
+    elif sc["12"]["dir"] < 70: p.append(f"it called the way the water runs right only {sc['12']['dir']}% of the time 12 hours out: not good enough to show")
+    return p
+
+
+def check_baja(d, live=False):
+    """Baja to Cabo (baja.py): NASA's satellite temperatures ("t") and the Navy model's drift ("c"). Either part may be missing
+    (the app shows what's there), but what's there must be whole, in a range Baja's water can have, and young enough."""
+    import array
+    if d.get("v") != 1 or not isinstance(d.get("box"), list): return ["not the format the app reads"]
+    t, c, p = d.get("t"), d.get("c"), []
+    if not t and not c: return ["neither temperatures nor currents"]
+    if t:
+        try: v = raw(t["temp"], "t15:")
+        except Exception: v = b""  # noqa: BLE001
+        n = t.get("nx", 0) * t.get("ny", 0)
+        if len(v) != n or n < 10000: p.append("the temperature grid is the wrong size")
+        else:
+            F = sorted(50 + .15 * x for x in v if x != 255)
+            if len(F) < .3 * n: p.append(f"only {len(F)} of {n} cells have a temperature")
+            else:
+                lo, hi = F[len(F) // 100], F[-1 - len(F) // 100]
+                if not (50 <= lo and hi <= 92 and hi - lo >= 1): p.append(f"temperatures of {lo:.1f} to {hi:.1f} F don't look like Baja's")
+        try: age = (NOW - dt.datetime.fromisoformat(t["day"] + "T12:00:00+00:00")).total_seconds() / 3600
+        except Exception: age = 1e9  # noqa: BLE001
+        if age > (96 if live else 72): p.append(f"the satellite map is from {t.get('day')}, too old")
+        if not isinstance(t.get("land"), list) or len(t["land"]) < 20: p.append("no coastline")
+    if c:
+        try: u, v = array.array("b", raw(c["u"], "i8:")), array.array("b", raw(c["v"], "i8:"))
+        except Exception: u = v = array.array("b")  # noqa: BLE001
+        k = c.get("nx", 0) * c.get("ny", 0)
+        if c.get("n", 0) < 5 or len(u) != k * c["n"] or len(v) != len(u): p.append("the current frames are the wrong size")
+        else:
+            sp = sorted((a * a + b * b) ** .5 for a, b in zip(u[:k], v[:k]) if a != -128 and b != -128)
+            if len(sp) < .3 * k: p.append(f"only {len(sp)} of {k} cells have a current")
+            elif sp[len(sp) // 2] > 100: p.append(f"a typical current of {sp[len(sp) // 2]} cm/s is too strong to be real")
+        age = NOW.timestamp() / 3600 - c.get("h0", 0)
+        if not -6 <= age <= (60 if live else 30): p.append(f"the model's first frame is {age:.0f} hours old")
+    return p
+
+
+def check_storms(d, live=False):
+    """Active hurricanes (storms.py). An empty list is fine; a warning too old to trust is not (the app would show it)."""
+    if d.get("v") != 1 or not isinstance(d.get("storms"), list): return ["not the format the app reads"]
+    p = []
+    if hours_old(d.get("built") or "2000-01-01T00:00") > (12 if live else 3): p.append("too old to show")
+    for x in d["storms"]:
+        if not (-60 <= x.get("lat", 99) <= 60 and -180 <= x.get("lon", 999) <= 180): p.append(f"{x.get('name')}: no position")
+        if any(not (-60 <= q.get("lat", 99) <= 60 and -180 <= q.get("lon", 999) <= 180) for q in x.get("track") or []): p.append(f"{x.get('name')}: a track point off the globe")
+    return p
+
+
+def main():
+    dry = "--dry" in sys.argv; failed = 0; stop = False
+    for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
+                               ("wind.json", check_wind, False), ("bait.json", check_bait, False),
+                               ("landings.json", check_landings, False), ("curfc.json", check_curfc, False),
+                               ("baja.json", check_baja, False), ("storms.json", check_storms, False)):
+        path = os.path.join(DATA, name)
+        if not os.path.exists(path) and name == "wind.json" and not dry:   # the wind map is not left out for want of a run that finished
+            got = restore_wind(path)
+            if got: warn(f"wind.json: not built this run; restored the last good copy ({got[0]}, built {got[1]})"); continue
+            warn("wind.json: not built this run, and no good copy to restore (cache copy or live site): the app goes without the wind forecast this update"); continue
+        if not os.path.exists(path):
+            print(f"{name}: not built this run"); continue
+        try: problems = fn(json.load(open(path)))
+        except Exception as e: problems = [f"unreadable ({e})"]  # noqa: BLE001
+        if not problems: print(f"{name}: passed"); continue
+        failed += 1; warn(f"{name} failed the publish checks: {'; '.join(problems[:5])}")
+        if dry: continue
+        if name == "wind.json":
+            got = restore_wind(path)
+            if got: warn(f"wind.json: restored the last good copy ({got[0]}, built {got[1]})"); continue
+            os.remove(path); warn("wind.json: no good copy to restore (cache copy or live site): left out of this update; the app goes without the wind forecast until a good copy arrives"); continue
+        old = live_copy(name)
+        try: old_ok = old is not None and not fn(json.loads(old), live=True)
+        except Exception: old_ok = False  # noqa: BLE001
+        if old_ok:
+            open(path, "wb").write(old); warn(f"{name}: kept the last good copy from the live site")
+            if name == "app.json": open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
+        elif required: stop = True; warn(f"{name}: no good copy on the live site either. Nothing is published this run: the live site keeps what it has")   # v0.18.4: was "publishing the new one anyway"
+        else: os.remove(path); warn(f"{name}: left out of this update; the app hides it until a good copy arrives")
+    print(f"publish checks done: {failed} file(s) failed")
+    if stop: sys.exit(1)   # fails the build before the deploy step
+
+
+if __name__ == "__main__":
+    main()

@@ -13,9 +13,15 @@ map with a front the blend smooths over, and 12 buoys that read the sharp water)
        c  the sharp map back, same folder, switch on: the same chart as (a) (only the build time differs), no leftover flag;
        d  the sharp map missing, switch off: fetch.py stops the build as main does.
   3  check.py: an honest blend chart passes; a stale blend (8 days), one with no day at all, one that claims a sharp day or
-     breaks, and a normal chart with an old sharp day each fail.
-  4  Only when the repository's history is here (not in CI's one-commit checkout): main's own scripts (commit MAIN) on input (a)
-     make the same app.json, history.json and heads as this branch with the switch off.
+     breaks, one over the 1.5 °F accuracy limit (summer blends come close: the limit is not loosened, the chart is refused and
+     the site keeps its last one), and a normal chart with an old sharp day each fail.
+  4  Switch off = the scripts without this change: the reference copies in tools/fixtures/blend-ref (the seven scripts as they
+     were before the fallback, MANIFEST.json says from which commit; vendored so this runs in CI's one-commit checkout too) on
+     input (a) make the same app.json, history.json and heads as this branch with the switch off, and stop the same way on (d).
+  5  The switch and its notes (review, Dec 13): daily.yml reads it from the repository variable SFC_BLEND_FALLBACK, off when
+     not set; fetch.py's log lines: a ::warning:: on every blend build, a ::notice:: and a run-summary line when the fallback
+     starts and when it ends, a ::warning:: when the switch is off and a blend chart could have been built, and when the
+     variable holds something other than 0 or 1.
 
     python3 tools/test_blend_fallback.py            (about 3 minutes; the gate: python3 tools/run_gate.py --only test_blend_fallback.py)
 """
@@ -27,7 +33,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent; PIPE = ROOT / "pipeline"
 sys.path.insert(0, str(PIPE))
 from big_cfg import LON0, LAT0, LON1, LAT1   # noqa: E402
-MAIN = "e91c572"   # origin/main when this change was made (Dec 13, 2026)
+REF = ROOT / "tools" / "fixtures" / "blend-ref"   # the seven scripts before this change (section 4)
 SCRIPTS = ("fetch.py", "big_model.py", "big_export.py", "b_text.py", "make_app_data.py", "check.py", "heads.py")
 fails, passes = [], 0
 def check(name, ok, info=None):
@@ -41,8 +47,9 @@ work = Path(tempfile.mkdtemp(prefix="scb-blend-"))
 
 # ---------------- made-up inputs ----------------
 def water(lat, lon, k, sharp):
-    """deg C: warmer south and east, and a north-south front near 118.6 W that moves east a little each day; the blend sees it soft."""
-    w = 0.03 if sharp else 0.3
+    """deg C: warmer south and east, and a north-south front near 118.6 W that moves east a little each day. The blend sees it a
+    little softer, but still steep enough that big_export.py draws breaks on it when nothing stops it (2b's control)."""
+    w = 0.03 if sharp else 0.04
     return 14.0 + 0.9 * (LAT1 - lat) + 0.3 * (lon - LON0) + 1.4 / (1 + np.exp(-(lon - (-118.6 + 0.03 * k)) / w))
 def grid_csv(path, head, units, step, lat0, lat1, lon0, lon1, hh, sharp, box=None):
     la = np.round(np.arange(lat1, lat0 - 1e-9, -step), 4); lo = np.round(np.arange(lon0, lon1 + 1e-9, step), 4)
@@ -162,6 +169,14 @@ if ok:
     check("2b_says_what_it_was_built_from", st.get("src") == "blend" and st.get("blendDay") == DAYS[-1] and st.get("w") == 0.0, st)
     check("2b_claims_no_sharp_day", app["sdays"] == [] and st.get("fromSharp") is None and B["hist"]["days"] == [], (app["sdays"], st.get("fromSharp")))
     check("2b_draws_no_breaks", app["brk"] == [], len(app["brk"]))
+    # the control that gives 2b teeth: the same blend build with the blend-only mark taken off before big_export.py draws breaks
+    ctl = work / "b-control"; shutil.copytree(dB, ctl, symlinks=True)
+    bm = json.load(open(ctl / "pipeline" / "b_model.json")); bm["best"].pop("blendOnly", None); json.dump(bm, open(ctl / "pipeline" / "b_model.json", "w"))
+    r_ = subprocess.run([sys.executable, str(PIPE / "big_export.py")], cwd=ctl / "pipeline", env=dict(os.environ, MPLBACKEND="Agg", OMP_NUM_THREADS="1"), capture_output=True, text=True, timeout=900)
+    nb_ = len({x["k"]: x["v"] for x in json.load(open(ctl / "pipeline" / "site" / "data.json"))}.get("brk") or []) if r_.returncode == 0 else -1
+    check("2b_control_the_same_blend_without_the_mark_would_draw_breaks", nb_ > 0, (nb_, r_.stdout[-300:], r_.stderr[-300:]))
+    check("2b_headline_says_blend", "NASA’s blend" in app["headline"]["h1"] and app["headline"]["lede"].startswith("NOAA’s sharp satellite map didn’t download")
+          and "break that repeats" not in app["headline"]["lede"], app["headline"])
     check("2b_accuracy_is_its_own_hidden_buoy_test", 0 < st["loo"] <= 1.5 and st["nbuoy"] >= 3, st)
     check("2b_publish_checks_pass_it", B["gate"] == 0 and any("app.json: passed" in x[2] for x in B["log"] if x[0] == "check.py"), [x for x in B["log"] if x[0] == "check.py"])
     h = app.get("heads") or []
@@ -196,25 +211,57 @@ if B["status"] == 0:
     check("3f_blend_chart_claiming_a_sharp_day_fails", any("claims a sharp day" in x for x in ca(claim)), ca(claim))
     claim = json.loads(json.dumps(good)); claim["brk"] = A["app"]["brk"][:2]
     check("3g_blend_chart_with_breaks_fails", any("claims a sharp day or breaks" in x for x in ca(claim)), ca(claim))
+    over = json.loads(json.dumps(good)); over["stats"]["loo"] = 1.52
+    check("3j_blend_chart_over_the_1_5F_limit_is_refused_like_any_chart", any("accuracy check failed" in x for x in ca(over)) and any("accuracy check failed" in x for x in ca(over, live=True)), ca(over))
     norm = json.loads(json.dumps(A["app"])); norm["sdays"] = [(NOW - dt.timedelta(days=8)).strftime("%Y-%m-%d")]
     check("3h_normal_chart_with_old_sharp_day_still_fails", any("newest satellite day" in x for x in ca(norm)), ca(norm))
     check("3i_normal_chart_passes", ca(A["app"]) == [], ca(A["app"]))
 
-# ---------------- 4. switch off = main's scripts, when main's commit is here ----------------
+# ---------------- 4. switch off = the scripts before this change (vendored, so it runs in CI) ----------------
+import hashlib   # noqa: E402
+man = json.load(open(REF / "MANIFEST.json"))
+check("4z_reference_copies_are_whole_and_listed", sorted(man["files"]) == sorted(SCRIPTS)
+      and all(hashlib.sha256((REF / f).read_bytes()).hexdigest() == h for f, h in man["files"].items()), man.get("files"))
 gitdir = os.path.realpath(PIPE)
-have = subprocess.run(["git", "-C", gitdir, "cat-file", "-e", f"{MAIN}^{{commit}}"], capture_output=True).returncode == 0
-if have:
-    mp = work / "main-pipeline"; mp.mkdir()
-    for f in os.listdir(PIPE):   # main's versions of the scripts this change touches; everything else as here
-        if f.endswith(".py"): shutil.copy(PIPE / f, mp / f)
-    for f in SCRIPTS: (mp / f).write_bytes(subprocess.run(["git", "-C", gitdir, "show", f"{MAIN}:pipeline/{f}"], capture_output=True, check=True).stdout)
-    M = build(folder("m"), SRC, "0", code_dir=mp)
-    check("4a_switch_off_makes_mains_chart", M["status"] == 0 and same(M["app"], A["app"]) and M["hist"]["days"] == A["hist"]["days"],
-          [k for k in set(M["app"]) | set(A["app"]) if M["app"].get(k) != A["app"].get(k)] if M["status"] == 0 else M["log"][-1:])
-    Mn = build(folder("mn"), NOSHARP, "0", code_dir=mp)
-    check("4b_no_sharp_map_main_stops_at_fetch_too", Mn["status"] == 2 and Mn["log"][0][2].splitlines()[-1] == D_["log"][0][2].splitlines()[-1], (Mn["log"], D_["log"]))
-else:
-    print(f"note: commit {MAIN} isn't in this checkout, so section 4 (main's own scripts) wasn't run here")
+if subprocess.run(["git", "-C", gitdir, "cat-file", "-e", f"{man['from']}^{{commit}}"], capture_output=True).returncode == 0:   # (not in CI's one-commit checkout)
+    check("4y_reference_copies_are_that_commits_scripts", all(subprocess.run(["git", "-C", gitdir, "show", f"{man['from']}:pipeline/{f}"], capture_output=True).stdout == (REF / f).read_bytes() for f in SCRIPTS))
+mp = work / "ref-pipeline"; mp.mkdir()
+for f in os.listdir(PIPE):   # the reference versions of the scripts this change touches; everything else as here
+    if f.endswith(".py"): shutil.copy(PIPE / f, mp / f)
+for f in SCRIPTS: shutil.copy(REF / f, mp / f)
+M = build(folder("m"), SRC, "0", code_dir=mp)
+check("4a_switch_off_makes_the_reference_chart", M["status"] == 0 and same(M["app"], A["app"]) and M["hist"]["days"] == A["hist"]["days"],
+      [k for k in set(M["app"]) | set(A["app"]) if M["app"].get(k) != A["app"].get(k)] if M["status"] == 0 else M["log"][-1:])
+Mn = build(folder("mn"), NOSHARP, "0", code_dir=mp)
+core_line = lambda out: [x for x in out.splitlines() if x.startswith("CORE INPUTS MISSING")]   # (this branch adds a ::warning:: line after it: 5f)
+check("4b_no_sharp_map_the_reference_stops_at_fetch_too", Mn["status"] == 2 and core_line(Mn["log"][0][2]) and core_line(Mn["log"][0][2]) == core_line(D_["log"][0][2]), (Mn["log"], D_["log"]))
+
+# ---------------- 5. the switch and its notes ----------------
+yml = (ROOT / ".github" / "workflows" / "daily.yml").read_text()
+check("5a_daily_yml_reads_the_switch_from_the_repository_variable_off_when_not_set", "SFC_BLEND_FALLBACK: ${{ vars.SFC_BLEND_FALLBACK || '0' }}" in yml
+      and 'SFC_BLEND_FALLBACK: "1"' not in yml)
+nd = work / "notes"; (nd / "in").mkdir(parents=True); os.chdir(nd)
+summ = nd / "summary.md"; keep_env = {k: os.environ.get(k) for k in ("SFC_BLEND_FALLBACK", "GITHUB_STEP_SUMMARY")}
+def notes(switch, blend_only, could, t):
+    os.environ["SFC_BLEND_FALLBACK"] = switch; os.environ["GITHUB_STEP_SUMMARY"] = str(summ)
+    return fetch.blend_notes(blend_only, could, "2026-12-12T06:16Z", now=t)
+try:
+    t0 = dt.datetime(2026, 12, 16, 7, 0, tzinfo=dt.timezone.utc)
+    n1 = notes("1", True, True, t0); n2 = notes("1", True, True, t0 + dt.timedelta(hours=1)); n3 = notes("1", False, False, t0 + dt.timedelta(hours=2))
+    n4 = notes("0", False, True, t0); n5 = notes("yes", False, True, t0); n6 = notes("0", False, False, t0)
+finally:
+    os.chdir(work)
+    for k, v in keep_env.items():
+        if v is None: os.environ.pop(k, None)
+        else: os.environ[k] = v
+sm = summ.read_text() if summ.exists() else ""
+check("5b_first_blend_build_a_notice_and_a_warning", any(x.startswith("::notice title=Blend fallback started::") for x in n1) and any(x.startswith("::warning::No sharp map since 2026-12-16T07:00Z") for x in n1), n1)
+check("5c_next_blend_build_the_warning_again_not_the_notice", not any("::notice" in x for x in n2) and any(x.startswith("::warning::No sharp map since 2026-12-16T07:00Z") for x in n2), n2)
+check("5d_sharp_map_back_a_notice_that_it_ended", any(x.startswith("::notice title=Blend fallback ended::") for x in n3) and not (nd / "in" / "blend_since.txt").exists(), n3)
+check("5e_run_summary_page_says_when_it_started_and_ended", "Blend fallback started" in sm and "Blend fallback ended" in sm, sm)
+check("5f_switch_off_and_a_blend_chart_could_have_been_built_a_warning_naming_the_variable", any("::warning::" in x and "SFC_BLEND_FALLBACK is 0" in x and "set it to 1" in x for x in n4), n4)
+check("5g_an_unknown_value_is_called_out_and_means_off", any("SFC_BLEND_FALLBACK='yes' was ignored" in x for x in n5), n5)
+check("5h_a_normal_build_says_nothing", n6 == [], n6)
 
 shutil.rmtree(work, ignore_errors=True)
 print(f"\n{passes} passed, {len(fails)} failed")

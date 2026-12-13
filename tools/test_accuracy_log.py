@@ -132,6 +132,19 @@ check("summary: the 30-day window holds the 7-day one", w30["temp"]["n"] > w7["t
 check("summary: the hidden-buoy test counted once per build", w7["loo"]["n"] == 8 and w7["loo"]["typ"] == 0.4 and w7["loo"]["worst"] == 1.0, w7["loo"])
 check("summary: a daily line per Pacific day", len(S["days"]) >= 9 and all(set(r) >= {"d", "t", "c", "w"} for r in S["days"][1:-1]), S["days"][:2])
 check("summary: nothing to email, and the summary is plain JSON", S["alerts"] == [] and json.loads(json.dumps(S))["runs"] == 81)
+check("summary: no blend-only charts, no blend scores", "tempBlend" not in w7 and "looBlend" not in w7, list(w7))
+# blend-only charts (SFC_BLEND_FALLBACK, review of Dec 13): marked src "blend", scored on their own, kept out of the headline score,
+# the hidden-buoy test, the daily trend and the emails. Here every other day's runs are blend charts reading 2.4 °F off.
+mix = []
+for r in recs:
+    if int((r["_h"] - H0) // 24) % 2: r = dict(r, src="blend", temp=[["A", 62.4, 60.0, r["temp"][0][3]]], loo=1.3, looMax=2.0, built={"app": "blend-" + r["built"]["app"]})
+    mix.append(r)
+Sm = A.summarize(mix, H0 + 240); m7 = Sm["w"]["7"]
+check("summary, blend runs: the headline temp score is the normal charts' alone (0.40°F, all within 1°F)", m7["temp"]["miss"] == 0.4 and m7["temp"]["in"] == 100.0 and m7["temp"]["n"] < w7["temp"]["n"], m7["temp"])
+check("summary, blend runs: scored on their own (2.40°F, none within 1°F)", m7.get("tempBlend", {}).get("miss") == 2.4 and m7["tempBlend"]["in"] == 0.0 and m7["tempBlend"]["n"] + m7["temp"]["n"] == w7["temp"]["n"], m7.get("tempBlend"))
+check("summary, blend runs: the hidden-buoy test too", m7["loo"]["typ"] == 0.4 and m7.get("looBlend", {}).get("typ") == 1.3, (m7["loo"], m7.get("looBlend")))
+check("summary, blend runs: the daily trend and the emails see the normal charts only", all(r.get("t") in (None, 0.4) for r in Sm["days"]) and Sm["alerts"] == [], (Sm["days"][:3], Sm["alerts"]))
+check("collect: the probe saves src 'blend' from the app's stats", "if (S && S.src === 'blend') rec.src = 'blend';" in A.PROBE)
 with tempfile.TemporaryDirectory() as d:
     for r in recs: A.append({k: v for k, v in r.items() if k != "_h"}, d)
     rc = A.main(["x", "score", d, "--now", iso(H0 + 240)])

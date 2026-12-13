@@ -5,6 +5,9 @@ blend's day, no breaks, the build's heads-up line), and, as a control, as it is.
   - the map's Temps line leads with the heads-up (⚠️), its folded summary carries ⚠️, the legend says "blend, no sharp map";
   - Plan's Today facts say the sharp map is not in this build; "Latest satellite" says there are no sharp days in this build;
   - a trip plan for an open-water fish says no breaks are drawn and scores no spot on a break;
+  - (review, Dec 13) the tap readout names the blend; a fish tip that points at the pink break lines says there are none today;
+    the plan's "beat NOAA's forecast" line isn't claimed for a blend chart; a catch logged now saves its water temperature's
+    source ("blend"); the accuracy page says how many blend-chart checks its score leaves out (and nothing when there are none);
   - the control (the normal chart) shows none of these words; no page errors either way; no "AI", "safe" or "go" words added.
 The deploy runs this on the minified build: nothing here depends on app.js's exact text.
     python3 tools/run_gate.py --only test_blend_fallback_app.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_blend_fallback_app.py)"""
@@ -38,6 +41,7 @@ async def main():
             async def served(route):
                 resp = await route.fetch(); body = json.loads(await resp.text()); change(body); await route.fulfill(response=resp, body=json.dumps(body))
             await pg.route("**/data/app.json", served)
+            await pg.route("**/data/curfc.json", lambda r: r.abort())   # no current forecast: the plan's next-day line is the "beat NOAA's forecast" one
             await pg.route("**/data/history.json", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'v': 1, 'built': '2026-12-11T19:35Z', 'note': '', 'days': []}))
                            if change is blend else r.continue_())
             await pg.add_init_script("""localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', JSON.stringify({ port: 2 })); localStorage.setItem('sfc.portSet', '1');""")
@@ -75,6 +79,15 @@ async def main():
             r['plan'] = await pg.evaluate("document.querySelector('#planOut').innerText"); P = await pg.evaluate("sfcT.plan.last()") or {}
             r['brkSpots'] = sum(1 for s in (P.get('all') or []) + (P.get('spots') or []) if s.get('brk') or any('temperature break' in w for w in s.get('why') or []))
             await pg.evaluate("document.querySelector('#planBox').scrollIntoView()"); await pg.screenshot(path=f"{OUT}/{tag}-plan.png")
+            # the tap readout, the fish tips, a catch's saved conditions, the accuracy page's line
+            await pg.evaluate("sfcT.num.tap(32.95, -117.75)"); await pg.wait_for_timeout(400)
+            r['tap'] = await pg.evaluate("(document.querySelector('#rdWater') || {}).textContent || ''")
+            r['tipOff'] = await pg.evaluate("sfcT.num.tip('offshore')"); r['tipBf'] = await pg.evaluate("sfcT.num.tip('bluefin')"); r['tipYt'] = await pg.evaluate("sfcT.num.tip('yellowtail')")
+            r['sst'] = await pg.evaluate("sfcT.num.cond(32.95, -117.75).then(c => c.sst || null)")
+            A = {'v': 1, 'since': '2026-11-01T00:00Z', 'built': '2026-12-11T18:00Z', 'w': {'30': {'temp': {'n': 300, 'in': 91}}}}
+            r['acc'] = await pg.evaluate("A => sfcT.num.accHtml(A)", A)
+            A['w']['30']['tempBlend'] = {'n': 24, 'in': 70.8}
+            r['accB'] = await pg.evaluate("A => sfcT.num.accHtml(A)", A)
             await ctx.close(); return r
 
         B = await run(blend, "blend"); N = await run(same, "normal")
@@ -93,7 +106,17 @@ async def main():
         check("plan_says_no_breaks_today", 'No temperature breaks today' in B['plan'], B['plan'][:600])
         check("plan_scores_no_spot_on_a_break", B['brkSpots'] == 0, B['brkSpots'])
         check("control_plan_has_no_blend_note", 'No temperature breaks today' not in N['plan'] and N['plan'].strip() != '', N['plan'][:300])
-        added = " ".join([B['note'], B['legend'], B['toast'], B['chip']['t'] if B['chip'] else '', re.sub(r"(?i)\bGo to\b", "", B['plan'])])
+        check("tap_readout_names_the_blend", 'NASA’s blend tuned to the buoys' in B['tap'] and 'no sharp map' in B['tap'], B['tap'])
+        check("control_tap_readout_best_guess", 'best guess' in N['tap'] and 'blend' not in N['tap'], N['tap'])
+        check("tips_that_point_at_pink_lines_say_there_are_none_today", B['tipOff'].startswith('⚠️ No pink lines today') and B['tipBf'].startswith('⚠️ No pink lines today'), (B['tipOff'][:120], B['tipBf'][:120]))
+        check("tips_without_pink_lines_unchanged", B['tipYt'] == N['tipYt'] and 'No pink lines' not in B['tipYt'], B['tipYt'][:120])
+        check("control_tips_plain", 'No pink lines' not in N['tipOff'] + N['tipBf'], N['tipOff'][:120])
+        check("plan_next_day_line_not_claimed_for_a_blend_chart", 'beat NOAA’s forecast' in N['plan'] and 'beat NOAA’s forecast' not in B['plan'] and 'NASA’s blend tuned to the buoys' in B['plan'],
+              (N['plan'][-400:], B['plan'][-400:]))
+        check("catch_saves_the_water_temperatures_source", B['sst'] and B['sst'].get('src') == 'blend' and B['sst'].get('day') == '2026-12-10', B['sst'])
+        check("control_catch_sst_sharp_day_no_src", N['sst'] and 'src' not in N['sst'] and N['sst'].get('day') == '2026-12-09', N['sst'])
+        check("accuracy_page_says_how_many_blend_checks_it_leaves_out", 'leaves out 24 checks' in B['accB'] and '71% of those were within 1°F' in B['accB'] and 'leaves out' not in B['acc'], (B['accB'][-400:], B['acc'][-200:]))
+        added = " ".join([B['note'], B['legend'], B['toast'], B['tap'], B['tipOff'], B['chip']['t'] if B['chip'] else '', re.sub(r"(?i)\bGo to\b", "", B['plan'])])
         check("no_go_safe_or_ai_words", not [w for w in BANNED if re.search(w, added, re.I)], [w for w in BANNED if re.search(w, added, re.I)])
         await b.close()
     print(f"\n{passes} passed, {len(fails)} failed")
