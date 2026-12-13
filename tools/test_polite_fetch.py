@@ -40,6 +40,7 @@ LISTED = {polite.CW: {'noaacwLEOACSPOSSTL3SnrtCDaily', 'noaacwS3AOLCIchlaSectorD
 T0 = dt.datetime(2026, 12, 13, 1, 0, tzinfo=dt.timezone.utc)
 NEWEST = {}          # dataset id -> the fake server's newest time
 DOWN = set()         # hosts answering 403
+GONE = set()         # dataset ids NOAA no longer recognizes (data and info page 404)
 LOOK_ANSWER = {}     # host -> a recorded allDatasets answer to give instead of the fake server's
 FAULT = {}           # (host, dataset id), dataset id or host -> 'timeout', '404' or a refusal code ('403', '429', '500', '503'), for curl's requests
 CALLS = []           # (host, url) of every request made
@@ -64,8 +65,11 @@ def fake_run(args, **kw):
     url = args[-1]; host = urllib.parse.urlsplit(url).hostname
     CALLS.append((host, url, args))
     if host in DOWN: return subprocess.CompletedProcess(args, 22, '', 'curl: (22) The requested URL returned error: 403')
-    if '-w' in args: return subprocess.CompletedProcess(args, 0, '200', '')
+    if '-w' in args: return subprocess.CompletedProcess(args, 0, '404' if any(f'/info/{d}/' in url for d in GONE) else '200', '')
     ds = url.split('/griddap/')[-1].split('/tabledap/')[-1].split('.')[0]
+    if ds in GONE:   # NOAA no longer has it: ERDDAP's 404 web page with no reason; the info page settles it
+        open(args[args.index('-o') + 1], 'w').write('<!DOCTYPE html><html><body>Not Found</body></html>')
+        return subprocess.CompletedProcess(args, 22, '', 'curl: (22) The requested URL returned error: 404')
     f = FAULT.get((host, ds)) or FAULT.get(ds) or FAULT.get(host)
     if f == 'timeout': return subprocess.CompletedProcess(args, 28, '', 'curl: (28) Operation timed out after 150000 milliseconds with 0 bytes received')
     if f in ('403', '429', '500', '503'): return subprocess.CompletedProcess(args, 22, '', f'curl: (22) The requested URL returned error: {f}')
@@ -113,7 +117,7 @@ def build(at, took=0):
     """One build starting at `at` and taking `took` minutes: fetch.py's main(), then polite.py --end at its end. Returns (report, calls this build, exit code, log)."""
     for f in (polite.LOG, polite.DEAD_FILE, polite.SEEDED) + tuple(polite.NEWEST_CACHE.format(host=h) for h in LISTED):
         if os.path.exists(f): os.remove(f)
-    fetch.NOW = at; polite.now_utc = lambda: at
+    fetch.NOW = at; polite.now_utc = lambda: at; fetch._known.clear()   # (a new process each run)
     n0 = len(CALLS); out = io.StringIO(); cwd = os.getcwd(); os.chdir(WORK); code = None
     try:
         with contextlib.redirect_stdout(out):
@@ -601,6 +605,31 @@ rl, cl, _, _ = build(T0 + dt.timedelta(days=13)); FAULT.clear()
 check('a 503 on the "anything new?" look skips nothing: the feeds on that host are still downloaded in the same build',
       rl['m_mur']['ok'] and not rl['m_mur'].get('stale') and polite.PFEG in rl['m_mur'].get('url', '') and rl['v_AQ']['ok'] and not rl['v_AQ'].get('stale'),
       {k: rl[k] for k in ('m_mur', 'v_AQ')})
+
+# ---- 21. second review, item 4: a dataset NOAA says it doesn't recognize costs one info page per build, not every address form;
+# the build it is back, it is downloaded in that same build. And end() checks each build's counts against the budgets.
+reset_hosts(); t21 = T0 + dt.timedelta(days=14); set_newest(27); GONE.add('noaacwLEOACSPOSSTL3SnrtCDaily')
+r1g, c1g, _, _ = build(t21)
+asked1 = [u for h, u, _ in c1g if 'noaacwLEOACSPOSSTL3SnrtCDaily' in u and 'allDatasets' not in u]
+r2g, c2g, _, _ = build(t21 + dt.timedelta(hours=1))
+asked2 = [u for h, u, _ in c2g if 'noaacwLEOACSPOSSTL3SnrtCDaily' in u and 'allDatasets' not in u]
+check('a dataset NOAA no longer recognizes: the build that finds out asks its address forms and the info page; it keeps its copy',
+      r1g['m_l3s'].get('unknown') and r1g['m_l3s'].get('stale') and len(asked1) >= 2, (len(asked1), r1g['m_l3s'].get('unknown')))
+check('... every build after asks ONE info page for it and no data address, and keeps the copy',
+      len(asked2) == 1 and '/info/' in asked2[0] and r2g['m_l3s'].get('stale'), asked2)
+GONE.clear(); set_newest(28)
+r3g, c3g, _, _ = build(t21 + dt.timedelta(hours=2))
+check('... the build it is back, it is downloaded in that same build (as main would)', r3g['m_l3s']['ok'] and not r3g['m_l3s'].get('stale')
+      and r3g['m_l3s']['last'].startswith('2026-12-28'), r3g['m_l3s'])
+open(polite.LOG, 'w').close()
+for k in range(polite.BUDGET_BUILD[polite.CW] + 1): polite.note(polite.CW, True)
+out = io.StringIO()
+with contextlib.redirect_stdout(out): polite.end(os.path.join(TMP, 'end-state.json'))
+check('end() prints a ::warning:: when a build asks a host more than its BUDGET_BUILD', '::warning::' in out.getvalue() and 'budget' in out.getvalue()
+      and polite.CW in out.getvalue(), out.getvalue())
+open(polite.LOG, 'w').close(); polite.note(polite.CW, True); out = io.StringIO()
+with contextlib.redirect_stdout(out): polite.end(os.path.join(TMP, 'end-state.json'))
+check('... and none when it is within', '::warning::' not in out.getvalue(), out.getvalue())
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

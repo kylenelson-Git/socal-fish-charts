@@ -183,8 +183,18 @@ def settle(name, report, status):
     if os.path.exists(last) and (age is None or age > MAX_AGE_H.get(name, 72)): os.remove(last)   # too old to stand in
     return False
 
-def get(name, urls, report):
+def get(name, urls, report, known_gone=False):
+    """Downloads feed `name` from the first of `urls` that works. known_gone: NOAA said last build that it doesn't recognize the
+    dataset; then one info page per server is asked first (fetch.dataset_known, once per dataset per run) and the data addresses
+    only on a server that knows it again (second review, Dec 13, 2026: a gone dataset cost every address form every build)."""
     tmp = f"in/.{name}.part"; errs = []; t0 = dt.datetime.now().timestamp()
+    if known_gone and polite.enabled():
+        urls = list(urls); keep = [u for u in urls if dataset_known(u) is not False]
+        if not keep:
+            report[name] = {"ok": False, "unknown": True, "errors": [{"url": urls[0] if urls else "", "check": "NOAA still does not recognize "
+                            "the dataset (its info page: 404); its data addresses were not asked this build"}]}
+            print(f"FAIL {name} (NOAA still does not recognize the dataset; one info page asked)"); return False
+        urls = keep
     for u in urls:
         host = urllib.parse.urlsplit(u).hostname
         if host in dead_hosts(): errs.append({"url": u, "curl": f"{host} failed earlier this run ({polite.first_error(host) or 'resting'}); skipped"}); continue
@@ -294,7 +304,7 @@ def main():
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
             if force and g[0] != "m_l3s": continue            # test: no NOAA blend or chlorophyll, so OSTIA fills in
             if not force and hold(g[0], pol, news.get(g[1]), status, report): continue
-            if get(g[0], grid_urls(*g[1:]), report): polite.mark(pol, g[0], report[g[0]].get("last"))
+            if get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince"))): polite.mark(pol, g[0], report[g[0]].get("last"))
         if force: ostia(report)   # only the Copernicus test build: the daily chart never swaps one product for another
         if hold("m_buoy", pol, None, status, report): pass
         elif get("m_buoy", buoy_urls(), report): polite.mark(pol, "m_buoy", report["m_buoy"].get("last"))

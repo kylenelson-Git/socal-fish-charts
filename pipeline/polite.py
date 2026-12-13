@@ -230,6 +230,9 @@ def end(path=None, now=None):
     record(state, failed, answered, first, now)
     save(state, path)
     print(line)
+    for h in sorted(n):   # the budgets are checked every build, not only in the tests
+        if h in BUDGET_BUILD and n[h] > BUDGET_BUILD[h]:
+            print(f"::warning::{h}: {n[h]} requests this build, over its budget of {BUDGET_BUILD[h]} (polite.BUDGET_BUILD)")
     for h in sorted(failed):
         print(f"::warning::{h}: refused every request this build ({first.get(h)}); the next build skips it, the one after asks again")
     return line
