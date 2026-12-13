@@ -713,5 +713,20 @@ check('fetch.py\'s limit is the workflow\'s (timeout N python3 fetch.py)', f'tim
 check('... and the fallback\'s limit always ends a minute before it, after the GOES budget', all(fetch.ndbc_budget(e) + e + 60 + goes.BUDGET_S <= fetch.LIMIT_S or fetch.ndbc_budget(e) == 0
       for e in range(0, fetch.LIMIT_S + 1, 10)), [(e, fetch.ndbc_budget(e)) for e in (0, 300, 600, 700, 900)])
 
+# ---- 24. second review, item 8: SFC_POLITE=0 (daily.yml's env) turns holds, looks, rests and turns off: fetch.py asks what main
+# asked (every feed, every build: coastwatch.noaa.gov 7, coastwatch.pfeg 3), with the user agent, and every request still counted
+reset_hosts(); set_newest(29); t24 = T0 + dt.timedelta(days=16)
+s_ = polite.load(P); s_['hosts'][polite.UPWELL] = {'fails': 1, 'skip': 1, 'first_error': 'x'}; polite.save(s_, P)
+os.environ['SFC_POLITE'] = '0'
+try:
+    o1 = build(t24); o2 = build(t24 + dt.timedelta(minutes=10))
+finally: os.environ['SFC_POLITE'] = '1'
+check('SFC_POLITE=0: two builds 10 minutes apart each ask what main asked, no look, nothing held',
+      per_host(o1[1]) == per_host(o2[1]) == Counter({polite.CW: 7, polite.PFEG: 3}) and not any(o2[0][n].get('held') for n in NAMES), (per_host(o1[1]), per_host(o2[1])))
+check('... a host on a rest is not skipped', 'resting' not in o1[3], o1[3][:300])
+check('... the user agent and the counting stay', all('support@saltwaterdashboard.com' in a[a.index('-A') + 1] for _, _, a in o2[1] if a[0] == 'curl')
+      and 'NOAA requests this build: coastwatch.noaa.gov 7' in o2[3], o2[3][-300:])
+check('daily.yml sets SFC_POLITE for the build (the off switch is one line)', _re.search(r'\n\s+SFC_POLITE: "1"', open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()))
+
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

@@ -88,6 +88,7 @@ def save(state, path=None):
 def due(state, name, now=None, newest=None):
     """(True, "") when feed `name` should be downloaded this build; (False, why) when its copy stands. `newest`: the server's newest
     time for the dataset ("2026-12-11T12:00:00Z"), or None when unknown (then only the minimum gap applies)."""
+    if not enabled(): return True, ""   # SFC_POLITE=0: every feed every build, as on main
     now = now or now_utc(); f = FEEDS.get(name); st = state["feeds"].get(name) or {}
     asked = parse(st.get("asked"))
     if not f or asked is None or asked > now: return True, ""

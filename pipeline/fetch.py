@@ -241,6 +241,7 @@ def get(name, urls, report, known_gone=False):
 def newest_times(pol):
     """{datasetID: newest time} from one allDatasets look per host that has a once-a-day feed due a look (polite.py)."""
     out, dead = {}, dead_hosts()
+    if not polite.enabled(): return out   # SFC_POLITE=0: no looks; every feed is downloaded, as on main
     for host in (polite.CW, polite.PFEG, polite.UPWELL):
         ids = sorted({f["ds"] for f in polite.FEEDS.values() if f["refresh"] and f["hosts"][0] == host})
         if host in dead or not ids: continue

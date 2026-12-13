@@ -379,6 +379,17 @@ Builds run about hourly (a 10-minute timer, a build when the live data is over 4
 | Marine zones (weekly) | api.weather.gov | rarely changes | weekly | weekly | committed copy | committed copy | public domain |
 | Depth, charts, kelp (weekly or one-off) | gis.ngdc.noaa.gov, encdirect.noaa.gov | rarely changes | weekly or by hand | same, with the user agent | committed copy | committed copy | public domain |
 
+Off switch and alerts: `SFC_POLITE: "0"` in daily.yml's build env turns off the holds, the "anything new?" looks, the rests and
+the ERDDAP turns, so every script asks what it asked before Dec 13 (the user agent and the counting stay). A host resting, a host
+that refused every request, and a host asked more than its budget each print a `::warning::` line on the run's page.
+
+When the build job fails: in/polite.json rides in `pipeline/in` with every feed's last good copy (daily.yml line 107-112,
+`actions/cache@v5`). That action saves only when the job succeeds (its action.yml: `post-if: "success()"`, read on a mirror of
+actions/cache tag v5, not on GitHub's own page: not verified there). So a failed job keeps none of its state: the next build
+starts from the last successful build's copies and state together, asks again for anything that build had already fetched
+(more requests, never older data), and, if that saved state had a host due to rest, rests it once more (one build older than
+main for that host's feeds, only after a failed job). A failed job deploys nothing, on main as here.
+
 Requests per host per day, at the builds that really ran: 163 in the 7 days to Dec 13 08:30Z (36 scheduled, 117 pushes, 5
 manual, 5 after another workflow), 23.3 a day, from the Actions history. Each script's count per build is derived from its own
 feed table and matched exactly against one real local build (Dec 13, 08:24-08:34Z, from a sandbox); fetch.py's day comes from
