@@ -349,10 +349,12 @@ Kyle, Dec 13, 2026: "Make sure we are pulling data correctly from noaa. Don't wa
 in `pipeline/polite.py`, checked by `tools/test_polite_fetch.py` (no network). Every request to a NOAA or NASA host says
 `SaltwaterDashboard/1.0 (+https://kylenelson-git.github.io/socal-fish-charts; support@saltwaterdashboard.com)`, accepts gzip,
 asks only for the chart box and the fields it uses, and takes turns: one request at a time per host in every script (thread
-pools included), with a 2-second pause on ERDDAP hosts and half a second elsewhere. A host that refuses (403, 429) or
-errs (5xx) is skipped for the rest of the run and then rests 30 min, 1 h, 2 h, then 4 h at most after each failed build in a row;
-a good answer resets it. Meanwhile each feed uses its own last good copy, exactly as before. Each build logs one line,
-`NOAA requests this build: host n, ...`, with each failing host's first error.
+pools included), with a 2-second pause on ERDDAP hosts and half a second elsewhere. An ERDDAP host that refuses (403, 429) or
+errs (5xx) is skipped for the rest of that run; the Weather Service and the CO-OPS model server never are (their scripts retry).
+A host whose every answer in a build was a refusal or a 5xx rests 20, 40, then 60 min at most after each such build in a row;
+any good answer resets it. A timeout, a 404, no connection or an unreadable answer never starts a rest (a stall or no connection
+skips the host for the rest of that run only). Meanwhile each feed uses its own last good copy, exactly as before. Each build
+logs one line, `NOAA requests this build: host n, ...`, with each refusing host's first error.
 
 "Every" is the least time between downloads; "new?" means one `allDatasets` look per host per build (every dataset's newest time
 in one small request) and a download only when the server has a newer time than ours, or our copy is older than the refresh.
@@ -380,15 +382,21 @@ One at a time costs about 3 minutes a build (measured Dec 13 from outside GitHub
 tight one: on a slow NDFD day its 330 s budget can run out, and the missing points fall back to its last good copy. The lighter
 route for WCOFS and NDFD is NOAA's Open Data buckets on AWS, built for bulk reads (a separate change).
 
-What the providers ask of automated users, and how the build meets it (pages read Dec 13, 2026):
+What the providers ask of automated users, and how the build meets it. Each page was opened on Dec 13, 2026 with a page-reading
+tool that serves a cached copy (the NWS copy dated Dec 12 23:55Z, ERDDAP's Dec 13 01:14Z, the others undated), and only its first
+100,000 characters for ERDDAP's long page. Words in quotes were returned as the page's own; the rest is marked paraphrased.
+Nothing here is from memory; a rule not found on the page is said so.
 
 | Provider | Their words | How we meet it |
 |---|---|---|
-| ERDDAP ([admin documentation](https://erddap.github.io/docs/server-admin/additional-information)) | "just make one request at a time"; "a small pause (2 seconds?)"; blocked addresses get "HTTP ERROR 403" | one at a time per host, a 2 s pause, and a rest of 30 min to 4 h after a 403 |
-| CoastWatch ERDDAP ([information page](https://coastwatch.pfeg.noaa.gov/erddap/information.html)) | no rate rule; polling for changes "every minute" makes "lots of unnecessary requests" | one "anything new?" look per host per build, at most hourly |
-| NWS API ([documentation](https://www.weather.gov/documentation/services-web-api)) | "A User Agent is required to identify your application"; contact "website or email"; "The rate limit is not public"; retry "typically within 5 seconds" | the build's user agent names the app and support@saltwaterdashboard.com; one request at a time. The phones' browser calls can't set it (see the spec) |
-| CO-OPS ([data API](https://tidesandcurrents.noaa.gov/api/)) | `application` gives "an 'identifier' in automated activity / error logs"; no rate limit stated | the build's requests carry the user agent; the app still sends `application=SoCalFishCharts` (a web change) |
-| NDBC ([realtime access](https://www.ndbc.noaa.gov/faq/rt_data_access.shtml)) | "limit your retrievals to a minimal level"; data "by 25 minutes after the hour" | buoy files only as ERDDAP's fallback, one at a time |
+| ERDDAP ([admin documentation](https://erddap.github.io/docs/server-admin/additional-information)) | to an admin whose server is swamped by one script: ask the user to "just make one request at a time" and to put "a small pause (2 seconds?)" between requests; a blacklisted address gets HTTP 403 with "Your IP address is on this ERDDAP's request blacklist." No rate limit found | one at a time per host, a 2 s pause, and a rest of 20 to 60 min after a build of refusals |
+| CoastWatch ERDDAP ([information page](https://coastwatch.pfeg.noaa.gov/erddap/information.html)) | about RSS clients checking for changes: "every minute (don't do it!)", which "would just lead to lots of unnecessary requests to the ERDDAP server". No rate limit found | one "anything new?" look per host per build, at most hourly |
+| NWS API ([documentation](https://www.weather.gov/documentation/services-web-api)) | paraphrased: a User-Agent is required to identify the application, and a website or email in it lets them reach you; "The rate limit is not public information."; after a rate-limit error, a retry works "within 5 seconds" | the build's user agent names the app and support@saltwaterdashboard.com; one request at a time. The phones' browser calls can't set it (see the spec) |
+| CO-OPS ([data API](https://tidesandcurrents.noaa.gov/api/)) | `application` "provides an 'identifier' in automated activity / error logs"; no rate limit found | the build's requests carry the user agent; the app still sends `application=SoCalFishCharts` (a web change) |
+| NDBC ([realtime access](https://www.ndbc.noaa.gov/faq/rt_data_access.shtml)) | "We ask that you limit your retrievals to a minimal level."; "most of the data is available by 25 minutes after the hour" | buoy files only as ERDDAP's fallback, one at a time |
+
+Not verified: the "Provider publishes" column above (taken from each dataset's metadata by an earlier session, not re-read for
+this change), the licence column, and the 188 s / 15 s / 38 s timings (measured by an earlier session from outside GitHub).
 
 ## Data and credits
 

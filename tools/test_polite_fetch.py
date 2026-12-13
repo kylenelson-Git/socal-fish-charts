@@ -472,5 +472,13 @@ check(f'every one of the {len(ASK)} (host, dataset, script) requests is listed b
 check('... and every known gap is still a gap in the recording (else take it off the list)', all(ds not in REAL_LISTED[h] for h, ds in KNOWN_UNLISTED))
 check('... and the radar gap on coastwatch.pfeg has a server that lists it', 'ucsdHfrW2' in REAL_LISTED[polite.UPWELL])
 
+# ---- 16. finding 8: the README says what the code does, and says how the providers' pages were read
+readme = open(os.path.join(ROOT, 'README.md')).read(); contract = readme.split('## NOAA requests: the contract')[1].split('\n## ')[0]
+rests = ', '.join(str(m) for m in polite.BACKOFF_MIN[:-1]) + f', then {polite.BACKOFF_MIN[-1]} min at most'
+check('the README\'s rests are polite.BACKOFF_MIN', rests in ' '.join(contract.split()), rests)
+check('... no older rest (4 h) or refresh (24 h) is left in the contract', '4 h at most' not in contract and 'newer or 24 h' not in contract)
+check('... and it says how each provider page was read and what is not verified', 'cached copy' in contract and 'Not verified:' in contract
+      and 'from memory' in contract)
+
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)
