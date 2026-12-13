@@ -108,6 +108,7 @@ WIND_CHARS = "".join(chr(c) for c in range(35, 127) if c != 92)
 
 
 def check_wind(d, live=False):
+    live = live or bool(d.get("kept"))   # a last good copy (wind.py's or restore_wind's) is held to the live copy's limits, like currents' kept grids
     n, T = d["nx"] * d["ny"], len(d["t"]); bad = [] if T >= 9 else [f"only {T} forecast times"]
     for k in "sgdwrx":
         if len(d.get(k) or []) != T or any(len(f) != n for f in d[k]): bad.append(f"{k} is the wrong size")
@@ -170,6 +171,25 @@ def live_copy(name):
 
 
 def warn(msg): print(f"::warning::{msg}" if os.environ.get("GITHUB_ACTIONS") else f"WARNING: {msg}")
+
+
+WIND_LAST = "in/wind_last.json"   # wind.py's last good file, kept from run to run in the actions cache
+
+
+def restore_wind(path):
+    """The safety net for the wind forecast (Dec 13, 2026: wind.py was stopped from outside and the site went out without
+    wind.json). The newest copy that passes the live copy's checks, of the cache copy (in/wind_last.json) and the live site's,
+    is put in place, marked kept (the app's heads-up line then says so). (source, built), or None when neither is good."""
+    best = None
+    for src, get in (("cache copy", lambda: open(WIND_LAST, "rb").read()), ("live site", lambda: live_copy("wind.json"))):
+        try:
+            d = json.loads(get())
+            if not check_wind(d, live=True) and (best is None or d["built"] > best[1]["built"]): best = (src, d)
+        except Exception: continue  # noqa: BLE001
+    if not best: return None
+    src, d = best; d["kept"] = src
+    json.dump(d, open(path, "w"), separators=(",", ":"))
+    return src, d["built"]
 
 
 def check_curfc(d, live=False):
@@ -248,6 +268,10 @@ def main():
                                ("landings.json", check_landings, False), ("curfc.json", check_curfc, False),
                                ("baja.json", check_baja, False), ("storms.json", check_storms, False)):
         path = os.path.join(DATA, name)
+        if not os.path.exists(path) and name == "wind.json" and not dry:   # the wind map is not left out for want of a run that finished
+            got = restore_wind(path)
+            if got: warn(f"wind.json: not built this run; restored the last good copy ({got[0]}, built {got[1]})"); continue
+            warn("wind.json: not built this run, and no good copy to restore (cache copy or live site): the app goes without the wind forecast this update"); continue
         if not os.path.exists(path):
             print(f"{name}: not built this run"); continue
         try: problems = fn(json.load(open(path)))
@@ -255,6 +279,10 @@ def main():
         if not problems: print(f"{name}: passed"); continue
         failed += 1; warn(f"{name} failed the publish checks: {'; '.join(problems[:5])}")
         if dry: continue
+        if name == "wind.json":
+            got = restore_wind(path)
+            if got: warn(f"wind.json: restored the last good copy ({got[0]}, built {got[1]})"); continue
+            os.remove(path); warn("wind.json: no good copy to restore (cache copy or live site): left out of this update; the app goes without the wind forecast until a good copy arrives"); continue
         old = live_copy(name)
         try: old_ok = old is not None and not fn(json.loads(old), live=True)
         except Exception: old_ok = False  # noqa: BLE001
