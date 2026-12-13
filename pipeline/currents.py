@@ -25,7 +25,8 @@ GRIDS = [  # name, ERDDAP dataset, NDBC dataset, hours, lat range, lon range
 ]
 UPHILL = 330          # degrees true: "uphill" = up the coast toward Los Angeles; "downhill" = toward Mexico
 OUT = "../web/data/currents.json"
-UA = {"User-Agent": "SoCalFishCharts/0.6 (github.com/kylenelson-Git/socal-fish-charts)"}
+import polite; polite.install()   # our user agent with the contact, and every NOAA request counted (Dec 13, 2026)
+UA = {"User-Agent": polite.UA}
 LABEL = {"coastwatch.pfeg.noaa.gov": "NOAA CoastWatch ERDDAP", "upwell.pfeg.noaa.gov": "NOAA CoastWatch ERDDAP", "dods.ndbc.noaa.gov": "NOAA NDBC THREDDS"}
 DEAD_FILE = os.environ.get("SFC_DEAD_FILE", "/tmp/sfc-dead-hosts.txt")   # shared with now.py, which runs next
 dead = {h for h in os.environ.get("SFC_SKIP", "").split(",") if h}   # hosts that failed this run: never retried, never waited on

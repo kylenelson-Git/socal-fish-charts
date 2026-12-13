@@ -34,7 +34,8 @@ from concurrent.futures import ThreadPoolExecutor, wait
 
 OUT = "../web/data/wind.json"
 API = "https://digital.weather.gov/xml/sample_products/browser_interface/ndfdXMLclient.php"
-UA = "socal-fish-charts (github.com/kylenelson-Git/socal-fish-charts)"
+import polite; polite.install()   # Dec 13, 2026
+UA = polite.UA
 LAT0, LON0, RES, NY, NX = 29.875, -120.75, 0.125, 39, 45   # the map's bounds (29.9-34.5 N, 120.6-115.4 W) plus a cell
 FAR = (22.0, -118.75, 0.25, 41, 40)                          # Baja: 22-32 N (the whole Sea of Cortez), 118.75-109 W (lat0, lon0, res, ny, nx)
 LAST = "in/wind_last.json"                                    # the last good file, kept between runs (the actions cache)
@@ -204,7 +205,7 @@ def ww3(frames):
     t0, t1 = frames[0].strftime("%Y-%m-%dT%H:00:00Z"), frames[-1].strftime("%Y-%m-%dT%H:00:00Z")
     sel = f"[({t0}):3:({t1})][(0.0)][({WLAT0}):1:({WLAT0 + WRES * (WNY - 1)})][({WLON0}):1:({WLON0 + WRES * (WNX - 1)})]"
     q = "?" + urllib.parse.quote(f"Tper{sel},Tdir{sel}", safe="[]():,=")
-    UA = {"User-Agent": "SoCalFishCharts/1.0 (github.com/kylenelson-Git/socal-fish-charts)"}
+    UA = {"User-Agent": polite.UA}
 
     def fetch(url, tries=2, timeout=75):
         for attempt in range(tries):

@@ -1,0 +1,208 @@
+"""Polite requests to NOAA (pipeline/polite.py and pipeline/fetch.py, Dec 13, 2026). No network: curl and the servers are faked.
+
+  - a second build inside a feed's minimum time makes no request for it, and its copy stands (not marked stale)
+  - nothing new on the server (its newest time = ours) means no download; a newer time means download
+  - a host that refuses (403) is skipped on the following builds and tried again by itself after the wait; a good answer resets it
+  - the requests per healthy build and per day (24 builds and 4 reruns) are at or under polite.BUDGET_BUILD and BUDGET_DAY
+  - one build never asks the same address twice; every request carries the user agent with support@saltwaterdashboard.com,
+    and curl asks for compressed answers; NOAA's hosts get the same user agent from every other script (polite.install)
+  - the first error of a feed is kept; no dataset id is asked of a host that didn't list it on Dec 13, 2026
+  - with every NOAA host down, the build still finishes on the last good copies, marked stale as before (the app's notes)
+
+    python3 tools/test_polite_fetch.py
+"""
+import contextlib, datetime as dt, io, json, os, subprocess, sys, tempfile, urllib.parse, urllib.request
+from collections import Counter
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+TMP = tempfile.mkdtemp(prefix='scb-polite-')
+os.environ.update(SFC_REQ_LOG=os.path.join(TMP, 'req.log'), SFC_DEAD_FILE=os.path.join(TMP, 'dead.txt'),
+                  SFC_NEWEST_CACHE=os.path.join(TMP, 'newest-{host}.json'))
+sys.path.insert(0, os.path.join(ROOT, 'pipeline'))
+import polite, fetch, goes, ndbc
+
+fails = []
+def check(name, ok, info=''):
+    print(('PASS ' if ok else 'FAIL ') + name + ('' if ok else '\n     ' + str(info)[-800:]))
+    if not ok: fails.append(name)
+
+# What each host listed on Dec 13, 2026 (allDatasets, checked from outside GitHub at about 03:25Z)
+LISTED = {polite.CW: {'noaacwLEOACSPOSSTL3SnrtCDaily', 'noaacwS3AOLCIchlaSectorDIDaily', 'noaacwS3BOLCIchlaSectorDIDaily',
+                      'noaacwN20VIIRSchlaSectorUSDaily', 'noaacwN21VIIRSchlaSectorUSDaily'},
+          polite.PFEG: {'jplMURSST41', 'erdMWchla1day', 'cwwcNDBCMet', 'goes_west', 'ucsdHfrW2', 'ucsdHfrW6'},
+          polite.UPWELL: {'jplMURSST41', 'erdMWchla1day', 'cwwcNDBCMet', 'ucsdHfrW2', 'ucsdHfrW6'}}
+
+T0 = dt.datetime(2026, 12, 13, 1, 0, tzinfo=dt.timezone.utc)
+NEWEST = {}          # dataset id -> the fake server's newest time
+DOWN = set()         # hosts answering 403
+CALLS = []           # (host, url) of every request made
+
+def csv_for(ds, last):
+    t = dt.datetime.strptime(last, '%Y-%m-%dT%H:%M:%SZ')
+    times = [(t - dt.timedelta(days=k)).strftime('%Y-%m-%dT%H:%M:%SZ') for k in range(6)][::-1]
+    if ds == 'cwwcNDBCMet':
+        rows = [f'46{k % 20:03d},-118.0,33.0,{(t - dt.timedelta(minutes=10 * k)).strftime("%Y-%m-%dT%H:%M:%SZ")},15.0,B{k % 20}' for k in range(150)]
+        return 'station,longitude,latitude,time,WTMP,station_name\n,degrees_east,degrees_north,UTC,degree_C,\n' + '\n'.join(rows) + '\n'
+    if ds == 'noaacwLEOACSPOSSTL3SnrtCDaily':
+        return ('time,latitude,longitude,sea_surface_temperature,quality_level\nUTC,degrees_north,degrees_east,degree_C,\n'
+                + '\n'.join(f'{x},33.0,-118.0,16.0,5' for x in times) + '\n')
+    if ds == 'jplMURSST41':
+        return 'time,latitude,longitude,analysed_sst\nUTC,degrees_north,degrees_east,degree_C\n' + '\n'.join(f'{x},33.0,-118.0,16.0' for x in times) + '\n'
+    var = 'chlorophyll' if ds == 'erdMWchla1day' else 'chlor_a'
+    return f'time,altitude,latitude,longitude,{var}\nUTC,m,degrees_north,degrees_east,mg m-3\n' + '\n'.join(f'{x},0.0,33.0,-118.0,0.5' for x in times) + '\n'
+
+REAL_RUN = subprocess.run
+def fake_run(args, **kw):
+    if not (isinstance(args, list) and args and args[0] == 'curl'): return REAL_RUN(args, **kw)
+    url = args[-1]; host = urllib.parse.urlsplit(url).hostname
+    CALLS.append((host, url, args))
+    if host in DOWN: return subprocess.CompletedProcess(args, 22, '', 'curl: (22) The requested URL returned error: 403')
+    if '-w' in args: return subprocess.CompletedProcess(args, 0, '200', '')
+    ds = url.split('/griddap/')[-1].split('/tabledap/')[-1].split('.')[0]
+    if ds not in LISTED.get(host, ()):
+        return subprocess.CompletedProcess(args, 22, '', 'curl: (22) The requested URL returned error: 404')
+    open(args[args.index('-o') + 1], 'w').write(csv_for(ds, NEWEST[ds]))
+    return subprocess.CompletedProcess(args, 0, '', '')
+
+def fake_urlopen(url, timeout=60, data=None, headers=None):
+    host = urllib.parse.urlsplit(url).hostname; CALLS.append((host, url, ['urlopen']))
+    if host in DOWN: polite.note(host, False, 'HTTPError: 403'); raise OSError('HTTP Error 403')
+    polite.note(host, True)
+    ids = [i for i in NEWEST if i in urllib.parse.unquote(url)]
+    return ('datasetID,maxTime\n,UTC\n' + ''.join(f'{i},{NEWEST[i]}\n' for i in ids)).encode()
+
+fetch.subprocess.run = fake_run
+polite.urlopen = fake_urlopen
+goes.fetch_days = lambda **kw: {'skipped': 'test'}
+ndbc_ok = [True]
+def fake_ndbc(cols, *a):
+    if not ndbc_ok[0]: raise OSError('NDBC down too')
+    return csv_for('cwwcNDBCMet', NEWEST['cwwcNDBCMet'])
+ndbc.table = fake_ndbc
+
+WORK = os.path.join(TMP, 'pipeline'); os.makedirs(WORK)
+def build(at):
+    """One build at time `at`: fetch.py's main(), then polite.py --end. Returns (report, calls this build, exit code, log)."""
+    for f in (polite.LOG, polite.DEAD_FILE, polite.SEEDED) + tuple(polite.NEWEST_CACHE.format(host=h) for h in LISTED):
+        if os.path.exists(f): os.remove(f)
+    fetch.NOW = at; polite.now_utc = lambda: at
+    n0 = len(CALLS); out = io.StringIO(); cwd = os.getcwd(); os.chdir(WORK); code = None
+    try:
+        with contextlib.redirect_stdout(out):
+            sys.argv = ['fetch.py']
+            try: fetch.main()
+            except SystemExit as e: code = e.code
+            polite.end(now=at)
+        report = json.load(open('fetch_report.json'))
+    finally: os.chdir(cwd)
+    return report, CALLS[n0:], code, out.getvalue()
+
+def set_newest(day):   # every once-a-day product posts its map for `day`; buoys report every 10 minutes
+    d = dt.datetime(2026, 12, day)
+    for ds in ('noaacwLEOACSPOSSTL3SnrtCDaily', 'erdMWchla1day'): NEWEST[ds] = (d + dt.timedelta(hours=12)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    NEWEST['jplMURSST41'] = (d + dt.timedelta(hours=9)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    for ds in ('noaacwS3AOLCIchlaSectorDIDaily', 'noaacwS3BOLCIchlaSectorDIDaily', 'noaacwN20VIIRSchlaSectorUSDaily', 'noaacwN21VIIRSchlaSectorUSDaily'):
+        NEWEST[ds] = (d + dt.timedelta(hours=18)).strftime('%Y-%m-%dT%H:%M:%SZ')
+set_newest(11); NEWEST['cwwcNDBCMet'] = '2026-12-13T00:50:00Z'
+per_host = lambda calls: Counter(h for h, _, _ in calls)
+NAMES = list(fetch.EXPECT)
+
+# ---- 1. the first build asks for everything; the user agent, compression, no repeats, within the per-build budget
+r1, c1, code1, log1 = build(T0)
+check('first build: every feed downloaded and core inputs ok', code1 == 0 and all(r1[n]['ok'] and not r1[n].get('held') for n in NAMES), log1)
+check('every request carries the user agent with the contact, and asks for compression',
+      all('-A' in a and 'support@saltwaterdashboard.com' in a[a.index('-A') + 1] and '--compressed' in a for _, _, a in c1 if a[0] == 'curl'), c1)
+check('polite.UA names the app, its public address and support@saltwaterdashboard.com',
+      'SaltwaterDashboard' in polite.UA and 'https://' in polite.UA and 'support@saltwaterdashboard.com' in polite.UA)
+check('one build never asks the same address twice', len({u for _, u, _ in c1}) == len(c1), Counter(u for _, u, _ in c1).most_common(2))
+check('requests per healthy build at or under the budget', all(per_host(c1)[h] <= polite.BUDGET_BUILD.get(h, 0) for h in per_host(c1)), per_host(c1))
+check('the build log has one line with the requests per host', 'NOAA requests this build: coastwatch.noaa.gov' in log1, log1[-400:])
+
+# ---- 2. a rerun 10 minutes later asks nothing, and every copy stands as it is
+r2, c2, code2, log2 = build(T0 + dt.timedelta(minutes=10))
+check('a rerun inside the minimum time makes no request', not c2, c2)
+check('... and every feed keeps its copy, not marked stale', code2 == 0 and all(r2[n].get('held') and not r2[n].get('stale') for n in NAMES), r2)
+
+# ---- 3. an hour later with nothing new: only the "anything new?" looks and the buoys
+r3, c3, code3, log3 = build(T0 + dt.timedelta(minutes=60))
+grids = [u for _, u, _ in c3 if '/griddap/' in u]
+check('nothing new on the server means no satellite download', not grids and r3['m_l3s'].get('held'), grids)
+check('... one look per host, and the buoys asked', per_host(c3) == Counter({polite.CW: 1, polite.PFEG: 2}), per_host(c3))
+NEWEST['noaacwLEOACSPOSSTL3SnrtCDaily'] = '2026-12-12T12:00:00Z'; NEWEST['cwwcNDBCMet'] = '2026-12-13T02:50:00Z'
+r4, c4, _, _ = build(T0 + dt.timedelta(minutes=120))
+check('a newer map on the server is downloaded', not r4['m_l3s'].get('held') and r4['m_l3s']['last'] == '2026-12-12T12:00:00Z', r4['m_l3s'])
+
+# ---- 4. a refusing host rests, then is tried again by itself
+DOWN.add(polite.CW); NEWEST['noaacwS3AOLCIchlaSectorDIDaily'] = '2026-12-12T18:00:00Z'
+t = T0 + dt.timedelta(minutes=180)
+r5, c5, code5, log5 = build(t)
+check('a 403 falls back to the last good copy (stale, as before)', code5 == 0 and r5['m_S3A'].get('stale'), r5['m_S3A'])
+st = polite.load(os.path.join(WORK, 'in', 'polite.json'))['hosts'].get(polite.CW, {})
+check('the refusal is remembered with its first error', st.get('fails') == 1 and '403' in st.get('first_error', ''), st)
+r6, c6, _, log6 = build(t + dt.timedelta(minutes=20))
+check('the resting host is skipped on the next build', polite.CW not in per_host(c6) and 'resting' in log6, (per_host(c6), log6[:300]))
+r7, c7, _, _ = build(t + dt.timedelta(minutes=40))
+st = polite.load(os.path.join(WORK, 'in', 'polite.json'))['hosts'].get(polite.CW, {})
+check('after the wait it is tried again by itself, and waits longer when it still refuses',
+      polite.CW in per_host(c7) and st.get('fails') == 2 and st.get('first_error', '').find('403') >= 0, (per_host(c7), st))
+DOWN.clear()
+r8, c8, _, _ = build(t + dt.timedelta(minutes=40 + 61))
+check('a good answer after the wait resets the host', polite.CW in per_host(c8) and polite.CW not in polite.load(os.path.join(WORK, 'in', 'polite.json'))['hosts']
+      and r8['m_S3A']['ok'] and not r8['m_S3A'].get('stale'), r8['m_S3A'])
+
+# ---- 5. the first error is kept (it is the cause; the later ones read "skipped")
+DOWN.update({polite.PFEG, polite.UPWELL}); NEWEST['jplMURSST41'] = '2026-12-12T09:00:00Z'
+r9, _, _, _ = build(t + dt.timedelta(minutes=200))
+errs = r9['m_mur'].get('errors') or []
+check('the first error of a feed is kept', r9['m_mur'].get('stale') and errs and '403' in errs[0].get('curl', ''), r9['m_mur'])
+DOWN.clear()
+
+# ---- 6. every NOAA host down: the build still finishes on the last good copies with the same notes
+DOWN.update({polite.CW, polite.PFEG, polite.UPWELL}); ndbc_ok[0] = False
+set_newest(12); NEWEST['cwwcNDBCMet'] = '2026-12-13T09:50:00Z'
+p = os.path.join(WORK, 'in', 'polite.json'); s = polite.load(p); s['hosts'] = {}; polite.save(s, p)
+r10, c10, code10, log10 = build(T0 + dt.timedelta(hours=9))
+check('every NOAA host down: the build finishes on the last good copies', code10 == 0 and r10['core_ok'], log10[-600:])
+check('... each failed feed is marked stale with the time of its copy, as the app notes it today',
+      all(r10[n].get('stale') and r10[n].get('from') for n in NAMES if not r10[n].get('held')), {n: r10[n] for n in NAMES})
+DOWN.clear(); ndbc_ok[0] = True
+
+# ---- 7. a day: 24 hourly builds and 4 reruns, every once-a-day product posting once, within the daily budget
+p = os.path.join(WORK, 'in', 'polite.json'); s = polite.load(p); s['hosts'] = {}; polite.save(s, p)
+day0 = T0 + dt.timedelta(days=2); tot = Counter()
+for k in range(24):
+    if k == 14: set_newest(14)
+    NEWEST['cwwcNDBCMet'] = (day0 + dt.timedelta(hours=k)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    _, c, _, _ = build(day0 + dt.timedelta(hours=k)); tot += per_host(c)
+    if k % 6 == 3: _, c, _, _ = build(day0 + dt.timedelta(hours=k, minutes=15)); tot += per_host(c)
+check('requests per day at or under the daily budget (fetch.py\'s share)', all(tot[h] <= polite.BUDGET_DAY[h] for h in tot), tot)
+print('     a day of fetch.py requests:', dict(tot))
+
+# ---- 8. correct ids, one at a time, and the other scripts' user agent
+asked = {(urllib.parse.urlsplit(fetch.SRV[s]).hostname, g[1]) for g in fetch.GRID for s in g[2]} | \
+        {(urllib.parse.urlsplit(fetch.SRV[s]).hostname, 'cwwcNDBCMet') for s in ('pfeg', 'upwell')}
+check('no dataset id is asked of a host that did not list it', all(ds in LISTED[h] for h, ds in asked), sorted(x for x in asked if x[1] not in LISTED[x[0]]))
+check('polite.FEEDS and fetch.GRID agree on ids and hosts',
+      all(polite.FEEDS[g[0]]['ds'] == g[1] and [urllib.parse.urlsplit(fetch.SRV[s]).hostname for s in g[2]] == polite.FEEDS[g[0]]['hosts'] for g in fetch.GRID))
+src = open(os.path.join(ROOT, 'pipeline', 'ndbc.py')).read()
+check('NDBC\'s buoy files are asked one at a time', 'ThreadPoolExecutor(1)' in src)
+seen = {}
+class FakeResp:
+    headers = {}
+    def read(self): return b'ok'
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+polite._orig_urlopen = None
+real = urllib.request.urlopen
+urllib.request.urlopen = lambda req, data=None, timeout=None, *a, **k: (seen.update(ua=req.get_header('User-agent'), url=req.full_url), FakeResp())[1]
+polite.install()
+urllib.request.urlopen('https://www.ndbc.noaa.gov/data/realtime2/46086.txt', timeout=5)
+check('the other scripts send NOAA the same user agent (polite.install)', seen.get('ua') == polite.UA, seen)
+urllib.request.urlopen = real
+for f in ('currents', 'now', 'forecast_currents', 'baja', 'storms', 'ndbc', 'goes', 'wind', 'zones', 'model_currents', 'model_depth', 'kelp', 'static_layers', 'pace'):
+    s = open(os.path.join(ROOT, 'pipeline', f + '.py')).read()
+    if 'polite.install()' not in s: check(f'{f}.py installs the polite user agent', False)
+check('every NOAA script installs the polite user agent', True)
+
+print(f'\n{len(fails)} failed' if fails else '\nall passed')
+sys.exit(1 if fails else 0)

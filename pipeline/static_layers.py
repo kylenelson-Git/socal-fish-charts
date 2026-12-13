@@ -17,7 +17,8 @@ ENC = "https://encdirect.noaa.gov/arcgis/rest/services/encdirect"
 MPA = "https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds582_fpu/FeatureServer/0/query"
 BLOCKS = "https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds3204_fpu/FeatureServer/0/query"
 OUT = "../web/data"
-UA = {"User-Agent": "SoCalFishCharts (github.com/kylenelson-Git/socal-fish-charts)"}
+import polite; polite.install()   # Dec 13, 2026
+UA = {"User-Agent": polite.UA}
 # (service/layer, kind); larger-scale "approach" charts first, so their positions win when the coastal charts repeat a feature
 LAYERS = [("enc_approach/MapServer/39", "wreck"), ("enc_coastal/MapServer/33", "wreck"),
           ("enc_approach/MapServer/36", "obstruction"), ("enc_coastal/MapServer/30", "obstruction"),

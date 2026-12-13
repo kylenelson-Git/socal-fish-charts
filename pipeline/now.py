@@ -5,6 +5,7 @@ Usage:  python3 now.py                 # download from ERDDAP
         python3 now.py --local FILE    # use a saved CSV of the same query (testing)
 If the download fails, the copy already on the live site is reused.
 """
+import polite; polite.install()   # Dec 13, 2026
 import datetime as dt, io, json, math, os, sys, time, urllib.request
 import pandas as pd
 
@@ -61,7 +62,7 @@ def download():
         host = server.split("/")[2]
         if host in dead: last = RuntimeError(f"{host} failed earlier this run"); continue
         try:
-            req = urllib.request.Request(server + QUERY, headers={"User-Agent": "SoCalFishCharts/0.6 (github.com)"})
+            req = urllib.request.Request(server + QUERY, headers={"User-Agent": polite.UA})
             with urllib.request.urlopen(req, timeout=40) as r:
                 return r.read().decode()
         except Exception as e:  # noqa: BLE001

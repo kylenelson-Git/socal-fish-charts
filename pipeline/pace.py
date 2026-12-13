@@ -31,7 +31,8 @@ SHORT_NAME = "PACE_OCI_L2_BGC_NRT"
 CMR = "https://cmr.earthdata.nasa.gov/search/granules.json"
 URS_TOKEN = "https://urs.earthdata.nasa.gov/api/users/find_or_create_token"
 CREDIT = "NASA Ocean Biology Processing Group, PACE OCI; data from NASA's Ocean Biology DAAC (OB.DAAC)"
-UA = "SCB-pace/1.0 (+https://github.com/kylenelson-Git/socal-fish-charts)"
+import polite; polite.install()   # Dec 13, 2026
+UA = polite.UA
 STEP = 0.0225          # the VIIRS filler's lattice (big_chl.py places points by lat/lon, each reaching 0.0114 deg)
 MAX_NEW = 2            # granules downloaded per run at most
 BACK_D = 2             # the catalog is asked for the last 2 days

@@ -124,6 +124,7 @@ jobs:
         run: |
           set +e
           rm -f /tmp/sfc-dead-hosts.txt   # servers found dead this run (fetch.py, currents.py and now.py skip them)
+          rm -f /tmp/sfc-dead-hosts.txt.backoff /tmp/sfc-requests.log /tmp/sfc-newest-*.json   # polite.py: this run's request count and "anything new?" looks
           timeout 900 python3 fetch.py \
             && timeout 600 python3 big_model.py \
             && { if [ -f in/CHL_OK ]; then python3 big_chl.py || rm -f b_chl.pkl b_chl_comp.npy; fi; true; } \
@@ -153,6 +154,7 @@ jobs:
           timeout 180 python3 landings.py || echo "::warning::No landing fish counts this run"
           timeout 420 python3 baja.py || echo "::warning::No Baja data this run"   # after currents.py: it scores the Navy model against this run's radar (its own limits: 150 + 200 s)
           timeout 150 python3 storms.py || echo "::warning::No hurricane check this run"
+          python3 polite.py --end || echo "::warning::No NOAA request count this run"   # one line: requests per host; resting hosts wait longer (in/polite.json)
       - name: Publish gate (sanity checks; keeps the last good data if anything looks wrong)
         working-directory: pipeline
         run: python3 check.py

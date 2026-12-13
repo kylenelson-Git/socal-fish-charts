@@ -8,7 +8,8 @@ callers read it exactly as they read ERDDAP.
 import datetime as dt, io, math, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
-UA = {"User-Agent": "SoCalFishCharts (github.com/kylenelson-Git/socal-fish-charts)"}
+import polite; polite.install()   # our user agent with the contact, and every NOAA request counted (Dec 13, 2026)
+UA = {"User-Agent": polite.UA}
 UNITS = {"station": "", "station_name": "", "longitude": "degrees_east", "latitude": "degrees_north", "time": "UTC", "WD": "degrees_true",
          "WSPD": "m s-1", "GST": "m s-1", "WVHT": "m", "DPD": "s", "MWD": "degrees_true", "ATMP": "degree_C", "WTMP": "degree_C"}
 RENAME = {"WDIR": "WD"}
@@ -53,7 +54,7 @@ def _series(sid, days):
 def table(cols, lon0, lon1, lat0, lat1, days):
     """CSV text with ERDDAP's columns `cols` (a subset of UNITS) for every NDBC station in the box."""
     st = stations(lon0, lon1, lat0, lat1)
-    with ThreadPoolExecutor(6) as ex:
+    with ThreadPoolExecutor(1) as ex:   # one at a time (Dec 13, 2026): NOAA asks automated users not to ask in parallel
         series = list(ex.map(lambda s: _series(s[0], days), st))
     buf = io.StringIO(); buf.write(",".join(cols) + "\n" + ",".join(UNITS[c] for c in cols) + "\n"); n = 0
     for (sid, name, la, lo), rows in zip(st, series):

@@ -1,0 +1,228 @@
+"""Polite requests to NOAA's servers (Dec 13, 2026). Kyle: "Make sure we are pulling data correctly from noaa. Don't want to bug
+them if we don't have to." The whole contract is in README.md, "NOAA requests: the contract".
+
+  - Who we are: every request says UA (the app, its public address and support@saltwaterdashboard.com) and accepts gzip.
+  - Ask only when there can be something new: each satellite feed has a minimum time between downloads (FEEDS[name]["every"],
+    under the hourly build's 45-minute gate, so a scheduled build always asks and only a rerun inside the same hour is held) and,
+    for once-a-day products, one "anything new?" look per host per build (ERDDAP's allDatasets table: every dataset's newest time
+    in one small request). A feed is downloaded only when the server has a newer time than our copy, or our copy is older than
+    FEEDS[name]["refresh"] minutes (a safety net for a product NOAA re-posts under the same date).
+  - Back off from a failing host: after a refusal (403, 429), a server error (5xx), a stall or no connection, the host is skipped
+    for BACKOFF_MIN[n-1] minutes after its n-th failure in a row (30 min, 1 h, 2 h, then 4 h at most), then tried again by
+    itself; one good answer resets it. Every feed falls back to its own last good copy meanwhile, exactly as before.
+  - Count: one line per request goes to LOG; `python3 polite.py --end` prints one line per build with the count per host, the
+    first error each failing host gave, and updates the backoff (in/polite.json, carried between runs with the rest of in/).
+Nothing here can fail a build: any trouble with the state file means "ask, as before".
+"""
+import datetime as dt, gzip, json, os, sys, urllib.error, urllib.parse, urllib.request, zlib
+from collections import Counter
+
+UA = "SaltwaterDashboard/1.0 (+https://kylenelson-git.github.io/socal-fish-charts; support@saltwaterdashboard.com)"
+STATE = os.environ.get("SFC_POLITE_STATE", "in/polite.json")
+LOG = os.environ.get("SFC_REQ_LOG", "/tmp/sfc-requests.log")
+DEAD_FILE = os.environ.get("SFC_DEAD_FILE", "/tmp/sfc-dead-hosts.txt")
+SEEDED = DEAD_FILE + ".backoff"          # hosts skipped this run only because they are backing off (not tried, so not counted)
+NEWEST_CACHE = os.environ.get("SFC_NEWEST_CACHE", "/tmp/sfc-newest-{host}.json")
+BACKOFF_MIN = (30, 60, 120, 240)
+
+CW, PFEG, UPWELL = "coastwatch.noaa.gov", "coastwatch.pfeg.noaa.gov", "upwell.pfeg.noaa.gov"
+# fetch.py's feeds. every: minutes between downloads at least; refresh: minutes after which our copy is downloaded again even when
+# the server shows nothing newer (None: no "anything new?" look, the feed is downloaded every `every` minutes).
+# Publishing cadence, from each dataset's ERDDAP metadata (time_coverage_resolution / its own summary), is in README's table.
+FEEDS = {
+    "m_l3s":    {"ds": "noaacwLEOACSPOSSTL3SnrtCDaily",   "hosts": [CW],           "every": 40, "refresh": 360},
+    "m_mur":    {"ds": "jplMURSST41",                     "hosts": [PFEG, UPWELL], "every": 40, "refresh": 720},
+    "m_S3A":    {"ds": "noaacwS3AOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 1440},
+    "m_S3B":    {"ds": "noaacwS3BOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 1440},
+    "olci_S3A": {"ds": "noaacwS3AOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 1440},
+    "olci_S3B": {"ds": "noaacwS3BOLCIchlaSectorDIDaily",  "hosts": [CW],           "every": 40, "refresh": 1440},
+    "v_N20":    {"ds": "noaacwN20VIIRSchlaSectorUSDaily", "hosts": [CW],           "every": 40, "refresh": 1440},
+    "v_N21":    {"ds": "noaacwN21VIIRSchlaSectorUSDaily", "hosts": [CW],           "every": 40, "refresh": 1440},
+    "v_AQ":     {"ds": "erdMWchla1day",                   "hosts": [PFEG, UPWELL], "every": 40, "refresh": 360},
+    "m_buoy":   {"ds": "cwwcNDBCMet",                     "hosts": [PFEG, UPWELL], "every": 40, "refresh": None},
+}
+# The most requests one healthy build and one day (24 builds plus a few reruns) may make to each host: README's table, checked by
+# tools/test_polite_fetch.py. Before Dec 13: cw 7 a build, pfeg about 15 (fetch.py 3, GOES 1-2, currents.py 4, now.py 1,
+# forecast_currents.py about 5, baja.py 1-3).
+BUDGET_BUILD = {CW: 8, PFEG: 16, UPWELL: 2}
+BUDGET_DAY = {CW: 60, PFEG: 330, UPWELL: 10}
+
+now_utc = lambda: dt.datetime.now(dt.timezone.utc)
+iso = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
+def parse(s):
+    try: return dt.datetime.strptime(s, "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc)
+    except (TypeError, ValueError): return None
+mins = lambda a, b: (a - b).total_seconds() / 60
+
+
+# ---------- the state carried between runs ----------
+def load(path=None):
+    try:
+        s = json.load(open(path or STATE))
+        if isinstance(s, dict): return {"feeds": dict(s.get("feeds") or {}), "hosts": dict(s.get("hosts") or {})}
+    except (OSError, ValueError, TypeError, AttributeError): pass
+    return {"feeds": {}, "hosts": {}}
+
+def save(state, path=None):
+    try:
+        os.makedirs(os.path.dirname(path or STATE) or ".", exist_ok=True)
+        json.dump(state, open(path or STATE, "w"), indent=1)
+    except OSError: pass
+
+
+# ---------- ask only when there can be something new ----------
+def due(state, name, now=None, newest=None):
+    """(True, "") when feed `name` should be downloaded this build; (False, why) when its copy stands. `newest`: the server's newest
+    time for the dataset ("2026-12-11T12:00:00Z"), or None when unknown (then only the minimum gap applies)."""
+    now = now or now_utc(); f = FEEDS.get(name); st = state["feeds"].get(name) or {}
+    asked = parse(st.get("asked"))
+    if not f or asked is None or asked > now: return True, ""
+    age = mins(now, asked)
+    if age < f["every"]: return False, f"downloaded {age:.0f} min ago (at most every {f['every']} min)"
+    if f["refresh"] and newest and st.get("last") and str(newest) <= str(st["last"]) and age < f["refresh"]:
+        return False, f"nothing new on the server (newest {newest}, ours {st['last']}); downloaded {age:.0f} min ago"
+    return True, ""
+
+def mark(state, name, last, now=None):
+    state["feeds"][name] = {"asked": iso(now or now_utc()), "last": last}
+
+
+# ---------- back off from a failing host ----------
+def backing_off(state, now=None):
+    now = now or now_utc()
+    return {h for h, v in state["hosts"].items() if (parse(v.get("until")) or now) > now}
+
+def seed_dead(state, now=None):
+    """Writes the hosts that are backing off into this run's dead-host file (fetch.py, currents.py, now.py and goes.py skip them)."""
+    hs = sorted(backing_off(state, now))
+    try:
+        with open(DEAD_FILE, "a") as f: f.writelines(h + "\n" for h in hs)
+        with open(SEEDED, "w") as f: f.writelines(h + "\n" for h in hs)
+    except OSError: pass
+    for h in hs:
+        v = state["hosts"][h]
+        print(f"{h}: resting after {v.get('fails')} failed build(s) in a row, until {v.get('until')} (first error: {v.get('first_error')})")
+    return hs
+
+def record(state, failed, answered, first_errors, now=None):
+    """After a build: each host in `failed` (tried and refused, erred or stalled) waits longer; each host that answered and didn't
+    fail is reset. Hosts that weren't tried stay as they were."""
+    now = now or now_utc()
+    for h in failed:
+        v = state["hosts"].get(h) or {}
+        n = int(v.get("fails", 0)) + 1
+        state["hosts"][h] = {"fails": n, "since": v.get("since") or iso(now),
+                             "until": iso(now + dt.timedelta(minutes=BACKOFF_MIN[min(n, len(BACKOFF_MIN)) - 1])),
+                             "first_error": v.get("first_error") or first_errors.get(h) or "unknown"}
+    for h in set(answered) - set(failed): state["hosts"].pop(h, None)
+
+
+# ---------- count every request ----------
+def note(host, ok, err=""):
+    try:
+        with open(LOG, "a") as f: f.write(f"{host}\t{'ok' if ok else 'fail'}\t{str(err).replace(chr(10), ' ')[:200]}\n")
+    except OSError: pass
+
+def read_log():
+    try: rows = [l.rstrip("\n").split("\t") for l in open(LOG) if l.strip()]
+    except OSError: rows = []
+    return [r + [""] * (3 - len(r)) for r in rows]
+
+def summary(rows=None):
+    rows = read_log() if rows is None else rows
+    n, bad, first = Counter(), Counter(), {}
+    for h, ok, err in rows:
+        n[h] += 1
+        if ok != "ok": bad[h] += 1; first.setdefault(h, err)
+    line = "NOAA requests this build: " + (", ".join(f"{h} {n[h]}" + (f" ({bad[h]} failed)" if bad[h] else "") for h in sorted(n)) or "none")
+    return line, n, bad, first
+
+
+# ---------- requests ----------
+def urlopen(url, timeout=60, data=None, headers=None):
+    """GET (or POST with `data`) `url` with our user agent and gzip; returns the body (unzipped). Counted in LOG; raises as urllib does."""
+    host = urllib.parse.urlsplit(url).hostname
+    h = {"User-Agent": UA, "Accept-Encoding": "gzip", **(headers or {})}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=timeout) as r:
+            body = r.read(); enc = (r.headers.get("Content-Encoding") or "").lower()
+        if enc == "gzip": body = gzip.decompress(body)
+        elif enc == "deflate": body = zlib.decompress(body)
+        note(host, True); return body
+    except Exception as e:
+        note(host, False, f"{type(e).__name__}: {e}"); raise
+
+def newest(host, ids, getter=None, timeout=40):
+    """{datasetID: newest time} for `ids` on `host`, from one small request to its allDatasets table, asked at most once per run
+    (kept in NEWEST_CACHE). {} when the server won't say: then only the minimum gap applies."""
+    cache = NEWEST_CACHE.format(host=host)
+    try:
+        got = json.load(open(cache))
+        if set(ids) <= set(got.get("asked", [])): return {k: v for k, v in got["times"].items() if k in ids}
+    except (OSError, ValueError, KeyError, TypeError): pass
+    ids = sorted(set(ids))
+    q = "datasetID,maxTime&datasetID=~" + urllib.parse.quote('"(' + "|".join(ids) + ')"', safe="")
+    url = f"https://{host}/erddap/tabledap/allDatasets.csv?" + q
+    try: text = (getter or urlopen)(url, timeout).decode("utf-8", "replace")
+    except Exception: return {}
+    times = {}
+    for line in text.splitlines()[2:]:
+        p = line.split(",")
+        if len(p) >= 2 and p[0] in ids and p[1].strip(): times[p[0]] = p[1].strip()
+    try: json.dump({"asked": ids, "times": times}, open(cache, "w"))
+    except OSError: pass
+    return times
+
+
+def end(path=None, now=None):
+    """The build's closing line and the backoff update (daily.yml runs it after the last NOAA script)."""
+    state = load(path); line, n, bad, first = summary()
+    try: dead = set(open(DEAD_FILE).read().split())
+    except OSError: dead = set()
+    try: seeded = set(open(SEEDED).read().split())
+    except OSError: seeded = set()
+    failed = dead - seeded   # hosts this run's scripts found refusing, erring, stalled or unreachable
+    answered = {h for h in n if n[h] > bad[h]}
+    record(state, failed - seeded, answered, first, now)
+    save(state, path)
+    print(line)
+    for h in sorted(failed - seeded):
+        print(f"  {h}: first error this build: {first.get(h) or 'skipped after an earlier failure'}; resting until {state['hosts'][h]['until']}")
+    return line
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--end"]: end()
+    elif sys.argv[1:2] == ["--start"]: s = load(); seed_dead(s)
+
+
+# ---------- the other scripts: one line each (`import polite; polite.install()`) ----------
+PROVIDERS = ("noaa.gov", "weather.gov", "nasa.gov")   # NOAA's and NASA's hosts get our user agent and are counted
+_orig_urlopen = None
+
+def install():
+    """Wraps urllib.request.urlopen for this process: requests to NOAA's and NASA's hosts carry UA and are counted in LOG.
+    Everything else (other sites keep their own user agent and pace) is passed through untouched."""
+    global _orig_urlopen
+    import socket
+    if _orig_urlopen is not None: return
+    _orig_urlopen = urllib.request.urlopen
+    def wrapped(url, data=None, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, *a, **kw):
+        req = url if isinstance(url, urllib.request.Request) else urllib.request.Request(url, data=data)
+        host = urllib.parse.urlsplit(req.full_url).hostname or ""
+        if not host.endswith(PROVIDERS): return _orig_urlopen(url, data, timeout, *a, **kw)
+        try: resting = set(open(DEAD_FILE).read().split())
+        except OSError: resting = set()
+        if host in resting: raise urllib.error.URLError(f"{host} failed earlier this run or is resting; skipped")
+        req.add_header("User-Agent", UA)
+        try:
+            r = _orig_urlopen(req, data, timeout, *a, **kw)
+        except Exception as e:
+            note(host, False, f"{type(e).__name__}: {e}")
+            code = getattr(e, "code", None)
+            if code in (403, 429) or (isinstance(code, int) and code >= 500):   # (a timeout isn't: wind.py's slow chunks must not stop the rest)
+                try:
+                    with open(DEAD_FILE, "a") as f: f.write(host + "\n")   # refused or erring: skip it for the rest of the run
+                except OSError: pass
+            raise
+        note(host, True); return r
+    urllib.request.urlopen = wrapped
