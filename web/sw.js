@@ -1,8 +1,8 @@
 /* Offline support: app shell cached on install, map and depth tiles cached as you look at them (or when you tap Save offline).
    Tiles are fetched with CORS, so the cache stores real responses (opaque ones count as megabytes each against storage). */
-const SHELL = 'sfc-shell-v106', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', OCR = 'sfc-ocr-7', MAX_TILES = 4000;   // OCR: the screenshot text reader (15 MB of big files that only change with its version, so they outlive app updates)   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
+const SHELL = 'sfc-shell-v107', DATA = 'sfc-data', TILES = 'sfc-tiles2', KEEP = 'sfc-keep', KEEP_ALL = 'sfc-keep-all', OCR = 'sfc-ocr-7', MAX_TILES = 4000;   // OCR: the screenshot text reader (15 MB of big files that only change with its version, so they outlive app updates)   // KEEP_ALL: "Save the whole map"   // KEEP: the tiles "Ready for the boat" saved (never trimmed; the page manages it)
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/maskable-512.png', 'icons/icon.svg', 'fonts/oswald-latin-600-normal.woff2', 'fonts/oswald-latin-700-normal.woff2', 'fonts/barlow-latin-500-normal.woff2', 'fonts/barlow-latin-600-normal.woff2', 'home.js', 'pages.js', 'home.css', 'data/spots.json', 'data/app.json', 'data/mpa.json', 'data/structure.json', 'data/pipes.json', 'data/blocks.json', 'data/places.json', 'data/rock.json', 'data/usgs.json', 'data/bottom.json', 'data/zones.json', 'data/grounds.json', 'privacy.html'];
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/maskable-512.png', 'icons/icon.svg', 'fonts/oswald-latin-600-normal.woff2', 'fonts/oswald-latin-700-normal.woff2', 'fonts/barlow-latin-500-normal.woff2', 'fonts/barlow-latin-600-normal.woff2', 'home.js', 'pages.js', 'home.css', 'friends.js', 'friends.css', 'data/spots.json', 'data/app.json', 'data/mpa.json', 'data/structure.json', 'data/pipes.json', 'data/blocks.json', 'data/places.json', 'data/rock.json', 'data/usgs.json', 'data/bottom.json', 'data/zones.json', 'data/grounds.json', 'privacy.html'];
 const PUSH = 'sfc-push';
 // v0.23.1: a page's request is answered from every cache but the notifications' one, so the group keys in it are never served
 // as a web address (every GitHub Pages site on this account shares the address's storage)
@@ -82,18 +82,20 @@ async function pushNote(d) {
   if (!d || typeof d.g !== 'string' || !/^[\w-]{22}$/.test(d.g)) return { title: 'Saltwater Dashboard', body: 'Something new in your code group', tag: 'sfc', url: './' };
   const bite = d.k === 'bite', url = bite ? `./#bite=${d.g}${/^[\w-]{1,40}$/.test(d.id || '') ? ':' + d.id : ''}` : `./#chat=${d.g}`;
   let book = null, g = null; try { const r = await (await caches.open(PUSH)).match('push.json'); book = r && await r.json(); g = book && book.g[d.g]; } catch (err) { g = null; }
-  const name = g ? clip(g.n, 40) || 'Your group' : 'Your code group';
+  const pal = !!g && g.f === 1;   // v0.30: a friend (g.n is their name): "Bennett: …", not as a group's
+  const name = g ? clip(g.n, 40) || (pal ? 'Your friend' : 'Your group') : 'Your code group';
   // v0.23.1: each hot bite its own notification; a group's chat one notification that counts what came in
   const tag = bite ? `bite:${d.g}:${/^[\w-]{1,40}$/.test(d.id || '') ? d.id : 'x'}` : `chat:${d.g}`;
   let n = 1; if (!bite) try { const prev = await self.registration.getNotifications({ tag }); if (prev.length) n = ((prev[0].data && prev[0].data.n) || 1) + 1; } catch (err) { n = 1; }
   const out = { title: `${bite ? '🔥' : '💬'} ${name}${n > 1 ? ` · ${n} new` : ''}`, body: bite ? 'New hot bite' : 'New message', tag, url, n };
+  if (pal) out.title = `${bite ? '🔥' : '💬'} Friend${n > 1 ? ` · ${n} new` : ''}`, out.body = `${bite ? 'New hot bite' : 'New message'} from ${name}`;   // (the words, below, read "Bennett: …")
   if (!g || book.w === false || typeof d.ct !== 'string' || typeof d.iv !== 'string') return out;   // w: off = the words stay in the app
   try {
     const key = await crypto.subtle.importKey('raw', ub(g.k), 'AES-GCM', false, ['decrypt']);
     const m = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub(d.iv), additionalData: new TextEncoder().encode(bite ? d.g : `chat:${d.g}`) }, key, ub(d.ct))));
-    const by = clip((g.ms && /^[\w-]{16}$/.test(d.m || '') && g.ms[d.m]) || m.by, 30) || 'Someone';   // the member list's name for the sender
+    const by = clip((g.ms && /^[\w-]{16}$/.test(d.m || '') && g.ms[d.m]) || (pal ? g.n : '') || m.by, 30) || 'Someone';   // the member list's name for the sender
     if (bite) { const c = Math.round(+m.c) || 0; out.body = `${by}: ${clip(m.sp, 40) || 'Fish'}${c > 0 ? ' ×' + c : ''}${clip(m.note, 120) ? ' · ' + clip(m.note, 120) : ''}`; }
-    else out.body = `${by}: ${clip(m.x, 240)}`;
+    else out.body = `${by}: ${m.g && typeof m.g === 'object' ? `📨 Invite to “${clip(m.g.n, 40) || 'a code group'}”` : clip(m.x, 240)}`;   // v0.30: a group invite from a friend reads as one, never its link (the group's key)
   } catch (err) { /* not this group's key: the plain line stays */ }
   return out;
 }

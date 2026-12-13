@@ -19,6 +19,7 @@
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="home.css">
+<link rel="stylesheet" href="friends.css">
 </head>
 <body>
 <section id="home" aria-label="Home">
@@ -504,6 +505,10 @@
 
   <div class="panel" id="p-groups" hidden>
     <section id="crewSec" hidden>
+      <div id="friendSec" hidden>
+        <div class="row grphead"><h2>🤝 Friends</h2><button type="button" class="btn" id="friendAdd">＋ Add a friend</button></div>
+        <ul class="list" id="friendList"></ul>
+      </div>
       <div class="row grphead"><h2>👥 Code groups</h2><button type="button" class="btn" id="crewNew">＋ New group</button></div>
       <ul class="list" id="crewList"></ul>
       <div class="row grplive" id="liveRow" hidden><button type="button" class="btn ghost" id="liveOpen">📡 Share my location</button></div>
@@ -515,7 +520,7 @@
         <h2>Newest from your groups</h2>
         <ul class="cwfeed" id="grpFeed"></ul>
       </div>
-      <p class="grphow">🔥 To send a hot bite or a spot: tap the water where it is, then <b>👥 Tell my group</b>. In more than one group? Pick which ones get it.</p>
+      <p class="grphow">🔥 To send a hot bite or a spot: tap the water where it is, then <b id="grpTell">👥 Tell my group</b>. In more than one group? Pick which ones get it.</p>
       <h2>Join a group</h2>
       <div class="row cwpaste"><input class="txt" id="crewPaste" type="text" inputmode="url" placeholder="Paste a group invite link" aria-label="Group invite link"><button type="button" class="btn ghost" id="crewPasteGo">Join</button></div>
       <p class="fine">A code group is a private group for your fishing buddies: share a hot bite or a spot in two taps. You can be in as many as you like (the boat, the club, the family). Only phones with a group’s invite link can read it, posts are scrambled on the phone before they leave it (not even our server can read them), and they’re gone after 30 days. Nothing goes to a group unless you send it.</p>
@@ -687,6 +692,7 @@
 
 <script src="home.js"></script>
 <script src="pages.js"></script>
+<script src="friends.js"></script>
 <script src="native.js"></script>
 <script src="vendor/leaflet.js"></script>
 <script src="depth.js"></script>
