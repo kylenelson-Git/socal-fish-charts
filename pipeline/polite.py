@@ -194,8 +194,7 @@ def urlopen(url, timeout=60, data=None, headers=None):
         note(host, True); return body
     except Exception as e:
         code = getattr(e, "code", None); note(host, False, f"{type(e).__name__}: {e}", refused=refusal(code))
-        if refusal(code): run_skip(host, e)   # a refusal: no more requests to it this run (a timeout here doesn't: the downloads still try)
-        raise
+        raise   # skips nothing: with no answer, newest() knows nothing and every feed is downloaded, as on main
 
 def newest(host, ids, getter=None, timeout=40):
     """{datasetID: newest time} for `ids` on `host`, from one small request to its allDatasets table, asked at most once per run
@@ -283,7 +282,7 @@ _orig_urlopen = None
 
 def install():
     """Wraps urllib.request.urlopen for this process: requests to NOAA's and NASA's hosts carry UA, are counted in LOG, go one at a
-    time per host with the pause above (the answer is read whole before the host is free), and skip hosts that are resting.
+    time per ERDDAP host with the pause above, and skip hosts on a formal rest (SEEDED) only.
     Everything else (other sites keep their own user agent and pace) is passed through untouched."""
     global _orig_urlopen
     import socket
@@ -293,9 +292,12 @@ def install():
         req = url if isinstance(url, urllib.request.Request) else urllib.request.Request(url, data=data)
         host = urllib.parse.urlsplit(req.full_url).hostname or ""
         if not host.endswith(PROVIDERS): return _orig_urlopen(url, data, timeout, *a, **kw)
-        try: resting = set(open(DEAD_FILE).read().split())
+        # Only a formal rest (a host that refused a whole build: SEEDED), never this run's one-off skips (DEAD_FILE): on main the
+        # scripts that use this wrapper alone (baja.py, forecast_currents.py, model_*.py, storms.py, wind.py) never skipped a host.
+        # fetch.py, currents.py and now.py read DEAD_FILE themselves, as on main.
+        try: resting = set(open(SEEDED).read().split()) if enabled() else set()
         except OSError: resting = set()
-        if host in resting: raise urllib.error.URLError(f"{host} failed earlier this run or is resting; skipped")
+        if host in resting: raise urllib.error.URLError(f"{host} is resting this build (it refused every request last build); skipped")
         req.add_header("User-Agent", UA)
         try:
             with turn(host):
@@ -303,9 +305,6 @@ def install():
         except Exception as e:
             code = getattr(e, "code", None)
             note(host, False, f"{type(e).__name__}: {e}", refused=refusal(code))
-            # An ERDDAP host that refuses is skipped for the rest of the run. Not the Weather Service or the CO-OPS model server: one
-            # 5xx there must not stop wind.py's and model_*.py's own retries. And never a timeout (wind.py's slow chunks).
-            if refusal(code) and host in ERDDAP_HOSTS: run_skip(host, e)
-            raise
+            raise   # (no skip: each script's own retries and fallbacks decide, as on main)
         note(host, True); return r
     urllib.request.urlopen = wrapped

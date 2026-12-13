@@ -89,6 +89,7 @@ def fake_raw(req, timeout=None, *a, **k):
     url = req.full_url; host = urllib.parse.urlsplit(url).hostname; CALLS.append((host, url, ['urlopen']))
     if host in DOWN: raise urllib.error.HTTPError(url, 403, 'Forbidden', {}, None)
     if FAULT.get(host) == 'timeout': raise TimeoutError('timed out')
+    if FAULT.get(('look', host)): raise urllib.error.HTTPError(url, int(FAULT[('look', host)]), 'busy', {}, None)
     if host in LOOK_ANSWER: return RawResp(LOOK_ANSWER[host])   # a server's real answer, recorded
     ids = [i for i in NEWEST if i in urllib.parse.unquote(url)]
     return RawResp(('datasetID,maxTime\n,UTC\n' + ''.join(f'{i},{NEWEST[i]}\n' for i in ids)).encode())
@@ -361,8 +362,8 @@ check('the CO-OPS model server: after a 503 the next request still goes out', le
       and 'opendap.co-ops.nos.noaa.gov' not in open(polite.DEAD_FILE).read(), (answers, r))
 answers.clear(); open(polite.DEAD_FILE, 'w').close()
 r = through_polite(busy_then_ok, lambda: call_twice(polite.PFEG))
-check('... while an ERDDAP host\'s 503 still skips it for the rest of the run (one request, not two)', len(answers) == 1
-      and polite.PFEG in open(polite.DEAD_FILE).read(), (answers, r))
+check('... and an ERDDAP host\'s 503 through the wrapper skips nothing either (main: those scripts never skipped)', len(answers) == 2
+      and polite.PFEG not in open(polite.DEAD_FILE).read(), (answers, r))
 
 # ---- 13. finding 4: wind.py's numbers agree, a hung request can't hold the Weather Service, a partial grid leaves a note
 readme = open(os.path.join(ROOT, 'README.md')).read()
@@ -583,6 +584,23 @@ for name, f in cases.items():
     check(f'wind, {name}: this branch gets {ours} of {main_n} main-grid requests, main {main_}; never fewer, and 70% whenever main has 70%',
           ours >= main_ and (ours >= .7 * main_n or main_ < .7 * main_n), (ours, main_))
 check('... and the Weather Service saw 4 at a time through polite, as on main', lanes.get('digital.weather.gov') == 4, lanes)
+
+# ---- 20. second review, item 3: a one-off error never blocks a host for the scripts that didn't skip on main. Only fetch.py,
+# currents.py, now.py (and goes.py through fetch.py) read the run's skip file, as on main; every other script honors only a
+# formal rest (a host that refused a whole build), and a failed "anything new?" look skips nothing.
+for f in (polite.LOG, polite.DEAD_FILE, polite.SEEDED): open(f, 'w').close()
+open(polite.DEAD_FILE, 'w').write(polite.PFEG + '\n')   # fetch.py stalled on it, say
+answers.clear(); r = through_polite(busy_then_ok, lambda: call_twice(polite.PFEG))   # baja.py / forecast_currents.py
+check('a host in the run\'s skip file (a one-off error in fetch.py) is still asked by the other scripts', len(answers) == 2, answers)
+open(polite.SEEDED, 'w').write(polite.UPWELL + '\n'); answers.clear()
+r = through_polite(busy_then_ok, lambda: call_twice(polite.UPWELL))
+check('... a formal rest (SEEDED) is honored by them', not answers, answers)
+open(polite.SEEDED, 'w').close()
+reset_hosts(); set_newest(26); FAULT.update({('look', polite.PFEG): '503'})
+rl, cl, _, _ = build(T0 + dt.timedelta(days=13)); FAULT.clear()
+check('a 503 on the "anything new?" look skips nothing: the feeds on that host are still downloaded in the same build',
+      rl['m_mur']['ok'] and not rl['m_mur'].get('stale') and polite.PFEG in rl['m_mur'].get('url', '') and rl['v_AQ']['ok'] and not rl['v_AQ'].get('stale'),
+      {k: rl[k] for k in ('m_mur', 'v_AQ')})
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

@@ -349,8 +349,9 @@ Kyle, Dec 13, 2026: "Make sure we are pulling data correctly from noaa. Don't wa
 in `pipeline/polite.py`, checked by `tools/test_polite_fetch.py` (no network). Every request to a NOAA or NASA host says
 `SaltwaterDashboard/1.0 (+https://kylenelson-git.github.io/socal-fish-charts; support@saltwaterdashboard.com)`, accepts gzip,
 asks only for the chart box and the fields it uses. NOAA's ERDDAP hosts get one request at a time from every script (thread
-pools included) with a 2-second pause; every other host keeps the pace it had on main. An ERDDAP host that refuses (403, 429) or
-errs (5xx) is skipped for the rest of that run; the Weather Service and the CO-OPS model server never are (their scripts retry).
+pools included) with a 2-second pause; every other host keeps the pace it had on main. As on main, fetch.py, currents.py and now.py skip a
+host for the rest of the run after it fails them (now only after a refusal, a stall or no connection; on main, any error); no
+other script skips a host for a one-off error, and a failed "anything new?" look skips nothing.
 A host whose every answer in a build was a refusal or a 5xx skips the next build only, then is
 asked again (a rest counted in builds: a clock time stamped at the end of a build outlasted the start of the next one); any good
 answer resets it. A timeout, a 404, no connection or an unreadable answer never starts a rest (a stall or no connection
