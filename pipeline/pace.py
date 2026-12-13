@@ -322,33 +322,161 @@ def run(folder="in/pace", now=None, env=None, http=None, budget=BUDGET_S):
     print(line); run.new = new
     return 0
 
-# ---------- the probe (pace-probe.yml): proof against NASA's real data ----------
-def probe(outdir):
-    """Downloads the newest one or two granules into OUTDIR/in/pace and prints a short summary; writes OUTDIR/summary.json
-    and OUTDIR/pace.png. Compares with the same day's Sentinel-3 and VIIRS from ERDDAP when that is quick."""
-    outdir = os.path.abspath(outdir); os.makedirs(outdir, exist_ok=True); now = dt.datetime.now(dt.timezone.utc)
-    folder = os.path.join(outdir, "in", "pace"); run.new = []
-    run(folder, now=now, env={**os.environ, SWITCH: "1"}, budget=300)
-    summary = {"product": SHORT_NAME, "credit": CREDIT, "run_utc": iso(now), "granules": []}
-    for name, info in run.new:
-        t = name_time(name); pst = t - dt.timedelta(hours=8)
-        g = dict(info, file=name, pass_utc=iso(t), pass_pacific=pst.strftime("%a %b %d %I:%M %p PST"),
-                 age_h=round((now - t).total_seconds() / 3600, 1))
-        summary["granules"].append(g)
-        print(f"PACE {name}: pass {g['pass_pacific']}, {g['age_h']} h old, swath {g['shape'][0]} x {g['shape'][1]} pixels, "
-              f"{g['in_box']} in the chart box, {g['clear_cells']} of {g['cells']} lattice cells clear ({g['clear_share'] * 100:.0f}%), "
-              f"chlorophyll min {g['min']} / median {g['median']} / max {g['max']} mg/m3")
+# ---------- the fill rule, and the probe's preview of it ----------
+FILL_MAX_D = 7   # a PACE pass more than this many days older than the newest Sentinel-3 pass is not used (big_chl.py)
+FILL_RULE = ("Each spot shows its newest clear look from any satellite; on the same day the morning Sentinel-3 look wins and PACE only "
+             f"fills spots Sentinel-3 lost to cloud; a PACE pass more than {FILL_MAX_D} days old is not used.")
+APP_JSON = "https://kylenelson-git.github.io/socal-fish-charts/data/app.json"
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+# the app's water color scale (web/app.js CHL_C) and its land color
+CHL_STOPS = [(0, "#1b3a9b"), (.25, "#1a9cc6"), (.45, "#20b089"), (.65, "#9fcb3a"), (.82, "#d9b03a"), (1, "#93531f")]
+
+def _unpack(s_, dtype):
+    raw = base64.b64decode(s_[s_.index(":") + 1:])
+    return np.frombuffer(raw, dtype)
+
+def decode_app_chl(app):
+    """The live app.json's water color, decoded exactly as web/app.js unpack() does ("c8": log10 = round((v/60 - 2) * 1000) / 1000,
+    255 = no data; "i8": the index of the day each spot was seen, -1 = none). -> {L, age, days (dates), labels, range, built, pmBy}"""
+    g, c = app["grid"], app["chl"]
+    v = _unpack(c["now"], "u1").astype(float)
+    L = np.where(v == 255, np.nan, np.round((v / 60 - 2) * 1000) / 1000).reshape(g["ny"], g["nx"])
+    age = _unpack(c["age"], "i1").astype(int).reshape(g["ny"], g["nx"])
+    built = dt.datetime.strptime(app["built"][:16], "%Y-%m-%dT%H:%M").replace(tzinfo=dt.timezone.utc)
+    days = []
+    for lab in c["days"]:   # "Dec 10": the year is the build's, or the one before for a December day in a January build
+        m_, d_ = lab.split(); y = built.year - (1 if MONTHS.index(m_) + 1 > built.month else 0)
+        days.append(dt.date(y, MONTHS.index(m_) + 1, int(d_)))
+    return {"L": L, "age": age, "days": days, "labels": list(c["days"]), "range": list(c["range"]), "built": built,
+            "pmBy": c.get("pmBy"), "grid": g}
+
+def points_to_grid(rows, maxd=0.0114):
+    """PACE lattice points onto the app's 0.01-degree grid, each reaching maxd degrees (as big_chl.py's to_grid). -> log10"""
+    from big_cfg import RES, NX, NY
+    A = np.full((NY, NX), np.nan)
+    if not rows: return A
+    la = np.array([r[0] for r in rows]); lo = np.array([r[1] for r in rows]); v = np.log10(np.array([r[2] for r in rows]))
+    I, J, DD, VV = [], [], [], []
+    for di in (-1, 0, 1):
+        for dj in (-1, 0, 1):
+            i = np.rint((la - LAT0) / RES).astype(int) + di; j = np.rint((lo - LON0) / RES).astype(int) + dj
+            ok = (i >= 0) & (i < NY) & (j >= 0) & (j < NX)
+            d = np.maximum(np.abs(LAT0 + i * RES - la), np.abs(LON0 + j * RES - lo)); ok &= d <= maxd
+            I.append(i[ok]); J.append(j[ok]); DD.append(d[ok]); VV.append(v[ok])
+    I, J, DD, VV = map(np.concatenate, (I, J, DD, VV)); o = np.argsort(-DD, kind="stable"); A[I[o], J[o]] = VV[o]
+    return A
+
+def fill_preview(A, P, t_pass, sea):
+    """The fill rule on the live map A (decode_app_chl) and one PACE pass P (log10 on the app grid) seen at t_pass.
+    PACE is shifted to the live map's level on spots both saw clear that same day (300 or more), else not shifted.
+    -> (merged log10, source: 0 live map, 1 PACE, -1 none, info)"""
+    L, age = A["L"], A["age"]; pday = (t_pass - dt.timedelta(hours=8)).date()
+    seen = np.full(L.shape, None, object)
+    for k, d in enumerate(A["days"]): seen[age == k] = d
+    have = ~np.isnan(L) & sea; p = ~np.isnan(P) & sea
+    newest_live = max(A["days"]) if A["days"] else None
+    used = newest_live is None or (newest_live - pday).days <= FILL_MAX_D
+    same = have & p & (seen == pday)
+    shift = float(np.median((L - P)[same])) if same.sum() >= 300 else 0.0
+    older = have & p & np.array([[s_ is not None and s_ < pday for s_ in row] for row in seen]) if used else np.zeros(L.shape, bool)
+    gap = p & ~have if used else np.zeros(L.shape, bool)
+    M = L.copy(); M[gap | older] = P[gap | older] + shift
+    src = np.where(have, 0, -1); src[gap | older] = 1
+    n = max(1, int(sea.sum()))
+    info = {"used": bool(used and (gap | older).any()), "shift": round(shift, 3), "shift_cells": int(same.sum()), "pace_day": str(pday),
+            "filled_pct": round(100 * gap.sum() / n, 1), "newer_pct": round(100 * older.sum() / n, 1), "kept_pct": round(100 * (have & ~older).sum() / n, 1),
+            "live_pct": round(100 * have.sum() / n, 1), "after_pct": round(100 * (~np.isnan(M) & sea).sum() / n, 1)}
+    return M, src, info
+
+def lattice_json(rows, granule, t):
+    """The PACE lattice as a small JSON: log10 chlorophyll packed like the app's ("c8", steps of 1/60 from -2, 255 = no data),
+    row by row from the south-west corner (lat0, lon0), STEP degrees apart."""
+    A = np.full((NI + 1, NJ + 1), 255, "u1")
+    for la, lo, c in rows:
+        A[int(round((la - LAT0) / STEP)), int(round((lo - LON0) / STEP))] = int(np.clip(np.rint((math.log10(c) + 2) * 60), 0, 254))
+    return {"v": 1, "granule": granule, "pass_utc": iso(t), "lat0": LAT0, "lon0": LON0, "step": STEP, "ni": NI + 1, "nj": NJ + 1,
+            "packing": "c8: log10 mg/m3 = byte / 60 - 2, 255 = no data, row-major from the south-west corner", "credit": CREDIT,
+            "c8": base64.b64encode(A.tobytes()).decode()}
+
+def lattice_from_json(J):
+    A = np.frombuffer(base64.b64decode(J["c8"]), "u1").reshape(J["ni"], J["nj"]); out = []
+    for i, j in zip(*np.nonzero(A != 255)):
+        out.append((round(J["lat0"] + i * J["step"], 5), round(J["lon0"] + j * J["step"], 5), float(10 ** (A[i, j] / 60 - 2))))
+    return out
+
+def picture3(A, P, M, src, info, t_pass, clear_share, png, sea, built=None):
+    """Three panels, the app's water color scale and box: the live map now, today's PACE pass alone, and the two together."""
+    import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
+    from matplotlib.colors import LinearSegmentedColormap
+    from big_cfg import RES
+    cmap = LinearSegmentedColormap.from_list("chl", [(a, c) for a, c in CHL_STOPS]); cmap.set_bad((0, 0, 0, 0))
+    lo, hi = A["range"]; now = built or dt.datetime.now(dt.timezone.utc)
+    ext = (LON0 - RES / 2, LON0 + (A["L"].shape[1] - .5) * RES, LAT0 - RES / 2, LAT0 + (A["L"].shape[0] - .5) * RES)
+    pst = (t_pass - dt.timedelta(hours=8))
+    age_h = (now - A["built"]).total_seconds() / 3600
+    newest = A["labels"][-1] if A["labels"] else "none"
+    titles = [f"(a) The app now (built {age_h:.0f} h ago)", f"(b) PACE pass {pst.strftime('%b %d %I:%M %p').replace(' 0', ' ')} PST",
+              "(c) The app with PACE switched on"]
+    lines = [f"Newest clear look {newest}; {info['live_pct']:.0f}% of the water has a reading.",
+             f"{clear_share * 100:.0f}% of the chart's cells clear of cloud on this pass.",
+             f"PACE fills {info['filled_pct']:.0f}% more and updates {info['newer_pct']:.0f}% with a newer look; {info['after_pct']:.0f}% has a reading."]
+    fig, axs = plt.subplots(3, 1, figsize=(6.4, 16.5), dpi=120)
+    land = np.where(sea, np.nan, 1.0)
+    for ax, F_, t_, l_ in zip(axs, [A["L"], np.where(sea, P, np.nan), M], titles, lines):
+        ax.set_facecolor("#0b1622")
+        ax.imshow(land, origin="lower", extent=ext, cmap=LinearSegmentedColormap.from_list("land", ["#5a5f66", "#5a5f66"]), interpolation="nearest")
+        ax.imshow(np.where(sea, F_, np.nan), origin="lower", extent=ext, cmap=cmap, vmin=lo, vmax=hi, interpolation="nearest")
+        if F_ is M:
+            ax.contour(np.arange(M.shape[1]) * RES + LON0, np.arange(M.shape[0]) * RES + LAT0, (src == 1).astype(float), levels=[0.5], colors="white", linewidths=0.6)
+        ax.set_xlim(ext[0], ext[1]); ax.set_ylim(ext[2], ext[3]); ax.set_aspect(1 / math.cos(math.radians(32.4)))
+        ax.set_title(t_, fontsize=12, color="#111111", loc="left", fontweight="bold"); ax.tick_params(labelsize=7)
+        ax.text(0.0, -0.09, l_, transform=ax.transAxes, fontsize=10, color="#111111", va="top")
+    axs[2].text(0.0, -0.16, "White outline: the part PACE fills. " + FILL_RULE, transform=axs[2].transAxes, fontsize=8.5,
+                color="#111111", va="top", wrap=True)
+    cax = fig.add_axes([0.15, 0.035, 0.7, 0.012]); sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(lo, hi))
+    cb = fig.colorbar(sm, cax=cax, orientation="horizontal"); cb.set_ticks([lo, hi]); cb.set_ticklabels([f"{10 ** lo:.2f} clear", f"{10 ** hi:.1f} green"])
+    cb.set_label("Water color, mg/m³ chlorophyll (the app's scale)", fontsize=9)
+    fig.text(0.02, 0.008, CREDIT + "; app map: Copernicus Sentinel-3, NOAA-20/21 VIIRS, Aqua MODIS", fontsize=6.5, color="#333333")
+    fig.subplots_adjust(left=0.08, right=0.97, top=0.98, bottom=0.08, hspace=0.32)
+    fig.savefig(png, facecolor="white"); plt.close(fig)
+
+def _quiet_noaa(nm, outdir):
+    """One request for one NOAA feed (fetch.py's first address only, no retries, printed nothing): the CSV path or None."""
+    import contextlib, io as _io, fetch
+    here = os.getcwd()
     try:
-        summary["compare"] = compare(folder, outdir)
-        for k, v in summary["compare"].items(): print(f"vs {k}: {v}")
-    except Exception as e:  # noqa: BLE001 - the comparison is a bonus
-        print(f"comparison skipped: {type(e).__name__}: {str(e)[:200]}")
+        os.chdir(outdir); os.makedirs("in", exist_ok=True); fetch.BUDGET = 40
+        g = list({g_[0]: g_ for g_ in fetch.GRID}[nm]); g[5] = 3
+        with contextlib.redirect_stdout(_io.StringIO()):
+            ok = fetch.get(nm, [next(fetch.grid_urls(*g[1:]))], {})
+        return os.path.join(outdir, "in", f"{nm}.csv") if ok else None
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        os.chdir(here)
+
+def compare_safe(folder, outdir, fetcher=None):
+    """PACE against the same Pacific day's Sentinel-3 and VIIRS on lattice cells both saw clear. Never raises: when NOAA
+    does not answer, {"NOAA": "NOAA did not answer"}."""
+    fetcher = fetcher or (lambda nm: _quiet_noaa(nm, outdir)); res = {}
     try:
-        picture(folder, os.path.join(outdir, "pace.png"))
+        P = _read_points(os.path.join(os.path.abspath(folder), "v_PC.csv"))
+        for nm in ("m_S3A", "m_S3B", "v_N20", "v_N21"):
+            path = fetcher(nm)
+            if not path: continue
+            O = _read_points(path); res.setdefault(nm, "no same-day spots")
+            for d in sorted(set(P.date) & set(O.date)):
+                a = P[P.date == d].groupby("k").c.apply(lambda s_: float(np.exp(np.log(s_).mean())))
+                b = O[O.date == d].groupby("k").c.apply(lambda s_: float(np.exp(np.log(s_).mean())))
+                both = a.index.intersection(b.index)
+                if len(both) < 30: continue
+                r = np.log10(a[both].values / b[both].values)
+                res[f"{nm} {d}"] = {"cells": int(len(both)), "pace_over_other": round(float(10 ** np.median(r)), 3),
+                                     "spread_factor": round(float(10 ** np.median(np.abs(r - np.median(r)))), 3)}
+                res.pop(nm, None)
     except Exception as e:  # noqa: BLE001
-        print(f"picture skipped: {type(e).__name__}")
-    json.dump(summary, open(os.path.join(outdir, "summary.json"), "w"), indent=1)
-    return summary
+        res["error"] = type(e).__name__
+    return res or {"NOAA": "NOAA did not answer"}
 
 def _read_points(path):
     import pandas as pd
@@ -359,41 +487,49 @@ def _read_points(path):
     d["k"] = (np.rint((d.latitude - LAT0) / STEP).astype(int) * (NJ + 1) + np.rint((d.longitude - LON0) / STEP).astype(int))
     return d
 
-def compare(folder, outdir):
-    """PACE against the same Pacific day's Sentinel-3 OLCI and NOAA-20/21 VIIRS (ERDDAP, fetch.py's own requests), on
-    lattice cells both saw clear: the median ratio PACE / other and the typical spread (a factor)."""
-    import fetch
-    here = os.getcwd(); res = {}
-    P = _read_points(os.path.join(os.path.abspath(folder), "v_PC.csv"))
-    try:
-        os.chdir(outdir); os.makedirs("in", exist_ok=True); fetch.BUDGET = 60
-        G = {g[0]: g for g in fetch.GRID}; report = {}
-        for nm in ("m_S3A", "m_S3B", "v_N20", "v_N21"):
-            g = list(G[nm]); g[5] = 3   # the last 3 days only
-            if not fetch.get(nm, fetch.grid_urls(*g[1:]), report): continue
-            O = _read_points(f"in/{nm}.csv")
-            for d in sorted(set(P.date) & set(O.date)):
-                a = P[P.date == d].groupby("k").c.apply(lambda s: float(np.exp(np.log(s).mean())))
-                b = O[O.date == d].groupby("k").c.apply(lambda s: float(np.exp(np.log(s).mean())))
-                both = a.index.intersection(b.index)
-                if len(both) < 30: continue
-                r = np.log10(a[both].values / b[both].values)
-                res[f"{nm} {d}"] = {"cells": int(len(both)), "pace_over_other": round(float(10 ** np.median(r)), 3),
-                                     "spread_factor": round(float(10 ** np.median(np.abs(r - np.median(r)))), 3)}
-    finally:
-        os.chdir(here)
-    return res
-
-def picture(folder, png):
-    import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
-    d = _read_points(os.path.join(folder, "v_PC.csv"))
-    fig, ax = plt.subplots(figsize=(7, 6.2), dpi=110)
-    s = ax.scatter(d.longitude, d.latitude, c=np.log10(d.c), s=3, cmap="viridis", vmin=-1.3, vmax=0.7, marker="s")
-    ax.set_xlim(LON0, LON1); ax.set_ylim(LAT0, LAT1); ax.set_aspect(1 / math.cos(math.radians(32.4)))
-    cb = fig.colorbar(s, ax=ax, shrink=0.8); cb.set_label("log10 chlorophyll (mg/m³)")
-    ax.set_title(f"PACE OCI chlorophyll, {len(set(d.time))} pass(es), {d.time.min()[:10]} to {d.time.max()[:10]}", fontsize=10)
-    ax.text(0.01, 0.01, CREDIT, transform=ax.transAxes, fontsize=6)
-    fig.savefig(png, bbox_inches="tight"); plt.close(fig)
+# ---------- the probe (pace-probe.yml): proof against NASA's real data ----------
+def probe(outdir):
+    """Downloads the newest one or two granules into OUTDIR/in/pace, prints a short summary, and writes OUTDIR/summary.json,
+    OUTDIR/pace_lattice.json (the newest clear pass, readable without NASA) and OUTDIR/pace.png (three panels: the live app's
+    water color, the pass alone, the two together under the fill rule)."""
+    outdir = os.path.abspath(outdir); os.makedirs(outdir, exist_ok=True); now = dt.datetime.now(dt.timezone.utc)
+    folder = os.path.join(outdir, "in", "pace"); run.new = []
+    run(folder, now=now, env={**os.environ, SWITCH: "1"}, budget=300)
+    summary = {"product": SHORT_NAME, "credit": CREDIT, "fill_rule": FILL_RULE, "run_utc": iso(now), "granules": []}
+    best = None
+    for name, info in run.new:
+        t = name_time(name); pst = t - dt.timedelta(hours=8)
+        g = dict(info, file=name, pass_utc=iso(t), pass_pacific=pst.strftime("%a %b %d %I:%M %p PST"),
+                 age_h=round((now - t).total_seconds() / 3600, 1))
+        summary["granules"].append(g)
+        if info["clear_cells"] and (best is None or info["clear_cells"] > best[1]["clear_cells"]): best = (name, info)
+        print(f"PACE {name}: pass {g['pass_pacific']}, {g['age_h']} h old, swath {g['shape'][0]} x {g['shape'][1]} pixels, "
+              f"{g['in_box']} in the chart box, {g['clear_cells']} of {g['cells']} lattice cells clear ({g['clear_share'] * 100:.0f}%), "
+              f"chlorophyll min {g['min']} / median {g['median']} / max {g['max']} mg/m3")
+    summary["compare"] = compare_safe(folder, outdir)
+    for k, v in summary["compare"].items(): print(f"vs {k}: {v}")
+    if best:
+        try:
+            name, info = best; t = name_time(name)
+            rows = _read_points(os.path.join(folder, "g", name[:-3] + ".csv"))
+            rows = [(r.latitude, r.longitude, r.c) for r in rows.itertuples()]
+            json.dump(lattice_json(rows, name, t), open(os.path.join(outdir, "pace_lattice.json"), "w"))
+            req = urllib.request.Request(APP_JSON, headers={"User-Agent": UA})
+            app = json.loads(urllib.request.urlopen(req, timeout=60).read())
+            if not app.get("chl"): raise PaceError("the live app has no water color in this build")
+            A = decode_app_chl(app); sea = np.load("b_sea.npy"); P = points_to_grid(rows)
+            M, src, fi = fill_preview(A, P, t, sea)
+            picture3(A, P, M, src, fi, t, info["clear_share"], os.path.join(outdir, "pace.png"), sea, built=now)
+            summary["preview"] = dict(fi, live_built=app["built"], live_newest=A["labels"][-1] if A["labels"] else None, pass_file=name)
+            print(f"preview: live map built {app['built']} (newest clear look {summary['preview']['live_newest']}); with PACE: "
+                  f"{fi['filled_pct']}% filled, {fi['newer_pct']}% newer, {fi['after_pct']}% of the water with a reading "
+                  f"(was {fi['live_pct']}%); level shift {fi['shift']} on {fi['shift_cells']} same-day cells")
+        except Exception as e:  # noqa: BLE001 - the picture is a bonus; the summary still goes out
+            summary["preview_error"] = f"{type(e).__name__}: {str(e)[:200]}"; print(f"preview skipped: {summary['preview_error']}")
+    else:
+        print("preview skipped: no clear PACE pass this run")
+    json.dump(summary, open(os.path.join(outdir, "summary.json"), "w"), indent=1)
+    return summary
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--probe"]:

@@ -10,6 +10,8 @@
 - big_chl.py on made-up satellite files: PACE fills where Sentinel-3 saw cloud, at Sentinel-3's level; Sentinel-3 wins
   where it saw; an older PACE look never covers a newer clear one; the stamp names PACE when it is in the map
 - the switch: off (the default), a PACE file in place changes nothing, byte for byte
+- the probe's picture: the live app's water color decoded as the app decodes it, a PACE pass on the app's grid, the fill
+  rule (FILL_RULE) applied to the two, the lattice saved as JSON, and a failed NOAA comparison recorded, not fatal
 
     python3 tools/test_pace.py              (the gate runs it the same way)
     python3 tools/test_pace.py --make-fixture   (rewrites the fixture granule)
@@ -253,8 +255,10 @@ def build(pace_file, switch):
     write(w / "in/m_S3B.csv", [(f"{DAYS[0]}T17:20:00Z", [])]); write(w / "in/olci_S3B.csv", [(f"{DAYS[0]}T17:20:00Z", [])])
     if pace_file:   # PACE sees everything on days 0-3, at 1.2 times Sentinel-3; on day 3 it reads 0.3 higher in the band Sentinel-3 also saw
         (w / "in/pace").mkdir()
-        write(w / "in/pace/v_PC.csv", [(f"{d}T21:20:00Z", rows_(k, ALL, 0.0225, PACE_OFF, extra=np.where(BAND, 0.3, 0.0) if k == 3 else None))
-                                       for k, d in enumerate(DAYS[:4])], alt=False)
+        # and a pass 9 days older than the newest Sentinel-3 pass (Dec 1): too old to be used (pace.FILL_MAX_D, 7 days)
+        write(w / "in/pace/v_PC.csv", [("2026-12-01T21:20:00Z", rows_(0, ALL, 0.0225, PACE_OFF))]
+                                      + [(f"{d}T21:20:00Z", rows_(k, ALL, 0.0225, PACE_OFF, extra=np.where(BAND, 0.3, 0.0) if k == 3 else None))
+                                         for k, d in enumerate(DAYS[:4])], alt=False)
     env = {k: v for k, v in os.environ.items() if k != "SFC_PACE"}
     if switch is not None: env["SFC_PACE"] = switch
     p = subprocess.run([sys.executable, "big_chl.py"], cwd=w, capture_output=True, text=True, timeout=280, env=env)
@@ -284,7 +288,53 @@ if R2 is not None and R0 is not None:
     # without PACE, the east on days 0-2 had no look; with PACE it does
     k0 = days.index(sd[0]) if sd[0] in days else None
     check("pace_adds_cover", k0 is not None and R2["ccube"][k0][sea & ~MID & (ds > 3)].size > 0 and np.mean(~np.isnan(R2["ccube"][k0][sea & ~MID & (ds > 3)])) > 0.9, k0)
+    check("pace_older_than_7_days_not_used", "2026-12-01" not in R2["cdays"] and "'utc': '2026-12-01" not in log2_, [l for l in log2_.splitlines() if "2026-12-01" in l][:2])
     check("pace_matched_in_the_text", "PACE OCI" in R2["cstats"]["result"] and "PACE" in R2["cstats"]["what"], R2["cstats"]["result"][-400:])
+
+# ---------- 4. the probe's picture: the live app's water color, today's PACE pass, and the two together ----------
+def C8(A):   # the app's own packing (pipeline/big_export.py): log10 chlorophyll in steps of 1/60 from -2, 255 = no data
+    import base64
+    A = np.asarray(A, float).ravel(); v = np.clip(np.rint((A + 2) * 60), 0, 254); v[np.isnan(A)] = 255
+    return "c8:" + base64.b64encode(v.astype("u1").tobytes()).decode()
+def I8(A):
+    import base64
+    return "i8:" + base64.b64encode(np.clip(np.asarray(A).ravel(), -128, 127).astype("i1").tobytes()).decode()
+# a live map: the west clear on Dec 10 (age 1), the middle clear on Dec 12 (age 2, the newest), the east cloudy (no data)
+LV = np.where(sea, -0.8, np.nan); AGE = np.full((NY, NX), -1)
+AGE[sea & WEST] = 1; AGE[sea & BAND] = 2; LV[sea & ~MID] = np.nan
+app = {"built": "2026-12-13T00:46Z", "grid": {"lat0": LAT0, "lon0": LON0, "res": RES, "nx": NX, "ny": NY},
+       "chl": {"now": C8(LV), "age": I8(AGE), "days": ["Dec 9", "Dec 10", "Dec 12"], "range": [-1.05, 0.05], "pm": False, "pmBy": None}}
+A = pace.decode_app_chl(app)
+check("decode_like_the_app", A["L"].shape == (NY, NX) and np.nanmax(np.abs(A["L"] - LV)) <= 1 / 120 + 0.001 and np.array_equal(np.isnan(A["L"]), np.isnan(LV))
+      and A["days"][2] == dt.date(2026, 12, 12) and A["range"] == [-1.05, 0.05], (A["days"], np.nanmax(np.abs(A["L"] - LV))))
+check("decode_age", int(A["age"][sea & WEST].max()) == 1 and int(A["age"][sea & BAND].min()) == 2)
+# today's PACE pass (Dec 12 12:52 PM): everything clear, reading -0.7 (log10), i.e. 0.1 higher than the live map
+prow = [(round(LAT0 + i * pace.STEP, 5), round(LON0 + j * pace.STEP, 5), 10 ** -0.7) for i in range(pace.NI + 1) for j in range(pace.NJ + 1)]
+P = pace.points_to_grid(prow)
+check("pace_on_the_app_grid", P.shape == (NY, NX) and np.nanmean(~np.isnan(P[sea])) > 0.99 and abs(np.nanmedian(P) + 0.7) < 1e-6, np.nanmean(~np.isnan(P[sea])))
+t_pass = dt.datetime(2026, 12, 12, 20, 52, tzinfo=dt.timezone.utc)
+M, src, info = pace.fill_preview(A, P, t_pass, sea)
+check("fill_where_the_app_had_no_look", np.all(src[sea & ~MID & ~np.isnan(P)] == 1) and abs(np.nanmedian(M[sea & ~MID]) - (-0.7 + info["shift"])) < 1e-6, info)
+check("same_day_app_look_wins", np.all(src[sea & BAND] == 0) and np.allclose(M[sea & BAND], A["L"][sea & BAND]), info)
+check("newer_pass_replaces_an_older_look", np.all(src[sea & WEST] == 1), info)
+check("shift_measured_on_same_day_spots", abs(info["shift"] - (-0.1)) < 0.02 and info["shift_cells"] >= 300, info)
+check("preview_counts", info["filled_pct"] > 0 and info["newer_pct"] > 0 and info["kept_pct"] > 0, info)
+old_pass = t_pass - dt.timedelta(days=pace.FILL_MAX_D + 1)
+M2, src2, info2 = pace.fill_preview(A, P, old_pass, sea)
+check("old_pass_not_used_in_preview", not np.any(src2 == 1) and info2["used"] is False, info2)
+check("fill_rule_sentence", "newest clear look" in pace.FILL_RULE and f"{pace.FILL_MAX_D} days" in pace.FILL_RULE
+      and not any(w in pace.FILL_RULE.lower() for w in ("safe", "go ", "no-go", "good", "best")), pace.FILL_RULE)
+# the lattice JSON saved by the probe, readable without NASA
+J = pace.lattice_json(prow, "PACE_OCI.20261212T205225.L2.OC_BGC.V3_2.NRT.nc", t_pass)
+back = pace.lattice_from_json(json.loads(json.dumps(J)))
+check("lattice_json_round_trip", len(back) == len(prow) and abs(np.median([r[2] for r in back]) - 10 ** -0.7) < 0.005 and len(json.dumps(J)) < 120_000, len(json.dumps(J)))
+# the picture, offline
+png = tmp / "three.png"
+pace.picture3(A, P, M, src, info, t_pass, 0.35, str(png), sea, built=dt.datetime(2026, 12, 13, 0, 46, tzinfo=dt.timezone.utc))
+check("three_panel_picture", png.exists() and png.stat().st_size > 20_000, png.stat().st_size if png.exists() else None)
+# a NOAA comparison that fails is recorded, never fatal
+cmp_ = pace.compare_safe(str(F), str(tmp), fetcher=lambda nm: None)
+check("noaa_failure_recorded", cmp_ == {"NOAA": "NOAA did not answer"}, cmp_)
 
 print(json.dumps(out, indent=1))
 print("ALL PASS" if not fails else f"FAILED: {fails}")

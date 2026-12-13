@@ -74,8 +74,11 @@ SRC = {s_: f"in/v_{s_}.csv" for s_ in FILL}
 PACE_ON = os.environ.get("SFC_PACE") == "1"
 if PACE_ON: FILL["PC"] = 0.0114; NAME["PC"] = "PACE OCI"; SRC["PC"] = "in/pace/v_PC.csv"
 VIIRS = [s_ for s_ in FILL if os.path.exists(SRC[s_])]   # (named when they were all VIIRS; Aqua joined in v0.18.1, PACE in v0.27)
+if PACE_ON: S3_NEWEST = max(p["t"] for p in passes)   # PACE passes more than 7 days older than the newest Sentinel-3 pass are not used (pace.FILL_MAX_D)
 for s_ in VIIRS:
-    for t, g in load(SRC[s_], s_).groupby("t"): add_pass(s_, t, to_grid(g, FILL[s_]))
+    for t, g in load(SRC[s_], s_).groupby("t"):
+        if s_ == "PC" and t < S3_NEWEST - pd.Timedelta(days=7): continue
+        add_pass(s_, t, to_grid(g, FILL[s_]))
 for p in rep["passes"]: print(p)
 def mean_of(S_):
     if len(S_) == 1: return S_[0]
