@@ -80,6 +80,7 @@ jobs:
     # off, and with it off the build is byte for byte what it was before PACE. "1" turns it on, only with Kyle's OK.
     env:
       SFC_PACE: "0"
+      SFC_POLITE_HOLDS: "0"   # "1" lets fetch.py keep a once-a-day map while NOAA's listing shows nothing newer: fewer requests, a re-posted day up to 3/6/12 h later (README, "NOAA requests: the contract")
     outputs:
       pages: ${{ steps.pages.outputs.on }}
     steps:
@@ -98,7 +99,9 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install (pinned versions)
-        run: pip install numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2
+        run: |
+          pip install numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2
+          rm -f /tmp/sfc-requests.log   # polite.py's count of this run's NOAA, NWS and NASA requests starts here, before PACE
       # Each feed's last good download and its status (pipeline/in) ride from run to run, so a feed that won't download
       # today falls back to its own last good copy instead of a different product (fetch.py). A new copy is saved every run.
       - name: Last good copies of the NOAA feeds
@@ -153,6 +156,7 @@ jobs:
           timeout 180 python3 landings.py || echo "::warning::No landing fish counts this run"
           timeout 420 python3 baja.py || echo "::warning::No Baja data this run"   # after currents.py: it scores the Navy model against this run's radar (its own limits: 150 + 200 s)
           timeout 150 python3 storms.py || echo "::warning::No hurricane check this run"
+          python3 polite.py --end || echo "::warning::No NOAA request count this run"   # the count per host and per script; a warning over a host's budget (nothing is skipped)
       - name: Publish gate (sanity checks; keeps the last good data if anything looks wrong)
         working-directory: pipeline
         run: python3 check.py

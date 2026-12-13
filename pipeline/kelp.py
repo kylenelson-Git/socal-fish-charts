@@ -18,6 +18,7 @@ Run: python3 pipeline/kelp.py [--days 120] [--max-scenes 8] [--only 11SMS,...]
 The daily workflow rebuilds it once a week (a cache keyed by the week) and keeps last week's copy if a rebuild fails.
 """
 import argparse, datetime as dt, io, json, math, os, struct, sys, time, urllib.parse, urllib.request, zlib
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from scipy import ndimage

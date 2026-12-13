@@ -355,6 +355,146 @@ python3 tools/test_v070.py http://127.0.0.1:8000/               # view buttons, 
     - **Bite reports:** opt-in, blurred to a 2-mile square, shown as a heat map (exact spots stay in crews), with a short daily summary written by Claude once its API key is in.
     - **Android app:** the same Capacitor shell as the iPhone app.
     - **Kelp paddies and VHF:** a paddy post type for crews and a one-tap paddy report; links to public marine VHF streams where any exist.
+## NOAA requests: the contract
+
+Kyle, Dec 13, 2026: "Make sure we are pulling data correctly from noaa. Don't want to bug them if we don't have to." The first
+rule is that the data stays as fresh as it was; asking NOAA less comes second. So with the default settings the build downloads
+what it downloaded before (main at a361f4f), when it downloaded it, with exactly these differences (`pipeline/polite.py`, checked
+by `tools/test_polite_fetch.py` with fake servers, no network):
+
+- A. Who we are. Every request to a NOAA, Weather Service or NASA host carries the user agent
+  `SaltwaterDashboard/1.0 (+https://kylenelson-git.github.io/socal-fish-charts; support@saltwaterdashboard.com)`. The scripts'
+  urllib requests get it from `polite.install()` (tools/spot_tops.py too, run by its own workflow); fetch.py and goes.py pass
+  it to curl; pace.py to its own NASA opener.
+- B. Each dataset is asked only on the server that hosts it (the table below). Before, fetch.py also asked coastwatch.pfeg.noaa.gov
+  for coastwatch.noaa.gov's ACSPO and Sentinel-3 datasets. pfeg answers "unknown datasetID" for Sentinel-3. For ACSPO its listing
+  shows an old newest day (Dec 5 on Dec 13, recorded in `tools/fixtures/noaa/`) and its info page answers 200, but a request for
+  the data is passed through to coastwatch.noaa.gov and comes back with that server's answer: on Dec 13 (GitHub runs 49086675026
+  and 49094524587, main's code) its 404 web page, so main kept its last good copy, as this branch does. Asking pfeg never gave main
+  a map coastwatch.noaa.gov didn't have.
+  What B changes for a user, and why none of it makes data older (`tools/test_polite_fetch.py` sections 1 and 10):
+  (a) The heads-up wording. When coastwatch.noaa.gov stops recognizing ACSPO, main never marked the map "unknown" (pfeg's info
+  page still knows the dataset), so its heads-up said the map "didn't download this time". This branch marks it unknown, so the
+  heads-up says "NOAA's servers aren't listing the sharp satellite temperature map right now (since ...)", and after 36 hours
+  "It may have been retired or renamed, and the chart will need an update to follow it." The chart uses the same last good copy
+  on both sides, for the same 72 hours: only the words change.
+  (b) C now applies to the sharp map too (it is marked unknown), so a gone sharp map costs two requests a build (its info page and
+  its first data address) instead of main's eight address forms on two servers (and their info pages). The data is the same: pfeg only passes those requests through to coastwatch.noaa.gov.
+  (c) A stall or refusal on coastwatch.noaa.gov no longer gets coastwatch.pfeg marked dead for the rest of the run. On main the
+  ACSPO request passed through pfeg met the same stall or refusal, pfeg was written to the run's skip file, and then skipped for
+  MUR, Aqua and the buoys (straight to upwell), for GOES (no other server: no new GOES day that run), and by currents.py and
+  now.py. This branch asks pfeg as usual, so it can only get the same data or newer; a pfeg that is really down is found on
+  its own first request, as main finds any server.
+- C. A dataset NOAA said it does not recognize (in/status.json's `unknownSince`) costs, per build, its info-page request and only
+  the first data address of each feed that uses it, instead of every address form (4 per feed on main, per server). The first
+  address is still asked because the info page and the data can disagree (NOAA's server has left datasets out of its listing
+  while serving them): if the data answers, it is downloaded that build. When the info page knows the dataset again, or is slow
+  or errors, every address form is asked, as on main. A server already skipped this run (it stalled or refused earlier) is not
+  asked for the info page.
+- D. Every request is counted, per host and per script. After the last NOAA script the build prints
+  `NOAA requests this build: host n, ...` and the count by script, and a `::warning::` line for each host over its per-build
+  budget (`polite.BUDGET_BUILD`). A budget only warns: nothing is ever skipped because of it.
+- E. NDBC's own buoy files (the fallback when ERDDAP won't give the buoy table, in fetch.py and now.py) keep main's pace, 6 files
+  at a time and 90 s a file, and gain one overall limit before the script's own hard limit (daily.yml: fetch.py 900 s, now.py
+  420 s). The limit is a real stop: the downloads run on daemon threads, no file starts after it, a file's timeout is cut to the
+  time left, and one still hanging is left behind without keeping the script alive. The margins come from the work that follows,
+  measured on Dec 13 (sandbox, real file sizes): fetch.py's fallback ends 10 s before 900 s (settling every feed on its last
+  good copy and writing took at most 2.8 s); now.py's 2 s before 420 s (its quality checks and now.json took 0.2 s). In fetch.py
+  GOES runs after the fallback: it now gets the smaller of its 150 s and what is left less 3 s, so a late fallback no longer
+  ends with the build killed inside GOES (on main it could be, and then the whole chart build was lost). Either limit can stop something
+  main would have finished only inside its own margin (10 s, 2 s, 3 s) before the hard limit, and only when main's build would
+  then have finished with less than that to spare.
+
+Nothing else changes: no host is skipped beyond what main skips (fetch.py, currents.py and now.py skip a host for the rest of a
+run after it fails them, exactly as on main), nothing waits or takes a pause, and nothing is carried from one build to the next
+but main's own files in `pipeline/in` (the last good copies and in/status.json). Section 1 of the test runs main's fetch.py and
+this one against the same fake servers through the 37 real builds of Dec 9, 2026 (a healthy server, a dataset answering 404 with
+its info page slow for a while, a server answering 503 for an hour, coastwatch.noaa.gov stalling and refusing one build, both buoy
+servers down, coastwatch.pfeg passing ACSPO through to coastwatch.noaa.gov as in production) and checks that every build ends with every feed at least
+as new as main's and that every request difference is A to E.
+
+Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks that each is named here):
+
+| Feed | Script | Asked on, in order | Oldest copy used | Fallback |
+|---|---|---|---|---|
+| Sharp temperature (ACSPO L3S) | fetch.py | coastwatch.noaa.gov `noaacwLEOACSPOSSTL3SnrtCDaily` | 72 h | last good copy |
+| Blend (MUR) | fetch.py | coastwatch.pfeg.noaa.gov `jplMURSST41`, then upwell.pfeg.noaa.gov `jplMURSST41` | 72 h | last good copy |
+| Water color, Sentinel-3A/3B (two boxes each) | fetch.py | coastwatch.noaa.gov `noaacwS3AOLCIchlaSectorDIDaily`, coastwatch.noaa.gov `noaacwS3BOLCIchlaSectorDIDaily` | 72 h | last good copy |
+| Water color gap fill, NOAA-20/21 VIIRS | fetch.py | coastwatch.noaa.gov `noaacwN20VIIRSchlaSectorUSDaily`, coastwatch.noaa.gov `noaacwN21VIIRSchlaSectorUSDaily` | 72 h | last good copy |
+| Water color gap fill, Aqua MODIS | fetch.py | coastwatch.pfeg.noaa.gov `erdMWchla1day`, then upwell.pfeg.noaa.gov `erdMWchla1day` | 72 h | last good copy |
+| Buoy water temperature | fetch.py | coastwatch.pfeg.noaa.gov `cwwcNDBCMet`, then upwell.pfeg.noaa.gov `cwwcNDBCMet` | 24 h | NDBC's own files (www.ndbc.noaa.gov), then last good copy |
+| GOES-West hourly temperature | goes.py (inside fetch.py) | coastwatch.pfeg.noaa.gov `goes_west` | 8 days kept | the days on hand |
+| Buoy and shore readings | now.py | coastwatch.pfeg.noaa.gov `cwwcNDBCMet`, then upwell.pfeg.noaa.gov `cwwcNDBCMet` | live copy | NDBC's own files, then the live copy |
+| Currents now (HF radar) | currents.py | coastwatch.pfeg.noaa.gov `ucsdHfrW2`, upwell.pfeg.noaa.gov `ucsdHfrW2`, coastwatch.pfeg.noaa.gov `ucsdHfrW6`, upwell.pfeg.noaa.gov `ucsdHfrW6`, dods.ndbc.noaa.gov THREDDS (freshest wins) | live copy | the live copy |
+| Current forecast | forecast_currents.py | the same radar grids and servers as currents.py; NDBC buoys | live copy | the live copy |
+| Baja | baja.py | coastwatch.pfeg.noaa.gov `jplMURSST41`, then upwell.pfeg.noaa.gov `jplMURSST41`; coastwatch.noaa.gov `noaacwBLENDEDsstDNDaily` | live copy | the live copy |
+| Outer-waters model currents (WCOFS) | model_currents.py, model_depth.py | opendap.co-ops.nos.noaa.gov | live copy | the live copy |
+| Wind and waves | wind.py | digital.weather.gov (NDFD) | last good copy | the live copy |
+| Hurricanes | storms.py | www.nhc.noaa.gov | live copy | the live copy |
+| Marine zones, charts, depth, kelp (weekly or one-off) | zones.py, static_layers.py, places.py, make_base.py, usgs_depth.py, kelp.py, tools/spot_tops.py | api.weather.gov, encdirect.noaa.gov, gis.ngdc.noaa.gov | committed copy | committed copy |
+| PACE water color (off: SFC_PACE) | pace.py | cmr.earthdata.nasa.gov, urs.earthdata.nasa.gov, NASA's file store | its own granules | its own granules |
+
+Requests a day per host, at the 23.3 builds a day that really ran (163 in the 7 days to Dec 13 08:30Z, counted from the Actions
+history). fetch.py's share is COUNTED: those 163 real build times replayed through each side's own code against healthy fake
+servers. The other scripts' shares are DERIVED from their feed tables (grid sizes, files, servers), matched exactly against the
+one local build run from a sandbox (not GitHub) on Dec 13, 08:24-08:34Z, with an EARLIER version of this branch
+(`tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log`; its 22 fetch.py lines come from that removed version, with its
+"anything new?" listing requests, and are not used; the other scripts asked what main's code asks, the request count not
+depending on that version), and ASSUMED the same on both sides,
+because their code is main's plus the user agent and the count; goes.py is simulated over Dec 12's build times. The phones' own
+calls (api.weather.gov, tidesandcurrents.noaa.gov, the chart tiles) are not counted: they grow with the number of users.
+
+| Host | main | this branch (default) | this branch, holds on |
+|---|---|---|---|
+| coastwatch.noaa.gov | 163 | 163 | 54 |
+| coastwatch.pfeg.noaa.gov | 338 | 338 | 321 |
+| upwell.pfeg.noaa.gov | 47 | 47 | 47 |
+| digital.weather.gov | 815 | 815 | 815 |
+| dods.ndbc.noaa.gov | 186 | 186 | 186 |
+| opendap.co-ops.nos.noaa.gov | 1,677 | 1,677 | 1,677 |
+| www.nhc.noaa.gov | 23 | 23 | 23 |
+
+With every server healthy the default build asks exactly what main asks. The savings by default come on bad days. COUNTED, fetch.py
+alone, over the 37 real builds of Dec 9 with the outage seen on Dec 13 (coastwatch.noaa.gov not recognizing ACSPO L3S and both
+Sentinel-3 datasets; coastwatch.pfeg passing ACSPO requests through to it), starting from an empty cache. Neither side has a
+sharp map or Sentinel-3 that day (no copy to fall back on), so both stop on "core inputs missing" and the site keeps its last
+published chart.
+
+| Requests in that day | main | this branch (default) |
+|---|---|---|
+| coastwatch.noaa.gov, fetch.py, Dec 13 outage day | 629 | 377 |
+| coastwatch.pfeg.noaa.gov, fetch.py, Dec 13 outage day | 592 | 111 |
+
+The biggest load is the CO-OPS model server (72 requests a build while WCOFS runs 4 times a day); the lighter route for WCOFS
+and NDFD is NOAA's Open Data buckets on AWS, built for bulk reads. Both are separate changes.
+
+The one option, OFF by default: `SFC_POLITE_HOLDS: "0"` in daily.yml's build env. Set to "1", fetch.py asks each ERDDAP host
+once per build for its datasets' newest times (one "anything new?" listing request each to coastwatch.noaa.gov and
+coastwatch.pfeg.noaa.gov) and keeps a once-a-day map's last copy while the listing shows nothing newer and the copy was downloaded
+less than its refresh window ago (3 h for the sharp map, 6 h for the water color maps, 12 h for MUR; the time of the download is
+in/status.json's `good`, so it keeps no state of its own). A newly posted day is still downloaded on the next build, and the buoys
+are downloaded every build either way. With "0" none of that code runs and no listing request is made. The trade-off, for Kyle to
+decide:
+- only exactly "1" turns it on; any other value but "0" or empty (say "true") leaves it off and prints a `::warning::`;
+- each listing request can wait up to 40 s and never marks its host dead (a slow listing is just "nothing known": every map is
+  downloaded as usual), so on a bad day the two listings can cost up to 80 s of fetch.py's 900 s;
+- it saves about 126 requests a day (coastwatch.noaa.gov 163 to 54, coastwatch.pfeg.noaa.gov 338 to 321, counted as above);
+- a day NOAA re-posts under the same date with more satellite passes reaches the app up to 3 hours later for the sharp
+  temperature map, up to 6 hours later for the water color maps and up to 12 hours later for MUR, because the listing gives only
+  the newest time, not whether that day's map was redone.
+
+What the providers say. Each page was opened on Dec 13, 2026 with a page-reading tool that serves a cached copy (ERDDAP's long
+page only to its first 100,000 of 152,706 characters). Words in quotes were returned as the page's own; the rest is paraphrase.
+Where a page is about another service than the one we call, applying it is our inference.
+
+| Provider | Their words | How we meet it |
+|---|---|---|
+| ERDDAP ([admin documentation](https://erddap.github.io/docs/server-admin/additional-information)) | under "Multiple Simultaneous Requests", to users: "So users: Don't make multiple simultaneous requests or you will be blacklisted!" (returned twice, word for word, by the page-reading tool from its cached copy of Dec 13 01:14Z; read to 100,000 of 152,706 characters). To admins: ask such users to "just make one request at a time" and to put "a small pause (2 seconds?)" between requests; a blacklisted address gets HTTP 403. No rate limit in the part read | We comply: one ERDDAP request at a time across the whole build, as on main. daily.yml runs one build at a time (lines 31-33: `concurrency: pages`, never cancelled midway); its steps and scripts run one after another (lines 130-135 and 149-158, nothing in the background); each script asks ERDDAP one address at a time (fetch.py 203, goes.py 90, currents.py 106-116, forecast_currents.py 62 and 74, now.py 65, baja.py 70). One exception, from main: baja.py's `timed()` (line 301) can leave its MUR request waiting in a thread after 150 s while the second part asks HYCOM (not ERDDAP); the thread ends with baja.py. NDBC's files (the 6-at-a-time fallback) are not ERDDAP. Test section 3 (3f, 3g) checks this. We do not pause 2 s between requests (main didn't); that line is advice for a user whose script is already swamping a server |
+| CoastWatch ERDDAP ([information page](https://coastwatch.pfeg.noaa.gov/erddap/information.html)) | about RSS clients: checking "every minute (don't do it!)" "would just lead to lots of unnecessary requests" | builds run about hourly; the "anything new?" listing exists as the option above |
+| NWS API ([documentation](https://www.weather.gov/documentation/services-web-api)) | about api.weather.gov, paraphrased: a User-Agent should identify the application with a way to reach you. Quoted: "The rate limit is not public information." | the user agent names the app and support@saltwaterdashboard.com. digital.weather.gov (NDFD) is a different service whose own page was not read: sending it the same user agent is our inference |
+| CO-OPS ([data API](https://tidesandcurrents.noaa.gov/api/)) | about the tides and currents API: `application` "provides an 'identifier' in automated activity / error logs" | the phones still send `application=SoCalFishCharts` (a web change). opendap.co-ops.nos.noaa.gov is a different service: Not verified |
+| NDBC ([realtime access](https://www.ndbc.noaa.gov/faq/rt_data_access.shtml)) | "We ask that you limit your retrievals to a minimal level." | NDBC's files are read only as ERDDAP's fallback, at main's pace, with the overall limit (E) |
+
 ## Data and credits
 
 - **Charts, wrecks, rocks and bottom samples:** NOAA Office of Coast Survey (Chart Display Service, ENC Direct to GIS).

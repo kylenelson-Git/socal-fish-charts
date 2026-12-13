@@ -29,6 +29,7 @@ p = peak wave period in half seconds; q = the direction the waves come FROM, in 
 the file goes out without them and the app shows height alone.
 """
 import bisect, datetime as dt, json, math, os, sys, time, urllib.parse, urllib.request
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, wait
 

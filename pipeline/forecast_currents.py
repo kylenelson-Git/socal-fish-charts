@@ -24,6 +24,7 @@ Keeps 48 days of hourly radar in pipeline/in (a few MB), adding only the new hou
 last good forecast on the live site stays (it knows its own start time, and the app stops using it once it's too old).
 """
 import base64, datetime as dt, io, json, os, re, sys, time, urllib.request
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import numpy as np
 from scipy.io import netcdf_file
 

@@ -13,6 +13,7 @@ one failed download, and must not linger long after the advisory it came from.
     python3 storms.py FEED.json       # a saved or made-up feed instead of NHC's (testing)
 """
 import datetime as dt, io, json, os, re, sys, time, urllib.request, zipfile
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import xml.etree.ElementTree as ET
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "data", "storms.json")

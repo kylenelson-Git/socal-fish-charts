@@ -1,0 +1,175 @@
+coastwatch.noaa.gov	ok		fetch.py
+coastwatch.pfeg.noaa.gov	ok		fetch.py
+coastwatch.noaa.gov	fail	curl: (22) The requested URL returned error: 404	fetch.py
+coastwatch.noaa.gov	ok	info page: HTTP 404	fetch.py
+coastwatch.noaa.gov	fail	curl: (22) The requested URL returned error: 404	fetch.py
+coastwatch.noaa.gov	fail	curl: (22) The requested URL returned error: 404	fetch.py
+coastwatch.noaa.gov	fail	curl: (22) The requested URL returned error: 404	fetch.py
+coastwatch.pfeg.noaa.gov	ok	curl 0	fetch.py
+coastwatch.noaa.gov	fail	curl: (22) The requested URL returned error: 404	fetch.py
+coastwatch.noaa.gov	ok	info page: HTTP 404	fetch.py
+coastwatch.noaa.gov	fail	curl: (22) The requested URL returned error: 404	fetch.py
+coastwatch.noaa.gov	fail	curl: (22) The requested URL returned error: 404	fetch.py
+coastwatch.noaa.gov	ok	info page: HTTP 404	fetch.py
+coastwatch.noaa.gov	fail	curl: (22) The requested URL returned error: 404	fetch.py
+coastwatch.noaa.gov	fail	curl: (22) The requested URL returned error: 404	fetch.py
+coastwatch.noaa.gov	fail	curl: (22) The requested URL returned error: 404	fetch.py
+coastwatch.noaa.gov	fail	curl: (22) The requested URL returned error: 404	fetch.py
+coastwatch.noaa.gov	fail	curl: (22) The requested URL returned error: 404	fetch.py
+coastwatch.noaa.gov	ok	curl 0	fetch.py
+coastwatch.noaa.gov	ok	curl 0	fetch.py
+coastwatch.pfeg.noaa.gov	ok	curl 0	fetch.py
+coastwatch.pfeg.noaa.gov	ok	curl 0	fetch.py
+coastwatch.pfeg.noaa.gov	ok		currents.py
+upwell.pfeg.noaa.gov	ok		currents.py
+dods.ndbc.noaa.gov	ok		currents.py
+dods.ndbc.noaa.gov	ok		currents.py
+coastwatch.pfeg.noaa.gov	ok		currents.py
+coastwatch.pfeg.noaa.gov	ok		currents.py
+upwell.pfeg.noaa.gov	ok		currents.py
+dods.ndbc.noaa.gov	ok		currents.py
+dods.ndbc.noaa.gov	ok		currents.py
+coastwatch.pfeg.noaa.gov	ok		currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_currents.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+opendap.co-ops.nos.noaa.gov	ok		model_depth.py
+coastwatch.pfeg.noaa.gov	ok		now.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+digital.weather.gov	ok		wind.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+dods.ndbc.noaa.gov	ok		forecast_currents.py
+dods.ndbc.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+dods.ndbc.noaa.gov	ok		forecast_currents.py
+dods.ndbc.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		forecast_currents.py
+coastwatch.pfeg.noaa.gov	ok		baja.py
+www.nhc.noaa.gov	ok		storms.py

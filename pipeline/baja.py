@@ -23,6 +23,7 @@ Both sources change once a day, so a young enough live copy is reused as is (see
     BAJA_FORCE=1 python3 baja.py     # read both again even if the live copy is young
 """
 import base64, datetime as dt, io, json, math, os, re, sys, threading, time, urllib.parse, urllib.request, warnings
+import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import numpy as np, matplotlib
 matplotlib.use("Agg"); import matplotlib.pyplot as plt
 from scipy.io import netcdf_file
