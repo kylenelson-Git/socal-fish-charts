@@ -392,6 +392,7 @@ export class Crew {
     return out;
   }
   async pushDone(job, res, t) {
+    const meta = await this.s.get('meta'); if (!meta || meta.ended) return;   // the pair ended (or the group went) while these were out: write nothing back beside the tombstone
     const again = new Map(), stat = {};
     for (const [k, st, e] of res) {
       const svc = pushService(e); stat[svc] = stat[svc] || {}; stat[svc][st] = (stat[svc][st] || 0) + 1;

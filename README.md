@@ -164,6 +164,7 @@ web/                  the app (static files; works on any HTTPS host)
   privacy.html        what stays on the phone and what the app asks NOAA, NWS and GitHub for
   data/spots.json     public fishing spots and harbors
 server/               the crew server: a Cloudflare Worker (scb-api.socalbight.workers.dev) that keeps scrambled crew posts; deployed by .github/workflows/server.yml
+                      never roll it back to a version before health v 6 while friendships exist: an older server treats a friend link as an ordinary group anyone with the link can keep joining
 pipeline/             NOAA download + temperature/chlorophyll model + currents (Python)
   fetch.py            downloads 10 NOAA ERDDAP files (three of them, NOAA-20/21 VIIRS and Aqua MODIS, are optional extras)
   copernicus.py       the Met Office's OSTIA from E.U. Copernicus Marine: not used by the daily build any more (no stand-in products); kept for a manual test (python3 fetch.py --ostia-only)

@@ -494,6 +494,20 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
       const late = await call('GET', `/v1/crews/${p.id}/posts?since=0`, { token: other }); check(`pairs: ${how}: then it answers as an unknown group`, isGone(late), late);
     };
     await ends('leave'); await ends('leave-lead'); await ends('remove');
+    for (const how of ['leave', 'remove']) {   // a pair that ends while the alarm is out sending its pushes (outside the lock): nothing is written back beside the tombstone
+      const p = await mkPair(); clock += 1000; const mid = (await joinP(p, p.m2)).j.mid; const P = await newPhone(), Q = await newPhone('web.push.apple.com');
+      await call('POST', `/v1/crews/${p.id}/push`, { body: { sub: P.sub }, token: p.m1 }); await call('POST', `/v1/crews/${p.id}/push`, { body: { sub: Q.sub }, token: p.m2 });
+      clock += 1000; await call('POST', `/v1/crews/${p.id}/chat`, { body: box(), token: p.m1 }); await call('POST', `/v1/crews/${p.id}/chat`, { body: box(), token: p.m2 });
+      const had = [...stP(p.id).keys()].filter(k => k.startsWith('q:')).length;
+      let ended = null; const prev = globalThis.fetch, rauth = await sha(b64u(32));
+      globalThis.fetch = async () => {   // the push service is slow: while it answers, the pair ends; then it answers 503 (which would queue a retry)
+        ended = ended || (how === 'leave' ? call('DELETE', `/v1/crews/${p.id}/members/me`, { token: p.m2 }) : call('POST', `/v1/crews/${p.id}/members/${mid}/remove`, { body: { auth: rauth, inv: box() }, token: p.m1 })); await ended;   // both pushes wait on the one end
+        return new Response(null, { status: 503 });
+      };
+      try { await env.CREW.get(p.id).alarm(); ended = await ended; } finally { globalThis.fetch = prev; }
+      check(`pairs: ${how} while a push is in flight: the end went through and nothing but the tombstone is left (no q: written back)`, had > 0 && ended && ended.status === 200 && !!tomb(p.id), { had, ended, keys: [...stP(p.id).keys()] });
+      clock += 1000; await env.CREW.get(p.id).alarm(); check(`pairs: ${how} while a push is in flight: the next sweep leaves the tombstone alone`, !!tomb(p.id), [...stP(p.id).keys()]);
+    }
     { const p = await mkPair(); r = await call('DELETE', `/v1/crews/${p.id}/members/me`, { token: p.m1 }); check('pairs: the maker leaving before anyone joined ends it (a tombstone of one)', r.status === 200 && !!tomb(p.id) && tomb(p.id).hs.length === 1, r); }
     { const p = await mkPair(); await joinP(p, p.m2); r = await call('POST', `/v1/crews/${p.id}/members/${(await call('GET', `/v1/crews/${p.id}/members`, { token: p.m1 })).j.members[1].mid}/remove`, { token: p.m2, body: { auth: await sha(b64u(32)), inv: box() } });
       check('pairs: only the leader can remove (the friend can’t)', r.status === 403 && stP(p.id).has('meta'), r); }
