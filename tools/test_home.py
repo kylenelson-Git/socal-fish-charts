@@ -35,6 +35,10 @@ SMART_OFF = (r"homeSmart:\s*\{[^}]*\}", "homeSmart:{planOrder:false,chatFirst:fa
 FRIENDS_OFF = [(r"friends:\s*(?:true|!0)", "friends:false")] if os.environ.get("SFC_FRIENDS_OFF") == "1" else []
 PAGES_OFF = (r"pages:\s*\{[^}]*\}", "pages:{frame:false,plan:false,trip:false}")
 def seed(**kv): return "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in kv.items())
+# v0.34.0 (color styles, tools/test_styles.py): Home's colors come from variables (home.css --h*, from the style in force). These checks read
+# the variable's value in the browser AND pin it to the style the pinned clock gives (Auto at 12:15 PM: Day), so neither can drift.
+TOKC = "(n => { const p = document.createElement('i'); p.style.color = getComputedStyle(document.documentElement).getPropertyValue(n).trim(); document.body.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; })"
+DAY = {"--hred": "rgb(200, 22, 29)", "--hwarn": "rgb(242, 82, 24)", "--horange-ink": "rgb(178, 58, 8)", "--hpill-ink": "rgb(17, 18, 20)", "--hbg": "rgb(244, 244, 241)"}
 fails, passes = [], 0
 LOG = open(os.path.join(OUT, 'test_home.log'), 'w')   # every line, also where the gate's short summary doesn't reach (beside the screenshots)
 def say(line): print(line, flush=True); LOG.write(line + "\n"); LOG.flush()
@@ -105,19 +109,21 @@ async def main():
           line: document.querySelector('#line').getAttribute('aria-label'), chip: document.querySelector('#warnChip').hidden ? null : document.querySelector('#warnChip').innerText.trim(),
           chipBg: getComputedStyle(document.querySelector('#warnChip')).backgroundColor, age: document.querySelector('#ageChip').hidden ? null : document.querySelector('#ageChip').innerText.trim(),
           theme: document.querySelector('meta[name=theme-color]').content, text: document.querySelector('#home').innerText,
-          pic: (() => { const c = document.querySelector('#homePic'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] !== 30 || d[i + 1] !== 33) n++; return n / (d.length / 4); })(),
+          pic: (() => { const c = document.querySelector('#homePic'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, p = document.createElement('i'); p.style.color = getComputedStyle(document.documentElement).getPropertyValue('--hpic-land').trim(); document.body.appendChild(p); const [lr, lg] = getComputedStyle(p).color.match(/\d+/g).map(Number); p.remove(); let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] !== lr || d[i + 1] !== lg) n++; return n / (d.length / 4); })(),   // (not land: the style's land color, v0.34.0)
           portIdx: sfcT.S.port }))()""")
         check("then_home_the_port_the_map_tile_and_four_sections_in_kyles_order", h["port"] == "Mission Bay" and not h["picker"] and h["portIdx"] == 2
               and h["tiles"] == ["2 Groups", "3 Plan", "4 Log book", "5 Settings"] and h["labs"] == ["Wind", "Waves", "Water", "Current"], h)
         check("the_one_line_reads_the_buoys_and_current_outside_the_harbor_and_never_says_go_or_safe", bool(re.match(r"^At Mission Bay: .*", h["line"] or ""))
               and all(v and v != "—" for v in h["vals"]) and not re.search(r"\b(go|safe)\b", (h["line"] or "") + " " + h["text"], re.I), {"line": h["line"], "vals": h["vals"]})
-        check("a_gale_warning_offshore_shows_as_a_red_chip", h["chip"] == "GALE WARNING OFFSHORE" and h["chipBg"] == "rgb(255, 77, 77)", {"chip": h["chip"], "bg": h["chipBg"]})
+        hred = await pg.evaluate(TOKC, "--hred")
+        check("a_gale_warning_offshore_shows_as_a_red_chip", h["chip"] == "GALE WARNING OFFSHORE" and h["chipBg"] == hred == DAY["--hred"], {"chip": h["chip"], "bg": h["chipBg"], "token": hred})
         # v0.29.1 (review): the chip says what the top bar's stamp says of the temperatures (the sharp satellite day, Dec 9 in the pinned
         # data, two days before its clock), and it's orange because that day is before yesterday
         agec = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return { old: c.classList.contains('old'), bg: getComputedStyle(c).backgroundColor }; })()")
         check("the_picture_shows_temperatures_and_its_chip_says_the_temps_day", h["pic"] > 0.3 and h["age"] == "TEMPS DEC 9", {"pic": h["pic"], "age": h["age"]})
-        check("temps_from_before_yesterday_make_the_chip_orange", agec == {"old": True, "bg": "rgb(255, 106, 26)"}, agec)
-        check("home_is_near_black_up_to_the_status_bar", h["theme"] == "#0A0B0C", h["theme"])
+        hwarn = await pg.evaluate(TOKC, "--hwarn")
+        check("temps_from_before_yesterday_make_the_chip_orange", agec == {"old": True, "bg": hwarn} and hwarn == DAY["--hwarn"], [agec, hwarn])
+        check("home_takes_its_styles_page_color_up_to_the_status_bar", h["theme"] == "#F4F4F1", h["theme"])   # (Day's page; v0.31.0's #0A0B0C with the styles off: test_styles.py)
         INERT = "Object.fromEntries(['top', 'map', 'modes', 'tools', 'sheet', 'home'].map(i => [i, !!document.getElementById(i).inert]))"
         under = await pg.evaluate(INERT)
         check("what_is_under_home_is_out_of_reach_of_keyboard_and_screen_readers", under == {"top": True, "map": True, "modes": True, "tools": True, "sheet": True, "home": False}, under)
@@ -131,7 +137,7 @@ async def main():
         # (the pinned data has wind at Mission Bay: a missing wind reading can't pass this)
         check("home_agrees_with_plans_today", kn is not None and any(t.startswith(f"{kn} kn") for t in today), {"home": h["vals"], "today": today})
         # Home's tap targets and text sizes
-        sz = await pg.evaluate("""[...document.querySelectorAll('#home button, #home a')].map(e => { const r = e.getBoundingClientRect(); return [e.id || e.className, Math.round(r.width), Math.round(r.height)]; })""")
+        sz = await pg.evaluate("""[...document.querySelectorAll('#home button, #home a')].filter(e => e.getClientRects().length).map(e => { const r = e.getBoundingClientRect(); return [e.id || e.className, Math.round(r.width), Math.round(r.height)]; })""")
         check("home_tap_targets_are_44_px_or_more", all(w >= 44 and hh >= 44 for _, w, hh in sz), sz)
         wide = await pg.evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('#home').scrollWidth <= document.querySelector('#home').clientWidth")
         check("no_sideways_scrolling", wide)
@@ -505,9 +511,9 @@ async def main():
         ALERTBREAK = "(() => { const q = Element.prototype.querySelector; Element.prototype.querySelector = function (s) { if (this.id === 'warnChip') throw new Error('test: the chip broke'); return q.call(this, s); }; })();"
         for name, kw in (("drawing_the_chip_throws", dict(alerts=GALE, extra=ALERTBREAK)), ("the_warnings_data_is_missing", dict(aborts=("https://api.weather.gov/alerts/active*",)))):
             ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", **kw)
-            c = await pg.evaluate(CHIP)
+            c = await pg.evaluate(CHIP); c["accent"] = await pg.evaluate(TOKC, "--horange-ink"); c["red"] = await pg.evaluate(TOKC, "--hred")
             check(f"{name}: the_chip_stays_and_says_warnings_couldnt_be_checked", c["shown"] and re.fullmatch(r"COULDN['’]T CHECK WARNINGS\. OPEN PLAN\.", c["text"], re.I) is not None
-                  and "unchecked" in c["cls"] and "rgb(255, 106, 26)" in c["ring"] and c["bg"] != "rgb(255, 77, 77)", c)
+                  and "unchecked" in c["cls"] and c["accent"] in c["ring"] and c["accent"] == DAY["--horange-ink"] and c["bg"] != c["red"], c)
             if name == "drawing_the_chip_throws": await pg.screenshot(path=f"{SHOTS}/warn-chip-couldnt-check.png")
             box = await pg.evaluate("(() => { const r = document.querySelector('#warnChip').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
             await pg.mouse.click(*box); await pg.wait_for_timeout(600); s = await st(pg)
@@ -578,12 +584,12 @@ async def main():
         pic = await pg.evaluate("""(() => { const c = document.querySelector('#homePic'), sc = document.querySelector('#picScale'), cs = getComputedStyle(sc);
           return { w: c.width, cw: c.clientWidth, h: c.height, ch: c.clientHeight, calls: sfcT.home.picCalls, range: sfcT.home.picRange, scale: !sc.hidden && sc.offsetWidth > 60,
             lo: sc.querySelector('.hslo').textContent, hi: sc.querySelector('.hshi').textContent, label: c.getAttribute('aria-label'), ink: getComputedStyle(sc.querySelector('.hslo')).color, bg: cs.backgroundColor }; })()""")
-        lo, hi = pic["range"] or [0, 0]
+        lo, hi = pic["range"] or [0, 0]; pic["tok"] = await pg.evaluate(TOKC, "--hpill-ink")
         stamp = await pg.evaluate("[document.querySelector('#stamp').textContent, document.querySelector('#ageChip').innerText.trim()]")   # (no warning here, so the stamp shows its temps part)
         check("the_chip_says_what_the_stamp_says_of_the_temps", stamp[0].startswith("Temps Dec 9 ·") and stamp[1] == "TEMPS DEC 9", stamp)
         check("the_picture_is_drawn_at_the_phones_pixels_with_few_temperature_reads", pic["w"] == pic["cw"] * 2 and pic["h"] == pic["ch"] * 2 and 0 < pic["calls"] < 12000, pic)
         check("its_colors_are_fit_like_the_temps_maps_and_a_scale_says_the_ends", pic["scale"] and hi - lo >= 2
-              and pic["lo"] == f"{lo:.1f}°F" and pic["hi"] == f"{hi:.1f}°F" and pic["label"] == f"Water temperatures around Mission Bay, {lo:.1f} to {hi:.1f}°F" and pic["ink"] == "rgb(244, 244, 241)", pic)
+              and pic["lo"] == f"{lo:.1f}°F" and pic["hi"] == f"{hi:.1f}°F" and pic["label"] == f"Water temperatures around Mission Bay, {lo:.1f} to {hi:.1f}°F" and pic["ink"] == pic["tok"] == DAY["--hpill-ink"], pic)
         await ctx.close()
         DOT = """(() => { const c = document.querySelector('#homePic'), r = c.getBoundingClientRect(), [x, y] = (c.dataset.dot || '').split(',').map(Number), R = 6 + 1.25 + 2, out = [];
           const items = ['#warnChip', '#ageChip', '#picScale'].map(s => document.querySelector(s)).filter(e => !e.hidden).map(e => [e.id, e.getBoundingClientRect()]);
@@ -657,14 +663,14 @@ async def main():
         # the root's color follows the screen (the strip an iPhone Home Screen app leaves under the page, and its status bar's tint)
         ROOT = "[getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.querySelector('#top')).backgroundColor, getComputedStyle(document.body).backgroundColor]"
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0")
-        r0 = await pg.evaluate(ROOT)
+        r0 = await pg.evaluate(ROOT) + [await pg.evaluate(TOKC, "--hbg")]
         await pg.click('#mapTile'); await pg.wait_for_timeout(400); r1 = await pg.evaluate(ROOT)
         await pg.click('#btnLayers'); await pg.wait_for_timeout(400); r1b = await pg.evaluate(ROOT); await pg.click('#btnLayers'); await pg.wait_for_timeout(300)
         await pg.click('#brandHome'); await pg.wait_for_timeout(300); await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(500); r2 = await pg.evaluate(ROOT)
         await pg.go_back(); await pg.wait_for_timeout(300)
         await pg.evaluate("sfcT.S.screen = 'night'; sfcT.screenApply()"); await pg.click('#mapTile'); await pg.wait_for_timeout(400); r3 = await pg.evaluate(ROOT)
         check("the_root_is_homes_black_on_home_the_top_bars_navy_on_the_map_and_the_panels_color_with_a_panel_up",
-              r0[0] == "rgb(10, 11, 12)" and r1[0] == r1[1] == "rgb(11, 34, 57)" and r1b[0] == r1b[2] and r2[0] == r2[2] == "rgb(255, 255, 255)" and r3[0] == r3[1], {"home": r0, "map": r1, "layers": r1b, "plan": r2, "night map": r3})
+              r0[0] == r0[3] == DAY["--hbg"] and r1[0] == r1[1] == "rgb(11, 34, 57)" and r1b[0] == r1b[2] and r2[0] == r2[2] == "rgb(255, 255, 255)" and r3[0] == r3[1], {"home": r0, "map": r1, "layers": r1b, "plan": r2, "night map": r3})
         await ctx.close()
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}); pg = await ctx.new_page()
         await pg.route('**/*', lambda r: r.abort() if r.request.url.endswith('.js') or not r.request.url.startswith(BASE) else r.continue_())

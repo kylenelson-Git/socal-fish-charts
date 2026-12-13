@@ -5,9 +5,22 @@
 @font-face { font-family: 'Barlow'; font-style: normal; font-weight: 500; font-display: swap; src: url('fonts/barlow-latin-500-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Barlow'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/barlow-latin-600-normal.woff2') format('woff2'); }
 
+/* Home's colors (v0.34.0, spec: Color styles: the requirement): every color below comes from these, and each is a style's --sd-* value
+   (the style blocks are with the pages' tokens, further down) or, with no style on the root (CFG.styles off), v0.31.0's own dark value.
+   home.js reads the picture's colors from here too. */
+:root {
+  --hbg: var(--sd-page, #0A0B0C); --hpanel: var(--sd-panel, #15171A); --hraised: var(--sd-raised, #1E2125); --hline: var(--sd-line, #33383F); --hrule: var(--sd-rule, #33383F);
+  --hink: var(--sd-ink, #F4F4F1); --hink2: var(--sd-ink2, #C9CED5); --hink3: var(--sd-ink3, #B9BFC7);
+  --horange: var(--sd-accent, #FF5A1F); --horange-ink: var(--sd-text-accent, #FF6A1A); --hnumc: var(--sd-num, #FF6A1A); --hfocus: var(--sd-focus, #FF6A1A);
+  --hred: var(--sd-danger, #FF4D4D); --hred-ink: var(--sd-danger-ink, #0A0B0C); --hwarn: var(--sd-warn, #FF6A1A); --hwarn-ink: var(--sd-warn-ink, #0A0B0C);
+  --hbadge: var(--sd-badge, #FF6A1A); --hbadge-ink: var(--sd-badge-ink, #0A0B0C); --hgood: var(--sd-good, #3DDC84);
+  --hpill: var(--sd-pill, rgba(10, 11, 12, .88)); --hpill-ink: var(--sd-pill-ink, #F4F4F1); --hpill-edge: var(--sd-pill-edge, 0 0 0 0 transparent); --hunchk: var(--sd-unchecked, rgba(10, 11, 12, .9));
+  --hscale-ring: var(--sd-scale-ring, rgba(244, 244, 241, .55)); --hpic-bg: var(--sd-pic-land, #1E2125);
+  --hpic-land: var(--sd-pic-land, #1E2125); --hpic-coast: var(--sd-pic-coast, none); --hpic-nodata: var(--sd-pic-nodata, #15171A); --hpic-dot: var(--sd-pic-dot, #FF5A1F);
+  --hpic-ring: var(--sd-pic-ring, #0A0B0C); --hpic-cold: var(--sd-pic-cold, none); --hpic-warm: var(--sd-pic-warm, none);
+  --hedge: var(--sd-edge, 1px); --hband: var(--sd-band, #0A0B0C); --hmenu-shadow: var(--sd-shadow, 0 2px 12px rgba(0, 0, 0, .6));
+}
 #home, #ports {
-  --hbg: #0A0B0C; --hpanel: #15171A; --hline: #33383F; --hink: #F4F4F1; --hink2: #C9CED5; --hink3: #B9BFC7;
-  --horange: #FF5A1F; --horange-ink: #FF6A1A; --hred: #FF4D4D; --hfocus: #FF6A1A;
   --hhead: 'Oswald', 'Arial Narrow', sans-serif;
   font-family: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-weight: 500;
 }
@@ -27,10 +40,12 @@
 .hname .hfull small { font-size: 11px; font-weight: 600; letter-spacing: .5em; color: var(--horange-ink); white-space: nowrap; }
 
 /* chamfered corners, the board's look: an outer line-colored shape and the panel inside it, both clipped */
-.hchamf, .htile { --c: 8px; border: 0; padding: 1px; margin: 0; background: var(--hline); color: var(--hink); cursor: pointer; font: inherit;
+.hchamf, .htile { --c: 8px; border: 0; padding: var(--hedge); margin: 0; background: var(--hline); color: var(--hink); cursor: pointer; font: inherit;
   clip-path: polygon(var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c)); }
 .hchamf > .hin, .htile > .hinner { display: flex; height: 100%; background: var(--hpanel); clip-path: inherit; }
 .hchamf:focus-visible, .htile:focus-visible, #ports button:focus-visible { outline: 3px solid var(--hfocus); outline-offset: 2px; }
+/* the cut corners clip an outline away (v0.34.0): with a style on, the focus ring is the edge itself, 3 px in the focus color, corners and all */
+html[data-sd] .hchamf:focus-visible, html[data-sd] .htile:focus-visible { outline: none; padding: 3px; background: var(--hfocus); }
 #portBtn { height: 44px; min-width: 44px; max-width: 56%; font-family: var(--hhead); }
 #portBtn .hin { align-items: center; gap: 6px; padding: 0 12px; font-size: 14px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 #portBtn .hpn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -41,27 +56,28 @@
 .htile.hbig { --c: 26px; height: 370px; clip-path: polygon(var(--c) 0, calc(100% - var(--c)) 0, 100% var(--c), 100% calc(100% - var(--c)),
   calc(100% - var(--c)) 100%, var(--c) 100%, 0 calc(100% - var(--c)), 0 var(--c)); }
 .htile.hbig > .hinner { position: relative; flex-direction: column; overflow: hidden; }
-#homePic { display: block; width: 100%; height: 226px; background: #1E2125; }
+#homePic { display: block; width: 100%; height: 226px; background: var(--hpic-bg); }
 .hchip { position: absolute; top: 16px; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; max-width: calc(100% - 44px);
   font-family: var(--hhead); font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap;
   --c: 7px; clip-path: polygon(var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c)); }
 .hchip[hidden] { display: none; }
 .hchip .ht { overflow: hidden; text-overflow: ellipsis; }
-.hchip.warn { left: 22px; background: var(--hred); color: var(--hbg); }          /* a warning or a storm: red, dark text (6:1) */
-.hchip.adv { left: 22px; background: var(--horange-ink); color: var(--hbg); }    /* an advisory, or an old chart: orange, dark text */
-.hchip.unchecked { left: 22px; background: rgba(10,11,12,.9); color: var(--hink); box-shadow: inset 0 0 0 2px var(--horange-ink); text-transform: none; letter-spacing: .02em; font-weight: 600; }
+.hchip.warn { left: 22px; background: var(--hred); color: var(--hred-ink); }          /* a warning or a storm: red, dark text (6:1) */
+.hchip.adv { left: 22px; background: var(--hwarn); color: var(--hwarn-ink); }    /* an advisory, or an old chart: orange, dark text */
+.hchip.unchecked { left: 22px; background: var(--hunchk); color: var(--hpill-ink); box-shadow: inset 0 0 0 2px var(--horange-ink); text-transform: none; letter-spacing: .02em; font-weight: 600; }
+.hchip.age { right: 22px; background: var(--hpill); color: var(--hpill-ink); font-weight: 600; box-shadow: var(--hpill-edge); }
+.hchip.age i { width: 7px; height: 7px; background: var(--hgood); }
+.hchip.age.old { background: var(--hwarn); color: var(--hwarn-ink); } .hchip.age.old i { background: var(--hwarn-ink); }
+html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old i { border-radius: 0; }   /* fresh a dot, old a square: never color alone */   /* temps from before yesterday: orange, dark text (7:1) */
 .hchip.failed { pointer-events: auto; cursor: pointer; }   /* v0.31.1: warnings not read: tap for Plan */
 .hpicmiss { position: absolute; left: 0; right: 0; top: 0; height: 226px; display: flex; align-items: center; justify-content: center; padding: 0 24px; text-align: center; color: var(--hink); font-weight: 600; font-size: 15px; }
 .hpicmiss[hidden] { display: none; }
-.hchip.age { right: 22px; background: rgba(10,11,12,.88); color: var(--hink); font-weight: 600; }
-.hchip.age i { width: 7px; height: 7px; background: #3DDC84; }
-.hchip.age.old { background: var(--horange-ink); color: var(--hbg); } .hchip.age.old i { background: var(--hbg); }   /* temps from before yesterday: orange, dark text (7:1) */
 #warnChip:not([hidden]) ~ #ageChip { top: 52px; }   /* both: the day under the warning, so neither is cut short (home.js then moves them off the harbor's dot) */
 /* the picture's scale: what its colors span, in °F; a dark pill so it reads on any color */
-.hscale { position: absolute; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; background: rgba(10,11,12,.88); border-radius: 13px;
-  font-family: var(--hhead); font-size: 13px; font-weight: 600; letter-spacing: .03em; color: var(--hink); white-space: nowrap; }
+.hscale { position: absolute; display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; background: var(--hpill); border-radius: 13px; box-shadow: var(--hpill-edge);
+  font-family: var(--hhead); font-size: 13px; font-weight: 600; letter-spacing: .03em; color: var(--hpill-ink); white-space: nowrap; }
 .hscale[hidden] { display: none; }
-.hscale .hsbar { display: block; width: 64px; height: 8px; border-radius: 4px; box-shadow: 0 0 0 1px rgba(244,244,241,.55); }
+.hscale .hsbar { display: block; width: 64px; height: 8px; border-radius: 4px; box-shadow: 0 0 0 1px var(--hscale-ring); }
 /* Try again, under the Map tile when today's data didn't load */
 .hretry { min-height: 44px; padding: 0 18px; justify-self: start; align-self: flex-start; border: 2px solid var(--horange-ink); border-radius: 6px; background: var(--hpanel); color: var(--hink);
   font-family: var(--hhead); font-size: 16px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
@@ -71,12 +87,12 @@
 .hcells .hfail { color: var(--hink); }
 .hbelow { display: flex; flex-direction: column; gap: 12px; flex: 1; padding: 12px 18px 16px; border-top: 1px solid var(--hline); }
 .htrow { display: flex; align-items: center; gap: 10px; }
-.htrow .hnum { font-family: var(--hhead); font-size: 34px; font-weight: 700; line-height: 1; color: var(--horange-ink); }
+.htrow .hnum { font-family: var(--hhead); font-size: 34px; font-weight: 700; line-height: 1; color: var(--hnumc); }
 .htrow .htname { font-family: var(--hhead); font-size: 25px; font-weight: 700; letter-spacing: .04em; line-height: 1; text-transform: uppercase; }
 .htrow .htsub { margin-left: auto; font-family: var(--hhead); font-size: 12.5px; font-weight: 600; letter-spacing: .1em; color: var(--hink3); text-transform: uppercase; white-space: nowrap; }
 .htrow svg { fill: none; stroke: var(--hink3); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .hcells { display: grid; grid-template-columns: auto 1px auto 1px auto 1px auto; justify-content: space-between; column-gap: 6px; }
-.hcells .hrule { background: var(--hline); }
+.hcells .hrule { background: var(--hrule); }
 .hcells .hcell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .hcells .hlab { font-family: var(--hhead); font-size: 11px; font-weight: 600; letter-spacing: .12em; line-height: 1.2; color: var(--hink3); text-transform: uppercase; }
 .hcells .hval { font-family: var(--hhead); font-size: 18px; font-weight: 700; letter-spacing: .02em; line-height: 1.15; white-space: nowrap; }
@@ -89,7 +105,7 @@
 .htiles .htile.wide { grid-column: 1 / -1; }
 .htiles .hinner { flex-direction: column; padding: 12px 14px 14px; }
 .htiles .htop { display: flex; align-items: flex-start; justify-content: space-between; }
-.htiles .hnum { font-family: var(--hhead); font-size: 30px; font-weight: 700; line-height: 1; color: var(--horange-ink); }
+.htiles .hnum { font-family: var(--hhead); font-size: 30px; font-weight: 700; line-height: 1; color: var(--hnumc); }
 .htiles svg { fill: none; stroke: var(--hink3); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .htiles .htname { margin-top: auto; font-family: var(--hhead); font-size: 21px; font-weight: 700; letter-spacing: .05em; line-height: 1.1; text-transform: uppercase; }
 .htiles .htsub { margin-top: 4px; font-size: 13.5px; font-weight: 500; line-height: 1.35; color: var(--hink2);
@@ -97,8 +113,47 @@
 .htiles .htsub:has(.hl) { display: block; }
 .htiles .htsub .hl { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* Plan's two facts, a line each */
 .htiles .htsub .hsep { display: none; }
-.htiles .hdot { margin-left: auto; margin-right: 8px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--horange-ink); color: var(--hbg); font: 700 13px/22px var(--hhead); text-align: center; }
+.htiles .hdot { margin-left: auto; margin-right: 8px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--hbadge); color: var(--hbadge-ink); font: 700 13px/22px var(--hhead); text-align: center; }
 .hnote { margin: 0; font-size: 14px; line-height: 1.4; color: var(--hink2); }
+
+/* ---------- the color styles' quick switch (v0.34.0): a 44 px button between the name and the harbor button, and its five-row menu ---------- */
+.hstyle { display: none; }
+html[data-sd] .hstyle { display: block; flex: none; width: 44px; height: 44px; margin-left: auto; }
+html[data-sd] .hhead { justify-content: flex-start; } html[data-sd] .hhead #portBtn { margin-left: 0; }
+.hstyle .hin { align-items: center; justify-content: center; }
+.hstyle svg, .hsmenu svg { flex: none; fill: none; stroke: var(--hink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.hstyle svg .fill, .hsmenu svg .fill { fill: var(--hink); }
+.hsmenu { position: absolute; z-index: 20; top: calc(64px + var(--safe-t, 0px)); right: calc(16px + var(--safe-r, 0px)); left: auto; width: min(380px, calc(100% - 32px - var(--safe-l, 0px) - var(--safe-r, 0px)));
+  margin: 0; padding: 8px 0; background: var(--hraised); color: var(--hink); border: var(--hedge) solid var(--hline); box-shadow: var(--hmenu-shadow); }
+.hsmenu[hidden] { display: none; }
+#home > .hsmenu { max-width: none; margin: 0; width: min(380px, calc(100% - 32px - var(--safe-l, 0px) - var(--safe-r, 0px))); }
+.hsmt { margin: 4px 18px 6px; font-family: var(--hhead); font-size: 13px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--hink3); }
+.hsmenu button { position: relative; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 8px 16px 8px 18px; border: 0; border-top: 1px solid var(--hrule);
+  background: none; color: var(--hink); text-align: left; font: inherit; cursor: pointer; }
+.hsmenu button:first-of-type { border-top: 0; }
+.hsmw { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.hsmw b { font-family: var(--hhead); font-size: 19px; font-weight: 700; letter-spacing: .05em; line-height: 1.1; text-transform: uppercase; }
+.hsmd { font-size: 15px; line-height: 1.3; color: var(--hink2); overflow-wrap: anywhere; }
+.hsmok { visibility: hidden; } .hsmenu .hsmok { stroke: var(--horange-ink); stroke-width: 2.6; }
+.hsmenu button[aria-pressed="true"] .hsmok { visibility: visible; }
+.hsmenu button[aria-pressed="true"]::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--horange); }
+.hsmenu button:focus-visible { outline: 3px solid var(--hfocus); outline-offset: -4px; }
+/* the strip behind the iPhone clock: an iPhone Home Screen app always draws the clock white, so the light styles keep it dark */
+html[data-sd] #home::before, html[data-sd] #ports::before, html[data-sd] #hpage::before { content: ''; position: fixed; z-index: 30; top: 0; left: 0; right: 0; height: var(--safe-t, 0px);
+  background: var(--hband); pointer-events: none; }
+/* Bright sun: heavier type and slightly bigger small print for glare */
+html[data-sd="sun"] #home, html[data-sd="sun"] #ports, html[data-sd="sun"] #hpage, html[data-sd="sun"] #hbar { font-weight: 600; }
+html[data-sd="sun"] .hcells .hsub, html[data-sd="sun"] .hcells .hlab { font-size: 13px; } html[data-sd="sun"] .htiles .htsub { font-size: 14.5px; }
+html[data-sd="sun"] .hcbtn, html[data-sd="sun"] .hcard { --c: 12px; }
+/* Night vision: the map's red overlay stays over the map only; Home, the pages and the picker are red and amber by their own colors, and
+   whatever they show in app.css's colors (the old boxes in a page's cards, the planner, a card or note over them) goes through #sdnv
+   (index.html): its light turned to red (red kept at full, green and blue added to it), green an eighth of that, no blue: white comes out #FF3700 (luminance 0.24), under the cap, so no white, blue or green light ever shows */
+html[data-sd] body:has(> #home:not([hidden])) > #nightRed, html[data-sd] body:has(> #hpage:not([hidden])) > #nightRed, html[data-sd] body:has(> #ports:not([hidden])) > #nightRed { display: none; }
+html[data-sd="nv"] #hpage .hcbody, html[data-sd="nv"] #hpage #p-trip > :not(#hpgYour),
+html[data-sd="nv"] body:has(> #home:not([hidden])) > :is(.card, #toast, #logForm, #fbForm), html[data-sd="nv"] body:has(> #hpage:not([hidden])) > :is(.card, #toast, #logForm, #fbForm) { filter: url(#sdnv); }
+@media (max-width: 360px) { html[data-sd] .hname .hfull b { font-size: 21px; } html[data-sd] .hname .hfull small { letter-spacing: .3em; font-size: 9.5px; } html[data-sd] .hhead { gap: 6px; }
+  html[data-sd] #portBtn .hin { padding: 0 7px; gap: 4px; font-size: 13px; letter-spacing: .03em; } html[data-sd] .hname { gap: 6px; } html[data-sd] #portBtn .hanchor { display: none; }
+  html[data-sd="sun"] .htiles .htsub { font-size: 13.5px; } }
 
 /* ---------- the port picker: the one-time question on a new phone, and the port button's ---------- */
 #ports { position: fixed; inset: 0; z-index: 5100; overflow-y: auto; overscroll-behavior: contain; background: var(--hbg); color: var(--hink);
@@ -155,19 +210,59 @@ body.homeon #newsCard { z-index: 5200; }
    bottom and tints the status bar from the root (see iosGap in app.js), so the root follows the screen. Home and its port
    picker: Home's near-black, from the first paint (no script needed); the map with its panel down (and Settings over it): the
    top bar's navy; a section's panel up, or Home off: the panel's color, as before (app.css). */
-html:has(> body > #home:not([hidden])), html:has(> body > #ports:not([hidden])) { background: #0A0B0C; }
+html:has(> body > #home:not([hidden])), html:has(> body > #ports:not([hidden])) { background: var(--hbg); }
 html:has(> body.homeon:is([data-sec="map"], [data-sec="settings"]) > #sheet[data-state="closed"]) { background: var(--navy); }
 
 /* ---------- the section pages (pages.js, v0.31.0; spec: Section dashboards: the requirement; Round 8 board D, board A's bar) ---------- */
 /* The pages' colors, in one place (the themes slice adds a light theme and day/night ones by redefining these, nothing else).
    Only today's dark values for now. Every rule below takes its colors from these tokens; tools/test_pages.py fails on a raw color below. */
 :root {
-  --pg-page: #0A0B0C; --pg-panel: #15171A; --pg-bar: #111315; --pg-chip: #1E2125; --pg-line: #33383F;
-  --pg-ink: #F4F4F1; --pg-ink-2: #C9CED5; --pg-ink-3: #B9BFC7; --pg-on-accent: #0A0B0C;
-  --pg-accent: #FF5A1F; --pg-accent-ink: #FF6A1A; --pg-accent-soft: #FF8A3D; --pg-accent-pale: #FFB27D; --pg-focus: #FF6A1A;
-  --pg-warn: #FF4D4D; --pg-warn-ink: #FF8A8A; --pg-warn-bg: #2A1214; --pg-link: #8CC0FF; --pg-chart: #C9CED5;
-  --pg-topbar-ink: #F4F4F1; --pg-topbar-line: rgba(244, 244, 241, .6);
+  --pg-page: var(--sd-page, #0A0B0C); --pg-panel: var(--sd-panel, #15171A); --pg-bar: var(--sd-bar, #111315); --pg-chip: var(--sd-raised, #1E2125); --pg-line: var(--sd-line, #33383F);
+  --pg-ink: var(--sd-ink, #F4F4F1); --pg-ink-2: var(--sd-ink2, #C9CED5); --pg-ink-3: var(--sd-ink3, #B9BFC7); --pg-on-accent: var(--sd-accent-ink, #0A0B0C);
+  --pg-accent: var(--sd-accent, #FF5A1F); --pg-accent-ink: var(--sd-text-accent, #FF6A1A); --pg-accent-soft: var(--sd-accent-soft, #FF8A3D); --pg-accent-pale: var(--sd-accent-pale, #FFB27D); --pg-focus: var(--sd-focus, #FF6A1A);
+  --pg-warn: var(--sd-danger, #FF4D4D); --pg-warn-on: var(--sd-danger-ink, #0A0B0C); --pg-warn-ink: var(--sd-danger-text, #FF8A8A); --pg-warn-bg: var(--sd-warn-bg, #2A1214); --pg-link: var(--sd-link, #8CC0FF); --pg-chart: var(--sd-chart, #C9CED5);
+  --pg-topbar-ink: #F4F4F1; --pg-topbar-line: rgba(244, 244, 241, .6);   /* the map's top bar: its look doesn't change with the style */
   --pg-head: 'Oswald', 'Arial Narrow', sans-serif;
+}
+/* The four color styles (v0.34.0; spec: Color styles: the requirement; the approved sets in plans/styles/tokens.json, contrast in
+   contrast.md). app.js puts the style in force on <html> as data-sd (boot.js before the first paint). Each block is complete on its own:
+   swap a block, nothing else changes. Night is v0.31.0's dark look; Night vision is red and amber only: blue 0, green at most 0.42 x red,
+   no color brighter than a quarter of white (tools/test_styles.py checks every value). */
+html[data-sd="day"] {
+  --sd-page: #F4F4F1; --sd-panel: #FFFFFF; --sd-raised: #FFFFFF; --sd-line: #2A2D31; --sd-rule: #C8CBCF; --sd-bar: #F4F4F1; --sd-band: #111214;
+  --sd-ink: #111214; --sd-ink2: #363B42; --sd-ink3: #4A5058; --sd-accent: #F25218; --sd-accent-ink: #111214; --sd-text-accent: #B23A08; --sd-num: #F25218;
+  --sd-good: #17773A; --sd-warn: #F25218; --sd-warn-ink: #111214; --sd-danger: #C8161D; --sd-danger-ink: #FFFFFF; --sd-danger-text: #B3141A; --sd-focus: #B23A08;
+  --sd-badge: #F25218; --sd-badge-ink: #111214; --sd-pill: #FFFFFF; --sd-pill-ink: #111214; --sd-pill-edge: inset 0 0 0 1.5px #2A2D31; --sd-unchecked: #FFFFFF; --sd-scale-ring: #2A2D31;
+  --sd-accent-soft: #B23A08; --sd-accent-pale: #B23A08; --sd-warn-bg: #FFF0F0; --sd-link: #0B57B0; --sd-chart: #4A5058;
+  --sd-pic-land: #D9DBD6; --sd-pic-coast: #2A2D31; --sd-pic-nodata: #E6E7E3; --sd-pic-dot: #F25218; --sd-pic-ring: #111214;
+  --sd-edge: 1.5px; --sd-shadow: 0 2px 10px rgba(17, 18, 20, .16);
+}
+html[data-sd="night"] {
+  --sd-page: #0A0B0C; --sd-panel: #15171A; --sd-raised: #1E2125; --sd-line: #33383F; --sd-rule: #33383F; --sd-bar: #111315; --sd-band: #0A0B0C;
+  --sd-ink: #F4F4F1; --sd-ink2: #C9CED5; --sd-ink3: #B9BFC7; --sd-accent: #FF5A1F; --sd-accent-ink: #0A0B0C; --sd-text-accent: #FF6A1A; --sd-num: #FF6A1A;
+  --sd-good: #3DDC84; --sd-warn: #FF6A1A; --sd-warn-ink: #0A0B0C; --sd-danger: #FF4D4D; --sd-danger-ink: #0A0B0C; --sd-danger-text: #FF8A8A; --sd-focus: #FF6A1A;
+  --sd-badge: #FF6A1A; --sd-badge-ink: #0A0B0C; --sd-pill: rgba(10, 11, 12, .88); --sd-pill-ink: #F4F4F1; --sd-pill-edge: 0 0 0 0 transparent; --sd-unchecked: rgba(10, 11, 12, .9); --sd-scale-ring: rgba(244, 244, 241, .55);
+  --sd-accent-soft: #FF8A3D; --sd-accent-pale: #FFB27D; --sd-warn-bg: #2A1214; --sd-link: #8CC0FF; --sd-chart: #C9CED5;
+  --sd-pic-land: #1E2125; --sd-pic-coast: none; --sd-pic-nodata: #15171A; --sd-pic-dot: #FF5A1F; --sd-pic-ring: #0A0B0C;
+  --sd-edge: 1px; --sd-shadow: 0 2px 12px rgba(0, 0, 0, .6);
+}
+html[data-sd="sun"] {
+  --sd-page: #FFFFFF; --sd-panel: #FFFFFF; --sd-raised: #FFFFFF; --sd-line: #000000; --sd-rule: #5C5C5C; --sd-bar: #FFFFFF; --sd-band: #000000;
+  --sd-ink: #000000; --sd-ink2: #1A1A1A; --sd-ink3: #262626; --sd-accent: #FF5A1F; --sd-accent-ink: #000000; --sd-text-accent: #932C00; --sd-num: #932C00;
+  --sd-good: #0A5A25; --sd-warn: #FFC21A; --sd-warn-ink: #000000; --sd-danger: #A8001A; --sd-danger-ink: #FFFFFF; --sd-danger-text: #A8001A; --sd-focus: #000000;
+  --sd-badge: #FF5A1F; --sd-badge-ink: #000000; --sd-pill: #FFFFFF; --sd-pill-ink: #000000; --sd-pill-edge: inset 0 0 0 2px #000000; --sd-unchecked: #FFFFFF; --sd-scale-ring: #000000;
+  --sd-accent-soft: #932C00; --sd-accent-pale: #932C00; --sd-warn-bg: #FFFFFF; --sd-link: #002E8A; --sd-chart: #262626;
+  --sd-pic-land: #FFFFFF; --sd-pic-coast: #000000; --sd-pic-nodata: #EDEDED; --sd-pic-dot: #FF5A1F; --sd-pic-ring: #000000;
+  --sd-edge: 2px; --sd-shadow: 0 0 0 2px #000000;
+}
+html[data-sd="nv"] {
+  --sd-page: #000000; --sd-panel: #0A0200; --sd-raised: #120400; --sd-line: #4A1400; --sd-rule: #2E0C00; --sd-bar: #000000; --sd-band: #000000;
+  --sd-ink: #FF2A00; --sd-ink2: #FA2400; --sd-ink3: #F52000; --sd-accent: #E05A00; --sd-accent-ink: #000000; --sd-text-accent: #E05A00; --sd-num: #E05A00;
+  --sd-good: #E05A00; --sd-warn: #E05A00; --sd-warn-ink: #000000; --sd-danger: #FF2A00; --sd-danger-ink: #000000; --sd-danger-text: #FF2A00; --sd-focus: #E05A00;
+  --sd-badge: #E05A00; --sd-badge-ink: #000000; --sd-pill: #120400; --sd-pill-ink: #FF2A00; --sd-pill-edge: inset 0 0 0 1.5px #4A1400; --sd-unchecked: #120400; --sd-scale-ring: #4A1400;
+  --sd-accent-soft: #E05A00; --sd-accent-pale: #E05A00; --sd-warn-bg: #140400; --sd-link: #E05A00; --sd-chart: #7A2200;
+  --sd-pic-land: #000000; --sd-pic-coast: #4A1400; --sd-pic-nodata: #140400; --sd-pic-dot: #E05A00; --sd-pic-ring: #FF2A00; --sd-pic-cold: #2A0000; --sd-pic-warm: #B43200;
+  --sd-edge: 1px; --sd-shadow: none;
 }
 /* end of the pages' tokens */
 /* Every rule here is under #hpage, #hbar, #hchat or body.pgframe, so with CFG.pages off none of it applies. */
@@ -185,7 +280,7 @@ html:has(> body.homeon:is([data-sec="map"], [data-sec="settings"]) > #sheet[data
 #hbar button:focus-visible, #hchat:focus-visible, #hpage button:focus-visible { outline: 3px solid var(--pg-focus); outline-offset: -3px; }
 #hbar .hbt { white-space: nowrap; }
 #hbar .hbi { position: relative; display: block; }
-.hbadge { position: absolute; top: -7px; right: -11px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--pg-warn); color: var(--pg-on-accent);
+.hbadge { position: absolute; top: -7px; right: -11px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--pg-warn); color: var(--pg-warn-on);
   font: 700 12px/20px 'Oswald', 'Arial Narrow', sans-serif; text-align: center; }
 .hbadge[hidden] { display: none; }
 /* any card or form opened over a page or Home sits above the bar (the bar steps aside while it's open) */
@@ -294,5 +389,21 @@ body.hbarup #hpage { padding-bottom: calc(92px + var(--safe-b, 0px)); }   /* the
 .hcrow > span:first-child { color: var(--pg-ink-2); }
 .hcrow .flag { color: var(--pg-warn-ink); }
 
+/* v0.34.0: the old form controls on a page draw their own state, the same way in every style: unticked is an empty outlined box,
+   ticked is filled AND carries a tick (a radio, a dot); a picked day or trip chip carries a tick too. So the state never rests on color
+   or fill alone, and Night vision's red filter can't turn an empty box into a full one. */
+html[data-sd] #hpage input[type=checkbox], html[data-sd] #hpage input[type=radio] { -webkit-appearance: none; appearance: none; position: relative; flex: none;
+  width: 22px; height: 22px; margin: 0; border: 2px solid var(--pg-ink-2); border-radius: 3px; background: var(--pg-panel); cursor: pointer; vertical-align: middle; }
+html[data-sd] #hpage input[type=radio] { border-radius: 50%; }
+html[data-sd] #hpage input[type=checkbox]:checked, html[data-sd] #hpage input[type=radio]:checked { background: var(--pg-accent); border-color: var(--pg-accent); }
+html[data-sd] #hpage input[type=checkbox]:checked::after { content: ''; position: absolute; left: 6px; top: 1px; width: 6px; height: 12px;
+  border: solid var(--pg-on-accent); border-width: 0 3px 3px 0; transform: rotate(45deg); }
+html[data-sd] #hpage input[type=radio]:checked::after { content: ''; position: absolute; left: 5px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--pg-on-accent); }
+html[data-sd] #hpage input[type=checkbox]:focus-visible, html[data-sd] #hpage input[type=radio]:focus-visible { outline: 3px solid var(--pg-focus); outline-offset: 2px; }
+html[data-sd] #hpage :is(.plandays, .plantrip) button.on::before { content: '\2713\00a0'; font-weight: 700; }
 /* the page's root color: near-black up to the status bar, as Home */
 html:has(> body > #hpage:not([hidden])) { background: var(--pg-page); }
+/* v0.34.0: with a style on and the bottom bar up (Home and the pages), the strip an iPhone Home Screen app leaves under the page is the
+   bar's color; the top strip is the page's own color behind the clock (the light styles' dark band, above), and the theme color is the
+   page's (app.js screenTheme, the one place for it, which also keeps it there when the hour or the app's return re-applies the screen) */
+html[data-sd]:has(> body.hbarup > #hbar:not([hidden])) { background: var(--pg-bar); }
