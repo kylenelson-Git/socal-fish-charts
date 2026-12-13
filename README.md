@@ -359,6 +359,19 @@ by `tools/test_polite_fetch.py` with fake servers, no network):
   the data is passed through to coastwatch.noaa.gov and comes back with that server's answer: on Dec 13 (GitHub runs 49086675026
   and 49094524587, main's code) its 404 web page, so main kept its last good copy, as this branch does. Asking pfeg never gave main
   a map coastwatch.noaa.gov didn't have.
+  What B changes for a user, and why none of it makes data older (`tools/test_polite_fetch.py` sections 1 and 10):
+  (a) The heads-up wording. When coastwatch.noaa.gov stops recognizing ACSPO, main never marked the map "unknown" (pfeg's info
+  page still knows the dataset), so its heads-up said the map "didn't download this time". This branch marks it unknown, so the
+  heads-up says "NOAA's servers aren't listing the sharp satellite temperature map right now (since ...)", and after 36 hours
+  "It may have been retired or renamed, and the chart will need an update to follow it." The chart uses the same last good copy
+  on both sides, for the same 72 hours: only the words change.
+  (b) C now applies to the sharp map too (it is marked unknown), so a gone sharp map costs two requests a build instead of main's
+  eight address forms on two servers. The data is the same: pfeg only passes those requests through to coastwatch.noaa.gov.
+  (c) A stall or refusal on coastwatch.noaa.gov no longer gets coastwatch.pfeg marked dead for the rest of the run. On main the
+  ACSPO request passed through pfeg met the same stall or refusal, pfeg was written to the run's skip file, and then skipped for
+  MUR, Aqua and the buoys (straight to upwell), for GOES (no other server: no new GOES day that run), and by currents.py and
+  now.py. This branch asks pfeg as usual, so it can only get the same data or newer; a pfeg that is really down is found on
+  its own first request, as main finds any server.
 - C. A dataset NOAA said it does not recognize (in/status.json's `unknownSince`) costs one info-page request per build instead of
   every address form. Its data is asked in the same build as soon as the info page knows it again, and asked anyway when the
   info page is slow or errors. A server already skipped this run (it stalled or refused earlier) is not asked for the info page.

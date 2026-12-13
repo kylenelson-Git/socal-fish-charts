@@ -521,5 +521,24 @@ left = [w for w in ('seed_dead', 'backing_off', 'run_skip', 'SEEDED', 'PAUSE_S',
 check('8b. ... and the code none of their names', not left, left)
 check('8c. daily.yml: no SFC_POLITE switch, no rest or listing files to clean', 'SFC_POLITE:' not in yml and 'backoff' not in yml and 'sfc-newest' not in yml)
 
+# ---- 10. what B changes for a user (README, "Consequences of B"): coastwatch.noaa.gov stops recognizing ACSPO L3S for two days.
+# Both sides keep the same last good copy (72 h); only the heads-up wording differs: main never marks the map unknown, because
+# pfeg's info page still knows the dataset; this branch, asking only the server that hosts it, does.
+import heads
+hd = {}
+for nm, mod in (('main', fetch_main), ('branch', fetch)):
+    sd = Side('h10-' + nm, mod); t10 = dt.datetime(2026, 12, 27, 1, 0, tzinfo=dt.timezone.utc); servers_at(t10, outage=False); sd.build(t10)
+    for k, hrs in enumerate((1, 2, 40)):
+        at = t10 + dt.timedelta(hours=hrs); servers_at(t10, outage=False); GONE.add((CW, L3S))
+        rep_, have_, calls_, _, _ = sd.build(at); heads.NOW = at
+        st_ = json.load(open(os.path.join(sd.work, 'in', 'status.json')))
+        hd[(nm, hrs)] = (heads.lines(rep_, st_, False)[0][:1], have_['m_l3s'], len([u for u in data_urls(calls_) + info_urls(calls_) if L3S in u]))
+check('10a. (a) the same copy on both sides every build (data never older)', all(hd[('main', h)][1] == hd[('branch', h)][1] for h in (1, 2, 40)), hd)
+check('10b. ... main says the map "didn\'t download this time"; this branch "NOAA\'s servers aren\'t listing", then after 36 h "retired or renamed"',
+      all('didn’t download this time' in hd[('main', h)][0][0] for h in (1, 2, 40)) and 'aren’t listing' in hd[('branch', 2)][0][0]
+      and 'retired or renamed' in hd[('branch', 40)][0][0], {k: v[0] for k, v in hd.items()})
+check('10c. (b) C now applies to the sharp map: after the first build, fewer requests for it than main\'s address forms on both servers',
+      hd[('branch', 2)][2] < hd[('main', 2)][2] and hd[('main', 2)][2] >= 8, {k: v[2] for k, v in hd.items()})
+
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)
