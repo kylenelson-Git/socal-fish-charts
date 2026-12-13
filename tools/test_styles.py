@@ -292,6 +292,16 @@ async def main():
         check("nv: the_old_boxes_in_open_cards_go_through_the_red_filter_and_show_no_blue_or_green", "url" in filt and px["bad"] == 0, [filt, px])
         await tap(pg, '#hpage [data-pt=trip]', 700); px = await pixels("trip")
         check("nv: the_trip_plan_page_shows_no_blue_or_green", px["bad"] == 0, px)
+        # a group's or a friend's chat (#crewCard, v0.32 Friends) opened from a page or Home: it shows over the map's sheet, so the map's
+        # red overlay and theme color are the ones in force there, never Home's (the card is drawn in app.css's colors)
+        for frm in ("plan", "home"):
+            if frm == "home": await tap(pg, '#hbar [data-bar=home]', 600)
+            await pg.evaluate("(() => { const c = document.querySelector('#crewCard'); c.innerHTML = '<p>test</p>'; c.hidden = false; })()"); await pg.wait_for_timeout(600)
+            r = await pg.evaluate("[document.body.dataset.sec, getComputedStyle(document.querySelector('#nightRed')).display, document.querySelector('meta[name=theme-color]').content, document.querySelector('#home').hidden, !document.querySelector('#hpage') || document.querySelector('#hpage').hidden]")
+            check(f"nv: a_chat_card_opened_from_{frm}_shows_with_the_maps_red_overlay_and_theme_color", r == ["groups", "block", "#000000", True, True], r)
+            await pg.evaluate("document.querySelector('#crewCard').hidden = true"); await pg.wait_for_timeout(300)
+            await tap(pg, '#brandHome', 500)
+            if frm == "plan": await tap(pg, '#tiles [data-go=plan]', 700)
         await tap(pg, '#hbar [data-bar=map]', 700)
         check("nv: on_the_map_the_red_overlay_is_exactly_as_before", await pg.evaluate("getComputedStyle(document.querySelector('#nightRed')).display") == "block")
         check("no_page_errors_nv", not errs, errs); await ctx.close()
