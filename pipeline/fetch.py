@@ -189,15 +189,15 @@ def settle(name, report, status):
 def get(name, urls, report, known_gone=False):
     """Downloads feed `name` from the first of `urls` that works. known_gone (Dec 13, 2026): NOAA said in an earlier build that it
     doesn't recognize the dataset (status unknownSince). Then its info page is asked first, once per dataset and server this run
-    (dataset_known), and an address is skipped only when that page answers 404; a page that is slow or errors means "ask", and a
-    server already skipped this run is skipped as before, without asking its info page."""
+    (dataset_known). Where that page answers 404, only the first data address on that server is asked (its info page and its data
+    can disagree: NOAA's server has listed a dataset late while serving it), not every address form; a page that is slow or
+    errors means "ask every form"; a server already skipped this run is skipped as before, without asking its info page."""
     if known_gone:
-        urls = list(urls)
-        keep = [u for u in urls if urllib.parse.urlsplit(u).hostname in dead_hosts() or dataset_known(u) is not False]
-        if not keep:
-            report[name] = {"ok": False, "unknown": True, "errors": [{"url": urls[0] if urls else "", "check": "NOAA still does not "
-                            "recognize the dataset (its info page answered 404), so its data addresses were not asked this run"}]}
-            print(f"FAIL {name} (NOAA still does not recognize the dataset: its info page answered 404)"); return False
+        urls, keep, firsts = list(urls), [], set()
+        for u in urls:
+            h = urllib.parse.urlsplit(u).hostname
+            if h in dead_hosts() or dataset_known(u) is not False: keep.append(u)
+            elif h not in firsts: firsts.add(h); keep.append(u)   # the info page says gone: its first data address only
         urls = keep
     tmp = f"in/.{name}.part"; errs = []; t0 = dt.datetime.now().timestamp()
     for u in urls:

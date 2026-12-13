@@ -365,16 +365,19 @@ by `tools/test_polite_fetch.py` with fake servers, no network):
   heads-up says "NOAA's servers aren't listing the sharp satellite temperature map right now (since ...)", and after 36 hours
   "It may have been retired or renamed, and the chart will need an update to follow it." The chart uses the same last good copy
   on both sides, for the same 72 hours: only the words change.
-  (b) C now applies to the sharp map too (it is marked unknown), so a gone sharp map costs two requests a build instead of main's
-  eight address forms on two servers. The data is the same: pfeg only passes those requests through to coastwatch.noaa.gov.
+  (b) C now applies to the sharp map too (it is marked unknown), so a gone sharp map costs two requests a build (its info page and
+  its first data address) instead of main's eight address forms on two servers (and their info pages). The data is the same: pfeg only passes those requests through to coastwatch.noaa.gov.
   (c) A stall or refusal on coastwatch.noaa.gov no longer gets coastwatch.pfeg marked dead for the rest of the run. On main the
   ACSPO request passed through pfeg met the same stall or refusal, pfeg was written to the run's skip file, and then skipped for
   MUR, Aqua and the buoys (straight to upwell), for GOES (no other server: no new GOES day that run), and by currents.py and
   now.py. This branch asks pfeg as usual, so it can only get the same data or newer; a pfeg that is really down is found on
   its own first request, as main finds any server.
-- C. A dataset NOAA said it does not recognize (in/status.json's `unknownSince`) costs one info-page request per build instead of
-  every address form. Its data is asked in the same build as soon as the info page knows it again, and asked anyway when the
-  info page is slow or errors. A server already skipped this run (it stalled or refused earlier) is not asked for the info page.
+- C. A dataset NOAA said it does not recognize (in/status.json's `unknownSince`) costs, per build, its info-page request and only
+  the first data address of each feed that uses it, instead of every address form (4 per feed on main, per server). The first
+  address is still asked because the info page and the data can disagree (NOAA's server has left datasets out of its listing
+  while serving them): if the data answers, it is downloaded that build. When the info page knows the dataset again, or is slow
+  or errors, every address form is asked, as on main. A server already skipped this run (it stalled or refused earlier) is not
+  asked for the info page.
 - D. Every request is counted, per host and per script. After the last NOAA script the build prints
   `NOAA requests this build: host n, ...` and the count by script, and a `::warning::` line for each host over its per-build
   budget (`polite.BUDGET_BUILD`). A budget only warns: nothing is ever skipped because of it.
@@ -438,7 +441,7 @@ published chart.
 
 | Requests in that day | main | this branch (default) |
 |---|---|---|
-| coastwatch.noaa.gov, fetch.py, Dec 13 outage day | 629 | 197 |
+| coastwatch.noaa.gov, fetch.py, Dec 13 outage day | 629 | 377 |
 | coastwatch.pfeg.noaa.gov, fetch.py, Dec 13 outage day | 592 | 111 |
 
 The biggest load is the CO-OPS model server (72 requests a build while WCOFS runs 4 times a day); the lighter route for WCOFS

@@ -4,7 +4,7 @@ The target (README, "NOAA requests: the contract"): with DEFAULT settings the bu
 downloads it, with only these differences:
   A. every request to NOAA, the Weather Service and NASA carries polite.UA (support@saltwaterdashboard.com)
   B. each dataset is asked only on the server that hosts it
-  C. a dataset NOAA said it does not recognize costs one info-page request per build; asked again the build the page knows it
+  C. a dataset NOAA said it does not recognize costs its info page and the first data address per feed; all forms when it is back
   D. requests are counted per host and per script; a ::warning:: over a host's per-build budget; nothing is skipped for it
   E. the NDBC buoy fallback keeps main's pace (6 at a time, 90 s a file) and gains an overall limit before the script's own
 Section 1 runs main's fetch.py (tools/fixtures/noaa/main-fetch-a361f4f.py, the code this branch started from) and this
@@ -53,6 +53,7 @@ EXTRA_ROWS = {}        # dataset id -> extra rows of its newest day (a re-post u
 MODE = {}              # host -> '503' (refuses everything), 'stall' (no byte in time), or absent (healthy)
 GONE = set()           # dataset ids (everywhere) or (host, dataset id) NOAA no longer recognizes: data and info page 404
 INFO_SLOW = set()      # dataset ids whose info page doesn't answer in time
+INFO_404 = set()       # dataset ids whose info page answers 404 while the data addresses work (NOAA's server inconsistent)
 CALLS = []             # (side, host, url, args) of every request
 SIDE = ['branch']
 
@@ -87,7 +88,7 @@ def fake_run(args, **kw):
         return done(args, 28, '000' if info else '', 'curl: (28) Operation timed out after 150000 milliseconds with 0 bytes received')
     if MODE.get(host) == '503': return done(args, 0, '503') if info else done(args, 22, '', 'curl: (22) The requested URL returned error: 503')
     gone = ds in GONE or (host, ds) in GONE
-    if info: return done(args, 0, '404' if gone or ds not in LISTED.get(host, ()) else '200')
+    if info: return done(args, 0, '404' if gone or ds in INFO_404 or ds not in LISTED.get(host, ()) else '200')
     out = args[args.index('-o') + 1]
     if gone:   # coastwatch.noaa.gov's 404 page, no reason given: the info page settles it
         open(out, 'w').write('<!DOCTYPE html><html><body>Not Found</body></html>')
@@ -164,7 +165,7 @@ POSTS = {L3S: 14, AQ: 15, MUR: 13, S3A: 20, S3B: 20, N20: 21, N21: 21}   # the h
 def servers_at(t, outage=True):
     """The fake servers at time t. Each daily map's newest day is re-posted every hour after it first appears, one more row each
     time (NOAA adding passes under the same date), so a copy kept one build too long is seen as older (fewer rows)."""
-    MODE.clear(); GONE.clear(); INFO_SLOW.clear(); EXTRA_ROWS.clear()
+    MODE.clear(); GONE.clear(); INFO_SLOW.clear(); INFO_404.clear(); EXTRA_ROWS.clear()
     for ds, h in POSTS.items():
         NEWEST[ds] = (dt.datetime.combine(t.date() - dt.timedelta(days=1 if t.hour >= h else 2), dt.time())
                       + dt.timedelta(hours={L3S: 12, AQ: 12, MUR: 9}.get(ds, 18))).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -248,13 +249,20 @@ r2, h2, c2, _, _ = one(c_side, t2 + dt.timedelta(hours=2), gone={S3B})
 s3b = lambda calls: [u for u in data_urls(calls) + info_urls(calls) if S3B in u]
 check('2a. the build that finds the dataset gone asks its address forms (as main) and keeps its last good copy',
       len(s3b(c1)) >= 5 and r1['m_S3B'].get('stale') and r1['m_S3B'].get('unknown'), (len(s3b(c1)), r1['m_S3B']))
-check('2b. every build after: ONE info page for the dataset (both feeds that use it), no data address; the copy stands',
-      s3b(c2) == [u for u in info_urls(c2) if S3B in u] and len(s3b(c2)) == 1 and r2['m_S3B'].get('stale') and r2['olci_S3B'].get('stale'), s3b(c2))
+first_of = lambda name: next(fetch.grid_urls(*next(g for g in fetch.GRID if g[0] == name)[1:]))
+check('2b. every build after: ONE info page for the dataset (both feeds that use it) and only the FIRST data address of each feed; the copy stands',
+      len([u for u in info_urls(c2) if S3B in u]) == 1 and [u for u in data_urls(c2) if S3B in u] == [first_of('m_S3B'), first_of('olci_S3B')]
+      and r2['m_S3B'].get('stale') and r2['olci_S3B'].get('stale') and r2['m_S3B'].get('unknown'), s3b(c2))
 r3, h3, c3, _, _ = one(c_side, t2 + dt.timedelta(hours=3), gone={S3B}, slow={S3B})
 check('2c. its info page slow or erroring: the data addresses are asked anyway', len([u for u in data_urls(c3) if S3B in u]) >= 4, s3b(c3))
 r4, h4, c4, _, _ = one(c_side, t2 + dt.timedelta(hours=4), gone={S3B}, mode={CW: 'stall'})
 check('2d. its server already skipped this run (a stall earlier): no info page is asked (third review, item 3)',
       not info_urls(c4) and r4['m_S3B'].get('stale'), info_urls(c4))
+r45, h45, c45, _, _ = one(c_side, t2 + dt.timedelta(hours=4, minutes=30), gone={S3B})
+INFO_404.add(S3B); servers_at(t2 + dt.timedelta(hours=4, minutes=40), outage=False); INFO_404.add(S3B)
+r46, h46, c46, _, _ = c_side.build(t2 + dt.timedelta(hours=4, minutes=40))
+check('2f. the info page still answering 404 while the data is back (NOAA\'s server inconsistent): the data is downloaded that build',
+      r46['m_S3B']['ok'] and not r46['m_S3B'].get('stale') and h46['m_S3B'][0] == NEWEST[S3B] and r46['olci_S3B']['ok'], (r46['m_S3B'], s3b(c46)))
 r5, h5, c5, _, _ = one(c_side, t2 + dt.timedelta(hours=5))
 check('2e. the build the info page knows it again, its data is downloaded in that same build',
       r5['m_S3B']['ok'] and not r5['m_S3B'].get('stale') and h5['m_S3B'][0] == NEWEST[S3B], (r5['m_S3B'], h5['m_S3B']))
