@@ -533,20 +533,13 @@ def goes_day(cold):
             with contextlib.redirect_stdout(io.StringIO()): GOES_FETCH_DAYS(now=at + dt.timedelta(hours=k, minutes=extra), folder=d, getter=getter)
     return n
 goes_cold, goes_dayn = goes_day(True), goes_day(False)
-BUILDS = 28   # 24 hourly builds and 4 reruns, as in section 7
 per_build = Counter(per_host(c1)) + goes_cold
 for sc, c in REAL_BY.items():
     if sc != 'fetch.py': per_build += c
-per_day = Counter(tot) + goes_dayn
-for c in WARM.values():
-    for h, k in c.items(): per_day[h] += k * BUILDS
 print('     per build, cold cache (fetch.py first build + GOES cold + the real build\'s other scripts):', dict(sorted(per_build.items())))
-print('     per day, warm (fetch.py simulated day + GOES simulated day + 28 x each other script):', dict(sorted(per_day.items())))
 print('     forecast_currents.py per build: cold', dict(cold1 + cold1 + other_fc), 'warm', dict(WARM['forecast_currents.py']), '; goes.py: cold build', dict(goes_cold), 'day', dict(goes_dayn))
 check('every host: a cold build at or under polite.BUDGET_BUILD', all(per_build[h] <= polite.BUDGET_BUILD.get(h, 0) for h in per_build),
       {h: (per_build[h], polite.BUDGET_BUILD.get(h)) for h in per_build if per_build[h] > polite.BUDGET_BUILD.get(h, 0)})
-check('every host: a day of every script at or under polite.BUDGET_DAY', all(per_day[h] <= polite.BUDGET_DAY.get(h, 0) for h in per_day),
-      {h: (per_day[h], polite.BUDGET_DAY.get(h)) for h in per_day if per_day[h] > polite.BUDGET_DAY.get(h, 0)})
 
 # ---- 19. second review, item 1: wind.py can never end up with less of the grid than main. The Weather Service gets main's
 # 4 at a time and main's 120-second timeout and retries (polite counts and labels the requests, nothing else). Each case runs the
@@ -630,6 +623,67 @@ check('end() prints a ::warning:: when a build asks a host more than its BUDGET_
 open(polite.LOG, 'w').close(); polite.note(polite.CW, True); out = io.StringIO()
 with contextlib.redirect_stdout(out): polite.end(os.path.join(TMP, 'end-state.json'))
 check('... and none when it is within', '::warning::' not in out.getvalue(), out.getvalue())
+
+# ---- 22. second review, items 5 and 6: builds per day COUNTED from the Actions history, and each script's requests DERIVED from
+# its own feed table (grids, files, servers), independently of the budgets and the log, then compared with the real build's log
+RUNS = json.load(open(os.path.join(FIX, 'actions-runs-daily-2026-12-05to13.json')))
+P_ = lambda x: dt.datetime.fromisoformat(x.replace('Z', '+00:00'))
+END = dt.datetime(2026, 12, 13, 8, 30, tzinfo=dt.timezone.utc); DAYS = 7
+starts = sorted(P_(r['bstart']) for r in RUNS if r['build'] in ('success', 'failure') and r['bstart'] and P_(r['bstart']) >= END - dt.timedelta(days=DAYS))
+BPD = len(starts) / DAYS
+by_event = Counter(r['event'] for r in RUNS if r['build'] in ('success', 'failure') and r['bstart'] and P_(r['bstart']) >= END - dt.timedelta(days=DAYS))
+print(f'     builds that ran, {DAYS} days to Dec 13 08:30Z: {len(starts)} = {BPD:.1f} a day, by event {dict(by_event)}')
+check('the counted builds per day is what polite.py states', abs(BPD - polite.BUILDS_PER_DAY) < 0.05, (BPD, polite.BUILDS_PER_DAY))
+import math, model_depth as _md
+grid_n = lambda ny, nx: math.ceil(ny * nx / wind.CHUNK)
+NDFD_, DODS_, COOPS_, NHC_ = polite.NDFD, polite.NDBC_DODS, polite.COOPS, polite.NHC
+rec_chunks = math.ceil((fc.KEEP_DAYS * 24 + 1) / 96)   # forecast_currents.py reads its record in 4-day (96-hour) pieces
+DERIVED_COLD = {   # one build, every server answering, the first ERDDAP server freshest (as in the real build)
+    'wind.py': {NDFD_: grid_n(wind.NY, wind.NX) + grid_n(wind.FAR[3], wind.FAR[4])},   # 100 points a request
+    'model_currents.py': {COOPS_: 1 + 4 + 3 + 9},          # newest-run check, 4 grid variables, 3 now-hours, 9 day files (every 3 h)
+    'model_depth.py': {COOPS_: 1 + len(_md.DEPTHS) * 2 * (1 + 8)},   # newest-run check; u and v at each depth, for 1 now and 8 day files
+    'currents.py': {polite.PFEG: 2 * len(currents.GRIDS), polite.UPWELL: len(currents.GRIDS), DODS_: 2 * len(currents.GRIDS)},   # per grid: newest hour on each server (THREDDS: its axes, 2), then the grid from the freshest
+    'forecast_currents.py': {polite.PFEG: len(fc.GRIDS) * (1 + rec_chunks) + 1, DODS_: 2 * len(fc.GRIDS)},   # per grid: newest hour, the 48-day record cold; + the buoys
+    'now.py': {polite.PFEG: 1}, 'baja.py': {polite.PFEG: 1}, 'storms.py': {NHC_: 1},
+}
+DERIVED_WARM = dict(DERIVED_COLD, **{'forecast_currents.py': {polite.PFEG: len(fc.GRIDS) * 2 + 1, DODS_: 2 * len(fc.GRIDS)}})   # warm: one 96-hour piece per grid
+check('the real build\'s log matches each script\'s derived count exactly', all(Counter(DERIVED_COLD[sc]) == REAL_BY[sc] for sc in DERIVED_COLD),
+      {sc: (DERIVED_COLD[sc], dict(REAL_BY.get(sc, {}))) for sc in DERIVED_COLD if Counter(DERIVED_COLD[sc]) != REAL_BY.get(sc)})
+check('... and the warm forecast_currents.py count from its record() simulation matches the derivation', WARM['forecast_currents.py'] == Counter(DERIVED_WARM['forecast_currents.py']),
+      (dict(WARM['forecast_currents.py']), DERIVED_WARM['forecast_currents.py']))
+# fetch.py: the real build times of those 7 days replayed through the simulated servers (each daily map posts once a day)
+reset_hosts(); shift = dt.timedelta(days=30); day_tot = Counter(); posted = None
+for st_ in starts:
+    at = st_ + shift
+    if (at - dt.timedelta(hours=14)).date() != posted:   # a new day for every daily product at 14:00Z
+        posted = (at - dt.timedelta(hours=14)).date(); d = dt.datetime.combine(posted, dt.time(), dt.timezone.utc)
+        for ds in ('noaacwLEOACSPOSSTL3SnrtCDaily', 'erdMWchla1day'): NEWEST[ds] = (d + dt.timedelta(hours=12)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        NEWEST['jplMURSST41'] = (d + dt.timedelta(hours=9)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        for ds in ('noaacwS3AOLCIchlaSectorDIDaily', 'noaacwS3BOLCIchlaSectorDIDaily', 'noaacwN20VIIRSchlaSectorUSDaily', 'noaacwN21VIIRSchlaSectorUSDaily'):
+            NEWEST[ds] = (d + dt.timedelta(hours=18)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    NEWEST['cwwcNDBCMet'] = at.strftime('%Y-%m-%dT%H:%M:%SZ')
+    _, cr, _, _ = build(at, took=15); day_tot += per_host(cr)
+fetch_day = {h: n / DAYS for h, n in day_tot.items()}
+# fetch.py's own bound from its feed table: per host and day, one look per build, plus per feed the new day and the refreshes
+bound = Counter()
+for nm, f in polite.FEEDS.items():
+    h = f['hosts'][0]
+    bound[h] += BPD if f['refresh'] is None else min(BPD, 1 + 1440 / f['refresh'])
+for h in (polite.CW, polite.PFEG): bound[h] += BPD
+check('fetch.py, the real build times replayed: per day within its feed table\'s bound (a look a build, a new day and the refreshes per feed)',
+      all(fetch_day[h] <= bound[h] for h in fetch_day), (fetch_day, dict(bound)))
+before_fetch = {polite.CW: 7, polite.PFEG: 3}   # a361f4f's fetch.py, every build (counted by simulating that code: README)
+after_day, before_day = Counter(), Counter()
+for h, v in fetch_day.items(): after_day[h] += v
+for h, v in before_fetch.items(): before_day[h] += v * BPD
+for sc, c in DERIVED_WARM.items():
+    for h, k in c.items(): after_day[h] += k * BPD; before_day[h] += k * BPD   # the same builds per day on both sides
+after_day[polite.PFEG] += goes_dayn[polite.PFEG]; before_day[polite.PFEG] += goes_dayn[polite.PFEG]
+print('     per day at', f'{BPD:.1f}', 'builds: before', {h: round(v) for h, v in sorted(before_day.items())}, 'after', {h: round(v) for h, v in sorted(after_day.items())})
+check('every host: a day at the counted builds per day within polite.BUDGET_DAY', all(after_day[h] <= polite.BUDGET_DAY.get(h, 0) for h in after_day),
+      {h: (round(after_day[h]), polite.BUDGET_DAY.get(h)) for h in after_day if after_day[h] > polite.BUDGET_DAY.get(h, 0)})
+check('... and no host is asked more than before this branch', all(after_day[h] <= before_day[h] + 1e-9 for h in after_day),
+      {h: (round(after_day[h]), round(before_day[h])) for h in after_day if after_day[h] > before_day[h]})
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

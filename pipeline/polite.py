@@ -44,15 +44,21 @@ FEEDS = {
     "v_AQ":     {"ds": "erdMWchla1day",                   "hosts": [PFEG, UPWELL], "every": 40, "refresh": 360},
     "m_buoy":   {"ds": "cwwcNDBCMet",                     "hosts": [PFEG, UPWELL], "every": 40, "refresh": None},
 }
-# Requests per host, counted (tools/test_polite_fetch.py sections 7 and 18): every script of the hourly build, from the one real
-# local build of Dec 13, 2026 (tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log) and simulations of fetch.py, goes.py and
-# forecast_currents.py's record. BUDGET_BUILD: the most one healthy build may ask, a cold cache included (a first build reads
-# forecast_currents.py's 48 days of radar: 24 extra coastwatch.pfeg requests). BUDGET_DAY: a day of warm builds (24 hourly and 4
-# reruns), so it is NOT BUDGET_BUILD x 28. Counted Dec 13: a cold build cw 8, pfeg 45, upwell 2, NDFD 35, NDBC THREDDS 8, CO-OPS
-# OPeNDAP 72, NHC 1; a day cw 63, pfeg 376, upwell 56, NDFD 980, NDBC THREDDS 224, CO-OPS 2016, NHC 28. Budgets: those plus ~10%.
+# Requests per host (tools/test_polite_fetch.py sections 18 and 22): each script's count derived from its own feed table and
+# matched exactly against the one real local build of Dec 13, 2026 (tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log);
+# fetch.py's day from replaying the 7 days of real build times. BUDGET_BUILD: the most one healthy build may ask, a cold cache
+# included (a first build reads forecast_currents.py's 48 days of radar: 24 extra coastwatch.pfeg requests); end() warns when a
+# build goes over. BUDGET_DAY: the busiest day seen (37 builds) of warm builds; at the 7-day average of 23.3 builds a day the
+# count is cw 49, pfeg 306, upwell 47, NDFD 815, NDBC THREDDS 186, CO-OPS 1,677, NHC 23 (before this branch: cw 163, pfeg 334,
+# the others the same).
+# Builds per day, counted from the Actions history (tools/fixtures/noaa/actions-runs-daily-2026-12-05to13.json): 163 builds ran in
+# the 7 days to Dec 13 08:30Z (schedule 36, push 117, manual 5, after another workflow 5): 23.3 a day (busiest day: 37). The
+# phones' own calls (api.weather.gov, tidesandcurrents.noaa.gov and the chart tiles, from web/app.js) are not in any count here:
+# they grow with the number of users.
+BUILDS_PER_DAY = 23.3
 NDFD, NDBC_DODS, COOPS, NHC = "digital.weather.gov", "dods.ndbc.noaa.gov", "opendap.co-ops.nos.noaa.gov", "www.nhc.noaa.gov"
 BUDGET_BUILD = {CW: 9, PFEG: 50, UPWELL: 3, NDFD: 39, NDBC_DODS: 9, COOPS: 80, NHC: 2}
-BUDGET_DAY = {CW: 70, PFEG: 415, UPWELL: 62, NDFD: 1080, NDBC_DODS: 247, COOPS: 2220, NHC: 31}
+BUDGET_DAY = {CW: 80, PFEG: 490, UPWELL: 75, NDFD: 1300, NDBC_DODS: 300, COOPS: 2670, NHC: 37}
 
 now_utc = lambda: dt.datetime.now(dt.timezone.utc)
 enabled = lambda: os.environ.get("SFC_POLITE", "1") != "0"   # SFC_POLITE=0 (daily.yml env): no holds, rests or turns, as on main

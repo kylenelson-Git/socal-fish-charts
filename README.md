@@ -379,13 +379,16 @@ Builds run about hourly (a 10-minute timer, a build when the live data is over 4
 | Marine zones (weekly) | api.weather.gov | rarely changes | weekly | weekly | committed copy | committed copy | public domain |
 | Depth, charts, kelp (weekly or one-off) | gis.ngdc.noaa.gov, encdirect.noaa.gov | rarely changes | weekly or by hand | same, with the user agent | committed copy | committed copy | public domain |
 
-Requests per host, counted on Dec 13, 2026 (one real local build from this sandbox, 08:24-08:34Z, plus `tools/test_polite_fetch.py`'s
-simulations of fetch.py's day, GOES and the radar record; the numbers and budgets are in `pipeline/polite.py`): a day of warm
-builds asks coastwatch.noaa.gov 63, coastwatch.pfeg 376, upwell 56, digital.weather.gov 980, dods.ndbc.noaa.gov 224,
-opendap.co-ops.nos.noaa.gov 2,016 and www.nhc.noaa.gov 28. Before this branch fetch.py alone asked coastwatch.noaa.gov 7 and
-coastwatch.pfeg 3 times every build (counted by simulating its code at a361f4f), so 168 and 72 a day at 24 builds; in a healthy
-build the other scripts ask what they asked before (this branch changed their pace, user agent and skip rules, not their requests). The biggest remaining load is the CO-OPS model server (72 a build, every build, while WCOFS
-runs 4 times a day): a separate change.
+Requests per host per day, at the builds that really ran: 163 in the 7 days to Dec 13 08:30Z (36 scheduled, 117 pushes, 5
+manual, 5 after another workflow), 23.3 a day, from the Actions history. Each script's count per build is derived from its own
+feed table and matched exactly against one real local build (Dec 13, 08:24-08:34Z, from a sandbox); fetch.py's day comes from
+replaying those 7 days of build times (`tools/test_polite_fetch.py` sections 18 and 22; numbers in `pipeline/polite.py`). Before
+this branch / after: coastwatch.noaa.gov 163 / 49, coastwatch.pfeg 334 / 306; the same on both sides: upwell 47,
+digital.weather.gov 815, dods.ndbc.noaa.gov 186, opendap.co-ops.nos.noaa.gov 1,677, www.nhc.noaa.gov 23. ("Before" is
+a361f4f's fetch.py, 7 and 3 requests every build, counted by simulating that code; the other scripts ask the same in a healthy
+build.) The biggest load is the CO-OPS model server (72 a build while WCOFS runs 4 times a day): a separate change. Not in these
+counts: the phones' own calls (api.weather.gov, tidesandcurrents.noaa.gov and the chart tiles, from `web/app.js`), which grow
+with the number of users.
 
 The real build met an outage: at 08:12Z coastwatch.noaa.gov's dataset listing had none of fetch.py's five datasets, and at 08:24Z
 it answered 404 for ACSPO L3S and both Sentinel-3 datasets, their info pages too ("NOAA does not recognize the dataset"), while
