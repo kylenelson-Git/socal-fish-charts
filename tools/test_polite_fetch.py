@@ -321,6 +321,26 @@ noaa_scripts = sorted(f for f in os.listdir(os.path.join(ROOT, 'pipeline')) if f
                       and re.search(r'https://[a-z0-9.-]*(noaa\.gov|weather\.gov|nasa\.gov)', open(os.path.join(ROOT, 'pipeline', f)).read()))
 no_ua = [f for f in noaa_scripts if 'polite.install()' not in open(os.path.join(ROOT, 'pipeline', f)).read() and f not in ('fetch.py', 'goes.py')]
 check(f'4a. every one of the {len(noaa_scripts)} pipeline scripts that names a NOAA, NWS or NASA address installs polite', not no_ua, no_ua)
+wf = ''.join(open(os.path.join(ROOT, '.github', 'workflows', f)).read() for f in os.listdir(os.path.join(ROOT, '.github', 'workflows')))
+wf_tools = sorted(set(re.findall(r'python3 (tools/\w+\.py)', wf)))
+noaa_tools = [t for t in wf_tools if re.search(r'https://[a-z0-9.-]*(noaa\.gov|weather\.gov|nasa\.gov)', open(os.path.join(ROOT, t)).read())]
+check(f'4a2. every tools/ script a workflow runs that names a NOAA, NWS or NASA address installs polite ({", ".join(noaa_tools)})',
+      noaa_tools and all('polite.install()' in open(os.path.join(ROOT, t)).read() for t in noaa_tools), noaa_tools)
+prog = f"""
+import sys, time, json, urllib.request
+sys.path.insert(0, {os.path.join(ROOT, 'tools')!r}); seen = []
+def fake(req, data=None, timeout=None, *a, **k): seen.append([req.get_header('User-agent'), timeout]); raise OSError('test: no network')
+urllib.request.urlopen = fake; time.sleep = lambda s: None; sys.argv = ['spot_tops.py']
+import spot_tops
+try: spot_tops.grid(32.0, -118.0, 32.01, -117.99)
+except Exception: pass
+print(json.dumps(seen))
+"""
+pr = subprocess.run([sys.executable, '-c', prog], capture_output=True, text=True, timeout=60, env=dict(os.environ, SFC_REQ_LOG=os.path.join(TMP, 'spot.log')))
+try: sp_seen = json.loads(pr.stdout.strip().splitlines()[-1])
+except Exception: sp_seen = [pr.stdout[-300:], pr.stderr[-500:]]
+check('4a3. tools/spot_tops.py, run by itself: NOAA\'s depth survey is asked with polite.UA and its own 120 s timeout',
+      sp_seen and all(x == [polite.UA, 120] for x in sp_seen), sp_seen)
 fsrc = open(os.path.join(ROOT, 'pipeline', 'fetch.py')).read()
 check('4b. fetch.py: every curl call sends UA and is counted', fsrc.count('["curl"') == fsrc.count('["curl", "-A", UA') == 2 and fsrc.count('polite.note(') == 2)
 class Resp:
