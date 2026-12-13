@@ -138,6 +138,15 @@ async def main():
         ta = await page(known=twin); Pa, _ = await plan(ta); tb = await page(known=twin[::-1]); Pb2, _ = await plan(tb)
         check("on_a_tie_the_owners_order_decides", Pa and Pb2 and names(Pa, 'all')[:2] == ['Ground A', 'Ground B'] and names(Pb2, 'all')[:2] == ['Ground B', 'Ground A'], (names(Pa, 'all')[:2], names(Pb2, 'all')[:2]))
         check("and_the_lead_says_it_is_level", any('level with' in w for w in (lead(Pa) or {}).get('why', [])), lead(Pa))
+        # "level with X on water, run and forecast" only when the runs are level too (the pinned day at 25 nm said it of Aliso pipe, 4.6 nm, against Salt Creek, 2.4 nm)
+        lv = await page(land=None, water=None); bad = []
+        for rng_ in ('15', '25'):
+            Ql, _ = await plan(lv, 'Yellowtail', rng_)
+            for w in (lead(Ql) or {}).get('why', []):
+                m_ = re.search(r"level with (.+?) on water, run and forecast", w)
+                o_ = m_ and next((s for s in Ql['all'] if s['n'] == m_.group(1)), None)
+                if m_ and (not o_ or abs(o_['nm'] - lead(Ql)['nm']) >= .5): bad.append((rng_, lead(Ql)['n'], round(lead(Ql)['nm'], 1), m_.group(1), o_ and round(o_['nm'], 1)))
+        check("level_on_the_run_is_said_only_when_the_runs_are_level", not bad, bad)
         ko = await page(known=K5, patches=[sw('rankGrounds')]); Po, _ = await plan(ko)
         check("switch_off_the_owners_order_as_in_v0_32_1", Po and names(Po, 'all')[:5] == [g['n'] for g in K5] and not any('first of' in w for s in Po['all'] for w in s['why']), Po and names(Po, 'all')[:5])
 

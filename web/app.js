@@ -2993,7 +2993,8 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     if (a.rk.b > b.rk.b + .05) r.push('nearer a temperature break');
     if (a.rk.pen < b.rk.pen - .05) r.push('a calmer forecast');
     if (a.nm < b.nm - .5) r.push('a shorter run');
-    a.why.splice(a.why[1] && /^inside /.test(a.why[1]) ? 2 : 1, 0, r.length ? `first of ${k0.length} known grounds today: ${and2(r)} than ${b.n}` : `first of ${k0.length} known grounds today: level with ${b.n} on water, run and forecast`);
+    a.why.splice(a.why[1] && /^inside /.test(a.why[1]) ? 2 : 1, 0, r.length ? `first of ${k0.length} known grounds today: ${and2(r)} than ${b.n}` : Math.abs(a.nm - b.nm) < .5 && Math.abs(a.rk.w - b.rk.w) <= .02 && Math.abs(a.rk.pen - b.rk.pen) <= .05 && Math.abs(a.rk.b - b.rk.b) <= .05
+      ? `first of ${k0.length} known grounds today: level with ${b.n} on water, run and forecast` : `first of ${k0.length} known grounds today: about even with ${b.n} overall`);   // Dec 13 review: "level" only when each part is
   }
   return out;
 }
