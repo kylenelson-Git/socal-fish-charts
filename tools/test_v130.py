@@ -28,6 +28,26 @@ def check(name, ok, detail=""):
     if not ok: fails.append(name)
 STATE = {"mode": "gray", "cur": "off", "legMini": True, "port": 0, "places": False, "spots": False, "counts": False, "bait": False, "speed": 20}
 A, T = (33.40, -117.72), (33.43, -117.69)
+
+def news_versions(path=pathlib.Path(__file__).resolve().parent.parent / "web" / "app.js"):
+    """VERSION and the version of every NEWS entry, in order, read from app.js's source (each entry is ['x.y.z', [lines]])."""
+    import re
+    s = path.read_text(encoding="utf-8")
+    k = s.index("const NEWS = [") + len("const NEWS = "); depth, prev, vs = 0, "", []
+    while True:
+        c = s[k]
+        if c in "'\"`":   # a string: skip it; the first item of an entry (one level in, right after its "[") is the version
+            j = k + 1
+            while s[j] != c: j += 2 if s[j] == "\\" else 1
+            if depth == 2 and prev == "[": vs.append(s[k + 1:j])
+            k, prev = j + 1, c; continue
+        if c == "[": depth += 1
+        elif c == "]":
+            depth -= 1
+            if depth == 0: break
+        if not c.isspace(): prev = c
+        k += 1
+    return {"version": re.search(r"const VERSION = '([\d.]+)'", s).group(1), "news": vs}
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
 ANDROID = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -138,6 +158,9 @@ async def run():
         await pg.click("#setNews"); await pg.wait_for_timeout(300)
         nw = await pg.evaluate("({ set: document.querySelector('#setCard').hidden, news: !document.querySelector('#newsCard').hidden, n: document.querySelectorAll('#newsList li').length })")
         check("whats_new_on_request", nw["set"] and nw["news"] and nw["n"] >= 2, nw)
+        nv = news_versions(); vn = lambda v: tuple(int(x) for x in v.split("."))   # What's new lists each version once, newest first, the newest the app's own
+        check("whats_new_versions_once_newest_first_and_the_first_is_the_apps_version", nv["news"] and nv["news"][0] == nv["version"] and all(vn(a) > vn(b) for a, b in zip(nv["news"], nv["news"][1:])),
+              {"version": nv["version"], "first": nv["news"][:8], "out_of_order": [(a, b) for a, b in zip(nv["news"], nv["news"][1:]) if vn(a) <= vn(b)]})
         await pg.evaluate("navigator.canShare = () => true")   # a phone with a share menu: the backup card offers Save to Drive or Files
         await pg.click("#newsOk"); await pg.click("#btnSet"); await pg.wait_for_timeout(200); await pg.click("#setBackup"); await pg.wait_for_timeout(1500)
         check("backup_from_settings", await pg.evaluate("!document.querySelector('#bkCard').hidden && document.querySelector('#setCard').hidden"), "")
