@@ -284,6 +284,38 @@ async def main():
         check("storage_blocked_says_the_log_cant_be_read_on_this_phone", s["page"] and re.search(r"can.t read your catch log", m, re.I), m)
         await ctx.close()
 
+        # ---- 5b. a backup that's due: the reminder sits beside the Backup button, and its button starts a backup (Kyle's choice 3)
+        due_init = "localStorage.setItem('sfc.lastBackup', String(Date.now() - 40 * 86400000));"
+        ctx, pg, errs, _ = await page(extra=due_init)
+        await openlog(pg)
+        d = await pg.evaluate("(() => { const n = document.querySelector('#hlogDue'), b = document.querySelector('#hlogBkNow'), k = document.querySelector('#hlogBackup');"
+                              " if (!n || n.hidden || !b) return null; const r = n.getBoundingClientRect(), rk = k.getBoundingClientRect();"
+                              " return { txt: n.innerText, btn: b.innerText.trim(), top: r.top, under: r.top >= rk.bottom - 1 && r.top - rk.bottom < 80, vis: b.offsetParent !== null }; })()")
+        check("a_due_backup_shows_time_for_a_backup_with_its_age_right_under_the_backup_button",
+              d and re.search(r"Time for a backup", d["txt"]) and re.search(r"6 weeks ago", d["txt"]) and re.search(r"Back up now", d["btn"], re.I) and d["under"] and d["vis"], d)
+        await pg.screenshot(path=f"{OUT}/backup-due.png")
+        try:
+            async with pg.expect_download(timeout=8000) as dl: await pg.click('#hlogBkNow')
+            name = (await dl.value).suggested_filename
+        except Exception as e: name = f"no download: {str(e)[:80]}"
+        await pg.wait_for_timeout(600)
+        gone = await pg.evaluate("(n => !n || n.hidden)(document.querySelector('#hlogDue'))")
+        check("back_up_now_starts_the_backup_and_the_reminder_goes_once_it_is_saved", name.startswith("saltwater-dashboard-backup-") and gone, {"name": name, "gone": gone})
+        check("no_page_errors_due", not errs, errs)
+        await ctx.close()
+        ctx, pg, errs, _ = await page()
+        await openlog(pg)
+        nd = await pg.evaluate("(n => !n || n.hidden)(document.querySelector('#hlogDue'))")
+        check("a_recent_backup_shows_no_reminder", nd, nd)
+        await ctx.close()
+        # Mine stays one tap from the page, and reachable from the map (Home, Log book, My spots)
+        ctx, pg, errs, _ = await page(extra="localStorage.setItem('sfc.marks', JSON.stringify([{ name: 'Gull Rock', lat: 32.861, lon: -117.402, type: 'pin', t: '2026-10-01T15:00:00Z' }]));")
+        await pg.evaluate("document.querySelector('#hbar [data-bar=map]').click()"); await pg.wait_for_timeout(600)
+        await tap(pg, '#brandHome', 500); await openlog(pg); await tap(pg, '.hlogtabs [data-lt=spots]', 900)
+        mine = await pg.evaluate("(() => ({ panel: [...document.querySelectorAll('.panel')].filter(x => !x.hidden && x.offsetParent !== null).map(x => x.id), save: !!document.querySelector('#mineSave').offsetParent, add: !!document.querySelector('#mineAdd').offsetParent, txt: document.querySelector('#markList').innerText }))()")
+        check("from_the_map_home_log_book_my_spots_opens_mine_with_save_and_add_spots", mine["panel"] == ["p-marks"] and mine["save"] and mine["add"] and re.search(r"Gull Rock", mine["txt"]), mine)
+        await ctx.close()
+
         # ---- 6. hundreds: 500 catches over a season, measured
         big = []
         for i in range(500):
