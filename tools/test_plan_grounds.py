@@ -139,7 +139,9 @@ async def main():
         k5 = await page(known=K5)
         P5, t5 = await plan(k5, rng='15')
         check("all_five_in_range_rank_ahead_of_everything_else", P5 and [s.get('known') for s in P5['all'][:5]] == [True] * 5 and not any(s.get('known') for s in P5['all'][5:]), P5 and [(s['n'], s.get('known')) for s in P5['all'][:8]])
-        check("known_grounds_come_in_the_owners_own_order", P5 and names(P5, 'all')[:5] == [g['n'] for g in K5] and names(P5) == [g['n'] for g in K5[:3]], P5 and names(P5, 'all')[:5])
+        # v0.32.2: the grounds are ranked by the day (CFG.rankGrounds, tools/test_plan_followups.py); with that switch off they keep the owner's own order
+        k5o = await page(known=K5, patch=(r"rankGrounds:\s*(?:true|!0)", "rankGrounds:false")); P5o, _ = await plan(k5o, rng='15')
+        check("known_grounds_come_in_the_owners_own_order", P5o and names(P5o, 'all')[:5] == [g['n'] for g in K5] and names(P5o) == [g['n'] for g in K5[:3]], P5o and names(P5o, 'all')[:5])
         # 3a. never beyond the trip's range
         for rng, out in (('10', {'Box Canyon', 'Yellowtail Kelp'}), ('5', {'Box Canyon', 'Yellowtail Kelp', 'San Mateo Point'})):
             Pr, _ = await plan(k5, rng=rng)
@@ -186,9 +188,11 @@ async def main():
 
         # ---- 5. a temperature break as its own spot: the big bonus only with 5 or more of that fish in the counts
         brk = lambda Q: next((s for s in (Q or {}).get('all', []) if s.get('brk')), None)
-        nob = await page(known=K5); B0, _ = await plan(nob, fish='Bonito', rng='30'); Y0, _ = await plan(nob, rng='30')
-        few = await page(known=K5, land=with_fish(('Bonito', 3, 0), ('Yellowtail', 3, 1))); B4, _ = await plan(few, fish='Bonito', rng='30')
-        yes = await page(known=K5, land=with_fish(('Bonito', 8, 0), ('Yellowtail', 6, 2))); B1, _ = await plan(yes, fish='Bonito', rng='30'); Y1, _ = await plan(yes, rng='30')
+        # v0.32.2: with CFG.planBreaks on, the bonus counts by the break's strength (tools/test_plan_followups.py); these checks hold the v0.32.1 rule with it off
+        BOFF = (r"planBreaks:\s*(?:true|!0)", "planBreaks:false")
+        nob = await page(known=K5, patch=BOFF); B0, _ = await plan(nob, fish='Bonito', rng='30'); Y0, _ = await plan(nob, rng='30')
+        few = await page(known=K5, land=with_fish(('Bonito', 3, 0), ('Yellowtail', 3, 1)), patch=BOFF); B4, _ = await plan(few, fish='Bonito', rng='30')
+        yes = await page(known=K5, land=with_fish(('Bonito', 8, 0), ('Yellowtail', 6, 2)), patch=BOFF); B1, _ = await plan(yes, fish='Bonito', rng='30'); Y1, _ = await plan(yes, rng='30')
         b0, b4, b1, y0, y1 = brk(B0), brk(B4), brk(B1), brk(Y0), brk(Y1)
         check("there_is_a_temperature_break_in_range_to_test_with", all((b0, b4, b1, y0, y1)), [bool(x) for x in (b0, b4, b1, y0, y1)])
         if all((b0, b4, b1, y0, y1)):
