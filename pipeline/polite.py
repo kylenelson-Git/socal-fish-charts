@@ -30,9 +30,6 @@ NDFD, NDBC_DODS, COOPS, NHC = "digital.weather.gov", "dods.ndbc.noaa.gov", "open
 # of Dec 13, 2026 (tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log). A build that finds a dataset gone (the first build
 # of an outage asks every address form, as main does) can go over: that is what the warning is for.
 BUDGET_BUILD = {CW: 9, PFEG: 50, UPWELL: 3, NDFD: 39, NDBC_DODS: 9, COOPS: 80, NHC: 2}
-# Builds per day, counted from the Actions history (tools/fixtures/noaa/actions-runs-daily-2026-12-05to13.json): 163 builds ran
-# in the 7 days to Dec 13, 2026 08:30Z: 23.3 a day.
-BUILDS_PER_DAY = 23.3
 
 
 def is_provider(host):

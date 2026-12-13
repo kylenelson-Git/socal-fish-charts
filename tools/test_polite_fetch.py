@@ -436,7 +436,8 @@ MODE.clear()
 END = dt.datetime(2026, 12, 13, 8, 30, tzinfo=dt.timezone.utc); DAYS = 7
 starts = sorted(P_(r['bstart']) for r in RUNS if ran(r) and P_(r['bstart']) >= END - dt.timedelta(days=DAYS))
 BPD = len(starts) / DAYS
-check('7a. builds per day counted from the Actions history is what polite.py states (163 in 7 days)', len(starts) == 163 and abs(BPD - polite.BUILDS_PER_DAY) < 0.05, (len(starts), BPD))
+check('7a. builds per day counted from the Actions history is what the README states (163 in 7 days, 23.3 a day)',
+      len(starts) == 163 and f'{BPD:.1f} builds a day' in flat and f'({len(starts)} in the {DAYS} days' in flat, (len(starts), BPD))
 def replay(side, times, outage=False):
     tot = Counter(); shift = dt.timedelta(days=60)
     for st_ in times:
