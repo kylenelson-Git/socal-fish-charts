@@ -26,8 +26,9 @@ LOG = os.environ.get("SFC_REQ_LOG", "/tmp/sfc-requests.log")
 CW, PFEG, UPWELL = "coastwatch.noaa.gov", "coastwatch.pfeg.noaa.gov", "upwell.pfeg.noaa.gov"
 NDFD, NDBC_DODS, COOPS, NHC = "digital.weather.gov", "dods.ndbc.noaa.gov", "opendap.co-ops.nos.noaa.gov", "www.nhc.noaa.gov"
 # The most one healthy build asks each host, a cold cache included, plus about 10%: end() warns above it, nothing more.
-# Derived per script in tools/test_polite_fetch.py (section "requests per build") and matched against the one real local build
-# of Dec 13, 2026 (tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log). A build that finds a dataset gone (the first build
+# Derived per script in tools/test_polite_fetch.py (section 7) and matched against a local sandbox build of Dec 13, 2026 made with
+# an earlier version of this branch (tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log; its fetch.py lines are not used:
+# fetch.py's count comes from running its code against fake servers). A build that finds a dataset gone (the first build
 # of an outage asks every address form, as main does) can go over: that is what the warning is for.
 BUDGET_BUILD = {CW: 9, PFEG: 50, UPWELL: 3, NDFD: 39, NDBC_DODS: 9, COOPS: 80, NHC: 2}
 

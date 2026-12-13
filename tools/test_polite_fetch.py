@@ -515,7 +515,8 @@ MODE.clear()
 # ---- 7. the numbers: requests a day per host, main / this branch (default) / this branch with holds on. fetch.py COUNTED by
 # replaying the 163 real build times of the 7 days to Dec 13 08:30Z through each side's code (healthy servers; and the Dec 13
 # outage, 3 coastwatch.noaa.gov datasets gone, over the real builds of Dec 9). The other scripts DERIVED from their feed tables
-# and matched exactly against the one real build's log; their code is main's plus the user agent and the count, so the same
+# and matched exactly against tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log: a local sandbox build of Dec 13 08:24Z
+# made with an EARLIER version of this branch. Its fetch.py lines come from that removed version and are not used (7d2); their code is main's plus the user agent and the count, so the same
 # number is ASSUMED on both sides.
 END = dt.datetime(2026, 12, 13, 8, 30, tzinfo=dt.timezone.utc); DAYS = 7
 starts = sorted(P_(r['bstart']) for r in RUNS if ran(r) and P_(r['bstart']) >= END - dt.timedelta(days=DAYS))
@@ -552,7 +553,9 @@ DERIVED_COLD = {
 }
 DERIVED_WARM = dict(DERIVED_COLD, **{'forecast_currents.py': {PFEG: len(fc.GRIDS) * 2 + 1, polite.NDBC_DODS: 2 * len(fc.GRIDS)}})
 keep_log = polite.LOG; polite.LOG = os.path.join(FIX, 'build-requests-2026-12-13T0824Z.log'); REAL_BY = polite.summary()[3]; polite.LOG = keep_log
-check('7d. the one real build\'s log matches each script\'s derived count exactly', all(Counter(DERIVED_COLD[sc]) == REAL_BY[sc] for sc in DERIVED_COLD),
+check('7d2. the recorded build\'s fetch.py lines (an earlier, removed version) are left out of every count here',
+      'fetch.py' in REAL_BY and 'fetch.py' not in DERIVED_COLD and 'fetch.py' not in DERIVED_WARM)
+check('7d. the recorded sandbox build\'s log matches each other script\'s derived count exactly', all(Counter(DERIVED_COLD[sc]) == REAL_BY[sc] for sc in DERIVED_COLD),
       {sc: (DERIVED_COLD[sc], dict(REAL_BY.get(sc, {}))) for sc in DERIVED_COLD if Counter(DERIVED_COLD[sc]) != REAL_BY.get(sc)})
 def goes_day():   # goes.py through a day of builds with the polar map's days on hand (the same code on both sides)
     d = tempfile.mkdtemp(); n = Counter(); days = [f'2026-12-{k:02d}' for k in range(7, 13)]

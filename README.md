@@ -423,7 +423,10 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 Requests a day per host, at the 23.3 builds a day that really ran (163 in the 7 days to Dec 13 08:30Z, counted from the Actions
 history). fetch.py's share is COUNTED: those 163 real build times replayed through each side's own code against healthy fake
 servers. The other scripts' shares are DERIVED from their feed tables (grid sizes, files, servers), matched exactly against the
-one real local build of Dec 13 (`tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log`), and ASSUMED the same on both sides,
+one local build run from a sandbox (not GitHub) on Dec 13, 08:24-08:34Z, with an EARLIER version of this branch
+(`tools/fixtures/noaa/build-requests-2026-12-13T0824Z.log`; its 22 fetch.py lines come from that removed version, with its
+"anything new?" listing requests, and are not used; the other scripts asked what main's code asks, the request count not
+depending on that version), and ASSUMED the same on both sides,
 because their code is main's plus the user agent and the count; goes.py is simulated over Dec 12's build times. The phones' own
 calls (api.weather.gov, tidesandcurrents.noaa.gov, the chart tiles) are not counted: they grow with the number of users.
 
