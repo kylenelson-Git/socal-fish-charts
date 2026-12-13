@@ -41,8 +41,13 @@ FAR = (22.0, -118.75, 0.25, 41, 40)                          # Baja: 22-32 N (th
 LAST = "in/wind_last.json"                                    # the last good file, kept between runs (the actions cache)
 WAVES_LAST = "in/waves_last.json"                             # the last wave period/direction the model answered with (Dec 11, 2026)
 WAVES_KEEP_H = 12                                             # ... used when it doesn't answer, if under this many hours old
+# Time budget, one request at a time (polite.py): the main grid is 18 requests, Baja 17. CHUNK_S is one request's measured time
+# (README, "NOAA requests: the contract"); tools/test_polite_fetch.py checks that each grid fits its budget with one hung request
+# on top (REQ_TIMEOUT per wait for a byte plus polite.HOLD_MAX_S for the whole answer).
 BUDGET = float(os.environ.get("WIND_BUDGET", "190"))         # seconds for the NWS requests, main grid; Baja gets what's left of BUDGET_ALL
 BUDGET_ALL = float(os.environ.get("WIND_BUDGET_ALL", "330"))
+REQ_TIMEOUT = 20                                              # seconds per wait for a byte (was 120: one hung request held the host 2 min)
+CHUNK_S = 5.4                                                 # one request's time, measured Dec 13, 2026 (35 in 188 s)
 CHUNK = 100
 ELEMENTS = "wspd=wspd&wdir=wdir&wgust=wgust&waveh=waveh&pop12=pop12&wx=wx"
 HOURS = [3 * i for i in range(25)] + [72 + 6 * i for i in range(1, 9)]
@@ -56,7 +61,7 @@ def fetch(pts):
     err = None
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(urllib.request.Request(q, headers={"User-Agent": UA}), timeout=120) as r:
+            with urllib.request.urlopen(urllib.request.Request(q, headers={"User-Agent": UA}), timeout=REQ_TIMEOUT) as r:
                 x = r.read()
             if b"<dwml" not in x[:2000]: raise ValueError(x[:200].decode("utf-8", "replace"))
             return x
@@ -350,20 +355,29 @@ def grid_pts(lat0, lon0, res, ny, nx): return [(lat0 + res * j, lon0 + res * i) 
 
 
 def fetch_all(pts, ex, deadline):
-    """NDFD records for the points, asked in chunks of 100 at once (4 at a time). Chunks not back by the deadline count as missing."""
+    """(NDFD records for the points, [chunks with no answer]): asked in chunks of 100 points, one at a time on the host
+    (polite.py). Chunks that failed or weren't back by the deadline are listed as missing; their points stay None."""
     chunks = [pts[k:k + CHUNK] for k in range(0, len(pts), CHUNK)]
     futs = {ex.submit(lambda c: parse(fetch(c), c), c): n for n, c in enumerate(chunks)}
     done, late = wait(futs, timeout=max(1.0, deadline - time.time()))
-    recs = [None] * len(pts)
+    recs = [None] * len(pts); got = set()
     for fu in done:
         n = futs[fu]
         try: part = fu.result()
         except Exception as e:  # noqa: BLE001
             print(f"wind: chunk {n + 1} of {len(chunks)} failed ({str(e)[:120]})"); continue
-        recs[n * CHUNK:n * CHUNK + len(part)] = part
+        recs[n * CHUNK:n * CHUNK + len(part)] = part; got.add(n)
     for fu in late: fu.cancel()
     if late: print(f"wind: {len(late)} of {len(chunks)} requests still out at the deadline")
-    return recs
+    return recs, [n for n in range(len(chunks)) if n not in got]
+
+
+def gap_note(gaps):
+    """The words for wind.json's "note" when some requests got no answer: {"main": [missing, of], "far": [...]} -> str or None."""
+    parts = [f"{m} of {n} {'Baja ' if k == 'far' else ''}forecast requests" for k, (m, n) in gaps.items() if m]
+    if not parts: return None
+    return ("Wind: " + " and ".join(parts) + " got no answer from the National Weather Service this update, so parts of the map are"
+            " blank until the next one.")
 
 
 def pack(recs, frames, keys):
@@ -402,9 +416,9 @@ def main():
     frames = [t0 + h * H for h in HOURS]
     pts = grid_pts(LAT0, LON0, RES, NY, NX); fpts = grid_pts(*FAR)
     ex = ThreadPoolExecutor(4)
-    recs = fetch_all(pts, ex, t_start + BUDGET)
+    recs, miss = fetch_all(pts, ex, t_start + BUDGET)
     have = sum(1 for r in recs if r and r.get("s") and r["s"][0])
-    old = None
+    old = None; gaps = {"main": [len(miss), -(-len(pts) // CHUNK)]} if miss else {}
     if have < .7 * len(pts):
         print(f"wind: NWS forecast at only {have} of {len(pts)} points")
         old = last_good(now)
@@ -422,8 +436,9 @@ def main():
     far = None
     left = t_start + BUDGET_ALL - 70 - time.time()   # (70 s kept for the wave model and writing)
     if left > 40:
-        frecs = fetch_all(fpts, ex, time.time() + left); fhave = sum(1 for r in frecs if r and r.get("s") and r["s"][0])
+        frecs, fmiss = fetch_all(fpts, ex, time.time() + left); fhave = sum(1 for r in frecs if r and r.get("s") and r["s"][0])
         if fhave >= .5 * len(fpts):
+            if fmiss: gaps["far"] = [len(fmiss), -(-len(fpts) // CHUNK)]
             far = {"lat0": FAR[0], "lon0": FAR[1], "res": FAR[2], "ny": FAR[3], "nx": FAR[4], "t": [f.isoformat(timespec="seconds") for f in frames], **pack(frecs, frames, "sgdw")}
             print(f"wind, Baja: {fhave} of {len(fpts)} points")
         else: print(f"wind, Baja: forecast at only {fhave} of {len(fpts)} points")
@@ -471,7 +486,8 @@ def main():
     res = {"built": now.isoformat(timespec="seconds"), "src": "National Weather Service gridded forecast (NDFD)",
            **({"wsrc": wsrc, "wbuilt": wbuilt} if wsrc else {}), **({"up": up} if up else {}),
            "lat0": LAT0, "lon0": LON0, "res": RES, "nx": NX, "ny": NY, "t": [f.isoformat(timespec="seconds") for f in frames], **out,
-           **({"far": far} if far else {})}
+           **({"far": far} if far else {}), **({"gaps": gaps, "note": gap_note(gaps)} if gap_note(gaps) else {})}
+    if res.get("note"): print(f"::warning::wind: partial grid: {res['note']}")
     json.dump(res, open(OUT, "w"), separators=(",", ":"))
     os.makedirs("in", exist_ok=True); json.dump(res, open(LAST, "w"), separators=(",", ":"))
     sea = sum(c != "!" for c in out["w"][0]); top = max(ALPHA.index(c) for s_ in out["s"] for c in s_ if c != "!")

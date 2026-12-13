@@ -72,8 +72,10 @@ def fake_run(args, **kw):
     return subprocess.CompletedProcess(args, 0, '', '')
 
 class RawResp:
-    def __init__(self, body): self.body = body; self.headers = {}; self.status = 200
-    def read(self, *a): return self.body
+    def __init__(self, body): self.body = body; self.headers = {}; self.status = 200; self._done = False
+    def read(self, n=-1):
+        if self._done: return b''
+        self._done = True; return self.body
     def __enter__(self): return self
     def __exit__(self, *a): return False
 def fake_raw(req, timeout=None, *a, **k):
@@ -207,7 +209,9 @@ check('NDBC\'s buoy files are asked one at a time', 'ThreadPoolExecutor(1)' in s
 seen = {}
 class FakeResp:
     headers = {}
-    def read(self): return b'ok'
+    def read(self, n=-1):   # file-like: the body once, then b''
+        if getattr(self, '_done', False): return b''
+        self._done = True; return getattr(self, 'body', b'ok')
     def __enter__(self): return self
     def __exit__(self, *a): return False
 polite._orig_urlopen = None
@@ -350,6 +354,66 @@ answers.clear(); open(polite.DEAD_FILE, 'w').close()
 r = through_polite(busy_then_ok, lambda: call_twice(polite.PFEG))
 check('... while an ERDDAP host\'s 503 still skips it for the rest of the run (one request, not two)', len(answers) == 1
       and polite.PFEG in open(polite.DEAD_FILE).read(), (answers, r))
+
+# ---- 13. finding 4: wind.py's numbers agree, a hung request can't hold the Weather Service, a partial grid leaves a note
+readme = open(os.path.join(ROOT, 'README.md')).read()
+row = next((l for l in readme.splitlines() if l.startswith('| Wind and waves (NDFD)')), '')
+check('README\'s wind row names the budgets wind.py really has', f'{wind.BUDGET:.0f} s' in row and f'{wind.BUDGET_ALL:.0f} s' in row, (row, wind.BUDGET, wind.BUDGET_ALL))
+hang = wind.REQ_TIMEOUT + polite.HOLD_MAX_S['digital.weather.gov']   # the longest one hung request can hold the host
+main_n, far_n = -(-wind.NY * wind.NX // wind.CHUNK), -(-wind.FAR[3] * wind.FAR[4] // wind.CHUNK)
+check(f'the main grid ({main_n} requests at the measured {wind.CHUNK_S} s) fits its budget with one hung request',
+      main_n * wind.CHUNK_S + hang <= wind.BUDGET, (main_n * wind.CHUNK_S + hang, wind.BUDGET))
+check(f'both grids ({main_n + far_n} requests) fit the whole budget (less 70 s for the wave model) with one hung request',
+      (main_n + far_n) * wind.CHUNK_S + hang <= wind.BUDGET_ALL - 70, ((main_n + far_n) * wind.CHUNK_S + hang, wind.BUDGET_ALL - 70))
+check('the workflow\'s timeout for wind.py is above its whole budget', any(f'timeout {n} python3 wind.py' in open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read()
+      for n in range(int(wind.BUDGET_ALL) + 60, 1000)))
+class Drip:   # an answer that never finishes: a byte at a time, forever
+    headers = {}; status = 200
+    def read(self, n=-1): time.sleep(0.05); return b'x'
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+keep_hold = dict(polite.HOLD_MAX_S); polite.HOLD_MAX_S['digital.weather.gov'] = 0.4; open(polite.DEAD_FILE, 'w').close()
+t0 = time.monotonic(); err = None
+try: through_polite(lambda *a, **k: Drip(), lambda: urllib.request.urlopen('https://digital.weather.gov/x', timeout=5))
+except Exception as e: err = e
+held = time.monotonic() - t0; polite.HOLD_MAX_S.update(keep_hold)
+check('a request that drips forever gives up the Weather Service after HOLD_MAX_S (as a timeout)', isinstance(err, TimeoutError) and held < 1.5, (err, held))
+check('... and the lock is free again', not polite._locks['digital.weather.gov'].locked())
+# under the lock: chunks one at a time, the deadline ends the wait, the unanswered ones are counted
+def chunk_ok(c): time.sleep(0.25); return [{'s': ([0.0], [10.0])} for _ in c]
+keep_fetch, keep_parse = wind.fetch, wind.parse
+wind.parse = lambda x, c: x
+def locked_fetch(c):
+    with polite.turn('digital.weather.gov'): return chunk_ok(c)
+wind.fetch = locked_fetch; polite.MAX_ACTIVE.clear(); polite.PAUSE_S['digital.weather.gov'] = 0
+pts = [(33.0 + k * 0.001, -118.0) for k in range(wind.CHUNK * 8)]
+t0 = time.monotonic(); ex = ThreadPoolExecutor(4)
+with contextlib.redirect_stdout(io.StringIO()): recs, miss = wind.fetch_all(pts, ex, time.time() + 1.1)
+took = time.monotonic() - t0; ex.shutdown(wait=True, cancel_futures=True); wind.fetch, wind.parse = keep_fetch, keep_parse
+check('wind under the lock: one request at a time, the deadline ends the wait, the unanswered chunks are counted',
+      polite.MAX_ACTIVE['digital.weather.gov'] == 1 and took < 1.6 and 0 < len(miss) < 8 and all(recs[k * wind.CHUNK] is None for k in miss)
+      and all(recs[k * wind.CHUNK] for k in range(8) if k not in miss), (dict(polite.MAX_ACTIVE), took, miss))
+# a whole run of wind.py with 2 of the main grid's requests failing: wind.json carries a note the app can show
+WD = os.path.join(TMP, 'windrun'); os.makedirs(WD, exist_ok=True)
+prog = f"""
+import sys, os, time; sys.path.insert(0, {os.path.join(ROOT, 'pipeline')!r}); os.chdir({WD!r})
+import wind
+calls = []
+def fetch(c):
+    calls.append(1)
+    if len(calls) in (3, 7): raise OSError('HTTP Error 503: busy')
+    return c
+def parse(x, c): return [dict(s=([0.0, 4e9], [12.0, 12.0]), g=([0.0, 4e9], [15.0, 15.0]), d=([0.0, 4e9], [300.0, 300.0]), w=([0.0, 4e9], [4.0, 4.0])) for _ in c]
+wind.fetch, wind.parse, wind.ww3, wind.live_copy = fetch, parse, (lambda frames: None), (lambda: None)
+wind.time.sleep = lambda s: None
+wind.OUT = 'wind.json'; wind.main()
+"""
+pr = subprocess.run([sys.executable, '-c', prog], capture_output=True, text=True, timeout=120)
+try: wj = json.load(open(os.path.join(WD, 'wind.json')))
+except Exception as e: wj = {'error': str(e), 'out': pr.stdout[-600:] + pr.stderr[-600:]}
+check('a partial wind grid: wind.json says how many requests went unanswered, in words the app can show',
+      wj.get('gaps', {}).get('main') == [2, main_n] and 'note' in wj and '2 of' in wj['note'], {k: wj[k] for k in wj if k in ('gaps', 'note', 'error', 'out')})
+check('... and the build log has a warning line for it', '::warning::' in pr.stdout and 'partial' in pr.stdout, pr.stdout[-400:])
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

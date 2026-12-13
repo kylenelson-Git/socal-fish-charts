@@ -226,6 +226,9 @@ if __name__ == "__main__":
 # requests (https://erddap.github.io/docs/server-admin/additional-information). The other NOAA hosts publish no number, so they
 # get one at a time and PAUSE_S["*"]. Threads in one script may still run side by side; they wait their turn per host.
 PAUSE_S = {CW: 2.0, PFEG: 2.0, UPWELL: 2.0, "*": 0.5}
+# The longest one request may hold its host's turn while its answer trickles in (seconds; the socket timeout bounds each wait for
+# a byte on top). wind.py's 35 requests share one turn on the Weather Service, so one hung answer must not eat its budget.
+HOLD_MAX_S = {"digital.weather.gov": 40}
 _locks, _last, _guard = {}, {}, threading.Lock()
 ACTIVE = Counter(); MAX_ACTIVE = Counter()   # requests open at once per host (tools/test_polite_fetch.py reads the high-water mark)
 
@@ -240,6 +243,16 @@ def turn(host):
         try: yield
         finally:
             ACTIVE[host] -= 1; _last[host] = time.monotonic()
+
+def _read_all(raw, t_end, host=""):
+    """The whole answer; with t_end (time.monotonic()), a TimeoutError once it passes, so a trickling answer frees the host."""
+    if t_end is None: return raw.read()
+    parts = []
+    while True:
+        if time.monotonic() > t_end: raise TimeoutError(f"{host}: no whole answer within {HOLD_MAX_S.get(host)} s")
+        b = raw.read(65536)
+        if not b: return b"".join(parts)
+        parts.append(b)
 
 class _Body(io.BytesIO):
     """A finished answer: the body already read (so the host is free again), with the response's status and headers."""
@@ -272,7 +285,8 @@ def install():
         req.add_header("User-Agent", UA)
         try:
             with turn(host):
-                with _orig_urlopen(req, data, timeout, *a, **kw) as raw: r = _Body(raw, raw.read())
+                limit = HOLD_MAX_S.get(host); t_end = time.monotonic() + limit if limit else None
+                with _orig_urlopen(req, data, timeout, *a, **kw) as raw: r = _Body(raw, _read_all(raw, t_end, host))
         except Exception as e:
             code = getattr(e, "code", None)
             note(host, False, f"{type(e).__name__}: {e}", refused=refusal(code))
