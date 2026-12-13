@@ -118,7 +118,7 @@ async def run():
             await pg.evaluate("sfcT.map.fire('click', { latlng: L.latLng(32.75, -117.40) }); 0"); await pg.wait_for_timeout(2000)
         if await pg.is_visible("#rdMore"): await pg.click("#rdMore")
         tell = await pg.evaluate("(document.querySelector('#crewIt') || {}).textContent || ''")
-        check("tell_my_group", "Tell my group" in tell, tell)
+        check("tell_my_group", "Tell friends or groups" in tell, tell)   # (named "Tell my group" until v0.30, when friends came)
         check("no_page_errors", not errs, errs[:3])
         await b.close()
 

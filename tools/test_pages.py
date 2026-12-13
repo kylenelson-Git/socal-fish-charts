@@ -26,6 +26,8 @@ def seed(**kv): return "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(jso
 ONE = seed(crews=[group(G1, "The boat")], crewChat={G1: CHAT1}, crewMe="Kyle")
 ON = r"(?:true|!0)"   # the switches as served, plain or minified
 ALL_OFF = (r"pages:\s*\{[^}]*\}", "pages:{frame:false,plan:false,trip:false}")
+# v0.32: SFC_FRIENDS_OFF=1 runs every check with Friends switched off (CFG.friends = false), to show the pages are then exactly as before Friends
+FRIENDS_OFF = [(r"friends:\s*" + ON, "friends:false")] if os.environ.get("SFC_FRIENDS_OFF") == "1" else []
 FRAME_OFF = (r"(pages:\s*\{\s*frame:\s*)" + ON, r"\1false")
 PLAN_OFF = (r"(pages:\s*\{\s*frame:\s*" + ON + r",\s*plan:\s*)" + ON, r"\1false")
 TRIP_OFF = (r"(pages:\s*\{[^}]*?trip:\s*)" + ON, r"\1false")
@@ -86,6 +88,7 @@ async def main():
             if delay:   # a slow network: this file arrives late
                 async def slow(route): await asyncio.sleep(delay[1]); await route.continue_()
                 await pg.route(delay[0], slow)
+            patch = FRIENDS_OFF + list(patch or [])   # (v0.32: see FRIENDS_OFF)
             if patch:
                 async def served(route):
                     resp = await route.fetch(); body = await resp.text()

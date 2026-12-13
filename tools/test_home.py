@@ -31,6 +31,8 @@ PLAN_TILE_OFF = (r"(homeTiles:\s*\{\s*groups:\s*" + ON + r",\s*plan:\s*)" + ON, 
 SMART_OFF = (r"homeSmart:\s*\{[^}]*\}", "homeSmart:{planOrder:false,chatFirst:false,tileNews:false}")
 # v0.31.0: this file tests Home and its sections as v0.29.1 built them, so every page here has the section pages switched off
 # (CFG.pages, pages.js): which is also the proof that off means v0.29.1. The pages themselves: tools/test_pages.py.
+# v0.32: SFC_FRIENDS_OFF=1 runs every check with Friends switched off (CFG.friends = false), to show Home is then exactly as before Friends
+FRIENDS_OFF = [(r"friends:\s*(?:true|!0)", "friends:false")] if os.environ.get("SFC_FRIENDS_OFF") == "1" else []
 PAGES_OFF = (r"pages:\s*\{[^}]*\}", "pages:{frame:false,plan:false,trip:false}")
 def seed(**kv): return "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in kv.items())
 fails, passes = [], 0
@@ -68,7 +70,7 @@ async def main():
                     resp = await route.fetch(); body = json.loads(await resp.text()); data(body)
                     await route.fulfill(response=resp, body=json.dumps(body))
                 await pg.route("**/data/app.json", changed)
-            patch = [PAGES_OFF] + list(patch or [])   # (v0.31.0: see PAGES_OFF)
+            patch = [PAGES_OFF] + FRIENDS_OFF + list(patch or [])   # (v0.31.0: see PAGES_OFF; v0.32: FRIENDS_OFF)
             if patch:   # the switches: app.js as served, with one value changed. The deploy's gate runs on the minified build
                 # (true is !0 there, with no spaces), so each switch is found by a pattern that reads both, never by exact text.
                 async def served(route):

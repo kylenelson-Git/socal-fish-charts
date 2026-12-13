@@ -259,8 +259,8 @@ check('the gate step runs on a push, or when the pick says run (anything but ski
       "github.event_name == 'push'" in ifline and "needs.fresh.outputs.gate != 'skip'" in ifline and "steps.code.outcome == 'failure'" in ifline, ifline)
 check('the gate step still runs tools/run_gate.py', 'python3 tools/run_gate.py' in gate, gate)
 mini = block(build, r'^      - name: Minify the app\'s code', r'^      # |^      - (?!name: Minify)')
-check('the minify step is inline (the deploy does not depend on a helper file), skips a file an older commit lacks, and checks home.js',
-      'esbuild@0.25.0' in mini and 'tools/minify_web.sh' not in mini and '[ -f "$f" ] || continue' in mini and 'web/home.js' in mini, mini)
+check('the minify step is inline (the deploy does not depend on a helper file), skips a file an older commit lacks, and checks home.js and friends.js',
+      'esbuild@0.25.0' in mini and 'tools/minify_web.sh' not in mini and '[ -f "$f" ] || continue' in mini and 'web/home.js' in mini and 'web/friends.js' in mini, mini)
 pos = lambda s: build.find(s)
 check('order: minify, then smoke test, then the gate, then the Pages upload',
       0 < pos("name: Minify the app's code") < pos('name: Smoke test the build') < pos('name: The test gate before a code deploy') < pos('uses: actions/upload-pages-artifact'), '')
@@ -271,7 +271,7 @@ p = subprocess.run(['bash', '-n', sh_path], capture_output=True, text=True)
 check('bash -n tools/minify_web.sh passes', p.returncode == 0, p.stderr)
 
 # daily.yml's inline minify step and tools/minify_web.sh (used by run_gate.py --minified) must not drift apart
-SEVEN = {'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js'}   # v0.31.0: pages.js, checked like home.js (not minified)
+SEVEN = {'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js', 'friends.js'}   # v0.31.0: pages.js, checked like home.js (not minified); v0.32: friends.js too (the name stays)
 FIVE = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js']
 
 
@@ -294,8 +294,8 @@ ey, es = esbuild_lines(mini), esbuild_lines(sh)
 check('minify: the same two esbuild commands in daily.yml and minify_web.sh (version pin, flags, files)', len(ey) == 2 and ey == es and ey[0][0] == ['esbuild@0.25.0'], (ey, es))
 check('minify: the JS command takes exactly the five files, the other takes app.css',
       ey and ey[0][1] == sorted(FIVE) and ey[1][1] == ['app.css'] and '--minify-whitespace' in ' '.join(ey[0][2]) and '--minify-syntax' in ' '.join(ey[0][2]), ey)
-check('minify: both check the same eight files with node --check', check_list(mini) == SEVEN == check_list(sh), (check_list(mini), check_list(sh)))
-check('minify: neither minifies home.js or sw.js', not any({'home.js', 'sw.js'} & set(e[1]) for e in ey + es), (ey, es))
+check('minify: both check the same files with node --check (pages.js, friends.js too)', check_list(mini) == SEVEN == check_list(sh), (check_list(mini), check_list(sh)))
+check('minify: neither minifies home.js, friends.js or sw.js', not any({'home.js', 'friends.js', 'sw.js'} & set(e[1]) for e in ey + es), (ey, es))
 for what, text in (('daily.yml', mini), ('minify_web.sh', sh)):
     check(f'minify: {what} copies back only after every output parses and is not empty',
           'node --check "$f"' in text and '-s ' in text and 'app.css' in text and 'code goes out as written' in text, text[-600:])

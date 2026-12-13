@@ -26,6 +26,7 @@ window.sfcHomeStart = A => {
   const { $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
     harborAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen } = A;
+  const convos = () => (A.talks ? A.talks() : A.crews);   // v0.30: the groups and accepted friends (a friend link still waiting isn't one; Friends off: groups only)
   const brand = $('#brandHome');
   if (!CFG.homeScreen) { $('#home').hidden = true; return; }   // switched off: the SD mark stays the name (a disabled button), the tab bar stays, nothing below runs
 
@@ -261,10 +262,10 @@ window.sfcHomeStart = A => {
   // Groups says what's waiting: the newest message or post of all the groups (its words only while Settings' "Newest message on
   // Home" is on and notifications show words too)
   function groupsLine() {
-    if (!A.crews.length) return 'Start a group with your fishing buddies';
+    if (!convos().length) return 'Start a group with your fishing buddies';
     let best = null;
-    for (const c of A.crews) {
-      if (!NATIVE) for (const m of crewChat(c.i)) if (!best || m.ts > best.ts) best = { ts: m.ts, by: m.by, words: m.x };
+    for (const c of convos()) {
+      if (!NATIVE) for (const m of crewChat(c.i)) if (!best || m.ts > best.ts) best = { ts: m.ts, by: m.by, words: m.g ? `📨 Invite to “${m.g.n}”` : m.x };   // (v0.30: a group invite from a friend, never its link)
       for (const q of crewPosts(c.i)) if (!best || q.ts > best.ts) best = { ts: q.ts, by: q.by, words: `${q.t === 'bite' ? 'hot bite, ' : 'spot, '}${crewTitle(q)}` };
     }
     if (!best) return 'No messages yet';
@@ -331,7 +332,7 @@ window.sfcHomeStart = A => {
     if (b.dataset.go === 'plan' && $('#p-trip')) { let made = false; try { made = planMade(); } catch (err) { /* no plan */ } if (made) lastTab.plan = 'trip'; }   // a plan made: the tile opens on it
     go(b.dataset.go);
     // in exactly one group, Groups opens its chat at once (the website: the iPhone app has no chat yet); closing it leaves the Groups list
-    if (SMART.chatFirst && b.dataset.go === 'groups' && cur === 'groups' && !NATIVE && A.crews.length === 1 && !A.crews[0].gone) { try { crewChatOpen(A.crews[0].i); } catch (err) { console.error(err); } }
+    if (SMART.chatFirst && b.dataset.go === 'groups' && cur === 'groups' && !NATIVE && convos().length === 1 && !convos()[0].gone) { try { crewChatOpen(convos()[0].i); } catch (err) { console.error(err); } }
   });
   onClick($('#mapTile'), e => { e.preventDefault(); if (e.target && e.target.closest && e.target.closest('#warnChip.unchecked')) { lastTab.plan = 'today'; if (cur === 'plan') tab('today'); else go('plan'); } else go('map'); });   // v0.31.1: an unchecked-warnings chip opens Plan
   onClick($('#portBtn'), () => { if (dataReady) pickPort(false); });   // (no harbors to pick from until today's data is in)
