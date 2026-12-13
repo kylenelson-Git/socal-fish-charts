@@ -90,7 +90,7 @@ def fetch_run(switch, fail, l3s_copy_h=None, mur_copy=True):
     if l3s_copy_h is not None: shutil.copy(SRC / "m_l3s.csv", "in/m_l3s.csv"); st["m_l3s"] = {"good": ago(l3s_copy_h), "box": BOX}
     if mur_copy and "m_mur" in fail: shutil.copy(SRC / "m_mur.csv", "in/m_mur.csv"); st["m_mur"] = {"good": ago(100), "box": BOX}   # too old to use
     json.dump(st, open("in/status.json", "w"))
-    def fake_get(name, urls, report):
+    def fake_get(name, urls, report, **kw):   # (**kw: polite-noaa adds known_gone=)
         if name in fail or name not in ("m_l3s", "m_mur", "m_buoy"):
             report[name] = {"ok": False, "errors": [{"url": "u", "curl": "curl: (22) The requested URL returned error: 404", "unknown": False}], "unknown": False}; return False
         shutil.copy(SRC / f"{name}.csv", f"in/{name}.csv"); ok, info = fetch.check(name, f"in/{name}.csv"); report[name] = {"ok": ok, "url": "fake", **info}; return ok
