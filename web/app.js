@@ -3255,7 +3255,7 @@ async function makePlan() {
 const MACK_FOR = new Set(['Yellowtail', 'White seabass', 'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Dorado', 'Wahoo', 'Swordfish']);
 const MACK_FT = 200;   // a bait stop is shallow structure: none deeper than this (the chart's depth, else the depth map's). Dec 13 review: the pinned day named a wreck in 716 ft
 function planBaitLine(port, harbor, first, fish, ahead, day) {
-  const bb = ahead <= 1 ? baitFor(port) : null, fresh = bb && (!bb.asofIso || Math.abs(+day - Date.parse(bb.asofIso)) < 3 * 864e5);
+  const bb = ahead <= 1 ? baitFor(port) : null, fresh = bb && bb.asofIso && Math.abs(+day - Date.parse(bb.asofIso)) < 3 * 864e5;   // Dec 13 review: a report with no date can't say squid is around now
   const sq = fresh ? (bb.bait || []).find(x => /squid/i.test(x)) : null;
   if (sq) return { k: 'squid', txt: `🦑 Bait stop: the ${bb.name} lists ${baitTxt({ bait: [sq] })}, as of ${baitWhen(bb)} (${(BAIT && BAIT.source) || 'the bait report'}).` };
   if (!first || !MACK_FOR.has(fish) || planInBay(first) || first.nm < 2) return null;

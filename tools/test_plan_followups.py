@@ -210,6 +210,8 @@ async def main():
         check("squid_at_another_harbors_barge_is_not_this_harbors", S2 is not None and not S2.get('baitLine') and 'Bait stop' not in ts2, S2 and S2.get('baitLine'))
         old = await page(known=K5, bait={'Dana Point Harbor': (['Squid'], '2026-12-07T07:30:00-08:00')}); S3, _ = await plan(old)
         check("a_squid_report_4_days_old_says_nothing", S3 is not None and not S3.get('baitLine'), S3 and S3.get('baitLine'))
+        und = await page(known=K5, bait={'Dana Point Harbor': (['Squid'], None)}); S4, ts4 = await plan(und)
+        check("a_squid_report_with_no_date_says_nothing", S4 is not None and not S4.get('baitLine') and 'Bait stop' not in ts4, S4 and S4.get('baitLine'))
         mk = await page(known=[K5[4]]); M1, tm1 = await plan(mk)
         bl = (M1 or {}).get('baitLine') or {}; L1 = lead(M1)
         f_, o_ = off_run(HARBOR, (L1['lat'], L1['lon']), (bl['lat'], bl['lon'])) if bl.get('lat') and L1 else (None, 99)
