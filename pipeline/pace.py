@@ -420,7 +420,7 @@ def picture3(A, P, M, src, info, t_pass, clear_share, png, sea, built=None):
     lines = [f"Newest clear look {newest}; {info['live_pct']:.0f}% of the water has a reading.",
              f"{clear_share * 100:.0f}% of the chart's cells clear of cloud on this pass.",
              f"PACE fills {info['filled_pct']:.0f}% more and updates {info['newer_pct']:.0f}% with a newer look; {info['after_pct']:.0f}% has a reading."]
-    fig, axs = plt.subplots(3, 1, figsize=(6.4, 16.5), dpi=120)
+    fig, axs = plt.subplots(3, 1, figsize=(6.4, 18), dpi=120)
     land = np.where(sea, np.nan, 1.0)
     for ax, F_, t_, l_ in zip(axs, [A["L"], np.where(sea, P, np.nan), M], titles, lines):
         ax.set_facecolor("#0b1622")
@@ -430,14 +430,14 @@ def picture3(A, P, M, src, info, t_pass, clear_share, png, sea, built=None):
             ax.contour(np.arange(M.shape[1]) * RES + LON0, np.arange(M.shape[0]) * RES + LAT0, (src == 1).astype(float), levels=[0.5], colors="white", linewidths=0.6)
         ax.set_xlim(ext[0], ext[1]); ax.set_ylim(ext[2], ext[3]); ax.set_aspect(1 / math.cos(math.radians(32.4)))
         ax.set_title(t_, fontsize=12, color="#111111", loc="left", fontweight="bold"); ax.tick_params(labelsize=7)
-        ax.text(0.0, -0.09, l_, transform=ax.transAxes, fontsize=10, color="#111111", va="top")
-    axs[2].text(0.0, -0.16, "White outline: the part PACE fills. " + FILL_RULE, transform=axs[2].transAxes, fontsize=8.5,
-                color="#111111", va="top", wrap=True)
-    cax = fig.add_axes([0.15, 0.035, 0.7, 0.012]); sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(lo, hi))
+        ax.text(0.0, -0.09, l_, transform=ax.transAxes, fontsize=9.5, color="#111111", va="top")
+    import textwrap
+    fig.text(0.08, 0.104, textwrap.fill("White outline in (c): the part PACE fills. " + FILL_RULE, 92), fontsize=8.5, color="#111111", va="top")
+    cax = fig.add_axes([0.15, 0.052, 0.7, 0.010]); sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(lo, hi))
     cb = fig.colorbar(sm, cax=cax, orientation="horizontal"); cb.set_ticks([lo, hi]); cb.set_ticklabels([f"{10 ** lo:.2f} clear", f"{10 ** hi:.1f} green"])
     cb.set_label("Water color, mg/m³ chlorophyll (the app's scale)", fontsize=9)
-    fig.text(0.02, 0.008, CREDIT + "; app map: Copernicus Sentinel-3, NOAA-20/21 VIIRS, Aqua MODIS", fontsize=6.5, color="#333333")
-    fig.subplots_adjust(left=0.08, right=0.97, top=0.98, bottom=0.08, hspace=0.32)
+    fig.text(0.02, 0.004, textwrap.fill(CREDIT + "; app map: Copernicus Sentinel-3, NOAA-20/21 VIIRS, Aqua MODIS", 130), fontsize=6.5, color="#333333")
+    fig.subplots_adjust(left=0.08, right=0.97, top=0.985, bottom=0.14, hspace=0.3)
     fig.savefig(png, facecolor="white"); plt.close(fig)
 
 def _quiet_noaa(nm, outdir):
