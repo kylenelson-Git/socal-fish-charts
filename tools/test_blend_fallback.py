@@ -19,7 +19,7 @@ map with a front the blend smooths over, and 12 buoys that read the sharp water)
 
     python3 tools/test_blend_fallback.py            (about 3 minutes; the gate: python3 tools/run_gate.py --only test_blend_fallback.py)
 """
-import datetime as dt, importlib, json, os, shutil, subprocess, sys, tempfile
+import contextlib, datetime as dt, importlib, io, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 import numpy as np
@@ -96,8 +96,9 @@ def fetch_run(switch, fail, l3s_copy_h=None, mur_copy=True):
         shutil.copy(SRC / f"{name}.csv", f"in/{name}.csv"); ok, info = fetch.check(name, f"in/{name}.csv"); report[name] = {"ok": ok, "url": "fake", **info}; return ok
     fetch.get = fake_get
     env = {"SFC_BLEND_FALLBACK": switch, "SFC_GOES": "0"}; old = {k: os.environ.get(k) for k in env}; os.environ.update(env)
-    sys.argv = ["fetch.py"]; code = None
-    try: fetch.main()
+    sys.argv = ["fetch.py"]; code = None; said = io.StringIO()   # fetch.py's own lines ("FAIL m_buoy ...") kept out of this test's output
+    try:
+        with contextlib.redirect_stdout(said): fetch.main()
     except SystemExit as e: code = e.code
     finally:
         for k, v in old.items():
