@@ -43,7 +43,7 @@ NEAR302 = dict(lon=-117.56, lat0=32.29, lat1=32.47, dT=2.0, w=0.12)   # passes 1
 FARNW = dict(lon=-117.70, lat0=33.08, lat1=33.17, dT=2.0, w=0.12)     # the stretch v0.32.1 led with, 31 nm NW of Mission Bay, made strong; no bank within 3 nm
 EASTSMP = dict(lon=-117.583, lat0=33.365, lat1=33.395, dT=2.0, w=0.08)   # 1 nm east of San Mateo Point
 FARSMP = dict(lon=-117.555, lat0=33.365, lat1=33.395, dT=2.0, w=0.08)    # 2.4 nm east of it: too far to move it
-OFFMB = dict(lon=-117.415, lat0=32.73, lat1=32.79, dT=2.0, w=0.08)       # 9 nm west of Mission Bay in 1,400 ft, with no named place inside 10 nm
+OFFMB = dict(lon=-117.432, lat0=32.735, lat1=32.765, dT=2.0, w=0.08)     # 9.7 nm west of Mission Bay, 8.5 nm off the mainland, in 1,400 ft, with no named place inside 10 nm
 BANNED = [r"no[- ]?go", r"go for it", r"\bsafe\b", r"\bunsafe\b", r"should go", r"don['’]t go", r"\bgo\b", r"\bAI\b"]
 FLEET = [r"\bfleet\b", r"where the (sport)?boats", r"(sport)?boats (are|were|have been) (fishing|working|sitting|at|on|off|near)", r"landings? (is|are|were) fishing", r"commercial"]
 def words(text, pats): t = re.sub(r"(?i)\bGo to\b", "", text); return [w for w in pats if re.search(w, t, re.I)]
