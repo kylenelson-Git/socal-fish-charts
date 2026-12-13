@@ -1262,7 +1262,7 @@ const REG = {   // CDFW's ocean sport-fishing rules (checked Dec 2026)
   bluefin: 'CDFW: 2 bluefin per day, on top of the 20-fish general limit. Tunas are open all year.',
   albacore: 'CDFW: south of Point Conception, 10 albacore per person, on top of the 20-fish general limit.',
   dorado: 'CDFW has no dorado rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
-  wahoo: 'CDFW has no wahoo rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
+  wahoo: 'CDFW has no wahoo rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',   // 14 CCR 27.60(a): "No more than 20 finfish in combination of all species with not more than 10 of any one species"; wahoo named nowhere in 27.60 (wildlife.ca.gov/Fishing/Ocean/Regulations/Sport-Fishing/General-Ocean-Fishing-Regs, page updated Jan 2, 2025; read Dec 13, 2026)
   bonito: 'CDFW: 10 bonito; 24 in fork length (or 5 lb) minimum, except up to 5 smaller may be kept.',
   swordfish: 'CDFW: 2 swordfish, no size limit, open all year.',   // 14 CCR 28.38(c) and 27.60(b), checked Dec 9, 2026
   trigger: 'CDFW has no triggerfish rule of its own, so the general limit applies: 10 per person within the 20-fish general bag.',
@@ -3297,7 +3297,7 @@ function planBaitLine(port, harbor, first, fish, ahead, day) {
   }
   if (!best) return null;
   const n = /^Charted /.test(best.c.n) ? `a ${best.c.n.toLowerCase().replace(/^charted /, 'charted ')}${best.c.dep ? ` in ${best.c.dep}` : ''}` : best.c.n;
-  return { k: 'mackerel', n: best.c.n, lat: best.c.lat, lon: best.c.lon, txt: `🐟 Bait stop: mackerel often hold on structure like ${n}, ${best.nm.toFixed(1)} nm out and ${best.off < .1 ? 'on' : `${best.off.toFixed(1)} nm off`} your run to ${first.n}. Not a promise they’re there.` };
+  return { k: 'mackerel', n: best.c.n, lat: best.c.lat, lon: best.c.lon, txt: `🐟 Bait stop: mackerel often hold on structure like ${n}, ${best.nm.toFixed(1)} nm out and ${best.off < .1 ? 'on' : `${best.off.toFixed(1)} nm off`} your run to your first stop${inMexico(L.latLng(best.c.lat, best.c.lon)) ? ' (🇲🇽 Mexican waters: license and boat permit needed)' : ''}. Not a promise they’re there.` };
 }
 function renderPlan(P) {
   const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
@@ -3323,7 +3323,7 @@ function renderPlan(P) {
   if (P.lead) h.push(`<p class="planwhy fine">${esc(P.lead.why)}</p>`);
   const when = [`First light ${tm(P.sun.dawn)}, sunrise ${tm(P.sun.rise)}, sunset ${tm(P.sun.set)}.`];
   if (P.spots.length && !P.isToday && P.spots[0].overLand) when.push(`${esc(P.spots[0].n)} is inside the bay: allow for the run through the channel, which is longer than the straight line.`);
-  else if (P.spots.length && !P.isToday && !(P.wx && P.wx.nogo)) when.push(`A ${tm(P.sun.dawn - P.spots[0].nm / (S.speed || 20) * 36e5)} start reaches ${esc(P.spots[0].n)} at first light (${runTxt(P.spots[0].nm)} at ${S.speed || 20} kn).`);
+  else if (P.spots.length && !P.isToday && !(P.wx && P.wx.nogo)) when.push(`A ${tm(P.sun.dawn - P.spots[0].nm / (S.speed || 20) * 36e5)} start reaches ${inMexico(P.spots[0].ll) || (MPAS && mpaAt(P.spots[0].ll)) ? 'your first stop' : esc(P.spots[0].n)} at first light (${runTxt(P.spots[0].nm)} at ${S.speed || 20} kn).`);
   if (P.tides.best) when.push(`Moving water ${span(tm(P.tides.best.from), tm(P.tides.best.to))} (${P.tides.best.word}, ${P.tides.best.swing.toFixed(1)} ft swing)${pt && pt.tide.length && pt.tide[0][0] === P.tides.best.word ? ', your best tide for these' : ''}.`);
   if (P.tides.day.length) when.push(`Tides at ${esc(P.st.name)}: ${P.tides.day.map(e => `${e[2] ? 'high' : 'low'} ${e[1].toFixed(1)} ft ${tm(e[0])}`).join(' · ')}.`);
   else when.push(navigator.onLine === false ? 'The tide table for that day isn’t on this phone yet. It needs a connection once.' : 'NOAA’s tide service didn’t answer just now. Make the plan again in a little while for the tides.');
