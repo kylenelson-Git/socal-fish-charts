@@ -301,6 +301,7 @@ check('4b. fetch.py: every curl call sends UA and is counted', fsrc.count('["cur
 class Resp:
     def __init__(self, body=b'ok'): self.body = body; self.status = 200; self.headers = {}
     def read(self, n=-1): b, self.body = self.body, b''; return b
+    def close(self): pass
     def __enter__(self): return self
     def __exit__(self, *a): return False
 seen, active, top = [], [0], [0]; lock = threading.Lock()
@@ -310,12 +311,13 @@ def net(req, data=None, timeout=None, *a, **k):   # the network under polite.ins
     time.sleep(0.05)
     with lock: active[0] -= 1
     if 'fail' in str(req.full_url if hasattr(req, 'full_url') else req): raise urllib.error.HTTPError(req.full_url, 503, 'busy', {}, None)
-    return Resp()
+    r = Resp(); handed.append(r); return r
+handed, got_back = [], []
 keep_urlopen, keep_orig = urllib.request.urlopen, polite._orig_urlopen
 polite._orig_urlopen = None; urllib.request.urlopen = net; polite.install()
 open(polite.LOG, 'w').close()
 try:
-    urllib.request.urlopen(urllib.request.Request('https://www.ndbc.noaa.gov/x', headers={'User-Agent': 'old'}), timeout=7).read()
+    r0 = urllib.request.urlopen(urllib.request.Request('https://www.ndbc.noaa.gov/x', headers={'User-Agent': 'old'}), timeout=7); got_back.append(r0); r0.read()
     urllib.request.urlopen('https://kylenelson-git.github.io/socal-fish-charts/data/now.json', timeout=8)
     try: urllib.request.urlopen('https://coastwatch.pfeg.noaa.gov/fail', timeout=9)
     except urllib.error.HTTPError: pass
@@ -327,6 +329,38 @@ check('4c. install(): a NOAA request gets polite.UA (replacing the script\'s own
 check('4d. ... another site keeps the script\'s own request untouched', seen[1][1] is None and seen[1][0].startswith('https://kylenelson'), seen[1])
 check('4e. ... nothing waits or takes turns: 6 at once to an ERDDAP host from a pool of 6, as on main', top[0] == 6, top[0])
 lg = polite.read_log()
+noaa_net = [x for x in seen if 'noaa.gov' in str(x[0]) or 'weather.gov' in str(x[0])]
+check('4f2. ... one network call per logged request (no retry of its own), failures included', len(noaa_net) == len(lg) == 16, (len(noaa_net), len(lg)))
+check('4f3. ... the answer object handed back is the network\'s own (not read into memory and copied)', got_back[0] is handed[0], (got_back, handed[:1]))
+# the caller's timeout reaches the socket: real urllib under the wrapper, only socket.create_connection faked (no network)
+import socket as _socket
+sock_t = []
+def no_connect(address, timeout=None, *a, **k): sock_t.append(timeout); raise ConnectionRefusedError('test: no network')
+keep_cc = _socket.create_connection; _socket.create_connection = no_connect
+keep_env = {k: os.environ.pop(k) for k in list(os.environ) if k.lower() in ('https_proxy', 'http_proxy', 'all_proxy', 'no_proxy')}
+open(polite.LOG, 'w').close()
+try:
+    for url_, t_ in (('https://digital.weather.gov/xml/x', 120), ('https://gis.ngdc.noaa.gov/x', 300)):
+        try: urllib.request.urlopen(url_, timeout=t_)
+        except Exception: pass
+finally: _socket.create_connection = keep_cc; os.environ.update(keep_env)
+check('4f4. ... the caller\'s timeout reaches the socket unchanged: wind.py\'s 120 s and make_base.py\'s 300 s', sock_t == [120, 300]
+      and [r[:2] for r in polite.read_log()] == [['digital.weather.gov', 'fail'], ['gis.ngdc.noaa.gov', 'fail']], (sock_t, polite.read_log()))
+# now.py: with ERDDAP failing, its NDBC fallback gets the limit it should (420 s less 5 s, less the time since now.py started)
+keep_dl, keep_tab = _now.download, ndbc.table; lim = []
+_now.download = lambda: (_ for _ in ()).throw(RuntimeError('ERDDAP refused (test)'))
+def cap(*a, **k): lim.append((k.get('limit'), time.monotonic())); raise RuntimeError('stop here (test)')
+ndbc.table = cap; keep_repo = os.environ.pop('GITHUB_REPOSITORY', None); sys.argv = ['now.py']
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        try: _now.main()
+        except SystemExit: pass
+finally:
+    _now.download, ndbc.table = keep_dl, keep_tab
+    if keep_repo: os.environ['GITHUB_REPOSITORY'] = keep_repo
+want_lim = lim and _now.LIMIT_S - _now.NDBC_MARGIN_S - (lim[0][1] - _now.T_START)
+check('4m. now.py: ERDDAP failing, the NDBC fallback gets the time to its hard limit less the margin', lim and abs(lim[0][0] - want_lim) < 1.0
+      and lim[0][0] > 60, (lim, want_lim))
 check('4f. ... every NOAA request is counted, failures too, and nothing else', Counter((r[0], r[1]) for r in lg) == Counter({('www.ndbc.noaa.gov', 'ok'): 1,
       (PFEG, 'fail'): 1, (polite.NDFD, 'ok'): 8, (PFEG, 'ok'): 6}), Counter((r[0], r[1]) for r in lg))
 seen_g = []
