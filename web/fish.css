@@ -25,4 +25,4 @@ img.fishart.blart { width: 30px; height: 18px; margin: -2px 4px 0 0; }
 :is(html.night, html[data-sd="night"]) img.fishart { filter: drop-shadow(0 0 .5px var(--pg-ink, #E8E1D3)) drop-shadow(0 0 .5px var(--pg-ink, #E8E1D3)); }
 :is(html.night.red, html[data-sd="nv"]) img.fishart { filter: drop-shadow(0 0 .5px var(--pg-chart, #7A2200)) drop-shadow(0 0 .5px var(--pg-chart, #7A2200)); }
 html[data-sd]:is([data-sd="day"], [data-sd="sun"]) :is(button.on, .chips .on) img.fishart { filter: drop-shadow(0 0 .5px var(--sd-sel-ink, #FAF6EE)) drop-shadow(0 0 .5px var(--sd-sel-ink, #FAF6EE)); }
-html[data-sd="nv"] #hlog img.fishart { filter: drop-shadow(0 0 .5px var(--pg-chart, #7A2200)) drop-shadow(0 0 .5px var(--pg-chart, #7A2200)) url(#sdnv); }   /* (the Log book's red filter, home.css, after the edge) */
+html[data-sd="nv"] body #hlog img.fishart.fishart.fishart { filter: drop-shadow(0 0 .5px var(--pg-chart, #7A2200)) drop-shadow(0 0 .5px var(--pg-chart, #7A2200)) url(#sdnv); }   /* (the Log book's red filter, home.css, after the edge; .fishart thrice: it must outrank the copy of the rule above that home.js makes for the pages) */
