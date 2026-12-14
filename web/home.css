@@ -317,7 +317,9 @@ html[data-sd="nv"] {
   font: 700 12px/20px 'Oswald', 'Arial Narrow', sans-serif; text-align: center; }
 .hbadge[hidden] { display: none; }
 /* any card or form opened over a page or Home sits above the bar (the bar steps aside while it's open) */
-body:has(> .card:not([hidden]):not(#newsCard)) #hbar, body:has(> #logForm:not([hidden])) #hbar, body:has(> #fbForm:not([hidden])) #hbar, body:has(> #ports:not([hidden])) #hbar { display: none; }
+body:has(> .card:not([hidden]):not(#newsCard):not(#tipsCard)) #hbar, body:has(> #logForm:not([hidden])) #hbar, body:has(> #fbForm:not([hidden])) #hbar, body:has(> #ports:not([hidden])) #hbar { display: none; }
+/* Dec 14 review, item 3: the first-visit map tips are about the map, so they show only there (they wait, unseen, on Home and the pages) */
+body[data-sec]:not([data-sec="map"]) > #tipsCard { display: none; }
 body.pgframe.hbarup #home { padding-bottom: calc(84px + var(--safe-b, 0px)); }   /* the last tile clears the bar */
 
 /* the map's top bar: a clear Home button where the SD mark was, and the chat bubble */

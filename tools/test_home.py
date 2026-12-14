@@ -454,6 +454,8 @@ async def main():
         tipstxt = await pg.evaluate("document.querySelector('#tipsCard').innerText")
         check("the_tips_say_where_things_are_now", "bottom tabs" not in tipstxt and "Plan" in tipstxt and "Layers" in tipstxt, tipstxt)
         await ctx.close()
+        # Dec 14 review, item 3: the map tips show only on the Map, never over Plan, and name the Home button (the SD mark is a Home button now)
+        check("dec14_3_the_tips_name_the_home_button_not_the_sd_mark", "SD mark" not in tipstxt and "Home button" in tipstxt, tipstxt)
 
         # cold notification link (#chat=): Home is put under it, the chat opens where it can be seen, and back reaches Home
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=one, path=f"index.html#chat={G1}", wait=2600)

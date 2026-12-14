@@ -448,6 +448,13 @@ async def main():
         await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
         check("dec14_1_unread: never_no_warnings_when_they_couldnt_be_checked", w["shown"] and "No marine warnings" not in w["sum"] and re.search(r"couldn['’]t be checked|not checked", w["sum"]) is not None, w)
         await ctx.close()
+        # ---- Dec 14 review, item 3: on a first visit the map tips never cover Plan or its bar (they wait for the Map)
+        ctx, pg, errs = await page(ver=None, extra="Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });" + seed(portSet=1), wait=2000)
+        await tap(pg, '#hbar [data-bar=plan]', 900); s = await st(pg)
+        t3 = await pg.evaluate("""(() => { const c = document.querySelector('#tipsCard'), b = document.querySelector('#hbar'), r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          const cr = c.getBoundingClientRect(), h = !c.hidden && cr.width ? document.elementFromPoint(cr.left + cr.width / 2, cr.top + 20) : null; return { pending: !c.hidden, tipsSeen: !!h && !!h.closest('#tipsCard'), bar: !!e && !!e.closest('#hbar') }; })()""")
+        check("dec14_3_first_visit_plan_shows_no_map_tips_and_its_bar_is_reachable", s["sec"] == "plan" and s["page"] and t3["pending"] and not t3["tipsSeen"] and t3["bar"], {"s": s, "t3": t3})
+        await ctx.close()
         # ---- Dec 14 review, item 4: feedback goes straight to Kyle's inbox (Web3Forms, his pick), never "whoever sent you the app"
         src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'app.js')).read()
         key = re.search(r"feedbackKey:\s*'([^']*)'", src)

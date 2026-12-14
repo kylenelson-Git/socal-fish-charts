@@ -2136,7 +2136,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 function showTips() { $('#tipsCard').hidden = false; }
 $('#tipsOk').onclick = () => { $('#tipsCard').hidden = true; store.set('tipsSeen', 1); };
-$('#tipsOpen').onclick = () => { sheet(false); showTips(); };
+$('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips(); };   // the tips are about the map: show them there (Dec 14 review, item 3)
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
