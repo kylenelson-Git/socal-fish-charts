@@ -49,7 +49,9 @@
     "test_friends.py",
     "test_styles.py",
     "test_release.py",
-    "test_fish_art.py"
+    "test_fish_art.py",
+    "test_wind_safety.py",
+    "test_live_check.py"
   ],
   "server": [
    "test_crew_server.mjs"

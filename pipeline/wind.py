@@ -22,13 +22,22 @@ Time budget (a run that NWS slowness killed from outside once left the app with 
 number of seconds; whatever hasn't come back by then counts as missing. A grid short of data falls back to the last good copy,
 kept in pipeline/in (it rides from run to run) and on the live site, as long as it still reaches a day ahead.
 
+One hard deadline for the whole script (Dec 13, 2026: build 49145446097's wind.py was killed by the workflow's `timeout 420`
+after the NWS had answered all 35 requests, because the wave model's server didn't answer and the wave step had no limit of its
+own: two 75 s tries, a 75 s curl try, then the CSV form's 90 s try and 90 s curl try, about 440 s; the site went out with no
+wind.json). Now: WIND_DEADLINE (default 360 s from the start) is the end of everything. The wave step and the live-site reads
+get only the time left before it; at the deadline a watchdog writes the last good copy (marked "kept") and exits 0 with one
+::warning:: line, whatever the script is waiting on; GRACE seconds are allowed for that, and KILL_AFTER is a last stop that
+exits with no file at all (check.py then puts the last good copy back). Output is line-buffered (and daily.yml runs python3 -u),
+so a run that is killed anyway still shows in the log where its time went.
+
 Wave period and direction (p, q) come from NOAA's WaveWatch III wave model (the global 0.5-degree run, hourly to about 6 days
 out), served by PacIOOS's ERDDAP, because the NDFD has wave height only. They're interpolated onto the same grid and kept only
 where the NWS forecasts seas, so the height stays the NWS forecaster's and the model adds how long and from where:
 p = peak wave period in half seconds; q = the direction the waves come FROM, in 4-degree steps. If the model doesn't answer,
 the file goes out without them and the app shows height alone.
 """
-import bisect, datetime as dt, json, math, os, sys, time, urllib.parse, urllib.request
+import bisect, datetime as dt, json, math, os, sys, threading, time, urllib.parse, urllib.request
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -43,6 +52,13 @@ WAVES_LAST = "in/waves_last.json"                             # the last wave pe
 WAVES_KEEP_H = 12                                             # ... used when it doesn't answer, if under this many hours old
 BUDGET = float(os.environ.get("WIND_BUDGET", "190"))         # seconds for the NWS requests, main grid; Baja gets what's left of BUDGET_ALL
 BUDGET_ALL = float(os.environ.get("WIND_BUDGET_ALL", "330"))
+DEADLINE = float(os.environ.get("WIND_DEADLINE", "360"))     # seconds from the start: the end of everything (daily.yml stops the step at 420)
+GRACE = 30                                                    # ... the most the fallback at the deadline may take (its live-site read)
+KILL_AFTER = DEADLINE + GRACE + 10                            # ... and a last stop if even that hangs: exit 1, no file (check.py restores one)
+WAVES_KEEP_S = 25                                             # the wave step ends this long before the deadline (kept waves, packing, writing)
+T0 = time.time()                                              # the start (main() sets it again)
+PHASE = "starting"                                            # what the script is doing, for the deadline's line
+_write = threading.Lock()                                     # one writer of wind.json: the script's own end or the deadline's fallback
 CHUNK = 100
 ELEMENTS = "wspd=wspd&wdir=wdir&wgust=wgust&waveh=waveh&pop12=pop12&wx=wx"
 HOURS = [3 * i for i in range(25)] + [72 + 6 * i for i in range(1, 9)]
@@ -207,15 +223,22 @@ def ww3(frames):
     q = "?" + urllib.parse.quote(f"Tper{sel},Tdir{sel}", safe="[]():,=")
     UA = {"User-Agent": "SoCalFishCharts/1.0 (github.com/kylenelson-Git/socal-fish-charts)"}
 
+    end = T0 + DEADLINE - WAVES_KEEP_S   # every try, the curl one included, ends by then (Dec 13: up to ~440 s without it)
+    room = lambda want: min(want, end - time.time())
+
     def fetch(url, tries=2, timeout=75):
+        kind = url.split('?')[0].rsplit('.', 1)[1]
         for attempt in range(tries):
+            if room(timeout) < 5: print(f"waves: no time left for WaveWatch III ({kind}) before the deadline"); return None
             try:
-                with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r: return r.read()
+                with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=room(timeout)) as r: return r.read()
             except Exception as e:  # noqa: BLE001
-                print(f"waves: WaveWatch III ({url.split('?')[0].rsplit('.', 1)[1]}) try {attempt + 1}: {e}"); time.sleep(4)
+                print(f"waves: WaveWatch III ({kind}) try {attempt + 1}: {e}"); time.sleep(max(0, min(4, room(4))))
         import subprocess   # some networks reset Python's connection to this server but not curl's
+        t = room(timeout)
+        if t < 5: print(f"waves: no time left for the curl try ({kind}) before the deadline"); return None
         try:
-            p = subprocess.run(["curl", "-g", "-sS", "--max-time", str(timeout), "-A", UA["User-Agent"], url], capture_output=True, timeout=timeout + 10)   # -g: the brackets are the request, not a pattern
+            p = subprocess.run(["curl", "-g", "-sS", "--max-time", str(int(t)), "-A", UA["User-Agent"], url], capture_output=True, timeout=t + 3)   # -g: the brackets are the request, not a pattern
             if p.returncode == 0 and len(p.stdout) > 200: print("waves: WaveWatch III through curl"); return p.stdout
         except Exception as e:  # noqa: BLE001
             print(f"waves: curl: {e}")
@@ -336,14 +359,54 @@ def ch(v, scale=1.0):
     return "!" if v is None else ALPHA[max(0, min(90, round(v * scale)))]
 
 
+LIVE_BY = None   # the time a live-site read must end by: before the deadline (set in main), or the deadline's GRACE (set at the deadline)
+
+
 def live_copy():
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if "/" not in repo: return None
     owner, name = repo.split("/", 1)
+    t = 60 if LIVE_BY is None else min(60, LIVE_BY - time.time())
+    if t < 2: print("wind: no time left to read the live site's copy"); return None
     try:
-        with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{name}/data/wind.json", timeout=60) as r: return r.read()
+        with urllib.request.urlopen(f"https://{owner.lower()}.github.io/{name}/data/wind.json", timeout=t) as r: return r.read()
     except Exception:  # noqa: BLE001
         return None
+
+
+def save(path, d):
+    """write whole or not at all (a stop half-way leaves the old file, never half a file)"""
+    tmp = path + ".part"; json.dump(d, open(tmp, "w"), separators=(",", ":")); os.replace(tmp, path)
+
+
+def keep_last_good(now, why):
+    """The last good copy in place of this run's, marked kept: (src, built), or None when there is none. Prints one line."""
+    old = last_good(now)
+    if not old: return None
+    src, d = old
+    if "far" in d and dt.datetime.fromisoformat(d["far"]["t"][-1]) < now + dt.timedelta(hours=24): d.pop("far")
+    d["kept"] = src
+    os.makedirs(os.path.dirname(OUT), exist_ok=True); save(OUT, d)
+    print(f"::warning::wind: {why}; kept the last good copy ({src}, built {d['built']})")
+    return src, d["built"]
+
+
+def watchdog():
+    """At the deadline: the last good copy, one clear line, exit 0, whatever the script is waiting on. Never after the script's own write."""
+    global LIVE_BY
+    time.sleep(max(0, T0 + DEADLINE - time.time()))
+    with _write:
+        LIVE_BY = T0 + DEADLINE + GRACE - 3
+        try: kept = keep_last_good(dt.datetime.now(dt.timezone.utc), f"stopped at its {DEADLINE:.0f}-second deadline ({PHASE})")
+        except Exception as e:  # noqa: BLE001
+            kept = None; print(f"wind: the last good copy couldn't be written ({e})")
+        if not kept: print(f"::warning::wind: stopped at its {DEADLINE:.0f}-second deadline ({PHASE}) with no good copy to fall back on; no wind.json from this run")
+        sys.stdout.flush(); os._exit(0 if kept else 1)
+
+
+def last_stop():
+    print(f"::warning::wind: still not done {KILL_AFTER:.0f} s after the start; stopped with no wind.json (check.py puts the last good copy back)")
+    sys.stdout.flush(); os._exit(1)
 
 
 def grid_pts(lat0, lon0, res, ny, nx): return [(lat0 + res * j, lon0 + res * i) for j in range(ny) for i in range(nx)]
@@ -385,7 +448,7 @@ def pack(recs, frames, keys):
 def last_good(now):
     """The newest earlier wind.json that still reaches a day ahead: the one kept in pipeline/in, else the live site's."""
     best = None
-    for src, raw in (("kept copy", open(LAST, "rb").read() if os.path.exists(LAST) else None), ("live site", None)):
+    for src, raw in (("cache copy", open(LAST, "rb").read() if os.path.exists(LAST) else None), ("live site", None)):
         if src == "live site": raw = live_copy()
         if not raw: continue
         try:
@@ -397,22 +460,28 @@ def last_good(now):
 
 
 def main():
-    t_start = time.time(); now = dt.datetime.now(dt.timezone.utc)
+    global T0, PHASE, LIVE_BY
+    try: sys.stdout.reconfigure(line_buffering=True)   # each line reaches the log as it's printed (a killed run once showed nothing)
+    except Exception: pass  # noqa: BLE001
+    T0 = t_start = time.time(); now = dt.datetime.now(dt.timezone.utc); LIVE_BY = T0 + DEADLINE - 5
+    threading.Thread(target=watchdog, daemon=True).start()
+    stop = threading.Timer(KILL_AFTER, last_stop); stop.daemon = True; stop.start()
     t0 = now.replace(minute=0, second=0, microsecond=0)
     frames = [t0 + h * H for h in HOURS]
     pts = grid_pts(LAT0, LON0, RES, NY, NX); fpts = grid_pts(*FAR)
     ex = ThreadPoolExecutor(4)
+    PHASE = "waiting on the NWS, main grid"
+    print(f"wind: asking the NWS for {len(pts)} points in {-(-len(pts) // CHUNK)} requests ({BUDGET:.0f} s for them; deadline {DEADLINE:.0f} s)")
     recs = fetch_all(pts, ex, t_start + BUDGET)
     have = sum(1 for r in recs if r and r.get("s") and r["s"][0])
-    old = None
+    print(f"wind: main grid at {have} of {len(pts)} points ({time.time() - t_start:.0f} s)")
     if have < .7 * len(pts):
         print(f"wind: NWS forecast at only {have} of {len(pts)} points")
-        old = last_good(now)
-        if old:
-            src, d = old; d.pop("far", None) if "far" in d and dt.datetime.fromisoformat(d["far"]["t"][-1]) < now + dt.timedelta(hours=24) else None
-            json.dump(d, open(OUT, "w"), separators=(",", ":")); print(f"wind: kept the last good copy ({src}, built {d['built']})")
-            sys.stdout.flush(); os._exit(0)   # (requests still hanging in their threads must not hold the step open)
-        print("::warning::wind: no NWS forecast and no good copy to fall back on"); sys.stdout.flush(); os._exit(1)
+        with _write:
+            PHASE = "falling back"
+            kept = keep_last_good(now, f"NWS forecast at only {have} of {len(pts)} points")
+            if kept: sys.stdout.flush(); os._exit(0)   # (requests still hanging in their threads must not hold the step open)
+            print("::warning::wind: no NWS forecast and no good copy to fall back on"); sys.stdout.flush(); os._exit(1)
     try:
         up = upwelling(recs, t0); print(f"upwelling outlook: {up}")
     except Exception as e:  # noqa: BLE001
@@ -422,10 +491,11 @@ def main():
     far = None
     left = t_start + BUDGET_ALL - 70 - time.time()   # (70 s kept for the wave model and writing)
     if left > 40:
+        PHASE = "waiting on the NWS, Baja grid"
         frecs = fetch_all(fpts, ex, time.time() + left); fhave = sum(1 for r in frecs if r and r.get("s") and r["s"][0])
         if fhave >= .5 * len(fpts):
             far = {"lat0": FAR[0], "lon0": FAR[1], "res": FAR[2], "ny": FAR[3], "nx": FAR[4], "t": [f.isoformat(timespec="seconds") for f in frames], **pack(frecs, frames, "sgdw")}
-            print(f"wind, Baja: {fhave} of {len(fpts)} points")
+            print(f"wind, Baja: {fhave} of {len(fpts)} points ({time.time() - t_start:.0f} s)")
         else: print(f"wind, Baja: forecast at only {fhave} of {len(fpts)} points")
     else: print("wind, Baja: no time left this run")
     if far is None:   # the last good Baja grid, if it still reaches a day ahead (it keeps its own frame times)
@@ -434,7 +504,10 @@ def main():
     ex.shutdown(wait=False, cancel_futures=True)
     wsrc = wbuilt = None
     try:
+        PHASE = "waiting on the wave model (WaveWatch III)"
+        print(f"waves: asking WaveWatch III ({T0 + DEADLINE - WAVES_KEEP_S - time.time():.0f} s left for it before the deadline)")
         grid = ww3(frames)
+        PHASE = "packing and writing"; print(f"waves: done asking ({time.time() - t_start:.0f} s)")
         if grid:
             wv = waves(grid, frames, pts, out["w"])
             out["p"] = ["".join(ch(v, 2) for v in row) for row in wv[0]]
@@ -472,13 +545,14 @@ def main():
            **({"wsrc": wsrc, "wbuilt": wbuilt} if wsrc else {}), **({"up": up} if up else {}),
            "lat0": LAT0, "lon0": LON0, "res": RES, "nx": NX, "ny": NY, "t": [f.isoformat(timespec="seconds") for f in frames], **out,
            **({"far": far} if far else {})}
-    json.dump(res, open(OUT, "w"), separators=(",", ":"))
-    os.makedirs("in", exist_ok=True); json.dump(res, open(LAST, "w"), separators=(",", ":"))
-    sea = sum(c != "!" for c in out["w"][0]); top = max(ALPHA.index(c) for s_ in out["s"] for c in s_ if c != "!")
-    print(f"wind.json: {NX}x{NY} grid, {len(frames)} frames to {frames[-1]:%a %H:%M} UTC, waves at {sea} points, "
-          f"strongest sustained wind {top} kn{f', Baja {FAR[4]}x{FAR[3]}, {len(far[chr(116)])} frames' if far else ', no Baja grid'}, "
-          f"{os.path.getsize(OUT) // 1024} KB, {time.time() - t_start:.0f} s")
-    sys.stdout.flush(); os._exit(0)   # (os._exit skips the flush: without it the build log loses every line above)
+    with _write:   # (the deadline's fallback can't start once this has: it waits, and this ends the process)
+        save(OUT, res)
+        os.makedirs("in", exist_ok=True); save(LAST, res)
+        sea = sum(c != "!" for c in out["w"][0]); top = max(ALPHA.index(c) for s_ in out["s"] for c in s_ if c != "!")
+        print(f"wind.json: {NX}x{NY} grid, {len(frames)} frames to {frames[-1]:%a %H:%M} UTC, waves at {sea} points, "
+              f"strongest sustained wind {top} kn{f', Baja {FAR[4]}x{FAR[3]}, {len(far[chr(116)])} frames' if far else ', no Baja grid'}, "
+              f"{os.path.getsize(OUT) // 1024} KB, {time.time() - t_start:.0f} s")
+        sys.stdout.flush(); os._exit(0)   # (os._exit skips the flush: without it the build log loses every line above)
 
 
 if __name__ == "__main__":
