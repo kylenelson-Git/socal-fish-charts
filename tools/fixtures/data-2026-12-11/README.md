@@ -5,7 +5,7 @@ The test gate (`tools/run_gate.py`) serves these files in place of `web/data/`, 
 
 - **What:** every data file the app reads: the 12 committed to `web/data/` (`pipes.json` added on Dec 11 with v0.25.0 and replaced with v0.26.0's and v0.26.1's that evening, the same file as committed) and the 12 the daily build makes
   (now, currents, wind, bait, landings, kelp, curfc, baja, storms, status, history, accuracy).
-  `grounds.json` was replaced on Dec 12 with the known grounds added (a new `known` list beside the same 20 grounds; the same file as committed).
+  `grounds.json` was replaced on Dec 12 with the known grounds added (a new `known` list beside the same 20 grounds; the same file as committed), and again on Dec 13 with the Trip plan rules (Box Canyon for yellowfin as a rare exception, three weather buoys as known yellowfin grounds, a `how` per fish; the same file as committed).
 - **From:** the live site, copied in one go on Dec 11, 2026 at 21:41 UTC. Every file is from the 19:35 to 19:42 UTC build.
 - **Size:** 8.1 MB. `history.json` stays whole, because the app always shows its six days.
 - **Refresh:** only on purpose, in the same commit as a change to a data file's format, never automatically.

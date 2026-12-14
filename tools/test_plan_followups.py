@@ -5,7 +5,7 @@ What this file holds the planner to, on the pinned data with the clock fixed:
      strong break is within 2 nm of it (a weak one is said as a fact and moves nothing). The run never reorders them, so the range setting never flips the lead. CFG.rankGrounds = false: his order, as in v0.32.1.
      A ground inside a protected area carries the area's rule line wherever the plan names it as a place;
   2. every temperature break the map draws counts (the pipeline draws from 0.22°F a nm); its strength is read off the app's map (°F a nm at its sharpest,
-     smoothed as the pipeline smooths) and said in a number and a word (weak, moderate, strong). The break shown is the strongest near a named bank, else the
+     smoothed as the pipeline smooths) and said in a number and a word (weak, moderate, sharp: from 0.33 and 0.5°F a nm, Kyle, Dec 13). The break shown is the strongest near a named bank, else the
      strongest; it never ranks above a known ground or named structure in range, and leads only when nothing else is in range. The yellowfin plans from
      Mission Bay and Point Loma at 30 and 40 nm lead toward the Coronado Islands, the 302 and the 371 on structure, with the day's breaks still listed below it;
      CFG.planBreaks = false gives the v0.32.1 pick back;
@@ -166,7 +166,7 @@ async def main():
         kb = await page(known=K5, clear_brk=True, brks=[EASTSMP]); Pb, _ = await plan(kb); await done(kb)
         bw = why_of(Pb, 'San Mateo Point')
         check("a_break_1_nm_from_san_mateo_point_moves_it_up_to_first", kn(Pb) == ['San Mateo Point'] + [n for n in GN if n != 'San Mateo Point'], kn(Pb))
-        check("and_says_where_the_break_is_and_how_strong", any(re.fullmatch(r"moved up: a strong break 1\.\d nm E(NE|SE)?", w) for w in bw) and bw[:2] and bw[1].startswith('moved up'), bw)
+        check("and_says_where_the_break_is_and_how_strong", any(re.fullmatch(r"moved up: a sharp break 1\.\d nm E(NE|SE)?", w) for w in bw) and bw[:2] and bw[1].startswith('moved up'), bw)
         kf = await page(known=K5, clear_brk=True, brks=[FARSMP]); Pf, _ = await plan(kf); await done(kf)
         kwk = await page(known=K5, clear_brk=True, brks=[WEAKSMP]); Pwk, _ = await plan(kwk); await done(kwk)
         ww = why_of(Pwk, 'San Mateo Point')
@@ -198,7 +198,7 @@ async def main():
         print('PINNED-DAY DANA POINT', json.dumps({r: [(s['n'], [w for w in s['why'] if w.startswith('moved')]) for s in (q or {}).get('all', []) if s['known']] for r, q in pin.items()}), flush=True)
 
         # ---- 2. breaks: every break the map draws counts; ranked by strength, the strongest near a named bank shown; never above structure in range
-        BRKW = r"\d\.\d\d°F a nm at its sharpest: a (weak|moderate|strong) break"
+        BRKW = r"\d\.\d\d°F a nm at its sharpest: a (weak|moderate|sharp) break"   # the top word is "sharp" from 0.5°F a nm (Kyle, Dec 13, 10:25 PM; it was "strong" from 0.45)
         def brk_ok(Q):   # the break, if listed, sits below every place that is not a backup, and states its strength in numbers and a word
             a = (Q or {}).get('all', []); bi = [i for i, s in enumerate(a) if s['brk']]
             return all(not s['brk'] for s in a[:bi[0]]) and not any(not s['bk'] and not s['brk'] for s in a[bi[0]:]) and any(re.fullmatch(BRKW, w) for w in a[bi[0]]['why']) if bi else True
@@ -206,10 +206,20 @@ async def main():
         for port in ('Mission Bay', 'Point Loma'):
             for rng in ('30', '40'):
                 Q, tq = await plan(sd, 'Yellowfin tuna', rng, port); res[(port, rng)] = Q; L0 = lead(Q); tag = f"{port.split()[0].lower()}_{rng}"
-                check(f"pinned_day_yellowfin_from_{tag}_nm_leads_toward_the_coronados_ground_on_structure", L0 and not L0['brk'] and L0['n'] in TOWARD, (names(Q), Q and names(Q, 'all')[:6]))
+                # Kyle, Dec 13, 7:02 to 7:05 PM: three weather buoys are known yellowfin grounds that add to the score; Torrey Pines Outer is in range from both harbors.
+                # With them the lead is toward the Coronados or a known yellowfin ground, said in words; without them, below, on structure (an open question for Kyle)
+                check(f"pinned_day_yellowfin_from_{tag}_nm_leads_toward_the_coronados_ground_on_structure_or_a_known_yellowfin_ground", L0 and not L0['brk'] and (L0['n'] in TOWARD or (L0.get('yfg') and L0['why'][0].startswith('a known yellowfin tuna ground'))), (names(Q), Q and names(Q, 'all')[:6]))
                 check(f"pinned_day_{tag}_any_break_is_listed_below_the_structure_with_its_strength", Q and brk_ok(Q), Q and [(s['n'], s['brk'], s['why'][:2]) for s in Q['all']])
                 if rng == '40': check(f"pinned_day_{tag}_a_break_the_map_draws_is_still_listed", Q and any(s['brk'] for s in Q['all']), Q and names(Q, 'all'))
         print('PINNED-DAY LEADS', json.dumps({f"{k[0]} {k[1]}": names(v) for k, v in res.items()}), flush=True)
+        G = await sd.evaluate("fetch('data/grounds.json').then(r => r.json())"); nob = await page(land=None, water=None, known=[g for g in G['known'] if not any('Yellowfin tuna' == h for v in g['for'].values() for h in v if (g.get('how') or {}).get(h) == 'bonus')])
+        for port in ('Mission Bay', 'Point Loma'):
+            for rng in ('30', '40'):
+                Q, tq = await plan(nob, 'Yellowfin tuna', rng, port); L0 = lead(Q); tag = f"{port.split()[0].lower()}_{rng}"
+                # Kyle, Dec 13, 10:25 PM: yellowfin water 300 ft deep, a bank judged by the water around it. 9 Mile Bank (78 and 53 fm tops), which the 480 ft rule left out,
+                # is a yellowfin place again and can lead; the Coronados ground stays among the three places
+                check(f"pinned_day_without_the_buoy_grounds_yellowfin_from_{tag}_nm_leads_on_structure_toward_the_coronados_or_on_9_mile_bank", L0 and not L0['brk'] and (L0['n'] in TOWARD or L0['n'].startswith('9 Mile Bank')) and any(n in TOWARD for n in names(Q)), (names(Q), Q and names(Q, 'all')[:6]))
+        await done(nob)
         so = await page(land=None, water=None, patches=[sw('planBreaks')]); Qo, _ = await plan(so, 'Yellowfin tuna', '40', 'Mission Bay'); await done(so)
         check("switch_off_the_v0_32_1_pick_the_break_31_nm_northwest", lead(Qo) and lead(Qo)['brk'] and re.match(r"Temperature break 3\d nm NW", lead(Qo)['n']), lead(Qo))
         tri = await page(land=None, water=None, brks=[NEAR302, FARNW]); got = {}
@@ -218,7 +228,7 @@ async def main():
                 Q, tq = await plan(tri, 'Yellowfin tuna', rng, port); L0 = lead(Q); got[(port, rng)] = Q and names(Q); tag = f"{port.split()[0].lower()}_{rng}"
                 bs = next((s for s in (Q or {}).get('all', []) if s['brk']), None)
                 check(f"strong_break_near_the_302_drawn_in_{tag}_structure_still_leads_toward_the_coronados", L0 and not L0['brk'] and L0['n'] in TOWARD, (names(Q), L0))
-                check(f"strong_break_near_the_302_drawn_in_{tag}_is_the_break_listed_named_for_its_bank_with_its_strength", bs and re.match(r"Temperature break near (The 302|The 371)", bs['n']) and bs['str'] >= .45 and any(re.fullmatch(BRKW, w) and w.endswith('a strong break') for w in bs['why']) and any(re.search(r"nm from (The 302|The 371)", w) for w in bs['why']) and brk_ok(Q), bs)
+                check(f"strong_break_near_the_302_drawn_in_{tag}_is_the_break_listed_named_for_its_bank_with_its_strength", bs and re.match(r"Temperature break near (The 302|The 371)", bs['n']) and bs['str'] >= .5 and any(re.fullmatch(BRKW, w) and w.endswith('a sharp break') for w in bs['why']) and any(re.search(r"nm from (The 302|The 371)", w) for w in bs['why']) and brk_ok(Q), bs)
         await done(tri)
         print('STRONG-BREAK LEADS', json.dumps({f"{k[0]} {k[1]}": v for k, v in got.items()}), flush=True)
         try: open('/tmp/plan_followups_leads.json', 'w').write(json.dumps({'pinned': {f"{k[0]} {k[1]}": names(v) for k, v in res.items()}, 'strong': {f"{k[0]} {k[1]}": v for k, v in got.items()}}))

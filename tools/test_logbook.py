@@ -13,6 +13,9 @@ FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=UTC)   # the pinned data's 
 LA = datetime.timezone(datetime.timedelta(hours=-8))           # Pacific standard time all through these invented dates
 ON = r"(?:true|!0)"
 LOG_OFF = (r"(pages:\s*\{[^}]*?log:\s*)" + ON, r"\1false")
+# slices 2 to 5 (v0.36.0) change where a row, Backup, Patterns and My spots lead; with their switches off each is slice 1's, checked here
+# (tools/test_logbook2.py checks them on)
+LATER_OFF = [(r"(pages:\s*\{[^}]*?" + k + r":\s*)" + ON, r"\1false") for k in ("logDetail", "logIO", "logPatterns", "logSpots")]
 BANNED = [r"no[- ]?go\b", r"go for it", r"\bsafe\b", r"\bAI\b", r"undefined", r"NaN", r"null"]
 def banned(text): t = re.sub(r"(?i)\bGo to\b", "", text); return [w for w in BANNED if re.search(w, t, re.I if w != r"\bAI\b" else 0)]
 
@@ -231,8 +234,14 @@ async def main():
         check("every_button_and_the_search_box_is_at_least_44_px", not tg, tg)
         check("every_button_and_the_search_box_has_a_name", not nm, nm)
 
-        # ---- 4. where each button leads today
-        await tap(pg, '#hlogFilt', 300)
+        marks0 = [f"{e['lat']:.3f}" for e in SEASON] + [f"{e['lat']:.2f}" for e in SEASON] + [n for n, _, _ in SPOTS] + [n.replace(" ", "%20") for n, _, _ in SPOTS]
+        check("nothing_about_a_catch_or_a_spot_leaves_the_phone_while_searching_and_filtering", not [u for u in outside if any(m in u for m in marks0)], None)
+        check("no_page_errors_search_and_filters", not errs, errs)
+        await ctx.close()
+
+        # ---- 4. where each button leads with slices 2 to 5 switched off (slice 1's way)
+        ctx, pg, errs, outside = await page(patch=LATER_OFF)
+        await openlog(pg)
         await tap(pg, '#hlogList .hlrow[data-id="c0000"]', 700)
         det = await pg.evaluate("(r => ({ ex: r.getAttribute('aria-expanded'), txt: (document.getElementById(r.getAttribute('aria-controls')) || { innerText: '' }).innerText }))(document.querySelector('#hlogList .hlrow[data-id=\"c0000\"]'))")
         check("a_row_opens_that_catchs_saved_conditions_in_place", det["ex"] == "true" and re.search(r"Tide", det["txt"]) and re.search(r"Moon", det["txt"]) and re.search(r"Edit", det["txt"], re.I), det)
@@ -311,7 +320,7 @@ async def main():
         check("a_recent_backup_shows_no_reminder", nd, nd)
         await ctx.close()
         # Mine stays one tap from the page, and reachable from the map (Home, Log book, My spots)
-        ctx, pg, errs, _ = await page(extra="localStorage.setItem('sfc.marks', JSON.stringify([{ name: 'Gull Rock', lat: 32.861, lon: -117.402, type: 'pin', t: '2026-10-01T15:00:00Z' }]));")
+        ctx, pg, errs, _ = await page(patch=LATER_OFF, extra="localStorage.setItem('sfc.marks', JSON.stringify([{ name: 'Gull Rock', lat: 32.861, lon: -117.402, type: 'pin', t: '2026-10-01T15:00:00Z' }]));")
         await pg.evaluate("document.querySelector('#hbar [data-bar=map]').click()"); await pg.wait_for_timeout(600)
         await tap(pg, '#brandHome', 500); await openlog(pg); await tap(pg, '.hlogtabs [data-lt=spots]', 900)
         mine = await pg.evaluate("(() => ({ panel: [...document.querySelectorAll('.panel')].filter(x => !x.hidden && x.offsetParent !== null).map(x => x.id), save: !!document.querySelector('#mineSave').offsetParent, add: !!document.querySelector('#mineAdd').offsetParent, txt: document.querySelector('#markList').innerText }))()")

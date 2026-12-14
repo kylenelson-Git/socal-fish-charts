@@ -46,6 +46,7 @@
     "test_plan_grounds.py",
     "test_plan_followups.py",
     "test_logbook.py",
+    "test_logbook2.py",
     "test_plan_words.py",
     "test_friends.py",
     "test_blend_fallback.py",
@@ -55,7 +56,8 @@
     "test_fish_art.py",
     "test_wind_safety.py",
     "test_live_check.py",
-    "test_printmaker.py"
+    "test_printmaker.py",
+    "test_plan_rules.py"
   ],
   "server": [
    "test_crew_server.mjs"
