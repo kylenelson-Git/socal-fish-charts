@@ -1,5 +1,6 @@
 """v0.36 items (requirement: plans/v036-requirement.md; Kyle approved Dec 13, 11:27 AM to 12:00 PM; fish groups 11:18 PM).
-  1 fish counts: fish per angler beside every count, and a 7-day trend for each harbor's headline fish (landings.py keeps 7 days)
+  1 fish counts: raw counts, 7 report days (landings.py keeps 7 days); the per-angler rates and the 7-day trend were removed
+    (Kyle removed them, 9:35 AM Dec 14: "I think we can get rid of these fish per angler data. Don't need it and doesn't help much.")
   2 Log a catch: the fish picker in Kyle's groups (Pelagic, Inshore, Deepwater, Bait), Recent on top, "Your fish" for typed ones
   3 Log a catch: one tap logs 1 of the last fish, kept or released as last time, here, with the moment's conditions
   4 Home's Wind cell: the saved forecast, labeled, when no station within 25 nm has a reading under 12 hours old
@@ -33,6 +34,7 @@ EMOJI = "(s => [...(document.querySelector(s) || document.body).innerText.matchA
 
 # ======================================================================================================================
 # 1. counts: an invented week of landings, Dec 4 (Fri) to Dec 10 (Thu)
+# (Kyle removed the per-angler rates and the trend, 9:35 AM Dec 14: the rate notes below say why the data looks as it does; the checks now want raw counts only)
 SD, SC = "https://www.sandiegofishreports.com", "https://www.socalfishreports.com"
 def day(n): return (datetime.date(2026, 12, 10) - datetime.timedelta(days=n)).isoformat()   # n days before Thu Dec 10
 def trip(d, l, b, t, a, f): return {"d": d, "l": l, "b": b, "t": t, "a": a, "f": f}
@@ -198,68 +200,56 @@ async def main():
                 card = await pg.evaluate("document.querySelector('#landCard').innerText.replace(/[ \\t]+/g, ' ')")
                 rows = await pg.evaluate("[...document.querySelectorAll('#landCard .ldsum .cntrow')].map(e => e.textContent.replace(/\\s+/g, ' ').trim())")
                 boats = await pg.evaluate("[...document.querySelectorAll('#landCard .ldboats li')].map(e => e.innerText.replace(/\\s+/g, ' ').trim())")
-                tr = await pg.evaluate("""(() => { const t = document.querySelector('#landCard .ldtrend'); if (!t) return null;
-                  return { bars: [...t.querySelectorAll('.ldbar')].map(b => ({ d: b.dataset.d, v: b.dataset.v === undefined ? null : b.dataset.v, gap: b.classList.contains('gap'), h: Math.round(b.querySelector('i') ? b.querySelector('i').getBoundingClientRect().height : 0), lab: (b.querySelector('small') || {}).textContent })),
-                    line: (t.querySelector('.ldtline') || {}).textContent || '', aria: t.getAttribute('aria-label') || '', head: (t.querySelector('.ldthead') || {}).textContent || '' }; })()""")
+                # Kyle removed them, 9:35 AM Dec 14: no per-angler rate anywhere on the card, no 7-day trend card
+                gone = await pg.evaluate("!document.querySelector('#landCard .ldtrend, #landCard .ldbar, #landCard .rate')")
+                check(f"{screen}_counts_card_no_rates_no_trend", gone and "per angler" not in card.lower() and "last 7 days" not in card.lower(), card[:900])
                 if screen == "day":
-                    check("counts_card_harbor_rows_count_first_then_rate", rows[:3] == ["30 calico bass (+40 released) · ½ day 0.6 per angler", "4 bonito · ½ day 0.08 per angler", "12 sand bass released · ½ day 0.2 released per angler"], rows)
-                    check("counts_card_each_boat_its_own_rate", any(re.search(r"^Dolphin .*20 anglers.* 8 calico bass \(\+40 released\) · 0\.4 per angler 4 bonito · 0\.2 per angler", x) for x in boats)
-                          and any(re.search(r"^New Seaforth .*30 anglers.* 22 calico bass · 0\.7 per angler 12 sand bass released · 0\.4 released per angler", x) for x in boats), boats)
-                    wd = ["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"]
-                    check("counts_trend_seven_bars_oldest_left_day_under_each", tr and [x["lab"] for x in tr["bars"]] == wd and [x["d"] for x in tr["bars"]] == [day(6 - i) for i in range(7)], tr)
-                    vals = tr and [x["v"] for x in tr["bars"]]
-                    check("counts_trend_values_and_gaps_never_zero", tr and vals == ["0.2", "0.4", None, "0.1", None, "0.3", "0.6"] and [x["gap"] for x in tr["bars"]] == [False, False, True, False, True, False, False]
-                          and tr["bars"][2]["h"] == 0 and tr["bars"][4]["h"] == 0 and tr["bars"][6]["h"] > tr["bars"][1]["h"] > tr["bars"][0]["h"] > 0, tr)
-                    check("counts_trend_line_words", tr and tr["line"] == "Last 7 days: 0.1 to 0.6 per angler; Thu 0.6" and "calico bass" in tr["head"].lower(), tr)
-                    check("counts_trend_says_its_trip_length", tr and tr["head"] == "Calico bass, per angler, ½-day boats" and "½-day boats" in tr["aria"], tr)
-                    check("counts_trend_has_a_spoken_label", tr and "calico bass" in tr["aria"].lower() and "Sunday: no rate" in tr["aria"] and "Thursday 0.6" in tr["aria"], tr and tr["aria"])
-                    # another day picked: the trend stays the harbor's, for its headline fish
+                    check("counts_card_harbor_rows_raw_counts_only", rows[:3] == ["30 calico bass (+40 released)", "4 bonito", "12 sand bass released"], rows)
+                    check("counts_card_each_boat_raw_counts_only", any(re.search(r"^Dolphin .*20 anglers.* 8 calico bass \(\+40 released\) 4 bonito$", x) for x in boats)
+                          and any(re.search(r"^New Seaforth .*30 anglers.* 22 calico bass 12 sand bass released$", x) for x in boats), boats)
+                    # the day chips stay: every report day of the 7 days of landings data (Sun, day(4), has no boats in the fixture)
+                    chips = await pg.evaluate("[...document.querySelectorAll('#ldDays [data-d]')].map(b => b.dataset.d)")
+                    check("counts_card_day_chips_stay_every_report_day", chips == [day(i) for i in (0, 1, 2, 3, 5, 6)], chips)
+                    # another day picked: its own raw counts, still no rate
                     await pg.evaluate(f"document.querySelector('#ldDays [data-d=\"{day(1)}\"]').click()"); await pg.wait_for_timeout(300)
-                    tr2 = await pg.evaluate("(document.querySelector('#landCard .ldtline') || {}).textContent || ''")
                     rows2 = await pg.evaluate("[...document.querySelectorAll('#landCard .ldsum .cntrow')].map(e => e.textContent.replace(/\\s+/g, ' ').trim())")
-                    check("counts_another_day_its_own_rates_same_trend", tr2 == "Last 7 days: 0.1 to 0.6 per angler; Thu 0.6" and rows2[:1] == ["14 calico bass · ½ day 0.3 per angler"], {"line": tr2, "rows": rows2})
+                    card2 = await pg.evaluate("document.querySelector('#landCard').innerText")
+                    check("counts_another_day_its_own_counts_no_rate", rows2[:1] == ["14 calico bass"] and "per angler" not in card2 and not await pg.evaluate("!!document.querySelector('#landCard .ldtrend')"), {"rows": rows2})
                     await pg.evaluate("sfcT.landOpen('mb')"); await pg.wait_for_timeout(300)
-                barc = await pg.evaluate("""(() => { const lum = c => { const [r, g, b] = c.match(/[\\d.]+/g).slice(0, 3).map(v => { v = v / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
-              const bg = el => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor, m = c.match(/[\\d.]+/g); if (m && (m.length < 4 || +m[3] > .5)) return c; } return 'rgb(255, 255, 255)'; };
-              const i = document.querySelector('#landCard .ldbar i'); if (!i) return 0; const a = lum(getComputedStyle(i).backgroundColor), b = lum(bg(i.parentElement)); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); })()""")
-                check(f"{screen}_counts_trend_bars_stand_out_3_to_1", barc >= 3, barc)
                 check(f"{screen}_counts_card_no_banned_or_place_words", not banned(card) and not re.search(PLACE, re.sub(r"(?i)another harbor|SanDiegoFishReports\.com|SoCalFishReports\.com|Fish Reports Network|couldn.t reach the site", "", card)),
                       {"banned": banned(card), "place": re.findall(PLACE, card)})
-                check(f"{screen}_counts_new_parts_no_emoji", not await pg.evaluate("[...document.querySelectorAll('#landCard .ldtrend, #landCard .cntrow')].flatMap(e => [...e.innerText.matchAll(/\\p{Extended_Pictographic}/gu)].map(m => m[0]))"))
+                check(f"{screen}_counts_new_parts_no_emoji", not await pg.evaluate("[...document.querySelectorAll('#landCard .cntrow')].flatMap(e => [...e.innerText.matchAll(/\\p{Extended_Pictographic}/gu)].map(m => m[0]))"))
                 await shot(pg, f"landing-card-{screen}", "#landCard")
                 if screen == "day":
-                    # Point Loma: two days: the bars, no trend line
+                    # Point Loma: a fish caught on two trip lengths: one raw count, no rate split (Kyle removed them, 9:35 AM Dec 14)
                     await pg.evaluate("sfcT.landOpen('pl')"); await pg.wait_for_timeout(300)
-                    pl = await pg.evaluate("(() => { const t = document.querySelector('#landCard .ldtrend'); return t && { n: t.querySelectorAll('.ldbar:not(.gap)').length, line: !!t.querySelector('.ldtline'), head: (t.querySelector('.ldthead') || {}).textContent || '', vals: [...t.querySelectorAll('.ldbar:not(.gap)')].map(b => b.dataset.v), rows: [...document.querySelectorAll('#landCard .ldsum .cntrow')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()), boats: [...document.querySelectorAll('#landCard .ldboats li')].map(e => e.innerText.replace(/\\s+/g, ' ').trim()) }; })()")
-                    check("counts_under_three_days_bars_no_line", pl and pl["n"] == 2 and not pl["line"], pl)
-                    # Kyle, Dec 14, 7:40 AM: per-angler rates split by trip length: a fish caught on two lengths gets a rate for each
-                    check("counts_rates_split_by_trip_length", pl and pl["rows"][:2] == ["8 yellowtail · ½ day 0.07, ¾ day 0.5 per angler", "15 calico bass · ½ day 0.5 per angler"], pl)
-                    check("counts_trend_uses_the_headline_trip_length", pl and pl["head"] == "Yellowtail, per angler, ¾-day boats" and pl["vals"] == ["0.2", "0.5"], pl)
-                    check("counts_each_boat_keeps_its_own_rate", pl and any(re.search(r"^Daily Double .*30 anglers.* 2 yellowtail · 0\.07 per angler 15 calico bass · 0\.5 per angler", x) for x in pl["boats"]), pl and pl["boats"])
+                    pl = await pg.evaluate("(() => ({ trend: !!document.querySelector('#landCard .ldtrend'), rows: [...document.querySelectorAll('#landCard .ldsum .cntrow')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()), boats: [...document.querySelectorAll('#landCard .ldboats li')].map(e => e.innerText.replace(/\\s+/g, ' ').trim()) }))()")
+                    check("counts_no_rate_split_by_trip_length", not pl["trend"] and pl["rows"][:2] == ["8 yellowtail", "15 calico bass"], pl)
+                    check("counts_each_boat_raw_counts_only", any(re.search(r"^Daily Double .*30 anglers.* 2 yellowtail 15 calico bass$", x) for x in pl["boats"]), pl["boats"])
                     # Oceanside: no anglers posted: the count alone, no rate, no trend values
                     await pg.evaluate("sfcT.landOpen('os')"); await pg.wait_for_timeout(300)
                     os_ = await pg.evaluate("({ rows: [...document.querySelectorAll('#landCard .ldsum .cntrow')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()), card: document.querySelector('#landCard').innerText })")
                     check("counts_no_anglers_count_alone", os_["rows"][:1] == ["5 halibut"] and "per angler" not in os_["card"], os_)
-                    # Dana Point: its site is stale: the trend says which days are old copies
+                    # Dana Point: its site is stale: still no trend card (Kyle removed them, 9:35 AM Dec 14); the note says the counts may be behind
                     await pg.evaluate("sfcT.landOpen('dp')"); await pg.wait_for_timeout(300)
-                    dp = await pg.evaluate("(document.querySelector('#landCard .ldtrend') || {}).innerText || ''")
-                    check("counts_stale_site_trend_names_old_days", re.search(r"Last 7 days: 0\.2 to 0\.4 per angler; Thu 0\.4", dp) and re.search(r"[Oo]ld cop(y|ies).*Tue, Wed, Thu", dp.replace("\n", " ")), dp)
+                    dp = await pg.evaluate("({ trend: !!document.querySelector('#landCard .ldtrend'), card: document.querySelector('#landCard').innerText })")
+                    check("counts_stale_site_no_trend_note_says_behind", not dp["trend"] and "per angler" not in dp["card"] and "may be behind" in dp["card"], dp)
                     # Plan: the Fish counts box (the nearest harbor) and the Plan page's card
                     box = await pg.evaluate("document.querySelector('#landList').textContent.replace(/\\s+/g, ' ')")
-                    check("counts_plan_box_rates_and_trend", "30 calico bass (+40 released) · ½ day 0.6 per angler" in box and "Last 7 days: 0.1 to 0.6 per angler; Thu 0.6" in box
-                          and "Around the Bight" in box, box[:600])
+                    check("counts_plan_box_raw_counts_no_rates_no_trend", "30 calico bass (+40 released)" in box and "per angler" not in box and "Last 7 days" not in box
+                          and not await pg.evaluate("!!document.querySelector('#landList .ldtrend')") and "Around the Bight" in box, box[:600])   # Kyle removed them, 9:35 AM Dec 14
                     bx = re.sub(r"(?i)Around the Bight|Every boat|landings post them|Fish Reports Network|on the map", "", box)
                     check("counts_plan_box_no_place_words", not re.search(PLACE, bx) and not banned(box), re.findall(PLACE, bx))
                     await pg.evaluate("document.querySelector('#hbar [data-bar=plan]').click()"); await pg.wait_for_timeout(900)
                     tile = await pg.evaluate("(c => c ? c.textContent.replace(/\\s+/g, ' ').trim() : null)(document.querySelector('[data-card=counts] .hcsum'))")
-                    check("counts_plan_card_count_then_rate", tile and "30 calico bass" in tile and "½ day 0.6 per angler" in tile and tile.index("30 calico bass") < tile.index("½ day 0.6 per angler"), tile)
+                    check("counts_plan_card_count_no_rate", tile and "30 calico bass" in tile and "per angler" not in tile, tile)   # Kyle removed them, 9:35 AM Dec 14
                 check(f"{screen}_counts_no_page_errors_nothing_leaves", not errs and not leaked(outside), {"errs": errs, "out": outside[:3]})
                 await ctx.close()
-            # the full gate's own data (3 days, Dec 8 to 10) still draws: rates, and bars with a line from 3 days
+            # the full gate's own data (3 days, Dec 8 to 10) still draws: raw counts, no rates, no bars (Kyle removed them, 9:35 AM Dec 14)
             ctx, pg, errs, outside = await page(land=None)
             await pg.evaluate("sfcT.landOpen('mb')"); await pg.wait_for_timeout(400)
             real = await pg.evaluate("({ rows: [...document.querySelectorAll('#landCard .ldsum .cntrow')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()), bars: document.querySelectorAll('#landCard .ldbar').length })")
-            check("counts_pinned_data_rates_and_seven_bars", real["bars"] == 7 and any("per angler" in r for r in real["rows"]) and not errs, {"real": real, "errs": errs})
+            check("counts_pinned_data_counts_no_rates_no_bars", real["rows"] and real["bars"] == 0 and not any("per angler" in r for r in real["rows"]) and not errs, {"real": real, "errs": errs})
             await ctx.close()
 
             # ---- landings.py keeps 7 report days; days before yesterday come from the live copy, not fetched again

@@ -4159,64 +4159,14 @@ function landOrder(f) {   // the target fish, then the big game, then the rest b
   const names = Object.keys(f).filter(n => f[n][0] + f[n][1] > 0).sort((a, b) => { const x = key(a), y = key(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
   return tg && f[tg] && names.includes(tg) ? [tg, ...names.filter(n => n !== tg)] : names;
 }
-// v0.36 (Kyle, Dec 13, 11:27 AM: "Yes, add both"): fish per angler beside each raw count, from the anglers of the boats that posted
-// them that day (a boat with no anglers posted is left out of the rate, never counted as zero anglers). Under RATE_MIN anglers: no rate
-// (the floor biteFor uses). Counts stay counts: nothing here says or ranks where anything was caught.
-const RATE_MIN = 10;
-const rateTxt = r => r >= .095 ? r.toFixed(1) : r >= .005 ? r.toFixed(2) : 'under 0.01';
-function landRate(trips, name) {   // { a, k, r }: anglers, and kept and released per angler, over the trips with anglers; null under RATE_MIN anglers
-  let a = 0, k = 0, r = 0;
-  for (const t of trips) { if (!(t.a > 0)) continue; a += t.a; for (const x of t.f) if (x[0] === name) { k += x[1]; r += x[2]; } }
-  return a >= RATE_MIN ? { a, k: k / a, r: r / a } : null;
-}
-// Kyle, Dec 14, 7:40 AM: "Per-angler rates split by trip length": a harbor's day gives each fish a rate for each trip length that caught it
-// ("· ½ day 0.6, ¾ day 1.2 per angler"); a boat's own line keeps its one rate. Lengths as the landings name the trips.
-const TRIP_LEN = [['half', '½ day', '½-day boats', /^1\/2 Day/i], ['tq', '¾ day', '¾-day boats', /^3\/4 Day/i], ['full', 'full day', 'full-day boats', /^Full Day/i],
-  ['long', 'overnight and longer', 'overnight and longer boats', /^(Overnight|\d+(\.\d+)? Day|Multi)/i], ['other', 'other trips', 'other boats', null]];
-const tripLen = t => TRIP_LEN.find(x => !x[3] || x[3].test(t.t || ''));
-function rateSplit(trips, n, kept) {   // "½ day 0.07, ¾ day 0.5 per angler" (or "released per angler"), the lengths that caught it with RATE_MIN anglers or more; '' for none
-  const parts = [];
-  for (const L of TRIP_LEN) { const tr = trips.filter(t => tripLen(t) === L); if (!tr.length) continue; const rt = landRate(tr, n); if (!rt) continue;
-    const v = kept ? rt.k : rt.r; if (v > 0) parts.push(`${L[1]} ${rateTxt(v)}`); }
-  return parts.length ? `${parts.join(', ')} ${kept ? 'per angler' : 'released per angler'}` : '';
-}
-function landList(f, max = 99, trips = null, split = false) {   // trips: the boats these counts came from; with them, each fish gets its rate and its own row; split: a rate per trip length
-  const names = landOrder(f), out = names.slice(0, max).map(n => { const [k, r, up] = f[n], rt = trips && !split ? landRate(trips, n) : null, rs = trips && split ? rateSplit(trips, n, !!k) : '';
-    return (trips ? '<span class="cntrow">' : '') + `<span class="cntfish">${fishImg(n, 34, 'cnt')}` + (k ? `${k} ${esc(spLow(n))}` : `${r} ${esc(spLow(n))} <span class="mut">released</span>`) + '</span>' + (up ? ` <span class="mut">to ${esc(up)}</span>` : '') + (k && r ? ` <span class="mut">(+${r} released)</span>` : '')
-      + (rt ? ` <span class="rate">· ${k ? `${rateTxt(rt.k)} per angler` : `${rateTxt(rt.r)} released per angler`}</span>` : '') + (rs ? ` <span class="rate">· ${esc(rs)}</span>` : '') + (trips ? '</span>' : ''); });
-  if (names.length > max) out.push(trips ? `<span class="cntrow mut">+${names.length - max} more</span>` : `<span class="mut">+${names.length - max} more</span>`);
-  return out.join(trips ? '' : ' · ');
-}
-// the 7-day trend for a harbor's headline fish (the one its map pin shows): seven calendar days up to its newest report day, one bar each,
-// the rate as above. A day with no boats, or too few anglers for a rate, is a gap, never a zero. Days from a site whose last read failed
-// (srcs[].stale) are old copies and say so.
-const WD_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const wdOf = d => new Date(d + 'T12:00:00Z').getUTCDay();
-function landTrend(pid) {
-  const days = landDays(pid); if (!days.length) return null;
-  const top = landPortTrips(pid, days[0]), h = landHeadline(landSum(top).f); if (!h) return null;
-  // Kyle, Dec 14: the trend follows one trip length, the headline's: the length whose boats caught the most of the headline fish on the newest day (then the most anglers)
-  const of = (tr, i) => tr.reduce((m, t) => m + t.f.filter(f => f[0] === h).reduce((a, f) => a + f[i], 0), 0), ang = tr => tr.reduce((m, t) => m + (t.a || 0), 0);
-  const lens = TRIP_LEN.map(L => ({ L, tr: top.filter(t => tripLen(t) === L) })).filter(x => x.tr.length);
-  const len = lens.sort((a, b) => of(b.tr, 1) - of(a.tr, 1) || of(b.tr, 2) - of(a.tr, 2) || ang(b.tr) - ang(a.tr))[0].L;
-  const stale = new Set((LAND.srcs || []).filter(x => x && x.stale).map(x => x.id)), span = [];
-  for (let i = 6; i >= 0; i--) span.push(dayAdd(days[0], -i));
-  const rows = span.map(d => { const tr = landPortTrips(pid, d).filter(t => tripLen(t) === len), rt = tr.length ? landRate(tr, h) : null; return { d, tr, rt, old: tr.some(t => stale.has(landOf(t).src)) }; });
-  const kept = rows.some(x => x.tr.some(t => t.f.some(f => f[0] === h && f[1] > 0)));   // kept per angler, or released per angler for a fish only released
-  for (const x of rows) x.v = x.rt ? (kept ? x.rt.k : x.rt.r) : null;
-  return { h, kept, rows, boats: len[2] };
-}
-function landTrendHtml(pid) {
-  const T = landTrend(pid); if (!T) return '';
-  const got = T.rows.filter(x => x.v != null); if (!got.length) return '';   // no day with a rate (no anglers posted): the counts alone
-  const max = Math.max(...got.map(x => x.v), 0), per = T.kept ? 'per angler' : 'released per angler', last = got[got.length - 1];
-  const vals = got.map(x => x.v), lo = Math.min(...vals), hi = Math.max(...vals);
-  const line = got.length >= 3 ? `Last 7 days: ${rateTxt(lo) === rateTxt(hi) ? rateTxt(lo) : `${rateTxt(lo)} to ${rateTxt(hi)}`} ${per}; ${WEEKDAY[wdOf(last.d)]} ${rateTxt(last.v)}` : '';
-  const old = T.rows.filter(x => x.old).map(x => WEEKDAY[wdOf(x.d)]);
-  const aria = `${T.h}, ${per}, ${T.boats}, last 7 days: ` + T.rows.map(x => `${WD_LONG[wdOf(x.d)]}${x.v != null ? ` ${rateTxt(x.v)}` : ': no rate'}`).join(', ');
-  const bars = T.rows.map(x => `<span class="ldbar${x.v == null ? ' gap' : ''}${x.old ? ' old' : ''}" data-d="${x.d}"${x.v != null ? ` data-v="${rateTxt(x.v)}"` : ''}>${x.v != null ? `<i style="height:${Math.max(2, Math.round(x.v / (max || 1) * 30))}px"></i>` : '<b aria-hidden="true"></b>'}<small>${WEEKDAY[wdOf(x.d)]}</small></span>`).join('');
-  return `<div class="ldtrend" role="img" aria-label="${esc(aria)}"><div class="ldthead">${esc(T.h)}, ${per}, ${esc(T.boats)}</div><div class="ldbars">${bars}</div>${line ? `<div class="ldtline">${esc(line)}</div>` : ''}`
-    + `${old.length ? `<div class="ldtold">Old copies (the site couldn’t be read): ${esc(old.join(', '))}</div>` : ''}</div>`;
+// Kyle, Dec 14, 9:35 AM: "I think we can get rid of these fish per angler data. Don't need it and doesn't help much." The counts show
+// raw counts only (no rate, no 7-day trend); the Trip plan still weighs fish per angler internally (biteFor), unseen.
+function landList(f, max = 99, rows = false) {   // rows: each fish on its own row (the landing card and Plan's box); else one line joined by " · "
+  const names = landOrder(f), out = names.slice(0, max).map(n => { const [k, r, up] = f[n];
+    return (rows ? '<span class="cntrow">' : '') + `<span class="cntfish">${fishImg(n, 34, 'cnt')}` + (k ? `${k} ${esc(spLow(n))}` : `${r} ${esc(spLow(n))} <span class="mut">released</span>`) + '</span>' + (up ? ` <span class="mut">to ${esc(up)}</span>` : '') + (k && r ? ` <span class="mut">(+${r} released)</span>` : '')
+      + (rows ? '</span>' : ''); });
+  if (names.length > max) out.push(rows ? `<span class="cntrow mut">+${names.length - max} more</span>` : `<span class="mut">+${names.length - max} more</span>`);
+  return out.join(rows ? '' : ' · ');
 }
 // how much a catch says about the day: the big game counts most (61 yellowtail beat 1 dorado), then the bass and bonito,
 // then the rest (120 sculpin beat 1 halibut)
@@ -4254,10 +4204,9 @@ function landOpen(pid, day) {
   const el = $('#landCard'); baitClose();
   el.innerHTML = `<div class="lf-head"><strong><span class="landsvg" aria-hidden="true">${LAND_ICON}</span> ${esc(p.n)} landings</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
     <div class="chips small" id="ldDays" role="group" aria-label="Day">${days.map(d => `<button type="button" data-d="${d}"${d === day ? ' class="on"' : ''}>${esc(landDayName(d))}</button>`).join('')}</div>
-    <div class="ldsum"><b>${plural(s.boats, 'boat')} · ${plural(s.a, 'angler')}</b>${landList(s.f, 6, trips, true) || '<br>No fish counted yet.'}${best ? `<br><span class="mut">Top boat for ${esc(spLow(h))}:</span> <b>${esc(best.b)}</b> <span class="mut">(${esc(LAND.byId[best.l].n)})</span>, ${kept(best)} ${best.a ? `for ${plural(best.a, 'angler')}` : ''}` : ''}</div>
-    ${landTrendHtml(pid)}
+    <div class="ldsum"><b>${plural(s.boats, 'boat')} · ${plural(s.a, 'angler')}</b>${landList(s.f, 6, true) || '<br>No fish counted yet.'}${best ? `<br><span class="mut">Top boat for ${esc(spLow(h))}:</span> <b>${esc(best.b)}</b> <span class="mut">(${esc(LAND.byId[best.l].n)})</span>, ${kept(best)} ${best.a ? `for ${plural(best.a, 'angler')}` : ''}` : ''}</div>
     ${Object.entries(byLand).map(([id, ts]) => { const l = LAND.byId[id];
-      return `<h3 class="ldland">${esc(l.n)}${httpsUrl(l.url) ? ` <a href="${esc(httpsUrl(l.url))}" target="_blank" rel="noopener noreferrer">counts ↗</a>` : ''}</h3><ul class="ldboats">${ts.map(t => `<li><b>${esc(t.b)}</b> <span class="mut">· ${esc(tripTxt(t.t))}${t.a ? ` · ${plural(t.a, 'angler')}` : ''}</span><br>${t.f.length ? landList(Object.fromEntries(t.f.map(x => [x[0], [x[1], x[2], x[3] || '']])), 99, [t]) : '<span class="mut">No count posted yet.</span>'}</li>`).join('')}</ul>`; }).join('')}
+      return `<h3 class="ldland">${esc(l.n)}${httpsUrl(l.url) ? ` <a href="${esc(httpsUrl(l.url))}" target="_blank" rel="noopener noreferrer">counts ↗</a>` : ''}</h3><ul class="ldboats">${ts.map(t => `<li><b>${esc(t.b)}</b> <span class="mut">· ${esc(tripTxt(t.t))}${t.a ? ` · ${plural(t.a, 'angler')}` : ''}</span><br>${t.f.length ? landList(Object.fromEntries(t.f.map(x => [x[0], [x[1], x[2], x[3] || '']])), 99, true) : '<span class="mut">No count posted yet.</span>'}</li>`).join('')}</ul>`; }).join('')}
     ${ports.length > 1 ? `<label class="lf">Another harbor <select id="ldPort">${ports.map(x => `<option value="${esc(x.id)}"${x.id === pid ? ' selected' : ''}>${esc(x.n)}</option>`).join('')}</select></label>` : ''}
     <p class="fine">Dock totals as the landings post them${srcs.length ? ` on ${srcs.map(x => httpsUrl(x.url) ? `<a href="${esc(httpsUrl(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a>` : esc(x.name)).join(' and ')}` : ''} (Fish Reports Network): fish kept, with released fish in brackets. Checked every couple of hours${srcs.some(x => x.stale) ? '; the last check couldn’t reach the site, so these may be behind' : ''}.</p>`;
   el.hidden = false; el.scrollTop = 0;
@@ -4270,9 +4219,8 @@ function landHead() {
   if (!LAND || !LAND.trips.length) return null; if (S.counts === false) return { off: true };
   const near = landNear(SP && SP.ports[S.port]); if (!near) return { none: true };
   const days = landDays(near.id); if (!days.length) return { none: true };
-  const tr = landPortTrips(near.id, days[0]), s = landSum(tr), top = landOrder(s.f)[0], rs = top ? rateSplit(tr, top, !!s.f[top][0]) : '';
-  return { n: near.n, day: landDayName(days[0]), boats: s.boats, topN: top || null, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null,
-    rate: rs || null };   // Kyle, Dec 14: split by trip length
+  const tr = landPortTrips(near.id, days[0]), s = landSum(tr), top = landOrder(s.f)[0];
+  return { n: near.n, day: landDayName(days[0]), boats: s.boats, topN: top || null, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null };
 }
 function landNear(port) {   // the landings' harbor for the app's home port, if there's one within 15 km (Point Loma's is in the bay, 6 nm in)
   if (!LAND || !port) return null; let b = null;
@@ -4284,8 +4232,8 @@ function renderLand() {
   if (!LAND || !LAND.trips.length || S.counts === false) { box.hidden = true; return; }
   const near = landNear(SP && SP.ports[S.port]); let html = '';
   if (near) { const days = landDays(near.id); if (days.length) { const tr = landPortTrips(near.id, days[0]), s = landSum(tr);
-    html += `<div class="ldhere"><strong>${esc(near.n)}</strong> · ${esc(landDayName(days[0]))}: ${plural(s.boats, 'boat')}, ${plural(s.a, 'angler')}${landList(s.f, 6, tr, true) || '<br>No fish counted yet.'}
-      ${landTrendHtml(near.id)}<div><button type="button" class="btn ghost" data-lp="${esc(near.id)}">Every boat ›</button></div></div>`; } }
+    html += `<div class="ldhere"><strong>${esc(near.n)}</strong> · ${esc(landDayName(days[0]))}: ${plural(s.boats, 'boat')}, ${plural(s.a, 'angler')}${landList(s.f, 6, true) || '<br>No fish counted yet.'}
+      <div><button type="button" class="btn ghost" data-lp="${esc(near.id)}">Every boat ›</button></div></div>`; } }
   // around the Bight: the latest day most harbors have counts for, its best catches and where
   const dayN = {}; for (const t of LAND.trips) { const l = landOf(t); if (l.port) (dayN[t.d] || (dayN[t.d] = new Set())).add(l.port); }
   const ds = Object.keys(dayN).sort().reverse(), D = ds.find(d => dayN[d].size >= 3) || ds[0], tot = {};
@@ -7435,6 +7383,6 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
   if (window.sfcT) window.sfcT.friends = FR.test;
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
 if (window.sfcT) window.sfcT.v036 = { presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(L.latLng(e.lat, e.lon), 'edit', e); }, failLog: v => { logFailed = !!v; },
-  landTrend, landRate, windRange, windAlert: () => harborWindAlert(), upcoast };
+  windRange, windAlert: () => harborWindAlert(), upcoast };
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
 })();
