@@ -77,6 +77,9 @@ async def main():
         plain = set(FA["plain"])
         unmapped = [n for n, f, s in res if f is None and n not in plain]
         check("every_fish_name_the_app_shows_maps_to_a_drawing_or_on_purpose_to_the_plain_fish", not unmapped, {"unmapped": unmapped, "from": {k: [n for n in v if n in unmapped] for k, v in where.items()}})
+        own = sorted(set(log_names + trip + regs + PIPE_NAMES))   # the app's own lists and the names it gives the counts: every one has its own drawing
+        noart = [n for n, f, s in res if n in own and f is None]
+        check("every_fish_in_the_apps_own_lists_has_its_own_drawing_none_falls_back", not noart, noart)
         nofile = [(n, s) for n, f, s in res if f is not None and not os.path.isfile(os.path.join(WEB, s))]
         check("every_drawing_named_exists", not nofile, nofile)
         wrong = [(n, s) for n, f, s in res if n in plain and s != FA["fb"]]
@@ -96,6 +99,8 @@ async def main():
         sizes = {f: webp_info(os.path.join(fdir, f)) for f in files if f.endswith('.webp')}
         badsz = [(f, i) for f, i in sizes.items() if not i or not i[2] or max(i[:2]) != int(re.search(r'-(\d+)\.webp$', f).group(1))]
         check("two_webp_sizes_per_fish_longer_side_96_and_360_with_transparency", not badsz and all(f"{s}-{n}.webp" in sizes for s in slugs for n in (96, 360)), badsz[:6])
+        want = {f"{s}-{n}.webp" for s in slugs for n in (96, 360)} | {"fish.svg"}
+        check("no_drawing_file_is_missing_or_unused", set(files) == want, {"missing": sorted(want - set(files)), "unused": sorted(set(files) - want)})
         total = sum(os.path.getsize(os.path.join(fdir, f)) for f in files)
         check("the_drawings_folder_stays_under_2_mb", total < 2_000_000, total)
         print("fish folder bytes:", total, flush=True)

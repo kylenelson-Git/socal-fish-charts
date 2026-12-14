@@ -2,9 +2,9 @@
 the cut-outs of the owner's drawings. Which fish get a file is read from web/fish.js (its ART table: name -> file name), so the
 app and this folder can't drift apart. For each fish an original wins over a stand-in:
   originals:  <originals>/<slug>-1200.png (or <slug>.png), the cut-outs of the owner's single-fish originals
-  stand-ins:  <standins>/<file>.png, earlier cut-outs from the printed sheets, for fish with no original yet (STANDIN below)
+  stand-ins:  <standins>/<file>.png, optional: earlier cut-outs from the printed sheets for a fish with no original (STANDIN below)
 Set aside on purpose: SKIP (never used, even if a file is there). Rebuild after more originals arrive:
-    python3 tools/make_fish_art.py --originals <folder of original cut-outs> --standins <folder of sheet cut-outs>
+    python3 tools/make_fish_art.py --originals <folder of original cut-outs>
 The plain fish (web/fish/fish.svg, the fallback for a fish with no drawing) is drawn by hand and is not made here.
 It also writes the service worker's FISH line (web/sw.js), so every drawing works offline.
 """
@@ -16,11 +16,8 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / 'web/fish'
 SIZES = (96, 360)
 SKIP = {'flatfish-dark'}   # the owner set it aside (Dec 13)
-# fish with no original yet: the sheet cut-out that stands in (the right-hand, "polished" version where a sheet had two)
-STANDIN = {'yellowfin-tuna': 'yellowfin-tuna-polished', 'skipjack': 'skipjack', 'albacore': 'albacore', 'dorado': 'dorado-polished',
-           'striped-marlin': 'striped-marlin', 'swordfish': 'swordfish', 'opah': 'opah', 'wahoo': 'wahoo', 'chinook-salmon': 'chinook-salmon',
-           'coho-salmon': 'coho-salmon', 'spiny-lobster': 'spiny-lobster', 'bonefish': 'bonefish', 'striped-bass': 'striped-bass',
-           'mackerel': 'mackerel', 'sardine': 'sardine', 'squid': 'squid'}
+# fish with no original (none since Dec 13: every fish in the app has one): a sheet cut-out may stand in, named here as slug -> file
+STANDIN = {}
 
 
 def slugs_in_app():
@@ -38,7 +35,7 @@ def webp(im, side):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--originals', required=True, type=Path)
-    ap.add_argument('--standins', required=True, type=Path)
+    ap.add_argument('--standins', type=Path, default=None)
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     made, missing, total = {}, [], 0
@@ -47,7 +44,7 @@ def main():
             continue
         src = next((p for p in (a.originals / f'{slug}-1200.png', a.originals / f'{slug}.png') if p.is_file()), None)
         kind = 'original'
-        if not src and slug in STANDIN and (a.standins / f'{STANDIN[slug]}.png').is_file():
+        if not src and a.standins and slug in STANDIN and (a.standins / f'{STANDIN[slug]}.png').is_file():
             src, kind = a.standins / f'{STANDIN[slug]}.png', 'stand-in'
         if not src:
             missing.append(slug); continue

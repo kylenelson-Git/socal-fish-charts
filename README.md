@@ -202,7 +202,7 @@ mobile/               the iPhone app: a Capacitor shell around web/ (see "iPhone
   capacitor.config.json, package.json, assets/ (icon, launch screen), scripts/ios-setup.sh, scripts/sim-shots.sh
 tools/                headless-browser tests; make_app_icons.py makes the launch screen and every website icon from the master, mobile/assets/icon-1024.png
                       make_fish_art.py rebuilds web/fish/ (and the service worker's list of it) when more of the owner's drawings arrive:
-                      python3 tools/make_fish_art.py --originals <original cut-outs> --standins <sheet cut-outs>
+                      python3 tools/make_fish_art.py --originals <folder of the original cut-outs>
 ```
 
 ## Go live on GitHub Pages (free)
