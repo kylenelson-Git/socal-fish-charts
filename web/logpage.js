@@ -573,5 +573,7 @@ window.sfcLogPage = (A, H, K) => {
   }
   function hide() { if (!el.hidden) { el.hidden = true; K.setUnder(false); } mode = null; smSeq++; }
   if (window.sfcT) window.sfcT.logpage = { SLACK_MIN, MIN_FISH, MIN_TRIPS, CLEAR, SW, get view() { return view; }, stage, get drawMs() { return Math.round(drawMs * 10) / 10; }, get mode() { return mode; } };
-  return { show: guard(show), hide: guard(hide), step: guard(step), covers: () => !el.hidden, mode: () => mode, el };
+  // the Settings page's link to Backup (pages.js, Dec 14): Bring in, save out, as Backup opens it (a step the back gesture undoes); only with that screen on
+  const openIO = SW.logIO ? guard(() => { if (mode === 'page') openSub('io'); }) : undefined;
+  return { show: guard(show), hide: guard(hide), step: guard(step), covers: () => !el.hidden, mode: () => mode, el, io: openIO };
 };
