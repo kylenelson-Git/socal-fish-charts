@@ -455,6 +455,16 @@ async def main():
           const cr = c.getBoundingClientRect(), h = !c.hidden && cr.width ? document.elementFromPoint(cr.left + cr.width / 2, cr.top + 20) : null; return { pending: !c.hidden, tipsSeen: !!h && !!h.closest('#tipsCard'), bar: !!e && !!e.closest('#hbar') }; })()""")
         check("dec14_3_first_visit_plan_shows_no_map_tips_and_its_bar_is_reachable", s["sec"] == "plan" and s["page"] and t3["pending"] and not t3["tipsSeen"] and t3["bar"], {"s": s, "t3": t3})
         await ctx.close()
+        # ---- Dec 14 review, item 5: a screen reader can't reach the map's temperature tags, count marks or bait marks behind Home or a page
+        ctx, pg, errs = await page(state={"port": 3})
+        leak = lambda snap: [l.strip() for l in snap.split("\n") if re.search(r"button \"\d+(\.\d)?°\"", l)][:6]
+        mapsnap = lambda: pg.evaluate("[...document.querySelectorAll('#map .leaflet-marker-icon, #map .leaflet-interactive')].filter(e => { for (let x = e; x; x = x.parentElement) if (x.inert || x.getAttribute('aria-hidden') === 'true') return false; return true; }).length")
+        h5 = leak(await pg.locator('body').aria_snapshot()) + ([f"{n} map marks readable"] if (n := await mapsnap()) else [])
+        await tap(pg, '#hbar [data-bar=plan]', 900); p5 = leak(await pg.locator('body').aria_snapshot()) + ([f"{n} map marks readable"] if (n := await mapsnap()) else [])
+        await tap(pg, '#hbar [data-bar=map]', 900); m5 = await pg.locator('body').aria_snapshot()
+        check("dec14_5_home_and_plan_hide_the_map_from_screen_readers", not h5 and not p5, {"home": h5, "plan": p5})
+        check("dec14_5_the_map_reads_again_once_it_is_shown", re.search(r"button \"\d+(\.\d)?°\"", m5) is not None, m5[:300])
+        check("dec14_5_no_page_errors", not errs, errs); await ctx.close()
         # ---- Dec 14 review, item 4: feedback goes straight to Kyle's inbox (Web3Forms, his pick), never "whoever sent you the app"
         src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'app.js')).read()
         key = re.search(r"feedbackKey:\s*'([^']*)'", src)

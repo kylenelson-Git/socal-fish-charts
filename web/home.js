@@ -103,9 +103,12 @@ window.sfcHomeStart = A => {
   // While Home is up, the map and everything else under it is out of reach of the keyboard and screen readers (notes, the
   // what's-new card and the night-red tint stay: they show over Home). Only while Home really shows: never anything out of reach otherwise.
   const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed', 'hbar', 'hpage']);   // (hbar: the bottom bar, on Home too; hpage: a section's page, never up with Home)
+  // Dec 14 review, item 5: aria-hidden as well as inert, so no screen reader or reading tool can reach the map behind Home
+  // (only on elements that didn't already carry their own aria-hidden, and only those are given it back)
+  const atHide = (el, on) => { if (on) { if (!el.hasAttribute('aria-hidden')) { el.setAttribute('aria-hidden', 'true'); el.dataset.atHid = '1'; } } else if (el.dataset.atHid) { el.removeAttribute('aria-hidden'); delete el.dataset.atHid; } };
   function under() {
     const off = !dead && cur === 'home' && !$('#home').hidden && document.body.classList.contains('homeon');
-    for (const el of document.body.children) if (!OVER.has(el.id) && el.tagName !== 'SCRIPT') el.inert = off;
+    for (const el of document.body.children) if (!OVER.has(el.id) && el.tagName !== 'SCRIPT') { el.inert = off; atHide(el, off); }
   }
   const go = guard(function go(s) {
     if (s === cur) return;

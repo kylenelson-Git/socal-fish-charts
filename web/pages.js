@@ -291,8 +291,8 @@ window.sfcPagesStart = (A, H) => {
   // ---------- showing a section (home.js asks, inside its router) ----------
   const inert = [];
   function setUnder(on) {
-    for (const id of UNDER) { const el = document.getElementById(id); if (!el) continue; if (on) { if (!el.inert) { el.inert = true; inert.push(el); } } }
-    if (!on) { while (inert.length) inert.pop().inert = false; }
+    for (const id of UNDER) { const el = document.getElementById(id); if (!el) continue; if (on) { if (!el.inert) { el.inert = true; inert.push(el); } if (!el.hasAttribute('aria-hidden')) { el.setAttribute('aria-hidden', 'true'); el.dataset.pgHid = '1'; } } }
+    if (!on) { while (inert.length) inert.pop().inert = false; for (const id of UNDER) { const el = document.getElementById(id); if (el && el.dataset.pgHid) { el.removeAttribute('aria-hidden'); delete el.dataset.pgHid; } } }   // Dec 14 review, item 5: aria-hidden too
   }
   undo.push(() => setUnder(false));
   const show = guard(function show(s, sub, from) {
