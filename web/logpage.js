@@ -2,7 +2,10 @@
    Plan page's look: the newest catches first, grouped by trip (a day at a spot), each trip headed with the water temperature, tide and
    moon saved that day (only what was saved: never a made-up value), with search and filters and a count of what matches. Read-only:
    the catch log stays in app.js (IndexedDB, on this phone); this page only reads it (A.log) and uses the app's own ways to log, edit,
-   show on the chart and restore. Patterns and My spots open the old panel until their slices are built.
+   show on the chart and restore.
+   v0.36.0, slices 2 to 6 (each its own switch in CFG.pages; off = exactly as v0.34.0): a catch opens its own details page (logDetail);
+   Backup opens Bring in, save out (logIO); Patterns with counts (logPatterns) and My spots with Spot match (logSpots) are on the page;
+   a catch missing its moon, light or tide gets them worked out once a visit (logFill: app.js's logFill, no requests).
    pages.js starts it (CFG.pages.log) and hands it its kit; a mistake in here takes the pages out and Log book opens the old way.
    Tests: tools/test_logbook.py. Nothing here sends anything anywhere. */
 window.sfcLogPage = (A, H, K) => {
@@ -10,6 +13,7 @@ window.sfcLogPage = (A, H, K) => {
   const { $, esc, setSheet, sheetEl, tab } = A, LG = A.log;
   if (!LG) return null;
   const { make, guard, svg, ICONS } = K;
+  const SW = Object.assign({ logDetail: false, logIO: false, logPatterns: false, logSpots: false, logFill: false }, (A.CFG && A.CFG.pages) || {});
   const TZ = 'America/Los_Angeles';
   const fDay = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: TZ });
   const fKey = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: TZ });
@@ -24,6 +28,13 @@ window.sfcLogPage = (A, H, K) => {
     chev: '<path d="m6 9 6 6 6-6"/>',   // chevron-down
     check: '<path d="M20 6 9 17l-5-5"/>',   // check
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',   // x
+    left: '<path d="m15 18-6-6 6-6"/>',   // chevron-left
+    right: '<path d="m9 18 6-6-6-6"/>',   // chevron-right
+    pin: '<path d="M20 10c0 4.99-5.54 10.19-7.4 11.8a1 1 0 0 1-1.2 0C9.54 20.19 4 14.99 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',   // map-pin
+    download: '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',   // download
+    sheet: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/>',   // sheet
+    share: '<path d="M12 2v13"/><path d="m16 6-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>',   // share
+    route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',   // route
     fish: '<path d="M6.5 12c.94-3.46 4.94-6 8.5-6s6.06 2.54 7 6c-.94 3.47-3.44 6-7 6s-7.56-2.53-8.5-6"/><path d="M18 12v.5"/><path d="M16 17.93a9.77 9.77 0 0 1 0-11.86"/><path d="M7 10.67C7 8 5.58 5.97 2.73 5.5c-1 1.5-1 5 .23 6.5-1.24 1.5-1.24 5-.23 6.5C5.58 18.03 7 16 7 13.33"/><path d="M10.46 7.26C10.2 5.88 9.17 4.24 8 3h5.8a2 2 0 0 1 1.98 1.67l.23 1.4"/><path d="m16.01 17.93-.23 1.4A2 2 0 0 1 13.8 21H9.5a5.96 5.96 0 0 0 1.49-3.98"/>',   // fish
   });
   // a catch with no photo: that fish's drawing (fish.js, v0.35.0; a fish with no drawing gets the plain fish); without fish.js, one neutral fish
@@ -49,10 +60,10 @@ window.sfcLogPage = (A, H, K) => {
   // ---------- the page ----------
   const el = make('section', { id: 'hlog', className: 'hlog' }, document.body);
   el.hidden = true; el.setAttribute('aria-labelledby', 'hlogTitle');
-  el.innerHTML = `<header class="hloghead"><h1 id="hlogTitle" tabindex="-1"><i class="hlogmark" aria-hidden="true"></i>Log book</h1>
+  el.innerHTML = `<header class="hloghead" id="hlogHead"><h1 id="hlogTitle" tabindex="-1"><i class="hlogmark" aria-hidden="true"></i>Log book</h1>
       <button type="button" class="hlogbtn" id="hlogBackup" aria-label="Backup: back up, restore, import and export">${svg(IC.save, 20)}<span>Backup</span></button></header>
     <p class="hlogdue" id="hlogDue" role="status" hidden><span id="hlogDueTxt"></span><button type="button" class="hlogbtn" id="hlogBkNow">${svg(IC.save, 20)}<span>Back up now</span></button></p>
-    <div class="hlogtabs" role="group" aria-label="Log book">
+    <div class="hlogtabs" id="hlogTabs" role="group" aria-label="Log book">
       <button type="button" data-lt="catches">Catches</button><button type="button" data-lt="patterns">Patterns</button><button type="button" data-lt="spots">My spots</button></div>
     <div id="hlogMain">
       <button type="button" class="hlogcta" id="hlogNew">${svg(IC.plus, 22)}<span>Log a catch</span></button>
@@ -73,7 +84,9 @@ window.sfcLogPage = (A, H, K) => {
       <button type="button" class="hlogbtn wide" data-act="restore">${svg(IC.restore, 20)}<span>Restore a backup</span></button>
       <p class="hlogsub">New phone? Restore the backup file from your old one.</p></div></div>
     <p class="hlogmsg" id="hlogMsg" role="status" hidden></p>
-    <p class="hlognote">Your log stays on this phone. Nobody else can see it, not even the developer.</p>`;
+    <div id="hlogDetail" class="hlogview" hidden></div><div id="hlogIO" class="hlogview" hidden></div>
+    <div id="hlogPat" class="hlogview" hidden></div><div id="hlogSpots" class="hlogview" hidden></div>
+    <p class="hlognote" id="hlogNote">Your log stays on this phone. Nobody else can see it, not even the developer.</p>`;
   const list = $('#hlogList'), panel = $('#hlogPanel');
 
   // ---------- trips: a day at a spot; a catch with no spot name joins a trip that day within about a mile, else stands alone ----------
@@ -195,7 +208,7 @@ window.sfcLogPage = (A, H, K) => {
   // a backup that's due (the app's own rule, 14 days; 30 in the iPhone app): the reminder sits beside the Backup button
   function drawDue() {
     const n = $('#hlogDue'); let due = false; try { due = !!(LG.backupDue && LG.backupDue()); } catch (e) { due = false; }
-    n.hidden = !due || LG.hidden; if (due) $('#hlogDueTxt').textContent = `Time for a backup. Last one: ${LG.lastBackup()}.`;
+    n.hidden = !due || LG.hidden || view === 'detail' || view === 'io'; if (due) $('#hlogDueTxt').textContent = `Time for a backup. Last one: ${LG.lastBackup()}.`;
   }
   $('#hlogBkNow').onclick = guard(() => { Promise.resolve(LG.backup()).then(guard(drawDue), guard(drawDue)); });
   const bkCard = $('#bkCard');
@@ -233,7 +246,255 @@ window.sfcLogPage = (A, H, K) => {
     drawActive(); if (!panel.hidden) drawPanel();
     drawMs = performance.now() - t0;
   }
-  LG.on(guard(() => { built = null; if (mode === 'page') draw(); }));
+  LG.on(guard(() => { built = null; if (mode === 'page') redraw2(); }));
+
+  // ---------- v0.36.0: the page's views (list; a catch's details and Bring in, save out over it; Patterns; My spots) ----------
+  let view = 'list', listY = 0, detailId = null;
+  const VIEWS = { detail: '#hlogDetail', io: '#hlogIO', pat: '#hlogPat', spots: '#hlogSpots' };
+  function setView(v, id) {
+    if (view === 'list' && v !== 'list') listY = el.scrollTop;
+    view = v; el.dataset.view = v; if (v === 'detail') detailId = id;
+    const sub = v === 'detail' || v === 'io';
+    $('#hlogHead').hidden = sub; $('#hlogTabs').hidden = sub; $('#hlogNote').hidden = v !== 'list';
+    for (const [k, sel] of Object.entries(VIEWS)) $(sel).hidden = k !== v;
+    if (v !== 'list') { $('#hlogMain').hidden = true; $('#hlogEmpty').hidden = true; $('#hlogMsg').hidden = true; }
+    const tabOf = v === 'pat' ? 'patterns' : v === 'spots' ? 'spots' : 'catches';
+    for (const b of el.querySelectorAll('.hlogtabs [data-lt]')) { const on = b.dataset.lt === tabOf; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+    redraw2();
+    if (v === 'list') el.scrollTop = listY; else { el.scrollTop = 0; const h = el.querySelector(VIEWS[v] + ' [data-focus]'); if (h && sub) h.focus({ preventScroll: true }); }
+  }
+  function redraw2() {
+    if (view === 'list') { draw(); return; }
+    drawDue();
+    if (view === 'detail') drawDetail(); else if (view === 'io') drawIO(); else if (view === 'pat') drawPat(); else if (view === 'spots') drawSpots();
+  }
+  const blocked = box => {   // the log can't be read, or Hide my stuff is on: Patterns and My spots say so (Bring in, save out still works)
+    if (!(LG.failed || LG.hidden)) return false;
+    box.innerHTML = `<p class="hlogmsg" role="status">${LG.failed ? 'Can’t read your catch log on this phone: the browser is blocking its storage. Nothing was changed. Restore a backup from Backup if your log is gone.' : 'Hidden because Hide my stuff is on. Turn it off in the map’s My spots to see your log.'}</p>`;
+    return true;
+  };
+  const back = `<button type="button" class="hlogback" data-act="back">${svg(IC.left, 20)}<span>Log book</span></button>`;
+  const cap = t => t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+
+  // ---------- slice 2: a catch's details ----------
+  const COND_ORDER = ['Water', 'Tide', 'Moon', 'Light', 'Current', 'Wind', 'Waves', 'Depth'];
+  const FILLED_KEY = { Moon: 'moon', Light: 'sun', Tide: 'tide' };
+  function condTable(e) {
+    const c = e.cond || null, got = new Map(LG.condRows(c).filter(r => r[0] !== 'Note').map(([a, b]) => [a, noEmoji(b)]));
+    if (c && c.tide && got.has('Tide')) { const st = stage(c.tide, e.t); got.set('Tide', cap(got.get('Tide').replace(/^(incoming|outgoing)/, STAGE_WORD[st]))); }
+    const fl = (c && c.filled) || {};
+    const rows = COND_ORDER.map(k => [k, got.has(k) ? got.get(k) + (fl[FILLED_KEY[k]] ? ' (worked out later from the time and place)' : '') : 'Not saved']);
+    for (const [k, v] of got) if (!COND_ORDER.includes(k)) rows.push([k, v]);
+    return rows;
+  }
+  function drawDetail() {
+    const box = $('#hlogDetail'), e = (LG.catches || []).find(x => x.id === detailId);
+    if (!e) { setView('list'); return; }
+    const t = new Date(e.t), info = built && built.info.get(e.id), spot = (info && info.spot) || (e.cond && e.cond.spot && e.cond.spot.n) || '';
+    const kept = e.obs ? 'conditions only' : e.kept === 'released' ? 'released' : e.kept === 'both' ? 'some released' : 'kept';
+    const sub = [fDay.format(t), fTime.format(t), spot, kept].filter(Boolean).map(esc).join(' · ');
+    const hero = e.photo ? `<span class="hldhero hlogph" data-pid="${esc(e.photo)}" aria-hidden="true">${svg(IC.fish, 56)}</span>`
+      : `<span class="hldhero hlogph none${FA ? ' art' : ''}">${FA ? FA.img(e.species, 240) : svg(IC.fish, 56)}</span>`;
+    const c = e.cond, fl = (c && c.filled) || {}, saved = c ? Object.keys(c).filter(k => !['live', 'filled'].includes(k) && !fl[k]) : [];
+    const why = !c || !saved.length ? `<p class="hlogsub">No conditions were saved with this catch.${Object.keys(fl).length ? ' What is shown was worked out later from its time and place.' : ''}</p>`
+      : c.live === false ? '<p class="hlogsub">Logged later: water temperature, current, waves and wind are only saved for catches logged within 6 hours.</p>' : '';
+    const more = [e.seen && LG.seenText ? ['You saw', LG.seenText(e.seen)] : null, e.size && e.size.v ? ['Size', sizeTxt(e)] : null, e.bait ? ['Bait', e.bait] : null,
+      e.method ? ['How', e.method] : null, e.notes ? ['Notes', e.notes] : null].filter(Boolean);
+    box.innerHTML = `${back}${hero}<h2 class="hldtitle" tabindex="-1" data-focus>${esc(e.species)}${e.count > 1 ? ' ×' + e.count : ''}</h2><p class="hldsub">${sub}</p>
+      <div class="hlogcard"><div><h3 class="hlsec">That day’s conditions</h3><dl class="hlogdl hlogcond">${condTable(e).map(([a, b]) => `<dt>${esc(a)}</dt><dd${b === 'Not saved' ? ' class="none"' : ''}>${esc(b)}</dd>`).join('')}</dl>${why}</div></div>
+      ${more.length ? `<dl class="hlogdl hldmore">${more.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(noEmoji(b))}</dd>`).join('')}</dl>` : ''}
+      <div class="hlogacts three"><button type="button" class="hlogbtn" data-act="edit">Edit</button><button type="button" class="hlogbtn" data-act="chart">On chart</button><button type="button" class="hlogbtn" data-act="route">${svg(IC.route, 18)}<span>Route</span></button></div>`;
+    const h = box.querySelector('.hldhero[data-pid]'); if (h) loadPhoto(h);
+  }
+  $('#hlogDetail').onclick = guard(ev => {
+    const b = ev.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act, id = detailId;
+    if (a === 'back') setView('list');
+    else if (a === 'edit') LG.edit(id);
+    else if (a === 'chart') { LG.chart(id); setView('list'); if (H.cur === 'log') H.go('map'); }
+    else if (a === 'route') { setView('list'); if (H.cur === 'log') H.go('map'); setTimeout(guard(() => LG.route(id)), 60); }
+  });
+
+  // ---------- slice 3: Bring in, save out ----------
+  const fMonth = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: TZ });
+  const armed = { csv: 0, share: 0 }; let armT = 0;
+  K.undo.push(() => clearTimeout(armT));
+  function ioRow(k, icon, title, line) {
+    return `<div class="hlio"><button type="button" class="hliorow" data-io="${k}">${svg(icon, 22)}<span class="hlt"><b>${esc(title)}</b><small>${esc(line)}</small></span>${svg(IC.right, 20)}</button></div>`;
+  }
+  function drawIO() {
+    const es = LG.catches || [], ph = es.filter(e => e.photo).length, mk = (LG.marks || []).length, last = LG.lastBackupAt ? LG.lastBackupAt() : 0;
+    let due = false; try { due = !!(LG.backupDue && LG.backupDue()); } catch (e) { due = false; }
+    const csvLine = armed.csv ? `Tap again to export. The file has the exact spot of ${es.length > 1 ? `all ${es.length} catches` : 'your catch'}: anyone you send it to can see them.` : 'Every catch and its conditions, for Excel, Numbers or Google Sheets.';
+    const shLine = armed.share ? `Tap again to make the file. Anyone you send it to will see all ${plural(mk, 'spot')}, with your routes and tracks.` : 'Your spots, routes and tracks as a GPX file, for a chartplotter or another app.';
+    $('#hlogIO').innerHTML = `${back}<h2 class="hlogbig" tabindex="-1" data-focus>Bring in, save out</h2>
+      <div class="hlogcard hlogbk${due ? ' due' : ''}"><div><h3 class="hlsec">Backup</h3>
+        <p class="hlbklast">${last ? `Last backup: ${esc(fMonth.format(new Date(last)))}, ${esc(LG.lastBackup())}` : 'No backup yet'}</p>
+        ${due ? '<p class="hlbkdue">Time for a backup.</p>' : ''}
+        <p>A backup now holds ${plural(es.length, 'catch', 'catches')} with ${plural(ph, 'photo')}, ${plural(mk, 'spot')}, ${plural(LG.nRoutes || 0, 'route')} and ${plural(LG.nTracks || 0, 'track')}.</p>
+        <div class="hlio"><button type="button" class="hlogcta" data-io="backup">${svg(IC.save, 22)}<span>Back up everything</span></button>
+        <p class="hlogsub">One file with everything, photos too. Save it to Files or Google Drive.</p></div></div></div>
+      <h3 class="hlsec">Bring in</h3>
+      ${ioRow('restore', IC.restore, 'Restore a backup', 'Bring a backup file back. Nothing here is deleted.')}
+      ${ioRow('add', IC.download, 'Add spots', 'From a GPX, KML or CSV file, or a screenshot of a plotter list. Read on this phone.')}
+      <h3 class="hlsec">Save out</h3>
+      ${ioRow('csv', IC.sheet, 'Export spreadsheet (CSV)', csvLine)}
+      ${ioRow('share', IC.share, 'Share my spots', shLine)}
+      <p class="hlognote">Backups and exports hold your exact spots. Keep them private: anyone with the file can see them.</p>`;
+  }
+  $('#hlogIO').onclick = guard(ev => {
+    const b = ev.target.closest('[data-act=back], [data-io]'); if (!b) return;
+    if (b.dataset.act === 'back') { setView('list'); return; }
+    const k = b.dataset.io, refocus = () => { const n = $(`#hlogIO [data-io="${k}"]`); if (n) n.focus({ preventScroll: true }); };
+    if (k === 'backup') Promise.resolve(LG.backup()).then(guard(() => { if (view === 'io') drawIO(); drawDue(); }), guard(() => { if (view === 'io') drawIO(); }));
+    else if (k === 'restore') LG.restore();
+    else if (k === 'add') LG.addSpots();
+    else if (k === 'csv' || k === 'share') {   // exact positions in a file: a deliberate two-tap choice, as in the old panel
+      const none = k === 'csv' ? !(LG.catches || []).length : !((LG.marks || []).length + (LG.nRoutes || 0) + (LG.nTracks || 0));
+      if (none) { b.querySelector('small').textContent = k === 'csv' ? 'No catches to export yet.' : 'No spots to share yet.'; return; }
+      if (!armed[k]) { armed.csv = armed.share = 0; armed[k] = 1; clearTimeout(armT); armT = setTimeout(guard(() => { armed.csv = armed.share = 0; if (view === 'io') drawIO(); }), 8000); drawIO(); refocus(); return; }
+      armed[k] = 0; clearTimeout(armT); drawIO(); refocus();
+      if (k === 'csv') LG.csv(); else LG.gpx();
+    }
+  });
+
+
+  // ---------- slice 4: Patterns with counts (Kyle Dec 12: 5 fish from 3 trips; slack its own stage; sizes compared within one fish) ----------
+  const MIN_FISH = 5, MIN_TRIPS = 3, CLEAR = 0.5;   // a pattern: at least MIN_FISH fish from MIN_TRIPS trips with it saved; clear when one bucket holds more than CLEAR of them
+  const curB = w => !w ? null : /uphill/i.test(w) ? 'uphill' : /downhill/i.test(w) ? 'downhill' : 'slack';
+  const depB = d => typeof d !== 'number' || !(d > 0) ? null : d < 30 ? 'lt30' : d < 60 ? '30-60' : d < 120 ? '60-120' : '120+';
+  const waterB = f => typeof f !== 'number' || !isFinite(f) ? null : (WATER.find(([, , ok]) => ok(f)) || [null])[0];
+  const CONDS = [   // key, heading, the saved condition ("have ... saved"), its bucket, buckets in order [key, label, "came ..."]
+    ['water', 'Water temperature', 'a water temperature', e => waterB(e.cond && e.cond.sst && e.cond.sst.f),
+      [['lt63', 'Under 63°F', 'came in under 63°F water'], ['63-66', '63–66°F', 'came in 63 to 66°F water'], ['66-69', '66–69°F', 'came in 66 to 69°F water'], ['69+', '69°F and up', 'came in 69°F and warmer water']]],
+    ['tide', 'Tide', 'the tide', e => e.cond && e.cond.tide ? stage(e.cond.tide, e.t) : null,
+      [['incoming', 'Incoming', 'came on an incoming tide'], ['outgoing', 'Outgoing', 'came on an outgoing tide'], ['slack-high', 'Slack (high)', 'came on the slack (high)'], ['slack-low', 'Slack (low)', 'came on the slack (low)']]],
+    ['light', 'Light', 'the light', e => e.cond && e.cond.sun ? e.cond.sun.phase : null,
+      [['dawn', 'Before sunrise', 'came before sunrise'], ['day', 'Daylight', 'came in daylight'], ['dusk', 'After sunset', 'came after sunset'], ['night', 'Night', 'came at night']]],
+    ['moon', 'Moon', 'the moon', e => e.cond && e.cond.moon && typeof e.cond.moon.lit === 'number' ? LG.moonBucket(e.cond.moon.lit) : null,
+      [['new', 'New moon', 'came on a new moon'], ['crescent', 'Crescent', 'came on a crescent moon'], ['half', 'Half moon', 'came on a half moon'], ['gibbous', 'Gibbous', 'came on a gibbous moon'], ['full', 'Full moon', 'came on a full moon']]],
+    ['depth', 'Depth', 'a depth', e => depB(e.cond && e.cond.depthFt),
+      [['lt30', 'Under 30 ft', 'came in under 30 ft of water'], ['30-60', '30–60 ft', 'came in 30 to 60 ft'], ['60-120', '60–120 ft', 'came in 60 to 120 ft'], ['120+', '120 ft and deeper', 'came in 120 ft or deeper']]],
+    ['current', 'Current', 'the current', e => curB(e.cond && e.cond.cur && e.cond.cur.word),
+      [['uphill', 'Uphill', 'came on an uphill current'], ['downhill', 'Downhill', 'came on a downhill current'], ['slack', 'Slack or sideways', 'came on a slack or sideways current']]],
+    ['bait', 'Bait', 'the bait', e => e.bait || null, null],
+  ];
+  let patFish = null;
+  const tripOf = e => { const i = built && built.info.get(e.id); return i ? i.trip.key : e.id; };
+  const fishOf = e => e.count || 1;
+  function needLine(name, n, t) {
+    const f = Math.max(0, MIN_FISH - n), d = Math.max(0, MIN_TRIPS - t);
+    return f && d ? `log ${f} more ${name} on ${d} more trips` : f ? `log ${f} more ${name}` : `log ${name} on ${plural(d, 'more trip')}`;
+  }
+  function condCard([k, head, noun, get, bks], es, name) {
+    const m = new Map(); let n = 0; const trips = new Set();
+    for (const e of es) { const b = get(e); if (b == null) continue; const x = m.get(b) || { n: 0, trips: new Set() }; x.n += fishOf(e); x.trips.add(tripOf(e)); m.set(b, x); n += fishOf(e); trips.add(tripOf(e)); }
+    const buckets = bks ? bks.map(([b, label, came]) => ({ b, label, came, n: (m.get(b) || { n: 0 }).n, trips: (m.get(b) || { trips: new Set() }).trips }))
+      : [...m].sort((a, c) => c[1].n - a[1].n || String(a[0]).localeCompare(c[0])).slice(0, 5).map(([b, x]) => ({ b, label: b, came: `came on ${String(b).toLowerCase()}`, n: x.n, trips: x.trips }));
+    let body;
+    if (n < MIN_FISH || trips.size < MIN_TRIPS) {
+      body = `<p class="hlphead">Not enough yet</p><p>${n ? `Only ${n} ${name} from ${plural(trips.size, 'trip')} have ${noun} saved.` : `None of your ${name} have ${noun} saved yet.`} A pattern needs ${MIN_FISH} fish from ${MIN_TRIPS} different trips: ${needLine(name, n, trips.size)}.</p>`;
+    } else {
+      const top = buckets.slice().sort((a, c) => c.n - a.n)[0];
+      const head2 = top.n > n * CLEAR ? `${top.n} of your ${n} ${name} ${top.came}` : 'No clear pattern yet';
+      const sub = top.n > n * CLEAR ? `Those ${top.n} came on ${top.trips.size === 1 ? 'one trip' : `${top.trips.size} different trips`}. ${n} ${name} have ${noun} saved, from ${plural(trips.size, 'trip')}.`
+        : `Your ${n} ${name} are spread: ${buckets.filter(x => x.n).map(x => `${x.n} ${x.label.toLowerCase()}`).join(', ')}.`;
+      body = `<p class="hlphead">${esc(head2)}</p><p>${esc(sub)}</p><div class="hlprs">${buckets.map(x => `<div class="hlpr${x === top && top.n > n * CLEAR ? ' top' : ''}"><span class="hlprl">${esc(x.label)}</span><span class="hlprb" aria-hidden="true"><i style="width:${Math.round(x.n / n * 100)}%"></i></span><b>${x.n} of ${n}</b></div>`).join('')}</div>`;
+    }
+    return `<section class="hlogcard hlpc" data-pc="${k}"><div><h3 class="hlsec">${esc(head)}</h3>${body}</div></section>`;
+  }
+  function sizeCard(es, name) {
+    const units = new Map(); for (const e of es) if (e.size && e.size.v > 0) units.set(e.size.u, (units.get(e.size.u) || 0) + 1);
+    const u = [...units].sort((a, b) => b[1] - a[1])[0], sz = u ? es.filter(e => e.size && e.size.v > 0 && e.size.u === u[0]) : [];
+    const trips = new Set(sz.map(tripOf)); let body;
+    if (sz.length < MIN_FISH || trips.size < MIN_TRIPS) {
+      body = `<p class="hlphead">Not enough sizes yet</p><p>${sz.length ? `${plural(sz.length, name, name)} ${sz.length === 1 ? 'has' : 'have'} a size saved, from ${plural(trips.size, 'trip')}.` : `None of your ${name} have a size saved yet.`} Comparing sizes needs ${MIN_FISH} from ${MIN_TRIPS} different trips.</p>`;
+    } else {
+      const big = sz.slice().sort((a, b) => b.size.v - a.size.v).slice(0, Math.ceil(sz.length / 2)), lo = big[big.length - 1].size.v, hi = big[0].size.v;
+      const pick = (get, list) => { const m = new Map(); for (const e of big) { const b = get(e); if (b) m.set(b, (m.get(b) || 0) + 1); } const best = [...m].sort((a, b) => b[1] - a[1] || list.findIndex(x => x[0] === a[0]) - list.findIndex(x => x[0] === b[0]))[0]; return best ? [best, list.find(x => x[0] === best[0])] : null; };
+      const t = pick(CONDS[1][3], CONDS[1][4]) || pick(CONDS[0][3], CONDS[0][4]);
+      body = `<p class="hlphead">Your ${big.length} biggest ${esc(name)} (${lo} to ${hi} ${esc(u[0])})${t ? `: ${t[0][1]} of ${big.length} ${esc(t[1][2])}` : ''}</p>
+        <p>${t ? `Compared within your ${plural(sz.length, name, name)} with a size saved, from ${plural(trips.size, 'trip')}.` : 'No tide or water temperature was saved with them.'}</p>`;
+    }
+    return `<section class="hlogcard hlpc" data-pc="size"><div><h3 class="hlsec">Sizes</h3>${body}</div></section>`;
+  }
+  function drawPat() {
+    const box = $('#hlogPat'); if (blocked(box)) return;
+    if (!built) build();
+    const fishEs = built.trips.flatMap(t => t.es);   // (catches only: build() leaves out the conditions-only entries)
+    const tally = new Map(); for (const e of fishEs) tally.set(e.species, (tally.get(e.species) || 0) + fishOf(e));
+    const kinds = [...tally].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(x => x[0]);
+    if (patFish == null || (patFish !== '*' && !tally.has(patFish))) patFish = kinds[0] || '*';
+    const es = patFish === '*' ? fishEs : fishEs.filter(e => e.species === patFish), name = patFish === '*' ? 'fish' : patFish.toLowerCase();
+    const n = es.reduce((a, e) => a + fishOf(e), 0), trips = new Set(es.map(tripOf)).size;
+    const chips = kinds.length ? `<div class="hlogchips hlpchips" role="group" aria-label="Fish">${[...kinds, '*'].map(k => `<button type="button" class="hlogchip" data-pf="${esc(k)}" aria-pressed="${k === patFish}">${k === patFish ? svg(IC.check, 18) : ''}${esc(k === '*' ? 'All fish' : k)}</button>`).join('')}</div>` : '';
+    let cards;
+    if (n < MIN_FISH || trips < MIN_TRIPS) {
+      const have = [['Water', [...new Set(es.map(e => e.cond && e.cond.sst && e.cond.sst.f).filter(v => typeof v === 'number'))].sort((a, b) => a - b).map(v => v.toFixed(1) + '°F')],
+        ['Tide', [...new Set(es.map(e => e.cond && e.cond.tide ? STAGE_WORD[stage(e.cond.tide, e.t)] : null).filter(Boolean))]],
+        ['Moon', [...new Set(es.map(e => e.cond && e.cond.moon ? MOON.find(m => m[0] === LG.moonBucket(e.cond.moon.lit))[1].toLowerCase() : null).filter(Boolean))]]].filter(r => r[1].length);
+      const and = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+      cards = `<section class="hlogcard hlpc"><div><h3 class="hlsec">${esc(patFish === '*' ? 'All fish' : patFish)}</h3><p class="hlphead">Not enough catches for a pattern yet</p>
+        <p>${n ? `You have ${n} ${esc(name)}, from ${plural(trips, 'trip')}.` : `No ${esc(name)} logged yet.`} A pattern needs at least ${MIN_FISH} fish from ${MIN_TRIPS} different trips, so one lucky day doesn’t look like a rule.</p>
+        ${have.length ? `<p class="hlogsub">What you have so far:</p><dl class="hlogdl">${have.map(([a, b]) => `<dt>${a}</dt><dd>${esc(and(b))}</dd>`).join('')}</dl>` : ''}
+        <p>${esc(cap(needLine(name, n, trips)))} to see one.</p></div></section>`;
+    } else cards = CONDS.map(c => condCard(c, es, name)).join('') + sizeCard(es, name);
+    box.innerHTML = `${chips}${cards}<p class="hlognote">Counted from your own log on this phone. Nothing is sent anywhere.</p>`;
+  }
+  $('#hlogPat').onclick = guard(ev => { const b = ev.target.closest('[data-pf]'); if (!b) return; patFish = b.dataset.pf; drawPat(); const again = $(`#hlogPat [data-pf="${CSS.escape(patFish)}"]`); if (again) again.focus({ preventScroll: true }); });
+
+  // ---------- slice 5: My spots, with Spot match moved here (Kyle Dec 12) ----------
+  let spotQ = '', smSeq = 0, smRows = [];
+  function drawSpots() {
+    const box = $('#hlogSpots'); if (blocked(box)) return;
+    const ms = LG.marks || [], es = (LG.catches || []).filter(e => !e.obs), R = LG.SPOT_R || 0.35;
+    const acts = `<div class="hlspacts"><button type="button" class="hlogcta" data-sa="save">${svg(IC.pin, 22)}<span>Save a spot</span></button><button type="button" class="hlogbtn" data-sa="add">${svg(IC.download, 20)}<span>Add spots</span></button></div>`;
+    if (!ms.length) {
+      box.innerHTML = `<div class="hlogcard"><div><h2>No spots saved yet</h2><p>Save a spot where you are, or add spots from Navionics, a chartplotter file or a screenshot. They stay on this phone.</p>${acts}</div></div>`;
+      return;
+    }
+    const stat = ms.map((m, i) => ({ m, i, n: 0, last: '' }));
+    for (const e of es) {   // each catch counts at its nearest spot within SPOT_R
+      let best = null, bd = R; for (const x of stat) { const d = LG.nm([e.lat, e.lon], [x.m.lat, x.m.lon]); if (d <= bd) { bd = d; best = x; } }
+      if (best) { best.n++; if (e.t > best.last) best.last = e.t; }
+    }
+    stat.sort((a, b) => b.last.localeCompare(a.last) || String(b.m.t || '').localeCompare(String(a.m.t || '')));
+    const q = spotQ.trim().toLowerCase(), shown = q ? stat.filter(x => String(x.m.name || '').toLowerCase().includes(q)) : stat;
+    const rows = shown.map(x => { const nm = esc(x.m.name || 'Spot'), saved = Date.parse(x.m.t);
+      return `<div class="hlspot"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span><span class="hlt"><b>${nm}</b><small>${x.n ? `${plural(x.n, 'catch', 'catches')} · last ${esc(fMonth.format(new Date(x.last)))}` : `No catches yet${isFinite(saved) ? ` · saved ${esc(fMonth.format(new Date(saved)))}` : ''}`}</small></span>
+        <button type="button" class="hlogbtn" data-go="${x.i}" aria-label="Show ${nm} on the map">Go</button></div>`; }).join('') || '<p class="hlognone">No spot has that name.</p>';
+    const keep = document.activeElement && document.activeElement.id === 'hlogSpQ';
+    box.innerHTML = `${acts}${ms.length > 8 ? `<label class="hlogq">${svg(IC.search, 20)}<input id="hlogSpQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search your ${ms.length} spots" aria-label="Search your spots" value="${esc(spotQ)}"></label>` : ''}
+      <h3 class="hlsec">Sorted by last catch</h3><div class="hlspots">${rows}</div>
+      <button type="button" class="hlogbtn wide" data-sa="more">Routes, tracks and more</button>
+      <section id="hlogSm" class="hlsm" aria-label="Spot match"><h3 class="hlsec">Spot match</h3><p class="hlogsub">Working out your spots against right now…</p></section>
+      <p class="hlognote">Saved only on this phone. Nobody else can see your spots unless you share them.</p>`;
+    if (keep) { const i = $('#hlogSpQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+    drawSm();
+  }
+  function drawSm() {
+    const my = ++smSeq;
+    Promise.resolve(LG.spotMatch ? LG.spotMatch(null) : null).then(guard(r => {
+      const box = $('#hlogSm'); if (my !== smSeq || !box || view !== 'spots') return;
+      smRows = (r && r.rows) || [];
+      if (!smRows.length) { box.innerHTML = '<h3 class="hlsec">Spot match</h3><p class="hlogsub">Log two or more times at a spot (catches, and the stops with no bite) and this ranks your spots against the current, tide and water right now. Current direction matters most: lots of spots only bite on one.</p>'; return; }
+      const mark = ok => ok === true ? '<b class="hlok">Matches:</b> ' : ok === false ? '<b class="hlno">Differs:</b> ' : '';
+      box.innerHTML = `<h3 class="hlsec">Spot match</h3><p class="hlogsub">Your spots against the current${r.when ? ` (radar to ${esc(r.when)})` : ''}, tide and water right now, from your own log.</p>
+        ${smRows.map((x, i) => `<div class="hlsmrow sm-${esc(x.verdict)}"><p class="hlsmv"><b>${esc(x.word)}</b> · ${esc(x.n)} <small>${plural(x.fish, 'fish', 'fish')}${x.none ? ` · ${x.none} no-bite` : ''}</small></p>
+          <ul>${x.why.map(w => `<li>${mark(w.ok)}${esc(noEmoji(w.txt))}</li>`).join('') || '<li>No current, tide or water reading here right now.</li>'}</ul>
+          <div class="hlogacts"><button type="button" class="hlogbtn" data-smshow="${i}">Show on chart</button><button type="button" class="hlogbtn" data-smnone="${i}">No bite here now</button></div></div>`).join('')}`;
+    }), guard(() => { const box = $('#hlogSm'); if (box && my === smSeq) box.innerHTML = '<h3 class="hlsec">Spot match</h3><p class="hlogsub">Spot match couldn’t be worked out right now.</p>'; }));
+  }
+  let spT = 0; K.undo.push(() => clearTimeout(spT));
+  $('#hlogSpots').addEventListener('input', guard(ev => { if (ev.target.id !== 'hlogSpQ') return; clearTimeout(spT); spT = setTimeout(guard(() => { spotQ = $('#hlogSpQ').value; drawSpots(); }), 150); }));
+  $('#hlogSpots').onclick = guard(ev => {
+    const b = ev.target.closest('[data-sa], [data-go], [data-smshow], [data-smnone]'); if (!b) return; const d = b.dataset;
+    if (d.sa === 'save') { H.go('map'); setTimeout(guard(() => LG.saveSpot()), 60); }
+    else if (d.sa === 'add') LG.addSpots();
+    else if (d.sa === 'more') { want = 'spots'; tab('marks'); }   // the old panel: routes, tracks, hide, rename and delete
+    else if (d.go != null) { const m = (LG.marks || [])[+d.go]; if (m) { LG.chartAt(m.lat, m.lon); if (H.cur === 'log') H.go('map'); } }
+    else if (d.smshow != null) { const r = smRows[+d.smshow]; if (r) { LG.chartAt(r.lat, r.lon); if (H.cur === 'log') H.go('map'); } }
+    else if (d.smnone != null) { const r = smRows[+d.smnone]; if (r) LG.noBite(r.lat, r.lon); }
+  });
 
   // ---------- taps ----------
   const redraw = () => { limit = 40; draw(); };
@@ -250,12 +511,12 @@ window.sfcLogPage = (A, H, K) => {
   $('#hlogClear').onclick = guard(() => { q = ''; $('#hlogQ').value = ''; for (const k of ['fish', 'spot', 'water', 'tide', 'moon']) F[k].clear(); F.when = null; redraw(); });
   $('#hlogMore').onclick = guard(() => { limit += 40; draw(); });
   $('#hlogNew').onclick = guard(() => LG.logHere());
-  $('#hlogBackup').onclick = guard(() => { H.go('settings'); setTimeout(() => { const b = $('#setBackup'); if (b) b.scrollIntoView({ block: 'center' }); }, 60); });   // Back up everything and Restore a backup live in Settings until the Bring in, save out screen (slice 3)
+  $('#hlogBackup').onclick = guard(() => { if (SW.logIO) { setView('io'); return; } H.go('settings'); setTimeout(() => { const b = $('#setBackup'); if (b) b.scrollIntoView({ block: 'center' }); }, 60); });   // Back up everything and Restore a backup live in Settings until the Bring in, save out screen (slice 3)
   $('#hlogEmpty').onclick = guard(e => { const b = e.target.closest('[data-act]'); if (!b) return; if (b.dataset.act === 'new') LG.logHere(); else LG.restore(); });
   list.onclick = guard(e => {
     const act = e.target.closest('[data-act]');
     if (act) { const id = act.dataset.id; if (act.dataset.act === 'edit') LG.edit(id); else { LG.chart(id); if (H.cur === 'log') H.go('map'); } return; }
-    const r = e.target.closest('.hlrow'); if (!r) return; toggleRow(r.dataset.id);
+    const r = e.target.closest('.hlrow'); if (!r) return; if (SW.logDetail) setView('detail', r.dataset.id); else toggleRow(r.dataset.id);
   });
   function toggleRow(id, force) {
     const r = list.querySelector(`.hlrow[data-id="${CSS.escape(id)}"]`); if (!r) return;
@@ -265,7 +526,9 @@ window.sfcLogPage = (A, H, K) => {
   }
   el.querySelector('.hlogtabs').onclick = guard(e => {
     const b = e.target.closest('[data-lt]'); if (!b) return; const lt = b.dataset.lt;
-    if (lt === 'catches') { el.scrollTo({ top: 0 }); return; }
+    if (lt === 'catches') { if (view !== 'list') { listY = 0; setView('list'); } el.scrollTo({ top: 0 }); return; }
+    if (lt === 'patterns' && SW.logPatterns) { setView('pat'); return; }
+    if (lt === 'spots' && SW.logSpots) { setView('spots'); return; }
     want = lt; tab(lt === 'patterns' ? 'log' : 'marks');   // the old panel, until Patterns and My spots are pages (slices 4 and 5)
   });
 
@@ -286,16 +549,18 @@ window.sfcLogPage = (A, H, K) => {
     const was = !el.hidden; lastPanel = null;
     if (sheetEl.dataset.state !== 'closed') setSheet('closed');
     el.hidden = false; mode = 'page'; K.setUnder(true); K.showBar(true);
-    for (const b of el.querySelectorAll('.hlogtabs [data-lt]')) { const on = b.dataset.lt === 'catches'; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
-    draw();
-    if (LG.openEntry && LG.openEntry !== seenOpen) {   // a catch tapped on the map: its row, open
+    if (!was) { listY = 0; setView('list'); if (SW.logFill && LG.fill) Promise.resolve(LG.fill()).catch(() => {}); }   // a fresh visit lands on Catches; old catches get their moon, light and tide filled in (once a visit)
+    else redraw2();
+    if (LG.openEntry && LG.openEntry !== seenOpen && SW.logDetail) {   // a catch tapped on the map: its details
+      seenOpen = LG.openEntry; if (!built) build(); setView('detail', seenOpen);
+    } else if (LG.openEntry && LG.openEntry !== seenOpen) {   // a catch tapped on the map: its row, open
       seenOpen = LG.openEntry; const id = seenOpen;
       if (!list.querySelector(`.hlrow[data-id="${CSS.escape(id)}"]`)) { $('#hlogClear').click(); limit = 1e6; draw(); }
       toggleRow(id, true); const r = list.querySelector(`.hlrow[data-id="${CSS.escape(id)}"]`); if (r) r.scrollIntoView({ block: 'start' });
     } else if (!was) { el.scrollTop = 0; if (from && from !== 'log') $('#hlogTitle').focus({ preventScroll: true }); }
     return true;
   }
-  function hide() { if (!el.hidden) { el.hidden = true; K.setUnder(false); } mode = null; }
-  if (window.sfcT) window.sfcT.logpage = { SLACK_MIN, stage, get drawMs() { return Math.round(drawMs * 10) / 10; }, get mode() { return mode; } };
+  function hide() { if (!el.hidden) { el.hidden = true; K.setUnder(false); } mode = null; smSeq++; }
+  if (window.sfcT) window.sfcT.logpage = { SLACK_MIN, MIN_FISH, MIN_TRIPS, CLEAR, SW, get view() { return view; }, stage, get drawMs() { return Math.round(drawMs * 10) / 10; }, get mode() { return mode; } };
   return { show: guard(show), hide: guard(hide), covers: () => !el.hidden, mode: () => mode, el };
 };

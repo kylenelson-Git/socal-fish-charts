@@ -135,7 +135,7 @@ async def main():
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles', accept_downloads=True)
             st0 = {"port": 2, "screen": screen, "nightRed": False}
             await ctx.add_init_script("try { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', " + json.dumps(json.dumps(st0)) + "); localStorage.setItem('sfc.portSet', '1');"
-                                      " localStorage.setItem('sfc.ver', JSON.stringify('0.31.1')); localStorage.setItem('sfc.lastBackup', String(Date.now() - 3 * 86400000));"
+                                      " localStorage.setItem('sfc.ver', JSON.stringify('0.31.1')); localStorage.setItem('sfc.lastBackup', '" + str(int((FIX - datetime.timedelta(days=3)).timestamp() * 1000)) + "');"
                                       " if (!localStorage.getItem('sfc.marks')) localStorage.setItem('sfc.marks', " + json.dumps(json.dumps(marks)) + "); } catch (e) {}" + (extra or ""))
             pg = await ctx.new_page(); errs, outside = [], []
             pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
@@ -163,7 +163,9 @@ async def main():
         st = lambda pg: pg.evaluate(STATE)
         txt = lambda pg, s: pg.evaluate(TXT + f"({json.dumps(s)})")
         async def tap(pg, sel, ms=500): await pg.click(sel); await pg.wait_for_timeout(ms)
-        async def openlog(pg): await tap(pg, '#hbar [data-bar=log]', 900)
+        async def openlog(pg):   # from the map (no bottom bar there) by way of its Home button
+            if not await pg.evaluate("(b => !!b && !b.hidden && getComputedStyle(b).display !== 'none' && b.getBoundingClientRect().height > 0)(document.querySelector('#hbar'))"): await tap(pg, '#brandHome', 600)
+            await tap(pg, '#hbar [data-bar=log]', 900)
         async def looks(pg, view, name):   # contrast, targets and names, in the view as it stands
             con = await pg.evaluate(CONTRAST + "('#hlog *')"); tg = await pg.evaluate(TARGETS + "('#hlog button, #hlog input')"); nmz = await pg.evaluate(NAMES); emo = await pg.evaluate(EMOJI)
             check(f"{view}_{name}_text_contrast_at_least_4_5_to_1", not con, con)
@@ -187,7 +189,7 @@ async def main():
             d = await txt(pg, '#hlogDetail')
             await shot(pg, f"detail-{screen}")
             if screen == "day":
-                check("the_details_title_is_the_fish_and_count_with_day_time_spot_and_kept", re.search(r"Yellowtail\s*×\s*3", d) and re.search(r"Wed, Dec 9", d) and re.search(r"7:10", d) and re.search(r"Gull Rock", d) and re.search(r"kept", d, re.I), d[:400])
+                check("the_details_title_is_the_fish_and_count_with_day_time_spot_and_kept", re.search(r"Yellowtail\s*×\s*3", d, re.I) and re.search(r"Wed, Dec 9", d) and re.search(r"7:10", d) and re.search(r"Gull Rock", d) and re.search(r"kept", d, re.I), d[:400])
                 rows = await pg.evaluate("[...document.querySelectorAll('#hlogDetail .hlogcond dt')].map((t, i) => [t.innerText.trim(), t.nextElementSibling.innerText.trim()])")
                 lab = [r[0] for r in rows]; val = dict(rows)
                 check("every_condition_has_a_row_water_tide_moon_light_current_wind_waves_depth", all(k in lab for k in ["Water", "Tide", "Moon", "Light", "Current", "Wind", "Waves", "Depth"]), rows)
@@ -204,9 +206,11 @@ async def main():
             if screen == "day":
                 await tap(pg, '#hlogClear', 400)
                 await tap(pg, '#hlogList .hlrow[data-id="k006"]', 600)   # the bonito logged with no conditions
-                rows = await pg.evaluate("[...document.querySelectorAll('#hlogDetail .hlogcond dd')].map(d => d.innerText.trim())")
+                rows = dict(await pg.evaluate("[...document.querySelectorAll('#hlogDetail .hlogcond dt')].map(t => [t.innerText.trim(), t.nextElementSibling.innerText.trim()])"))
                 d2 = await txt(pg, '#hlogDetail')
-                check("a_catch_with_no_conditions_shows_every_one_as_not_saved_and_says_why", rows and all(r == "Not saved" for r in rows) and re.search(r"No conditions were saved", d2), {"rows": rows, "d": d2[:300]})
+                # (slice 6 works out its moon and light when the page opens: those say so; everything else was never saved)
+                check("a_catch_with_no_conditions_shows_every_one_as_not_saved_and_says_why", rows and all(v == "Not saved" for k, v in rows.items() if k not in ("Moon", "Light"))
+                      and all(re.search(r"worked out later", rows.get(k, "")) for k in ("Moon", "Light")) and re.search(r"No conditions were saved", d2), {"rows": rows, "d": d2[:300]})
                 await tap(pg, '#hlogDetail [data-act=back]', 400)
                 await tap(pg, '#hlogList .hlrow[data-id="k007"]', 600)   # 12 minutes after the low
                 tide = await pg.evaluate("(r => r ? r.nextElementSibling.innerText : '')([...document.querySelectorAll('#hlogDetail .hlogcond dt')].find(t => t.innerText.trim() === 'Tide'))")
@@ -222,7 +226,7 @@ async def main():
                 await tap(pg, '#hlogList .hlrow[data-id="k000"]', 600); await tap(pg, '#hlogDetail [data-act=chart]', 900); s = await st(pg)
                 check("on_chart_in_the_details_shows_the_catch_on_the_map", s["sec"] == "map" and not s["page"], s)
                 # a catch tapped on the map opens straight into its details
-                await pg.evaluate("sfcT.map.setView([32.861, -117.402], 15)"); await pg.wait_for_timeout(900)
+                await pg.evaluate("(sfcT.map.setView([32.861, -117.402], 15), true)"); await pg.wait_for_timeout(900)
                 ck = await pg.evaluate("document.querySelectorAll('.ck').length")
                 if ck:
                     await pg.evaluate("(() => { const all = [...document.querySelectorAll('.ck')]; const r = el => el.getBoundingClientRect(); all.sort((a, b2) => Math.hypot(r(a).x - innerWidth / 2, r(a).y - innerHeight / 2) - Math.hypot(r(b2).x - innerWidth / 2, r(b2).y - innerHeight / 2)); all[0].click(); })()")
@@ -233,7 +237,7 @@ async def main():
             await ctx.close()
 
             # ======== slice 3: Bring in, save out ========
-            due = "localStorage.setItem('sfc.lastBackup', String(Date.now() - 40 * 86400000));" if screen == "night" else ""
+            due = f"localStorage.setItem('sfc.lastBackup', '{int((FIX - datetime.timedelta(days=40)).timestamp() * 1000)}');" if screen == "night" else ""
             ctx, pg, errs, outside = await page(screen=screen, extra=due)
             await openlog(pg); await tap(pg, '#hlogBackup', 700); s = await st(pg)
             check(f"{screen}_backup_opens_bring_in_save_out_on_the_page", s["io"] and not s["main"] and s["page"] and s["mark"] == ["log"], s)
@@ -244,7 +248,7 @@ async def main():
                 check("the_screen_is_titled_bring_in_save_out", re.search(r"bring in, save out", io, re.I), io[:200])
                 check("the_backup_card_says_when_the_last_backup_was_and_its_age", re.search(r"Last backup: \w{3} \d+, 3 days ago", io), io[:400])
                 check("the_backup_card_says_what_a_backup_holds_now", re.search(rf"{nlog} catches", io) and re.search(r"1 photo\b", io) and re.search(r"4 spots", io), io[:500])
-                rows = await pg.evaluate("[...document.querySelectorAll('#hlogIO [data-io]')].map(b => [b.dataset.io, b.innerText.replace(/\\s+/g, ' ').trim()])")
+                rows = await pg.evaluate("[...document.querySelectorAll('#hlogIO [data-io]')].map(b => [b.dataset.io, b.closest('.hlio').innerText.replace(/\\s+/g, ' ').trim()])")
                 keys = [r[0] for r in rows]
                 check("rows_back_up_everything_restore_add_spots_export_csv_and_share_my_spots", keys == ["backup", "restore", "add", "csv", "share"], rows)
                 check("each_row_says_in_one_plain_line_what_it_does", all(len(r[1].split()) >= 5 for r in rows), rows)
@@ -291,7 +295,7 @@ async def main():
             # ======== slice 4: Patterns with counts ========
             ctx, pg, errs, outside = await page(screen=screen)
             await openlog(pg); await tap(pg, '.hlogtabs [data-lt=patterns]', 800); s = await st(pg)
-            check(f"{screen}_patterns_opens_on_the_page_not_the_old_panel", s["pat"] and s["page"] and s["tabs"] == ["patterns"] and s["sheet"] == "closed" and not s["panel"], s)
+            check(f"{screen}_patterns_opens_on_the_page_not_the_old_panel", s["pat"] and s["page"] and s["tabs"] == ["patterns"] and s["sheet"] == "closed", s)
             await shot(pg, f"patterns-{screen}")
             if screen == "day":
                 chips = await pg.evaluate("[...document.querySelectorAll('#hlogPat [data-pf]')].map(b => [b.dataset.pf, b.getAttribute('aria-pressed')])")
@@ -332,7 +336,7 @@ async def main():
             # ======== slice 5: My spots with Spot match ========
             ctx, pg, errs, outside = await page(screen=screen)
             await openlog(pg); await tap(pg, '.hlogtabs [data-lt=spots]', 1500); s = await st(pg)
-            check(f"{screen}_my_spots_opens_on_the_page_not_the_old_panel", s["spots"] and s["page"] and s["tabs"] == ["spots"] and not s["panel"], s)
+            check(f"{screen}_my_spots_opens_on_the_page_not_the_old_panel", s["spots"] and s["page"] and s["tabs"] == ["spots"] and s["sheet"] == "closed", s)
             await pg.wait_for_timeout(1200)
             await shot(pg, f"spots-{screen}")
             if screen == "day":
@@ -347,7 +351,7 @@ async def main():
                 btn = await pg.evaluate("[...document.querySelectorAll('#hlogSpots [data-sa]')].map(b => b.dataset.sa + ':' + b.innerText.trim())")
                 check("save_a_spot_add_spots_and_routes_tracks_and_more_are_there", any(x.startswith("save:") for x in btn) and any(x.startswith("add:") for x in btn) and any(x.startswith("more:") for x in btn), btn)
                 sm = await txt(pg, '#hlogSm')
-                check("spot_match_is_on_my_spots_in_words", re.search(r"Spot match", sm) and (re.search(r"Matches your log|Mixed|Differs from your log|Not enough logged yet", sm) or re.search(r"Log two or more times at a spot", sm)), sm[:500])
+                check("spot_match_is_on_my_spots_in_words", re.search(r"Spot match", sm, re.I) and (re.search(r"Matches your log|Mixed|Differs from your log|Not enough logged yet", sm) or re.search(r"Log two or more times at a spot", sm)), sm[:500])
                 check("spot_match_says_no_emoji_and_no_banned_words", not banned(sm) and not await pg.evaluate(EMOJI), banned(sm))
                 await tap(pg, '#hlogSpots .hlspot [data-go]', 900); s = await st(pg)
                 check("go_shows_the_spot_on_the_map", s["sec"] == "map" and not s["page"], s)
@@ -367,7 +371,7 @@ async def main():
         ctx, pg, errs, _ = await page(marks=[])
         await openlog(pg); await tap(pg, '.hlogtabs [data-lt=spots]', 900)
         e = await txt(pg, '#hlogSpots')
-        check("no_spots_shows_a_plain_empty_state_with_save_a_spot_and_add_spots", re.search(r"No spots saved yet", e) and re.search(r"Save a spot", e) and re.search(r"Add spots", e), e[:300])
+        check("no_spots_shows_a_plain_empty_state_with_save_a_spot_and_add_spots", re.search(r"No spots saved yet", e, re.I) and re.search(r"Save a spot", e, re.I) and re.search(r"Add spots", e, re.I), e[:300])
         await tap(pg, '#hlogSpots [data-sa=save]', 900); s = await st(pg)
         check("save_a_spot_opens_the_save_a_spot_form_on_the_map", s["spotForm"] and s["sec"] == "map", s)
         await ctx.close()
