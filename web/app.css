@@ -640,17 +640,8 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 .ldland { font-size: 15px; margin-top: 14px; margin-bottom: 2px; } .ldland a { font-size: 13px; font-weight: 600; margin-left: 4px; }
 .ldboats { list-style: none; padding: 0; } .ldboats li { padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.45; }
 .ldhere { margin: 4px 0 10px; font-size: 15px; line-height: 1.45; } .ldhere .btn { margin-top: 6px; }
-/* v0.36: a count's rate on its own row, and the 7-day trend for the harbor's headline fish */
+/* v0.36: each fish's count on its own row (rates and the 7-day trend removed, Kyle Dec 14, 9:35 AM) */
 .cntrow { display: block; } .ldsum .cntrow:first-of-type, .ldhere .cntrow:first-of-type { margin-top: 2px; }
-.ldtrend { margin: 8px 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; line-height: 1.4; }
-.ldthead { font-weight: 600; }
-.ldbars { display: flex; gap: 6px; align-items: flex-end; height: 50px; margin: 6px 0 2px; }
-.ldbar { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
-.ldbar i { display: block; width: 70%; max-width: 26px; background: currentColor; border-radius: 3px 3px 0 0; }   /* the text color: dark on Day, light on Night */
-.ldbar.old i { opacity: .55; }
-.ldbar b { display: block; width: 70%; max-width: 26px; height: 0; border-top: 2px dotted var(--line); }
-.ldbar small { font-size: 12px; margin-top: 3px; color: var(--ink); }
-.ldtold { font-size: 13px; margin-top: 2px; }
 .ldbight { font-size: 14px; line-height: 1.6; margin-bottom: 6px; }
 #landCard .mut, #landBox .mut { color: var(--sub); }
 /* v0.7: the satellite view's blend, the folding legend, quick tips */

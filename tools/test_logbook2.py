@@ -362,10 +362,10 @@ async def main():
                 want = []
                 for m in MARKS:
                     near = [e for e in FISHES if nm((e["lat"], e["lon"]), (m["lat"], m["lon"])) <= 0.35]
-                    want.append((m["name"], len(near), max((la_day(e) for e in near), default="")))
+                    want.append((m["name"], sum(e["count"] for e in near), max((la_day(e) for e in near), default="")))   # Kyle, Dec 14, 7:42 AM: "My spots counts total fish" (it counted entries)
                 want.sort(key=lambda w: w[2], reverse=True)
                 check("spots_sorted_by_last_catch_with_catch_counts_and_last_date", len(rows) == 4 and all(rows[i].startswith(w[0]) for i, w in enumerate(want))
-                      and re.search(rf"{want[0][1]} catches · last Dec 9", rows[0]) and re.search(r"No catches yet", rows[3]), {"rows": rows, "want": want})
+                      and re.search(rf"\b{want[0][1]} fish · last Dec 9", rows[0]) and want[0][1] == 8 and re.search(r"No catches yet", rows[3]), {"rows": rows, "want": want})
                 btn = await pg.evaluate("[...document.querySelectorAll('#hlogSpots [data-sa]')].map(b => b.dataset.sa + ':' + b.innerText.trim())")
                 check("save_a_spot_add_spots_and_routes_tracks_and_more_are_there", any(x.startswith("save:") for x in btn) and any(x.startswith("add:") for x in btn) and any(x.startswith("more:") for x in btn), btn)
                 sm = await txt(pg, '#hlogSm')
@@ -421,8 +421,10 @@ async def main():
         check("with_no_saved_table_the_tide_stays_unfilled", "tide" not in c2, c2)
         check("each_filled_condition_is_marked_in_the_record", (c1.get("filled") or {}).get("moon") and c1["filled"].get("sun") and c1["filled"].get("tide") and (c2.get("filled") or {}).get("moon") and not (c2.get("filled") or {}).get("tide"), [c1.get("filled"), c2.get("filled")])
         check("a_saved_reading_is_never_replaced", db["f3"]["cond"] == before["f3"]["cond"] and c2.get("depthFt") == 50 and c2.get("live") is False, [db["f3"]["cond"], c2])
-        tide_reqs = [u for u in outside if "begin_date=202611" in u or "begin_date=2026120" in u]
-        check("filling_makes_no_tide_request_for_old_dates", not tide_reqs, tide_reqs)
+        # Kyle, Dec 14, 7:42 AM: fill the tide for older catches by asking NOAA for those dates (it made no request). Here NOAA can't be reached (every
+        # outside request fails): the first failure stops the asking, and the tide stays "Not saved"
+        tide_reqs = [u for u in outside if "tidesandcurrents" in u and ("begin_date=202611" in u or "begin_date=2026120" in u)]
+        check("an_old_catchs_tide_is_asked_of_noaa_and_one_failed_request_stops_the_asking", len(tide_reqs) == 1, tide_reqs)
         await tap(pg, '#hlogList .hlrow[data-id="f2"]', 600)
         rows = dict(await pg.evaluate("[...document.querySelectorAll('#hlogDetail .hlogcond dt')].map(t => [t.innerText.trim(), t.nextElementSibling.innerText.trim()])"))
         check("the_details_say_a_filled_condition_was_worked_out_later_and_the_missing_tide_reads_not_saved", re.search(r"worked out later", rows.get("Moon", ""), re.I) and rows.get("Tide") == "Not saved", rows)
@@ -451,6 +453,77 @@ async def main():
         db = {e["id"]: e for e in await pg.evaluate(READ_DB)}
         check("switched_off_nothing_is_filled", db["f1"]["cond"] is None and "moon" not in db["f2"]["cond"], [db["f1"]["cond"], db["f2"]["cond"]])
         check("no_page_errors_fill_off", not errs, errs)
+        await ctx.close()
+
+        # ======== Kyle, Dec 14 (7:42 AM): the tide for older catches from NOAA's predictions for those dates ========
+        # The same request the app already makes (hi/lo predictions, 4 days, every station at once so no request points at a catch), one set per 4-day window
+        # that old catches need, one request at a time, saved on the phone; a 403 or 429 stops it (and it waits a day); a saved reading is never replaced.
+        F5 = raw(5, datetime.datetime(2026, 11, 25, 10, 0, tzinfo=LA), None)   # the next morning: the same 4-day window as F2, so no more requests
+        def preds(begin):   # made-up hi/lo predictions: from 00:00 GMT on begin_date, a high then a low every 6 h 12 min, 96 hours
+            t0 = datetime.datetime.strptime(begin, "%Y%m%d").replace(tzinfo=UTC); out = []
+            for k in range(16):
+                t = t0 + datetime.timedelta(minutes=372 * k); out.append({"t": t.strftime("%Y-%m-%d %H:%M"), "v": "4.500" if k % 2 == 0 else "0.500", "type": "H" if k % 2 == 0 else "L"})
+            return {"predictions": out}
+        def noaa(status):   # NOAA's tide service, made up: the old dates' requests are recorded (and get `status`); today's tables (the harbor's tide) are answered as usual
+            seen = []
+            async def h(route):
+                u = route.request.url; m = re.search(r"begin_date=(\d{8})", u); old = bool(m and m[1] < "20261201")
+                if old: seen.append(u)
+                if old and status != 200: return await route.fulfill(status=status, content_type="application/json", headers={"Access-Control-Allow-Origin": "*"}, body='{"error": {"message": "Too many requests"}}')
+                await route.fulfill(status=200, content_type="application/json", headers={"Access-Control-Allow-Origin": "*"}, body=json.dumps(preds(m[1])))
+            return seen, h
+        seen, h = noaa(200)
+        no_prefetch = "localStorage.setItem('sfc.tgDay', JSON.stringify('2026-12-11'));"   # today's tables already saved ahead: only the fill-in asks
+        ctx, pg, errs, outside = await page(log=fill_log + [F5], extra=tide_init + no_prefetch, wait=1200)
+        await pg.route("https://api.tidesandcurrents.noaa.gov/**", h)
+        await openlog(pg); await pg.wait_for_timeout(4000)
+        db = {e["id"]: e for e in await pg.evaluate(READ_DB)}
+        t2, t5 = (db["f2"]["cond"] or {}).get("tide") or {}, (db["f5"]["cond"] or {}).get("tide") or {}
+        # F2: Nov 24, 8 PM PST = Nov 25 04:00 GMT. The made-up table from Nov 23 00:00 GMT: event 8 (a high) at Nov 25 01:36, event 9 (a low) at Nov 25 07:48:
+        # 2 h 24 min after the high, falling. F5 (Nov 25 18:00 GMT) sits in the same 4 days: no second window
+        check("an_old_catch_gets_its_tide_from_noaas_predictions_for_that_date", t2.get("since") == "high" and t2.get("sinceMin") == 144 and t2.get("rising") is False and t2.get("next", {}).get("type") == "low" and t2.get("station"), t2)
+        check("and_it_is_marked_filled_and_said_worked_out_later", (db["f2"]["cond"].get("filled") or {}).get("tide") and (db["f5"]["cond"].get("filled") or {}).get("tide") and t5.get("since"), [db["f2"]["cond"].get("filled"), t5])
+        begins = sorted({re.search(r"begin_date=(\d{8})", u)[1] for u in seen}); stations = [re.search(r"station=([A-Z0-9]+)", u)[1] for u in seen]
+        check("one_set_of_requests_for_one_4_day_window_every_station_once", begins == ["20261123"] and len(stations) == len(set(stations)) >= 20, {"begins": begins, "n": len(stations)})
+        check("the_requests_are_the_apps_own_and_hold_no_position", all("product=predictions" in u and "interval=hilo" in u and "range=96" in u and "application=SoCalFishCharts" in u and "lat" not in u and "32.8" not in u for u in seen), seen[:2])
+        net = await pg.evaluate("sfcT.net ? sfcT.net() : null")
+        check("requests_are_counted_per_host", net and net.get("api.tidesandcurrents.noaa.gov", 0) >= len(seen) > 0, {"net": net, "seen": len(seen)})
+        check("a_saved_reading_is_still_never_replaced_after_asking_noaa", db["f3"]["cond"] == before["f3"]["cond"] and (db["f1"]["cond"].get("tide") or {}).get("sinceMin") == 15, [db["f3"]["cond"], db["f1"]["cond"].get("tide")])
+        await tap(pg, '#hlogList .hlrow[data-id="f2"]', 600)
+        rows = dict(await pg.evaluate("[...document.querySelectorAll('#hlogDetail .hlogcond dt')].map(t => [t.innerText.trim(), t.nextElementSibling.innerText.trim()])"))
+        check("the_details_show_the_filled_tide_and_say_it_was_worked_out_later", re.search(r"worked out later", rows.get("Tide", ""), re.I) and re.search(r"outgoing", rows.get("Tide", ""), re.I), rows)
+        n1 = len(seen); await tap(pg, '#hlogDetail [data-act=back]', 300); await tap(pg, '#hbar [data-bar=home]', 500); await openlog(pg); await pg.wait_for_timeout(1500)
+        check("a_second_visit_asks_nothing_more", len(seen) == n1, len(seen) - n1)
+        check("no_page_errors_noaa_fill", not errs, errs)
+        await ctx.close()
+        for code in (429, 403):
+            seen, h = noaa(code)
+            ctx, pg, errs, outside = await page(log=fill_log + [F5], extra=tide_init + no_prefetch, wait=1200)
+            await pg.route("https://api.tidesandcurrents.noaa.gov/**", h)
+            await openlog(pg); await pg.wait_for_timeout(2500)
+            db = {e["id"]: e for e in await pg.evaluate(READ_DB)}
+            check(f"a_{code}_stops_the_asking_at_once_and_the_tide_stays_not_saved", len(seen) == 1 and "tide" not in (db["f2"]["cond"] or {}), {"n": len(seen), "c": db["f2"]["cond"]})
+            await tap(pg, '#hbar [data-bar=home]', 500); await openlog(pg); await pg.wait_for_timeout(1500)
+            check(f"after_a_{code}_the_next_visit_waits_and_asks_nothing", len(seen) == 1, len(seen))
+            await ctx.close()
+
+        # ======== Kyle, Dec 14 (7:42 AM): the phone's back swipe from a catch's page, or from Bring in, save out, returns to the list ========
+        ctx, pg, errs, _ = await page()
+        await openlog(pg)
+        await tap(pg, '#hlogFilt', 300); await tap(pg, '#hlogPanel [data-fk=fish] [data-fv="Yellowtail"]', 300); await tap(pg, '#hlogFilt', 300)
+        c0 = await txt(pg, '#hlogCount')
+        await tap(pg, '#hlogList .hlrow[data-id="k000"]', 600); await pg.go_back(); await pg.wait_for_timeout(600); s = await st(pg)
+        check("back_swipe_from_a_catchs_page_returns_to_the_list", s["sec"] == "log" and s["page"] and s["main"] and not s["detail"] and s["view"] == "list", s)
+        check("with_the_same_filters", await txt(pg, '#hlogCount') == c0, [c0, await txt(pg, '#hlogCount')])
+        await tap(pg, '#hlogBackup', 600); await pg.go_back(); await pg.wait_for_timeout(600); s = await st(pg)
+        check("back_swipe_from_bring_in_save_out_returns_to_the_list", s["sec"] == "log" and s["main"] and not s["io"] and s["view"] == "list", s)
+        await tap(pg, '#hlogList .hlrow[data-id="k000"]', 600); await tap(pg, '#hlogDetail [data-act=back]', 500); s = await st(pg)
+        check("the_pages_own_back_button_still_returns_to_the_list", s["main"] and not s["detail"], s)
+        await pg.go_back(); await pg.wait_for_timeout(700); s = await st(pg)
+        check("and_leaves_no_extra_step_behind_the_next_back_swipe_leaves_the_log_book", s["sec"] == "home" and not s["page"], s)
+        await pg.go_forward(); await pg.wait_for_timeout(700); s = await st(pg)
+        check("forward_comes_back_to_the_log_book_list", s["sec"] == "log" and s["main"], s)
+        check("no_page_errors_back_swipe", not errs, errs)
         await ctx.close()
 
         # ======== each switch off is slice 1 ========

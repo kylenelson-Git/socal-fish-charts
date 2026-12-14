@@ -220,47 +220,42 @@
         <button type="button" data-preset="chart"><i class="ic ic-chart" aria-hidden="true"></i> Chart only</button>
       </div>
       <h2>Target species</h2>
-      <h3 class="chipgrp">Offshore</h3>
+      <!-- Kyle, Dec 14, 7:44 AM: "Four fish groups everywhere": the same groups and order as Log a catch (app.js LOG_GROUPS); Bait has no map preset -->
+      <h3 class="chipgrp">Pelagic</h3>
       <div class="chips">
+        <button type="button" data-preset="yellowtail">Yellowtail</button>
         <button type="button" data-preset="bluefin">Bluefin tuna</button>
         <button type="button" data-preset="yellowfin">Yellowfin tuna</button>
         <button type="button" data-preset="albacore">Albacore</button>
+        <button type="button" data-preset="wahoo">Wahoo</button>
+        <button type="button" data-preset="barracuda">Barracuda</button>
+        <button type="button" data-preset="wsb">White seabass</button>
+        <button type="button" data-preset="chinook" title="Rare this far south">Chinook salmon</button>
+        <button type="button" data-preset="coho" title="Coho: release only; rare this far south">Coho salmon</button>
         <button type="button" data-preset="marlin">Striped marlin</button>
         <button type="button" data-preset="swordfish">Swordfish</button>
         <button type="button" data-preset="opah">Opah</button>
-        <button type="button" data-preset="wahoo">Wahoo</button>
       </div>
-      <h3 class="chipgrp">Coast, kelp and islands</h3>
+      <h3 class="chipgrp">Inshore</h3>
       <div class="chips">
-        <button type="button" data-preset="yellowtail">Yellowtail</button>
-        <button type="button" data-preset="wsb">White seabass</button>
         <button type="button" data-preset="calico">Calico bass</button>
         <button type="button" data-preset="sandbass">Sand bass</button>
+        <button type="button" data-preset="spottedbass">Spotted bay bass</button>
         <button type="button" data-preset="halibut">Halibut</button>
         <button type="button" data-preset="sheephead">Sheephead</button>
-        <button type="button" data-preset="barracuda">Barracuda</button>
-        <button type="button" data-preset="whitefish">Whitefish</button>
-        <button type="button" data-preset="triggerfish">Triggerfish</button>
         <button type="button" data-preset="blackseabass" title="Giant sea bass: catch and release only">Black sea bass</button>
+        <button type="button" data-preset="triggerfish">Triggerfish</button>
+        <button type="button" data-preset="stripedbass">Striped bass</button>
+        <button type="button" data-preset="bonefish">Bonefish</button>
         <button type="button" data-preset="lobster">Lobster</button>
       </div>
-      <h3 class="chipgrp">Deep reef</h3>
+      <h3 class="chipgrp">Deepwater</h3>
       <div class="chips">
+        <button type="button" data-preset="rockfish">Other rockfish</button>
         <button type="button" data-preset="vermilion">Vermilion</button>
         <button type="button" data-preset="bocaccio">Bocaccio</button>
-        <button type="button" data-preset="rockfish">Other rockfish</button>
         <button type="button" data-preset="lingcod">Lingcod</button>
-      </div>
-      <h3 class="chipgrp">Bays and surf</h3>
-      <div class="chips">
-        <button type="button" data-preset="spottedbass">Spotted bay bass</button>
-        <button type="button" data-preset="bonefish">Bonefish</button>
-        <button type="button" data-preset="stripedbass">Striped bass</button>
-      </div>
-      <h3 class="chipgrp">Cold water (rare this far south)</h3>
-      <div class="chips">
-        <button type="button" data-preset="chinook">Chinook salmon</button>
-        <button type="button" data-preset="coho" title="Coho: release only">Coho salmon</button>
+        <button type="button" data-preset="whitefish">Whitefish</button>
       </div>
     </div>
     <p class="tip" id="tip"></p>

@@ -244,7 +244,7 @@ window.sfcPagesStart = (A, H) => {
     if (c.off) { setCard('counts', line('', 'Counts are off in Layers'), ''); return; }
     if (c.none) { setCard('counts', line('', 'No landing near this harbor'), ''); return; }
     const recent = c.day === 'Today' || c.day === 'Yesterday';
-    setCard('counts', (c.top && c.topN && window.sfcFish ? `<span class="hcline">${window.sfcFish.img(c.topN, 40, 'hcart')}${esc(c.top)}</span>` : line('', c.top || 'No fish counted yet')) + (c.rate ? `<span class="hcsub hcrate">${esc(c.rate)}</span>` : '') + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>`, '');
+    setCard('counts', (c.top && c.topN && window.sfcFish ? `<span class="hcline">${window.sfcFish.img(c.topN, 40, 'hcart')}${esc(c.top)}</span>` : line('', c.top || 'No fish counted yet')) + `<span class="hcsub${recent ? '' : ' old'}">${esc(c.n)}, ${esc(c.day)}, ${c.boats} boat${c.boats === 1 ? '' : 's'}</span>`, '');
   }
   function drawOffline() {
     const rec = store.get('boat', null), p = H.port(), ok = !!(rec && p && rec.port === p.n);
@@ -314,7 +314,8 @@ window.sfcPagesStart = (A, H) => {
   });
 
   if (window.sfcT) window.sfcT.pages = { get mode() { return mode; }, draw, toggle: (k, on) => toggle(k, on), uninstall: () => fail(new Error('test: pages taken out')), on: ON };
-  return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode };
+  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) LOG.step(sub, id); });   // a back or forward step inside the Log book page (home.js)
+  return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step };
 
   } catch (e) { uninstall(); throw e; }   // (home.js logs it and goes on without pages)
 };

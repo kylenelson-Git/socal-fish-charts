@@ -8,6 +8,12 @@ What this file holds the planner to, on the pinned data with the clock fixed (th
       Box Canyon a rare exception, scored low, only in yellowfin water; the Green Beach Offshore, Torrey Pines Outer and San Clemente Basin buoys known
       yellowfin grounds that add to the score; San Clemente Basin only when the trip's range reaches it;
   R4. anything that sets counts beside the water counts the Pelagic group and white seabass only (1:09 PM).
+Kyle's answers of Dec 14 (7:37 to 7:50 AM; plans/requirements/trip-plan-rules.md, "Kyle's answers, Dec 14"):
+  F1. San Diego yellowfin "could be at the outside banks to in and near mexico" (7:39): a buoy ground never leads by being a buoy; the banks, the
+      Coronados and the Mexican side near the border are equal candidates and the water decides (a buoy's lift counts only with a break or color line
+      within 3 nm, and is smaller than any break on a bank);  F2. "Pelagics only when targeting pelagics": the counts-and-water blend;
+  F3. island shores under 400 ft are coast for current, at full weight;  F4. San Clemente Basin from Dana Point "when the trip reaches it";
+  F5. skipjack follows yellowfin's rule (4 regular miles, 300 ft);  F6. the words say "a known yellowfin ground".
 Words: the first reason names the rule that lifted a place; a layer that couldn't be read is said; never go, no-go or safe; nothing says where boats fished.
 The deploy runs this on the minified build: nothing here depends on app.js's exact text except the switch's name.
     python3 tools/run_gate.py --only test_plan_rules.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_plan_rules.py)"""
@@ -30,6 +36,13 @@ BOX = (33.2795, -117.5747)
 # breaks drawn into the pinned map (north-south lines, the water west of each dT°F warmer over a strip w° wide), as in tools/test_plan_followups.py
 B_NINE = dict(lon=round(NINE_N[1] + 0.5 / (60 * KM), 4), lat0=32.60, lat1=32.67, dT=2.0, w=0.12)    # 0.5 nm east of 9 Mile Bank (north end)
 B_182 = dict(lon=round(THE182[1] + 2.0 / (60 * KM), 4), lat0=32.66, lat1=32.72, dT=2.0, w=0.12)     # 2 nm east of The 182
+TP = (32.933, -117.391)            # Torrey Pines Outer buoy (46225), a known yellowfin ground
+B_TP = dict(lon=round(TP[1] + 0.5 / (60 * math.cos(math.radians(TP[0]))), 4), lat0=32.90, lat1=32.97, dT=2.0, w=0.12)   # 0.5 nm east of the Torrey Pines buoy
+SDBANKS = ('Coronado Escarpment', 'Coronado Canyon', '9 Mile Bank (south end)', '9 Mile Bank (north end)')   # the outside banks, the Coronados and the Mexican side near the border
+PELAGIC = {'Yellowtail', 'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Skipjack', 'Bonito', 'Barracuda', 'Dorado', 'Wahoo', 'Striped marlin', 'Swordfish', 'Opah', 'Thresher shark', 'Mako shark', 'Chinook salmon', 'Coho salmon', 'White seabass'}
+def counts(fish):   # one day of 3/4-day counts at a landing in Point Loma (made-up boat), for the counts-and-water blend
+    return {**LAND, 'ports': [{'id': 'pl', 'n': 'Point Loma', 'lat': 32.7228, 'lon': -117.2278}], 'landings': [{'id': 'hm', 'n': 'Test Landing', 'port': 'pl', 'city': 'San Diego', 'src': 'sd'}],
+            'trips': [{'d': '2026-12-10', 'l': 'hm', 'b': 'Test Boat', 't': '3/4 Day', 'a': 40, 'f': [[n, k, 0, ''] for n, k in fish]}]}
 B_OPEN = dict(lon=-117.432, lat0=32.735, lat1=32.765, dT=2.0, w=0.08)   # open water 8.5 nm off the mainland in 1,400 ft, no named place within 6 nm
 OPEN_MARK = {'name': 'Open water test', 'lat': 32.75, 'lon': round(-117.432 + 0.5 / (60 * KM), 4), 'type': 'pin'}   # 0.5 nm east of that break
 BANNED = [r"no[- ]?go", r"go for it", r"good day", r"\bsafe\b", r"\bunsafe\b", r"should go", r"don['’]t go", r"\bgo\b"]
@@ -55,12 +68,12 @@ def uv(kn, deg=330):   # a current of kn knots toward deg (330: uphill on this c
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(); pages = []; seen = []
-        async def page(brks=(), clear_brk=False, marks=None, known=None, patch=None):
+        async def page(brks=(), clear_brk=False, marks=None, known=None, patch=None, land=LAND):
             ctx = await b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); pg.errs = []; pages.append(pg)
             pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.set_fixed_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await pg.route("**/data/kelp.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'v': 1, 'z': 14, 'tiles': []})))
-            await pg.route("**/data/landings.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(LAND)))
+            await pg.route("**/data/landings.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(land)))
             if brks or clear_brk:
                 async def appj(route):
                     resp = await route.fetch(); j = json.loads(await resp.text())
@@ -119,8 +132,10 @@ async def main():
         cl = [await ev(pg, "a => sfcT.plan.rules.curLift(...a)", a) for a in ([.6, 200, 2], [.3, 200, 2], [.05, 200, 2], [1.2, 200, 2], [.6, 600, 2], [.6, 200, 8], [.6, 399, 5], [.6, 400, 2])]
         check("current_along_the_coast_under_400_ft_full_weight_slack_nothing_growing_from_0_1_to_a_cap_at_0_6_kn", all(near(a, e) for a, e in zip(cl[:4], (.6, .24, 0, .6))), cl[:4])
         check("current_offshore_at_400_ft_or_deeper_or_past_5_nm_a_quarter", all(near(a, e) for a, e in zip(cl[4:], (.15, .15, .6, .15))), cl[4:])
-        fw = ((await ev(pg, "sfcT.plan.fishWhere()")) or {}).get('Yellowfin tuna') or {}
+        fwa = (await ev(pg, "sfcT.plan.fishWhere()")) or {}; fw = fwa.get('Yellowfin tuna') or {}
         check("yellowfin_4_regular_miles_out_3_48_nm_and_300_ft_with_no_slack", near(fw.get('off'), 4 * 1609.344 / 1852) and fw.get('floor') == 300 and not fw.get('min'), fw)
+        sk = fwa.get('Skipjack') or {}   # F5 (Kyle, Dec 14, 7:40 AM): skipjack follows yellowfin's rule; it was 8 nm and 600 ft
+        check("skipjack_follows_yellowfin_4_regular_miles_and_300_ft", near(sk.get('off'), 4 * 1609.344 / 1852) and sk.get('floor') == 300 and not sk.get('min'), sk)
         cf = await ev(pg, "sfcT.plan.rules.countFish()")
         check("counts_against_water_only_the_pelagic_group_and_white_seabass", sorted(cf or []) == sorted(['Yellowtail', 'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Skipjack', 'Bonito', 'Barracuda', 'Dorado', 'Wahoo', 'Striped marlin', 'Swordfish', 'Opah', 'Thresher shark', 'Mako shark', 'Chinook salmon', 'Coho salmon', 'White seabass']), cf)
         bk = [await ev(pg, "t => sfcT.plan.rules.isBank(t)", t) for t in ('9 Mile Bank (north end)', 'The 182', 'Coronado Escarpment', 'La Jolla Canyon', 'Mackerel Bank (Emery Knoll)', 'Point Loma kelp', 'Charted wreck', 'Open water test pin')]
@@ -167,7 +182,8 @@ async def main():
         ins = [s for s in (Pc or {}).get('all', []) if lf(s, 'ft') is not None and lf(s, 'ft') < 400 and lf(s, 'main') is not None and lf(s, 'main') <= 5]
         check("current_0_6_kn_adds_0_6_to_every_place_under_400_ft_along_the_coast", ins and all(near(lf(s, 'cur'), .6) for s in ins), [(s['n'], s.get('lf')) for s in ins[:4]])
         check("and_says_so_in_words", any('Current 0.6 kn uphill: moving water helps along the coast' in s['why'] for s in ins), [s['why'] for s in ins[:2]])
-        Py, _ = await plan(br, rng='30'); offs = [s for s in (Py or {}).get('all', []) if s.get('lf') and (lf(s, 'ft') is None or lf(s, 'ft') >= 400 or (lf(s, 'main') or 0) > 5)]
+        # offshore: 400 ft or deeper, or more than 5 nm from any shore (Kyle, Dec 14, 7:39 AM: an island's shore is coast too; it was 5 nm from the mainland)
+        Py, _ = await plan(br, rng='30'); offs = [s for s in (Py or {}).get('all', []) if s.get('lf') and (lf(s, 'ft') is None or lf(s, 'ft') >= 400 or (lf(s, 'shore') or 0) > 5)]
         check("offshore_the_same_current_adds_a_quarter", offs and all(near(lf(s, 'cur'), .15) for s in offs), [(s['n'], s.get('lf')) for s in offs[:4]])
         await fix(br, curAt=[[32.7, -117.5, 80, uv(0)]]); Ps, _ = await plan(br, 'Calico bass', '15', 'Mission Bay')
         check("slack_adds_nothing", Ps and Ps['all'] and all(not lf(s, 'cur') for s in Ps['all']), Ps and [(s['n'], s.get('lf')) for s in Ps['all'][:3]])
@@ -201,7 +217,8 @@ async def main():
         check("box_canyon_is_offered_for_yellowfin_from_dana_point_in_70_degree_water", box and box.get('exc') and not box.get('known'), names(D1)[:8])
         check("as_a_rare_exception_in_words", box and box['why'][0] == 'Box Canyon: closer in than yellowfin usually are, but a known exception', box and box['why'])
         check("scored_low_below_the_known_buoy_and_never_first", box and green and box['sc'] < green['sc'] and D1['spots'] and D1['spots'][0]['n'] != 'Box Canyon', (box and box['sc'], green and green['sc'], [s['n'] for s in (D1 or {}).get('spots', [])]))
-        check("green_beach_buoy_is_a_known_yellowfin_ground_that_adds_1_to_the_score", green and green.get('yfg') and near(lf(green, 'known'), 1) and any(w.startswith('a known yellowfin tuna ground') for w in green['why']), green)
+        # F1 (Kyle, Dec 14, 7:39 AM; it added 1.0 wherever yellowfin could be): on the pinned day a break sits within 3 nm of the buoy, so its lift counts: 0.3
+        check("green_beach_buoy_is_a_known_yellowfin_ground_that_adds_0_3_with_a_break_near", green and green.get('yfg') and near(lf(green, 'known'), .3) and any(w.startswith('a known yellowfin ground:') for w in green['why']), green)
         await fix(gp, t=70, tAt=[[*BOX, 1.5, 66.0]]); D2, _ = await plan(gp, rng='15', port='Dana Point Harbor')
         check("box_canyon_is_not_offered_for_yellowfin_in_66_degree_water", D2 is not None and 'Box Canyon' not in names(D2) and 'Green Beach Offshore buoy (46277)' in names(D2), names(D2)[:8])
         await fix(gp, t=70); M1, _ = await plan(gp, rng='15', port='Mission Bay'); tp = one(M1, 'Torrey Pines Outer buoy (46225)')
@@ -209,12 +226,50 @@ async def main():
         S40, _ = await plan(gp, rng='40'); S60, _ = await plan(gp, rng='60')
         check("san_clemente_basin_buoy_is_not_offered_when_the_range_falls_short", S40 is not None and 'San Clemente Basin buoy (46086)' not in names(S40), names(S40)[:10])
         check("and_is_offered_when_the_trips_range_reaches_it", 'San Clemente Basin buoy (46086)' in names(S60), names(S60)[:12])
-        Dn, _ = await plan(gp, rng='80', port='Dana Point Harbor')
-        check("san_clemente_basin_is_not_listed_for_dana_point", Dn is not None and 'San Clemente Basin buoy (46086)' not in names(Dn), names(Dn)[:10])
+        # F4 (Kyle, Dec 14, 7:39 AM: "Yes, when the trip reaches it"; it was not listed for Dana Point): about 60 nm from Dana Point Harbor
+        D50, _ = await plan(gp, rng='50', port='Dana Point Harbor'); D70, _ = await plan(gp, rng='70', port='Dana Point Harbor')
+        check("san_clemente_basin_is_not_offered_from_dana_point_when_the_range_falls_short", D50 is not None and 'San Clemente Basin buoy (46086)' not in names(D50), names(D50)[:10])
+        check("san_clemente_basin_is_offered_from_dana_point_when_the_trip_reaches_it", D70 is not None and 'San Clemente Basin buoy (46086)' in names(D70) and one(D70, 'San Clemente Basin buoy (46086)').get('yfg'), names(D70)[:14])
+        G = await gp.evaluate("fetch('data/grounds.json').then(r => r.json())"); scb = next((g for g in G['known'] if g['n'].startswith('San Clemente Basin')), {})
+        check("the_grounds_file_lists_san_clemente_basin_for_dana_point", 'Yellowfin tuna' in (scb.get('for') or {}).get('Dana Point Harbor', []), scb.get('for'))
         await done(gp)
         nb = await page(known=lambda k: [g for g in k if 'buoy' not in g['n']]); M0, _ = await plan(nb, rng='15', port='Mission Bay'); await done(nb)
         tp0 = one(M0, 'Torrey Pines Outer buoy (46225)')
         check("without_the_buoy_grounds_in_the_file_there_is_no_buoy_place", tp and tp0 is None and M0 is not None, (tp and tp['sc'], names(M0)[:6]))
+        # ---- F1: San Diego yellowfin with no break anywhere (the same 70°F water everywhere): the buoys are known grounds, said in words, and lead nothing by it
+        un = await page(clear_brk=True); await fix(un, t=70, noChl=True)
+        for port, rng in (('Point Loma', '30'), ('Point Loma', '60'), ('Mission Bay', '30')):
+            U, _ = await plan(un, rng=rng, port=port); a = (U or {}).get('all', []); bu = [s for s in a if s.get('yfg')]; tag = f"{port.split()[0].lower()}_{rng}"
+            check(f"no_break_anywhere_a_buoy_does_not_lead_yellowfin_from_{tag}_nm", a and not a[0].get('yfg') and bu, [(s['n'], round(s['sc'], 2)) for s in a[:6]])
+            check(f"no_break_anywhere_the_buoy_adds_nothing_but_is_still_a_known_yellowfin_ground_from_{tag}_nm", bu and all(not lf(s, 'known') and any(w.startswith('a known yellowfin ground: a general area about 2 nm across') for w in s['why'][:3]) for s in bu), [(s['n'], s.get('lf'), s['why'][:3]) for s in bu])
+            if port == 'Point Loma':
+                check(f"the_outside_banks_the_coronados_and_the_mexican_side_are_candidates_from_{tag}_nm", all(n in names(U) for n in SDBANKS) and any(n in names(U)[:5] for n in SDBANKS), names(U)[:12])
+        await done(un)
+        # ---- F1: the water decides: a sharp break beside the Torrey Pines buoy lifts it (the break first, its ground lift of 0.3 after); the same break on 9 Mile Bank puts the bank above it
+        tb = await page(brks=[B_TP], clear_brk=True); await fix(tb, t=70, noChl=True); T1, _ = await plan(tb, rng='30', port='Mission Bay'); await done(tb)
+        tp1 = one(T1, 'Torrey Pines Outer buoy (46225)')
+        nolift = [s for s in (T1 or {}).get('all', []) if not lf(s, 'brk') and not lf(s, 'cbrk') and not s.get('yfg')]
+        check("a_sharp_break_beside_a_buoy_lifts_it_above_every_place_the_water_does_not_lift", tp1 and lf(tp1, 'brk') and near(lf(tp1, 'known'), .3) and 'temperature break' in tp1['why'][0]
+              and all(tp1['sc'] > s['sc'] for s in nolift), (names(T1)[:5], tp1, [(s['n'], round(s['sc'], 2)) for s in nolift[:3]]))
+        t2 = await page(brks=[B_TP, B_NINE], clear_brk=True); await fix(t2, t=70, noChl=True); T2, _ = await plan(t2, rng='30', port='Mission Bay'); await done(t2)
+        check("the_same_break_on_a_bank_ranks_above_the_buoy", T2 and idx(T2, '9 Mile Bank (north end)') < idx(T2, 'Torrey Pines Outer buoy (46225)'), [(s['n'], round(s['sc'], 2)) for s in (T2 or {}).get('all', [])[:6]])
+
+        # ---- F3: island shores under 400 ft count as coast for current, at full weight (Kyle, Dec 14, 7:39 AM); one 0.6 kn current everywhere
+        ic = await page(); await fix(ic, curAt=[[33.4, -118.4, 120, uv(.6)]]); I1, ti = await plan(ic, 'Calico bass', '30', 'Long Beach'); await done(ic)
+        isl = [s for s in (I1 or {}).get('all', []) if lf(s, 'ft') is not None and lf(s, 'ft') < 400 and (lf(s, 'main') or 0) > 5 and lf(s, 'shore') is not None and lf(s, 'shore') <= 5]
+        check("island_shore_places_under_400_ft_get_the_full_current_lift", isl and all(near(lf(s, 'cur'), .6) for s in isl), [(s['n'], s.get('lf')) for s in isl[:5]])
+        check("and_say_moving_water_helps_along_the_coast_not_counted_lightly", isl and all(any('moving water helps along the coast' in w for w in s['why']) and not any('counted lightly' in w for w in s['why']) for s in isl), [(s['n'], s['why']) for s in isl[:3]])
+        deep = [s for s in (I1 or {}).get('all', []) if lf(s, 'ft') is not None and lf(s, 'ft') >= 400]
+        check("deeper_than_400_ft_still_a_quarter", all(near(lf(s, 'cur'), .15) for s in deep), [(s['n'], s.get('lf')) for s in deep[:3]])
+
+        # ---- F2: "Pelagics only when targeting pelagics" (Kyle, Dec 14, 7:39 AM): the counts-and-water blend behind Best bet's "Also worth a look"
+        for tag, fish, pick, alts in (('a_prized_pelagic_leads', [('Yellowfin tuna', 30), ('Whitefish', 200), ('Rockfish', 150), ('Calico bass', 120), ('Bonito', 20)], 'Yellowfin tuna', ['Bonito']),
+                                      ('best_bet_resolves_to_a_pelagic', [('Bonito', 400), ('Whitefish', 150), ('Calico bass', 100), ('Barracuda', 60)], 'Bonito', ['Barracuda'])):
+            cp_ = await page(land=counts(fish)); await fix(cp_, t=70); C1, _ = await plan(cp_, 'best', '30', 'Point Loma'); await done(cp_)
+            check(f"counts_blend_{tag}_the_others_named_are_pelagics_only", C1 and C1['pick'] == pick and C1['alts'] == alts, C1 and (C1['pick'], C1['alts']))
+        cp_ = await page(land=counts([('Calico bass', 400), ('Whitefish', 150), ('Bonito', 100), ('Rockfish', 80)])); await fix(cp_, t=70); C2, _ = await plan(cp_, 'best', '30', 'Point Loma'); await done(cp_)
+        check("counts_blend_for_a_fish_that_is_not_pelagic_is_unchanged", C2 and C2['pick'] == 'Calico bass' and C2['alts'][:1] == ['Whitefish'] and any(a not in PELAGIC for a in C2['alts']), C2 and (C2['pick'], C2['alts']))
+
         off = await page(patch=(r"planRules:\s*(?:true|!0)", "planRules:false")); Po, _ = await plan(off, rng='30'); await done(off)
         check("switch_off_no_rule_lifts_are_counted", Po and Po['all'] and all(s.get('lf') is None for s in Po['all']), Po and Po['all'][:2])
 
@@ -222,6 +277,7 @@ async def main():
         check("the_test_read_at_least_15_plans", len(seen) >= 15, len(seen))
         check("no_plan_text_says_go_no_go_or_safe", not words(allp, BANNED), words(allp, BANNED))
         check("no_plan_text_says_or_implies_where_boats_fished", not words(allp, FLEET), words(allp, FLEET))
+        check("the_words_say_a_known_yellowfin_ground_never_yellowfin_tuna_ground", 'a known yellowfin ground' in allp and 'tuna ground' not in allp, re.findall(r"a known [a-z ]+ ground", allp)[:5])
         errs = [e for q in pages for e in q.errs]
         check("no_page_errors", not errs, errs[:3])
         await b.close()

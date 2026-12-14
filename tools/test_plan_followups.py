@@ -206,9 +206,10 @@ async def main():
         for port in ('Mission Bay', 'Point Loma'):
             for rng in ('30', '40'):
                 Q, tq = await plan(sd, 'Yellowfin tuna', rng, port); res[(port, rng)] = Q; L0 = lead(Q); tag = f"{port.split()[0].lower()}_{rng}"
-                # Kyle, Dec 13, 7:02 to 7:05 PM: three weather buoys are known yellowfin grounds that add to the score; Torrey Pines Outer is in range from both harbors.
-                # With them the lead is toward the Coronados or a known yellowfin ground, said in words; without them, below, on structure (an open question for Kyle)
-                check(f"pinned_day_yellowfin_from_{tag}_nm_leads_toward_the_coronados_ground_on_structure_or_a_known_yellowfin_ground", L0 and not L0['brk'] and (L0['n'] in TOWARD or (L0.get('yfg') and L0['why'][0].startswith('a known yellowfin tuna ground'))), (names(Q), Q and names(Q, 'all')[:6]))
+                # Kyle, Dec 13, 7:02 to 7:05 PM: three weather buoys are known yellowfin grounds; Torrey Pines Outer is in range from both harbors. Kyle, Dec 14, 7:39 AM:
+                # "They could be at the outside banks to in and near mexico": a buoy leads only where the water lifts it (a break near it), never by being a buoy, so the
+                # lead is on structure toward the Coronados, on 9 Mile Bank, or a buoy whose first reason is the water (it was: toward the Coronados or any buoy ground)
+                check(f"pinned_day_yellowfin_from_{tag}_nm_leads_on_structure_toward_the_coronados_on_9_mile_bank_or_a_buoy_the_water_lifted", L0 and not L0['brk'] and (L0['n'] in TOWARD or L0['n'].startswith('9 Mile Bank') or (L0.get('yfg') and re.search(r"break", L0['why'][0]) and any(w.startswith('a known yellowfin ground') for w in L0['why']))), (names(Q), Q and names(Q, 'all')[:6], L0 and L0['why']))
                 check(f"pinned_day_{tag}_any_break_is_listed_below_the_structure_with_its_strength", Q and brk_ok(Q), Q and [(s['n'], s['brk'], s['why'][:2]) for s in Q['all']])
                 if rng == '40': check(f"pinned_day_{tag}_a_break_the_map_draws_is_still_listed", Q and any(s['brk'] for s in Q['all']), Q and names(Q, 'all'))
         print('PINNED-DAY LEADS', json.dumps({f"{k[0]} {k[1]}": names(v) for k, v in res.items()}), flush=True)
@@ -246,7 +247,8 @@ async def main():
 
         # ---- 3. wahoo
         opts = await sd.eval_on_selector_all("#planFish optgroup", "g => g.map(x => [x.label, [...x.querySelectorAll('option')].map(o => o.value)])")
-        check("wahoo_is_in_the_plans_offshore_fish", any(lb == 'Offshore' and 'Wahoo' in o for lb, o in opts), opts)
+        # Kyle, Dec 14, 7:44 AM: "Four fish groups everywhere": the Trip plan's picker uses his groups, so wahoo is under Pelagic (it was "Offshore")
+        check("wahoo_is_in_the_plans_pelagic_fish", any(lb == 'Pelagic' and 'Wahoo' in o for lb, o in opts), opts)
         hw = await page(land=PL_TRIPS(('Wahoo', 9, 0)), water=74, chl=.1); W1, tw1 = await plan(hw, 'best', '40', 'Point Loma')
         check("with_9_wahoo_in_the_counts_and_74_degree_water_wahoo_lead_past_15_nm", W1 and W1['pick'] == 'Wahoo' and (W1.get('lead') or {}).get('kind') == 'prized' and W1['spots'], W1 and (W1['pick'], W1.get('lead'), names(W1)))
         check("the_wahoo_plan_has_its_how_to_line_and_the_general_limit", 'Troll fast, 12–16 knots, with wire leaders' in tw1 and 'CDFW has no wahoo rule of its own' in tw1 and not W1.get('with'), tw1[-700:])
