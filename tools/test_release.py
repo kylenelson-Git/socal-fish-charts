@@ -3,7 +3,7 @@
     (moved here from test_v130.py, which the gate doesn't run);
   - the icons: every icon index.html and the manifest name exists, at the size it claims; the browser tab icon is PNG (the old
     icons/icon.svg is gone everywhere); the maskable icon keeps the whole stack inside Android's safe circle, on the icon's paper;
-    the manifest's colors are the printmaker look's bone;
+    the manifest's and the iPhone shell's colors are the printmaker Night surface #0E1519 (Kyle, Dec 13: the navy strips went);
   - the service worker's file list: every file in it exists (one missing file fails the whole offline install).
     python3 tools/test_release.py"""
 import json, os, re, sys
@@ -58,7 +58,7 @@ check("the_old_svg_tab_icon_is_gone_everywhere", not os.path.exists(os.path.join
 man = json.loads(read('manifest.webmanifest'))
 mbad = [(i['src'], i['sizes'], size_of(i['src'])) for i in man['icons'] if size_of(i['src']) != tuple(int(x) for x in i['sizes'].split('x'))]
 check("every_manifest_icon_exists_at_its_size_and_one_is_maskable", not mbad and any(i.get('purpose') == 'maskable' for i in man['icons']), mbad)
-check("manifest_colors_are_the_printmaker_bone", man['background_color'].upper() == '#FAF6EE' and man['theme_color'].upper() == '#FAF6EE', {k: man[k] for k in ('background_color', 'theme_color')})
+check("manifest_colors_are_the_printmaker_night_surface_never_the_old_navy", man['background_color'].upper() == '#0E1519' and man['theme_color'].upper() == '#0E1519', {k: man[k] for k in ('background_color', 'theme_color')})
 mk = Image.open(os.path.join(WEB, 'icons/maskable-512.png')).convert('RGB'); W, H = mk.size; paper = mk.getpixel((2, 2)); px = mk.load()
 out = [(x, y) for y in range(0, H, 2) for x in range(0, W, 2) if sum(abs(a - b) for a, b in zip(px[x, y], paper)) > 40 and ((x - W / 2 + .5) ** 2 + (y - H / 2 + .5) ** 2) ** .5 > .4 * W]
 check("maskable_icon_the_whole_stack_inside_the_safe_circle_on_paper", not out and sum(abs(a - b) for a, b in zip(paper, (247, 243, 232))) <= 6, {"paper": paper, "outside": out[:10], "n": len(out)})
@@ -67,7 +67,7 @@ check("the_iphone_master_icon_is_1024_rgb_with_no_transparency", master.size == 
 sp = Image.open(os.path.join(ROOT, 'mobile/assets/splash-2732.png')).convert('RGB')
 check("the_launch_screen_is_on_the_icons_paper", sp.size == (2732, 2732) and sp.getpixel((10, 10)) == master.convert('RGB').getpixel((4, 4)), [sp.size, sp.getpixel((10, 10))])
 cap = json.load(open(os.path.join(ROOT, 'mobile/capacitor.config.json')))
-check("the_iphone_shell_background_is_bone_like_the_launch_screen", cap.get('backgroundColor', '').upper() == '#FAF6EE' and cap.get('ios', {}).get('backgroundColor', '').upper() == '#FAF6EE', cap)
+check("the_iphone_shell_background_is_the_night_surface_never_the_old_navy", cap.get('backgroundColor', '').upper() == '#0E1519' and cap.get('ios', {}).get('backgroundColor', '').upper() == '#0E1519' and '0b2239' not in json.dumps(cap).lower(), cap)
 
 # ---- the service worker's file list
 sw = read('sw.js')

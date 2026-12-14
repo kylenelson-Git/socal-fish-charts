@@ -2,10 +2,10 @@
   "appId": "com.socalfishcharts.app",
   "appName": "Saltwater Dashboard",
   "webDir": "../web",
-  "backgroundColor": "#FAF6EE",
+  "backgroundColor": "#0E1519",
   "ios": {
     "contentInset": "never",
-    "backgroundColor": "#FAF6EE",
+    "backgroundColor": "#0E1519",
     "scrollEnabled": false
   },
   "plugins": {
