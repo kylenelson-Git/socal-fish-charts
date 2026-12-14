@@ -474,6 +474,12 @@ async def main():
               for (const [fx, fy] of [[.2, .5], [.5, .5], [.8, .5]]) { const e = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy); if (e && !e.closest('.plc') && e.closest('.leaflet-marker-icon')) { out.push([sp.textContent, String(e.className.baseVal ?? e.className)]); break; } } } st.remove(); return out; })()""")
         check("dec14_8_no_tag_or_landing_mark_covers_a_town_name", not cover, cover[:8])
         check("dec14_8_no_page_errors", not errs, errs); await ctx.close()
+        # ---- Dec 14 review, verify item (tide time with no day): a next tide after midnight says so
+        LATE = datetime.datetime(2026, 12, 12, 5, 30, tzinfo=UTC)   # 9:30 PM Dec 11 in San Diego: the next tide is 3:02 AM on the 12th
+        ctx, pg, errs = await page(at=LATE)
+        tile = await pg.evaluate("(document.querySelector('#tiles [data-go=plan]') || {}).innerText || ''")
+        check("dec14_v_a_next_tide_after_midnight_names_its_day", re.search(r"High 4\.2 ft 3:02 AM tomorrow", tile) is not None, tile)
+        await ctx.close()
         # ---- Dec 14 review, item 4: feedback goes straight to Kyle's inbox (Web3Forms, his pick), never "whoever sent you the app"
         src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'app.js')).read()
         key = re.search(r"feedbackKey:\s*'([^']*)'", src)

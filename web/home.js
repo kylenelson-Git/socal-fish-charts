@@ -316,7 +316,9 @@ window.sfcHomeStart = A => {
     const now = new Date(), today = laDay(now), pn = laParts(now), nowMin = (+pn.hour % 24) * 60 + +pn.minute;
     for (const q of d) {
       const day = String(q.t).slice(0, 10), [h, m] = String(q.t).slice(11).split(':').map(Number);
-      if (day > today || (day === today && h * 60 + m > nowMin)) return `${q.h ? 'High' : 'Low'} ${(+q.v).toFixed(1)} ft ${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+      // Dec 14 review: a tide after midnight names its day ("tomorrow", or the weekday past that), so it never reads as today's
+      const when = day === today ? '' : day === laDay(new Date(now.getTime() + 864e5)) ? ' tomorrow' : ` ${fmtWkd.format(new Date(`${day}T12:00:00Z`))}`;
+      if (day > today || (day === today && h * 60 + m > nowMin)) return `${q.h ? 'High' : 'Low'} ${(+q.v).toFixed(1)} ft ${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}${when}`;
     }
     return null;
   }
