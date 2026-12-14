@@ -68,7 +68,8 @@ async def main():
         log_names = await pg.evaluate("[...document.querySelectorAll('#lfSpecies button[data-s]')].map(b => b.dataset.s)")
         await pg.evaluate("document.querySelector('#logForm').hidden = true")
         trip = await pg.evaluate("[...document.querySelectorAll('#planFish option')].filter(o => o.value !== 'best').flatMap(o => [o.value, o.textContent.trim()])")
-        regs = await pg.evaluate("[...document.querySelectorAll('[data-preset]')].filter(b => b.closest('.chips') && !/[\\u{1F300}-\\u{1FAFF}\\u2600-\\u27BF]/u.test(b.textContent)).map(b => b.textContent.trim())")
+        regs = await pg.evaluate("[...document.querySelectorAll('[data-preset]')].filter(b => b.closest('.chips') && !b.querySelector('.ic') && !/[\\u{1F300}-\\u{1FAFF}\\u2600-\\u27BF]/u.test(b.textContent)).map(b => b.textContent.trim())")
+        # (the quick views lead with a symbol, the species don't: an emoji until Dec 13, the app's icon since)
         names = sorted(set(COUNT_NAMES + PIPE_NAMES + log_names + trip + regs))
         where = {"counts in the pinned data": COUNT_NAMES, "landings.py names": PIPE_NAMES, "Log a catch": log_names, "Trip plan": trip, "Target species": regs}
         check("the_name_lists_were_read_from_the_app", all(len(v) >= 10 for v in where.values()), {k: len(v) for k, v in where.items()})
