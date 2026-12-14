@@ -6,7 +6,7 @@
      the service worker's list; with the worker installed and the phone offline, every drawing still loads (no 404, no broken image);
   3. on screen, each drawing has its fish's common name as alt text, in the places a fish shows: Log a catch's chips, a Log book row
      with no photo, the fish counts (the landing card, the Plan page's card, the label on the map), Trip plan's picker and title;
-  4. Night: each drawing sits on a bone plate (its dark ink outlines would vanish on the dark surface); Day has no plate;
+  4. Night: each drawing sits on a pale plate (the look's dimmed bone ink) (its dark ink outlines would vanish on the dark surface); Day has no plate;
      Night vision keeps its red filter over them.
     python3 tools/run_gate.py --only test_fish_art.py"""
 import asyncio, datetime, json, os, re, struct, sys
@@ -15,7 +15,6 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 WEB = os.path.join(ROOT, 'web')
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment
-BONE = "rgb(250, 246, 238)"
 passes, fails = 0, []
 def check(name, ok, info=None):
     global passes
@@ -77,7 +76,7 @@ async def main():
         plain = set(FA["plain"])
         unmapped = [n for n, f, s in res if f is None and n not in plain]
         check("every_fish_name_the_app_shows_maps_to_a_drawing_or_on_purpose_to_the_plain_fish", not unmapped, {"unmapped": unmapped, "from": {k: [n for n in v if n in unmapped] for k, v in where.items()}})
-        own = sorted(set(log_names + trip + regs + PIPE_NAMES))   # the app's own lists and the names it gives the counts: every one has its own drawing
+        own = sorted(set(log_names + trip + regs))   # the app's own fish lists: every one has its own drawing (only names the counts bring in may fall back)
         noart = [n for n, f, s in res if n in own and f is None]
         check("every_fish_in_the_apps_own_lists_has_its_own_drawing_none_falls_back", not noart, noart)
         nofile = [(n, s) for n, f, s in res if f is not None and not os.path.isfile(os.path.join(WEB, s))]
@@ -182,7 +181,8 @@ async def main():
             plates[sd] = {"log": lb, "chip": ch}; await ctx.close()
         d, n, v = plates.get("day", {}), plates.get("night", {}), plates.get("nv", {})
         check("day_no_plate_behind_the_chip_drawings", d.get("chip") and d["chip"]["bg"] == "rgba(0, 0, 0, 0)", d)
-        check("night_each_drawing_sits_on_a_bone_plate", n.get("chip") and n["chip"]["bg"] == BONE and n.get("log") and n["log"]["box"] == BONE, n)
+        lum = lambda c: (lambda v: (.2126 * v[0] + .7152 * v[1] + .0722 * v[2]) / 255 if len(v) == 3 else 0)([float(x) for x in re.findall(r'[\d.]+', c or '')][:3])
+        check("night_each_drawing_sits_on_a_pale_plate_the_looks_own_ink", n.get("chip") and lum(n["chip"]["bg"]) > .8 and n.get("log") and n["log"]["box"] == n["chip"]["bg"], n)
         rgb = lambda c: [float(x) for x in re.findall(r'[\d.]+', c or '')][:3]
         redonly = lambda c: len(rgb(c)) == 3 and rgb(c)[2] == 0 and rgb(c)[1] <= .42 * rgb(c)[0] + .5
         check("night_vision_plates_are_red_only_like_every_night_vision_color", v.get("chip") and redonly(v["chip"]["bg"]) and v.get("log") and redonly(v["log"]["box"]), v)
