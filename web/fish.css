@@ -17,11 +17,12 @@ img.fishart.blart { width: 30px; height: 18px; margin: -2px 4px 0 0; }
 /* Log book: a catch with no photo shows its fish in the photo's square (contain, never cropped) */
 #hlog .hlogph.art img.fishart { width: 100%; height: 100%; object-fit: contain; padding: 4px; box-sizing: border-box; }
 
-/* Night: the drawings' dark ink outlines vanish on a dark surface, so each sits on a small plate of the look's own ink color (Night's
-   dimmed bone, --pg-ink), like the paper it was drawn on. Night vision keeps its red filter over them (the pages' #sdnv filter, the
-   map's red layer) and its plate is the look's dim chart red (--pg-chart: no blue, green under 0.42 x red), so it never glares. */
-:is(html.night, html[data-sd="night"]) img.fishart { background: var(--pg-ink, #E8E1D3); border-radius: 4px; padding: 1px 3px; box-sizing: content-box; }
-:is(html.night.red, html[data-sd="nv"]) img.fishart { background: var(--pg-chart, #7A2200); border-radius: 4px; padding: 1px 3px; box-sizing: content-box; }
-:is(html.night, html[data-sd="night"]) #hlog .hlogph.art { background: var(--pg-ink, #E8E1D3); border-style: solid; }
-:is(html.night.red, html[data-sd="nv"]) #hlog .hlogph.art { background: var(--pg-chart, #7A2200); border-style: solid; }
-:is(html.night, html[data-sd="night"], html[data-sd="nv"]) #hlog .hlogph.art img.fishart { background: none; padding: 4px; box-sizing: border-box; }
+/* On a dark surface (Night, Night vision, a selected chip's dark fill) the drawings' dark ink outlines would vanish. v0.35.0 set each on a
+   small light plate; Kyle, 12:41 AM Dec 14: "Can we blend these fish icons into the app better where I don't see white around it". So no
+   plate: the drawing sits right on the panel with a thin light edge drawn round its own outline (a 0.5 px halo in the look's light ink),
+   which keeps the dark outline readable and the fish's own colors as drawn. Night vision's edge is its dim chart red (no blue; the red
+   filter over the frame does the rest). Day and Bright sun on paper: no edge, the drawing as printed. Tests: tools/test_icons.py. */
+:is(html.night, html[data-sd="night"]) img.fishart { filter: drop-shadow(0 0 .5px var(--pg-ink, #E8E1D3)) drop-shadow(0 0 .5px var(--pg-ink, #E8E1D3)); }
+:is(html.night.red, html[data-sd="nv"]) img.fishart { filter: drop-shadow(0 0 .5px var(--pg-chart, #7A2200)) drop-shadow(0 0 .5px var(--pg-chart, #7A2200)); }
+html[data-sd]:is([data-sd="day"], [data-sd="sun"]) :is(button.on, .chips .on) img.fishart { filter: drop-shadow(0 0 .5px var(--sd-sel-ink, #FAF6EE)) drop-shadow(0 0 .5px var(--sd-sel-ink, #FAF6EE)); }
+html[data-sd="nv"] #hlog img.fishart { filter: drop-shadow(0 0 .5px var(--pg-chart, #7A2200)) drop-shadow(0 0 .5px var(--pg-chart, #7A2200)) url(#sdnv); }   /* (the Log book's red filter, home.css, after the edge) */
