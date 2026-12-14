@@ -484,19 +484,20 @@ async def main():
           if (kind === 'chat') sfcT.crew.toast([], [[c, { id: 'z1', ts: Date.now(), by: 'Bennett', x: 'Yellowtail under the birds off La Jolla' }]]);
           else sfcT.crew.toast([[c, kind === 'bite' ? { t: 'bite', by: 'Max', sp: 'Yellowtail', c: 3 } : { t: 'spot', by: 'Max', n: 'Secret reef', note: 'the kelp edge' }]], []);
           const t = document.querySelector('#toast'), r = t.getBoundingClientRect(), cs = getComputedStyle(t);   // (the toast lets taps through, so it's never what elementFromPoint finds)
-          return { text: t.textContent, shows: !t.hidden && !t.inert && !t.closest('[inert]') && cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }; })"""
+          return { text: t.textContent.trim(), ic: [...t.querySelectorAll('.ic')].map(i => [...i.classList].find(c => c.startsWith('ic-'))), shows: !t.hidden && !t.inert && !t.closest('[inert]') && cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }; })"""
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=one)
         for where in ("home", "map"):
             if where == "map": await pg.click('#mapTile'); await pg.wait_for_timeout(600)
             s = await st(pg)
             for hw, pw in ((True, True), (False, True), (True, False), (False, False)):
                 both = hw and pw
-                for kind, full, bare in (("chat", "💬 Bennett · The boat: Yellowtail under the birds off La Jolla", "💬 New message in The boat"),
-                                         ("bite", "🔥 Max · The boat: Yellowtail ×3", "🔥 New hot bite in The boat"), ("spot", "📍 Max · The boat: Secret reef", "📍 New spot in The boat")):
+                # (Dec 13 evening: the toast's emoji is the app's icon: its words and its icon are checked apart, chat 💬, hot bite 🔥, spot 📍)
+                for kind, full, bare, icn in (("chat", "Bennett · The boat: Yellowtail under the birds off La Jolla", "New message in The boat", "ic-chat"),
+                                         ("bite", "Max · The boat: Yellowtail ×3", "New hot bite in The boat", "ic-hotbite"), ("spot", "Max · The boat: Secret reef", "New spot in The boat", "ic-mark")):
                     r = await pg.evaluate(TOASTED, [kind, hw, pw])
                     leak = [w for w in ("Yellowtail", "Bennett", "Max", "Secret reef", "kelp") if w in r["text"]]
                     check(f"toast_{kind}_on_{where}_home_words_{'on' if hw else 'off'}_push_words_{'on' if pw else 'off'}",
-                          s["home"] == (where == "home") and r["shows"] and (r["text"] == full if both else (r["text"] == bare and not leak)), {"r": r, "leak": leak, "s": s})
+                          s["home"] == (where == "home") and r["shows"] and r["ic"] == [icn] and (r["text"] == full if both else (r["text"] == bare and not leak)), {"r": r, "leak": leak, "s": s})
                     if where == "home" and kind == "chat" and not hw and pw: await pg.screenshot(path=f"{SHOTS}/toast-home-words-off.png")
         check("no_page_errors_toasts", not errs, errs)
         await ctx.close()

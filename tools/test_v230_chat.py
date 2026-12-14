@@ -22,6 +22,17 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+# Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Every read of the page first reads each icon
+# back as the emoji it stands for, so these checks still see the same symbol in the same place.
+ICON_AS_TEXT = """(() => { const M = { chat: '💬', hotbite: '🔥', mark: '📍', keep: '📌', hourglass: '⏳', alerts: '🔔', mute: '🔕', groups: '👥', live: '📡', mail: '📨', user: '👤', crown: '👑', friends: '🤝', alert: '⚠️' };
+  for (const i of document.querySelectorAll('.ic')) { const k = [...i.classList].find(c => c.startsWith('ic-')); if (k && M[k.slice(3)] && !i.textContent) i.textContent = M[k.slice(3)]; } })()"""
+from playwright.async_api import Page as _Page
+_evaluate = _Page.evaluate
+async def _evaluate_icons(self, expression, arg=None):
+    try: await _evaluate(self, ICON_AS_TEXT)
+    except Exception: pass
+    return await _evaluate(self, expression, arg)
+_Page.evaluate = _evaluate_icons
 ORIGIN = "{0.scheme}://{0.netloc}".format(urlsplit(BASE))
 DEV = DevServer()
 out, fails = {}, []

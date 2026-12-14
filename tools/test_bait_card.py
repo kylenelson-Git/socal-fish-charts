@@ -32,7 +32,7 @@ STATE_PRESS = """(() => { const c = document.querySelector('#baitCard'), r = c.g
   const q = s => [...c.querySelectorAll(s)].map(x => x.innerText.replace(/\\s+/g, ' ').trim());
   return { open: !c.hidden, top: r.top, bottom: r.bottom, left: r.left, right: r.right, vh: innerHeight, vw: innerWidth, topBarBottom: t.bottom, title: (c.querySelector('.lf-head strong') || {}).innerText,
     bait: q('.bcbait li'), none: q('.bcbait.none'), when: q('.bcwhen')[0], whenOld: !!c.querySelector('.bcwhen.old'), note: q('.bcnote')[0], src: c.querySelector('.bcsrc a') ? { t: c.querySelector('.bcsrc a').innerText, h: c.querySelector('.bcsrc a').href, tg: c.querySelector('.bcsrc a').target, rel: c.querySelector('.bcsrc a').rel } : null,
-    btns: [...c.querySelectorAll('button')].map(b => ({ t: b.innerText.trim(), a: b.getAttribute('aria-label'), w: b.getBoundingClientRect().width, h: b.getBoundingClientRect().height })),
+    btns: [...c.querySelectorAll('button')].map(b => ({ t: b.innerText.trim(), ic: (i => i ? [...i.classList].find(k => k.startsWith('ic-')) : null)(b.querySelector('.ic')), a: b.getAttribute('aria-label'), w: b.getBoundingClientRect().width, h: b.getBoundingClientRect().height })),
     fs: (s => { const e = c.querySelector(s); return e ? [parseFloat(getComputedStyle(e).fontSize), getComputedStyle(e).fontWeight] : null; })('.bcbait li'),
     live: c.getAttribute('aria-live'), toast: !document.querySelector('#toast').hidden, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, bodySw: document.body.scrollWidth,
     cardFits: r.left >= 0 && r.right <= innerWidth }; })()"""
@@ -77,7 +77,7 @@ async def main():
         check("one_plain_line_and_the_barges_hours", s["note"].startswith("Bait can change during the day. Boat access only.") and "Open 24 hours" in s["note"], s["note"])
         check("source_link_opens_in_a_new_tab_safely", s["src"] and s["src"]["t"] == "Everingham Bros. Bait Co. report" and s["src"]["h"] == "https://baitbarge.com/bait-report"
               and s["src"]["tg"] == "_blank" and "noopener" in s["src"]["rel"] and "noreferrer" in s["src"]["rel"], s["src"])
-        check("two_full_size_buttons_and_a_44px_close", [x["t"] for x in s["btns"] if x["a"] != "Close bait report"] == ["➤ Go to", "All bait reports"]
+        check("two_full_size_buttons_and_a_44px_close", [x["t"] for x in s["btns"] if x["a"] != "Close bait report"] == ["Go to", "All bait reports"] and [x["ic"] for x in s["btns"] if x["a"] != "Close bait report"] == ["ic-go", None]   # (Dec 13 evening: ➤ is the app's go icon)
               and all(x["h"] >= 44 and x["w"] > 120 for x in s["btns"] if x["a"] != "Close bait report") and any(x["a"] == "Close bait report" and x["w"] >= 44 and x["h"] >= 44 for x in s["btns"]), s["btns"])
         check("announced_when_it_opens", s["live"] == "polite", s["live"])
         await pg.wait_for_timeout(5500); s2 = await S(pg)

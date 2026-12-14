@@ -11,6 +11,10 @@ The deploy runs this on the minified build: nothing here depends on app.js's exa
 import asyncio, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+# Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Before reading words, each icon is read back as
+# the emoji it stands for, so these checks still see the same symbol in the same place.
+ICON_AS_TEXT = """(() => { const M = { rules: '📋', alert: '⚠️', tide: '🌙', go: '➤', stop: '⛔', ok: '✅', catch: '🐟', fishing: '🎣', fish: '🦑', wind: '💨', temps: '🌡️', flag: '🇲🇽', share: '📤' };
+  for (const i of document.querySelectorAll('.ic')) { const k = [...i.classList].find(c => c.startsWith('ic-')); if (k && M[k.slice(3)] && !i.textContent) i.textContent = M[k.slice(3)]; } })()"""
 OUT = os.environ.get('BAIT_SHOTS', '/tmp/bait-card'); os.makedirs(OUT, exist_ok=True)
 UTC = datetime.timezone.utc
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=UTC)   # where the gate starts the clock: 12:15 PM in San Diego; the plan is for Sat Dec 12
@@ -60,7 +64,7 @@ async def main():
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: return None
             await pg.wait_for_timeout(300)
-            P = await pg.evaluate("sfcT.plan.last()"); out = await pg.evaluate("document.querySelector('#planOut').innerText")
+            await pg.evaluate(ICON_AS_TEXT); P = await pg.evaluate("sfcT.plan.last()"); out = await pg.evaluate("document.querySelector('#planOut').innerText")
             await pg.evaluate("window.__shared = null"); await pg.click('#planShare'); await pg.wait_for_timeout(200); shared = await pg.evaluate("window.__shared") or ''
             return {'P': P, 'out': out, 'share': shared, 'top': (P or {}).get('verdict') or {}}
         # ---- the planner's controls: every label and help text in the Plan for box, before any plan is made

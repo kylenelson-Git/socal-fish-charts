@@ -179,8 +179,12 @@ async def main():
             bars.append(t[3])
             check(f"{sd}: the_log_book_title_is_oswald_600_capitals", t[0] == "Oswald" and hw(t[1]) and t[2] == "uppercase", t)
             if sd == "sun":
-                ic = await pg.evaluate("getComputedStyle(document.querySelector('#hbar button.on svg path, #hbar button.on svg rect')).fill")
-                check("sun: on_the_log_book_too_the_active_tabs_icon_is_filled", ic not in ("none", "rgba(0, 0, 0, 0)"), ic)
+                # (Kyle's printmaker icons, Dec 13 evening: the bar's Map, Plan, Log book and Groups are one-ink masks that can't be filled in; the open
+                # section's icon sits filled instead, light on a filled pill, in every look; Home's house is still a drawn icon, filled as before)
+                ic = await pg.evaluate("""(b => { const s = b.querySelector('svg path, svg rect'), i = b.querySelector('.ic'), h = b.querySelector('.hbi');
+                  return s ? ['svg', getComputedStyle(s).fill] : i ? ['ic', getComputedStyle(h).backgroundColor, getComputedStyle(i).backgroundColor] : ['none']; })(document.querySelector('#hbar button.on'))""")
+                check("sun: on_the_log_book_too_the_active_tabs_icon_is_filled", (ic[0] == "svg" and ic[1] not in ("none", "rgba(0, 0, 0, 0)"))
+                      or (ic[0] == "ic" and ic[1] not in ("none", "rgba(0, 0, 0, 0)") and ic[2] not in ("none", "rgba(0, 0, 0, 0)") and ic[1] != ic[2]), ic)
             await pg.screenshot(path=f"{OUT}/logbook-{sd}.png")
 
             # ---- 5. the map: its top bar, buttons, badges and legend frame; then its panels
@@ -257,11 +261,13 @@ async def main():
         # ---- 7. Night vision (Kyle, 5:38 PM Dec 13: "Go with B"): the map keeps its real colors with Night's own dimming, so its pixels
         # are Night's: Temps, Bottom and Water color, with the chrome and the look's badges hidden in both
         for vw, view in VIEWS.items():
-            shots = {}
+            shots, dims = {}, {}
             for sd, st in (("night", PICKS["night"]), ("nv", {"screen": "night", "nightRed": True})):
                 ctx, pg, errs = await page({**st, **view}, wait=600)
                 await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(2500)
-                await pg.add_style_tag(content=HIDE_UI + " { visibility: hidden !important; }"); await pg.wait_for_timeout(600)
+                dims[sd] = await pg.evaluate("+getComputedStyle(document.querySelector('#nightDim')).opacity")
+                # (Kyle 10:04 PM Dec 13: Night lost its dimming, Night vision keeps B's; the colors under the dimming are compared, the dimming checked apart)
+                await pg.add_style_tag(content=HIDE_UI + ", #nightDim { visibility: hidden !important; }"); await pg.wait_for_timeout(600)
                 box = await pg.evaluate("(r => ({ x: r.left, y: r.top, width: r.width, height: r.height }))(document.querySelector('#map').getBoundingClientRect())")
                 shots[sd] = (await pg.screenshot(clip=box), await pg.evaluate("document.documentElement.dataset.sd"))
                 open(f"{OUT}/mappix-nvb-{vw}-{sd}.png", "wb").write(shots[sd][0])
@@ -272,6 +278,7 @@ async def main():
               return { off, n: A.length / 4, maxd, blue }; })""", [base64.b64encode(shots["night"][0]).decode(), base64.b64encode(shots["nv"][0]).decode()])
             check(f"nv: {vw}: the_map_keeps_its_real_colors_the_same_pixels_as_night_within_2_levels", shots["nv"][1] == "nv" and shots["night"][1] == "night" and px["off"] <= px["n"] * .002
                   and (vw == "bottom" or px["blue"] > 1000), px)
+            check(f"nv: {vw}: night_vision_keeps_bs_dimming_045_and_night_has_none", abs(dims.get("nv", 0) - .45) < .01 and dims.get("night") == 0, dims)
             await ctx.close()
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")

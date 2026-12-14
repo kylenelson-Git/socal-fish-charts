@@ -292,6 +292,7 @@ with tempfile.TemporaryDirectory() as d:
             pg.click("#accClose")
             body["v"] = json.dumps(acc_json(40, built_days=3)); pg.evaluate("() => sfcT.accOpen()")
             pg.wait_for_function("() => !/Loading/.test(document.querySelector('#accBody').textContent)"); pg.wait_for_timeout(300)
+            pg.evaluate("document.querySelectorAll('#accBody .ic-alert').forEach(i => { if (!i.textContent) i.textContent = '⚠️'; })")   # (Dec 13 evening: the warning sign is the app's icon; read back as the sign)
             check("page: stale log -> warns, still shows its percentages", "⚠️ These scores are from" in pg.inner_text("#accBody") and tiles(pg)[0][0] == "97%")
             pg.click("#accClose")
             body["v"] = None; pg.evaluate("() => sfcT.accOpen()"); pg.wait_for_timeout(500)

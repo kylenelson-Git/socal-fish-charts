@@ -425,7 +425,8 @@ async def main():
         await pg.evaluate("sfcT.S.mode = 'temps'; sfcT.S.ov = 'temp'; sfcT.S.breaks = true; sfcT.S.cur = 'now'; sfcT.home.go('map')"); await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(1500)
         mp = await pg.evaluate("""[getComputedStyle(document.querySelector('#nightRed')).display, +getComputedStyle(document.querySelector('#nightDim')).opacity, getComputedStyle(document.querySelector('#top')).backgroundColor,
           getComputedStyle(document.documentElement).backgroundColor, ['#top', '#modes', '#tools', '#legend', '#sheet'].map(s => getComputedStyle(document.querySelector(s)).filter)]""")
-        check("nv: on_the_map_no_red_sheet_the_map_dimmed_as_in_night_the_top_bar_and_the_strip_black", mp[0] == "none" and abs(mp[1] - .45) < .01 and mp[2] == "rgb(0, 0, 0)" and mp[3] == "rgb(0, 0, 0)"
+        # (B, 5:38 PM Dec 13: the map's real colors with the dimming; Kyle's 10:04 PM "1. Yes" took the dimming from Night only, so Night vision keeps .45)
+        check("nv: on_the_map_no_red_sheet_the_map_dimmed_the_top_bar_and_the_strip_black", mp[0] == "none" and abs(mp[1] - .45) < .01 and mp[2] == "rgb(0, 0, 0)" and mp[3] == "rgb(0, 0, 0)"
               and all("url" in f for f in mp[4][:3] + mp[4][4:]), mp)
         cp = await pg.evaluate("(e => [!e.hidden && e.getClientRects().length > 0, getComputedStyle(e).filter])(document.querySelector('#curPick'))")
         check("nv: the_current_arrows_time_button_floating_on_the_map_is_red_by_the_filter", cp[0] and "url" in cp[1], cp)   # (a floating button: frame, not map)
@@ -626,7 +627,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v115" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v116" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []

@@ -237,7 +237,7 @@ table.buoys .n { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .types { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
 .types span { font-size: 13px; color: var(--sub); margin-right: 2px; }
 .types button { width: 42px; height: 40px; border: 1px solid var(--line); border-radius: 12px; background: var(--chip); font-size: 19px; padding: 0; }
-.list li .ic { font-size: 20px; width: 26px; text-align: center; flex: none; }
+.list li .mki { font-size: 20px; width: 26px; text-align: center; flex: none; }
 .list li select { width: auto; min-height: 40px; font-size: 16px; }
 .list li input[type=text] { flex: 1; min-height: 40px; font-size: 16px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
 .list li button.on { background: var(--navy); color: #fff; }
@@ -475,7 +475,7 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 #dayBar .tbrow { display: flex; align-items: center; gap: 10px; }
 #dayBar .tbrow + .tbrow { margin-top: 6px; }
 #dayBar .seg { display: flex; background: var(--chip); border-radius: 18px; padding: 2px; }
-#dayBar .seg button { min-height: 34px; padding: 0 11px; border: 0; border-radius: 16px; background: none; color: var(--ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
+#dayBar .seg button { min-height: 44px; padding: 0 11px; border: 0; border-radius: 16px; background: none; color: var(--ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
 #dayBar .seg button.on { background: var(--navy); color: #fff; }
 #tbNote { margin: 6px 2px 0; font-size: 12px; line-height: 1.35; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 #tbNote.open { white-space: normal; }   /* one line until tapped, so the bar stays short */
@@ -707,11 +707,8 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .plc.r1 span { font-size: 14px; font-weight: 750; }
 .plc.pier span { transform: translate(calc(-100% + 6px), -50%); font-size: 12px; font-style: italic; font-weight: 600; color: #0b3a66; }
 .plc.pier i { display: inline-block; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: #0b3a66; border: 1.5px solid #fff; vertical-align: -1px; }
-@media (prefers-color-scheme: dark) {
-  :where(html:not(.day):not(.sun)) .plc span { color: #f1f6fb; text-shadow: 0 0 2px #0b1a2a, 0 0 3px #0b1a2a, 0 0 5px #0b1a2a, 0 0 6px rgba(11,26,42,.9); }
-  :where(html:not(.day):not(.sun)) .plc.pier span { color: #cfe6ff; } :where(html:not(.day):not(.sun)) .plc.pier i { background: #cfe6ff; border-color: #0b1a2a; } }
-:where(html.night) .plc span { color: #f1f6fb; text-shadow: 0 0 2px #0b1a2a, 0 0 3px #0b1a2a, 0 0 5px #0b1a2a, 0 0 6px rgba(11,26,42,.9); }
-  :where(html.night) .plc.pier span { color: #cfe6ff; } :where(html.night) .plc.pier i { background: #cfe6ff; border-color: #0b1a2a; }
+/* (Kyle, 10:04 PM Dec 13: the map looks the same in every look, and the names on it are part of the map: dark ink with a white halo always;
+   the light-on-dark night names went with Night's dimming) */
 
 /* crews */
 #crewCard { max-height: calc(100vh - 110px - var(--safe-b)); overflow: auto; }
@@ -811,10 +808,12 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
    the map dimmed; "Red at night" turns the whole screen red, the color that spoils night vision least. */
 :root.sun { --ink: #000; --sub: #17222e; --line: #8396aa; --panel: #fff; --chip: #dfe7f0; }
 .sun .fine, .sun small, .sun .mut, .sun .snote { color: #17222e; }
-.sun #map .leaflet-depth-pane, .sun #map .leaflet-water-pane, .sun #map .leaflet-relief-pane, .sun #map .leaflet-wind-pane { filter: contrast(1.14) saturate(1.3); }
+/* (Kyle, 10:04 PM Dec 13, "1. Yes": Bright sun and Night keep the map's real colors, like Night vision; v0.35.0's Bright sun filter, contrast(1.14) saturate(1.3), is gone) */
 .sun #legend, .sun #readout, .sun #dayBar, .sun #botBar, .sun #wxBar { box-shadow: 0 0 0 1.5px #000, 0 2px 10px rgba(0,0,0,.35); }
 #nightDim { position: absolute; inset: 0; z-index: 1000; pointer-events: none; background: #000; opacity: 0; transition: opacity .5s; }
-.night #nightDim { opacity: .45; } .night.autonight #nightDim { opacity: .3; }
+/* (Night's dimming is gone too (Kyle, 10:04 PM Dec 13): the map's colors are the same in Day, Night and Bright sun. Night vision keeps it
+   (Kyle, 5:38 PM Dec 13, "B": the map's real colors with the dimming, a red frame): a full-brightness map in the dark defeats night vision) */
+.night.red #nightDim { opacity: .45; } .night.red.autonight #nightDim { opacity: .3; }
 #nightRed { position: fixed; inset: 0; z-index: 100000; pointer-events: none; background: #a80000; mix-blend-mode: multiply; display: none; }
 /* at night the bright accents go deep, so nothing on the screen glares */
 .night #readout .btn.go { background: #7d0f5c; } .night .btn:not(.ghost), .night .chips button.on, .night #modes button.on { background: #173f78; border-color: #173f78; }
@@ -825,6 +824,7 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 /* ---------- v0.13: settings (the ⚙️ in the top bar) and the location help ---------- */
 .setbtn { flex: none; width: 38px; height: 38px; padding: 0; border: 1px solid #36597d; border-radius: 19px; background: var(--navy2); display: grid; place-items: center; position: relative; }
 .setbtn svg { width: 21px; height: 21px; stroke: #e9f2fb; stroke-width: 1.7; }
+.setbtn { color: #e9f2fb; }   /* its icon (Kyle's ship's wheel, home.css .ic) is drawn in this color */
 .setbtn::after { content: ''; position: absolute; inset: -5px; }   /* a full-size tap area */
 .setbtn[aria-expanded=true] { background: #1d6fe0; border-color: #1d6fe0; }
 .setcard h2, .loccard h2 { font-size: 13px; letter-spacing: .2px; color: var(--sub); margin: 16px 0 6px; font-weight: 600; }
@@ -934,3 +934,6 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .accs { font-size: 14px; color: var(--sub); line-height: 1.35; margin-top: 2px; }
 /* v0.25.0: pipes (app.js, drawPipes): taps on blank space go through to the layers below */
 .leaflet-pipes-pane > svg { pointer-events: none; }
+/* a map color's key in a label (the steep edges' purple, the rock's orange, Red at night): a small swatch, not an emoji (Dec 13 evening) */
+.swk { display: inline-block; width: .9em; height: .9em; border-radius: 2px; vertical-align: -.08em; margin-right: .2em; }
+.swk.purple { background: #8b3fb8; } .swk.orange { background: #f07c1a; } .swk.red { background: #d61f1f; border-radius: 50%; }

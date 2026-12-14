@@ -32,6 +32,7 @@ window.sfcPagesStart = (A, H) => {
     parent.insertBefore(el, before || null); undo.push(() => { if (was) was.insertBefore(el, next && next.parentNode === was ? next : null); });
   };
   const svg = (d, w = 24) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}" aria-hidden="true">${d}</svg>`;
+  const ic = n => `<i class="ic ic-${n}" aria-hidden="true"></i>`;   // Kyle's printmaker icons, in the look's ink (home.css)
   const ICONS = Object.assign({}, H.ICON, {
     home: '<path d="M4 11 12 4l8 7"/><path d="M6 10v10h4v-6h4v6h4V10"/>',
     map: '<path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>',
@@ -51,7 +52,8 @@ window.sfcPagesStart = (A, H) => {
     bar = make('nav', { id: 'hbar', className: 'hbar' }, document.body);
     bar.setAttribute('aria-label', 'Sections'); bar.hidden = true;
     const ITEMS = [['home', 'Home'], ['map', 'Map'], ['plan', 'Plan'], ['log', 'Log book'], ['groups', 'Groups']];
-    bar.innerHTML = ITEMS.map(([k, t]) => `<button type="button" data-bar="${k}"><span class="hbi">${svg(ICONS[k])}<span class="hbadge" hidden></span></span><span class="hbt">${t}</span></button>`).join('');
+    const BAR_IC = { map: 'chart', plan: 'tripplan', log: 'fishing', groups: 'groups' };   // Kyle's printmaker icons (Home keeps its house)
+    bar.innerHTML = ITEMS.map(([k, t]) => `<button type="button" data-bar="${k}"><span class="hbi">${BAR_IC[k] ? ic(BAR_IC[k]) : svg(ICONS[k])}<span class="hbadge" hidden></span></span><span class="hbt">${t}</span></button>`).join('');
     bar.onclick = guard(e => {
       const b = e.target.closest('[data-bar]'); if (!b) return; const s = b.dataset.bar;
       if (s === H.cur) { if (s !== 'home' && covers()) (LOG && LOG.covers() ? LOG.el : $('#hpage')).scrollTo({ top: 0 }); return; }
@@ -65,7 +67,7 @@ window.sfcPagesStart = (A, H) => {
     // the chat bubble: Groups, with the unread count Home's Groups tile shows; hidden with no groups
     chat = make('button', { id: 'hchat', type: 'button', className: 'hchat' });
     brand.parentNode.after(chat); chat.hidden = true;
-    chat.innerHTML = `${svg(ICONS.chat)}<span class="hbadge" hidden></span>`;
+    chat.innerHTML = `${ic('chat')}<span class="hbadge" hidden></span>`;
     chat.onclick = guard(() => H.go('groups'));
   }
   function drawFrame() {
@@ -101,7 +103,7 @@ window.sfcPagesStart = (A, H) => {
     const trip = ON.trip || !!$('#p-trip');   // the Trip plan tab: the page's, or v0.29.1's panel
     page.innerHTML = `<header class="hpghead"><h1 id="hpgTitle" tabindex="-1"><i class="hbar2" aria-hidden="true"></i>Plan</h1>
       ${ON.frame ? '' : `<button type="button" class="hpgbtn" id="hpgHome" aria-label="Home">${svg(ICONS.home, 22)}</button>`}
-      <button type="button" class="hpgbtn" id="hpgSet" aria-label="Settings">${svg(ICONS.settings, 22)}</button></header>
+      <button type="button" class="hpgbtn" id="hpgSet" aria-label="Settings">${ic('settings')}</button></header>
       <div class="hpgtabs" role="group" aria-label="Plan">
         <button type="button" data-pt="today">Today</button>${trip ? '<button type="button" data-pt="trip">Trip plan</button>' : ''}<button type="button" data-pt="spots">Spots</button></div>
       <div class="hpgpanes" id="hpgPanes"></div>`;

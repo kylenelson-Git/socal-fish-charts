@@ -6,7 +6,7 @@
      the service worker's list; with the worker installed and the phone offline, every drawing still loads (no 404, no broken image);
   3. on screen, each drawing has its fish's common name as alt text, in the places a fish shows: Log a catch's chips, a Log book row
      with no photo, the fish counts (the landing card, the Plan page's card, the label on the map), Trip plan's picker and title;
-  4. Night: each drawing sits on a pale plate (the look's dimmed bone ink) (its dark ink outlines would vanish on the dark surface); Day has no plate;
+  4. Night: no plate behind a drawing (Kyle, 12:41 AM Dec 14: no white around the fish); a thin light edge round its own outline keeps it readable; Day has neither;
      Night vision keeps its red filter over them.
     python3 tools/run_gate.py --only test_fish_art.py"""
 import asyncio, datetime, json, os, re, struct, sys
@@ -68,7 +68,8 @@ async def main():
         log_names = await pg.evaluate("[...document.querySelectorAll('#lfSpecies button[data-s]')].map(b => b.dataset.s)")
         await pg.evaluate("document.querySelector('#logForm').hidden = true")
         trip = await pg.evaluate("[...document.querySelectorAll('#planFish option')].filter(o => o.value !== 'best').flatMap(o => [o.value, o.textContent.trim()])")
-        regs = await pg.evaluate("[...document.querySelectorAll('[data-preset]')].filter(b => b.closest('.chips') && !/[\\u{1F300}-\\u{1FAFF}\\u2600-\\u27BF]/u.test(b.textContent)).map(b => b.textContent.trim())")
+        regs = await pg.evaluate("[...document.querySelectorAll('[data-preset]')].filter(b => b.closest('.chips') && !b.querySelector('.ic') && !/[\\u{1F300}-\\u{1FAFF}\\u2600-\\u27BF]/u.test(b.textContent)).map(b => b.textContent.trim())")
+        # (the quick views lead with a symbol, the species don't: an emoji until Dec 13, the app's icon since)
         names = sorted(set(COUNT_NAMES + PIPE_NAMES + log_names + trip + regs))
         where = {"counts in the pinned data": COUNT_NAMES, "landings.py names": PIPE_NAMES, "Log a catch": log_names, "Trip plan": trip, "Target species": regs}
         check("the_name_lists_were_read_from_the_app", all(len(v) >= 10 for v in where.values()), {k: len(v) for k, v in where.items()})
@@ -177,15 +178,22 @@ async def main():
             sd = await pg.evaluate("document.documentElement.dataset.sd")
             lb = await pg.evaluate("(() => { const s = document.querySelector('#hlogList .hlph.art'), i = s && s.querySelector('img.fishart'); return s && { box: getComputedStyle(s).backgroundColor, filter: getComputedStyle(i).filter }; })()")
             await new_catch(pg)
-            ch = await pg.evaluate("(() => { const i = document.querySelector('#lfSpecies img.fishart'), f = document.querySelector('#logForm'); return i && { bg: getComputedStyle(i).backgroundColor, filter: getComputedStyle(f).filter }; })()")
+            ch = await pg.evaluate("(() => { const i = document.querySelector('#lfSpecies button:not(.on) img.fishart'), f = document.querySelector('#logForm'); return i && { bg: getComputedStyle(i).backgroundColor, filter: getComputedStyle(f).filter, edge: getComputedStyle(i).filter }; })()")
             plates[sd] = {"log": lb, "chip": ch}; await ctx.close()
         d, n, v = plates.get("day", {}), plates.get("night", {}), plates.get("nv", {})
         check("day_no_plate_behind_the_chip_drawings", d.get("chip") and d["chip"]["bg"] == "rgba(0, 0, 0, 0)", d)
         lum = lambda c: (lambda v: (.2126 * v[0] + .7152 * v[1] + .0722 * v[2]) / 255 if len(v) == 3 else 0)([float(x) for x in re.findall(r'[\d.]+', c or '')][:3])
-        check("night_each_drawing_sits_on_a_pale_plate_the_looks_own_ink", n.get("chip") and lum(n["chip"]["bg"]) > .8 and n.get("log") and n["log"]["box"] == n["chip"]["bg"], n)
+        # (Kyle, 12:41 AM Dec 14: "where I don't see white around it": v0.35.0's pale plate is gone; a thin edge in the look's light ink instead)
+        edge = lambda f: [float(x) for x in re.findall(r'[\d.]+', (re.search(r'drop-shadow\((rgba?\([^)]*\))', f or '') or [None, ''])[1])][:3]
+        check("day_no_edge_round_the_drawings_on_paper", d.get("chip") and d["chip"]["edge"] == "none", d)
+        check("night_no_plate_behind_a_drawing_and_no_light_box_in_the_log_book", n.get("chip") and n["chip"]["bg"] == "rgba(0, 0, 0, 0)" and n.get("log") and lum(n["log"]["box"]) < .3, n)
+        check("night_a_thin_light_edge_round_each_drawing_the_looks_own_ink", n.get("chip") and "drop-shadow" in n["chip"]["edge"] and len(edge(n["chip"]["edge"])) == 3
+              and sum(edge(n["chip"]["edge"])) / 765 > .8 and n.get("log") and "drop-shadow" in n["log"]["filter"], n)
         rgb = lambda c: [float(x) for x in re.findall(r'[\d.]+', c or '')][:3]
         redonly = lambda c: len(rgb(c)) == 3 and rgb(c)[2] == 0 and rgb(c)[1] <= .42 * rgb(c)[0] + .5
-        check("night_vision_plates_are_red_only_like_every_night_vision_color", v.get("chip") and redonly(v["chip"]["bg"]) and v.get("log") and redonly(v["log"]["box"]), v)
+        e = edge(v.get("chip", {}).get("edge")) if v.get("chip") else []
+        check("night_vision_no_plate_and_its_edge_is_red_only_like_every_night_vision_color", v.get("chip") and v["chip"]["bg"] == "rgba(0, 0, 0, 0)" and len(e) == 3
+              and redonly("rgb(%d, %d, %d)" % tuple(e)) and v.get("log") and redonly(v["log"]["box"]), v)
         check("night_vision_keeps_its_red_filter_over_the_drawings", v.get("log") and 'sdnv' in v["log"]["filter"] and v.get("chip") and 'sdnv' in v["chip"]["filter"], v)
         await b.close()
     print(f"\n{passes} passed, {len(fails)} failed")

@@ -77,7 +77,7 @@ window.sfcLogPage = (A, H, K) => {
       <button type="button" class="hlogbtn wide" id="hlogMore" hidden></button>
     </div>
     <div class="hlogcard" id="hlogEmpty" hidden><div>
-      <span class="hlogph none big" aria-hidden="true">${svg(IC.fish, 30)}</span>
+      <i class="ic ic-rod icart" aria-hidden="true"></i>
       <h2>Your log is empty</h2>
       <p>Log a catch on the water and the app saves the spot and that moment’s water temperature, tide, moon, wind and depth. Back home, find any catch here and see what your fish came on.</p>
       <button type="button" class="hlogcta" data-act="new">${svg(IC.plus, 22)}<span>Log a catch</span></button>
