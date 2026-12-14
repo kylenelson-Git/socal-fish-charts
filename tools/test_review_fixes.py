@@ -11,6 +11,11 @@ Usage: python3 tools/test_review_fixes.py http://127.0.0.1:8796/"""
 import asyncio, json, math, re, sys, datetime
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+# Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Before reading words, each icon is read back as
+# the emoji it stands for, so these checks still see the same symbol in the same place.
+ICON_AS_TEXT = """(() => { const M = { chat: '💬', hotbite: '🔥', mark: '📍', rules: '📋', alert: '⚠️', tide: '🌙', go: '➤', keep: '📌', hourglass: '⏳', alerts: '🔔', mute: '🔕',
+  groups: '👥', live: '📡', mail: '📨', user: '👤', ruler: '📏', settings: '⚙️', catch: '🐟', fishing: '🎣', stop: '⛔', ok: '✅' };
+  for (const i of document.querySelectorAll('.ic')) { const k = [...i.classList].find(c => c.startsWith('ic-')); if (k && M[k.slice(3)] && !i.textContent) i.textContent = M[k.slice(3)]; } })()"""
 fails = []
 def check(name, ok, got=''):
     if not ok: fails.append(f'{name}: {str(got)[:300]}')
@@ -62,6 +67,7 @@ async def main():
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: return None, ''
             await pg.wait_for_timeout(300)
+            await pg.evaluate(ICON_AS_TEXT)
             return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("document.querySelector('#planOut').innerText")
         NOW = datetime.datetime(2026, 12, 9, 20, 0, tzinfo=UTC); D0 = datetime.date(2026, 12, 8)
         names = lambda P: [s['n'] for s in (P or {}).get('spots', [])] + [x['n'] for x in (P or {}).get('backups', []) if x.get('n')]

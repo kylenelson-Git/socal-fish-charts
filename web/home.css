@@ -595,7 +595,6 @@ html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) input[type=radio]:check
 #tools .ic.i-more { width: 26px; }
 #tools.open .ic.i-more { display: none; }
 /* the top bar's Settings (the ship's wheel) */
-.setbtn { color: #e9f2fb; }
 .setbtn .ic { width: 25px; height: 25px; }
 html[data-sd] .setbtn { color: var(--sd-top-ink); }
 html[data-sd]:not([data-sd="nv"]) .setbtn[aria-expanded=true] { color: var(--sd-accent-ink); }
@@ -613,9 +612,6 @@ html[data-sd]:not([data-sd="nv"]) .setbtn[aria-expanded=true] { color: var(--sd-
 :is(.lf-head, .grphead, .boathead, .planhead) h2 .ic, .lf-head strong .ic { width: 1.25em; height: 1.25em; margin-right: .25em; }
 .btn .ic, .linkbtn .ic, .chips button .ic, .optrow button .ic { margin-right: .3em; }
 .cwi .ic, .ic.lead { width: 22px; height: 22px; }
-/* a map color's key in a label (the steep edges' purple, the rock's orange, Red at night): a small swatch, not an emoji */
-.swk { display: inline-block; width: .9em; height: .9em; border-radius: 2px; vertical-align: -.08em; margin-right: .2em; }
-.swk.purple { background: #8b3fb8; } .swk.orange { background: #f07c1a; } .swk.red { background: #d61f1f; border-radius: 50%; }
 /* ICONS:BEGIN (written by tools/make_ui_icons.py: do not edit by hand) */
 /* Kyle's printmaker icons (icons/ui, masks: 48 px on 1x screens, 96 px on 2x and up) */
 .ic-chart { --icx: -webkit-image-set(url(icons/ui/chart-48.webp) 1x, url(icons/ui/chart-96.webp) 2x); }

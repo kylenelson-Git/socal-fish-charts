@@ -822,6 +822,7 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 /* ---------- v0.13: settings (the ⚙️ in the top bar) and the location help ---------- */
 .setbtn { flex: none; width: 38px; height: 38px; padding: 0; border: 1px solid #36597d; border-radius: 19px; background: var(--navy2); display: grid; place-items: center; position: relative; }
 .setbtn svg { width: 21px; height: 21px; stroke: #e9f2fb; stroke-width: 1.7; }
+.setbtn { color: #e9f2fb; }   /* its icon (Kyle's ship's wheel, home.css .ic) is drawn in this color */
 .setbtn::after { content: ''; position: absolute; inset: -5px; }   /* a full-size tap area */
 .setbtn[aria-expanded=true] { background: #1d6fe0; border-color: #1d6fe0; }
 .setcard h2, .loccard h2 { font-size: 13px; letter-spacing: .2px; color: var(--sub); margin: 16px 0 6px; font-weight: 600; }
@@ -931,3 +932,6 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .accs { font-size: 14px; color: var(--sub); line-height: 1.35; margin-top: 2px; }
 /* v0.25.0: pipes (app.js, drawPipes): taps on blank space go through to the layers below */
 .leaflet-pipes-pane > svg { pointer-events: none; }
+/* a map color's key in a label (the steep edges' purple, the rock's orange, Red at night): a small swatch, not an emoji (Dec 13 evening) */
+.swk { display: inline-block; width: .9em; height: .9em; border-radius: 2px; vertical-align: -.08em; margin-right: .2em; }
+.swk.purple { background: #8b3fb8; } .swk.orange { background: #f07c1a; } .swk.red { background: #d61f1f; border-radius: 50%; }

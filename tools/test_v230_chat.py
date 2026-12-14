@@ -22,6 +22,10 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+# Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Before reading words, each icon is read back as
+# the emoji it stands for, so these checks still see the same symbol in the same place.
+ICON_AS_TEXT = """(() => { const M = { chat: '💬', hotbite: '🔥', mark: '📍', keep: '📌', hourglass: '⏳', alerts: '🔔', mute: '🔕', groups: '👥', live: '📡', mail: '📨', user: '👤', crown: '👑' };
+  for (const i of document.querySelectorAll('.ic')) { const k = [...i.classList].find(c => c.startsWith('ic-')); if (k && M[k.slice(3)] && !i.textContent) i.textContent = M[k.slice(3)]; } })()"""
 ORIGIN = "{0.scheme}://{0.netloc}".format(urlsplit(BASE))
 DEV = DevServer()
 out, fails = {}, []
@@ -84,44 +88,44 @@ async def run():
         kctx, kp, kerr = await phone(b, "Kyle", FAKE_PUSH, sw=True); bctx, bp, berr = await phone(b, "Bennett")
         await ready(kp)
         await kp.evaluate("document.querySelector('#crewNew').click()"); await kp.fill("#cwName", "Dana Point boys"); await kp.click("#cwMake"); await kp.wait_for_timeout(2000)
-        link = await kp.evaluate("document.querySelector('#cwLink').value")
-        gcard = await kp.evaluate("({ chat: (document.querySelector('#cwChat') || {}).textContent || '', priv: document.querySelector('#crewCard').textContent })")
+        await kp.evaluate(ICON_AS_TEXT); link = await kp.evaluate("document.querySelector('#cwLink').value")
+        await kp.evaluate(ICON_AS_TEXT); gcard = await kp.evaluate("({ chat: (document.querySelector('#cwChat') || {}).textContent || '', priv: document.querySelector('#crewCard').textContent })")
         check("group_card_has_chat_first", gcard["chat"].startswith("💬 Chat") and "messages after 14" in gcard["priv"], gcard)
         await kp.evaluate(close)
         await ready(bp, link); await bp.click("#cwJoin"); await bp.wait_for_timeout(1500); await bp.evaluate(close)
-        gid = await kp.evaluate("sfcT.chat.crews[0].i")
+        await kp.evaluate(ICON_AS_TEXT); gid = await kp.evaluate("sfcT.chat.crews[0].i")
 
         # Kyle writes; the server holds only scrambled text
         ch = await open_chat(kp)
         check("chat_opens_empty_with_the_14_day_note", ch["kind"] == "chat" and not ch["msgs"] and "deleted after 14 days" in ch["note"] and "Keep" in ch["note"], ch)
         check("chat_offers_notifications", "Turn on notifications" in ch["push"], ch["push"])
         await say(kp, "Heading out at 5, sardines at the barge")
-        ch = await kp.evaluate(CHAT)
+        await kp.evaluate(ICON_AS_TEXT); ch = await kp.evaluate(CHAT)
         check("own_message_shows_as_you", len(ch["msgs"]) == 1 and ch["msgs"][0]["who"] == "You" and ch["msgs"][0]["me"] and ch["msgs"][0]["x"] == "Heading out at 5, sardines at the barge" and ch["msgs"][0]["del"], ch["msgs"])
         dump = json.dumps(DEV.dump())
         check("server_holds_no_words", "Heading out" not in dump and "sardines" not in dump and "Kyle" not in dump and '"c:' in dump, dump[:200])
         # Bennett: a toast, the Groups tab counts it, the chat shows who and when
         await ready(bp); await bp.evaluate("sfcT.chat.sync()"); await bp.wait_for_timeout(1500)
-        t = await bp.evaluate("[...document.querySelectorAll('.toast, #toast')].map(x => x.textContent).join(' | ')")
-        dot = await bp.evaluate("({ dot: document.querySelector('#grpDot').hidden ? '' : document.querySelector('#grpDot').textContent, row: document.querySelector('#crewList').textContent })")
+        await bp.evaluate(ICON_AS_TEXT); t = await bp.evaluate("[...document.querySelectorAll('.toast, #toast')].map(x => x.textContent).join(' | ')")
+        await bp.evaluate(ICON_AS_TEXT); dot = await bp.evaluate("({ dot: document.querySelector('#grpDot').hidden ? '' : document.querySelector('#grpDot').textContent, row: document.querySelector('#crewList').textContent })")
         check("buddy_gets_a_toast", "💬 Kyle · Dana Point boys: Heading out at 5" in t, t)
         check("groups_tab_counts_the_message", dot["dot"] == "1" and "💬 1" in dot["row"], dot)
         ch = await open_chat(bp)
         m0 = ch["msgs"][0] if ch["msgs"] else {}
         check("buddy_sees_who_and_when", m0.get("who") == "Kyle" and not m0.get("me") and m0.get("x", "").startswith("Heading out") and ":" in m0.get("when", "") and not m0.get("del"), ch["msgs"])
-        dot = await bp.evaluate("document.querySelector('#grpDot').hidden")
+        await bp.evaluate(ICON_AS_TEXT); dot = await bp.evaluate("document.querySelector('#grpDot').hidden")
         check("reading_it_clears_the_count", dot, dot)
         await say(bp, "I'll bring the 40s. Meet at the fuel dock")
         await kp.evaluate("sfcT.chat.tick()"); await kp.wait_for_timeout(1500)
-        ch = await kp.evaluate(CHAT)
+        await kp.evaluate(ICON_AS_TEXT); ch = await kp.evaluate(CHAT)
         check("reply_comes_in_while_the_chat_is_open", [m["x"] for m in ch["msgs"]] == ["Heading out at 5, sardines at the barge", "I'll bring the 40s. Meet at the fuel dock"] and ch["msgs"][1]["who"] == "Bennett", ch["msgs"])
         check("leader_can_delete_anyones", ch["msgs"][1]["del"], ch["msgs"])
         # Bennett deletes his own (two taps); gone for Kyle
         await bp.evaluate("[...document.querySelectorAll('#chList li.me [data-cdel]')].pop().click()"); await bp.wait_for_timeout(200)
-        armed = await bp.evaluate("[...document.querySelectorAll('#chList li.me [data-cdel]')].pop().textContent")
+        await bp.evaluate(ICON_AS_TEXT); armed = await bp.evaluate("[...document.querySelectorAll('#chList li.me [data-cdel]')].pop().textContent")
         await bp.evaluate("[...document.querySelectorAll('#chList li.me [data-cdel]')].pop().click()"); await bp.wait_for_timeout(1200)
-        ch_b = await bp.evaluate(CHAT); await kp.evaluate("sfcT.chat.tick()"); await kp.wait_for_timeout(1500); ch = await kp.evaluate(CHAT)
-        stored = await kp.evaluate("sfcT.chat.list().map(m => m.x)")
+        await bp.evaluate(ICON_AS_TEXT); ch_b = await bp.evaluate(CHAT); await kp.evaluate("sfcT.chat.tick()"); await kp.wait_for_timeout(1500); ch = await kp.evaluate(CHAT)
+        await kp.evaluate(ICON_AS_TEXT); stored = await kp.evaluate("sfcT.chat.list().map(m => m.x)")
         check("sender_deletes_for_everyone", "Tap again" in armed and len(ch_b["msgs"]) == 1 and [m["x"] for m in ch["msgs"]] == ["Heading out at 5, sardines at the barge"], {"armed": armed, "b": ch_b["msgs"], "k": ch["msgs"]})
         check("deleted_drops_from_an_open_chat_and_storage_without_reopening", stored == ["Heading out at 5, sardines at the barge"], stored)
         # a name typed into a message can't pass for someone else: the member list's name shows
@@ -138,16 +142,16 @@ async def run():
         old = [m for m in ch["msgs"] if m["x"].startswith("Kelp edge")]
         check("message_with_2_days_left_shows_when_it_goes", old and old[0]["going"].startswith("⏳ goes ") and "1 message" in ch["top"] and "next 2 days" in ch["top"] and old[0]["keep"], {"old": old, "top": ch["top"]})
         await kp.evaluate("[...document.querySelectorAll('#chList li')].find(li => li.textContent.includes('Kelp edge')).querySelector('[data-keep]').click()"); await kp.wait_for_timeout(500)
-        ch = await kp.evaluate(CHAT)
+        await kp.evaluate(ICON_AS_TEXT); ch = await kp.evaluate(CHAT)
         check("keep_saves_a_copy", ch["kept"] == ["Kelp edge off the Point, 25 fathoms"] and any(m["kept"] for m in ch["msgs"]), ch)
-        bk = await kp.evaluate("sfcT.chat.out()")
+        await kp.evaluate(ICON_AS_TEXT); bk = await kp.evaluate("sfcT.chat.out()")
         check("kept_messages_and_delete_tokens_go_in_backups", any(k.get("x", "").startswith("Kelp edge") for k in bk.get("kept", {}).get(gid, [])) and len(bk.get("dels", {})) >= 1, {"kept": bk.get("kept"), "dels": len(bk.get("dels", {}))})
         await kp.evaluate("(() => { const s = localStorage.setItem.bind(localStorage); window.__full = true; localStorage.setItem = (k, v) => { if (window.__full && k === 'sfc.crewKept') throw new DOMException('full', 'QuotaExceededError'); return s(k, v); }; })()")
         await kp.evaluate("[...document.querySelectorAll('#chList li')].find(li => li.textContent.includes('Heading out')).querySelector('[data-keep]').click()"); await kp.wait_for_timeout(400)
-        t = await kp.evaluate("[...document.querySelectorAll('.toast, #toast')].map(x => x.textContent).join(' | ')")
+        await kp.evaluate(ICON_AS_TEXT); t = await kp.evaluate("[...document.querySelectorAll('.toast, #toast')].map(x => x.textContent).join(' | ')")
         await kp.evaluate("window.__full = false")
         check("keep_on_a_full_phone_says_it_failed", "Not saved" in t and "Kept on this phone" not in t, t)
-        kelp_id = await kp.evaluate("sfcT.chat.list().find(m => m.x.startsWith('Kelp edge')).id"); before = [k for k in DEV.dump()[gid] if k.startswith("c:")]
+        await kp.evaluate(ICON_AS_TEXT); kelp_id = await kp.evaluate("sfcT.chat.list().find(m => m.x.startsWith('Kelp edge')).id"); before = [k for k in DEV.dump()[gid] if k.startswith("c:")]
         DEV.days_later(2); await asyncio.sleep(1.2)   # the server's daily sweep: 15 days on, it's gone
         dump = DEV.dump()[gid]; left = [k for k in dump if k.startswith("c:")]
         ch = await open_chat(kp)
@@ -160,11 +164,11 @@ async def run():
         await kp.evaluate("navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready)"); await kp.wait_for_timeout(1500)
         ch = await open_chat(kp)
         await kp.evaluate("document.querySelector('[data-push=on]').click()"); await kp.wait_for_timeout(2500)
-        ch = await kp.evaluate(CHAT); w = {k: v for k, v in DEV.dump()[gid].items() if k.startswith("w:")}
-        book = await kp.evaluate("caches.open('sfc-push').then(c => c.match('push.json')).then(r => r && r.json())")
+        await kp.evaluate(ICON_AS_TEXT); ch = await kp.evaluate(CHAT); w = {k: v for k, v in DEV.dump()[gid].items() if k.startswith("w:")}
+        await kp.evaluate(ICON_AS_TEXT); book = await kp.evaluate("caches.open('sfc-push').then(c => c.match('push.json')).then(r => r && r.json())")
         check("turn_on_registers_the_phone_with_the_group", len(w) == 1 and list(w.values())[0]["e"] == EP and "Notifications on" in ch["push"], {"w": w, "push": ch["push"]})
         check("service_worker_gets_the_group_key", book and book["g"].get(gid, {}).get("n") == "Dana Point boys" and book.get("w") is True and "Bennett" in json.dumps(book["g"][gid].get("ms", {})), book)
-        served = await kp.evaluate("fetch('push.json', { cache: 'no-store' }).then(r => r.status)")
+        await kp.evaluate(ICON_AS_TEXT); served = await kp.evaluate("fetch('push.json', { cache: 'no-store' }).then(r => r.status)")
         check("group_keys_never_served_as_a_web_address", served == 404, served)
         DEV.pushes()
         # Bennett writes: one push, encrypted for Kyle's phone only, carrying the scrambled message
@@ -181,25 +185,25 @@ async def run():
         rid = next((r["registrationId"] for r in regs if r.get("scopeURL", "").startswith(ORIGIN)), None)
         notes = "navigator.serviceWorker.ready.then(r => r.getNotifications()).then(ns => ns.map(n => ({ title: n.title, body: n.body, tag: n.tag, url: n.data && n.data.url })))"
         if rid: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(pl)}); await kp.wait_for_timeout(1500)
-        ns = await kp.evaluate(notes)
+        await kp.evaluate(ICON_AS_TEXT); ns = await kp.evaluate(notes)
         check("notification_says_who_said_what", any(n["title"] == "💬 Dana Point boys" and n["body"] == "Bennett: Fish on! Yellows on the surface iron" and n["url"].endswith(f"#chat={gid}") for n in ns), {"rid": rid, "ns": ns})
         if rid: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(pl)}); await kp.wait_for_timeout(1200)
-        ns = await kp.evaluate(notes); chats = [n for n in ns if n["tag"] == f"chat:{gid}"]
+        await kp.evaluate(ICON_AS_TEXT); ns = await kp.evaluate(notes); chats = [n for n in ns if n["tag"] == f"chat:{gid}"]
         check("a_groups_chat_is_one_notification_that_counts", len(chats) == 1 and chats[0]["title"] == "💬 Dana Point boys · 2 new", chats)
         # a hot bite buzzes; a spot doesn't; your own never
         DEV.pushes()
         await bp.evaluate(close)
-        has_tell = await bp.evaluate("typeof sfcT.tellAt === 'function'")
+        await bp.evaluate(ICON_AS_TEXT); has_tell = await bp.evaluate("typeof sfcT.tellAt === 'function'")
         if has_tell:
             await bp.evaluate("sfcT.tellAt(33.43, -117.71)"); await bp.wait_for_timeout(500)
             await bp.select_option("#cwSp", "Yellowtail"); await bp.fill("#cwN", "3"); await bp.fill("#cwNote", "surface iron, blue and white"); await bp.click("#cwSend"); await bp.wait_for_timeout(1200)
             got = await wait_pushes(); bpl = json.loads(open_push(base64.b64decode(got[0]["body"]))) if got else {}
             check("hot_bite_buzzes", len(got) == 1 and bpl.get("k") == "bite" and bpl.get("ct"), bpl)
             if rid and bpl: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(bpl)}); await kp.wait_for_timeout(1500)
-            ns = await kp.evaluate(notes)
+            await kp.evaluate(ICON_AS_TEXT); ns = await kp.evaluate(notes)
             check("bite_notification_reads_right", any(n["title"] == "🔥 Dana Point boys" and n["body"] == "Bennett: Yellowtail ×3 · surface iron, blue and white" and f"#bite={gid}:" in n["url"] for n in ns), ns)
             if rid and bpl: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps({**bpl, "id": "another-bite-01"})}); await kp.wait_for_timeout(1200)
-            ns = await kp.evaluate(notes)
+            await kp.evaluate(ICON_AS_TEXT); ns = await kp.evaluate(notes)
             check("each_hot_bite_keeps_its_own_notification", len([n for n in ns if n["tag"].startswith(f"bite:{gid}:")]) == 2, [n["tag"] for n in ns])
             await bp.evaluate(close); await bp.evaluate("sfcT.tellAt(33.44, -117.72)"); await bp.wait_for_timeout(500)
             await bp.evaluate("document.querySelector('#cwKind [data-k=spot]').click()"); await bp.fill("#cwSpot", "Kelp corner"); await bp.click("#cwSend"); await bp.wait_for_timeout(1500)
@@ -209,7 +213,7 @@ async def run():
         check("never_your_own", not got, got)
         # mute with no signal says the group finds out later; with signal the address goes and Bennett's next message doesn't buzz
         await DEV.offline(kctx); await kp.evaluate("document.querySelector('[data-push=mute]').click()"); await kp.wait_for_timeout(1500)
-        t = await kp.evaluate("[...document.querySelectorAll('.toast, #toast')].map(x => x.textContent).join(' | ')")
+        await kp.evaluate(ICON_AS_TEXT); t = await kp.evaluate("[...document.querySelectorAll('.toast, #toast')].map(x => x.textContent).join(' | ')")
         check("mute_with_no_signal_says_so", "finds out when you have signal" in t, t)
         await DEV.offline(kctx, False); await kp.evaluate("document.querySelector('[data-push=unmute]').click()"); await kp.wait_for_timeout(1500)
         # mute the group: the address goes; Bennett's next message doesn't buzz
@@ -225,18 +229,18 @@ async def run():
         await kp.click("#setPushWords"); await kp.wait_for_timeout(800); await kp.evaluate("document.querySelector('#setClose').click()")
         await kp.evaluate("navigator.serviceWorker.ready.then(r => r.getNotifications()).then(ns => ns.forEach(n => n.close()))")
         if rid: await cdp.send("ServiceWorker.deliverPushMessage", {"origin": ORIGIN, "registrationId": rid, "data": json.dumps(pl)}); await kp.wait_for_timeout(1200)
-        ns = await kp.evaluate(notes)
+        await kp.evaluate(ICON_AS_TEXT); ns = await kp.evaluate(notes)
         check("words_off_keeps_the_words_in_the_app", any(n["title"] == "💬 Dana Point boys" and n["body"] == "New message" for n in ns), ns)
         await kp.evaluate("document.querySelector('#btnSet').click()"); await kp.wait_for_timeout(300); await kp.click("#setPushWords"); await kp.wait_for_timeout(500); await kp.evaluate("document.querySelector('#setClose').click()")
         # the phone drops the subscription on its own: said once, and the switch says to turn them back on
         await kp.evaluate("window.__sub = null; sfcT.chat.pushCheck()"); await kp.wait_for_timeout(1500)
-        t = await kp.evaluate("[...document.querySelectorAll('.toast, #toast')].map(x => x.textContent).join(' | ')")
+        await kp.evaluate(ICON_AS_TEXT); t = await kp.evaluate("[...document.querySelectorAll('.toast, #toast')].map(x => x.textContent).join(' | ')")
         await kp.evaluate("document.querySelector('#btnSet').click()"); await kp.wait_for_timeout(300); lostb = await kp.evaluate("document.querySelector('#setPush').textContent")
         check("notifications_stopping_on_their_own_is_said", "Notifications stopped" in t and "Turn back on" in lostb, {"toast": t, "button": lostb})
         await kp.click("#setPush"); await kp.wait_for_timeout(2000); await kp.evaluate("document.querySelector('#setClose').click()")
         # Settings: Turn off takes every address back and the service worker's copy of the keys
         await kp.evaluate(close); await kp.evaluate("document.querySelector('#btnSet').click()"); await kp.wait_for_timeout(400)
-        st = await kp.evaluate("({ b: document.querySelector('#setPush').textContent, n: document.querySelector('#setPushNote').textContent })")
+        await kp.evaluate(ICON_AS_TEXT); st = await kp.evaluate("({ b: document.querySelector('#setPush').textContent, n: document.querySelector('#setPushNote').textContent })")
         check("settings_shows_notifications_on", "Turn off" in st["b"] and "On:" in st["n"], st)
         await kp.click("#setPush"); await kp.wait_for_timeout(2000)
         w = [k for k in DEV.dump()[gid] if k.startswith("w:")]; book = await kp.evaluate("caches.open('sfc-push').then(c => c.match('push.json')).then(r => r ? 'there' : 'gone')")
@@ -244,12 +248,12 @@ async def run():
         await kp.evaluate("document.querySelector('#setClose').click()")
         # a tapped notification's link opens the chat
         await kp.evaluate(f"location.hash = '#chat={gid}'"); await kp.wait_for_timeout(1200)
-        ch = await kp.evaluate(CHAT); check("notification_link_opens_the_chat", ch["kind"] == "chat" and not ch["hidden"] and any("Fish on" in m["x"] for m in ch["msgs"]), ch["kind"])
+        await kp.evaluate(ICON_AS_TEXT); ch = await kp.evaluate(CHAT); check("notification_link_opens_the_chat", ch["kind"] == "chat" and not ch["hidden"] and any("Fish on" in m["x"] for m in ch["msgs"]), ch["kind"])
         # leaving with kept messages says they go too
         await kp.evaluate(close); await kp.evaluate("document.querySelector('#chBack') ? 0 : sfcT.chat.open()"); await kp.wait_for_timeout(600)
         await kp.evaluate("document.querySelector('#chBack').click()"); await kp.wait_for_timeout(500)
         await kp.evaluate("document.querySelector('#cwLeave').click()"); await kp.wait_for_timeout(200)
-        lv = await kp.evaluate("(document.querySelector('#cwLeave') || {}).textContent || ''")
+        await kp.evaluate(ICON_AS_TEXT); lv = await kp.evaluate("(document.querySelector('#cwLeave') || {}).textContent || ''")
         check("leave_warns_kept_messages_go_too", "1 kept message go too" in lv or "kept message" in lv, lv)
         # leaving with no signal: the server hears on the next check with signal
         jctx, jp, jerr = await phone(b, "Joe"); await ready(jp, link); await jp.click("#cwJoin"); await jp.wait_for_timeout(1500); await jp.evaluate(close)
@@ -269,7 +273,7 @@ async def run():
         await ready(ip, link); await ip.click("#cwJoin"); await ip.wait_for_timeout(1500); await ip.evaluate(close)
         ch = await open_chat(ip)
         await ip.evaluate(close); await ip.evaluate("document.querySelector('#btnSet').click()"); await ip.wait_for_timeout(300)
-        sn = await ip.evaluate("({ hidden: document.querySelector('#setPush').hidden, n: document.querySelector('#setPushNote').textContent })")
+        await ip.evaluate(ICON_AS_TEXT); sn = await ip.evaluate("({ hidden: document.querySelector('#setPush').hidden, n: document.querySelector('#setPushNote').textContent })")
         check("iphone_safari_told_to_add_to_home_screen", "Add to Home Screen" in ch["push"] and "Back up everything" in ch["push"] and "Restore a backup" in ch["push"] and sn["hidden"] and "Add to Home Screen" in sn["n"], {"chat": ch["push"], "set": sn})
         hctx, hp, herr = await phone(b, "Brendan", "Object.defineProperty(navigator, 'standalone', { get: () => true });" + FAKE_PUSH, ua=IPHONE)
         await ready(hp); await hp.evaluate("document.querySelector('#btnSet').click()"); await hp.wait_for_timeout(400)

@@ -179,8 +179,12 @@ async def main():
             bars.append(t[3])
             check(f"{sd}: the_log_book_title_is_oswald_600_capitals", t[0] == "Oswald" and hw(t[1]) and t[2] == "uppercase", t)
             if sd == "sun":
-                ic = await pg.evaluate("getComputedStyle(document.querySelector('#hbar button.on svg path, #hbar button.on svg rect')).fill")
-                check("sun: on_the_log_book_too_the_active_tabs_icon_is_filled", ic not in ("none", "rgba(0, 0, 0, 0)"), ic)
+                # (Kyle's printmaker icons, Dec 13 evening: the bar's Map, Plan, Log book and Groups are one-ink masks that can't be filled in; the open
+                # section's icon sits filled instead, light on a filled pill, in every look; Home's house is still a drawn icon, filled as before)
+                ic = await pg.evaluate("""(b => { const s = b.querySelector('svg path, svg rect'), i = b.querySelector('.ic'), h = b.querySelector('.hbi');
+                  return s ? ['svg', getComputedStyle(s).fill] : i ? ['ic', getComputedStyle(h).backgroundColor, getComputedStyle(i).backgroundColor] : ['none']; })(document.querySelector('#hbar button.on'))""")
+                check("sun: on_the_log_book_too_the_active_tabs_icon_is_filled", (ic[0] == "svg" and ic[1] not in ("none", "rgba(0, 0, 0, 0)"))
+                      or (ic[0] == "ic" and ic[1] not in ("none", "rgba(0, 0, 0, 0)") and ic[2] not in ("none", "rgba(0, 0, 0, 0)") and ic[1] != ic[2]), ic)
             await pg.screenshot(path=f"{OUT}/logbook-{sd}.png")
 
             # ---- 5. the map: its top bar, buttons, badges and legend frame; then its panels

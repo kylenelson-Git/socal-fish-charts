@@ -390,7 +390,7 @@ async def main():
         TOASTED = """(([hw, pw]) => { localStorage.setItem('sfc.homeWords', JSON.stringify(hw)); localStorage.setItem('sfc.pushWords', JSON.stringify(pw));
           sfcT.crew.toast([], [[{ i: 'A'.repeat(22), n: 'The boat' }, { id: 'z1', ts: Date.now(), by: 'Bennett', x: 'Yellowtail under the birds off La Jolla' }]]);
           const t = document.querySelector('#toast'), r = t.getBoundingClientRect(), cs = getComputedStyle(t);
-          return { text: t.textContent, shows: !t.hidden && !t.closest('[inert]') && cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }; })"""
+          return { text: t.textContent.trim(), ic: [...t.querySelectorAll('.ic')].map(i => [...i.classList].find(c => c.startsWith('ic-'))), shows: !t.hidden && !t.closest('[inert]') && cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }; })"""   # (Dec 13 evening: the toast's emoji is the app's icon, so its words and its icon are read apart)
         ctx, pg, errs = await page(extra=ONE)
         for where in ("home", "plan", "trip"):
             if where == "plan": await tap(pg, '#hbar [data-bar=plan]', 900)
@@ -398,7 +398,7 @@ async def main():
             s = await st(pg)
             for hw, pw in ((True, True), (False, True), (True, False), (False, False)):
                 r = await pg.evaluate(TOASTED, [hw, pw])
-                ok = r["text"] == ("💬 Bennett · The boat: Yellowtail under the birds off La Jolla" if hw and pw else "💬 New message in The boat")
+                ok = r["text"] == ("Bennett · The boat: Yellowtail under the birds off La Jolla" if hw and pw else "New message in The boat") and r["ic"] == ["ic-chat"]
                 where_ok = s["bar"] and (s["home"] if where == "home" else s["page"] and s["tabs"] == ["today" if where == "plan" else "trip"])
                 check(f"v0311_toast_over_{where}_home_words_{'on' if hw else 'off'}_push_words_{'on' if pw else 'off'}", ok and r["shows"] and where_ok, {"r": r, "s": s})
         check("v0311_no_page_errors_toasts", not errs, errs)

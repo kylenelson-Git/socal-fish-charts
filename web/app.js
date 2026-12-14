@@ -89,7 +89,7 @@ const IC_EMO = { '⚠': 'alert', '🚫': 'ban', '⛔': 'stop', '🔒': 'lock', '
   '🌿': 'leaf', '🌀': 'storm', '🇲🇽': 'flag', '🎯': 'target', '✅': 'ok', '⬜': 'todo', '👑': 'crown', '🔕': 'mute', '📨': 'mail', '👤': 'user', '⏳': 'hourglass',
   '▶': 'play', '⏸': 'pause', '🌫': 'fog', '☔': 'rain', '⚡': 'zap', '😴': 'nobite', '📋': 'rules', '🛟': 'buoy', '🧹': 'tidy', '📶': 'signal', '📱': 'phone',
   '📒': 'book', '🔎': 'search', '🗂': 'files', '📜': 'scroll', '🏷': 'tag', '🏝': 'island', '⏱': 'timer', '🌅': 'sunrise', '🌗': 'moon-half', '🌊': 'waves', '🪨': 'rock',
-  '➤': 'go', '🦑': 'fish', '🐟': 'catch', '🎣': 'fishing', '🪝': 'fishing', '🟢': 'water', '⚙': 'settings', '☀': 'sun', '🌙': 'moon', '👥': 'groups', '💬': 'chat',
+  '➤': 'go', '🦑': 'fish', '🐟': 'catch', '🎣': 'fishing', '🪝': 'fishing', '🟢': 'water', '⚙': 'settings', '☀': 'sun', '🌙': 'tide', '👥': 'groups', '💬': 'chat',
   '🔔': 'alerts', '🧭': 'tripplan', '⚓': 'spot', '📍': 'mark', '🔥': 'hotbite', '🛥': 'boat', '🚤': 'boat', '📷': 'camera', '🗺': 'chart', '⛰': 'bottom',
   '🛰': 'satellite', '🌡': 'temps', '💨': 'wind', '🌬': 'wind', '🌑': 'moon-new', '🌒': 'moon', '🌓': 'moon-half', '🌔': 'moon-half', '🌕': 'moon-full', '🌖': 'moon-half',
   '🌘': 'moon' };
