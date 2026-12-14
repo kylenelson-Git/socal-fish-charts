@@ -1,0 +1,13 @@
+# The outside data timer for Saltwater Dashboard (README.md). Free plan: one cron trigger (of 5 per account), no bindings.
+# The one secret, GITHUB_DISPATCH_TOKEN, is added by Kyle in Cloudflare (never here). Without it every tick is a dry run.
+name = "saltwater-dashboard-data-timer"
+main = "src/index.js"
+compatibility_date = "2025-11-01"
+workers_dev = false   # no public address: it only runs on its timer
+
+[triggers]
+crons = ["*/10 * * * *"]   # every 10 minutes (UTC)
+
+# One line a tick (what it started, or why not), kept by Workers Logs (free: 0.5 GB a day, 7 days)
+[observability]
+enabled = true

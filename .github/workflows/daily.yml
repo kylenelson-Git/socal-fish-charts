@@ -18,6 +18,20 @@ on:
     # The landings' fish counts and the bait report keep a slower pace for now (at most one fetch every 2 hours; pipeline/throttle.py).
     - cron: "7,17,27,37,47,57 * * * *"
   workflow_dispatch:
+    # The outside data timer (data-timer/README.md, a Cloudflare Worker) starts this run with a lane; a run started by hand keeps
+    # the defaults and rebuilds everything, as before. pipeline/lanes.py says what each lane rebuilds and takes from the live site.
+    inputs:
+      lane:
+        description: "What to rebuild: full (everything), hourly (all but the satellite chart and Baja) or quick (buoys and shore stations)"
+        type: choice
+        options: [full, hourly, quick]
+        default: full
+      asked:
+        description: "The outside data timer's tick (UTC); empty for a run started by hand"
+        default: ""
+      why:
+        description: "Why the timer started it (one line, for the log)"
+        default: ""
   push:
     branches: [main]
   workflow_run:               # a new week's kelp (kelp.yml) goes out as soon as it's built
@@ -79,6 +93,9 @@ jobs:
     # The switch for NASA's PACE water color (pipeline/pace.py, the spec's "NASA PACE water color: the data contract"): "0" is
     # off, and with it off the build is byte for byte what it was before PACE. "1" turns it on, only with Kyle's OK.
     env:
+      # The lane (pipeline/lanes.py): quick or hourly only when the outside data timer asked for it; full for every other run
+      SFC_LANE: ${{ github.event_name == 'workflow_dispatch' && (inputs.lane == 'quick' || inputs.lane == 'hourly') && inputs.lane || 'full' }}
+      SFC_ASKED: ${{ github.event_name == 'workflow_dispatch' && inputs.asked || '' }}
       SFC_PACE: "0"
       SFC_POLITE_HOLDS: "0"   # "1" lets fetch.py keep a once-a-day map while NOAA's listing shows nothing newer: fewer requests, a re-posted day up to 3/6/12 h later (README, "NOAA requests: the contract")
     outputs:
@@ -106,6 +123,7 @@ jobs:
       # Each feed's last good download and its status (pipeline/in) ride from run to run, so a feed that won't download
       # today falls back to its own last good copy instead of a different product (fetch.py). A new copy is saved every run.
       - name: Last good copies of the NOAA feeds
+        if: env.SFC_LANE != 'quick'   # (the quick lane's now.py keeps nothing between runs)
         uses: actions/cache@v5
         with:
           path: pipeline/in
@@ -115,7 +133,7 @@ jobs:
       # login reaches pace.py alone, as environment variables. It never fails the build: one log line, and the granules it has
       # already read (pipeline/in/pace, carried by the cache step above) stay in use.
       - name: NASA PACE water color (only when SFC_PACE is 1)
-        if: env.SFC_PACE == '1'
+        if: env.SFC_PACE == '1' && env.SFC_LANE == 'full'
         working-directory: pipeline
         env:
           EARTHDATA_USERNAME: ${{ secrets.EARTHDATA_USERNAME }}
@@ -123,7 +141,18 @@ jobs:
         run: |
           pip install --quiet h5py==3.16.0 || echo "::warning::h5py didn't install, so PACE keeps its last good copy"
           timeout 300 python3 pace.py || echo "::warning::No new PACE water color this run"
+      # The outside data timer's quick and hourly lanes rebuild part of the data: the rest goes out exactly as the live site has it.
+      # A file that can't be had whole stops the run here, so nothing is published and the live site keeps what it has.
+      - name: What this lane doesn't rebuild, from the live site
+        if: env.SFC_LANE != 'full'
+        working-directory: pipeline
+        env:
+          WHY: ${{ inputs.why }}
+        run: |
+          echo "Lane: $SFC_LANE (the outside data timer's tick $SFC_ASKED: $WHY)"
+          python3 lanes.py carry
       - name: Build the water data
+        if: env.SFC_LANE == 'full'
         working-directory: pipeline
         run: |
           set +e
@@ -145,6 +174,7 @@ jobs:
           if [ $status -ne 0 ]; then touch build_failed; fi   # read by the Heads up step below
           exit 0
       - name: Surface currents, buoy readings, the wind map, live bait, the landings' fish counts, Baja and hurricanes
+        if: env.SFC_LANE != 'quick'
         working-directory: pipeline
         run: |
           timeout 420 python3 currents.py || echo "::warning::No current data this run"
@@ -155,19 +185,31 @@ jobs:
           timeout 900 python3 forecast_currents.py || echo "::warning::No current forecast this run"   # after wind.py: the outer waters use its wind forecast
           timeout 120 python3 bait.py || echo "::warning::No bait report this run"
           timeout 180 python3 landings.py || echo "::warning::No landing fish counts this run"
-          timeout 420 python3 baja.py || echo "::warning::No Baja data this run"   # after currents.py: it scores the Navy model against this run's radar (its own limits: 150 + 200 s)
+          if [ "$SFC_LANE" = full ]; then timeout 420 python3 baja.py || echo "::warning::No Baja data this run"; fi   # after currents.py: it scores the Navy model against this run's radar (its own limits: 150 + 200 s). Baja's map and model are daily: full runs only
           timeout 150 python3 storms.py || echo "::warning::No hurricane check this run"
           python3 polite.py --end || echo "::warning::No NOAA request count this run"   # the count per host and per script; a warning over a host's budget (nothing is skipped)
+      - name: Buoy readings only (the outside data timer's quick lane)
+        if: env.SFC_LANE == 'quick'
+        working-directory: pipeline
+        run: |
+          timeout 420 python3 now.py || echo "::warning::No buoy readings this run"
+          python3 polite.py --end || echo "::warning::No NOAA request count this run"
       - name: Publish gate (sanity checks; keeps the last good data if anything looks wrong)
         working-directory: pipeline
         run: python3 check.py
       # After the gate, so the lines survive when the gate swaps in the live chart: which layers are last good copies, any
       # dataset NOAA has stopped listing, and "couldn't be built" when the chart on the site is not from this run.
       - name: Heads up lines for the app
+        if: env.SFC_LANE == 'full'   # (quick and hourly runs keep the chart's own lines and time, with the chart)
         working-directory: pipeline
         run: |
           if [ -f build_failed ] || [ -f gate_kept_app ]; then flag=--failed; else flag=; fi
           python3 heads.py $flag || echo "::warning::Couldn't write the heads-up lines"
+      # data/stamps.json: what the outside data timer reads to decide what is due (when each lane last ran, the satellite days the
+      # chart was built from, the newest time in each data file). Every lane writes it; it never fails the run.
+      - name: The stamp file for the outside data timer
+        working-directory: pipeline
+        run: python3 lanes.py stamp || echo "::warning::No stamp file this run"
       # v0.24.0: the accuracy log's scores (accuracy.yml keeps the log on its own branch, accuracy-log) go out with the data for
       # ⚙️ › How accurate is SCB?  None yet, or an unreadable copy: the file is left out and the app says the log isn't available.
       - name: The accuracy log's scores

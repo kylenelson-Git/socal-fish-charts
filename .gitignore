@@ -28,6 +28,8 @@ web/data/wind.json
 web/data/accuracy.json
 web/data/bait.json
 web/data/landings.json
+# the outside data timer's stamp (pipeline/lanes.py): written by every build, published, not committed
+web/data/stamps.json
 
 # DEM download cache for make_base.py
 pipeline/dem_*.npy
