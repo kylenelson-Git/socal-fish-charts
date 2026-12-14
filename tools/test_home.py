@@ -279,7 +279,7 @@ async def main():
         pb = await pg.evaluate("({ in: document.querySelector('#planBox').parentElement.id, trip: !!document.querySelector('#p-trip, [data-tab=trip]') })")
         check("home_switched_off_keeps_todays_own_order", kept == {"first": "boatBox", "jump": False} and pb == {"in": "p-today", "trip": False}, {"kept": kept, "pb": pb})
         root = await pg.evaluate("getComputedStyle(document.documentElement).backgroundColor")
-        check("home_switched_off_the_root_is_the_panels_color_as_before", root == "rgb(255, 255, 255)", root)
+        check("home_switched_off_the_root_is_the_panels_color_as_before", root == "rgb(250, 246, 238)", root)   # (the printmaker Day panel, Dec 13; was white)
         check("home_switched_off_is_the_app_as_before", not s["home"] and not s["picker"] and s["tabs"] == ["layers", "today", "spots", "marks", "log", "groups"] and s["sheetShown"] and off == {"disabled": True, "label": "Saltwater Dashboard", "layers": False, "homeon": False}, {"s": s, "off": off})
         check("no_page_errors_switches", not errs, errs)
         await ctx.close()
@@ -554,7 +554,7 @@ async def main():
             await pg.click('#setClose'); await pg.wait_for_timeout(300); b2 = await pg.evaluate("document.querySelector('#setCard').hidden")
             await pg.click('.tabs [data-tab="today"]'); await pg.wait_for_timeout(400); s2 = await st(pg)
             await pg.evaluate("dispatchEvent(new PopStateEvent('popstate', { state: { sfc: 'home', d: 0 } })); dispatchEvent(new HashChangeEvent('hashchange', { newURL: location.href }))"); await pg.wait_for_timeout(300); s3 = await st(pg)   # Home's listeners are gone
-            check(name, not r["home"] and not r["ports"] and not r["homeon"] and r["sec"] is None and r["inert"] == [] and r["brand"] == [True, "Saltwater Dashboard"] and r["hook"] is None and r["covered"] == [] and r["root"] == "rgb(255, 255, 255)" and r["planIn"] == "p-today" and not r["trip"]
+            check(name, not r["home"] and not r["ports"] and not r["homeon"] and r["sec"] is None and r["inert"] == [] and r["brand"] == [True, "Saltwater Dashboard"] and r["hook"] is None and r["covered"] == [] and r["root"] == "rgb(250, 246, 238)" and r["planIn"] == "p-today" and not r["trip"]
                   and "layers" in s["tabs"] and "today" in s["tabs"] and a and b2 and s2["panel"] == ["p-today"] and s2["sheet"] != "closed" and not s3["home"], {"r": r, "s": s, "settings": [a, b2], "s2": s2, "s3": s3})
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", extra=FAILS)
         await pg.evaluate("window.__fail = 'pushState'"); await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(500)

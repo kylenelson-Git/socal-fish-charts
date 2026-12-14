@@ -97,7 +97,7 @@ COLORS = """(sel => { const out = []; const add = (el, p, c) => { for (const m o
 # the chrome over the map, and the badges on it that take the look (a catch count, a buoy, a distance, a group's mark): hidden, so what is
 # compared is the map's own colors and nothing else
 HIDE_UI = ("#top, #modes, #tools, #legend, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hbar, #hud, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
-           ".leaflet-control-container, .landicon .lml, .buoytag, .stk, .cwm span, .wxm, .leg")
+           ".leaflet-control-container, #curPick, .landicon .lml, .buoytag, .stk, .cwm span, .wxm, .leg")
 
 async def main():
     async with async_playwright() as p:
@@ -129,8 +129,10 @@ async def main():
         norm = lambda t: re.sub(r"\s+", " ", t).strip()
         check("night_vision_tokens_are_exactly_v0_34_0s", len(nv) == 1 and norm(nv[0]) == norm(NV_V034), [norm(x) for x in nv])
         # every selector that reaches Night vision (leaving out the ones that exclude it, :not([data-sd="nv"])): v0.34.0 had 11, all its own
+        # (v0.35.0, Kyle 5:38 PM Dec 13, "Go with B": Night vision's map rules are one block of their own at the end, after NVMAP; before it, v0.34.0's 11)
+        NVMAP = "Night vision on the map (v0.35.0"
         nvrules = []
-        for m in re.finditer(r"([^{}]+)\{", re.sub(r"/\*.*?\*/", "", css, flags=re.S)):
+        for m in re.finditer(r"([^{}]+)\{", re.sub(r"/\*.*?\*/", "", css[:css.index(NVMAP)] if NVMAP in css else "", flags=re.S)):
             for sel in m.group(1).split(','):
                 if '[data-sd="nv"]' in re.sub(r":not\([^()]*(\([^()]*\))?[^()]*\)", "", sel): nvrules.append(sel.strip())
         check("no_new_rule_reaches_night_vision_its_11_selectors_are_v0_34_0s", len(nvrules) == 11 and all(r.startswith('html[data-sd="nv"]') for r in nvrules), [len(nvrules), nvrules])
@@ -252,6 +254,25 @@ async def main():
                   and mode[0] == view["mode"], {"sd": sdv, "steady": steady, "mode": mode, **px})
             say(f"MAP PIXELS {sd} {vw}: sha256 {hashlib.sha256(on).hexdigest()[:16]} ({px['colors']} colors sampled)")
             check(f"no_page_errors_map_{sd}_{vw}", not errs, errs); await ctx.close()
+        # ---- 7. Night vision (Kyle, 5:38 PM Dec 13: "Go with B"): the map keeps its real colors with Night's own dimming, so its pixels
+        # are Night's: Temps, Bottom and Water color, with the chrome and the look's badges hidden in both
+        for vw, view in VIEWS.items():
+            shots = {}
+            for sd, st in (("night", PICKS["night"]), ("nv", {"screen": "night", "nightRed": True})):
+                ctx, pg, errs = await page({**st, **view}, wait=600)
+                await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(2500)
+                await pg.add_style_tag(content=HIDE_UI + " { visibility: hidden !important; }"); await pg.wait_for_timeout(600)
+                box = await pg.evaluate("(r => ({ x: r.left, y: r.top, width: r.width, height: r.height }))(document.querySelector('#map').getBoundingClientRect())")
+                shots[sd] = (await pg.screenshot(clip=box), await pg.evaluate("document.documentElement.dataset.sd"))
+                open(f"{OUT}/mappix-nvb-{vw}-{sd}.png", "wb").write(shots[sd][0])
+                check(f"no_page_errors_nvb_{vw}_{sd}", not errs, errs); await ctx.close()
+            ctx, pg, errs = await page(PICKS["night"], wait=300)
+            px = await pg.evaluate("""(async ([a, b]) => { const load = async s => { const i = new Image(); i.src = 'data:image/png;base64,' + s; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
+              const A = await load(a), B = await load(b); let off = 0, maxd = 0, blue = 0; for (let i = 0; i < A.length; i += 4) { const d = Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])); if (d > 2) off++; if (d > maxd) maxd = d; if (B[i + 2] > B[i] + 30) blue++; }
+              return { off, n: A.length / 4, maxd, blue }; })""", [base64.b64encode(shots["night"][0]).decode(), base64.b64encode(shots["nv"][0]).decode()])
+            check(f"nv: {vw}: the_map_keeps_its_real_colors_the_same_pixels_as_night_within_2_levels", shots["nv"][1] == "nv" and shots["night"][1] == "night" and px["off"] <= px["n"] * .002
+                  and (vw == "bottom" or px["blue"] > 1000), px)
+            await ctx.close()
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")
     if fails: say(f"FAILED: {fails}"); sys.exit(1)

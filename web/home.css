@@ -547,3 +547,27 @@ html[data-sd]:not([data-sd="nv"]) :is(#sheet, .card, #logForm, #fbForm) :is(inpu
 html[data-sd]:not([data-sd="nv"]) :is(.alertbox .al:not(.adv), .nokeep:not(.warn), .mparow.nt, .mxrow.storm) { background: var(--sd-warn-bg); color: var(--sd-danger-text); border-color: var(--sd-danger); }
 html[data-sd]:not([data-sd="nv"]) .alertbox .al:not(.adv) .fine { color: var(--sd-danger-text); }
 html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); color: var(--sd-danger-ink); border-color: var(--sd-danger); }
+
+/* ---------- Night vision on the map (v0.35.0, Kyle 5:38 PM Dec 13: "Go with B") ----------
+   The map keeps its real colors with Night's own dimming (#nightDim, app.css), and so does its color scale in the legend; the full-screen
+   red sheet (#nightRed) is gone. The frame over the map is red by the same filter as Home's boxes (#sdnv: blue 0, green an eighth of red),
+   so no blue or green light shows outside the map and its scale. The top bar and the strips are black. (With the styles off, no data-sd,
+   app.css's red sheet is as before.) Every Night vision rule after this line belongs to this block. */
+html[data-sd="nv"].red body > #nightRed { display: none; }   /* (.red: outranks app.css's .night.red #nightRed) */
+html[data-sd="nv"] #top { background: var(--pg-page); }
+html[data-sd="nv"] :is(#top, #modes, #tools, #curPick, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hud, #navbar, body > .card, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
+/* the legend: its panel and words red by their own colors; its color scale, swatches and current words keep the map's real colors */
+html[data-sd="nv"] #legend { background: var(--sd-panel); color: var(--sd-ink); border: 1px solid var(--sd-line); box-shadow: none; }
+html[data-sd="nv"] #legend :is(.lt, .ends, .ticks, .fine, .legtog, .lg) { color: var(--sd-ink2); }
+html[data-sd="nv"] #legend .lt b { color: var(--sd-ink); }
+html[data-sd="nv"] #legend.mini.hassc .lt::after { color: var(--sd-ink2); }   /* the folded legend's arrow (app.css gives it --sub, a blue gray) */
+html[data-sd="nv"] #legend a { color: var(--sd-link); }
+/* the map's panels' own checkboxes and radios, drawn like the pages' (above): a dark box with a red edge, filled with a check when on
+   (the phone's white box went bright red through the filter and looked on when it was off) */
+html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) :is(input[type=checkbox], input[type=radio]) { -webkit-appearance: none; appearance: none; position: relative; flex: none;
+  width: 22px; height: 22px; margin: 0; border: 2px solid var(--pg-ink-2); border-radius: 3px; background: var(--pg-panel); cursor: pointer; vertical-align: middle; }
+html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) input[type=radio] { border-radius: 50%; }
+html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) :is(input[type=checkbox], input[type=radio]):checked { background: var(--pg-accent); border-color: var(--pg-accent); }
+html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) input[type=checkbox]:checked::after { content: ''; position: absolute; left: 6px; top: 1px; width: 6px; height: 12px;
+  border: solid var(--pg-on-accent); border-width: 0 3px 3px 0; transform: rotate(45deg); }
+html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) input[type=radio]:checked::after { content: ''; position: absolute; left: 5px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--pg-on-accent); }

@@ -28,7 +28,7 @@ TOK = {   # the printmaker look (plans/gemini-theme/requirement.md, Dec 13): pag
     "sun": {"panel": "rgb(255, 255, 255)", "bar": "rgb(255, 255, 255)", "page": "rgb(255, 255, 255)", "ink": "rgb(10, 15, 18)", "danger": "rgb(179, 18, 31)", "warn": "rgb(138, 52, 22)", "theme": "#FFFFFF",
             "band": "rgb(10, 15, 18)", "top": "rgb(10, 15, 18)", "maptheme": "#0A0F12", "mpanel": "rgb(255, 255, 255)"},
     "nv": {"panel": "rgb(10, 2, 0)", "bar": "rgb(0, 0, 0)", "page": "rgb(0, 0, 0)", "ink": "rgb(255, 42, 0)", "danger": "rgb(255, 42, 0)", "warn": "rgb(224, 90, 0)", "theme": "#000000",
-           "band": "rgb(0, 0, 0)", "maptheme": "#000000"},
+           "band": "rgb(0, 0, 0)", "maptheme": "#000000", "top": "rgb(0, 0, 0)"},   # (top: v0.35.0, the strips black in Night vision)
 }
 PICKS = {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
 BANNED = [r"no[- ]?go\b", r"\bgo\b", r"\bsafe\b"]
@@ -80,6 +80,26 @@ NVPIX = """(async b64 => { const img = new Image(); img.src = 'data:image/png;ba
   const x = c.getContext('2d'); x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0, worst = null, maxR = 0;
   for (let i = 0; i < d.length; i += 4) { const r = d[i], g = d[i + 1], bl = d[i + 2]; if (r > maxR) maxR = r; if (bl > 3 || g > .42 * r + 4) { n++; if (!worst) worst = [r, g, bl, (i / 4) % c.width, Math.floor(i / 4 / c.width)]; } }
   return { bad: n, worst, maxR, total: d.length / 4 }; })"""
+# v0.35.0 (Kyle, 5:38 PM Dec 13, "Go with B"): in Night vision the map keeps its real colors (dimmed as in Night) and so does its color
+# scale; the rule (blue 0, green at most 0.42 x red) covers every pixel outside them. ZONES: where the map shows on the screen (its box,
+# when no Home or page covers it), the frame over it (each box inset by its rounded corner, so the map round a corner stays the map's),
+# and the scale's colors inside the legend. NVPIXMAP: NVPIX with the map's pixels and the scale's left out, and nothing else.
+# (Given the zones read just before and just after a screenshot taken while a panel moves, a pixel is the map's if either reading says so.)
+ZONES = """(() => { const vis = e => e && !e.closest('[hidden]') && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none' && e.getClientRects().length;
+  const box = e => { const r = e.getBoundingClientRect(), c = getComputedStyle(e), k = Math.max(parseFloat(c.borderTopLeftRadius) || 0, parseFloat(c.borderBottomRightRadius) || 0) * .3 + 2; return [r.left + k, r.top + k, r.right - k, r.bottom - k]; };
+  const covered = [...document.querySelectorAll('#home, #hpage, #hlog, #ports')].some(vis); const m = document.querySelector('#map');
+  const map = covered || !vis(m) ? null : (r => [r.left, r.top, r.right, r.bottom])(m.getBoundingClientRect());
+  const frames = [...document.querySelectorAll('#top, #modes, #tools button, #curPick button, #legend, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hud, #navbar, body > .card, #logForm, #fbForm, .leaflet-control-container .leaflet-control')].filter(vis).map(box);
+  const scale = [...document.querySelectorAll('#legend .bar, #legend .lg i, #legend .lg.cur b[class*=w]')].filter(vis).map(e => (r => [r.left - 1, r.top - 1, r.right + 1, r.bottom + 1])(e.getBoundingClientRect()));
+  return { map, frames, scale, w: innerWidth }; })()"""
+NVPIXMAP = """(async ([b64, zs]) => { const Z = Array.isArray(zs) ? zs : [zs], z = Z[0]; const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data, k = img.width / z.w; let n = 0, worst = null, maxR = 0, skipped = 0, framed = 0;
+  const inn = (R, px, py) => px >= R[0] && px < R[2] && py >= R[1] && py < R[3];
+  for (let i = 0; i < d.length; i += 4) { const p = i / 4, px = (p % c.width) / k, py = Math.floor(p / c.width) / k;
+    if (Z.some(z => z.scale.some(R => inn(R, px, py)) || (z.map && inn(z.map, px, py) && !z.frames.some(R => inn(R, px, py))))) { skipped++; continue; }
+    if (Z.some(z => z.map && inn(z.map, px, py))) framed++;
+    const r = d[i], g = d[i + 1], bl = d[i + 2]; if (r > maxR) maxR = r; if (bl > 3 || g > .42 * r + 4) { n++; if (!worst) worst = [r, g, bl, Math.round(px), Math.round(py)]; } }
+  return { bad: n, worst, maxR, total: d.length / 4, skipped, framed }; })"""
 CANVAS = """(() => { const c = document.querySelector('#homePic'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let bad = 0, blue = 0, n = 0;
   const L = (r, g, b) => [r, g, b].map(v => { v = v / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0);
   for (let i = 0; i < d.length; i += 16) { n++; const r = d[i], g = d[i + 1], b = d[i + 2]; if (b > 0 || g > .42 * r + .5 || L(r, g, b) > .25) bad++; if (b > r + 30) blue++; }
@@ -281,7 +301,7 @@ async def main():
         await pg.screenshot(path=f"{OUT}/home-nv-picked.png")
         await tap(pg, '#mapTile', 600)
         mapAfter = await pg.evaluate("[document.documentElement.className, getComputedStyle(document.querySelector('#nightRed')).display, !!document.querySelector('#screenMode [data-screen=night].on'), document.querySelector('#lRed').checked]")
-        check("the_map_changed_too_night_and_red_at_night_with_settings_showing_it", "night" in mapAfter[0].split() and "red" in mapAfter[0].split() and mapAfter[1] == "block" and mapAfter[2] and mapAfter[3], {"before": mapBefore, "after": mapAfter})
+        check("the_map_changed_too_night_and_red_at_night_with_settings_showing_it_its_frame_red_not_a_red_sheet", "night" in mapAfter[0].split() and "red" in mapAfter[0].split() and mapAfter[1] == "none" and mapAfter[2] and mapAfter[3], {"before": mapBefore, "after": mapAfter})   # (v0.35.0: Kyle 5:38 PM Dec 13, "Go with B")
         await pg.screenshot(path=f"{OUT}/map-after-nv.png")
         # and the other way: Settings > Screen changes Home
         await pg.evaluate("document.querySelector('#screenMode [data-screen=sun]').click()"); await pg.wait_for_timeout(300)
@@ -347,7 +367,7 @@ async def main():
             mp = await pg.evaluate("[getComputedStyle(document.documentElement).backgroundColor, document.querySelector('meta[name=theme-color]').content, getComputedStyle(document.querySelector('#top')).backgroundColor]")
             # the theme color (the status bar) is the map's top bar's: indigo ink in the printmaker looks, black in Night vision as before; the strip under the map is no
             # longer the top bar's navy (Kyle, Dec 13: a navy band under the map): it is the style's page color (section 12 has every place)
-            check(f"{sd}: on_the_map_the_theme_color_is_the_maps_own_as_before_and_the_strip_under_it_the_styles_page_color", mp[0] == TOK[sd]["page"] and mp[1] == TOK[sd]["maptheme"] and (sd == "nv" or mp[2] == TOK[sd]["top"]), mp)
+            check(f"{sd}: on_the_map_the_theme_color_is_the_maps_own_as_before_and_the_strip_under_it_the_styles_page_color", mp[0] == TOK[sd]["page"] and mp[1] == TOK[sd]["maptheme"] and mp[2] == TOK[sd]["top"], mp)
             check(f"{sd}: the_picker_and_the_plan_and_trip_pages_take_the_style", pk == TOK[sd]["page"] and pl == [TOK[sd]["page"], TOK[sd]["bar"], TOK[sd]["theme"]], [pk, pl])
             low = unreadable(rows, sd)
             check(f"{sd}: every_text_is_4_5_to_1_large_type_3_to_1" if sd == "nv" else f"{sd}: body_text_is_7_to_1_rust_text_4_5_to_1_or_3_to_1_large_text_on_a_banner_4_5_to_1", rows and not low, low[:8])
@@ -392,13 +412,28 @@ async def main():
             await pg.evaluate("(() => { const c = document.querySelector('#crewCard'); c.innerHTML = '<p>test</p>'; c.hidden = false; })()"); await pg.wait_for_timeout(600)
             r = await pg.evaluate("[document.body.dataset.sec, getComputedStyle(document.querySelector('#nightRed')).display, document.querySelector('meta[name=theme-color]').content, document.querySelector('#home').hidden, !document.querySelector('#hpage') || document.querySelector('#hpage').hidden, getComputedStyle(document.querySelector('#crewCard')).filter]")
             if frm == "home":   # Home steps aside to Groups on the map: the map's overlay and theme color
-                check("nv: a_chat_card_opened_from_home_shows_on_the_map_with_its_red_overlay_and_theme_color", r[:5] == ["groups", "block", "#000000", True, True], r)
+                check("nv: a_chat_card_opened_from_home_shows_on_the_map_through_the_red_filter_with_the_maps_theme_color", r[:5] == ["groups", "none", "#000000", True, True] and "url" in r[5], r)   # (v0.35.0, B: no red sheet; the card is red by the filter)
             else:   # cards show over a page by design: the page stays, no overlay, and the card goes through the red filter
                 px = await pixels("card-over-plan")
                 check("nv: a_chat_card_opened_over_a_page_goes_through_the_red_filter_no_overlay_no_blue_or_green", r[0] == "plan" and r[1] == "none" and r[2] == "#000000" and "url" in r[5] and px["bad"] == 0, [r, px])
             await pg.evaluate("document.querySelector('#crewCard').hidden = true"); await pg.wait_for_timeout(300)
         await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(700)
-        check("nv: on_the_map_the_red_overlay_is_exactly_as_before", await pg.evaluate("getComputedStyle(document.querySelector('#nightRed')).display") == "block")
+        # v0.35.0 (Kyle, 5:38 PM Dec 13: "Go with B"): on the map no red sheet; the map dimmed exactly as in Night; the frame red by the filter;
+        # the strips black; every pixel outside the map and its color scale red and amber only
+        await pg.evaluate("sfcT.S.mode = 'temps'; sfcT.S.ov = 'temp'; sfcT.S.breaks = true; sfcT.S.cur = 'now'; sfcT.home.go('map')"); await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(1500)
+        mp = await pg.evaluate("""[getComputedStyle(document.querySelector('#nightRed')).display, +getComputedStyle(document.querySelector('#nightDim')).opacity, getComputedStyle(document.querySelector('#top')).backgroundColor,
+          getComputedStyle(document.documentElement).backgroundColor, ['#top', '#modes', '#tools', '#legend', '#sheet'].map(s => getComputedStyle(document.querySelector(s)).filter)]""")
+        check("nv: on_the_map_no_red_sheet_the_map_dimmed_as_in_night_the_top_bar_and_the_strip_black", mp[0] == "none" and abs(mp[1] - .45) < .01 and mp[2] == "rgb(0, 0, 0)" and mp[3] == "rgb(0, 0, 0)"
+              and all("url" in f for f in mp[4][:3] + mp[4][4:]), mp)
+        cp = await pg.evaluate("(e => [!e.hidden && e.getClientRects().length > 0, getComputedStyle(e).filter])(document.querySelector('#curPick'))")
+        check("nv: the_current_arrows_time_button_floating_on_the_map_is_red_by_the_filter", cp[0] and "url" in cp[1], cp)   # (a floating button: frame, not map)
+        z = await pg.evaluate(ZONES); px = await pg.evaluate(NVPIXMAP, [b64(await pg.screenshot(path=f"{OUT}/nvpix-map-temps.png")), z])
+        check("nv: on_the_map_every_pixel_outside_the_map_and_its_scale_is_red_or_amber_only", z["map"] and len(z["frames"]) >= 5 and px["bad"] == 0 and px["framed"] > 20000, [px, len(z["frames"])])
+        for vw, js in (("water_color", "sfcT.S.mode = 'temps'; sfcT.S.ov = 'chl'"), ("bottom", "sfcT.S.mode = 'gray'")):   # and the other two views, their legends too
+            await pg.evaluate(js + "; sfcT.home.go('map')"); md = await pg.evaluate("sfcT.S.mode")
+            await pg.evaluate(f"document.querySelector('#modes [data-mode={md}]').click()"); await pg.wait_for_timeout(1500)
+            z = await pg.evaluate(ZONES); px = await pg.evaluate(NVPIXMAP, [b64(await pg.screenshot(path=f"{OUT}/nvpix-map-{vw}.png")), z])
+            check(f"nv: {vw}: on_the_map_every_pixel_outside_the_map_and_its_scale_is_red_or_amber_only", z["map"] and len(z["frames"]) >= 5 and px["bad"] == 0 and px["framed"] > 20000, [px, len(z["frames"])])
         check("no_page_errors_nv", not errs, errs); await ctx.close()
 
         # ---- 7. the picture stays truthful: the data colors and the °F scale in Day, Bright sun and Night
@@ -525,10 +560,12 @@ async def main():
                     await pg.click(f'.hlogtabs [data-lt={lt}]')
                     for ms in (0, 40, 120, 300, 700):
                         await pg.wait_for_timeout(ms - (shots[-1][0] if shots else 0) if shots else 0)
-                        shots.append((ms, await pg.evaluate(NVPIX, b64(await pg.screenshot(path=f"{OUT}/nvpix-{lt}-{ms}.png"))),
-                                      await pg.evaluate("[getComputedStyle(document.querySelector('#nightRed')).display, document.querySelector('#hlog').hidden, document.querySelector('#sheet').dataset.state, getComputedStyle(document.documentElement).backgroundColor]")))
-                    check(f"nv: log_book_{lt}_opens_the_old_panel_under_the_red_overlay_every_frame_no_flash_and_the_strip_black",
-                          all(s[1]["bad"] == 0 for s in shots) and shots[-1][2][:3] == ["block", True, "full"] and shots[-1][2][3] == TOK["nv"]["page"], [(s[0], s[1]["bad"], s[1]["worst"], s[2]) for s in shots])
+                        z0 = await pg.evaluate(ZONES); shot = await pg.screenshot(path=f"{OUT}/nvpix-{lt}-{ms}.png"); zz = [z0, await pg.evaluate(ZONES)]   # (the panel may move during the shot)
+                        shots.append((ms, await pg.evaluate(NVPIXMAP, [b64(shot), zz]),
+                                      await pg.evaluate("[getComputedStyle(document.querySelector('#nightRed')).display, document.querySelector('#hlog').hidden, document.querySelector('#sheet').dataset.state, getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.querySelector('#sheet')).filter]")))
+                    # (v0.35.0, Kyle 5:38 PM Dec 13, "Go with B": the panel is red by the filter, not under a red sheet; the strip of map above it keeps its colors)
+                    check(f"nv: log_book_{lt}_opens_the_old_panel_red_by_the_filter_every_frame_no_flash_and_the_strip_black",
+                          all(s[1]["bad"] == 0 for s in shots) and shots[-1][2][:3] == ["none", True, "full"] and "url" in shots[-1][2][4] and shots[-1][2][3] == TOK["nv"]["page"], [(s[0], s[1]["bad"], s[1]["worst"], s[2]) for s in shots])
                 # back to the page: the overlay goes, the page is red by its own colors
                 await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#hbar [data-bar=log]', 900)
                 px = await pg.evaluate(NVPIX, b64(await pg.screenshot()))
