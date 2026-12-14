@@ -144,7 +144,7 @@ async def run():
         await pg.evaluate("document.querySelector('#bkClose').click()")
         await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#p-layers [data-set]').scrollIntoView()"); await pg.click("#p-layers [data-set]"); await pg.wait_for_timeout(400)
         check("layers_button_opens_settings", await pg.evaluate("!document.querySelector('#setCard').hidden"), "")
-        await pg.click("#btnSet"); await pg.wait_for_timeout(200)
+        await pg.click("#setClose" if await pg.evaluate("!!document.querySelector('#hset:not([hidden])')") else "#btnSet"); await pg.wait_for_timeout(200)   # (Dec 14: Settings as a page covers the map and its gear; its Back closes it)
         check("gear_closes_too", await pg.evaluate("document.querySelector('#setCard').hidden && document.querySelector('#btnSet').getAttribute('aria-expanded') === 'false'"), "")
         check("no_errors_settings", not errs, errs[:3]); await ctx.close()
 
