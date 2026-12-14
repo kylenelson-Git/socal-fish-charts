@@ -55,6 +55,8 @@ files = sorted(f for f in os.listdir(os.path.join(WEB, 'icons/ui')) if f.endswit
 used = set(re.findall(r"icons/ui/([a-z0-9-]+\.webp)", css))
 check("every_icon_file_the_css_asks_for_exists", used and all(os.path.isfile(os.path.join(WEB, 'icons/ui', f)) for f in used), sorted(f for f in used if not os.path.isfile(os.path.join(WEB, 'icons/ui', f))))
 check("every_file_in_icons_ui_is_used", files and set(files) <= used, sorted(set(files) - used))
+swtxt = open(os.path.join(WEB, 'sw.js'), encoding='utf-8').read()
+check("every_icon_in_icons_ui_is_kept_offline_by_the_service_worker", files and all(f"'icons/ui/{f}'" in swtxt for f in files), sorted(f for f in files if f"'icons/ui/{f}'" not in swtxt))
 tool = open(os.path.join(ROOT, 'tools/make_ui_icons.py'), encoding='utf8').read()
 tnames = set(re.findall(r"'([a-z]+)':\s*'(?:fish:)?[a-z0-9-]+\.png'", tool[tool.index('ICONS = {'):tool.index('}', tool.index('ICONS = {'))]))
 check("the_tool_and_the_css_name_the_same_icons", tnames and tnames <= set(asked.values()) and {v for v in asked.values() if v != 'rod'} <= tnames, [sorted(tnames ^ set(asked.values()))])
