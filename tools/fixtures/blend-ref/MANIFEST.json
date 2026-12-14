@@ -1,0 +1,14 @@
+{
+ "about": "The seven pipeline scripts the blend fallback (SFC_BLEND_FALLBACK) changes, as they were before it: tools/test_blend_fallback.py section 4 runs them beside this branch's with the switch off and expects the same chart. Vendored so the check runs in CI's one-commit checkout. When main changes one of these scripts for another reason, refresh all seven from the new base: for f in fetch.py big_model.py big_export.py b_text.py make_app_data.py check.py heads.py; do git show BASE:pipeline/$f > tools/fixtures/blend-ref/$f; done, then update from and the hashes.",
+ "from": "f4468cc",
+ "base": "origin/main d3999cf (v0.34.0) plus branch wind-safety",
+ "files": {
+  "fetch.py": "2784e01d01b88bea8a1a5a5cc3d0562aa7f0e1bba55f6f22e3d0ae49ee27aff1",
+  "big_model.py": "25c63b812c6a4aaa1a5c19fb0088029ae1e227d5beaa980b4a614596c5e2061a",
+  "big_export.py": "939214fd07911b0d2e3fd2ef6be3635ce63fe50e1e4706c36d9094e90367e98f",
+  "b_text.py": "1d3e57c7e0d647138d9328adffa41e688a6fe67a7c56b0e47195119f6a7bf44f",
+  "make_app_data.py": "cc9feb25643e689d6f8a01e64676872c8fa5ccac49dc1ec2ea5cc4ffe7370ac1",
+  "check.py": "dbb6abd7af49a3c90decebae66e48b2964ef023d3ba7b7a0daf9dc8e9cf6f70b",
+  "heads.py": "53fe2b6c1e5b39f67bab7002def4d4c412e1926e121a01cbe52e6f575493f5cc"
+ }
+}

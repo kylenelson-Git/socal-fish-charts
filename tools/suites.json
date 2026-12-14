@@ -48,6 +48,8 @@
     "test_logbook.py",
     "test_plan_words.py",
     "test_friends.py",
+    "test_blend_fallback.py",
+    "test_blend_fallback_app.py",
     "test_styles.py",
     "test_release.py",
     "test_fish_art.py",
@@ -121,7 +123,8 @@
   "test_views.py": "none",
   "test_outage.py": "none",
   "rock_test.py": "none",
-  "upwelling_test.py": "none"
+  "upwelling_test.py": "none",
+  "test_blend_fallback.py": "none"
  },
- "timeouts": {}
+ "timeouts": {"test_blend_fallback.py": 600}
 }
