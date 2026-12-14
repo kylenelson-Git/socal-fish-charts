@@ -549,7 +549,7 @@ html[data-sd]:not([data-sd="nv"]) .alertbox .al:not(.adv) .fine { color: var(--s
 html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); color: var(--sd-danger-ink); border-color: var(--sd-danger); }
 
 /* ---------- Night vision on the map (v0.35.0, Kyle 5:38 PM Dec 13: "Go with B") ----------
-   The map keeps its real colors (with Night's dimming at first; since Kyle's 10:04 PM "1. Yes" no look dims the map), and so does its color scale in the legend; the full-screen
+   The map keeps its real colors (with Night's dimming at first; Kyle's 10:04 PM "1. Yes" took the dimming from Night only; Night vision keeps it), and so does its color scale in the legend; the full-screen
    red sheet (#nightRed) is gone. The frame over the map is red by the same filter as Home's boxes (#sdnv: blue 0, green an eighth of red),
    so no blue or green light shows outside the map and its scale. The top bar and the strips are black. (With the styles off, no data-sd,
    app.css's red sheet is as before.) Every Night vision rule after this line belongs to this block. */

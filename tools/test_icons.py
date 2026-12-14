@@ -255,10 +255,10 @@ async def main():
                 check(f"{vw}: {other}_shows_the_same_map_pixels_as_day_within_2_levels", px["off"] <= px["n"] * .002 and px["colors"] > 50, px)
             check(f"{vw}: no_dimming_sheet_and_no_filter_on_the_map_in_day_night_and_bright_sun", all(h[1] == 0 and not h[2] for h in how.values()) and [h[0] for h in how.values()] == ["day", "night", "sun"], how)
             await ctx.close()
-        # Night vision: the map not dimmed either (it matches Night's map, test_printmaker.py)
+        # Night vision: the map keeps B's dimming (Kyle, 5:38 PM Dec 13); the 10:04 PM decision was Night and Bright sun only
         ctx, pg, errs = await page(LOOKS["nv"]); await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(1200)
         nv = await pg.evaluate("[document.documentElement.dataset.sd, (d => d ? +getComputedStyle(d).opacity : 0)(document.querySelector('#nightDim'))]")
-        check("nv: the_map_is_not_dimmed", nv == ["nv", 0], nv)
+        check("nv: the_map_keeps_its_dimming_045_as_b_chose", nv[0] == "nv" and abs(nv[1] - .45) < .01, nv)   # (B, 5:38 PM; only Night and Bright sun lost theirs at 10:04 PM)
         await ctx.close()
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")
