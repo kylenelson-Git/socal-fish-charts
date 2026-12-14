@@ -146,10 +146,15 @@ def check_bait(d, live=False):
     return bad
 
 
+LANDINGS_MAX = 250_000   # bytes, landings.json as published (Dec 11, 2026: 9.7 KB for 3 days)
+
+
 def check_landings(d, live=False):
     bad, t = [], d.get("trips") or []
     if not t: bad.append("no trips")
     if len(t) > 1500: bad.append(f"{len(t)} trips")
+    size = len(json.dumps(d, separators=(",", ":")))   # v0.36: 7 report days a site (was 3); a busy summer week is well under this
+    if size > LANDINGS_MAX: bad.append(f"{size} bytes (the limit is {LANDINGS_MAX})")
     for p in d.get("ports") or []:
         if not (32 < p.get("lat", 0) < 35 and -120.5 < p.get("lon", 0) < -117): bad.append(f"{p.get('n')} position")
     for l in d.get("landings") or []:   # links only back to the two source sites

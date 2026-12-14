@@ -24,7 +24,8 @@ GRIDS = [  # name, ERDDAP dataset, NDBC dataset, hours, lat range, lon range
     ("2 km", "ucsdHfrW2", "hfradar_uswc_2km", 25, (32.40, 33.62), (-118.70, -117.05)),   # (north of it, v0.18's wider chart has the 6 km grid)
     ("6 km", "ucsdHfrW6", "hfradar_uswc_6km", 25, (30.30, 34.50), (-120.60, -115.80)),   # the whole chart, Mexico included
 ]
-UPHILL = 330          # degrees true: "uphill" = up the coast toward Los Angeles; "downhill" = toward Mexico
+# v0.36: "uphill" (up the coast toward Point Conception) and "downhill" follow the mainland coast directly inshore of each cell: coastdir.py
+import coastdir  # noqa: E402
 OUT = "../web/data/currents.json"
 UA = {"User-Agent": "SoCalFishCharts/0.6 (github.com/kylenelson-Git/socal-fish-charts)"}
 LABEL = {"coastwatch.pfeg.noaa.gov": "NOAA CoastWatch ERDDAP", "upwell.pfeg.noaa.gov": "NOAA CoastWatch ERDDAP", "dods.ndbc.noaa.gov": "NOAA NDBC THREDDS"}
@@ -199,7 +200,7 @@ def main():
             old["reused"] = True; grids.append(old)
             print(f"currents: {e}; kept the live {name} grid (newest hour {old.get('nowEnd')})")
     src = " and ".join(sorted({LABEL.get(h, h) for h in used})) or "the last good copy"
-    out = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "uphill": UPHILL,
+    out = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "uphill": 330, "coast": coastdir.published(),   # ("uphill": the old single bearing, kept one release for apps cached before v0.36)
            "source": f"NOAA/Scripps HF radar (IOOS HFRNet) via {src}", "grids": grids}
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     json.dump(out, open(OUT, "w"), separators=(",", ":"))

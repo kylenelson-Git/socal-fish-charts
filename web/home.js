@@ -24,7 +24,7 @@ window.sfcHomeStart = A => {
   'use strict';
   // what Home uses of app.js: its helpers and functions as they are, and its changing data through getters (A.S, A.SP, ...)
   const { $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
-    harborAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
+    harborAlert, harborWindAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, screenPick, screenChoice, screenTheme, sdPlan } = A;
   const convos = () => (A.talks ? A.talks() : A.crews);   // v0.30: the groups and accepted friends (a friend link still waiting isn't one; Friends off: groups only)
   const brand = $('#brandHome');
@@ -395,16 +395,37 @@ window.sfcHomeStart = A => {
     const o = nearestObs(harborPoint(), key, 25); if (!o) return null;
     const h = obsAgeH(o[tkey]); return h > 12 ? { stale: true } : { o, h };
   }
+  const DIRL = { N: 'north', NNE: 'north-northeast', NE: 'northeast', ENE: 'east-northeast', E: 'east', ESE: 'east-southeast', SE: 'southeast', SSE: 'south-southeast',
+    S: 'south', SSW: 'south-southwest', SW: 'southwest', WSW: 'west-southwest', W: 'west', WNW: 'west-northwest', NW: 'northwest', NNW: 'north-northwest' };
+  const dirLong = d => DIRL[d] || d;
+  // the saved forecast (Weather Service point forecast 3 nm off the harbor; in Mexico the wind map's copy) for this hour, unless it's over 12 hours old
+  function fcWind() {
+    const key = fcKey(), f = key ? store.get(key, null) : null, now = Date.now();
+    if (!f || !Array.isArray(f.wind) || !(now - (f.made || f.at || 0) < 12 * 36e5)) return null;
+    const at = ser => { for (const v of ser || []) if (now >= v[0] && now < v[0] + v[1]) return v[2]; return null; };
+    const kmh = at(f.wind); if (kmh == null || !Number.isFinite(+kmh)) return null;
+    return { kn: kmh / 1.852, dir: at(f.dir), grid: f.src === 'grid' };
+  }
   const why = r => (!A.NOW ? 'Didn’t load' : r && r.stale ? 'Over 12 h old' : 'None nearby');   // short: a cell is a quarter of a phone
   function lineCells() {
     const p = port(), hp = harborPoint(); if (!p || !hp) return null;
     const cells = [], words = [], none = (label, sub) => cells.push({ label, value: '—', sub, old: true });
-    const wd = A.NOW && young('windKn', 'windT');
+    // Wind: the nearest station; else (v0.36, Kyle Dec 13, 11:59 AM) the saved forecast for this hour, labeled; and when a warning or
+    // advisory for the inshore zone is in effect now, its own wind range leads and the reading moves to a second line
+    const wd = A.NOW && young('windKn', 'windT'); let w = null;
     if (wd && wd.o) {
       const kn = Math.round(wd.o.windKn), dir = fromDir(wd.o.windDir), old = wd.h > OLD_H;
-      cells.push({ label: 'Wind', value: kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`, sub: old ? ageWords(wd.h) : windWord(wd.o.windKn), old });
-      words.push(kn < 1 ? 'calm wind' : `${windWord(wd.o.windKn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${knots(kn)}`);
-    } else none('Wind', why(wd));
+      w = { value: kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`, sub: old ? ageWords(wd.h) : windWord(wd.o.windKn), old, two: `Station ${kn < 1 ? 'calm' : `${dir ? dir + ' ' : ''}${kn} KN`}`,
+        words: kn < 1 ? 'calm wind' : `${windWord(wd.o.windKn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${knots(kn)}` };
+    } else { const f = fcWind(); if (f) { const kn = Math.round(f.kn), dir = fromDir(f.dir), v = kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`;
+      w = { value: v, sub: f.grid ? 'Forecast, wind map' : 'Forecast', old: false, two: `Forecast ${kn < 1 ? 'calm' : v}`, words: kn < 1 ? 'forecast wind calm' : `forecast wind ${dir ? dirLong(dir) + ' ' : ''}${knots(kn)}` }; } }
+    let wa = null; try { wa = harborWindAlert ? harborWindAlert() : null; } catch (e) { wa = null; }
+    if (wa) {
+      cells.push({ label: 'Wind', value: `${wa.dir ? wa.dir + ' ' : ''}${wa.lo}–${wa.hi} KN`, gust: wa.gust ? `G${wa.gust}` : '', sub: wa.event, sub2: w ? w.two : '', old: false, warn: true });
+      words.push(`${wa.event.toLowerCase()}, ${wa.dir ? wa.dir.split('-').map(dirLong).join(' to ') + ' ' : ''}winds ${wa.lo} to ${wa.hi} knots${wa.gust ? `, gusts to ${wa.gust} knots` : ''}`);
+      if (w) words.push(w.words);
+    } else if (w) { cells.push({ label: 'Wind', value: w.value, sub: w.sub, old: w.old }); words.push(w.words); }
+    else none('Wind', why(wd));
     const wv = A.NOW && young('waveFt', 'waveT');
     if (wv && wv.o) {
       const old = wv.h > OLD_H;
@@ -424,7 +445,7 @@ window.sfcHomeStart = A => {
     } else none('Water', why(wt));
     const c = curAt(hp.lat, hp.lng), d = c ? curDesc(c) : null;
     if (d) {
-      const bound = d.word === 'Slack' ? 'Under 0.1 kn' : d.word === 'Cross-current' ? 'Across the coast' : d.along > 0 ? 'Northbound' : 'Southbound';
+      const bound = d.word === 'Slack' ? 'Under 0.1 kn' : `Toward ${d.comp}`;   // (v0.36: the way the water moves; north and south were wrong where the coast runs east-west)
       cells.push({ label: 'Current', value: d.word.toUpperCase(), sub: bound, old: false });
       words.push(`current ${d.word.toLowerCase()}`);
     } else none('Current', A.C || p.mx ? 'None here' : 'Didn’t load');
@@ -437,7 +458,7 @@ window.sfcHomeStart = A => {
     if (failed && !dataReady) { el.innerHTML = '<span class="hwait hfail">Couldn’t load today’s data. The map still works.</span>'; el.setAttribute('aria-label', ''); return; }
     if (!l) { el.innerHTML = `<span class="hwait">${dataReady ? (portSet() ? 'No harbor picked' : 'Pick your home port to see the wind, waves, water and current outside it.') : 'Loading today’s readings…'}</span>`; el.setAttribute('aria-label', ''); return; }
     el.setAttribute('aria-label', l.sentence);
-    el.innerHTML = l.cells.map(c => `<span class="hcell"><span class="hlab">${esc(c.label)}</span><b class="hval">${esc(c.value)}</b><span class="hsub${c.old ? ' old' : ''}">${esc(c.sub)}</span></span>`)
+    el.innerHTML = l.cells.map(c => `<span class="hcell${c.warn ? ' hwarnc' : ''}"><span class="hlab">${esc(c.label)}</span><b class="hval">${c.gust ? `<span class="hrange">${esc(c.value)}</span> <small class="hgust">${esc(c.gust)}</small>` : esc(c.value)}</b><span class="hsub${c.old ? ' old' : ''}">${esc(c.sub)}</span>${c.sub2 ? `<span class="hsub hsub2">${esc(c.sub2)}</span>` : ''}</span>`)
       .join('<span class="hrule" aria-hidden="true"></span>');
   }
 

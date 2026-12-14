@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.2';
+const VERSION = '0.36.3';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -783,7 +783,7 @@ const curDepthOn = () => S.curDepth > 0 && C && C.D && C.D.some(g => g.depthFt =
 function curAtDepth(lat, lon, ft, which = 'now') {
   const g = C && C.D && C.D.find(d => d.depthFt === ft); if (!g) return null;
   const dm = depth ? depth(lat, lon) : null; if (dm != null && dm * 3.28084 < ft * 1.1) return null;
-  const s = gridSample(g, which, lat, lon); return s ? { ...s, model: true } : null;
+  const s = gridSample(g, which, lat, lon); return s ? { ...s, model: true, lat, lon } : null;
 }
 const deepNote = () => { const g = curModel(), q = (g && g.qc) || {}, a = q.nAll >= 30 ? q.agreeAll : null, o = q.nNow >= 30 ? q.agreeNow : null;
   return 'Below the surface nothing measures the current day to day, so these are NOAA’s ocean model (WCOFS), not measurements.'
@@ -800,7 +800,7 @@ function gridSample(g, which, lat, lon) {   // bilinear, skipping empty cells
   return w >= .3 ? { u: su / w / 100, v: sv / w / 100, g: g.name } : null;
 }
 // the current here: the radar, else NOAA's model out past it (both data/currents.json), else in Baja the Navy model's drift
-function curAt(lat, lon, which = 'now', reach = 2) { return curAtC(lat, lon, which, reach) || bcAt(lat, lon); }
+function curAt(lat, lon, which = 'now', reach = 2) { const c = curAtC(lat, lon, which, reach) || bcAt(lat, lon); return c ? { ...c, lat, lon } : null; }   // (v0.36: where, for the words)
 function curAtC(lat, lon, which = 'now', reach = 2) {
   if (!C) return null;
   for (const g of C.G) {
@@ -819,13 +819,30 @@ function curAtC(lat, lon, which = 'now', reach = 2) {
   return null;
 }
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
-function curDesc(c) {
+// v0.36 (Kyle, Dec 13, 11:57 AM): uphill and downhill follow the mainland coast directly inshore of each point, toward Point Conception
+// being up: a bearing per 0.05-degree cell (pipeline/coastdir.py; published in currents.json as "coast", and this copy of the same grid
+// for when that hasn't loaded). Past the line's ends (west of Point Conception, south of 30.3 N): none, and the compass way only.
+const COAST0 = {"step":0.05,"lat0":30.3,"lon0":-120.6,"ny":85,"nx":97,"b":"////rq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgqqqqqqqqqqqqqqqqqqqqkJCQkJCQkIuLi6GipP///66urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKqqqqqqqqqqqqqqqqqqqqqQkJCQi4uZn6H///+urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKqqqqqqqqqqqqqqqqqqqqqqoZuSkJme////rq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6goKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKqqqqqqqqqqqqqqqqqqqqqnko6UlP///66urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6goKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCysrKysrKysrKysrKyAQGSjpT///+urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6goKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKAAAAAAAAAAAAADAwMFBQWQ////rq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6uoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoJ2dBQUFBQUFBQQEAQEBsf///6aurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6uoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgnZ2drKyurgKysrGxsbH///+mpqamrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6cnKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCdnZ2drKysrq+wsbGx////n5+fpqampq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6cnJygoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoJ2dnZ2dqKioqLCwsP///5+fn5+fpqampqaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urpycnJygoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCenZ2dnKGjpaenp6f///+fn5+fn5+fn6ampqampq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urpycnJycoKCgoKCgoKCgoKCgoKCgoKCgoKCgoJ6enZuboaOlpaWn////n5+fn5+fn5+fn6ampqampqaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6unJycnJycnKCgoKCgoKCgoKCgoKCgoKCgoKCfnJ6cm5uhoaWlpf///5+fn5+fn5+fn5+fn6ampqampqamrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6unJycnJycnKCgoKCgoKCgoKCgoKCgoKCgn5yanJybm6Gho6X///+fn5+fn5+fn5+fn5+fn5+mpqampqampq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6unJycnJycnKOjo6urq6urq6urq6urq6ugnZucm5uboaGh////n5+fn5+fn5+fn5+fn5+fn5+mpqampqampqaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6cnJycnJyco6Ojo6OjsrKysrKysrKzs7OdnJybm5uhof///6Ghn5+fn5+fn5+fn5+fn5+fn5+fpqampqampqampq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6cnJycnJyco6Ojo6OjogICAgICAQEBAQEBmpubm6H///+poaGhoZ+fn5+fn5+fn5+fn5+fn5+fpqampqampqampqaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urpycnJycnJylo6Ojo6OioqSpra+vr6+vr6+vr5ub////nampqaGhoaGfn5+fn5+fn5+fn5+fn5+fn6ampqampqampqamrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6uqJycnJycnJylo6Ojo6KipKWnrK+vr6+vr6+vr////52dnampqamhoaGhn5+fn5+fn5+fn5+fn5+fn6ampqampqampqampq6urq6urq6urq6urq6urq6urq6urq6urq6urq6uppycnJycnKWlpaOjo6Kio6Onp6yvr6+vr6////+dnZ2dqampqampoaGhoZ+fn5+fn5+fn5+fn5+fn6ampqampqampqampqaurq6urq6urq6urq6urq6urq6urq6urq6urq6onJycnJycpaWlpaOjoqKio6Onp6esr6+v////nZ2dnZ2cnKmpqampoaGhoZ+fn5+fn5+fn5+fn5+fn5+mpqampqampqampqampq6urq6urq6urq6urq6urq6urq6urq6urq6mnJycnJyjpaWmpaOioqKio6Onp6esrP///52dnZ2dnZ2cnKmpqampqaGhoaGfn5+fn5+fn5+fn5+fn5+mpqampqampqampqampisrrq6urq6urq6urq6urq6urq6urq6urqimnJycnJ+jpKampaOioqKio6Onp6f///+dnZ2dnZ2dnZycnJypqampqamhoaGhn5+fn5+fn5+fn5+fn5+fpqampqampqampqampqYrKysrrq6urq6urq6urq6urq6urq6uqKaenJyenp+jo6ampqKioqKio6On////lJ2dnZ2dnZ2dnJycnJypqampqampoaGhoZ+fn5+fn5+fn5+fn5+fpqampqampqampqampqamKysrKysrrq6urq6urq6urq6urq6upqOfnJ6en5+jpqampqKioqKio////5SdnZ2dnZ2dnZ2dnJycnJycqampqampqaGhoaGfn5+fn5+fn5+fn5+fpqampqampqampqampqamKysrKysrKysrrq6urq6urq6urq6qo5+dnp6fn5+jpqamoqKioqL///+UlJ2dnZ2dnZ2dnZ2cnJycnJycqampqampqaGhoaGfn5+fn5+fn5+fn5+fn6ampqampqampqampqampisrKysrKysrKysrr6+vr6+vsrKysp2enp6fn5+jpqamoqKi////lJSUnZ2dnZ2dnZ2dnZycnJycnJycnKmpqampqamhoaGhn5+fn5+fn5+fn5+fn6ampqampqampqampqampisrKysrKysrKysrK7Gxr7KysrKyERGenp+fn5+jpqamov///5SUlJ2dnZ2dnZ2dnZ2dnJycnJycnJycnKmpqampqampoaGhoZ+fn5+fn5+fn5+fn5+mpqampqampqampqampqIrKysrKysrKysrowEADhEREQ4ODg4ODrCfn5+jpqb///+UlJSUnZ2dnZ2dnZ2dnZ2dnJycnJycnJycnJypqampqampqaGhoaGfn5+fn5+fn5+fn5+mpqampqampqampqampp6eKysrKysrKysXEBEODg4OsLCwsLCwsLCwsLCw////lJSUlJSdnZ2dnZ2dnZ2dnZ2cnJycnJycnJycnJypqampqampqamhoaGfn5+fn5+fn5+fn5+mpqampqampqampqamnp6enSsrKysrFwICsLCwsLCwsLCwsLCwsLCwsP///5SUlJSUnZ2dnZ2dnZ2dnZ2dnZycnJycnJycnJycnJycqampqampqamhoaGhn5+fn5+fn5+fn5+fpqampqampqampqainp6dnp6enpugpKqqqqqqqqqqqqqqqqqqqqr///+UlJSUlJSdnZ2dnZ2dnZ2dnZ2dnaWcnJycnJycnJycnJycqampqampqampoaGhoZ+fn5+fn5+fn5+fpqampqampqampqaenp2dnp6bnKOkpKSqqqqqqqqqqqqqqqqq////lJSUlJSUlJ2dnZ2dnZ2dnZ2dnZ2dpaWlnJycnJycnJycnJycnKmpqampqampqaGhoaGfn5+fn5+fn5+fnaampqampqampqKenZudnZueo6OkpKSkqqqqqqqqqqqqqv///5SUlJSUlJSUnZ2dnZ2dnZ2dnZ2dnZ2lpaWlpZycnJycnJycnJycnKmpqampqampqamhoaGhn5+fn5+fn5+dnaampqampqampp6enJycm56jo6SkpKSkqqqqqqqqqqr///+UlJSUlJSUlJ2dnZ2dnZ2dnZ2dnZ2dnaWlpaWlpZycnJycnJycnJycnJypqampqampqamhoaGhn5+fn5+fn5+dnZ2pqampqamqnp2cnJyco6Ojo6SkpKSkpKqqqqqq////lJSUlJSUlJSUnZ2dnZ2dnZ2dnZ2dnZ2dnaWlpaWlpaWcnJycnJycnJycnJysqampqampqampoaGhoZ+fn5+fn52dnaurrbCwsKurnZycnJyjo6OjpKSkpKSkpKSqqv///5SUlJSUlJSUlJSdnZ2dnZ2dnZ2dnZ2dnZ2dpaWlpaWlpaWlnJycnJycnJycnJycrKmpqampqampqaGhoaGfn5+fn52dnaurra+vr6+vnJycnKOjo6OkpKSkpKSkpKT///+UlJSUlJSUlJSUnZ2dnZ2dnZ2dnZ2dnZ2dnZ2lpaWlpaWlpaWlpZycnJycnJycnJycrKysqampqampqamhoaGhn5+fnZ2coqapqamvr6+vnJyco6Ojo6OkpKSkpKSk////lJSUlJSUlJSUlJSdnZ2dnZ2dnZ2dnZ2dnZ2dnaWlpaWlpaWlpaWlpaWcnJycnJycnJycrKysrKmpqampqamnoaGhoZ+dnJ2hoaSkpKmpr6+cnJyjo6Ojo6SkpKSkJ////5SUlJSUlJSUlJSUlJ2dnZ2dnZ2dnZ2dnZ2dnZ2dnaWlpaWlpaWlpaWlpaWcnJycnJycnJycnKysrKysqampqampp6ahoaCcnZ6hoaGkpKSkqamcnKOjo6Ojo4cnJyf///+UlJSUlJSUlJSUlJSdnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dpaWlpaWlpaWlpaWlpaWlnJycnJycnJycnK6urKysrKmpqampqaenpJydnaGhoaGkpKSkpKSco6OjNzeHJycn////lJSUlJSUlJSUlJSUlJ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2lpaWlpaWlpaWlpaWlpaWlpZycnJycnJycnK6urq6srKyqqampqamnnJ2dnqGhoaGhpKSkpKQ3Nzc3hycnJ////5SUlJSUlJSUlJSUlJSUnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnYOlpaWlpaWlpaWlpaWlpaWlpaWcnJycnJycnK6urq6urqysq6qqqamdnZ2doaGhoaGhoTc3Nzc3N4cnJyf///+FlJSUlJSUlJSUlJSUlJSdnZ2dnZ2dnZ2dnZ2dnZ2dnZ2Dg6WlpaWlpaWlpaWlpaWlpaWlpaWlnJycnJycnJyvr6+vr66urquqqamdnZ2hoaGhoTc3Nzc3NzeHJycn////hZSUlJSUlJSUlJSUlJSUnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnYODs6WlpaWlpaWlpaWlpaWlpaWlpaWlnJycnJycnLGxsbGxsbGxsbGxqp2dnZ6hoT43Nzc3Nzc3hycnJ////4WFlJSUlJSUlJSUlJSUlJSdnZ2dnZ2dnZ2dnZ2dnZ2dnZ2Dg4ODs7Ozs7OlpaWlpaWlpaWlpaWlpaWlpZycnJycra2srKysrKysrKysrJ2dnT4+Pjc3Nzc3N4cnJyf///+FhZSUlJSUlJSUlJSUlJSUlJ2dnZ2dnZ2dnZ2dnZ2dnZ2dg4ODg4Ozs7Ozs7Ozs7Ozs6WlpaWlpaWlpaWlpaWcnJ5HTEysrKysrKysrKysrD4+Pj4+Nzc3NzeHJycn////hYWYlJSUlJSUlJSUlJSUlJSdnZ2dnZ2dnZ2dnZ2dnZ2dnZ2Dg4ODmpqzs7Ozs7Ozs7Ozs7Ozs7Ompqampqampqafnp5HR0ysrKysrKysrEU+Pj4+Pjc3Nzc3hycnJ////4WFhZiUlJSUlJSUlJSUlJSUlJ2dnZ2dnZ2dnZ2dnZ2dnZ2dg4ODg4Oampqzs7Ozs7Ozs7Ozs7Ozs7Ozs7Orq6urq5+enUdHR0dMrKysrKxFRUU+Pj4+Nzc3N4cnJyf///+FhYWYmJSUlJSUlJSUlJSUlJSPnZ2dnZ2dnZ2dnZ2dnZ2dnZ2Dg4ODmpqampqzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozsq6urp6enkdHR0dHTKxFRUVFRT4+Pj43NzeHJycn////hYWFoJiUlJSUlJSUlJSUlJSUlI+dnZ2dnZ2dnZ2dnZ2dnZ2dg4ODg4OampqampycAAAAAAAAAAAAAAAAAAAAAAAAAQEBAZ6dR0dHR0dHp0VFRUVFRT4+Nzc3hycnJ////4WFhYWgmJSUlJSUlJSUlJSUlJSPnZ2dnZ2dnZ2dnZ2dnZ2dnYODg4ODg5qampqanJyiogAAAAAAAAAAAAAAAAEBAQEBAQEBAQEBR0dHBQWwp0VFRUVFPj43N4cnJyT///+FhYWFoKCYlJSUlJSUlJSUlJSUlI+dnZ2dnZ2dnZ2dnZ2dnZ2dg4ODg4OampqampqcnKKioqOpqamqq62tra2wsLOzs7Ozs7Ozs7OzswUFBQUFsKdFRUU+PjeHJyQk////hYWFhYugmJiUlJSUlJSUlJSUlJSPj52dnZ2dnZ2dnZ2dnZ2dnYODg4ODg5qampqampycoqKioqOjqamqqqurrKyurq6urrOzs7Ozs7MFBQUFBQUFsLCnRUU3hyciff///4WFhYWLoKCYmJSUlJSUlJSUlJSUkY+PnZ2dnZ2dnZ2dnZ2dnZ2Dg4ODg4OXmpqampqcnJycoqKio6Ojqampqqqrq6ysrKysrq6urq4FBQUFBQUFBQUFBbCnpYciHX3///+FhYWFi4ugoJiYlJSUlJSUlJSUlJSPj4+dnZ2dnZ2dnZ2dnZ2dnYODg4ODl5eampqampycnJyioqKio6Okp6ioqKqqq6ysrKysrKysBQUFBQUFBQUFBQUFBQ8TZR19////hYWFhYuLoKCgmJSUlJSUlJSUlJSUj4+Pop2dnZ2dnZ2dnZ2dnZ2Dg4ODg4OXmpqampqanJycnaCioqKio6OlpqeoqKioqqusrKysrAUFBQUFBQUFBQUODg4REkwBAf///4WFhYWLi4ugoKCYlJSUlJSUlJSUlJGPj4+inZ2dnZ2dnZ2dnZ2dnYODg4ODl5eam5qampqcnJydn6CioqKio6WmpqanqKioqKqrrKyjo6MFBQUFDg4OpqaprKymTU3///+FhYWFi4uLoKCgoJiUlJSUlJSUlJSUj4+Pj6KinZ2dnZ2dnZ2dnZ2Dg4ODg5eXl5qbmpqampycnJ2eoKGioqKio6Wmpqamp6ioqKikoqOjo6Kjpqamqaenp6eopk1N////hYWFhYuLi4ugoKCYmJSUlJSUlJSUlJGPj4+IoqKdnZ2dnZ2dnZ2dhoODg4ODl5eXmpuampqanJycnZ6goaGioqKjo6ampqamp6elpaWioqOjo6OjpqamqamqqqqqTf///4WFhYWNi4uLoKCgoJiYlJSUlJSUlJSUj4+PiIiiop2dnZ2dnZ2dnZ2Dg4ODg5mXl5iam5uampqcnJydnZ+goaKioqOjo6ampqampaWlpaSio6OjoqOjpKanqamqqpL///+FhYWFhYuLi4ugoKCgmJiUlJSUlJSUlJGPj4+IiKKiop2dnZ2dnZ2dg4ODg4OZl5eXmJqbm5qampucnJ2dnqChoaKioqOjo6ampaWlpaWlpKKio6Ojo6OipKSlkpKS////hYWFhYWLi4uLi6CgoKCYlJSUlJSUlJSRj4+PiIiIoqKinZ2dnZ2dnYaDg4ODmZmXl5eYmpybm5qam5ycnZ2dn6ChoqKio6OjprGxq6WlpaWloqKjo6OjoqKjkpKSiP///4WFhYWEjYuLi4ugoKCgoJiUlJSUlJSUlJGPj4+IiKKioqKinZ2dnZ2dg4ODg4OZmZeXl5qanJubmpqbm5ydnZ2foKGioqKjo7GxsbGxsaulpaWkoqGjo6OimJSUkoj///+FhYWFhI2Li4uLi6CgoKCgmJSUlJSUlJSRj4+PiIiIoqKioqKdnZ2dnYaDg4ODnJmZl5eYmZycm5qampubnJ2dnZ6goaGioqKxsbGxsbGxsaurpaWioaKimpiYlY6L////hYWFhYSNi4uLi4ugoKCgoJiYlJSUlJSUlJGPj4iIiIiioqKiop2dnZ2Tg4ODg5ycmZeXl5iZnJycmpqam5ucnZ2dnZ+goaKxsbGxsbGxsbGxsbGrqKKhn5uZl5eOi////4WFhYWEjY2Li4uLi6CgoKCgmJiUlJSUlJSRj4+PiIiIiKuroqKiop2dnYaDg4WFnJyZl5eXl5ucnJyampqbm5ydnZ2dnqChs7Ozs7Ozs7Ozs7OzswEQoKCfnJeXl4v///+FhYWFhI2Ni4uLi4ugoKCgoKCYmJSUlJSUkZGPj4iIiIiHq6urq6KinZ2Tg4OFhZucnJiXl5eZm5ycnJqampubm52dnZ2ds7Ozs7Ozs7Ozs7MGBhUVc5SboKCdl5eL////hYWFhYSRjYuLi4uLh6CgoKCgoJiUlJSUlJSRj4+PiIiIh4erq6urq6uilYKAg46Tl5ycmJeXl5mcnJycmpqam5ubnZ2dnbOzs7Ozs7OzswYGFRV1eIONlpegoJeXl////4WFhYSEhY2Ni4uLi4eHoaCgoKCgmJSUlJSUkY+Pj4iIiIeHh66urq6urq+Af4CMkJaWm5yXl5eXmZycnJyampqbm5udnZ2zs7Ozs7MGBhUVdXV1eIODg42Wl56gl5f///+FhYWEhIWNjYuLi4uHh6GhoKCgoKCYlJSUlJGRj4+PiIiHh4eFqaywsLKxsX+AjJCTlpabnJeXl5eZnJycnJqampubm52zs7OzBgYVFXV1dXV1eHiDg4ODjZaWm6CX////hYWFhISFkY2Ni4uLi4eHoaGhoKCgoJiUlJSUkY+Pj4iIh4eGhYikp6mqrKysgIyMkJOWlpecl5eXl5mcnJycmpqam5ubswYGFRV1dXV1dXV4eHiDg4ODg42NlpaXnv///4WFhYSEhZGNjYuLi4uHh4WhoaGgoKCYmJSUlJGRj4+PiIeHgoWInqSlpqiqqoCMjJCQlpaWlpyXl5eXmZycnJyampqbmxUVdXV1dXV1dXV4eHiDg4ODg4ODjY2Wlpb///+FhYWEhIWRkY2Li4uLh4eFoaGhoaCgoJiYlJSSkZCPj4uHhIKFiJWcoKOjpqaojIyMkJCWlpaWnJeXl5ecnJycnJqampt1dXV1dXV1dXh4eHh4g4ODg4ODg4ONjZaW////hYWFhIWFipGNjYuLi4eHhYWboaGhoaCgmJWUk5GRj5CMh4SChYiOl5meo6OjpqaMjJCQk5aWlpaXl5eXl5ycnJycmpp1dXV1dXV1dXh4eHh4g4ODg4ODg4ODjY2Nlv///4WFhISFhYqRjY2Li4uHh4WFmJujoaGhoKCYlJOSkZCQjISEgoWIjpOXmZ6io6OjpoyMkJCWlpaWlpeXl5eXnJycnJqadXV1dXV1dXh4eHh4g4ODg4ODg4ODg4ONjZb///+FhYSEhYWKkZGNi4uLh4eFhZiYm5uko6GhnJeTk5KQkI+EhIWFiI6Ok5eXnKCjo6OjjJCQkJaWlpaWl5eXl5ecnJycmnV1dXV1eHh4eHh4eIODg4ODg4ODg4ODg42N////hYWEhIWFipGRjY2Li4eHhYWVmJibm6Oko6Kcl5OSkJCPhISFhYiOjpOXl5eZnqKjo6OMkJCTlpaWlpaXl5eXl5ycnJx1dXV1eHh4eHh4eIODg4ODg4ODg4ODg4ONjf///4WFhISFhYqKkZGNi4uHh4WFlZaYmZqbn6Ojo5yTk5KQj4+EhYWIjo6Ok5eXl5ecoKOjo5CQkJOWlpaWlpeXl5eXnJx1dXV4eHh4eHh4eIODg4ODg4ODg4ODg4ODg43///+FhYSEhYWKipGRjYuLiIeFhZKVlpiZmpygoaGjo5OSkI+PhIWFiI6OjpOTl5eXl5mgo6OjkJCQlpaWlpaWl5eXl5ecdXV4eHh4eHh4eIODg4ODg4ODg4ODg4ODg4OD////hYWEhIWFioqQkY2Ni4iHhYWLlZaXmJmZnaChoaGhk5KQj4WFhYiOjo6Tk5eXl5eXmZ6io6OQkJOWlpaWlpaXl5eXnHV4eHh4eHh4eHiDg4ODg4ODg4ODg4ODg4ODg////4WEhISFhYqKjZGRjYuKiIWFi5CVlpeYmZmgoKChoaGTkI+FhYWIjo6OjpOTl5eXl5eXnKCjkJCQk5aWlpaWlpeXl5d4eHh4eHh4eHiDg4ODg4ODg4ODg4ODg4ODg4P///+FhISEhYaIio2OkZCMioiFhYqPkZWWl5mZmaCgoKGhoZKPhYWFiI6Ojo6Tk5OXl5eXl5eZnqKQkJCWlpaWlpaWl5eXeHh4eHh4eHiDg4ODg4ODg4ODg4ODg4ODg4OD////h4SEhIWGiImNjo+QjIqIhYaKj4+VlZaXmZmZoKCgoKGhkIWFhYiOjo6OjpOTk5eXl5eXl5ecoJCQk5aWlpaWlpaXl3h4eHh4eHh4g4ODg4ODg4ODg4ODg4ODg4ODgw=="};
+let coastG = null;
+function upcoast(lat, lon) {   // degrees true up the coast here, or null
+  const src = C && C.coast && typeof C.coast.b === 'string' ? C.coast : COAST0;
+  if (!coastG || coastG.src !== src) { const raw = atob(src.b), a = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) a[i] = raw.charCodeAt(i); coastG = { src, a }; }
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const j = Math.round((lat - src.lat0) / src.step), i = Math.round((lon - src.lon0) / src.step);
+  if (j < 0 || i < 0 || j >= src.ny || i >= src.nx) return null; const v = coastG.a[j * src.nx + i]; return v === 255 || v == null ? null : v * 2;
+}
+// the words, the same cut-offs as the paid build: within 45 degrees of up the coast "uphill", of down "downhill"; 45 to 70 "slight";
+// past 70 "across the coast"; under 0.1 kn "slack". c.lat, c.lon (or lat, lon) say where; without a place, the old single bearing (330).
+function curDesc(c, lat, lon) {
   if (!c) return null;
-  const kn = Math.hypot(c.u, c.v) * 1.94384, dir = (Math.atan2(c.u, c.v) * 180 / Math.PI + 360) % 360;
-  const a = ((C && C.uphill) || 330) * Math.PI / 180, along = (c.u * Math.sin(a) + c.v * Math.cos(a)) * 1.94384;   // (down Baja's Pacific side the coast runs the same way)
-  let word = kn < .1 ? 'Slack' : Math.abs(along) < .1 ? 'Cross-current' : `${Math.abs(along) < .35 * kn ? 'Slight ' : ''}${along > 0 ? 'uphill' : 'downhill'}`;
-  word = word[0].toUpperCase() + word.slice(1);
-  return { kn, dir, along, word, comp: COMPASS[Math.round(dir / 22.5) % 16], model: !!c.model, baja: !!c.baja };
+  const kn = Math.hypot(c.u, c.v) * 1.94384, dir = (Math.atan2(c.u, c.v) * 180 / Math.PI + 360) % 360, comp = COMPASS[Math.round(dir / 22.5) % 16];
+  const la = lat ?? c.lat, lo = lon ?? c.lon, up = la != null && lo != null ? upcoast(la, lo) : 330;
+  let along = null, off = null, word;
+  if (up != null) { const a = up * Math.PI / 180; along = (c.u * Math.sin(a) + c.v * Math.cos(a)) * 1.94384; off = Math.abs(((dir - up) % 360 + 540) % 360 - 180); }
+  if (kn < .1) word = 'Slack';
+  else if (up == null) word = `Toward ${comp}`;
+  else word = off <= 45 ? 'Uphill' : off >= 135 ? 'Downhill' : off <= 70 ? 'Slight uphill' : off >= 110 ? 'Slight downhill' : 'Across the coast';
+  return { kn, dir, along, up, off, word, way: kn < .1 ? 'slack' : up == null ? 'none' : off <= 70 ? 'up' : off >= 110 ? 'down' : 'cross', comp, model: !!c.model, baja: !!c.baja };
 }
 const curModel = () => C && C.G.find(g => g.model);
 // Baja: the Navy model's drift at a place and time (frames every 6 hours from h0, each the 25-hour average around its hour, so
@@ -840,7 +857,7 @@ function bcAt(lat, lon, tMs = Date.now()) {
   const i = Math.min(Math.floor(x), BC.nx - 2), j = Math.min(Math.floor(y), BC.ny - 2), fx = x - i, fy = y - j; let su = 0, sv = 0, w = 0;
   for (const [ii, jj, ww] of [[i, j, (1 - fx) * (1 - fy)], [i + 1, j, fx * (1 - fy)], [i, j + 1, (1 - fx) * fy], [i + 1, j + 1, fx * fy]]) {
     if (ww <= 0) continue; const c = cell(jj * BC.nx + ii); if (!c) continue; su += c[0] * ww; sv += c[1] * ww; w += ww; }
-  if (w >= .3) return { u: su / w / 100, v: sv / w / 100, g: 'baja', model: true, baja: true };
+  if (w >= .3) return { u: su / w / 100, v: sv / w / 100, g: 'baja', model: true, baja: true, lat, lon };
   let best = null;
   for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ii = Math.round(x) + di, jj = Math.round(y) + dj; if (ii < 0 || jj < 0 || ii >= BC.nx || jj >= BC.ny) continue;
     const c = cell(jj * BC.nx + ii), d2 = di * di + dj * dj; if (c && (!best || d2 < best.d2)) best = { d2, c }; }
@@ -896,7 +913,7 @@ function fcAt(lat, lon, tMs) {   // like curAt, for a time ahead: { u, v (m/s), 
       if (!best) continue; su = best.c[0]; sv = best.c[1]; w = 1;
     }
     const B = FC.box || [0, 0, 0, 0], zone = g.name === '2 km' ? 'near' : lat >= B[0] && lat <= B[1] && lon >= B[2] && lon <= B[3] ? 'mid' : 'outer';
-    return { u: su / w / 100, v: sv / w / 100, g: g.name, zone, lead: L, fc: true };
+    return { u: su / w / 100, v: sv / w / 100, g: g.name, zone, lead: L, fc: true, lat, lon };
   }
   return b();
 }
@@ -915,8 +932,8 @@ function fcStrip(lat, lon) {
   const now = Math.ceil(Date.now() / 36e5) * 36e5; if (!fcOk(now + 6 * 36e5) && !BC) return '';   // whole hours read better: "3 PM", not "3:16 PM"
   const wd = t => laDay(new Date(t)) === laDay(new Date()) ? 'Today' : new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'America/Los_Angeles' }).format(new Date(t));
   const cells = FC_STEPS.map(h => { const t = now + h * 36e5, f = fcAt(lat, lon, t), d = f && curDesc(f); return d ? { h, t, f, d } : null; }).filter(Boolean); if (cells.length < 2) return '';
-  const cls = d => d.word === 'Slack' || d.word === 'Cross-current' ? '' : d.along > 0 ? 'up' : 'down';
-  const row = cells.map(c => `<span class="fcc ${cls(c.d)}"><small><span>${esc(wd(c.t))}</span><span>${esc(fmtClock.format(new Date(c.t)).replace(':00', ''))}</span></small>${c.d.word === 'Slack' ? '<i aria-hidden="true">·</i>' : `<i style="transform:rotate(${Math.round(c.d.dir)}deg)" aria-hidden="true">↑</i>`}<b>${c.d.word === 'Slack' ? 'Slack' : c.d.word === 'Cross-current' ? 'Cross' : c.d.along > 0 ? 'Up' : 'Down'}</b><em>${c.d.kn.toFixed(1)} kn</em></span>`).join('');
+  const cls = d => d.way === 'up' || d.way === 'down' ? d.way : '';
+  const row = cells.map(c => `<span class="fcc ${cls(c.d)}"><small><span>${esc(wd(c.t))}</span><span>${esc(fmtClock.format(new Date(c.t)).replace(':00', ''))}</span></small>${c.d.word === 'Slack' ? '<i aria-hidden="true">·</i>' : `<i style="transform:rotate(${Math.round(c.d.dir)}deg)" aria-hidden="true">↑</i>`}<b>${c.d.way === 'slack' ? 'Slack' : c.d.way === 'up' ? 'Up' : c.d.way === 'down' ? 'Down' : c.d.way === 'cross' ? 'Across' : esc(c.d.comp)}</b><em>${c.d.kn.toFixed(1)} kn</em></span>`).join('');
   // when it turns: the first hour the water runs the other way along the coast and stays that way 3 hours
   let turn = ''; const al = []; for (let h = 0; h <= 48; h++) { const f = fcAt(lat, lon, now + h * 36e5); al.push(f ? curDesc(f).along : null); }
   // (0.15 kn is the least that counts as running a way: in nearly slack water the sign flips back and forth and means nothing)
@@ -944,7 +961,7 @@ function modelNote(which = 'now') {   // how well the model matched the radar to
     return `Out there, “now” shows the model’s 24-hour average: it matched the radar’s latest hours on uphill vs downhill ${Math.round(a * 100)}% of the time today, better than the model’s own latest hours (${Math.round((q.modelNow || 0) * 100)}%).`;
   return a != null && n >= 30 ? `Out where the radar does reach, the model matched it on uphill vs downhill ${Math.round(a * 100)}% of the time today.` : 'Not enough radar out there to check the model today.';
 }
-const curLine = d => !d ? 'no radar reading here' : (d.word === 'Slack' ? 'Slack (under 0.1 kn)' : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`) + (d.model ? ' · model' : '');
+const curLine = d => !d ? 'no radar reading here' : (d.word === 'Slack' ? 'Slack (under 0.1 kn)' : d.way === 'none' ? `${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)` : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`) + (d.model ? ' · model' : '');
 const curShort = d => !d ? '' : (d.word === 'Slack' ? 'slack' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn`) + (d.model ? ' (model)' : '');
 const fmtWkd = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: TZ });
 const curWhen = () => { if (!C || !C.G.length) return ''; const e = new Date(C.G[0].nowEnd.replace('Z', ':00Z')); return (Date.now() - e > 18 * 36e5 ? fmtWkd.format(e) + ' ' : '') + fmtClock.format(e); };   // v0.18.4: an old reading (offline, or the radar down) names its day
@@ -1042,7 +1059,7 @@ async function loadCurrents() {
   try { const c = await fetch('data/currents.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); setCurrents(c); }
   catch (e) { return; }
   $('#curBox').hidden = false; $('#curLayers').hidden = false;
-  $('#curNote').textContent = `Measured by NOAA/Scripps HF radar, newest reading ${curWhen()}. The app refreshes it every hour. Uphill means flowing up the coast toward LA (about ${C.uphill}°T); downhill means toward Mexico.`
+  $('#curNote').textContent = `Measured by NOAA/Scripps HF radar, newest reading ${curWhen()}. The app refreshes it every hour. Uphill means flowing up the coast directly inshore, toward Point Conception; downhill means down it, toward Mexico.`
     + (curModel() ? ` Out past the radar's reach (Cortes, Tanner and the far side of the islands) hollow arrows show NOAA's ocean model instead. ${modelNote('now')}` : '');
   try { setFc(await fetch('data/curfc.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null)); } catch (e) { /* no forecast this time: the readings stand alone */ }
   const had = map.hasLayer(curL); apply(); if (had) curL.redraw();
@@ -1058,7 +1075,7 @@ function renderCurrent() {
     return;
   }
   $('#curHead').textContent = `Current off ${port.n}`;
-  const cls = !now || now.word === 'Slack' || now.word === 'Cross-current' ? '' : now.along > 0 ? 'up' : 'down';
+  const cls = now && (now.way === 'up' || now.way === 'down') ? now.way : '';
   const deep = C.D && C.D.length ? C.D.map(g => { const d = curDesc(curAtDepth(lat, lon, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean) : [];
   $('#curNow').innerHTML = (now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">last 3 hours, to ${esc(curWhen())}${esc(curAgo())} · 24-hour average: ${esc(day ? curLine(day) : '—')}</span>` : 'No radar reading near this harbor right now.')
     + (deep.length ? `<br><span class="fine">Below (NOAA’s model, not measured): ${esc(deep.join(' · '))}</span>` : '') + (now ? fcStrip(lat, lon) : '');
@@ -2123,7 +2140,7 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.2', ['🎨 New hand-drawn printmaker icons on the map buttons, Home and the bars.', '🗺️ The map keeps its real colors in Day, Night and Bright sun: no more dimming or extra contrast. Night vision still dims it for your eyes.', '🐟 Fish drawings sit right on the page at night, with no white boxes.']], ['0.36.1', ['🧭 Trip plan: a sharp temperature or water-color break near a bank or high spot now counts most.', '🌊 Current counts along the coast in water under 400 ft, much less offshore.', '🐟 Yellowfin are looked for 4 miles out in 300 ft or more, with the Green Beach, Torrey Pines and San Clemente Basin buoys as known grounds.']], ['0.36.0', ['📖 Log book: tap a catch for its own page, with the water, tide, moon, light, current, wind, waves and depth that day.', '🔎 Patterns, in counts: e.g. how many of your yellowtail came in which water, tide or light, once you have 5 fish from 3 trips.', '💾 Bring in, save out: back up, restore, export a spreadsheet or share your spots, all in one place.', '📍 My spots: your spots with their catches, plus Spot match.', '🌙 Older catches get their moon and light filled in.']], ['0.35.1', ['🛟 Behind the scenes: a backup for the sharp temperature map if NOAA’s copy goes missing for a long stretch. It stays off for now; when it’s ever on, the chart says so.']], ['0.35.0', ['🎨 A new look in Day, Night and Bright sun: paper and ink, like a printed almanac. The screens and buttons are where they were.', '🗺️ A new app icon: the map’s layers stacked up, from currents and water temperature down to the bottom and a fish.', '📱 An iPhone home screen keeps the old icon unless you add the app again.', '💾 Back up first (Log book › Backup): a new copy can start empty.', '🐟 Each fish has its own drawing now, in the fish counts, the Log book, Log a catch and the Trip plan. A name the app doesn’t know shows a plain fish.', '🧭 Trip plan moves a known ground down for the weather only when its forecast is 8 kn windier or its seas 2 ft higher than the calmest of the others (it was 5 kn or 1 ft).', '🔴 In Night vision the map keeps its real colors now, dimmed, and the menus stay red.', '💨 When a new wind forecast can’t be downloaded, the Wind map keeps the last good one, and a Heads up line says so and how far it runs.']],
+  const NEWS = [['0.36.3', ['📊 Fish counts show fish per angler and a 7-day trend for each harbor’s top fish.', '🐟 Log a catch: fish grouped as Pelagic, Inshore, Deepwater and Bait, with your recent fish on top, and a one-tap button to log another of the last fish (with Undo).', '💨 Home’s wind falls back to the forecast, and a warning leads with its own wind range.', '🌊 Uphill and downhill currents now follow the coast right inshore of each spot.']], ['0.36.2', ['🎨 New hand-drawn printmaker icons on the map buttons, Home and the bars.', '🗺️ The map keeps its real colors in Day, Night and Bright sun: no more dimming or extra contrast. Night vision still dims it for your eyes.', '🐟 Fish drawings sit right on the page at night, with no white boxes.']], ['0.36.1', ['🧭 Trip plan: a sharp temperature or water-color break near a bank or high spot now counts most.', '🌊 Current counts along the coast in water under 400 ft, much less offshore.', '🐟 Yellowfin are looked for 4 miles out in 300 ft or more, with the Green Beach, Torrey Pines and San Clemente Basin buoys as known grounds.']], ['0.36.0', ['📖 Log book: tap a catch for its own page, with the water, tide, moon, light, current, wind, waves and depth that day.', '🔎 Patterns, in counts: e.g. how many of your yellowtail came in which water, tide or light, once you have 5 fish from 3 trips.', '💾 Bring in, save out: back up, restore, export a spreadsheet or share your spots, all in one place.', '📍 My spots: your spots with their catches, plus Spot match.', '🌙 Older catches get their moon and light filled in.']], ['0.35.1', ['🛟 Behind the scenes: a backup for the sharp temperature map if NOAA’s copy goes missing for a long stretch. It stays off for now; when it’s ever on, the chart says so.']], ['0.35.0', ['🎨 A new look in Day, Night and Bright sun: paper and ink, like a printed almanac. The screens and buttons are where they were.', '🗺️ A new app icon: the map’s layers stacked up, from currents and water temperature down to the bottom and a fish.', '📱 An iPhone home screen keeps the old icon unless you add the app again.', '💾 Back up first (Log book › Backup): a new copy can start empty.', '🐟 Each fish has its own drawing now, in the fish counts, the Log book, Log a catch and the Trip plan. A name the app doesn’t know shows a plain fish.', '🧭 Trip plan moves a known ground down for the weather only when its forecast is 8 kn windier or its seas 2 ft higher than the calmest of the others (it was 5 kn or 1 ft).', '🔴 In Night vision the map keeps its real colors now, dimmed, and the menus stay red.', '💨 When a new wind forecast can’t be downloaded, the Wind map keeps the last good one, and a Heads up line says so and how far it runs.']],
     ['0.34.0', ['🌅 Auto (Settings › Screen) is the light Day look all day now, even on a phone set to dark mode, then Night after dark (Night vision if Red at night is on). The map’s panels too.', '🌗 Home, Plan and the Log book come in four looks now: Day (light, like the new logo), Night (the dark look), Bright sun (pure white and heavier type for glare) and Night vision (dim red, to keep your eyes adjusted in the dark).', '☀️ The button next to the name on Home picks one in two taps. It is the same setting as Settings › Screen, so the map changes with it. Auto turns to Night after dark, and to Night vision if Red at night is on.', '📱 On iPhones the strip at the very bottom of the screen now matches what is above it in every look: no more navy band under the bar or the map.']],
     ['0.33.1', ['🧭 Trip plan keeps its known grounds in their listed order, and moves one only for a clear reason it states: water below the fish’s range, a forecast clearly rougher there, or a moderate or strong temperature break within 2 nm.', '🌡️ Temperature breaks show how strong they are, in °F a nm and a word (weak, moderate, strong). The one shown is the strongest near a named bank, and it never ranks above a known ground or a named spot in range.', '🐟 Wahoo are in the Trip plan, for warm water or when the boats are catching them.', '🦑 One bait line: live squid when your harbor’s barge lists it, or charted structure on your run where mackerel often hold.', '⚠️ A backup place inside a protected area now carries that area’s rule.']],
     ['0.33.0', ['📒 Log book opens as its own page now, in the Plan look: your newest catches first, grouped by trip (a day at a spot), each trip with the water temperature, tide and moon saved that day.', '🔎 Search your catches by fish, spot, bait or notes, and filter by fish, spot, date, water temperature, tide (incoming, outgoing, or slack at the high or the low) or moon. It says how many catches match, and Clear all brings everything back.', '💾 The Backup button at the top takes you to Back up everything and Restore a backup. Patterns and My spots open where they were for now; their own pages come next.']],
@@ -2460,7 +2477,7 @@ $('#port2').onchange = e => setPort(e.target.value);
 function renderSpots() {
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
   const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, d: pp ? nmBetween(pp, L.latLng(s.lat, s.lon)) : 0, t: tt ? tt(s.lat, s.lon) : null })).sort((a, b) => a.d - b.d);
-  const cur = s => { if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? ` · ${cd.word === 'Cross-current' ? '' : 'current '}${esc(curShort(cd))}` : ''; };
+  const cur = s => { if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? ` · current ${esc(curShort(cd))}` : ''; };
   $('#spotList').innerHTML = rows.map(({ s, d, t }) => `<li><span class="t">${esc(s.n)}<small>${s.dep ? esc(s.dep) + ' · ' : ''}${d.toFixed(1)} nm at ${pp ? brg3(bearing(pp, L.latLng(s.lat, s.lon))) : '—'}°T${cur(s)}</small></span>
     <span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span><button type="button" data-spot="${esc(s.id)}">Show</button><button type="button" data-nav="${esc(s.id)}" aria-label="Go to"><i class="ic ic-go" aria-hidden="true"></i></button></li>`).join('');
   $('#spotsNote').textContent = port ? `${rows.length} spots, nearest first from ${port.n}. Temperatures are today’s best guess.` : '';
@@ -3046,7 +3063,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     if (c.kb) { sc += KNOWN_YF; lifts.push([KNOWN_YF, `a known ${x.name.toLowerCase()} ground: a general area about ${+(2 * (c.kb.r || .5)).toFixed(1)} nm across`]); lf.known = KNOWN_YF; }   // Kyle, Dec 13: adds to the score
     const fcd = planCurT ? fcAt(c.lat, c.lon, planCurT) : null; if (fcd) planCurUsed = fcd;   // a later day: the current forecast for that morning, where the radar reaches
     const fz = planFix && planFix.curAt ? planFix.curAt.find(z => nmBetween(L.latLng(z[0], z[1]), ll) <= z[2]) : null;   // tests pin the current by place
-    const cd = planFix && planFix.noCur ? null : fz ? curDesc(fz[3]) : C ? curDesc(fcd || curAt(c.lat, c.lon, 'now')) : null;
+    const cd = planFix && planFix.noCur ? null : fz ? curDesc(fz[3], c.lat, c.lon) : C ? curDesc(fcd || curAt(c.lat, c.lon, 'now')) : null;
     if (rules && cd) { const dm = landDist(ll), main = dm ? dm.main : null, v = curLift(cd.kn, ft, main); lf.cur = +v.toFixed(4); lf.ft = ft == null ? null : Math.round(ft); lf.main = main == null ? null : +main.toFixed(2);   // R2
       if (v > 0) { sc += v; lifts.push([v, curCoast(ft, main) ? `Current ${cd.kn.toFixed(1)} kn ${cd.word.toLowerCase()}: moving water helps along the coast` : `Current ${cd.kn.toFixed(1)} kn: counted lightly this far out`]); } }
     if (cd && x.pat && x.pat.cur.length && curSimple(cd.word) === x.pat.cur[0][0]) { sc += .5; why.push(`${curShort(cd)}: how you catch them`); }
@@ -3316,7 +3333,7 @@ async function makePlan() {
   // Inside 15 nm: yellowtail only when everything lines up, white seabass when the boats are catching them, halibut otherwise. Past 15 nm: yellowtail, tuna or dorado
   // when the boats are catching them (5 or more) and the water suits, otherwise what the boats are catching. No month decides any of it (Kyle, Dec 12).
   const colorAt = ll => planFix && planFix.chl != null ? planFix.chl : (v => v == null ? null : 10 ** v)(chlNow ? chlNow(ll.lat, ll.lng) : null);
-  const curHere = ll => planFix && planFix.cur ? curDesc(planFix.cur) : C ? curDesc((planCurT ? fcAt(ll.lat, ll.lng, planCurT) : null) || curAt(ll.lat, ll.lng, 'now')) : null;
+  const curHere = ll => planFix && planFix.cur ? curDesc(planFix.cur, ll.lat, ll.lng) : C ? curDesc((planCurT ? fcAt(ll.lat, ll.lng, planCurT) : null) || curAt(ll.lat, ll.lng, 'now')) : null;
   const first = (n, need, ocean) => { if (shut(n)) return null; const c = ctxFor(n), sp = planSpots(c).find(q => !q.bk && (!need || planGround(c.F, q)) && (!ocean || !planInBay(q))); return sp ? { n, c, sp, off: c.rng && sp.t != null ? (sp.t < c.rng[0] ? c.rng[0] - sp.t : sp.t > c.rng[1] ? sp.t - c.rng[1] : 0) : 0 } : null; };
   const and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
   let lead = null;
@@ -3529,6 +3546,24 @@ function harborAlert() {   // the worst warning in this harbor's waters now or w
   const a = ALERTS.filter(x => mineAlert(x) && x.onset < now + 12 * 3600e3 && x.ends > now).sort((x, y) => y.rank - x.rank || x.onset - y.onset)[0];
   if (!a) return null;
   return { ...a, label: `${sentence(a.event)}${a.zones.includes(pz[0]) ? '' : ' offshore'}${a.onset > now + 60e3 ? ` from ${fmtClock.format(a.onset)}` : ''}` };
+}
+// v0.36 (Kyle, Dec 13, 11:59 AM): when a warning or advisory for the harbor's inshore zone is in effect now, Home's Wind cell leads with
+// the alert's own wind range, read word for word from its WHAT text: the direction word, the first "x to y kt" (the alert's lead, before
+// any "becoming"), and "gusts up to z kt" in the same sentence. Text without a readable range gives nothing: never a guessed number.
+const DIR_AB = { north: 'N', northeast: 'NE', east: 'E', southeast: 'SE', south: 'S', southwest: 'SW', west: 'W', northwest: 'NW' };
+const DIR_RE = 'north|south|east|west|northeast|northwest|southeast|southwest';
+function windRange(t) {
+  const m = new RegExp(`\\b(?:((?:${DIR_RE})(?:\\s+to\\s+(?:${DIR_RE}))?)\\s+)?(?:[a-z]+\\s+)?winds?\\s+(\\d{1,3})\\s+to\\s+(\\d{1,3})\\s*kt\\b`, 'i').exec(String(t || ''));
+  if (!m) return null; const lo = +m[2], hi = +m[3]; if (!(lo < hi && hi <= 150)) return null;
+  const dir = m[1] ? m[1].toLowerCase().split(/\s+to\s+/).map(w => DIR_AB[w]).join('-') : '';
+  const rest = String(t).slice(m.index + m[0].length).split(/\.|\bbecoming\b/i)[0], g = /gusts?\s+(?:up\s+)?to\s+(\d{1,3})\s*kt/i.exec(rest);
+  return { dir, lo, hi, gust: g && +g[1] > hi ? +g[1] : null };
+}
+function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only from warnings read in the last 30 minutes, in effect now, for the inshore zone
+  const now = Date.now(), pz = portZones()[0]; if (!pz || !alertsAt || now - alertsAt > 30 * 60e3) return null;
+  const list = ALERTS.filter(a => a.zones.includes(pz) && a.onset <= now && a.ends > now && /Warning|Advisory/i.test(a.event)).sort((x, y) => y.rank - x.rank || x.onset - y.onset);
+  for (const a of list) { const r = windRange(a.what); if (r) return { event: sentence(a.event), ...r }; }
+  return null;
 }
 // ---------- honest freshness: how old the chart is, and the data build's "Heads up" lines (pipeline/heads.py) ----------
 // D.asof is when the chart's data is from (older than D.built when a feed fell back to its last good copy); D.heads are plain
@@ -4117,11 +4152,49 @@ function landOrder(f) {   // the target fish, then the big game, then the rest b
   const names = Object.keys(f).filter(n => f[n][0] + f[n][1] > 0).sort((a, b) => { const x = key(a), y = key(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
   return tg && f[tg] && names.includes(tg) ? [tg, ...names.filter(n => n !== tg)] : names;
 }
-function landList(f, max = 99) {
-  const names = landOrder(f), out = names.slice(0, max).map(n => { const [k, r, up] = f[n];
-    return `<span class="cntfish">${fishImg(n, 34, 'cnt')}` + (k ? `${k} ${esc(spLow(n))}` : `${r} ${esc(spLow(n))} <span class="mut">released</span>`) + '</span>' + (up ? ` <span class="mut">to ${esc(up)}</span>` : '') + (k && r ? ` <span class="mut">(+${r} released)</span>` : ''); });
-  if (names.length > max) out.push(`<span class="mut">+${names.length - max} more</span>`);
-  return out.join(' · ');
+// v0.36 (Kyle, Dec 13, 11:27 AM: "Yes, add both"): fish per angler beside each raw count, from the anglers of the boats that posted
+// them that day (a boat with no anglers posted is left out of the rate, never counted as zero anglers). Under RATE_MIN anglers: no rate
+// (the floor biteFor uses). Counts stay counts: nothing here says or ranks where anything was caught.
+const RATE_MIN = 10;
+const rateTxt = r => r >= .095 ? r.toFixed(1) : r >= .005 ? r.toFixed(2) : 'under 0.01';
+function landRate(trips, name) {   // { a, k, r }: anglers, and kept and released per angler, over the trips with anglers; null under RATE_MIN anglers
+  let a = 0, k = 0, r = 0;
+  for (const t of trips) { if (!(t.a > 0)) continue; a += t.a; for (const x of t.f) if (x[0] === name) { k += x[1]; r += x[2]; } }
+  return a >= RATE_MIN ? { a, k: k / a, r: r / a } : null;
+}
+function landList(f, max = 99, trips = null) {   // trips: the boats these counts came from; with them, each fish gets its rate and its own row
+  const names = landOrder(f), out = names.slice(0, max).map(n => { const [k, r, up] = f[n], rt = trips ? landRate(trips, n) : null;
+    return (trips ? '<span class="cntrow">' : '') + `<span class="cntfish">${fishImg(n, 34, 'cnt')}` + (k ? `${k} ${esc(spLow(n))}` : `${r} ${esc(spLow(n))} <span class="mut">released</span>`) + '</span>' + (up ? ` <span class="mut">to ${esc(up)}</span>` : '') + (k && r ? ` <span class="mut">(+${r} released)</span>` : '')
+      + (rt ? ` <span class="rate">· ${k ? `${rateTxt(rt.k)} per angler` : `${rateTxt(rt.r)} released per angler`}</span>` : '') + (trips ? '</span>' : ''); });
+  if (names.length > max) out.push(trips ? `<span class="cntrow mut">+${names.length - max} more</span>` : `<span class="mut">+${names.length - max} more</span>`);
+  return out.join(trips ? '' : ' · ');
+}
+// the 7-day trend for a harbor's headline fish (the one its map pin shows): seven calendar days up to its newest report day, one bar each,
+// the rate as above. A day with no boats, or too few anglers for a rate, is a gap, never a zero. Days from a site whose last read failed
+// (srcs[].stale) are old copies and say so.
+const WD_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const wdOf = d => new Date(d + 'T12:00:00Z').getUTCDay();
+function landTrend(pid) {
+  const days = landDays(pid); if (!days.length) return null;
+  const h = landHeadline(landSum(landPortTrips(pid, days[0])).f); if (!h) return null;
+  const stale = new Set((LAND.srcs || []).filter(x => x && x.stale).map(x => x.id)), span = [];
+  for (let i = 6; i >= 0; i--) span.push(dayAdd(days[0], -i));
+  const rows = span.map(d => { const tr = landPortTrips(pid, d), rt = tr.length ? landRate(tr, h) : null; return { d, tr, rt, old: tr.some(t => stale.has(landOf(t).src)) }; });
+  const kept = rows.some(x => x.tr.some(t => t.f.some(f => f[0] === h && f[1] > 0)));   // kept per angler, or released per angler for a fish only released
+  for (const x of rows) x.v = x.rt ? (kept ? x.rt.k : x.rt.r) : null;
+  return { h, kept, rows };
+}
+function landTrendHtml(pid) {
+  const T = landTrend(pid); if (!T) return '';
+  const got = T.rows.filter(x => x.v != null); if (!got.length) return '';   // no day with a rate (no anglers posted): the counts alone
+  const max = Math.max(...got.map(x => x.v), 0), per = T.kept ? 'per angler' : 'released per angler', last = got[got.length - 1];
+  const vals = got.map(x => x.v), lo = Math.min(...vals), hi = Math.max(...vals);
+  const line = got.length >= 3 ? `Last 7 days: ${rateTxt(lo) === rateTxt(hi) ? rateTxt(lo) : `${rateTxt(lo)} to ${rateTxt(hi)}`} ${per}; ${WEEKDAY[wdOf(last.d)]} ${rateTxt(last.v)}` : '';
+  const old = T.rows.filter(x => x.old).map(x => WEEKDAY[wdOf(x.d)]);
+  const aria = `${T.h}, ${per}, last 7 days: ` + T.rows.map(x => `${WD_LONG[wdOf(x.d)]}${x.v != null ? ` ${rateTxt(x.v)}` : ': no rate'}`).join(', ');
+  const bars = T.rows.map(x => `<span class="ldbar${x.v == null ? ' gap' : ''}${x.old ? ' old' : ''}" data-d="${x.d}"${x.v != null ? ` data-v="${rateTxt(x.v)}"` : ''}>${x.v != null ? `<i style="height:${Math.max(2, Math.round(x.v / (max || 1) * 30))}px"></i>` : '<b aria-hidden="true"></b>'}<small>${WEEKDAY[wdOf(x.d)]}</small></span>`).join('');
+  return `<div class="ldtrend" role="img" aria-label="${esc(aria)}"><div class="ldthead">${esc(T.h)}, ${per}</div><div class="ldbars">${bars}</div>${line ? `<div class="ldtline">${esc(line)}</div>` : ''}`
+    + `${old.length ? `<div class="ldtold">Old copies (the site couldn’t be read): ${esc(old.join(', '))}</div>` : ''}</div>`;
 }
 // how much a catch says about the day: the big game counts most (61 yellowtail beat 1 dorado), then the bass and bonito,
 // then the rest (120 sculpin beat 1 halibut)
@@ -4159,9 +4232,10 @@ function landOpen(pid, day) {
   const el = $('#landCard'); baitClose();
   el.innerHTML = `<div class="lf-head"><strong><span class="landsvg" aria-hidden="true">${LAND_ICON}</span> ${esc(p.n)} landings</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
     <div class="chips small" id="ldDays" role="group" aria-label="Day">${days.map(d => `<button type="button" data-d="${d}"${d === day ? ' class="on"' : ''}>${esc(landDayName(d))}</button>`).join('')}</div>
-    <p class="ldsum"><b>${plural(s.boats, 'boat')} · ${plural(s.a, 'angler')}</b><br>${landList(s.f, 6) || 'No fish counted yet.'}${best ? `<br><span class="mut">Top boat for ${esc(spLow(h))}:</span> <b>${esc(best.b)}</b> <span class="mut">(${esc(LAND.byId[best.l].n)})</span>, ${kept(best)} ${best.a ? `for ${plural(best.a, 'angler')}` : ''}` : ''}</p>
+    <div class="ldsum"><b>${plural(s.boats, 'boat')} · ${plural(s.a, 'angler')}</b>${landList(s.f, 6, trips) || '<br>No fish counted yet.'}${best ? `<br><span class="mut">Top boat for ${esc(spLow(h))}:</span> <b>${esc(best.b)}</b> <span class="mut">(${esc(LAND.byId[best.l].n)})</span>, ${kept(best)} ${best.a ? `for ${plural(best.a, 'angler')}` : ''}` : ''}</div>
+    ${landTrendHtml(pid)}
     ${Object.entries(byLand).map(([id, ts]) => { const l = LAND.byId[id];
-      return `<h3 class="ldland">${esc(l.n)}${httpsUrl(l.url) ? ` <a href="${esc(httpsUrl(l.url))}" target="_blank" rel="noopener noreferrer">counts ↗</a>` : ''}</h3><ul class="ldboats">${ts.map(t => `<li><b>${esc(t.b)}</b> <span class="mut">· ${esc(tripTxt(t.t))}${t.a ? ` · ${plural(t.a, 'angler')}` : ''}</span><br>${t.f.length ? landList(Object.fromEntries(t.f.map(x => [x[0], [x[1], x[2], x[3] || '']]))) : '<span class="mut">No count posted yet.</span>'}</li>`).join('')}</ul>`; }).join('')}
+      return `<h3 class="ldland">${esc(l.n)}${httpsUrl(l.url) ? ` <a href="${esc(httpsUrl(l.url))}" target="_blank" rel="noopener noreferrer">counts ↗</a>` : ''}</h3><ul class="ldboats">${ts.map(t => `<li><b>${esc(t.b)}</b> <span class="mut">· ${esc(tripTxt(t.t))}${t.a ? ` · ${plural(t.a, 'angler')}` : ''}</span><br>${t.f.length ? landList(Object.fromEntries(t.f.map(x => [x[0], [x[1], x[2], x[3] || '']])), 99, [t]) : '<span class="mut">No count posted yet.</span>'}</li>`).join('')}</ul>`; }).join('')}
     ${ports.length > 1 ? `<label class="lf">Another harbor <select id="ldPort">${ports.map(x => `<option value="${esc(x.id)}"${x.id === pid ? ' selected' : ''}>${esc(x.n)}</option>`).join('')}</select></label>` : ''}
     <p class="fine">Dock totals as the landings post them${srcs.length ? ` on ${srcs.map(x => httpsUrl(x.url) ? `<a href="${esc(httpsUrl(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a>` : esc(x.name)).join(' and ')}` : ''} (Fish Reports Network): fish kept, with released fish in brackets. Checked every couple of hours${srcs.some(x => x.stale) ? '; the last check couldn’t reach the site, so these may be behind' : ''}.</p>`;
   el.hidden = false; el.scrollTop = 0;
@@ -4174,8 +4248,9 @@ function landHead() {
   if (!LAND || !LAND.trips.length) return null; if (S.counts === false) return { off: true };
   const near = landNear(SP && SP.ports[S.port]); if (!near) return { none: true };
   const days = landDays(near.id); if (!days.length) return { none: true };
-  const s = landSum(landPortTrips(near.id, days[0])), top = landOrder(s.f)[0];
-  return { n: near.n, day: landDayName(days[0]), boats: s.boats, topN: top || null, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null };
+  const tr = landPortTrips(near.id, days[0]), s = landSum(tr), top = landOrder(s.f)[0], rt = top ? landRate(tr, top) : null;
+  return { n: near.n, day: landDayName(days[0]), boats: s.boats, topN: top || null, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null,
+    rate: rt ? (s.f[top][0] ? `${rateTxt(rt.k)} per angler` : `${rateTxt(rt.r)} released per angler`) : null };
 }
 function landNear(port) {   // the landings' harbor for the app's home port, if there's one within 15 km (Point Loma's is in the bay, 6 nm in)
   if (!LAND || !port) return null; let b = null;
@@ -4186,9 +4261,9 @@ function renderLand() {
   const box = $('#landBox'); if (!box) return;
   if (!LAND || !LAND.trips.length || S.counts === false) { box.hidden = true; return; }
   const near = landNear(SP && SP.ports[S.port]); let html = '';
-  if (near) { const days = landDays(near.id); if (days.length) { const s = landSum(landPortTrips(near.id, days[0]));
-    html += `<div class="ldhere"><strong>${esc(near.n)}</strong> · ${esc(landDayName(days[0]))}: ${plural(s.boats, 'boat')}, ${plural(s.a, 'angler')}<br>${landList(s.f, 6) || 'No fish counted yet.'}
-      <div><button type="button" class="btn ghost" data-lp="${esc(near.id)}">Every boat ›</button></div></div>`; } }
+  if (near) { const days = landDays(near.id); if (days.length) { const tr = landPortTrips(near.id, days[0]), s = landSum(tr);
+    html += `<div class="ldhere"><strong>${esc(near.n)}</strong> · ${esc(landDayName(days[0]))}: ${plural(s.boats, 'boat')}, ${plural(s.a, 'angler')}${landList(s.f, 6, tr) || '<br>No fish counted yet.'}
+      ${landTrendHtml(near.id)}<div><button type="button" class="btn ghost" data-lp="${esc(near.id)}">Every boat ›</button></div></div>`; } }
   // around the Bight: the latest day most harbors have counts for, its best catches and where
   const dayN = {}; for (const t of LAND.trips) { const l = landOf(t); if (l.port) (dayN[t.d] || (dayN[t.d] = new Set())).add(l.port); }
   const ds = Object.keys(dayN).sort().reverse(), D = ds.find(d => dayN[d].size >= 3) || ds[0], tot = {};
@@ -4344,7 +4419,17 @@ if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedu
 }
 const SPECIES = ['Yellowtail', 'Calico bass', 'Sand bass', 'Spotted bay bass', 'White seabass', 'Halibut', 'Sheephead', 'Rockfish', 'Vermilion rockfish', 'Bocaccio', 'Lingcod',
   'Sculpin', 'Whitefish', 'Triggerfish', 'Bonito', 'Barracuda', 'Black sea bass', 'Bonefish', 'Striped bass',
-  'Bluefin tuna', 'Yellowfin tuna', 'Skipjack', 'Albacore', 'Dorado', 'Striped marlin', 'Swordfish', 'Opah', 'Wahoo', 'Chinook salmon', 'Coho salmon', 'Lobster'];
+  'Bluefin tuna', 'Yellowfin tuna', 'Skipjack', 'Albacore', 'Dorado', 'Striped marlin', 'Swordfish', 'Opah', 'Wahoo', 'Chinook salmon', 'Coho salmon', 'Lobster',
+  'Sardine', 'Mackerel', 'Squid', 'Leopard shark', 'Thresher shark', 'Mako shark'];   // (v0.36: bait and the sharks, for Log a catch's groups)
+// v0.36: Log a catch's fish picker, in Kyle's four groups (Dec 13, 11:59 AM; the fish in each, 11:18 PM). Only Log a catch uses these;
+// Layers › Target species and the Trip plan keep their own groups.
+const LOG_GROUPS = [
+  ['pelagic', 'Pelagic', ['Yellowtail', 'Bluefin tuna', 'Yellowfin tuna', 'Skipjack', 'Albacore', 'Dorado', 'Wahoo', 'Bonito', 'Barracuda', 'White seabass',
+    'Chinook salmon', 'Coho salmon', 'Striped marlin', 'Swordfish', 'Opah', 'Thresher shark', 'Mako shark']],
+  ['inshore', 'Inshore', ['Calico bass', 'Sand bass', 'Spotted bay bass', 'Halibut', 'Sheephead', 'Black sea bass', 'Triggerfish', 'Striped bass', 'Bonefish', 'Leopard shark', 'Lobster']],
+  ['deepwater', 'Deepwater', ['Rockfish', 'Vermilion rockfish', 'Bocaccio', 'Lingcod', 'Sculpin', 'Whitefish']],
+  ['bait', 'Bait', ['Sardine', 'Mackerel', 'Squid']]];
+const LOG_RECENT = 5;
 // a typed fish that matches a known one (any capitalization) becomes that one, so "bonito" and "Bonito" count together in Patterns
 const canonSpecies = v => { const t = String(v || '').trim().replace(/\s+/g, ' ').slice(0, 40); if (!t) return '';
   return [...SPECIES, ...store.get('logSpecies', [])].find(s => s.toLowerCase() === t.toLowerCase()) || t.charAt(0).toUpperCase() + t.slice(1); };
@@ -4452,11 +4537,15 @@ function openForm(ll, src, entry = null) {
   form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
     obs: !!(entry && entry.obs), seen: entry && entry.seen ? { ...entry.seen } : {},
     count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb') };
-  const n = {}; for (const e of catches) if (!e.obs) n[e.species] = (n[e.species] || 0) + (e.count || 1);   // their own fish first, most-logged first
-  const extra = store.get('logSpecies', []), list = [...new Set([...SPECIES, ...extra])].map((s, i) => [s, i]).sort((a, b) => (n[b[0]] || 0) - (n[a[0]] || 0) || a[1] - b[1]).map(x => x[0]);
-  if (!list.includes(form.species)) list.push(form.species);
-  $('#lfSpecies').innerHTML = list.map(s => `<button type="button" data-s="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`).join('')
+  // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
+  const recent = []; for (const e of catches) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
+  const grouped = new Set(LOG_GROUPS.flatMap(g => g[2])), yours = [...new Set(store.get('logSpecies', []))].filter(x => x && !grouped.has(x));
+  if (form.species && !grouped.has(form.species) && !yours.includes(form.species)) yours.push(form.species);   // an old catch's own name stays
+  const chip = s => `<button type="button" data-s="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`;
+  const grp = (k, h, list) => list.length ? `<div class="lfgrp" data-g="${k}" role="group" aria-label="${esc(h)}"><div class="lfgh">${esc(h)}</div><div class="chips small">${list.map(chip).join('')}</div></div>` : '';
+  $('#lfSpecies').innerHTML = grp('recent', 'Recent', recent) + LOG_GROUPS.map(([k, h, list]) => grp(k, h, list)).join('') + grp('yours', 'Your fish', yours)
     + '<button type="button" class="other" data-other="1">Other…</button><button type="button" class="obs" data-obs="1"><i class="ic ic-eye" aria-hidden="true"></i> No fish, just conditions</button>';
+  $('#lfSpecies').scrollTop = 0;
   form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true;
   $('#lfBaitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
   $('#methodList').innerHTML = [...new Set([...store.get('logMethods', []), ...METHODS])].map(b => `<option value="${esc(b)}">`).join('');
@@ -4467,9 +4556,18 @@ function openForm(ll, src, entry = null) {
   if (form.photo) DB.photo(form.photo).then(b => { if (b && form) { $('#lfThumb').src = URL.createObjectURL(b); $('#lfThumb').hidden = false; } }).catch(() => {});
   $('#lfDelete').hidden = !entry;
   formUI(); $('#logForm').hidden = false; $('#lfSave').disabled = false;
-  $('#lfPos').innerHTML = `<strong>${esc(gps(ll))}</strong> <span class="fine">${src === 'gps' ? 'your GPS position' : src === 'edit' ? 'saved position' : src === 'spot' ? 'the spot (from Spot match)' : 'center of the map (no GPS fix)'}</span>`;
+  const mine = !entry ? myMarkNear(ll) : null;
+  $('#lfPos').innerHTML = `<strong>${esc(gps(ll))}</strong> <span class="fine">${src === 'gps' ? 'your GPS position' : src === 'edit' ? 'saved position' : src === 'spot' ? 'the spot (from Spot match)' : 'center of the map (no GPS fix)'}</span>${mine ? `<br><span class="lfat">At ${esc(mine.name)}</span>` : ''}`;
+  // v0.36: one tap logs 1 of the last fish, kept or released as last time, here (Kyle, Dec 13, 11:27 AM). A new catch only, after a first
+  // one, with the log readable; any change in the form hides it (Save then saves what's on screen).
+  const q = $('#lfQuick'), one = !entry && !logFailed && !!last.species && !!form.species;
+  q.hidden = !one;
+  if (one) { form.quick = true; const k = form.kept === 'released' ? 'released' : 'kept';
+    q.textContent = `Log 1 ${spLow(form.species)}, ${k}, ${src === 'gps' ? 'here' : src === 'spot' ? 'at the spot' : 'at the map’s center'}`; }
   if (entry) renderCond(entry.cond); else refreshCond();
 }
+const myMarkNear = ll => { let b = null; for (const m of marks) { const d = nmBetween(ll, L.latLng(m.lat, m.lon)); if (d <= .25 && (!b || d < b.d)) b = { name: m.name, d }; } return b; };   // My spots only, never friends'
+const quickOff = () => { if (form && form.quick) { form.quick = false; $('#lfQuick').hidden = true; } };
 function formUI() {
   const chips = $$('#lfSpecies button[data-s]'), known = chips.some(b => b.dataset.s === form.species);
   chips.forEach(b => b.classList.toggle('on', !form.obs && b.dataset.s === form.species));
@@ -4499,6 +4597,9 @@ $('#lfSpecies').onclick = e => {
     const inp = $('#lfOther'); form.other = true; inp.hidden = false; form.species = canonSpecies(inp.value); formUI(); inp.focus(); return; }
   const b = e.target.closest('button[data-s]'); if (!b) return;
   form.other = false; $('#lfOther').hidden = true; form.species = b.dataset.s; if (NO_KEEP[form.species]) form.kept = 'released'; formUI(); };
+$('#logForm .lf-body').addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.id !== 'lfQuick') quickOff(); }, true);
+for (const ev of ['input', 'change']) $('#logForm .lf-body').addEventListener(ev, quickOff, true);
+$('#lfQuick').onclick = () => { const f = form; if (!f || !f.quick) return; f.count = 1; if (f.kept === 'both') f.kept = 'kept'; saveForm(true); };
 $('#lfOther').addEventListener('input', e => { if (!form) return; form.other = true; form.species = canonSpecies(e.target.value); formUI(); });
 for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']])
   $(id).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b || !form) return; form.seen[k] = form.seen[k] === b.dataset.v ? null : b.dataset.v; formUI(); };
@@ -4522,7 +4623,8 @@ async function shrinkPhoto(file) {
   return new Promise((res, rej) => cv.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', .82));
 }
 const remember = (key, v) => { if (!v) return; const a = store.get(key, []).filter(x => x !== v); a.unshift(v); store.set(key, a.slice(0, 20)); };
-$('#lfSave').onclick = async () => {
+$('#lfSave').onclick = () => saveForm(false);
+async function saveForm(quick) {
   const f = form; if (!f) return;
   if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
   $('#lfSave').disabled = true;
@@ -4542,10 +4644,12 @@ $('#lfSave').onclick = async () => {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     $('#logForm').hidden = true; form = null; await loadCatches();
     const c = e.cond || {};
-    toast(e.obs ? `Saved your conditions report${seen ? ' · ' + seenText(seen) : ''}`
-      : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}`, 4000);
+    const msg = e.obs ? `Saved your conditions report${seen ? ' · ' + seenText(seen) : ''}`
+      : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}`;
+    if (f.entry) toast(msg, 4000);
+    else toastUndo(msg, async () => { try { await DB.del(e.id); if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
   } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; }
-};
+}
 $('#lfDelete').onclick = async () => {
   const f = form; if (!f || !f.entry) return;
   if ($('#lfDelete').dataset.armed !== '1') { $('#lfDelete').dataset.armed = '1'; $('#lfDelete').textContent = 'Tap again to delete'; setTimeout(() => { $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; }, 3000); return; }
@@ -7233,7 +7337,7 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
-    harborAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
+    harborAlert, harborWindAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, tempsDay, tempsLabel, tempsBlend, lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
@@ -7268,5 +7372,7 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
   renderCrews();
   if (window.sfcT) window.sfcT.friends = FR.test;
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
+if (window.sfcT) window.sfcT.v036 = { edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(L.latLng(e.lat, e.lon), 'edit', e); }, failLog: v => { logFailed = !!v; },
+  landTrend, landRate, windRange, windAlert: () => harborWindAlert(), upcoast };
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
 })();

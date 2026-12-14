@@ -58,7 +58,8 @@
     "test_live_check.py",
     "test_printmaker.py",
     "test_plan_rules.py",
-    "test_icons.py"
+    "test_icons.py",
+    "test_v036.py"
   ],
   "server": [
    "test_crew_server.mjs"

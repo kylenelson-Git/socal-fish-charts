@@ -59,9 +59,14 @@ async def main():
         UTC = datetime.timezone.utc
         pg = await page(datetime.datetime(2026, 12, 9, 20, 0, 0, tzinfo=UTC))
         N = "sfcT.num"
-        # --- the current call. Uphill is toward 330° true (up the coast); u is east, v is north, in m/s; 1 m/s = 1.94384 kn
-        def uv(deg, kn): s = kn / 1.94384; return {'u': s * math.sin(math.radians(deg)), 'v': s * math.cos(math.radians(deg))}
-        for deg, kn, word, comp in ((330, .5, 'Uphill', 'NNW'), (150, .5, 'Downhill', 'SSE'), (330, .05, 'Slack', None), (60, .5, 'Cross-current', 'ENE'), (20, 1.0, 'Uphill', 'NNE'), (45, 1.0, 'Slight uphill', 'NE'), (225, 1.0, 'Slight downhill', 'SW')):
+        # --- the current call (v0.36): uphill is up the coast directly inshore of the point (pipeline/coastdir.py; off Point Loma about
+        # 332° true); within 45° uphill or downhill, 45 to 70 slight, past 70 across the coast. u is east, v is north, in m/s; 1 m/s = 1.94384 kn
+        PL = (32.68, -117.30); up = await pg.evaluate(f"([la, lo]) => sfcT.v036.upcoast(la, lo)", list(PL))
+        check('up the coast off Point Loma is about 330° true', up is not None and abs(up - 330) <= 10, up)
+        COMP = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
+        def uv(deg, kn): s = kn / 1.94384; return {'u': s * math.sin(math.radians(deg)), 'v': s * math.cos(math.radians(deg)), 'lat': PL[0], 'lon': PL[1]}
+        for off, kn, word in ((0, .5, 'Uphill'), (180, .5, 'Downhill'), (0, .05, 'Slack'), (90, .5, 'Across the coast'), (40, 1.0, 'Uphill'), (60, 1.0, 'Slight uphill'), (-120, 1.0, 'Slight downhill')):
+            deg = ((up or 330) + off) % 360; comp = None if word == 'Slack' else COMP[round(deg / 22.5) % 16]
             d = await pg.evaluate(f"(c => {{ const d = {N}.curDesc(c); return {{ word: d.word, comp: d.comp, kn: d.kn, dir: d.dir }}; }})", uv(deg, kn))
             check(f'current toward {deg}° at {kn} kn', d['word'] == word and (comp is None or d['comp'] == comp) and abs(d['kn'] - kn) < .005 and abs((d['dir'] - deg + 180) % 360 - 180) < .01, d)
         # --- depth text: 6 feet to a fathom; one decimal under 10 fathoms
