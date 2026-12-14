@@ -84,19 +84,20 @@ NVPIX = """(async b64 => { const img = new Image(); img.src = 'data:image/png;ba
 # scale; the rule (blue 0, green at most 0.42 x red) covers every pixel outside them. ZONES: where the map shows on the screen (its box,
 # when no Home or page covers it), the frame over it (each box inset by its rounded corner, so the map round a corner stays the map's),
 # and the scale's colors inside the legend. NVPIXMAP: NVPIX with the map's pixels and the scale's left out, and nothing else.
+# (Given the zones read just before and just after a screenshot taken while a panel moves, a pixel is the map's if either reading says so.)
 ZONES = """(() => { const vis = e => e && !e.closest('[hidden]') && getComputedStyle(e).visibility !== 'hidden' && getComputedStyle(e).display !== 'none' && e.getClientRects().length;
   const box = e => { const r = e.getBoundingClientRect(), c = getComputedStyle(e), k = Math.max(parseFloat(c.borderTopLeftRadius) || 0, parseFloat(c.borderBottomRightRadius) || 0) * .3 + 2; return [r.left + k, r.top + k, r.right - k, r.bottom - k]; };
   const covered = [...document.querySelectorAll('#home, #hpage, #hlog, #ports')].some(vis); const m = document.querySelector('#map');
   const map = covered || !vis(m) ? null : (r => [r.left, r.top, r.right, r.bottom])(m.getBoundingClientRect());
-  const frames = [...document.querySelectorAll('#top, #modes, #tools button, #legend, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hud, #navbar, body > .card, #logForm, #fbForm, .leaflet-control-container .leaflet-control')].filter(vis).map(box);
+  const frames = [...document.querySelectorAll('#top, #modes, #tools button, #curPick button, #legend, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hud, #navbar, body > .card, #logForm, #fbForm, .leaflet-control-container .leaflet-control')].filter(vis).map(box);
   const scale = [...document.querySelectorAll('#legend .bar, #legend .lg i, #legend .lg.cur b[class*=w]')].filter(vis).map(e => (r => [r.left - 1, r.top - 1, r.right + 1, r.bottom + 1])(e.getBoundingClientRect()));
   return { map, frames, scale, w: innerWidth }; })()"""
-NVPIXMAP = """(async ([b64, z]) => { const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+NVPIXMAP = """(async ([b64, zs]) => { const Z = Array.isArray(zs) ? zs : [zs], z = Z[0]; const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
   const x = c.getContext('2d'); x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data, k = img.width / z.w; let n = 0, worst = null, maxR = 0, skipped = 0, framed = 0;
   const inn = (R, px, py) => px >= R[0] && px < R[2] && py >= R[1] && py < R[3];
   for (let i = 0; i < d.length; i += 4) { const p = i / 4, px = (p % c.width) / k, py = Math.floor(p / c.width) / k;
-    if (z.scale.some(R => inn(R, px, py)) || (z.map && inn(z.map, px, py) && !z.frames.some(R => inn(R, px, py)))) { skipped++; continue; }
-    if (z.map && inn(z.map, px, py)) framed++;
+    if (Z.some(z => z.scale.some(R => inn(R, px, py)) || (z.map && inn(z.map, px, py) && !z.frames.some(R => inn(R, px, py))))) { skipped++; continue; }
+    if (Z.some(z => z.map && inn(z.map, px, py))) framed++;
     const r = d[i], g = d[i + 1], bl = d[i + 2]; if (r > maxR) maxR = r; if (bl > 3 || g > .42 * r + 4) { n++; if (!worst) worst = [r, g, bl, Math.round(px), Math.round(py)]; } }
   return { bad: n, worst, maxR, total: d.length / 4, skipped, framed }; })"""
 CANVAS = """(() => { const c = document.querySelector('#homePic'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let bad = 0, blue = 0, n = 0;
@@ -419,13 +420,20 @@ async def main():
         await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(700)
         # v0.35.0 (Kyle, 5:38 PM Dec 13: "Go with B"): on the map no red sheet; the map dimmed exactly as in Night; the frame red by the filter;
         # the strips black; every pixel outside the map and its color scale red and amber only
-        await pg.evaluate("sfcT.S.mode = 'temps'; sfcT.S.ov = 'temp'; sfcT.S.breaks = true; sfcT.home.go('map')"); await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(1500)
+        await pg.evaluate("sfcT.S.mode = 'temps'; sfcT.S.ov = 'temp'; sfcT.S.breaks = true; sfcT.S.cur = 'now'; sfcT.home.go('map')"); await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(1500)
         mp = await pg.evaluate("""[getComputedStyle(document.querySelector('#nightRed')).display, +getComputedStyle(document.querySelector('#nightDim')).opacity, getComputedStyle(document.querySelector('#top')).backgroundColor,
           getComputedStyle(document.documentElement).backgroundColor, ['#top', '#modes', '#tools', '#legend', '#sheet'].map(s => getComputedStyle(document.querySelector(s)).filter)]""")
         check("nv: on_the_map_no_red_sheet_the_map_dimmed_as_in_night_the_top_bar_and_the_strip_black", mp[0] == "none" and abs(mp[1] - .45) < .01 and mp[2] == "rgb(0, 0, 0)" and mp[3] == "rgb(0, 0, 0)"
               and all("url" in f for f in mp[4][:3] + mp[4][4:]), mp)
+        cp = await pg.evaluate("(e => [!e.hidden && e.getClientRects().length > 0, getComputedStyle(e).filter])(document.querySelector('#curPick'))")
+        check("nv: the_current_arrows_time_button_floating_on_the_map_is_red_by_the_filter", cp[0] and "url" in cp[1], cp)   # (a floating button: frame, not map)
         z = await pg.evaluate(ZONES); px = await pg.evaluate(NVPIXMAP, [b64(await pg.screenshot(path=f"{OUT}/nvpix-map-temps.png")), z])
         check("nv: on_the_map_every_pixel_outside_the_map_and_its_scale_is_red_or_amber_only", z["map"] and len(z["frames"]) >= 5 and px["bad"] == 0 and px["framed"] > 20000, [px, len(z["frames"])])
+        for vw, js in (("water_color", "sfcT.S.mode = 'temps'; sfcT.S.ov = 'chl'"), ("bottom", "sfcT.S.mode = 'gray'")):   # and the other two views, their legends too
+            await pg.evaluate(js + "; sfcT.home.go('map')"); md = await pg.evaluate("sfcT.S.mode")
+            await pg.evaluate(f"document.querySelector('#modes [data-mode={md}]').click()"); await pg.wait_for_timeout(1500)
+            z = await pg.evaluate(ZONES); px = await pg.evaluate(NVPIXMAP, [b64(await pg.screenshot(path=f"{OUT}/nvpix-map-{vw}.png")), z])
+            check(f"nv: {vw}: on_the_map_every_pixel_outside_the_map_and_its_scale_is_red_or_amber_only", z["map"] and len(z["frames"]) >= 5 and px["bad"] == 0 and px["framed"] > 20000, [px, len(z["frames"])])
         check("no_page_errors_nv", not errs, errs); await ctx.close()
 
         # ---- 7. the picture stays truthful: the data colors and the °F scale in Day, Bright sun and Night
@@ -552,7 +560,7 @@ async def main():
                     await pg.click(f'.hlogtabs [data-lt={lt}]')
                     for ms in (0, 40, 120, 300, 700):
                         await pg.wait_for_timeout(ms - (shots[-1][0] if shots else 0) if shots else 0)
-                        shot = await pg.screenshot(path=f"{OUT}/nvpix-{lt}-{ms}.png"); zz = await pg.evaluate(ZONES)
+                        z0 = await pg.evaluate(ZONES); shot = await pg.screenshot(path=f"{OUT}/nvpix-{lt}-{ms}.png"); zz = [z0, await pg.evaluate(ZONES)]   # (the panel may move during the shot)
                         shots.append((ms, await pg.evaluate(NVPIXMAP, [b64(shot), zz]),
                                       await pg.evaluate("[getComputedStyle(document.querySelector('#nightRed')).display, document.querySelector('#hlog').hidden, document.querySelector('#sheet').dataset.state, getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.querySelector('#sheet')).filter]")))
                     # (v0.35.0, Kyle 5:38 PM Dec 13, "Go with B": the panel is red by the filter, not under a red sheet; the strip of map above it keeps its colors)
