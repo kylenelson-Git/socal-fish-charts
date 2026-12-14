@@ -123,6 +123,8 @@ async def run():
                 await pg.click("#hbar [data-bar=log]"); await pg.wait_for_timeout(600)
             page_ok = await pg.is_visible("#hlogBkNow") and "Time for a backup" in (await pg.text_content("#hlogDue") or "")
             await pg.click(".hlogtabs [data-lt=spots]"); await pg.wait_for_timeout(600)
+            if await pg.query_selector("#hlogSpots:not([hidden]) [data-sa=more]"):   # v0.36.0: My spots is a page too; Mine is its Routes, tracks and more
+                await pg.click("#hlogSpots [data-sa=more]"); await pg.wait_for_timeout(600)
         else:
             page_ok = True
             await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(400)

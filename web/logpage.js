@@ -449,7 +449,8 @@ window.sfcLogPage = (A, H, K) => {
     const ms = LG.marks || [], es = (LG.catches || []).filter(e => !e.obs), R = LG.SPOT_R || 0.35;
     const acts = `<div class="hlspacts"><button type="button" class="hlogcta" data-sa="save">${svg(IC.pin, 22)}<span>Save a spot</span></button><button type="button" class="hlogbtn" data-sa="add">${svg(IC.download, 20)}<span>Add spots</span></button></div>`;
     if (!ms.length) {
-      box.innerHTML = `<div class="hlogcard"><div><h2>No spots saved yet</h2><p>Save a spot where you are, or add spots from Navionics, a chartplotter file or a screenshot. They stay on this phone.</p>${acts}</div></div>`;
+      box.innerHTML = `<div class="hlogcard"><div><h2>No spots saved yet</h2><p>Save a spot where you are, or add spots from Navionics, a chartplotter file or a screenshot. They stay on this phone.</p>${acts}</div></div>
+        <button type="button" class="hlogbtn wide" data-sa="more">Routes, tracks and more</button>`;
       return;
     }
     const stat = ms.map((m, i) => ({ m, i, n: 0, last: '' }));
