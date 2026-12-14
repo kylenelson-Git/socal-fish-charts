@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.35.1';
+const VERSION = '0.36.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -20,7 +20,10 @@ const CFG = {
   // switch (Bennett's rule): frame = the bottom bar on Home and the pages, and the map's Home button and chat bubble; plan = Plan
   // as a page of cards; trip = the Trip plan tab as a page (needs plan); log = Log book as a page of recent catches (logpage.js, v0.33.0;
   // needs frame). false = that piece exactly as before it.
-  pages: { frame: true, plan: true, trip: true, log: true },
+  // The Log book's later slices (v0.36.0, each needs log): logDetail = a catch opens its own details page; logIO = Backup opens Bring in,
+  // save out; logPatterns = Patterns with counts on the page; logSpots = My spots with Spot match on the page; logFill = tide, moon and
+  // light worked out for old catches. false = that slice exactly as v0.34.0 had it.
+  pages: { frame: true, plan: true, trip: true, log: true, logDetail: true, logIO: true, logPatterns: true, logSpots: true, logFill: true },
   friends: true,                  // Friends (spec: Friends, Kyle Dec 12; friends.js): a buddy added once, a chat and sharing for two. false = no Friends anywhere;
                                   // a #friend= link gets a plain note, and friendships already on the phone stay stored, untouched
   // color styles for Home, the pages, the bar and the harbor picker (spec: Color styles: the requirement, Kyle Dec 12; home.css, boot.js): they
@@ -2099,7 +2102,7 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.35.1', ['🛟 Behind the scenes: a backup for the sharp temperature map if NOAA’s copy goes missing for a long stretch. It stays off for now; when it’s ever on, the chart says so.']], ['0.35.0', ['🎨 A new look in Day, Night and Bright sun: paper and ink, like a printed almanac. The screens and buttons are where they were.', '🗺️ A new app icon: the map’s layers stacked up, from currents and water temperature down to the bottom and a fish.', '📱 An iPhone home screen keeps the old icon unless you add the app again.', '💾 Back up first (Log book › Backup): a new copy can start empty.', '🐟 Each fish has its own drawing now, in the fish counts, the Log book, Log a catch and the Trip plan. A name the app doesn’t know shows a plain fish.', '🧭 Trip plan moves a known ground down for the weather only when its forecast is 8 kn windier or its seas 2 ft higher than the calmest of the others (it was 5 kn or 1 ft).', '🔴 In Night vision the map keeps its real colors now, dimmed, and the menus stay red.', '💨 When a new wind forecast can’t be downloaded, the Wind map keeps the last good one, and a Heads up line says so and how far it runs.']],
+  const NEWS = [['0.36.0', ['📖 Log book: tap a catch for its own page, with the water, tide, moon, light, current, wind, waves and depth that day.', '🔎 Patterns, in counts: e.g. how many of your yellowtail came in which water, tide or light, once you have 5 fish from 3 trips.', '💾 Bring in, save out: back up, restore, export a spreadsheet or share your spots, all in one place.', '📍 My spots: your spots with their catches, plus Spot match.', '🌙 Older catches get their moon and light filled in.']], ['0.35.1', ['🛟 Behind the scenes: a backup for the sharp temperature map if NOAA’s copy goes missing for a long stretch. It stays off for now; when it’s ever on, the chart says so.']], ['0.35.0', ['🎨 A new look in Day, Night and Bright sun: paper and ink, like a printed almanac. The screens and buttons are where they were.', '🗺️ A new app icon: the map’s layers stacked up, from currents and water temperature down to the bottom and a fish.', '📱 An iPhone home screen keeps the old icon unless you add the app again.', '💾 Back up first (Log book › Backup): a new copy can start empty.', '🐟 Each fish has its own drawing now, in the fish counts, the Log book, Log a catch and the Trip plan. A name the app doesn’t know shows a plain fish.', '🧭 Trip plan moves a known ground down for the weather only when its forecast is 8 kn windier or its seas 2 ft higher than the calmest of the others (it was 5 kn or 1 ft).', '🔴 In Night vision the map keeps its real colors now, dimmed, and the menus stay red.', '💨 When a new wind forecast can’t be downloaded, the Wind map keeps the last good one, and a Heads up line says so and how far it runs.']],
     ['0.34.0', ['🌅 Auto (Settings › Screen) is the light Day look all day now, even on a phone set to dark mode, then Night after dark (Night vision if Red at night is on). The map’s panels too.', '🌗 Home, Plan and the Log book come in four looks now: Day (light, like the new logo), Night (the dark look), Bright sun (pure white and heavier type for glare) and Night vision (dim red, to keep your eyes adjusted in the dark).', '☀️ The button next to the name on Home picks one in two taps. It is the same setting as Settings › Screen, so the map changes with it. Auto turns to Night after dark, and to Night vision if Red at night is on.', '📱 On iPhones the strip at the very bottom of the screen now matches what is above it in every look: no more navy band under the bar or the map.']],
     ['0.33.1', ['🧭 Trip plan keeps its known grounds in their listed order, and moves one only for a clear reason it states: water below the fish’s range, a forecast clearly rougher there, or a moderate or strong temperature break within 2 nm.', '🌡️ Temperature breaks show how strong they are, in °F a nm and a word (weak, moderate, strong). The one shown is the strongest near a named bank, and it never ranks above a known ground or a named spot in range.', '🐟 Wahoo are in the Trip plan, for warm water or when the boats are catching them.', '🦑 One bait line: live squid when your harbor’s barge lists it, or charted structure on your run where mackerel often hold.', '⚠️ A backup place inside a protected area now carries that area’s rule.']],
     ['0.33.0', ['📒 Log book opens as its own page now, in the Plan look: your newest catches first, grouped by trip (a day at a spot), each trip with the water temperature, tide and moon saved that day.', '🔎 Search your catches by fish, spot, bait or notes, and filter by fish, spot, date, water temperature, tide (incoming, outgoing, or slack at the high or the low) or moon. It says how many catches match, and Clear all brings everything back.', '💾 The Backup button at the top takes you to Back up everything and Restore a backup. Patterns and My spots open where they were for now; their own pages come next.']],
@@ -4224,12 +4227,21 @@ async function tideAt(lat, lon, when) {
   // privacy: if this station's table isn't saved yet, load every station's table at once, so no request points at where you are
   const p = laParts(new Date(when - 864e5)), key = `tg.${st.id}.${p.year}${p.month}${p.day}`;
   if (!tideMem[key] && !store.get(key, null)) await Promise.all(TIDE_ST.map(s => tideEvents(s[0], when).catch(() => null)));
-  const ev = await tideEvents(st.id, when);
+  return tideFrom(st, await tideEvents(st.id, when), when);
+}
+function tideFrom(st, ev, when) {   // the tide at `when` from a station's hi/lo table
   for (let k = 0; k < ev.length - 1; k++) if (ev[k][0] <= when && when <= ev[k + 1][0]) {
     const a = ev[k], b = ev[k + 1], f = (when - a[0]) / (b[0] - a[0]), h = a[1] + (b[1] - a[1]) * (1 - Math.cos(Math.PI * f)) / 2;
     return { station: st.name, id: st.id, ft: +h.toFixed(1), rising: b[2] === 1, since: a[2] ? 'high' : 'low', sinceMin: Math.round((when - a[0]) / 6e4), next: { type: b[2] ? 'high' : 'low', t: b[0], ft: b[1] },
       swing: +Math.abs(b[1] - a[1]).toFixed(1) };   // feet between this low and high: big swings run more current
   }
+  return null;
+}
+// v0.36.0, the Log book's fill-in: the tide from a table already saved on this phone for the nearest station, never a request
+function tideSaved(lat, lon, when) {
+  const st = nearestTide(lat, lon); if (!st || st.d > 75 * 1852) return null;
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!k || !k.startsWith(`sfc.tg.${st.id}.`)) continue;
+    const c = store.get(k.slice(4), null); if (Array.isArray(c) && c.length > 1 && c[0][0] <= when && when <= c[c.length - 1][0]) { const td = tideFrom(st, c, when); if (td) return td; } }
   return null;
 }
 const fmtHrs = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
@@ -4372,6 +4384,28 @@ function condRows(c) {
   if (c.block) r.push(['CDFW block', String(c.block)]);
   if (!c.live) r.push(['Note', 'Logged later: water temp, current, waves and wind are only saved for catches logged within 6 hours.']);
   return r;
+}
+// v0.36.0 (Log book slice 6): a catch missing its moon or light gets them worked out from its time and position, and a missing tide from
+// a table already saved on the phone (no request). Saved into the record and marked in cond.filled; a saved reading is never replaced.
+let fillBusy = false;
+async function logFill() {
+  if (fillBusy || logFailed) return 0; fillBusy = true; let n = 0;
+  try {
+    for (const e of await DB.all()) {
+      const when = Date.parse(e.t); if (!okNum(e.lat, -90, 90) || !okNum(e.lon, -180, 180) || !Number.isFinite(when)) continue;
+      const c = e.cond && typeof e.cond === 'object' ? e.cond : {}, add = {};
+      if (!c.moon) { const mo = moon(new Date(when)); add.moon = { name: mo.name, lit: Math.round(mo.lit * 100) }; }
+      if (!c.sun) add.sun = sunPhase(e.lat, e.lon, when);
+      if (!c.tide) { const td = tideSaved(e.lat, e.lon, when); if (td) add.tide = td; }
+      if (!Object.keys(add).length) continue;
+      const filled = Object.assign({}, c.filled); for (const k of Object.keys(add)) filled[k] = true;
+      e.cond = Object.assign(c, add, { filled });
+      try { await DB.put(e); n++; } catch (err) { console.warn('fill-in', err); }
+    }
+  } catch (err) { console.warn('fill-in', err); }
+  finally { fillBusy = false; }
+  if (n) await loadCatches();
+  return n;
 }
 let logFailed = false; const logSubs = [];   // logFailed: the log couldn't be read (storage blocked); logSubs: the Log book page (logpage.js), told of every change
 async function loadCatches() { try { catches = (await DB.all()).sort((a, b) => b.t.localeCompare(a.t)); logFailed = false; } catch (e) { catches = []; logFailed = true; } drawCatches(); renderLog(); planInit();
@@ -4677,6 +4711,14 @@ async function renderSpotMatch() {
     <p class="fine">From your own log: the fish you caught at each spot and the times it didn’t bite, against the radar current${curWhen() ? ` (to ${esc(curWhen())})` : ''}, the tide and today’s water. The current reading you log yourself wins over the app’s.</p></div>`;
   box._rows = rows;
 }
+async function spotMatchRows(sp) {   // the Log book page's My spots (logpage.js, v0.36.0): the panel's Spot match ranking, as plain words
+  const es = catches.filter(e => e.obs || !sp || e.species === sp);
+  const groups = spotGroups(es).map(g => ({ g, t: spotTally(g) })).filter(x => x.t.trips >= 1 && x.g.es.length >= 2);
+  const rows = await Promise.all(groups.map(async x => { const n = await spotNow(x.g); return { ...x, n, ...spotJudge(x.t, n) }; }));
+  const rank = { go: 0, meh: 1, unk: 2, no: 3 };
+  rows.sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.score - a.score || b.t.fish - a.t.fish || b.t.last.localeCompare(a.t.last));
+  return { when: curWhen(), rows: rows.slice(0, 8).map(r => ({ n: r.g.n, lat: r.g.lat, lon: r.g.lon, verdict: r.verdict, word: SM_V[r.verdict][1], why: r.why.map(w => ({ ok: w.ok, txt: w.txt })), fish: r.t.fish, none: r.t.none })) };
+}
 $('#logSpots').onclick = e => {
   const b = e.target.closest('button'); if (!b) return; const rows = $('#logSpots')._rows || [], r = rows[+(b.dataset.smshow ?? b.dataset.smnone)]; if (!r) return;
   if (b.dataset.smshow != null) { map.setView([r.g.lat, r.g.lon], Math.max(map.getZoom(), 13)); sheet(false); }
@@ -4727,6 +4769,9 @@ $('#logCsv').onclick = () => {
     clearTimeout(btn.armT); btn.armT = setTimeout(() => { btn.dataset.armed = ''; btn.textContent = 'Export spreadsheet (CSV)'; }, 6000); return;
   }
   clearTimeout(btn.armT); btn.dataset.armed = ''; btn.textContent = 'Export spreadsheet (CSV)';
+  catchCsv();
+};
+function catchCsv() {   // every catch and its conditions, one row each (the panel's button and the Log book's Bring in, save out)
   const head = ['date', 'time', 'species', 'count', 'kept', 'size', 'size_unit', 'bait', 'technique', 'notes', 'lat', 'lon', 'depth_ft', 'water_f', 'buoy_water_f', 'chlorophyll_mg_m3', 'current_kn', 'current_toward_deg', 'current', 'tide_ft', 'tide', 'tide_since', 'tide_swing_ft', 'tide_station', 'light', 'moon', 'moon_lit_pct', 'waves_ft', 'waves_s', 'waves_from_deg', 'wind_kn', 'wind_from_deg', 'gust_kn', 'near_spot', 'from_harbor', 'harbor_nm', 'harbor_bearing_t', 'cdfw_block', 'seen_current', 'seen_strength', 'seen_water_f', 'seen_color'];
   const rows = catches.slice().reverse().map(e => { const c = e.cond || {}, d = new Date(e.t), p = laParts(d);
     return [`${p.year}-${p.month}-${p.day}`, `${p.hour}:${p.minute}`, e.species, e.count, e.kept, e.size && e.size.v, e.size && e.size.u, e.bait, e.method, e.notes, e.lat, e.lon, c.depthFt, c.sst && c.sst.f, c.buoy && c.buoy.f, c.chl && c.chl.mg,
@@ -4737,7 +4782,7 @@ $('#logCsv').onclick = () => {
   download(`catch-log-${laDay(new Date())}.csv`, [head.join(','), ...rows].join('\n') + '\n', 'text/csv');
   toast('Spreadsheet saved. Keep it private: it has your exact catch spots.', 5000);
   toast('Exported. The file has exact positions: share it carefully.', 4000);
-};
+}
 
 // ---------- backup, restore and GPX import ----------
 const blobToData = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
@@ -7178,7 +7223,15 @@ if (typeof window.sfcHomeStart === 'function') try {
       edit: id => { const x = catches.find(c => c.id === id); if (x) openForm(L.latLng(x.lat, x.lon), 'edit', x); },
       chart: id => { const x = catches.find(c => c.id === id); if (x) { map.setView([x.lat, x.lon], Math.max(map.getZoom(), 13)); sheet(false); } },
       restore: () => pickFile('.json,application/json', restoreFile),
-      backupDue: () => bkDue(), lastBackup: () => agoTxt(store.get('lastBackup', 0)), backup: () => backupAll() } });
+      backupDue: () => bkDue(), lastBackup: () => agoTxt(store.get('lastBackup', 0)), backup: () => backupAll(),
+      // v0.36.0, slices 2 to 6: the details' Route, Bring in save out, My spots with Spot match, and the fill-in
+      route: id => { const x = catches.find(c => c.id === id); if (!x) return false; sheet(false); startMeasure(); const port = SP.ports[S.port]; if (port) addRoutePt(L.latLng(port.lat, port.lon)); addRoutePt(L.latLng(x.lat, x.lon)); fitTo([[x.lat, x.lon], ...(port ? [[port.lat, port.lon]] : [])]); return true; },
+      lastBackupAt: () => store.get('lastBackup', 0), get marks() { return marks; }, get nRoutes() { return routes.length; }, get nTracks() { return tracks.length; },
+      csv: () => catchCsv(), gpx: () => plotterSend('gpx'), addSpots: () => $('#mineAdd').onclick(), saveSpot: () => { sheet(false); saveSpotHere(); },
+      chartAt: (lat, lon) => { map.setView([lat, lon], Math.max(map.getZoom(), 13)); sheet(false); },
+      noBite: (lat, lon) => { openForm(L.latLng(lat, lon), 'spot'); form.obs = true; formUI(); },
+      spotMatch: sp => spotMatchRows(sp), SPOT_R, nm: (a, b) => nmBetween(L.latLng(a[0], a[1]), L.latLng(b[0], b[1])),
+      fill: () => logFill(), seenText, fmtDay: t => fmtStamp.format(new Date(t)) } });
 } catch (e) { console.error(e); try { if (typeof window.sfcHomeOff === 'function') window.sfcHomeOff(); } catch (e2) { console.error(e2); } document.body.classList.remove('homeon'); delete document.body.dataset.sec; for (const el of document.body.children) el.inert = false; $('#home').hidden = $('#ports').hidden = true; window.sfcHome = null; }   // a mistake in Home: the app as it was (the map, the tab bar)
 else $('#home').hidden = true;   // home.js didn't load: the same
 // ---------- Friends (friends.js, v0.30): it gets exactly these pieces of the app; the app asks it things through friendsCall ----------
