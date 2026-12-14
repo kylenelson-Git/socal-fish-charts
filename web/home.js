@@ -347,11 +347,14 @@ window.sfcHomeStart = A => {
       { id: 'settings', title: 'Settings', sub: 'Home port, boat, backups' },
     ].filter(t => tileOn(t.id));
   }
+  // the tiles' icons: Kyle's printmaker drawings (home.css draws them in the look's ink; tools/make_ui_icons.py)
+  const TILE_IC = { groups: 'groups', plan: 'tripplan', log: 'fishing', settings: 'settings' };
+  const emo = h => (window.sfcIc ? window.sfcIc.emo(h) : h);   // a group message's emoji as the app's icons (app.js)
   function drawTiles() {
     const list = tiles(), el = $('#tiles');
     const html = list.map((t, i) => `<button type="button" class="htile${list.length % 2 && i === list.length - 1 ? ' wide' : ''}" data-go="${t.id}">
-      <span class="hinner"><span class="htop"><b class="hnum">${i + 2}</b>${t.dot ? `<span class="hdot" aria-label="${t.dot} new">${t.dot > 9 ? '9+' : t.dot}</span>` : ''}<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">${ICON[t.id]}</svg></span>
-      <b class="htname">${esc(t.title)}</b><span class="htsub">${t.lines && t.lines.length ? t.lines.map(l => `<span class="hl">${esc(l)}</span>`).join('<span class="hsep"> · </span>') : esc(t.sub)}</span></span></button>`).join('');
+      <span class="hinner"><span class="htop"><b class="hnum">${i + 2}</b>${t.dot ? `<span class="hdot" aria-label="${t.dot} new">${t.dot > 9 ? '9+' : t.dot}</span>` : ''}<i class="ic ic-${TILE_IC[t.id]}" aria-hidden="true"></i></span>
+      <b class="htname">${esc(t.title)}</b><span class="htsub">${t.lines && t.lines.length ? t.lines.map(l => `<span class="hl">${esc(l)}</span>`).join('<span class="hsep"> · </span>') : emo(esc(t.sub))}</span></span></button>`).join('');
     if (html !== tilesWas) { el.innerHTML = html; tilesWas = html; }   // redrawn only when it changed, so a focused tile keeps its focus
   }
   let tilesWas = '';

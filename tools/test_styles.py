@@ -423,7 +423,8 @@ async def main():
         await pg.evaluate("sfcT.S.mode = 'temps'; sfcT.S.ov = 'temp'; sfcT.S.breaks = true; sfcT.S.cur = 'now'; sfcT.home.go('map')"); await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(1500)
         mp = await pg.evaluate("""[getComputedStyle(document.querySelector('#nightRed')).display, +getComputedStyle(document.querySelector('#nightDim')).opacity, getComputedStyle(document.querySelector('#top')).backgroundColor,
           getComputedStyle(document.documentElement).backgroundColor, ['#top', '#modes', '#tools', '#legend', '#sheet'].map(s => getComputedStyle(document.querySelector(s)).filter)]""")
-        check("nv: on_the_map_no_red_sheet_the_map_dimmed_as_in_night_the_top_bar_and_the_strip_black", mp[0] == "none" and abs(mp[1] - .45) < .01 and mp[2] == "rgb(0, 0, 0)" and mp[3] == "rgb(0, 0, 0)"
+        # (Kyle, 10:04 PM Dec 13, "1. Yes": no look dims the map any more, so Night vision's map, which matches Night's, is not dimmed: opacity 0, was .45)
+        check("nv: on_the_map_no_red_sheet_the_map_not_dimmed_as_in_night_the_top_bar_and_the_strip_black", mp[0] == "none" and mp[1] == 0 and mp[2] == "rgb(0, 0, 0)" and mp[3] == "rgb(0, 0, 0)"
               and all("url" in f for f in mp[4][:3] + mp[4][4:]), mp)
         cp = await pg.evaluate("(e => [!e.hidden && e.getClientRects().length > 0, getComputedStyle(e).filter])(document.querySelector('#curPick'))")
         check("nv: the_current_arrows_time_button_floating_on_the_map_is_red_by_the_filter", cp[0] and "url" in cp[1], cp)   # (a floating button: frame, not map)

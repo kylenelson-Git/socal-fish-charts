@@ -37,8 +37,8 @@
     <button type="button" data-sd-pick="auto" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" class="fill"/></svg><span class="hsmw"><b>Auto</b><span class="hsmd">Day until dark, then Night</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
     <button type="button" data-sd-pick="day" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg><span class="hsmw"><b>Day</b><span class="hsmd">Light page, black type</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
     <button type="button" data-sd-pick="sun" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="5" class="fill"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4M4.6 4.6l2.8 2.8M16.6 16.6l2.8 2.8M4.6 19.4l2.8-2.8M16.6 7.4l2.8-2.8" stroke-width="2.6"/></svg><span class="hsmw"><b>Bright sun</b><span class="hsmd">Pure white, heaviest type, for glare</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
-    <button type="button" data-sd-pick="night" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg><span class="hsmw"><b>Night</b><span class="hsmd">Dark page, today’s look</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
-    <button type="button" data-sd-pick="nv" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3" class="fill"/></svg><span class="hsmw"><b>Night vision</b><span class="hsmd">Red menus, the map dimmed</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+    <button type="button" data-sd-pick="night" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg><span class="hsmw"><b>Night</b><span class="hsmd">Dark page, light type</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+    <button type="button" data-sd-pick="nv" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3" class="fill"/></svg><span class="hsmw"><b>Night vision</b><span class="hsmd">Red menus, the map’s real colors</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
   </div>
   <a id="mapTile" class="htile hbig" href="#map">
     <span class="hinner">
@@ -62,33 +62,33 @@
   <ul id="portList"></ul>
 </section>
 <header id="top">
-  <div class="brand"><button type="button" class="pname" id="brandHome" aria-label="Saltwater Dashboard" disabled><i class="pbar" aria-hidden="true"></i><b class="psd" aria-hidden="true">SD</b><span class="pfull" aria-hidden="true"><b>SALTWATER</b><small>DASHBOARD</small></span></button><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> 💬</span></button></div>
+  <div class="brand"><button type="button" class="pname" id="brandHome" aria-label="Saltwater Dashboard" disabled><i class="pbar" aria-hidden="true"></i><b class="psd" aria-hidden="true">SD</b><span class="pfull" aria-hidden="true"><b>SALTWATER</b><small>DASHBOARD</small></span></button><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> <i class="ic ic-chat" aria-hidden="true"></i></span></button></div>
   <button id="stamp" class="stamp" type="button" aria-label="Today's conditions">Loading today's data…</button>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
   <button id="btnSet" class="setbtn" type="button" aria-label="Settings" aria-haspopup="dialog" title="Settings">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 2.5h3.4l.5 2.6 1.7.7 2.2-1.5 2.4 2.4-1.5 2.2.7 1.7 2.6.5v3.4l-2.6.5-.7 1.7 1.5 2.2-2.4 2.4-2.2-1.5-1.7.7-.5 2.6h-3.4l-.5-2.6-1.7-.7-2.2 1.5-2.4-2.4 1.5-2.2-.7-1.7-2.6-.5v-3.4l2.6-.5.7-1.7-1.5-2.2 2.4-2.4 2.2 1.5 1.7-.7z" fill="none" stroke-linejoin="round"/><circle cx="12" cy="12.8" r="3.1" fill="none"/></svg>
+    <i class="ic ic-settings" aria-hidden="true"></i>
   </button>
 </header>
 
 <div id="map" aria-label="Chart"></div>
 
 <div id="modes" role="tablist" aria-label="Map view">
-  <button type="button" data-mode="chart" aria-label="Chart: NOAA nautical chart"><i aria-hidden="true">🗺️</i><span>Chart</span></button>
-  <button type="button" data-mode="gray" class="on" aria-label="Bottom: seafloor relief"><i aria-hidden="true">⛰️</i><span>Bottom</span></button>
-  <button type="button" data-mode="sat" aria-label="Satellite: aerial photos"><i aria-hidden="true">🛰️</i><span>Satellite</span></button>
-  <button type="button" data-mode="temps" aria-label="Temps: water temperature"><i aria-hidden="true">🌡️</i><span>Temps</span></button>
-  <button type="button" data-mode="wind" aria-label="Wind: wind and seas forecast"><i aria-hidden="true">💨</i><span>Wind</span></button>
+  <button type="button" data-mode="chart" aria-label="Chart: NOAA nautical chart"><i class="ic ic-chart" aria-hidden="true"></i><span>Chart</span></button>
+  <button type="button" data-mode="gray" class="on" aria-label="Bottom: seafloor relief"><i class="ic ic-bottom" aria-hidden="true"></i><span>Bottom</span></button>
+  <button type="button" data-mode="sat" aria-label="Satellite: aerial photos"><i class="ic ic-satellite" aria-hidden="true"></i><span>Satellite</span></button>
+  <button type="button" data-mode="temps" aria-label="Temps: water temperature"><i class="ic ic-temps" aria-hidden="true"></i><span>Temps</span></button>
+  <button type="button" data-mode="wind" aria-label="Wind: wind and seas forecast"><i class="ic ic-wind" aria-hidden="true"></i><span>Wind</span></button>
 </div>
 
 <div id="tools">
   <button type="button" id="btnLayers" aria-label="Layers" title="Layers" aria-haspopup="dialog">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 9 4.8-9 4.8-9-4.8z"/><path d="m3 12.4 9 4.8 9-4.8"/><path d="m3 16.4 9 4.8 9-4.8"/></svg>
+    <i class="ic ic-layers" aria-hidden="true"></i>
   </button>
   <button type="button" id="btnLocate" aria-label="Show my position" title="My position">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7.5" fill="none"/></svg>
+    <i class="ic ic-locate" aria-hidden="true"></i>
   </button>
   <button type="button" id="btnMore" aria-label="More map tools: crosshair, currents, route and track" aria-expanded="false" title="More tools">
-    <svg viewBox="0 0 24 24" aria-hidden="true" class="i-more"><circle cx="5" cy="12" r="2.1"/><circle cx="12" cy="12" r="2.1"/><circle cx="19" cy="12" r="2.1"/></svg>
+    <i class="ic ic-more i-more" aria-hidden="true"></i>
     <svg viewBox="0 0 24 24" aria-hidden="true" class="i-less"><path d="m6 15 6-6 6 6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
   <button type="button" id="btnCross" class="opt" aria-label="Crosshair readout" title="Crosshair">
@@ -107,10 +107,10 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.6"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4" fill="none" stroke-linecap="round"/></svg><em aria-hidden="true"></em>
   </button>
   <button type="button" id="btnSpot" class="spotbtn" aria-label="Save this spot" title="Save a spot">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-7.1 7-12.2A7 7 0 0 0 5 9.8C5 14.9 12 22 12 22Z"/><circle cx="12" cy="9.6" r="2.6" fill="#fff" stroke="none"/></svg>
+    <i class="ic ic-mark" aria-hidden="true"></i>
   </button>
   <button type="button" id="btnCatch" class="catchbtn" aria-label="Log a catch here" title="Log a catch">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12c3.2-4.4 9-5.6 13.4-2.4L20 7v10l-3.6-2.6C12 17.6 6.2 16.4 3 12Z"/><circle cx="8.2" cy="11.2" r="1.1" fill="#fff" stroke="none"/></svg>
+    <i class="ic ic-catch" aria-hidden="true"></i>
   </button>
 </div>
 
@@ -128,7 +128,7 @@
     <button type="button" data-tone="relief">Relief</button><button type="button" data-tone="color">Blue</button><button type="button" data-tone="bands">Depth colors</button><button type="button" data-tone="sharp">Sharp</button><button type="button" data-tone="gray">Gray</button>
   </div></div>
   <div class="optline"><span class="optlbl">Show</span><div class="optrow" id="botOpts" role="group" aria-label="Show on the bottom map">
-    <button type="button" data-opt="lBtype">🐚 Bottom type</button><button type="button" data-opt="lFit" id="obFit">🎨 Fit colors</button><button type="button" data-opt="dShallow" id="obShallow">Shallow: under 10 ft</button><button type="button" data-opt="dBand" id="obBand">Depth band</button><button type="button" data-opt="lHigh">▲ High spots</button><button type="button" data-opt="lSteep">Steep edges</button><button type="button" data-opt="dHard">Rocky bottom</button><button type="button" data-opt="lStruct">⚓ Wrecks and reefs</button>
+    <button type="button" data-opt="lBtype"><i class="ic ic-shell" aria-hidden="true"></i> Bottom type</button><button type="button" data-opt="lFit" id="obFit"><i class="ic ic-palette" aria-hidden="true"></i> Fit colors</button><button type="button" data-opt="dShallow" id="obShallow">Shallow: under 10 ft</button><button type="button" data-opt="dBand" id="obBand">Depth band</button><button type="button" data-opt="lHigh">▲ High spots</button><button type="button" data-opt="lSteep">Steep edges</button><button type="button" data-opt="dHard">Rocky bottom</button><button type="button" data-opt="lStruct"><i class="ic ic-spot" aria-hidden="true"></i> Wrecks and reefs</button>
   </div></div>
 </div>
 
@@ -136,7 +136,7 @@
   <button type="button" class="barfold" aria-expanded="true" aria-label="Hide these options">▾</button><p class="barsum"></p>
   <div class="tbrow">
     <div id="ovPick" class="seg" role="tablist" aria-label="Water map">
-      <button type="button" data-ov="temp" class="on">🌡️ Temperature</button><button type="button" data-ov="chl">🟢 Water color</button>
+      <button type="button" data-ov="temp" class="on"><i class="ic ic-temps" aria-hidden="true"></i>Temperature</button><button type="button" data-ov="chl"><i class="ic ic-water" aria-hidden="true"></i>Water color</button>
     </div>
   </div>
   <div class="tbrow" id="tbSrc">
@@ -148,7 +148,7 @@
     <button type="button" data-opt="lBreaks">Breaks</button><button type="button" data-opt="lIso">Degree lines</button><button type="button" data-opt="tBand" id="obTemp">Highlight</button><button type="button" data-opt="stretch">Stretch colors</button>
   </div></div>
   <div class="tbrow" id="tbDays" hidden>
-    <button type="button" id="dayPlay" aria-label="Play the last six days">▶</button>
+    <button type="button" id="dayPlay" aria-label="Play the last six days"><i class="ic ic-play" aria-hidden="true"></i></button>
     <input type="range" id="daySlider" min="0" max="5" step="1" value="5" aria-label="Satellite day to show">
     <span id="dayLabel"></span>
   </div>
@@ -163,7 +163,7 @@
     </div>
   </div>
   <div class="wxbot">
-    <button type="button" id="wxPlay" aria-label="Play the forecast">▶</button>
+    <button type="button" id="wxPlay" aria-label="Play the forecast"><i class="ic ic-play" aria-hidden="true"></i></button>
     <div class="wxrange">
       <div class="wxmid"><span id="wxLabel" aria-live="polite"></span><button type="button" id="wxNow">Back to now</button></div>
       <input type="range" id="wxSlider" min="0" max="32" step="1" value="0" aria-label="Forecast time"><div id="wxDays" aria-hidden="true"></div>
@@ -172,7 +172,7 @@
 </div>
 
 <section id="navbar" hidden aria-live="polite" aria-label="Navigation">
-  <div class="navtop"><span class="navarrow">➤</span><strong id="navName"></strong><button type="button" id="navDashBtn" aria-expanded="false" aria-controls="navDash">Dash ▾</button><button type="button" id="navEnd">End</button></div>
+  <div class="navtop"><span class="navarrow"><i class="ic ic-go" aria-hidden="true"></i></span><strong id="navName"></strong><button type="button" id="navDashBtn" aria-expanded="false" aria-controls="navDash">Dash ▾</button><button type="button" id="navEnd">End</button></div>
   <div class="navnums" id="navNums"></div>
   <div class="navsub" id="navSub"></div>
   <div class="navdash" id="navDash" hidden></div>
@@ -182,11 +182,11 @@
 <article id="readout" hidden aria-live="polite"></article>
 
 <div id="anchorBar" hidden role="status" aria-live="polite">
-  <span class="anlbl">⚓</span><span id="anStatus">Waiting for GPS…</span>
+  <span class="anlbl"><i class="ic ic-spot" aria-hidden="true"></i></span><span id="anStatus">Waiting for GPS…</span>
   <button type="button" class="btn ghost" id="anBigger">Bigger circle</button><button type="button" class="btn ghost" id="anStop">Stop</button>
 </div>
 <div id="anAlarm" hidden role="alertdialog" aria-labelledby="anAlarmH">
-  <div class="anbox"><h2 id="anAlarmH">⚓ Anchor dragging?</h2><p id="anAlarmTxt"></p><button type="button" class="btn big" id="anOk">I’m on it</button>
+  <div class="anbox"><h2 id="anAlarmH"><i class="ic ic-spot" aria-hidden="true"></i> Anchor dragging?</h2><p id="anAlarmTxt"></p><button type="button" class="btn big" id="anOk">I’m on it</button>
   <p class="fine">Quiet for a minute. If the boat is still outside the circle after that, the alarm sounds again.</p></div>
 </div>
 <div id="routebar" hidden>
@@ -215,9 +215,9 @@
     <div id="presets">
       <h2>Quick views</h2>
       <div class="chips quick">
-        <button type="button" data-preset="rocks">🪨 Rocks &amp; structure</button>
-        <button type="button" data-preset="offshore">🌡️ Offshore temps</button>
-        <button type="button" data-preset="chart">🗺️ Chart only</button>
+        <button type="button" data-preset="rocks"><i class="ic ic-rock" aria-hidden="true"></i> Rocks &amp; structure</button>
+        <button type="button" data-preset="offshore"><i class="ic ic-temps" aria-hidden="true"></i> Offshore temps</button>
+        <button type="button" data-preset="chart"><i class="ic ic-chart" aria-hidden="true"></i> Chart only</button>
       </div>
       <h2>Target species</h2>
       <h3 class="chipgrp">Offshore</h3>
@@ -267,25 +267,25 @@
 
     <h2>On the map</h2>
 <div hidden id="botKeep">   <!-- the Bottom bar's switches: in the bar since v0.7.7, out of the Layers list since v0.15.3 -->
-    <label class="check"><input type="checkbox" id="lHigh"> ⛰️ High spots: rock piles, pinnacles and humps (zoom in)</label>
-    <label class="check"><input type="checkbox" id="lSteep"> 🟪 Steep edges and drop-offs (zoom in)</label>
-    <label class="check"><input type="checkbox" id="lBtype" checked> 🐚 Bottom type, zoomed in close: sand, mud, gravel, rock and shells from NOAA and USGS samples, the state’s rock map, kelp now (satellite), eelgrass, and your own bottom notes</label>
-    <label class="check"><input type="checkbox" id="lFit" checked> 🎨 Fit colors: on the Relief map, red to blue spans the depths on screen, like a plotter’s depth shading (off: one scale for 0–4,800 ft)</label>
-    <label class="check"><input type="checkbox" id="dHard"> 🟧 Rock in orange: the state’s seafloor map near shore, bottom texture farther out (zoom in)</label>
-    <label class="check"><input type="checkbox" id="lStruct"> ⚓ Wrecks, artificial reefs, charted rocks and pipes</label>
+    <label class="check"><input type="checkbox" id="lHigh"> <i class="ic ic-bottom" aria-hidden="true"></i> High spots: rock piles, pinnacles and humps (zoom in)</label>
+    <label class="check"><input type="checkbox" id="lSteep"> <i class="swk purple" aria-hidden="true"></i> Steep edges and drop-offs (zoom in)</label>
+    <label class="check"><input type="checkbox" id="lBtype" checked> <i class="ic ic-shell" aria-hidden="true"></i> Bottom type, zoomed in close: sand, mud, gravel, rock and shells from NOAA and USGS samples, the state’s rock map, kelp now (satellite), eelgrass, and your own bottom notes</label>
+    <label class="check"><input type="checkbox" id="lFit" checked> <i class="ic ic-palette" aria-hidden="true"></i> Fit colors: on the Relief map, red to blue spans the depths on screen, like a plotter’s depth shading (off: one scale for 0–4,800 ft)</label>
+    <label class="check"><input type="checkbox" id="dHard"> <i class="swk orange" aria-hidden="true"></i> Rock in orange: the state’s seafloor map near shore, bottom texture farther out (zoom in)</label>
+    <label class="check"><input type="checkbox" id="lStruct"> <i class="ic ic-spot" aria-hidden="true"></i> Wrecks, artificial reefs, charted rocks and pipes</label>
 </div>
-    <label class="check"><input type="checkbox" id="lMpa" checked> 🚫 No-fishing reserves (MPAs)</label>
-    <label class="check"><input type="checkbox" id="lBlocks"> 🔢 CDFW fishing blocks (logbook numbers)</label>
-    <label class="check"><input type="checkbox" id="lWind"> 💨 Live wind and waves (buoys and stations; the Wind button up top shows the forecast)</label>
+    <label class="check"><input type="checkbox" id="lMpa" checked> <i class="ic ic-ban" aria-hidden="true"></i> No-fishing reserves (MPAs)</label>
+    <label class="check"><input type="checkbox" id="lBlocks"> <i class="ic ic-hash" aria-hidden="true"></i> CDFW fishing blocks (logbook numbers)</label>
+    <label class="check"><input type="checkbox" id="lWind"> <i class="ic ic-wind" aria-hidden="true"></i> Live wind and waves (buoys and stations; the Wind button up top shows the forecast)</label>
     <label class="check"><input type="checkbox" id="lBait" checked> <span class="baitsvg" aria-hidden="true"></span> Bait barges (tap one for today’s bait)</label>
     <label class="check"><input type="checkbox" id="lCounts" checked> <span class="landsvg" aria-hidden="true"></span> Landing fish counts (tap a boat for every party boat’s count)</label>
-    <label class="check"><input type="checkbox" id="lPlaces" checked> 🏘️ Town and pier names along the coast</label>
-    <label class="check"><input type="checkbox" id="lLand" checked> 🛰️ Photos on land when zoomed in (harbors, jetties, piers; Bottom view)</label>
-    <label class="check"><input type="checkbox" id="lCrew" checked> 👥 Code group posts (hot bites from the last 2 days, shared spots)</label>
-    <p class="fine"><button type="button" class="linkbtn" id="tipsOpen">👋 Show the quick tips again</button></p>
-    <label class="check"><input type="checkbox" id="lSpots" checked> 📌 Fishing spots</label>
-    <label class="check"><input type="checkbox" id="lMarks" checked> 📍 My spots, routes and tracks</label>
-    <label class="check"><input type="checkbox" id="lCatches" checked> 🎣 My catches</label>
+    <label class="check"><input type="checkbox" id="lPlaces" checked> <i class="ic ic-house" aria-hidden="true"></i> Town and pier names along the coast</label>
+    <label class="check"><input type="checkbox" id="lLand" checked> <i class="ic ic-satellite" aria-hidden="true"></i> Photos on land when zoomed in (harbors, jetties, piers; Bottom view)</label>
+    <label class="check"><input type="checkbox" id="lCrew" checked> <i class="ic ic-groups" aria-hidden="true"></i> Code group posts (hot bites from the last 2 days, shared spots)</label>
+    <p class="fine"><button type="button" class="linkbtn" id="tipsOpen"><i class="ic ic-hand" aria-hidden="true"></i> Show the quick tips again</button></p>
+    <label class="check"><input type="checkbox" id="lSpots" checked> <i class="ic ic-keep" aria-hidden="true"></i> Fishing spots</label>
+    <label class="check"><input type="checkbox" id="lMarks" checked> <i class="ic ic-spot" aria-hidden="true"></i> My spots, routes and tracks</label>
+    <label class="check"><input type="checkbox" id="lCatches" checked> <i class="ic ic-fishing" aria-hidden="true"></i> My catches</label>
 
     <div id="curLayers" hidden>
       <h2>Current arrows</h2>
@@ -362,29 +362,29 @@
       <label class="check"><input type="checkbox" id="lBuoys" checked> Buoy temperatures</label>
     </details>
 
-    <button type="button" class="btn ghost setlink" data-set>⚙️ Screen, home port and more: Settings</button>
+    <button type="button" class="btn ghost setlink" data-set><i class="ic ic-settings" aria-hidden="true"></i> Screen, home port and more: Settings</button>
     <p class="fine">Charts, wrecks, rocks, pipes and bottom samples: NOAA Office of Coast Survey. Sewer outfall positions: checked against the USGS CoNED seafloor survey, with the State Water Board’s discharge permits and the City of San Diego’s 2024 South Bay outfall inspection report. Marine protected areas (ds582) and fishing blocks (ds3204): California Department of Fish and Wildlife, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, simplified for this map. Bottom relief, depth highlight, contours and tapped depths: NOAA NCEI depth mosaic; near shore in U.S. waters, zoomed in, blended with the USGS CoNED Topobathymetric Model for Southern California and the Channel Islands (1 m). Satellite photos: USGS The National Map (USDA NAIP). Tides: NOAA CO-OPS predictions. Forecasts and the wind map: National Weather Service (gridded forecast). Live bait: Everingham Bros. Bait Co.’s bait report. Landing fish counts: the landings’ dock totals on the Fish Reports Network (SanDiegoFishReports.com, SoCalFishReports.com). Currents: NOAA/Scripps HF radar; past its reach and below the surface, NOAA’s West Coast Operational Forecast System (WCOFS) model. Waves and wind: NOAA NDBC and NOS stations, and data from <a href="https://cdip.ucsd.edu/">CDIP</a>, Scripps Institution of Oceanography; wind map: the National Weather Service forecast; wave period and direction: NOAA’s WaveWatch III model, via <a href="https://www.pacioos.hawaii.edu/waves/model-global/">PacIOOS</a>. Water temperature: NOAA CoastWatch, NASA JPL MUR and buoys. Rock near shore: California Department of Fish and Wildlife, Predicted Nearshore Benthic Substrates of California (ds3091), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, turned into map tiles by this app. Bottom samples: NOAA charts and USGS usSEABED (Data Series 182). Eelgrass: PMEP / The Nature Conservancy via CDFW (ds2795). Kelp now: contains modified Copernicus Sentinel data <span id="cyear2">2026</span>, found by this app in Sentinel-2 images. Water color: contains modified Copernicus Sentinel data <span id="cyear">2026</span>; gaps filled from NOAA-20/21 VIIRS and NASA’s Aqua MODIS via NOAA CoastWatch. Not for navigation. <a href="privacy.html">Privacy</a> · <a href="licenses.html">Licenses</a> · version <span id="ver"></span></p>
   </div>
 
   <div class="panel" id="p-today" hidden>
     <div class="tidehead todayhead"><h2>Conditions for</h2><select id="port2" aria-label="Harbor"></select><button type="button" class="refresh" data-refresh aria-label="Refresh everything" title="Refresh everything">↻</button></div>
     <section class="curbox boatbox" id="boatBox">
-      <div class="boathead"><h2>🛥️ Ready for the boat</h2><button type="button" class="btn" id="boatGo">Save for offline</button></div>
+      <div class="boathead"><h2><i class="ic ic-boat" aria-hidden="true"></i> Ready for the boat</h2><button type="button" class="btn" id="boatGo">Save for offline</button></div>
       <ul class="boatlist" id="boatList"></ul>
       <p class="fine"><b>Save for offline</b> saves the map around your harbor out to your trip range (Plan for › trip length), plus the latest chart, wind, currents and tides, so the app works with no signal. Do it on Wi-Fi the night before.</p>
-      <div class="wholerow"><button type="button" class="btn ghost" id="wholeGo">🗺️ Save the whole map</button><button type="button" class="linkbtn" id="wholeDel" hidden>Remove</button></div>
+      <div class="wholerow"><button type="button" class="btn ghost" id="wholeGo"><i class="ic ic-chart" aria-hidden="true"></i> Save the whole map</button><button type="button" class="linkbtn" id="wholeDel" hidden>Remove</button></div>
       <p class="fine">The whole map: every area from the Santa Barbara Channel to Isla San Martín and out to the banks, sharper over the coast, islands and banks. It’s a big download (a couple hundred MB): use Wi-Fi. You can stop it and finish later.</p>
     </section>
     <section class="curbox anchorbox" id="anchorBox">
-      <div class="boathead"><h2>⚓ Anchor watch</h2><button type="button" class="btn ghost" id="anStop2" hidden>Stop</button></div>
+      <div class="boathead"><h2><i class="ic ic-spot" aria-hidden="true"></i> Anchor watch</h2><button type="button" class="btn ghost" id="anStop2" hidden>Stop</button></div>
       <div class="anpick"><span class="fine">Alarm if the boat leaves a circle of</span>
         <div class="optrow" id="anFt" role="group" aria-label="Watch circle size"><button type="button" data-ft="100">100 ft</button><button type="button" data-ft="150">150 ft</button><button type="button" data-ft="200">200 ft</button><button type="button" data-ft="300">300 ft</button><button type="button" data-ft="400">400 ft</button></div>
       </div>
-      <button type="button" class="btn big" id="anGo">⚓ Drop anchor here</button>
-      <p class="fine">Tap when the anchor hits the bottom (drag the ⚓ on the map to fix it). Pick a circle a bit bigger than your rode lets the boat swing. Keep the app open with the screen on and the phone plugged in, ringer on and volume up: a locked phone can’t sound the alarm.</p>
+      <button type="button" class="btn big" id="anGo"><i class="ic ic-spot" aria-hidden="true"></i> Drop anchor here</button>
+      <p class="fine">Tap when the anchor hits the bottom (drag the <i class="ic ic-spot" aria-hidden="true"></i> on the map to fix it). Pick a circle a bit bigger than your rode lets the boat swing. Keep the app open with the screen on and the phone plugged in, ringer on and volume up: a locked phone can’t sound the alarm.</p>
     </section>
     <section class="curbox planbox" id="planBox">
-      <div class="planhead"><h2>🗓️ Plan for</h2></div>
+      <div class="planhead"><h2><i class="ic ic-calendar" aria-hidden="true"></i> Plan for</h2></div>
       <div class="plandays" id="planDays" role="group" aria-label="Day to plan for"></div>
       <div class="plantrip" id="planTrip" role="group" aria-label="Trip length">
         <button type="button" data-trip="half"><b>Half day</b><small>near the coast</small></button><button type="button" data-trip="full"><b>Full day</b><small>the local banks</small></button><button type="button" data-trip="long"><b>Long day</b><small>the islands</small></button>
@@ -406,7 +406,7 @@
       <p class="fine" id="qcNote"></p>
     </section>
     <section class="curbox upbox" id="upBox" hidden aria-live="polite">
-      <h2>🌬️ Upwelling ahead</h2>
+      <h2><i class="ic ic-wind" aria-hidden="true"></i> Upwelling ahead</h2>
       <p id="upNote"></p>
       <p class="fine" id="upFine"></p>
     </section>
@@ -453,25 +453,25 @@
 
   <div class="panel" id="p-marks" hidden>
     <div class="spotbtns">
-      <button type="button" class="btn big" id="mineSave">📍 Save a spot</button>
-      <button type="button" class="btn ghost big" id="mineAdd">➕ Add spots</button>
-      <button type="button" class="btn ghost big" id="mineShare">📤 Share all my spots</button>
+      <button type="button" class="btn big" id="mineSave"><i class="ic ic-mark" aria-hidden="true"></i> Save a spot</button>
+      <button type="button" class="btn ghost big" id="mineAdd"><i class="ic ic-plus" aria-hidden="true"></i> Add spots</button>
+      <button type="button" class="btn ghost big" id="mineShare"><i class="ic ic-share" aria-hidden="true"></i> Share all my spots</button>
     </div>
-    <div class="row hiderow"><p class="fine">🔒 Saved only on this phone. Nobody else can see your spots, not even the developer, unless you share them.</p><button type="button" class="btn ghost" id="hideBtn">Hide my stuff</button></div>
+    <div class="row hiderow"><p class="fine"><i class="ic ic-lock" aria-hidden="true"></i> Saved only on this phone. Nobody else can see your spots, not even the developer, unless you share them.</p><button type="button" class="btn ghost" id="hideBtn">Hide my stuff</button></div>
     <details class="curbox navbox" id="navBox">
-      <summary>📥 Bring your spots from Navionics</summary>
+      <summary><i class="ic ic-import" aria-hidden="true"></i> Bring your spots from Navionics</summary>
       <ol class="steps">
         <li>In the <b>Navionics Boating</b> app, open <b>Menu › Markers</b>.</li>
         <li>Select the markers you want, tap <b>Share</b>, and save the file to your phone (<b>Save to Files</b> on an iPhone). Navionics only allows this with an active subscription.</li>
         <li>Tracks and routes too? Do the same from <b>Menu › Tracks</b> and <b>Menu › Routes</b>.</li>
         <li>Back here, tap <b>Choose the files</b> and pick the .gpx files. You can pick several at once.</li>
       </ol>
-      <button type="button" class="btn big" id="navImport">📂 Choose the files</button>
+      <button type="button" class="btn big" id="navImport"><i class="ic ic-folder" aria-hidden="true"></i> Choose the files</button>
       <p class="fine">Names, notes and dates come along. Spots you already have are skipped, so importing twice is safe. Everything stays on this phone.</p>
-      <p class="fine"><b>No Navionics subscription any more?</b> Its export is locked, but your markers are still on the screen: take screenshots of the marker list (or of each marker’s details) and use <b>➕ Add spots › 📷 From a screenshot</b>.</p>
+      <p class="fine"><b>No Navionics subscription any more?</b> Its export is locked, but your markers are still on the screen: take screenshots of the marker list (or of each marker’s details) and use <b><i class="ic ic-plus" aria-hidden="true"></i> Add spots › <i class="ic ic-camera" aria-hidden="true"></i> From a screenshot</b>.</p>
     </details>
     <details class="curbox navbox" id="otherBox">
-      <summary>📥 From a chartplotter, Google Maps or another app</summary>
+      <summary><i class="ic ic-import" aria-hidden="true"></i> From a chartplotter, Google Maps or another app</summary>
       <ul class="steps">
         <li><b>Garmin, Simrad, Lowrance, B&amp;G, Raymarine, Furuno, Humminbird:</b> on the plotter, save or export your waypoints (user data) to the memory card as <b>GPX</b>, then choose that file here.</li>
         <li><b>Google Earth or Google My Maps:</b> export as <b>KML or KMZ</b> and choose the file.</li>
@@ -479,11 +479,11 @@
         <li><b>C-MAP app</b> (the Simrad and Lowrance apps work the same way): under <b>My Data</b> open <b>Places</b>, tap the menu, choose <b>Export as GPX</b>, pick the waypoints or <b>Select All</b>, tap <b>Export</b> and save the file. Then choose it here.</li>
         <li><b>Other fishing and boating apps</b> (Aqua Map, iNavX, Savvy Navvy, Fishidy, onX…): look for Export or Share › <b>GPX</b>.</li>
         <li><b>A spreadsheet:</b> save it as <b>CSV</b> with columns for name, latitude and longitude.</li>
-        <li><b>Nothing exports?</b> Screenshot the list and use <b>➕ Add spots › 📷 From a screenshot</b>, or paste the text.</li>
+        <li><b>Nothing exports?</b> Screenshot the list and use <b><i class="ic ic-plus" aria-hidden="true"></i> Add spots › <i class="ic ic-camera" aria-hidden="true"></i> From a screenshot</b>, or paste the text.</li>
       </ul>
-      <button type="button" class="btn big" id="otherImport">📂 Choose the files</button>
+      <button type="button" class="btn big" id="otherImport"><i class="ic ic-folder" aria-hidden="true"></i> Choose the files</button>
     </details>
-    <button type="button" class="btn big plotbtn" id="gpxBtn">📤 Send my spots to…</button>
+    <button type="button" class="btn big plotbtn" id="gpxBtn"><i class="ic ic-share" aria-hidden="true"></i> Send my spots to…</button>
     <section class="curbox" id="plotBox" hidden>
       <p id="plotWhat"></p>
       <div class="row">
@@ -497,7 +497,7 @@
           <li><b>Garmin plotter:</b> the easy way is the free <b>ActiveCaptain</b> app: share the GPX file to it, tap Import, and it syncs to the plotter. Or put the file on the memory card (in a folder named Garmin › UserData) and on the plotter go to <b>Nav Info › Manage Data › Data Transfer › Merge from Card</b>.</li>
           <li><b>Simrad, Lowrance, B&amp;G, Raymarine, Furuno, Humminbird:</b> put the GPX file on the memory card (AirDrop it to a computer or save it to Files first), then import it from the plotter’s waypoints, user-data or files menu.</li>
           <li><b>Google Earth:</b> open the KML file. <b>A spreadsheet:</b> open the CSV file in Excel, Numbers or Google Sheets.</li>
-          <li><b>A fishing buddy with this app:</b> use 📤 Share all my spots above, or a code group.</li>
+          <li><b>A fishing buddy with this app:</b> use <i class="ic ic-share" aria-hidden="true"></i> Share all my spots above, or a code group.</li>
         </ul>
       </details>
       <p class="fine">Nothing is uploaded: the file goes only where you send it.</p>
@@ -509,9 +509,9 @@
     <h2>Tracks</h2>
     <ul class="list" id="trackList"></ul>
     <p class="fine">Tracks record while the app is open on screen (it keeps the screen awake). Background recording comes with the iPhone app.</p>
-    <p class="fine" id="grpMoved" hidden>👥 Code groups have their own place now: <button type="button" class="linkbtn" data-grp>open Groups</button></p>
+    <p class="fine" id="grpMoved" hidden><i class="ic ic-groups" aria-hidden="true"></i> Code groups have their own place now: <button type="button" class="linkbtn" data-grp>open Groups</button></p>
     <h2>Backup</h2>
-    <p class="fine"><button type="button" class="linkbtn" data-set>⚙️ Settings</button> has Back up everything and Restore a backup. Saving maps for offline use is in Plan › Ready for the boat.</p>
+    <p class="fine"><button type="button" class="linkbtn" data-set><i class="ic ic-settings" aria-hidden="true"></i> Settings</button> has Back up everything and Restore a backup. Saving maps for offline use is in Plan › Ready for the boat.</p>
     <p class="fine"><b id="bkLast"></b></p>
     <p class="fine" id="backupNote">Back up now and then to Google Drive, iCloud Drive or Files: Safari can clear a website’s saved data if you don’t use it for a while, and a backup is how you move to a new phone or computer (Restore a backup there). Backups contain your exact spots, so keep them private.</p>
   </div>
@@ -519,21 +519,21 @@
   <div class="panel" id="p-groups" hidden>
     <section id="crewSec" hidden>
       <div id="friendSec" hidden>
-        <div class="row grphead"><h2>🤝 Friends</h2><button type="button" class="btn" id="friendAdd">＋ Add a friend</button></div>
+        <div class="row grphead"><h2><i class="ic ic-friends" aria-hidden="true"></i> Friends</h2><button type="button" class="btn" id="friendAdd">＋ Add a friend</button></div>
         <ul class="list" id="friendList"></ul>
       </div>
-      <div class="row grphead"><h2>👥 Code groups</h2><button type="button" class="btn" id="crewNew">＋ New group</button></div>
+      <div class="row grphead"><h2><i class="ic ic-groups" aria-hidden="true"></i> Code groups</h2><button type="button" class="btn" id="crewNew">＋ New group</button></div>
       <ul class="list" id="crewList"></ul>
-      <div class="row grplive" id="liveRow" hidden><button type="button" class="btn ghost" id="liveOpen">📡 Share my location</button></div>
+      <div class="row grplive" id="liveRow" hidden><button type="button" class="btn ghost" id="liveOpen"><i class="ic ic-live" aria-hidden="true"></i> Share my location</button></div>
       <div id="grpLiveBox" hidden>
-        <h2>📡 Live now</h2>
+        <h2><i class="ic ic-live" aria-hidden="true"></i> Live now</h2>
         <ul class="livelist" id="grpLive"></ul>
       </div>
       <div id="grpFeedBox" hidden>
         <h2>Newest from your groups</h2>
         <ul class="cwfeed" id="grpFeed"></ul>
       </div>
-      <p class="grphow">🔥 To send a hot bite or a spot: tap the water where it is, then <b id="grpTell">👥 Tell my group</b>. In more than one group? Pick which ones get it.</p>
+      <p class="grphow"><i class="ic ic-hotbite" aria-hidden="true"></i> To send a hot bite or a spot: tap the water where it is, then <b id="grpTell"><i class="ic ic-groups" aria-hidden="true"></i> Tell my group</b>. In more than one group? Pick which ones get it.</p>
       <h2>Join a group</h2>
       <div class="row cwpaste"><input class="txt" id="crewPaste" type="text" inputmode="url" placeholder="Paste a group invite link" aria-label="Group invite link"><button type="button" class="btn ghost" id="crewPasteGo">Join</button></div>
       <p class="fine">A code group is a private group for your fishing buddies: share a hot bite or a spot in two taps. You can be in as many as you like (the boat, the club, the family). Only phones with a group’s invite link can read it, posts are scrambled on the phone before they leave it (not even our server can read them), and they’re gone after 30 days. Nothing goes to a group unless you send it.</p>
@@ -541,7 +541,7 @@
   </div>
 
   <div class="panel" id="p-log" hidden>
-    <div class="row logtop"><div id="logStats" class="logstats"></div><button type="button" class="btn" id="logNew">🎣 Log a catch</button></div>
+    <div class="row logtop"><div id="logStats" class="logstats"></div><button type="button" class="btn" id="logNew"><i class="ic ic-fishing" aria-hidden="true"></i> Log a catch</button></div>
     <div class="chips small" id="logFilter"></div>
     <div id="logSpots"></div>
     <div id="logPatterns"></div>
@@ -551,16 +551,16 @@
       <button type="button" class="btn ghost" id="hideBtn2">Hide my stuff</button>
     </div>
     <p class="fine" id="logAbout">Each catch saves the spot and the conditions at that moment: depth, water temperature and color, current, tide, light, moon, waves and wind.</p>
-    <p class="fine">🔒 Your log is saved only on this phone. Nobody else can see your catches, not even the developer.</p>
+    <p class="fine"><i class="ic ic-lock" aria-hidden="true"></i> Your log is saved only on this phone. Nobody else can see your catches, not even the developer.</p>
   </div>
 </section>
 
 <section id="tipsCard" class="card tipscard" hidden aria-label="Quick tips">
-  <h2>👋 Quick tips</h2>
+  <h2><i class="ic ic-hand" aria-hidden="true"></i> Quick tips</h2>
   <ul>
-    <li><b>Pick a map</b> with the buttons at the top: 🗺️ Chart, ⛰️ Bottom, 🛰️ Satellite, 🌡️ Temps or 💨 Wind.</li>
+    <li><b>Pick a map</b> with the buttons at the top: <i class="ic ic-chart" aria-hidden="true"></i> Chart, <i class="ic ic-bottom" aria-hidden="true"></i> Bottom, <i class="ic ic-satellite" aria-hidden="true"></i> Satellite, <i class="ic ic-temps" aria-hidden="true"></i> Temps or <i class="ic ic-wind" aria-hidden="true"></i> Wind.</li>
     <li><b>Tap the water</b> anywhere for its depth, water temperature, current, wind and more.</li>
-    <li><b>Save a spot</b> with the blue 📍 button, and <b>log a catch</b> with the orange 🐟 one. They stay on your phone.</li>
+    <li><b>Save a spot</b> with the blue <i class="ic ic-mark" aria-hidden="true"></i> button, and <b>log a catch</b> with the orange <i class="ic ic-catch" aria-hidden="true"></i> one. They stay on your phone.</li>
     <li><b>Layers</b>, the button on the right of the map: spots, structure, reserves and more. <b>Plan</b>, on Home: conditions, tides, live bait and a plan for the day you pick. The SD mark at the top left takes you Home.</li>
     <li>The map key in the corner folds away: tap it.</li>
   </ul>
@@ -568,11 +568,11 @@
 </section>
 
 <section id="accCard" class="card setcard acccard" hidden aria-label="How accurate is Saltwater Dashboard?">
-  <div class="lf-head"><strong>📏 How accurate is Saltwater Dashboard?</strong><button class="x" type="button" id="accClose" aria-label="Close">×</button></div>
+  <div class="lf-head"><strong><i class="ic ic-ruler" aria-hidden="true"></i> How accurate is Saltwater Dashboard?</strong><button class="x" type="button" id="accClose" aria-label="Close">×</button></div>
   <div id="accBody" aria-live="polite"></div>
 </section>
 <section id="newsCard" class="card tipscard" hidden aria-label="What's new">
-  <h2>✨ New in this version</h2>
+  <h2><i class="ic ic-sparkles" aria-hidden="true"></i> New in this version</h2>
   <ul id="newsList"></ul>
   <div class="row"><button type="button" class="btn" id="newsOk">Got it</button></div>
 </section>
@@ -590,59 +590,59 @@
 <section id="addSpots" class="card" hidden aria-label="Add spots">
   <div class="lf-head"><strong>Add spots</strong><button class="x" type="button" id="asClose" aria-label="Close">×</button></div>
   <div class="aspick">
-    <button type="button" class="btn" id="asShot">📷 From a screenshot</button>
-    <button type="button" class="btn ghost" id="asFile">📂 From a file</button>
+    <button type="button" class="btn" id="asShot"><i class="ic ic-camera" aria-hidden="true"></i> From a screenshot</button>
+    <button type="button" class="btn ghost" id="asFile"><i class="ic ic-folder" aria-hidden="true"></i> From a file</button>
   </div>
   <p class="fine" id="asIntro">Screenshots and photos of a marker or waypoint list are read right here on your phone: nothing is uploaded. Files: GPX, KML, KMZ, CSV, or Google Maps saved places. Or paste or type them below, like <b>32 45.123 N 117 22.456 W</b> or <b>32.7520, -117.3743</b>; words around the numbers become the name.</p>
   <p class="asbusy" id="asBusy" hidden aria-live="polite"></p>
   <p class="aswarn" id="asNoOcr" hidden>The screenshot reader isn’t available right now. On an iPhone you can still do it: open the screenshot in Photos, press and hold on the text, tap <b>Select All</b> then <b>Copy</b>, and paste it in the box below.</p>
   <textarea id="asText" rows="4" placeholder="Box Canyon 32 45.123 N 117 22.456 W&#10;Kelp edge 32.7520, -117.3743" aria-label="Spots to add"></textarea>
-  <p class="aswarn" id="asCheck" hidden>👀 Read from a picture: check each number against your screenshot before you add them. One wrong digit moves the spot. The pins on the map show where each one lands; fix any line in the box above.</p>
+  <p class="aswarn" id="asCheck" hidden><i class="ic ic-eye" aria-hidden="true"></i> Read from a picture: check each number against your screenshot before you add them. One wrong digit moves the spot. The pins on the map show where each one lands; fix any line in the box above.</p>
   <ol class="aslist" id="asList"></ol>
   <p class="fine" id="asFound" aria-live="polite"></p>
   <div class="row"><button type="button" class="btn big" id="asAdd">Add these spots</button></div>
 </section>
 
 <section id="bkCard" class="card" hidden aria-label="Back up">
-  <div class="lf-head"><strong id="bkTitle">💾 Your backup is ready</strong><button class="x" type="button" id="bkClose" aria-label="Close">×</button></div>
+  <div class="lf-head"><strong id="bkTitle"><i class="ic ic-save" aria-hidden="true"></i> Your backup is ready</strong><button class="x" type="button" id="bkClose" aria-label="Close">×</button></div>
   <p class="fine" id="bkInfo"></p>
-  <div class="row"><button type="button" class="btn big" id="bkShare">📤 Save to Drive or Files</button><button type="button" class="btn ghost" id="bkDown">⬇️ Download</button></div>
+  <div class="row"><button type="button" class="btn big" id="bkShare"><i class="ic ic-share" aria-hidden="true"></i> Save to Drive or Files</button><button type="button" class="btn ghost" id="bkDown"><i class="ic ic-download" aria-hidden="true"></i> Download</button></div>
 </section>
 
 <section id="setCard" class="card setcard" hidden aria-label="Settings">
-  <div class="lf-head"><strong>⚙️ Settings</strong><button class="x" type="button" id="setClose" aria-label="Close">×</button></div>
+  <div class="lf-head"><strong><i class="ic ic-settings" aria-hidden="true"></i> Settings</strong><button class="x" type="button" id="setClose" aria-label="Close">×</button></div>
   <h2>Screen</h2>
   <div class="chips" id="screenMode" role="group" aria-label="Screen">
     <button type="button" data-screen="auto" class="on">Auto</button>
     <button type="button" data-screen="day">Day</button>
-    <button type="button" data-screen="sun">☀️ Bright sun</button>
-    <button type="button" data-screen="night">🌙 Night</button>
+    <button type="button" data-screen="sun"><i class="ic ic-sun" aria-hidden="true"></i> Bright sun</button>
+    <button type="button" data-screen="night"><i class="ic ic-moon" aria-hidden="true"></i> Night</button>
   </div>
-  <label class="check"><input type="checkbox" id="lRed"> 🔴 Red at night (red menus and panels; the map keeps its colors, dimmed)</label>
-  <label class="check"><input type="checkbox" id="lCvd"> 👁 Color-blind safe colors for depth, water temperature and wind</label>
+  <label class="check"><input type="checkbox" id="lRed"> <i class="swk red" aria-hidden="true"></i> Red at night (red menus and panels; the map keeps its real colors)</label>
+  <label class="check"><input type="checkbox" id="lCvd"> <i class="ic ic-eye" aria-hidden="true"></i> Color-blind safe colors for depth, water temperature and wind</label>
   <p class="fine">Auto follows the phone by day and goes to Night after dark.</p>
   <h2>Your boat</h2>
   <label class="setrow"><span>Home port</span><select id="port" aria-label="Home port"></select></label>
   <label class="setrow"><span>Cruising speed</span><span class="setnum"><input type="number" id="setKn" inputmode="decimal" min="3" max="60" step="1" aria-label="Cruising speed in knots"> kn</span></label>
   <p class="fine">Distances, tides and forecasts are from your home port. Run times and arrival times use your cruising speed until the boat is moving.</p>
   <h2>Navigation</h2>
-  <label class="check"><input type="checkbox" id="setDash"> 🧭 Open the big dashboard when I tap Go to (heading, speed, time to go)</label>
-  <button type="button" class="btn ghost setbtnrow" id="setLoc">📍 Location not working? Show me how to turn it on</button>
+  <label class="check"><input type="checkbox" id="setDash"> <i class="ic ic-tripplan" aria-hidden="true"></i> Open the big dashboard when I tap Go to (heading, speed, time to go)</label>
+  <button type="button" class="btn ghost setbtnrow" id="setLoc"><i class="ic ic-mark" aria-hidden="true"></i> Location not working? Show me how to turn it on</button>
   <section id="setGroup" hidden>
     <h2>Code groups</h2>
     <label class="setrow"><span>Your name</span><input class="txt" type="text" id="setMe" maxlength="30" autocomplete="nickname" placeholder="like Kyle" aria-label="Your name in code groups"></label>
     <p class="fine">Shown to the people in your code groups, next to what you send.</p>
-    <div class="setrow"><span>Notifications</span><button type="button" class="btn ghost" id="setPush">🔔 Turn on</button></div>
+    <div class="setrow"><span>Notifications</span><button type="button" class="btn ghost" id="setPush"><i class="ic ic-alerts" aria-hidden="true"></i> Turn on</button></div>
     <p class="fine" id="setPushNote">A buzz for new messages and hot bites from your groups, even with Saltwater Dashboard closed.</p>
     <div class="setrow" id="setPushWordsRow" hidden><span>Show the words in notifications</span><button type="button" class="btn ghost" id="setPushWords">On</button></div>
     <div class="setrow" id="setHomeWordsRow" hidden><span>Newest message on Home</span><button type="button" class="btn ghost" id="setHomeWords">On</button></div>
   </section>
   <h2>Your data</h2>
-  <div class="row"><button type="button" class="btn ghost" id="setBackup">💾 Back up everything</button><button type="button" class="btn ghost" id="setRestore">Restore a backup</button></div>
+  <div class="row"><button type="button" class="btn ghost" id="setBackup"><i class="ic ic-save" aria-hidden="true"></i> Back up everything</button><button type="button" class="btn ghost" id="setRestore">Restore a backup</button></div>
   <p class="fine" id="setBkNote">Your spots, logs, routes and tracks live on this phone only. A backup is how you keep them safe and move them to a new phone.</p>
   <h2>About</h2>
-  <div class="row"><button type="button" class="btn ghost" id="setAcc">📏 How accurate is Saltwater Dashboard?</button></div>
-  <div class="row"><button type="button" class="btn ghost" id="setNews">✨ What’s new</button><button type="button" class="btn ghost" data-fb>💬 Send feedback</button><a class="btn ghost" href="privacy.html" target="_blank" rel="noopener">🔒 Privacy</a></div>
+  <div class="row"><button type="button" class="btn ghost" id="setAcc"><i class="ic ic-ruler" aria-hidden="true"></i> How accurate is Saltwater Dashboard?</button></div>
+  <div class="row"><button type="button" class="btn ghost" id="setNews"><i class="ic ic-sparkles" aria-hidden="true"></i> What’s new</button><button type="button" class="btn ghost" data-fb><i class="ic ic-chat" aria-hidden="true"></i> Send feedback</button><a class="btn ghost" href="privacy.html" target="_blank" rel="noopener"><i class="ic ic-lock" aria-hidden="true"></i> Privacy</a></div>
   <p class="fine" id="setVer"></p>
 </section>
 
@@ -661,6 +661,7 @@
 <section id="logForm" hidden aria-label="Log a catch">
   <div class="lf-head"><strong id="lfTitle">Log a catch</strong><button class="x" type="button" id="lfClose" aria-label="Close">×</button></div>
   <div class="lf-body">
+    <i class="ic ic-rod icart lfart" aria-hidden="true"></i>
     <div class="lbl2">Species</div>
     <div class="chips small" id="lfSpecies"></div>
     <input type="text" id="lfOther" class="txt" maxlength="40" placeholder="Type the fish (opaleye, thresher shark…)" aria-label="Other fish" autocomplete="off" hidden>
@@ -695,7 +696,7 @@
   <div class="lf-head"><strong>Ideas and bugs</strong><button class="x" type="button" id="fbClose" aria-label="Close">×</button></div>
   <div class="lf-body">
     <div class="lbl2">What kind?</div>
-    <div class="chips small" id="fbKind"><button type="button" data-k="bug">🐛 Something's wrong</button><button type="button" data-k="idea">💡 Idea</button><button type="button" data-k="fish">🎣 Fishing tip or missing spot</button><button type="button" data-k="like">👍 I like it</button></div>
+    <div class="chips small" id="fbKind"><button type="button" data-k="bug"><i class="ic ic-bug" aria-hidden="true"></i> Something's wrong</button><button type="button" data-k="idea"><i class="ic ic-idea" aria-hidden="true"></i> Idea</button><button type="button" data-k="fish"><i class="ic ic-fishing" aria-hidden="true"></i> Fishing tip or missing spot</button><button type="button" data-k="like"><i class="ic ic-thumbs" aria-hidden="true"></i> I like it</button></div>
     <label class="lf-full">Tell me about it <textarea id="fbText" class="txt" rows="5" maxlength="3000" placeholder="What happened or what would help? The more detail the better: which screen, what you tapped, what you expected."></textarea></label>
     <label class="lf-full">Your name, number or email (only if you want an answer) <input type="text" id="fbWho" class="txt" maxlength="100" autocomplete="name"></label>
     <p class="fine" id="fbInfo"></p>

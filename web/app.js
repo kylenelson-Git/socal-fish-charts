@@ -78,6 +78,27 @@ const homeHook = (k, v) => { try { if (typeof window.sfcHome === 'function') win
 // v0.35.0: the fish drawings (fish.js); without it, no drawing and everything else as before
 const FA = window.sfcFish || null, fishImg = (n, px, cls) => FA ? FA.img(n, px, cls) : '';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Icons (Kyle, Dec 13 evening): his printmaker icons and Lucide line icons in place of emoji, drawn by home.css in the look's ink
+// (class "ic ic-<name>", tools/make_ui_icons.py). The app's words may still carry an emoji (a toast, a forecast line, a group post's
+// title): emo() turns the known ones into icons where the words are shown as HTML (after esc()), and setIc() and toast() do it for
+// plain words. Shared text, phone notifications and accessibility labels keep their words as written. Tests: tools/test_icons.py.
+const icon = (n, cls = '') => `<i class="ic ic-${n}${cls ? ' ' + cls : ''}" aria-hidden="true"></i>`;
+const IC_EMO = { '⚠': 'alert', '🚫': 'ban', '⛔': 'stop', '🔒': 'lock', '📤': 'share', '📥': 'import', '📂': 'folder', '➕': 'plus', '➖': 'minus', '❔': 'help',
+  '👋': 'hand', '📡': 'live', '📏': 'ruler', '✨': 'sparkles', '💾': 'save', '🐚': 'shell', '🦪': 'shell', '🎨': 'palette', '🔢': 'hash', '🏘': 'house', '🏠': 'house',
+  '📌': 'keep', '👁': 'eye', '👀': 'eye', '🐛': 'bug', '💡': 'idea', '👍': 'thumbs', '🤝': 'friends', '⬇': 'download', '🗓': 'calendar', '📅': 'calendar',
+  '🌿': 'leaf', '🌀': 'storm', '🇲🇽': 'flag', '🎯': 'target', '✅': 'ok', '⬜': 'todo', '👑': 'crown', '🔕': 'mute', '📨': 'mail', '👤': 'user', '⏳': 'hourglass',
+  '▶': 'play', '⏸': 'pause', '🌫': 'fog', '☔': 'rain', '⚡': 'zap', '😴': 'nobite', '📋': 'rules', '🛟': 'buoy', '🧹': 'tidy', '📶': 'signal', '📱': 'phone',
+  '📒': 'book', '🔎': 'search', '🗂': 'files', '📜': 'scroll', '🏷': 'tag', '🏝': 'island', '⏱': 'timer', '🌅': 'sunrise', '🌗': 'moon-half', '🌊': 'waves', '🪨': 'rock',
+  '➤': 'go', '🦑': 'fish', '🐟': 'catch', '🎣': 'fishing', '🪝': 'fishing', '🟢': 'water', '⚙': 'settings', '☀': 'sun', '🌙': 'moon', '👥': 'groups', '💬': 'chat',
+  '🔔': 'alerts', '🧭': 'tripplan', '⚓': 'spot', '📍': 'mark', '🔥': 'hotbite', '🛥': 'boat', '🚤': 'boat', '📷': 'camera', '🗺': 'chart', '⛰': 'bottom',
+  '🛰': 'satellite', '🌡': 'temps', '💨': 'wind', '🌬': 'wind', '🌑': 'moon-new', '🌒': 'moon', '🌓': 'moon-half', '🌔': 'moon-half', '🌕': 'moon-full', '🌖': 'moon-half',
+  '🌘': 'moon' };
+const IC_RE = new RegExp(`(?:${Object.keys(IC_EMO).sort((a, b) => b.length - a.length).join('|')})\uFE0F?`, 'gu');
+const IC_SW = { '🟪': 'purple', '🟧': 'orange', '🔴': 'red' };   // a map color's key: a small swatch of that color
+const emo = h => String(h).split(/(<[^>]*>)/).map((t, i) => i % 2 ? t : t   // words only, never inside a tag
+  .replace(IC_RE, m => icon(IC_EMO[m.replace('\uFE0F', '')])).replace(/🟪|🟧|🔴/gu, m => `<i class="swk ${IC_SW[m]}" aria-hidden="true"></i>`)).join('');
+const setIc = (el, t) => { if (el) el.innerHTML = emo(esc(t)); };
+window.sfcIc = Object.freeze({ icon, emo });   // for home.js, pages.js and friends.js
 const store = {
   get(k, d) { try { const v = localStorage.getItem('sfc.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { if (v == null) localStorage.removeItem('sfc.' + k); else localStorage.setItem('sfc.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
@@ -91,7 +112,7 @@ for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON
 // v0.18.4: a spot, route or track deleted with one tap can be taken back for a few seconds
 const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
   b.onclick = () => { t.hidden = true; clearTimeout(toast.h); undo(); }; t.append(' ', b); };
-const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); t.textContent = msg; t.classList.toggle('under', where === 'under'); t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); };
+const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const lab = s => `${MON[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
 const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v); let d = Math.floor(a), m = +((a - d) * 60).toFixed(3); if (m >= 60) { d++; m = 0; }   // v0.18.4: 59.9996′ carries into the degree, never "60.000′"
@@ -1133,7 +1154,7 @@ function legend() {
     parts.push(`<div class="lg btk"><i style="background:${BT_COL.sand}"></i><span>NOAA &amp; USGS bottom samples</span></div>`);
     if (inState) parts.push(`<div class="lg btk"><i class="rk"></i><span>rock · <em>sand/mud</em>: state map</span></div>`);
     const more = [kelpInView() ? `<span class="it"><i class="eel kmat" style="background-image:url(${KELPP.url})"></i>kelp now (satellite)</span>` : '',
-      BOT.kp.some(p => v.contains([p[0], p[1]])) || BOT.kelp.some(k => v.intersects(k.bb)) ? '<span class="it"><span class="kg old in">🌿</span> charted kelp</span>' : '',
+      BOT.kp.some(p => v.contains([p[0], p[1]])) || BOT.kelp.some(k => v.intersects(k.bb)) ? '<span class="it"><span class="kg old in"><i class="ic ic-leaf" aria-hidden="true"></i></span> charted kelp</span>' : '',
       BOT.grass.some(g => v.intersects(g.bb)) ? `<span class="it"><i class="eel" style="background-image:url(${GRASS.url})"></i>eelgrass</span>` : ''].filter(Boolean);
     if (more.length) parts.push(`<div class="lg btk wrap">${more.join('')}</div>`); }
   if (S.mpa && !wx && MPAS && MPAS.areas.some(a => a.bb && map.getBounds().intersects(a.bb))) parts.push(`<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no-fishing reserve</div>`);
@@ -1213,7 +1234,7 @@ function apply() {
   for (const k of ['dMin', 'dMax', 'dShallowFt', 'tMin', 'tMax']) if (document.activeElement !== $('#' + k)) $('#' + k).value = S[k];
   for (const b of ['#hideBtn', '#hideBtn2']) $(b).textContent = S.hide ? 'Show my stuff' : 'Hide my stuff';
   $('#btnCross').classList.toggle('on', S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
-  { const tp = $('#tip'), txt = TIPS[S.preset] ? TIPS[S.preset]() : ''; tp.textContent = txt; if (/CDFW/.test(txt)) tp.insertAdjacentHTML('beforeend', ' ' + cdfwLink(txt)); }
+  { const tp = $('#tip'), txt = TIPS[S.preset] ? TIPS[S.preset]() : ''; setIc(tp, txt); if (/CDFW/.test(txt)) tp.insertAdjacentHTML('beforeend', ' ' + cdfwLink(txt)); }
   if (dayIdx != null && !(S.mode === 'temps' && S.ov === 'temp')) setDay(null); else dayUI();
   wxUI(); botUI(); optsUI(); legend(); save(); hud(); scheduleHighSpots();
 }
@@ -1396,11 +1417,11 @@ function showReadout(ll, spot = null, buoy = null) {
     : `${dCoarse == null ? '—' : '≈' + ftText(dCoarse * 3.28084)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
     <div class="pos"><span>${esc(gps(ll))}</span><button class="x" type="button" aria-label="Close">×</button></div>
-    ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm">🌀 <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Plan › Today has the advisory.</span></div>` : ''; })()}
-    ${inMexico(ll) ? '<div class="mxrow">🇲🇽 <strong>Mexican waters</strong><span class="fine">: you need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</span></div>' : ''}
-    ${(() => { if (!MPAS) { loadMpa(); return '<div class="mparow">⚠️ The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
-      const a = mpaAt(ll); return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '🚫' : '⚠️'} Inside <strong>${esc(a.name)}</strong>: ${esc(a.rule)}. These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
-    ${spot ? `<div><strong>${esc(spot.n)}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<span class="snote">${esc(spot.note)}</span>` : ''}${spot.approx ? '<span class="fine snote">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
+    ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm"><i class="ic ic-storm" aria-hidden="true"></i> <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Plan › Today has the advisory.</span></div>` : ''; })()}
+    ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: you need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</span></div>' : ''}
+    ${(() => { if (!MPAS) { loadMpa(); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
+      const a = mpaAt(ll); return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} Inside <strong>${esc(a.name)}</strong>: ${esc(a.rule)}. These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
+    ${spot ? `<div><strong>${emo(esc(spot.n))}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<span class="snote">${esc(spot.note)}</span>` : ''}${spot.approx ? '<span class="fine snote">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
     ${buoy ? `<div><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)} · latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}<span class="fine">, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
     ${S.mode === 'wind' ? wxReadout(ll) : ''}
     <dl>
@@ -1419,8 +1440,8 @@ function showReadout(ll, spot = null, buoy = null) {
       ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
       ${(() => { const b = blockAt(ll); return b ? `<dt class="xr">Block</dt><dd class="xr">CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
     </dl>
-    <div class="row"><button class="btn go" type="button" id="goIt">➤ Go to</button><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button><button class="btn ghost xb" type="button" id="routeIt">Route here</button>${crewApi() ? '<button class="btn ghost xb" type="button" id="crewIt">👥 ${TELL}</button>' : ''}<button class="btn ghost xb" type="button" id="logIt">🎣 Log catch</button><button class="btn ghost xb" type="button" id="obsIt">👁 Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
-    <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${v[0]}</button>`).join('')}</div>`;
+    <div class="row"><button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button><button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button><button class="btn ghost xb" type="button" id="routeIt">Route here</button>${crewApi() ? '<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>' : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
+    <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
   r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; wxReadoutWire(r);   // short first: the numbers; where they come from and the other buttons under More
   r.querySelector('#rdMore').onclick = e => { const more = r.classList.toggle('brief') === false; e.currentTarget.textContent = more ? 'Less ▴' : 'More ▾'; e.currentTarget.setAttribute('aria-expanded', more); };
   const close = () => { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } };
@@ -1638,9 +1659,9 @@ function drawMarks() {
 }
 function renderMine() {
   if (S.hide) { for (const id of ['#markList', '#routeList', '#trackList']) $(id).innerHTML = '<li class="hiddenrow"><span class="t">Hidden. Tap <strong>Show my stuff</strong> above.</span></li>'; return; }
-  $('#markList').innerHTML = marks.length ? marks.map((m, i) => `<li><span class="ic">${(TYPES[m.type] || TYPES.pin)[0]}</span><span class="t">${esc(m.name)}<small>${esc(gps(L.latLng(m.lat, m.lon)))}${btagTxt(m) ? ` · 🐚 ${esc(btagTxt(m))}` : ''}${m.note ? ` · ${esc(m.note.length > 70 ? m.note.slice(0, 68) + '…' : m.note)}` : ''}</small></span>
-    <button type="button" data-go="${i}">Go</button><button type="button" data-share="${i}" aria-label="Share">📤</button><button type="button" data-ed="${i}">Edit</button><button type="button" data-del="${i}" aria-label="Delete">✕</button></li>`).join('')
-    : '<li><span class="t">No spots yet. Tap <strong>📍 Save a spot</strong> on the water, press and hold the chart, or paste spots with <strong>Add spots</strong>.</span></li>';
+  $('#markList').innerHTML = marks.length ? marks.map((m, i) => `<li><span class="mki">${emo((TYPES[m.type] || TYPES.pin)[0])}</span><span class="t">${esc(m.name)}<small>${esc(gps(L.latLng(m.lat, m.lon)))}${btagTxt(m) ? ` · <i class="ic ic-shell" aria-hidden="true"></i> ${esc(btagTxt(m))}` : ''}${m.note ? ` · ${esc(m.note.length > 70 ? m.note.slice(0, 68) + '…' : m.note)}` : ''}</small></span>
+    <button type="button" data-go="${i}">Go</button><button type="button" data-share="${i}" aria-label="Share"><i class="ic ic-share" aria-hidden="true"></i></button><button type="button" data-ed="${i}">Edit</button><button type="button" data-del="${i}" aria-label="Delete">✕</button></li>`).join('')
+    : '<li><span class="t">No spots yet. Tap <strong><i class="ic ic-mark" aria-hidden="true"></i> Save a spot</strong> on the water, press and hold the chart, or paste spots with <strong>Add spots</strong>.</span></li>';
   $('#routeList').innerHTML = routes.length ? routes.map((r, i) => { const pts = r.pts.map(p => L.latLng(p[0], p[1])), d = routeNm(pts);
     return `<li><span class="t">${esc(r.name)}<small>${d.toFixed(1)} nm · ${fmtHM(d / S.speed)} at ${S.speed} kn · ${pts.length - 1} leg${pts.length > 2 ? 's' : ''}</small></span>
     <button type="button" data-rshow="${i}" class="${shown.routes.has(r.id) ? 'on' : ''}">Show</button><button type="button" data-rgpx="${i}">GPX</button><button type="button" data-rdel="${i}" aria-label="Delete">✕</button></li>`; }).join('')
@@ -1663,7 +1684,7 @@ $('#p-marks').addEventListener('click', e => {
   if (ds.del) { const at = +ds.del, gone = marks.splice(at, 1)[0]; keep('marks', marks); drawMarks();
     toastUndo(`Deleted ${gone.name}`, () => { marks.splice(Math.min(at, marks.length), 0, gone); keep('marks', marks); drawMarks(); toast(`${gone.name} is back`); }); }
   if (ds.ed) { const i = +ds.ed, li = b.closest('li');
-    li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[0]} ${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>
+    li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>
       <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => { const on = btagList(marks[i].bot).includes(k); return `<button type="button" data-bt="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}">${v}</button>`; }).join('')}</div>`;
     li.querySelector('input').focus(); }
   if (ds.ok) { const i = +ds.ok, li = b.closest('li'), v = li.querySelector('input').value.trim(); if (v) marks[i].name = v; marks[i].type = li.querySelector('select').value;
@@ -1763,7 +1784,7 @@ function locSteps() {   // the steps for this phone and the way the app was open
       'Close Saltwater Dashboard all the way: swipe up from the bottom of the screen, flick Saltwater Dashboard off the top, then open it again and tap <b>Allow</b> when it asks.'],
     warn: '⚠️ Don’t delete the Saltwater Dashboard icon to fix this. Your spots and logs are stored inside it, so deleting it deletes them.',
     still: 'Still blocked. After you change Settings, Saltwater Dashboard has to be closed all the way and opened again before the iPhone asks.',
-    more: ['Still blocked after all five steps?', 'Then it’s likely the iPhone, not you: some iPhone software versions block location in Home Screen apps while Safari keeps working. Use Saltwater Dashboard in Safari until an iPhone update fixes it. To bring your spots along, back up here, then open Saltwater Dashboard in Safari and choose ⚙️ › Restore a backup.', true] };
+    more: ['Still blocked after all five steps?', 'Then it’s likely the iPhone, not you: some iPhone software versions block location in Home Screen apps while Safari keeps working. Use Saltwater Dashboard in Safari until an iPhone update fixes it. To bring your spots along, back up here, then open Saltwater Dashboard in Safari and choose <i class="ic ic-settings" aria-hidden="true"></i> › Restore a backup.', true] };
   if (IOS) { const other = /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/.test(ua);
     return { dev, steps: [SET, other ? 'In that list, tap your browser (Chrome, Firefox…). Choose <b>While Using the App</b> and turn on <b>Precise Location</b>.' : 'In that list, tap <b>Safari Websites</b>. Choose <b>While Using the App</b> and turn on <b>Precise Location</b>.',
       ...(other ? [] : [SAF]), 'Come back to this page, tap <b>Try again</b>, and tap <b>Allow</b> when it asks.'],
@@ -1780,12 +1801,12 @@ function locSteps() {   // the steps for this phone and the way the app was open
 }
 function locHelp(what) {
   locWhat = what || ''; const P = locSteps(), el = $('#locCard'), why = LOC_WHY[locWhat];
-  el.innerHTML = `<div class="lf-head"><strong>📍 Turn on location</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
+  el.innerHTML = `<div class="lf-head"><strong><i class="ic ic-mark" aria-hidden="true"></i> Turn on location</strong><button class="x" type="button" data-lx aria-label="Close">×</button></div>
     <p class="why">${why ? `Your ${P.dev} is blocking location for Saltwater Dashboard, so it can’t ${why}.` : 'Saltwater Dashboard needs your location to show the boat, navigate to a spot, record a track and watch your anchor.'} ${P.lead || ''} Here’s how to turn it on:</p>
     <ol class="steps">${P.steps.map(x => `<li>${x}</li>`).join('')}</ol>${P.warn ? `<p class="locwarn">${P.warn}</p>` : ''}
     <p class="locstill" id="locStill" hidden></p>
     <div class="row"><button type="button" class="btn big" id="locTry">Try again</button></div>
-    ${P.more ? `<details><summary>${P.more[0]}</summary><p>${P.more[1]}</p>${P.more[2] ? '<div class="row"><button type="button" class="btn ghost" id="locBk">💾 Back up everything</button></div>' : ''}</details>` : ''}`;
+    ${P.more ? `<details><summary>${P.more[0]}</summary><p>${P.more[1]}</p>${P.more[2] ? '<div class="row"><button type="button" class="btn ghost" id="locBk"><i class="ic ic-save" aria-hidden="true"></i> Back up everything</button></div>' : ''}</details>` : ''}`;
   el.hidden = false; el.scrollTop = 0;
   el.querySelector('[data-lx]').onclick = () => { el.hidden = true; };
   const bk = el.querySelector('#locBk'); if (bk) bk.onclick = () => { el.hidden = true; backupAll(); };
@@ -1959,7 +1980,7 @@ function renderBoat() {
   const wm = store.get('wholeMap', null);
   if (wm) items.splice(1, 0, [wm.stopped ? 'old' : true, wm.stopped ? `Whole map: ${Math.round(wm.n / wm.of * 100)}% saved (tap Save the whole map to finish)` : `Whole map saved (${esc(whenTxt(wm.at))}, about ${wm.mb} MB)`]);
   $('#wholeDel').hidden = !wm;
-  box.innerHTML = items.map(([ok, t]) => `<li class="${ok === 'old' ? 'old' : ok ? 'ok' : 'no'}">${ok === 'old' ? '⚠️' : ok ? '✅' : '⬜'} ${t}</li>`).join('');
+  box.innerHTML = items.map(([ok, t]) => `<li class="${ok === 'old' ? 'old' : ok ? 'ok' : 'no'}">${ok === 'old' ? '<i class="ic ic-alert" aria-hidden="true"></i>' : ok ? '<i class="ic ic-ok" aria-hidden="true"></i>' : '<i class="ic ic-todo" aria-hidden="true"></i>'} ${t}</li>`).join('');
   $('#boatGo').textContent = mapOk ? 'Update' : 'Save for offline';
 }
 // ---------- anchor watch ----------
@@ -2004,7 +2025,7 @@ function anBar() {
 function anchorCard() {
   const box = $('#anchorBox'); if (!box) return;
   box.querySelector('.anpick').hidden = !!anchor; $('#anStop2').hidden = !anchor;
-  $('#anGo').textContent = anchor ? `Watching: circle ${anFt(anchor.r)}` : '⚓ Drop anchor here'; $('#anGo').disabled = !!anchor;
+  setIc($('#anGo'), anchor ? `Watching: circle ${anFt(anchor.r)}` : '⚓ Drop anchor here'); $('#anGo').disabled = !!anchor;
   $$('#anFt button').forEach(b => { const on = +b.dataset.ft === (S.anFt || 200); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
 }
 function onAnFix(p) {
@@ -2306,9 +2327,9 @@ addEventListener('resize', () => curPickUI());
 const FOLD = { botBar: 'bottom', dayBar: 'temps', wxBar: 'wind' };
 function foldSum(k) {
   if (k === 'temps') { const src = $('#srcPick button.on'), warn = $('#tbNote').classList.contains('warn');
-    return `${warn ? '⚠️ ' : ''}${S.ov === 'chl' ? '🟢 Water color' : `🌡️ Temperature${src ? ` · ${src.textContent.trim()}` : ''}`}`; }
+    return `${warn ? '⚠️ ' : ''}${S.ov === 'chl' ? '🟢 Water color' : `🌡 Temperature${src ? ` · ${src.textContent.trim()}` : ''}`}`; }
   if (k === 'bottom') { const n = $$('#botOpts button.on').length;
-    return `🗺️ ${{ relief: 'Relief', color: 'Blue', bands: 'Depth colors', sharp: 'Sharp', gray: 'Gray', dark: 'Dark' }[S.tone] || 'Relief'} map${n ? ` · ${n} extra${n > 1 ? 's' : ''} on` : ''}`; }
+    return `🗺 ${{ relief: 'Relief', color: 'Blue', bands: 'Depth colors', sharp: 'Sharp', gray: 'Gray', dark: 'Dark' }[S.tone] || 'Relief'} map${n ? ` · ${n} extra${n > 1 ? 's' : ''} on` : ''}`; }
   return `💨 ${{ wind: 'Wind', gust: 'Gusts', seas: 'Seas', rain: 'Rain' }[S.wxv] || 'Wind'} · ${$('#wxLabel').textContent}`;
 }
 function foldUI() {
@@ -2316,7 +2337,7 @@ function foldUI() {
   for (const [id, k] of Object.entries(FOLD)) {
     const bar = $('#' + id), on = !!f[k], b = bar.querySelector('.barfold'); bar.classList.toggle('folded', on);
     b.textContent = on ? '▴' : '▾'; b.setAttribute('aria-expanded', String(!on)); b.setAttribute('aria-label', on ? 'Show the options' : 'Hide these options');
-    if (on) bar.querySelector('.barsum').textContent = foldSum(k);
+    if (on) setIc(bar.querySelector('.barsum'), foldSum(k));
   }
 }
 for (const [id, k] of Object.entries(FOLD)) $('#' + id).addEventListener('click', e => {
@@ -2435,7 +2456,7 @@ function renderSpots() {
   const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, d: pp ? nmBetween(pp, L.latLng(s.lat, s.lon)) : 0, t: tt ? tt(s.lat, s.lon) : null })).sort((a, b) => a.d - b.d);
   const cur = s => { if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? ` · ${cd.word === 'Cross-current' ? '' : 'current '}${esc(curShort(cd))}` : ''; };
   $('#spotList').innerHTML = rows.map(({ s, d, t }) => `<li><span class="t">${esc(s.n)}<small>${s.dep ? esc(s.dep) + ' · ' : ''}${d.toFixed(1)} nm at ${pp ? brg3(bearing(pp, L.latLng(s.lat, s.lon))) : '—'}°T${cur(s)}</small></span>
-    <span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span><button type="button" data-spot="${esc(s.id)}">Show</button><button type="button" data-nav="${esc(s.id)}">➤</button></li>`).join('');
+    <span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span><button type="button" data-spot="${esc(s.id)}">Show</button><button type="button" data-nav="${esc(s.id)}" aria-label="Go to"><i class="ic ic-go" aria-hidden="true"></i></button></li>`).join('');
   $('#spotsNote').textContent = port ? `${rows.length} spots, nearest first from ${port.n}. Temperatures are today’s best guess.` : '';
 }
 $('#spotList').addEventListener('click', e => { const n = e.target.closest('button[data-nav]'); if (n) { const s = SP.spots.find(x => x.id === n.dataset.nav); if (s) startNav(L.latLng(s.lat, s.lon), s.s); return; }
@@ -2573,13 +2594,13 @@ function renderNow() {
     if (off) rows.push(['Offshore wind', `${Math.round(off.windKn)} kn from ${fromDir(off.windDir)}${off.gustKn != null ? `, gusts ${Math.round(off.gustKn)}` : ''}`, `${off.name} buoy · ${obsTime(off.windT)}`]);
     if (wt) rows.push(['Water', `${wt.waterF.toFixed(1)}°F`, `${wt.name} · ${obsTime(wt.waterT)}`]);
   }
-  $('#nowFacts').innerHTML = rows.map(([a, b, c]) => `<dt>${esc(a)}</dt><dd><strong>${esc(b)}</strong><br><span class="fine">${esc(c)}</span></dd>`).join('');
+  $('#nowFacts').innerHTML = rows.map(([a, b, c]) => `<dt>${esc(a)}</dt><dd><strong>${esc(b)}</strong><br><span class="fine">${emo(esc(c))}</span></dd>`).join('');
   const live = LIVE.map(o => ({ ...o, nm: nmBetween(hp, L.latLng(o.lat, o.lon)) })).filter(o => o.nm <= (port.mx ? 40 : 60)).sort((a, b) => a.nm - b.nm).slice(0, 6);   // (none of San Diego's for Ensenada)
   $('#liveWind').innerHTML = live.length ? `<h2>Live wind at shore and island stations</h2><table class="livewind"><tbody>${live.map(o => `<tr>
     <td>${esc(o.name)}<br><span class="fine">${o.nm.toFixed(0)} nm away · ${esc(ageTxt(o.t))}</span></td>
     <td class="n"><b class="${o.kn < 1 ? 'w0' : wcls(o.kn)}">${o.kn < 1 ? 'Calm' : `${windArrow(o.dir)}${Math.round(o.kn)}<small> kn</small>`}</b><br><span class="fine">${o.kn < 1 ? '&nbsp;' : esc(`${o.dir != null ? `from ${fromDir(o.dir)}` : 'variable'}${o.gust != null && o.gust > o.kn + 2 ? `, gusts ${Math.round(o.gust)}` : ''}`)}</span></td></tr>`).join('')}</tbody></table>
     <p class="fine">Arrows point where the wind blows. Island and airport readings are hourly; pier readings every 6 minutes.${live.some(o => o.visMi != null && o.visMi < 3) ? ' <strong>Fog or haze:</strong> ' + esc(live.filter(o => o.visMi != null && o.visMi < 3).map(o => `${o.name} ${o.visMi < 1 ? 'under 1' : o.visMi.toFixed(0)} mi`).join(', ')) + ' visibility.' : ''}</p>` : '';
-  $('#qcNote').textContent = (tooOld ? `⚠️ The buoy readings saved on this phone are over 12 hours old${NOW && NOW.built ? ` (from ${fmtStamp.format(Date.parse(NOW.built))})` : ''}, so they aren’t shown as the sea right now. ` : '') + qcLine();
+  setIc($('#qcNote'), (tooOld ? `⚠️ The buoy readings saved on this phone are over 12 hours old${NOW && NOW.built ? ` (from ${fmtStamp.format(Date.parse(NOW.built))})` : ''}, so they aren’t shown as the sea right now. ` : '') + qcLine());
   $('#nowBox').hidden = !rows.length && !live.length;
   homeHook('draw');
 }
@@ -2749,7 +2770,7 @@ function planDaysUI() {   // "Plan for": today, each day the forecast reaches, a
   const later = !days.includes(planDay), sig = `${days.join()}|${planDay}`;
   if (sig === planDaysSig) return; planDaysSig = sig;
   box.innerHTML = days.map((d, k) => `<button type="button" data-day="${d}" class="${d === planDay ? 'on' : ''}" aria-pressed="${d === planDay}">${k === 0 ? 'Today' : `${dayWk(d)} ${+d.slice(8)}`}</button>`).join('')
-    + `<label class="later${later ? ' on' : ''}"><span>📅 ${later ? `${dayWk(planDay)} ${lab(planDay)}` : 'Later'}</span><input type="date" id="planDate" min="${today}" max="${dayAdd(today, 365)}" value="${later ? planDay : ''}" aria-label="Pick a later date"></label>`;
+    + `<label class="later${later ? ' on' : ''}"><span><i class="ic ic-calendar" aria-hidden="true"></i> ${later ? `${dayWk(planDay)} ${lab(planDay)}` : 'Later'}</span><input type="date" id="planDate" min="${today}" max="${dayAdd(today, 365)}" value="${later ? planDay : ''}" aria-label="Pick a later date"></label>`;
 }
 function pickPlanDay(d) {
   if (!/^\d{4}-\d\d-\d\d$/.test(d) || d < laDay(new Date())) return;
@@ -3316,17 +3337,17 @@ function renderPlan(P) {
     : 'No wind forecast saved yet: check the NWS forecast before the trip.';
   h.push(`<div class="planverdict ${P.wx ? P.wx.cls : 'unk'}">${esc(P.wx ? P.wx.txt : noWx)}</div>`);
   const wxOn = W && P.from >= Date.now() - 2 * 36e5 && P.from <= W.T[W.T.length - 1] + 3 * 36e5;   // the wind map reaches that morning
-  if (wxOn) h.push(`<p class="planwx"><button type="button" class="linkbtn" id="planWxBtn">💨 See the wind map for ${P.isToday ? 'right now' : `${WEEKDAY[P.day.getUTCDay()]} morning`} ›</button></p>`);
-  for (const a of P.advs || []) h.push(`<div class="planverdict ${a.covers ? 'rough' : 'unk'}">${a.covers ? '⚠️ ' : ''}${esc(advTxt(a))}</div>`);   // v0.22.0: every advisory that touches the plan
-  for (const n of (P.advs && P.advs.beyond) || []) h.push(`<div class="planverdict unk">⚠️ ${esc(n)} is past the coastal forecast zones, so no advisories are checked there. Check NOAA’s offshore forecast before you run out.</div>`);
-  { const age = chartAgeH(); if (age != null && age > 24) h.push(`<div class="planverdict unk">⚠️ The water chart is ${nOf(Math.round(age / 24), 'day')} old, so the spots are ranked on old water. Update the app with a signal, then make the plan again.</div>`); }
-  if (P.noMpa) h.push('<div class="planverdict rough">⚠️ The reserve map didn’t load, so these spots aren’t checked against the no-fishing reserves.</div>');
+  if (wxOn) h.push(`<p class="planwx"><button type="button" class="linkbtn" id="planWxBtn"><i class="ic ic-wind" aria-hidden="true"></i> See the wind map for ${P.isToday ? 'right now' : `${WEEKDAY[P.day.getUTCDay()]} morning`} ›</button></p>`);
+  for (const a of P.advs || []) h.push(`<div class="planverdict ${a.covers ? 'rough' : 'unk'}">${a.covers ? '<i class="ic ic-alert" aria-hidden="true"></i> ' : ''}${esc(advTxt(a))}</div>`);   // v0.22.0: every advisory that touches the plan
+  for (const n of (P.advs && P.advs.beyond) || []) h.push(`<div class="planverdict unk"><i class="ic ic-alert" aria-hidden="true"></i> ${esc(n)} is past the coastal forecast zones, so no advisories are checked there. Check NOAA’s offshore forecast before you run out.</div>`);
+  { const age = chartAgeH(); if (age != null && age > 24) h.push(`<div class="planverdict unk"><i class="ic ic-alert" aria-hidden="true"></i> The water chart is ${nOf(Math.round(age / 24), 'day')} old, so the spots are ranked on old water. Update the app with a signal, then make the plan again.</div>`); }
+  if (P.noMpa) h.push('<div class="planverdict rough"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map didn’t load, so these spots aren’t checked against the no-fishing reserves.</div>');
   const over = P.small && !(P.wx && P.wx.cls === 'rough') ? P.spots.slice(1).filter(x => x.wx && !x.wx.rough && (Math.round(x.wx.hi) >= 15 || (x.wx.seas != null && Math.round(x.wx.seas) >= 3))).sort((a, b) => b.wx.hi - a.wx.hi)[0] : null;
-  if (over) h.push(`<div class="planverdict rough">⚠️ Over your small-boat limit at ${esc(over.n)}: wind to ${Math.round(over.wx.hi)} kn${over.wx.seas != null ? `, seas to ${Math.round(over.wx.seas)} ft` : ''}. Limit: wind 15 kn or seas 3 ft.</div>`);   // v0.20.0
+  if (over) h.push(`<div class="planverdict rough"><i class="ic ic-alert" aria-hidden="true"></i> Over your small-boat limit at ${esc(over.n)}: wind to ${Math.round(over.wx.hi)} kn${over.wx.seas != null ? `, seas to ${Math.round(over.wx.seas)} ft` : ''}. Limit: wind 15 kn or seas 3 ft.</div>`);   // v0.20.0
   const worse = P.spots.slice(1).filter(x => x.wx && x.wx.rough).sort((a, b) => b.wx.hi - a.wx.hi)[0];   // calm at the harbor can still be rough at the bank
-  if (worse && !(P.wx && P.wx.cls === 'rough')) h.push(`<div class="planverdict rough">⚠️ Wind and seas are higher out at ${esc(worse.n)}: wind to ${Math.round(worse.wx.hi)} kn${worse.wx.seas != null ? `, seas to ${Math.round(worse.wx.seas)} ft${worse.wx.per != null ? ` at ${Math.round(worse.wx.per)} s` : ''}` : ''}. The top line covers the water off the harbor and your first spot.</div>`);
-  if (F.closed && F.closed(P.day)) h.push(`<div class="planverdict rough">⛔ ${esc(F.closedTxt)}</div>`);
-  if (P.bite) h.push(`<p class="planbite">🐟 <b>What’s biting:</b> ${esc(biteTxt(P.bite, P.pick))} <span class="fine">Counts: Fish Reports Network. They say what’s biting, not where.</span></p>`);
+  if (worse && !(P.wx && P.wx.cls === 'rough')) h.push(`<div class="planverdict rough"><i class="ic ic-alert" aria-hidden="true"></i> Wind and seas are higher out at ${esc(worse.n)}: wind to ${Math.round(worse.wx.hi)} kn${worse.wx.seas != null ? `, seas to ${Math.round(worse.wx.seas)} ft${worse.wx.per != null ? ` at ${Math.round(worse.wx.per)} s` : ''}` : ''}. The top line covers the water off the harbor and your first spot.</div>`);
+  if (F.closed && F.closed(P.day)) h.push(`<div class="planverdict rough"><i class="ic ic-stop" aria-hidden="true"></i> ${esc(F.closedTxt)}</div>`);
+  if (P.bite) h.push(`<p class="planbite"><i class="ic ic-catch" aria-hidden="true"></i> <b>What’s biting:</b> ${esc(biteTxt(P.bite, P.pick))} <span class="fine">Counts: Fish Reports Network. They say what’s biting, not where.</span></p>`);
   else if (P.biteWhy) h.push(`<p class="planbite fine">${esc((BITE_NONE[P.biteWhy] || (p => `No recent counts from the landings near ${p.n} for this trip.`))(P.port, P.biteNo))}${P.lead ? '' : ' This pick is from today’s water, not from counts.'}</p>`);
   if (P.lead) h.push(`<p class="planwhy fine">${esc(P.lead.why)}</p>`);
   const when = [`First light ${tm(P.sun.dawn)}, sunrise ${tm(P.sun.rise)}, sunset ${tm(P.sun.set)}.`];
@@ -3342,27 +3363,27 @@ function renderPlan(P) {
   const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
   if (P.baitLine) when.push(FA ? esc(P.baitLine.txt).replace(/^(🦑|🐟) /, () => fishImg(P.baitLine.k === 'squid' ? 'Squid' : 'Mackerel', 30, 'blart')) : esc(P.baitLine.txt));
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
-  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '⚠️ ' : ''}Forecast there: ${span(Math.round(x.wx.lo), Math.round(x.wx.hi))} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : x.wx.bay ? ', inside the bay, out of the swell' : ''}</div>` : ''}</li>`).join('')}</ol>`
+  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '<i class="ic ic-alert" aria-hidden="true"></i> ' : ''}Forecast there: ${span(Math.round(x.wx.lo), Math.round(x.wx.hi))} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : x.wx.bay ? ', inside the bay, out of the swell' : ''}</div>` : ''}</li>`).join('')}</ol>`
     : (bk => `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`)((P.all || []).filter(q => q.bk))));
   if (pt) {
     const bits = []; if (pt.sst) bits.push(`${span(pt.sst[0].toFixed(0), pt.sst[2].toFixed(0))}°F water`); if (pt.cur.length) bits.push(`${pt.cur[0][0]} current`);
     if (pt.tide.length) bits.push(`${pt.tide[0][0]} tide`); if (pt.light.length) bits.push(`mostly ${pt.light[0][0]}`); if (pt.bait.length) bits.push(`best bait: ${pt.bait[0][0]}`);
     h.push(`<h3>Your pattern</h3><p>From your log (${nOf(pt.n, 'fish', 'fish')}): ${esc(bits.join(' · ') || 'not enough detail yet')}.</p>`);
-  } else if (!P.best || P.ctx.log.length) h.push(`<p class="fine">Log 3 or more ${esc(P.pick.toLowerCase())} with the 🐟 button and the plan uses your own pattern instead of rules of thumb.</p>`);
+  } else if (!P.best || P.ctx.log.length) h.push(`<p class="fine">Log 3 or more ${esc(P.pick.toLowerCase())} with the <i class="ic ic-catch" aria-hidden="true"></i> button and the plan uses your own pattern instead of rules of thumb.</p>`);
   if (P.backups && P.backups.length) {   // v0.19.0: one line each; a backup is always a different place
     const pl = s => `${s.fish !== P.pick ? `${s.fish.toLowerCase()} at ` : ''}${s.n}, ${s.nm.toFixed(1)} nm from the harbor${s.t != null ? `, ${s.t.toFixed(1)}°F` : ''}${inMexico(s.ll) ? ' (🇲🇽 Mexican waters: license and boat permit needed)' : ''}${(a => a ? ` (inside ${a.name}: ${a.rule})` : '')(MPAS ? mpaAt(s.ll) : null)}`, B = Object.fromEntries(P.backups.map(b => [b.k, b.s])), main = P.spots[0];
     // v0.20.0 (Kyle, Dec 9): one line plus why, from what the app knows: how much closer, whether it's the same fish, how far from the first spot
     const closer = s => planInBay(s) ? 'It’s inside the bay, out of the swell.' : `It’s ${Math.max(1, Math.round(main.nm - s.nm))} nm closer in.`, mainIn = (P.backups.find(b => b.k === 'wind') || {}).inBay, apartNm = s => Math.max(1, Math.round(nmBetween(main.ll, s.ll)));
     h.push(`<h3>If things change</h3><ul class="planlist planbk">
-      <li>💨 <b>If the wind comes up early:</b> ${B.wind ? `${esc(pl(B.wind))}. ${closer(B.wind)}` : mainIn ? 'your first spot is already inside the bay, the most sheltered water in range.' : 'your first spot is already the closest one in. There is no closer water in range.'}</li>
-      <li>🎣 <b>If the ${esc(P.pick.toLowerCase())} won’t bite:</b> ${B.bite ? `${B.bite.fish === P.pick ? 'move to ' : ''}${esc(pl(B.bite))}. ${B.bite.fish === P.pick ? 'It’s the next-best place for them today.' : 'A different fish on different ground.'}` : 'no other place in range suits them today. A longer run opens more.'}</li>
-      <li>🌡️ <b>If the water is off</b> (colder or dirtier than the chart showed): ${B.water ? `${esc(pl(B.water))}. It’s ${apartNm(B.water)} nm from your first spot, so different water.` : 'make the plan again that morning. It reads the water fresh each time.'}</li>
-      <li>🪝 <b>If the barge has no bait:</b> ${esc(LURE[P.pick] || 'frozen squid or shrimp from the tackle shop does the job.')}</li></ul>`);
+      <li><i class="ic ic-wind" aria-hidden="true"></i> <b>If the wind comes up early:</b> ${B.wind ? `${esc(pl(B.wind))}. ${closer(B.wind)}` : mainIn ? 'your first spot is already inside the bay, the most sheltered water in range.' : 'your first spot is already the closest one in. There is no closer water in range.'}</li>
+      <li><i class="ic ic-fishing" aria-hidden="true"></i> <b>If the ${esc(P.pick.toLowerCase())} won’t bite:</b> ${B.bite ? `${B.bite.fish === P.pick ? 'move to ' : ''}${esc(pl(B.bite))}. ${B.bite.fish === P.pick ? 'It’s the next-best place for them today.' : 'A different fish on different ground.'}` : 'no other place in range suits them today. A longer run opens more.'}</li>
+      <li><i class="ic ic-temps" aria-hidden="true"></i> <b>If the water is off</b> (colder or dirtier than the chart showed): ${B.water ? `${esc(pl(B.water))}. It’s ${apartNm(B.water)} nm from your first spot, so different water.` : 'make the plan again that morning. It reads the water fresh each time.'}</li>
+      <li><i class="ic ic-fishing" aria-hidden="true"></i> <b>If the barge has no bait:</b> ${esc(LURE[P.pick] || 'frozen squid or shrimp from the tackle shop does the job.')}</li></ul>`);
   }
   if (P.alts.length) h.push(`<p class="fine">Also worth a look ${P.isToday ? 'today' : P.ahead === 1 ? 'tomorrow' : 'that day'}: ${P.alts.map(esc).join(', ')}.</p>`);
-  if (HOW[P.pick]) h.push(`<p class="planhow">🎣 <b>How to fish it:</b> ${esc(HOW[P.pick])}</p>`);
-  if (F.rule) { const rt = F.rule(P.day); h.push(`<p class="fine">📋 ${esc(rt)} ${cdfwLink(rt)}</p>`); }
-  if (P.spots[0] && inMexico(P.spots[0].ll)) h.push('<p class="fine">🇲🇽 Your first spot is in Mexican waters: Mexican rules and a Mexican license and boat permit apply there, not California’s.</p>');
+  if (HOW[P.pick]) h.push(`<p class="planhow"><i class="ic ic-fishing" aria-hidden="true"></i> <b>How to fish it:</b> ${esc(HOW[P.pick])}</p>`);
+  if (F.rule) { const rt = F.rule(P.day); h.push(`<p class="fine"><i class="ic ic-rules" aria-hidden="true"></i> ${esc(rt)} ${cdfwLink(rt)}</p>`); }
+  if (P.spots[0] && inMexico(P.spots[0].ll)) h.push('<p class="fine"><i class="ic ic-flag" aria-hidden="true"></i> Your first spot is in Mexican waters: Mexican rules and a Mexican license and boat permit apply there, not California’s.</p>');
   const fcs = planCurUsed ? fcSure(planCurUsed.zone, planCurUsed.lead) : null;
   const age = chartAgeH(), old = age != null && age > 24;   // v0.22.0 (review): an old chart is never called today's
   const water = old ? `The water chart is ${nOf(Math.round(age / 24), 'day')} old (from ${whenTxt(Date.parse(D.asof || D.built))}): the spots are ranked on it. Make the plan again once the app has updated.`
@@ -3372,8 +3393,8 @@ function renderPlan(P) {
     : P.wxWhy === 'beyond' ? 'The spots are ranked on today’s water and currents, which will have changed by then. Make the plan again a day or two before the trip.'
     : 'Water and currents are today’s readings: a good guide for a day or two, then they drift. Make the plan again the night before.';
   h.push(`<p class="fine">${water} Made on your phone: nothing was sent anywhere. ${esc(CHECK)}</p>`);
-  h.push(`<div class="row"><button type="button" class="btn ghost" id="planShare">📤 Share this plan</button></div>`);
-  $('#planOut').innerHTML = h.join('');
+  h.push(`<div class="row"><button type="button" class="btn ghost" id="planShare"><i class="ic ic-share" aria-hidden="true"></i> Share this plan</button></div>`);
+  $('#planOut').innerHTML = emo(h.join(''));
   $$('[data-plan-spot]').forEach(b => b.onclick = () => { const x = P.spots[+b.dataset.planSpot]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
   if (wxOn) $('#planWxBtn').onclick = () => { planWx = P.from; setSheet('closed'); $('#modes [data-mode=wind]').click(); };
   $('#planShare').onclick = () => {   // names only: no coordinates leave unless the fisherman adds them
@@ -3447,16 +3468,16 @@ function headsList() {
 function renderHeads() {
   const box = $('#headsBox'), list = headsList(); if (!box) return;
   box.hidden = !list.length;
-  box.innerHTML = list.length ? `<div class="al adv"><strong>⚠️ Heads up</strong>${list.map(x => `<br>${esc(x)}`).join('')}</div>` : '';
+  box.innerHTML = list.length ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Heads up</strong>${list.map(x => `<br>${esc(x)}`).join('')}</div>` : '';
 }
 function paintStamp() {
   // a hurricane near what's on screen outranks the home harbor's advisories, but not a warning for the harbor itself
   const hw = harborAlert(), hs = STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null, hit = hs ? null : hw, age = chartAgeH(), old = !hit && !hs && age != null && age > 24;
   const el = $('#stamp');
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || old);
-  if (hit) { el.textContent = `⚠️ ${hit.label}`; el.setAttribute('aria-label', `${hit.event}. Open today’s conditions.`); }
-  else if (hs) { el.textContent = `🌀 ${stormTitle(hs)}${hs.kt != null ? ` · ${hs.kt} kt` : ''}`; el.setAttribute('aria-label', `${stormLine(hs)}. Open today’s conditions.`); }
-  else if (old) { el.textContent = `⚠️ Chart is ${ageWords(age)} old`; el.setAttribute('aria-label', `The chart is ${ageWords(age)} old. Open today’s conditions for why.`); }
+  if (hit) { setIc(el, `⚠️ ${hit.label}`); el.setAttribute('aria-label', `${hit.event}. Open today’s conditions.`); }
+  else if (hs) { setIc(el, `🌀 ${stormTitle(hs)}${hs.kt != null ? ` · ${hs.kt} kt` : ''}`); el.setAttribute('aria-label', `${stormLine(hs)}. Open today’s conditions.`); }
+  else if (old) { setIc(el, `⚠️ Chart is ${ageWords(age)} old`); el.setAttribute('aria-label', `The chart is ${ageWords(age)} old. Open today’s conditions for why.`); }
   else { if (stampTxt) el.textContent = stampTxt; el.setAttribute('aria-label', 'Today’s conditions'); }
   renderHeads(); homeHook('draw');
 }
@@ -3464,13 +3485,13 @@ function renderAlerts() {
   const now = Date.now(), list = ALERTS.filter(a => a.ends > now).sort((a, b) => mineAlert(b) - mineAlert(a) || b.rank - a.rank || a.onset - b.onset);
   const when = a => a.onset > now + 60e3 ? `from ${fmtStamp.format(a.onset)} to ${fmtStamp.format(a.ends)}` : `until ${fmtStamp.format(a.ends)}`;
   const unchecked = alertsTried && now - alertsAt > 30 * 60e3;   // v0.18.4: "no warnings" and "couldn't check" must not look the same
-  const uncheckedHtml = unchecked ? `<div class="al adv"><strong>⚠️ Marine warnings ${alertsAt ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>No answer from the National Weather Service. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
-  const stormNote = stormsState ? `<div class="al adv"><strong>⚠️ Storm tracks ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
-  $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + list.slice(0, 6).map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong>⚠️ ${esc(a.event)}</strong> <span class="when">${esc(when(a))}</span>
+  const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>No answer from the National Weather Service. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
+  const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Storm tracks ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
+  $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + list.slice(0, 6).map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc(a.event)}</strong> <span class="when">${esc(when(a))}</span>
     <br><span class="where">${esc(a.zones.map(z => MZ[z]).join('; '))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join('')
     + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
   const mxp = SP.ports[S.port], mx = !!(mxp && mxp.mx);
-  if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong>🇲🇽 Mexican waters</strong><br>A Mexican fishing license and boat permit are needed.</div>');
+  if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong><i class="ic ic-flag" aria-hidden="true"></i> Mexican waters</strong><br>A Mexican fishing license and boat permit are needed.</div>');
   $('#alertBox').hidden = !list.length && !STORMS.length && !mx && !unchecked && !stormsState;
   paintStamp();
 }
@@ -3810,7 +3831,7 @@ function wxUI() {
   sl.max = n - 1; sl.value = f;
   const old = W.T[n - 1] < Date.now();
   $('#wxLabel').textContent = `${wxWhen(W.T[f])}${f === now ? (old ? ' · old forecast' : ' · now') : hrs > 0 ? ` · in ${hrs < 48 ? hrs + ' h' : Math.round(hrs / 24) + ' days'}` : ` · ${-hrs} h ago`}`;
-  $('#wxPlay').textContent = wxPlayT ? '⏸' : '▶'; $('#wxPlay').setAttribute('aria-label', wxPlayT ? 'Pause' : 'Play the forecast');
+  setIc($('#wxPlay'), wxPlayT ? '⏸' : '▶'); $('#wxPlay').setAttribute('aria-label', wxPlayT ? 'Pause' : 'Play the forecast');
   $('#wxNow').disabled = $('#wxNow').hidden = f === now;   // only there when there's somewhere to go back to
   $$('#wxView button').forEach(b => b.classList.toggle('on', b.dataset.v === S.wxv));
   const wpx = $('#wxDays').clientWidth;
@@ -3855,7 +3876,7 @@ function wxRow(ll) {
   const f = wxFrame(), p = wxPoint(ll, f); if (!p) return '';
   const fogTxt = ['', 'patchy fog', 'areas of fog', 'widespread fog'][p.fog];
   return `${p.kt < 1 ? '<strong>Calm</strong>' : `<b class="${wcls(p.kt)} wxbig">${windArrow(p.dir)}${Math.round(p.kt)} kn</b> from ${fromDir(p.dir)}`}${p.gust != null && p.gust > p.kt + 2 ? `, gusts ${Math.round(p.gust)}` : ''}`
-    + `${p.seas != null ? ` · seas ${seasTxt(p)}` : ''}${p.rain != null && p.rain >= 20 ? ` · ☔ ${p.rain}% rain` : ''}${fogTxt ? ` · 🌫 ${fogTxt}` : ''}${p.storm ? ' · ⚡ thunderstorms possible' : ''}`
+    + `${p.seas != null ? ` · seas ${seasTxt(p)}` : ''}${p.rain != null && p.rain >= 20 ? ` · <i class="ic ic-rain" aria-hidden="true"></i> ${p.rain}% rain` : ''}${fogTxt ? ` · <i class="ic ic-fog" aria-hidden="true"></i> ${fogTxt}` : ''}${p.storm ? ' · <i class="ic ic-zap" aria-hidden="true"></i> thunderstorms possible' : ''}`
     + `<br><span class="fine">${p.far ? 'NWS offshore forecast (the National Hurricane Center’s, south of the border; every 15 nm)' : 'NWS forecast'} for ${esc(wxWhen(W.T[f]))}${f === wxNowIdx() ? ' (now)' : ''}${p.per != null ? '; wave period and direction from NOAA’s WaveWatch III model' : ''}</span>`;
 }
 function wxHud(ll) {   // the crosshair box in Wind view: the forecast you picked, big, then the rest of the weather there
@@ -3863,7 +3884,7 @@ function wxHud(ll) {   // the crosshair box in Wind view: the forecast you picke
   const p = wxPoint(ll, wxFrame()); if (!p) return null;
   const wind = p.kt < 1 ? 'calm' : `${Math.round(p.kt)} kn from ${fromDir(p.dir)}`, gust = p.gust != null && p.gust > p.kt + 2 ? Math.round(p.gust) : null;
   const seas = seasTxt(p, false), sp = p.seas == null ? '' : seasTxt(p).replace(/^[^ ]+ ft/, '');   // sp: " at 9 s from W"
-  const extra = [S.wxv !== 'rain' && p.rain != null && p.rain >= 20 ? `${p.rain}% rain` : '', p.storm ? '⚡ thunderstorms possible' : '', ['', 'patchy fog', 'fog', 'thick fog'][p.fog] || ''];
+  const extra = [S.wxv !== 'rain' && p.rain != null && p.rain >= 20 ? `${p.rain}% rain` : '', p.storm ? `${icon('zap')} thunderstorms possible` : '', ['', 'patchy fog', 'fog', 'thick fog'][p.fog] || ''];
   let big, sub;
   if (S.wxv === 'seas') { big = seas != null ? `${p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)} ft <small>seas${sp}</small>` : '<small>No seas forecast here</small>'; sub = [`wind ${wind}${gust ? `, gusts ${gust}` : ''}`]; }
   else if (S.wxv === 'gust') { big = p.gust != null ? `${Math.round(p.gust)} kn <small>gusts</small>` : '<small>No gust forecast here</small>'; sub = [`wind ${wind}`, seas != null ? `seas ${seasTxt(p)}` : '']; }
@@ -3882,7 +3903,7 @@ function wxStrip(ll) {
     cols.push(`<button type="button" class="fc${day && cols.length ? ' day' : ''}${i === wxFrame() ? ' sel' : ''}" data-wxf="${i}" aria-label="${esc(wxWhen(W.T[i]))}: ${Math.round(p.kt)} knots${p.seas != null ? `, seas ${Math.round(p.seas)} feet` : ''}">`
       + `<div class="fd">${day || '&nbsp;'}</div><div class="ft">${(h % 12) || 12}${h < 12 ? 'a' : 'p'}</div><div class="fw ${wcls(p.kt)}">${p.kt >= 1 ? windArrow(p.dir) : ''}${Math.round(p.kt)}</div>`
       + `<div class="fg">${p.gust != null ? 'g' + Math.round(p.gust) : '&nbsp;'}</div><div class="fv">${p.seas != null ? Math.round(p.seas) + '′' : '–'}</div>`
-      + `<div class="fp">${p.storm ? '⚡' : p.rain != null && p.rain >= 20 ? `${p.rain}%` : p.fog ? '🌫' : '&nbsp;'}</div></button>`);
+      + `<div class="fp">${p.storm ? '<i class="ic ic-zap" aria-hidden="true"></i>' : p.rain != null && p.rain >= 20 ? `${p.rain}%` : p.fog ? '<i class="ic ic-fog" aria-hidden="true"></i>' : '&nbsp;'}</div></button>`);
   }
   return cols.length ? `<div class="fcstrip wxstrip"><div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">rain</div></div>${cols.join('')}</div>` : '';
 }
@@ -3970,7 +3991,7 @@ function baitOpen(b) {
     <p class="bcwhen${a.old ? ' old' : ''}">${Number.isFinite(miss) ? `Last read ${esc(fmtClock.format(miss))}` : esc(a.txt)}${a.ago ? ` · ${esc(a.ago)}` : ''}</p>
     <p class="bcnote">Bait can change during the day. Boat access only.${typeof b.hours === 'string' && b.hours ? ` Hours: ${esc(b.hours)}.` : ''}${typeof b.note === 'string' && b.note ? ` ${esc(b.note)}` : ''}</p>
     <p class="fine bcsrc">${httpsUrl(BAIT.url) ? `<a href="${esc(httpsUrl(BAIT.url))}" target="_blank" rel="noopener noreferrer">${esc(BAIT.source)} report</a>` : `${esc(BAIT.source)} report`}</p>
-    <div class="bcbtns"><button class="btn big go" type="button" data-bgo>➤ Go to</button><button class="btn big ghost" type="button" data-ball>All bait reports</button></div>`;
+    <div class="bcbtns"><button class="btn big go" type="button" data-bgo><i class="ic ic-go" aria-hidden="true"></i> Go to</button><button class="btn big ghost" type="button" data-ball>All bait reports</button></div>`;
   el.hidden = false; el.scrollTop = 0;
   el.querySelector('[data-bx]').onclick = baitClose;
   el.querySelector('[data-bgo]').onclick = () => { baitClose(); startNav([b.lat, b.lon], b.name); };
@@ -4328,7 +4349,7 @@ function openForm(ll, src, entry = null) {
   const extra = store.get('logSpecies', []), list = [...new Set([...SPECIES, ...extra])].map((s, i) => [s, i]).sort((a, b) => (n[b[0]] || 0) - (n[a[0]] || 0) || a[1] - b[1]).map(x => x[0]);
   if (!list.includes(form.species)) list.push(form.species);
   $('#lfSpecies').innerHTML = list.map(s => `<button type="button" data-s="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`).join('')
-    + '<button type="button" class="other" data-other="1">Other…</button><button type="button" class="obs" data-obs="1">👁 No fish, just conditions</button>';
+    + '<button type="button" class="other" data-other="1">Other…</button><button type="button" class="obs" data-obs="1"><i class="ic ic-eye" aria-hidden="true"></i> No fish, just conditions</button>';
   form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true;
   $('#lfBaitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
   $('#methodList').innerHTML = [...new Set([...store.get('logMethods', []), ...METHODS])].map(b => `<option value="${esc(b)}">`).join('');
@@ -4353,7 +4374,7 @@ function formUI() {
   for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']]) $$(id + ' button').forEach(b => b.classList.toggle('on', form.seen[k] === b.dataset.v));
   $$('#lfKept button').forEach(b => b.classList.toggle('on', b.dataset.k === form.kept));
   const nk = !form.obs && NO_KEEP[form.species], nkEl = $('#lfNoKeep');   // the two that can't be kept say so, louder if marked kept
-  nkEl.hidden = !nk; if (nk) { nkEl.textContent = (form.kept === 'released' ? '🚫 ' : '⚠️ ') + nk; nkEl.classList.toggle('warn', form.kept !== 'released'); }
+  nkEl.hidden = !nk; if (nk) { setIc(nkEl, (form.kept === 'released' ? '🚫 ' : '⚠️ ') + nk); nkEl.classList.toggle('warn', form.kept !== 'released'); }
   $$('#lfUnit button').forEach(b => b.classList.toggle('on', b.dataset.u === form.unit));
   $('#lfCount').textContent = form.count;
 }
@@ -4362,7 +4383,7 @@ async function refreshCond() {
   const when = laInputMs($('#lfTime').value) || Date.now(), c = await captureConditions(f.ll, when);
   if (form !== f) return; f.cond = c; renderCond(c);
 }
-const renderCond = c => { $('#lfCond').innerHTML = condRows(c).map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('') || '<dt>—</dt><dd>no readings</dd>'; };
+const renderCond = c => { $('#lfCond').innerHTML = condRows(c).map(([a, b]) => `<dt>${esc(a)}</dt><dd>${emo(esc(b))}</dd>`).join('') || '<dt>—</dt><dd>no readings</dd>'; };
 $('#lfSpecies').onclick = e => {
   if (!form) return;
   if (e.target.closest('button[data-obs]')) { form.obs = !form.obs; if (form.obs) { form.other = false; $('#lfOther').hidden = true; } formUI(); return; }
@@ -4485,8 +4506,8 @@ async function renderLog() {
   $('#logList').innerHTML = list.length ? list.map(e => { const c = e.cond || {}, d = new Date(e.t);
     return `<li class="le ${openEntry === e.id ? 'open' : ''}" data-id="${esc(e.id)}"><button type="button" class="lhead" data-open="${esc(e.id)}">
       <span class="t"><strong>${esc(e.species)}${e.count > 1 ? ' ×' + e.count : ''}</strong>${e.kept === 'released' ? ' · released' : e.kept === 'both' ? ' · some released' : ''}${e.size ? ` · ${e.size.v} ${e.size.u}` : ''}
-      <small>${esc(fmtStamp.format(d))}${e.seen && e.seen.cur ? ` · 👁 current ${SEEN_CUR[e.seen.cur]}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.tide ? ` · ${tideWord(c.tide)}` : ''}${c.moon && MOON_ICON[c.moon.name] ? ` ${MOON_ICON[c.moon.name]}` : ''}${c.spot ? ` · ${esc(c.spot.n)}` : ''}</small></span>${e.photo ? '<span class="ph">📷</span>' : ''}</button>
-      ${openEntry === e.id ? `<div class="ldetail" id="ld-${esc(e.id)}"></div>` : ''}</li>`; }).join('') : (catches.length ? '' : '<li><span class="t">Tap the orange <strong>🐟</strong> button on the map when a fish hits the deck. The app saves the spot and the conditions: water temp, depth, tide, current, waves, wind, light and moon.</span></li>');
+      <small>${esc(fmtStamp.format(d))}${e.seen && e.seen.cur ? ` · <i class="ic ic-eye" aria-hidden="true"></i> current ${SEEN_CUR[e.seen.cur]}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.tide ? ` · ${tideWord(c.tide)}` : ''}${c.moon && MOON_ICON[c.moon.name] ? ` ${MOON_ICON[c.moon.name]}` : ''}${c.spot ? ` · ${esc(c.spot.n)}` : ''}</small></span>${e.photo ? '<span class="ph"><i class="ic ic-camera" aria-hidden="true"></i></span>' : ''}</button>
+      ${openEntry === e.id ? `<div class="ldetail" id="ld-${esc(e.id)}"></div>` : ''}</li>`; }).join('') : (catches.length ? '' : '<li><span class="t">Tap the orange <strong><i class="ic ic-catch" aria-hidden="true"></i></strong> button on the map when a fish hits the deck. The app saves the spot and the conditions: water temp, depth, tide, current, waves, wind, light and moon.</span></li>');
   if (openEntry) renderDetail(openEntry);
 }
 // how the app's current and water temperature matched what you saw yourself, over every entry logged live with your own readings
@@ -4587,7 +4608,7 @@ async function renderSpotMatch() {
   const sp = logFilter === 'All' ? null : logFilter, es = catches.filter(e => e.obs || !sp || e.species === sp);
   const groups = spotGroups(es).map(g => ({ g, t: spotTally(g) })).filter(x => x.t.trips >= 1 && x.g.es.length >= 2);
   if (!groups.length) {
-    box.innerHTML = catches.length ? `<div class="patterns smatch"><div class="lbl2">📍 Spot match</div><p class="fine">Log two or more times at a spot (catches, and the stops with no bite: 👁 No fish, just conditions) and this ranks your spots against the current, tide and water right now. Current direction matters most: lots of spots only bite on one.</p></div>` : '';
+    box.innerHTML = catches.length ? `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match</div><p class="fine">Log two or more times at a spot (catches, and the stops with no bite: <i class="ic ic-eye" aria-hidden="true"></i> No fish, just conditions) and this ranks your spots against the current, tide and water right now. Current direction matters most: lots of spots only bite on one.</p></div>` : '';
     return;
   }
   const my = ++smSeq;
@@ -4595,12 +4616,12 @@ async function renderSpotMatch() {
   if (my !== smSeq || !$('#logSpots')) return;   // a newer render won
   const rank = { go: 0, meh: 1, unk: 2, no: 3 };
   rows.sort((a, b) => rank[a.verdict] - rank[b.verdict] || b.score - a.score || b.t.fish - a.t.fish || b.t.last.localeCompare(a.t.last));
-  box.innerHTML = `<div class="patterns smatch"><div class="lbl2">📍 Spot match${sp ? ` for ${esc(sp)}` : ''} · your spots against right now</div>
-    <ol class="smlist">${rows.slice(0, 8).map((r, i) => `<li class="sm sm-${r.verdict}"><details${i < 3 ? ' open' : ''}><summary><span class="smv">${SM_V[r.verdict][0]} ${SM_V[r.verdict][1]}</span> <b>${esc(r.g.n)}</b>
+  box.innerHTML = `<div class="patterns smatch"><div class="lbl2"><i class="ic ic-mark" aria-hidden="true"></i> Spot match${sp ? ` for ${esc(sp)}` : ''} · your spots against right now</div>
+    <ol class="smlist">${rows.slice(0, 8).map((r, i) => `<li class="sm sm-${r.verdict}"><details${i < 3 ? ' open' : ''}><summary><span class="smv">${emo(SM_V[r.verdict][0])} ${SM_V[r.verdict][1]}</span> <b>${esc(r.g.n)}</b>
       <small>${r.t.fish} fish${r.t.none ? ` · ${r.t.none} no-bite` : ''}</small></summary>
       <ul class="smwhy">${r.why.map(w => `<li class="${w.ok === true ? 'ok' : w.ok === false ? 'no' : 'na'}">${esc(w.txt)}</li>`).join('') || '<li class="na">No current, tide or water reading here right now.</li>'}</ul>
       <div class="smhist">${smHistory(r.t)}</div>
-      <div class="row"><button type="button" class="btn ghost" data-smshow="${i}">Show on chart</button><button type="button" class="btn ghost" data-smnone="${i}">😴 No bite here now</button></div></details></li>`).join('')}</ol>
+      <div class="row"><button type="button" class="btn ghost" data-smshow="${i}">Show on chart</button><button type="button" class="btn ghost" data-smnone="${i}"><i class="ic ic-nobite" aria-hidden="true"></i> No bite here now</button></div></details></li>`).join('')}</ol>
     <p class="fine">From your own log: the fish you caught at each spot and the times it didn’t bite, against the radar current${curWhen() ? ` (to ${esc(curWhen())})` : ''}, the tide and today’s water. The current reading you log yourself wins over the app’s.</p></div>`;
   box._rows = rows;
 }
@@ -4623,7 +4644,7 @@ async function thenVsNow(e) {
 async function renderDetail(id) {
   const e = catches.find(x => x.id === id), el = $('#ld-' + id); if (!e || !el) return;
   el.innerHTML = `${e.photo ? '<img class="lphoto" alt="Catch photo">' : ''}
-    <dl class="facts">${e.seen ? `<dt>You saw</dt><dd>${esc(seenText(e.seen))}</dd>` : ''}${condRows(e.cond).map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}
+    <dl class="facts">${e.seen ? `<dt>You saw</dt><dd>${esc(seenText(e.seen))}</dd>` : ''}${condRows(e.cond).map(([a, b]) => `<dt>${esc(a)}</dt><dd>${emo(esc(b))}</dd>`).join('')}
     ${e.bait ? `<dt>Bait</dt><dd>${esc(e.bait)}</dd>` : ''}${e.method ? `<dt>How</dt><dd>${esc(e.method)}</dd>` : ''}${e.notes ? `<dt>Notes</dt><dd>${esc(e.notes)}</dd>` : ''}
     <dt>Position</dt><dd>${esc(gps(L.latLng(e.lat, e.lon)))}</dd></dl>
     <div class="tvn"></div>
@@ -4695,13 +4716,13 @@ const bkDue = () => marks.length + routes.length + tracks.length + catches.lengt
 function bkLast() {   // in Mine: when the last backup was, and a button when one is due
   const n = marks.length + routes.length + tracks.length + catches.length, el = $('#bkLast'); if (!el) return;
   el.parentElement.classList.toggle('bkdue', bkDue());
-  el.innerHTML = !n ? '' : `${bkDue() ? '💾 ' : ''}Last backup: ${esc(agoTxt(store.get('lastBackup', 0)))}.${bkDue() ? ' <button type="button" class="btn small" id="bkNow">Back up now</button>' : ''}`;
+  el.innerHTML = !n ? '' : `${bkDue() ? '<i class="ic ic-save" aria-hidden="true"></i> ' : ''}Last backup: ${esc(agoTxt(store.get('lastBackup', 0)))}.${bkDue() ? ' <button type="button" class="btn small" id="bkNow">Back up now</button>' : ''}`;
   const b = $('#bkNow'); if (b) b.onclick = backupAll;
 }
 function bkDone(counts) { store.set('lastBackup', Date.now()); bkLast(); toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000); }
 function bkOpen(mode, o = {}) {   // the backup is ready: a fresh tap opens the share menu
   bkState = { mode, ...o };
-  $('#bkTitle').textContent = '💾 Your backup is ready';
+  setIc($('#bkTitle'), '💾 Your backup is ready');
   $('#bkInfo').textContent = `${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Settings › Restore a backup.`;
   $('#bkCard').hidden = false;
 }
@@ -4923,7 +4944,7 @@ function stormHit() {   // the nearest storm within 400 nm of the middle of the 
 const stormConeAt = ll => STORMS.find(   // (inRing: the MPA section's, [lat, lon] rings)
   x => Array.isArray(x.cone) && x.cone.length > 2 && inRing(x.cone, ll.lat, ll.lng));
 function stormsHtml() {   // Today: each storm near the app's waters, with NHC's advisory
-  return STORMS.map(x => `<div class="al warn"><strong>🌀 ${esc(stormTitle(x))}</strong> <span class="when">${x.updated ? esc(fmtStamp.format(new Date(x.updated))) : ''}</span><br>${esc(stormLine(x))}, ${Math.round(nmToArea(x.lat, x.lon)) < 5 ? 'inside the map’s waters' : `${Math.round(nmToArea(x.lat, x.lon))} nm from the map’s waters`}.${x.mb ? ` Pressure ${x.mb} mb.` : ''}<br><a href="${esc(/^https:\/\/www\.nhc\.noaa\.gov\//.test(x.link || '') ? x.link : 'https://www.nhc.noaa.gov/')}" target="_blank" rel="noopener noreferrer">NHC’s advisory</a> · the map shows its forecast track and cone.</div>`).join('');
+  return STORMS.map(x => `<div class="al warn"><strong><i class="ic ic-storm" aria-hidden="true"></i> ${esc(stormTitle(x))}</strong> <span class="when">${x.updated ? esc(fmtStamp.format(new Date(x.updated))) : ''}</span><br>${esc(stormLine(x))}, ${Math.round(nmToArea(x.lat, x.lon)) < 5 ? 'inside the map’s waters' : `${Math.round(nmToArea(x.lat, x.lon))} nm from the map’s waters`}.${x.mb ? ` Pressure ${x.mb} mb.` : ''}<br><a href="${esc(/^https:\/\/www\.nhc\.noaa\.gov\//.test(x.link || '') ? x.link : 'https://www.nhc.noaa.gov/')}" target="_blank" rel="noopener noreferrer">NHC’s advisory</a> · the map shows its forecast track and cone.</div>`).join('');
 }
 
 // ---------- charted structure (data/structure.json: wrecks, reefs, rocks, bottom samples) and MPAs (data/mpa.json) ----------
@@ -5366,12 +5387,12 @@ function screenApply() {
   screenTheme();
   $$('#screenMode button').forEach(b => { const on = b.dataset.screen === (S.screen || 'auto'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $('#lRed').checked = !!S.nightRed;
-  if (m === 'autonight' && !store.get('autoNightSeen', false)) { store.set('autoNightSeen', true); toast('Night screen: it’s dark out, so the app went dark and dimmed the map. ⚙️ Settings to change it.', 5200); }
+  if (m === 'autonight' && !store.get('autoNightSeen', false)) { store.set('autoNightSeen', true); toast('Night screen: it’s dark out, so the app went dark. The map keeps its colors. ⚙️ Settings to change it.', 5200); }
   homeHook('screen');
 }
 $('#screenMode').onclick = e => { const b = e.target.closest('button[data-screen]'); if (!b) return; S.screen = b.dataset.screen; save(); screenApply();
   toast({ auto: CFG.stylesAutoDay === 'phone' ? 'Auto: the phone’s look by day, Night after dark.' : `Auto: Day until dark, then ${S.nightRed ? 'Night vision (Red at night is on)' : 'Night'}.`, day: 'Day: light panels, whatever the phone is set to.', sun: 'Bright sun: black text, firmer lines and stronger map colors for direct sun.', night: `Night: dark panels and a dimmed map${S.nightRed ? ', with red menus and panels' : ''}.` }[S.screen], 3600, 'under'); };
-$('#lRed').onchange = e => { S.nightRed = e.target.checked; save(); screenApply(); if (S.nightRed && !document.documentElement.classList.contains('night')) toast('Red at night: menus and panels turn red when it’s on Night (or Auto after dark). The map keeps its colors, dimmed.', 3600, 'under'); };
+$('#lRed').onchange = e => { S.nightRed = e.target.checked; save(); screenApply(); if (S.nightRed && !document.documentElement.classList.contains('night')) toast('Red at night: menus and panels turn red when it’s on Night (or Auto after dark). The map keeps its real colors.', 3600, 'under'); };
 screenApply(); setInterval(screenApply, 5 * 60e3); try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => screenApply()); } catch (e) { /* old Safari */ } document.addEventListener('visibilitychange', () => { if (!document.hidden) screenApply(); });
 map.on('moveend', () => { if (S.screen === 'auto') { const was = document.documentElement.classList.contains('autonight'); if ((screenNow() === 'autonight') !== was) screenApply(); } });
 
@@ -5498,12 +5519,12 @@ function navHud(msg) {
   if (!navTo) return; const T = L.latLng(navTo.lat, navTo.lon);
   $('#navName').textContent = navTo.name; navDash(msg);
   if (!navFix || navDenied) { $('#navNums').innerHTML = '<span class="nb"><b>—</b><small>BEARING</small></span><span class="nb"><b>—</b><small>NM</small></span><span class="nb"><b>—</b><small>ETA</small></span>';
-    if (navDenied) $('#navSub').innerHTML = `📍 Location is off. ${locBtn('nav')}`; else $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
+    if (navDenied) $('#navSub').innerHTML = `<i class="ic ic-mark" aria-hidden="true"></i> Location is off. ${locBtn('nav')}`; else $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
   const from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed;
   const rel = moving && navFix.cog != null ? ((brg - navFix.cog + 540) % 360) - 180 : null;
   $('#navNums').innerHTML = `<span class="nb"><b>${brg3(brg)}°</b><small>BEARING °T</small></span><span class="nb"><b>${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)}</b><small>NM</small></span><span class="nb"><b>${nm < .1 ? 'Here' : nm / spd >= 48 ? `${(nm / spd / 24).toFixed(1)} days` : nm / spd >= 10 ? `${Math.round(nm / spd)} h` : fmtHM(nm / spd)}</b><small>${moving ? 'ETA' : `ETA AT ${S.speed} KN`}</small></span>`;
   $('#navSub').innerHTML = msg ? esc(msg) : rel == null ? `${navFix.sog != null ? `${navFix.sog.toFixed(1)} kn` : 'Stopped'} · GPS ±${Math.round(navFix.acc)} m`
-    : `${Math.abs(rel) < 5 ? '✅ On course' : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right ➡' : '⬅ left'}</b>`} · course ${brg3(navFix.cog)}° · ${navFix.sog.toFixed(1)} kn`;
+    : `${Math.abs(rel) < 5 ? `${icon('ok')} On course` : `Steer <b>${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right →' : '← left'}</b>`} · course ${brg3(navFix.cog)}° · ${navFix.sog.toFixed(1)} kn`;
   if (navLine) navLine.setLatLngs([from, T]); else navLine = L.polyline([from, T], { pane: 'trk', color: '#ff00c8', weight: 4, dashArray: '9 7', interactive: false }).addTo(map);
   boatFix('nav', from, navFix.acc, navFix.sog, navFix.cog, false);
   if (moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
@@ -5537,7 +5558,7 @@ function navDash(msg) {
   if (!box._el) navDashBuild(box);
   const E = box._el, set = (el, v) => { if (el.textContent !== v) el.textContent = v; }, tiles = v => v.forEach(([b, i, bad], k) => { set(E.tiles[k].b, b); set(E.tiles[k].i, i || ' '); if (k === 6) E.tiles[k].d.classList.toggle('bad', !!bad); });
   E.msg.hidden = !msg; if (msg) set(E.msg, msg);
-  if (!navFix || navDenied) { E.steer.className = navDenied ? 'nd-steer idle denied' : 'nd-steer idle'; set(E.big, navDenied ? '📍 Location is off' : msg || 'Waiting for GPS…'); set(E.sub, navDenied ? 'The app can’t see the boat.' : '');
+  if (!navFix || navDenied) { E.steer.className = navDenied ? 'nd-steer idle denied' : 'nd-steer idle'; set(E.big, navDenied ? 'Location is off' : msg || 'Waiting for GPS…'); set(E.sub, navDenied ? 'The app can’t see the boat.' : '');
     E.msg.hidden = true; tiles(ND_TILES.map(() => ['—', ''])); set(E.more, ''); return; }
   const T = L.latLng(navTo.lat, navTo.lon), from = navFix.ll, nm = nmBetween(from, T), brg = bearing(from, T), r = Math.PI / 180;
   const moving = navFix.sog != null && navFix.sog > 2, spd = moving ? navFix.sog : S.speed, hrs = nm / spd;
@@ -5549,7 +5570,7 @@ function navDash(msg) {
   const dep = navDepthFt(from), tt = todayTemp(), wt = tt ? tt(from.lat, from.lng) : null, cd = C ? curDesc(curAt(from.lat, from.lng, 'now')) : null;
   E.steer.className = `nd-steer ${nm < .1 || rel == null ? 'idle' : Math.abs(rel) < 5 ? 'ok' : Math.abs(rel) < 30 ? 'near' : 'off'}`;
   if (rel != null) { E.rot += ((rel - E.rot + 540) % 360) - 180; E.arrow.style.transform = `rotate(${Math.round(E.rot)}deg)`; }   // the short way round, never a spin through 360
-  set(E.big, nm < .1 ? '🎯 You’re there' : rel == null ? `Steer ${brg3(brg)}°` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
+  set(E.big, nm < .1 ? 'You’re there' : rel == null ? `Steer ${brg3(brg)}°` : Math.abs(rel) < 5 ? 'On course' : `${Math.abs(Math.round(rel))}° ${rel > 0 ? 'right' : 'left'}`);
   set(E.sub, nm < .1 || rel != null ? '' : moving ? 'waiting for your course' : 'get moving to see left or right');
   const [tv, tu] = nm < .1 ? ['Here', ''] : hmTile(hrs), eta = nm < .1 ? null : fmtClock.format(new Date(Date.now() + hrs * 3600e3));
   tiles([[moving && navFix.cog != null ? `${brg3(navFix.cog)}°` : '—', moving ? 'your course' : 'not moving'],
@@ -5598,11 +5619,11 @@ function dayUI() {
   } else if (sat) {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
-    $('#dayPlay').textContent = playT ? '⏸' : '▶'; $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
+    setIc($('#dayPlay'), playT ? '⏸' : '▶'); $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
     $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ' (newest)' : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
   } else {
     const u = upNow(), upS = !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
-    $('#tbNote').textContent = `${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}Satellites${st.fromSharp ? ` (sharpest ${lab(st.fromSharp)})` : ''} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; near the buoys it’s usually within ${(+st.loo).toFixed(1)}°F, less sure offshore` : ''}.`;
+    setIc($('#tbNote'), `${upS ? `💨 Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}Satellites${st.fromSharp ? ` (sharpest ${lab(st.fromSharp)})` : ''} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; near the buoys it’s usually within ${(+st.loo).toFixed(1)}°F, less sure offshore` : ''}.`);
     tbBaja = bajaView();   // (the map's moveend asks again, so the line follows the map across the border)
     if (tbBaja) $('#tbNote').textContent = `Baja: ${bajaSrc()} for ${lab(BT.day)}, a day behind, with no buoys down here to check it${BT.tie ? '; near the border it’s eased to meet the chart' : ''}.`;
     $('#tbNote').classList.toggle('upw', upS && !bajaView());
@@ -5610,7 +5631,7 @@ function dayUI() {
   const hd = headsList(), warn = hd.length > 0 && !chl;   // something is older than it should be: say that first, in full
   if (chl || sat || warn) $('#tbNote').classList.remove('upw');
   $('#tbNote').classList.toggle('warn', warn);
-  if (warn) $('#tbNote').textContent = `⚠️ ${hd[0]}${hd.length > 1 ? ` (${hd.length - 1} more in Plan)` : ''}`;
+  if (warn) setIc($('#tbNote'), `⚠️ ${hd[0]}${hd.length > 1 ? ` (${hd.length - 1} more in Plan)` : ''}`);
   foldUI();
 }
 $('#ovPick').onclick = e => { const b = e.target.closest('button[data-ov]'); if (b) setOv(b.dataset.ov); };
@@ -5653,7 +5674,7 @@ function openSpotForm(ll, how, name = '', type = 'pin') {
   $$('#sfType button').forEach(b => b.classList.toggle('on', b.dataset.t === spotType));
   $('#spotForm').hidden = false;
 }
-$('#sfType').innerHTML = Object.entries(TYPES).map(([k, v]) => `<button type="button" data-t="${k}">${v[0]}<small>${esc(v[1].split(' ')[0])}</small></button>`).join('');
+$('#sfType').innerHTML = Object.entries(TYPES).map(([k, v]) => `<button type="button" data-t="${k}">${emo(v[0])}<small>${esc(v[1].split(' ')[0])}</small></button>`).join('');
 $('#sfType').onclick = e => { const b = e.target.closest('button[data-t]'); if (!b) return; spotType = b.dataset.t; $$('#sfType button').forEach(x => x.classList.toggle('on', x === b)); };
 $('#sfBot').innerHTML = Object.entries(BTAGS).map(([k, v]) => `<button type="button" data-b="${k}" aria-pressed="false">${v}</button>`).join('');
 $('#sfBot').onclick = e => { const b = e.target.closest('button[data-b]'); if (!b) return; b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on'));
@@ -5791,7 +5812,7 @@ function asCount() {
   const r = parseSpots($('#asText').value), n = r.spots.length;
   $('#asFound').textContent = n ? `Found ${n} spot${n === 1 ? '' : 's'}${r.bad.length ? `; ${r.bad.length} line${r.bad.length === 1 ? '' : 's'} didn’t look like a position in this area` : ''}.` : r.bad.length ? 'No positions recognized yet. Try 32 45.123 N 117 22.456 W.' : '';
   const doubt = x => { const c = asRead.get(asKey(x)); return c != null && c < 60; };
-  $('#asList').innerHTML = r.spots.slice(0, 80).map((x, i) => `<li data-i="${i}"${doubt(x) ? ' class="doubt"' : ''}><b>${esc(x.name || `Spot ${i + 1}`)}</b><small>${esc(gps(L.latLng(x.lat, x.lon)))}${doubt(x) ? ' · ⚠ hard to read: check it' : ''}</small></li>`).join('') + (n > 80 ? `<li class="more">and ${n - 80} more</li>` : '');
+  $('#asList').innerHTML = r.spots.slice(0, 80).map((x, i) => `<li data-i="${i}"${doubt(x) ? ' class="doubt"' : ''}><b>${esc(x.name || `Spot ${i + 1}`)}</b><small>${esc(gps(L.latLng(x.lat, x.lon)))}${doubt(x) ? ' · <i class="ic ic-alert" aria-hidden="true"></i> hard to read: check it' : ''}</small></li>`).join('') + (n > 80 ? `<li class="more">and ${n - 80} more</li>` : '');
   $('#asCheck').hidden = !(n && r.spots.some(x => asRead.has(asKey(x)))); $('#addSpots').classList.toggle('has', n > 0);   // with spots found the card shrinks so the map and its pins show above it
   // numbered pins where they'd land, and the map moved to show them above this card
   asL.clearLayers(); if (!$('#addSpots').hidden && n) {
@@ -5896,9 +5917,9 @@ $('#mineShare').onclick = () => {   // every spot in one link: make it a deliber
   if (b.dataset.armed !== '1') {
     b.dataset.armed = '1'; b.textContent = marks.length > 1 ? `Tap again to share all ${marks.length} spots` : 'Tap again to share your spot';
     toast(`Anyone you send the link to will see ${marks.length > 1 ? `all ${marks.length} spots` : 'this spot'}. To share just one, tap it on the map or in the list and use its Share button.`, 6000);
-    clearTimeout(b.armT); b.armT = setTimeout(() => { b.dataset.armed = ''; b.textContent = '📤 Share all my spots'; }, 6000); return;
+    clearTimeout(b.armT); b.armT = setTimeout(() => { b.dataset.armed = ''; setIc(b, '📤 Share all my spots'); }, 6000); return;
   }
-  clearTimeout(b.armT); b.dataset.armed = ''; b.textContent = '📤 Share all my spots'; shareSpots(marks, 'My spots');
+  clearTimeout(b.armT); b.dataset.armed = ''; setIc(b, '📤 Share all my spots'); shareSpots(marks, 'My spots');
 };
 function checkShared() {
   const m = /^#spots=([\w-]+)$/.exec(location.hash); if (!m) return;
@@ -5909,7 +5930,7 @@ function checkShared() {
   if (!list.length) { toast('That spot link was empty or damaged.'); return; }
   pendingShare = list; homeHook('show', 'map');   // (Home: the map, where the card and the spots show)
   $('#siTitle').textContent = `${list.length} spot${list.length === 1 ? '' : 's'} shared with you`;
-  $('#siList').innerHTML = list.slice(0, 8).map(x => `<li>${(TYPES[x.type] || TYPES.pin)[0]} ${esc(x.name || 'Spot')}<small>${esc(gps(L.latLng(x.lat, x.lon)))}</small></li>`).join('') + (list.length > 8 ? `<li>…and ${list.length - 8} more</li>` : '');
+  $('#siList').innerHTML = list.slice(0, 8).map(x => `<li>${emo((TYPES[x.type] || TYPES.pin)[0])} ${esc(x.name || 'Spot')}<small>${esc(gps(L.latLng(x.lat, x.lon)))}</small></li>`).join('') + (list.length > 8 ? `<li>…and ${list.length - 8} more</li>` : '');
   $('#siIos').hidden = NATIVE || !(navigator.standalone === false && /iPhone|iPad/.test(navigator.userAgent));
   $('#shareIn').hidden = false;
   fitTo(list.map(x => [x.lat, x.lon]));
@@ -6157,7 +6178,7 @@ function takeMe(el, ask = 'Add your name so the group knows who posted.') {
 }
 function crewJoinCard(c) {
   crewPending = c;
-  crewCard(`${cwHead(`👥 Join “${esc(c.n)}”?`)}<p>A private code group: its members share spots and hot bites. ${PRIV}</p>${meField()}
+  crewCard(`${cwHead(`<i class="ic ic-groups" aria-hidden="true"></i> Join “${esc(c.n)}”?`)}<p>A private code group: its members share spots and hot bites. ${PRIV}</p>${meField()}
     <div class="row"><button type="button" class="btn big" id="cwJoin">Join the group</button><button type="button" class="btn ghost" data-cx>Not now</button></div>`, el => {
     el.querySelector('#cwJoin').onclick = async () => {
       if (!takeMe(el)) return;
@@ -6192,25 +6213,25 @@ function checkCrewLink(e) {
   homeHook('show', 'groups'); crewAsk(c);
 }
 function crewPostHtml(c, p) {
-  return `<li data-p="${esc(p.id)}"><span class="cwi">${p.t === 'bite' ? '🔥' : '📍'}</span><div class="cwt"><b>${esc(crewTitle(p))}</b> <small>${esc(p.by)} · ${crewAgo(p.ts)}</small>
+  return `<li data-p="${esc(p.id)}"><span class="cwi">${p.t === 'bite' ? '<i class="ic ic-hotbite" aria-hidden="true"></i>' : '<i class="ic ic-mark" aria-hidden="true"></i>'}</span><div class="cwt"><b>${esc(crewTitle(p))}</b> <small>${esc(p.by)} · ${crewAgo(p.ts)}</small>
     ${p.note ? `<p>${esc(p.note)}</p>` : ''}<div class="cwb">${p.la != null ? '<button type="button" class="btn ghost" data-show>Show</button>' : ''}${p.t === 'spot' && p.la != null ? '<button type="button" class="btn ghost" data-save>Save to my spots</button>' : ''}${crewMine(p.id) || (crewLeads(c) && !c.pr) ? '<button type="button" class="btn ghost" data-del>Delete</button>' : ''}</div></div></li>`;
 }
 function crewMemHtml(c, ms) {   // everyone in the group; the leader gets Make leader and Remove beside the others
-  const L = crewLeads(c), take = c.mid ? ' <button type="button" class="btn ghost" data-claim>👑 Lead it</button>' : '';
+  const L = crewLeads(c), take = c.mid ? ' <button type="button" class="btn ghost" data-claim><i class="ic ic-crown" aria-hidden="true"></i> Lead it</button>' : '';
   return (!ms.some(m => m.lead) ? `<li class="cwnone">Nobody leads this group yet.${take}</li>` : ms.leadAway && !L ? `<li class="cwnone">Its leader hasn’t opened the group in two weeks, so someone else can take over.${take}</li>` : '')
-    + ms.map(m => `<li data-m="${esc(m.mid)}"><span class="cwmn"><b>${esc(m.n)}</b>${m.me ? ' (you)' : ''}${m.lead ? ' · 👑 leader' : ''} <small>joined ${crewAgo(m.ts)}</small></span>
-      ${L && !m.me ? '<span class="cwmb"><button type="button" class="btn ghost" data-handoff>👑 Make leader</button><button type="button" class="btn ghost cwrm" data-rm>Remove</button></span>' : ''}</li>`).join('');
+    + ms.map(m => `<li data-m="${esc(m.mid)}"><span class="cwmn"><b>${esc(m.n)}</b>${m.me ? ' (you)' : ''}${m.lead ? ' · <i class="ic ic-crown" aria-hidden="true"></i> leader' : ''} <small>joined ${crewAgo(m.ts)}</small></span>
+      ${L && !m.me ? '<span class="cwmb"><button type="button" class="btn ghost" data-handoff><i class="ic ic-crown" aria-hidden="true"></i> Make leader</button><button type="button" class="btn ghost cwrm" data-rm>Remove</button></span>' : ''}</li>`).join('');
 }
 function crewOpen(id, refresh = true) {
   const c = crews.find(x => x.i === id); if (!c) return;
   if (c.pr) { if (CFG.friends) friendsCall('open', id, refresh); return; }   // v0.30: a friend has their own card (friends.js), never the group card
   crewView = id; const ps = crewPosts(id);
   const cn = chatNew(c);
-  crewCard(`${cwHead(`👥 ${esc(c.n)}`)}${NATIVE ? '<p class="fine">💬 The group chat is on the Saltwater Dashboard website for now; it comes to the iPhone app with Report and Block.</p>' : `<div class="row"><button type="button" class="btn big cwchat" id="cwChat">💬 Chat${cn ? ` <em class="cwnew">${cn} new</em>` : ''}</button></div>`}<p class="cwlead"${crewLeads(c) ? '' : ' hidden'}>👑 You lead this group: you can remove people and delete any post or message.</p>
-    <ul class="cwlist">${ps.length ? ps.map(p => crewPostHtml(c, p)).join('') : `<li class="cwnone">No posts yet. Tap the map and use 👥 ${TELL} to post a hot bite or a spot.</li>`}</ul>
+  crewCard(`${cwHead(`<i class="ic ic-groups" aria-hidden="true"></i> ${esc(c.n)}`)}${NATIVE ? '<p class="fine"><i class="ic ic-chat" aria-hidden="true"></i> The group chat is on the Saltwater Dashboard website for now; it comes to the iPhone app with Report and Block.</p>' : `<div class="row"><button type="button" class="btn big cwchat" id="cwChat"><i class="ic ic-chat" aria-hidden="true"></i> Chat${cn ? ` <em class="cwnew">${cn} new</em>` : ''}</button></div>`}<p class="cwlead"${crewLeads(c) ? '' : ' hidden'}><i class="ic ic-crown" aria-hidden="true"></i> You lead this group: you can remove people and delete any post or message.</p>
+    <ul class="cwlist">${ps.length ? ps.map(p => crewPostHtml(c, p)).join('') : `<li class="cwnone">No posts yet. Tap the map and use <i class="ic ic-groups" aria-hidden="true"></i> ${TELL} to post a hot bite or a spot.</li>`}</ul>
     <p class="fine">${ps.length} post${ps.length === 1 ? '' : 's'} in the last 30 days. ${PRIV}</p>
-    <details class="cwmem" id="cwMem"><summary>👥 Members<span id="cwMemN"></span></summary><ul class="cwmlist" id="cwMemList"><li class="cwnone">${crewApi() ? 'Loading…' : 'Not available.'}</li></ul></details>
-    <div class="row"><button type="button" class="btn" id="cwInv">📨 Invite someone</button><button type="button" class="btn ghost" id="cwRe">↻ Refresh</button><button type="button" class="btn ghost" id="cwLeave">Leave</button></div>
+    <details class="cwmem" id="cwMem"><summary><i class="ic ic-groups" aria-hidden="true"></i> Members<span id="cwMemN"></span></summary><ul class="cwmlist" id="cwMemList"><li class="cwnone">${crewApi() ? 'Loading…' : 'Not available.'}</li></ul></details>
+    <div class="row"><button type="button" class="btn" id="cwInv"><i class="ic ic-mail" aria-hidden="true"></i> Invite someone</button><button type="button" class="btn ghost" id="cwRe">↻ Refresh</button><button type="button" class="btn ghost" id="cwLeave">Leave</button></div>
     <details class="cwlink"><summary>Invite link</summary><input class="txt" readonly id="cwLink" value="${esc(crewLink(c))}" aria-label="Invite link"></details>`, el => {
     el.querySelector('#cwInv').onclick = () => crewInvite(c);
     if (el.querySelector('#cwChat')) el.querySelector('#cwChat').onclick = () => crewChatOpen(id);
@@ -6274,7 +6295,7 @@ async function leaveRetry() {   // leaves sent with no signal: tried again until
   store.set('crewLeaving', left);
 }
 function crewNewCard() {
-  crewCard(`${cwHead('👥 New code group')}<p>A private group for your fishing buddies to share spots and hot bites. ${PRIV}</p>
+  crewCard(`${cwHead('<i class="ic ic-groups" aria-hidden="true"></i> New code group')}<p>A private group for your fishing buddies to share spots and hot bites. ${PRIV}</p>
     <label class="lf">Group name <input class="txt" id="cwName" maxlength="40" placeholder="like Dana Point boys"></label>${friendsCall('pickHtml') || ''}${meField()}
     <div class="row"><button type="button" class="btn big" id="cwMake">Make it and invite</button></div>`, el => {
     friendsCall('pickWire', el);   // v0.30: Add friends, a checklist of your friends; each one picked gets the invite inside your chat with them
@@ -6291,9 +6312,9 @@ function crewTellCard(ll) {
   const to0 = targets();   // v0.30: friends first, then groups
   if (!to0.length) { crewNewCard(); return; }
   let last = store.get('crewLast', []).filter(i => to0.some(c => c.i === i)); if (!last.length) last = [to0[0].i];   // the groups that got your last post
-  crewCard(`${cwHead(`👥 ${TELL}`)}<p class="fine">${esc(gps(ll))}</p>
-    ${to0.length > 1 ? `<p class="lf">Send to</p><div class="chips" id="cwWhich" role="group" aria-label="Send to">${to0.map(c => `<button type="button" data-g="${esc(c.i)}" aria-pressed="${last.includes(c.i)}"${last.includes(c.i) ? ' class="on"' : ''}>${esc(crewLabel(c))}</button>`).join('')}</div>` : `<p><b>${esc(crewLabel(to0[0]))}</b></p>`}
-    <div class="chips" id="cwKind" role="group" aria-label="What to send"><button type="button" data-k="bite" class="on">🔥 Hot bite here</button><button type="button" data-k="spot">📍 A spot</button></div>
+  crewCard(`${cwHead(`<i class="ic ic-groups" aria-hidden="true"></i> ${TELL}`)}<p class="fine">${esc(gps(ll))}</p>
+    ${to0.length > 1 ? `<p class="lf">Send to</p><div class="chips" id="cwWhich" role="group" aria-label="Send to">${to0.map(c => `<button type="button" data-g="${esc(c.i)}" aria-pressed="${last.includes(c.i)}"${last.includes(c.i) ? ' class="on"' : ''}>${emo(esc(crewLabel(c)))}</button>`).join('')}</div>` : `<p><b>${emo(esc(crewLabel(to0[0])))}</b></p>`}
+    <div class="chips" id="cwKind" role="group" aria-label="What to send"><button type="button" data-k="bite" class="on"><i class="ic ic-hotbite" aria-hidden="true"></i> Hot bite here</button><button type="button" data-k="spot"><i class="ic ic-mark" aria-hidden="true"></i> A spot</button></div>
     <label class="lf" data-k="bite">Fish <select id="cwSp">${SPECIES.map(s => `<option>${esc(s)}</option>`).join('')}</select></label>
     <label class="lf" data-k="bite">How many (optional) <input class="txt" id="cwN" type="number" min="0" max="999" inputmode="numeric"></label>
     <label class="lf" data-k="spot" hidden>Spot name <input class="txt" id="cwSpot" maxlength="60" placeholder="like Kelp edge"></label>
@@ -6333,14 +6354,14 @@ function renderCrews() {
   const seen = store.get('crewSeen', {}), mark = (!$('#p-groups').hidden && grpMark) || seen, isNew = (c, p) => p.ts > (mark[c.i] || 0) && !crewMine(p.id);   // while the tab stays open, what was new when it opened stays marked
   $('#crewList').innerHTML = grps().map(c => { const ps = crewPosts(c.i), nw = ps.filter(p => isNew(c, p)).length, cn = chatNew(c);
     const lm = NATIVE ? null : crewChat(c.i).reduce((a, m) => (!a || m.ts > a.ts ? m : a), null);   // v0.29: the newest message, and a Chat button that opens the chat directly
-    const last = lm ? `<small class="cwlast">💬 ${crewAgo(lm.ts)} · ${esc(lm.by)}: ${esc(lm.x)}</small>` : '';   // (when first: a long message is cut at the end)
-    const chatBtn = NATIVE || c.gone ? '' : `<button type="button" class="btn ghost cwgo" data-chat="${esc(c.i)}" aria-label="Chat with ${esc(c.n)}">💬 Chat</button>`;
-    return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>${crewLeads(c) ? '👑' : '👥'} <b>${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}${cn ? ` <em class="cwnew">💬 ${cn}</em>` : ''}</span><small>${c.gone ? `⚠️ The server doesn’t know this phone here. Kept until ${fmtWkd.format(new Date(c.gone + GONE_DAYS * 864e5))}.` : ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small>${last}</button>${chatBtn}</li>`; }).join('')
+    const last = lm ? `<small class="cwlast"><i class="ic ic-chat" aria-hidden="true"></i> ${crewAgo(lm.ts)} · ${esc(lm.by)}: ${esc(lm.x)}</small>` : '';   // (when first: a long message is cut at the end)
+    const chatBtn = NATIVE || c.gone ? '' : `<button type="button" class="btn ghost cwgo" data-chat="${esc(c.i)}" aria-label="Chat with ${esc(c.n)}"><i class="ic ic-chat" aria-hidden="true"></i> Chat</button>`;
+    return `<li><button type="button" class="cwrow" data-crew="${esc(c.i)}"><span>${crewLeads(c) ? '<i class="ic ic-crown" aria-hidden="true"></i>' : '<i class="ic ic-groups" aria-hidden="true"></i>'} <b>${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}${cn ? ` <em class="cwnew"><i class="ic ic-chat" aria-hidden="true"></i> ${cn}</em>` : ''}</span><small>${c.gone ? `<i class="ic ic-alert" aria-hidden="true"></i> The server doesn’t know this phone here. Kept until ${fmtWkd.format(new Date(c.gone + GONE_DAYS * 864e5))}.` : ps.length ? `${ps.length} post${ps.length === 1 ? '' : 's'}, newest ${crewAgo(ps[0].ts)}` : 'no posts yet'}</small>${last}</button>${chatBtn}</li>`; }).join('')
     || '<li class="cwnone">No code groups yet. Make one and send the invite link to your fishing buddies.</li>';
   // every group's newest posts in one list, so being in several is as easy as being in one
   const feed = grps().flatMap(c => crewPosts(c.i).map(p => [c, p])).sort((a, b) => b[1].ts - a[1].ts).slice(0, 12);
   $('#grpFeedBox').hidden = !feed.length;
-  $('#grpFeed').innerHTML = feed.map(([c, p]) => `<li data-g="${esc(c.i)}" data-p="${esc(p.id)}"><span class="cwi">${p.t === 'bite' ? '🔥' : '📍'}</span><div class="cwt"><b>${esc(crewTitle(p))}</b>${isNew(c, p) ? ' <em class="cwnew">new</em>' : ''} <small>${esc(p.by)} · <button type="button" data-open>${esc(c.n)}</button> · ${crewAgo(p.ts)}</small>
+  $('#grpFeed').innerHTML = feed.map(([c, p]) => `<li data-g="${esc(c.i)}" data-p="${esc(p.id)}"><span class="cwi">${p.t === 'bite' ? '<i class="ic ic-hotbite" aria-hidden="true"></i>' : '<i class="ic ic-mark" aria-hidden="true"></i>'}</span><div class="cwt"><b>${esc(crewTitle(p))}</b>${isNew(c, p) ? ' <em class="cwnew">new</em>' : ''} <small>${esc(p.by)} · <button type="button" data-open>${esc(c.n)}</button> · ${crewAgo(p.ts)}</small>
     ${p.note ? `<p>${esc(p.note)}</p>` : ''}<div class="cwb">${p.la != null ? '<button type="button" class="btn ghost" data-show>Show</button>' : ''}${p.t === 'spot' && p.la != null ? '<button type="button" class="btn ghost" data-save>Save to my spots</button>' : ''}</div></div></li>`).join('');
   const looking = !$('#p-groups').hidden && sheetEl.dataset.state !== 'closed';   // on screen right now: what's new has been seen (its marks stay until the next look)
   if (looking) { const now = Date.now(); for (const c of crewsOn()) seen[c.i] = now; store.set('crewSeen', seen); }
@@ -6359,7 +6380,7 @@ $$('[data-grp]').forEach(b => b.onclick = () => { tab('groups'); sheet(true); })
 $('#crewList').onclick = e => { const ch = e.target.closest('[data-chat]'); if (ch) { crewChatOpen(ch.dataset.chat); return; }
   const b = e.target.closest('[data-crew]'); if (!b) return; const seen = store.get('crewSeen', {}); seen[b.dataset.crew] = Date.now(); store.set('crewSeen', seen); crewOpen(b.dataset.crew); };
 $('#crewNew').onclick = () => crewNewCard();
-{ const t = $('#grpTell'); if (t) t.textContent = `👥 ${TELL}`; }   // v0.30: its name with Friends on
+{ const t = $('#grpTell'); if (t) setIc(t, `👥 ${TELL}`); }   // v0.30: its name with Friends on
 $('#crewPasteGo').onclick = () => {
   const v = $('#crewPaste').value;
   if (/#friend=/.test(v)) {   // v0.30: a friend link pasted (how it gets into the Home Screen app or the iPhone app from a message)
@@ -6502,8 +6523,8 @@ function drawLive() {
 function liveListHtml(withSelf) {   // who's sharing, with distance and bearing from you (from your harbor when the phone has no fix yet)
   const port = SP.ports[S.port], fix = lastFix && Date.now() - lastFix.t < 5 * 60e3, me = fix ? lastFix.ll : port ? L.latLng(port.lat, port.lon) : null, all = liveAll();
   const rows = all.map(([c, x], i) => { const ll = L.latLng(x.la, x.lo);
-    return `<li data-li="${i}"><b>📡 ${esc(x.n)}</b><small>${esc(c.pr ? 'Friend' : c.n)} · ${esc(crewAgo(x.ts))}${me ? ` · ${nmBetween(me, ll).toFixed(1)} nm at ${brg3(bearing(me, ll))}°T${fix ? '' : ` from ${esc(port.n)}`}` : ''}</small><button type="button" class="btn ghost" data-show>Show</button></li>`; });
-  if (withSelf && liveOn()) rows.unshift(`<li><b>📡 You</b><small>to ${esc(liveGroups().map(c => c.n).join(', '))} until ${esc(fmtClock.format(liveShare.until))}</small></li>`);
+    return `<li data-li="${i}"><b><i class="ic ic-live" aria-hidden="true"></i> ${esc(x.n)}</b><small>${esc(c.pr ? 'Friend' : c.n)} · ${esc(crewAgo(x.ts))}${me ? ` · ${nmBetween(me, ll).toFixed(1)} nm at ${brg3(bearing(me, ll))}°T${fix ? '' : ` from ${esc(port.n)}`}` : ''}</small><button type="button" class="btn ghost" data-show>Show</button></li>`; });
+  if (withSelf && liveOn()) rows.unshift(`<li><b><i class="ic ic-live" aria-hidden="true"></i> You</b><small>to ${esc(liveGroups().map(c => c.n).join(', '))} until ${esc(fmtClock.format(liveShare.until))}</small></li>`);
   return rows.join('');
 }
 function liveShow(i) { const x = liveAll()[i]; if (!x) return; $('#crewCard').hidden = true; crewView = null; sheet(false); map.setView([x[1].la, x[1].lo], Math.max(map.getZoom(), 12)); showReadout(L.latLng(x[1].la, x[1].lo), liveSpot(x[0], x[1])); }
@@ -6512,7 +6533,7 @@ function liveUI() {   // the 📡 button (out while you share, or while a buddy 
   const can = !!crewApi() && targets().length > 0, on = liveOn(), n = liveAll().length;
   b.hidden = !can; b.classList.toggle('live', on); b.classList.toggle('buddies', !on && n > 0); b.querySelector('em').textContent = n ? String(n) : '';
   b.setAttribute('aria-label', on ? `Sharing your location with ${liveGroups().map(c => c.n).join(', ')}. Tap to see it or stop.` : n ? `${n} from your ${CFG.friends ? 'friends and groups' : 'groups'} sharing where they are. Tap to see them.` : `Share my location with my ${CFG.friends ? 'friends or groups' : 'group'}`);
-  $('#liveRow').hidden = !can; const ps = on ? livePaused() : []; $('#liveOpen').textContent = on ? `📡 Sharing until ${fmtClock.format(liveShare.until)}${ps.length ? ` · Paused for ${ps.map(c => c.n).join(', ')}: can’t reach them right now` : ''} · Stop or change` : '📡 Share my location';
+  $('#liveRow').hidden = !can; const ps = on ? livePaused() : []; setIc($('#liveOpen'), on ? `📡 Sharing until ${fmtClock.format(liveShare.until)}${ps.length ? ` · Paused for ${ps.map(c => c.n).join(', ')}: can’t reach them right now` : ''} · Stop or change` : '📡 Share my location');
   $('#grpLiveBox').hidden = !n && !on; $('#grpLive').innerHTML = liveListHtml(true);
 }
 function liveCard(ask = true, only = null) {   // ask: also check every group for anyone sharing (you're looking), and redraw when that's back. only: a friend's card's button picks just them (v0.30)
@@ -6522,15 +6543,15 @@ function liveCard(ask = true, only = null) {   // ask: also check every group fo
   const on = liveOn(), n = liveAll().length, list = `<h3>Live now</h3>${n ? `<ul class="livelist" id="lvList">${liveListHtml(false)}</ul>` : `<p class="fine">Nobody else in your ${CFG.friends ? 'friends and groups' : 'groups'} is sharing right now.</p>`}`;
   let pick = (only ? [only] : (liveShare && liveShare.to) || store.get('crewLast', [])).filter(i => to0.some(c => c.i === i)); if (!pick.length) pick = [to0[0].i];
   const html = on
-    ? `${cwHead('📡 Sharing your location')}<p>With <b>${esc(liveGroups().map(c => c.n).join(', '))}</b> until <b>${esc(fmtClock.format(liveShare.until))}</b> (${esc(fmtHM((liveShare.until - Date.now()) / 36e5))} left).${liveSent ? ` Last sent ${esc(crewAgo(liveSent))}.` : ' Waiting for GPS…'}</p>
-      ${liveDenied ? `<p class="mxrow">📍 Location is off for this app, so nothing is being sent. ${locBtn('live')}</p>` : ''}
+    ? `${cwHead('<i class="ic ic-live" aria-hidden="true"></i> Sharing your location')}<p>With <b>${esc(liveGroups().map(c => c.n).join(', '))}</b> until <b>${esc(fmtClock.format(liveShare.until))}</b> (${esc(fmtHM((liveShare.until - Date.now()) / 36e5))} left).${liveSent ? ` Last sent ${esc(crewAgo(liveSent))}.` : ' Waiting for GPS…'}</p>
+      ${liveDenied ? `<p class="mxrow"><i class="ic ic-mark" aria-hidden="true"></i> Location is off for this app, so nothing is being sent. ${locBtn('live')}</p>` : ''}
       <div class="row"><button type="button" class="btn big" id="lvStop">Stop sharing</button></div>
       <p class="fine">Sent only while this app is open on your screen. It’s scrambled on your phone like a post, and the server keeps only your newest position, in memory, for 20 minutes.</p>${list}`
-    : `${cwHead('📡 Share my location')}<p>Your buddies see your boat on their map, with your name and the way you’re heading, while this app is open on your screen.</p>
-      ${to0.length > 1 ? `<p class="lf">Share with</p><div class="chips" id="lvWhich" role="group" aria-label="Share with">${to0.map(c => `<button type="button" data-g="${esc(c.i)}" aria-pressed="${pick.includes(c.i)}"${pick.includes(c.i) ? ' class="on"' : ''}>${esc(crewLabel(c))}</button>`).join('')}</div>` : `<p>With <b>${esc(crewLabel(to0[0]))}</b></p>`}
+    : `${cwHead('<i class="ic ic-live" aria-hidden="true"></i> Share my location')}<p>Your buddies see your boat on their map, with your name and the way you’re heading, while this app is open on your screen.</p>
+      ${to0.length > 1 ? `<p class="lf">Share with</p><div class="chips" id="lvWhich" role="group" aria-label="Share with">${to0.map(c => `<button type="button" data-g="${esc(c.i)}" aria-pressed="${pick.includes(c.i)}"${pick.includes(c.i) ? ' class="on"' : ''}>${emo(esc(crewLabel(c)))}</button>`).join('')}</div>` : `<p>With <b>${emo(esc(crewLabel(to0[0])))}</b></p>`}
       <p class="lf">For</p><div class="chips" id="lvFor" role="group" aria-label="For how long"><button type="button" data-h="1" aria-pressed="false">1 hour</button><button type="button" data-h="4" class="on" aria-pressed="true">4 hours</button><button type="button" data-h="12" aria-pressed="false">All day (12 h)</button></div>${meField()}
       <div class="row"><button type="button" class="btn big" id="lvGo">Start sharing</button></div>
-      <p class="fine">Only ${CFG.friends ? 'the friends and groups you pick see' : 'phones in the groups you pick see'} it. It’s scrambled on your phone before it leaves, like a post, and the server keeps only your newest position, in memory, for 20 minutes. It stops by itself when the time’s up; 📡 on the map stops it sooner.</p>${list}`;
+      <p class="fine">Only ${CFG.friends ? 'the friends and groups you pick see' : 'phones in the groups you pick see'} it. It’s scrambled on your phone before it leaves, like a post, and the server keeps only your newest position, in memory, for 20 minutes. It stops by itself when the time’s up; <i class="ic ic-live" aria-hidden="true"></i> on the map stops it sooner.</p>${list}`;
   crewCard(html, el => {
     const which = el.querySelector('#lvWhich'), fr = el.querySelector('#lvFor');
     if (which) which.onclick = e => { const b = e.target.closest('button[data-g]'); if (!b) return; const v = !b.classList.contains('on'); b.classList.toggle('on', v); b.setAttribute('aria-pressed', v); };
@@ -6645,15 +6666,15 @@ let chatView = null, chatTimer = null;
 const chatOn = () => !!chatView && !$('#crewCard').hidden && $('#crewCard').dataset.kind === 'chat';
 function chatLi(c, m, keptIds, now) {
   const mine = crewMine(m.id), going = chatGoing(m, now);
-  const inv = m.g ? `<p>📨 ${mine ? 'You invited them to' : 'An invite to'} the code group “${esc(m.g.n)}”</p>${mine ? '' : crews.some(x => x.i === m.g.i) ? '<p class="fine">✓ You’re in it</p>' : '<div class="cwb"><button type="button" class="btn" data-gjoin>Join</button></div>'}` : '';   // v0.30
+  const inv = m.g ? `<p><i class="ic ic-mail" aria-hidden="true"></i> ${mine ? 'You invited them to' : 'An invite to'} the code group “${esc(m.g.n)}”</p>${mine ? '' : crews.some(x => x.i === m.g.i) ? '<p class="fine">✓ You’re in it</p>' : '<div class="cwb"><button type="button" class="btn" data-gjoin>Join</button></div>'}` : '';   // v0.30
   return `<li data-c="${esc(m.id)}" class="${mine ? 'me' : ''}${going ? ' going' : ''}"><div class="chm"><b>${esc(mine ? 'You' : chatName(c, m))}</b> <small>${esc(chatWhen(m.ts - chatSkew))}</small></div>${inv || `<p>${esc(m.x)}</p>`}
-    <div class="chb">${going ? `<span class="chgo">⏳ goes ${esc(chatDay(chatEnd(m)))}</span>` : ''}${keptIds.has(m.id) ? '<span class="chkd">📌 Kept</span>' : '<button type="button" class="linkbtn" data-keep>📌 Keep</button>'}${mine || (crewLeads(c) && !c.pr) ? '<button type="button" class="linkbtn" data-cdel>Delete</button>' : ''}</div></li>`;
+    <div class="chb">${going ? `<span class="chgo"><i class="ic ic-hourglass" aria-hidden="true"></i> goes ${esc(chatDay(chatEnd(m)))}</span>` : ''}${keptIds.has(m.id) ? '<span class="chkd"><i class="ic ic-keep" aria-hidden="true"></i> Kept</span>' : '<button type="button" class="linkbtn" data-keep><i class="ic ic-keep" aria-hidden="true"></i> Keep</button>'}${mine || (crewLeads(c) && !c.pr) ? '<button type="button" class="linkbtn" data-cdel>Delete</button>' : ''}</div></li>`;
 }
 function chatPaint(c) {   // the messages and the kept ones; the box you type in is left alone
   const el = $('#crewCard'); if (!chatOn() || chatView !== c.i) return;
   const now = srvNow(), list = crewChat(c.i).filter(m => chatEnd(m) > now), kept = crewKept(c.i), keptIds = new Set(kept.map(k => k.id)), going = list.filter(m => chatGoing(m, now)).length;
   const box = el.querySelector('#chList'), atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-  el.querySelector('#chGoing').innerHTML = going ? `⏳ <b>${going} message${going === 1 ? '' : 's'}</b> ${going === 1 ? 'goes' : 'go'} in the next 2 days. Tap 📌 Keep on any you want to save.` : '';
+  el.querySelector('#chGoing').innerHTML = going ? `<i class="ic ic-hourglass" aria-hidden="true"></i> <b>${going} message${going === 1 ? '' : 's'}</b> ${going === 1 ? 'goes' : 'go'} in the next 2 days. Tap <i class="ic ic-keep" aria-hidden="true"></i> Keep on any you want to save.` : '';
   el.querySelector('#chGoing').hidden = !going;
   box.innerHTML = list.length ? list.map(m => chatLi(c, m, keptIds, now)).join('') : `<li class="cwnone">No messages yet. ${c.pr ? `Say hi to ${esc(c.n || 'your friend')}.` : 'Say something to the group.'}</li>`;
   const kb = el.querySelector('#chKept'); kb.hidden = !kept.length;
@@ -6665,10 +6686,10 @@ function crewChatOpen(id) {
   const c = crews.find(x => x.i === id); if (!c || (c.pr && !CFG.friends)) return;
   crewView = null; chatView = id; chatSeenNow(id);
   const ended = c.pr && c.gone;   // v0.30: a friendship that ended: its saved chat, to read, until it's cleared
-  crewCard(`<div class="lf-head chhead"><button type="button" class="linkbtn chback" id="chBack" aria-label="${c.pr ? 'Back to your friend' : 'Back to the group'}">‹ ${c.pr ? 'Friend' : 'Group'}</button><strong>💬 ${esc(c.n || 'Friend')}</strong><button class="x" type="button" data-cx aria-label="Close">×</button></div>
-    <p class="fine chnote">Messages are deleted after 14 days. ⏳ marks the ones with 2 days left; 📌 Keep saves a copy on this phone. Scrambled on your phone before they leave it, like posts.</p>
+  crewCard(`<div class="lf-head chhead"><button type="button" class="linkbtn chback" id="chBack" aria-label="${c.pr ? 'Back to your friend' : 'Back to the group'}">‹ ${c.pr ? 'Friend' : 'Group'}</button><strong><i class="ic ic-chat" aria-hidden="true"></i> ${esc(c.n || 'Friend')}</strong><button class="x" type="button" data-cx aria-label="Close">×</button></div>
+    <p class="fine chnote">Messages are deleted after 14 days. <i class="ic ic-hourglass" aria-hidden="true"></i> marks the ones with 2 days left; <i class="ic ic-keep" aria-hidden="true"></i> Keep saves a copy on this phone. Scrambled on your phone before they leave it, like posts.</p>
     <p class="chgoing" id="chGoing" hidden></p><ul class="chlist" id="chList"></ul>
-    <details class="chkept" id="chKept" hidden><summary>📌 Kept on this phone<span id="chKeptN"></span></summary><ul class="chlist" id="chKeptList"></ul></details>
+    <details class="chkept" id="chKept" hidden><summary><i class="ic ic-keep" aria-hidden="true"></i> Kept on this phone<span id="chKeptN"></span></summary><ul class="chlist" id="chKeptList"></ul></details>
     <div id="chPush"></div>${ended ? `<p class="chsend chended">${esc(friendsCall('endedNote', c) || 'No longer friends.')}</p>` : `${meField()}
     <div class="chsend"><input class="txt" id="chText" maxlength="${CHAT_LEN}" enterkeyhint="send" autocomplete="off" placeholder="Message ${esc(c.n)}" aria-label="Message"><button type="button" class="btn" id="chGo">Send</button></div>`}`, el => {
     el.querySelector('#chBack').onclick = () => { chatStop(); crewOpen(id); };
@@ -6722,7 +6743,7 @@ async function chatTick() {   // while a chat is open on screen: every 15 s whil
 const pushCan = () => !NATIVE && !!crewApi() && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const iosTab = () => !NATIVE && IOS && !HOME_APP && !('PushManager' in window);   // Safari: notifications only from the Home Screen app
 const iosOld = () => !NATIVE && IOS && HOME_APP && !('PushManager' in window);    // a Home Screen app on iOS before 16.4
-const IOS_STEPS = 'On an iPhone, notifications come only from the Home Screen copy of Saltwater Dashboard, which starts empty. 1) Here in Safari: ⚙️ › <b>Back up everything</b>. 2) Tap Share › <b>Add to Home Screen</b>. 3) Open Saltwater Dashboard from that icon: ⚙️ › <b>Restore a backup</b>, then turn on notifications there (iOS 16.4 or later).';
+const IOS_STEPS = 'On an iPhone, notifications come only from the Home Screen copy of Saltwater Dashboard, which starts empty. 1) Here in Safari: <i class="ic ic-settings" aria-hidden="true"></i> › <b>Back up everything</b>. 2) Tap Share › <b>Add to Home Screen</b>. 3) Open Saltwater Dashboard from that icon: <i class="ic ic-settings" aria-hidden="true"></i> › <b>Restore a backup</b>, then turn on notifications there (iOS 16.4 or later).';
 const pushIsOn = () => pushCan() && store.get('pushOn', false) === true && Notification.permission === 'granted';
 const b64Url = s => String(s || '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const subOut = s => { const j = s.toJSON(); return { endpoint: j.endpoint, p: b64Url(j.keys && j.keys.p256dh), a: b64Url(j.keys && j.keys.auth) }; };
@@ -6809,11 +6830,11 @@ async function pushCheck() {   // with each check of the groups: still allowed, 
 }
 function pushRowHtml(c) {
   if (!crewApi()) return '';
-  if (!pushCan()) return iosOld() ? '<p class="fine chpush">🔔 Notifications need iOS 16.4 or later: update this iPhone.</p>' : iosTab() ? `<p class="fine chpush">🔔 ${IOS_STEPS}</p>` : '';
+  if (!pushCan()) return iosOld() ? '<p class="fine chpush"><i class="ic ic-alerts" aria-hidden="true"></i> Notifications need iOS 16.4 or later: update this iPhone.</p>' : iosTab() ? `<p class="fine chpush"><i class="ic ic-alerts" aria-hidden="true"></i> ${IOS_STEPS}</p>` : '';
   if (!pushIsOn()) { pushPrep().catch(() => {}); const lost = store.get('pushLost', false);
-    return `<div class="row chpush"><button type="button" class="btn ghost" data-push="on">${lost ? '🔕 Notifications stopped · Turn back on' : '🔔 Turn on notifications'}</button></div><p class="fine">A buzz for new messages and hot bites from your ${c.pr ? 'friends and groups' : 'groups'}, even with Saltwater Dashboard closed.</p>`; }
+    return `<div class="row chpush"><button type="button" class="btn ghost" data-push="on">${lost ? '<i class="ic ic-mute" aria-hidden="true"></i> Notifications stopped · Turn back on' : '<i class="ic ic-alerts" aria-hidden="true"></i> Turn on notifications'}</button></div><p class="fine">A buzz for new messages and hot bites from your ${c.pr ? 'friends and groups' : 'groups'}, even with Saltwater Dashboard closed.</p>`; }
   const muted = !!store.get('pushMute', {})[c.i];
-  return `<div class="row chpush"><button type="button" class="btn ghost" data-push="${muted ? 'unmute' : 'mute'}">${muted ? '🔕 Muted on this phone · Unmute' : `🔔 Notifications on · Mute this ${c.pr ? 'friend' : 'group'}`}</button></div>`;
+  return `<div class="row chpush"><button type="button" class="btn ghost" data-push="${muted ? 'unmute' : 'mute'}">${muted ? '<i class="ic ic-mute" aria-hidden="true"></i> Muted on this phone · Unmute' : `<i class="ic ic-alerts" aria-hidden="true"></i> Notifications on · Mute this ${c.pr ? 'friend' : 'group'}`}</button></div>`;
 }
 function setPushUI() {   // Settings › Code groups
   const b = $('#setPush'), n = $('#setPushNote'), w = $('#setPushWords'); if (!b) return;
@@ -6821,10 +6842,10 @@ function setPushUI() {   // Settings › Code groups
   $('#setPushWordsRow').hidden = !pushIsOn();
   if (!pushCan()) { b.hidden = true; n.innerHTML = iosOld() ? 'Notifications need iOS 16.4 or later: update this iPhone, then turn them on here.' : iosTab() ? IOS_STEPS : NATIVE ? 'Notifications come with a later version of the iPhone app.' : 'This browser can’t show notifications.'; return; }
   b.hidden = false; b.disabled = false; const on = pushIsOn(), lost = !on && store.get('pushLost', false); if (!on) pushPrep().catch(() => {});
-  b.textContent = on ? '🔕 Turn off' : lost ? '🔔 Turn back on' : '🔔 Turn on'; b.dataset.on = on ? '1' : '';
+  setIc(b, on ? '🔕 Turn off' : lost ? '🔔 Turn back on' : '🔔 Turn on'); b.dataset.on = on ? '1' : '';
   n.innerHTML = on ? 'On: a buzz for new messages and hot bites from your groups, even with Saltwater Dashboard closed. Mute a group in its chat.'
     : lost ? 'Notifications stopped on this phone (the phone or browser dropped them). Tap to turn them back on.'
-    : !crews.length && HOME_APP ? 'Bring your groups and spots from Safari first: in Safari, ⚙️ › <b>Back up everything</b>; then here, ⚙️ › <b>Restore a backup</b>. Then turn notifications on.'
+    : !crews.length && HOME_APP ? 'Bring your groups and spots from Safari first: in Safari, <i class="ic ic-settings" aria-hidden="true"></i> › <b>Back up everything</b>; then here, <i class="ic ic-settings" aria-hidden="true"></i> › <b>Restore a backup</b>. Then turn notifications on.'
     : 'A buzz for new messages and hot bites from your groups, even with Saltwater Dashboard closed.';
 }
 $('#setPushWords').onclick = () => { store.set('pushWords', store.get('pushWords', true) === false); pushBook(); setPushUI(); toast(store.get('pushWords', true) !== false ? 'Notifications show who wrote and what.' : 'Notifications say only “New message” and the group: the words stay in the app.', 5000); };
@@ -7040,8 +7061,8 @@ function accHtml(A, loading) {
     ['🌊', 'Seas', s, `within ${tol.seas} ft a day ahead, at the buoys`, wait(1.5)]];
   if (loading) out.push('<p class="fine">Loading the accuracy log…</p>');
   else if (!A) out.push(`<p class="fine">${navigator.onLine === false ? 'You’re offline, and this phone has no saved copy of the accuracy log yet.' : 'The accuracy log isn’t available right now. Try again in a little while.'}</p>`);
-  else if (A.built && Date.now() - Date.parse(A.built) > 2 * 864e5) out.push(`<p class="fine">⚠️ These scores are from ${accDay(A.built)}: the log hasn’t updated since.</p>`);
-  out.push(`<div class="accg">${tiles.map(([ic, name, p, what, none]) => `<div class="accr"><div class="accp">${p == null ? '—' : Math.round(p) + '%'}</div><div><div class="accn">${ic} ${name}</div><div class="accs">${p == null ? none : what}</div></div></div>`).join('')}</div>`);
+  else if (A.built && Date.now() - Date.parse(A.built) > 2 * 864e5) out.push(`<p class="fine"><i class="ic ic-alert" aria-hidden="true"></i> These scores are from ${accDay(A.built)}: the log hasn’t updated since.</p>`);
+  out.push(`<div class="accg">${tiles.map(([ic, name, p, what, none]) => `<div class="accr"><div class="accp">${p == null ? '—' : Math.round(p) + '%'}</div><div><div class="accn">${emo(ic)} ${name}</div><div class="accs">${p == null ? none : what}</div></div></div>`).join('')}</div>`);
   out.push(`<p class="fine">Saltwater Dashboard checks itself every 3 hours against the buoys and the radar${A && A.since ? `: ${days >= 29 ? 'these are the last 30 days' : `these are the checks since ${accDay(A.since)}`}` : ''}. Nothing about you is in it.</p>`);
   return out.join('');
 }

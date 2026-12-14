@@ -20,6 +20,7 @@
 window.sfcFriendsStart = A => {
   'use strict';
   const { $, esc, store, NATIVE, toast, copy, b64u, unb64u, cleanStr, CREW_ID, CREW_KEY, fmtWkd } = A;
+  const emo = h => (window.sfcIc ? window.sfcIc.emo(h) : h);   // a message's emoji as the app's icons (app.js)
   const MAX = 100, ENDED_DAYS = 14, DAY = 864e5;
   const NOSIG = 'Adding a friend needs a signal. Try again when you have one.', NOTREADY = 'Friends isn’t ready yet. Try again in a few minutes.';
   const SLOW = 'Couldn’t reach the server. Try again in a moment.';   // the health check got no answer within 8 s (a weak signal)
@@ -64,21 +65,21 @@ window.sfcFriendsStart = A => {
   const ended = c => fmtWkd.format(new Date(c.gone + ENDED_DAYS * DAY));
   const lastOf = c => A.crewChat(c.i).reduce((a, m) => (!a || m.ts > a.ts ? m : a), null);
   function rowHtml(c, mark) {
-    if (c.gone && waiting(c)) return `<li data-f="${esc(c.i)}" class="frow gone"><div class="frmain"><b>⏳ A friend link of yours</b><small>It expired or was cancelled, so nobody can use it now.</small></div><button type="button" class="btn ghost" data-fclear>Clear</button></li>`;
-    if (waiting(c)) return `<li data-f="${esc(c.i)}" class="frow wait"><div class="frmain"><b>⏳ Waiting for your friend</b><small>Link made ${esc(A.crewAgo(c.at))}. One link adds one friend; it stops working after 14 days.</small>
+    if (c.gone && waiting(c)) return `<li data-f="${esc(c.i)}" class="frow gone"><div class="frmain"><b><i class="ic ic-hourglass" aria-hidden="true"></i> A friend link of yours</b><small>It expired or was cancelled, so nobody can use it now.</small></div><button type="button" class="btn ghost" data-fclear>Clear</button></li>`;
+    if (waiting(c)) return `<li data-f="${esc(c.i)}" class="frow wait"><div class="frmain"><b><i class="ic ic-hourglass" aria-hidden="true"></i> Waiting for your friend</b><small>Link made ${esc(A.crewAgo(c.at))}. One link adds one friend; it stops working after 14 days.</small>
       <span class="frbtns"><button type="button" class="btn" data-fagain>Send the link again</button><button type="button" class="btn ghost" data-fcancel>Cancel</button></span></div></li>`;
-    if (c.gone) return `<li data-f="${esc(c.i)}" class="frow gone"><div class="frmain"><span>👤 <b class="frname">${esc(c.n)}</b> · No longer friends</span><small>Your saved chat stays on this phone until ${esc(ended(c))}.</small>
-      <span class="frbtns">${NATIVE ? '' : '<button type="button" class="btn ghost" data-fchat>💬 Saved chat</button>'}<button type="button" class="btn ghost" data-fclear>Clear</button></span></div></li>`;
-    if (checking(c)) return `<li data-f="${esc(c.i)}" class="frow check"><div class="frmain"><span>👤 <b class="frname">${esc(c.n)}</b> accepted your link.</span><b>Is this who you sent it to?</b>
+    if (c.gone) return `<li data-f="${esc(c.i)}" class="frow gone"><div class="frmain"><span><i class="ic ic-user" aria-hidden="true"></i> <b class="frname">${esc(c.n)}</b> · No longer friends</span><small>Your saved chat stays on this phone until ${esc(ended(c))}.</small>
+      <span class="frbtns">${NATIVE ? '' : '<button type="button" class="btn ghost" data-fchat><i class="ic ic-chat" aria-hidden="true"></i> Saved chat</button>'}<button type="button" class="btn ghost" data-fclear>Clear</button></span></div></li>`;
+    if (checking(c)) return `<li data-f="${esc(c.i)}" class="frow check"><div class="frmain"><span><i class="ic ic-user" aria-hidden="true"></i> <b class="frname">${esc(c.n)}</b> accepted your link.</span><b>Is this who you sent it to?</b>
       <small>The name is whatever they typed. Until you tap Keep, they don’t get your spots, bites or location; ${NATIVE ? 'chat isn’t in this app, so ask them another way, with a text or a call, before you tap Keep' : 'chat is open so you can ask who it is'}.</small>
-      <span class="frbtns"><button type="button" class="btn" data-fkeep>Keep</button><button type="button" class="btn ghost frrm" data-fdrop>Remove</button>${NATIVE ? '' : '<button type="button" class="btn ghost" data-fchat>💬 Chat</button>'}</span></div></li>`;
+      <span class="frbtns"><button type="button" class="btn" data-fkeep>Keep</button><button type="button" class="btn ghost frrm" data-fdrop>Remove</button>${NATIVE ? '' : '<button type="button" class="btn ghost" data-fchat><i class="ic ic-chat" aria-hidden="true"></i> Chat</button>'}</span></div></li>`;
     const ps = A.crewPosts(c.i), nw = ps.filter(p => p.ts > (mark[c.i] || 0) && !A.crewMine(p.id)).length, cn = A.chatNew(c), inv = invites(c);
     const lm = NATIVE ? null : lastOf(c);   // the newest message, how long ago first (so a long one is cut at its end)
-    const last = lm ? `<small class="cwlast">💬 ${esc(A.crewAgo(lm.ts))} · ${esc(lm.by)}: ${esc(lm.g ? `📨 invite to “${lm.g.n}”` : lm.x)}</small>` : '';
-    return `<li data-f="${esc(c.i)}" class="frow"><button type="button" class="cwrow" data-fopen aria-label="${esc(c.n)}, your friend"><span>👤 <b class="frname">${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}${cn ? ` <em class="cwnew">💬 ${cn}</em>` : ''}</span>
-      ${c.ls ? `<small class="frlost">⚠️ Can’t reach ${esc(c.n)} right now. If that lasts ${A.GONE_DAYS} days, it’s taken as ended.</small>` : ''}<small>${ps.length ? `${ps.length} spot${ps.length === 1 ? '' : 's'} or hot bite${ps.length === 1 ? '' : 's'}, newest ${esc(A.crewAgo(ps[0].ts))}` : `Friends since ${esc(A.crewAgo(c.at))}`}</small>${last}</button>
-      ${NATIVE ? '' : `<button type="button" class="btn ghost cwgo" data-fchat aria-label="Chat with ${esc(c.n)}">💬 Chat</button>`}
-      ${inv.map(m => `<div class="frinv" data-m="${esc(m.id)}"><span>📨 ${esc(c.n)} invited you to <b>“${esc(m.g.n)}”</b></span><button type="button" class="btn" data-fjoin>Join</button></div>`).join('')}</li>`;
+    const last = lm ? `<small class="cwlast"><i class="ic ic-chat" aria-hidden="true"></i> ${esc(A.crewAgo(lm.ts))} · ${esc(lm.by)}: ${emo(esc(lm.g ? `📨 invite to “${lm.g.n}”` : lm.x))}</small>` : '';
+    return `<li data-f="${esc(c.i)}" class="frow"><button type="button" class="cwrow" data-fopen aria-label="${esc(c.n)}, your friend"><span><i class="ic ic-user" aria-hidden="true"></i> <b class="frname">${esc(c.n)}</b>${nw ? ` <em class="cwnew">${nw} new</em>` : ''}${cn ? ` <em class="cwnew"><i class="ic ic-chat" aria-hidden="true"></i> ${cn}</em>` : ''}</span>
+      ${c.ls ? `<small class="frlost"><i class="ic ic-alert" aria-hidden="true"></i> Can’t reach ${esc(c.n)} right now. If that lasts ${A.GONE_DAYS} days, it’s taken as ended.</small>` : ''}<small>${ps.length ? `${ps.length} spot${ps.length === 1 ? '' : 's'} or hot bite${ps.length === 1 ? '' : 's'}, newest ${esc(A.crewAgo(ps[0].ts))}` : `Friends since ${esc(A.crewAgo(c.at))}`}</small>${last}</button>
+      ${NATIVE ? '' : `<button type="button" class="btn ghost cwgo" data-fchat aria-label="Chat with ${esc(c.n)}"><i class="ic ic-chat" aria-hidden="true"></i> Chat</button>`}
+      ${inv.map(m => `<div class="frinv" data-m="${esc(m.id)}"><span><i class="ic ic-mail" aria-hidden="true"></i> ${esc(c.n)} invited you to <b>“${esc(m.g.n)}”</b></span><button type="button" class="btn" data-fjoin>Join</button></div>`).join('')}</li>`;
   }
   const rank = c => (checking(c) ? 0 : c.gone ? 3 : waiting(c) ? 2 : 1);
   function render(mark = store.get('crewSeen', {})) {
@@ -104,7 +105,7 @@ window.sfcFriendsStart = A => {
   function addCard() {
     if (pals().length >= MAX) { toast(`${MAX} friends is the most. Remove one to add another.`, 4500); return; }
     A.crewView = null;   // (so a check of the groups doesn't put another card over this one)
-    A.crewCard(`${A.cwHead('🤝 Add a friend')}<p>Send a fishing buddy your friend link. Once they tap Accept, you can chat${NATIVE ? ' (on the website)' : ''}, send each other spots and hot bites, and share where you are, just the two of you.</p>
+    A.crewCard(`${A.cwHead('<i class="ic ic-friends" aria-hidden="true"></i> Add a friend')}<p>Send a fishing buddy your friend link. Once they tap Accept, you can chat${NATIVE ? ' (on the website)' : ''}, send each other spots and hot bites, and share where you are, just the two of you.</p>
       <p class="fine">${PRIV} One link adds one friend.</p>${A.meField('Your name (your friend sees it)')}
       <div class="row"><button type="button" class="btn big" id="frMake">Make my friend link</button></div>`, el => {
       el.querySelector('#frMake').onclick = async e => {
@@ -135,11 +136,11 @@ window.sfcFriendsStart = A => {
   function ask(d) {
     const dbl = pals().some(c => !c.gone && c.n && c.n.toLowerCase() === d.f.toLowerCase()); A.crewView = null;
     const safari = !!A.iosTab();   // an iPhone's browser tab (Safari, Chrome…): its storage isn't the Home Screen app's or the App Store app's, and the link works once
-    A.crewCard(`${A.cwHead('🤝 Friend request')}<p class="frask"><b>${esc(d.f)}</b> wants to be friends on Saltwater Dashboard</p>
+    A.crewCard(`${A.cwHead('<i class="ic ic-friends" aria-hidden="true"></i> Friend request')}<p class="frask"><b>${esc(d.f)}</b> wants to be friends on Saltwater Dashboard</p>
       <p>Friends can chat${NATIVE ? ' (on the website)' : ''}, send each other spots and hot bites, and share where they are, just the two of you. ${PRIV}</p>
-      ${dbl ? `<p class="frwarn">⚠️ You already have a friend called ${esc(d.f)}. Is this someone else, or a new phone of theirs? Accept only if you know who sent it.</p>` : ''}
+      ${dbl ? `<p class="frwarn"><i class="ic ic-alert" aria-hidden="true"></i> You already have a friend called ${esc(d.f)}. Is this someone else, or a new phone of theirs? Accept only if you know who sent it.</p>` : ''}
       ${A.meField('Your name (your friend sees it)')}
-      ${safari ? `<p class="frwarn">📱 This link works once, and it opened in this browser. If you use Saltwater Dashboard from your Home Screen or the App Store app, accept it there instead: copy the link, open the app, go to Groups and paste it into <b>Join a group</b>.</p>
+      ${safari ? `<p class="frwarn"><i class="ic ic-phone" aria-hidden="true"></i> This link works once, and it opened in this browser. If you use Saltwater Dashboard from your Home Screen or the App Store app, accept it there instead: copy the link, open the app, go to Groups and paste it into <b>Join a group</b>.</p>
       <div class="row"><button type="button" class="btn big" id="frCopy">Copy link for the app</button></div>
       <div class="row"><button type="button" class="btn" id="frAccept">${dbl ? 'Accept here in this browser anyway' : 'Accept here in this browser'}</button><button type="button" class="btn ghost" id="frNo">No thanks</button></div>`
       : `<div class="row"><button type="button" class="btn big" id="frAccept">${dbl ? 'Accept anyway' : 'Accept'}</button><button type="button" class="btn ghost" id="frNo">No thanks</button></div>`}`, el => {
@@ -188,7 +189,7 @@ window.sfcFriendsStart = A => {
     const c = find(id); if (!c) return;
     A.crewView = id; const seen = store.get('crewSeen', {}); seen[id] = Date.now(); store.set('crewSeen', seen);
     if (waiting(c) && !c.gone) {
-      A.crewCard(`${A.cwHead('⏳ Waiting for your friend')}<p>Your friend link is ready. When your friend opens it and taps Accept, they show here by name.</p>
+      A.crewCard(`${A.cwHead('<i class="ic ic-hourglass" aria-hidden="true"></i> Waiting for your friend')}<p>Your friend link is ready. When your friend opens it and taps Accept, they show here by name.</p>
         <p class="fine">If the share menu didn’t open, tap Send the link again. One link adds one friend; it stops working after 14 days.</p>
         <div class="row"><button type="button" class="btn big" id="frAgain">Send the link again</button><button type="button" class="btn ghost" id="frCancel">Cancel</button></div>`, el => {
         el.querySelector('#frAgain').onclick = () => share(c);
@@ -197,15 +198,15 @@ window.sfcFriendsStart = A => {
       return;
     }
     const ps = A.crewPosts(id), cn = A.chatNew(c), inv = c.gone ? [] : invites(c), nm = esc(nameOf(c));
-    A.crewCard(`${A.cwHead(`👤 ${esc(c.n || 'Friend')}`)}
+    A.crewCard(`${A.cwHead(`<i class="ic ic-user" aria-hidden="true"></i> ${esc(c.n || 'Friend')}`)}
       ${c.gone ? `<p class="frended">No longer friends. ${NATIVE ? '' : 'Your saved chat stays on this phone until ' + esc(ended(c)) + '.'}</p>` : ''}
-      ${NATIVE ? (c.gone ? '' : '<p class="fine">💬 Chat with friends is on the Saltwater Dashboard website for now; it comes to the iPhone app with Report and Block.</p>')
-        : `<div class="row"><button type="button" class="btn big cwchat" id="frChat">💬 ${c.gone ? 'Saved chat' : 'Chat'}${cn ? ` <em class="cwnew">${cn} new</em>` : ''}</button></div>`}
-      ${inv.length ? `<h3 class="frh">📨 Group invites</h3><ul class="cwlist">${inv.map(m => `<li data-m="${esc(m.id)}"><span class="cwi">📨</span><div class="cwt"><b>${esc(m.g.n)}</b> <small>${nm} invited you · ${esc(A.crewAgo(m.ts))}</small>
+      ${NATIVE ? (c.gone ? '' : '<p class="fine"><i class="ic ic-chat" aria-hidden="true"></i> Chat with friends is on the Saltwater Dashboard website for now; it comes to the iPhone app with Report and Block.</p>')
+        : `<div class="row"><button type="button" class="btn big cwchat" id="frChat"><i class="ic ic-chat" aria-hidden="true"></i> ${c.gone ? 'Saved chat' : 'Chat'}${cn ? ` <em class="cwnew">${cn} new</em>` : ''}</button></div>`}
+      ${inv.length ? `<h3 class="frh"><i class="ic ic-mail" aria-hidden="true"></i> Group invites</h3><ul class="cwlist">${inv.map(m => `<li data-m="${esc(m.id)}"><span class="cwi"><i class="ic ic-mail" aria-hidden="true"></i></span><div class="cwt"><b>${esc(m.g.n)}</b> <small>${nm} invited you · ${esc(A.crewAgo(m.ts))}</small>
         <p>A code group. You join only if you tap Join.</p><div class="cwb"><button type="button" class="btn" data-fjoin>Join</button><button type="button" class="btn ghost" data-fskip>No thanks</button></div></div></li>`).join('')}</ul>` : ''}
       <h3 class="frh">Spots and hot bites</h3>
-      <ul class="cwlist" id="frPosts">${ps.length ? ps.map(p => A.crewPostHtml(c, p)).join('') : `<li class="cwnone">Nothing yet. Tap the water, then 👥 Tell friends or groups to send ${nm} a spot or a hot bite.</li>`}</ul>
-      ${c.gone || checking(c) ? '' : '<div class="row"><button type="button" class="btn" id="frLive">📡 Share my location</button></div>'}
+      <ul class="cwlist" id="frPosts">${ps.length ? ps.map(p => A.crewPostHtml(c, p)).join('') : `<li class="cwnone">Nothing yet. Tap the water, then <i class="ic ic-groups" aria-hidden="true"></i> Tell friends or groups to send ${nm} a spot or a hot bite.</li>`}</ul>
+      ${c.gone || checking(c) ? '' : '<div class="row"><button type="button" class="btn" id="frLive"><i class="ic ic-live" aria-hidden="true"></i> Share my location</button></div>'}
       <p class="fine">${PRIV}</p>
       <div class="row">${c.gone ? '<button type="button" class="btn ghost" id="frClear">Clear from this phone</button>' : '<button type="button" class="btn ghost frrm" id="frRemove">Remove friend</button>'}</div>`, el => {
       const q = s => el.querySelector(s);

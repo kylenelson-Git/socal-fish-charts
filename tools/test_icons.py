@@ -78,10 +78,12 @@ EMOJI_LEFT = """(([sel, re, allow]) => { const R = new RegExp(re, 'u'), out = []
   return out; })"""
 # a button's icon: the element, its mask, its color against the button's own text color and fill, and the button's size and name
 BTN = """(([sel, re]) => { const b = document.querySelector(sel); if (!b) return null; const R = new RegExp(re, 'u'); const ic = b.querySelector('.ic');
-  const cs = getComputedStyle(b), r = b.getBoundingClientRect(), ics = ic && getComputedStyle(ic);
-  let fill = null; for (let e = ic; e && e !== b.parentElement; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (e !== ic && !/rgba\\(.*, 0\\)$/.test(c) && c !== 'transparent') { fill = c; break; } }
+  const af = getComputedStyle(b, '::after'), grow = af.content !== 'none' && af.position === 'absolute' ? Math.max(0, -parseFloat(af.top) || 0) : 0;   // a button's full-size tap area (::after, inset below 0)
+  const holder = (ic || b.querySelector('svg') || b).parentElement || b;   // the icon's ink comes from what holds it (a tab's icon holder, a tile's top line, the button)
+  const cs = getComputedStyle(holder), r = b.getBoundingClientRect(), ics = ic && getComputedStyle(ic);
+  let fill = null; for (let e = ic || b.querySelector('svg'); e && e !== b.parentElement; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (e !== ic && !/rgba\\(.*, 0\\)$/.test(c) && c !== 'transparent') { fill = c; break; } }
   const text = [...b.querySelectorAll('*'), b].filter(e => !e.closest('[aria-hidden=true]') || e === b).map(e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('')).join('').trim();
-  return { cls: ic ? ic.className : null, mask: ics ? (ics.webkitMaskImage || ics.maskImage) : null, icColor: ics ? ics.backgroundColor : null, color: cs.color, fill, w: r.width, h: r.height,
+  return { cls: ic ? ic.className : null, mask: ics ? (ics.webkitMaskImage || ics.maskImage) : null, icColor: ics ? ics.backgroundColor : null, color: cs.color, fill, w: r.width + 2 * grow, h: r.height + 2 * grow,
     label: b.getAttribute('aria-label') || text, emoji: R.test(b.textContent), on: b.classList.contains('on'), iw: ic ? ic.getBoundingClientRect().width : 0, hidden: ic ? ic.getAttribute('aria-hidden') : null }; })"""
 NVPIX = """(async b64 => { const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
   const x = c.getContext('2d'); x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0, worst = null, maxR = 0;
@@ -122,7 +124,7 @@ async def main():
             if sd != "nv":
                 if x["on"] or (where == "hbar" and x["fill"]):   # a selected button: filled, with a light icon on it
                     if not x["fill"] or ratio(x["icColor"], x["fill"]) < 3: bad.append(f"selected: fill {x['fill']} icon {x['icColor']}")
-                elif where in ("modes", "home", "hbar") and x["icColor"] != INK[sd] and sel != "#btnCatch": bad.append(f"ink {x['icColor']} not the look's {INK[sd]}")
+                elif where in ("modes", "home") and x["icColor"] != INK[sd]: bad.append(f"ink {x['icColor']} not the look's {INK[sd]}")   # (the bar's idle tabs: its own quieter ink, checked above as the tab's color)
             return bad
 
         for sd, st in LOOKS.items():
