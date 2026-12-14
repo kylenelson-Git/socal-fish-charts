@@ -511,6 +511,14 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 .seenrow .chips.small { margin: 0; }
 .seenf { font-size: 14px; }
 #lfSpecies button.obs { border-style: dashed; }
+/* v0.36: the picker in groups (Recent, Pelagic, Inshore, Deepwater, Bait, Your fish); it scrolls inside the form; 44 px targets */
+#lfSpecies { max-height: min(46vh, 380px); overflow-y: auto; overscroll-behavior: contain; padding: 2px 2px 4px; display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start; }
+#lfSpecies .lfgrp { flex: 1 0 100%; }
+#lfSpecies .lfgh { font-size: 13px; font-weight: 700; letter-spacing: .02em; margin: 4px 0 4px; color: var(--ink); }
+#lfSpecies button { min-height: 44px; min-width: 44px; }
+.lfquick { display: block; width: 100%; min-height: 48px; margin: 4px 0 10px; font-size: 16px; }
+.lfquick[hidden] { display: none; }
+.lf-pos .lfat { font-weight: 600; }
 .hs { width: 20px; height: 20px; font-size: 17px; line-height: 20px; text-align: center; color: #ffd400; text-shadow: 0 0 2px #0b2239, 0 0 2px #0b2239, 0 1px 3px #0b2239; cursor: pointer; }
 .lg .hsi { background: none; border: 0; color: #ffd400; text-shadow: 0 0 2px #0b2239; font-style: normal; text-align: center; line-height: 12px; }
 

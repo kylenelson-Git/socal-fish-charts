@@ -363,7 +363,7 @@ async def main():
                     e = new[0] if len(new) == 1 else {}
                     check("one_tap_saves_exactly_the_defaults", len(new) == 1 and e.get("species") == "Calico bass" and e.get("kept") == "released" and e.get("count") == 1 and e.get("src") == "gps"
                           and abs(e.get("lat", 0) - FIXLL[0]) < 1e-4 and abs(e.get("lon", 0) - FIXLL[1]) < 1e-4 and e.get("bait") == "Plastic" and e.get("method") == "Drift" and e.get("size") is None
-                          and isinstance(e.get("cond"), dict) and e["cond"].get("live") is True and (e["cond"].get("spot") or {}).get("n") == "Gull Rock", e)
+                          and isinstance(e.get("cond"), dict) and e["cond"].get("live") is True and "sun" in e["cond"] and "moon" in e["cond"], e)
                     check("one_tap_toast_with_undo", toast["form"] and toast["undo"] and toast["t"].startswith("Logged Calico bass"), toast)
                     await pg.evaluate("document.querySelector('#toast button.undo').click()"); await pg.wait_for_timeout(1200)
                     check("one_tap_undo_removes_it", len(await pg.evaluate(READ_DB)) == 1)
@@ -416,7 +416,7 @@ async def main():
                 r = await pg2.evaluate(CELL); return c, pg2, e2, r
             c, pg2, e2, r = await wind(now=nostation, extra=fc(MS - 20 * 60000))
             check("wind_no_station_shows_forecast_labeled", r and r["val"] == "NE 11 KN" and r["sub"] == ["Forecast"], r)
-            check("wind_forecast_spoken", r and "forecast wind northeast 11 knots" in r["aria"], r and r["aria"])
+            check("wind_forecast_spoken", r and "forecast wind northeast 11 knots" in r["aria"].lower(), r and r["aria"])
             await shot(pg2, "home-wind-forecast-day", "#home"); await c.close()
             c, pg2, e2, r = await wind(now=nostation, extra=fc(MS - 20 * 60000), screen="night")
             await shot(pg2, "home-wind-forecast-night", "#home"); await c.close()
@@ -448,9 +448,19 @@ async def main():
             check("warning_leads_with_its_range", r and r["val"] == "NE 15–25 KN G35" and r["sub"][:1] == ["Gale warning"], r)
             check("warning_second_line_is_the_forecast", r and len(r["sub"]) == 2 and r["sub"][1] == "Forecast NE 11 KN", r)
             check("warning_spoken_first", r and re.search(r"gale warning, northeast winds 15 to 25 knots, gusts to 35 knots.*forecast wind northeast 11 knots", r["aria"], re.I), r and r["aria"])
-            chip = await pg2.evaluate("document.querySelector('#warnChip').innerText.trim()")
+            chip = await pg2.evaluate("document.querySelector('#warnChip').textContent.trim()")
             check("warning_chip_unchanged", chip == "Gale warning", chip)
+            LAP = """(() => { const k = [...document.querySelectorAll('#line > *')].map(e => e.getBoundingClientRect()); const bad = [];
+              for (let i = 0; i + 1 < k.length; i++) if (k[i].right > k[i + 1].left + .5) bad.push(i);
+              const line = document.querySelector('#line').getBoundingClientRect(), inner = document.querySelector('#mapTile .hinner').getBoundingClientRect();
+              const low = Math.max(...[...document.querySelectorAll('#line .hcell > *')].map(e => e.getBoundingClientRect().bottom));
+              return { bad, out: k.some(r => r.right > line.right + .5 || r.left < line.left - .5), clipped: low > inner.bottom + .5 }; })()"""
+            lap = await pg2.evaluate(LAP)
+            check("warning_cell_fits_no_overlap_390", not lap["bad"] and not lap["out"] and not lap["clipped"], lap)
             await shot(pg2, "home-wind-warning-day", "#home"); await c.close()
+            c, pg2, e2, r = await wind(port=10, now=nostation, alerts=alert("Gale Warning", ["PZZ655"]), extra=fc(MS - 20 * 60000, port=10), vp=(320, 640))
+            lap = await pg2.evaluate(LAP)
+            check("warning_cell_fits_no_overlap_320", r and r["val"] == "NE 15–25 KN G35" and not lap["bad"] and not lap["out"] and not lap["clipped"], {"lap": lap, "r": r}); await c.close()
             c, pg2, e2, r = await wind(port=10, now=nostation, alerts=alert("Gale Warning", ["PZZ655"]), extra=fc(MS - 20 * 60000, port=10), screen="night")
             await shot(pg2, "home-wind-warning-night", "#home"); await c.close()
             base = None

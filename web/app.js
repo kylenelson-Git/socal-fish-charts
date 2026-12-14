@@ -3530,6 +3530,24 @@ function harborAlert() {   // the worst warning in this harbor's waters now or w
   if (!a) return null;
   return { ...a, label: `${sentence(a.event)}${a.zones.includes(pz[0]) ? '' : ' offshore'}${a.onset > now + 60e3 ? ` from ${fmtClock.format(a.onset)}` : ''}` };
 }
+// v0.36 (Kyle, Dec 13, 11:59 AM): when a warning or advisory for the harbor's inshore zone is in effect now, Home's Wind cell leads with
+// the alert's own wind range, read word for word from its WHAT text: the direction word, the first "x to y kt" (the alert's lead, before
+// any "becoming"), and "gusts up to z kt" in the same sentence. Text without a readable range gives nothing: never a guessed number.
+const DIR_AB = { north: 'N', northeast: 'NE', east: 'E', southeast: 'SE', south: 'S', southwest: 'SW', west: 'W', northwest: 'NW' };
+const DIR_RE = 'north|south|east|west|northeast|northwest|southeast|southwest';
+function windRange(t) {
+  const m = new RegExp(`\\b(?:((?:${DIR_RE})(?:\\s+to\\s+(?:${DIR_RE}))?)\\s+)?(?:[a-z]+\\s+)?winds?\\s+(\\d{1,3})\\s+to\\s+(\\d{1,3})\\s*kt\\b`, 'i').exec(String(t || ''));
+  if (!m) return null; const lo = +m[2], hi = +m[3]; if (!(lo < hi && hi <= 150)) return null;
+  const dir = m[1] ? m[1].toLowerCase().split(/\s+to\s+/).map(w => DIR_AB[w]).join('-') : '';
+  const rest = String(t).slice(m.index + m[0].length).split(/\.|\bbecoming\b/i)[0], g = /gusts?\s+(?:up\s+)?to\s+(\d{1,3})\s*kt/i.exec(rest);
+  return { dir, lo, hi, gust: g && +g[1] > hi ? +g[1] : null };
+}
+function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only from warnings read in the last 30 minutes, in effect now, for the inshore zone
+  const now = Date.now(), pz = portZones()[0]; if (!pz || !alertsAt || now - alertsAt > 30 * 60e3) return null;
+  const list = ALERTS.filter(a => a.zones.includes(pz) && a.onset <= now && a.ends > now && /Warning|Advisory/i.test(a.event)).sort((x, y) => y.rank - x.rank || x.onset - y.onset);
+  for (const a of list) { const r = windRange(a.what); if (r) return { event: sentence(a.event), ...r }; }
+  return null;
+}
 // ---------- honest freshness: how old the chart is, and the data build's "Heads up" lines (pipeline/heads.py) ----------
 // D.asof is when the chart's data is from (older than D.built when a feed fell back to its last good copy); D.heads are plain
 // sentences about feeds that are older than they should be or that NOAA has stopped listing. Past 24 hours the header says so.
@@ -4384,7 +4402,17 @@ if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedu
 }
 const SPECIES = ['Yellowtail', 'Calico bass', 'Sand bass', 'Spotted bay bass', 'White seabass', 'Halibut', 'Sheephead', 'Rockfish', 'Vermilion rockfish', 'Bocaccio', 'Lingcod',
   'Sculpin', 'Whitefish', 'Triggerfish', 'Bonito', 'Barracuda', 'Black sea bass', 'Bonefish', 'Striped bass',
-  'Bluefin tuna', 'Yellowfin tuna', 'Skipjack', 'Albacore', 'Dorado', 'Striped marlin', 'Swordfish', 'Opah', 'Wahoo', 'Chinook salmon', 'Coho salmon', 'Lobster'];
+  'Bluefin tuna', 'Yellowfin tuna', 'Skipjack', 'Albacore', 'Dorado', 'Striped marlin', 'Swordfish', 'Opah', 'Wahoo', 'Chinook salmon', 'Coho salmon', 'Lobster',
+  'Sardine', 'Mackerel', 'Squid', 'Leopard shark', 'Thresher shark', 'Mako shark'];   // (v0.36: bait and the sharks, for Log a catch's groups)
+// v0.36: Log a catch's fish picker, in Kyle's four groups (Dec 13, 11:59 AM; the fish in each, 11:18 PM). Only Log a catch uses these;
+// Layers › Target species and the Trip plan keep their own groups.
+const LOG_GROUPS = [
+  ['pelagic', 'Pelagic', ['Yellowtail', 'Bluefin tuna', 'Yellowfin tuna', 'Skipjack', 'Albacore', 'Dorado', 'Wahoo', 'Bonito', 'Barracuda', 'White seabass',
+    'Chinook salmon', 'Coho salmon', 'Striped marlin', 'Swordfish', 'Opah', 'Thresher shark', 'Mako shark']],
+  ['inshore', 'Inshore', ['Calico bass', 'Sand bass', 'Spotted bay bass', 'Halibut', 'Sheephead', 'Black sea bass', 'Triggerfish', 'Striped bass', 'Bonefish', 'Leopard shark', 'Lobster']],
+  ['deepwater', 'Deepwater', ['Rockfish', 'Vermilion rockfish', 'Bocaccio', 'Lingcod', 'Sculpin', 'Whitefish']],
+  ['bait', 'Bait', ['Sardine', 'Mackerel', 'Squid']]];
+const LOG_RECENT = 5;
 // a typed fish that matches a known one (any capitalization) becomes that one, so "bonito" and "Bonito" count together in Patterns
 const canonSpecies = v => { const t = String(v || '').trim().replace(/\s+/g, ' ').slice(0, 40); if (!t) return '';
   return [...SPECIES, ...store.get('logSpecies', [])].find(s => s.toLowerCase() === t.toLowerCase()) || t.charAt(0).toUpperCase() + t.slice(1); };
@@ -4492,11 +4520,15 @@ function openForm(ll, src, entry = null) {
   form = { ll, src, entry, cond: entry ? entry.cond : null, photo: entry ? entry.photo : null, newPhoto: null, species: entry && !entry.obs ? entry.species : (last.species || 'Calico bass'),
     obs: !!(entry && entry.obs), seen: entry && entry.seen ? { ...entry.seen } : {},
     count: entry ? entry.count : 1, kept: entry ? entry.kept : (last.kept || 'kept'), unit: entry && entry.size ? entry.size.u : (last.unit || 'lb') };
-  const n = {}; for (const e of catches) if (!e.obs) n[e.species] = (n[e.species] || 0) + (e.count || 1);   // their own fish first, most-logged first
-  const extra = store.get('logSpecies', []), list = [...new Set([...SPECIES, ...extra])].map((s, i) => [s, i]).sort((a, b) => (n[b[0]] || 0) - (n[a[0]] || 0) || a[1] - b[1]).map(x => x[0]);
-  if (!list.includes(form.species)) list.push(form.species);
-  $('#lfSpecies').innerHTML = list.map(s => `<button type="button" data-s="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`).join('')
+  // v0.36: Recent (the last five different fish logged, newest first), then Kyle's groups, then "Your fish" (typed ones), Other… and No fish
+  const recent = []; for (const e of catches) if (!e.obs && e.species && !recent.includes(e.species)) { recent.push(e.species); if (recent.length >= LOG_RECENT) break; }
+  const grouped = new Set(LOG_GROUPS.flatMap(g => g[2])), yours = [...new Set(store.get('logSpecies', []))].filter(x => x && !grouped.has(x));
+  if (form.species && !grouped.has(form.species) && !yours.includes(form.species)) yours.push(form.species);   // an old catch's own name stays
+  const chip = s => `<button type="button" data-s="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`;
+  const grp = (k, h, list) => list.length ? `<div class="lfgrp" data-g="${k}" role="group" aria-label="${esc(h)}"><div class="lfgh">${esc(h)}</div><div class="chips small">${list.map(chip).join('')}</div></div>` : '';
+  $('#lfSpecies').innerHTML = grp('recent', 'Recent', recent) + LOG_GROUPS.map(([k, h, list]) => grp(k, h, list)).join('') + grp('yours', 'Your fish', yours)
     + '<button type="button" class="other" data-other="1">Other…</button><button type="button" class="obs" data-obs="1"><i class="ic ic-eye" aria-hidden="true"></i> No fish, just conditions</button>';
+  $('#lfSpecies').scrollTop = 0;
   form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true;
   $('#lfBaitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
   $('#methodList').innerHTML = [...new Set([...store.get('logMethods', []), ...METHODS])].map(b => `<option value="${esc(b)}">`).join('');
@@ -4507,9 +4539,18 @@ function openForm(ll, src, entry = null) {
   if (form.photo) DB.photo(form.photo).then(b => { if (b && form) { $('#lfThumb').src = URL.createObjectURL(b); $('#lfThumb').hidden = false; } }).catch(() => {});
   $('#lfDelete').hidden = !entry;
   formUI(); $('#logForm').hidden = false; $('#lfSave').disabled = false;
-  $('#lfPos').innerHTML = `<strong>${esc(gps(ll))}</strong> <span class="fine">${src === 'gps' ? 'your GPS position' : src === 'edit' ? 'saved position' : src === 'spot' ? 'the spot (from Spot match)' : 'center of the map (no GPS fix)'}</span>`;
+  const mine = !entry ? myMarkNear(ll) : null;
+  $('#lfPos').innerHTML = `<strong>${esc(gps(ll))}</strong> <span class="fine">${src === 'gps' ? 'your GPS position' : src === 'edit' ? 'saved position' : src === 'spot' ? 'the spot (from Spot match)' : 'center of the map (no GPS fix)'}</span>${mine ? `<br><span class="lfat">At ${esc(mine.name)}</span>` : ''}`;
+  // v0.36: one tap logs 1 of the last fish, kept or released as last time, here (Kyle, Dec 13, 11:27 AM). A new catch only, after a first
+  // one, with the log readable; any change in the form hides it (Save then saves what's on screen).
+  const q = $('#lfQuick'), one = !entry && !logFailed && !!last.species && !!form.species;
+  q.hidden = !one;
+  if (one) { form.quick = true; const k = form.kept === 'released' ? 'released' : 'kept';
+    q.textContent = `Log 1 ${spLow(form.species)}, ${k}, ${src === 'gps' ? 'here' : src === 'spot' ? 'at the spot' : 'at the map’s center'}`; }
   if (entry) renderCond(entry.cond); else refreshCond();
 }
+const myMarkNear = ll => { let b = null; for (const m of marks) { const d = nmBetween(ll, L.latLng(m.lat, m.lon)); if (d <= .25 && (!b || d < b.d)) b = { name: m.name, d }; } return b; };   // My spots only, never friends'
+const quickOff = () => { if (form && form.quick) { form.quick = false; $('#lfQuick').hidden = true; } };
 function formUI() {
   const chips = $$('#lfSpecies button[data-s]'), known = chips.some(b => b.dataset.s === form.species);
   chips.forEach(b => b.classList.toggle('on', !form.obs && b.dataset.s === form.species));
@@ -4539,6 +4580,9 @@ $('#lfSpecies').onclick = e => {
     const inp = $('#lfOther'); form.other = true; inp.hidden = false; form.species = canonSpecies(inp.value); formUI(); inp.focus(); return; }
   const b = e.target.closest('button[data-s]'); if (!b) return;
   form.other = false; $('#lfOther').hidden = true; form.species = b.dataset.s; if (NO_KEEP[form.species]) form.kept = 'released'; formUI(); };
+$('#logForm .lf-body').addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.id !== 'lfQuick') quickOff(); }, true);
+for (const ev of ['input', 'change']) $('#logForm .lf-body').addEventListener(ev, quickOff, true);
+$('#lfQuick').onclick = () => { const f = form; if (!f || !f.quick) return; f.count = 1; if (f.kept === 'both') f.kept = 'kept'; saveForm(true); };
 $('#lfOther').addEventListener('input', e => { if (!form) return; form.other = true; form.species = canonSpecies(e.target.value); formUI(); });
 for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']])
   $(id).onclick = e => { const b = e.target.closest('button[data-v]'); if (!b || !form) return; form.seen[k] = form.seen[k] === b.dataset.v ? null : b.dataset.v; formUI(); };
@@ -4562,7 +4606,8 @@ async function shrinkPhoto(file) {
   return new Promise((res, rej) => cv.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', .82));
 }
 const remember = (key, v) => { if (!v) return; const a = store.get(key, []).filter(x => x !== v); a.unshift(v); store.set(key, a.slice(0, 20)); };
-$('#lfSave').onclick = async () => {
+$('#lfSave').onclick = () => saveForm(false);
+async function saveForm(quick) {
   const f = form; if (!f) return;
   if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
   $('#lfSave').disabled = true;
@@ -4582,10 +4627,12 @@ $('#lfSave').onclick = async () => {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     $('#logForm').hidden = true; form = null; await loadCatches();
     const c = e.cond || {};
-    toast(e.obs ? `Saved your conditions report${seen ? ' · ' + seenText(seen) : ''}`
-      : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}`, 4000);
+    const msg = e.obs ? `Saved your conditions report${seen ? ' · ' + seenText(seen) : ''}`
+      : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}`;
+    if (f.entry) toast(msg, 4000);
+    else toastUndo(msg, async () => { try { await DB.del(e.id); if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
   } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; }
-};
+}
 $('#lfDelete').onclick = async () => {
   const f = form; if (!f || !f.entry) return;
   if ($('#lfDelete').dataset.armed !== '1') { $('#lfDelete').dataset.armed = '1'; $('#lfDelete').textContent = 'Tap again to delete'; setTimeout(() => { $('#lfDelete').dataset.armed = ''; $('#lfDelete').textContent = 'Delete'; }, 3000); return; }
@@ -7273,7 +7320,7 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
-    harborAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
+    harborAlert, harborWindAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, tempsDay, tempsLabel, tempsBlend, lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
@@ -7308,5 +7355,7 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
   renderCrews();
   if (window.sfcT) window.sfcT.friends = FR.test;
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
+if (window.sfcT) window.sfcT.v036 = { edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(L.latLng(e.lat, e.lon), 'edit', e); }, failLog: v => { logFailed = !!v; },
+  landTrend, landRate, windRange, windAlert: () => harborWindAlert() };
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
 })();
