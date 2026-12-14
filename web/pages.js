@@ -12,6 +12,7 @@ window.sfcPagesStart = (A, H) => {
   const ON = Object.assign({ frame: false, plan: false, trip: false, log: false }, CFG.pages || {});
   ON.trip = ON.trip && ON.plan;   // Trip plan is a tab of the Plan page
   ON.log = ON.log && ON.frame;   // the Log book page (logpage.js, v0.33.0) lives with the bottom bar
+  ON.settings = ON.settings && ON.frame;   // the Settings page (Dec 14) lives with the bottom bar too
   // v0.34.0: app.css's Night rules apply under the page only in the dark styles (see darkRules)
   const DARK = ':where(html:not([data-sd="day"]):not([data-sd="sun"]) #hpage)', DARK_ID = 'html:not([data-sd="day"]):not([data-sd="sun"]) #hpage';
   if (!ON.frame && !ON.plan) return null;
@@ -91,8 +92,9 @@ window.sfcPagesStart = (A, H) => {
   // ---------- the Plan page ----------
   let page = null, mode = null, cardsWere = null;   // mode: 'page' (the page shows), 'panel' (a part that isn't a page: the old panel), null
   let LOG = null;   // the Log book page (logpage.js): its own file, started below
-  const owns = s => (s === 'plan' && ON.plan && !!page) || (s === 'log' && !!LOG);
-  const covers = () => (!!page && !page.hidden) || !!(LOG && LOG.covers());
+  let SET = null;   // the Settings page (below): null when it's off or a mistake took it out, and then Settings is the old card
+  const owns = s => (s === 'plan' && ON.plan && !!page) || (s === 'log' && !!LOG) || (s === 'settings' && !!SET);
+  const covers = () => (!!page && !page.hidden) || !!(LOG && LOG.covers()) || !!(SET && SET.covers());
   const open = {};   // which cards are open, for this visit
   const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'dayBar', 'botBar', 'wxBar', 'routebar', 'navbar', 'anchorBar', 'cross', 'hud'];   // the map, out of reach while a page covers it
   if (ON.plan) buildPlan();
@@ -150,6 +152,96 @@ window.sfcPagesStart = (A, H) => {
   if (ON.log && typeof window.sfcLogPage === 'function') {   // a mistake starting it leaves Log book the old way; the rest of the pages go on
     try { LOG = window.sfcLogPage(A, H, { make, guard, svg, ICONS, undo, setUnder: on => setUnder(on), showBar: on => showBar(on) }) || null; }
     catch (e) { console.error('the Log book page couldn’t start', e); LOG = null; }
+  }
+  if (ON.settings) SET = buildSettings();
+
+  // ---------- the Settings page (spec: "Groups and Settings pages: the requirement", 5 to 12; Kyle Dec 14, 9:52 AM; mockup approved 11:46 AM) ----------
+  // The ship's wheel (the map's and the Plan page's), Home's Settings tile, #settings and every [data-set] button open Settings as a page in
+  // the Log book page's look: a big title with the accent mark, Back at the header's right (the old card's own close button, #setClose,
+  // moved: home.js steps back with it as before), the bottom bar with no section marked, and one card per section of the old card. The
+  // controls are the old card's own elements, moved, so every handler in app.js and home.js keeps working and saves at once; app.js's
+  // setOpen() still fills them in and its setClose() still says where to go back to (home.js, 'setClosed'). The emptied card is kept out of
+  // sight while the page is in (body.hseton). Its own switch (CFG.pages.settings, needs frame): off is the old card exactly as before. Its own
+  // undo (Bennett's rule): a mistake in here puts every part back in the old card in its order and takes only this page out; the other
+  // pages go on, and Settings opens the old way. Tests: tools/test_settings_page.py.
+  function buildSettings() {
+    const sundo = []; let gone = false;
+    function off(e) {
+      if (gone) return; gone = true;
+      if (e) console.error('the Settings page stopped; Settings opens the old way', e);
+      while (sundo.length) { const f = sundo.pop(); try { f(); } catch (e2) { console.error(e2); } }
+      if (SET && SET.off === off) SET = null;
+      if (window.sfcT) delete window.sfcT.setpage;
+    }
+    undo.push(() => off(null));   // the pages taken out: this goes too
+    const sg = f => function (...a) { if (gone || dead) return undefined; try { return f.apply(this, a); } catch (e) { off(e); return undefined; } };
+    try {
+      const card = $('#setCard'), head = card && card.querySelector('.lf-head'), x = $('#setClose');
+      if (!card || !head || !x) return null;
+      const el = document.createElement('section'); el.id = 'hset'; el.className = 'hset'; el.hidden = true; el.setAttribute('aria-labelledby', 'hsetTitle');
+      el.innerHTML = '<header class="hsethead"><h1 id="hsetTitle" tabindex="-1"><i class="hsetmark" aria-hidden="true"></i>Settings</h1></header><div class="hsetcards" id="hsetCards"></div>';
+      document.body.appendChild(el); sundo.push(() => el.remove());
+      const kids = [...card.children];   // the old card's own order, put back as it was
+      sundo.push(() => { for (const k of kids) card.appendChild(k); });
+      document.body.classList.add('hseton'); sundo.push(() => document.body.classList.remove('hseton'));
+      // Back: the old card's close button, in the header's right where Log book has Backup
+      const xWas = { cls: x.className, html: x.innerHTML, label: x.getAttribute('aria-label') };
+      el.querySelector('.hsethead').appendChild(x);
+      sundo.push(() => { head.appendChild(x); x.className = xWas.cls; x.innerHTML = xWas.html; if (xWas.label == null) x.removeAttribute('aria-label'); else x.setAttribute('aria-label', xWas.label); });
+      x.className = 'hsetbtn'; x.innerHTML = `${svg('<path d="m15 18-6-6 6-6"/>', 20)}<span>Back</span>`; x.setAttribute('aria-label', 'Back');
+      // the words on the page (spec 12): no "safe", and the section is Groups (the old card keeps its words)
+      const reword = (node, from, to) => {
+        if (!node) return;
+        const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        for (let t = w.nextNode(); t; t = w.nextNode()) if (t.nodeValue.includes(from)) { const was = t.nodeValue, tn = t; tn.nodeValue = was.replace(from, to); sundo.push(() => { tn.nodeValue = was; }); }
+      };
+      const relabel = (node, to) => { if (!node) return; const was = node.getAttribute('aria-label'); node.setAttribute('aria-label', to); sundo.push(() => { if (was == null) node.removeAttribute('aria-label'); else node.setAttribute('aria-label', was); }); };
+      const grp = $('#setGroup');
+      reword(grp && grp.querySelector('h2'), 'Code groups', 'Groups');
+      reword(grp, 'your code groups', 'your groups');
+      relabel($('#setMe'), 'Your name in groups');
+      reword($('#lCvd') && $('#lCvd').closest('label'), 'Color-blind safe colors', 'Color-blind friendly colors');
+      reword($('#setBkNote'), 'A backup is how you keep them safe and move them to a new phone.', 'A backup keeps a copy of them, and is how you move them to a new phone.');
+      // one card per section, in the old card's order: a heading starts one; Code groups (#setGroup) is a card of its own, shown only when it is
+      const cards = $('#hsetCards'), secs = []; let cur = null;
+      for (const k of kids) {
+        if (k === head) continue;
+        if (k.tagName === 'H2') { cur = { els: [k] }; secs.push(cur); continue; }
+        if (k.id === 'setGroup') { cur = { els: [k] }; secs.push(cur); continue; }
+        if (cur) cur.els.push(k); else { cur = { els: [k] }; secs.push(cur); }
+      }
+      for (const sec of secs) {
+        const c = document.createElement('div'), inner = document.createElement('div'); c.className = 'hsetcard'; c.appendChild(inner); cards.appendChild(c);
+        for (const k of sec.els) inner.appendChild(k);
+        if (sec.els[0].id === 'setGroup') c.classList.add('hsetgrp');
+      }
+      // Your data: one link to Log book's Backup (bring in, save out); only when that screen is there
+      const bkNote = $('#setBkNote');
+      if (bkNote && LOG && typeof LOG.io === 'function') {
+        const io = document.createElement('button'); io.type = 'button'; io.id = 'hsetIO'; io.className = 'btn ghost hsetlink';
+        io.innerHTML = '<i class="ic ic-import" aria-hidden="true"></i> More in Log book › Backup: import, export, share spots';
+        bkNote.after(io);
+        io.onclick = sg(() => { H.go('log'); if (H.cur === 'log' && LOG) LOG.io(); });
+      }
+      // About: the licenses and data credits (licenses.html, as the map's own credits link to)
+      const ver = $('#setVer');
+      if (ver) {
+        const row = document.createElement('div'); row.className = 'row';
+        row.innerHTML = '<a class="btn ghost" id="hsetLic" href="licenses.html" target="_blank" rel="noopener"><i class="ic ic-scroll" aria-hidden="true"></i> Licenses and data credits</a>';
+        ver.before(row);
+      }
+      // ---------- showing (pages.js's show asks, inside home.js's router) ----------
+      const show = sg(from => {
+        const was = !el.hidden;
+        if (sheetEl.dataset.state !== 'closed') setSheet('closed');
+        el.hidden = false; setUnder(true); showBar(!!bar);
+        if (!was) { el.scrollTop = 0; if (from && from !== 'settings') $('#hsetTitle').focus({ preventScroll: true }); }   // a screen reader starts at the page's title
+        return true;
+      });
+      const hide = sg(() => { if (!el.hidden) { el.hidden = true; setUnder(false); } });
+      if (window.sfcT) window.sfcT.setpage = { uninstall: () => off(new Error('test: the Settings page taken out')), get up() { return !gone && !el.hidden; } };
+      return { show, hide, covers: () => !gone && !el.hidden, el, off };
+    } catch (e) { off(e); return null; }
   }
   function toggle(k, force) {
     const c = page.querySelector(`[data-card="${k}"]`); if (!c) return;
@@ -289,6 +381,11 @@ window.sfcPagesStart = (A, H) => {
   undo.push(() => setUnder(false));
   const show = guard(function show(s, sub, from) {
     if (LOG && s !== 'log') LOG.hide();
+    if (SET && s !== 'settings') SET.hide();
+    if (s === 'settings' && SET) {   // Settings: its own page (a mistake in it takes it out, and below it is the old card again)
+      if (page) page.hidden = true;
+      if (SET && SET.show(from)) { mode = 'page'; drawFrame(); return true; }
+    }
     if (s === 'log' && LOG) { if (page) page.hidden = true; const r = LOG.show(sub, from); mode = LOG.mode(); drawFrame(); return !!r; }   // Log book: its own page
     const was = covers();
     if (!owns(s)) {   // not a page: hidden, and the bar only on Home
