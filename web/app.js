@@ -3534,7 +3534,7 @@ const portZones = () => { const port = SP.ports[S.port]; if (port && Array.isArr
   return port && port.lat > 33.39 ? ['PZZ655', 'PZZ676'] : ['PZZ740', 'PZZ745']; };
 const sentence = s => s.charAt(0) + s.slice(1).toLowerCase();
 let stormsState = '', stormsBuilt = 0;   // '' fresh · 'old': the storm file is over 12 hours old · 'none': it couldn't be read (v0.18.4)
-let ALERTS = [], stampTxt = '', alertsAt = 0, alertsTried = false;   // alertsAt: when the warnings were last fetched (v0.18.4)
+let ALERTS = [], stampTxt = '', alertsAt = 0, alertsTried = false, alertsFailed = false;   // alertsFailed: the last fetch failed (Dec 14 review: never "none" then)   // alertsAt: when the warnings were last fetched (v0.18.4)
 try { const sv = store.get('alerts'); if (sv && Array.isArray(sv.list) && Date.now() - sv.at < 24 * 36e5) { ALERTS = sv.list; alertsAt = sv.at; } } catch (e) { /* none saved */ }
 async function loadAlerts() {
   try {
@@ -3543,11 +3543,12 @@ async function loadAlerts() {
     ALERTS = (j.features || []).map(f => f.properties).filter(a => a && a.event && Date.parse(a.ends || a.expires || 0) > now)
       .map(a => ({ event: a.event, zones: ((a.geocode && a.geocode.UGC) || []).filter(z => MZ[z]), onset: Date.parse(a.onset || a.effective) || now, ends: Date.parse(a.ends || a.expires), what: what(a).slice(0, 300), rank: /Warning/.test(a.event) ? 3 : /Advisory|Watch/.test(a.event) ? 2 : 1 }))
       .filter(a => a.zones.length);
-    alertsAt = now; store.set('alerts', { at: now, list: ALERTS });
-  } catch (e) { /* offline: keep the last list, and say when it's from */ }
+    alertsAt = now; alertsFailed = false; store.set('alerts', { at: now, list: ALERTS });
+  } catch (e) { alertsFailed = true; /* offline: keep the last list, and say when it's from */ }
   alertsTried = true; renderAlerts();
 }
 const mineAlert = a => a.zones.some(z => portZones().includes(z));
+const harborLater = () => { const now = Date.now(); return ALERTS.filter(x => mineAlert(x) && x.onset >= now + 12 * 3600e3 && x.ends > now).sort((x, y) => x.onset - y.onset || y.rank - x.rank)[0] || null; };   // Dec 14 review: the next one past harborAlert's 12 hours
 function harborAlert() {   // the worst warning in this harbor's waters now or within 12 hours
   const now = Date.now(), pz = portZones();
   const a = ALERTS.filter(x => mineAlert(x) && x.onset < now + 12 * 3600e3 && x.ends > now).sort((x, y) => y.rank - x.rank || x.onset - y.onset)[0];
@@ -3603,7 +3604,7 @@ function renderAlerts() {
   // Dec 14 review (item 1): only the warnings for the home port's own two zones, each naming only those waters (the Trip plan still reads every zone it crosses)
   const now = Date.now(), pz = portZones(), list = ALERTS.filter(a => a.ends > now && mineAlert(a)).sort((a, b) => b.rank - a.rank || a.onset - b.onset);
   const when = a => a.onset > now + 60e3 ? `from ${fmtStamp.format(a.onset)} to ${fmtStamp.format(a.ends)}` : `until ${fmtStamp.format(a.ends)}`;
-  const unchecked = alertsTried && now - alertsAt > 30 * 60e3;   // v0.18.4: "no warnings" and "couldn't check" must not look the same
+  const unchecked = alertsTried && (alertsFailed || now - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
   const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>No answer from the National Weather Service. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
   const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Storm tracks ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
   $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + list.slice(0, 6).map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc(a.event)}</strong> <span class="when">${esc(when(a))}</span>
@@ -7352,7 +7353,7 @@ if (typeof window.sfcHomeStart === 'function') try {
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, tempsDay, tempsLabel, tempsBlend, lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
-    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; },
+    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; }, get alertsFailed() { return alertsFailed; }, harborLater, fmtStamp,
     // the Log book page (logpage.js, v0.33.0): the catch log read-only, and the app's own ways to log, edit, show and restore
     log: { get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, get openEntry() { return openEntry; }, on: f => logSubs.push(f),
       photo: id => DB.photo(id), condRows, tideWord, moonBucket, MOON_ICON, fmtStamp, logHere, gps: e => gps(L.latLng(e.lat, e.lon)),

@@ -487,7 +487,7 @@ window.sfcHomeStart = A => {
   function drawAlert() {
     const chip = $('#warnChip'), t = chip.querySelector('.ht'), now = Date.now();
     let hw = null, hs = null, failed = false; try { hw = harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null; } catch (e) { failed = !hw; console.error('Home: the warnings couldn’t be read', e); }
-    const unchecked = failed || (!hw && !hs && A.alertsTried && now - A.alertsAt > 30 * 60e3);   // v0.31.1: never "no warnings" when they weren't read
+    const unchecked = failed || (!hw && !hs && A.alertsTried && (A.alertsFailed || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
     chip.hidden = !(hw || hs || unchecked) || !portSet();
     if (chip.hidden) return;
     if (hw && hw.rank > 2) { chip.className = 'hchip warn'; t.textContent = hw.label; }
