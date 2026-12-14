@@ -34,7 +34,7 @@ const CFG = {
   anchorWatch: false,             // the anchor watch is built (v0.8.4) but on hold: a web page can't sound it with the phone locked. true brings it back
   // Web3Forms access key for the 💬 feedback form (free form-to-email service; the key is public by design and only
   // routes messages to the developer's inbox). Empty = Send opens the phone's share menu instead.
-  feedbackKey: '',
+  feedbackKey: '883ac9fd-db5c-41dc-8cef-9267117b4a38',   // Kyle's inbox (Dec 14 review, item 4: feedback must reach him, not "whoever sent you the app")
   // the crew server (server/, a Cloudflare Worker): private crews that share spots and hot bites, scrambled on the phone
   crewApi: 'https://scb-api.socalbight.workers.dev',
   start: { lat: 33.22, lon: -117.78, z: 9 },

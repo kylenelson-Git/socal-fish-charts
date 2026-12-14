@@ -448,6 +448,12 @@ async def main():
         await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
         check("dec14_1_unread: never_no_warnings_when_they_couldnt_be_checked", w["shown"] and "No marine warnings" not in w["sum"] and re.search(r"couldn['’]t be checked|not checked", w["sum"]) is not None, w)
         await ctx.close()
+        # ---- Dec 14 review, item 4: feedback goes straight to Kyle's inbox (Web3Forms, his pick), never "whoever sent you the app"
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'app.js')).read()
+        key = re.search(r"feedbackKey:\s*'([^']*)'", src)
+        check("dec14_4_the_shipped_app_has_a_feedback_inbox_key", key is not None and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", key.group(1)) is not None, key and key.group(1))
+        priv = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'privacy.html')).read()
+        check("dec14_4_the_privacy_page_names_web3forms_and_what_it_carries", re.search(r"Ideas and bugs", priv) is not None and "Web3Forms" in priv, "")
         # (review of the fix) a refresh that fails right after a good read; an advisory starting past 12 hours; Mexican waters
         ctx, pg, errs = await page(state={"port": 3}, extra=seed(alerts={"at": MS - 5 * 60000, "list": []}), aborts=("https://api.weather.gov/alerts/active*",))
         await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
