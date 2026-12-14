@@ -547,3 +547,17 @@ html[data-sd]:not([data-sd="nv"]) :is(#sheet, .card, #logForm, #fbForm) :is(inpu
 html[data-sd]:not([data-sd="nv"]) :is(.alertbox .al:not(.adv), .nokeep:not(.warn), .mparow.nt, .mxrow.storm) { background: var(--sd-warn-bg); color: var(--sd-danger-text); border-color: var(--sd-danger); }
 html[data-sd]:not([data-sd="nv"]) .alertbox .al:not(.adv) .fine { color: var(--sd-danger-text); }
 html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); color: var(--sd-danger-ink); border-color: var(--sd-danger); }
+
+/* ---------- Night vision on the map (v0.35.0, Kyle 5:38 PM Dec 13: "Go with B") ----------
+   The map keeps its real colors with Night's own dimming (#nightDim, app.css), and so does its color scale in the legend; the full-screen
+   red sheet (#nightRed) is gone. The frame over the map is red by the same filter as Home's boxes (#sdnv: blue 0, green an eighth of red),
+   so no blue or green light shows outside the map and its scale. The top bar and the strips are black. (With the styles off, no data-sd,
+   app.css's red sheet is as before.) Every Night vision rule after this line belongs to this block. */
+html[data-sd="nv"] body > #nightRed { display: none; }
+html[data-sd="nv"] #top { background: #000000; }
+html[data-sd="nv"] :is(#top, #modes, #tools, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hud, #navbar, body > .card, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
+/* the legend: its panel and words red by their own colors; its color scale, swatches and current words keep the map's real colors */
+html[data-sd="nv"] #legend { background: var(--sd-panel); color: var(--sd-ink); border: 1px solid var(--sd-line); box-shadow: none; }
+html[data-sd="nv"] #legend :is(.lt, .ends, .ticks, .fine, .legtog, .lg) { color: var(--sd-ink2); }
+html[data-sd="nv"] #legend .lt b { color: var(--sd-ink); }
+html[data-sd="nv"] #legend a { color: var(--sd-link); }
