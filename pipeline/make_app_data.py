@@ -29,7 +29,8 @@ out = {
 if has_chl:
     out["chl"] = {"now": D["ccube"][-1], "age": D["cage"], "days": D["cagedays"], "range": D["crange"],
                   "pm": bool(D.get("cpm")),   # afternoon looks fill Sentinel-3's cloud gaps in this map
-                  "pmBy": D.get("cpmBy")}     # whose: "NOAA-20/21", "NOAA-20/21 + Aqua", "Aqua" (v0.18.1)
+                  "pmBy": D.get("cpmBy"),     # whose: "NOAA-20/21", "NOAA-20/21 + Aqua", "Aqua" (v0.18.1)
+                  "cbrk": (D.get("cbrk") or [[]])[-1]}   # the color-break lines on this map (1.33x a nm, big_chl.py), read by the Trip plan (Kyle, Dec 13: "use them"); already built, no new download
 os.makedirs("../web/data", exist_ok=True)
 # the last six days for the history slider (loaded by the page only when someone opens it): each day's sharp satellite map,
 # filled with that day's blend where clouds hid the water, and that day's temperature breaks
