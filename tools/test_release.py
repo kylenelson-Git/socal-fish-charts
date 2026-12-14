@@ -19,8 +19,8 @@ def check(name, ok, info=None):
 read = lambda p: open(os.path.join(WEB, p), encoding='utf-8').read()
 
 def news_versions(s):
-    """VERSION and the version of every NEWS entry, in order, read from app.js's source (each entry is ['x.y.z', [lines]])."""
-    k = s.index("const NEWS = [") + len("const NEWS = "); depth, prev, vs = 0, "", []
+    """VERSION and the version of every NEWS entry, in order, read from app.js as served, plain or minified (each entry is ['x.y.z', [lines]])."""
+    k = re.search(r"const NEWS\s*=\s*\[", s).end() - 1; depth, prev, vs = 0, "", []   # as written or minified (the gate runs both)
     while True:
         c = s[k]
         if c in "'\"`":   # a string: skip it; the first item of an entry (one level in, right after its "[") is the version
@@ -34,7 +34,7 @@ def news_versions(s):
             if depth == 0: break
         if not c.isspace(): prev = c
         k += 1
-    return {"version": re.search(r"const VERSION = '([\d.]+)'", s).group(1), "news": vs}
+    return {"version": re.search(r"""\bVERSION\s*=\s*['"]([\d.]+)['"]""", s).group(1), "news": vs}
 
 # ---- What's new
 app = read('app.js')
