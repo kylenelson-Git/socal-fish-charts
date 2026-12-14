@@ -154,6 +154,12 @@ jobs:
       - name: Build the water data
         if: env.SFC_LANE == 'full'
         working-directory: pipeline
+        # The switch for a chart without NOAA's sharp map (pipeline/fetch.py, big_model.py; README "When NOAA's sharp map is gone"):
+        # the repository variable SFC_BLEND_FALLBACK (Settings > Secrets and variables > Actions > Variables). "1" builds the chart
+        # from NASA's blend and the buoys alone, and says so, once the sharp map has no copy under 72 hours old (fetch.py's existing
+        # limit). Not set, "0" or anything else: off, the build stops as it always has and the site keeps its last chart.
+        env:
+          SFC_BLEND_FALLBACK: ${{ vars.SFC_BLEND_FALLBACK || '0' }}
         run: |
           set +e
           rm -f /tmp/sfc-dead-hosts.txt   # servers found dead this run (fetch.py, currents.py and now.py skip them)
