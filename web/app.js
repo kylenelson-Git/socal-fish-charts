@@ -2960,7 +2960,7 @@ function cbrkNear(ll, x) {   // the nearest color break (data/app.json chl.cbrk,
 }
 const CUR_W = .6, CUR_FULL = .6, CUR_OFF = .25, CUR_FT = 400, COAST_NM = 5;   // along the coast: under 400 ft and within 5 nm of the mainland; offshore a quarter
 const curCoast = (ft, main) => ft != null && ft < CUR_FT && main != null && main <= COAST_NM;
-const curLift = (kn, ft, main) => kn == null || kn < .1 ? 0 : CUR_W * Math.min(1, kn / CUR_FULL) * (curCoast(ft, main) ? 1 : CUR_OFF);   // slack adds nothing; faster adds more, to a cap
+const curLift = (kn, ft, main) => kn == null || kn < .1 ? 0 : CUR_W * Math.min(1, (kn - .1) / (CUR_FULL - .1)) * (curCoast(ft, main) ? 1 : CUR_OFF);   // slack (under 0.1 kn) adds nothing; from there it grows with the speed to a cap at 0.6 kn
 function floorFt(c) {   // the depth a fish's floor is judged by: a bank or high spot by the deepest water within 1 nm of its mark (D6), anything else by its own depth
   const ft = planDepthFt(c); if (!depth || !FLOOR_RE.test(c.txt || c.n || '')) return ft;
   let deep = ft; const k = Math.cos(c.lat * Math.PI / 180);
@@ -2968,8 +2968,8 @@ function floorFt(c) {   // the depth a fish's floor is judged by: a bank or high
   return deep;
 }
 // R4 (Kyle, 1:09 PM Dec 13: "Only care when there are pelagics or seabass in the count really"): anything that sets the boats' counts beside the water
-// counts only these, the Pelagic group (plans/v036-requirement.md) and white seabass
-const PLAN_COUNT_FISH = new Set(['Yellowtail', 'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Skipjack', 'Bonito', 'Dorado', 'Wahoo', 'Striped marlin', 'Swordfish', 'Opah', 'Thresher shark', 'Mako shark', 'Chinook salmon', 'Coho salmon', 'White seabass']);
+// counts only these: the Pelagic group as Kyle set it at 11:18 PM Dec 13 (barracuda, white seabass and the two salmon in it)
+const PLAN_COUNT_FISH = new Set(['Yellowtail', 'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Skipjack', 'Bonito', 'Barracuda', 'Dorado', 'Wahoo', 'Striped marlin', 'Swordfish', 'Opah', 'Thresher shark', 'Mako shark', 'Chinook salmon', 'Coho salmon', 'White seabass']);
 const and2 = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
 function planSpots(x) {   // spots, marks and charted structure within range, scored for this fish
   const F = x.F, out = [];

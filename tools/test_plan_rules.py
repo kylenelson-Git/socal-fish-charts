@@ -117,12 +117,12 @@ async def main():
         check("color_break_clear_side_exactly_0_25_counts", (cb['edge'] or {}).get('w') == 'sharp', cb['edge'])
         check("a_drawn_color_line_is_at_least_moderate", (cb['drawn'] or {}).get('w') == 'moderate', cb['drawn'])
         cl = [await ev(pg, "a => sfcT.plan.rules.curLift(...a)", a) for a in ([.6, 200, 2], [.3, 200, 2], [.05, 200, 2], [1.2, 200, 2], [.6, 600, 2], [.6, 200, 8], [.6, 399, 5], [.6, 400, 2])]
-        check("current_along_the_coast_under_400_ft_full_weight_slack_nothing_capped_at_0_6_kn", all(near(a, e) for a, e in zip(cl[:4], (.6, .3, 0, .6))), cl[:4])
+        check("current_along_the_coast_under_400_ft_full_weight_slack_nothing_growing_from_0_1_to_a_cap_at_0_6_kn", all(near(a, e) for a, e in zip(cl[:4], (.6, .24, 0, .6))), cl[:4])
         check("current_offshore_at_400_ft_or_deeper_or_past_5_nm_a_quarter", all(near(a, e) for a, e in zip(cl[4:], (.15, .15, .6, .15))), cl[4:])
         fw = ((await ev(pg, "sfcT.plan.fishWhere()")) or {}).get('Yellowfin tuna') or {}
         check("yellowfin_4_regular_miles_out_3_48_nm_and_300_ft_with_no_slack", near(fw.get('off'), 4 * 1609.344 / 1852) and fw.get('floor') == 300 and not fw.get('min'), fw)
         cf = await ev(pg, "sfcT.plan.rules.countFish()")
-        check("counts_against_water_only_the_pelagic_group_and_white_seabass", sorted(cf or []) == sorted(['Yellowtail', 'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Skipjack', 'Bonito', 'Dorado', 'Wahoo', 'Striped marlin', 'Swordfish', 'Opah', 'Thresher shark', 'Mako shark', 'Chinook salmon', 'Coho salmon', 'White seabass']), cf)
+        check("counts_against_water_only_the_pelagic_group_and_white_seabass", sorted(cf or []) == sorted(['Yellowtail', 'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Skipjack', 'Bonito', 'Barracuda', 'Dorado', 'Wahoo', 'Striped marlin', 'Swordfish', 'Opah', 'Thresher shark', 'Mako shark', 'Chinook salmon', 'Coho salmon', 'White seabass']), cf)
         bk = [await ev(pg, "t => sfcT.plan.rules.isBank(t)", t) for t in ('9 Mile Bank (north end)', 'The 182', 'Coronado Escarpment', 'La Jolla Canyon', 'Mackerel Bank (Emery Knoll)', 'Point Loma kelp', 'Charted wreck', 'Open water test pin')]
         check("a_bank_or_high_spot_is_named_so_kelp_wrecks_and_marks_without_the_word_are_not", bk == [True] * 5 + [False] * 3, bk)
 
