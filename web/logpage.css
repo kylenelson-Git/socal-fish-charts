@@ -83,7 +83,7 @@ body.hbarup #hlog { padding-bottom: calc(92px + var(--safe-b, 0px)); }
 #hlog .hlogacts.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #hlog .hlogacts.three .hlogbtn { padding: 0 6px; }
 #hlog .hlogbk { margin-top: 10px; }
-#hlog .hlogbk.due { padding: 3px; background: var(--pg-accent); }   /* orange when a backup is due; the words say so too */
+#hlog .hlogcard.hlogbk.due.due { padding: 3px; background: var(--pg-accent); }   /* orange when a backup is due; the words say so too */
 #hlog .hlbklast { margin: 2px 0 6px !important; font: 700 22px/1.2 var(--pg-head) !important; letter-spacing: .02em; }
 #hlog .hlbkdue { font-weight: 700; }
 #hlog .hlio + .hlio { border-top: 1px solid var(--pg-line); }
@@ -114,4 +114,6 @@ body.hbarup #hlog { padding-bottom: calc(92px + var(--safe-b, 0px)); }
 #hlog .hlsmrow li + li { margin-top: 4px; }
 #hlog .hlok, #hlog .hlno { font-weight: 700; }
 #hlog .hlspots + .hlogbtn.wide { margin-top: 14px; }
+/* Night vision: what the user typed can hold emoji, which phones draw in full color; through the red filter, as slice 1's rows (home.css) */
+html[data-sd="nv"] #hlog :is(.hldtitle, .hldsub, .hlogcond dd, .hldmore dd, .hlsmv, .hlsmrow li, .hlphead, .hlpr .hlprl) { filter: url(#sdnv); }
 @media (max-width: 360px) { #hlog .hlogtabs button { font-size: 14px; letter-spacing: .03em; } #hlog h1 { font-size: 30px; } #hlog .hldet { padding-left: 0; } #hlog .hlogph { width: 52px; height: 52px; } #hlog .hldhero { width: 100%; height: 150px; } #hlog .hlpr { grid-template-columns: minmax(80px, 7em) 1fr auto; } }

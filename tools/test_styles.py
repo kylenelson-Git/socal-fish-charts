@@ -204,7 +204,9 @@ async def main():
             return rows, icons
         async def logbook(st, due=False):   # the app with the invented catches in its store (and a backup that's due, or a recent one)
             back = "localStorage.setItem('sfc.lastBackup', String(Date.now() - " + ("40 * 86400000" if due else "3600000") + "));"
-            ctx, pg, errs = await page(state={"port": 2, **st}, extra=back)
+            # (v0.36.0: the Log book's slices 2 to 5 have their own switches; this checks the slice 1 states it was written for with them
+            # off, and tools/test_logbook2.py checks the new views in every style, Night vision included)
+            ctx, pg, errs = await page(state={"port": 2, **st}, extra=back, patch=[(r"(pages:\s*\{[^}]*?" + k + r":\s*)(?:true|!0)", r"\1false") for k in ("logDetail", "logIO", "logPatterns", "logSpots")])
             await pg.evaluate(LOGSEED, [CATCHES]); await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
             await pg.wait_for_timeout(900)
             return ctx, pg, errs

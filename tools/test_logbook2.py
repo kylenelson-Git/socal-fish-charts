@@ -118,6 +118,24 @@ TARGETS = """(sel => [...document.querySelectorAll(sel)].filter(e => e.offsetPar
   .map(e => { const r = e.getBoundingClientRect(); return [e.id || e.dataset.act || e.dataset.fv || e.dataset.lt || e.className, Math.round(r.width), Math.round(r.height)]; }).filter(([, w, h]) => w > 0 && (w < 44 || h < 44)))"""
 NAMES = """[...document.querySelectorAll('#hlog button, #hlog input')].filter(e => e.offsetParent !== null).filter(e => !(e.getAttribute('aria-label') || e.innerText.trim() || (e.labels && e.labels.length))).map(e => e.outerHTML.slice(0, 80))"""
 OVERFLOW = "(() => { const p = document.querySelector('#hlog'); return [...p.querySelectorAll('*')].filter(e => e.offsetParent !== null && e.getBoundingClientRect().right > innerWidth + 1).map(e => (e.id || e.className || e.tagName) + ':' + Math.round(e.getBoundingClientRect().right)) .concat([...p.querySelectorAll('button, h1, h2, h3, label')].filter(e => e.offsetParent !== null && e.scrollWidth > e.clientWidth + 1).map(e => (e.id || e.className) + ' clipped')).slice(0, 8); })()"
+# Night vision: red only (the same rules as tools/test_styles.py)
+NVCOLORS = """(sel => { const ch = c => (c.match(/[\\d.]+/g) || []).map(Number);
+  const L = (r, g, b) => [r, g, b].map(v => { v = v / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0);
+  const bad = []; const test = (el, prop, c) => { if (!c || c === 'none' || !/rgb/.test(c)) return; for (const m of c.matchAll(/rgba?\\([^)]*\\)/g)) { const [r, g, b, a] = ch(m[0]); if (a === 0) continue;
+      if (b > 0 || g > .42 * r + .5 || L(r, g, b) > .25) bad.push([el.id || String(el.className && el.className.baseVal != null ? el.className.baseVal : el.className).slice(0, 20) || el.tagName, prop, m[0]]); } };
+  for (const root of document.querySelectorAll(sel)) for (const el of [root, ...root.querySelectorAll('*')]) {
+    const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || el.closest('[hidden]') || !el.getClientRects().length) continue;
+    if (el.closest('.hcbody, #p-trip > :not(#hpgYour)')) continue;   // the old boxes: drawn through the Night vision filter (the pixels are checked)
+    const text = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    if (text) test(el, 'color', cs.color);
+    test(el, 'background', cs.backgroundColor + ' ' + cs.backgroundImage); if (parseFloat(cs.borderTopWidth) > 0) test(el, 'border', cs.borderTopColor);
+    if (el instanceof SVGElement) { test(el, 'stroke', cs.stroke); test(el, 'fill', cs.fill); }
+    if (cs.boxShadow !== 'none') test(el, 'shadow', cs.boxShadow); if (cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0) test(el, 'outline', cs.outlineColor); }
+  return bad.slice(0, 20); })"""
+NVPIX = """(async b64 => { const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let n = 0, worst = null, maxR = 0;
+  for (let i = 0; i < d.length; i += 4) { const r = d[i], g = d[i + 1], bl = d[i + 2]; if (r > maxR) maxR = r; if (bl > 3 || g > .42 * r + 4) { n++; if (!worst) worst = [r, g, bl, (i / 4) % c.width, Math.floor(i / 4 / c.width)]; } }
+  return { bad: n, worst, maxR, total: d.length / 4 }; })"""
 EMOJI = "[...document.querySelector('#hlog').innerText.matchAll(/\\p{Extended_Pictographic}/gu)].map(m => m[0])"
 
 fails, passes = [], 0
@@ -450,6 +468,25 @@ async def main():
         check("my_spots_switched_off_opens_the_old_panel", s["panel"] == ["p-marks"] and not s["page"], s)
         check("no_page_errors_switches_off", not errs, errs)
         await ctx.close()
+
+        # ======== Night vision (red only, no blue or green light) and Bright sun (contrast), every new view ========
+        import base64
+        for sd, st0 in (("nv", {"screen": "night", "nightRed": True}), ("sun", {"screen": "sun", "nightRed": False})):
+            extra = f"localStorage.setItem('sfc.state', {json.dumps(json.dumps({'port': 2, **st0}))});"
+            ctx, pg, errs, _ = await page(extra=extra)
+            await openlog(pg)
+            for v, go, back in (("detail", '#hlogList .hlrow[data-id="k000"]', '#hlogDetail [data-act=back]'), ("backup", '#hlogBackup', '#hlogIO [data-act=back]'),
+                                ("patterns", '.hlogtabs [data-lt=patterns]', None), ("spots", '.hlogtabs [data-lt=spots]', None)):
+                await tap(pg, go, 1200 if v == "spots" else 700)
+                if sd == "nv":
+                    bad = await pg.evaluate(NVCOLORS, '#hlog, #hbar')
+                    px = await pg.evaluate(NVPIX, base64.b64encode(await pg.screenshot(path=f"{OUT}/{v}-nv.png")).decode())
+                    check(f"nv_{v}_every_color_is_red_and_no_pixel_has_blue_or_green_light", not bad and px["bad"] == 0, [bad, {k: px[k] for k in ("bad", "worst")}])
+                else:
+                    await looks(pg, v, "sun")
+                if back: await tap(pg, back, 500)
+            check(f"no_page_errors_{sd}", not errs, errs)
+            await ctx.close()
 
         # ======== 320 px with large text, every new view ========
         big = "document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = '#hlog { font-size: 125% !important; }'; document.head.appendChild(s); });"
