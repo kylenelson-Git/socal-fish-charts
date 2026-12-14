@@ -452,6 +452,7 @@ async def main():
         src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'app.js')).read()
         key = re.search(r"feedbackKey:\s*'([^']*)'", src)
         check("dec14_4_the_shipped_app_has_a_feedback_inbox_key", key is not None and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", key.group(1)) is not None, key and key.group(1))
+        check("dec14_whats_new_never_says_no_go", re.search(r"no[- ]go\b", src, re.I) is None, re.findall(r".{40}no[- ]go.{20}", src, re.I))
         priv = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'privacy.html')).read()
         check("dec14_4_the_privacy_page_names_web3forms_and_what_it_carries", re.search(r"Ideas and bugs", priv) is not None and "Web3Forms" in priv, "")
         # (review of the fix) a refresh that fails right after a good read; an advisory starting past 12 hours; Mexican waters

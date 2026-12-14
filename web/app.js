@@ -2161,7 +2161,7 @@ let newsShow = () => {};   // Settings › What's new
       '🌙 Moon advice for halibut and bluefin, and halibut plans now back up with bass or sheephead.']],
     ['0.20.0', ['🎣 The Plan now goes by what’s biting. It reads the last three days of boat counts near your harbor and says what its pick rests on. Inside 15 nm it leads with halibut unless yellowtail or white seabass look really good; past 15 nm, with the yellowtail, tuna or dorado the boats are catching.',
       '🧭 Four backups on every plan: the wind comes up, the fish won’t bite, the water is off, no bait at the barge. Each is a different place, with a reason.',
-      '🚤 A Small boat switch in the Plan: a no-go at 15 kn of wind or 3 ft of sea.',
+      '🚤 A Small boat switch in the Plan: it flags wind of 15 kn or seas of 3 ft.',
       '⚠️ Advisories name their waters and when they end, and are checked against the Weather Service’s own zone shapes, so one for the outer waters no longer flags an inshore plan.',
       '🐟 Sculpin and skipjack joined the fish list. And a fix: white seabass are open all year (1 fish a day from Mar 15 to Jun 15, 3 the rest); the Plan used to say closed.']],
     ['0.18.3', ['📜 Housekeeping for a paid version: every built-in spot is now set from NOAA’s own survey and charts. Pukey Point, the Middle Grounds, Ribbon Kelp, South Kelp Ridge and the Rockpile came from fishing reports, so they’re off the public list; save them as your own marks if you use them. The 9 Mile Bank ends, the 43, the 125, Avalon, Tanner and Cortes banks sit on NOAA’s surveyed tops, and the islands on NOAA’s elevation map. A new Licenses page lists every source and its terms, the credits link each license, and the privacy page names every server the app can talk to.']],
