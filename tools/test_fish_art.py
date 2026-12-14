@@ -90,6 +90,12 @@ async def main():
         typed = await pg.evaluate("[window.sfcFish.img('Opaleye'), window.sfcFish.img('other ROCKFISH'), window.sfcFish.img('Vermilion')]")
         check("a_fish_typed_by_hand_with_no_drawing_shows_the_plain_fish_with_its_name", 'src="fish/fish.svg"' in typed[0] and 'alt="Opaleye"' in typed[0], typed[0])
         check("other_words_for_a_known_fish_find_its_drawing", 'rockfish-96.webp' in typed[1] and 'alt="Rockfish"' in typed[1] and 'vermilion-rockfish-96.webp' in typed[2], typed[1:])
+        # Lobster and crab marks (spec "Lobster and crab marks: the requirement", Kyle Dec 14): one crab drawing for every crab name
+        crabs = await pg.evaluate("['Rock crab', 'Dungeness crab', 'Crab', 'red rock crab', '  Yellow Rock  Crab '].map(n => [n, window.sfcFish.find(n), window.sfcFish.img(n)])")
+        check("every_crab_name_shows_the_one_crab_drawing_named_crab", all(f == 'Crab' and 'src="fish/crab-96.webp"' in h and 'alt="Crab"' in h for n, f, h in crabs), crabs)
+        notcrab = await pg.evaluate("['Crabapple', 'Crab bait', 'Lobster'].map(n => window.sfcFish.src(n))")
+        check("only_names_ending_in_crab_get_the_crab_lobster_keeps_its_own", notcrab[0] == FA["fb"] and notcrab[1] == FA["fb"] and notcrab[2] == 'fish/spiny-lobster-96.webp', notcrab)
+        check("no_crab_name_is_left_on_the_plain_fish_list", not [n for n in FA["plain"] if n.lower().endswith('crab')], FA["plain"])
         print("names:", len(names), "plain:", sorted(n for n, f, s in res if f is None), flush=True)
         await ctx.close()
 

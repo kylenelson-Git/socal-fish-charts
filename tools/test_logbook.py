@@ -296,7 +296,9 @@ async def main():
         await ctx.close()
 
         # ---- 5b. a backup that's due: the reminder sits beside the Backup button, and its button starts a backup (Kyle's choice 3)
-        due_init = "localStorage.setItem('sfc.lastBackup', String(Date.now() - 40 * 86400000));"
+        # 40 days before the pinned moment FIX (not Date.now(): the init script can run on the real clock before the page's clock is set,
+        # so on a real date after FIX the age came out shorter and the check failed outside the harness)
+        due_init = f"localStorage.setItem('sfc.lastBackup', String({int(FIX.timestamp() * 1000) - 40 * 86400000}));"
         ctx, pg, errs, _ = await page(extra=due_init)
         await openlog(pg)
         d = await pg.evaluate("(() => { const n = document.querySelector('#hlogDue'), b = document.querySelector('#hlogBkNow'), k = document.querySelector('#hlogBackup');"

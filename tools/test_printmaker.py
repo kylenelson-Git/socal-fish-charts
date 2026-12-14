@@ -97,7 +97,7 @@ COLORS = """(sel => { const out = []; const add = (el, p, c) => { for (const m o
 # the chrome over the map, and the badges on it that take the look (a catch count, a buoy, a distance, a group's mark): hidden, so what is
 # compared is the map's own colors and nothing else
 HIDE_UI = ("#top, #modes, #tools, #legend, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hbar, #hud, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
-           ".leaflet-control-container, #curPick, .landicon .lml, .buoytag, .stk, .cwm span, .wxm, .leg")
+           ".leaflet-control-container, #curPick, .landicon .lml, .baiticon, .buoytag, .stk, .cwm span, .wxm, .leg")
 
 async def main():
     async with async_playwright() as p:
