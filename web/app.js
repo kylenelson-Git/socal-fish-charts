@@ -226,7 +226,7 @@ map.on('zoomend resize', fitMaxBounds); fitMaxBounds();
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', metric: false, imperial: true, maxWidth: 110 }).addTo(map);
 map.attributionControl.setPrefix(false);
-for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['trk', 600], ['marks', 610], ['places', 615]]) map.createPane(n).style.zIndex = z;   // Dec 14 review, item 8: town names above the temperature tags and landing marks (they never take taps)
+for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['tags', 428], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;   // Dec 14 review, item 8: the buoy temperature tags, bait barges and landing marks ('tags') sit just under the town names; the user's own marks, boat and pins stay on top
 for (const n of ['water', 'depth', 'cur']) map.getPane(n).style.pointerEvents = 'none';
 
 // NOAA's services render each tile on request: we ask for the tile's exact Web Mercator box, at the screen's pixel density.
@@ -1115,7 +1115,7 @@ function buildMarkers() {
     spotsL.addLayer(m);
   }
   for (const b of D.buoys.filter(b => b.f24 != null)) {
-    const m = L.marker([b.lat, b.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="buoytag">${b.f24.toFixed(1)}°</div>`, iconSize: [42, 20], iconAnchor: [21, 10] }) });
+    const m = L.marker([b.lat, b.lon], { pane: 'tags', icon: L.divIcon({ className: '', html: `<div class="buoytag">${b.f24.toFixed(1)}°</div>`, iconSize: [42, 20], iconAnchor: [21, 10] }) });
     m.on('click', e => { L.DomEvent.stopPropagation(e); showReadout(L.latLng(b.lat, b.lon), null, b); });
     buoysL.addLayer(m);
   }
@@ -4086,7 +4086,7 @@ function renderBait() {
 function drawBait() {
   baitL.clearLayers(); if (!BAIT) return;
   for (const b of BAIT.barges || []) {
-    const m = L.marker([b.lat, b.lon], { pane: 'marks', icon: L.divIcon({ className: 'baiticon', html: `<div class="bm">${BAIT_ICON}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }), keyboard: false, title: b.name });
+    const m = L.marker([b.lat, b.lon], { pane: 'tags', icon: L.divIcon({ className: 'baiticon', html: `<div class="bm">${BAIT_ICON}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }), keyboard: false, title: b.name });
     m.on('click', e => { L.DomEvent.stopPropagation(e); baitOpen(b); });
     baitL.addLayer(m);
   }
@@ -4192,7 +4192,7 @@ function drawLandings() {
     const days = landDays(p.id); if (!days.length) continue;
     const s = landSum(landPortTrips(p.id, days[0])), h = landHeadline(s.f), old = days[0] < laDay(new Date(Date.now() - 864e5));
     const lab = (h ? (s.f[h][0] ? `${s.f[h][0]} ${spLow(h)}` : `${s.f[h][1]} ${spLow(h)} released`) : 'no count yet') + (old ? ` · ${landDayName(days[0], true)}` : '');
-    const m = L.marker([p.lat, p.lon], { pane: 'marks', zIndexOffset: 300, keyboard: false, title: `${p.n} landings: fish counts`,
+    const m = L.marker([p.lat, p.lon], { pane: 'tags', zIndexOffset: 300, keyboard: false, title: `${p.n} landings: fish counts`,
       icon: L.divIcon({ className: 'landicon', html: `<div class="lm${old ? ' old' : ''}"><div class="lmc">${LAND_ICON}</div><span class="lml">${h ? fishImg(h, 26, 'lmart') : ''}${esc(lab)}</span></div>`, iconSize: null, iconAnchor: [17, 44] }) });
     m.on('click', e => { L.DomEvent.stopPropagation(e); landOpen(p.id); });
     countsL.addLayer(m);
@@ -7373,7 +7373,7 @@ if (typeof window.sfcHomeStart === 'function') try {
       noBite: (lat, lon) => { openForm(L.latLng(lat, lon), 'spot'); form.obs = true; formUI(); },
       spotMatch: sp => spotMatchRows(sp), SPOT_R, nm: (a, b) => nmBetween(L.latLng(a[0], a[1]), L.latLng(b[0], b[1])),
       fill: () => logFill(), seenText, fmtDay: t => fmtStamp.format(new Date(t)) } });
-} catch (e) { console.error(e); try { if (typeof window.sfcHomeOff === 'function') window.sfcHomeOff(); } catch (e2) { console.error(e2); } document.body.classList.remove('homeon'); delete document.body.dataset.sec; for (const el of document.body.children) el.inert = false; $('#home').hidden = $('#ports').hidden = true; window.sfcHome = null; }   // a mistake in Home: the app as it was (the map, the tab bar)
+} catch (e) { console.error(e); try { if (typeof window.sfcHomeOff === 'function') window.sfcHomeOff(); } catch (e2) { console.error(e2); } document.body.classList.remove('homeon'); delete document.body.dataset.sec; for (const el of document.body.children) { el.inert = false; if (el.dataset.atHid) { el.removeAttribute('aria-hidden'); delete el.dataset.atHid; } } $('#home').hidden = $('#ports').hidden = true; window.sfcHome = null; }   // a mistake in Home: the app as it was (the map, the tab bar)
 else $('#home').hidden = true;   // home.js didn't load: the same
 // ---------- Friends (friends.js, v0.30): it gets exactly these pieces of the app; the app asks it things through friendsCall ----------
 // Its own piece (Bennett's rule): CFG.friends = false shows no Friends at all, and a mistake in friends.js leaves the groups working.

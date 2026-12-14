@@ -461,6 +461,8 @@ async def main():
         mapsnap = lambda: pg.evaluate("[...document.querySelectorAll('#map .leaflet-marker-icon, #map .leaflet-interactive')].filter(e => { for (let x = e; x; x = x.parentElement) if (x.inert || x.getAttribute('aria-hidden') === 'true') return false; return true; }).length")
         h5 = leak(await pg.locator('body').aria_snapshot()) + ([f"{n} map marks readable"] if (n := await mapsnap()) else [])
         await tap(pg, '#hbar [data-bar=plan]', 900); p5 = leak(await pg.locator('body').aria_snapshot()) + ([f"{n} map marks readable"] if (n := await mapsnap()) else [])
+        await tap(pg, '#hbar [data-bar=home]', 900); hb5 = leak(await pg.locator('body').aria_snapshot()) + ([f"{n} map marks readable"] if (n := await mapsnap()) else [])
+        check("dec14_5_home_again_after_plan_still_hides_the_map", not hb5, hb5)
         await tap(pg, '#hbar [data-bar=map]', 900); m5 = await pg.locator('body').aria_snapshot()
         check("dec14_5_home_and_plan_hide_the_map_from_screen_readers", not h5 and not p5, {"home": h5, "plan": p5})
         check("dec14_5_the_map_reads_again_once_it_is_shown", re.search(r"button \"\d+(\.\d)?°\"", m5) is not None, m5[:300])
@@ -478,7 +480,7 @@ async def main():
         LATE = datetime.datetime(2026, 12, 12, 5, 30, tzinfo=UTC)   # 9:30 PM Dec 11 in San Diego: the next tide is 3:02 AM on the 12th
         ctx, pg, errs = await page(at=LATE)
         tile = await pg.evaluate("(document.querySelector('#tiles [data-go=plan]') || {}).innerText || ''")
-        check("dec14_v_a_next_tide_after_midnight_names_its_day", re.search(r"High 4\.2 ft 3:02 AM tomorrow", tile) is not None, tile)
+        check("dec14_v_a_next_tide_after_midnight_names_its_day", re.search(r"Sat 3:02 AM High 4\.2 ft", tile) is not None, tile)
         await ctx.close()
         # ---- Dec 14 review, item 4: feedback goes straight to Kyle's inbox (Web3Forms, his pick), never "whoever sent you the app"
         src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'app.js')).read()

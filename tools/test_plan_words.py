@@ -93,7 +93,7 @@ async def main():
         moved = None
         if bkb:
             await pg.evaluate("document.querySelector('#planOut .planbk button[data-plan-bk]').click()"); await pg.wait_for_timeout(700)
-            moved = await pg.evaluate("(() => { const c = sfcT.mapNow.getCenter(), k = document.querySelector('#planOut .planbk button[data-plan-bk]').dataset.planBk, s = (sfcT.plan.last().backups || []).find(b => b.k === k); return s ? Math.hypot(c.lat - s.lat, c.lng - s.lon) : null; })()")
+            moved = await pg.evaluate("(() => { const c = sfcT.mapNow.getCenter(), k = document.querySelector('#planOut .planbk button[data-plan-bk]').dataset.planBk, s = (sfcT.plan.last().backups || []).find(b => b.k === k); return s && !document.querySelector('#readout').hidden ? Math.hypot(c.lat - s.lat, c.lng - s.lon) : null; })()")
             await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)   # back to the planner
         check("dec14_7_each_place_in_if_things_change_is_a_button_that_opens_it_on_the_map", bkb and len(bkb) == len(names) and moved is not None and moved < 0.01, {"buttons": bkb, "names": names, "moved": moved})
         await pg.evaluate("document.querySelector('#planBox').scrollIntoView()"); await pg.screenshot(path=f"{OUT}/plan-calm.png")
