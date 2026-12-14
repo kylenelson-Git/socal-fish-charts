@@ -134,7 +134,7 @@ async def screens():   # Layers → Screen (v0.10.0), with the phone in dark mod
         st = await pick("night"); out["screen_night"] = st
         check("night_dark_and_dimmed", "night" in st["cls"] and st["panel"] == "#0f1d2e" and abs(st["dim"] - .45) < .02 and st["red"] == "none", st)
         await pg.evaluate("document.querySelector('#lRed').click()"); await pg.wait_for_timeout(600); st = await pg.evaluate(ST_JS); out["screen_red"] = st
-        check("red_at_night", "red" in st["cls"] and st["red"] == "block", st)
+        check("red_at_night", "red" in st["cls"] and st["red"] == "none", st)   # (v0.35.0, Kyle 5:38 PM Dec 13, "Go with B": no red sheet over the map; the frame is red by its own colors)
         await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
         st = await pg.evaluate(ST_JS); check("screen_survives_reload", st["screen"] == "night" and "red" in st["cls"], st)
         st = await pick("auto"); check("back_to_auto", st["screen"] == "auto" and "day" not in st["cls"] and "sun" not in st["cls"], st)
