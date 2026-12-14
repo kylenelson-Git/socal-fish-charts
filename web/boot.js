@@ -9,7 +9,9 @@
   var ON = true;
   var STYLES = { day: 1, night: 1, sun: 1, nv: 1 };
   // the page color of each style: the browser's theme color on Home and the pages (app.js's screenTheme reads this same table)
-  var BAR = { day: '#F4F4F1', night: '#0A0B0C', sun: '#FFFFFF', nv: '#000000' };
+  var BAR = { day: '#FAF6EE', night: '#0E1519', sun: '#FFFFFF', nv: '#000000' };
+  // v0.35.0 (the printmaker look): the map's top bar in each look, the theme color on the map (Night vision: the map's own black, as before)
+  var TOP = { day: '#111D22', night: '#0E1519', sun: '#0A0F12' };
   function pick(rec, now) {
     if (!rec || rec.off || !rec.s || !rec.s.length) return rec && rec.off ? null : 'night';
     var s = rec.s[0], t = rec.t || [];
@@ -23,7 +25,7 @@
     var tc = document.querySelector('meta[name="theme-color"]');
     if (tc && !/=/.test(location.hash)) tc.content = BAR[s];   // (a share link opens the map, which sets its own)
   }
-  window.sfcSD = { ON: ON, BAR: BAR, STYLES: STYLES, pick: pick, apply: apply };
+  window.sfcSD = { ON: ON, BAR: BAR, TOP: TOP, STYLES: STYLES, pick: pick, apply: apply };
   if (!ON) return;
   var rec = null;
   try { rec = JSON.parse(localStorage.getItem('sfc.sd')); } catch (e) { rec = null; }

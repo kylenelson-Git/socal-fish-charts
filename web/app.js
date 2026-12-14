@@ -5340,7 +5340,8 @@ let sdCover = () => false;   // home.js says whether Home or a page covers the m
 function screenTheme(cover = sdCover()) {
   const tc = document.querySelector('meta[name="theme-color"]'); if (!tc) return;
   const sd = document.documentElement.dataset.sd, m = screenNow();
-  tc.content = cover ? (sd && window.sfcSD ? window.sfcSD.BAR[sd] : '#0A0B0C') : (m === 'night' || m === 'autonight' ? '#000000' : '#0b2239');
+  const top = sd && window.sfcSD && window.sfcSD.TOP && window.sfcSD.TOP[sd];   // v0.35.0: the printmaker look's top bar (boot.js); Night vision and no style: as before
+  tc.content = cover ? (sd && window.sfcSD ? window.sfcSD.BAR[sd] : '#0A0B0C') : (top || (m === 'night' || m === 'autonight' ? '#000000' : '#0b2239'));
 }
 function sdApply() {
   const root = document.documentElement;

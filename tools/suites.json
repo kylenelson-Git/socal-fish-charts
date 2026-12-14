@@ -51,7 +51,8 @@
     "test_release.py",
     "test_fish_art.py",
     "test_wind_safety.py",
-    "test_live_check.py"
+    "test_live_check.py",
+    "test_printmaker.py"
   ],
   "server": [
    "test_crew_server.mjs"
