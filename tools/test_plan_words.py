@@ -84,6 +84,9 @@ async def main():
         check("calm_plan_states_the_start_time_math_not_an_order", re.search(r"\b\d{1,2}:\d{2} [AP]M start reaches .* at first light \(.*at 20 kn\)", t) and 'Leave the harbor' not in t, [l for l in t.split('\n') if 'light' in l])
         check("calm_plan_share_text_carries_the_same_facts", R['share'] and 'wind 6 kn' in R['share'] and 'seas to 2 ft' in R['share'] and 'Fishing plan for' in R['share'], R['share'][:300])
         check("calm_plan_the_top_line_is_not_a_check_mark_verdict", '✅' not in t and '✅' not in R['share'], t[:200])
+        # Dec 14 review, item 6: a plan for another day says that day in If things change, never "today"
+        bk = await pg.evaluate("(document.querySelector('#planOut .planbk') || {}).innerText || ''")
+        check("dec14_6_a_plan_for_another_day_never_says_today_in_if_things_change", R['P'] and not R['P'].get('isToday') and bk and not re.search(r"(?i)\btoday\b", bk), {"isToday": (R['P'] or {}).get('isToday'), "bk": bk})
         await pg.evaluate("document.querySelector('#planBox').scrollIntoView()"); await pg.screenshot(path=f"{OUT}/plan-calm.png")
 
         # ---- 2. a rough one: 24 kn and 10 ft seas at the harbor
