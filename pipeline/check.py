@@ -67,7 +67,13 @@ def check_app(d, live=False):
     miss = [(abs(m - b24(b)), b["id"]) for b in d["buoys"] if b.get("used") and isinstance(b24(b), (int, float)) for m in [grid_f(read[0], g, b["lat"], b["lon"], read[1], read[2])] if m is not None]
     if len(miss) < 3: bad.append(f"only {len(miss)} of the buoys sit on the published map")
     elif sum(x for x, _ in miss) / len(miss) > 1.0: bad.append(f"published map misses its buoys by {sum(x for x, _ in miss) / len(miss):.1f}°F on average (limit 1.0); worst is {max(miss)[1]} at {max(miss)[0]:.1f}°F")
-    if hours_old(d["sdays"][-1] + "T12:00") > 24 * (10 if live else 7): bad.append(f"newest satellite day is {d['sdays'][-1]}")
+    # The newest satellite day the chart was built from: the sharp map's, or, in a build without it (SFC_BLEND_FALLBACK), the blend's.
+    # Same limits either way; a chart with neither never passes.
+    blend = d["stats"].get("src") == "blend" and not d["sdays"]
+    newest = d["sdays"][-1] if d["sdays"] else d["stats"].get("blendDay") if blend else None
+    if not isinstance(newest, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", newest): bad.append("no satellite day")
+    elif hours_old(newest + "T12:00") > 24 * (10 if live else 7): bad.append(f"newest {'blend' if blend else 'satellite'} day is {newest}")
+    if blend and (d["stats"].get("fromSharp") or d.get("brk")): bad.append("a chart without the sharp map claims a sharp day or breaks")
     if not live and hours_old(d["built"]) > 6: bad.append(f"built {d['built']}, too old for a fresh build")
     return bad
 

@@ -21,7 +21,8 @@ out = {
     "brk": D["brk"], "iso": D.get("isoFused") or D.get("iso"), "contFm": D["contFm"],
     "land": D["land"], "rings": D["rings"],   # coastline; filled even-odd it covers land and leaves bays open
     "buoys": [{k: b[k] for k in ("id", "lat", "lon", "f", "t", "f24", "used", "name")} for b in D["buoys"]],
-    "stats": {k: st[k] for k in ("buoyEnd", "fromSharp", "w", "loo", "looMax", "nbuoy")},
+    "stats": {**{k: st[k] for k in ("buoyEnd", "fromSharp", "w", "loo", "looMax", "nbuoy")},
+              **{k: st[k] for k in ("src", "blendDay") if k in st}},   # only when the build had no sharp map: "blend" and the blend's day
     "headline": {"h1": H["h1"], "lede": H["lede"], "buoyEnd": H["buoyEnd"]},
     "chl": None,
 }

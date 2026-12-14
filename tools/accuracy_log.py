@@ -12,6 +12,9 @@
 One saved run (a JSON line, "v": 1):
   at, app, built   the run's time (UTC, to the minute), the app's version, and each data file's build time
   loo, looMax      the build's own hidden-buoy test: each buoy left out of the map and guessed from the rest (°F)
+  src              "blend" when the chart was built without NOAA's sharp map (SFC_BLEND_FALLBACK: app.json stats.src); absent
+                   otherwise. Blend runs are scored on their own ("tempBlend", "looBlend") and kept out of the headline "temp" and
+                   "loo", the daily trend and the emails (review, Dec 13, 2026: they were mixed in unmarked)
   temp             [buoy, the map's °F at the buoy, the buoy's newest °F, its time]
   cur              sv: the check-spot list (SPOTS); H: the run's hour (hours since 1970); ne: each radar grid's newest hour;
                    obs: the radar's newest 3-hour current at each spot, cm/s east and north (null where the app showed none);
@@ -77,6 +80,7 @@ PROBE = r"""async ({ spots, sv, cleads, wleads }) => {
   const rec = { v: 1, at: new Date(now).toISOString().slice(0, 16) + 'Z', app: ver,
     built: { app: (D && D.built) || null, now: (NOW && NOW.built) || null, cur: (C && C.built) || null, fc: (FC && FC.built) || null, wind: (W && W.built) || null } };
   const S = D && D.stats; if (S && S.loo != null) Object.assign(rec, { loo: S.loo, looMax: S.looMax ?? null, nbuoy: S.nbuoy ?? null });
+  if (S && S.src === 'blend') rec.src = 'blend';
   const stations = NOW && Array.isArray(NOW.stations) ? NOW.stations : [];
   rec.temp = [];
   for (const s of stations) {
@@ -179,8 +183,12 @@ class Series:   # one station's readings by time, for "the reading nearest t"
         return best
 
 
-def temp_pairs(recs):
-    """(the buoy reading's time, map minus buoy °F) for each saved map value whose buoy reported 3 to 9 hours later."""
+def is_blend(r): return r.get("src") == "blend"
+
+
+def temp_pairs(recs, src=None):
+    """(the buoy reading's time, map minus buoy °F) for each saved map value whose buoy reported 3 to 9 hours later.
+    src "sharp": only runs of a normal chart; "blend": only runs of a blend-only chart; None: all. (The buoy readings come from every run.)"""
     seen = {}
     for r in recs:
         for row in r.get("temp") or []:
@@ -189,6 +197,7 @@ def temp_pairs(recs):
             if h is not None: seen.setdefault(row[0], {})[round(h, 4)] = row[2]
     obs, out = {k: Series(v) for k, v in seen.items()}, []
     for r in recs:
+        if src is not None and is_blend(r) != (src == "blend"): continue
         R = r["_h"]
         for row in r.get("temp") or []:
             if len(row) < 2 or row[1] is None or row[0] not in obs: continue
@@ -294,7 +303,7 @@ def wind_stats(P):
 
 
 def summarize(recs, now_h):
-    tp, cp = temp_pairs(recs), cur_pairs(recs); wp, sp = wind_pairs(recs)
+    tp, tb, cp = temp_pairs(recs, "sharp"), temp_pairs(recs, "blend"), cur_pairs(recs); wp, sp = wind_pairs(recs)
     CG, WG, SG = {}, {}, {}
     for p in cp: CG.setdefault((p[1], p[2]), []).append(p)
     for p in wp: WG.setdefault((p[1], p[2]), []).append(p)
@@ -305,11 +314,15 @@ def summarize(recs, now_h):
         lo = now_h - 24 * days
         def inw(t): return lo < t <= now_h + 1e-9
         win = {"temp": temp_stats([e for t, e in tp if inw(t)])}
-        builds = {}
-        for r in recs:
-            if inw(r["_h"]) and r.get("loo") is not None: builds[(r.get("built") or {}).get("app") or r["at"]] = (r["loo"], r.get("looMax"))
-        win["loo"] = {"n": len(builds), "typ": round(st.mean(v[0] for v in builds.values()), 2),
-                      "worst": max((v[1] for v in builds.values() if v[1] is not None), default=None)} if builds else None
+        b = temp_stats([e for t, e in tb if inw(t)])
+        if b: win["tempBlend"] = b   # only when there were blend-only charts: kept out of "temp" (what the app's score shows)
+        for key, blend in (("loo", False), ("looBlend", True)):
+            builds = {}
+            for r in recs:
+                if inw(r["_h"]) and r.get("loo") is not None and is_blend(r) == blend: builds[(r.get("built") or {}).get("app") or r["at"]] = (r["loo"], r.get("looMax"))
+            w_ = {"n": len(builds), "typ": round(st.mean(v[0] for v in builds.values()), 2),
+                  "worst": max((v[1] for v in builds.values() if v[1] is not None), default=None)} if builds else None
+            if w_ or not blend: win[key] = w_
         cur = {}
         for zone in ("all", "near", "mid", "outer"):
             z = {}
