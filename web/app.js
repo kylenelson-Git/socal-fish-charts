@@ -226,7 +226,7 @@ map.on('zoomend resize', fitMaxBounds); fitMaxBounds();
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', metric: false, imperial: true, maxWidth: 110 }).addTo(map);
 map.attributionControl.setPrefix(false);
-for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;
+for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['trk', 600], ['marks', 610], ['places', 615]]) map.createPane(n).style.zIndex = z;   // Dec 14 review, item 8: town names above the temperature tags and landing marks (they never take taps)
 for (const n of ['water', 'depth', 'cur']) map.getPane(n).style.pointerEvents = 'none';
 
 // NOAA's services render each tile on request: we ask for the tile's exact Web Mercator box, at the screen's pixel density.

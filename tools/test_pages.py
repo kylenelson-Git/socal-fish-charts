@@ -465,6 +465,15 @@ async def main():
         check("dec14_5_home_and_plan_hide_the_map_from_screen_readers", not h5 and not p5, {"home": h5, "plan": p5})
         check("dec14_5_the_map_reads_again_once_it_is_shown", re.search(r"button \"\d+(\.\d)?°\"", m5) is not None, m5[:300])
         check("dec14_5_no_page_errors", not errs, errs); await ctx.close()
+        # ---- Dec 14 review, item 8: on the map, town names stay readable: no temperature tag or landing mark covers one
+        ctx, pg, errs = await page(state={"port": 3, "mode": "gray"}, path="index.html#map", wait=1500)
+        cover = []
+        for (la, lo, z) in ((33.0, -117.35, 10), (33.3, -117.55, 10), (32.75, -117.3, 11)):
+            await pg.evaluate("([la, lo, z]) => { sfcT.mapNow.setView([la, lo], z, { animate: false }); }", [la, lo, z]); await pg.wait_for_timeout(900)
+            cover += await pg.evaluate("""(() => { const out = [], st = document.createElement('style'); st.textContent = '.plc, .plc span { pointer-events: auto !important; }'; document.head.append(st); for (const sp of document.querySelectorAll('.plc.town span')) { const r = sp.getBoundingClientRect(); if (!r.width || r.top < 60 || r.bottom > innerHeight - 60) continue;
+              for (const [fx, fy] of [[.2, .5], [.5, .5], [.8, .5]]) { const e = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy); if (e && !e.closest('.plc') && e.closest('.leaflet-marker-icon')) { out.push([sp.textContent, String(e.className.baseVal ?? e.className)]); break; } } } st.remove(); return out; })()""")
+        check("dec14_8_no_tag_or_landing_mark_covers_a_town_name", not cover, cover[:8])
+        check("dec14_8_no_page_errors", not errs, errs); await ctx.close()
         # ---- Dec 14 review, item 4: feedback goes straight to Kyle's inbox (Web3Forms, his pick), never "whoever sent you the app"
         src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'app.js')).read()
         key = re.search(r"feedbackKey:\s*'([^']*)'", src)
