@@ -354,9 +354,61 @@ def main():
     report["chl_ok"] = chl
     core = all(report.get(k, {}).get("ok") for k in ("m_l3s", "m_mur", "m_buoy"))
     report["core_ok"] = core
+    # SFC_BLEND_FALLBACK=1 (daily.yml): when the sharp map has no copy young enough (settle() above) but the blend and the buoys
+    # do, the chart is built from those two alone and says so (big_model.py, heads.py). Never with a stale sharp copy, never
+    # without the blend or the buoys: then the build stops as before.
+    could = not core and not report.get("m_l3s", {}).get("ok") and all(report.get(k, {}).get("ok") for k in ("m_mur", "m_buoy"))
+    blend_only = could and blend_switch()
+    if blend_only: report["blend_only"] = True
     json.dump(report, open("fetch_report.json", "w"), indent=1)
-    print("core inputs ok" if core else "CORE INPUTS MISSING", "| chlorophyll", "ok" if chl else "skipped")
-    sys.exit(0 if core else 2)
+    print("core inputs ok" if core else "SHARP MAP MISSING: building from the blend and the buoys alone (SFC_BLEND_FALLBACK)" if blend_only
+          else "CORE INPUTS MISSING", "| chlorophyll", "ok" if chl else "skipped")
+    for line in blend_notes(blend_only, could, status.get("m_l3s", {}).get("good")): print(line, flush=True)
+    sys.exit(0 if core or blend_only else 2)
+
+
+# ---------- the switch and its notes (review of Dec 13, 2026: nothing told the owner when the fallback started) ----------
+# SFC_BLEND_FALLBACK comes from the repository variable of the same name (daily.yml: ${{ vars.SFC_BLEND_FALLBACK || '0' }}):
+# "1" on, anything else off. Unset = "0" = the build stops as it always has. BLEND_SINCE remembers when the blend charts started
+# (in/ rides from build to build in the actions cache), so the first one and the first sharp build after them are called out.
+BLEND_SINCE = "in/blend_since.txt"
+
+def blend_switch():
+    return os.environ.get("SFC_BLEND_FALLBACK", "0") == "1"
+
+def blend_notes(blend_only, could, sharp_good=None, now=None):
+    """The build log's lines about the fallback: a ::warning:: on every blend build; a ::notice:: (and a line in the run's summary
+    page) on the first blend build and on the first sharp build after them; a ::warning:: when the switch is off and a blend chart
+    could have been built; a ::warning:: when the switch holds a value other than "0", "1" or nothing."""
+    now = now or dt.datetime.now(dt.timezone.utc); out, summ = [], []
+    v = os.environ.get("SFC_BLEND_FALLBACK", "")
+    if v not in ("", "0", "1"): out.append(f"::warning::SFC_BLEND_FALLBACK={v!r} was ignored: only \"1\" turns the blend fallback on, so it is off")
+    try: since = open(BLEND_SINCE).read().strip() or None
+    except OSError: since = None
+    copy = f" (its last good copy is from {sharp_good})" if sharp_good else ""
+    if blend_only:
+        if not since:
+            since = now.strftime("%Y-%m-%dT%H:%MZ")
+            try: os.makedirs(os.path.dirname(BLEND_SINCE), exist_ok=True); open(BLEND_SINCE, "w").write(since)
+            except OSError: pass
+            msg = (f"Blend fallback started: NOAA's sharp map has no copy under {MAX_AGE_H.get('m_l3s', 72)} hours old{copy}, so this build's chart is NASA's "
+                   f"blend tuned to the buoys, labeled as such in the app, with no temperature breaks. It ends by itself when the sharp map downloads again.")
+            out.append(f"::notice title=Blend fallback started::{msg}"); summ.append(f"### Blend fallback started ({since})\n\n{msg}\n")
+        out.append(f"::warning::No sharp map since {since}: the chart is NASA's blend tuned to the buoys (SFC_BLEND_FALLBACK){copy}")
+    else:
+        if since:
+            msg = f"Blend fallback ended: the sharp map is back (blend charts since {since})." if not could else f"Blend fallback stopped: the switch SFC_BLEND_FALLBACK is off (blend charts since {since})."
+            out.append(f"::notice title=Blend fallback ended::{msg}"); summ.append(f"### Blend fallback ended\n\n{msg}\n")
+            try: os.remove(BLEND_SINCE)
+            except OSError: pass
+        if could:
+            out.append(f"::warning::NOAA's sharp map has no copy under {MAX_AGE_H.get('m_l3s', 72)} hours old{copy}, so no chart was built. The blend fallback is off "
+                       f"(repository variable SFC_BLEND_FALLBACK is {v or 'not set'}); set it to 1 to build a labeled blend chart in this case.")
+    if summ and os.environ.get("GITHUB_STEP_SUMMARY"):
+        try:
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f: f.write("\n".join(summ) + "\n")
+        except OSError: pass
+    return out
 
 if __name__ == "__main__":
     main()

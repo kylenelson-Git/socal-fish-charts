@@ -515,6 +515,58 @@ Where a page is about another service than the one we call, applying it is our i
 | CO-OPS ([data API](https://tidesandcurrents.noaa.gov/api/)) | about the tides and currents API: `application` "provides an 'identifier' in automated activity / error logs" | the phones still send `application=SoCalFishCharts` (a web change). opendap.co-ops.nos.noaa.gov is a different service: Not verified |
 | NDBC ([realtime access](https://www.ndbc.noaa.gov/faq/rt_data_access.shtml)) | "We ask that you limit your retrievals to a minimal level." | NDBC's files are read only as ERDDAP's fallback, at main's pace, with the overall limit (E) |
 
+## When NOAA's sharp map is gone: the blend fallback (SFC_BLEND_FALLBACK)
+
+The chart is built from NOAA's sharp 2 km map (ACSPO L3S), NASA's gap-free MUR blend and the buoys. When the sharp map doesn't
+download, `pipeline/fetch.py` uses its last good copy for up to 72 hours (as always). Past that, with the switch off, the build
+stops: the site keeps its last chart ("Today's chart couldn't be built"), and ten days after the newest sharp day the publish
+check stops every deploy, live buoys, wind and currents included. With the switch on, the chart is built from the blend and the
+buoys alone and says so everywhere.
+
+**The switch** is the repository variable `SFC_BLEND_FALLBACK` (Settings > Secrets and variables > Actions > Variables), read by
+the "Build the water data" step of `daily.yml`. `1` = on. Not set (the default), `0` or anything else = off, the behavior before
+this change. A value other than `0` or `1` gets a `::warning::` and counts as off. Turn it on only after the app version that
+carries this change has been live for a few days (see "Old copies of the app" below).
+
+**What a blend build does:** the newest MUR day tuned to the last 24 hours of buoys (`big_model.py` with the sharp map's weight at
+0), no temperature breaks (`brk` empty; the blend alone misses most of them), no sharp days and no 6-day history, its own
+hidden-buoy test as its accuracy number, "as of" the build time. `app.json` says `stats.src: "blend"` and `stats.blendDay`.
+It is decided per build from what downloaded: the first build that gets the sharp map again is a normal build, nothing is left behind.
+
+**What people see:** the first heads-up line ("No sharp satellite map since ...: ... This chart is NASA's smoother gap-free blend
+tuned to the buoys, so temperature breaks aren't drawn ..."); the headline ("(NASA's blend: no sharp map today)") and its lede;
+"Temps Dec 14 · blend" on the stamp and Home's chip (in its warning look); the legend, the Temps line, Today's facts, "Latest
+satellite", the tap readout ("NASA's blend tuned to the buoys ..."), fish tips that point at the pink break lines ("No pink lines
+today ..."), the trip plan (no spot scored on a break; the next-day line doesn't repeat the "beat NOAA's forecast" test result,
+which was measured on sharp charts). A catch logged during a blend build saves `cond.sst.src: "blend"` and shows it.
+
+**What the owner sees:** each blend build logs `::warning::No sharp map since <time> ...`; the first one also a
+`::notice title=Blend fallback started::` and a line on the run's summary page, and the first sharp build after them a
+`::notice title=Blend fallback ended::` (the start time rides in `pipeline/in/blend_since.txt`, the actions cache). With the
+switch off, a build that could have made a blend chart logs a `::warning::` naming the variable. GitHub shows these on the run
+page; it emails only for failed runs.
+
+**Accuracy:** one measure everywhere, the root mean square of the misses at hidden buoys (what the app calls the typical miss).
+On 28 past six-day windows (168 days, `tools/blend_fallback_evidence.py`), blend alone against the sharp mix, same buoys:
+winter 0.39 -> 0.54 °F typical (within 1 °F: 97.3% -> 92.6%), summer 0.89 -> 1.15 °F (83.1% -> 71.5%). The accuracy log
+(`tools/accuracy_log.py`) saves `src: "blend"` with each run of a blend chart and scores those runs on their own (`tempBlend`,
+`looBlend`): they stay out of the headline score, the daily trend and the emails, and the accuracy page says how many it left out.
+
+**Summer and the 1.5 °F limit:** in summer the blend's own test comes close to the publish limit (7 of 23 summer windows at
+1.35 °F or more, worst 1.49 °F). The limit is not loosened for blend charts: one over it is refused like any chart, and the
+site keeps the chart it already has (with "Today's chart couldn't be built"), which during an outage is usually the previous
+blend chart. So in a summer outage some builds will not update the chart.
+
+**Old copies of the app:** the service worker serves the cached `app.js` first. An `app.js` from before this change, given a blend
+chart, cannot label it (an open app can keep a sharp-looking "Temps <date>" stamp) and on a cold start fails on the empty sharp
+days ("Couldn't load today's data"). So the release that carries this change must bump the shell version in `web/sw.js`, and the
+switch should be turned on only once that release has reached the phones. The data side helps old copies where it can: the
+heads-up line and the headline, which every version shows, both say "blend".
+
+**Tests:** `tools/test_blend_fallback.py` (fetch.py's decision, the real build chain on made-up inputs both ways, the publish
+checks, the switch-off chart against the reference scripts in `tools/fixtures/blend-ref` (runs in CI), the switch and its log
+lines) and `tools/test_blend_fallback_app.py` (every label above on a phone-size screen, with the normal chart as control).
+
 ## Data and credits
 
 - **Charts, wrecks, rocks and bottom samples:** NOAA Office of Coast Survey (Chart Display Service, ENC Direct to GIS).

@@ -1,6 +1,6 @@
 """Temperature model for the big chart. Inputs: in/m_mur.csv (MUR, 0.02 deg), in/m_l3s.csv (ACSPO 2 km), in/m_buoy.csv; b_* base layers.
 Outputs: b_cube.npy, b_L.npy, b_SC.npy, b_bestF.npy, b_bg.npy, b_days.json, b_model.json"""
-import json, math, numpy as np, pandas as pd
+import json, math, os, numpy as np, pandas as pd
 from scipy.ndimage import distance_transform_edt
 from scipy.interpolate import griddata, RegularGridInterpolator
 from big_cfg import *
@@ -15,9 +15,16 @@ for t in days:
     cube.append(RegularGridInterpolator((mla, mlo), g, bounds_error=False, fill_value=None)(np.c_[LAT.ravel(), LON.ravel()]).reshape(NY, NX))
 cube = np.array(cube); print("MUR days", [d[:10] for d in days])
 # ---------- sharp ACSPO 2 km ----------
-l = pd.read_csv("in/m_l3s.csv", skiprows=[1]); sdays = sorted(l.time.unique())
-la0 = float(l.latitude.min()); lo0 = float(l.longitude.min()); R = 0.02
-ny = int(round((l.latitude.max() - la0) / R)) + 1; nx = int(round((l.longitude.max() - lo0) / R)) + 1
+# SFC_BLEND_FALLBACK=1 and no in/m_l3s.csv (fetch.py found no copy young enough, and the blend and buoys are good): no sharp days.
+# The chart is the newest blend day tuned to the buoys, and the hidden-buoy test runs on the blend's days with the blend alone (W 0).
+BLEND_ONLY = os.environ.get("SFC_BLEND_FALLBACK") == "1" and not os.path.exists("in/m_l3s.csv")
+if BLEND_ONLY:
+    l = pd.DataFrame({"time": []}); sdays = []; la0, lo0, R = LAT0, LON0, 0.02
+    ny = int(round((LAT1 - LAT0) / R)) + 1; nx = int(round((LON1 - LON0) / R)) + 1; print("NO SHARP MAP: the blend and the buoys alone")
+else:
+    l = pd.read_csv("in/m_l3s.csv", skiprows=[1]); sdays = sorted(l.time.unique())
+    la0 = float(l.latitude.min()); lo0 = float(l.longitude.min()); R = 0.02
+    ny = int(round((l.latitude.max() - la0) / R)) + 1; nx = int(round((l.longitude.max() - lo0) / R)) + 1
 L = np.full((len(sdays), ny, nx), np.nan)
 for t, g in l.groupby("time"):
     k = sdays.index(t); g = g[(g.quality_level == 5) & g.sea_surface_temperature.notna()]
@@ -63,7 +70,6 @@ print("sharp days", rep["sharp_px"], "speckle", rep["speckle"], "cold cloud-edge
 # 3 km of the hidden buoy, within 1 F went from 61.2% to 66.2% (95% range +1.9 to +8.3 points) and the typical miss from
 # 0.72 to 0.65 F; all predictions 83.0% -> 83.1%; Nov 6-Dec 5: 97.0% -> 97.3%. The night-only fill tried first (9 PM-5 AM,
 # one offset a day) didn't pass and is gone. SFC_GOES=0 turns this off.
-import os
 from scipy.io import netcdf_file
 from goes_fill import day_hours, looks_on_grid, hourly_composite
 rep["goes"] = {}
@@ -106,7 +112,7 @@ def sharp01(Lk):
             ii = i0 + di; jj = j0 + dj; okk = (ii >= 0) & (ii < ny) & (jj >= 0) & (jj < nx)
             v = np.full(LAT.shape, np.nan); v[okk] = Lk[ii[okk], jj[okk]]; ww = wy * wx * ~np.isnan(v); s += np.nan_to_num(v) * ww; w += ww
     out = np.where(w > 0, s / np.maximum(w, 1e-12), near); out[np.isnan(near) | ~sea] = np.nan; return out
-SC = np.array([sharp01(L[k]) for k in range(len(sdays))])
+SC = np.array([sharp01(L[k]) for k in range(len(sdays))]).reshape(len(sdays), NY, NX)
 PI, PJ = np.meshgrid(np.arange(ny), np.arange(nx), indexing="ij"); PLA = la0 + PI * R; PLO = lo0 + PJ * R
 inb = (PLA >= LAT0) & (PLA <= LAT1 - RES) & (PLO >= LON0) & (PLO <= LON1 - RES)
 def full(Lk, MUR):
@@ -148,21 +154,22 @@ def corr(res, idx, qa, qo, qu, qv, nz=0.25):
 # ---------- scorecards over every sharp day ----------
 mk_of = lambda sd: days.index(next(t for t in days if t[:10] == sd[:10])) if any(t[:10] == sd[:10] for t in days) else None
 res_by_w = {}; card = {"mur": [], "sharp": []}; perbuoy = {s: [] for s in S}
-for W in (1.0, 0.75, 0.5):
+TDAYS, WS, WC = (days, (0.0,), 0.0) if BLEND_ONLY else (sdays, (1.0, 0.75, 0.5), 0.75)   # test days, mixes tried, the mix the scorecards use
+for W in WS:
     E_, P_ = [], []
-    for k, sd in enumerate(sdays):
+    for k, sd in enumerate(TDAYS):
         mk = mk_of(sd)
         if mk is None: continue
         day = pd.Timestamp(sd[:10]); yb = np.array([wmean(s, day, day + pd.Timedelta(days=1)) for s in S]); ok = ~np.isnan(yb)
-        bgs, npx = full(L[k], cube[mk]); bgx = W * bgs + (1 - W) * cube[mk]
+        bgs, npx = (cube[mk], 0) if BLEND_ONLY else full(L[k], cube[mk]); bgx = W * bgs + (1 - W) * cube[mk]
         bgb = np.array([bil(bgx, *BL[i]) for i in range(NB)]); r = yb - bgb
         for i in np.nonzero(ok)[0]:
             idx = [j for j in np.nonzero(ok)[0] if j != i]
             e = bgb[i] + corr(r, idx, BL[[i], 0], BL[[i], 1], ub[[i]], dkb[[i]])[0] - yb[i]; E_.append(e)
-            if W == 0.75: perbuoy[S[i]].append(e)
-        if W == 0.75:
+            if W == WC: perbuoy[S[i]].append(e)
+        if W == WC:
             card["mur"] += list((np.array([bil(cube[mk], *BL[i]) for i in range(NB)]) - yb)[ok])
-            for i in np.nonzero(ok)[0]:
+            for i in ([] if BLEND_ONLY else np.nonzero(ok)[0]):
                 fy, fx = (BL[i, 0] - la0) / R, (BL[i, 1] - lo0) / R; best_ = None
                 for a in range(max(0, int(fy) - 2), min(ny, int(fy) + 3)):
                     for b in range(max(0, int(fx) - 2), min(nx, int(fx) + 3)):
@@ -170,37 +177,42 @@ for W in (1.0, 0.75, 0.5):
                         dd = math.hypot((la0 + a * R - BL[i, 0]) * KY, (lo0 + b * R - BL[i, 1]) * KX)
                         if best_ is None or dd < best_[0]: best_ = (dd, L[k, a, b])
                 if best_ and best_[0] <= 3.0: card["sharp"].append(best_[1] - yb[i])
-        if k < len(sdays) - 1:
-            nd = pd.Timestamp(sdays[k + 1][:10]); yn = np.array([wmean(s, nd, nd + pd.Timedelta(days=1)) for s in S]); okn = ok & ~np.isnan(yn)
+        if k < len(TDAYS) - 1:
+            nd = pd.Timestamp(TDAYS[k + 1][:10]); yn = np.array([wmean(s, nd, nd + pd.Timedelta(days=1)) for s in S]); okn = ok & ~np.isnan(yn)
             P_ += list((bgb + np.nanmean(r) - yn)[okn])
     E_ = np.array(E_); P_ = np.array(P_)
     res_by_w[W] = {"loo": round(float(np.sqrt((E_ ** 2).mean())), 2), "looMax": round(float(np.abs(E_).max()), 2), "n": len(E_), "nextDay": round(float(np.sqrt((P_ ** 2).mean())), 2), "nextN": len(P_)}
     print("W", W, res_by_w[W])
 Wb = min(res_by_w, key=lambda w: res_by_w[w]["loo"] + (0.005 if w != 0.75 else 0))
-st = lambda e: {"n": len(e), "rms": round(float(np.sqrt(np.mean(np.square(e)))), 2), "mean": round(float(np.mean(e)), 2), "max": round(float(np.max(np.abs(e))), 2)}
+st = lambda e: {"n": len(e), "rms": round(float(np.sqrt(np.mean(np.square(e)))), 2), "mean": round(float(np.mean(e)), 2), "max": round(float(np.max(np.abs(e))), 2)} if len(e) else {"n": 0}
 rep["W"] = Wb; rep["wtest"] = {str(k): v for k, v in res_by_w.items()}; rep["mur"] = st(card["mur"]); rep["sharp"] = st(card["sharp"])
 rep["looBy"] = {s: round(float(np.sqrt(np.mean(np.square(v)))), 2) for s, v in perbuoy.items() if v}
 rep["miss"] = {}
 for i, s in enumerate(S):
     e = []
-    for k, sd in enumerate(sdays):
+    for k, sd in enumerate(TDAYS):
         mk = mk_of(sd)
         if mk is None: continue
         day = pd.Timestamp(sd[:10]); y = wmean(s, day, day + pd.Timedelta(days=1))
         if not np.isnan(y): e.append(bil(cube[mk], *BL[i]) - y)
     rep["miss"][s] = round(float(np.sqrt(np.mean(np.square(e)))), 2) if e else None
 # ---------- best guess now ----------
-kb = len(sdays) - 1
-while rep["sharp_px"][sdays[kb][:10]] < 0.3 * max(rep["sharp_px"].values()): kb -= 1     # newest mostly-clear sharp day
-mkb = mk_of(sdays[kb])
-if mkb is None:   # blend not posted yet for the newest sharp day: use the newest blend day on or before it
-    mkb = max([i for i, t in enumerate(days) if t[:10] <= sdays[kb][:10]] or [len(days) - 1])
-bg, npx = full(L[kb], cube[mkb]); bgw = Wb * bg + (1 - Wb) * cube[mkb]
+if BLEND_ONLY:   # the newest blend day alone (W 0)
+    mkb = len(days) - 1; bg = cube[mkb].copy()
+else:
+    kb = len(sdays) - 1
+    while rep["sharp_px"][sdays[kb][:10]] < 0.3 * max(rep["sharp_px"].values()): kb -= 1     # newest mostly-clear sharp day
+    mkb = mk_of(sdays[kb])
+    if mkb is None:   # blend not posted yet for the newest sharp day: use the newest blend day on or before it
+        mkb = max([i for i, t in enumerate(days) if t[:10] <= sdays[kb][:10]] or [len(days) - 1])
+    bg, npx = full(L[kb], cube[mkb])
+bgw = Wb * bg + (1 - Wb) * cube[mkb]
 bgb = np.array([bil(bgw, *BL[i]) for i in range(NB)]); r = B24 - bgb
 cf = corr(r, list(range(NB)), LAT.ravel(), LON.ravel(), U.ravel(), dmain.ravel()).reshape(NY, NX)
 bestF = bgw + cf
-rep["best"] = {"fromSharp": sdays[kb][:10], "blendDay": days[mkb][:10], "buoyEnd": tlast.strftime("%Y-%m-%dT%H:%MZ"), "offset": round(float(r.mean()), 2), "resid": dict(zip(S, np.round(r, 2).tolist())),
+rep["best"] = {"fromSharp": None if BLEND_ONLY else sdays[kb][:10], "blendDay": days[mkb][:10], "buoyEnd": tlast.strftime("%Y-%m-%dT%H:%MZ"), "offset": round(float(r.mean()), 2), "resid": dict(zip(S, np.round(r, 2).tolist())),
                "atBuoy": dict(zip(S, np.round([bil(bestF, *BL[i]) - B24[i] for i in range(NB)], 2).tolist()))}
+if BLEND_ONLY: rep["best"]["blendOnly"] = True
 sw = {}
 for s in S:
     t, x = ser[s]; g = pd.Series(x, index=pd.to_datetime(t)); g = g[g.index >= tlast - pd.Timedelta(hours=24)].resample("2h").mean().dropna(); sw[s] = round(float(g.max() - g.min()), 2)

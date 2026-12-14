@@ -52,14 +52,15 @@ lvh = lambda f: [x / 2 for x in range(int(np.ceil(np.nanmin(f[sea]) * 2)), int(n
 out = {"bbox": [LON0, LAT0, LON1, LAT1], "res": RES, "nx": NX, "ny": NY}
 bm = np.where(sea, best, np.nan); gB = grad(bm, 1.0); gBm = np.where(OFF, np.nan_to_num(gB), 0)
 out["fused"] = T(best); out["fused15"] = T15(best); out["isoFused"] = cont(bm, lvq(best)); out["grad"] = g8(gB)
-out["brk"] = longlines(cont(gBm, [0.22], 5)[0]["lines"])
+BLEND_ONLY = bool(rep["best"].get("blendOnly"))   # no sharp map this build (big_model.py, SFC_BLEND_FALLBACK): no breaks are drawn
+out["brk"] = [] if BLEND_ONLY else longlines(cont(gBm, [0.22], 5)[0]["lines"])
 nS = len(dd["sdays"]); gS = [np.where(np.isnan(g), 0, g) for g in (grad(SC[k], 1.0) for k in range(nS))]
-cntS = sum(((g >= 0.22) & OFF).astype(int) for g in gS)
+cntS = sum(((g >= 0.22) & OFF).astype(int) for g in gS) if nS else np.zeros(sea.shape, int)
 out["sdays"] = dd["sdays"]; out["scube"] = [T(SC[k]) for k in range(nS)]
 out["isoSharp"] = [cont(SC[k], lvh(SC[k])) if (~np.isnan(SC[k]) & sea).sum() > 2000 else [] for k in range(nS)]
 out["brkSharp"] = [longlines(cont(np.where(OFF, gS[k], 0), [0.22], 5)[0]["lines"]) for k in range(nS)]
 out["cntS"] = u8(np.where(sea, cntS, 0).ravel()); REP_S = 3 if nS >= 5 else 2
-out["steadyS"] = longlines(cont(np.where(OFF, cntS, 0).astype(float), [REP_S - 0.5], 3)[0]["lines"], 2.0)
+out["steadyS"] = longlines(cont(np.where(OFF, cntS, 0).astype(float), [REP_S - 0.5], 3)[0]["lines"], 2.0) if nS else []
 nB = len(dd["days"]); gM = [grad(cube[k]) for k in range(nB)]; cnt = sum(((g >= 0.22) & OFF).astype(int) for g in gM); REP_B = 4 if nB >= 6 else 3
 out["days"] = dd["days"]; out["cube"] = [T(cube[k]) for k in range(nB)]
 out["isoDays"] = [cont(np.where(sea, cube[k], np.nan), lvh(cube[k])) for k in range(nB)]
@@ -84,9 +85,9 @@ out["land"] = base["land"]; out["rings"] = base["rings"]; out["contFm"] = base["
 out["depth"] = i16(np.clip(depth, 0, 32000).ravel()); out["sea"] = u8(sea.ravel())
 # ---------- summary ----------
 m = (cntS >= REP_S) & OFF
-with warnings.catch_warnings():   # cells no sharp map saw clear come out NaN, quietly
-    warnings.simplefilter("ignore", RuntimeWarning); gm = np.nanmean(np.where(np.array([~np.isnan(SC[k]) for k in range(nS)]), np.array(gS), np.nan), axis=0)
 if m.any():
+    with warnings.catch_warnings():   # cells no sharp map saw clear come out NaN, quietly
+        warnings.simplefilter("ignore", RuntimeWarning); gm = np.nanmean(np.where(np.array([~np.isnan(SC[k]) for k in range(nS)]), np.array(gS), np.nan), axis=0)
     i, j = np.unravel_index(np.nanargmax(np.where(m, gm, -1)), m.shape)
     out["edge"] = {"lat": round(float(lats[i]), 3), "lon": round(float(lons[j]), 3), "days": int(cntS[i, j]), "of": nS, "off": round(float(ds[i, j]), 1)}
 else:
@@ -97,11 +98,13 @@ i, j = np.unravel_index(np.argmax(np.where(sea, best, -99)), best.shape)
 out["warmest"] = {"lat": round(float(lats[i]), 3), "lon": round(float(lons[j]), 3), "f": round(float(best[i, j]), 2), "off": round(float(ds[i, j]), 1)}
 band = lambda lo, hi: round(float(best[sea & (ds >= lo) & (ds < hi)].mean()), 2)
 out["bands"] = {"in": band(0, 1.5), "mid": band(1.5, 5), "out": band(5, 10), "far": band(10, 25), "deep": band(25, 999), "at4": band(3.5, 5)}
-out["range"] = [round(float(min(best[sea].min(), np.nanmin(SC[:, sea]), cube[:, sea].min())), 2), round(float(max(best[sea].max(), np.nanmax(SC[:, sea]), cube[:, sea].max())), 2)]
+_lo = [best[sea].min(), cube[:, sea].min()] + ([np.nanmin(SC[:, sea])] if nS else []); _hi = [best[sea].max(), cube[:, sea].max()] + ([np.nanmax(SC[:, sea])] if nS else [])
+out["range"] = [round(float(min(_lo)), 2), round(float(max(_hi)), 2)]
 out["stats"] = {"buoyEnd": rep["best"]["buoyEnd"], "fromSharp": rep["best"]["fromSharp"], "w": rep["W"], "loo": rep["wtest"][str(rep["W"])]["loo"],
                 "looMax": rep["wtest"][str(rep["W"])]["looMax"], "looN": rep["wtest"][str(rep["W"])]["n"], "nextDay": rep["wtest"][str(rep["W"])]["nextDay"],
                 "wtest": rep["wtest"], "mur": rep["mur"], "sharp": rep["sharp"], "miss": rep["miss"], "swing": rep["swing"], "sharpPx": rep["sharp_px"],
-                "repS": REP_S, "repB": REP_B, "resid": rep["best"]["resid"], "nbuoy": len(B)}
+                "repS": REP_S, "repB": REP_B, "resid": rep["best"]["resid"], "nbuoy": len(B),
+                **({"src": "blend", "blendDay": rep["best"]["blendDay"]} if BLEND_ONLY else {})}
 order = ["bbox", "res", "nx", "ny", "range", "edge", "coolest", "warmest", "bands", "weekChange", "stats", "days", "sdays", "buoys", "land", "rings", "sea",
          "temp", "std", "fused", "fused15", "grad", "cnt", "cntS", "depth", "contFm", "contM", "iso", "isoFused", "brk", "steady", "steadyS",
          "cube", "isoDays", "brkDays", "scube", "isoSharp", "brkSharp"]
