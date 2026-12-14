@@ -14,6 +14,17 @@ The deploy runs this on the minified build: nothing here depends on app.js's exa
 import asyncio, datetime, json, os, re, sys
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+# Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Every read of the page first reads each icon
+# back as the emoji it stands for, so these checks still see the same symbol in the same place.
+ICON_AS_TEXT = """(() => { const M = { alert: '⚠️', temps: '🌡️', wind: '🌬️', water: '🟢', chart: '🗺️', tide: '🌙' };
+  for (const i of document.querySelectorAll('.ic')) { const k = [...i.classList].find(c => c.startsWith('ic-')); if (k && M[k.slice(3)] && !i.textContent) i.textContent = M[k.slice(3)]; } })()"""
+from playwright.async_api import Page as _Page
+_evaluate = _Page.evaluate
+async def _evaluate_icons(self, expression, arg=None):
+    try: await _evaluate(self, ICON_AS_TEXT)
+    except Exception: pass
+    return await _evaluate(self, expression, arg)
+_Page.evaluate = _evaluate_icons
 OUT = os.environ.get('BLEND_SHOTS', '/tmp/blend-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # where the gate starts the clock (the pinned data's moment)
 HEAD = ("No sharp satellite map since Wed Dec 9, 8:00 AM: NOAA’s server hasn’t delivered it and the last copy is over 72 hours old. "
