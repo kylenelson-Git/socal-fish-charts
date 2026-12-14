@@ -19,7 +19,7 @@ OUT = "../web/data/landings.json"
 UA = "socal-fish-charts (github.com/kylenelson-Git/socal-fish-charts)"
 TZ = ZoneInfo("America/Los_Angeles")
 PAGE = "/dock_totals/boats.php"
-DAYS = 3            # the latest day with counts and the two before it, per site
+DAYS = 7            # the latest day with counts and the six before it, per site (v0.36: the 7-day trend; was 3)
 PAUSE = 2.0         # seconds between pages on the same site
 SOURCES = [
     {"id": "sd", "name": "SanDiegoFishReports.com", "base": "https://www.sandiegofishreports.com"},
@@ -296,6 +296,9 @@ def dated(root, base, fallback=None):
     return day, rows
 
 
+def day_before(d): return (dt.date.fromisoformat(d) - dt.timedelta(days=1)).isoformat()
+
+
 def read_source(src, old, today):
     """The latest DAYS days with counts on one site: [(date, [trip])], newest first. Days before yesterday come from the
     live copy when it has them (they're final), so a run usually reads one page per site."""
@@ -307,9 +310,9 @@ def read_source(src, old, today):
         d = back[0]
         if d < (today - dt.timedelta(days=1)).isoformat() and d in old.get("have", {}).get(src["id"], []):
             days.append((d, old_rows(old, src["id"], d)))
-            back = [x for x in old["have"][src["id"]] if x < d] or back[1:]; continue      # the days before it, as the live copy has them
+            back = [x for x in old["have"][src["id"]] if x < d] or [x for x in back[1:] if x < d] or [day_before(d)]; continue   # the days before it, as the live copy has them (then the day before the oldest)
         r2 = tree(get(f"{url}?date={d}")); d2, rows2 = dated(r2, src["base"], d)
-        days.append((d2 or d, rows2)); back = [x for x in prev_dates(r2) if x < min(d, d2 or d)] or back[1:]
+        days.append((d2 or d, rows2)); back = [x for x in prev_dates(r2) if x < min(d, d2 or d)] or [x for x in back[1:] if x < min(d, d2 or d)]
     return days
 
 
