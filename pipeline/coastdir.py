@@ -3,11 +3,13 @@ each point, not one fixed bearing. Moving up the coast (toward Point Conception)
 
 How: the mainland from the base layers this pipeline already builds (make_base.py: b_dmain.npy, the biggest connected piece of land,
 California and Baja together, from NOAA NCEI's DEM Global Mosaic; no new download). Bays and harbors with mouths a few miles wide are
-closed over (so inside San Diego Bay the coast is the open coast across its mouth), islands never count. Each shore cell's direction
+closed over (so inside San Diego Bay the coast is the open coast across its mouth). Each shore cell's direction
 is the main axis of the shore within 6 nm of it (about 12 nm of coast, so headlands and harbor mouths don't swing it), pointed the way
 the along-shore distance (b_U.npy, km from the chart's north edge) gets smaller: toward Point Conception. Every 0.05-degree cell of
 the chart takes the direction of its nearest shore cell. West of Point Conception, and off the chart, there is none: the app then
-gives the compass way only.
+gives the compass way only. Islands (v0.36 follow-up; Kyle, Dec 14, 7:41 AM: "Yes, follow the island's coast"): a cell within 5 nm of an
+island's shore, and nearer it than the mainland's, follows that island's own shore (its main axis within 3 nm), pointed the same general
+way as the mainland's up-coast there. A very small island (Santa Barbara Island, the Coronados) gives its long axis.
 
   python3 coastdir.py      (re)build b_coastdir.json from the base layers, and print a few places' bearings
 The grid is static (the coast doesn't move), committed, and published inside currents.json as "coast" (currents.py); the app, the
@@ -23,6 +25,8 @@ CONCEPTION = (34.448, -120.471)   # the line's north end: west of it, no uphill 
 SMOOTH_NM = 6.0                   # radius of shore used for each direction (about 12 nm of coast)
 CLOSE_KM = 3.0                    # bays and harbors with mouths under about twice this are closed over
 NONE = 255
+ISLE_NM = 5.0                     # a cell this close to an island's shore (and nearer it than the mainland's) follows the island's coast
+ISLE_SMOOTH_NM = 3.0              # radius of island shore used for each direction (islands are small: Catalina is about 18 nm long)
 
 
 def _build():
@@ -54,9 +58,31 @@ def _build():
     gy, gx = round((LAT1 - LAT0) / STEP) + 1, round((LON1 - LON0) / STEP) + 1
     GL, GO = np.meshgrid(LAT0 + np.arange(gy) * STEP, LON0 + np.arange(gx) * STEP, indexing="ij")
     _, nn = T.query(np.c_[(GO.ravel() - lon0) * kx, (GL.ravel() - lat0) * ky])
-    out = np.round(up[nn] / 2).astype(int) % 180
+    mup = up[nn].copy()                                               # the mainland's up-coast bearing at every cell
+    # Kyle, Dec 14, 7:41 AM: island shores get their own uphill and downhill, following the island's coast ("Yes, follow the island's coast";
+    # 7:39 AM: "The coast around an island is pretty much the same as the actual california coast line"). An island here is land apart from
+    # the mainland (islands inside a closed-over bay or harbor are the mainland's). A cell nearer an island's shore than the mainland's, and
+    # within ISLE_NM of it, takes the main axis of that island's shore within ISLE_SMOOTH_NM, pointed the way that is within 90 degrees of
+    # the mainland's up-coast bearing there (so up the island's coast is the same general way as up the mainland's).
+    isl = (~sea) & ~((dmain == 0) & ~sea) & ~M
+    iedge = np.zeros_like(isl); iedge[1:, :] |= sea[:-1, :]; iedge[:-1, :] |= sea[1:, :]; iedge[:, 1:] |= sea[:, :-1]; iedge[:, :-1] |= sea[:, 1:]
+    ij, ii = np.nonzero(isl & iedge)
+    if len(ij) >= 3:
+        IX = np.c_[(lon0 + ii * res - lon0) * kx, (lat0 + ij * res - lat0) * ky]; IT = cKDTree(IX); iax = np.full(len(IX), np.nan)
+        for k, nb in enumerate(IT.query_ball_point(IX, ISLE_SMOOTH_NM * 1.852)):
+            if len(nb) < 3: continue
+            P = IX[nb] - IX[nb].mean(0); w, v = np.linalg.eigh(P.T @ P); t = v[:, 1]
+            iax[k] = math.degrees(math.atan2(t[0], t[1])) % 180          # the axis, either way along it
+        ok = np.isfinite(iax); IX, iax = IX[ok], iax[ok]; IT = cKDTree(IX)
+        G = np.c_[(GO.ravel() - lon0) * kx, (GL.ravel() - lat0) * ky]
+        di, ni = IT.query(G); dm, _ = T.query(G)
+        use = (di <= ISLE_NM * 1.852) & (di < dm)
+        a = iax[ni[use]]; m = mup[use]
+        a = np.where(np.abs((a - m + 540) % 360 - 180) <= 90, a, (a + 180) % 360)
+        mup[use] = a
+    out = np.round(mup / 2).astype(int) % 180
     out[GO.ravel() < CONCEPTION[1] - 1e-9] = NONE                    # west of Point Conception: none
-    return {"v": 1, "about": "Up-coast bearing (degrees true / 2, one byte a cell, 255 = none), the mainland directly inshore, smoothed over about 12 nm (pipeline/coastdir.py)",
+    return {"v": 1, "about": "Up-coast bearing (degrees true / 2, one byte a cell, 255 = none), the mainland directly inshore, smoothed over about 12 nm; near an island's shore, that island's own coast (pipeline/coastdir.py)",
             "step": STEP, "lat0": LAT0, "lon0": LON0, "lat1": LAT1, "lon1": LON1, "ny": gy, "nx": gx,
             "b": base64.b64encode(out.astype(np.uint8).tobytes()).decode()}
 

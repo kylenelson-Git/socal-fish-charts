@@ -314,7 +314,8 @@ window.sfcPagesStart = (A, H) => {
   });
 
   if (window.sfcT) window.sfcT.pages = { get mode() { return mode; }, draw, toggle: (k, on) => toggle(k, on), uninstall: () => fail(new Error('test: pages taken out')), on: ON };
-  return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode };
+  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) LOG.step(sub, id); });   // a back or forward step inside the Log book page (home.js)
+  return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step };
 
   } catch (e) { uninstall(); throw e; }   // (home.js logs it and goes on without pages)
 };

@@ -113,6 +113,12 @@ window.sfcHomeStart = A => {
     show(s);
   });
   const replace = guard(function replace(s) { history.replaceState({ sfc: s, d: depth }, '', addr(s)); trail[depth] = s; show(s); });
+  /** Kyle, Dec 14, 7:42 AM ("back swipe returns to the list"): a screen inside a section's page (a catch's details, Bring in, save out) is a step of its own,
+      so the back gesture closes it and lands on the page's list; the page's own Back button steps back through it the same way (pages.js, logpage.js) */
+  const step = guard(function step(sub, id) {
+    if (!cur || cur === 'home') return false;
+    history.pushState({ sfc: cur, d: depth + 1, sub, id: id == null ? null : String(id) }, '', addr(cur)); depth++; trail.length = depth; trail[depth] = cur; return true;
+  });
   /** a section's panel or Settings closed on its own: back to the map if that's where it was opened from, else the map in its place */
   let afterPop = null;   // what to do once that step back has landed (the browser steps back a moment later)
   const toMap = guard(function toMap(then) {
@@ -128,6 +134,7 @@ window.sfcHomeStart = A => {
     }
     depth = st.d; trail[depth] = st.sfc;
     if (st.sfc !== cur) show(st.sfc);
+    if (PG && PG.step && cur === st.sfc) try { PG.step(st.sfc, st.sub || null, st.id || null); } catch (e) { console.error(e); }   // the page's own screen for this step (or its list)
     if (afterPop && !dead) { const f = afterPop; afterPop = null; if (cur === 'map') f(); }
   });
   listen(window, 'popstate', () => popped());
@@ -668,7 +675,7 @@ window.sfcHomeStart = A => {
   // the section pages (pages.js, v0.31.0): their own piece, with their own switches (CFG.pages). They draw a section that is a page and
   // the bottom bar; everything else stays Home's. A mistake in them takes them out (PG = null) and the section is shown the old way.
   if (typeof window.sfcPagesStart === 'function') try {
-    PG = window.sfcPagesStart(A, { go, back, quiet, toMap, tileOn, lineCells, nextTide, nextMorning, planMade, port, portSet, fcKey, ICON,
+    PG = window.sfcPagesStart(A, { go, back, step, quiet, toMap, tileOn, lineCells, nextTide, nextMorning, planMade, port, portSet, fcKey, ICON,
       get cur() { return cur; }, get depth() { return depth; }, get trail() { return trail; }, get dataReady() { return dataReady; }, get failed() { return failed; },
       onDead: () => { PG = null; if (dead) return; const s = cur; cur = null; show(s); } }) || null;
     if (PG) undo.push(() => { const p = PG; PG = null; if (p) p.uninstall(); });

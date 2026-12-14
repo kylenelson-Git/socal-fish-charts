@@ -263,6 +263,16 @@ window.sfcLogPage = (A, H, K) => {
     redraw2();
     if (v === 'list') el.scrollTop = listY; else { el.scrollTop = 0; const h = el.querySelector(VIEWS[v] + ' [data-focus]'); if (h && sub) h.focus({ preventScroll: true }); }
   }
+  // Kyle, Dec 14, 7:42 AM: "back swipe returns to the list". A catch's details and Bring in, save out are a step in the phone's history (home.js step), so
+  // the back gesture closes them; the page's own Back button steps back the same way (no extra step is left behind)
+  function openSub(v, id) { setView(v, id); if (H.step) H.step(v, id); }
+  function closeSub() { const st = history.state; if (H.step && st && st.sfc === 'log' && st.sub) history.back(); else setView('list'); }
+  function step(sub, id) {   // a back or forward step landed on the Log book (home.js asks through pages.js)
+    if (mode !== 'page') return;
+    if (!sub) { if (view === 'detail' || view === 'io') setView('list'); return; }
+    if (sub === 'detail' && SW.logDetail && id && (LG.catches || []).some(e => e.id === id)) { if (!built) build(); setView('detail', id); }
+    else if (sub === 'io' && SW.logIO) setView('io');
+  }
   function redraw2() {
     if (view === 'list') { draw(); return; }
     drawDue();
@@ -308,7 +318,7 @@ window.sfcLogPage = (A, H, K) => {
   }
   $('#hlogDetail').onclick = guard(ev => {
     const b = ev.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act, id = detailId;
-    if (a === 'back') setView('list');
+    if (a === 'back') closeSub();
     else if (a === 'edit') LG.edit(id);
     else if (a === 'chart') { LG.chart(id); setView('list'); if (H.cur === 'log') H.go('map'); }
     else if (a === 'route') { setView('list'); if (H.cur === 'log') H.go('map'); setTimeout(guard(() => LG.route(id)), 60); }
@@ -343,7 +353,7 @@ window.sfcLogPage = (A, H, K) => {
   }
   $('#hlogIO').onclick = guard(ev => {
     const b = ev.target.closest('[data-act=back], [data-io]'); if (!b) return;
-    if (b.dataset.act === 'back') { setView('list'); return; }
+    if (b.dataset.act === 'back') { closeSub(); return; }
     const k = b.dataset.io, refocus = () => { const n = $(`#hlogIO [data-io="${k}"]`); if (n) n.focus({ preventScroll: true }); };
     if (k === 'backup') Promise.resolve(LG.backup()).then(guard(() => { if (view === 'io') drawIO(); drawDue(); }), guard(() => { if (view === 'io') drawIO(); }));
     else if (k === 'restore') LG.restore();
@@ -456,12 +466,12 @@ window.sfcLogPage = (A, H, K) => {
     const stat = ms.map((m, i) => ({ m, i, n: 0, last: '' }));
     for (const e of es) {   // each catch counts at its nearest spot within SPOT_R
       let best = null, bd = R; for (const x of stat) { const d = LG.nm([e.lat, e.lon], [x.m.lat, x.m.lon]); if (d <= bd) { bd = d; best = x; } }
-      if (best) { best.n++; if (e.t > best.last) best.last = e.t; }
+      if (best) { best.n += e.count > 0 ? e.count : 1; if (e.t > best.last) best.last = e.t; }   // Kyle, Dec 14, 7:42 AM: "My spots counts total fish" (it counted entries)
     }
     stat.sort((a, b) => b.last.localeCompare(a.last) || String(b.m.t || '').localeCompare(String(a.m.t || '')));
     const q = spotQ.trim().toLowerCase(), shown = q ? stat.filter(x => String(x.m.name || '').toLowerCase().includes(q)) : stat;
     const rows = shown.map(x => { const nm = esc(x.m.name || 'Spot'), saved = Date.parse(x.m.t);
-      return `<div class="hlspot"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span><span class="hlt"><b>${nm}</b><small>${x.n ? `${plural(x.n, 'catch', 'catches')} · last ${esc(fMonth.format(new Date(x.last)))}` : `No catches yet${isFinite(saved) ? ` · saved ${esc(fMonth.format(new Date(saved)))}` : ''}`}</small></span>
+      return `<div class="hlspot"><span class="hlspi" aria-hidden="true">${svg(IC.pin, 22)}</span><span class="hlt"><b>${nm}</b><small>${x.n ? `${x.n} fish · last ${esc(fMonth.format(new Date(x.last)))}` : `No catches yet${isFinite(saved) ? ` · saved ${esc(fMonth.format(new Date(saved)))}` : ''}`}</small></span>
         <button type="button" class="hlogbtn" data-go="${x.i}" aria-label="Show ${nm} on the map">Go</button></div>`; }).join('') || '<p class="hlognone">No spot has that name.</p>';
     const keep = document.activeElement && document.activeElement.id === 'hlogSpQ';
     box.innerHTML = `${acts}${ms.length > 8 ? `<label class="hlogq">${svg(IC.search, 20)}<input id="hlogSpQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search your ${ms.length} spots" aria-label="Search your spots" value="${esc(spotQ)}"></label>` : ''}
@@ -512,12 +522,12 @@ window.sfcLogPage = (A, H, K) => {
   $('#hlogClear').onclick = guard(() => { q = ''; $('#hlogQ').value = ''; for (const k of ['fish', 'spot', 'water', 'tide', 'moon']) F[k].clear(); F.when = null; redraw(); });
   $('#hlogMore').onclick = guard(() => { limit += 40; draw(); });
   $('#hlogNew').onclick = guard(() => LG.logHere());
-  $('#hlogBackup').onclick = guard(() => { if (SW.logIO) { setView('io'); return; } H.go('settings'); setTimeout(() => { const b = $('#setBackup'); if (b) b.scrollIntoView({ block: 'center' }); }, 60); });   // Back up everything and Restore a backup live in Settings until the Bring in, save out screen (slice 3)
+  $('#hlogBackup').onclick = guard(() => { if (SW.logIO) { openSub('io'); return; } H.go('settings'); setTimeout(() => { const b = $('#setBackup'); if (b) b.scrollIntoView({ block: 'center' }); }, 60); });   // Back up everything and Restore a backup live in Settings until the Bring in, save out screen (slice 3)
   $('#hlogEmpty').onclick = guard(e => { const b = e.target.closest('[data-act]'); if (!b) return; if (b.dataset.act === 'new') LG.logHere(); else LG.restore(); });
   list.onclick = guard(e => {
     const act = e.target.closest('[data-act]');
     if (act) { const id = act.dataset.id; if (act.dataset.act === 'edit') LG.edit(id); else { LG.chart(id); if (H.cur === 'log') H.go('map'); } return; }
-    const r = e.target.closest('.hlrow'); if (!r) return; if (SW.logDetail) setView('detail', r.dataset.id); else toggleRow(r.dataset.id);
+    const r = e.target.closest('.hlrow'); if (!r) return; if (SW.logDetail) openSub('detail', r.dataset.id); else toggleRow(r.dataset.id);
   });
   function toggleRow(id, force) {
     const r = list.querySelector(`.hlrow[data-id="${CSS.escape(id)}"]`); if (!r) return;
@@ -553,7 +563,7 @@ window.sfcLogPage = (A, H, K) => {
     if (!was) { listY = 0; setView('list'); if (SW.logFill && LG.fill) Promise.resolve(LG.fill()).catch(() => {}); }   // a fresh visit lands on Catches; old catches get their moon, light and tide filled in (once a visit)
     else redraw2();
     if (LG.openEntry && LG.openEntry !== seenOpen && SW.logDetail) {   // a catch tapped on the map: its details
-      seenOpen = LG.openEntry; if (!built) build(); setView('detail', seenOpen);
+      seenOpen = LG.openEntry; if (!built) build(); openSub('detail', seenOpen);
     } else if (LG.openEntry && LG.openEntry !== seenOpen) {   // a catch tapped on the map: its row, open
       seenOpen = LG.openEntry; const id = seenOpen;
       if (!list.querySelector(`.hlrow[data-id="${CSS.escape(id)}"]`)) { $('#hlogClear').click(); limit = 1e6; draw(); }
@@ -563,5 +573,5 @@ window.sfcLogPage = (A, H, K) => {
   }
   function hide() { if (!el.hidden) { el.hidden = true; K.setUnder(false); } mode = null; smSeq++; }
   if (window.sfcT) window.sfcT.logpage = { SLACK_MIN, MIN_FISH, MIN_TRIPS, CLEAR, SW, get view() { return view; }, stage, get drawMs() { return Math.round(drawMs * 10) / 10; }, get mode() { return mode; } };
-  return { show: guard(show), hide: guard(hide), covers: () => !el.hidden, mode: () => mode, el };
+  return { show: guard(show), hide: guard(hide), step: guard(step), covers: () => !el.hidden, mode: () => mode, el };
 };

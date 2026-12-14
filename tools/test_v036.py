@@ -50,6 +50,9 @@ TRIPS = [
     # Point Loma (H&M): only two days with counts: bars, no trend line
     trip(day(1), "hm", "Producer", "3/4 Day", 15, [["Yellowtail", 3, 0, ""]]),
     trip(day(0), "hm", "Producer", "3/4 Day", 12, [["Yellowtail", 6, 0, ""]]),
+    # Dec 14 follow-ups (Kyle, 7:40 AM: "Per-angler rates split by trip length"): a half-day boat the same day, 2 yellowtail and 15 calico for 30 anglers.
+    # The harbor's rows: each fish's rate per trip length; the trend: the trip length that caught the most of the headline fish (3/4 day: 6 against 2)
+    trip(day(0), "hm", "Daily Double", "1/2 Day AM", 30, [["Yellowtail", 2, 0, ""], ["Calico bass", 15, 0, ""]]),
     # Oceanside: no anglers posted: the count alone
     trip(day(0), "osc", "Sea Star", "1/2 Day AM", 0, [["Halibut", 5, 0, ""]]),
     # Dana Point (SoCal site, marked stale: its last check couldn't reach the site): three days, all old copies
@@ -130,7 +133,12 @@ UPCOAST = [   # (name, lat, lon, expected bearing, tolerance)
     ("Santa Barbara Channel off Santa Barbara", 34.35, -119.70, 275, 25),
     ("off Point Loma", 32.68, -117.30, 340, 35),
     ("off Ensenada, outside Todos Santos Bay", 31.85, -116.85, 315, 35),
-    ("back of Catalina (mainland directly inshore)", 33.38, -118.50, 300, 40),
+    # Kyle, Dec 14, 7:41 AM: "Yes, follow the island's coast" (it was the mainland directly inshore, by the Dec 13 rule): near an island the
+    # island's own shore sets uphill. San Clemente Island runs NNW (Pyramid Head to its north end, about 316 degrees); Catalina's east end,
+    # Avalon to the East End, about 335. The mainland directly inshore of these points runs about 262 (the old answer, outside each tolerance).
+    ("off San Clemente Island's east side (the island's own coast)", 32.95, -118.50, 320, 25),
+    ("off San Clemente Island's west side (the island's own coast)", 32.90, -118.60, 325, 25),
+    ("off Catalina's east end by Avalon (the island's own coast)", 33.35, -118.30, 335, 25),
     ("inside San Diego Bay (the open coast across the mouth)", 32.70, -117.19, 335, 40),
     ("Cortes Bank, 100 nm out", 32.45, -119.12, 320, 45),
 ]
@@ -184,7 +192,7 @@ async def main():
                 ctx, pg, errs, outside = await page(screen=screen)
                 pill = await pg.evaluate("[...document.querySelectorAll('.lm .lml')].map(e => e.textContent.trim())")
                 if screen == "day":
-                    check("counts_map_pills_stay_raw_counts_only", sorted(pill) == sorted(["30 calico bass", "6 yellowtail", "5 halibut", "8 calico bass"])
+                    check("counts_map_pills_stay_raw_counts_only", sorted(pill) == sorted(["30 calico bass", "8 yellowtail", "5 halibut", "8 calico bass"])
                           and not any("angler" in x or "per" in x for x in pill), pill)
                 await pg.evaluate("sfcT.landOpen('mb')"); await pg.wait_for_timeout(500)
                 card = await pg.evaluate("document.querySelector('#landCard').innerText.replace(/[ \\t]+/g, ' ')")
@@ -194,7 +202,7 @@ async def main():
                   return { bars: [...t.querySelectorAll('.ldbar')].map(b => ({ d: b.dataset.d, v: b.dataset.v === undefined ? null : b.dataset.v, gap: b.classList.contains('gap'), h: Math.round(b.querySelector('i') ? b.querySelector('i').getBoundingClientRect().height : 0), lab: (b.querySelector('small') || {}).textContent })),
                     line: (t.querySelector('.ldtline') || {}).textContent || '', aria: t.getAttribute('aria-label') || '', head: (t.querySelector('.ldthead') || {}).textContent || '' }; })()""")
                 if screen == "day":
-                    check("counts_card_harbor_rows_count_first_then_rate", rows[:3] == ["30 calico bass (+40 released) · 0.6 per angler", "4 bonito · 0.08 per angler", "12 sand bass released · 0.2 released per angler"], rows)
+                    check("counts_card_harbor_rows_count_first_then_rate", rows[:3] == ["30 calico bass (+40 released) · ½ day 0.6 per angler", "4 bonito · ½ day 0.08 per angler", "12 sand bass released · ½ day 0.2 released per angler"], rows)
                     check("counts_card_each_boat_its_own_rate", any(re.search(r"^Dolphin .*20 anglers.* 8 calico bass \(\+40 released\) · 0\.4 per angler 4 bonito · 0\.2 per angler", x) for x in boats)
                           and any(re.search(r"^New Seaforth .*30 anglers.* 22 calico bass · 0\.7 per angler 12 sand bass released · 0\.4 released per angler", x) for x in boats), boats)
                     wd = ["Fri", "Sat", "Sun", "Mon", "Tue", "Wed", "Thu"]
@@ -203,12 +211,13 @@ async def main():
                     check("counts_trend_values_and_gaps_never_zero", tr and vals == ["0.2", "0.4", None, "0.1", None, "0.3", "0.6"] and [x["gap"] for x in tr["bars"]] == [False, False, True, False, True, False, False]
                           and tr["bars"][2]["h"] == 0 and tr["bars"][4]["h"] == 0 and tr["bars"][6]["h"] > tr["bars"][1]["h"] > tr["bars"][0]["h"] > 0, tr)
                     check("counts_trend_line_words", tr and tr["line"] == "Last 7 days: 0.1 to 0.6 per angler; Thu 0.6" and "calico bass" in tr["head"].lower(), tr)
+                    check("counts_trend_says_its_trip_length", tr and tr["head"] == "Calico bass, per angler, ½-day boats" and "½-day boats" in tr["aria"], tr)
                     check("counts_trend_has_a_spoken_label", tr and "calico bass" in tr["aria"].lower() and "Sunday: no rate" in tr["aria"] and "Thursday 0.6" in tr["aria"], tr and tr["aria"])
                     # another day picked: the trend stays the harbor's, for its headline fish
                     await pg.evaluate(f"document.querySelector('#ldDays [data-d=\"{day(1)}\"]').click()"); await pg.wait_for_timeout(300)
                     tr2 = await pg.evaluate("(document.querySelector('#landCard .ldtline') || {}).textContent || ''")
                     rows2 = await pg.evaluate("[...document.querySelectorAll('#landCard .ldsum .cntrow')].map(e => e.textContent.replace(/\\s+/g, ' ').trim())")
-                    check("counts_another_day_its_own_rates_same_trend", tr2 == "Last 7 days: 0.1 to 0.6 per angler; Thu 0.6" and rows2[:1] == ["14 calico bass · 0.3 per angler"], {"line": tr2, "rows": rows2})
+                    check("counts_another_day_its_own_rates_same_trend", tr2 == "Last 7 days: 0.1 to 0.6 per angler; Thu 0.6" and rows2[:1] == ["14 calico bass · ½ day 0.3 per angler"], {"line": tr2, "rows": rows2})
                     await pg.evaluate("sfcT.landOpen('mb')"); await pg.wait_for_timeout(300)
                 barc = await pg.evaluate("""(() => { const lum = c => { const [r, g, b] = c.match(/[\\d.]+/g).slice(0, 3).map(v => { v = v / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
               const bg = el => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor, m = c.match(/[\\d.]+/g); if (m && (m.length < 4 || +m[3] > .5)) return c; } return 'rgb(255, 255, 255)'; };
@@ -221,8 +230,12 @@ async def main():
                 if screen == "day":
                     # Point Loma: two days: the bars, no trend line
                     await pg.evaluate("sfcT.landOpen('pl')"); await pg.wait_for_timeout(300)
-                    pl = await pg.evaluate("(() => { const t = document.querySelector('#landCard .ldtrend'); return t && { n: t.querySelectorAll('.ldbar:not(.gap)').length, line: !!t.querySelector('.ldtline'), rows: [...document.querySelectorAll('#landCard .ldsum .cntrow')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()) }; })()")
-                    check("counts_under_three_days_bars_no_line", pl and pl["n"] == 2 and not pl["line"] and pl["rows"][:1] == ["6 yellowtail · 0.5 per angler"], pl)
+                    pl = await pg.evaluate("(() => { const t = document.querySelector('#landCard .ldtrend'); return t && { n: t.querySelectorAll('.ldbar:not(.gap)').length, line: !!t.querySelector('.ldtline'), head: (t.querySelector('.ldthead') || {}).textContent || '', vals: [...t.querySelectorAll('.ldbar:not(.gap)')].map(b => b.dataset.v), rows: [...document.querySelectorAll('#landCard .ldsum .cntrow')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()), boats: [...document.querySelectorAll('#landCard .ldboats li')].map(e => e.innerText.replace(/\\s+/g, ' ').trim()) }; })()")
+                    check("counts_under_three_days_bars_no_line", pl and pl["n"] == 2 and not pl["line"], pl)
+                    # Kyle, Dec 14, 7:40 AM: per-angler rates split by trip length: a fish caught on two lengths gets a rate for each
+                    check("counts_rates_split_by_trip_length", pl and pl["rows"][:2] == ["8 yellowtail · ½ day 0.07, ¾ day 0.5 per angler", "15 calico bass · ½ day 0.5 per angler"], pl)
+                    check("counts_trend_uses_the_headline_trip_length", pl and pl["head"] == "Yellowtail, per angler, ¾-day boats" and pl["vals"] == ["0.2", "0.5"], pl)
+                    check("counts_each_boat_keeps_its_own_rate", pl and any(re.search(r"^Daily Double .*30 anglers.* 2 yellowtail · 0\.07 per angler 15 calico bass · 0\.5 per angler", x) for x in pl["boats"]), pl and pl["boats"])
                     # Oceanside: no anglers posted: the count alone, no rate, no trend values
                     await pg.evaluate("sfcT.landOpen('os')"); await pg.wait_for_timeout(300)
                     os_ = await pg.evaluate("({ rows: [...document.querySelectorAll('#landCard .ldsum .cntrow')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()), card: document.querySelector('#landCard').innerText })")
@@ -233,13 +246,13 @@ async def main():
                     check("counts_stale_site_trend_names_old_days", re.search(r"Last 7 days: 0\.2 to 0\.4 per angler; Thu 0\.4", dp) and re.search(r"[Oo]ld cop(y|ies).*Tue, Wed, Thu", dp.replace("\n", " ")), dp)
                     # Plan: the Fish counts box (the nearest harbor) and the Plan page's card
                     box = await pg.evaluate("document.querySelector('#landList').textContent.replace(/\\s+/g, ' ')")
-                    check("counts_plan_box_rates_and_trend", "30 calico bass (+40 released) · 0.6 per angler" in box and "Last 7 days: 0.1 to 0.6 per angler; Thu 0.6" in box
+                    check("counts_plan_box_rates_and_trend", "30 calico bass (+40 released) · ½ day 0.6 per angler" in box and "Last 7 days: 0.1 to 0.6 per angler; Thu 0.6" in box
                           and "Around the Bight" in box, box[:600])
                     bx = re.sub(r"(?i)Around the Bight|Every boat|landings post them|Fish Reports Network|on the map", "", box)
                     check("counts_plan_box_no_place_words", not re.search(PLACE, bx) and not banned(box), re.findall(PLACE, bx))
                     await pg.evaluate("document.querySelector('#hbar [data-bar=plan]').click()"); await pg.wait_for_timeout(900)
                     tile = await pg.evaluate("(c => c ? c.textContent.replace(/\\s+/g, ' ').trim() : null)(document.querySelector('[data-card=counts] .hcsum'))")
-                    check("counts_plan_card_count_then_rate", tile and "30 calico bass" in tile and "0.6 per angler" in tile and tile.index("30 calico bass") < tile.index("0.6 per angler"), tile)
+                    check("counts_plan_card_count_then_rate", tile and "30 calico bass" in tile and "½ day 0.6 per angler" in tile and tile.index("30 calico bass") < tile.index("½ day 0.6 per angler"), tile)
                 check(f"{screen}_counts_no_page_errors_nothing_leaves", not errs and not leaked(outside), {"errs": errs, "out": outside[:3]})
                 await ctx.close()
             # the full gate's own data (3 days, Dec 8 to 10) still draws: rates, and bars with a line from 3 days
@@ -501,6 +514,10 @@ async def main():
             # Long Beach: an eastward current runs DOWN the coast there (the coast runs east-west); 330 called it "slight" or "across"
             lb = await pg.evaluate("sfcT.curDesc({ u: 0.4, v: 0, lat: 33.70, lon: -118.15 }).word")
             check("current_long_beach_east_is_downhill", lb == "Downhill", lb)
+            # Kyle, Dec 14: island shores get their own uphill and downhill. Off San Clemente Island's east side a current running up the island (toward 320)
+            # is uphill, and down it (toward 140) downhill; by the mainland directly inshore (about 262) it was "slight" either way. Slight stays 45 to 70 degrees.
+            isl = await pg.evaluate("[320, 140, 20].map(d => { const r = d * Math.PI / 180, kn = 0.6 / 1.94384; return sfcT.curDesc({ u: kn * Math.sin(r), v: kn * Math.cos(r), lat: 32.95, lon: -118.50 }).word; })")
+            check("current_along_an_islands_coast_is_uphill_or_downhill_by_the_island", isl[:2] == ["Uphill", "Downhill"] and isl[2] == "Slight uphill", isl)
             note = await pg.evaluate("document.querySelector('#curNote') ? document.querySelector('#curNote').textContent : ''")
             check("current_note_drops_the_fixed_bearing", "330" not in note and "°T" not in note, note)
             # Home's Current cell: the way the water moves, never Northbound/Southbound
@@ -527,6 +544,27 @@ async def main():
             appjs = open(os.path.join(ROOT, 'web', 'app.js')).read()
             check("app_carries_the_same_grid_as_the_pipeline", g["b"] in appjs and '"coast": coastdir.published()' in src['currents.py'])
             say(f"INFO coast bearing grid: {g['nx']}x{g['ny']} cells, {len(g['b'])} characters in currents.json")
+
+        # ================================================================================================ 8. Kyle's four groups everywhere
+        # Kyle, Dec 14, 7:44 AM: "Four fish groups everywhere (rates, Layers target species, Trip plan)". Layers › Target species and the Trip plan's fish
+        # picker use the same groups as Log a catch, in the same order; a group with no fish there (Bait: no map preset, no Trip plan rules) is left out.
+        if section('8'):
+            ctx, pg, errs, outside = await page(log=LOG)
+            gl = await pg.evaluate("[...document.querySelectorAll('#presets h3.chipgrp')].map(h => [h.textContent.trim(), [...h.nextElementSibling.querySelectorAll('button[data-preset]')].map(b => b.dataset.preset)])")
+            sp = await pg.evaluate("sfcT.v036.presetFish ? sfcT.v036.presetFish() : null")   # data-preset -> the fish's name
+            named = [[h, [(sp or {}).get(k) for k in ks]] for h, ks in gl]
+            want = [[g, [f for f in fs if f in (sp or {}).values()]] for g, fs in GROUPS]; want = [w for w in want if w[1]]
+            check("layers_target_species_in_kyles_groups_in_his_order", sp and named == want, {"got": named, "want": want})
+            check("layers_every_target_species_still_there", sp and sorted(k for _, ks in gl for k in ks) == sorted(sp.keys()), {"got": gl, "presets": sp})
+            pf = await pg.evaluate("[...document.querySelectorAll('#planFish optgroup')].map(g => [g.label, [...g.querySelectorAll('option')].map(o => o.value)])")
+            mine = next((o for l, o in pf if l == "In your log"), [])
+            grp = [[l, o] for l, o in pf if l not in ("In your log", "More")]
+            fishes = await pg.evaluate("Object.keys(sfcT.plan.fishWhere())")
+            want = [[g, [f for f in fs if f in fishes and f not in mine]] for g, fs in GROUPS]; want = [w for w in want if w[1]]
+            check("trip_plan_picker_in_kyles_groups_in_his_order", grp == want, {"got": pf, "want": want})
+            check("trip_plan_picker_best_bet_first_then_your_log", (await pg.evaluate("document.querySelector('#planFish option').value")) == "best" and pf and pf[0][0] == "In your log", pf[:1])
+            check("groups_no_page_errors", not errs, errs)
+            await ctx.close()
         await b.close()
 
     print(f"{passes} passed, {len(fails)} failed")
