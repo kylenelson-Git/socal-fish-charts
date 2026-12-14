@@ -6,21 +6,22 @@ regular 0.05 x 0.0625 degree grid over the whole map and added to currents.json 
 arrows only where neither radar grid has a reading, hollow, and says "model estimate" wherever it shows one.
 
 Honesty check every run: where the radar does reach, the model's "now" and 24-hour currents are scored against the radar's on
-what fishermen use, uphill or downhill (along 330 degrees true) where both run at least 3 cm/s. The app shows that score with
+what fishermen use, uphill or downhill (along the coast directly inshore of each cell, coastdir.py) where both run at least 3 cm/s. The app shows that score with
 model arrows. (A month of tests in Dec 2026 also found the model's next-day forecast worse than today's radar, so the app shows
 no current forecast at all; this only fills in today's picture where there's no measurement.)
 
 "now" = mean of the model hours matching the radar's newest 3 hours (or the last 3 hours); "day" = the last 24 hours, 3-hourly.
 Runs after currents.py; if the model can't be read, currents.json is left as it is (the app then shows radar only).
 """
-import concurrent.futures as cf, datetime as dt, json, os, re, sys, time, urllib.request, warnings
+import concurrent.futures as cf, datetime as dt, json, math, os, re, sys, time, urllib.request, warnings
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 import numpy as np
 from scipy.interpolate import griddata
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from currents import pack, UPHILL, OUT  # noqa: E402
+from currents import pack, OUT  # noqa: E402
+import coastdir  # noqa: E402   (v0.36: up the coast, cell by cell)
 
 BASE = "https://opendap.co-ops.nos.noaa.gov/thredds/dodsC/NOAA/WCOFS/MODELS"
 E0, E1, X0, X1, ST = 172, 372, 194, 346, 2          # model cells covering the map (29.9-34.5 N, 120.8-115.4 W), every other one
@@ -106,7 +107,7 @@ def unpack(s):
 
 
 def score(radar, U, V, which, west=WEST):   # share of radar cells out past `west` where model and radar agree on uphill vs downhill
-    up = np.radians(UPHILL); agree = n = 0
+    agree = n = 0
     for g in radar:
         ru, rv = unpack(g["nu" if which == "now" else "du"]), unpack(g["nv" if which == "now" else "dv"])
         for k in np.where((ru != -128) & (rv != -128))[0]:
@@ -114,7 +115,9 @@ def score(radar, U, V, which, west=WEST):   # share of radar cells out past `wes
             if lo > west: continue
             jj, ii = round((la - LAT0) / DLAT), round((lo - LON0) / DLON)
             if not (0 <= jj < NY and 0 <= ii < NX) or not np.isfinite(U[jj, ii]): continue
-            a_r = (ru[k] * np.sin(up) + rv[k] * np.cos(up)) / 100; a_m = U[jj, ii] * np.sin(up) + V[jj, ii] * np.cos(up)
+            b = coastdir.bearing(la, lo)
+            if b is None: continue   # past the coast line's ends: no uphill or downhill to score
+            up = math.radians(b); a_r = (ru[k] * np.sin(up) + rv[k] * np.cos(up)) / 100; a_m = U[jj, ii] * np.sin(up) + V[jj, ii] * np.cos(up)
             if abs(a_r) < .03 or abs(a_m) < .03: continue
             n += 1; agree += (a_r > 0) == (a_m > 0)
     return (round(agree / n, 2) if n else None), n

@@ -783,7 +783,7 @@ const curDepthOn = () => S.curDepth > 0 && C && C.D && C.D.some(g => g.depthFt =
 function curAtDepth(lat, lon, ft, which = 'now') {
   const g = C && C.D && C.D.find(d => d.depthFt === ft); if (!g) return null;
   const dm = depth ? depth(lat, lon) : null; if (dm != null && dm * 3.28084 < ft * 1.1) return null;
-  const s = gridSample(g, which, lat, lon); return s ? { ...s, model: true } : null;
+  const s = gridSample(g, which, lat, lon); return s ? { ...s, model: true, lat, lon } : null;
 }
 const deepNote = () => { const g = curModel(), q = (g && g.qc) || {}, a = q.nAll >= 30 ? q.agreeAll : null, o = q.nNow >= 30 ? q.agreeNow : null;
   return 'Below the surface nothing measures the current day to day, so these are NOAA’s ocean model (WCOFS), not measurements.'
@@ -800,7 +800,7 @@ function gridSample(g, which, lat, lon) {   // bilinear, skipping empty cells
   return w >= .3 ? { u: su / w / 100, v: sv / w / 100, g: g.name } : null;
 }
 // the current here: the radar, else NOAA's model out past it (both data/currents.json), else in Baja the Navy model's drift
-function curAt(lat, lon, which = 'now', reach = 2) { return curAtC(lat, lon, which, reach) || bcAt(lat, lon); }
+function curAt(lat, lon, which = 'now', reach = 2) { const c = curAtC(lat, lon, which, reach) || bcAt(lat, lon); return c ? { ...c, lat, lon } : null; }   // (v0.36: where, for the words)
 function curAtC(lat, lon, which = 'now', reach = 2) {
   if (!C) return null;
   for (const g of C.G) {
@@ -819,13 +819,30 @@ function curAtC(lat, lon, which = 'now', reach = 2) {
   return null;
 }
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
-function curDesc(c) {
+// v0.36 (Kyle, Dec 13, 11:57 AM): uphill and downhill follow the mainland coast directly inshore of each point, toward Point Conception
+// being up: a bearing per 0.05-degree cell (pipeline/coastdir.py; published in currents.json as "coast", and this copy of the same grid
+// for when that hasn't loaded). Past the line's ends (west of Point Conception, south of 30.3 N): none, and the compass way only.
+const COAST0 = {"step":0.05,"lat0":30.3,"lon0":-120.6,"ny":85,"nx":97,"b":"////rq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgqqqqqqqqqqqqqqqqqqqqkJCQkJCQkIuLi6GipP///66urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKqqqqqqqqqqqqqqqqqqqqqQkJCQi4uZn6H///+urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKqqqqqqqqqqqqqqqqqqqqqqoZuSkJme////rq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6goKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKqqqqqqqqqqqqqqqqqqqqqnko6UlP///66urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6goKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCysrKysrKysrKysrKyAQGSjpT///+urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6goKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKAAAAAAAAAAAAADAwMFBQWQ////rq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6uoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoJ2dBQUFBQUFBQQEAQEBsf///6aurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6uoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgnZ2drKyurgKysrGxsbH///+mpqamrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6cnKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCdnZ2drKysrq+wsbGx////n5+fpqampq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6cnJygoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoJ2dnZ2dqKioqLCwsP///5+fn5+fpqampqaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urpycnJygoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCenZ2dnKGjpaenp6f///+fn5+fn5+fn6ampqampq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urpycnJycoKCgoKCgoKCgoKCgoKCgoKCgoKCgoJ6enZuboaOlpaWn////n5+fn5+fn5+fn6ampqampqaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6unJycnJycnKCgoKCgoKCgoKCgoKCgoKCgoKCfnJ6cm5uhoaWlpf///5+fn5+fn5+fn5+fn6ampqampqamrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6unJycnJycnKCgoKCgoKCgoKCgoKCgoKCgn5yanJybm6Gho6X///+fn5+fn5+fn5+fn5+fn5+mpqampqampq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6unJycnJycnKOjo6urq6urq6urq6urq6ugnZucm5uboaGh////n5+fn5+fn5+fn5+fn5+fn5+mpqampqampqaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6cnJycnJyco6Ojo6OjsrKysrKysrKzs7OdnJybm5uhof///6Ghn5+fn5+fn5+fn5+fn5+fn5+fpqampqampqampq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6cnJycnJyco6Ojo6OjogICAgICAQEBAQEBmpubm6H///+poaGhoZ+fn5+fn5+fn5+fn5+fn5+fpqampqampqampqaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urpycnJycnJylo6Ojo6OioqSpra+vr6+vr6+vr5ub////nampqaGhoaGfn5+fn5+fn5+fn5+fn5+fn6ampqampqampqamrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6uqJycnJycnJylo6Ojo6KipKWnrK+vr6+vr6+vr////52dnampqamhoaGhn5+fn5+fn5+fn5+fn5+fn6ampqampqampqampq6urq6urq6urq6urq6urq6urq6urq6urq6urq6uppycnJycnKWlpaOjo6Kio6Onp6yvr6+vr6////+dnZ2dqampqampoaGhoZ+fn5+fn5+fn5+fn5+fn6ampqampqampqampqaurq6urq6urq6urq6urq6urq6urq6urq6urq6onJycnJycpaWlpaOjoqKio6Onp6esr6+v////nZ2dnZ2cnKmpqampoaGhoZ+fn5+fn5+fn5+fn5+fn5+mpqampqampqampqampq6urq6urq6urq6urq6urq6urq6urq6urq6mnJycnJyjpaWmpaOioqKio6Onp6esrP///52dnZ2dnZ2cnKmpqampqaGhoaGfn5+fn5+fn5+fn5+fn5+mpqampqampqampqampisrrq6urq6urq6urq6urq6urq6urq6urqimnJycnJ+jpKampaOioqKio6Onp6f///+dnZ2dnZ2dnZycnJypqampqamhoaGhn5+fn5+fn5+fn5+fn5+fpqampqampqampqampqYrKysrrq6urq6urq6urq6urq6urq6uqKaenJyenp+jo6ampqKioqKio6On////lJ2dnZ2dnZ2dnJycnJypqampqampoaGhoZ+fn5+fn5+fn5+fn5+fpqampqampqampqampqamKysrKysrrq6urq6urq6urq6urq6upqOfnJ6en5+jpqampqKioqKio////5SdnZ2dnZ2dnZ2dnJycnJycqampqampqaGhoaGfn5+fn5+fn5+fn5+fpqampqampqampqampqamKysrKysrKysrrq6urq6urq6urq6qo5+dnp6fn5+jpqamoqKioqL///+UlJ2dnZ2dnZ2dnZ2cnJycnJycqampqampqaGhoaGfn5+fn5+fn5+fn5+fn6ampqampqampqampqampisrKysrKysrKysrr6+vr6+vsrKysp2enp6fn5+jpqamoqKi////lJSUnZ2dnZ2dnZ2dnZycnJycnJycnKmpqampqamhoaGhn5+fn5+fn5+fn5+fn6ampqampqampqampqampisrKysrKysrKysrK7Gxr7KysrKyERGenp+fn5+jpqamov///5SUlJ2dnZ2dnZ2dnZ2dnJycnJycnJycnKmpqampqampoaGhoZ+fn5+fn5+fn5+fn5+mpqampqampqampqampqIrKysrKysrKysrowEADhEREQ4ODg4ODrCfn5+jpqb///+UlJSUnZ2dnZ2dnZ2dnZ2dnJycnJycnJycnJypqampqampqaGhoaGfn5+fn5+fn5+fn5+mpqampqampqampqampp6eKysrKysrKysXEBEODg4OsLCwsLCwsLCwsLCw////lJSUlJSdnZ2dnZ2dnZ2dnZ2cnJycnJycnJycnJypqampqampqamhoaGfn5+fn5+fn5+fn5+mpqampqampqampqamnp6enSsrKysrFwICsLCwsLCwsLCwsLCwsLCwsP///5SUlJSUnZ2dnZ2dnZ2dnZ2dnZycnJycnJycnJycnJycqampqampqamhoaGhn5+fn5+fn5+fn5+fpqampqampqampqainp6dnp6enpugpKqqqqqqqqqqqqqqqqqqqqr///+UlJSUlJSdnZ2dnZ2dnZ2dnZ2dnaWcnJycnJycnJycnJycqampqampqampoaGhoZ+fn5+fn5+fn5+fpqampqampqampqaenp2dnp6bnKOkpKSqqqqqqqqqqqqqqqqq////lJSUlJSUlJ2dnZ2dnZ2dnZ2dnZ2dpaWlnJycnJycnJycnJycnKmpqampqampqaGhoaGfn5+fn5+fn5+fnaampqampqampqKenZudnZueo6OkpKSkqqqqqqqqqqqqqv///5SUlJSUlJSUnZ2dnZ2dnZ2dnZ2dnZ2lpaWlpZycnJycnJycnJycnKmpqampqampqamhoaGhn5+fn5+fn5+dnaampqampqampp6enJycm56jo6SkpKSkqqqqqqqqqqr///+UlJSUlJSUlJ2dnZ2dnZ2dnZ2dnZ2dnaWlpaWlpZycnJycnJycnJycnJypqampqampqamhoaGhn5+fn5+fn5+dnZ2pqampqamqnp2cnJyco6Ojo6SkpKSkpKqqqqqq////lJSUlJSUlJSUnZ2dnZ2dnZ2dnZ2dnZ2dnaWlpaWlpaWcnJycnJycnJycnJysqampqampqampoaGhoZ+fn5+fn52dnaurrbCwsKurnZycnJyjo6OjpKSkpKSkpKSqqv///5SUlJSUlJSUlJSdnZ2dnZ2dnZ2dnZ2dnZ2dpaWlpaWlpaWlnJycnJycnJycnJycrKmpqampqampqaGhoaGfn5+fn52dnaurra+vr6+vnJycnKOjo6OkpKSkpKSkpKT///+UlJSUlJSUlJSUnZ2dnZ2dnZ2dnZ2dnZ2dnZ2lpaWlpaWlpaWlpZycnJycnJycnJycrKysqampqampqamhoaGhn5+fnZ2coqapqamvr6+vnJyco6Ojo6OkpKSkpKSk////lJSUlJSUlJSUlJSdnZ2dnZ2dnZ2dnZ2dnZ2dnaWlpaWlpaWlpaWlpaWcnJycnJycnJycrKysrKmpqampqamnoaGhoZ+dnJ2hoaSkpKmpr6+cnJyjo6Ojo6SkpKSkJ////5SUlJSUlJSUlJSUlJ2dnZ2dnZ2dnZ2dnZ2dnZ2dnaWlpaWlpaWlpaWlpaWcnJycnJycnJycnKysrKysqampqampp6ahoaCcnZ6hoaGkpKSkqamcnKOjo6Ojo4cnJyf///+UlJSUlJSUlJSUlJSdnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dpaWlpaWlpaWlpaWlpaWlnJycnJycnJycnK6urKysrKmpqampqaenpJydnaGhoaGkpKSkpKSco6OjNzeHJycn////lJSUlJSUlJSUlJSUlJ2dnZ2dnZ2dnZ2dnZ2dnZ2dnZ2lpaWlpaWlpaWlpaWlpaWlpZycnJycnJycnK6urq6srKyqqampqamnnJ2dnqGhoaGhpKSkpKQ3Nzc3hycnJ////5SUlJSUlJSUlJSUlJSUnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnYOlpaWlpaWlpaWlpaWlpaWlpaWcnJycnJycnK6urq6urqysq6qqqamdnZ2doaGhoaGhoTc3Nzc3N4cnJyf///+FlJSUlJSUlJSUlJSUlJSdnZ2dnZ2dnZ2dnZ2dnZ2dnZ2Dg6WlpaWlpaWlpaWlpaWlpaWlpaWlnJycnJycnJyvr6+vr66urquqqamdnZ2hoaGhoTc3Nzc3NzeHJycn////hZSUlJSUlJSUlJSUlJSUnZ2dnZ2dnZ2dnZ2dnZ2dnZ2dnYODs6WlpaWlpaWlpaWlpaWlpaWlpaWlnJycnJycnLGxsbGxsbGxsbGxqp2dnZ6hoT43Nzc3Nzc3hycnJ////4WFlJSUlJSUlJSUlJSUlJSdnZ2dnZ2dnZ2dnZ2dnZ2dnZ2Dg4ODs7Ozs7OlpaWlpaWlpaWlpaWlpaWlpZycnJycra2srKysrKysrKysrJ2dnT4+Pjc3Nzc3N4cnJyf///+FhZSUlJSUlJSUlJSUlJSUlJ2dnZ2dnZ2dnZ2dnZ2dnZ2dg4ODg4Ozs7Ozs7Ozs7Ozs6WlpaWlpaWlpaWlpaWcnJ5HTEysrKysrKysrKysrD4+Pj4+Nzc3NzeHJycn////hYWYlJSUlJSUlJSUlJSUlJSdnZ2dnZ2dnZ2dnZ2dnZ2dnZ2Dg4ODmpqzs7Ozs7Ozs7Ozs7Ozs7Ompqampqampqafnp5HR0ysrKysrKysrEU+Pj4+Pjc3Nzc3hycnJ////4WFhZiUlJSUlJSUlJSUlJSUlJ2dnZ2dnZ2dnZ2dnZ2dnZ2dg4ODg4Oampqzs7Ozs7Ozs7Ozs7Ozs7Ozs7Orq6urq5+enUdHR0dMrKysrKxFRUU+Pj4+Nzc3N4cnJyf///+FhYWYmJSUlJSUlJSUlJSUlJSPnZ2dnZ2dnZ2dnZ2dnZ2dnZ2Dg4ODmpqampqzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozsq6urp6enkdHR0dHTKxFRUVFRT4+Pj43NzeHJycn////hYWFoJiUlJSUlJSUlJSUlJSUlI+dnZ2dnZ2dnZ2dnZ2dnZ2dg4ODg4OampqampycAAAAAAAAAAAAAAAAAAAAAAAAAQEBAZ6dR0dHR0dHp0VFRUVFRT4+Nzc3hycnJ////4WFhYWgmJSUlJSUlJSUlJSUlJSPnZ2dnZ2dnZ2dnZ2dnZ2dnYODg4ODg5qampqanJyiogAAAAAAAAAAAAAAAAEBAQEBAQEBAQEBR0dHBQWwp0VFRUVFPj43N4cnJyT///+FhYWFoKCYlJSUlJSUlJSUlJSUlI+dnZ2dnZ2dnZ2dnZ2dnZ2dg4ODg4OampqampqcnKKioqOpqamqq62tra2wsLOzs7Ozs7Ozs7OzswUFBQUFsKdFRUU+PjeHJyQk////hYWFhYugmJiUlJSUlJSUlJSUlJSPj52dnZ2dnZ2dnZ2dnZ2dnYODg4ODg5qampqampycoqKioqOjqamqqqurrKyurq6urrOzs7Ozs7MFBQUFBQUFsLCnRUU3hyciff///4WFhYWLoKCYmJSUlJSUlJSUlJSUkY+PnZ2dnZ2dnZ2dnZ2dnZ2Dg4ODg4OXmpqampqcnJycoqKio6Ojqampqqqrq6ysrKysrq6urq4FBQUFBQUFBQUFBbCnpYciHX3///+FhYWFi4ugoJiYlJSUlJSUlJSUlJSPj4+dnZ2dnZ2dnZ2dnZ2dnYODg4ODl5eampqampycnJyioqKio6Okp6ioqKqqq6ysrKysrKysBQUFBQUFBQUFBQUFBQ8TZR19////hYWFhYuLoKCgmJSUlJSUlJSUlJSUj4+Pop2dnZ2dnZ2dnZ2dnZ2Dg4ODg4OXmpqampqanJycnaCioqKio6OlpqeoqKioqqusrKysrAUFBQUFBQUFBQUODg4REkwBAf///4WFhYWLi4ugoKCYlJSUlJSUlJSUlJGPj4+inZ2dnZ2dnZ2dnZ2dnYODg4ODl5eam5qampqcnJydn6CioqKio6WmpqanqKioqKqrrKyjo6MFBQUFDg4OpqaprKymTU3///+FhYWFi4uLoKCgoJiUlJSUlJSUlJSUj4+Pj6KinZ2dnZ2dnZ2dnZ2Dg4ODg5eXl5qbmpqampycnJ2eoKGioqKio6Wmpqamp6ioqKikoqOjo6Kjpqamqaenp6eopk1N////hYWFhYuLi4ugoKCYmJSUlJSUlJSUlJGPj4+IoqKdnZ2dnZ2dnZ2dhoODg4ODl5eXmpuampqanJycnZ6goaGioqKjo6ampqamp6elpaWioqOjo6OjpqamqamqqqqqTf///4WFhYWNi4uLoKCgoJiYlJSUlJSUlJSUj4+PiIiiop2dnZ2dnZ2dnZ2Dg4ODg5mXl5iam5uampqcnJydnZ+goaKioqOjo6ampqampaWlpaSio6OjoqOjpKanqamqqpL///+FhYWFhYuLi4ugoKCgmJiUlJSUlJSUlJGPj4+IiKKiop2dnZ2dnZ2dg4ODg4OZl5eXmJqbm5qampucnJ2dnqChoaKioqOjo6ampaWlpaWlpKKio6Ojo6OipKSlkpKS////hYWFhYWLi4uLi6CgoKCYlJSUlJSUlJSRj4+PiIiIoqKinZ2dnZ2dnYaDg4ODmZmXl5eYmpybm5qam5ycnZ2dn6ChoqKio6OjprGxq6WlpaWloqKjo6OjoqKjkpKSiP///4WFhYWEjYuLi4ugoKCgoJiUlJSUlJSUlJGPj4+IiKKioqKinZ2dnZ2dg4ODg4OZmZeXl5qanJubmpqbm5ydnZ2foKGioqKjo7GxsbGxsaulpaWkoqGjo6OimJSUkoj///+FhYWFhI2Li4uLi6CgoKCgmJSUlJSUlJSRj4+PiIiIoqKioqKdnZ2dnYaDg4ODnJmZl5eYmZycm5qampubnJ2dnZ6goaGioqKxsbGxsbGxsaurpaWioaKimpiYlY6L////hYWFhYSNi4uLi4ugoKCgoJiYlJSUlJSUlJGPj4iIiIiioqKiop2dnZ2Tg4ODg5ycmZeXl5iZnJycmpqam5ucnZ2dnZ+goaKxsbGxsbGxsbGxsbGrqKKhn5uZl5eOi////4WFhYWEjY2Li4uLi6CgoKCgmJiUlJSUlJSRj4+PiIiIiKuroqKiop2dnYaDg4WFnJyZl5eXl5ucnJyampqbm5ydnZ2dnqChs7Ozs7Ozs7Ozs7OzswEQoKCfnJeXl4v///+FhYWFhI2Ni4uLi4ugoKCgoKCYmJSUlJSUkZGPj4iIiIiHq6urq6KinZ2Tg4OFhZucnJiXl5eZm5ycnJqampubm52dnZ2ds7Ozs7Ozs7Ozs7MGBhUVc5SboKCdl5eL////hYWFhYSRjYuLi4uLh6CgoKCgoJiUlJSUlJSRj4+PiIiIh4erq6urq6uilYKAg46Tl5ycmJeXl5mcnJycmpqam5ubnZ2dnbOzs7Ozs7OzswYGFRV1eIONlpegoJeXl////4WFhYSEhY2Ni4uLi4eHoaCgoKCgmJSUlJSUkY+Pj4iIiIeHh66urq6urq+Af4CMkJaWm5yXl5eXmZycnJyampqbm5udnZ2zs7Ozs7MGBhUVdXV1eIODg42Wl56gl5f///+FhYWEhIWNjYuLi4uHh6GhoKCgoKCYlJSUlJGRj4+PiIiHh4eFqaywsLKxsX+AjJCTlpabnJeXl5eZnJycnJqampubm52zs7OzBgYVFXV1dXV1eHiDg4ODjZaWm6CX////hYWFhISFkY2Ni4uLi4eHoaGhoKCgoJiUlJSUkY+Pj4iIh4eGhYikp6mqrKysgIyMkJOWlpecl5eXl5mcnJycmpqam5ubswYGFRV1dXV1dXV4eHiDg4ODg42NlpaXnv///4WFhYSEhZGNjYuLi4uHh4WhoaGgoKCYmJSUlJGRj4+PiIeHgoWInqSlpqiqqoCMjJCQlpaWlpyXl5eXmZycnJyampqbmxUVdXV1dXV1dXV4eHiDg4ODg4ODjY2Wlpb///+FhYWEhIWRkY2Li4uLh4eFoaGhoaCgoJiYlJSSkZCPj4uHhIKFiJWcoKOjpqaojIyMkJCWlpaWnJeXl5ecnJycnJqampt1dXV1dXV1dXh4eHh4g4ODg4ODg4ONjZaW////hYWFhIWFipGNjYuLi4eHhYWboaGhoaCgmJWUk5GRj5CMh4SChYiOl5meo6OjpqaMjJCQk5aWlpaXl5eXl5ycnJycmpp1dXV1dXV1dXh4eHh4g4ODg4ODg4ODjY2Nlv///4WFhISFhYqRjY2Li4uHh4WFmJujoaGhoKCYlJOSkZCQjISEgoWIjpOXmZ6io6OjpoyMkJCWlpaWlpeXl5eXnJycnJqadXV1dXV1dXh4eHh4g4ODg4ODg4ODg4ONjZb///+FhYSEhYWKkZGNi4uLh4eFhZiYm5uko6GhnJeTk5KQkI+EhIWFiI6Ok5eXnKCjo6OjjJCQkJaWlpaWl5eXl5ecnJycmnV1dXV1eHh4eHh4eIODg4ODg4ODg4ODg42N////hYWEhIWFipGRjY2Li4eHhYWVmJibm6Oko6Kcl5OSkJCPhISFhYiOjpOXl5eZnqKjo6OMkJCTlpaWlpaXl5eXl5ycnJx1dXV1eHh4eHh4eIODg4ODg4ODg4ODg4ONjf///4WFhISFhYqKkZGNi4uHh4WFlZaYmZqbn6Ojo5yTk5KQj4+EhYWIjo6Ok5eXl5ecoKOjo5CQkJOWlpaWlpeXl5eXnJx1dXV4eHh4eHh4eIODg4ODg4ODg4ODg4ODg43///+FhYSEhYWKipGRjYuLiIeFhZKVlpiZmpygoaGjo5OSkI+PhIWFiI6OjpOTl5eXl5mgo6OjkJCQlpaWlpaWl5eXl5ecdXV4eHh4eHh4eIODg4ODg4ODg4ODg4ODg4OD////hYWEhIWFioqQkY2Ni4iHhYWLlZaXmJmZnaChoaGhk5KQj4WFhYiOjo6Tk5eXl5eXmZ6io6OQkJOWlpaWlpaXl5eXnHV4eHh4eHh4eHiDg4ODg4ODg4ODg4ODg4ODg////4WEhISFhYqKjZGRjYuKiIWFi5CVlpeYmZmgoKChoaGTkI+FhYWIjo6OjpOTl5eXl5eXnKCjkJCQk5aWlpaWlpeXl5d4eHh4eHh4eHiDg4ODg4ODg4ODg4ODg4ODg4P///+FhISEhYaIio2OkZCMioiFhYqPkZWWl5mZmaCgoKGhoZKPhYWFiI6Ojo6Tk5OXl5eXl5eZnqKQkJCWlpaWlpaWl5eXeHh4eHh4eHiDg4ODg4ODg4ODg4ODg4ODg4OD////h4SEhIWGiImNjo+QjIqIhYaKj4+VlZaXmZmZoKCgoKGhkIWFhYiOjo6OjpOTk5eXl5eXl5ecoJCQk5aWlpaWlpaXl3h4eHh4eHh4g4ODg4ODg4ODg4ODg4ODg4ODgw=="};
+let coastG = null;
+function upcoast(lat, lon) {   // degrees true up the coast here, or null
+  const src = C && C.coast && typeof C.coast.b === 'string' ? C.coast : COAST0;
+  if (!coastG || coastG.src !== src) { const raw = atob(src.b), a = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) a[i] = raw.charCodeAt(i); coastG = { src, a }; }
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const j = Math.round((lat - src.lat0) / src.step), i = Math.round((lon - src.lon0) / src.step);
+  if (j < 0 || i < 0 || j >= src.ny || i >= src.nx) return null; const v = coastG.a[j * src.nx + i]; return v === 255 || v == null ? null : v * 2;
+}
+// the words, the same cut-offs as the paid build: within 45 degrees of up the coast "uphill", of down "downhill"; 45 to 70 "slight";
+// past 70 "across the coast"; under 0.1 kn "slack". c.lat, c.lon (or lat, lon) say where; without a place, the old single bearing (330).
+function curDesc(c, lat, lon) {
   if (!c) return null;
-  const kn = Math.hypot(c.u, c.v) * 1.94384, dir = (Math.atan2(c.u, c.v) * 180 / Math.PI + 360) % 360;
-  const a = ((C && C.uphill) || 330) * Math.PI / 180, along = (c.u * Math.sin(a) + c.v * Math.cos(a)) * 1.94384;   // (down Baja's Pacific side the coast runs the same way)
-  let word = kn < .1 ? 'Slack' : Math.abs(along) < .1 ? 'Cross-current' : `${Math.abs(along) < .35 * kn ? 'Slight ' : ''}${along > 0 ? 'uphill' : 'downhill'}`;
-  word = word[0].toUpperCase() + word.slice(1);
-  return { kn, dir, along, word, comp: COMPASS[Math.round(dir / 22.5) % 16], model: !!c.model, baja: !!c.baja };
+  const kn = Math.hypot(c.u, c.v) * 1.94384, dir = (Math.atan2(c.u, c.v) * 180 / Math.PI + 360) % 360, comp = COMPASS[Math.round(dir / 22.5) % 16];
+  const la = lat ?? c.lat, lo = lon ?? c.lon, up = la != null && lo != null ? upcoast(la, lo) : 330;
+  let along = null, off = null, word;
+  if (up != null) { const a = up * Math.PI / 180; along = (c.u * Math.sin(a) + c.v * Math.cos(a)) * 1.94384; off = Math.abs(((dir - up) % 360 + 540) % 360 - 180); }
+  if (kn < .1) word = 'Slack';
+  else if (up == null) word = `Toward ${comp}`;
+  else word = off <= 45 ? 'Uphill' : off >= 135 ? 'Downhill' : off <= 70 ? 'Slight uphill' : off >= 110 ? 'Slight downhill' : 'Across the coast';
+  return { kn, dir, along, up, off, word, way: kn < .1 ? 'slack' : up == null ? 'none' : off <= 70 ? 'up' : off >= 110 ? 'down' : 'cross', comp, model: !!c.model, baja: !!c.baja };
 }
 const curModel = () => C && C.G.find(g => g.model);
 // Baja: the Navy model's drift at a place and time (frames every 6 hours from h0, each the 25-hour average around its hour, so
@@ -840,7 +857,7 @@ function bcAt(lat, lon, tMs = Date.now()) {
   const i = Math.min(Math.floor(x), BC.nx - 2), j = Math.min(Math.floor(y), BC.ny - 2), fx = x - i, fy = y - j; let su = 0, sv = 0, w = 0;
   for (const [ii, jj, ww] of [[i, j, (1 - fx) * (1 - fy)], [i + 1, j, fx * (1 - fy)], [i, j + 1, (1 - fx) * fy], [i + 1, j + 1, fx * fy]]) {
     if (ww <= 0) continue; const c = cell(jj * BC.nx + ii); if (!c) continue; su += c[0] * ww; sv += c[1] * ww; w += ww; }
-  if (w >= .3) return { u: su / w / 100, v: sv / w / 100, g: 'baja', model: true, baja: true };
+  if (w >= .3) return { u: su / w / 100, v: sv / w / 100, g: 'baja', model: true, baja: true, lat, lon };
   let best = null;
   for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ii = Math.round(x) + di, jj = Math.round(y) + dj; if (ii < 0 || jj < 0 || ii >= BC.nx || jj >= BC.ny) continue;
     const c = cell(jj * BC.nx + ii), d2 = di * di + dj * dj; if (c && (!best || d2 < best.d2)) best = { d2, c }; }
@@ -896,7 +913,7 @@ function fcAt(lat, lon, tMs) {   // like curAt, for a time ahead: { u, v (m/s), 
       if (!best) continue; su = best.c[0]; sv = best.c[1]; w = 1;
     }
     const B = FC.box || [0, 0, 0, 0], zone = g.name === '2 km' ? 'near' : lat >= B[0] && lat <= B[1] && lon >= B[2] && lon <= B[3] ? 'mid' : 'outer';
-    return { u: su / w / 100, v: sv / w / 100, g: g.name, zone, lead: L, fc: true };
+    return { u: su / w / 100, v: sv / w / 100, g: g.name, zone, lead: L, fc: true, lat, lon };
   }
   return b();
 }
@@ -915,8 +932,8 @@ function fcStrip(lat, lon) {
   const now = Math.ceil(Date.now() / 36e5) * 36e5; if (!fcOk(now + 6 * 36e5) && !BC) return '';   // whole hours read better: "3 PM", not "3:16 PM"
   const wd = t => laDay(new Date(t)) === laDay(new Date()) ? 'Today' : new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'America/Los_Angeles' }).format(new Date(t));
   const cells = FC_STEPS.map(h => { const t = now + h * 36e5, f = fcAt(lat, lon, t), d = f && curDesc(f); return d ? { h, t, f, d } : null; }).filter(Boolean); if (cells.length < 2) return '';
-  const cls = d => d.word === 'Slack' || d.word === 'Cross-current' ? '' : d.along > 0 ? 'up' : 'down';
-  const row = cells.map(c => `<span class="fcc ${cls(c.d)}"><small><span>${esc(wd(c.t))}</span><span>${esc(fmtClock.format(new Date(c.t)).replace(':00', ''))}</span></small>${c.d.word === 'Slack' ? '<i aria-hidden="true">·</i>' : `<i style="transform:rotate(${Math.round(c.d.dir)}deg)" aria-hidden="true">↑</i>`}<b>${c.d.word === 'Slack' ? 'Slack' : c.d.word === 'Cross-current' ? 'Cross' : c.d.along > 0 ? 'Up' : 'Down'}</b><em>${c.d.kn.toFixed(1)} kn</em></span>`).join('');
+  const cls = d => d.way === 'up' || d.way === 'down' ? d.way : '';
+  const row = cells.map(c => `<span class="fcc ${cls(c.d)}"><small><span>${esc(wd(c.t))}</span><span>${esc(fmtClock.format(new Date(c.t)).replace(':00', ''))}</span></small>${c.d.word === 'Slack' ? '<i aria-hidden="true">·</i>' : `<i style="transform:rotate(${Math.round(c.d.dir)}deg)" aria-hidden="true">↑</i>`}<b>${c.d.way === 'slack' ? 'Slack' : c.d.way === 'up' ? 'Up' : c.d.way === 'down' ? 'Down' : c.d.way === 'cross' ? 'Across' : esc(c.d.comp)}</b><em>${c.d.kn.toFixed(1)} kn</em></span>`).join('');
   // when it turns: the first hour the water runs the other way along the coast and stays that way 3 hours
   let turn = ''; const al = []; for (let h = 0; h <= 48; h++) { const f = fcAt(lat, lon, now + h * 36e5); al.push(f ? curDesc(f).along : null); }
   // (0.15 kn is the least that counts as running a way: in nearly slack water the sign flips back and forth and means nothing)
@@ -944,7 +961,7 @@ function modelNote(which = 'now') {   // how well the model matched the radar to
     return `Out there, “now” shows the model’s 24-hour average: it matched the radar’s latest hours on uphill vs downhill ${Math.round(a * 100)}% of the time today, better than the model’s own latest hours (${Math.round((q.modelNow || 0) * 100)}%).`;
   return a != null && n >= 30 ? `Out where the radar does reach, the model matched it on uphill vs downhill ${Math.round(a * 100)}% of the time today.` : 'Not enough radar out there to check the model today.';
 }
-const curLine = d => !d ? 'no radar reading here' : (d.word === 'Slack' ? 'Slack (under 0.1 kn)' : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`) + (d.model ? ' · model' : '');
+const curLine = d => !d ? 'no radar reading here' : (d.word === 'Slack' ? 'Slack (under 0.1 kn)' : d.way === 'none' ? `${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)` : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`) + (d.model ? ' · model' : '');
 const curShort = d => !d ? '' : (d.word === 'Slack' ? 'slack' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn`) + (d.model ? ' (model)' : '');
 const fmtWkd = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: TZ });
 const curWhen = () => { if (!C || !C.G.length) return ''; const e = new Date(C.G[0].nowEnd.replace('Z', ':00Z')); return (Date.now() - e > 18 * 36e5 ? fmtWkd.format(e) + ' ' : '') + fmtClock.format(e); };   // v0.18.4: an old reading (offline, or the radar down) names its day
@@ -1042,7 +1059,7 @@ async function loadCurrents() {
   try { const c = await fetch('data/currents.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); setCurrents(c); }
   catch (e) { return; }
   $('#curBox').hidden = false; $('#curLayers').hidden = false;
-  $('#curNote').textContent = `Measured by NOAA/Scripps HF radar, newest reading ${curWhen()}. The app refreshes it every hour. Uphill means flowing up the coast toward LA (about ${C.uphill}°T); downhill means toward Mexico.`
+  $('#curNote').textContent = `Measured by NOAA/Scripps HF radar, newest reading ${curWhen()}. The app refreshes it every hour. Uphill means flowing up the coast directly inshore, toward Point Conception; downhill means down it, toward Mexico.`
     + (curModel() ? ` Out past the radar's reach (Cortes, Tanner and the far side of the islands) hollow arrows show NOAA's ocean model instead. ${modelNote('now')}` : '');
   try { setFc(await fetch('data/curfc.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null)); } catch (e) { /* no forecast this time: the readings stand alone */ }
   const had = map.hasLayer(curL); apply(); if (had) curL.redraw();
@@ -1058,7 +1075,7 @@ function renderCurrent() {
     return;
   }
   $('#curHead').textContent = `Current off ${port.n}`;
-  const cls = !now || now.word === 'Slack' || now.word === 'Cross-current' ? '' : now.along > 0 ? 'up' : 'down';
+  const cls = now && (now.way === 'up' || now.way === 'down') ? now.way : '';
   const deep = C.D && C.D.length ? C.D.map(g => { const d = curDesc(curAtDepth(lat, lon, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean) : [];
   $('#curNow').innerHTML = (now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">last 3 hours, to ${esc(curWhen())}${esc(curAgo())} · 24-hour average: ${esc(day ? curLine(day) : '—')}</span>` : 'No radar reading near this harbor right now.')
     + (deep.length ? `<br><span class="fine">Below (NOAA’s model, not measured): ${esc(deep.join(' · '))}</span>` : '') + (now ? fcStrip(lat, lon) : '');
@@ -2460,7 +2477,7 @@ $('#port2').onchange = e => setPort(e.target.value);
 function renderSpots() {
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
   const tt = todayTemp(), rows = visibleSpots().map(s => ({ s, d: pp ? nmBetween(pp, L.latLng(s.lat, s.lon)) : 0, t: tt ? tt(s.lat, s.lon) : null })).sort((a, b) => a.d - b.d);
-  const cur = s => { if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? ` · ${cd.word === 'Cross-current' ? '' : 'current '}${esc(curShort(cd))}` : ''; };
+  const cur = s => { if (!C) return ''; const cd = curDesc(curAt(s.lat, s.lon, 'now')); return cd ? ` · current ${esc(curShort(cd))}` : ''; };
   $('#spotList').innerHTML = rows.map(({ s, d, t }) => `<li><span class="t">${esc(s.n)}<small>${s.dep ? esc(s.dep) + ' · ' : ''}${d.toFixed(1)} nm at ${pp ? brg3(bearing(pp, L.latLng(s.lat, s.lon))) : '—'}°T${cur(s)}</small></span>
     <span class="v">${t != null ? t.toFixed(1) + '°' : '—'}</span><button type="button" data-spot="${esc(s.id)}">Show</button><button type="button" data-nav="${esc(s.id)}" aria-label="Go to"><i class="ic ic-go" aria-hidden="true"></i></button></li>`).join('');
   $('#spotsNote').textContent = port ? `${rows.length} spots, nearest first from ${port.n}. Temperatures are today’s best guess.` : '';
@@ -3046,7 +3063,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     if (c.kb) { sc += KNOWN_YF; lifts.push([KNOWN_YF, `a known ${x.name.toLowerCase()} ground: a general area about ${+(2 * (c.kb.r || .5)).toFixed(1)} nm across`]); lf.known = KNOWN_YF; }   // Kyle, Dec 13: adds to the score
     const fcd = planCurT ? fcAt(c.lat, c.lon, planCurT) : null; if (fcd) planCurUsed = fcd;   // a later day: the current forecast for that morning, where the radar reaches
     const fz = planFix && planFix.curAt ? planFix.curAt.find(z => nmBetween(L.latLng(z[0], z[1]), ll) <= z[2]) : null;   // tests pin the current by place
-    const cd = planFix && planFix.noCur ? null : fz ? curDesc(fz[3]) : C ? curDesc(fcd || curAt(c.lat, c.lon, 'now')) : null;
+    const cd = planFix && planFix.noCur ? null : fz ? curDesc(fz[3], c.lat, c.lon) : C ? curDesc(fcd || curAt(c.lat, c.lon, 'now')) : null;
     if (rules && cd) { const dm = landDist(ll), main = dm ? dm.main : null, v = curLift(cd.kn, ft, main); lf.cur = +v.toFixed(4); lf.ft = ft == null ? null : Math.round(ft); lf.main = main == null ? null : +main.toFixed(2);   // R2
       if (v > 0) { sc += v; lifts.push([v, curCoast(ft, main) ? `Current ${cd.kn.toFixed(1)} kn ${cd.word.toLowerCase()}: moving water helps along the coast` : `Current ${cd.kn.toFixed(1)} kn: counted lightly this far out`]); } }
     if (cd && x.pat && x.pat.cur.length && curSimple(cd.word) === x.pat.cur[0][0]) { sc += .5; why.push(`${curShort(cd)}: how you catch them`); }
@@ -3316,7 +3333,7 @@ async function makePlan() {
   // Inside 15 nm: yellowtail only when everything lines up, white seabass when the boats are catching them, halibut otherwise. Past 15 nm: yellowtail, tuna or dorado
   // when the boats are catching them (5 or more) and the water suits, otherwise what the boats are catching. No month decides any of it (Kyle, Dec 12).
   const colorAt = ll => planFix && planFix.chl != null ? planFix.chl : (v => v == null ? null : 10 ** v)(chlNow ? chlNow(ll.lat, ll.lng) : null);
-  const curHere = ll => planFix && planFix.cur ? curDesc(planFix.cur) : C ? curDesc((planCurT ? fcAt(ll.lat, ll.lng, planCurT) : null) || curAt(ll.lat, ll.lng, 'now')) : null;
+  const curHere = ll => planFix && planFix.cur ? curDesc(planFix.cur, ll.lat, ll.lng) : C ? curDesc((planCurT ? fcAt(ll.lat, ll.lng, planCurT) : null) || curAt(ll.lat, ll.lng, 'now')) : null;
   const first = (n, need, ocean) => { if (shut(n)) return null; const c = ctxFor(n), sp = planSpots(c).find(q => !q.bk && (!need || planGround(c.F, q)) && (!ocean || !planInBay(q))); return sp ? { n, c, sp, off: c.rng && sp.t != null ? (sp.t < c.rng[0] ? c.rng[0] - sp.t : sp.t > c.rng[1] ? sp.t - c.rng[1] : 0) : 0 } : null; };
   const and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
   let lead = null;
@@ -7356,6 +7373,6 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
   if (window.sfcT) window.sfcT.friends = FR.test;
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
 if (window.sfcT) window.sfcT.v036 = { edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(L.latLng(e.lat, e.lon), 'edit', e); }, failLog: v => { logFailed = !!v; },
-  landTrend, landRate, windRange, windAlert: () => harborWindAlert() };
+  landTrend, landRate, windRange, windAlert: () => harborWindAlert(), upcoast };
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
 })();

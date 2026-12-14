@@ -38,7 +38,7 @@ BOX = (21.9, 31.95, -118.8, -108.9)   # lat0, lat1, lon0, lon1: to the top of th
 ERD = {"pfeg": "https://coastwatch.pfeg.noaa.gov/erddap", "upwell": "https://upwell.pfeg.noaa.gov/erddap", "cw": "https://coastwatch.noaa.gov/erddap"}
 HYCOM = "https://ncss.hycom.org/thredds/ncss/FMRC_ESPC-D-V02_uv3z/FMRC_ESPC-D-V02_uv3z_best.ncd"
 UA = {"User-Agent": "SoCalFishCharts/0.16 (github.com/kylenelson-Git/socal-fish-charts)"}
-UPHILL = 330.0
+import coastdir  # noqa: E402   (v0.36: up the coast, cell by cell; none south of the chart, 30.3 N)
 H = 3600
 
 
@@ -225,14 +225,16 @@ def score_vs_radar(now):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning); mu, mv = np.nanmean(U[k], 0), np.nanmean(V[k], 0)
     du, dv = unpack_i8(g["du"]).reshape(g["ny"], g["nx"]), unpack_i8(g["dv"]).reshape(g["ny"], g["nx"])
-    r = math.radians(UPHILL); agree = n = oa = on = 0   # (o: out past the islands, west of 118.3 W, where the model has no coast to get wrong)
+    agree = n = oa = on = 0   # (o: out past the islands, west of 118.3 W, where the model has no coast to get wrong)
     for j in range(g["ny"]):
         for i in range(g["nx"]):
             if not np.isfinite(du[j, i]): continue
             la, lo = g["lat0"] + j * g["dlat"], g["lon0"] + i * g["dlon"]
             jj, ii = int(np.abs(lat - la).argmin()), int(np.abs(lon - lo).argmin())
             if abs(lat[jj] - la) > .05 or abs(lon[ii] - lo) > .05 or not np.isfinite(mu[jj, ii]): continue
-            ra = du[j, i] * math.sin(r) + dv[j, i] * math.cos(r); ma = mu[jj, ii] * math.sin(r) + mv[jj, ii] * math.cos(r)
+            b = coastdir.bearing(la, lo)
+            if b is None: continue
+            r = math.radians(b); ra = du[j, i] * math.sin(r) + dv[j, i] * math.cos(r); ma = mu[jj, ii] * math.sin(r) + mv[jj, ii] * math.cos(r)
             if abs(ra) >= 3 and abs(ma) >= 3:
                 n += 1; agree += (ra > 0) == (ma > 0)
                 if lo < -118.3: on += 1; oa += (ra > 0) == (ma > 0)

@@ -445,7 +445,7 @@ window.sfcHomeStart = A => {
     } else none('Water', why(wt));
     const c = curAt(hp.lat, hp.lng), d = c ? curDesc(c) : null;
     if (d) {
-      const bound = d.word === 'Slack' ? 'Under 0.1 kn' : d.word === 'Cross-current' ? 'Across the coast' : d.along > 0 ? 'Northbound' : 'Southbound';
+      const bound = d.word === 'Slack' ? 'Under 0.1 kn' : `Toward ${d.comp}`;   // (v0.36: the way the water moves; north and south were wrong where the coast runs east-west)
       cells.push({ label: 'Current', value: d.word.toUpperCase(), sub: bound, old: false });
       words.push(`current ${d.word.toLowerCase()}`);
     } else none('Current', A.C || p.mx ? 'None here' : 'Didn’t load');

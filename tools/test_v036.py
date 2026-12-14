@@ -14,6 +14,7 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('V036_SHOTS', '/tmp/v036-shots'); os.makedirs(OUT, exist_ok=True)
 SCREENS = os.environ.get('V036_SCREENS')   # when set, the phone-size screens for Kyle go there too
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.join(ROOT, 'pipeline'))
 UTC = datetime.timezone.utc
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=UTC)   # the pinned data's moment (12:15 PM Friday in San Diego)
 MS = int(FIX.timestamp() * 1000)
@@ -128,7 +129,7 @@ UPCOAST = [   # (name, lat, lon, expected bearing, tolerance)
     ("off San Pedro / Palos Verdes", 33.68, -118.40, 315, 40),
     ("Santa Barbara Channel off Santa Barbara", 34.35, -119.70, 275, 25),
     ("off Point Loma", 32.68, -117.30, 340, 35),
-    ("off Ensenada", 31.80, -116.75, 315, 35),
+    ("off Ensenada, outside Todos Santos Bay", 31.85, -116.85, 315, 35),
     ("back of Catalina (mainland directly inshore)", 33.38, -118.50, 300, 40),
     ("inside San Diego Bay (the open coast across the mouth)", 32.70, -117.19, 335, 40),
     ("Cortes Bank, 100 nm out", 32.45, -119.12, 320, 45),
@@ -523,6 +524,8 @@ async def main():
             la_lb, lo_lb = 33.70, -118.15
             al = fcm.along(0.4, 0.0, la_lb, lo_lb)
             check("pipeline_along_uses_the_cell_bearing", al is not None and al < -0.3, al)
+            appjs = open(os.path.join(ROOT, 'web', 'app.js')).read()
+            check("app_carries_the_same_grid_as_the_pipeline", g["b"] in appjs and '"coast": coastdir.published()' in src['currents.py'])
             say(f"INFO coast bearing grid: {g['nx']}x{g['ny']} cells, {len(g['b'])} characters in currents.json")
         await b.close()
 

@@ -37,7 +37,7 @@ NDS = {"ucsdHfrW2": "hfradar_uswc_2km", "ucsdHfrW6": "hfradar_uswc_6km"}
 GRIDS = [("2 km", "ucsdHfrW2", (32.40, 33.62), (-118.70, -117.05)), ("6 km", "ucsdHfrW6", (30.30, 34.50), (-120.60, -115.80))]   # (the same boxes as currents.py)
 NEAR = (32.40, 33.62, -118.70, -117.05)          # the near-shore radar's box: inside it the wind part is off
 UA = {"User-Agent": "SoCalFishCharts/0.15 (github.com/kylenelson-Git/socal-fish-charts)"}
-UPHILL = 330.0
+import coastdir  # noqa: E402   (v0.36: up the coast, cell by cell)
 TIDES = [12.4206012, 12.0, 12.65834751, 23.93447213, 25.81933871]   # hours: M2, S2, N2, K1, O1
 FIT_DAYS, SCORE_DAYS, KEEP_DAYS, HOURS, TAU_B, TAU_F = 30, 14, 48, 72, 96.0, 6.0
 LEADS = [3, 6, 12, 24, 36, 48, 72]
@@ -322,14 +322,16 @@ class Wind:
 
 
 # ---------- the daily score: forecasts re-made over the last two weeks, against what the radar then measured ----------
-def along(u, v): r = np.deg2rad(UPHILL); return u * np.sin(r) + v * np.cos(r)
+def along(u, v, lat, lon): return coastdir.along(u, v, lat, lon)   # + up the coast at that point, - down, NaN past the line's ends
+def along_b(u, v, b): return u * np.sin(b) + v * np.cos(b)       # b: each cell's up-coast bearing, radians
 
 
-def score(A, U, V, mask, wind=None, archive=None):
+def score(A, U, V, mask, wind=None, archive=None, up=None):
     """{lead: {dir, hold, rms, n}} over cells in mask; with wind (and forecasts as issued in archive) for the wind variant.
     dir = of the cells where forecast and radar both run 3 cm/s or more along the coast, how often the forecast has the way right;
     hold = the same for the newest 3-hour reading held still."""
     T = len(U); cells = np.where(mask)[0]; acc = {L: np.zeros(7) for L in LEADS}; made = 0
+    ub = up[cells] if up is not None else np.full(len(cells), np.nan)   # each cell's up-coast bearing (no bearing: the cell isn't scored)
     Uc, Vc = U[:, cells], V[:, cells]; fits = {}
     for t0 in range(T - 1 - SCORE_DAYS * 24, T - 1 - 3, 6):
         fc = None
@@ -357,9 +359,9 @@ def score(A, U, V, mask, wind=None, archive=None):
                 Rf = None if g is None else wind.reg(g, t0, t, fc)
                 fu[idx], fv[idx] = forecast(A, ku, bu, eu, t0, L, Rf), forecast(A, kv, bv, ev, t0, L, Rf)
             ou, ov = nanmean(Uc[t - 1:t + 2], 2), nanmean(Vc[t - 1:t + 2], 2); hu, hv = nanmean(Uc[t0 - 2:t0 + 1], 2), nanmean(Vc[t0 - 2:t0 + 1], 2)
-            ok = np.isfinite(ou) & np.isfinite(fu) & np.isfinite(hu)
+            ok = np.isfinite(ou) & np.isfinite(fu) & np.isfinite(hu) & np.isfinite(ub)
             if not ok.any(): continue
-            oa, fa, ha = along(ou, ov)[ok], along(fu, fv)[ok], along(hu, hv)[ok]
+            oa, fa, ha = along_b(ou, ov, ub)[ok], along_b(fu, fv, ub)[ok], along_b(hu, hv, ub)[ok]
             both = (np.abs(oa) >= 3) & (np.abs(fa) >= 3); hb = (np.abs(oa) >= 3) & (np.abs(ha) >= 3)
             acc[L] += [ok.sum(), ((fu - ou)[ok] ** 2 + (fv - ov)[ok] ** 2).sum(), both.sum(), (np.sign(oa[both]) == np.sign(fa[both])).sum(), hb.sum(), (np.sign(oa[hb]) == np.sign(ha[hb])).sum(), ((hu - ou)[ok] ** 2 + (hv - ov)[ok] ** 2).sum()]
     out = {}
@@ -387,7 +389,7 @@ def main():
         seen = np.isfinite(U[-FIT_DAYS * 24:]).mean(0) >= 0.4
         outer = seen & ~((LA >= NEAR[0]) & (LA <= NEAR[1]) & (LO >= NEAR[2]) & (LO <= NEAR[3])) if name == "6 km" else np.zeros(len(LA), bool)
         ku, bu, eu = pieces(A, U, t); kv, bv, ev = pieces(A, V, t)
-        sc, made = score(A, U, V, seen & ~outer if name == "6 km" else seen); zone = "near" if name == "2 km" else "mid"
+        UB = coastdir.bearings(LA, LO); sc, made = score(A, U, V, seen & ~outer if name == "6 km" else seen, up=UB); zone = "near" if name == "2 km" else "mid"
         scores[zone] = {**sc, "starts": made}; print(f"{name}: {int(seen.sum())} cells; {zone} " + ", ".join(f"{L}h {sc[str(L)]['dir']}% (held {sc[str(L)]['hold']}%)" for L in LEADS if str(L) in sc), flush=True)
         g = {"name": name, "lat0": float(lat[0]), "lon0": float(lon[0]), "dlat": float(lat[1] - lat[0]), "dlon": float(lon[1] - lon[0]), "ny": len(lat), "nx": len(lon)}
         P = A.shape[1]; pack = np.zeros((len(LA), 26), "float64")
@@ -401,7 +403,7 @@ def main():
                 obs = buoy_wind(h0, T); wind = Wind(obs, h0, T, LA, LO) if len(obs) >= 2 else None
                 if wind is None: raise RuntimeError("too few buoys reporting wind")
                 fc = nws_wind({s: (obs[s][0], obs[s][1]) for s in wind.names}); arch = wind_archive(fc, now_h)
-                plain, _ = score(A, U, V, outer); withw, wmade = score(A, U, V, outer, wind, arch)
+                plain, _ = score(A, U, V, outer, up=UB); withw, wmade = score(A, U, V, outer, wind, arch, up=UB)
                 scores["outer"] = {**plain, "starts": made}
                 if wmade >= 20 and withw:   # enough forecasts-as-issued on file to judge the wind part here
                     better = np.mean([withw[L]["dir"] - plain[L]["dir"] for L in withw if L in plain and int(L) >= 12] or [0])
@@ -435,7 +437,7 @@ def main():
     if not grids: raise RuntimeError("neither radar grid could be read")
     iso = lambda h: dt.datetime.fromtimestamp(h * H, dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
     out = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "t0": iso(min(t0s)), "t0h": int(min(t0s)), "hours": HOURS, "per": TIDES, "tauB": TAU_B, "tauF": TAU_F,
-           "uphill": UPHILL, "leads": LEADS, "box": list(NEAR), "score": scores, "scoreDays": SCORE_DAYS, "grids": grids,
+           "leads": LEADS, "box": list(NEAR), "score": scores, "scoreDays": SCORE_DAYS, "grids": grids,
            "src": "Made from the last 30 days of NOAA/Scripps HF radar (steady tide + background + what the water is doing now)" + ("; outer waters also use the NWS wind forecast" if any("wind" in g for g in grids) else "")}
     for g, h in zip(grids, t0s): g["t0h"] = int(h)
     json.dump(out, open(OUT, "w"), separators=(",", ":"))
