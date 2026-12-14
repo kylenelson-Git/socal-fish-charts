@@ -116,6 +116,9 @@ async def main():
         R = await plan(pg, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}, small=True)
         check("small_boat_inside_its_limits_states_the_limits_and_nothing_more", R['top']['cls'] == 'good' and re.search(r"(?i)inside the small-boat limit \(15 kn", R['top']['txt']) and not banned(R['out']), R['top'])
 
+        # Dec 14 review, verify item: 10 kn of wind (gusts 14) is inside the 15 kn small-boat limit and never flagged as over it
+        R = await plan(pg, 'Point Loma', fc={'kn': 10, 'wave': 0.6, 'gust': 14}, small=True)
+        check("dec14_v_small_boat_10_kn_is_inside_the_limit_and_not_flagged", R and R['top'].get('cls') in ('good', 'breezy') and not re.search(r"(?i)over your small-boat limit", R['top'].get('txt', '')), R and R['top'])
         # ---- 4. calm until midday, then 17 kn: the timing is a statement (a normal boat, then a small one)
         fc = {'kn': 6, 'later': (44, 17), 'gust': None}
         R = await plan(pg, 'Mission Bay', fc=fc); t = R['out']
