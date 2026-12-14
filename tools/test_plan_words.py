@@ -87,6 +87,15 @@ async def main():
         # Dec 14 review, item 6: a plan for another day says that day in If things change, never "today"
         bk = await pg.evaluate("(document.querySelector('#planOut .planbk') || {}).innerText || ''")
         check("dec14_6_a_plan_for_another_day_never_says_today_in_if_things_change", R['P'] and not R['P'].get('isToday') and bk and not re.search(r"(?i)\btoday\b", bk), {"isToday": (R['P'] or {}).get('isToday'), "bk": bk})
+        # Dec 14 review, item 7 (Kyle: "Tap a place to open it on the map"): every place named in If things change opens that place on the map
+        bkb = await pg.evaluate("[...document.querySelectorAll('#planOut .planbk button[data-plan-bk]')].map(b => b.textContent)")
+        names = [x for x in re.findall(r"(?:move to |early: |off\) \(colder or dirtier than the chart showed\): )?([A-Z][^,\n]+?), \d+\.\d nm from the harbor", bk)]
+        moved = None
+        if bkb:
+            await pg.evaluate("document.querySelector('#planOut .planbk button[data-plan-bk]').click()"); await pg.wait_for_timeout(700)
+            moved = await pg.evaluate("(() => { const c = sfcT.mapNow.getCenter(), k = document.querySelector('#planOut .planbk button[data-plan-bk]').dataset.planBk, s = (sfcT.plan.last().backups || []).find(b => b.k === k); return s ? Math.hypot(c.lat - s.lat, c.lng - s.lon) : null; })()")
+            await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)   # back to the planner
+        check("dec14_7_each_place_in_if_things_change_is_a_button_that_opens_it_on_the_map", bkb and len(bkb) == len(names) and moved is not None and moved < 0.01, {"buttons": bkb, "names": names, "moved": moved})
         await pg.evaluate("document.querySelector('#planBox').scrollIntoView()"); await pg.screenshot(path=f"{OUT}/plan-calm.png")
 
         # ---- 2. a rough one: 24 kn and 10 ft seas at the harbor
