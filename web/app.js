@@ -3600,13 +3600,14 @@ function paintStamp() {
   renderHeads(); homeHook('draw');
 }
 function renderAlerts() {
-  const now = Date.now(), list = ALERTS.filter(a => a.ends > now).sort((a, b) => mineAlert(b) - mineAlert(a) || b.rank - a.rank || a.onset - b.onset);
+  // Dec 14 review (item 1): only the warnings for the home port's own two zones, each naming only those waters (the Trip plan still reads every zone it crosses)
+  const now = Date.now(), pz = portZones(), list = ALERTS.filter(a => a.ends > now && mineAlert(a)).sort((a, b) => b.rank - a.rank || a.onset - b.onset);
   const when = a => a.onset > now + 60e3 ? `from ${fmtStamp.format(a.onset)} to ${fmtStamp.format(a.ends)}` : `until ${fmtStamp.format(a.ends)}`;
   const unchecked = alertsTried && now - alertsAt > 30 * 60e3;   // v0.18.4: "no warnings" and "couldn't check" must not look the same
   const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>No answer from the National Weather Service. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
   const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Storm tracks ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
   $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + list.slice(0, 6).map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc(a.event)}</strong> <span class="when">${esc(when(a))}</span>
-    <br><span class="where">${esc(a.zones.map(z => MZ[z]).join('; '))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join('')
+    <br><span class="where">${esc(a.zones.filter(z => pz.includes(z)).map(z => MZ[z]).join('; '))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join('')
     + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
   const mxp = SP.ports[S.port], mx = !!(mxp && mxp.mx);
   if (mx) $('#alertBox').insertAdjacentHTML('afterbegin', '<div class="al adv mxline"><strong><i class="ic ic-flag" aria-hidden="true"></i> Mexican waters</strong><br>A Mexican fishing license and boat permit are needed.</div>');

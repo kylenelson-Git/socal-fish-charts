@@ -192,10 +192,16 @@ window.sfcPagesStart = (A, H) => {
   const line = (big, rest, cls) => `<span class="hcline${cls ? ' ' + cls : ''}">${big ? `<b>${esc(big)}</b> ` : ''}${rest ? esc(rest) : ''}</span>`;
   function drawWarn() {
     let hw = null, hs = null; try { hw = A.harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? A.stormHit() : null; } catch (e) { /* not loaded */ }
-    const boxes = !$('#alertBox').hidden || !$('#headsBox').hidden;
-    if (!hw && !hs && !boxes) { setCard('warn', '', '', { hide: true }); return; }
+    const boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.port(), now = Date.now();
+    // Dec 14 review (item 1): the folded card names the harbor's warning and when it ends, or says plainly there are none for this harbor
+    // (never "none" when the warnings couldn't be read: then it says so)
+    const unread = !hw && !hs && (!A.alertsAt || now - A.alertsAt > 30 * 60e3);
+    if (!hw && !hs && !boxes && (!p || (unread && !A.alertsTried))) { setCard('warn', '', '', { hide: true }); return; }
     const red = !!((hw && hw.rank > 2) || hs), title = hw ? hw.label : hs ? A.stormTitle(hs) : 'Notices for today';
-    setCard('warn', line('', boxes ? 'Tap for the Weather Service’s words' : ''), '', { red, lab: title, flag: !red });
+    const ends = hw && hw.ends ? `Until ${fmtClock.format(hw.ends)} ${fmtWkd.format(hw.ends)}` : '';
+    const none = hw || hs ? '' : unread ? 'Marine warnings couldn’t be checked' : `No marine warnings for ${p ? p.n : 'your harbor'}’s waters`;
+    const rest = [ends || none, boxes ? 'Tap for the details' : ''].filter(Boolean).join('. ');
+    setCard('warn', line('', rest), '', { red, lab: title, flag: !red && (!!hw || unread) });
   }
   function drawNow() {
     const st = state(); if (st !== 'ok') { setCard('now', line('', WAIT[st]), ''); return; }
