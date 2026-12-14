@@ -244,32 +244,45 @@ html:not([data-sd]):has(> body.homeon:is([data-sec="map"], [data-sec="settings"]
    contrast.md). app.js puts the style in force on <html> as data-sd (boot.js before the first paint). Each block is complete on its own:
    swap a block, nothing else changes. Night is v0.31.0's dark look; Night vision is red and amber only: blue 0, green at most 0.42 x red,
    no color brighter than a quarter of white (tools/test_styles.py checks every value). */
+/* v0.35.0, the printmaker look (plans/gemini-theme/requirement.md, Dec 13): paper, ink borders, four inks: indigo #111D22, bone #FAF6EE,
+   terracotta #BE5431, sage #4C6E5E; Night's surface #0E1519. Day, Night and Bright sun only; Night vision's block below is v0.34.0's, untouched.
+   Readability (tools/test_styles.py and test_printmaker.py compute it): body text 7 to 1 at least; small rust text is a darker rust in Day
+   (--sd-text-accent #9A3F20, 6.3 to 1) and a lighter rust in Night (#E58A66, 6.3 to 1); plain terracotta only for big numerals, banners,
+   bars and icons; text on a terracotta fill is white (4.7 to 1), on Night's deeper rust bone (5.4 to 1). The new names: --sd-mark (the bar
+   beside the name), --sd-chip, --sd-sel / --sd-sel-ink (a picked chip or button on the map's panels), --sd-top* (the map's top bar),
+   --sd-radius (cards' corners), --sd-tide (the tide curve). */
 html[data-sd="day"] {
-  --sd-page: #F4F4F1; --sd-panel: #FFFFFF; --sd-raised: #FFFFFF; --sd-line: #2A2D31; --sd-rule: #C8CBCF; --sd-bar: #F4F4F1; --sd-band: #111214;
-  --sd-ink: #111214; --sd-ink2: #363B42; --sd-ink3: #4A5058; --sd-accent: #F25218; --sd-accent-ink: #111214; --sd-text-accent: #B23A08; --sd-num: #F25218;
-  --sd-good: #17773A; --sd-warn: #F25218; --sd-warn-ink: #111214; --sd-danger: #C8161D; --sd-danger-ink: #FFFFFF; --sd-danger-text: #B3141A; --sd-focus: #B23A08;
-  --sd-badge: #F25218; --sd-badge-ink: #111214; --sd-pill: #FFFFFF; --sd-pill-ink: #111214; --sd-pill-edge: inset 0 0 0 1.5px #2A2D31; --sd-unchecked: #FFFFFF; --sd-scale-ring: #2A2D31;
-  --sd-accent-soft: #B23A08; --sd-accent-pale: #B23A08; --sd-warn-bg: #FFF0F0; --sd-link: #0B57B0; --sd-chart: #4A5058;
-  --sd-pic-land: #D9DBD6; --sd-pic-coast: #2A2D31; --sd-pic-nodata: #E6E7E3; --sd-pic-dot: #F25218; --sd-pic-ring: #111214;
-  --sd-edge: 1.5px; --sd-shadow: 0 2px 10px rgba(17, 18, 20, .16);
+  --sd-page: #FAF6EE; --sd-panel: #FAF6EE; --sd-raised: #FAF6EE; --sd-line: #111D22; --sd-rule: #4C6E5E; --sd-bar: #FAF6EE; --sd-band: #111D22;
+  --sd-ink: #111D22; --sd-ink2: #2A3A40; --sd-ink3: #33503F; --sd-accent: #BE5431; --sd-accent-ink: #FFFFFF; --sd-text-accent: #9A3F20; --sd-num: #BE5431;
+  --sd-good: #4C6E5E; --sd-warn: #BE5431; --sd-warn-ink: #FFFFFF; --sd-danger: #BE5431; --sd-danger-ink: #FFFFFF; --sd-danger-text: #9A3F20; --sd-focus: #9A3F20;
+  --sd-badge: #BE5431; --sd-badge-ink: #FFFFFF; --sd-pill: #FAF6EE; --sd-pill-ink: #111D22; --sd-pill-edge: inset 0 0 0 1px #111D22; --sd-unchecked: #FAF6EE; --sd-scale-ring: #111D22;
+  --sd-accent-soft: #9A3F20; --sd-accent-pale: #9A3F20; --sd-warn-bg: #F5E4DA; --sd-link: #9A3F20; --sd-chart: #4C6E5E;
+  --sd-pic-land: #E9E2D2; --sd-pic-coast: #111D22; --sd-pic-nodata: #F2EDE2; --sd-pic-dot: #BE5431; --sd-pic-ring: #111D22;
+  --sd-edge: 1px; --sd-shadow: none;
+  --sd-mark: #BE5431; --sd-chip: #EFE8DA; --sd-sel: #111D22; --sd-sel-ink: #FAF6EE; --sd-top: #111D22; --sd-top-ink: #FAF6EE; --sd-top-accent: #E58A66; --sd-top-line: #6E8A7D;
+  --sd-top2: #1E2E35; --sd-radius: 10px; --sd-tide: #4C6E5E; --sd-tide-fill: rgba(76, 110, 94, .18); --sd-tide-night: rgba(17, 29, 34, .08);
 }
 html[data-sd="night"] {
-  --sd-page: #0A0B0C; --sd-panel: #15171A; --sd-raised: #1E2125; --sd-line: #33383F; --sd-rule: #33383F; --sd-bar: #111315; --sd-band: #0A0B0C;
-  --sd-ink: #F4F4F1; --sd-ink2: #C9CED5; --sd-ink3: #B9BFC7; --sd-accent: #FF5A1F; --sd-accent-ink: #0A0B0C; --sd-text-accent: #FF6A1A; --sd-num: #FF6A1A;
-  --sd-good: #3DDC84; --sd-warn: #FF6A1A; --sd-warn-ink: #0A0B0C; --sd-danger: #FF4D4D; --sd-danger-ink: #0A0B0C; --sd-danger-text: #FF8A8A; --sd-focus: #FF6A1A;
-  --sd-badge: #FF6A1A; --sd-badge-ink: #0A0B0C; --sd-pill: rgba(10, 11, 12, .88); --sd-pill-ink: #F4F4F1; --sd-pill-edge: 0 0 0 0 transparent; --sd-unchecked: rgba(10, 11, 12, .9); --sd-scale-ring: rgba(244, 244, 241, .55);
-  --sd-accent-soft: #FF8A3D; --sd-accent-pale: #FFB27D; --sd-warn-bg: #2A1214; --sd-link: #8CC0FF; --sd-chart: #C9CED5;
-  --sd-pic-land: #1E2125; --sd-pic-coast: none; --sd-pic-nodata: #15171A; --sd-pic-dot: #FF5A1F; --sd-pic-ring: #0A0B0C;
-  --sd-edge: 1px; --sd-shadow: 0 2px 12px rgba(0, 0, 0, .6);
+  --sd-page: #0E1519; --sd-panel: #16222A; --sd-raised: #1D2B34; --sd-line: #BE5431; --sd-rule: #6A7E88; --sd-bar: #0E1519; --sd-band: #0E1519;
+  --sd-ink: #E8E1D3; --sd-ink2: #CFC7B8; --sd-ink3: #BDB6A8; --sd-accent: #A84726; --sd-accent-ink: #FAF6EE; --sd-text-accent: #E58A66; --sd-num: #BE5431;
+  --sd-good: #7FA691; --sd-warn: #A84726; --sd-warn-ink: #FAF6EE; --sd-danger: #A84726; --sd-danger-ink: #FAF6EE; --sd-danger-text: #F0A585; --sd-focus: #E58A66;
+  --sd-badge: #A84726; --sd-badge-ink: #FAF6EE; --sd-pill: rgba(14, 21, 25, .9); --sd-pill-ink: #E8E1D3; --sd-pill-edge: inset 0 0 0 1px #6A7E88; --sd-unchecked: rgba(14, 21, 25, .92); --sd-scale-ring: rgba(232, 225, 211, .55);
+  --sd-accent-soft: #E58A66; --sd-accent-pale: #F0A585; --sd-warn-bg: #2A1812; --sd-link: #E58A66; --sd-chart: #7FA691;
+  --sd-pic-land: #1D2B34; --sd-pic-coast: none; --sd-pic-nodata: #16222A; --sd-pic-dot: #BE5431; --sd-pic-ring: #0E1519;
+  --sd-edge: 1px; --sd-shadow: none;
+  --sd-mark: #BE5431; --sd-chip: #1D2B34; --sd-sel: #A84726; --sd-sel-ink: #FAF6EE; --sd-top: #0E1519; --sd-top-ink: #E8E1D3; --sd-top-accent: #E58A66; --sd-top-line: #6A7E88;
+  --sd-top2: #16222A; --sd-radius: 10px; --sd-tide: #7FA691; --sd-tide-fill: rgba(127, 166, 145, .2); --sd-tide-night: rgba(255, 255, 255, .05);
 }
 html[data-sd="sun"] {
-  --sd-page: #FFFFFF; --sd-panel: #FFFFFF; --sd-raised: #FFFFFF; --sd-line: #000000; --sd-rule: #5C5C5C; --sd-bar: #FFFFFF; --sd-band: #000000;
-  --sd-ink: #000000; --sd-ink2: #1A1A1A; --sd-ink3: #262626; --sd-accent: #FF5A1F; --sd-accent-ink: #000000; --sd-text-accent: #932C00; --sd-num: #932C00;
-  --sd-good: #0A5A25; --sd-warn: #FFC21A; --sd-warn-ink: #000000; --sd-danger: #A8001A; --sd-danger-ink: #FFFFFF; --sd-danger-text: #A8001A; --sd-focus: #000000;
-  --sd-badge: #FF5A1F; --sd-badge-ink: #000000; --sd-pill: #FFFFFF; --sd-pill-ink: #000000; --sd-pill-edge: inset 0 0 0 2px #000000; --sd-unchecked: #FFFFFF; --sd-scale-ring: #000000;
-  --sd-accent-soft: #932C00; --sd-accent-pale: #932C00; --sd-warn-bg: #FFFFFF; --sd-link: #002E8A; --sd-chart: #262626;
-  --sd-pic-land: #FFFFFF; --sd-pic-coast: #000000; --sd-pic-nodata: #EDEDED; --sd-pic-dot: #FF5A1F; --sd-pic-ring: #000000;
-  --sd-edge: 2px; --sd-shadow: 0 0 0 2px #000000;
+  --sd-page: #FFFFFF; --sd-panel: #FFFFFF; --sd-raised: #FFFFFF; --sd-line: #0A0F12; --sd-rule: #3A464C; --sd-bar: #FFFFFF; --sd-band: #0A0F12;
+  --sd-ink: #0A0F12; --sd-ink2: #1A2328; --sd-ink3: #26323A; --sd-accent: #8A3416; --sd-accent-ink: #FFFFFF; --sd-text-accent: #8A3416; --sd-num: #8A3416;
+  --sd-good: #1F5C3F; --sd-warn: #8A3416; --sd-warn-ink: #FFFFFF; --sd-danger: #B3121F; --sd-danger-ink: #FFFFFF; --sd-danger-text: #A8101C; --sd-focus: #0A0F12;
+  --sd-badge: #8A3416; --sd-badge-ink: #FFFFFF; --sd-pill: #FFFFFF; --sd-pill-ink: #0A0F12; --sd-pill-edge: inset 0 0 0 2px #0A0F12; --sd-unchecked: #FFFFFF; --sd-scale-ring: #0A0F12;
+  --sd-accent-soft: #8A3416; --sd-accent-pale: #8A3416; --sd-warn-bg: #FFFFFF; --sd-link: #8A3416; --sd-chart: #26323A;
+  --sd-pic-land: #FFFFFF; --sd-pic-coast: #0A0F12; --sd-pic-nodata: #EDEDED; --sd-pic-dot: #BE5431; --sd-pic-ring: #0A0F12;
+  --sd-edge: 2px; --sd-shadow: none;
+  --sd-mark: #BE5431; --sd-chip: #F3F3F3; --sd-sel: #0A0F12; --sd-sel-ink: #FFFFFF; --sd-top: #0A0F12; --sd-top-ink: #FFFFFF; --sd-top-accent: #E58A66; --sd-top-line: #8A949A;
+  --sd-top2: #1A2328; --sd-radius: 8px; --sd-tide: #1F5C3F; --sd-tide-fill: rgba(31, 92, 63, .2); --sd-tide-night: rgba(10, 15, 18, .1);
 }
 html[data-sd="nv"] {
   --sd-page: #000000; --sd-panel: #0A0200; --sd-raised: #120400; --sd-line: #4A1400; --sd-rule: #2E0C00; --sd-bar: #000000; --sd-band: #000000;
@@ -429,3 +442,132 @@ html:has(> body > #hpage:not([hidden])), html:has(> body > #hlog:not([hidden])) 
 html[data-sd="nv"], html[data-sd]:has(> body.homeon) { background: var(--pg-page); }
 html[data-sd]:not([data-sd="nv"]):has(> body.homeon > #sheet:not([data-state="closed"])):not(:has(> body > :is(#home, #ports, #hpage, #hlog):not([hidden]))) { background: var(--panel); }
 html[data-sd]:has(> body.hbarup > #hbar:not([hidden])) { background: var(--pg-bar); }
+
+/* ---------- v0.35.0, the printmaker look: shapes and the map's own panels (plans/gemini-theme/requirement.md) ----------
+   Day, Night and Bright sun only: every rule here is under html[data-sd]:not([data-sd="nv"]) (Night vision and the styles switched off
+   stay exactly as v0.34.0), and takes its colors from the tokens above. Same layouts: only colors, edges, corners and type weights change.
+   Cards: an ink edge (--sd-edge: 1 px, Bright sun 2 px), 8 to 10 px corners (--sd-radius), no shadows, no gradients. The map's own
+   colors (temperatures, water color, currents) are never touched: only its frame, buttons, badges and panels (test_printmaker.py). */
+/* the map's panels read app.css's tokens: here they are the look's. (:is(..., #sdmap) only lifts this above app.css's :root.night and
+   :root:not(.day):not(.sun); no element has that id) */
+html:is([data-sd="day"], [data-sd="night"], [data-sd="sun"], #sdmap) {
+  --navy: var(--sd-top); --navy2: var(--sd-top2); --ink: var(--sd-ink); --sub: var(--sd-ink2); --line: var(--sd-rule); --panel: var(--sd-panel); --chip: var(--sd-chip);
+  --accent: var(--sd-accent); --ok: var(--sd-good); --shadow: none;
+}
+/* Home: rounded cards in place of the cut corners; the edge is still the outer box's color showing round the panel (so the focus ring is the edge) */
+html[data-sd]:not([data-sd="nv"]) :is(.hchamf, .htile, .htile.hbig) { --r: var(--sd-radius); clip-path: none; border-radius: var(--r); }
+html[data-sd]:not([data-sd="nv"]) .hchamf > .hin, html[data-sd]:not([data-sd="nv"]) .htile > .hinner { clip-path: none; border-radius: calc(var(--r) - var(--hedge)); }
+html[data-sd]:not([data-sd="nv"]) .hchip { clip-path: none; border-radius: 4px; }
+html[data-sd]:not([data-sd="nv"]) .hretry, html[data-sd]:not([data-sd="nv"]) #portsClose, html[data-sd]:not([data-sd="nv"]) #portList button { border-radius: 8px; border-width: var(--sd-edge); }
+html[data-sd]:not([data-sd="nv"]) #portList button { border-color: var(--hline); }
+html[data-sd]:not([data-sd="nv"]) .hsmenu { border-radius: var(--sd-radius); overflow: hidden; }
+html[data-sd]:not([data-sd="nv"]) .htiles .hdot { border-radius: 4px; }
+/* the bar beside the name, and beside each page's title: terracotta in all three */
+html[data-sd]:not([data-sd="nv"]) :is(.hname .hbar, #hpgTitle .hbar2, #hlog .hlogmark, #top .pbar) { background: var(--sd-mark); }
+/* headings: Oswald 600 capitals (Bright sun keeps the heavier 700, for glare) */
+html:is([data-sd="day"], [data-sd="night"]) :is(.hname .hfull b, .htrow .htname, .htiles .htname, #ports h2, .hsmw b, #hpgTitle, .hcline b, .hcbig, #hlog h1, #hlog .hlthead b, #hlog .hlogcard h2, #hlog .hlogbtn, #hlog .hlogtabs button, #hlog .hlogcta, .hpgtabs button) { font-weight: 600; }
+/* the pages' cards, tabs and buttons */
+html[data-sd]:not([data-sd="nv"]) .hcard { clip-path: none; padding: var(--sd-edge); border-radius: var(--sd-radius); }
+html[data-sd]:not([data-sd="nv"]) .hcard > .hcbtn { clip-path: none; border-radius: calc(var(--sd-radius) - var(--sd-edge)); }
+html[data-sd]:not([data-sd="nv"]) .hcard.open > .hcbtn { border-radius: calc(var(--sd-radius) - var(--sd-edge)) calc(var(--sd-radius) - var(--sd-edge)) 0 0; }
+html[data-sd]:not([data-sd="nv"]) .hcard > .hcbody { border-radius: 0 0 calc(var(--sd-radius) - var(--sd-edge)) calc(var(--sd-radius) - var(--sd-edge)); }
+html[data-sd]:not([data-sd="nv"]) .hpgbtn { clip-path: none; border-radius: 8px; border-width: var(--sd-edge); }
+html[data-sd]:not([data-sd="nv"]) .hpgtabs, html[data-sd]:not([data-sd="nv"]) #hlog .hlogtabs { border-radius: var(--sd-radius); border-width: var(--sd-edge); }
+html[data-sd]:not([data-sd="nv"]) .hpgtabs button.on, html[data-sd]:not([data-sd="nv"]) #hlog .hlogtabs button.on { clip-path: none; border-radius: 6px; }
+html[data-sd]:not([data-sd="nv"]) #hbar { border-top-width: var(--sd-edge); }
+/* Bright sun: the active tab's icon filled, so glare can't wash out a fine line; its inner lines (the map's folds, the book's lines, the
+   compass needle) knocked out in the bar's own color */
+html[data-sd="sun"] #hbar button.on svg > * { fill: currentColor; }
+html[data-sd="sun"] #hbar button.on:is([data-bar=map], [data-bar=log], [data-bar=plan]) svg > :not(:first-child) { fill: var(--pg-bar); stroke: var(--pg-bar); }
+/* the Log book page */
+html[data-sd]:not([data-sd="nv"]) #hlog :is(.hlogbtn, .hlogcta) { clip-path: none; border-radius: 8px; }
+html[data-sd]:not([data-sd="nv"]) #hlog .hlogbtn, html[data-sd]:not([data-sd="nv"]) #hlog .hlogq { border-width: var(--sd-edge); }
+html[data-sd]:not([data-sd="nv"]) #hlog .hlogpanel { border-radius: var(--sd-radius); border-width: var(--sd-edge); }
+html[data-sd]:not([data-sd="nv"]) #hlog .hlogdue { border-radius: 8px; }
+html[data-sd]:not([data-sd="nv"]) #hlog .hlogchip { border-radius: 8px; }
+html[data-sd]:not([data-sd="nv"]) #hlog .hlogcard { clip-path: none; padding: var(--sd-edge); border-radius: var(--sd-radius); }
+html[data-sd]:not([data-sd="nv"]) #hlog .hlogcard > div { clip-path: none; border-radius: calc(var(--sd-radius) - var(--sd-edge)); }
+html[data-sd]:not([data-sd="nv"]) #hlog .hlogmsg { border-radius: 8px; }
+
+/* the map: its top bar (the look's dark ink: an iPhone draws its clock white over it), buttons, badges and the legend's frame */
+html[data-sd]:not([data-sd="nv"]) { --pg-topbar-ink: var(--sd-top-ink); --pg-topbar-line: var(--sd-top-line); }   /* the Home button and chat bubble on the top bar */
+html[data-sd]:not([data-sd="nv"]) #top { color: var(--sd-top-ink); }
+html[data-sd]:not([data-sd="nv"]) :is(.psd, .pfull b) { color: var(--sd-top-ink); }
+html[data-sd]:not([data-sd="nv"]) .pfull small { color: var(--sd-top-accent); }
+html[data-sd]:not([data-sd="nv"]) :is(.stamp, .setbtn) { border-color: var(--sd-top-line); }
+html[data-sd]:not([data-sd="nv"]) .stamp { color: var(--sd-top-ink); }
+html[data-sd]:not([data-sd="nv"]) .setbtn svg { stroke: var(--sd-top-ink); }
+html[data-sd]:not([data-sd="nv"]) .setbtn[aria-expanded=true] { background: var(--sd-accent); border-color: var(--sd-accent); }
+html[data-sd]:not([data-sd="nv"]) .stamp.adv { background: var(--sd-warn); border-color: var(--sd-warn); color: var(--sd-warn-ink); }
+html[data-sd]:not([data-sd="nv"]) .stamp.warn { background: var(--sd-danger); border-color: var(--sd-danger); color: var(--sd-danger-ink); }
+html[data-sd]:not([data-sd="nv"]) .beta, html[data-sd]:not([data-sd="nv"]) .tabdot { background: var(--sd-badge); color: var(--sd-badge-ink); }
+html[data-sd]:not([data-sd="nv"]) #modes { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
+html[data-sd]:not([data-sd="nv"]) #modes button { border-radius: 7px; }
+html[data-sd]:not([data-sd="nv"]) #tools button { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); }
+html[data-sd]:not([data-sd="nv"]) #tools #btnMore { background: var(--sd-chip); }
+html[data-sd]:not([data-sd="nv"]) :is(#tools button.on, #tools button.spotbtn) { background: var(--sd-sel); color: var(--sd-sel-ink); }
+html[data-sd]:not([data-sd="nv"]) #tools button.catchbtn { background: var(--sd-accent); color: var(--sd-accent-ink); }
+html[data-sd]:not([data-sd="nv"]) #tools button.catchbtn svg { fill: var(--sd-accent-ink); }
+html[data-sd]:not([data-sd="nv"]) #tools button.buddies { color: var(--sd-good); }
+html[data-sd]:not([data-sd="nv"]) :is(#legend, #readout, #dayBar, #botBar, #wxBar) { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
+html[data-sd]:not([data-sd="nv"]) #readout .btn.go { background: var(--sd-accent); color: var(--sd-accent-ink); }
+html[data-sd]:not([data-sd="nv"]) .leg { background: var(--sd-top); color: var(--sd-top-ink); }
+/* a note */
+html[data-sd]:not([data-sd="nv"]) #toast { background: var(--sd-top); color: var(--sd-top-ink); border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); box-shadow: none; }
+html[data-sd]:not([data-sd="nv"]) #toast .undo { background: var(--sd-page); color: var(--sd-ink); }
+/* the panel, cards over the map (Settings, What's new, Groups' chats, a spot), Log a catch */
+html[data-sd]:not([data-sd="nv"]) #sheet { box-shadow: none; border-top: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius) var(--sd-radius) 0 0; }
+html[data-sd]:not([data-sd="nv"]) .tabs button.on { background: var(--sd-chip); color: var(--sd-ink); box-shadow: inset 0 -3px 0 var(--sd-accent); border-radius: 6px 6px 0 0; }
+html[data-sd]:not([data-sd="nv"]) .card { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
+html[data-sd]:not([data-sd="nv"]) :is(#logForm, #fbForm) { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-bottom: 0; border-radius: var(--sd-radius) var(--sd-radius) 0 0; }
+html[data-sd]:not([data-sd="nv"]) .card :is(input[type=text], textarea) { border-radius: 8px; }
+/* picked chips and buttons: ink (Day, Bright sun) or deep rust (Night), with the paper's color on them */
+html[data-sd]:not([data-sd="nv"]) :is(.btn, .chips button.on, #modes button.on, .typechips button.on, .optrow button.on, .plandays button.on, .plandays .later.on, .plantrip button.on,
+  #wxView button.on, #dayBar .seg button.on, .curpick button.on, .chips.btags button.on) { background: var(--sd-sel); border-color: var(--sd-sel); color: var(--sd-sel-ink); }
+html[data-sd]:not([data-sd="nv"]) .plantrip button.on small { color: var(--sd-sel-ink); }
+html[data-sd]:not([data-sd="nv"]) .btn.ghost { background: var(--sd-chip); border-color: var(--sd-chip); color: var(--sd-ink); }
+html[data-sd]:not([data-sd="nv"]) :is(.aslist li::before, .aspin) { background: var(--sd-sel); color: var(--sd-sel-ink); }
+html[data-sd]:not([data-sd="nv"]) :is(#sheet, .card, #logForm, #fbForm, #readout, #legend, #toast) :is(a:not(.btn), .linkbtn, #grpFeed .cwt small button) { color: var(--sd-link); }
+html[data-sd]:not([data-sd="nv"]) :is(#daySlider, #wxSlider) { accent-color: var(--sd-accent); }
+html[data-sd]:not([data-sd="nv"]) .upbox #upNote { border-left-color: var(--sd-accent); }
+html[data-sd]:not([data-sd="nv"]) .fc.sel { background: var(--sd-chip); box-shadow: inset 0 0 0 2px var(--sd-ink); }
+html[data-sd]:not([data-sd="nv"]) .tc-curve { fill: var(--sd-tide-fill); stroke: var(--sd-tide); }
+html[data-sd]:not([data-sd="nv"]) .tc-night { fill: var(--sd-tide-night); }
+/* the badges on the map (a catch count, a buoy, a measured distance, the crosshair's reading, a group's mark) and the bars over it: the
+   look's dark ink in place of v0.34.0's navy. What they sit on, the map's own colors, never changes. */
+html[data-sd]:not([data-sd="nv"]) :is(.landicon .lml, .buoytag, .stk, .cwm span, #hud, #navbar, #dayPlay, #wxPlay) { background: var(--sd-top); color: var(--sd-top-ink); }
+html[data-sd]:not([data-sd="nv"]) #hud { box-shadow: none; border: 1px solid var(--sd-top-line); }
+html[data-sd]:not([data-sd="nv"]) .wxm { background: var(--sd-page); color: var(--sd-ink); border-color: var(--sd-line); }
+html[data-sd]:not([data-sd="nv"]) #navEnd { background: var(--sd-page); color: var(--sd-ink); }
+html[data-sd]:not([data-sd="nv"]) body.homeon button.pname:focus-visible { outline-color: var(--sd-top-accent); }
+/* the phone's own checkboxes, radios and sliders on the map's panels: ink, not the browser's blue */
+html[data-sd]:not([data-sd="nv"]) :is(#sheet, .card, #logForm, #fbForm) :is(input[type=checkbox], input[type=radio], input[type=range]) { accent-color: var(--sd-sel); }
+/* a warning's box (the Weather Service's warning, a protected area's no-take rule, a storm, a fish you can't keep): the look's pale rust
+   with its rust words and edge, in place of v0.34.0's pink. Advisories keep their amber, protected areas their purple, so each kind still reads apart. */
+html[data-sd]:not([data-sd="nv"]) :is(.alertbox .al:not(.adv), .nokeep:not(.warn), .mparow.nt, .mxrow.storm) { background: var(--sd-warn-bg); color: var(--sd-danger-text); border-color: var(--sd-danger); }
+html[data-sd]:not([data-sd="nv"]) .alertbox .al:not(.adv) .fine { color: var(--sd-danger-text); }
+html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); color: var(--sd-danger-ink); border-color: var(--sd-danger); }
+
+/* ---------- Night vision on the map (v0.35.0, Kyle 5:38 PM Dec 13: "Go with B") ----------
+   The map keeps its real colors with Night's own dimming (#nightDim, app.css), and so does its color scale in the legend; the full-screen
+   red sheet (#nightRed) is gone. The frame over the map is red by the same filter as Home's boxes (#sdnv: blue 0, green an eighth of red),
+   so no blue or green light shows outside the map and its scale. The top bar and the strips are black. (With the styles off, no data-sd,
+   app.css's red sheet is as before.) Every Night vision rule after this line belongs to this block. */
+html[data-sd="nv"].red body > #nightRed { display: none; }   /* (.red: outranks app.css's .night.red #nightRed) */
+html[data-sd="nv"] #top { background: var(--pg-page); }
+html[data-sd="nv"] :is(#top, #modes, #tools, #curPick, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hud, #navbar, body > .card, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
+/* the legend: its panel and words red by their own colors; its color scale, swatches and current words keep the map's real colors */
+html[data-sd="nv"] #legend { background: var(--sd-panel); color: var(--sd-ink); border: 1px solid var(--sd-line); box-shadow: none; }
+html[data-sd="nv"] #legend :is(.lt, .ends, .ticks, .fine, .legtog, .lg) { color: var(--sd-ink2); }
+html[data-sd="nv"] #legend .lt b { color: var(--sd-ink); }
+html[data-sd="nv"] #legend.mini.hassc .lt::after { color: var(--sd-ink2); }   /* the folded legend's arrow (app.css gives it --sub, a blue gray) */
+html[data-sd="nv"] #legend a { color: var(--sd-link); }
+/* the map's panels' own checkboxes and radios, drawn like the pages' (above): a dark box with a red edge, filled with a check when on
+   (the phone's white box went bright red through the filter and looked on when it was off) */
+html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) :is(input[type=checkbox], input[type=radio]) { -webkit-appearance: none; appearance: none; position: relative; flex: none;
+  width: 22px; height: 22px; margin: 0; border: 2px solid var(--pg-ink-2); border-radius: 3px; background: var(--pg-panel); cursor: pointer; vertical-align: middle; }
+html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) input[type=radio] { border-radius: 50%; }
+html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) :is(input[type=checkbox], input[type=radio]):checked { background: var(--pg-accent); border-color: var(--pg-accent); }
+html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) input[type=checkbox]:checked::after { content: ''; position: absolute; left: 6px; top: 1px; width: 6px; height: 12px;
+  border: solid var(--pg-on-accent); border-width: 0 3px 3px 0; transform: rotate(45deg); }
+html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) input[type=radio]:checked::after { content: ''; position: absolute; left: 5px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--pg-on-accent); }

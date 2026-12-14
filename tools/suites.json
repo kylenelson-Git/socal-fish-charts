@@ -37,6 +37,7 @@
    "test_safety_net.py",
    "test_throttle.py",
    "test_polite_fetch.py",
+   "test_data_timer.py",
     "test_gated_commit.py",
     "test_home.py",
     "test_bait_card.py",
@@ -50,8 +51,11 @@
     "test_blend_fallback.py",
     "test_blend_fallback_app.py",
     "test_styles.py",
+    "test_release.py",
+    "test_fish_art.py",
     "test_wind_safety.py",
-    "test_live_check.py"
+    "test_live_check.py",
+    "test_printmaker.py"
   ],
   "server": [
    "test_crew_server.mjs"

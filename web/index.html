@@ -9,8 +9,8 @@
 <meta name="description" content="Southern California and northern Baja fishing charts: NOAA charts, gray bottom relief, depth highlighting, fine contours, currents, tides, forecasts, a catch log and buoy-tuned water temperatures updated daily.">
 <title>Saltwater Dashboard</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-<link rel="icon" href="icons/icon-192.png">
+<link rel="icon" href="icons/tab-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
 <link rel="preload" href="fonts/oswald-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/barlow-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="home.css">
 <link rel="stylesheet" href="logpage.css">
 <link rel="stylesheet" href="friends.css">
+<link rel="stylesheet" href="fish.css">
 </head>
 <body>
 <svg id="sdFilters" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0"><filter id="sdnv" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="1 .7152 .0722 0 0  .12 .0858 .0087 0 0  0 0 0 0 0  0 0 0 1 0"/></filter></svg>
@@ -37,7 +38,7 @@
     <button type="button" data-sd-pick="day" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg><span class="hsmw"><b>Day</b><span class="hsmd">Light page, black type</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
     <button type="button" data-sd-pick="sun" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="5" class="fill"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4M4.6 4.6l2.8 2.8M16.6 16.6l2.8 2.8M4.6 19.4l2.8-2.8M16.6 7.4l2.8-2.8" stroke-width="2.6"/></svg><span class="hsmw"><b>Bright sun</b><span class="hsmd">Pure white, heaviest type, for glare</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
     <button type="button" data-sd-pick="night" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg><span class="hsmw"><b>Night</b><span class="hsmd">Dark page, today’s look</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
-    <button type="button" data-sd-pick="nv" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3" class="fill"/></svg><span class="hsmw"><b>Night vision</b><span class="hsmd">Dim red, keeps your eyes adjusted</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
+    <button type="button" data-sd-pick="nv" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3" class="fill"/></svg><span class="hsmw"><b>Night vision</b><span class="hsmd">Red menus, the map dimmed</span></span><svg class="hsmok" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></button>
   </div>
   <a id="mapTile" class="htile hbig" href="#map">
     <span class="hinner">
@@ -389,7 +390,7 @@
         <button type="button" data-trip="half"><b>Half day</b><small>near the coast</small></button><button type="button" data-trip="full"><b>Full day</b><small>the local banks</small></button><button type="button" data-trip="long"><b>Long day</b><small>the islands</small></button>
       </div>
       <p class="fine" id="planTripNote"></p>
-      <div class="planpick"><label>Fish <select id="planFish" aria-label="Fish to target"></select></label><label>Run up to <select id="planRange" aria-label="How far you’ll run">
+      <div class="planpick"><label><span class="planfishcap">Fish <span id="planFishArt"></span></span><select id="planFish" aria-label="Fish to target"></select></label><label>Run up to <select id="planRange" aria-label="How far you’ll run">
         <option value="5">5 nm</option><option value="10">10 nm</option><option value="15">15 nm</option><option value="20">20 nm</option><option value="25">25 nm</option><option value="30">30 nm</option><option value="40">40 nm</option><option value="50">50 nm</option><option value="60">60 nm</option><option value="70">70 nm</option><option value="80">80 nm</option></select></label><label>Boat speed <span class="spd"><input type="number" id="planSpeed" inputmode="decimal" min="3" max="60" step="1" value="20" aria-label="Boat cruising speed in knots"> kn</span></label>
         <label class="plansmall"><input type="checkbox" id="planBay" aria-label="Stay in the bay: spots inside your harbor's own bay only"> <span>Stay in the bay <span class="fine">spots inside your harbor’s bay only</span></span></label>
         <label class="plansmall"><input type="checkbox" id="planSmall" aria-label="Small boat: flag wind of 15 knots or seas of 3 feet"> <span>Small boat <span class="fine">flag wind of 15 kn or seas of 3 ft</span></span></label>
@@ -617,7 +618,7 @@
     <button type="button" data-screen="sun">☀️ Bright sun</button>
     <button type="button" data-screen="night">🌙 Night</button>
   </div>
-  <label class="check"><input type="checkbox" id="lRed"> 🔴 Red at night (keeps your night vision)</label>
+  <label class="check"><input type="checkbox" id="lRed"> 🔴 Red at night (red menus and panels; the map keeps its colors, dimmed)</label>
   <label class="check"><input type="checkbox" id="lCvd"> 👁 Color-blind safe colors for depth, water temperature and wind</label>
   <p class="fine">Auto follows the phone by day and goes to Night after dark.</p>
   <h2>Your boat</h2>
@@ -702,6 +703,7 @@
   <div class="lf-foot"><button class="btn" type="button" id="fbSend">Send</button></div>
 </section>
 
+<script src="fish.js"></script>
 <script src="home.js"></script>
 <script src="logpage.js"></script>
 <script src="pages.js"></script>

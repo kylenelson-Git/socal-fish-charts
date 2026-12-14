@@ -152,7 +152,7 @@ async def main():
         theme = await pg.evaluate("""[document.querySelector('meta[name=theme-color]').content, getComputedStyle(document.documentElement).backgroundColor,
           (n => { const p = document.createElement('i'); p.style.color = getComputedStyle(document.documentElement).getPropertyValue(n).trim(); document.body.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; })('--pg-bar'),
           getComputedStyle(document.querySelector('#hpage')).backgroundColor]""")
-        check("the_page_takes_its_styles_color_to_the_status_bar_and_the_bars_under_it", theme == ["#F4F4F1", "rgb(244, 244, 241)", "rgb(244, 244, 241)", "rgb(244, 244, 241)"], theme)
+        check("the_page_takes_its_styles_color_to_the_status_bar_and_the_bars_under_it", theme == ["#FAF6EE", "rgb(250, 246, 238)", "rgb(250, 246, 238)", "rgb(250, 246, 238)"], theme)
         last = await pg.evaluate("""(() => { const p = document.querySelector('#hpage'); p.scrollTop = p.scrollHeight; const c = [...p.querySelectorAll('.hcard:not([hidden])')].pop();
           return { card: Math.round(c.getBoundingClientRect().bottom), bar: Math.round(document.querySelector('#hbar').getBoundingClientRect().top) }; })()"""); await pg.evaluate("document.querySelector('#hpage').scrollTop = 0")
         check("the_bar_never_covers_the_last_card", last["card"] <= last["bar"], last)

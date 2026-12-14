@@ -1,0 +1,27 @@
+/* v0.35.0: the fish drawings (fish.js). Each takes a small box beside the fish's name; the drawing keeps its own shape inside it. */
+img.fishart { display: inline-block; vertical-align: middle; object-fit: contain; flex: none; }
+img.fishart.plain { opacity: .85; }
+/* Log a catch: the species chips */
+#lfSpecies img.lfart { width: 30px; height: 18px; margin: -2px 6px 0 -2px; }
+/* fish counts: the landing card, the Layers list, the Plan page's card and the label on the map */
+.cntfish { white-space: nowrap; }
+img.fishart.cnt { width: 34px; height: 18px; margin: -2px 4px 0 0; }
+.lml img.lmart { width: 26px; height: 14px; margin: -2px 4px 0 0; }
+img.fishart.hcart { width: 40px; height: 22px; margin: -3px 8px 0 0; }
+/* Trip plan: by the fish picker, in the plan's title and on the bait stop line */
+.planfishcap { display: inline-flex; align-items: center; gap: 6px; min-height: 18px; }
+#planFishArt:empty { display: none; }
+img.fishart.pfart { width: 34px; height: 18px; }
+img.fishart.ptart { width: 40px; height: 22px; margin: -3px 6px 0 0; }
+img.fishart.blart { width: 30px; height: 18px; margin: -2px 4px 0 0; }
+/* Log book: a catch with no photo shows its fish in the photo's square (contain, never cropped) */
+#hlog .hlogph.art img.fishart { width: 100%; height: 100%; object-fit: contain; padding: 4px; box-sizing: border-box; }
+
+/* Night: the drawings' dark ink outlines vanish on a dark surface, so each sits on a small plate of the look's own ink color (Night's
+   dimmed bone, --pg-ink), like the paper it was drawn on. Night vision keeps its red filter over them (the pages' #sdnv filter, the
+   map's red layer) and its plate is the look's dim chart red (--pg-chart: no blue, green under 0.42 x red), so it never glares. */
+:is(html.night, html[data-sd="night"]) img.fishart { background: var(--pg-ink, #E8E1D3); border-radius: 4px; padding: 1px 3px; box-sizing: content-box; }
+:is(html.night.red, html[data-sd="nv"]) img.fishart { background: var(--pg-chart, #7A2200); border-radius: 4px; padding: 1px 3px; box-sizing: content-box; }
+:is(html.night, html[data-sd="night"]) #hlog .hlogph.art { background: var(--pg-ink, #E8E1D3); border-style: solid; }
+:is(html.night.red, html[data-sd="nv"]) #hlog .hlogph.art { background: var(--pg-chart, #7A2200); border-style: solid; }
+:is(html.night, html[data-sd="night"], html[data-sd="nv"]) #hlog .hlogph.art img.fishart { background: none; padding: 4px; box-sizing: border-box; }
