@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.34.0';
+const VERSION = '0.35.0';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -75,6 +75,8 @@ const TELL = CFG.friends ? 'Tell friends or groups' : 'Tell my group';   // v0.3
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 // Home (home.js) hears about the panel, the tabs, Settings and fresh data through this, and a mistake in Home never breaks the caller
 const homeHook = (k, v) => { try { if (typeof window.sfcHome === 'function') window.sfcHome(k, v); } catch (e) { console.error(e); } };
+// v0.35.0: the fish drawings (fish.js); without it, no drawing and everything else as before
+const FA = window.sfcFish || null, fishImg = (n, px, cls) => FA ? FA.img(n, px, cls) : '';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = {
   get(k, d) { try { const v = localStorage.getItem('sfc.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -2094,12 +2096,12 @@ $('#tipsOpen').onclick = () => { sheet(false); showTips(); };
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.34.0', ['🌅 Auto (Settings › Screen) is the light Day look all day now, even on a phone set to dark mode, then Night after dark (Night vision if Red at night is on). The map’s panels too.', '🌗 Home, Plan and the Log book come in four looks now: Day (light, like the new logo), Night (the dark look), Bright sun (pure white and heavier type for glare) and Night vision (dim red, to keep your eyes adjusted in the dark).', '☀️ The button next to the name on Home picks one in two taps. It is the same setting as Settings › Screen, so the map changes with it. Auto turns to Night after dark, and to Night vision if Red at night is on.', '📱 On iPhones the strip at the very bottom of the screen now matches what is above it in every look: no more navy band under the bar or the map.']], ['0.33.0', ['📒 Log book opens as its own page now, in the Plan look: your newest catches first, grouped by trip (a day at a spot), each trip with the water temperature, tide and moon saved that day.', '🔎 Search your catches by fish, spot, bait or notes, and filter by fish, spot, date, water temperature, tide (incoming, outgoing, or slack at the high or the low) or moon. It says how many catches match, and Clear all brings everything back.', '💾 The Backup button at the top takes you to Back up everything and Restore a backup. Patterns and My spots open where they were for now; their own pages come next.']],
+  const NEWS = [['0.35.0', ['🎨 A new look in Day, Night and Bright sun: paper and ink, like a printed almanac. The screens and buttons are where they were.', '🗺️ A new app icon: the map’s layers stacked up, from currents and water temperature down to the bottom and a fish.', '📱 An iPhone home screen keeps the old icon unless you add the app again.', '💾 Back up first (Log book › Backup): a new copy can start empty.', '🐟 Each fish has its own drawing now, in the fish counts, the Log book, Log a catch and the Trip plan. A name the app doesn’t know shows a plain fish.', '🧭 Trip plan moves a known ground down for the weather only when its forecast is 8 kn windier or its seas 2 ft higher than the calmest of the others (it was 5 kn or 1 ft).', '🔴 In Night vision the map keeps its real colors now, dimmed, and the menus stay red.', '💨 When a new wind forecast can’t be downloaded, the Wind map keeps the last good one, and a Heads up line says so and how far it runs.']],
+    ['0.34.0', ['🌅 Auto (Settings › Screen) is the light Day look all day now, even on a phone set to dark mode, then Night after dark (Night vision if Red at night is on). The map’s panels too.', '🌗 Home, Plan and the Log book come in four looks now: Day (light, like the new logo), Night (the dark look), Bright sun (pure white and heavier type for glare) and Night vision (dim red, to keep your eyes adjusted in the dark).', '☀️ The button next to the name on Home picks one in two taps. It is the same setting as Settings › Screen, so the map changes with it. Auto turns to Night after dark, and to Night vision if Red at night is on.', '📱 On iPhones the strip at the very bottom of the screen now matches what is above it in every look: no more navy band under the bar or the map.']],
     ['0.33.1', ['🧭 Trip plan keeps its known grounds in their listed order, and moves one only for a clear reason it states: water below the fish’s range, a forecast clearly rougher there, or a moderate or strong temperature break within 2 nm.', '🌡️ Temperature breaks show how strong they are, in °F a nm and a word (weak, moderate, strong). The one shown is the strongest near a named bank, and it never ranks above a known ground or a named spot in range.', '🐟 Wahoo are in the Trip plan, for warm water or when the boats are catching them.', '🦑 One bait line: live squid when your harbor’s barge lists it, or charted structure on your run where mackerel often hold.', '⚠️ A backup place inside a protected area now carries that area’s rule.']],
     ['0.33.0', ['📒 Log book opens as its own page now, in the Plan look: your newest catches first, grouped by trip (a day at a spot), each trip with the water temperature, tide and moon saved that day.', '🔎 Search your catches by fish, spot, bait or notes, and filter by fish, spot, date, water temperature, tide (incoming, outgoing, or slack at the high or the low) or moon. It says how many catches match, and Clear all brings everything back.', '💾 The Backup button at the top takes you to Back up everything and Restore a backup. Patterns and My spots open where they were for now; their own pages come next.']],
     ['0.32.1', ['🧭 Trip plan now leads with known fishing grounds near your harbor. From Dana Point that is Box Canyon, Aliso pipe, Salt Creek, Yellowtail Kelp and San Mateo Point, each shown as a general area.', '🪸 Artificial reefs and bare temperature breaks are backups for yellowtail now, never the lead.', '📅 No more month rules: a fish is offered whenever the water and the counts fit, so yellowtail and white seabass can lead a December plan.', '🌡️ Yellowtail, tunas, dorado and white seabass are no longer marked down for water warmer than 72°F.']],
-    ['0.32.0', ['🤝 Friends: add a fishing buddy once and talk and share with just them, no group needed. In Groups, tap Add a friend and send the link; they tap Accept. Scrambled on the phone like a code group.', '📨 Each friend has a chat (on the website), Share my location, and what they’ve sent you. Tap the water and Tell friends or groups sends a spot or hot bite to friends and groups in one go.', '👥 New group can invite your friends straight in: they get a Join button. Remove friend ends it on both phones.']], ['0.31.0', ['🧭 Plan opens as its own page now, in the Home look: a card for each part of the day (wind, waves and water, the 48-hour forecast, tides, current, live bait, fish counts, offline). Tap a card for its details.', '🗓️ Trip plan is a page of its own, with your plan at the top once you make one.', '⬇️ A bar along the bottom of Home and Plan takes you Home, to the map, Plan, Log book or Groups in one tap.', '🏠 On the map, the Home button says Home, and a chat bubble shows when your groups have new messages.', '🌊 Currents now refresh every hour.']], ['0.29.1', ['🔔 A notification tapped while Home is open now opens its chat or hot bite where you can see it, and the chat counts as read only once it shows. A shared link opened from a message has Home one step back.', '🌡️ Home’s picture says the same day for the temperatures as the top of the map (orange when they’re older than yesterday), and a scale on it shows what its colors span, fit the same way as the Temps map’s.', '💬 Settings › Code groups › Newest message on Home: turn off the message’s words on the Groups tile (it then says who and when only).', '🛟 If today’s data doesn’t load, Home says so and has Try again; the map still works.', '🧭 Plan has a Trip plan tab now: the planner moved there from Today.', '📱 On iPhones the strip under Home is dark now, not white.', '🦑 The bait report opens as a card you can read.', '🗓️ The trip planner states the conditions, with plain flags where they pass a limit.']],
-    ['0.31.1', ['💬 With “Newest message on Home” or notification words off, a new message’s note says only “New message” and its group, never the words.', '⚠️ If Home can’t check or show the warnings, its chip says so and opens Plan: it never looks like no warning.', '🌡️ If Home’s temperature picture doesn’t load, it says so in place of an old picture.']],
+    ['0.32.0', ['🤝 Friends: add a fishing buddy once and talk and share with just them, no group needed. In Groups, tap Add a friend and send the link; they tap Accept. Scrambled on the phone like a code group.', '📨 Each friend has a chat (on the website), Share my location, and what they’ve sent you. Tap the water and Tell friends or groups sends a spot or hot bite to friends and groups in one go.', '👥 New group can invite your friends straight in: they get a Join button. Remove friend ends it on both phones.']], ['0.31.1', ['💬 With “Newest message on Home” or notification words off, a new message’s note says only “New message” and its group, never the words.', '⚠️ If Home can’t check or show the warnings, its chip says so and opens Plan: it never looks like no warning.', '🌡️ If Home’s temperature picture doesn’t load, it says so in place of an old picture.']],
     ['0.31.0', ['🧭 Plan opens as its own page now, in the Home look: a card for each part of the day (wind, waves and water, the 48-hour forecast, tides, current, live bait, fish counts, offline). Tap a card for its details.', '🗓️ Trip plan is a page of its own, with your plan at the top once you make one.', '⬇️ A bar along the bottom of Home and Plan takes you Home, to the map, Plan, Log book or Groups in one tap.', '🏠 On the map, the Home button says Home, and a chat bubble shows when your groups have new messages.', '🌊 Currents now refresh every hour.']], ['0.29.1', ['🔔 A notification tapped while Home is open now opens its chat or hot bite where you can see it, and the chat counts as read only once it shows. A shared link opened from a message has Home one step back.', '🌡️ Home’s picture says the same day for the temperatures as the top of the map (orange when they’re older than yesterday), and a scale on it shows what its colors span, fit the same way as the Temps map’s.', '💬 Settings › Code groups › Newest message on Home: turn off the message’s words on the Groups tile (it then says who and when only).', '🛟 If today’s data doesn’t load, Home says so and has Try again; the map still works.', '🧭 Plan has a Trip plan tab now: the planner moved there from Today.', '📱 On iPhones the strip under Home is dark now, not white.', '🦑 The bait report opens as a card you can read.', '🗓️ The trip planner states the conditions, with plain flags where they pass a limit.']],
     ['0.29.0', ['🏠 Home: the app opens to Home now, with today’s water temperatures around your port, any marine warning, and the wind, waves, water and current just outside the harbor. Tap Map for the full map, or Groups, Plan, Log book or Settings.', '🗂️ The tabs at the bottom moved: Layers has its own button on the right of the map, Today and Spots are in Plan, and Mine and Log are in Log book. The SD mark at the top left takes you back Home.', '👥 Groups shows the newest message on its tile; in one group, one tap opens its chat, and in several each has its own Chat button.', '🧭 Plan runs in the order you plan a trip, with jump buttons at the top (Now, Wind, Tides, Best bet and more). Its tile shows the next tide and tomorrow morning’s wind and seas.']],
     ['0.28.0', ['🟧 The name has its new look: an orange bar and SD in the top bar (the full name on wider screens), and a new SD icon for your Home Screen. An icon already on your Home Screen keeps its old picture; new installs get the new one.']],
@@ -2782,7 +2784,7 @@ function planInit() {
   const grp = PLAN_GROUPS.map(([name, list]) => { const l = list.filter(f => FISH[f] && !seen.has(f)); l.forEach(f => seen.add(f)); return l.length ? `<optgroup label="${esc(name)}">${l.map(opt).join('')}</optgroup>` : ''; }).join('');
   const rest = fish.filter(f => !seen.has(f));
   $('#planFish').innerHTML = `<option value="best">Best bet</option>${mine.length ? `<optgroup label="In your log">${mine.map(opt).join('')}</optgroup>` : ''}${grp}${rest.length ? `<optgroup label="More">${rest.map(opt).join('')}</optgroup>` : ''}`;
-  $('#planFish').value = FISH[S.planFish] ? S.planFish : 'best';
+  $('#planFish').value = FISH[S.planFish] ? S.planFish : 'best'; planFishArt();
   $('#planRange').value = String(S.planRange || 15); if (!$('#planRange').value) $('#planRange').value = '15';
   if ($('#planSmall')) $('#planSmall').checked = !!S.planSmall; if ($('#planBay')) $('#planBay').checked = !!S.planBay;   // (a page saved before v0.20.0 has no switch)
   planTripUI();
@@ -2901,7 +2903,7 @@ const BRK_FLOOR = .22, BRK_MOD = .30, BRK_STRONG = .45;
 const brkWord = g => g >= BRK_STRONG ? 'strong' : g >= BRK_MOD ? 'moderate' : 'weak';
 const brkF = g => g >= BRK_STRONG ? 1 : g >= BRK_MOD ? .75 : .5;   // how much a break near a place adds
 const BANK_NM = 3;   // "near a named bank": within 3 nm of a public named bank or a known ground (artificial reefs and bay spots aren't banks)
-const KG_BRK_NM = 2, KG_WX_KN = 5, KG_WX_FT = 1;   // known grounds: a moderate or strong break within 2 nm moves one up; a forecast 5 kn windier (top of the range) or seas 1 ft higher than the calmest of the others moves one down
+const KG_BRK_NM = 2, KG_WX_KN = 8, KG_WX_FT = 2;   // known grounds: a moderate or strong break within 2 nm moves one up; a forecast 8 kn windier (top of the range) or seas 2 ft higher than the calmest of the others moves one down (Kyle, Dec 13: was 5 kn or 1 ft)
 const BK5 = [1, 4, 6, 4, 1];
 function gradAt(temp, la, lo) {   // °F a nm at a point, on the map smoothed like the pipeline's; null where the map runs out
   const c = G ? G.res : .01, k = Math.cos(la * Math.PI / 180);
@@ -3308,7 +3310,7 @@ function planBaitLine(port, harbor, first, fish, ahead, day) {
 function renderPlan(P) {
   const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
   planStamp++;
-  h.push(`<div class="plantitle">${WEEKDAY[P.day.getUTCDay()]} ${esc(lab(laDay(P.day)))} from ${esc(P.port.n)}${P.bayOnly ? ', in the bay' : ''}: <b>${esc(P.pick)}</b>${P.withFish ? `, with ${esc(P.withFish.toLowerCase())}` : ''}${P.best ? ' <span class="fine">(best bet)</span>' : ''}</div>`);
+  h.push(`<div class="plantitle">${WEEKDAY[P.day.getUTCDay()]} ${esc(lab(laDay(P.day)))} from ${esc(P.port.n)}${P.bayOnly ? ', in the bay' : ''}: ${fishImg(P.pick, 40, 'ptart')}<b>${esc(P.pick)}</b>${P.withFish ? `, with ${fishImg(P.withFish, 40, 'ptart')}${esc(P.withFish.toLowerCase())}` : ''}${P.best ? ' <span class="fine">(best bet)</span>' : ''}</div>`);
   const noWx = P.wxWhy === 'late' ? 'Not much daylight left today. Pick another day for a full plan.'
     : P.wxWhy === 'beyond' ? `Wind and seas aren’t forecast that far out yet: the NWS forecast reaches ${dayWk(laDay(new Date(P.fcEnd)))} ${lab(laDay(new Date(P.fcEnd)))}. The tides, light, moon and rules below are good now. Make the plan again closer in.`
     : 'No wind forecast saved yet: check the NWS forecast before the trip.';
@@ -3338,7 +3340,7 @@ function renderPlan(P) {
     if (P.pick === 'Halibut' && near) when.push(`🌙 Near the ${near} moon, so the tides run bigger: halibut usually bite better on them.`);
     else if (P.pick === 'Bluefin tuna' && near === 'full') when.push('🌙 Near the full moon bluefin can be slow by day. The night bite on jigs is usually the better one.'); }
   const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
-  if (P.baitLine) when.push(esc(P.baitLine.txt));
+  if (P.baitLine) when.push(FA ? esc(P.baitLine.txt).replace(/^(🦑|🐟) /, () => fishImg(P.baitLine.k === 'squid' ? 'Squid' : 'Mackerel', 30, 'blart')) : esc(P.baitLine.txt));
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
   h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '⚠️ ' : ''}Forecast there: ${span(Math.round(x.wx.lo), Math.round(x.wx.hi))} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : x.wx.bay ? ', inside the bay, out of the swell' : ''}</div>` : ''}</li>`).join('')}</ol>`
     : (bk => `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`)((P.all || []).filter(q => q.bk))));
@@ -3385,7 +3387,8 @@ function renderPlan(P) {
 }
 $('#planTrip').onclick = e => { const b = e.target.closest('button[data-trip]'); if (!b) return; S.planTrip = b.dataset.trip; $('#planRange').value = String(tripNm(S.planTrip)); S.planRange = +$('#planRange').value; save(); planTripUI(); planRun(); };
 $('#planRange').addEventListener('change', () => { S.planTrip = null; S.planRange = +$('#planRange').value; save(); planTripUI(); if (lastPlan) planRun(); });
-$('#planFish').addEventListener('change', () => { if (lastPlan) planRun(); });
+$('#planFish').addEventListener('change', () => { planFishArt(); if (lastPlan) planRun(); });
+function planFishArt() { const el = $('#planFishArt'), v = $('#planFish').value; if (el) el.innerHTML = v && v !== 'best' ? fishImg(v, 34, 'pfart') : ''; }   // v0.35.0: the chosen fish's drawing by the picker
 if ($('#planBay')) $('#planBay').addEventListener('change', e => { S.planBay = e.target.checked; save(); if (lastPlan) planRun(); });   // v0.21.0: keep the plan inside this harbor's bay
 if ($('#planSmall')) $('#planSmall').addEventListener('change', e => { S.planSmall = e.target.checked; save(); if (lastPlan) planRun(); });   // v0.20.0: the small-boat limit, remembered
 $('#planSpeed').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) e.target.value = S.speed || 20; else if (lastPlan) planRun(); });   // once there's a plan, changing the fish or the distance redoes it
@@ -4019,7 +4022,7 @@ function landOrder(f) {   // the target fish, then the big game, then the rest b
 }
 function landList(f, max = 99) {
   const names = landOrder(f), out = names.slice(0, max).map(n => { const [k, r, up] = f[n];
-    return (k ? `${k} ${esc(spLow(n))}` : `${r} ${esc(spLow(n))} <span class="mut">released</span>`) + (up ? ` <span class="mut">to ${esc(up)}</span>` : '') + (k && r ? ` <span class="mut">(+${r} released)</span>` : ''); });
+    return `<span class="cntfish">${fishImg(n, 34, 'cnt')}` + (k ? `${k} ${esc(spLow(n))}` : `${r} ${esc(spLow(n))} <span class="mut">released</span>`) + '</span>' + (up ? ` <span class="mut">to ${esc(up)}</span>` : '') + (k && r ? ` <span class="mut">(+${r} released)</span>` : ''); });
   if (names.length > max) out.push(`<span class="mut">+${names.length - max} more</span>`);
   return out.join(' · ');
 }
@@ -4042,7 +4045,7 @@ function drawLandings() {
     const s = landSum(landPortTrips(p.id, days[0])), h = landHeadline(s.f), old = days[0] < laDay(new Date(Date.now() - 864e5));
     const lab = (h ? (s.f[h][0] ? `${s.f[h][0]} ${spLow(h)}` : `${s.f[h][1]} ${spLow(h)} released`) : 'no count yet') + (old ? ` · ${landDayName(days[0], true)}` : '');
     const m = L.marker([p.lat, p.lon], { pane: 'marks', zIndexOffset: 300, keyboard: false, title: `${p.n} landings: fish counts`,
-      icon: L.divIcon({ className: 'landicon', html: `<div class="lm${old ? ' old' : ''}"><div class="lmc">${LAND_ICON}</div><span class="lml">${esc(lab)}</span></div>`, iconSize: null, iconAnchor: [17, 44] }) });
+      icon: L.divIcon({ className: 'landicon', html: `<div class="lm${old ? ' old' : ''}"><div class="lmc">${LAND_ICON}</div><span class="lml">${h ? fishImg(h, 26, 'lmart') : ''}${esc(lab)}</span></div>`, iconSize: null, iconAnchor: [17, 44] }) });
     m.on('click', e => { L.DomEvent.stopPropagation(e); landOpen(p.id); });
     countsL.addLayer(m);
   }
@@ -4075,7 +4078,7 @@ function landHead() {
   const near = landNear(SP && SP.ports[S.port]); if (!near) return { none: true };
   const days = landDays(near.id); if (!days.length) return { none: true };
   const s = landSum(landPortTrips(near.id, days[0])), top = landOrder(s.f)[0];
-  return { n: near.n, day: landDayName(days[0]), boats: s.boats, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null };
+  return { n: near.n, day: landDayName(days[0]), boats: s.boats, topN: top || null, top: top ? (s.f[top][0] ? `${s.f[top][0]} ${spLow(top)}` : `${s.f[top][1]} ${spLow(top)} released`) : null };
 }
 function landNear(port) {   // the landings' harbor for the app's home port, if there's one within 15 km (Point Loma's is in the bay, 6 nm in)
   if (!LAND || !port) return null; let b = null;
@@ -4098,7 +4101,7 @@ function renderLand() {
   if (tg && tot[tg]) top = [tg, ...top.filter(n => n !== tg)];
   const pn = id => (LAND.ports.find(x => x.id === id) || {}).n || id;
   if (top.length) html += `<div class="ldbight"><b>Around the Bight</b> · ${esc(landDayName(D))}${top.slice(0, 3).map(n => { const at = Object.entries(tot[n].at).sort((a, b) => b[1] - a[1]).slice(0, 3);
-    return `<div>${tot[n].k} ${esc(spLow(n))}: ${at.map(([id, k]) => `<button type="button" class="linkbtn" data-lp="${esc(id)}">${esc(pn(id))}</button> ${k}`).join(', ')}</div>`; }).join('')}</div>`;
+    return `<div><span class="cntfish">${fishImg(n, 34, 'cnt')}${tot[n].k} ${esc(spLow(n))}</span>: ${at.map(([id, k]) => `<button type="button" class="linkbtn" data-lp="${esc(id)}">${esc(pn(id))}</button> ${k}`).join(', ')}</div>`; }).join('')}</div>`;
   $('#landList').innerHTML = html;
   $('#landNote').textContent = 'Party-boat dock totals, as the landings post them on the Fish Reports Network. Tap a landing’s boat on the map for every boat’s count.';
   box.hidden = !html;
@@ -4324,7 +4327,7 @@ function openForm(ll, src, entry = null) {
   const n = {}; for (const e of catches) if (!e.obs) n[e.species] = (n[e.species] || 0) + (e.count || 1);   // their own fish first, most-logged first
   const extra = store.get('logSpecies', []), list = [...new Set([...SPECIES, ...extra])].map((s, i) => [s, i]).sort((a, b) => (n[b[0]] || 0) - (n[a[0]] || 0) || a[1] - b[1]).map(x => x[0]);
   if (!list.includes(form.species)) list.push(form.species);
-  $('#lfSpecies').innerHTML = list.map(s => `<button type="button" data-s="${esc(s)}">${esc(s)}</button>`).join('')
+  $('#lfSpecies').innerHTML = list.map(s => `<button type="button" data-s="${esc(s)}">${fishImg(s, 30, 'lfart')}${esc(s)}</button>`).join('')
     + '<button type="button" class="other" data-other="1">Other…</button><button type="button" class="obs" data-obs="1">👁 No fish, just conditions</button>';
   form.other = false; $('#lfOther').value = ''; $('#lfOther').hidden = true;
   $('#lfBaitList').innerHTML = [...new Set([...store.get('logBaits', []), ...BAITS])].map(b => `<option value="${esc(b)}">`).join('');
@@ -5337,7 +5340,8 @@ let sdCover = () => false;   // home.js says whether Home or a page covers the m
 function screenTheme(cover = sdCover()) {
   const tc = document.querySelector('meta[name="theme-color"]'); if (!tc) return;
   const sd = document.documentElement.dataset.sd, m = screenNow();
-  tc.content = cover ? (sd && window.sfcSD ? window.sfcSD.BAR[sd] : '#0A0B0C') : (m === 'night' || m === 'autonight' ? '#000000' : '#0b2239');
+  const top = sd && window.sfcSD && window.sfcSD.TOP && window.sfcSD.TOP[sd];   // v0.35.0: the printmaker look's top bar (boot.js); Night vision and no style: as before
+  tc.content = cover ? (sd && window.sfcSD ? window.sfcSD.BAR[sd] : '#0A0B0C') : (top || (m === 'night' || m === 'autonight' ? '#000000' : '#0b2239'));
 }
 function sdApply() {
   const root = document.documentElement;
@@ -5366,8 +5370,8 @@ function screenApply() {
   homeHook('screen');
 }
 $('#screenMode').onclick = e => { const b = e.target.closest('button[data-screen]'); if (!b) return; S.screen = b.dataset.screen; save(); screenApply();
-  toast({ auto: CFG.stylesAutoDay === 'phone' ? 'Auto: the phone’s look by day, Night after dark.' : `Auto: Day until dark, then ${S.nightRed ? 'Night vision (Red at night is on)' : 'Night'}.`, day: 'Day: light panels, whatever the phone is set to.', sun: 'Bright sun: black text, firmer lines and stronger map colors for direct sun.', night: `Night: dark panels and a dimmed map${S.nightRed ? ', all in red' : ''}.` }[S.screen], 3600, 'under'); };
-$('#lRed').onchange = e => { S.nightRed = e.target.checked; save(); screenApply(); if (S.nightRed && !document.documentElement.classList.contains('night')) toast('Red at night: the screen turns red when it’s on Night (or Auto after dark).', 3600, 'under'); };
+  toast({ auto: CFG.stylesAutoDay === 'phone' ? 'Auto: the phone’s look by day, Night after dark.' : `Auto: Day until dark, then ${S.nightRed ? 'Night vision (Red at night is on)' : 'Night'}.`, day: 'Day: light panels, whatever the phone is set to.', sun: 'Bright sun: black text, firmer lines and stronger map colors for direct sun.', night: `Night: dark panels and a dimmed map${S.nightRed ? ', with red menus and panels' : ''}.` }[S.screen], 3600, 'under'); };
+$('#lRed').onchange = e => { S.nightRed = e.target.checked; save(); screenApply(); if (S.nightRed && !document.documentElement.classList.contains('night')) toast('Red at night: menus and panels turn red when it’s on Night (or Auto after dark). The map keeps its colors, dimmed.', 3600, 'under'); };
 screenApply(); setInterval(screenApply, 5 * 60e3); try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => screenApply()); } catch (e) { /* old Safari */ } document.addEventListener('visibilitychange', () => { if (!document.hidden) screenApply(); });
 map.on('moveend', () => { if (S.screen === 'auto') { const was = document.documentElement.classList.contains('autonight'); if ((screenNow() === 'autonight') !== was) screenApply(); } });
 

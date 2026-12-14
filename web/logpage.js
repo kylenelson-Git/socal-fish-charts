@@ -26,9 +26,8 @@ window.sfcLogPage = (A, H, K) => {
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',   // x
     fish: '<path d="M6.5 12c.94-3.46 4.94-6 8.5-6s6.06 2.54 7 6c-.94 3.47-3.44 6-7 6s-7.56-2.53-8.5-6"/><path d="M18 12v.5"/><path d="M16 17.93a9.77 9.77 0 0 1 0-11.86"/><path d="M7 10.67C7 8 5.58 5.97 2.73 5.5c-1 1.5-1 5 .23 6.5-1.24 1.5-1.24 5-.23 6.5C5.58 18.03 7 16 7 13.33"/><path d="M10.46 7.26C10.2 5.88 9.17 4.24 8 3h5.8a2 2 0 0 1 1.98 1.67l.23 1.4"/><path d="m16.01 17.93-.23 1.4A2 2 0 0 1 13.8 21H9.5a5.96 5.96 0 0 0 1.49-3.98"/>',   // fish
   });
-  // a catch with no photo: one neutral fish for now; a drawing per fish drops in here by name later (FISH_PICS['Yellowtail'] = '<path …/>')
-  const FISH_PICS = {};
-  const fishPic = name => FISH_PICS[name] || IC.fish;
+  // a catch with no photo: that fish's drawing (fish.js, v0.35.0; a fish with no drawing gets the plain fish); without fish.js, one neutral fish
+  const FA = window.sfcFish || null;
   const noEmoji = t => String(t).replace(/[\p{Extended_Pictographic}\uFE0F]/gu, '').replace(/\s{2,}/g, ' ').trim();   // the old screens' symbols stay there, not on this page
 
   const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -179,7 +178,8 @@ window.sfcLogPage = (A, H, K) => {
   function rowHtml(e) {
     const id = esc(e.id), kept = e.kept === 'released' ? 'released' : e.kept === 'both' ? 'some released' : '';
     const sub = [fTime.format(new Date(e.t)), sizeTxt(e), kept, e.bait].filter(Boolean).map(esc).join(' · ');
-    const ph = `<span class="hlph hlogph${e.photo ? '' : ' none'}"${e.photo ? ` data-pid="${esc(e.photo)}"` : ''} aria-hidden="true">${svg(fishPic(e.species), 28)}</span>`;
+    const ph = e.photo || !FA ? `<span class="hlph hlogph${e.photo ? '' : ' none'}"${e.photo ? ` data-pid="${esc(e.photo)}"` : ''} aria-hidden="true">${svg(IC.fish, 28)}</span>`
+      : `<span class="hlph hlogph none art">${FA.img(e.species, 64)}</span>`;
     const on = opened.has(e.id);
     return `<div class="hlogitem"><button type="button" class="hlrow" data-id="${id}" aria-expanded="${on}" aria-controls="hld-${id}">${ph}
       <span class="hlt"><b>${esc(e.species)}${e.count > 1 ? ' ×' + e.count : ''}</b><small>${sub}</small></span>${svg(IC.chev, 20)}</button>

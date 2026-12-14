@@ -1,7 +1,7 @@
 """Trip plan follow-ups (the spec section "Trip plan follow-ups: ranked grounds, break strength, wahoo, a bait line"; the owner's decisions of Dec 12, 2026).
 What this file holds the planner to, on the pinned data with the clock fixed:
   1. the known grounds for a fish from a harbor start in the owner's order (pipeline/known_grounds.json); the day moves one only for a clear reason, and says so:
-     down when its water is under the fish's low end, or its forecast is 5 kn windier or 1 ft rougher than the calmest of the others; up when a moderate or
+     down when its water is under the fish's low end, or its forecast is 8 kn windier or 2 ft rougher than the calmest of the others (the owner's numbers, Dec 13; they were 5 kn and 1 ft); up when a moderate or
      strong break is within 2 nm of it (a weak one is said as a fact and moves nothing). The run never reorders them, so the range setting never flips the lead. CFG.rankGrounds = false: his order, as in v0.32.1.
      A ground inside a protected area carries the area's rule line wherever the plan names it as a place;
   2. every temperature break the map draws counts (the pipeline draws from 0.22°F a nm); its strength is read off the app's map (°F a nm at its sharpest,
@@ -138,12 +138,12 @@ async def main():
         kn = lambda P: [s['n'] for s in (P or {}).get('all', []) if s['known']]
         why_of = lambda P, n: next((s['why'] for s in (P or {}).get('all', []) if s['n'] == n), [])
         moved = lambda P: [(s['n'], w) for s in (P or {}).get('all', []) for w in s['why'] if w.startswith('moved ')]
-        calm, windy6, windy4 = {'lo': 4, 'hi': 8, 'seas': 2, 'per': 12}, {'lo': 10, 'hi': 14, 'seas': 2, 'per': 12}, {'lo': 8, 'hi': 12, 'seas': 2, 'per': 12}
+        calm, windy9, windy7 = {'lo': 4, 'hi': 8, 'seas': 2, 'per': 12}, {'lo': 13, 'hi': 17, 'seas': 2, 'per': 12}, {'lo': 11, 'hi': 15, 'seas': 3.5, 'per': 12}   # windy7: 7 kn windier and seas 1.5 ft higher, both under the gap
         k5 = await page(known=K5, clear_brk=True)
         P, t = await plan(k5)
         check("every_ground_equal_gives_the_owners_order_exactly", P and names(P, 'all')[:5] == GN and names(P) == GN[:3], P and names(P, 'all')[:5])
         check("and_nothing_says_moved_when_nothing_moved", P and not moved(P) and 'first of' not in t, P and moved(P))
-        kr = await page(known=K5, clear_brk=True, wx={'Aliso pipe': windy6, '*': calm}); orders = {}
+        kr = await page(known=K5, clear_brk=True, wx={'Aliso pipe': windy9, '*': calm}); orders = {}
         for rng in ('10', '15', '25', '40'):
             Q, _ = await plan(kr, rng=rng); orders[rng] = kn(Q)
         full = orders['40']; await done(kr)
@@ -152,13 +152,13 @@ async def main():
         kc = await page(known=K5, clear_brk=True, tAt=[[33.2795, -117.5747, 1.5, 60.0]]); Pc, _ = await plan(kc); await done(kc)
         check("box_canyon_in_60_degree_water_drops_below_every_ground_in_its_fishs_range", kn(Pc)[:4] == GN[1:] and kn(Pc)[4:5] == ['Box Canyon'], kn(Pc))
         check("and_says_why_in_plain_words", 'moved down: 60.0°F, below the 63°F low end of its range' in why_of(Pc, 'Box Canyon'), why_of(Pc, 'Box Canyon'))
-        kw = await page(known=K5, clear_brk=True, wx={'Box Canyon': windy6, '*': calm}); Pw, tw = await plan(kw); await done(kw)
-        check("box_canyon_6_kn_windier_than_the_rest_moves_down", kn(Pw) == GN[1:] + ['Box Canyon'], kn(Pw))
-        check("and_says_by_how_much_against_which_ground", 'moved down: forecast 6 kn windier than Aliso pipe' in why_of(Pw, 'Box Canyon'), why_of(Pw, 'Box Canyon'))
-        k4 = await page(known=K5, clear_brk=True, wx={'Box Canyon': windy4, '*': calm}); P4, _ = await plan(k4); await done(k4)
-        check("4_kn_windier_is_not_a_clear_reason_the_order_stays", kn(P4) == GN and not moved(P4), (kn(P4), moved(P4)))
-        ks = await page(known=K5, clear_brk=True, wx={'Box Canyon': dict(calm, seas=3.5), '*': calm}); Ps, _ = await plan(ks); await done(ks)
-        check("seas_1_5_ft_higher_moves_it_down_and_says_so", kn(Ps) == GN[1:] + ['Box Canyon'] and 'moved down: seas 1.5 ft higher than Aliso pipe' in why_of(Ps, 'Box Canyon'), (kn(Ps), why_of(Ps, 'Box Canyon')))
+        kw = await page(known=K5, clear_brk=True, wx={'Box Canyon': windy9, '*': calm}); Pw, tw = await plan(kw); await done(kw)
+        check("box_canyon_9_kn_windier_than_the_rest_moves_down", kn(Pw) == GN[1:] + ['Box Canyon'], kn(Pw))
+        check("and_says_by_how_much_against_which_ground", 'moved down: forecast 9 kn windier than Aliso pipe' in why_of(Pw, 'Box Canyon'), why_of(Pw, 'Box Canyon'))
+        k4 = await page(known=K5, clear_brk=True, wx={'Box Canyon': windy7, '*': calm}); P4, _ = await plan(k4); await done(k4)
+        check("7_kn_windier_and_seas_1_5_ft_higher_are_under_the_8_kn_2_ft_gap_the_order_stays", kn(P4) == GN and not moved(P4), (kn(P4), moved(P4)))
+        ks = await page(known=K5, clear_brk=True, wx={'Box Canyon': dict(calm, seas=4.5), '*': calm}); Ps, _ = await plan(ks); await done(ks)
+        check("seas_2_5_ft_higher_moves_it_down_and_says_so", kn(Ps) == GN[1:] + ['Box Canyon'] and 'moved down: seas 2.5 ft higher than Aliso pipe' in why_of(Ps, 'Box Canyon'), (kn(Ps), why_of(Ps, 'Box Canyon')))
         kb = await page(known=K5, clear_brk=True, brks=[EASTSMP]); Pb, _ = await plan(kb); await done(kb)
         bw = why_of(Pb, 'San Mateo Point')
         check("a_break_1_nm_from_san_mateo_point_moves_it_up_to_first", kn(Pb) == ['San Mateo Point'] + [n for n in GN if n != 'San Mateo Point'], kn(Pb))
@@ -175,7 +175,7 @@ async def main():
         twin = [dict(K5[1], n='Ground A'), dict(K5[1], n='Ground B')]
         ta = await page(known=twin, clear_brk=True); Pa, _ = await plan(ta); tb = await page(known=twin[::-1], clear_brk=True); Pb2, _ = await plan(tb); await done(ta, tb)
         check("on_a_tie_the_owners_order_decides", Pa and Pb2 and names(Pa, 'all')[:2] == ['Ground A', 'Ground B'] and names(Pb2, 'all')[:2] == ['Ground B', 'Ground A'], (names(Pa, 'all')[:2], names(Pb2, 'all')[:2]))
-        ko = await page(known=K5, patches=[sw('rankGrounds')], wx={'Box Canyon': windy6, '*': calm}); Po, _ = await plan(ko); await done(ko)
+        ko = await page(known=K5, patches=[sw('rankGrounds')], wx={'Box Canyon': windy9, '*': calm}); Po, _ = await plan(ko); await done(ko)
         check("switch_off_the_owners_order_as_in_v0_32_1", Po and names(Po, 'all')[:5] == GN and not moved(Po), Po and names(Po, 'all')[:5])
         # Salt Creek is inside Dana Point SMCA: wherever the plan names it as a place, the area's rule line goes with it
         RULE = "Dana Point SMCA", "limited take: check the CDFW rules for what's allowed"
@@ -254,7 +254,10 @@ async def main():
 
         # ---- 4. the bait line
         sq = await page(known=K5, bait={'Dana Point Harbor': (['Squid', '3-5 inch Anchovy'], '2026-12-11T07:30:00-08:00')}); S1, ts1 = await plan(sq)
-        check("squid_on_this_harbors_barge_the_line_says_so_and_names_the_report", S1 and (S1.get('baitLine') or {}).get('k') == 'squid' and re.search(r"🦑 Bait stop: the Dana Point bait barge lists squid, as of 7:30 AM \(Everingham Bros\. Bait Co\.\)", ts1), (S1 and S1.get('baitLine'), ts1[:900]))
+        check("squid_on_this_harbors_barge_the_line_says_so_and_names_the_report", S1 and (S1.get('baitLine') or {}).get('k') == 'squid' and re.search(r"🦑 Bait stop: the Dana Point bait barge lists squid, as of 7:30 AM \(Everingham Bros\. Bait Co\.\)", S1['baitLine'].get('txt', '')) and re.search(r"(?m)^\s*Bait stop: the Dana Point bait barge lists squid", ts1), (S1 and S1.get('baitLine'), ts1[:900]))
+        # v0.35.0: on screen the squid's drawing takes the emoji's place (the shared plan keeps the emoji)
+        sqart = await sq.evaluate("[...document.querySelectorAll('#planOut li')].filter(li => /Bait stop/.test(li.textContent)).map(li => { const i = li.firstElementChild; return i && i.matches('img.fishart') ? i.alt : null; })")
+        check("the_squid_line_on_screen_starts_with_the_squids_drawing_not_an_emoji", sqart == ["Squid"], sqart)
         So, tso = await plan(sq, 'Calico bass'); await done(sq)
         check("squid_is_said_for_any_fish", So and (So.get('baitLine') or {}).get('k') == 'squid', So and So.get('baitLine'))
         oth = await page(known=K5, bait={'Mission Bay': (['Squid'], '2026-12-11T07:30:00-08:00')}); S2, ts2 = await plan(oth); await done(oth)
