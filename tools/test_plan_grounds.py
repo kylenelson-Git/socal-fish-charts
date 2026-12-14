@@ -105,8 +105,13 @@ async def main():
                  and isinstance(g.get('for'), dict) and g['for'] and all(isinstance(v, list) and v for v in g['for'].values()) and g.get('conf') in ('confirmed', 'sure', 'likely') and g.get('src'))]
         check("each_known_ground_is_a_general_area_for_named_harbors_and_fish_with_its_source_and_a_confidence_that_lets_it_be_offered", not shape, shape)
         check("the_owners_grounds_for_dana_point_yellowtail_are_in_it", {'Box Canyon', 'Aliso pipe', 'Salt Creek', 'Yellowtail Kelp', 'San Mateo Point'} <= {g['n'] for g in known if 'Yellowtail' in g['for'].get('Dana Point Harbor', [])}, [g.get('n') for g in known])
-        far = [(g['n'], round(nm(HARBOR, (g['lat'], g['lon'])), 1)) for g in known if 'Dana Point Harbor' in g['for'] and nm(HARBOR, (g['lat'], g['lon'])) > 15]
-        check("every_dana_point_ground_is_within_15_nm_of_the_harbor", not far, far)
+        # Kyle, Dec 14, 7:39 AM: the San Clemente Basin buoy (about 60 nm out) is offered from Dana Point too, "Yes, when the trip reaches it": the one ground allowed
+        # past 15 nm, and only as a "bonus" ground (it must pass the range and the fish's own rules, tools/test_plan_rules.py), never one that leads by right
+        SCB = 'San Clemente Basin buoy (46086)'
+        far = [(g['n'], round(nm(HARBOR, (g['lat'], g['lon'])), 1)) for g in known if 'Dana Point Harbor' in g['for'] and nm(HARBOR, (g['lat'], g['lon'])) > 15 and g['n'] != SCB]
+        check("every_dana_point_ground_is_within_15_nm_of_the_harbor_but_the_san_clemente_basin_buoy", not far, far)
+        scb = next((g for g in known if g['n'] == SCB), {})
+        check("the_san_clemente_basin_buoy_is_only_a_bonus_ground_from_dana_point", all(scb.get('how', {}).get(f) == 'bonus' for f in scb.get('for', {}).get('Dana Point Harbor', ['?'])), scb.get('how'))
         where = [(g['n'], await pg.evaluate("g => ({ m: sfcT.num.mpaAt(g.lat, g.lon), d: sfcT.num.depthM(g.lat, g.lon) })", g)) for g in known]
         check("no_shipped_ground_is_centred_in_a_no_take_reserve_or_on_land", all(not (w['m'] and w['m']['noTake']) and (w['d'] or 0) > 2 for _, w in where), where)
         check("a_ground_in_a_limited_take_area_names_that_area", all(not w['m'] or next(g for g in known if g['n'] == n).get('mpa') == w['m']['name'] for n, w in where), where)
