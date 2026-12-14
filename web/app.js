@@ -110,8 +110,8 @@ const store = {
 // v0.18.4: marks, routes and tracks are the user's own data: a failed save is said out loud, and nothing is ever dropped to make room
 let keepFailed = false;
 const keep = (k, v) => { const ok = store.set(k, v); keepFailed = !ok; if (!ok) { keepFailed = true; setTimeout(() => toast('⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything), then delete some old tracks.', 12000), 50); } return ok; };
-// Bait barges: a small purse seiner (the boats that net the live bait), drawn for this app
-const BAIT_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2.6 28 24.2" aria-hidden="true"><path d="M8.6 15.2 L19.8 4.6" stroke="#0b2239" stroke-width="1.5" stroke-linecap="round"/><path d="M20.4 11.6 V3.6 M18.6 5.6 H22.2" stroke="#0b2239" stroke-width="1.3" stroke-linecap="round"/><rect x="16.8" y="10.6" width="9.4" height="1.6" rx=".5" fill="#0b2239"/><rect x="17.4" y="12" width="8.2" height="6.4" fill="#fff" stroke="#0b2239" stroke-width="1.1"/><path d="M18.6 13.4h1.7v1.7h-1.7zM21.1 13.4h1.7v1.7h-1.7zM23.5 13.4h1.4v1.7h-1.4z" fill="#0b2239"/><circle cx="8.6" cy="15.6" r="3.7" fill="#6b8aa8" stroke="#0b2239" stroke-width="1.2"/><path d="M8.6 11.9 V19.3 M4.9 15.6 H12.3" stroke="#0b2239" stroke-width=".8"/><circle cx="8.6" cy="15.6" r="1.1" fill="#0b2239"/><path d="M2.6 19.2 L29.4 17.2 L26.8 24.6 Q16 25.8 5.4 24.6 Z" fill="#0b2239"/><path d="M4.6 21.2 L27.6 19.3" stroke="#fff" stroke-width="1" stroke-linecap="round"/></svg>';
+// Bait barges: Kyle's printmaker bait boat (Dec 14, his Gemini drawing; spec: Bait barge marks: the requirement), a one-ink icon in the look's ink
+const BAIT_ICON = '<i class="ic ic-bait" aria-hidden="true"></i>';
 for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
 // v0.18.4: a spot, route or track deleted with one tap can be taken back for a few seconds
 const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';

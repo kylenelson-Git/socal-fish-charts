@@ -600,10 +600,14 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 .fc.sel { background: rgba(29, 111, 224, .16); box-shadow: inset 0 0 0 2px #1d6fe0; }
 /* live bait */
 .bait { margin: 4px 0; } .bait.here { margin: 2px 0 8px; } .bait .baitlist { font-size: 18px; font-weight: 800; }
-.baiticon .bm { width: 34px; height: 34px; border-radius: 17px; background: #fff; border: 2px solid #0b2239; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
-.baiticon .bm svg { width: 27px; height: 24px; display: block; }
-.baitsvg { display: inline-block; width: 1.35em; height: 1.15em; vertical-align: -.2em; }
-.baitsvg svg { width: 100%; height: 100%; display: block; }
+.baiticon .bm { width: 34px; height: 34px; box-sizing: border-box; border-radius: 17px; background: #fff; color: #0b2239; border: 2px solid #0b2239; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.baiticon .bm .ic { width: 26px; height: 26px; display: block; }
+.baitsvg { display: inline-block; width: 1.35em; height: 1.35em; vertical-align: -.3em; }
+.baitsvg .ic { width: 100%; height: 100%; display: block; }
+/* the printmaker look (Kyle, Dec 14): a disc in the look's paper, a ring and the boat in its ink, a paper halo so it reads over any layer */
+html[data-sd] .baiticon .bm { background: var(--sd-page); color: var(--sd-ink); border: 2px solid var(--sd-ink); box-shadow: 0 0 0 1.5px var(--sd-page), 0 1px 3px rgba(0, 0, 0, .3); }
+html[data-sd="sun"] .baiticon .bm { border-width: 3px; }   /* heavier for glare */
+html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-ink); border: 1.5px solid var(--sd-ink); }
 /* the landings' fish counts: a sportboat on a pin, with the day's headline catch */
 .landicon .lm { position: relative; display: flex; align-items: flex-start; gap: 3px; }
 .landicon .lmc { width: 34px; height: 34px; border-radius: 17px; background: #fff; border: 2px solid #0b5cad; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
@@ -617,7 +621,7 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 /* the bait card: a tap on a bait boat. The report in big type for a rocking boat; an old report in the warning color */
 #baitCard .lf-head .x { width: 44px; height: 44px; border-radius: 22px; flex: none; }
 #baitCard .lf-head strong { font-size: 18px; line-height: 1.25; }
-#baitCard .baitsvg { width: 1.9em; height: 1.9em; padding: 4px; background: #fff; border-radius: 50%; border: 1px solid var(--line); vertical-align: middle; margin-right: 4px; }   /* the icon is dark: a white badge keeps it visible at night */
+#baitCard .baitsvg { width: 1.9em; height: 1.9em; padding: 4px; box-sizing: border-box; background: #fff; color: #0b2239; border-radius: 50%; border: 1px solid var(--line); vertical-align: middle; margin-right: 4px; }   /* no style: a white badge keeps the dark icon visible at night */
 #baitCard p, #baitCard ul { margin: 0; }
 #baitCard .bcbait { list-style: none; padding: 0; margin: 6px 0 4px; font-size: 20px; line-height: 1.3; font-weight: 700; }
 #baitCard .bcbait li { padding: 3px 0; } #baitCard .bcbait small { display: block; font-size: 14px; font-weight: 500; color: var(--sub); }

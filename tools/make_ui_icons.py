@@ -25,6 +25,7 @@ ICONS = {
     'settings': 's3-settings.png', 'groups': 'groups.png', 'chat': 's3-chat.png', 'alerts': 's3-alerts.png', 'tripplan': 's3-tripplan.png',
     'spot': 's3-spot.png', 'fishing': 'fishing.png', 'hotbite': 's3-hotbite.png', 'boat': 'boat.png', 'tide': 's3-tide.png', 'sun': 's3-sun.png',
     'camera': 's3-camera.png',
+    'bait': 'bait.png',   # Kyle's Gemini bait boat (Dec 14), lines already thickened for map size; the bait barge marks
 }
 SMALL = {'fishing': 'fishing-small.png'}   # the icon sizes use a slightly thickened copy of the same drawing (choices.md, 10:00 PM); the large drawing (rod-400) the original
 SIZES = (48, 96)
