@@ -18,7 +18,7 @@ window.addEventListener('error', () => {
   if (window.sfcHomeUp) return;
   const h = document.getElementById('home'), p = document.getElementById('ports');
   if (h) { h.hidden = true; h.inert = false; } if (p) p.hidden = true;
-  if (document.body) for (const el of document.body.children) el.inert = false;
+  if (document.body) for (const el of document.body.children) { el.inert = false; if (el.dataset.atHid) { el.removeAttribute('aria-hidden'); delete el.dataset.atHid; } }
 });
 window.sfcHomeStart = A => {
   'use strict';
@@ -43,7 +43,7 @@ window.sfcHomeStart = A => {
     const step = f => { try { f(); } catch (e) { console.error(e); } };
     while (undo.length) step(undo.pop());
     step(() => { document.body.classList.remove('homeon'); delete document.body.dataset.sec; });
-    step(() => { for (const el of document.body.children) el.inert = false; });
+    step(() => { for (const el of document.body.children) { el.inert = false; if (el.dataset.atHid) { el.removeAttribute('aria-hidden'); delete el.dataset.atHid; } } });   // (Dec 14 review: and the aria-hidden Home gave)
     step(() => { const h = $('#home'); h.hidden = true; h.inert = false; $('#ports').hidden = true; });
     step(() => { brand.disabled = true; brand.setAttribute('aria-label', brandLabel || 'Saltwater Dashboard'); });
     step(() => { window.sfcHome = null; window.sfcHomeUp = false; });
@@ -85,7 +85,7 @@ window.sfcHomeStart = A => {
     try {
       document.body.dataset.sec = s;
       $('#home').hidden = s !== 'home';
-      under(s === 'home');
+      if (s !== 'home') under(false);   // leaving Home: lift its hiding before a page puts its own
       if (s !== 'home') { closePicker(); if (styleMenu && !styleMenu.hidden) styleOpen(false, false); }
       if (from === 'groups' && s !== 'groups') { const c = $('#crewCard'), x = c.querySelector('[data-cx]'); if (!c.hidden && x) x.click(); }   // leaving Groups closes its chat
       if (s !== 'settings' && !$('#setCard').hidden) setClose();
@@ -94,6 +94,7 @@ window.sfcHomeStart = A => {
       else if (PANEL[s]) { tab(lastTab[s]); setSheet('full'); }
       else if (sheetEl.dataset.state !== 'closed') setSheet('closed');
       if (s === 'settings') setOpen();
+      if (s === 'home') under(true);   // after the page's own show (Dec 14 review): leaving a page lifts its hiding, then Home hides what's under it
       const page = !!(PG && PG.covers());
       theme(s === 'home' || page);
       if (s === 'home') { homeShown(); if (from) $('#home .hname').focus({ preventScroll: true }); }   // a screen reader starts at the top of Home
@@ -103,9 +104,12 @@ window.sfcHomeStart = A => {
   // While Home is up, the map and everything else under it is out of reach of the keyboard and screen readers (notes, the
   // what's-new card and the night-red tint stay: they show over Home). Only while Home really shows: never anything out of reach otherwise.
   const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed', 'hbar', 'hpage']);   // (hbar: the bottom bar, on Home too; hpage: a section's page, never up with Home)
+  // Dec 14 review, item 5: aria-hidden as well as inert, so no screen reader or reading tool can reach the map behind Home
+  // (only on elements that didn't already carry their own aria-hidden, and only those are given it back)
+  const atHide = (el, on) => { if (on) { if (!el.hasAttribute('aria-hidden')) { el.setAttribute('aria-hidden', 'true'); el.dataset.atHid = '1'; } } else if (el.dataset.atHid) { el.removeAttribute('aria-hidden'); delete el.dataset.atHid; } };
   function under() {
     const off = !dead && cur === 'home' && !$('#home').hidden && document.body.classList.contains('homeon');
-    for (const el of document.body.children) if (!OVER.has(el.id) && el.tagName !== 'SCRIPT') el.inert = off;
+    for (const el of document.body.children) if (!OVER.has(el.id) && el.tagName !== 'SCRIPT') { el.inert = off; atHide(el, off); }
   }
   const go = guard(function go(s) {
     if (s === cur) return;
@@ -313,7 +317,11 @@ window.sfcHomeStart = A => {
     const now = new Date(), today = laDay(now), pn = laParts(now), nowMin = (+pn.hour % 24) * 60 + +pn.minute;
     for (const q of d) {
       const day = String(q.t).slice(0, 10), [h, m] = String(q.t).slice(11).split(':').map(Number);
-      if (day > today || (day === today && h * 60 + m > nowMin)) return `${q.h ? 'High' : 'Low'} ${(+q.v).toFixed(1)} ft ${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+      // Dec 14 review: a tide on another day leads with its day and time ("Sat 3:02 AM High 4.2 ft"), so a narrow tile that cuts the
+      // end still shows when; today's keeps its old order
+      const clock = `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`, hl = `${q.h ? 'High' : 'Low'} ${(+q.v).toFixed(1)} ft`;
+      if (day > today) return `${fmtWkd.format(new Date(`${day}T12:00:00Z`))} ${clock} ${hl}`;
+      if (day === today && h * 60 + m > nowMin) return `${hl} ${clock}`;
     }
     return null;
   }
@@ -487,7 +495,7 @@ window.sfcHomeStart = A => {
   function drawAlert() {
     const chip = $('#warnChip'), t = chip.querySelector('.ht'), now = Date.now();
     let hw = null, hs = null, failed = false; try { hw = harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null; } catch (e) { failed = !hw; console.error('Home: the warnings couldn’t be read', e); }
-    const unchecked = failed || (!hw && !hs && A.alertsTried && now - A.alertsAt > 30 * 60e3);   // v0.31.1: never "no warnings" when they weren't read
+    const unchecked = failed || (!hw && !hs && A.alertsTried && (A.alertsFailed || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
     chip.hidden = !(hw || hs || unchecked) || !portSet();
     if (chip.hidden) return;
     if (hw && hw.rank > 2) { chip.className = 'hchip warn'; t.textContent = hw.label; }

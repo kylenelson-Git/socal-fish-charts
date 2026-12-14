@@ -192,10 +192,18 @@ window.sfcPagesStart = (A, H) => {
   const line = (big, rest, cls) => `<span class="hcline${cls ? ' ' + cls : ''}">${big ? `<b>${esc(big)}</b> ` : ''}${rest ? esc(rest) : ''}</span>`;
   function drawWarn() {
     let hw = null, hs = null; try { hw = A.harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? A.stormHit() : null; } catch (e) { /* not loaded */ }
-    const boxes = !$('#alertBox').hidden || !$('#headsBox').hidden;
-    if (!hw && !hs && !boxes) { setCard('warn', '', '', { hide: true }); return; }
-    const red = !!((hw && hw.rank > 2) || hs), title = hw ? hw.label : hs ? A.stormTitle(hs) : 'Notices for today';
-    setCard('warn', line('', boxes ? 'Tap for the Weather Service’s words' : ''), '', { red, lab: title, flag: !red });
+    const boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.port(), now = Date.now();
+    // Dec 14 review (item 1): the folded card names the harbor's warning and when it ends, or says plainly there are none for this harbor.
+    // Never "none" when the warnings couldn't be read (the last fetch failed, or it's over 30 minutes old), or for Mexican waters (no NWS zones).
+    const unread = A.alertsFailed || !A.alertsAt || now - A.alertsAt > 30 * 60e3, mx = !!(p && p.mx);
+    const later = !hw && !hs && A.harborLater ? A.harborLater() : null;
+    if (!hw && !hs && !later && !boxes && (!p || (unread && !A.alertsTried))) { setCard('warn', '', '', { hide: true }); return; }
+    const S = A.fmtStamp || fmtClock, red = !!((hw && hw.rank > 2) || hs);
+    const title = hw ? hw.label : hs ? A.stormTitle(hs) : later ? `${later.event} from ${S.format(later.onset)}` : 'Notices for today';
+    const ends = hw ? `Until ${S.format(hw.ends)}` : later ? `Until ${S.format(later.ends)}` : '';
+    const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Marine warnings couldn’t be checked' : hs ? '' : `No marine warnings for ${p ? p.n : 'your harbor'}’s waters`;
+    const rest = [ends || none, boxes ? 'Tap for the details' : ''].filter(Boolean).join('. ');
+    setCard('warn', line('', rest), '', { red, lab: title, flag: !red && (!!hw || !!later || (unread && !mx)) });
   }
   function drawNow() {
     const st = state(); if (st !== 'ok') { setCard('now', line('', WAIT[st]), ''); return; }
@@ -283,8 +291,8 @@ window.sfcPagesStart = (A, H) => {
   // ---------- showing a section (home.js asks, inside its router) ----------
   const inert = [];
   function setUnder(on) {
-    for (const id of UNDER) { const el = document.getElementById(id); if (!el) continue; if (on) { if (!el.inert) { el.inert = true; inert.push(el); } } }
-    if (!on) { while (inert.length) inert.pop().inert = false; }
+    for (const id of UNDER) { const el = document.getElementById(id); if (!el) continue; if (on) { if (!el.inert) { el.inert = true; inert.push(el); } if (!el.hasAttribute('aria-hidden')) { el.setAttribute('aria-hidden', 'true'); el.dataset.pgHid = '1'; } } }
+    if (!on) { while (inert.length) inert.pop().inert = false; for (const id of UNDER) { const el = document.getElementById(id); if (el && el.dataset.pgHid) { el.removeAttribute('aria-hidden'); delete el.dataset.pgHid; } } }   // Dec 14 review, item 5: aria-hidden too
   }
   undo.push(() => setUnder(false));
   const show = guard(function show(s, sub, from) {

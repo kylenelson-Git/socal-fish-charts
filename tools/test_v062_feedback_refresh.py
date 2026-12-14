@@ -1,6 +1,6 @@
 """v0.6.2 phone test: feedback form (Web3Forms send, offline queue then auto-send, share-menu fallback with no key),
 ↻ Refresh, and catch logging with tide + moon when the tide server can't be reached (offshore, no signal)."""
-import asyncio, json, sys, time, datetime as dt
+import asyncio, json, re, sys, time, datetime as dt
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8792/"
 OUT = "/tmp/v062"
@@ -25,8 +25,8 @@ async def run():
             pg = await ctx.new_page(); pg.set_default_timeout(15000); errs = []
             pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
             pg.on("console", lambda m: errs.append(m.type + ": " + m.text) if m.type == "error" and "Failed to load resource" not in m.text else None)
-            if key:
-                src = open("web/app.js").read().replace("feedbackKey: '',", f"feedbackKey: '{key}',"); assert key in src
+            if key is not None:
+                src = re.sub(r"feedbackKey: '[^']*',", f"feedbackKey: '{key}',", open("web/app.js").read(), count=1); assert key in src
                 await pg.route("**/app.js", lambda r: r.fulfill(body=src, content_type="application/javascript"))
             await pg.route("https://api.tidesandcurrents.noaa.gov/**", lambda r: r.abort())   # no signal for tides
             return ctx, pg, errs
@@ -80,7 +80,7 @@ async def run():
         out["errors_with_key"] = errs[:8]
         await ctx.close()
         # ---------- 4. no key: share menu ----------
-        ctx, pg, errs = await ctx_page(None)
+        ctx, pg, errs = await ctx_page("")   # no key: the share menu (the shipped app has a key since Dec 14)
         await pg.add_init_script("window.__shared = null; navigator.share = d => { window.__shared = d; return Promise.resolve(); };")
         await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(3500)
         await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setCard [data-fb]"); await pg.wait_for_timeout(300)

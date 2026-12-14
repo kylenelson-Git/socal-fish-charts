@@ -423,6 +423,86 @@ async def main():
         check("v0311_with_the_bar_a_picture_that_fails_later_is_cleared_and_says_so_and_plan_still_opens", s["bar"] and m["ink"] == 0 and not m["age"] and re.fullmatch(r"Temperature picture didn['’]t load", m["miss"] or "") is not None
               and s1["page"] and s1["sec"] == "plan", {"m": m, "s": s, "s1": s1})
         await ctx.close()
+        # ---- Dec 14 review, item 1: Notices show only the home port's own waters; the folded card names the warning, or says plainly there are none
+        def sca(zones, ev="Small Craft Advisory"): return {"properties": {"event": ev, "onset": iso(T0 - 3600), "ends": iso(T0 + 86400), "headline": "test",
+            "description": "* WHAT...Northwest winds 15 to 25 kt.", "geocode": {"UGC": zones}}}
+        OTHER = {"features": [sca(["PZZ655"]), sca(["PZZ650"])]}             # Point Mugu to San Mateo Point, and the East Santa Barbara Channel
+        MIXED = {"features": [sca(["PZZ655", "PZZ745"])]}                    # one advisory that reaches Point Loma's offshore zone and LA's waters
+        WARN = """(() => { const c = document.querySelector('#hpage [data-card=warn]'), ab = document.querySelector('#alertBox');
+          return { shown: !!c && !c.hidden, lab: c ? c.querySelector('.hclab').textContent : '', sum: c ? c.querySelector('.hcsum').innerText.replace(/\\s+/g, ' ').trim() : '',
+            red: !!c && c.classList.contains('red'), box: ab.hidden ? '' : ab.innerText.replace(/\\s+/g, ' '), stamp: document.querySelector('#stamp').textContent }; })()"""
+        for name, al in (("other_waters_only", OTHER), ("none", NONE)):
+            ctx, pg, errs = await page(state={"port": 3}, alerts=al)
+            await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
+            check(f"dec14_1_{name}: point_loma_lists_no_warning_for_other_waters", "Small Craft" not in w["box"] and "Point Mugu" not in w["box"] and "Santa Barbara" not in w["box"]
+                  and "small craft" not in w["stamp"].lower() and "small craft" not in w["lab"].lower(), w)
+            check(f"dec14_1_{name}: the_folded_card_says_plainly_there_are_none_for_the_harbor", w["shown"] and not w["red"] and re.search(r"No marine warnings for Point Loma", w["sum"]) is not None
+                  and "Weather Service’s words" not in w["sum"], w)
+            check(f"dec14_1_{name}: no_page_errors", not errs, errs); await ctx.close()
+        ctx, pg, errs = await page(state={"port": 3}, alerts=MIXED)
+        await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
+        check("dec14_1_mixed: the_folded_card_names_the_warning_and_when_it_ends", w["shown"] and w["lab"].lower().startswith("small craft advisory") and re.search(r"\bUntil\b", w["sum"]) is not None, w)
+        check("dec14_1_mixed: the_details_name_only_point_lomas_waters", "10 to 60 nm off San Diego County" in w["box"] and "Point Mugu" not in w["box"], w)
+        await ctx.close()
+        ctx, pg, errs = await page(state={"port": 3}, aborts=("https://api.weather.gov/alerts/active*",))
+        await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
+        check("dec14_1_unread: never_no_warnings_when_they_couldnt_be_checked", w["shown"] and "No marine warnings" not in w["sum"] and re.search(r"couldn['’]t be checked|not checked", w["sum"]) is not None, w)
+        await ctx.close()
+        # ---- Dec 14 review, item 3: on a first visit the map tips never cover Plan or its bar (they wait for the Map)
+        ctx, pg, errs = await page(ver=None, extra="Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });" + seed(portSet=1), wait=2000)
+        await tap(pg, '#hbar [data-bar=plan]', 900); s = await st(pg)
+        t3 = await pg.evaluate("""(() => { const c = document.querySelector('#tipsCard'), b = document.querySelector('#hbar'), r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          const cr = c.getBoundingClientRect(), h = !c.hidden && cr.width ? document.elementFromPoint(cr.left + cr.width / 2, cr.top + 20) : null; return { pending: !c.hidden, tipsSeen: !!h && !!h.closest('#tipsCard'), bar: !!e && !!e.closest('#hbar') }; })()""")
+        check("dec14_3_first_visit_plan_shows_no_map_tips_and_its_bar_is_reachable", s["sec"] == "plan" and s["page"] and t3["pending"] and not t3["tipsSeen"] and t3["bar"], {"s": s, "t3": t3})
+        await ctx.close()
+        # ---- Dec 14 review, item 5: a screen reader can't reach the map's temperature tags, count marks or bait marks behind Home or a page
+        ctx, pg, errs = await page(state={"port": 3})
+        leak = lambda snap: [l.strip() for l in snap.split("\n") if re.search(r"button \"\d+(\.\d)?°\"", l)][:6]
+        mapsnap = lambda: pg.evaluate("[...document.querySelectorAll('#map .leaflet-marker-icon, #map .leaflet-interactive')].filter(e => { for (let x = e; x; x = x.parentElement) if (x.inert || x.getAttribute('aria-hidden') === 'true') return false; return true; }).length")
+        h5 = leak(await pg.locator('body').aria_snapshot()) + ([f"{n} map marks readable"] if (n := await mapsnap()) else [])
+        await tap(pg, '#hbar [data-bar=plan]', 900); p5 = leak(await pg.locator('body').aria_snapshot()) + ([f"{n} map marks readable"] if (n := await mapsnap()) else [])
+        await tap(pg, '#hbar [data-bar=home]', 900); hb5 = leak(await pg.locator('body').aria_snapshot()) + ([f"{n} map marks readable"] if (n := await mapsnap()) else [])
+        check("dec14_5_home_again_after_plan_still_hides_the_map", not hb5, hb5)
+        await tap(pg, '#hbar [data-bar=map]', 900); m5 = await pg.locator('body').aria_snapshot()
+        check("dec14_5_home_and_plan_hide_the_map_from_screen_readers", not h5 and not p5, {"home": h5, "plan": p5})
+        check("dec14_5_the_map_reads_again_once_it_is_shown", re.search(r"button \"\d+(\.\d)?°\"", m5) is not None, m5[:300])
+        check("dec14_5_no_page_errors", not errs, errs); await ctx.close()
+        # ---- Dec 14 review, item 8: on the map, town names stay readable: no temperature tag or landing mark covers one
+        ctx, pg, errs = await page(state={"port": 3, "mode": "gray"}, path="index.html#map", wait=1500)
+        cover = []
+        for (la, lo, z) in ((33.0, -117.35, 10), (33.3, -117.55, 10), (32.75, -117.3, 11)):
+            await pg.evaluate("([la, lo, z]) => { sfcT.mapNow.setView([la, lo], z, { animate: false }); }", [la, lo, z]); await pg.wait_for_timeout(900)
+            cover += await pg.evaluate("""(() => { const out = [], st = document.createElement('style'); st.textContent = '.plc, .plc span { pointer-events: auto !important; }'; document.head.append(st); for (const sp of document.querySelectorAll('.plc.town span')) { const r = sp.getBoundingClientRect(); if (!r.width || r.top < 60 || r.bottom > innerHeight - 60) continue;
+              for (const [fx, fy] of [[.2, .5], [.5, .5], [.8, .5]]) { const e = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy); if (e && !e.closest('.plc') && e.closest('.leaflet-marker-icon')) { out.push([sp.textContent, String(e.className.baseVal ?? e.className)]); break; } } } st.remove(); return out; })()""")
+        check("dec14_8_no_tag_or_landing_mark_covers_a_town_name", not cover, cover[:8])
+        check("dec14_8_no_page_errors", not errs, errs); await ctx.close()
+        # ---- Dec 14 review, verify item (tide time with no day): a next tide after midnight says so
+        LATE = datetime.datetime(2026, 12, 12, 5, 30, tzinfo=UTC)   # 9:30 PM Dec 11 in San Diego: the next tide is 3:02 AM on the 12th
+        ctx, pg, errs = await page(at=LATE)
+        tile = await pg.evaluate("(document.querySelector('#tiles [data-go=plan]') || {}).innerText || ''")
+        check("dec14_v_a_next_tide_after_midnight_names_its_day", re.search(r"Sat 3:02 AM High 4\.2 ft", tile) is not None, tile)
+        await ctx.close()
+        # ---- Dec 14 review, item 4: feedback goes straight to Kyle's inbox (Web3Forms, his pick), never "whoever sent you the app"
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'app.js')).read()
+        key = re.search(r"feedbackKey:\s*'([^']*)'", src)
+        check("dec14_4_the_shipped_app_has_a_feedback_inbox_key", key is not None and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", key.group(1)) is not None, key and key.group(1))
+        check("dec14_whats_new_never_says_no_go", re.search(r"no[- ]go\b", src, re.I) is None, re.findall(r".{40}no[- ]go.{20}", src, re.I))
+        priv = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'privacy.html')).read()
+        check("dec14_4_the_privacy_page_names_web3forms_and_what_it_carries", re.search(r"Ideas and bugs", priv) is not None and "Web3Forms" in priv, "")
+        # (review of the fix) a refresh that fails right after a good read; an advisory starting past 12 hours; Mexican waters
+        ctx, pg, errs = await page(state={"port": 3}, extra=seed(alerts={"at": MS - 5 * 60000, "list": []}), aborts=("https://api.weather.gov/alerts/active*",))
+        await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
+        check("dec14_1_failed_refresh: a_failed_refresh_never_says_none", w["shown"] and "No marine warnings" not in w["sum"] and re.search(r"couldn['’]t be checked", w["sum"]) is not None, w)
+        await ctx.close()
+        LATER = {"features": [dict(sca(["PZZ740"]), properties=dict(sca(["PZZ740"])["properties"], onset=iso(T0 + 20 * 3600), ends=iso(T0 + 40 * 3600)))]}
+        ctx, pg, errs = await page(state={"port": 3}, alerts=LATER)
+        await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
+        check("dec14_1_later: an_advisory_starting_tomorrow_is_named_never_none", w["shown"] and "No marine warnings" not in w["sum"] and w["lab"].startswith("Small Craft Advisory from") and "Until" in w["sum"], w)
+        await ctx.close()
+        ctx, pg, errs = await page(state={"port": 12}, alerts=MIXED)
+        await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
+        check("dec14_1_mexico: ensenada_never_says_no_warnings_and_lists_none_from_us_waters", w["shown"] and "No marine warnings" not in w["sum"] and "Mexican waters" in w["sum"] and "Small Craft" not in w["box"], w)
+        check("dec14_1_mexico: no_page_errors", not errs, errs); await ctx.close()
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")
     if fails: say(f"FAILED: {fails}"); sys.exit(1)
