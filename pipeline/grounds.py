@@ -20,6 +20,8 @@ Added Dec 12, 2026 (owner's decisions; spec: "Trip plan: known grounds, and no m
 for one kind of fish from one harbor. The list to review is pipeline/known_grounds.json (how each was placed, how sure, whether the owner has seen
 it). Only areas he has seen, with a position that public sources support, are written, under their own key "known": app versions before this one
 read only "grounds", so they are never handed places they have no rules for. An area that touches a no-take reserve stops this script.
+Added Dec 13, 2026 (owner's decisions; plans/requirements/trip-plan-rules.md): "how" per fish (bonus: a lift, the fish's own rules still apply; rare: a
+low-scored exception), Yellowfin tuna at Box Canyon (rare) and three weather buoys (46277, 46225, 46086) as known yellowfin grounds (bonus).
 """
 import json, datetime, math, os
 K = ['Calico bass', 'Sheephead', 'Yellowtail', 'White seabass']; H = ['Halibut', 'Sand bass']; B = ['Spotted bay bass', 'Halibut']
@@ -72,7 +74,8 @@ for g in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
     assert not any(m and m['noTake'] for m in (_mpa(*q) for q in pts)), f"{g['n']}: the area touches a no-take reserve"
     at = _mpa(g['lat'], g['lon'])
     assert (at['name'] if at else None) == g.get('mpa'), f"{g['n']}: mpa must name the limited-take area its centre is in, and only that"
-    KNOWN.append({k: g[k] for k in ('n', 'lat', 'lon', 'r', 'for', 'conf', 'mpa', 'src') if k in g})
+    assert all(f in v for f, how in g.get('how', {}).items() if how in ('bonus', 'rare') for v in [sum(g['for'].values(), [])]) and set(g.get('how', {}).values()) <= {'bonus', 'rare'}, f"{g['n']}: how names a fish of its own, bonus or rare"
+    KNOWN.append({k: g[k] for k in ('n', 'lat', 'lon', 'r', 'for', 'conf', 'mpa', 'how', 'src') if k in g})
 json.dump({'v': 1, 'built': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'), 'source': 'Names and bay positions: USGS Geographic Names. Fish lists and the list itself: approved by the owner, Dec 9, 2026. Kelp is placed by the app from its satellite kelp map.', 'grounds': G, 'known': KNOWN},
           open('web/data/grounds.json', 'w'), ensure_ascii=False, separators=(',', ':'))
 print(len(G), 'grounds;', len(KNOWN), 'known grounds:', ', '.join(g['n'] for g in KNOWN))

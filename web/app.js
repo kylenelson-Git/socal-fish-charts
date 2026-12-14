@@ -9,6 +9,7 @@ const CFG = {
   planBait: true,                 // the Trip plan's one bait-stop line: live squid when this harbor's barge lists it, else mackerel structure on the run (Kyle, Dec 12). false = no line
   rankGrounds: true,              // the Trip plan's known grounds: the owner's order, moved by the day only for a clear reason (water under the fish's range, a rougher forecast, a moderate or strong break within 2 nm), said in words (Kyle, Dec 12). false = his order, as in v0.32.1
   planBreaks: true,               // the Trip plan's temperature breaks: every one the map draws counts, its strength said in °F a nm and a word; the strongest near a named bank shown, never above structure in range (Kyle, Dec 12). false = as in v0.32.1
+  planRules: true,                // the Trip plan rules of Dec 13 (spec: plans/requirements/trip-plan-rules.md): a sharp temperature or color break near a bank or high spot lifts most; current counts along the coast under 400 ft. false = v0.35.0's break and current scoring
   knownGrounds: true,             // the Trip plan's known grounds (spec: Trip plan: known grounds, and no month rules; data/grounds.json "known"). false = the plan without them
   homeScreen: true,               // Home, the first screen (spec: Home screen, Kyle Dec 12; home.js). false = the app as in v0.28: the map first, with the tab bar.
                                   // One exception: Home is in index.html so it paints first, so switching it off in a release also means adding
@@ -2713,7 +2714,9 @@ const FISH = {
   'Coho salmon': { t: [50, 57], pel: 1, rare: 1, closed: () => true, closedTxt: NO_KEEP['Coho salmon'] },
   'Opah': { off: 10, t: [60, 68], pel: 1, min: 600, rare: 1, rule: () => REG.opah },
   'Bluefin tuna': { rule: () => REG.bluefin, off: 8, t: [60], warm: 1, pel: 1, min: 600 },
-  'Yellowfin tuna': { rule: () => REG.yellowfin, off: 8, t: [68], warm: 1, pel: 1, min: 600 },
+  // Kyle, Dec 13 (trip-plan-rules.md D4 to D6): "typically at least 4 miles out", regular miles (3.48 nm); water 300 ft or deeper with no slack, a bank or high spot judged by
+  // the deepest water within 1 nm of its mark. Box Canyon is a rare, low-scored exception and three weather buoys are known grounds (data/grounds.json "known", how)
+  'Yellowfin tuna': { rule: () => REG.yellowfin, off: 4 * 1609.344 / 1852, t: [68], warm: 1, pel: 1, floor: 300 },
   'Skipjack': { off: 8, t: [68], warm: 1, pel: 1, min: 600, rule: () => REG.skipjack },   // v0.19.0: comes in with the yellowfin
   'Albacore': { rule: () => REG.albacore, off: 20, t: [61], warm: 1, pel: 1, min: 600 },
   'Dorado': { rule: () => REG.dorado, off: 5, t: [70], warm: 1, pel: 1, min: 300 },
@@ -2850,8 +2853,13 @@ async function loadGrounds() { if (GROUNDS) return; try { const g = await fetch(
 // (data/grounds.json "known", written by pipeline/grounds.py from pipeline/known_grounds.json). Each is a centre and a radius, never a mark, and is
 // offered only for its own harbor and fish. CFG.knownGrounds = false leaves them out.
 let KNOWN = [];
-const knownSpots = x => !CFG.knownGrounds || !x.port ? [] : KNOWN.filter(g => g && g.for && Array.isArray(g.for[x.port]) && g.for[x.port].includes(x.name) && ['confirmed', 'sure', 'likely'].includes(g.conf) && isFinite(g.lat) && isFinite(g.lon)).map((g, i) =>   // one marked "needs Kyle" is simply not offered
+const kgFor = (g, x) => g && g.for && Array.isArray(g.for[x.port]) && g.for[x.port].includes(x.name) && ['confirmed', 'sure', 'likely'].includes(g.conf) && isFinite(g.lat) && isFinite(g.lon);
+const knownSpots = x => !CFG.knownGrounds || !x.port ? [] : KNOWN.filter(g => kgFor(g, x) && !(g.how && g.how[x.name])).map((g, i) =>   // one marked "needs Kyle" is simply not offered
   ({ n: g.n, lat: +g.lat, lon: +g.lon, txt: `${g.n} known ground`, kg: g, ko: i, spot: { n: g.n, s: g.n, note: `A known ${x.name.toLowerCase()} ground: a general area about ${+(2 * (g.r || .5)).toFixed(1)} nm across, not a mark.` } }));
+// Kyle, Dec 13 (7:02 to 7:05 PM): a ground can be known for a fish without leading by right. how = "bonus": an ordinary place that must pass the fish's own rules,
+// with a lift (the three weather buoys for yellowfin); how = "rare": a rare exception, offered past the fish's depth and distance rules only in its water, scored low (Box Canyon)
+const knownExtra = x => !CFG.knownGrounds || !x.port ? [] : KNOWN.filter(g => kgFor(g, x) && g.how && (g.how[x.name] === 'bonus' || g.how[x.name] === 'rare')).map(g =>
+  ({ n: g.n, lat: +g.lat, lon: +g.lon, txt: `${g.n} known ground`, [g.how[x.name] === 'rare' ? 'kx' : 'kb']: g, spot: { n: g.n, s: g.n, note: `A known ${x.name.toLowerCase()} ground: a general area about ${+(2 * (g.r || .5)).toFixed(1)} nm across, not a mark.` } }));
 const ringLL = (r, la, lo) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xa, ya] = r[i], [xb, yb] = r[j]; if ((ya > la) !== (yb > la) && lo < (xb - xa) * (la - ya) / (yb - ya) + xa) c = !c; } return c; };
 const onLand = (la, lo) => !!(D && D.land && (ringLL(D.land, la, lo) || (D.rings || []).some(r => ringLL(r, la, lo))));   // the chart's mainland and islands ([lon, lat] rings)
 // v0.22.0 (review, Dec 10): a kelp bed goes on the kelp itself, read from the satellite kelp tiles' 20 m pixels: the most persistent kelp in the bed's box
@@ -2899,8 +2907,10 @@ const planGround = (F, s) => !!(s.kg || s.brk || s.mine || !F.hab || F.hab.test(
 // the steepest change within 1 nm either side of the line, in °F a nm. On the pinned maps (Dec 4-9 sharp and Dec 11 blend, 2026: 13,307 points on the drawn
 // lines) that reads 0.22 at the 10th percentile, 0.29 at the median and 0.45 at the 90th. So: weak from the floor to the median (under 0.30), moderate to the
 // steepest tenth, strong from 0.45, about twice the floor.
-const BRK_FLOOR = .22, BRK_MOD = .30, BRK_STRONG = .45;
-const brkWord = g => g >= BRK_STRONG ? 'strong' : g >= BRK_MOD ? 'moderate' : 'weak';
+// Kyle, Dec 13, 10:25 PM (trip-plan-rules.md D6): moderate from 0.33°F a nm (0.1°C a km, the fisheries front cut-off), sharp from 0.5 (about the top 3% of open
+// water on the app's chart); the word shown is "sharp". Under 0.33 a drawn line is a weak break.
+const BRK_FLOOR = .22, BRK_MOD = .33, BRK_STRONG = .5;
+const brkWord = g => g >= BRK_STRONG ? 'sharp' : g >= BRK_MOD ? 'moderate' : 'weak';
 const brkF = g => g >= BRK_STRONG ? 1 : g >= BRK_MOD ? .75 : .5;   // how much a break near a place adds
 const BANK_NM = 3;   // "near a named bank": within 3 nm of a public named bank or a known ground (artificial reefs and bay spots aren't banks)
 const KG_BRK_NM = 2, KG_WX_KN = 8, KG_WX_FT = 2;   // known grounds: a moderate or strong break within 2 nm moves one up; a forecast 8 kn windier (top of the range) or seas 2 ft higher than the calmest of the others moves one down (Kyle, Dec 13: was 5 kn or 1 ft)
@@ -2925,33 +2935,69 @@ function breakNear(ll, x) {   // the nearest break: { d: nm, g: °F a nm (CFG.pl
   const bd = breakNm(ll, x.brk), dir = COMPASS[Math.round(bearing(ll, L.latLng(best.line[best.i][1], best.line[best.i][0])) / 22.5) % 16];
   if (!CFG.planBreaks) return { d: bd, f: 1, g: null, dir };
   const st = breakStrength(x.tmap || x.temp, best.line, best.i), g = st ? st.g : BRK_FLOOR;   // a line the map drew is a break even where the map runs out beside it
-  return { d: bd, g, f: brkF(g), dir };
+  return { d: bd, g, f: brkF(g), dir, a: st ? st.a : null, b: st ? st.b : null };
 }
+// The Trip plan rules of Dec 13, 2026 (Kyle; plans/requirements/trip-plan-rules.md; CFG.planRules). R1: "sharp temp brakes or temp lines and chlorophyll
+// lines/breaks near a bank or high spot is always best bet" (3:13 PM). R2: "Current plays a bigger role when fishing the coast line with water shallower
+// than 400ft, doesnt matter as much when offshore" (3:15 PM). R3: yellowfin 4 regular miles out and 300 ft (FISH). R4: counts against water, pelagics and
+// white seabass only (1:09 PM).
+const BANK_RE = /\bbanks?\b|high spot|ridge|knoll|canyon|escarpment|\besc\.|seamount|fathom|\bthe \d{2,3}\b/i;   // a bank or high spot, by its name or notes (criterion 3)
+const FLOOR_RE = /\bbanks?\b|high spot|ridge|knoll|seamount|fathom|\bthe \d{2,3}\b/i;   // a top that rises out of deep water: judged for the yellowfin floor by the water around it
+const bankF = d => d == null || d >= 3 ? 0 : d <= 1 ? 1 : (3 - d) / 2;   // D6: full credit within 1 nm of the bank, none by 3 nm
+const BRK_ON_BANK = 2.5, BRK_OFF_BANK = .5, KNOWN_YF = 1, RARE_F = .25;
+const LIFT_SAY = .3;   // a lift this big or more is said first   // a sharp break on a bank adds 2.5 (good water alone, up to 2); away from a bank half of v0.35's lift
+const tierF = g => g >= BRK_STRONG ? 1 : g >= BRK_MOD ? .6 : .25;
+const CBRK_MOD = Math.log10(4 / 3), CBRK_SHARP = Math.log10(1.5), CLEAR_MG = .25;   // color: a 1.33x change a nm (the pipeline's line), sharp at 1.5x; clear side 0.25 mg/m³ or under
+const cbrkOf = (a, b) => { if (a == null || b == null || !(a > 0 && b > 0)) return null; const lo = Math.min(a, b), hi = Math.max(a, b); if (lo > CLEAR_MG) return null;   // green to greener is not a pelagic break
+  const g = Math.max(CBRK_MOD, Math.log10(hi / lo) / 2); return { g, lo, hi, w: g >= CBRK_SHARP - 1e-9 ? 'sharp' : 'moderate' }; };   // the water 1 nm either side; a line the pipeline drew is at least moderate
+const chlWord = c => c < .15 ? 'clear blue' : c < .3 ? 'blue-green' : c < 1 ? 'green' : 'off-color green';
+function cbrkNear(ll, x) {   // the nearest color break (data/app.json chl.cbrk, pipeline/big_chl.py): { d: nm, g, lo, hi, w }, or null (none, or no reading beside it, or green on both sides)
+  if (!x.cbrk || !x.cbrk.length || !x.chl) return null; const k = Math.cos(ll.lat * Math.PI / 180); let best = null;
+  for (const line of x.cbrk) for (let i = 0; i < line.length; i++) { const d = Math.hypot((line[i][0] - ll.lng) * k, line[i][1] - ll.lat) * 60; if (!best || d < best.d) best = { d, line, i }; }
+  const p = best.line[best.i], q = best.line[Math.min(best.line.length - 1, best.i + 1)], o = best.line[Math.max(0, best.i - 1)], kp = Math.cos(p[1] * Math.PI / 180);
+  let tx = (q[0] - o[0]) * kp, ty = q[1] - o[1]; const l = Math.hypot(tx, ty); if (!l) return null; tx /= l; ty /= l;
+  const c = cbrkOf(x.chl(p[1] + tx / 60, p[0] - ty / 60 / kp), x.chl(p[1] - tx / 60, p[0] + ty / 60 / kp)); return c ? { ...c, d: breakNm(ll, x.cbrk) } : null;
+}
+const CUR_W = .6, CUR_FULL = .6, CUR_OFF = .25, CUR_FT = 400, COAST_NM = 5;   // along the coast: under 400 ft and within 5 nm of the mainland; offshore a quarter
+const curCoast = (ft, main) => ft != null && ft < CUR_FT && main != null && main <= COAST_NM;
+const curLift = (kn, ft, main) => kn == null || kn < .1 ? 0 : CUR_W * Math.min(1, kn / CUR_FULL) * (curCoast(ft, main) ? 1 : CUR_OFF);   // slack adds nothing; faster adds more, to a cap
+function floorFt(c) {   // the depth a fish's floor is judged by: a bank or high spot by the deepest water within 1 nm of its mark (D6), anything else by its own depth
+  const ft = planDepthFt(c); if (!depth || !FLOOR_RE.test(c.txt || c.n || '')) return ft;
+  let deep = ft; const k = Math.cos(c.lat * Math.PI / 180);
+  for (const r of [.25, .5, .75, 1]) for (let b = 0; b < 360; b += 30) { const d = depth(c.lat + r * Math.cos(b * Math.PI / 180) / 60, c.lon + r * Math.sin(b * Math.PI / 180) / 60 / k); if (d != null && (deep == null || d * 3.28084 > deep)) deep = d * 3.28084; }
+  return deep;
+}
+// R4 (Kyle, 1:09 PM Dec 13: "Only care when there are pelagics or seabass in the count really"): anything that sets the boats' counts beside the water
+// counts only these, the Pelagic group (plans/v036-requirement.md) and white seabass
+const PLAN_COUNT_FISH = new Set(['Yellowtail', 'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Skipjack', 'Bonito', 'Dorado', 'Wahoo', 'Striped marlin', 'Swordfish', 'Opah', 'Thresher shark', 'Mako shark', 'Chinook salmon', 'Coho salmon', 'White seabass']);
 const and2 = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
 function planSpots(x) {   // spots, marks and charted structure within range, scored for this fish
   const F = x.F, out = [];
   const known = [...visibleSpots().map(sp => ({ n: sp.n, lat: sp.lat, lon: sp.lon, dep: sp.dep, txt: `${sp.n} ${sp.note || ''}`, art: /artificial reef/i.test(sp.n) || /reef coordinates/i.test(sp.src || ''), spot: sp })),
     ...marks.map(m => ({ n: m.name || 'Mark', lat: m.lat, lon: m.lon, txt: `${m.name || ''} ${(TYPES[m.type] || TYPES.pin)[1]}`, mine: true, spot: { n: m.name || 'Mark', s: m.name || 'Mark' } }))];
-  const list = known.concat(groundSpots(x.name), knownSpots(x), planCharted(known));
+  const list = known.concat(groundSpots(x.name), knownSpots(x), knownExtra(x), planCharted(known)), rules = !!CFG.planRules;
   for (const c of list) {
     if (x.bay && !planInBay(c)) continue;   // v0.21.0: "Stay in the bay": this harbor's own bay only
     const ll = L.latLng(c.lat, c.lon), nm = nmBetween(x.harbor, ll); if (nm > x.range) continue;
     if (!c.mine && !sameBay(x.harbor, c)) continue;   // v0.20.0: a place inside a bay is offered only from a harbor in that bay. From another one the straight-line run crosses land
     const mp = MPAS ? mpaAt(ll) : null;
     if (mp && !(c.kg && !mp.noTake && c.kg.mpa === mp.name)) continue;   // no-fishing reserves. A known ground stays only in a limited-take area its own entry names, never in a no-take one
-    if (c.kg && F.closed && F.closed(x.day)) continue;   // nor is one offered for a fish the law has closed that day
+    if ((c.kg || c.kx) && F.closed && F.closed(x.day)) continue;   // nor is one offered for a fish the law has closed that day
     const ft = planDepthFt(c), legal = F.legalMin ? F.legalMin(x.day) : 0;   // a depth rule in force that day is a hard line: no slack, and no spots of unknown depth
     if (legal && (ft == null || ft < legal)) continue;
-    if (!c.kg && ((F.min && ft != null && ft < F.min * .8) || (F.max && ft != null && ft > F.max * 1.5))) continue;   // the table's depths are rules of thumb: a known ground is the owner's word, and beats them (yellowtail and white seabass in 250 ft, Dec 12, 2026)
-    if (!c.kg && !fishHere(F, ll, c.txt, x.log.some(e => nmBetween(L.latLng(e.lat, e.lon), ll) < 1))) continue;   // v0.18.4: this fish's distance from land, and bay fish in bays
-    const t = x.temp ? x.temp(c.lat, c.lon) : null, why = []; let sc = 0;
+    if (!c.kg && !c.kx && ((F.min && ft != null && ft < F.min * .8) || (F.max && ft != null && ft > F.max * 1.5))) continue;
+    if (!c.kg && !c.kx && F.floor) { const fft = floorFt(c); if (fft != null && fft < F.floor) continue; }   // Kyle, Dec 13: a floor with no slack (yellowfin 300 ft); a bank by the water around it   // the table's depths are rules of thumb: a known ground is the owner's word, and beats them (yellowtail and white seabass in 250 ft, Dec 12, 2026)
+    if (!c.kg && !c.kx && !fishHere(F, ll, c.txt, x.log.some(e => nmBetween(L.latLng(e.lat, e.lon), ll) < 1))) continue;   // v0.18.4: this fish's distance from land, and bay fish in bays
+    const t = x.temp ? x.temp(c.lat, c.lon) : null, why = [], lifts = [], lf = {}; let sc = 0;   // lifts: [how much, its words], the biggest said first (rules)
+    if (c.kx && (t == null || !x.rng || t < x.rng[0])) continue;   // a rare exception only in the fish's own water (yellowfin at Box Canyon: 68°F or warmer)
+    const bank = BANK_RE.test(c.txt || ''), bN = F.pel ? breakNear(ll, x) : null, cN = F.pel && rules ? cbrkNear(ll, x) : null;
     if (legal) why.push(`${Math.round(ft / 6)} fm: deeper than the ${Math.round(legal / 6)} fm rule`);
     if (F.t) {
       if (t == null) continue;
       const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0;
       // v0.18.4: warm-enough water alone isn't a sign that open-water fish are there; for offshore fish (tuna, swordfish, opah)
       // it counts in full only with a temperature break near the spot or their own catches near it
-      const roam = F.pel && (F.min || 0) >= 300, bdT = roam ? breakNear(ll, x) : null, backed = !roam || (bdT && bdT.d < 3) || x.log.some(e => nmBetween(L.latLng(e.lat, e.lon), ll) < 3);
+      const roam = F.pel && (F.min || F.floor || 0) >= 300, backed = !roam || (bN && bN.d < 3) || (cN && cN.d < 3) || x.log.some(e => nmBetween(L.latLng(e.lat, e.lon), ll) < 3);
       sc += (backed ? 2 : .8) * Math.max(0, 1 - off / 4);
       why.push(off < .05 ? `${t.toFixed(1)}°F, right in ${x.mine ? 'your' : 'its'} range` : `${t.toFixed(1)}°F, ${off.toFixed(1)}° ${t < r[0] ? 'cooler' : 'warmer'} than ${x.mine ? 'you usually catch them' : 'ideal'}`);
     } else sc += (F.min || 0) >= 900 ? .8 : 1.6;   // v0.18.4: fish that live on the spot all year (rockfish, sheephead) are a surer bet than 1 point said; deep roamers (swordfish) aren't
@@ -2959,9 +3005,22 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     if (c.kg) sc += .8;
     else if (artBk) why.push('an artificial reef: a backup, below real structure');
     else if (F.hab && F.hab.test(c.txt)) { sc += .8; why.push('the right kind of bottom'); }
-    if (F.pel) { const b = breakNear(ll, x), bd = b && b.d; if (bd != null && bd < 3) { const w = b.g != null ? `${brkWord(b.g)} ` : ''; sc += (3 - bd) / 3 * b.f; why.push(bd < .5 ? `right on a ${w}temperature break` : `${bd.toFixed(1)} nm from a ${w}temperature break`); } }   // v0.32.2: counted by the break's strength
+    if (F.pel && !rules) { const b = bN, bd = b && b.d; if (bd != null && bd < 3) { const w = b.g != null ? `${brkWord(b.g)} ` : ''; sc += (3 - bd) / 3 * b.f; why.push(bd < .5 ? `right on a ${w}temperature break` : `${bd.toFixed(1)} nm from a ${w}temperature break`); } }   // v0.32.2: counted by the break's strength
+    if (F.pel && rules) {   // R1: a break near a bank or high spot lifts most; the same break away from one, half of what it did. Temperature or color, the larger counts
+      const at = d => d < .5 ? 'across' : `${d.toFixed(1)} nm from`, cap = w => w[0].toUpperCase() + w.slice(1); let tl = null, cl = null;
+      if (bN && bN.d < 3) { const g = bN.g != null ? bN.g : BRK_FLOOR, w = brkWord(g), v = bank ? BRK_ON_BANK * tierF(g) * bankF(bN.d) : BRK_OFF_BANK * bN.f * (3 - bN.d) / 3;
+        const rg = bN.a != null && bN.b != null ? ` (${span(Math.min(bN.a, bN.b).toFixed(1), Math.max(bN.a, bN.b).toFixed(1))}°F)` : '';
+        tl = [v, bank && bankF(bN.d) > 0 ? `${cap(w)} temperature break${rg} ${at(bN.d)} ${c.n}` : bN.d < .5 ? `right on a ${w} temperature break` : `${bN.d.toFixed(1)} nm from a ${w} temperature break`]; lf.brk = +v.toFixed(4); }
+      if (cN && cN.d < 3) { const v = bank ? BRK_ON_BANK * (cN.w === 'sharp' ? 1 : .6) * bankF(cN.d) : BRK_OFF_BANK * (cN.w === 'sharp' ? 1 : .75) * (3 - cN.d) / 3;
+        cl = [v, bank && bankF(cN.d) > 0 ? `${cap(cN.w)} water color break ${at(cN.d)} ${c.n}: ${chlWord(cN.hi)} to ${chlWord(cN.lo)}` : `${cN.d.toFixed(1)} nm from a ${cN.w} water color break`]; lf.cbrk = +v.toFixed(4); }
+      const top = tl && cl ? (cl[0] > tl[0] ? cl : tl) : tl || cl; if (top) { sc += top[0]; lifts.push(top); }
+    }
+    if (c.kb) { sc += KNOWN_YF; lifts.push([KNOWN_YF, `a known ${x.name.toLowerCase()} ground: a general area about ${+(2 * (c.kb.r || .5)).toFixed(1)} nm across`]); lf.known = KNOWN_YF; }   // Kyle, Dec 13: adds to the score
     const fcd = planCurT ? fcAt(c.lat, c.lon, planCurT) : null; if (fcd) planCurUsed = fcd;   // a later day: the current forecast for that morning, where the radar reaches
-    const cd = C ? curDesc(fcd || curAt(c.lat, c.lon, 'now')) : null;
+    const fz = planFix && planFix.curAt ? planFix.curAt.find(z => nmBetween(L.latLng(z[0], z[1]), ll) <= z[2]) : null;   // tests pin the current by place
+    const cd = planFix && planFix.noCur ? null : fz ? curDesc(fz[3]) : C ? curDesc(fcd || curAt(c.lat, c.lon, 'now')) : null;
+    if (rules && cd) { const dm = landDist(ll), main = dm ? dm.main : null, v = curLift(cd.kn, ft, main); lf.cur = +v.toFixed(4); lf.ft = ft == null ? null : Math.round(ft); lf.main = main == null ? null : +main.toFixed(2);   // R2
+      if (v > 0) { sc += v; lifts.push([v, curCoast(ft, main) ? `Current ${cd.kn.toFixed(1)} kn ${cd.word.toLowerCase()}: moving water helps along the coast` : `Current ${cd.kn.toFixed(1)} kn: counted lightly this far out`]); } }
     if (cd && x.pat && x.pat.cur.length && curSimple(cd.word) === x.pat.cur[0][0]) { sc += .5; why.push(`${curShort(cd)}: how you catch them`); }
     const near = x.log.filter(e => nmBetween(L.latLng(e.lat, e.lon), ll) < 1).reduce((n, e) => n + (e.count || 1), 0);
     if (near) { sc += Math.min(1, near * .25); why.push(`you’ve logged ${near} here`); }
@@ -2969,11 +3028,13 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     if (c.ground) { sc += c.ground.k === 'sand' ? .6 : .3; if (c.ground.k === 'kelp') why.push(c.kelpPx === false ? 'kelp seen in this square by satellite this season' : 'kelp seen there by satellite this season'); }   // a named ground the owner approved outranks a bare chart symbol
     if (!F.pel && nm > 15) sc *= Math.max(.3, 1 - (nm - 15) / 40);   // v0.22.0 (review): bottom fish aren't worth a long run when there's ground closer in
     if (c.chart) { sc -= .15; why.push('on NOAA’s chart'); }   // a named spot or one of their own marks wins a tie
+    if (rules && lifts.length) { lifts.sort((a, b) => b[0] - a[0]); why.unshift(...lifts.filter(l => l[0] >= LIFT_SAY).map(l => l[1])); why.push(...lifts.filter(l => l[0] < LIFT_SAY).map(l => l[1])); }   // the first reason names the rule that lifted the place most; a small lift (a 0.1 kn drift) is said last, so the place's own reasons stay in the three shown
+    if (c.kx) { sc *= RARE_F; why.unshift(`${c.n}: closer in than ${x.name.replace(/ tuna$/, '').toLowerCase()} usually are, but a known exception`); }   // Kyle, Dec 13: "very rare", scored low
     if (c.kg) { if (mp) why.unshift(`inside ${mp.name} (${mp.rule})`); why.unshift(`a known ${x.name.toLowerCase()} ground`); }   // first, so the three reasons shown always carry them
     if (inMexico(ll)) why.unshift('🇲🇽 Mexican waters: license and boat permit needed');   // first: the list shows three reasons, and this one must never be cut
     const tier = c.kg && (!F.t || t >= x.rng[0]) ? 0 : artBk ? 2 : 1;   // a known ground in water at or above the fish's lower bound ranks first; a backup ranks last
     if (c.kg && tier === 1 && CFG.rankGrounds && F.t && t != null) why.splice(why.indexOf(`a known ${x.name.toLowerCase()} ground`) + (mp ? 2 : 1), 0, `moved down: ${t.toFixed(1)}°F, below the ${+x.rng[0].toFixed(1)}°F low end of its range`);   // v0.32.2: says why it is below the other grounds
-    out.push({ ...c, ll, nm, t, cd, sc: sc - nm / x.range * .4, why, tier, bk: tier === 2 });
+    out.push({ ...c, ll, nm, t, cd, sc: sc - nm / x.range * .4, why, tier, bk: tier === 2, lf: rules ? { ...lf, bank } : null });
   }
   if (F.pel && x.brk && x.temp && !x.bay) {   // open-water fish: the best stretch of temperature break within range is a spot of its own
     // v0.32.2 (Kyle, Dec 12: "Strongest near a named bank"; CFG.planBreaks; revised Dec 13): of the breaks in range, in this fish's water, the one shown is the
@@ -2986,7 +3047,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
     for (const line of x.brk) for (let i = 0; i < line.length; i += 2) {
       const ll = L.latLng(line[i][1], line[i][0]), nm = nmBetween(x.harbor, ll); if (nm > x.range || (MPAS && mpaAt(ll))) continue;
       const bft = planDepthFt({ lat: ll.lat, lon: ll.lng });   // v0.18.4: a break counts only in this fish's water: tuna past the shelf, not on it
-      if (F.min && (bft == null || bft < F.min * .8)) continue; if (F.max && bft != null && bft > F.max * 1.5) continue;
+      if (F.min && (bft == null || bft < F.min * .8)) continue; if (F.max && bft != null && bft > F.max * 1.5) continue; if (F.floor && (bft == null || bft < F.floor)) continue;
       if (!fishHere(F, ll, '', false)) continue;
       const t = x.temp(ll.lat, ll.lng); if (t == null) continue;
       const r = x.rng, off = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0;
@@ -3005,7 +3066,7 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
       const why = rank ? [`${best.g.toFixed(2)}°F a nm at its sharpest: a ${brkWord(best.g)} break`, ...(best.bank ? [`${best.bank.d.toFixed(1)} nm from ${best.bank.n}`] : []), `${span(lo.toFixed(1), hi.toFixed(1))}°F across it in 2 nm`]
         : [`${span(lo.toFixed(1), hi.toFixed(1))}°F across it`];
       out.push({ n: `Temperature break ${where}`, lat: best.ll.lat, lon: best.ll.lng, ll: best.ll, nm: best.nm, t: best.t, sc: best.sc + .3, brk: true, tier: F.struct ? 2 : 1, bk: !!F.struct, str: rank ? +best.g.toFixed(2) : null, bank: best.bank ? best.bank.n : null,
-        why: [...why, ...(F.struct ? ['open water with no structure: a backup'] : []), gps(best.ll)], spot: { n: 'Temperature break', s: 'Break', note: `${span(lo.toFixed(1), hi.toFixed(1))}°F across the break` } });
+        why: [...why, ...(CFG.planRules && !best.bank ? ['not near a bank'] : []), ...(F.struct ? ['open water with no structure: a backup'] : []), gps(best.ll)], spot: { n: 'Temperature break', s: 'Break', note: `${span(lo.toFixed(1), hi.toFixed(1))}°F across the break` } });
     }
   }
   if (CFG.rankGrounds) {   // v0.32.2 (Kyle, Dec 12, as read on Dec 13): his order is the starting order; the day moves a ground only for a clear reason, said in words
@@ -3210,12 +3271,16 @@ async function makePlan() {
   const st = nearestTide(port.lat, port.lon); let ev = [];
   try { ev = await tideEvents(st.id, +day); } catch (e) { /* no tide table saved yet */ }
   const harbor = L.latLng(port.lat, port.lon), tNow = planFix && planFix.t != null ? (la, lo) => { const o = (planFix.tAt || []).find(z => nmBetween(L.latLng(z[0], z[1]), L.latLng(la, lo)) <= z[2]); return o ? o[3] : planFix.t; } : (NOWD && NOWD.temp) || temp, brk = (NOWD && NOWD.brk) || D.brk;
+  // water color for the rules (mg/m³ or null): tests pin it (chl everywhere, chlAt by place, noChl for none); the color-break lines are the pipeline's (data/app.json chl.cbrk)
+  const chlAt = (la, lo) => { if (planFix) { if (planFix.noChl) return null; const z = (planFix.chlAt || []).find(q => nmBetween(L.latLng(q[0], q[1]), L.latLng(la, lo)) <= q[2]); if (z) return z[3]; if (planFix.chl != null) return planFix.chl; }
+    const v = chlNow ? chlNow(la, lo) : null; return v == null ? null : 10 ** v; };
+  const cbrk = planFix && planFix.cbrk ? planFix.cbrk : (D.chl && Array.isArray(D.chl.cbrk) ? D.chl.cbrk : []);
   const bite = bayOnly ? { why: 'bay' } : biteFor(port, range); let biteWhy = bite.why || '';
   const cntOf = n => { const x = bite.why ? null : bite.list.find(y => y.n === n); return x ? x.kept + x.rel : 0; };   // how many of a fish the boats' counts show (kept and released)
   // rng: the water the fish is scored against. A warm fish (FISH.warm) has a lower bound only: nothing is marked down for warm water
   const wxAt = c => { const fx = planFix && planFix.wx ? (planFix.wx[c.n] || planFix.wx['*'] || null) : undefined; return fx !== undefined ? fx : spotWx(L.latLng(c.lat, c.lon), from, sun.set); };   // the forecast at a place (tests pin it by name)
   const ctxFor = name => { const F = FISH[name], log = catches.filter(e => !e.obs && e.species === name), pat = log.length >= 3 ? patterns(log) : null, r0 = F.t ? (pat && pat.sst ? [pat.sst[0] - .5, pat.sst[2] + .5] : F.t) : null;
-    return { F, name, log, pat, cnt: cntOf(name), port: port.n, bay: bayOnly, mine: !!(pat && pat.sst), rng: r0 ? (F.warm ? [r0[0], Infinity] : r0) : null, harbor, range, temp: tNow, tmap: (NOWD && NOWD.temp) || temp, brk, day, wxAt }; };
+    return { F, name, log, pat, cnt: cntOf(name), port: port.n, bay: bayOnly, mine: !!(pat && pat.sst), rng: r0 ? (F.warm ? [r0[0], Infinity] : r0) : null, harbor, range, temp: tNow, tmap: (NOWD && NOWD.temp) || temp, brk, chl: chlAt, cbrk, day, wxAt }; };
   const top = c => planSpots(c).find(q => !q.bk) || null;   // a fish's best place; a backup (an artificial reef or a bare break, for yellowtail) is never it
   let pick = fishSel, alts = [], withFish = '';   // the boats fish the open coast: their counts say nothing about the bay
   const caught = n => !bite.why && bite.list.some(x => x.n === n && x.kept + x.rel > 0), shut = n => !!(FISH[n] && FISH[n].closed && FISH[n].closed(day));
@@ -3278,9 +3343,11 @@ async function makePlan() {
     sp.inBay = planInBay(sp); sp.overLand = sp.inBay;   // v0.22.0 (review): the run to a bay place follows the channel, not the straight line
     if (sp.wx && sp.inBay) sp.wx = { ...sp.wx, seas: null, per: null, bay: true, rough: sp.wx.hi >= 20 }; }   // v0.20.0: the wind map's seas are the open ocean's
   const backups = planBackups(ctx, all, spots[0], ctxFor), advs = planAdvisories(sun, spots, bayOnly);
+  const miss = !CFG.planRules || !spots.length ? [] : [...(ctx.F.pel && spots.every(q => chlAt(q.lat, q.lon) == null) ? ['No water-color reading today (clouds or no satellite look); ranked on temperature only.'] : []),
+    ...(spots.every(q => !q.cd) ? ['No current reading here today; ranked without it.'] : [])];   // a rule that couldn't be checked is said, never guessed
   wx = planVerdict(wx, spots[0], advs, !!S.planSmall);   // v0.22.0: one flag line
   const baitLine = CFG.planBait ? planBaitLine(port, harbor, spots[0], ctx.name, ahead, day) : null;
-  renderPlan({ baitLine, all, port, day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, sun.dawn, sun.dusk, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
+  renderPlan({ miss, baitLine, all, port, day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, sun.dawn, sun.dusk, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
 }
 // v0.32.2 (Kyle, Dec 12: "Bait stop line only to fish for mackerel or live squid if it's around"; CFG.planBait): one line, two cases, else none.
 // Live squid: only when this harbor's own barge lists it in Everingham Bros.' report (the day's or the next day's plan, a report under 3 days old).
@@ -3344,6 +3411,7 @@ function renderPlan(P) {
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
   h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '⚠️ ' : ''}Forecast there: ${span(Math.round(x.wx.lo), Math.round(x.wx.hi))} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : x.wx.bay ? ', inside the bay, out of the swell' : ''}</div>` : ''}</li>`).join('')}</ol>`
     : (bk => `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`)((P.all || []).filter(q => q.bk))));
+  for (const m of P.miss || []) h.push(`<p class="fine planmiss">${esc(m)}</p>`);
   if (pt) {
     const bits = []; if (pt.sst) bits.push(`${span(pt.sst[0].toFixed(0), pt.sst[2].toFixed(0))}°F water`); if (pt.cur.length) bits.push(`${pt.cur[0][0]} current`);
     if (pt.tide.length) bits.push(`${pt.tide[0][0]} tide`); if (pt.light.length) bits.push(`mostly ${pt.light[0][0]}`); if (pt.bait.length) bits.push(`best bait: ${pt.bait[0][0]}`);
@@ -7084,7 +7152,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { get PIPES() 
   get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
-  plan: { stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), chartAge: () => chartAgeH(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), all: (lastPlan.all || []).map(s => ({ n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null }])), charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
+  plan: { stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), chartAge: () => chartAgeH(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
   crew: { poll: () => crewPoll(true), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })), toast: (fresh, chat) => crewToast(fresh || [], chat || []) },
   num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
