@@ -9,7 +9,10 @@ its real colors in Day, Night and Bright sun (10:04 PM, "1. Yes": no Bright sun 
      in Night vision the frame's icons show no blue and green at most 0.42 x red;
   4. the map's pixels the same in Day, Night and Bright sun within 2 levels (Temps, Bottom, Water color); no dimming sheet, no filter;
   5. no emoji left in the visible frame and panels (Home, the map's bar, buttons, Temps bar and Layers, Settings, Groups, Log a catch);
-  6. the rod drawing on Log a catch and the empty Log book; the style menu and Settings say plainly what Night and Night vision do.
+  6. the rod drawing on Log a catch and the empty Log book; the style menu and Settings say plainly what Night and Night vision do;
+  7. the fish drawings blend in (Kyle, 12:41 AM Dec 14: "where I don't see white around it"): in every look no plate or light box behind
+     a drawing (the fish counts card, the labels on the map, Log a catch, the Trip plan picker), and on Night's dark panels a thin light
+     edge round each drawing's own outline instead (red in Night vision).
     python3 tools/run_gate.py --only test_icons.py"""
 import asyncio, base64, datetime, json, os, re, sys, urllib.request
 from playwright.async_api import async_playwright
@@ -201,6 +204,35 @@ async def main():
             check(f"{sd}: no_emoji_left_in_log_a_catch", not left, left[:12])
             await pg.screenshot(path=f"{OUT}/logform-{sd}.png")
             check(f"no_page_errors_groups_log_{sd}", not errs, errs); await ctx.close()
+
+        # ---- 7. the fish drawings: no plate, no light box; on dark panels a thin light edge round the drawing (red in Night vision)
+        FISHART = """(() => { const ch = c => (c.match(/[\\d.]+/g) || []).map(Number); const op = c => { const m = ch(c); return m.length < 4 || m[3] > .5; };
+          const lum = c => { const [r, g, b] = ch(c); return (.2126 * r + .7152 * g + .0722 * b) / 255; };
+          const under = el => { for (let e = el.parentElement; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (op(c) && c !== 'rgba(0, 0, 0, 0)') return c; } return 'rgb(255, 255, 255)'; };
+          return [...document.querySelectorAll('img.fishart')].filter(i => i.getClientRects().length && !i.closest('[hidden]')).map(i => { const cs = getComputedStyle(i), sh = (cs.filter.match(/drop-shadow\\((rgba?\\([^)]*\\))/) || [])[1] || '';
+            return { where: (i.closest('[id]') || {}).id, cls: i.className, bg: cs.backgroundColor, pad: cs.paddingLeft, under: under(i), dark: lum(under(i)) < .35, edge: sh, edgeLum: sh ? lum(sh) : null, edgeRgb: sh ? ch(sh).slice(0, 3) : null }; }); })()"""
+        for sd, st in LOOKS.items():
+            ctx, pg, errs = await page(st)
+            rows = []
+            await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(1500)
+            rows += await pg.evaluate(FISHART)   # the counts' labels on the map
+            await pg.evaluate("document.querySelector('.landicon .lm').dispatchEvent(new MouseEvent('click', { bubbles: true }))"); await pg.wait_for_timeout(1500)
+            rows += await pg.evaluate(FISHART)   # the landing's fish counts card
+            await pg.screenshot(path=f"{OUT}/counts-{sd}.png")
+            await pg.evaluate("document.querySelector('#landCard').hidden = true; sfcT.home.go('log')"); await pg.wait_for_timeout(900)
+            await pg.click('#hlog .hlogcta:visible'); await pg.wait_for_timeout(1200)
+            rows += await pg.evaluate(FISHART)   # Log a catch's species
+            bad = [r for r in rows if r["bg"] != "rgba(0, 0, 0, 0)" or r["pad"] not in ("0px", "")]
+            check(f"{sd}: fish_drawings_have_no_plate_or_box_behind_them", len(rows) >= 20 and not bad, bad[:6] or len(rows))
+            if sd == "night":
+                dark = [r for r in rows if r["dark"]]
+                check("night: on_dark_panels_each_fish_drawing_has_a_thin_light_edge", len(dark) >= 10 and all(r["edge"] and r["edgeLum"] > .75 for r in dark), [r for r in dark if not (r["edge"] and r["edgeLum"] > .75)][:6] or len(dark))
+            if sd == "nv":
+                check("nv: each_fish_drawings_edge_is_red_only", rows and all(r["edgeRgb"] and r["edgeRgb"][2] == 0 and r["edgeRgb"][1] <= .42 * r["edgeRgb"][0] + .5 for r in rows), [r for r in rows if not r["edgeRgb"]][:6])
+            if sd in ("day", "sun"):
+                light = [r for r in rows if not r["dark"] and r["edge"]]
+                check(f"{sd}: on_paper_the_drawings_have_no_edge", not light, light[:6])
+            check(f"no_page_errors_fish_{sd}", not errs, errs); await ctx.close()
 
         # ---- 4. the map's real colors: Day, Night and Bright sun the same pixels within 2 levels (the frame and the look's badges hidden)
         VIEWS = {"temps": {"mode": "temps", "ov": "temp", "cur": "now"}, "bottom": {"mode": "gray"}, "water_color": {"mode": "temps", "ov": "chl"}}
