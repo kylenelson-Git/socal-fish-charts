@@ -11,7 +11,7 @@
     'Bocaccio': 'bocaccio', 'Lingcod': 'lingcod', 'Sculpin': 'sculpin', 'Whitefish': 'ocean-whitefish', 'Triggerfish': 'triggerfish', 'Bonito': 'bonito',
     'Barracuda': 'barracuda', 'Black sea bass': 'black-sea-bass', 'Bonefish': 'bonefish', 'Striped bass': 'striped-bass', 'Bluefin tuna': 'bluefin-tuna',
     'Yellowfin tuna': 'yellowfin-tuna', 'Skipjack': 'skipjack', 'Albacore': 'albacore', 'Dorado': 'dorado', 'Striped marlin': 'striped-marlin', 'Swordfish': 'swordfish',
-    'Opah': 'opah', 'Wahoo': 'wahoo', 'Chinook salmon': 'chinook-salmon', 'Coho salmon': 'coho-salmon', 'Lobster': 'spiny-lobster',
+    'Opah': 'opah', 'Wahoo': 'wahoo', 'Chinook salmon': 'chinook-salmon', 'Coho salmon': 'coho-salmon', 'Lobster': 'spiny-lobster', 'Crab': 'crab',
     // bait and sharks
     'Sardine': 'sardine', 'Mackerel': 'mackerel', 'Squid': 'squid', 'Thresher shark': 'thresher-shark', 'Leopard shark': 'leopard-shark', 'Mako shark': 'mako-shark',
   };
@@ -19,14 +19,15 @@
   const ALIAS = { 'other rockfish': 'Rockfish', 'ocean whitefish': 'Whitefish', 'spiny lobster': 'Lobster', 'california spiny lobster': 'Lobster',
     'pacific mackerel': 'Mackerel', 'market squid': 'Squid', 'skipjack tuna': 'Skipjack', 'mahi mahi': 'Dorado', 'mahi': 'Dorado', 'giant sea bass': 'Black sea bass', 'vermilion': 'Vermilion rockfish' };
   // names the app shows (the counts, pipeline/landings.py) that have no drawing yet: the plain fish, on purpose
-  const PLAIN = ['Bullet tuna', 'Perch', 'Rock crab', 'Sargo', 'Spanish mackerel', 'Sanddab'];
+  const PLAIN = ['Bullet tuna', 'Perch', 'Sargo', 'Spanish mackerel', 'Sanddab'];
   const FALLBACK = 'fish/fish.svg';
   const key = n => String(n == null ? '' : n).trim().replace(/\s+/g, ' ').toLowerCase();
   const BY = new Map();
   for (const [n, s] of Object.entries(ART)) BY.set(key(n), [n, s]);
   for (const [a, n] of Object.entries(ALIAS)) BY.set(a, [n, ART[n]]);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  const find = name => BY.get(key(name)) || null;
+  // one crab drawing for every crab (Kyle, Dec 14): Rock crab, Dungeness crab, any count name whose last word is crab
+  const find = name => { const k = key(name); return BY.get(k) || (/(^| )crab$/.test(k) ? BY.get('crab') : null) || null; };
   const src = (name, side = 96) => { const f = find(name); return f ? `fish/${f[1]}-${side}.webp` : FALLBACK; };
   // an <img> for a fish; size: the CSS width it shows at (the browser picks the 96 or 360 px file for the screen)
   function img(name, size = 32, cls = '') {
