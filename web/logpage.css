@@ -83,7 +83,7 @@ body.hbarup #hlog { padding-bottom: calc(92px + var(--safe-b, 0px)); }
 #hlog .hlogacts.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #hlog .hlogacts.three .hlogbtn { padding: 0 6px; }
 #hlog .hlogbk { margin-top: 10px; }
-#hlog .hlogbk.due { background: var(--pg-accent); }
+#hlog .hlogbk.due { padding: 3px; background: var(--pg-accent); }   /* orange when a backup is due; the words say so too */
 #hlog .hlbklast { margin: 2px 0 6px !important; font: 700 22px/1.2 var(--pg-head) !important; letter-spacing: .02em; }
 #hlog .hlbkdue { font-weight: 700; }
 #hlog .hlio + .hlio { border-top: 1px solid var(--pg-line); }
