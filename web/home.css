@@ -641,6 +641,7 @@ html[data-sd]:not([data-sd="nv"]) .setbtn[aria-expanded=true] { color: var(--sd-
 .ic-tide { --icx: -webkit-image-set(url(icons/ui/tide-48.webp) 1x, url(icons/ui/tide-96.webp) 2x); }
 .ic-sun { --icx: -webkit-image-set(url(icons/ui/sun-48.webp) 1x, url(icons/ui/sun-96.webp) 2x); }
 .ic-camera { --icx: -webkit-image-set(url(icons/ui/camera-48.webp) 1x, url(icons/ui/camera-96.webp) 2x); }
+.ic-bait { --icx: -webkit-image-set(url(icons/ui/bait-48.webp) 1x, url(icons/ui/bait-96.webp) 2x); }
 .ic-rod { --icx: url(icons/ui/rod-400.webp); }
 /* Lucide line icons (lucide-static 1.91.0, ISC; licenses.html) for everything else */
 .ic-alert { --icx: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E"); }

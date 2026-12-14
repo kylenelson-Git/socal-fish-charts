@@ -98,11 +98,11 @@ async def run():
         reqs.clear(); await pg.evaluate(VIEW % (32.62, -117.42, 15)); await pg.wait_for_timeout(4000)
         far = await pg.evaluate("""() => { let n = 0, own = 0; for (const k in sfcT.depthL._tiles) { const c = sfcT.depthL._tiles[k].coords; n++; if (SFCDepth.usgsOf(c.z, c.x, c.y)) own++; } return { n, own }; }""")
         check("deep_water_uses_noaa", far["n"] > 0 and any("pixelType=S16" in u for u in reqs), (far, len(reqs)))
-        # ----- bait boat -----
+        # ----- bait boat (Dec 14: Kyle's printmaker bait boat, the ic-bait icon, in place of the drawn svg) -----
         await pg.evaluate(VIEW % (32.715, -117.23, 13)); await pg.wait_for_timeout(2500)
-        bait = await pg.evaluate("""() => ({ markers: document.querySelectorAll('.baiticon .bm svg').length, squid: [...document.querySelectorAll('.baiticon .bm')].some(e => e.textContent.includes('🦑')),
-          label: document.querySelector('#lBait').parentElement.innerHTML.includes('<svg'), labelSquid: document.querySelector('#lBait').parentElement.textContent.includes('🦑'),
-          box: document.querySelector('#baitBox h2') ? document.querySelector('#baitBox h2').innerHTML.includes('<svg') : null })""")
+        bait = await pg.evaluate("""() => ({ markers: document.querySelectorAll('.baiticon .bm .ic-bait').length, squid: [...document.querySelectorAll('.baiticon .bm')].some(e => e.textContent.includes('🦑')),
+          label: !!document.querySelector('#lBait').parentElement.querySelector('.ic-bait'), labelSquid: document.querySelector('#lBait').parentElement.textContent.includes('🦑'),
+          box: document.querySelector('#baitBox h2') ? !!document.querySelector('#baitBox h2 .ic-bait') : null })""")
         check("bait_boat_icon", bait["markers"] >= 1 and not bait["squid"] and bait["label"] and not bait["labelSquid"] and bait["box"] in (True, None), bait)
         await pg.screenshot(path="/tmp/v095_bait.png")
         # ----- currents below the surface -----
