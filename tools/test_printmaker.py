@@ -206,6 +206,7 @@ async def main():
                                    ("groups", "sfcT.home.go('groups')", "#sheet"), ("toast", "sfcT.toast ? sfcT.toast('A note', 4000) : null", "#toast")):
                 if name == "groups": await pg.evaluate("document.querySelector('#newsCard').hidden = true; document.querySelector('#setCard').hidden = true")
                 await pg.evaluate(how); await pg.wait_for_timeout(900)
+                if name == "settings" and await pg.evaluate("!!document.querySelector('#hset:not([hidden])')"): sel = "#hset .hsetcard"   # (Dec 14: Settings is a page of cards; CFG.pages.settings off: the card)
                 shown = await pg.evaluate(f"(e => !!e && !e.hidden && getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0)(document.querySelector('{sel}'))")
                 if name == "toast" and not shown:   # (no hook: a note the app shows by itself, Settings' Screen buttons say what they do)
                     await pg.evaluate("sfcT.home.go('settings')"); await pg.wait_for_timeout(500)

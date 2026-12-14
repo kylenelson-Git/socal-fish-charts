@@ -108,7 +108,7 @@ async def run():
         # ---------- settings ----------
         ctx, pg, errs = await phone(b, ua=IPHONE, grant=True); await ready(pg)
         await pg.screenshot(path="/tmp/v130_top.png", clip={"x": 0, "y": 0, "width": 390, "height": 120})
-        where = await pg.evaluate("({ gear: !!document.querySelector('#top #btnSet'), layers: ['#screenMode', '#lRed', '#lCvd', '#port'].filter(q => document.querySelector('#p-layers ' + q)), inSet: ['#screenMode', '#lRed', '#lCvd', '#port', '#setKn', '#setDash', '#setBackup', '#setRestore', '#setNews', '#setLoc'].filter(q => !document.querySelector('#setCard ' + q)), link: !!document.querySelector('#p-layers [data-set]') })")
+        where = await pg.evaluate("({ gear: !!document.querySelector('#top #btnSet'), layers: ['#screenMode', '#lRed', '#lCvd', '#port'].filter(q => document.querySelector('#p-layers ' + q)), inSet: ['#screenMode', '#lRed', '#lCvd', '#port', '#setKn', '#setDash', '#setBackup', '#setRestore', '#setNews', '#setLoc'].filter(q => !document.querySelector('#setCard ' + q + ', #hset ' + q)), link: !!document.querySelector('#p-layers [data-set]') })")
         check("settings_hold_the_non_map_items", where == {"gear": True, "layers": [], "inSet": [], "link": True}, where)
         box = await pg.evaluate("(() => { const r = document.querySelector('#btnSet').getBoundingClientRect(), s = document.querySelector('#stamp').getBoundingClientRect(); return { w: r.width, h: r.height, right: innerWidth - r.right, stampW: Math.round(s.width), over: s.right > r.left + 1 }; })()")
         check("gear_fits_the_top_bar", box["w"] >= 36 and box["h"] >= 36 and 4 <= box["right"] <= 20 and not box["over"] and box["stampW"] >= 110, box)

@@ -176,7 +176,7 @@ async def main():
             left = await pg.evaluate(EMOJI_LEFT, ["#sheet", EMOJI, ALLOW])
             check(f"{sd}: no_emoji_left_in_layers", not left, left[:12])
             await pg.evaluate("sfcT.home.go('settings')"); await pg.wait_for_timeout(900)
-            left = await pg.evaluate(EMOJI_LEFT, ["#setCard", EMOJI, ALLOW])
+            left = await pg.evaluate(EMOJI_LEFT, ["#setCard, #hset", EMOJI, ALLOW])   # (Dec 14: the card's parts are on the Settings page)
             check(f"{sd}: no_emoji_left_in_settings", not left, left[:12])
             red = await pg.evaluate("document.querySelector('label:has(#lRed)').textContent")
             check(f"{sd}: settings_says_red_at_night_keeps_the_maps_colors_without_dimming", "map" in red and "dim" not in red.lower(), red)
