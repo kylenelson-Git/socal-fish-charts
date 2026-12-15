@@ -128,6 +128,9 @@ def pack(a):
     return "i8:" + base64.b64encode(b.tobytes()).decode()
 
 
+DAY_MIN_HOURS, DAY_MIN_SPAN, DAY_MIN_CELLS = 12, 18.0, 4   # a day's drift: covered hours, hours first to last, cells
+
+
 def grid(name, d):
     lats, lons, times = np.sort(d.latitude.unique()), np.sort(d.longitude.unique()), np.sort(d.time.unique())
     dlat, dlon = float(np.diff(lats).mean()), float(np.diff(lons).mean())
@@ -175,6 +178,11 @@ def grid(name, d):
     first = hrs[np.argmax(gh, 0)]; last = hrs[nh - 1 - np.argmax(gh[::-1], 0)]
     wide = gh.any(0) & (last - first >= min(18.0, 0.75 * hrs[-1]))
     du[~wide] = np.nan; dv[~wide] = np.nan
+    # An absolute minimum too (review, Dec 15, 2026): the rules above are shares of what's there, so a single covered hour passed them all.
+    # A day's drift needs at least DAY_MIN_HOURS covered hours spanning at least DAY_MIN_SPAN hours, and at least DAY_MIN_CELLS cells that
+    # passed; short of that every cell is published missing (-128, as any cell without data), never a tide phase passed off as the drift.
+    if nh < DAY_MIN_HOURS or hrs[-1] < DAY_MIN_SPAN or int(np.isfinite(du).sum()) < DAY_MIN_CELLS:
+        du[:] = np.nan; dv[:] = np.nan
     stamp = lambda k: pd.Timestamp(times[k]).strftime("%Y-%m-%dT%H:%MZ")
     info = {"name": name, "lat0": round(float(lats[0]), 6), "lon0": round(float(lons[0]), 6), "dlat": round(dlat, 7), "dlon": round(dlon, 7),
             "nx": nx, "ny": ny, "nu": pack(nu), "nv": pack(nv), "du": pack(du), "dv": pack(dv),
