@@ -36,13 +36,15 @@ TOKENS = {
             "--sd-danger": "#B3121F", "--sd-danger-ink": "#FFFFFF", "--sd-badge": "#8A3416", "--sd-chart": "#26323A", "--sd-sel": "#0A0F12", "--sd-sel-ink": "#FFFFFF",
             "--sd-top": "#0A0F12", "--sd-edge": "2px", "--sd-radius": "8px", "--sd-shadow": "none"},
 }
-# Night vision's block, word for word as v0.34.0 shipped it: the printmaker look must not touch it
+# Night vision's block, word for word as v0.34.0 shipped it: the printmaker look must not touch it. One change since, the map layer only
+# (Kyle, Dec 15, verbatim: "A. Map keeps its real colors, just dimmer. Rest of the screen stays red. Make all text easy to read at night."):
+# Home's map card takes Night's land, no-data and wash with the data's real colors (no --sd-pic-cold/--sd-pic-warm red ramp), dimmed by home.css.
 NV_V034 = """--sd-page: #000000; --sd-panel: #0A0200; --sd-raised: #120400; --sd-line: #4A1400; --sd-rule: #2E0C00; --sd-bar: #000000; --sd-band: #000000;
   --sd-ink: #FF2A00; --sd-ink2: #FA2400; --sd-ink3: #F52000; --sd-accent: #E05A00; --sd-accent-ink: #000000; --sd-text-accent: #E05A00; --sd-num: #E05A00;
   --sd-good: #E05A00; --sd-warn: #E05A00; --sd-warn-ink: #000000; --sd-danger: #FF2A00; --sd-danger-ink: #000000; --sd-danger-text: #FF2A00; --sd-focus: #E05A00;
   --sd-badge: #E05A00; --sd-badge-ink: #000000; --sd-pill: #120400; --sd-pill-ink: #FF2A00; --sd-pill-edge: inset 0 0 0 1.5px #4A1400; --sd-unchecked: #120400; --sd-scale-ring: #4A1400;
   --sd-accent-soft: #E05A00; --sd-accent-pale: #E05A00; --sd-warn-bg: #140400; --sd-link: #E05A00; --sd-chart: #7A2200;
-  --sd-pic-land: #000000; --sd-pic-coast: #4A1400; --sd-pic-nodata: #140400; --sd-pic-dot: #E05A00; --sd-pic-ring: #FF2A00; --sd-pic-cold: #2A0000; --sd-pic-warm: #B43200;
+  --sd-pic-land: #1D2B34; --sd-pic-coast: none; --sd-pic-nodata: #16222A; --sd-pic-dot: #E05A00; --sd-pic-ring: #FF2A00; --sd-pic-wash: #E8E1D3;
   --sd-edge: 1px; --sd-shadow: none;"""
 # what must not be left anywhere in the three looks' chrome: v0.34.0's navy, blue, pink and orange
 OLD = {"rgb(11, 34, 57)": "navy", "rgb(18, 49, 79)": "navy2", "rgb(54, 89, 125)": "navy edge", "rgb(15, 29, 46)": "night navy", "rgb(29, 111, 224)": "blue", "rgb(23, 63, 120)": "night blue",

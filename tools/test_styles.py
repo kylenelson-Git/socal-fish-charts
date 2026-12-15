@@ -70,6 +70,7 @@ NVCOLORS = """(sel => { const ch = c => (c.match(/[\\d.]+/g) || []).map(Number);
   for (const root of document.querySelectorAll(sel)) for (const el of [root, ...root.querySelectorAll('*')]) {
     const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || el.closest('[hidden]') || !el.getClientRects().length) continue;
     if (el.closest('.hcbody, #p-trip > :not(#hpgYour)')) continue;   // the old boxes: drawn through the Night vision filter (the pixels are checked)
+    if (el.matches('#picScale .hsbar')) continue;   // Home's map card's scale: the map's real colors, dimmed (Kyle, Dec 15: "A. Map keeps its real colors, just dimmer")
     const text = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
     if (text) test(el, 'color', cs.color);
     test(el, 'background', cs.backgroundColor + ' ' + cs.backgroundImage); if (parseFloat(cs.borderTopWidth) > 0) test(el, 'border', cs.borderTopColor);
@@ -385,13 +386,17 @@ async def main():
         async def pixels(name):
             png = await pg.screenshot(path=f"{OUT}/nvpix-{name}.png"); import base64
             return await pg.evaluate(NVPIX, base64.b64encode(png).decode())
-        bad = await pg.evaluate(NVCOLORS, '#home, #hbar'); px = await pixels("home")
-        cv = await pg.evaluate(CANVAS)
+        bad = await pg.evaluate(NVCOLORS, '#home, #hbar')
+        # (Kyle, Dec 15: "A. Map keeps its real colors, just dimmer. Rest of the screen stays red": the map card's picture and its scale are the map; the chips on it stay red)
+        HOMEZ = """(() => { const b = (e, k = 0) => (r => [r.left + k, r.top + k, r.right - k, r.bottom - k])(e.getBoundingClientRect()), p = document.querySelector('#homePic');
+          return { map: b(p), frames: [...document.querySelectorAll('#warnChip, #ageChip, #picScale')].filter(e => !e.hidden).map(e => b(e, 2)), scale: [b(document.querySelector('#picScale .hsbar'), -1)], w: innerWidth }; })()"""
+        z = await pg.evaluate(HOMEZ); px = await pg.evaluate(NVPIXMAP, [b64(await pg.screenshot(path=f"{OUT}/nvpix-home.png")), z])
+        cv = await pg.evaluate(CANVAS); dim = await pg.evaluate("[getComputedStyle(document.querySelector('#homePic')).filter, getComputedStyle(document.querySelector('#picScale .hsbar')).filter]")
         check("nv: every_computed_color_on_home_and_the_bar_is_red_or_amber_under_the_cap", not bad, bad)
-        check("nv: no_pixel_on_home_has_blue_or_green_light", px["bad"] == 0, px)
+        check("nv: no_pixel_on_home_has_blue_or_green_light_but_the_map_cards_picture_and_scale", px["bad"] == 0 and px["skipped"] > 1000, px)
         check("nv: the_red_overlay_is_not_over_home", await pg.evaluate("getComputedStyle(document.querySelector('#nightRed')).display") == "none")
-        check("nv: the_temperature_picture_has_no_blue_or_green_light_and_its_scale_shows_the_red_to_amber_ramp", cv["bad"] == 0 and cv["n"] > 1000
-              and "rgb(42, 0, 0)" in cv["bar"] and "rgb(180, 50, 0)" in cv["bar"] and cv["lo"].endswith("°F") and cv["hi"].endswith("°F"), cv)
+        check("nv: the_temperature_picture_keeps_the_datas_real_colors_dimmed_and_its_scale_too", cv["blue"] > 0 and cv["n"] > 1000 and "rgb(42, 0, 0)" not in cv["bar"]
+              and dim == ["brightness(0.55)", "brightness(0.55)"] and cv["lo"].endswith("°F") and cv["hi"].endswith("°F"), [cv, dim])
         await tap(pg, '#styleBtn', 300); bad = await pg.evaluate(NVCOLORS, '#styleMenu'); px = await pixels("menu"); await pg.keyboard.press("Escape")
         check("nv: the_menu_is_red_and_amber_only", not bad and px["bad"] == 0, [bad, px])
         await tap(pg, '#portBtn', 500); bad = await pg.evaluate(NVCOLORS, '#ports'); px = await pixels("ports"); await tap(pg, '#portsClose', 300)

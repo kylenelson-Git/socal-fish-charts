@@ -82,11 +82,8 @@ async def main():
             check(f"{name}: the scale shows a cold cap and '<' on its low end", r['shown'] and r['lo'].startswith('<')
                   and cap is not None and cap != end, {k: r[k] for k in ('lo', 'hi', 'bar')})
             check(f"{name}: water under the scale draws as the cap's washed color, not the end color", near(r['px'], cap) and not near(r['px'], end, 20), {'px': r['px'], 'cap': cap, 'end': end})
-            if name == 'nv':
-                check("nv: the wash stays red and dim (toward Night vision's black, never toward white)", r['px'] is not None and r['px'][2] <= 8 and r['px'][1] <= r['px'][0]
-                      and max(r['px']) <= max(end), {'px': r['px'], 'end': end})
-            else:
-                check(f"{name}: the washed bay is lighter than the scale's cold end (it never reads as a dark hole)", r['px'] is not None and lum(r['px']) > lum(end) + 60, {'px': r['px'], 'end': end})
+            # (Kyle, Dec 15: "A. Map keeps its real colors, just dimmer": Night vision's card is Night's canvas, dimmed by CSS (tools/test_nv_readable.py))
+            check(f"{name}: the washed bay is lighter than the scale's cold end (it never reads as a dark hole)", r['px'] is not None and lum(r['px']) > lum(end) + 60, {'px': r['px'], 'end': end})
             check(f"{name}: the picture's label says some water is colder than the scale", 'colder than' in (r['aria'] or ''), r['aria'])
             check(f"{name}: no page errors", not errs, errs); await ctx.close()
 
