@@ -566,7 +566,7 @@ window.sfcHomeStart = A => {
   // every PIC_STEP CSS pixels and smoothly scaled up (a few thousand reads, not one per pixel). Redrawn only when the data, the
   // port, the size or the color-blind colors change; the chip's day is checked on every draw.
   const PIC_STEP = 4;
-  let picKey = '', picCalls = 0, picRange = null;
+  let picKey = '', picCalls = 0, picRange = null, picGeo = null;
   function drawPicture() {
     const cv = $('#homePic'), age = $('#ageChip'), sc = $('#picScale'), p = port();
     picMissing(false);
@@ -582,6 +582,7 @@ window.sfcHomeStart = A => {
     picKey = key; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     const c = harborPoint(4), lonSpan = 0.72, latSpan = lonSpan * Math.cos(c.lat * Math.PI / 180) * H / W;
     const lon0 = c.lng - lonSpan / 2, lat1 = c.lat + latSpan / 2, X = lon => (lon - lon0) / lonSpan * W, Y = lat => (lat1 - lat) / latSpan * H;   // CSS pixels
+    picGeo = { X, Y };
     const land = new Path2D();   // the chart's own coastline and islands
     for (const r of [A.D.land, ...(A.D.rings || [])]) {
       if (!Array.isArray(r) || r.length < 3) continue;
@@ -600,11 +601,17 @@ window.sfcHomeStart = A => {
       if (ok2 && x < W && y < H && !isLand(x, y)) vals.push(v);
     }
     const r = A.fitRange(vals.slice()) || [Math.floor(A.D.range[0]), Math.ceil(A.D.range[1])], [lo, hi] = r, lut = pc.ramp || A.SST; picRange = r;
+    // v0.36.18 (plans/home-bay-and-latest-dates.md): the fit stays on the open water, and water past an end of the scale (San Diego Bay in
+    // winter, colder than the coast) draws as that end's color washed 60% toward the style's wash color (home.css --hpic-wash), never the
+    // end color itself, which read near-black on Day's cream. The scale then gets a washed cap on that end and "<" or ">" on its number.
+    const PAST = .05, WASH = .6, washed = n => [0, 1, 2].map(q => Math.round(lut[n + q] + (pc.wash[q] - lut[n + q]) * WASH)), wLo = washed(0), wHi = washed(765);
+    let below = false, above = false; for (const v of vals) { if (v < lo - PAST) below = true; else if (v > hi + PAST) above = true; }
     const sm = document.createElement('canvas'); sm.width = gw; sm.height = gh;
     const sc2 = sm.getContext('2d'), img = sc2.createImageData(gw, gh);
     for (let k = 0; k < gw * gh; k++) {
       const v = tv[k], o = k * 4;
       if (Number.isNaN(v)) { img.data[o] = pc.none[0]; img.data[o + 1] = pc.none[1]; img.data[o + 2] = pc.none[2]; }   // no temperature here
+      else if (v < lo - PAST || v > hi + PAST) { const w = v < lo ? wLo : wHi; img.data[o] = w[0]; img.data[o + 1] = w[1]; img.data[o + 2] = w[2]; }   // past the scale: washed
       else { const n = Math.max(0, Math.min(255, Math.round((v - lo) / (hi - lo) * 255))) * 3; img.data[o] = lut[n]; img.data[o + 1] = lut[n + 1]; img.data[o + 2] = lut[n + 2]; }
       img.data[o + 3] = 255;
     }
@@ -617,11 +624,14 @@ window.sfcHomeStart = A => {
     const hx = X(p.lon), hy = Y(p.lat);   // the harbor: an orange dot
     ctx.beginPath(); ctx.arc(hx, hy, 6, 0, 2 * Math.PI); ctx.fillStyle = pc.dot; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = pc.ring; ctx.stroke();
     cv.dataset.dot = `${hx.toFixed(1)},${hy.toFixed(1)}`;
-    cv.setAttribute('aria-label', `Water temperatures around ${p.n}, ${lo.toFixed(1)} to ${hi.toFixed(1)}°F`);
-    // the scale: the colors' ends in °F (the same ramp as the Temps map's key)
-    const stops = []; for (let q = 0; q <= 8; q++) { const n = Math.round(q * 255 / 8) * 3; stops.push(`rgb(${lut[n]},${lut[n + 1]},${lut[n + 2]}) ${q * 12.5}%`); }
-    sc.querySelector('.hsbar').style.background = `linear-gradient(90deg, ${stops.join(', ')})`;
-    sc.querySelector('.hslo').textContent = `${lo.toFixed(1)}°F`; sc.querySelector('.hshi').textContent = `${hi.toFixed(1)}°F`;
+    cv.setAttribute('aria-label', `Water temperatures around ${p.n}, ${lo.toFixed(1)} to ${hi.toFixed(1)}°F${below ? `, some water colder than ${lo.toFixed(1)}°F` : ''}${above ? `, some water warmer than ${hi.toFixed(1)}°F` : ''}`);
+    // the scale: the colors' ends in °F (the same ramp as the Temps map's key), with a washed cap on an end that has water past it
+    const a = below ? 16 : 0, z = above ? 84 : 100, stops = [], bar = sc.querySelector('.hsbar'), rgb = c => `rgb(${c.join(',')})`;
+    for (let q = 0; q <= 8; q++) { const n = Math.round(q * 255 / 8) * 3; stops.push(`rgb(${lut[n]},${lut[n + 1]},${lut[n + 2]}) ${+(a + q * (z - a) / 8).toFixed(2)}%`); }
+    if (below) stops.unshift(`${rgb(wLo)} 0%`, `${rgb(wLo)} ${a - 2}%`);
+    if (above) stops.push(`${rgb(wHi)} ${z + 2}%`, `${rgb(wHi)} 100%`);
+    bar.style.background = `linear-gradient(90deg, ${stops.join(', ')})`; bar.style.width = below || above ? '80px' : '';
+    sc.querySelector('.hslo').textContent = `${below ? '<' : ''}${lo.toFixed(1)}°F`; sc.querySelector('.hshi').textContent = `${above ? '>' : ''}${hi.toFixed(1)}°F`;
     sc.hidden = false;
   }
 
@@ -640,14 +650,15 @@ window.sfcHomeStart = A => {
   function picColors() {
     const cs = getComputedStyle(document.documentElement), g = n => cs.getPropertyValue(n).trim(), hex = a => `rgb(${a.join(',')})`;
     const land = rgbOf(g('--hpic-land'), [30, 33, 37]), none = rgbOf(g('--hpic-nodata'), [21, 23, 26]), dot = rgbOf(g('--hpic-dot'), [255, 90, 31]), ring = rgbOf(g('--hpic-ring'), [10, 11, 12]);
+    const wash = rgbOf(g('--hpic-wash'), [244, 244, 241]);   // v0.36.18: what water past the scale is washed toward
     const coast = g('--hpic-coast'), cold = g('--hpic-cold'), warm = g('--hpic-warm');
     let ramp = null;
     if (cold && warm && cold !== 'none' && warm !== 'none') {
       const a = rgbOf(cold, [42, 0, 0]), b = rgbOf(warm, [180, 50, 0]); ramp = new Uint8Array(256 * 3);
       for (let n = 0; n < 256; n++) for (let k = 0; k < 3; k++) ramp[n * 3 + k] = Math.round(a[k] + (b[k] - a[k]) * n / 255);
     }
-    return { land: hex(land), none, dot: hex(dot), ring: hex(ring), coast: coast && coast !== 'none' ? hex(rgbOf(coast, [0, 0, 0])) : null, ramp,
-      key: [land, none, dot, ring, coast, cold, warm].join('/') };
+    return { land: hex(land), none, dot: hex(dot), ring: hex(ring), coast: coast && coast !== 'none' ? hex(rgbOf(coast, [0, 0, 0])) : null, ramp, wash,
+      key: [land, none, dot, ring, coast, cold, warm, wash].join('/') };
   }
 
   // the chips and the scale sit where they don't cover the harbor's dot (or each other): each tries its places in turn
@@ -746,7 +757,7 @@ window.sfcHomeStart = A => {
   } catch (e) { console.error('the section pages couldn’t start', e); PG = null; }
   start(); if (dead) return; window.sfcHomeUp = true;
   if (window.sfcT) window.sfcT.home = { get cur() { return cur; }, go, back, lineCells, portSet, fcKey, planLine, groupsLine, get picked() { return picked; }, tiles: () => tiles().map(t => t.id),
-    get picCalls() { return picCalls; }, get picRange() { return picRange; }, knots, uninstall };
+    get picCalls() { return picCalls; }, get picRange() { return picRange; }, picXY: (la, lo) => (picGeo ? [picGeo.X(lo), picGeo.Y(la)] : null), knots, uninstall };
 
   } catch (e) { uninstall(); throw e; }   // (app.js logs it; the app is as it was without Home)
 };

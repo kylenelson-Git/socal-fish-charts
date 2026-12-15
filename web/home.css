@@ -18,6 +18,7 @@
   --hscale-ring: var(--sd-scale-ring, rgba(244, 244, 241, .55)); --hpic-bg: var(--sd-pic-land, #1E2125);
   --hpic-land: var(--sd-pic-land, #1E2125); --hpic-coast: var(--sd-pic-coast, none); --hpic-nodata: var(--sd-pic-nodata, #15171A); --hpic-dot: var(--sd-pic-dot, #FF5A1F);
   --hpic-ring: var(--sd-pic-ring, #0A0B0C); --hpic-cold: var(--sd-pic-cold, none); --hpic-warm: var(--sd-pic-warm, none);
+  --hpic-wash: var(--sd-pic-wash, #F4F4F1);   /* v0.36.18: water past the picture's scale is its end color washed 60% toward this (home.js); Night vision's is its black, so it stays red-dim */
   --hedge: var(--sd-edge, 1px); --hband: var(--sd-band, #0A0B0C); --hmenu-shadow: var(--sd-shadow, 0 2px 12px rgba(0, 0, 0, .6));
 }
 #home, #ports {
@@ -264,7 +265,7 @@ html[data-sd="day"] {
   --sd-good: #4C6E5E; --sd-warn: #BE5431; --sd-warn-ink: #FFFFFF; --sd-danger: #BE5431; --sd-danger-ink: #FFFFFF; --sd-danger-text: #9A3F20; --sd-focus: #9A3F20;
   --sd-badge: #BE5431; --sd-badge-ink: #FFFFFF; --sd-pill: #FAF6EE; --sd-pill-ink: #111D22; --sd-pill-edge: inset 0 0 0 1px #111D22; --sd-unchecked: #FAF6EE; --sd-scale-ring: #111D22;
   --sd-accent-soft: #9A3F20; --sd-accent-pale: #9A3F20; --sd-warn-bg: #F5E4DA; --sd-link: #9A3F20; --sd-chart: #4C6E5E;
-  --sd-pic-land: #E9E2D2; --sd-pic-coast: #111D22; --sd-pic-nodata: #F2EDE2; --sd-pic-dot: #BE5431; --sd-pic-ring: #111D22;
+  --sd-pic-land: #E9E2D2; --sd-pic-coast: #111D22; --sd-pic-nodata: #F2EDE2; --sd-pic-dot: #BE5431; --sd-pic-ring: #111D22; --sd-pic-wash: #FAF6EE;
   --sd-edge: 1px; --sd-shadow: none;
   --sd-mark: #BE5431; --sd-chip: #EFE8DA; --sd-sel: #111D22; --sd-sel-ink: #FAF6EE; --sd-top: #111D22; --sd-top-ink: #FAF6EE; --sd-top-accent: #E58A66; --sd-top-line: #6E8A7D;
   --sd-top2: #1E2E35; --sd-radius: 10px; --sd-tide: #4C6E5E; --sd-tide-fill: rgba(76, 110, 94, .18); --sd-tide-night: rgba(17, 29, 34, .08);
@@ -275,7 +276,7 @@ html[data-sd="night"] {
   --sd-good: #7FA691; --sd-warn: #A84726; --sd-warn-ink: #FAF6EE; --sd-danger: #A84726; --sd-danger-ink: #FAF6EE; --sd-danger-text: #F0A585; --sd-focus: #E58A66;
   --sd-badge: #A84726; --sd-badge-ink: #FAF6EE; --sd-pill: rgba(14, 21, 25, .9); --sd-pill-ink: #E8E1D3; --sd-pill-edge: inset 0 0 0 1px #6A7E88; --sd-unchecked: rgba(14, 21, 25, .92); --sd-scale-ring: rgba(232, 225, 211, .55);
   --sd-accent-soft: #E58A66; --sd-accent-pale: #F0A585; --sd-warn-bg: #2A1812; --sd-link: #E58A66; --sd-chart: #7FA691;
-  --sd-pic-land: #1D2B34; --sd-pic-coast: none; --sd-pic-nodata: #16222A; --sd-pic-dot: #BE5431; --sd-pic-ring: #0E1519;
+  --sd-pic-land: #1D2B34; --sd-pic-coast: none; --sd-pic-nodata: #16222A; --sd-pic-dot: #BE5431; --sd-pic-ring: #0E1519; --sd-pic-wash: #E8E1D3;
   --sd-edge: 1px; --sd-shadow: none;
   --sd-mark: #BE5431; --sd-chip: #1D2B34; --sd-sel: #A84726; --sd-sel-ink: #FAF6EE; --sd-top: #0E1519; --sd-top-ink: #E8E1D3; --sd-top-accent: #E58A66; --sd-top-line: #6A7E88;
   --sd-top2: #16222A; --sd-radius: 10px; --sd-tide: #7FA691; --sd-tide-fill: rgba(127, 166, 145, .2); --sd-tide-night: rgba(255, 255, 255, .05);
@@ -286,7 +287,7 @@ html[data-sd="sun"] {
   --sd-good: #1F5C3F; --sd-warn: #8A3416; --sd-warn-ink: #FFFFFF; --sd-danger: #B3121F; --sd-danger-ink: #FFFFFF; --sd-danger-text: #A8101C; --sd-focus: #0A0F12;
   --sd-badge: #8A3416; --sd-badge-ink: #FFFFFF; --sd-pill: #FFFFFF; --sd-pill-ink: #0A0F12; --sd-pill-edge: inset 0 0 0 2px #0A0F12; --sd-unchecked: #FFFFFF; --sd-scale-ring: #0A0F12;
   --sd-accent-soft: #8A3416; --sd-accent-pale: #8A3416; --sd-warn-bg: #FFFFFF; --sd-link: #8A3416; --sd-chart: #26323A;
-  --sd-pic-land: #FFFFFF; --sd-pic-coast: #0A0F12; --sd-pic-nodata: #EDEDED; --sd-pic-dot: #BE5431; --sd-pic-ring: #0A0F12;
+  --sd-pic-land: #FFFFFF; --sd-pic-coast: #0A0F12; --sd-pic-nodata: #EDEDED; --sd-pic-dot: #BE5431; --sd-pic-ring: #0A0F12; --sd-pic-wash: #FFFFFF;
   --sd-edge: 2px; --sd-shadow: none;
   --sd-mark: #BE5431; --sd-chip: #F3F3F3; --sd-sel: #0A0F12; --sd-sel-ink: #FFFFFF; --sd-top: #0A0F12; --sd-top-ink: #FFFFFF; --sd-top-accent: #E58A66; --sd-top-line: #8A949A;
   --sd-top2: #1A2328; --sd-radius: 8px; --sd-tide: #1F5C3F; --sd-tide-fill: rgba(31, 92, 63, .2); --sd-tide-night: rgba(10, 15, 18, .1);
@@ -297,7 +298,7 @@ html[data-sd="nv"] {
   --sd-good: #E05A00; --sd-warn: #E05A00; --sd-warn-ink: #000000; --sd-danger: #FF2A00; --sd-danger-ink: #000000; --sd-danger-text: #FF2A00; --sd-focus: #E05A00;
   --sd-badge: #E05A00; --sd-badge-ink: #000000; --sd-pill: #120400; --sd-pill-ink: #FF2A00; --sd-pill-edge: inset 0 0 0 1.5px #4A1400; --sd-unchecked: #120400; --sd-scale-ring: #4A1400;
   --sd-accent-soft: #E05A00; --sd-accent-pale: #E05A00; --sd-warn-bg: #140400; --sd-link: #E05A00; --sd-chart: #7A2200;
-  --sd-pic-land: #000000; --sd-pic-coast: #4A1400; --sd-pic-nodata: #140400; --sd-pic-dot: #E05A00; --sd-pic-ring: #FF2A00; --sd-pic-cold: #2A0000; --sd-pic-warm: #B43200;
+  --sd-pic-land: #000000; --sd-pic-coast: #4A1400; --sd-pic-nodata: #140400; --sd-pic-dot: #E05A00; --sd-pic-ring: #FF2A00; --sd-pic-cold: #2A0000; --sd-pic-warm: #B43200; --sd-pic-wash: #000000;
   --sd-edge: 1px; --sd-shadow: none;
 }
 /* end of the pages' tokens */
