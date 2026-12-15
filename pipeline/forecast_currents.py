@@ -398,20 +398,22 @@ def main():
         for o, (k, b, e) in ((0, (ku, bu, eu)), (13, (kv, bv, ev))):
             pack[:, o] = k[:, 0]; pack[:, o + 1] = b; pack[:, o + 2] = e; pack[:, o + 3:o + 13] = k[:, 1:P] * 2
         wg = None
+        if name == "6 km":   # the outer waters' own windless score: radar only, so a failed buoy wind or NWS step can't cost it (Dec 15 review)
+            plain = score(A, U, V, outer, up=UB)[0] if outer.sum() >= 30 else {}
+            scores["outer"] = {**plain, "starts": made} if plain else None   # null = too few outer cells or checks to score; never the mid zone's score
         if name == "6 km" and outer.sum() >= 30:
             try:
                 obs = buoy_wind(h0, T); wind = Wind(obs, h0, T, LA, LO) if len(obs) >= 2 else None
                 if wind is None: raise RuntimeError("too few buoys reporting wind")
                 fc = nws_wind({s: (obs[s][0], obs[s][1]) for s in wind.names}); arch = wind_archive(fc, now_h)
-                plain, _ = score(A, U, V, outer, up=UB); withw, wmade = score(A, U, V, outer, wind, arch, up=UB)
-                scores["outer"] = {**plain, "starts": made}
+                withw, wmade = score(A, U, V, outer, wind, arch, up=UB)
                 if wmade >= 20 and withw:   # enough forecasts-as-issued on file to judge the wind part here
                     better = np.mean([withw[L]["dir"] - plain[L]["dir"] for L in withw if L in plain and int(L) >= 12] or [0])
                     print(f"  outer waters with wind, scored on {wmade} starts: {better:+.1f} points on the way the water runs from 12 hours on")
                     if better < -1: wind_ok = False
                     else: scores["outer"] = {**withw, "starts": wmade, "wind": True}
                 if fc is None: wind_ok = False
-                print(f"  outer {int(outer.sum())} cells: " + ", ".join(f"{L}h {scores['outer'][str(L)]['dir']}%" for L in LEADS if str(L) in scores["outer"]) + ("" if wind_ok else " (wind part off this run)"))
+                print(f"  outer {int(outer.sum())} cells: " + ", ".join(f"{L}h {scores['outer'][str(L)]['dir']}%" for L in LEADS if str(L) in (scores["outer"] or {})) + ("" if wind_ok else " (wind part off this run)"))
                 if wind_ok:
                     gains = np.zeros((len(LA), 8)); grp = np.zeros(len(LA), "int8"); W = []
                     for gi in range(len(wind.names)):
@@ -426,8 +428,7 @@ def main():
                     print(f"  wind answers: biggest {np.abs(gains).max():.2f} cm/s per m2/s2, typical {np.median(np.abs(gains[grp > 0])):.2f}")
                     wg = {"names": wind.names, "w": W, "gq": 0.01, "g": b64(np.clip(np.rint(gains / 0.01), -127, 127)), "grp": b64(grp)}
             except Exception as e:  # noqa: BLE001
-                import traceback; print(f"  outer waters: no wind part this run ({e}; line {traceback.extract_tb(e.__traceback__)[-1].lineno})"); scores.setdefault("outer", scores["mid"]); wg = None
-        elif name == "6 km": scores["outer"] = scores["mid"]
+                import traceback; print(f"  outer waters: no wind part this run ({e}; line {traceback.extract_tb(e.__traceback__)[-1].lineno}); the outer score stays the windless one"); wg = None
         pack[~ok] = 0; q = np.clip(np.rint(pack), -127, 127); q[~ok, 0] = -128   # -128 in the first slot = no forecast in this cell
         g["p"] = b64(q); g["cells"] = int(ok.sum())
         if wg: g["wind"] = wg
