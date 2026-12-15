@@ -3288,7 +3288,7 @@ function planVerdict(wx, first, advs, small) {   // v0.22.0 (review): one flag l
   }
   if (wx && wx.cls === 'rough') no.push(`off the harbor, ${wx.why || 'rough'}`);
   if (fw && fw.rough) no.push(`at ${first.n}, ${fwTxt(fw)}`);
-  else if (small && fw && (r(fw.hi) >= 15 || (fw.seas != null && r(fw.seas) >= 3))) no.push(`over your small-boat limit at ${first.n}: ${fwTxt(fw)}`);
+  else if (small && fw && (r(fw.hi) >= 15 || (fw.seas != null && r(fw.seas) >= 3))) no.push(`over your small-boat limit at ${first.n}: ${smallLimTxt(fw)}`);
   if (no.length) return { cls: 'rough', nogo: true, txt: `⚠️ Flags: ${no.join('; ')}.${small ? ' Small-boat limit: wind 15 kn, gusts 20 kn, seas 3 ft.' : ''}` };
   if (care.length) return { cls: 'unk', txt: `⚠️ ${care.join('; ')}.${wx ? ` Off the harbor: ${wx.sum}.` : ''}` };
   if (!wx || !small) return wx;
@@ -3296,6 +3296,10 @@ function planVerdict(wx, first, advs, small) {   // v0.22.0 (review): one flag l
   if (!wx.seasKnown && !spotSeas) return { ...wx, txt: `${wx.txt} Seas not checked (no sea forecast): only the wind was checked against the small-boat limit.` };
   return wx.cls === 'good' || wx.cls === 'breezy' ? { ...wx, txt: `${wx.txt} Inside the small-boat limit (15 kn, gusts to 20, 3 ft) off the harbor${fw ? ` and at ${first.n}` : ''}.` } : wx;
 }
+// Duet's Dec 14 review: a Small boat flag says which limit is over and which is inside, so 10 kn next to 4 ft of sea never reads as over the 15 kn limit
+const smallLimTxt = w => { const r = Math.round, wo = r(w.hi) >= 15, so = w.seas != null && r(w.seas) >= 3;
+  const wind = `wind to ${r(w.hi)} kn, ${wo ? 'over' : 'inside'} the 15 kn limit`, seas = w.seas != null ? `seas to ${r(w.seas)} ft, ${so ? 'over' : 'inside'} the 3 ft limit` : '';
+  return (wo || !so ? [wind, seas] : [seas, wind]).filter(Boolean).join('; '); };   // what's over comes first
 let planStamp = 0, planFix = null;   // planFix: tests pin the water (°F), its color (mg/m³) and the current, so a plan doesn't hang on the day's data
 async function makePlan() {
   const port = SP.ports[S.port]; if (!port || !D) { toast('Today’s data isn’t loaded yet.'); return; }
@@ -3444,7 +3448,7 @@ function renderPlan(P) {
   { const age = chartAgeH(); if (age != null && age > 24) h.push(`<div class="planverdict unk">⚠️ The water chart is ${nOf(Math.round(age / 24), 'day')} old, so the spots are ranked on old water. Update the app with a signal, then make the plan again.</div>`); }
   if (P.noMpa) h.push('<div class="planverdict rough">⚠️ The reserve map didn’t load, so these spots aren’t checked against the no-fishing reserves.</div>');
   const over = P.small && !(P.wx && P.wx.cls === 'rough') ? P.spots.slice(1).filter(x => x.wx && !x.wx.rough && (Math.round(x.wx.hi) >= 15 || (x.wx.seas != null && Math.round(x.wx.seas) >= 3))).sort((a, b) => b.wx.hi - a.wx.hi)[0] : null;
-  if (over) h.push(`<div class="planverdict rough"><i class="ic ic-alert" aria-hidden="true"></i> Over your small-boat limit at ${esc(over.n)}: wind to ${Math.round(over.wx.hi)} kn${over.wx.seas != null ? `, seas to ${Math.round(over.wx.seas)} ft` : ''}. Limit: wind 15 kn or seas 3 ft.</div>`);   // v0.20.0
+  if (over) h.push(`<div class="planverdict rough"><i class="ic ic-alert" aria-hidden="true"></i> Over your small-boat limit at ${esc(over.n)}: ${esc(smallLimTxt(over.wx))}.</div>`);   // v0.20.0; Dec 14 review: names the limit that is over
   const worse = P.spots.slice(1).filter(x => x.wx && x.wx.rough).sort((a, b) => b.wx.hi - a.wx.hi)[0];   // calm at the harbor can still be rough at the bank
   if (worse && !(P.wx && P.wx.cls === 'rough')) h.push(`<div class="planverdict rough"><i class="ic ic-alert" aria-hidden="true"></i> Wind and seas are higher out at ${esc(worse.n)}: wind to ${Math.round(worse.wx.hi)} kn${worse.wx.seas != null ? `, seas to ${Math.round(worse.wx.seas)} ft${worse.wx.per != null ? ` at ${Math.round(worse.wx.per)} s` : ''}` : ''}. The top line covers the water off the harbor and your first spot.</div>`);
   if (F.closed && F.closed(P.day)) h.push(`<div class="planverdict rough"><i class="ic ic-stop" aria-hidden="true"></i> ${esc(F.closedTxt)}</div>`);
