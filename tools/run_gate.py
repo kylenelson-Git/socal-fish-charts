@@ -13,12 +13,17 @@ can't start, a test file in no list, a listed file that's missing, or a fixture 
   python3 tools/run_gate.py --list audit        another list; repeat --list for several
   python3 tools/run_gate.py --only test_x.py    one file, through the same harness
   python3 tools/run_gate.py --repeat 3          the whole list 3 times in a row (the flake check)
+  python3 tools/run_gate.py --shard 2/4         only the second of 4 parts of the list (the workflows run all 4 side by side)
   python3 tools/run_gate.py --check-lists       only: every test file is in exactly one list
   python3 tools/run_gate.py --check-fixture     only: the pinned data is complete and unchanged
   --minified        the code files (app.js, app.css and the rest) minified as the deploy minifies them (tools/minify_web.sh), so the
                     tests see the build that goes live; if minifying fails the run stops (SETUP FAILED, exit 2), never a plain build
   --allow-network   run with the network on (local debugging only: the summary says it isn't a gate run)
   --port N          the local test server's port (default 8796, which the tests expect)
+  --shard I/N       part I of N: the files are dealt into N parts by their usual run time ("secs" in tools/suites.json, the
+                    longest first, each to the part with the least time so far; a file with no time counts DEFAULT_SECS), so the
+                    parts take about as long as each other. Every file is in exactly one part, always the same one for the same
+                    list and times. The list and fixture checks run in every part. The summary line names the part.
 Needs: Python 3.10+, libfaketime (apt-get install faketime) and, to block the network, root or passwordless sudo.
 """
 import argparse, datetime as dt, hashlib, json, os, pwd, re, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.request
@@ -34,6 +39,7 @@ PRINTED_FAIL = re.compile(r'^(FAIL\b|FAILED:|FAILS: (?!none\b|\[\]))|^\s*\d+ pas
 SKIPPED = re.compile(r'^SKIP\b', re.M)
 FIXTURE_EXTRAS = {'MANIFEST.json', 'README.md'}
 MINIFIED_MARK = '.scb-minified'   # in a folder minified_web() made: the inner run trusts --minified-dir only for a folder with it
+DEFAULT_SECS = 60   # --shard: the run time assumed for a file with none in "secs" (a new test)
 CODE_FILES = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js', 'friends.js', 'logpage.js', 'boot.js', 'app.css']   # what tools/minify_web.sh reads (it minifies all but sw.js, home.js, pages.js, friends.js and boot.js)
 
 
@@ -65,6 +71,27 @@ def check_lists(s):
         if not s.get('bugs', {}).get(f):
             errs.append(f'{f} is a known bug but "bugs" in tools/suites.json names no bug for it')
     return errs
+
+
+def parse_shard(text):
+    """'I/N' -> (I, N) with 1 <= I <= N; anything else -> None."""
+    m = re.fullmatch(r'\s*(\d+)\s*/\s*(\d+)\s*', text or '')
+    if not m:
+        return None
+    i, n = int(m.group(1)), int(m.group(2))
+    return (i, n) if 1 <= i <= n else None
+
+
+def shard_files(files, secs, i, n):
+    """Part i of n (1-based) of files, in their list order. Greedy: the longest file first (by secs, DEFAULT_SECS if it has
+    none; ties by list position), each to the part with the least time so far (ties: the lowest part). Deterministic."""
+    t = lambda f: secs.get(f, DEFAULT_SECS) if isinstance(secs.get(f, DEFAULT_SECS), (int, float)) else DEFAULT_SECS
+    load, part = [0.0] * n, {}
+    for k in sorted(range(len(files)), key=lambda k: (-t(files[k]), k)):
+        b = min(range(n), key=lambda j: (load[j], j))
+        load[b] += t(files[k])
+        part[k] = b
+    return [f for k, f in enumerate(files) if part[k] == i - 1]
 
 
 def check_fixture(s):
@@ -316,6 +343,7 @@ def main():
     ap.add_argument('--minified-dir', help=argparse.SUPPRESS)   # the inner re-run's: the minified copy the first run already made
     ap.add_argument('--check-lists', action='store_true')
     ap.add_argument('--check-fixture', action='store_true')
+    ap.add_argument('--shard', help='I/N: only part I of N of the files')
     a = ap.parse_args()
     s = load_suites()
 
@@ -330,6 +358,11 @@ def main():
     if a.check_fixture:
         print('\n'.join(ferrs) if ferrs else f'FIXTURE OK: {s["fixture"]}, {len(man["files"])} files, clock {man["clock_utc"]}')
         sys.exit(1 if ferrs else 0)
+    shard = None
+    if a.shard is not None:
+        shard = parse_shard(a.shard)
+        if not shard:
+            errs.append(f'--shard {a.shard}: give I/N, two whole numbers with 1 <= I <= N (such as 2/4)')
     if errs or ferrs:
         print('SETUP FAILED: nothing was run.\n  ' + '\n  '.join(errs + ferrs), flush=True)
         sys.exit(2)
@@ -362,6 +395,8 @@ def main():
 
     names = a.lists or ['gate']
     files = a.only or [f for n in names if n not in ('known_bugs', 'unsorted') for f in s['lists'].get(n, [])]
+    if shard:
+        files = shard_files(files, s.get('secs', {}), *shard)
     pin = clock(man)
     farm = build_farm(os.path.join(ROOT, s['fixture']), minidir)
     url = f'http://127.0.0.1:{a.port}/'
@@ -397,6 +432,7 @@ def main():
     print(f'GATE SUMMARY: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
           f'{n["skipped"]} skipped, {len(s["lists"].get("unsorted", []))} unsorted, in {mins} min {secs} s. '
           f'Lists: {", ".join(names) if not a.only else "only " + ", ".join(a.only)}. '
+          + (f'Shard: {shard[0]} of {shard[1]} ({len(files)} files). ' if shard else '') +
           f'Data: {os.path.basename(s["fixture"])}, clock {pin:%Y-%m-%d %H:%M} UTC. '
           f'Network: {"ON (not a gate run)" if a.allow_network else "off"}. '
           f'Build: {"minified" if minidir else "as written"}.', flush=True)

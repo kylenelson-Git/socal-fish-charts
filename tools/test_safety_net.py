@@ -229,6 +229,47 @@ finally:
     os.environ['PATH'] = old_path
     os.environ.pop('FAKE_NPX_FAIL', None)
 
+# 5b. --shard I/N (Dec 15, 2026): the gate split into parts that run side by side (tests.yml, daily.yml's gate job)
+import importlib.util, types
+if 'pwd' not in sys.modules:
+    try:
+        import pwd   # noqa: F401  (Linux; a stand-in elsewhere, so the split can be checked on any machine)
+    except ImportError:
+        sys.modules['pwd'] = types.ModuleType('pwd')
+spec = importlib.util.spec_from_file_location('run_gate_under_test', RUNNER)
+rg = importlib.util.module_from_spec(spec); spec.loader.exec_module(rg)
+check('--shard: "I/N" is read, anything else refused', rg.parse_shard('2/4') == (2, 4) and rg.parse_shard('1/1') == (1, 1)
+      and all(rg.parse_shard(x) is None for x in ('0/4', '5/4', '4', 'a/b', '', '2/0', '-1/4')), '')
+real = json.load(open(os.path.join(ROOT, 'tools', 'suites.json')))
+gate_files, secs = real['lists']['gate'], real.get('secs', {})
+for n in (1, 2, 3, 4, 7):
+    parts = [rg.shard_files(gate_files, secs, i, n) for i in range(1, n + 1)]
+    flat = [f for p_ in parts for f in p_]
+    check(f'--shard x/{n}: every gate file is in exactly one part, each part in list order',
+          sorted(flat) == sorted(gate_files) and len(flat) == len(set(flat)) and all(p_ == [f for f in gate_files if f in p_] for p_ in parts), parts)
+    check(f'--shard x/{n}: the same parts every time', parts == [rg.shard_files(list(gate_files), dict(secs), i, n) for i in range(1, n + 1)], '')
+parts = [rg.shard_files(gate_files, secs, i, 4) for i in range(1, 5)]
+load = [sum(secs.get(f, rg.DEFAULT_SECS) for f in p_) for p_ in parts]
+check('--shard x/4: the 4 parts of the real gate take within 20% of each other (by "secs" in tools/suites.json)',
+      min(load) > 0 and max(load) <= 1.2 * min(load), load)
+check('"secs" in tools/suites.json has a time for every gate file, and only whole seconds',
+      set(gate_files) <= set(secs) and all(isinstance(v, int) and v >= 0 for v in secs.values()), sorted(set(gate_files) - set(secs)))
+fake = ['t_a', 't_b', 't_c', 't_d', 't_e']
+check('--shard: a file with no time counts DEFAULT_SECS, and the longest go first to the emptiest part',
+      [rg.shard_files(fake, {'t_a': 100, 't_b': 90, 't_c': 10}, i, 2) for i in (1, 2)] == [['t_a', 't_e'], ['t_b', 't_c', 't_d']], '')   # a 100 and b 90 open the parts; d and e (60 each) go to b's then a's; c (10) to the lighter
+tests = {f'test_s{k}.py': OK for k in range(5)}
+for i in (1, 2, 3):
+    rc, out = run(mini({'gate': sorted(tests)}, tests), '--shard', f'{i}/3', '--allow-network')
+    ran = sorted(l.split('::group::')[1] for l in out.splitlines() if l.startswith('::group::'))
+    check(f'--shard {i}/3 runs only its part, and the summary names it',
+          rc == 0 and ran == rg.shard_files(sorted(tests), {}, i, 3) and f'Shard: {i} of 3 ({len(ran)} files).' in summary(out), out)
+rc, out = run(mini({'gate': sorted(tests)}, tests), '--allow-network')
+check('no --shard: every file runs and the summary names no shard', rc == 0 and '5 passed' in summary(out) and 'Shard' not in summary(out), out)
+rc, out = run(mini({'gate': sorted(tests)}, tests), '--shard', '4/3', '--allow-network')
+check('--shard 4/3: SETUP FAILED, exit 2, nothing run', rc == 2 and 'SETUP FAILED' in out and '--shard' in out and 'GATE SUMMARY' not in out, out)
+rc, out = run(mini({'gate': ['test_ok.py']}, {'test_ok.py': OK, 'test_orphan.py': OK}), '--shard', '2/2', '--allow-network')
+check('--shard: the list check still runs in every part (an orphan fails part 2 of 2 too)', rc != 0 and 'test_orphan.py is in no list' in out, out)
+
 # 6. the real repository
 p = subprocess.run([sys.executable, RUNNER, '--check-lists'], capture_output=True, text=True, timeout=60)
 check('every test file in this repository is in exactly one list', p.returncode == 0, p.stdout + p.stderr)
@@ -250,8 +291,8 @@ check('daily.yml: the timer fires every 10 minutes, so a dropped firing costs mi
 ages = re.findall(r'MAX_AGE_MIN:\s*"?(\d+)"?', wf)
 check('daily.yml: the age rule is one number, 45 minutes, set once and used by the check', ages == ['45'] and wf.count('"$age" -ge "$MAX_AGE_MIN"') == 1, ages)
 check('daily.yml: no 100-minute rule is left in the check or in the comments', '-ge 100' not in wf and not re.search(r'\b100 minutes', wf), '')
-limits = re.findall(r"if: needs\.fresh\.outputs\.go == 'true'\n\s*runs-on: [^\n]+\n(?:\s*#[^\n]*\n)*\s*timeout-minutes:\s*(\d+)", wf)
-check('daily.yml: the build job has 90 minutes, enough for a slow data build plus the test gate (30 cut a push run off on Dec 12; Dec 15 runs took 54 to 60)', limits == ['90'], limits)
+limits = re.findall(r"^  build:\n\s+needs: fresh\n\s+if: needs\.fresh\.outputs\.go == 'true'\n\s*runs-on: [^\n]+\n(?:\s*#[^\n]*\n)*\s*timeout-minutes:\s*(\d+)", wf, re.M)
+check('daily.yml: the build job has 90 minutes, enough for a slow data build (30 cut a push run off on Dec 12; Dec 15 runs took 54 to 60 with the gate inside)', limits == ['90'], limits)
 timer_comment = wf[wf.index('on:'):wf.index('cron:')]
 check('daily.yml: the timer comment says why every 10 minutes (GitHub drops timer runs) and mentions 45 minutes', '45 minutes' in timer_comment and 'every 10 minutes' in timer_comment and 'drops' in timer_comment, timer_comment)
 
