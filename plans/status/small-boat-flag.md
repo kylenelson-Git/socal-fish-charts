@@ -23,3 +23,4 @@ later spot at 4 ft gets its own note; 10 kn is never called over a limit; spots 
 - Before the fix (local, pinned data): 35 passed, 4 failed (the two wording checks for the first and a later spot, both ways). The block
   first unpinned the page with fix(null), which changed a later check; it now ends on the page's own pin.
 - Fix: app.js smallLimTxt() used by the first-spot flag and the later-spot note. test_plan_words 39 passed, 0 failed.
+- Review (Dec 14): the harbor's own flag kept the old words; now all three flags use smallLim(): "seas to 4 ft (over the 3 ft limit) and wind to 10 kn (inside the 15 kn limit)", gusts too at the harbor (parentheses, since '; ' separates flags). Harbor test added, failed first. test_plan_words 41/0, test_plan_biting and test_review_fixes ALL PASS; test_numbers fails one water-temperature check locally (unrelated data; GitHub decides).

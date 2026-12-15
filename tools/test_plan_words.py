@@ -130,7 +130,7 @@ async def main():
         names = lambda R: [x.get('n') for x in ((R or {}).get('P') or {}).get('spots') or []]
         R0 = await pinned({'*': calm}, False); order = names(R0)
         first, second = (order + [None, None])[:2]
-        ten_over = lambda t: re.search(r"(?i)10 kn[^.;]*\bover\b[^.;]*limit|over (?:your|the) (?:small-boat |15 kn )?limit[^.;]*?wind to 10 kn", t or '')
+        ten_over = lambda t: re.search(r"wind to 10 kn(?! \(inside the 15 kn limit\))", ' '.join(l for l in (t or '').split('\n') if re.search(r"(?i)over (?:your|the)", l)))   # in a flag, 10 kn is always marked inside
         R1 = await pinned({first: big, '*': calm}, True); t1 = R1 and R1['top'].get('txt', '')
         R1off = await pinned({first: big, '*': calm}, False)
         check("duet_small_boat_keeps_the_spot_order_a_plain_flag", len(order) >= 2 and names(R1) == order and names(R1off) == order, {"off": order, "on": names(R1), "pinned_off": names(R1off)})
@@ -142,6 +142,11 @@ async def main():
         check("duet_a_10_kn_wind_is_never_called_over_the_limit_later_spot", R2 and not ten_over(t2), [l for l in t2.split('\n') if 'limit' in l])
         R3 = await pinned({'*': calm}, True); t3 = (R3 or {}).get('out', '')
         check("duet_spots_under_both_limits_get_no_flag", R3 and R3['top'].get('cls') != 'rough' and not re.search(r"(?i)over your small-boat limit", t3), [l for l in t3.split('\n') if 'limit' in l])
+        # the review (Dec 14): the harbor's own Small boat flag, 10 kn and 4 ft off the harbor, says the same
+        await pg.evaluate("o => sfcT.plan.fix(o)", {**PIN, 'wx': {'*': calm}})
+        R4 = await plan(pg, 'Point Loma', rng='25', fc={'kn': 10, 'wave': 1.2, 'gust': 14}, small=True); t4 = (R4 or {}).get('out', '') + '\n' + (R4 or {}).get('share', '')
+        check("duet_the_harbors_4_ft_flag_names_the_seas_limit", R4 and R4['top'].get('cls') == 'rough' and re.search(r"seas to 4 ft[^.;]*\(over the 3 ft limit\)", R4['top'].get('txt', '')), R4 and R4['top'])
+        check("duet_a_10_kn_wind_is_never_called_over_the_limit_harbor", R4 and not ten_over(t4), [l for l in t4.split('\n') if 'limit' in l])
         await pg.evaluate("o => sfcT.plan.fix(o)", {**PIN, 'wx': {}})   # back to the page's own pin (no forecast at any spot), as every later check expects
         # ---- 4. calm until midday, then 17 kn: the timing is a statement (a normal boat, then a small one)
         fc = {'kn': 6, 'later': (44, 17), 'gust': None}

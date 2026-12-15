@@ -3172,7 +3172,8 @@ function planWeather(f, rise, set, small) {
   if (small) {   // v0.20.0 (Kyle, Dec 9): the Small boat switch. Flagged at 15 kn of wind or 3 ft of sea, and (Kyle, Dec 10) gusts of 20 kn; when only the afternoon is over, a morning trip
     const gTop = Math.max(-1, ...hrs.filter(h => h.g != null).map(h => h.g)), gTxt = r(gTop) >= 20 ? `, gusts to ${r(gTop)}` : gust, lim = 'Small-boat limit: wind 15 kn, gusts 20 kn, seas 3 ft.';
     const seaNo = seas != null && r(seas) >= 3, windNo = r(mx) >= 15, gustNo = r(gTop) >= 20, bad = hrs.find(h => r(h.kn) >= 12 || (h.g != null && r(h.g) >= 20)), ovr = hrs.find(h => r(h.kn) >= 15 || (h.g != null && r(h.g) >= 20) || (h.ft != null && r(h.ft) >= 3));
-    if (seaNo || ((windNo || gustNo) && !(amMax < 12 && r(amG) < 20 && bad))) return out({ cls: 'rough', small: true, why: `over your small-boat limit${ovr ? ` at ${fmtClock.format(new Date(ovr.t))}` : ''}: wind to ${r(mx)} kn${gTxt}${sea}`, txt: `⚠️ Over your small-boat limit${ovr ? ` at ${fmtClock.format(new Date(ovr.t))}` : ''}: wind to ${r(mx)} kn${gTxt}${sea}. ${lim}` });
+    const gN = r(gTop) >= 20 ? r(gTop) : gust ? r(gmx) : null, hLim = smallLim([[windNo, `wind to ${r(mx)} kn`, '15 kn'], gN != null && [gustNo, `gusts to ${gN} kn`, '20 kn'], seas != null && [seaNo, `seas to ${r(seas)} ft${big.per != null ? ` at ${r(big.per)} s` : ''}`, '3 ft']]);   // the review, Dec 14: the harbor's flag names its limits too
+    if (seaNo || ((windNo || gustNo) && !(amMax < 12 && r(amG) < 20 && bad))) return out({ cls: 'rough', small: true, why: `over your small-boat limit${ovr ? ` at ${fmtClock.format(new Date(ovr.t))}` : ''}: ${hLim}`, txt: `⚠️ Over your small-boat limit${ovr ? ` at ${fmtClock.format(new Date(ovr.t))}` : ''}: ${hLim}. ${lim}` });
     if (windNo || gustNo) return out({ cls: 'early', txt: `⚠️ Small boat: under 12 kn until about ${fmtClock.format(new Date(bad.t))}, then up to ${r(mx)} kn${gTxt}${sea}. ${lim}` });
   }
   if (amMax < 12 && pmMax >= 15 && first && r(amG) < 18) return out({ cls: 'early', txt: `Under 12 kn until about ${fmtClock.format(new Date(first.t))}, then up to ${r(pmMax)} kn${gust}${sea}.` });
@@ -3297,9 +3298,9 @@ function planVerdict(wx, first, advs, small) {   // v0.22.0 (review): one flag l
   return wx.cls === 'good' || wx.cls === 'breezy' ? { ...wx, txt: `${wx.txt} Inside the small-boat limit (15 kn, gusts to 20, 3 ft) off the harbor${fw ? ` and at ${first.n}` : ''}.` } : wx;
 }
 // Duet's Dec 14 review: a Small boat flag says which limit is over and which is inside, so 10 kn next to 4 ft of sea never reads as over the 15 kn limit
-const smallLimTxt = w => { const r = Math.round, wo = r(w.hi) >= 15, so = w.seas != null && r(w.seas) >= 3;
-  const wind = `wind to ${r(w.hi)} kn, ${wo ? 'over' : 'inside'} the 15 kn limit`, seas = w.seas != null ? `seas to ${r(w.seas)} ft, ${so ? 'over' : 'inside'} the 3 ft limit` : '';
-  return (wo || !so ? [wind, seas] : [seas, wind]).filter(Boolean).join('; '); };   // what's over comes first
+const smallLim = parts => { const p = parts.filter(Boolean).sort((a, b) => b[0] - a[0]).map(([o, t, l]) => `${t} (${o ? 'over' : 'inside'} the ${l} limit)`);   // what's over comes first
+  return p.length > 1 ? `${p.slice(0, -1).join(', ')} and ${p[p.length - 1]}` : p.join(''); };
+const smallLimTxt = w => { const r = Math.round; return smallLim([[r(w.hi) >= 15, `wind to ${r(w.hi)} kn`, '15 kn'], w.seas != null && [r(w.seas) >= 3, `seas to ${r(w.seas)} ft`, '3 ft']]); };
 let planStamp = 0, planFix = null;   // planFix: tests pin the water (°F), its color (mg/m³) and the current, so a plan doesn't hang on the day's data
 async function makePlan() {
   const port = SP.ports[S.port]; if (!port || !D) { toast('Today’s data isn’t loaded yet.'); return; }
