@@ -711,6 +711,19 @@ async def main():
         check("the_root_is_homes_color_on_home_the_styles_page_color_on_the_map_never_navy_and_the_panels_color_with_a_panel_up",
               r0[0] == r0[3] == DAY["--hbg"] and r1[0] == DAY["--hbg"] and r1[1] == "rgb(17, 29, 34)" and r1b[0] == r1b[2] and r2[0] == r2[2] == "rgb(250, 246, 238)"
               and r3[0] == "rgb(14, 21, 25)" and r3[1] == "rgb(14, 21, 25)", {"home": r0, "map": r1, "layers": r1b, "plan": r2, "night map": r3})
+        # Dec 14 (plans/status/ios-root-band.md): the iPhone paints that strip from the root's own color, not the :has() rules, so home.js
+        # also sets it inline on <html>: Home's (the bar's) color on Home, the map's on the map, in Day and in Night, following each switch
+        INL = "[document.documentElement.style.backgroundColor, getComputedStyle(document.documentElement).backgroundColor]"
+        await pg.click('#brandHome'); await pg.wait_for_timeout(400); i0 = await pg.evaluate(INL)
+        await pg.click('#mapTile'); await pg.wait_for_timeout(400); i1 = await pg.evaluate(INL)
+        await pg.evaluate("sfcT.S.screen = 'day'; sfcT.screenApply()"); await pg.wait_for_timeout(300); i2 = await pg.evaluate(INL)
+        await pg.click('#btnLayers'); await pg.wait_for_timeout(400); i3 = await pg.evaluate(INL); await pg.click('#btnLayers'); await pg.wait_for_timeout(300)
+        await pg.click('#brandHome'); await pg.wait_for_timeout(400); i4 = await pg.evaluate(INL)
+        bar = await pg.evaluate("(b => b && !b.hidden ? getComputedStyle(b).backgroundColor : null)(document.querySelector('#hbar'))")
+        check("the_root_color_is_set_inline_too_homes_on_home_the_maps_on_the_map_in_night_and_day_and_it_follows_each_switch",
+              all(i[0] and i[0] == i[1] for i in (i0, i1, i2, i3, i4)) and i1[0] == "rgb(14, 21, 25)" and i2[0] == "rgb(250, 246, 238)"
+              and i3[0] != i2[0] and i4[0] == i2[0] and (bar is None or bar in ("rgba(0, 0, 0, 0)", i4[0])),
+              {"night home": i0, "night map": i1, "day map": i2, "day layers": i3, "day home": i4, "bar": bar})
         await ctx.close()
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}); pg = await ctx.new_page()
         await pg.route('**/*', lambda r: r.abort() if r.request.url.endswith('.js') or not r.request.url.startswith(BASE) else r.continue_())
