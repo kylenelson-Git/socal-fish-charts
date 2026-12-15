@@ -348,7 +348,7 @@ window.sfcPagesStart = (A, H) => {
       gundo.push(() => el.classList.remove('carding'));
       const closeCard = () => { const x = cc.querySelector('[data-cx]'); if (x) x.click(); else cc.hidden = true; };
       $('#hgrpBack').onclick = sg(() => { if (onStep()) history.back(); else closeCard(); });
-      const step = sg((sub) => { if (!sub && inView() && !noteJust()) closeCard(); });   // (a notification's link lands as a step too: it doesn't close the chat it opens)   // a back step landed on the list: the card closes
+      const step = sg((sub) => { if (sub === 'card') return inView(); if (!sub && inView() && !noteJust()) closeCard(); return true; });   // fixes-nav: a card step with no card open says so (home.js skips it)   // (a notification's link lands as a step too: it doesn't close the chat it opens)   // a back step landed on the list: the card closes
       // ---------- showing (pages.js's show asks, inside home.js's router) ----------
       const show = sg(from => {
         const was = !el.hidden;
@@ -549,7 +549,7 @@ window.sfcPagesStart = (A, H) => {
   });
 
   if (window.sfcT) window.sfcT.pages = { get mode() { return mode; }, draw, toggle: (k, on) => toggle(k, on), uninstall: () => fail(new Error('test: pages taken out')), on: ON };
-  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) LOG.step(sub, id); if (s === 'groups' && GRP) GRP.step(sub, id); });   // a back or forward step inside the Log book page (home.js)
+  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) return LOG.step(sub, id); if (s === 'groups' && GRP) return GRP.step(sub, id); return !sub; });   // a back or forward step inside the Log book page (home.js); false: that step's screen can't be shown
   return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step };
 
   } catch (e) { uninstall(); throw e; }   // (home.js logs it and goes on without pages)
