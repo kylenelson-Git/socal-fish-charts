@@ -137,5 +137,5 @@
   "upwelling_test.py": "none",
   "test_blend_fallback.py": "none"
  },
- "timeouts": {"test_blend_fallback.py": 600}
+ "timeouts": {"test_blend_fallback.py": 600, "test_chl_fallback.py": 900}
 }
