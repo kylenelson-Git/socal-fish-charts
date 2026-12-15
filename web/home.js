@@ -108,18 +108,27 @@ window.sfcHomeStart = A => {
   const de = document.documentElement, up = id => { const el = document.getElementById(id); return !!el && !el.hidden; };
   function band() {
     if (dead) return;
-    const b = document.body, sd = de.dataset.sd, sheetUp = sheetEl.dataset.state !== 'closed', t = sd   // (t: which token, in home.css's order)
-      ? (b.classList.contains('hbarup') && up('hbar') ? '--pg-bar' : sd === 'nv' ? '--pg-page'
-        : sheetUp && !['home', 'ports', 'hpage', 'hlog'].some(up) ? '--panel' : '--pg-page')
-      : up('home') || up('ports') ? '--hbg' : up('hpage') || up('hlog') ? '--pg-page'
-        : (b.dataset.sec === 'map' || b.dataset.sec === 'settings') && !sheetUp ? '--navy' : '--panel';
+    // t: which token, the rule that wins in home.css (most specific first; equal ones, the later rule first), app.css's html { --panel } last.
+    // With a style on: the panel up over the map (not Night vision, no page or Home showing; specificity 2,5,3) over the bar (1,3,2),
+    // over a page (1,1,2, #hpage/#hlog after #home/#ports), over Night vision or homeon (0,2,2). With none: the map's navy (1,4,2) over a page.
+    const b = document.body, sd = de.dataset.sd, on = b.classList.contains('homeon'), sheetUp = sheetEl.dataset.state !== 'closed';
+    const pageUp = up('hpage') || up('hlog'), homeUp = up('home') || up('ports'), t = sd
+      ? (sd !== 'nv' && on && sheetUp && !pageUp && !homeUp ? '--panel' : b.classList.contains('hbarup') && up('hbar') ? '--pg-bar'
+        : pageUp ? '--pg-page' : homeUp ? '--hbg' : sd === 'nv' || on ? '--pg-page' : '--panel')
+      : on && (b.dataset.sec === 'map' || b.dataset.sec === 'settings') && !sheetUp ? '--navy'
+        : pageUp ? '--pg-page' : homeUp ? '--hbg' : '--panel';
     const c = getComputedStyle(de).getPropertyValue(t).trim();
     de.style.backgroundColor = c;   // ('' if a token is missing: the style sheet's color)
   }
   // a look change (data-sd, the classes on <html>), the panel up or down, the bar, a page or Home showing: whatever changes it, it follows
-  const bandMo = new MutationObserver(guard(recs => { if (recs.some(r => r.target === de || r.target === document.body || r.target.parentElement === document.body)) band(); }));
+  // (only <html>, <body> and the elements band() reads, never the whole page: the map's tiles and markers change their classes all the time.
+  // #hpage, #hlog and #hbar come later (pages.js, logpage.js): body's own children are watched for them, and each is watched as it comes)
+  const BAND_IDS = ['sheet', 'home', 'ports', 'hpage', 'hlog', 'hbar'];
+  const bandWatch = () => { for (const id of BAND_IDS) { const el = document.getElementById(id); if (el && el.parentElement === document.body) bandMo.observe(el, { attributes: true, attributeFilter: ['hidden', 'data-state'] }); } };
+  const bandMo = new MutationObserver(guard(recs => { if (recs.some(r => r.type === 'childList')) bandWatch(); band(); }));
   bandMo.observe(de, { attributes: true, attributeFilter: ['data-sd', 'class'] });
-  bandMo.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-sec', 'hidden', 'data-state'], subtree: true });
+  bandMo.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-sec'], childList: true });
+  bandWatch();
   undo.push(() => { bandMo.disconnect(); de.style.backgroundColor = ''; });
   // While Home is up, the map and everything else under it is out of reach of the keyboard and screen readers (notes, the
   // what's-new card and the night-red tint stay: they show over Home). Only while Home really shows: never anything out of reach otherwise.
@@ -168,7 +177,13 @@ window.sfcHomeStart = A => {
     if (PG && PG.step && cur === st.sfc) try { shown = !!PG.step(st.sfc, st.sub || null, st.id || null); } catch (e) { console.error(e); }   // the page's own screen for this step (or its list)
     // fixes-nav (Dec 14): a step to a page's screen that can't come back (a Groups chat closed when you left Groups, a catch deleted) is
     // skipped the same way, so Back always shows something new (never the same list twice)
-    if (st.sub && !shown && dir && cur === st.sfc && !dead) { history.go(dir); return; }
+    // Back: one more step back. Forward: there may be nothing beyond (history.go(1) at the end does nothing, and that can't be known),
+    // so this step becomes the page's own (its list): what shows is what it says, and Back from it works (review, Dec 15)
+    if (st.sub && !shown && dir && cur === st.sfc && !dead) {
+      if (dir < 0) { history.go(-1); return; }
+      history.replaceState({ sfc: st.sfc, d: st.d }, '', location.href);
+      if (PG && PG.step) try { PG.step(st.sfc, null, null); } catch (e) { console.error(e); }
+    }
     if (afterPop && !dead) { const f = afterPop; afterPop = null; if (cur === 'map') f(); }
   });
   listen(window, 'popstate', () => popped());
