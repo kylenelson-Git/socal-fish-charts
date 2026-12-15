@@ -57,7 +57,7 @@ STATE = """(() => ({ sec: document.body.dataset.sec, home: !document.querySelect
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(state=None, ver=None, alerts=NONE, path="index.html", vp=(390, 844), patch=None, extra=None, tides=None, aborts=(), ready=True, data=None, wait=900):
+        async def page(state=None, ver=None, alerts=NONE, path="index.html", vp=(390, 844), patch=None, extra=None, tides=None, aborts=(), ready=True, data=None, wait=900, edits=None):
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True)
             init = "try { localStorage.setItem('sfc.test', '1');" + (f"localStorage.setItem('sfc.state', {json.dumps(json.dumps(state))});" if state else "") \
                 + (f"localStorage.setItem('sfc.ver', {json.dumps(json.dumps(ver))});" if ver else "") + (extra or "") + " } catch (e) {}"
@@ -75,6 +75,11 @@ async def main():
                     resp = await route.fetch(); body = json.loads(await resp.text()); data(body)
                     await route.fulfill(response=resp, body=json.dumps(body))
                 await pg.route("**/data/app.json", changed)
+            for glob, fn in (edits or {}).items():   # (fixes-data) another data file as served, with a change: { "**/data/currents.json": fn(body) }
+                async def edited(route, fn=fn):
+                    resp = await route.fetch(); body = json.loads(await resp.text()); fn(body)
+                    await route.fulfill(response=resp, body=json.dumps(body))
+                await pg.route(glob, edited)
             patch = [PAGES_OFF] + FRIENDS_OFF + list(patch or [])   # (v0.31.0: see PAGES_OFF; v0.32: FRIENDS_OFF)
             if patch:   # the switches: app.js as served, with one value changed. The deploy's gate runs on the minified build
                 # (true is !0 there, with no spaces), so each switch is found by a pattern that reads both, never by exact text.
@@ -730,6 +735,59 @@ async def main():
         await pg.goto(BASE + "index.html", wait_until="load"); await pg.wait_for_timeout(300)
         r = await pg.evaluate("[!document.querySelector('#home').hidden, getComputedStyle(document.documentElement).backgroundColor]")
         check("homes_black_root_needs_no_script_its_there_from_the_first_paint", r == [True, "rgb(10, 11, 12)"], r)
+        await ctx.close()
+
+        # ---- fixes-data (Dec 14; plans/status/fixes-data.md): Home says how old each reading is, and words match the numbers shown
+        CELL = """(lab => { const c = [...document.querySelectorAll('#line .hcell')].find(x => x.querySelector('.hlab').textContent === lab); if (!c) return null; const s = c.querySelector('.hsub');
+          return [c.querySelector('.hval').textContent, s.textContent, s.classList.contains('old')]; })"""
+        def cur_end(hours, grids=None):   # every surface grid's newest radar hour (or only the named grids') set so many hours before the pinned clock
+            t = (FIX - datetime.timedelta(hours=hours)).strftime('%Y-%m-%dT%H:00Z')
+            def fn(body):
+                for g in body['grids']:
+                    if grids is None or g.get('name') in grids: g['nowEnd'] = t
+            return fn
+        # 1. the Current cell: the radar posts a few hours late and the file is rebuilt every hour, so 3 hours is its normal age; past 6 hours
+        #    the cell says how old it is, in the old style (like the wind and waves past 1.5 hours)
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", edits={"**/data/currents.json": cur_end(9)})
+        c9 = await pg.evaluate(CELL, "Current"); line9 = await pg.evaluate("document.querySelector('#line').getAttribute('aria-label')")
+        check("fixes_data_1_a_current_reading_9_hours_old_shows_its_age_in_the_old_style", c9 is not None and c9[1] == "9 h old" and c9[2] and "9 h old" in (line9 or ""), {"cell": c9, "line": line9})
+        await ctx.close()
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", edits={"**/data/currents.json": cur_end(3)})
+        c3 = await pg.evaluate(CELL, "Current")
+        check("fixes_data_1_a_current_reading_3_hours_old_is_the_radars_usual_lag_and_not_marked_old", c3 is not None and c3[0] != "—" and not c3[2] and "old" not in c3[1], c3)
+        await ctx.close()
+        # 2. the "as of" of a current reading is the time of the grid it came from: Marina del Rey is past the 2 km grid, so the 6 km grid's hour
+        ctx, pg, errs = await page(state={"port": 7}, ver="0.28.0", edits={"**/data/currents.json": cur_end(8, ("6 km",))}, wait=1500)   # 12:00 UTC: 4:00 AM in California; the 2 km grid stays at 9:00 AM
+        cn = await pg.evaluate("(document.querySelector('#curNow') || {}).textContent || ''")
+        check("fixes_data_2_the_current_off_marina_del_rey_is_as_of_the_6_km_grids_hour", bool(re.search(r"to 4:00\s?AM \(8 h ago\)", cn)) and "9:00" not in cn, cn)
+        await ctx.close()
+        # 3. Refresh claims only what it reached: the warnings and the Weather Service forecast don't load here; a build from another day names the day
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", aborts=["https://api.weather.gov/**"], data=lambda body: body.update(built="2026-12-10T19:37Z"))
+        await pg.evaluate("document.querySelector('[data-refresh]').click()")
+        try: await pg.wait_for_function("/update/.test(document.querySelector('#toast').textContent)", timeout=40000)
+        except Exception: pass
+        tt = await pg.evaluate("document.querySelector('#toast').textContent")
+        check("fixes_data_3_refresh_never_says_it_checked_warnings_or_forecasts_that_failed", "update" in tt and not re.search(r"(?i)warnings[^.]*checked just now", tt) and not re.search(r"(?i)forecasts?[^.]*checked just now", tt)
+              and re.search(r"(?i)couldn’t check[^.]*warnings", tt), tt)
+        check("fixes_data_3_refresh_names_the_day_of_a_build_from_another_day", "Thu 11:37" in tt, tt)
+        await ctx.close()
+        # 6. Ensenada's forecast is the wind map's copy: its age is the wind map's, so a map built 20 hours ago gives no next-morning line on the Plan tile
+        ctx, pg, errs = await page(state={"port": 12}, ver="0.28.0", wait=2500)
+        mx_fresh = await pg.evaluate(TILE + "('plan')")
+        check("fixes_data_6_control_a_fresh_wind_map_gives_ensenada_its_next_morning_line", "AM:" in mx_fresh["sub"], mx_fresh)
+        await ctx.close()
+        ctx, pg, errs = await page(state={"port": 12}, ver="0.28.0", wait=2500, edits={"**/data/wind.json": lambda body: body.update(built=(FIX - datetime.timedelta(hours=20)).strftime('%Y-%m-%dT%H:%M:%S+00:00'))})
+        mx_old = await pg.evaluate(TILE + "('plan')")
+        saved = await pg.evaluate("(() => { const k = sfcT.home.fcKey(), f = k ? JSON.parse(localStorage.getItem('sfc.' + k) || 'null') : null; return f ? [f.at, f.made] : null; })()")
+        check("fixes_data_6_a_wind_map_20_hours_old_is_not_a_fresh_forecast_for_ensenada", "AM:" not in mx_old["sub"] and saved and saved[0] <= MS - 19 * 3600000, {"tile": mx_old, "saved": saved})
+        await ctx.close()
+        # 11. the wind word goes with the number shown: 14.6 kn shows as 15 KN, and 15 is Fresh, not Moderate
+        def wind146(body):
+            for s in body['stations']:
+                if s.get('windKn') is not None: s['windKn'] = 14.6
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", edits={"**/data/now.json": wind146})
+        w146 = await pg.evaluate(CELL, "Wind"); l146 = await pg.evaluate("document.querySelector('#line').getAttribute('aria-label')")
+        check("fixes_data_11_wind_of_14_6_kn_shows_15_kn_and_is_called_fresh", w146 is not None and w146[0].endswith("15 KN") and w146[1] == "Fresh" and "fresh" in (l146 or "") and "moderate" not in (l146 or ""), {"cell": w146, "line": l146})
         await ctx.close()
 
         # ---- 13. Home is the first thing painted (it's in the page itself), and it never traps the app behind it
