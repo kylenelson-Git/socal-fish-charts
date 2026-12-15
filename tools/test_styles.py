@@ -642,6 +642,21 @@ async def main():
         bars = dict(re.findall(r"(\w+): '(#[0-9A-F]{6})'", boot[boot.index("var BAR"):boot.index("};", boot.index("var BAR"))]))
         pages = {k: re.search(r'html\[data-sd="' + k + r'"\]\s*\{[^}]*--sd-page:\s*(#[0-9A-Fa-f]{6})', css) for k in ("day", "night", "sun", "nv")}
         check("one_theme_color_per_style_boot_js_table_matches_the_css_page_colors", bars and all(pages[k] and pages[k].group(1).upper() == bars[k] for k in bars), [bars, {k: v and v.group(1) for k, v in pages.items()}])
+        # Dec 12 small bug ("credits behind the status pill"): the map's credits (the chart's "not for navigation", Esri's "Powered by Esri" when
+        # it's on) sat under the bottom bar. On the map, at 390 and 320 px and in landscape, no bar covers any of them and all of it is on screen
+        COVER = """(() => { const a = document.querySelector('.leaflet-control-attribution'); if (!a) return 'none'; const r = a.getBoundingClientRect(), out = [];
+          if (r.left < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.top < 0) out.push('off screen ' + [r.left, r.top, r.right, r.bottom].map(Math.round));
+          for (let x = r.left + 2; x < r.right - 1; x += 5) for (let y = r.top + 2; y < r.bottom - 1; y += 4) { const e = document.elementFromPoint(x, y); if (e && !a.contains(e) && !e.closest('.leaflet-pane, .leaflet-control-container')) { out.push((e.closest('[id]') || e).id || e.tagName); break; } }
+          return [...new Set(out)].slice(0, 4); })()"""
+        for vp in ((390, 844), (320, 568), (844, 390)):
+            ctx, pg, errs = await page(state={"port": 2, "screen": "day"}, vp=vp)
+            await pg.evaluate("location.hash = '#map'"); await pg.wait_for_timeout(1200)
+            cov = await pg.evaluate(COVER); bar = await pg.evaluate("(b => !!b && b.getBoundingClientRect().height > 0)(document.querySelector('#botBar'))")
+            check(f"the_maps_credits_are_never_under_the_bottom_bar_at_{vp[0]}x{vp[1]}", bar and cov == [], {"covered": cov, "bar": bar})
+            await pg.evaluate("document.querySelector('#botBar .barfold') && document.querySelector('#botBar .barfold').click()"); await pg.wait_for_timeout(700)
+            cov2 = await pg.evaluate(COVER)
+            check(f"and_not_with_the_bar_opened_either_at_{vp[0]}x{vp[1]}", cov2 == [], cov2)
+            await ctx.close()
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")
     if fails: say(f"FAILED: {fails}"); sys.exit(1)
