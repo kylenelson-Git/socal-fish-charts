@@ -63,7 +63,9 @@
     "test_icons.py",
     "test_v036.py",
     "test_settings_page.py",
-    "test_groups_page.py"
+    "test_groups_page.py",
+    "test_fishcount_switch.py",
+    "test_fishcount_paused.py"
   ],
   "server": [
    "test_crew_server.mjs"
@@ -134,7 +136,8 @@
   "test_outage.py": "none",
   "rock_test.py": "none",
   "upwelling_test.py": "none",
-  "test_blend_fallback.py": "none"
+  "test_blend_fallback.py": "none",
+  "test_fishcount_switch.py": "none"
  },
  "timeouts": {"test_blend_fallback.py": 600}
 }
