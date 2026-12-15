@@ -60,7 +60,8 @@
     "test_plan_rules.py",
     "test_icons.py",
     "test_v036.py",
-    "test_settings_page.py"
+    "test_settings_page.py",
+    "test_groups_page.py"
   ],
   "server": [
    "test_crew_server.mjs"
