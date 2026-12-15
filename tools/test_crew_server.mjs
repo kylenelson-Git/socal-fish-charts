@@ -531,13 +531,13 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
 { const mk = async (ip) => { const g = { id: b64u(16).slice(0, 22), inv: b64u(32), L: b64u(32) }; clock += 1000;
     g.r = await call('POST', '/v1/crews', { body: { id: g.id, auth: await sha(g.inv), mtok: await sha(g.L), name: box() }, ip }); return g; };
   const join = async (g, m, ip) => call('POST', `/v1/crews/${g.id}/join`, { body: { mtok: await sha(m), name: box() }, token: g.inv, ip });
-  // 1. joins: 10 new members an hour and 30 a day per group; a member repeating their join is never held back
+  // 1. joins: 25 new members an hour and 60 a day per group (a club's morning fits; Dec 15 pre-mortem); a member repeating their join is never held back
   { const g = await mk('192.0.2.101'), ms = []; let ok = 0, first = null;
-    for (let i = 0; i < 11; i++) { const m = b64u(32); const x = await join(g, m); if (x.status === 201) { ok++; ms.push(m); } else { first = x; break; } }
-    check('joins: 10 an hour per group, then 429', ok === 10 && first && first.status === 429, { ok, first });
+    for (let i = 0; i < 26; i++) { const m = b64u(32); const x = await join(g, m); if (x.status === 201) { ok++; ms.push(m); } else { first = x; break; } }
+    check('joins: 25 an hour per group, then 429', ok === 25 && first && first.status === 429, { ok, first });
     r = await join(g, ms[0]); check('joins: a member repeating the join still gets in (a retry)', r.status === 200, r);
-    let day = 10; for (let h = 0; h < 3; h++) { clock += 61 * 60000; for (let i = 0; i < 10; i++) { const x = await join(g, b64u(32)); if (x.status === 201) day++; else break; } }
-    check('joins: 30 a day per group', day === 30, day);
+    let day = 25; for (let h = 0; h < 3; h++) { clock += 61 * 60000; for (let i = 0; i < 25; i++) { const x = await join(g, b64u(32)); if (x.status === 201) day++; else break; } }
+    check('joins: 60 a day per group', day === 60, day);
     clock += 23 * 3600e3; r = await join(g, b64u(32)); check('joins: the next day, joins again', r.status === 201, r); }
   // 3. posts: 30 an hour per member (the group's 120 still holds); the others still post
   { const g = await mk('192.0.2.102'), P = b64u(32); await join(g, P); let n = 0, last = null;
@@ -545,17 +545,17 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     check('posts: 30 an hour per member, then 429 (you)', n === 30 && last && last.status === 429 && last.j.you === true, { n, last });
     r = await call('POST', `/v1/crews/${g.id}/posts`, { body: box(), token: g.L }); check('posts: the others still post', r.status === 201, r);
     clock += 3601e3; r = await call('POST', `/v1/crews/${g.id}/posts`, { body: box(), token: P }); check('posts: an hour later, the member posts again', r.status === 201, r); }
-  // 2. failed requests: an address that gets 30 refusals (401/403) in a minute is answered 429 without waking any group, for the rest of that minute
+  // 2. failed requests: an address that gets 120 refusals (401/403) in a minute is answered 429 without waking any group, for the rest of that minute
   { const ip = '198.51.100.77'; let fails401 = 0;
-    for (let i = 0; i < 30; i++) { const x = await call('GET', `/v1/crews/${b64u(16).slice(0, 22)}/posts?since=0`, { token: b64u(32), ip }); if (x.status === 401) fails401++; }
+    for (let i = 0; i < 120; i++) { const x = await call('GET', `/v1/crews/${b64u(16).slice(0, 22)}/posts?since=0`, { token: b64u(32), ip }); if (x.status === 401) fails401++; }
     const nid = b64u(16).slice(0, 22); r = await call('GET', `/v1/crews/${nid}/posts?since=0`, { token: b64u(32), ip });
-    check('fails: 30 refusals a minute per address, then 429 (never 401, which phones read as removed)', fails401 === 30 && r.status === 429, { fails401, r });
+    check('fails: 120 refusals a minute per address, then 429 (never 401, which phones read as removed)', fails401 === 120 && r.status === 429, { fails401, r });
     check('fails: and the group’s object isn’t woken', !env.CREW.objs.has(nid), '');
     r = await call('GET', `/v1/crews/${b64u(16).slice(0, 22)}/posts?since=0`, { token: b64u(32), ip: '198.51.100.78' }); check('fails: another address is answered as before', r.status === 401, r);
     clock += 61000; r = await call('GET', `/v1/crews/${b64u(16).slice(0, 22)}/posts?since=0`, { token: b64u(32), ip }); check('fails: a minute later, as before', r.status === 401, r);
     const g = await mk('192.0.2.103'); let ok = 0; for (let i = 0; i < 40; i++) { const x = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.L, ip: '198.51.100.79' }); if (x.status === 200) ok++; }
     check('fails: a member’s own requests aren’t counted', ok === 40, ok);
-    for (let i = 0; i < 30; i++) await call('DELETE', `/v1/crews/${g.id}/posts/${b64u(12)}x`, { token: b64u(32), ip: '2001:db8:77:1::5' });
+    for (let i = 0; i < 120; i++) await call('DELETE', `/v1/crews/${g.id}/posts/${b64u(12)}x`, { token: b64u(32), ip: '2001:db8:77:1::5' });
     r = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.L, ip: '2001:db8:77:1:abcd::9' }); check('fails: an IPv6 address counts by its /64', r.status === 429, r);
     // with Cloudflare's rate-limit binding (AUTH_FAILS): its answer, shared by the location's isolates, blocks too
     let asked = 0; const env2 = { ...env, AUTH_FAILS: { limit: async ({ key }) => ({ success: ++asked <= 5 && typeof key === 'string' }) } };

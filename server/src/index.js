@@ -76,7 +76,7 @@ const CHAT_PER_MEMBER = 30, BITES_PER_MEMBER = 10, PUSH_DAY_MAX = 3000, SUBS_PER
 // Dec 15 (relay hardening): a group takes 10 new members an hour and 30 a day (one invite can't stock up spare memberships; a
 // phone held back keeps the group and joins on its next check); one member posts 30 an hour (the group's 120 still holds); a
 // request body is 16 KB at most; an address refused (401/403) 30 times in a minute is answered 429 for the rest of that minute
-const JOINS_PER_HOUR = 10, JOINS_PER_DAY = 30, POSTS_PER_MEMBER = 30, MAX_BODY = MAX_CT * 2, FAILS_PER_MIN = 30;
+const JOINS_PER_HOUR = 25, JOINS_PER_DAY = 60, POSTS_PER_MEMBER = 30, MAX_BODY = MAX_CT * 2, FAILS_PER_MIN = 120;
 // notifications: sent from the group's alarm, 6 per run, a second apart. Each push costs about half a millisecond of CPU (a fresh
 // key exchange and encryption per phone), and a free-plan run gets 10 ms; on the paid plan this can go up to 40 or so (50
 // requests a run). A push the phone can't get within its TTL is dropped by the push service; one still waiting here after 6 hours too
@@ -228,7 +228,7 @@ export class Crew {
       const had = await this.s.get('h:' + b.mtok); if (had) return json({ mid: had, lead: meta.lead === had });   // a retry
       if (meta.max && (meta.mn || 0) >= meta.max) return json({ error: 'used' }, 409);   // a pair has its two
       if ((meta.mn || 0) >= MAX_MEMBERS) return json({ error: 'the group is full' }, 409);
-      const jt = (meta.jt || []).filter(x => t - x < DAY);   // when the last day's new members joined (at most 30 times)
+      const jt = (meta.jt || []).filter(x => t - x < DAY);   // when the last day's new members joined (at most 60 times)
       if (jt.length >= JOINS_PER_DAY || jt.filter(x => t - x < 3600e3).length >= JOINS_PER_HOUR) return json({ error: 'slow down' }, 429);
       const mid = rid();
       await this.s.put({ ['m:' + mid]: { mid, h: b.mtok, ts: t, name: b.name }, ['h:' + b.mtok]: mid, meta: { ...meta, mn: (meta.mn || 0) + 1, rev: rev + 1, jt: [...jt, t] } });
