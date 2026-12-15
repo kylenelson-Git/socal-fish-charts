@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image
 
 DEM = "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer/exportImage"
-UA = "socal-fish-charts spot check (github.com/kylenelson-Git/socal-fish-charts)"
+UA = polite.UA   # Dec 15, 2026: our user agent with support@saltwaterdashboard.com (polite.py)
 # id: (mode, radius in nautical miles for "top" or half-size in degrees for "island")
 JOBS = {
     "nine_n": ("top", 1.5), "nine_s": ("top", 1.5), "f43": ("top", 1.5), "f125": ("top", 1.5), "avalonb": ("top", 1.5),

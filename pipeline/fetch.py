@@ -125,6 +125,11 @@ BUDGET = 200   # seconds per file: a hung ERDDAP server must not hold up the who
 # and skipped by every later download this run (currents.py and now.py read the same file), so one block costs seconds, not
 # minutes per file. A 400 or 404 is about one query and a slow transfer is still a live server, so those don't count.
 DEAD_FILE = os.environ.get("SFC_DEAD_FILE", "/tmp/sfc-dead-hosts.txt")
+# Dec 15, 2026: a 403 gets ONE more try at the same address after RETRY_403_S seconds, once per host per build, when the file's
+# budget still holds the pause and 30 s of transfer (MUR failed on 2 of 10 builds with 403 from coastwatch.pfeg on every request).
+# A second 403 marks the host dead as before. 429 and 5xx already get curl's own one retry (--retry 1).
+RETRY_403_S = 20
+_polite_retried = set()
 def dead_hosts():
     try: return set(open(DEAD_FILE).read().split())
     except OSError: return set()
@@ -215,6 +220,15 @@ def get(name, urls, report, known_gone=False):
             polite.note(host, p.returncode == 0, (p.stderr.strip().splitlines() or [""])[-1][-160:])
             if p.returncode not in DROPPED or attempt == 2 or left < 40: break
             print(f"     {name}: connection dropped (curl {p.returncode}), trying again"); time.sleep(3)
+        left = BUDGET - (dt.datetime.now().timestamp() - t0)
+        if p.returncode == 22 and re.search(r"error: 403\b", p.stderr) and host not in _polite_retried and left - RETRY_403_S >= 30:
+            _polite_retried.add(host)
+            print(f"     {name}: {host} answered 403; one more try in {RETRY_403_S} s"); time.sleep(RETRY_403_S)
+            left = BUDGET - (dt.datetime.now().timestamp() - t0)
+            if os.path.exists(tmp): os.remove(tmp)
+            p = subprocess.run(["curl", "-A", UA, "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
+                                "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
+            polite.note(host, p.returncode == 0, (p.stderr.strip().splitlines() or [""])[-1][-160:])
         if p.returncode != 0:
             body = open(tmp, errors="replace").read(300) if os.path.exists(tmp) else ""
             errs.append({"url": u, "curl": p.stderr.strip()[-300:], "body": body.replace("\n", " "), "unknown": unknown_answer(p.stderr, body, u)})

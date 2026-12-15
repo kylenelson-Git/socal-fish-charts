@@ -23,6 +23,7 @@ from scipy.spatial import cKDTree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from currents import pack, OUT  # noqa: E402
 import coastdir  # noqa: E402   (v0.36: up the coast, cell by cell)
+import wcofs_cache  # noqa: E402   (Dec 15, 2026: each run's answers asked once, kept in pipeline/in/wcofs between builds)
 
 BASE = "https://opendap.co-ops.nos.noaa.gov/thredds/dodsC/NOAA/WCOFS/MODELS"
 E0, E1, X0, X1, ST = 172, 372, 194, 346, 2          # model cells covering the map (29.9-34.5 N, 120.8-115.4 W), every other one
@@ -33,10 +34,14 @@ H = dt.timedelta(hours=1)
 
 
 def get(u, tries=3):
+    kept = wcofs_cache.read(u)   # the same address answered in an earlier build (a run's files don't change): the same bytes
+    if kept is not None: return kept
     err = None
     for a in range(tries):
         try:
-            with urllib.request.urlopen(u, timeout=120) as r: return r.read().decode()
+            with urllib.request.urlopen(u, timeout=120) as r: text = r.read().decode()
+            wcofs_cache.write(u, text)   # (only OPeNDAP data is kept, never an error page)
+            return text
         except Exception as e:  # noqa: BLE001
             err = e; time.sleep(3 * (a + 1))
     raise err
@@ -52,12 +57,16 @@ def blocks(text):   # OPeNDAP ASCII -> {variable: 2-D array}
 
 
 def latest_run(now):
+    """The newest 03z run NOAA has, newest first. WCOFS runs once a day, so a run the cache already found (wcofs_cache) is the
+    newest there can be until the next day's 03z: that build asks nothing. A newer run is still asked for every build until found."""
+    kept = wcofs_cache.newest_run()
     for back in range(3):
         d = (now - dt.timedelta(days=back)).strftime("%Y%m%d")
         run_t = dt.datetime.strptime(d, "%Y%m%d").replace(hour=3, tzinfo=dt.timezone.utc)
         if run_t > now: continue
+        if d == kept: return d, run_t
         try:
-            get(f"{BASE}/{d[:4]}/{d[4:6]}/{d[6:]}/wcofs.t03z.{d}.2ds.f001.nc.das", tries=1); return d, run_t
+            get(f"{BASE}/{d[:4]}/{d[4:6]}/{d[6:]}/wcofs.t03z.{d}.2ds.f001.nc.das", tries=1); wcofs_cache.found(d); return d, run_t
         except Exception:  # noqa: BLE001
             continue
     raise RuntimeError("no WCOFS run in the last 3 days")
@@ -165,7 +174,7 @@ def main():
         day_files = [fname(run, run_t, end - k * 3 * H) for k in range(9)]
         if any(f is None for f in now_files) or sum(f is not None for f in day_files) < 6: raise RuntimeError(f"run {run} doesn't cover {end:%Y-%m-%d %H}Z")
         day_files = [f for f in day_files if f]
-        dd = f"{BASE}/{run[:4]}/{run[4:6]}/{run[6:]}/{now_files[0]}.ascii?"
+        dd = f"{BASE}/{run[:4]}/{run[4:6]}/{run[6:]}/{fname(run, run_t, run_t + H)}.ascii?"   # the grid (the same in every file of a run) from f001: one address a run, kept
         grid = {v: blocks(get(dd + f"{v}%5B{E0}:{ST}:{E1}%5D%5B{X0}:{ST}:{X1}%5D"))[v] for v in ("lat_rho", "lon_rho", "mask_rho", "angle")}
         nu, nv = regrid(*mean_uv(run, now_files, grid), grid)
         du, dv = regrid(*mean_uv(run, day_files, grid), grid)

@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "data", "storms.json")
 FEED = "https://www.nhc.noaa.gov/CurrentStorms.json"
-UA = {"User-Agent": "SoCalFishCharts/0.16 (github.com/kylenelson-Git/socal-fish-charts)"}
+UA = {"User-Agent": polite.UA}   # Dec 15, 2026: our user agent with support@saltwaterdashboard.com, whatever the host (polite.py)
 KML = "{http://www.opengis.net/kml/2.2}"
 NAMES = {"HU": "Hurricane", "TS": "Tropical Storm", "TD": "Tropical Depression", "PTC": "Potential Tropical Cyclone", "STS": "Subtropical Storm",
          "STD": "Subtropical Depression", "PC": "Post-Tropical Cyclone", "TY": "Typhoon", "RL": "Remnant Low"}

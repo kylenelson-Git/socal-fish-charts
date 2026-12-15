@@ -37,7 +37,7 @@ LAND = os.path.join(HERE, "baja_land.json")
 BOX = (21.9, 31.95, -118.8, -108.9)   # lat0, lat1, lon0, lon1: to the top of the Sea of Cortez (the Pacific side north of 30.3 is the main chart's)
 ERD = {"pfeg": "https://coastwatch.pfeg.noaa.gov/erddap", "upwell": "https://upwell.pfeg.noaa.gov/erddap", "cw": "https://coastwatch.noaa.gov/erddap"}
 HYCOM = "https://ncss.hycom.org/thredds/ncss/FMRC_ESPC-D-V02_uv3z/FMRC_ESPC-D-V02_uv3z_best.ncd"
-UA = {"User-Agent": "SoCalFishCharts/0.16 (github.com/kylenelson-Git/socal-fish-charts)"}
+UA = {"User-Agent": polite.UA}   # Dec 15, 2026: our user agent with support@saltwaterdashboard.com, whatever the host (polite.py)
 import coastdir  # noqa: E402   (v0.36: up the coast, cell by cell; none south of the chart, 30.3 N)
 H = 3600
 
