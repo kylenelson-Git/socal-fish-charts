@@ -22,8 +22,8 @@ CREWS = [{"i": G1, "k": b64u(32), "j": b64u(16), "n": "Test boat", "at": MS - 5 
          {"i": F1, "k": b64u(32), "j": b64u(16), "n": "A friend", "at": MS - 3 * 86400000, "own": True, "pr": 1, "fm": "D" * 22, "kp": 1}]
 POSTS = {G1: [{"id": "p1", "ts": MS - 2 * H, "t": "bite", "sp": "Yellowtail", "la": 32.85, "lo": -117.35, "by": "A friend"}],
          G2: [{"id": "p2", "ts": MS - 26 * H, "t": "spot", "n": "Spot shared", "la": 32.7, "lo": -117.3, "by": "A friend"}]}
-CHAT = {G1: [{"id": "m1", "ts": MS - 3 * H, "by": "A friend", "x": "Leaving the dock at 5"}]}
-FULL = seed(crews=CREWS, crewMe="Me", crewPosts=POSTS, crewChat=CHAT, crewSeen={G1: MS - 86400000, G2: MS, F1: MS}, chatSeen={G1: MS, F1: MS})
+CHAT = {G1: [{"id": "m1", "ts": MS - 3 * H, "by": "A friend", "x": "Leaving the dock at 5"}], G2: [{"id": f"c{i}", "ts": MS - (60 - i) * 60000, "by": "A friend", "x": ("Last one in" if i == 39 else f"Chat line {i}")} for i in range(40)]}
+FULL = seed(crews=CREWS, crewMe="Me", crewPosts=POSTS, crewChat=CHAT, crewSeen={G1: MS - 86400000, G2: MS, F1: MS}, chatSeen={G1: MS, G2: MS, F1: MS})
 EMPTY = seed(crews=[], crewMe="Me")
 ON = r"(?:true|!0)"   # the switches as served, plain or minified
 GRP_OFF = (r"(pages:\s*\{[^}]*?groups:\s*)" + ON, r"\1false")
@@ -168,6 +168,15 @@ async def main():
         check("the_chat_shows_its_messages", await ev(pg, "document.querySelector('#crewCard').innerText.includes('Leaving the dock at 5')"))
         check("the_bar_stays_up_under_the_chat", s["bar"] and s["mark"] == ["groups"], s)
         await pg.screenshot(path=f"{OUT}/groups-chat.png")
+        # review, Dec 14: inside the page #hgrp scrolls, not #crewCard; a long chat opens at its newest line with the send box above the bar
+        await back(pg); await tap(pg, f'#crewList [data-chat="{G2}"]', 1000)
+        lc = await ev(pg, """(() => { const g = document.querySelector('#hgrp'), b = document.querySelector('#hbar'), sd = document.querySelector('#crewCard .chsend');
+          const last = [...document.querySelectorAll('#crewCard #chList *')].filter(e => e.textContent.trim() === 'Last one in').pop();
+          const top = b && getComputedStyle(b).display !== 'none' ? b.getBoundingClientRect().top : innerHeight, lr = last && last.getBoundingClientRect(), sr = sd && sd.getBoundingClientRect();
+          return { long: g.scrollHeight > g.clientHeight + 200, end: g.scrollHeight - g.scrollTop - g.clientHeight < 80, last: !!lr && lr.bottom <= top + 1 && lr.top >= 0 && (!sr || lr.bottom <= sr.top + 1), send: !!sr && sr.bottom <= top + 1 && sr.top >= 0 }; })()""") or {}
+        check("a_long_chat_opens_at_its_newest_line", lc.get("long") and lc.get("end") and lc.get("last"), lc)
+        check("the_chats_send_box_sits_above_the_bar", lc.get("send"), lc)
+        await back(pg); await tap(pg, f'#crewList [data-chat="{G1}"]', 800)
         await back(pg); s = await st(pg)
         check("the_back_swipe_returns_to_the_groups_list", ok_page(s) and not s["card"] and s["list"], s)
         await tap(pg, f'#crewList [data-chat="{G1}"]', 800)
@@ -243,6 +252,14 @@ async def main():
         check("a_mistake_puts_todays_sheet_back", s["oldPanel"] and not s["page"] and await ev(pg, PARTS, ["crewList"]) == ["crewList"] and await ev(pg, "!!document.querySelector('#p-groups #crewList')"), s)
         await ev(pg, "location.hash = '#plan'"); await pg.wait_for_timeout(900); s = await st(pg)   # (the old sheet covers the bar, as today)
         check("after_a_mistake_the_other_pages_still_work", s["plan"], s)
+        await ctx.close()
+        # review, Dec 14: a mistake while the page is showing: Groups comes back the old way and the map is not left out of reach
+        ctx, pg, errs = await page()
+        await tap(pg, '#tiles [data-go="groups"]', 900)
+        await ev(pg, "window.sfcT && window.sfcT.grppage && window.sfcT.grppage.uninstall()"); await pg.wait_for_timeout(600); s = await st(pg)
+        reach = await ev(pg, "!document.getElementById('map').inert && !document.getElementById('sheet').inert && !document.getElementById('map').hasAttribute('aria-hidden')")
+        check("a_mistake_while_showing_brings_groups_back_the_old_way", s["oldPanel"] and not s["page"] and s["sec"] == "groups", s)
+        check("a_mistake_while_showing_leaves_the_map_in_reach", reach, reach)
         await ctx.close()
 
         # ---- looks, small screen and large text

@@ -172,9 +172,11 @@ window.sfcPagesStart = (A, H) => {
     function off(e) {
       if (gone) return; gone = true;
       if (e) console.error('the Settings page stopped; Settings opens the old way', e);
+      const was = (() => { const g = document.getElementById('hset'); return !!g && !g.hidden; })();   // review, Dec 14: taken out while it showed
       while (sundo.length) { const f = sundo.pop(); try { f(); } catch (e2) { console.error(e2); } }
       if (SET && SET.off === off) SET = null;
       if (window.sfcT) delete window.sfcT.setpage;
+      if (was && e) { setUnder(false); try { if (H.reshow) H.reshow(); } catch (e2) { console.error(e2); } }   // Settings again, the old way, with the map in reach
     }
     undo.push(() => off(null));   // the pages taken out: this goes too
     const sg = f => function (...a) { if (gone || dead) return undefined; try { return f.apply(this, a); } catch (e) { off(e); return undefined; } };
@@ -261,10 +263,12 @@ window.sfcPagesStart = (A, H) => {
     function off(e) {
       if (gone) return; gone = true;
       if (e) console.error('the Groups page stopped; Groups opens the old way', e);
+      const was = (() => { const g = document.getElementById('hgrp'); return !!g && !g.hidden; })();   // review, Dec 14: taken out while it showed
       while (gundo.length) { const f = gundo.pop(); try { f(); } catch (e2) { console.error(e2); } }
       if (GRP && GRP.off === off) GRP = null;
       window.sfcGrpUp = null;
       if (window.sfcT) delete window.sfcT.grppage;
+      if (was && e) { setUnder(false); try { if (H.reshow) H.reshow(); } catch (e2) { console.error(e2); } }   // Groups again, the old way, with the map in reach
     }
     undo.push(() => off(null));   // the pages taken out: this goes too
     const sg = f => function (...a) { if (gone || dead) return undefined; try { return f.apply(this, a); } catch (e) { off(e); return undefined; } };

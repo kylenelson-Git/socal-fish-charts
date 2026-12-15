@@ -6910,17 +6910,18 @@ function chatLi(c, m, keptIds, now) {
   return `<li data-c="${esc(m.id)}" class="${mine ? 'me' : ''}${going ? ' going' : ''}"><div class="chm"><b>${esc(mine ? 'You' : chatName(c, m))}</b> <small>${esc(chatWhen(m.ts - chatSkew))}</small></div>${inv || `<p>${esc(m.x)}</p>`}
     <div class="chb">${going ? `<span class="chgo"><i class="ic ic-hourglass" aria-hidden="true"></i> goes ${esc(chatDay(chatEnd(m)))}</span>` : ''}${keptIds.has(m.id) ? '<span class="chkd"><i class="ic ic-keep" aria-hidden="true"></i> Kept</span>' : '<button type="button" class="linkbtn" data-keep><i class="ic ic-keep" aria-hidden="true"></i> Keep</button>'}${mine || (crewLeads(c) && !c.pr) ? '<button type="button" class="linkbtn" data-cdel>Delete</button>' : ''}</div></li>`;
 }
+const chatScroller = () => { const el = $('#crewCard'); return (el && el.closest('#hgrp')) || el; };   // review, Dec 14: inside the Groups page the page scrolls, not the card
 function chatPaint(c) {   // the messages and the kept ones; the box you type in is left alone
   const el = $('#crewCard'); if (!chatOn() || chatView !== c.i) return;
   const now = srvNow(), list = crewChat(c.i).filter(m => chatEnd(m) > now), kept = crewKept(c.i), keptIds = new Set(kept.map(k => k.id)), going = list.filter(m => chatGoing(m, now)).length;
-  const box = el.querySelector('#chList'), atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  const box = el.querySelector('#chList'), sc = chatScroller(), atEnd = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
   el.querySelector('#chGoing').innerHTML = going ? `<i class="ic ic-hourglass" aria-hidden="true"></i> <b>${going} message${going === 1 ? '' : 's'}</b> ${going === 1 ? 'goes' : 'go'} in the next 2 days. Tap <i class="ic ic-keep" aria-hidden="true"></i> Keep on any you want to save.` : '';
   el.querySelector('#chGoing').hidden = !going;
   box.innerHTML = list.length ? list.map(m => chatLi(c, m, keptIds, now)).join('') : `<li class="cwnone">No messages yet. ${c.pr ? `Say hi to ${esc(c.n || 'your friend')}.` : 'Say something to the group.'}</li>`;
   const kb = el.querySelector('#chKept'); kb.hidden = !kept.length;
   if (kept.length) { el.querySelector('#chKeptN').textContent = ` (${kept.length})`; el.querySelector('#chKeptList').innerHTML = kept.slice().sort((a, b) => a.ts - b.ts).map(k => `<li data-k="${esc(k.id)}"><div class="chm"><b>${esc(k.by)}</b> <small>${esc(chatWhen(k.ts - chatSkew))}</small></div><p>${esc(k.x)}</p><div class="chb"><button type="button" class="linkbtn" data-unkeep>Remove from this phone</button></div></li>`).join(''); }
   el.querySelector('#chPush').innerHTML = pushRowHtml(c);
-  if (atEnd) el.scrollTop = el.scrollHeight;
+  if (atEnd) sc.scrollTop = sc.scrollHeight;
 }
 function crewChatOpen(id) {
   const c = crews.find(x => x.i === id); if (!c || (c.pr && !CFG.friends)) return;
@@ -6937,7 +6938,7 @@ function crewChatOpen(id) {
       const f = el.querySelector('#chText'), x = f.value.trim().slice(0, CHAT_LEN), b = el.querySelector('#chGo'); if (!x || b.disabled) return;
       if (!takeMe(el)) return; const nm = el.querySelector('#cwMe'); if (nm) nm.closest('label').remove();
       b.disabled = true; b.textContent = 'Sending…';
-      try { await chatSend(c, x); f.value = ''; chatSeenNow(id); chatPaint(c); el.scrollTop = el.scrollHeight; renderCrews(); }
+      try { await chatSend(c, x); f.value = ''; chatSeenNow(id); chatPaint(c); const sc = chatScroller(); sc.scrollTop = sc.scrollHeight; renderCrews(); }
       catch (e) {
         if (e.status === 401) { crewGone(c); if (c.pr && c.gone) { if (chatView === id) crewChatOpen(id); return; } }   // v0.30: the friendship ended: friends.js said so; the chat shows it ended (no Send)
         toast(e.status === 429 ? 'The group is busy: try again in a few minutes.' : 'Couldn’t send. Check your signal and try again: your message is still there.', 5000); }
@@ -6959,7 +6960,7 @@ function crewChatOpen(id) {
       if (k && e.target.closest('[data-unkeep]')) { setCrewKept(id, crewKept(id).filter(x => x.id !== k.dataset.k)); chatPaint(c); }
     };
   }, 'chat');
-  chatPaint(c); const el = $('#crewCard'); el.scrollTop = el.scrollHeight;
+  chatPaint(c); const sc = chatScroller(); sc.scrollTop = sc.scrollHeight;
   Promise.all([chatSync(c), chatNamesLoad(c)]).then(() => { if (chatView === id) { chatSeenNow(id); chatPaint(c); renderCrews(); } }).catch(e => { if (e.status === 401) crewGone(c); });
   chatLastNew = Date.now(); clearTimeout(chatTimer); chatTimer = setTimeout(chatTick, CHAT_POLL);
 }
