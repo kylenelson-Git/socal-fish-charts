@@ -432,12 +432,12 @@ window.sfcPagesStart = (A, H) => {
   function drawCur() {
     const st = state(); if (st !== 'ok') { setCard('cur', line('', WAIT[st]), ''); return; }
     const l = H.lineCells(), c = l && l.cells.find(x => x.label === 'Current');
-    setCard('cur', c ? (c.value === '—' ? line('', c.sub) : line(c.value[0] + c.value.slice(1).toLowerCase(), c.sub)) : line('', 'No harbor picked'), '');
+    setCard('cur', c ? (c.value === '—' ? line('', c.sub) : line(c.value[0] + c.value.slice(1).toLowerCase(), c.sub, c.old ? 'old' : '')) : line('', 'No harbor picked'), '');   // (fixes-data: an old reading in the old style)
   }
   function drawWind() {
     const st = state(); if (st !== 'ok') { setCard('wind', line('', WAIT[st]), ''); return; }
     const key = H.fcKey(), f = key ? store.get(key, null) : null, now = Date.now();
-    const fresh = f && Array.isArray(f.wind) && now - (f.at || 0) < 12 * 36e5;
+    const fresh = f && Array.isArray(f.wind) && now - (f.made || f.at || 0) < 12 * 36e5;   // (fixes-data: Mexico's copy is as old as the wind map it came from)
     if (!fresh) { setCard('wind', line('', f && Array.isArray(f.wind) ? 'The saved forecast is over 12 hours old. Tap to load a new one.' : 'Forecast not loaded yet. Tap to load it.'), ''); return; }
     const m = H.nextMorning(), at = (ser, t) => { for (const v of ser || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
     const bars = []; let hi = null;

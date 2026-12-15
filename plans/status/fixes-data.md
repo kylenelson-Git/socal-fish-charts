@@ -43,3 +43,11 @@ age and uncertainty; never claim more than the data supports. Existing words and
 
 ## Log
 - Tests written and committed before the fix; not run here (no browser tests on this PC): the lead runs them.
+- Fix: web/app.js (curGrid/curEndMs/curAgeH/CUR_OLD_H, curWhen/curAgo take the reading, renderCurrent, the readout, a catch's saved
+  current time, Refresh's toast with fcOkAt/windOkAt, Mexico's copy saved at the wind map's time, planWeather's fromNow, rounded spot
+  flags, old spot forecasts in planVerdict and renderPlan, the plan's currents note), web/home.js (Current cell age, wind word, next
+  morning checks made), web/pages.js (Current card's old style, wind card checks made).
+- Knock-on: tools/test_v184_part5.py "a 1-hour-old calm forecast reads Good" runs at Dec 12 16:00 UTC, when the pinned wind map is
+  20 h old, so its spots now get the old-forecast caution. The check is about the harbor forecast's age, so it now serves the wind map
+  with a build time 1 h before its clock (the 46-hour case is unchanged). Other gate tests at a later clock (2027 closed seasons,
+  test_plan_biting's Dec 23 page) may now show the wind map's age at the spots: their checks read words and closures, not "good".

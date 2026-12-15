@@ -327,7 +327,7 @@ window.sfcHomeStart = A => {
   }
   function nextMorning() {   // 6 to 11 AM, today's until 9 AM and tomorrow's after: the strongest wind and the biggest seas in it
     const key = fcKey(), f = key ? store.get(key, null) : null, now = Date.now();
-    if (!f || !Array.isArray(f.wind) || !(now - (f.at || 0) < 12 * 36e5)) return null;   // (a forecast saved over 12 hours ago isn't one to plan on)
+    if (!f || !Array.isArray(f.wind) || !(now - (f.made || f.at || 0) < 12 * 36e5)) return null;   // (a forecast made over 12 hours ago isn't one to plan on; fixes-data: Mexico's copy is as old as the wind map it came from)
     const at = (ser, t) => { for (const v of ser || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
     const today = laDay(new Date(now)), late = (+laParts(new Date(now)).hour % 24) >= 9;
     let day = null, kn = null, dir = null, ft = null;
@@ -430,8 +430,8 @@ window.sfcHomeStart = A => {
     const wd = A.NOW && young('windKn', 'windT'); let w = null;
     if (wd && wd.o) {
       const kn = Math.round(wd.o.windKn), dir = fromDir(wd.o.windDir), old = wd.h > OLD_H;
-      w = { value: kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`, sub: old ? ageWords(wd.h) : windWord(wd.o.windKn), old, two: `Station ${kn < 1 ? 'calm' : `${dir ? dir + ' ' : ''}${kn} KN`}`,
-        words: kn < 1 ? 'calm wind' : `${windWord(wd.o.windKn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${knots(kn)}` };
+      w = { value: kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`, sub: old ? ageWords(wd.h) : windWord(kn), old, two: `Station ${kn < 1 ? 'calm' : `${dir ? dir + ' ' : ''}${kn} KN`}`,   // (fixes-data: the word goes with the rounded number shown)
+        words: kn < 1 ? 'calm wind' : `${windWord(kn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${knots(kn)}` };
     } else { const f = fcWind(); if (f) { const kn = Math.round(f.kn), dir = fromDir(f.dir), v = kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`;
       w = { value: v, sub: f.grid ? 'Forecast, wind map' : 'Forecast', old: false, two: `Forecast ${kn < 1 ? 'calm' : v}`, words: kn < 1 ? 'forecast wind calm' : `forecast wind ${dir ? dirLong(dir) + ' ' : ''}${knots(kn)}` }; } }
     let wa = null; try { wa = harborWindAlert ? harborWindAlert() : null; } catch (e) { wa = null; }
@@ -461,8 +461,11 @@ window.sfcHomeStart = A => {
     const c = curAt(hp.lat, hp.lng), d = c ? curDesc(c) : null;
     if (d) {
       const bound = d.word === 'Slack' ? 'Under 0.1 kn' : `Toward ${d.comp}`;   // (v0.36: the way the water moves; north and south were wrong where the coast runs east-west)
-      cells.push({ label: 'Current', value: d.word.toUpperCase(), sub: bound, old: false });
-      words.push(`current ${d.word.toLowerCase()}`);
+      // fixes-data (Dec 14): the radar reading's own age, from its grid's newest hour; past the app's 6 hours (CUR_OLD_H: the radar runs a few
+      // hours late as a rule) the cell says how old it is, in the old style. Baja's Navy drift is a forecast for this hour (no age)
+      const ch = typeof curAgeH === 'function' ? curAgeH(c) : null, old = ch != null && ch > (typeof CUR_OLD_H === 'number' ? CUR_OLD_H : 6);
+      cells.push({ label: 'Current', value: d.word.toUpperCase(), sub: old ? ageWords(ch) : bound, old });
+      words.push(`current ${d.word.toLowerCase()}${old ? `, ${ageWords(ch)}` : ''}`);
     } else none('Current', A.C || p.mx ? 'None here' : 'Didn’t load');
     const s = words.length ? words.join(', ') : 'no readings near the harbor right now';
     return { cells, sentence: `At ${p.n}: ${s[0].toUpperCase()}${s.slice(1)}.` };
