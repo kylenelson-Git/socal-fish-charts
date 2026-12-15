@@ -14,7 +14,7 @@ import contextlib, datetime as dt, io, os, re, socket, subprocess, sys, tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 PIPE = os.path.join(ROOT, 'pipeline')
 TMP = tempfile.mkdtemp(prefix='scb-ua-')
-os.environ.update(SFC_REQ_LOG=os.path.join(TMP, 'req.log'), SFC_DEAD_FILE=os.path.join(TMP, 'dead.txt'), SFC_USGS_WORK=os.path.join(TMP, 'usgs'))
+os.environ.update(SFC_REQ_LOG=os.path.join(TMP, 'req.log'), SFC_DEAD_FILE=os.path.join(TMP, 'dead.txt'), SFC_USGS_WORK=os.path.join(TMP, 'usgs'), SFC_WCOFS_CACHE=os.path.join(TMP, 'wcofs'))
 os.environ.pop('SFC_POLITE_HOLDS', None)
 
 fails = []

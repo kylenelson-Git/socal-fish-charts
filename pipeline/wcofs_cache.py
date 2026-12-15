@@ -36,12 +36,51 @@ def _path(url):
     return os.path.join(root(), run_of(url), hashlib.sha256(url.encode()).hexdigest()[:32] + ".txt")
 
 
-def valid(text):
-    """An OPeNDAP ASCII answer: a variable's header line (name[n][n]...) and at least one row of numbers."""
+def _expected(url):
+    """{variable: dims} the address asks for (name[a:s:b][n]...), or {} when it can't be read."""
+    q = (url or "").split(".nc.ascii?", 1)[-1]
+    out = {}
+    for part in q.split(","):
+        m = re.fullmatch(r"([A-Za-z_][\w.]*)((?:\[[\d:]+\])+)", part)
+        if not m: return {}
+        dims = []
+        for d in re.findall(r"\[([\d:]+)\]", m.group(2)):
+            n = [int(x) for x in d.split(":")]
+            dims.append(1 if len(n) == 1 else (n[2] - n[0]) // n[1] + 1 if len(n) == 3 else 0)
+        out[m.group(1)] = dims
+    return out
+
+
+def valid(text, url=None):
+    """An OPeNDAP ASCII answer: a variable's header line (name[n][n]...) and at least one row of numbers. With the address:
+    every asked variable is there with the asked grid size and ALL its values (a body cut short is not an answer)."""
     if not text: return False
     head = re.search(r"^[A-Za-z_][\w.]*\[\d+\]", text, re.M)
     row = re.search(r"^\[\d+\](\[\d+\])*,", text, re.M)
-    return bool(head and row)
+    if not (head and row): return False
+    if url is None: return True
+    exp = _expected(url)
+    if not exp: return True
+    lines = text.split("\n")
+    for name, dims in exp.items():
+        h = [i for i, l in enumerate(lines) if re.fullmatch(r"(?:[A-Za-z_][\w.]*\.)?" + re.escape(name) + r"((?:\[\d+\])+)\s*", l)]
+        if not h: return False
+        i = h[0]
+        got = [int(x) for x in re.findall(r"\[(\d+)\]", lines[i])]
+        want = [d for d in dims]
+        if got != want and got != [d for d in want if d != 1] and got != want[-len(got):]: return False
+        n = 0
+        for l in lines[i + 1:]:
+            if re.match(r"[A-Za-z_][\w.]*(\[\d+\])+\s*$", l): break
+            if not l.strip(): continue
+            vals = l.split(",", 1)[1] if l.startswith("[") and "," in l else l
+            parts = [x.strip() for x in vals.split(",")]
+            if any(re.fullmatch(r"-?\d+(\.\d*)?([eE][-+]?\d+)?|nan|NaN", x) is None for x in parts): return False
+            n += len(parts)
+        tot = 1
+        for d in got: tot *= d
+        if n != tot: return False
+    return True
 
 
 def read(url):
@@ -54,7 +93,7 @@ def read(url):
         tag, digest, kept_url = head.decode("utf-8").split(" ", 2)
         if tag != "sfc-wcofs-1" or kept_url != url or hashlib.sha256(body).hexdigest() != digest: raise ValueError("doesn't check out")
         text = body.decode("utf-8")
-        if not valid(text): raise ValueError("not OPeNDAP data")
+        if not valid(text, url): raise ValueError("not OPeNDAP data")
         return text
     except FileNotFoundError:
         return None
@@ -66,7 +105,7 @@ def read(url):
 
 def write(url, text):
     """Keep an answer (only a valid one, only for a cacheable url). Never fails the build."""
-    if not cacheable(url) or not valid(text): return False
+    if not cacheable(url) or not valid(text, url): return False
     p = _path(url)
     try:
         os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -95,7 +134,18 @@ def found(run):
         os.makedirs(os.path.join(r, run), exist_ok=True)
         with open(os.path.join(r, run, MARK), "w") as f: f.write(run + "\n")
         for d in os.listdir(r):
-            if d != run and os.path.isdir(os.path.join(r, d)) and (not re.fullmatch(r"\d{8}", d) or d < run):
-                shutil.rmtree(os.path.join(r, d), ignore_errors=True)
+            p = os.path.join(r, d)
+            if d < run and re.fullmatch(r"\d{8}", d) and os.path.isdir(p) and not os.path.islink(p): _drop(p)
     except OSError:
         pass
+
+
+def _drop(p):
+    """Remove a run folder this module made: only its own files (run.ok, <32 hex>.txt, .part leftovers), then the folder if empty.
+    A folder holding anything else is not ours (or not only ours): what isn't ours stays."""
+    for f in os.listdir(p):
+        if re.fullmatch(r"run\.ok|[0-9a-f]{32}\.txt|[0-9a-f]{32}\.txt\.\d+\.\d+\.part", f) and os.path.isfile(os.path.join(p, f)):
+            try: os.remove(os.path.join(p, f))
+            except OSError: pass
+    try: os.rmdir(p)
+    except OSError: pass
