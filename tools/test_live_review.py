@@ -169,6 +169,15 @@ async def main():
         iss = await pg.evaluate("sfcT.lr && sfcT.lr.issued ? [sfcT.lr.issued('2026-12-11T08:00:00-08:00'), sfcT.lr.issued('2026-12-11T15:30:00-08:00'), sfcT.lr.issued('2026-12-12T09:00:00-08:00'), sfcT.lr.issued('2026-12-11T12:40:00-08:00')] : null")
         want = [datetime.datetime(2026, 12, 11, 16, 0, tzinfo=UTC), datetime.datetime(2026, 12, 11, 11, 30, tzinfo=UTC), datetime.datetime(2026, 12, 12, 17, 0, tzinfo=UTC), datetime.datetime(2026, 12, 11, 20, 40, tzinfo=UTC)]
         check("15a_past_times_and_far_future_times_are_shown_as_given_a_slip_is_moved", iss and [x == int(w.timestamp() * 1000) for x, w in zip(iss, want)] == [True] * 4, [iss, [int(w.timestamp() * 1000) for w in want]])
+        am = await pg.evaluate("sfcT.lr.issued('2026-12-12T00:10:00-08:00')")
+        check("15a_a_future_time_labeled_am_is_not_the_pm_slip_so_it_is_shown_as_given", am == int(datetime.datetime(2026, 12, 12, 8, 10, tzinfo=UTC).timestamp() * 1000), am)
+        # offshore currents on bay catches (review): a catch inside a bay stores no current; open water keeps its reading
+        fill = 'i8:' + __import__('base64').b64encode(bytes([20]) * 2500).decode()
+        fillv = 'i8:' + __import__('base64').b64encode(bytes([10]) * 2500).decode()
+        grid = {"name": "2 km", "lon0": -117.5, "lat0": 32.5, "dlon": .01, "dlat": .01, "nx": 50, "ny": 50, "nu": fill, "nv": fillv, "du": fill, "dv": fillv, "nowEnd": "2026-12-11T19:00Z", "nowHours": 1}
+        cb = await pg.evaluate("g => { sfcT.lr.setCur({ grids: [g] }); return Promise.all([sfcT.lr.capture(L.latLng(32.783, -117.222), Date.now()), sfcT.lr.capture(L.latLng(32.70, -117.40), Date.now())]).then(r => r.map(c => c.cur || null)); }", grid)
+        check("15c_a_catch_inside_a_bay_saves_no_offshore_current", cb and cb[0] is None, cb)
+        check("15c_a_catch_in_open_water_keeps_its_current", cb and cb[1] is not None, cb)
         check("no_page_errors_1", not errs, errs[:3]); await ctx.close()
 
         # ---- 2 (the card itself): Mission Bay's barge tapped on the map
@@ -206,6 +215,12 @@ async def main():
         check("12_offline_chart_says_it_isnt_saved_on_this_phone", bool(msg) and 'saved on this phone' in msg, msg)
         await pg.screenshot(path=f"{OUT}/lr-offline-chart.png")
         check("no_page_errors_12", not errs, errs[:3]); await ctx.close()
+        ctx, pg, errs = await page(extra=seed(boat={"at": 1, "port": "x", "nm": 5, "z": 12, "near": 1, "n": 10, "failed": 0}))
+        await ctx.set_offline(True); await pg.wait_for_timeout(300)
+        await pg.click('#modes button[data-mode="chart"]')
+        msg = await poll(pg, "(t => /chart isn.t saved/i.test(t) ? t : '')([...document.querySelectorAll('#toast, #chartOff')].filter(e => !e.hidden).map(e => e.innerText).join(' '))", 10000)
+        check("12_offline_with_a_saved_area_says_bottom_is_saved_only_inside_it", bool(msg) and 'only inside' in msg and 'Bottom is:' not in msg, msg)
+        await ctx.close()
         await b.close()
     print(f"{passes} passed, {len(fails)} failed" + (f": {fails}" if fails else ''))
     sys.exit(1 if fails else 0)
