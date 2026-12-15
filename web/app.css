@@ -477,6 +477,7 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 #dayBar .seg { display: flex; background: var(--chip); border-radius: 18px; padding: 2px; }
 #dayBar .seg button { min-height: 44px; padding: 0 11px; border: 0; border-radius: 16px; background: none; color: var(--ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
 #dayBar .seg button.on { background: var(--navy); color: #fff; }
+#srcPick button { line-height: 1.15; } #srcPick .srcd { display: block; font-size: 12px; font-weight: 600; } #srcPick .srcsep { display: none; }   /* v0.36.18: the map's day under each button (the folded line says it in full) */
 #tbNote { margin: 6px 2px 0; font-size: 12px; line-height: 1.35; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 #tbNote.open { white-space: normal; }   /* one line until tapped, so the bar stays short */
 #tbNote.upw { color: var(--ink); font-weight: 600; }   /* a strong upwelling outlook leads the line; tapping opens Today */
@@ -710,6 +711,7 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 #botBar.folded, #dayBar.folded, #wxBar.folded { padding-top: 7px; padding-bottom: 7px; }
 .folded > :not(.barfold):not(.barsum) { display: none !important; }
 .folded > .barsum { display: block; padding-right: 36px; font-weight: 700; font-size: 14px; line-height: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.folded > .barsum.two { white-space: normal; line-height: 19px; padding-top: 3px; padding-bottom: 3px; }
 /* Bring your spots from Navionics */
 .navbox summary { font-weight: 700; font-size: 16px; cursor: pointer; list-style: revert; }
 .navbox .steps { margin: 8px 0 10px; padding-left: 22px; font-size: 14.5px; line-height: 1.4; } .navbox .steps li { margin: 3px 0; }

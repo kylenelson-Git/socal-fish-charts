@@ -2394,9 +2394,21 @@ addEventListener('resize', () => curPickUI());
 // Each view's bar (Bottom, Temps, Wind) folds down to one line with its ▾ and opens again with a tap on that line. Remembered
 // per view (S.fold), so the map can have the room while the choices stay one tap away.
 const FOLD = { botBar: 'bottom', dayBar: 'temps', wxBar: 'wind' };
+// v0.36.18: the dates on the Temps bar ("Mon D", lab()). Each is '' when the data has no date or it can't be read: never a wrong one.
+const satLab = s => (typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s) ? lab(s) : '');   // a satellite day, 2026-12-13
+const madeLab = b => { const t = typeof b === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(b) ? Date.parse(b) : NaN; return Number.isFinite(t) ? lab(laDay(new Date(t))) : ''; };   // the build's time, San Diego's day
+const chlSpan = d => {   // water color's days, already "Mon D" and oldest first: "Dec 2–11", "Nov 29–Dec 3", across the new year "Dec 28–Jan 3", one day "Dec 11"
+  const ok = x => typeof x === 'string' && /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([1-9]|[12]\d|3[01])$/.test(x);
+  if (!Array.isArray(d) || !d.length || !d.every(ok)) return '';
+  const a = d[0], z = d[d.length - 1], [ma, da] = a.split(' '), [mz, dz] = z.split(' ');
+  return a === z ? a : ma !== mz ? `${a}–${z}` : +dz > +da ? `${a}–${dz}` : '';   // (one month running backward: not a span to trust)
+};
+// v0.36.18 (plans/home-bay-and-latest-dates.md; Kyle, Dec 15): the folded Temps line says the picture's day: "🌡 Latest satellite · Dec 13",
+// an older day "🌡 Satellite · Dec 10", "🌡 Best guess · Dec 15" (the day the map was made), "🟢 Water color · Dec 2–11". No date known: as before.
 function foldSum(k) {
   if (k === 'temps') { const src = $('#srcPick button.on'), warn = $('#tbNote').classList.contains('warn');
-    return `${warn ? '⚠️ ' : ''}${S.ov === 'chl' ? '🟢 Water color' : `🌡 Temperature${src ? ` · ${src.textContent.trim()}` : ''}`}`; }
+    const w = src ? src.dataset.w || src.textContent.trim() : '', d = src ? src.dataset.d || '' : '', cs = chlSpan(D && D.chl && D.chl.days);
+    return `${warn ? '⚠️ ' : ''}${S.ov === 'chl' ? `🟢 Water color${cs ? ` · ${cs}` : ''}` : d ? `🌡 ${w} · ${d}` : `🌡 Temperature${w ? ` · ${w}` : ''}`}`; }
   if (k === 'bottom') { const n = $$('#botOpts button.on').length;
     return `🗺 ${{ relief: 'Relief', color: 'Blue', bands: 'Depth colors', sharp: 'Sharp', gray: 'Gray', dark: 'Dark' }[S.tone] || 'Relief'} map${n ? ` · ${n} extra${n > 1 ? 's' : ''} on` : ''}`; }
   return `💨 ${{ wind: 'Wind', gust: 'Gusts', seas: 'Seas', rain: 'Rain' }[S.wxv] || 'Wind'} · ${$('#wxLabel').textContent}`;
@@ -2406,7 +2418,7 @@ function foldUI() {
   for (const [id, k] of Object.entries(FOLD)) {
     const bar = $('#' + id), on = !!f[k], b = bar.querySelector('.barfold'); bar.classList.toggle('folded', on);
     b.textContent = on ? '▴' : '▾'; b.setAttribute('aria-expanded', String(!on)); b.setAttribute('aria-label', on ? 'Show the options' : 'Hide these options');
-    if (on) setIc(bar.querySelector('.barsum'), foldSum(k));
+    if (on) { const sm = bar.querySelector('.barsum'); setIc(sm, foldSum(k)); sm.classList.remove('two'); if (sm.scrollWidth > sm.clientWidth + 1) sm.classList.add('two'); }   // v0.36.18: a line too long for a narrow phone or big type takes two lines, never cut
   }
 }
 for (const [id, k] of Object.entries(FOLD)) $('#' + id).addEventListener('click', e => {
@@ -5913,6 +5925,13 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
   else { const d = HIST.days[k]; temp = sampler(unpack(d.t16 || d.t), 100); D.brk = d.brk || []; D.iso = []; }
   buildLines(); computeRange(); water.redraw(); legend(); dayUI();
 }
+function srcLabels() {   // the two buttons: what each shows, and its day under it
+  const n = HIST && Array.isArray(HIST.days) ? HIST.days.length : 0, sat = dayIdx != null && n > 0 && HIST.days[dayIdx];
+  const put = (src, w, d) => { const b = $(`#srcPick [data-src=${src}]`); if (!b || (b.dataset.w === w && (b.dataset.d || '') === d)) return;
+    b.dataset.w = w; b.dataset.d = d; b.innerHTML = `${esc(w)}${d ? `<span class="srcd"><span class="srcsep"> · </span>${esc(d)}</span>` : ''}`; };
+  put('best', 'Best guess', madeLab(D && D.built));
+  put('sat', sat && dayIdx !== n - 1 ? 'Satellite' : 'Latest satellite', satLab(sat ? sat.day : n ? HIST.days[n - 1].day : null));
+}
 // the Temps bar: temperature or water color, and for temperature, today's best guess or what the satellite saw on a day
 // (the newest first), with a line saying where the map comes from
 function dayUI() {
@@ -5920,7 +5939,7 @@ function dayUI() {
   bar.hidden = !show; if (!show) { if (playT) { clearInterval(playT); playT = null; } return; }
   const chl = S.ov === 'chl', sat = !chl && dayIdx != null && HIST;
   $$('#ovPick button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
-  $$('#srcPick button').forEach(b => b.classList.toggle('on', b.dataset.src === (sat ? 'sat' : 'best')));
+  $$('#srcPick button').forEach(b => b.classList.toggle('on', b.dataset.src === (sat ? 'sat' : 'best'))); srcLabels();
   $('#tbSrc').hidden = chl; $('#tbDays').hidden = !sat; $('#tbOpts').hidden = chl;
   const st = D.stats || {}, h = D.headline || {};
   if (chl) {
@@ -7218,7 +7237,7 @@ async function refreshData() {
       if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null;   // a new build: back to today, history reloads on demand
       D = a; G = D.grid; temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
-      buildLines(); buildMarkers(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend(); fresh = true;
+      buildLines(); buildMarkers(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend(); dayUI(); fresh = true;   // (dayUI: the Temps bar's dates follow the new build)
     }
   } catch (e) { ok = false; /* offline: keep what we have */ }
   await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null]);
@@ -7424,7 +7443,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => (
   tellAt: (la, lo) => crewTellCard(L.latLng(la, lo)),
   chat: { open: i => crewChatOpen(i || crews[0].i), list: i => crewChat(i || crews[0].i), kept: i => crewKept(i || crews[0].i), sync: () => crewPoll(), tick: () => chatTick(), pushCheck, pushBook, out: () => groupsOut(), into: d => groupsIn(d), get crews() { return crews; } },
   temp: (la, lo) => (temp ? temp(la, lo) : null), get C() { return C; }, get D() { return D; }, get NOW() { return NOW; }, ver: VERSION, accOpen: () => accOpen(), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
-  get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
+  get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, refresh: () => refreshData(), labels: { span: chlSpan, made: madeLab, sat: satLab }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
   plan: { stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), chartAge: () => chartAgeH(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },

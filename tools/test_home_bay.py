@@ -77,9 +77,9 @@ async def main():
             ctx, pg, errs = await page(state=look, data=lambda d: paint(d, [BAY]))
             r = await pg.evaluate(PIC, list(BAY_PT)); st = stops(r['bar'])
             await pg.screenshot(path=f"{OUT}/bay-{name}.png")
-            cap, end = (st[0], st[1]) if len(st) > 1 else (None, None)
+            cap = st[0] if st else None; end = next((c for c in st if c != cap), None)   # the cap, then the ramp's own cold end
             check(f"{name}: the test point is bay water at 66 °F, under the scale", r['t'] is not None and r['t'] < 67 and r['range'] and r['range'][0] > 67, r)
-            check(f"{name}: the scale shows a cold cap and '<' on its low end, none on the high", r['shown'] and r['lo'].startswith('<') and not r['hi'].startswith('>')
+            check(f"{name}: the scale shows a cold cap and '<' on its low end", r['shown'] and r['lo'].startswith('<')
                   and cap is not None and cap != end, {k: r[k] for k in ('lo', 'hi', 'bar')})
             check(f"{name}: water under the scale draws as the cap's washed color, not the end color", near(r['px'], cap) and not near(r['px'], end, 20), {'px': r['px'], 'cap': cap, 'end': end})
             if name == 'nv':
@@ -93,7 +93,7 @@ async def main():
         # ---- 2. warm water over the scale: '>' and a warm cap; all water inside: no cap, no '<' or '>'
         ctx, pg, errs = await page(state=LOOKS['day'], data=lambda d: paint(d, [WARM]))
         r = await pg.evaluate(PIC, [32.835, -117.46]); st = stops(r['bar'])
-        check("warm water over the scale: '>' on the high end and a washed warm cap", r['hi'].startswith('>') and r['range'][1] < 75 and len(st) > 2 and st[-1] != st[-2]
+        check("warm water over the scale: '>' on the high end and a washed warm cap", r['hi'].startswith('>') and r['range'][1] < 75 and len(st) > 10 and st[-1] == st[-2] != st[-3]
               and near(r['px'], st[-1]), {**{k: r[k] for k in ('lo', 'hi', 'range', 'px')}, 'stops': st}); await ctx.close()
         ctx, pg, errs = await page(state=LOOKS['day'], data=lambda d: paint(d, every=70.1))
         r = await pg.evaluate(PIC, list(BAY_PT))
@@ -142,8 +142,9 @@ async def main():
             check(f"{w}: an older day on the slider: 'Satellite · Dec 6', never 'Latest'", o['fold'].endswith('Satellite · Dec 6') and 'Latest' not in o['fold'] and o['sat'] == 'Satellite · Dec 6', o)
             await fold(pg, False)
             await pg.evaluate("document.querySelector('#ovPick [data-ov=chl]').click()"); await pg.wait_for_timeout(800)
-            await fold(pg, True); o = await pg.evaluate(BAR)
-            check(f"{w}: folded, water color: 'Water color · Nov 29–Dec 7'", o['fold'].endswith('Water color · Nov 29–Dec 7'), o)
+            await fold(pg, True); o = await pg.evaluate(BAR); fit = await pg.evaluate(FIT)
+            check(f"{w}: folded, water color: 'Water color · Nov 29–Dec 7', shown whole (two lines on a narrow phone, never cut)", o['fold'].endswith('Water color · Nov 29–Dec 7') and fit['sumSw'] <= fit['sumCw'] + 1, [o, fit])
+            await pg.screenshot(path=f"{OUT}/bar-chl-folded-{w}.png")
             check(f"{w}: no page errors", not errs, errs); await ctx.close()
         # the date's rules, from the data itself: no date when there's none, never a wrong one; ranges across months and the new year
         ctx, pg, errs = await page(path="index.html#map")
