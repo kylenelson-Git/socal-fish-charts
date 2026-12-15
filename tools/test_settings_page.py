@@ -179,6 +179,26 @@ async def main():
         check("and_back_from_there_goes_home", s["home"] and not s["page"], s)
         await ctx.close()
 
+        # Kyle, Dec 15 (decisions log): Back up and Restore keep you on the Settings page (they used to leave it for where it was opened from)
+        TOAST = "document.querySelector('#toast').hidden ? '' : document.querySelector('#toast').textContent"
+        ctx, pg, errs = await page(extra=GROUP)
+        await tap(pg, '#tiles [data-go="settings"]', 700)
+        await tap(pg, '#setBackup', 2500); s = await st(pg)
+        done = await pg.evaluate("(() => { const c = document.querySelector('#bkCard'); return { card: !!c && !c.hidden, toast: document.querySelector('#toast').hidden ? '' : document.querySelector('#toast').textContent }; })()")
+        check("back_up_keeps_you_on_the_settings_page", st_ok(s), s)
+        check("back_up_still_says_what_it_did", done["card"] or "Backup saved" in done["toast"], done)
+        await pg.evaluate("document.querySelector('#bkCard') && (document.querySelector('#bkCard').hidden = true)")
+        bk = os.path.join(OUT, "restore-test.json")
+        with open(bk, "w", encoding="utf-8") as fh: json.dump({"app": "socal-fish-charts", "v": 1, "marks": [{"name": "Test reef", "lat": 32.71, "lon": -117.31}], "routes": [], "tracks": [], "log": []}, fh)
+        if not st_ok(await st(pg)): await pg.evaluate("location.hash = '#settings'"); await pg.wait_for_timeout(800)   # (back on the page to try Restore on its own)
+        async with pg.expect_file_chooser() as fc: await pg.click("#setRestore")
+        await (await fc.value).set_files(bk); await pg.wait_for_timeout(1500); s = await st(pg)
+        check("restore_keeps_you_on_the_settings_page", st_ok(s), s)
+        t = await pg.evaluate(TOAST)
+        check("restore_still_says_what_it_brought_back", bool(t) and re.search(r"(?i)\b1 (mark|spot)", t), t)
+        check("no_page_errors_back_up_and_restore", not errs, errs)
+        await ctx.close()
+
         # ---- 6. one card per section, in order; every control works and saves at once, no Save button, no search box
         ctx, pg, errs = await page(extra=GROUP)
         await tap(pg, '#tiles [data-go="settings"]', 700)
