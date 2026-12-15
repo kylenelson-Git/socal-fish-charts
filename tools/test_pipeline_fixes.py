@@ -151,6 +151,8 @@ bt = src("b_text.py")
 bad = [m_.group(0) for m_ in re.finditer(r"\{[^{}]*(?:\['rms'\]|\['loo'\]|\['looBy'\]|\[\"looBy\"\]|rep\['looBy'\])[^{}]*\}[^{}\n]{0,40}typical", bt)]
 check("9 b_text: no root-mean-square number is called 'typical'", not bad, bad)
 check("9 b_text: says what the number is, in plain words", "root-mean-square" in bt)
+app = (ROOT / "web" / "app.js").read_text(encoding="utf-8") if isinstance(ROOT, Path) else open(os.path.join(ROOT, "web", "app.js"), encoding="utf-8").read()
+check("9 app: the Accuracy check line never calls the hidden-buoy root-mean-square a typical miss", not re.search(r"st\.loo\.toFixed\(2\)\}°F typical", app) and "root-mean-square miss" in app)
 
 print(f"\n{passes} passed, {len(fails)} failed")
 if fails: print("FAILED: " + "; ".join(fails)); sys.exit(1)
