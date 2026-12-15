@@ -24,7 +24,8 @@ const CFG = {
   // save out; logPatterns = Patterns with counts on the page; logSpots = My spots with Spot match on the page; logFill = tide, moon and
   // light worked out for old catches. false = that slice exactly as v0.34.0 had it.
   // settings = Settings as a page in the same look (Dec 14; spec: Groups and Settings pages: the requirement; needs frame). false = the old card.
-  pages: { frame: true, plan: true, trip: true, log: true, logDetail: true, logIO: true, logPatterns: true, logSpots: true, logFill: true, settings: true },
+  // groups = Groups as a page, layout A (Dec 14; same spec; needs frame). false = the old sheet.
+  pages: { frame: true, plan: true, trip: true, log: true, logDetail: true, logIO: true, logPatterns: true, logSpots: true, logFill: true, settings: true, groups: true },
   friends: true,                  // Friends (spec: Friends, Kyle Dec 12; friends.js): a buddy added once, a chat and sharing for two. false = no Friends anywhere;
                                   // a #friend= link gets a plain note, and friendships already on the phone stay stored, untouched
   // color styles for Home, the pages, the bar and the harbor picker (spec: Color styles: the requirement, Kyle Dec 12; home.css, boot.js): they
@@ -6602,7 +6603,7 @@ function renderCrews() {
   $('#grpFeedBox').hidden = !feed.length;
   $('#grpFeed').innerHTML = feed.map(([c, p]) => `<li data-g="${esc(c.i)}" data-p="${esc(p.id)}"><span class="cwi">${p.t === 'bite' ? '<i class="ic ic-hotbite" aria-hidden="true"></i>' : '<i class="ic ic-mark" aria-hidden="true"></i>'}</span><div class="cwt"><b>${esc(crewTitle(p))}</b>${isNew(c, p) ? ' <em class="cwnew">new</em>' : ''} <small>${esc(p.by)} · <button type="button" data-open>${esc(c.n)}</button> · ${crewAgo(p.ts)}</small>
     ${p.note ? `<p>${esc(p.note)}</p>` : ''}<div class="cwb">${p.la != null ? '<button type="button" class="btn ghost" data-show>Show</button>' : ''}${p.t === 'spot' && p.la != null ? '<button type="button" class="btn ghost" data-save>Save to my spots</button>' : ''}</div></div></li>`).join('');
-  const looking = !$('#p-groups').hidden && sheetEl.dataset.state !== 'closed';   // on screen right now: what's new has been seen (its marks stay until the next look)
+  const looking = (!$('#p-groups').hidden && sheetEl.dataset.state !== 'closed') || !!(window.sfcGrpUp && window.sfcGrpUp());   // (or the Groups page, pages.js)   // on screen right now: what's new has been seen (its marks stay until the next look)
   if (looking) { const now = Date.now(); for (const c of crewsOn()) seen[c.i] = now; store.set('crewSeen', seen); }
   friendsCall('render', mark);   // v0.30: the Friends list (friends.js), with what's new as of the same moment
   const n = looking ? 0 : grpNew(), dot = $('#grpDot'); dot.hidden = !n; dot.textContent = n > 9 ? '9+' : String(n); $('#tabGroups').setAttribute('aria-label', n ? `Groups, ${n} new` : 'Groups');
