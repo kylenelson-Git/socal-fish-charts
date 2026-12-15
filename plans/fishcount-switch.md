@@ -37,7 +37,8 @@ that reads those sites; its data comes from this site (`src/config.ts`, `LIVE_BA
 
 - `landings.py` makes no request to either site (not even robots.txt), including `--probe`.
 - It takes the last published `landings.json` from our live site and publishes it again unchanged (same counts, same dates,
-  same `built` time), with `"paused": true` added. If no copy can be had, it writes nothing and the app keeps its own copy.
+  same `built` time), with `"paused": true` added. If no copy can be had (our own site unreachable), it writes nothing, the same as today when the count
+  sites are down, and still asks them nothing.
 - `check.py` doesn't reject a paused file for being old (its "newest count" and "built" age limits are for a running feed).
   Without this, a pause longer than 3 hours would drop the counts from the site.
 - Turning it back on: the next run reads the sites as before (a paused copy is never reused by the 2-hour pace).

@@ -383,10 +383,37 @@ def probe():
             print("  first row's layout:"); outline(tr)
 
 
+def counts_on():
+    """The fish counts switch (Kyle, Dec 15; plans/fishcount-switch.md): SFC_FISH_COUNTS in .github/workflows/daily.yml.
+    "0" pauses the counts: no request to the count sites at all. Not set or anything else: on."""
+    return os.environ.get("SFC_FISH_COUNTS", "1").strip() != "0"
+
+
+def is_paused(raw):
+    try: return json.loads(raw).get("paused") is True
+    except Exception: return False  # noqa: BLE001
+
+
+def paused(old_raw):
+    """Switch off: the last published counts go out again unchanged (their dates and "built" time too), marked "paused": true,
+    so the app shows them with their date and says they're paused. No copy to be had: nothing is written."""
+    try: old = json.loads(old_raw) if old_raw else None
+    except ValueError: old = None
+    if not isinstance(old, dict) or not old.get("trips"):
+        print("landings: fish counts are paused (SFC_FISH_COUNTS is 0), and there's no last copy to carry; nothing written"); return
+    old["paused"] = True
+    json.dump(old, open(OUT, "w"), separators=(",", ":"))
+    newest = max(t.get("d", "") for t in old["trips"])
+    print(f"landings: fish counts are paused (SFC_FISH_COUNTS is 0): no request to the count sites; the last counts (newest {newest}) go out again, marked paused")
+
+
 def main():
+    if not counts_on():
+        if "--probe" in sys.argv: print("landings: fish counts are paused (SFC_FISH_COUNTS is 0); --probe reads nothing"); return
+        paused(live_copy()); return
     if "--probe" in sys.argv: probe(); return
     old_raw = live_copy(); old = {}
-    if old_raw and throttle.reuse(old_raw, "trips", OUT, "landings"): return     # at most one fetch every 2 hours (throttle.py)
+    if old_raw and not is_paused(old_raw) and throttle.reuse(old_raw, "trips", OUT, "landings"): return     # at most one fetch every 2 hours (throttle.py); a paused copy is never reused once the counts are on again
     try: old = json.loads(old_raw) if old_raw else {}
     except ValueError: old = {}
     try: res, errs = build(old)

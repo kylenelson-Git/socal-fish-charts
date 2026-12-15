@@ -72,7 +72,10 @@ async def main():
             await pg.wait_for_timeout(300)
             return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("document.querySelector('#planOut').innerText.replace(/\\s+/g, ' ')")
         async def plan_page(pg):
-            await pg.evaluate("location.hash = '#plan'"); await pg.wait_for_timeout(900)
+            await pg.evaluate("location.hash = '#plan'")
+            try: await pg.wait_for_function("(() => { const c = document.querySelector('#hpage [data-card=counts] .hcsum'); return c && c.innerText.trim() && !/Loading/.test(c.innerText); })()", timeout=20000)
+            except Exception: pass
+            await pg.wait_for_timeout(300)
             return await pg.evaluate(PLANCARD)
         async def card(pg, pid):
             await pg.evaluate(f"sfcT.landOpen('{pid}'); 0"); await pg.wait_for_timeout(300)
@@ -105,10 +108,10 @@ async def main():
                     check(f"{name}: the Trip plan still uses day-old counts, with the paused line", P and P.get('bite') and P['bite']['anglers'] == 150 and 'What’s biting' in txt and LINE in txt, (P and P.get('bite'), txt[:900]))
                 else:
                     check(f"{name}: counts too old to pick by aren't used, and the plan says they're paused and when the last report was",
-                          P and not P.get('bite') and 'Fish counts are paused' in txt and 'Dec 8' in txt and 'days old' not in txt, (P and P.get('biteWhy'), txt[:900]))
+                          P and not P.get('bite') and 'Fish counts are paused' in txt and 'Dec 8' in txt and not re.search(r'counts?.{0,60}\d+ days old', txt), (P and P.get('biteWhy'), txt[:900]))
             else:
                 check(f"{name}: no paused line anywhere", 'paused' not in every.lower(), every[:900])
-                check(f"{name}: the old counts still read as before (N days old)", 'days old' in txt, txt[:600])
+                check(f"{name}: the old counts still read as before (N days old)", 'near Mission Bay are 12 days old' in txt, txt[:600])
             check(f"{name}: no page errors", errs == [], errs)
             check(f"{name}: no error words where counts show", not bad_words.search(' '.join([c['txt'], (pc or {}).get('sum', ''), (pc or {}).get('box', '')])), every[:900])
             await ctx.close()
