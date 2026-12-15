@@ -75,3 +75,10 @@ no pipeline runs that fetch, no browser tests here (the lead runs those).
 - Seen, not changed (not in the finding): web/app.js's Accuracy check line (~2580) and the temps note (~5866) show app.json's
   stats.loo, the same RMS, as "typical miss" / "usually within". Worth the same fix (words, or publish a median) in an app change.
 - Tests: test_pipeline_fixes "9 ..." (no RMS number followed by "typical"; the plain-words name is there).
+
+## Results (local, no network)
+- py_compile on every changed .py; node --check web/app.js: clean.
+- test_pipeline_fixes 34 passed, 0 failed; test_wind_waves 22 passed, 0 failed; test_now_clean and test_heads ALL PASS (unchanged).
+- Not run here: test_blend_fallback (runs the whole map build; its 4a check was changed for t16) and every browser test.
+- For the lead: add "test_pipeline_fixes.py" to tools/suites.json "gate". App functions changed: unpack() (t16) and fcSure()
+  (null zone score); browser checks worth running: test_temp_wide, the history slider (setDay), the current forecast card.
