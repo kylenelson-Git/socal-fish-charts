@@ -106,9 +106,11 @@ def fit(s_, pairs):
     if s_ in LINEAR: b, a = np.polyfit(x, y, 1)
     else: b, a = 1.0, np.median(y - x)
     return float(a), float(b), float(np.median(np.abs(y - (a + b * x))))
-def unusual(a, b):
-    """a match that moves blue (0.1) or green (1.0) water by more than a factor of 3, or squeezes or stretches it oddly"""
-    return not 0.3 <= b <= 1.5 or max(abs(a + (b - 1) * x) for x in (-1.0, 0.0)) > 0.5
+# The choice (big_cfg.choose_match, Dec 15, 2026): the measured match when there are enough shared spots and it isn't unusual();
+# the usual match above when there are too few, or when the measured one is unusual() (Aqua measured a slope of 0.29 on
+# Dec 15 and was thrown away, clear Dec 12-13 looks and all, while Sentinel-3 saw only cloud); left out only when the usual
+# match is unusual too or still leaves it more than 1.5 times off Sentinel-3 where both saw. The hidden-look test below
+# still drops any of them that makes the map worse.
 match = {}
 for s_ in VIIRS:
     pairs = {}
@@ -116,15 +118,9 @@ for s_ in VIIRS:
         if d_ not in olci_d: continue
         m_ = sea & ~np.isnan(olci_d[d_]) & ~np.isnan(V_)
         if m_.sum() >= 50: pairs[d_] = (V_[m_], olci_d[d_][m_])
-    n_ = sum(len(p_[0]) for p_ in pairs.values())
-    if n_ >= 300:
-        a, b, sp = fit(s_, list(pairs.values()))
-        match[s_] = {"off": a, "slope": b, "spread": sp, "n": n_, "days": len(pairs), "measured": True}
-    else:
-        a, b = DEFAULT_FIT[s_]; match[s_] = {"off": a, "slope": b, "spread": None, "n": n_, "days": len(pairs), "measured": False}
-    match[s_]["pairs"] = pairs
-    if unusual(match[s_]["off"], match[s_]["slope"]):
-        print(f"{NAME[s_]}: match {match[s_]['off']:+.2f} + {match[s_]['slope']:.2f}x is too large to trust; left out"); del match[s_]
+    m_, why = choose_match(s_, pairs, fit, DEFAULT_FIT[s_])
+    if why: print(f"{NAME[s_]}: {why}")
+    if m_ is not None: match[s_] = {**m_, "pairs": pairs}
 def lodo(s_, skip):
     """the match without day `skip` (so the hidden-look test never grades a day with a match fitted on it)"""
     m_ = match[s_]; rest = [p_ for d_, p_ in m_["pairs"].items() if d_ != skip]
@@ -229,10 +225,20 @@ def note(k):
     o = [s for s in day[k]["sats"] if s.startswith("S3")]; v = [s for s in day[k]["sats"] if s in FILL]
     add, clr = day[k]["cov"] - day[k]["covO"], f"{round(day[k]['cov'] * 100)}% of the water clear of cloud."
     po = f"{' and '.join('Sentinel-' + s[1:] for s in o)} pass{'es' if len(o) > 1 else ''}, mid-morning"
-    pv = f"{names(v)} {'afternoon' if 'AQ' in v else 'early afternoon'}"
+    pv = f"{names(v)} {'afternoon' if 'AQ' in v else 'early afternoon'}" + (" (estimated calibration)" if day[k].get("est") else "")
     if o and v and add >= 0.005: return f"{po}, with {pv} filling in {round(add * 100)}% more; {clr}"
     if o: return f"{po}; {clr}"
     return f"{pv} only (no clear morning look); {clr}"
+# A day built mostly from satellites on their usual match (DEFAULT_FIT: too few shared spots, or a measured match too large to
+# trust) says so (Dec 15, 2026): more than half of its clear water comes only from them. "Aqua", "NOAA-20"... or None, per day;
+# the app shows "Dec 13 (Aqua, estimated calibration)" (make_app_data.py: chl.est).
+EST = [s_ for s_ in offs if not match[s_]["measured"]]
+for d_ in day:
+    est_ = [s_ for s_ in EST if d_ in viirs_d[s_]]; day[d_]["est"] = None
+    if not est_: continue
+    Vm = vday(d_, {s_: o_ for s_, o_ in offs.items() if s_ not in EST})
+    only = sea & (day[d_]["src"] == 1) & (True if Vm is None else np.isnan(Vm))
+    if only.sum() > 0.5 * (sea & ~np.isnan(day[d_]["A"])).sum(): day[d_]["est"] = by(est_, " + ", False)
 notes = [note(k) for k in keep]
 notes.append("Each spot shows its newest clear reading: " + ", ".join(f"{lab(k)} {shares[k]}%" for k in keep if shares[k] > 0) + ".")
 def contour(field, level, km):
@@ -270,6 +276,8 @@ def reads(s_, m_):
     else: lvl = f"{10 ** -m_['off']:.2f} times Sentinel-3's level"
     if m_["measured"]: return (f"read {lvl} on {m_['n']:,} spots both saw clear the same day ({m_['days']} days), "
                                f"and once matched the two typically agree within a factor of {10 ** m_['spread']:.2f}")
+    if m_.get("fallback"): return (f"measured a match on {m_['n']:,} spots both saw clear ({m_['fallback']['off']:+.2f} + {m_['fallback']['slope']:.2f} times its reading, in log10 units) "
+                                   f"that is too large to trust, so its usual match ({lvl}) was used, an estimated calibration")
     return f"shared only {m_['n']} clear spots with Sentinel-3, so its usual match ({lvl}) was used"
 nO = sum(1 for p in P if p["sat"] in ("S3A", "S3B")); nA = sum(1 for p in P if p["sat"] == "AQ"); nP = sum(1 for p in P if p["sat"] == "PC"); nV = len(P) - nO - nA - nP
 PMS = sorted({s for k in keep for s in day[k]["sats"] if s in FILL}, key=list(FILL).index) if PM else []
@@ -299,7 +307,8 @@ clede = (f"Water color is older than the temps: the newest clear satellite look 
          + (", with green water along the beach" if green.any() else "") + (f"; Box Canyon sat in {cls(box)} water ({box:.2f})." if box else "."))
 out = {"cdays": keep + ["comp"], "clabs": labs, "cshort": short, "cticks": ticks, "cnotes": notes, "crange": crange,
        "ccube": maps, "cbrk": cbrk, "cedge": cedge, "cbrkCell": cb, "cedgeCell": edge, "cage": age, "cagedays": [lab(k) for k in keep], "cstats": cstats, "clede": clede,
-       "cpm": bool(PM), "cpmBy": by(PMS, " + ", False) if PM else None}   # afternoon looks are in the map, and whose (for the app's note)
+       "cpm": bool(PM), "cpmBy": by(PMS, " + ", False) if PM else None,
+       "cest": [day[k]["est"] for k in keep]}   # per day: the satellites on their usual match it is mostly built from, or None   # afternoon looks are in the map, and whose (for the app's note)
 np.save("b_chl_comp.npy", comp)
 import pickle; pickle.dump(out, open("b_chl.pkl", "wb"))
 print(json.dumps({"viirs_used": use_viirs, "afternoon_in_map": bool(PM), "afternoon_sats": PMS, "shares": shares, "core": int(core.sum()), "edge": int(edge.sum()), "cbrk_lines": [len(c) for c in cbrk], "crange_mg": [round(10 ** x, 3) for x in crange],

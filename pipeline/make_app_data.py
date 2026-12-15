@@ -30,6 +30,9 @@ if has_chl:
     out["chl"] = {"now": D["ccube"][-1], "age": D["cage"], "days": D["cagedays"], "range": D["crange"],
                   "pm": bool(D.get("cpm")),   # afternoon looks fill Sentinel-3's cloud gaps in this map
                   "pmBy": D.get("cpmBy"),     # whose: "NOAA-20/21", "NOAA-20/21 + Aqua", "Aqua" (v0.18.1)
+                  # per entry of days: the satellites a day is mostly built from on their usual match ("Aqua"), else None; only when
+                  # a day has one (big_chl.py, Dec 15, 2026). The app labels it "Dec 13 (Aqua, estimated calibration)"; days stays "Dec 13"
+                  **({"est": D["cest"]} if any(D.get("cest") or []) else {}),
                   "cbrk": (D.get("cbrk") or [[]])[-1]}   # the color-break lines on this map (1.33x a nm, big_chl.py), read by the Trip plan (Kyle, Dec 13: "use them"); already built, no new download
 os.makedirs("../web/data", exist_ok=True)
 # the last six days for the history slider (loaded by the page only when someone opens it): each day's sharp satellite map,
