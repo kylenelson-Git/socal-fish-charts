@@ -220,7 +220,7 @@ export class Crew {
     }
     const auth = req.headers.get('X-Auth') || '', me = HEX64.test(auth) ? (await this.s.get('h:' + auth)) || null : null;
     if (!(await this.s.getAlarm())) {   // v0.18.4: the daily sweep (alarm, below), for groups made before it. Dec 15: a group whose alarm had stopped (no posts or chat)
-      if (await this.retire(t, meta, me)) return json({ error: 'not allowed' }, 401);   // gets the 60/180-day retention on its first contact (the member asking is not judged by the check-in this very request makes) of any kind, before it is served
+      if (await this.retire(t, meta)) return json({ error: 'not allowed' }, 401);   // gets the 60/180-day retention on its first contact (before this request's own check-in is counted, so a member returning after 60 days starts without their old push address) of any kind, before it is served
       await this.s.setAlarm(t + DAY);
     }
     const invite = !!auth && auth === meta.auth, lead = !!me && meta.lead === me, rev = meta.rev || 0;
@@ -393,11 +393,11 @@ export class Crew {
       await this.s.setAlarm(t + DAY);   // Dec 15: every day while the group is there (it used to stop with no posts or chat), so an idle group is still swept
     });
   }
-  async retire(t, meta, keep) {   // Dec 15 retention (the alarm's every run, and the first request of a group whose alarm had stopped): true when the group was deleted
+  async retire(t, meta) {   // Dec 15 retention (the alarm's every run, and the first request of a group whose alarm had stopped): true when the group was deleted
     const ms = [...(await this.s.list({ prefix: 'm:' })).values()], seen = m => m.seen || m.ts || 0;
     const act = Math.max(meta.created || 0, meta.last || 0, meta.cl || 0, ...(meta.jt || []), ...ms.map(seen));   // the newest post, chat message, join or check-in
     if (t - act >= GROUP_IDLE_DAYS * DAY) { await this.wipe(); await this.s.deleteAlarm(); return true; }   // 180 days of nothing: the whole group goes
-    for (const m of ms) if (m.mid !== keep && t - seen(m) >= SUB_IDLE_DAYS * DAY) await this.dropSubs(m.mid);   // a phone gone quiet for 60 days: its push addresses go
+    for (const m of ms) if (t - seen(m) >= SUB_IDLE_DAYS * DAY) await this.dropSubs(m.mid);   // a phone gone quiet for 60 days: its push addresses go
     return false;
   }
   lapsed(t, meta) { return !!meta.max && (meta.mn || 0) < meta.max && t - meta.created >= PAIR_DAYS * DAY; }   // a pair still waiting for its second member

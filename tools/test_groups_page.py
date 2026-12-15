@@ -159,7 +159,7 @@ async def main():
         pw = " ".join(await ev(pg, PRIV) or [])
         check("the_privacy_words_say_what_the_server_sees", all(w in pw for w in ("AES-256-GCM", "never sent to our server", "whether a post is a hot bite", "including a member who was later removed")) and "not even our server" not in pw, pw[:300])
         # Kyle, Dec 15 (decisions log): and the rest it sees, in plain words, and that a group quiet for 6 months is deleted
-        check("the_privacy_words_say_the_rest_the_server_sees", all(w in pw for w in ("notification address", "link one phone across its groups", "which member sent each post and chat message", "who leads", "the day each member last checked in", "who is sharing their live location and when", "whether a group is just two friends", "no activity for 6 months is deleted")), pw)
+        check("the_privacy_words_say_the_rest_the_server_sees", all(w in pw for w in ("notification address", "link one phone across its groups", "which member sent each post and chat message", "who leads", "the day each member last checked in", "who is sharing their live location and when", "whether a group is just two friends", "no activity for 6 months is deleted", "cleaned up the first time anyone opens it")), pw)
         check("the_privacy_words_are_todays_word_for_word", await ev(pg, PRIV) == off_text and len(off_text) == 1, {"on": await ev(pg, PRIV), "off": off_text})
         txt = txt or ""
         check("both_groups_and_the_friend_are_listed", all(n in txt for n in ("Test boat", "The club", "A friend")), txt[:400])
