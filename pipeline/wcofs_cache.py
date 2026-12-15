@@ -56,6 +56,9 @@ def _path(url):
     return os.path.join(root(), run_of(url), hashlib.sha256(url.encode()).hexdigest()[:32] + ".txt")
 
 
+NUM = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|[-+]?(?:nan|NaN|NAN|inf|Inf|INF|Infinity)")   # a number OPeNDAP writes, or its missing-value forms
+
+
 def valid(url, text):
     """The whole answer to url: every variable asked for is there, with the dimensions asked for (a singleton dimension may be
     dropped, nothing else), and every row of numbers is there at its full length."""
@@ -73,7 +76,7 @@ def valid(url, text):
         if cur is not None and line.startswith("["):
             cur[1] += 1
             vals = line.split(",")[1:]
-            if len(vals) != cur[0][-1] or not all(v.strip() for v in vals): cur[2] = False
+            if len(vals) != cur[0][-1] or not all(NUM.fullmatch(v.strip()) for v in vals): cur[2] = False
     for name, dims in exp.items():
         if name not in seen: return False
         hd, rows, ok = seen[name]
