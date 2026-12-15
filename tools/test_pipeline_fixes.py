@@ -206,6 +206,17 @@ g = CU.grid("t", frame(gap6))
 check("6 day: a radar outage over hours 7-12 for the whole grid keeps every cell's drift (cellsDay 16, not 0)", g["cellsDay"] == 16, (g["cellsDay"], g["dayHours"]))
 g = CU.grid("t", frame(gap6, drop_rows=range(7, 13)))
 check("6 day: ... and the same when those hours are missing from the data altogether", g["cellsDay"] == 16, (g["cellsDay"], g["dayHours"]))
+# review (Dec 15, 2026): a day's drift needs an absolute minimum of coverage, not just a share of what little there is: at least 12 covered
+# hours spanning at least 18 hours, and at least 4 cells. Short of that every cell is published missing (-128), as for any cell without data.
+for nm, hc, ch in (("one hour", [24], None), ("10 hours in a row", list(range(10)), None), ("13 hours spanning 12", list(range(13)), None),
+                   ("11 hours spread over the whole day", list(range(0, 22, 2)), None), ("3 cells only, all day", list(range(25)), {c: [] for c in range(3, 16)})):
+    g = CU.grid("t", frame(hc, ch))
+    check(f"6 day: {nm} is too little coverage for a day's drift: every cell missing (cellsDay 0, du/dv all -128)",
+          g["cellsDay"] == 0 and (unpk(g["du"]) == -128).all() and (unpk(g["dv"]) == -128).all(), (g["cellsDay"], g["dayHours"]))
+g = CU.grid("t", frame(list(range(0, 24, 2))))
+check("6 day: 12 covered hours spanning 22 hours is enough (cellsDay 16)", g["cellsDay"] == 16, (g["cellsDay"], g["dayHours"]))
+g = CU.grid("t", frame([24]))
+check("6 day: the 'now' reading is unaffected by a missing day (one hour, 16 cells)", g["cellsNow"] == 16 and g["nowHours"] == 1, (g["cellsNow"], g["nowHours"]))
 
 # ---------- 6 (app). how many hours "now" is, in the app's words ----------
 cw = re.search(r"^const curHoursTxt = .*$", app, re.M)
