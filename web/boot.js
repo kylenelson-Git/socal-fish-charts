@@ -25,6 +25,8 @@
     var tc = document.querySelector('meta[name="theme-color"]');
     if (tc && !/=/.test(location.hash)) tc.content = BAR[s];   // (a share link opens the map, which sets its own)
   }
+  // Dec 15: Larger text (app.js textApply stores the scale it last set as sfc.ts), before the first paint
+  try { var ts = parseFloat(JSON.parse(localStorage.getItem('sfc.ts'))); if (ts > 0 && ts <= 2) document.documentElement.style.setProperty('--ts', String(ts)); } catch (e) { /* Normal */ }
   window.sfcSD = { ON: ON, BAR: BAR, TOP: TOP, STYLES: STYLES, pick: pick, apply: apply };
   if (!ON) return;
   var rec = null;

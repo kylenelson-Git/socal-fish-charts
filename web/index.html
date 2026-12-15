@@ -616,6 +616,13 @@
   <label class="check"><input type="checkbox" id="lRed"> <i class="swk red" aria-hidden="true"></i> Red at night (red menus and panels; the map keeps its real colors)</label>
   <label class="check"><input type="checkbox" id="lCvd"> <i class="ic ic-eye" aria-hidden="true"></i> Color-blind safe colors for depth, water temperature and wind</label>
   <p class="fine">Auto follows the phone by day and goes to Night after dark.</p>
+  <p class="setsub" id="textSizeLab">Larger text</p>
+  <div class="chips" id="textSize" role="group" aria-labelledby="textSizeLab">
+    <button type="button" data-ts="1" class="on" aria-pressed="true">Normal</button>
+    <button type="button" data-ts="1.15" aria-pressed="false">Large</button>
+    <button type="button" data-ts="1.3" aria-pressed="false">Larger</button>
+  </div>
+  <p class="fine">Larger text makes the words bigger everywhere but on the map itself. It goes on top of your phone’s own text size.</p>
   <h2>Your boat</h2>
   <label class="setrow"><span>Home port</span><select id="port" aria-label="Home port"></select></label>
   <label class="setrow"><span>Cruising speed</span><span class="setnum"><input type="number" id="setKn" inputmode="decimal" min="3" max="60" step="1" aria-label="Cruising speed in knots"> kn</span></label>

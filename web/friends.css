@@ -3,17 +3,17 @@
 #friendList li.frow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 4px 0; }
 #friendList .cwrow { flex: 1; min-width: 0; padding: 8px 0; }
 #friendList .cwgo { flex: none; min-height: 44px; white-space: nowrap; }
-#friendList .frname { font-size: 16px; }
+#friendList .frname { font-size: calc(16px * var(--ts, 1)); }
 #friendList .frmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 8px 0; color: var(--ink); }
-#friendList .frmain small { color: var(--sub); font-size: 13.5px; }
+#friendList .frmain small { color: var(--sub); font-size: calc(13.5px * var(--ts, 1)); }
 #friendList li.gone .frmain > span { color: var(--ink); }
 #friendList .frbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-#friendList li.frow .btn, #friendList .frinv .btn { min-height: 44px; padding: 0 14px; border-radius: 22px; font-size: 15px; }
-#friendList .frinv { flex-basis: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; background: var(--chip); color: var(--ink); font-size: 14.5px; }
+#friendList li.frow .btn, #friendList .frinv .btn { min-height: 44px; padding: 0 14px; border-radius: 22px; font-size: calc(15px * var(--ts, 1)); }
+#friendList .frinv { flex-basis: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; background: var(--chip); color: var(--ink); font-size: calc(14.5px * var(--ts, 1)); }
 #friendList .frinv span { flex: 1; min-width: 0; }
-#crewCard .frh { margin: 14px 14px 2px; font-size: 15px; color: var(--ink); }
-#crewCard .frask { font-size: 18px; line-height: 1.35; color: var(--ink); }
-#crewCard .frwarn { padding: 8px 10px; border-radius: 10px; background: #fff4d6; color: #4a3200; font-size: 14.5px; line-height: 1.35; }
+#crewCard .frh { margin: 14px 14px 2px; font-size: calc(15px * var(--ts, 1)); color: var(--ink); }
+#crewCard .frask { font-size: calc(18px * var(--ts, 1)); line-height: 1.35; color: var(--ink); }
+#crewCard .frwarn { padding: 8px 10px; border-radius: 10px; background: #fff4d6; color: #4a3200; font-size: calc(14.5px * var(--ts, 1)); line-height: 1.35; }
 #crewCard .frended { padding: 8px 10px; border-radius: 10px; background: var(--chip); color: var(--ink); font-weight: 600; }
 #crewCard .frrm { color: #b71c1c; border-color: rgba(183, 28, 28, .5); min-height: 44px; }
 #crewCard .chended { margin: 8px 0 0; color: var(--ink); font-weight: 600; }

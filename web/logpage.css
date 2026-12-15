@@ -11,40 +11,40 @@ body.hbarup #hlog { padding-bottom: calc(92px + var(--safe-b, 0px)); }
 #hlog button:focus-visible, #hlog input:focus-visible { outline: 3px solid var(--pg-focus); outline-offset: -3px; }
 #hlog svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 #hlog .hloghead { display: flex; align-items: center; gap: 10px; min-height: 52px; }
-#hlog h1 { margin: 0 auto 0 0; display: flex; align-items: center; gap: 12px; font: 700 34px/1 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; outline: none; }
+#hlog h1 { margin: 0 auto 0 0; display: flex; align-items: center; gap: 12px; font: 700 calc(34px * var(--ts, 1))/1 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; outline: none; }
 #hlog .hlogmark { display: block; width: 5px; height: 34px; background: var(--pg-accent); }
 #hlog .hlogbtn { min-height: 48px; min-width: 48px; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--pg-line); border-radius: 0;
-  background: var(--pg-panel); color: var(--pg-ink); font: 700 15px/1.1 var(--pg-head); letter-spacing: .05em; text-transform: uppercase;
+  background: var(--pg-panel); color: var(--pg-ink); font: 700 calc(15px * var(--ts, 1))/1.1 var(--pg-head); letter-spacing: .05em; text-transform: uppercase;
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
 #hlog .hlogbtn.on { border-color: var(--pg-accent); }
 #hlog .hlogfind .hlogbtn { flex: 1 0 auto; }
 #hlog .hlogbtn.wide { display: flex; width: 100%; margin-top: 10px; }
-#hlog .hlogdue { margin: 10px 0 0; padding: 10px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 2px solid var(--pg-accent); background: var(--pg-panel); font-size: 16px; line-height: 1.35; }
+#hlog .hlogdue { margin: 10px 0 0; padding: 10px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 2px solid var(--pg-accent); background: var(--pg-panel); font-size: calc(16px * var(--ts, 1)); line-height: 1.35; }
 #hlog #hlogDueTxt { flex: 1 1 160px; }
 #hlog .hlogtabs { display: flex; margin: 12px auto 14px; padding: 4px; background: var(--pg-panel); border: 1px solid var(--pg-line); }
-#hlog .hlogtabs button { flex: 1 1 0; min-height: 48px; padding: 0 4px; border: 0; background: none; color: var(--pg-ink); font: 700 16px/1 var(--pg-head); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+#hlog .hlogtabs button { flex: 1 1 0; min-height: 48px; padding: 0 4px; border: 0; background: none; color: var(--pg-ink); font: 700 calc(16px * var(--ts, 1))/1 var(--pg-head); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
 #hlog .hlogtabs button.on { background: var(--pg-accent); color: var(--pg-on-accent); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
 #hlog .hlogcta { width: 100%; min-height: 50px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 0; background: var(--pg-accent); color: var(--pg-on-accent);
-  font: 700 17px/1.1 var(--pg-head); letter-spacing: .05em; text-transform: uppercase; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
+  font: 700 calc(17px * var(--ts, 1))/1.1 var(--pg-head); letter-spacing: .05em; text-transform: uppercase; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
 #hlog .hlogfind { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 #hlog .hlogq { flex: 1 1 200px; min-width: 0; min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--pg-chip); border: 1px solid var(--pg-line); border-radius: 8px; color: var(--pg-ink-2); }
-#hlog .hlogq input { flex: 1 1 auto; min-width: 0; min-height: 46px; border: 0; background: none; color: var(--pg-ink); font: 500 17px/1.2 'Barlow', sans-serif; outline: none; }
+#hlog .hlogq input { flex: 1 1 auto; min-width: 0; min-height: 46px; border: 0; background: none; color: var(--pg-ink); font: 500 calc(17px * var(--ts, 1))/1.2 'Barlow', sans-serif; outline: none; }
 #hlog .hlogq input::placeholder { color: var(--pg-ink-2); opacity: 1; }
 #hlog .hlogq:focus-within { outline: 3px solid var(--pg-focus); outline-offset: -3px; }
 #hlog .hlogpanel { margin-top: 10px; padding: 4px 14px 12px; background: var(--pg-panel); border: 1px solid var(--pg-line); }
-#hlog .hloggroup h3 { margin: 12px 0 6px; font: 600 14px/1.2 var(--pg-head); letter-spacing: .12em; text-transform: uppercase; color: var(--pg-ink-2); }
+#hlog .hloggroup h3 { margin: 12px 0 6px; font: 600 calc(14px * var(--ts, 1))/1.2 var(--pg-head); letter-spacing: .12em; text-transform: uppercase; color: var(--pg-ink-2); }
 #hlog .hlogchips, #hlog .hlogactive { display: flex; flex-wrap: wrap; gap: 8px; }
 #hlog .hlogactive:not(:empty) { margin-top: 10px; }
-#hlog .hlogchip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; max-width: 100%; padding: 0 14px; border: 1px solid var(--pg-line); border-radius: 22px; background: var(--pg-chip); color: var(--pg-ink); font: 500 16px/1.2 'Barlow', sans-serif; text-align: left; }
+#hlog .hlogchip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; max-width: 100%; padding: 0 14px; border: 1px solid var(--pg-line); border-radius: 22px; background: var(--pg-chip); color: var(--pg-ink); font: 500 calc(16px * var(--ts, 1))/1.2 'Barlow', sans-serif; text-align: left; }
 #hlog .hlogchip[aria-pressed="true"], #hlog .hlogchip.on { border: 2px solid var(--pg-accent); font-weight: 600; }
-#hlog .hlogcount { margin: 12px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 16px; color: var(--pg-ink-2); }
+#hlog .hlogcount { margin: 12px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: calc(16px * var(--ts, 1)); color: var(--pg-ink-2); }
 #hlog #hlogCount { color: var(--pg-ink); font-weight: 600; }
-#hlog .hloglink { min-height: 44px; min-width: 44px; padding: 0 4px; border: 0; background: none; color: var(--pg-link); font: 600 16px/1 'Barlow', sans-serif; text-decoration: underline; }
+#hlog .hloglink { min-height: 44px; min-width: 44px; padding: 0 4px; border: 0; background: none; color: var(--pg-link); font: 600 calc(16px * var(--ts, 1))/1 'Barlow', sans-serif; text-decoration: underline; }
 #hlog .hltrip { margin-top: 18px; }
 #hlog .hlthead { margin: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 2px 7px; border-bottom: 1px solid var(--pg-line); }
-#hlog .hlthead b { font: 700 18px/1.15 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; }
-#hlog .hlthead span { flex: none; font-size: 15px; font-weight: 500; color: var(--pg-ink-2); }
-#hlog .hltcond { margin: 7px 2px 2px; font-size: 15px; line-height: 1.35; color: var(--pg-ink-2); }
+#hlog .hlthead b { font: 700 calc(18px * var(--ts, 1))/1.15 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; }
+#hlog .hlthead span { flex: none; font-size: calc(15px * var(--ts, 1)); font-weight: 500; color: var(--pg-ink-2); }
+#hlog .hltcond { margin: 7px 2px 2px; font-size: calc(15px * var(--ts, 1)); line-height: 1.35; color: var(--pg-ink-2); }
 #hlog .hlogitem { border-bottom: 1px solid var(--pg-line); }
 #hlog .hlrow { width: 100%; min-height: 64px; display: flex; align-items: center; gap: 12px; padding: 10px 0; border: 0; background: none; color: var(--pg-ink); text-align: left; }
 #hlog .hlrow > svg { color: var(--pg-ink-2); transition: transform .15s; }
@@ -54,29 +54,29 @@ body.hbarup #hlog { padding-bottom: calc(92px + var(--safe-b, 0px)); }
 #hlog .hlogph.big { width: 56px; height: 56px; }
 #hlog .hlogph img { width: 100%; height: 100%; object-fit: cover; display: block; }
 #hlog .hlt { flex: 1 1 auto; min-width: 0; }
-#hlog .hlt b { display: block; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
-#hlog .hlt small { display: block; margin-top: 2px; font-size: 15px; line-height: 1.3; color: var(--pg-ink-2); overflow-wrap: anywhere; }
+#hlog .hlt b { display: block; font-size: calc(19px * var(--ts, 1)); font-weight: 600; overflow-wrap: anywhere; }
+#hlog .hlt small { display: block; margin-top: 2px; font-size: calc(15px * var(--ts, 1)); line-height: 1.3; color: var(--pg-ink-2); overflow-wrap: anywhere; }
 #hlog .hldet { padding: 2px 0 14px 76px; }
-#hlog .hlogdl { margin: 0; display: grid; grid-template-columns: minmax(84px, auto) 1fr; gap: 7px 10px; font-size: 15px; line-height: 1.35; }
+#hlog .hlogdl { margin: 0; display: grid; grid-template-columns: minmax(84px, auto) 1fr; gap: 7px 10px; font-size: calc(15px * var(--ts, 1)); line-height: 1.35; }
 #hlog .hlogdl dt { color: var(--pg-ink-2); } #hlog .hlogdl dd { margin: 0; overflow-wrap: anywhere; }
 #hlog .hlogacts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-#hlog .hlognone, #hlog .hlogsub { margin: 10px 0 0; font-size: 15px; line-height: 1.4; color: var(--pg-ink-2); }
-#hlog .hlognone { color: var(--pg-ink); font-size: 16px; }
+#hlog .hlognone, #hlog .hlogsub { margin: 10px 0 0; font-size: calc(15px * var(--ts, 1)); line-height: 1.4; color: var(--pg-ink-2); }
+#hlog .hlognone { color: var(--pg-ink); font-size: calc(16px * var(--ts, 1)); }
 #hlog .hlogcard { padding: 1px; background: var(--pg-line); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
 #hlog .hlogcard > div { padding: 16px; background: var(--pg-panel); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
-#hlog .hlogcard h2 { margin: 12px 0 6px; font: 700 24px/1.15 var(--pg-head); letter-spacing: .02em; }
-#hlog .hlogcard p { margin: 6px 0 14px; font-size: 16px; line-height: 1.45; }
+#hlog .hlogcard h2 { margin: 12px 0 6px; font: 700 calc(24px * var(--ts, 1))/1.15 var(--pg-head); letter-spacing: .02em; }
+#hlog .hlogcard p { margin: 6px 0 14px; font-size: calc(16px * var(--ts, 1)); line-height: 1.45; }
 #hlog .hlogcard .hlogsub { margin: 12px 0 0; }
-#hlog .hlogmsg { padding: 14px 16px; border: 1px solid var(--pg-warn); background: var(--pg-warn-bg); color: var(--pg-ink); font-size: 16px; line-height: 1.45; }
-#hlog .hlognote { margin-top: 18px; font-size: 15px; line-height: 1.4; color: var(--pg-ink-2); }
+#hlog .hlogmsg { padding: 14px 16px; border: 1px solid var(--pg-warn); background: var(--pg-warn-bg); color: var(--pg-ink); font-size: calc(16px * var(--ts, 1)); line-height: 1.45; }
+#hlog .hlognote { margin-top: 18px; font-size: calc(15px * var(--ts, 1)); line-height: 1.4; color: var(--pg-ink-2); }
 /* v0.36.0, slices 2 to 6: a catch's details, Bring in save out, Patterns with counts, My spots with Spot match (mockups 3 to 7) */
-#hlog .hlogback { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; padding: 0 16px 0 10px; border: 1px solid var(--pg-line); border-radius: 22px; background: var(--pg-panel); color: var(--pg-ink); font: 600 16px/1 'Barlow', sans-serif; }
+#hlog .hlogback { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; padding: 0 16px 0 10px; border: 1px solid var(--pg-line); border-radius: 22px; background: var(--pg-panel); color: var(--pg-ink); font: 600 calc(16px * var(--ts, 1))/1 'Barlow', sans-serif; }
 #hlog .hlogview { padding-top: 2px; }
 #hlog .hldhero { display: grid; width: 100%; height: 180px; margin: 12px 0 0; border-radius: 0; }
 #hlog .hldhero img.fishart { width: auto; max-width: 78%; height: auto; max-height: 150px; object-fit: contain; }
-#hlog .hldtitle, #hlog .hlogbig { margin: 14px 0 4px; font: 700 30px/1.1 var(--pg-head); letter-spacing: .03em; text-transform: uppercase; outline: none; overflow-wrap: anywhere; }
-#hlog .hldsub { margin: 0 0 12px; font-size: 16px; line-height: 1.35; color: var(--pg-ink-2); }
-#hlog .hlsec { margin: 18px 0 8px; font: 600 15px/1.2 var(--pg-head); letter-spacing: .12em; text-transform: uppercase; color: var(--pg-ink-2); }
+#hlog .hldtitle, #hlog .hlogbig { margin: 14px 0 4px; font: 700 calc(30px * var(--ts, 1))/1.1 var(--pg-head); letter-spacing: .03em; text-transform: uppercase; outline: none; overflow-wrap: anywhere; }
+#hlog .hldsub { margin: 0 0 12px; font-size: calc(16px * var(--ts, 1)); line-height: 1.35; color: var(--pg-ink-2); }
+#hlog .hlsec { margin: 18px 0 8px; font: 600 calc(15px * var(--ts, 1))/1.2 var(--pg-head); letter-spacing: .12em; text-transform: uppercase; color: var(--pg-ink-2); }
 #hlog .hlogcard .hlsec { margin-top: 0; }
 #hlog .hlogcond dd.none { color: var(--pg-ink-2); }
 #hlog .hldmore { margin-top: 14px; }
@@ -84,17 +84,17 @@ body.hbarup #hlog { padding-bottom: calc(92px + var(--safe-b, 0px)); }
 #hlog .hlogacts.three .hlogbtn { padding: 0 6px; }
 #hlog .hlogbk { margin-top: 10px; }
 #hlog .hlogcard.hlogbk.due.due { padding: 3px; background: var(--pg-accent); }   /* orange when a backup is due; the words say so too */
-#hlog .hlbklast { margin: 2px 0 6px !important; font: 700 22px/1.2 var(--pg-head) !important; letter-spacing: .02em; }
+#hlog .hlbklast { margin: 2px 0 6px !important; font: 700 calc(22px * var(--ts, 1))/1.2 var(--pg-head) !important; letter-spacing: .02em; }
 #hlog .hlbkdue { font-weight: 700; }
 #hlog .hlio + .hlio { border-top: 1px solid var(--pg-line); }
 #hlog .hliorow { width: 100%; min-height: 64px; display: flex; align-items: center; gap: 12px; padding: 12px 2px; border: 0; background: none; color: var(--pg-ink); text-align: left; }
 #hlog .hliorow > svg:first-child { color: var(--pg-ink-2); }
-#hlog .hliorow .hlt b { font-size: 18px; }
+#hlog .hliorow .hlt b { font-size: calc(18px * var(--ts, 1)); }
 #hlog .hlpchips { margin: 4px 0 12px; }
 #hlog .hlpc { margin-top: 12px; }
-#hlog .hlphead { margin: 0 0 6px !important; font: 700 22px/1.2 var(--pg-head) !important; letter-spacing: .02em; }
+#hlog .hlphead { margin: 0 0 6px !important; font: 700 calc(22px * var(--ts, 1))/1.2 var(--pg-head) !important; letter-spacing: .02em; }
 #hlog .hlprs { display: grid; gap: 8px; margin-top: 10px; }
-#hlog .hlpr { display: grid; grid-template-columns: minmax(96px, 9em) 1fr auto; align-items: center; gap: 10px; font-size: 15px; }
+#hlog .hlpr { display: grid; grid-template-columns: minmax(96px, 9em) 1fr auto; align-items: center; gap: 10px; font-size: calc(15px * var(--ts, 1)); }
 #hlog .hlpr b { font-weight: 600; white-space: nowrap; }
 #hlog .hlpr.top .hlprl, #hlog .hlpr.top b { font-weight: 700; }
 #hlog .hlprb { height: 12px; background: var(--pg-chip); border: 1px solid var(--pg-line); }
@@ -108,12 +108,12 @@ body.hbarup #hlog { padding-bottom: calc(92px + var(--safe-b, 0px)); }
 #hlog .hlspot .hlogbtn { flex: none; }
 #hlog .hlsm { margin-top: 8px; }
 #hlog .hlsmrow { padding: 12px 0; border-bottom: 1px solid var(--pg-line); }
-#hlog .hlsmv { margin: 0; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
-#hlog .hlsmv small { color: var(--pg-ink-2); font-size: 15px; }
-#hlog .hlsmrow ul { margin: 8px 0 0; padding-left: 18px; font-size: 15px; line-height: 1.4; }
+#hlog .hlsmv { margin: 0; font-size: calc(17px * var(--ts, 1)); line-height: 1.3; overflow-wrap: anywhere; }
+#hlog .hlsmv small { color: var(--pg-ink-2); font-size: calc(15px * var(--ts, 1)); }
+#hlog .hlsmrow ul { margin: 8px 0 0; padding-left: 18px; font-size: calc(15px * var(--ts, 1)); line-height: 1.4; }
 #hlog .hlsmrow li + li { margin-top: 4px; }
 #hlog .hlok, #hlog .hlno { font-weight: 700; }
 #hlog .hlspots + .hlogbtn.wide { margin-top: 14px; }
 /* Night vision: what the user typed can hold emoji, which phones draw in full color; through the red filter, as slice 1's rows (home.css) */
 html[data-sd="nv"] #hlog :is(.hldtitle, .hldsub, .hlogcond dd, .hldmore dd, .hlsmv, .hlsmrow li, .hlphead, .hlpr .hlprl) { filter: url(#sdnv); }
-@media (max-width: 360px) { #hlog .hlogtabs button { font-size: 14px; letter-spacing: .03em; } #hlog h1 { font-size: 30px; } #hlog .hldet { padding-left: 0; } #hlog .hlogph { width: 52px; height: 52px; } #hlog .hldhero { width: 100%; height: 150px; } #hlog .hlpr { grid-template-columns: minmax(80px, 7em) 1fr auto; } }
+@media (max-width: 360px) { #hlog .hlogtabs button { font-size: calc(14px * var(--ts, 1)); letter-spacing: .03em; } #hlog h1 { font-size: calc(30px * var(--ts, 1)); } #hlog .hldet { padding-left: 0; } #hlog .hlogph { width: 52px; height: 52px; } #hlog .hldhero { width: 100%; height: 150px; } #hlog .hlpr { grid-template-columns: minmax(80px, 7em) 1fr auto; } }

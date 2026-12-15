@@ -5725,6 +5725,29 @@ function screenApply() {
   if (m === 'autonight' && !store.get('autoNightSeen', false)) { store.set('autoNightSeen', true); toast('Night screen: it’s dark out, so the app went dark. The map keeps its colors. ⚙️ Settings to change it.', 5200); }
   homeHook('screen');
 }
+// Dec 15 (Kyle's live review; plans/design-b-dec15.md): Larger text. Every px font size in the style sheets is calc(Npx * var(--ts, 1)) (the map's own
+// labels stay as they are); --ts is the step (Settings › Screen: Normal, Large 1.15, Larger 1.3; S.textSize) times the phone's own text size: the
+// browser's default size over 16 px, and on an iPhone or iPad, Dynamic Type through -apple-system-body over 17 px. Capped at 1.6. Saved as sfc.ts
+// too, so boot.js sets it before the first paint. Settings live on the phone (localStorage); a backup holds the spots, logs and groups, not settings.
+const TS_STEPS = [1, 1.15, 1.3];
+function sysTextScale() {
+  try {
+    const p = document.createElement('span'), ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const dyn = ios && window.CSS && CSS.supports && CSS.supports('font', '-apple-system-body');
+    p.style.cssText = 'position:absolute;visibility:hidden;font-size:medium'; if (dyn) p.style.font = '-apple-system-body';
+    document.body.appendChild(p); const px = parseFloat(getComputedStyle(p).fontSize); p.remove();
+    const f = px / (dyn ? 17 : 16); return isFinite(f) && f > 0 ? Math.min(1.6, Math.max(.85, f)) : 1;
+  } catch (e) { return 1; }
+}
+function textApply() {
+  const k = TS_STEPS.includes(+S.textSize) ? +S.textSize : 1, ts = +Math.min(1.6, k * sysTextScale()).toFixed(3);
+  document.documentElement.style.setProperty('--ts', String(ts)); store.set('ts', ts);
+  $$('#textSize button').forEach(b => { const on = +b.dataset.ts === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  try { window.dispatchEvent(new Event('resize')); } catch (e) { /* the map and Home's picture redraw on their own */ }
+}
+$('#textSize').onclick = e => { const b = e.target.closest('button[data-ts]'); if (!b) return; S.textSize = +b.dataset.ts; save(); textApply(); };
+textApply();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') textApply(); });   // the phone's text size may have changed meanwhile
 $('#screenMode').onclick = e => { const b = e.target.closest('button[data-screen]'); if (!b) return; S.screen = b.dataset.screen; save(); screenApply();
   toast({ auto: CFG.stylesAutoDay === 'phone' ? 'Auto: the phone’s look by day, Night after dark.' : `Auto: Day until dark, then ${S.nightRed ? 'Night vision (Red at night is on)' : 'Night'}.`, day: 'Day: light panels, whatever the phone is set to.', sun: 'Bright sun: black text, firmer lines and stronger map colors for direct sun.', night: `Night: dark panels and a dimmed map${S.nightRed ? ', with red menus and panels' : ''}.` }[S.screen], 3600, 'under'); };
 $('#lRed').onchange = e => { S.nightRed = e.target.checked; save(); screenApply(); if (S.nightRed && !document.documentElement.classList.contains('night')) toast('Red at night: menus and panels turn red when it’s on Night (or Auto after dark). The map keeps its real colors.', 3600, 'under'); };
