@@ -289,7 +289,7 @@ window.sfcPagesStart = (A, H) => {
       let how = null;
       for (const k of kids) { if (k.classList.contains('grphow')) how = k; }
       const hJoin = kids.find(k => k.tagName === 'H2' && /Join a group/.test(k.textContent)), paste = kids.find(k => k.classList.contains('cwpaste')), priv = kids.find(k => k.tagName === 'P' && k.classList.contains('fine'));
-      join.push(hJoin, paste, priv);
+      join.push(how, hJoin, paste, priv);   // (the hot-bite how-to line goes with them into the empty card: nothing of today's help is lost)
       const card = (key, title, parts) => {
         const c = document.createElement('div'), inner = document.createElement('div'); c.className = 'hgrpcard'; c.dataset.gc = key; c.appendChild(inner); cards.appendChild(c);
         if (title) { const h = document.createElement('h2'); h.textContent = title; inner.appendChild(h); }
@@ -318,8 +318,8 @@ window.sfcPagesStart = (A, H) => {
         const isEmpty = !talks().length;
         if (isEmpty !== wasEmpty) {
           wasEmpty = isEmpty; el.toggleAttribute('data-empty', isEmpty);
-          const to = isEmpty ? empty : joinCard.firstElementChild;
-          for (const p of join) if (p) to.appendChild(p);
+          const newest = cards.querySelector('[data-gc="newest"] > div');
+          for (const p of join) if (p) (p === how && !isEmpty ? newest : isEmpty ? empty : joinCard.firstElementChild).appendChild(p);
         }
       });
       gundo.push(() => { el.removeAttribute('data-empty'); });
