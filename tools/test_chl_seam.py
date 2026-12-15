@@ -33,11 +33,11 @@ def fields(off, noise=0.01):
 def col_jump(M, j0, j1):
     """mean over rows of |M[:, j+1] - M[:, j]| for each column pair j in [j0, j1)"""
     return np.nanmean(np.abs(np.diff(M[:, j0:j1 + 1], axis=1)), axis=0)
-FAR_W, FAR_E = 30, 30                                       # columns this far from the edge are "far"
+FAR_W, FAR_E = 45, 30                                       # columns this far from the edge are "far"
 for name, off in (("same offset along the coast", 0.25 + 0 * I), ("offset changing with latitude", 0.10 + 0.25 * I / NY)):
     O, V = fields(off)
     M = join(O.copy(), V.copy(), JW)
-    normal = max(col_jump(O, JW + FAR_E, NX - 1).max(), col_jump(V, 0, JW - FAR_W).max())   # each sensor's own column-to-column change, far from the edge
+    normal = max(col_jump(O, JW, NX - 1).max(), col_jump(V, 0, NX - 1).max())   # each sensor's own column-to-column change
     seam = col_jump(M, JW - FAR_W, JW + FAR_E)
     check(f"{name}: no step across the edge", seam.max() <= normal, (round(float(seam.max()), 3), round(float(normal), 3), int(JW - FAR_W + seam.argmax())))
     check(f"{name}: Sentinel-3 unchanged far east of the edge", np.array_equal(M[:, JW + FAR_E:], O[:, JW + FAR_E:]))

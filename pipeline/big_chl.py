@@ -134,10 +134,11 @@ def vday(d_, offs):
     S_ = [o_[0] + o_[1] * viirs_d[s_][d_] for s_, o_ in offs.items() if d_ in viirs_d[s_]]
     return mean_of(S_) if S_ else None
 def merged(d_, offs):
-    """Sentinel-3 where it saw the water that day; the afternoon satellites (matched) only where Sentinel-3 didn't"""
+    """Sentinel-3 where it saw the water that day; the afternoon satellites (matched) only where Sentinel-3 didn't (blended over
+    0.1 deg at Sentinel-3's west edge, big_cfg.join_s3_edge)"""
     O_, V_ = olci_d.get(d_), (vday(d_, offs) if offs else None)
     if O_ is None or V_ is None: return O_ if V_ is None else V_
-    return np.where(np.isnan(O_), V_, O_)
+    return join_s3_edge(O_, V_)   # no seam at Sentinel-3's west edge, 120.04 W (big_cfg.py)
 alld = sorted(set(olci_d) | {d_ for s_ in match for d_ in viirs_d[s_]})
 def hidden_test(sats):
     """Hidden-look test, like the hidden-buoy test for the temps: hide each clear Sentinel-3 day and rebuild the map "as of"
