@@ -116,6 +116,7 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }   /* two lines: a long message ends in … */
 .htiles .htsub:has(.hl) { display: block; }
 .htiles .htsub .hl { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* Plan's two facts, a line each */
+@media (max-width: 380px) { .htiles .htsub .hl { white-space: normal; overflow: visible; text-overflow: clip; } }   /* a narrow phone: a fact that doesn't fit its half tile wraps, never cut (Dec 14 re-check: the next tide at 320 px) */
 .htiles .htsub .hsep { display: none; }
 .htiles .hdot { margin-left: auto; margin-right: 8px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--hbadge); color: var(--hbadge-ink); font: 700 13px/22px var(--hhead); text-align: center; }
 .hnote { margin: 0; font-size: 14px; line-height: 1.4; color: var(--hink2); }

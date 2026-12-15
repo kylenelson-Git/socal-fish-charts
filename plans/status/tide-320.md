@@ -15,3 +15,4 @@ tools/test_home.py (already in the gate, so the lists need no change): at 320 x 
 
 ## Log
 - Before the fix (local, pinned data): test_home 161 passed, 2 failed (the two new checks).
+- Fix: home.css, at 380 px or narrower the Plan tile's facts wrap instead of ending in '…'. test_home 163 passed, 0 failed (local, pinned data). Seen in the 320 px shot, not this job: the Map card's current value ('SLIGHT UPHILL') is cut at 320 px (noted in the tracker).
