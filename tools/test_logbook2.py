@@ -526,6 +526,53 @@ async def main():
         check("no_page_errors_back_swipe", not errs, errs)
         await ctx.close()
 
+        # ======== fixes-nav (Dec 14 code-reading hunt; plans/status/fixes-nav.md) ========
+        NEAREST = "(() => { const all = [...document.querySelectorAll('.ck')]; const r = el => el.getBoundingClientRect(); all.sort((a, b2) => Math.hypot(r(a).x - innerWidth / 2, r(a).y - innerHeight / 2) - Math.hypot(r(b2).x - innerWidth / 2, r(b2).y - innerHeight / 2)); if (all[0]) all[0].click(); return all.length; })()"
+        hs = lambda pg: pg.evaluate("history.state || {}")
+        ctx, pg, errs, _ = await page()
+        await tap(pg, '#mapTile', 700)
+        await pg.evaluate("(sfcT.map.setView([32.861, -117.402], 15), true)"); await pg.wait_for_timeout(900)
+        n1 = await pg.evaluate(NEAREST); await pg.wait_for_timeout(1200); s = await st(pg); h1 = await hs(pg)
+        check("a_catch_tapped_on_the_map_opens_its_details", n1 and s["page"] and s["detail"] and h1.get("sub") == "detail", {"n": n1, "s": s, "h": h1})
+        # bug 3: the same catch tapped on the map a second time opens its details again (not the list)
+        await tap(pg, '#hlogDetail [data-act=chart]', 900)
+        n2 = await pg.evaluate(NEAREST); await pg.wait_for_timeout(1200); s = await st(pg); h2 = await hs(pg)
+        check("the_same_catch_tapped_on_the_map_again_opens_its_details_again", n2 and s["page"] and s["detail"] and h2.get("sub") == "detail" and h2.get("id") == h1.get("id"), {"s": s, "h": [h1, h2]})
+        # bug 1: Map > catch > back to the list > My spots > Go: one step back to that map, never a second step or back on the page
+        await tap(pg, '#hlogDetail [data-act=back]', 700); dl = (await hs(pg)).get("d")
+        await tap(pg, '.hlogtabs [data-lt=spots]', 1200)
+        await tap(pg, '#hlogSpots .hlspot [data-go]', 1500); s = await st(pg); h3 = await hs(pg)
+        check("my_spots_go_from_a_log_book_opened_from_the_map_steps_back_to_that_map", s["sec"] == "map" and not s["page"] and h3.get("sfc") == "map" and dl is not None and h3.get("d") == dl - 1, {"s": s, "h": h3, "list_d": dl})
+        check("fixes_nav_no_page_errors_map", not errs, errs)
+        await ctx.close()
+        ctx, pg, errs, _ = await page()
+        # bug 4: deleting a catch from its details returns to the list off the details' step, so the next Back leaves the Log book
+        await openlog(pg)
+        await tap(pg, '#hlogList .hlrow[data-id="k004"]', 700)
+        await tap(pg, '#hlogDetail [data-act=edit]', 800)
+        await pg.evaluate("document.querySelector('#lfDelete').click()"); await pg.wait_for_timeout(300)
+        await pg.evaluate("document.querySelector('#lfDelete').click()"); await pg.wait_for_timeout(1200); s = await st(pg); h4 = await hs(pg)
+        check("deleting_a_catch_from_its_details_returns_to_the_list_off_the_details_step", s["page"] and s["main"] and not s["detail"] and not s["form"] and not h4.get("sub") and h4.get("d") == 1, {"s": s, "h": h4})
+        await pg.go_back(); await pg.wait_for_timeout(700); s = await st(pg)
+        check("and_the_next_back_after_deleting_leaves_the_log_book", s["sec"] == "home" and not s["page"], s)
+        # bug 5: a reload on a catch's details, or on Bring in, save out, shows it again; Back then returns to the list, then Home
+        await openlog(pg)
+        await tap(pg, '#hlogList .hlrow[data-id="k000"]', 700)
+        await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500); s = await st(pg); h5 = await hs(pg)
+        check("a_reload_on_a_catchs_details_shows_those_details_again", s["sec"] == "log" and s["page"] and s["detail"] and h5.get("sub") == "detail" and h5.get("id") == "k000" and "Yellowtail" in await txt(pg, '#hlogDetail'), {"s": s, "h": h5})
+        await pg.go_back(); await pg.wait_for_timeout(700); s = await st(pg)
+        ok1 = s["sec"] == "log" and s["main"] and not s["detail"]
+        await pg.go_back(); await pg.wait_for_timeout(700); s = await st(pg)
+        check("and_back_after_that_reload_is_the_list_then_home", ok1 and s["sec"] == "home" and not s["page"], {"list": ok1, "s": s})
+        await openlog(pg)
+        await tap(pg, '#hlogBackup', 700)
+        await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500); s = await st(pg)
+        check("a_reload_on_bring_in_save_out_shows_it_again", s["sec"] == "log" and s["page"] and s["io"] and (await hs(pg)).get("sub") == "io", s)
+        await pg.go_back(); await pg.wait_for_timeout(700); s = await st(pg)
+        check("and_back_after_that_reload_is_the_list", s["sec"] == "log" and s["main"] and not s["io"], s)
+        check("fixes_nav_no_page_errors_delete_reload", not errs, errs)
+        await ctx.close()
+
         # ======== each switch off is slice 1 ========
         ctx, pg, errs, _ = await page(patch=[off("logDetail"), off("logIO"), off("logPatterns"), off("logSpots")])
         await openlog(pg)
