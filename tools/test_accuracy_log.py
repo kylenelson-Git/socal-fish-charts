@@ -65,6 +65,30 @@ check("currents: uphill is 330°T", abs(A.along(-0.5, math.sqrt(3) / 2) - 1) < 1
 R2 = [dict(r, cur=dict(r["cur"], sv=99)) for r in R]
 check("currents: a run saved with an unknown spot list is ignored, not mis-paired", A.cur_pairs(R2) == [])
 
+# ---------- 2b. currents: the coast's own up-bearing at each spot, and a radar window timed by its real span (review, Dec 15, 2026) ----------
+vec = lambda b, m: [round(m * math.sin(math.radians(b))), round(m * math.cos(math.radians(b)))]
+def cur2(H, ne, nw, obs, fc): return {"sv": 1, "H": H, "t0h": H - 2, "ne": {"2 km": ne, "6 km": ne}, "nw": {"2 km": nw, "6 km": nw}, "obs": obs, "fc": fc}
+rows = [None] * len(A.SPOTS[1]); rows[n0] = [None, None, *vec(200, 30), None, None]
+def run2(nw, ne_off, legacy=False):
+    a = rec(H1, cur=cur2(H1, H1 - 1, 3, obs_list({n0: vec(20, 30)}), {"24": rows}))
+    b = rec(H1 + 26, cur=cur2(H1 + 26, H1 + ne_off, nw, obs_list({n0: vec(20, 30)}), {}))
+    if legacy:
+        for r in (a, b): del r["cur"]["nw"]
+    return sorted(A.cur_pairs(sorted([a, b], key=lambda r: r["_h"])))
+spot_b = A.spot_bearing(1, n0)
+check("currents: a spot's up-coast bearing is the pipeline's local coast bearing, not a fixed 330°", spot_b == 308.0, spot_b)
+p3 = run2(3, 25)
+check("currents: a 3-hour window ending at ne is centered on ne-1; the pair carries the spot's bearing", len(p3) == 1 and p3[0][0] == H1 + 24 and p3[0][-1] == 308.0, p3)
+check("currents: right-way is judged along the local bearing (radar 20° is downhill at a 308° coast, forecast 200° agrees)",
+      A.cur_stats(p3)["dir"] == 100.0 and A.cur_stats(p3)["hold"] == 100.0, A.cur_stats(p3))
+pl = run2(3, 25, legacy=True)
+check("currents: a legacy row (no window length) still loads and scores as before on the fixed 330° (there radar is uphill, forecast down), pair marked legacy",
+      len(pl) == 1 and len(pl[0]) == 9 and A.cur_stats(pl)["dir"] == 0.0, pl)
+p1 = run2(1, 24)
+check("currents: a one-hour window is centered on its own hour", len(p1) == 1 and p1[0][0] == H1 + 24, p1)
+check("currents: a two-hour window has no whole hour at its center: not paired", run2(2, 25) == [], run2(2, 25))
+check("currents: a one-hour window ending at ne is not mistaken for a 3-hour one (not paired with the hour before it)", run2(1, 25) == [], run2(1, 25))
+
 # ---------- 3. wind and seas: each forecast frame vs the reading nearest it within 90 minutes ----------
 ids = ["46025", "46224"]
 def wind(fr, fc, obs): return {"ids": ids, "fr": fr, "fc": fc, "obs": obs}
