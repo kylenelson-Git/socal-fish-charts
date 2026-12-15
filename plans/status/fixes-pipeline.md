@@ -51,9 +51,17 @@ no pipeline runs that fetch, no browser tests here (the lead runs those).
 - Rule, now: the newest contiguous run of covered hours by the clock, up to 3. nowStart (new), nowEnd and nowHours say which hours;
   with one hour, one reading per cell is enough. Rule, day: a cell needs ceil(2/3) of the covered hours (17 of 25) and at least one
   in every quarter of the window. A quarter of 25 h is about half a 12.4 h tide, so no flood or ebb goes unseen; 2/3 keeps the
-  leftover tide small (a missing third of a 2-cycle window leaves up to about a fifth of the tidal amplitude, versus over half when
-  only one half-day is seen). If the radar itself is out for a whole quarter, the day layer is blank for that run rather than biased.
+  leftover tide small (worst case, a missing third leaves about a quarter of the twice-daily tide's amplitude in the mean; a cell
+  seen through only half the day could keep up to about 64% of the once-daily tide's, K1/O1, which is strong here). If the radar itself is out for a whole quarter, the day layer is blank for that run rather than biased.
 - Effect to expect: somewhat fewer cells in the day layer at the edges of coverage (the fixture has ~1180 / ~890; pipeline/check.py
   doesn't gate radar cellsDay). Not measured here: the fixture has no hourly radar.
 - Tests: test_pipeline_fixes "6 now: ..." and "6 day: ..." (grid() on made-up hourly maps). After the tests-first commit the
   first-quarter case was moved from hours 6-24 to 7-24: hour 6 is in the first quarter of a 25-hour window. It still fails before the fix.
+### 8. wind.py: fog and thunder read as none 4-5 h into a 6-hour block (real)
+- Read: parse() keeps only each weather block's start (NDFD lists start-valid-time for weather; 3-hourly to 72 h, then 6-hourly).
+  The frames are HOURS = every 3 h to 72 h, then every 6 h, counted from the run's own hour (t0 = now, to the hour), so past 72 h a
+  frame can sit 1-5 h into a block depending on when the run starts (the Dec 11 fixture's frames sit 1 h in; a run at 22Z sits 4 h in).
+  x_at() looked back at most 3 h, so frames 4-5 h into a block got no value (no fog, no thunder).
+- Rule: a block runs to the next start, capped at 6 h (at least 3 h); the last block runs as long as the one before it. A hole in the
+  record over 6 h isn't bridged.
+- Tests: test_wind_waves "fog reach: ..." (1, 4 and 5 h into a 6-hour block; the next block taking over; past the end; 3-hour blocks; holes).
