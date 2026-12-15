@@ -636,6 +636,29 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     await call('GET', `/v1/crews/${gid}/posts?since=0`, { token: gi });   // its first request starts the sweep
     await sweep(gid, 181);
     check('idle: an old group with nothing for 180 days is deleted too', S(gid).m.size === 0 && S(gid).alarm == null, [...S(gid).m.keys()]); }
+  // 5. groups whose daily alarm had already stopped (made before Dec 15, no posts or chat) and that nobody has touched since: the
+  //    first contact of any kind (a request, or an alarm) applies the retention at once, and a legacy create schedules its sweep itself
+  { const g = await mkIdle(); await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.P });
+    S(g.id).alarm = null; clock += 181 * D;   // a stopped alarm, no traffic for 181 days
+    check('idle migration: premise: the alarm is stopped and the push address is kept', S(g.id).alarm == null && ks(g.id, 'w:').length === 1, S(g.id).alarm);
+    r = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.L });
+    check('idle migration (a): a dormant group with a stopped alarm, first touched after 181 days, is deleted (answers like one that never existed)', r.status === 401 && S(g.id).m.size === 0 && S(g.id).alarm == null, { status: r.status, keys: [...S(g.id).m.keys()], alarm: S(g.id).alarm }); }
+  { const g = await mkIdle(); await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.P }); await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.L });
+    S(g.id).alarm = null; clock += 181 * D; await env.CREW.get(g.id).alarm();
+    check('idle migration (a): a stray alarm on a dormant group with a stopped alarm deletes it and leaves no alarm', S(g.id).m.size === 0 && S(g.id).alarm == null, [...S(g.id).m.keys()]); }
+  { const g = await mkIdle(); await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.P }); clock += 1000; await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.L });
+    S(g.id).alarm = null; clock += 70 * D;
+    r = await call('GET', `/v1/crews/${g.id}/members`, { token: g.L });   // L checks in; P has been quiet 70 days
+    check('idle migration (a): after 70 quiet days a stopped alarm is restarted by the first request', r.status === 200 && S(g.id).alarm != null && S(g.id).alarm > clock, { status: r.status, alarm: S(g.id).alarm });
+    check('idle migration (a): ... and that request already drops the push address of the member unseen for 60 days, not the one just seen',
+      !ks(g.id, 'w:').some(k => k.startsWith('w:' + g.pid)) && ks(g.id, 'w:').some(k => k.startsWith('w:' + g.lid)), ks(g.id, 'w:')); }
+  { const gid = b64u(16).slice(0, 22), gi = b64u(32); r = await call('POST', '/v1/crews', { body: { id: gid, auth: await sha(gi) }, ip: '192.0.2.162' });   // a legacy create, no first GET
+    check('idle migration (b): a legacy create (no member token) schedules its own daily sweep', r.status === 201 && S(gid).alarm != null && S(gid).alarm > clock, { status: r.status, alarm: S(gid).alarm });
+    await sweep(gid, 181);
+    check('idle migration (b): ... and with no request ever, it is deleted at 180 days', S(gid).m.size === 0 && S(gid).alarm == null, [...S(gid).m.keys()]); }
+  { const gid = b64u(16).slice(0, 22), gi = b64u(32); await call('POST', '/v1/crews', { body: { id: gid, auth: await sha(gi) }, ip: '192.0.2.163' });
+    S(gid).alarm = null; clock += 181 * D; r = await call('GET', `/v1/crews/${gid}/posts?since=0`, { token: gi });
+    check('idle migration (b): a legacy group with a stopped alarm, touched after 181 days, is deleted', r.status === 401 && S(gid).m.size === 0 && S(gid).alarm == null, { status: r.status, keys: [...S(gid).m.keys()] }); }
 }
 
 let made = 0;   // 20 new crews a day per address
