@@ -17,6 +17,14 @@ class_name = "Gate"
 name = "KEYS"
 class_name = "Keys"
 
+# Dec 15: refused requests (401/403) per address, 30 a minute, counted across the Worker's copies in one Cloudflare location
+# (src/index.js, failCount). Nothing to make in the dashboard: namespace_id is our own number for the counter. The code works
+# without it (a per-copy count), so it can be taken out if a deploy refuses it.
+[[ratelimits]]
+name = "AUTH_FAILS"
+namespace_id = "1001"
+simple = { limit = 30, period = 60 }
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Crew", "Gate"]
