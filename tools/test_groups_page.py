@@ -237,6 +237,31 @@ async def main():
         check("links_no_page_errors", not errs, errs)
         await ctx.close()
 
+        # ---- fixes-nav (Dec 14 code-reading hunt; plans/status/fixes-nav.md)
+        ctx, pg, errs = await page()
+        # bug 1: Show on map from Groups opened from the map is one step back to that map: never a second step, never back on the page
+        await tap(pg, '#mapTile', 700); await tap(pg, '#hchat', 900)
+        await ev(pg, "(document.querySelector('#grpFeed [data-show]') || { click() {} }).click()"); await pg.wait_for_timeout(1500); s = await st(pg)
+        d = await ev(pg, "(history.state || {}).d")
+        check("show_on_map_from_groups_opened_from_the_map_lands_on_that_maps_step", s["sec"] == "map" and not s["page"] and d == 1, {"s": s, "d": d})
+        await back(pg); s = await st(pg)
+        check("and_back_from_that_map_is_home", s["home"] and s["sec"] == "home", s)
+        # bug 2: a chat closed by leaving Groups leaves no dead step: Back lands on the list, and the next Back leaves Groups
+        await tap(pg, '#tiles [data-go="groups"]', 900); await tap(pg, f'#crewList [data-chat="{G1}"]', 800)
+        await tap(pg, '#hbar [data-bar="map"]', 900)
+        await back(pg, 900); s = await st(pg)
+        check("back_to_groups_after_leaving_from_a_chat_shows_the_list_off_the_chats_step", ok_page(s) and not s["card"] and s["list"] and s["sub"] is None, s)
+        await back(pg); s = await st(pg)
+        check("and_the_next_back_is_home_never_a_dead_step", s["home"] and s["sec"] == "home", s)
+        # bug 5: a reload on a chat's step (the chat can't come back): the list, off the chat's step, so Back still leaves Groups
+        await tap(pg, '#tiles [data-go="groups"]', 900); await tap(pg, f'#crewList [data-chat="{G1}"]', 800)
+        await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500); s = await st(pg)
+        check("a_reload_on_a_chat_lands_on_the_groups_list_off_the_chats_step", ok_page(s) and not s["card"] and s["sub"] is None, s)
+        await back(pg); s = await st(pg)
+        check("and_back_after_that_reload_is_home", s["home"] and s["sec"] == "home", s)
+        check("fixes_nav_no_page_errors", not errs, errs)
+        await ctx.close()
+
         # ---- 4. empty states
         ctx, pg, errs = await page(extra=EMPTY)
         await tap(pg, '#tiles [data-go="groups"]', 900); s = await st(pg)
