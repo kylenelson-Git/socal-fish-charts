@@ -26,7 +26,9 @@ One saved run (a JSON line, "v": 1):
 How it scores (the currents the same way as the build's 14-day score, pipeline/forecast_currents.py score()):
   water temp  the map at a buoy vs that buoy's reading 3 to 9 hours later (the one nearest 6 hours)
   currents    the forecast for an hour vs the radar's 3-hour mean centered on that hour. "Right way" = uphill vs downhill
-              (330°T) where both run 3 cm/s or more along the coast. The baseline holds the run's own radar reading still
+              (330°T) where both run 3 cm/s or more along the coast. The baseline holds the run's own radar reading still.
+              Dec 15, 2026: the forecast and the baseline are scored on the same checks, where the radar, the forecast AND the
+              held reading all run 3 cm/s or more (before, each had its own set, so the comparison wasn't fair)
   wind, seas  each forecast frame vs the station's reading nearest it, within 90 minutes; wind direction only where the
               measured wind was 5 kn or more
 "Typical miss" is the median of the misses, as in tools/audit_live.py. "in" is the percentage of checks within TOL: what the app shows.
@@ -48,6 +50,9 @@ LIMITS = {"temp": 1.0, "cur": 5.0, "wind": 8.0}   # the email limits (spec): °F
 MIN_N = {"temp": 50, "cur": 100, "wind": 30}      # fewer 7-day checks than this is too thin to email about
 SHOW_N = {"temp": 20, "cur": 30, "wind": 10, "seas": 10}   # ... or for the app to show (it says "not enough checks yet")
 STALE_H = 24                          # no saved run in this long: the logger itself is broken (that emails too)
+# Where the water temperature is checked (Dec 15, 2026): at the buoys and shore stations, piers and harbors included, so the
+# score is a near-shore score; the offshore banks have no buoy to check against. accuracy.json carries it as "tempWhere".
+TEMP_WHERE = "near shore: the map at the buoys and shore stations; the offshore banks aren't checked"
 TOL = {"temp": 1.0, "wind": 5.0, "seas": 1.0, "dir": 45}   # the app's percentages: within 1°F, 5 kn, 1 ft, 45° (Kyle, Dec 10:
                                                            # "percentages, not charts"); the current's is right-way, as scored
 
@@ -239,12 +244,13 @@ def pct(a, b): return round(100 * a / b, 1) if b else None
 
 def cur_stats(P):
     if not P: return None
-    both = agree = hb = hagree = 0; se = hse = 0.0
+    both = agree = hagree = 0; se = hse = 0.0
     for _, _, _, pu, pv, ou, ov, hu, hv in P:
         oa, fa, ha = along(ou, ov), along(pu, pv), along(hu, hv)
-        if abs(oa) >= ALONG_MIN and abs(fa) >= ALONG_MIN: both += 1; agree += (oa > 0) == (fa > 0)
-        if abs(oa) >= ALONG_MIN and abs(ha) >= ALONG_MIN: hb += 1; hagree += (oa > 0) == (ha > 0)
+        if abs(oa) >= ALONG_MIN and abs(fa) >= ALONG_MIN and abs(ha) >= ALONG_MIN:   # the same checks for both (Dec 15, 2026)
+            both += 1; agree += (oa > 0) == (fa > 0); hagree += (oa > 0) == (ha > 0)
         se += (pu - ou) ** 2 + (pv - ov) ** 2; hse += (hu - ou) ** 2 + (hv - ov) ** 2
+    hb = both
     return {"n": both, "nh": hb, "m": len(P), "dir": pct(agree, both), "hold": pct(hagree, hb),
             "rms": round((se / len(P)) ** .5, 1), "holdRms": round((hse / len(P)) ** .5, 1)}
 
@@ -309,7 +315,7 @@ def summarize(recs, now_h):
     for p in wp: WG.setdefault((p[1], p[2]), []).append(p)
     for p in sp: SG.setdefault(p[1], []).append(p)
     out = {"v": 1, "built": iso_h(now_h), "runs": len(recs), "since": recs[0]["at"] if recs else None, "last": recs[-1]["at"] if recs else None,
-           "leads": {"cur": LEADS_C, "wind": LEADS_W}, "show": SHOW_N, "tol": TOL, "limits": LIMITS, "w": {}}
+           "leads": {"cur": LEADS_C, "wind": LEADS_W}, "show": SHOW_N, "tol": TOL, "limits": LIMITS, "tempWhere": TEMP_WHERE, "w": {}}
     for days in WINDOWS:
         lo = now_h - 24 * days
         def inw(t): return lo < t <= now_h + 1e-9

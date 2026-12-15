@@ -2604,7 +2604,7 @@ function renderToday() {
     ['Buoys through', h.buoyEnd],
     ['Sharp satellite', D.sdays.length ? `${lab(D.sdays[0])}–${lab(D.sdays[D.sdays.length - 1])}` : 'not in this build: NOAA’s sharp map didn’t download, so the chart is the blend tuned to the buoys, with no temperature breaks'],
     ['Satellite blend', `${lab(D.days[0])}–${lab(D.days[D.days.length - 1])}`],
-    ['Accuracy check', `${st.loo.toFixed(2)}°F root-mean-square miss (an average that counts big misses extra)${st.looMax != null ? `, ${(+st.looMax).toFixed(1)}°F at worst,` : ''} with each of the ${st.nbuoy} buoys left out in turn. Most of them sit near shore, so the offshore banks are less sure.`],   // v0.18.4: was "at buoys it never saw", with no worst case
+    ['Accuracy check', `${st.loo.toFixed(2)}°F root-mean-square miss (an average that counts big misses extra)${st.looMax != null ? `, ${(+st.looMax).toFixed(1)}°F at worst,` : ''} with each of the ${st.nbuoy} buoys left out in turn: a near shore score, since most of them sit near shore. The offshore banks are less sure.`],   // v0.18.4: was "at buoys it never saw", with no worst case
     ['Water color', D.chl ? `newest clear view per spot: ${D.chl.days.join(', ')}` : 'not in today’s build'],
   ].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
   $('#buoyTable tbody').innerHTML = D.buoys.map(b => `<tr><td>${esc(b.name.split(/[-,(]/)[0].trim())}<br><span class="fine">${esc(b.id)}${b.used ? '' : ' · not used'}</span></td><td class="n">${b.f != null ? b.f.toFixed(1) + '°' : '—'}</td><td class="n">${b.f24 != null ? b.f24.toFixed(1) + '°' : '—'}</td></tr>`).join('');
@@ -5913,7 +5913,7 @@ function dayUI() {
     $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ' (newest)' : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
   } else {
     const u = upNow(), upS = !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
-    setIc($('#tbNote'), `${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}${tempsBlend() ? `NASA’s gap-free blend${st.blendDay ? ` (${lab(st.blendDay)})` : ''}, no sharp map or breaks this build,` : `Satellites${st.fromSharp ? ` (sharpest ${lab(st.fromSharp)})` : ''}`} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; near the buoys it’s usually within ${(+st.loo).toFixed(1)}°F, less sure offshore` : ''}.`);
+    setIc($('#tbNote'), `${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}${tempsBlend() ? `NASA’s gap-free blend${st.blendDay ? ` (${lab(st.blendDay)})` : ''}, no sharp map or breaks this build,` : `Satellites${st.fromSharp ? ` (sharpest ${lab(st.fromSharp)})` : ''}`} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; near shore, at the buoys, it’s usually within ${(+st.loo).toFixed(1)}°F, less sure offshore` : ''}.`);
     tbBaja = bajaView();   // (the map's moveend asks again, so the line follows the map across the border)
     if (tbBaja) $('#tbNote').textContent = `Baja: ${bajaSrc()} for ${lab(BT.day)}, a day behind, with no buoys down here to check it${BT.tie ? '; near the border it’s eased to meet the chart' : ''}.`;
     $('#tbNote').classList.toggle('upw', upS && !bajaView());
@@ -7355,7 +7355,7 @@ function accHtml(A, loading) {
   const t = got(w && w.temp, 'temp', 'in'), cl = got(w && w.cur && w.cur.all && w.cur.all['24'], 'cur', 'dir'), fc = cl == null ? accFc24() : null;
   const v = got(w && w.wind && w.wind.buoy && w.wind.buoy['24'], 'wind', 'in'), s = got(w && w.seas && w.seas['24'], 'seas', 'in');
   const wait = soon => !A ? 'Not available right now' : days < soon ? (soon < 1 ? 'First score in a few hours' : 'First score in about a day') : 'Not enough checks yet';
-  const tiles = [['🌡️', 'Water temperature map', t, `within ${tol.temp}°F of the buoys`, wait(.5)],
+  const tiles = [['🌡️', 'Water temperature map, near shore', t, `within ${tol.temp}°F at the buoys and shore stations`, wait(.5)],   // Dec 15, 2026: a near-shore score (accuracy.json tempWhere)
     ['🌀', 'Current direction', cl ?? fc, `right a day ahead (uphill or downhill)${cl == null ? ' · from the forecast re-run over the last 2 weeks' : ''}`, wait(1.5)],
     ['💨', 'Wind', v, `within ${tol.wind} kn a day ahead, at the offshore buoys`, wait(1.5)],
     ['🌊', 'Seas', s, `within ${tol.seas} ft a day ahead, at the buoys`, wait(1.5)]];

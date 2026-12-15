@@ -58,8 +58,9 @@ check("currents: forecast hours meet the radar mean centered on them (own hour f
 c = A.cur_stats([p for p in cp if p[1] == "near" and p[0] == H1 + 24])
 check("currents: right way, held, and misses in cm/s (as the build's 14-day score)", c == {"n": 1, "nh": 1, "m": 1, "dir": 100.0, "hold": 0.0, "rms": 2.2, "holdRms": 14.8}, c)
 c = A.cur_stats([p for p in cp if p[1] == "near"])
-check("currents: a forecast the wrong way counts against it; water barely moving (under 3 cm/s along the coast) is left out of right-way",
-      (c["n"], c["dir"], c["nh"], c["hold"], c["m"]) == (3, 66.7, 2, 50.0, 3), c)
+check("currents: a forecast the wrong way counts against it; water barely moving (under 3 cm/s along the coast) is left out of right-way, "
+      "for the forecast and the held reading alike (Dec 15, 2026: both on the same checks)",
+      (c["n"], c["dir"], c["nh"], c["hold"], c["m"]) == (2, 50.0, 2, 50.0, 3), c)
 check("currents: uphill is 330°T", abs(A.along(-0.5, math.sqrt(3) / 2) - 1) < 1e-9 and abs(A.along(math.sqrt(3) / 2, 0.5)) < 1e-9)
 R2 = [dict(r, cur=dict(r["cur"], sv=99)) for r in R]
 check("currents: a run saved with an unknown spot list is ignored, not mis-paired", A.cur_pairs(R2) == [])
@@ -278,8 +279,8 @@ with tempfile.TemporaryDirectory() as d:
             check("page: opens from ⚙️ Settings and closes Settings", pg.is_hidden("#setCard") and pg.is_visible("#accCard"))
             check("page: one percentage each, rounded: temps 97%, current 88%, wind 81%, seas 63%",
                   [t[0] for t in T] == ["97%", "88%", "81%", "63%"] and ["Water temperature map" in T[0][1], "Current direction" in T[1][1], "Wind" in T[2][1], "Seas" in T[3][1]] == [True] * 4, T)
-            check("page: each says what it counts (within 1°F of the buoys; right a day ahead; within 5 kn; within 1 ft)",
-                  "within 1°F of the buoys" in T[0][2] and "right a day ahead" in T[1][2] and "within 5 kn a day ahead" in T[2][2] and "within 1 ft a day ahead" in T[3][2], T)
+            check("page: each says what it counts (within 1°F at the buoys, near shore; right a day ahead; within 5 kn; within 1 ft)",
+                  "within 1°F at the buoys" in T[0][2] and "near shore" in T[0][1] and "right a day ahead" in T[1][2] and "within 5 kn a day ahead" in T[2][2] and "within 1 ft a day ahead" in T[3][2], T)
             check("page: no tables or charts", pg.locator("#accBody table, #accBody canvas, #accBody svg").count() == 0)
             check("page: says what the scores cover", "last 30 days" in txt and "every 3 hours" in txt, txt[-300:])
             pg.screenshot(path="/tmp/acc_page.png", full_page=False)

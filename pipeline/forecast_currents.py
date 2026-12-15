@@ -329,7 +329,8 @@ def along_b(u, v, b): return u * np.sin(b) + v * np.cos(b)       # b: each cell'
 def score(A, U, V, mask, wind=None, archive=None, up=None):
     """{lead: {dir, hold, rms, n}} over cells in mask; with wind (and forecasts as issued in archive) for the wind variant.
     dir = of the cells where forecast and radar both run 3 cm/s or more along the coast, how often the forecast has the way right;
-    hold = the same for the newest 3-hour reading held still."""
+    hold = the same for the newest 3-hour reading held still. Both on the same checks (Dec 15, 2026): radar, forecast and held
+    reading all 3 cm/s or more along the coast; nh (= n) says so."""
     T = len(U); cells = np.where(mask)[0]; acc = {L: np.zeros(7) for L in LEADS}; made = 0
     ub = up[cells] if up is not None else np.full(len(cells), np.nan)   # each cell's up-coast bearing (no bearing: the cell isn't scored)
     Uc, Vc = U[:, cells], V[:, cells]; fits = {}
@@ -362,12 +363,12 @@ def score(A, U, V, mask, wind=None, archive=None, up=None):
             ok = np.isfinite(ou) & np.isfinite(fu) & np.isfinite(hu) & np.isfinite(ub)
             if not ok.any(): continue
             oa, fa, ha = along_b(ou, ov, ub)[ok], along_b(fu, fv, ub)[ok], along_b(hu, hv, ub)[ok]
-            both = (np.abs(oa) >= 3) & (np.abs(fa) >= 3); hb = (np.abs(oa) >= 3) & (np.abs(ha) >= 3)
+            both = hb = (np.abs(oa) >= 3) & (np.abs(fa) >= 3) & (np.abs(ha) >= 3)   # the same checks for the forecast and "same as now"
             acc[L] += [ok.sum(), ((fu - ou)[ok] ** 2 + (fv - ov)[ok] ** 2).sum(), both.sum(), (np.sign(oa[both]) == np.sign(fa[both])).sum(), hb.sum(), (np.sign(oa[hb]) == np.sign(ha[hb])).sum(), ((hu - ou)[ok] ** 2 + (hv - ov)[ok] ** 2).sum()]
     out = {}
     for L in LEADS:
         n, se, both, agree, hb, hagree, hse = acc[L]
-        if both >= 200: out[str(L)] = {"dir": round(100 * agree / both, 1), "hold": round(100 * hagree / max(hb, 1), 1), "rms": round(float((se / n) ** .5), 1), "holdRms": round(float((hse / n) ** .5), 1), "n": int(both)}
+        if both >= 200: out[str(L)] = {"dir": round(100 * agree / both, 1), "hold": round(100 * hagree / max(hb, 1), 1), "rms": round(float((se / n) ** .5), 1), "holdRms": round(float((hse / n) ** .5), 1), "n": int(both), "nh": int(hb)}
     return out, made
 
 
