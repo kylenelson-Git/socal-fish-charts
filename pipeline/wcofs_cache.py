@@ -10,7 +10,7 @@ A kept answer that is missing, cut short or changed on disk (its sha256 doesn't 
 as OPeNDAP data are kept (an error page is never kept). Keeping only the newest run: an older run's folder is removed when a
 newer run is found. SFC_WCOFS_CACHE: the folder (default pipeline/in/wcofs); "off" turns the cache off.
 """
-import hashlib, os, re, shutil, threading
+import hashlib, math, os, re, shutil, threading, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUN_RE = re.compile(r"/wcofs\.t03z\.(\d{8})\.")
@@ -27,59 +27,58 @@ def run_of(url):
     m = RUN_RE.search(url or ""); return m.group(1) if m else None
 
 
+def expected(url):
+    """What the address asked for: {variable: dimension sizes}, the selectors URL-decoded (production sends %5B / %5D). None if any
+    part can't be parsed (then nothing is kept: without knowing what was asked, an answer can't be checked)."""
+    if ".ascii?" not in (url or ""): return None
+    q = urllib.parse.unquote(url.split(".ascii?", 1)[1])
+    out = {}
+    for part in q.split(","):
+        m = re.fullmatch(r"([A-Za-z_]\w*)((?:\[\d+(?::\d+){0,2}\])+)", part)
+        if not m: return None
+        dims = []
+        for sl in re.findall(r"\[([\d:]+)\]", m.group(2)):
+            n = [int(x) for x in sl.split(":")]
+            a, st, b = (n[0], 1, n[0]) if len(n) == 1 else (n[0], 1, n[1]) if len(n) == 2 else (n[0], n[1], n[2])
+            if st < 1 or b < a: return None
+            dims.append((b - a) // st + 1)
+        if len(dims) < 2 or m.group(1) in out: return None
+        out[m.group(1)] = tuple(dims)
+    return out or None
+
+
 def cacheable(url):
-    """Only OPeNDAP data answers (.ascii) of one run are kept: not the .das probe that asks whether a run exists."""
-    return root() is not None and run_of(url) is not None and ".nc.ascii?" in url
+    """Only OPeNDAP data answers (.ascii) of one run whose selectors parse are kept: not the .das probe that asks whether a run exists."""
+    return root() is not None and run_of(url) is not None and ".nc.ascii?" in url and expected(url) is not None
 
 
 def _path(url):
     return os.path.join(root(), run_of(url), hashlib.sha256(url.encode()).hexdigest()[:32] + ".txt")
 
 
-def _expected(url):
-    """{variable: dims} the address asks for (name[a:s:b][n]...), or {} when it can't be read."""
-    q = (url or "").split(".nc.ascii?", 1)[-1]
-    out = {}
-    for part in q.split(","):
-        m = re.fullmatch(r"([A-Za-z_][\w.]*)((?:\[[\d:]+\])+)", part)
-        if not m: return {}
-        dims = []
-        for d in re.findall(r"\[([\d:]+)\]", m.group(2)):
-            n = [int(x) for x in d.split(":")]
-            dims.append(1 if len(n) == 1 else (n[2] - n[0]) // n[1] + 1 if len(n) == 3 else 0)
-        out[m.group(1)] = dims
-    return out
-
-
-def valid(text, url=None):
-    """An OPeNDAP ASCII answer: a variable's header line (name[n][n]...) and at least one row of numbers. With the address:
-    every asked variable is there with the asked grid size and ALL its values (a body cut short is not an answer)."""
-    if not text: return False
-    head = re.search(r"^[A-Za-z_][\w.]*\[\d+\]", text, re.M)
-    row = re.search(r"^\[\d+\](\[\d+\])*,", text, re.M)
-    if not (head and row): return False
-    if url is None: return True
-    exp = _expected(url)
-    if not exp: return True
-    lines = text.split("\n")
+def valid(url, text):
+    """The whole answer to url: every variable asked for is there, with the dimensions asked for (a singleton dimension may be
+    dropped, nothing else), and every row of numbers is there at its full length."""
+    exp = expected(url)
+    if not exp or not text: return False
+    seen, cur = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^([A-Za-z_][\w.]*)((?:\[\d+\])+)\s*$", line)
+        if m:
+            name = m.group(1).split(".")[-1]
+            cur = None
+            if name in exp and name not in seen:
+                cur = seen[name] = [tuple(int(x) for x in re.findall(r"\d+", m.group(2))), 0, True]
+            continue
+        if cur is not None and line.startswith("["):
+            cur[1] += 1
+            vals = line.split(",")[1:]
+            if len(vals) != cur[0][-1] or not all(v.strip() for v in vals): cur[2] = False
     for name, dims in exp.items():
-        h = [i for i, l in enumerate(lines) if re.fullmatch(r"(?:[A-Za-z_][\w.]*\.)?" + re.escape(name) + r"((?:\[\d+\])+)\s*", l)]
-        if not h: return False
-        i = h[0]
-        got = [int(x) for x in re.findall(r"\[(\d+)\]", lines[i])]
-        want = [d for d in dims]
-        if got != want and got != [d for d in want if d != 1] and got != want[-len(got):]: return False
-        n = 0
-        for l in lines[i + 1:]:
-            if re.match(r"[A-Za-z_][\w.]*(\[\d+\])+\s*$", l): break
-            if not l.strip(): continue
-            vals = l.split(",", 1)[1] if l.startswith("[") and "," in l else l
-            parts = [x.strip() for x in vals.split(",")]
-            if any(re.fullmatch(r"-?\d+(\.\d*)?([eE][-+]?\d+)?|nan|NaN", x) is None for x in parts): return False
-            n += len(parts)
-        tot = 1
-        for d in got: tot *= d
-        if n != tot: return False
+        if name not in seen: return False
+        hd, rows, ok = seen[name]
+        if [d for d in hd if d != 1] != [d for d in dims if d != 1] or not ok: return False
+        if rows != math.prod(hd[:-1]): return False
     return True
 
 
@@ -93,7 +92,7 @@ def read(url):
         tag, digest, kept_url = head.decode("utf-8").split(" ", 2)
         if tag != "sfc-wcofs-1" or kept_url != url or hashlib.sha256(body).hexdigest() != digest: raise ValueError("doesn't check out")
         text = body.decode("utf-8")
-        if not valid(text, url): raise ValueError("not OPeNDAP data")
+        if not valid(url, text): raise ValueError("not OPeNDAP data")
         return text
     except FileNotFoundError:
         return None
@@ -105,7 +104,7 @@ def read(url):
 
 def write(url, text):
     """Keep an answer (only a valid one, only for a cacheable url). Never fails the build."""
-    if not cacheable(url) or not valid(text, url): return False
+    if not cacheable(url) or not valid(url, text): return False
     p = _path(url)
     try:
         os.makedirs(os.path.dirname(p), exist_ok=True)
