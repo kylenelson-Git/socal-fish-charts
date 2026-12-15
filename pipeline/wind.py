@@ -201,9 +201,15 @@ def rain_at(wins, t):
 
 
 def x_at(seq, t):
+    """Fog/thunder code for time t: the NWS weather block that holds t. NDFD's weather comes in 3-hour blocks for 3 days, then 6-hour
+    blocks, and only the starts are listed, so a block runs to the next start: at most 6 hours (Dec 15 review: a fixed 3-hour reach read
+    frames 4 to 5 hours into a 6-hour block, which this file's 6-hourly frames hit on some runs' hours, as no fog). The last block
+    runs as long as the one before it."""
     best = None
-    for tt, c in seq:
-        if tt <= t + 1800 and t - tt <= 3 * 3600: best = c
+    for k, (tt, c) in enumerate(seq):
+        if tt > t + 1800: break
+        step = seq[k + 1][0] - tt if k + 1 < len(seq) else (tt - seq[k - 1][0] if k else 3 * 3600)
+        if t - tt <= min(6 * 3600, max(3 * 3600, step)): best = c
     return best
 
 
