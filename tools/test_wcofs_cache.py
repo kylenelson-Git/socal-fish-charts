@@ -232,6 +232,13 @@ check('8b. a complete answer is kept', WC.write(U, full) and WC.read(U) == full)
 for n, t in (('rows missing', cut), ('last row cut mid-line', cutrow), ('header grid smaller than asked', full.replace('[3][4]', '[2][4]'))):
     shutil.rmtree(C2, ignore_errors=True)
     check(f'8c. a truncated answer ({n}) is not cached', WC.write(U, t) is False and WC.read(U) is None, n)
+for bad in ('0.2e-', 'abc', '1..2', '--1', '0.2 0.3'):
+    shutil.rmtree(C2, ignore_errors=True)
+    check(f'8k. a malformed number ({bad!r}) is not cached', WC.write(U, full.replace(' 0.2,', ' ' + bad + ',', 1)) is False and WC.read(U) is None, bad)
+shutil.rmtree(C2, ignore_errors=True)
+check('8k. a complete grid whose final value is malformed (0.2e-) is not cached', WC.write(U, full[:full.rstrip().rfind(' ')] + ' 0.2e-\n') is False and WC.read(U) is None)
+shutil.rmtree(C2, ignore_errors=True)
+check('8l. NaN and exponent forms OPeNDAP writes are kept', WC.write(U, full.replace(' 0.2,', ' NaN,', 1).replace(' 0.3,', ' -1.5e-05,', 1)) and WC.read(U) is not None)
 
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
