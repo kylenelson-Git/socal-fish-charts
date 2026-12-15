@@ -945,7 +945,7 @@ function fcAt(lat, lon, tMs) {   // like curAt, for a time ahead: { u, v (m/s), 
 // how often the forecast had uphill vs downhill right this far ahead, over the last two weeks (a whole percent, or null)
 function fcSure(zone, lead) {
   if (zone === 'baja') return null;   // the radar's score is for its own forecast, not the Navy model's
-  const sc = FC && FC.score && (FC.score[zone] || FC.score.mid); if (!sc) return null;
+  const sc = FC && FC.score && (FC.score[zone] !== undefined ? FC.score[zone] : FC.score.mid); if (!sc) return null;   // null = that zone couldn't be scored: no score, never another zone's (a file without the zone at all: mid's, as before)
   const pts = (FC.leads || []).filter(l => sc[l]).map(l => [l, sc[l].dir]); if (!pts.length) return null;
   if (lead <= pts[0][0]) return Math.round(pts[0][1]); for (let i = 1; i < pts.length; i++) if (lead <= pts[i][0]) { const [a, pa] = pts[i - 1], [b, pb] = pts[i]; return Math.round(pa + (pb - pa) * (lead - a) / (b - a)); }
   return Math.round(pts[pts.length - 1][1]);
