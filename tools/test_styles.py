@@ -632,7 +632,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v128" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v129" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []
@@ -657,6 +657,23 @@ async def main():
             cov2 = await pg.evaluate(COVER)
             check(f"and_not_with_the_bar_opened_either_at_{vp[0]}x{vp[1]}", cov2 == [], cov2)
             await ctx.close()
+        # Dec 15 sweep: a control's real tap area (what a finger can hit, its invisible ::after and its label included) is at least 44 px each
+        # way: the beta badge, the status stamp, Plan's day chips and its small-boat and bay boxes, the spot list's buttons and the panel's close
+        HIT = r"""(sel => { const out = {}; for (const q of sel) { const e = document.querySelector(q); if (!e || !e.getBoundingClientRect().width) { out[q] = 'not shown'; continue; } const r = e.getBoundingClientRect();
+          const lab = e.closest('label') || (e.id && document.querySelector(`label[for="${e.id}"]`)), lr = lab ? lab.getBoundingClientRect() : r, cx = lr.left + lr.width / 2, cy = lr.top + lr.height / 2;   // (a box in a label: from the label's middle)
+          const own = t => t && (e.contains(t) || (lab && lab.contains(t)));
+          const reach = (dx, dy) => { let n = 0; for (let d = 1; d <= 30; d++) { const t = document.elementFromPoint(cx + dx * d, cy + dy * d); if (!own(t)) break; n = d; } return n; };
+          const w = reach(-1, 0) + reach(1, 0) + 1, h = reach(0, -1) + reach(0, 1) + 1; if (w < 44 || h < 44) out[q] = [w, h]; } return out; })"""
+        ctx, pg, errs = await page(state={"port": 2, "screen": "day"})
+        await pg.evaluate("location.hash = '#map'"); await pg.wait_for_timeout(1200)
+        small = {"map": await pg.evaluate(HIT, ["button.beta", "#stamp"])}
+        await pg.evaluate("location.hash = '#plan'"); await pg.wait_for_timeout(1200)
+        for tb, sels in (("trip", ["#planDays button", "#planBay", "#planSmall"]), ("spots", ["#spotList button", "#sheetClose"])):
+            t = await pg.query_selector(f"#hpage [data-pt={tb}]")
+            if t: await t.click(); await pg.wait_for_timeout(800)
+            small[tb] = await pg.evaluate(HIT, sels)
+        check("every_small_control_has_a_44_px_tap_area_each_way", not any(v for v in small.values()), small)
+        await ctx.close()
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")
     if fails: say(f"FAILED: {fails}"); sys.exit(1)
