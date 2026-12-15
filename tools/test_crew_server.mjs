@@ -650,8 +650,10 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     S(g.id).alarm = null; clock += 70 * D;
     r = await call('GET', `/v1/crews/${g.id}/members`, { token: g.L });   // L checks in; P has been quiet 70 days
     check('idle migration (a): after 70 quiet days a stopped alarm is restarted by the first request', r.status === 200 && S(g.id).alarm != null && S(g.id).alarm > clock, { status: r.status, alarm: S(g.id).alarm });
-    check('idle migration (a): ... and that request already drops the push address of the member unseen for 60 days, not the one just seen',
-      !ks(g.id, 'w:').some(k => k.startsWith('w:' + g.pid)) && ks(g.id, 'w:').some(k => k.startsWith('w:' + g.lid)), ks(g.id, 'w:')); }
+    check('idle migration (a): ... and that request removes the push address of the member who returns after 70 days (unseen 60+ days), theirs too, before their check-in is counted',
+      ks(g.id, 'w:').length === 0, ks(g.id, 'w:'));
+    r = await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.L });
+    check('idle migration (a): ... and they can subscribe again', r.status < 300 && ks(g.id, 'w:').some(k => k.startsWith('w:' + g.lid)), { status: r.status, w: ks(g.id, 'w:') }); }
   { const gid = b64u(16).slice(0, 22), gi = b64u(32); r = await call('POST', '/v1/crews', { body: { id: gid, auth: await sha(gi) }, ip: '192.0.2.162' });   // a legacy create, no first GET
     check('idle migration (b): a legacy create (no member token) schedules its own daily sweep', r.status === 201 && S(gid).alarm != null && S(gid).alarm > clock, { status: r.status, alarm: S(gid).alarm });
     await sweep(gid, 181);
