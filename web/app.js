@@ -228,6 +228,21 @@ map.on('zoomend resize', fitMaxBounds); fitMaxBounds();
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', metric: false, imperial: true, maxWidth: 110 }).addTo(map);
 map.attributionControl.setPrefix(false);
+// Dec 12 small bug: the map's credits (the chart's "not for navigation", "Powered by Esri" when it's on) and the scale sat under the
+// bottom bar; the map's bottom corners now sit just above whichever bar shows (the bar's top, as it moves, opens and folds)
+(() => {
+  const corners = [...map.getContainer().querySelectorAll('.leaflet-bottom')], bars = ['#botBar', '#dayBar', '#wxBar'].map(q => $(q)).filter(Boolean);
+  let raf = 0;
+  const lift = () => { raf = 0; let top = innerHeight;
+    for (const b of bars) { const r = b.getBoundingClientRect(); if (r.height > 0 && r.bottom > innerHeight / 2) top = Math.min(top, r.top); }
+    const up = top < innerHeight ? Math.max(0, Math.round(innerHeight - top + 4)) : 0, mb = map.getContainer().getBoundingClientRect().bottom;
+    for (const c of corners) c.style.bottom = up ? Math.max(0, up - Math.round(innerHeight - mb)) + 'px' : ''; };
+  const soon = () => { if (!raf) raf = requestAnimationFrame(lift); };
+  if (window.ResizeObserver) { const ro = new ResizeObserver(soon); bars.forEach(b => ro.observe(b)); }
+  const mo = new MutationObserver(soon); bars.forEach(b => mo.observe(b, { attributes: true, attributeFilter: ['hidden', 'class', 'style'] }));
+  mo.observe(document.body, { attributes: true, attributeFilter: ['class'] }); const sh = $('#sheet'); if (sh) mo.observe(sh, { attributes: true, attributeFilter: ['data-state', 'style'] });
+  addEventListener('resize', soon); soon();
+})();
 for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['tags', 428], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;   // Dec 14 review, item 8: the buoy temperature tags, bait barges and landing marks ('tags') sit just under the town names; the user's own marks, boat and pins stay on top
 for (const n of ['water', 'depth', 'cur']) map.getPane(n).style.pointerEvents = 'none';
 
