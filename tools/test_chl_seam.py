@@ -4,7 +4,7 @@ the water, so each day's map met them at a straight line, and their difference i
 - across the edge, the column-to-column jump is no bigger than the field's own column-to-column change (a level offset that
   is the same along the coast, and one that changes with latitude)
 - far from the edge each sensor's values are unchanged; where neither saw the water it stays empty
-- where Sentinel-3 is cloudy east of the edge the afternoon fill is as before, and a row where Sentinel-3 has data west of
+- where Sentinel-3 is cloudy just east of the edge the fill's shift fades out (no new step); far east the fill is as before, and a row where Sentinel-3 has data west of
   the edge (not the sector edge) merges exactly as before
 - big_cfg's edge is fetch.py's S3_WEST, and big_chl.py merges with it
 
@@ -54,6 +54,18 @@ neither = np.isnan(O) & np.isnan(V)
 check("empty where neither sensor saw", np.array_equal(np.isnan(M), neither), int((np.isnan(M) != neither).sum()))
 cl = np.isnan(O) & ~np.isnan(V); cl[:, :JW + FAR_E] = False
 check("the fill unchanged where Sentinel-3 was cloudy far east", np.array_equal(M[cl], V[cl]))
+
+# Sentinel-3 cloudy just east of its edge (review, Dec 15): the fill's local shift fades out eastward as it does westward, so no
+# new step where the blend's columns end (before: V + shift for the first `feather` columns, then plain V)
+O, V = fields(0.25 + 0 * I); O[60:100, JW:JW + 25] = np.nan                # cloudy rows 60-99, the first 25 columns east of the edge
+M = join(O.copy(), V.copy(), JW)
+normal = col_jump(V[60:100], 0, NX - 1).max()
+seam = col_jump(M[60:100], JW - FAR_W, JW + 24)
+check("Sentinel-3 cloudy just east of the edge: no step in the fill", seam.max() <= normal, (round(float(seam.max()), 3), round(float(normal), 3), int(JW - FAR_W + seam.argmax())))
+# a row Sentinel-3 didn't see at all is merged exactly as before (no shift taken from the rows around it)
+O, V = fields(0.25 + 0 * I); O[70, :] = np.nan; O[75:78, :] = np.nan
+M = join(O.copy(), V.copy(), JW)
+check("a row with no Sentinel-3 at all: the merge as before", all(np.array_equal(M[i], OLD(O, V, JW)[i], equal_nan=True) for i in (70, 75, 76, 77)))
 
 # a row where Sentinel-3 has data west of the edge is not at the sector edge: merged exactly as before
 O, V = fields(0.2 + 0 * I); O2 = O.copy(); O2[:, :JW] = T[:, :JW]            # Sentinel-3 everywhere (like the older tests' made-up files)
