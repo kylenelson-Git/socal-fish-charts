@@ -7,3 +7,4 @@
    - window.sfcNoteAt set right before the chat/card opens (not before a network sync), so Back doesn't depend on signal speed.
    - show() adds no 'card' step for a card a notification just opened.
    - test_bait_card: the bait note shows again after a far harbor.
+- Review follow-ups done: test_groups_page 106/0 (new: on the list, a notification's chat, Back is the list); test_bait_card's 7 bait_at checks pass (the 6 other failures are the clock-dependent ones, local only).

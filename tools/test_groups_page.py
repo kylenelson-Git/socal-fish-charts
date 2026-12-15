@@ -225,6 +225,12 @@ async def main():
         check("a_notification_while_on_home_opens_the_chat_in_the_page", s["page"] and s["card"] and s["cardIn"] and s["kind"] == "chat", s)
         await back(pg); s = await st(pg)
         check("and_back_from_it_is_home", s["home"] and not s["card"] and not s["page"], s)
+        # review, Dec 14: already on the Groups list, a notification's chat: Back is the list again
+        await tap(pg, '#tiles [data-go="groups"]', 900)
+        await ev(pg, f"navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {{ data: {{ sfc: 'open', url: location.origin + location.pathname + '#chat={G1}' }} }}))"); await pg.wait_for_timeout(1500); s = await st(pg)
+        check("on_the_list_a_notification_opens_the_chat_in_the_page", s["page"] and s["card"] and s["kind"] == "chat", s)
+        await back(pg); s = await st(pg)
+        check("and_back_from_it_is_the_list", ok_page(s) and not s["card"] and s["list"], s)
         check("links_no_page_errors", not errs, errs)
         await ctx.close()
 

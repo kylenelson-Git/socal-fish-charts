@@ -7103,11 +7103,13 @@ async function checkPushLink(h = location.hash) {
   if (location.hash === h) history.replaceState(history.state, '', location.pathname + location.search);
   const c = crewsOn().find(x => x.i === m[2]); if (!c) return;
   // Home (v0.29.1): the section first, so the chat or the bite opens where it can be seen (and counts as read only then)
-  window.sfcNoteAt = Date.now();   // the Groups page (v0.36.8): a notification's chat or card adds no step of its own, so Back returns where you were (v0.29.1)
-  if (m[1] === 'chat') { homeHook('show', 'groups'); crewChatOpen(c.i); return; }
+  // the Groups page (v0.36.8): a notification's chat or card adds no step of its own when it opens the page, so Back returns where you were (v0.29.1);
+  // already on the Groups list, it does, so Back is the list again. Stamped right before it opens (review, Dec 14: not before a sync)
+  const note = () => { window.sfcNote = { at: Date.now(), wasUp: !!(window.sfcGrpUp && window.sfcGrpUp()) }; };
+  if (m[1] === 'chat') { note(); homeHook('show', 'groups'); crewChatOpen(c.i); return; }
   try { await crewSync(c); } catch (e) { /* offline: what's here */ }
   const p = crewPosts(c.i).find(x => x.id === m[3]);
-  if (p && p.la != null) { homeHook('show', 'map'); sheet(false); map.setView([p.la, p.lo], Math.max(map.getZoom(), 12)); showReadout(L.latLng(p.la, p.lo), crewSpot(c, p)); } else { homeHook('show', 'groups'); crewOpen(c.i); }
+  if (p && p.la != null) { homeHook('show', 'map'); sheet(false); map.setView([p.la, p.lo], Math.max(map.getZoom(), 12)); showReadout(L.latLng(p.la, p.lo), crewSpot(c, p)); } else { note(); homeHook('show', 'groups'); crewOpen(c.i); }
 }
 window.addEventListener('hashchange', () => checkPushLink());
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => {   // from sw.js: a push came in (check now), or a notification was tapped

@@ -336,18 +336,19 @@ window.sfcPagesStart = (A, H) => {
       const ccHome = () => { if (cc.parentNode !== ccWas.parent) ccWas.parent.insertBefore(cc, ccWas.next && ccWas.next.parentNode === ccWas.parent ? ccWas.next : null); };
       gundo.push(ccHome);
       const inView = () => !cc.hidden && cc.parentNode === el;
+      const noteJust = () => { const n = window.sfcNote; return !!n && Date.now() - n.at < 1500; }, noteOpened = () => noteJust() && !window.sfcNote.wasUp;   // a notification's link, just now; and it opened the page
       const onStep = () => { const s = history.state; return !!(s && s.sfc === 'groups' && s.sub === 'card'); };
       const viewMo = new MutationObserver(sg(() => {
         if (el.hidden || cc.parentNode !== el) return;
         el.classList.toggle('carding', !cc.hidden);
-        if (!cc.hidden) { if (!onStep() && H.step && !(Date.now() - (window.sfcNoteAt || 0) < 1500)) H.step('card'); }   // a notification's chat: no step (Back goes where you were)
+        if (!cc.hidden) { if (!onStep() && H.step && !noteOpened()) H.step('card'); }   // a notification that opened the page: no step (Back goes where you were)
         else if (onStep()) history.back();   // closed by its own button: the step goes too, so no extra one is left behind
       }));
       viewMo.observe(cc, { attributes: true, attributeFilter: ['hidden'] }); gundo.push(() => viewMo.disconnect());
       gundo.push(() => el.classList.remove('carding'));
       const closeCard = () => { const x = cc.querySelector('[data-cx]'); if (x) x.click(); else cc.hidden = true; };
       $('#hgrpBack').onclick = sg(() => { if (onStep()) history.back(); else closeCard(); });
-      const step = sg((sub) => { if (!sub && inView() && !(Date.now() - (window.sfcNoteAt || 0) < 1500)) closeCard(); });   // (a notification's link lands as a step too: it doesn't close the chat it opens)   // a back step landed on the list: the card closes
+      const step = sg((sub) => { if (!sub && inView() && !noteJust()) closeCard(); });   // (a notification's link lands as a step too: it doesn't close the chat it opens)   // a back step landed on the list: the card closes
       // ---------- showing (pages.js's show asks, inside home.js's router) ----------
       const show = sg(from => {
         const was = !el.hidden;
@@ -356,7 +357,7 @@ window.sfcPagesStart = (A, H) => {
         el.hidden = false; setUnder(true); showBar(!!bar);
         if (from !== 'groups') tab('groups');   // app.js's own: what's new as of now, and a check for more
         el.classList.toggle('carding', !cc.hidden);
-        if (!cc.hidden && !onStep() && H.step) H.step('card');
+        if (!cc.hidden && !onStep() && H.step && !noteOpened()) H.step('card');
         sync();
         if (!was) { el.scrollTop = 0; if (from && from !== 'groups' && cc.hidden) $('#hgrpTitle').focus({ preventScroll: true }); }   // a screen reader starts at the page's title
         return true;
