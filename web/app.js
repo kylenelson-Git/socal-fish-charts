@@ -374,6 +374,14 @@ function reliefDetail(ctx, W, g, c, style) {
 }
 const relief = new ReliefLayer('', { base: CFG.relief, fmt: 'jpg', extra: '&compressionQuality=80&renderingRule=' + RR, pane: 'relief', tileSize: 256, maxZoom: 17, maxNativeZoom: 16, crossOrigin: true, attribution: 'Relief and depths: NOAA NCEI' });
 const chart = new ExportLayer('', { base: CFG.chart, dpi: true, pane: 'chart', tileSize: 512, maxZoom: 17, maxNativeZoom: 17, crossOrigin: true, attribution: 'Chart: NOAA Office of Coast Survey · not for navigation' });
+// Dec 15 review: offline, chart tiles that aren't on the phone left a blank gray map with no word. Said once per offline spell. Ready for the boat
+// saves the Bottom view's relief always and the chart only when it's on, so with a saved area the Bottom view is the one that works
+let chartOffSaid = false;
+chart.on('tileerror', () => {
+  if (chartOffSaid || S.mode !== 'chart' || navigator.onLine !== false) return; chartOffSaid = true;
+  toast(store.get('boat', null) || store.get('wholeMap', null) ? 'The chart isn’t saved on this phone here. Bottom is: tap Bottom.' : 'The chart isn’t saved on this phone. Plan › Ready for the boat saves the map for no signal.', 8000, 'under');
+});
+window.addEventListener('online', () => { chartOffSaid = false; });
 // Satellite: aerial photos over the color relief, like Navionics' satellite overlay on land and shallows. Where there's no photo
 // (open water, Mexico: USGS sends white or empty tiles) the white is made see-through, so the blue relief shows instead.
 const SatLayer = L.TileLayer.extend({
