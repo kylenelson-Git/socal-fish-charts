@@ -7334,8 +7334,9 @@ $$('[data-set]').forEach(b => b.onclick = () => { sheet(false); setOpen(); });
 $('#setKn').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { e.target.value = S.speed || 20; toast('Cruising speed: 3 to 60 knots.'); } else { if (lastPlan) planRun(); if (navTo) navHud(); } });
 $('#setDash').onchange = e => { S.navDash = e.target.checked; save(); if (navTo) navHud(); };
 $('#setLoc').onclick = () => { setClose(); locHelp(''); };
-$('#setBackup').onclick = () => { setClose(); backupAll(); };
-$('#setRestore').onclick = () => { setClose(); pickFile('.json,application/json', restoreFile); };
+// Kyle, Dec 15 (decisions log): Back up and Restore keep you on Settings (the backup card and the notes show over the page)
+$('#setBackup').onclick = () => { backupAll(); };
+$('#setRestore').onclick = () => { pickFile('.json,application/json', restoreFile); };
 $('#setNews').onclick = () => { setClose(); newsShow(); };
 // ---------- 📏 How accurate is Saltwater Dashboard? (v0.24.0) ----------
 // Every 3 hours tools/accuracy_log.py (accuracy.yml) opens the live app, saves what it shows (the temperature map at the buoys,
