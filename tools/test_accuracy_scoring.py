@@ -54,13 +54,16 @@ summ = AL.summarize(recs, AL.hrs('2026-12-14T12:00Z'))
 check('a1. accuracy.json says where the water temperature is checked: near shore', str(summ.get('tempWhere', '')).startswith('near shore'), summ.get('tempWhere'))
 check('a2. ... in plain words: buoys and shore stations, not the offshore banks', 'offshore' in str(summ.get('tempWhere', '')), summ.get('tempWhere'))
 app = open(os.path.join(ROOT, 'web', 'app.js'), encoding='utf-8').read()
-acc = app[app.index('function accHtml('):app.index('async function accOpen(')]
-check('a3. Settings > Accuracy: the water temperature tile is labeled near shore (from accuracy.json, "near shore" when missing)',
-      "'Water temperature map, near shore'" in acc or 'Water temperature map, near shore' in acc, acc[:300])
-tb = next((l for l in app.splitlines() if "$('#tbNote')" in l and 'st.loo' in l), '')
-check('a4. the temps panel: the hidden-buoy score reads "near shore"', 'near shore' in tb and 'near the buoys it’s usually' not in tb, tb[-260:])
-ac = next((l for l in app.splitlines() if "['Accuracy check'," in l), '')
-check('a5. About the data: the "Accuracy check" line says near shore', 'near shore' in ac, ac[:200])
+check('a3. Settings > Accuracy: the water temperature tile is labeled near shore',
+      'Water temperature map, near shore' in app)
+# a4/a5 read the text, not the layout: the same on the source and on the minified app.js the deploy gate tests (esbuild turns ’ into \\u2019,
+# quotes into double quotes and joins lines). The wording is matched through those spellings.
+APOS = r"(?:\u2019|\\u2019)"
+check('a4. the temps panel: the hidden-buoy score reads "near shore" (and the old "near the buoys it\u2019s usually" is gone)',
+      re.search(r"near shore, at the buoys, it" + APOS + r"s usually within \$\{", app) is not None and re.search(r"near the buoys it" + APOS + "s usually", app) is None)
+m = re.search(r"""["'`]Accuracy check["'`]\s*,\s*`""", app)
+ac = app[m.end():m.end() + 600] if m else ''   # the line's text (it holds nested template pieces, so a window, not a match to the closing quote)
+check('a5. About the data: the "Accuracy check" line says near shore', 'a near shore score' in ac and 'Water color' not in ac.split('near shore score')[0], ac[:200])
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)
