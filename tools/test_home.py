@@ -353,6 +353,11 @@ async def main():
             ln = await p2.evaluate("""[...document.querySelectorAll('#tiles [data-go="plan"] .htsub .hl')].map(e => { const r = e.getBoundingClientRect(), t = e.closest('[data-go="plan"]').getBoundingClientRect(), sb = e.closest('.htsub'), sr = sb.getBoundingClientRect(), clip = getComputedStyle(sb).overflowY !== 'visible' ? sr.bottom : Infinity;
               return { text: e.textContent, cut: e.scrollWidth > e.clientWidth + 1 || r.bottom > Math.min(t.bottom, clip) + 1, w: e.clientWidth, bottom: Math.round(r.bottom), tile: Math.round(t.bottom), box: clip === Infinity ? null : Math.round(clip) }; })""")
             check(f"at_320_px_{look['screen']}_the_plan_tiles_tide_and_wind_show_whole", any("Sat 3:02 AM High 4.2 ft" == l["text"] for l in ln) and ln and not any(l["cut"] for l in ln), ln)
+            # Dec 14 (seen in this shot): the Map card's wind, waves, water and current fit the card at 320 px, never cut
+            mc = await p2.evaluate("""(() => { const card = document.querySelector('.hcells').closest('[data-go], .hcard, section, article') || document.querySelector('.hcells').parentElement, cr = card.getBoundingClientRect();
+              return [...document.querySelectorAll('.hcells .hcell')].map(c => { const v = c.querySelector('.hval'), r = (v || c).getBoundingClientRect();
+                return { text: v ? v.textContent : '', cut: !!v && (v.scrollWidth > v.clientWidth + 1 || r.right > cr.right + 1 || r.left < cr.left - 1), right: Math.round(r.right), card: Math.round(cr.right) }; }); })()""")
+            check(f"at_320_px_{look['screen']}_the_map_cards_values_fit_the_card", mc and not any(c["cut"] for c in mc), mc)
             await p2.screenshot(path=f"{OUT}/plan-tile-320-{look['screen']}.png"); await c2.close()
         await pg.screenshot(path=f"{OUT}/home-smart-tiles.png")
         await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(800)

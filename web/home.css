@@ -103,7 +103,7 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 .hcells .hwarnc .hval { font-size: 15px; white-space: normal; } .hcells .hrange, .hcells .hgust { white-space: nowrap; } .hcells .hgust { font-size: 12px; font-weight: 700; }
 .hcells .hwarnc .hsub:not(.hsub2) { color: var(--horange-ink); font-weight: 600; }
 .htile.hbig:has(.hwarnc) { height: auto; min-height: 370px; }   /* the warning's lines never clipped: the tile grows by them */
-@media (max-width: 380px) { .hcells .hval { font-size: 16px; } .hcells .hlab { letter-spacing: .08em; } .htrow .htsub { font-size: 11px; letter-spacing: .06em; } }
+@media (max-width: 380px) { .hcells { grid-template-columns: minmax(0, auto) 1px minmax(0, auto) 1px minmax(0, auto) 1px minmax(0, auto); } .hcells .hval { white-space: normal; overflow-wrap: break-word; } .hcells .hval { font-size: 16px; } .hcells .hlab { letter-spacing: .08em; } .htrow .htsub { font-size: 11px; letter-spacing: .06em; } }
 
 .htiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 126px; gap: 12px; }
 .htiles .htile.wide { grid-column: 1 / -1; }
