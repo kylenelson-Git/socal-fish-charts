@@ -484,8 +484,8 @@ async def main():
         await ctx.close()
         # ---- Dec 14 review, item 4: feedback goes straight to Kyle's inbox (Web3Forms, his pick), never "whoever sent you the app"
         src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'app.js')).read()
-        key = re.search(r"feedbackKey:\s*'([^']*)'", src)
-        check("dec14_4_the_shipped_app_has_a_feedback_inbox_key", key is not None and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", key.group(1)) is not None, key and key.group(1))
+        key = re.search(r"""feedbackKey:\s*(?:'([^']*)'|"([^"]*)")""", src)   # either quote: the deploy's gate reads the minified app.js, which writes "..."
+        check("dec14_4_the_shipped_app_has_a_feedback_inbox_key", key is not None and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", key.group(1) or key.group(2) or "") is not None, key and (key.group(1) or key.group(2)))
         check("dec14_whats_new_never_says_no_go", re.search(r"no[- ]go\b", src, re.I) is None, re.findall(r".{40}no[- ]go.{20}", src, re.I))
         priv = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'privacy.html')).read()
         check("dec14_4_the_privacy_page_names_web3forms_and_what_it_carries", re.search(r"Ideas and bugs", priv) is not None and "Web3Forms" in priv, "")
