@@ -10,7 +10,8 @@ what fishermen use, uphill or downhill (along the coast directly inshore of each
 model arrows. (A month of tests in Dec 2026 also found the model's next-day forecast worse than today's radar, so the app shows
 no current forecast at all; this only fills in today's picture where there's no measurement.)
 
-"now" = mean of the model hours matching the radar's newest 3 hours (or the last 3 hours); "day" = the last 24 hours, 3-hourly.
+"now" = mean of the model hours matching the radar's newest hours, as many as the radar averaged (1-3; or the last 3 hours when the
+radar is old or missing), stamped nowHours; "day" = the last 24 hours, 3-hourly.
 Runs after currents.py; if the model can't be read, currents.json is left as it is (the app then shows radar only).
 """
 import concurrent.futures as cf, datetime as dt, json, math, os, re, sys, time, urllib.request, warnings
@@ -142,6 +143,14 @@ def qc(radar, rend, su, sv, du, dv):
             "modelNow": agN, "dayVsNow": agDN, "dayNow": day_now}
 
 
+def now_hours(g6, rend, end):
+    """How many hours the model's "now" averages: as many as the fresh 6 km radar's "now" did (its nowHours, 1-3) when the model's "now"
+    ends at the radar's hour, so the check compares like with like; otherwise (no fresh radar, an old radar, or an older currents.json
+    without nowHours) 3."""
+    h = (g6 or {}).get("nowHours", 3) if rend is not None and rend == end else 3
+    return h if h in (1, 2, 3) else 3
+
+
 def main():
     if not os.path.exists(OUT): print("model currents: no currents.json this run, skipping"); return
     cur = json.load(open(OUT)); radar = [g for g in cur.get("grids", []) if not g.get("model")]
@@ -151,7 +160,8 @@ def main():
         g6 = next((g for g in radar if g["name"] == "6 km" and not g.get("reused")), None)
         rend = dt.datetime.fromisoformat(g6["nowEnd"].replace("Z", "+00:00")) if g6 else None   # the radar's newest hour
         end = rend if rend and (now - rend).total_seconds() <= 6 * 3600 else now.replace(minute=0, second=0, microsecond=0)
-        now_files = [fname(run, run_t, end - k * H) for k in range(3)]
+        nh = now_hours(g6, rend, rend)   # (the radar's own window, for the check)
+        now_files = [fname(run, run_t, end - k * H) for k in range(now_hours(g6, rend, end))]
         day_files = [fname(run, run_t, end - k * 3 * H) for k in range(9)]
         if any(f is None for f in now_files) or sum(f is not None for f in day_files) < 6: raise RuntimeError(f"run {run} doesn't cover {end:%Y-%m-%d %H}Z")
         day_files = [f for f in day_files if f]
@@ -163,7 +173,7 @@ def main():
         su = sv = None   # no fresh radar hour, or the model doesn't have it: "now" isn't scored (a reused grid's "now" is stale)
         if rend and rend == end: su, sv = nu, nv
         elif rend:
-            sf = [fname(run, run_t, rend - k * H) for k in range(3)]
+            sf = [fname(run, run_t, rend - k * H) for k in range(nh)]
             if all(sf): su, sv = regrid(*mean_uv(run, sf, grid), grid)
     except Exception as e:  # noqa: BLE001
         print(f"model currents: WCOFS unavailable ({e}); radar only this run"); return
@@ -174,14 +184,14 @@ def main():
     stamp = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
     g = {"name": "model", "model": True, "src": "NOAA WCOFS", "run": f"{run[:4]}-{run[4:6]}-{run[6:]}T03Z",
          "lat0": LAT0, "lon0": LON0, "dlat": DLAT, "dlon": DLON, "nx": NX, "ny": NY, "nu": pack(nu), "nv": pack(nv), "du": pack(du), "dv": pack(dv),
-         "nowEnd": stamp(end), "nowHours": 3, "dayStart": stamp(end - 24 * H), "dayEnd": stamp(end), "dayHours": len(day_files),
+         "nowStart": stamp(end - (len(now_files) - 1) * H), "nowEnd": stamp(end), "nowHours": len(now_files), "dayStart": stamp(end - 24 * H), "dayEnd": stamp(end), "dayHours": len(day_files),
          "cellsNow": int(np.isfinite(nu).sum()), "cellsDay": int(np.isfinite(du).sum()), "west": WEST,
          "qc": {k: v for k, v in q.items() if k != "dayNow"}, **({"nowFrom": "day"} if day_now else {})}
     cur["grids"] = radar + [g]; cur["modelSource"] = "NOAA West Coast Operational Forecast System (WCOFS) via NOAA CO-OPS OPeNDAP"
     json.dump(cur, open(OUT, "w"), separators=(",", ":"))
     spd = np.hypot(nu, nv) * 1.94384
     if day_now: print(f"model currents: its latest hours matched the radar {agN}, its 24-hour average {agDN}: the map's 'now' out there uses the average")
-    print(f"model currents: WCOFS run {run}, now = 3 h to {stamp(end)}, {g['cellsNow']} cells; median {np.nanmedian(spd):.2f} kn, max {np.nanmax(spd):.2f} kn; "
+    print(f"model currents: WCOFS run {run}, now = {len(now_files)} h to {stamp(end)}, {g['cellsNow']} cells; median {np.nanmedian(spd):.2f} kn, max {np.nanmax(spd):.2f} kn; "
           f"out past {WEST} W it matches the radar on uphill/downhill {agN} now ({nN} cells), {agD} over 24 h ({nD} cells); "
           f"everywhere {inN} ({inCount}); currents.json {os.path.getsize(OUT):,} bytes")
     for name, la, lo in (("Cortes Bank", 32.43, -119.12), ("Tanner Bank", 32.70, -119.13)):

@@ -809,6 +809,7 @@ const deepNote = () => { const g = curModel(), q = (g && g.qc) || {}, a = q.nAll
 // (lines about the radar as a whole). Baja's Navy drift is a forecast for this hour: no grid, no age. A grid kept from the live site
 // ("reused", pipeline/currents.py) keeps its old nowEnd, so it ages like any other.
 const curGrid = c => !C || !C.G.length ? null : !c ? C.G[0] : c.baja ? null : C.G.find(g => g.name === c.g) || null;
+const curHoursTxt = (c, short) => { const g = curGrid(c), h = g && [1, 2, 3].includes(g.nowHours) ? g.nowHours : 3; return h === 1 ? 'last hour' : short ? `last ${h} h` : `last ${h} hours`; };   // the hours the radar's "now" averaged (currents.py nowHours, 1-3; an older file without it: 3)
 const curEndMs = c => { const g = curGrid(c); return g && g.nowEnd ? Date.parse(g.nowEnd.replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : NaN; };
 const curAgeH = c => { const t = curEndMs(c); return Number.isFinite(t) ? (Date.now() - t) / 36e5 : null; };
 // currents.json is rebuilt every hour and NOAA posts the radar a few hours late (2-4 h is normal): past 6 hours a reading is old
@@ -1102,7 +1103,7 @@ function renderCurrent() {
   $('#curHead').textContent = `Current off ${port.n}`;
   const cls = now && (now.way === 'up' || now.way === 'down') ? now.way : '';
   const deep = C.D && C.D.length ? C.D.map(g => { const d = curDesc(curAtDepth(lat, lon, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean) : [];
-  $('#curNow').innerHTML = (now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">last 3 hours, to ${esc(curWhen(c0))}${esc(curAgo(c0))} · 24-hour average: ${esc(day ? curLine(day) : '—')}</span>` : 'No radar reading near this harbor right now.')
+  $('#curNow').innerHTML = (now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">${esc(curHoursTxt(c0))}, to ${esc(curWhen(c0))}${esc(curAgo(c0))} · 24-hour average: ${esc(day ? curLine(day) : '—')}</span>` : 'No radar reading near this harbor right now.')
     + (deep.length ? `<br><span class="fine">Below (NOAA’s model, not measured): ${esc(deep.join(' · '))}</span>` : '') + (now ? fcStrip(lat, lon) : '');
 }
 
@@ -1479,7 +1480,7 @@ function showReadout(ll, spot = null, buoy = null) {
         if (n && n.baja) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">${esc(bajaCurNote())}</span>${fcStrip(ll.lat, ll.lng)}</dd>`;
         if (n && n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">No radar reaches here, so this is NOAA’s West Coast ocean model (WCOFS), not a measurement${dd ? `; 24-h avg ${esc(curShort(dd))}` : ''}. ${esc(modelNote('now'))}</span></dd>`;
         if (!n) return '<dt class="xr">Current</dt><dd id="rdCur" class="xr">no radar reading here</dd>';
-        return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">HF radar, last 3 h to ${esc(curWhen(n0))}${esc(curAgo(n0))}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}${n ? fcStrip(ll.lat, ll.lng) : ''}</dd>`; })() : ''}
+        return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">HF radar, ${esc(curHoursTxt(n0, true))} to ${esc(curWhen(n0))}${esc(curAgo(n0))}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}${n ? fcStrip(ll.lat, ll.lng) : ''}</dd>`; })() : ''}
       ${C && C.D && C.D.length ? (() => { const rows = C.D.map(g => { const d = curDesc(curAtDepth(ll.lat, ll.lng, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean);
         return rows.length ? `<dt class="xr">Below</dt><dd id="rdCurDeep" class="xr">${esc(rows.join(' · '))}<br><span class="fine">NOAA’s ocean model, not measured. ${esc(deepNote().split('. ')[1] || '')}</span></dd>` : ''; })() : ''}
       ${S.mode !== 'wind' ? wxReadout(ll) : ''}
@@ -5886,7 +5887,7 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
   if (k != null) { const h = HIST || await loadHist(); if (!h || !h.days[k]) { toast('The 6-day history isn’t available right now.'); k = null; } }
   dayIdx = k;
   if (k == null) { temp = NOWD.temp; D.brk = NOWD.brk; D.iso = NOWD.iso; }
-  else { const d = HIST.days[k]; temp = sampler(unpack(d.t), 100); D.brk = d.brk || []; D.iso = []; }
+  else { const d = HIST.days[k]; temp = sampler(unpack(d.t16 || d.t), 100); D.brk = d.brk || []; D.iso = []; }
   buildLines(); computeRange(); water.redraw(); legend(); dayUI();
 }
 // the Temps bar: temperature or water color, and for temperature, today's best guess or what the satellite saw on a day

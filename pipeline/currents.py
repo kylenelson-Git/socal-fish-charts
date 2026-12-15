@@ -1,7 +1,7 @@
 """Surface currents for the app (web/data/currents.json) from NOAA/Scripps HF radar (IOOS HFRNet, hourly).
 
   now = average of the newest 3 hours in a row (fewer when an hour is missing: nowStart, nowEnd and nowHours say which)
-  day = average of the last 25 hours (cancels most of the tide: the background drift); a cell needs 2/3 of them, some in every quarter
+  day = average of the last 25 hours (cancels most of the tide: the background drift); a cell needs 2/3 of them, spanning 18 hours or more
 
 Usage:  python3 currents.py                # download (GitHub Actions)
         python3 currents.py --local DIR    # use DIR/W6.csv and DIR/W2.csv instead (testing)
@@ -165,14 +165,16 @@ def grid(name, d):
         u[n < need] = np.nan; v[n < need] = np.nan
         return u, v
     nu, nv = avg(newest, min(2, len(newest)))
-    # "day" (the drift under the tide): a cell needs 2/3 of the covered hours AND some in every quarter of the window. A quarter of
-    # 25 hours is about half a 12.4-hour tide, so a cell can't count with a whole flood or ebb unseen; the old minimum (8 hours, or half)
-    # let a cell seen only through one half of the day, and so mostly one stage of the tide, pass that tide off as drift.
+    # "day" (the drift under the tide): each cell needs 2/3 of the covered hours AND its own covered hours spanning at least 18 hours,
+    # first to last (about 1.5 tides of 12.4 h; less when the whole window is shorter). The old minimum (8 hours, or half) let a cell seen
+    # only through one half of the day, and so mostly one stage of the tide, pass that tide off as drift. (Review follow-up: an earlier
+    # "some hours in every quarter" rule blanked a whole grid's drift when a radar outage covered one quarter; a 6-hour gap mid-window
+    # still leaves both tides seen, so it counts.)
     du, dv = avg(has, -(-2 * len(has) // 3))
-    span = (th.iloc[-1] - th.iloc[0]) / pd.Timedelta(hours=1) + 1; quarter = np.minimum(((th - th.iloc[0]) / pd.Timedelta(hours=1) * 4 // span).astype(int).to_numpy(), 3)
-    for qq in range(4):
-        seen = good[has[quarter == qq]].sum(0) > 0 if (quarter == qq).any() else np.zeros(good.shape[1:], bool)
-        du[~seen] = np.nan; dv[~seen] = np.nan
+    hrs = ((th - th.iloc[0]) / pd.Timedelta(hours=1)).to_numpy(float); gh = good[has]; nh = len(has)
+    first = hrs[np.argmax(gh, 0)]; last = hrs[nh - 1 - np.argmax(gh[::-1], 0)]
+    wide = gh.any(0) & (last - first >= min(18.0, 0.75 * hrs[-1]))
+    du[~wide] = np.nan; dv[~wide] = np.nan
     stamp = lambda k: pd.Timestamp(times[k]).strftime("%Y-%m-%dT%H:%MZ")
     info = {"name": name, "lat0": round(float(lats[0]), 6), "lon0": round(float(lons[0]), 6), "dlat": round(dlat, 7), "dlon": round(dlon, 7),
             "nx": nx, "ny": ny, "nu": pack(nu), "nv": pack(nv), "du": pack(du), "dv": pack(dv),

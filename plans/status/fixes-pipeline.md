@@ -82,3 +82,34 @@ no pipeline runs that fetch, no browser tests here (the lead runs those).
 - Not run here: test_blend_fallback (runs the whole map build; its 4a check was changed for t16) and every browser test.
 - For the lead: add "test_pipeline_fixes.py" to tools/suites.json "gate". App functions changed: unpack() (t16) and fcSure()
   (null zone score); browser checks worth running: test_temp_wide, the history slider (setDay), the current forecast card.
+
+## Review follow-ups (Dec 15, 2026, on PR #46)
+- 1 (HIGH) t16 broke old apps. An app.js from before this branch has no t16 in unpack() and reads t16 bytes as chlorophyll (about
+  -20 to 22 F); the iPhone app (mobile/, webDir ../web) keeps its bundled app.js but reads the live site's data. Fixed the way
+  temp/temp15 was (v0.18.4): the old keys keep the old t8 maps exactly as before, t16 goes out under new keys.
+  - site/data.json: "cube" and "scube" are t8 (T) again; new "cube16" and "scube16" (T16), appended to the key order.
+  - history.json: back to {"v": 1, ...} with no "scale"; each day keeps "t" (t8, the same fill as before) and adds "t16" (the same
+    fill of the t16 maps). Built by make_app_data.history_days(D) so it can be tested. The file is about twice the size.
+  - web/app.js setDay(): unpack(d.t16 || d.t). No other web/ reader of cube, scube or history.json (app.json has neither).
+  - tools/test_blend_fallback.py 4a: back to an exact match of the reference history days, ignoring only the new "t16" key
+    (the t8 "t" must be byte-identical to the reference build); the hist_alike() scale-tolerant compare is gone.
+  - Tests: test_pipeline_fixes "4 old reader: ..." (t8 only, ignoring unknown keys: 55-80.4 F, byte-identical to the old fill) and
+    "4 new reader: ..." (50, 52, 53 F from "t16").
+- 2 (MEDIUM) "every quarter" blanked a whole grid's drift when a radar outage covered one quarter (cellsDay 0, "24-hour average: -").
+  Now per cell: 2/3 of the covered hours AND the cell's covered hours span at least 18 hours first to last (0.75 of the window when the
+  window is shorter). A 6-hour gap mid-window keeps the cell; hours 0-16 only (span 16) or 7-24 (span 17) don't.
+  Tests: "6 day: a cell with a 6-hour gap ...", "... hours 0-16 ...", "... hours 0-18 ...", and a whole-grid outage over hours 7-12
+  (blank rows, and rows missing) keeps cellsDay 16.
+- 3 (LOW) The app said "last 3 hours" whatever nowHours was. New curHoursTxt(c, short) reads nowHours from the grid used (1-3; an older
+  file without it, or anything else, reads 3 as before): "last hour" / "last 2 hours" / "last 3 hours" on the harbor current line,
+  "last hour" / "last 2 h" / "last 3 h" in the tap readout. model_currents.py: now_hours() makes the model's "now" average as many
+  hours as the fresh 6 km radar's (when it ends at the radar's hour; else 3), the check's model window (sf) uses the same count, and
+  the grid is stamped nowStart and nowHours = len(now_files) (was a fixed 3).
+  Tests: "5 model now: ..." (now_hours() and the stamp in the source) and "6 app: ..." (curHoursTxt run in node outside any page).
+  The browser check of those two lines is left to the lead.
+  Browser tests that matched the fixed words now accept 1-3 hours: test_v096 readout_says_hf_radar, test_v182
+  ensenada_current_says_what_it_is (not run here).
+- Results: py_compile and node --check clean; test_pipeline_fixes 60 passed, 0 failed (needs PYTHONIOENCODING=utf-8 on this Windows
+  console: currents.py prints an arrow; that was so before these changes); test_wind_waves 22 passed, 0 failed.
+  Not run: test_blend_fallback (stops at os.symlink on this Windows account, WinError 1314, before section 4; run it on Linux/CI),
+  test_temp_wide (a Playwright browser test; it doesn't read cube, scube or history.json).

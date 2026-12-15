@@ -40,11 +40,17 @@ def fill(sharp, blend):   # both on one scale, labelled before the ":" (t16 sinc
     a = np.frombuffer(base64.b64decode(sharp.split(":", 1)[1]), "u1"); b = np.frombuffer(base64.b64decode(blend.split(":", 1)[1]), "u1")
     sea = b != 255; clear = (a != 255) & sea
     return tag + ":" + base64.b64encode(np.where(a == 255, b, a).astype("u1").tobytes()).decode(), round(100 * float(clear.sum()) / max(1, int(sea.sum())))
-hist = {"v": 2, "scale": "t16", "built": out["built"], "note": "Satellite where the water was clear that day, the daily blend under clouds", "days": []}
-for k, day in enumerate(D["sdays"]):
-    mk = next((i for i, d in enumerate(D["days"]) if d[:10] == day[:10]), None)
-    t, clear = fill(D["scube"][k], D["cube"][mk]) if mk is not None else (D["scube"][k], None)
-    hist["days"].append({"day": day[:10], "t": t, "clear": clear, "brk": D["brkSharp"][k]})
+def history_days(D):   # each day: "t" the t8 map exactly as before (55 to 80.4 F, for apps from before Dec 15, 2026, whose unpack() has no t16,
+    # e.g. an installed iPhone build reading the live site), and "t16" the same map on 45 to 85.6 F, which this app reads first
+    days = []
+    for k, day in enumerate(D["sdays"]):
+        mk = next((i for i, d in enumerate(D["days"]) if d[:10] == day[:10]), None)
+        t, clear = fill(D["scube"][k], D["cube"][mk]) if mk is not None else (D["scube"][k], None)
+        e = {"day": day[:10], "t": t, "clear": clear, "brk": D["brkSharp"][k]}
+        if D.get("scube16"): e["t16"] = fill(D["scube16"][k], D["cube16"][mk])[0] if mk is not None else D["scube16"][k]
+        days.append(e)
+    return days
+hist = {"v": 1, "built": out["built"], "note": "Satellite where the water was clear that day, the daily blend under clouds", "days": history_days(D)}
 json.dump(hist, open("../web/data/history.json", "w"), separators=(",", ":"))
 print("history.json", os.path.getsize("../web/data/history.json"), "bytes;", ", ".join(f"{d['day']} {d['clear']}% clear" for d in hist["days"]))
 json.dump(out, open("../web/data/app.json", "w"), separators=(",", ":"))
