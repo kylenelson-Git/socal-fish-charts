@@ -47,10 +47,12 @@ async def main():
             pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.set_fixed_time(now)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             for glob, fn in (edits or {}).items():   # (fixes-data) a data file as served, with a change: { "**/data/wind.json": fn(body) }
-                async def edited(route, fn=fn):
-                    resp = await route.fetch(); body = json.loads(await resp.text()); fn(body)
-                    await route.fulfill(response=resp, body=json.dumps(body))
-                await pg.route(glob, edited)
+                def edit_with(fn):   # (fn bound here: Playwright passes a handler's second argument the request)
+                    async def edited(route):
+                        resp = await route.fetch(); body = json.loads(await resp.text()); fn(body)
+                        await route.fulfill(response=resp, body=json.dumps(body))
+                    return edited
+                await pg.route(glob, edit_with(fn))
             await pg.route("**/data/kelp.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'v': 1, 'z': 14, 'tiles': []})))
             if alerts: await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(alerts)))
             await pg.add_init_script("localStorage.setItem('sfc.test', '1');" + SHARE)

@@ -76,10 +76,12 @@ async def main():
                     await route.fulfill(response=resp, body=json.dumps(body))
                 await pg.route("**/data/app.json", changed)
             for glob, fn in (edits or {}).items():   # (fixes-data) another data file as served, with a change: { "**/data/currents.json": fn(body) }
-                async def edited(route, fn=fn):
-                    resp = await route.fetch(); body = json.loads(await resp.text()); fn(body)
-                    await route.fulfill(response=resp, body=json.dumps(body))
-                await pg.route(glob, edited)
+                def edit_with(fn):   # (fn bound here: Playwright passes a handler's second argument the request)
+                    async def edited(route):
+                        resp = await route.fetch(); body = json.loads(await resp.text()); fn(body)
+                        await route.fulfill(response=resp, body=json.dumps(body))
+                    return edited
+                await pg.route(glob, edit_with(fn))
             patch = [PAGES_OFF] + FRIENDS_OFF + list(patch or [])   # (v0.31.0: see PAGES_OFF; v0.32: FRIENDS_OFF)
             if patch:   # the switches: app.js as served, with one value changed. The deploy's gate runs on the minified build
                 # (true is !0 there, with no spaces), so each switch is found by a pattern that reads both, never by exact text.
@@ -764,8 +766,9 @@ async def main():
         # 3. Refresh claims only what it reached: the warnings and the Weather Service forecast don't load here; a build from another day names the day
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", aborts=["https://api.weather.gov/**"], data=lambda body: body.update(built="2026-12-10T19:37Z"))
         await pg.evaluate("document.querySelector('[data-refresh]').click()")
-        try: await pg.wait_for_function("/update/.test(document.querySelector('#toast').textContent)", timeout=40000)
-        except Exception: pass
+        for _ in range(40):   # (a plain poll: frame-based waiting can stall under the pinned clock)
+            if "update" in await pg.evaluate("document.querySelector('#toast').textContent"): break
+            await pg.wait_for_timeout(1000)
         tt = await pg.evaluate("document.querySelector('#toast').textContent")
         check("fixes_data_3_refresh_never_says_it_checked_warnings_or_forecasts_that_failed", "update" in tt and not re.search(r"(?i)warnings[^.]*checked just now", tt) and not re.search(r"(?i)forecasts?[^.]*checked just now", tt)
               and re.search(r"(?i)couldn’t check[^.]*warnings", tt), tt)
@@ -787,7 +790,7 @@ async def main():
                 if s.get('windKn') is not None: s['windKn'] = 14.6
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", edits={"**/data/now.json": wind146})
         w146 = await pg.evaluate(CELL, "Wind"); l146 = await pg.evaluate("document.querySelector('#line').getAttribute('aria-label')")
-        check("fixes_data_11_wind_of_14_6_kn_shows_15_kn_and_is_called_fresh", w146 is not None and w146[0].endswith("15 KN") and w146[1] == "Fresh" and "fresh" in (l146 or "") and "moderate" not in (l146 or ""), {"cell": w146, "line": l146})
+        check("fixes_data_11_wind_of_14_6_kn_shows_15_kn_and_is_called_fresh", w146 is not None and w146[0].endswith("15 KN") and w146[1] == "Fresh" and "fresh" in (l146 or "").lower() and "moderate" not in (l146 or "").lower(), {"cell": w146, "line": l146})
         await ctx.close()
 
         # ---- 13. Home is the first thing painted (it's in the page itself), and it never traps the app behind it

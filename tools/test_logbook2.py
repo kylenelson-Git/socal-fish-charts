@@ -527,7 +527,8 @@ async def main():
         await ctx.close()
 
         # ======== fixes-nav (Dec 14 code-reading hunt; plans/status/fixes-nav.md) ========
-        NEAREST = "(() => { const all = [...document.querySelectorAll('.ck')]; const r = el => el.getBoundingClientRect(); all.sort((a, b2) => Math.hypot(r(a).x - innerWidth / 2, r(a).y - innerHeight / 2) - Math.hypot(r(b2).x - innerWidth / 2, r(b2).y - innerHeight / 2)); if (all[0]) all[0].click(); return all.length; })()"
+        NEAREST = "(() => { const all = [...document.querySelectorAll('.ck')]; const r = el => el.getBoundingClientRect(); all.sort((a, b2) => Math.hypot(r(a).x - innerWidth / 2, r(a).y - innerHeight / 2) - Math.hypot(r(b2).x - innerWidth / 2, r(b2).y - innerHeight / 2)); if (all[0]) { window.__ckTapped = [...document.querySelectorAll('.ck')].indexOf(all[0]); all[0].click(); } return all.length; })()"
+        SAME = "(() => { const c = document.querySelectorAll('.ck')[window.__ckTapped]; if (!c) return 0; c.click(); return 1; })()"   # (several catches share a rock: tap that very marker again)
         hs = lambda pg: pg.evaluate("history.state || {}")
         ctx, pg, errs, _ = await page()
         await tap(pg, '#mapTile', 700)
@@ -536,7 +537,7 @@ async def main():
         check("a_catch_tapped_on_the_map_opens_its_details", n1 and s["page"] and s["detail"] and h1.get("sub") == "detail", {"n": n1, "s": s, "h": h1})
         # bug 3: the same catch tapped on the map a second time opens its details again (not the list)
         await tap(pg, '#hlogDetail [data-act=chart]', 900)
-        n2 = await pg.evaluate(NEAREST); await pg.wait_for_timeout(1200); s = await st(pg); h2 = await hs(pg)
+        n2 = await pg.evaluate(SAME); await pg.wait_for_timeout(1200); s = await st(pg); h2 = await hs(pg)
         check("the_same_catch_tapped_on_the_map_again_opens_its_details_again", n2 and s["page"] and s["detail"] and h2.get("sub") == "detail" and h2.get("id") == h1.get("id"), {"s": s, "h": [h1, h2]})
         # bug 1: Map > catch > back to the list > My spots > Go: one step back to that map, never a second step or back on the page
         await tap(pg, '#hlogDetail [data-act=back]', 700); dl = (await hs(pg)).get("d")
@@ -559,7 +560,7 @@ async def main():
         await openlog(pg)
         await tap(pg, '#hlogList .hlrow[data-id="k000"]', 700)
         await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500); s = await st(pg); h5 = await hs(pg)
-        check("a_reload_on_a_catchs_details_shows_those_details_again", s["sec"] == "log" and s["page"] and s["detail"] and h5.get("sub") == "detail" and h5.get("id") == "k000" and "Yellowtail" in await txt(pg, '#hlogDetail'), {"s": s, "h": h5})
+        check("a_reload_on_a_catchs_details_shows_those_details_again", s["sec"] == "log" and s["page"] and s["detail"] and h5.get("sub") == "detail" and h5.get("id") == "k000" and "Yellowtail" in await pg.evaluate("document.querySelector('#hlogDetail').textContent"), {"s": s, "h": h5})
         await pg.go_back(); await pg.wait_for_timeout(700); s = await st(pg)
         ok1 = s["sec"] == "log" and s["main"] and not s["detail"]
         await pg.go_back(); await pg.wait_for_timeout(700); s = await st(pg)
