@@ -139,9 +139,9 @@ check("6 now: one hour is still a reading (cells kept)", g["cellsNow"] == 16, g[
 g = CU.grid("t", frame(list(range(25))))
 check("6 now: all hours -> the newest 3, 22 to 24", g["nowHours"] == 3 and g.get("nowStart") == "2026-12-15T22:00Z", (g["nowHours"], g.get("nowStart")))
 spread17 = [0] + [h for h in range(25) if h % 3]   # 17 of 25 hours, in every quarter
-du = unpk(CU.grid("t", frame(list(range(25)), {0: list(range(0, 13)), 1: list(range(6, 25)), 2: spread17, 3: spread17[1:]}))["du"])
+du = unpk(CU.grid("t", frame(list(range(25)), {0: list(range(0, 13)), 1: list(range(7, 25)), 2: spread17, 3: spread17[1:]}))["du"])
 check("6 day: 13 hours, all in the first half of the day, isn't a day's drift", du[0] == -128, list(du[:5]))
-check("6 day: 19 hours with none in the first quarter (a tide phase never seen) isn't either", du[1] == -128, list(du[:5]))
+check("6 day: 18 hours with none in the first quarter (hours 0-6) (a tide phase never seen) isn't either", du[1] == -128, list(du[:5]))
 check("6 day: 17 of 25 hours (2/3) spread through the day counts", du[2] != -128, list(du[:5]))
 check("6 day: 16 of 25 hours, under 2/3, doesn't", du[3] == -128, list(du[:5]))
 check("6 day: a cell with every hour counts", du[4] != -128, list(du[:5]))

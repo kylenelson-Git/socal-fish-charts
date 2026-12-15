@@ -44,3 +44,16 @@ no pipeline runs that fetch, no browser tests here (the lead runs those).
 - Not changed: "day" still compares the model's last 24 h to end with the radar's own 25-hour window (they differ when the radar
   is over 6 h old); not in the finding.
 - Tests: test_pipeline_fixes "5 ..." (qc() on made-up grids: reused, fresh, model lacking the hour, the 24-hour mean still winning).
+### 6. currents.py: "now" across a gap; "day" on too few hours (real)
+- Read: `newest = has[-3:]`, the last three hours with coverage, could straddle a gap (or an hour missing from the data entirely,
+  which the time index doesn't even show) and was stamped nowHours 3. "day" needed max(8, half) of the covered hours, so a cell seen
+  only through the first 13 hours of 25 (mostly one stage of the tide) passed its tide off as drift.
+- Rule, now: the newest contiguous run of covered hours by the clock, up to 3. nowStart (new), nowEnd and nowHours say which hours;
+  with one hour, one reading per cell is enough. Rule, day: a cell needs ceil(2/3) of the covered hours (17 of 25) and at least one
+  in every quarter of the window. A quarter of 25 h is about half a 12.4 h tide, so no flood or ebb goes unseen; 2/3 keeps the
+  leftover tide small (a missing third of a 2-cycle window leaves up to about a fifth of the tidal amplitude, versus over half when
+  only one half-day is seen). If the radar itself is out for a whole quarter, the day layer is blank for that run rather than biased.
+- Effect to expect: somewhat fewer cells in the day layer at the edges of coverage (the fixture has ~1180 / ~890; pipeline/check.py
+  doesn't gate radar cellsDay). Not measured here: the fixture has no hourly radar.
+- Tests: test_pipeline_fixes "6 now: ..." and "6 day: ..." (grid() on made-up hourly maps). After the tests-first commit the
+  first-quarter case was moved from hours 6-24 to 7-24: hour 6 is in the first quarter of a 25-hour window. It still fails before the fix.
