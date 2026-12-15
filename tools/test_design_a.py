@@ -8,6 +8,11 @@
   3 Plan's wind (the card and Home's Plan tile) says its morning wind is a forecast; when the nearest wind station's reading (under 3 hours
     old) and the wind map's forecast for that station's spot, at the forecast hour nearest the reading, differ by 5 kn or more (as the
     whole knots shown), the card adds "Running N kn over/under forecast at <station>", with both numbers and the reading's time
+  4 waves, nearshore and outside: a buoy is nearshore when its name says so, it's a pier or shore station, or it sits in water under
+    200 ft. Home's Waves cell shows both ("3.0 FT / Nearshore / 4.9 ft outside"), one alone named, or none; it fits 320 px. Plan's Now
+    details name each buoy; the map's tap readout says "forecast seas"; Log a catch names the buoy and says nearshore or outside
+  5 one stamp for the temperature map, from one helper (app.js tempsStamp), the same on Home's map tag, the map's status pill and Plan's
+    temperature chart card: "Best guess · buoys 10:56 AM today · satellite Dec 9" on the pinned data; nothing of it cut at 390 or 320
 Words rule: conditions only; never "go", "no-go", "safe" or "AI".
 The deploy runs this on the minified build (true is !0 there), so nothing here depends on app.js's exact text.
     python3 tools/run_gate.py --only test_design_a.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_design_a.py)"""
@@ -189,6 +194,84 @@ async def main():
             t, tile = await wind_card(pg)
             check("3_old: a_reading_over_3_hours_old_is_never_compared", "Running" not in t, t)
             check("3_old: no_page_errors", not errs, errs); await ctx.close()
+
+        # ======================================================================================================================
+        # 4. waves: nearshore and outside, both named
+        if want("4"):
+            # the pinned buoys near Mission Bay's harbor point: La Jolla pier (LJPC1, 3.0 ft, nearshore), Mission Bay West (46258, 4.9 ft, about
+            # 550 m deep: outside), Del Mar Nearshore (46266, 3.9 ft, further than La Jolla)
+            CELL = """(() => { const c = [...document.querySelectorAll('#line .hcell')].find(x => x.querySelector('.hlab').textContent === 'Waves'); if (!c) return null;
+              const box = document.querySelector('#line').getBoundingClientRect();
+              const cut = [...c.querySelectorAll('.hval, .hsub')].filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > box.right + 1 || e.getBoundingClientRect().bottom > box.bottom + 1).map(e => e.textContent);
+              return { val: c.querySelector('.hval').textContent, subs: [...c.querySelectorAll('.hsub')].map(e => e.textContent), cut, line: document.querySelector('#line').getAttribute('aria-label') }; })()"""
+            def drop(*ids):
+                def f(body): body["stations"] = [x for x in body["stations"] if x["id"] not in ids]
+                return f
+            for vp in ((390, 844), (320, 568)):
+                ctx, pg, errs = await page(state={"port": 2}, vp=vp, wait=1500)
+                c = await pg.evaluate(CELL)
+                check(f"4_home_{vp[0]}: the_waves_cell_shows_nearshore_and_outside_both", c and c["val"] == "3.0 FT" and c["subs"] == ["Nearshore · 2 h old", "4.9 ft outside"], c)   # (La Jolla pier's reading is from 10:20 AM)
+                check(f"4_home_{vp[0]}: nothing_in_it_is_cut_off", c and not c["cut"], c)
+                check(f"4_home_{vp[0]}: the_sentence_names_both", c and re.search(r"waves 3\.0 feet nearshore.*4\.9 feet outside", c["line"] or "") is not None, c and c["line"])
+                await pg.screenshot(path=f"{OUT}/4-home-waves-{vp[0]}.png")
+                if vp[0] == 390:
+                    await tap(pg, '#hbar [data-bar=plan]', 900)
+                    rows = await pg.evaluate("[...document.querySelectorAll('#nowFacts dt')].map(dt => dt.textContent + ': ' + dt.nextElementSibling.textContent)")
+                    near = [r for r in rows if r.startswith("Waves nearshore: ")]; out = [r for r in rows if r.startswith("Waves outside: ")]
+                    check("4_plan: plans_now_details_name_the_nearshore_and_the_outside_buoy", len(near) == 1 and "3.0 ft" in near[0] and "La Jolla" in near[0]
+                          and len(out) == 1 and "4.9 ft" in out[0] and "Mission Bay West buoy" in out[0], rows)
+                check(f"4_home_{vp[0]}: no_page_errors", not errs, errs); await ctx.close()
+            ctx, pg, errs = await page(state={"port": 2}, wait=1500, routes={"**/data/now.json": drop("46258")})
+            c = await pg.evaluate(CELL)
+            check("4_missing: no_outside_buoy_the_nearshore_one_alone_named", c and c["val"] == "3.0 FT" and c["subs"] == ["Nearshore · 2 h old"], c); await ctx.close()
+            ctx, pg, errs = await page(state={"port": 2}, wait=1500, routes={"**/data/now.json": drop("LJPC1", "46266")})
+            c = await pg.evaluate(CELL)
+            check("4_missing: no_nearshore_buoy_the_outside_one_alone_named", c and c["val"] == "4.9 FT" and c["subs"] == ["Outside"], c); await ctx.close()
+            ctx, pg, errs = await page(state={"port": 2}, wait=1500, routes={"**/data/now.json": drop("LJPC1", "46266", "46258")})
+            c = await pg.evaluate(CELL)
+            check("4_missing: neither_says_none_nearby", c and c["val"] == "—" and c["subs"] == ["None nearby"], c)
+            check("4_missing: no_page_errors", not errs, errs); await ctx.close()
+            # the map: a tap's forecast seas say they're forecast; Log a catch names its buoy, nearshore or outside
+            ctx, pg, errs = await page(state={"port": 2}, wait=1500)
+            await open_map(pg)
+            await pg.evaluate("sfcT.num.tap(32.70, -117.45)"); await pg.wait_for_timeout(900)
+            rd = re.sub(r"\s+", " ", await pg.evaluate("document.querySelector('#readout').textContent"))   # (the wind row sits under More)
+            check("4_map: the_tap_readouts_seas_say_forecast", re.search(r"forecast seas \S+ ft", rd) is not None and not re.search(r"(?<!forecast )\bseas \d", rd), rd[:500])
+            await pg.evaluate("document.querySelector('#readout').hidden = true")
+            await pg.click("#btnCatch"); await pg.wait_for_timeout(4000)
+            cond = await pg.evaluate("[...document.querySelectorAll('#lfCond dt')].map(dt => dt.textContent + ': ' + dt.nextElementSibling.textContent)")
+            wv = [r for r in cond if r.startswith("Waves: ")]
+            check("4_log: log_a_catch_names_the_buoy_and_says_nearshore_or_outside", len(wv) == 1 and re.search(r"\((La Jolla|Del Mar Nearshore), nearshore buoy\)|\(Mission Bay West, outside buoy\)", wv[0]) is not None, cond)
+            await pg.screenshot(path=f"{OUT}/4-log-form.png")
+            check("4_map: no_page_errors", not errs, errs); await ctx.close()
+
+        # ======================================================================================================================
+        # 5. one stamp for the temperature map, everywhere it shows
+        if want("5"):
+            STAMP = r"^Best guess · buoys \d{1,2}(:\d\d)? [AP]M today · satellite Dec 9$"   # the pinned build: buoys through Fri Dec 11 late morning, sharp satellite Dec 9
+            CUTQ = """(sel => { const e = document.querySelector(sel); if (!e || e.hidden) return null; const all = [e, ...e.querySelectorAll('*')];
+              return all.filter(x => x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1).map(x => x.className || x.id); })"""
+            for vp in ((390, 844), (320, 568)):
+                ctx, pg, errs = await page(state={"port": 2}, vp=vp, wait=1500)
+                h = await pg.evaluate("sfcT.D && window.sfcTempsStamp ? sfcTempsStamp() : null")
+                chip = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return c && !c.hidden ? c.textContent.replace(/\\s+/g, ' ').trim() : null; })()")
+                chip_aria = await pg.evaluate("(document.querySelector('#ageChip') || { getAttribute: () => null }).getAttribute('aria-label')")
+                check(f"5_{vp[0]}: the_helper_makes_the_one_stamp", h is not None and re.match(STAMP, h.get("text", "")) is not None, h)
+                check(f"5_{vp[0]}: homes_map_tag_says_it", h is not None and chip is not None and re.sub(r"\s+", " ", chip).lower() == h["text"].lower(), {"chip": chip, "h": h})
+                cut = await pg.evaluate(CUTQ, "#ageChip")
+                check(f"5_{vp[0]}: homes_map_tag_is_not_cut", cut == [], cut)
+                await pg.screenshot(path=f"{OUT}/5-home-{vp[0]}.png")
+                await tap(pg, '#hbar [data-bar=plan]', 900)
+                card = re.sub(r"\s+", " ", await pg.evaluate("(document.querySelector('#hpage [data-card=chart] .hcsum') || {}).innerText || ''"))
+                check(f"5_{vp[0]}: plans_chart_card_says_it", h is not None and card.lower().startswith(h["text"].lower()), {"card": card, "h": h})
+                await tap(pg, '#hbar [data-bar=map]', 1200)
+                pill = await pg.evaluate("document.querySelector('#stamp').textContent.trim()")
+                check(f"5_{vp[0]}: the_maps_pill_says_it", h is not None and pill == h["text"], {"pill": pill, "h": h})
+                pcut = await pg.evaluate(CUTQ, "#stamp")
+                check(f"5_{vp[0]}: the_maps_pill_is_not_cut", pcut == [], pcut)
+                await pg.screenshot(path=f"{OUT}/5-map-{vp[0]}.png")
+                check(f"5_{vp[0]}: words", not banned(card + " " + pill), banned(card + pill))
+                check(f"5_{vp[0]}: no_page_errors", not errs, errs); await ctx.close()
 
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")
