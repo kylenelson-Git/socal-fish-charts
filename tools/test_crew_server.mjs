@@ -276,17 +276,21 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
   check('push: a message waits for the alarm, which is set to go now', keysOf(id5, 'q:').length === 1 && st(id5).alarm <= clock && sent.length === 0, { q: keysOf(id5, 'q:'), alarm: st(id5).alarm, clock });
   await env.CREW.get(id5).alarm();
   check('push: one to each other phone with notifications on', sent.length === 2 && sent.some(s => s.url === B.sub.endpoint) && sent.some(s => s.url === C.sub.endpoint), sent.map(s => s.url));
+  const topics = [];
   for (const [who, ph] of [['Android', B], ['iPhone', C]]) {
     const s = sent.find(x => x.url === ph.sub.endpoint); if (!s) continue;
     const m = /^vapid t=([\w-]+)\.([\w-]+)\.([\w-]+), k=([\w-]+)$/.exec(s.h.authorization || '');
     const jh = m && JSON.parse(td.decode(unb(m[1]))), jp = m && JSON.parse(td.decode(unb(m[2])));
     const ok = m && await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, await subtle.importKey('raw', unb(vkey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']), unb(m[3]), te.encode(`${m[1]}.${m[2]}`));
     check(`push (${who}): signed with the server’s key for that push service`, ok && m[4] === vkey && jh.alg === 'ES256' && jp.aud === new URL(ph.sub.endpoint).origin && jp.exp * 1000 > clock && jp.exp * 1000 <= clock + 24 * 3600e3 && /^https:\/\//.test(jp.sub), { h: s.h.authorization && s.h.authorization.slice(0, 40), jh, jp });
-    check(`push (${who}): encrypted for that phone, kept 12 hours, sent high, one topic per group's chat`, s.h['content-encoding'] === 'aes128gcm' && s.h.ttl === '43200' && s.h.urgency === 'high' && s.h['content-type'] === 'application/octet-stream' && s.h.topic === 'c' + id5, s.h);
+    check(`push (${who}): encrypted for that phone, kept 12 hours, sent high, one topic per group's chat`, s.h['content-encoding'] === 'aes128gcm' && s.h.ttl === '43200' && s.h.urgency === 'high' && s.h['content-type'] === 'application/octet-stream' && /^[A-Za-z0-9_-]{1,32}$/.test(s.h.topic || ''), s.h);
+    // Kyle, Dec 14 (privacy audit): the topic never shows the push service the group's number, and differs per phone, so it can't tell which phones share a group
+    check(`push (${who}): the topic hides the group`, s.h.topic && !s.h.topic.includes(id5) && !s.h.topic.includes(id5.slice(0, 8)), s.h.topic); topics.push(s.h.topic);
     check(`push (${who}): padded to one of the fixed sizes`, [614, 1126, 2150, 3174, 4092].includes(s.body.length), s.body.length);
     const o = await opened(s, ph);
     check(`push (${who}): opens to the group’s scrambled message, nothing readable`, o.v === 1 && o.g === id5 && o.k === 'chat' && o.id === cid2 && o.ts === ct2 && o.ct === c2.ct && o.iv === c2.iv && o.m === midA && Object.keys(o).sort().join() === 'ct,g,id,iv,k,m,ts,v', o);
   }
+  check('push: two phones in one group get different topics', topics.length === 2 && topics[0] !== topics[1], topics);
   check('push: nothing left waiting, and the daily sweep is next', keysOf(id5, 'q:').length === 0 && st(id5).alarm > clock + 23 * 3600e3, { alarm: st(id5).alarm - clock });
   r = await call('POST', `/v1/crews/${id5}/push`, { body: { sub: A.sub }, token: ma }); sent = []; clock += 1000;
   r = await call('POST', `/v1/crews/${id5}/chat`, { body: box(), token: ma }); await env.CREW.get(id5).alarm();

@@ -63,7 +63,10 @@
    DELETE /v1/crews/:id/push                  this phone's notifications for this group off
    GET    /v1/push/key                        -> { key }   the server's public key for Web Push, which phones subscribe with
 */
-import { okEndpoint, newVapid, vapidKey, vapidAuth, encryptPush, pushService, padTo } from './push.js';
+import { okEndpoint, newVapid, vapidKey, vapidAuth, encryptPush, pushService, padTo, b64u } from './push.js';
+// Kyle, Dec 14 (privacy audit): a chat push's Topic is a hash of the group and that phone's push address, so the push service never sees the group's
+// number and can't tell which phones share a group; it stays the same for one phone and group, so a waiting message is still replaced by the next
+const pushTopic = async (g, e) => b64u(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`sfc-topic|${g}|${e}`)))).slice(0, 32);
 const POST_DAYS = 30, MAX_CT = 8192, MAX_POSTS = 2000, POSTS_PER_HOUR = 120, CREWS_PER_DAY = 20, MAX_MEMBERS = 200, MAX_BOX = 400;
 const CHAT_DAYS = 14, MAX_CHAT_CT = 3000, MAX_CHAT = 2000, CHAT_PER_HOUR = 120;   // a message is at most 500 characters on the phone
 // v0.23.1 (independent reviews, Dec 10): one member can't use up a group: 30 messages and 10 hot-bite notifications an hour each;
@@ -384,7 +387,7 @@ export class Crew {
         const r = await fetch(w.e, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
           body: await encryptPush({ p: w.p, a: w.a }, body, { pad: padTo(body.length) }),   // every push one of a few sizes, so its size gives little away
           headers: { Authorization: await this.tokenFor(new URL(w.e).origin, t), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
-            TTL: String(PUSH_TTL[q.k] || 3600), Urgency: 'high', ...(q.k === 'chat' ? { Topic: 'c' + q.g } : {}) } });   // Topic: a message not yet delivered is replaced by the next
+            TTL: String(PUSH_TTL[q.k] || 3600), Urgency: 'high', ...(q.k === 'chat' ? { Topic: await pushTopic(q.g, w.e) } : {}) } });   // Topic: a message not yet delivered is replaced by the next
         status = r.status;
       } catch (e) { status = 0; }
       out.push([k, status, w.e]);

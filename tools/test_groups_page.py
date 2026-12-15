@@ -90,7 +90,7 @@ NV = """(() => { const out = []; const rgb = c => (c.match(/[\\d.]+/g) || []).ma
       if (b > 0 || g > .42 * r + 1) out.push([e.id || e.className || e.tagName, k, s[k]]); } }
   return out; })()"""
 EMOJI = r"""(() => [...document.querySelectorAll('#hgrp *')].filter(e => e.offsetParent).flatMap(e => [...e.childNodes].filter(n => n.nodeType === 3 && /[\p{Extended_Pictographic}＋]/u.test(n.textContent)).map(n => n.textContent.trim().slice(0, 30))))()"""
-PRIV = "(() => { const ps = [...document.querySelectorAll('p.fine')].filter(p => /scrambled on the phone/.test(p.textContent)); return ps.map(p => p.textContent.replace(/\\s+/g, ' ').trim()); })()"
+PRIV = "(() => { const ps = [...document.querySelectorAll('p.fine')].filter(p => /scrambled on (the|your) phone/.test(p.textContent)); return ps.map(p => p.textContent.replace(/\\s+/g, ' ').trim()); })()"
 PARTS = "(ids => ids.filter(i => { const e = document.getElementById(i), p = document.querySelector('#hgrp'); return !e || !p || !p.contains(e); }))"
 
 async def main():
@@ -154,6 +154,9 @@ async def main():
         check("new_group_sits_at_the_headers_right", await ev(pg, "!!document.querySelector('#hgrp .hgrphead #crewNew')"))
         txt = await ev(pg, "(document.querySelector('#hgrp') || {}).innerText || ''")
         check("no_code_groups_heading_on_the_page", "Code groups" not in txt, re.findall(r".{0,30}Code groups.{0,30}", txt))
+        # Kyle, Dec 14 (privacy audit, his yes): the paragraph says what the server sees and that the link holds the key; never "not even our server"
+        pw = " ".join(await ev(pg, PRIV) or [])
+        check("the_privacy_words_say_what_the_server_sees", all(w in pw for w in ("AES-256-GCM", "never sent to our server", "whether a post is a hot bite", "including a member who was later removed")) and "not even our server" not in pw, pw[:300])
         check("the_privacy_words_are_todays_word_for_word", await ev(pg, PRIV) == off_text and len(off_text) == 1, {"on": await ev(pg, PRIV), "off": off_text})
         txt = txt or ""
         check("both_groups_and_the_friend_are_listed", all(n in txt for n in ("Test boat", "The club", "A friend")), txt[:400])
