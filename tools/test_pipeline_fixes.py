@@ -103,18 +103,18 @@ F = lambda u, v: (np.full((MC.NY, MC.NX), u), np.full((MC.NY, MC.NX), v))
 check("5 model_currents has qc()", hasattr(MC, "qc"))
 if hasattr(MC, "qc"):
     rend = dt.datetime(2026, 12, 15, 6, tzinfo=dt.timezone.utc)
-    # the radar (kept from yesterday) runs one way; the model's latest hours run the other way, its 24-hour mean the radar's way
-    stale = [radar_grid("6 km", "2026-12-14T06:00Z", .2, .2, reused=True)]
-    q = MC.qc(stale, None, None, None, *F(.2, .2))
+    # currents run up the coast (NW, -.2 E / +.2 N m/s) or down it. The radar (kept from yesterday) runs one way; the model's latest hours run the other way, its 24-hour mean the radar's way
+    stale = [radar_grid("6 km", "2026-12-14T06:00Z", -.2, .2, reused=True)]
+    q = MC.qc(stale, None, None, None, *F(-.2, .2))
     check("5 reused radar: agreeNow is blank (null), not scored against a stale picture", q["agreeNow"] is None and q["nNow"] == 0, q)
     check("5 reused radar: a blank 'now' can't swap in the 24-hour mean", q["dayNow"] is False, q)
     check("5 reused radar: the stale grid isn't scored for 'day' either", q["agreeDay"] is None and q["nDay"] == 0, q)
-    fresh = [radar_grid("6 km", "2026-12-15T06:00Z", .2, .2)]
-    q = MC.qc(fresh, rend, *F(.2, .2), *F(-.2, -.2))
+    fresh = [radar_grid("6 km", "2026-12-15T06:00Z", -.2, .2)]
+    q = MC.qc(fresh, rend, *F(-.2, .2), *F(.2, -.2))
     check("5 fresh radar: scored against the model at the radar's own hour", q["agreeNow"] == 1.0 and q["nNow"] > 30, q)
-    q = MC.qc(fresh, rend, None, None, *F(.2, .2))
+    q = MC.qc(fresh, rend, None, None, *F(-.2, .2))
     check("5 fresh radar, model doesn't have the radar's hour: now left blank", q["agreeNow"] is None and q["dayNow"] is False, q)
-    q = MC.qc(fresh, rend, *F(-.2, -.2), *F(.2, .2))
+    q = MC.qc(fresh, rend, *F(.2, -.2), *F(-.2, .2))
     check("5 fresh radar: the 24-hour mean still wins when it matched the radar's hour better", q["dayNow"] is True and q["agreeNow"] == 1.0, q)
 
 # ---------- 6. currents: "now" from contiguous hours; "day" spread over the tide ----------

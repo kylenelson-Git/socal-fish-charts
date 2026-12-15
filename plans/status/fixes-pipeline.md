@@ -34,3 +34,13 @@ no pipeline runs that fetch, no browser tests here (the lead runs those).
 - tools/test_blend_fallback.py 4a compared the reference scripts' history days byte for byte; it now reads both to °F
   (hist_alike: same blanks, within half a step of each scale). Not run here (it runs the whole map build).
 - Tests: test_pipeline_fixes "4 ..." (T16 round trip at 50 and 82 °F, fill(), history header, app unpack() in node for t16/t15/t8).
+### 5. model_currents.py: the model scored against a stale radar "now" (real)
+- Read: with the 6 km grid reused, g6 was None, so the model was taken at the current hour (su = nu) and scored against every radar
+  grid, reused ones included, whose "now" was hours or a day old. That agreeNow was published and could trigger the swap to the
+  24-hour mean. Also: with the radar more than 6 h old and the model lacking the radar's hours, su silently stayed the current hour.
+- Rule (new qc()): reused grids aren't scored at all (now or day). "now" is scored only against fresh grids whose nowEnd is the
+  fresh 6 km grid's newest hour, with the model at those same hours; otherwise agreeNow/modelNow/agreeAll are null with n 0, and
+  the swap to the 24-hour mean can't happen. The app already treats a null agreeNow (nNow < 30) as no score.
+- Not changed: "day" still compares the model's last 24 h to end with the radar's own 25-hour window (they differ when the radar
+  is over 6 h old); not in the finding.
+- Tests: test_pipeline_fixes "5 ..." (qc() on made-up grids: reused, fresh, model lacking the hour, the 24-hour mean still winning).
