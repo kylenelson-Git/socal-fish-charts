@@ -326,7 +326,7 @@ async def run():
 
         # ---- 5. tell friends or groups ----
         await kp.evaluate(close); await groups(kp); await kp.screenshot(path="/tmp/v032/groups_friend_and_group.png")
-        g = await kp.evaluate(GEOM + "('#sheet')"); await kp.evaluate(GEOM_OFF)
+        g = await kp.evaluate(GEOM + "(document.querySelector('#hgrp') ? '#hgrp' : '#sheet')"); await kp.evaluate(GEOM_OFF)   # (Dec 14: Groups is its own page when CFG.pages.groups is on)
         check("v032_groups_with_friends_clear_of_the_bar_and_home_strip", clear_of_bar(g), g)
         await kp.evaluate("sfcT.tellAt(33.43, -117.71)"); await kp.wait_for_timeout(500)
         tc = await kp.evaluate("({ title: document.querySelector('#crewCard .lf-head strong').textContent, chips: [...document.querySelectorAll('#cwWhich button')].map(x => x.textContent) })")
