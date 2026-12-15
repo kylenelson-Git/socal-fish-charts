@@ -13,6 +13,7 @@ window.sfcPagesStart = (A, H) => {
   ON.trip = ON.trip && ON.plan;   // Trip plan is a tab of the Plan page
   ON.log = ON.log && ON.frame;   // the Log book page (logpage.js, v0.33.0) lives with the bottom bar
   ON.settings = ON.settings && ON.frame;   // the Settings page (Dec 14) lives with the bottom bar too
+  ON.groups = ON.groups && ON.frame;   // the Groups page (Dec 14, layout A) too
   // v0.34.0: app.css's Night rules apply under the page only in the dark styles (see darkRules)
   const DARK = ':where(html:not([data-sd="day"]):not([data-sd="sun"]) #hpage)', DARK_ID = 'html:not([data-sd="day"]):not([data-sd="sun"]) #hpage';
   if (!ON.frame && !ON.plan) return null;
@@ -57,7 +58,7 @@ window.sfcPagesStart = (A, H) => {
     bar.innerHTML = ITEMS.map(([k, t]) => `<button type="button" data-bar="${k}"><span class="hbi">${BAR_IC[k] ? ic(BAR_IC[k]) : svg(ICONS[k])}<span class="hbadge" hidden></span></span><span class="hbt">${t}</span></button>`).join('');
     bar.onclick = guard(e => {
       const b = e.target.closest('[data-bar]'); if (!b) return; const s = b.dataset.bar;
-      if (s === H.cur) { if (s !== 'home' && covers()) (LOG && LOG.covers() ? LOG.el : $('#hpage')).scrollTo({ top: 0 }); return; }
+      if (s === H.cur) { if (s !== 'home' && covers()) (LOG && LOG.covers() ? LOG.el : GRP && GRP.covers() ? GRP.el : SET && SET.covers() ? SET.el : $('#hpage')).scrollTo({ top: 0 }); return; }
       if (s === 'home' && H.depth > 0 && H.trail[H.depth - 1] === 'home') { history.back(); return; }   // Home is one step back: the back gesture's way, so the history doesn't grow
       H.go(s);
     });
@@ -93,8 +94,9 @@ window.sfcPagesStart = (A, H) => {
   let page = null, mode = null, cardsWere = null;   // mode: 'page' (the page shows), 'panel' (a part that isn't a page: the old panel), null
   let LOG = null;   // the Log book page (logpage.js): its own file, started below
   let SET = null;   // the Settings page (below): null when it's off or a mistake took it out, and then Settings is the old card
-  const owns = s => (s === 'plan' && ON.plan && !!page) || (s === 'log' && !!LOG) || (s === 'settings' && !!SET);
-  const covers = () => (!!page && !page.hidden) || !!(LOG && LOG.covers()) || !!(SET && SET.covers());
+  let GRP = null;   // the Groups page (below): null when it's off or a mistake took it out, and then Groups is the old sheet
+  const owns = s => (s === 'plan' && ON.plan && !!page) || (s === 'log' && !!LOG) || (s === 'settings' && !!SET) || (s === 'groups' && !!GRP);
+  const covers = () => (!!page && !page.hidden) || !!(LOG && LOG.covers()) || !!(SET && SET.covers()) || !!(GRP && GRP.covers());
   const open = {};   // which cards are open, for this visit
   const UNDER = ['top', 'map', 'modes', 'tools', 'legend', 'sheet', 'readout', 'dayBar', 'botBar', 'wxBar', 'routebar', 'navbar', 'anchorBar', 'cross', 'hud'];   // the map, out of reach while a page covers it
   if (ON.plan) buildPlan();
@@ -154,6 +156,7 @@ window.sfcPagesStart = (A, H) => {
     catch (e) { console.error('the Log book page couldn’t start', e); LOG = null; }
   }
   if (ON.settings) SET = buildSettings();
+  if (ON.groups) GRP = buildGroups();
 
   // ---------- the Settings page (spec: "Groups and Settings pages: the requirement", 5 to 12; Kyle Dec 14, 9:52 AM; mockup approved 11:46 AM) ----------
   // The ship's wheel (the map's and the Plan page's), Home's Settings tile, #settings and every [data-set] button open Settings as a page in
@@ -169,9 +172,11 @@ window.sfcPagesStart = (A, H) => {
     function off(e) {
       if (gone) return; gone = true;
       if (e) console.error('the Settings page stopped; Settings opens the old way', e);
+      const was = (() => { const g = document.getElementById('hset'); return !!g && !g.hidden; })();   // review, Dec 14: taken out while it showed
       while (sundo.length) { const f = sundo.pop(); try { f(); } catch (e2) { console.error(e2); } }
       if (SET && SET.off === off) SET = null;
       if (window.sfcT) delete window.sfcT.setpage;
+      if (was && e) { setUnder(false); try { if (H.reshow) H.reshow(); } catch (e2) { console.error(e2); } }   // Settings again, the old way, with the map in reach
     }
     undo.push(() => off(null));   // the pages taken out: this goes too
     const sg = f => function (...a) { if (gone || dead) return undefined; try { return f.apply(this, a); } catch (e) { off(e); return undefined; } };
@@ -241,6 +246,125 @@ window.sfcPagesStart = (A, H) => {
       const hide = sg(() => { if (!el.hidden) { el.hidden = true; setUnder(false); } });
       if (window.sfcT) window.sfcT.setpage = { uninstall: () => off(new Error('test: the Settings page taken out')), get up() { return !gone && !el.hidden; } };
       return { show, hide, covers: () => !gone && !el.hidden, el, off };
+    } catch (e) { off(e); return null; }
+  }
+  // ---------- the Groups page (spec: "Groups and Settings pages: the requirement", Groups 1 to 4 and 8 to 12; Kyle Dec 14, 9:52 AM; layout A, 11:46 AM) ----------
+  // The bottom bar's Groups, Home's Groups tile, the map's chat bubble, #groups, [data-grp] buttons and a notification tap open Groups as a
+  // page in the Settings page's look: the big title with the accent mark, + New group (today's #crewNew, moved) at the header's right, and
+  // the old sheet's parts, moved, as cards in layout A's order: Your groups, Friends, Newest, Live now, Join a group. Every handler in app.js
+  // and friends.js keeps working because the elements are their own. A group's card or chat (#crewCard) shows as a view inside the page
+  // while the page is up (a step in the phone's history, so the back swipe returns to the list), and goes back to its own place under
+  // <body> when the page hides, so a card opened from the map still shows there. No groups and no friends: one card says what a group is,
+  // with New group, Add a friend and Join a group. Its own switch (CFG.pages.groups, needs frame): off is the old sheet exactly. Its own
+  // undo (Bennett's rule): a mistake in here puts every part back in #crewSec in its order and takes only this page out. Tests:
+  // tools/test_groups_page.py.
+  function buildGroups() {
+    const gundo = []; let gone = false;
+    function off(e) {
+      if (gone) return; gone = true;
+      if (e) console.error('the Groups page stopped; Groups opens the old way', e);
+      const was = (() => { const g = document.getElementById('hgrp'); return !!g && !g.hidden; })();   // review, Dec 14: taken out while it showed
+      while (gundo.length) { const f = gundo.pop(); try { f(); } catch (e2) { console.error(e2); } }
+      if (GRP && GRP.off === off) GRP = null;
+      window.sfcGrpUp = null;
+      if (window.sfcT) delete window.sfcT.grppage;
+      if (was && e) { setUnder(false); try { if (H.reshow) H.reshow(); } catch (e2) { console.error(e2); } }   // Groups again, the old way, with the map in reach
+    }
+    undo.push(() => off(null));   // the pages taken out: this goes too
+    const sg = f => function (...a) { if (gone || dead) return undefined; try { return f.apply(this, a); } catch (e) { off(e); return undefined; } };
+    try {
+      const sec = $('#crewSec'), cc = $('#crewCard'), nb = $('#crewNew');
+      if (!sec || !cc || !nb || !$('#crewList')) return null;
+      const el = document.createElement('section'); el.id = 'hgrp'; el.className = 'hgrp'; el.hidden = true; el.setAttribute('aria-labelledby', 'hgrpTitle');
+      el.innerHTML = `<header class="hgrphead"><h1 id="hgrpTitle" tabindex="-1"><i class="hgrpmark" aria-hidden="true"></i>Groups</h1></header>
+        <div class="hgrpcards" id="hgrpCards"></div>
+        <div class="hgrpview"><button type="button" class="hgrpbtn" id="hgrpBack">${svg('<path d="m15 18-6-6 6-6"/>', 20)}<span>Groups</span></button></div>`;
+      document.body.appendChild(el); gundo.push(() => el.remove());
+      const kids = [...sec.children];   // the old sheet's own order, put back as it was
+      gundo.push(() => { for (const k of kids) sec.appendChild(k); });
+      document.body.classList.add('hgrpon'); gundo.push(() => document.body.classList.remove('hgrpon'));
+      // + New group: in the header's right, as in mockup A (put back in its old row)
+      const nbWas = { parent: nb.parentNode, next: nb.nextSibling, html: nb.innerHTML, cls: nb.className };
+      el.querySelector('.hgrphead').appendChild(nb);
+      gundo.push(() => { nbWas.parent.insertBefore(nb, nbWas.next && nbWas.next.parentNode === nbWas.parent ? nbWas.next : null); nb.innerHTML = nbWas.html; nb.className = nbWas.cls; });
+      nb.className = 'hgrpbtn'; nb.innerHTML = '<i class="ic ic-plus" aria-hidden="true"></i><span>New group</span>';
+      // the cards, in layout A's order; each takes today's parts (moved), with a title where today's part had none of its own
+      const cards = $('#hgrpCards'), byId = id => kids.find(k => k.id === id), join = [];
+      let how = null;
+      for (const k of kids) { if (k.classList.contains('grphow')) how = k; }
+      const hJoin = kids.find(k => k.tagName === 'H2' && /Join a group/.test(k.textContent)), paste = kids.find(k => k.classList.contains('cwpaste')), priv = kids.find(k => k.tagName === 'P' && k.classList.contains('fine'));
+      join.push(how, hJoin, paste, priv);   // (the hot-bite how-to line goes with them into the empty card: nothing of today's help is lost)
+      const card = (key, title, parts) => {
+        const c = document.createElement('div'), inner = document.createElement('div'); c.className = 'hgrpcard'; c.dataset.gc = key; c.appendChild(inner); cards.appendChild(c);
+        if (title) { const h = document.createElement('h2'); h.textContent = title; inner.appendChild(h); }
+        for (const p of parts) if (p) inner.appendChild(p);
+        return c;
+      };
+      card('empty', 'No groups yet', []);
+      card('groups', 'Your groups', [$('#crewList')]);
+      card('friends', null, [byId('friendSec')]);
+      card('newest', 'Newest', [byId('grpFeedBox'), how]);
+      card('live', 'Live now', [byId('liveRow'), byId('grpLiveBox')]);
+      const joinCard = card('join', null, join);
+      // the empty card: what a group is, and its three ways in (New group, Add a friend, the paste box and Join, moved here while it shows)
+      const empty = cards.querySelector('[data-gc="empty"] > div');
+      empty.insertAdjacentHTML('beforeend', `<p class="hgrpwhat">A group is a private chat for your fishing buddies (the boat, the club, the family): share a hot bite or a spot in two taps.</p>
+        <div class="hgrpways"><button type="button" class="btn hgrpmain" id="hgrpNewGroup"><i class="ic ic-plus" aria-hidden="true"></i> New group</button>${CFG.friends ? '<button type="button" class="btn" id="hgrpAddFriend"><i class="ic ic-friends" aria-hidden="true"></i> Add a friend</button>' : ''}</div>`);
+      $('#hgrpNewGroup').onclick = sg(() => nb.click());
+      if ($('#hgrpAddFriend')) $('#hgrpAddFriend').onclick = sg(() => { const f = $('#friendAdd'); if (f && !f.disabled) f.click(); });
+      // the "＋" on Add a friend (friends.js writes it on each draw) is the plus icon on the page
+      const plus = () => { const f = $('#friendAdd'); if (f && /^＋\s*/.test(f.textContent)) { const t = f.textContent.replace(/^＋\s*/, ''); f.innerHTML = '<i class="ic ic-plus" aria-hidden="true"></i> '; f.appendChild(document.createTextNode(t)); } };
+      gundo.push(() => { const f = $('#friendAdd'); if (f && f.querySelector('.ic-plus')) f.textContent = '＋ ' + f.textContent.trim(); });
+      const talks = () => (A.crews || []).filter(c => CFG.friends || !c.pr);
+      let wasEmpty = null;
+      const sync = sg(() => {
+        plus();
+        const isEmpty = !talks().length;
+        if (isEmpty !== wasEmpty) {
+          wasEmpty = isEmpty; el.toggleAttribute('data-empty', isEmpty);
+          const newest = cards.querySelector('[data-gc="newest"] > div');
+          for (const p of join) if (p) (p === how && !isEmpty ? newest : isEmpty ? empty : joinCard.firstElementChild).appendChild(p);
+        }
+      });
+      gundo.push(() => { el.removeAttribute('data-empty'); });
+      const mo = new MutationObserver(() => sync());
+      for (const id of ['crewList', 'friendList', 'friendAdd']) { const n = $('#' + id); if (n) mo.observe(n, { childList: true, characterData: true, subtree: true }); }
+      gundo.push(() => mo.disconnect());
+      sync();
+      // ---------- a group's card or chat, as a view inside the page ----------
+      const ccWas = { parent: cc.parentNode, next: cc.nextSibling };
+      const ccHome = () => { if (cc.parentNode !== ccWas.parent) ccWas.parent.insertBefore(cc, ccWas.next && ccWas.next.parentNode === ccWas.parent ? ccWas.next : null); };
+      gundo.push(ccHome);
+      const inView = () => !cc.hidden && cc.parentNode === el;
+      const onStep = () => { const s = history.state; return !!(s && s.sfc === 'groups' && s.sub === 'card'); };
+      const viewMo = new MutationObserver(sg(() => {
+        if (el.hidden || cc.parentNode !== el) return;
+        el.classList.toggle('carding', !cc.hidden);
+        if (!cc.hidden) { if (!onStep() && H.step && !(Date.now() - (window.sfcNoteAt || 0) < 1500)) H.step('card'); }   // a notification's chat: no step (Back goes where you were)
+        else if (onStep()) history.back();   // closed by its own button: the step goes too, so no extra one is left behind
+      }));
+      viewMo.observe(cc, { attributes: true, attributeFilter: ['hidden'] }); gundo.push(() => viewMo.disconnect());
+      gundo.push(() => el.classList.remove('carding'));
+      const closeCard = () => { const x = cc.querySelector('[data-cx]'); if (x) x.click(); else cc.hidden = true; };
+      $('#hgrpBack').onclick = sg(() => { if (onStep()) history.back(); else closeCard(); });
+      const step = sg((sub) => { if (!sub && inView() && !(Date.now() - (window.sfcNoteAt || 0) < 1500)) closeCard(); });   // (a notification's link lands as a step too: it doesn't close the chat it opens)   // a back step landed on the list: the card closes
+      // ---------- showing (pages.js's show asks, inside home.js's router) ----------
+      const show = sg(from => {
+        const was = !el.hidden;
+        if (sheetEl.dataset.state !== 'closed') setSheet('closed');
+        el.appendChild(cc);   // the card, if one opens (or is open), shows inside the page
+        el.hidden = false; setUnder(true); showBar(!!bar);
+        if (from !== 'groups') tab('groups');   // app.js's own: what's new as of now, and a check for more
+        el.classList.toggle('carding', !cc.hidden);
+        if (!cc.hidden && !onStep() && H.step) H.step('card');
+        sync();
+        if (!was) { el.scrollTop = 0; if (from && from !== 'groups' && cc.hidden) $('#hgrpTitle').focus({ preventScroll: true }); }   // a screen reader starts at the page's title
+        return true;
+      });
+      const hide = sg(() => { if (!el.hidden) { el.hidden = true; setUnder(false); } el.classList.remove('carding'); ccHome(); });
+      window.sfcGrpUp = () => !gone && !el.hidden;   // app.js's renderCrews: what's new counts as seen while the page shows
+      if (window.sfcT) window.sfcT.grppage = { uninstall: () => off(new Error('test: the Groups page taken out')), get up() { return !gone && !el.hidden; } };
+      return { show, hide, step, covers: () => !gone && !el.hidden, el, off };
     } catch (e) { off(e); return null; }
   }
   function toggle(k, force) {
@@ -390,6 +514,11 @@ window.sfcPagesStart = (A, H) => {
   const show = guard(function show(s, sub, from) {
     if (LOG && s !== 'log') LOG.hide();
     if (SET && s !== 'settings') SET.hide();
+    if (GRP && s !== 'groups') GRP.hide();
+    if (s === 'groups' && GRP) {   // Groups: its own page (a mistake in it takes it out, and below it is the old sheet again)
+      if (page) page.hidden = true;
+      if (GRP && GRP.show(from)) { mode = 'page'; drawFrame(); return true; }
+    }
     if (s === 'settings' && SET) {   // Settings: its own page (a mistake in it takes it out, and below it is the old card again)
       if (page) page.hidden = true;
       if (SET && SET.show(from)) { mode = 'page'; drawFrame(); return true; }
@@ -419,7 +548,7 @@ window.sfcPagesStart = (A, H) => {
   });
 
   if (window.sfcT) window.sfcT.pages = { get mode() { return mode; }, draw, toggle: (k, on) => toggle(k, on), uninstall: () => fail(new Error('test: pages taken out')), on: ON };
-  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) LOG.step(sub, id); });   // a back or forward step inside the Log book page (home.js)
+  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) LOG.step(sub, id); if (s === 'groups' && GRP) GRP.step(sub, id); });   // a back or forward step inside the Log book page (home.js)
   return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step };
 
   } catch (e) { uninstall(); throw e; }   // (home.js logs it and goes on without pages)

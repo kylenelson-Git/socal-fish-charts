@@ -685,7 +685,8 @@ window.sfcHomeStart = A => {
   if (typeof window.sfcPagesStart === 'function') try {
     PG = window.sfcPagesStart(A, { go, back, step, quiet, toMap, tileOn, lineCells, nextTide, nextMorning, planMade, port, portSet, fcKey, ICON,
       get cur() { return cur; }, get depth() { return depth; }, get trail() { return trail; }, get dataReady() { return dataReady; }, get failed() { return failed; },
-      onDead: () => { PG = null; if (dead) return; const s = cur; cur = null; show(s); } }) || null;
+      onDead: () => { PG = null; if (dead) return; const s = cur; cur = null; show(s); },
+      reshow: () => { if (dead) return; const s = cur; cur = null; show(s); } }) || null;   // review, Dec 14: one page taken out while it shows: its section again, the old way
     if (PG) undo.push(() => { const p = PG; PG = null; if (p) p.uninstall(); });
   } catch (e) { console.error('the section pages couldn’t start', e); PG = null; }
   start(); if (dead) return; window.sfcHomeUp = true;

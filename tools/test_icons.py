@@ -190,9 +190,9 @@ async def main():
             # ---- Groups, the Log book (empty) and Log a catch
             ctx, pg, errs = await page(st)
             await pg.evaluate("sfcT.home.go('groups')"); await pg.wait_for_timeout(1200)
-            left = await pg.evaluate(EMOJI_LEFT, ["#sheet, #hpage", EMOJI, ALLOW])
+            left = await pg.evaluate(EMOJI_LEFT, ["#sheet, #hpage, #hgrp", EMOJI, ALLOW])
             check(f"{sd}: no_emoji_left_on_groups", not left, left[:12])
-            ics = await pg.evaluate("[...new Set([...document.querySelectorAll('#sheet .ic, #hpage .ic')].filter(e => e.getClientRects().length).map(e => [...e.classList].find(c => c.startsWith('ic-'))))]")
+            ics = await pg.evaluate("[...new Set([...document.querySelectorAll('#sheet .ic, #hpage .ic, #hgrp .ic')].filter(e => e.getClientRects().length).map(e => [...e.classList].find(c => c.startsWith('ic-'))))]")
             check(f"{sd}: groups_shows_the_app_icons", {"ic-groups", "ic-hotbite"} <= set(ics), ics)
             await pg.screenshot(path=f"{OUT}/groups-{sd}.png")
             await pg.evaluate("sfcT.home.go('log')"); await pg.wait_for_timeout(1200)
