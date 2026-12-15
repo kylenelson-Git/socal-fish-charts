@@ -488,7 +488,7 @@ window.sfcPagesStart = (A, H) => {
     if (!made) { inn.innerHTML = '<span class="hclab">Your plan</span><span class="hcline">No plan yet. Pick the day, trip and fish below, then Make my plan.</span>'; el.querySelector('.hcbtn').disabled = true; return; }
     el.querySelector('.hcbtn').disabled = false;
     const sp = P.spots && P.spots[0], rough = P.wx && P.wx.cls === 'rough';
-    const rows = [sp ? ['First spot', `${sp.n}, ${sp.nm.toFixed(1)} nm from ${P.port.n}`] : null, ['Conditions', P.wx ? P.wx.txt : 'No wind forecast saved yet: check the Weather Service before the trip.']].filter(Boolean);
+    const rows = [P.best && P.conf ? ['Confidence', `${P.conf.word[0].toUpperCase()}${P.conf.word.slice(1)}. ${P.conf.why.replace(/^(Thin data|No recent counts): /, '')}`] : null, sp ? ['First spot', `${sp.n}, ${sp.nm.toFixed(1)} nm from ${P.port.n}`] : null, ['Conditions', P.wx ? P.wx.txt : 'No wind forecast saved yet: check the Weather Service before the trip.']].filter(Boolean);
     inn.innerHTML = `<span class="hctop"><span class="hclab">Your plan · ${esc(fmtWkd.format(P.day))} ${esc(lab(laDay(P.day)))}</span>${svg(ICONS.right, 20)}</span>
       <b class="hcbig">${P.best ? 'Best bet: ' : ''}${esc(P.pick)}</b><span class="hcrows">${rows.map(([a, b], i) => `<span class="hcrow"><span>${esc(a)}</span><span class="${i === rows.length - 1 && rough ? 'flag' : ''}">${esc(b)}</span></span>`).join('')}</span>`;
     el.querySelector('.hcbtn').setAttribute('aria-label', `Your plan for ${fmtWkd.format(P.day)}: ${P.pick}. Jump to the full plan below`);

@@ -1,5 +1,6 @@
 """The Plan's Best bet (v0.19.0 and v0.20.0), as agreed with Kyle on Dec 9, 2026. v0.20.0: a prized fish headlines whenever the water suits it
-(inside 15 nm halibut, unless yellowtail or white seabass look really good; past 15 nm yellowtail, tuna or dorado), each backup says why, a Small boat
+(inside 15 nm halibut, unless yellowtail or white seabass look really good; since Dec 15 (Kyle's live review, plans/design-b-dec15.md) halibut
+leads inside 15 nm only when the counts are thin, and otherwise the fish the boats catch most per angler leads (tools/test_plan_bestbet.py); past 15 nm yellowtail, tuna or dorado), each backup says why, a Small boat
 switch, advisories judged by the Weather Service's zone shapes, and white seabass open all year. v0.19.0:
 1. The pick comes from the counts of the landings near the harbor, last three days, for the trip length that matches the range
    (half-day boats inside 15 nm, 3/4-day and full-day boats to 40 nm, overnight and longer beyond). Counts beat the season table.
@@ -24,12 +25,12 @@ def check(name, ok, got=''):
     if not ok: fails.append(f'{name}: {str(got)[:300]}')
 UTC = datetime.timezone.utc
 def nm(a, b): return math.hypot((a[0] - b[0]) * 60, (a[1] - b[1]) * 60 * math.cos(math.radians(a[0])))
-def landings(day0, half=None, stale=0):   # day0: the newest report day (a date); the three days before and including it
+def landings(day0, half=None, stale=0, rest=None):   # day0: the newest report day (a date); the three days before and including it
     d = lambda k: (day0 - datetime.timedelta(days=k + stale)).isoformat()
     half = half or [(2, 'hm', '1/2 Day AM', 60, [['Calico bass', 40, 150, ''], ['Bonito', 20, 0, ''], ['Sheephead', 15, 0, '']]),
                     (1, 'sf', '1/2 Day PM', 40, [['Calico bass', 20, 60, ''], ['Whitefish', 10, 0, ''], ['Sculpin', 23, 0, '']]),
                     (0, 'hm', '1/2 Day AM', 50, [['Calico bass', 29, 55, ''], ['Bonito', 12, 0, ''], ['Sheephead', 13, 0, '']])]
-    rest = [(1, 'hm', '1/2 Day Twilight', 18, [['Lobster', 44, 0, '']]),
+    rest = rest if rest is not None else [(1, 'hm', '1/2 Day Twilight', 18, [['Lobster', 44, 0, '']]),
             (1, 'hm', '3/4 Day', 36, [['Yellowfin tuna', 240, 0, ''], ['Skipjack', 166, 0, '']]), (0, 'hm', '3/4 Day', 31, [['Yellowfin tuna', 203, 0, ''], ['Skipjack', 147, 0, '']]),
             (2, 'hm', '3/4 Day', 21, [['Skipjack', 38, 0, ''], ['Yellowfin tuna', 6, 0, '']]),
             (2, 'hm', 'Overnight', 17, [['Skipjack', 50, 0, ''], ['Yellowfin tuna', 50, 0, '']]), (1, 'hm', '1.5 Day', 21, [['Yellowtail', 140, 0, ''], ['Skipjack', 5, 0, ''], ['Yellowfin tuna', 1, 0, '']]),
@@ -80,28 +81,34 @@ async def main():
         # 1. the counts pick the fish, by trip length; December is outside every one of these fishes' season months in the old table
         pg = await page(NOW, landings(D0))
         P, txt = await plan(pg, 'Mission Bay', 'best', '15')
-        check('half day: halibut leads (Kyle, Dec 9), with the half-day boats\' counts beside it', P and P['pick'] == 'Halibut' and (P.get('lead') or {}).get('kind') == 'halibut' and P.get('bite') and P['bite']['cls'] == 'half' and P['bite']['anglers'] == 150, P and (P['pick'], P.get('lead'), P.get('bite')))
-        check('half day: it says why halibut, and what yellowtail lacks today', 'Why halibut' in txt and 'recent catches' in txt and 'blue-green' in txt and 'moving current' not in txt, txt[:900])
-        check('half day: the fish the boats are catching are offered next, never a closed one', P and P['alts'][:1] == ['Calico bass'], P and P['alts'])
-        check('halibut ground only, and only in this harbor\'s own bay (the run to another bay crosses land)', P and P['spots'] and all(s.get('ground') for s in P['spots']) and not any('San Diego Bay' in s['n'] for s in P['spots']), P and [(s['n'], s.get('ground')) for s in P['spots']])
-        Pl, _ = await plan(pg, 'Point Loma', 'best', '15')
+        # Dec 15 (Kyle's live review): 150 anglers kept 89 calico and released 265, and no halibut. It was "halibut leads (Kyle, Dec 9)"; now the counts lead
+        check('half day: the counts lead (Dec 15): calico, with the half-day boats\' counts beside it', P and P['pick'] == 'Calico bass' and (P.get('lead') or {}).get('kind') == 'counts' and P.get('bite') and P['bite']['cls'] == 'half' and P['bite']['anglers'] == 150, P and (P['pick'], P.get('lead'), P.get('bite')))
+        check('half day: it says why calico, and what yellowtail lacks today', 'Why calico bass' in txt and 'recent catches' in txt and 'blue-green' in txt and 'moving current' not in txt, txt[:900])
+        check('half day: the fish the boats are catching are offered next, never a closed one', P and P['alts'] and 'Calico bass' not in P['alts'], P and P['alts'])
+        # the halibut checks run on thin counts (12 anglers), where halibut still leads inside 15 nm
+        pt = await page(NOW, landings(D0, half=[(0, 'sf', '1/2 Day AM', 12, [['Calico bass', 3, 2, '']])], rest=[(0, 'oh', '1/2 Day AM', 30, [['Calico bass', 12, 40, ''], ['Sculpin', 9, 0, '']])]))
+        H, htxt = await plan(pt, 'Mission Bay', 'best', '15')
+        check('thin counts: halibut leads (Kyle, Dec 9), and the plan says the counts are thin', H and H['pick'] == 'Halibut' and (H.get('lead') or {}).get('kind') == 'halibut' and 'Why halibut' in htxt and 'thin' in htxt and 'recent catches' in htxt, H and (H['pick'], H.get('lead'), htxt[:600]))
+        check('halibut ground only, and only in this harbor\'s own bay (the run to another bay crosses land)', H and H['spots'] and all(s.get('ground') for s in H['spots']) and not any('San Diego Bay' in s['n'] for s in H['spots']), H and [(s['n'], s.get('ground')) for s in H['spots']])
+        Pl, _ = await plan(pt, 'Point Loma', 'best', '15')
         check('Point Loma: halibut in San Diego Bay, not across the point in Mission Bay', Pl and Pl['pick'] == 'Halibut' and Pl['spots'] and not any('Mission Bay' in s['n'] for s in Pl['spots']), Pl and (Pl['pick'], [s['n'] for s in Pl['spots']]))
-        bkf = [x['fish'] for x in P['backups'] if x.get('lat') is not None] if P else []
+        bkf = [x['fish'] for x in H['backups'] if x.get('lat') is not None] if H else []
         check('halibut plan: the backups are more halibut ground first, then bass or sheephead, never yellowtail', bkf and all(f in ('Halibut', 'Calico bass', 'Sand bass', 'Sheephead') for f in bkf), bkf)
-        moon = [l for l in txt.split('\n') if '🌙' in l]   # Dec 10, 2026 is a day after the new moon
+        moon = [l for l in htxt.split('\n') if '🌙' in l]   # Dec 10, 2026 is a day after the new moon
         check('near the new moon the halibut plan says the bigger tides help', len(moon) == 1 and 'new moon' in moon[0] and 'halibut' in moon[0].lower(), moon)
-        await fix(pg, t=73); Ph, th = await plan(pg, 'Mission Bay', 'best', '15'); await fix(pg)   # Kyle: halibut bite fine in the low to mid 70s
+        await fix(pt, t=73); Ph, th = await plan(pt, 'Mission Bay', 'best', '15'); await fix(pt)   # Kyle: halibut bite fine in the low to mid 70s
         check('73°F is in the halibut range', Ph and Ph['pick'] == 'Halibut' and 'right in its range' in th and 'warmer than ideal' not in th, th[:700])
-        wl = next((l for l in txt.split('\n') if 'If the wind comes up' in l), '')
-        check('the first spot is open-coast sand, and the wind backup is inside the bay', P and P['spots'][0]['n'] == 'Off Mission Beach' and 'inside the bay' in wl, (P and P['spots'][0]['n'], wl))
-        check('half day: the plan shows the counts and credits them', all(s in txt for s in ('150 anglers', 'no halibut in the counts', 'calico bass 89 (265 released)', 'Fish Reports Network')) and 'Lobster' not in txt, txt[:600])
+        wl = next((l for l in htxt.split('\n') if 'If the wind comes up' in l), '')
+        check('the first spot is open-coast sand, and the wind backup is inside the bay', H and H['spots'][0]['n'] == 'Off Mission Beach' and 'inside the bay' in wl, (H and H['spots'][0]['n'], wl))
+        check('half day: the plan shows the counts and credits them', all(s in txt for s in ('150 anglers kept 89 calico bass and released 265', 'Fish Reports Network')) and 'Lobster' not in txt, txt[:600])
+        check('thin counts: the plan still shows them, with no halibut', all(s in htxt for s in ('12 anglers', 'no halibut in the counts', 'calico bass 3 (2 released)')), htxt[:600])
         P2, txt2 = await plan(pg, 'Mission Bay', 'best', '40')
         check('full day: yellowfin, with skipjack named alongside', P2 and P2['pick'] == 'Yellowfin tuna' and P2['bite']['cls'] == 'mid' and (P2.get('with') or '').lower() == 'skipjack' and 'with skipjack' in txt2.lower() and '449 yellowfin' in txt2, P2 and (P2['pick'], P2.get('with'), txt2[:200]))
         P3, txt3 = await plan(pg, 'Mission Bay', 'best', '70')
         check('offshore: from the overnight boats', P3 and P3['pick'] == 'Yellowtail' and P3['bite']['cls'] == 'long' and P3['bite']['anglers'] == 38, P3 and (P3['pick'], P3.get('bite')))
         P4, txt4 = await plan(pg, 'Dana Point Harbor', 'best', '15')
-        check('another harbor uses its own landing', P4 and P4['pick'] == 'Halibut' and P4['bite']['anglers'] == 50 and 'calico bass 13 (100 released)' in txt4, P4 and (P4['pick'], P4.get('lead'), P4.get('bite'), txt4[:300]))
-        P4o, txt4o = await plan(pg, 'Oceanside Harbor', 'best', '15')   # the app has no halibut ground off Oceanside
+        check('another harbor uses its own landing (Dec 15: its calico counts lead)', P4 and P4['pick'] == 'Calico bass' and P4['bite']['anglers'] == 50 and '50 anglers kept 13 calico bass and released 100' in txt4, P4 and (P4['pick'], P4.get('lead'), P4.get('bite'), txt4[:300]))
+        P4o, txt4o = await plan(pt, 'Oceanside Harbor', 'best', '15')   # Oceanside's one trip is thin counts (Dec 15): halibut leads
         check('Oceanside: halibut leads on the open-coast sand added Dec 10, with its own landing\'s counts beside it', P4o and P4o['pick'] == 'Halibut' and P4o['spots'] and P4o['spots'][0]['n'] == 'Oceanside and Carlsbad flats' and P4o['bite']['anglers'] == 30 and 'calico bass 12 (40 released)' in txt4o, P4o and (P4o['pick'], [x['n'] for x in P4o['spots']], P4o.get('bite'), txt4o[:300]))
         # Kyle, Dec 9: a released fish counts half. Dana Point's 3/4-day boats kept 22 calico, released 282 and kept 207 whitefish: whitefish is the pick,
         # the line still gives the real numbers, and a deep-rock fish isn't "paired" with anything ("with" is for fish that school together)
@@ -124,7 +131,7 @@ async def main():
         fit = lambda *z: pg.evaluate("a => sfcT.plan.fits(...a)", list(z)); fiesta = 'Mission Bay: Fiesta Bay Grass flats and channel edges around Fiesta Island: spotted bay bass, halibut and the odd bonefish.'
         check('the place rule: yellowtail and white seabass stay out of the bays; halibut and bay bass belong there', not await fit('Yellowtail', 32.783, -117.222, fiesta) and not await fit('White seabass', 32.62, -117.12, 'San Diego Bay: South Bay flats kelp') and await fit('Halibut', 32.783, -117.222, fiesta) and await fit('Spotted bay bass', 32.783, -117.222, fiesta) and await fit('Yellowtail', 32.70, -117.30, 'Point Loma kelp'))
         # 4. backups: a different place every time; the same fish, or halibut or yellowtail
-        for name, Q in (('half day', P), ('full day', P2), ('offshore', P3), ('Dana Point', P4), ('Dana Point full day', P5), ('your own pick', Pc), ('yellowtail', Py)):
+        for name, Q in (('half day', P), ('thin counts', H), ('full day', P2), ('offshore', P3), ('Dana Point', P4), ('Dana Point full day', P5), ('your own pick', Pc), ('yellowtail', Py)):
             if not Q: continue
             bk = Q.get('backups') or []; main = Q['spots'][0]
             check(f'{name}: backups for wind, no bite, water off and no bait', sorted(x['k'] for x in bk) == ['bait', 'bite', 'water', 'wind'], [x['k'] for x in bk])
@@ -153,7 +160,7 @@ async def main():
         check('week-old counts are not used, and the plan says so', Ps and not Ps.get('bite') and 'counts' in txts.lower() and 'calico' not in (Ps['pick'] or '').lower(), Ps and (Ps['pick'], txts[:300]))
         Pn, txtn = await plan(pg, 'Santa Barbara', 'best', '15')
         check('no landing near the harbor: the plan says so', Pn and not Pn.get('bite') and 'no recent counts' in txtn.lower(), txtn[:300])
-        check('no page errors', not pg.errs and not pj.errs and not ps.errs, (pg.errs + pj.errs + ps.errs)[:2])
+        check('no page errors', not pg.errs and not pj.errs and not ps.errs and not pt.errs, (pg.errs + pj.errs + ps.errs + pt.errs)[:2])
 
         # 6. the headline fish (Kyle, Dec 9): inside 15 nm yellowtail leads only when everything lines up, white seabass when the boats are catching them (Dec 12: no months), halibut otherwise
         py = await page(NOW, landings(D0, half=[(1, 'sf', '1/2 Day PM', 40, [['Calico bass', 20, 60, ''], ['Yellowtail', 12, 0, '']]), (0, 'hm', '1/2 Day AM', 50, [['Calico bass', 29, 55, '']])]))
@@ -161,7 +168,7 @@ async def main():
         check('yellowtail leads inshore with recent catches, a moving current, water in its range and blue-green water', Y1 and Y1['pick'] == 'Yellowtail' and Y1['lead']['kind'] == 'yellowtail' and 'Why yellowtail' in ty1 and 'caught 12' in ty1, Y1 and (Y1['pick'], Y1.get('lead')))
         for name, kw, miss in (('green water', dict(chl=0.5), 'blue-green'), ('a slack current', dict(chl=0.2, u=0), 'moving current'), ('water below its range', dict(chl=0.2, t=58), 'water in its range')):   # (it was 75°F until Dec 12, 2026: yellowtail water has a lower bound only now)
             await fix(py, **kw); Yx, tyx = await plan(py, 'Mission Bay', 'best', '15')
-            check(f'yellowtail does not lead with {name}: halibut does, and the plan names what was missing', Yx and Yx['pick'] == 'Halibut' and miss in tyx and 'recent catches' not in tyx, Yx and (Yx['pick'], Yx.get('lead')))
+            check(f'yellowtail does not lead with {name}: the counts do (calico, Dec 15), and the plan names what was missing', Yx and Yx['pick'] == 'Calico bass' and miss in tyx and 'recent catches' not in tyx, Yx and (Yx['pick'], Yx.get('lead')))
         await fix(py, chl=0.2, t=75); Yw, tyw = await plan(py, 'Mission Bay', 'best', '15')
         check('yellowtail still leads at 75°F: warm water is not marked down (Kyle, Dec 12, 2026)', Yw and Yw['pick'] == 'Yellowtail' and Yw['lead']['kind'] == 'yellowtail' and 'warmer' not in tyw, Yw and (Yw['pick'], Yw.get('lead')))
         await fix(py)
