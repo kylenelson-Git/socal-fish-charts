@@ -3,12 +3,16 @@
 Plain Python on made-up inputs: no network, no browser (the app's unpack() is run in node, outside any page).
   3 forecast_currents.py: the outer waters' windless score is its own, even when the buoy wind or NWS step fails; with too few
     outer cells it's published as missing (null), never as the mid zone's score
-  4 big_export.py / make_app_data.py: the day maps (cube, scube) and history.json use a scale that holds 45 to 85 °F (t16), and
-    the app's unpack() reads it (and still reads t8 and t15)
+  4 big_export.py / make_app_data.py: the day maps (cube, scube) and history.json add a scale that holds 45 to 85 °F (t16) under NEW
+    keys (cube16, scube16, each history day's "t16"), keeping the old t8 maps under the old keys exactly as before, so an app from
+    before this change (no t16 in its unpack(), e.g. an installed iPhone build) still reads 55-80.4 °F; the new app prefers t16
+    (review follow-up), and its unpack() reads t16 (and still reads t8 and t15)
   5 model_currents.py: a radar grid kept from the last run ("reused") isn't scored; "now" is scored only against the radar's own
     newest hour with the model at that hour, else left blank, and a blank can't swap the model's now for its 24-hour mean
-  6 currents.py: "now" is the newest contiguous run of hours (up to 3), stamped with the hours it really used; "day" needs 2/3 of
-    the hours, with some in every quarter of the window (every phase of the tide)
+  6 currents.py: "now" is the newest contiguous run of hours (up to 3), stamped with the hours it really used; "day" needs, per cell,
+    2/3 of the hours and covered hours spanning at least 18 hours first to last (review follow-up: not "every quarter", which blanked
+    a whole grid's drift when a radar outage covered one quarter); the app says how many hours "now" is (last hour / 2 / 3 hours),
+    and model_currents.py stamps nowHours with the hours it really averaged
   9 b_text.py: a root-mean-square number is never called a "typical miss" (the accuracy log's typical miss is a median)
 (8, wind.py's fog and thunder reach, is in tools/test_wind_waves.py.)      usage: python3 tools/test_pipeline_fixes.py"""
 import base64, datetime as dt, json, os, re, shutil, subprocess, sys, tempfile
@@ -69,14 +73,49 @@ if t16:
     check("4 T16 round trip: 82 °F comes back as 82 within 0.08", abs(back[7] - 82.0) <= 0.0801, back[7])
     check("4 T16 round trip: 45 to 85.6 °F all within 0.08", np.all(np.abs(back[1:9] - vals[1:9]) <= 0.0801), list(np.round(back[1:9] - vals[1:9], 3)))
     check("4 T16: blank stays blank, outside pins to the ends", v[-1] == 255 and back[0] == 45.0 and abs(back[9] - (45 + 0.16 * 254)) < 1e-9, (v[-1], back[0], back[9]))
-check("4 big_export: the day maps (cube, scube) use T16", re.search(r'out\["cube"\] = \[T16\(', bx) and re.search(r'out\["scube"\] = \[T16\(', bx))
+exec(re.search(r"^def T\(A\):(?:.*\n)+?(?=def )", bx, re.M).group(0), ns)
+# review follow-up (HIGH): an app from before this branch has no t16 in unpack() and would read t16 bytes as chlorophyll (-20 to 22 °F),
+# and the iPhone app keeps its own app.js while reading the live site's data. So the old keys keep the old t8 maps, and t16 goes out
+# under new keys, the way "temp"/"temp15" went out in v0.18.4.
+check("4 big_export: the day maps under the old keys (cube, scube) stay t8 (T), as before", re.search(r'out\["cube"\] = \[T\(cube\[k\]\)', bx) and re.search(r'out\["scube"\] = \[T\(SC\[k\]\)', bx))
+check("4 big_export: the t16 day maps go out under new keys (cube16, scube16)", re.search(r'out\["cube16"\] = \[T16\(cube\[k\]\)', bx) and re.search(r'out\["scube16"\] = \[T16\(SC\[k\]\)', bx))
+check("4 big_export: data.json's key order lists cube16 and scube16", re.search(r'"cube16"', bx[bx.find("order = "):]) and re.search(r'"scube16"', bx[bx.find("order = "):]))
 mk = src("make_app_data.py"); ns2 = {"np": np, "base64": base64}
 fill = re.search(r"^def fill\(sharp, blend\):(?:.*\n)+?(?=\S)", mk, re.M); exec(fill.group(0), ns2)
 if t16:
     s16, b16 = ns["T16"](np.array([50.0, np.nan, 82.0, np.nan])), ns["T16"](np.array([51.0, 52.0, 81.0, np.nan]))
     t, clear = ns2["fill"](s16, b16); vv = np.frombuffer(base64.b64decode(t.split(":", 1)[1]), "u1")
     check("4 history fill keeps the t16 label and values", t.startswith("t16:") and abs(45 + 0.16 * vv[0] - 50) <= .081 and abs(45 + 0.16 * vv[1] - 52) <= .081 and vv[3] == 255, (t[:4], list(vv)))
-check("4 history.json says its scale", re.search(r'hist = \{"v": 2, "scale": "t16"', mk) is not None)
+hd = re.search(r"^def history_days\(D\):(?:.*\n)+?(?=\S)", mk, re.M)
+check("4 make_app_data has history_days(D)", hd is not None)
+if hd and t16:
+    exec(hd.group(0), ns2)
+    # two days of made-up maps; the sharp map has clouds (NaN) where the blend fills in. Water from 50 to 80 °F
+    sharpF = [np.array([50.0, np.nan, 60.0, 80.0, np.nan]), np.array([52.0, 53.0, np.nan, 70.0, np.nan])]
+    blendF = [np.array([51.0, 52.0, 61.0, 79.0, np.nan]), np.array([53.0, 54.0, 66.0, 71.0, np.nan])]
+    Dsyn = {"days": ["2026-12-13", "2026-12-14"], "sdays": ["2026-12-13", "2026-12-14"], "brkSharp": [[], []],
+            "cube": [ns["T"](a) for a in blendF], "scube": [ns["T"](a) for a in sharpF],
+            "cube16": [ns["T16"](a) for a in blendF], "scube16": [ns["T16"](a) for a in sharpF]}
+    days = ns2["history_days"](Dsyn); hj = json.loads(json.dumps({"v": 1, "days": days}))   # (as the file would carry it)
+    want = [np.array([50.0, 52.0, 60.0, 80.0, np.nan]), np.array([52.0, 53.0, 66.0, 70.0, np.nan])]
+    def old_reader(day):   # the app before this branch: reads "t", knows only t8 (anything else would fall to chlorophyll), ignores unknown keys
+        tag, b = day["t"].split(":", 1); v = np.frombuffer(base64.b64decode(b), "u1")
+        return tag, np.where(v == 255, np.nan, 55 + 0.1 * v)
+    def new_reader(day):   # this app: d.t16 || d.t
+        s = day.get("t16") or day["t"]; tag, b = s.split(":", 1); v = np.frombuffer(base64.b64decode(b), "u1").astype(float)
+        return tag, np.where(v == 255, np.nan, {"t8": 55 + 0.1 * v, "t16": 45 + 0.16 * v}[tag])
+    olds, news = [old_reader(d) for d in hj["days"]], [new_reader(d) for d in hj["days"]]
+    check("4 old reader: every history day's \"t\" is still t8", all(t_ == "t8" for t_, _ in olds), [t_ for t_, _ in olds])
+    check("4 old reader: gets 55-80.4 °F, the values it always got (under 55 pinned to 55)",
+          all(np.allclose(o, np.clip(w, 55, 80.4), atol=.051, equal_nan=True) for (_, o), w in zip(olds, want)), [list(np.round(o, 2)) for _, o in olds])
+    check("4 old reader: exactly the old file's \"t\", \"clear\" and \"brk\" (the fill of the old T maps)",
+          all(d["t"] == ns2["fill"](Dsyn["scube"][k], Dsyn["cube"][k])[0] and d["clear"] == ns2["fill"](Dsyn["scube"][k], Dsyn["cube"][k])[1] and d["brk"] == []
+              for k, d in enumerate(hj["days"])))
+    check("4 new reader: history days carry t16 under the new key \"t16\"", all(d.get("t16", "").startswith("t16:") for d in hj["days"]), [d.get("t16", "")[:4] for d in hj["days"]])
+    check("4 new reader: gets the water under 55 °F (50, 52, 53) from t16",
+          all(t_ == "t16" and np.allclose(n_, w, atol=.081, equal_nan=True) for (t_, n_), w in zip(news, want)), [list(np.round(n_, 2)) for _, n_ in news])
+check("4 history.json keeps its old shape (v 1) for old apps", re.search(r'hist = \{"v": 1, ', mk) is not None)
+check("4 app: the history slider prefers t16 and falls back to the old t8 map", re.search(r"unpack\(d\.t16 \|\| d\.t\)", app) is not None)
 node = shutil.which("node")
 if node:
     fn = re.search(r"^function unpack\(s\) \{[\s\S]*?\n\}", app, re.M).group(0)
@@ -116,6 +155,17 @@ if hasattr(MC, "qc"):
     check("5 fresh radar, model doesn't have the radar's hour: now left blank", q["agreeNow"] is None and q["dayNow"] is False, q)
     q = MC.qc(fresh, rend, *F(.2, -.2), *F(-.2, .2))
     check("5 fresh radar: the 24-hour mean still wins when it matched the radar's hour better", q["dayNow"] is True and q["agreeNow"] == 1.0, q)
+# review follow-up (LOW): the model's "now" averages as many hours as the radar's "now" did (1-3), and nowHours says how many it averaged
+check("5 model_currents has now_hours()", hasattr(MC, "now_hours"))
+if hasattr(MC, "now_hours"):
+    rend = dt.datetime(2026, 12, 15, 6, tzinfo=dt.timezone.utc)
+    check("5 model now: the radar's 1-hour now -> the model averages 1 hour", MC.now_hours({"nowHours": 1}, rend, rend) == 1)
+    check("5 model now: the radar's 2-hour now -> 2", MC.now_hours({"nowHours": 2}, rend, rend) == 2)
+    check("5 model now: an older radar file (no nowHours) -> 3", MC.now_hours({}, rend, rend) == 3)
+    check("5 model now: no fresh radar, or the map at a later hour than the radar -> 3", MC.now_hours(None, None, rend) == 3 and MC.now_hours({"nowHours": 1}, rend, rend + MC.H) == 3)
+mcs = src("model_currents.py")
+check("5 model now: the nowHours stamp is the hours averaged, not a fixed 3", '"nowHours": 3' not in mcs and re.search(r'"nowHours": len\(now_files\)', mcs) is not None)
+check("5 model now: the check uses the model over the radar's own hours, as many as the radar's now", re.search(r"sf = \[fname\(run, run_t, rend - k \* H\) for k in range\(nh\)\]", mcs) is not None)
 
 # ---------- 6. currents: "now" from contiguous hours; "day" spread over the tide ----------
 import currents as CU
@@ -141,10 +191,37 @@ check("6 now: all hours -> the newest 3, 22 to 24", g["nowHours"] == 3 and g.get
 spread17 = [0] + [h for h in range(25) if h % 3]   # 17 of 25 hours, in every quarter
 du = unpk(CU.grid("t", frame(list(range(25)), {0: list(range(0, 13)), 1: list(range(7, 25)), 2: spread17, 3: spread17[1:]}))["du"])
 check("6 day: 13 hours, all in the first half of the day, isn't a day's drift", du[0] == -128, list(du[:5]))
-check("6 day: 18 hours with none in the first quarter (hours 0-6) (a tide phase never seen) isn't either", du[1] == -128, list(du[:5]))
+check("6 day: 18 hours, 7 to 24 (spanning 17 hours, under 18: a tide phase never seen), isn't either", du[1] == -128, list(du[:5]))
 check("6 day: 17 of 25 hours (2/3) spread through the day counts", du[2] != -128, list(du[:5]))
 check("6 day: 16 of 25 hours, under 2/3, doesn't", du[3] == -128, list(du[:5]))
 check("6 day: a cell with every hour counts", du[4] != -128, list(du[:5]))
+# review follow-up (MEDIUM): the rule is per cell and tolerant of a gap. A radar outage over one quarter of the window (hours 7-12) no
+# longer blanks the whole grid's drift ("24-hour average: —").
+gap6 = [h for h in range(25) if not 7 <= h <= 12]
+du = unpk(CU.grid("t", frame(list(range(25)), {0: gap6, 1: list(range(0, 17)), 2: list(range(0, 19))}))["du"])
+check("6 day: a cell with a 6-hour gap mid-window (hours 7-12 missing, 19 hours spanning 24) counts", du[0] != -128, list(du[:5]))
+check("6 day: a cell covered only in hours 0-16 (17 hours, spanning 16) doesn't", du[1] == -128, list(du[:5]))
+check("6 day: a cell covered in hours 0-18 (19 hours, spanning 18) counts", du[2] != -128, list(du[:5]))
+g = CU.grid("t", frame(gap6))
+check("6 day: a radar outage over hours 7-12 for the whole grid keeps every cell's drift (cellsDay 16, not 0)", g["cellsDay"] == 16, (g["cellsDay"], g["dayHours"]))
+g = CU.grid("t", frame(gap6, drop_rows=range(7, 13)))
+check("6 day: ... and the same when those hours are missing from the data altogether", g["cellsDay"] == 16, (g["cellsDay"], g["dayHours"]))
+
+# ---------- 6 (app). how many hours "now" is, in the app's words ----------
+cw = re.search(r"^const curHoursTxt = .*$", app, re.M)
+check("6 app: has curHoursTxt() for the radar's now window", cw is not None)
+if cw and node:
+    js = ("const curGrid = c => c && c.g;\n" + cw.group(0) + "\nconsole.log(JSON.stringify([1, 2, 3, undefined, 0, 7].map(h => { const c = { g: h === undefined ? {} : { nowHours: h } };"
+          " return [curHoursTxt(c), curHoursTxt(c, true)]; }).concat([[curHoursTxt(null), curHoursTxt(null, true)]])))")
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f: f.write(js)
+    try: r = json.loads(subprocess.run([node, f.name], capture_output=True, text=True, timeout=60).stdout)
+    except Exception as e: r = []; print(e)  # noqa: BLE001
+    finally: os.unlink(f.name)
+    check("6 app: nowHours 1/2/3 -> 'last hour' / 'last 2 hours' / 'last 3 hours' (short: last hour / last 2 h / last 3 h)",
+          r[:3] == [["last hour", "last hour"], ["last 2 hours", "last 2 h"], ["last 3 hours", "last 3 h"]], r)
+    check("6 app: no nowHours (an older currents.json), or a value out of range -> 'last 3 hours', as before", all(x == ["last 3 hours", "last 3 h"] for x in r[3:]), r[3:])
+check("6 app: the harbor current line and the tap readout use curHoursTxt, not a fixed 'last 3 hours'",
+      "last 3 hours, to ${" not in app and "HF radar, last 3 h to" not in app and "${esc(curHoursTxt(c0))}, to ${" in app and "HF radar, ${esc(curHoursTxt(n0, true))} to" in app)
 
 # ---------- 9. b_text: the words match the statistic ----------
 bt = src("b_text.py")
