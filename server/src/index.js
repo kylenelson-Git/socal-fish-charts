@@ -206,7 +206,7 @@ export class Crew {
         if (meta.auth !== b.auth) return json({ error: 'crew exists' }, 409);
         const mid = b.mtok ? await this.s.get('h:' + b.mtok) : null; return json({ ok: true, ...(mid ? { mid } : {}) });
       }
-      if (!b.mtok) { await this.s.put('meta', { auth: b.auth, created: t, n: 0 }); return json({ ok: true }, 201); }   // the old kind
+      if (!b.mtok) { await this.s.setAlarm(t + DAY); await this.s.put('meta', { auth: b.auth, created: t, n: 0 }); return json({ ok: true }, 201); }   // the old kind (Dec 15: with its own daily sweep, no first request needed)
       const mid = rid();
       await this.s.setAlarm(t + DAY);
       await this.s.put({ meta: { auth: b.auth, created: t, n: 0, v: 2, lead: mid, mn: 1, rev: 1, ...(b.max === 2 ? { max: 2 } : {}) }, ['m:' + mid]: { mid, h: b.mtok, ts: t, name: b.name }, ['h:' + b.mtok]: mid });
@@ -218,8 +218,11 @@ export class Crew {
       const a = req.headers.get('X-Auth') || '';
       return HEX64.test(a) && (meta.hs || []).includes(a) ? json({ error: 'ended' }, 410) : json({ error: 'not allowed' }, 401);
     }
-    if (!(await this.s.getAlarm())) await this.s.setAlarm(t + DAY);   // v0.18.4: the daily sweep (alarm, below), for groups made before it
     const auth = req.headers.get('X-Auth') || '', me = HEX64.test(auth) ? (await this.s.get('h:' + auth)) || null : null;
+    if (!(await this.s.getAlarm())) {   // v0.18.4: the daily sweep (alarm, below), for groups made before it. Dec 15: a group whose alarm had stopped (no posts or chat)
+      if (await this.retire(t, meta, me)) return json({ error: 'not allowed' }, 401);   // gets the 60/180-day retention on its first contact (the member asking is not judged by the check-in this very request makes) of any kind, before it is served
+      await this.s.setAlarm(t + DAY);
+    }
     const invite = !!auth && auth === meta.auth, lead = !!me && meta.lead === me, rev = meta.rev || 0;
     if (me) { const rec = await this.s.get('m:' + me); if (rec && t - (rec.seen || rec.ts) >= DAY) await this.s.put('m:' + me, { ...rec, seen: t }); }   // to the day, no finer
     const open = !meta.lead && meta.v !== 2;   // an old group nobody leads: its invite token still reads and posts
@@ -376,10 +379,7 @@ export class Crew {
       if (meta.ended) { if (t - meta.ended >= ENDED_DAYS * DAY) await this.s.deleteAll(); else await this.s.setAlarm(meta.ended + ENDED_DAYS * DAY); return null; }   // a tombstone's own sweep
       if (this.lapsed(t, meta)) { await this.end(t); return null; }
       if (meta.max && (meta.mn || 0) < meta.max) await this.s.setAlarm(t + DAY);   // an unanswered pair looks again tomorrow, whether or not it has posts
-      const ms = [...(await this.s.list({ prefix: 'm:' })).values()], seen = m => m.seen || m.ts || 0;
-      const act = Math.max(meta.created || 0, meta.last || 0, meta.cl || 0, ...(meta.jt || []), ...ms.map(seen));   // the newest post, chat message, join or check-in
-      if (t - act >= GROUP_IDLE_DAYS * DAY) { await this.wipe(); await this.s.deleteAlarm(); return null; }   // 180 days of nothing: the whole group goes
-      for (const m of ms) if (t - seen(m) >= SUB_IDLE_DAYS * DAY) await this.dropSubs(m.mid);   // a phone gone quiet for 60 days: its push addresses go
+      if (await this.retire(t, meta)) return null;
       await this.trim(t, meta, true); await this.trimChat(t, meta, true); await this.s.put('meta', meta);
       return this.pushJob(t);
     });
@@ -392,6 +392,13 @@ export class Crew {
       if ((await this.s.list({ prefix: 'q:', limit: 1 })).size) { await this.s.setAlarm(now() + 1000); return; }
       await this.s.setAlarm(t + DAY);   // Dec 15: every day while the group is there (it used to stop with no posts or chat), so an idle group is still swept
     });
+  }
+  async retire(t, meta, keep) {   // Dec 15 retention (the alarm's every run, and the first request of a group whose alarm had stopped): true when the group was deleted
+    const ms = [...(await this.s.list({ prefix: 'm:' })).values()], seen = m => m.seen || m.ts || 0;
+    const act = Math.max(meta.created || 0, meta.last || 0, meta.cl || 0, ...(meta.jt || []), ...ms.map(seen));   // the newest post, chat message, join or check-in
+    if (t - act >= GROUP_IDLE_DAYS * DAY) { await this.wipe(); await this.s.deleteAlarm(); return true; }   // 180 days of nothing: the whole group goes
+    for (const m of ms) if (m.mid !== keep && t - seen(m) >= SUB_IDLE_DAYS * DAY) await this.dropSubs(m.mid);   // a phone gone quiet for 60 days: its push addresses go
+    return false;
   }
   lapsed(t, meta) { return !!meta.max && (meta.mn || 0) < meta.max && t - meta.created >= PAIR_DAYS * DAY; }   // a pair still waiting for its second member
   async wipe() { await this.s.deleteAll(); this.live.clear(); }
