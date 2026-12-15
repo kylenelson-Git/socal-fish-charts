@@ -65,3 +65,13 @@ no pipeline runs that fetch, no browser tests here (the lead runs those).
 - Rule: a block runs to the next start, capped at 6 h (at least 3 h); the last block runs as long as the one before it. A hole in the
   record over 6 h isn't bridged.
 - Tests: test_wind_waves "fog reach: ..." (1, 4 and 5 h into a 6-hour block; the next block taking over; past the end; 3-hour blocks; holes).
+### 9. b_text.py: RMS called "typical miss" (real, low reach)
+- Read: wt["loo"], rep["looBy"], mur["rms"] and sh["rms"] are all root-mean-square (big_model.py), labelled "typical" / "typical miss"
+  in best_row, the Sharp satellite and Satellite blend rows, and the method paragraph. The accuracy log's "typical miss" is a median.
+  These strings land in b_headline.json's "checks" and "method"; make_app_data.py copies only h1, lede and buoyEnd, so the app
+  doesn't show them today.
+- Rule: name the statistic, in plain words: "root-mean-square miss (an average that counts big misses extra)", the gloss once per
+  item. No new statistic computed (big_model.py untouched).
+- Seen, not changed (not in the finding): web/app.js's Accuracy check line (~2580) and the temps note (~5866) show app.json's
+  stats.loo, the same RMS, as "typical miss" / "usually within". Worth the same fix (words, or publish a median) in an app change.
+- Tests: test_pipeline_fixes "9 ..." (no RMS number followed by "typical"; the plain-words name is there).
