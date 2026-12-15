@@ -5,6 +5,9 @@
   2 the current card's score is the live one Settings shows ("right 73% of the time a day ahead (live checks since Dec 10)"), the
     backtest only in the small print and named so; under Settings' own count of live checks (accuracy.json show.cur), the backtest,
     labeled, and "live checks so far: n"
+  3 Plan's wind (the card and Home's Plan tile) says its morning wind is a forecast; when the nearest wind station's reading (under 3 hours
+    old) and the wind map's forecast for that station's spot, at the forecast hour nearest the reading, differ by 5 kn or more (as the
+    whole knots shown), the card adds "Running N kn over/under forecast at <station>", with both numbers and the reading's time
 Words rule: conditions only; never "go", "no-go", "safe" or "AI".
 The deploy runs this on the minified build (true is !0 there), so nothing here depends on app.js's exact text.
     python3 tools/run_gate.py --only test_design_a.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_design_a.py)"""
@@ -27,6 +30,10 @@ def check(name, ok, info=None):
     global passes
     if ok: passes += 1; say(f"PASS {name}")
     else: fails.append(name); say(f"FAIL {name}: {json.dumps(info, default=str)[:700] if info is not None else ''}")
+def forecast(at_ms, t0, kn=6, wave=0.6, hours=80):   # a saved Weather Service forecast for just outside the harbor (km/h and m, its units)
+    ser = lambda f: [[t0 + h * 3600000, 3600000, f(h)] for h in range(hours)]
+    return {'at': at_ms, 'updated': '2026-12-11T18:00:00+00:00', 'wind': ser(lambda h: kn * 1.852), 'gust': ser(lambda h: (kn + 2) * 1.852), 'dir': ser(lambda h: 270),
+            'wave': ser(lambda h: wave), 'per': ser(lambda h: 12), 'swell': ser(lambda h: 0.5), 'swellDir': ser(lambda h: 280)}
 def seed(**kv): return "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in kv.items())
 BANNED = [r"no[- ]?go\b", r"go for it", r"\bsafe\b", r"\bAI\b", r"undefined", r"NaN", r"\bnull\b", r"\[object"]
 def banned(text): t = re.sub(r"(?i)\bGo to\b", "", text); return [w for w in BANNED if re.search(w, t, re.I if w != r"\bAI\b" else 0)]
@@ -143,6 +150,45 @@ async def main():
             check("2_none: the_pinned_log_has_no_day_ahead_checks_so_the_backtest_shows_labeled", re.search(r"backtest", t, re.I) is not None and re.search(r"live checks so far: 0\b", t, re.I) is not None and "times in 10" not in t, t[:600])
             await pg.screenshot(path=f"{OUT}/2-current-card.png")
             check("2_none: no_page_errors", not errs, errs); await ctx.close()
+
+        # ======================================================================================================================
+        # 3. Plan's wind: a forecast, and how the measured wind runs against it at the same place and time
+        if want("3"):
+            WIND = "(document.querySelector('#hpage [data-card=wind] .hcsum') || {}).innerText || ''"
+            async def wind_card(pg):
+                key = await pg.evaluate("sfcT.home.fcKey()"); now = await pg.evaluate("Date.now()")
+                await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", ['sfc.' + key, json.dumps(forecast(now - 3600000, now - now % 86400000 - 8 * 3600000, kn=8))])
+                tile = await pg.evaluate("sfcT.home.planLine().join(' | ')")
+                await tap(pg, '#hbar [data-bar=plan]', 900)
+                return re.sub(r"\s+", " ", await pg.evaluate(WIND)), tile
+            def station(kn=None, ago_min=None):   # La Jolla (LJAC1), the nearest wind station to Mission Bay's harbor point: 1 kn at 10:48 AM, 6 kn forecast there
+                def f(body):
+                    for st in body["stations"]:
+                        if st["id"] == "LJAC1":
+                            if kn is not None: st["windKn"] = kn
+                            if ago_min is not None: st["windT"] = (FIX - datetime.timedelta(minutes=ago_min)).strftime("%Y-%m-%dT%H:%MZ")
+                return f
+            ctx, pg, errs = await page(state={"port": 2}, wait=1500)
+            t, tile = await wind_card(pg)
+            check("3_label: the_plan_wind_cards_morning_wind_says_forecast", re.search(r"AM forecast\b", t) is not None, t)
+            check("3_label: homes_plan_tile_says_forecast_too", re.search(r"AM forecast: ", tile) is not None, tile)
+            check("3_under: the_pinned_reading_runs_5_kn_under_the_forecast_at_la_jolla_named_with_both_numbers_and_its_time",
+                  re.search(r"Running 5 kn under forecast at La Jolla", t) is not None and re.search(r"\b1 kn measured 10:48 AM", t) is not None and re.search(r"\b6 kn forecast there", t) is not None, t)
+            check("3_under: words", not banned(t), banned(t))
+            await pg.screenshot(path=f"{OUT}/3-plan-wind.png")
+            check("3_under: no_page_errors", not errs, errs); await ctx.close()
+            ctx, pg, errs = await page(state={"port": 2}, wait=1500, routes={"**/data/now.json": station(kn=13.2)})
+            t, tile = await wind_card(pg)
+            check("3_over: 13_kn_measured_against_6_forecast_runs_7_kn_over", re.search(r"Running 7 kn over forecast at La Jolla", t) is not None and "13 kn measured" in t, t)
+            await ctx.close()
+            ctx, pg, errs = await page(state={"port": 2}, wait=1500, routes={"**/data/now.json": station(kn=9.4)})
+            t, tile = await wind_card(pg)
+            check("3_close: under_5_kn_apart_nothing_is_added", "Running" not in t and "AM forecast" in t, t)
+            await ctx.close()
+            ctx, pg, errs = await page(state={"port": 2}, wait=1500, routes={"**/data/now.json": station(kn=14, ago_min=300)})
+            t, tile = await wind_card(pg)
+            check("3_old: a_reading_over_3_hours_old_is_never_compared", "Running" not in t, t)
+            check("3_old: no_page_errors", not errs, errs); await ctx.close()
 
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")
