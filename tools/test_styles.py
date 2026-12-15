@@ -70,7 +70,7 @@ NVCOLORS = """(sel => { const ch = c => (c.match(/[\\d.]+/g) || []).map(Number);
   for (const root of document.querySelectorAll(sel)) for (const el of [root, ...root.querySelectorAll('*')]) {
     const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || el.closest('[hidden]') || !el.getClientRects().length) continue;
     if (el.closest('.hcbody, #p-trip > :not(#hpgYour)')) continue;   // the old boxes: drawn through the Night vision filter (the pixels are checked)
-    if (el.matches('#picScale .hsbar')) continue;   // Home's map card's scale: the map's real colors, dimmed (Kyle, Dec 15: "A. Map keeps its real colors, just dimmer")
+    if (el.matches('#homePic, #picScale .hsbar')) continue;   // Home's map card's scale: the map's real colors, dimmed (Kyle, Dec 15: "A. Map keeps its real colors, just dimmer")
     const text = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
     if (text) test(el, 'color', cs.color);
     test(el, 'background', cs.backgroundColor + ' ' + cs.backgroundImage); if (parseFloat(cs.borderTopWidth) > 0) test(el, 'border', cs.borderTopColor);
@@ -389,7 +389,7 @@ async def main():
         bad = await pg.evaluate(NVCOLORS, '#home, #hbar')
         # (Kyle, Dec 15: "A. Map keeps its real colors, just dimmer. Rest of the screen stays red": the map card's picture and its scale are the map; the chips on it stay red)
         HOMEZ = """(() => { const b = (e, k = 0) => (r => [r.left + k, r.top + k, r.right - k, r.bottom - k])(e.getBoundingClientRect()), p = document.querySelector('#homePic');
-          return { map: b(p), frames: [...document.querySelectorAll('#warnChip, #ageChip, #picScale')].filter(e => !e.hidden).map(e => b(e, 2)), scale: [b(document.querySelector('#picScale .hsbar'), -1)], w: innerWidth }; })()"""
+          return { map: b(p, -1), frames: [...document.querySelectorAll('#warnChip, #ageChip, #picScale')].filter(e => !e.hidden).map(e => b(e, parseFloat(getComputedStyle(e).borderTopLeftRadius) * .3 + 2)), scale: [b(document.querySelector('#picScale .hsbar'), -1)], w: innerWidth }; })()"""
         z = await pg.evaluate(HOMEZ); px = await pg.evaluate(NVPIXMAP, [b64(await pg.screenshot(path=f"{OUT}/nvpix-home.png")), z])
         cv = await pg.evaluate(CANVAS); dim = await pg.evaluate("[getComputedStyle(document.querySelector('#homePic')).filter, getComputedStyle(document.querySelector('#picScale .hsbar')).filter]")
         check("nv: every_computed_color_on_home_and_the_bar_is_red_or_amber_under_the_cap", not bad, bad)
@@ -591,7 +591,7 @@ async def main():
                 await pg.fill('#hlogQ', ''); await pg.wait_for_timeout(300)
                 await tap(pg, '#hbar [data-bar=home]', 600)
                 await pg.evaluate("document.querySelector('#tiles [data-go=groups] .htsub').textContent = 'Birds working \U0001F41F\U0001F7E2 3 h ago'"); await pg.wait_for_timeout(200)
-                px = await pg.evaluate(NVPIX, b64(await pg.screenshot(path=f"{OUT}/nvpix-home-emoji.png")))
+                px = await pg.evaluate(NVPIXMAP, [b64(await pg.screenshot(path=f"{OUT}/nvpix-home-emoji.png")), await pg.evaluate(HOMEZ)])   # (the map card's picture and scale: real colors, Kyle Dec 15)
                 check("nv: home_an_emoji_in_a_groups_message_on_its_tile_shows_no_blue_or_green", px["bad"] == 0, px)
                 await tap(pg, '#hbar [data-bar=log]', 900)
                 # Log a catch and Edit open the old form over the page: through the red filter
@@ -640,7 +640,7 @@ async def main():
         check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v132" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
-        cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []
+        cols = re.findall(r"#([0-9A-Fa-f]{6})\b", re.sub(r"--sd-pic-(land|nodata|wash):[^;]*;", "", nv[0])) if len(nv) == 1 else []   # (the map card's land, no-data and wash are map: real colors, dimmed; Kyle, Dec 15, "A")
         def okc(h): r, g, bb = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16); lin = lambda v: v / 255 / 12.92 if v / 255 <= .03928 else ((v / 255 + .055) / 1.055) ** 2.4; return bb == 0 and g <= .42 * r + .5 and .2126 * lin(r) + .7152 * lin(g) + .0722 * lin(bb) <= .25
         check("the_night_vision_colors_are_one_block_and_every_one_is_under_the_cap", len(nv) == 1 and len(cols) >= 20 and all(okc(c) for c in cols), [len(nv), [c for c in cols if not okc(c)]])
         boot = urllib.request.urlopen(BASE + "boot.js").read().decode()
