@@ -2,6 +2,9 @@
   1 the map opens on the home port: the first open after a fresh start centers a few miles outside the home harbor (zoom 10), the harbor
     on screen (Ensenada and Santa Barbara too, 390 and 320 px); the last view is kept within a session (a reload in the same tab); a
     fresh start goes home again; another home port moves the map; a shared spot link still wins
+  2 the current card's score is the live one Settings shows ("right 73% of the time a day ahead (live checks since Dec 10)"), the
+    backtest only in the small print and named so; under Settings' own count of live checks (accuracy.json show.cur), the backtest,
+    labeled, and "live checks so far: n"
 Words rule: conditions only; never "go", "no-go", "safe" or "AI".
 The deploy runs this on the minified build (true is !0 there), so nothing here depends on app.js's exact text.
     python3 tools/run_gate.py --only test_design_a.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_design_a.py)"""
@@ -27,6 +30,8 @@ def check(name, ok, info=None):
 def seed(**kv): return "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in kv.items())
 BANNED = [r"no[- ]?go\b", r"go for it", r"\bsafe\b", r"\bAI\b", r"undefined", r"NaN", r"\bnull\b", r"\[object"]
 def banned(text): t = re.sub(r"(?i)\bGo to\b", "", text); return [w for w in BANNED if re.search(w, t, re.I if w != r"\bAI\b" else 0)]
+ONLY = os.environ.get('DESIGN_A_ONLY', '')   # e.g. "2 3": only those parts (a local run; the gate runs them all)
+def want(k): return not ONLY or k in ONLY.split()
 def nm(a, b): return math.hypot((a[0] - b[0]) * 60, (a[1] - b[1]) * 60 * math.cos(math.radians(a[0])))
 
 # the map as it is on screen: its center and zoom, and where a place lands in the part of the map no bar covers
@@ -71,41 +76,73 @@ async def main():
 
         # ======================================================================================================================
         # 1. the map opens on the home port
-        for idx, vp in ((2, (390, 844)), (0, (390, 844)), (12, (390, 844)), (4, (390, 844)), (12, (320, 568)), (4, (320, 568)), (2, (320, 568))):
-            port = PORTS[idx]; tag = f"{port['n'].replace(' ', '_').lower()}_{vp[0]}"
-            ctx, pg, errs = await page(state={"port": idx}, vp=vp)
+        if want("1"):
+            for idx, vp in ((2, (390, 844)), (0, (390, 844)), (12, (390, 844)), (4, (390, 844)), (12, (320, 568)), (4, (320, 568)), (2, (320, 568))):
+                port = PORTS[idx]; tag = f"{port['n'].replace(' ', '_').lower()}_{vp[0]}"
+                ctx, pg, errs = await page(state={"port": idx}, vp=vp)
+                await open_map(pg)
+                v = await pg.evaluate(VIEW, [port["lat"], port["lon"]])
+                check(f"1_first_open: the_map_opens_a_few_miles_outside_{tag}_at_zoom_10", v["sec"] == "map" and v["z"] == 10 and nm((v["lat"], v["lon"]), (port["lat"], port["lon"])) <= 6, v)
+                check(f"1_first_open: {tag}_itself_is_on_screen_clear_of_the_bars", on_screen(v), v)
+                if idx in (2, 12) and vp[0] == 390: await pg.screenshot(path=f"{OUT}/1-map-open-{tag}.png")
+                check(f"1_first_open: {tag}_no_page_errors", not errs, errs); await ctx.close()
+
+            # within a session: panned, the map keeps that view through a reload in the same tab; a fresh start goes home again
+            ctx, pg, errs = await page(state={"port": 2})
             await open_map(pg)
-            v = await pg.evaluate(VIEW, [port["lat"], port["lon"]])
-            check(f"1_first_open: the_map_opens_a_few_miles_outside_{tag}_at_zoom_10", v["sec"] == "map" and v["z"] == 10 and nm((v["lat"], v["lon"]), (port["lat"], port["lon"])) <= 6, v)
-            check(f"1_first_open: {tag}_itself_is_on_screen_clear_of_the_bars", on_screen(v), v)
-            if idx in (2, 12) and vp[0] == 390: await pg.screenshot(path=f"{OUT}/1-map-open-{tag}.png")
-            check(f"1_first_open: {tag}_no_page_errors", not errs, errs); await ctx.close()
+            await pg.evaluate("void sfcT.mapNow.setView([33.30, -118.30], 11, { animate: false })"); await pg.wait_for_timeout(500)
+            await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(900)
+            await open_map(pg)
+            v = await pg.evaluate(VIEW, [PORTS[2]["lat"], PORTS[2]["lon"]])
+            check("1_session: a_reload_in_the_same_session_keeps_the_last_view", abs(v["lat"] - 33.30) < .02 and abs(v["lon"] + 118.30) < .02 and v["z"] == 11, v)
+            await ctx.close()
+            ctx, pg, errs = await page(state={"port": 2})   # a fresh start: a new session
+            await open_map(pg)
+            v = await pg.evaluate(VIEW, [PORTS[2]["lat"], PORTS[2]["lon"]])
+            check("1_session: a_fresh_start_opens_on_the_home_port_again", v["z"] == 10 and nm((v["lat"], v["lon"]), (PORTS[2]["lat"], PORTS[2]["lon"])) <= 6, v)
+            # another home port moves the map to it
+            await pg.evaluate("(() => { const s = document.querySelector('#port'); s.value = '12'; s.dispatchEvent(new Event('change')); })()"); await pg.wait_for_timeout(800)
+            v = await pg.evaluate(VIEW, [PORTS[12]["lat"], PORTS[12]["lon"]])
+            check("1_port: another_home_port_moves_the_map_to_it", v["z"] == 10 and nm((v["lat"], v["lon"]), (PORTS[12]["lat"], PORTS[12]["lon"])) <= 6 and on_screen(v), v)
+            check("1_session: no_page_errors", not errs, errs); await ctx.close()
 
-        # within a session: panned, the map keeps that view through a reload in the same tab; a fresh start goes home again
-        ctx, pg, errs = await page(state={"port": 2})
-        await open_map(pg)
-        await pg.evaluate("void sfcT.mapNow.setView([33.30, -118.30], 11, { animate: false })"); await pg.wait_for_timeout(500)
-        await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(900)
-        await open_map(pg)
-        v = await pg.evaluate(VIEW, [PORTS[2]["lat"], PORTS[2]["lon"]])
-        check("1_session: a_reload_in_the_same_session_keeps_the_last_view", abs(v["lat"] - 33.30) < .02 and abs(v["lon"] + 118.30) < .02 and v["z"] == 11, v)
-        await ctx.close()
-        ctx, pg, errs = await page(state={"port": 2})   # a fresh start: a new session
-        await open_map(pg)
-        v = await pg.evaluate(VIEW, [PORTS[2]["lat"], PORTS[2]["lon"]])
-        check("1_session: a_fresh_start_opens_on_the_home_port_again", v["z"] == 10 and nm((v["lat"], v["lon"]), (PORTS[2]["lat"], PORTS[2]["lon"])) <= 6, v)
-        # another home port moves the map to it
-        await pg.evaluate("(() => { const s = document.querySelector('#port'); s.value = '12'; s.dispatchEvent(new Event('change')); })()"); await pg.wait_for_timeout(800)
-        v = await pg.evaluate(VIEW, [PORTS[12]["lat"], PORTS[12]["lon"]])
-        check("1_port: another_home_port_moves_the_map_to_it", v["z"] == 10 and nm((v["lat"], v["lon"]), (PORTS[12]["lat"], PORTS[12]["lon"])) <= 6 and on_screen(v), v)
-        check("1_session: no_page_errors", not errs, errs); await ctx.close()
+            # a shared spot link still wins over the home port
+            link = base64.urlsafe_b64encode(json.dumps({"s": [["Far rock", 33.40, -118.45, "pin", ""]]}).encode()).decode().rstrip("=")
+            ctx, pg, errs = await page(state={"port": 2}, path=f"index.html#spots={link}", wait=1800)
+            v = await pg.evaluate(VIEW, [33.40, -118.45])
+            check("1_link: a_shared_spot_link_still_shows_its_spot_not_the_home_port", v["sec"] == "map" and nm((v["lat"], v["lon"]), (33.40, -118.45)) < 3 and on_screen(v), v)
+            check("1_link: no_page_errors", not errs, errs); await ctx.close()
 
-        # a shared spot link still wins over the home port
-        link = base64.urlsafe_b64encode(json.dumps({"s": [["Far rock", 33.40, -118.45, "pin", ""]]}).encode()).decode().rstrip("=")
-        ctx, pg, errs = await page(state={"port": 2}, path=f"index.html#spots={link}", wait=1800)
-        v = await pg.evaluate(VIEW, [33.40, -118.45])
-        check("1_link: a_shared_spot_link_still_shows_its_spot_not_the_home_port", v["sec"] == "map" and nm((v["lat"], v["lon"]), (33.40, -118.45)) < 3 and on_screen(v), v)
-        check("1_link: no_page_errors", not errs, errs); await ctx.close()
+        # ======================================================================================================================
+        # 2. the current card: the live score, the same as Settings; the backtest named, in the small print
+        if want("2"):
+            CUR = "(document.querySelector('#curBox') || {}).textContent || ''"
+            def acc_with(n, d):
+                def f(body):
+                    cur = body["w"]["30"].setdefault("cur", {}).setdefault("all", {})
+                    cur["24"] = {"n": n, "nh": n, "m": n * 2, "dir": d, "hold": 60.0, "rms": 8.0, "holdRms": 13.0}
+                    body["since"] = "2026-12-10T04:53Z"
+                return f
+            ACCQ = "(async () => { await sfcT.accOpen(); const t = document.querySelector('#accBody').innerText; document.querySelector('#accCard').hidden = true; return t; })()"
+            ctx, pg, errs = await page(state={"port": 2}, routes={"**/data/accuracy.json": acc_with(120, 73.2)}, wait=1800)
+            t = re.sub(r"\s+", " ", await pg.evaluate(CUR)); a = re.sub(r"\s+", " ", await pg.evaluate(ACCQ))
+            live = re.search(r"right 73% of the time a day ahead \(live checks since Dec 10\)", t, re.I)
+            check("2_live: the_card_says_the_live_score_and_since_when", live is not None, t[:600])
+            check("2_live: settings_shows_the_same_number", re.search(r"73%\s*Current direction", a) is not None, a[:400])
+            check("2_live: the_old_nine_in_ten_is_gone_and_the_backtest_is_named_in_the_small_print", "times in 10" not in t and re.search(r"backtest", t, re.I) is not None
+                  and (live is None or t.lower().index("backtest") > live.start()), t[:600])
+            check("2_live: words", not banned(t), banned(t))
+            check("2_live: no_page_errors", not errs, errs); await ctx.close()
+            ctx, pg, errs = await page(state={"port": 2}, routes={"**/data/accuracy.json": acc_with(12, 81.0)}, wait=1800)
+            t = re.sub(r"\s+", " ", await pg.evaluate(CUR))
+            check("2_few: under_the_count_the_backtest_shows_labeled_with_the_live_checks_so_far", re.search(r"backtest", t, re.I) is not None and re.search(r"live checks so far: 12\b", t, re.I) is not None
+                  and "times in 10" not in t and re.search(r"81%", t) is None, t[:600])
+            check("2_few: no_page_errors", not errs, errs); await ctx.close()
+            ctx, pg, errs = await page(state={"port": 2}, wait=1800)   # the pinned log: no day-ahead checks yet
+            t = re.sub(r"\s+", " ", await pg.evaluate(CUR))
+            check("2_none: the_pinned_log_has_no_day_ahead_checks_so_the_backtest_shows_labeled", re.search(r"backtest", t, re.I) is not None and re.search(r"live checks so far: 0\b", t, re.I) is not None and "times in 10" not in t, t[:600])
+            await pg.screenshot(path=f"{OUT}/2-current-card.png")
+            check("2_none: no_page_errors", not errs, errs); await ctx.close()
 
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")
