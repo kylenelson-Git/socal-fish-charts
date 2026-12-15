@@ -138,6 +138,14 @@ async def main():
         check("15b_log_catch_from_a_tapped_spot_says_the_spot_you_tapped", 'the spot you tapped' in pos and 'center of the map' not in pos, pos)
         await pg.evaluate("document.querySelector('#logForm').hidden = true; 0")
 
+        # ---- 13a. no current data at all (currents.json missing): the bay still says the tide sets the flow, the ocean has nothing to say
+        ctx2, pg2, errs2 = await page()
+        await pg2.evaluate("sfcT.lr.noCur(); 0")
+        await pg2.evaluate("sfcT.num.tap(32.783, -117.222); 0"); await pg2.wait_for_timeout(400)
+        nb = await pg2.evaluate("(document.querySelector('#rdCur') || {}).innerText || ''")
+        check("13_with_no_current_data_a_tapped_bay_still_says_the_tide_sets_the_flow", 'Bay: tide sets the flow' in nb, nb)
+        await ctx2.close()
+
         # ---- 13. bays: the tapped water and the spot list
         await pg.evaluate("sfcT.num.tap(32.783, -117.222); 0"); await pg.wait_for_timeout(400)   # Fiesta Bay, inside Mission Bay
         cur = await pg.evaluate("(document.querySelector('#rdCur') || {}).innerText || ''")
@@ -171,6 +179,16 @@ async def main():
         check("15a_past_times_and_far_future_times_are_shown_as_given_a_slip_is_moved", iss and [x == int(w.timestamp() * 1000) for x, w in zip(iss, want)] == [True] * 4, [iss, [int(w.timestamp() * 1000) for w in want]])
         am = await pg.evaluate("sfcT.lr.issued('2026-12-12T00:10:00-08:00')")
         check("15a_a_future_time_labeled_am_is_not_the_pm_slip_so_it_is_shown_as_given", am == int(datetime.datetime(2026, 12, 12, 8, 10, tzinfo=UTC).timestamp() * 1000), am)
+        # a cached forecast keeps its issue time: the correction follows the fetch time, not the clock (review: 03:30 became 15:30 one second later)
+        fetched = int(datetime.datetime(2026, 12, 11, 20, 15, tzinfo=UTC).timestamp() * 1000)   # 12:15 PST, when it was fetched
+        two = []
+        for hh, mm, ss in ((22, 29, 59), (22, 30, 0), (22, 30, 1), (23, 45, 0)):   # 14:29:59, 14:30:00, 14:30:01 PST, and later
+            await pg.clock.set_system_time(datetime.datetime(2026, 12, 11, hh, mm, ss, tzinfo=UTC))
+            two.append(await pg.evaluate("f => sfcT.lr.issued('2026-12-11T15:30:00-08:00', f)", fetched))
+        shown = int(datetime.datetime(2026, 12, 11, 11, 30, tzinfo=UTC).timestamp() * 1000)
+        check("15a_a_cached_issue_time_is_the_same_across_the_one_hour_boundary", two == [shown] * 4, two)
+        grid = await pg.evaluate("sfcT.lr.issued('2026-12-11T15:30:00-08:00', null)")
+        check("15a_a_time_with_no_fetch_time_such_as_the_grid_update_is_shown_as_given", grid == int(datetime.datetime(2026, 12, 11, 23, 30, tzinfo=UTC).timestamp() * 1000), grid)
         # offshore currents on bay catches (review): a catch inside a bay stores no current; open water keeps its reading
         fill = 'i8:' + __import__('base64').b64encode(bytes([20]) * 2500).decode()
         fillv = 'i8:' + __import__('base64').b64encode(bytes([10]) * 2500).decode()
