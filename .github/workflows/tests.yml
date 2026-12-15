@@ -1,20 +1,29 @@
 # v0.18.4: the browser tests run on every push, against a local copy of the site. A red run here means a change broke
 # something users rely on: fix it before the next push. Since step 0 of the rebuild plan (Dec 2026) this runs the same test
 # gate a push deploy waits for in daily.yml (tools/run_gate.py, on the pinned data with the clock pinned and the network blocked).
+# Dec 15, 2026: the gate runs in 4 parts side by side (tools/run_gate.py --shard I/4, balanced by "secs" in tools/suites.json),
+# about 15 minutes instead of 45; the job "gate" is the one pass/fail line. Pull requests into main run it too.
 name: Tests
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: tests
+  group: tests-${{ github.ref }}   # one per branch or pull request: a newer push replaces its own older run, never another's
   cancel-in-progress: true
 jobs:
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 60   # the suite grew past 45 min with v0.36.4 (run 49361151924 timed out at test_printmaker, no failures)
+    timeout-minutes: 25   # each part is about 11 minutes of tests plus 3 of setup (the whole gate was 45 minutes in one job on Dec 15)
+    strategy:
+      fail-fast: false   # every part runs to the end, so one red run names every failing file
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: browser (part ${{ matrix.shard }} of 4)
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -26,4 +35,17 @@ jobs:
           python3 -m playwright install --with-deps chromium > /dev/null || { sudo apt-get update -qq && python3 -m playwright install --with-deps chromium > /dev/null; }   # an apt mirror hiccup failed a data run on Dec 10, 2026: refresh the package lists and try once more
           sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
       - name: Run the tests
-        run: bash tools/run_tests.sh all
+        run: bash tools/run_tests.sh all --shard ${{ matrix.shard }}/4
+  # The one line to look at (and the one to require in branch protection): green only if all 4 parts passed.
+  gate:
+    needs: browser
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part of the test gate passed
+        env:
+          RESULT: ${{ needs.browser.result }}
+        run: |
+          echo "The test gate's 4 parts: $RESULT"
+          [ "$RESULT" = success ] || { echo "::error::The test gate did not pass (its parts: $RESULT)"; exit 1; }

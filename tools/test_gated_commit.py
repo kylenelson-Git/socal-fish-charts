@@ -205,6 +205,14 @@ check('cancelled push run + a data run whose gate step passed: HEAD, skip', p.re
 state['jobs'] = {'81': (200, jobs('skipped')), '80': (200, jobs('skipped'))}
 p, lines = cli('schedule')
 check('cancelled push run + data runs that ended "success" without running the gate: HEAD, run', p.returncode == 0 and lines == [f'ref={HEAD}', 'gate=run'], (p.stdout, p.stderr, lines))
+parts = lambda *cs: json.dumps({'jobs': [{'name': 'fresh', 'steps': []}, {'name': 'build', 'steps': [{'name': 'Smoke test the build', 'conclusion': 'success'}]}]
+                                      + [{'name': f'gate (part {i + 1} of 4)', 'steps': [{'name': 'The test gate before a code deploy', 'conclusion': c}]} for i, c in enumerate(cs)]}).encode()
+state['jobs'] = {'81': (200, jobs('skipped')), '80': (200, parts('success', 'success', 'success', 'success'))}
+p, lines = cli('schedule')
+check('since Dec 15 the gate is 4 jobs: all 4 parts passed counts as the gate passed', p.returncode == 0 and lines == [f'ref={HEAD}', 'gate=skip'], (p.stdout, p.stderr, lines))
+state['jobs'] = {'81': (200, jobs('skipped')), '80': (200, parts('success', 'failure', 'success', 'success'))}
+p, lines = cli('schedule')
+check('... and one part that did not pass means the gate did not pass', p.returncode == 0 and lines == [f'ref={HEAD}', 'gate=run'], (p.stdout, p.stderr, lines))
 state['jobs'] = {'81': (500, b'oops'), '80': (200, b'<html>')}
 p, lines = cli('schedule')
 check('cancelled push run + the jobs unreadable: HEAD, run, exit 0', p.returncode == 0 and lines == [f'ref={HEAD}', 'gate=run'], (p.stdout, p.stderr, lines))
@@ -239,7 +247,13 @@ perm = block(wf, r'^permissions:', r'^\S')
 check('daily.yml: permissions has actions: read, with a comment saying why', re.search(r'^\s+actions: read\s+#', perm, re.M) is not None, perm)
 fresh = block(wf, r'^  fresh:', r'^  \S')
 build = block(wf, r'^  build:', r'^  \S')
-check('the fresh job exposes ref and gate from the pick step', 'ref: ${{ steps.pick.outputs.ref }}' in fresh and 'gate: ${{ steps.pick.outputs.gate }}' in fresh, fresh)
+check('the fresh job exposes ref and gate from its code step, which reads the pick', 'ref: ${{ steps.code.outputs.ref }}' in fresh and 'gate: ${{ steps.code.outputs.gate }}' in fresh
+      and 'PICKED: ${{ steps.pick.outputs.ref }}' in fresh and 'PICK_GATE: ${{ steps.pick.outputs.gate }}' in fresh, fresh)
+fco = block(fresh, r'^      - id: code\n', r'^      - |\Z')
+check('the code step: the picked commit (none: the triggering one); one that can\'t be fetched gives way to the triggering one, with the gate',
+      'ref="${PICKED:-$GITHUB_SHA}"' in fco and '! git fetch' in fco and 'ref="$GITHUB_SHA"; fetched=0' in fco and "if: steps.age.outputs.go == 'true'" in fco, fco)
+check('the code step: the gate runs on a push, when the pick says anything but skip, or when the pick couldn\'t be fetched',
+      '[ "$GITHUB_EVENT_NAME" = push ] || [ "$PICK_GATE" != skip ] || [ "$fetched" = 0 ]; then gate=run; else gate=skip; fi' in fco, fco)
 check('the fresh job fetches only the one script, not all of tools/',
       'sparse-checkout: tools/gated_commit.py' in fresh and 'sparse-checkout-cone-mode: false' in fresh, fresh)
 check('the pick step runs tools/gated_commit.py with the workflow token and can\'t fail the job',
@@ -251,19 +265,39 @@ co = block(build, r'^      - id: code\n', r'^      - (?!id: code)')
 check('the build job checks out the picked ref (an empty one falls back to the triggering commit)', 'actions/checkout@v5' in co and 'ref: ${{ needs.fresh.outputs.ref || github.sha }}' in co, co)
 fb = block(build, r'^      - name: [^\n]*can\'t be fetched', r'^      - (?!name: [^\n]*can\'t be fetched)')
 check('if that commit can\'t be fetched, the triggering commit is checked out instead', "steps.code.outcome == 'failure'" in fb and 'ref: ${{ github.sha }}' in fb, fb)
+gjob = block(wf, r'^  gate:', r'^  # |^  \S')
+deploy = block(wf, r'^  deploy:', r'^  \S|\Z')
 check('every needs.* reference points at a job that exists and is listed in needs',
-      all(m in ('fresh', 'build') for m in re.findall(r'needs\.(\w+)\.outputs\.', wf)) and 'needs.fresh.outputs.ref' in build and 'needs.fresh.outputs.gate' in build, '')
-gate = block(build, r'^      - name: The test gate before a code deploy', r'^      - (?!name: The test gate)')
-ifline = next((l for l in gate.splitlines() if l.strip().startswith('if:')), '')
-check('the gate step runs on a push, or when the pick says run (anything but skip), or when the pick\'s commit failed to fetch',
-      "github.event_name == 'push'" in ifline and "needs.fresh.outputs.gate != 'skip'" in ifline and "steps.code.outcome == 'failure'" in ifline, ifline)
-check('the gate step still runs tools/run_gate.py', 'python3 tools/run_gate.py' in gate, gate)
+      all(m in ('fresh', 'build', 'gate') for m in re.findall(r'needs\.(\w+)\.(?:outputs|result)', wf)) and 'needs.fresh.outputs.ref' in build and 'needs.fresh.outputs.gate' in build
+      and 'needs: fresh' in gjob and 'needs: [build, gate]' in deploy, '')
+check('the build job no longer runs the gate itself', 'The test gate before a code deploy' not in build and 'run_gate.py' not in build.replace('python3 tools/run_gate.py --minified', ''), '')
+check('the build job hands on the commit it built and the gate rule as it saw it (the old gate step\'s if:)',
+      'sha: ${{ steps.built.outputs.sha }}' in build and 'echo "sha=$(git rev-parse HEAD)"' in build
+      and "gate: ${{ (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip' || steps.code.outcome == 'failure') && 'run' || 'skip' }}" in build, build[:1500])
+gifl = next((l.strip() for l in gjob.splitlines() if l.strip().startswith('if:')), '')
+check('the gate job waits only for fresh (so it runs beside the build) and runs when fresh says the gate is needed',
+      gifl == "if: needs.fresh.outputs.go == 'true' && needs.fresh.outputs.gate != 'skip'", gifl)
+check('the gate job: 4 parts side by side, none cancelling the others, 25 minutes each',
+      re.search(r'strategy:\n\s+fail-fast: false[^\n]*\n\s+matrix:\n\s+shard: \[1, 2, 3, 4\]', gjob) and re.search(r'timeout-minutes: 25\b', gjob), gjob[:900])
+check('the gate job checks out the commit fresh settled on, the build\'s, and hands on the commit it tested',
+      'ref: ${{ needs.fresh.outputs.ref || github.sha }}' in gjob and 'sha: ${{ steps.tested.outputs.sha }}' in gjob and 'ref: ${{ needs.fresh.outputs.ref || github.sha }}' in co, gjob[:900])
+gate = block(gjob, r'^      - name: The test gate before a code deploy', r'^      - (?!name: The test gate)|\Z')
+check('the gate step runs its part of tools/run_gate.py, with the tools it always had', 'python3 tools/run_gate.py --shard ${{ matrix.shard }}/4' in gate
+      and 'faketime iproute2 iptables' in gate and 'pillow==11.3.0 cryptography==50.0.1 h5py==3.16.0' in gate and 'playwright==1.63.0' in gate, gate)
+check('the gate job uses the build\'s Python and pins', 'python-version: "3.13"' in gjob and 'numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2' in gjob, gjob)
+dif = deploy[deploy.index('if:'):deploy.index('runs-on:')]
+check('deploy: only when the build succeeded with Pages on, and the gate passed on the very commit built, or was skipped when the build says it wasn\'t needed',
+      ' '.join(dif.split()) == "if: >- !cancelled() && needs.build.result == 'success' && needs.build.outputs.pages == 'true' && "
+      "((needs.gate.result == 'success' && needs.gate.outputs.sha == needs.build.outputs.sha) || (needs.gate.result == 'skipped' && needs.build.outputs.gate == 'skip'))", dif)
 mini = block(build, r'^      - name: Minify the app\'s code', r'^      # |^      - (?!name: Minify)')
+gmini = block(gjob, r'^      - name: Minify the app\'s code', r'^      # |^      - (?!name: Minify)')
+check('the gate job minifies with exactly the build\'s minify step, before its gate step', gmini and gmini == mini
+      and 0 < gjob.find("name: Minify the app's code") < gjob.find('name: The test gate before a code deploy'), (gmini, mini))
 check('the minify step is inline (the deploy does not depend on a helper file), skips a file an older commit lacks, and checks home.js and friends.js',
       'esbuild@0.25.0' in mini and 'tools/minify_web.sh' not in mini and '[ -f "$f" ] || continue' in mini and 'web/home.js' in mini and 'web/friends.js' in mini, mini)
 pos = lambda s: build.find(s)
-check('order: minify, then smoke test, then the gate, then the Pages upload',
-      0 < pos("name: Minify the app's code") < pos('name: Smoke test the build') < pos('name: The test gate before a code deploy') < pos('uses: actions/upload-pages-artifact'), '')
+check('order: minify, then smoke test, then the Pages upload',
+      0 < pos("name: Minify the app's code") < pos('name: Smoke test the build') < pos('uses: actions/upload-pages-artifact'), '')
 
 sh_path = os.path.join(ROOT, 'tools', 'minify_web.sh')
 sh = open(sh_path).read() if os.path.isfile(sh_path) else ''

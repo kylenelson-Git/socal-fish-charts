@@ -308,9 +308,13 @@ bsrc = open(os.path.join(ROOT, 'pipeline', 'baja.py')).read()
 baja_ok = (bsrc.count('threading.Thread') == 1 and 'def timed(' in bsrc and bsrc.count('ERD[') == 1
            and bsrc.index('ERD[') < bsrc.index('def currents_part') and 'ERD[' not in bsrc[bsrc.index('def currents_part'):])
 check(f'3f. no script that asks ERDDAP ({", ".join(erd_scripts)}) runs ERDDAP requests side by side', erd_scripts and pools == ['baja.py'] and baja_ok, pools)
-check('3g. daily.yml: one run at a time (concurrency group, never cancelled midway), and no step sends a script to the background',
+# Since Dec 15, 2026 the test gate runs in its own job beside the build: it asks no outside server for data (the network is
+# blocked inside run_gate.py), so the build stays the only job that runs pipeline/ scripts, and only the deploy waits on two jobs.
+gate_job_ = re.search(r'^  gate:\n.*?(?=^  # |^  \S)', yml_, re.M | re.S)
+check('3g. daily.yml: one run at a time (concurrency group, never cancelled midway), no step sends a script to the background, and only the build job runs pipeline scripts',
       re.search(r'\nconcurrency:\n  group: pages\n  cancel-in-progress: false\n', yml_) and not re.search(r'python3 [^\n]*[^&]&\s*$', yml_, re.M)
-      and not re.search(r'^\s+needs: \[', yml_, re.M))
+      and re.findall(r'^\s+needs: \[[^\n]*', yml_, re.M) == ['    needs: [build, gate]'] and gate_job_
+      and not re.search(r'pipeline|working-directory', gate_job_.group(0)) and 'python3 tools/run_gate.py' in gate_job_.group(0))
 readme = open(os.path.join(ROOT, 'README.md')).read(); contract = readme.split('## NOAA requests: the contract')[1].split('\n## ')[0]
 flat = ' '.join(contract.split())
 missing = [(h, ds) for h, ds, _ in ASK if f'{h} `{ds}`' not in flat]

@@ -52,11 +52,11 @@ jobs:
     timeout-minutes: 3
     outputs:
       go: ${{ steps.age.outputs.go }}
-      ref: ${{ steps.pick.outputs.ref }}
-      gate: ${{ steps.pick.outputs.gate }}
+      ref: ${{ steps.code.outputs.ref }}     # the commit the build and the gate both check out (empty only if this step didn't run)
+      gate: ${{ steps.code.outputs.gate }}   # run or skip: whether the "gate" job runs the test gate on it
     steps:
-      # Only to get tools/gated_commit.py (just that file: tools/ holds big fixtures). If this step or the pick below fails, ref and
-      # gate stay empty, and the build uses the commit that started the run and runs the gate.
+      # Only to get tools/gated_commit.py (just that file: tools/ holds big fixtures). If this step or the pick below fails, the
+      # "code" step below settles on the commit that started the run, with the gate.
       - uses: actions/checkout@v5
         continue-on-error: true
         with:
@@ -83,13 +83,32 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/gated_commit.py
+      # Dec 15, 2026: the test gate runs in its own job ("gate", 4 parts side by side) while the build makes the data, so the commit
+      # is settled here, once, for both. The rule is the build's old one: the picked commit (none: the one that started this run);
+      # if it can't be fetched, the one that started this run instead. The gate runs on a push, when the pick says run (anything
+      # but skip), or when the picked commit couldn't be fetched.
+      - id: code
+        if: steps.age.outputs.go == 'true'
+        env:
+          PICKED: ${{ steps.pick.outputs.ref }}
+          PICK_GATE: ${{ steps.pick.outputs.gate }}
+        run: |
+          ref="${PICKED:-$GITHUB_SHA}"; fetched=1
+          if [ "$ref" != "$GITHUB_SHA" ] && ! git fetch -q --no-tags --depth=1 origin "$ref"; then
+            echo "::warning::The picked commit $ref can't be fetched, so the commit that started this run is used (and the gate runs)"
+            ref="$GITHUB_SHA"; fetched=0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = push ] || [ "$PICK_GATE" != skip ] || [ "$fetched" = 0 ]; then gate=run; else gate=skip; fi
+          echo "Building $ref; the test gate: $gate"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"; echo "gate=$gate" >> "$GITHUB_OUTPUT"
   build:
     needs: fresh
     if: needs.fresh.outputs.go == 'true'
     runs-on: ubuntu-latest
-    # 60, not 30: a push run builds the data (up to about 17 minutes when NOAA is slow) and then runs the test gate (about 15
+    # 60, not 30: a push run builds the data (up to about 17 minutes when NOAA is slow) and then ran the test gate (about 15
     # minutes and growing). At 30 the Dec 12 push run for the hourly-data change was cut off inside the gate and never deployed.
-    # 90, not 60 (Kyle, Dec 15): five push runs on Dec 15 took 54 to 60 minutes, one with 20 seconds to spare.
+    # 90, not 60 (Kyle, Dec 15): five push runs on Dec 15 took 54 to 60 minutes, one with 20 seconds to spare. Since Dec 15 the
+    # gate runs beside the build (job "gate"), so the build has room to spare; the limit stays.
     timeout-minutes: 90
     # The switch for NASA's PACE water color (pipeline/pace.py, the spec's "NASA PACE water color: the data contract"): "0" is
     # off, and with it off the build is byte for byte what it was before PACE. "1" turns it on, only with Kyle's OK.
@@ -102,18 +121,26 @@ jobs:
     outputs:
       pages: ${{ steps.pages.outputs.on }}
       data: ${{ steps.manifest.outputs.data }}
+      sha: ${{ steps.built.outputs.sha }}   # the commit this build checked out: the deploy goes ahead only if the gate tested this one
+      # run or skip: the test gate's rule as the build saw it (before Dec 15 this was the gate step's own if:). The deploy needs a
+      # passed gate when it says run.
+      gate: ${{ (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip' || steps.code.outcome == 'failure') && 'run' || 'skip' }}
     steps:
-      # The commit the "fresh" job picked (empty: the commit that started this run).
+      # The commit the "fresh" job settled on (empty: the commit that started this run).
       - id: code
         uses: actions/checkout@v5
         continue-on-error: true
         with:
           ref: ${{ needs.fresh.outputs.ref || github.sha }}
-      - name: That commit can't be fetched, so the commit that started this run is used (and the gate runs)
+      # (The "fresh" job already fetched it once, so this is a passing glitch: build.outputs.sha then differs from the commit the gate
+      # tested, or the gate was skipped while this says it's needed, and the deploy job holds this run back; the next run tries again.)
+      - name: That commit can't be fetched, so the commit that started this run is built (and this run deploys only if the gate tested it)
         if: steps.code.outcome == 'failure'
         uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
+      - id: built
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -268,17 +295,6 @@ jobs:
           pip install --quiet playwright==1.63.0
           python3 -m playwright install --with-deps chromium > /dev/null || { sudo apt-get update -qq && python3 -m playwright install --with-deps chromium > /dev/null; }   # an apt mirror hiccup failed a data run on Dec 10, 2026: refresh the package lists and try once more
           python3 tools/smoke.py web
-      # v0.18.4: a code change (a push) must also pass the tests before it deploys. The data runs (timer, manual, kelp) build a commit
-      # whose push run passed them and skip them; they run them themselves when there isn't one (the "fresh" job's pick).
-      # They run on the minified build, as it deploys; locally: python3 tools/run_gate.py --minified
-      # Step 0 of the rebuild plan (Dec 2026): this is the test gate, tools/run_gate.py: every file in the gate list of
-      # tools/suites.json, on the pinned data in tools/fixtures/ (never this run's data), with the clock pinned and the network blocked.
-      - name: The test gate before a code deploy
-        if: github.event_name == 'push' || needs.fresh.outputs.gate != 'skip' || steps.code.outcome == 'failure'
-        run: |
-          sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
-          pip install --quiet pillow==11.3.0 cryptography==50.0.1 h5py==3.16.0   # for the tests that tests.yml ran alone before; h5py: test_pace.py reads a made-up PACE file
-          python3 tools/run_gate.py
       - name: Is GitHub Pages on?
         id: pages
         env:
@@ -302,10 +318,63 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: web
+  # v0.18.4: a code change (a push) must also pass the tests before it deploys. The data runs (timer, manual, kelp) build a commit
+  # whose push run passed them and skip them; they run them themselves when there isn't one (the "fresh" job's pick).
+  # Step 0 of the rebuild plan (Dec 2026): this is the test gate, tools/run_gate.py: every file in the gate list of
+  # tools/suites.json, on the pinned data in tools/fixtures/ (never this run's data), with the clock pinned and the network blocked.
+  # Dec 15, 2026: its own job, in 4 parts side by side (run_gate.py --shard I/4), started with the build rather than after it, so
+  # a push deploys in about 20 minutes instead of 55. It checks out the commit the "fresh" job settled on, the one the build
+  # checks out, and minifies it with the build's own commands, so it tests the code that goes live (locally:
+  # python3 tools/run_gate.py --minified). It asks no outside server for data (only pip, apt and npm for its tools).
+  gate:
+    needs: fresh
+    if: needs.fresh.outputs.go == 'true' && needs.fresh.outputs.gate != 'skip'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25   # each part is about 11 minutes of tests plus a few of setup
+    strategy:
+      fail-fast: false   # every part runs to the end, so one red run names every failing file
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: gate (part ${{ matrix.shard }} of 4)
+    outputs:
+      sha: ${{ steps.tested.outputs.sha }}   # the commit tested (the same in every part); the deploy checks it is the one built
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.fresh.outputs.ref || github.sha }}
+      - id: tested
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install (pinned versions, as the build has them)
+        run: pip install numpy==2.5.3 scipy==1.18.1 pandas==3.0.5 matplotlib==3.11.2
+      - name: Minify the app's code
+        run: |
+          for f in web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js web/sw.js web/home.js web/pages.js web/friends.js web/logpage.js web/boot.js; do [ -f "$f" ] || continue; node --check "$f" || { echo "::error::$f doesn't parse: nothing deploys until it's fixed"; exit 1; }; done   # v0.18.4: a broken file stops the deploy
+          rm -rf /tmp/min && mkdir -p /tmp/min && ok=1
+          if ! npx --yes esbuild@0.25.0 web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js --minify-whitespace --minify-syntax --outdir=/tmp/min --log-level=warning; then ok=0; fi
+          if [ "$ok" = 1 ] && ! npx --yes esbuild@0.25.0 web/app.css --minify --outfile=/tmp/min/app.css --log-level=warning; then ok=0; fi
+          if [ "$ok" = 1 ]; then for f in /tmp/min/*.js; do if ! node --check "$f"; then ok=0; fi; done; fi
+          if [ "$ok" = 1 ] && [ -s /tmp/min/app.js ] && [ -s /tmp/min/app.css ]; then
+            wc -c web/app.js web/app.css; cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css
+          else echo "::warning::Minifying didn't work this time: the code goes out as written"; fi
+      - name: The test gate before a code deploy
+        run: |
+          pip install --quiet playwright==1.63.0
+          python3 -m playwright install --with-deps chromium > /dev/null || { sudo apt-get update -qq && python3 -m playwright install --with-deps chromium > /dev/null; }   # an apt mirror hiccup failed a data run on Dec 10, 2026: refresh the package lists and try once more
+          sudo apt-get install -y -q faketime iproute2 iptables > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -q faketime iproute2 iptables > /dev/null; }   # the gate's pinned clock and blocked network
+          pip install --quiet pillow==11.3.0 cryptography==50.0.1 h5py==3.16.0   # for the tests that tests.yml ran alone before; h5py: test_pace.py reads a made-up PACE file
+          python3 tools/run_gate.py --shard ${{ matrix.shard }}/4
+  # Deploys only a build whose commit passed the gate in this run (every part, on that very commit), or a build the gate wasn't
+  # needed for (the gate job skipped and the build agrees it wasn't needed). A failed, cancelled or timed-out part: no deploy.
   deploy:
-    needs: build
+    needs: [build, gate]
     timeout-minutes: 15
-    if: needs.build.outputs.pages == 'true'
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.build.outputs.pages == 'true' &&
+      ((needs.gate.result == 'success' && needs.gate.outputs.sha == needs.build.outputs.sha) ||
+       (needs.gate.result == 'skipped' && needs.build.outputs.gate == 'skip'))
     runs-on: ubuntu-latest
     environment:
       name: github-pages

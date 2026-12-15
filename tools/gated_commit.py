@@ -24,7 +24,7 @@ SHA = re.compile(r'^[0-9a-f]{40}$')
 PENDING = ('queued', 'in_progress', 'waiting', 'pending', 'requested')
 BAD_ENDS = ('failure', 'timed_out', 'startup_failure', 'action_required')
 NOT_RUN = ('cancelled', 'skipped', 'neutral', 'stale')
-GATE_STEP = 'The test gate before a code deploy'   # the build job's step in daily.yml (tools/test_gated_commit.py checks the name)
+GATE_STEP = 'The test gate before a code deploy'   # the step in daily.yml's gate job, one per part (the build job's, before Dec 15, 2026; tools/test_gated_commit.py checks the name)
 # Data runs from before this rule never ran the gate, so a "success" from before this moment says nothing about the gate.
 RULE_SINCE = '2026-12-12T20:00:00Z'
 # Why a data run that passed on HEAD is proof that the gate passed on HEAD (case e): under this rule a data run that finds HEAD's
@@ -131,10 +131,13 @@ def fetch(api, repo, token, tries=2, wait=3.0):
 
 
 def gate_ran(api, repo, token, run, wait=3.0):
-    """True if that run's gate step finished with success (a run can end "success" with its build job skipped)."""
+    """True if that run ran the gate step and every copy of it finished with success (a run can end "success" with its build and
+    gate jobs skipped). Since Dec 15, 2026 the gate runs in 4 parts, one step each; older runs have one, in the build job."""
     data, err = get_json(f'{api.rstrip("/")}/repos/{repo}/actions/runs/{int(run["id"])}/jobs?per_page=100', token, 1, wait)
-    return not err and any(st.get('name') == GATE_STEP and st.get('conclusion') == 'success'
-                           for job in data['jobs'] for st in job.get('steps', []))
+    if err:
+        return False
+    found = [st.get('conclusion') for job in data['jobs'] for st in job.get('steps', []) if st.get('name') == GATE_STEP]
+    return bool(found) and all(c == 'success' for c in found)
 
 
 def decide(env):
