@@ -6,7 +6,8 @@
    token (both made on phones from random values, useless for decrypting); which member leads the group; whether it's a pair (a group that only ever holds two, for a friendship: only that, no names
    or words); the day each member's
    phone last checked the group (so a leader who's gone can be replaced); when each post was made and how big it is. Posts expire
-   after 30 days. Nothing here logs who connects; the only uses of an address are a daily, hashed
+   after 30 days. A member's push addresses go when their phone hasn't checked the group in 60 days, and a group with no posts,
+   chat, joins or check-ins for 180 days is deleted whole (it then answers as a group that never existed). Nothing here logs who connects; the only uses of an address are a daily, hashed
    counter that limits how many new groups one address can make, and a per-minute count of its refused requests, kept in memory
    under a hash (and in Cloudflare's rate limiter, when bound), never stored (failCount, below).
 
@@ -84,6 +85,9 @@ const PUSH_BATCH = 6, PUSH_CT_MAX = 3000, PUSH_STALE_MS = 6 * 3600e3, PUSH_TTL =
 const VAPID_SUB = 'https://kylenelson-git.github.io/socal-fish-charts/';   // who the push services can contact about these pushes
 const PAIR_DAYS = 14, ENDED_DAYS = 30;   // a pair (a group of two) nobody joined in this long is deleted; an ended pair's tombstone is kept this long
 const DAY = 864e5, LEAD_AWAY_DAYS = 14;   // a leader whose phone hasn't checked the group in this long can be replaced by a member
+// Dec 15 (owner's decision): a member whose phone hasn't checked the group in 60 days loses its push addresses (the member stays);
+// a group with no posts, chat, joins or member check-ins for 180 days is deleted whole, nothing kept
+const SUB_IDLE_DAYS = 60, GROUP_IDLE_DAYS = 180;
 const LIVE_MS = 20 * 60000, LIVE_EVERY_MS = 10000;   // a shared position is forgotten 20 minutes after it was sent; one per member per 10 s at most
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Delete-Token', 'Access-Control-Max-Age': '86400' };
@@ -361,7 +365,8 @@ export class Crew {
     return json({ error: 'not found' }, 404);
   }
   // v0.18.4: once a day, posts past 30 days go even when nobody posts again (they used to go only with the next post). It runs in
-  // the same line as requests, and keeps running only while the group has posts or chat; the next request starts it again.
+  // the same line as requests. Dec 15: it keeps running every day while the group exists (before, only while it had posts or chat),
+  // drops the push addresses of members unseen for 60 days, and deletes a group with nothing at all for 180 days (no alarm left).
   // v0.23: the alarm also sends notifications. A new message sets it to go off at once; each run sweeps, sends the next few
   // (outside the line, so the group keeps answering while the push services do), and goes again a second later while more wait.
   async alarm() {
@@ -371,6 +376,10 @@ export class Crew {
       if (meta.ended) { if (t - meta.ended >= ENDED_DAYS * DAY) await this.s.deleteAll(); else await this.s.setAlarm(meta.ended + ENDED_DAYS * DAY); return null; }   // a tombstone's own sweep
       if (this.lapsed(t, meta)) { await this.end(t); return null; }
       if (meta.max && (meta.mn || 0) < meta.max) await this.s.setAlarm(t + DAY);   // an unanswered pair looks again tomorrow, whether or not it has posts
+      const ms = [...(await this.s.list({ prefix: 'm:' })).values()], seen = m => m.seen || m.ts || 0;
+      const act = Math.max(meta.created || 0, meta.last || 0, meta.cl || 0, ...(meta.jt || []), ...ms.map(seen));   // the newest post, chat message, join or check-in
+      if (t - act >= GROUP_IDLE_DAYS * DAY) { await this.wipe(); await this.s.deleteAlarm(); return null; }   // 180 days of nothing: the whole group goes
+      for (const m of ms) if (t - seen(m) >= SUB_IDLE_DAYS * DAY) await this.dropSubs(m.mid);   // a phone gone quiet for 60 days: its push addresses go
       await this.trim(t, meta, true); await this.trimChat(t, meta, true); await this.s.put('meta', meta);
       return this.pushJob(t);
     });
@@ -381,7 +390,7 @@ export class Crew {
     await this.locked(async () => {
       const m2 = await this.s.get('meta'); if (!m2 || m2.ended) return;
       if ((await this.s.list({ prefix: 'q:', limit: 1 })).size) { await this.s.setAlarm(now() + 1000); return; }
-      if ((await this.s.list({ prefix: 'p:', limit: 1 })).size || (await this.s.list({ prefix: 'c:', limit: 1 })).size) await this.s.setAlarm(t + DAY);
+      await this.s.setAlarm(t + DAY);   // Dec 15: every day while the group is there (it used to stop with no posts or chat), so an idle group is still swept
     });
   }
   lapsed(t, meta) { return !!meta.max && (meta.mn || 0) < meta.max && t - meta.created >= PAIR_DAYS * DAY; }   // a pair still waiting for its second member
