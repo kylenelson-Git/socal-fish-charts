@@ -163,9 +163,10 @@ async def main():
         check("2_plans_bait_list_shows_mission_bays_report_from_yesterday_with_its_day", 'as of yesterday 7:30 PM' in (here or ''), here)
 
         # ---- 15a. the zone forecast's issue time (served 3:30 PM, 3 h 15 min after the clock)
+        await pg.evaluate("sfcT.tab('today'); 0")   # Today loads the zone forecast
         mf = await poll(pg, "(t => /issued/.test(t) ? t : '')((document.querySelector('#mfText') || {}).innerText || '')", 15000)
         check("15a_a_future_issue_time_from_the_ampm_slip_is_shown_12_hours_earlier", 'issued Fri, Dec 11, 3:30 AM' in (mf or ''), mf)
-        iss = await pg.evaluate("sfcT.lr ? [sfcT.lr.issued('2026-12-11T08:00:00-08:00'), sfcT.lr.issued('2026-12-11T15:30:00-08:00'), sfcT.lr.issued('2026-12-12T09:00:00-08:00'), sfcT.lr.issued('2026-12-11T12:40:00-08:00')] : null")
+        iss = await pg.evaluate("sfcT.lr && sfcT.lr.issued ? [sfcT.lr.issued('2026-12-11T08:00:00-08:00'), sfcT.lr.issued('2026-12-11T15:30:00-08:00'), sfcT.lr.issued('2026-12-12T09:00:00-08:00'), sfcT.lr.issued('2026-12-11T12:40:00-08:00')] : null")
         want = [datetime.datetime(2026, 12, 11, 16, 0, tzinfo=UTC), datetime.datetime(2026, 12, 11, 11, 30, tzinfo=UTC), datetime.datetime(2026, 12, 12, 17, 0, tzinfo=UTC), datetime.datetime(2026, 12, 11, 20, 40, tzinfo=UTC)]
         check("15a_past_times_and_far_future_times_are_shown_as_given_a_slip_is_moved", iss and [x == int(w.timestamp() * 1000) for x, w in zip(iss, want)] == [True] * 4, [iss, [int(w.timestamp() * 1000) for w in want]])
         check("no_page_errors_1", not errs, errs[:3]); await ctx.close()
