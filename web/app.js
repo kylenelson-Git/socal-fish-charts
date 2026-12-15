@@ -6283,7 +6283,7 @@ async function crewFetch(path, opt = {}) {
   return j;
 }
 const crewEnded = new Set();   // v0.30: pair ids the server said ended (410 "ended"), as opposed to a bare 401 or a fault
-const saveCrews = () => { keep('crews', crews.map(({ i, k, j, n, at, own, m, mid, lead, rn, gone, pr, fm, nr, kp, ls }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}), ...(lead ? { lead } : {}), ...(rn ? { rn: 1 } : {}), ...(gone ? { gone } : {}),
+const saveCrews = () => { keep('crews', crews.map(({ i, k, j, n, at, own, m, mid, lead, rn, gone, pr, fm, nr, kp, ls, ok }) => ({ i, k, n, at, own, ...(ok ? { ok } : {}), ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}), ...(lead ? { lead } : {}), ...(rn ? { rn: 1 } : {}), ...(gone ? { gone } : {}),
   ...(pr ? { pr: 1 } : {}), ...(fm ? { fm } : {}), ...(nr != null ? { nr } : {}), ...(kp ? { kp: 1 } : {}), ...(ls ? { ls } : {}) }))); setTimeout(() => pushBook(), 0); };   // pr, fm, nr, kp, ls: a friendship (v0.30; ls: when it first couldn't be reached)   // (v0.23: the notifications' copy of the keys follows)
 const crewMe = () => cleanStr(store.get('crewMe', ''), 30);
 const crewPosts = id => (store.get('crewPosts', {})[id] || []);
@@ -6345,6 +6345,7 @@ async function crewSync(c, full = false) {   // new posts (all of them when full
   for (let page = 0; page < 12; page++) {
     j = await crewFetch(`/v1/crews/${c.i}/posts?since=${since}`, { headers: { Authorization: 'Bearer ' + rt.tok } });
     if (c.gone || c.ls) { delete c.gone; delete c.ls; saveCrews(); renderCrews(); }   // the server knows this phone here after all
+    if (!c.ok || Date.now() - c.ok >= 864e5) { c.ok = Date.now(); saveCrews(); }   // Dec 15: when it last answered, to the day (crewIdle)
     if (c.pr) c.mx = j.max || 0;   // v0.30: a pair says max: 2 (a server from before pairs doesn't: friends.js then takes it back)
     for (const p of j.posts || []) {
       since = Math.max(since, +p.ts || 0);
@@ -6441,20 +6442,25 @@ function groupsIn(d) {   // from a backup file: the groups this phone isn't alre
   if (n) { saveCrews(); if (!crewMe() && cleanStr(d.me, 30)) store.set('crewMe', cleanStr(d.me, 30)); renderCrews(); drawCrew(); crewPoll(true); }
   return n;
 }
-const GONE_DAYS = 3;
+const GONE_DAYS = 3, IDLE_DAYS = 180;
+// Dec 15: the relay deletes a group with no activity for 6 months (it then answers as for a group that never existed). A phone that last
+// heard from the group that long ago (c.ok; before it was kept, the newest of joining and the posts and chat kept here) says so plainly
+const crewIdle = c => { const last = c.ok || Math.max(c.at || 0, ...crewPosts(c.i).map(p => +p.ts || 0), ...crewChat(c.i).map(m => +m.ts || 0));
+  return Date.now() - last >= IDLE_DAYS * 864e5; };
 function crewGone(c) {   // the server says this phone isn't in the group: removed by its leader, the link was replaced, or the server is wrong
   // v0.18.4: one such answer used to wipe the group and its key from the phone at once, so a server fault would have emptied every phone for good.
   // Now the group stays, marked, and is dropped only if the server still says so three days later. A good answer in between clears the mark.
   if (c.pr && friendsCall('gone', c)) return;   // v0.30: a friendship that ended (friends.js says so in its own words, and keeps the saved chat 14 days)
+  if (!c.gone && crewIdle(c)) { c.gone = Date.now(); saveCrews(); renderCrews(); toast(`“${c.n}” ended after 6 months without activity. It comes off this phone in ${GONE_DAYS} days.`, 8000); return; }
   if (!c.gone) { c.gone = Date.now(); saveCrews(); renderCrews();
     toast(`The server says this phone is no longer in “${c.n}”. It stays here for ${GONE_DAYS} days in case that’s a mistake. If you were removed, ask someone in it for the new invite link.`, 8000); return; }
   if (Date.now() - c.gone < GONE_DAYS * 864e5) return;
   crewLeave(c, true); if (crewView === c.i) { $('#crewCard').hidden = true; crewView = null; }
-  toast(`“${c.n}” was taken off this phone: the server hasn’t known this phone in it for ${GONE_DAYS} days.`, 6500);
+  toast(crewIdle(c) ? `“${c.n}” ended after 6 months without activity, so it’s off this phone now.` : `“${c.n}” was taken off this phone: the server hasn’t known this phone in it for ${GONE_DAYS} days.`, 6500);
 }
 // ----- the group card: join, a group's posts and members, a new group, telling the group -----
 const cwHead = t => `<div class="lf-head"><strong>${t}</strong><button class="x" type="button" data-cx aria-label="Close">×</button></div>`;
-const PRIV = 'Only phones with the group’s invite link can read it. Posts and chat messages are scrambled on the phone with a key that’s only in the link, so our server can’t read them (it sees when things are sent and how big they are). Anyone who ever had the link holds the key, including someone later removed. Posts are gone after 30 days, messages after 14. Whoever made the group leads it and can remove people.';
+const PRIV = 'Only phones with the group’s invite link can read it. Posts and chat messages are scrambled on the phone with a key that’s only in the link, so our server can’t read them (it sees when things are sent and how big they are). It also sees each phone’s notification address (which could link one phone across its groups), which member sent each post and chat message, who leads, the day each member last checked in, who is sharing their live location and when, and whether a group is just two friends. A group with no activity for 6 months is deleted. Anyone who ever had the link holds the key, including someone later removed. Posts are gone after 30 days, messages after 14. Whoever made the group leads it and can remove people.';
 function crewCard(html, wire, kind = '') {
   const el = $('#crewCard'); el.innerHTML = html; el.hidden = false; el.scrollTop = 0; el.dataset.kind = kind; el.onclick = null;   // kind: 'live' for the 📡 card, which refreshes itself; 'chat' (v0.23), whose taps it handles itself
   el.querySelectorAll('[data-cx]').forEach(b => b.onclick = () => { el.hidden = true; crewView = null; crewPending = null; });
@@ -6482,7 +6488,8 @@ async function crewJoinGo(j) {   // join a group from its link's { i, k, j, n } 
   const seen = store.get('crewSeen', {}); seen[j.i] = Date.now(); store.set('crewSeen', seen);
   const c = crews.find(x => x.i === j.i);
   try { await crewSync(c, true); toast(`You’re in “${c.n}”. Its posts show in Groups and on the map.`, 4500); crewOpen(c.i); }
-  catch (e) { if (e.status === 401) { crewLeave(c, true); toast('That invite link doesn’t work: the group isn’t on the server, or its leader replaced the link. Ask for a new one.', 6000); $('#crewCard').hidden = true; } else { toast('Joined. Can’t reach the group right now; you’ll be added when you’re back online.', 5000); crewOpen(c.i); } }
+  catch (e) { if (e.status === 401) { crewLeave(c, true); toast('That invite link doesn’t work: the group isn’t on the server, or its leader replaced the link. Ask for a new one.', 6000); $('#crewCard').hidden = true; } else if (e.status === 429) { toast('Lots of people joined this group just now. You’ll be added in a few minutes.', 6000); crewOpen(c.i); }   // Dec 15: the relay holds back a busy group's joins; the next check (crewPoll, crewReady) joins
+    else { toast('Joined. Can’t reach the group right now; you’ll be added when you’re back online.', 5000); crewOpen(c.i); } }
   renderCrews(); drawCrew();
 }
 function crewAsk(c) { if (crews.some(x => x.i === c.i)) { toast(`You’re already in “${c.n}”.`); crewOpen(c.i); } else crewJoinCard(c); }

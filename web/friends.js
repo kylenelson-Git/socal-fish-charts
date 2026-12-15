@@ -25,7 +25,7 @@ window.sfcFriendsStart = A => {
   const NOSIG = 'Adding a friend needs a signal. Try again when you have one.', NOTREADY = 'Friends isn’t ready yet. Try again in a few minutes.';
   const SLOW = 'Couldn’t reach the server. Try again in a moment.';   // the health check got no answer within 8 s (a weak signal)
   const USED = 'This friend link was already used. Ask for a new one.', EXPIRED = 'This friend link expired. Ask for a new one.';
-  const PRIV = 'Only your two phones can read it: everything is scrambled on the phone with a key that’s only in the friend link, so our server can’t read it (it sees when things are sent and how big they are). Spots and hot bites go after 30 days, messages after 14.';
+  const PRIV = 'Only your two phones can read it: everything is scrambled on the phone with a key that’s only in the friend link, so our server can’t read it (it sees when things are sent and how big they are). It also sees each phone’s notification address (which could link one phone across its groups), which of you sent each message, the day each phone last checked in, who is sharing their live location and when, and that the two of you are friends. Spots and hot bites go after 30 days, messages after 14, and a friendship with no activity for 6 months is deleted.';
   const sec = $('#friendSec'), list = $('#friendList'), add = $('#friendAdd');
   if (!sec || !list || !add) return null;
   sec.hidden = false;

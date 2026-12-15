@@ -322,7 +322,7 @@ async def main():
         kept = [c for c in (await ev(pg, CREWS_NOW) or []) if c.get("i") == G4]
         check("a_join_held_back_keeps_the_group_to_join_later", len(kept) == 1 and not kept[0].get("mid") and not kept[0].get("gone"), kept)
         check("a_join_held_back_no_page_errors", not errs, errs)
-        await ctx.close()
+        await pg.unroute_all(behavior="ignoreErrors"); await ctx.close()
         # a group the relay deleted after 6 months with nothing (it answers 401, as for a group that never existed)
         D = 86400000
         for tag, at, ok, want, never in (("idle", MS - 200 * D, None, "ended after 6 months without activity", "no longer in"),
@@ -335,7 +335,7 @@ async def main():
             t = await ev(pg, TOAST) or ""
             check(f"{tag}: a_deleted_group_is_told_plainly" if tag != "recent" else "recent: a_group_seen_lately_still_says_no_longer_in", want in t and never not in t, t)
             check(f"{tag}: no_page_errors", not errs, errs)
-            await ctx.close()
+            await pg.unroute_all(behavior="ignoreErrors"); await ctx.close()
 
         # ---- looks, small screen and large text
         for name, look in LOOKS.items():
