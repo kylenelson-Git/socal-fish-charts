@@ -46,7 +46,8 @@ Web changes ship as VERSION 0.36.25 / shell v139 in one final separate commit (t
 - Aqua pairs with a measured slope under 0.3: kept with measured False and the default fit (unit), and end to end it appears
   in rep["viirs"]["solo"] and rep["viirs"]["match"];
 - a source whose default is also unusual is dropped;
-- a source biased 4x after the default fit is dropped;
+- a source biased 4x after the default fit is dropped (unit check; the end-to-end run of it was cut to keep the file inside
+  its 900 s gate limit: each big_chl run takes ~5 min on a laptop);
 - a fine measured fit is unchanged (same numbers, measured True), and too few spots still give the default;
 - the estimated-calibration label: app.json's chl.est and the app's words (pipeline side here; the app check in the same file).
 
