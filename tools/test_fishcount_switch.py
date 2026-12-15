@@ -111,6 +111,12 @@ asked, body, log, code = run('1', young)
 check('on again: a paused copy built minutes ago is not reused by the 2-hour pace; the sites are read', len(site(asked)) > 0 and body is not None and 'paused' not in body, (asked, log))
 asked, body, log, code = run('1', {k: v for k, v in young.items() if k != 'paused'})
 check('on: an unpaused copy built minutes ago is still reused (the pace is unchanged)', site(asked) == [] and body is not None and 'reusing' in log, (asked, log))
+_build = landings.build
+def _boom(old): raise RuntimeError('test: build failed')
+landings.build = _boom
+try: asked, body, log, code = run('1', young)
+finally: landings.build = _build
+check('on again, build fails: the kept copy drops paused (the app must not keep saying the counts are paused; check.py keeps its age checks)', body is not None and 'paused' not in body and body.get('trips') == young['trips'], (body and list(body), log))
 
 # ---- the one switch, in daily.yml, on
 yml = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml'), encoding='utf-8').read()
