@@ -27,7 +27,7 @@ GRIDS = [  # name, ERDDAP dataset, NDBC dataset, hours, lat range, lon range
 # v0.36: "uphill" (up the coast toward Point Conception) and "downhill" follow the mainland coast directly inshore of each cell: coastdir.py
 import coastdir  # noqa: E402
 OUT = "../web/data/currents.json"
-UA = {"User-Agent": "SoCalFishCharts/0.6 (github.com/kylenelson-Git/socal-fish-charts)"}
+UA = {"User-Agent": polite.UA}   # Dec 15, 2026: our user agent with support@saltwaterdashboard.com, whatever the host (polite.py)
 LABEL = {"coastwatch.pfeg.noaa.gov": "NOAA CoastWatch ERDDAP", "upwell.pfeg.noaa.gov": "NOAA CoastWatch ERDDAP", "dods.ndbc.noaa.gov": "NOAA NDBC THREDDS"}
 DEAD_FILE = os.environ.get("SFC_DEAD_FILE", "/tmp/sfc-dead-hosts.txt")   # shared with now.py, which runs next
 dead = {h for h in os.environ.get("SFC_SKIP", "").split(",") if h}   # hosts that failed this run: never retried, never waited on

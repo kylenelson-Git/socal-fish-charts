@@ -70,7 +70,7 @@ old_hits = [(f, m.group(0)) for f in scripts if f not in NOT_PROVIDERS for m in 
 old_hits += [(t, m.group(0)) for t in tools_run + ['tools/spot_tops.py'] for m in OLD.finditer(open(os.path.join(ROOT, t), encoding='utf-8').read())]
 check('1a. no old user agent string in pipeline/ (except the non-provider scripts) or the tools a workflow runs', not old_hits, old_hits)
 lit = [(f, m.group(0)) for f in scripts if f not in NOT_PROVIDERS and f != 'polite.py'
-       for m in re.finditer(r'''["']User-Agent["']\s*:\s*["'][^"']+["']|-A["']?\s*,\s*["'][^"']+["']|^UA\s*=\s*["'{]''',
+       for m in re.finditer(r'''["']User-Agent["']\s*:\s*["'][^"']+["']|-A["']?\s*,\s*["'][^"']+["']|^UA\s*=\s*["']''',
                             open(os.path.join(PIPE, f), encoding='utf-8').read(), re.M)]
 check('1b. no pipeline script hard-codes an agent of its own: each uses polite.UA', not lit, lit)
 remote_nc = [(f, l.strip()[:120]) for f in scripts if f != 'copernicus.py' for l in open(os.path.join(PIPE, f), encoding='utf-8')
@@ -191,14 +191,14 @@ if F:
     reset(); CURL_ANSWER[0] = lambda args: (22, 'curl: (22) The requested URL returned error: 403')
     ok, calls = run_get(mur)
     dead = open(F.DEAD_FILE).read().split() if os.path.exists(F.DEAD_FILE) else []
-    check('3b. 403 twice: coastwatch.pfeg asked twice (never a burst: one 20 s pause), then marked dead for the build',
-          not ok and len(pfeg(calls)) == 2 and waits.count(R403) == 1 and 'coastwatch.pfeg.noaa.gov' in dead, (len(pfeg(calls)), waits, dead))
-    ok2, calls2 = run_get(aq)
+    check('3b. 403 twice: coastwatch.pfeg asked twice (never a burst: one 20 s pause per host; upwell, the second server, its own), then marked dead',
+          not ok and len(pfeg(calls)) == 2 and waits == [R403, R403] and 'coastwatch.pfeg.noaa.gov' in dead, (len(pfeg(calls)), waits, dead))
+    n_wait = len(waits); ok2, calls2 = run_get(aq)
     check('3c. ... the next feed (Aqua) skips coastwatch.pfeg with no request and no wait (one retry per host per build)',
-          not pfeg(calls2) and waits.count(R403) == 1, (len(pfeg(calls2)), waits))
+          not pfeg(calls2) and len(waits) == n_wait, (len(pfeg(calls2)), waits))
     reset(); CURL_ANSWER[0] = lambda args: (22, 'curl: (22) The requested URL returned error: 400')
     ok, calls = run_get(mur)
-    check('3d. no retry and no wait on a 400 (a bad query, not a refusal)', len(pfeg(calls)) == len([u for u in F.grid_urls(*mur[1:]) if 'pfeg' in u])
+    check('3d. no retry and no wait on a 400 (a bad query, not a refusal)', len(pfeg(calls)) == len([u for u in F.grid_urls(*mur[1:]) if urllib.parse.urlsplit(u).hostname == 'coastwatch.pfeg.noaa.gov'])
           and R403 not in waits, (len(pfeg(calls)), waits))
     reset(); CURL_ANSWER[0] = lambda args: (22, 'curl: (22) The requested URL returned error: 403'); F_BUDGET = F.BUDGET
     real_now = F.dt.datetime
