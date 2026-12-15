@@ -99,8 +99,28 @@ window.sfcHomeStart = A => {
       theme(s === 'home' || page);
       if (s === 'home') { homeShown(); if (from) $('#home .hname').focus({ preventScroll: true }); }   // a screen reader starts at the top of Home
       else if (from === 'home' && !page) brand.focus({ preventScroll: true });
+      band();
     } finally { routing = false; }
   });
+  // The root's color, set inline (owner's tracker, Dec 12; plans/status/ios-root-band.md): an iPhone Home Screen app paints the strip it
+  // leaves under the page (iosGap in app.js) from the root's own color and never sees home.css's html:has() rules, so the same answer
+  // is put on <html> itself, from the look's own tokens. The :has() rules stay as the fallback; uninstall() clears it.
+  const de = document.documentElement, up = id => { const el = document.getElementById(id); return !!el && !el.hidden; };
+  function band() {
+    if (dead) return;
+    const b = document.body, sd = de.dataset.sd, sheetUp = sheetEl.dataset.state !== 'closed', t = sd   // (t: which token, in home.css's order)
+      ? (b.classList.contains('hbarup') && up('hbar') ? '--pg-bar' : sd === 'nv' ? '--pg-page'
+        : sheetUp && !['home', 'ports', 'hpage', 'hlog'].some(up) ? '--panel' : '--pg-page')
+      : up('home') || up('ports') ? '--hbg' : up('hpage') || up('hlog') ? '--pg-page'
+        : (b.dataset.sec === 'map' || b.dataset.sec === 'settings') && !sheetUp ? '--navy' : '--panel';
+    const c = getComputedStyle(de).getPropertyValue(t).trim();
+    de.style.backgroundColor = c;   // ('' if a token is missing: the style sheet's color)
+  }
+  // a look change (data-sd, the classes on <html>), the panel up or down, the bar, a page or Home showing: whatever changes it, it follows
+  const bandMo = new MutationObserver(guard(recs => { if (recs.some(r => r.target === de || r.target === document.body || r.target.parentElement === document.body)) band(); }));
+  bandMo.observe(de, { attributes: true, attributeFilter: ['data-sd', 'class'] });
+  bandMo.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-sec', 'hidden', 'data-state'], subtree: true });
+  undo.push(() => { bandMo.disconnect(); de.style.backgroundColor = ''; });
   // While Home is up, the map and everything else under it is out of reach of the keyboard and screen readers (notes, the
   // what's-new card and the night-red tint stay: they show over Home). Only while Home really shows: never anything out of reach otherwise.
   const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed', 'hbar', 'hpage']);   // (hbar: the bottom bar, on Home too; hpage: a section's page, never up with Home)
