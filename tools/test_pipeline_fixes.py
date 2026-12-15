@@ -211,8 +211,8 @@ g = CU.grid("t", frame(gap6, drop_rows=range(7, 13)))
 check("6 day: ... and the same when those hours are missing from the data altogether", g["cellsDay"] == 16, (g["cellsDay"], g["dayHours"]))
 
 # ---------- 6 (app). how many hours "now" is, in the app's words ----------
-cw = re.search(r"^const curHoursTxt = .*$", app, re.M)
-check("6 app: has curHoursTxt() for the radar's now window", cw is not None)
+cw = None if MINI else re.search(r"^const curHoursTxt = .*$", app, re.M)
+if not MINI: check("6 app: has curHoursTxt() for the radar's now window", cw is not None)
 if cw and node:
     js = ("const curGrid = c => c && c.g;\n" + cw.group(0) + "\nconsole.log(JSON.stringify([1, 2, 3, undefined, 0, 7].map(h => { const c = { g: h === undefined ? {} : { nowHours: h } };"
           " return [curHoursTxt(c), curHoursTxt(c, true)]; }).concat([[curHoursTxt(null), curHoursTxt(null, true)]])))")
@@ -223,7 +223,7 @@ if cw and node:
     check("6 app: nowHours 1/2/3 -> 'last hour' / 'last 2 hours' / 'last 3 hours' (short: last hour / last 2 h / last 3 h)",
           r[:3] == [["last hour", "last hour"], ["last 2 hours", "last 2 h"], ["last 3 hours", "last 3 h"]], r)
     check("6 app: no nowHours (an older currents.json), or a value out of range -> 'last 3 hours', as before", all(x == ["last 3 hours", "last 3 h"] for x in r[3:]), r[3:])
-check("6 app: the harbor current line and the tap readout use curHoursTxt, not a fixed 'last 3 hours'",
+if not MINI: check("6 app: the harbor current line and the tap readout use curHoursTxt, not a fixed 'last 3 hours'",
       "last 3 hours, to ${" not in app and "HF radar, last 3 h to" not in app and "${esc(curHoursTxt(c0))}, to ${" in app and "HF radar, ${esc(curHoursTxt(n0, true))} to" in app)
 
 # ---------- 9. b_text: the words match the statistic ----------
