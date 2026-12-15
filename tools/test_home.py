@@ -57,7 +57,7 @@ STATE = """(() => ({ sec: document.body.dataset.sec, home: !document.querySelect
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(state=None, ver=None, alerts=NONE, path="index.html", vp=(390, 844), patch=None, extra=None, tides=None, aborts=(), ready=True, data=None, wait=900):
+        async def page(state=None, ver=None, alerts=NONE, path="index.html", vp=(390, 844), patch=None, extra=None, tides=None, aborts=(), ready=True, data=None, wait=900, edits=None):
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True)
             init = "try { localStorage.setItem('sfc.test', '1');" + (f"localStorage.setItem('sfc.state', {json.dumps(json.dumps(state))});" if state else "") \
                 + (f"localStorage.setItem('sfc.ver', {json.dumps(json.dumps(ver))});" if ver else "") + (extra or "") + " } catch (e) {}"
@@ -75,6 +75,13 @@ async def main():
                     resp = await route.fetch(); body = json.loads(await resp.text()); data(body)
                     await route.fulfill(response=resp, body=json.dumps(body))
                 await pg.route("**/data/app.json", changed)
+            for glob, fn in (edits or {}).items():   # (fixes-data) another data file as served, with a change: { "**/data/currents.json": fn(body) }
+                def edit_with(fn):   # (fn bound here: Playwright passes a handler's second argument the request)
+                    async def edited(route):
+                        resp = await route.fetch(); body = json.loads(await resp.text()); fn(body)
+                        await route.fulfill(response=resp, body=json.dumps(body))
+                    return edited
+                await pg.route(glob, edit_with(fn))
             patch = [PAGES_OFF] + FRIENDS_OFF + list(patch or [])   # (v0.31.0: see PAGES_OFF; v0.32: FRIENDS_OFF)
             if patch:   # the switches: app.js as served, with one value changed. The deploy's gate runs on the minified build
                 # (true is !0 there, with no spaces), so each switch is found by a pattern that reads both, never by exact text.
@@ -353,6 +360,11 @@ async def main():
             ln = await p2.evaluate("""[...document.querySelectorAll('#tiles [data-go="plan"] .htsub .hl')].map(e => { const r = e.getBoundingClientRect(), t = e.closest('[data-go="plan"]').getBoundingClientRect(), sb = e.closest('.htsub'), sr = sb.getBoundingClientRect(), clip = getComputedStyle(sb).overflowY !== 'visible' ? sr.bottom : Infinity;
               return { text: e.textContent, cut: e.scrollWidth > e.clientWidth + 1 || r.bottom > Math.min(t.bottom, clip) + 1, w: e.clientWidth, bottom: Math.round(r.bottom), tile: Math.round(t.bottom), box: clip === Infinity ? null : Math.round(clip) }; })""")
             check(f"at_320_px_{look['screen']}_the_plan_tiles_tide_and_wind_show_whole", any("Sat 3:02 AM High 4.2 ft" == l["text"] for l in ln) and ln and not any(l["cut"] for l in ln), ln)
+            # Dec 14 (seen in this shot): the Map card's wind, waves, water and current fit the card at 320 px, never cut
+            mc = await p2.evaluate("""(() => { const card = document.querySelector('.hcells').closest('[data-go], .hcard, section, article') || document.querySelector('.hcells').parentElement, cr = card.getBoundingClientRect();
+              return [...document.querySelectorAll('.hcells .hcell')].map(c => { const v = c.querySelector('.hval'), r = (v || c).getBoundingClientRect();
+                return { text: v ? v.textContent : '', cut: !!v && (v.scrollWidth > v.clientWidth + 1 || r.right > cr.right + 1 || r.left < cr.left - 1), right: Math.round(r.right), card: Math.round(cr.right) }; }); })()""")
+            check(f"at_320_px_{look['screen']}_the_map_cards_values_fit_the_card", mc and not any(c["cut"] for c in mc), mc)
             await p2.screenshot(path=f"{OUT}/plan-tile-320-{look['screen']}.png"); await c2.close()
         await pg.screenshot(path=f"{OUT}/home-smart-tiles.png")
         await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(800)
@@ -624,10 +636,29 @@ async def main():
             await ctx.close()
         check("nothing_on_the_picture_covers_the_harbors_dot_at_any_of_the_13_harbors", not bad and warned >= 20, {"bad": bad, "warned": warned})
 
+        # Dec 14 sweep (every page at 320 px and large text): Home's harbor button cut "Mission Bay" with large text at 375 px; every harbor's
+        # name shows whole (two lines if it must) at 320 px, and at 320 and 375 px with large text
+        BIGTXT = "document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = 'html{font-size:125%} body{font-size:125%}'; document.head.appendChild(s); });"
+        for vp, big in (((320, 568), False), ((320, 568), True), ((375, 667), True)):
+            ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", vp=vp, extra=BIGTXT if big else None)
+            cutn = await pg.evaluate("""(async () => { const sel = document.querySelector('#port'), out = [];
+              for (const o of [...sel.options]) { sel.value = o.value; sel.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 250));
+                const n = document.querySelector('#portBtn .hpn'), r = n.getBoundingClientRect();
+                const bt = document.querySelector('#portBtn').getBoundingClientRect(); if (n.scrollWidth > n.clientWidth + 1 || r.top < bt.top + 2 || r.bottom > bt.bottom - 2 || r.right > bt.right - 2 || r.right > innerWidth + 1) out.push([o.textContent, Math.round(r.top - bt.top), Math.round(bt.bottom - r.bottom), Math.round(bt.right - r.right)]); }
+              return out; })()""")
+            check(f"every_harbors_name_shows_whole_on_homes_button_at_{vp[0]}{'_with_large_text' if big else ''}", not cutn, cutn)
+            await ctx.close()
         # temperatures from yesterday aren't old; the satellite stand-in for the water says its day too
-        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", data=lambda d: d["stats"].update(fromSharp="2026-12-10"))
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", data=lambda d: (d["stats"].update(fromSharp="2026-12-10"), d.update(heads=[])))
         a = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return [c.innerText.trim(), c.classList.contains('old'), document.querySelector('#stamp').textContent]; })()")
         check("yesterdays_temps_are_not_old", a[0] == "TEMPS DEC 10" and not a[1] and a[2].startswith("Temps Dec 10 ·"), a)
+        await ctx.close()
+        # Dec 12 small bug (tracker, mapchrome/code-checks b): yesterday's temps, but the sharp temperature feed fell back to its last good copy
+        # (a build note in D.heads): Home's chip turns orange like the map's warning, so the two screens never disagree
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", data=lambda d: d["stats"].update(fromSharp="2026-12-10"))
+        a = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return { old: c.classList.contains('old') }; })()")
+        a["heads"] = await pg.evaluate("(() => { const b = document.querySelector('#headsBox'); return b && !b.hidden ? 'warn ' + b.textContent.slice(0, 60) : ''; })()")   # the list the map's warning reads (headsList)
+        check("a_temperature_feed_fallback_makes_homes_chip_orange_like_the_maps_warning", a["old"] and "warn" in a["heads"], a)
         await ctx.close()
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", aborts=["**/data/now.json"])
         w = await pg.evaluate("(() => { const c = [...document.querySelectorAll('#line .hcell')].find(x => x.querySelector('.hlab').textContent === 'Water'); const s = c.querySelector('.hsub'); return [s.textContent, s.classList.contains('old')]; })()")
@@ -687,12 +718,79 @@ async def main():
         check("the_root_is_homes_color_on_home_the_styles_page_color_on_the_map_never_navy_and_the_panels_color_with_a_panel_up",
               r0[0] == r0[3] == DAY["--hbg"] and r1[0] == DAY["--hbg"] and r1[1] == "rgb(17, 29, 34)" and r1b[0] == r1b[2] and r2[0] == r2[2] == "rgb(250, 246, 238)"
               and r3[0] == "rgb(14, 21, 25)" and r3[1] == "rgb(14, 21, 25)", {"home": r0, "map": r1, "layers": r1b, "plan": r2, "night map": r3})
+        # Dec 14 (plans/status/ios-root-band.md): the iPhone paints that strip from the root's own color, not the :has() rules, so home.js
+        # also sets it inline on <html>: Home's (the bar's) color on Home, the map's on the map, in Day and in Night, following each switch
+        INL = "[document.documentElement.style.backgroundColor, getComputedStyle(document.documentElement).backgroundColor]"
+        await pg.click('#brandHome'); await pg.wait_for_timeout(400); i0 = await pg.evaluate(INL)
+        await pg.click('#mapTile'); await pg.wait_for_timeout(400); i1 = await pg.evaluate(INL)
+        await pg.evaluate("sfcT.S.screen = 'day'; sfcT.screenApply()"); await pg.wait_for_timeout(300); i2 = await pg.evaluate(INL)
+        await pg.click('#btnLayers'); await pg.wait_for_timeout(400); i3 = await pg.evaluate(INL); await pg.click('#btnLayers'); await pg.wait_for_timeout(300)
+        await pg.click('#brandHome'); await pg.wait_for_timeout(400); i4 = await pg.evaluate(INL)
+        bar = await pg.evaluate("(b => b && !b.hidden ? getComputedStyle(b).backgroundColor : null)(document.querySelector('#hbar'))")
+        check("the_root_color_is_set_inline_too_homes_on_home_the_maps_on_the_map_in_night_and_day_and_it_follows_each_switch",
+              all(i[0] and i[0] == i[1] for i in (i0, i1, i2, i3, i4)) and i1[0] == "rgb(14, 21, 25)" and i2[0] == "rgb(250, 246, 238)"
+              and (i3[0] != i2[0] or i3[1] == i2[1]) and i4[0] == i2[0] and (bar is None or bar in ("rgba(0, 0, 0, 0)", i4[0])),
+              {"night home": i0, "night map": i1, "day map": i2, "day layers": i3, "day home": i4, "bar": bar})
         await ctx.close()
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}); pg = await ctx.new_page()
         await pg.route('**/*', lambda r: r.abort() if r.request.url.endswith('.js') or not r.request.url.startswith(BASE) else r.continue_())
         await pg.goto(BASE + "index.html", wait_until="load"); await pg.wait_for_timeout(300)
         r = await pg.evaluate("[!document.querySelector('#home').hidden, getComputedStyle(document.documentElement).backgroundColor]")
         check("homes_black_root_needs_no_script_its_there_from_the_first_paint", r == [True, "rgb(10, 11, 12)"], r)
+        await ctx.close()
+
+        # ---- fixes-data (Dec 14; plans/status/fixes-data.md): Home says how old each reading is, and words match the numbers shown
+        CELL = """(lab => { const c = [...document.querySelectorAll('#line .hcell')].find(x => x.querySelector('.hlab').textContent === lab); if (!c) return null; const s = c.querySelector('.hsub');
+          return [c.querySelector('.hval').textContent, s.textContent, s.classList.contains('old')]; })"""
+        def cur_end(hours, grids=None):   # every surface grid's newest radar hour (or only the named grids') set so many hours before the pinned clock
+            t = (FIX - datetime.timedelta(hours=hours)).strftime('%Y-%m-%dT%H:00Z')
+            def fn(body):
+                for g in body['grids']:
+                    if grids is None or g.get('name') in grids: g['nowEnd'] = t
+            return fn
+        # 1. the Current cell: the radar posts a few hours late and the file is rebuilt every hour, so 3 hours is its normal age; past 6 hours
+        #    the cell says how old it is, in the old style (like the wind and waves past 1.5 hours)
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", edits={"**/data/currents.json": cur_end(9)})
+        c9 = await pg.evaluate(CELL, "Current"); line9 = await pg.evaluate("document.querySelector('#line').getAttribute('aria-label')")
+        check("fixes_data_1_a_current_reading_9_hours_old_shows_its_age_in_the_old_style", c9 is not None and c9[1] == "9 h old" and c9[2] and "9 h old" in (line9 or ""), {"cell": c9, "line": line9})
+        await ctx.close()
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", edits={"**/data/currents.json": cur_end(3)})
+        c3 = await pg.evaluate(CELL, "Current")
+        check("fixes_data_1_a_current_reading_3_hours_old_is_the_radars_usual_lag_and_not_marked_old", c3 is not None and c3[0] != "—" and not c3[2] and "old" not in c3[1], c3)
+        await ctx.close()
+        # 2. the "as of" of a current reading is the time of the grid it came from: Marina del Rey is past the 2 km grid, so the 6 km grid's hour
+        ctx, pg, errs = await page(state={"port": 7}, ver="0.28.0", edits={"**/data/currents.json": cur_end(8, ("6 km",))}, wait=1500)   # 12:00 UTC: 4:00 AM in California; the 2 km grid stays at 9:00 AM
+        cn = await pg.evaluate("(document.querySelector('#curNow') || {}).textContent || ''")
+        check("fixes_data_2_the_current_off_marina_del_rey_is_as_of_the_6_km_grids_hour", bool(re.search(r"to 4:00\s?AM \(8 h ago\)", cn)) and "9:00" not in cn, cn)
+        await ctx.close()
+        # 3. Refresh claims only what it reached: the warnings and the Weather Service forecast don't load here; a build from another day names the day
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", aborts=["https://api.weather.gov/**"], data=lambda body: body.update(built="2026-12-10T19:37Z"))
+        await pg.evaluate("document.querySelector('[data-refresh]').click()")
+        for _ in range(40):   # (a plain poll: frame-based waiting can stall under the pinned clock)
+            if "update" in await pg.evaluate("document.querySelector('#toast').textContent"): break
+            await pg.wait_for_timeout(1000)
+        tt = await pg.evaluate("document.querySelector('#toast').textContent")
+        check("fixes_data_3_refresh_never_says_it_checked_warnings_or_forecasts_that_failed", "update" in tt and not re.search(r"(?i)warnings[^.]*checked just now", tt) and not re.search(r"(?i)forecasts?[^.]*checked just now", tt)
+              and re.search(r"(?i)couldn’t check[^.]*warnings", tt), tt)
+        check("fixes_data_3_refresh_names_the_day_of_a_build_from_another_day", "Thu 11:37" in tt, tt)
+        await ctx.close()
+        # 6. Ensenada's forecast is the wind map's copy: its age is the wind map's, so a map built 20 hours ago gives no next-morning line on the Plan tile
+        ctx, pg, errs = await page(state={"port": 12}, ver="0.28.0", wait=2500)
+        mx_fresh = await pg.evaluate(TILE + "('plan')")
+        check("fixes_data_6_control_a_fresh_wind_map_gives_ensenada_its_next_morning_line", "AM:" in mx_fresh["sub"], mx_fresh)
+        await ctx.close()
+        ctx, pg, errs = await page(state={"port": 12}, ver="0.28.0", wait=2500, edits={"**/data/wind.json": lambda body: body.update(built=(FIX - datetime.timedelta(hours=20)).strftime('%Y-%m-%dT%H:%M:%S+00:00'))})
+        mx_old = await pg.evaluate(TILE + "('plan')")
+        saved = await pg.evaluate("(() => { const k = sfcT.home.fcKey(), f = k ? JSON.parse(localStorage.getItem('sfc.' + k) || 'null') : null; return f ? [f.at, f.made] : null; })()")
+        check("fixes_data_6_a_wind_map_20_hours_old_is_not_a_fresh_forecast_for_ensenada", "AM:" not in mx_old["sub"] and saved and saved[0] <= MS - 19 * 3600000, {"tile": mx_old, "saved": saved})
+        await ctx.close()
+        # 11. the wind word goes with the number shown: 14.6 kn shows as 15 KN, and 15 is Fresh, not Moderate
+        def wind146(body):
+            for s in body['stations']:
+                if s.get('windKn') is not None: s['windKn'] = 14.6
+        ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", edits={"**/data/now.json": wind146})
+        w146 = await pg.evaluate(CELL, "Wind"); l146 = await pg.evaluate("document.querySelector('#line').getAttribute('aria-label')")
+        check("fixes_data_11_wind_of_14_6_kn_shows_15_kn_and_is_called_fresh", w146 is not None and w146[0].endswith("15 KN") and w146[1] == "Fresh" and "fresh" in (l146 or "").lower() and "moderate" not in (l146 or "").lower(), {"cell": w146, "line": l146})
         await ctx.close()
 
         # ---- 13. Home is the first thing painted (it's in the page itself), and it never traps the app behind it

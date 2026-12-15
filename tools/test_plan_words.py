@@ -42,10 +42,17 @@ SHARE = "window.__shared = null; navigator.share = async d => { window.__shared 
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(now=FIX, alerts=None, vp=(390, 844), screen=None):
+        async def page(now=FIX, alerts=None, vp=(390, 844), screen=None, edits=None):
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); pg.errs = []; pg.ctx = ctx
             pg.on("pageerror", lambda e: pg.errs.append(str(e)[:200])); await pg.clock.set_fixed_time(now)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            for glob, fn in (edits or {}).items():   # (fixes-data) a data file as served, with a change: { "**/data/wind.json": fn(body) }
+                def edit_with(fn):   # (fn bound here: Playwright passes a handler's second argument the request)
+                    async def edited(route):
+                        resp = await route.fetch(); body = json.loads(await resp.text()); fn(body)
+                        await route.fulfill(response=resp, body=json.dumps(body))
+                    return edited
+                await pg.route(glob, edit_with(fn))
             await pg.route("**/data/kelp.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'v': 1, 'z': 14, 'tiles': []})))
             if alerts: await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps(alerts)))
             await pg.add_init_script("localStorage.setItem('sfc.test', '1');" + SHARE)
@@ -198,6 +205,52 @@ async def main():
         R = await plan(pg, 'Mission Bay', fc={'kn': 6, 'wave': 0.6, 'hours': 20}, day='2026-12-14')
         if R: check("a_day_past_the_forecast_says_so_without_banned_words", not banned(R['out']), banned(R['out']))
         await pg.evaluate("localStorage.removeItem('sfc.' + sfcT.plan.fcKey())")
+        # ---- fixes-data (Dec 14; plans/status/fixes-data.md): the plan says how old its readings are, and its flags go by the numbers it prints
+        PIN = {'t': 66, 'chl': 0.5, 'cur': {'u': .1, 'v': .1}}
+        old_built = lambda h: (lambda body: body.update(built=(FIX - datetime.timedelta(hours=h)).strftime('%Y-%m-%dT%H:%M:%S+00:00')))
+        def cur_end(hours):   # every surface grid's newest radar hour set so many hours before the pinned clock
+            t = (FIX - datetime.timedelta(hours=hours)).strftime('%Y-%m-%dT%H:00Z')
+            def fn(body):
+                for g in body['grids']: g['nowEnd'] = t
+            return fn
+        # 13. a plan for today covers what's left of the daylight: "now to sunset", never "sunrise to sunset"
+        pt = await page()
+        R = await plan(pt, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}, day='2026-12-11'); t13 = ((R or {}).get('top') or {}).get('txt', '')
+        check("fixes_data_13_todays_plan_says_now_to_sunset", 'now to sunset' in t13 and 'sunrise to sunset' not in t13, R and R['top'])
+        check("fixes_data_1_control_todays_plan_with_currents_3_hours_old_calls_them_todays_readings", R and 'Water and currents are today’s readings' in R['out'], [l for l in (R or {}).get('out', '').split('\n') if 'readings' in l])
+        R = await plan(pt, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}, day='2026-12-12'); t13b = ((R or {}).get('top') or {}).get('txt', '')
+        check("fixes_data_13_tomorrows_plan_still_says_sunrise_to_sunset", 'sunrise to sunset' in t13b, R and R['top'])
+        # 5. the flags go by the rounded numbers the plan prints: 19.6 kn reads "20 kn" and 7.6 ft reads "8 ft", so both are flagged
+        await pt.evaluate("o => sfcT.plan.fix(o)", {**PIN, 'wx': {'*': {'lo': 6, 'hi': 19.6, 'seas': 2, 'per': 12}}})
+        R = await plan(pt, 'Point Loma', rng='25', fc={'kn': 10, 'wave': 0.6, 'gust': 14}, day='2026-12-12')
+        check("fixes_data_5_a_spot_at_19_6_kn_reads_20_kn_and_is_flagged_at_the_20_kn_level", R and R['top'].get('cls') == 'rough' and 'wind to 20 kn' in R['top'].get('txt', ''), R and R['top'])
+        await pt.evaluate("o => sfcT.plan.fix(o)", {**PIN, 'wx': {'*': {'lo': 6, 'hi': 10, 'seas': 7.6, 'per': 12}}})
+        R = await plan(pt, 'Point Loma', rng='25', fc={'kn': 10, 'wave': 0.6, 'gust': 14}, day='2026-12-12')
+        check("fixes_data_5_a_spot_with_7_6_ft_seas_reads_8_ft_and_is_flagged_at_the_8_ft_level", R and R['top'].get('cls') == 'rough' and 'seas to 8 ft' in R['top'].get('txt', ''), R and R['top'])
+        await pt.evaluate("o => sfcT.plan.fix(o)", {**PIN, 'wx': {'*': {'lo': 6, 'hi': 19.4, 'seas': 7.4, 'per': 12}}})
+        R = await plan(pt, 'Point Loma', rng='25', fc={'kn': 10, 'wave': 0.6, 'gust': 14}, day='2026-12-12')
+        check("fixes_data_5_19_4_kn_and_7_4_ft_read_19_and_7_and_are_not_flagged", R and R['top'].get('cls') != 'rough', R and R['top'])
+        check("fixes_data_no_page_errors_today_and_rounding", not pt.errs, pt.errs)
+        await pt.ctx.close()
+        # 4. the spots' forecasts come from the wind map: built 20 hours ago (past the 6 hours the harbor's line allows), a calm spot isn't called
+        #    calm, a rough one is still flagged, and both say how old the forecast is
+        po = await page(edits={"**/data/wind.json": old_built(20)})
+        await po.evaluate("o => sfcT.plan.fix(o)", {**PIN, 'wx': {'*': {'lo': 6, 'hi': 8, 'seas': 2, 'per': 12}}})
+        R = await plan(po, 'Point Loma', rng='25', fc={'kn': 6, 'wave': 0.6}, day='2026-12-12')
+        check("fixes_data_4_a_wind_map_20_hours_old_never_makes_the_first_spot_read_calm", R and R['top'].get('cls') not in ('good', 'breezy') and '20 hours old' in R['top'].get('txt', '') and not banned(R['out']), R and R['top'])
+        check("fixes_data_4_each_spots_forecast_line_says_the_wind_maps_age", R and all('20 hours old' in l for l in R['out'].split('\n') if 'Forecast there' in l) and 'Forecast there' in R['out'], [l for l in (R or {}).get('out', '').split('\n') if 'Forecast there' in l])
+        await po.evaluate("o => sfcT.plan.fix(o)", {**PIN, 'wx': {'*': {'lo': 27, 'hi': 30, 'seas': 13, 'per': 9}}})
+        R = await plan(po, 'Point Loma', rng='25', fc={'kn': 6, 'wave': 0.6}, day='2026-12-12')
+        check("fixes_data_4_an_old_rough_spot_forecast_is_still_flagged_and_says_its_age", R and R['top'].get('cls') == 'rough' and 'wind to 30 kn' in R['top'].get('txt', '') and '20 hours old' in R['top'].get('txt', ''), R and R['top'])
+        check("fixes_data_no_page_errors_old_wind_map", not po.errs, po.errs)
+        await po.ctx.close()
+        # 1. currents 15 hours old are never "today's readings" in the plan: it says how old they are
+        pc = await page(edits={"**/data/currents.json": cur_end(15)})
+        R = await plan(pc, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}, day='2026-12-11'); o1 = (R or {}).get('out', '')
+        check("fixes_data_1_currents_15_hours_old_are_not_called_todays_readings_and_their_age_is_said", R and 'Water and currents are today’s readings' not in o1 and '15 hours old' in o1 and not banned(o1),
+              [l for l in o1.split('\n') if 'readings' in l or 'old' in l])
+        check("fixes_data_no_page_errors_old_currents", not pc.errs, pc.errs)
+        await pc.ctx.close()
         check("no_page_errors", not pg.errs, pg.errs)
         await pg.ctx.close(); await b.close()
     print(f"{passes} passed, {len(fails)} failed" + (f": {fails}" if fails else "")); sys.exit(1 if fails else 0)

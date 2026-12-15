@@ -130,7 +130,7 @@ window.sfcLogPage = (A, H, K) => {
 
   // ---------- search and filters ----------
   const F = { fish: new Set(), spot: new Set(), when: null, water: new Set(), tide: new Set(), moon: new Set() };
-  let q = '', limit = 40, want = null, mode = null, seenOpen = LG.openEntry;
+  let q = '', limit = 40, want = null, mode = null, seenOpen = LG.openEntry, seenAsk = LG.openAsk;   // seenAsk: app.js counts each catch tapped on the map (fixes-nav: the same catch twice)
   const opened = new Set();
   const WATER = [['lt63', 'Under 63°F', f => f < 63], ['63-66', '63–66°F', f => f >= 63 && f < 66], ['66-69', '66–69°F', f => f >= 66 && f < 69], ['69+', '69°F and up', f => f >= 69]];
   const WHEN = [['last', 'Last trip'], ['d30', 'Last 30 days'], ['season', 'This year']];
@@ -246,7 +246,9 @@ window.sfcLogPage = (A, H, K) => {
     drawActive(); if (!panel.hidden) drawPanel();
     drawMs = performance.now() - t0;
   }
-  LG.on(guard(() => { built = null; if (mode === 'page') redraw2(); }));
+  let logHeard = (LG.catches || []).length > 0 || !!LG.failed, waitDetail = null, waitT = 0;   // fixes-nav: a reload on a catch's details waits for the log to load
+  K.undo.push(() => clearTimeout(waitT));
+  LG.on(guard(() => { built = null; logHeard = true; if (waitDetail && takeWait()) return; if (mode === 'page') redraw2(); }));
 
   // ---------- v0.36.0: the page's views (list; a catch's details and Bring in, save out over it; Patterns; My spots) ----------
   let view = 'list', listY = 0, detailId = null;
@@ -267,11 +269,22 @@ window.sfcLogPage = (A, H, K) => {
   // the back gesture closes them; the page's own Back button steps back the same way (no extra step is left behind)
   function openSub(v, id) { setView(v, id); if (H.step) H.step(v, id); }
   function closeSub() { const st = history.state; if (H.step && st && st.sfc === 'log' && st.sub) history.back(); else setView('list'); }
-  function step(sub, id) {   // a back or forward step landed on the Log book (home.js asks through pages.js)
-    if (mode !== 'page') return;
-    if (!sub) { if (view === 'detail' || view === 'io') setView('list'); return; }
-    if (sub === 'detail' && SW.logDetail && id && (LG.catches || []).some(e => e.id === id)) { if (!built) build(); setView('detail', id); }
-    else if (sub === 'io' && SW.logIO) setView('io');
+  function step(sub, id) {   // a back or forward step landed on the Log book, or a reload on one (home.js asks through pages.js); false: that screen can't be shown, home.js steps off it
+    if (mode !== 'page') return !sub;
+    if (!sub) { if (view === 'detail' || view === 'io') setView('list'); return true; }
+    if (sub === 'detail' && SW.logDetail && id) {
+      if ((LG.catches || []).some(e => e.id === id)) { if (!built) build(); setView('detail', id); return true; }
+      if (!logHeard) { waitDetail = id; clearTimeout(waitT); waitT = setTimeout(guard(() => { if (waitDetail) { logHeard = true; takeWait(); } }), 4000); return true; }   // the log is still loading (a reload): its details once it's in
+      return false;   // (a catch no longer there)
+    }
+    if (sub === 'io' && SW.logIO) { setView('io'); return true; }
+    return false;
+  }
+  function takeWait() {   // the log has loaded: the details a reload was waiting for, or off their step when the catch is gone
+    const id = waitDetail, st = history.state; waitDetail = null; clearTimeout(waitT);
+    if (mode !== 'page' || !st || st.sfc !== 'log' || st.sub !== 'detail' || st.id !== id) return false;
+    if ((LG.catches || []).some(e => e.id === id)) { build(); setView('detail', id); } else { setView('list'); history.back(); }
+    return true;
   }
   function redraw2() {
     if (view === 'list') { draw(); return; }
@@ -299,7 +312,10 @@ window.sfcLogPage = (A, H, K) => {
   }
   function drawDetail() {
     const box = $('#hlogDetail'), e = (LG.catches || []).find(x => x.id === detailId);
-    if (!e) { setView('list'); return; }
+    if (!e) {   // gone (deleted from its form): the list, and off the details' step, so the next Back leaves the Log book (fixes-nav)
+      const st = history.state, on = !!(H.step && st && st.sfc === 'log' && st.sub === 'detail');
+      setView('list'); if (on) history.back(); return;
+    }
     const t = new Date(e.t), info = built && built.info.get(e.id), spot = (info && info.spot) || (e.cond && e.cond.spot && e.cond.spot.n) || '';
     const kept = e.obs ? 'conditions only' : e.kept === 'released' ? 'released' : e.kept === 'both' ? 'some released' : 'kept';
     const sub = [fDay.format(t), fTime.format(t), spot, kept].filter(Boolean).map(esc).join(' · ');
@@ -562,10 +578,13 @@ window.sfcLogPage = (A, H, K) => {
     el.hidden = false; mode = 'page'; K.setUnder(true); K.showBar(true);
     if (!was) { listY = 0; setView('list'); if (SW.logFill && LG.fill) Promise.resolve(LG.fill()).catch(() => {}); }   // a fresh visit lands on Catches; old catches get their moon, light and tide filled in (once a visit)
     else redraw2();
-    if (LG.openEntry && LG.openEntry !== seenOpen && SW.logDetail) {   // a catch tapped on the map: its details
-      seenOpen = LG.openEntry; if (!built) build(); openSub('detail', seenOpen);
-    } else if (LG.openEntry && LG.openEntry !== seenOpen) {   // a catch tapped on the map: its row, open
-      seenOpen = LG.openEntry; const id = seenOpen;
+    // a catch tapped on the map, each tap (the same catch again too: app.js counts the taps, LG.openAsk)
+    const tapped = !!LG.openEntry && (LG.openAsk != null ? LG.openAsk !== seenAsk : LG.openEntry !== seenOpen);
+    if (tapped) { seenAsk = LG.openAsk; seenOpen = LG.openEntry; }
+    if (tapped && SW.logDetail) {   // its details
+      if (!built) build(); openSub('detail', seenOpen);
+    } else if (tapped) {   // its row, open
+      const id = seenOpen;
       if (!list.querySelector(`.hlrow[data-id="${CSS.escape(id)}"]`)) { $('#hlogClear').click(); limit = 1e6; draw(); }
       toggleRow(id, true); const r = list.querySelector(`.hlrow[data-id="${CSS.escape(id)}"]`); if (r) r.scrollIntoView({ block: 'start' });
     } else if (!was) { el.scrollTop = 0; if (from && from !== 'log') $('#hlogTitle').focus({ preventScroll: true }); }

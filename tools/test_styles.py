@@ -603,7 +603,7 @@ async def main():
         # the bar, the page's under the map (Kyle saw a navy band under the black bar and under the map), the panel's under the old panel
         for sd, st in PICKS.items():
             ctx, pg, errs = await logbook(st)
-            ROOT = "[getComputedStyle(document.documentElement).backgroundColor, document.querySelector('#sheet').dataset.state, document.body.dataset.sec]"
+            ROOT = "[getComputedStyle(document.documentElement).backgroundColor, document.querySelector('#sheet').dataset.state, document.body.dataset.sec, document.documentElement.style.backgroundColor]"
             seen = {"home": await pg.evaluate(ROOT)}
             await tap(pg, '#hbar [data-bar=log]', 900); seen["log"] = await pg.evaluate(ROOT)
             await pg.evaluate("document.querySelector('#hlogList .hlrow').click()"); await pg.wait_for_timeout(300)
@@ -619,6 +619,11 @@ async def main():
                   and seen["patterns"][1] != "closed" and seen["patterns"][0] == want_panel)
             check(f"{sd}: the_root_color_under_the_page_is_always_what_sits_above_it_the_bars_the_pages_under_the_map_never_navy",
                   ok and not any(v[0] in ("rgb(15, 29, 46)", "rgb(11, 34, 57)") for k, v in seen.items() if not (k == "patterns" and sd == "night")), {"seen": seen, "panel": panel})
+            # Dec 14 (plans/status/ios-root-band.md): an iPhone Home Screen app paints that strip from the root's own color and never sees the
+            # :has() rules above, so home.js also sets it inline on <html>: the same color, at every stop, and it follows a switch of screen
+            moved = seen["log"][0] == seen["patterns"][0] or seen["log"][3] != seen["patterns"][3]   # (the bar's color, then the panel's; where a look paints both the same, nothing has to move)
+            check(f"{sd}: the_root_color_is_also_set_inline_on_html_the_same_at_every_screen_and_it_follows_the_screen",
+                  all(v[3] and v[3] == v[0] for v in seen.values()) and moved, seen)
             check(f"no_page_errors_root_{sd}", not errs, errs); await ctx.close()
         for sd, mn in log_low.items(): say(f"LOWEST LOG BOOK {sd}: {mn['r']} ({mn['el']} '{mn['text']}')")
 
@@ -627,7 +632,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v125" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v126" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []

@@ -336,18 +336,19 @@ window.sfcPagesStart = (A, H) => {
       const ccHome = () => { if (cc.parentNode !== ccWas.parent) ccWas.parent.insertBefore(cc, ccWas.next && ccWas.next.parentNode === ccWas.parent ? ccWas.next : null); };
       gundo.push(ccHome);
       const inView = () => !cc.hidden && cc.parentNode === el;
+      const noteJust = () => { const n = window.sfcNote; return !!n && Date.now() - n.at < 1500; }, noteOpened = () => noteJust() && !window.sfcNote.wasUp;   // a notification's link, just now; and it opened the page
       const onStep = () => { const s = history.state; return !!(s && s.sfc === 'groups' && s.sub === 'card'); };
       const viewMo = new MutationObserver(sg(() => {
         if (el.hidden || cc.parentNode !== el) return;
         el.classList.toggle('carding', !cc.hidden);
-        if (!cc.hidden) { if (!onStep() && H.step && !(Date.now() - (window.sfcNoteAt || 0) < 1500)) H.step('card'); }   // a notification's chat: no step (Back goes where you were)
+        if (!cc.hidden) { if (!onStep() && H.step && !noteOpened()) H.step('card'); }   // a notification that opened the page: no step (Back goes where you were)
         else if (onStep()) history.back();   // closed by its own button: the step goes too, so no extra one is left behind
       }));
       viewMo.observe(cc, { attributes: true, attributeFilter: ['hidden'] }); gundo.push(() => viewMo.disconnect());
       gundo.push(() => el.classList.remove('carding'));
       const closeCard = () => { const x = cc.querySelector('[data-cx]'); if (x) x.click(); else cc.hidden = true; };
       $('#hgrpBack').onclick = sg(() => { if (onStep()) history.back(); else closeCard(); });
-      const step = sg((sub) => { if (!sub && inView() && !(Date.now() - (window.sfcNoteAt || 0) < 1500)) closeCard(); });   // (a notification's link lands as a step too: it doesn't close the chat it opens)   // a back step landed on the list: the card closes
+      const step = sg((sub) => { if (sub === 'card') return inView(); if (!sub && inView() && !noteJust()) closeCard(); return true; });   // fixes-nav: a card step with no card open says so (home.js skips it)   // (a notification's link lands as a step too: it doesn't close the chat it opens)   // a back step landed on the list: the card closes
       // ---------- showing (pages.js's show asks, inside home.js's router) ----------
       const show = sg(from => {
         const was = !el.hidden;
@@ -356,7 +357,7 @@ window.sfcPagesStart = (A, H) => {
         el.hidden = false; setUnder(true); showBar(!!bar);
         if (from !== 'groups') tab('groups');   // app.js's own: what's new as of now, and a check for more
         el.classList.toggle('carding', !cc.hidden);
-        if (!cc.hidden && !onStep() && H.step) H.step('card');
+        if (!cc.hidden && !onStep() && H.step && !noteOpened()) H.step('card');
         sync();
         if (!was) { el.scrollTop = 0; if (from && from !== 'groups' && cc.hidden) $('#hgrpTitle').focus({ preventScroll: true }); }   // a screen reader starts at the page's title
         return true;
@@ -431,12 +432,12 @@ window.sfcPagesStart = (A, H) => {
   function drawCur() {
     const st = state(); if (st !== 'ok') { setCard('cur', line('', WAIT[st]), ''); return; }
     const l = H.lineCells(), c = l && l.cells.find(x => x.label === 'Current');
-    setCard('cur', c ? (c.value === '—' ? line('', c.sub) : line(c.value[0] + c.value.slice(1).toLowerCase(), c.sub)) : line('', 'No harbor picked'), '');
+    setCard('cur', c ? (c.value === '—' ? line('', c.sub) : line(c.value[0] + c.value.slice(1).toLowerCase(), c.sub, c.old ? 'old' : '')) : line('', 'No harbor picked'), '');   // (fixes-data: an old reading in the old style)
   }
   function drawWind() {
     const st = state(); if (st !== 'ok') { setCard('wind', line('', WAIT[st]), ''); return; }
     const key = H.fcKey(), f = key ? store.get(key, null) : null, now = Date.now();
-    const fresh = f && Array.isArray(f.wind) && now - (f.at || 0) < 12 * 36e5;
+    const fresh = f && Array.isArray(f.wind) && now - (f.made || f.at || 0) < 12 * 36e5;   // (fixes-data: Mexico's copy is as old as the wind map it came from)
     if (!fresh) { setCard('wind', line('', f && Array.isArray(f.wind) ? 'The saved forecast is over 12 hours old. Tap to load a new one.' : 'Forecast not loaded yet. Tap to load it.'), ''); return; }
     const m = H.nextMorning(), at = (ser, t) => { for (const v of ser || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
     const bars = []; let hi = null;
@@ -548,7 +549,7 @@ window.sfcPagesStart = (A, H) => {
   });
 
   if (window.sfcT) window.sfcT.pages = { get mode() { return mode; }, draw, toggle: (k, on) => toggle(k, on), uninstall: () => fail(new Error('test: pages taken out')), on: ON };
-  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) LOG.step(sub, id); if (s === 'groups' && GRP) GRP.step(sub, id); });   // a back or forward step inside the Log book page (home.js)
+  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) return LOG.step(sub, id); if (s === 'groups' && GRP) return GRP.step(sub, id); return !sub; });   // a back or forward step inside the Log book page (home.js); false: that step's screen can't be shown
   return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step };
 
   } catch (e) { uninstall(); throw e; }   // (home.js logs it and goes on without pages)

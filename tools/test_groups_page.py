@@ -90,7 +90,7 @@ NV = """(() => { const out = []; const rgb = c => (c.match(/[\\d.]+/g) || []).ma
       if (b > 0 || g > .42 * r + 1) out.push([e.id || e.className || e.tagName, k, s[k]]); } }
   return out; })()"""
 EMOJI = r"""(() => [...document.querySelectorAll('#hgrp *')].filter(e => e.offsetParent).flatMap(e => [...e.childNodes].filter(n => n.nodeType === 3 && /[\p{Extended_Pictographic}＋]/u.test(n.textContent)).map(n => n.textContent.trim().slice(0, 30))))()"""
-PRIV = "(() => { const ps = [...document.querySelectorAll('p.fine')].filter(p => /scrambled on the phone/.test(p.textContent)); return ps.map(p => p.textContent.replace(/\\s+/g, ' ').trim()); })()"
+PRIV = "(() => { const ps = [...document.querySelectorAll('p.fine')].filter(p => /scrambled on (the|your) phone/.test(p.textContent)); return ps.map(p => p.textContent.replace(/\\s+/g, ' ').trim()); })()"
 PARTS = "(ids => ids.filter(i => { const e = document.getElementById(i), p = document.querySelector('#hgrp'); return !e || !p || !p.contains(e); }))"
 
 async def main():
@@ -154,6 +154,9 @@ async def main():
         check("new_group_sits_at_the_headers_right", await ev(pg, "!!document.querySelector('#hgrp .hgrphead #crewNew')"))
         txt = await ev(pg, "(document.querySelector('#hgrp') || {}).innerText || ''")
         check("no_code_groups_heading_on_the_page", "Code groups" not in txt, re.findall(r".{0,30}Code groups.{0,30}", txt))
+        # Kyle, Dec 14 (privacy audit, his yes): the paragraph says what the server sees and that the link holds the key; never "not even our server"
+        pw = " ".join(await ev(pg, PRIV) or [])
+        check("the_privacy_words_say_what_the_server_sees", all(w in pw for w in ("AES-256-GCM", "never sent to our server", "whether a post is a hot bite", "including a member who was later removed")) and "not even our server" not in pw, pw[:300])
         check("the_privacy_words_are_todays_word_for_word", await ev(pg, PRIV) == off_text and len(off_text) == 1, {"on": await ev(pg, PRIV), "off": off_text})
         txt = txt or ""
         check("both_groups_and_the_friend_are_listed", all(n in txt for n in ("Test boat", "The club", "A friend")), txt[:400])
@@ -225,7 +228,38 @@ async def main():
         check("a_notification_while_on_home_opens_the_chat_in_the_page", s["page"] and s["card"] and s["cardIn"] and s["kind"] == "chat", s)
         await back(pg); s = await st(pg)
         check("and_back_from_it_is_home", s["home"] and not s["card"] and not s["page"], s)
+        # review, Dec 14: already on the Groups list, a notification's chat: Back is the list again
+        await tap(pg, '#tiles [data-go="groups"]', 900)
+        await ev(pg, f"navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {{ data: {{ sfc: 'open', url: location.origin + location.pathname + '#chat={G1}' }} }}))"); await pg.wait_for_timeout(1500); s = await st(pg)
+        check("on_the_list_a_notification_opens_the_chat_in_the_page", s["page"] and s["card"] and s["kind"] == "chat", s)
+        await back(pg); s = await st(pg)
+        check("and_back_from_it_is_the_list", ok_page(s) and not s["card"] and s["list"], s)
         check("links_no_page_errors", not errs, errs)
+        await ctx.close()
+
+        # ---- fixes-nav (Dec 14 code-reading hunt; plans/status/fixes-nav.md)
+        ctx, pg, errs = await page()
+        # bug 1: Show on map from Groups opened from the map is one step back to that map: never a second step, never back on the page
+        await tap(pg, '#mapTile', 700); await tap(pg, '#hchat', 900)
+        await ev(pg, "(document.querySelector('#grpFeed [data-show]') || { click() {} }).click()"); await pg.wait_for_timeout(1500); s = await st(pg)
+        d = await ev(pg, "(history.state || {}).d")
+        check("show_on_map_from_groups_opened_from_the_map_lands_on_that_maps_step", s["sec"] == "map" and not s["page"] and d == 1, {"s": s, "d": d})
+        await back(pg); s = await st(pg)
+        check("and_back_from_that_map_is_home", s["home"] and s["sec"] == "home", s)
+        # bug 2: a chat closed by leaving Groups leaves no dead step: Back lands on the list, and the next Back leaves Groups
+        await tap(pg, '#tiles [data-go="groups"]', 900); await tap(pg, f'#crewList [data-chat="{G1}"]', 800)
+        await tap(pg, '#hbar [data-bar="map"]', 900)
+        await back(pg, 900); s = await st(pg)
+        check("back_to_groups_after_leaving_from_a_chat_shows_the_list_off_the_chats_step", ok_page(s) and not s["card"] and s["list"] and s["sub"] is None, s)
+        await back(pg); s = await st(pg)
+        check("and_the_next_back_is_home_never_a_dead_step", s["home"] and s["sec"] == "home", s)
+        # bug 5: a reload on a chat's step (the chat can't come back): the list, off the chat's step, so Back still leaves Groups
+        await tap(pg, '#tiles [data-go="groups"]', 900); await tap(pg, f'#crewList [data-chat="{G1}"]', 800)
+        await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500); s = await st(pg)
+        check("a_reload_on_a_chat_lands_on_the_groups_list_off_the_chats_step", ok_page(s) and not s["card"] and s["sub"] is None, s)
+        await back(pg); s = await st(pg)
+        check("and_back_after_that_reload_is_home", s["home"] and s["sec"] == "home", s)
+        check("fixes_nav_no_page_errors", not errs, errs)
         await ctx.close()
 
         # ---- 4. empty states

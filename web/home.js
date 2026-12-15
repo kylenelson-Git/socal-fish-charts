@@ -99,8 +99,28 @@ window.sfcHomeStart = A => {
       theme(s === 'home' || page);
       if (s === 'home') { homeShown(); if (from) $('#home .hname').focus({ preventScroll: true }); }   // a screen reader starts at the top of Home
       else if (from === 'home' && !page) brand.focus({ preventScroll: true });
+      band();
     } finally { routing = false; }
   });
+  // The root's color, set inline (owner's tracker, Dec 12; plans/status/ios-root-band.md): an iPhone Home Screen app paints the strip it
+  // leaves under the page (iosGap in app.js) from the root's own color and never sees home.css's html:has() rules, so the same answer
+  // is put on <html> itself, from the look's own tokens. The :has() rules stay as the fallback; uninstall() clears it.
+  const de = document.documentElement, up = id => { const el = document.getElementById(id); return !!el && !el.hidden; };
+  function band() {
+    if (dead) return;
+    const b = document.body, sd = de.dataset.sd, sheetUp = sheetEl.dataset.state !== 'closed', t = sd   // (t: which token, in home.css's order)
+      ? (b.classList.contains('hbarup') && up('hbar') ? '--pg-bar' : sd === 'nv' ? '--pg-page'
+        : sheetUp && !['home', 'ports', 'hpage', 'hlog'].some(up) ? '--panel' : '--pg-page')
+      : up('home') || up('ports') ? '--hbg' : up('hpage') || up('hlog') ? '--pg-page'
+        : (b.dataset.sec === 'map' || b.dataset.sec === 'settings') && !sheetUp ? '--navy' : '--panel';
+    const c = getComputedStyle(de).getPropertyValue(t).trim();
+    de.style.backgroundColor = c;   // ('' if a token is missing: the style sheet's color)
+  }
+  // a look change (data-sd, the classes on <html>), the panel up or down, the bar, a page or Home showing: whatever changes it, it follows
+  const bandMo = new MutationObserver(guard(recs => { if (recs.some(r => r.target === de || r.target === document.body || r.target.parentElement === document.body)) band(); }));
+  bandMo.observe(de, { attributes: true, attributeFilter: ['data-sd', 'class'] });
+  bandMo.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-sec', 'hidden', 'data-state'], subtree: true });
+  undo.push(() => { bandMo.disconnect(); de.style.backgroundColor = ''; });
   // While Home is up, the map and everything else under it is out of reach of the keyboard and screen readers (notes, the
   // what's-new card and the night-red tint stay: they show over Home). Only while Home really shows: never anything out of reach otherwise.
   const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed', 'hbar', 'hpage']);   // (hbar: the bottom bar, on Home too; hpage: a section's page, never up with Home)
@@ -113,6 +133,7 @@ window.sfcHomeStart = A => {
   }
   const go = guard(function go(s) {
     if (s === cur) return;
+    if (s === 'map' && mapPending()) return;   // fixes-nav: toMap's step back to the map is on its way; a second step would land on the page again
     history.pushState({ sfc: s, d: depth + 1 }, '', addr(s)); depth++; trail.length = depth; trail[depth] = s;
     show(s);
   });
@@ -125,20 +146,29 @@ window.sfcHomeStart = A => {
   });
   /** a section's panel or Settings closed on its own: back to the map if that's where it was opened from, else the map in its place */
   let afterPop = null;   // what to do once that step back has landed (the browser steps back a moment later)
+  let toMapAt = 0;   // fixes-nav (Dec 14): when toMap stepped back to the map; until that step lands, go('map') and toMap do nothing more (one navigation)
+  const mapPending = () => !!toMapAt && Date.now() - toMapAt < 2000;   // (2 s: never stuck if the step back never lands)
   const toMap = guard(function toMap(then) {
-    if (depth > 0 && trail[depth - 1] === 'map') { afterPop = then || null; history.back(); }
+    if (mapPending()) { if (then) afterPop = then; return; }   // (a second history.back() would step past the map)
+    if (depth > 0 && trail[depth - 1] === 'map') { afterPop = then || null; toMapAt = Date.now(); history.back(); }
     else { replace('map'); if (then && !dead) then(); }
   });
   /** a close button: back where the person came from, or Home when there's nothing to go back to */
   const back = guard(function back() { const st = history.state; if (st && st.sfc && st.d > 0) history.back(); else go('home'); });
   const popped = guard(function popped(hash = location.hash) {
+    toMapAt = 0;
     let st = history.state;
     if (!st || !SECS.includes(st.sfc) || typeof st.d !== 'number') {   // a new step, from a typed or tapped #address or a link: name it, so the back gesture knows it
       st = { sfc: secOf(hash), d: depth + 1 }; history.replaceState(st, '', location.href); trail.length = st.d;
     }
+    const dir = st.d < depth ? -1 : st.d > depth ? 1 : 0;   // which way this step went
     depth = st.d; trail[depth] = st.sfc;
     if (st.sfc !== cur) show(st.sfc);
-    if (PG && PG.step && cur === st.sfc) try { PG.step(st.sfc, st.sub || null, st.id || null); } catch (e) { console.error(e); }   // the page's own screen for this step (or its list)
+    let shown = false;
+    if (PG && PG.step && cur === st.sfc) try { shown = !!PG.step(st.sfc, st.sub || null, st.id || null); } catch (e) { console.error(e); }   // the page's own screen for this step (or its list)
+    // fixes-nav (Dec 14): a step to a page's screen that can't come back (a Groups chat closed when you left Groups, a catch deleted) is
+    // skipped the same way, so Back always shows something new (never the same list twice)
+    if (st.sub && !shown && dir && cur === st.sfc && !dead) { history.go(dir); return; }
     if (afterPop && !dead) { const f = afterPop; afterPop = null; if (cur === 'map') f(); }
   });
   listen(window, 'popstate', () => popped());
@@ -327,7 +357,7 @@ window.sfcHomeStart = A => {
   }
   function nextMorning() {   // 6 to 11 AM, today's until 9 AM and tomorrow's after: the strongest wind and the biggest seas in it
     const key = fcKey(), f = key ? store.get(key, null) : null, now = Date.now();
-    if (!f || !Array.isArray(f.wind) || !(now - (f.at || 0) < 12 * 36e5)) return null;   // (a forecast saved over 12 hours ago isn't one to plan on)
+    if (!f || !Array.isArray(f.wind) || !(now - (f.made || f.at || 0) < 12 * 36e5)) return null;   // (a forecast made over 12 hours ago isn't one to plan on; fixes-data: Mexico's copy is as old as the wind map it came from)
     const at = (ser, t) => { for (const v of ser || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
     const today = laDay(new Date(now)), late = (+laParts(new Date(now)).hour % 24) >= 9;
     let day = null, kn = null, dir = null, ft = null;
@@ -403,7 +433,7 @@ window.sfcHomeStart = A => {
   function tempsOld() {
     const d = A.tempsDay(), age = A.chartAgeH(), today = laDay(new Date());
     const yest = new Date(Date.parse(`${today}T12:00:00Z`) - 864e5).toISOString().slice(0, 10);
-    return (!!d && d < yest) || (age != null && age > 24) || !!(A.tempsBlend && A.tempsBlend());
+    return (!!d && d < yest) || (age != null && age > 24) || !!(A.tempsBlend && A.tempsBlend()) || !!(A.tempsNote && A.tempsNote());   // Dec 12 bug: a temperature feed on its last good copy (the map warns of it too)
   }
   // the nearest buoy's reading within 25 nm, unless it's over 12 hours old (Plan's Today drops those too: then { stale })
   function young(key, tkey) {
@@ -430,8 +460,8 @@ window.sfcHomeStart = A => {
     const wd = A.NOW && young('windKn', 'windT'); let w = null;
     if (wd && wd.o) {
       const kn = Math.round(wd.o.windKn), dir = fromDir(wd.o.windDir), old = wd.h > OLD_H;
-      w = { value: kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`, sub: old ? ageWords(wd.h) : windWord(wd.o.windKn), old, two: `Station ${kn < 1 ? 'calm' : `${dir ? dir + ' ' : ''}${kn} KN`}`,
-        words: kn < 1 ? 'calm wind' : `${windWord(wd.o.windKn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${knots(kn)}` };
+      w = { value: kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`, sub: old ? ageWords(wd.h) : windWord(kn), old, two: `Station ${kn < 1 ? 'calm' : `${dir ? dir + ' ' : ''}${kn} KN`}`,   // (fixes-data: the word goes with the rounded number shown)
+        words: kn < 1 ? 'calm wind' : `${windWord(kn).toLowerCase()} ${dir ? dir + ' ' : ''}wind ${knots(kn)}` };
     } else { const f = fcWind(); if (f) { const kn = Math.round(f.kn), dir = fromDir(f.dir), v = kn < 1 ? 'CALM' : `${dir ? dir + ' ' : ''}${kn} KN`;
       w = { value: v, sub: f.grid ? 'Forecast, wind map' : 'Forecast', old: false, two: `Forecast ${kn < 1 ? 'calm' : v}`, words: kn < 1 ? 'forecast wind calm' : `forecast wind ${dir ? dirLong(dir) + ' ' : ''}${knots(kn)}` }; } }
     let wa = null; try { wa = harborWindAlert ? harborWindAlert() : null; } catch (e) { wa = null; }
@@ -461,8 +491,11 @@ window.sfcHomeStart = A => {
     const c = curAt(hp.lat, hp.lng), d = c ? curDesc(c) : null;
     if (d) {
       const bound = d.word === 'Slack' ? 'Under 0.1 kn' : `Toward ${d.comp}`;   // (v0.36: the way the water moves; north and south were wrong where the coast runs east-west)
-      cells.push({ label: 'Current', value: d.word.toUpperCase(), sub: bound, old: false });
-      words.push(`current ${d.word.toLowerCase()}`);
+      // fixes-data (Dec 14): the radar reading's own age, from its grid's newest hour; past the app's 6 hours (CUR_OLD_H: the radar runs a few
+      // hours late as a rule) the cell says how old it is, in the old style. Baja's Navy drift is a forecast for this hour (no age)
+      const ch = A.curAgeH ? A.curAgeH(c) : null, old = ch != null && ch > (A.CUR_OLD_H || 6);   // (app.js's own, through its exports: home.js can't see inside app.js)
+      cells.push({ label: 'Current', value: d.word.toUpperCase(), sub: old ? ageWords(ch) : bound, old });
+      words.push(`current ${d.word.toLowerCase()}${old ? `, ${ageWords(ch)}` : ''}`);
     } else none('Current', A.C || p.mx ? 'None here' : 'Didn’t load');
     const s = words.length ? words.join(', ') : 'no readings near the harbor right now';
     return { cells, sentence: `At ${p.n}: ${s[0].toUpperCase()}${s.slice(1)}.` };
@@ -675,7 +708,14 @@ window.sfcHomeStart = A => {
       depth = 1; trail.push('home', 'map'); show('map'); return;
     }
     const s = secOf(h), was = history.state;
-    if (was && was.sfc === s && typeof was.d === 'number') { depth = was.d; trail[depth] = s; show(s); return; }   // a reload: the same step of the same visit
+    if (was && was.sfc === s && typeof was.d === 'number') {   // a reload: the same step of the same visit
+      depth = was.d; trail[depth] = s; show(s);
+      if (was.sub && !dead) {   // fixes-nav (Dec 14): and that step's own screen (a catch's details, Bring in, save out); one that can't come back (a chat) is stepped off, so Back works
+        let shown = false; if (PG && PG.step && cur === s) try { shown = !!PG.step(s, was.sub, was.id || null); } catch (e) { console.error(e); }
+        if (!shown && !dead) history.back();
+      }
+      return;
+    }
     if (s !== 'home') { history.replaceState({ sfc: 'home', d: 0 }, '', addr('home')); history.pushState({ sfc: s, d: 1 }, '', addr(s)); depth = 1; trail.push('home', s); }
     else { history.replaceState({ sfc: 'home', d: 0 }, '', addr('home')); depth = 0; trail.push('home'); }
     show(s);

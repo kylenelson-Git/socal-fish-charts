@@ -117,6 +117,8 @@ async def main():
             await pg.evaluate("n => { const s = document.querySelector('#port'), o = [...s.options].find(x => x.textContent === n); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); }", near); await pg.wait_for_timeout(500)
             oc = await pg.evaluate("document.querySelector('#baitList').textContent")
             check(f"bait_at_{near.split()[0].lower()}_still_lists_the_barges_in_reach", "doesn’t post its bait online" in oc and "Dana Point bait barge" in oc, oc[:200])
+            nt = await pg.evaluate("(() => { const n = document.querySelector('#baitNote'); return { hidden: n.hidden, text: n.textContent.slice(0, 80) }; })()")
+            check(f"bait_at_{near.split()[0].lower()}_shows_the_bait_note_again_after_a_far_harbor", not nt["hidden"] and "Bait can change" in nt["text"], nt)
         check("no_page_errors_far_harbors", not errs, errs); await ctx.close()
 
         ctx, pg, errs = await page()
