@@ -342,7 +342,7 @@ except Exception: sp_seen = [pr.stdout[-300:], pr.stderr[-500:]]
 check('4a3. tools/spot_tops.py, run by itself: NOAA\'s depth survey is asked with polite.UA and its own 120 s timeout',
       sp_seen and all(x == [polite.UA, 120] for x in sp_seen), sp_seen)
 fsrc = open(os.path.join(ROOT, 'pipeline', 'fetch.py')).read()
-check('4b. fetch.py: every curl call sends UA and is counted', fsrc.count('["curl"') == fsrc.count('["curl", "-A", UA') == 2 and fsrc.count('polite.note(') == 2)
+check('4b. fetch.py: every curl call sends UA and is counted (the info page, the data, and the one retry after a 403: F, Dec 15)', fsrc.count('["curl"') == fsrc.count('["curl", "-A", UA') == 3 and fsrc.count('polite.note(') == 3)
 class Resp:
     def __init__(self, body=b'ok'): self.body = body; self.status = 200; self.headers = {}
     def read(self, n=-1): b, self.body = self.body, b''; return b

@@ -9,7 +9,7 @@ import datetime as dt, io, math, threading, time, urllib.request, xml.etree.Elem
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 from concurrent.futures import ThreadPoolExecutor
 
-UA = {"User-Agent": "SoCalFishCharts (github.com/kylenelson-Git/socal-fish-charts)"}
+UA = {"User-Agent": polite.UA}   # Dec 15, 2026: our user agent with support@saltwaterdashboard.com, whatever the host (polite.py)
 UNITS = {"station": "", "station_name": "", "longitude": "degrees_east", "latitude": "degrees_north", "time": "UTC", "WD": "degrees_true",
          "WSPD": "m s-1", "GST": "m s-1", "WVHT": "m", "DPD": "s", "MWD": "degrees_true", "ATMP": "degree_C", "WTMP": "degree_C"}
 RENAME = {"WDIR": "WD"}

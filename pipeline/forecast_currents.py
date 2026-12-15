@@ -36,7 +36,7 @@ NDBC = "https://dods.ndbc.noaa.gov/thredds/dodsC"   # the same radar maps on NOA
 NDS = {"ucsdHfrW2": "hfradar_uswc_2km", "ucsdHfrW6": "hfradar_uswc_6km"}
 GRIDS = [("2 km", "ucsdHfrW2", (32.40, 33.62), (-118.70, -117.05)), ("6 km", "ucsdHfrW6", (30.30, 34.50), (-120.60, -115.80))]   # (the same boxes as currents.py)
 NEAR = (32.40, 33.62, -118.70, -117.05)          # the near-shore radar's box: inside it the wind part is off
-UA = {"User-Agent": "SoCalFishCharts/0.15 (github.com/kylenelson-Git/socal-fish-charts)"}
+UA = {"User-Agent": polite.UA}   # Dec 15, 2026: our user agent with support@saltwaterdashboard.com, whatever the host (polite.py)
 import coastdir  # noqa: E402   (v0.36: up the coast, cell by cell)
 TIDES = [12.4206012, 12.0, 12.65834751, 23.93447213, 25.81933871]   # hours: M2, S2, N2, K1, O1
 FIT_DAYS, SCORE_DAYS, KEEP_DAYS, HOURS, TAU_B, TAU_F = 30, 14, 48, 72, 96.0, 6.0
@@ -329,7 +329,8 @@ def along_b(u, v, b): return u * np.sin(b) + v * np.cos(b)       # b: each cell'
 def score(A, U, V, mask, wind=None, archive=None, up=None):
     """{lead: {dir, hold, rms, n}} over cells in mask; with wind (and forecasts as issued in archive) for the wind variant.
     dir = of the cells where forecast and radar both run 3 cm/s or more along the coast, how often the forecast has the way right;
-    hold = the same for the newest 3-hour reading held still."""
+    hold = the same for the newest 3-hour reading held still. Both on the same checks (Dec 15, 2026): radar, forecast and held
+    reading all 3 cm/s or more along the coast; nh (= n) says so."""
     T = len(U); cells = np.where(mask)[0]; acc = {L: np.zeros(7) for L in LEADS}; made = 0
     ub = up[cells] if up is not None else np.full(len(cells), np.nan)   # each cell's up-coast bearing (no bearing: the cell isn't scored)
     Uc, Vc = U[:, cells], V[:, cells]; fits = {}
@@ -362,12 +363,12 @@ def score(A, U, V, mask, wind=None, archive=None, up=None):
             ok = np.isfinite(ou) & np.isfinite(fu) & np.isfinite(hu) & np.isfinite(ub)
             if not ok.any(): continue
             oa, fa, ha = along_b(ou, ov, ub)[ok], along_b(fu, fv, ub)[ok], along_b(hu, hv, ub)[ok]
-            both = (np.abs(oa) >= 3) & (np.abs(fa) >= 3); hb = (np.abs(oa) >= 3) & (np.abs(ha) >= 3)
+            both = hb = (np.abs(oa) >= 3) & (np.abs(fa) >= 3) & (np.abs(ha) >= 3)   # the same checks for the forecast and "same as now"
             acc[L] += [ok.sum(), ((fu - ou)[ok] ** 2 + (fv - ov)[ok] ** 2).sum(), both.sum(), (np.sign(oa[both]) == np.sign(fa[both])).sum(), hb.sum(), (np.sign(oa[hb]) == np.sign(ha[hb])).sum(), ((hu - ou)[ok] ** 2 + (hv - ov)[ok] ** 2).sum()]
     out = {}
     for L in LEADS:
         n, se, both, agree, hb, hagree, hse = acc[L]
-        if both >= 200: out[str(L)] = {"dir": round(100 * agree / both, 1), "hold": round(100 * hagree / max(hb, 1), 1), "rms": round(float((se / n) ** .5), 1), "holdRms": round(float((hse / n) ** .5), 1), "n": int(both)}
+        if both >= 200: out[str(L)] = {"dir": round(100 * agree / both, 1), "hold": round(100 * hagree / max(hb, 1), 1), "rms": round(float((se / n) ** .5), 1), "holdRms": round(float((hse / n) ** .5), 1), "n": int(both), "nh": int(hb)}
     return out, made
 
 

@@ -58,11 +58,36 @@ check("currents: forecast hours meet the radar mean centered on them (own hour f
 c = A.cur_stats([p for p in cp if p[1] == "near" and p[0] == H1 + 24])
 check("currents: right way, held, and misses in cm/s (as the build's 14-day score)", c == {"n": 1, "nh": 1, "m": 1, "dir": 100.0, "hold": 0.0, "rms": 2.2, "holdRms": 14.8}, c)
 c = A.cur_stats([p for p in cp if p[1] == "near"])
-check("currents: a forecast the wrong way counts against it; water barely moving (under 3 cm/s along the coast) is left out of right-way",
-      (c["n"], c["dir"], c["nh"], c["hold"], c["m"]) == (3, 66.7, 2, 50.0, 3), c)
+check("currents: a forecast the wrong way counts against it; water barely moving (under 3 cm/s along the coast) is left out of right-way, "
+      "for the forecast and the held reading alike (Dec 15, 2026: both on the same checks)",
+      (c["n"], c["dir"], c["nh"], c["hold"], c["m"]) == (2, 50.0, 2, 50.0, 3), c)
 check("currents: uphill is 330°T", abs(A.along(-0.5, math.sqrt(3) / 2) - 1) < 1e-9 and abs(A.along(math.sqrt(3) / 2, 0.5)) < 1e-9)
 R2 = [dict(r, cur=dict(r["cur"], sv=99)) for r in R]
 check("currents: a run saved with an unknown spot list is ignored, not mis-paired", A.cur_pairs(R2) == [])
+
+# ---------- 2b. currents: the coast's own up-bearing at each spot, and a radar window timed by its real span (review, Dec 15, 2026) ----------
+vec = lambda b, m: [round(m * math.sin(math.radians(b))), round(m * math.cos(math.radians(b)))]
+def cur2(H, ne, nw, obs, fc): return {"sv": 1, "H": H, "t0h": H - 2, "ne": {"2 km": ne, "6 km": ne}, "nw": {"2 km": nw, "6 km": nw}, "obs": obs, "fc": fc}
+rows = [None] * len(A.SPOTS[1]); rows[n0] = [None, None, *vec(150, 30), None, None]
+def run2(nw, ne_off, legacy=False):
+    a = rec(H1, cur=cur2(H1, H1 - 1, 3, obs_list({n0: vec(50, 30)}), {"24": rows}))
+    b = rec(H1 + 26, cur=cur2(H1 + 26, H1 + ne_off, nw, obs_list({n0: vec(50, 30)}), {}))
+    if legacy:
+        for r in (a, b): del r["cur"]["nw"]
+    return sorted(A.cur_pairs(sorted([a, b], key=lambda r: r["_h"])))
+spot_b = A.spot_bearing(1, n0)
+check("currents: a spot's up-coast bearing is the pipeline's local coast bearing, not a fixed 330°", spot_b == 308.0, spot_b)
+p3 = run2(3, 25)
+check("currents: a 3-hour window ending at ne is centered on ne-1; the pair carries the spot's bearing", len(p3) == 1 and p3[0][0] == H1 + 24 and p3[0][-1] == 308.0, p3)
+check("currents: right-way is judged along the local bearing (radar 50° is downhill at a 308° coast, forecast 150° agrees)",
+      A.cur_stats(p3)["dir"] == 100.0 and A.cur_stats(p3)["hold"] == 100.0, A.cur_stats(p3))
+pl = run2(3, 25, legacy=True)
+check("currents: a legacy row (no window length) still loads and scores as before on the fixed 330° (there radar is uphill, forecast down), pair marked legacy",
+      len(pl) == 1 and len(pl[0]) == 9 and A.cur_stats(pl)["dir"] == 0.0, pl)
+p1 = run2(1, 24)
+check("currents: a one-hour window is centered on its own hour", len(p1) == 1 and p1[0][0] == H1 + 24, p1)
+check("currents: a two-hour window has no whole hour at its center: not paired", run2(2, 25) == [], run2(2, 25))
+check("currents: a one-hour window ending at ne is not mistaken for a 3-hour one (not paired with the hour before it)", run2(1, 25) == [], run2(1, 25))
 
 # ---------- 3. wind and seas: each forecast frame vs the reading nearest it within 90 minutes ----------
 ids = ["46025", "46224"]
@@ -278,8 +303,8 @@ with tempfile.TemporaryDirectory() as d:
             check("page: opens from ⚙️ Settings and closes Settings", pg.is_hidden("#setCard") and pg.is_visible("#accCard"))
             check("page: one percentage each, rounded: temps 97%, current 88%, wind 81%, seas 63%",
                   [t[0] for t in T] == ["97%", "88%", "81%", "63%"] and ["Water temperature map" in T[0][1], "Current direction" in T[1][1], "Wind" in T[2][1], "Seas" in T[3][1]] == [True] * 4, T)
-            check("page: each says what it counts (within 1°F of the buoys; right a day ahead; within 5 kn; within 1 ft)",
-                  "within 1°F of the buoys" in T[0][2] and "right a day ahead" in T[1][2] and "within 5 kn a day ahead" in T[2][2] and "within 1 ft a day ahead" in T[3][2], T)
+            check("page: each says what it counts (within 1°F at the buoys, near shore; right a day ahead; within 5 kn; within 1 ft)",
+                  "within 1°F at the buoys" in T[0][2] and "near shore" in T[0][1] and "right a day ahead" in T[1][2] and "within 5 kn a day ahead" in T[2][2] and "within 1 ft a day ahead" in T[3][2], T)
             check("page: no tables or charts", pg.locator("#accBody table, #accBody canvas, #accBody svg").count() == 0)
             check("page: says what the scores cover", "last 30 days" in txt and "every 3 hours" in txt, txt[-300:])
             pg.screenshot(path="/tmp/acc_page.png", full_page=False)

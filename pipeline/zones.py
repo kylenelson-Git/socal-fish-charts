@@ -19,7 +19,7 @@ def thin(ring, tol):   # Douglas-Peucker, kept simple: the rings are a few thous
         if at is not None and worst > tol: keep[at] = True; stack += [(a, at), (at, b)]
     return [p for p, k in zip(ring, keep) if k]
 def fetch(z):
-    req = urllib.request.Request(f'https://api.weather.gov/zones/forecast/{z}', headers={'Accept': 'application/geo+json', 'User-Agent': 'SCB SoCal Bight (github.com/kylenelson-Git/socal-fish-charts)'})
+    req = urllib.request.Request(f'https://api.weather.gov/zones/forecast/{z}', headers={'Accept': 'application/geo+json', 'User-Agent': polite.UA})
     return json.load(urllib.request.urlopen(req, timeout=60))
 def main(src=None):
     out = {}
