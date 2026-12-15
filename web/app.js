@@ -4083,10 +4083,11 @@ function baitHead() {
 function renderBait() {
   const box = $('#baitBox'); if (!BAIT || !(BAIT.barges || []).length) { box.hidden = true; return; }
   const port = SP.ports[S.port], here = baitFor(port), rest = BAIT.barges.filter(b => b !== here);
-  if (!here && !baitAll && !(port && BAIT.barges.some(b => nmBetween(L.latLng(port.lat, port.lon), L.latLng(b.lat, b.lon)) <= 40))) { box.hidden = true; return; }   // none within a run
+  const far = !here && !baitAll && !(port && BAIT.barges.some(b => nmBetween(L.latLng(port.lat, port.lon), L.latLng(b.lat, b.lon)) <= 40));   // none within a run
+  if (far) { $('#baitList').innerHTML = `<p class="fine">${esc(port ? port.n : 'This harbor')} doesn’t post its bait online, and no bait barge within a run of it does.</p>`; $('#baitNote').hidden = true; box.hidden = false; return; }   // Kyle, Dec 14: say so, never a missing bait list
   const row = (b, big) => `<div class="bait${big ? ' here' : ''}"><strong>${esc(b.name)}</strong>${big ? '<br>' : ': '}<span class="${big ? 'baitlist' : ''}">${esc(baitTxt(b))}</span> <span class="fine">as of ${esc(baitWhen(b))}</span></div>`;
   $('#baitList').innerHTML = (here ? row(here, true) : `<p class="fine">${esc(port ? port.n : 'This harbor')} doesn’t post its bait online. The barges that do:</p>`) + rest.map(b => row(b, false)).join('');
-  $('#baitNote').innerHTML = `Bait can change many times a day, so what’s at the barge may differ from the report. From ${esc(BAIT.source)}; the barges are open around the clock, by boat only. `
+  $('#baitNote').hidden = false; $('#baitNote').innerHTML = `Bait can change many times a day, so what’s at the barge may differ from the report. From ${esc(BAIT.source)}; the barges are open around the clock, by boat only. `
     + `<a href="${esc(BAIT.url)}" target="_blank" rel="noopener noreferrer">Bait report</a> · <a href="${esc(BAIT.insta)}" target="_blank" rel="noopener noreferrer">Instagram</a> · <a href="tel:+1${esc(BAIT.phone.replace(/\D/g, ''))}">Call ${esc(BAIT.phone)}</a>`;
   box.hidden = false;
 }
