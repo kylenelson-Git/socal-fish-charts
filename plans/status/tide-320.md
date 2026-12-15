@@ -16,3 +16,4 @@ tools/test_home.py (already in the gate, so the lists need no change): at 320 x 
 ## Log
 - Before the fix (local, pinned data): test_home 161 passed, 2 failed (the two new checks).
 - Fix: home.css, at 380 px or narrower the Plan tile's facts wrap instead of ending in '…'. test_home 163 passed, 0 failed (local, pinned data). Seen in the 320 px shot, not this job: the Map card's current value ('SLIGHT UPHILL') is cut at 320 px (noted in the tracker).
+- Review (Dec 14): wrapped, the tide line pushed the wind line below the 126 px tile. The test now also checks each line's bottom against the tile and the clipped box (failed 161/2), and at <=380 px the tiles grow (minmax(126px, auto)): test_home 163/0.

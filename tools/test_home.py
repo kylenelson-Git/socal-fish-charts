@@ -350,7 +350,8 @@ async def main():
             c2, p2, e2 = await page(state={"port": 2, **look}, ver="0.28.0", tides=TIDES_TOMORROW, vp=(320, 568))
             await p2.evaluate(f"localStorage.setItem('sfc.' + {json.dumps(key)}, {json.dumps(json.dumps(fc))})")
             await p2.reload(wait_until="domcontentloaded"); await p2.wait_for_selector("body[data-ready='1']", timeout=60000); await p2.wait_for_timeout(1200)
-            ln = await p2.evaluate("""[...document.querySelectorAll('#tiles [data-go="plan"] .htsub .hl')].map(e => ({ text: e.textContent, cut: e.scrollWidth > e.clientWidth + 1, w: e.clientWidth }))""")
+            ln = await p2.evaluate("""[...document.querySelectorAll('#tiles [data-go="plan"] .htsub .hl')].map(e => { const r = e.getBoundingClientRect(), t = e.closest('[data-go="plan"]').getBoundingClientRect(), sb = e.closest('.htsub'), sr = sb.getBoundingClientRect(), clip = getComputedStyle(sb).overflowY !== 'visible' ? sr.bottom : Infinity;
+              return { text: e.textContent, cut: e.scrollWidth > e.clientWidth + 1 || r.bottom > Math.min(t.bottom, clip) + 1, w: e.clientWidth, bottom: Math.round(r.bottom), tile: Math.round(t.bottom), box: clip === Infinity ? null : Math.round(clip) }; })""")
             check(f"at_320_px_{look['screen']}_the_plan_tiles_tide_and_wind_show_whole", any("Sat 3:02 AM High 4.2 ft" == l["text"] for l in ln) and ln and not any(l["cut"] for l in ln), ln)
             await p2.screenshot(path=f"{OUT}/plan-tile-320-{look['screen']}.png"); await c2.close()
         await pg.screenshot(path=f"{OUT}/home-smart-tiles.png")
