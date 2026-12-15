@@ -156,5 +156,24 @@ drop = 1 - day_cached / day_fresh
 print(f'     a day of builds every 3 hours: {day_fresh} WCOFS requests without the cache, {day_cached} with it ({drop:.0%} fewer)')
 check('7. the WCOFS requests per day drop by more than half (builds every 3 hours)', drop > 0.5, (day_fresh, day_cached))
 
+# cleanup touches only the cache's own run folders; truncated answers are never kept
+C2 = os.path.join(TMP, 'cache2'); shutil.rmtree(C2, ignore_errors=True); os.environ['SFC_WCOFS_CACHE'] = C2
+os.makedirs(os.path.join(C2, '20261201')); open(os.path.join(C2, '20261201', 'run.ok'), 'w').write('x')
+for name in ('20261202', 'photos', '20261201x'):   # not ours: an 8-digit folder holding someone's file, and other names
+    os.makedirs(os.path.join(C2, name)); open(os.path.join(C2, name, 'mine.txt'), 'w').write('keep')
+WC.found('20261217')
+left = sorted(os.listdir(C2))
+check("8a. cleanup removes only the cache's own older run folder, never unrelated folders or files (even 8-digit ones)",
+      '20261201' not in left and {'photos', '20261201x', '20261202'} <= set(left) and os.path.isfile(os.path.join(C2, '20261202', 'mine.txt')), left)
+U = 'https://x/MODELS/2026/12/17/wcofs.t03z.20261217.regulargrid.f003.nc.ascii?u_eastward[0:1:0][0:1:0][0:1:2][0:1:3]'
+full = 'u_eastward.u_eastward[1][1][3][4]\n' + '\n'.join(f'[0][0][{j}], 0.1, 0.2, 0.3, 0.4' for j in range(3)) + '\n'
+cut = 'u_eastward.u_eastward[1][1][3][4]\n' + '\n'.join(f'[0][0][{j}], 0.1, 0.2, 0.3, 0.4' for j in range(2)) + '\n'
+cutrow = full.rsplit(',', 2)[0]
+check('8b. a complete answer is kept', WC.write(U, full) and WC.read(U) == full)
+for n, t in (('rows missing', cut), ('last row cut mid-line', cutrow), ('header grid smaller than asked', full.replace('[3][4]', '[2][4]'))):
+    shutil.rmtree(C2, ignore_errors=True)
+    check(f'8c. a truncated answer ({n}) is not cached', WC.write(U, t) is False and WC.read(U) is None, n)
+
+
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)
