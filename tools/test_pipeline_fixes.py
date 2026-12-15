@@ -57,8 +57,11 @@ check("3 outer score: the noisier outer water scores lower than the clean mid zo
 sc2, n_out2 = run_fc(np.round(np.arange(-118.8, -117.49, 0.1), 2))
 check(f"3 outer score: too few outer cells ({n_out2}) -> published as missing (null), not mid's", "outer" in sc2 and sc2["outer"] is None, sc2.get("outer"))
 app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
-m = re.search(r"function fcSure\(zone, lead\) \{[\s\S]*?\n\}", app)
-check("3 app: fcSure() doesn't borrow mid's score when the file marks outer missing (null)", m and "FC.score[zone] || FC.score.mid" not in m.group(0) and "!== undefined" in m.group(0), m and m.group(0)[:300])
+# The deploy gate runs these tests on minified code (run_gate.py --minified): the checks that read app.js's source text run on the source only (the Tests workflow).
+MINI = app.count("\n") < 500
+if MINI: print("note: app.js is minified here; the source-text checks of app.js run in the Tests workflow")
+m = None if MINI else re.search(r"function fcSure\(zone, lead\) \{[\s\S]*?\n\}", app)
+if not MINI: check("3 app: fcSure() doesn't borrow mid's score when the file marks outer missing (null)", m and "FC.score[zone] || FC.score.mid" not in m.group(0) and "!== undefined" in m.group(0), m and m.group(0)[:300])
 
 # ---------- 4. the day maps' temperature scale ----------
 bx = src("big_export.py"); ns = {"np": np, "base64": base64}
@@ -115,9 +118,9 @@ if hd and t16:
     check("4 new reader: gets the water under 55 °F (50, 52, 53) from t16",
           all(t_ == "t16" and np.allclose(n_, w, atol=.081, equal_nan=True) for (t_, n_), w in zip(news, want)), [list(np.round(n_, 2)) for _, n_ in news])
 check("4 history.json keeps its old shape (v 1) for old apps", re.search(r'hist = \{"v": 1, ', mk) is not None)
-check("4 app: the history slider prefers t16 and falls back to the old t8 map", re.search(r"unpack\(d\.t16 \|\| d\.t\)", app) is not None)
+if not MINI: check("4 app: the history slider prefers t16 and falls back to the old t8 map", re.search(r"unpack\(d\.t16 \|\| d\.t\)", app) is not None)
 node = shutil.which("node")
-if node:
+if node and not MINI:
     fn = re.search(r"^function unpack\(s\) \{[\s\S]*?\n\}", app, re.M).group(0)
     enc = lambda tag, vs: tag + ":" + base64.b64encode(bytes(vs)).decode()
     js = fn + "\nconsole.log(JSON.stringify([" + ",".join(f"Array.from(unpack('{enc(t_, vs)}'))" for t_, vs in
