@@ -251,7 +251,7 @@ check('the fresh job exposes ref and gate from its code step, which reads the pi
       and 'PICKED: ${{ steps.pick.outputs.ref }}' in fresh and 'PICK_GATE: ${{ steps.pick.outputs.gate }}' in fresh, fresh)
 fco = block(fresh, r'^      - id: code\n', r'^      - |\Z')
 check('the code step: the picked commit (none: the triggering one); one that can\'t be fetched gives way to the triggering one, with the gate',
-      'ref="${PICKED:-$GITHUB_SHA}"' in fco and '! git fetch' in fco and 'ref="$GITHUB_SHA"; fetched=0' in fco and "if: steps.age.outputs.go == 'true'" in fco, fco)
+      'ref="${PICKED:-$GITHUB_SHA}"' in fco and '! timeout 60 git fetch' in fco and 'ref="$GITHUB_SHA"; fetched=0' in fco and "if: steps.age.outputs.go == 'true'" in fco, fco)
 check('the code step: the gate runs on a push, when the pick says anything but skip, or when the pick couldn\'t be fetched',
       '[ "$GITHUB_EVENT_NAME" = push ] || [ "$PICK_GATE" != skip ] || [ "$fetched" = 0 ]; then gate=run; else gate=skip; fi' in fco, fco)
 check('the fresh job fetches only the one script, not all of tools/',
@@ -288,13 +288,28 @@ check('the gate job uses the build\'s Python and pins', 'python-version: "3.13"'
 dif = deploy[deploy.index('if:'):deploy.index('runs-on:')]
 check('deploy: only when the build succeeded with Pages on, and the gate passed on the very commit built, or was skipped when the build says it wasn\'t needed',
       ' '.join(dif.split()) == "if: >- !cancelled() && needs.build.result == 'success' && needs.build.outputs.pages == 'true' && "
-      "((needs.gate.result == 'success' && needs.gate.outputs.sha == needs.build.outputs.sha) || (needs.gate.result == 'skipped' && needs.build.outputs.gate == 'skip'))", dif)
+      "((needs.gate.result == 'success' && needs.gate.outputs.sha == needs.build.outputs.sha && needs.build.outputs.minified == 'true') || "
+      "(needs.gate.result == 'skipped' && needs.build.outputs.gate == 'skip'))", dif)
+stamp = block(build, r'^      - id: stamp\n', r'^      - (?!id: stamp)')
+check('the build stamps when it was made (output built, epoch seconds), just before the upload',
+      'built: ${{ steps.stamp.outputs.built }}' in build and 'echo "built=$(date +%s)" >> "$GITHUB_OUTPUT"' in stamp
+      and 0 < build.find('id: stamp') < build.find('uses: actions/upload-pages-artifact'), stamp)
+age = deploy[deploy.find('name: The build is under 60 minutes old'):deploy.find('id: deployment')]
+check('deploy refuses a build over 60 minutes old (a re-run of failed jobs reuses the first attempt\'s build) before it publishes, with a clear line',
+      age and 'BUILT: ${{ needs.build.outputs.built }}' in age and '-gt 3600' in age and '::error::' in age and 'exit 1' in age
+      and "''|*[!0-9]*) BUILT=0" in age and deploy.find('name: The build is under 60 minutes old') < deploy.find('id: deployment'), age)
+check('the code step can\'t hang or fail fresh: the fetch has 60 seconds, and the step continues on error',
+      'timeout 60 git fetch' in fco and 'continue-on-error: true' in fco, fco)
+# the number of parts: the matrix list and the /N given to run_gate.py --shard must agree, in tests.yml and in daily.yml's gate job
+tests_yml = open(os.path.join(ROOT, '.github', 'workflows', 'tests.yml')).read()
+for what, text in (('tests.yml', tests_yml), ('daily.yml gate job', gjob)):
+    mat = re.findall(r'^\s+shard: \[([\d, ]+)\]', text, re.M)
+    ns = re.findall(r'--shard \$\{\{ matrix\.shard \}\}/(\d+)', text)
+    want = list(range(1, int(ns[0]) + 1)) if len(ns) == 1 else None
+    check(f'{what}: the matrix lists parts 1 to N, N as given to run_gate.py --shard I/N',
+          len(mat) == 1 and want and [int(x) for x in mat[0].split(',')] == want, (mat, ns))
 mini = block(build, r'^      - name: Minify the app\'s code', r'^      # |^      - (?!name: Minify)')
 gmini = block(gjob, r'^      - name: Minify the app\'s code', r'^      # |^      - (?!name: Minify)')
-check('the gate job minifies with exactly the build\'s minify step, before its gate step', gmini and gmini == mini
-      and 0 < gjob.find("name: Minify the app's code") < gjob.find('name: The test gate before a code deploy'), (gmini, mini))
-check('the minify step is inline (the deploy does not depend on a helper file), skips a file an older commit lacks, and checks home.js and friends.js',
-      'esbuild@0.25.0' in mini and 'tools/minify_web.sh' not in mini and '[ -f "$f" ] || continue' in mini and 'web/home.js' in mini and 'web/friends.js' in mini, mini)
 pos = lambda s: build.find(s)
 check('order: minify, then smoke test, then the Pages upload',
       0 < pos("name: Minify the app's code") < pos('name: Smoke test the build') < pos('uses: actions/upload-pages-artifact'), '')
@@ -334,5 +349,15 @@ for what, text in (('daily.yml', mini), ('minify_web.sh', sh)):
     check(f'minify: {what} copies back only after every output parses and is not empty',
           'node --check "$f"' in text and '-s ' in text and 'app.css' in text and 'code goes out as written' in text, text[-600:])
 
+check('the gate job minifies with the build\'s commands (same esbuild lines, same files checked), before its gate step',
+      gmini and esbuild_lines(gmini) == esbuild_lines(mini) and check_list(gmini) == check_list(mini)
+      and 0 < gjob.find("name: Minify the app's code") < gjob.find('name: The test gate before a code deploy'), (gmini, mini))
+check('the gate job: a minify that fails stops the gate (it must test the code that goes live), never "goes out as written"',
+      'code goes out as written' not in gmini and re.search(r'else echo "::error::[^\n]*"; exit 1; fi', gmini), gmini[-500:])
+check('the build says whether it minified (output minified, true or false from its minify step)',
+      'minified: ${{ steps.minify.outputs.minified }}' in build and 'id: minify' in mini
+      and 'echo "minified=true" >> "$GITHUB_OUTPUT"' in mini and 'echo "minified=false" >> "$GITHUB_OUTPUT"' in mini, mini[-600:])
+check('the minify step is inline (the deploy does not depend on a helper file), skips a file an older commit lacks, and checks home.js and friends.js',
+      'esbuild@0.25.0' in mini and 'tools/minify_web.sh' not in mini and '[ -f "$f" ] || continue' in mini and 'web/home.js' in mini and 'web/friends.js' in mini, mini)
 print('ALL PASS' if not fails else f'FAILED: {fails}')
 sys.exit(1 if fails else 0)

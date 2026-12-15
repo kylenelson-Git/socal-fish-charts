@@ -252,8 +252,10 @@ parts = [rg.shard_files(gate_files, secs, i, 4) for i in range(1, 5)]
 load = [sum(secs.get(f, rg.DEFAULT_SECS) for f in p_) for p_ in parts]
 check('--shard x/4: the 4 parts of the real gate take within 20% of each other (by "secs" in tools/suites.json)',
       min(load) > 0 and max(load) <= 1.2 * min(load), load)
-check('"secs" in tools/suites.json has a time for every gate file, and only whole seconds',
-      set(gate_files) <= set(secs) and all(isinstance(v, int) and v >= 0 for v in secs.values()), sorted(set(gate_files) - set(secs)))
+check('"secs" in tools/suites.json: whole seconds only', all(isinstance(v, int) and v >= 0 for v in secs.values()), secs)
+no_secs = sorted(set(gate_files) - set(secs))
+if no_secs:   # the one rule: a file with no time counts DEFAULT_SECS (60 s); a warning, not a failure, so a new test never blocks
+    print(f'WARNING: no "secs" in tools/suites.json for {", ".join(no_secs)}: counted as {rg.DEFAULT_SECS} s each for --shard')
 fake = ['t_a', 't_b', 't_c', 't_d', 't_e']
 check('--shard: a file with no time counts DEFAULT_SECS, and the longest go first to the emptiest part',
       [rg.shard_files(fake, {'t_a': 100, 't_b': 90, 't_c': 10}, i, 2) for i in (1, 2)] == [['t_a', 't_e'], ['t_b', 't_c', 't_d']], '')   # a 100 and b 90 open the parts; d and e (60 each) go to b's then a's; c (10) to the lighter

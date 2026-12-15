@@ -87,14 +87,17 @@ jobs:
       # is settled here, once, for both. The rule is the build's old one: the picked commit (none: the one that started this run);
       # if it can't be fetched, the one that started this run instead. The gate runs on a push, when the pick says run (anything
       # but skip), or when the picked commit couldn't be fetched.
+      # (It can't fail this job: a fetch that errs or takes over 60 s falls back to the commit that started the run, and if the step
+      # itself breaks, ref and gate stay empty: the build and the gate then use that commit, and the gate runs.)
       - id: code
         if: steps.age.outputs.go == 'true'
+        continue-on-error: true
         env:
           PICKED: ${{ steps.pick.outputs.ref }}
           PICK_GATE: ${{ steps.pick.outputs.gate }}
         run: |
           ref="${PICKED:-$GITHUB_SHA}"; fetched=1
-          if [ "$ref" != "$GITHUB_SHA" ] && ! git fetch -q --no-tags --depth=1 origin "$ref"; then
+          if [ "$ref" != "$GITHUB_SHA" ] && ! timeout 60 git fetch -q --no-tags --depth=1 origin "$ref"; then
             echo "::warning::The picked commit $ref can't be fetched, so the commit that started this run is used (and the gate runs)"
             ref="$GITHUB_SHA"; fetched=0
           fi
@@ -122,6 +125,8 @@ jobs:
       pages: ${{ steps.pages.outputs.on }}
       data: ${{ steps.manifest.outputs.data }}
       sha: ${{ steps.built.outputs.sha }}   # the commit this build checked out: the deploy goes ahead only if the gate tested this one
+      minified: ${{ steps.minify.outputs.minified }}   # true or false: when the gate ran (always on minified code), the deploy needs true
+      built: ${{ steps.stamp.outputs.built }}   # when the bundle was made (epoch seconds): the deploy refuses one over 60 minutes old
       # run or skip: the test gate's rule as the build saw it (before Dec 15 this was the gate step's own if:). The deploy needs a
       # passed gate when it says run.
       gate: ${{ (github.event_name == 'push' || needs.fresh.outputs.gate != 'skip' || steps.code.outcome == 'failure') && 'run' || 'skip' }}
@@ -279,6 +284,7 @@ jobs:
       # (The same commands are in tools/minify_web.sh for the local gate, python3 tools/run_gate.py --minified; tools/test_gated_commit.py checks they match.
       # A file the picked commit doesn't have, such as home.js or friends.js in an older one, is skipped.)
       - name: Minify the app's code
+        id: minify
         run: |
           for f in web/app.js web/depth.js web/relief.js web/depthwork.js web/native.js web/sw.js web/home.js web/pages.js web/friends.js web/logpage.js web/boot.js; do [ -f "$f" ] || continue; node --check "$f" || { echo "::error::$f doesn't parse: nothing deploys until it's fixed"; exit 1; }; done   # v0.18.4: a broken file stops the deploy
           rm -rf /tmp/min && mkdir -p /tmp/min && ok=1
@@ -287,7 +293,8 @@ jobs:
           if [ "$ok" = 1 ]; then for f in /tmp/min/*.js; do if ! node --check "$f"; then ok=0; fi; done; fi
           if [ "$ok" = 1 ] && [ -s /tmp/min/app.js ] && [ -s /tmp/min/app.css ]; then
             wc -c web/app.js web/app.css; cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css
-          else echo "::warning::Minifying didn't work this time: the code goes out as written"; fi
+            echo "minified=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::Minifying didn't work this time: the code goes out as written"; echo "minified=false" >> "$GITHUB_OUTPUT"; fi
       # v0.18.4: the app as built must load with no script errors, with every outside request blocked; if not, nothing deploys
       # and the live site keeps the last good build
       - name: Smoke test the build
@@ -314,6 +321,9 @@ jobs:
       - id: manifest
         if: steps.pages.outputs.on == 'true'
         run: echo "data=$(python3 tools/live_check.py manifest web/data)" >> "$GITHUB_OUTPUT"
+      - id: stamp
+        if: steps.pages.outputs.on == 'true'
+        run: echo "built=$(date +%s)" >> "$GITHUB_OUTPUT"
       - if: steps.pages.outputs.on == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
@@ -358,7 +368,7 @@ jobs:
           if [ "$ok" = 1 ]; then for f in /tmp/min/*.js; do if ! node --check "$f"; then ok=0; fi; done; fi
           if [ "$ok" = 1 ] && [ -s /tmp/min/app.js ] && [ -s /tmp/min/app.css ]; then
             wc -c web/app.js web/app.css; cp /tmp/min/*.js /tmp/min/app.css web/; wc -c web/app.js web/app.css
-          else echo "::warning::Minifying didn't work this time: the code goes out as written"; fi
+          else echo "::error::Minifying didn't work, so the gate can't test the code that goes live: no deploy this run"; exit 1; fi
       - name: The test gate before a code deploy
         run: |
           pip install --quiet playwright==1.63.0
@@ -368,18 +378,29 @@ jobs:
           python3 tools/run_gate.py --shard ${{ matrix.shard }}/4
   # Deploys only a build whose commit passed the gate in this run (every part, on that very commit), or a build the gate wasn't
   # needed for (the gate job skipped and the build agrees it wasn't needed). A failed, cancelled or timed-out part: no deploy.
+  # When the gate ran, the build must have minified too: the gate only ever tests minified code (its minify can't fall back).
   deploy:
     needs: [build, gate]
     timeout-minutes: 15
     if: >-
       !cancelled() && needs.build.result == 'success' && needs.build.outputs.pages == 'true' &&
-      ((needs.gate.result == 'success' && needs.gate.outputs.sha == needs.build.outputs.sha) ||
+      ((needs.gate.result == 'success' && needs.gate.outputs.sha == needs.build.outputs.sha && needs.build.outputs.minified == 'true') ||
        (needs.gate.result == 'skipped' && needs.build.outputs.gate == 'skip'))
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # "Re-run failed jobs" on one flaky gate part re-runs this job against the first attempt's build, which may be hours old by
+      # then and older than what's live. Over 60 minutes old: refused, with a line saying so (re-run all jobs for a fresh build).
+      - name: The build is under 60 minutes old
+        env:
+          BUILT: ${{ needs.build.outputs.built }}
+        run: |
+          case "$BUILT" in ''|*[!0-9]*) BUILT=0;; esac
+          age=$(( $(date +%s) - BUILT ))
+          echo "This bundle was built $((age / 60)) minutes ago (run attempt ${{ github.run_attempt }})."
+          if [ "$age" -gt 3600 ]; then echo "::error::Not deploying: this bundle was built $((age / 60)) minutes ago (over 60), most likely a re-run of failed jobs reusing an earlier attempt's build. Re-run all jobs for a fresh build."; exit 1; fi
       - id: deployment
         uses: actions/deploy-pages@v5
       # The live site must serve each data file just published: HTTP 200, the same byte count, valid JSON (tools/live_check.py;
