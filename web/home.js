@@ -493,7 +493,7 @@ window.sfcHomeStart = A => {
       const bound = d.word === 'Slack' ? 'Under 0.1 kn' : `Toward ${d.comp}`;   // (v0.36: the way the water moves; north and south were wrong where the coast runs east-west)
       // fixes-data (Dec 14): the radar reading's own age, from its grid's newest hour; past the app's 6 hours (CUR_OLD_H: the radar runs a few
       // hours late as a rule) the cell says how old it is, in the old style. Baja's Navy drift is a forecast for this hour (no age)
-      const ch = typeof curAgeH === 'function' ? curAgeH(c) : null, old = ch != null && ch > (typeof CUR_OLD_H === 'number' ? CUR_OLD_H : 6);
+      const ch = A.curAgeH ? A.curAgeH(c) : null, old = ch != null && ch > (A.CUR_OLD_H || 6);   // (app.js's own, through its exports: home.js can't see inside app.js)
       cells.push({ label: 'Current', value: d.word.toUpperCase(), sub: old ? ageWords(ch) : bound, old });
       words.push(`current ${d.word.toLowerCase()}${old ? `, ${ageWords(ch)}` : ''}`);
     } else none('Current', A.C || p.mx ? 'None here' : 'Didn’t load');
