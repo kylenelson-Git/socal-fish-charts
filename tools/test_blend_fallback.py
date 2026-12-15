@@ -25,7 +25,7 @@ map with a front the blend smooths over, and 12 buoys that read the sharp water)
 
     python3 tools/test_blend_fallback.py            (about 3 minutes; the gate: python3 tools/run_gate.py --only test_blend_fallback.py)
 """
-import contextlib, datetime as dt, importlib, io, json, os, shutil, subprocess, sys, tempfile
+import base64, contextlib, datetime as dt, importlib, io, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 import numpy as np
@@ -156,6 +156,18 @@ def build(d, src, switch, code_dir=PIPE):
 def same(a, b):   # two charts alike but for when they were built
     strip = lambda x: {k: v for k, v in x.items() if k not in ("built", "asof")}
     return strip(a) == strip(b)
+SCALE = {"t8": (55, 0.1), "t15": (50, 0.15), "t16": (45, 0.16)}   # history.json's day maps moved from t8 to t16 (Dec 15, 2026 review)
+def hist_alike(m, a):   # the same history days, each map read to °F: blanks in the same cells, within one step of either scale
+    if len(m) != len(a): return False
+    for x, y in zip(m, a):
+        if {k: v for k, v in x.items() if k != "t"} != {k: v for k, v in y.items() if k != "t"}: return False
+        (tx, bx), (ty, by) = x["t"].split(":", 1), y["t"].split(":", 1)
+        vx, vy = np.frombuffer(base64.b64decode(bx), "u1"), np.frombuffer(base64.b64decode(by), "u1")
+        if len(vx) != len(vy) or np.any((vx == 255) != (vy == 255)): return False
+        fx, fy = SCALE[tx][0] + SCALE[tx][1] * vx.astype(float), SCALE[ty][0] + SCALE[ty][1] * vy.astype(float)
+        inside = (vx != 255) & (vx != 0) & (vx != 254) & (vy != 0) & (vy != 254)   # (where neither is pinned at its scale's end)
+        if np.any(np.abs(fx - fy)[inside] > (SCALE[tx][1] + SCALE[ty][1]) / 2 + 1e-6): return False
+    return True
 
 A = build(folder("a"), SRC, "0")
 check("2a_sharp_map_there_switch_off_builds", A["status"] == 0 and A["gate"] == 0 and A["app"]["sdays"] == DAYS and A["app"]["stats"].get("fromSharp") and A["app"]["brk"]
@@ -230,7 +242,7 @@ for f in os.listdir(PIPE):   # the reference versions of the scripts this change
     if f.endswith(".py"): shutil.copy(PIPE / f, mp / f)
 for f in SCRIPTS: shutil.copy(REF / f, mp / f)
 M = build(folder("m"), SRC, "0", code_dir=mp)
-check("4a_switch_off_makes_the_reference_chart", M["status"] == 0 and same(M["app"], A["app"]) and M["hist"]["days"] == A["hist"]["days"],
+check("4a_switch_off_makes_the_reference_chart", M["status"] == 0 and same(M["app"], A["app"]) and hist_alike(M["hist"]["days"], A["hist"]["days"]),
       [k for k in set(M["app"]) | set(A["app"]) if M["app"].get(k) != A["app"].get(k)] if M["status"] == 0 else M["log"][-1:])
 Mn = build(folder("mn"), NOSHARP, "0", code_dir=mp)
 core_line = lambda out: [x for x in out.splitlines() if x.startswith("CORE INPUTS MISSING")]   # (this branch adds a ::warning:: line after it: 5f)
