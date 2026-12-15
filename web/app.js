@@ -7097,6 +7097,7 @@ async function checkPushLink(h = location.hash) {
   if (location.hash === h) history.replaceState(history.state, '', location.pathname + location.search);
   const c = crewsOn().find(x => x.i === m[2]); if (!c) return;
   // Home (v0.29.1): the section first, so the chat or the bite opens where it can be seen (and counts as read only then)
+  window.sfcNoteAt = Date.now();   // the Groups page (v0.36.8): a notification's chat or card adds no step of its own, so Back returns where you were (v0.29.1)
   if (m[1] === 'chat') { homeHook('show', 'groups'); crewChatOpen(c.i); return; }
   try { await crewSync(c); } catch (e) { /* offline: what's here */ }
   const p = crewPosts(c.i).find(x => x.id === m[3]);

@@ -340,14 +340,14 @@ window.sfcPagesStart = (A, H) => {
       const viewMo = new MutationObserver(sg(() => {
         if (el.hidden || cc.parentNode !== el) return;
         el.classList.toggle('carding', !cc.hidden);
-        if (!cc.hidden) { if (!onStep() && H.step) H.step('card'); }
+        if (!cc.hidden) { if (!onStep() && H.step && !(Date.now() - (window.sfcNoteAt || 0) < 1500)) H.step('card'); }   // a notification's chat: no step (Back goes where you were)
         else if (onStep()) history.back();   // closed by its own button: the step goes too, so no extra one is left behind
       }));
       viewMo.observe(cc, { attributes: true, attributeFilter: ['hidden'] }); gundo.push(() => viewMo.disconnect());
       gundo.push(() => el.classList.remove('carding'));
       const closeCard = () => { const x = cc.querySelector('[data-cx]'); if (x) x.click(); else cc.hidden = true; };
       $('#hgrpBack').onclick = sg(() => { if (onStep()) history.back(); else closeCard(); });
-      const step = sg((sub) => { if (!sub && inView()) closeCard(); });   // a back step landed on the list: the card closes
+      const step = sg((sub) => { if (!sub && inView() && !(Date.now() - (window.sfcNoteAt || 0) < 1500)) closeCard(); });   // (a notification's link lands as a step too: it doesn't close the chat it opens)   // a back step landed on the list: the card closes
       // ---------- showing (pages.js's show asks, inside home.js's router) ----------
       const show = sg(from => {
         const was = !el.hidden;

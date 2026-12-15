@@ -217,7 +217,14 @@ async def main():
         ctx, pg, errs = await page(hash=f"#chat={G1}", wait=1500); s = await st(pg)
         check("a_notification_tap_opens_the_chat_inside_the_page", s["page"] and s["card"] and s["cardIn"] and s["kind"] == "chat" and s["sec"] == "groups", s)
         await back(pg); s = await st(pg)
-        check("back_from_a_notifications_chat_lands_on_the_list", ok_page(s) and not s["card"], s)
+        check("back_from_a_notifications_chat_returns_where_you_were", (s["home"] or s["sec"] == "map") and not s["card"] and not s["page"], s)   # v0.29.1: a notification adds no step of its own
+        await ctx.close()
+        # the app already open on Home: a notification tap (the service worker's message) opens the chat in the page; Back is Home again
+        ctx, pg, errs = await page()
+        await ev(pg, f"navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {{ data: {{ sfc: 'open', url: location.origin + location.pathname + '#chat={G1}' }} }}))"); await pg.wait_for_timeout(1500); s = await st(pg)
+        check("a_notification_while_on_home_opens_the_chat_in_the_page", s["page"] and s["card"] and s["cardIn"] and s["kind"] == "chat", s)
+        await back(pg); s = await st(pg)
+        check("and_back_from_it_is_home", s["home"] and not s["card"] and not s["page"], s)
         check("links_no_page_errors", not errs, errs)
         await ctx.close()
 

@@ -99,6 +99,8 @@ async def ready(pg, url=None):
     await pg.goto(url or BASE + "index.html#groups", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
 async def groups(pg):   # the Groups section on screen
     await pg.evaluate("sfcT.home ? sfcT.home.go('groups') : document.querySelector('.tabs [data-tab=groups]').click()"); await pg.wait_for_timeout(500)
+async def add_friend(pg):   # the Groups page (v0.36.8): with no groups yet, its empty card carries the Add a friend button
+    await pg.click("#friendAdd" if await pg.evaluate("(() => { const b = document.querySelector('#friendAdd'); return !!b && b.getClientRects().length > 0; })()") else "#hgrpAddFriend")
 async def sync(pg, ms=1800):
     await pg.evaluate("sfcT.crew.poll()"); await pg.wait_for_timeout(ms)
 close = "document.querySelector('#crewCard').hidden || document.querySelector('#crewCard [data-cx]').click()"
@@ -113,9 +115,10 @@ CHAT = """(() => { const c = document.querySelector('#crewCard'); return { kind:
   send: !!c.querySelector('#chText'), text: c.textContent.replace(/\\s+/g, ' ').trim() }; })()"""
 # v0.29.1's Home: where is the person, and can they see (and tap) a card? (as in test_home.py)
 ST = "({ home: !document.querySelector('#home').hidden, sec: document.body.dataset.sec || '' })"
+# v0.36.8: a long chat opens scrolled to its newest line, so VIS looks at the part on screen
 VIS = """(sel => { const c = document.querySelector(sel); if (!c || c.hidden) return false; const r = c.getBoundingClientRect(); let inert = false;
   for (let e = c; e; e = e.parentElement) if (e.inert) inert = true;
-  const hit = document.elementFromPoint(r.left + Math.min(r.width / 2, 60), r.top + Math.min(r.height / 2, 30)); return !inert && !!hit && !!hit.closest(sel); })"""
+  const top = Math.max(r.top, 0), hit = document.elementFromPoint(r.left + Math.min(r.width / 2, 60), top + Math.min((r.bottom - top) / 2, 30)); return !inert && !!hit && !!hit.closest(sel); })"""
 # when the chat's unread mark is cleared (sfc.chatSeen is written), was the chat already on screen, Home out of the way?
 SPY = """(() => { const set = Storage.prototype.setItem; window.__seen = [];
   Storage.prototype.setItem = function (k, v) { if (k === 'sfc.chatSeen' && document.body) window.__seen.push({ home: !document.getElementById('home').hidden, sec: document.body.dataset.sec || '' }); return set.call(this, k, v); }; })()"""
@@ -160,9 +163,9 @@ async def run():
 
         # ---- 1. add a friend ----
         sec = await kp.evaluate("""(() => { const f = document.querySelector('#friendSec'), g = document.querySelector('#crewSec .grphead');
-          return { shown: !!f && !f.hidden && f.offsetParent !== null, above: !!f && !!g && !!(f.compareDocumentPosition(g) & Node.DOCUMENT_POSITION_FOLLOWING), head: f ? f.querySelector('h2').textContent : '', add: (document.querySelector('#friendAdd') || {}).textContent || '' }; })()""")
-        check("friends_above_code_groups", sec["shown"] and sec["above"] and "Friends" in sec["head"] and "Add a friend" in sec["add"], sec)
-        await DEV.offline(kctx); await kp.click("#friendAdd"); await kp.wait_for_timeout(300)
+          return { shown: !!f && !f.hidden && f.offsetParent !== null, above: !!f && !!g && !!(f.compareDocumentPosition(g) & Node.DOCUMENT_POSITION_FOLLOWING), head: f ? f.querySelector('h2').textContent : '', add: (document.querySelector('#friendAdd') || {}).textContent || '', empty: !!document.querySelector('#hgrpAddFriend') && document.querySelector('#hgrpAddFriend').getClientRects().length > 0 }; })()""")
+        check("friends_above_code_groups", (sec["shown"] and sec["above"] or sec.get("empty")) and "Friends" in sec["head"] and "Add a friend" in sec["add"], sec)   # v0.36.8: no groups yet, the Groups page shows its empty card, which carries Add a friend
+        await DEV.offline(kctx); await add_friend(kp); await kp.wait_for_timeout(300)
         c = await kp.evaluate(CARD)
         check("add_asks_for_your_name", "cwMe" in c["ids"] and not c["hidden"], c)
         await kp.fill("#cwMe", "Kyle"); await kp.click("#frMake"); await kp.wait_for_timeout(800)
@@ -215,7 +218,7 @@ async def run():
         check("used_link_says_so", "This friend link was already used. Ask for a new one." in t and not await pp.evaluate("sfcT.friends.list().length") and members(pid) == 2, t)
         await ready(bp, L1); c = await bp.evaluate(CARD)
         check("link_of_a_friendship_youre_in_opens_that_friend", c["kind"] == "friend" and "Kyle" in c["title"], c)
-        await groups(kp); await kp.click("#friendAdd"); await kp.wait_for_timeout(300)
+        await groups(kp); await add_friend(kp); await kp.wait_for_timeout(300)
         if await kp.evaluate("!!document.querySelector('#frMake')"): await kp.click("#frMake")
         await kp.wait_for_timeout(1500); L2 = ((await kp.evaluate(SHARED)) or {}).get("url", ""); pid2 = link_data(L2).get("i")
         await ready(kp, L2); t = await kp.evaluate(TOAST)
@@ -236,7 +239,7 @@ async def run():
             await kp.evaluate(f"[...document.querySelectorAll('#friendList li[data-f=\"{pid2}\"] button')].find(x => /Clear|Cancel/.test(x.textContent)).click()"); await kp.wait_for_timeout(600)
         check("an_expired_link_can_be_cleared", not [r for r in await kp.evaluate(ROWS) if r["id"] == pid2], await kp.evaluate(ROWS))
         # a second "Kyle" (Pat's phone, named Kyle for a moment): Bennett is asked before adding a double
-        await pp.evaluate("localStorage.setItem('sfc.crewMe', JSON.stringify('Kyle'))"); await ready(pp); await groups(pp); await pp.click("#friendAdd"); await pp.wait_for_timeout(300)
+        await pp.evaluate("localStorage.setItem('sfc.crewMe', JSON.stringify('Kyle'))"); await ready(pp); await groups(pp); await add_friend(pp); await pp.wait_for_timeout(300)
         await pp.click("#frMake"); await pp.wait_for_timeout(1500); L3 = ((await pp.evaluate(SHARED)) or {}).get("url", ""); pid3 = link_data(L3).get("i")
         await ready(bp, L3); c = await bp.evaluate(CARD)
         check("same_name_asks_before_a_double", c["kind"] == "friendAsk" and "already have a friend called Kyle" in c["text"], c)
@@ -302,10 +305,10 @@ async def run():
         await kp.fill("#cwName", "Dana Point boys"); await kp.click("#cwMake"); await kp.wait_for_timeout(2000)
         glink = await kp.evaluate("document.querySelector('#cwLink').value"); gid = await kp.evaluate("sfcT.chat.crews.find(c => !c.pr).i"); await kp.evaluate(close)
         await ready(pp, glink); await pp.click("#cwJoin"); await pp.wait_for_timeout(1500); await pp.evaluate(close)
-        await groups(kp); await kp.click("#friendAdd"); await kp.wait_for_timeout(300); await kp.click("#frMake"); await kp.wait_for_timeout(1500)
+        await groups(kp); await add_friend(kp); await kp.wait_for_timeout(300); await kp.click("#frMake"); await kp.wait_for_timeout(1500)
         LM = ((await kp.evaluate(SHARED)) or {}).get("url", ""); pidm = link_data(LM).get("i"); await kp.evaluate(close)
         # (Pat now has one group and no friend; a waiting link of his own doesn't count as a conversation)
-        await groups(pp); await pp.click("#friendAdd"); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(1500); await pp.evaluate(close)
+        await groups(pp); await add_friend(pp); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(1500); await pp.evaluate(close)
         await ready(pp, BASE + "index.html"); await pp.click('#tiles [data-go="groups"]'); await pp.wait_for_timeout(900); ch = await pp.evaluate(CHAT)
         check("waiting_link_doesnt_count_as_a_conversation", ch["kind"] == "chat" and "Dana Point boys" in ch["title"], ch)
         await pp.evaluate(close)
@@ -477,13 +480,13 @@ async def run():
         # ---- the app and the server update separately: a stand-in OLD server (health v5; then one that makes an ordinary group) ----
         async def old_health(route): await route.fulfill(status=200, content_type="application/json", headers={"Access-Control-Allow-Origin": "*"}, body='{"ok":true,"v":5}')
         await ready(pp); await groups(pp); pn = await pp.evaluate("sfcT.friends.list().length"); await pp.route("**/v1/health", old_health)
-        await pp.click("#friendAdd"); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(1500); t = await pp.evaluate(TOAST)
+        await add_friend(pp); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(1500); t = await pp.evaluate(TOAST)
         check("stand_in_old_server_no_friend_link_is_made", "Friends isn’t ready yet. Try again in a few minutes." in t and await pp.evaluate("sfcT.friends.list().length") == pn, t)
         await pp.unroute("**/v1/health"); await pp.evaluate(close)
         async def no_max(route):   # the real server's answer with max taken out, as a server from before pairs would give
             resp = await route.fetch(url=DEV.base + route.request.url.split(".workers.dev", 1)[1]); j = await resp.json(); j.pop("max", None); await route.fulfill(response=resp, body=json.dumps(j))
         await pp.route("**/v1/crews/*/posts?*", no_max)
-        await pp.click("#friendAdd"); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(2000); t = await pp.evaluate(TOAST)
+        await add_friend(pp); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(2000); t = await pp.evaluate(TOAST)
         check("stand_in_old_server_a_pair_without_max_is_taken_back", "Friends isn’t ready yet" in t and await pp.evaluate("sfcT.friends.list().length") == pn, t)
         await pp.unroute("**/v1/crews/*/posts?*"); await pp.evaluate(close)
         # a weak signal: the health check never answers (a stand-in: a routed request held for 12 s), so the phone gives up at about 8 s
@@ -492,14 +495,14 @@ async def run():
             try: await route.abort()
             except Exception: pass
         await pp.reload(wait_until="domcontentloaded"); await pp.wait_for_selector("body[data-ready='1']", timeout=60000); await pp.wait_for_timeout(1200); await groups(pp); await pp.route("**/v1/health", stall)   # (a fresh page: it hasn't checked the server yet)
-        await pp.click("#friendAdd"); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(1000); mid_t = await pp.evaluate("(document.querySelector('#frMake') || {}).textContent || ''"); mid_c = await pp.evaluate(CARD)
+        await add_friend(pp); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(1000); mid_t = await pp.evaluate("(document.querySelector('#frMake') || {}).textContent || ''"); mid_c = await pp.evaluate(CARD)
         await pp.wait_for_timeout(8500); t = await pp.evaluate(TOAST); bt = await pp.evaluate("document.querySelector('#frMake') && document.querySelector('#frMake').textContent")
         check("a_stalled_health_check_gives_up_and_says_it_couldnt_reach_the_server", mid_t == "Making it…" and "Couldn’t reach the server" in t and "Try again" in t and bt == "Make my friend link" and await pp.evaluate("sfcT.friends.list().length") == pn, {"during": mid_t, "card": mid_c, "toast": t, "button": bt})
         await pp.unroute("**/v1/health"); await pp.evaluate(close)
         # a network blip just after the link is made (the first check fails; a stand-in: routed requests aborted): the link is kept, waiting
         await ready(pp); await groups(pp); await pp.evaluate("window.__shared = []")
         await pp.route("**/v1/crews/*/posts?*", lambda r: r.abort())
-        await pp.click("#friendAdd"); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(2000); t = await pp.evaluate(TOAST)
+        await add_friend(pp); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(2000); t = await pp.evaluate(TOAST)
         await pp.unroute("**/v1/crews/*/posts?*")
         pidA = link_data(((await pp.evaluate(SHARED)) or {}).get("url", "")).get("i"); await pp.evaluate(close); ra = [r for r in await pp.evaluate(ROWS) if r["id"] == pidA]
         check("a_failed_check_after_making_a_link_keeps_it_waiting", pidA and "isn’t ready" not in t and ra and ra[0]["wait"] and members(pidA) == 1 and await pp.evaluate("sfcT.friends.list().length") == pn + 1, {"toast": t, "pid": pidA, "row": ra, "m": members(pidA)})
@@ -507,7 +510,7 @@ async def run():
         check("and_the_next_good_check_with_max_2_keeps_it", ra and ra[0]["wait"] and members(pidA) == 1, ra)
         await pp.evaluate(f"document.querySelector('#friendList li[data-f=\"{pidA}\"] [data-fcancel]').click()"); await pp.wait_for_timeout(1000)
         await pp.evaluate("window.__shared = []"); await pp.route("**/v1/crews/*/posts?*", lambda r: r.abort())
-        await pp.click("#friendAdd"); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(2000)
+        await add_friend(pp); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(2000)
         await pp.unroute("**/v1/crews/*/posts?*")
         pidB = link_data(((await pp.evaluate(SHARED)) or {}).get("url", "")).get("i"); await pp.evaluate(close)
         kept = any(r["id"] == pidB for r in await pp.evaluate(ROWS))
@@ -563,7 +566,7 @@ async def run():
         check("a_removed_friendship_is_gone_for_good", rejoin[0] == 401, rejoin)
 
         # ---- 1 (iPhone). a link opened in Safari: copy it for the app, or accept here; the paste box takes a friend link ----
-        await groups(kp); await kp.click("#friendAdd"); await kp.wait_for_timeout(300); await kp.click("#frMake"); await kp.wait_for_timeout(1500)
+        await groups(kp); await add_friend(kp); await kp.wait_for_timeout(300); await kp.click("#frMake"); await kp.wait_for_timeout(1500)
         L5 = ((await kp.evaluate(SHARED)) or {}).get("url", ""); pid5 = link_data(L5).get("i"); await kp.evaluate(close)
         await groups(pp); await pp.fill("#crewPaste", "Add me on Saltwater Dashboard! " + L5); await pp.click("#crewPasteGo"); await pp.wait_for_timeout(500); c = await pp.evaluate(CARD)
         check("paste_box_takes_a_friend_link", c["kind"] == "friendAsk" and "Kyle wants to be friends" in c["text"] and "Paste a group or friend link" == await pp.evaluate("document.querySelector('#crewPaste').placeholder"), c)
@@ -601,7 +604,7 @@ async def run():
         check("safari_no_page_errors", not serr, serr); await sctx.close()
 
         # the iPhone App Store app has no chat: its Keep / Remove card says to ask them another way
-        await groups(mp); await mp.evaluate("window.__shared = []"); await mp.click("#friendAdd"); await mp.wait_for_timeout(300); await mp.click("#frMake"); await mp.wait_for_timeout(1500)
+        await groups(mp); await mp.evaluate("window.__shared = []"); await add_friend(mp); await mp.wait_for_timeout(300); await mp.click("#frMake"); await mp.wait_for_timeout(1500)
         LX = ((await mp.evaluate(SHARED)) or {}).get("url", ""); pidx = link_data(LX).get("i"); await mp.evaluate(close)
         await ready(pp, LX); await pp.click("#frAccept"); await pp.wait_for_timeout(2500)
         await sync(mp); await groups(mp); rx = [r for r in await mp.evaluate(ROWS) if r["id"] == pidx]
