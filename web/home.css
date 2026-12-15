@@ -64,6 +64,12 @@ html[data-sd] .hchamf:focus-visible, html[data-sd] .htile:focus-visible { outlin
   --c: 7px; clip-path: polygon(var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c)); }
 .hchip[hidden] { display: none; }
 .hchip .ht { overflow: hidden; text-overflow: ellipsis; }
+/* Design A (Dec 15), item 5: the temperature map's one stamp on two lines, "Best guess" over the buoys' and satellite's times (it wraps
+   again rather than cut on a narrow phone); the " · " between them is kept in the text, not shown */
+.hchip.age.two { flex-wrap: wrap; height: auto; min-height: 30px; padding: 6px 10px; row-gap: 2px; white-space: normal; }
+.hchip.age .ht2 { flex-basis: 100%; font-family: var(--hbody, inherit); font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; line-height: 1.25; }
+.hchip.age .ht2[hidden] { display: none; }
+.hchip.age .hsepx { font-size: 0; }
 .hchip.warn { left: 22px; background: var(--hred); color: var(--hred-ink); }          /* a warning or a storm: red, dark text (6:1) */
 .hchip.adv { left: 22px; background: var(--hwarn); color: var(--hwarn-ink); }    /* an advisory, or an old chart: orange, dark text */
 .hchip.unchecked { left: 22px; background: var(--hunchk); color: var(--hpill-ink); box-shadow: inset 0 0 0 2px var(--horange-ink); text-transform: none; letter-spacing: .02em; font-weight: 600; }

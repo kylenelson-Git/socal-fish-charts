@@ -397,7 +397,7 @@ window.sfcPagesStart = (A, H) => {
   const BAD = 'Couldn’t load today’s data';
   function state() { return !H.dataReady ? (H.failed ? 'failed' : 'loading') : !H.portSet() ? 'noport' : 'ok'; }
   const WAIT = { loading: 'Loading…', failed: BAD, noport: 'Pick your home port on Home first' };
-  const cell = c => `<span class="hcc"><span class="hccl">${esc(c.label)}</span><b class="hccv">${esc(c.value)}</b><span class="hccs${c.old ? ' old' : ''}">${esc(c.sub)}</span></span>`;
+  const cell = c => `<span class="hcc"><span class="hccl">${esc(c.label)}</span><b class="hccv">${esc(c.value)}</b><span class="hccs${c.old ? ' old' : ''}">${esc(c.sub)}</span>${c.sub2 ? `<span class="hccs hccs2">${esc(c.sub2)}</span>` : ''}</span>`;   // (sub2: Design A's outside waves)
   function setCard(k, html, aside, opts = {}) {
     const c = page.querySelector(`[data-card="${k}"]`); if (!c) return;
     const sum = c.querySelector('.hcsum'); if (sum.innerHTML !== html) sum.innerHTML = html;
@@ -481,7 +481,7 @@ window.sfcPagesStart = (A, H) => {
   function drawChart() {
     if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : BAD), ''); return; }
     const age = A.chartAgeH(), old = age != null && age > 24;
-    setCard('chart', line('', A.tempsLabel() || 'Temperatures') + `<span class="hcsub${old ? ' old' : ''}">${age == null ? 'Buoys and satellites' : old ? `Chart ${Math.round(age / 24)} day${Math.round(age / 24) === 1 ? '' : 's'} old` : `Chart ${Math.max(1, Math.round(age))} h old`}</span>`, '');
+    setCard('chart', line('', (A.tempsStamp && A.tempsStamp() || {}).text || A.tempsLabel() || 'Temperatures') + `<span class="hcsub${old ? ' old' : ''}">${age == null ? 'Buoys and satellites' : old ? `Chart ${Math.round(age / 24)} day${Math.round(age / 24) === 1 ? '' : 's'} old` : `Chart ${Math.max(1, Math.round(age))} h old`}</span>`, '');
   }
   function drawYour() {
     const el = $('#hpgYour'); if (!el) return;

@@ -2635,14 +2635,32 @@ function renderToday() {
     ['Water color', D.chl ? `newest clear view per spot: ${D.chl.days.map((_, i) => chlDay(i)).join(', ')}` : 'not in today’s build'],
   ].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
   $('#buoyTable tbody').innerHTML = D.buoys.map(b => `<tr><td>${esc(b.name.split(/[-,(]/)[0].trim())}<br><span class="fine">${esc(b.id)}${b.used ? '' : ' · not used'}</span></td><td class="n">${b.f != null ? b.f.toFixed(1) + '°' : '—'}</td><td class="n">${b.f24 != null ? b.f24.toFixed(1) + '°' : '—'}</td></tr>`).join('');
-  const m = h.buoyEnd.match(/^(\w+) \w+ \d+, (.+?) PST$/);
-  stampTxt = `${tempsLabel()} · buoys ${m ? m[1] + ' ' + m[2] : h.buoyEnd}`; paintStamp();
+  const ts = tempsStamp(); stampTxt = ts ? ts.text : ''; paintStamp();   // (Design A: the one stamp)
 }
 // the temperatures' day as the stamp says it: the newest sharp satellite day (Home's chip says the same, through these). A build
 // without NOAA's sharp map (pipeline SFC_BLEND_FALLBACK: stats.src 'blend') has no sharp day: the blend's day, and it says "blend"
 const tempsBlend = () => !!(D && D.stats && D.stats.src === 'blend');
 const tempsDay = () => (D && D.stats && (D.stats.fromSharp || (tempsBlend() && D.stats.blendDay))) || null;
 const tempsLabel = () => (tempsDay() ? `Temps ${lab(tempsDay())}${tempsBlend() ? ' · blend' : ''}` : null);
+// Design A (Kyle, Dec 15), item 5: one data stamp for the temperature map, wherever it shows (Home's map tag, the map's status pill, Plan's
+// temperature chart card): "Best guess · buoys 7 AM today · satellite Dec 13". The map is the app's best guess (the satellites tuned to
+// the buoys); the buoys' part is the newest buoy hour in the build, the satellite's the newest sharp day (a build without NOAA's sharp
+// map: "satellite blend" and the blend's day). Anything else that names these (the Temps bar's labels) should call this too: parts has
+// each piece. Also window.sfcTempsStamp.
+function tempsStamp() {
+  if (!D || !D.headline) return null;
+  const day = tempsDay(), m = /^(\w+) (\w+) (\d+), (\d{1,2}:\d\d [AP]M) P[SD]T$/.exec(D.headline.buoyEnd || '');
+  let buoys = null;
+  if (m) {
+    const t = new Date(`${m[2]} ${m[3]}, ${String(D.built || '').slice(0, 4) || new Date().getFullYear()} 12:00:00 UTC`), k = Number.isFinite(+t) ? t.toISOString().slice(0, 10) : '';
+    const today = laDay(new Date()), yest = new Date(Date.parse(`${today}T12:00:00Z`) - 864e5).toISOString().slice(0, 10);
+    buoys = `buoys ${m[4].replace(':00', '')} ${k === today ? 'today' : k === yest ? 'yesterday' : m[1]}`;
+  } else if (D.headline.buoyEnd) buoys = `buoys ${D.headline.buoyEnd}`;
+  const parts = { guess: 'Best guess', buoys, sat: day ? `satellite${tempsBlend() ? ' blend' : ''} ${lab(day)}` : null };
+  const rest = [parts.buoys, parts.sat].filter(Boolean).join(' · ');
+  return { parts, rest, text: [parts.guess, rest].filter(Boolean).join(' · ') };
+}
+window.sfcTempsStamp = () => tempsStamp();
 
 // ---------- latest buoy and shore readings (data/now.json, rebuilt every 2 hours with quality checks) ----------
 let NOW = null;
@@ -2650,6 +2668,18 @@ function nearestObs(ll, key, maxNm = 35) {
   if (!NOW) return null; let best = null;
   for (const s of NOW.stations) { if (s[key] == null) continue; const nm = nmBetween(ll, L.latLng(s.lat, s.lon)); if (nm <= maxNm && (!best || nm < best.nm)) best = { ...s, nm }; }
   return best;
+}
+// Design A (Kyle, Dec 15), item 4: wave buoys are nearshore or outside. Nearshore: the name says so, a pier or shore station (an id
+// that isn't NDBC's five digits), or water under 200 ft (61 m) at the buoy on the app's depth grid; else outside. Home showed the
+// nearest (often a sheltered nearshore one) and other screens outside ones; now each says which, and Home shows both.
+const waveKind = s => /nearshore|pier|harbou?r/i.test(s.name || '') || !/^\d{5}$/.test(String(s.id)) ? 'near'
+  : (() => { const m = depth ? depth(s.lat, s.lon) : null; return m != null && Number.isFinite(m) && m < 61 ? 'near' : 'out'; })();
+const WAVE_WORD = { near: 'nearshore', out: 'outside' };
+function wavesNear(ll, maxNm = 25) {   // the nearest nearshore and the nearest outside wave reading within maxNm, each null when none
+  const r = { near: null, out: null }; if (!NOW || !ll) return r;
+  for (const s of NOW.stations) { if (s.waveFt == null) continue; const nm = nmBetween(ll, L.latLng(s.lat, s.lon)); if (nm > maxNm) continue;
+    const k = waveKind(s); if (!r[k] || nm < r[k].nm) r[k] = { ...s, nm, kind: k }; }
+  return r;
 }
 const fromDir = deg => deg == null ? '' : COMPASS[Math.round(deg / 22.5) % 16];
 // v0.18.4: a buoy reading used to show a clock time only, so last night's 7:50 PM read as tonight's. Now: the day when it isn't today, the age past
@@ -2668,9 +2698,9 @@ function renderNow() {
   const rows = []; let tooOld = 0;
   if (NOW) {
     const young = (o, k) => { if (o && obsAgeH(o[k]) > 12) { tooOld++; return null; } return o; };
-    let wv = nearestObs(hp, 'waveFt', 25), wd = nearestObs(hp, 'windKn', 25), off = NOW.stations.filter(s => s.windKn != null && /^46/.test(String(s.id)) && !(wd && s.id === wd.id) && nmBetween(hp, L.latLng(s.lat, s.lon)) <= 70).sort((a, b) => nmBetween(hp, L.latLng(a.lat, a.lon)) - nmBetween(hp, L.latLng(b.lat, b.lon)))[0], wt = nearestObs(hp, 'waterF', 25);
-    wv = young(wv, 'waveT'); wd = young(wd, 'windT'); off = young(off, 'windT'); wt = young(wt, 'waterT');
-    if (wv) rows.push(['Waves', `${wv.waveFt.toFixed(1)} ft${wv.waveS ? ` @ ${wv.waveS} s` : ''}${wv.waveDir != null ? ` from ${fromDir(wv.waveDir)}` : ''}`, `${wv.name} buoy, ${wv.nm.toFixed(0)} nm · ${obsTime(wv.waveT)}`]);
+    const wp = wavesNear(hp, 25); let wd = nearestObs(hp, 'windKn', 25), off = NOW.stations.filter(s => s.windKn != null && /^46/.test(String(s.id)) && !(wd && s.id === wd.id) && nmBetween(hp, L.latLng(s.lat, s.lon)) <= 70).sort((a, b) => nmBetween(hp, L.latLng(a.lat, a.lon)) - nmBetween(hp, L.latLng(b.lat, b.lon)))[0], wt = nearestObs(hp, 'waterF', 25);
+    const wn = young(wp.near, 'waveT'), wo = young(wp.out, 'waveT'); wd = young(wd, 'windT'); off = young(off, 'windT'); wt = young(wt, 'waterT');
+    for (const wv of [wn, wo]) if (wv) rows.push([`Waves ${WAVE_WORD[wv.kind]}`, `${wv.waveFt.toFixed(1)} ft${wv.waveS ? ` @ ${wv.waveS} s` : ''}${wv.waveDir != null ? ` from ${fromDir(wv.waveDir)}` : ''}`, `${wv.name} buoy, ${wv.nm.toFixed(0)} nm · ${obsTime(wv.waveT)}`]);   // (Design A: both, named)
     if (wd) rows.push(['Wind', `${Math.round(wd.windKn)} kn${wd.windDir != null ? ` from ${fromDir(wd.windDir)}` : ''}${wd.gustKn != null ? `, gusts ${Math.round(wd.gustKn)}` : ''}`, `${wd.name}, ${wd.nm.toFixed(0)} nm · ${obsTime(wd.windT)}`]);
     if (off) rows.push(['Offshore wind', `${Math.round(off.windKn)} kn from ${fromDir(off.windDir)}${off.gustKn != null ? `, gusts ${Math.round(off.gustKn)}` : ''}`, `${off.name} buoy · ${obsTime(off.windT)}`]);
     if (wt) rows.push(['Water', `${wt.waterF.toFixed(1)}°F`, `${wt.name} · ${obsTime(wt.waterT)}`]);
@@ -3780,10 +3810,10 @@ function drawWx() {
   const pts = LIVE.map(o => ({ ...o }));
   if (NOW) for (const s of NOW.stations) {
     const near = pts.find(p => p.live && map.distance([s.lat, s.lon], [p.lat, p.lon]) < 3 * 1852);
-    if (near) { if (s.waveFt != null && near.waveFt == null) Object.assign(near, { waveFt: s.waveFt, waveS: s.waveS }); continue; }
+    if (near) { if (s.waveFt != null && near.waveFt == null) Object.assign(near, { waveFt: s.waveFt, waveS: s.waveS, wk: waveKind(s) }); continue; }
     if (s.windKn == null && (s.waveFt == null || map.getZoom() < 10)) continue;   // wave-only buoys crowd the coast when zoomed out
     const t = Date.parse(String(s.windT || s.waveT || '').replace('Z', ':00Z'));
-    pts.push({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, t, kn: s.windKn, dir: s.windDir, gust: s.gustKn, waveFt: s.waveFt, waveS: s.waveS, waveDir: s.waveDir });
+    pts.push({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, t, kn: s.windKn, dir: s.windDir, gust: s.gustKn, waveFt: s.waveFt, waveS: s.waveS, waveDir: s.waveDir, wk: s.waveFt != null ? waveKind(s) : null });
   }
   // a buoy that also wears a water-temperature tag: the wind and seas label sits beside the tag instead of on top of it
   // (matched on screen, so a pier station a short way from a buoy pairs up with it when zoomed out and parts from it close in)
@@ -3794,7 +3824,7 @@ function drawWx() {
     const html = `<div class="wxm${p.live ? '' : ' buoy'}${tag ? (left ? ' side l' : ' side') : ''}">${p.kn != null ? `<b class="${calm ? 'w0' : wcls(p.kn)}">${calm ? 'calm' : windArrow(p.dir) + Math.round(p.kn)}</b>` : ''}${p.waveFt != null ? `<i>${p.waveFt.toFixed(0)}′</i>` : ''}</div>`;
     const m = L.marker(tag ? [tag.lat, tag.lon] : [p.lat, p.lon], { pane: 'marks', icon: L.divIcon({ className: 'wxicon', html, iconSize: [0, 0] }), keyboard: false, title: p.name });
     m.on('click', e => { L.DomEvent.stopPropagation(e);
-      toast(`${p.name}: ${p.kn != null ? windTxt(p) : 'no wind sensor'}${p.waveFt != null ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''}` : ''}${Number.isFinite(p.t) ? ` · ${ageTxt(p.t)}` : ''}${p.live ? '' : ' (buoy)'}`, 6000); });
+      toast(`${p.name}: ${p.kn != null ? windTxt(p) : 'no wind sensor'}${p.waveFt != null ? ` · seas ${p.waveFt.toFixed(1)} ft${p.waveS ? ` @ ${p.waveS} s` : ''}${p.wk ? ` (${WAVE_WORD[p.wk]} buoy)` : ''}` : ''}${Number.isFinite(p.t) ? ` · ${ageTxt(p.t)}` : ''}${p.live ? '' : ' (buoy)'}`, 6000); });
     wxL.addLayer(m);
   }
 }
@@ -4092,7 +4122,7 @@ function wxRow(ll) {
   const f = wxFrame(), p = wxPoint(ll, f); if (!p) return '';
   const fogTxt = ['', 'patchy fog', 'areas of fog', 'widespread fog'][p.fog];
   return `${p.kt < 1 ? '<strong>Calm</strong>' : `<b class="${wcls(p.kt)} wxbig">${windArrow(p.dir)}${Math.round(p.kt)} kn</b> from ${fromDir(p.dir)}`}${p.gust != null && p.gust > p.kt + 2 ? `, gusts ${Math.round(p.gust)}` : ''}`
-    + `${p.seas != null ? ` · seas ${seasTxt(p)}` : ''}${p.rain != null && p.rain >= 20 ? ` · <i class="ic ic-rain" aria-hidden="true"></i> ${p.rain}% rain` : ''}${fogTxt ? ` · <i class="ic ic-fog" aria-hidden="true"></i> ${fogTxt}` : ''}${p.storm ? ' · <i class="ic ic-zap" aria-hidden="true"></i> thunderstorms possible' : ''}`
+    + `${p.seas != null ? ` · forecast seas ${seasTxt(p)}` : ''}${p.rain != null && p.rain >= 20 ? ` · <i class="ic ic-rain" aria-hidden="true"></i> ${p.rain}% rain` : ''}${fogTxt ? ` · <i class="ic ic-fog" aria-hidden="true"></i> ${fogTxt}` : ''}${p.storm ? ' · <i class="ic ic-zap" aria-hidden="true"></i> thunderstorms possible' : ''}`
     + `<br><span class="fine">${p.far ? 'NWS offshore forecast (the National Hurricane Center’s, south of the border; every 15 nm)' : 'NWS forecast'} for ${esc(wxWhen(W.T[f]))}${f === wxNowIdx() ? ' (now)' : ''}${p.per != null ? '; wave period and direction from NOAA’s WaveWatch III model' : ''}</span>`;
 }
 function wxHud(ll) {   // the crosshair box in Wind view: the forecast you picked, big, then the rest of the weather there
@@ -4525,7 +4555,7 @@ async function captureConditions(ll, when) {
     const tt = todayTemp(), t = tt ? tt(ll.lat, ll.lng) : null; if (t != null) c.sst = { f: +t.toFixed(1), day: tempsDay(), ...(tempsBlend() ? { src: 'blend' } : {}) };   // src: a chart without the sharp map (review, Dec 13)
     const ch = chlNow ? chlNow(ll.lat, ll.lng) : null; if (ch != null) c.chl = { mg: +(10 ** ch).toFixed(2) };
     const c0 = C || BC ? curAt(ll.lat, ll.lng, 'now') : null, cn = curDesc(c0); if (cn) { const cg = curGrid(c0); c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: cn.baja || !C ? new Date(Math.round(Date.now() / 36e5) * 36e5).toISOString().slice(0, 16) + 'Z' : (cg || C.G[0]).nowEnd }; if (cn.model) c.cur.model = true; if (cn.baja) c.cur.src = 'navy'; }   // (fixes-data: at, the hour of the grid it came from)
-    const wv = nearestObs(ll, 'waveFt'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0) };
+    const wv = nearestObs(ll, 'waveFt'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0), kind: waveKind(wv) };   // kind: Design A, nearshore or outside
     const wd = nearestObs(ll, 'windKn'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0) };
     const bw = nearestObs(ll, 'waterF'); if (bw) c.buoy = { f: bw.waterF, at: bw.name, nm: +bw.nm.toFixed(0) };
   }
@@ -4556,7 +4586,7 @@ function condRows(c) {
   if (c.tide) r.push(['Tide', `${tideText(c.tide)} · ${c.tide.station}`]);
   if (c.sun) r.push(['Light', c.sun.txt]);
   if (c.moon) r.push(['Moon', `${MOON_ICON[c.moon.name] || ''} ${c.moon.name}, ${c.moon.lit}% lit`.trim()]);
-  if (c.waves) r.push(['Waves', `${c.waves.ft.toFixed(1)} ft${c.waves.s ? ` @ ${c.waves.s} s` : ''}${c.waves.dir != null ? ` from ${fromDir(c.waves.dir)}` : ''} (${c.waves.at})`]);
+  if (c.waves) r.push(['Waves', `${c.waves.ft.toFixed(1)} ft${c.waves.s ? ` @ ${c.waves.s} s` : ''}${c.waves.dir != null ? ` from ${fromDir(c.waves.dir)}` : ''} (${c.waves.at}${WAVE_WORD[c.waves.kind] ? `, ${WAVE_WORD[c.waves.kind]} buoy` : ''})`]);
   if (c.wind) r.push(['Wind', `${c.wind.kn} kn${c.wind.dir != null ? ` from ${fromDir(c.wind.dir)}` : ''}${c.wind.gust != null ? `, gusts ${c.wind.gust}` : ''} (${c.wind.at})`]);
   if (c.chl) r.push(['Water color', `${c.chl.mg.toFixed(2)} mg/m³`]);
   if (c.spot) r.push(['Near', `${c.spot.n} (${c.spot.nm.toFixed(1)} nm)`]);
@@ -7466,7 +7496,7 @@ apply(); load();
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
     harborAlert, harborWindAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
-    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, windVsFc, tempsDay, tempsLabel, tempsBlend, tempsNote: () => !!(D && Array.isArray(D.heads) && D.heads.some(x => /temperature/i.test(String(x)))), lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
+    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, windVsFc, wavesNear, WAVE_WORD, tempsDay, tempsLabel, tempsStamp, tempsBlend, tempsNote: () => !!(D && Array.isArray(D.heads) && D.heads.some(x => /temperature/i.test(String(x)))), lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; }, get alertsFailed() { return alertsFailed; }, harborLater, fmtStamp,

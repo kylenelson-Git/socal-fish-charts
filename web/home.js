@@ -486,12 +486,17 @@ window.sfcHomeStart = A => {
       if (w) words.push(w.words);
     } else if (w) { cells.push({ label: 'Wind', value: w.value, sub: w.sub, old: w.old }); words.push(w.words); }
     else none('Wind', why(wd));
-    const wv = A.NOW && young('waveFt', 'waveT');
-    if (wv && wv.o) {
-      const old = wv.h > OLD_H;
-      cells.push({ label: 'Waves', value: `${wv.o.waveFt.toFixed(1)} FT`, sub: old ? ageWords(wv.h) : wv.o.waveS ? `${Math.round(wv.o.waveS)} s period` : 'Height', old });
-      words.push(`waves ${wv.o.waveFt.toFixed(1)} feet${wv.o.waveS ? ` at ${Math.round(wv.o.waveS)} seconds` : ''}`);
-    } else none('Waves', why(wv));
+    // Design A (Kyle, Dec 15), item 4: the nearest nearshore buoy and the nearest outside one (app.js wavesNear: within 25 nm), each named
+    // as such: "3.0 FT / Nearshore / 4.9 ft outside"; one alone, that one; none (or both over 12 hours old), as before
+    const wp = A.NOW && A.wavesNear ? A.wavesNear(hp, 25) : { near: null, out: null };
+    const wy = o => { if (!o) return null; const h = obsAgeH(o.waveT); return h > 12 ? { stale: true } : { o, h }; };
+    const wn = wy(wp.near), wo = wy(wp.out), w1 = wn && wn.o ? wn : wo && wo.o ? wo : null, w2 = w1 === wn && wo && wo.o ? wo : null;
+    if (w1) {
+      const old = w1.h > OLD_H, word = w1 === wn ? 'Nearshore' : 'Outside';
+      cells.push({ label: 'Waves', value: `${w1.o.waveFt.toFixed(1)} FT`, sub: old ? `${word} · ${ageWords(w1.h)}` : word, old,
+        sub2: w2 ? `${w2.o.waveFt.toFixed(1)} ft outside${w2.h > OLD_H ? ` · ${ageWords(w2.h)}` : ''}` : '' });
+      words.push(`waves ${w1.o.waveFt.toFixed(1)} feet ${word.toLowerCase()} at ${w1.o.name}${w2 ? `, ${w2.o.waveFt.toFixed(1)} feet outside at ${w2.o.name}` : ''}`);
+    } else none('Waves', why(wn && wn.stale ? wn : wo && wo.stale ? wo : null));
     const wt = A.NOW && young('waterF', 'waterT'), sat = !(wt && wt.o) && A.temp ? A.temp(hp.lat, hp.lng) : null;
     if (wt && wt.o) {
       const old = wt.h > OLD_H;
@@ -572,7 +577,13 @@ window.sfcHomeStart = A => {
     picMissing(false);
     const ok = !!(p && A.temp && A.D && portSet()), day = ok ? A.tempsDay() : null;
     age.hidden = !day;
-    if (day) { age.querySelector('.ht').textContent = A.tempsLabel(); age.classList.toggle('old', tempsOld()); }
+    if (day) {   // Design A, item 5: the one stamp (app.js tempsStamp), "Best guess" over the buoys' and satellite's times
+      const ts = A.tempsStamp ? A.tempsStamp() : null, ht = age.querySelector('.ht');
+      let h2 = age.querySelector('.ht2'); if (!h2) { h2 = document.createElement('span'); h2.className = 'ht2'; ht.after(h2); }
+      ht.textContent = ts ? ts.parts.guess : A.tempsLabel(); h2.innerHTML = ts && ts.rest ? `<span class="hsepx"> · </span>${esc(ts.rest)}` : ''; h2.hidden = !h2.textContent;
+      age.classList.toggle('two', !h2.hidden);
+      age.classList.toggle('old', tempsOld());
+    }
     if (!ok) { sc.hidden = true; picKey = ''; delete cv.dataset.dot; const ctx = cv.getContext('2d'); if (ctx) { cv.width = cv.clientWidth || 358; cv.height = cv.clientHeight || 226; } return; }
     const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(cv.clientWidth || 358), H = Math.round(cv.clientHeight || 226);
     const pc = picColors();
