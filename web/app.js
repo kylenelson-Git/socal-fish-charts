@@ -2685,6 +2685,20 @@ function renderNow() {
   $('#nowBox').hidden = !rows.length && !live.length;
   homeHook('draw');
 }
+// Design A (Kyle, Dec 15), item 3: the measured wind against the forecast, at the same place and time. The station is Home's Wind cell's
+// (the nearest within 25 nm), its reading under 3 hours old; the forecast is the wind map's, at that station's own spot, for the forecast
+// hour nearest the reading (within 90 minutes). Compared as the whole knots shown: big when they are 5 kn or more apart.
+function windVsFc() {
+  const hp = harborPoint(); if (!hp || !NOW || !W) return null;
+  const o = nearestObs(hp, 'windKn', 25); if (!o || !o.windT || obsAgeH(o.windT) > 3) return null;
+  const t = Date.parse(o.windT.replace('Z', ':00Z')); if (!Number.isFinite(t)) return null;
+  let f = 0; W.T.forEach((x, i) => { if (Math.abs(x - t) < Math.abs(W.T[f] - t)) f = i; });
+  if (Math.abs(W.T[f] - t) > 1.5 * 36e5) return null;
+  const p = wxPoint(L.latLng(o.lat, o.lon), f); if (!p || !Number.isFinite(p.kt)) return null;
+  const kn = Math.round(o.windKn), fc = Math.round(p.kt), d = kn - fc;
+  return { name: o.name, kn, fc, d, at: t, when: fmtClock.format(t), big: Math.abs(d) >= 5,
+    txt: Math.abs(d) >= 5 ? `Running ${Math.abs(d)} kn ${d > 0 ? 'over' : 'under'} forecast at ${o.name} (${kn} kn measured ${fmtClock.format(t)}, ${fc} kn forecast there)` : '' };
+}
 function qcLine() {   // what the automatic checks threw out in this update
   const parts = [];
   if (NOW && NOW.qc) { const q = NOW.qc, n = (q.range || 0) + (q.spike || 0) + (q.stuck || 0) + (q.neighbor || 0);
@@ -7452,7 +7466,7 @@ apply(); load();
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
     harborAlert, harborWindAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
-    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, tempsDay, tempsLabel, tempsBlend, tempsNote: () => !!(D && Array.isArray(D.heads) && D.heads.some(x => /temperature/i.test(String(x)))), lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
+    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, windVsFc, tempsDay, tempsLabel, tempsBlend, tempsNote: () => !!(D && Array.isArray(D.heads) && D.heads.some(x => /temperature/i.test(String(x)))), lab, chartAgeH, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; }, get alertsFailed() { return alertsFailed; }, harborLater, fmtStamp,

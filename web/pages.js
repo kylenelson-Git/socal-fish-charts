@@ -448,7 +448,10 @@ window.sfcPagesStart = (A, H) => {
     const chart = `<span class="hcbars" aria-hidden="true">${bars.map(kn => `<i class="${kn != null && Math.round(kn) >= 15 ? 'hi' : ''}" style="height:${kn == null ? 2 : Math.max(6, Math.round(kn / top * 100))}%"></i>`).join('')}</span>
       <span class="hcaxis" aria-hidden="true"><span>Now</span><span>${esc(hrs(t0 + 24 * 36e5))}</span><span>${esc(hrs(t0 + 45 * 36e5))}</span></span>`;
     const [big, ...rest] = (m || '').split(': ');
-    setCard('wind', (m ? line(big, rest.join(': ')) : line('', 'No morning wind in the forecast yet')) + chart
+    // Design A (Kyle, Dec 15), item 3: the morning line says it's the forecast (home.js nextMorning); under it, when the nearest station's
+    // reading runs 5 kn or more off the wind map's forecast for that same spot and hour, by how much, naming the station (app.js windVsFc)
+    let vs = null; try { vs = A.windVsFc ? A.windVsFc() : null; } catch (e) { vs = null; }
+    setCard('wind', (m ? line(big, rest.join(': ')) : line('', 'No morning wind in the forecast yet')) + (vs && vs.big ? `<span class="hcsub hcvs">${esc(vs.txt)}</span>` : '') + chart
       + (hi ? `<span class="hcnote">Strongest: ${Math.round(hi.kn)} kn, ${esc(hrs(hi.t))}. Orange bars: 15 kn or more.</span>` : ''), '');
   }
   function drawTides() {

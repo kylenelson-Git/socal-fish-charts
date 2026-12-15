@@ -351,7 +351,7 @@ async def main():
         await pg.evaluate(f"localStorage.setItem('sfc.' + {json.dumps(key)}, {json.dumps(json.dumps(fc))})")
         await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
         t = await pg.evaluate(TILE + "('plan')")
-        check("and_the_next_mornings_wind_and_seas", "High 3.1 ft 2:05 PM" in t["sub"] and "Sat AM: W 8 kn, 3 ft" in t["sub"], t)
+        check("and_the_next_mornings_wind_and_seas", "High 3.1 ft 2:05 PM" in t["sub"] and "Sat AM forecast: W 8 kn, 3 ft" in t["sub"], t)   # (Design A, Dec 15: said to be the forecast)
         # Dec 14 review (Kyle's job 2, Dec 14 evening): on a 320 px phone the Plan tile's next tide, led by its day, shows whole (never cut with "…"), in Day and in Bright sun's bigger type
         for look in ({"screen": "day"}, {"screen": "sun"}):
             c2, p2, e2 = await page(state={"port": 2, **look}, ver="0.28.0", tides=TIDES_TOMORROW, vp=(320, 568))

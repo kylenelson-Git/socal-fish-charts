@@ -385,7 +385,7 @@ window.sfcHomeStart = A => {
       const wv = at(f.wave, t); if (wv != null) ft = Math.max(ft == null ? 0 : ft, wv * 3.28084);
     }
     if (day == null) return null;
-    return `${day === today ? 'This' : fmtWkd.format(new Date(day + 'T20:00:00Z'))} AM: ${dir != null ? fromDir(dir) + ' ' : ''}${Math.round(kn)} kn${ft != null ? `, ${Math.round(ft)} ft` : ''}`;
+    return `${day === today ? 'This' : fmtWkd.format(new Date(day + 'T20:00:00Z'))} AM forecast: ${dir != null ? fromDir(dir) + ' ' : ''}${Math.round(kn)} kn${ft != null ? `, ${Math.round(ft)} ft` : ''}`;
   }
   // a plan made for this harbor, for today or later
   const planMade = () => { const P = A.lastPlan, p = port(); return !!(P && P.pick && p && P.port && P.port.n === p.n && laDay(P.day) >= laDay(new Date())); };

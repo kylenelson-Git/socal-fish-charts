@@ -170,7 +170,7 @@ async def main():
                 return f
             ctx, pg, errs = await page(state={"port": 2}, wait=1500)
             t, tile = await wind_card(pg)
-            check("3_label: the_plan_wind_cards_morning_wind_says_forecast", re.search(r"AM forecast\b", t) is not None, t)
+            check("3_label: the_plan_wind_cards_morning_wind_says_forecast", re.search(r"AM forecast\b", t, re.I) is not None, t)   # (the card shows it in capitals)
             check("3_label: homes_plan_tile_says_forecast_too", re.search(r"AM forecast: ", tile) is not None, tile)
             check("3_under: the_pinned_reading_runs_5_kn_under_the_forecast_at_la_jolla_named_with_both_numbers_and_its_time",
                   re.search(r"Running 5 kn under forecast at La Jolla", t) is not None and re.search(r"\b1 kn measured 10:48 AM", t) is not None and re.search(r"\b6 kn forecast there", t) is not None, t)
@@ -183,7 +183,7 @@ async def main():
             await ctx.close()
             ctx, pg, errs = await page(state={"port": 2}, wait=1500, routes={"**/data/now.json": station(kn=9.4)})
             t, tile = await wind_card(pg)
-            check("3_close: under_5_kn_apart_nothing_is_added", "Running" not in t and "AM forecast" in t, t)
+            check("3_close: under_5_kn_apart_nothing_is_added", "Running" not in t and "am forecast" in t.lower(), t)
             await ctx.close()
             ctx, pg, errs = await page(state={"port": 2}, wait=1500, routes={"**/data/now.json": station(kn=14, ago_min=300)})
             t, tile = await wind_card(pg)
