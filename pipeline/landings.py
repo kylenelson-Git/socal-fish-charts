@@ -419,6 +419,7 @@ def main():
     try: res, errs = build(old)
     except Exception as e:  # noqa: BLE001
         print(f"landings: counts unavailable ({e})")
+        if old_raw and is_paused(old_raw): old.pop("paused", None); json.dump(old, open(OUT, "w"), separators=(",", ":")); print("landings: kept the last copy from the live site, no longer marked paused (the app shows each count's date)"); return
         if old_raw: open(OUT, "wb").write(old_raw); print("landings: kept the last copy from the live site (the app shows each count's date)"); return
         sys.exit(1)
     for e in errs: print(f"::warning::landings: {e}")
