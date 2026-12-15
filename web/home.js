@@ -133,6 +133,7 @@ window.sfcHomeStart = A => {
   }
   const go = guard(function go(s) {
     if (s === cur) return;
+    if (s === 'map' && mapPending()) return;   // fixes-nav: toMap's step back to the map is on its way; a second step would land on the page again
     history.pushState({ sfc: s, d: depth + 1 }, '', addr(s)); depth++; trail.length = depth; trail[depth] = s;
     show(s);
   });
@@ -145,20 +146,29 @@ window.sfcHomeStart = A => {
   });
   /** a section's panel or Settings closed on its own: back to the map if that's where it was opened from, else the map in its place */
   let afterPop = null;   // what to do once that step back has landed (the browser steps back a moment later)
+  let toMapAt = 0;   // fixes-nav (Dec 14): when toMap stepped back to the map; until that step lands, go('map') and toMap do nothing more (one navigation)
+  const mapPending = () => !!toMapAt && Date.now() - toMapAt < 2000;   // (2 s: never stuck if the step back never lands)
   const toMap = guard(function toMap(then) {
-    if (depth > 0 && trail[depth - 1] === 'map') { afterPop = then || null; history.back(); }
+    if (mapPending()) { if (then) afterPop = then; return; }   // (a second history.back() would step past the map)
+    if (depth > 0 && trail[depth - 1] === 'map') { afterPop = then || null; toMapAt = Date.now(); history.back(); }
     else { replace('map'); if (then && !dead) then(); }
   });
   /** a close button: back where the person came from, or Home when there's nothing to go back to */
   const back = guard(function back() { const st = history.state; if (st && st.sfc && st.d > 0) history.back(); else go('home'); });
   const popped = guard(function popped(hash = location.hash) {
+    toMapAt = 0;
     let st = history.state;
     if (!st || !SECS.includes(st.sfc) || typeof st.d !== 'number') {   // a new step, from a typed or tapped #address or a link: name it, so the back gesture knows it
       st = { sfc: secOf(hash), d: depth + 1 }; history.replaceState(st, '', location.href); trail.length = st.d;
     }
+    const dir = st.d < depth ? -1 : st.d > depth ? 1 : 0;   // which way this step went
     depth = st.d; trail[depth] = st.sfc;
     if (st.sfc !== cur) show(st.sfc);
-    if (PG && PG.step && cur === st.sfc) try { PG.step(st.sfc, st.sub || null, st.id || null); } catch (e) { console.error(e); }   // the page's own screen for this step (or its list)
+    let shown = false;
+    if (PG && PG.step && cur === st.sfc) try { shown = !!PG.step(st.sfc, st.sub || null, st.id || null); } catch (e) { console.error(e); }   // the page's own screen for this step (or its list)
+    // fixes-nav (Dec 14): a step to a page's screen that can't come back (a Groups chat closed when you left Groups, a catch deleted) is
+    // skipped the same way, so Back always shows something new (never the same list twice)
+    if (st.sub && !shown && dir && cur === st.sfc && !dead) { history.go(dir); return; }
     if (afterPop && !dead) { const f = afterPop; afterPop = null; if (cur === 'map') f(); }
   });
   listen(window, 'popstate', () => popped());
@@ -695,7 +705,14 @@ window.sfcHomeStart = A => {
       depth = 1; trail.push('home', 'map'); show('map'); return;
     }
     const s = secOf(h), was = history.state;
-    if (was && was.sfc === s && typeof was.d === 'number') { depth = was.d; trail[depth] = s; show(s); return; }   // a reload: the same step of the same visit
+    if (was && was.sfc === s && typeof was.d === 'number') {   // a reload: the same step of the same visit
+      depth = was.d; trail[depth] = s; show(s);
+      if (was.sub && !dead) {   // fixes-nav (Dec 14): and that step's own screen (a catch's details, Bring in, save out); one that can't come back (a chat) is stepped off, so Back works
+        let shown = false; if (PG && PG.step && cur === s) try { shown = !!PG.step(s, was.sub, was.id || null); } catch (e) { console.error(e); }
+        if (!shown && !dead) history.back();
+      }
+      return;
+    }
     if (s !== 'home') { history.replaceState({ sfc: 'home', d: 0 }, '', addr('home')); history.pushState({ sfc: s, d: 1 }, '', addr(s)); depth = 1; trail.push('home', s); }
     else { history.replaceState({ sfc: 'home', d: 0 }, '', addr('home')); depth = 0; trail.push('home'); }
     show(s);
