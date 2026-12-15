@@ -2992,6 +2992,8 @@ const BRK_FLOOR = .22, BRK_MOD = .33, BRK_STRONG = .5;
 const brkWord = g => g >= BRK_STRONG ? 'sharp' : g >= BRK_MOD ? 'moderate' : 'weak';
 const brkF = g => g >= BRK_STRONG ? 1 : g >= BRK_MOD ? .75 : .5;   // how much a break near a place adds
 const BANK_NM = 3;   // "near a named bank": within 3 nm of a public named bank or a known ground (artificial reefs and bay spots aren't banks)
+// a place's notes in a plan line, plain text (the line is escaped where it's shown): Mexican waters, and the reserve it's inside
+const placeNote = ll => `${inMexico(ll) ? ' (🇲🇽 Mexican waters: license and boat permit needed)' : ''}${(a => a ? ` (inside ${a.name}: ${a.rule})` : '')(MPAS ? mpaAt(ll) : null)}`;
 const KG_BRK_NM = 2, KG_WX_KN = 8, KG_WX_FT = 2;   // known grounds: a moderate or strong break within 2 nm moves one up; a forecast 8 kn windier (top of the range) or seas 2 ft higher than the calmest of the others moves one down (Kyle, Dec 13: was 5 kn or 1 ft)
 const BK5 = [1, 4, 6, 4, 1];
 function gradAt(temp, la, lo) {   // °F a nm at a point, on the map smoothed like the pipeline's; null where the map runs out
@@ -3158,14 +3160,15 @@ function planSpots(x) {   // spots, marks and charted structure within range, sc
   if (CFG.rankGrounds) {   // v0.32.2 (Kyle, Dec 12, as read on Dec 13): his order is the starting order; the day moves a ground only for a clear reason, said in words
     const k0 = out.filter(q => q.tier === 0);
     if (k0.length) {
-      const refs = knownSpots(x).map(g => ({ n: g.n, w: x.wxAt ? x.wxAt(g) : null })).filter(r => r.w);   // all his grounds for this fish, whatever the range, so the range never reorders them
+      const refs = knownSpots(x).map(g => ({ n: g.n, ll: L.latLng(g.lat, g.lon), w: x.wxAt ? x.wxAt(g) : null })).filter(r => r.w);   // all his grounds for this fish, whatever the range, so the range never reorders them
       for (const q of k0) {
-        const w = x.wxAt ? x.wxAt(q) : null, others = refs.filter(r => r.n !== q.n), down = [];
+        const w = x.wxAt ? x.wxAt(q) : null, others = refs.filter(r => r.n !== q.n), down = [], told = new Set();
+        const nmd = r => { const t = told.has(r.n) ? '' : placeNote(r.ll); told.add(r.n); return r.n + t; };   // Dec 15: the calmer place it is compared to carries its Mexico or reserve note, once
         if (w && others.length) {
           const cw = others.reduce((m, r) => r.w.hi < m.w.hi ? r : m), dk = w.hi - cw.w.hi;
-          if (dk >= KG_WX_KN) down.push(`forecast ${Math.round(dk)} kn windier than ${cw.n}`);
+          if (dk >= KG_WX_KN) down.push(`forecast ${Math.round(dk)} kn windier than ${nmd(cw)}`);
           const os = others.filter(r => r.w.seas != null);
-          if (w.seas != null && os.length) { const cs = os.reduce((m, r) => r.w.seas < m.w.seas ? r : m), df = w.seas - cs.w.seas; if (df >= KG_WX_FT) down.push(`seas ${df.toFixed(1)} ft higher than ${cs.n}`); }
+          if (w.seas != null && os.length) { const cs = os.reduce((m, r) => r.w.seas < m.w.seas ? r : m), df = w.seas - cs.w.seas; if (df >= KG_WX_FT) down.push(`seas ${df.toFixed(1)} ft higher than ${nmd(cs)}`); }
         }
         const b = F.pel ? breakNear(q.ll, x) : null, up = !!(b && b.d <= KG_BRK_NM && (b.g == null || b.g >= BRK_MOD));   // a weak break is common inshore: it is said in the ground's line, and moves nothing
         q.mv = (up ? 1 : 0) - (down.length ? 1 : 0);
