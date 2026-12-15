@@ -15,7 +15,7 @@ async def run():
         ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True,
                                   geolocation={"latitude": SECRET[0], "longitude": SECRET[1], "accuracy": 5}, permissions=["geolocation"],
                                   timezone_id="America/Los_Angeles")
-        src = open("web/app.js").read().replace("feedbackKey: '',", "feedbackKey: 'TESTKEY',")
+        src = re.sub(r"feedbackKey: '[^']*',", "feedbackKey: 'TESTKEY',", open("web/app.js").read(), count=1)
         await ctx.add_init_script("window.__shares = []; navigator.share = d => { window.__shares.push(d); return Promise.resolve(); };")
         pg = await ctx.new_page(); pg.set_default_timeout(20000)
         await pg.route("**/app.js", lambda r: r.fulfill(body=src, content_type="application/javascript"))

@@ -84,6 +84,18 @@ async def main():
         check("calm_plan_states_the_start_time_math_not_an_order", re.search(r"\b\d{1,2}:\d{2} [AP]M start reaches .* at first light \(.*at 20 kn\)", t) and 'Leave the harbor' not in t, [l for l in t.split('\n') if 'light' in l])
         check("calm_plan_share_text_carries_the_same_facts", R['share'] and 'wind 6 kn' in R['share'] and 'seas to 2 ft' in R['share'] and 'Fishing plan for' in R['share'], R['share'][:300])
         check("calm_plan_the_top_line_is_not_a_check_mark_verdict", '✅' not in t and '✅' not in R['share'], t[:200])
+        # Dec 14 review, item 6: a plan for another day says that day in If things change, never "today"
+        bk = await pg.evaluate("(document.querySelector('#planOut .planbk') || {}).innerText || ''")
+        check("dec14_6_a_plan_for_another_day_never_says_today_in_if_things_change", R['P'] and not R['P'].get('isToday') and bk and not re.search(r"(?i)\btoday\b", bk), {"isToday": (R['P'] or {}).get('isToday'), "bk": bk})
+        # Dec 14 review, item 7 (Kyle: "Tap a place to open it on the map"): every place named in If things change opens that place on the map
+        bkb = await pg.evaluate("[...document.querySelectorAll('#planOut .planbk button[data-plan-bk]')].map(b => b.textContent)")
+        names = [x for x in re.findall(r"(?:move to |early: |off\) \(colder or dirtier than the chart showed\): )?([A-Z][^,\n]+?), \d+\.\d nm from the harbor", bk)]
+        moved = None
+        if bkb:
+            await pg.evaluate("document.querySelector('#planOut .planbk button[data-plan-bk]').click()"); await pg.wait_for_timeout(700)
+            moved = await pg.evaluate("(() => { const c = sfcT.mapNow.getCenter(), k = document.querySelector('#planOut .planbk button[data-plan-bk]').dataset.planBk, s = (sfcT.plan.last().backups || []).find(b => b.k === k); return s && !document.querySelector('#readout').hidden ? Math.hypot(c.lat - s.lat, c.lng - s.lon) : null; })()")
+            await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)   # back to the planner
+        check("dec14_7_each_place_in_if_things_change_is_a_button_that_opens_it_on_the_map", bkb and len(bkb) == len(names) and moved is not None and moved < 0.01, {"buttons": bkb, "names": names, "moved": moved})
         await pg.evaluate("document.querySelector('#planBox').scrollIntoView()"); await pg.screenshot(path=f"{OUT}/plan-calm.png")
 
         # ---- 2. a rough one: 24 kn and 10 ft seas at the harbor
@@ -104,6 +116,9 @@ async def main():
         R = await plan(pg, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}, small=True)
         check("small_boat_inside_its_limits_states_the_limits_and_nothing_more", R['top']['cls'] == 'good' and re.search(r"(?i)inside the small-boat limit \(15 kn", R['top']['txt']) and not banned(R['out']), R['top'])
 
+        # Dec 14 review, verify item: 10 kn of wind (gusts 14) is inside the 15 kn small-boat limit and never flagged as over it
+        R = await plan(pg, 'Point Loma', fc={'kn': 10, 'wave': 0.6, 'gust': 14}, small=True)
+        check("dec14_v_small_boat_10_kn_is_inside_the_limit_and_not_flagged", R and R['top'].get('cls') in ('good', 'breezy') and not re.search(r"(?i)over your small-boat limit", R['top'].get('txt', '')), R and R['top'])
         # ---- 4. calm until midday, then 17 kn: the timing is a statement (a normal boat, then a small one)
         fc = {'kn': 6, 'later': (44, 17), 'gust': None}
         R = await plan(pg, 'Mission Bay', fc=fc); t = R['out']
