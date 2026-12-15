@@ -142,7 +142,7 @@ async def main():
         check("duet_a_10_kn_wind_is_never_called_over_the_limit_later_spot", R2 and not ten_over(t2), [l for l in t2.split('\n') if 'limit' in l])
         R3 = await pinned({'*': calm}, True); t3 = (R3 or {}).get('out', '')
         check("duet_spots_under_both_limits_get_no_flag", R3 and R3['top'].get('cls') != 'rough' and not re.search(r"(?i)over your small-boat limit", t3), [l for l in t3.split('\n') if 'limit' in l])
-        await pg.evaluate("sfcT.plan.fix(null)")
+        await pg.evaluate("o => sfcT.plan.fix(o)", {**PIN, 'wx': {}})   # back to the page's own pin (no forecast at any spot), as every later check expects
         # ---- 4. calm until midday, then 17 kn: the timing is a statement (a normal boat, then a small one)
         fc = {'kn': 6, 'later': (44, 17), 'gust': None}
         R = await plan(pg, 'Mission Bay', fc=fc); t = R['out']
