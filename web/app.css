@@ -951,3 +951,10 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 /* a map color's key in a label (the steep edges' purple, the rock's orange, Red at night): a small swatch, not an emoji (Dec 13 evening) */
 .swk { display: inline-block; width: .9em; height: .9em; border-radius: 2px; vertical-align: -.08em; margin-right: .2em; }
 .swk.purple { background: #8b3fb8; } .swk.orange { background: #f07c1a; } .swk.red { background: #d61f1f; border-radius: 50%; }
+/* Dec 15 sweep: every small control gets a 44 px tap area each way (test_styles); the look stays the same where an invisible margin does it */
+button.beta::after { inset: -13px -8px; }
+.stamp { min-height: 44px; border-radius: 22px; }   /* (it clips its own overflow, so no invisible margin: the pill is the Home button's height) */
+.plandays button, .plandays .later { min-height: 44px; border-radius: 22px; }
+.planpick label.plansmall { min-height: 44px; }
+.list li button { position: relative; } .list li button::after { content: ''; position: absolute; inset: -4px 0; }
+#sheetClose::after { content: ''; position: absolute; inset: -2px; }
