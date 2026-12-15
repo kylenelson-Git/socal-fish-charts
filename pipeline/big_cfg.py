@@ -17,6 +17,36 @@ INNER = (-118.15, 33.00, -117.25, 33.56)
 # Sentinel-3's West Coast sector stops at 120.036 W (fetch.py's S3_WEST, the same number); west of it only the afternoon
 # satellites see the water. S3_JW: the first 0.01 column at or east of it (120.03 W).
 S3_WEST = -120.03625; S3_JW = int(math.ceil(round((S3_WEST - LON0) / RES, 6)))
+def unusual(a, b):
+    """a match (log10 Sentinel-3 = a + b log10 satellite) that moves blue (0.1) or green (1.0) water by more than a factor of 3,
+    or squeezes or stretches it oddly"""
+    return not 0.3 <= b <= 1.5 or max(abs(a + (b - 1) * x) for x in (-1.0, 0.0)) > 0.5
+BIAS_MAX = 1.5   # a satellite on its usual match must read within 1.5 times Sentinel-3 (median) on the spots both saw clear
+def choose_match(s_, pairs, fit, default, n_min=300):
+    """The level match for afternoon satellite s_ (big_chl.py), from pairs {day: (satellite log10, Sentinel-3 log10)} on spots
+    both saw clear the same day. -> (match dict or None to leave it out, a line for the log or None).
+    - at least n_min spots: the measured match (fit), measured True, unless it is unusual();
+    - fewer: the usual match (default, measured in Nov-Dec 2026), measured False, as before;
+    - a measured match that is unusual() (Dec 15, 2026: Aqua's measured slope 0.29, so its clear Dec 12-13 looks were thrown
+      away while Sentinel-3 saw only cloud): the usual match stands in, measured False, with the refused line kept as
+      "fallback", unless the usual match is unusual too, or, after it, the satellite's median on the shared spots is more than
+      BIAS_MAX times off Sentinel-3's ("bias"): then it is left out. Either way the hidden-look test still judges it."""
+    n_ = sum(len(p_[0]) for p_ in pairs.values()); nd = len(pairs)
+    if n_ < n_min:
+        a, b = default
+        if unusual(a, b): return None, f"usual match {a:+.2f} + {b:.2f}x is too large to trust; left out"
+        return {"off": a, "slope": b, "spread": None, "n": n_, "days": nd, "measured": False}, None
+    a, b, sp = fit(s_, list(pairs.values()))
+    if not unusual(a, b): return {"off": a, "slope": b, "spread": sp, "n": n_, "days": nd, "measured": True}, None
+    why = f"match {a:+.2f} + {b:.2f}x is too large to trust"
+    a0, b0 = default
+    if unusual(a0, b0): return None, f"{why}, and so is its usual match; left out"
+    x = np.concatenate([p_[0] for p_ in pairs.values()]); y = np.concatenate([p_[1] for p_ in pairs.values()])
+    r = float(10 ** (np.median(a0 + b0 * x) - np.median(y)))
+    if not 1 / BIAS_MAX <= r <= BIAS_MAX:
+        return None, f"{why}, and on its usual match it still reads {r:.2f} times Sentinel-3 on the spots both saw; left out"
+    return ({"off": a0, "slope": b0, "spread": None, "n": n_, "days": nd, "measured": False, "fallback": {"off": a, "slope": b}, "bias": r},
+            f"{why}; its usual match {a0:+.3f} + {b0:.3f}x is used instead (reads {r:.2f} times Sentinel-3 on the spots both saw)")
 def join_s3_edge(O, V, jw=S3_JW, feather=10, band=15, taper=40, rows=25, need=30):
     """Sentinel-3 (O) where it saw, the matched afternoon fill (V) where it didn't, both log10, without a seam at Sentinel-3's
     west edge (Kyle, Dec 12, 2026: "map seam near 120 W"). Before, the two met at a straight line there, so whatever level
