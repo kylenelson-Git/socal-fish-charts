@@ -632,7 +632,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v129" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v130" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []
@@ -673,6 +673,19 @@ async def main():
             if t: await t.click(); await pg.wait_for_timeout(800)
             small[tb] = await pg.evaluate(HIT, sels)
         check("every_small_control_has_a_44_px_tap_area_each_way", not any(v for v in small.values()), small)
+        await ctx.close()
+        # Dec 12 small bug ("place names covered"): a town's name never sits under or over a buoy's temperature chip; the name moves above
+        # or below it (as it does for another name), or is left out when there's no room
+        OVER = """(() => { const tags = [...document.querySelectorAll('.buoytag')].map(e => e.getBoundingClientRect()).filter(r => r.width), out = [];
+          for (const e of document.querySelectorAll('.plc span')) { const r = e.getBoundingClientRect(); if (!r.width || r.right < 0 || r.left > innerWidth || r.bottom < 0 || r.top > innerHeight) continue;
+            if (tags.some(t => r.left < t.right && r.right > t.left && r.top < t.bottom && r.bottom > t.top)) out.push(e.textContent); } return { n: tags.length, over: out }; })()"""
+        ctx, pg, errs = await page(state={"port": 2, "screen": "day"})
+        await pg.evaluate("location.hash = '#map'"); await pg.wait_for_timeout(1200)
+        res = {}
+        for name, c, z in (("san_diego", [32.75, -117.3], 10), ("santa_barbara", [34.3, -119.6], 10), ("bight", [33.5, -118.3], 9)):
+            await pg.evaluate(f"(sfcT.map.setView({c}, {z}, {{animate: false}}), 1)"); await pg.wait_for_timeout(1500)
+            res[name] = await pg.evaluate(OVER)
+        check("no_town_name_is_under_a_buoys_temperature_chip", all(not v["over"] for v in res.values()) and sum(v["n"] for v in res.values()) > 0, res)
         await ctx.close()
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")
