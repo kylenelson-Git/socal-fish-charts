@@ -123,6 +123,25 @@ def score(radar, U, V, which, west=WEST):   # share of radar cells out past `wes
     return (round(agree / n, 2) if n else None), n
 
 
+def qc(radar, rend, su, sv, du, dv):
+    """The honesty check, each side at the radar's own hours (Dec 15 review). A radar grid kept from the last run ("reused") is a
+    stale picture, so it isn't scored at all. "now" is scored only against grids whose newest hour is rend, with the model at those
+    same hours (su, sv; None when the model doesn't have them); otherwise it's left blank (None), and a blank "now" can't swap the
+    model's now for its 24-hour mean."""
+    stamp = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
+    fresh = [g for g in radar if not g.get("reused")]
+    at = [g for g in fresh if rend is not None and g.get("nowEnd") == stamp(rend)]
+    if su is None or not at: (agN, nN), (inN, inC), (agDN, nDN) = (None, 0), (None, 0), (None, 0)
+    else: (agN, nN), (inN, inC), (agDN, nDN) = score(at, su, sv, "now"), score(at, su, sv, "now", west=180), score(at, du, dv, "now")
+    agD, nD = score(fresh, du, dv, "day") if fresh else (None, 0)
+    # Some days the model's latest hours get the direction wrong (a coin flip against the radar) while its 24-hour average still
+    # holds. Then "now" out past the radar shows that average instead: whichever of the two matched the radar's latest hours
+    # better, by at least 10 points, on 30 or more cells.
+    day_now = bool(agN is not None and agDN is not None and nDN >= 30 and agDN >= agN + .1)
+    return {"agreeNow": agDN if day_now else agN, "nNow": nDN if day_now else nN, "agreeDay": agD, "nDay": nD, "agreeAll": inN, "nAll": inC,
+            "modelNow": agN, "dayVsNow": agDN, "dayNow": day_now}
+
+
 def main():
     if not os.path.exists(OUT): print("model currents: no currents.json this run, skipping"); return
     cur = json.load(open(OUT)); radar = [g for g in cur.get("grids", []) if not g.get("model")]
@@ -141,27 +160,23 @@ def main():
         nu, nv = regrid(*mean_uv(run, now_files, grid), grid)
         du, dv = regrid(*mean_uv(run, day_files, grid), grid)
         # the check against the radar uses the model at the radar's own hours, even when the map shows a later hour
-        su, sv = nu, nv
-        if rend and rend != end:
+        su = sv = None   # no fresh radar hour, or the model doesn't have it: "now" isn't scored (a reused grid's "now" is stale)
+        if rend and rend == end: su, sv = nu, nv
+        elif rend:
             sf = [fname(run, run_t, rend - k * H) for k in range(3)]
             if all(sf): su, sv = regrid(*mean_uv(run, sf, grid), grid)
     except Exception as e:  # noqa: BLE001
         print(f"model currents: WCOFS unavailable ({e}); radar only this run"); return
-    agN, nN = score(radar, su, sv, "now"); agD, nD = score(radar, du, dv, "day")
-    inN, inCount = score(radar, su, sv, "now", west=180)   # everywhere the radar reaches, for the log
-    # Some days the model's latest hours get the direction wrong (a coin flip against the radar) while its 24-hour average still
-    # holds. Then "now" out past the radar shows that average instead: whichever of the two matched the radar's latest hours
-    # better, by at least 10 points, on 30 or more cells.
-    agDN, nDN = score(radar, du, dv, "now")
-    day_now = agN is not None and agDN is not None and nDN >= 30 and agDN >= agN + .1
+    q = qc(radar, rend, su, sv, du, dv)
+    agN, nN, agD, nD, inN, inCount, agDN, day_now = q["modelNow"], q["nNow"], q["agreeDay"], q["nDay"], q["agreeAll"], q["nAll"], q["dayVsNow"], q["dayNow"]
     if day_now: nu, nv = du, dv
+    if su is None: print("model currents: no fresh radar hour to check 'now' against (radar kept from the last run, or the model lacks its hour); agreeNow left blank")
     stamp = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
     g = {"name": "model", "model": True, "src": "NOAA WCOFS", "run": f"{run[:4]}-{run[4:6]}-{run[6:]}T03Z",
          "lat0": LAT0, "lon0": LON0, "dlat": DLAT, "dlon": DLON, "nx": NX, "ny": NY, "nu": pack(nu), "nv": pack(nv), "du": pack(du), "dv": pack(dv),
          "nowEnd": stamp(end), "nowHours": 3, "dayStart": stamp(end - 24 * H), "dayEnd": stamp(end), "dayHours": len(day_files),
          "cellsNow": int(np.isfinite(nu).sum()), "cellsDay": int(np.isfinite(du).sum()), "west": WEST,
-         "qc": {"agreeNow": agDN if day_now else agN, "nNow": nDN if day_now else nN, "agreeDay": agD, "nDay": nD, "agreeAll": inN, "nAll": inCount,
-                "modelNow": agN, "dayVsNow": agDN}, **({"nowFrom": "day"} if day_now else {})}
+         "qc": {k: v for k, v in q.items() if k != "dayNow"}, **({"nowFrom": "day"} if day_now else {})}
     cur["grids"] = radar + [g]; cur["modelSource"] = "NOAA West Coast Operational Forecast System (WCOFS) via NOAA CO-OPS OPeNDAP"
     json.dump(cur, open(OUT, "w"), separators=(",", ":"))
     spd = np.hypot(nu, nv) * 1.94384
