@@ -119,6 +119,30 @@ async def main():
         # Dec 14 review, verify item: 10 kn of wind (gusts 14) is inside the 15 kn small-boat limit and never flagged as over it
         R = await plan(pg, 'Point Loma', fc={'kn': 10, 'wave': 0.6, 'gust': 14}, small=True)
         check("dec14_v_small_boat_10_kn_is_inside_the_limit_and_not_flagged", R and R['top'].get('cls') in ('good', 'breezy') and not re.search(r"(?i)over your small-boat limit", R['top'].get('txt', '')), R and R['top'])
+        # Duet's Dec 14 review of Sunday's Small boat plan at Point Loma (Kyle's job 3, Dec 14 evening): the spot order stays as without Small
+        # boat (a plain flag, Kyle's decision: no reorder); a spot over a limit is flagged and says which limit (4 ft of sea over the 3 ft one),
+        # a 10 kn wind is never called over the 15 kn limit, and a spot under both limits isn't flagged. Each spot's wind and seas are pinned.
+        PIN = {'t': 66, 'chl': 0.5, 'cur': {'u': .1, 'v': .1}}
+        calm, big = {'lo': 6, 'hi': 10, 'seas': 2, 'per': 12}, {'lo': 6, 'hi': 10, 'seas': 4, 'per': 12}
+        async def pinned(wx, small):
+            await pg.evaluate("o => sfcT.plan.fix(o)", {**PIN, 'wx': wx})
+            return await plan(pg, 'Point Loma', rng='25', fc={'kn': 10, 'wave': 0.6, 'gust': 14}, small=small)
+        names = lambda R: [x.get('n') for x in ((R or {}).get('P') or {}).get('spots') or []]
+        R0 = await pinned({'*': calm}, False); order = names(R0)
+        first, second = (order + [None, None])[:2]
+        ten_over = lambda t: re.search(r"(?i)10 kn[^.;]*\bover\b[^.;]*limit|over (?:your|the) (?:small-boat |15 kn )?limit[^.;]*?wind to 10 kn", t or '')
+        R1 = await pinned({first: big, '*': calm}, True); t1 = R1 and R1['top'].get('txt', '')
+        R1off = await pinned({first: big, '*': calm}, False)
+        check("duet_small_boat_keeps_the_spot_order_a_plain_flag", len(order) >= 2 and names(R1) == order and names(R1off) == order, {"off": order, "on": names(R1), "pinned_off": names(R1off)})
+        check("duet_the_first_spot_at_4_ft_gets_the_over_limit_flag_for_its_seas", R1 and R1['top'].get('cls') == 'rough' and first and first in t1 and re.search(r"seas to 4 ft[^.;]*3 ft limit", t1), {"first": first, "top": R1 and R1['top']})
+        check("duet_a_10_kn_wind_is_never_called_over_the_limit_first_spot", R1 and not ten_over(t1) and not ten_over(R1['share']), t1)
+        check("duet_the_2_ft_spots_after_it_are_not_flagged", R1 and not any(re.search(r"(?i)over your small-boat limit at " + re.escape(n), R1['out']) for n in order[1:] if n), [l for l in (R1 or {}).get('out', '').split('\n') if 'limit' in l])
+        R2 = await pinned({second: big, '*': calm}, True) if second else None; t2 = (R2 or {}).get('out', '')
+        check("duet_a_later_spot_at_4_ft_gets_its_own_flag_for_its_seas", R2 and R2['top'].get('cls') != 'rough' and second and re.search(r"(?i)over your small-boat limit at " + re.escape(second) + r"[^.]*seas to 4 ft[^.]*3 ft", t2), [l for l in t2.split('\n') if 'limit' in l])
+        check("duet_a_10_kn_wind_is_never_called_over_the_limit_later_spot", R2 and not ten_over(t2), [l for l in t2.split('\n') if 'limit' in l])
+        R3 = await pinned({'*': calm}, True); t3 = (R3 or {}).get('out', '')
+        check("duet_spots_under_both_limits_get_no_flag", R3 and R3['top'].get('cls') != 'rough' and not re.search(r"(?i)over your small-boat limit", t3), [l for l in t3.split('\n') if 'limit' in l])
+        await pg.evaluate("sfcT.plan.fix(null)")
         # ---- 4. calm until midday, then 17 kn: the timing is a statement (a normal boat, then a small one)
         fc = {'kn': 6, 'later': (44, 17), 'gust': None}
         R = await plan(pg, 'Mission Bay', fc=fc); t = R['out']
