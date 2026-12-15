@@ -488,6 +488,8 @@ function fitSync() {   // refit; the depth tiles redraw only when the rounded ra
 const fitSoon = () => { clearTimeout(fitT); fitT = setTimeout(fitSync, 260); };
 const chartOpNow = () => reliefOn() ? (S.chartOpR || 0) : S.chartOp;   // Relief hides the chart unless it's turned up; the other styles keep their own setting
 let D = null, temp = null, chlNow = null, chlAge = null, depth = null, SP = { spots: [], ports: [] };
+// a water-color day's label: "Dec 13", or "Dec 13 (Aqua, estimated calibration)" when that day is mostly from a satellite on its usual match (chl.est, big_chl.py, Dec 15, 2026)
+const chlDay = i => D.chl.days[i] + (D.chl.est && D.chl.est[i] ? ` (${D.chl.est[i]}, estimated calibration)` : '');
 let range = [60, 75];
 
 // ---------- water overlay (drawn per tile in Web Mercator, so it lines up with the chart at every zoom) ----------
@@ -1485,7 +1487,7 @@ function showReadout(ll, spot = null, buoy = null) {
         return rows.length ? `<dt class="xr">Below</dt><dd id="rdCurDeep" class="xr">${esc(rows.join(' · '))}<br><span class="fine">NOAA’s ocean model, not measured. ${esc(deepNote().split('. ')[1] || '')}</span></dd>` : ''; })() : ''}
       ${S.mode !== 'wind' ? wxReadout(ll) : ''}
       ${(() => { const b = bottomAt(ll); return b ? `<dt>Bottom</dt><dd id="rdBottom" data-lat="${ll.lat}" data-lon="${ll.lng}">${botHtml(b)}</dd>` : ''; })()}
-      ${c != null ? `<dt>Color</dt><dd id="rdColor"><strong>${cls(10 ** c)}</strong><span class="fine"> · ${(10 ** c).toFixed(2)} mg/m³${ageI >= 0 && D.chl ? ` · seen ${esc(D.chl.days[ageI])}` : ''}</span></dd>` : '<dt class="xr">Color</dt><dd id="rdColor" class="xr">cloud or no reading</dd>'}
+      ${c != null ? `<dt>Color</dt><dd id="rdColor"><strong>${cls(10 ** c)}</strong><span class="fine"> · ${(10 ** c).toFixed(2)} mg/m³${ageI >= 0 && D.chl ? ` · seen ${esc(chlDay(ageI))}` : ''}</span></dd>` : '<dt class="xr">Color</dt><dd id="rdColor" class="xr">cloud or no reading</dd>'}
       ${pp ? `<dt>From</dt><dd>${nmBetween(pp, ll).toFixed(1)} nm at ${brg3(bearing(pp, ll))}°T from ${esc(port.n)}</dd>` : ''}
       ${(() => { const b = blockAt(ll); return b ? `<dt class="xr">Block</dt><dd class="xr">CDFW ${b.id}${/Mexic/.test(b.where) ? ' · Mexican waters' : ''}</dd>` : ''; })()}
     </dl>
@@ -2605,7 +2607,7 @@ function renderToday() {
     ['Sharp satellite', D.sdays.length ? `${lab(D.sdays[0])}–${lab(D.sdays[D.sdays.length - 1])}` : 'not in this build: NOAA’s sharp map didn’t download, so the chart is the blend tuned to the buoys, with no temperature breaks'],
     ['Satellite blend', `${lab(D.days[0])}–${lab(D.days[D.days.length - 1])}`],
     ['Accuracy check', `${st.loo.toFixed(2)}°F root-mean-square miss (an average that counts big misses extra)${st.looMax != null ? `, ${(+st.looMax).toFixed(1)}°F at worst,` : ''} with each of the ${st.nbuoy} buoys left out in turn. Most of them sit near shore, so the offshore banks are less sure.`],   // v0.18.4: was "at buoys it never saw", with no worst case
-    ['Water color', D.chl ? `newest clear view per spot: ${D.chl.days.join(', ')}` : 'not in today’s build'],
+    ['Water color', D.chl ? `newest clear view per spot: ${D.chl.days.map((_, i) => chlDay(i)).join(', ')}` : 'not in today’s build'],
   ].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('');
   $('#buoyTable tbody').innerHTML = D.buoys.map(b => `<tr><td>${esc(b.name.split(/[-,(]/)[0].trim())}<br><span class="fine">${esc(b.id)}${b.used ? '' : ' · not used'}</span></td><td class="n">${b.f != null ? b.f.toFixed(1) + '°' : '—'}</td><td class="n">${b.f24 != null ? b.f24.toFixed(1) + '°' : '—'}</td></tr>`).join('');
   const m = h.buoyEnd.match(/^(\w+) \w+ \d+, (.+?) PST$/);
@@ -5905,7 +5907,7 @@ function dayUI() {
   const st = D.stats || {}, h = D.headline || {};
   if (chl) {
     const days = (D.chl && D.chl.days) || [];
-    $('#tbNote').textContent = `${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites: each spot's newest clear look${days.length ? `, ${days[0]}–${days[days.length - 1]}` : ''}. Greener = more plankton (bait often follows).`;
+    $('#tbNote').textContent = `${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites: each spot's newest clear look${days.length ? `, ${days[0]}–${chlDay(days.length - 1)}` : ''}. Greener = more plankton (bait often follows).`;
   } else if (sat) {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
