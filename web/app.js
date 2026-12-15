@@ -1266,7 +1266,7 @@ function apply() {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
   if (pipesWanted() !== pipeWas) { pipeWas = pipesWanted(); drawPipeLayer(); }
-  const tg = S.buoys && !wx; if (tg !== tagSig) { const first = tagSig === null; tagSig = tg; if (!first && wxLiveOn()) drawWx(); }   // labels move beside or off the temperature tags
+  const tg = S.buoys && !wx; if (tg !== tagSig) { const first = tagSig === null; tagSig = tg; if (!first && wxLiveOn()) drawWx(); if (!first) drawPlaces(); }   // labels move beside or off the temperature tags (town names too: Dec 12)
   $$('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
   $$('#tones button').forEach(b => b.classList.toggle('on', b.dataset.tone === S.tone));
   $$('#overlays button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
@@ -2446,6 +2446,9 @@ async function loadPlaces() { try { PLACES = await fetch('data/places.json').the
 function drawPlaces() {
   placesL.clearLayers(); if (!PLACES || S.places === false) return;
   const z = map.getZoom(), vb = map.getBounds().pad(.15), taken = [];
+  // Dec 12 small bug (place names covered): a buoy's temperature chip (42 x 20, on the buoy) is taken room too, so a town's name moves
+  // above or below it, as it does for another name, or is left out
+  if (D && D.buoys && map.hasLayer(buoysL)) for (const b of D.buoys) if (b.f24 != null) { const p = map.latLngToContainerPoint([b.lat, b.lon]); taken.push({ l: p.x - 21, r: p.x + 21, t: p.y - 10, b: p.y + 10 }); }
   const items = [...PLACES.towns.map(t => ({ n: t[0], ll: L.latLng(t[1], t[2]), r: t[3], k: 'town' })), ...PLACES.piers.map(p => ({ n: p[0], ll: L.latLng(p[1], p[2]), r: 1.5, k: 'pier' }))]   // piers after the big towns, before the small ones
     .filter(x => (x.k === 'pier' ? z >= 11 : x.r === 1 ? z >= 8 : z >= 10) && vb.contains(x.ll)).sort((a, b) => a.r - b.r);
   for (const x of items) {
