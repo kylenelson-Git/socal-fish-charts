@@ -656,7 +656,7 @@ window.sfcHomeStart = A => {
       const a = rgbOf(cold, [42, 0, 0]), b = rgbOf(warm, [180, 50, 0]); ramp = new Uint8Array(256 * 3);
       for (let n = 0; n < 256; n++) for (let k = 0; k < 3; k++) ramp[n * 3 + k] = Math.round(a[k] + (b[k] - a[k]) * n / 255);
     }
-    const wash = ramp ? land : rgbOf(g('--hpic-wash'), [244, 244, 241]);   // v0.36.18: what water past the scale is washed toward (a style with its own ramp, Night vision: its land, black, so it stays dim; its tokens stay v0.34.0's)
+    const wash = rgbOf(g('--hpic-wash'), [244, 244, 241]);   // v0.36.18: what water past the scale is washed toward
     return { land: hex(land), none, dot: hex(dot), ring: hex(ring), coast: coast && coast !== 'none' ? hex(rgbOf(coast, [0, 0, 0])) : null, ramp, wash,
       key: [land, none, dot, ring, coast, cold, warm, wash].join('/') };
   }

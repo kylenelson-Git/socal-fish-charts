@@ -18,7 +18,7 @@
   --hscale-ring: var(--sd-scale-ring, rgba(244, 244, 241, .55)); --hpic-bg: var(--sd-pic-land, #1E2125);
   --hpic-land: var(--sd-pic-land, #1E2125); --hpic-coast: var(--sd-pic-coast, none); --hpic-nodata: var(--sd-pic-nodata, #15171A); --hpic-dot: var(--sd-pic-dot, #FF5A1F);
   --hpic-ring: var(--sd-pic-ring, #0A0B0C); --hpic-cold: var(--sd-pic-cold, none); --hpic-warm: var(--sd-pic-warm, none);
-  --hpic-wash: var(--sd-pic-wash, #F4F4F1);   /* v0.36.18: water past the picture's scale is its end color washed 60% toward this (home.js); Night vision (its own ramp) washes toward its land, black, so it stays red-dim */
+  --hpic-wash: var(--sd-pic-wash, #F4F4F1);   /* v0.36.18: water past the picture's scale is its end color washed 60% toward this (home.js) */
   --hedge: var(--sd-edge, 1px); --hband: var(--sd-band, #0A0B0C); --hmenu-shadow: var(--sd-shadow, 0 2px 12px rgba(0, 0, 0, .6));
 }
 #home, #ports {
@@ -298,7 +298,7 @@ html[data-sd="nv"] {
   --sd-good: #E05A00; --sd-warn: #E05A00; --sd-warn-ink: #000000; --sd-danger: #FF2A00; --sd-danger-ink: #000000; --sd-danger-text: #FF2A00; --sd-focus: #E05A00;
   --sd-badge: #E05A00; --sd-badge-ink: #000000; --sd-pill: #120400; --sd-pill-ink: #FF2A00; --sd-pill-edge: inset 0 0 0 1.5px #4A1400; --sd-unchecked: #120400; --sd-scale-ring: #4A1400;
   --sd-accent-soft: #E05A00; --sd-accent-pale: #E05A00; --sd-warn-bg: #140400; --sd-link: #E05A00; --sd-chart: #7A2200;
-  --sd-pic-land: #000000; --sd-pic-coast: #4A1400; --sd-pic-nodata: #140400; --sd-pic-dot: #E05A00; --sd-pic-ring: #FF2A00; --sd-pic-cold: #2A0000; --sd-pic-warm: #B43200;
+  --sd-pic-land: #1D2B34; --sd-pic-coast: none; --sd-pic-nodata: #16222A; --sd-pic-dot: #E05A00; --sd-pic-ring: #FF2A00; --sd-pic-wash: #E8E1D3;
   --sd-edge: 1px; --sd-shadow: none;
 }
 /* end of the pages' tokens */
@@ -581,6 +581,16 @@ html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) :is(input[type=checkbox
 html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) input[type=checkbox]:checked::after { content: ''; position: absolute; left: 6px; top: 1px; width: 6px; height: 12px;
   border: solid var(--pg-on-accent); border-width: 0 3px 3px 0; transform: rotate(45deg); }
 html[data-sd="nv"] :is(#sheet, .card, #logForm, #fbForm) input[type=radio]:checked::after { content: ''; position: absolute; left: 5px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--pg-on-accent); }
+/* Kyle, Dec 15 (verbatim): "A. Map keeps its real colors, just dimmer. Rest of the screen stays red. Make all text easy to read at night."
+   Home's map card is map: Night's picture (the data's real colors; Night vision's --sd-pic-* above), dimmed like the map (#nightDim .45 is
+   brightness .55), and its scale too. The red frame (#sdnv) makes white words and a colored fill both red, so a picked button or a warning
+   read about 3 to 1: here they're a bright fill with black words (the pages' accent) or black with bright words, 4.5 to 1 or better
+   through the filter (tools/test_nv_readable.py). */
+html[data-sd="nv"] :is(#homePic, #picScale .hsbar) { filter: brightness(.55); }
+html[data-sd="nv"] :is(#modes, #tools, #curPick, #sheet, #readout, #botBar, #dayBar, #wxBar, body > .card) button.on { background: #fff; border-color: #fff; color: #000; }
+html[data-sd="nv"] #top .beta { background: #000; color: #fff; box-shadow: inset 0 0 0 1px #fff; }
+html[data-sd="nv"] #stamp { background: #000; } html[data-sd="nv"] #stamp:is(.adv, .warn) { background: #fff; border-color: #fff; color: #000; }
+html[data-sd="nv"] #tbNote.warn { background: #000; color: #fff; }
 
 /* ---------- the Settings page (pages.js, Dec 14; spec: Groups and Settings pages: the requirement, 5 to 12; mockup 3, approved 11:46 AM) ----------
    The Log book page's look: the big title with the accent mark, Back at the header's right, one card per section. The controls are the old
