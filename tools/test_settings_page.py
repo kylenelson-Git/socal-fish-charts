@@ -1,0 +1,317 @@
+"""The Settings page (spec: "Groups and Settings pages: the requirement", items 5 to 12; Kyle Dec 14, 9:52 AM, mockup approved 11:46 AM:
+"Yes, build it"). The ship's wheel (the map's and the Plan page's) and Home's Settings tile open Settings as a full page in the Log book
+page's look: a big title with the accent mark, a Back button at the header's right, the bottom bar with no section marked, and one card
+per section (Screen, Your boat, Navigation, Groups when Groups is on, Your data, About). The controls are the old card's own, moved, so
+each works and saves at once as before. Back, the back gesture and a button that sends the angler somewhere return to where Settings
+was opened. Its own switch (CFG.pages.settings): off is the old card, exactly as now; a mistake in the page puts the old card back and
+leaves the rest working (Bennett's rule). Invented names only; pinned data and clock (the gate).
+    python3 tools/run_gate.py --only test_settings_page.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_settings_page.py)"""
+import asyncio, base64, datetime, json, os, re, sys
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+OUT = os.environ.get('SETTINGS_SHOTS', '/tmp/settings-shots'); os.makedirs(OUT, exist_ok=True)
+FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # the pinned data's moment, where the gate starts the clock
+MS = int(FIX.timestamp() * 1000)
+def b64u(n): return base64.urlsafe_b64encode(os.urandom(n)).decode().rstrip("=")
+G1 = "A" * 22
+def seed(**kv): return "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in kv.items())
+GROUP = seed(crews=[{"i": G1, "k": b64u(32), "j": b64u(16), "n": "Test boat", "at": MS - 5 * 86400000, "own": True}], crewMe="A friend")
+ON = r"(?:true|!0)"   # the switches as served, plain or minified
+SET_OFF = (r"(pages:\s*\{[^}]*?settings:\s*)" + ON, r"\1false")
+NO_GROUPS = (r"(crewApi:\s*)[\"'][^\"']*[\"']", r"\1''")
+BANNED = [r"no[- ]?go\b", r"go for it", r"\bsafe\b", r"\bAI\b"]
+def banned(text): t = re.sub(r"(?i)\bGo to\b", "", text); return [w for w in BANNED if re.search(w, t, re.I)]
+LOOKS = {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
+fails, passes = [], 0
+LOG = open(os.path.join(OUT, 'test_settings_page.log'), 'w')
+def say(line): print(line, flush=True); LOG.write(line + "\n"); LOG.flush()
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; say(f"PASS {name}")
+    else: fails.append(name); say(f"FAIL {name}: {json.dumps(info, default=str)[:900] if info is not None else ''}")
+
+ST = """(() => { const p = document.querySelector('#hset'), bar = document.querySelector('#hbar'), c = document.querySelector('#setCard'), vis = e => !!e && !e.hidden && getComputedStyle(e).display !== 'none' && e.getClientRects().length > 0;
+  return { sec: document.body.dataset.sec, hash: location.hash, home: vis(document.querySelector('#home')), page: vis(p), plan: vis(document.querySelector('#hpage')), log: vis(document.querySelector('#hlog')),
+    title: p ? (p.querySelector('h1') || {}).textContent || '' : '', card: vis(c), bar: vis(bar), mark: bar ? [...bar.querySelectorAll('[aria-current=page], button.on')].map(b => b.dataset.bar) : [],
+    sheet: document.querySelector('#sheet').dataset.state, loc: vis(document.querySelector('#locCard')), news: vis(document.querySelector('#newsCard')), focus: document.activeElement ? document.activeElement.id : '' }; })()"""
+CARDS = """[...document.querySelectorAll('#hset .hsetcard')].filter(c => !c.hidden && getComputedStyle(c).display !== 'none').map(c => (c.querySelector('h2') || {}).textContent || '')"""
+# the controls the page took from the old card
+CTL = "#hset :is(button, a, select, input, .chips button)"
+CONTRAST = """(sel => { const lum = c => { const [r, g, b] = c.match(/[\\d.]+/g).slice(0, 3).map(v => { v = v / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+  const alpha = c => { const m = c.match(/[\\d.]+/g); return m.length > 3 ? +m[3] : 1; };
+  const bg = el => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (alpha(c) > .5) return c; } return 'rgb(255, 255, 255)'; };
+  const out = []; for (const el of document.querySelectorAll(sel)) { if (!el.offsetParent && getComputedStyle(el).position !== 'fixed') continue;
+    const own = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) || ((el.tagName === 'INPUT' && el.type !== 'checkbox') || el.tagName === 'SELECT');
+    if (!own) continue;
+    const a = lum(getComputedStyle(el).color), b = lum(bg(el)), r = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+    if (r < 4.5) out.push([el.id || el.className || el.tagName, (el.value || el.textContent).trim().slice(0, 30), r.toFixed(2)]); } return out; })"""
+# every target: a button, link, select or box at least 44 px both ways; a checkbox's target is its whole label
+TARGETS = """(sel => [...document.querySelectorAll(sel)].filter(e => e.offsetParent !== null).map(e => e.type === 'checkbox' ? (e.closest('label') || e) : e)
+  .map(e => { const r = e.getBoundingClientRect(); return [e.id || e.dataset.screen || e.className || e.tagName, Math.round(r.width), Math.round(r.height)]; }).filter(([, w, h]) => w > 0 && (w < 44 || h < 44)))"""
+NAMED = """[...document.querySelectorAll('#hset :is(button, a, select, input)')].filter(e => e.offsetParent !== null).filter(e => {
+  const n = (e.getAttribute('aria-label') || '').trim() || (e.innerText || '').trim() || (e.labels && [...e.labels].map(l => l.innerText).join('').trim()) || ''; return !n; }).map(e => e.id || e.outerHTML.slice(0, 60))"""
+# nothing runs off the page's right edge or past its card, and no two controls in a card overlap
+FIT = """(() => { const p = document.querySelector('#hset'); if (!p) return ['no page']; const W = p.clientWidth, out = [];
+  if (p.scrollWidth > p.clientWidth + 1) out.push(['page scrolls sideways', p.scrollWidth, p.clientWidth]);
+  if (document.documentElement.scrollWidth > innerWidth + 1) out.push(['document scrolls sideways', document.documentElement.scrollWidth, innerWidth]);
+  for (const c of p.querySelectorAll('.hsetcard')) { if (!c.offsetParent) continue; const cr = c.getBoundingClientRect();
+    const els = [...c.querySelectorAll('button, a, select, input, label, p, h2, span')].filter(e => e.offsetParent && e.getClientRects().length);
+    for (const e of els) { const r = e.getBoundingClientRect(); if (r.width && (r.right > cr.right + 1 || r.left < cr.left - 1)) out.push(['past its card', e.id || e.className || e.tagName, Math.round(r.left), Math.round(r.right), Math.round(cr.right)]);
+      if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible') out.push(['cut', e.id || e.className || e.tagName]); }
+    const ctl = [...c.querySelectorAll('button, a, select, input:not([type=checkbox]), label.check')].filter(e => e.offsetParent);
+    for (let i = 0; i < ctl.length; i++) for (let j = i + 1; j < ctl.length; j++) { if (ctl[i].contains(ctl[j]) || ctl[j].contains(ctl[i])) continue;
+      const a = ctl[i].getBoundingClientRect(), b = ctl[j].getBoundingClientRect();
+      if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push(['overlap', ctl[i].id || ctl[i].className, ctl[j].id || ctl[j].className]); } }
+  const h = p.querySelector('.hsethead'), t = h && h.querySelector('h1'), bk = h && h.querySelector('#setClose');
+  if (t && bk) { const a = t.getBoundingClientRect(), b = bk.getBoundingClientRect(); if (a.right > b.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1) out.push(['title under Back']); if (b.right > W + p.getBoundingClientRect().left + 1) out.push(['Back cut']); }
+  return out; })()"""
+# the moved controls in the page's look: each background, text and edge color is one of the page tokens (never the browser's white box)
+LOOK = """(() => { const p = document.querySelector('#hset'); if (!p) return { bad: ['no page'], page: null, want: 'a page' }; const cs = getComputedStyle(p), tok = n => { const d = document.createElement('i'); d.style.color = `var(${n})`; p.appendChild(d); const c = getComputedStyle(d).color; d.remove(); return c; };
+  const T = ['--pg-page', '--pg-panel', '--pg-chip', '--pg-accent', '--pg-bar'].map(tok), INK = ['--pg-ink', '--pg-ink-2', '--pg-ink-3', '--pg-on-accent', '--pg-link', '--pg-accent-ink'].map(tok), EDGE = ['--pg-line', '--pg-ink', '--pg-ink-2', '--pg-accent', '--pg-focus'].map(tok);
+  const clear = c => /rgba\\(.*,\\s*0\\)$/.test(c) || c === 'transparent';
+  const bad = [];
+  for (const e of p.querySelectorAll('.chips button, select, input, .btn, button.hsetlink, #setClose')) { if (!e.offsetParent) continue; const s = getComputedStyle(e);
+    const bgc = s.backgroundColor, inkc = s.color, edge = s.borderTopColor;
+    if (!clear(bgc) && !T.includes(bgc)) bad.push([e.id || e.dataset.screen || e.className, 'background', bgc]);
+    if (e.type !== 'checkbox' && !INK.includes(inkc)) bad.push([e.id || e.dataset.screen || e.className, 'text', inkc]);
+    if (parseFloat(s.borderTopWidth) > 0 && !clear(edge) && !EDGE.includes(edge)) bad.push([e.id || e.dataset.screen || e.className, 'edge', edge]);
+    if (e.type === 'checkbox' && s.appearance !== 'none') bad.push([e.id, 'the browser draws this box', s.appearance]); }
+  return { bad, page: cs.backgroundColor, want: tok('--pg-page') }; })()"""
+# Night vision: no color in the page carries blue, or green above 0.42 of its red (the style's cap), and nothing is white
+NV = """(() => { const out = []; const rgb = c => (c.match(/[\\d.]+/g) || []).map(Number);
+  for (const e of document.querySelectorAll('#hset, #hset *')) { if (!e.getClientRects().length) continue; const s = getComputedStyle(e);
+    for (const k of ['color', 'backgroundColor', 'borderTopColor']) { const [r, g, b, a] = rgb(s[k]); if (a === 0 || (k === 'borderTopColor' && !(parseFloat(s.borderTopWidth) > 0))) continue;
+      if (k === 'color' && !([...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) || e.tagName === 'INPUT' || e.tagName === 'SELECT')) continue;
+      if (b > 0 || g > .42 * r + 1) out.push([e.id || e.className || e.tagName, k, s[k]]); } }
+  return out; })()"""
+EMOJI = r"""(() => [...document.querySelectorAll('#hset *')].filter(e => e.offsetParent).flatMap(e => [...e.childNodes].filter(n => n.nodeType === 3 && /[\p{Extended_Pictographic}]/u.test(n.textContent)).map(n => n.textContent.trim().slice(0, 30))))()"""
+UP = "!!document.querySelector('#hset:not([hidden])') && !document.querySelector('#hset').hidden"
+ORDER = "[...document.querySelectorAll('#setCard *[id], #hset *[id]')].map(e => e.id).filter(i => !/^hset/.test(i))"
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        async def page(state=None, vp=(390, 844), patch=(), extra="", hash="", wait=900):
+            ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
+            init = "try { localStorage.setItem('sfc.test', '1');" + seed(state=state or {"port": 2}, portSet=1, ver="0.36.4") + extra + " } catch (e) {}"
+            await ctx.add_init_script(init)
+            pg = await ctx.new_page(); errs = []; pg.set_default_timeout(15000)
+            pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
+            await pg.clock.set_system_time(FIX)
+            await pg.route("**/sw.js", lambda r: r.abort())
+            await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            if patch:
+                async def served(route):
+                    resp = await route.fetch(); body = await resp.text()
+                    for pat, to in patch:
+                        body, n = re.subn(pat, to, body, count=1)
+                        if n != 1: errs.append(f"switch not found in app.js as served: {pat}")
+                    await route.fulfill(response=resp, body=body)
+                await pg.route("**/app.js", served)
+            await pg.goto(BASE + "index.html" + hash, wait_until="domcontentloaded")
+            await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+            await pg.wait_for_timeout(wait)
+            return ctx, pg, errs
+        st = lambda pg: pg.evaluate(ST)
+        async def tap(pg, sel, ms=500): await pg.click(sel); await pg.wait_for_timeout(ms)
+        async def back(pg, ms=600): await pg.evaluate("history.back()"); await pg.wait_for_timeout(ms)
+        st_ok = lambda s: s["page"] and s["sec"] == "settings" and s["hash"] == "#settings" and s["title"].strip() == "Settings" and not s["card"] and not s["home"] and not s["plan"] and not s["log"]
+
+        # ---- the switch off first: the old card, exactly as now (its parts in their order, nothing of the page)
+        ctx, pg, errs = await page(patch=[SET_OFF], extra=GROUP)
+        before = await pg.evaluate(ORDER)
+        await tap(pg, '#mapTile', 600); await tap(pg, '#btnSet', 500); s = await st(pg)
+        old = await pg.evaluate("(() => { const c = document.querySelector('#setCard'); return { kids: [...c.children].map(e => e.tagName + '#' + e.id + '.' + e.className), html: c.innerHTML.length, page: !!document.querySelector('#hset') }; })()")
+        check("switch_off_the_wheel_opens_todays_settings_card_over_the_map", s["card"] and not old["page"] and s["sec"] == "settings" and not s["page"], {"s": s, "old": old})
+        check("switch_off_the_card_keeps_every_part_in_its_order", before == await pg.evaluate(ORDER) and old["kids"][0].startswith("DIV#.lf-head"), old["kids"])
+        await tap(pg, '#setClose', 500); s = await st(pg)
+        check("switch_off_close_works_as_before", not s["card"] and s["sec"] == "map", s)
+        check("switch_off_no_page_errors", not errs, errs)
+        await ctx.close()
+        ctx, pg, errs = await page(extra=GROUP)
+        now_order = await pg.evaluate(ORDER)
+        check("switch_on_the_page_holds_the_same_controls_as_the_card", [i for i in before if i not in ('setClose',)] == [i for i in now_order if i != 'setClose'], {"off": before, "on": now_order})
+
+        # ---- 5. every way in opens the full page, with the bar and no section marked
+        await tap(pg, '#tiles [data-go="settings"]', 700); s = await st(pg)
+        check("homes_settings_tile_opens_the_settings_page", st_ok(s), s)
+        check("the_bottom_bar_shows_with_no_section_marked", s["bar"] and s["mark"] == [], s)
+        check("a_screen_reader_starts_at_the_pages_title", s["focus"] == "hsetTitle", s["focus"])
+        await pg.screenshot(path=f"{OUT}/settings-day.png")
+        await tap(pg, '#setClose', 700); s = await st(pg)
+        check("back_from_home_returns_home", s["home"] and not s["page"], s)
+        await tap(pg, '#mapTile', 600); await tap(pg, '#btnSet', 700); s = await st(pg)
+        check("the_maps_wheel_opens_the_settings_page", st_ok(s) and s["sheet"] == "closed", s)
+        await tap(pg, '#setClose', 700); s = await st(pg)
+        check("back_from_the_map_returns_to_the_map", s["sec"] == "map" and not s["page"], s)
+        await tap(pg, '#btnSet', 700); await back(pg); s = await st(pg)
+        check("the_back_gesture_from_the_map_returns_to_the_map", s["sec"] == "map" and not s["page"], s)
+        await tap(pg, '#brandHome', 500); await tap(pg, '#hbar [data-bar=plan]', 900); await tap(pg, '#hpgSet', 700); s = await st(pg)
+        check("the_plan_pages_wheel_opens_the_settings_page", st_ok(s), s)
+        await back(pg); s = await st(pg)
+        check("the_back_gesture_returns_to_the_plan_page", s["sec"] == "plan" and s["plan"] and not s["page"], s)
+        await tap(pg, '#hpgSet', 700); await tap(pg, '#setLoc', 900); s = await st(pg)
+        check("location_help_from_plan_returns_to_plan_with_the_help_showing", s["sec"] == "plan" and s["plan"] and s["loc"] and not s["page"], s)
+        await pg.evaluate("document.querySelector('#locCard [data-lx]').click()"); await pg.wait_for_timeout(400); s = await st(pg)
+        check("closing_the_location_help_leaves_plan", s["sec"] == "plan" and s["plan"] and not s["loc"], s)
+        await tap(pg, '#hpgSet', 700); await tap(pg, '#setNews', 900); s = await st(pg)
+        check("whats_new_from_plan_returns_to_plan_with_whats_new_showing", s["sec"] == "plan" and s["news"] and not s["page"], s)
+        await pg.evaluate("document.querySelector('#newsOk') && document.querySelector('#newsOk').click()"); await pg.wait_for_timeout(300)
+        await tap(pg, '#hbar [data-bar=home]', 600); await tap(pg, '#tiles [data-go="settings"]', 700); await tap(pg, '#setLoc', 900); s = await st(pg)
+        check("location_help_from_home_shows_over_the_map_as_today", s["sec"] == "map" and s["loc"] and not s["page"], s)
+        await pg.evaluate("document.querySelector('#locCard [data-lx]').click()"); await pg.wait_for_timeout(300)
+        # 8. the address, and the buttons marked data-set
+        await pg.evaluate("location.hash = '#settings'"); await pg.wait_for_timeout(800); s = await st(pg)
+        check("the_settings_address_opens_the_page", st_ok(s), s)
+        await tap(pg, '#setClose', 600)
+        n = await pg.evaluate("document.querySelectorAll('[data-set]').length"); ways = []
+        for i in range(n):
+            await pg.evaluate("sfcT.home ? sfcT.home.go('map') : (location.hash = '#map')"); await pg.wait_for_timeout(500)
+            await pg.evaluate(f"document.querySelectorAll('[data-set]')[{i}].click()"); await pg.wait_for_timeout(700)
+            ways.append(st_ok(await st(pg)))
+        check("every_button_marked_data_set_opens_the_page", n >= 2 and all(ways), {"n": n, "ways": ways})
+        check("no_page_errors_ways_in", not errs, errs)
+        await ctx.close()
+        ctx, pg, errs = await page(extra=GROUP, hash="#settings")
+        s = await st(pg)
+        check("a_fresh_start_on_the_settings_address_opens_the_page", st_ok(s), s)
+        await back(pg); s = await st(pg)
+        check("and_back_from_there_goes_home", s["home"] and not s["page"], s)
+        await ctx.close()
+
+        # ---- 6. one card per section, in order; every control works and saves at once, no Save button, no search box
+        ctx, pg, errs = await page(extra=GROUP)
+        await tap(pg, '#tiles [data-go="settings"]', 700)
+        cards = [c.strip() for c in await pg.evaluate(CARDS)]
+        check("the_cards_are_screen_your_boat_navigation_groups_your_data_about", cards == ["Screen", "Your boat", "Navigation", "Groups", "Your data", "About"], cards)
+        heads = await pg.evaluate("[...document.querySelectorAll('#hset h1, #hset h2')].filter(e => e.offsetParent).map(e => e.textContent)")
+        check("no_heading_says_code_groups", bool(heads) and not any(re.search(r"(?i)code groups", h) for h in heads), heads)
+        check("there_is_no_search_box", await pg.evaluate("document.querySelectorAll('#hset input[type=search], #hset [role=search]').length") == 0)
+        check("there_is_no_save_button", await pg.evaluate("[...document.querySelectorAll('#hset button')].filter(b => /^\\s*save\\s*$/i.test(b.innerText)).length") == 0)
+        state = lambda: pg.evaluate("JSON.parse(localStorage.getItem('sfc.state') || '{}')")
+        await pg.fill('#setKn', '27'); await pg.press('#setKn', 'Tab'); await pg.wait_for_timeout(200)
+        sp = (await state()).get("speed")
+        dash0 = await pg.is_checked('#setDash'); await pg.click('#setDash'); await pg.wait_for_timeout(200); nd = (await state()).get("navDash")
+        cvd0 = await pg.is_checked('#lCvd'); await pg.click('#lCvd'); await pg.wait_for_timeout(300); cv = (await state()).get("cvd")
+        pv = await pg.evaluate("(s => [...s.options].find(o => !o.selected).value)(document.querySelector('#port'))")
+        await pg.select_option('#port', pv); await pg.wait_for_timeout(300); po = (await state()).get("port")
+        await pg.fill('#setMe', 'Test boat skipper'); await pg.press('#setMe', 'Tab'); await pg.wait_for_timeout(300)
+        me = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crewMe') || 'null')")
+        check("cruising_speed_saves_at_once", sp == 27, sp)
+        check("the_dashboard_box_saves_at_once", nd == (not dash0), {"was": dash0, "now": nd})
+        check("color_blind_colors_save_at_once", cv == (not cvd0), {"was": cvd0, "now": cv})
+        check("the_home_port_saves_at_once", str(po) == pv, {"picked": pv, "saved": po})
+        check("your_name_in_groups_saves_at_once", me == "Test boat skipper", me)
+        hw0 = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.homeWords') || 'true')")
+        await pg.click('#setHomeWords'); await pg.wait_for_timeout(200)
+        hw = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.homeWords') || 'true')")
+        check("newest_message_on_home_saves_at_once", hw == (not hw0), {"was": hw0, "now": hw})
+        # 7. Screen: the page redraws at once in the new look
+        looks = []
+        for k in ("night", "day", "sun", "auto"):
+            await pg.click(f'#screenMode [data-screen={k}]'); await pg.wait_for_timeout(80)
+            looks.append(await pg.evaluate("[document.documentElement.dataset.sd, (e => e ? getComputedStyle(e).backgroundColor : null)(document.querySelector('#hset')), JSON.parse(localStorage.getItem('sfc.state')).screen, !!document.querySelector('#hset:not([hidden])'), document.querySelector('#screenMode .on').dataset.screen]"))
+        check("changing_screen_redraws_the_page_at_once_in_the_new_look", [l[0] for l in looks[:3]] == ["night", "day", "sun"] and looks[0][1] == "rgb(14, 21, 25)" and looks[1][1] == "rgb(250, 246, 238)"
+              and looks[2][1] == "rgb(255, 255, 255)" and [l[2] for l in looks] == ["night", "day", "sun", "auto"] and all(l[3] for l in looks) and [l[4] for l in looks] == ["night", "day", "sun", "auto"], looks)
+        await pg.click('#lRed'); await pg.click('#screenMode [data-screen=night]'); await pg.wait_for_timeout(100)
+        nv = await pg.evaluate("[document.documentElement.dataset.sd, (e => e ? getComputedStyle(e).backgroundColor : null)(document.querySelector('#hset'))]")
+        check("red_at_night_with_night_turns_the_page_to_night_vision_at_once", nv == ["nv", "rgb(0, 0, 0)"], nv)
+        await pg.click('#lRed'); await pg.click('#screenMode [data-screen=day]'); await pg.wait_for_timeout(100)
+        # Your data: the link to Log book's Backup; About: the licenses and data credits
+        io = await pg.evaluate("(() => { const b = document.querySelector('#hsetIO'); return b ? [b.closest('.hsetcard').querySelector('h2').textContent, b.innerText] : null; })()")
+        check("your_data_has_one_link_to_log_books_backup", io is not None and io[0] == "Your data" and re.search(r"(?i)log book", io[1]) and re.search(r"(?i)import", io[1]) and re.search(r"(?i)export", io[1]) and re.search(r"(?i)share", io[1]), io)
+        lic = await pg.evaluate("(() => { const a = [...document.querySelectorAll('#hset a')].find(a => /licenses\\.html$/.test(a.getAttribute('href') || '')); return a ? [a.closest('.hsetcard').querySelector('h2').textContent, a.innerText.trim()] : null; })()")
+        check("about_has_licenses_and_data_credits", lic is not None and lic[0] == "About" and lic[1] == "Licenses and data credits", lic)
+        if await pg.query_selector('#hsetIO'): await tap(pg, '#hsetIO', 1000)
+        s = await st(pg)
+        bk = await pg.evaluate("(e => !!e && !e.hidden)(document.querySelector('#hlogIO'))")
+        check("the_backup_link_opens_log_books_bring_in_save_out", s["sec"] == "log" and s["log"] and bk, {"s": s, "io": bk})
+        if s["log"]: await back(pg, 700); await back(pg, 700)
+        s = await st(pg)
+        check("and_back_steps_return_to_settings", st_ok(s), s)
+        check("no_page_errors_controls", not errs, errs)
+        await ctx.close()
+        # Groups only when Groups is on
+        ctx, pg, errs = await page(patch=[NO_GROUPS])
+        await tap(pg, '#tiles [data-go="settings"]', 700)
+        cards = [c.strip() for c in await pg.evaluate(CARDS)]
+        check("with_groups_off_there_is_no_groups_card", cards == ["Screen", "Your boat", "Navigation", "Your data", "About"], cards)
+        check("no_page_errors_groups_off", not errs, errs)
+        await ctx.close()
+
+        # ---- 9, 10, 12. the four looks: page colors only, the moved controls in the page's look, contrast, targets, names, icons, words
+        for sd, look in LOOKS.items():
+            ctx, pg, errs = await page(state={"port": 2, **look}, extra=GROUP)
+            await tap(pg, '#tiles [data-go="settings"]', 800)
+            got = await pg.evaluate("document.documentElement.dataset.sd"); up = await pg.evaluate(UP)
+            lk = await pg.evaluate(LOOK)
+            check(f"{sd}: the_page_is_in_the_{sd}_look", got == sd and lk["page"] == lk["want"], {"sd": got, "page": lk["page"], "want": lk["want"]})
+            check(f"{sd}: the_moved_controls_take_the_pages_colors", lk["bad"] == [], lk["bad"])
+            c = await pg.evaluate(CONTRAST + "('#hset, #hset *')")
+            check(f"{sd}: text_contrast_is_at_least_4_5_to_1", up and c == [], c)
+            t = await pg.evaluate(TARGETS + f"('{CTL}')")
+            check(f"{sd}: every_target_is_at_least_44_px", up and t == [], t)
+            if sd == "nv":
+                v = await pg.evaluate(NV)
+                check("nv: no_blue_green_or_white_in_the_page", up and v == [], v)
+                dim = await pg.evaluate("(e => e ? getComputedStyle(e).opacity : null)(document.querySelector('#nightDim'))")
+                await tap(pg, '#setClose', 600); await tap(pg, '#mapTile', 700)
+                await pg.wait_for_timeout(700); dim2 = await pg.evaluate("(e => e ? getComputedStyle(e).opacity : null)(document.querySelector('#nightDim'))")
+                check("nv: the_map_keeps_its_dimming", dim2 is not None and float(dim2) >= 0.3, {"on page": dim, "map": dim2})
+                await tap(pg, '#brandHome', 500); await tap(pg, '#tiles [data-go="settings"]', 800)
+            await pg.screenshot(path=f"{OUT}/settings-{sd}.png")
+            await pg.evaluate("(document.querySelector('#hset') || {}).scrollTop = 900"); await pg.wait_for_timeout(150)
+            await pg.screenshot(path=f"{OUT}/settings-{sd}-low.png")
+            if sd == "day":
+                check("every_control_has_a_name", up and await pg.evaluate(NAMED) == [], await pg.evaluate(NAMED))
+                check("no_emoji_in_the_page", up and await pg.evaluate(EMOJI) == [], await pg.evaluate(EMOJI))
+                ic = await pg.evaluate("[document.querySelectorAll('#hset .hsetmark').length, document.querySelectorAll('#hset .ic').length, [...document.querySelectorAll('#hset svg')].length]")
+                check("the_title_has_the_accent_mark_and_icons_are_printmaker_icons", ic[0] == 1 and ic[1] >= 5, ic)
+                txt = await pg.evaluate("(document.querySelector('#hset') || document.body).innerText + ' ' + [...document.querySelectorAll('#hset [aria-label]')].map(e => e.getAttribute('aria-label')).join(' ')")
+                check("no_word_says_go_no_go_safe_or_ai", up and not banned(txt), banned(txt))
+                bkb = await pg.evaluate("(() => { const h = document.querySelector('#hset .hsethead'), b = h && h.querySelector('#setClose'), t = h && h.querySelector('h1'); if (!b || !t) return null; const r = b.getBoundingClientRect(), q = t.getBoundingClientRect(); return [b.innerText.trim(), b.getAttribute('aria-label'), r.left > q.right - 1, Math.round(r.right)]; })()")
+                check("the_back_button_sits_at_the_headers_right", bkb is not None and re.fullmatch(r"(?i)back", bkb[0]) and bkb[2], bkb)
+            check(f"{sd}: no_page_errors", not errs, errs)
+            await ctx.close()
+
+        # ---- 10. 320 px wide with large text: nothing cut off or overlapping; targets still 44 px
+        for sd in ("day", "nv"):
+            big = "document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '125%'; const s = document.createElement('style'); s.textContent = '#hset { font-size: 125% !important; } #hset * { font-size: 1.15em; }'; document.head.appendChild(s); });"
+            ctx, pg, errs = await page(state={"port": 2, **LOOKS[sd]}, vp=(320, 568), extra=GROUP + big)
+            await tap(pg, '#tiles [data-go="settings"]', 800)
+            f = await pg.evaluate(FIT); up = await pg.evaluate(UP)
+            check(f"{sd}: at_320_px_with_large_text_nothing_is_cut_or_overlaps", f == [], f)
+            t = await pg.evaluate(TARGETS + f"('{CTL}')")
+            check(f"{sd}: at_320_px_targets_are_still_44_px", up and t == [], t)
+            c = await pg.evaluate(CONTRAST + "('#hset, #hset *')")
+            check(f"{sd}: at_320_px_contrast_holds", up and c == [], c)
+            await pg.screenshot(path=f"{OUT}/settings-320-{sd}.png")
+            await pg.evaluate("(document.querySelector('#hset') || {}).scrollTop = 700"); await pg.wait_for_timeout(150); await pg.screenshot(path=f"{OUT}/settings-320-{sd}-mid.png")
+            await pg.evaluate("(document.querySelector('#hset') || {}).scrollTop = 99999"); await pg.wait_for_timeout(150); await pg.screenshot(path=f"{OUT}/settings-320-{sd}-end.png")
+            check(f"{sd}: no_page_errors_320", not errs, errs)
+            await ctx.close()
+
+        # ---- 11. Bennett's rule: a mistake in the page puts the old card back, and the rest keeps working
+        ctx, pg, errs = await page(extra=GROUP)
+        await tap(pg, '#tiles [data-go="settings"]', 700)
+        await pg.evaluate("(e => { if (e) e.focus = () => { throw new Error('test: a mistake in the Settings page'); }; })(document.querySelector('#hsetTitle'))")
+        await tap(pg, '#setClose', 600); await tap(pg, '#mapTile', 600); await tap(pg, '#btnSet', 800); s = await st(pg)
+        kids = await pg.evaluate("[...document.querySelector('#setCard').children].length")
+        check("a_mistake_in_the_page_opens_the_old_settings_card_instead", s["card"] and not s["page"] and s["sec"] == "settings" and kids >= 10 and not await pg.evaluate("!!document.querySelector('#hset')"), {"s": s, "kids": kids})
+        check("and_the_old_card_has_its_parts_in_order", before == await pg.evaluate(ORDER), await pg.evaluate(ORDER))
+        await tap(pg, '#setClose', 600); await tap(pg, '#brandHome', 500); await tap(pg, '#hbar [data-bar=plan]', 900); s = await st(pg)
+        lg = await pg.evaluate("(() => { document.querySelector('#hbar [data-bar=log]').click(); return 1; })()"); await pg.wait_for_timeout(800); s2 = await st(pg)
+        check("and_the_plan_and_log_book_pages_still_work", s["plan"] and s["sec"] == "plan" and s2["log"] and s2["sec"] == "log", {"plan": s, "log": s2})
+        await ctx.close()
+        ctx, pg, errs = await page(extra=GROUP)
+        await pg.evaluate("sfcT.setpage && sfcT.setpage.uninstall()"); await pg.wait_for_timeout(300)
+        await tap(pg, '#tiles [data-go="settings"]', 700); s = await st(pg)
+        check("taking_the_page_out_puts_the_old_card_back", s["card"] and not s["page"] and before == await pg.evaluate(ORDER), {"s": s})
+        await tap(pg, '#setClose', 600); await tap(pg, '#hbar [data-bar=plan]', 900); s = await st(pg)
+        check("and_plan_is_still_a_page", s["plan"] and s["sec"] == "plan", s)
+        check("no_page_errors_bennett", not errs, errs)
+        await ctx.close()
+        await b.close()
+    say(f"{passes} passed, {len(fails)} failed")
+    if fails: say(f"FAILED: {fails}"); sys.exit(1)
+asyncio.run(main())
