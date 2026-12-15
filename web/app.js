@@ -990,7 +990,13 @@ function fcStrip(lat, lon) {
     turn = at > 0 ? `Turns ${s0 > 0 ? 'downhill' : 'uphill'} about ${fcDay(now + at * 36e5)}.` : `No turn ${s0 > 0 ? 'downhill' : 'uphill'} in sight through ${thru}.`; }
   const z = cells[0].f.zone, a = fcSure(z, cells[0].f.lead + 6), b = fcSure(z, cells[0].f.lead + 42);
   if (z === 'baja') return `<div class="fcbox"><div class="fcrow">${row}</div><p class="fcturn">${turn ? `<b>${esc(turn)}</b> ` : ''}<span>The Navy model’s drift ahead.</span></p><p class="fine">Each step is the model’s average over the day around that hour${BC.modelTo ? `; its run reaches ${esc(fcDay(Date.parse(BC.modelTo.replace('Z', ':00Z'))))}` : ''}. Nothing measures the current down here to score it.</p></div>`;
-  return `<div class="fcbox"><div class="fcrow">${row}</div><p class="fcturn">${turn ? `<b>${esc(turn)}</b> ` : ''}<span>Forecast${a != null ? `, right about ${Math.round(a / 10)} times in 10 this far out` : ''}.</span></p><p class="fine">Made from the radar’s last 30 days${cells[0].f.zone === 'outer' && FC.G.some(g => g.W) ? ' and the wind forecast' : ''}${a != null ? `: it had uphill vs downhill right ${a}% of the time this far out${b != null ? `, ${b}% two days out` : ''} (last ${FC.scoreDays || 14} days). Strength is rougher` : ''}.</p></div>`;
+  // Design A (Kyle, Dec 15), item 2: the score up front is the live one Settings shows (curLive: the app's own checks against the radar a day
+  // ahead); the forecast re-run over the last two weeks is a backtest, said so, in the small print. Until Settings has enough live checks
+  // to show a score, the backtest leads, labeled, with how many live checks there are so far.
+  const lv = curLive(), bt = a != null ? `right ${a}% of the time this far out in a backtest` : '';
+  const head = lv.p != null ? `Forecast: right ${Math.round(lv.p)}% of the time a day ahead (live checks${lv.since ? ` since ${lv.since}` : ''}).`
+    : `Forecast${bt ? `: ${bt}` : ''}${lv.n != null ? ` (live checks so far: ${lv.n})` : ''}.`;
+  return `<div class="fcbox"><div class="fcrow">${row}</div><p class="fcturn">${turn ? `<b>${esc(turn)}</b> ` : ''}<span>${esc(head)}</span></p><p class="fine">Made from the radar’s last 30 days${cells[0].f.zone === 'outer' && FC.G.some(g => g.W) ? ' and the wind forecast' : ''}${a != null ? `. Backtest (the forecast re-run over the last ${FC.scoreDays || 14} days): uphill vs downhill right ${a}% of the time this far out${b != null ? `, ${b}% two days out` : ''}. Strength is rougher` : ''}.</p></div>`;
 }
 // the whole map at one hour ahead, for the arrows (kept for the last few hours looked at)
 function fcGrids(tMs) {
@@ -2514,7 +2520,7 @@ map.on('click movestart', () => cpFold());
 $('#cpAhead').onclick = e => { const b = e.target.closest('button[data-ahead]'); if (!b) return;   // the arrows, some hours ahead (surface only: nothing forecasts the water below)
   cpFold(450); curAhead = +b.dataset.ahead; if (curAhead) { S.curDepth = 0; if (S.cur === 'off') S.cur = S.curLast || 'now'; } apply(); legend();
   if (curAhead) { const f = fcAt(map.getCenter().lat, map.getCenter().lng, Date.now() + curAhead * 36e5), sure = f ? fcSure(f.zone, f.lead) : null;
-    toast(`Current forecast for ${fcDay(Date.now() + curAhead * 36e5)}: hollow arrows, made from the radar’s last 30 days.${sure != null ? ` Uphill vs downhill was right ${sure}% of the time this far out.` : ''}`, 5200, 'under'); }
+    toast(`Current forecast for ${fcDay(Date.now() + curAhead * 36e5)}: hollow arrows, made from the radar’s last 30 days.${sure != null ? ` In a backtest, uphill vs downhill was right ${sure}% of the time this far out.` : ''}`, 5200, 'under'); }
   else toast('Current now: what the radar measured.', 2400, 'under'); };
 $('#curDepth').onclick = $('#curPick').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; curAhead = 0; cpFold(450);
   S.curDepth = +b.dataset.depth; if (S.cur === 'off') S.cur = S.curLast || 'now'; apply(); legend();
@@ -7197,7 +7203,7 @@ async function load() {
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
     viewStart();   // Design A, item 1: the map on the home port (or this session's last view; a link that moved it first wins)
     buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
-    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
+    loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs(); accLoad().then(() => renderCurrent());   // (Design A: the current card's live score)
     document.body.dataset.ready = '1'; homeHook('ready');
   } catch (e) {
     console.error(e); $('#stamp').textContent = 'Couldn’t load today’s data';
@@ -7364,6 +7370,14 @@ async function accLoad() {
 }
 const accNum = (x, d) => x != null && Number.isFinite(+x) ? (+x).toFixed(d) : null;
 const accDay = t => { const d = new Date(t); return isNaN(d) ? '' : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Los_Angeles' }).format(d); };
+// Design A, item 2: the current forecast's live score, a day ahead, all zones: the one number Settings shows and the current card leads with.
+// p: the score once there are as many checks as Settings waits for (accuracy.json show.cur, 30), else null; n: the checks so far (null: no log loaded)
+function curLive(A = ACC) {
+  if (!A || !A.w) return { p: null, n: null, since: null };
+  const need = Object.assign({ cur: 30 }, A.show).cur, x = A.w['30'] && A.w['30'].cur && A.w['30'].cur.all && A.w['30'].cur.all['24'];
+  const n = x && Number.isFinite(+x.n) ? +x.n : 0;
+  return { p: n >= need && Number.isFinite(+x.dir) ? +x.dir : null, n, since: A.since ? accDay(A.since) : null };
+}
 function accFc24() {   // the build's own score of the current forecast (re-made for the last 14 days), a day ahead, all zones together
   const sc = FC && FC.score; let n = 0, a = 0;
   if (sc) for (const z of ['near', 'mid', 'outer']) { const c = sc[z] && sc[z]['24']; if (c && Number.isFinite(+c.dir) && +c.n > 0) { n += +c.n; a += +c.dir * +c.n; } }
@@ -7374,7 +7388,7 @@ function accHtml(A, loading) {
   const show = Object.assign({ temp: 20, cur: 30, wind: 10, seas: 10 }, A && A.show), tol = Object.assign({ temp: 1, wind: 5, seas: 1 }, A && A.tol), w = A && A.w && A.w['30'];
   const days = A && A.since ? (Date.now() - Date.parse(A.since)) / 864e5 : 0, out = [];
   const got = (x, k, f) => x && +x.n >= show[k] && Number.isFinite(+x[f]) ? +x[f] : null;
-  const t = got(w && w.temp, 'temp', 'in'), cl = got(w && w.cur && w.cur.all && w.cur.all['24'], 'cur', 'dir'), fc = cl == null ? accFc24() : null;
+  const t = got(w && w.temp, 'temp', 'in'), cl = curLive(A).p, fc = cl == null ? accFc24() : null;   // (Design A: the current card says the same number)
   const v = got(w && w.wind && w.wind.buoy && w.wind.buoy['24'], 'wind', 'in'), s = got(w && w.seas && w.seas['24'], 'seas', 'in');
   const wait = soon => !A ? 'Not available right now' : days < soon ? (soon < 1 ? 'First score in a few hours' : 'First score in about a day') : 'Not enough checks yet';
   const tiles = [['🌡️', 'Water temperature map', t, `within ${tol.temp}°F of the buoys`, wait(.5)],

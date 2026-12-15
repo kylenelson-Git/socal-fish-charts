@@ -121,7 +121,7 @@ async def main():
                 def f(body):
                     cur = body["w"]["30"].setdefault("cur", {}).setdefault("all", {})
                     cur["24"] = {"n": n, "nh": n, "m": n * 2, "dir": d, "hold": 60.0, "rms": 8.0, "holdRms": 13.0}
-                    body["since"] = "2026-12-10T04:53Z"
+                    body["since"] = "2026-12-10T16:53Z"   # 8:53 AM Dec 10 in San Diego
                 return f
             ACCQ = "(async () => { await sfcT.accOpen(); const t = document.querySelector('#accBody').innerText; document.querySelector('#accCard').hidden = true; return t; })()"
             ctx, pg, errs = await page(state={"port": 2}, routes={"**/data/accuracy.json": acc_with(120, 73.2)}, wait=1800)
