@@ -63,7 +63,8 @@
     "test_icons.py",
     "test_v036.py",
     "test_settings_page.py",
-    "test_groups_page.py"
+    "test_groups_page.py",
+    "test_groups_e2e_privacy.py"
   ],
   "server": [
    "test_crew_server.mjs"
