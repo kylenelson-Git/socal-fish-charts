@@ -1,0 +1,122 @@
+"""Paused fish counts in the app (Kyle, Dec 15: "the app keeps showing the last counts with their date and says they're paused, with no
+errors"; plans/fishcount-switch.md). data/landings.json carries "paused": true when the switch in daily.yml is off.
+
+Everywhere counts show, with paused data: the last counts, their date, and one line, "Fish counts are paused. Showing the last report
+from Dec 8.", with no page errors, no "didn't load" and no empty card:
+  - the map's landing pins (the counts and their date; the pin's name says paused) and the landing's card
+  - Plan's Fish counts card (its summary and the counts box inside it)
+  - the Trip plan's What's biting: recent counts are still used, with the paused line; counts too old to pick by say paused, not "N days old"
+With the same data not paused, no paused line shows anywhere.
+
+    python3 tools/run_gate.py --only test_fishcount_paused.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_fishcount_paused.py)"""
+import asyncio, datetime, json, os, re, sys
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+OUT = os.environ.get('BAIT_SHOTS', '/tmp/fishcount-paused'); os.makedirs(OUT, exist_ok=True)
+fails, passes = [], 0
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}")
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str)[:900] if info is not None else ''}")
+UTC = datetime.timezone.utc
+LINE = "Fish counts are paused. Showing the last report from Dec 8."
+
+def landings(day0, paused):   # three report days ending day0, Point Loma and Mission Bay half-day boats (150 anglers), as in test_plan_biting.py
+    d = lambda k: (day0 - datetime.timedelta(days=k)).isoformat()
+    rows = [(2, 'hm', '1/2 Day AM', 60, [['Calico bass', 40, 150, ''], ['Bonito', 20, 0, ''], ['Sheephead', 15, 0, '']]),
+            (1, 'sf', '1/2 Day PM', 40, [['Calico bass', 20, 60, ''], ['Whitefish', 10, 0, ''], ['Sculpin', 23, 0, '']]),
+            (0, 'hm', '1/2 Day AM', 50, [['Calico bass', 29, 55, ''], ['Bonito', 12, 0, ''], ['Sheephead', 13, 0, '']]),
+            (0, 'sf', '3/4 Day', 31, [['Yellowtail', 20, 0, ''], ['Bonito', 47, 0, '']]),
+            (0, 'dw', '1/2 Day AM', 50, [['Calico bass', 13, 100, ''], ['Whitefish', 7, 0, '']])]
+    out = {'v': 1, 'built': (day0 + datetime.timedelta(days=1)).isoformat() + 'T03:15:02+00:00', 'source': 'Fish Reports Network', 'note': 'test',
+           'srcs': [{'id': 'sd', 'name': 'SanDiegoFishReports.com', 'url': 'https://www.sandiegofishreports.com/dock_totals/boats.php'}],
+           'ports': [{'id': 'pl', 'n': 'Point Loma', 'lat': 32.7228, 'lon': -117.2278}, {'id': 'mb', 'n': 'Mission Bay', 'lat': 32.7643, 'lon': -117.2343}, {'id': 'dp', 'n': 'Dana Point', 'lat': 33.4611, 'lon': -117.6862}],
+           'landings': [{'id': 'hm', 'n': 'H&M Landing', 'port': 'pl', 'city': 'San Diego', 'url': 'https://www.sandiegofishreports.com/landings/hm', 'src': 'sd'},
+                        {'id': 'sf', 'n': 'Seaforth', 'port': 'mb', 'city': 'San Diego', 'url': 'https://www.sandiegofishreports.com/landings/sf', 'src': 'sd'},
+                        {'id': 'dw', 'n': 'Dana Wharf', 'port': 'dp', 'city': 'Dana Point', 'url': 'https://www.sandiegofishreports.com/landings/dw', 'src': 'sd'}],
+           'trips': [{'d': d(k), 'l': l, 'b': f'Boat {i}', 't': t, 'a': a, 'f': f} for i, (k, l, t, a, f) in enumerate(rows)], 'have': {'sd': [d(0), d(1), d(2)]}}
+    if paused: out['paused'] = True
+    return out
+
+D0 = datetime.date(2026, 12, 8)
+RECENT = datetime.datetime(2026, 12, 9, 20, 0, tzinfo=UTC)    # the counts are a day old
+OLD = datetime.datetime(2026, 12, 20, 20, 0, tzinfo=UTC)      # twelve days old: a long pause
+
+PINS = """[...document.querySelectorAll('.landicon')].map(e => ({ t: e.getAttribute('title') || '', lab: e.innerText.replace(/\\s+/g, ' ').trim() }))"""
+CARD = """(() => { const c = document.querySelector('#landCard'); return { open: !c.hidden, txt: c.innerText.replace(/\\s+/g, ' ').trim() }; })()"""
+PLANCARD = """(() => { const c = document.querySelector('#hpage [data-card=counts]'); if (!c) return null;
+  return { hidden: c.hidden, sum: c.querySelector('.hcsum').innerText.replace(/\\s+/g, ' ').trim(), box: document.querySelector('#landBox').textContent.replace(/\\s+/g, ' ').trim(), boxHidden: document.querySelector('#landBox').hidden }; })()"""
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        async def page(now, land):
+            ctx = await b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); errs = []
+            pg.on("pageerror", lambda e: errs.append(str(e)[:300]))
+            await pg.clock.set_fixed_time(now)
+            await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            await pg.route("**/data/kelp.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'v': 1, 'z': 14, 'tiles': []})))
+            await pg.route("**/data/landings.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(land)))
+            await pg.add_init_script("localStorage.setItem('sfc.test', '1');")
+            await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+            ports = dict((t, v) for v, t in await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"))
+            await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", ports['Mission Bay']); await pg.wait_for_timeout(600)
+            return ctx, pg, errs
+        async def plan(pg):
+            await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)
+            await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
+            n0 = await pg.evaluate("sfcT.plan.stamp ? sfcT.plan.stamp() : -1")
+            await pg.select_option("#planFish", 'best'); await pg.select_option("#planRange", '15'); await pg.click("#planGo")
+            try: await pg.wait_for_function("n => sfcT.plan.stamp && sfcT.plan.stamp() > n", arg=n0, timeout=45000)
+            except Exception: return None, ''
+            await pg.wait_for_timeout(300)
+            return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("document.querySelector('#planOut').innerText.replace(/\\s+/g, ' ')")
+        async def plan_page(pg):
+            await pg.evaluate("location.hash = '#plan'")
+            try: await pg.wait_for_function("(() => { const c = document.querySelector('#hpage [data-card=counts] .hcsum'); return c && c.innerText.trim() && !/Loading/.test(c.innerText); })()", timeout=20000)
+            except Exception: pass
+            await pg.wait_for_timeout(300)
+            return await pg.evaluate(PLANCARD)
+        async def card(pg, pid):
+            await pg.evaluate(f"sfcT.landOpen('{pid}'); 0"); await pg.wait_for_timeout(300)
+            got = await pg.evaluate(CARD)
+            await pg.evaluate("(document.querySelector('#landCard [data-lx]') || { click() {} }).click()"); await pg.wait_for_timeout(200)
+            return got
+        bad_words = re.compile(r"didn.t load|couldn.t|error|unavailable", re.I)
+
+        for name, now, paused in (('recent', RECENT, True), ('old', OLD, True), ('not_paused', OLD, False)):
+            ctx, pg, errs = await page(now, landings(D0, paused))
+            pins = await pg.evaluate(PINS)
+            c = await card(pg, 'mb')
+            await pg.screenshot(path=f"{OUT}/fishcount-{name}-card.png")
+            P, txt = await plan(pg)
+            await pg.screenshot(path=f"{OUT}/fishcount-{name}-plan.png")
+            pc = await plan_page(pg)
+            await pg.screenshot(path=f"{OUT}/fishcount-{name}-plancard.png")
+            every = ' '.join([*(x['t'] + ' ' + x['lab'] for x in pins), c['txt'], txt, (pc or {}).get('sum', ''), (pc or {}).get('box', '')])
+            if paused:
+                check(f"{name}: the map's pins show the last counts", len(pins) == 3 and all(re.search(r'\d+ [a-z]', x['lab']) for x in pins), pins)
+                check(f"{name}: each pin's name says the counts are paused", all('paused' in x['t'].lower() for x in pins), pins)
+                if name == 'old': check(f"{name}: an old pin shows the report's date", all('Dec 8' in x['lab'] for x in pins), pins)
+                check(f"{name}: the landing's card shows the counts, their date and the paused line", c['open'] and ('Tue, Dec 8' in c['txt'] or 'Yesterday' in c['txt']) and LINE in c['txt']
+                      and '20 yellowtail' in c['txt'] and '47 bonito' in c['txt'], c)
+                check(f"{name}: the card doesn't say the last check couldn't reach the site", "couldn’t reach" not in c['txt'], c)
+                check(f"{name}: Plan's Fish counts card shows the counts, their date and the paused line", pc and not pc['hidden'] and 'Dec 8' in pc['sum'] and LINE in pc['sum']
+                      and re.search(r'\d+ [a-z]', pc['sum']) and 'didn’t load' not in pc['sum'], pc)
+                check(f"{name}: the counts box inside it shows the counts, the date and the paused line", pc and 'Dec 8' in pc['box'] and LINE in pc['box'] and 'Around the Bight' in pc['box'], pc)
+                if name == 'recent':
+                    check(f"{name}: the Trip plan still uses day-old counts, with the paused line", P and P.get('bite') and P['bite']['anglers'] == 150 and 'What’s biting' in txt and LINE in txt, (P and P.get('bite'), txt[:900]))
+                else:
+                    check(f"{name}: counts too old to pick by aren't used, and the plan says they're paused and when the last report was",
+                          P and not P.get('bite') and 'Fish counts are paused' in txt and 'Dec 8' in txt and not re.search(r'counts?.{0,60}\d+ days old', txt), (P and P.get('biteWhy'), txt[:900]))
+            else:
+                check(f"{name}: no paused line anywhere", 'paused' not in every.lower(), every[:900])
+                check(f"{name}: the old counts still read as before (N days old)", 'near Mission Bay are 12 days old' in txt, txt[:600])
+            check(f"{name}: no page errors", errs == [], errs)
+            check(f"{name}: no error words where counts show", not bad_words.search(' '.join([c['txt'], (pc or {}).get('sum', ''), (pc or {}).get('box', '')])), every[:900])
+            await ctx.close()
+        await b.close()
+    print(f"\n{passes} passed, {len(fails)} failed" + (f": {', '.join(fails)}" if fails else ''))
+    sys.exit(1 if fails else 0)
+
+asyncio.run(main())

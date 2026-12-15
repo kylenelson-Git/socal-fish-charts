@@ -163,6 +163,7 @@ def check_landings(d, live=False):
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(x.get("d"))) or not (0 <= x.get("a", -1) <= 600): bad.append(f"trip {x.get('b')}"); break
         if any(not (isinstance(f, list) and len(f) >= 3 and isinstance(f[0], str) and len(f[0]) <= 40 and 0 <= f[1] <= 20000 and 0 <= f[2] <= 20000)
                for f in x.get("f", [])): bad.append(f"fish on {x.get('b')}"); break
+    if d.get("paused") is True: return bad   # the fish counts switch is off (landings.py): the last counts, kept as they were, however old
     newest = max((x.get("d", "") for x in t), default="")
     if newest and dt.date.fromisoformat(newest) < dt.date.today() - dt.timedelta(days=21 if live else 10): bad.append(f"newest count {newest}")
     if hours_old(d["built"]) > (24 * 7 if live else 3): bad.append(f"built {d['built']}")
