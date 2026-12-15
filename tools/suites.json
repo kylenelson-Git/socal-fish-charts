@@ -5,6 +5,7 @@
  "lists": {
   "gate": [
    "test_now_clean.py",
+   "test_pipeline_fixes.py",
    "test_check_gate.py",
    "test_heads.py",
    "smoke.py",
@@ -123,6 +124,7 @@
   "smoke.py": "web",
   "test_v184_weak_signal.py": "web",
   "test_now_clean.py": "none",
+  "test_pipeline_fixes.py": "none",
   "test_check_gate.py": "none",
   "test_heads.py": "none",
   "test_app.py": "none",

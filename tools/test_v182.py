@@ -137,7 +137,7 @@ async def run():
         bait, up, now = await box("#baitBox"), await box("#upBox"), await box("#nowBox")
         check("ensenada_nothing_from_socal", bait["hidden"] and up["hidden"] and now["hidden"], (bait, up, now))
         cur = await box("#curNow")
-        check("ensenada_current_says_what_it_is", cur and (("Navy" in cur["text"] and "No radar reaches" in cur["text"]) or "last 3 hours" in cur["text"] or "No radar reading" in cur["text"]), cur)
+        check("ensenada_current_says_what_it_is", cur and (("Navy" in cur["text"] and "No radar reaches" in cur["text"]) or re.search(r"last (hour|[23] hours)", cur["text"]) or "No radar reading" in cur["text"]), cur)
         plan_f = await pg.evaluate("(() => { const k = Object.keys(localStorage).find(k => k.startsWith('sfc.fc.31.')); return k ? JSON.parse(localStorage.getItem(k)).src : null; })()")
         check("ensenada_plan_has_the_forecast", plan_f == "grid", plan_f)
 

@@ -12,7 +12,7 @@
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v096.py http://127.0.0.1:8796/
 """
-import asyncio, json, sys, pathlib
+import asyncio, json, re, sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -61,7 +61,7 @@ async def run():
         rd = await pg.evaluate("({ open: !document.querySelector('#readout').hidden, cur: (document.querySelector('#rdCur') || {}).textContent || '', deep: (document.querySelector('#rdCurDeep') || {}).innerText || '', note: document.querySelector('#curDepthNote').textContent })")
         out["readout"] = rd; k2 = await pg.evaluate(PICK)
         check("switch_hides_under_readout", rd["open"] and not k2["shown"], k2)
-        check("readout_says_hf_radar", "HF radar, last 3 h to" in rd["cur"] or "model" in rd["cur"], rd["cur"])
+        check("readout_says_hf_radar", re.search(r"HF radar, last (hour|[23] h) to", rd["cur"]) or "model" in rd["cur"], rd["cur"])
         check("depth_note_scores_offshore_and_all", "% across all the radar’s water today" in rd["note"] and "out past the islands" in rd["note"], rd["note"])
         await pg.evaluate("document.querySelector('#readout .x').click()"); await pg.wait_for_timeout(800)
         check("switch_back_after_readout", (await pg.evaluate(PICK))["shown"])

@@ -1,7 +1,7 @@
 """Surface currents for the app (web/data/currents.json) from NOAA/Scripps HF radar (IOOS HFRNet, hourly).
 
-  now = average of the newest 3 hours (what the water is doing right now)
-  day = average of the last 25 hours (cancels most of the tide: the background drift)
+  now = average of the newest 3 hours in a row (fewer when an hour is missing: nowStart, nowEnd and nowHours say which)
+  day = average of the last 25 hours (cancels most of the tide: the background drift); a cell needs 2/3 of them, spanning 18 hours or more
 
 Usage:  python3 currents.py                # download (GitHub Actions)
         python3 currents.py --local DIR    # use DIR/W6.csv and DIR/W2.csv instead (testing)
@@ -151,7 +151,11 @@ def grid(name, d):
     qc = {"fast": int(fast.sum()), "wild": int(wild.sum()), "kept": int(good.sum())}
     has = np.where(good.reshape(nt, -1).sum(1) > 0.25 * good.reshape(nt, -1).sum(1).max())[0]   # hours with real coverage
     if not len(has): raise RuntimeError(f"{name}: no data")
-    newest = has[-3:]
+    # "now": the newest contiguous run of covered hours, up to 3, by the clock (Dec 15 review: has[-3:] could reach across a gap and was
+    # still stamped 3 hours). nowStart/nowEnd/nowHours say which hours were really used.
+    th = pd.to_datetime(pd.Series(times[has]), utc=True).reset_index(drop=True); k = len(has) - 1
+    while k > 0 and len(has) - k < 3 and th[k] - th[k - 1] == pd.Timedelta(hours=1): k -= 1
+    newest = has[k:]
 
     def avg(idx, need):
         n = good[idx].sum(0)
@@ -160,12 +164,21 @@ def grid(name, d):
             u = np.nanmean(U[idx], 0); v = np.nanmean(V[idx], 0)
         u[n < need] = np.nan; v[n < need] = np.nan
         return u, v
-    nu, nv = avg(newest, 2)
-    du, dv = avg(has, max(8, len(has) // 2))
+    nu, nv = avg(newest, min(2, len(newest)))
+    # "day" (the drift under the tide): each cell needs 2/3 of the covered hours AND its own covered hours spanning at least 18 hours,
+    # first to last (about 1.5 tides of 12.4 h; less when the whole window is shorter). The old minimum (8 hours, or half) let a cell seen
+    # only through one half of the day, and so mostly one stage of the tide, pass that tide off as drift. (Review follow-up: an earlier
+    # "some hours in every quarter" rule blanked a whole grid's drift when a radar outage covered one quarter; a 6-hour gap mid-window
+    # still leaves both tides seen, so it counts.)
+    du, dv = avg(has, -(-2 * len(has) // 3))
+    hrs = ((th - th.iloc[0]) / pd.Timedelta(hours=1)).to_numpy(float); gh = good[has]; nh = len(has)
+    first = hrs[np.argmax(gh, 0)]; last = hrs[nh - 1 - np.argmax(gh[::-1], 0)]
+    wide = gh.any(0) & (last - first >= min(18.0, 0.75 * hrs[-1]))
+    du[~wide] = np.nan; dv[~wide] = np.nan
     stamp = lambda k: pd.Timestamp(times[k]).strftime("%Y-%m-%dT%H:%MZ")
     info = {"name": name, "lat0": round(float(lats[0]), 6), "lon0": round(float(lons[0]), 6), "dlat": round(dlat, 7), "dlon": round(dlon, 7),
             "nx": nx, "ny": ny, "nu": pack(nu), "nv": pack(nv), "du": pack(du), "dv": pack(dv),
-            "nowEnd": stamp(newest[-1]), "nowHours": int(len(newest)), "dayStart": stamp(has[0]), "dayEnd": stamp(has[-1]), "dayHours": int(len(has)),
+            "nowStart": stamp(newest[0]), "nowEnd": stamp(newest[-1]), "nowHours": int(len(newest)), "dayStart": stamp(has[0]), "dayEnd": stamp(has[-1]), "dayHours": int(len(has)),
             "cellsNow": int(np.isfinite(nu).sum()), "cellsDay": int(np.isfinite(du).sum()), "qc": qc}
     spd = np.hypot(nu, nv) * 1.94384
     print(f"{name}: {nt} h ({info['dayStart']} → {info['dayEnd']}), now = {len(newest)} h to {info['nowEnd']}, "

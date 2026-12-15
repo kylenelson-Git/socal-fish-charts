@@ -156,6 +156,7 @@ def build(d, src, switch, code_dir=PIPE):
 def same(a, b):   # two charts alike but for when they were built
     strip = lambda x: {k: v for k, v in x.items() if k not in ("built", "asof")}
     return strip(a) == strip(b)
+old_days = lambda a: [{k: v for k, v in d.items() if k != "t16"} for d in a]   # history days but for the t16 maps added Dec 15, 2026 (the old t8 "t" is kept as it was)
 
 A = build(folder("a"), SRC, "0")
 check("2a_sharp_map_there_switch_off_builds", A["status"] == 0 and A["gate"] == 0 and A["app"]["sdays"] == DAYS and A["app"]["stats"].get("fromSharp") and A["app"]["brk"]
@@ -230,7 +231,7 @@ for f in os.listdir(PIPE):   # the reference versions of the scripts this change
     if f.endswith(".py"): shutil.copy(PIPE / f, mp / f)
 for f in SCRIPTS: shutil.copy(REF / f, mp / f)
 M = build(folder("m"), SRC, "0", code_dir=mp)
-check("4a_switch_off_makes_the_reference_chart", M["status"] == 0 and same(M["app"], A["app"]) and M["hist"]["days"] == A["hist"]["days"],
+check("4a_switch_off_makes_the_reference_chart", M["status"] == 0 and same(M["app"], A["app"]) and M["hist"]["days"] == old_days(A["hist"]["days"]),
       [k for k in set(M["app"]) | set(A["app"]) if M["app"].get(k) != A["app"].get(k)] if M["status"] == 0 else M["log"][-1:])
 Mn = build(folder("mn"), NOSHARP, "0", code_dir=mp)
 core_line = lambda out: [x for x in out.splitlines() if x.startswith("CORE INPUTS MISSING")]   # (this branch adds a ::warning:: line after it: 5f)
