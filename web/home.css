@@ -658,6 +658,84 @@ html:has(> body > #hset:not([hidden])) { background: var(--pg-page); }
 html[data-sd] body:has(> #hset:not([hidden])) > #nightRed { display: none; }
 html[data-sd="nv"] body:has(> #hset:not([hidden])) > :is(.card, #toast, #logForm, #fbForm), html[data-sd="nv"] #hset #setMe { filter: url(#sdnv); }
 html[data-sd="nv"] body:has(> #hset:not([hidden])) { will-change: transform; }
+/* ---------- the Groups page (pages.js, Dec 14; spec: Groups and Settings pages: the requirement, Groups 1 to 4 and 8 to 12; layout A, 11:46 AM) ----------
+   The Settings page's look: the big title with the accent mark, + New group at the header's right, one card per part of the old sheet.
+   The parts are the old sheet's own, moved (app.css and friends.css draw them for the map's sheet); here they take the page's tokens in all
+   four styles. A group's card or chat (#crewCard) is a view inside the page: the list hides, a Groups button sits above it, and the card
+   keeps app.css's own look for its style (as today), out of its fixed spot over the map. Every rule is under #hgrp (or body.hgrpon, which
+   pages.js sets only while the page is in), so with CFG.pages.groups off none of it applies. Colors: the --pg-* tokens only. */
+#hgrp { position: fixed; inset: 0; z-index: 1100; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: var(--pg-page); color: var(--pg-ink);
+  padding: calc(12px + var(--safe-t, 0px)) calc(16px + var(--safe-r, 0px)) calc(28px + var(--safe-b, 0px)) calc(16px + var(--safe-l, 0px));
+  font-family: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-weight: 500; }
+#hgrp[hidden], #hgrp [hidden] { display: none !important; }
+body.hbarup #hgrp { padding-bottom: calc(92px + var(--safe-b, 0px)); }
+#hgrp > * { max-width: 640px; margin-left: auto; margin-right: auto; }
+#hgrp .hgrphead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 52px; margin-bottom: 12px; }
+#hgrp h1 { margin: 0 auto 0 0; min-width: 0; display: flex; align-items: center; gap: 12px; font: 700 34px/1 var(--pg-head); letter-spacing: .04em; text-transform: uppercase; outline: none; overflow-wrap: anywhere; }
+#hgrp .hgrpmark { display: block; flex: none; width: 5px; height: 34px; background: var(--pg-accent); }
+#hgrp .hgrpbtn { flex: none; min-height: 48px; min-width: 48px; padding: 0 14px 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--pg-line); border-radius: 0;
+  background: var(--pg-panel); color: var(--pg-ink); font: 700 15px/1.1 var(--pg-head); letter-spacing: .05em; text-transform: uppercase; cursor: pointer;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
+#hgrp svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#hgrp .hgrpcards { display: grid; gap: 14px; }
+#hgrp .hgrpcard { min-width: 0; padding: 1px; background: var(--pg-line); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
+#hgrp .hgrpcard > div { min-width: 0; padding: 14px 16px 16px; background: var(--pg-panel); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
+/* which cards show: the empty card alone with no groups and no friends; Friends with friends.js's part; Live now with either of its parts */
+#hgrp:not([data-empty]) .hgrpcard[data-gc="empty"], #hgrp[data-empty] .hgrpcard:not([data-gc="empty"]) { display: none; }
+#hgrp .hgrpcard:has(#friendSec[hidden]), #hgrp .hgrpcard[data-gc="live"]:has(#liveRow[hidden]):has(#grpLiveBox[hidden]) { display: none; }
+#hgrp :is(#grpFeedBox, #grpLiveBox) > h2 { display: none; }   /* (the card's own title says it) */
+#hgrp h2 { margin: 0 0 10px; font: 600 15px/1.2 var(--pg-head); letter-spacing: .12em; text-transform: uppercase; color: var(--pg-ink-2); }
+#hgrp .grphead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 4px; }
+#hgrp .grphead h2 { margin: 0; font-size: 15px; color: var(--pg-ink-2); }
+#hgrp .fine, #hgrp .hgrpwhat { margin: 10px 0 0; font-size: 15px; line-height: 1.45; color: var(--pg-ink-2); overflow-wrap: anywhere; }
+#hgrp .hgrpwhat { margin-top: 0; font-size: 16px; color: var(--pg-ink); }
+#hgrp #hgrpCards :is(a:not(.btn), .linkbtn, small button) { color: var(--pg-link); }
+#hgrp #hgrpCards small button { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; margin: -8px 0; padding: 0 4px; vertical-align: middle; background: none; border: 0; font: inherit; text-decoration: underline; cursor: pointer; }   /* (a 44 px target that keeps its line's height) */
+#hgrp #grpFeed .cwb { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+/* the lists: groups, friends, the newest posts, who's sharing; rows divided by the page's rule */
+#hgrp :is(#crewList, #friendList, #grpFeed, #grpLive) { list-style: none; margin: 0; padding: 0; }
+#hgrp :is(#crewList, #friendList, #grpFeed, #grpLive) > li { border-bottom: 1px solid var(--pg-line); color: var(--pg-ink); }
+#hgrp :is(#crewList, #friendList, #grpFeed, #grpLive) > li:last-child { border-bottom: 0; }
+#hgrp #hgrpCards .cwrow { min-height: 48px; background: none; color: var(--pg-ink); font-size: 17px; overflow-wrap: anywhere; }
+#hgrp :is(.cwrow small, .cwfeed .cwt small, .livelist small, li.cwnone, .frmain small) { color: var(--pg-ink-2); font-size: 15px; }
+#hgrp .cwrow .cwlast { color: var(--pg-ink-2); }
+#hgrp .cwnew { background: var(--pg-accent); color: var(--pg-on-accent); }
+#hgrp .grphow { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--pg-chip); color: var(--pg-ink); font-size: 15px; }
+/* buttons and the paste box: outlined pills in the page's ink; the empty card's New group is the one filled button */
+#hgrp #hgrpCards .btn { min-height: 48px; min-width: 48px; max-width: 100%; padding: 8px 16px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--pg-line); border-radius: 24px;
+  background: var(--pg-panel); color: var(--pg-ink); font: 600 16px/1.25 'Barlow', sans-serif; text-align: left; text-decoration: none; cursor: pointer; }
+#hgrp #hgrpCards .btn:disabled { color: var(--pg-ink-2); cursor: default; }
+#hgrp #hgrpCards .btn.hgrpmain { background: var(--pg-accent); border-color: var(--pg-accent); color: var(--pg-on-accent); }
+#hgrp .hgrpways { display: grid; gap: 10px; margin: 14px 0 16px; }
+#hgrp .hgrpways .btn { width: 100%; justify-content: center; }
+#hgrp .cwpaste { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+#hgrp .cwpaste .txt { flex: 1 1 170px; min-width: 0; min-height: 48px; margin: 0; padding: 0 12px; border: 1px solid var(--pg-line); border-radius: 8px; background: var(--pg-panel); color: var(--pg-ink);
+  font: 500 17px/1.2 'Barlow', sans-serif; box-shadow: none; }
+#hgrp .cwpaste .txt::placeholder { color: var(--pg-ink-2); opacity: 1; }
+#hgrp .grplive { margin: 0 0 8px; }
+#hgrp :is(button, a, input):focus-visible { outline: 3px solid var(--pg-focus); outline-offset: 2px; }
+#hgrp .hgrpcard :is(button, a, input):focus-visible { outline-offset: -3px; }
+/* a group's card or chat: a view inside the page (the list and the title step aside; a Groups button above it) */
+#hgrp .hgrpview { display: none; margin-bottom: 12px; }
+#hgrp.carding .hgrpview { display: flex; }
+#hgrp.carding :is(.hgrphead, .hgrpcards) { display: none; }
+#hgrp > #crewCard { position: static; inset: auto; z-index: auto; max-width: 640px; max-height: none; margin: 0 auto; overflow: visible; box-shadow: none; }
+@media (max-width: 360px) { #hgrp h1 { font-size: 30px; } #hgrp .hgrpcard > div { padding: 12px 12px 14px; } }
+/* in the styles: the strip behind the iPhone clock, Bright sun's heavier type, the printmaker's rounded corners and ink edges (as Settings) */
+html[data-sd] #hgrp::before { content: ''; position: fixed; z-index: 30; top: 0; left: 0; right: 0; height: var(--safe-t, 0px); background: var(--hband); pointer-events: none; }
+html[data-sd="sun"] #hgrp { font-weight: 600; }
+html:is([data-sd="day"], [data-sd="night"]) #hgrp :is(h1, .hgrpbtn) { font-weight: 600; }
+html[data-sd]:not([data-sd="nv"]) #hgrp .hgrpmark { background: var(--sd-mark); }
+html[data-sd]:not([data-sd="nv"]) #hgrp .hgrpbtn { clip-path: none; border-radius: 8px; border-width: var(--sd-edge); }
+html[data-sd]:not([data-sd="nv"]) #hgrp .hgrpcard { clip-path: none; padding: var(--sd-edge); border-radius: var(--sd-radius); }
+html[data-sd]:not([data-sd="nv"]) #hgrp .hgrpcard > div { clip-path: none; border-radius: calc(var(--sd-radius) - var(--sd-edge)); }
+html[data-sd="sun"] #hgrp #hgrpCards :is(.btn, .txt) { border-width: 2px; }
+/* the page's root color, and Night vision: the map's red sheet is off while the page is in (the page is red by its own colors); the card
+   (app.css's colors) and anything a person typed (names, messages: they can hold emoji) go through #sdnv, as on Settings and Log book */
+html:has(> body > #hgrp:not([hidden])) { background: var(--pg-page); }
+html[data-sd] body:has(> #hgrp:not([hidden])) > #nightRed { display: none; }
+html[data-sd="nv"] body:has(> #hgrp:not([hidden])) > :is(.card, #toast, #logForm, #fbForm), html[data-sd="nv"] #hgrp > #crewCard { filter: url(#sdnv); }
+html[data-sd="nv"] body:has(> #hgrp:not([hidden])) { will-change: transform; }
 
 /* ---------- Icons (Kyle, Dec 13 evening: his Gemini printmaker icons in place of the emoji; Lucide line icons for the rest) ----------
    Every icon is one ink: a mask over the text color (currentColor), so it follows Day, Night, Bright sun and Night vision (red by the

@@ -31,3 +31,4 @@ text, 44 px targets, contrast, no emoji, banned words. Invented names only ("Tes
 
 ## Log
 - Tests first: tools/test_groups_page.py before any page code: 40 passed, 58 failed (every new-page check fails; the passes are today's-behaviour guards and checks with nothing to look at yet). Local run on Kyle's PC (Windows, direct server, no gate harness).
+- Built: pages.js buildGroups() (moves #crewSec's parts into five cards plus the empty card, #crewNew to the header, #crewCard into the page while it shows, own undo), CFG.pages.groups in app.js, renderCrews counts what's new as seen while the page shows (window.sfcGrpUp), #hgrp styles in home.css. tools/test_groups_page.py: 98 passed, 0 failed (local, direct server).

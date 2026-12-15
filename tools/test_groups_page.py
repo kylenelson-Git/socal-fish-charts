@@ -241,7 +241,7 @@ async def main():
         await ev(pg, "window.sfcT && window.sfcT.grppage && window.sfcT.grppage.uninstall()"); await pg.wait_for_timeout(300)
         await tap(pg, '#tiles [data-go="groups"]', 900); s = await st(pg)
         check("a_mistake_puts_todays_sheet_back", s["oldPanel"] and not s["page"] and await ev(pg, PARTS, ["crewList"]) == ["crewList"] and await ev(pg, "!!document.querySelector('#p-groups #crewList')"), s)
-        await tap(pg, '#hbar [data-bar="plan"]', 900); s = await st(pg)
+        await ev(pg, "location.hash = '#plan'"); await pg.wait_for_timeout(900); s = await st(pg)   # (the old sheet covers the bar, as today)
         check("after_a_mistake_the_other_pages_still_work", s["plan"], s)
         await ctx.close()
 
