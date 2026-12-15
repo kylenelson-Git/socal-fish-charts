@@ -394,7 +394,7 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     check('push: a 503 is tried once more, then left', n1 === 2 && others === 3 && sent.filter(x => x.url === E1).length === 2, { n1, others, again: sent.filter(x => x.url === E1).length });
     answer = () => 201;
     r = await call('GET', '/v1/health'); const today = new Date(clock).toISOString().slice(0, 10), g = r.j.push && r.j.push[today] && r.j.push[today].google;
-    check('v5: health says v5 (or later) and counts push answers by service and status, nothing else', r.j.v >= 5 && g && g['201'] > 0 && g['503'] >= 3 && r.j.push[today].apple && !/fcm\.|push\.apple|w:|"m"/.test(JSON.stringify(r.j.push)), r.j);
+    check('v5: health says v5 (or later) and counts push answers by service and status, nothing else', r.j.v >= 5 && g && g['201'] > 0 && g['503'] >= 3 && Object.values(r.j.push).some(d => d.apple) &&   /* (apple: any day; the 11.5 h step above can cross a UTC midnight, so it may be yesterday's count) */ !/fcm\.|push\.apple|w:|"m"/.test(JSON.stringify(r.j.push)), r.j);
     // a group's 3,000 pushes a day: past that, messages are posted without a buzz
     st(id8).m.set('meta', { ...st(id8).m.get('meta'), pd: { d: new Date(clock).toISOString().slice(0, 10), n: 2998 } });
     sent = []; clock += 1000; r = await call('POST', `/v1/crews/${id8}/chat`, { body: box(), token: L8 }); await drain(id8);
