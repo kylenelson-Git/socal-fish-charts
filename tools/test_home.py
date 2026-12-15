@@ -629,6 +629,18 @@ async def main():
             await ctx.close()
         check("nothing_on_the_picture_covers_the_harbors_dot_at_any_of_the_13_harbors", not bad and warned >= 20, {"bad": bad, "warned": warned})
 
+        # Dec 14 sweep (every page at 320 px and large text): Home's harbor button cut "Mission Bay" with large text at 375 px; every harbor's
+        # name shows whole (two lines if it must) at 320 px, and at 320 and 375 px with large text
+        BIGTXT = "document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = 'html{font-size:125%} body{font-size:125%}'; document.head.appendChild(s); });"
+        for vp, big in (((320, 568), False), ((320, 568), True), ((375, 667), True)):
+            ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", vp=vp, extra=BIGTXT if big else None)
+            cutn = await pg.evaluate("""(async () => { const sel = document.querySelector('#port'), out = [];
+              for (const o of [...sel.options]) { sel.value = o.value; sel.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 250));
+                const n = document.querySelector('#portBtn .hpn'), r = n.getBoundingClientRect();
+                const bt = document.querySelector('#portBtn').getBoundingClientRect(); if (n.scrollWidth > n.clientWidth + 1 || r.top < bt.top + 2 || r.bottom > bt.bottom - 2 || r.right > bt.right - 2 || r.right > innerWidth + 1) out.push([o.textContent, Math.round(r.top - bt.top), Math.round(bt.bottom - r.bottom), Math.round(bt.right - r.right)]); }
+              return out; })()""")
+            check(f"every_harbors_name_shows_whole_on_homes_button_at_{vp[0]}{'_with_large_text' if big else ''}", not cutn, cutn)
+            await ctx.close()
         # temperatures from yesterday aren't old; the satellite stand-in for the water says its day too
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", data=lambda d: (d["stats"].update(fromSharp="2026-12-10"), d.update(heads=[])))
         a = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return [c.innerText.trim(), c.classList.contains('old'), document.querySelector('#stamp').textContent]; })()")
