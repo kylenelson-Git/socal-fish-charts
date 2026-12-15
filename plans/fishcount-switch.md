@@ -29,7 +29,7 @@ One line in `.github/workflows/daily.yml`, the build job's `env`, next to the PA
 
 Why one place covers both apps: the beta site, the iPhone app and the paid app all show counts from the one file this
 pipeline publishes (`data/landings.json` on the live site), and only this pipeline reads the count sites. The paid app (repo
-`scb`, local copy at `C:/Users/19496/scb`, checked at `origin/main` v0.12.2) does not show fish counts yet and has no code
+`scb`, checked at `origin/main` v0.12.2) does not show fish counts yet and has no code
 that reads those sites; its data comes from this site (`src/config.ts`, `LIVE_BASE`). When it adds counts it should read
 `data/landings.json` from this site and honor its `paused` flag, so this switch covers it too.
 

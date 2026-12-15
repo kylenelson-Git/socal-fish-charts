@@ -118,9 +118,10 @@ try: asked, body, log, code = run('1', young)
 finally: landings.build = _build
 check('on again, build fails: the kept copy drops paused (the app must not keep saying the counts are paused; check.py keeps its age checks)', body is not None and 'paused' not in body and body.get('trips') == young['trips'], (body and list(body), log))
 
-# ---- the one switch, in daily.yml, on
+# ---- the one switch, in daily.yml: exactly one line, "1" (on, production) or "0" (the owner paused the counts: the gate must not block then)
 yml = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml'), encoding='utf-8').read()
-check('daily.yml: the switch is in one place, and on', len(re.findall(r'^\s*SFC_FISH_COUNTS:', yml, re.M)) == 1 and re.search(r'^\s*SFC_FISH_COUNTS:\s*"1"', yml, re.M),
+sw = re.findall(r'^\s*SFC_FISH_COUNTS:\s*"([^"\n]*)"\s*(?:#.*)?$', yml, re.M)
+check('daily.yml: the switch is in one place, set to "1" or "0"', len(re.findall(r'^\s*SFC_FISH_COUNTS:', yml, re.M)) == 1 and len(sw) == 1 and sw[0] in ('0', '1'),
       re.findall(r'.*SFC_FISH_COUNTS.*', yml))
 
 print(f"\n{'ALL PASS' if not fails else f'{len(fails)} FAILED: ' + ', '.join(fails)}")
