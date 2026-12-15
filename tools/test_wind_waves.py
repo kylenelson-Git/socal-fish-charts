@@ -79,5 +79,19 @@ check("curl backup: every curl call turns brackets-as-pattern off (-g)", calls a
 j, i = round((32.0 - W.WLAT0) / W.WRES), round((241.0 - W.WLON0) / W.WRES)
 check("curl backup: when Python's connection fails, curl's answer is read", g and g.get("2026-12-11T18:00:00Z", {}).get((j, i)) == (12.5, 280.0), g and list(g)[:2])
 
+# ---------- 4. fog and thunder (x) reach back to the start of the NWS's own block (Dec 15 review, finding 8) ----------
+# NDFD's weather comes in 3-hour blocks for 3 days, then 6-hour blocks; this file's frames past 72 h are 6 hours apart from the run's
+# own hour, so a frame can fall 4 or 5 hours into a block. Before, x_at() looked back only 3 hours and read those as no fog.
+Hs = 3600; b0 = NOW.timestamp() + 72 * Hs                        # where the 6-hour blocks begin
+seq = [(NOW.timestamp() + 3 * Hs * k, 0) for k in range(24)] + [(b0 + 6 * Hs * k, 2 if k == 1 else 0) for k in range(4)]   # areas of fog in one 6 h block
+fog = b0 + 6 * Hs
+check("fog reach: 1 hour into a 6-hour block", W.x_at(seq, fog + 1 * Hs) == 2, W.x_at(seq, fog + 1 * Hs))
+check("fog reach: 4 hours into a 6-hour block (was read as no fog)", W.x_at(seq, fog + 4 * Hs) == 2, W.x_at(seq, fog + 4 * Hs))
+check("fog reach: 5 hours into a 6-hour block (was read as no fog)", W.x_at(seq, fog + 5 * Hs) == 2, W.x_at(seq, fog + 5 * Hs))
+check("fog reach: the next block takes over at its own start", W.x_at(seq, fog + 6 * Hs) == 0, W.x_at(seq, fog + 6 * Hs))
+check("fog reach: past the last 6-hour block's end there's no value", W.x_at(seq, b0 + 6 * Hs * 3 + 7 * Hs) is None, W.x_at(seq, b0 + 6 * Hs * 3 + 7 * Hs))
+check("fog reach: in the 3-hour blocks a frame reads its own block", W.x_at(seq, NOW.timestamp() + 3 * Hs * 5 + 2 * Hs) == 0 and W.x_at([(NOW.timestamp(), 2), (NOW.timestamp() + 3 * Hs, 0)], NOW.timestamp() + 2 * Hs) == 2)
+check("fog reach: a hole in the record isn't bridged past 6 hours", W.x_at([(NOW.timestamp(), 2), (NOW.timestamp() + 12 * Hs, 0)], NOW.timestamp() + 7 * Hs) is None)
+
 print(f"\n{passes} passed, {len(fails)} failed")
 if fails: print("FAILED: " + "; ".join(fails)); sys.exit(1)
