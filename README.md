@@ -429,10 +429,16 @@ by `tools/test_polite_fetch.py` with fake servers, no network):
   file's 200 s budget still holds the pause and 30 s more. A second 403 marks the host dead for the run as before. MUR failed on
   2 of 10 builds with 403 from coastwatch.pfeg.noaa.gov on every request (runs 49531442643 and 49596045046). 429 and 5xx keep
   curl's own single retry. At most one extra request per host per build (`tools/test_user_agent.py` section 3).
+- G. (Dec 15, 2026) WCOFS, NOAA's West Coast ocean model (model_currents.py, model_depth.py), runs once a day (the 03z run).
+  A run's files don't change once posted, so each OPeNDAP answer is kept in `pipeline/in/wcofs/<run>/` (`pipeline/wcofs_cache.py`;
+  `pipeline/in` rides between builds in the actions/cache step) and asked again only when missing or damaged (sha256). The
+  newest run is still looked for every build until NOAA has it; a run the cache holds for today is the newest there can be, so
+  that build asks nothing. Same address, same bytes: currents.json is byte-identical to a fresh download. About 72 requests a
+  build before; 0 to about 10 after the day's first (`tools/test_wcofs_cache.py`). `SFC_WCOFS_CACHE=off` turns it off.
 
 Nothing else changes: no host is skipped beyond what main skips (fetch.py, currents.py and now.py skip a host for the rest of a
 run after it fails them, exactly as on main), nothing waits or takes a pause but F's one, and nothing is carried from one build to the next
-but main's own files in `pipeline/in` (the last good copies and in/status.json). Section 1 of the test runs main's fetch.py and
+but main's own files in `pipeline/in` (the last good copies and in/status.json) and G's WCOFS answers. Section 1 of the test runs main's fetch.py and
 this one against the same fake servers through the 37 real builds of Dec 9, 2026 (a healthy server, a dataset answering 404 with
 its info page slow for a while, a server answering 503 for an hour, coastwatch.noaa.gov stalling and refusing one build, both buoy
 servers down, coastwatch.pfeg passing ACSPO through to coastwatch.noaa.gov as in production) and checks that every build ends with every feed at least

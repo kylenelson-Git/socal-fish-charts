@@ -86,22 +86,23 @@ def build(at, cache=CACHE):
     return REQ[n0:], open(OUT, 'rb').read(), out.getvalue()
 fresh_n = [0]
 def fresh(at):
-    """The same build with nothing kept (a new, empty cache folder): what the build fetched before the cache."""
-    d = tempfile.mkdtemp(prefix='fresh-', dir=TMP); r = build(at, d); shutil.rmtree(d, ignore_errors=True); fresh_n[0] += 1; return r
+    """The same build with the cache off: what the build fetched before the cache."""
+    r = build(at, 'off'); fresh_n[0] += 1; return r
 
 T = dt.datetime(2026, 12, 15, 10, 0, tzinfo=dt.timezone.utc)
 RUNS.update({'20261214', '20261215'})
 f1, o1, log1 = fresh(T)
 check('1. the fake server serves a whole build (both steps write their grids)', b'"model"' in o1 and b'model 200 ft' in o1 and 'unavailable' not in log1, log1[-400:])
 r1, b1, _ = build(T)
-check('2a. first build, empty cache: asks NOAA what a fresh build asks', sorted(r1) == sorted(f1) or len(r1) <= len(f1), (len(r1), len(f1)))
+check('2a. first build, empty cache: asks NOAA for the same addresses as before, each once (the depth step\'s "now" file was asked twice)', set(r1) == set(f1) and len(r1) == len(set(r1)) < len(f1), (len(r1), len(f1)))
 check('2b. ... and its currents.json is byte-identical to a fresh fetch', b1 == o1)
 r2, b2, _ = build(T)
 check('3a. the next build, same hour, cache holding the newest run: NO request at all (not even "is there a run?")', r2 == [], r2[:3])
 check('3b. ... byte-identical to a fresh fetch', b2 == o1)
 T2 = T + dt.timedelta(hours=1)
 f3, o3, _ = fresh(T2); r3, b3, _ = build(T2)
-check('4a. an hour later: only the hours that slid into the window are asked', 0 < len(r3) <= 4 and all('.ascii?' in u for u in r3), [u.split('/')[-1][:60] for u in r3])
+check('4a. an hour later: only addresses no earlier build of this run asked (new hours; the 3-hourly day files shift with the hour), under a quarter of a fresh build',
+      0 < len(r3) <= len(f3) // 4 and not set(r3) & set(r1) and all('.ascii?' in u for u in r3), [u.split('/')[-1][:60] for u in r3])
 check('4b. ... byte-identical to a fresh fetch at that hour', b3 == o3)
 print(f'     requests per build: fresh {len(f3)}, with the cache {len(r3)} (the next hour); {len(r2)} (the same hour)')
 
@@ -112,8 +113,8 @@ check('5a. Dec 16 02Z (before the 03z run): no "is there a run?" request; yester
       not any(u.endswith('.das') for u in r4) and b4 == fresh(T4)[1], [u.split('/')[-1][:60] for u in r4][:4])
 T5 = dt.datetime(2026, 12, 16, 5, 0, tzinfo=dt.timezone.utc)
 r5a, b5a, _ = build(T5)
-check('5b. 05Z, the new run not posted yet: one "is there a run?" request a build (as before), the cached run used', sum(u.endswith('.das') for u in r5a) == 1
-      and '20261216' not in ''.join(r5a), [u.split('/')[-1][:60] for u in r5a][:4])
+check('5b. 05Z, the new run not posted yet: one "is there a run?" request per WCOFS step (as before), the cached run used', sum(u.endswith('.das') for u in r5a) == 2
+      and not any('.20261216.' in u and '.ascii?' in u for u in r5a) and b5a == fresh(T5)[1], [u.split('/')[-1][:60] for u in r5a][:4])
 RUNS.add('20261216')
 r5, b5, _ = build(T5)
 f5, o5, _ = fresh(T5)
@@ -133,7 +134,7 @@ check('6a. corrupt, cut-short and empty answers are each asked again (3 requests
       len(r7) == 3 and b7 == o5, (len(r7), b7 == o5))
 shutil.rmtree(CACHE)
 r8, b8, _ = build(T5)
-check('6b. cache folder missing: a full fetch, as fresh, byte-identical', sorted(r8) == sorted(f5) and b8 == o5, (len(r8), len(f5)))
+check('6b. cache folder missing: a full fetch, as fresh, byte-identical', set(r8) == set(f5) and b8 == o5, (len(r8), len(f5)))
 bn = MC.fname('20261216', dt.datetime(2026, 12, 16, 3, tzinfo=dt.timezone.utc), T5 - dt.timedelta(hours=1)); BROKEN.add(bn)
 shutil.rmtree(CACHE); r9, b9, l9 = build(T5); BROKEN.clear()
 r10, b10, _ = build(T5)
@@ -146,14 +147,14 @@ check('6e. SFC_WCOFS_CACHE=off: every build asks everything, as before', sorted(
 
 # a day of builds: the request count per day, cache against none
 RUNS.add('20261217'); shutil.rmtree(CACHE, ignore_errors=True)
-day = [dt.datetime(2026, 12, 17, h, 10, tzinfo=dt.timezone.utc) for h in range(24)]
+day = [dt.datetime(2026, 12, 17, h, 10, tzinfo=dt.timezone.utc) for h in range(0, 24, 3)]   # every 3 hours (the test's time; hourly saves more)
 day_cached = day_fresh = 0
 for t in day:
     day_cached += len(build(t)[0])
     day_fresh += len(build(t, 'off')[0])
 drop = 1 - day_cached / day_fresh
-print(f'     a day of hourly builds: {day_fresh} WCOFS requests without the cache, {day_cached} with it ({drop:.0%} fewer)')
-check('7. the WCOFS requests per day drop by more than 80% (hourly builds)', drop > 0.8, (day_fresh, day_cached))
+print(f'     a day of builds every 3 hours: {day_fresh} WCOFS requests without the cache, {day_cached} with it ({drop:.0%} fewer)')
+check('7. the WCOFS requests per day drop by more than half (builds every 3 hours)', drop > 0.5, (day_fresh, day_cached))
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

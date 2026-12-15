@@ -40,6 +40,7 @@
    "test_throttle.py",
    "test_polite_fetch.py",
    "test_user_agent.py",
+   "test_wcofs_cache.py",
    "test_data_timer.py",
     "test_gated_commit.py",
     "test_home.py",
@@ -136,7 +137,8 @@
   "rock_test.py": "none",
   "upwelling_test.py": "none",
   "test_blend_fallback.py": "none",
-  "test_user_agent.py": "none"
+  "test_user_agent.py": "none",
+  "test_wcofs_cache.py": "none"
  },
  "timeouts": {"test_blend_fallback.py": 600}
 }

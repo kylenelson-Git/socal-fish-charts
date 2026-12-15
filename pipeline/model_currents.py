@@ -174,7 +174,7 @@ def main():
         day_files = [fname(run, run_t, end - k * 3 * H) for k in range(9)]
         if any(f is None for f in now_files) or sum(f is not None for f in day_files) < 6: raise RuntimeError(f"run {run} doesn't cover {end:%Y-%m-%d %H}Z")
         day_files = [f for f in day_files if f]
-        dd = f"{BASE}/{run[:4]}/{run[4:6]}/{run[6:]}/{now_files[0]}.ascii?"
+        dd = f"{BASE}/{run[:4]}/{run[4:6]}/{run[6:]}/{fname(run, run_t, run_t + H)}.ascii?"   # the grid (the same in every file of a run) from f001: one address a run, kept
         grid = {v: blocks(get(dd + f"{v}%5B{E0}:{ST}:{E1}%5D%5B{X0}:{ST}:{X1}%5D"))[v] for v in ("lat_rho", "lon_rho", "mask_rho", "angle")}
         nu, nv = regrid(*mean_uv(run, now_files, grid), grid)
         du, dv = regrid(*mean_uv(run, day_files, grid), grid)
