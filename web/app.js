@@ -1486,7 +1486,7 @@ function showReadout(ll, spot = null, buoy = null) {
     <dl>
       <dt>Depth</dt><dd id="rdDepth">${depthHtml}</dd>
       <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : tempsBlend() ? `NASA’s blend tuned to the buoys through ${esc(D.headline.buoyEnd)}; no sharp map today, so it’s smoother than usual` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
-      ${C || BC ? (() => { const n0 = curAt(ll.lat, ll.lng, 'now'), n = curDesc(n0), dd = curDesc(curAt(ll.lat, ll.lng, 'day')), bay = bayAt(ll.lat, ll.lng);
+      ${C || BC || bayAt(ll.lat, ll.lng) ? (() => { const n0 = curAt(ll.lat, ll.lng, 'now'), n = curDesc(n0), dd = curDesc(curAt(ll.lat, ll.lng, 'day')), bay = bayAt(ll.lat, ll.lng);
         if (bay) return `<dt>Current</dt><dd id="rdCur"><strong>Bay: tide sets the flow</strong><br><span class="fine">Inside ${esc(bay.n)} the tide moves the water; the current radar reads the ocean outside.</span></dd>`;   // (Dec 15 review: never the ocean's uphill or downhill here)
         if (n && n.baja) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">${esc(bajaCurNote())}</span>${fcStrip(ll.lat, ll.lng)}</dd>`;
         if (n && n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">No radar reaches here, so this is NOAA’s West Coast ocean model (WCOFS), not a measurement${dd ? `; 24-h avg ${esc(curShort(dd))}` : ''}. ${esc(modelNote('now'))}</span></dd>`;
@@ -2723,7 +2723,7 @@ function renderForecast(f, stale) {
       <div class="fg">${g != null ? `g${Math.round(g / 1.852)}` : '&nbsp;'}</div><div class="fv">${w != null ? (w * 3.28084).toFixed(0) + '′' : '–'}</div><div class="fp">${per != null ? Math.round(per) + 's' : ''}</div></div>`);
   }
   $('#fcStrip').innerHTML = `<div class="fc keycol"><div class="fd">&nbsp;</div><div class="ft">&nbsp;</div><div class="fw">kn</div><div class="fg">gust</div><div class="fv">seas</div><div class="fp">period</div></div>${cols.join('')}`;
-  const up = f.updated && Number.isFinite(issuedMs(f.updated)) ? fmtStamp.format(new Date(issuedMs(f.updated))) : '';
+  const up = f.updated && Number.isFinite(issuedMs(f.updated, f.src === 'grid' ? null : f.at)) ? fmtStamp.format(new Date(issuedMs(f.updated, f.src === 'grid' ? null : f.at))) : '';
   $('#fcNote').innerHTML = (f.src === 'grid'
     ? `Forecast for 3 nm off ${esc(port.n)} from the wind map: the National Hurricane Center’s offshore forecast (the NWS has no point forecast for Mexican waters), wave period from NOAA’s WaveWatch III${up ? `, built ${esc(up)}` : ''}${stale ? ' (saved copy)' : ''}.`
     : `NWS forecast for 3 nm off ${esc(port.n)}${up ? `, issued ${esc(up)}` : ''}${stale ? ' (saved copy; no connection)' : ''}.`)
@@ -3688,9 +3688,9 @@ function renderAlerts() {
 // the NWS marine forecast text for the harbor's inshore and offshore zones (what you'd hear on the VHF weather channel)
 const MF = {}; let mfPick = 0;
 // an NWS issue time as shown (Dec 15 review: "issued Tue 12:10 PM" at 8:40 AM; the feed had labeled 12:10 AM as PM). A time an hour or more
-// in the future, labeled PM (the slip only turns AM into PM), that is in the past 12 hours earlier is that slip, and is shown 12 hours earlier;
+// after the time it was fetched (the correction follows the fetch time, so a saved copy reads the same all day; the grid's update time gets none), labeled PM (the slip only turns AM into PM), that is in the past 12 hours earlier is that slip, and is shown 12 hours earlier;
 // anything else is shown as given
-const issuedMs = v => { const t = Date.parse(v), now = Date.now(); return Number.isFinite(t) && t - now >= 36e5 && t - 12 * 36e5 <= now && /T(1[2-9]|2\d):/.test(String(v)) ? t - 12 * 36e5 : t; };
+const issuedMs = (v, ref) => { const t = Date.parse(v), now = ref === undefined ? Date.now() : ref; return now != null && Number.isFinite(now) && Number.isFinite(t) && t - now >= 36e5 && t - 12 * 36e5 <= now && /T(1[2-9]|2\d):/.test(String(v)) ? t - 12 * 36e5 : t; };
 async function loadMarine(force) {
   await Promise.all(portZones().map(async z => {
     const c = store.get(`mf.${z}`, null);
@@ -3712,7 +3712,7 @@ function renderMarine() {
   if (!f) { el.innerHTML = `<p class="fine">${navigator.onLine === false ? 'The NWS marine forecast needs a connection.' : 'Loading the NWS marine forecast…'}</p>`; return; }
   el.innerHTML = f.periods.slice(0, 4).map(([n, t]) => { const [main, wave] = t.split(/Wave Detail:/i);
     return `<p><b>${esc(n)}:</b> ${esc(main.trim())}${wave ? `<br><span class="fine">Wave detail: ${esc(wave.trim())}</span>` : ''}</p>`; }).join('')
-    + `<p class="fine">${esc(MZ[z])} (${z}), issued ${f.updated && Number.isFinite(issuedMs(f.updated)) ? esc(fmtStamp.format(new Date(issuedMs(f.updated)))) : '—'}${f.stale ? ' · saved copy, no connection' : ''}. <a href="https://forecast.weather.gov/shmrn.php?mz=${z.toLowerCase()}" target="_blank" rel="noopener noreferrer">Full forecast</a></p>`;
+    + `<p class="fine">${esc(MZ[z])} (${z}), issued ${f.updated && Number.isFinite(issuedMs(f.updated, f.at)) ? esc(fmtStamp.format(new Date(issuedMs(f.updated, f.at)))) : '—'}${f.stale ? ' · saved copy, no connection' : ''}. <a href="https://forecast.weather.gov/shmrn.php?mz=${z.toLowerCase()}" target="_blank" rel="noopener noreferrer">Full forecast</a></p>`;
 }
 $('#mfZone').onclick = e => { const b = e.target.closest('button[data-z]'); if (!b) return; mfPick = +b.dataset.z; renderMarine(); };
 
