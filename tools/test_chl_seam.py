@@ -60,8 +60,8 @@ check("the fill unchanged where Sentinel-3 was cloudy far east", np.array_equal(
 O, V = fields(0.25 + 0 * I); O[60:100, JW:JW + 25] = np.nan                # cloudy rows 60-99, the first 25 columns east of the edge
 M = join(O.copy(), V.copy(), JW)
 normal = col_jump(V[60:100], 0, NX - 1).max()
-seam = col_jump(M[60:100], JW - FAR_W, JW + 24)
-check("Sentinel-3 cloudy just east of the edge: no step in the fill", seam.max() <= normal, (round(float(seam.max()), 3), round(float(normal), 3), int(JW - FAR_W + seam.argmax())))
+seam = col_jump(M[60:100], JW - 1, JW + 24)                 # (the edge and east of it; west of it: the cases above)
+check("Sentinel-3 cloudy just east of the edge: no step in the fill", seam.max() <= normal, (round(float(seam.max()), 3), round(float(normal), 3), int(JW - 1 + seam.argmax())))
 # a row Sentinel-3 didn't see at all is merged exactly as before (no shift taken from the rows around it)
 O, V = fields(0.25 + 0 * I); O[70, :] = np.nan; O[75:78, :] = np.nan
 M = join(O.copy(), V.copy(), JW)

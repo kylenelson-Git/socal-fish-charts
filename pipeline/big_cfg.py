@@ -24,24 +24,26 @@ def join_s3_edge(O, V, jw=S3_JW, feather=10, band=15, taper=40, rows=25, need=30
     nothing west of column jw):
     - the fill is matched again locally: the median of Sentinel-3 minus the fill on spots both saw in the `band` columns just
       east of the edge, within `rows` rows (at least `need` spots, else no extra shift); that shift fades out over `taper`
-      columns west of the edge, so the fill farther west is its own (chart-wide matched) reading
+      columns west of the edge, so the fill farther west is its own (chart-wide matched) reading; where Sentinel-3 is cloudy
+      east of the edge, the shift fades out the same way over `taper` columns eastward (review, Dec 15: no new step where the
+      blend's columns end)
     - over the first `feather` columns east of the edge, the two are blended, Sentinel-3's weight rising from 1/(feather+1)
       (its sector-edge pixels count least) to full; where only one saw, that one
-    Nothing is filled where neither saw; outside these columns, and in rows where Sentinel-3 has data west of jw, the result
-    is the plain merge."""
+    Nothing is filled where neither saw; outside these columns, in rows where Sentinel-3 has data west of jw, and in rows
+    where it has no data at all, the result is the plain merge."""
     M = np.where(np.isnan(O), V, O)
     ny, nx = O.shape
     if jw <= 0 or jw >= nx: return M
-    edge = np.all(np.isnan(O[:, :jw]), axis=1)
+    edge = np.all(np.isnan(O[:, :jw]), axis=1) & ~np.all(np.isnan(O), axis=1)   # (a row Sentinel-3 didn't see at all: as before)
     if not edge.any(): return M
     d = O[:, jw:jw + band] - V[:, jw:jw + band]; off = np.zeros(ny)
     for i in np.nonzero(edge)[0]:
         a, b = max(0, i - rows), i + rows + 1; w = d[a:b][edge[a:b]]; w = w[~np.isnan(w)]
         if len(w) >= need: off[i] = np.median(w)
     j = np.arange(nx)
-    Vs = V + off[:, None] * np.clip(1 - (jw - j) / taper, 0, 1)[None, :]
+    Vs = V + off[:, None] * np.clip(1 - np.abs(j - jw) / taper, 0, 1)[None, :]   # the shift: full at the edge, gone `taper` columns either way
     wS = np.clip((j - jw + 1) / (feather + 1), 0, 1)[None, :]
     B = np.where(np.isnan(O), Vs, np.where(np.isnan(Vs), O, wS * O + (1 - wS) * Vs))
-    near = edge[:, None] & (j < jw + feather)[None, :]
+    near = edge[:, None] & (j < jw + max(feather, taper))[None, :]   # (past the blend, B is Sentinel-3 where it saw, the fading fill where not)
     M[near] = B[near]
     return M
