@@ -1156,12 +1156,32 @@ function computeRange() {
   if (!S.stretch) { range = [Math.floor(lo0), Math.ceil(hi0)]; return; }
   const vals = [], st = bj ? Math.min(BT.res, Math.max(G.res, (b.getNorth() - b.getSouth()) / 24)) : G.res;   // (with Baja on screen, one spacing for both maps, so neither counts for more; closer than Baja's own when zoomed in)
   for (let lat = Math.max(b.getSouth(), G.lat0); lat <= Math.min(b.getNorth(), G.lat0 + G.res * (G.ny - 1)); lat += st) {
-    for (let lon = Math.max(b.getWest(), G.lon0); lon <= Math.min(b.getEast(), G.lon0 + G.res * (G.nx - 1)); lon += st) { const v = temp(lat, lon); if (v != null) vals.push(v); }
+    for (let lon = Math.max(b.getWest(), G.lon0); lon <= Math.min(b.getEast(), G.lon0 + G.res * (G.nx - 1)); lon += st) { if (gridLand(lat, lon)) continue; const v = temp(lat, lon); if (v != null) vals.push(v); }
   }
   if (bj) for (let lat = Math.max(b.getSouth(), BT.lat0); lat <= Math.min(b.getNorth(), BT.top); lat += st)
     for (let lon = Math.max(b.getWest(), BT.lon0); lon <= Math.min(b.getEast(), BT.east); lon += st) { if (inChartGrid(lat, lon)) continue; const v = BT.f(lat, lon); if (v != null) vals.push(v); }
   range = fitRange(vals) || [Math.floor(lo0), Math.ceil(hi0)];
 }
+// v0.36.18: the stretch counts water only, as Home's picture does (the grid runs on over land, and inland points pulled the scale apart
+// from Home's for the same water). Which grid points are land: the chart's coastline and islands drawn once per build at the grid's own
+// spacing, a point counting as land when its cell is more than half covered (Home's rule). Nothing drawn (no canvas, no coastline): all water.
+let landG = null;
+function landGrid() {
+  if (landG && landG.d === D && landG.g === G) return landG.m;
+  let m = null;
+  try {
+    const c = document.createElement('canvas'); c.width = G.nx; c.height = G.ny; const x = c.getContext('2d');
+    x.fillStyle = '#000'; x.fillRect(0, 0, G.nx, G.ny); x.fillStyle = '#fff'; x.beginPath(); let any = false;
+    for (const r of [D.land, ...(D.rings || [])]) {
+      if (!Array.isArray(r) || r.length < 3) continue; any = true;
+      r.forEach(([lo, la], k) => { const px = (lo - G.lon0) / G.res + .5, py = G.ny - 1 - (la - G.lat0) / G.res + .5; if (k) x.lineTo(px, py); else x.moveTo(px, py); }); x.closePath();
+    }
+    if (any) { x.fill(); const d = x.getImageData(0, 0, G.nx, G.ny).data; m = new Uint8Array(G.nx * G.ny);
+      for (let py = 0; py < G.ny; py++) for (let i = 0; i < G.nx; i++) m[(G.ny - 1 - py) * G.nx + i] = d[(py * G.nx + i) * 4] > 127 ? 1 : 0; }
+  } catch (e) { m = null; }
+  landG = { d: D, g: G, m }; return m;
+}
+const gridLand = (lat, lon) => { const m = landGrid(); if (!m) return false; const i = Math.round((lon - G.lon0) / G.res), j = Math.round((lat - G.lat0) / G.res); return i >= 0 && j >= 0 && i < G.nx && j < G.ny && m[j * G.nx + i] === 1; };
 // the colors fit to a set of temperatures: the 2nd to the 98th percentile, out to the half degree, at least 2°F (null: too few to fit).
 // The Temps map's rule for what's on screen, and Home's picture's (home.js), so the two never disagree.
 function fitRange(vals) {
