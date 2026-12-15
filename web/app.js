@@ -2410,7 +2410,9 @@ $('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]');
   else if (S.tone === 'bands') toast(map.getZoom() < 9 ? 'Depth colors: zoom in a little to see them.' : 'Depth colors: each depth range has its own color. The key has the numbers.', 3200, 'under'); };
 for (const id of ['botOpts', 'tempOpts']) $('#' + id).onclick = e => { const b = e.target.closest('button[data-opt]'); if (!b) return;
   const c = $('#' + b.dataset.opt); c.checked = !c.checked; c.dispatchEvent(new Event('change', { bubbles: true })); optsUI(); };
-$('#tbNote').onclick = () => { if ($('#tbNote').classList.contains('warn') || $('#tbNote').classList.contains('upw')) { tab('today'); sheet(true); } else $('#tbNote').classList.toggle('open'); };   // a heads-up or an upwelling outlook opens Today, where it's spelled out
+$('#tbNote').onclick = () => { const n = $('#tbNote'), w = n.classList.contains('warn');   // a heads-up opens in full on the first tap and Today (where it's spelled out) on the next; an upwelling outlook opens Today
+  if (n.classList.contains('upw') || (w && n.classList.contains('open'))) { n.classList.remove('open'); n.setAttribute('aria-expanded', 'false'); tab('today'); sheet(true); }
+  else n.setAttribute('aria-expanded', String(n.classList.toggle('open'))); };
 new MutationObserver(() => botUI()).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
 new MutationObserver(() => { botUI(); document.body.classList.toggle('routing', !$('#routebar').hidden); }).observe($('#routebar'), { attributes: true, attributeFilter: ['hidden'] });   // the route bar needs the room the last round button takes
 function setOv(v) {
