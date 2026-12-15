@@ -134,7 +134,7 @@ async def main():
         check("and_a_bait_tap_closes_that_readout", v["card"] and not v["ro"], v); await ctx.close()
 
         # ---- 3. an old report
-        for nm, ed, want in (("yesterday", yesterday, r"^As of Thu 8:14 AM · 28 hours old$"), ("today_but_six_hours_old", this_morning, r"^As of 5:30 AM · 7 hours old$")):
+        for nm, ed, want in (("yesterday", yesterday, r"^As of yesterday 8:14 AM · 28 hours old$"), ("today_but_six_hours_old", this_morning, r"^As of 5:30 AM · 7 hours old$")):
             ctx, pg, errs = await page(ed); await tap(pg); s = await S(pg)
             check(f"old_report_{nm}_says_its_day_and_age_in_the_warning_style", s["whenOld"] and re.match(want, s["when"] or ""), s["when"])
             cl = await pg.evaluate("getComputedStyle(document.querySelector('#baitCard .bcwhen')).color"); fr = await pg.evaluate("getComputedStyle(document.querySelector('#baitCard .bcsrc')).color")
