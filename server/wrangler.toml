@@ -17,6 +17,7 @@ class_name = "Gate"
 name = "KEYS"
 class_name = "Keys"
 
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Crew", "Gate"]

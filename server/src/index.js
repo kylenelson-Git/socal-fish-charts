@@ -6,8 +6,9 @@
    token (both made on phones from random values, useless for decrypting); which member leads the group; whether it's a pair (a group that only ever holds two, for a friendship: only that, no names
    or words); the day each member's
    phone last checked the group (so a leader who's gone can be replaced); when each post was made and how big it is. Posts expire
-   after 30 days. Nothing here logs who connects; the only use of an address is a daily, hashed
-   counter that limits how many new groups one address can make.
+   after 30 days. Nothing here logs who connects; the only uses of an address are a daily, hashed
+   counter that limits how many new groups one address can make, and a per-minute count of its refused requests, kept in memory
+   under a hash (and in Cloudflare's rate limiter, when bound), never stored (failCount, below).
 
    Live location (v3): a member who switches on sharing sends where they are every minute or so, scrambled with the group key
    like a post. Only each member's newest one is kept, in the group object's memory (never written to storage), for 20 minutes;
@@ -72,6 +73,10 @@ const CHAT_DAYS = 14, MAX_CHAT_CT = 3000, MAX_CHAT = 2000, CHAT_PER_HOUR = 120; 
 // v0.23.1 (independent reviews, Dec 10): one member can't use up a group: 30 messages and 10 hot-bite notifications an hour each;
 // a group sends at most 3,000 pushes a day; a phone may have 3 devices' push addresses per group
 const CHAT_PER_MEMBER = 30, BITES_PER_MEMBER = 10, PUSH_DAY_MAX = 3000, SUBS_PER_MEMBER = 3;
+// Dec 15 (relay hardening): a group takes 10 new members an hour and 30 a day (one invite can't stock up spare memberships; a
+// phone held back keeps the group and joins on its next check); one member posts 30 an hour (the group's 120 still holds); a
+// request body is 16 KB at most; an address refused (401/403) 30 times in a minute is answered 429 for the rest of that minute
+const JOINS_PER_HOUR = 25, JOINS_PER_DAY = 60, POSTS_PER_MEMBER = 30, MAX_BODY = MAX_CT * 2, FAILS_PER_MIN = 120;
 // notifications: sent from the group's alarm, 6 per run, a second apart. Each push costs about half a millisecond of CPU (a fresh
 // key exchange and encryption per phone), and a free-plan run gets 10 ms; on the paid plan this can go up to 40 or so (50
 // requests a run). A push the phone can't get within its TTL is dropped by the push service; one still waiting here after 6 hours too
@@ -95,6 +100,42 @@ const subKey = (mid, h) => `w:${mid}:${h}`, subMid = k => k.slice(2).split(':')[
 const rid = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(12)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const box = x => !!x && typeof x === 'object' && typeof x.ct === 'string' && typeof x.iv === 'string' && B64U.test(x.ct) && B64U.test(x.iv) && x.ct.length <= MAX_BOX && x.iv.length <= 32;
 async function sha256hex(s) { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join(''); }
+// what a limit counts by: an IPv4 address as it is; an IPv6 address by its first 64 bits (a home or phone gets a whole /64 and can
+// pick any address in it at will)
+function addrKey(ip) {
+  ip = String(ip || '').trim().toLowerCase();
+  if (!ip.includes(':')) return ip || 'unknown';
+  if (ip.includes('.')) return ip.slice(ip.lastIndexOf(':') + 1);   // an IPv4 address written as IPv6 (::ffff:1.2.3.4)
+  const [a, b = null] = ip.split('%')[0].split('::'), h = a ? a.split(':') : [], t = b == null ? [] : b ? b.split(':') : [];
+  const all = b == null ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
+  return all.slice(0, 4).map(x => (x.replace(/^0+/, '') || '0')).join(':') + '::/64';
+}
+// a request's body as text, or null when it's over max bytes: refused on its Content-Length before reading, and never read past max
+async function bodyText(req, max) {
+  const n = req.headers.get('Content-Length'); if (n != null && n !== '' && !(+n <= max)) return null;
+  if (!req.body) return '';
+  const rd = req.body.getReader(), parts = []; let size = 0;
+  for (;;) {
+    const { done, value } = await rd.read(); if (done) break;
+    size += value.byteLength; if (size > max) { rd.cancel().catch(() => {}); return null; }
+    parts.push(value);
+  }
+  const all = new Uint8Array(size); let i = 0; for (const p of parts) { all.set(p, i); i += p.byteLength; }
+  return new TextDecoder().decode(all);
+}
+// Refused requests (401/403) per address, per minute, kept in this copy of the Worker's memory only (Cloudflare runs several,
+// so it's a best effort) under a salted hash of the address, never stored. With Cloudflare's rate-limit binding (AUTH_FAILS, in
+// wrangler.toml) the count is also kept across the copies in one Cloudflare location; when it says over, this copy blocks too. An
+// address over the limit is answered 429 before any group's object is woken, until the minute is out. 429, never 401: a phone
+// reads 401 as "removed from the group".
+const FAILS = new Map();   // hashed address -> { w: the minute's start, n, block }
+function failBlocked(k, t) { const f = FAILS.get(k); return !!f && t - f.w < 60e3 && (f.block || f.n >= FAILS_PER_MIN); }
+async function failCount(k, t, env) {
+  if (FAILS.size > 5000) { for (const [x, f] of FAILS) if (t - f.w >= 60e3) FAILS.delete(x); if (FAILS.size > 5000) FAILS.clear(); }
+  let f = FAILS.get(k); if (!f || t - f.w >= 60e3) { f = { w: t, n: 0 }; FAILS.set(k, f); }
+  f.n++;
+  if (env.AUTH_FAILS && typeof env.AUTH_FAILS.limit === 'function') try { const x = await env.AUTH_FAILS.limit({ key: k }); if (x && x.success === false) f.block = true; } catch (e) { /* the binding's trouble: this copy's count alone */ }
+}
 
 export default {
   async fetch(req, env) {
@@ -113,23 +154,29 @@ export default {
       if (parts[1] !== 'crews') return json({ error: 'not found' }, 404);
       if (parts.length === 2) {   // make a group
         if (req.method !== 'POST') return json({ error: 'not found' }, 404);
-        const ip = req.headers.get('CF-Connecting-IP') || 'unknown', day = new Date(now()).toISOString().slice(0, 10);
+        const text = await bodyText(req, MAX_BODY); if (text == null) return json({ error: 'too big' }, 413);
+        let b = null; try { b = JSON.parse(text); } catch (e) { b = null; }
+        if (!b || typeof b !== 'object' || !ID.test(b.id || '') || !HEX64.test(b.auth || '') || (b.mtok != null && (!HEX64.test(b.mtok) || !box(b.name)))
+          || ('max' in b && (b.max !== 2 || !b.mtok))) return json({ error: 'bad crew' }, 400);   // max: only 2 (a pair), and a pair has its maker from the start
+        // counted only once the request is a valid one; an IPv6 address by its /64 (an IPv4 address as before, so today's counts carry on)
+        const ip = addrKey(req.headers.get('CF-Connecting-IP') || 'unknown'), day = new Date(now()).toISOString().slice(0, 10);
         const gate = env.GATE.get(env.GATE.idFromName(await sha256hex(`${ip}|${day}|${env.SALT || 'sfc-gate'}`)));
         if (!(await (await gate.fetch('https://gate/hit', { method: 'POST' })).json()).ok) return json({ error: 'too many new crews today' }, 429);
-        const b = await req.json().catch(() => null);
-        if (!b || !ID.test(b.id || '') || !HEX64.test(b.auth || '') || (b.mtok != null && (!HEX64.test(b.mtok) || !box(b.name)))
-          || ('max' in b && (b.max !== 2 || !b.mtok))) return json({ error: 'bad crew' }, 400);   // max: only 2 (a pair), and a pair has its maker from the start
         return env.CREW.get(env.CREW.idFromName(b.id)).fetch('https://crew/create', { method: 'POST', body: JSON.stringify({ auth: b.auth, mtok: b.mtok || null, name: b.mtok ? b.name : null, ...(b.max === 2 ? { max: 2 } : {}) }) });
       }
       const id = parts[2], tok = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
       if (!ID.test(id || '') || !ROUTES.has(parts[3]) || parts.length > 6) return json({ error: 'not found' }, 404);
+      const t = now(), fk = await sha256hex(`fail|${addrKey(req.headers.get('CF-Connecting-IP') || 'unknown')}|${env.SALT || 'sfc-gate'}`);
+      if (failBlocked(fk, t)) return json({ error: 'slow down' }, 429);   // too many refusals from this address this minute: no group is woken
       if (!B64U.test(tok) || tok.length > 100) return json({ error: 'not allowed' }, 401);
       const sub = new URL('https://crew/' + parts.slice(3).join('/')); sub.search = url.search;
       // the group's own object trusts X-Auth, so it's always made here from the bearer token, never passed through
       // X-Crew: the group's id, which its object can't see for itself; a push names the group it's from
       const init = { method: req.method, headers: { 'X-Auth': await sha256hex(tok), 'X-Delete-Token': req.headers.get('X-Delete-Token') || '', 'X-Crew': id } };
-      if (req.method === 'POST') { const t = await req.text(); if (t.length > MAX_CT * 2) return json({ error: 'too big' }, 413); init.body = t; }
-      return env.CREW.get(env.CREW.idFromName(id)).fetch(sub, init);
+      if (req.method === 'POST') { const text = await bodyText(req, MAX_BODY); if (text == null) return json({ error: 'too big' }, 413); init.body = text; }
+      const res = await env.CREW.get(env.CREW.idFromName(id)).fetch(sub, init);
+      if (res.status === 401 || res.status === 403) await failCount(fk, t, env);
+      return res;
     } catch (e) { return json({ error: 'server error' }, 500); }
   },
 };
@@ -181,8 +228,10 @@ export class Crew {
       const had = await this.s.get('h:' + b.mtok); if (had) return json({ mid: had, lead: meta.lead === had });   // a retry
       if (meta.max && (meta.mn || 0) >= meta.max) return json({ error: 'used' }, 409);   // a pair has its two
       if ((meta.mn || 0) >= MAX_MEMBERS) return json({ error: 'the group is full' }, 409);
+      const jt = (meta.jt || []).filter(x => t - x < DAY);   // when the last day's new members joined (at most 60 times)
+      if (jt.length >= JOINS_PER_DAY || jt.filter(x => t - x < 3600e3).length >= JOINS_PER_HOUR) return json({ error: 'slow down' }, 429);
       const mid = rid();
-      await this.s.put({ ['m:' + mid]: { mid, h: b.mtok, ts: t, name: b.name }, ['h:' + b.mtok]: mid, meta: { ...meta, mn: (meta.mn || 0) + 1, rev: rev + 1 } });
+      await this.s.put({ ['m:' + mid]: { mid, h: b.mtok, ts: t, name: b.name }, ['h:' + b.mtok]: mid, meta: { ...meta, mn: (meta.mn || 0) + 1, rev: rev + 1, jt: [...jt, t] } });
       return json({ mid, lead: false }, 201);
     }
     if (!me && !(invite && open && path[0] === 'posts')) return json({ error: 'not allowed' }, 401);
@@ -198,6 +247,7 @@ export class Crew {
           return json({ error: 'bad post' }, 400);
         const recent = await this.s.list({ prefix: 'p:', start: key(t - 3600e3) });
         if (recent.size >= POSTS_PER_HOUR) return json({ error: 'slow down' }, 429);
+        if (me && [...recent.values()].filter(v => v.from === me).length >= POSTS_PER_MEMBER) return json({ error: 'slow down', you: true }, 429);   // one member can't push out everyone's posts
         await this.trim(t, meta);
         const id = rid(), k = `${key(t)}:${id}`;
         const nt = b.notify === true && !!me && [...recent.values()].filter(v => v.from === me && v.nt).length < BITES_PER_MEMBER;   // past 10 an hour: posted, but no buzz
