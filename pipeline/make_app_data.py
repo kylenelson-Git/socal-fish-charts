@@ -34,11 +34,13 @@ if has_chl:
 os.makedirs("../web/data", exist_ok=True)
 # the last six days for the history slider (loaded by the page only when someone opens it): each day's sharp satellite map,
 # filled with that day's blend where clouds hid the water, and that day's temperature breaks
-def fill(sharp, blend):
-    a = np.frombuffer(base64.b64decode(sharp[3:]), "u1"); b = np.frombuffer(base64.b64decode(blend[3:]), "u1")
+def fill(sharp, blend):   # both on one scale, labelled before the ":" (t16 since Dec 15, 2026: 45 to 85.6 F; t8 before)
+    tag, tb = sharp.split(":", 1)[0], blend.split(":", 1)[0]
+    if tag != tb: raise ValueError(f"the sharp map ({tag}) and the blend ({tb}) are on different scales")
+    a = np.frombuffer(base64.b64decode(sharp.split(":", 1)[1]), "u1"); b = np.frombuffer(base64.b64decode(blend.split(":", 1)[1]), "u1")
     sea = b != 255; clear = (a != 255) & sea
-    return "t8:" + base64.b64encode(np.where(a == 255, b, a).astype("u1").tobytes()).decode(), round(100 * float(clear.sum()) / max(1, int(sea.sum())))
-hist = {"v": 1, "built": out["built"], "note": "Satellite where the water was clear that day, the daily blend under clouds", "days": []}
+    return tag + ":" + base64.b64encode(np.where(a == 255, b, a).astype("u1").tobytes()).decode(), round(100 * float(clear.sum()) / max(1, int(sea.sum())))
+hist = {"v": 2, "scale": "t16", "built": out["built"], "note": "Satellite where the water was clear that day, the daily blend under clouds", "days": []}
 for k, day in enumerate(D["sdays"]):
     mk = next((i for i, d in enumerate(D["days"]) if d[:10] == day[:10]), None)
     t, clear = fill(D["scube"][k], D["cube"][mk]) if mk is not None else (D["scube"][k], None)

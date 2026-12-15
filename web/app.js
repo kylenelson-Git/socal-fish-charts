@@ -157,7 +157,7 @@ function unpack(s) {
   if (t === 'i16') return new Int16Array(u.buffer); if (t === 'i8') return new Int8Array(u.buffer); if (t === 'u8') return u;
   if (t === 'q8') { const o = new Int16Array(u.length); for (let k = 0; k < u.length; k++) o[k] = u[k] ? Math.round((u[k] / 4.5) ** 2) : 0; return o; }   // depth in m, square-root steps
   const o = new Int16Array(u.length);
-  for (let k = 0; k < u.length; k++) { const v = u[k]; o[k] = t === 'g8' ? v * 10 : v === 255 ? -9999 : t === 't8' ? 5500 + 10 * v : t === 't15' ? 5000 + 15 * v : Math.round((v / 60 - 2) * 1000); }   // t15: Baja's 50-88 °F in 0.15° steps
+  for (let k = 0; k < u.length; k++) { const v = u[k]; o[k] = t === 'g8' ? v * 10 : v === 255 ? -9999 : t === 't8' ? 5500 + 10 * v : t === 't15' ? 5000 + 15 * v : t === 't16' ? 4500 + 16 * v : Math.round((v / 60 - 2) * 1000); }   // t15: Baja's 50-88 °F in 0.15° steps; t16: the day maps' 45-85.6 °F in 0.16° steps (history.json since Dec 15, 2026)
   return o;
 }
 let G = null;

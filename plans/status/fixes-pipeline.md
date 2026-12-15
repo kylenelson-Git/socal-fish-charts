@@ -20,3 +20,17 @@ no pipeline runs that fetch, no browser tests here (the lead runs those).
   null. fcSure() (web/app.js) shows no score for a zone marked null; a file without the key at all still falls back to mid (old files).
 - Tests: test_pipeline_fixes "3 outer score: ..." (main() on a made-up record with the buoy wind step failing; too few outer cells)
   and "3 app: fcSure() ...".
+### 4. Day maps and history.json pinned at 55 °F (real)
+- Read: big_export.py packed cube and scube with T() (t8: 55 to 80.4 °F, 0.1 steps), and make_app_data.py's fill() wrote history.json's
+  days as "t8:". Only the best-guess map had the wider t15 (50 to 88.1 °F). t15 doesn't reach 45 °F, so it wasn't reused.
+- Rule: a new scale, t16: 45 °F + 0.16 °F steps (45.0 to 85.6 °F), 255 = blank, worst rounding 0.08 °F. cube and scube use it;
+  fill() keeps whatever label its inputs carry (and refuses a mix); history.json is now {"v": 2, "scale": "t16", ...}.
+  The app reads by each string's own label, so an old cached history.json (t8) still reads right.
+- App: web/app.js unpack() (the packed-grid reader) gains `t16 -> 4500 + 16 v` (hundredths of °F). Nothing else changes:
+  setDay() reads history days through unpack().
+- Not changed: app.json's "temp" (t8, kept for apps from before Dec 7) and "temp15"; site/data.json's "temp" and "fused".
+- Risk to note: an app shell from before this change would read a t16 history day as the chlorophyll scale (garbage on the
+  6-day slider) until it updates. Release with the usual shell bump.
+- tools/test_blend_fallback.py 4a compared the reference scripts' history days byte for byte; it now reads both to °F
+  (hist_alike: same blanks, within half a step of each scale). Not run here (it runs the whole map build).
+- Tests: test_pipeline_fixes "4 ..." (T16 round trip at 50 and 82 °F, fill(), history header, app unpack() in node for t16/t15/t8).

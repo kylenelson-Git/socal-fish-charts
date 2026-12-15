@@ -15,6 +15,9 @@ def T15(A):      # the same temperatures on the wider scale Baja's map uses: 0.1
     # v0.18.4: T() stops at 55 and 80.4 F, so spring upwelling off Point Conception and a hot August would read wrong. App versions from before
     # Dec 7, 2026 can't read this scale, so both go out for now: "fused" for them, "fused15" for everyone else.
     A = np.asarray(A, float).ravel(); v = np.clip(np.rint((A - 50) / 0.15), 0, 254); v[np.isnan(A)] = 255; return "t15:" + _b64(v, "u1")
+def T16(A):      # the day maps' scale (Dec 15 review): 0.16 F steps from 45 F (45.0 to 85.6 F, all of the chart's water through the year), 255 = no data.
+    # The day maps (cube, scube) and so history.json were on T(), which pins everything under 55 F to 55.0 (spring upwelling off Point Conception).
+    A = np.asarray(A, float).ravel(); v = np.clip(np.rint((A - 45) / 0.16), 0, 254); v[np.isnan(A)] = 255; return "t16:" + _b64(v, "u1")
 def C8(A):       # log10 chlorophyll: steps of 1/60 from -2, 255 = no data  (page unpacks to log10 x 1000)
     A = np.asarray(A, float).ravel(); v = np.clip(np.rint((A + 2) * 60), 0, 254); v[np.isnan(A)] = 255; return "c8:" + _b64(v, "u1")
 g8 = lambda A: "g8:" + _b64(np.clip(np.rint(np.nan_to_num(np.asarray(A, float).ravel()) * 100), 0, 255), "u1")     # gradient F/nm x100 (page unpacks to x1000)
@@ -56,13 +59,13 @@ BLEND_ONLY = bool(rep["best"].get("blendOnly"))   # no sharp map this build (big
 out["brk"] = [] if BLEND_ONLY else longlines(cont(gBm, [0.22], 5)[0]["lines"])
 nS = len(dd["sdays"]); gS = [np.where(np.isnan(g), 0, g) for g in (grad(SC[k], 1.0) for k in range(nS))]
 cntS = sum(((g >= 0.22) & OFF).astype(int) for g in gS) if nS else np.zeros(sea.shape, int)
-out["sdays"] = dd["sdays"]; out["scube"] = [T(SC[k]) for k in range(nS)]
+out["sdays"] = dd["sdays"]; out["scube"] = [T16(SC[k]) for k in range(nS)]
 out["isoSharp"] = [cont(SC[k], lvh(SC[k])) if (~np.isnan(SC[k]) & sea).sum() > 2000 else [] for k in range(nS)]
 out["brkSharp"] = [longlines(cont(np.where(OFF, gS[k], 0), [0.22], 5)[0]["lines"]) for k in range(nS)]
 out["cntS"] = u8(np.where(sea, cntS, 0).ravel()); REP_S = 3 if nS >= 5 else 2
 out["steadyS"] = longlines(cont(np.where(OFF, cntS, 0).astype(float), [REP_S - 0.5], 3)[0]["lines"], 2.0) if nS else []
 nB = len(dd["days"]); gM = [grad(cube[k]) for k in range(nB)]; cnt = sum(((g >= 0.22) & OFF).astype(int) for g in gM); REP_B = 4 if nB >= 6 else 3
-out["days"] = dd["days"]; out["cube"] = [T(cube[k]) for k in range(nB)]
+out["days"] = dd["days"]; out["cube"] = [T16(cube[k]) for k in range(nB)]
 out["isoDays"] = [cont(np.where(sea, cube[k], np.nan), lvh(cube[k])) for k in range(nB)]
 out["brkDays"] = [longlines(cont(np.where(OFF, gM[k], 0), [0.22], 5)[0]["lines"]) for k in range(nB)]
 out["cnt"] = u8(np.where(sea, cnt, 0).ravel()); out["steady"] = longlines(cont(np.where(OFF, cnt, 0).astype(float), [REP_B - 0.5], 3)[0]["lines"], 2.0)
