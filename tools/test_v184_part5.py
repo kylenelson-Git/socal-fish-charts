@@ -74,8 +74,11 @@ async def main():
 
         # 3b. the Plan's weather line from a saved forecast: 1 hour old, then 46 hours old, with no signal to update it
         pg, errs = await page(); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()"); now_ms = int(T0.timestamp() * 1000)
+        async def fresh_wind(route):   # fixes-data (Dec 14): the plan now says when the wind map behind the spots' forecasts is over 6 hours old; the pinned
+            resp = await route.fetch(); body = json.loads(await resp.text()); body['built'] = (T0 - datetime.timedelta(hours=1)).isoformat()   # map is 20 h old at T0, so it's made fresh here: this check is the harbor forecast's age
+            await route.fulfill(response=resp, body=json.dumps(body))
         async def verdict(age_h):
-            pg, errs = await page(store={key: forecast(now_ms - int(age_h * 3600000))})
+            pg, errs = await page(store={key: forecast(now_ms - int(age_h * 3600000))}, routes=[("**/data/wind.json*", fresh_wind)])
             await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(400)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
             await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
             await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)

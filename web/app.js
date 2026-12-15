@@ -790,7 +790,15 @@ function curAtDepth(lat, lon, ft, which = 'now') {
 const deepNote = () => { const g = curModel(), q = (g && g.qc) || {}, a = q.nAll >= 30 ? q.agreeAll : null, o = q.nNow >= 30 ? q.agreeNow : null;
   return 'Below the surface nothing measures the current day to day, so these are NOAA’s ocean model (WCOFS), not measurements.'
     + (a != null ? ` At the surface, where the radar can check it, the same model got uphill vs downhill right ${o != null ? `${Math.round(o * 100)}% of the time out past the islands and ` : ''}${Math.round(a * 100)}% across all the radar’s water today.` : ''); };
-const curAgo = () => { if (!C || !C.G.length) return ''; const h = (Date.now() - Date.parse(C.G[0].nowEnd.replace('Z', ':00Z'))) / 36e5; return h >= 2 ? ` (${Math.round(h)} h ago)` : ''; };   // NOAA posts the radar a few hours late
+// fixes-data (Dec 14): a reading's time is its own grid's newest hour (c.g: '2 km', '6 km' or 'model'); with no reading, the 2 km grid's
+// (lines about the radar as a whole). Baja's Navy drift is a forecast for this hour: no grid, no age. A grid kept from the live site
+// ("reused", pipeline/currents.py) keeps its old nowEnd, so it ages like any other.
+const curGrid = c => !C || !C.G.length ? null : !c ? C.G[0] : c.baja ? null : C.G.find(g => g.name === c.g) || null;
+const curEndMs = c => { const g = curGrid(c); return g && g.nowEnd ? Date.parse(g.nowEnd.replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : NaN; };
+const curAgeH = c => { const t = curEndMs(c); return Number.isFinite(t) ? (Date.now() - t) / 36e5 : null; };
+// currents.json is rebuilt every hour and NOAA posts the radar a few hours late (2-4 h is normal): past 6 hours a reading is old
+const CUR_OLD_H = 6;
+const curAgo = c => { const h = curAgeH(c); return h != null && h >= 2 ? ` (${Math.round(h)} h ago)` : ''; };   // NOAA posts the radar a few hours late
 function gridSample(g, which, lat, lon) {   // bilinear, skipping empty cells
   const U = which === 'now' ? g.NU : g.DU, V = which === 'now' ? g.NV : g.DV;
   const x = (lon - g.lon0) / g.dlon, y = (lat - g.lat0) / g.dlat;
@@ -966,7 +974,7 @@ function modelNote(which = 'now') {   // how well the model matched the radar to
 const curLine = d => !d ? 'no radar reading here' : (d.word === 'Slack' ? 'Slack (under 0.1 kn)' : d.way === 'none' ? `${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)` : `${d.word} · ${d.kn.toFixed(1)} kn toward ${d.comp} (${brg3(d.dir)}°T)`) + (d.model ? ' · model' : '');
 const curShort = d => !d ? '' : (d.word === 'Slack' ? 'slack' : `${d.word.toLowerCase()} ${d.kn.toFixed(1)} kn`) + (d.model ? ' (model)' : '');
 const fmtWkd = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: TZ });
-const curWhen = () => { if (!C || !C.G.length) return ''; const e = new Date(C.G[0].nowEnd.replace('Z', ':00Z')); return (Date.now() - e > 18 * 36e5 ? fmtWkd.format(e) + ' ' : '') + fmtClock.format(e); };   // v0.18.4: an old reading (offline, or the radar down) names its day
+const curWhen = c => { const t = curEndMs(c); if (!Number.isFinite(t)) return ''; const e = new Date(t); return (Date.now() - t > 18 * 36e5 || laDay(e) !== laDay(new Date()) ? fmtWkd.format(e) + ' ' : '') + fmtClock.format(e); };   // v0.18.4: an old reading (offline, or the radar down) names its day; fixes-data: so does one from yesterday
 const curColor = kn => kn < .25 ? '#c4e9ff' : kn < .5 ? '#4cc3ff' : kn < .8 ? '#ffd23f' : '#ff7a3d';
 function arrow(ctx, x, y, u, v, model) {   // model = hollow head and dashed shaft: an estimate, not a measurement
   const kn = Math.hypot(u, v) * 1.94384, col = curColor(kn);
@@ -1079,7 +1087,7 @@ function renderCurrent() {
   $('#curHead').textContent = `Current off ${port.n}`;
   const cls = now && (now.way === 'up' || now.way === 'down') ? now.way : '';
   const deep = C.D && C.D.length ? C.D.map(g => { const d = curDesc(curAtDepth(lat, lon, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean) : [];
-  $('#curNow').innerHTML = (now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">last 3 hours, to ${esc(curWhen())}${esc(curAgo())} · 24-hour average: ${esc(day ? curLine(day) : '—')}</span>` : 'No radar reading near this harbor right now.')
+  $('#curNow').innerHTML = (now ? `<span class="cw ${cls}">${esc(curLine(now))}</span><br><span class="fine">last 3 hours, to ${esc(curWhen(c0))}${esc(curAgo(c0))} · 24-hour average: ${esc(day ? curLine(day) : '—')}</span>` : 'No radar reading near this harbor right now.')
     + (deep.length ? `<br><span class="fine">Below (NOAA’s model, not measured): ${esc(deep.join(' · '))}</span>` : '') + (now ? fcStrip(lat, lon) : '');
 }
 
@@ -1452,11 +1460,11 @@ function showReadout(ll, spot = null, buoy = null) {
     <dl>
       <dt>Depth</dt><dd id="rdDepth">${depthHtml}</dd>
       <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : tempsBlend() ? `NASA’s blend tuned to the buoys through ${esc(D.headline.buoyEnd)}; no sharp map today, so it’s smoother than usual` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
-      ${C || BC ? (() => { const n = curDesc(curAt(ll.lat, ll.lng, 'now')), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
+      ${C || BC ? (() => { const n0 = curAt(ll.lat, ll.lng, 'now'), n = curDesc(n0), dd = curDesc(curAt(ll.lat, ll.lng, 'day'));
         if (n && n.baja) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">${esc(bajaCurNote())}</span>${fcStrip(ll.lat, ll.lng)}</dd>`;
         if (n && n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">No radar reaches here, so this is NOAA’s West Coast ocean model (WCOFS), not a measurement${dd ? `; 24-h avg ${esc(curShort(dd))}` : ''}. ${esc(modelNote('now'))}</span></dd>`;
         if (!n) return '<dt class="xr">Current</dt><dd id="rdCur" class="xr">no radar reading here</dd>';
-        return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">HF radar, last 3 h to ${esc(curWhen())}${esc(curAgo())}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}${n ? fcStrip(ll.lat, ll.lng) : ''}</dd>`; })() : ''}
+        return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">HF radar, last 3 h to ${esc(curWhen(n0))}${esc(curAgo(n0))}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}${n ? fcStrip(ll.lat, ll.lng) : ''}</dd>`; })() : ''}
       ${C && C.D && C.D.length ? (() => { const rows = C.D.map(g => { const d = curDesc(curAtDepth(ll.lat, ll.lng, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean);
         return rows.length ? `<dt class="xr">Below</dt><dd id="rdCurDeep" class="xr">${esc(rows.join(' · '))}<br><span class="fine">NOAA’s ocean model, not measured. ${esc(deepNote().split('. ')[1] || '')}</span></dd>` : ''; })() : ''}
       ${S.mode !== 'wind' ? wxReadout(ll) : ''}
@@ -2642,17 +2650,21 @@ function qcLine() {   // what the automatic checks threw out in this update
 
 // ---------- NWS wind and wave forecast for a point just off the harbor (api.weather.gov) ----------
 const isoDur = s => { const m = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(s || '') || []; return ((+m[1] || 0) * 24 + (+m[2] || 0)) * 3600e3 + (+m[3] || 0) * 6e4; };
+var fcOkAt = 0, windOkAt = 0;   // fixes-data: when the forecast and the wind map last loaded (Refresh says only what it reached; var: read before this line runs is 0, not an error)
 async function loadForecast(force) {
   const port = SP.ports[S.port], p = harborPoint(3); if (!port || !p) return;
   const key = `fc.${p.lat},${p.lng}`, cached = store.get(key, null);
   if (port.mx) {   // (made: when the wind map itself was built, so the Plan can tell how old this copy is, v0.18.4) no NWS point forecast in Mexico: the wind map's copy for the same spot (the NHC's offshore grids), saved where the plan looks
     const g = wxAsForecast(p);
-    if (g) { const data = { at: Date.now(), made: Date.parse(W.built) || Date.now(), src: 'grid', updated: W.built, ...g }; store.set(key, data); renderForecast(data); planDaysUI(); }
+    // fixes-data (Dec 14): saved with the wind map's own build time as both at and made (never Date.now()), so Home, the Plans page and the
+    // Plan all see how old this copy really is; a wind map with no build time counts as old
+    const made = W && Date.parse(W.built) || 0;
+    if (g) { const data = { at: made, made, src: 'grid', updated: W.built, ...g }; store.set(key, data); fcOkAt = Date.now(); renderForecast(data); planDaysUI(); }
     else if (cached && cached.src === 'grid') renderForecast(cached, true);
     else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = W ? 'The wind map has no forecast for this harbor right now.' : 'Loading the wind map…'; }
     renderMarine(); return;
   }
-  if (cached && !force && Date.now() - cached.at < 3600e3) { renderForecast(cached); return; }
+  if (cached && !force && Date.now() - cached.at < 3600e3) { renderForecast(cached); return; }   // (Refresh always forces, so this never counts as checked)
   try {
     let grid = store.get(`fcgrid.${p.lat},${p.lng}`, null);
     const H = { headers: { Accept: 'application/geo+json' } };
@@ -2660,7 +2672,7 @@ async function loadForecast(force) {
     const pr = (await fetch(grid, H).then(r => r.json())).properties;
     const ser = k => ((pr[k] && pr[k].values) || []).map(v => { const [a, b] = v.validTime.split('/'); return [Date.parse(a), isoDur(b), v.value]; });
     const data = { at: Date.now(), updated: pr.updateTime, wind: ser('windSpeed'), gust: ser('windGust'), dir: ser('windDirection'), wave: ser('waveHeight'), per: ser('wavePeriod'), swell: ser('primarySwellHeight'), swellDir: ser('primarySwellDirection') };
-    store.set(key, data); renderForecast(data); planDaysUI();
+    store.set(key, data); fcOkAt = Date.now(); renderForecast(data); planDaysUI();
   } catch (e) { if (cached) renderForecast(cached, true); else { $('#fcBox').hidden = false; $('#fcStrip').innerHTML = ''; $('#fcNote').textContent = 'Couldn’t load the NWS forecast right now.'; } }
 }
 function renderForecast(f, stale) {
@@ -3153,7 +3165,7 @@ async function planForecast() {   // the same NWS forecast the Today tab shows; 
 }
 // a range in the planner's words: "6–9", and one number when its two ends are the same ("wind 8 kn", never "8–8 kn")
 const span = (a, b) => (String(a) === String(b) ? String(a) : `${a}–${b}`);
-function planWeather(f, rise, set, small) {
+function planWeather(f, rise, set, small, fromNow) {   // fromNow: today's plan, started after sunrise (fixes-data: its words say "now to sunset")
   const at = (sr, t) => { for (const v of sr || []) if (t >= v[0] && t < v[0] + v[1]) return v[2]; return null; };
   const hrs = [];
   for (let t = Math.ceil(rise / 3600e3) * 3600e3; t <= set; t += 3600e3) { const k = at(f.wind, t); if (k == null) continue; const w = at(f.wave, t), g = at(f.gust, t), pr = at(f.per, t); hrs.push({ t, kn: k / 1.852, ft: w == null ? null : w * 3.28084, g: g == null ? null : g / 1.852, per: pr }); }
@@ -3177,15 +3189,16 @@ function planWeather(f, rise, set, small) {
     if (windNo || gustNo) return out({ cls: 'early', txt: `⚠️ Small boat: under 12 kn until about ${fmtClock.format(new Date(bad.t))}, then up to ${r(mx)} kn${gTxt}${sea}. ${lim}` });
   }
   if (amMax < 12 && pmMax >= 15 && first && r(amG) < 18) return out({ cls: 'early', txt: `Under 12 kn until about ${fmtClock.format(new Date(first.t))}, then up to ${r(pmMax)} kn${gust}${sea}.` });
-  if (r(mx) < 12 && (seas == null || r(seas) < 5) && (gmx == null || r(gmx) < 18)) return out({ cls: 'good', txt: `Forecast, sunrise to sunset: wind ${span(r(mn), r(mx))} kn${gust}${sea}.` });
-  return out({ cls: 'breezy', txt: `Forecast, sunrise to sunset: wind ${span(r(mn), r(mx))} kn${gust}${sea}.` });
+  const span0 = fromNow ? 'now to sunset' : 'sunrise to sunset';
+  if (r(mx) < 12 && (seas == null || r(seas) < 5) && (gmx == null || r(gmx) < 18)) return out({ cls: 'good', txt: `Forecast, ${span0}: wind ${span(r(mn), r(mx))} kn${gust}${sea}.` });
+  return out({ cls: 'breezy', txt: `Forecast, ${span0}: wind ${span(r(mn), r(mx))} kn${gust}${sea}.` });
 }
 function spotWx(ll, from, to) {   // the wind map's forecast at a spot over the day's light: calmest and windiest knots, biggest seas
   if (!W) return null; let lo = Infinity, hi = -1, seas = null, at = null, steep = false;
   for (let i = 0; i < W.T.length; i++) { if (W.T[i] < from - 1.5 * 36e5 || W.T[i] > to + 1.5 * 36e5) continue; const p = wxPoint(ll, i); if (!p) continue;
     lo = Math.min(lo, p.kt); hi = Math.max(hi, p.kt); if (p.seas != null && (seas == null || p.seas > seas)) { seas = p.seas; at = p; }
     if (p.seas != null && p.per != null && p.per < 7 && p.seas >= 4) steep = true; }   // v0.18.4: at any hour of the day, not only at the biggest seas   // short-period seas this big are rough going whatever the wind
-  return hi < 0 ? null : { lo, hi, seas, per: at && at.per, rough: hi >= 20 || (seas != null && seas >= 8) || steep };
+  return hi < 0 ? null : { lo, hi, seas, per: at && at.per, rough: Math.round(hi) >= 20 || (seas != null && Math.round(seas) >= 8) || steep };   // (fixes-data: the limits on the rounded numbers shown, as the harbor's line)
 }
 function planTides(ev, dawn, dusk, pref) {   // the daylight stretch of moving water: the middle of a run between turns moves the most
   const day = ev.filter(e => e[0] >= dawn - 36e5 && e[0] <= dusk + 36e5), runs = [];
@@ -3279,6 +3292,7 @@ function planAdvisories(sun, spots, bayOnly) {
   return list;
 }
 const advTxt = a => `${a.event}: ${a.where}, ${a.when}.${a.covers ? (a.what ? ' ' + a.what : '') : ' That’s outside this plan’s water.'}`;
+const hrsOld = h => (h < 48 ? `${Math.round(h)} hours old` : `${Math.round(h / 24)} days old`);
 function planVerdict(wx, first, advs, small) {   // v0.22.0 (review): one flag line (Kyle, Dec 12: plain flags, no verdict), from the worst of the harbor's forecast, the first spot's forecast and every advisory over the plan's water
   const r = Math.round, no = [], care = [], fw = first && first.wx, fwTxt = w => `wind to ${r(w.hi)} kn${w.seas != null ? `, seas to ${r(w.seas)} ft` : ''}`;
   for (const a of advs.filter(x => x.covers)) {
@@ -3288,8 +3302,10 @@ function planVerdict(wx, first, advs, small) {   // v0.22.0 (review): one flag l
     else care.push(`${a.event} over this plan’s water`);
   }
   if (wx && wx.cls === 'rough') no.push(`off the harbor, ${wx.why || 'rough'}`);
-  if (fw && fw.rough) no.push(`at ${first.n}, ${fwTxt(fw)}`);
-  else if (small && fw && (r(fw.hi) >= 15 || (fw.seas != null && r(fw.seas) >= 3))) no.push(`over your small-boat limit at ${first.n}: ${smallLimTxt(fw)}`);
+  const fwOld = fw && fw.old ? ` (the wind map’s forecast, ${hrsOld(fw.ageH)})` : '';   // fixes-data: an old wind map still flags, and says its age
+  if (fw && fw.rough) no.push(`at ${first.n}, ${fwTxt(fw)}${fwOld}`);
+  else if (small && fw && (r(fw.hi) >= 15 || (fw.seas != null && r(fw.seas) >= 3))) no.push(`over your small-boat limit at ${first.n}: ${smallLimTxt(fw)}${fwOld}`);
+  else if (fw && fw.old) care.push(`at ${first.n}, the wind map’s forecast is ${hrsOld(fw.ageH)} and couldn’t be updated (it said ${fwTxt(fw)})`);   // never called calm
   if (no.length) return { cls: 'rough', nogo: true, txt: `⚠️ Flags: ${no.join('; ')}.${small ? ' Small-boat limit: wind 15 kn, gusts 20 kn, seas 3 ft.' : ''}` };
   if (care.length) return { cls: 'unk', txt: `⚠️ ${care.join('; ')}.${wx ? ` Off the harbor: ${wx.sum}.` : ''}` };
   if (!wx || !small) return wx;
@@ -3317,8 +3333,9 @@ async function makePlan() {
   planCurT = !isToday && fcOk(sun.rise + 2 * 36e5) ? sun.rise + 2 * 36e5 : 0; planCurUsed = null;   // currents for a later day: forecast for two hours after sunrise
   const f = await planForecast();
   const inBayF = q => bayOnly && q ? { ...q, wave: null, per: null } : q;   // inside the bay the day is judged on wind alone
-  let wx = f ? planWeather(inBayF(f), from, sun.set, !!S.planSmall) : null, fAt = f ? f.made || f.at : null;
-  if (!wx && W) { const f2 = wxAsForecast(harborPoint(3)); if (f2) { wx = planWeather(inBayF(f2), from, sun.set, !!S.planSmall); fAt = Date.parse(W.built); } }   // out of signal, or past the point forecast: the wind map's copy
+  const fromNow = isToday && from > sun.rise;   // today, after sunrise: what's left of the daylight
+  let wx = f ? planWeather(inBayF(f), from, sun.set, !!S.planSmall, fromNow) : null, fAt = f ? f.made || f.at : null;
+  if (!wx && W) { const f2 = wxAsForecast(harborPoint(3)); if (f2) { wx = planWeather(inBayF(f2), from, sun.set, !!S.planSmall, fromNow); fAt = Date.parse(W.built); } }   // out of signal, or past the point forecast: the wind map's copy
   // v0.18.4: a forecast saved days ago used to drive this line with no age shown (a calm day from one the Weather Service had since changed).
   // Past 6 hours it says how old it is and is never marked as calm.
   const fAgeH = wx && fAt ? (Date.now() - fAt) / 36e5 : 0;
@@ -3397,10 +3414,12 @@ async function makePlan() {
     const lr = !spots.length ? null : spots.find(sp => !sp.bk && nb(sp) && sp.nm >= 25 && offshore(sp)) || all.find(sp => !sp.bk && nb(sp) && sp.nm >= 25 && offshore(sp)) || all.find(sp => !sp.bk && nb(sp) && offshore(sp)) || all.find(sp => !sp.bk && offshore(sp));   // no long run on offshore ground in range: the nearest offshore ground, never a beach reef
     if (lr && spots[0] !== lr) { const rest = spots.filter(sp => sp !== lr); spots.length = 0; spots.push(lr, ...rest.slice(0, 2)); }
   }
+  const wAgeH = W && Date.parse(W.built) ? (Date.now() - Date.parse(W.built)) / 36e5 : null;   // how old the wind map (every spot's forecast) is
   for (const sp of spots) { const fx = planFix && planFix.wx ? (planFix.wx[sp.n] || planFix.wx['*'] || null) : undefined;   // tests pin the forecast at named spots
-    sp.wx = fx !== undefined ? (fx ? { ...fx, rough: fx.hi >= 20 || (fx.seas != null && fx.seas >= 8) } : null) : spotWx(sp.ll, from, sun.set);   // each spot gets its own forecast
+    sp.wx = fx !== undefined ? (fx ? { ...fx, rough: Math.round(fx.hi) >= 20 || (fx.seas != null && Math.round(fx.seas) >= 8) } : null) : spotWx(sp.ll, from, sun.set);   // each spot gets its own forecast
     sp.inBay = planInBay(sp); sp.overLand = sp.inBay;   // v0.22.0 (review): the run to a bay place follows the channel, not the straight line
-    if (sp.wx && sp.inBay) sp.wx = { ...sp.wx, seas: null, per: null, bay: true, rough: sp.wx.hi >= 20 }; }   // v0.20.0: the wind map's seas are the open ocean's
+    if (sp.wx && sp.inBay) sp.wx = { ...sp.wx, seas: null, per: null, bay: true, rough: Math.round(sp.wx.hi) >= 20 };   // v0.20.0: the wind map's seas are the open ocean's
+    if (sp.wx && wAgeH != null && wAgeH > 6) sp.wx = { ...sp.wx, old: true, ageH: wAgeH }; }   // fixes-data: the wind map past the harbor line's 6 hours: said, and a calm spot isn't called calm (planVerdict)
   const backups = planBackups(ctx, all, spots[0], ctxFor), advs = planAdvisories(sun, spots, bayOnly);
   const miss = !CFG.planRules || !spots.length ? [] : [...(ctx.F.pel && spots.every(q => chlAt(q.lat, q.lon) == null) ? ['No water-color reading today (clouds or no satellite look); ranked on temperature only.'] : []),
     ...(spots.every(q => !q.cd) ? ['No current reading here today; ranked without it.'] : [])];   // a rule that couldn't be checked is said, never guessed
@@ -3449,9 +3468,9 @@ function renderPlan(P) {
   { const age = chartAgeH(); if (age != null && age > 24) h.push(`<div class="planverdict unk">⚠️ The water chart is ${nOf(Math.round(age / 24), 'day')} old, so the spots are ranked on old water. Update the app with a signal, then make the plan again.</div>`); }
   if (P.noMpa) h.push('<div class="planverdict rough">⚠️ The reserve map didn’t load, so these spots aren’t checked against the no-fishing reserves.</div>');
   const over = P.small && !(P.wx && P.wx.cls === 'rough') ? P.spots.slice(1).filter(x => x.wx && !x.wx.rough && (Math.round(x.wx.hi) >= 15 || (x.wx.seas != null && Math.round(x.wx.seas) >= 3))).sort((a, b) => b.wx.hi - a.wx.hi)[0] : null;
-  if (over) h.push(`<div class="planverdict rough"><i class="ic ic-alert" aria-hidden="true"></i> Over your small-boat limit at ${esc(over.n)}: ${esc(smallLimTxt(over.wx))}.</div>`);   // v0.20.0; Dec 14 review: names the limit that is over
+  if (over) h.push(`<div class="planverdict rough"><i class="ic ic-alert" aria-hidden="true"></i> Over your small-boat limit at ${esc(over.n)}: ${esc(smallLimTxt(over.wx))}${over.wx.old ? ` (the wind map’s forecast, ${hrsOld(over.wx.ageH)})` : ''}.</div>`);   // v0.20.0; Dec 14 review: names the limit that is over
   const worse = P.spots.slice(1).filter(x => x.wx && x.wx.rough).sort((a, b) => b.wx.hi - a.wx.hi)[0];   // calm at the harbor can still be rough at the bank
-  if (worse && !(P.wx && P.wx.cls === 'rough')) h.push(`<div class="planverdict rough"><i class="ic ic-alert" aria-hidden="true"></i> Wind and seas are higher out at ${esc(worse.n)}: wind to ${Math.round(worse.wx.hi)} kn${worse.wx.seas != null ? `, seas to ${Math.round(worse.wx.seas)} ft${worse.wx.per != null ? ` at ${Math.round(worse.wx.per)} s` : ''}` : ''}. The top line covers the water off the harbor and your first spot.</div>`);
+  if (worse && !(P.wx && P.wx.cls === 'rough')) h.push(`<div class="planverdict rough"><i class="ic ic-alert" aria-hidden="true"></i> Wind and seas are higher out at ${esc(worse.n)}: wind to ${Math.round(worse.wx.hi)} kn${worse.wx.seas != null ? `, seas to ${Math.round(worse.wx.seas)} ft${worse.wx.per != null ? ` at ${Math.round(worse.wx.per)} s` : ''}` : ''}${worse.wx.old ? ` (the wind map’s forecast, ${hrsOld(worse.wx.ageH)})` : ''}. The top line covers the water off the harbor and your first spot.</div>`);
   if (F.closed && F.closed(P.day)) h.push(`<div class="planverdict rough"><i class="ic ic-stop" aria-hidden="true"></i> ${esc(F.closedTxt)}</div>`);
   if (P.bite) h.push(`<p class="planbite"><i class="ic ic-catch" aria-hidden="true"></i> <b>What’s biting:</b> ${esc(biteTxt(P.bite, P.pick))} <span class="fine">Counts: Fish Reports Network. They say what’s biting, not where.</span></p>`);
   else if (P.biteWhy) h.push(`<p class="planbite fine">${esc((BITE_NONE[P.biteWhy] || (p => `No recent counts from the landings near ${p.n} for this trip.`))(P.port, P.biteNo))}${P.lead ? '' : ' This pick is from today’s water, not from counts.'}</p>`);
@@ -3469,7 +3488,7 @@ function renderPlan(P) {
   const bb = P.ahead <= 1 ? baitFor(P.port) : null; if (bb) when.push(`Bait at the ${esc(bb.name)}: ${esc(baitTxt(bb))}, as of ${esc(baitWhen(bb))}. It can change during the day.`);
   if (P.baitLine) when.push(FA ? esc(P.baitLine.txt).replace(/^(🦑|🐟) /, () => fishImg(P.baitLine.k === 'squid' ? 'Squid' : 'Mackerel', 30, 'blart')) : esc(P.baitLine.txt));
   h.push(`<h3>When</h3><ul class="planlist">${when.map(x => `<li>${x}</li>`).join('')}</ul>`);
-  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '<i class="ic ic-alert" aria-hidden="true"></i> ' : ''}Forecast there: ${span(Math.round(x.wx.lo), Math.round(x.wx.hi))} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : x.wx.bay ? ', inside the bay, out of the swell' : ''}</div>` : ''}</li>`).join('')}</ol>`
+  h.push(`<h3>Where</h3>` + (P.spots.length ? `<ol class="planspots">${P.spots.map((x, i) => `<li><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span><div class="fine">${esc(x.why.slice(0, 3).join(' · ') || 'within range')}</div>${x.wx ? `<div class="fine">${x.wx.rough ? '<i class="ic ic-alert" aria-hidden="true"></i> ' : ''}Forecast there: ${span(Math.round(x.wx.lo), Math.round(x.wx.hi))} kn${x.wx.seas != null ? `, seas to ${Math.round(x.wx.seas)} ft${x.wx.per != null ? ` at ${Math.round(x.wx.per)} s` : ''}` : x.wx.bay ? ', inside the bay, out of the swell' : ''}${x.wx.old ? ` (the wind map’s, ${hrsOld(x.wx.ageH)})` : ''}</div>` : ''}</li>`).join('')}</ol>`
     : (bk => `<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`)((P.all || []).filter(q => q.bk))));
   for (const m of P.miss || []) h.push(`<p class="fine planmiss">${esc(m)}</p>`);
   if (pt) {
@@ -3502,7 +3521,11 @@ function renderPlan(P) {
     : P.ahead === 1 ? (tempsBlend() ? 'Water and currents are today’s readings. The water is NASA’s blend tuned to the buoys (no sharp map today), which the month of tests behind this plan didn’t cover.' : 'Water and currents are today’s readings (in a month of tests they beat NOAA’s forecast for the next day).')
     : P.wxWhy === 'beyond' ? 'The spots are ranked on today’s water and currents, which will have changed by then. Make the plan again a day or two before the trip.'
     : 'Water and currents are today’s readings: a good guide for a day or two, then they drift. Make the plan again the night before.';
-  h.push(`<p class="fine">${water} Made on your phone: nothing was sent anywhere. ${esc(CHECK)}</p>`);
+  // fixes-data (Dec 14): currents past the app's 6 hours (CUR_OLD_H) are never "today's readings": the note says how old the radar's newest
+  // reading is (the first spot's grid; the 2 km grid's without one). Baja's Navy drift is a forecast for this hour and isn't aged.
+  const c1 = C && P.spots[0] ? curAt(P.spots[0].lat, P.spots[0].lon, 'now') : null, cAge = c1 && c1.baja ? null : curAgeH(c1), cOld = cAge != null && cAge > CUR_OLD_H;
+  const waterTxt = !cOld ? water : `${water.replace('Water and currents are today’s readings', 'Water temperatures are today’s readings')} The radar’s newest current reading is ${hrsOld(cAge)} (from ${curWhen(c1)}).`;
+  h.push(`<p class="fine">${waterTxt} Made on your phone: nothing was sent anywhere. ${esc(CHECK)}</p>`);
   h.push(`<div class="row"><button type="button" class="btn ghost" id="planShare"><i class="ic ic-share" aria-hidden="true"></i> Share this plan</button></div>`);
   $('#planOut').innerHTML = emo(h.join(''));
   $$('[data-plan-bk]').forEach(b => b.onclick = () => { const x = ((P.backups || []).find(q => q.k === b.dataset.planBk) || {}).s; if (!x) return; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
@@ -3915,7 +3938,9 @@ const windL = new WindLayer({ pane: 'wind', maxZoom: 17, tileSize: 256, attribut
 for (const lyr of [water, depthL, curL, windL, satL, landL, relief]) lyr.on('tileunload', e => { const t = e.tile; if (t && t.getContext) t.width = t.height = 0; });
 async function loadWind() {   // true when there's a forecast to show
   let w;
-  try { w = await fetch('data/wind.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { return !!W; }
+  let saved = false;
+  try { w = await fetch('data/wind.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); saved = r.headers.get('X-SFC-Saved') != null; return r.json(); }); } catch (e) { return !!W; }
+  if (w && w.t && w.t.length && w.s && !saved) windOkAt = Date.now();   // (fixes-data: reached, new or the same build; the phone's saved copy isn't a check)
   if (!w || !w.t || !w.t.length || !w.s || (W && W.built === w.built)) return !!W;
   const wetOf = s => { const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 128 && WCH[c] !== 255 ? 1 : 0; } return a; };   // where the NWS forecasts waves, before any reach is added
   w.cache = {}; w.T = w.t.map(s => Date.parse(s)); W = w; W.wet = wetOf(w.w[0]);
@@ -4439,7 +4464,7 @@ async function captureConditions(ll, when) {
   if (live) {   // satellite, radar and buoy readings only describe "now", so they're saved for catches logged within 6 hours
     const tt = todayTemp(), t = tt ? tt(ll.lat, ll.lng) : null; if (t != null) c.sst = { f: +t.toFixed(1), day: tempsDay(), ...(tempsBlend() ? { src: 'blend' } : {}) };   // src: a chart without the sharp map (review, Dec 13)
     const ch = chlNow ? chlNow(ll.lat, ll.lng) : null; if (ch != null) c.chl = { mg: +(10 ** ch).toFixed(2) };
-    const cn = C || BC ? curDesc(curAt(ll.lat, ll.lng, 'now')) : null; if (cn) { c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: cn.baja || !C ? new Date(Math.round(Date.now() / 36e5) * 36e5).toISOString().slice(0, 16) + 'Z' : C.G[0].nowEnd }; if (cn.model) c.cur.model = true; if (cn.baja) c.cur.src = 'navy'; }
+    const c0 = C || BC ? curAt(ll.lat, ll.lng, 'now') : null, cn = curDesc(c0); if (cn) { const cg = curGrid(c0); c.cur = { kn: +cn.kn.toFixed(2), dir: Math.round(cn.dir), word: cn.word, comp: cn.comp, at: cn.baja || !C ? new Date(Math.round(Date.now() / 36e5) * 36e5).toISOString().slice(0, 16) + 'Z' : (cg || C.G[0]).nowEnd }; if (cn.model) c.cur.model = true; if (cn.baja) c.cur.src = 'navy'; }   // (fixes-data: at, the hour of the grid it came from)
     const wv = nearestObs(ll, 'waveFt'); if (wv) c.waves = { ft: wv.waveFt, s: wv.waveS, dir: wv.waveDir, at: wv.name, nm: +wv.nm.toFixed(0) };
     const wd = nearestObs(ll, 'windKn'); if (wd) c.wind = { kn: Math.round(wd.windKn), dir: wd.windDir, gust: wd.gustKn != null ? Math.round(wd.gustKn) : null, at: wd.name, nm: +wd.nm.toFixed(0) };
     const bw = nearestObs(ll, 'waterF'); if (bw) c.buoy = { f: bw.waterF, at: bw.name, nm: +bw.nm.toFixed(0) };
@@ -7168,14 +7193,20 @@ function refreshAll() {
   const btns = $$('[data-refresh]'); btns.forEach(b => b.classList.add('spin'));
   refreshing = (async () => {
     if (navigator.onLine === false) { toast('No signal. Showing what’s saved on your phone.', 4000); return; }
-    toast('Refreshing…', 0);
+    toast('Refreshing…', 0); const t0 = Date.now();
     const [{ fresh, ok }, newApp] = await Promise.all([refreshData(), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
     if (!ok) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
     fbFlush(); tidePrefetch(); crewPoll(true);
     if (newApp) { toast('Getting the newest version of the app…', 6000); return; }   // it reloads itself when ready
-    const built = D ? fmtClock.format(new Date(D.built.replace('Z', ':00Z'))) : '', cur = curWhen();
+    // fixes-data (Dec 14): the build names its day when it isn't today's, and only what loaded this time is "checked just now"
+    // (loadAlerts, loadForecast and loadWind keep what they had when they fail, so each records when it last got through)
+    const bt = D ? new Date(D.built.replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : null, cur = curWhen();
+    const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? fmtWkd.format(bt) + ' ' : '') + fmtClock.format(bt) : '';
+    const did = [], miss = [], and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
+    (alertsAt >= t0 && !alertsFailed ? did : miss).push('warnings'); (fcOkAt >= t0 ? did : miss).push('forecasts'); (windOkAt >= t0 ? did : miss).push('wind');
+    const chk = (did.length ? ` ${and(did).replace(/^./, x => x.toUpperCase())} checked just now.` : '') + (miss.length ? ` Couldn’t check ${and(miss)} just now.` : '');
     toast(`${fresh ? 'Updated ✓ New temps' : 'Up to date ✓ Temps'} from the ${built} update${fresh ? '' : ' (new ones about every hour)'}`
-      + `${cur ? `, currents as of ${cur}` : ''}. Warnings, forecasts and wind checked just now.`, 7000);
+      + `${cur ? `, currents as of ${cur}` : ''}.${chk}`, 7000);
   })().catch(() => toast('Couldn’t refresh everything. Try again in a minute.', 4000)).finally(() => { refreshing = null; btns.forEach(b => b.classList.remove('spin')); });
   return refreshing;
 }
