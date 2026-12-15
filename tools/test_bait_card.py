@@ -105,6 +105,19 @@ async def main():
         await tap(pg); await pg.click('#baitCard [data-ball]'); await pg.wait_for_timeout(900)
         v = await pg.evaluate("(() => { const x = document.querySelector('#baitBox'), r = x.getBoundingClientRect(); return { hidden: x.hidden, top: r.top, vh: innerHeight, n: x.querySelectorAll('.bait').length }; })()")
         check("all_bait_reports_works_even_when_no_barge_is_near_the_home_port", not v["hidden"] and v["n"] >= 3 and 0 < v["top"] < v["vh"] - 40, v); await ctx.close()
+        # Kyle, Dec 14: "We are missing bait reports for Oceanside harbor (if possible) and all the harbors north of Dana". No source posts them (the
+        # Dec 14 search found none), so a harbor with no barge in reach says so instead of its bait list going missing: no far barge, no far links
+        ctx, pg, errs = await page()
+        for far in ("Santa Barbara", "Ventura", "Marina del Rey"):
+            await pg.evaluate("n => { const s = document.querySelector('#port'), o = [...s.options].find(x => x.textContent === n); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); }", far); await pg.wait_for_timeout(500)
+            fb = await pg.evaluate("""(() => ({ hidden: document.querySelector('#baitBox').hidden, list: document.querySelector('#baitList').textContent, rows: document.querySelectorAll('#baitList .bait').length,
+                note: document.querySelector('#baitNote').hidden ? '' : document.querySelector('#baitNote').textContent }))()""")
+            check(f"bait_at_{far.lower().replace(' ', '_')}_says_no_report_instead_of_going_missing", not fb["hidden"] and f"{far} doesn’t post its bait online" in fb["list"] and fb["rows"] == 0 and "Everingham" not in fb["note"], fb)
+        for near in ("Oceanside Harbor", "San Pedro"):   # within a run of a barge: as before, the barges that post their bait
+            await pg.evaluate("n => { const s = document.querySelector('#port'), o = [...s.options].find(x => x.textContent === n); s.value = o.value; s.dispatchEvent(new Event('change', { bubbles: true })); }", near); await pg.wait_for_timeout(500)
+            oc = await pg.evaluate("document.querySelector('#baitList').textContent")
+            check(f"bait_at_{near.split()[0].lower()}_still_lists_the_barges_in_reach", "doesn’t post its bait online" in oc and "Dana Point bait barge" in oc, oc[:200])
+        check("no_page_errors_far_harbors", not errs, errs); await ctx.close()
 
         ctx, pg, errs = await page()
         await tap(pg); await pg.click('#baitCard [data-bgo]'); await pg.wait_for_timeout(600)
