@@ -35,6 +35,7 @@ SMART_OFF = (r"homeSmart:\s*\{[^}]*\}", "homeSmart:{planOrder:false,chatFirst:fa
 # v0.32: SFC_FRIENDS_OFF=1 runs every check with Friends switched off (CFG.friends = false), to show Home is then exactly as before Friends
 FRIENDS_OFF = [(r"friends:\s*(?:true|!0)", "friends:false")] if os.environ.get("SFC_FRIENDS_OFF") == "1" else []
 PAGES_OFF = (r"pages:\s*\{[^}]*\}", "pages:{frame:false,plan:false,trip:false}")
+def stampn(t): return re.sub(r"[\s·]+", " ", t or "").strip().lower()   # (Design A: the temperature stamp, as words; Home's tag shows it on two lines)
 def seed(**kv): return "".join(f"localStorage.setItem('sfc.{k}', {json.dumps(json.dumps(v))});" for k, v in kv.items())
 # v0.34.0 (color styles, tools/test_styles.py): Home's colors come from variables (home.css --h*, from the style in force). These checks read
 # the variable's value in the browser AND pin it to the style the pinned clock gives (Auto at 12:15 PM: Day), so neither can drift.
@@ -128,7 +129,7 @@ async def main():
         # v0.29.1 (review): the chip says what the top bar's stamp says of the temperatures (the sharp satellite day, Dec 9 in the pinned
         # data, two days before its clock), and it's orange because that day is before yesterday
         agec = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return { old: c.classList.contains('old'), bg: getComputedStyle(c).backgroundColor }; })()")
-        check("the_picture_shows_temperatures_and_its_chip_says_the_temps_day", h["pic"] > 0.3 and h["age"] == "TEMPS DEC 9", {"pic": h["pic"], "age": h["age"]})
+        check("the_picture_shows_temperatures_and_its_chip_says_the_temps_day", h["pic"] > 0.3 and re.fullmatch(r"best guess buoys \d{1,2}(:\d\d)? [ap]m today satellite dec 9", stampn(h["age"])) is not None, {"pic": h["pic"], "age": h["age"]})
         hwarn = await pg.evaluate(TOKC, "--hwarn")
         check("temps_from_before_yesterday_make_the_chip_orange", agec == {"old": True, "bg": hwarn} and hwarn == DAY["--hwarn"], [agec, hwarn])
         check("home_takes_its_styles_page_color_up_to_the_status_bar", h["theme"] == "#FAF6EE", h["theme"])   # (Day's page; v0.31.0's #0A0B0C with the styles off: test_styles.py)
@@ -611,7 +612,7 @@ async def main():
             lo: sc.querySelector('.hslo').textContent, hi: sc.querySelector('.hshi').textContent, label: c.getAttribute('aria-label'), ink: getComputedStyle(sc.querySelector('.hslo')).color, bg: cs.backgroundColor }; })()""")
         lo, hi = pic["range"] or [0, 0]; pic["tok"] = await pg.evaluate(TOKC, "--hpill-ink")
         stamp = await pg.evaluate("[document.querySelector('#stamp').textContent, document.querySelector('#ageChip').innerText.trim()]")   # (no warning here, so the stamp shows its temps part)
-        check("the_chip_says_what_the_stamp_says_of_the_temps", stamp[0].startswith("Temps Dec 9 ·") and stamp[1] == "TEMPS DEC 9", stamp)
+        check("the_chip_says_what_the_stamp_says_of_the_temps", stamp[0].startswith("Best guess · buoys") and stamp[0].endswith("satellite Dec 9") and stampn(stamp[1]) == stampn(stamp[0]), stamp)   # (Design A, Dec 15: one stamp, the same on both)
         check("the_picture_is_drawn_at_the_phones_pixels_with_few_temperature_reads", pic["w"] == pic["cw"] * 2 and pic["h"] == pic["ch"] * 2 and 0 < pic["calls"] < 12000, pic)
         check("its_colors_are_fit_like_the_temps_maps_and_a_scale_says_the_ends", pic["scale"] and hi - lo >= 2
               and pic["lo"] == f"{lo:.1f}°F" and pic["hi"] == f"{hi:.1f}°F" and pic["label"] == f"Water temperatures around Mission Bay, {lo:.1f} to {hi:.1f}°F" and pic["ink"] == pic["tok"] == DAY["--hpill-ink"], pic)
@@ -651,7 +652,7 @@ async def main():
         # temperatures from yesterday aren't old; the satellite stand-in for the water says its day too
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", data=lambda d: (d["stats"].update(fromSharp="2026-12-10"), d.update(heads=[])))
         a = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return [c.innerText.trim(), c.classList.contains('old'), document.querySelector('#stamp').textContent]; })()")
-        check("yesterdays_temps_are_not_old", a[0] == "TEMPS DEC 10" and not a[1] and a[2].startswith("Temps Dec 10 ·"), a)
+        check("yesterdays_temps_are_not_old", stampn(a[0]).endswith("satellite dec 10") and not a[1] and a[2].endswith("satellite Dec 10") and stampn(a[0]) == stampn(a[2]), a)
         await ctx.close()
         # Dec 12 small bug (tracker, mapchrome/code-checks b): yesterday's temps, but the sharp temperature feed fell back to its last good copy
         # (a build note in D.heads): Home's chip turns orange like the map's warning, so the two screens never disagree
