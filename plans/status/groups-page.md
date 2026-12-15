@@ -1,0 +1,33 @@
+# Groups page (slice 2 of "Groups and Settings pages"), branch groups-page
+
+Spec: the spec doc's section "Groups and Settings pages: the requirement" (Groups criteria 1 to 4 and 8 to 12), Kyle's layout A
+(Dec 14, 11:46 AM), mockups handoff/plans/groups-settings/1-groups-options.png (A) and 2-groups-more.png (chat view, empty state).
+
+## Build decisions (within the spec; nothing new added)
+- Switch CFG.pages.groups (needs frame). Off: today's sheet, exactly. A mistake in the page puts every part back in #crewSec in its
+  order and takes only this page out (Bennett's rule); the other pages go on.
+- The page is #hgrp, in the Settings page's look: big title "Groups" with the accent mark, "+ New group" (today's #crewNew, moved) at
+  the header's right, as in mockup A.
+- Cards, in this order: Your groups (#crewList), Friends (#friendSec: heading, + Add, list; no card with Friends off), Newest (#grpFeedBox
+  and the hot-bite how-to line), Live now (Share my location #liveRow and #grpLiveBox; hidden when both are), Join a group (paste box,
+  Join, and today's privacy paragraph, word for word).
+- The heading "Code groups" becomes the card title "Your groups" (mockup A); no "Code groups" on the page.
+- "＋" characters on the moved buttons become the plus icon (spec 11).
+- Empty (no groups and no friends): one card "No groups yet" says what a group is, with New group, Add a friend (only with Friends on)
+  and Join a group (the paste box and Join move into it; the privacy paragraph with them). The other cards hide.
+- A group's or a friend's chat, and every other group card (#crewCard: a group's card, New group, Add a friend, Share my location),
+  opens as a view inside the page: #crewCard moves into the page, the list cards hide, a "Groups" back button sits above it. It is a
+  step in the phone's history (home.js step), so the back swipe returns to the list; the page's Back steps back the same way; the
+  card's own close works as before. Leaving Groups closes it, as today.
+- What's new counts as seen while the page shows (app.js's renderCrews asks the page through window.sfcGrpUp, one line).
+- Privacy words: today's paragraph is moved unchanged. A reading of the code (Dec 14, 5 PM) supports it: the group key is only after
+  the "#" of the invite link, and posts, chat, names and live positions are sealed with AES-GCM on the phone before they're sent. The
+  end-to-end check before launch stays open (OPEN-ITEMS); the page adds no new claim.
+
+## Tests
+tools/test_groups_page.py (new): every way in, card order, every old part on the page, empty states, chat as a view with the back
+swipe, leaving closes the chat, unread seen, the switch off, a mistake puts the sheet back, four looks, 390 and 320 px with large
+text, 44 px targets, contrast, no emoji, banned words. Invented names only ("Test boat", "The club", "A friend").
+
+## Log
+- Tests first: tools/test_groups_page.py before any page code: 40 passed, 58 failed (every new-page check fails; the passes are today's-behaviour guards and checks with nothing to look at yet). Local run on Kyle's PC (Windows, direct server, no gate harness).
