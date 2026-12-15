@@ -63,13 +63,14 @@
     "test_icons.py",
     "test_v036.py",
     "test_settings_page.py",
-    "test_groups_page.py"
+    "test_groups_page.py",
+    "test_conditions.py"
   ],
   "server": [
    "test_crew_server.mjs"
   ],
   "audit": [],
-  "known_bugs": [],
+  "known_bugs": ["test_conditions_bay.py"],
   "unsorted": [
    "rock_test.py",
    "test_app.py",
@@ -120,7 +121,7 @@
    "upwelling_test.py"
   ]
  },
- "bugs": {},
+ "bugs": {"test_conditions_bay.py": "Home's map card draws water colder than its scale (San Diego Bay) in the ramp's deepest indigo, near-black in the Day and Bright sun looks (Kyle's iPhone, Dec 15; the pinned day at 320 px and the cold-bay variant). Fixed by the Home bay wash (plans/home-bay-and-latest-dates.md, option A, separate branch); then move this file to gate."},
  "args": {
   "smoke.py": "web",
   "test_v184_weak_signal.py": "web",
@@ -136,5 +137,5 @@
   "upwelling_test.py": "none",
   "test_blend_fallback.py": "none"
  },
- "timeouts": {"test_blend_fallback.py": 600}
+ "timeouts": {"test_blend_fallback.py": 600, "test_conditions.py": 600}
 }
