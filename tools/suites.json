@@ -42,6 +42,7 @@
    "test_data_timer.py",
     "test_gated_commit.py",
     "test_home.py",
+    "test_home_bay.py",
     "test_bait_card.py",
     "test_pace.py",
     "test_pages.py",

@@ -18,7 +18,7 @@
   --hscale-ring: var(--sd-scale-ring, rgba(244, 244, 241, .55)); --hpic-bg: var(--sd-pic-land, #1E2125);
   --hpic-land: var(--sd-pic-land, #1E2125); --hpic-coast: var(--sd-pic-coast, none); --hpic-nodata: var(--sd-pic-nodata, #15171A); --hpic-dot: var(--sd-pic-dot, #FF5A1F);
   --hpic-ring: var(--sd-pic-ring, #0A0B0C); --hpic-cold: var(--sd-pic-cold, none); --hpic-warm: var(--sd-pic-warm, none);
-  --hpic-wash: var(--sd-pic-wash, #F4F4F1);   /* v0.36.18: water past the picture's scale is its end color washed 60% toward this (home.js); Night vision's is its black, so it stays red-dim */
+  --hpic-wash: var(--sd-pic-wash, #F4F4F1);   /* v0.36.18: water past the picture's scale is its end color washed 60% toward this (home.js); Night vision (its own ramp) washes toward its land, black, so it stays red-dim */
   --hedge: var(--sd-edge, 1px); --hband: var(--sd-band, #0A0B0C); --hmenu-shadow: var(--sd-shadow, 0 2px 12px rgba(0, 0, 0, .6));
 }
 #home, #ports {
@@ -298,7 +298,7 @@ html[data-sd="nv"] {
   --sd-good: #E05A00; --sd-warn: #E05A00; --sd-warn-ink: #000000; --sd-danger: #FF2A00; --sd-danger-ink: #000000; --sd-danger-text: #FF2A00; --sd-focus: #E05A00;
   --sd-badge: #E05A00; --sd-badge-ink: #000000; --sd-pill: #120400; --sd-pill-ink: #FF2A00; --sd-pill-edge: inset 0 0 0 1.5px #4A1400; --sd-unchecked: #120400; --sd-scale-ring: #4A1400;
   --sd-accent-soft: #E05A00; --sd-accent-pale: #E05A00; --sd-warn-bg: #140400; --sd-link: #E05A00; --sd-chart: #7A2200;
-  --sd-pic-land: #000000; --sd-pic-coast: #4A1400; --sd-pic-nodata: #140400; --sd-pic-dot: #E05A00; --sd-pic-ring: #FF2A00; --sd-pic-cold: #2A0000; --sd-pic-warm: #B43200; --sd-pic-wash: #000000;
+  --sd-pic-land: #000000; --sd-pic-coast: #4A1400; --sd-pic-nodata: #140400; --sd-pic-dot: #E05A00; --sd-pic-ring: #FF2A00; --sd-pic-cold: #2A0000; --sd-pic-warm: #B43200;
   --sd-edge: 1px; --sd-shadow: none;
 }
 /* end of the pages' tokens */

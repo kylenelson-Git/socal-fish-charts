@@ -614,7 +614,8 @@ async def main():
         check("the_chip_says_what_the_stamp_says_of_the_temps", stamp[0].startswith("Temps Dec 9 ·") and stamp[1] == "TEMPS DEC 9", stamp)
         check("the_picture_is_drawn_at_the_phones_pixels_with_few_temperature_reads", pic["w"] == pic["cw"] * 2 and pic["h"] == pic["ch"] * 2 and 0 < pic["calls"] < 12000, pic)
         check("its_colors_are_fit_like_the_temps_maps_and_a_scale_says_the_ends", pic["scale"] and hi - lo >= 2
-              and pic["lo"] == f"{lo:.1f}°F" and pic["hi"] == f"{hi:.1f}°F" and pic["label"] == f"Water temperatures around Mission Bay, {lo:.1f} to {hi:.1f}°F" and pic["ink"] == pic["tok"] == DAY["--hpill-ink"], pic)
+              and pic["lo"].lstrip("<") == f"{lo:.1f}°F" and pic["hi"].lstrip(">") == f"{hi:.1f}°F" and pic["label"].startswith(f"Water temperatures around Mission Bay, {lo:.1f} to {hi:.1f}°F")   # v0.36.18: "<"/">" and "some water colder/warmer than" when water is past an end (tools/test_home_bay.py)
+              and (pic["lo"].startswith("<")) == ("colder than" in pic["label"]) and (pic["hi"].startswith(">")) == ("warmer than" in pic["label"]) and pic["ink"] == pic["tok"] == DAY["--hpill-ink"], pic)
         await ctx.close()
         DOT = """(() => { const c = document.querySelector('#homePic'), r = c.getBoundingClientRect(), [x, y] = (c.dataset.dot || '').split(',').map(Number), R = 6 + 1.25 + 2, out = [];
           const items = ['#warnChip', '#ageChip', '#picScale'].map(s => document.querySelector(s)).filter(e => !e.hidden).map(e => [e.id, e.getBoundingClientRect()]);

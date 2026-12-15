@@ -1,12 +1,12 @@
 """v0.8.5: the view bars fold
 - the Bottom, Temps and Wind bars each have a ▾ in the corner; tapping it folds the bar to one line that says what's picked
-  (Temps: "🌡️ Temperature · Best guess"; Wind: "💨 Wind · <time>"; Bottom: "🗺️ Blue map · ..."), and tapping that line opens it
+  (Temps: "🌡️ Best guess · Dec 15", v0.36.18: with the day the map was made; Wind: "💨 Wind · <time>"; Bottom: "🗺️ Blue map · ..."), and tapping that line opens it
 - each view remembers its own choice, across views and a reload; a folded Temps bar still flags a heads-up with ⚠️
 - the ▾ never sits on top of a button in the bar's first row
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v085.py http://127.0.0.1:8796/
 """
-import asyncio, json, sys, pathlib
+import asyncio, json, re, sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
 from playwright.async_api import async_playwright
 
@@ -38,7 +38,7 @@ async def run():
         check("temps_button_clear", await pg.evaluate(CLEAR, "dayBar"))
         await pg.click("#dayBar .barfold"); await pg.wait_for_timeout(300)
         t1 = await pg.evaluate(BAR, "dayBar"); out["temps_folded"] = t1
-        check("temps_folds_to_one_line", t1["folded"] and t1["h"] <= 46 and t1["sum"] == "🌡️ Temperature · Best guess" and t1["btn"] == "▴" and t1["exp"] == "false", t1)
+        check("temps_folds_to_one_line", t1["folded"] and t1["h"] <= 46 and re.fullmatch(r"(🌡️)? ?Best guess · [A-Z][a-z]{2} \d{1,2}", t1["sum"].strip()) and t1["btn"] == "▴" and t1["exp"] == "false", t1)
         await pg.click("#ovPick [data-ov=chl]") if False else None
         # Wind: its own setting (open), then fold it
         await pg.click("#modes [data-mode=wind]"); await pg.wait_for_timeout(2500)

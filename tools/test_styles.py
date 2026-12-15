@@ -443,7 +443,7 @@ async def main():
         for sd in ("day", "sun", "night"):
             ctx, pg, errs = await page(state={"port": 2, **PICKS[sd]})
             cv = await pg.evaluate(CANVAS); sst = await pg.evaluate("(() => { const l = sfcT.home ? null : null; return null; })()")
-            check(f"{sd}: the_picture_keeps_the_data_colors_and_its_scale_in_degrees_f", cv["blue"] > 0 and "rgb(42, 0, 0)" not in cv["bar"] and cv["bar"].count("rgb(") == 9 and cv["lo"].endswith("°F"), cv)
+            check(f"{sd}: the_picture_keeps_the_data_colors_and_its_scale_in_degrees_f", cv["blue"] > 0 and "rgb(42, 0, 0)" not in cv["bar"] and cv["bar"].count("rgb(") == 9 + 2 * cv["lo"].startswith("<") + 2 * cv["hi"].startswith(">") and cv["lo"].endswith("°F"), cv)   # (v0.36.18: a washed cap of two stops on an end with water past it, tools/test_home_bay.py)
             await ctx.close()
 
         # ---- 8. warnings and flags never by color alone: words and an icon on the warning chip, a square for old temps (a dot when fresh)
@@ -632,7 +632,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v131" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v132" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []
