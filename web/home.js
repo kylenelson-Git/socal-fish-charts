@@ -403,7 +403,7 @@ window.sfcHomeStart = A => {
   function tempsOld() {
     const d = A.tempsDay(), age = A.chartAgeH(), today = laDay(new Date());
     const yest = new Date(Date.parse(`${today}T12:00:00Z`) - 864e5).toISOString().slice(0, 10);
-    return (!!d && d < yest) || (age != null && age > 24) || !!(A.tempsBlend && A.tempsBlend());
+    return (!!d && d < yest) || (age != null && age > 24) || !!(A.tempsBlend && A.tempsBlend()) || !!(A.tempsNote && A.tempsNote());   // Dec 12 bug: a temperature feed on its last good copy (the map warns of it too)
   }
   // the nearest buoy's reading within 25 nm, unless it's over 12 hours old (Plan's Today drops those too: then { stale })
   function young(key, tkey) {

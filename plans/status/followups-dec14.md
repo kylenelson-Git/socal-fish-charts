@@ -13,3 +13,4 @@
    push's Topic is a hash of the group and that phone's push address, so push services can't see the group or which phones share it.
    Tests: test_groups_page (privacy words) 107/0; test_crew_server (topic hides the group, differs per phone) passes, except the
    time-of-day health check that fails without this change too; test_icons 113/0.
+4. Dec 12 small bug (tracker mapchrome/code-checks b): Home's temps chip stayed green while the map warned that a temperature feed was on its last good copy. tempsOld() now also counts a D.heads line about temperature (A.tempsNote). Test first (failed before), test_home 166/0. (Item a, Home's wind forecast fallback, was already shipped in v0.36 with tests in test_v036.)
