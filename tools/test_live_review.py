@@ -89,7 +89,7 @@ ROWS = """(() => { const r = s => [...document.querySelectorAll(s)].map(b => { c
   const bar = document.querySelector('#dayBar').getBoundingClientRect(), top = document.querySelector('#top').getBoundingClientRect(), n = document.querySelector('#tbNote'), nr = n.getBoundingClientRect();
   return { ov: r('#ovPick button'), src: r('#srcPick button'), barTop: bar.top, barH: bar.height, topBottom: top.bottom, vh: innerHeight, vw: innerWidth,
     note: { warn: n.classList.contains('warn'), open: n.classList.contains('open'), h: nr.height, lh: parseFloat(getComputedStyle(n).lineHeight) || 16, t: n.innerText, role: n.getAttribute('role'), exp: n.getAttribute('aria-expanded') },
-    tab: (document.querySelector('.tabs .on') || {}).dataset ? document.querySelector('.tabs .on').dataset.tab : null, sheet: document.querySelector('#sheet').dataset.state }; })()"""
+    tab: (document.querySelector('.tabs .on') || {}).dataset ? document.querySelector('.tabs .on').dataset.tab : null, sheet: document.querySelector('#sheet').dataset.state, page: (p => !!p && !p.hidden)(document.querySelector('#hpage')) }; })()"""
 
 async def main():
     # ---- 1, static
@@ -163,7 +163,7 @@ async def main():
         check("2_plans_bait_list_shows_mission_bays_report_from_yesterday_with_its_day", 'as of yesterday 7:30 PM' in (here or ''), here)
 
         # ---- 15a. the zone forecast's issue time (served 3:30 PM, 3 h 15 min after the clock)
-        await pg.evaluate("sfcT.tab('today'); 0")   # Today loads the zone forecast
+        await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()")   # Today loads the zone forecast
         mf = await poll(pg, "(t => /issued/.test(t) ? t : '')((document.querySelector('#mfText') || {}).innerText || '')", 15000)
         check("15a_a_future_issue_time_from_the_ampm_slip_is_shown_12_hours_earlier", 'issued Fri, Dec 11, 3:30 AM' in (mf or ''), mf)
         iss = await pg.evaluate("sfcT.lr && sfcT.lr.issued ? [sfcT.lr.issued('2026-12-11T08:00:00-08:00'), sfcT.lr.issued('2026-12-11T15:30:00-08:00'), sfcT.lr.issued('2026-12-12T09:00:00-08:00'), sfcT.lr.issued('2026-12-11T12:40:00-08:00')] : null")
@@ -195,7 +195,7 @@ async def main():
         check("9_tapping_the_notice_opens_it_in_full", s2['note']['open'] and s2['note']['h'] > s['note']['h'] + 10 and s2['note']['exp'] == 'true', s2['note'])
         await pg.screenshot(path=f"{OUT}/lr-temps-320-open.png")
         await pg.evaluate("document.querySelector('#tbNote').click()"); await pg.wait_for_timeout(900); s3 = await pg.evaluate(ROWS)
-        check("9_tapping_the_open_notice_goes_to_todays_heads_up", s3['tab'] == 'today' and s3['sheet'] != 'closed', {k: s3[k] for k in ('tab', 'sheet')})
+        check("9_tapping_the_open_notice_goes_to_todays_heads_up", s3['tab'] == 'today' and (s3['sheet'] != 'closed' or s3['page']), {k: s3[k] for k in ('tab', 'sheet', 'page')})   # (the Plan page, or the sheet where Plan has no page)
         check("no_page_errors_9", not errs, errs[:3]); await ctx.close()
 
         # ---- 12. offline, Chart
