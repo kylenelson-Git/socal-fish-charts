@@ -19,6 +19,7 @@ NONE = {"features": []}
 # NOAA's tide predictions, a stand-in: the next one after 12:15 PM is the 2:05 PM high
 TIDES = {"predictions": [{"t": "2026-12-10 20:10", "v": "0.2", "type": "L"}, {"t": "2026-12-11 02:30", "v": "3.9", "type": "H"}, {"t": "2026-12-11 07:44", "v": "2.1", "type": "L"},
     {"t": "2026-12-11 14:05", "v": "3.1", "type": "H"}, {"t": "2026-12-11 20:40", "v": "0.4", "type": "L"}, {"t": "2026-12-12 03:02", "v": "4.2", "type": "H"}, {"t": "2026-12-12 08:31", "v": "2.0", "type": "L"}]}
+TIDES_TOMORROW = {"predictions": [q for q in TIDES["predictions"] if q["t"] >= "2026-12-12"]}   # the next tide is on another day, so its day leads
 def b64u(n): return base64.urlsafe_b64encode(os.urandom(n)).decode().rstrip("=")
 def group(gid, name): return {"i": gid, "k": b64u(32), "j": b64u(16), "n": name, "at": MS - 5 * 86400000, "own": True}
 G1, G2 = "A" * 22, "B" * 22
@@ -344,6 +345,15 @@ async def main():
         await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
         t = await pg.evaluate(TILE + "('plan')")
         check("and_the_next_mornings_wind_and_seas", "High 3.1 ft 2:05 PM" in t["sub"] and "Sat AM: W 8 kn, 3 ft" in t["sub"], t)
+        # Dec 14 review (Kyle's job 2, Dec 14 evening): on a 320 px phone the Plan tile's next tide, led by its day, shows whole (never cut with "…"), in Day and in Bright sun's bigger type
+        for look in ({"screen": "day"}, {"screen": "sun"}):
+            c2, p2, e2 = await page(state={"port": 2, **look}, ver="0.28.0", tides=TIDES_TOMORROW, vp=(320, 568))
+            await p2.evaluate(f"localStorage.setItem('sfc.' + {json.dumps(key)}, {json.dumps(json.dumps(fc))})")
+            await p2.reload(wait_until="domcontentloaded"); await p2.wait_for_selector("body[data-ready='1']", timeout=60000); await p2.wait_for_timeout(1200)
+            ln = await p2.evaluate("""[...document.querySelectorAll('#tiles [data-go="plan"] .htsub .hl')].map(e => { const r = e.getBoundingClientRect(), t = e.closest('[data-go="plan"]').getBoundingClientRect(), sb = e.closest('.htsub'), sr = sb.getBoundingClientRect(), clip = getComputedStyle(sb).overflowY !== 'visible' ? sr.bottom : Infinity;
+              return { text: e.textContent, cut: e.scrollWidth > e.clientWidth + 1 || r.bottom > Math.min(t.bottom, clip) + 1, w: e.clientWidth, bottom: Math.round(r.bottom), tile: Math.round(t.bottom), box: clip === Infinity ? null : Math.round(clip) }; })""")
+            check(f"at_320_px_{look['screen']}_the_plan_tiles_tide_and_wind_show_whole", any("Sat 3:02 AM High 4.2 ft" == l["text"] for l in ln) and ln and not any(l["cut"] for l in ln), ln)
+            await p2.screenshot(path=f"{OUT}/plan-tile-320-{look['screen']}.png"); await c2.close()
         await pg.screenshot(path=f"{OUT}/home-smart-tiles.png")
         await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(800)
         order = await pg.evaluate("[...document.querySelector('#p-today').children].map(e => e.id || e.className.split(' ').pop()).filter(Boolean)")
