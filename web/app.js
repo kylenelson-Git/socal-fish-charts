@@ -225,6 +225,25 @@ function fitMaxBounds() {
   map.setMaxBounds(L.latLngBounds([b.getSouth() - h, b.getWest() - w], [b.getNorth() + h, b.getEast() + w]));
 }
 map.on('zoomend resize', fitMaxBounds); fitMaxBounds();
+// Design A (Kyle, Dec 15), item 1: the map opens on the home port. CFG.start is only where it waits while today's data loads; once the
+// harbors are in (load), a fresh start centers it a few miles outside the home harbor at zoom 10 (its nearby grounds, the harbor on
+// screen). Within a session (sessionStorage: a reload in the same tab too) the last view is kept; a new launch starts at home again.
+// Anything that moved the map first (a shared spot link, a group's spot, a notification, a finger) wins: the home port never takes it back.
+const VIEW_KEY = 'sfc.mapView', HOME_Z = 10;
+let viewMine = false, viewTaken = false, viewReady = false;
+map.on('movestart zoomstart', () => { if (!viewMine) viewTaken = true; });
+map.on('moveend', () => {
+  if (!viewReady && !viewTaken) return;
+  const c = map.getCenter(); try { sessionStorage.setItem(VIEW_KEY, JSON.stringify({ lat: +c.lat.toFixed(5), lon: +c.lng.toFixed(5), z: map.getZoom() })); } catch (e) { /* private mode */ }
+});
+function viewSet(ll, z) { viewMine = true; try { map.setView(ll, z, { animate: false }); } finally { viewMine = false; } }
+function viewHome() { const c = harborPoint(4); if (c) viewSet(c, HOME_Z); return !!c; }   // 4 nm out, as Home's picture (called only once the code has all run)
+function viewStart() {   // load(): once, when the harbors are in
+  if (viewReady) return; viewReady = true;
+  if (viewTaken) return;
+  let v = null; try { v = JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null'); } catch (e) { v = null; }
+  if (v && [v.lat, v.lon, v.z].every(Number.isFinite)) viewSet([v.lat, v.lon], v.z); else viewHome();
+}
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', metric: false, imperial: true, maxWidth: 110 }).addTo(map);
 map.attributionControl.setPrefix(false);
@@ -2478,7 +2497,7 @@ $('#dQuick').onclick = e => { const b = e.target.closest('button[data-r]'); if (
   if (map.getZoom() < 11) toast('Zoom in to see the shaded depths in detail.'); };
 $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!b) return; S.dCont = b.dataset.c; S.preset = null; apply();
   if (S.dCont === 'auto' && S.mode !== 'gray') toast('Auto contours show in Gray bottom mode. Pick a spacing to see them here.', 4000); };
-const setPort = v => { S.port = +v; baitAll = false; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); homeHook('port'); };
+const setPort = v => { S.port = +v; baitAll = false; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); if (viewReady) viewHome(); homeHook('port'); };   // (Design A: another home port moves the map to it)
 $('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is showing
   if (!C) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
   const on = curShown() !== 'off';
@@ -7176,6 +7195,7 @@ async function load() {
     // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
     const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts; $('#port').value = $('#port2').value = S.port;
+    viewStart();   // Design A, item 1: the map on the home port (or this session's last view; a link that moved it first wins)
     buildLines(); buildMarkers(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
     loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
     document.body.dataset.ready = '1'; homeHook('ready');
