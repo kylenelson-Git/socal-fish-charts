@@ -150,8 +150,10 @@ if CH: lede += CH["clede"]
 cloudiest = sorted(px, key=lambda d: px[d])[:2]
 dropped = sum(rep["speckle"].values()); cold = sum(rep["cloud_edge"].values()) + sum(rep["cold_vs_blend"].values())
 hard = max(rep["looBy"], key=rep["looBy"].get) if rep["looBy"] else None
-best_row = (f"{wt['loo']:.2f}°F typical miss across all buoys, {wt['looMax']:.1f}°F worst."
-            + (f" Hardest to predict: {nm_of(hard)} ({rep['looBy'][hard]:.2f}°F typical)." if hard else "")
+# The misses below are root-mean-square (big_model.py), which counts big misses extra: not the median the accuracy log calls a
+# "typical miss" (tools/accuracy_log.py), so they're named for what they are (Dec 15 review).
+best_row = (f"{wt['loo']:.2f}°F root-mean-square miss across all buoys (an average that counts big misses extra), {wt['looMax']:.1f}°F worst."
+            + (f" Hardest to predict: {nm_of(hard)} ({rep['looBy'][hard]:.2f}°F root-mean-square)." if hard else "")
             + f" A day-old map misses the next day’s buoys by {wt['nextDay']:.1f}°F")
 if rep["best"].get("blendDay") and rep["best"]["fromSharp"] and rep["best"]["blendDay"] != rep["best"]["fromSharp"]:
     best_row += f". The blend for {lab(rep['best']['fromSharp'])} wasn’t posted yet, so the {lab(rep['best']['blendDay'])} blend fills the gaps"
@@ -164,9 +166,9 @@ checks = [
    "NOAA quality flag; each pixel vs its neighbors; cold outliers at cloud edges; buoys’ daily averages",
    f"Kept only NOAA’s top quality flag. Dropped {dropped} speckles and {cold} pixels that read 1.5°F+ under the blend at cloud edges (or 2.5°F+ anywhere). "
    f"Compared with the clearest day, cloud hid " + " and ".join(f"{100 - round(100 * px[d] / full_px)}% of {lab(d)}" for d in cloudiest)
-   + f". vs buoys: {sh['rms']:.2f}°F typical, {abs(sh['mean']):.1f}°F {'cool' if sh['mean'] < 0 else 'warm'} on average, {sh['max']:.1f}°F worst"],
+   + f". vs buoys: {sh['rms']:.2f}°F root-mean-square miss, {abs(sh['mean']):.1f}°F {'cool' if sh['mean'] < 0 else 'warm'} on average, {sh['max']:.1f}°F worst"],
   ["Satellite blend", rng(days[0], days[-1]), BLEND, f"{mur['n']} checks: buoys × {len(days)} days",
-   f"{mur['rms']:.2f}°F typical miss, {abs(mur['mean']):.1f}°F {'cool' if mur['mean'] < 0 else 'warm'} on average, {mur['max']:.1f}°F worst"],
+   f"{mur['rms']:.2f}°F root-mean-square miss, {abs(mur['mean']):.1f}°F {'cool' if mur['mean'] < 0 else 'warm'} on average, {mur['max']:.1f}°F worst"],
   (["Chlorophyll", CH["cstats"]["range"], CH["cstats"]["what"], CH["cstats"]["check"], CH["cstats"]["result"]] if CH else
    ["Chlorophyll", "—", "Copernicus Sentinel-3A and 3B OLCI chlorophyll", "—", "Not updated this run: NOAA’s chlorophyll files didn’t download, so the layer is off"]),
   ["Buoy history", f"{lab(first_t.strftime('%Y-%m-%d'))}–{lab(last_t.strftime('%Y-%m-%d'))}", f"NOAA NDBC and Scripps CDIP, {nb} buoys on this chart",
@@ -184,10 +186,10 @@ checks = [
    "Catalina, San Clemente and San Nicolas drawn 8–15% too big; Santa Barbara Island about twice its size; good enough to steer by eye, not to navigate"]]
 mixw = {0.0: "the blend alone", 1.0: "using the sharp map alone", 0.75: "mixing them 3 to 1", 0.5: "mixing the two half and half", 0.25: "mixing them 1 to 3"}[w]
 method = (f"<p><strong>This chart</strong> is the gap-free blend ({BLEND_SHORT}) tuned to the buoys: NOAA’s sharp 2 km map didn’t download and its "
-          f"last good copy is over 72 hours old. Over {rng(days[0], days[-1])} the blend alone missed the buoys’ daily averages by {mur['rms']:.2f}°F typical; "
-          f"tuned to the buoys, {wt['loo']:.2f}°F typical miss at buoys it never saw. No temperature breaks are drawn until the sharp map is back.</p>") if BLEND_ONLY else (f"<p><strong>This chart</strong> scores every satellite against buoys before trusting it. Over {rng(days[0], days[-1])} the gap-free blend ({BLEND_SHORT}) "
-          f"missed the buoys’ daily averages by {mur['rms']:.2f}°F typical and kept its breaks soft. NOAA’s sharp 2 km daily map missed by {sh['rms']:.2f}°F, worst at cloud edges, "
-          f"but it shows where the warm and cold water sit. The hidden-buoy test favored {mixw}, then tuning to the buoys: {wt['loo']:.2f}°F typical miss at buoys it never saw. "
+          f"last good copy is over 72 hours old. Over {rng(days[0], days[-1])} the blend alone missed the buoys’ daily averages by {mur['rms']:.2f}°F root-mean-square (an average that counts big misses extra); "
+          f"tuned to the buoys, {wt['loo']:.2f}°F at buoys it never saw. No temperature breaks are drawn until the sharp map is back.</p>") if BLEND_ONLY else (f"<p><strong>This chart</strong> scores every satellite against buoys before trusting it. Over {rng(days[0], days[-1])} the gap-free blend ({BLEND_SHORT}) "
+          f"missed the buoys’ daily averages by {mur['rms']:.2f}°F root-mean-square (an average that counts big misses extra) and kept its breaks soft. NOAA’s sharp 2 km daily map missed by {sh['rms']:.2f}°F, worst at cloud edges, "
+          f"but it shows where the warm and cold water sit. The hidden-buoy test favored {mixw}, then tuning to the buoys: {wt['loo']:.2f}°F root-mean-square miss at buoys it never saw. "
           "A nearshore buoy’s reading pulls the water near it, fading over about 6 nm alongshore and 1.5 nm offshore; an offshore buoy’s fades over about 16 nm in any direction. "
           "The chart rebuilds itself every day from NOAA’s newest files.</p>")
 h = {"h1": h1, "buoyEnd": buoyEnd, "lede": lede.strip(), "checks": checks, "method": method}
