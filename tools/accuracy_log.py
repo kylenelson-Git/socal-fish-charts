@@ -17,6 +17,7 @@ One saved run (a JSON line, "v": 1):
                    "loo", the daily trend and the emails (review, Dec 13, 2026: they were mixed in unmarked)
   temp             [buoy, the map's °F at the buoy, the buoy's newest °F, its time]
   cur              sv: the check-spot list (SPOTS); H: the run's hour (hours since 1970); ne: each radar grid's newest hour;
+                   nw: hours in each grid's window (1 to 3, ending at ne; absent on older rows, which assume 3 and score on the fixed 330°T);
                    obs: the radar's newest 3-hour current at each spot, cm/s east and north (null where the app showed none);
                    fc: per lead L, the app's forecast for the hours H+L-1, H+L, H+L+1 at each spot (cm/s; null where none)
   wind             ids: the buoys (stations with a numeric id that measure wind or waves); fr: the forecast frame nearest each
@@ -95,7 +96,7 @@ PROBE = r"""async ({ spots, sv, cleads, wleads }) => {
   }
   rec.cur = null;
   if (C && Array.isArray(C.grids)) {
-    const ne = {}; for (const g of C.grids) if (!g.model && g.nowEnd) ne[g.name] = Math.round(Date.parse(g.nowEnd) / 36e5);
+    const ne = {}, nw = {}; for (const g of C.grids) if (!g.model && g.nowEnd) { ne[g.name] = Math.round(Date.parse(g.nowEnd) / 36e5); nw[g.name] = g.nowHours ?? 3; }
     const obs = [], fc = {}; if (FC) for (const L of cleads) fc[L] = [];
     for (const [, gk, la, lo] of spots) {
       const g = gk + ' km', o = T.curAt(la, lo, 'now');
@@ -106,7 +107,7 @@ PROBE = r"""async ({ spots, sv, cleads, wleads }) => {
         fc[L].push(row);
       }
     }
-    rec.cur = { sv, H, t0h: FC ? FC.t0h : null, ne, obs, fc };
+    rec.cur = { sv, H, t0h: FC ? FC.t0h : null, ne, nw, obs, fc };
   }
   rec.wind = null;
   const buoys = stations.filter(s => /^\d/.test(String(s.id)) && (s.windKn != null || s.waveFt != null));
@@ -211,7 +212,17 @@ def temp_pairs(recs, src=None):
     return out
 
 
-def along(u, v): r = math.radians(UPHILL); return u * math.sin(r) + v * math.cos(r)
+def along(u, v, b=None): r = math.radians(UPHILL if b is None else b); return u * math.sin(r) + v * math.cos(r)
+
+
+_COAST = None
+def spot_bearing(sv, k):
+    """The up-coast bearing (°T) at check spot k of list sv: the pipeline's own coast grid (pipeline/coastdir.py), the same one the
+    app and the build's scores use. None where there is none (west of Point Conception)."""
+    global _COAST
+    if _COAST is None:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipeline")); import coastdir; _COAST = coastdir
+    S = SPOTS[sv][k]; return _COAST.bearing(S[2], S[3])
 
 
 def cur_pairs(recs):
@@ -222,8 +233,13 @@ def cur_pairs(recs):
         c = r.get("cur") or {}; S = SPOTS.get(c.get("sv")); ne = c.get("ne") or {}
         if not S: continue
         for k, o in enumerate(c.get("obs") or []):
-            if o is None or k >= len(S) or ne.get(GRID[S[k][1]]) is None: continue
-            obs[(c["sv"], k, ne[GRID[S[k][1]]] - 1)] = o   # hours ne-2..ne: centered on ne-1
+            e = ne.get(GRID[S[k][1]])
+            if o is None or k >= len(S) or e is None: continue
+            if "nw" in c:   # newer rows say how many hours the window really holds (1 to 3, ending at ne): centered on ne-(n-1)/2
+                n = (c["nw"] or {}).get(GRID[S[k][1]])
+                if not isinstance(n, int) or n < 1 or n % 2 == 0: continue   # unknown, or no whole hour at its center
+                obs[(c["sv"], k, e - (n - 1) // 2)] = o
+            else: obs[(c["sv"], k, e - 1)] = o   # older rows: always taken as hours ne-2..ne, centered on ne-1
     out = []
     for r in recs:
         c = r.get("cur") or {}; S = SPOTS.get(c.get("sv")); held = c.get("obs") or []; H = c.get("H")
@@ -235,7 +251,8 @@ def cur_pairs(recs):
                 for d in (0, -1, 1):
                     pu, pv = row[2 * (d + 1)], row[2 * (d + 1) + 1]; o = obs.get((c["sv"], k, H + L + d))
                     if pu is None or pv is None or o is None: continue
-                    out.append((H + L + d, ZONE[S[k][0]], L, pu, pv, o[0], o[1], held[k][0], held[k][1])); break
+                    t = (H + L + d, ZONE[S[k][0]], L, pu, pv, o[0], o[1], held[k][0], held[k][1])
+                    out.append(t + (spot_bearing(c["sv"], k),) if "nw" in c else t); break   # a tenth value only on newer rows: the spot's coast bearing
     return out
 
 
@@ -245,9 +262,11 @@ def pct(a, b): return round(100 * a / b, 1) if b else None
 def cur_stats(P):
     if not P: return None
     both = agree = hagree = 0; se = hse = 0.0
-    for _, _, _, pu, pv, ou, ov, hu, hv in P:
-        oa, fa, ha = along(ou, ov), along(pu, pv), along(hu, hv)
-        if abs(oa) >= ALONG_MIN and abs(fa) >= ALONG_MIN and abs(ha) >= ALONG_MIN:   # the same checks for both (Dec 15, 2026)
+    for p in P:
+        _, _, _, pu, pv, ou, ov, hu, hv = p[:9]
+        b = p[9] if len(p) > 9 else None   # older rows: the fixed 330°T; newer: the spot's coast bearing (None = no uphill there)
+        oa, fa, ha = along(ou, ov, b), along(pu, pv, b), along(hu, hv, b)
+        if (len(p) < 10 or b is not None) and abs(oa) >= ALONG_MIN and abs(fa) >= ALONG_MIN and abs(ha) >= ALONG_MIN:   # the same checks for both (Dec 15, 2026)
             both += 1; agree += (oa > 0) == (fa > 0); hagree += (oa > 0) == (ha > 0)
         se += (pu - ou) ** 2 + (pv - ov) ** 2; hse += (hu - ou) ** 2 + (hv - ov) ** 2
     hb = both

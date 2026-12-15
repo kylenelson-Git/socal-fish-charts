@@ -68,10 +68,10 @@ check("currents: a run saved with an unknown spot list is ignored, not mis-paire
 # ---------- 2b. currents: the coast's own up-bearing at each spot, and a radar window timed by its real span (review, Dec 15, 2026) ----------
 vec = lambda b, m: [round(m * math.sin(math.radians(b))), round(m * math.cos(math.radians(b)))]
 def cur2(H, ne, nw, obs, fc): return {"sv": 1, "H": H, "t0h": H - 2, "ne": {"2 km": ne, "6 km": ne}, "nw": {"2 km": nw, "6 km": nw}, "obs": obs, "fc": fc}
-rows = [None] * len(A.SPOTS[1]); rows[n0] = [None, None, *vec(200, 30), None, None]
+rows = [None] * len(A.SPOTS[1]); rows[n0] = [None, None, *vec(150, 30), None, None]
 def run2(nw, ne_off, legacy=False):
-    a = rec(H1, cur=cur2(H1, H1 - 1, 3, obs_list({n0: vec(20, 30)}), {"24": rows}))
-    b = rec(H1 + 26, cur=cur2(H1 + 26, H1 + ne_off, nw, obs_list({n0: vec(20, 30)}), {}))
+    a = rec(H1, cur=cur2(H1, H1 - 1, 3, obs_list({n0: vec(50, 30)}), {"24": rows}))
+    b = rec(H1 + 26, cur=cur2(H1 + 26, H1 + ne_off, nw, obs_list({n0: vec(50, 30)}), {}))
     if legacy:
         for r in (a, b): del r["cur"]["nw"]
     return sorted(A.cur_pairs(sorted([a, b], key=lambda r: r["_h"])))
@@ -79,7 +79,7 @@ spot_b = A.spot_bearing(1, n0)
 check("currents: a spot's up-coast bearing is the pipeline's local coast bearing, not a fixed 330°", spot_b == 308.0, spot_b)
 p3 = run2(3, 25)
 check("currents: a 3-hour window ending at ne is centered on ne-1; the pair carries the spot's bearing", len(p3) == 1 and p3[0][0] == H1 + 24 and p3[0][-1] == 308.0, p3)
-check("currents: right-way is judged along the local bearing (radar 20° is downhill at a 308° coast, forecast 200° agrees)",
+check("currents: right-way is judged along the local bearing (radar 50° is downhill at a 308° coast, forecast 150° agrees)",
       A.cur_stats(p3)["dir"] == 100.0 and A.cur_stats(p3)["hold"] == 100.0, A.cur_stats(p3))
 pl = run2(3, 25, legacy=True)
 check("currents: a legacy row (no window length) still loads and scores as before on the fixed 330° (there radar is uphill, forecast down), pair marked legacy",
