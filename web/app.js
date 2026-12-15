@@ -4119,9 +4119,18 @@ async function loadBait() {
   renderBait(); drawBait();
 }
 const baitTxt = b => b.bait && b.bait.length ? b.bait.map(s => s.replace(/(\d)\s*-\s*(\d)/g, '$1–$2').replace(/\b(Sardines?|Anchov(y|ies)|Squid|Mackerel|Smelt|Queenfish|Herring)\b/gi, w => w.toLowerCase())).join(', ') : 'nothing listed';
+// a report's time with its day whenever it isn't from today in harbor time (Dec 15 review: "as of 3:53 PM" at 8:40 AM was yesterday's):
+// "3:53 PM" today, "yesterday 3:53 PM", "Sat 3:53 PM" within a week, else the date alone ("Dec 9")
+const fmtMonDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: TZ });
+function dayClock(t) {
+  const d = new Date(t), k = laDay(d), today = laDay(new Date());
+  if (k === today) return fmtClock.format(d);
+  const days = Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${k}T12:00:00Z`)) / 864e5);
+  return days === 1 ? `yesterday ${fmtClock.format(d)}` : days > 1 && days < 7 ? `${fmtWkd.format(d)} ${fmtClock.format(d)}` : days >= 7 ? fmtMonDay.format(d) : `${fmtMonDay.format(d)}, ${fmtClock.format(d)}`;
+}
 function baitWhen(b) {
   const t = b.asofIso ? Date.parse(b.asofIso) : NaN; if (!Number.isFinite(t)) return b.asof || 'unknown time';
-  const age = Date.now() - t; return `${age > 18 * 3600e3 ? fmtStamp.format(t) : fmtClock.format(t)}${age > 48 * 3600e3 ? ' (old report: call first)' : ''}`;
+  return `${dayClock(t)}${Date.now() - t > 48 * 3600e3 ? ' (old report: call first)' : ''}`;
 }
 const baitFor = port => BAIT && port ? (BAIT.barges || []).find(b => b.port === port.n) || null : null;
 // Plan's Live bait card (pages.js): this harbor's barge, its bait in the report's words, and when it was posted; null = no report loaded
@@ -4158,7 +4167,7 @@ function baitLine(s) {
 function baitAsof(b) {   // { txt, old, ago }: old = from an earlier day or more than 6 hours ago
   const t = b.asofIso ? Date.parse(b.asofIso) : NaN; if (!Number.isFinite(t)) return { txt: b.asof ? `As of ${b.asof}` : 'Time of the report unknown', old: false, ago: '' };
   const h = (Date.now() - t) / 36e5, old = laDay(new Date(t)) !== laDay(new Date()) || h > 6;
-  return { txt: `As of ${h > 48 ? fmtStamp.format(t) : laDay(new Date(t)) !== laDay(new Date()) ? fmtWkd.format(t) + ' ' + fmtClock.format(t) : fmtClock.format(t)}`, old,
+  return { txt: `As of ${dayClock(t)}`, old,
     ago: old ? (h >= 48 ? `${Math.round(h / 24)} days old. Call first` : h >= 1.5 ? `${Math.round(h)} hours old` : '') : '' };
 }
 let baitAll = false;   // "All bait reports" was tapped: the Today panel lists every barge even when none is near the home port
@@ -7455,6 +7464,7 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
   renderCrews();
   if (window.sfcT) window.sfcT.friends = FR.test;
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
+if (window.sfcT) window.sfcT.lr = { baitWhen, baitAsof: b => baitAsof(b).txt };   // the Dec 15 live review's checks (tools/test_live_review.py)
 if (window.sfcT) window.sfcT.v036 = { presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(L.latLng(e.lat, e.lon), 'edit', e); }, failLog: v => { logFailed = !!v; },
   windRange, windAlert: () => harborWindAlert(), upcoast };
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
