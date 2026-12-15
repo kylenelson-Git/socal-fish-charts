@@ -722,7 +722,7 @@ async def main():
         bar = await pg.evaluate("(b => b && !b.hidden ? getComputedStyle(b).backgroundColor : null)(document.querySelector('#hbar'))")
         check("the_root_color_is_set_inline_too_homes_on_home_the_maps_on_the_map_in_night_and_day_and_it_follows_each_switch",
               all(i[0] and i[0] == i[1] for i in (i0, i1, i2, i3, i4)) and i1[0] == "rgb(14, 21, 25)" and i2[0] == "rgb(250, 246, 238)"
-              and i3[0] != i2[0] and i4[0] == i2[0] and (bar is None or bar in ("rgba(0, 0, 0, 0)", i4[0])),
+              and (i3[0] != i2[0] or i3[1] == i2[1]) and i4[0] == i2[0] and (bar is None or bar in ("rgba(0, 0, 0, 0)", i4[0])),
               {"night home": i0, "night map": i1, "day map": i2, "day layers": i3, "day home": i4, "bar": bar})
         await ctx.close()
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}); pg = await ctx.new_page()

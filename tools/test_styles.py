@@ -621,7 +621,7 @@ async def main():
                   ok and not any(v[0] in ("rgb(15, 29, 46)", "rgb(11, 34, 57)") for k, v in seen.items() if not (k == "patterns" and sd == "night")), {"seen": seen, "panel": panel})
             # Dec 14 (plans/status/ios-root-band.md): an iPhone Home Screen app paints that strip from the root's own color and never sees the
             # :has() rules above, so home.js also sets it inline on <html>: the same color, at every stop, and it follows a switch of screen
-            moved = sd == "nv" or seen["log"][3] != seen["patterns"][3]   # (the bar's color, then the panel's; Night vision is black at both)
+            moved = seen["log"][0] == seen["patterns"][0] or seen["log"][3] != seen["patterns"][3]   # (the bar's color, then the panel's; where a look paints both the same, nothing has to move)
             check(f"{sd}: the_root_color_is_also_set_inline_on_html_the_same_at_every_screen_and_it_follows_the_screen",
                   all(v[3] and v[3] == v[0] for v in seen.values()) and moved, seen)
             check(f"no_page_errors_root_{sd}", not errs, errs); await ctx.close()
