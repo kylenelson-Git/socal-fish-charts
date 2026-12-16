@@ -24,4 +24,22 @@ check('the satellite maps\' normal 2.5-day lag is not called out', L(report(l3s=
 r = report(l3s=120); r['m_l3s'] = {'ok': True, 'stale': True, 'from': '2026-12-09T16:38Z', 'last': ago(120)}; x = L(r)
 check('a failed download still gets its own line, once', len(x) == 1 and 'didn’t download this time' in x[0], x)
 old = {'run_utc': '2026-12-09T17:50Z', 'm_l3s': {'ok': True}, 'm_mur': {'ok': True}, 'm_buoy': {'ok': True}}; check('a report with no observation times is left alone', L(old) == [] or all('new since' not in s for s in L(old)), L(old))
+# A last good copy: its download time and its newest observation are told apart, and no observation time is made up (Dec 16, 2026 review:
+# live lines dated ACSPO and Sentinel-3 copies by their Dec 16 download while both copies' data ended Dec 14).
+r = report(); r['m_l3s'] = {'ok': True, 'stale': True, 'from': '2026-12-09T08:19Z', 'last': ago(52)}; x, oldest = heads.lines(r, {}, False)
+check('stale copy: download and observation both named', len(x) == 1 and 'from the Wed Dec 9, 12:19 AM download' in x[0] and 'newest observation Mon Dec 7, 6 AM' in x[0]
+      and 'last good copy, from Wed Dec 9' not in x[0], x)
+check('stale copy: the chart time is still the download time', oldest == heads.when('2026-12-09T08:19Z'), oldest)
+r = report(); r['m_l3s'] = {'ok': True, 'stale': True, 'from': '2026-12-09T08:19Z'}; x = L(r)
+check('stale copy without an observation time: none is made up', len(x) == 1 and 'from the Wed Dec 9, 12:19 AM download' in x[0] and 'observation' not in x[0], x)
+r = report(); r['m_S3A'] = {'ok': True, 'stale': True, 'from': '2026-12-09T08:19Z', 'last': ago(60)}; x = L(r)
+check('Sentinel-3 copy: download and observation both named', len(x) == 1 and 'water color' in x[0] and 'from the Wed Dec 9, 12:19 AM download' in x[0]
+      and 'newest observation Sun Dec 6, 10 PM' in x[0], x)
+# Required color missing on a successful build: daily.yml skips the color map (no in/CHL_OK), so no line may say it uses a saved copy.
+r = report(chl=(50, None, 60, 70)); r['m_S3A'] = {'ok': True, 'stale': True, 'from': '2026-12-09T08:19Z', 'last': ago(60)}; x = L(r)
+check('kept S3A plus missing S3B: color is missing today', len(x) == 1 and 'water color' in x[0] and 'missing today' in x[0] and 'last good copy' not in x[0], x)
+x = L(r, {'m_S3B': {'unknownSince': ago(40)}})
+check('missing color wins over the unknown-dataset line too', len(x) == 1 and 'missing today' in x[0] and 'last good copy' not in x[0], x)
+x = L(r, failed=True)
+check('failed build: color lines unchanged', len(x) == 2 and 'couldn’t be built' in x[0] and 'didn’t download this time' in x[1] and 'last good copy' in x[1], x)
 print('ALL PASS' if not fails else f'FAIL {fails}'); sys.exit(1 if fails else 0)
