@@ -366,5 +366,60 @@ check("10l a kept record ending in the future (past now + 2 h) isn't kept past t
 h0, U, sv, calls = run_record(499270, 499272, 499273, ds="ucsdHfrW2")
 check("10m 2 km with a fresher source: extended as before", h0 + len(U) - 1 == 499272 and at(h0, U, 499272)[0] == 60, h0 + len(U) - 1)
 
+# 10n-10p: review HOLD on 09256d88 (Dec 16, 2026)
+# 10n: a kept 1-hour 2 km window and a fresh 3-hour 6 km window both end at the same hour. The model's "now" (su) is the 6 km window's
+# 3-hour field; the 2 km's 1-hour window turned the other way (a synthetic turn: it matched the model's own 1-hour field, not passed
+# here). Scoring both against the 3-hour field gave 25% "now" against 75% daily and swapped the map to the daily mean.
+def win_grid(name, nowEnd, hours, ru, rv, n_side, **flags):
+    lat0, lon0, d = 32.3, -119.6, 0.3 / n_side
+    end = pd.Timestamp(nowEnd)
+    return {"name": name, "lat0": lat0, "lon0": lon0, "dlat": d, "dlon": d, "ny": n_side, "nx": n_side, "nowEnd": nowEnd, "nowHours": hours,
+            "nowStart": st(end - pd.Timedelta(hours=hours - 1)), "nu": pack(np.full(n_side * n_side, ru)), "nv": pack(np.full(n_side * n_side, rv)),
+            "du": pack(np.full(n_side * n_side, ru)), "dv": pack(np.full(n_side * n_side, rv)), **flags}
+w10 = "2026-12-16T10:00Z"; rend10 = dt.datetime(2026, 12, 16, 10, tzinfo=dt.timezone.utc)
+both = [win_grid("2 km", w10, 1, .2, -.2, 12, reused=True, keptNewer=True, freshEnd="2026-12-16T09:00Z"),   # 144 cells, 1 hour, runs down the coast
+        win_grid("6 km", w10, 3, -.2, .2, 7)]                                                                # 49 cells, 3 hours, up the coast
+q = MC.qc(both, rend10, *F(-.2, .2), *F(.2, -.2))   # su = the 6 km window's 3-hour field (up), the 24-hour mean down
+check("10n both grids together: 'now' is scored only against the window the model's field was made for (the 6 km's 3 hours)",
+      q["modelNow"] == 1.0 and q["nNow"] == 49, {k: q[k] for k in ("modelNow", "nNow", "dayVsNow")})
+check("10n ...so a 1-hour 2 km window can't swap the map to the daily mean", q["dayNow"] is False, q)
+check("10n the 2 km window is still scored for the 24-hour drift", q["nDay"] == 144 + 49, q["nDay"])
+q = MC.qc([win_grid("2 km", w10, 3, -.2, .2, 12, reused=True, keptNewer=True), win_grid("6 km", w10, 3, -.2, .2, 7)], rend10, *F(-.2, .2), *F(.2, -.2))
+check("10n the same 3-hour window on both grids: both scored", q["modelNow"] == 1.0 and q["nNow"] == 144 + 49, {k: q[k] for k in ("modelNow", "nNow")})
+q = MC.qc([win_grid("2 km", w10, 3, -.2, .2, 12, nowStart="2026-12-16T07:00Z"), win_grid("6 km", w10, 3, -.2, .2, 7)], rend10, *F(-.2, .2), *F(.2, -.2))
+check("10n same end and hours but another start (a gap): not the same window, not scored", q["nNow"] == 49, q["nNow"])
+
+# 10o: the live hour (hr 2) absent from the download, a later hour present but blank: not a withdrawal (the live hour was never
+# re-sent empty), so the live grid stays. Only the live hour itself present and empty withdraws it (10e).
+def hframe(end, status):
+    """25 hourly maps on a 4x4 grid ending at `end`; status {hours back from end: 'gone' (no rows) or 'blank' (rows, no data)}."""
+    rows = []
+    for h in range(25):
+        back = 24 - h; t = end - pd.Timedelta(hours=back); s = status.get(back)
+        if s == "gone": continue
+        for c in range(16):
+            rows.append((t.strftime("%Y-%m-%dT%H:%M:%SZ"), 32.0 + .05 * (c // 4), -119.0 + .05 * (c % 4), np.nan if s == "blank" else .1, np.nan if s == "blank" else .0))
+    return pd.DataFrame(rows, columns=["time", "latitude", "longitude", "water_u", "water_v"])
+g, nc, out = run_currents({"2 km": rframe(hr(1)), "6 km": hframe(hr(1), {1: "gone", 0: "blank"})}, {"2 km": hr(1), "6 km": hr(2)})
+check("10o live hour absent, a later hour blank: the live grid stays (not taken for a withdrawal)",
+      g["6 km"].get("live") is True and g["6 km"]["nowEnd"] == st(hr(2)) and g["6 km"].get("keptNewer") is True and g["6 km"].get("freshEnd") == st(hr(3)),
+      (g["6 km"].get("live"), g["6 km"]["nowEnd"], g["6 km"].get("freshEnd")))
+g, nc, out = run_currents({"2 km": rframe(hr(1)), "6 km": hframe(hr(1), {1: "blank", 0: "gone"})}, {"2 km": hr(1), "6 km": hr(2)})
+check("10o the live hour itself re-sent empty (the hour after it absent): withdrawn, the fresh grid stands",
+      "live" not in g["6 km"] and g["6 km"]["nowEnd"] == st(hr(3)) and not g["6 km"].get("keptNewer"), (g["6 km"].get("live"), g["6 km"]["nowEnd"]))
+
+# 10p: depth follows the surface model's published hour. The radar ends 09Z; the surface step ran at 14:59:59 (09Z is within 6 hours,
+# so its "now" ends 09Z), the depth step at 15:00:01 (past 6 hours, it would take 15Z on its own).
+import model_depth as MD
+r9 = [win_grid("6 km", "2026-12-16T09:00Z", 3, -.2, .2, 7)]
+t_surf, t_depth = dt.datetime(2026, 12, 16, 14, 59, 59, tzinfo=dt.timezone.utc), dt.datetime(2026, 12, 16, 15, 0, 1, tzinfo=dt.timezone.utc)
+h9 = dt.datetime(2026, 12, 16, 9, tzinfo=dt.timezone.utc)
+check("10p the surface step at 14:59:59 ends at the radar's 09Z", MC.radar_hour(r9, t_surf)[2] == h9, MC.radar_hour(r9, t_surf)[2])
+check("10p model_depth has depth_hour()", hasattr(MD, "depth_hour"))
+if hasattr(MD, "depth_hour"):
+    surf = {"name": "model", "model": True, "nowEnd": "2026-12-16T09:00Z"}
+    check("10p depth at 15:00:01 uses the surface's published 09Z, not 15Z", MD.depth_hour(r9 + [surf], t_depth) == h9, MD.depth_hour(r9 + [surf], t_depth))
+    check("10p no surface grid this run: depth falls back to the radar rule", MD.depth_hour(r9, t_depth) == dt.datetime(2026, 12, 16, 15, tzinfo=dt.timezone.utc), MD.depth_hour(r9, t_depth))
+
 print(f"\n{passes} passed, {len(fails)} failed")
 if fails: print("FAILED: " + "; ".join(fails)); sys.exit(1)
