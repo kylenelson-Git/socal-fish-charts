@@ -101,6 +101,7 @@ check("failed_build_line_first", h[0].startswith("Today’s chart couldn’t be 
 os.makedirs("../web/data", exist_ok=True) if False else None
 site = Path(work) / "web" / "data"; site.mkdir(parents=True); pipe = Path(work) / "pipeline"; (pipe / "in").mkdir(parents=True); os.chdir(pipe)
 json.dump({"v": 1, "built": fetch.iso()}, open(site / "app.json", "w"))
+json.dump({"built": fetch.NOW.isoformat(), "t": [fetch.NOW.isoformat()]}, open(site / "wind.json", "w"))   # a wind forecast built this run: no wind line
 json.dump(dict(rep, run_utc=fetch.iso()), open("fetch_report.json", "w")); json.dump({"m_l3s": {"good": ago(26), "fails": 3}}, open("in/status.json", "w"))
 sys.argv = ["heads.py"]; heads.main()
 app = json.load(open(site / "app.json")); stat = json.load(open(site / "status.json"))
