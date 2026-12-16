@@ -216,7 +216,7 @@ async def main():
         check("9_the_map_keeps_at_least_half_the_screen", s['barTop'] - s['topBottom'] >= s['vh'] * .5, {k: s[k] for k in ('barTop', 'topBottom', 'vh', 'barH')})
         ov = s['ov']
         check("9_temperature_and_water_color_labels_do_not_overlap", len(ov) == 2 and ov[0]['r'] <= ov[1]['l'] + .5, ov)
-        check("9_labels_fit_inside_their_buttons", all(x['sw'] <= x['cw'] + 1 for x in ov + s['src']), ov + s['src'])
+        check("9_labels_fit_inside_their_buttons", all(x['sw'] <= x['cw'] for x in ov + s['src']), ov + s['src'])
         check("9_the_buttons_stay_inside_the_bar", all(x['r'] <= s['vw'] for x in ov + s['src']), ov)
         await pg.click('#tbNote'); await pg.wait_for_timeout(400); s2 = await pg.evaluate(ROWS)
         check("9_tapping_the_notice_opens_it_in_full", s2['note']['open'] and s2['note']['h'] > s['note']['h'] + 10 and s2['note']['exp'] == 'true', s2['note'])
