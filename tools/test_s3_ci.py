@@ -82,6 +82,76 @@ if join:
     lim = getattr(s3join, "strip_east", None)
     check("a CI-only pass is limited to its own east edge", callable(lim) and lim(ci) == ci.longitude.max() and lim(join(di, ci)) is None, (lim and (lim(ci), lim(join(di, ci)))))
 
+# ---- review, Dec 15: a malformed CI file is rejected alone; the footprint, not the last valid pixel, is CI's edge ----
+import tempfile, ast
+TMPD = tempfile.mkdtemp()
+def wfile(name, rows):
+    p = os.path.join(TMPD, name)
+    with open(p, "w", newline="") as f: f.write(CSV_HDR + "".join(r + "\n" for r in rows))
+    return p
+GOOD = ["2026-12-04T18:00:00Z,0.0,33.0,-120.5,0.31", "2026-12-04T18:00:00Z,0.0,33.02,-120.5,NaN", "2026-12-04T18:00:00Z,0.0,33.04,-120.5,"]
+BAD = GOOD + ["2026-12-04T18:00:00Z,0.0,33.06,-120.5,0.2e-"]
+check("fetch.check keeps a CI file with valid NaN and empty values", fetch.check("m_S3A_CI", wfile("g.csv", GOOD))[0] is True)
+check("fetch.check rejects a CI file with an unparsable number", fetch.check("m_S3A_CI", wfile("b.csv", BAD))[0] is False)
+check("fetch.check rejects an unparsable latitude too", fetch.check("m_S3B_CI", wfile("b2.csv", GOOD + ["2026-12-04T18:00:00Z,0.0,33x,-120.5,0.3"]))[0] is False)
+rd = getattr(s3join, "read_ci", None); mg = getattr(s3join, "merge_ci", None)
+check("s3join.read_ci and merge_ci exist", callable(rd) and callable(mg))
+if callable(rd) and callable(mg):
+    g = rd(wfile("g2.csv", GOOD), "S3A")
+    check("cached CI with valid NaN is read, NaN kept", g is not None and len(g) == 3 and g.c.isna().sum() == 2 and (g.sat == "S3A").all(), g)
+    check("cached malformed CI is rejected (None), no exception", rd(wfile("b3.csv", BAD), "S3A") is None)
+    check("a missing CI file is None", rd(os.path.join(TMPD, "nope.csv"), "S3A") is None)
+    di = csv("2026-12-04T18:00:00Z", smooth, E)
+    bad_a = wfile("m_S3A_CI.csv", BAD)
+    good_b = wfile("m_S3B_CI.csv", [f"2026-12-04T18:00:00Z,0.0,{la},{lo},0.5" for la in LAT[:2] for lo in W[:3]])
+    out = mg(di.copy(), [(bad_a, "S3A"), (good_b, "S3B")])
+    check("bad S3A CI dropped alone: DI intact and the good S3B CI joined", len(out) == len(di) + 6 and (out.sat == "S3B").sum() == 6, (len(out), len(di)))
+    out = mg(di.copy(), [(bad_a, "S3A"), (os.path.join(TMPD, "nope.csv"), "S3B")])
+    check("both CI unusable: DI returned unchanged", len(out) == len(di) and out.c.equals(di.c))
+    ci_only = wfile("ci_only.csv", [f"2026-12-01T18:00:00Z,0.0,{la},{lo},0.4" for la in LAT[:2] for lo in W[:3]])
+    out = mg(di.copy(), [(ci_only, "S3A")])
+    check("a CI-only date is kept as its own pass", len(out) == len(di) + 6 and out.t.nunique() == 2, out.t.nunique())
+
+# the real clean step (big_chl.py's own to_grid and clean, read from its source) with CI's footprint
+import big_cfg
+sea = np.load(os.path.join(ROOT, "pipeline", "b_sea.npy")); dsd = np.load(os.path.join(ROOT, "pipeline", "b_ds.npy"))
+from scipy.ndimage import binary_dilation, label
+src = open(os.path.join(ROOT, "pipeline", "big_chl.py"), encoding="utf-8").read()
+ns = dict(np=np, binary_dilation=binary_dilation, label=label, sea=sea, ds=dsd, cell=big_cfg.cell, LAT0=big_cfg.LAT0, LON0=big_cfg.LON0,
+          RES=big_cfg.RES, NY=big_cfg.NY, NX=big_cfg.NX)
+tree = ast.parse(src)
+for fn in ("to_grid", "clean"):
+    node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == fn)
+    exec(compile(ast.Module([node], []), "big_chl.py", "exec"), ns)
+to_grid, clean = ns["to_grid"], ns["clean"]
+FOOT = np.round(-120.59875 + 0.02 * np.arange(32), 5)   # CI's lattice up to its footprint edge, -119.97875
+LATS = np.round(big_cfg.LAT0 + 0.005 + 0.02 * np.arange(int(big_cfg.NY * big_cfg.RES / 0.02)), 5)
+def footprint_frame(cloud_east_of):
+    rows = []
+    for la in LATS:
+        i = int(round((la - big_cfg.LAT0) / big_cfg.RES))
+        for lo in FOOT:
+            j = int(round((lo - big_cfg.LON0) / big_cfg.RES))
+            ok = 0 <= i < big_cfg.NY and 0 <= j < big_cfg.NX and sea[min(i, big_cfg.NY - 1), min(j, big_cfg.NX - 1)] and lo <= cloud_east_of
+            rows.append((la, lo, 0.4 if ok else np.nan))
+    d = pd.DataFrame(rows, columns=["latitude", "longitude", "c"]); d["sat"] = "S3A"; d["t"] = pd.Timestamp("2026-12-04 18:00"); return d
+se = getattr(s3join, "strip_east", None)
+if callable(se):
+    # cloud ending inside CI: nothing valid east of -120.2 (a cloud), but the footprint still reaches -119.97875
+    d = footprint_frame(-120.2)
+    check("strip_east is CI's footprint edge even when the last valid pixel is far west of it", se(d) == FOOT[-1], (se(d), FOOT[-1]))
+    A = to_grid(d, 0.0101); B, _ = clean(A.copy(), se(d))
+    jv = int(round((-120.2 - big_cfg.LON0) / big_cfg.RES)); sel = sea & (dsd > 1.0)
+    near = np.zeros_like(sel); near[:, jv - 3:jv + 1] = True
+    kept = int((~np.isnan(B) & ~np.isnan(A) & near & sel).sum()); would = int((~np.isnan(clean(A.copy(), None)[0]) & ~np.isnan(A) & near & sel).sum())
+    check("a cloud ending inside CI: its cloud-adjacent cells are removed exactly as the normal filter does", kept == would and
+          int((~np.isnan(A[:, jv - 1]) & sel[:, jv - 1]).sum()) > 0 and not (~np.isnan(B[:, jv]) & sel[:, jv]).any(), (kept, would))
+    # true CI-only coverage, clear sky to its edge: nothing is stripped at the footprint edge
+    d = footprint_frame(0.0); A = to_grid(d, 0.0101); B, _ = clean(A.copy(), se(d))
+    je = int(round((FOOT[-1] - big_cfg.LON0) / big_cfg.RES)); edge = sea & (dsd > 1.0); edge[:, je + 2:] = False; edge[:, :je - 6] = False
+    lost = int((~np.isnan(A) & np.isnan(B) & edge).sum()); lost_old = int((~np.isnan(A) & np.isnan(clean(A.copy(), None)[0]) & edge).sum())
+    check("true CI-only coverage: no fake edge at the footprint (cells kept), where the plain filter would strip it", lost == 0 and lost_old > 0, (lost, lost_old))
+
 # ---- heads.py: VIIRS age apart from HTTP success ----
 import heads
 heads.NOW = dt.datetime(2026, 12, 15, 18, 0, tzinfo=dt.timezone.utc)
