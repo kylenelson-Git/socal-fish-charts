@@ -14,6 +14,8 @@ Plain Python on made-up inputs: no network, no browser (the app's unpack() is ru
     a whole grid's drift when a radar outage covered one quarter); the app says how many hours "now" is (last hour / 2 / 3 hours),
     and model_currents.py stamps nowHours with the hours it really averaged
   9 b_text.py: a root-mean-square number is never called a "typical miss" (the accuracy log's typical miss is a median)
+ 10 currents.py / forecast_currents.py / model_currents.py: a radar hour never goes back past a valid newer one already live
+    or kept (plans/radar-hour-regress.md)
 (8, wind.py's fog and thunder reach, is in tools/test_wind_waves.py.)      usage: python3 tools/test_pipeline_fixes.py"""
 import base64, datetime as dt, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -244,6 +246,125 @@ check("9 b_text: no root-mean-square number is called 'typical'", not bad, bad)
 check("9 b_text: says what the number is, in plain words", "root-mean-square" in bt)
 app = (ROOT / "web" / "app.js").read_text(encoding="utf-8") if isinstance(ROOT, Path) else open(os.path.join(ROOT, "web", "app.js"), encoding="utf-8").read()
 check("9 app: the Accuracy check line never calls the hidden-buoy root-mean-square a typical miss", not re.search(r"st\.loo\.toFixed\(2\)\}°F typical", app) and "root-mean-square miss" in app)
+
+# ---------- 10. radar hours never go back (plans/radar-hour-regress.md, Dec 16, 2026) ----------
+# Reviewer repros: Dec 15 23:35 -> Dec 16 00:41 UTC currents.json 6 km nowEnd 22Z -> 20Z and curfc.json t0h with it; Dec 16 02:48 -> 03:42
+# both grids back an hour or more (2 km 01Z -> 00Z, 6 km -> 23Z) with live_copy never asked; the model followed 6 km back.
+# currents.json (10a-10g) and curfc.json (10h-10m) are checked on their own: neither block reads the other's output.
+import forecast_currents as FC
+NOWH = pd.Timestamp.now(tz="UTC").floor("h")
+st = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
+def rframe(end, blank_last=0, cells=16):
+    """25 hourly maps on a 4x4 grid ending at `end`; the last blank_last hours present but empty (withdrawn by QC); `cells` cells
+    carry the newest hour (fewer = thinner coverage)."""
+    rows = []
+    for h in range(25):
+        t = end - pd.Timedelta(hours=24 - h); off = h >= 25 - blank_last
+        for c in range(16):
+            on = not off and (h < 24 or c < cells)
+            rows.append((t.strftime("%Y-%m-%dT%H:%M:%SZ"), 32.0 + .05 * (c // 4), -119.0 + .05 * (c % 4), .1 if on else np.nan, .0 if on else np.nan))
+    return pd.DataFrame(rows, columns=["time", "latitude", "longitude", "water_u", "water_v"])
+def live_grid(name, end):
+    return {**radar_grid(name, st(end), -.2, .2), "nowStart": st(end - pd.Timedelta(hours=2)), "nowHours": 3, "cellsNow": 9, "src": "live", "live": True}
+def run_currents(fresh, live):
+    """currents.main with fake downloads ({name: frame or None for a failed download}) and a fake live site; (currents.json, live_copy calls)."""
+    calls = []; tmp = tempfile.mkdtemp(); saved = (CU.download, CU.live_copy, CU.OUT)
+    names = {ds: name for name, ds, *_ in CU.GRIDS}
+    def dl(ds, nds, hours, la, lo):
+        f = fresh[names[ds]]
+        if f is None: raise RuntimeError(f"{ds}: down")
+        return f, "dods.ndbc.noaa.gov"
+    def lc(): calls.append(1); return {"grids": [live_grid(n, e) for n, e in live.items()]}
+    CU.download, CU.live_copy, CU.OUT = dl, lc, os.path.join(tmp, "data", "currents.json")
+    try: CU.main(); out = json.load(open(CU.OUT))
+    finally: CU.download, CU.live_copy, CU.OUT = saved; shutil.rmtree(tmp, ignore_errors=True)
+    return {g["name"]: g for g in out["grids"]}, len(calls), out
+hr = lambda k: NOWH - pd.Timedelta(hours=k)
+# 10a: the 00:41 build: 2 km the same hour as live, 6 km two hours older than live
+g, nc, out = run_currents({"2 km": rframe(hr(1)), "6 km": rframe(hr(3))}, {"2 km": hr(1), "6 km": hr(1)})
+check("10a live_copy is asked when a download succeeds (it was never asked on main)", nc == 1, nc)
+check("10a 6 km: the newer live hour stays published, with its own times", g["6 km"]["nowEnd"] == st(hr(1)) and g["6 km"].get("live") is True, g["6 km"].get("nowEnd"))
+check("10a 6 km: the fallback is flagged (reused, keptNewer, freshEnd = the older hour downloaded)",
+      g["6 km"].get("reused") is True and g["6 km"].get("keptNewer") is True and g["6 km"].get("freshEnd") == st(hr(3)), {k: g["6 km"].get(k) for k in ("reused", "keptNewer", "freshEnd")})
+check("10a 2 km: same hour as live -> the fresh grid (equal-hour repair), unflagged", g["2 km"]["nowEnd"] == st(hr(1)) and "live" not in g["2 km"] and not g["2 km"].get("reused") and not g["2 km"].get("keptNewer"), g["2 km"].get("nowEnd"))
+# 10b: the 03:42 build: both grids back
+g, nc, out = run_currents({"2 km": rframe(hr(2)), "6 km": rframe(hr(4))}, {"2 km": hr(1), "6 km": hr(2)})
+check("10b both regressed: live_copy asked once, both newer live hours kept", nc == 1 and g["2 km"]["nowEnd"] == st(hr(1)) and g["6 km"]["nowEnd"] == st(hr(2)), (nc, g["2 km"]["nowEnd"], g["6 km"]["nowEnd"]))
+check("10b both regressed: both flagged, each with its own older fresh hour", g["2 km"].get("keptNewer") and g["2 km"].get("freshEnd") == st(hr(2)) and g["6 km"].get("keptNewer") and g["6 km"].get("freshEnd") == st(hr(4)))
+check("10b both kept: the source line doesn't claim a download that wasn't published", "NDBC" not in out["source"], out["source"])
+# 10c: one grid regressing leaves the other alone, both ways
+g, nc, out = run_currents({"2 km": rframe(hr(1)), "6 km": rframe(hr(4))}, {"2 km": hr(3), "6 km": hr(2)})
+check("10c only 6 km regressed: 2 km's newer fresh grid is published, unflagged", g["2 km"]["nowEnd"] == st(hr(1)) and "live" not in g["2 km"] and not g["2 km"].get("keptNewer"))
+check("10c only 6 km regressed: 6 km kept", g["6 km"]["nowEnd"] == st(hr(2)) and g["6 km"].get("keptNewer") is True)
+g, nc, out = run_currents({"2 km": rframe(hr(4)), "6 km": rframe(hr(1))}, {"2 km": hr(2), "6 km": hr(3)})
+check("10c only 2 km regressed: 6 km's newer fresh grid is published, unflagged", g["6 km"]["nowEnd"] == st(hr(1)) and "live" not in g["6 km"] and not g["6 km"].get("keptNewer"))
+check("10c only 2 km regressed: 2 km kept", g["2 km"]["nowEnd"] == st(hr(2)) and g["2 km"].get("keptNewer") is True)
+# 10d: equal hour, better coverage: the fresh grid
+g, nc, out = run_currents({"2 km": rframe(hr(1)), "6 km": rframe(hr(2), cells=16)}, {"2 km": hr(1), "6 km": hr(2)})
+check("10d equal hour: the fresh grid's coverage repair is published", "live" not in g["6 km"] and g["6 km"]["cellsNow"] == 16 and not g["6 km"].get("reused"), (g["6 km"].get("live"), g["6 km"].get("cellsNow")))
+# 10e: withdrawal: the source reaches the live hour but QC emptied it (and the one before): the live grid is not kept
+g, nc, out = run_currents({"2 km": rframe(hr(1)), "6 km": rframe(hr(1), blank_last=2)}, {"2 km": hr(1), "6 km": hr(1)})
+check("10e withdrawn: the source sends the live hour empty -> the fresh (older) grid, not the withdrawn live one",
+      "live" not in g["6 km"] and g["6 km"]["nowEnd"] == st(hr(3)) and not g["6 km"].get("keptNewer"), (g["6 km"].get("live"), g["6 km"]["nowEnd"]))
+# 10f: expiry: a newer live grid past 12 hours old, or dated in the future, is not kept
+g, nc, out = run_currents({"2 km": rframe(hr(1)), "6 km": rframe(hr(16))}, {"2 km": hr(1), "6 km": hr(14)})
+check("10f expired: a newer live grid 14 hours old isn't kept over the fresh one", "live" not in g["6 km"] and g["6 km"]["nowEnd"] == st(hr(16)), g["6 km"].get("nowEnd"))
+g, nc, out = run_currents({"2 km": rframe(hr(1)), "6 km": rframe(hr(1))}, {"2 km": hr(1), "6 km": NOWH + pd.Timedelta(hours=3)})
+check("10f a live grid dated in the future isn't kept", "live" not in g["6 km"] and g["6 km"]["nowEnd"] == st(hr(1)), g["6 km"].get("nowEnd"))
+# a failed download still keeps the live grid as before (reused, not keptNewer)
+g, nc, out = run_currents({"2 km": rframe(hr(1)), "6 km": None}, {"2 km": hr(1), "6 km": hr(5)})
+check("10f a failed download still keeps the live grid (reused, no keptNewer)", g["6 km"].get("live") and g["6 km"].get("reused") is True and not g["6 km"].get("keptNewer"))
+# 10g: the model aligns to the 6 km hour currents.json publishes after the check (the kept hour, not the regressed one)
+check("10g model_currents has radar_hour()", hasattr(MC, "radar_hour"))
+if hasattr(MC, "radar_hour"):
+    now = NOWH.to_pydatetime() + dt.timedelta(minutes=40)
+    g, nc, out = run_currents({"2 km": rframe(hr(1)), "6 km": rframe(hr(3))}, {"2 km": hr(1), "6 km": hr(1)})
+    radar = [x for x in out["grids"] if not x.get("model")]
+    g6, rend, end = MC.radar_hour(radar, now)
+    check("10g model after the check: rend and end are the kept 6 km hour, not the regressed download", rend == hr(1).to_pydatetime() and end == rend, (rend, end))
+    q = MC.qc(radar, rend, *F(-.2, .2), *F(-.2, .2))
+    check("10g a kept-newer grid is the radar's newest picture: the model's 'now' is scored against it", q["modelNow"] == 1.0 and q["nNow"] > 30, q)
+    g, nc, out = run_currents({"2 km": rframe(hr(1)), "6 km": None}, {"2 km": hr(1), "6 km": hr(2)})
+    g6, rend, end = MC.radar_hour([x for x in out["grids"] if not x.get("model")], now)
+    check("10g a plain reused grid (download failed) still doesn't set the model's hour", rend is None and end == NOWH.to_pydatetime(), (rend, end))
+md = src("model_depth.py")
+check("10g model_depth aligns the same way (model_currents.radar_hour)", "radar_hour(" in md and 'not g.get("reused")), None)' not in md)
+
+# 10h-10m: curfc.json's kept 48-day record (forecast_currents.record) with a fake source
+LA2, LO2 = (32.40, 33.62), (-118.70, -117.05); FLAT, FLON = np.array([32.40, 33.0, 33.62]), np.array([-118.70, -117.9, -117.05]); TT = FC.KEEP_DAYS * 24 + 1
+def run_record(cache_end, src_end, now_h, src_val=60.0, empty=(), ds="ucsdHfrW6"):
+    """record() with a saved record ending at cache_end (cell values = hour % 50) and a CoastWatch copy whose newest hour is src_end
+    (its hours all src_val; hours in `empty` sent with no data). Returns (h0, U, the saved file's h0 and length, fetch calls)."""
+    tmp = tempfile.mkdtemp(); calls = []; saved = (FC.IN, FC.newest_hour, FC.fetch, list(FC.SKIP), list(FC.SERVERS))
+    h0c = cache_end - TT + 1; u = ((h0c + np.arange(TT)) % 50).astype("int8")[:, None].repeat(9, 1)
+    np.savez_compressed(os.path.join(tmp, f"hfr_{ds}.npz"), h0=h0c, lat=FLAT, lon=FLON, u=u, v=u)
+    def fk(ds_, la, lo, a, b):
+        calls.append((a, b)); hrs = np.arange(a, b + 1)
+        x = np.full((len(hrs), 3, 3), src_val, "float32"); x[np.isin(hrs, list(empty))] = np.nan
+        return hrs, FLAT, FLON, x, x.copy()
+    FC.IN, FC.newest_hour, FC.fetch = tmp, (lambda d: src_end), fk
+    FC.SKIP.append("dods.ndbc.noaa.gov"); FC.SERVERS[:] = FC.SERVERS or ["https://coastwatch.pfeg.noaa.gov/erddap"]
+    try:
+        h0, lat, lon, U, V = FC.record(ds, LA2, LO2, now_h); z = np.load(os.path.join(tmp, f"hfr_{ds}.npz")); sv = (int(z["h0"]), len(z["u"]))
+    finally:
+        FC.IN, FC.newest_hour, FC.fetch = saved[0], saved[1], saved[2]; FC.SKIP[:] = saved[3]; FC.SERVERS[:] = saved[4]; shutil.rmtree(tmp, ignore_errors=True)
+    return h0, U, sv, calls
+at = lambda h0, U, h: U[h - h0] if 0 <= h - h0 < len(U) else np.full(U.shape[1], np.nan)
+t0h = lambda h0, U: int(h0 + np.where(np.isfinite(U).any(1))[0].max())   # as forecast_currents.main stamps a grid's t0h
+h0, U, sv, calls = run_record(499270, 499268, 499271)
+check("10h the record isn't cut back: kept to 499270 when the source says 499268", h0 + len(U) - 1 == 499270, h0 + len(U) - 1)
+check("10h ...and saved that way", sv[0] + sv[1] - 1 == 499270, sv)
+check("10h the newer kept hours keep their own values", at(h0, U, 499270)[0] == 499270 % 50 and at(h0, U, 499269)[0] == 499269 % 50, (at(h0, U, 499269)[0], at(h0, U, 499270)[0]))
+check("10h curfc t0h stays at the kept hour (499270), not the source's 499268", t0h(h0, U) == 499270, t0h(h0, U))
+check("10i the source's own newest hours are read again (late fills)", at(h0, U, 499268)[0] == 60 and at(h0, U, 499264)[0] == 60, (at(h0, U, 499264)[0], at(h0, U, 499268)[0]))
+h0, U, sv, calls = run_record(499270, 499268, 499271, empty=(499267,))
+check("10j withdrawal: an hour the source now sends empty is emptied", np.isnan(at(h0, U, 499267)).all() and at(h0, U, 499270)[0] == 499270 % 50)
+h0, U, sv, calls = run_record(499270, 499270, 499271)
+check("10k equal hour: the source's copy of 499270 replaces the kept one (repair)", h0 + len(U) - 1 == 499270 and at(h0, U, 499270)[0] == 60, at(h0, U, 499270)[0])
+h0, U, sv, calls = run_record(499290, 499270, 499271)
+check("10l a kept record ending in the future (past now + 2 h) isn't kept past the source", h0 + len(U) - 1 == 499270, h0 + len(U) - 1)
+h0, U, sv, calls = run_record(499270, 499272, 499273, ds="ucsdHfrW2")
+check("10m 2 km with a fresher source: extended as before", h0 + len(U) - 1 == 499272 and at(h0, U, 499272)[0] == 60, h0 + len(U) - 1)
 
 print(f"\n{passes} passed, {len(fails)} failed")
 if fails: print("FAILED: " + "; ".join(fails)); sys.exit(1)
