@@ -49,7 +49,9 @@ LISTED = {CW: {L3S, S3A, S3B, N20, N21, CIA, CIB}, PFEG: {MUR, AQ, BUOY, L3S}, U
 PASSES_THROUGH = {(PFEG, L3S): CW}
 
 # ---------- the fake servers ----------
-NEWEST = {}            # dataset id -> its newest time on the servers
+class _Newest(dict):   # sector CI (Dec 15, 2026) posts with its DI sibling: the same newest time
+    def __missing__(self, k): return self[k.replace('SectorCI', 'SectorDI')]
+NEWEST = _Newest()     # dataset id -> its newest time on the servers
 EXTRA_ROWS = {}        # dataset id -> extra rows of its newest day (a re-post under the same time: more passes)
 MODE = {}              # host -> '503' (refuses everything), 'stall' (no byte in time), or absent (healthy)
 GONE = set()           # dataset ids (everywhere) or (host, dataset id) NOAA no longer recognizes: data and info page 404

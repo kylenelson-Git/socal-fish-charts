@@ -20,9 +20,15 @@ for sat in ("S3A", "S3B"):
     check(f"GRID asks sector CI for {sat}", g is not None and g[1] == f"noaacw{sat}OLCIchlaSectorCIDaily" and g[2] == ["cw"], g)
     if g:
         lo = g[7]
-        check(f"{sat} CI starts at the chart's west edge and ends east of the DI edge", lo[0] < fetch.S3_WEST < lo[2] and lo[0] < -120.5, lo)
+        check(f"{sat} CI starts at the chart's west edge and ends east of the DI edge", lo[0] < fetch.S3_WEST < lo[2] <= -119.96375 and lo[0] < -120.5, lo)
+        import re as _re, urllib.parse as _up
+        ends = [float(x) for u in fetch.grid_urls(*g[1:]) for x in _re.findall(r"\(([-\d.]+)\)\]$", _up.unquote(u))]
+        check(f"{sat} CI URL never asks east of CI's max (-119.96375)", ends and max(ends) <= -119.96375, ends)
         check(f"{sat} CI is optional: no MIN_TIMES gap, EXPECT set", fetch.MIN_TIMES.get(g[0]) == 1 and fetch.EXPECT.get(g[0]) == fetch.EXPECT["m_S3A"])
 check("CI is not part of the CHL_OK set", "m_S3A_CI" not in open(os.path.join(ROOT, "pipeline/fetch.py")).read().split("chl = all(")[1].split("\n")[0])
+
+import polite
+check("CI is held like DI (same dataset cadence)", all(polite.HOLD_REFRESH_MIN[f"m_{s}_CI"][1:] == polite.HOLD_REFRESH_MIN[f"m_{s}"][1:] for s in ("S3A", "S3B")))
 
 # ---- the join ----
 join = getattr(s3join, "join_ci", None)

@@ -64,11 +64,12 @@ GRID = [
      (LAT1 - 0.00125, 8, LAT0 - 0.00125), (east_of(LON0 + 0.00125, 0.02, S3_WEST), 8, LON1 + 0.00125), True, False),
     # Dec 15, 2026: sector CI, the neighbor west of DI, covers the chart's western strip (19,507 of 20,276 cells on Dec 4-5 had no
     # Sentinel-3 value). Optional: big_chl.py joins it to DI by s3join.py (DI wins on overlap). Its lattice is DI's, east end
-    # 119.93875 W (a little past DI's west edge so the two overlap).
+    # 119.97875 W: CI's own east limit is 119.96375 W (ERDDAP refuses a request past it), and this is the last point of the lattice
+    # at or west of it, still 0.057 deg east of DI's west edge so the two overlap.
     ("m_S3A_CI", "noaacwS3AOLCIchlaSectorCIDaily", ["cw"], ["chlor_a"], None, 16,
-     (LAT1 - 0.00125, 8, LAT0 - 0.00125), (round(LON0 + 0.00125, 5), 8, round(LON0 + 0.00125 + 33 * 0.02, 5)), True, False),
+     (LAT1 - 0.00125, 8, LAT0 - 0.00125), (round(LON0 + 0.00125, 5), 8, round(LON0 + 0.00125 + 31 * 0.02, 5)), True, False),
     ("m_S3B_CI", "noaacwS3BOLCIchlaSectorCIDaily", ["cw"], ["chlor_a"], None, 16,
-     (LAT1 - 0.00125, 8, LAT0 - 0.00125), (round(LON0 + 0.00125, 5), 8, round(LON0 + 0.00125 + 33 * 0.02, 5)), True, False),
+     (LAT1 - 0.00125, 8, LAT0 - 0.00125), (round(LON0 + 0.00125, 5), 8, round(LON0 + 0.00125 + 31 * 0.02, 5)), True, False),
     ("olci_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw"], ["chlor_a"], None, 16,
      (33.55875, 4, 32.99875), (-118.15125, 4, -117.25125), True, False),
     ("olci_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw"], ["chlor_a"], None, 16,

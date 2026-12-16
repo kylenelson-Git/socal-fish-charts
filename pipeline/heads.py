@@ -39,7 +39,9 @@ def obs(s):   # fetch_report's "last", "2026-12-06T12:00:00Z"
     try: return dt.datetime.strptime(s[:16], "%Y-%m-%dT%H:%M").replace(tzinfo=dt.timezone.utc)
     except (TypeError, ValueError): return None
 
-VIIRS_OLD_H = 120   # a VIIRS/Aqua file whose newest day is older than this is stale even when the download answered 200 (Dec 15, 2026)
+# Hours: a VIIRS/Aqua file whose newest observation is older than this is stale even when the download answered 200 (Dec 15, 2026).
+# Their maps normally run 1.5 to 2.5 days behind; NOAA's VIIRS stalled on Dec 2 and still downloaded fine.
+VIIRS_OLD_H = 120
 def feed_entry(f, status, report):
     """One feed's line in status.json. For the afternoon satellites the data's age is judged apart from the HTTP success."""
     r = report.get(f, {})
