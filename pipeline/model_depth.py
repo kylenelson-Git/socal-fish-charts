@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from currents import pack, OUT  # noqa: E402
-from model_currents import BASE, LAT0, LON0, DLAT, DLON, NY, NX, H, get, latest_run  # noqa: E402
+from model_currents import BASE, LAT0, LON0, DLAT, DLON, NY, NX, H, get, latest_run, radar_hour  # noqa: E402
 
 DEPTHS = [(50, 15.0), (100, 30.0), (200, 60.0)]   # feet shown, model depth used (m): 15 m = 49 ft, 30 m = 98 ft, 60 m = 197 ft
 LEVELS = [0.0, 1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0]   # the file's first 17 depths (m)
@@ -78,9 +78,7 @@ def main():
     now = dt.datetime.now(dt.timezone.utc)
     try:
         run, run_t = latest_run(now)
-        g6 = next((g for g in grids if g["name"] == "6 km" and not g.get("reused")), None)
-        rend = dt.datetime.fromisoformat(g6["nowEnd"].replace("Z", "+00:00")) if g6 else None
-        end = rend if rend and (now - rend).total_seconds() <= 6 * 3600 else now.replace(minute=0, second=0, microsecond=0)
+        end = radar_hour([g for g in grids if not g.get("model")], now)[2]   # (the 6 km hour after currents.py's check)
         e3 = end.replace(hour=end.hour - end.hour % 3)   # the 3-hourly field at or just before that hour
         now_file = rfname(run, run_t, e3) or rfname(run, run_t, e3 + 3 * H)
         day_files = [f for f in (rfname(run, run_t, e3 - k * 3 * H) for k in range(8)) if f]

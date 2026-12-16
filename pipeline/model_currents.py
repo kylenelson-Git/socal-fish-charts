@@ -139,7 +139,7 @@ def qc(radar, rend, su, sv, du, dv):
     same hours (su, sv; None when the model doesn't have them); otherwise it's left blank (None), and a blank "now" can't swap the
     model's now for its 24-hour mean."""
     stamp = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
-    fresh = [g for g in radar if not g.get("reused")]
+    fresh = [g for g in radar if current(g)]
     at = [g for g in fresh if rend is not None and g.get("nowEnd") == stamp(rend)]
     if su is None or not at: (agN, nN), (inN, inC), (agDN, nDN) = (None, 0), (None, 0), (None, 0)
     else: (agN, nN), (inN, inC), (agDN, nDN) = score(at, su, sv, "now"), score(at, su, sv, "now", west=180), score(at, du, dv, "now")
@@ -150,6 +150,22 @@ def qc(radar, rend, su, sv, du, dv):
     day_now = bool(agN is not None and agDN is not None and nDN >= 30 and agDN >= agN + .1)
     return {"agreeNow": agDN if day_now else agN, "nNow": nDN if day_now else nN, "agreeDay": agD, "nDay": nD, "agreeAll": inN, "nAll": inC,
             "modelNow": agN, "dayVsNow": agDN, "dayNow": day_now}
+
+
+def current(g):
+    """A radar grid that is the radar's newest picture: downloaded this run, or kept from the live site because this run's download
+    was older ("keptNewer", currents.keep_newer). A grid kept only because its download failed ("reused") is a stale picture."""
+    return not g.get("reused") or bool(g.get("keptNewer"))
+
+
+def radar_hour(radar, now):
+    """(g6, rend, end): the 6 km grid currents.json publishes after its per-grid hour check, its newest hour, and the hour the model's
+    "now" ends at (rend when within 6 hours, else the current hour). Dec 16, 2026: read after currents.py has kept a newer live grid
+    over an older download, so the model follows the kept hour, never a regressed one (plans/radar-hour-regress.md)."""
+    g6 = next((g for g in radar if g.get("name") == "6 km" and current(g)), None)
+    rend = dt.datetime.fromisoformat(g6["nowEnd"].replace("Z", "+00:00")) if g6 else None   # the radar's newest hour
+    end = rend if rend and (now - rend).total_seconds() <= 6 * 3600 else now.replace(minute=0, second=0, microsecond=0)
+    return g6, rend, end
 
 
 def now_hours(g6, rend, end):
@@ -166,9 +182,7 @@ def main():
     now = dt.datetime.now(dt.timezone.utc)
     try:
         run, run_t = latest_run(now)
-        g6 = next((g for g in radar if g["name"] == "6 km" and not g.get("reused")), None)
-        rend = dt.datetime.fromisoformat(g6["nowEnd"].replace("Z", "+00:00")) if g6 else None   # the radar's newest hour
-        end = rend if rend and (now - rend).total_seconds() <= 6 * 3600 else now.replace(minute=0, second=0, microsecond=0)
+        g6, rend, end = radar_hour(radar, now)
         nh = now_hours(g6, rend, rend)   # (the radar's own window, for the check)
         now_files = [fname(run, run_t, end - k * H) for k in range(now_hours(g6, rend, end))]
         day_files = [fname(run, run_t, end - k * 3 * H) for k in range(9)]

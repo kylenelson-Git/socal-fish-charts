@@ -322,7 +322,7 @@ if hasattr(MC, "radar_hour"):
     radar = [x for x in out["grids"] if not x.get("model")]
     g6, rend, end = MC.radar_hour(radar, now)
     check("10g model after the check: rend and end are the kept 6 km hour, not the regressed download", rend == hr(1).to_pydatetime() and end == rend, (rend, end))
-    q = MC.qc(radar, rend, *F(-.2, .2), *F(-.2, .2))
+    q = MC.qc([x for x in radar if x["name"] == "6 km"], rend, *F(-.2, .2), *F(-.2, .2))   # (the kept 6 km grid alone: the fresh 2 km test grid runs another way)
     check("10g a kept-newer grid is the radar's newest picture: the model's 'now' is scored against it", q["modelNow"] == 1.0 and q["nNow"] > 30, q)
     g, nc, out = run_currents({"2 km": rframe(hr(1)), "6 km": None}, {"2 km": hr(1), "6 km": hr(2)})
     g6, rend, end = MC.radar_hour([x for x in out["grids"] if not x.get("model")], now)

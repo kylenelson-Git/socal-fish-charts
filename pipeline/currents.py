@@ -12,6 +12,8 @@ THREDDS server. CoastWatch sometimes blocks GitHub's machines (HTTP 403) or stal
 NDBC's copy, so each run asks every source for its newest hour and downloads from the freshest one that answers. A source
 that refuses or times out once is skipped for the rest of the run instead of being retried. If a grid can't be had from
 any source, that grid alone is kept from the copy on the live site (marked "reused"), so the app keeps its last good currents.
+A grid downloaded fine but older than the live one (a source behind the one used last run) isn't published either: the live
+grid stays, with its own times, marked "reused", "keptNewer" and "freshEnd" (keep_newer; plans/radar-hour-regress.md).
 """
 import base64, datetime as dt, io, json, os, re, sys, urllib.parse, urllib.request, warnings
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
@@ -205,19 +207,44 @@ def live_copy():
         return {}
 
 
+KEEP_MAX_AGE_H = 12   # a newer live grid older than this has expired (check.py's limit for a fresh grid)
+
+
+def keep_newer(g, d, old, now):
+    """Dec 16, 2026 (plans/radar-hour-regress.md): True when the live grid `old` should stay published instead of the fresh grid g
+    built from rows d, because g is older. Not when the hours are equal (a coverage repair comes through), when the source's rows
+    reach old's newest hour (QC has withdrawn it: the fresh grid stands), or when old has expired (over 12 hours old, or dated ahead)."""
+    if not old or old.get("model") or not old.get("nowEnd"): return False
+    try: lend = pd.Timestamp(old["nowEnd"]); fend = pd.Timestamp(g["nowEnd"])
+    except Exception: return False  # noqa: BLE001
+    if lend <= fend: return False
+    if pd.to_datetime(pd.Series(d.time), utc=True).max() >= lend: return False   # the source has that hour and it's empty now: withdrawn
+    return pd.Timedelta(0) <= now - lend <= pd.Timedelta(hours=KEEP_MAX_AGE_H)
+
+
 def main():
     local = sys.argv[sys.argv.index("--local") + 1] if "--local" in sys.argv else None
     grids, used, live = [], set(), None
+    now = pd.Timestamp.now(tz="UTC")
     for name, ds, nds, hours, la, lo in GRIDS:
         try:
             if local: d, host = pd.read_csv(os.path.join(local, "W2.csv" if ds.endswith("W2") else "W6.csv"), skiprows=[1]), "local"
             else: d, host = download(ds, nds, hours, la, lo)
-            g = grid(name, d); g["src"] = host; grids.append(g); used.add(host)
+            g = grid(name, d); g["src"] = host
+            if not local:   # never an older hour than the valid one already live, grid by grid
+                live = live if live is not None else live_copy()
+                old = next((x for x in live.get("grids", []) if x.get("name") == name), None)
+                if keep_newer(g, d, old, now):
+                    old = {**old, "reused": True, "keptNewer": True, "freshEnd": g["nowEnd"]}; grids.append(old)
+                    print(f"currents: {name} from {host} ends {g['nowEnd']}, older than the live grid's {old['nowEnd']}: kept the live grid")
+                    continue
+            grids.append(g); used.add(host)
         except Exception as e:  # noqa: BLE001 - keep just this grid from the live site
             if local: raise
             live = live if live is not None else live_copy()
             old = next((g for g in live.get("grids", []) if g.get("name") == name), None)
             if not old: raise SystemExit(f"currents: {e}; no live {name} grid to keep either")
+            old = {k: v for k, v in old.items() if k not in ("keptNewer", "freshEnd")}   # (a plain reuse, even of a grid kept newer last run)
             old["reused"] = True; grids.append(old)
             print(f"currents: {e}; kept the live {name} grid (newest hour {old.get('nowEnd')})")
     src = " and ".join(sorted({LABEL.get(h, h) for h in used})) or "the last good copy"
