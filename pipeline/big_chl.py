@@ -186,7 +186,11 @@ for d_ in alld:
     src = np.where(np.isnan(M_), -1, 1)
     if O_ is not None: src[~np.isnan(O_)] = 0
     used = sorted(set(p["sat"] for p in passes if p["date"] == d_ and p["cov"] > 0 and (p["sat"] in ("S3A", "S3B") or p["sat"] in offs)))
-    day[d_] = {"A": M_, "src": src, "sats": used, "cov": float((~np.isnan(M_) & sea).sum() / NSEA),
+    # R: each sensor's own calibrated values (Sentinel-3 where it saw, the matched fill elsewhere), before join_s3_edge's
+    # shift and feather toward Sentinel-3's level; same cells as A. Break detection reads R, the map shows A (plans/chl-fronts.md)
+    V_ = vday(d_, offs) if offs else None
+    R_ = M_ if O_ is None or V_ is None else np.where(np.isnan(O_), V_, O_)
+    day[d_] = {"A": M_, "R": R_, "src": src, "sats": used, "cov": float((~np.isnan(M_) & sea).sum() / NSEA),
                "covO": 0.0 if O_ is None else float((~np.isnan(O_) & sea).sum() / NSEA)}
 keep = [k for k in sorted(day) if day[k]["cov"] >= 0.10][-7:]
 print("days kept:", [(k, round(day[k]["cov"] * 100), round(day[k]["covO"] * 100)) for k in keep])
@@ -197,18 +201,21 @@ def cgrad(A):
     S_ = nsmooth(A, 1.0); fullm = uniform_filter((~np.isnan(A)).astype(float), 3) > 0.999
     gy, gx = np.gradient(np.where(np.isnan(S_), 0, S_), RES * KY / 1.852, RES * KX / 1.852); return np.where(fullm & OFF, np.hypot(gx, gy), np.nan)
 comp = np.full((NY, NX), np.nan); age = np.full((NY, NX), -1); csrc = np.full((NY, NX), -1)
+raw_comp = np.full((NY, NX), np.nan)   # the composite's cells in each sensor's own calibrated values (day[k]["R"]), for breaks only
 for n, k in enumerate(keep):
     A = nsmooth(day[k]["A"], 0.7); m = ~np.isnan(A); comp[m] = A[m]; age[m] = n; csrc[m] = day[k]["src"][m]
+    raw_comp[m] = day[k]["R"][m]
 comp[~sea] = np.nan; age[~sea] = -1; csrc[~sea] = -1
-def seams(key):
-    """cells next to a cell from another look (another day, or Sentinel-3 beside VIIRS): a step there is a seam, not a front"""
-    out_ = np.zeros((NY, NX), bool)
-    for di in (-1, 0, 1):
-        for dj in (-1, 0, 1):
-            sh = np.full((NY, NX), -1); sh[max(0, di):NY + min(0, di), max(0, dj):NX + min(0, dj)] = key[max(0, -di):NY - max(0, di), max(0, -dj):NX - max(0, dj)]
-            out_ |= (sh >= 0) & (key >= 0) & (sh != key)
-    return out_
-seam = seams(np.where(age >= 0, age * 2 + np.maximum(csrc, 0), -1))
+def front_gradient(raw, look):
+    """break strength inside one look (one day, and Sentinel-3 or the afternoon fill): each look is kept apart through both
+    smoothing passes, and cgrad also needs the surrounding 3x3 cells in that look, so a join between looks (another day, or
+    Sentinel-3 beside the fill) is never read as a front"""
+    out = np.full(raw.shape, np.nan)
+    for key in np.unique(look[look >= 0]):
+        mask = look == key
+        grad = cgrad(nsmooth(np.where(mask, raw, np.nan), 0.7))
+        out[mask] = grad[mask]
+    return out
 maps = [nsmooth(day[k]["A"], 0.7) for k in keep] + [comp]
 shares = {keep[n]: round(100 * float((age == n).sum() / max(1, (age >= 0).sum()))) for n in range(len(keep))}
 main = max(shares, key=shares.get); newest = keep[-1]
@@ -250,8 +257,8 @@ def contour(field, level, km):
         if len(s) < 4: continue
         if np.hypot(np.diff(s[:, 0]) * KX, np.diff(s[:, 1]) * KY).sum() >= km: out.append([[round(float(x), 4), round(float(y), 4)] for x, y in s])
     plt.close(fig); return out
-G = [cgrad(M) for M in maps]; G[-1] = np.where(seam, np.nan, G[-1])
-for n, k in enumerate(keep): G[n] = np.where(seams(day[k]["src"]), np.nan, G[n])
+G = [front_gradient(day[k]["R"], day[k]["src"]) for k in keep]
+G.append(front_gradient(raw_comp, np.where(age >= 0, age * 2 + np.maximum(csrc, 0), -1)))
 cbrk = [contour(np.nan_to_num(g), CT, 2.5) for g in G]
 cb = np.nan_to_num(G[-1]) >= CT
 best = np.load("b_bestF.npy"); bm = np.where(sea, best, np.nan)
@@ -314,5 +321,5 @@ out = {"cdays": keep + ["comp"], "clabs": labs, "cshort": short, "cticks": ticks
        "cest": [day[k]["est"] for k in keep]}   # per day: the satellites on their usual match it is mostly built from, or None   # afternoon looks are in the map, and whose (for the app's note)
 np.save("b_chl_comp.npy", comp)
 import pickle; pickle.dump(out, open("b_chl.pkl", "wb"))
-print(json.dumps({"viirs_used": use_viirs, "afternoon_in_map": bool(PM), "afternoon_sats": PMS, "shares": shares, "core": int(core.sum()), "edge": int(edge.sum()), "cbrk_lines": [len(c) for c in cbrk], "crange_mg": [round(10 ** x, 3) for x in crange],
+print(json.dumps({"viirs_used": use_viirs, "afternoon_in_map": bool(PM), "afternoon_sats": PMS, "shares": shares, "core": int(core.sum()), "edge": int(edge.sum()), "cbrk_lines": [len(c) for c in cbrk], "cbrk_cells": [int((np.nan_to_num(g) >= CT).sum()) for g in G], "crange_mg": [round(10 ** x, 3) for x in crange],
                   "blue_pct": round(100 * blue.sum() / max(1, clear.sum())), "box": box}, indent=1)); print(cstats); print(clede)
