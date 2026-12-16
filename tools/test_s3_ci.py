@@ -152,6 +152,64 @@ if callable(se):
     lost = int((~np.isnan(A) & np.isnan(B) & edge).sum()); lost_old = int((~np.isnan(A) & np.isnan(clean(A.copy(), None)[0]) & edge).sum())
     check("true CI-only coverage: no fake edge at the footprint (cells kept), where the plain filter would strip it", lost == 0 and lost_old > 0, (lost, lost_old))
 
+# ---- review, Dec 15: a CI file that can't even be read (bad bytes, an oversized field) is a failed check on every path ----
+import subprocess as _sp
+def raw(name, body):
+    p = os.path.join(TMPD, name)
+    with open(p, "wb") as f: f.write(body)
+    return p
+HDR = (CSV_HDR).encode()
+BADBYTES = HDR + b"2026-12-04T18:00:00Z,0.0,33.0,-120.5,0.2\xff\n"
+HUGE = HDR + b"2026-12-04T18:00:00Z,0.0,33.0,-120.5," + b"1" * 131073 + b"\n"
+GOODB = HDR + b"2026-12-04T18:00:00Z,0.0,33.0,-120.5,0.31\n"
+for nm in ("m_S3A_CI", "m_S3B_CI"):
+    for label_, body in (("a stray 0xff byte", BADBYTES), ("a 131073-byte field", HUGE)):
+        try: r = fetch.check(nm, raw("x.csv", body))
+        except Exception as e: r = (type(e).__name__,)
+        check(f"fetch.check({nm}): {label_} is a failed check, no exception", r[0] is False, r)
+    check(f"fetch.check({nm}): a good file still passes", fetch.check(nm, raw("g.csv", GOODB))[0] is True)
+BOX = [fetch.LON0, fetch.LAT0, fetch.LON1, fetch.LAT1]
+def sandbox():
+    w = tempfile.mkdtemp(); os.makedirs(os.path.join(w, "in")); return w
+def in_dir(w, fn):
+    here = os.getcwd(); os.chdir(w)
+    try: return fn()
+    except Exception as e: return ("raised", type(e).__name__, str(e)[:80])
+    finally: os.chdir(here)
+for label_, body in (("0xff byte", BADBYTES), ("oversized field", HUGE)):
+    # the download answers 200 with the bad file
+    w = sandbox(); real_run = fetch.subprocess.run
+    def fake(args, **kw):
+        open(args[args.index("-o") + 1], "wb").write(body); return _sp.CompletedProcess(args, 0, "", "")
+    fetch.subprocess.run = fake
+    try:
+        rep = {}; r = in_dir(w, lambda: fetch.get("m_S3A_CI", ["https://coastwatch.noaa.gov/erddap/griddap/x.csv?a"], rep))
+    finally: fetch.subprocess.run = real_run
+    check(f"HTTP 200, {label_}: the CI download fails its check, nothing raised", r is False and rep["m_S3A_CI"]["ok"] is False, (r, rep))
+    # settle: the last good copy (fallback cache) is the bad file: not used, nothing raised; a good copy is used
+    for nm, lastbody, want in (("m_S3A_CI", body, False), ("m_S3B_CI", GOODB, True)):
+        w = sandbox(); open(os.path.join(w, "in", f"{nm}.last"), "wb").write(lastbody)
+        st = {nm: {"good": fetch.iso(), "box": BOX}}; rep = {nm: {"ok": False}}
+        r = in_dir(w, lambda: fetch.settle(nm, rep, st))
+        check(f"fallback cache, {label_} ({nm} last copy {'good' if want else 'bad'}): {'used' if want else 'refused'}, nothing raised", r is want, r)
+    # hold: the held copy is bad: not held (downloaded as usual)
+    w = sandbox(); open(os.path.join(w, "in", "m_S3A_CI.last"), "wb").write(body)
+    st = {"m_S3A_CI": {"good": fetch.iso(), "box": BOX}}; os.environ["SFC_POLITE_HOLDS"] = "1"
+    try: r = in_dir(w, lambda: fetch.hold("m_S3A_CI", {"noaacwS3AOLCIchlaSectorCIDaily": 0}, st, {}))
+    finally: os.environ.pop("SFC_POLITE_HOLDS", None)
+    check(f"held cache, {label_}: not held, nothing raised", r is False, r)
+# the sibling feed and DI are untouched by a bad CI file in the same build
+w = sandbox(); real_run = fetch.subprocess.run
+def fake2(args, **kw):
+    open(args[args.index("-o") + 1], "wb").write(GOODB if "S3B" in args[-1] else BADBYTES); return _sp.CompletedProcess(args, 0, "", "")
+fetch.subprocess.run = fake2
+try:
+    rep = {}
+    a = in_dir(w, lambda: fetch.get("m_S3A_CI", ["https://coastwatch.noaa.gov/erddap/griddap/noaacwS3AOLCIchlaSectorCIDaily.csv?a"], rep))
+    b = in_dir(w, lambda: fetch.get("m_S3B_CI", ["https://coastwatch.noaa.gov/erddap/griddap/noaacwS3BOLCIchlaSectorCIDaily.csv?a"], rep))
+finally: fetch.subprocess.run = real_run
+check("a bad S3A CI file fails alone: the S3B CI download is kept", a is False and b is True, (a, b, rep))
+
 # ---- heads.py: VIIRS age apart from HTTP success ----
 import heads
 heads.NOW = dt.datetime(2026, 12, 15, 18, 0, tzinfo=dt.timezone.utc)
