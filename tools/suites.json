@@ -67,7 +67,11 @@
     "test_icons.py",
     "test_v036.py",
     "test_settings_page.py",
-    "test_groups_page.py"
+    "test_groups_page.py",
+    "test_exports.py",
+    "test_plan_properties.py",
+    "test_home_aging.py",
+    "test_live_review.py"
   ],
   "server": [
    "test_crew_server.mjs"
@@ -141,7 +145,8 @@
   "test_blend_fallback.py": "none",
   "test_user_agent.py": "none",
   "test_wcofs_cache.py": "none",
-  "test_accuracy_scoring.py": "none"
+  "test_accuracy_scoring.py": "none",
+  "test_exports.py": "none"
  },
  "timeouts": {"test_blend_fallback.py": 600, "test_chl_fallback.py": 900}
 }

@@ -480,7 +480,9 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 #tbNote { margin: 6px 2px 0; font-size: 12px; line-height: 1.35; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 #tbNote.open { white-space: normal; }   /* one line until tapped, so the bar stays short */
 #tbNote.upw { color: var(--ink); font-weight: 600; }   /* a strong upwelling outlook leads the line; tapping opens Today */
-#tbNote.warn { white-space: normal; background: #fff4d6; color: #4a3000; border: 1px solid #f2c94c; border-radius: 9px; padding: 5px 8px; font-weight: 600; }   /* a heads-up is shown in full */
+#tbNote.warn { background: #fff4d6; color: #4a3000; border: 1px solid #f2c94c; border-radius: 9px; padding: 5px 8px; font-weight: 600; }   /* a heads-up: one line like the rest (Dec 15 review: in full it took most of a 320 px map), in full once tapped */
+#tbNote.warn.open { white-space: normal; }
+@media (max-width: 359px) { #ovPick .ic { display: none; } #dayBar .seg button { padding: 0 5px; font-size: 12px; letter-spacing: -.2px; } }   /* 320 px (room to spare on wider-lettered fonts, e.g. Linux's): "Temperature" and "Water color" fit their buttons instead of running into each other */
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) #tbNote.warn { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } } :where(html.night) #tbNote.warn { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; }
 /* a view's options: a small label, then a strip of buttons that scrolls sideways (the fade at the right says there's more) */
 .optline { display: flex; align-items: center; gap: 7px; } .optline + .optline, .tbrow + .optline, .optline + .tbrow { margin-top: 6px; }
