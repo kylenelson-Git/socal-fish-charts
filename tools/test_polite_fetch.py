@@ -44,11 +44,14 @@ L3S, MUR, S3A, S3B, N20, N21, AQ, BUOY = ('noaacwLEOACSPOSSTL3SnrtCDaily', 'jplM
 # through to coastwatch.noaa.gov and answers with whatever that server answers: its data, its stall, its refusal, or its 404 web
 # page (production, GitHub runs 49086675026 and 49094524587 on Dec 13: main asking pfeg for it got coastwatch.noaa.gov's 404
 # page). For coastwatch.noaa.gov's other datasets pfeg answers "unknown datasetID".
-LISTED = {CW: {L3S, S3A, S3B, N20, N21}, PFEG: {MUR, AQ, BUOY, L3S}, UPWELL: {MUR, AQ, BUOY}}
+CIA, CIB = 'noaacwS3AOLCIchlaSectorCIDaily', 'noaacwS3BOLCIchlaSectorCIDaily'   # Dec 15, 2026: sector CI (answered like DI's data in fake_run)
+LISTED = {CW: {L3S, S3A, S3B, N20, N21, CIA, CIB}, PFEG: {MUR, AQ, BUOY, L3S}, UPWELL: {MUR, AQ, BUOY}}
 PASSES_THROUGH = {(PFEG, L3S): CW}
 
 # ---------- the fake servers ----------
-NEWEST = {}            # dataset id -> its newest time on the servers
+class _Newest(dict):   # sector CI (Dec 15, 2026) posts with its DI sibling: the same newest time
+    def __missing__(self, k): return self[k.replace('SectorCI', 'SectorDI')]
+NEWEST = _Newest()     # dataset id -> its newest time on the servers
 EXTRA_ROWS = {}        # dataset id -> extra rows of its newest day (a re-post under the same time: more passes)
 MODE = {}              # host -> '503' (refuses everything), 'stall' (no byte in time), or absent (healthy)
 GONE = set()           # dataset ids (everywhere) or (host, dataset id) NOAA no longer recognizes: data and info page 404
@@ -77,9 +80,14 @@ def csv_for(ds, last):
 ds_of = lambda url: re.split(r'/(?:griddap|tabledap|info)/', url)[-1].split('.')[0].split('/')[0]
 done = lambda args, rc, out='', err='': subprocess.CompletedProcess(args, rc, out, err)
 REAL_RUN = subprocess.run
+CI_N = Counter()   # requests for sector CI this build (polite counts them; they are left out of CALLS)
 def fake_run(args, **kw):
     if not (isinstance(args, list) and args and args[0] == 'curl'): return REAL_RUN(args, **kw)
     url = args[-1]; host = urllib.parse.urlsplit(url).hostname; ds = ds_of(url); info = '-w' in args
+    if 'SectorCI' in url:   # sector CI (Dec 15, 2026) is new in this branch, not in main: answered like DI's data, not part of the comparison with main's requests
+        CI_N[host] += 1
+        if '-w' in args: return done(args, 0, '200')
+        open(args[args.index('-o') + 1], 'w').write(csv_for(S3A, NEWEST[S3A])); return done(args, 0)
     CALLS.append((SIDE[0], host, url, args))
     if not info and (host, ds) in PASSES_THROUGH:   # pfeg's ACSPO: coastwatch.noaa.gov's answer, whatever it is
         if MODE.get(host): pass
@@ -128,7 +136,7 @@ class Side:
         m = self.mod; m.DEAD_FILE = os.path.join(self.work, 'dead.txt'); polite.LOG = os.path.join(self.work, 'req.log')
         for f in (m.DEAD_FILE, polite.LOG):
             if os.path.exists(f): os.remove(f)
-        m.NOW = at; m._known.clear(); SIDE[0] = self.name; n0 = len(CALLS); out = io.StringIO(); code = None; cwd = os.getcwd()
+        m.NOW = at; m._known.clear(); SIDE[0] = self.name; n0 = len(CALLS); CI_N.clear(); out = io.StringIO(); code = None; cwd = os.getcwd()
         if self.holds: os.environ['SFC_POLITE_HOLDS'] = '1'
         os.chdir(self.work)
         try:
@@ -214,7 +222,7 @@ for at in DAY:
     bad_o += [u for u in set(info_urls(cb)) - set(info_urls(cm)) if ds_of(u) not in EVER_GONE]
     if bad_m or bad_o: req_bad.append((at.strftime('%H:%M'), bad_m[:2], bad_o[:2]))
     ua_bad += [u for _, _, u, a in cb if a[0] == 'curl' and a[a.index('-A') + 1] != polite.UA]
-    if polite.summary()[1] != Counter({h: c for h, c in pb.items() if h != 'www.ndbc.noaa.gov'}): count_bad.append((at.strftime('%H:%M'), dict(polite.summary()[1]), dict(pb)))
+    if polite.summary()[1] != Counter({h: c for h, c in (pb + CI_N).items() if h != 'www.ndbc.noaa.gov'}): count_bad.append((at.strftime('%H:%M'), dict(polite.summary()[1]), dict(pb)))
     if 'NOAA requests this build: ' not in logb: count_bad.append((at.strftime('%H:%M'), 'no build line'))
     rows.append((at, pm, pb))
     if not MODE and not GONE and not INFO_SLOW: quiet.append((at.strftime('%H:%M'), data_urls(cm) == data_urls(cb)))
@@ -232,7 +240,7 @@ tot_m = sum((r[1] for r in rows), Counter()); tot_b = sum((r[2] for r in rows), 
 print('     the day, main:', dict(sorted(tot_m.items())), '\n     the day, this branch:', dict(sorted(tot_b.items())))
 check('1f. every build with all servers healthy asks exactly main\'s addresses, in main\'s order', quiet and all(q for _, q in quiet), quiet)
 check('1g. the in/ folder holds the same files on both sides (no state of this branch\'s own)',
-      sorted(os.listdir(os.path.join(main_side.work, 'in'))) == sorted(os.listdir(os.path.join(ours.work, 'in'))),
+      sorted(os.listdir(os.path.join(main_side.work, 'in'))) == sorted(f for f in os.listdir(os.path.join(ours.work, 'in')) if '_CI.' not in f and '_CI' not in f.split('.')[0][-3:]),
       (sorted(os.listdir(os.path.join(main_side.work, 'in'))), sorted(os.listdir(os.path.join(ours.work, 'in')))))
 check('1h. no listing ("anything new?") request is made with the default settings', not any(a == ['look'] for _, _, _, a in CALLS))
 check('1i. the NDBC fallback ran on both sides in the buoy outage, this branch with a limit', any(u == 'ndbc.table' and s == 'branch' and a[0] != 'None' for s, _, u, a in CALLS)
@@ -287,6 +295,7 @@ ASK |= {(ERD[k], ds, 'baja.py') for ds, srv in re.findall(r'\("[^"]+", "(\w+)", 
 # Known gaps in the 08:12Z listing, each with what happened in the real build 12 minutes later (08:24Z). Checked to still be gaps.
 KNOWN_UNLISTED = {(CW, ds): 'gone at 08:24Z: 404, info page 404; the last good copy stands (72 h), one info page a build after'
                   for ds in (L3S, S3A, S3B)}
+KNOWN_UNLISTED.update({(CW, ds): 'sector CI, added Dec 15, 2026; not in the Dec 13 recording' for ds in (CIA, CIB)})
 KNOWN_UNLISTED.update({(CW, ds): 'not listed at 08:12Z, yet answered 200 at 08:24Z' for ds in (N20, N21)})
 KNOWN_UNLISTED[(PFEG, 'ucsdHfrW2')] = 'not listed at 08:12Z, yet served at 08:30Z; upwell lists it as the spare'
 bad = sorted((h, ds, who) for h, ds, who in ASK if ds not in REAL_LISTED[h] and (h, ds) not in KNOWN_UNLISTED)

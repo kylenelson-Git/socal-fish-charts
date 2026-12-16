@@ -55,7 +55,7 @@ def write_aq(path, passes):   # Aqua MODIS from erdMWchla1day: "chlorophyll", 0-
 AQ_A, AQ_B = -0.3, 0.7   # Sentinel-3 = AQ_A + AQ_B * Aqua (log10): Aqua reads relatively higher the greener the water
 def build(work, viirs_noise, aq_noise=None):
     rng = np.random.default_rng(7)
-    for f in ("big_chl.py", "big_cfg.py", "b_sea.npy", "b_ds.npy"): shutil.copy(PIPE / f, work / f)
+    for f in ("big_chl.py", "big_cfg.py", "s3join.py", "b_sea.npy", "b_ds.npy"): shutil.copy(PIPE / f, work / f)
     np.save(work / "b_bestF.npy", np.where(sea, 62.0 + 0.5 * np.sin(LO * 3), np.nan))
     (work / "in").mkdir()
     olci = [(f"{d}T18:00:00Z", rows(k, OLCI_CLEAR[k], 0.02, 0.0, 0.0, rng)) for k, d in enumerate(DAYS)]

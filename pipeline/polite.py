@@ -107,6 +107,8 @@ HOLD_REFRESH_MIN = {
     "m_mur":    ("jplMURSST41",                     PFEG, 720),
     "m_S3A":    ("noaacwS3AOLCIchlaSectorDIDaily",  CW,   360),
     "m_S3B":    ("noaacwS3BOLCIchlaSectorDIDaily",  CW,   360),
+    "m_S3A_CI": ("noaacwS3AOLCIchlaSectorCIDaily",  CW,   360),
+    "m_S3B_CI": ("noaacwS3BOLCIchlaSectorCIDaily",  CW,   360),
     "olci_S3A": ("noaacwS3AOLCIchlaSectorDIDaily",  CW,   360),
     "olci_S3B": ("noaacwS3BOLCIchlaSectorDIDaily",  CW,   360),
     "v_N20":    ("noaacwN20VIIRSchlaSectorUSDaily", CW,   360),

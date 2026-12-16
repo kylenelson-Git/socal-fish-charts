@@ -39,6 +39,18 @@ def obs(s):   # fetch_report's "last", "2026-12-06T12:00:00Z"
     try: return dt.datetime.strptime(s[:16], "%Y-%m-%dT%H:%M").replace(tzinfo=dt.timezone.utc)
     except (TypeError, ValueError): return None
 
+# Hours: a VIIRS/Aqua file whose newest observation is older than this is stale even when the download answered 200 (Dec 15, 2026).
+# Their maps normally run 1.5 to 2.5 days behind; NOAA's VIIRS stalled on Dec 2 and still downloaded fine.
+VIIRS_OLD_H = 120
+def feed_entry(f, status, report):
+    """One feed's line in status.json. For the afternoon satellites the data's age is judged apart from the HTTP success."""
+    r = report.get(f, {})
+    e = {k: v for k, v in status.get(f, {}).items() if k in ("good", "tried", "fails", "unknownSince", "error")}
+    old = f in VIIRS and (lambda t: t is not None and hours(t) > VIIRS_OLD_H)(obs(r.get("last")))
+    if r.get("stale") or old: e["stale"] = True
+    if r.get("last"): e["last"] = r["last"]
+    return e
+
 def lines(report, status, failed):
     """The sentences, most important first, and the time of the oldest last-good copy in use (or None)."""
     out, oldest = [], None
@@ -101,7 +113,7 @@ def main():
     app["heads"] = heads
     if not failed: app["asof"] = (oldest or NOW).strftime("%Y-%m-%dT%H:%MZ")
     json.dump(app, open(path, "w"), separators=(",", ":"))
-    feeds = {f: {k: v for k, v in status.get(f, {}).items() if k in ("good", "tried", "fails", "unknownSince", "error")} | ({"stale": True} if report.get(f, {}).get("stale") else {}) | ({"last": report[f]["last"]} if report.get(f, {}).get("last") else {})
+    feeds = {f: feed_entry(f, status, report)
              for f in ("m_l3s", "m_mur", "m_buoy") + CHL + VIIRS}
     wst = {"built": wind.get("built"), **({"kept": wind["kept"]} if wind.get("kept") else {})} if isinstance(wind, dict) else {"missing": True}
     json.dump({"checked": NOW.strftime("%Y-%m-%dT%H:%MZ"), "built": not failed, "heads": heads, "feeds": feeds, "wind": wst}, open("../web/data/status.json", "w"), indent=1)

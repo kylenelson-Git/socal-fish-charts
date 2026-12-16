@@ -20,7 +20,8 @@ export const STALE_MIN = 120;        // the line says so when no build has publi
 // (tools/test_data_timer.py checks they stay the same).
 export const LISTINGS = {
   'coastwatch.noaa.gov': ['noaacwLEOACSPOSSTL3SnrtCDaily', 'noaacwN20VIIRSchlaSectorUSDaily', 'noaacwN21VIIRSchlaSectorUSDaily',
-    'noaacwS3AOLCIchlaSectorDIDaily', 'noaacwS3BOLCIchlaSectorDIDaily'],
+    'noaacwS3AOLCIchlaSectorDIDaily', 'noaacwS3BOLCIchlaSectorDIDaily',
+    'noaacwS3AOLCIchlaSectorCIDaily', 'noaacwS3BOLCIchlaSectorCIDaily'],
   'coastwatch.pfeg.noaa.gov': ['erdMWchla1day', 'jplMURSST41'],
 };
 

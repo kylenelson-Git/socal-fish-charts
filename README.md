@@ -450,7 +450,7 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 |---|---|---|---|---|
 | Sharp temperature (ACSPO L3S) | fetch.py | coastwatch.noaa.gov `noaacwLEOACSPOSSTL3SnrtCDaily` | 72 h | last good copy |
 | Blend (MUR) | fetch.py | coastwatch.pfeg.noaa.gov `jplMURSST41`, then upwell.pfeg.noaa.gov `jplMURSST41` | 72 h | last good copy |
-| Water color, Sentinel-3A/3B (two boxes each) | fetch.py | coastwatch.noaa.gov `noaacwS3AOLCIchlaSectorDIDaily`, coastwatch.noaa.gov `noaacwS3BOLCIchlaSectorDIDaily` | 72 h | last good copy |
+| Water color, Sentinel-3A/3B (two boxes each) | fetch.py | coastwatch.noaa.gov `noaacwS3AOLCIchlaSectorDIDaily`, coastwatch.noaa.gov `noaacwS3BOLCIchlaSectorDIDaily`, and (west strip, optional, Dec 15, 2026) coastwatch.noaa.gov `noaacwS3AOLCIchlaSectorCIDaily`, coastwatch.noaa.gov `noaacwS3BOLCIchlaSectorCIDaily` | 72 h | last good copy |
 | Water color gap fill, NOAA-20/21 VIIRS | fetch.py | coastwatch.noaa.gov `noaacwN20VIIRSchlaSectorUSDaily`, coastwatch.noaa.gov `noaacwN21VIIRSchlaSectorUSDaily` | 72 h | last good copy |
 | Water color gap fill, Aqua MODIS | fetch.py | coastwatch.pfeg.noaa.gov `erdMWchla1day`, then upwell.pfeg.noaa.gov `erdMWchla1day` | 72 h | last good copy |
 | Buoy water temperature | fetch.py | coastwatch.pfeg.noaa.gov `cwwcNDBCMet`, then upwell.pfeg.noaa.gov `cwwcNDBCMet` | 24 h | NDBC's own files (www.ndbc.noaa.gov), then last good copy |
