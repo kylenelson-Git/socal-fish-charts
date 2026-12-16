@@ -19,7 +19,13 @@ sys.stdout = _Indent()
 def check(name, ok, got=""):
     _OUT.write(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {str(got)[:400]}") + "\n")
     if not ok: fails.append(name)
+# isolated from the build: the deploy gate runs after a real fetch, whose list of hosts that failed this run
+# (SFC_DEAD_FILE, default /tmp/sfc-dead-hosts.txt) would make every download here "skipped"
+import tempfile as _tf
+_dead = _tf.NamedTemporaryFile("w", suffix="-dead-hosts.txt", delete=False); _dead.close()
+os.environ["SFC_DEAD_FILE"] = _dead.name
 import fetch
+check("isolated: no host counts as failed earlier this run", fetch.dead_hosts() == set(), fetch.dead_hosts())
 try: import s3join
 except ImportError: s3join = None
 check("pipeline/s3join.py exists", s3join is not None)
