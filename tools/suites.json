@@ -8,6 +8,7 @@
    "test_pipeline_fixes.py",
    "test_chl_seam.py",
    "test_chl_fallback.py",
+   "test_s3_ci.py",
    "test_check_gate.py",
    "test_heads.py",
    "smoke.py",
