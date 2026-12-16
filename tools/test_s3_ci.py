@@ -5,8 +5,19 @@ import numpy as np, pandas as pd
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.join(ROOT, "pipeline"))
 fails = []
+# the pipeline's own status lines ("FAIL m_S3A_CI: ..." for a feed this test breaks on purpose) are indented, so the gate
+# reads only this test's verdicts; check() and the summary write to the real stdout
+_OUT = sys.stdout
+class _Indent(io.TextIOBase):
+    def __init__(self): self.bol = True
+    def write(self, s):
+        for ch in s.splitlines(True):
+            _OUT.write(("    " if self.bol else "") + ch); self.bol = ch.endswith("\n")
+        return len(s)
+    def flush(self): _OUT.flush()
+sys.stdout = _Indent()
 def check(name, ok, got=""):
-    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {str(got)[:400]}"))
+    _OUT.write(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {str(got)[:400]}") + "\n")
     if not ok: fails.append(name)
 import fetch
 try: import s3join
@@ -222,4 +233,4 @@ if fe:
     e = fe("v_N20", {}, {"v_N20": {"ok": True, "last": ago(60)}}); check("VIIRS 200 with current data is not stale", not e.get("stale"), e)
     e = fe("v_AQ", {}, {"v_AQ": {"ok": True, "stale": True, "from": "2026-12-13T00:00Z", "last": ago(60)}}); check("a last-good copy is still stale", e.get("stale") is True, e)
     e = fe("m_l3s", {}, {"m_l3s": {"ok": True, "last": ago(100)}}); check("non-VIIRS feeds are unchanged by the age rule", not e.get("stale"), e)
-print(f"{len(fails)} failed" if fails else "all passed"); sys.exit(1 if fails else 0)
+print(f"{len(fails)} failed" if fails else "all passed", file=_OUT); sys.exit(1 if fails else 0)
