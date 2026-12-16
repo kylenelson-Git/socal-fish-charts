@@ -213,12 +213,13 @@ KEEP_MAX_AGE_H = 12   # a newer live grid older than this has expired (check.py'
 def keep_newer(g, d, old, now):
     """Dec 16, 2026 (plans/radar-hour-regress.md): True when the live grid `old` should stay published instead of the fresh grid g
     built from rows d, because g is older. Not when the hours are equal (a coverage repair comes through), when the source's rows
-    reach old's newest hour (QC has withdrawn it: the fresh grid stands), or when old has expired (over 12 hours old, or dated ahead)."""
+    hold old's newest hour itself without real coverage (re-sent empty: QC has withdrawn it, and the fresh grid stands; that hour
+    merely absent, or a later hour blank, is a lag, not a withdrawal), or when old has expired (over 12 hours old, or dated ahead)."""
     if not old or old.get("model") or not old.get("nowEnd"): return False
     try: lend = pd.Timestamp(old["nowEnd"]); fend = pd.Timestamp(g["nowEnd"])
     except Exception: return False  # noqa: BLE001
     if lend <= fend: return False
-    if pd.to_datetime(pd.Series(d.time), utc=True).max() >= lend: return False   # the source has that hour and it's empty now: withdrawn
+    if (pd.to_datetime(pd.Series(d.time), utc=True) == lend).any(): return False   # the live hour is in the rows, yet g ends before it: withdrawn
     return pd.Timedelta(0) <= now - lend <= pd.Timedelta(hours=KEEP_MAX_AGE_H)
 
 

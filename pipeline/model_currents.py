@@ -137,10 +137,14 @@ def qc(radar, rend, su, sv, du, dv):
     """The honesty check, each side at the radar's own hours (Dec 15 review). A radar grid kept from the last run ("reused") is a
     stale picture, so it isn't scored at all. "now" is scored only against grids whose newest hour is rend, with the model at those
     same hours (su, sv; None when the model doesn't have them); otherwise it's left blank (None), and a blank "now" can't swap the
-    model's now for its 24-hour mean."""
+    model's now for its 24-hour mean. su is made over the 6 km grid's "now" window (radar_hour, now_hours), so a grid is scored for
+    "now" only when its window is that one: same start, end and hours (Dec 16 review: a 1-hour 2 km window ending the same hour
+    is a different picture, and scoring it against a 3-hour field once swapped the map to the daily mean)."""
     stamp = lambda t: t.strftime("%Y-%m-%dT%H:%MZ")
     fresh = [g for g in radar if current(g)]
-    at = [g for g in fresh if rend is not None and g.get("nowEnd") == stamp(rend)]
+    g6 = next((g for g in fresh if g.get("name") == "6 km"), None)
+    window = lambda g: (g.get("nowEnd"), g.get("nowHours", 3), g.get("nowStart"))
+    at = [g for g in fresh if rend is not None and g6 is not None and g.get("nowEnd") == stamp(rend) and window(g) == window(g6)]
     if su is None or not at: (agN, nN), (inN, inC), (agDN, nDN) = (None, 0), (None, 0), (None, 0)
     else: (agN, nN), (inN, inC), (agDN, nDN) = score(at, su, sv, "now"), score(at, su, sv, "now", west=180), score(at, du, dv, "now")
     agD, nD = score(fresh, du, dv, "day") if fresh else (None, 0)

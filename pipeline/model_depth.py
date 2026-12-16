@@ -71,6 +71,17 @@ def regrid(a):   # bilinear from the 0.04 degree grid to the app's model grid; e
     return (a[J, I] * (1 - tx) + a[J, I + 1] * tx) * (1 - ty) + (a[J + 1, I] * (1 - tx) + a[J + 1, I + 1] * tx) * ty
 
 
+def depth_hour(grids, now):
+    """The hour the depth "now" is for: the surface model's published nowEnd when this run made one (model_currents.py runs just
+    before, so the two steps can't land either side of radar_hour's 6-hour cutoff and show different hours; Dec 16 review), else
+    the same rule the surface step uses (radar_hour)."""
+    surf = next((g for g in grids if g.get("model") and not g.get("depthFt") and g.get("nowEnd")), None)
+    if surf:
+        try: return dt.datetime.fromisoformat(surf["nowEnd"].replace("Z", "+00:00"))
+        except ValueError: pass
+    return radar_hour([g for g in grids if not g.get("model")], now)[2]   # (the 6 km hour after currents.py's check)
+
+
 def main():
     if not os.path.exists(OUT): print("depth currents: no currents.json this run, skipping"); return
     cur = json.load(open(OUT)); grids = [g for g in cur.get("grids", []) if not g.get("depthFt")]
@@ -78,7 +89,7 @@ def main():
     now = dt.datetime.now(dt.timezone.utc)
     try:
         run, run_t = latest_run(now)
-        end = radar_hour([g for g in grids if not g.get("model")], now)[2]   # (the 6 km hour after currents.py's check)
+        end = depth_hour(grids, now)
         e3 = end.replace(hour=end.hour - end.hour % 3)   # the 3-hourly field at or just before that hour
         now_file = rfname(run, run_t, e3) or rfname(run, run_t, e3 + 3 * H)
         day_files = [f for f in (rfname(run, run_t, e3 - k * 3 * H) for k in range(8)) if f]
