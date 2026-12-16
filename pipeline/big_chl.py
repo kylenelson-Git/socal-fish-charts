@@ -19,6 +19,13 @@ def load(f, sat):
     if len(d) and d.longitude.max() > 180: d["longitude"] = d.longitude - 360                          # and runs 0-360
     d["sat"] = sat; d["t"] = pd.to_datetime(d.time).dt.tz_localize(None); return d
 big = pd.concat([load("in/m_S3A.csv", "S3A"), load("in/m_S3B.csv", "S3B")])
+import s3join   # sector CI (the west strip, optional): one field per satellite and day, DI wins on overlap
+_ci = []
+for _f, _s in (("in/m_S3A_CI.csv", "S3A"), ("in/m_S3B_CI.csv", "S3B")):
+    try:
+        if os.path.exists(_f): _ci.append(load(_f, _s))
+    except Exception as e: print(f"CI skipped ({_f}): {e}")   # never blocks DI
+if _ci: big = s3join.join_ci(big, pd.concat(_ci))
 inner = pd.concat([load("in/olci_S3A.csv", "S3A"), load("in/olci_S3B.csv", "S3B")])
 inner_keys = set(zip(inner.sat, inner.t))
 I0, J0 = cell(INNER[1], INNER[0]); I1, J1 = cell(INNER[3], INNER[2]); inbox = np.zeros((NY, NX), bool); inbox[I0:I1 + 1, J0:J1 + 1] = True
@@ -37,7 +44,7 @@ def to_grid(g, maxd):
     I, J, DD, VV = map(np.concatenate, (I, J, DD, VV)); o = np.argsort(-DD, kind="stable")
     A[I[o], J[o]] = VV[o]                       # nearest point is written last and wins
     return A
-def clean(A):
+def clean(A, east=None):
     """speckles (a pixel more than 3 times off the median of its neighbors), then every pixel touching a cloud"""
     A[~sea] = np.nan
     B = A.copy(); drop = 0
@@ -46,11 +53,12 @@ def clean(A):
         if len(nb) >= 4 and abs(A[a, b] - np.median(nb)) > 0.5: B[a, b] = np.nan; drop += 1
     cloud = sea & np.isnan(B) & (ds > 1.0); lb, nl = label(cloud)
     if nl: cloud = np.isin(lb, 1 + np.nonzero(np.bincount(lb.ravel())[1:] >= 6)[0])
+    if east is not None: cloud[:, cell(LAT0, east)[1] + 2:] = False   # a CI-only pass: east of its own data is outside it, not cloud
     B[binary_dilation(cloud, iterations=1) & ~cloud] = np.nan
     return B, drop
 rep = {"passes": []}; passes = []
-def add_pass(sat, t, A):
-    B, drop = clean(A)
+def add_pass(sat, t, A, east=None):
+    B, drop = clean(A, east)
     cov = float((~np.isnan(B) & sea).sum() / NSEA); pst = t - pd.Timedelta(hours=8)
     passes.append({"sat": sat, "t": t, "date": pst.strftime("%Y-%m-%d"), "cov": cov, "A": B})
     rep["passes"].append({"sat": sat, "utc": t.strftime("%Y-%m-%d %H:%M"), "pst": pst.strftime("%a %b %d %I:%M %p"), "cover": round(cov * 100), "speckle": drop,
@@ -59,7 +67,7 @@ for (sat, t), g in big.groupby(["sat", "t"]):
     A = to_grid(g, 0.0101)
     if (sat, t) in inner_keys:
         Ai = to_grid(inner[(inner.sat == sat) & (inner.t == t)], 0.0051); A[inbox] = Ai[inbox]
-    add_pass(sat, t, A)
+    add_pass(sat, t, A, s3join.strip_east(g))
 # The afternoon gap fillers (fetch.py, all optional), after the morning marine layer has often burned off:
 #  - NOAA-20/21 VIIRS: sampled every 0.0225 deg, so each point reaches 0.0114 deg. Their times are the middle of NOAA's
 #    U.S.-wide composite (~11:30 AM PST); the pass over this chart is ~1:30 PM the same day.

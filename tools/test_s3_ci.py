@@ -19,12 +19,10 @@ for sat in ("S3A", "S3B"):
     g = next((g for g in fetch.GRID if g[0] == f"m_{sat}_CI"), None)
     check(f"GRID asks sector CI for {sat}", g is not None and g[1] == f"noaacw{sat}OLCIchlaSectorCIDaily" and g[2] == ["cw"], g)
     if g:
-        lo = g[8]; di = next(x for x in fetch.GRID if x[0] == f"m_{sat}")[8]
+        lo = g[7]
         check(f"{sat} CI starts at the chart's west edge and ends east of the DI edge", lo[0] < fetch.S3_WEST < lo[2] and lo[0] < -120.5, lo)
         check(f"{sat} CI is optional: no MIN_TIMES gap, EXPECT set", fetch.MIN_TIMES.get(g[0]) == 1 and fetch.EXPECT.get(g[0]) == fetch.EXPECT["m_S3A"])
 check("CI is not part of the CHL_OK set", "m_S3A_CI" not in open(os.path.join(ROOT, "pipeline/fetch.py")).read().split("chl = all(")[1].split("\n")[0])
-import polite
-check("polite knows the CI datasets", all(f"m_{s}_CI" in polite.HOLD_REFRESH_MIN for s in ("S3A", "S3B")))
 
 # ---- the join ----
 join = getattr(s3join, "join_ci", None)

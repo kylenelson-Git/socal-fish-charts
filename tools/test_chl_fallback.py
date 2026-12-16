@@ -96,7 +96,7 @@ def write(path, passes, var="chlor_a", lon360=False):
             if not rr: f.write(f"{t},0.0,{LAT0:.5f},{big_cfg.LON0 + (360 if lon360 else 0):.5f},NaN\n")
 def build(work, olci_clear, aq, viirs_days=5):
     """aq: k -> (clear mask, log10 truth -> Aqua's log10 reading); VIIRS (exact, 1.25x) for the first viirs_days days"""
-    for f in ("big_chl.py", "big_cfg.py", "b_sea.npy", "b_ds.npy"): shutil.copy(PIPE / f, work / f)
+    for f in ("big_chl.py", "big_cfg.py", "s3join.py", "b_sea.npy", "b_ds.npy"): shutil.copy(PIPE / f, work / f)
     np.save(work / "b_bestF.npy", np.where(sea, 62.0 + 0.5 * np.sin(LO * 3), np.nan)); (work / "in").mkdir()
     write(work / "in/m_S3A.csv", [(f"{d}T18:00:00Z", rows(k, olci_clear[k], 0.02)) for k, d in enumerate(DAYS)])
     write(work / "in/olci_S3A.csv", [(f"{d}T18:00:00Z", rows(k, olci_clear[k], 0.01, box=INNER)) for k, d in enumerate(DAYS)])

@@ -248,7 +248,7 @@ def write(path, passes, alt=True):
 PACE_OFF = math.log10(1.2)   # PACE reads 1.2 times Sentinel-3
 def build(pace_file, switch):
     w = pathlib.Path(tempfile.mkdtemp())
-    for f in ("big_chl.py", "big_cfg.py", "b_sea.npy", "b_ds.npy"): shutil.copy(PIPE / f, w / f)
+    for f in ("big_chl.py", "big_cfg.py", "s3join.py", "b_sea.npy", "b_ds.npy"): shutil.copy(PIPE / f, w / f)
     np.save(w / "b_bestF.npy", np.where(sea, 62.0 + 0.5 * np.sin(LO * 3), np.nan)); (w / "in").mkdir()
     write(w / "in/m_S3A.csv", [(f"{d}T18:00:00Z", rows_(k, S3_CLEAR[k], 0.02, 0.0)) for k, d in enumerate(DAYS)])
     write(w / "in/olci_S3A.csv", [(f"{d}T18:00:00Z", rows_(k, S3_CLEAR[k], 0.01, 0.0, INNER)) for k, d in enumerate(DAYS)])

@@ -62,6 +62,13 @@ GRID = [
      (LAT1 - 0.00125, 8, LAT0 - 0.00125), (east_of(LON0 + 0.00125, 0.02, S3_WEST), 8, LON1 + 0.00125), True, False),
     ("m_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw"], ["chlor_a"], None, 16,
      (LAT1 - 0.00125, 8, LAT0 - 0.00125), (east_of(LON0 + 0.00125, 0.02, S3_WEST), 8, LON1 + 0.00125), True, False),
+    # Dec 15, 2026: sector CI, the neighbor west of DI, covers the chart's western strip (19,507 of 20,276 cells on Dec 4-5 had no
+    # Sentinel-3 value). Optional: big_chl.py joins it to DI by s3join.py (DI wins on overlap). Its lattice is DI's, east end
+    # 119.93875 W (a little past DI's west edge so the two overlap).
+    ("m_S3A_CI", "noaacwS3AOLCIchlaSectorCIDaily", ["cw"], ["chlor_a"], None, 16,
+     (LAT1 - 0.00125, 8, LAT0 - 0.00125), (round(LON0 + 0.00125, 5), 8, round(LON0 + 0.00125 + 33 * 0.02, 5)), True, False),
+    ("m_S3B_CI", "noaacwS3BOLCIchlaSectorCIDaily", ["cw"], ["chlor_a"], None, 16,
+     (LAT1 - 0.00125, 8, LAT0 - 0.00125), (round(LON0 + 0.00125, 5), 8, round(LON0 + 0.00125 + 33 * 0.02, 5)), True, False),
     ("olci_S3A", "noaacwS3AOLCIchlaSectorDIDaily", ["cw"], ["chlor_a"], None, 16,
      (33.55875, 4, 32.99875), (-118.15125, 4, -117.25125), True, False),
     ("olci_S3B", "noaacwS3BOLCIchlaSectorDIDaily", ["cw"], ["chlor_a"], None, 16,
@@ -83,9 +90,9 @@ GRID = [
 EXPECT = {"m_l3s": ["time", "latitude", "longitude", "sea_surface_temperature", "quality_level"],
           "m_mur": ["time", "latitude", "longitude", "analysed_sst"],
           "m_buoy": ["station", "longitude", "latitude", "time", "WTMP", "station_name"]}
-for k in ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B", "v_N20", "v_N21"): EXPECT[k] = ["time", "altitude", "latitude", "longitude", "chlor_a"]
+for k in ("m_S3A", "m_S3B", "m_S3A_CI", "m_S3B_CI", "olci_S3A", "olci_S3B", "v_N20", "v_N21"): EXPECT[k] = ["time", "altitude", "latitude", "longitude", "chlor_a"]
 EXPECT["v_AQ"] = ["time", "altitude", "latitude", "longitude", "chlorophyll"]
-MIN_TIMES = {"m_l3s": 3, "m_mur": 3, "m_buoy": 100, "m_S3A": 1, "m_S3B": 1, "olci_S3A": 1, "olci_S3B": 1, "v_N20": 1, "v_N21": 1, "v_AQ": 1}
+MIN_TIMES = {"m_l3s": 3, "m_mur": 3, "m_buoy": 100, "m_S3A": 1, "m_S3B": 1, "m_S3A_CI": 1, "m_S3B_CI": 1, "olci_S3A": 1, "olci_S3B": 1, "v_N20": 1, "v_N21": 1, "v_AQ": 1}
 
 def grid_urls(ds, servers, vs, hh, back, la, lo, alt, daily):
     lat_forms = [f"[({la[0]}):{la[1]}:({la[2]})]", f"[({la[2]}):{la[1]}:({la[0]})]"]
