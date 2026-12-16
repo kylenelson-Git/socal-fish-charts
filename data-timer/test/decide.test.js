@@ -16,7 +16,7 @@ const FIX = fileURLToPath(new URL('../../tools/fixtures/noaa/', import.meta.url)
 test('W3: the listing asks exactly the datasets and hosts of pipeline/polite.py HOLD_REFRESH_MIN, in its URL form', () => {
   assert.deepEqual(Object.keys(LISTINGS).sort(), ['coastwatch.noaa.gov', 'coastwatch.pfeg.noaa.gov']);
   assert.equal(listingUrl('coastwatch.noaa.gov', LISTINGS['coastwatch.noaa.gov']),
-    'https://coastwatch.noaa.gov/erddap/tabledap/allDatasets.csv?datasetID,maxTime&datasetID=~%22%28noaacwLEOACSPOSSTL3SnrtCDaily%7CnoaacwN20VIIRSchlaSectorUSDaily%7CnoaacwN21VIIRSchlaSectorUSDaily%7CnoaacwS3AOLCIchlaSectorDIDaily%7CnoaacwS3BOLCIchlaSectorDIDaily%29%22');
+    'https://coastwatch.noaa.gov/erddap/tabledap/allDatasets.csv?datasetID,maxTime&datasetID=~%22%28noaacwLEOACSPOSSTL3SnrtCDaily%7CnoaacwN20VIIRSchlaSectorUSDaily%7CnoaacwN21VIIRSchlaSectorUSDaily%7CnoaacwS3AOLCIchlaSectorCIDaily%7CnoaacwS3AOLCIchlaSectorDIDaily%7CnoaacwS3BOLCIchlaSectorCIDaily%7CnoaacwS3BOLCIchlaSectorDIDaily%29%22');
   assert.equal(listingUrl('coastwatch.pfeg.noaa.gov', ['jplMURSST41', 'erdMWchla1day']),
     'https://coastwatch.pfeg.noaa.gov/erddap/tabledap/allDatasets.csv?datasetID,maxTime&datasetID=~%22%28erdMWchla1day%7CjplMURSST41%29%22');
   assert.match(UA, /^SaltwaterDashboard\/1\.0 \(\+https:\/\/kylenelson-git\.github\.io\/socal-fish-charts; support@saltwaterdashboard\.com\)$/);

@@ -144,7 +144,7 @@ check('F. a full build by GitHub\'s timer: every lane at its own time, the timer
       s['by'] == 'schedule' and s['lanes'] == {'quick': '2026-12-13T21:04Z', 'hourly': '2026-12-13T21:04Z', 'full': '2026-12-13T21:04Z'} and s['timer'] == '2026-12-11T20:00Z', s)
 check('F. ... the satellite days it was built from: per dataset the oldest feed made from it; a dataset with a feed missing left out',
       s['sat']['noaacwS3AOLCIchlaSectorDIDaily'] == '2026-12-11T18:00:00Z' and s['sat']['jplMURSST41'] == '2026-12-12T12:00:00Z'
-      and 'noaacwN21VIIRSchlaSectorUSDaily' not in s['sat'] and len(s['sat']) == 6, s['sat'])
+      and 'noaacwN21VIIRSchlaSectorUSDaily' not in s['sat'] and len(s['sat']) == 8, s['sat'])
 s = lanes.build_stamp(NOW, 'full', 'schedule', '', live_st, report, chart_here=False)
 check('F. B5: a full build whose chart failed still stamps the full lane (no asking NOAA again every 10 minutes), but keeps the satellite days of the chart on the site',
       s['lanes']['full'] == '2026-12-13T21:04Z' and s['sat'] == live_st['sat'], s)
