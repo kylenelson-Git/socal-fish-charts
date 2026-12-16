@@ -6,7 +6,8 @@ Run after the water build, whether it worked or not:
 
 Reads fetch_report.json and in/status.json (both from fetch.py) and puts into ../web/data/app.json:
     heads   a list of sentences; empty when everything downloaded fresh
-    asof    when the chart's data is from: now, or the age of the oldest last-good copy it was built from
+    asof    when the chart's data is from: now, or the download time of the oldest last-good copy it was built from
+            (a copy's line names that download and, when known, the copy's newest observation, apart)
             (left alone with --failed: the reused chart keeps its own time)
 A feed NOAA's servers have answered "unknown datasetID" or "not found" for since 36 hours ago is called out as possibly
 retired or renamed. Also writes ../web/data/status.json (the same facts, for looking at from outside).
@@ -57,24 +58,30 @@ def lines(report, status, failed):
     groups = [("m_l3s", ("m_l3s",)), ("m_mur", ("m_mur",)), ("m_buoy", ("m_buoy",)), ("chl", CHL)]
     for key, feeds in groups:
         name = NAMES[key]; Name = name[0].upper() + name[1:]
-        stale = [when(report.get(f, {}).get("from")) for f in feeds if report.get(f, {}).get("stale")]
-        stale = [t for t in stale if t]
+        # a last good copy: "from" is when it was downloaded (status good), "last" its newest observation (fetch.check). Both are
+        # named, apart; with no "last" the line gives the download alone and never guesses an observation time (Dec 16, 2026).
+        copies = [(when(report[f].get("from")), obs(report[f].get("last"))) for f in feeds if report.get(f, {}).get("stale")]
+        copies = [c for c in copies if c[0]]
+        stale = [c[0] for c in copies]
         unk = [when(status.get(f, {}).get("unknownSince")) for f in feeds if status.get(f, {}).get("unknownSince")]
         unk = [t for t in unk if t]
         missing = any(not report.get(f, {}).get("ok") for f in feeds) if report else False
-        kept = f" The chart is using the last good copy, from {say(min(stale))}." if stale else ""
+        dl, seen = min(copies, key=lambda c: c[0]) if copies else (None, None)
+        kept = f" The chart is using the last good copy, from the {say(dl)} download{f' (newest observation {say(seen)})' if seen else ''}." if copies else ""
         if stale and key != "chl": oldest = min([min(stale)] + ([oldest] if oldest else []))
         if key == "m_l3s" and report.get("blend_only") and not failed:   # SFC_BLEND_FALLBACK: built without the sharp map (fetch.py)
             good = when(status.get("m_l3s", {}).get("good"))
             out.append(f"No sharp satellite map{f' since {say(good)}' if good else ''}: NOAA’s server hasn’t delivered it and the last copy "
                        f"is over {MAX_COPY_H} hours old. This chart is NASA’s smoother gap-free blend tuned to the buoys, so temperature breaks "
                        f"aren’t drawn and it’s less sure away from the buoys.")
+        elif key == "chl" and missing and not failed:   # a required Sentinel-3 file is missing: the build skips the color map
+            # (chl_ok false, no in/CHL_OK in daily.yml), so a kept copy or an unknown dataset elsewhere can't be what's shown (Dec 16, 2026)
+            out.append(f"{Name} didn’t download, and there’s no recent copy to fall back on, so it’s missing today.")
         elif unk:
             h = hours(min(unk))
             if h >= RETIRED_H: out.append(f"NOAA’s servers haven’t listed {name} for {h:.0f} hours. It may have been retired or renamed, and the chart will need an update to follow it.{kept}")
             else: out.append(f"NOAA’s servers aren’t listing {name} right now (since {say(min(unk))}). That usually clears up within hours.{kept}")
         elif stale: out.append(f"{Name} didn’t download this time.{kept}")
-        elif missing and not failed and key == "chl": out.append(f"{Name} didn’t download, and there’s no recent copy to fall back on, so it’s missing today.")
         elif missing and failed: out.append(f"{Name} didn’t download, and there’s no recent copy to fall back on.")
         else:
             newest = [t for t in (obs(report.get(f, {}).get("last")) for f in feeds) if t]
