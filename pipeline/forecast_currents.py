@@ -134,7 +134,11 @@ def record(ds, la, lo, now_h):
             print(f"  dods.ndbc.noaa.gov: {ex}")
     srcs.sort(key=lambda x: -x[0]); last = srcs[0][0] if srcs else None
     T = KEEP_DAYS * 24 + 1
-    end = last if last is not None else (old[0] + len(old[3]) - 1 if old else None)
+    # Dec 16, 2026 (plans/radar-hour-regress.md): a source behind the kept record doesn't cut it back. The record ends at the newer
+    # of the two; a kept end past now + 2 hours (the rule for a source's newest hour) is junk and isn't kept.
+    kept_end = old[0] + len(old[3]) - 1 if old else None
+    if kept_end is not None and kept_end > now_h + 2: kept_end = None
+    end = max(x for x in (last, kept_end) if x is not None) if (last is not None or kept_end is not None) else None
     if end is None: raise RuntimeError(f"{ds}: no radar record and no server")
     h0 = end - T + 1; lat = lon = None; U = V = None
     def place(hrs, la_, lo_, u, v):
@@ -147,7 +151,7 @@ def record(ds, la, lo, now_h):
         oh0, ola, olo, ou, ov = old; hrs = oh0 + np.arange(len(ou))
         place(hrs, ola, olo, np.where(ou == -128, np.nan, ou.astype("float32")).reshape(len(ou), len(ola), len(olo)), np.where(ov == -128, np.nan, ov.astype("float32")).reshape(len(ov), len(ola), len(olo)))
         have = min(end, oh0 + len(ou) - 1)
-    a = max(h0, have - 5)   # the last few hours again: the radar fills in late
+    a = max(h0, min(have, last if last is not None else have) - 5)   # the source's last few hours again: the radar fills in late, and QC empties some
     while srcs and a <= end:
         b = min(a + 4 * 24 - 1, end); got = False
         for src in list(srcs):

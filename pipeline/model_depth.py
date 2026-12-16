@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from currents import pack, OUT  # noqa: E402
-from model_currents import BASE, LAT0, LON0, DLAT, DLON, NY, NX, H, get, latest_run  # noqa: E402
+from model_currents import BASE, LAT0, LON0, DLAT, DLON, NY, NX, H, get, latest_run, radar_hour  # noqa: E402
 
 DEPTHS = [(50, 15.0), (100, 30.0), (200, 60.0)]   # feet shown, model depth used (m): 15 m = 49 ft, 30 m = 98 ft, 60 m = 197 ft
 LEVELS = [0.0, 1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0]   # the file's first 17 depths (m)
@@ -71,6 +71,17 @@ def regrid(a):   # bilinear from the 0.04 degree grid to the app's model grid; e
     return (a[J, I] * (1 - tx) + a[J, I + 1] * tx) * (1 - ty) + (a[J + 1, I] * (1 - tx) + a[J + 1, I + 1] * tx) * ty
 
 
+def depth_hour(grids, now):
+    """The hour the depth "now" is for: the surface model's published nowEnd when this run made one (model_currents.py runs just
+    before, so the two steps can't land either side of radar_hour's 6-hour cutoff and show different hours; Dec 16 review), else
+    the same rule the surface step uses (radar_hour)."""
+    surf = next((g for g in grids if g.get("model") and not g.get("depthFt") and g.get("nowEnd")), None)
+    if surf:
+        try: return dt.datetime.fromisoformat(surf["nowEnd"].replace("Z", "+00:00"))
+        except ValueError: pass
+    return radar_hour([g for g in grids if not g.get("model")], now)[2]   # (the 6 km hour after currents.py's check)
+
+
 def main():
     if not os.path.exists(OUT): print("depth currents: no currents.json this run, skipping"); return
     cur = json.load(open(OUT)); grids = [g for g in cur.get("grids", []) if not g.get("depthFt")]
@@ -78,9 +89,7 @@ def main():
     now = dt.datetime.now(dt.timezone.utc)
     try:
         run, run_t = latest_run(now)
-        g6 = next((g for g in grids if g["name"] == "6 km" and not g.get("reused")), None)
-        rend = dt.datetime.fromisoformat(g6["nowEnd"].replace("Z", "+00:00")) if g6 else None
-        end = rend if rend and (now - rend).total_seconds() <= 6 * 3600 else now.replace(minute=0, second=0, microsecond=0)
+        end = depth_hour(grids, now)
         e3 = end.replace(hour=end.hour - end.hour % 3)   # the 3-hourly field at or just before that hour
         now_file = rfname(run, run_t, e3) or rfname(run, run_t, e3 + 3 * H)
         day_files = [f for f in (rfname(run, run_t, e3 - k * 3 * H) for k in range(8)) if f]
