@@ -95,6 +95,7 @@ for k in ("m_S3A", "m_S3B", "m_S3A_CI", "m_S3B_CI", "olci_S3A", "olci_S3B", "v_N
 EXPECT["v_AQ"] = ["time", "altitude", "latitude", "longitude", "chlorophyll"]
 MIN_TIMES = {"m_l3s": 3, "m_mur": 3, "m_buoy": 100, "m_S3A": 1, "m_S3B": 1, "m_S3A_CI": 1, "m_S3B_CI": 1, "olci_S3A": 1, "olci_S3B": 1, "v_N20": 1, "v_N21": 1, "v_AQ": 1}
 
+NUMERIC_CHECKED = ("m_S3A_CI", "m_S3B_CI")
 def grid_urls(ds, servers, vs, hh, back, la, lo, alt, daily):
     lat_forms = [f"[({la[0]}):{la[1]}:({la[2]})]", f"[({la[2]}):{la[1]}:({la[0]})]"]
     lon = f"[({lo[0]}):{lo[1]}:({lo[2]})]"
@@ -122,6 +123,12 @@ def check(name, path):
     if hdr != EXPECT[name]: return False, f"unexpected columns {hdr}"
     ti = hdr.index("time"); times = sorted({r[ti] for r in rows[2:] if len(r) > ti})
     if len(times) < MIN_TIMES[name]: return False, f"only {len(times)} time steps"
+    if name in NUMERIC_CHECKED:   # an optional feed must parse: one bad number would stop big_chl.py (Dec 15, 2026 review)
+        ix = [hdr.index(c) for c in ("latitude", "longitude", "chlor_a")]
+        for r in rows[2:]:
+            try:
+                for i in ix: float(r[i] or "nan")
+            except (ValueError, IndexError): return False, "unparsable number"
     info = {"rows": len(rows) - 2, "times": len(times), "first": times[0], "last": times[-1]}
     if "WTMP" in hdr:
         si = hdr.index("station"); wi = hdr.index("WTMP")

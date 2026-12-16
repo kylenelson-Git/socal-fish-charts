@@ -20,12 +20,7 @@ def load(f, sat):
     d["sat"] = sat; d["t"] = pd.to_datetime(d.time).dt.tz_localize(None); return d
 big = pd.concat([load("in/m_S3A.csv", "S3A"), load("in/m_S3B.csv", "S3B")])
 import s3join   # sector CI (the west strip, optional): one field per satellite and day, DI wins on overlap
-_ci = []
-for _f, _s in (("in/m_S3A_CI.csv", "S3A"), ("in/m_S3B_CI.csv", "S3B")):
-    try:
-        if os.path.exists(_f): _ci.append(load(_f, _s))
-    except Exception as e: print(f"CI skipped ({_f}): {e}")   # never blocks DI
-if _ci: big = s3join.join_ci(big, pd.concat(_ci))
+big = s3join.merge_ci(big, [("in/m_S3A_CI.csv", "S3A"), ("in/m_S3B_CI.csv", "S3B")])   # a CI file that won't read is dropped alone
 inner = pd.concat([load("in/olci_S3A.csv", "S3A"), load("in/olci_S3B.csv", "S3B")])
 inner_keys = set(zip(inner.sat, inner.t))
 I0, J0 = cell(INNER[1], INNER[0]); I1, J1 = cell(INNER[3], INNER[2]); inbox = np.zeros((NY, NX), bool); inbox[I0:I1 + 1, J0:J1 + 1] = True

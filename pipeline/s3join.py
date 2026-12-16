@@ -31,8 +31,27 @@ def join_ci(di, ci):
         parts.append(add)
     return pd.concat([di] + parts, ignore_index=True)
 
+def read_ci(path, sat):
+    """A CI file (fetch's download or its last good copy) as a frame like big_chl.load's, or None when it is missing, unreadable or
+    has a value that is not a number (a bad CI file is dropped alone: DI and the other CI feed go on)."""
+    try:
+        d = pd.read_csv(path, skiprows=[1])
+        d = d.rename(columns={"chlor_a": "c"})
+        for col in ("latitude", "longitude", "c"): d[col] = pd.to_numeric(d[col], errors="raise").astype(float)
+        d["sat"] = sat; d["t"] = pd.to_datetime(d.time).dt.tz_localize(None)
+        return d
+    except Exception: return None
+
+def merge_ci(big, files):
+    """big (DI) joined with each readable CI file in files [(path, sat)]; never raises, never loses DI."""
+    ci = [d for d in (read_ci(p, s) for p, s in files) if d is not None]
+    if not ci: return big
+    try: return join_ci(big, pd.concat(ci))
+    except Exception: return big
+
 def strip_east(g, west=S3_WEST, margin=0.1):
-    v = g[np.isfinite(g.c)]
-    if not len(v): return None
-    top = float(v.longitude.max())
+    """The east edge of a pass that holds CI's strip alone: its footprint (the longitude axis of the rows in the file, whether or
+    not their values are clear), never its last clear pixel, so a cloud ending inside CI doesn't move it."""
+    if not len(g): return None
+    top = float(g.longitude.max())
     return top if top < west + margin else None
