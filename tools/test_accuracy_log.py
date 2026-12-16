@@ -301,10 +301,10 @@ with tempfile.TemporaryDirectory() as d:
             pg.click("#btnSet"); pg.click("#setAcc"); pg.wait_for_function("() => !document.querySelector('#accCard').hidden && !/Loading/.test(document.querySelector('#accBody').textContent)")
             T, txt = tiles(pg), pg.inner_text("#accBody")
             check("page: opens from ⚙️ Settings and closes Settings", pg.is_hidden("#setCard") and pg.is_visible("#accCard"))
-            check("page: one percentage each, rounded: temps 97%, current 88%, wind 81%, seas 63%",
-                  [t[0] for t in T] == ["97%", "88%", "81%", "63%"] and ["Water temperature map" in T[0][1], "Current direction" in T[1][1], "Wind" in T[2][1], "Seas" in T[3][1]] == [True] * 4, T)
+            check("page: one percentage each, rounded, except the water temperature (hidden Dec 15, 2026): current 88%, wind 81%, seas 63%",
+                  [t[0] for t in T] == ["—", "88%", "81%", "63%"] and "97" not in txt and "96" not in txt and "Accuracy checks are running; results will show here later." in T[0][2] and ["Water temperature map" in T[0][1], "Current direction" in T[1][1], "Wind" in T[2][1], "Seas" in T[3][1]] == [True] * 4, T)
             check("page: each says what it counts (within 1°F at the buoys, near shore; right a day ahead; within 5 kn; within 1 ft)",
-                  "within 1°F at the buoys" in T[0][2] and "near shore" in T[0][1] and "right a day ahead" in T[1][2] and "within 5 kn a day ahead" in T[2][2] and "within 1 ft a day ahead" in T[3][2], T)
+                  "near shore" in T[0][1] and "right a day ahead" in T[1][2] and "within 5 kn a day ahead" in T[2][2] and "within 1 ft a day ahead" in T[3][2], T)
             check("page: no tables or charts", pg.locator("#accBody table, #accBody canvas, #accBody svg").count() == 0)
             check("page: says what the scores cover", "last 30 days" in txt and "every 3 hours" in txt, txt[-300:])
             pg.screenshot(path="/tmp/acc_page.png", full_page=False)
@@ -313,15 +313,15 @@ with tempfile.TemporaryDirectory() as d:
             pg.wait_for_function("() => !/Loading/.test(document.querySelector('#accBody').textContent)"); pg.wait_for_timeout(300); T = tiles(pg)
             pg.screenshot(path="/tmp/acc_young.png")
             check("page: young log -> the current's percentage from the build's 14-day re-run, the others say when their first score comes",
-                  [t[0] for t in T] == ["—", "88%", "—", "—"] and "re-run" in T[1][2] and "few hours" in T[0][2] and "about a day" in T[2][2], T)
+                  [t[0] for t in T] == ["—", "88%", "—", "—"] and "re-run" in T[1][2] and "about a day" in T[2][2], T)
             pg.click("#accClose")
             body["v"] = json.dumps(acc_json(40, built_days=3)); pg.evaluate("() => sfcT.accOpen()")
             pg.wait_for_function("() => !/Loading/.test(document.querySelector('#accBody').textContent)"); pg.wait_for_timeout(300)
             pg.evaluate("document.querySelectorAll('#accBody .ic-alert').forEach(i => { if (!i.textContent) i.textContent = '⚠️'; })")   # (Dec 13 evening: the warning sign is the app's icon; read back as the sign)
-            check("page: stale log -> warns, still shows its percentages", "⚠️ These scores are from" in pg.inner_text("#accBody") and tiles(pg)[0][0] == "97%")
+            check("page: stale log -> warns, still shows its percentages", "⚠️ These scores are from" in pg.inner_text("#accBody") and tiles(pg)[2][0] == "81%" and tiles(pg)[0][0] == "—")
             pg.click("#accClose")
             body["v"] = None; pg.evaluate("() => sfcT.accOpen()"); pg.wait_for_timeout(500)
-            check("page: once loaded, a later failed fetch keeps showing the last percentages", tiles(pg)[0][0] == "97%")
+            check("page: once loaded, a later failed fetch keeps showing the last percentages", tiles(pg)[2][0] == "81%" and tiles(pg)[0][0] == "—")
             pg2 = ctx.new_page(); pg2.route("**/data/accuracy.json", lambda route: route.fulfill(status=404, body="no"))
             pg2.goto(base + "index.html#map"); pg2.wait_for_function("() => window.sfcT && sfcT.FC && sfcT.D")
             pg2.evaluate("() => sfcT.accOpen()"); pg2.wait_for_function("() => !/Loading/.test(document.querySelector('#accBody').textContent)")
