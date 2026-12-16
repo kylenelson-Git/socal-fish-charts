@@ -116,8 +116,10 @@ def buoy_urls():
         yield f"{SRV[s]}/tabledap/cwwcNDBCMet.csv?" + enc(q)
 
 def check(name, path):
-    with open(path, newline="") as f:
-        rows = list(csv.reader(f))
+    try:   # a file that can't be read (a stray byte, a field over csv's 131072-byte limit) is a failed check, never an exception
+        with open(path, newline="") as f:
+            rows = list(csv.reader(f))
+    except (UnicodeDecodeError, csv.Error, OSError) as e: return False, f"unreadable: {type(e).__name__}"
     if len(rows) < 3: return False, "no data rows"
     hdr = rows[0]
     if hdr != EXPECT[name]: return False, f"unexpected columns {hdr}"
