@@ -94,12 +94,12 @@ def write(path, passes, var="chlor_a", lon360=False):
         for t, rr in passes:
             for la, lo, c in rr: f.write(f"{t},0.0,{la:.5f},{lo + (360 if lon360 else 0):.5f},{c:.5f}\n")
             if not rr: f.write(f"{t},0.0,{LAT0:.5f},{big_cfg.LON0 + (360 if lon360 else 0):.5f},NaN\n")
-def build(work, olci_clear, aq, viirs_days=5):
+def build(work, olci_clear, aq, viirs_days=5, olci_fn=lambda k, T: T):
     """aq: k -> (clear mask, log10 truth -> Aqua's log10 reading); VIIRS (exact, 1.25x) for the first viirs_days days"""
     for f in ("big_chl.py", "big_cfg.py", "s3join.py", "b_sea.npy", "b_ds.npy"): shutil.copy(PIPE / f, work / f)
     np.save(work / "b_bestF.npy", np.where(sea, 62.0 + 0.5 * np.sin(LO * 3), np.nan)); (work / "in").mkdir()
-    write(work / "in/m_S3A.csv", [(f"{d}T18:00:00Z", rows(k, olci_clear[k], 0.02)) for k, d in enumerate(DAYS)])
-    write(work / "in/olci_S3A.csv", [(f"{d}T18:00:00Z", rows(k, olci_clear[k], 0.01, box=INNER)) for k, d in enumerate(DAYS)])
+    write(work / "in/m_S3A.csv", [(f"{d}T18:00:00Z", rows(k, olci_clear[k], 0.02, lambda T, k=k: olci_fn(k, T))) for k, d in enumerate(DAYS)])
+    write(work / "in/olci_S3A.csv", [(f"{d}T18:00:00Z", rows(k, olci_clear[k], 0.01, lambda T, k=k: olci_fn(k, T), box=INNER)) for k, d in enumerate(DAYS)])
     write(work / "in/m_S3B.csv", [(f"{DAYS[0]}T17:20:00Z", [])]); write(work / "in/olci_S3B.csv", [(f"{DAYS[0]}T17:20:00Z", [])])
     for s, off in ((("N20", math.log10(1.25)), ("N21", math.log10(1.25))) if viirs_days else ()):
         write(work / f"in/v_{s}.csv", [(f"{d}T19:30:00Z", rows(k, ALL, 0.0225, lambda T, o=off: T + o)) for k, d in enumerate(DAYS[:viirs_days])])
@@ -148,6 +148,46 @@ if R1:
     m20 = info1.get("match", {}).get("N20", {})
     check("VIIRS measured match unchanged", m20.get("measured") is True and abs(m20.get("off", 9) + math.log10(1.25)) < 0.02, m20)
 for w in (w1, w3): shutil.rmtree(w, ignore_errors=True)
+
+# 2d. break (front) detection never draws a join (plans/chl-fronts.md). Break cells per map, daily maps then the composite,
+#     from big_chl.py's summary line.
+import re
+def break_cells(log):
+    m = re.search(r'"cbrk_cells": \[(.*?)\]', log, re.S)
+    return [int(x) for x in m.group(1).split(",")] if m and m.group(1).strip() else None
+# A genuine break in the first look, then a flat brighter look over the east only.
+# The two dates meet on the composite. No single day shows a break at that join.
+def split_field(k, T):
+    return np.where(LO < -119, -0.5, -1.0) if k == 0 else np.full_like(T, math.log10(0.3))
+with tempfile.TemporaryDirectory() as tmp:
+    R, log, _ = build(pathlib.Path(tmp), [ALL, ~WEST] + [NONE] * 4,
+                      {k: (NONE, inv) for k in range(6)}, viirs_days=0, olci_fn=split_field)
+    check("two clear looks with different dates", R is not None and len(R["cdays"]) == 3, log[-300:])
+    if R:
+        cb = R["cbrkCell"]
+        check("both dates contribute", all((R["cage"] == n).sum() > 1000 for n in (0, 1)))
+        check("flat patches from different dates create no break", not cb[LO > -118.7].any(), cb[LO > -118.7].sum())
+        check("no displayed line along the date join", all(x < -118.7 for line in R["cbrk"][-1] for x, y in line))
+        check("same-day break survives on the composite", cb[np.abs(LO + 119) < 0.04].sum() > 100 and R["cbrk"][-1])
+# Sentinel-3's west edge on one day: flat OLCI east of it (rows 186 up), flat calibrated Aqua over the west (rows under 197),
+# 165 sea cells both saw; no VIIRS. join_s3_edge's shift toward Sentinel-3's level is for the display; the break map reads
+# each sensor's own calibrated values, so two flat looks give no break anywhere.
+RR, CC = np.indices((NY, NX))
+OL_E = (CC >= big_cfg.S3_JW) & (RR >= 186); AQ_W = (CC < 74) & (RR < 197)
+for aq_mg in (0.20, 0.30):
+    with tempfile.TemporaryDirectory() as tmp:
+        R, log, info = build(pathlib.Path(tmp), [OL_E] + [NONE] * 5,
+                          {k: ((AQ_W if k == 0 else NONE), lambda T, a=aq_mg: np.full_like(T, inv(math.log10(a)))) for k in range(6)},
+                          viirs_days=0, olci_fn=lambda k, T: np.full_like(T, math.log10(0.10)))
+        tag = f"flat 0.10 OLCI beside {aq_mg:.2f} Aqua"
+        check(f"{tag}: one day, both sensors in it", R is not None and len(R["cdays"]) == 2
+              and bool(((R["ccube"][0] > math.log10(0.15)) & sea).any()) and bool(((R["ccube"][0] < math.log10(0.12)) & sea).any()), log[-600:])
+        check(f"{tag}: 165 spots both saw, Aqua on its usual match", info.get("match", {}).get("AQ", {}).get("n") == 165
+              and info["match"]["AQ"].get("measured") is False, info.get("match"))
+        if R:
+            n = break_cells(log)
+            check(f"{tag}: no break cells on the daily or composite map", n is not None and len(n) == 2 and not any(n) and not R["cbrkCell"].any(), n)
+            check(f"{tag}: no break lines on the daily or composite map", all(len(c) == 0 for c in R["cbrk"]), [len(c) for c in R["cbrk"]])
 
 # ---------- 3. the app's words ----------
 if BASE:

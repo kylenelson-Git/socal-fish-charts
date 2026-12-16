@@ -314,5 +314,5 @@ out = {"cdays": keep + ["comp"], "clabs": labs, "cshort": short, "cticks": ticks
        "cest": [day[k]["est"] for k in keep]}   # per day: the satellites on their usual match it is mostly built from, or None   # afternoon looks are in the map, and whose (for the app's note)
 np.save("b_chl_comp.npy", comp)
 import pickle; pickle.dump(out, open("b_chl.pkl", "wb"))
-print(json.dumps({"viirs_used": use_viirs, "afternoon_in_map": bool(PM), "afternoon_sats": PMS, "shares": shares, "core": int(core.sum()), "edge": int(edge.sum()), "cbrk_lines": [len(c) for c in cbrk], "crange_mg": [round(10 ** x, 3) for x in crange],
+print(json.dumps({"viirs_used": use_viirs, "afternoon_in_map": bool(PM), "afternoon_sats": PMS, "shares": shares, "core": int(core.sum()), "edge": int(edge.sum()), "cbrk_lines": [len(c) for c in cbrk], "cbrk_cells": [int((np.nan_to_num(g) >= CT).sum()) for g in G], "crange_mg": [round(10 ** x, 3) for x in crange],
                   "blue_pct": round(100 * blue.sum() / max(1, clear.sum())), "box": box}, indent=1)); print(cstats); print(clede)
