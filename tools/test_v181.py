@@ -68,6 +68,12 @@ check("kelp_box_and_harbors", kelp.BOX[0] <= -120.5 and kelp.BOX[3] >= 34.5 and 
 # ---------- the accuracy check is wired up ----------
 wf = (ROOT / ".github/workflows/accuracy.yml").read_text()
 check("daily_accuracy_check", "python3 tools/audit_live.py --quick" in wf and "schedule:" in wf and (ROOT / "tools/audit_live.py").exists())
+# the scorer loads pipeline/coastdir.py (NumPy) for matched current rows: the score step must install NumPy at daily.yml's pin
+# (Dec 16: three scheduled runs saved samples but failed to score on a missing NumPy, hidden by continue-on-error)
+import re as _re
+_score = wf.split("name: Score what has come due", 1)[-1].split("- name:", 1)[0]
+_pin = _re.search(r"numpy==([\d.]+)", (ROOT / ".github/workflows/daily.yml").read_text())
+check("accuracy_score_step_installs_numpy_at_daily_pin", bool(_pin) and f"numpy=={_pin.group(1)}" in _score and _score.index("numpy==") < _score.index("accuracy_log.py score"), _score[:300])
 
 # ---------- the app: the crosshair warns inside the new reserves ----------
 def inside_point(a):
