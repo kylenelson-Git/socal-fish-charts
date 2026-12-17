@@ -1757,7 +1757,7 @@ function openMarksGuard() {
 // Remember only this launch's new spots saved before native recovery.
 // An earlier receipt matching local storage can also mean deletion or an edit.
 let startupSpotWrite = null;
-function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, adding) {
+function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, adding, exported) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction('guard', 'readwrite'), guard = tx.objectStore('guard');
     let state = 'retry';
@@ -1773,6 +1773,10 @@ function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, adding) {
           empty = localStorage.getItem('sfc.marks') === null;
         } catch (_) { return; }
       }
+      // Loss of localStorage leaves readMarks() at []. The latest guard
+      // confirming that exact value after this native backup is a deletion.
+      if (mirrorHash && pending && empty && last && last.hash === oldHash &&
+          Number.isFinite(exported) && exported <= last.time) { state = 'cleared'; return; }
       const ownStartup = pending && last && startupSpotWrite && last.time === startupSpotWrite.time &&
         last.hash === startupSpotWrite.hash && last.hash === oldHash && !empty;
       if (last && Math.abs(Date.now() - last.time) < 60000) {
@@ -1796,21 +1800,22 @@ function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, adding) {
   });
 }
 // A null change takes a checked snapshot for a private backup.
-async function changeMarks(change, mirror = null, adding = false) {
+async function changeMarks(change, mirror = null, adding = false, exported = NaN) {
   const update = async () => {
     const db = await openMarksGuard();
     try {
       const mirrorHash = NATIVE && mirror ? await marksDigest(mirror) : null;
       for (let i = 0; i < 8; i++) {
         const list = readMarks();
-        const before = await marksDigest(list);
+        const before = await marksDigest(list), wasEmpty = list.length === 0;
         if (change && change(list) === false) {
           marks = readMarks();
           drawMarks();
           toast('That spot changed in another window. Check the updated list and try again.', 6500);
           return false;
         }
-        const state = await tryMarksWrite(db, before, change ? await marksDigest(list) : null, list, mirrorHash, adding);
+        const state = await tryMarksWrite(db, before, change ? await marksDigest(list) : null, list, mirrorHash, adding, wasEmpty ? exported : NaN);
+        if (state === 'cleared') return 'cleared';
         if (state === 'read') return list;
         if (state === 'ok') return true;
         if (state === 'full') {
@@ -4684,8 +4689,9 @@ async function mirrorCheck() {   // at start-up, before anything is written over
       const photos = {};
       for (const e of Array.isArray(d.log) ? d.log : []) if (e && typeof e.photo === 'string') { const ph = await SFCN.read(`${MIRROR_PH}/${e.photo}.txt`).catch(() => null); if (ph) photos[e.photo] = ph; }
       d.photos = photos;
-      if (await restoreFile(new File([JSON.stringify(d)], 'saved-copy.json', { type: 'application/json' }), true) === false) return;
-      toast('Your spots and catch log came back from the copy saved inside the app.', 6000);
+      const result = await restoreFile(new File([JSON.stringify(d)], 'saved-copy.json', { type: 'application/json' }), true);
+      if (result === false) return;
+      toast(result === 'cleared' ? 'Skipped spots deleted since this backup.' : 'Your spots and catch log came back from the copy saved inside the app.', 6000);
     }
     const log = await DB.all().catch(() => []); mirrorLast = marks.length + routes.length + tracks.length + log.length;
   } catch (e) { console.warn('saved copy check', e); }
@@ -5572,14 +5578,16 @@ async function restoreFile(file, fromMirror = false) {
   let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t a Saltwater Dashboard backup file.'); return; }
   if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t a Saltwater Dashboard backup file.'); return; }   // the id inside stays the old one, so old backups still restore
   let nm = 0, nr = 0, nt = 0, nc = 0;
-  if (Array.isArray(d.marks) && d.marks.length && !await changeMarks(latest => {
+  const result = Array.isArray(d.marks) && d.marks.length ? await changeMarks(latest => {
     nm = 0;
     for (const m of Array.isArray(d.marks) ? d.marks : []) {
       if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180) || latest.some(x => x.lat === m.lat && x.lon === m.lon)) continue;
       const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
       const src = ['tap', 'cross', 'gps', 'map', 'typed', 'pin'].includes(m.src) ? m.src : null;
       latest.push({ ...(src ? { src } : {}), name: cleanStr(m.name, 80) || `Mark ${latest.length + 1}`, lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }); nm++; }
-  }, fromMirror ? d.marks : null)) return false;
+  }, fromMirror ? d.marks : null, false, fromMirror ? Date.parse(d.exported) : NaN) : true;
+  if (result === false) return false;
+  if (result === 'cleared') nm = 0;
   for (const r of Array.isArray(d.routes) ? d.routes : []) {
     if (!r || typeof r.id !== 'string' || routes.some(x => x.id === r.id) || !Array.isArray(r.pts)) continue;
     const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); if (pts.length < 2) continue;
@@ -5615,6 +5623,7 @@ async function restoreFile(file, fromMirror = false) {
   const skipped = invalid ? ` Skipped ${nOf(invalid, 'catch', 'catches')} with invalid backup details.` : '';
   const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
   if (!keepFailed) toast(`Restored ${nOf(nm, 'mark')}, ${nOf(nr, 'route')}, ${nOf(nt, 'track')} and ${nOf(nc, 'catch', 'catches')} (duplicates skipped).${ng ? ` ${nOf(ng, 'code group')} came back too.` : ''}${skipped}${short}`, short || invalid ? 12000 : 5000);
+  if (result === 'cleared') return result;
 }
 // Only the current calculation belongs in filters and CSV. Read a snapshot separately
 // so its nested values get the same backup validation as ordinary conditions.
