@@ -370,6 +370,21 @@ async def run():
         check('one_tap_off_leaves_reserves_and_other_layers', before == after and after['mpa'] is True and after['mpaCanvas'] >= 1, (before, after))
         await pg.evaluate("document.querySelector('#lRf').click()"); await pg.wait_for_timeout(500)
         check('switch_turns_it_back_on', await pg.evaluate("sfcT.S.rf === true") and await pg.evaluate(PANE) >= 2)
+        # a refetch that brings a lower revision (a late answer, no service worker in between) never replaces newer rules already loaded
+        R0 = D.get('revision') if isinstance(D.get('revision'), int) else 2026121700
+        n0 = len(rfreq)
+        async def newer_file(route): await route.fulfill(body=json.dumps(revised(R0 + 50, '2026-12-16', True)), content_type='application/json')
+        await ctx.route('**/data/rockfish.json*', newer_file)
+        await pg.evaluate("window.sfcRockfish.ctl.at(Date.parse('2026-10-18T12:00:00-07:00'))"); await pg.wait_for_timeout(1500)
+        d1 = await pg.evaluate("window.sfcRockfish.ctl.drawn()")
+        await ctx.unroute('**/data/rockfish.json*', newer_file)
+        async def older_file(route): await route.fulfill(body=json.dumps(revised(R0 + 49, '2026-12-16', False)), content_type='application/json')
+        await ctx.route('**/data/rockfish.json*', older_file)
+        await pg.evaluate("window.sfcRockfish.ctl.at(Date.parse('2026-10-19T12:00:00-07:00'))"); await pg.wait_for_timeout(1500)
+        d2 = await pg.evaluate("window.sfcRockfish.ctl.drawn()")
+        await ctx.unroute('**/data/rockfish.json*', older_file)
+        check('page_never_steps_back_to_a_lower_revision', len(rfreq) >= n0 + 2 and d1['state'] == 'noLine' and d2['day'] == '2026-10-19' and d2['state'] == 'noLine' and d2['lines'] == 0
+              and 'closed in all waters' in d2['text'], (len(rfreq) - n0, d1['state'], d2))
         # a rules file with an unknown mode, fetched at the next Pacific day: the chip says not verified and nothing is drawn
         weird = copy.deepcopy(D); rl(weird, '2026-10-01', 'shelf')['mode'] = 'depthOnly'
         async def weird_file(route): await route.fulfill(body=json.dumps(weird), content_type='application/json')
@@ -397,7 +412,9 @@ def revised(rev, verified, oct_shelf_closed):
 
 async def sw_copies(b, code):
     """The real service worker, offline: the data cache and the installed shell each keep a copy of the rules; the newest
-    revision is the one shown (either way round), marked as the saved copy, and still after California's midnight."""
+    revision is the one shown (either way round), marked as the saved copy, and still after California's midnight. Online, an
+    older or broken 200 never replaces a newer saved closure, on screen or in the cache (offline -> older 200 -> offline), nor
+    does a late older answer when two fetches race; with no good copy anywhere it is "not verified"."""
     ctx = await b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
     await ctx.add_init_script("try { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.tipsSeen', '1'); } catch (e) {}")
     if code:
@@ -416,7 +433,7 @@ async def sw_copies(b, code):
     async def down(route): hits.append(route.request.url); await route.abort('internetdisconnected')
     await ctx.route('**/data/rockfish.json*', down)
     PUT = """async ([shell, a, b]) => { const u = new URL('data/rockfish.json', location.href).href;
-        const put = async (n, d) => (await caches.open(n)).put(u, new Response(JSON.stringify(d), { headers: { 'Content-Type': 'application/json' } }));
+        const put = async (n, d) => (await caches.open(n)).put(u, new Response(typeof d === 'string' ? d : JSON.stringify(d), { headers: { 'Content-Type': 'application/json' } }));
         await put('sfc-data', a); await put(shell, b); }"""
     VIEW = "() => window.dispatchEvent(new CustomEvent('sfc-test-view', { detail: { lat: 33.6, lon: -118.05, z: 10 } }))"
     LOOK = "(() => ({ dr: window.sfcRockfish.ctl.drawn(), short: document.querySelector('#rfShort').textContent, hidden: document.querySelector('#rfChip').hidden }))()"
@@ -442,13 +459,124 @@ async def sw_copies(b, code):
             check(f'sw_{name}_closure_named', re.search(r'shelf and slope rockfish and lingcod[^.]*closed in all waters', v['dr']['text']) or re.search(r'rockfish, cabezon, greenlings and lingcod closed in all waters', v['dr']['text']), v['dr']['text'])
     check('sw_the_network_was_refused_for_the_rules', len(hits) >= 2, hits)
     await ctx.unroute('**/data/rockfish.json*', down)
-    # online again: the server's copy, not marked as saved
-    await pg.reload(wait_until='domcontentloaded'); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(800)
-    await pg.evaluate("window.sfcRockfish.ctl.at(Date.parse('2026-10-15T12:00:00-07:00'))")
-    await pg.evaluate("(() => { const i = document.querySelector('#lRf'); if (!i.checked) i.click(); })()")
-    await pg.evaluate(VIEW); await pg.wait_for_timeout(1500)
-    v = await pg.evaluate(LOOK)
+
+    asked = []
+    async def network(body):   # the server's answer from now on (None: no connection)
+        await ctx.unroute('**/data/rockfish.json*')
+        async def h(route):
+            asked.append(route.request.url)
+            if body is None: await route.abort('internetdisconnected')
+            else: await route.fulfill(body=body if isinstance(body, str) else json.dumps(body), content_type='application/json')
+        await ctx.route('**/data/rockfish.json*', h)
+    async def show(iso='2026-12-17T12:00:00-08:00'):   # the page loaded afresh at instant iso, the layer on, over the mainland line
+        await pg.reload(wait_until='domcontentloaded'); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(800)
+        await pg.evaluate("iso => window.sfcRockfish.ctl.at(Date.parse(iso))", iso)
+        await pg.evaluate("(() => { const i = document.querySelector('#lRf'); if (!i.checked) i.click(); })()")
+        await pg.evaluate(VIEW); await pg.wait_for_timeout(1500)
+        return await pg.evaluate(LOOK)
+    KEPT = """async ([shell]) => { const u = new URL('data/rockfish.json', location.href).href;
+        const rev = async n => { const r = await (await caches.open(n)).match(u); if (!r) return null; try { return (await r.json()).revision; } catch (e) { return 'unreadable'; } };
+        const extra = (await (await caches.open('sfc-data')).keys()).filter(r => r.url !== u && r.url.split('?')[0] === u).length;
+        return extra ? ['extra copies', extra] : [await rev('sfc-data'), await rev(shell)]; }"""
+    async def kept(): return await pg.evaluate(KEPT, [shell])
+    def closed_saved(v, day='Dec 17, 2026'):   # Dec 17: both groups closed (an in-season closure), from the copy saved on this phone
+        return (v['dr']['state'] == 'noLine' and v['dr']['side'] == [] and v['dr']['lines'] == 0 and not v['hidden'] and 'closed in all waters' in v['dr']['text']
+                and f'saved copy, verified {day}' in v['short'] and f'Saved copy, verified {day}' in v['dr']['text'])
+
+    # online again with a truly newer revision: the server's copy, not marked as saved, and it becomes the saved one
+    await network(revised(R + 5, '2026-12-17', False))
+    v = await show('2026-10-15T12:00:00-07:00')
     check('sw_online_copy_not_marked_saved', v['dr']['state'] == 'line' and 'saved copy' not in v['short'].lower() and 'saved copy' not in v['dr']['text'].lower(), v)
+    check('sw_online_newer_copy_saved', (await kept())[0] == R + 5, await kept())
+
+    # the hold: a newer saved closure (data cache), the shell and the server one revision older (partial). Offline, then the
+    # older 200, then offline again: the newer saved closure throughout, marked saved, and never overwritten
+    await network(None)
+    await pg.evaluate(PUT, [shell, revised(R + 1, '2026-12-17', True), revised(R, '2026-12-16', False)])
+    v = await show()
+    check('sw_hold_offline_shows_the_newer_saved_closure', closed_saved(v), v)
+    await network(revised(R, '2026-12-16', False)); n0 = len(asked)
+    v = await show()
+    check('sw_hold_older_200_never_replaces_the_newer_saved_closure', len(asked) > n0 and closed_saved(v), (len(asked) - n0, v))
+    check('sw_hold_older_200_never_written_over_it', await kept() == [R + 1, R], await kept())
+    await network(None)
+    v = await show()
+    check('sw_hold_offline_again_still_the_newer_saved_closure', closed_saved(v) and await kept() == [R + 1, R], (v, await kept()))
+    # either way round: the newer closure only in the shell, the data cache and the server older
+    await pg.evaluate(PUT, [shell, revised(R, '2026-12-16', False), revised(R + 1, '2026-12-17', True)])
+    await network(revised(R, '2026-12-16', False)); n0 = len(asked)
+    v = await show()
+    check('sw_hold_older_200_never_replaces_a_newer_shell_closure', len(asked) > n0 and closed_saved(v), (len(asked) - n0, v))
+    await network(None)
+    v = await show()
+    check('sw_hold_newer_shell_closure_still_shown_offline', closed_saved(v), (v, await kept()))
+
+    # a broken answer (an unknown mode) never replaces a good saved copy, however high its revision; a broken saved copy never counts
+    weird = revised(R + 9, '2026-12-17', False); weird['rules'][0]['mode'] = 'depthOnly'
+    await pg.evaluate(PUT, [shell, revised(R + 1, '2026-12-17', True), revised(R, '2026-12-16', False)])
+    await network(weird)
+    v = await show()
+    check('sw_broken_200_never_replaces_a_good_saved_copy', closed_saved(v) and (await kept())[0] == R + 1, (v, await kept()))
+    await network(None)
+    await pg.evaluate(PUT, [shell, weird, revised(R + 1, '2026-12-17', True)])
+    v = await show()
+    check('sw_broken_saved_copy_with_a_higher_revision_never_counts', closed_saved(v), v)
+    # nothing good anywhere (unreadable and broken, online or not): not verified, never a line or "No depth limit"
+    def not_verified(v): return v['dr']['state'] == 'unverified' and v['dr']['lines'] == 0 and 'not verified' in v['short'] and 'no depth limit' not in (v['short'] + v['dr']['text']).lower()
+    await pg.evaluate(PUT, [shell, '{"revision": 20261217', weird])
+    v = await show()
+    check('sw_unreadable_and_broken_offline_not_verified', not_verified(v), v)
+    await network(weird)
+    v = await show()
+    check('sw_unreadable_and_broken_online_not_verified', not_verified(v), v)
+
+    # two fetches racing: the newer answer comes first, the older (still newer than what was saved) late. The late one never wins:
+    # its fetch gets the newer copy, marked saved, and the data cache keeps the newer
+    held = []
+    async def hold(route): asked.append(route.request.url); held.append(route)
+    # (each its own query, so the browser's HTTP cache can't queue the second behind the first; the worker keeps one copy either way)
+    GET = "n => { window.__rf = window.__rf || []; window.__rf.push(fetch('data/rockfish.json?race=' + n, { cache: 'no-cache' }).then(async r => ({ saved: r.headers.get('X-SFC-Saved'), rev: (await r.json()).revision }))); }"
+    async def wait_held(n):
+        for _ in range(100):
+            if len(held) >= n: return True
+            await asyncio.sleep(.1)
+        return False
+    async def race(first_answers, both_at_once):
+        """Two fetches held at the server; answered newer first (one at a time, or both at once). Returns the two results."""
+        held.clear(); await pg.evaluate("window.__rf = []")
+        await ctx.unroute('**/data/rockfish.json*'); await ctx.route('**/data/rockfish.json*', hold)
+        await pg.evaluate(GET, 1); ok1 = await wait_held(1)
+        await pg.evaluate(GET, 2); ok2 = await wait_held(2)
+        if not (ok1 and ok2 and len(held) == 2): return None
+        older, newer = first_answers
+        body = lambda d: dict(body=json.dumps(d), content_type='application/json')
+        if both_at_once:
+            await asyncio.gather(held[1].fulfill(**body(newer)), held[0].fulfill(**body(older)))
+        else:
+            await held[1].fulfill(**body(newer))
+            b = await pg.evaluate("window.__rf[1]")
+            await held[0].fulfill(**body(older))
+            return [await pg.evaluate("window.__rf[0]"), b]
+        return [await pg.evaluate("window.__rf[0]"), await pg.evaluate("window.__rf[1]")]
+    await network(None)
+    await pg.evaluate(PUT, [shell, revised(R, '2026-12-16', False), revised(R, '2026-12-16', False)])
+    await show()
+    res = await race((revised(R + 2, '2026-12-17', False), revised(R + 3, '2026-12-17', True)), False)
+    check('sw_race_late_older_reply_gets_the_newer_copy_marked_saved', res is not None and res[1] == {'saved': None, 'rev': R + 3} and res[0] == {'saved': '1', 'rev': R + 3}, res)
+    check('sw_race_late_older_reply_never_written', await kept() == [R + 3, R], await kept())
+    await network(None)
+    v = await show()
+    check('sw_race_offline_after_shows_the_newer_closure', closed_saved(v), v)
+    # both answers at the same moment: whichever is weighed first, the newer one is what stays saved
+    await pg.evaluate(PUT, [shell, revised(R, '2026-12-16', False), revised(R, '2026-12-16', False)])
+    await show()
+    res = await race((revised(R + 6, '2026-12-17', False), revised(R + 7, '2026-12-17', True)), True)
+    check('sw_race_at_once_newer_kept', res is not None and res[1] == {'saved': None, 'rev': R + 7} and res[0] in ({'saved': '1', 'rev': R + 7}, {'saved': None, 'rev': R + 6})
+          and await kept() == [R + 7, R], (res, await kept()))
+    await network(None)
+    v = await show()
+    check('sw_race_at_once_offline_after_shows_the_newer_closure', closed_saved(v), v)
+    await ctx.unroute('**/data/rockfish.json*')
     check('sw_no_page_errors', not errs, errs[:3])
     await ctx.close()
 
