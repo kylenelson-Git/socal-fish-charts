@@ -513,6 +513,7 @@ def radar_run(fake, cache_end=None, cache_blank=(), ds="ucsdHfrW6"):
     return h0, U, V, n, err
 own = lambda h0, U, hs, ok: [h for h in hs if np.isfinite(at(h0, U, h)[0]) and at(h0, U, h)[0] not in ok(h)]   # hours holding a value that isn't theirs
 cells = lambda h0, U, h: int(np.isfinite(at(h0, U, h)).sum())
+near = lambda x, y: abs(float(x) - y) < 1e-3   # NDBC's values pass through float32 (x 0.01 x 100): 67 reads 66.99999
 
 # 11a: NDBC's window moves an hour between the axes request and the data request (the review's repro)
 f = Radar(nd_end=E, roll=1); h0, U, V, n, err = radar_run(f, E - 1)
@@ -532,7 +533,7 @@ check("11a cold start from NDBC alone with a moved window: nothing is recorded u
 
 # 11b: an omitted suffix. The kept record ends at E-1; both sources list E; CoastWatch (first on a tie) answers 200 through E-1
 f = Radar(cw=E, cw_end=E - 1, nd_end=E); h0, U, V, n, err = radar_run(f, E - 1)
-check("11b the hour CoastWatch left out (E) comes from NDBC, which lists it", at(h0, U, E)[0] == nd(E) and at(h0, V, E)[0] == -nd(E), (at(h0, U, E)[0], f.nd_data))
+check("11b the hour CoastWatch left out (E) comes from NDBC, which lists it", near(at(h0, U, E)[0], nd(E)) and near(-at(h0, V, E)[0], nd(E)), (at(h0, U, E)[0], f.nd_data))
 check("11b ...in one NDBC data request, for E alone", f.nd_data == [(E, E)], f.nd_data)
 check("11b ...the hours CoastWatch sent stay CoastWatch's", all(at(h0, U, h)[0] == 20 for h in range(E - 6, E)), [at(h0, U, h)[0] for h in range(E - 6, E)])
 f = Radar(cw=E, cw_end=E - 1, nd_end=E - 1); h0, U, V, n, err = radar_run(f, E - 1)
@@ -544,10 +545,10 @@ check("11c an hour sent empty stays empty, one sent thin keeps its one cell, and
       np.isnan(at(h0, U, E)).all() and cells(h0, U, E - 1) == 1 and f.nd_data == [], (cells(h0, U, E), cells(h0, U, E - 1), f.nd_data))
 f = Radar(cw=E, cw_end=E - 1, thin={E - 1}, nd_end=E); h0, U, V, n, err = radar_run(f, E - 1)
 check("11c left-out E comes from NDBC while the thin E-1 CoastWatch sent isn't topped up",
-      at(h0, U, E)[0] == nd(E) and cells(h0, U, E - 1) == 1 and f.nd_data == [(E, E)], (at(h0, U, E)[0], cells(h0, U, E - 1), f.nd_data))
+      near(at(h0, U, E)[0], nd(E)) and cells(h0, U, E - 1) == 1 and f.nd_data == [(E, E)], (at(h0, U, E)[0], cells(h0, U, E - 1), f.nd_data))
 f = Radar(cw=E, cw_end=E - 4, nd_end=E); h0, U, V, n, err = radar_run(f, E - 1, cache_blank={E - 3})
 check("11c the kept record's hours aren't asked again: E-3 (withdrawn earlier) stays empty, E-2 and E-1 keep theirs, only E from NDBC",
-      np.isnan(at(h0, U, E - 3)).all() and at(h0, U, E - 2)[0] == (E - 2) % 10 and at(h0, U, E - 1)[0] == (E - 1) % 10 and at(h0, U, E)[0] == nd(E) and f.nd_data == [(E, E)],
+      np.isnan(at(h0, U, E - 3)).all() and at(h0, U, E - 2)[0] == (E - 2) % 10 and at(h0, U, E - 1)[0] == (E - 1) % 10 and near(at(h0, U, E)[0], nd(E)) and f.nd_data == [(E, E)],
       ([at(h0, U, h)[0] for h in range(E - 3, E + 1)], f.nd_data))
 
 # 11d: a reply's u and v must be on the hours and grid lines asked for, and alike
