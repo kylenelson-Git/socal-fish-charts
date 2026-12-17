@@ -16,6 +16,8 @@ Plain Python on made-up inputs: no network, no browser (the app's unpack() is ru
   9 b_text.py: a root-mean-square number is never called a "typical miss" (the accuracy log's typical miss is a median)
  10 currents.py / forecast_currents.py / model_currents.py: a radar hour never goes back past a valid newer one already live
     or kept (plans/radar-hour-regress.md)
+ 11 forecast_currents.py: every radar hour under its own time (NDBC's reply checked against the indexes asked for), an hour
+    a source left out at the end asked once of the other source (plans/radar-axis-check.md)
 (8, wind.py's fog and thunder reach, is in tools/test_wind_waves.py.)      usage: python3 tools/test_pipeline_fixes.py"""
 import base64, datetime as dt, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -420,6 +422,174 @@ if hasattr(MD, "depth_hour"):
     surf = {"name": "model", "model": True, "nowEnd": "2026-12-16T09:00Z"}
     check("10p depth at 15:00:01 uses the surface's published 09Z, not 15Z", MD.depth_hour(r9 + [surf], t_depth) == h9, MD.depth_hour(r9 + [surf], t_depth))
     check("10p no surface grid this run: depth falls back to the radar rule", MD.depth_hour(r9, t_depth) == dt.datetime(2026, 12, 16, 15, tzinfo=dt.timezone.utc), MD.depth_hour(r9, t_depth))
+
+# ---------- 11. forecast_currents.record(): every radar hour under its own time (plans/radar-axis-check.md) ----------
+# Fake CoastWatch (both ERDDAP servers) and NDBC THREDDS at the HTTP level, under polite's own count: get(), fetch(), fetch_ndbc(),
+# dods() and the netCDF reader run for real. NDBC's u for hour h is nd(h) cm/s (v = -u), CoastWatch's 20 (v -10), the kept
+# record's h % 10 (v the same, negative).
+import contextlib, io, math, struct, urllib.error
+from collections import Counter
+from urllib.parse import unquote
+from scipy.io import netcdf_file
+import polite
+E = 499271; NOW = E + 1; H = 3600
+nd = lambda h: (h * 7) % 45 + 50                          # different every hour for 45 hours: a reading under another hour shows
+NLAT = np.array([32.0, 32.40, 33.0, 33.62, 34.1], "float32"); NLON = np.array([-119.2, -118.70, -117.9, -117.05, -116.5], "float32")   # NDBC's whole grid, ours inside
+CWS = ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"]
+PF, UP, ND = "coastwatch.pfeg.noaa.gov", "upwell.pfeg.noaa.gov", "dods.ndbc.noaa.gov"
+class Resp(io.BytesIO):
+    def __enter__(s): return s
+    def __exit__(s, *a): return False
+def enc(arrs):
+    """A DAP2 .dods reply: [(type, name, [(dim, n)], values)] in order (16-bit numbers travel as 32, as dods() reads them)."""
+    head = "Dataset {\n" + "".join(f"    {t} {n}" + "".join(f"[{d} = {k}]" for d, k in dims) + ";\n" for t, n, dims, _ in arrs) + "} fake;\nData:\n"
+    code = {"Int16": ">i4", "Int32": ">i4", "Float32": ">f4"}
+    return head.encode() + b"".join(struct.pack(">II", np.size(v), np.size(v)) + np.asarray(v).astype(code[t]).tobytes() for t, _, _, v in arrs)
+class Radar:
+    """cw: the newest hour CoastWatch lists (None: down); cw_end: the newest it really sends (a 200 short of its listing); blank /
+    thin: hours it sends with no data / one cell of 9; cw_data_down: its data requests refused. nd_end: NDBC's newest hour (None:
+    down); roll: its window moves that many hours on after the axes are read; v_off: its v's time map that many hours off u's;
+    reply_lat: its reply's lat lines a cell off its own axes; grid_lat: its whole grid a cell off ours (axes and replies agree);
+    nd_data_down: its data requests refused."""
+    def __init__(s, cw=None, cw_end=None, blank=(), thin=(), cw_data_down=False, nd_end=None, roll=0, v_off=0, reply_lat=False, grid_lat=False, nd_data_down=False):
+        s.cw, s.cw_end, s.blank, s.thin, s.cw_data_down = cw, cw if cw_end is None else cw_end, set(blank), set(thin), cw_data_down
+        s.nd_end, s.roll, s.v_off, s.reply_lat, s.nd_data_down = nd_end, roll, v_off, reply_lat, nd_data_down
+        s.hours = list(range(nd_end - TT - 30, nd_end + 1)) if nd_end is not None else []; s.lat = NLAT + np.float32(0.054 if grid_lat else 0)
+        s.cw_data, s.nd_data = [], []
+    def open(s, req, data=None, timeout=None, *a, **k):
+        u = unquote(req.full_url); host = u.split("/")[2]
+        def no(code=503): raise urllib.error.HTTPError(u, code, "refused (test)", {}, None)
+        if host in (PF, UP):
+            if s.cw is None: no()
+            if "time[(last)]" in u: return Resp(f"time\nUTC\n{dt.datetime.fromtimestamp(s.cw * H, dt.timezone.utc):%Y-%m-%dT%H:00:00Z}\n".encode())
+            a, b = (int(dt.datetime.fromisoformat(x.replace("Z", "+00:00")).timestamp()) // H for x in re.search(r"water_u\[\((.*?)\):1:\((.*?)\)\]", u).groups())
+            s.cw_data.append((a, b))
+            if s.cw_data_down: no()
+            hrs = np.arange(a, min(b, s.cw_end) + 1)
+            if not len(hrs): no(404)   # (ERDDAP: no matching results)
+            bio = io.BytesIO(); f = netcdf_file(bio, "w")
+            for n, x in (("time", hrs * float(H)), ("latitude", FLAT), ("longitude", FLON)):
+                f.createDimension(n, len(x)); f.createVariable(n, "d", (n,))[:] = x
+            for n, val in (("water_u", .2), ("water_v", -.1)):
+                x = np.full((len(hrs), 9), val, "float32")
+                for i, h in enumerate(hrs):
+                    if h in s.blank: x[i] = -999
+                    elif h in s.thin: x[i, 1:] = -999
+                w = f.createVariable(n, "f", ("time", "latitude", "longitude")); w._FillValue = np.float32(-999); w[:] = x.reshape(len(hrs), 3, 3)
+            f.flush(); return Resp(bio.getvalue())
+        if host == ND:
+            if s.nd_end is None: no()
+            if u.endswith(".das"): return Resp(b"Attributes {\n    u {\n        Float32 scale_factor 0.01;\n        Int16 _FillValue -32768;\n    }\n}\n")
+            if u.endswith("?lat,lon,time"):
+                out = enc([("Float32", "lat", [("lat", len(s.lat))], s.lat), ("Float32", "lon", [("lon", len(NLON))], NLON), ("Int32", "time", [("time", len(s.hours))], np.array(s.hours) * H)])
+                if s.roll: s.hours = s.hours[s.roll:] + [s.hours[-1] + 1 + k for k in range(s.roll)]
+                return Resp(out)
+            t0, t1, j0, j1, i0, i1 = map(int, re.search(r"\?u\[(\d+):1:(\d+)\]\[(\d+):1:(\d+)\]\[(\d+):1:(\d+)\]", u).groups())
+            hrs = np.array(s.hours[t0:t1 + 1]); s.nd_data.append((int(hrs[0]), int(hrs[-1])))
+            if s.nd_data_down: no()
+            n, ny, nx = len(hrs), j1 - j0 + 1, i1 - i0 + 1; la = s.lat[j0:j1 + 1] + np.float32(0.054 if s.reply_lat else 0); lo = NLON[i0:i1 + 1]
+            val = np.array([nd(h) for h in hrs])[:, None, None] * np.ones((1, ny, nx), "int64")
+            grid = lambda nm, x, tm: [("Int16", nm, [("time", n), ("lat", ny), ("lon", nx)], x), ("Int32", "time", [("time", n)], tm),
+                                      ("Float32", "lat", [("lat", ny)], la), ("Float32", "lon", [("lon", nx)], lo)]
+            return Resp(enc(grid("u", val, hrs * H) + grid("v", -val, (hrs + s.v_off) * H)))
+        raise AssertionError(u)
+def radar_run(fake, cache_end=None, cache_blank=(), ds="ucsdHfrW6"):
+    """record() with a kept record ending at cache_end (None: a cold start), hours in cache_blank kept empty (an earlier
+    withdrawal), and the fake servers. Returns (h0, U, V, requests per host from polite's own log, the error raised or None)."""
+    tmp = tempfile.mkdtemp(); saved = (FC.IN, list(FC.SKIP), list(FC.SERVERS), polite._orig_urlopen, polite.LOG, FC.time.sleep)
+    if cache_end is not None:
+        hc = cache_end - TT + 1 + np.arange(TT); u = (hc % 10).astype("int8")[:, None].repeat(9, 1); u[np.isin(hc, list(cache_blank))] = -128
+        np.savez_compressed(os.path.join(tmp, f"hfr_{ds}.npz"), h0=hc[0], lat=FLAT, lon=FLON, u=u, v=np.where(u == -128, -128, -u).astype("int8"))
+    FC.IN = tmp; FC.SKIP[:] = []; FC.SERVERS[:] = CWS; polite._orig_urlopen = fake.open; polite.LOG = os.path.join(tmp, "req.log"); FC.time.sleep = lambda x: None
+    h0 = U = V = err = None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            try: h0, lat, lon, U, V = FC.record(ds, LA2, LO2, NOW)
+            except RuntimeError as e: err = e
+        n = Counter(r[0] for r in polite.read_log())
+    finally:
+        FC.IN, polite._orig_urlopen, polite.LOG, FC.time.sleep = saved[0], saved[3], saved[4], saved[5]; FC.SKIP[:] = saved[1]; FC.SERVERS[:] = saved[2]
+        shutil.rmtree(tmp, ignore_errors=True)
+    return h0, U, V, n, err
+own = lambda h0, U, hs, ok: [h for h in hs if np.isfinite(at(h0, U, h)[0]) and at(h0, U, h)[0] not in ok(h)]   # hours holding a value that isn't theirs
+cells = lambda h0, U, h: int(np.isfinite(at(h0, U, h)).sum())
+
+# 11a: NDBC's window moves an hour between the axes request and the data request (the review's repro)
+f = Radar(nd_end=E, roll=1); h0, U, V, n, err = radar_run(f, E - 1)
+bad = own(h0, U, range(E - 6, E + 1), lambda h: (h % 10,))
+check("11a NDBC alone, its window moved an hour after the axes were read: its reply is refused, no hour holds another hour's reading",
+      err is None and not bad and np.isnan(at(h0, U, E)).all() and f.nd_data == [(E - 5, E + 1)], (bad, at(h0, U, E)[:3], f.nd_data))
+f = Radar(cw=E - 1, nd_end=E, roll=1); h0, U, V, n, err = radar_run(f, E - 1)
+check("11a NDBC an hour fresher but its window moved: refused, CoastWatch takes the hours (each its own), the newest stays empty",
+      not own(h0, U, range(E - 6, E + 1), lambda h: (20.0,)) and at(h0, U, E - 1)[0] == 20 and at(h0, U, E - 6)[0] == 20 and np.isnan(at(h0, U, E)).all(),
+      [at(h0, U, h)[0] for h in range(E - 6, E + 1)])
+f = Radar(cw=E - 1, nd_end=E, roll=1); h0, U, V, n, err = radar_run(f, None)
+check("11a cold start (no kept record), NDBC fresher with a moved window: no NDBC reading anywhere, CoastWatch fills the 48 days",
+      err is None and np.nanmax(U) == 20 and np.nanmin(U) == 20 and np.isfinite(U[:-1, 0]).all() and np.isnan(at(h0, U, E)).all(), (err, np.nanmax(U) if U is not None else None))
+f = Radar(nd_end=E, roll=1); h0, U, V, n, err = radar_run(f, None)
+check("11a cold start from NDBC alone with a moved window: nothing is recorded under the wrong hours (the build keeps its last forecast)",
+      err is not None and U is None, (err, None if U is None else own(h0, U, range(E - 6, E + 1), lambda h: (nd(h),))))
+
+# 11b: an omitted suffix. The kept record ends at E-1; both sources list E; CoastWatch (first on a tie) answers 200 through E-1
+f = Radar(cw=E, cw_end=E - 1, nd_end=E); h0, U, V, n, err = radar_run(f, E - 1)
+check("11b the hour CoastWatch left out (E) comes from NDBC, which lists it", at(h0, U, E)[0] == nd(E) and at(h0, V, E)[0] == -nd(E), (at(h0, U, E)[0], f.nd_data))
+check("11b ...in one NDBC data request, for E alone", f.nd_data == [(E, E)], f.nd_data)
+check("11b ...the hours CoastWatch sent stay CoastWatch's", all(at(h0, U, h)[0] == 20 for h in range(E - 6, E)), [at(h0, U, h)[0] for h in range(E - 6, E)])
+f = Radar(cw=E, cw_end=E - 1, nd_end=E - 1); h0, U, V, n, err = radar_run(f, E - 1)
+check("11b a spare that doesn't list E isn't asked for it", f.nd_data == [] and np.isnan(at(h0, U, E)).all(), f.nd_data)
+
+# 11c: hours a source SENT, blank or thin, and earlier withdrawals, are never refilled
+f = Radar(cw=E, blank={E}, thin={E - 1}, nd_end=E); h0, U, V, n, err = radar_run(f, E - 1)
+check("11c an hour sent empty stays empty, one sent thin keeps its one cell, and NDBC isn't asked for data",
+      np.isnan(at(h0, U, E)).all() and cells(h0, U, E - 1) == 1 and f.nd_data == [], (cells(h0, U, E), cells(h0, U, E - 1), f.nd_data))
+f = Radar(cw=E, cw_end=E - 1, thin={E - 1}, nd_end=E); h0, U, V, n, err = radar_run(f, E - 1)
+check("11c left-out E comes from NDBC while the thin E-1 CoastWatch sent isn't topped up",
+      at(h0, U, E)[0] == nd(E) and cells(h0, U, E - 1) == 1 and f.nd_data == [(E, E)], (at(h0, U, E)[0], cells(h0, U, E - 1), f.nd_data))
+f = Radar(cw=E, cw_end=E - 4, nd_end=E); h0, U, V, n, err = radar_run(f, E - 1, cache_blank={E - 3})
+check("11c the kept record's hours aren't asked again: E-3 (withdrawn earlier) stays empty, E-2 and E-1 keep theirs, only E from NDBC",
+      np.isnan(at(h0, U, E - 3)).all() and at(h0, U, E - 2)[0] == (E - 2) % 10 and at(h0, U, E - 1)[0] == (E - 1) % 10 and at(h0, U, E)[0] == nd(E) and f.nd_data == [(E, E)],
+      ([at(h0, U, h)[0] for h in range(E - 3, E + 1)], f.nd_data))
+
+# 11d: a reply's u and v must be on the hours and grid lines asked for, and alike
+f = Radar(cw=E - 1, nd_end=E, v_off=1); h0, U, V, n, err = radar_run(f, E - 1)
+check("11d NDBC's v for other hours than its u: refused, CoastWatch takes the hours", np.isnan(at(h0, U, E)).all() and np.isnan(at(h0, V, E)).all()
+      and at(h0, U, E - 1)[0] == 20 and at(h0, V, E - 1)[0] == -10, (at(h0, U, E)[0], at(h0, V, E)[0], at(h0, V, E - 1)[0]))
+f = Radar(cw=E, cw_end=E - 1, nd_end=E, v_off=1); h0, U, V, n, err = radar_run(f, E - 1)
+check("11d ...the same as the spare for a left-out hour: not used", np.isnan(at(h0, U, E)).all() and np.isnan(at(h0, V, E)).all() and f.nd_data == [(E, E)], (at(h0, V, E)[0], f.nd_data))
+f = Radar(cw=E - 1, nd_end=E, reply_lat=True); h0, U, V, n, err = radar_run(f, E - 1)
+check("11d NDBC's reply on other lat lines than its own axes (the same count): refused", np.isnan(at(h0, U, E)).all() and at(h0, U, E - 1)[0] == 20, at(h0, U, E)[0])
+f = Radar(cw=E - 1, nd_end=E, grid_lat=True); h0, U, V, n, err = radar_run(f, E - 1)
+check("11d NDBC's grid a cell off the record's (the same count): not mixed in", np.isnan(at(h0, U, E)).all() and at(h0, U, E - 1)[0] == 20, at(h0, U, E)[0])
+f = Radar(cw=E, cw_end=E - 1, nd_end=E, grid_lat=True); h0, U, V, n, err = radar_run(f, None)
+check("11d cold start: the spare on other grid lines isn't mixed into CoastWatch's record", err is None and np.isnan(at(h0, U, E)).all() and np.nanmax(U) == 20, (err, f.nd_data))
+
+# 11e: requests per grid, every mode, as polite counts them (failures and get()'s retry included). The healthy modes are what
+# tools/test_polite_fetch.py section 7 derives for forecast_currents.py (warm: listing + 1 chunk; cold: listing + 13 chunks).
+C = math.ceil(TT / 96)
+MODES = [  # (mode, fake, kept record's end or None, requests per host for one grid)
+    ("warm, tie (CoastWatch first)", lambda: Radar(cw=E, nd_end=E), E - 1, {PF: 2, ND: 2}),
+    ("warm, NDBC an hour fresher", lambda: Radar(cw=E - 1, nd_end=E), E - 1, {PF: 1, ND: 3}),
+    ("warm, CoastWatch short, NDBC spare", lambda: Radar(cw=E, cw_end=E - 1, nd_end=E), E - 1, {PF: 2, ND: 3}),
+    ("warm, CoastWatch short, spare refuses", lambda: Radar(cw=E, cw_end=E - 1, nd_end=E, nd_data_down=True), E - 1, {PF: 2, ND: 3}),
+    ("warm, NDBC fresher, window moved", lambda: Radar(cw=E - 1, nd_end=E, roll=1), E - 1, {PF: 2, ND: 3}),
+    ("warm, NDBC down (alternate)", lambda: Radar(cw=E), E - 1, {PF: 2, ND: 2}),
+    ("warm, CoastWatch down (primary)", lambda: Radar(nd_end=E), E - 1, {PF: 2, UP: 2, ND: 3}),
+    ("warm, CoastWatch data refused", lambda: Radar(cw=E, nd_end=E, cw_data_down=True), E - 1, {PF: 3, UP: 2, ND: 3}),
+    ("warm, NDBC fresher, NDBC data refused", lambda: Radar(cw=E - 1, nd_end=E, nd_data_down=True), E - 1, {PF: 2, ND: 4}),
+    ("cold, tie (CoastWatch first)", lambda: Radar(cw=E, nd_end=E), None, {PF: 1 + C, ND: 2}),
+    ("cold, NDBC an hour fresher", lambda: Radar(cw=E - 1, nd_end=E), None, {PF: 1, ND: 2 + C}),
+    ("cold, NDBC fresher, window moved", lambda: Radar(cw=E - 1, nd_end=E, roll=1), None, {PF: C, ND: 3}),
+    ("cold, NDBC down (alternate)", lambda: Radar(cw=E), None, {PF: 1 + C, ND: 2}),
+    ("cold, CoastWatch down (primary)", lambda: Radar(nd_end=E), None, {PF: 2, UP: 2, ND: 2 + C}),
+]
+got_n, over = {}, []
+for mode, mk, ce, want in MODES:
+    h0, U, V, n, err = radar_run(mk(), ce); got_n[mode] = n
+    if 2 * n[ND] > polite.BUDGET_BUILD[ND]: over.append(f"{mode}: {2 * n[ND]}")
+    check(f"11e requests, {mode}: {dict(want)}", err is None and n == Counter(want), (err, dict(n)))
+check("11e the healthy warm and cold modes ask what tools/test_polite_fetch.py derives for forecast_currents.py (per grid)",
+      got_n["warm, tie (CoastWatch first)"] == Counter({PF: 2, ND: 2}) and got_n["cold, tie (CoastWatch first)"] == Counter({PF: 1 + math.ceil((FC.KEEP_DAYS * 24 + 1) / 96), ND: 2}))
+print(f"     forecast_currents.py NDBC requests a build (both grids alike) over polite's budget of {polite.BUDGET_BUILD[ND]}, before currents.py's own: " + ("; ".join(over) or "none"))
 
 print(f"\n{passes} passed, {len(fails)} failed")
 if fails: print("FAILED: " + "; ".join(fails)); sys.exit(1)
