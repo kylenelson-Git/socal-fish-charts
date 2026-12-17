@@ -1767,7 +1767,7 @@ function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, adding, exported
     read.onsuccess = () => {
       const last = read.result;
       let pending = false, empty = false;
-      if (NATIVE && !mirrorReady && (adding || mirrorHash)) {
+      if (NATIVE && !mirrorReady && (adding || mirrorHash || (last && last.beforeRecovery))) {
         try {
           pending = localStorage.getItem('sfc.mirrorT') === null;
           empty = localStorage.getItem('sfc.marks') === null;
@@ -1775,7 +1775,7 @@ function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, adding, exported
       }
       // Loss of localStorage leaves readMarks() at []. The latest guard
       // confirming that exact value after this native backup is a deletion.
-      if (mirrorHash && pending && empty && last && last.hash === oldHash &&
+      if (mirrorHash && pending && empty && last && !last.beforeRecovery && last.hash === oldHash &&
           Number.isFinite(exported) && exported <= last.time) { state = 'cleared'; return; }
       const ownStartup = pending && last && startupSpotWrite && last.time === startupSpotWrite.time &&
         last.hash === startupSpotWrite.hash && last.hash === oldHash && !empty;
@@ -1789,6 +1789,10 @@ function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, adding, exported
       if (nextHash === null) { state = 'read'; return; }
       const receipt = { hash: nextHash, time: Date.now() };
       const fresh = pending && !last && empty;
+      // Only a new list begun before recovery lacks the older backup's spots.
+      // Carry that provenance across edits and deletes, never a restore.
+      if (pending && !mirrorHash && ((fresh && adding) ||
+          (last && last.beforeRecovery && last.hash === oldHash))) receipt.beforeRecovery = true;
       const staged = guard.put(receipt, 'last');
       staged.onsuccess = () => {
         if (!store.set('marks', list)) { state = 'full'; tx.abort(); return; }
