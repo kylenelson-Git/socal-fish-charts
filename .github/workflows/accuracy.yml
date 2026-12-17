@@ -50,6 +50,7 @@ jobs:
         id: score
         continue-on-error: true
         run: |
+          python3 -m pip install --quiet numpy==2.5.3   # daily.yml's pin; the scorer loads pipeline/coastdir.py for matched current rows
           rc=0; python3 tools/accuracy_log.py score /tmp/log/accuracy || rc=$?
           if [ "$rc" = 3 ]; then echo "alert=1" >> "$GITHUB_OUTPUT"; elif [ "$rc" != 0 ]; then exit "$rc"; fi
       - name: Keep it (push to accuracy-log)
