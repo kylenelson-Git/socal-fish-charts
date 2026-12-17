@@ -21,17 +21,40 @@ self.addEventListener('activate', e => e.waitUntil(caches.keys()   // drops old 
 // a copy served because the network failed is marked, so ↻ Refresh can say "no connection" instead of "up to date"
 const saved = r => { if (!r) return r; const h = new Headers(r.headers); h.set('X-SFC-Saved', '1'); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h }); };
 
-// The rockfish rules (a regulation): a saved copy is only as good as its revision. The data cache and the shell an update just
-// installed can each hold one, either newer; the higher revision is served (a tie: the data cache's), so a closure the new
-// shell brought is never hidden by an older copy. The page checks the copy itself and says when it is a saved one.
-async function newest(req) {
-  let best, top = -1;
-  for (const k of [DATA, SHELL]) {
-    const hit = await (await caches.open(k)).match(req, { ignoreSearch: true }); if (!hit) continue;
-    let n = 0; try { const v = (await hit.clone().json()).revision; n = Number.isInteger(v) && v > 0 ? v : 0; } catch (err) { n = 0; }
+// The rockfish rules (a regulation): a copy is only as good as its revision, and only one that passes the page's own check
+// (rockfish.js's problem(), loaded here) counts at all. The data cache and the shell an update just installed can each hold one,
+// either newer. A network answer is weighed against the best of them before it is shown and before it is saved: one older than
+// that, or broken, is never shown over it (the saved copy is, marked as saved) and never written over it. Answers are weighed one
+// at a time, so of two racing fetches a late, older one can't win. With no good copy anywhere the page gets what there is and
+// says "not verified". One copy is kept, under the file's own address (any query dropped).
+try { importScripts('rockfish.js'); } catch (err) { /* without it a copy counts by its revision alone; the page still checks every copy */ }
+async function rulesRev(r) {   // a copy's revision, or 0 when it isn't a good rules file
+  try {
+    const d = await r.clone().json(), RF = self.sfcRockfish;
+    return d && Number.isInteger(d.revision) && d.revision > 0 && !(RF && typeof RF.problem === 'function' && RF.problem(d)) ? d.revision : 0;
+  } catch (err) { return 0; }
+}
+async function newest(req) {   // { hit, rev }: the best saved copy (a tie: the data cache's); with no good one, whatever is kept (rev 0)
+  let best, top = 0, any;
+  for (const k of [DATA, SHELL]) for (const hit of await (await caches.open(k)).matchAll(req, { ignoreSearch: true })) {
+    any = any || hit; const n = await rulesRev(hit);
     if (n > top) { top = n; best = hit; }
   }
-  return best;
+  return { hit: best || any, rev: top };
+}
+let rulesTurn = Promise.resolve();
+function weigh(req, r) {   // a 200 for the rules: what the page gets, once the saved copy is settled
+  const key = new URL(req.url); key.search = ''; key.hash = '';
+  const turn = async () => {
+    const n = await rulesRev(r), best = await newest(req);
+    if (best.rev > n) return saved(best.hit);   // older or broken: the newer saved copy, marked, and nothing written
+    if (n > 0) {
+      try { const c = await caches.open(DATA); await c.put(key.href, r.clone()); for (const old of await c.keys(req, { ignoreSearch: true })) if (old.url !== key.href) await c.delete(old); }
+      catch (err) { /* not saved: still shown */ }
+    }
+    return r;   // the newest there is (or nothing good anywhere: the page says not verified)
+  };
+  const p = rulesTurn.then(turn, turn); rulesTurn = p.catch(() => {}); return p;
 }
 const DATA_WAIT = 9000;   // how long the data may take to start answering before the saved copy is used (the iPhone app waits the same)
 async function trim(extra = 0) {   // oldest first
@@ -67,9 +90,11 @@ self.addEventListener('fetch', e => {
     // v0.18.4: the last good copy comes from the data cache first (the copy saved at install can be older), and a network that
     // hasn't answered in 9 seconds (a weak signal offshore) gives way to it, as in the iPhone app; the answer, if it ever comes,
     // still updates the saved copy for next time. With no saved copy there's nothing to fall back on, so it keeps waiting.
-    const last = () => (u.pathname.endsWith('/rockfish.json') ? newest(req) : caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true }))).then(saved);
+    const rules = u.pathname.endsWith('/rockfish.json');
+    const last = () => (rules ? newest(req).then(b => b.hit) : caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true }))).then(saved);
     const net = fetch(req).then(r => {
       if (!r.ok) return last().then(hit => hit || r);   // a server hiccup (404/500 during a deploy) never replaces the last good copy
+      if (rules) return weigh(req, r);
       const cp = r.clone(); e.waitUntil(caches.open(DATA).then(c => c.put(req, cp)).catch(() => {})); return r;
     });
     e.waitUntil(net.then(() => {}, () => {}));

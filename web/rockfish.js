@@ -4,8 +4,9 @@
    { L, map, inMexico, off }; the controller it returns owns the pane, the line, the chip and the data file. app.js keeps the
    switch (S.rf) and calls ctl.set(S.rf) from apply(). Rules are Pacific calendar days (America/Los_Angeles), never UTC, and a
    day with no rule in data/rockfish.json is "not verified": nothing is carried over from an earlier year. So is every day of a
-   file that fails problem() (an unknown mode, a bad side or date, a missing line). Offline, sw.js serves the highest `revision`
-   it has kept and the chip says "saved copy, verified <date>". */
+   file that fails problem() (an unknown mode, a bad side or date, a missing line). sw.js loads this file for problem() and never
+   lets an older or broken copy, from the network or not, replace the highest good `revision` it has kept; when it serves that kept
+   copy the chip says "saved copy, verified <date>". */
 (function () {
   'use strict';
   const TZ = 'America/Los_Angeles';
@@ -237,7 +238,11 @@
       loading = fetch(k.url || 'data/rockfish.json', { cache: 'no-cache' }).then(r => {
         if (!r.ok) throw new Error(r.status);
         const sv = r.headers.get('X-SFC-Saved') === '1';
-        return r.json().catch(() => ({})).then(d => { data = obj(d) ? d : {}; savedCopy = sv; });
+        return r.json().catch(() => ({})).then(d => {
+          d = obj(d) ? d : {};
+          if (data && !problem(data) && !problem(d) && d.revision < data.revision) return;   // a late answer never steps back to older rules
+          data = d; savedCopy = sv;
+        });
       })
         .catch(() => { if (!data) failed = true; })   // a refetch that fails keeps the rules already loaded
         .then(() => { loading = null; draw(); });
@@ -262,5 +267,5 @@
     return ctl;
   }
 
-  window.sfcRockfish = { pacificDay, problem, status, ticks, start };
+  (typeof window !== 'undefined' ? window : self).sfcRockfish = { pacificDay, problem, status, ticks, start };   // self: sw.js loads it for problem()
 })();
