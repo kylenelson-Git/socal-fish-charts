@@ -4584,7 +4584,9 @@ const DB = (() => {
     return changed;
   };
   // Update a catch and its photo in one transaction, including replacements, delete and undo.
-  // Abort if another tab already changed the attachment or removed the catch.
+  // Compare the whole editable snapshot inside the same write transaction. A background
+  // fill changes only cond. Keep the newest readings for an unchanged time and position.
+  const catchSnapshot = ({ cond, ...fields }) => JSON.stringify(fields);
   const writeCatch = async (entry, original, blob = null) => {
     const db = await open();
     return new Promise((resolve, reject) => {
@@ -4597,12 +4599,14 @@ const DB = (() => {
       const read = log.get(id);
       read.onsuccess = () => {
         const old = read.result;
-        if (!!original !== !!old || (old && (old.photo || null) !== (original.photo || null))) {
-          failure = new Error('Catch changed');
-          tx.abort();
-          return;
-        }
         try {
+          if (!!original !== !!old || (old && catchSnapshot(old) !== catchSnapshot(original))) {
+            throw new Error('Catch changed');
+          }
+          if (old && entry && Date.parse(entry.t) === Date.parse(old.t) &&
+              entry.lat === +old.lat.toFixed(6) && entry.lon === +old.lon.toFixed(6)) {
+            entry.cond = readSavedConditions(old.cond, readableCond);
+          }
           if (blob) {
             entry.photo = 'p' + Array.from(crypto.getRandomValues(new Uint32Array(3)), n => n.toString(36)).join('');
             photos.add(blob, entry.photo);
@@ -5185,8 +5189,26 @@ async function saveForm(quick) {
     const msg = e.obs ? `Saved your conditions report${seen ? ' · ' + seenText(seen) : ''}`
       : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}`;
     if (f.entry) toast(msg, 4000);
-    else toastUndo(msg, async () => { try { await DB.writeCatch(null, e); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
-  } catch (err) { f.saving = false; console.error(err); toast(err && err.message === 'Catch changed' ? 'This catch changed. Reopen the log book before editing.' : 'Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#logForm .lf-body').inert = false; $('#lfSave').disabled = false; }
+    else toastUndo(msg, async () => { try { await DB.writeCatch(null, e); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast(await catchWriteError(err, 'Couldn’t undo that on this phone.', true), 6000); } });   // v0.36: a new entry can be taken back
+  } catch (err) {
+    const message = await catchWriteError(err, 'Couldn’t save the catch on this phone (storage blocked?).');
+    f.saving = false;
+    $('#logForm .lf-body').inert = false;
+    $('#lfSave').disabled = false;
+    toast(message, 6000);
+  }
+}
+// Refresh the log before allowing a conflict retry. Keep the open draft and its
+// original snapshot untouched so pressing Save again cannot overwrite a newer edit.
+async function catchWriteError(err, fallback, undo = false) {
+  if (!err || err.message !== 'Catch changed') return fallback;
+  try {
+    await loadCatches();
+    if (!logFailed && undo) return 'Couldn’t undo. The catch changed or was deleted in another window.';
+    if (!logFailed) return 'Catch changed or was deleted in another window. Copy your draft before closing, then check the log book.';
+  } catch (_) { /* Keep the editor usable even if refresh fails. */ }
+  if (undo) return 'Couldn’t undo. Reload the log book to see the latest changes.';
+  return 'Catch changed. Copy your draft before closing. Reload the log book to see the latest changes.';
 }
 $('#lfDelete').onclick = async () => {
   const f = form; if (!f || !f.entry || $('#lfSave').disabled) return;
@@ -5196,10 +5218,13 @@ $('#lfDelete').onclick = async () => {
   $('#logForm .lf-body').inert = true;
   try { await DB.writeCatch(null, f.entry); }
   catch (err) {
+    const message = await catchWriteError(err, 'Couldn’t delete this entry. Reopen the log book and try again.');
     f.saving = false;
     $('#lfSave').disabled = false;
     $('#logForm .lf-body').inert = false;
-    toast('Couldn’t delete this entry. Reopen the log book and try again.');
+    $('#lfDelete').dataset.armed = '';
+    $('#lfDelete').textContent = 'Delete';
+    toast(message, 6000);
     return;
   }
   showCatchPhoto(null);
