@@ -81,6 +81,11 @@
    "bytes": 82767,
    "sha256": "7400319d8dc141d6efcf09edb26d67d5cb71a32da05d7dbf237dd958003c3876"
   },
+  "rockfish.json": {
+   "bytes": 9459,
+   "sha256": "72d807104a74a79ca5227860c3f941c7f7ab786cfb9d805f09ef893a0d5bb2a3",
+   "note": "Added Dec 16, 2026 with the rockfish depth limit overlay: the committed web/data/rockfish.json (pipeline/rockfish_line.py), not from the 21:41 UTC capture"
+  },
   "spots.json": {
    "bytes": 16666,
    "sha256": "82c457346c2aaba5ee41d0f71d162f74d0717c7bd14f8ecc5acbffac26009b50"

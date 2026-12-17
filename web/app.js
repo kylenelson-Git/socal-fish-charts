@@ -245,6 +245,8 @@ map.attributionControl.setPrefix(false);
 })();
 for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['tags', 428], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;   // Dec 14 review, item 8: the buoy temperature tags, bait barges and landing marks ('tags') sit just under the town names; the user's own marks, boat and pins stay on top
 for (const n of ['water', 'depth', 'cur']) map.getPane(n).style.pointerEvents = 'none';
+// the rockfish depth limit (web/rockfish.js, plans/rockfish-layer.md): its own pane, line, ticks, chip and data file; S.rf is its switch
+const RF = window.sfcRockfish ? window.sfcRockfish.start({ L, map, inMexico: ll => inMexico(ll), off: () => { S.rf = false; apply(); } }) : null;
 
 // NOAA's services render each tile on request: we ask for the tile's exact Web Mercator box, at the screen's pixel density.
 const DPR = Math.min(2, Math.max(1, Math.round(window.devicePixelRatio || 1)));
@@ -459,7 +461,7 @@ const HASH_AT_START = location.hash;          // read before the share-link code
 const VER_BEFORE = store.get('ver', null);   // the version this phone ran last, before it's updated below (null: never): Home's one-time port question (home.js)
 const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'gray', tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
-  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
+  dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, rf: false, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
 const save = () => store.set('state', S);
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
 if (S.tone === 'dark') { S.tone = 'gray'; save(); }   // v0.15.3: Dark gray is gone (Settings › Night darkens the whole app)   // v0.7: gray was only ever the default; dark was a choice, so it stays
@@ -1275,6 +1277,7 @@ function apply() {
   for (const [layer, on] of [[baitL, S.bait && !wx], [countsL, S.counts !== false && !wx], [breaks, S.breaks && S.mode === 'temps'], [iso, S.iso && S.mode === 'temps'], [fm, S.fm && S.mode !== 'chart' && !wx], [spotsL, S.spots && !wx], [buoysL, S.buoys && !wx], [wxL, wxLiveOn()], [structL, S.struct && !wx], [pipeL, pipesWanted()], [mpaL, S.mpa && !wx], [blockL, S.blocks && !wx], [highL, S.high && S.mode !== 'temps' && !wx], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [catchesL, S.catches && !S.hide]]) {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
+  if (RF) RF.set(!!S.rf);
   if (pipesWanted() !== pipeWas) { pipeWas = pipesWanted(); drawPipeLayer(); }
   const tg = S.buoys && !wx; if (tg !== tagSig) { const first = tagSig === null; tagSig = tg; if (!first && wxLiveOn()) drawWx(); if (!first) drawPlaces(); }   // labels move beside or off the temperature tags (town names too: Dec 12)
   $$('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
@@ -1287,7 +1290,7 @@ function apply() {
   { const co = chartOpNow(); $('#chartOp').value = co; $('#chartOpOut').textContent = `${Math.round(co * 100)}%`; }
   $('#ovOp').value = S.ovOp; $('#ovOpOut').textContent = `${Math.round(S.ovOp * 100)}%`;
   $('#stretch').checked = S.stretch;
-  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lCounts', 'counts'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lLand', 'landPhoto'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lBtype', 'btype'], ['lFit', 'rfit'], ['lCvd', 'cvd'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
+  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lCounts', 'counts'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lLand', 'landPhoto'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lRf', 'rf'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lBtype', 'btype'], ['lFit', 'rfit'], ['lCvd', 'cvd'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
   for (const k of ['dMin', 'dMax', 'dShallowFt', 'tMin', 'tMax']) if (document.activeElement !== $('#' + k)) $('#' + k).value = S[k];
   for (const b of ['#hideBtn', '#hideBtn2']) $(b).textContent = S.hide ? 'Show my stuff' : 'Hide my stuff';
   $('#btnCross').classList.toggle('on', S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
@@ -5646,6 +5649,8 @@ function bottomAt(ll) {   // what's on the bottom here: the angler's own note, N
 map.on('moveend', () => { if (S.struct && STRUCT) drawStruct(); if (pipesWanted()) drawPipeLayer(); if (S.mpa || S.hard || S.btype) legend(); });
 $('#lStruct').onchange = e => { S.struct = e.target.checked; apply(); if (S.struct) loadStruct(); };
 $('#lMpa').onchange = e => { S.mpa = e.target.checked; apply(); if (S.mpa) loadMpa(); };
+$('#lRf').onchange = e => { S.rf = e.target.checked; apply(); };
+if (!RF) $('#lRf').closest('label').hidden = true;   // rockfish.js didn't load (an old offline copy): no switch that does nothing
 // ---------- Screen: Auto, Day, Bright sun, Night (v0.10.0) ----------
 // Auto keeps the phone's light or dark look by day and goes to Night after dark (civil dusk to first light where the map is),
 // dimmed a little less than a chosen Night. The classes go on <html>; app.css does the rest.

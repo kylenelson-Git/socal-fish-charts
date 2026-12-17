@@ -239,8 +239,11 @@ async def run():
                 const vr = m.getContainer().getBoundingClientRect(), paths = [...p.querySelectorAll('path')].filter(x => (x.getAttribute('d') || '').length > 4);
                 const seen = paths.filter(x => { const r = x.getBoundingClientRect(); return r.right > vr.left && r.left < vr.right && r.bottom > vr.top && r.top < vr.bottom; }).length;
                 const strokes = [...new Set(paths.map(x => x.getAttribute('stroke')))];
-                return { mode: sfcT.S.mode, ov: sfcT.S.ov, cur: sfcT.S.cur, z, top: Math.max(...others), shown: cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity === 1, seen, strokes }; }""")
+                const o = document.querySelector('#rfOff'), b = o.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+                const offTop = b.width >= 40 && b.bottom <= innerHeight && !!hit && !!hit.closest('#rfOff');
+                return { mode: sfcT.S.mode, ov: sfcT.S.ov, cur: sfcT.S.cur, z, top: Math.max(...others), shown: cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity === 1, seen, strokes, offTop }; }""")
             check(f'line_clear_over_{mode}{"_" + ov if ov else ""}{"_currents" if cur else ""}', v['mode'] == mode and (not ov or v['ov'] == ov) and (v['cur'] == (cur or 'off')) and v['shown'] and v['z'] > v['top'] and v['seen'] >= 2 and len(v['strokes']) >= 2, v)
+            check(f'off_button_on_top_over_{mode}{"_" + ov if ov else ""}{"_currents" if cur else ""}', v['offTop'], v)
         await pg.evaluate("""() => { document.querySelector('#curMode [data-cur="off"]').click(); document.querySelector('#modes [data-mode="gray"]').click(); }""")
         # the side flips on the map with the date, and the no-line states draw nothing
         for iso, state, side in (('2026-09-15T12:00:00-07:00', 'line', 'seaward'), ('2026-02-01T12:00:00-08:00', 'noLine', None),

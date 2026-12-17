@@ -7,7 +7,7 @@ Southern California U.S. waters only: Point Conception (34°27' N) to the Mexico
 - While on, the 50-fathom line is drawn only when a verified rule uses it: yellow dashes on a black casing in its own pane
   above every base and overlay (Chart, Bottom, Satellite, Temps, Water color, Wind, current arrows, reserves), with short
   ticks pointing to the side where boat-based take is prohibited. No fill, ever; the mainland path is never closed.
-- An on-map chip (bottom left) names the state; tap it for the full dated text; its ✕ turns the layer off (only `S.rf`:
+- An on-map chip (bottom left) names the state; tap it for the full dated text; its ✕ turns the layer off (only `S.rf`; the chip lifts clear of the map credits:
   reserves and every other layer stay as they were).
 - States, all distinct:
   - `line` (verified, line applies): line + ticks. "Boat-based take of [group] prohibited [seaward/shoreward] of this line,
@@ -38,7 +38,7 @@ Southern California U.S. waters only: Point Conception (34°27' N) to the Mexico
 
 ## Code
 - `web/rockfish.js` (loaded before app.js; not minified by the deploy): `window.sfcRockfish` = pure helpers (`pacificDay`,
-  `status`, `ticks`) and `start(kit)` returning the controller (`set`, `redraw`, `drawn`). It owns its pane, renderer,
+  `status`, `ticks`) and `start(kit)` returning the controller (`set`, `redraw`, `drawn`, and `at` for tests). It owns its pane, renderer,
   layer, chip and data load. app.js only: `S.rf`, the checkbox, `RF.set(S.rf)` in `apply()`. Missing module: the switch hides.
 - sw.js shell: add `rockfish.js` and `data/rockfish.json` to FILES at integration (until then they're cached on first use).
 

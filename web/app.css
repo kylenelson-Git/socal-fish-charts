@@ -960,3 +960,14 @@ button.beta::after { inset: -13px -8px; }
 .planpick label.plansmall { min-height: 44px; }
 .list li button { position: relative; } .list li button::after { content: ''; position: absolute; inset: -4px 0; }
 #sheetClose::after { content: ''; position: absolute; inset: -2px; }
+/* the rockfish depth limit (web/rockfish.js): the key swatch (yellow dashes on black, as the line is drawn) and the chip on the map */
+.rfkey { display: inline-block; flex: none; width: 22px; height: 6px; border-radius: 3px; border: 1px solid #111; vertical-align: middle;
+  background: repeating-linear-gradient(90deg, #ffd60a 0 6px, #111 6px 10px); }
+.rfchip { background: var(--panel); color: var(--ink); border-radius: 12px; box-shadow: var(--shadow); max-width: min(300px, 72vw); font-size: 12px; font-weight: 600; }
+.rfchip[hidden] { display: none; }
+.rfchip .rfrow { display: flex; align-items: center; }
+.rfchip .rfmore { flex: 1; display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 4px 2px 4px 10px; background: none; border: 0;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rfchip .rfoff { flex: none; width: 44px; height: 44px; background: none; border: 0; color: inherit; font-size: 16px; cursor: pointer; }
+.rfchip .rftext { padding: 0 12px 10px; font-weight: 500; line-height: 1.4; }
+.rfchip .rftext a { color: inherit; text-decoration: underline; }

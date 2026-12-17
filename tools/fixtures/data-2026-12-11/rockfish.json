@@ -1,0 +1,193 @@
+{
+ "about": "Rockfish depth limit overlay (plans/rockfish-layer.md), made by pipeline/rockfish_line.py. Not the official text: check CDFW before fishing.",
+ "coverage": {
+  "name": "Southern California U.S. waters, Point Conception (34°27′ N) to the Mexico border",
+  "north": 34.45,
+  "south": 31.5,
+  "west": -121.5,
+  "east": -117.0
+ },
+ "exempt": "Shore anglers and divers are exempt.",
+ "groups": {
+  "nearshore": "nearshore rockfish, cabezon and greenlings",
+  "shelf": "shelf and slope rockfish and lingcod"
+ },
+ "allGroups": "rockfish, cabezon, greenlings and lingcod",
+ "lines": [
+  {
+   "id": "rca50",
+   "name": "50-fathom line (Rockfish Conservation Area boundary)",
+   "source": {
+    "title": "50 CFR 660.72",
+    "url": "https://www.ecfr.gov/current/title-50/section-660.72",
+    "ecfrDate": "2026-12-15",
+    "verifiedOn": "2026-12-16",
+    "copy": "pipeline/sources/ecfr-50cfr660.72-2026-12-15.xml"
+   },
+   "pieces": [
+    {
+     "id": "mainland",
+     "name": "Mainland coast",
+     "cfr": "50 CFR 660.72(a) points 138-201",
+     "closed": false,
+     "shoreward": "left",
+     "pts": [[34.45,-120.555167],[34.391167,-120.412667],[34.429667,-120.280333],[34.410833,-120.0805],[34.386333,-119.936333],[34.32,-119.694],[34.280333,-119.588667],[34.223833,-119.538167],[34.089833,-119.252167],[34.1305,-119.224667],[34.1285,-119.2215],[34.076,-119.228833],[34.065,-119.211],[34.061,-119.113667],[34.076333,-119.081833],[34.021333,-119.0035],[34.003167,-119.052333],[33.994333,-119.051667],[33.992333,-119.014667],[34.013667,-118.983833],[33.985167,-118.792],[33.9845,-118.6055],[33.917667,-118.547667],[33.892667,-118.629167],[33.8555,-118.6],[33.841333,-118.536],[33.864333,-118.4785],[33.834833,-118.464667],[33.8325,-118.439667],[33.8455,-118.436167],[33.831,-118.404167],[33.804167,-118.4495],[33.792333,-118.494333],[33.735167,-118.4205],[33.696333,-118.338],[33.636,-118.260833],[33.6245,-118.277],[33.599667,-118.275667],[33.569167,-118.187],[33.5715,-118.139167],[33.592167,-118.111],[33.598833,-118.079667],[33.582833,-118.0485],[33.564,-117.996167],[33.588833,-117.9315],[33.584167,-117.895333],[33.522,-117.800167],[33.4665,-117.753167],[33.448833,-117.737333],[33.424333,-117.701],[33.3075,-117.5955],[33.1715,-117.428],[33.1245,-117.360333],[33.0745,-117.354],[32.998167,-117.3185],[32.956833,-117.310667],[32.9225,-117.310833],[32.907167,-117.282167],[32.872333,-117.278833],[32.877333,-117.296],[32.870667,-117.322667],[32.784333,-117.365333],[32.698833,-117.328],[32.559833,-117.298167]]
+    },
+    {
+     "id": "n-channel-islands",
+     "name": "Northern Channel Islands",
+     "cfr": "50 CFR 660.72(c) points 1-37",
+     "closed": true,
+     "shoreward": "right",
+     "pts": [[34.14,-120.563],[34.13,-120.5165],[34.140333,-120.465333],[34.155167,-120.4635],[34.0975,-120.2855],[34.0955,-120.098833],[34.102333,-120.081],[34.095,-120.052833],[34.0945,-119.983],[34.105667,-119.946333],[34.092833,-119.855833],[34.118,-119.873833],[34.074833,-119.5925],[34.078833,-119.546167],[34.033667,-119.319667],[34.017167,-119.325],[33.990833,-119.373],[33.979333,-119.537833],[33.9405,-119.6855],[33.934,-119.803333],[33.955333,-119.866],[33.988667,-119.9265],[33.958667,-119.919833],[33.937667,-119.904833],[33.905,-119.913833],[33.8495,-119.9505],[33.8375,-120.0],[33.833833,-120.05],[33.851,-120.062167],[33.908167,-120.214167],[33.981667,-120.335833],[34.011833,-120.470167],[34.041167,-120.5],[34.06,-120.51],[34.116,-120.570333],[34.1335,-120.587333],[34.14,-120.563]]
+    },
+    {
+     "id": "san-clemente",
+     "name": "San Clemente Island",
+     "cfr": "50 CFR 660.72(d) points 1-13",
+     "closed": true,
+     "shoreward": "right",
+     "pts": [[33.062167,-118.616333],[33.042167,-118.570833],[32.925167,-118.482],[32.9165,-118.462],[32.828833,-118.349833],[32.809167,-118.337333],[32.798667,-118.374167],[32.754167,-118.409833],[32.837167,-118.513333],[32.921333,-118.563833],[33.0075,-118.631333],[33.0545,-118.642667],[33.062167,-118.616333]]
+    },
+    {
+     "id": "catalina",
+     "name": "Santa Catalina Island",
+     "cfr": "50 CFR 660.72(e) points 1-18",
+     "closed": true,
+     "shoreward": "right",
+     "pts": [[33.466833,-118.623667],[33.483667,-118.6055],[33.482833,-118.552667],[33.4785,-118.520333],[33.444333,-118.458],[33.4225,-118.3805],[33.376833,-118.319667],[33.334333,-118.289167],[33.293,-118.290333],[33.284167,-118.312],[33.297833,-118.407833],[33.3105,-118.469333],[33.336167,-118.528167],[33.3475,-118.530333],[33.3865,-118.496333],[33.414167,-118.520333],[33.4275,-118.5685],[33.466833,-118.623667]]
+    },
+    {
+     "id": "santa-barbara-island",
+     "name": "Santa Barbara Island",
+     "cfr": "50 CFR 660.72(f) points 1-7",
+     "closed": true,
+     "shoreward": "left",
+     "pts": [[33.5295,-119.056833],[33.494333,-119.097667],[33.449,-119.049167],[33.451333,-119.0085],[33.480333,-118.990333],[33.511167,-119.014667],[33.5295,-119.056833]]
+    },
+    {
+     "id": "tanner-bank",
+     "name": "Tanner Bank",
+     "cfr": "50 CFR 660.72(g) points 1-6",
+     "closed": true,
+     "shoreward": "left",
+     "pts": [[32.758833,-119.221333],[32.733,-119.250833],[32.640833,-119.082],[32.690667,-119.061833],[32.750333,-119.184667],[32.758833,-119.221333]]
+    },
+    {
+     "id": "san-nicolas",
+     "name": "San Nicolas Island",
+     "cfr": "50 CFR 660.72(h) points 1-10",
+     "closed": true,
+     "shoreward": "left",
+     "pts": [[33.369,-119.702],[33.294667,-119.720667],[33.254833,-119.655333],[33.199667,-119.494],[33.193333,-119.454333],[33.2165,-119.272667],[33.2405,-119.290333],[33.286667,-119.386],[33.3455,-119.4555],[33.369,-119.702]]
+    },
+    {
+     "id": "cortes-bank",
+     "name": "Cortes Bank",
+     "cfr": "50 CFR 660.72(i) points 1-8",
+     "closed": true,
+     "shoreward": "left",
+     "pts": [[32.598167,-119.3065],[32.532167,-119.342333],[32.491167,-119.246833],[32.469,-119.249],[32.406167,-119.0615],[32.408333,-119.008667],[32.434,-119.007667],[32.598167,-119.3065]]
+    }
+   ]
+  }
+ ],
+ "rules": [
+  {
+   "effectiveFrom": "2026-01-01",
+   "effectiveTo": "2026-03-31",
+   "jurisdiction": "CA",
+   "speciesGroup": "nearshore",
+   "mode": "closed",
+   "lineId": null,
+   "prohibitedSide": null,
+   "sourceUrl": "https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary",
+   "sourceVersion": "CDFW Groundfish Summary, Southern Management Area (14 CCR 27.45(a)), updated June 23, 2026",
+   "verifiedOn": "2026-12-16"
+  },
+  {
+   "effectiveFrom": "2026-01-01",
+   "effectiveTo": "2026-03-31",
+   "jurisdiction": "CA",
+   "speciesGroup": "shelf",
+   "mode": "closed",
+   "lineId": null,
+   "prohibitedSide": null,
+   "sourceUrl": "https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary",
+   "sourceVersion": "CDFW Groundfish Summary, Southern Management Area (14 CCR 27.45(a)), updated June 23, 2026",
+   "verifiedOn": "2026-12-16"
+  },
+  {
+   "effectiveFrom": "2026-04-01",
+   "effectiveTo": "2026-06-30",
+   "jurisdiction": "CA",
+   "speciesGroup": "nearshore",
+   "mode": "allDepths",
+   "lineId": null,
+   "prohibitedSide": null,
+   "sourceUrl": "https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary",
+   "sourceVersion": "CDFW Groundfish Summary, Southern Management Area (14 CCR 27.45(a)), updated June 23, 2026",
+   "verifiedOn": "2026-12-16"
+  },
+  {
+   "effectiveFrom": "2026-04-01",
+   "effectiveTo": "2026-06-30",
+   "jurisdiction": "CA",
+   "speciesGroup": "shelf",
+   "mode": "allDepths",
+   "lineId": null,
+   "prohibitedSide": null,
+   "sourceUrl": "https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary",
+   "sourceVersion": "CDFW Groundfish Summary, Southern Management Area (14 CCR 27.45(a)), updated June 23, 2026",
+   "verifiedOn": "2026-12-16"
+  },
+  {
+   "effectiveFrom": "2026-07-01",
+   "effectiveTo": "2026-09-30",
+   "jurisdiction": "CA",
+   "speciesGroup": "nearshore",
+   "mode": "line",
+   "lineId": "rca50",
+   "prohibitedSide": "seaward",
+   "sourceUrl": "https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary",
+   "sourceVersion": "CDFW Groundfish Summary, Southern Management Area (14 CCR 27.45(a)), updated June 23, 2026",
+   "verifiedOn": "2026-12-16"
+  },
+  {
+   "effectiveFrom": "2026-07-01",
+   "effectiveTo": "2026-09-30",
+   "jurisdiction": "CA",
+   "speciesGroup": "shelf",
+   "mode": "line",
+   "lineId": "rca50",
+   "prohibitedSide": "seaward",
+   "sourceUrl": "https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary",
+   "sourceVersion": "CDFW Groundfish Summary, Southern Management Area (14 CCR 27.45(a)), updated June 23, 2026",
+   "verifiedOn": "2026-12-16"
+  },
+  {
+   "effectiveFrom": "2026-10-01",
+   "effectiveTo": "2026-12-31",
+   "jurisdiction": "CA",
+   "speciesGroup": "nearshore",
+   "mode": "closed",
+   "lineId": null,
+   "prohibitedSide": null,
+   "sourceUrl": "https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary",
+   "sourceVersion": "CDFW Groundfish Summary, Southern Management Area (14 CCR 27.45(a)), updated June 23, 2026",
+   "verifiedOn": "2026-12-16"
+  },
+  {
+   "effectiveFrom": "2026-10-01",
+   "effectiveTo": "2026-12-31",
+   "jurisdiction": "CA",
+   "speciesGroup": "shelf",
+   "mode": "line",
+   "lineId": "rca50",
+   "prohibitedSide": "shoreward",
+   "sourceUrl": "https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary",
+   "sourceVersion": "CDFW Groundfish Summary, Southern Management Area (14 CCR 27.45(a)), updated June 23, 2026",
+   "verifiedOn": "2026-12-16"
+  }
+ ]
+}
