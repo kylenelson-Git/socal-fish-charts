@@ -1746,6 +1746,11 @@ async function marksDigest(list) {
   const digest = await crypto.subtle.digest('SHA-256', buf);
   return btoa(String.fromCharCode(...new Uint8Array(digest)));
 }
+// Restore rebuilds objects in a different key order. Compare the complete
+// set of spot positions separately from the exact cross-tab write guard.
+function spotSetDigest(list) {
+  return marksDigest(list.map(m => [m.lat, m.lon]).sort());
+}
 function openMarksGuard() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open('sfc-spot-guard', 1);
@@ -1757,7 +1762,7 @@ function openMarksGuard() {
 // Remember only this launch's new spots saved before native recovery.
 // An earlier receipt matching local storage can also mean deletion or an edit.
 let startupSpotWrite = null;
-function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, adding, exported) {
+function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, exported, coverage, manual = false) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction('guard', 'readwrite'), guard = tx.objectStore('guard');
     let state = 'retry';
@@ -1767,15 +1772,16 @@ function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, adding, exported
     read.onsuccess = () => {
       const last = read.result;
       let pending = false, empty = false;
-      if (NATIVE && !mirrorReady && (adding || mirrorHash || (last && last.beforeRecovery))) {
+      if (NATIVE && !mirrorReady) {
         try {
           pending = localStorage.getItem('sfc.mirrorT') === null;
           empty = localStorage.getItem('sfc.marks') === null;
         } catch (_) { return; }
       }
-      // Loss of localStorage leaves readMarks() at []. The latest guard
-      // confirming that exact value after this native backup is a deletion.
-      if (mirrorHash && pending && empty && last && !last.beforeRecovery && last.hash === oldHash &&
+      // For a startup deletion, require proof the list covered this copy.
+      // Older receipts retain the original missing-key behavior.
+      if (mirrorHash && pending && last && last.hash === oldHash &&
+          ((empty && !last.beforeRecovery) || (coverage && last.coverage === coverage)) &&
           Number.isFinite(exported) && exported <= last.time) { state = 'cleared'; return; }
       const ownStartup = pending && last && startupSpotWrite && last.time === startupSpotWrite.time &&
         last.hash === startupSpotWrite.hash && last.hash === oldHash && !empty;
@@ -1788,15 +1794,19 @@ function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, adding, exported
       }
       if (nextHash === null) { state = 'read'; return; }
       const receipt = { hash: nextHash, time: Date.now() };
-      const fresh = pending && !last && empty;
-      // Only a new list begun before recovery lacks the older backup's spots.
-      // Carry that provenance across edits and deletes, never a restore.
-      if (pending && !mirrorHash && ((fresh && adding) ||
-          (last && last.beforeRecovery && last.hash === oldHash))) receipt.beforeRecovery = true;
+      // A retained guard can outlive web storage. Track every writer that
+      // starts a replacement list, including paste and GPX. An unrelated
+      // manual import must not authorize deleting the native copy.
+      const fresh = pending && empty;
+      if (pending && !mirrorHash) {
+        receipt.beforeRecovery = true;
+        const carry = !fresh && last && last.hash === oldHash && last.beforeRecovery;
+        receipt.coverage = carry && !manual ? last.coverage : coverage;
+      }
       const staged = guard.put(receipt, 'last');
       staged.onsuccess = () => {
         if (!store.set('marks', list)) { state = 'full'; tx.abort(); return; }
-        startupSpotWrite = adding && list.length && (fresh || ownStartup) ? receipt : null;
+        startupSpotWrite = receipt.beforeRecovery && !manual && (fresh || ownStartup) ? receipt : null;
         marks = list;
         state = 'ok';
       };
@@ -1804,7 +1814,7 @@ function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, adding, exported
   });
 }
 // A null change takes a checked snapshot for a private backup.
-async function changeMarks(change, mirror = null, adding = false, exported = NaN) {
+async function changeMarks(change, mirror = null, exported = NaN, manual = false) {
   const update = async () => {
     const db = await openMarksGuard();
     try {
@@ -1812,13 +1822,16 @@ async function changeMarks(change, mirror = null, adding = false, exported = NaN
       for (let i = 0; i < 8; i++) {
         const list = readMarks();
         const before = await marksDigest(list), wasEmpty = list.length === 0;
+        const pending = NATIVE && !mirrorReady && change;
+        let coverage = pending && !manual && (mirror || !wasEmpty) ? await spotSetDigest(mirror || list) : null;
         if (change && change(list) === false) {
           marks = readMarks();
           drawMarks();
           toast('That spot changed in another window. Check the updated list and try again.', 6500);
           return false;
         }
-        const state = await tryMarksWrite(db, before, change ? await marksDigest(list) : null, list, mirrorHash, adding, wasEmpty ? exported : NaN);
+        if (pending && manual && list.length) coverage = await spotSetDigest(list);
+        const state = await tryMarksWrite(db, before, change ? await marksDigest(list) : null, list, mirrorHash, wasEmpty ? exported : NaN, coverage, manual);
         if (state === 'cleared') return 'cleared';
         if (state === 'read') return list;
         if (state === 'ok') return true;
@@ -1845,7 +1858,7 @@ async function addMark(ll, name, type = 'pin', bot = [], src = 'tap') {
   if (!await changeMarks(list => {
     label = name || `${type === 'pin' ? 'Mark' : TYPES[type][1]} ${list.length + 1}`;
     list.push({ name: label, lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), type, src, t: new Date().toISOString(), ...(tags.length ? { bot: tags } : {}) });
-  }, null, true)) return false;
+  })) return false;
   drawMarks();
   toast(`Saved ${label}`);
   return true;
@@ -5589,7 +5602,7 @@ async function restoreFile(file, fromMirror = false) {
       const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
       const src = ['tap', 'cross', 'gps', 'map', 'typed', 'pin'].includes(m.src) ? m.src : null;
       latest.push({ ...(src ? { src } : {}), name: cleanStr(m.name, 80) || `Mark ${latest.length + 1}`, lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }); nm++; }
-  }, fromMirror ? d.marks : null, false, fromMirror ? Date.parse(d.exported) : NaN) : true;
+  }, fromMirror ? d.marks : null, fromMirror ? Date.parse(d.exported) : NaN, !fromMirror) : true;
   if (result === false) return false;
   if (result === 'cleared') nm = 0;
   for (const r of Array.isArray(d.routes) ? d.routes : []) {
