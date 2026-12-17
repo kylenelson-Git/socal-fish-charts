@@ -1754,7 +1754,10 @@ function openMarksGuard() {
     req.onerror = () => reject(req.error);
   });
 }
-function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash) {
+// Remember only this launch's new spots saved before native recovery.
+// An earlier receipt matching local storage can also mean deletion or an edit.
+let startupSpotWrite = null;
+function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash, adding) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction('guard', 'readwrite'), guard = tx.objectStore('guard');
     let state = 'retry';
@@ -1763,17 +1766,29 @@ function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash) {
     const read = guard.get('last');
     read.onsuccess = () => {
       const last = read.result;
+      let pending = false, empty = false;
+      if (NATIVE && !mirrorReady && (adding || mirrorHash)) {
+        try {
+          pending = localStorage.getItem('sfc.mirrorT') === null;
+          empty = localStorage.getItem('sfc.marks') === null;
+        } catch (_) { return; }
+      }
+      const ownStartup = pending && last && startupSpotWrite && last.time === startupSpotWrite.time &&
+        last.hash === startupSpotWrite.hash && last.hash === oldHash && !empty;
       if (last && Math.abs(Date.now() - last.time) < 60000) {
         // iOS can clear web storage but leave the guard. Only the app's own
         // automatic recovery can supply the exact copy that this receipt covers.
-        if (mirrorHash && last.hash !== mirrorHash) return;  // a newer edit or deletion wins
+        if (mirrorHash && last.hash !== mirrorHash && !ownStartup) return;  // a newer edit or deletion wins
         if (last.hash !== oldHash && (!mirrorHash || localStorage.getItem('sfc.marks') !== null ||
             localStorage.getItem('sfc.mirrorT') !== null)) return;
       }
       if (nextHash === null) { state = 'read'; return; }
-      const staged = guard.put({ hash: nextHash, time: Date.now() }, 'last');
+      const receipt = { hash: nextHash, time: Date.now() };
+      const fresh = pending && !last && empty;
+      const staged = guard.put(receipt, 'last');
       staged.onsuccess = () => {
         if (!store.set('marks', list)) { state = 'full'; tx.abort(); return; }
+        startupSpotWrite = adding && list.length && (fresh || ownStartup) ? receipt : null;
         marks = list;
         state = 'ok';
       };
@@ -1781,7 +1796,7 @@ function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash) {
   });
 }
 // A null change takes a checked snapshot for a private backup.
-async function changeMarks(change, mirror = null) {
+async function changeMarks(change, mirror = null, adding = false) {
   const update = async () => {
     const db = await openMarksGuard();
     try {
@@ -1795,7 +1810,7 @@ async function changeMarks(change, mirror = null) {
           toast('That spot changed in another window. Check the updated list and try again.', 6500);
           return false;
         }
-        const state = await tryMarksWrite(db, before, change ? await marksDigest(list) : null, list, mirrorHash);
+        const state = await tryMarksWrite(db, before, change ? await marksDigest(list) : null, list, mirrorHash, adding);
         if (state === 'read') return list;
         if (state === 'ok') return true;
         if (state === 'full') {
@@ -1821,7 +1836,7 @@ async function addMark(ll, name, type = 'pin', bot = [], src = 'tap') {
   if (!await changeMarks(list => {
     label = name || `${type === 'pin' ? 'Mark' : TYPES[type][1]} ${list.length + 1}`;
     list.push({ name: label, lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), type, src, t: new Date().toISOString(), ...(tags.length ? { bot: tags } : {}) });
-  })) return false;
+  }, null, true)) return false;
   drawMarks();
   toast(`Saved ${label}`);
   return true;
