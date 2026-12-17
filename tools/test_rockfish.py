@@ -287,7 +287,7 @@ async def run():
         # the chip judges coverage by what is drawn: the rule shows wherever a piece of the line is on screen
         SHORT = "(() => { const c = document.querySelector('#rfChip'); return c && !c.hidden ? document.querySelector('#rfShort').textContent : null; })()"
         for name, la, lo, z, want in (('conception_centre_north_of_coverage', 34.47, -120.2, 9, 'line'), ('off_san_diego_south_of_the_border', 32.45, -117.15, 9, 'line'),
-                                      ('far_north_no_line_in_view', 35.2, -120.9, 9, 'outside')):
+                                      ('baja_no_line_in_view', 30.0, -116.0, 9, 'outside')):
             await pg.evaluate("([la, lo, z]) => window.dispatchEvent(new CustomEvent('sfc-test-view', { detail: { lat: la, lon: lo, z } }))", [la, lo, z]); await pg.wait_for_timeout(1300)
             dr, sh, n = await pg.evaluate("window.sfcRockfish.ctl.drawn()"), await pg.evaluate(SHORT), await pg.evaluate(PANE)
             check(f'coverage_{name}', dr['state'] == want and sh and (('50 fm line' in sh and dr['ticks'] > 0 and n >= 2) if want == 'line' else 'Southern California only' in sh), (dr, sh, n))

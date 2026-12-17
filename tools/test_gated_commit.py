@@ -271,7 +271,7 @@ p = subprocess.run(['bash', '-n', sh_path], capture_output=True, text=True)
 check('bash -n tools/minify_web.sh passes', p.returncode == 0, p.stderr)
 
 # daily.yml's inline minify step and tools/minify_web.sh (used by run_gate.py --minified) must not drift apart
-SEVEN = {'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js', 'friends.js', 'logpage.js', 'boot.js'}   # v0.31.0: pages.js, checked like home.js (not minified); v0.32: friends.js too (the name stays); v0.34.0: boot.js
+SEVEN = {'app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js', 'friends.js', 'logpage.js', 'boot.js', 'rockfish.js'}   # v0.31.0: pages.js, checked like home.js (not minified); v0.32: friends.js too (the name stays); v0.34.0: boot.js
 FIVE = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js']
 
 

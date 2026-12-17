@@ -58,9 +58,9 @@
       const verified = dates.sort()[0], ago = dayNo(day) - dayNo(verified);
       const modes = new Set(parts.map(p => p.r.mode));
       s = { state: sides.length ? 'line' : 'noLine', sides, verified,
-        short: sides.length ? 'Rockfish 50 fm line · ticks: prohibited side' : modes.size === 1 && modes.has('closed') ? 'Rockfish: boat take closed · no line'
+        short: sides.length ? `Rockfish 50 fm line · boat take prohibited ${sides.join(' and ')}` : modes.size === 1 && modes.has('closed') ? 'Rockfish: boat take closed · no line'
           : modes.size === 1 ? 'Rockfish: no depth limit · no line' : 'Rockfish: no depth line',
-        text: `${said.join(' ')}${sides.length ? '' : ' No depth line applies.'} ${data.exempt || 'Shore anglers and divers are exempt.'} Verified ${long(verified)}${ago > 7 ? ` (${ago} days ago)` : ''}. Check CDFW before fishing.` };
+        text: `${said.join(' ')}${sides.length ? '' : ' No depth line applies.'} ${data.exempt || 'Shore anglers and spear divers are exempt.'} Exclusion areas and reserves still apply. Verified ${long(verified)}${ago > 7 ? ` (${ago} days ago)` : ''}. Check CDFW before fishing.` };
     }
     s.day = day; s.dateState = s.state;
     if (where && data && !covered(data, where, inMexico)) {
@@ -73,22 +73,38 @@
   // Short ticks along every segment, toward the prohibited side, at one zoom: proj(latlng) -> {x, y} pixels (y down) and
   // unproj back. Each: { piece, seg, side, base: [lat, lng], tip: [lat, lng] }. A piece's `shoreward` names the side of its
   // listed order ('left' or 'right') that is shoreward: a ring's inside, the mainland's land side.
+  function inRing(P, x, y) {
+    let c = false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++)
+      if ((P[i].y > y) !== (P[j].y > y) && x < (P[j].x - P[i].x) * (y - P[i].y) / (P[j].y - P[i].y) + P[i].x) c = !c;
+    return c;
+  }
+
   function ticks(data, sides, proj, unproj, o) {
     o = o || {};
     const gap = o.gap || 90, len = o.len || 8, min = o.min || 14, out = [];
     const ll = p => { const q = unproj(p); return [q.lat, q.lng]; };
     for (const ln of (data && data.lines) || []) for (const pc of ln.pieces) {
-      const P = pc.pts.map(q => proj(q));
+      const P = pc.pts.map(q => proj(q)), segs = [];
       for (let i = 0; i + 1 < P.length; i++) {
         const a = P[i], b = P[i + 1], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
-        if (d < min) continue;
-        const n = Math.max(1, Math.floor(d / gap));
+        if (d < min) { if (d > 0) segs.push({ i, a, dx, dy, d }); continue; }
+        segs.push({ i, a, dx, dy, d, n: Math.max(1, Math.floor(d / gap)) });
+      }
+      // zoomed far out a ring has no segment worth a tick: its longest few get one each, shorter, so it still reads as the line
+      const few = segs.filter(g => !g.n).sort((p, q) => q.d - p.d).slice(0, Math.max(0, 3 - segs.filter(g => g.n).reduce((t, g) => t + g.n, 0)));
+      for (const g of few) { g.n = 1; g.len = Math.min(len, g.d * .6); }
+      for (const g of segs) {
+        if (!g.n) continue;
+        const l = g.len || len;
         for (const side of sides) {
           const left = (side === 'shoreward') === (pc.shoreward === 'left');   // left of travel on screen is (dy, -dx)
-          const nx = (left ? dy : -dy) / d * len, ny = (left ? -dx : dx) / d * len;
-          for (let k = 0; k < n; k++) {
-            const f = (k + .5) / n, x = a.x + dx * f, y = a.y + dy * f;
-            out.push({ piece: pc.id, seg: i, side, base: ll({ x, y }), tip: ll({ x: x + nx, y: y + ny }) });
+          const nx = (left ? g.dy : -g.dy) / g.d * l, ny = (left ? -g.dx : g.dx) / g.d * l;
+          for (let k = 0; k < g.n; k++) {
+            const f = (k + .5) / g.n, x = g.a.x + g.dx * f, y = g.a.y + g.dy * f;
+            let m = 1;   // a ring smaller than its tick (zoomed far out): shorten it until the tip is on the prohibited side
+            while (pc.closed && m > .05 && inRing(P, x + nx * m, y + ny * m) !== (side === 'shoreward')) m /= 2;
+            out.push({ piece: pc.id, seg: g.i, side, base: ll({ x, y }), tip: ll({ x: x + nx * m, y: y + ny * m }) });
           }
         }
       }
@@ -104,7 +120,7 @@
     let data = null, loading = null, failed = false, on = false, fixed = null, open = false, dayWas = null, last = null, nLines = 0, nTicks = 0;
 
     const chip = L.DomUtil.create('div', 'rfchip leaflet-control');
-    chip.id = 'rfChip'; chip.hidden = true;
+    chip.id = 'rfChip'; chip.hidden = true; chip.setAttribute('role', 'status');
     chip.innerHTML = '<div class="rfrow"><button type="button" id="rfMore" class="rfmore" aria-expanded="false" aria-controls="rfText"><i class="rfkey" aria-hidden="true"></i><span id="rfShort"></span></button>'
       + '<button type="button" id="rfOff" class="rfoff" aria-label="Turn off the rockfish depth line" title="Turn off the rockfish depth line">✕</button></div><div id="rfText" class="rftext" hidden></div>';
     L.DomEvent.disableClickPropagation(chip); L.DomEvent.disableScrollPropagation(chip);
@@ -112,7 +128,7 @@
     new Chip().addTo(map);
     const $ = s => chip.querySelector(s), more = $('#rfMore'), txt = $('#rfText');
     more.onclick = () => { open = !open; txt.hidden = !open; more.setAttribute('aria-expanded', String(open)); place(); };
-    $('#rfOff').onclick = () => { open = false; txt.hidden = true; more.setAttribute('aria-expanded', 'false'); k.off(); };
+    $('#rfOff').onclick = () => { open = false; txt.hidden = true; more.setAttribute('aria-expanded', 'false'); k.off(); const lc = document.getElementById('btnLayers'); if (lc) lc.focus(); };
 
     // the map's credits (bottom right) grow to four lines on some views: the chip lifts clear of them instead of hiding under them
     function place() {
@@ -134,6 +150,14 @@
     const now = () => fixed != null ? fixed : Date.now();
     const line = (o, extra) => Object.assign({ renderer: svg, interactive: false, fill: false, lineCap: 'round', lineJoin: 'round' }, o, extra);
 
+    function lineInView() {   // does any segment's box touch the view?
+      const v = map.getBounds();
+      for (const ln of data.lines) for (const pc of ln.pieces) for (let i = 0; i + 1 < pc.pts.length; i++) {
+        const a = pc.pts[i], b = pc.pts[i + 1];
+        if (v.intersects([[Math.min(a[0], b[0]), Math.min(a[1], b[1])], [Math.max(a[0], b[0]), Math.max(a[1], b[1])]])) return true;
+      }
+      return false;
+    }
     function draw() {
       layer.clearLayers(); nLines = nTicks = 0; last = null;
       chip.hidden = !on;
@@ -143,7 +167,8 @@
           : { state: 'loading', short: 'Loading the rockfish line…', text: '' });
         return;
       }
-      const c = map.getCenter(), s = status(data, now(), { lat: c.lat, lng: c.lng }, k.inMexico);
+      if (dayWas != null && !loading && pacificDay(now()) !== dayWas) load();   // a running session picks up in-season edits at the next Pacific day
+      const c = map.getCenter(), s = status(data, now(), lineInView() ? null : { lat: c.lat, lng: c.lng }, k.inMexico);   // the rule shows wherever a piece of the line is on screen
       last = s; dayWas = s.day;
       if (s.sides.length) {
         const ids = new Set(data.rules.filter(r => r.mode === 'line' && r.effectiveFrom <= s.day && s.day <= r.effectiveTo).map(r => r.lineId));
@@ -165,9 +190,9 @@
       show(s);
     }
     function load() {
-      loading = fetch(k.url || 'data/rockfish.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      loading = fetch(k.url || 'data/rockfish.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
         .then(d => { if (!d || !Array.isArray(d.lines) || !Array.isArray(d.rules)) throw new Error('shape'); data = d; })
-        .catch(() => { failed = true; })
+        .catch(() => { if (!data) failed = true; })   // a refetch that fails keeps the rules already loaded
         .then(() => { loading = null; draw(); });
     }
     map.on('moveend', () => { if (on) draw(); });

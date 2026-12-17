@@ -16,7 +16,7 @@ Southern California U.S. waters only: Point Conception (34°27' N) to the Mexico
   - `unverified`: no rule in the data for that Pacific date (all of 2027 for now; the data never carries 2026 forward): no
     line, and says so.
   - `outside`: the map's center is outside the coverage (north of 34°27' N, Mexican waters, far offshore).
-  - Every verified text ends "Shore anglers and divers are exempt. Verified [date]. Check CDFW before fishing." A
+  - Every verified text ends "Shore anglers and spear divers are exempt. Exclusion areas and reserves still apply. Verified [date]. Check CDFW before fishing." A
     verification older than 7 days also says how many days. Never the words "open" or "legal".
   - The data file failing to load says so (no line) and tries again the next time the switch is turned on.
 
