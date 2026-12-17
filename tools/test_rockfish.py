@@ -1,0 +1,283 @@
+"""Rockfish depth limit overlay (plans/rockfish-layer.md): the data file, the Pacific-day rules, the ticks' side, the line over
+every base layer, and the chip's one-tap off that leaves the reserves alone.
+
+    python3 tools/run_gate.py --only test_rockfish.py
+    python3 -m http.server 8796 -d web &   then   python3 tools/test_rockfish.py http://127.0.0.1:8796/
+
+Synthetic and offline: explicit instants, never the day's date. It reads only the public window.sfcRockfish API, element ids
+and the DOM, so it runs the same on the deploy's minified build; rockfish.js itself is served esbuild-minified when esbuild
+can run here (the deploy doesn't minify it). SCB_CHROME: another browser to run (empty: Playwright's own).
+"""
+import asyncio, datetime as dt, json, math, os, re, shutil, subprocess, sys
+from playwright.async_api import async_playwright
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+DATA = os.path.join(ROOT, 'web', 'data', 'rockfish.json')
+WORDS = re.compile(r'\b(open|opens|opened|legal|legally)\b', re.I)
+fails, passes = [], 0
+
+
+def check(name, ok, info=''):
+    global passes
+    if ok:
+        passes += 1; print(f'PASS {name}', flush=True)
+    else:
+        fails.append(name); print(f'FAIL {name}: {str(info)[:900]}', flush=True)
+
+
+def dm(d, m):   # degrees and minutes as the CFR writes them
+    return round(d + m / 60, 6)
+
+
+# ---------------------------------------------------------------- the data file
+try:
+    D = json.load(open(DATA, encoding='utf-8'))
+except Exception as e:
+    D = None
+check('data_file_loads', D is not None, DATA)
+D = D or {'lines': [{'pieces': [], 'source': {}}], 'rules': []}
+line = D['lines'][0] if D.get('lines') else {'pieces': [], 'source': {}}
+P = {p.get('id'): p for p in line.get('pieces', [])}
+check('one_line_eight_pieces', len(D.get('lines', [])) == 1 and len(P) == 8, list(P))
+check('155_segments', sum(len(p['pts']) - 1 for p in P.values()) == 155, {k: len(p['pts']) for k, p in P.items()})
+COUNTS = {'mainland': 64, 'n-channel-islands': 37, 'san-clemente': 13, 'catalina': 18, 'santa-barbara-island': 7, 'tanner-bank': 6, 'san-nicolas': 10, 'cortes-bank': 8}
+check('points_per_piece', {k: len(p['pts']) for k, p in P.items()} == COUNTS, {k: len(p['pts']) for k, p in P.items()})
+opn = [k for k, p in P.items() if not p.get('closed')]
+check('only_the_mainland_is_open_and_never_closed', opn == ['mainland'] and P['mainland']['pts'][0] != P['mainland']['pts'][-1], opn)
+check('rings_close_on_their_first_point', all(p['pts'][0] == p['pts'][-1] for k, p in P.items() if k != 'mainland'))
+pts = [q for p in P.values() for q in p['pts']]
+check('every_point_in_the_socal_box', pts and all(32.0 <= la <= 34.5 and -121.0 <= lo <= -117.0 for la, lo in pts))
+check('no_fill_or_polygon_hint_in_the_data', all(set(p) <= {'id', 'name', 'cfr', 'closed', 'shoreward', 'pts'} for p in P.values()), [sorted(p) for p in P.values()][:2])
+check('shoreward_side_named_per_piece', all(p.get('shoreward') in ('left', 'right') for p in P.values()))
+# first and last points typed by hand from the eCFR text (50 CFR 660.72, eCFR as of Dec 15, 2026)
+HAND = {'mainland': [(0, 34, 27.00, 120, 33.31), (36, 33, 37.47, 118, 16.62), (63, 32, 33.59, 117, 17.89)],
+        'n-channel-islands': [(0, 34, 8.40, 120, 33.78), (17, 33, 58.76, 119, 32.27)],
+        'san-clemente': [(0, 33, 3.73, 118, 36.98), (11, 33, 3.27, 118, 38.56)],
+        'catalina': [(0, 33, 28.01, 118, 37.42), (16, 33, 25.65, 118, 34.11)],
+        'santa-barbara-island': [(0, 33, 31.77, 119, 3.41), (5, 33, 30.67, 119, 0.88)],
+        'tanner-bank': [(0, 32, 45.53, 119, 13.28), (2, 32, 38.45, 119, 4.92)],
+        'san-nicolas': [(4, 33, 11.6, 119, 27.26), (8, 33, 20.73, 119, 27.33)],
+        'cortes-bank': [(4, 32, 24.37, 119, 3.69), (6, 32, 26.04, 119, 0.46)]}
+bad = [(k, i) for k, rows in HAND.items() for i, a, b, c, d in rows if k in P and P[k]['pts'][i] != [dm(a, b), -dm(c, d)]]
+check('waypoints_match_the_ecfr_text', not bad and all(k in P for k in HAND), bad)
+src = line.get('source', {})
+check('line_source_fields', src.get('url', '').startswith('https://www.ecfr.gov/') and re.match(r'^\d{4}-\d{2}-\d{2}$', src.get('ecfrDate', '')) and re.match(r'^\d{4}-\d{2}-\d{2}$', src.get('verifiedOn', '')) and '660.72' in src.get('title', ''), src)
+FIELDS = {'effectiveFrom', 'effectiveTo', 'jurisdiction', 'speciesGroup', 'mode', 'lineId', 'prohibitedSide', 'sourceUrl', 'sourceVersion', 'verifiedOn'}
+R = D.get('rules', [])
+check('rules_have_every_field', R and all(FIELDS <= set(r) for r in R), [sorted(FIELDS - set(r)) for r in R])
+check('rules_sourced_and_dated', all(r['sourceUrl'].startswith('https://wildlife.ca.gov/') and r['sourceVersion'] and re.match(r'^\d{4}-\d{2}-\d{2}$', r['verifiedOn']) for r in R))
+check('line_rules_name_the_line_and_a_side', all((r['mode'] == 'line') == (r['lineId'] == line.get('id') and r['prohibitedSide'] in ('seaward', 'shoreward')) and (r['mode'] == 'line' or r['prohibitedSide'] is None) for r in R) and all(r['mode'] in ('line', 'closed', 'allDepths') for r in R))
+check('nothing_in_2027_or_later', all(r['effectiveTo'] <= '2026-12-31' and r['effectiveFrom'] >= '2026-01-01' for r in R))
+days = [dt.date(2026, 1, 1) + dt.timedelta(n) for n in range(365)]
+cover = {g: [sum(1 for r in R if r['speciesGroup'] == g and r['effectiveFrom'] <= d.isoformat() <= r['effectiveTo']) for d in days] for g in ('nearshore', 'shelf')}
+check('each_group_has_exactly_one_rule_every_day_of_2026', all(c == [1] * 365 for c in cover.values()), {g: (c.count(0), max(c)) for g, c in cover.items()})
+want = [('2026-01-01', '2026-03-31', 'nearshore', 'closed', None), ('2026-01-01', '2026-03-31', 'shelf', 'closed', None),
+        ('2026-04-01', '2026-06-30', 'nearshore', 'allDepths', None), ('2026-04-01', '2026-06-30', 'shelf', 'allDepths', None),
+        ('2026-07-01', '2026-09-30', 'nearshore', 'line', 'seaward'), ('2026-07-01', '2026-09-30', 'shelf', 'line', 'seaward'),
+        ('2026-10-01', '2026-12-31', 'nearshore', 'closed', None), ('2026-10-01', '2026-12-31', 'shelf', 'line', 'shoreward')]
+check('the_2026_california_rules', sorted((r['effectiveFrom'], r['effectiveTo'], r['speciesGroup'], r['mode'], r['prohibitedSide']) for r in R) == sorted(want), R)
+
+
+def strings(x):
+    if isinstance(x, str): yield x
+    elif isinstance(x, dict):
+        for k, v in x.items(): yield k; yield from strings(v)
+    elif isinstance(x, list):
+        for v in x: yield from strings(v)
+
+
+check('no_open_or_legal_in_the_data', not [s for s in strings(D) if WORDS.search(s)], [s for s in strings(D) if WORDS.search(s)][:5])
+try:
+    fx = os.path.join(ROOT, json.load(open(os.path.join(ROOT, 'tools', 'suites.json')))['fixture'], 'rockfish.json')
+    check('the_gate_fixture_has_the_same_file', os.path.isfile(fx) and open(fx, 'rb').read() == open(DATA, 'rb').read(), fx)
+except Exception as e:
+    check('the_gate_fixture_has_the_same_file', False, e)
+
+
+# ---------------------------------------------------------------- geometry helpers (independent of the app's)
+def in_ring(r, la, lo):
+    c, j = False, len(r) - 1
+    for i in range(len(r)):
+        (ya, xa), (yb, xb) = r[i], r[j]
+        if (ya > la) != (yb > la) and lo < (xb - xa) * (la - ya) / (yb - ya) + xa: c = not c
+        j = i
+    return c
+
+
+K = math.cos(math.radians(33.4))
+def xy(q): return (q[1] * K, q[0])
+def cross(a, b, p): a, b, p = xy(a), xy(b), xy(p); return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+def seg_dist(a, b, p):
+    a, b, p = xy(a), xy(b), xy(p); dx, dy = b[0] - a[0], b[1] - a[1]
+    t = max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1])
+
+
+LAND = (P['mainland']['pts'] + [[32.0, -116.0], [35.0, -116.0], [35.0, P['mainland']['pts'][0][1]]]) if 'mainland' in P else []
+def shoreward_of(piece, q): return in_ring(LAND if piece == 'mainland' else P[piece]['pts'], q[0], q[1])
+# a point shoreward and one seaward of each piece, a few miles from it (checked here against the data, not the app)
+FIX = {'mainland': ((33.62, -118.0), (33.50, -118.0)), 'n-channel-islands': ((34.00, -119.75), (34.15, -119.75)),
+       'san-clemente': ((32.90, -118.50), (32.90, -118.65)), 'catalina': ((33.40, -118.42), (33.33, -118.62)),
+       'santa-barbara-island': ((33.475, -119.035), (33.40, -119.03)), 'tanner-bank': ((32.70, -119.12), (32.60, -119.20)),
+       'san-nicolas': ((33.25, -119.50), (33.15, -119.50)), 'cortes-bank': ((32.47, -119.12), (32.40, -119.25))}
+if len(P) == 8:
+    check('fixture_points_sit_either_side_of_each_piece', all(shoreward_of(k, s) and not shoreward_of(k, w) for k, (s, w) in FIX.items()))
+
+
+def esbuild_copy():
+    npx = shutil.which('npx')
+    if not npx: return None, 'no npx'
+    try:
+        p = subprocess.run([npx, '--yes', 'esbuild@0.25.0', os.path.join(ROOT, 'web', 'rockfish.js'), '--minify-whitespace', '--minify-syntax', '--log-level=warning'],
+                           capture_output=True, text=True, encoding='utf-8', timeout=180)
+    except Exception as e:
+        return None, str(e)
+    if p.returncode != 0 or not p.stdout.strip(): return None, (p.stderr or '')[-300:]
+    return p.stdout, ''
+
+
+async def run():
+    code, why = esbuild_copy() if os.path.isfile(os.path.join(ROOT, 'web', 'rockfish.js')) else (None, 'no web/rockfish.js')
+    print(f'NOTE rockfish.js served {"esbuild-minified (" + str(len(code)) + " bytes)" if code else "as written: " + why}', flush=True)
+    exe = os.environ.get('SCB_CHROME', '/usr/bin/google-chrome')
+    async with async_playwright() as pw:
+        b = await pw.chromium.launch(executable_path=exe or None, args=['--no-sandbox'])
+        ctx = await b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+        await ctx.add_init_script("try { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.tipsSeen', '1'); } catch (e) {}")
+        if code:
+            async def mini(route): await route.fulfill(body=code, content_type='application/javascript')
+            await ctx.route('**/rockfish.js', mini)
+        pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
+        pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
+        await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+        await pg.wait_for_timeout(1200)
+        ok = await pg.evaluate("!!(window.sfcRockfish && window.sfcRockfish.ctl && typeof window.sfcRockfish.status === 'function' && typeof window.sfcRockfish.ticks === 'function')")
+        check('module_loaded_with_its_api', ok)
+        if not ok:
+            check('no_page_errors', not errs, errs[:3]); await b.close(); return
+        await pg.evaluate("async () => { window.__rfD = await (await fetch('data/rockfish.json')).json(); }")
+        lbl = await pg.evaluate("(() => { const i = document.querySelector('#lRf'); return i ? { on: i.checked, txt: i.closest('label').textContent.trim(), hidden: i.closest('label').hidden } : null; })()")
+        check('layers_switch_present_and_off_by_default', lbl and not lbl['on'] and not lbl['hidden'] and 'rockfish' in lbl['txt'].lower(), lbl)
+        PANE = "(() => { const p = sfcT.map.getPane('rockfish'); return p ? [...p.querySelectorAll('path')].filter(x => (x.getAttribute('d') || '').length > 4).length : -1; })()"
+        check('nothing_drawn_while_off', await pg.evaluate(PANE) <= 0 and await pg.evaluate("!document.querySelector('#rfChip') || document.querySelector('#rfChip').hidden"))
+
+        # ---- the rules by Pacific calendar day
+        ST = "([iso, where]) => { const s = window.sfcRockfish.status(window.__rfD, Date.parse(iso), where || null, ll => ll.lat < 32.53 && ll.lng > -117.3); return { state: s.state, sides: s.sides, day: s.day, text: s.text, short: s.short }; }"
+        async def st(iso, where=None): return await pg.evaluate(ST, [iso, where])
+        cases = [('2026-03-31T23:59:59-07:00', 'noLine', []), ('2026-04-01T00:00:00-07:00', 'noLine', []),
+                 ('2026-04-01T03:00:00Z', 'noLine', []),   # 8 PM Mar 31 in California: still the closed season
+                 ('2026-06-30T23:59:59-07:00', 'noLine', []), ('2026-07-01T00:00:00-07:00', 'line', ['seaward']),
+                 ('2026-09-30T23:59:59-07:00', 'line', ['seaward']), ('2026-10-01T00:00:00-07:00', 'line', ['shoreward']),
+                 ('2026-10-01T05:00:00Z', 'line', ['seaward']),    # 10 PM Sep 30 in California: the side hasn't flipped yet
+                 ('2026-12-31T23:59:59-08:00', 'line', ['shoreward']), ('2027-01-01T00:00:00-08:00', 'unverified', []),
+                 ('2027-01-01T05:00:00Z', 'line', ['shoreward']),  # 9 PM Dec 31 in California
+                 ('2025-12-31T23:59:59-08:00', 'unverified', []), ('2026-01-01T00:00:00-08:00', 'noLine', [])]
+        for iso, state, sides in cases:
+            s = await st(iso)
+            check(f'pacific_day_{iso}', s['state'] == state and s['sides'] == sides, (s['state'], s['sides'], s['day']))
+        a, c = await st('2026-03-31T23:59:59-07:00'), await st('2026-04-01T00:00:00-07:00')
+        check('mar31_closed_apr1_no_depth_limit', 'closed' in a['text'] and 'Mar 31, 2026' in a['text'] and 'No depth limit' in c['text'] and 'Apr 1' in c['text'] and 'Jun 30, 2026' in c['text'], (a['text'], c['text']))
+        s9, s10 = await st('2026-09-30T12:00:00-07:00'), await st('2026-10-01T12:00:00-07:00')
+        check('sep30_text_seaward', s9['text'].startswith('Boat-based take of rockfish, cabezon, greenlings and lingcod prohibited seaward of this line, Jul 1') and 'Sep 30, 2026.' in s9['text'], s9['text'])
+        check('oct1_text_shoreward_and_nearshore_closed', s10['text'].startswith('Boat-based take of shelf and slope rockfish and lingcod prohibited shoreward of this line, Oct 1') and 'Dec 31, 2026' in s10['text'] and re.search(r'nearshore rockfish, cabezon and greenlings[^.]*closed', s10['text']), s10['text'])
+        for s in (a, c, s9, s10):
+            check(f'verified_text_ends_right_{s["day"]}', re.search(r'Shore anglers and divers are exempt\. Verified Dec 16, 2026( \(\d+ days ago\))?\. Check CDFW before fishing\.$', s['text']), s['text'])
+        s27 = await st('2027-01-01T00:00:00-08:00')
+        check('2027_says_not_verified_and_no_line', 'not verified' in s27['text'] and 'no line' in s27['text'].lower() and 'Check CDFW before fishing.' in s27['text'], s27['text'])
+        y27 = [(dt.datetime(2027, 1, 1, 20, tzinfo=dt.timezone.utc) + dt.timedelta(n)).isoformat() for n in range(365)] + ['2027-12-31T23:59:59-08:00', '2027-07-15T03:00:00Z']
+        res = await pg.evaluate("isos => isos.map(i => window.sfcRockfish.status(window.__rfD, Date.parse(i)).state)", y27)
+        check('every_day_of_2027_not_verified', res and all(x == 'unverified' for x in res), [y for y, x in zip(y27, res) if x != 'unverified'][:5])
+        y26 = [(dt.datetime(2026, 1, 1, 20, tzinfo=dt.timezone.utc) + dt.timedelta(n)).isoformat() for n in range(365)]
+        res = await pg.evaluate("isos => isos.map(i => window.sfcRockfish.status(window.__rfD, Date.parse(i)))", y26)
+        check('every_day_of_2026_verified', all(x['state'] in ('line', 'noLine') for x in res), [y for y, x in zip(y26, res) if x['state'] not in ('line', 'noLine')][:5])
+        fresh, stale = await st('2026-12-20T12:00:00-08:00'), await st('2026-12-31T12:00:00-08:00')
+        check('stale_data_says_how_old', 'days ago' not in fresh['text'] and 'Verified Dec 16, 2026 (15 days ago).' in stale['text'], (fresh['text'], stale['text']))
+        out = [await st('2026-10-15T12:00:00-07:00', w) for w in ({'lat': 35.2, 'lng': -120.9}, {'lat': 32.45, 'lng': -117.15}, {'lat': 33.0, 'lng': -125.0})]
+        inn = await st('2026-10-15T12:00:00-07:00', {'lat': 33.6, 'lng': -118.0})
+        check('outside_coverage_is_its_own_state', all(o['state'] == 'outside' and 'Southern California' in o['text'] for o in out) and inn['state'] == 'line', [o['state'] for o in out] + [inn['state']])
+        texts = [x['text'] + ' ' + x['short'] for x in res] + [s27['text'], s27['short']] + [o['text'] + ' ' + o['short'] for o in out]
+        check('no_open_or_legal_in_any_status', not [t for t in texts if WORDS.search(t)], [t for t in texts if WORDS.search(t)][:3])
+        distinct = {x['short'] for x in res} | {s27['short']} | {o['short'] for o in out}
+        check('the_states_read_differently', len(distinct) >= 4, distinct)
+
+        # ---- ticks: on the prohibited side, for a point either side of every piece; and every tick against the rings
+        TK = """([iso]) => { const R = window.sfcRockfish, m = sfcT.map, s = R.status(window.__rfD, Date.parse(iso));
+            return { sides: s.sides, ticks: R.ticks(window.__rfD, s.sides, q => m.project(q, 13), p => m.unproject(p, 13), { gap: 20, len: 7 }) }; }"""
+        for iso, side in (('2026-09-30T12:00:00-07:00', 'seaward'), ('2026-10-01T12:00:00-07:00', 'shoreward')):
+            r = await pg.evaluate(TK, [iso]); T = r['ticks']
+            check(f'ticks_{side}_cover_every_segment', len({(t['piece'], t['seg']) for t in T}) == 155 and all(t['side'] == side for t in T), (len(T), len({(t['piece'], t['seg']) for t in T})))
+            check(f'ticks_{side}_are_short', T and all(0 < math.dist(xy(t['base']), xy(t['tip'])) < .003 for t in T))
+            for k, (s, w) in FIX.items():
+                segs = list(zip(P[k]['pts'], P[k]['pts'][1:]))
+                for name, q, toward in (('shore_point', s, side == 'shoreward'), ('sea_point', w, side == 'seaward')):
+                    i = min(range(len(segs)), key=lambda j: seg_dist(*segs[j], q))
+                    mine = [t for t in T if t['piece'] == k and t['seg'] == i]
+                    q_left = cross(*segs[i], q) > 0
+                    good = bool(mine) and all((cross(*segs[i], t['tip']) > 0) == (q_left if toward else not q_left) for t in mine)
+                    check(f'ticks_{side}_{k}_{name}', good, (i, len(mine)))
+            wrong = [t for t in T if shoreward_of(t['piece'], t['tip']) != (side == 'shoreward')]
+            check(f'ticks_{side}_every_tip_on_the_prohibited_side', not wrong, [(t['piece'], t['seg']) for t in wrong[:8]])
+
+        # ---- the layer on the map: the clock fixed through the controller, the switch, the chip
+        await pg.evaluate("window.sfcRockfish.ctl.at(Date.parse('2026-10-15T12:00:00-07:00'))")
+        await pg.evaluate("(() => { const i = document.querySelector('#lRf'); if (!i.checked) i.click(); })()")
+        await pg.evaluate("window.dispatchEvent(new CustomEvent('sfc-test-view', { detail: { lat: 33.6, lon: -118.05, z: 10 } }))")
+        await pg.wait_for_timeout(1500)
+        dr = await pg.evaluate("window.sfcRockfish.ctl.drawn()")
+        check('switch_on_draws_the_line_with_ticks', await pg.evaluate("sfcT.S.rf === true") and dr['state'] == 'line' and dr['lines'] >= 8 and dr['ticks'] > 0 and await pg.evaluate(PANE) >= 2, dr)
+        check('no_fill_on_any_path', await pg.evaluate("[...sfcT.map.getPane('rockfish').querySelectorAll('path')].every(p => (p.getAttribute('fill') || 'none') === 'none')"))
+        BASES = [('chart', None, None), ('gray', None, None), ('sat', None, None), ('temps', 'temp', None), ('temps', 'chl', None), ('wind', None, None), ('gray', None, 'now')]
+        for mode, ov, cur in BASES:
+            await pg.evaluate("""([mode, ov, cur]) => { document.querySelector(`#modes [data-mode="${mode}"]`).click();
+                if (ov) document.querySelector(`#overlays [data-ov="${ov}"]`).click();
+                document.querySelector(`#curMode [data-cur="${cur || 'off'}"]`).click(); }""", [mode, ov, cur])
+            await pg.wait_for_timeout(900)
+            v = await pg.evaluate("""() => { const m = sfcT.map, p = m.getPane('rockfish'), cs = getComputedStyle(p), z = +cs.zIndex;
+                const others = ['relief', 'sat', 'chart', 'water', 'depth', 'wind', 'cur', 'lines'].map(n => m.getPane(n)).filter(Boolean).map(e => +getComputedStyle(e).zIndex || 0);
+                const vr = m.getContainer().getBoundingClientRect(), paths = [...p.querySelectorAll('path')].filter(x => (x.getAttribute('d') || '').length > 4);
+                const seen = paths.filter(x => { const r = x.getBoundingClientRect(); return r.right > vr.left && r.left < vr.right && r.bottom > vr.top && r.top < vr.bottom; }).length;
+                const strokes = [...new Set(paths.map(x => x.getAttribute('stroke')))];
+                return { mode: sfcT.S.mode, ov: sfcT.S.ov, cur: sfcT.S.cur, z, top: Math.max(...others), shown: cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity === 1, seen, strokes }; }""")
+            check(f'line_clear_over_{mode}{"_" + ov if ov else ""}{"_currents" if cur else ""}', v['mode'] == mode and (not ov or v['ov'] == ov) and (v['cur'] == (cur or 'off')) and v['shown'] and v['z'] > v['top'] and v['seen'] >= 2 and len(v['strokes']) >= 2, v)
+        await pg.evaluate("""() => { document.querySelector('#curMode [data-cur="off"]').click(); document.querySelector('#modes [data-mode="gray"]').click(); }""")
+        # the side flips on the map with the date, and the no-line states draw nothing
+        for iso, state, side in (('2026-09-15T12:00:00-07:00', 'line', 'seaward'), ('2026-02-01T12:00:00-08:00', 'noLine', None),
+                                 ('2026-05-01T12:00:00-07:00', 'noLine', None), ('2027-01-05T12:00:00-08:00', 'unverified', None),
+                                 ('2026-10-15T12:00:00-07:00', 'line', 'shoreward')):
+            await pg.evaluate("iso => window.sfcRockfish.ctl.at(Date.parse(iso))", iso); await pg.wait_for_timeout(300)
+            dr = await pg.evaluate("window.sfcRockfish.ctl.drawn()")
+            chip = await pg.evaluate("(() => { const c = document.querySelector('#rfChip'); return c && !c.hidden ? c.textContent : null; })()")
+            n = await pg.evaluate(PANE)
+            good = dr['state'] == state and chip and ((n >= 2 and dr['side'] == [side]) if side else (n <= 0 and dr['ticks'] == 0))
+            check(f'map_{state}_{iso[:10]}', good, (dr, n, chip))
+        await pg.evaluate("window.sfcRockfish.ctl.at(null)")
+        dr = await pg.evaluate("window.sfcRockfish.ctl.drawn()")
+        check('without_a_test_time_it_uses_the_clock', dr['day'] == await pg.evaluate("window.sfcRockfish.pacificDay(Date.now())"), dr)
+        await pg.evaluate("window.sfcRockfish.ctl.at(Date.parse('2026-10-15T12:00:00-07:00'))")
+        # the chip: tap for the dated text, then the one-tap off
+        await pg.click('#rfMore'); await pg.wait_for_timeout(300)
+        full = await pg.evaluate("(() => { const t = document.querySelector('#rfText'); return t && !t.hidden ? t.textContent : ''; })()")
+        check('chip_opens_the_dated_text_with_a_cdfw_link', 'prohibited shoreward of this line' in full and 'Verified Dec 16, 2026' in full and await pg.evaluate("!!document.querySelector('#rfText a[href^=\"https://wildlife.ca.gov/\"]')"), full)
+        layer_words = await pg.evaluate("document.querySelector('#rfChip').textContent + ' ' + document.querySelector('#rfChip').innerHTML + ' ' + document.querySelector('#lRf').closest('label').textContent")
+        check('no_open_or_legal_in_the_chip_or_switch', not WORDS.search(layer_words), WORDS.findall(layer_words))
+        if not await pg.evaluate("sfcT.S.mpa"): await pg.evaluate("document.querySelector('#lMpa').click()")
+        await pg.evaluate("window.dispatchEvent(new CustomEvent('sfc-test-view', { detail: { lat: 34.0, lon: -119.7, z: 10 } }))"); await pg.wait_for_timeout(1200)
+        SNAP = "(() => ({ boxes: [...document.querySelectorAll('input[type=checkbox]')].filter(i => i.id !== 'lRf').map(i => i.id + ':' + i.checked).join(','), mpa: sfcT.S.mpa, mpaCanvas: sfcT.map.getPane('lines').querySelectorAll('canvas').length, mode: sfcT.S.mode, cur: sfcT.S.cur }))()"
+        before = await pg.evaluate(SNAP)
+        await pg.click('#rfOff'); await pg.wait_for_timeout(600)
+        after = await pg.evaluate(SNAP)
+        offd = await pg.evaluate("({ rf: sfcT.S.rf, box: document.querySelector('#lRf').checked, chip: !document.querySelector('#rfChip') || document.querySelector('#rfChip').hidden })")
+        check('one_tap_off_turns_the_layer_off', offd['rf'] is False and not offd['box'] and offd['chip'] and await pg.evaluate(PANE) <= 0, offd)
+        check('one_tap_off_leaves_reserves_and_other_layers', before == after and after['mpa'] is True and after['mpaCanvas'] >= 1, (before, after))
+        await pg.evaluate("document.querySelector('#lRf').click()"); await pg.wait_for_timeout(500)
+        check('switch_turns_it_back_on', await pg.evaluate("sfcT.S.rf === true") and await pg.evaluate(PANE) >= 2)
+        check('no_page_errors', not errs, errs[:3])
+        await b.close()
+
+
+asyncio.run(run())
+print(f'\n{passes} passed, {len(fails)} failed')
+print('ALL PASS' if not fails else f'FAILED: {fails}')
+sys.exit(1 if fails else 0)
