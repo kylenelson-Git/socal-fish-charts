@@ -960,3 +960,41 @@ button.beta::after { inset: -13px -8px; }
 .planpick label.plansmall { min-height: 44px; }
 .list li button { position: relative; } .list li button::after { content: ''; position: absolute; inset: -4px 0; }
 #sheetClose::after { content: ''; position: absolute; inset: -2px; }
+
+/* Location tools stay in the draft. The lightweight picker uses only local chart data. */
+#logForm .lf-body { overflow-x: hidden; }
+#lfTime, #lfPhoto { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+#lfTime { display: block; -webkit-appearance: none; }
+#lfTime::-webkit-date-and-time-value { text-align: left; min-height: 1.25em; }
+#sfPos, #lfPos, #posPreview { font-variant-numeric: tabular-nums; margin: 8px 0; font-size: 14px; line-height: 1.4; }
+.pos-actions { display: flex; gap: 6px; margin: 6px 0 12px; }
+.pos-actions .btn { min-height: 44px; padding: 0 6px; flex: 1 1 auto; font-size: 14px; }
+#posDialog .btn.ghost, #logForm .pos-actions .btn.ghost, #spotForm .pos-actions .btn.ghost { background: var(--sd-chip, var(--chip)); border: 1px solid var(--sd-line, var(--line)); color: var(--sd-ink, var(--ink)); }
+#posDialog { inset: 0; margin: auto; width: min(440px, calc(100% - 24px - var(--safe-l) - var(--safe-r))); max-height: calc(100dvh - 28px - var(--safe-t) - var(--safe-b)); border: 1px solid var(--line); }
+#posDialog::backdrop { background: rgba(6, 16, 28, .65); }
+#posDialog .pos-actions { margin-bottom: 0; }
+#posDialog .lf-head { padding: 4px 0 10px; margin-bottom: 12px; }
+#posInput { margin-top: 6px; }
+#posMap { height: clamp(160px, 48dvh, 430px); border-radius: 10px; background: #c3e2ee; isolation: isolate; }
+#posMap .pos-pin { background: #b84219; border: 3px solid white; border-radius: 50% 50% 50% 0; transform-origin: 50% 50%; box-shadow: 0 0 0 2px #152639; }
+#posMap .pos-dot { width: 26px; height: 26px; transform: translate(9px, 4px) rotate(-45deg); }
+#posMap .pos-dot::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: white; }
+#posMap .leaflet-control-zoom a { width: 42px; height: 42px; line-height: 42px; }
+#posUse:disabled { opacity: .55; }
+/* On short screens keep the location, credits and action buttons in sight while dragging. */
+@media (max-height: 620px) {
+  #posMap { height: clamp(145px, calc(100dvh - 280px - var(--safe-t) - var(--safe-b)), 48dvh); }
+}
+@media (min-width: 540px) and (max-height: 520px) and (orientation: landscape) {
+  #posDialog[open] {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(224px, 43%);
+    grid-template-rows: auto 1fr auto auto; column-gap: 14px;
+    width: calc(100% - 24px - var(--safe-l) - var(--safe-r)); max-width: 720px;
+  }
+  #posMap, #posEntry { grid-area: 1 / 1 / 5 / 2; }
+  #posMap { height: clamp(170px, calc(100dvh - 65px - var(--safe-t) - var(--safe-b)), 375px); }
+  #posDialog .lf-head { grid-area: 1 / 2; padding: 0 0 6px; margin: 0; }
+  #posTip { grid-area: 2 / 2; margin: 8px 0 0; }
+  #posPreview { grid-area: 3 / 2; }
+  #posDialog .pos-actions { grid-area: 4 / 2; margin-top: 0; }
+}

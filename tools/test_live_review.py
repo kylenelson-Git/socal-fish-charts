@@ -125,6 +125,385 @@ async def main():
                 await pg.wait_for_timeout(250)
             return v
 
+        # Both forms must remain usable without permission and ignore obsolete GPS callbacks.
+        fake = """window.fixes = [];
+          Object.defineProperty(navigator, 'geolocation', {value: {
+            getCurrentPosition: (ok, fail) => fixes.push(good => good ?
+              ok({coords:{latitude:33.1,longitude:-119.5,accuracy:9},timestamp:Date.now()}) : fail({code:1})),
+            watchPosition: () => 0, clearWatch: () => {}
+          }});"""
+        # A first-use prompt must request GPS. Never silently save map center while waiting.
+        for btn,prefix,savebtn in [('btnCatch','lf','lfSave'),('btnCatch','lf','lfQuick'),('btnSpot','sf','sfSave')]:
+            ctx, pg, errs = await page(vp=(375,740), extra=fake + """
+              Object.defineProperty(navigator,'permissions',{value:{query:async()=>({state:'prompt'})}});
+              localStorage.setItem('sfc.logLast',JSON.stringify({species:'Calico bass',kept:'released'}));""")
+            pg.set_default_timeout(5500)
+            panel = '#spotForm' if prefix=='sf' else '#logForm'
+            await pg.tap('#'+btn)
+            check(savebtn+'_prompt_starts_fix',await pg.evaluate('fixes.length===1'))
+            check(savebtn+'_available',await pg.is_visible('#'+savebtn))
+            await pg.tap('#'+savebtn)
+            await pg.wait_for_timeout(250)
+            def items():
+                return 'sfcT.marks' if prefix=='sf' else 'sfcT.catches'
+            check(savebtn+'_no_pending_write',await pg.is_visible(panel) and await pg.evaluate(items()+'.length===0'))
+            await pg.evaluate('fixes.pop()(true)')
+            await pg.wait_for_function("key=>document.getElementById(key).textContent.includes('your GPS position')",arg=prefix+'Pos')
+            check(savebtn+'_no_auto_commit',await pg.evaluate(items()+'.length===0'))
+            await pg.tap('#'+savebtn)
+            await poll(pg,items()+'.length===1')
+            row=await pg.evaluate(items()+'[0]')
+            check(savebtn+'_retry_saved_fix',row.get('src')=='gps' and row.get('lat')==33.1 and row.get('lon')==-119.5)
+            check(savebtn+'_no_page_errors',not errs,errs)
+            await ctx.close()
+
+        ctx, pg, errs = await page(vp=(320, 640), extra=fake)
+        pg.set_default_timeout(6000)
+        for btn, prefix, field in [('btnSpot','sf','sfName'), ('btnCatch','lf','lfBait')]:
+            root = '#' + prefix
+            await pg.tap('#' + btn)
+            check(prefix+'_manual_available_now', await pg.is_visible(root+'Coords'))
+            await pg.tap(root+'GPS')
+            await pg.evaluate('fixes.pop()(false)')
+            check(prefix+'_denied_shows_hint', await pg.is_visible(root+'Hint'))
+            await pg.tap(root+'GPS')
+            await pg.tap(root+'GPS')
+            await pg.evaluate('fixes.pop()(true)')
+            await pg.evaluate('fixes.pop()(false)')
+            check(prefix+'_newest_fix_wins', 'your GPS position' in await pg.inner_text(root+'Pos')
+                  and not await pg.is_visible(root+'Hint'))
+            await pg.tap(root+'GPS')
+            await pg.wait_for_function('fixes.length > 0')
+            await pg.fill('#'+field, 'Test draft')
+            await pg.tap(root+'Coords')
+            for bad in ['33.5 S, 119.5 E', '-33.5 N, -119.5', '33 60 N 119 30 W', '33.5, +119.5', '33.5, 119.5', '33.5, -119.5 extra',
+                        '33′.5, -119.5', '33.5, -129.5', '33 30 N 119 60 W']:
+                await pg.fill('#posInput', bad)
+                check(prefix+'_invalid_'+bad, await pg.is_disabled('#posUse'))
+            await pg.fill('#posInput', '33° 30.000′ N · 119° 15.000′ W' if prefix=='sf' else '33.5, -119.25')
+            await pg.tap('#posUse')
+            await pg.evaluate('fixes.splice(0).forEach(f => f(true))')
+            check(prefix+'_choice_beats_late_fix', '119° 15.000' in await pg.inner_text(root+'Pos'))
+            await pg.tap(root+'Pin')
+            await pg.locator('#posMap').tap(position={'x':87,'y':94})
+            await pg.tap('#posCancel')
+            check(prefix+'_cancel_keeps_point_and_draft', '119° 15.000' in await pg.inner_text(root+'Pos') and
+                  await pg.input_value('#'+field)=='Test draft')
+            check(prefix+'_fits_320', await pg.evaluate("p => {const a=document.querySelector(p); return a.scrollWidth<=a.clientWidth+1}",
+                  '#spotForm' if prefix=='sf' else '#logForm .lf-body'))
+            if prefix=='sf':
+                await pg.tap('#sfSave')
+                await pg.wait_for_selector('#spotForm[hidden]', state='attached')
+                check('spot_saved_chosen_point', await pg.evaluate("""() => {const m=JSON.parse(localStorage.getItem('sfc.marks')).pop();
+                  return m.lat===33.5 && m.lon===-119.25 && m.name==='Test draft' && m.src==='typed'}"""))
+            else:
+                await pg.tap('#lfSpecies button[data-s] >> nth=0')
+                await pg.fill('#lfSeenF','68.2')
+                await pg.fill('#lfTime','2026-12-01T10:15')
+                await pg.tap('#lfSave')
+                await pg.wait_for_selector('#logForm[hidden]', state='attached',timeout=15000)
+                read = """async () => new Promise(resolve => { const r=indexedDB.open('sfc');
+                  r.onsuccess=()=>{const db=r.result,q=db.transaction('log').objectStore('log').getAll();
+                    q.onsuccess=()=>{db.close();resolve(q.result[0])}}})"""
+                e=await pg.evaluate(read)
+                check('log_saved_point_time_and_gauge',e['lat']==33.5 and e['lon']==-119.25 and e['bait']=='Test draft' and e['src']=='typed'
+                      and e['seen']['f']==68.2 and not e['cond']['live'] and 'sst' not in e['cond'])
+                await pg.wait_for_timeout(300)
+                await pg.evaluate('id=>sfcT.v036.edit(id)',e['id'])
+                await pg.tap('#lfPin')
+                await pg.locator('#posMap').tap(position={'x':87,'y':94})
+                await pg.tap('#posUse')
+                await pg.tap('#lfSave')
+                await pg.wait_for_selector('#logForm[hidden]', state='attached',timeout=15000)
+                changed=await pg.evaluate(read)
+                check('pin_edit_retains_original_readings',changed['lon']!=e['lon'] and changed['cond']['beforeEdit']['port']==e['cond']['port']
+                      and changed['src']=='pin' and changed['seen']==e['seen'] and changed['t']==e['t'])
+        # Playwright can scroll hidden buttons into view automatically, so measure before tapping.
+        await pg.set_viewport_size({'width':568,'height':320})
+        await pg.tap('#btnSpot')
+        for mode in ['Coords','Pin']:
+            await pg.tap('#sf'+mode)
+            fits=await pg.evaluate("""() => {
+                const rect=q=>document.querySelector(q).getBoundingClientRect(), d=rect('#posDialog');
+                return ['#posMap','#posTitle','#posTip','#posInput','#posPreview','#posUse','#posCancel'].every(q=>{
+                  const b=rect(q);
+                  return !b.height || (b.top>=d.top && b.left>=d.left && b.bottom<=d.bottom && b.right<=d.right)
+                }) && rect('#posUse').height>=44;
+            }""")
+            check('landscape_'+mode+'_has_visible_actions',fits)
+            await pg.keyboard.press('Escape')
+        await pg.tap('#sfClose')
+        check('location_no_page_errors', not errs, errs)
+        await ctx.close()
+
+        # New drafts must not inherit an old boat fix or silently take a rough location.
+        fresh = """window.fixes = []
+          Object.defineProperty(navigator, 'permissions', {value:{query: async()=>({state:'granted'})}})
+          Object.defineProperty(navigator, 'geolocation', {value:{
+            getCurrentPosition: (ok, fail, opts) => {
+              window.maxAge = opts.maximumAge
+              fixes.push((age, accuracy) => ok({coords:{latitude:33.1,longitude:-119.5,accuracy},timestamp:Date.now()-age}))
+            },watchPosition:()=>0,clearWatch:()=>{}
+          }})"""
+        ctx,pg,errs=await page(vp=(320,640),extra=fresh)
+        pg.set_default_timeout(6000)
+        for btn, prefix in [('btnSpot','sf'),('btnCatch','lf'),('btnSpot','sf')]:
+            root='#'+prefix
+            await pg.tap('#'+btn)
+            await pg.wait_for_timeout(140)
+            original=await pg.inner_text(root+'Pos')
+            new=await pg.evaluate('fixes.length===1 && window.maxAge===0')
+            check(prefix+'_requests_fresh_position',new and 'your GPS position' not in original)
+            for i,(kind,age,precision) in enumerate([('coarse',10,1500),('old',19000,9),('invalid',10,-10),('fresh',10,9)]):
+                if i or not await pg.evaluate('fixes.length'): await pg.tap(root+'GPS')
+                await pg.wait_for_function('fixes.length>0')
+                await pg.evaluate('args=>fixes.pop()(...args)',[age,precision])
+                await pg.wait_for_function("key=>document.querySelector(key).textContent==='Use GPS'",arg=root+'GPS')
+                label=await pg.inner_text(root+'Pos')
+                hint=await pg.is_visible(root+'Hint')
+                if kind=='fresh':
+                    check(prefix+'_fresh_shows_precision','your GPS position' in label and '30 ft' in label and not hint)
+                else:
+                    check(prefix+'_'+kind+'_keeps_original',label==original and hint)
+            await pg.tap(root+'Close')
+        check('fresh_gps_no_errors',not errs,errs)
+        await ctx.close()
+
+        # A correction to notes or position must not change a catch's original instant, including
+        # the second 1:30 AM of a Pacific clock change. Calendar gaps must leave a draft intact.
+        ctx, pg, errs = await page(vp=(375,750), extra=fake)
+        pg.set_default_timeout(6000)
+        def logcase(tag, **extra):
+            return dict({'id':tag, 'species':'Calico bass', 'lat':33.5, 'lon':-119.25,
+                         't':'2026-10-01T12:30:37.000Z', 'notes':'Original'}, **extra)
+        async def restore_cases(*rows):
+            await pg.evaluate('data=>sfcT.imp.restore(data)',json.dumps({'app':'socal-fish-charts','log':rows}))
+        async def stored_case(tag):
+            return await pg.evaluate('id=>sfcT.catches.find(e=>e.id===id)',tag)
+        key='test'*10
+        await restore_cases(logcase(key),logcase('time1'),logcase('time2',t='2026-11-01T09:30:37.000Z'))
+        await restore_cases(logcase(key+'x',notes='Truncated'),logcase('twice'),logcase('twice',notes='Duplicate'))
+        check('restore_keeps_matching_id_prefix',(await stored_case(key))['notes']=='Original')
+        check('restore_first_duplicate_survives',(await stored_case('twice'))['notes']=='Original')
+        for tag in ['time1','time2']:
+            original=await stored_case(tag)
+            await pg.evaluate('id=>sfcT.v036.edit(id)',tag)
+            await pg.fill('#lfNotes','Corrected')
+            await pg.tap('#lfSave')
+            await pg.wait_for_selector('#logForm[hidden]',state='attached')
+            await poll(pg,"sfcT.catches.find(e=>e.id==='"+tag+"').notes==='Corrected'")
+            saved_case=await stored_case(tag)
+            check(tag+'_edit_keeps_instant',saved_case['t']==original['t'] and saved_case['notes']=='Corrected')
+        for bad_time in ['2026-03-08T02:30','']:
+            await pg.evaluate("sfcT.v036.edit('time1')")
+            await pg.fill('#lfTime',bad_time)
+            await pg.fill('#lfNotes','Keep draft')
+            await pg.tap('#lfSave')
+            await pg.wait_for_timeout(200)
+            check('reject_'+('gap' if bad_time else 'empty')+'_keep_draft',await pg.is_visible('#logForm') and
+                  await pg.input_value('#lfNotes')=='Keep draft' and (await stored_case('time1'))['notes']=='Corrected')
+            if await pg.is_visible('#logForm'): await pg.tap('#lfClose')
+        # A time correction must only retain the original observations. Derived fields follow the edited time.
+        base_time='2026-10-01T16:00:00.000Z'
+        earlier={'sun':{'txt':'original light'}, 'moon':{'name':'Full moon','lit':100},
+                 'tide':{'ft':1.1,'station':'Original','sinceMin':7},'filled':{'sun':True,'moon':True,'tide':True}}
+        await restore_cases(logcase('calc',t=base_time,cond=earlier),
+                            logcase('late',t=base_time,cond={**earlier,'live':False,'depthFt':140}),
+                            logcase('mixed',t=base_time,cond={**earlier,'live':True,'sst':{'f':65.4}}))
+        async def retime(tag,local):
+            await pg.evaluate('id=>sfcT.v036.edit(id)',tag)
+            await pg.fill('#lfTime',local)
+            await pg.tap('#lfSave')
+            await pg.wait_for_selector('#logForm[hidden]',state='attached')
+            await pg.wait_for_timeout(250)
+            return (await stored_case(tag))['cond']
+        for tag in ['calc','late','mixed']:
+            c=await retime(tag,'2026-10-01T06:10')
+            check(tag+'_recompute_on_edit',c.get('sun',{}).get('txt') not in [None,'original light'] and
+                  c.get('moon',{}).get('lit',100)<100 and c.get('filled',{}).get('sun') and c.get('filled',{}).get('moon'))
+            check(tag+'_remove_obsolete_tide',not c.get('tide') and not (set(c.get('beforeEdit',{})) & {'sun','moon','tide','filled'}))
+            if tag=='calc': check('derived_only_needs_no_snapshot','beforeEdit' not in c)
+            if tag=='late': check('edit_keeps_late_note',c.get('live') is False and c.get('beforeEdit',{}).get('depthFt')==140)
+        check('only_original_temperature',c.get('beforeEdit',{}).get('sst')=={'f':65.4} and 'sst' not in c)
+        c=await retime('mixed','2026-10-02T09:00')
+        check('same_clock_different_day_keeps_separate','sst' not in c and 'beforeEdit' in c)
+        c=await retime('mixed','2026-10-01T09:00')
+        check('exact_return_recovers_original',c.get('sst')=={'f':65.4} and 'beforeEdit' not in c and c.get('sun',{}).get('txt')!='original light')
+        damaged={'sst':{'f':'70'},'waves':{'ft':'bad'},'cur':{'word':'Uphill'},'tide':{'ft':{}},'chl':{'mg':0.31}}
+        await restore_cases(logcase('broken',cond=damaged),logcase('prev',cond={'beforeEdit':damaged}))
+        for tag in ['broken','prev']:
+            opened=False
+            try:
+                await pg.evaluate('id=>sfcT.v036.edit(id)',tag)
+                readings=await pg.inner_text('#lfCond')
+                opened='0.31 mg' in readings and ('Original readings' in readings)==(tag=='prev')
+            except Exception:
+                pass
+            check(tag+'_restore_keeps_valid_readings',opened)
+            if await pg.is_visible('#logForm'): await pg.tap('#lfClose')
+        # Two overlapping imports must never replace live notes or leave duplicate photos.
+        pix='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+        photo_row=logcase('retry',photo='p1',notes='Older backup')
+        data=json.dumps({'app':'socal-fish-charts','log':[photo_row],'photos':{'p1':pix}})
+        await restore_cases(logcase('retry',notes='Keep local notes'))
+        await pg.evaluate('data=>Promise.all([sfcT.imp.restore(data),sfcT.imp.restore(data)])',data)
+        async def photo_count():
+            return await pg.evaluate("""() => new Promise((resolve,reject)=>{
+              const r=indexedDB.open('sfc',1);
+              r.onsuccess=()=>{const db=r.result,q=db.transaction('photos').objectStore('photos').count();
+                q.onsuccess=()=>{db.close();resolve(q.result)}; q.onerror=()=>reject(q.error)};
+              r.onerror=()=>reject(r.error)})""")
+        row=await stored_case('retry')
+        check('simultaneous_retry_keeps_one_photo_and_notes',row['notes']=='Keep local notes' and row['photo'] and await photo_count()==1)
+        # Simulate a failure after photo insertion and before saving that catch. Both changes must roll back.
+        retry=json.dumps({'app':'socal-fish-charts','log':[logcase('interrupted',photo='p1')],'photos':{'p1':pix}})
+        await pg.evaluate("""async data=>{
+          const raw=IDBObjectStore.prototype.put;
+          IDBObjectStore.prototype.put=function(v,...args){
+            if(this.name==='log' && v.id==='interrupted' && v.photo) throw Error('Simulated interruption');
+            return raw.call(this,v,...args)};
+          try {await sfcT.imp.restore(data)} finally {IDBObjectStore.prototype.put=raw}
+        }""",retry)
+        row=await stored_case('interrupted')
+        check('retry_after_storage_error_keeps_text_no_orphan',row and not row['photo'] and await photo_count()==1)
+        await pg.evaluate('data=>sfcT.imp.restore(data)',retry)
+        row=await stored_case('interrupted')
+        check('retry_after_storage_error_recovers_photo',row and row['photo'] and await photo_count()==2)
+        # Delayed photo processing must not cross edits or attach the earlier of two selections.
+        import base64
+        async def choose_photo(width):
+            src=await pg.evaluate("""w=>{const c=document.createElement('canvas');
+                c.width=w;c.height=10;return c.toDataURL()}""",width)
+            await pg.set_input_files('#lfPhoto',{'name':'sample.png','mimeType':'image/png',
+                                                'buffer':base64.b64decode(src.split(',')[1])})
+        async def attached(pid):
+            return await pg.evaluate("""id=>new Promise((res,rej)=>{
+              const r=indexedDB.open('sfc',1);r.onerror=()=>rej(r.error);
+              r.onsuccess=()=>{const db=r.result,q=db.transaction('photos').objectStore('photos').get(id);
+                q.onerror=()=>rej(q.error);q.onsuccess=async()=>{db.close();if(!q.result)return res(0);
+                  const b=await createImageBitmap(q.result);res(b.width);b.close()}}})""",pid)
+        await restore_cases(logcase('otherPhoto'))
+        await pg.evaluate("sfcT.v036.edit('interrupted')")
+        await pg.wait_for_function("()=>document.querySelector('#lfThumb').naturalWidth===1")
+        first_id=row['photo']
+        await choose_photo(24)
+        await pg.wait_for_function("()=>document.querySelector('#lfThumb').naturalWidth===24")
+        await pg.evaluate("""()=>{
+          const proto=IDBObjectStore.prototype, raw=proto.put;
+          proto.put=function(v,...args){
+            const result=raw.call(this,v,...args);
+            if(this.name==='log'&&v.id==='interrupted'&&v.photo){
+                proto.put=raw;window.abortedPhoto=true;this.transaction.abort()}
+            return result}
+        }""")
+        await pg.tap('#lfSave')
+        await pg.wait_for_function("()=>window.abortedPhoto&&!document.querySelector('#lfSave').disabled")
+        check('replacement_failure_retains_original_photo',await attached(first_id)==1)
+        check('replacement_failure_has_no_orphan',await photo_count()==2)
+        await pg.tap('#lfSave')
+        await pg.wait_for_selector('#logForm[hidden]',state='attached')
+        await pg.wait_for_function("id=>sfcT.catches.find(e=>e.id==='interrupted').photo!==id",arg=first_id)
+        second_id=(await stored_case('interrupted'))['photo']
+        check('photo_retry_replaces_only_the_right_attachment',await attached(second_id)==24 and await attached(first_id)==0 and await photo_count()==2)
+        await pg.evaluate("""()=>{
+          const encode=HTMLCanvasElement.prototype.toBlob;
+          window.queuedPhoto=[];window.donePhoto=[];
+          HTMLCanvasElement.prototype.toBlob=function(fn,...args){
+            const w=this.width;
+            if(![20,32,40].includes(w))return encode.call(this,fn,...args);
+            queuedPhoto.push(()=>encode.call(this,blob=>{fn(blob);donePhoto.push(w)},...args))
+          }
+        }""")
+        await pg.evaluate("sfcT.v036.edit('otherPhoto')")
+        await choose_photo(20)
+        await pg.wait_for_function("()=>queuedPhoto.length===1")
+        await choose_photo(32)
+        await pg.wait_for_function("()=>queuedPhoto.length===2")
+        await pg.evaluate('queuedPhoto[1]()')
+        await pg.wait_for_function("()=>document.querySelector('#lfThumb').naturalWidth===32")
+        await pg.evaluate('queuedPhoto[0]()')
+        await pg.wait_for_function('()=>donePhoto.includes(20)')
+        await pg.evaluate("()=>document.querySelector('#lfThumb').decode()")
+        check('photo_latest_selection_wins_preview',await pg.evaluate("document.querySelector('#lfThumb').naturalWidth===32"))
+        await pg.tap('#lfSave')
+        await pg.wait_for_function("()=>!!sfcT.catches.find(e=>e.id==='otherPhoto').photo")
+        check('photo_latest_selection_wins_storage',await attached((await stored_case('otherPhoto'))['photo'])==32)
+        await pg.evaluate("sfcT.v036.edit('otherPhoto')")
+        await choose_photo(40)
+        await pg.wait_for_function('()=>queuedPhoto.length===3')
+        await pg.tap('#lfSave')
+        check('no_silent_save_while_preparing',await pg.is_visible('#logForm') and await pg.is_enabled('#lfSave'))
+        if await pg.is_visible('#logForm') and await pg.is_enabled('#lfSave'): await pg.tap('#lfClose')
+        await pg.wait_for_selector('#logForm[hidden]',state='attached')
+        await pg.evaluate("sfcT.v036.edit('interrupted')")
+        await pg.wait_for_function("()=>document.querySelector('#lfThumb').naturalWidth===24")
+        await pg.evaluate("queuedPhoto[2]()")
+        await pg.wait_for_function("()=>donePhoto.includes(40)")
+        await pg.evaluate("()=>document.querySelector('#lfThumb').decode()")
+        check('cancelled_photo_stays_out_of_next_form',await pg.evaluate("document.querySelector('#lfThumb').naturalWidth===24"))
+        await pg.tap('#lfClose')
+        check('restored_data_does_not_break_editor',not errs,errs)
+        await ctx.close()
+
+        # Keep the readings already saved with an older catch. Only new drafts capture conditions.
+        ctx, pg, errs = await page(vp=(1024, 770), extra=fake)
+        pg.set_default_timeout(7000)
+        history = {'live':True, 'sst':{'f':67.4}, 'chl':{'mg':0.31}, 'cur':{'kn':1.1,'word':'Uphill','dir':315},
+                   'wind':{'kn':9,'at':'Test'}, 'waves':{'ft':3,'at':'Test'}, 'buoy':{'f':67.8,'at':'Test'}}
+        backup = {'app':'socal-fish-charts', 'marks':[{'lat':33.5,'lon':-119.25,'name':'Synthetic','src':'typed'},
+                   {'lat':33.4,'lon':-119.5,'src':'unknown'}], 'log':[{'id':'old','lat':33.5,'lon':-119.25,
+                   't':'2026-10-01T17:00:00.000Z','species':'Calico bass','cond':history,'seen':{'f':67.5}}]}
+        await pg.evaluate('file => sfcT.imp.restore(file)',json.dumps(backup))
+        restored=await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks')).slice(-2)")
+        check('location_restore_source',restored[0].get('src')=='typed')
+        check('location_restore_ignores_unknown_source','src' not in restored[1])
+        for how in ['time','Coords','Pin','GPS']:
+            # Re-edit the same entry. Later edits must not nest or overwrite the original snapshot.
+            await pg.evaluate("sfcT.v036.edit('old')")
+            if how=='time':
+                await pg.fill('#lfTime','2026-10-01T10:10')
+                await pg.locator('#lfTime').dispatch_event('change')
+            elif how=='GPS':
+                await pg.tap('#lfGPS')
+                await pg.evaluate('fixes.pop()(true)')
+            else:
+                await pg.tap('#lf'+how)
+                if how=='Coords': await pg.fill('#posInput','33.45, -119.15')
+                else: await pg.locator('#posMap').tap(position={'x':90,'y':112})
+                await pg.tap('#posUse')
+            await pg.tap('#lfSave')
+            await pg.wait_for_selector('#logForm[hidden]',state='attached',timeout=12000)
+            await pg.wait_for_timeout(250)
+            saved=await pg.evaluate(read)
+            check('edit_preserves_history_'+how, all(saved['cond'].get('beforeEdit',{}).get(k)==v for k,v in history.items())
+                  and saved['seen']['f']==67.5)
+            check('edit_labels_history_'+how, 'sst' not in saved['cond'] and
+                  'Original readings' in await pg.inner_text('#lfCond') and '67.4°F' in await pg.inner_text('#lfCond'))
+        # A restored edited entry keeps the original snapshot intact through another edit.
+        clone={**saved,'id':'archive-copy'}
+        await pg.evaluate('data => sfcT.imp.restore(data)',json.dumps({'app':'socal-fish-charts','log':[clone]}))
+        copy=await pg.evaluate("sfcT.catches.find(x=>x.id==='archive-copy')")
+        check('restored_snapshot_keeps_nested_values',copy['cond']==saved['cond'])
+        await pg.evaluate("sfcT.v036.edit('archive-copy')")
+        check('restored_snapshot_visible', '67.4°F' in await pg.inner_text('#lfCond'))
+        await pg.tap('#lfClose')
+        # Two desktop opens in the same JS task guarantee the first save is still awaiting conditions.
+        await pg.evaluate("sfcT.num.tap(33.51,-119.22); 0")
+        await pg.wait_for_selector('#logIt',state='attached')
+        await pg.evaluate("document.getElementById('btnCatch').click(); fixes.pop()(true)")
+        await pg.wait_for_function("()=>document.getElementById('lfPos').textContent.includes('your GPS position')")
+        await pg.evaluate("""() => {
+          const click = id => document.getElementById(id).click();
+          document.getElementById('lfBait').value='Pending save';
+          click('lfSave');
+          click('logIt');
+          sfcT.v036.edit('old');
+        }""")
+        saved=await poll(pg,"sfcT.catches.filter(x=>x.bait==='Pending save').length")
+        check('new_catch_survives_competing_desktop_opens',saved==1)
+        check('no_errors_while_saving',not errs,errs)
+        await ctx.close()
+
         # ---- 1. the readout's buttons, with a group relay set (the button that showed "${TELL}")
         ctx, pg, errs = await page(extra=seed(crewApi='https://relay.example.test'))
         await pg.evaluate("sfcT.num.tap(32.70, -117.40); 0"); await pg.wait_for_timeout(400)

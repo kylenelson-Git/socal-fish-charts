@@ -572,9 +572,31 @@
   <div class="row"><button type="button" class="btn" id="newsOk">Got it</button></div>
 </section>
 
+<dialog id="posDialog" hidden class="card" aria-labelledby="posTitle">
+  <div class="lf-head"><strong id="posTitle">Move pin</strong></div>
+  <div id="posMap" aria-label="Drag the pin or tap the map"></div>
+  <div id="posEntry">
+    <label for="posInput">Latitude, longitude</label>
+    <input id="posInput" type="text" autocomplete="off" spellcheck="false" maxlength="88" aria-describedby="posHelp posPreview">
+    <p class="fine" id="posHelp">Decimal degrees or degrees and minutes<br>33.5, -119.25<br>33° 30.000′ N · 119° 15.000′ W</p>
+  </div>
+  <p class="fine" id="posTip">Drag the pin or tap the map. Coast and contours · NOAA · Baja coast · NASA JPL · not for navigation</p>
+  <p id="posPreview" role="status"></p>
+  <div class="pos-actions">
+    <button class="btn ghost" type="button" id="posCancel">Cancel</button>
+    <button class="btn" type="button" id="posUse">Use position</button>
+  </div>
+</dialog>
+
 <section id="spotForm" class="card" hidden aria-label="Save a spot">
   <div class="lf-head"><strong>Save this spot</strong><button class="x" type="button" id="sfClose" aria-label="Close">×</button></div>
-  <p class="fine" id="sfPos"></p>
+  <p class="fine" id="sfPos" aria-live="polite"></p>
+  <div class="pos-actions" role="group" aria-label="Location">
+    <button type="button" class="btn ghost" id="sfGPS">Use GPS</button>
+    <button type="button" class="btn ghost" id="sfPin">Move pin</button>
+    <button type="button" class="btn ghost" id="sfCoords">Coordinates</button>
+  </div>
+  <p id="sfHint" class="fine" role="status" hidden>GPS unavailable. Your position is unchanged.</p>
   <input type="text" id="sfName" maxlength="80" placeholder="Name it (optional)" autocomplete="off" aria-label="Spot name">
   <div class="typechips" id="sfType" aria-label="Icon"></div>
   <p class="fine sfbl">What’s on the bottom here? <span>Optional. Only you see it unless you share the spot.</span></p>
@@ -657,6 +679,13 @@
   <div class="lf-head"><strong id="lfTitle">Log a catch</strong><button class="x" type="button" id="lfClose" aria-label="Close">×</button></div>
   <div class="lf-body">
     <button type="button" class="btn lfquick" id="lfQuick" hidden></button>
+    <div class="lf-pos" id="lfPos" aria-live="polite"></div>
+    <div class="pos-actions" role="group" aria-label="Location">
+      <button type="button" class="btn ghost" id="lfGPS">Use GPS</button>
+      <button type="button" class="btn ghost" id="lfPin">Move pin</button>
+      <button type="button" class="btn ghost" id="lfCoords">Coordinates</button>
+    </div>
+    <p id="lfHint" class="fine" role="status" hidden>GPS unavailable. Your position is unchanged.</p>
     <i class="ic ic-rod icart lfart" aria-hidden="true"></i>
     <div class="lbl2">Species</div>
     <div class="chips small" id="lfSpecies"></div>
@@ -672,7 +701,6 @@
     <label class="lf-full">Bait or lure <input type="text" id="lfBait" class="txt" list="lfBaitList" maxlength="60"></label><datalist id="lfBaitList"></datalist>
     <label class="lf-full">How you caught it <input type="text" id="lfMethod" class="txt" list="methodList" maxlength="60"></label><datalist id="methodList"></datalist>
     <label class="lf-full">When (Pacific time) <input type="datetime-local" id="lfTime" class="txt"></label>
-    <div class="lf-pos" id="lfPos"></div>
     <label class="lf-full">Photo (location data is removed) <input type="file" id="lfPhoto" accept="image/*"></label>
     <img id="lfThumb" class="lf-thumb" hidden alt="Catch photo">
     <label class="lf-full">Notes <textarea id="lfNotes" class="txt" rows="2" maxlength="2000"></textarea></label>

@@ -164,6 +164,13 @@ async def main():
             pg = await ctx.new_page(); errs, outside = [], []
             pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
             await pg.clock.set_system_time(FIX)
+            if geo:
+                # Chromium dates emulated fixes in wall time. This test's boat is at FIX.
+                await pg.add_init_script("""(() => {
+                  const geo = navigator.geolocation, read = geo.getCurrentPosition.bind(geo);
+                  geo.getCurrentPosition = (ok, fail, opts) =>
+                    read(p => ok({coords:p.coords, timestamp:Date.now()}), fail, opts);
+                })()""")
             await pg.route("**/sw.js", lambda r: r.abort())
             def gate(r):
                 u = r.request.url

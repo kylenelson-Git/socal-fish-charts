@@ -307,6 +307,10 @@ window.sfcLogPage = (A, H, K) => {
     if (c && c.tide && got.has('Tide')) { const st = stage(c.tide, e.t); got.set('Tide', cap(got.get('Tide').replace(/^(incoming|outgoing)/, STAGE_WORD[st]))); }
     const fl = (c && c.filled) || {};
     const rows = COND_ORDER.map(k => [k, got.has(k) ? got.get(k) + (fl[FILLED_KEY[k]] ? ' (worked out later from the time and place)' : '') : 'Not saved']);
+    if (c && c.beforeEdit) {
+      return [...rows.filter(([key]) => FILLED_KEY[key]),
+        ...LG.condRows(c).filter(([key]) => key !== 'Note' && !FILLED_KEY[key]).map(([key, value]) => [key, noEmoji(value)])];
+    }
     for (const [k, v] of got) if (!COND_ORDER.includes(k)) rows.push([k, v]);
     return rows;
   }
@@ -322,12 +326,12 @@ window.sfcLogPage = (A, H, K) => {
     const hero = e.photo ? `<span class="hldhero hlogph" data-pid="${esc(e.photo)}" aria-hidden="true">${svg(IC.fish, 56)}</span>`
       : `<span class="hldhero hlogph none${FA ? ' art' : ''}">${FA ? FA.img(e.species, 240) : svg(IC.fish, 56)}</span>`;
     const c = e.cond, fl = (c && c.filled) || {}, saved = c ? Object.keys(c).filter(k => !['live', 'filled'].includes(k) && !fl[k]) : [];
-    const why = !c || !saved.length ? `<p class="hlogsub">No conditions were saved with this catch.${Object.keys(fl).length ? ' What is shown was worked out later from its time and place.' : ''}</p>`
+    const why = !c || (!saved.length && c.live !== false) ? `<p class="hlogsub">No conditions were saved with this catch.${Object.keys(fl).length ? ' What is shown was worked out later from its time and place.' : ''}</p>`
       : c.live === false ? '<p class="hlogsub">Logged later: water temperature, current, waves and wind are only saved for catches logged within 6 hours.</p>' : '';
     const more = [e.seen && LG.seenText ? ['You saw', LG.seenText(e.seen)] : null, e.size && e.size.v ? ['Size', sizeTxt(e)] : null, e.bait ? ['Bait', e.bait] : null,
       e.method ? ['How', e.method] : null, e.notes ? ['Notes', e.notes] : null].filter(Boolean);
     box.innerHTML = `${back}${hero}<h2 class="hldtitle" tabindex="-1" data-focus>${esc(e.species)}${e.count > 1 ? ' ×' + e.count : ''}</h2><p class="hldsub">${sub}</p>
-      <div class="hlogcard"><div><h3 class="hlsec">That day’s conditions</h3><dl class="hlogdl hlogcond">${condTable(e).map(([a, b]) => `<dt>${esc(a)}</dt><dd${b === 'Not saved' ? ' class="none"' : ''}>${esc(b)}</dd>`).join('')}</dl>${why}</div></div>
+      <div class="hlogcard"><div><h3 class="hlsec">${c && c.beforeEdit ? 'At the corrected time and position' : 'That day’s conditions'}</h3><dl class="hlogdl hlogcond">${condTable(e).map(([a, b]) => `<dt>${esc(a)}</dt><dd${b === 'Not saved' ? ' class="none"' : ''}>${esc(b)}</dd>`).join('')}</dl>${why}</div></div>
       ${more.length ? `<dl class="hlogdl hldmore">${more.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(noEmoji(b))}</dd>`).join('')}</dl>` : ''}
       <div class="hlogacts three"><button type="button" class="hlogbtn" data-act="edit">Edit</button><button type="button" class="hlogbtn" data-act="chart">On chart</button><button type="button" class="hlogbtn" data-act="route">${svg(IC.route, 18)}<span>Route</span></button></div>`;
     const h = box.querySelector('.hldhero[data-pid]'); if (h) loadPhoto(h);
