@@ -8,7 +8,7 @@ Synthetic and offline: explicit instants, never the day's date. It reads only th
 and the DOM, so it runs the same on the deploy's minified build; rockfish.js itself is served esbuild-minified when esbuild
 can run here (the deploy doesn't minify it). SCB_CHROME: another browser to run (empty: Playwright's own).
 """
-import asyncio, datetime as dt, json, math, os, re, shutil, subprocess, sys
+import asyncio, copy, datetime as dt, json, math, os, re, shutil, subprocess, sys, tempfile
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -92,7 +92,20 @@ try:
     fx = os.path.join(ROOT, json.load(open(os.path.join(ROOT, 'tools', 'suites.json')))['fixture'], 'rockfish.json')
     check('the_gate_fixture_has_the_same_file', os.path.isfile(fx) and open(fx, 'rb').read() == open(DATA, 'rb').read(), fx)
 except Exception as e:
+    fx = None
     check('the_gate_fixture_has_the_same_file', False, e)
+# the file is made by the pipeline, never edited by hand: regenerating it gives the committed copy (and the fixture's) byte for byte
+try:
+    tmp = os.path.join(tempfile.mkdtemp(prefix='rf-'), 'rockfish.json')
+    p = subprocess.run([sys.executable, os.path.join(ROOT, 'pipeline', 'rockfish_line.py'), '--out', tmp], capture_output=True, text=True, encoding='utf-8', timeout=120)
+    regen = open(tmp, 'rb').read() if p.returncode == 0 and os.path.isfile(tmp) else None
+    check('pipeline_regenerates_the_data_file_byte_for_byte', regen is not None and regen == open(DATA, 'rb').read(), (p.returncode, (p.stderr or '')[-300:]))
+    check('pipeline_regenerates_the_fixture_copy_byte_for_byte', regen is not None and fx and regen == open(fx, 'rb').read(), fx)
+except Exception as e:
+    check('pipeline_regenerates_the_data_file_byte_for_byte', False, e)
+# a revision that only goes up (YYYYMMDDnn): offline, the newest saved copy is the one shown
+check('data_has_a_revision', isinstance(D.get('revision'), int) and re.match(r'^20\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\d{2}$', str(D['revision'])) is not None, D.get('revision'))
+check('data_exempt_text_is_exact', D.get('exempt') == 'Shore anglers and spear divers are exempt.', D.get('exempt'))
 
 
 # ---------------------------------------------------------------- the service worker, the minify check, the wording
@@ -194,8 +207,13 @@ async def run():
         s9, s10 = await st('2026-09-30T12:00:00-07:00'), await st('2026-10-01T12:00:00-07:00')
         check('sep30_text_seaward', s9['text'].startswith('Boat-based take of rockfish, cabezon, greenlings and lingcod prohibited seaward of this line, Jul 1') and 'Sep 30, 2026.' in s9['text'], s9['text'])
         check('oct1_text_shoreward_and_nearshore_closed', s10['text'].startswith('Boat-based take of shelf and slope rockfish and lingcod prohibited shoreward of this line, Oct 1') and 'Dec 31, 2026' in s10['text'] and re.search(r'nearshore rockfish, cabezon and greenlings[^.]*closed', s10['text']), s10['text'])
+        # Oct-Dec: both groups at once, in the collapsed chip and at the start of the full text (the nearshore closure never hidden)
+        sh10 = s10['short']
+        check('oct_short_text_names_both_groups', '50 fm line' in sh10 and re.search(r'shelf[^·]*prohibited shoreward', sh10) and re.search(r'nearshore[^·]*closed', sh10), sh10)
+        first2 = ' '.join(re.split(r'(?<=\.) ', s10['text'])[:2])
+        check('oct_long_text_names_both_groups_first', 'shelf and slope rockfish and lingcod prohibited shoreward' in first2 and re.search(r'nearshore rockfish, cabezon and greenlings closed', first2), s10['text'])
         for s in (a, c, s9, s10):
-            check(f'verified_text_ends_right_{s["day"]}', re.search(r'Shore anglers and spear divers are exempt\. Exclusion areas and reserves still apply\. Verified Dec 16, 2026( \(\d+ days ago\))?\. Check CDFW before fishing\.$', s['text']), s['text'])
+            check(f'verified_text_ends_right_{s["day"]}',re.search(r'Shore anglers and spear divers are exempt\. Exclusion areas and reserves still apply\. Verified Dec 16, 2026( \(\d+ days ago\))?\. Check CDFW before fishing\.$', s['text']), s['text'])
         s27 = await st('2027-01-01T00:00:00-08:00')
         check('2027_says_not_verified_and_no_line', 'not verified' in s27['text'] and 'no line' in s27['text'].lower() and 'Check CDFW before fishing.' in s27['text'], s27['text'])
         y27 = [(dt.datetime(2027, 1, 1, 20, tzinfo=dt.timezone.utc) + dt.timedelta(n)).isoformat() for n in range(365)] + ['2027-12-31T23:59:59-08:00', '2027-07-15T03:00:00Z']
@@ -214,6 +232,41 @@ async def run():
         check('no_open_or_legal_in_any_status', not [t for t in texts if WORDS.search(t)], [t for t in texts if WORDS.search(t)][:3])
         distinct = {x['short'] for x in res} | {s27['short']} | {o['short'] for o in out}
         check('the_states_read_differently', len(distinct) >= 4, distinct)
+
+        # ---- a malformed or unknown rules file is "not verified" on every day: never a line, never "No depth limit"
+        def bad(name, f):
+            d = copy.deepcopy(D); f(d); return name, d
+        def rl(d, frm, grp): return next(r for r in d['rules'] if r['effectiveFrom'] == frm and r['speciesGroup'] == grp)
+        def put(d, frm, grp, **kw): rl(d, frm, grp).update(kw)
+        BAD = [bad('unknown_mode', lambda d: put(d, '2026-04-01', 'nearshore', mode='depthOnly')),
+               bad('unknown_mode_with_a_line', lambda d: put(d, '2026-10-01', 'shelf', mode='lineish')),
+               bad('mode_missing', lambda d: rl(d, '2026-04-01', 'shelf').pop('mode')),
+               bad('bad_side', lambda d: put(d, '2026-07-01', 'shelf', prohibitedSide='inshore')),
+               bad('line_without_a_side', lambda d: put(d, '2026-10-01', 'shelf', prohibitedSide=None)),
+               bad('closed_with_a_side', lambda d: put(d, '2026-01-01', 'shelf', prohibitedSide='seaward')),
+               bad('missing_line_id', lambda d: put(d, '2026-07-01', 'nearshore', lineId='rca40')),
+               bad('line_id_null', lambda d: put(d, '2026-10-01', 'shelf', lineId=None)),
+               bad('impossible_date', lambda d: put(d, '2026-04-01', 'shelf', effectiveTo='2026-06-31')),
+               bad('date_not_zero_padded', lambda d: put(d, '2026-07-01', 'nearshore', effectiveFrom='2026-7-01')),
+               bad('dates_reversed', lambda d: put(d, '2026-01-01', 'nearshore', effectiveFrom='2026-03-31', effectiveTo='2026-01-01')),
+               bad('verified_not_a_date', lambda d: put(d, '2026-10-01', 'nearshore', verifiedOn='Dec 16')),
+               bad('overlapping_rules', lambda d: put(d, '2026-04-01', 'shelf', effectiveTo='2026-07-01')),
+               bad('unknown_group', lambda d: put(d, '2026-07-01', 'shelf', speciesGroup='slope')),
+               bad('no_revision', lambda d: d.pop('revision', None)),
+               bad('revision_not_a_number', lambda d: d.update(revision='2026121701')),
+               bad('no_coverage', lambda d: d.pop('coverage')),
+               bad('coverage_upside_down', lambda d: d['coverage'].update(south=35.0)),
+               bad('line_source_date_missing', lambda d: d['lines'][0]['source'].pop('verifiedOn')),
+               bad('piece_without_points', lambda d: d['lines'][0]['pieces'][0].update(pts=[[33.0, -118.0]])),
+               bad('rules_not_a_list', lambda d: d.update(rules={'a': 1}))]
+        isos = ['2026-02-01T12:00:00-08:00', '2026-05-01T12:00:00-07:00', '2026-08-01T12:00:00-07:00', '2026-10-15T12:00:00-07:00']
+        for name, d in BAD:
+            res = await pg.evaluate("([d, isos]) => isos.map(i => { try { const s = window.sfcRockfish.status(d, Date.parse(i)); return { state: s.state, sides: s.sides, text: s.text, short: s.short }; } catch (e) { return { state: 'threw ' + e } } })", [d, isos])
+            good = all(r['state'] == 'unverified' and r['sides'] == [] and 'not verified' in r['text'] and 'not verified' in r['short'] and 'No depth limit' not in r['text'] and 'no depth limit' not in r['short'] for r in res)
+            check(f'malformed_{name}_is_not_verified', good, [(r['state'], r.get('short')) for r in res])
+        # only an explicit allDepths rule says "No depth limit"
+        ok = await pg.evaluate("([d]) => window.sfcRockfish.status(d, Date.parse('2026-05-01T12:00:00-07:00')).text", [D])
+        check('all_depths_says_no_depth_limit', 'No depth limit' in ok, ok)
 
         # ---- ticks: on the prohibited side, for a point either side of every piece; and every tick against the rings
         TK = """([iso]) => { const R = window.sfcRockfish, m = sfcT.map, s = R.status(window.__rfD, Date.parse(iso));
@@ -317,8 +370,87 @@ async def run():
         check('one_tap_off_leaves_reserves_and_other_layers', before == after and after['mpa'] is True and after['mpaCanvas'] >= 1, (before, after))
         await pg.evaluate("document.querySelector('#lRf').click()"); await pg.wait_for_timeout(500)
         check('switch_turns_it_back_on', await pg.evaluate("sfcT.S.rf === true") and await pg.evaluate(PANE) >= 2)
+        # a rules file with an unknown mode, fetched at the next Pacific day: the chip says not verified and nothing is drawn
+        weird = copy.deepcopy(D); rl(weird, '2026-10-01', 'shelf')['mode'] = 'depthOnly'
+        async def weird_file(route): await route.fulfill(body=json.dumps(weird), content_type='application/json')
+        await ctx.route('**/data/rockfish.json*', weird_file)
+        await pg.evaluate("window.sfcRockfish.ctl.at(Date.parse('2026-10-17T12:00:00-07:00'))"); await pg.wait_for_timeout(1500)
+        dr, sh = await pg.evaluate("window.sfcRockfish.ctl.drawn()"), await pg.evaluate(SHORT)
+        check('map_malformed_file_not_verified_and_no_line', dr['state'] == 'unverified' and dr['lines'] == 0 and dr['ticks'] == 0 and await pg.evaluate(PANE) <= 0 and sh and 'not verified' in sh, (dr, sh))
+        await ctx.unroute('**/data/rockfish.json*', weird_file)
         check('no_page_errors', not errs, errs[:3])
+        await ctx.close()
+        await sw_copies(b, code)
         await b.close()
+
+
+def revised(rev, verified, oct_shelf_closed):
+    """A copy of the data file at another revision: the Oct-Dec shelf rule closed (an in-season closure) or as published."""
+    d = copy.deepcopy(D); d['revision'] = rev
+    for r in d['rules']:
+        r['verifiedOn'] = verified
+        if r['effectiveFrom'] == '2026-10-01' and r['speciesGroup'] == 'shelf' and oct_shelf_closed:
+            r.update(mode='closed', lineId=None, prohibitedSide=None)
+    d['lines'][0]['source']['verifiedOn'] = verified
+    return d
+
+
+async def sw_copies(b, code):
+    """The real service worker, offline: the data cache and the installed shell each keep a copy of the rules; the newest
+    revision is the one shown (either way round), marked as the saved copy, and still after California's midnight."""
+    ctx = await b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    await ctx.add_init_script("try { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.tipsSeen', '1'); } catch (e) {}")
+    if code:
+        async def mini(route): await route.fulfill(body=code, content_type='application/javascript')
+        await ctx.route('**/rockfish.js', mini)
+    pg = await ctx.new_page(); pg.set_default_timeout(30000); errs = []
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    await pg.goto(BASE + 'index.html#map', wait_until='domcontentloaded')
+    await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+    await pg.evaluate("navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready).then(() => 1)")   # (the app registers it only on https)
+    await pg.reload(wait_until='domcontentloaded'); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1500)
+    check('sw_worker_in_control', await pg.evaluate("!!navigator.serviceWorker.controller"))
+    shell = await pg.evaluate("caches.keys().then(ks => ks.find(k => /^sfc-shell-/.test(k)) || '')")
+    check('sw_shell_cache_holds_the_rules', shell and await pg.evaluate("n => caches.open(n).then(c => c.match('data/rockfish.json')).then(r => !!r)", shell), shell)
+    hits = []
+    async def down(route): hits.append(route.request.url); await route.abort('internetdisconnected')
+    await ctx.route('**/data/rockfish.json*', down)
+    PUT = """async ([shell, a, b]) => { const u = new URL('data/rockfish.json', location.href).href;
+        const put = async (n, d) => (await caches.open(n)).put(u, new Response(JSON.stringify(d), { headers: { 'Content-Type': 'application/json' } }));
+        await put('sfc-data', a); await put(shell, b); }"""
+    VIEW = "() => window.dispatchEvent(new CustomEvent('sfc-test-view', { detail: { lat: 33.6, lon: -118.05, z: 10 } }))"
+    LOOK = "(() => ({ dr: window.sfcRockfish.ctl.drawn(), short: document.querySelector('#rfShort').textContent, hidden: document.querySelector('#rfChip').hidden }))()"
+    R = D.get('revision') if isinstance(D.get('revision'), int) else 2026121700
+    # (name, data cache copy, shell copy, the newer copy's verified day, Oct 1 state and side)
+    for name, in_data, in_shell, want_day, want_state, want_side in (
+            ('newer_in_shell', revised(R, '2026-12-16', False), revised(R + 1, '2026-12-17', True), 'Dec 17, 2026', 'noLine', []),
+            ('newer_in_data_cache', revised(R + 2, '2026-12-17', False), revised(R + 1, '2026-12-16', True), 'Dec 17, 2026', 'line', ['shoreward'])):
+        await pg.evaluate(PUT, [shell, in_data, in_shell])
+        await pg.reload(wait_until='domcontentloaded'); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(800)
+        await pg.evaluate("window.sfcRockfish.ctl.at(Date.parse('2026-09-30T23:59:30-07:00'))")
+        await pg.evaluate("(() => { const i = document.querySelector('#lRf'); if (!i.checked) i.click(); })()")
+        await pg.evaluate(VIEW); await pg.wait_for_timeout(1500)
+        v = await pg.evaluate(LOOK)
+        check(f'sw_{name}_before_midnight_line_seaward_marked_saved', v['dr']['state'] == 'line' and v['dr']['side'] == ['seaward'] and not v['hidden']
+              and f'saved copy, verified {want_day}' in v['short'] and f'Saved copy, verified {want_day}' in v['dr']['text'], v)
+        await pg.evaluate("window.sfcRockfish.ctl.at(Date.parse('2026-10-01T00:00:30-07:00'))"); await pg.wait_for_timeout(1800)
+        v = await pg.evaluate(LOOK)
+        check(f'sw_{name}_after_midnight_uses_the_newest_revision', v['dr']['day'] == '2026-10-01' and v['dr']['state'] == want_state and v['dr']['side'] == want_side
+              and (v['dr']['lines'] == 0 if want_state == 'noLine' else v['dr']['lines'] >= 8), v)
+        check(f'sw_{name}_after_midnight_still_marked_saved', f'saved copy, verified {want_day}' in v['short'] and f'Saved copy, verified {want_day}' in v['dr']['text'], v)
+        if want_state == 'noLine':
+            check(f'sw_{name}_closure_named', re.search(r'shelf and slope rockfish and lingcod[^.]*closed in all waters', v['dr']['text']) or re.search(r'rockfish, cabezon, greenlings and lingcod closed in all waters', v['dr']['text']), v['dr']['text'])
+    check('sw_the_network_was_refused_for_the_rules', len(hits) >= 2, hits)
+    await ctx.unroute('**/data/rockfish.json*', down)
+    # online again: the server's copy, not marked as saved
+    await pg.reload(wait_until='domcontentloaded'); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(800)
+    await pg.evaluate("window.sfcRockfish.ctl.at(Date.parse('2026-10-15T12:00:00-07:00'))")
+    await pg.evaluate("(() => { const i = document.querySelector('#lRf'); if (!i.checked) i.click(); })()")
+    await pg.evaluate(VIEW); await pg.wait_for_timeout(1500)
+    v = await pg.evaluate(LOOK)
+    check('sw_online_copy_not_marked_saved', v['dr']['state'] == 'line' and 'saved copy' not in v['short'].lower() and 'saved copy' not in v['dr']['text'].lower(), v)
+    check('sw_no_page_errors', not errs, errs[:3])
+    await ctx.close()
 
 
 asyncio.run(run())
