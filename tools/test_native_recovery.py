@@ -20,6 +20,19 @@ Everything is done through the app's own buttons; nothing is reached inside the 
    stay deleted, as in 2, however early in the launch they were deleted. The catch and its photo come back.
    3 and 4 together: only a list begun after a loss may be topped up from the saved copy; a deletion of spots that were
    really there holds.
+5. The loss as in 2 (the spot guard stays, 68 seconds on), three times over on one phone, once adding with Save a spot and
+   once with Add spots (typed or pasted). After the first loss a spot is added before today's data has loaded: it stays, the
+   old spots, the catch and its photo come back in the same launch, and nothing is said about another window. After the
+   second a spot is added and deleted again before the data has loaded and the app is closed at once; iOS clears the web
+   storage a third time: every spot the saved copy holds comes back, as in 3. (GPS r12; before it a spot guard left from
+   before the loss blocked the first, and the second dropped every spot for good.)
+6. After a loss (the spot guard stays), a backup file is restored by hand before today's data has loaded, every spot is then
+   deleted and the app closed at once. Opened 68 seconds later, with the web storage as it was left (the empty list is still
+   there) or cleared once more (no list at all):
+   the file held every spot of the saved copy (in another order, with other details): the spots stay deleted, both ways;
+   the file held one of the two: deleting that one is not deleting the other, so the saved copy's spots come back, both ways.
+   (GPS r12; before it the whole file's deleted spots came back when the empty list was still there, and deleting the one
+   spot of the smaller file dropped the other for good when it wasn't.)
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_native_recovery.py http://127.0.0.1:8796/
 """
@@ -34,6 +47,7 @@ SITE = "https://kylenelson-git.github.io/socal-fish-charts/"
 COPY = "DATA:mine/backup.json"
 OLD_SPOTS = ["Rock pile", "Secret kelp edge"]
 ALL = {"marks": OLD_SPOTS, "log": ["Calico bass"], "photos_kept": True}
+NO_SPOTS = {"marks": [], "log": ["Calico bass"], "photos_kept": True}
 CHROME = "/usr/bin/google-chrome"   # the gate's browser; where it isn't installed (a Windows or Mac desk), Playwright's own Chromium
 
 def tiny_jpeg():
@@ -44,6 +58,9 @@ BACKUP = {"app": "socal-fish-charts", "v": 1, "exported": "2026-12-01T18:00:00Z"
           "routes": [], "tracks": [],
           "log": [{"id": "c1", "v": 1, "t": "2026-11-30T15:20:00Z", "lat": 32.80111, "lon": -117.30222, "species": "Calico bass", "count": 2, "kept": "released", "photo": "p1", "cond": {}}],
           "photos": {"p1": tiny_jpeg()}}
+# the fisherman's own backup file with the same two spots: the other way round, one saved by GPS with a note (so no two lists of them read the same)
+FULL = dict(BACKUP, marks=[{"type": "pin", "note": "low tide only", "lon": -117.30987, "lat": 32.74321, "src": "gps", "name": "Rock pile"}, {"type": "pin", "lon": -117.29876, "lat": 32.81234, "name": "Secret kelp edge"}])
+PART = dict(BACKUP, marks=[{"name": "Rock pile", "lat": 32.74321, "lon": -117.30987, "type": "pin"}])   # an older backup file: one of the two spots
 
 def wipe(names):   # iOS clearing the app's website storage: localStorage and the named databases
     return "() => { localStorage.clear(); return Promise.all(%s.map(n => new Promise(r => { const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = () => r(); }))); }" % json.dumps(names)
@@ -133,8 +150,8 @@ async def run():
             if wait: await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         async def close():   # the app is closed (the page goes away at once, as when iOS ends the app)
             await pg.goto(BASE + "icons/icon-192.png")
-        async def restore_by_hand():   # Settings > Restore, with the backup file
-            bk = Path(tempfile.mkdtemp()) / "backup.json"; bk.write_text(json.dumps(BACKUP))
+        async def restore_by_hand(data=BACKUP):   # Settings > Restore, with the backup file
+            bk = Path(tempfile.mkdtemp()) / "backup.json"; bk.write_text(json.dumps(data))
             await pg.click("#btnSet"); await pg.wait_for_timeout(300)
             async with pg.expect_file_chooser() as fc:
                 await pg.click("#setRestore")
@@ -144,22 +161,33 @@ async def run():
             await open_(); await pg.wait_for_timeout(2500)
             await restore_by_hand()
             return await until(lambda: copy() == {"marks": OLD_SPOTS, "log": ["Calico bass"], "photos_kept": True})
-        async def open_slow():   # opened on a slow network: the app's code has run, today's data hasn't arrived
-            slow["s"] = 6; await open_(wait=False)
+        async def open_slow(s=6):   # opened on a slow network: the app's code has run, today's data hasn't arrived
+            slow["s"] = s; await open_(wait=False)
             await pg.wait_for_function("() => window.SFCN && window.SFCN.on && document.querySelector('#sfType button')", timeout=20000)
         async def delete_all(n):   # the X beside each spot, one at a time
             for left in range(n - 1, -1, -1):
                 await pg.evaluate("document.querySelector('#markList [data-del=\"0\"]').click()")
                 await pg.wait_for_function(f"() => document.querySelectorAll('#markList [data-del]').length === {left} && localStorage.getItem('sfc.marks') !== null && JSON.parse(localStorage.getItem('sfc.marks')).length === {left}", timeout=8000)
-        async def lose_again():   # closed; iOS clears localStorage and the catch log, the spot guard stays; 68 seconds pass (see 2 above)
-            await close(); await pg.evaluate(wipe(["sfc", "sfc-native"]))
+        async def save_spot(name):   # Save a spot, at the phone's GPS position
+            await pg.evaluate("document.querySelector('#btnSpot').click()")
+            await pg.wait_for_function("() => !document.querySelector('#spotForm').hidden && document.querySelector('#sfGPS').textContent === 'Use GPS'", timeout=12000)   # the GPS answer is in
+            await pg.fill("#sfName", name)
+            await pg.evaluate("document.querySelector('#sfSave').click()")
+        async def paste_spot(name):   # My spots > Add spots, typed or pasted
+            await pg.evaluate("document.querySelector('#mineAdd').click()")
+            await pg.wait_for_function("() => !document.querySelector('#addSpots').hidden", timeout=8000)
+            await pg.fill("#asText", f"{name} 32 40.270 N 117 14.730 W")
+            await pg.evaluate("document.querySelector('#asAdd').click()")
+        async def lose_again(cleared=True):   # closed; iOS clears localStorage and the catch log, the spot guard stays; 68 seconds pass (see 2 above). cleared=False: only closed, and the 68 seconds
+            await close()
+            if cleared: await pg.evaluate(wipe(["sfc", "sfc-native"]))
             receipt = await pg.evaluate(GUARD, 68000)
             d = json.loads(files[COPY]); t = dt.datetime.fromisoformat(d["exported"].replace("Z", "+00:00")) - dt.timedelta(seconds=68)
             d["exported"] = t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"; files[COPY] = json.dumps(d)
             slow["s"] = 0
             return receipt
         a.copy, a.until, a.open, a.close, a.restore_by_hand, a.seed = copy, until, open_, close, restore_by_hand, seed
-        a.open_slow, a.delete_all, a.lose_again = open_slow, delete_all, lose_again
+        a.open_slow, a.delete_all, a.lose_again, a.save_spot, a.paste_spot = open_slow, delete_all, lose_again, save_spot, paste_spot
         a.marks = lambda: pg.evaluate(MARKS)
         a.log = lambda: pg.evaluate(LOG)
         a.toasts = lambda: pg.evaluate("window.__toasts || []")
@@ -292,6 +320,85 @@ async def run():
         marks, log = await a.marks(), await a.log()
         check("early_still_deleted_next_start", marks == [] and log == [["Calico bass", True]], (marks, log))
         await a.ctx.close()
+
+        # 5. the loss iOS really makes (the spot guard stays, 68 s on) three times over; a spot added before today's data is in, by each of the two buttons
+        for how in ("save", "paste"):
+            a = await app(b); pg = a.pg; k = f"again_{how}_"; add = a.save_spot if how == "save" else a.paste_spot
+            check(k + "setup_saved_copy", await a.seed(), a.copy())
+            check(k + "guard_kept", bool(await a.lose_again()))
+            await a.open_slow()
+            await add("Quick drop")
+            saved = await a.until(lambda: pg.evaluate(f"{MARKS}.includes('Quick drop')"), 5000)
+            early, at_save = await pg.evaluate("document.body.dataset.ready !== '1'"), await a.marks()
+            check(k + "added_before_data_loaded", saved and early and at_save == ["Quick drop"], (saved, early, at_save))
+            await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+            back = await a.until(lambda: pg.evaluate("(window.__toasts || []).some(t => t.includes('came back'))"), 8000)
+            await pg.wait_for_timeout(1000)
+            marks, log, toasts = await a.marks(), await a.log(), await a.toasts()
+            out[k + "marks"], out[k + "toasts"] = marks, toasts
+            check(k + "old_spots_back_same_launch", bool(back) and sorted(marks) == sorted(OLD_SPOTS + ["Quick drop"]), (back, marks, toasts))
+            check(k + "catch_and_photo_back", log == [["Calico bass", True]], log)
+            check(k + "no_blocked_message", not any("another window" in t or "Couldn" in t for t in toasts), toasts)
+            await a.until(lambda: a.copy()["marks"] == sorted(OLD_SPOTS + ["Quick drop"]), 8000)   # the saved copy as this launch leaves it: with the new spot from GPS r12 on
+            held = a.copy()
+            check(k + "saved_copy_has_all", held == {"marks": sorted(OLD_SPOTS + ["Quick drop"]), "log": ["Calico bass"], "photos_kept": True}, held)
+            lost2 = await a.lose_again()
+            await a.open_slow()
+            await add("Just testing")
+            saved = await a.until(lambda: pg.evaluate(f"{MARKS}.includes('Just testing')"), 5000)
+            at_save = await a.marks()
+            if saved: await a.delete_all(1)
+            early, left = await pg.evaluate("document.body.dataset.ready !== '1'"), await a.marks()
+            lost3 = await a.lose_again()
+            check(k + "added_and_deleted_before_data_loaded", saved and early and at_save == ["Just testing"] and left == [] and bool(lost2) and bool(lost3), (saved, early, at_save, left, lost2, lost3))
+            check(k + "closed_before_copy_rewritten", a.copy() == held, a.copy())
+            await a.open()
+            back = await a.until(lambda: pg.evaluate("(window.__toasts || []).some(t => t.includes('came back'))"), 8000)
+            await pg.wait_for_timeout(1000)
+            marks, log, toasts = await a.marks(), await a.log(), await a.toasts()
+            out[k + "marks_after"], out[k + "toasts_after"] = marks, toasts
+            check(k + "spots_back_after_next_loss", bool(back) and set(OLD_SPOTS) <= set(marks) and sorted(marks) == held["marks"], (back, marks, toasts))
+            check(k + "not_taken_for_a_deletion", not any("Skipped" in t for t in toasts), toasts)
+            check(k + "catch_and_photo_back_after_next_loss", log == [["Calico bass", True]], log)
+            await pg.wait_for_timeout(3500)   # past the saved copy's rewrite
+            check(k + "saved_copy_still_has_all", set(OLD_SPOTS) <= set(a.copy()["marks"]) and a.copy() == held and bool(await pg.evaluate("localStorage.getItem('sfc.mirrorT')")), a.copy())
+            await a.ctx.close()
+
+        # 6. after a loss (guard kept) a backup file is restored by hand before today's data is in, every spot deleted, closed at once; opened 68 s later
+        for file, data, names in (("whole", FULL, OLD_SPOTS), ("part", PART, ["Rock pile"])):
+            for left_as in ("list_kept", "list_gone"):   # the web storage as it was left (an empty list of spots), or cleared once more (no list)
+                a = await app(b); pg = a.pg; k = f"hand_{file}_{left_as}_"
+                check(k + "setup_saved_copy", await a.seed(), a.copy())
+                lost = await a.lose_again()
+                await a.open_slow(20)
+                done = await a.restore_by_hand(data)
+                at_restore = await a.marks()
+                if sorted(at_restore) == names: await a.delete_all(len(names))
+                early, left = await pg.evaluate("document.body.dataset.ready !== '1'"), await a.marks()
+                receipt = await a.lose_again(cleared=left_as == "list_gone")
+                kept = await pg.evaluate("localStorage.getItem('sfc.marks')")
+                check(k + "restored_and_deleted_before_data_loaded", bool(done) and early and sorted(at_restore) == names and left == [] and bool(lost) and bool(receipt), (done, early, at_restore, left, lost, receipt))
+                check(k + "storage_as_meant", kept == ("[]" if left_as == "list_kept" else None) and await pg.evaluate("localStorage.getItem('sfc.mirrorT')") is None, kept)
+                check(k + "closed_before_copy_rewritten", a.copy() == ALL, a.copy())
+                await a.open()
+                said = await a.until(lambda: pg.evaluate("(window.__toasts || []).some(t => t.includes('Skipped spots deleted') || t.includes('came back'))"), 8000)
+                await pg.wait_for_timeout(1000)
+                marks, log, toasts = await a.marks(), await a.log(), await a.toasts()
+                out[k + "marks"], out[k + "toasts"] = marks, toasts
+                check(k + "catch_and_photo_there", log == [["Calico bass", True]], log)
+                if file == "whole":   # every spot of the saved copy was in the list when it was emptied: a deletion
+                    check(k + "deleted_spots_stay_deleted", bool(said) and marks == [] and await pg.locator("#markList [data-del]").count() == 0, (marks, toasts))
+                    check(k + "says_skipped", any("Skipped spots deleted" in t for t in toasts) and not any("came back" in t for t in toasts), toasts)
+                    check(k + "saved_copy_rewritten", await a.until(lambda: a.copy() == NO_SPOTS, 12000), a.copy())
+                    await a.close(); await a.open(); await pg.wait_for_timeout(3000)   # one more restart: nothing comes back
+                    marks, log = await a.marks(), await a.log()
+                    check(k + "still_deleted_next_start", marks == [] and log == [["Calico bass", True]], (marks, log))
+                else:   # Secret kelp edge was never in the list that was emptied: not a deletion of it
+                    check(k + "saved_copy_spots_back", bool(said) and sorted(marks) == OLD_SPOTS, (marks, toasts))
+                    check(k + "not_taken_for_a_deletion", any("came back" in t for t in toasts) and not any("Skipped" in t for t in toasts), toasts)
+                    await pg.wait_for_timeout(3500)   # past the saved copy's rewrite
+                    check(k + "saved_copy_has_all", a.copy() == ALL and bool(await pg.evaluate("localStorage.getItem('sfc.mirrorT')")), a.copy())
+                await a.ctx.close()
         await b.close()
 
     real_errs = [e for e in errs if "ERR_INTERNET_DISCONNECTED" not in e and "ERR_FAILED" not in e and not ("Access to fetch at 'https://" in e and "127.0.0.1" not in e.split("from origin")[0]) and "Failed to load resource" not in e]
