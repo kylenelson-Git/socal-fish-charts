@@ -98,23 +98,30 @@ def dods(raw):
     return out
 
 
+def good_axis(x):
+    """A grid axis worth comparing: nonempty, finite and 1-D (a NaN makes every difference test pass)."""
+    x = np.asarray(x); return x.ndim == 1 and len(x) > 0 and np.issubdtype(x.dtype, np.number) and bool(np.isfinite(x).all())
+
+
 def ndbc_axes(nds):
+    """(lat, lon, hours, scale, fill, seconds): the hour bins to pick by, and the seconds listed, which a reply must repeat exactly."""
     a = dods(get(f"{NDBC}/{nds}.dods?lat,lon,time", 90)); das = get(f"{NDBC}/{nds}.das", 60).decode()
     blk = re.search(r"\n\s*u \{(.*?)\n\s*\}", das, re.S).group(1)
-    return a["lat"].astype("float64"), a["lon"].astype("float64"), (a["time"].astype("int64") // H), float(re.search(r"scale_factor ([-\d.eE]+);", blk).group(1)), float(re.search(r"_FillValue (-?\d+);", blk).group(1))
+    return a["lat"].astype("float64"), a["lon"].astype("float64"), (a["time"].astype("int64") // H), float(re.search(r"scale_factor ([-\d.eE]+);", blk).group(1)), float(re.search(r"_FillValue (-?\d+);", blk).group(1)), a["time"].astype("float64")
 
 
 def fetch_ndbc(nds, la, lo, a, b, axes, once=False):
     """The same as fetch(), from NDBC's copy (picked by index: nearest grid lines, the way ERDDAP picks its range)."""
-    lat, lon, hrs, scale, fill = axes; near = lambda x, v: int(np.abs(x - v).argmin())
+    lat, lon, hrs, scale, fill, secs = axes; near = lambda x, v: int(np.abs(x - v).argmin())
     j0, j1 = sorted((near(lat, la[0]), near(lat, la[1]))); i0, i1 = sorted((near(lon, lo[0]), near(lon, lo[1])))
     t0, t1 = int(np.searchsorted(hrs, a)), int(np.searchsorted(hrs, b, "right")) - 1
     if t1 < t0: raise RuntimeError("no hours in that range")
     sel = f"%5B{t0}:1:{t1}%5D%5B{j0}:1:{j1}%5D%5B{i0}:1:{i1}%5D"; d = dods(get(f"{NDBC}/{nds}.dods?u{sel},v{sel}", 180, 1 if once else 2)); shape = (t1 - t0 + 1, j1 - j0 + 1, i1 - i0 + 1)
     # Dec 16, 2026 (plans/radar-axis-check.md): NDBC serves a rolling window by index. If it moved since the axes were read, the same
     # indexes are other hours: the reply's own time, lat and lon (u's and v's alike, dods()) must be the ones asked for, else refused.
-    same = lambda x, y: len(x) == len(y) and np.allclose(x, y, rtol=0, atol=1e-4)
-    if not (np.array_equal(d["time"].astype("int64") // H, hrs[t0:t1 + 1]) and same(d["lat"], lat[j0:j1 + 1]) and same(d["lon"], lon[i0:i1 + 1])):
+    # Its times are the very seconds the axes listed (not only the same hour bins: half an hour off is another reading).
+    same = lambda x, y: good_axis(x) and len(x) == len(y) and np.allclose(x, y, rtol=0, atol=1e-4)
+    if not (np.array_equal(d["time"].astype("float64"), secs[t0:t1 + 1]) and same(d["lat"], lat[j0:j1 + 1]) and same(d["lon"], lon[i0:i1 + 1])):
         raise RuntimeError("its reply is for other hours or grid lines than the indexes asked for (its window moved?)")
     conv = lambda x: np.where(x == fill, np.nan, x.astype("float32") * scale * 100).reshape(shape)
     return hrs[t0:t1 + 1], lat[j0:j1 + 1], lon[i0:i1 + 1], conv(d["u"]), conv(d["v"])
@@ -125,7 +132,10 @@ def record(ds, la, lo, now_h):
     path = os.path.join(IN, f"hfr_{ds}.npz"); old = None
     try:
         z = np.load(path); old = (int(z["h0"]), z["lat"], z["lon"], z["u"], z["v"])
-        if old[1].min() > la[0] + .1 or old[1].max() < la[1] - .1 or old[2].min() > lo[0] + .1 or old[2].max() < lo[1] - .1:   # saved for a smaller box (v0.18 widened the chart)
+        # Dec 17, 2026 (plans/radar-axis-check.md): a kept grid every reply is checked against must itself be sound
+        if not (good_axis(old[1]) and good_axis(old[2]) and old[3].ndim == 2 and len(old[3]) and old[3].shape[1] == len(old[1]) * len(old[2]) and old[4].shape == old[3].shape):
+            print(f"  {ds}: the saved record's grid is unreadable (axes empty, not finite or not 1-D, or values not its cells); reading the whole {KEEP_DAYS} days again"); old = None
+        elif old[1].min() > la[0] + .1 or old[1].max() < la[1] - .1 or old[2].min() > lo[0] + .1 or old[2].max() < lo[1] - .1:   # saved for a smaller box (v0.18 widened the chart)
             print(f"  {ds}: the saved record is for another box; reading the whole {KEEP_DAYS} days again"); old = None
     except Exception:  # noqa: BLE001
         pass
@@ -149,10 +159,13 @@ def record(ds, la, lo, now_h):
     h0 = end - T + 1; lat = lon = None; U = V = None
     def place(hrs, la_, lo_, u, v):
         nonlocal lat, lon, U, V
-        if U is None: lat, lon = la_, lo_; U = np.full((T, len(la_) * len(lo_)), np.nan, "float32"); V = U.copy()
-        # Dec 16, 2026 (plans/radar-axis-check.md): the record's own grid lines (not only as many), u and v the hours and grid listed
-        if len(la_) != len(lat) or len(lo_) != len(lon) or np.abs(la_ - lat).max() > 1e-3 or np.abs(lo_ - lon).max() > 1e-3: raise RuntimeError("it is on other grid lines than the record")
+        # Dec 16-17, 2026 (plans/radar-axis-check.md): sound axes and u and v the hours and grid listed, checked before the first
+        # placement sets the record's grid; then the record's own grid lines (not only as many), within 1e-3 degrees
+        if not (good_axis(hrs) or len(hrs) == 0) or not (good_axis(la_) and good_axis(lo_)): raise RuntimeError("its lat or lon is empty, not finite or not 1-D")
         if u.shape != (len(hrs), len(la_), len(lo_)) or v.shape != u.shape: raise RuntimeError("its u and v are not the hours and grid it lists")
+        if U is None: lat, lon = la_, lo_; U = np.full((T, len(la_) * len(lo_)), np.nan, "float32"); V = U.copy()
+        same = lambda x, y: len(x) == len(y) and np.allclose(x, y, rtol=0, atol=1e-3)
+        if not (same(la_, lat) and same(lo_, lon)): raise RuntimeError("it is on other grid lines than the record")
         n = len(la_) * len(lo_); i = hrs - h0; ok = (i >= 0) & (i < T); U[i[ok]] = u[ok].reshape(-1, n); V[i[ok]] = v[ok].reshape(-1, n)
     def take(src, a, b, once=False):
         """src's hours a..b placed (only those: a reply's hours outside them aren't used); the newest hour it held, or None."""
