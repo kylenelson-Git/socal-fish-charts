@@ -11,12 +11,16 @@ NEEDLES = ["32.861", "32.8612", "117.314", "117.3145", "-117.31", "32.86,", "328
 async def run():
     reqs, out = [], {}
     async with async_playwright() as p:
+        fix = {"latitude": SECRET[0], "longitude": SECRET[1], "accuracy": 5}
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
         ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True,
-                                  geolocation={"latitude": SECRET[0], "longitude": SECRET[1], "accuracy": 5}, permissions=["geolocation"],
+                                  geolocation=fix, permissions=["geolocation"],
                                   timezone_id="America/Los_Angeles")
         src = re.sub(r"feedbackKey: '[^']*',", "feedbackKey: 'TESTKEY',", open("web/app.js").read(), count=1)
         await ctx.add_init_script("window.__shares = []; navigator.share = d => { window.__shares.push(d); return Promise.resolve(); };")
+        # The map watches the browser's fixed location. Each editor also needs a fresh one-shot sample.
+        await ctx.add_init_script("navigator.geolocation.getCurrentPosition = ok => setTimeout(() => "
+                                  "ok({coords: " + json.dumps(fix) + ", timestamp: Date.now()}), 0);")
         pg = await ctx.new_page(); pg.set_default_timeout(20000)
         await pg.route("**/app.js", lambda r: r.fulfill(body=src, content_type="application/javascript"))
         await pg.route("https://api.web3forms.com/**", lambda r: r.fulfill(status=200, content_type="application/json", body='{"success":true}', headers={"Access-Control-Allow-Origin": "*"}))
@@ -30,12 +34,16 @@ async def run():
         await pg.evaluate("document.querySelector('#toast').hidden = true")
         # 1. go to the secret spot (GPS) and save a mark there
         await pg.click("#btnLocate"); await pg.wait_for_timeout(2500)
-        await pg.click("#btnSpot"); await pg.wait_for_timeout(1200)
+        await pg.click("#btnSpot")
+        await pg.locator("#sfPos").filter(has_text="your GPS position").wait_for()
         out["mark_form_pos"] = await pg.text_content("#sfPos")
-        await pg.fill("#sfName", "Secret hole"); await pg.click("#sfSave"); await pg.wait_for_timeout(1500)
+        await pg.fill("#sfName", "Secret hole"); await pg.click("#sfSave")
+        await pg.wait_for_selector("#spotForm", state="hidden")
         # 2. log a catch there
-        await pg.click("#btnCatch"); await pg.wait_for_timeout(5000)
-        await pg.click("#lfSpecies button >> nth=0"); await pg.click("#lfSave"); await pg.wait_for_timeout(1500)
+        await pg.click("#btnCatch")
+        await pg.locator("#lfPos").filter(has_text="your GPS position").wait_for()
+        await pg.click("#lfSpecies button >> nth=0"); await pg.click("#lfSave")
+        await pg.wait_for_selector("#logForm", state="hidden")
         # 3. tap the map near the spot with NOAA's depth tiles failing (the old exact-point fallback)
         blocked["dem"] = True; await pg.evaluate("document.querySelector('#toast').hidden = true")
         await pg.mouse.click(195, 470); await pg.wait_for_timeout(4000)
@@ -66,7 +74,7 @@ async def run():
     out["requests"] = len(reqs); out["hosts"] = hosts; out["point_lookups"] = point_lookups; out["LEAKS"] = leaks
     out["feedback_bodies"] = [r["body"] for r in reqs if "web3forms" in r["url"]]
     print(json.dumps(out, indent=1, ensure_ascii=False))
-    ok = not leaks and not point_lookups and all(s["has_hash"] and "spots=" not in s["url_before_hash"] for s in out["shares"]) and out["share_all_after_one_tap"] == 1
+    ok = out["catches_saved"] == out["marks_saved"] == 1 and not leaks and not point_lookups and all(s["has_hash"] and "spots=" not in s["url_before_hash"] for s in out["shares"]) and out["share_all_after_one_tap"] == 1
     print("PRIVACY AUDIT:", "PASS" if ok else "FAIL")
     return ok
 sys.exit(0 if asyncio.run(run()) else 1)   # v0.18.4: it used to print FAIL and still exit 0, so nothing that ran it could tell

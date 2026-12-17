@@ -1754,7 +1754,7 @@ function openMarksGuard() {
     req.onerror = () => reject(req.error);
   });
 }
-function tryMarksWrite(db, oldHash, nextHash, list) {
+function tryMarksWrite(db, oldHash, nextHash, list, mirrorHash) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction('guard', 'readwrite'), guard = tx.objectStore('guard');
     let state = 'retry';
@@ -1763,7 +1763,13 @@ function tryMarksWrite(db, oldHash, nextHash, list) {
     const read = guard.get('last');
     read.onsuccess = () => {
       const last = read.result;
-      if (last && Math.abs(Date.now() - last.time) < 60000 && last.hash !== oldHash) return;
+      if (last && Math.abs(Date.now() - last.time) < 60000) {
+        // iOS can clear web storage but leave the guard. Only the app's own
+        // automatic recovery can supply the exact copy that this receipt covers.
+        if (mirrorHash && last.hash !== mirrorHash) return;  // a newer edit or deletion wins
+        if (last.hash !== oldHash && (!mirrorHash || localStorage.getItem('sfc.marks') !== null ||
+            localStorage.getItem('sfc.mirrorT') !== null)) return;
+      }
       if (nextHash === null) { state = 'read'; return; }
       const staged = guard.put({ hash: nextHash, time: Date.now() }, 'last');
       staged.onsuccess = () => {
@@ -1775,10 +1781,11 @@ function tryMarksWrite(db, oldHash, nextHash, list) {
   });
 }
 // A null change takes a checked snapshot for a private backup.
-async function changeMarks(change) {
+async function changeMarks(change, mirror = null) {
   const update = async () => {
     const db = await openMarksGuard();
     try {
+      const mirrorHash = NATIVE && mirror ? await marksDigest(mirror) : null;
       for (let i = 0; i < 8; i++) {
         const list = readMarks();
         const before = await marksDigest(list);
@@ -1788,7 +1795,7 @@ async function changeMarks(change) {
           toast('That spot changed in another window. Check the updated list and try again.', 6500);
           return false;
         }
-        const state = await tryMarksWrite(db, before, change ? await marksDigest(list) : null, list);
+        const state = await tryMarksWrite(db, before, change ? await marksDigest(list) : null, list, mirrorHash);
         if (state === 'read') return list;
         if (state === 'ok') return true;
         if (state === 'full') {
@@ -4662,7 +4669,7 @@ async function mirrorCheck() {   // at start-up, before anything is written over
       const photos = {};
       for (const e of Array.isArray(d.log) ? d.log : []) if (e && typeof e.photo === 'string') { const ph = await SFCN.read(`${MIRROR_PH}/${e.photo}.txt`).catch(() => null); if (ph) photos[e.photo] = ph; }
       d.photos = photos;
-      if (await restoreFile(new File([JSON.stringify(d)], 'saved-copy.json', { type: 'application/json' })) === false) return;
+      if (await restoreFile(new File([JSON.stringify(d)], 'saved-copy.json', { type: 'application/json' }), true) === false) return;
       toast('Your spots and catch log came back from the copy saved inside the app.', 6000);
     }
     const log = await DB.all().catch(() => []); mirrorLast = marks.length + routes.length + tracks.length + log.length;
@@ -5545,7 +5552,7 @@ function bkNudge() {   // once a week while a backup is due: a short note at the
 }
 const okNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
-async function restoreFile(file) {
+async function restoreFile(file, fromMirror = false) {
   if (file.size > 300e6) { toast('That file is too big to be a backup.'); return; }
   let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t a Saltwater Dashboard backup file.'); return; }
   if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t a Saltwater Dashboard backup file.'); return; }   // the id inside stays the old one, so old backups still restore
@@ -5557,7 +5564,7 @@ async function restoreFile(file) {
       const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
       const src = ['tap', 'cross', 'gps', 'map', 'typed', 'pin'].includes(m.src) ? m.src : null;
       latest.push({ ...(src ? { src } : {}), name: cleanStr(m.name, 80) || `Mark ${latest.length + 1}`, lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }); nm++; }
-  })) return false;
+  }, fromMirror ? d.marks : null)) return false;
   for (const r of Array.isArray(d.routes) ? d.routes : []) {
     if (!r || typeof r.id !== 'string' || routes.some(x => x.id === r.id) || !Array.isArray(r.pts)) continue;
     const pts = r.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1]]); if (pts.length < 2) continue;
