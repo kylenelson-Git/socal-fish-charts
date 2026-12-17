@@ -7,8 +7,8 @@ Southern California U.S. waters only: Point Conception (34°27' N) to the Mexico
 - While on, the 50-fathom line is drawn only when a verified rule uses it: yellow dashes on a black casing in its own pane
   above every base and overlay (Chart, Bottom, Satellite, Temps, Water color, Wind, current arrows, reserves), with short
   ticks pointing to the side where boat-based take is prohibited. No fill, ever; the mainland path is never closed.
-- An on-map chip (bottom left) names the state; tap it for the full dated text; its ✕ turns the layer off (only `S.rf`; the chip lifts clear of the map credits:
-  reserves and every other layer stay as they were).
+- An on-map chip (bottom left) names the state; tap it for the full dated text; its ✕ turns the layer off (only `S.rf`:
+  reserves and every other layer stay as they were). The chip lifts clear of the map credits when they grow.
 - States, all distinct:
   - `line` (verified, line applies): line + ticks. "Boat-based take of [group] prohibited [seaward/shoreward] of this line,
     [dates]." plus any other group's dated rule (closed / no depth limit).
