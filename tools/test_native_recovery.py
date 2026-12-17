@@ -1,0 +1,216 @@
+"""iPhone app, after iOS clears the app's web storage: what the copy saved inside the app brings back, and what it must not.
+Same stand-in for Capacitor's native bridge as tools/test_native_sim.py (the "files inside the app" live in this script).
+Everything is done through the app's own buttons; nothing is reached inside the page.
+
+1. Everything is lost (spots, catch log, photos and the spot guard), the network is slow (today's data takes 6 seconds), and
+   the fisherman saves a new spot before the data has loaded, so before the saved copy is looked at. The new spot stays, and
+   the old spots, the catch and its photo all come back in the same launch, then the saved copy holds all of it. (GPS r10.)
+2. Every spot is deleted and the app is closed before the saved copy is rewritten (it still lists them). iOS then clears
+   localStorage and the catch log but leaves the spot guard, and the app is opened 68 seconds later. The deleted spots stay
+   deleted, the catch log and photo still come back, the saved copy is rewritten without the spots, a second restart changes
+   nothing, and restoring a backup file by hand still brings its spots in.
+   The 68 seconds are made by moving both time stamps the app compares (the guard's receipt and the saved copy's "exported")
+   68 seconds into the past, which is the same as the phone's clock moving forward, without the wait.
+
+    python3 -m http.server 8796 -d web &   then   python3 tools/test_native_recovery.py http://127.0.0.1:8796/
+"""
+import asyncio, base64, datetime as dt, io, json, sys, tempfile
+from pathlib import Path
+from playwright.async_api import async_playwright
+from PIL import Image
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+WEB = Path(__file__).resolve().parent.parent / "web"
+SITE = "https://kylenelson-git.github.io/socal-fish-charts/"
+COPY = "DATA:mine/backup.json"
+OLD_SPOTS = ["Rock pile", "Secret kelp edge"]
+
+def tiny_jpeg():
+    b = io.BytesIO(); Image.new("RGB", (64, 48), (30, 120, 200)).save(b, "JPEG"); return "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
+
+BACKUP = {"app": "socal-fish-charts", "v": 1, "exported": "2026-12-01T18:00:00Z",
+          "marks": [{"name": "Secret kelp edge", "lat": 32.81234, "lon": -117.29876, "type": "pin"}, {"name": "Rock pile", "lat": 32.74321, "lon": -117.30987, "type": "pin"}],
+          "routes": [], "tracks": [],
+          "log": [{"id": "c1", "v": 1, "t": "2026-11-30T15:20:00Z", "lat": 32.80111, "lon": -117.30222, "species": "Calico bass", "count": 2, "kept": "released", "photo": "p1", "cond": {}}],
+          "photos": {"p1": tiny_jpeg()}}
+
+def wipe(names):   # iOS clearing the app's website storage: localStorage and the named databases
+    return "() => { localStorage.clear(); return Promise.all(%s.map(n => new Promise(r => { const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = () => r(); }))); }" % json.dumps(names)
+LOG = """() => new Promise(r => { const q = indexedDB.open('sfc'); q.onerror = () => r(null);
+  q.onsuccess = () => { const db = q.result; if (!db.objectStoreNames.contains('log')) { db.close(); r([]); return; }
+    const tx = db.transaction(['log', 'photos']), g = tx.objectStore('log').getAll();
+    g.onsuccess = () => { const out = []; let left = g.result.length; if (!left) { db.close(); r(out); return; }
+      g.result.forEach(e => { const done = has => { out.push([e.species, has]); if (!--left) { db.close(); r(out); } };
+        if (!e.photo) { done(false); return; } const p = tx.objectStore('photos').get(e.photo); p.onsuccess = () => done(!!p.result); p.onerror = () => done(false); }); }; }; })"""
+GUARD = """ms => new Promise(r => { const q = indexedDB.open('sfc-spot-guard'); q.onerror = () => r(null);
+  q.onsuccess = () => { const db = q.result; if (!db.objectStoreNames.contains('guard')) { db.close(); r(null); return; }
+    const tx = db.transaction('guard', 'readwrite'), g = tx.objectStore('guard'), rd = g.get('last'); let had = null;
+    rd.onsuccess = () => { had = rd.result ? rd.result.time : null; if (rd.result && ms) g.put({ ...rd.result, time: rd.result.time - ms }, 'last'); };
+    tx.oncomplete = () => { db.close(); r(had); }; }; })"""   # the guard's receipt: its time, moved ms into the past when ms is given
+MARKS = "JSON.parse(localStorage.getItem('sfc.marks') || '[]').map(m => m.name)"
+
+async def run():
+    out, fails, errs = {}, [], []
+    def check(name, ok, detail=""):
+        out[name] = "PASS" if ok else f"FAIL {detail}"
+        if not ok: fails.append(name)
+
+    async def app(browser):   # one phone: its own web storage, its own files inside the app
+        files, slow = {}, {"s": 0}
+        async def native(plugin, method, opts):   # the stand-in for the iPhone side of Capacitor
+            if plugin == "Filesystem":
+                key = f"{opts.get('directory', '')}:{opts.get('path', '')}"
+                if method == "writeFile": files[key] = opts["data"]; return {"uri": "file:///mock/" + key}
+                if method == "readFile":
+                    if key in files: return {"data": files[key]}
+                    raise Exception("File does not exist.")
+                if method == "readdir":
+                    pre = key.rstrip("/") + "/"; names = sorted({k[len(pre):].split("/")[0] for k in files if k.startswith(pre)})
+                    if not names: raise Exception("Folder does not exist.")
+                    return {"files": [{"name": n, "type": "file"} for n in names]}
+                if method == "deleteFile":
+                    if key not in files: raise Exception("File does not exist.")
+                    files.pop(key); return {}
+                if method == "rename":
+                    src, dst = f"{opts['directory']}:{opts['from']}", f"{opts['toDirectory']}:{opts['to']}"
+                    if src not in files: raise Exception("File does not exist.")
+                    files[dst] = files.pop(src); return {}
+            if plugin in ("StatusBar", "Share", "Browser"): return {}
+            if plugin == "Geolocation":
+                if method == "getCurrentPosition": return {"timestamp": 0, "coords": {"latitude": 32.6712, "longitude": -117.2455, "accuracy": 8}}
+                if method in ("watchPosition", "clearWatch"): return {}
+            raise Exception(f"{plugin}.{method} is not implemented")
+        ctx = await browser.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True,
+                                        timezone_id="America/Los_Angeles")
+        await ctx.expose_function("__native", native)
+        await ctx.add_init_script("""window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios',
+            nativePromise: (p, m, o) => window.__native(p, m, o || {}),
+            nativeCallback: (p, m, o, cb) => { const id = String(Math.floor(Math.random() * 1e8)); window.__native(p, m, o || {}); return id; } };
+          // every message the app shows, in order (a later one replaces an earlier one on screen)
+          new MutationObserver(() => { const t = document.querySelector('#toast'), all = window.__toasts = window.__toasts || [];
+            if (t && !t.hidden && t.textContent && all[all.length - 1] !== t.textContent) all.push(t.textContent); }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });""")
+        async def other(route):   # nothing leaves this computer: map tiles and outside services are "down"
+            if route.request.url.startswith(BASE): await route.continue_()
+            else: await route.abort()
+        async def live(route):   # the live site, answered from this checkout's web/ folder; today's data can be made slow
+            rel = route.request.url.split(SITE, 1)[1].split("?")[0]; f = WEB / rel
+            if rel == "data/app.json" and slow["s"]: await asyncio.sleep(slow["s"])
+            try:
+                if f.is_file(): await route.fulfill(path=str(f), headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "no-cache"})
+                else: await route.fulfill(status=404, body="not found", headers={"Access-Control-Allow-Origin": "*"})
+            except Exception: pass   # the page moved on while the slow answer waited
+        await ctx.route("**/*", other)
+        await ctx.route(SITE + "**", live)
+        pg = await ctx.new_page(); pg.set_default_timeout(25000)
+        pg.on("pageerror", lambda e: errs.append("PAGEERROR " + str(e)))
+        pg.on("console", lambda m: errs.append(m.type + ": " + m.text) if m.type == "error" and "Failed to load resource" not in m.text and "net::" not in m.text else None)
+
+        class A: pass
+        a = A(); a.pg, a.files, a.slow, a.ctx = pg, files, slow, ctx
+        def copy():   # the saved copy inside the app, as the names in it
+            d = json.loads(files.get(COPY) or "{}"); ids = [e.get("photo") for e in d.get("log", []) if e.get("photo")]
+            return {"marks": sorted(m["name"] for m in d.get("marks", [])), "log": [e.get("species") for e in d.get("log", [])],
+                    "photos_kept": bool(ids) and all(str(files.get(f"DATA:mine/photos/{i}.txt", "")).startswith("data:image/") for i in ids)}
+        async def until(fn, ms=20000):
+            for _ in range(ms // 250):
+                v = fn(); v = await v if asyncio.iscoroutine(v) else v
+                if v: return v
+                await pg.wait_for_timeout(250)
+            return False
+        async def open_(wait=True):
+            await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded")
+            if wait: await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+        async def close():   # the app is closed (the page goes away at once, as when iOS ends the app)
+            await pg.goto(BASE + "icons/icon-192.png")
+        async def restore_by_hand():   # Settings > Restore, with the backup file
+            bk = Path(tempfile.mkdtemp()) / "backup.json"; bk.write_text(json.dumps(BACKUP))
+            await pg.click("#btnSet"); await pg.wait_for_timeout(300)
+            async with pg.expect_file_chooser() as fc:
+                await pg.click("#setRestore")
+            await (await fc.value).set_files(str(bk))
+            return await until(lambda: pg.evaluate("(window.__toasts || []).some(t => t.startsWith('Restored'))"))
+        async def seed():   # a phone with two spots, a catch and its photo, all in the saved copy
+            await open_(); await pg.wait_for_timeout(2500)
+            await restore_by_hand()
+            return await until(lambda: copy() == {"marks": OLD_SPOTS, "log": ["Calico bass"], "photos_kept": True})
+        a.copy, a.until, a.open, a.close, a.restore_by_hand, a.seed = copy, until, open_, close, restore_by_hand, seed
+        a.marks = lambda: pg.evaluate(MARKS)
+        a.log = lambda: pg.evaluate(LOG)
+        a.toasts = lambda: pg.evaluate("window.__toasts || []")
+        return a
+
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+
+        # 1. everything lost, slow network, a spot saved before today's data (and so the saved copy) is looked at
+        a = await app(b); pg = a.pg
+        check("quick_setup_saved_copy", await a.seed(), a.copy())
+        await a.close()
+        await pg.evaluate(wipe(["sfc", "sfc-native", "sfc-spot-guard"]))
+        a.slow["s"] = 6
+        await a.open(wait=False)
+        await pg.wait_for_function("() => window.SFCN && window.SFCN.on && document.querySelector('#sfType button')", timeout=20000)   # the app's code has run; its data hasn't arrived
+        await pg.evaluate("document.querySelector('#btnSpot').click()")
+        await pg.wait_for_function("() => !document.querySelector('#spotForm').hidden && document.querySelector('#sfGPS').textContent === 'Use GPS'", timeout=12000)   # the GPS answer is in
+        await pg.fill("#sfName", "Quick drop")
+        await pg.evaluate("document.querySelector('#sfSave').click()")
+        saved = await a.until(lambda: pg.evaluate(f"{MARKS}.includes('Quick drop')"), 5000)
+        early = await pg.evaluate("document.body.dataset.ready !== '1'")
+        at_save = await a.marks()
+        check("quick_saved_before_data_loaded", saved and early and at_save == ["Quick drop"], (saved, early, at_save))
+        await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
+        back = await a.until(lambda: pg.evaluate("(window.__toasts || []).some(t => t.includes('came back'))"))
+        await pg.wait_for_timeout(1000)
+        marks, log, toasts = await a.marks(), await a.log(), await a.toasts()
+        out["quick_marks"], out["quick_log"], out["quick_toasts"] = marks, log, toasts
+        check("quick_new_spot_kept", "Quick drop" in marks, marks)
+        check("quick_old_spots_back", back and sorted(marks) == sorted(OLD_SPOTS + ["Quick drop"]), (back, marks, toasts))
+        check("quick_catch_and_photo_back", log == [["Calico bass", True]], log)
+        check("quick_no_blocked_message", not any("another window" in t or "Couldn" in t for t in toasts), toasts)
+        shown = await pg.evaluate("[...document.querySelectorAll('#markList li .t')].map(e => e.firstChild.textContent)")
+        check("quick_list_shows_all", sorted(shown) == sorted(OLD_SPOTS + ["Quick drop"]), shown)
+        want = {"marks": sorted(OLD_SPOTS + ["Quick drop"]), "log": ["Calico bass"], "photos_kept": True}
+        check("quick_saved_copy_has_all", await a.until(lambda: a.copy() == want, 12000), a.copy())
+        check("quick_saved_copy_marker", bool(await pg.evaluate("localStorage.getItem('sfc.mirrorT')")))
+        await a.ctx.close()
+
+        # 2. every spot deleted, closed before the saved copy is rewritten, web storage cleared (guard kept), opened 68 s later
+        a = await app(b); pg = a.pg
+        check("delete_setup_saved_copy", await a.seed(), a.copy())
+        for left in (1, 0):   # the X beside each spot, one at a time
+            await pg.evaluate("document.querySelector('#markList [data-del=\"0\"]').click()")
+            await pg.wait_for_function(f"() => document.querySelectorAll('#markList [data-del]').length === {left} && localStorage.getItem('sfc.marks') !== null && JSON.parse(localStorage.getItem('sfc.marks')).length === {left}", timeout=8000)
+        await a.close()
+        check("delete_closed_before_copy_rewritten", a.copy()["marks"] == OLD_SPOTS, a.copy())
+        await pg.evaluate(wipe(["sfc", "sfc-native"]))
+        receipt = await pg.evaluate(GUARD, 68000)   # 68 seconds pass: the receipt and the copy's date both move back
+        d = json.loads(a.files[COPY]); t = dt.datetime.fromisoformat(d["exported"].replace("Z", "+00:00")) - dt.timedelta(seconds=68)
+        d["exported"] = t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"; a.files[COPY] = json.dumps(d)
+        check("delete_guard_kept", bool(receipt), receipt)
+        await a.open()
+        skipped = await a.until(lambda: pg.evaluate("(window.__toasts || []).some(t => t.includes('Skipped spots deleted'))"))
+        await pg.wait_for_timeout(1000)
+        marks, log, toasts = await a.marks(), await a.log(), await a.toasts()
+        out["delete_marks"], out["delete_log"], out["delete_toasts"] = marks, log, toasts
+        check("deleted_spots_stay_deleted", marks == [] and await pg.locator("#markList [data-del]").count() == 0, marks)
+        check("delete_says_skipped", bool(skipped) and not any("came back" in t for t in toasts), toasts)
+        check("delete_catch_and_photo_back", log == [["Calico bass", True]], log)
+        check("delete_saved_copy_rewritten", await a.until(lambda: a.copy() == {"marks": [], "log": ["Calico bass"], "photos_kept": True}, 12000), a.copy())
+        await a.close(); await a.open(); await pg.wait_for_timeout(3000)   # one more restart: nothing comes back, nothing is said
+        marks, log, toasts = await a.marks(), await a.log(), await a.toasts()
+        check("delete_still_deleted_next_start", marks == [] and log == [["Calico bass", True]] and not any("came back" in t or "Skipped" in t for t in toasts), (marks, log, toasts))
+        await a.restore_by_hand(); await pg.wait_for_timeout(500)   # the fisherman's own backup file is still taken whole
+        marks = await a.marks(); out["delete_then_restore_by_hand"] = marks
+        check("restore_by_hand_still_works", sorted(marks) == OLD_SPOTS, marks)
+        check("restore_by_hand_reaches_saved_copy", await a.until(lambda: a.copy()["marks"] == OLD_SPOTS, 12000), a.copy())
+        await a.ctx.close()
+        await b.close()
+
+    real_errs = [e for e in errs if "ERR_INTERNET_DISCONNECTED" not in e and "ERR_FAILED" not in e and not ("Access to fetch at 'https://" in e and "127.0.0.1" not in e.split("from origin")[0]) and "Failed to load resource" not in e]
+    check("no_page_errors", not real_errs, real_errs[:5])
+    print(json.dumps(out, indent=1, default=str))
+    print("FAILED:" if fails else "ALL PASS", fails)
+    return 1 if fails else 0
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(run()))
