@@ -3,7 +3,9 @@
    window.sfcRockfish: pure helpers (pacificDay, status, ticks) and start(kit), which app.js calls once with
    { L, map, inMexico, off }; the controller it returns owns the pane, the line, the chip and the data file. app.js keeps the
    switch (S.rf) and calls ctl.set(S.rf) from apply(). Rules are Pacific calendar days (America/Los_Angeles), never UTC, and a
-   day with no rule in data/rockfish.json is "not verified": nothing is carried over from an earlier year. */
+   day with no rule in data/rockfish.json is "not verified": nothing is carried over from an earlier year. So is every day of a
+   file that fails problem() (an unknown mode, a bad side or date, a missing line). Offline, sw.js serves the highest `revision`
+   it has kept and the chip says "saved copy, verified <date>". */
 (function () {
   'use strict';
   const TZ = 'America/Los_Angeles';
@@ -20,6 +22,39 @@
   const span = (a, b) => a.slice(0, 4) === b.slice(0, 4) ? `${md(a)} – ${long(b)}` : `${long(a)} – ${long(b)}`;
   const dayNo = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5;
 
+  // What is wrong with a rules file ('' when nothing): every rule's mode, side, line, group and dates, the lines, the coverage
+  // and the revision. Anything this doesn't know (a new mode, a typo) is "not verified", never read as "no depth limit".
+  const isDay = d => { const t = typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? Date.parse(d + 'T00:00:00Z') : NaN; return isFinite(t) && new Date(t).toISOString().slice(0, 10) === d; };
+  const num = x => typeof x === 'number' && isFinite(x);
+  const obj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+  const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  function problem(d) {
+    if (!obj(d)) return 'not a rules file';
+    if (!Number.isInteger(d.revision) || d.revision < 1) return 'revision';
+    const c = d.coverage, G = d.groups;
+    if (!obj(c) || ![c.north, c.south, c.west, c.east].every(num) || !(c.south < c.north && c.west < c.east)) return 'coverage';
+    if (!obj(G) || !Object.keys(G).length || !Object.values(G).every(v => typeof v === 'string' && v)) return 'groups';
+    if (!Array.isArray(d.lines) || !Array.isArray(d.rules) || !d.rules.length) return 'lines or rules';
+    const ids = new Set(), pt = q => Array.isArray(q) && q.length === 2 && num(q[0]) && num(q[1]) && Math.abs(q[0]) <= 90 && Math.abs(q[1]) <= 180;
+    for (const ln of d.lines) {
+      if (!obj(ln) || typeof ln.id !== 'string' || ids.has(ln.id) || !Array.isArray(ln.pieces) || !ln.pieces.length || !obj(ln.source) || !isDay(ln.source.verifiedOn)) return 'line';
+      for (const pc of ln.pieces) if (!obj(pc) || typeof pc.closed !== 'boolean' || (pc.shoreward !== 'left' && pc.shoreward !== 'right') || !Array.isArray(pc.pts) || pc.pts.length < 2 || !pc.pts.every(pt)) return 'line piece';
+      ids.add(ln.id);
+    }
+    for (const r of d.rules) {
+      if (!obj(r) || typeof r.speciesGroup !== 'string' || !has(G, r.speciesGroup)) return 'rule group';
+      if (!isDay(r.effectiveFrom) || !isDay(r.effectiveTo) || r.effectiveFrom > r.effectiveTo || !isDay(r.verifiedOn)) return 'rule dates';
+      if (r.mode === 'line') { if (!ids.has(r.lineId) || (r.prohibitedSide !== 'seaward' && r.prohibitedSide !== 'shoreward')) return 'line rule'; }
+      else if (r.mode === 'closed' || r.mode === 'allDepths') { if (r.lineId != null || r.prohibitedSide != null) return 'rule without a line'; }
+      else return 'rule mode';
+    }
+    for (const g of Object.keys(G)) {
+      const rs = d.rules.filter(r => r.speciesGroup === g).sort((a, b) => a.effectiveFrom < b.effectiveFrom ? -1 : 1);
+      for (let i = 1; i < rs.length; i++) if (rs[i].effectiveFrom <= rs[i - 1].effectiveTo) return 'rules overlap';
+    }
+    return '';
+  }
+
   function covered(data, ll, inMexico) {
     const c = data.coverage;
     if (!c || !ll) return true;
@@ -27,18 +62,19 @@
     try { return !(inMexico && inMexico(ll)); } catch (e) { return true; }
   }
 
-  // The state for instant t (and, given where = {lat, lng}, whether that point is in the coverage):
+  // The state for instant t (and, given where = {lat, lng}, whether that point is in the coverage). o.saved: the copy came from
+  // this phone's caches, not the network, and the chip says so ("saved copy, verified <date>").
   // { state: 'line' | 'noLine' | 'unverified' | 'outside', dateState, sides: ['seaward'|'shoreward'], day, text, short }
-  function status(data, t, where, inMexico) {
-    const day = pacificDay(t);
+  function status(data, t, where, inMexico, o) {
+    const day = pacificDay(t), saved = !!(o && o.saved), bad = problem(data);
+    const unverified = text => ({ state: 'unverified', sides: [], short: `Rockfish rules not verified · no line${saved ? ' · saved copy' : ''}`, text });
     let s;
-    const groups = data && data.groups ? Object.keys(data.groups) : [];
-    const on = data && Array.isArray(data.rules) ? data.rules.filter(r => r.effectiveFrom <= day && day <= r.effectiveTo) : [];
+    const groups = bad ? [] : Object.keys(data.groups);
+    const on = bad ? [] : data.rules.filter(r => r.effectiveFrom <= day && day <= r.effectiveTo);
     const per = groups.map(g => on.filter(r => r.speciesGroup === g));
-    if (!groups.length || per.some(x => x.length !== 1)) {
-      s = { state: 'unverified', sides: [], short: 'Rockfish rules not verified · no line',
-        text: `Rockfish depth rules for ${long(day)} are not verified in the app yet, so no line is shown. Check CDFW before fishing.` };
-    } else {
+    if (bad) s = unverified('The rockfish depth rules in the app are not verified (the rules file didn’t pass its checks), so no line is shown. Check CDFW before fishing.');
+    else if (per.some(x => x.length !== 1)) s = unverified(`Rockfish depth rules for ${long(day)} are not verified in the app yet, so no line is shown. Check CDFW before fishing.`);
+    else {
       const parts = [];
       for (const [r] of per) {
         const k = [r.mode, r.prohibitedSide, r.effectiveFrom, r.effectiveTo].join('|');
@@ -46,26 +82,32 @@
       }
       parts.sort((a, b) => (b.r.mode === 'line') - (a.r.mode === 'line'));
       const who = p => p.g.length === groups.length && data.allGroups ? data.allGroups : p.g.map(g => data.groups[g]).join(' and ');
-      const said = parts.map(p => {
+      const nick = g => (obj(data.groupsShort) && typeof data.groupsShort[g] === 'string' && data.groupsShort[g]) || data.groups[g];
+      const what = p => p.r.mode === 'line' ? `boat take prohibited ${p.r.prohibitedSide}` : p.r.mode === 'closed' ? 'boat take closed' : 'no depth limit';
+      const said = parts.map(p => {   // every mode by name: anything else (problem() lets none through) is not verified
         const when = span(p.r.effectiveFrom, p.r.effectiveTo);
         if (p.r.mode === 'line') return `Boat-based take of ${who(p)} prohibited ${p.r.prohibitedSide} of this line, ${when}.`;
         if (p.r.mode === 'closed') return `Boat-based take of ${who(p)} closed in all waters, ${when}.`;
-        return `No depth limit for boat-based take of ${who(p)}, ${when}.`;
+        if (p.r.mode === 'allDepths') return `No depth limit for boat-based take of ${who(p)}, ${when}.`;
+        return null;
       });
-      const sides = [...new Set(parts.filter(p => p.r.mode === 'line').map(p => p.r.prohibitedSide))];
-      const dates = per.map(x => x[0].verifiedOn);
-      if (sides.length) for (const ln of data.lines || []) if (ln.source && ln.source.verifiedOn) dates.push(ln.source.verifiedOn);
-      const verified = dates.sort()[0], ago = dayNo(day) - dayNo(verified);
-      const modes = new Set(parts.map(p => p.r.mode));
-      s = { state: sides.length ? 'line' : 'noLine', sides, verified,
-        short: sides.length ? `Rockfish 50 fm line · boat take prohibited ${sides.join(' and ')}` : modes.size === 1 && modes.has('closed') ? 'Rockfish: boat take closed · no line'
-          : modes.size === 1 ? 'Rockfish: no depth limit · no line' : 'Rockfish: no depth line',
-        text: `${said.join(' ')}${sides.length ? '' : ' No depth line applies.'} ${data.exempt || 'Shore anglers and spear divers are exempt.'} Exclusion areas and reserves still apply. Verified ${long(verified)}${ago > 7 ? ` (${ago} days ago)` : ''}. Check CDFW before fishing.` };
+      if (said.includes(null)) s = unverified(`Rockfish depth rules for ${long(day)} are not verified in the app yet, so no line is shown. Check CDFW before fishing.`);
+      else {
+        const sides = [...new Set(parts.filter(p => p.r.mode === 'line').map(p => p.r.prohibitedSide))];
+        const dates = per.map(x => x[0].verifiedOn);
+        if (sides.length) for (const ln of data.lines) dates.push(ln.source.verifiedOn);
+        const verified = dates.sort()[0], ago = dayNo(day) - dayNo(verified), old = ago > 7 ? ` (${ago} days ago)` : '';
+        // the collapsed chip names every group's rule at once (Oct-Dec: the shelf line and the nearshore closure)
+        const short = parts.length === 1 ? (sides.length ? `Rockfish 50 fm line · ${what(parts[0])}` : `Rockfish: ${what(parts[0])} · no line`)
+          : `${sides.length ? 'Rockfish 50 fm line' : 'Rockfish, no line'} · ${parts.map(p => `${p.g.map(nick).join(' and ')}: ${what(p)}`).join(' · ')}`;
+        s = { state: sides.length ? 'line' : 'noLine', sides, verified, short: short + (saved ? ` · saved copy, verified ${long(verified)}` : ''),
+          text: `${said.join(' ')}${sides.length ? '' : ' No depth line applies.'} ${data.exempt || 'Shore anglers and spear divers are exempt.'} Exclusion areas and reserves still apply. ${saved ? 'Saved copy, verified' : 'Verified'} ${long(verified)}${old}. Check CDFW before fishing.` };
+      }
     }
     s.day = day; s.dateState = s.state;
-    if (where && data && !covered(data, where, inMexico)) {
+    if (where && !bad && !covered(data, where, inMexico)) {
       s.state = 'outside'; s.short = 'Rockfish line: Southern California only';
-      s.text = `The rockfish depth line covers ${(data.coverage && data.coverage.name) || 'Southern California U.S. waters'} only. Check CDFW before fishing.`;
+      s.text = `The rockfish depth line covers ${data.coverage.name || 'Southern California U.S. waters'} only. Check CDFW before fishing.`;
     }
     return s;
   }
@@ -117,7 +159,7 @@
     map.createPane('rockfish');
     const pane = map.getPane('rockfish'); pane.style.zIndex = 422; pane.style.pointerEvents = 'none';   // above the reserves ('lines', 420), under pipes, tags and names
     const svg = L.svg({ pane: 'rockfish', padding: .3 }), layer = L.layerGroup();
-    let data = null, loading = null, failed = false, on = false, fixed = null, open = false, dayWas = null, last = null, nLines = 0, nTicks = 0;
+    let data = null, savedCopy = false, loading = null, failed = false, on = false, fixed = null, open = false, dayWas = null, last = null, nLines = 0, nTicks = 0;
 
     const chip = L.DomUtil.create('div', 'rfchip leaflet-control');
     chip.id = 'rfChip'; chip.hidden = true; chip.setAttribute('role', 'status');
@@ -168,7 +210,7 @@
         return;
       }
       if (dayWas != null && !loading && pacificDay(now()) !== dayWas) load();   // a running session picks up in-season edits at the next Pacific day
-      const c = map.getCenter(), s = status(data, now(), lineInView() ? null : { lat: c.lat, lng: c.lng }, k.inMexico);   // the rule shows wherever a piece of the line is on screen
+      const c = map.getCenter(), s = status(data, now(), !problem(data) && lineInView() ? null : { lat: c.lat, lng: c.lng }, k.inMexico, { saved: savedCopy });   // the rule shows wherever a piece of the line is on screen
       last = s; dayWas = s.day;
       if (s.sides.length) {
         const ids = new Set(data.rules.filter(r => r.mode === 'line' && r.effectiveFrom <= s.day && s.day <= r.effectiveTo).map(r => r.lineId));
@@ -190,8 +232,13 @@
       show(s);
     }
     function load() {
-      loading = fetch(k.url || 'data/rockfish.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-        .then(d => { if (!d || !Array.isArray(d.lines) || !Array.isArray(d.rules)) throw new Error('shape'); data = d; })
+      // a copy the service worker answered from this phone's caches (offline, or a server error) is marked as such; a file that
+      // arrives but doesn't read (bad JSON, an unknown mode) is kept as is and status() calls it not verified
+      loading = fetch(k.url || 'data/rockfish.json', { cache: 'no-cache' }).then(r => {
+        if (!r.ok) throw new Error(r.status);
+        const sv = r.headers.get('X-SFC-Saved') === '1';
+        return r.json().catch(() => ({})).then(d => { data = obj(d) ? d : {}; savedCopy = sv; });
+      })
         .catch(() => { if (!data) failed = true; })   // a refetch that fails keeps the rules already loaded
         .then(() => { loading = null; draw(); });
     }
@@ -215,5 +262,5 @@
     return ctl;
   }
 
-  window.sfcRockfish = { pacificDay, status, ticks, start };
+  window.sfcRockfish = { pacificDay, problem, status, ticks, start };
 })();

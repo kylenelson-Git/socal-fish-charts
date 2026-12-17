@@ -7,17 +7,19 @@ recreational groundfish depth rules for the Southern Management Area. Run by han
     python3 pipeline/rockfish_line.py                       from the eCFR copy kept in pipeline/sources/
     python3 pipeline/rockfish_line.py --fetch 2027-01-05    fetch that eCFR date first (saved next to the old copy), then build
 
-An in-season change or next year's rules: edit RULES below (with the new verifiedOn), run this, copy the file into the gate
-fixture (tools/fixtures/<data-day>/rockfish.json and its MANIFEST.json hash) and run tools/test_rockfish.py.
-Never carry a year forward: a date with no rule here shows as "not verified" in the app.
+An in-season change or next year's rules: edit RULES below (with the new verifiedOn), raise REVISION, run this, copy the file
+into the gate fixture (tools/fixtures/<data-day>/rockfish.json and its MANIFEST.json hash) and run tools/test_rockfish.py.
+Never carry a year forward: a date with no rule here shows as "not verified" in the app. Never lower REVISION: offline, the
+app shows the highest revision it has kept (the data cache's or the installed shell's), so a lower one would never be seen.
 """
-import argparse, gzip, json, math, os, re, sys, urllib.request
+import argparse, datetime as dt, gzip, json, math, os, re, sys, urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 SRC_DIR = os.path.join(ROOT, 'pipeline', 'sources')
 OUT = os.path.join(ROOT, 'web', 'data', 'rockfish.json')
 ECFR_DATE = '2026-12-15'            # eCFR's "up to date as of" for the kept copy
 VERIFIED = '2026-12-16'             # the day the line and the rules were checked against eCFR and CDFW
+REVISION = 2026121701               # YYYYMMDDnn, the day of the edit and its number that day: only ever goes up
 ECFR_PAGE = 'https://www.ecfr.gov/current/title-50/section-660.72'
 CDFW_GF = 'https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary'
 CDFW_VERSION = 'CDFW Groundfish Summary, Southern Management Area (14 CCR 27.45(a)), updated June 23, 2026'
@@ -36,6 +38,7 @@ PIECES = [
 BOX = (32.0, 34.5, -121.0, -117.0)   # south, north, west, east: every point must fall inside
 
 GROUPS = {'nearshore': 'nearshore rockfish, cabezon and greenlings', 'shelf': 'shelf and slope rockfish and lingcod'}
+GROUPS_SHORT = {'nearshore': 'nearshore', 'shelf': 'shelf/slope'}   # the collapsed chip's names
 ALL_GROUPS = 'rockfish, cabezon, greenlings and lingcod'
 
 
@@ -55,6 +58,27 @@ RULES = [
 
 PT = re.compile(r"^\((\d+)\)\s*(\d+)°\s*([\d.]+)′\s*N\.?\s*lat\.?,\s*(\d+)°\s*([\d.]+)′\s*W\.?\s*long\.?\s*[;.]?\s*(and)?\s*$")
 HEAD = re.compile(r"^\(([a-z])\) The (\d+)[ -]fm \(\d+[ -]m\) depth contour")
+
+
+def check_rules(rules, line_ids):
+    """The app's own checks (web/rockfish.js), so a bad edit stops here instead of showing "not verified" to everyone."""
+    day = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+    for r in rules:
+        for k in ('effectiveFrom', 'effectiveTo', 'verifiedOn'):
+            if not day.match(r[k]):
+                raise SystemExit(f'rule {r}: {k} is not a YYYY-MM-DD date')
+            dt.date.fromisoformat(r[k])
+        if r['effectiveFrom'] > r['effectiveTo'] or r['speciesGroup'] not in GROUPS:
+            raise SystemExit(f'rule {r}: dates reversed or an unknown group')
+        if r['mode'] == 'line':
+            if r['lineId'] not in line_ids or r['prohibitedSide'] not in ('seaward', 'shoreward'):
+                raise SystemExit(f'rule {r}: a line rule needs a known lineId and a prohibitedSide')
+        elif r['mode'] not in ('closed', 'allDepths') or r['lineId'] is not None or r['prohibitedSide'] is not None:
+            raise SystemExit(f'rule {r}: an unknown mode, or a side on a rule without a line')
+    for g in GROUPS:
+        rs = sorted((r for r in rules if r['speciesGroup'] == g), key=lambda r: r['effectiveFrom'])
+        if any(b['effectiveFrom'] <= a['effectiveTo'] for a, b in zip(rs, rs[1:])):
+            raise SystemExit(f'{g}: two rules overlap')
 
 
 def paragraphs(xml):
@@ -119,13 +143,15 @@ def build(xml):
     segs = sum(len(p['pts']) - 1 for p in pieces)
     if len(pieces) != 8 or segs != 155:
         raise SystemExit(f'expected 8 pieces and 155 segments, got {len(pieces)} and {segs}')
+    check_rules(RULES, {'rca50'})
     return {
+        'revision': REVISION,
         'about': 'Rockfish depth limit overlay (plans/rockfish-layer.md), made by pipeline/rockfish_line.py. Not the official text: '
                  'check CDFW before fishing.',
         'coverage': {'name': 'Southern California U.S. waters, Point Conception (34°27′ N) to the Mexico border',
                      'north': 34.45, 'south': 31.5, 'west': -121.5, 'east': -117.0},
-        'exempt': 'Shore anglers and divers are exempt.',
-        'groups': GROUPS, 'allGroups': ALL_GROUPS,
+        'exempt': 'Shore anglers and spear divers are exempt.',
+        'groups': GROUPS, 'groupsShort': GROUPS_SHORT, 'allGroups': ALL_GROUPS,
         'lines': [{'id': 'rca50', 'name': '50-fathom line (Rockfish Conservation Area boundary)',
                    'source': {'title': '50 CFR 660.72', 'url': ECFR_PAGE, 'ecfrDate': ECFR_DATE, 'verifiedOn': VERIFIED,
                               'copy': f'pipeline/sources/ecfr-50cfr660.72-{ECFR_DATE}.xml'},
@@ -134,13 +160,13 @@ def build(xml):
     }
 
 
-def write(d):
+def write(d, out=OUT):
     txt = json.dumps(d, ensure_ascii=False, indent=1)
     # each piece's points on one line
     txt = re.sub(r'"pts": \[\s*(.*?)\s*\]\n(\s*)\}', lambda m: '"pts": ' + json.dumps([[la, lo] for la, lo in
                  json.loads('[' + m.group(1) + ']')], separators=(',', ':')) + '\n' + m.group(2) + '}', txt, flags=re.S)
     json.loads(txt)
-    with open(OUT, 'w', encoding='utf-8', newline='') as f:
+    with open(out, 'w', encoding='utf-8', newline='') as f:
         f.write(txt + '\n')
 
 
@@ -162,13 +188,14 @@ def fetch(date):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--fetch', metavar='DATE', help="an eCFR date (YYYY-MM-DD) to fetch first; set ECFR_DATE to it after checking")
+    ap.add_argument('--out', default=OUT, help='where to write (default web/data/rockfish.json; the test regenerates into a temp file)')
     a = ap.parse_args()
     src = fetch(a.fetch) if a.fetch else os.path.join(SRC_DIR, f'ecfr-50cfr660.72-{ECFR_DATE}.xml')
     with open(src, encoding='utf-8') as f:
         d = build(f.read())
-    write(d)
+    write(d, a.out)
     p = d['lines'][0]['pieces']
-    print(f'{OUT}: {len(p)} pieces, {sum(len(x["pts"]) - 1 for x in p)} segments, {len(d["rules"])} rules')
+    print(f'{a.out}: {len(p)} pieces, {sum(len(x["pts"]) - 1 for x in p)} segments, {len(d["rules"])} rules')
 
 
 if __name__ == '__main__':

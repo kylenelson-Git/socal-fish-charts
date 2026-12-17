@@ -21,6 +21,18 @@ self.addEventListener('activate', e => e.waitUntil(caches.keys()   // drops old 
 // a copy served because the network failed is marked, so ↻ Refresh can say "no connection" instead of "up to date"
 const saved = r => { if (!r) return r; const h = new Headers(r.headers); h.set('X-SFC-Saved', '1'); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h }); };
 
+// The rockfish rules (a regulation): a saved copy is only as good as its revision. The data cache and the shell an update just
+// installed can each hold one, either newer; the higher revision is served (a tie: the data cache's), so a closure the new
+// shell brought is never hidden by an older copy. The page checks the copy itself and says when it is a saved one.
+async function newest(req) {
+  let best, top = -1;
+  for (const k of [DATA, SHELL]) {
+    const hit = await (await caches.open(k)).match(req, { ignoreSearch: true }); if (!hit) continue;
+    let n = 0; try { const v = (await hit.clone().json()).revision; n = Number.isInteger(v) && v > 0 ? v : 0; } catch (err) { n = 0; }
+    if (n > top) { top = n; best = hit; }
+  }
+  return best;
+}
 const DATA_WAIT = 9000;   // how long the data may take to start answering before the saved copy is used (the iPhone app waits the same)
 async function trim(extra = 0) {   // oldest first
   const c = await caches.open(TILES), keys = await c.keys(), n = keys.length - MAX_TILES + extra;
@@ -55,7 +67,7 @@ self.addEventListener('fetch', e => {
     // v0.18.4: the last good copy comes from the data cache first (the copy saved at install can be older), and a network that
     // hasn't answered in 9 seconds (a weak signal offshore) gives way to it, as in the iPhone app; the answer, if it ever comes,
     // still updates the saved copy for next time. With no saved copy there's nothing to fall back on, so it keeps waiting.
-    const last = () => caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true })).then(saved);
+    const last = () => (u.pathname.endsWith('/rockfish.json') ? newest(req) : caches.open(DATA).then(c => c.match(req, { ignoreSearch: true })).then(hit => hit || caches.match(req, { ignoreSearch: true }))).then(saved);
     const net = fetch(req).then(r => {
       if (!r.ok) return last().then(hit => hit || r);   // a server hiccup (404/500 during a deploy) never replaces the last good copy
       const cp = r.clone(); e.waitUntil(caches.open(DATA).then(c => c.put(req, cp)).catch(() => {})); return r;

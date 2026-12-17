@@ -19,6 +19,12 @@ Southern California U.S. waters only: Point Conception (34°27' N) to the Mexico
   - Every verified text ends "Shore anglers and spear divers are exempt. Exclusion areas and reserves still apply. Verified [date]. Check CDFW before fishing." A
     verification older than 7 days also says how many days. Never the words "open" or "legal".
   - The data file failing to load says so (no line) and tries again the next time the switch is turned on.
+  - A rules file that fails its checks (an unknown or missing mode, a bad side, a line id with no line, a bad or reversed date,
+    overlapping rules, an unknown group, no revision, no coverage) is `unverified` on every day: only an explicit `allDepths`
+    rule ever says "No depth limit".
+  - Offline: `sw.js` serves the copy with the higher `revision` of the two it keeps (data cache, installed shell); the chip
+    then reads "… · saved copy, verified [date]" and the text "Saved copy, verified [date]".
+  - Two groups under different rules (Oct-Dec) are both named in the collapsed chip ("shelf/slope: … · nearshore: …").
 
 ## Data: `web/data/rockfish.json` (copied into the gate fixture, like `pipes.json`)
 - `lines[0]` id `rca50`: 50 CFR 660.72, transcribed by `pipeline/rockfish_line.py` from the eCFR XML kept at
@@ -27,6 +33,8 @@ Southern California U.S. waters only: Point Conception (34°27' N) to the Mexico
   Islands (c), San Clemente (d), Santa Catalina (e), Santa Barbara Island (f), Tanner Bank (g), San Nicolas (h), Cortes Bank (i).
   Our own piece ids; `cfr` keeps the provenance. Points as the CFR lists them (rings repeat the first point; mixed winding).
   `shoreward` ('left'/'right' of the listed order) per piece: rings by signed area (interior is shoreward), mainland 'left'.
+- `revision`: YYYYMMDDnn, raised with every edit and never lowered (offline the highest kept copy wins). `groupsShort`: the
+  chip's group names. The pipeline regenerates the file and the fixture copy byte for byte (tested).
 - `rules`: `{effectiveFrom, effectiveTo, jurisdiction, speciesGroup, mode, lineId, prohibitedSide, sourceUrl, sourceVersion,
   verifiedOn}`, dates inclusive, as Pacific calendar days (America/Los_Angeles, never UTC). Modes: `closed`, `allDepths`,
   `line` (with `lineId` and `prohibitedSide` 'seaward'/'shoreward'). 2026, 14 CCR 27.45(a), CDFW Groundfish Summary updated

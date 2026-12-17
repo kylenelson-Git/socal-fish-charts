@@ -1,4 +1,5 @@
 {
+ "revision": 2026121701,
  "about": "Rockfish depth limit overlay (plans/rockfish-layer.md), made by pipeline/rockfish_line.py. Not the official text: check CDFW before fishing.",
  "coverage": {
   "name": "Southern California U.S. waters, Point Conception (34°27′ N) to the Mexico border",
@@ -11,6 +12,10 @@
  "groups": {
   "nearshore": "nearshore rockfish, cabezon and greenlings",
   "shelf": "shelf and slope rockfish and lingcod"
+ },
+ "groupsShort": {
+  "nearshore": "nearshore",
+  "shelf": "shelf/slope"
  },
  "allGroups": "rockfish, cabezon, greenlings and lingcod",
  "lines": [
