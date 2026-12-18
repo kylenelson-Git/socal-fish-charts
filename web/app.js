@@ -467,6 +467,113 @@ const verLess = (a, b) => { const x = String(a).split('.').map(Number), y = Stri
   for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return false; };
 { const v = store.get('ver', null); if (v && verLess(v, '0.9.7')) { S.tone = 'relief'; S.hard = false; S.legMini = true; S.fold = { ...(S.fold || {}), bottom: true }; save(); } }   // v0.9.7, once: everyone moves to the new Relief map, rock off, the key and the bottom options folded
 const reliefOn = () => S.mode === 'gray' && S.tone === 'relief';
+// Overview colors only, behind every real tile. Never used for soundings, navigation, hazards or structure.
+const overviewPane = map.createPane('depthOverview');
+overviewPane.style.zIndex = '190';
+overviewPane.style.pointerEvents = 'none';
+let overview = null, overviewSource = null, overviewColors = null;
+function makeOverview(bounds) {
+  const values = unpack(D.depth), { nx, ny, lat0, res } = G;
+  if (values.length !== nx * ny) return null;
+  // Below sea level can also mean inland basins. Require a water path to the Pacific on this grid.
+  const ocean = new Uint8Array(values.length), queue = new Int32Array(values.length);
+  let tail = 0;
+  const add = i => { if (values[i] > 0 && !ocean[i]) { ocean[i] = 1; queue[tail++] = i; } };
+  for (let y = 0; y < ny; y++) add(y * nx);
+  for (let k = 0; k < tail; k++) {
+    const i = queue[k];
+    if (i % nx) add(i - 1);
+    if (i % nx < nx - 1) add(i + 1);
+    if (i >= nx) add(i - nx);
+    if (i + nx < values.length) add(i + nx);
+  }
+  if (!tail) return null;
+  const nw = map.project(bounds.getNorthWest(), 10), se = map.project(bounds.getSouthEast(), 10);
+  const t = document.createElement('canvas');
+  t.width = nx; t.height = Math.round((se.y - nw.y) * nx / (se.x - nw.x));
+  const ctx = t.getContext('2d'), img = ctx.createImageData(t.width, t.height), px = img.data;
+  // South row first, meters. Reproject the rows for Leaflet. Leave land and missing cells transparent.
+  for (let y = 0; y < t.height; y++) {
+    const lat = map.unproject([nw.x, nw.y + (y + .5) * (se.y - nw.y) / t.height], 10).lat;
+    const row = Math.round((lat - lat0) / res);
+    if (row < 0 || row >= ny) continue;
+    for (let x = 0; x < nx; x++) {
+      const meters = values[row * nx + x];
+      if (!ocean[row * nx + x]) continue;
+      const k = Math.min(6000, Math.round(meters * 3.28084)) * 3, j = (y * nx + x) * 4;
+      px[j] = RLUT[k]; px[j + 1] = RLUT[k + 1]; px[j + 2] = RLUT[k + 2]; px[j + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath();
+  for (const ring of [D.land, ...D.rings]) {
+    ring.forEach(([lon, lat], i) => {
+      const p = map.project([lat, lon], 10), x = (p.x - nw.x) * nx / (se.x - nw.x), y = (p.y - nw.y) * t.height / (se.y - nw.y);
+      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    });
+    ctx.closePath();
+  }
+  ctx.fill('evenodd');
+  return L.imageOverlay(t.toDataURL('image/png'), bounds, { pane: 'depthOverview', className: 'coarseDepth', interactive: false });
+}
+function overviewSync(gap) {
+  const was = !!overview && map.hasLayer(overview);
+  let bounds;
+  if (gap && reliefOn() && map.getZoom() <= 10 && D && G && D.depth && D.land && D.rings && G.res === .01 && G.lon0 === -120.6 && G.lat0 === 30.3 && G.nx === 481 && G.ny === 421) {
+    const { lat0, lon0, nx, ny, res } = G;
+    bounds = L.latLngBounds([lat0 - res / 2, lon0 - res / 2], [lat0 + (ny - .5) * res, lon0 + (nx - .5) * res]);
+  }
+  const need = !!bounds && bounds.intersects(map.getBounds());
+  if (was && (!need || overviewSource !== D || overviewColors !== RLUT)) map.removeLayer(overview);
+  if (need && (!overview || overviewSource !== D || overviewColors !== RLUT)) {
+    overview = null;
+    try { overview = makeOverview(bounds); } catch (_) { /* retain the Chart shortcut */ }
+    overviewSource = D; overviewColors = RLUT;
+  }
+  if (need && overview && !map.hasLayer(overview)) overview.addTo(map);
+  if (was !== (!!overview && map.hasLayer(overview))) legend();
+}
+// Include slow requests, excluding tiles that have left the viewport. Never cancel the detailed map.
+const waitingRelief = new Map();
+const missingRelief = new Set();
+let reliefFrame = 0;
+function reliefHelp() {
+  if (!reliefFrame) reliefFrame = requestAnimationFrame(updateReliefHelp);
+}
+function updateReliefHelp() {
+  reliefFrame = 0;
+  const show = S.mode === 'gray' && map.hasLayer(relief) && [...missingRelief].some(t => {
+    const r = t.getBoundingClientRect();
+    return r.width && r.height && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+  });
+  if ($('#reliefHelp').hidden === show) $('#reliefHelp').hidden = !show;
+  overviewSync(show);
+}
+function settleRelief(t) {
+  clearTimeout(waitingRelief.get(t)); waitingRelief.delete(t);
+  if (missingRelief.delete(t)) reliefHelp();
+}
+function markGap(t) {
+  if (t && t.isConnected) { missingRelief.add(t); reliefHelp(); }
+}
+relief.on('tileloadstart', e => {
+  const t = e.tile;
+  waitingRelief.set(t, setTimeout(() => { waitingRelief.delete(t); markGap(t); }, 3000));
+});
+relief.on('tileerror', e => { settleRelief(e.tile); markGap(e.tile); });
+relief.on('tileload tileunload', e => settleRelief(e.tile));
+relief.on('remove', () => {
+  for (const timer of waitingRelief.values()) clearTimeout(timer);
+  waitingRelief.clear(); missingRelief.clear(); reliefHelp();
+});
+map.on('zoomstart', () => { if (overview && map.hasLayer(overview)) { map.removeLayer(overview); legend(); } });
+map.on('moveend', reliefHelp);
+$('#reliefHelp').onclick = () => {
+  const chartButton = $('#modes [data-mode=chart]');
+  chartButton.click();
+  if (innerWidth < 900) sheet(false);
+  chartButton.focus({ preventScroll: true });
+};
 let palNow = false;
 function palApply(redraw = true) {   // Classic or color-blind safe colors (S.cvd), everywhere the app colors water
   const v = !!S.cvd; palNow = v; document.documentElement.classList.toggle('cvd', v); SST = v ? SST_V : SST_C; CHL = v ? CHL_V : CHL_C; DSHADE = v ? DSHADE_V : DSHADE_C;
@@ -1196,7 +1303,7 @@ function legend() {
       for (const v of NICE) if (v > RFIT.lo && v < RFIT.hi && fp(v) - ticks[ticks.length - 1][1] >= 11 && 100 - fp(v) >= 11) ticks.push([v, fp(v)]);
       ticks.push([RFIT.hi, 100]); ticks = ticks.map(([v, q]) => [v, q.toFixed(1)]); }
     else ticks = RELIEF_TICKS.slice(1).map(v => [v, pos(v)]);
-    parts.push(`<div class="sc"><div class="lt">Depth, feet${RFIT ? ' · fit to view' : ''}</div><div class="bar" style="background:linear-gradient(90deg, ${RELIEF_RAMP.map(r => `rgb(${r[1]},${r[2]},${r[3]}) ${bp(r[0])}%`).join(',')})"></div>${[0, 1].map(r => `<div class="ticks t2">${ticks.map(([v, q], i) => i % 2 === r ? `<span class="${+q <= 0 ? 'st' : +q >= 99 ? 'en' : ''}" style="left:${q}%">${v.toLocaleString('en-US')}</span>` : '').join('')}</div>`).join('')}${map.getZoom() < 9 ? '<div class="fine">Zoom in for the depth colors.</div>' : ''}${S.dShallow ? `<div class="fine"><b class="shh"></b>red hash: under ${S.dShallowFt} ft</div>` : ''}</div>`); }
+    parts.push(`<div class="sc"><div class="lt">Depth, feet${overview && map.hasLayer(overview) ? ' · coarse backup (~1 km)' : RFIT ? ' · fit to view' : ''}</div><div class="bar" style="background:linear-gradient(90deg, ${RELIEF_RAMP.map(r => `rgb(${r[1]},${r[2]},${r[3]}) ${bp(r[0])}%`).join(',')})"></div>${[0, 1].map(r => `<div class="ticks t2">${ticks.map(([v, q], i) => i % 2 === r ? `<span class="${+q <= 0 ? 'st' : +q >= 99 ? 'en' : ''}" style="left:${q}%">${v.toLocaleString('en-US')}</span>` : '').join('')}</div>`).join('')}${map.getZoom() < 9 ? '<div class="fine">Zoom in for the depth colors.</div>' : ''}${S.dShallow ? `<div class="fine"><b class="shh"></b>red hash: under ${S.dShallowFt} ft</div>` : ''}</div>`); }
   const wx = S.mode === 'wind';   // Wind view hides the fishing layers, so their lines leave the key too
   if (S.dBand && !wx) parts.push(`<div class="lg"><i style="background:${S.mode === 'temps' ? '#c8ff00' : 'rgba(196,255,24,.75)'}"></i>${lo}–${hi} ft${S.mode === 'temps' ? ' (edges)' : ''}</div>`);
   if (S.dShallow && S.mode !== 'temps' && !wx && !reliefOn()) parts.push(`<div class="lg"><i style="background:rgba(255,64,40,.75)"></i>under ${S.dShallowFt} ft</div>`);
@@ -1244,6 +1351,7 @@ function apply() {
   if (wantLand && !map.hasLayer(landL)) landL.addTo(map); if (!wantLand && map.hasLayer(landL)) map.removeLayer(landL);
   if (wantLand && landL.getContainer()) landL.getContainer().style.filter = S.tone === 'gray' ? 'grayscale(1) brightness(1.15)' : 'brightness(1.18) saturate(1.1)';   // the chart is multiplied over them
   rp.style.setProperty('--c', S.contrast);
+  reliefHelp();
   const cp = map.getPane('chart'), over = S.mode !== 'chart';
   cp.classList.toggle('blend', over && (S.tone !== 'dark' || sat)); cp.classList.toggle('blend-dark', over && S.tone === 'dark' && !sat);
   const showRelief = S.mode !== 'chart'; reliefSync();
@@ -1281,6 +1389,8 @@ function apply() {
   $$('#tones button').forEach(b => b.classList.toggle('on', b.dataset.tone === S.tone));
   $$('#overlays button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
   $$('#presets button').forEach(b => b.classList.toggle('on', b.dataset.preset === S.preset));
+  const activeFish = $('#layerFish button.on');
+  $('#activeFish').textContent = activeFish ? activeFish.textContent : '';
   $$('#dCont button').forEach(b => b.classList.toggle('on', b.dataset.c === String(S.dCont)));
   $$('#dQuick button').forEach(b => b.classList.toggle('on', S.dBand && b.dataset.r === `${S.dMin},${S.dMax}`));
   $('#contrast').value = S.contrast; $('#contrastOut').textContent = `${(+S.contrast).toFixed(1)}×`;
@@ -2358,7 +2468,72 @@ $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) retur
     if (!W) { toast(navigator.onLine === false ? 'The wind forecast needs a connection the first time.' : 'Loading the wind forecast…');
       loadWind().then(ok => { if (!ok && S.mode === 'wind') toast('The wind forecast isn’t available right now. Try again in a little while.', 4000); else if (ok && S.mode === 'wind') wxAt(go); }); }
     else { windL.repaint(); wxAt(go); } loadLive(); wxUI(); legend(); hud(); } };
-$('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setPreset(b.dataset.preset); };
+$('#presets').onclick = e => {
+  const b = e.target.closest('button[data-preset]'); if (!b) return;
+  if (b.closest('#layerFish')) {
+    $('#layerFish').open = false;
+    $('#layerFish summary').focus({ preventScroll: true });
+    $('#p-layers').scrollTop = 0;
+  }
+  setPreset(b.dataset.preset);
+};
+// Closing Layers is independent of folding a view bar or hiding the map controls.
+// Preserve every setting and the bar fold states. Keep forecast times and degraded data identifiable.
+function quietContext() {
+  const b = $('#mapContext'), bits = [];
+  if (document.body.classList.contains('mapQuiet')) {
+    const label = $('#legend .lt');
+    if (S.mode === 'wind') bits.push(foldSum('wind'));
+    else if (S.mode === 'temps' && label) bits.push(label.textContent);
+    else if (label && label.textContent.includes('coarse backup')) bits.push('Approx. depth · ~1 km');
+    if (curShown() !== 'off' && fcAhead()) bits.push('Current +' + fcAhead() + ' h');
+    if (S.mode === 'temps' && $('#tbNote').classList.contains('warn')) bits.push($('#tbNote').textContent);
+  }
+  b.textContent = bits.join(' · '); b.hidden = !bits.length;
+}
+function quietMap(on) {
+  document.body.classList.toggle('mapQuiet', on);
+  $('#btnLayers').title = on ? 'Show controls and layers' : 'Layers';
+  $('#btnLayers').setAttribute('aria-label', $('#btnLayers').title);
+  quietContext();
+  if (!on) fitLegend();
+}
+function closeLayers() {
+  setSheet('closed');
+  if (document.body.classList.contains('homeon')) $('#btnLayers').focus({ preventScroll: true });
+}
+$('#layerClose').onclick = closeLayers;
+$('#mapOnly').onclick = () => {
+  closeLayers(); quietMap(true);
+  toast('Tap Layers to show map controls.', 2200);
+};
+$('#mapContext').onclick = () => { quietMap(false); $('#btnLayers').focus({ preventScroll: true }); };
+$('#btnLayers').addEventListener('click', () => quietMap(false), true);
+$('#modes').addEventListener('click', () => quietMap(false), true);
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented || document.body.dataset.sec !== 'map' ||
+      document.querySelector('body > .card:not([hidden]), #logForm:not([hidden]), #fbForm:not([hidden])')) return;
+  if (document.body.classList.contains('mapQuiet')) quietMap(false);
+  else if (sheetEl.dataset.state !== 'closed' && !$('#p-layers').hidden) closeLayers();
+});
+const contextWatch = new MutationObserver(() => {
+  if (document.body.classList.contains('mapQuiet')) quietContext();
+});
+for (const el of [$('#legend'), $('#wxLabel'), $('#tbNote')]) contextWatch.observe(el, { childList: true, subtree: true, characterData: true });
+const jumpCurrent = $('#layerNav [data-jump=curLayers]');
+function layerLinks() { jumpCurrent.hidden = $('#curLayers').hidden; }
+layerLinks();
+new MutationObserver(layerLinks).observe($('#curLayers'), { attributes: true, attributeFilter: ['hidden'] });
+$('#layerNav').onclick = e => {
+  const b = e.target.closest('button[data-jump]'); if (!b) return;
+  const el = $('#' + b.dataset.jump), panel = $('#p-layers');
+  if (el.hidden) return;
+  if (el.id === 'more') el.open = !el.open;
+  const target = el.querySelector('summary, button:not([hidden])') || el;
+  target.focus({ preventScroll: true });
+  if (el.id === 'presets') panel.scrollTop = 0;
+  else panel.scrollTop += el.getBoundingClientRect().top - $('#layerNav').getBoundingClientRect().bottom - 6;
+};
 $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; apply(); };
 // ---------- each view's options bar: Bottom's map styles and one-tap extras; the same strip of extras in Temps ----------
 // The extras are the Layers checkboxes by another door: a tap flips the checkbox and lets its own handler do the work.
@@ -2405,6 +2580,40 @@ for (const [id, k] of Object.entries(FOLD)) $('#' + id).addEventListener('click'
   if (!e.target.closest('.barfold') && !(folded && e.target.closest('.barsum'))) return;
   S.fold = { ...(S.fold || {}), [k]: !folded }; save(); foldUI();
 });
+// On smaller screens, keep native swiping and give mouse and keyboard users controls at each end.
+for (const row of $$('#botStyle, #botOpts, #tempOpts')) {
+  const step = dir => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'optStep'; b.textContent = dir < 0 ? '‹' : '›';
+    b.setAttribute('aria-controls', row.id);
+    b.setAttribute('aria-label', (dir < 0 ? 'Previous options · ' : 'Next options · ') + row.getAttribute('aria-label'));
+    b.onclick = () => {
+      const box = row.getBoundingClientRect(), items = [...row.children].filter(el => !el.hidden);
+      if (dir < 0) items.reverse();
+      for (const el of items) {
+        const rect = el.getBoundingClientRect();
+        if (dir > 0 ? rect.right > box.right + 1 : rect.left < box.left - 1) {
+          row.scrollLeft += dir > 0 ? rect.left - box.left - 2 : rect.right - box.right + 2;
+          break;
+        }
+      }
+    };
+    return b;
+  };
+  const prev = step(-1), next = step(1);
+  row.before(prev); row.after(next);
+  const update = () => {
+    if (!row.clientWidth) return;
+    prev.disabled = row.scrollLeft < 1;
+    next.disabled = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
+  };
+  row.addEventListener('scroll', update, { passive: true });
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(update);
+    observer.observe(row);
+    for (const item of row.children) observer.observe(item);
+  } else addEventListener('resize', update);
+}
 function optsUI() {
   $$('.optrow button[data-opt]').forEach(b => { const on = !!$('#' + b.dataset.opt).checked; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $$('#botStyle button').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });

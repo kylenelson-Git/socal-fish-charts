@@ -891,6 +891,61 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 
 /* ---------- v0.15: the current forecast ---------- */
 .curpick .cprow { display: flex; gap: 4px; overflow-x: auto; } .curpick .cprow[hidden] { display: none; }
+/* Make the layer switches reachable without swiping through every fish or map style. */
+#layerNav { position: sticky; top: -4px; z-index: 3; display: flex; padding: 5px 0; gap: 4px; background: var(--panel); border-bottom: 1px solid var(--line); }
+#layerNav button, .optStep { min-height: 40px; border: 1px solid var(--line); border-radius: 14px; background: var(--chip); color: var(--ink); }
+#layerNav button { flex: 1 1 auto; padding: 0 5px; font-size: 13px; font-weight: 700; }
+#p-layers { scroll-padding-top: 56px; }
+#layerNav #layerClose { flex: 0 0 40px; font-size: 21px; line-height: 1; }
+#mapOnly { display: none; }
+body.homeon #mapOnly { display: block; float: right; margin-top: 1px; min-height: 40px; padding: 0 4px; font-size: 13px; }
+#presets .chips.quick { clear: both; }
+@media (max-width: 899px) { #layerNav #layerClose { display: none; } }
+body.homeon[data-sec="map"].mapQuiet :is(#modes, #legend, #botBar, #wxBar, #dayBar, #curPick) { display: none !important; }
+#mapContext { display: none; }
+body.homeon[data-sec="map"].mapQuiet:not(.navigating) #mapContext:not([hidden]) {
+  display: block; position: fixed; z-index: 890; top: calc(62px + var(--safe-t)); left: calc(10px + var(--safe-l));
+  max-width: calc(100vw - 190px - var(--safe-l) - var(--safe-r)); min-height: 40px; padding: 5px 10px;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; font-size: 13px;
+}
+@media (min-width: 900px) {
+  body.homeon[data-sec="map"]:has(> #sheet[data-state="closed"]) :is(#botBar, #dayBar, #wxBar, #modes, #legend) { left: calc(10px + var(--safe-l)); }
+}
+#presets > h2 { margin-top: 8px; }
+#layerFish { margin-top: 10px; }
+#layerFish:not([open]) { padding-bottom: 2px; }
+#activeFish { margin-left: 10px; color: var(--sub); font-size: 13px; }
+#reliefHelp { min-height: 40px; }
+#botBar .optrow, #dayBar .optrow { min-width: 0; padding: 2px; -webkit-mask-image: none; mask-image: none; }
+.optline .optrow button { min-height: 40px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.optStep { flex: 0 0 36px; padding: 0; font-size: 22px; line-height: 1; }
+.optStep:disabled { opacity: .4; }
+@media (max-width: 560px) {
+  .optline { gap: 4px; }
+  .optline .optlbl { display: none; }
+  .optline .optrow button { padding: 3px 7px; }
+}
+@media (max-width: 440px) {
+  .optline .optrow { scroll-snap-type: x mandatory; scroll-padding: 2px; }
+  .optline .optrow button { flex: 0 0 100%; scroll-snap-align: start; }
+}
+@media (min-width: 390px) and (max-width: 440px) {
+  #botStyle button { flex-basis: calc(50% - 3px); }
+}
+@media (max-width: 339px) {
+  #modes button { min-width: 0; padding-inline: 3px; font-size: 10px; flex: 1; }
+  #modes { width: calc(100vw - 76px - var(--safe-l) - var(--safe-r)); }
+}
+@media (orientation: portrait) and (max-height: 580px) and (max-width: 390px) {
+  #tools { grid-template-columns: 48px; }
+}
+@media (min-width: 1024px) and (min-height: 621px) {
+  #botBar:not(.folded) { max-width: 1200px; }
+  #dayBar:not(.folded) { max-width: 620px; }
+  #botBar .optrow, #dayBar .optrow { flex-wrap: wrap; overflow: visible; }
+  .optStep { display: none; }
+}
+
 /* v0.18: folded to one small pill ("Now", "+12 h", "Now · 50 ft") until it's tapped; a pick or a tap on the map folds it again */
 .curpick:not(.open) { padding: 0; background: none; box-shadow: none; }
 .curpick:not(.open) .cprow { display: none; }
