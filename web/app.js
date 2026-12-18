@@ -4956,6 +4956,7 @@ function positionTools(prefix, panel, current, apply) {
     cancel();
     if (panel.hidden) return;
     const id = ticket;
+    const started = performance.now(), wallStart = Date.now();
     // Request directly on the tap. Browser permission state need not reflect the native plugin.
     el('GPS').textContent = 'Locating…';
     timer = setTimeout(() => {
@@ -4967,6 +4968,15 @@ function positionTools(prefix, panel, current, apply) {
     try {
       const fix = await gpsFix();
       if (id !== ticket || panel.hidden) return;
+      // Some platforms pause performance.now() in sleep. Never extend the
+      // window on a clock correction. Allow one second of clock skew.
+      const elapsed = performance.now() - started, wall = Date.now() - wallStart;
+      if (!Number.isFinite(elapsed) || !Number.isFinite(wall) || elapsed < 0 || wall < 0 ||
+          elapsed >= 10000 || wall >= 10000 || elapsed - wall > 1000) {
+        el('Hint').textContent = 'GPS timed out. Check the position before saving.';
+        el('Hint').hidden = false;
+        return;
+      }
       const { latitude, longitude, accuracy } = fix.coords;
       const age = Date.now() - fix.timestamp;
       // A boat can move hundreds of feet during the old cache window. Keep the draft on a poor fix.
