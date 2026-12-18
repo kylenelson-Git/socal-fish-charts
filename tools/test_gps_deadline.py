@@ -50,7 +50,7 @@ FIX = [32.9, -117.5]               # what the GPS stand-in answers
 # The GPS and the two clocks. getCurrentPosition never answers by itself (as a native plugin that ignores the timeout option);
 # the script answers each request when it chooses. Date.now and performance.now can be shifted or frozen separately.
 INIT = """localStorage.setItem('sfc.test','1');
-localStorage.setItem('sfc.state','{"port":2}');localStorage.setItem('sfc.ver','"0.36.29"');localStorage.setItem('sfc.tipsSeen','1');
+localStorage.setItem('sfc.state','{"port":2}');localStorage.setItem('sfc.ver','"0.36.30"');localStorage.setItem('sfc.tipsSeen','1');
 localStorage.setItem('sfc.portSet','1');
 (() => {
   const realNow = Date.now.bind(Date), realPerf = performance.now.bind(performance);

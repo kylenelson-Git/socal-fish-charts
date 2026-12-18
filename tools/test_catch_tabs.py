@@ -74,7 +74,7 @@ async def run(browser, tmp):
         await ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith(base) else r.abort())
         s = await ctx.new_page(); await s.goto(base + 'data/app.json'); await s.evaluate(SEED, LOG); await s.close()
         await ctx.add_init_script("""localStorage.setItem('sfc.test','1');
-          localStorage.setItem('sfc.state','{"port":2}');localStorage.setItem('sfc.ver','"0.36.29"');localStorage.setItem('sfc.tipsSeen','1');
+          localStorage.setItem('sfc.state','{"port":2}');localStorage.setItem('sfc.ver','"0.36.30"');localStorage.setItem('sfc.tipsSeen','1');
           localStorage.setItem('sfc.portSet','1');
           Object.defineProperty(navigator,'geolocation',{value:{getCurrentPosition:(ok,err)=>err({code:1}),watchPosition:()=>0,clearWatch:()=>{}}});
           Object.defineProperty(navigator,'permissions',{value:{query:async()=>({state:'denied'})}})""")
