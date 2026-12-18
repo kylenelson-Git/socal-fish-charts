@@ -256,6 +256,8 @@ function get(z, x, y) {
     : fetch(usgsUrl(u[0], u[1], u[2])).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then(readSfd);
   const p = (mine ? mine.catch(e => { from = false; if (usgsErrs++ < 3) console.warn('depth tile ' + k + ': ' + e.message + ', using NOAA'); return noaa(z, x, y); }) : noaa(z, x, y))
     .then(g => { if (!from && gen !== g0 && usgsOf(z, x, y)) return g;   // a NOAA copy that the list has since replaced: draw it once, don't keep it
+      // An empty raster is a valid encoding, but cannot fill the map. Let later views try again.
+      if (!g.some(v => v !== NODATA)) throw new Error('empty depth tile');
       cache.set(k, g); if (from) SRC.add(k); else SRC.delete(k); while (cache.size > MAXC) { const old = cache.keys().next().value; cache.delete(old); SRC.delete(old); } return g; })
     .finally(() => { if (pending.get(k) === p) pending.delete(k); });
   pending.set(k, p); return p;
@@ -413,5 +415,5 @@ function shade(g, pxM, zf = 10) {
   }
   return out;
 }
-window.SFCDepth = { get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, SCALE, FT, NODATA, N, PAD, M };
+window.SFCDepth = { readSfd, get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, SCALE, FT, NODATA, N, PAD, M };
 })();
