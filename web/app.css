@@ -960,3 +960,6 @@ button.beta::after { inset: -13px -8px; }
 .planpick label.plansmall { min-height: 44px; }
 .list li button { position: relative; } .list li button::after { content: ''; position: absolute; inset: -4px 0; }
 #sheetClose::after { content: ''; position: absolute; inset: -2px; }
+
+/* Keep missing depth status on the existing scale, including in compact mode. */
+#legend .bottomStatus { font-size: 11px; font-weight: 650; line-height: 1.2; margin-top: 4px; white-space: normal; }

@@ -452,6 +452,8 @@ const LAND_Z = 13;
 const landL = new LandLayer(CFG.esriKey ? CFG.satEsri + encodeURIComponent(CFG.esriKey) : CFG.satUSGS, { pane: 'sat', tileSize: 256, minZoom: LAND_Z, maxZoom: 17,
   maxNativeZoom: 16, crossOrigin: true, attribution: CFG.esriKey ? 'Powered by Esri · Imagery: Esri, Maxar, Earthstar Geographics' : 'Imagery: USGS The National Map (USDA NAIP)' });
 if (NATIVE) for (const l of [relief, chart, satL, landL]) l.on('tileunload', e => { if (e.tile._blob) { URL.revokeObjectURL(e.tile._blob); e.tile._blob = null; } });
+const awaitingDepth = new Map();
+watchDetails(relief, true);
 relief.addTo(map); chart.addTo(map);
 
 // ---------- state ----------
@@ -688,7 +690,7 @@ const DepthLayer = L.GridLayer.extend({
   createTile(c, done) {
     const t = document.createElement('canvas'); t.width = t.height = 256 * DPR;
     const wait = c.z >= 14 && usgsP ? Promise.race([usgsP, new Promise(r => setTimeout(r, 2500))]) : Promise.resolve();   // close in, the USGS list decides where the grid comes from
-    wait.then(() => DL.get(c.z, c.x, c.y)).then(g => (t.width ? drawDepthSoon(t, g, c.z, c) : Promise.resolve()).catch(e => console.error(e)).then(() => { done(null, t); if (reliefOn() && S.rfit) fitSoon(); }), () => done(null, t));   // width 0: the map dropped this tile while its depths were loading
+    wait.then(() => DL.get(c.z, c.x, c.y)).then(g => (t.width ? drawDepthSoon(t, g, c.z, c) : Promise.resolve()).then(() => { t.hasDepthData = true; }).catch(e => console.error(e)).then(() => { done(null, t); if (reliefOn() && S.rfit) fitSoon(); }), () => done(null, t));   // width 0: the map dropped this tile while its depths were loading
     return t;
   },
 });
@@ -703,6 +705,191 @@ const rockPx = new Map();   // zoom-14 rock tiles read for the tap readout: "z/x
 // starts, and the first depth tiles wait for it (up to 2.5 s), so they come from the right place the first time; if it comes
 // later, the tiles that should come from it are drawn again. (Before v0.9.8 the list waited for today's data, and on a phone
 // connection the zoomed-in tiles often stayed NOAA's.)
+// Overview colors only, behind every real tile. Never used for soundings, navigation, hazards or structure.
+const overviewPane = map.createPane('depthOverview');
+overviewPane.style.zIndex = '190';
+overviewPane.style.pointerEvents = 'none';
+let overview = null, overviewSource = null, overviewColors = null;
+function makeOverview(bounds) {
+  const values = unpack(D.depth), { nx, ny, lat0, res } = G;
+  if (values.length !== nx * ny) return null;
+  // Below sea level can also mean inland basins. Require a water path to the Pacific on this grid.
+  const ocean = new Uint8Array(values.length), queue = new Int32Array(values.length);
+  let tail = 0;
+  const add = i => { if (values[i] > 0 && !ocean[i]) { ocean[i] = 1; queue[tail++] = i; } };
+  for (let y = 0; y < ny; y++) add(y * nx);
+  for (let k = 0; k < tail; k++) {
+    const i = queue[k];
+    if (i % nx) add(i - 1);
+    if (i % nx < nx - 1) add(i + 1);
+    if (i >= nx) add(i - nx);
+    if (i + nx < values.length) add(i + nx);
+  }
+  if (!tail) return null;
+  const nw = map.project(bounds.getNorthWest(), 10), se = map.project(bounds.getSouthEast(), 10);
+  const t = document.createElement('canvas');
+  t.width = nx; t.height = Math.round((se.y - nw.y) * nx / (se.x - nw.x));
+  const ctx = t.getContext('2d'), img = ctx.createImageData(t.width, t.height), px = img.data;
+  // South row first, meters. Reproject the rows for Leaflet. Leave land and missing cells transparent.
+  for (let y = 0; y < t.height; y++) {
+    const lat = map.unproject([nw.x, nw.y + (y + .5) * (se.y - nw.y) / t.height], 10).lat;
+    const row = Math.round((lat - lat0) / res);
+    if (row < 0 || row >= ny) continue;
+    for (let x = 0; x < nx; x++) {
+      const meters = values[row * nx + x];
+      if (!ocean[row * nx + x]) continue;
+      const k = Math.min(6000, Math.round(meters * 3.28084)) * 3, j = (y * nx + x) * 4;
+      px[j] = FLUT[k]; px[j + 1] = FLUT[k + 1]; px[j + 2] = FLUT[k + 2]; px[j + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath();
+  for (const ring of [D.land, ...D.rings]) {
+    ring.forEach(([lon, lat], i) => {
+      const p = map.project([lat, lon], 10), x = (p.x - nw.x) * nx / (se.x - nw.x), y = (p.y - nw.y) * t.height / (se.y - nw.y);
+      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    });
+    ctx.closePath();
+  }
+  ctx.fill('evenodd');
+  return L.imageOverlay(t.toDataURL('image/png'), bounds, { pane: 'depthOverview', className: 'coarseDepth', interactive: false });
+}
+function overviewSync(gap) {
+  const was = !!overview && map.hasLayer(overview);
+  let bounds;
+  if (gap && reliefOn() && map.getZoom() <= 13 && D && G && D.depth && D.land && D.rings && G.res === .01 && G.lon0 === -120.6 && G.lat0 === 30.3 && G.nx === 481 && G.ny === 421) {
+    const { lat0, lon0, nx, ny, res } = G;
+    bounds = L.latLngBounds([lat0 - res / 2, lon0 - res / 2], [lat0 + (ny - .5) * res, lon0 + (nx - .5) * res]);
+  }
+  const need = !!bounds && bounds.intersects(map.getBounds());
+  if (was && (!need || overviewSource !== D || overviewColors !== FLUT)) map.removeLayer(overview);
+  if (need && (!overview || overviewSource !== D || overviewColors !== FLUT)) {
+    overview = null;
+    try { overview = makeOverview(bounds); } catch (_) { /* retain the Chart shortcut */ }
+    overviewSource = D; overviewColors = FLUT;
+  }
+  if (need && overview && !map.hasLayer(overview)) overview.addTo(map);
+
+}
+
+// The preview is visual only. It never enters DL's sample, contour or waypoint caches.
+// Under the original image pane (200), so late tiles replace the preview on their own.
+// Taper the preview only at its coverage limit. Include the one-cell halo from adjoining tiles.
+// Distance is in preview pixels. Land stays distinct from a missing survey, as in the source.
+function softenCoast(px, g) {
+  const stride = DL.M, distance = new Uint8Array(g.length), span = 16;
+  for (let i = 0; i < g.length; i++) {
+    if (g[i] === DL.NODATA) continue;
+    const left = i % stride ? distance[i-1] : span, above = i >= stride ? distance[i-stride] : span;
+    distance[i] = Math.min(span, left+1, above+1);
+  }
+  for (let i = g.length-1; i >= 0; i--) {
+    const right = (i+1) % stride ? distance[i+1] : span, below = i+stride < g.length ? distance[i+stride] : span;
+    distance[i] = Math.min(distance[i], right+1, below+1);
+  }
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+    const a = distance[(y+1)*stride+x+1] / span;
+    if (a === 1) continue;
+    px[(y*256+x)*4+3] *= a*a*(3-2*a);
+  }
+}
+const coastPane = map.createPane('coastPreview');
+coastPane.style.zIndex = '195';
+coastPane.style.pointerEvents = 'none';
+const coastKeys = new Set(["678/1634","678/1635","678/1636","678/1637","679/1634","679/1635","679/1636","679/1637","680/1634","680/1635","680/1636","680/1637","680/1638","681/1634","681/1635","681/1636","681/1637","681/1638","681/1639","682/1634","682/1635","682/1636","682/1637","682/1638","682/1639","682/1640","682/1641","683/1634","683/1635","683/1636","683/1637","683/1638","683/1639","683/1640","683/1641","684/1634","684/1635","684/1636","684/1637","684/1639","684/1643","684/1644","684/1645","684/1646","685/1634","685/1635","685/1636","685/1637","685/1643","685/1644","685/1645","685/1646","686/1634","686/1635","686/1636","686/1637","686/1643","686/1644","686/1645","686/1646","687/1635","687/1636","687/1644","687/1645","687/1646","687/1647","688/1635","688/1636","688/1644","688/1645","688/1646","688/1647","688/1650","688/1651","689/1634","689/1635","689/1636","689/1645","689/1646","689/1647","689/1650","689/1651","690/1634","690/1635","690/1636","690/1646","690/1647","690/1655","690/1656","691/1634","691/1635","691/1646","691/1653","691/1654","691/1655","691/1656","692/1634","692/1635","692/1639","692/1640","692/1642","692/1643","692/1653","692/1654","692/1656","693/1634","693/1635","693/1636","693/1642","693/1643","693/1644","693/1645","693/1653","693/1654","693/1655","693/1656","694/1635","694/1636","694/1643","695/1635","695/1636","696/1635","696/1636","697/1635","697/1636","697/1649","698/1635","698/1636","698/1637","698/1638","698/1643","698/1644","698/1648","698/1649","698/1650","698/1651","699/1635","699/1636","699/1637","699/1638","699/1639","699/1643","699/1644","699/1645","699/1649","699/1650","699/1651","699/1652","700/1636","700/1637","700/1638","700/1639","700/1640","700/1643","700/1644","700/1645","700/1650","700/1651","700/1652","700/1653","701/1639","701/1640","701/1644","701/1645","701/1646","701/1651","701/1652","701/1653","702/1639","702/1640","702/1641","702/1642","702/1645","702/1646","703/1639","703/1640","703/1641","703/1642","704/1639","704/1640","704/1641","704/1642","705/1640","705/1641","705/1642","705/1644","705/1654","706/1641","706/1642","707/1641","707/1642","707/1643","708/1642","708/1643","708/1644","709/1643","709/1644","709/1645","710/1644","710/1645","710/1646","711/1645","711/1646","711/1647","712/1646","712/1647","712/1648","712/1649","712/1651","712/1652","712/1653","712/1654","712/1655","713/1647","713/1648","713/1649","713/1650","713/1651","713/1652","713/1653","713/1654","713/1655","713/1656","714/1652","714/1653","714/1654","714/1655","714/1656","715/1653","715/1654","715/1655","715/1656"]);
+const CoastPreview = L.GridLayer.extend({
+  createTile(c, done) {
+    const tile = document.createElement('canvas');
+    tile.className = 'coastDepth'; tile.width = tile.height = 256;
+    const finish = () => done(null, tile);
+    const key = c.x + '/' + c.y;
+    if (c.z !== 12 || !coastKeys.has(key) || typeof DecompressionStream === 'undefined' || !DL.readSfd) {
+      queueMicrotask(finish);
+      return tile;
+    }
+    const signal = new AbortController();
+    tile.previewAbort = signal;
+    const timer = setTimeout(() => signal.abort(), 12000);
+    fetch(new URL('tiles/usgs/preview1/12/' + key + '.bin', document.baseURI), { signal: signal.signal })
+      .then(r => { if (!r.ok) throw Error('Preview unavailable'); return r.arrayBuffer(); })
+      .then(DL.readSfd)
+      .then(g => {
+        if (!tile.width || !reliefOn() || signal.signal.aborted) return;
+        const opt = depthJob(256, g, 12, false, c);
+        if (!opt) return;
+        // Keep the actual measurements, depth bands and fishing layers separate.
+        const pixels = SFCRelief.paint({ ...opt, band:false, shallow:false, steep:false, hard:false, lut:FLUT });
+        if (pixels && overview && map.hasLayer(overview)) softenCoast(pixels, g);
+        if (pixels) tile.getContext('2d').putImageData(new ImageData(pixels, 256, 256), 0, 0);
+      })
+      .catch(() => {}) // leave transparent so the regional overview stays visible
+      .finally(() => { clearTimeout(timer); if (tile.width) finish(); });
+    return tile;
+  },
+});
+const coastPreview = new CoastPreview({ pane:'coastPreview', minZoom:12, maxZoom:13, maxNativeZoom:12,
+  tileSize:256, keepBuffer:0, updateWhenIdle:true, attribution:'Preview: USGS CoNED and NOAA NCEI' });
+coastPreview.on('tileunload', e => {
+  const t = e.tile; if (t.previewAbort) t.previewAbort.abort(); t.width = t.height = 0;
+});
+let previewColors = null, detailStatus = '', detailFrame = 0;
+function detailCheck() {
+  if (detailFrame) return;
+  detailFrame = requestAnimationFrame(() => {
+    detailFrame = 0;
+    const z = map.getZoom(), want = reliefOn() && map.hasLayer(z < 9 ? relief : depthL);
+    let waiting = false, failed = false;
+    if (want) {
+      const size = map.getSize(), box = map.getContainer().getBoundingClientRect();
+      for (const [tile, entry] of awaitingDepth) {
+        if (!tile.isConnected || !entry.show || entry.zoom !== Math.min(16, Math.round(z))) continue;
+        const rect = tile.getBoundingClientRect();
+        if (rect.right <= box.left || rect.left >= box.left + size.x || rect.bottom <= box.top || rect.top >= box.top + size.y) continue;
+        if (entry.failed) failed = true; else waiting = true;
+      }
+    }
+    const gap = waiting || failed;
+    overviewSync(gap && z <= 13);
+    const show = gap && z >= 12 && z <= 13;
+    if (!show && map.hasLayer(coastPreview)) map.removeLayer(coastPreview);
+    if (show) {
+      if (!map.hasLayer(coastPreview)) coastPreview.addTo(map);
+      else if (previewColors !== FLUT) coastPreview.redraw();
+      previewColors = FLUT;
+    }
+    const backup = overview && map.hasLayer(overview);
+    const msg = !gap ? '' : backup ? (waiting ? 'Approx. depths · loading' : 'Backup · approx. depths') :
+      waiting ? 'Loading detail…' : 'Detail unavailable · try Chart';
+    if (detailStatus !== msg) { detailStatus = msg; legend(); }
+  });
+}
+function clearDetail(t) {
+  const e = awaitingDepth.get(t);
+  if (e) { clearTimeout(e.timer); awaitingDepth.delete(t); detailCheck(); }
+}
+// At zooms 6–8 only the relief imagery loads. From 9 on, the depth grid paints the water.
+function watchDetails(layer, wide) {
+  layer.on('tileloadstart', e => {
+    if (wide && e.coords.z >= 9) return;
+    const t = e.tile, entry = { layer, zoom:e.coords.z, show:false, failed:false };
+    entry.timer = setTimeout(() => { entry.show = true; detailCheck(); }, 750);
+    awaitingDepth.set(t, entry);
+  });
+  layer.on('tileload tileerror', e => {
+    const t = e.tile, entry = awaitingDepth.get(t);
+    if (!entry) return;
+    if (e.type === 'tileload' && (wide || t.hasDepthData)) clearDetail(t);
+    else { clearTimeout(entry.timer); entry.show = entry.failed = true; detailCheck(); }
+  });
+  layer.on('tileunload', e => clearDetail(e.tile));
+  layer.on('remove', () => {
+    for (const [t, entry] of awaitingDepth) if (entry.layer === layer) clearDetail(t);
+    detailCheck();
+  });
+}
+watchDetails(depthL, false);
+map.on('moveend zoomend', detailCheck);
+
 let usgsP = null;
 function loadUsgs() {
   if (usgsP) return usgsP;
@@ -1196,7 +1383,7 @@ function legend() {
       for (const v of NICE) if (v > RFIT.lo && v < RFIT.hi && fp(v) - ticks[ticks.length - 1][1] >= 11 && 100 - fp(v) >= 11) ticks.push([v, fp(v)]);
       ticks.push([RFIT.hi, 100]); ticks = ticks.map(([v, q]) => [v, q.toFixed(1)]); }
     else ticks = RELIEF_TICKS.slice(1).map(v => [v, pos(v)]);
-    parts.push(`<div class="sc"><div class="lt">Depth, feet${RFIT ? ' · fit to view' : ''}</div><div class="bar" style="background:linear-gradient(90deg, ${RELIEF_RAMP.map(r => `rgb(${r[1]},${r[2]},${r[3]}) ${bp(r[0])}%`).join(',')})"></div>${[0, 1].map(r => `<div class="ticks t2">${ticks.map(([v, q], i) => i % 2 === r ? `<span class="${+q <= 0 ? 'st' : +q >= 99 ? 'en' : ''}" style="left:${q}%">${v.toLocaleString('en-US')}</span>` : '').join('')}</div>`).join('')}${map.getZoom() < 9 ? '<div class="fine">Zoom in for the depth colors.</div>' : ''}${S.dShallow ? `<div class="fine"><b class="shh"></b>red hash: under ${S.dShallowFt} ft</div>` : ''}</div>`); }
+    parts.push(`<div class="sc"><div class="lt">Depth, feet${RFIT ? (detailStatus ? ' · adjusted scale' : ' · fit to view') : ''}</div><div class="bar" style="background:linear-gradient(90deg, ${RELIEF_RAMP.map(r => `rgb(${r[1]},${r[2]},${r[3]}) ${bp(r[0])}%`).join(',')})"></div>${[0, 1].map(r => `<div class="ticks t2">${ticks.map(([v, q], i) => i % 2 === r ? `<span class="${+q <= 0 ? 'st' : +q >= 99 ? 'en' : ''}" style="left:${q}%">${v.toLocaleString('en-US')}</span>` : '').join('')}</div>`).join('')}${map.getZoom() < 9 ? '<div class="fine">Zoom in for detail.</div>' : ''}${S.dShallow ? `<div class="fine"><b class="shh"></b>red hash: under ${S.dShallowFt} ft</div>` : ''}</div>`); }
   const wx = S.mode === 'wind';   // Wind view hides the fishing layers, so their lines leave the key too
   if (S.dBand && !wx) parts.push(`<div class="lg"><i style="background:${S.mode === 'temps' ? '#c8ff00' : 'rgba(196,255,24,.75)'}"></i>${lo}–${hi} ft${S.mode === 'temps' ? ' (edges)' : ''}</div>`);
   if (S.dShallow && S.mode !== 'temps' && !wx && !reliefOn()) parts.push(`<div class="lg"><i style="background:rgba(255,64,40,.75)"></i>under ${S.dShallowFt} ft</div>`);
@@ -1218,6 +1405,10 @@ function legend() {
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
   if (curShown() !== 'off' && fcAhead()) parts.push(`<div class="lg cur">Current <b>forecast</b> for ${esc(fcDay(Date.now() + fcAhead() * 36e5))} (<b class="hollow">△</b> not measured): <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn</div>`);
   else if (curShown() !== 'off') parts.push(`<div class="lg cur">Current ${curDepthOn() ? `at ${curDepthOn()} ft ` : ''}${curShown() === 'now' ? 'now' : '24 h avg'}${curDepthOn() ? ' <span class="nw">(<b class="hollow">△</b> model)</span>' : ''}: <b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn${(curModel() || (BC && map.getBounds().getSouth() < 31)) && !curDepthOn() ? ' · <b class="hollow">△</b> model, out past the radar' : ''}</div>`);
+  if (reliefOn() && detailStatus && parts.length) {
+    parts[0] = parts[0].replace(/<\/div>$/, '<div class="bottomStatus" role="status">' + esc(detailStatus) + '</div></div>');
+  }
+  detailCheck();
   const sc = parts.length && parts[0].startsWith('<div class="sc">');   // folded, a color scale stays: the colors need their numbers
   el.innerHTML = parts.join('') + (parts.length && !(S.legMini && sc) ? `<div class="legtog" aria-hidden="true">${S.legMini ? '▸ tap for the key' : '▾ tap to fold'}</div>` : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini); el.classList.toggle('hassc', !!sc);
