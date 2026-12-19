@@ -632,7 +632,10 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v143" in sw)
+        shell = re.search(r"^const SHELL\s*=\s*'sfc-shell-v(\d+)'\s*[,;]", sw, re.M)
+        files = re.search(r"^const FILES\s*=\s*\[(.*?)\]", sw, re.M | re.S)
+        check("boot_js_works_offline_and_the_shell_is_new",
+              bool(shell and int(shell[1]) >= 159 and files and "'boot.js'" in files[1]))
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []
