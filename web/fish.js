@@ -10,7 +10,7 @@
     'White seabass': 'white-seabass', 'Halibut': 'halibut', 'Sheephead': 'sheephead', 'Rockfish': 'rockfish', 'Vermilion rockfish': 'vermilion-rockfish',
     'Bocaccio': 'bocaccio', 'Lingcod': 'lingcod', 'Sculpin': 'sculpin', 'Whitefish': 'ocean-whitefish', 'Triggerfish': 'triggerfish', 'Bonito': 'bonito',
     'Barracuda': 'barracuda', 'Black sea bass': 'black-sea-bass', 'Bonefish': 'bonefish', 'Striped bass': 'striped-bass', 'Bluefin tuna': 'bluefin-tuna',
-    'Yellowfin tuna': 'yellowfin-tuna', 'Skipjack': 'skipjack', 'Albacore': 'albacore', 'Dorado': 'dorado', 'Striped marlin': 'striped-marlin', 'Swordfish': 'swordfish',
+    'Yellowfin tuna': 'yellowfin-tuna', 'Skipjack': 'skipjack', 'Albacore': 'albacore', 'Dorado': 'dorado', 'Striped marlin': 'striped-marlin', 'Blue marlin': 'blue-marlin', 'Swordfish': 'swordfish',
     'Opah': 'opah', 'Wahoo': 'wahoo', 'Chinook salmon': 'chinook-salmon', 'Coho salmon': 'coho-salmon', 'Lobster': 'spiny-lobster', 'Crab': 'crab',
     // bait and sharks
     'Sardine': 'sardine', 'Mackerel': 'mackerel', 'Squid': 'squid', 'Thresher shark': 'thresher-shark', 'Leopard shark': 'leopard-shark', 'Mako shark': 'mako-shark',
