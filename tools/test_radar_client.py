@@ -38,7 +38,107 @@ TILES = """() => {
 }"""
 
 
-def scenario(browser, web, aging, zoom, source):
+def check_private_rows(page):
+    page.locator('[data-pt=spots]').click()
+    user = page.locator('#sdSpotFilter [data-source=user]')
+    user.click()
+    row = page.locator('#spotList [data-user-show]').element_handle()
+    row.focus()
+    # Reject a pending log read while the list is open, then finish an older
+    # successful read. Neither response may leave the private row visible.
+    page.evaluate('''() => {
+        const fetchLog = sfcT.DB.all;
+        const start = () => {
+            let finish;
+            sfcT.DB.all = () => new Promise((resolve, reject) => {
+                finish = ok => ok ? resolve([]) : reject(new Error('storage unavailable'));
+            });
+            const pending = sfcT.loadCatches();
+            sfcT.DB.all = fetchLog;
+            return async ok => { finish(ok); await pending; };
+        };
+        window.older = start();
+        window.latest = start();
+    }''')
+    assert row.evaluate('el => el.isConnected && document.activeElement === el')
+    page.evaluate('() => window.latest(false)')
+    assert not row.evaluate('el => el.isConnected')
+    assert user.evaluate('el => document.activeElement === el')
+    page.evaluate('() => window.older(true)')
+    assert page.locator('#spotList').text_content() == ''
+    assert 'unavailable' in page.locator('#spotsNote').text_content()
+    page.evaluate('() => sfcT.loadCatches()')
+    assert page.locator('#spotList [data-user-show]').count() == 1
+    assert user.evaluate('el => document.activeElement === el')
+
+    # Hide while unavailable. Recovery must respect Hide until the user opts back in.
+    page.evaluate('() => sfcT.v036.failLog(true)')
+    assert page.locator('#spotList').text_content() == ''
+    page.evaluate("() => document.querySelector('#hideBtn').click()")
+    page.evaluate('() => sfcT.loadCatches()')
+    assert user.is_disabled() and not page.locator('#spotList [data-user-show]').count()
+    assert 'Private fixture' not in page.locator('#spotList').text_content()
+    page.evaluate("() => document.querySelector('#hideBtn').click()")
+    assert user.is_enabled() and page.locator('#spotList [data-spot]').count()
+    assert page.evaluate('sfcT.marks[0].name') == 'Private fixture'
+    print('PASS delayed storage failure, out-of-order success, recovery, focus and Hide')
+
+
+def check_spot_row(page, grids, chart):
+    # At Avalon Bank these fixture vectors round to 0.3 kn (6 km) and 0.4 kn (2 km).
+    # The held fine hour is newer. It wins once the unheld coarse hour expires.
+    page.locator('[data-pt=spots]').click()
+    button = page.locator('#spotList [data-spot=avalonb]').element_handle()
+    button.focus()
+
+    def check(speed, reused=False):
+        text = button.evaluate("el => el.closest('li')?.textContent")
+        assert text and f'{speed} kn' in text, text
+        assert ('reused' in text) == reused and 'old reading' not in text, text
+        assert button.evaluate('el => el.isConnected && document.activeElement === el')
+
+    check('0.3')
+    page.clock.fast_forward(90_000)
+    check('0.4', reused=True)
+    # The 209 has no direct fine reading. Do not substitute a neighboring cell.
+    edge = page.locator('#spotList li').filter(has=page.locator('[data-spot=r209]')).text_content()
+    assert '0.3 kn' in edge and 'old reading' in edge, edge
+
+    # A different chart arrives before the observations. The old reading stays
+    # labelled until they arrive, then updates without waiting for the forecast.
+    chart['built'] = '2026-12-11T20:00Z'
+    grids['6 km'].update(nowStart='2026-12-11T18:00Z', nowEnd='2026-12-11T20:00Z',
+                         dayStart='2026-12-10T20:00Z', dayEnd='2026-12-11T20:00Z')
+    page.evaluate('''() => {
+        const fetch = window.fetch;
+        window.fetch = (url, ...args) => {
+            if (url === 'data/currents.json') return new Promise(done => {
+                window.sendGrid = () => done(fetch(url, ...args));
+            });
+            if (url !== 'data/curfc.json' || !window.sendGrid) return fetch(url, ...args);
+            window.fetch = fetch;
+            return new Promise(done => {
+                window.finishForecast = () => done(new Response(null, {status:404}));
+            });
+        };
+        window.refreshDone = document.querySelector('[data-refresh]').onclick();
+    }''')
+    page.wait_for_function('() => !!window.sendGrid')
+    assert page.evaluate('sfcT.D.built') == chart['built']
+    check('0.4', reused=True)
+    page.evaluate('() => window.sendGrid()')
+    page.wait_for_function('() => !!window.finishForecast')
+    check('0.3')
+    page.evaluate('() => { window.finishForecast(); return window.refreshDone; }')
+    check('0.3')
+    button.click()
+    card = page.locator('#rdCur').text_content().split(' · 24-h avg', 1)[0]
+    assert '6 km' in card and '0.3 kn' in card and 'old reading' not in card, card
+    print('PASS spot list, expiry, held labels, focus and delayed refresh match Show')
+
+
+def scenario(browser, web, aging, zoom, source, *, spots=False, privacy=False):
+    chart = json.loads((web / 'data/app.json').read_bytes()) if spots else None
     feed = json.loads((web / 'data/currents.json').read_bytes())
     grids = {g['name']: g for g in feed['grids']}
     feed['grids'] = [grids['2 km']]
@@ -60,6 +160,8 @@ def scenario(browser, web, aging, zoom, source):
         name = urlsplit(url).path.lstrip('/')
         if not url.startswith(ORIGIN) or '..' in name:
             return route.abort()
+        if spots and name == 'data/app.json':
+            return route.fulfill(json=chart)
         if name == 'data/currents.json':
             return route.fulfill(json=feed)
         if name in ('data/baja.json', 'data/curfc.json') or not (web / name).is_file():
@@ -78,6 +180,19 @@ def scenario(browser, web, aging, zoom, source):
         page = context.new_page()
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.clock.install(time=START)
+        if privacy:
+            page.add_init_script('''localStorage.setItem('sfc.marks', JSON.stringify([
+                {name:'Private fixture', lat:33.54, lon:-118.43, type:'pin', plan:false}
+            ]));''')
+        if privacy or spots:
+            page.goto(ORIGIN + 'index.html#plan', wait_until='domcontentloaded')
+            page.wait_for_function("() => document.body.dataset.ready === '1' && window.sfcT?.C?.G?.length === 2")
+            if privacy:
+                check_private_rows(page)
+            else:
+                check_spot_row(page, grids, chart)
+            assert not errors, errors
+            return
         page.goto(ORIGIN + 'index.html#map', wait_until='domcontentloaded')
         page.wait_for_function("""() => document.body.dataset.ready === '1' &&
             window.sfcT?.map?.hasLayer(sfcT.curL) && !document.querySelector('#curBox').hidden""")
@@ -222,3 +337,5 @@ if __name__ == '__main__':
             scenario(chromium, root, None, 10, None)
             scenario(chromium, root, '6 km', 10, '2 km')
             scenario(chromium, root, '2 km', 12, '6 km')
+            scenario(chromium, root, '6 km', 10, '2 km', spots=True)
+            scenario(chromium, root, '6 km', 10, '2 km', privacy=True)

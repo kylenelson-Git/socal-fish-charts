@@ -75,7 +75,7 @@ WEEK = {"v": 1, "built": "2026-12-11T19:42:09+00:00", "source": "Fish Reports Ne
 # ======================================================================================================================
 # 2. Kyle's groups (11:18 PM Dec 13), in his order
 GROUPS = [("Pelagic", ["Yellowtail", "Bluefin tuna", "Yellowfin tuna", "Skipjack", "Albacore", "Dorado", "Wahoo", "Bonito", "Barracuda", "White seabass",
-                       "Chinook salmon", "Coho salmon", "Striped marlin", "Swordfish", "Opah", "Thresher shark", "Mako shark"]),
+                       "Chinook salmon", "Coho salmon", "Striped marlin", "Blue marlin", "Swordfish", "Opah", "Thresher shark", "Mako shark"]),
           ("Inshore", ["Calico bass", "Sand bass", "Spotted bay bass", "Halibut", "Sheephead", "Black sea bass", "Triggerfish", "Striped bass", "Bonefish", "Leopard shark", "Lobster"]),
           ("Deepwater", ["Rockfish", "Vermilion rockfish", "Bocaccio", "Lingcod", "Sculpin", "Whitefish"]),
           ("Bait", ["Sardine", "Mackerel", "Squid"])]
