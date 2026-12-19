@@ -63,6 +63,9 @@ html[data-sd] .hchamf:focus-visible, html[data-sd] .htile:focus-visible { outlin
   font-family: var(--hhead); font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap;
   --c: 7px; clip-path: polygon(var(--c) 0, 100% 0, 100% calc(100% - var(--c)), calc(100% - var(--c)) 100%, 0 100%, 0 var(--c)); }
 .hchip[hidden] { display: none; }
+#warnChip.outdated { height: 44px; line-height: 1.15; letter-spacing: .02em; }
+#warnChip.outdated small { display: block; font: 600 12px/1.3 var(--hhead); letter-spacing: .02em; }
+#warnChip.outdated:not([hidden]) ~ #ageChip { top: 66px; }
 .hchip .ht { overflow: hidden; text-overflow: ellipsis; }
 .hchip.warn { left: 22px; background: var(--hred); color: var(--hred-ink); }          /* a warning or a storm: red, dark text (6:1) */
 .hchip.adv { left: 22px; background: var(--hwarn); color: var(--hwarn-ink); }    /* an advisory, or an old chart: orange, dark text */

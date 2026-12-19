@@ -137,7 +137,81 @@ def check_spot_row(page, grids, chart):
     print('PASS spot list, expiry, held labels, focus and delayed refresh match Show')
 
 
-def scenario(browser, web, aging, zoom, source, *, spots=False, privacy=False):
+def check_baja_rows(page, web):
+    """The independent model refreshes two southern rows without relabelling radar."""
+    page.locator('[data-pt=spots]').click()
+    points = {p['id']: p for p in json.loads((web / 'data/spots.json').read_bytes())['spots']}
+    names = ['todossantos', 'sanmartin']
+    buttons = [page.locator(f'#spotList [data-spot={name}]').element_handle() for name in names]
+    buttons[0].focus()
+
+    def check(model):
+        for button in buttons:
+            value = button.evaluate("el => el.closest('li').querySelector('[data-spot-current]').textContent")
+            if model:
+                assert '0.4 kn (model)' in value and 'old reading' not in value and 'reused' not in value, value
+            else:
+                assert not value, value
+        assert buttons[0].evaluate('el => el.isConnected && document.activeElement === el')
+
+    def deliver(serial, east=20, north=0, start=11):
+        # Two frames of one uniform vector. Missing components use the producer's -128 sentinel.
+        payload = dict(v=1, built=f'fixture-{serial}')
+        if start is not None:
+            packed = lambda v: 'i8:' + base64.b64encode(bytes([v % 256]) * 8).decode()
+            payload['c'] = dict(nx=2, ny=2, n=2, step=6, h0=int(START.timestamp() // 86400) * 24 + start,
+                                lat0=min(points[n]['lat'] for n in names) - .01,
+                                lon0=min(points[n]['lon'] for n in names) - .01,
+                                dlat=2, dlon=2, u=packed(east), v=packed(north))
+        page.evaluate("""async b => {
+            const fetch = window.fetch;
+            window.fetch = (url, ...args) => url === 'data/baja.json' ?
+                Promise.resolve(new Response(JSON.stringify(b))) : fetch(url, ...args);
+            try { await sfcT.loadBaja(true); } finally { window.fetch = fetch; }
+        }""", payload)
+
+    check(False)
+    deliver(1)
+    check(True)
+    # Model expiry and the coarse radar's six-hour cutoff both occur at 20:00 UTC.
+    page.clock.fast_forward(90_000)
+    check(False)
+    deliver(2, start=20)
+    check(True)
+    radar = lambda name: page.locator(f'#spotList [data-spot={name}]').evaluate(
+        "el => el.closest('li').querySelector('[data-spot-current]').textContent")
+    assert 'old reading' in radar('r209') and 'reused' in radar('avalonb')
+    deliver(3, north=-128, start=20)
+    check(False)
+    deliver(4, east=-128, start=20)
+    check(False)
+    page.evaluate('() => sfcT.lr.noCur()')
+    # With no radar timer due, end this model at 20:03 UTC.
+    deliver(5, start=11 + 3 / 60)
+    check(True)
+    assert not radar('avalonb')
+    page.clock.fast_forward(210_000)
+    check(False)
+    deliver(6, start=20)
+    check(True)
+    buttons[0].click()
+    card = page.locator('#rdCur')
+    assert 'Navy' in card.text_content() and '0.4 kn' in card.text_content()
+    deliver(7, start=None)
+    assert '0.4 kn' not in card.text_content() and not radar('todossantos')
+    # Reopen with neither source. The delayed model can add a missing line safely.
+    buttons[0].evaluate('el => el.click()')
+    assert card.count() == 0
+    deliver(8, start=20)
+    assert 'Navy' in card.text_content()
+    card.evaluate("""el => { el.innerHTML = '<span class="mut">on land</span>'; }""")
+    deliver(9, start=None)
+    assert card.text_content() == 'on land'
+    print('PASS Baja-only arrivals, missing pairs, independent expiry, held radar, focused Show and land warning')
+
+
+
+def scenario(browser, web, aging, zoom, source, *, spots=False, privacy=False, baja=False):
     chart = json.loads((web / 'data/app.json').read_bytes()) if spots else None
     feed = json.loads((web / 'data/currents.json').read_bytes())
     grids = {g['name']: g for g in feed['grids']}
@@ -184,11 +258,13 @@ def scenario(browser, web, aging, zoom, source, *, spots=False, privacy=False):
             page.add_init_script('''localStorage.setItem('sfc.marks', JSON.stringify([
                 {name:'Private fixture', lat:33.54, lon:-118.43, type:'pin', plan:false}
             ]));''')
-        if privacy or spots:
+        if privacy or spots or baja:
             page.goto(ORIGIN + 'index.html#plan', wait_until='domcontentloaded')
             page.wait_for_function("() => document.body.dataset.ready === '1' && window.sfcT?.C?.G?.length === 2")
             if privacy:
                 check_private_rows(page)
+            elif baja:
+                check_baja_rows(page, web)
             else:
                 check_spot_row(page, grids, chart)
             assert not errors, errors
@@ -339,3 +415,4 @@ if __name__ == '__main__':
             scenario(chromium, root, '2 km', 12, '6 km')
             scenario(chromium, root, '6 km', 10, '2 km', spots=True)
             scenario(chromium, root, '6 km', 10, '2 km', privacy=True)
+            scenario(chromium, root, '6 km', 10, '2 km', baja=True)

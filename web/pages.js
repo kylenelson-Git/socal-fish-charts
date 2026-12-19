@@ -412,14 +412,15 @@ window.sfcPagesStart = (A, H) => {
     const boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.port(), now = Date.now();
     // Dec 14 review (item 1): the folded card names the harbor's warning and when it ends, or says plainly there are none for this harbor.
     // Never "none" when the warnings couldn't be read (the last fetch failed, or it's over 30 minutes old), or for Mexican waters (no NWS zones).
-    const unread = A.alertsFailed || !A.alertsAt || now - A.alertsAt > 30 * 60e3, mx = !!(p && p.mx);
+    const unread = !A.alertsTried || A.alertsFailed || !A.alertsAt || A.alertsAt > now || now - A.alertsAt > 30 * 60e3, mx = !!(p && p.mx);
     const later = !hw && !hs && A.harborLater ? A.harborLater() : null;
     if (!hw && !hs && !later && !boxes && (!p || (unread && !A.alertsTried))) { setCard('warn', '', '', { hide: true }); return; }
     const S = A.fmtStamp || fmtClock, red = !!((hw && hw.rank > 2) || hs);
     const title = hw ? hw.label : hs ? A.stormTitle(hs) : later ? `${later.event} from ${S.format(later.onset)}` : 'Notices for today';
     const ends = hw ? `Until ${S.format(hw.ends)}` : later ? `Until ${S.format(later.ends)}` : '';
     const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Marine warnings couldn’t be checked' : hs ? '' : `No marine warnings for ${p ? p.n : 'your harbor'}’s waters`;
-    const rest = [ends || none, boxes ? 'Tap for the details' : ''].filter(Boolean).join('. ');
+    const lastCheck = unread && !mx && A.alertsAt ? 'Last check ' + S.format(A.alertsAt) : '';
+    const rest = [ends || none, unread && ends ? 'Update incomplete' : '', lastCheck, boxes ? 'Tap for the details' : ''].filter(Boolean).join('. ');
     setCard('warn', line('', rest), '', { red, lab: title, flag: !red && (!!hw || !!later || (unread && !mx)) });
   }
   function drawNow() {
@@ -453,8 +454,9 @@ window.sfcPagesStart = (A, H) => {
   }
   function drawTides() {
     const st = state(); if (st === 'loading' || st === 'noport') { setCard('tides', line('', WAIT[st]), ''); return; }
-    const t = H.nextTide();
-    setCard('tides', t ? line('Next', t) : line('', Array.isArray(A.tideData) ? 'No more tides in the saved predictions' : 'Tides didn’t load'), '');
+    const t = H.nextTide(), mo = typeof A.moon === 'function' ? A.moon(new Date()) : null;
+    const tide = t ? line('Next', t) : line('', Array.isArray(A.tideData) ? 'No more tides in the saved predictions' : 'Tides didn’t load');
+    setCard('tides', mo ? tide + line('Moon', mo.name + ' · ~' + Math.round(100 * mo.lit) + '% lit') : tide, '');
   }
   function drawBait() {
     const b = A.baitHead();

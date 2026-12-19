@@ -133,6 +133,7 @@ async def main():
         kn = re.search(r"(\d+) KN", C["now"]["sum"].upper())
         check("the_now_card_shows_wind_waves_water_and_agrees_with_todays_details", kn is not None and any(t.startswith(f"{kn.group(1)} kn") for t in today) and "WAVES" in C["now"]["sum"].upper() and "WATER" in C["now"]["sum"].upper()
               and "—" not in C["now"]["sum"], {"now": C["now"], "today": today})
+        check("the_folded_tides_card_shows_moon_illumination", "% lit" in C["tides"]["sum"], C["tides"])
         check("the_tides_card_gives_the_next_tide", "High 3.1 ft 2:05 PM" in C["tides"]["sum"], C["tides"])
         bait = json.loads(urllib.request.urlopen(BASE + "data/bait.json").read())
         mb = next(x for x in bait["barges"] if x["port"] == "Mission Bay")
@@ -490,6 +491,16 @@ async def main():
         check("dec14_whats_new_never_says_no_go", re.search(r"no[- ]go\b", src, re.I) is None, re.findall(r".{40}no[- ]go.{20}", src, re.I))
         priv = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web', 'privacy.html')).read()
         check("dec14_4_the_privacy_page_names_web3forms_and_what_it_carries", re.search(r"Ideas and bugs", priv) is not None and "Web3Forms" in priv, "")
+        # Incomplete data must never silently clear an active warning.
+        for label, payload in [('missing_collection', {}), ('malformed_zone', {'features': [sca(['PZZ655', None])]})]:
+            prior = {'at': MS - 300000, 'list': [{'event': 'Gale Warning', 'rank': 3, 'zones': ['PZZ745'],
+                     'onset': MS - 3600000, 'ends': MS + 3600000, 'what': 'Test winds'}]}
+            ctx, pg, errs = await page(state={'port': 3}, alerts=payload, extra=seed(alerts=prior))
+            await tap(pg, '#hbar [data-bar=plan]', 900)
+            w = await pg.evaluate(WARN)
+            check(label + '_retains_gale', 'gale warning' in w['lab'].lower() and 'Last check' in w['sum']
+                  and 'No marine warnings' not in w['sum'] and not errs, w)
+            await ctx.close()
         # (review of the fix) a refresh that fails right after a good read; an advisory starting past 12 hours; Mexican waters
         ctx, pg, errs = await page(state={"port": 3}, extra=seed(alerts={"at": MS - 5 * 60000, "list": []}), aborts=("https://api.weather.gov/alerts/active*",))
         await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)

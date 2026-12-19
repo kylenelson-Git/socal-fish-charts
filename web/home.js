@@ -543,7 +543,8 @@ window.sfcHomeStart = A => {
   function drawAlert() {
     const chip = $('#warnChip'), t = chip.querySelector('.ht'), now = Date.now();
     let hw = null, hs = null, failed = false; try { hw = harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null; } catch (e) { failed = !hw; console.error('Home: the warnings couldn’t be read', e); }
-    const unchecked = failed || (!hw && !hs && A.alertsTried && (A.alertsFailed || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
+    const unchecked = failed || (!hw && !hs && A.alertsTried && (A.alertsFailed || !A.alertsAt || A.alertsAt > now || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
+    chip.removeAttribute('title');
     chip.hidden = !(hw || hs || unchecked) || !portSet();
     if (chip.hidden) return;
     if (hw && hw.rank > 2) { chip.className = 'hchip warn'; t.textContent = hw.label; }
@@ -551,6 +552,14 @@ window.sfcHomeStart = A => {
     else if (hw) { chip.className = 'hchip adv'; t.textContent = hw.label; }
     else if (A.alertsAt && !failed) { chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`; }
     else alertFailed();
+    if (hw && !hs && (A.alertsFailed || !A.alertsAt || A.alertsAt > now || now - A.alertsAt > 30 * 60e3)) {
+      chip.classList.add('outdated');
+      t.textContent = hw.event;
+      const stamp = document.createElement('small');
+      stamp.textContent = A.alertsAt && A.alertsAt <= now ? 'Last check ' + when(A.alertsAt) : 'Update incomplete';
+      t.appendChild(stamp);
+      chip.title = hw.label + ' · ' + stamp.textContent;
+    }
   }
   // v0.31.1 (review): warnings that couldn't be checked or drawn keep the chip up, saying so (a caution, never the "no warnings" look),
   // and a tap opens Plan's Today, where the warnings are. Plain DOM only, so it still works when the drawing above broke.
@@ -655,9 +664,10 @@ window.sfcHomeStart = A => {
     const cv = $('#homePic'), W = cv.clientWidth, H = cv.clientHeight, [dx, dy] = String(cv.dataset.dot || '').split(',').map(Number), R = 6 + 1.25 + 4;
     const hitsDot = (x, y, w, h) => Number.isFinite(dx) && Number.isFinite(dy) && Math.hypot(Math.max(x, Math.min(dx, x + w)) - dx, Math.max(y, Math.min(dy, y + h)) - dy) < R;
     const placed = [], clear = (x, y, w, h) => x >= 0 && y >= 0 && x + w <= W && y + h <= H && !hitsDot(x, y, w, h) && !placed.some(b => x < b[0] + b[2] + 6 && b[0] < x + w + 6 && y < b[1] + b[3] + 4 && b[1] < y + h + 4);
+    const lower = $('#warnChip').classList.contains('outdated') ? 66 : 52;
     const PLACES = [
       ['#warnChip', (w, h) => [[22, 16], [22, 52], [22, H - 14 - h]]],
-      ['#ageChip', (w, h) => [[W - 22 - w, 16], [W - 22 - w, 52], [W - 22 - w, H - 14 - h], [22, 16], [22, 52], [22, H - 14 - h]]],
+      ['#ageChip', (w, h) => [[W - 22 - w, 16], [W - 22 - w, lower], [W - 22 - w, H - 14 - h], [22, 16], [22, lower], [22, H - 14 - h]]],
       ['#picScale', (w, h) => [[12, H - 10 - h], [W - 12 - w, H - 10 - h], [(W - w) / 2, H - 10 - h], [22, 88], [W - 22 - w, 88]]],
     ];
     for (const [sel, places] of PLACES) {
