@@ -162,14 +162,22 @@ def current(g):
     return not g.get("reused") or bool(g.get("keptNewer"))
 
 
+def scoring_hour(g, now):
+    """Only a verified UTC radar hour within the model's six-hour window can guide the model or its scores."""
+    if not current(g): return None
+    fmt = "%Y-%m-%dT%H:00Z"
+    try: end = dt.datetime.strptime(g.get("nowEnd"), fmt).replace(tzinfo=dt.timezone.utc)
+    except (TypeError, ValueError): return None
+    if end.strftime(fmt) != g["nowEnd"] or not dt.timedelta(0) <= now - end <= 6 * H: return None
+    return end
+
+
 def radar_hour(radar, now):
-    """(g6, rend, end): the 6 km grid currents.json publishes after its per-grid hour check, its newest hour, and the hour the model's
-    "now" ends at (rend when within 6 hours, else the current hour). Dec 16, 2026: read after currents.py has kept a newer live grid
-    over an older download, so the model follows the kept hour, never a regressed one (plans/radar-hour-regress.md)."""
-    g6 = next((g for g in radar if g.get("name") == "6 km" and current(g)), None)
-    rend = dt.datetime.fromisoformat(g6["nowEnd"].replace("Z", "+00:00")) if g6 else None   # the radar's newest hour
-    end = rend if rend and (now - rend).total_seconds() <= 6 * 3600 else now.replace(minute=0, second=0, microsecond=0)
-    return g6, rend, end
+    """The eligible 6 km grid, its newest hour, and the hour the surface and depth models should use."""
+    g6 = next((g for g in radar if g.get("name") == "6 km"), None)
+    rend = scoring_hour(g6, now) if g6 else None
+    if rend is not None: return g6, rend, rend
+    return None, None, now.replace(minute=0, second=0, microsecond=0)
 
 
 def now_hours(g6, rend, end):
@@ -187,8 +195,10 @@ def main():
     try:
         run, run_t = latest_run(now)
         g6, rend, end = radar_hour(radar, now)
-        nh = now_hours(g6, rend, rend)   # (the radar's own window, for the check)
-        now_files = [fname(run, run_t, end - k * H) for k in range(now_hours(g6, rend, end))]
+        nh = now_hours(g6, rend, end)
+        # When the radar qualifies, the displayed hours also supply the scoring window.
+        sf = [fname(run, run_t, rend - k * H) for k in range(nh)] if rend else []
+        now_files = sf or [fname(run, run_t, end - k * H) for k in range(nh)]
         day_files = [fname(run, run_t, end - k * 3 * H) for k in range(9)]
         if any(f is None for f in now_files) or sum(f is not None for f in day_files) < 6: raise RuntimeError(f"run {run} doesn't cover {end:%Y-%m-%d %H}Z")
         day_files = [f for f in day_files if f]
@@ -196,15 +206,12 @@ def main():
         grid = {v: blocks(get(dd + f"{v}%5B{E0}:{ST}:{E1}%5D%5B{X0}:{ST}:{X1}%5D"))[v] for v in ("lat_rho", "lon_rho", "mask_rho", "angle")}
         nu, nv = regrid(*mean_uv(run, now_files, grid), grid)
         du, dv = regrid(*mean_uv(run, day_files, grid), grid)
-        # the check against the radar uses the model at the radar's own hours, even when the map shows a later hour
-        su = sv = None   # no fresh radar hour, or the model doesn't have it: "now" isn't scored (a reused grid's "now" is stale)
-        if rend and rend == end: su, sv = nu, nv
-        elif rend:
-            sf = [fname(run, run_t, rend - k * H) for k in range(nh)]
-            if all(sf): su, sv = regrid(*mean_uv(run, sf, grid), grid)
+        su, sv = (nu, nv) if sf else (None, None)
     except Exception as e:  # noqa: BLE001
         print(f"model currents: WCOFS unavailable ({e}); radar only this run"); return
-    q = qc(radar, rend, su, sv, du, dv)
+    # Filter both scores, preserving every original observation for the publish gate.
+    eligible = [g for g in radar if scoring_hour(g, now) is not None]
+    q = qc(eligible, rend, su, sv, du, dv)
     agN, nN, agD, nD, inN, inCount, agDN, day_now = q["modelNow"], q["nNow"], q["agreeDay"], q["nDay"], q["agreeAll"], q["nAll"], q["dayVsNow"], q["dayNow"]
     if day_now: nu, nv = du, dv
     if su is None: print("model currents: no fresh radar hour to check 'now' against (radar kept from the last run, or the model lacks its hour); agreeNow left blank")

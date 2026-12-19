@@ -12,6 +12,7 @@ THREDDS server. CoastWatch sometimes blocks GitHub's machines (HTTP 403) or stal
 NDBC's copy, so each run asks every source for its newest hour and downloads from the freshest one that answers. A source
 that refuses or times out once is skipped for the rest of the run instead of being retried. If a grid can't be had from
 any source, that grid alone is kept from the copy on the live site (marked "reused"), so the app keeps its last good currents.
+If a grid is missing from both places, the other grid can still go through the normal publish checks on its own.
 A grid downloaded fine but older than the live one (a source behind the one used last run) isn't published either: the live
 grid stays, with its own times, marked "reused", "keptNewer" and "freshEnd" (keep_newer; plans/radar-hour-regress.md).
 """
@@ -244,10 +245,13 @@ def main():
             if local: raise
             live = live if live is not None else live_copy()
             old = next((g for g in live.get("grids", []) if g.get("name") == name), None)
-            if not old: raise SystemExit(f"currents: {e}; no live {name} grid to keep either")
+            if not old:   # the last build may have dropped an expired grid
+                print(f"::warning::currents: {e}; no live {name} grid to keep either. Omitting {name} this run")
+                continue
             old = {k: v for k, v in old.items() if k not in ("keptNewer", "freshEnd")}   # (a plain reuse, even of a grid kept newer last run)
             old["reused"] = True; grids.append(old)
             print(f"currents: {e}; kept the live {name} grid (newest hour {old.get('nowEnd')})")
+    if not grids: raise SystemExit("currents: neither radar grid available from the sources or the live site")
     src = " and ".join(sorted({LABEL.get(h, h) for h in used})) or "the last good copy"
     out = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "uphill": 330, "coast": coastdir.published(),   # ("uphill": the old single bearing, kept one release for apps cached before v0.36)
            "source": f"NOAA/Scripps HF radar (IOOS HFRNet) via {src}", "grids": grids}

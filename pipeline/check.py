@@ -78,17 +78,147 @@ def check_app(d, live=False):
     return bad
 
 
+def plain_reuse(grid):
+    # keptNewer means the producer verified this hour against fresh rows.
+    # A gate fallback has no such evidence.
+    return {**{k: v for k, v in grid.items() if k not in ("keptNewer", "freshEnd")}, "reused": True}
+
+
+def reuse_currents(current, previous):
+    """The whole-file safety net must not bring a possibly withdrawn hour back either."""
+    latest = {}
+    if isinstance(current, dict) and isinstance(current.get("grids"), list):
+        for g in current["grids"]:
+            try:
+                if not g.get("model") and not g.get("reused") and valid_radar(g):
+                    latest[g["name"]] = g["nowEnd"]
+            except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+                continue  # an unreadable new grid says nothing about the live copy
+    grids = [plain_reuse(g) for g in previous["grids"]
+             if g["name"] not in latest or g["nowEnd"] <= latest[g["name"]]]
+    candidate = dict(previous, grids=grids)
+    return None if check_currents(candidate) else candidate
+
+
+def recover_radar(current, previous):
+    """Isolate an age failure on just one radar feed. Preserve the original hours."""
+    if not current or current_data_errors(current):
+        return None
+    grids = current["grids"]
+    radar = [g for g in grids if not g.get("model")]
+    if len(radar) != 2 or {g["name"] for g in radar} != {"2 km", "6 km"}:
+        return None
+    late = [g for g in radar if expired(g)]
+    if len(late) != 1:
+        return None
+    stale = late[0]
+    # Try the last good grid without reviving a newer hour the producer may have
+    # withdrawn. Check the combined cell count, just like an ordinary publication.
+    try:
+        matches = [g for g in previous["grids"] if g["name"] == stale["name"]]
+        if (len(matches) == 1 and matches[0].get("model", False) is False
+                and type(matches[0].get("reused", False)) is bool
+                and hours_old(matches[0]["nowEnd"]) >= hours_old(stale["nowEnd"])):
+            candidate = dict(current, grids=[plain_reuse(matches[0]) if g is stale else g for g in grids])
+            if not check_currents(candidate):
+                return candidate
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+        pass  # no usable previous grid
+    candidate = dict(current, grids=[g for g in grids if g is not stale])
+    return None if check_currents(candidate) else candidate
+
+
+def expired(g, live=False):
+    # A producer's keptNewer decision uses a 12 h limit (currents.keep_newer).
+    # If it crosses that line before publication it may only return as a plain reuse.
+    reused = g.get("reused") and not g.get("keptNewer")
+    return hours_old(g["nowEnd"]) > (48 if live or reused else 12)
+
+
 def check_currents(d, live=False):
+    bad = current_data_errors(d)
+    for g in d.get("grids") or []:
+        if expired(g, live): bad.append(f"{g['name']} newest hour is {g['nowEnd']}")
+    return bad
+
+
+# The two public radar crops are fixed. An isolated age failure must never let
+# an invalid companion, old fallback or duplicate masquerade as a usable grid.
+RADAR_CROPS = {"2 km": (80, 68, 32.40760, -118.69979, .0179786682, .0208206177),
+               "6 km": (78, 79, 30.30394, -120.615395, .0539398193, .0624618530)}
+
+
+def grid_hour(stamp):
+    hour = dt.datetime.strptime(stamp, "%Y-%m-%dT%H:00Z").replace(tzinfo=dt.timezone.utc)
+    if hour.strftime("%Y-%m-%dT%H:00Z") != stamp:
+        raise ValueError("invalid grid timestamp")
+    return hour
+
+
+def valid_radar(g):
+    nx, ny, lat, lon, dy, dx = RADAR_CROPS[g["name"]]
+    if type(g["nx"]) is not int or type(g["ny"]) is not int or (g["nx"], g["ny"]) != (nx, ny) or g.get("depthFt", 0) != 0:
+        return False
+    for axis, n, first, step in (("lat", ny, lat, dy), ("lon", nx, lon, dx)):
+        if not abs(g[axis + "0"] - first) + (n - 1) * abs(g["d" + axis] - step) < .0005:
+            return False
+    hours = g["nowHours"]
+    if type(hours) is not int or not 1 <= hours <= 3:
+        return False
+    end = grid_hour(g["nowEnd"])
+    if end > NOW:
+        return False
+    # The oldest v1 archives omitted nowStart. Check it whenever supplied.
+    if "nowStart" in g and g["nowStart"] != (end - dt.timedelta(hours=hours - 1)).strftime("%Y-%m-%dT%H:00Z"):
+        return False
+    if g.get("keptNewer"):
+        if not g.get("reused") or grid_hour(g["freshEnd"]) >= end:
+            return False
+    elif "freshEnd" in g:
+        return False
+    # Both averages end at the newest covered hour. The daily average may
+    # include gaps, but currents.py masks it when there is too little data.
+    span = (end - grid_hour(g["dayStart"])).total_seconds() / 3600
+    if g["dayEnd"] != g["nowEnd"] or type(g["dayHours"]) is not int or not hours <= g["dayHours"] <= min(25, span + 1):
+        return False
+    if g["cellsDay"] and (g["dayHours"] < 12 or span < 18 or g["cellsDay"] < 4):
+        return False
+    for prefix, count in (("n", "cellsNow"), ("d", "cellsDay")):
+        pair = [g[prefix + k] for k in ("u", "v")]
+        if not all(isinstance(s, str) and s.startswith("i8:") for s in pair):
+            return False
+        u, v = [base64.b64decode(s[3:], validate=True) for s in pair]
+        if len(u) != nx * ny or len(v) != nx * ny or any((a == 128) != (b == 128) for a, b in zip(u, v)):
+            return False
+        if type(g[count]) is not int or g[count] != len(u) - u.count(128):
+            return False
+        if any(math.hypot(a, b) > 127 for a, b in zip(memoryview(u).cast("b"), memoryview(v).cast("b")) if a != -128):
+            return False
+    return True
+
+
+def current_data_errors(d):
     bad = []
     if not d.get("grids"): return ["no grids"]
+    seen = set()
     for g in d["grids"]:
+        if any(type(g.get(k, False)) is not bool for k in ("model", "reused", "held", "keptNewer")):
+            return ["invalid grid flags"]
+        name = g["name"]
+        if name in seen:
+            return ["duplicate grid"]
+        seen.add(name)
+        if not g.get("model"):
+            if name not in RADAR_CROPS or not valid_radar(g):
+                return ["invalid surface radar"]
+            continue  # valid_radar already checked the packed vectors
+        if name in RADAR_CROPS or g.get("keptNewer") or "freshEnd" in g or grid_hour(g["nowEnd"]) > NOW:
+            return ["invalid model grid"]
         n = g["nx"] * g["ny"]
         for k in ("nu", "nv", "du", "dv"):
             if len(raw(g[k], "i8:")) != n: bad.append(f"{g['name']} {k} has the wrong size")
         sp = [math.hypot(u if u < 128 else u - 256, v if v < 128 else v - 256) for u, v in zip(raw(g["nu"], "i8:"), raw(g["nv"], "i8:")) if u != 128 and v != 128]
         if sp and max(sp) > 127: bad.append(f"{g['name']}: impossible speed")
-        # a grid kept from the live site (its sources were down) is held to the live copy's 48-hour limit
-        if hours_old(g["nowEnd"]) > (48 if live or g.get("reused") else 12): bad.append(f"{g['name']} newest hour is {g['nowEnd']}")
     if sum(g.get("cellsNow", 0) for g in d["grids"] if not g.get("model")) < 50: bad.append("fewer than 50 radar cells")
     for g in d["grids"]:
         if g.get("depthFt"):   # model currents below the surface (model_depth.py): whole map, so no "west" line
@@ -285,7 +415,11 @@ def main():
             warn("wind.json: not built this run, and no good copy to restore (cache copy or live site): the app goes without the wind forecast this update"); continue
         if not os.path.exists(path):
             print(f"{name}: not built this run"); continue
-        try: problems = fn(json.load(open(path)))
+        current = None
+        try:
+            with open(path) as src:
+                current = json.load(src)
+            problems = fn(current)
         except Exception as e: problems = [f"unreadable ({e})"]  # noqa: BLE001
         if not problems: print(f"{name}: passed"); continue
         failed += 1; warn(f"{name} failed the publish checks: {'; '.join(problems[:5])}")
@@ -295,10 +429,31 @@ def main():
             if got: warn(f"wind.json: restored the last good copy ({got[0]}, built {got[1]})"); continue
             os.remove(path); warn("wind.json: no good copy to restore (cache copy or live site): left out of this update; the app goes without the wind forecast until a good copy arrives"); continue
         old = live_copy(name)
-        try: old_ok = old is not None and not fn(json.loads(old), live=True)
+        if name == "currents.json":
+            try: previous = json.loads(old) if old else {}
+            except (ValueError, RecursionError): previous = {}
+            try: repaired = recover_radar(current, previous)
+            except Exception as e:  # malformed new file: retain the normal whole-file safety net
+                warn(f"currents.json: cannot isolate delayed radar ({e})")
+                repaired = None
+            if repaired:
+                with open(path, "w") as out:
+                    json.dump(repaired, out, separators=(",", ":"))
+                state = ", ".join(f"{g['name']} {g['nowEnd']}" + (" (reused)" if g.get("reused") else "")
+                                  for g in repaired["grids"] if not g.get("model"))
+                warn(f"currents.json: isolated delayed radar. Publishing {state}")
+                continue
+        try:
+            old_ok = old is not None and not fn(previous if name == "currents.json" else json.loads(old), live=True)
+            if old_ok and name == "currents.json":
+                fallback = reuse_currents(current, previous)
+                old_ok = fallback is not None
+                if old_ok:
+                    old = json.dumps(fallback, separators=(",", ":")).encode()
         except Exception: old_ok = False  # noqa: BLE001
         if old_ok:
-            open(path, "wb").write(old); warn(f"{name}: kept the last good copy from the live site")
+            with open(path, "wb") as out: out.write(old)
+            warn(f"{name}: kept the last good copy from the live site")
             if name == "app.json": open("gate_kept_app", "w").write("1")   # heads.py then says the chart isn't from this run
         elif required: stop = True; warn(f"{name}: no good copy on the live site either. Nothing is published this run: the live site keeps what it has")   # v0.18.4: was "publishing the new one anyway"
         else: os.remove(path); warn(f"{name}: left out of this update; the app hides it until a good copy arrives")
