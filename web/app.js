@@ -985,11 +985,13 @@ const ftText = ft => ft == null ? '—' : ft <= 0 ? 'land or dry' : `${Math.roun
 // ---------- surface current from NOAA/Scripps HF radar (data/currents.json, rebuilt every hour) ----------
 // "now" = newest 3 hours; "day" = 25-hour average. Uphill = up the coast toward LA (about 330°T), downhill = toward Mexico.
 let C = null;
+let currentsRequest = 0;
 function setCurrents(c) {
   C = c; const all = c.grids.map(g => ({ ...g, NU: unpack(g.nu), NV: unpack(g.nv), DU: unpack(g.du), DV: unpack(g.dv) }));
   C.G = all.filter(g => !g.depthFt);                                        // the surface: radar, and the model past its reach
   homeHook('draw');
   C.D = all.filter(g => g.depthFt).sort((a, b) => a.depthFt - b.depthFt);    // NOAA's model at 50, 100 and 200 ft (pipeline/model_depth.py)
+  watchRadarAge(true);
 }
 // the depth the arrows show: 0 (the surface) unless a depth is picked and the model has it this run
 const curDepthOn = () => S.curDepth > 0 && C && C.D && C.D.some(g => g.depthFt === S.curDepth) ? S.curDepth : 0;
@@ -1007,26 +1009,72 @@ const deepNote = () => { const g = curModel(), q = (g && g.qc) || {}, a = q.nAll
 // ("reused", pipeline/currents.py) keeps its old nowEnd, so it ages like any other.
 const curGrid = c => !C || !C.G.length ? null : !c ? C.G[0] : c.baja ? null : C.G.find(g => g.name === c.g) || null;
 const curHoursTxt = (c, short) => { const g = curGrid(c), h = g && [1, 2, 3].includes(g.nowHours) ? g.nowHours : 3; return h === 1 ? 'last hour' : short ? `last ${h} h` : `last ${h} hours`; };   // the hours the radar's "now" averaged (currents.py nowHours, 1-3; an older file without it: 3)
-const curEndMs = c => { const g = curGrid(c); return g && g.nowEnd ? Date.parse(g.nowEnd.replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : NaN; };
+const curEndMs = c => { const g = curGrid(c); return g && typeof g.nowEnd === 'string' ? Date.parse(g.nowEnd.replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : NaN; };
 const curAgeH = c => { const t = curEndMs(c); return Number.isFinite(t) ? (Date.now() - t) / 36e5 : null; };
 // currents.json is rebuilt every hour and NOAA posts the radar a few hours late (2-4 h is normal): past 6 hours a reading is old
 const CUR_OLD_H = 6;
 const curAgo = c => { const h = curAgeH(c); return h != null && h >= 2 ? ` (${Math.round(h)} h ago)` : ''; };   // NOAA posts the radar a few hours late
-function gridSample(g, which, lat, lon) {   // bilinear, skipping empty cells
+function gridSample(g, which, lat, lon, paired = false) {   // bilinear, skipping empty cells
   const U = which === 'now' ? g.NU : g.DU, V = which === 'now' ? g.NV : g.DV;
+  if (paired && (U.length !== g.nx * g.ny || V.length !== U.length)) return null;
   const x = (lon - g.lon0) / g.dlon, y = (lat - g.lat0) / g.dlat;
   const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j; let su = 0, sv = 0, w = 0;
   for (const [ii, jj, ww] of [[i, j, (1 - fx) * (1 - fy)], [i + 1, j, fx * (1 - fy)], [i, j + 1, (1 - fx) * fy], [i + 1, j + 1, fx * fy]]) {
     if (ii < 0 || jj < 0 || ii >= g.nx || jj >= g.ny || ww <= 0) continue;
-    const k = jj * g.nx + ii; if (U[k] === -128) continue; su += U[k] * ww; sv += V[k] * ww; w += ww;
+    const k = jj * g.nx + ii; if (U[k] === -128 || (paired && V[k] === -128)) continue; su += U[k] * ww; sv += V[k] * ww; w += ww;
   }
   return w >= .3 ? { u: su / w / 100, v: sv / w / 100, g: g.name } : null;
 }
 // the current here: the radar, else NOAA's model out past it (both data/currents.json), else in Baja the Navy model's drift
 function curAt(lat, lon, which = 'now', reach = 2) { const c = curAtC(lat, lon, which, reach) || bcAt(lat, lon); return c ? { ...c, lat, lon } : null; }   // (v0.36: where, for the words)
-function curAtC(lat, lon, which = 'now', reach = 2) {
+// Only the map and its open readout use this order. Plans, catches and
+// forecast sampling continue to use their own lookups.
+function radarTime(stamp) {
+  if (typeof stamp !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:00Z$/.test(stamp)) return NaN;
+  const ms = Date.parse(stamp.slice(0, -1) + ':00Z');
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 16) === stamp.slice(0, 16) ? ms : NaN;
+}
+function radarHeld(g) {
+  // A verified newer hour retained after a regressed download still counts
+  // as current, as in model_currents.py. A plain reuse is a fallback.
+  return !!g.held || (!!g.reused && !(g.keptNewer && radarTime(g.freshEnd) < radarTime(g.nowEnd)));
+}
+function radarOrder(which, now = Date.now()) {
+  // A published daily window ends at nowEnd too. Never attach that hour to
+  // an inconsistent daily average from an old or damaged cached file.
+  const grids = C.G.filter(g => !g.model && (g.name === '2 km' || g.name === '6 km') &&
+    radarTime(g.nowEnd) <= now && (which !== 'day' || g.dayEnd === g.nowEnd));
+  // Prefer an unheld recent measurement. Otherwise take the newer hour.
+  // At the same hour prefer unheld, then fine, regardless of file order.
+  const recent = g => !radarHeld(g) && now - radarTime(g.nowEnd) <= CUR_OLD_H * 36e5;
+  return grids.sort((a, b) => recent(b) - recent(a) || radarTime(b.nowEnd) - radarTime(a.nowEnd) ||
+    radarHeld(a) - radarHeld(b) || (b.name === '2 km') - (a.name === '2 km'));
+}
+function radarStatus(g) {
+  const held = radarHeld(g) ? ' · reused' : g.reused ? ' · kept newer reading' : '';
+  return held + (Date.now() - radarTime(g.nowEnd) > CUR_OLD_H * 36e5 ? ' · old reading' : '');
+}
+function radarSample(g, which, lat, lon) {
+  // Never extend a measured crop to cover an adjacent grid's arrow. Allow
+  // sub-millimeter roundoff when projecting a grid edge through the map.
+  const eps = 1e-10;
+  if (lat < g.lat0 - eps || lat > g.lat0 + (g.ny - 1) * g.dlat + eps ||
+      lon < g.lon0 - eps || lon > g.lon0 + (g.nx - 1) * g.dlon + eps) return null;
+  return gridSample(g, which, lat, lon, true);
+}
+function tapCurrent(lat, lon, which) {
+  if (!C) return curAt(lat, lon, which);
+  for (const g of radarOrder(which)) {
+    const s = radarSample(g, which, lat, lon);
+    if (s) return { ...s, lat, lon };
+  }
+  const model = curAtC(lat, lon, which, 2, true) || bcAt(lat, lon);
+  return model ? { ...model, lat, lon } : null;
+}
+function curAtC(lat, lon, which = 'now', reach = 2, modelsOnly = false) {
   if (!C) return null;
   for (const g of C.G) {
+    if (modelsOnly && !g.model) continue;
     if (g.model && lon > (g.west ?? -118.3)) continue;   // the model only fills in the outer waters (see pipeline/model_currents.py)
     const U = which === 'now' ? g.NU : g.DU, V = which === 'now' ? g.NV : g.DV;
     const x = (lon - g.lon0) / g.dlon, y = (lat - g.lat0) / g.dlat;
@@ -1205,6 +1253,54 @@ function arrow(ctx, x, y, u, v, model) {   // model = hollow head and dashed sha
 // Which current arrows are on the map: 'off', 'now' or 'day'. Wind view keeps its own switch (off until asked for), so it
 // opens clean, and the button on the right flips whichever one applies.
 const curShown = () => !C && !BC ? 'off' : S.mode === 'wind' ? (S.wxCur ? (S.cur !== 'off' ? S.cur : S.curLast || 'now') : 'off') : S.cur;
+// Leaflet rounds the projected point to a CSS pixel. At a grid edge that
+// pixel can be outside coverage or sample the other grid. Omit that glyph,
+// leaving the tap coordinate and the actual measurements untouched.
+function radarPixel(g, first, which, z, lat, lon) {
+  const p = map.project([lat, lon], z);
+  const ll = map.unproject([Math.round(p.x), Math.round(p.y)], z);
+  return (first === g || !radarSample(first, which, ll.lat, ll.lng)) && radarSample(g, which, ll.lat, ll.lng);
+}
+// A lone grid may have just one visible reading. At its crop edge, move
+// only the painted center by at most half a CSS pixel per axis, so the
+// nearest pixel stays inside the same measured cell. Never move the tap.
+function radarCenter(g, which, z, lat, lon) {
+  const p = map.project([lat, lon], z);
+  if (!g) return p;
+  const east = g.lon0 + (g.nx - 1) * g.dlon, north = g.lat0 + (g.ny - 1) * g.dlat;
+  const inward = (v, low, high) => low ? Math.max(v, Math.ceil(v) - .499) : high ? Math.min(v, Math.floor(v) + .499) : v;
+  const x = inward(p.x, lon === g.lon0, lon === east), y = inward(p.y, lat === north, lat === g.lat0);
+  if (x === p.x && y === p.y) return p;
+  const ll = map.unproject([Math.round(x), Math.round(y)], z);
+  return Math.abs(ll.lat - lat) < g.dlat / 2 && Math.abs(ll.lng - lon) < g.dlon / 2 &&
+    radarSample(g, which, ll.lat, ll.lng) ? {x, y} : p;
+}
+// Choose actual centers over the entire map, in tap priority order. A
+// single reading in one corner must not hide a second grid everywhere else.
+// Reuse this small list across tiles. setCurrents replaces the grid objects.
+let radarOverviewCache;
+function radarOverview(grids, which, z) {
+  const [first, second] = grids, last = radarOverviewCache;
+  if (last && last.first === first && last.second === second && last.which === which && last.z === z) return last.points;
+  const points = [], gap = 36 * 360 / (256 * 2 ** z);
+  for (const g of grids) {
+    const U = which === 'now' ? g.NU : g.DU, V = which === 'now' ? g.NV : g.DV;
+    if (U.length !== g.nx * g.ny || V.length !== U.length) continue;
+    const step = Math.ceil(gap / g.dlon), nextRow = new Int32Array(g.nx);
+    for (let j = 0; j < g.ny; j++) for (let i = 0; i < g.nx; i++) {
+      const k = j * g.nx + i;
+      if (j < nextRow[i] || U[k] === -128 || V[k] === -128) continue;
+      const lat = g.lat0 + j * g.dlat, lon = g.lon0 + i * g.dlon;
+      if (g === second && (radarSample(first, which, lat, lon) ||
+          points.some(p => Math.abs(p.lon - lon) < gap && Math.abs(p.lat - lat) < gap))) continue;
+      if (second && !radarPixel(g, first, which, z, lat, lon)) continue;
+      nextRow.fill(j + step, Math.max(0, i - step + 1), i + step);
+      points.push({lat, lon, u: U[k] / 100, v: V[k] / 100});
+    }
+  }
+  radarOverviewCache = {first, second, which, z, points};
+  return points;
+}
 const CurLayer = L.GridLayer.extend({
   createTile(c) {
     const t = document.createElement('canvas'); t.width = t.height = 256 * DPR;
@@ -1225,27 +1321,51 @@ const CurLayer = L.GridLayer.extend({
     }
     if (BC) bajaArrows(ctx, z, ox, oy, nw, se, cm, curAhead > 0 ? Date.now() + curAhead * 36e5 : Date.now());
     if (!C) return t;
-    const g2 = F ? F['2 km'] : C.G.find(g => g.name === '2 km'), g6 = F ? F['6 km'] : C.G.find(g => g.name === '6 km');   // a forecast is drawn hollow, like the model: an estimate, not a measurement
+    const radar = F ? null : radarOrder(cm);
+    const lone = radar && radar.length === 1 ? radar[0] : null;
+    const g2 = F ? F['2 km'] : radar.find(g => g.name === '2 km');
+    const g6 = F ? F['6 km'] : radar.find(g => g.name === '6 km');
     // gap: where a fine cell has no reading, fill from the coarser grid (if it has one there)
     const draw = (g, stride, skip, gap) => {
       const U = cm === 'now' ? g.NU : g.DU, V = cm === 'now' ? g.NV : g.DV;
+      if (U.length !== g.nx * g.ny || V.length !== U.length) return;
       const i0 = Math.max(0, Math.floor((nw.lng - g.lon0) / g.dlon)), i1 = Math.min(g.nx - 1, Math.ceil((se.lng - g.lon0) / g.dlon));
       const j0 = Math.max(0, Math.floor((se.lat - g.lat0) / g.dlat)), j1 = Math.min(g.ny - 1, Math.ceil((nw.lat - g.lat0) / g.dlat));
       for (let j = Math.ceil(j0 / stride) * stride; j <= j1; j += stride) for (let i = Math.ceil(i0 / stride) * stride; i <= i1; i += stride) {
         const k = j * g.nx + i, lat = g.lat0 + j * g.dlat, lon = g.lon0 + i * g.dlon;
         if (skip && skip(lat, lon)) continue;
         let u, v;
-        if (U[k] !== -128) { u = U[k] / 100; v = V[k] / 100; }
+        if (U[k] !== -128 && V[k] !== -128) { u = U[k] / 100; v = V[k] / 100; }
         else if (gap) {
           const dm = depth ? depth(lat, lon) : null; if (dm == null || dm < 3) continue;   // only over water
           const s = gridSample(gap, cm, lat, lon); if (!s) continue; u = s.u; v = s.v; }
         else continue;
-        const p = map.project([lat, lon], z); arrow(ctx, p.x - ox, p.y - oy, u, v, !!F);
+        const p = radarCenter(lone, cm, z, lat, lon); arrow(ctx, p.x - ox, p.y - oy, u, v, !!F);
       }
     };
     const inside2 = (lat, lon) => g2 && lat >= g2.lat0 && lat <= g2.lat0 + (g2.ny - 1) * g2.dlat && lon >= g2.lon0 && lon <= g2.lon0 + (g2.nx - 1) * g2.dlon;
-    if (z >= 11 && g2) { draw(g2, z >= 12 ? 1 : 2, null, g6); if (g6) draw(g6, 1, inside2); }
-    else if (g6) draw(g6, z <= 8 ? 3 : z === 9 ? 2 : 1);
+    if (z >= 12 && radar) {
+      for (const g of radar) {
+        const skip = radar.length < 2 ? null : (lat, lon) =>
+          (g !== radar[0] && radarSample(radar[0], cm, lat, lon)) || !radarPixel(g, radar[0], cm, z, lat, lon);
+        draw(g, 1, skip);
+      }
+    } else if (F && z >= 11 && g2) { draw(g2, z >= 12 ? 1 : 2, null, g6); if (g6) draw(g6, 1, inside2); }
+    else {
+      // Forecasts retain their coarse overview while it has any vectors.
+      // A grid past its horizon still exists but all its vectors are masked.
+      const hasData = g => {
+        if (!g) return false;
+        const U = cm === 'now' ? g.NU : g.DU, V = cm === 'now' ? g.NV : g.DV;
+        return U.length === g.nx * g.ny && V.length === U.length && U.some((u, k) => u !== -128 && V[k] !== -128);
+      };
+      if (F && hasData(g6)) draw(g6, z <= 8 ? 3 : z === 9 ? 2 : 1);
+      else for (const {lat, lon, u, v} of radarOverview(radar || (g2 ? [g2] : []), cm, z)) {
+        if (lat < se.lat || lat > nw.lat || lon < nw.lng || lon > se.lng) continue;
+        const p = radarCenter(lone, cm, z, lat, lon);
+        arrow(ctx, p.x - ox, p.y - oy, u, v, !!F);
+      }
+    }
     const gm = F ? null : C.G.find(g => g.model);
     if (gm) {   // model arrows out in the banks and outer waters, only where no radar cell nearby has a reading
       const U = cm === 'now' ? gm.NU : gm.DU, V = cm === 'now' ? gm.NV : gm.DV, st = z <= 8 ? 3 : z === 9 ? 2 : 1;
@@ -1278,15 +1398,67 @@ function bajaArrows(ctx, z, ox, oy, nw, se, cm, tMs) {
   }
 }
 const curL = new CurLayer({ pane: 'cur', maxZoom: 17, tileSize: 256, attribution: 'Current: NOAA/Scripps HF radar; offshore, NOAA WCOFS model; Baja, U.S. Navy HYCOM model' });
-async function loadCurrents() {
-  try { const c = await fetch('data/currents.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); setCurrents(c); }
-  catch (e) { return; }
-  $('#curBox').hidden = false; $('#curLayers').hidden = false;
-  $('#curNote').textContent = `Measured by NOAA/Scripps HF radar, newest reading ${curWhen()}. The app refreshes it every hour. Uphill means flowing up the coast directly inshore, toward Point Conception; downhill means down it, toward Mexico.`
+// A cached map may keep the same grid through expiry. Refresh its age
+// labels even when no change of source requires a tile redraw.
+let radarAgeTimer = null, radarKey = '';
+function watchRadarAge(replaced = false) {
+  clearTimeout(radarAgeTimer);
+  if (!C || document.hidden) return;
+  const now = Date.now(), ordered = radarOrder('now', now), key = ordered.map(g => g.name).join('/');
+  const changed = key !== radarKey;
+  radarKey = key;
+  let next = Infinity;
+  for (const g of C.G) {
+    if (g.model) continue;
+    const end = radarTime(g.nowEnd), expiry = end + CUR_OLD_H * 36e5 + 1;
+    if (end > now) next = Math.min(next, end);
+    else if (expiry > now) next = Math.min(next, expiry);
+  }
+  if (Number.isFinite(next)) radarAgeTimer = setTimeout(watchRadarAge, Math.min(next - now, 2147483647));
+  updateRadarNote(ordered);
+  if (replaced) return;
+  if (changed && map.hasLayer(curL) && !curDepthOn() && !fcAhead()) curL.redraw();
+  refreshTappedCurrent();
+}
+document.addEventListener('visibilitychange', () => watchRadarAge());
+window.addEventListener('pageshow', () => watchRadarAge());
+function radarSummary(ordered) {
+  return ordered.map(g => g.name + ' to ' + curWhen({ g: g.name }) + radarStatus(g)).join(' / ');
+}
+function updateRadarNote(ordered) {
+  const times = radarSummary(ordered);
+  $('#curNote').textContent = `NOAA/Scripps HF radar · ${times || 'no timestamped readings'}. Uphill means flowing up the coast directly inshore, toward Point Conception; downhill means down it, toward Mexico.`
     + (curModel() ? ` Out past the radar's reach (Cortes, Tanner and the far side of the islands) hollow arrows show NOAA's ocean model instead. ${modelNote('now')}` : '');
-  try { setFc(await fetch('data/curfc.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null)); } catch (e) { /* no forecast this time: the readings stand alone */ }
-  const had = map.hasLayer(curL); apply(); if (had) curL.redraw();
-  renderCurrent(); renderSpots(); renderNow(); if (!$('#p-log').hidden) renderSpotMatch();
+}
+async function loadCurrents() {
+  const request = ++currentsRequest;
+  let observed;
+  try {
+    const response = await fetch('data/currents.json', { cache: 'no-cache' });
+    if (!response.ok) return;
+    observed = await response.json();
+    if (request !== currentsRequest) return;
+    setFc(null);   // never keep an earlier batch's forecast under the new reading
+    setCurrents(observed);
+  } catch (e) { return; }
+  $('#curBox').hidden = false; $('#curLayers').hidden = false;
+  // A slow or unavailable forecast must not hold the new measurements back.
+  const update = redraw => {
+    const had = map.hasLayer(curL); apply();
+    if (redraw && had) curL.redraw();
+    refreshTappedCurrent();
+    renderCurrent(); renderSpots(); renderNow(); if (!$('#p-log').hidden) renderSpotMatch();
+  };
+  update(true);
+  let forecast;
+  try {
+    const response = await fetch('data/curfc.json', { cache: 'no-cache' });
+    if (!response.ok) return;
+    forecast = await response.json();
+  } catch (e) { return; }
+  if (C !== observed) return;   // a newer set of observations arrived first
+  setFc(forecast);
+  update(false);   // apply() redraws a selected forecast when it becomes available
 }
 function renderCurrent() {
   const port = SP.ports[S.port]; if (!C || !port) return;
@@ -1654,6 +1826,37 @@ function botSet(el) {   // refresh the readout's bottom line as more data loads;
   for (const e of [el, el.previousElementSibling]) if (e) e.classList.toggle('xr', !b);
 }
 const botHtml = b => (b || '—').split(' · ').map(p => { const i = p.search(/ \(|, on the |; /); return i > 0 ? `${esc(p.slice(0, i))}<span class="fine">${esc(p.slice(i))}</span>` : esc(p); }).join(' · ');
+function currentTapHtml(ll) {
+  if (!C && !BC && !bayAt(ll.lat, ll.lng)) return '';
+  const n0 = tapCurrent(ll.lat, ll.lng, 'now'), n = curDesc(n0), d0 = tapCurrent(ll.lat, ll.lng, 'day'), dd = curDesc(d0), bay = bayAt(ll.lat, ll.lng);
+  if (bay) return `<dt>Current</dt><dd id="rdCur"><strong>Bay: tide sets the flow</strong><br><span class="fine">Inside ${esc(bay.n)} the tide moves the water; the current radar reads the ocean outside.</span></dd>`;   // (Dec 15 review: never the ocean's uphill or downhill here)
+  if (!n && dd && !dd.model) {
+    const source = `${esc(d0.g)} to ${esc(curWhen(d0))}${radarStatus(curGrid(d0))}`;
+    return `<dt>Current</dt><dd id="rdCur">No current reading here<br><span class="fine">HF radar · 24-h avg ${esc(curShort(dd))} · ${source}</span></dd>`;
+  }
+  if (n && n.baja) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">${esc(bajaCurNote())}</span>${fcStrip(ll.lat, ll.lng)}</dd>`;
+  if (!n) return '<dt class="xr">Current</dt><dd id="rdCur" class="xr">no radar reading here</dd>';
+  let average = '';
+  if (dd) {
+    const from = d0.g === n0.g ? '' : dd.baja ? ' (Navy model)' : dd.model ? ' (WCOFS)' :
+      ` (${esc(d0.g)} to ${esc(curWhen(d0))}${radarStatus(curGrid(d0))})`;
+    average = ` · 24-h avg ${esc(curShort(dd))}${from}`;
+  }
+  if (n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">Estimated by NOAA’s West Coast ocean model (WCOFS)${average}. ${esc(modelNote('now'))}</span></dd>`;
+  const when = `${esc(curHoursTxt(n0, true))} to ${esc(curWhen(n0))}${esc(curAgo(n0))}`;
+  return `<dt>Current</dt><dd id="rdCur"><strong>${esc(curLine(n))}</strong><br><span class="fine">HF radar, ${when} · ${esc(n0.g)}${radarStatus(curGrid(n0))}${average}</span>${fcStrip(ll.lat, ll.lng)}</dd>`;
+}
+function refreshTappedCurrent() {
+  const old = $('#rdCur');
+  // Keep an existing land warning, the place marker and every readout control.
+  if (!tapMarker || !old || $('#readout').hidden || old.querySelector('.mut')) return;
+  const dl = document.createElement('dl');
+  dl.innerHTML = currentTapHtml(tapMarker.getLatLng());
+  const updated = dl.querySelector('#rdCur');
+  if (!updated) return;
+  old.previousElementSibling.classList.toggle('xr', updated.classList.contains('xr'));
+  old.replaceWith(updated);
+}
 function showReadout(ll, spot = null, buoy = null) {
   const r = $('#readout'); baitClose();
   if (tapMarker) map.removeLayer(tapMarker);
@@ -1677,12 +1880,7 @@ function showReadout(ll, spot = null, buoy = null) {
     <dl>
       <dt>Depth</dt><dd id="rdDepth">${depthHtml}</dd>
       <dt>Water</dt><dd id="rdWater"><span class="big">${t != null ? t.toFixed(1) + '°F' : '—'}</span> <span class="fine">${dayIdx != null && HIST ? `on the ${esc(lab(HIST.days[dayIdx].day))} map (satellite where clear)` : bajaTempHere(ll.lat, ll.lng) ? `${esc(bajaSrc())} for ${esc(lab(BT.day))}; no buoy this far south to check it${Math.abs(bajaTieAt(ll.lat, ll.lng)) >= .3 ? `; eased ${bajaTieAt(ll.lat, ll.lng) > 0 ? 'up' : 'down'} ${Math.abs(bajaTieAt(ll.lat, ll.lng)).toFixed(1)}°F to meet the buoy-tuned chart at the border` : ''}` : tempsBlend() ? `NASA’s blend tuned to the buoys through ${esc(D.headline.buoyEnd)}; no sharp map today, so it’s smoother than usual` : `best guess, buoys through ${esc(D ? D.headline.buoyEnd : '')}`}</span></dd>
-      ${C || BC || bayAt(ll.lat, ll.lng) ? (() => { const n0 = curAt(ll.lat, ll.lng, 'now'), n = curDesc(n0), dd = curDesc(curAt(ll.lat, ll.lng, 'day')), bay = bayAt(ll.lat, ll.lng);
-        if (bay) return `<dt>Current</dt><dd id="rdCur"><strong>Bay: tide sets the flow</strong><br><span class="fine">Inside ${esc(bay.n)} the tide moves the water; the current radar reads the ocean outside.</span></dd>`;   // (Dec 15 review: never the ocean's uphill or downhill here)
-        if (n && n.baja) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">${esc(bajaCurNote())}</span>${fcStrip(ll.lat, ll.lng)}</dd>`;
-        if (n && n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">No radar reaches here, so this is NOAA’s West Coast ocean model (WCOFS), not a measurement${dd ? `; 24-h avg ${esc(curShort(dd))}` : ''}. ${esc(modelNote('now'))}</span></dd>`;
-        if (!n) return '<dt class="xr">Current</dt><dd id="rdCur" class="xr">no radar reading here</dd>';
-        return `<dt>Current</dt><dd id="rdCur">${n ? `<strong>${esc(curLine(n))}</strong>` : 'no radar reading here'}${n ? `<br><span class="fine">HF radar, ${esc(curHoursTxt(n0, true))} to ${esc(curWhen(n0))}${esc(curAgo(n0))}${dd ? ` · 24-h avg ${esc(curShort(dd))}` : ''}</span>` : ''}${n ? fcStrip(ll.lat, ll.lng) : ''}</dd>`; })() : ''}
+      ${currentTapHtml(ll)}
       ${C && C.D && C.D.length ? (() => { const rows = C.D.map(g => { const d = curDesc(curAtDepth(ll.lat, ll.lng, g.depthFt, 'now')); return d ? `${g.depthFt} ft ${curShort({ ...d, model: false })}` : null; }).filter(Boolean);
         return rows.length ? `<dt class="xr">Below</dt><dd id="rdCurDeep" class="xr">${esc(rows.join(' · '))}<br><span class="fine">NOAA’s ocean model, not measured. ${esc(deepNote().split('. ')[1] || '')}</span></dd>` : ''; })() : ''}
       ${S.mode !== 'wind' ? wxReadout(ll) : ''}
@@ -7439,13 +7637,13 @@ function refreshAll() {
     if (newApp) { toast('Getting the newest version of the app…', 6000); return; }   // it reloads itself when ready
     // fixes-data (Dec 14): the build names its day when it isn't today's, and only what loaded this time is "checked just now"
     // (loadAlerts, loadForecast and loadWind keep what they had when they fail, so each records when it last got through)
-    const bt = D ? new Date(D.built.replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : null, cur = curWhen();
+    const bt = D ? new Date(D.built.replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : null, cur = C && radarSummary(radarOrder('now'));
     const built = bt && Number.isFinite(+bt) ? (laDay(bt) !== laDay(new Date()) ? fmtWkd.format(bt) + ' ' : '') + fmtClock.format(bt) : '';
     const did = [], miss = [], and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
     (alertsAt >= t0 && !alertsFailed ? did : miss).push('warnings'); (fcOkAt >= t0 ? did : miss).push('forecasts'); (windOkAt >= t0 ? did : miss).push('wind');
     const chk = (did.length ? ` ${and(did).replace(/^./, x => x.toUpperCase())} checked just now.` : '') + (miss.length ? ` Couldn’t check ${and(miss)} just now.` : '');
     toast(`${fresh ? 'Updated ✓ New temps' : 'Up to date ✓ Temps'} from the ${built} update${fresh ? '' : ' (new ones about every hour)'}`
-      + `${cur ? `, currents as of ${cur}` : ''}.${chk}`, 7000);
+      + `${cur ? ` · Radar ${cur}` : ''}.${chk}`, 7000);
   })().catch(() => toast('Couldn’t refresh everything. Try again in a minute.', 4000)).finally(() => { refreshing = null; btns.forEach(b => b.classList.remove('spin')); });
   return refreshing;
 }
