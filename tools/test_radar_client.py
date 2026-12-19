@@ -273,6 +273,7 @@ def scenario(browser, web, aging, zoom, source, *, spots=False, privacy=False, b
         page.wait_for_function("""() => document.body.dataset.ready === '1' &&
             window.sfcT?.map?.hasLayer(sfcT.curL) && !document.querySelector('#curBox').hidden""")
         context.set_offline(True)
+        page.evaluate("document.querySelector('#btnCross').click()")
         xy = page.evaluate("""([ll, z]) => {
             if (document.querySelector('#sheet').dataset.state !== 'closed') document.querySelector('#sheetClose').click();
             const m = sfcT.map.setView(ll, z, {animate:false});
@@ -289,15 +290,29 @@ def scenario(browser, web, aging, zoom, source, *, spots=False, privacy=False, b
             # A separate daily average can legitimately cite another grid.
             return row.text_content().split(' · 24-h avg', 1)[0]
 
+        def crosshair(grid):
+            # The center label must move with the tapped point, even without another pan.
+            page.wait_for_function("name => document.querySelector('#hud').innerText.includes(name)", arg=grid, timeout=6000)
+            label = page.locator('#hud')
+            short = label.inner_text()
+            for marker in ('old reading', 'reused'):
+                assert (marker in short) == (marker in reading()), (short, reading())
+            speed = 'slack' if 'Slack' in reading() else reading().split(' (')[0].split(' · ')[-1]
+            assert speed in short, (short, reading())
+            bounds = label.bounding_box()
+            assert bounds and bounds['x'] >= 0 and bounds['x'] + bounds['width'] <= page.viewport_size['width'], bounds
+
         assert 'HF radar' in reading(), reading()
         if not aging:
             # A lone stream still needs an age warning on the open reading.
             assert 'old reading' not in reading()
             page.clock.fast_forward(3 * 3600_000 + 2 * 60_000)
             assert '2 km' in reading() and 'old reading' in reading()
+            crosshair('2 km')
         if aging:
             first = aging if grids[source].get('reused') else source
             assert first in reading(), ('two recent hours', reading())
+            crosshair(first)
             summary = page.locator('#curNote').text_content()
             assert '2 km to' in summary and '6 km to' in summary, summary
             more = page.locator('#rdMore').element_handle()
@@ -306,6 +321,7 @@ def scenario(browser, web, aging, zoom, source, *, spots=False, privacy=False, b
             after = page.evaluate(TILES)
             assert after['ink'] and not after['stale'], (aging, zoom, after)
             assert source in reading(), (aging, reading())
+            crosshair(source)
             assert ('reused' in reading()) == bool(grids[source].get('reused'))
             assert more.get_attribute('aria-expanded') == 'true'
 
