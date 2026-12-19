@@ -1428,7 +1428,7 @@ function radarSummary(ordered) {
 }
 function updateRadarNote(ordered) {
   const times = radarSummary(ordered);
-  $('#curNote').textContent = `NOAA/Scripps HF radar · ${times || 'no timestamped readings'}. Uphill means flowing up the coast directly inshore, toward Point Conception; downhill means down it, toward Mexico.`
+  $('#curNote').textContent = `NOAA/Scripps HF radar · ${times || 'no timestamped readings'}. The app refreshes it every hour. New readings can arrive late. Uphill means flowing up the coast directly inshore, toward Point Conception; downhill means down it, toward Mexico.`
     + (curModel() ? ` Out past the radar's reach (Cortes, Tanner and the far side of the islands) hollow arrows show NOAA's ocean model instead. ${modelNote('now')}` : '');
 }
 async function loadCurrents() {
@@ -1846,8 +1846,7 @@ function currentTapHtml(ll) {
     average = ` · 24-h avg ${esc(curShort(dd))}${from}`;
   }
   if (n.model) return `<dt>Current</dt><dd id="rdCur"><strong>≈ ${esc(curLine(n))}</strong><br><span class="fine">Estimated by NOAA’s West Coast ocean model (WCOFS)${average}. ${esc(modelNote('now'))}</span></dd>`;
-  const when = `${esc(curHoursTxt(n0, true))} to ${esc(curWhen(n0))}${esc(curAgo(n0))}`;
-  return `<dt>Current</dt><dd id="rdCur"><strong>${esc(curLine(n))}</strong><br><span class="fine">HF radar, ${when} · ${esc(n0.g)}${radarStatus(curGrid(n0))}${average}</span>${fcStrip(ll.lat, ll.lng)}</dd>`;
+  return `<dt>Current</dt><dd id="rdCur"><strong>${esc(curLine(n))}</strong><br><span class="fine">HF radar, ${esc(curHoursTxt(n0, true))} to ${esc(curWhen(n0))}${esc(curAgo(n0))} · ${esc(n0.g)}${radarStatus(curGrid(n0))}${average}</span>${fcStrip(ll.lat, ll.lng)}</dd>`;
 }
 function refreshTappedCurrent() {
   const old = $('#rdCur');
