@@ -963,3 +963,36 @@ button.beta::after { inset: -13px -8px; }
 
 /* Keep missing depth status on the existing scale, including in compact mode. */
 #legend .bottomStatus { font-size: 11px; font-weight: 650; line-height: 1.2; margin-top: 4px; white-space: normal; }
+
+/* Plan › Spots. Keep the source control within reach in a long list. */
+#p-spots .sdSheetFilters {
+  position:sticky; top:-4px; padding:10px 0 6px; z-index:2; background:var(--sd-panel,var(--panel));
+}
+#sdSpotFilter {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:4px;
+  background:var(--sd-page,var(--chip)); border:1px solid var(--sd-line,var(--line)); border-radius:15px;
+}
+#p-spots #sdSpotFilter button {
+  border:1px solid transparent; border-radius:11px; min-height:44px; padding:7px 3px;
+  font:600 15px/1.25 system-ui,sans-serif; color:var(--sd-ink2,var(--sub)); background:transparent;
+  touch-action:manipulation; overflow-wrap:anywhere;
+}
+#p-spots #sdSpotFilter button[aria-pressed=true] {
+  background:var(--sd-chip,var(--panel)); border-color:var(--sd-accent,#c95029);
+  color:var(--sd-ink,var(--ink)); font-weight:700; box-shadow:0 1px 3px #0002;
+}
+#p-spots #sdSpotFilter button:focus-visible {outline:3px solid var(--sd-focus,var(--ink));outline-offset:-2px}
+#p-spots #spotsNote {margin:6px 2px 3px; line-height:1.4}
+#p-spots #spotList .t {min-width:0; overflow-wrap:anywhere}
+#p-spots #spotList li button {min-width:44px; min-height:44px; flex-shrink:0}
+#p-spots #spotList li button::after {inset:0}
+#p-spots #spotList .sdListMore {width:100%; margin:12px 0}
+@media(max-width:365px) {
+  #p-spots #spotList li {gap:6px}
+  #p-spots #spotList li button {padding:0 8px}
+}
+#p-spots #sdSpotFilter button[aria-pressed=true], #hlog .sdSpotScopes button[aria-pressed=true] {
+  background:var(--sd-sel,var(--navy)); color:var(--sd-sel-ink,#fff);
+  border-color:transparent; box-shadow:0 1px 3px #0002; font-weight:700;
+}
+#p-spots #sdSpotFilter button:disabled {opacity:.65}
