@@ -359,6 +359,9 @@ async def main():
             if sd in ("nv", "night", "sun"):   # and what it looks like on the screen: the middle of the empty box is the panel's dark (or white), the ticked one is not
                 mids = []
                 for i in boxes["ids"]:
+                    # The larger cruising controls move these checkboxes below the fold.
+                    await pg.locator(f"#{i}").evaluate("e=>e.scrollIntoView({block:'center',behavior:'instant'})")
+                    await pg.wait_for_timeout(90)
                     png = await pg.locator(f"#{i}").screenshot(); import base64
                     mids.append(await pg.evaluate("""(async b64 => { const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
                       const x = c.getContext('2d'); x.drawImage(img, 0, 0); return [...x.getImageData(Math.floor(img.width * .3), Math.floor(img.height * .3), 1, 1).data].slice(0, 3); })""", base64.b64encode(png).decode()))
@@ -632,7 +635,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v143" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v155" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []
@@ -659,7 +662,9 @@ async def main():
             await ctx.close()
         # Dec 15 sweep: a control's real tap area (what a finger can hit, its invisible ::after and its label included) is at least 44 px each
         # way: the beta badge, the status stamp, Plan's day chips and its small-boat and bay boxes, the spot list's buttons and the panel's close
-        HIT = r"""(sel => { const out = {}; for (const q of sel) { const e = document.querySelector(q); if (!e || !e.getBoundingClientRect().width) { out[q] = 'not shown'; continue; } const r = e.getBoundingClientRect();
+        HIT = r"""(sel => { const out = {}; for (const q of sel) { const e = document.querySelector(q);
+          if(e && e.closest('#p-trip')) (e.closest('label')||e).scrollIntoView({block:'center',behavior:'instant'});
+          if (!e || !e.getBoundingClientRect().width) { out[q] = 'not shown'; continue; } const r = e.getBoundingClientRect();
           const lab = e.closest('label') || (e.id && document.querySelector(`label[for="${e.id}"]`)), lr = lab ? lab.getBoundingClientRect() : r, cx = lr.left + lr.width / 2, cy = lr.top + lr.height / 2;   // (a box in a label: from the label's middle)
           const own = t => t && (e.contains(t) || (lab && lab.contains(t)));
           const reach = (dx, dy) => { let n = 0; for (let d = 1; d <= 30; d++) { const t = document.elementFromPoint(cx + dx * d, cy + dy * d); if (!own(t)) break; n = d; } return n; };
@@ -668,7 +673,7 @@ async def main():
         await pg.evaluate("location.hash = '#map'"); await pg.wait_for_timeout(1200)
         small = {"map": await pg.evaluate(HIT, ["button.beta", "#stamp"])}
         await pg.evaluate("location.hash = '#plan'"); await pg.wait_for_timeout(1200)
-        for tb, sels in (("trip", ["#planDays button", "#planBay", "#planSmall"]), ("spots", ["#spotList button", "#sheetClose"])):
+        for tb, sels in (("trip", ["#planDays button", "#planBay", "#planSmall", "#cruiseRange", "#planSpeed", "#backTime"]), ("spots", ["#spotList button", "#sheetClose"])):
             t = await pg.query_selector(f"#hpage [data-pt={tb}]")
             if t: await t.click(); await pg.wait_for_timeout(800)
             small[tb] = await pg.evaluate(HIT, sels)

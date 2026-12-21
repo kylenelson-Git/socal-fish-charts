@@ -156,6 +156,7 @@ async def main():
         check('no page errors', not pg.errs and not pj.errs and not ps.errs, (pg.errs + pj.errs + ps.errs)[:2])
 
         # 6. the headline fish (Kyle, Dec 9): inside 15 nm yellowtail leads only when everything lines up, white seabass when the boats are catching them (Dec 12: no months), halibut otherwise
+        for finished in (pg, pj, ps): await finished.context.close()
         py = await page(NOW, landings(D0, half=[(1, 'sf', '1/2 Day PM', 40, [['Calico bass', 20, 60, ''], ['Yellowtail', 12, 0, '']]), (0, 'hm', '1/2 Day AM', 50, [['Calico bass', 29, 55, '']])]))
         await fix(py, chl=0.2); Y1, ty1 = await plan(py, 'Mission Bay', 'best', '15')
         check('yellowtail leads inshore with recent catches, a moving current, water in its range and blue-green water', Y1 and Y1['pick'] == 'Yellowtail' and Y1['lead']['kind'] == 'yellowtail' and 'Why yellowtail' in ty1 and 'caught 12' in ty1, Y1 and (Y1['pick'], Y1.get('lead')))
@@ -200,6 +201,7 @@ async def main():
         check('no page errors (headline, backups, small boat)', not py.errs and not pw.errs and not pk.errs and not pb.errs, (py.errs + pw.errs + pk.errs + pb.errs)[:2])
 
         # 9. the moon, as advice only: first quarter Dec 17, 2026, full moon Dec 24
+        for finished in (py, pw, pk, pb): await finished.context.close()
         pm = await page(datetime.datetime(2026, 12, 16, 20, 0, tzinfo=UTC), landings(D0)); M1, tm1 = await plan(pm, 'Mission Bay', 'best', '15')
         check('at the quarter moon the halibut plan gives no moon advice', M1 and M1['pick'] == 'Halibut' and '🌙' not in tm1, [l for l in tm1.split('\n') if 'oon' in l])
         await pm.clock.set_fixed_time(datetime.datetime(2026, 12, 23, 20, 0, tzinfo=UTC)); M2, tm2 = await plan(pm, 'Mission Bay', 'best', '15'); M3, tm3 = await plan(pm, 'Mission Bay', 'Bluefin tuna', '40'); M4, tm4 = await plan(pm, 'Mission Bay', 'Yellowtail', '40')
@@ -209,25 +211,26 @@ async def main():
 
         # 5. an advisory for the waters 10 to 60 nm out, 7 AM Thursday to midnight Thursday night
         ms = lambda *a: int(datetime.datetime(*a, tzinfo=UTC).timestamp() * 1000)
-        adv = {'at': ms(2026, 12, 9, 19, 30), 'list': [{'event': 'Small Craft Advisory', 'zones': ['PZZ745'], 'onset': ms(2026, 12, 10, 15), 'ends': ms(2026, 12, 11, 8), 'what': 'Northwest winds with gusts up to 25 kt and steep seas 7 to 11 ft expected.', 'rank': 2}]}
+        await pm.context.close()
+        adv = {'schema': 2, 'at': ms(2026, 12, 9, 19, 30), 'list': [{'event': 'Small Craft Advisory', 'zones': ['PZZ745'], 'onset': ms(2026, 12, 10, 15), 'ends': ms(2026, 12, 11, 8), 'what': 'Northwest winds with gusts up to 25 kt and steep seas 7 to 11 ft expected.', 'rank': 2}]}
         pa = await page(NOW, landings(D0), store={'sfc.alerts': adv})
         A, txta = await plan(pa, 'Mission Bay', 'best', '40', calm=True)
         check('offshore plan under an advisory: never reads Good, and the forecast is the fresh one', A and A['adv'] and A['adv']['covers'] and A['verdict']['cls'] not in ('good', 'early') and 'saved' not in A['verdict']['txt'] and 'Off the harbor' in A['verdict']['txt'], A and (A.get('adv'), A.get('verdict')))
-        check('the advisory\'s details are said once (the top line names it too), with its waters and its end in plain words', txta.count('Small Craft Advisory:') == 1 and '10 to 60 nm' in txta and 'midnight Thursday night' in txta and '12:00 AM' not in txta, txta[:500])
+        check('the advisory\'s details are said once (the top line names it too), with its waters and its end in plain words', txta.count('Last known · Not rechecked · Small Craft Advisory ·') == 1 and '10 to 60 nm' in txta and 'Thu, Dec 10, 7:00 AM to Fri, Dec 11, 12:00 AM PT' in txta and 'Exact route not checked' in txta, txta[:500])
         Bq, txtb = await plan(pa, 'Mission Bay', 'best', '15', calm=True)
-        check('inshore plan: the same advisory is noted as outside its water, and the day can still read Good', Bq and Bq['adv'] and not Bq['adv']['covers'] and Bq['verdict']['cls'] == 'good' and txtb.count('Small Craft Advisory') == 1 and 'outside' in txtb, Bq and (Bq.get('adv'), Bq.get('verdict'), txtb[:300]))
+        check('inshore: calm weather cannot dismiss an offshore advisory when the route is unknown', Bq and Bq['adv'] and not Bq['adv']['covers'] and Bq['verdict']['cls'] == 'good' and txtb.count('Small Craft Advisory') == 1 and 'possible warnings' in txtb.lower() and 'May apply · Small Craft Advisory' in txtb and '10 to 60 nm' in txtb and 'Route could not be checked' in txtb and 'Weather check incomplete' in txtb, [l for l in txtb.splitlines() if any(k in l.lower() for k in ('advisory', 'warning', 'checked', 'route'))])
         # the Weather Service's own zone shapes (worked out separately from its raw outlines, Dec 9, 2026)
         pts = [[32.76, -117.35], [32.62, -117.70], [33.40, -118.00], [33.25, -118.75], [33.6, -119.8], [33.3, -118.9], [34.39, -119.69], [32.783, -117.222]]
         zt = [await pa.evaluate("p => sfcT.plan.zoneAt(p[0], p[1])", q) for q in pts]
         check('forecast zones by their real shapes', zt == ['PZZ740', 'PZZ745', 'PZZ655', 'PZZ655', 'PZZ676', 'PZZ676', 'PZZ650', None], zt)
         # off Long Beach the inner zone runs out past Catalina: an outer-waters advisory doesn't cover a 40 nm plan there, an inner-waters one does
-        outer = {'at': ms(2026, 12, 9, 19, 30), 'list': [dict(adv['list'][0], zones=['PZZ676'])]}; inner = {'at': ms(2026, 12, 9, 19, 30), 'list': [dict(adv['list'][0], zones=['PZZ655'])]}
+        outer = {'schema': 2, 'at': ms(2026, 12, 9, 19, 30), 'list': [dict(adv['list'][0], zones=['PZZ676'])]}; inner = {'schema': 2, 'at': ms(2026, 12, 9, 19, 30), 'list': [dict(adv['list'][0], zones=['PZZ655'])]}
         po = await page(NOW, landings(D0), store={'sfc.alerts': outer}); O1, to1 = await plan(po, 'Long Beach', 'best', '40', calm=True)
         zo = [await po.evaluate("p => sfcT.plan.zoneAt(p[0], p[1])", [x['lat'], x['lon']]) for x in (O1 or {}).get('spots', [])]
         check('Long Beach, 40 nm: no spot is in the outer waters past Catalina', O1 and zo and 'PZZ655' in zo and 'PZZ676' not in zo and 'not loaded' not in zo, (O1 and [x['n'] for x in O1['spots']], zo))
-        check('an outer-waters advisory is outside that plan, and it says so', O1 and O1['adv'] and O1['adv']['covers'] is False and 'outside' in to1 and O1['verdict']['cls'] == 'good', O1 and (O1.get('adv'), O1.get('verdict')))
+        check('an outer-waters advisory stays possible when the exact route is unknown', O1 and O1['adv'] and O1['adv']['covers'] is False and 'possible warnings' in to1.lower() and 'May apply · Small Craft Advisory' in to1 and 'Outer waters' in to1 and 'Route could not be checked' in to1 and 'Weather check incomplete' in to1 and O1['verdict']['cls'] == 'good', [l for l in to1.splitlines() if any(k in l.lower() for k in ('advisory', 'warning', 'checked', 'route'))])
         pi = await page(NOW, landings(D0), store={'sfc.alerts': inner}); I1, ti1 = await plan(pi, 'Long Beach', 'best', '40', calm=True)
-        check('an inner-waters advisory covers it: first, and the day never reads Good', I1 and I1['adv'] and I1['adv']['covers'] is True and I1['verdict']['cls'] not in ('good', 'early') and ti1.count('Small Craft Advisory:') == 1, I1 and (I1.get('adv'), I1.get('verdict')))
+        check('an inner-waters advisory covers it: first, and the day never reads Good', I1 and I1['adv'] and I1['adv']['covers'] is True and I1['verdict']['cls'] not in ('good', 'early') and ti1.count('Last known · Not rechecked · Small Craft Advisory ·') == 1 and 'Inner waters' in ti1, I1 and (I1.get('adv'), I1.get('verdict')))
         # a long run can end in the next office's water: an advisory there counts, though it isn't one of the harbor's own two zones
         I2, ti2 = await plan(pa, 'Long Beach', 'best', '40', calm=True); z2 = [await pa.evaluate("p => sfcT.plan.zoneAt(p[0], p[1])", [x['lat'], x['lon']]) for x in (I2 or {}).get('spots', [])]
         check('an advisory for the water a spot is in counts, whichever harbor the plan starts from', I2 and (bool(I2.get('adv')) and I2['adv']['covers']) == ('PZZ745' in z2) and ('PZZ745' not in z2 or '10 to 60 nm' in ti2), (z2, I2 and I2.get('adv')))

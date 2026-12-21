@@ -145,6 +145,7 @@ async def main():
         check("a_ground_marked_needs_kyle_is_simply_not_offered", Pn2 and 'Aliso pipe' not in names(Pn2, 'all') and Pn2['spots'][0]['n'] == 'Box Canyon', Pn2 and names(Pn2, 'all')[:5])
 
         # ---- the rules, on the five areas as drawn on the owner's map
+        for finished in (yb, yg, nk): await finished.context.close()
         k5 = await page(known=K5)
         P5, t5 = await plan(k5, rng='15')
         check("all_five_in_range_rank_ahead_of_everything_else", P5 and [s.get('known') for s in P5['all'][:5]] == [True] * 5 and not any(s.get('known') for s in P5['all'][5:]), P5 and [(s['n'], s.get('known')) for s in P5['all'][:8]])
@@ -160,6 +161,7 @@ async def main():
         check("a_ground_in_a_limited_take_area_its_entry_names_is_offered_and_flagged", sc and sc.get('known') and any('Dana Point SMCA' in w for w in sc['why'][:3]), sc)
         inres = dict(n='Test ground in the reserve', lat=33.530, lon=-117.790, r=0.5, conf='likely'); inres['for'] = DP
         unnamed = dict(K5[2], n='Salt Creek unnamed'); unnamed.pop('mpa')
+        await k5o.context.close()
         r_at = await k5.evaluate("sfcT.num.mpaAt(33.530, -117.790)")
         kr = await page(known=[inres, unnamed, K5[1]]); Pm, _ = await plan(kr)
         check("the_test_ground_really_is_inside_a_no_take_reserve", r_at and r_at['noTake'], r_at)
@@ -173,8 +175,9 @@ async def main():
         check("under_a_legal_closure_the_known_ground_is_not_offered_for_that_fish", Sc is not None and not any(s.get('known') for s in Sc.get('all', [])) and '⛔' in tsc, Sc and (names(Sc, 'all')[:5], tsc[:200]))
         check("and_is_still_offered_that_day_for_a_fish_that_is_open", Yc and Yc['spots'] and Yc['spots'][0]['n'] == 'San Mateo Point', Yc and names(Yc))
         # 3d. an advisory zone: flagged like any other spot
+        for finished in (kr, ko, kc): await finished.context.close()
         zone = await k5.evaluate("sfcT.plan.zoneAt(33.4958, -117.7728)"); ms = lambda d: int(d.timestamp() * 1000)
-        adv = {'at': ms(FIX) - 1800000, 'list': [{'event': 'Small Craft Advisory', 'zones': [zone], 'onset': ms(FIX), 'ends': ms(FIX + datetime.timedelta(days=3)), 'what': 'Northwest winds 20 to 30 kt.', 'rank': 2}]}
+        adv = {'schema': 2, 'at': ms(FIX) - 1800000, 'list': [{'event': 'Small Craft Advisory', 'zones': [zone], 'onset': ms(FIX), 'ends': ms(FIX + datetime.timedelta(days=3)), 'what': 'Northwest winds 20 to 30 kt.', 'rank': 2}]}
         ka = await page(known=[K5[1]], store={'sfc.alerts': adv}); Pa, ta = await plan(ka)
         check("a_known_ground_in_an_advisory_zone_is_flagged_like_any_other_spot", isinstance(zone, str) and Pa and Pa['spots'][0]['n'] == 'Aliso pipe' and Pa['advs'] and Pa['advs'][0]['covers'] and 'Small Craft Advisory' in ta and (Pa['verdict'] or {}).get('cls') != 'good', (zone, Pa and (Pa.get('advs'), Pa.get('verdict'))))
 
@@ -182,6 +185,7 @@ async def main():
         async def dec13(pg_):
             await fix(pg_, None); return await plan(pg_, rng='30', day='2026-12-13')
         D_on, td_on = await dec13(k5); await fix(k5)
+        await ka.context.close()
         off = await page(known=K5, patch=OFF); D_off, td_off = await dec13(off); await fix(off)
         lead_ok = lambda Q: Q and Q['spots'] and not Q['spots'][0].get('art') and not Q['spots'][0].get('brk') and not ART.search(Q['spots'][0]['n'])
         check("the_dec_13_plan_is_for_sunday_dec_13_from_dana_point", 'Sun Dec 13 from Dana Point Harbor' in td_on and 'Sun Dec 13 from Dana Point Harbor' in td_off, (td_on[:60], td_off[:60]))
@@ -199,6 +203,7 @@ async def main():
         brk = lambda Q: next((s for s in (Q or {}).get('all', []) if s.get('brk')), None)
         # v0.32.2: with CFG.planBreaks on, the bonus counts by the break's strength (tools/test_plan_followups.py); these checks hold the v0.32.1 rule with it off
         BOFF = (r"planBreaks:\s*(?:true|!0)", "planBreaks:false")
+        await only.context.close()
         nob = await page(known=K5, patch=BOFF); B0, _ = await plan(nob, fish='Bonito', rng='30'); Y0, _ = await plan(nob, rng='30')
         few = await page(known=K5, land=with_fish(('Bonito', 3, 0), ('Yellowtail', 3, 1)), patch=BOFF); B4, _ = await plan(few, fish='Bonito', rng='30')
         yes = await page(known=K5, land=with_fish(('Bonito', 8, 0), ('Yellowtail', 6, 2)), patch=BOFF); B1, _ = await plan(yes, fish='Bonito', rng='30'); Y1, _ = await plan(yes, rng='30')
@@ -212,9 +217,11 @@ async def main():
         # ---- 6. no month decides anything: the same plans with the clock in January, June and October
         cases = [('Yellowtail', '30', 'Dana Point Harbor'), ('Yellowtail', '15', 'Dana Point Harbor'), ('best', '15', 'Dana Point Harbor'), ('best', '40', 'Dana Point Harbor'), ('Bonito', '40', 'Dana Point Harbor'), ('Dorado', '60', 'Dana Point Harbor'), ('White seabass', '15', 'Point Loma'), ('best', '15', 'Mission Bay')]
         got = {}
+        for finished in (nob, few, yes): await finished.context.close()
         for mo in (1, 6, 10):
             pm = await page(now=datetime.datetime(2027, mo, 15, 20, 15, tzinfo=UTC), known=K5, land=with_fish(('Yellowfin tuna', 9, 0)))
             got[mo] = [sig((await plan(pm, f, r, port))[0]) for f, r, port in cases]
+            await pm.context.close()
         for i, c in enumerate(cases):
             check(f"the_same_picks_in_january_june_and_october_{c[0].replace(' ', '_').lower()}_{c[1]}_nm_{c[2].split()[0].lower()}", got[1][i] and got[1][i] == got[6][i] == got[10][i], (got[1][i], got[6][i], got[10][i]))
         check("past_15_nm_a_prized_fish_leads_on_counts_and_water_in_any_month", got[1][3] and got[1][3][0] == 'Yellowfin tuna' and got[1][3][2] == 'prized', got[1][3])
@@ -230,6 +237,7 @@ async def main():
 
         # ---- 7. warm water is not marked down for the open-water fish; cold water still is; other fish keep both ends
         WARM = ['Yellowtail', 'Bluefin tuna', 'Yellowfin tuna', 'Albacore', 'Skipjack', 'Dorado', 'Bonito', 'Barracuda', 'White seabass']
+        for finished in (pw, pn): await finished.context.close()
         hot = await page(known=K5, water=78); bad = {}; none = []
         for f in WARM:
             Q, _ = await plan(hot, fish=f, rng='60'); a = (Q or {}).get('all', [])
@@ -241,12 +249,14 @@ async def main():
         check("yellowtail_at_78_degrees_scores_as_it_does_at_66", score(Yh, 'Aliso pipe') is not None and abs(score(Yh, 'Aliso pipe') - score(P5, 'Aliso pipe')) < 0.01 and Yh['spots'][0].get('known'), (score(Yh, 'Aliso pipe'), score(P5, 'Aliso pipe')))
         Ch, _ = await plan(hot, fish='Calico bass', rng='15'); Sh, _ = await plan(hot, fish='Opah', rng='60')
         check("calico_bass_and_opah_keep_their_upper_bound", Ch and any('warmer than' in x for s in Ch['all'] for x in s['why']) and Sh is not None and all('right in' not in x for s in Sh.get('all', []) for x in s['why']), (Ch and Ch['all'][:1], Sh and Sh.get('all', [])[:1]))
+        await hot.context.close()
         cold = await page(known=K5, water=59); Yk, _ = await plan(cold, rng='15'); a = (Yk or {}).get('all', [])
         check("below_its_lower_bound_a_known_ground_does_not_rank_first_by_right_and_the_plan_says_cooler", a and all(any('cooler than' in x for x in s['why']) for s in a if s.get('known')) and score(Yk, 'Aliso pipe') < score(P5, 'Aliso pipe') - 1.5, a[:3])
         k5c = [dict(K5[1])] ; kcold = await page(known=k5c, water=59); Yq, _ = await plan(kcold, rng='20'); aq = (Yq or {}).get('all', [])
         check("in_cold_water_real_structure_can_outrank_a_known_ground", aq and any(s.get('known') for s in aq) and all(s['sc'] >= aq[i + 1]['sc'] - 1e-9 for i, s in enumerate(aq[:-1]) if not s.get('bk') and not aq[i + 1].get('bk')), [(s['n'], round(s['sc'], 2)) for s in aq[:5]])
 
         # ---- 8. the switch off, away from Dana Point: nothing else moves
+        for finished in (cold, kcold): await finished.context.close()
         M_on, _ = await plan(k5, 'best', '15', 'Mission Bay'); M_off, _ = await plan(off, 'best', '15', 'Mission Bay'); O_on, _ = await plan(k5, 'Yellowtail', '40', 'Oceanside Harbor'); O_off, _ = await plan(off, 'Yellowtail', '40', 'Oceanside Harbor')
         check("the_switch_changes_nothing_for_a_harbor_with_no_known_grounds", sig(M_on) and sig(M_on) == sig(M_off) and sig(O_on) and sig(O_on) == sig(O_off), (sig(M_on), sig(M_off), sig(O_on), sig(O_off)))
         Yo, _ = await plan(off, rng='15')
@@ -254,6 +264,7 @@ async def main():
 
         # ---- a second real case (Dec 12, 2026): the San Diego day boats were loaded with yellowfin in 71°F water. Nothing in this build may keep yellowfin out of a December plan,
         # and no place offered for them is an artificial reef. (Which break leads is not this build's business; see the report.) The pinned day's own counts and water.
+        for finished in (pg, k5, off): await finished.context.close()
         sd = await page(land=None, water=None)
         for port, rng in (('Mission Bay', '30'), ('Mission Bay', '40'), ('Point Loma', '30'), ('Point Loma', '40')):
             Q, tq = await plan(sd, 'best', rng, port)

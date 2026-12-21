@@ -876,3 +876,32 @@ html[data-sd]:not([data-sd="nv"]) .setbtn[aria-expanded=true] { color: var(--sd-
 /* ICONS:END */
 /* Dec 14 sweep: room above and below a harbor name on two or three lines (after the looks' own padding rules) */
 html #portBtn .hin.hin { padding-top: 6px; padding-bottom: 6px; }
+
+/* The warning is a separate action, even when it sits on top of the chart. */
+.homeChart { position:relative; flex:none; }
+#home #warnChip { border:0; cursor:pointer; pointer-events:auto; height:auto; min-height:44px; padding:6px 10px; line-height:1.25; text-align:left; z-index:1; }
+#home #warnChip .ht { white-space:normal; overflow-wrap:anywhere; }
+#home #warnChip:focus-visible { outline:3px solid var(--hink); outline-offset:2px; clip-path:none; }
+#home .hcells .hcell:last-child :is(.hval,.hsub) { white-space:normal; overflow-wrap:break-word; text-wrap:balance; }
+html[data-sd="nv"] #hpgTitle .planIcon { filter: url(#sdnv); }
+#hpgTitle .planIcon { border-radius:8px; flex:none; width:36px; height:36px; }
+@media(max-width:415px) { #home .hcells .hcell:last-child .hval { max-width:7em; } }
+
+#home #ageChip.old { border:2px dotted currentColor; }
+#home #ageChip.old::before { content:'Old'; }
+#home #warnChip.uncertain { border:2px dashed currentColor; }
+#home #warnChip svg { flex:none; }
+#hpage #planCurrents,#hpage #autoBack { color:var(--pg-ink); font-weight:600; }
+#hpage #planBox .planhead h2 { font-size:18px; }
+#hpage #planBox .plandays { margin-inline:0; }
+
+#home .homeChart { display:flex; flex-direction:column; }
+#home #warnChip.multiple { position:static; display:block; background:none; color:var(--hink); text-transform:none; letter-spacing:0; padding:0; order:-1; width:100%; max-width:none; align-self:stretch; margin-bottom:8px; }
+#home #warnChip.multiple .ht { white-space:pre-line; }
+
+#home #warnChip.multiple[hidden],#home #warnChip.multiple svg{display:none}
+#home #warnChip.multiple .ht{display:grid;gap:6px}
+#home #warnChip.multiple .ht>span{display:grid;gap:3px;padding:9px 12px;border-radius:8px;font:600 17px/1.2 Barlow,sans-serif}
+#home #warnChip.multiple small{font-weight:500;font-size:15px}
+#home #warnChip.multiple .advisory{background:#ffdd9b;color:#36270f;border-left:5px solid #a66414}
+#home #warnChip.multiple .warning{background:#953b23;color:#fff;border-left:5px solid #651702}

@@ -75,7 +75,8 @@ async def main():
             await pg.evaluate("window.__shared = null"); await pg.click('#planShare'); await pg.wait_for_timeout(200); shared = await pg.evaluate("window.__shared") or ''
             return {'P': P, 'out': out, 'share': shared, 'top': (P or {}).get('verdict') or {}}
         # ---- the planner's controls: every label and help text in the Plan for box, before any plan is made
-        pg = await page()
+        # A calm forecast alone can't establish a complete alert check.
+        pg = await page(alerts={'features': []})
         ctl = await pg.evaluate("""(() => { const b = document.querySelector('#planBox'); const all = [...b.querySelectorAll('*')].flatMap(e => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('placeholder')]).filter(Boolean);
           return { text: b.innerText, attrs: all, small: document.querySelector('.plansmall:has(#planSmall)').innerText, smallAria: document.querySelector('#planSmall').getAttribute('aria-label') }; })()""")
         check("the_planners_controls_use_none_of_the_banned_words", not banned(ctl['text'] + '\n' + '\n'.join(ctl['attrs'])), banned(ctl['text'] + '\n'.join(ctl['attrs'])))
@@ -213,13 +214,13 @@ async def main():
             def fn(body):
                 for g in body['grids']: g['nowEnd'] = t
             return fn
-        # 13. a plan for today covers what's left of the daylight: "now to sunset", never "sunrise to sunset"
+        # 13. the forecast includes the return and margin. Sunset is 4:44 PM, sunrise 6:43 AM.
         pt = await page()
         R = await plan(pt, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}, day='2026-12-11'); t13 = ((R or {}).get('top') or {}).get('txt', '')
-        check("fixes_data_13_todays_plan_says_now_to_sunset", 'now to sunset' in t13 and 'sunrise to sunset' not in t13, R and R['top'])
-        check("fixes_data_1_control_todays_plan_with_currents_3_hours_old_calls_them_todays_readings", R and 'Water and currents are today’s readings' in R['out'], [l for l in (R or {}).get('out', '').split('\n') if 'readings' in l])
+        check("fixes_data_13_today_covers_now_through_return_margin", 'now to Fri, Dec 11, 6:11 PM' in t13 and 'sunrise to sunset' not in t13, R and R['top'])
+        check("fixes_data_1_currents_show_both_grid_ages", R and '2 km 3 hours old' in R['out'] and '6 km 3 hours old' in R['out'], [l for l in (R or {}).get('out', '').split('\n') if 'readings' in l])
         R = await plan(pt, 'Mission Bay', fc={'kn': 6, 'wave': 0.6}, day='2026-12-12'); t13b = ((R or {}).get('top') or {}).get('txt', '')
-        check("fixes_data_13_tomorrows_plan_still_says_sunrise_to_sunset", 'sunrise to sunset' in t13b, R and R['top'])
+        check("fixes_data_13_tomorrow_covers_predawn_through_return_margin", 'Sat, Dec 12, 5:12 AM to Sat, Dec 12, 6:11 PM' in t13b and 'sunrise to sunset' not in t13b, R and R['top'])
         # 5. the flags go by the rounded numbers the plan prints: 19.6 kn reads "20 kn" and 7.6 ft reads "8 ft", so both are flagged
         await pt.evaluate("o => sfcT.plan.fix(o)", {**PIN, 'wx': {'*': {'lo': 6, 'hi': 19.6, 'seas': 2, 'per': 12}}})
         R = await plan(pt, 'Point Loma', rng='25', fc={'kn': 10, 'wave': 0.6, 'gust': 14}, day='2026-12-12')

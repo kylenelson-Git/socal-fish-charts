@@ -49,6 +49,10 @@ async def main():
             ctx = await b.new_context(viewport={'width': 390, 'height': 844}, timezone_id='America/Los_Angeles'); pg = await ctx.new_page(); pg.errs = []
             pg.on("pageerror", lambda e: pg.errs.append(str(e))); await pg.clock.set_fixed_time(now)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            # A calm wind forecast alone does not establish that alerts were checked.
+            if not store:
+                await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(
+                    json={'features': []}, headers={'Access-Control-Allow-Origin': '*'}))
             await pg.route("**/data/kelp.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'v': 1, 'z': 14, 'tiles': []})))
             await pg.route("**/data/landings.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(land)))
             init = "localStorage.setItem('sfc.test', '1');" + ''.join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});" for k, v in (store or {}).items())
@@ -88,7 +92,7 @@ async def main():
 
         # 2. every advisory that touches the plan is printed; the harbor's own inner zone always counts unless Stay in the bay is on
         day = lambda h: ms(2026, 12, 10, h)
-        two = {'at': ms(2026, 12, 9, 19, 30), 'list': [
+        two = {'schema': 2, 'at': ms(2026, 12, 9, 19, 30), 'list': [
             {'event': 'Small Craft Advisory', 'zones': ['PZZ740'], 'onset': day(15), 'ends': ms(2026, 12, 11, 8), 'what': 'Northwest winds 15 to 25 kt.', 'rank': 2},
             {'event': 'Gale Watch', 'zones': ['PZZ745'], 'onset': day(15), 'ends': ms(2026, 12, 11, 8), 'what': 'Northwest winds 30 kt possible.', 'rank': 2}]}
         pa = await page(NOW, landings(D0), store={'sfc.alerts': two})
@@ -101,8 +105,8 @@ async def main():
         A2, _ = await plan(pa, 'Mission Bay', 'Halibut', '5', small=True)
         check('and flagged for a small boat', A2 and A2['verdict']['txt'].startswith('⚠️ Flags:') and 'Small Craft Advisory' in A2['verdict']['txt'], A2 and A2['verdict'])
         A3, ta3 = await plan(pa, 'Mission Bay', 'best', '15', bay=True)
-        check('Stay in the bay: the ocean advisory is printed as outside the plan, and the day can read Good', A3 and A3['verdict']['cls'] == 'good' and 'Small Craft Advisory' in ta3 and 'outside this plan' in ta3, A3 and (A3['verdict'], line(ta3, 'Small Craft')))
-        dana = {'at': ms(2026, 12, 9, 19, 30), 'list': [
+        check('Bay plan keeps the ocean advisory in its own group and identifies cached information', A3 and A3['verdict']['cls'] == 'good' and 'Small Craft Advisory' in ta3 and 'Other area warnings' in ta3 and 'Other waters in this forecast zone' in ta3 and 'Last known' in ta3, A3 and (A3['verdict'], line(ta3, 'Small Craft')))
+        dana = {'schema': 2, 'at': ms(2026, 12, 9, 19, 30), 'list': [
             {'event': 'Small Craft Advisory', 'zones': ['PZZ655'], 'onset': day(15), 'ends': ms(2026, 12, 11, 8), 'what': 'West winds 15 to 25 kt.', 'rank': 2},
             {'event': 'Gale Watch', 'zones': ['PZZ676'], 'onset': day(15), 'ends': ms(2026, 12, 11, 8), 'what': 'Gales possible.', 'rank': 2}]}
         pd = await page(NOW, landings(D0), store={'sfc.alerts': dana})
