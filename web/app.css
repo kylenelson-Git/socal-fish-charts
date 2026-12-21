@@ -963,3 +963,28 @@ button.beta::after { inset: -13px -8px; }
 
 /* Keep missing depth status on the existing scale, including in compact mode. */
 #legend .bottomStatus { font-size: 11px; font-weight: 650; line-height: 1.2; margin-top: 4px; white-space: normal; }
+
+/* Trip plan uses the selected screen palette and the boat speed shared with routes. */
+#planBox .planhead,.cruiseHead,.cruiseLine,.tripBack>div { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+#planBox .planhead { margin-bottom:8px; }
+#planBox .planhead h2 { margin:0; }
+#planCurrents,#autoBack { min-height:44px; font-size:16px; text-decoration:underline; text-underline-offset:3px; }
+#planBox .cruise,#planBox .tripBack { flex:1 0 100%; min-width:0; padding:8px 0; border-top:1px solid var(--line); }
+#planBox .cruise label,#planBox .tripBack label { display:flex; justify-content:center; flex-direction:column; min-height:46px; font-size:16px; color:var(--ink); font-weight:650; }
+#planBox .cruiseHead label { flex:1; }
+#planBox :is(#planSpeed,#backTime) { font-size:16px; min-height:44px; background:var(--panel); border:1px solid var(--line); border-radius:8px; color:var(--ink); font-variant-numeric:tabular-nums; }
+#planBox #planSpeed { width:65px; text-align:center; }
+#backTime { min-width:118px; padding:4px; max-width:100%; }
+#planBox .cruiseLine { flex-wrap:nowrap; margin-top:5px; }
+#planBox .cruiseLine button { flex:none; width:46px; height:46px; border-radius:10px; border:1px solid var(--line); background:var(--chip); color:var(--ink); font:600 24px/1 system-ui,sans-serif; touch-action:manipulation; }
+#planBox .cruiseLine button:disabled { opacity:.45; }
+#cruiseRange { flex:1 1 auto; min-width:0; width:100%; height:44px; margin:0; cursor:pointer; accent-color:var(--pg-accent-ink,var(--ink)); }
+#planBox :is(#cruiseRange,#planSpeed,#backTime,.cruiseLine button,#autoBack,#planCurrents):focus-visible { outline:3px solid var(--ink); outline-offset:2px; }
+#planBox .tripBack>div { margin:4px 0; }
+#backHint { margin:0; line-height:1.35; }
+.tripTimes { margin:12px 0; display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:12px; border-block:1px solid var(--line); }
+.tripTimes span,.tripTimes b { display:block; }
+.tripTimes span { font-size:14px; color:var(--sub); }
+.tripTimes b { font-size:22px; line-height:1.25; font-variant-numeric:tabular-nums; }
+#planOut .warning-group { margin:12px 0 4px; font-size:16px; }
+#planOut .planverdict { overflow-wrap:anywhere; }

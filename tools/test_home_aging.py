@@ -4,7 +4,7 @@ are read back:
   - Wind, Waves, Water (the nearest buoy within 25 nm): plain while the reading is 1.5 hours old or less (OLD_H); past that the cell says "N h old" in the
     old style; past 12 hours the buoy is dropped: Wind and Waves show "—", "Over 12 h old", and Water falls back to the temperature map at the harbor
     ("Satellite, <day>"), old when the temps are (tempsOld);
-  - Current: plain while the radar grid's newest hour is 6 hours old or less (app.js CUR_OLD_H, handed to home.js), then "N h old" in the old style;
+  - Tide: the next predicted high or low, including day on rollover, unavailable when exhausted.
   - the Map card's chip (#ageChip): "Temps <day>", old once the day is before yesterday or the chart (D.asof) is over 24 hours old.
 Point Loma: its buoys are fresh at the pinned moment (0.5 to 1.5 h) and its current 3 h old. data/app.json is served with today's sharp map
 (stats.fromSharp = the pinned day, no build notes) so the chip starts fresh; its asof (10:55 UTC) makes the chart 9.3 h old at the pinned moment.
@@ -43,13 +43,19 @@ async def main():
             await route.fulfill(response=resp, body=json.dumps(body))
         await pg.route("**/data/app.json*", fresh_temps)
         await pg.add_init_script("try { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', JSON.stringify({ port: %d })); localStorage.setItem('sfc.ver', JSON.stringify('0.28.0')); } catch (e) {}" % PORT)
+        levels = {"predictions":[{"type":"H","v":"3.3","t":"2026-12-11 13:05"},
+                                {"type":"L","v":"-0.9","t":"2026-12-11 17:35"},
+                                {"type":"H","v":"4.1","t":"2026-12-12 03:00"},
+                                {"type":"L","v":None,"t":"2026-12-11 12:25"},
+                                {"type":"H","v":" ","t":"2026-12-12 23:15"}]}
+        await pg.route("https://api.tidesandcurrents.noaa.gov/**", lambda r: r.fulfill(json=levels,headers={"Access-Control-Allow-Origin":"*"}))
         await pg.goto(BASE + "index.html")
         for _ in range(600):   # a plain poll
             if await pg.evaluate("document.body.dataset.ready === '1' && document.querySelectorAll('#line .hcell').length >= 4 && !document.querySelector('#ageChip').hidden"): break
             await asyncio.sleep(0.1)
         await asyncio.sleep(1)
         st = {0: await pg.evaluate(READ)}
-        check("home_is_up_on_point_loma_with_its_four_cells", st[0]['cur'] == 'home' and set(st[0]['cells']) == {'Wind', 'Waves', 'Water', 'Current'}, st[0])
+        check("home_is_up_on_point_loma_with_its_four_cells", st[0]['cur'] == 'home' and set(st[0]['cells']) == {'Wind', 'Waves', 'Water', 'Tide'}, st[0])
         for gone, h in ((0, 1), (1, 6), (6, 30)):
             await pg.clock.fast_forward((h - gone) * 3600000)   # fires the minute's redraw once
             want = FIX.timestamp() * 1000 + h * 3600000; r = None
@@ -62,32 +68,66 @@ async def main():
         age = lambda cell: int(AGE.match(cell['sub']).group(1)) if cell and AGE.match(cell['sub']) else None
 
         # at load: every reading fresh, plain; the chip fresh
-        for k in ('Wind', 'Waves', 'Water', 'Current'):
+        for k in ('Wind', 'Waves', 'Water', 'Tide'):
             check(f"at_load_{k.lower()}_is_plain", c[0][k]['value'] != '—' and not c[0][k]['old'] and age(c[0][k]) is None, c[0][k])
         check("at_load_the_map_cards_chip_says_todays_temps_and_is_not_old", st[0]['chip'] and st[0]['chip']['text'] == 'TEMPS DEC 11' and not st[0]['chip']['old'], st[0]['chip'])
 
-        # +1 h: the buoys past 1.5 h say their age, old style; the current (4 h) is the radar's usual lag, plain
+        # +1 h: the buoys past 1.5 h say their age, old style; the next tide has changed
         for k in ('Wind', 'Waves', 'Water'):
             check(f"plus_1h_{k.lower()}_says_its_age_in_the_old_style", c[1][k]['value'] == c[0][k]['value'] and c[1][k]['old'] and age(c[1][k]) in (2, 3), c[1][k])
             check(f"plus_1h_{k.lower()}_old_style_looks_different", c[1][k]['color'] != c[0][k]['color'], [c[0][k]['color'], c[1][k]['color']])
-        check("plus_1h_current_4h_old_is_still_plain", not c[1]['Current']['old'] and age(c[1]['Current']) is None and c[1]['Current']['sub'] == c[0]['Current']['sub'], c[1]['Current'])
+        check("at_load_next_high", c[0]['Tide']['value']=='HIGH' and c[0]['Tide']['sub']=='3.3 ft' and '1:05 PM' in st[0]['line'], st[0])
+        check("plus_1h_next_low_including_negative_height", c[1]['Tide']['value']=='LOW' and c[1]['Tide']['sub']=='-0.9 ft' and '5:35 PM' in st[1]['line'] and 'minus 0.9 feet' in st[1]['line'], st[1])
         check("plus_1h_chip_still_fresh", st[1]['chip'] and not st[1]['chip']['old'], st[1]['chip'])
 
-        # +6 h: the buoys 5 h older than at +1; the current past CUR_OLD_H (6 h) says its age, and the spoken line says it too
+        # +6 h: the buoys 5 h older than at +1; the next high is tomorrow
         for k in ('Wind', 'Waves', 'Water'):
             check(f"plus_6h_{k.lower()}_is_5h_older", c[6][k]['old'] and age(c[6][k]) is not None and age(c[1][k]) is not None and age(c[6][k]) - age(c[1][k]) == 5, [c[1][k], c[6][k]])
-        cn = age(c[6]['Current'])
-        check("plus_6h_current_past_6h_says_its_age_in_the_old_style", c[6]['Current']['old'] and cn is not None and 6 < cn <= 10 and c[6]['Current']['color'] != c[0]['Current']['color'], c[6]['Current'])
-        check("plus_6h_the_spoken_line_says_the_currents_age", cn is not None and f"{cn} h old" in st[6]['line'], st[6]['line'])
+        check("plus_6h_tomorrows_high_shows_day", c[6]['Tide']['value']=='HIGH' and c[6]['Tide']['sub']=='4.1 ft' and 'Sat 3:00 AM' in st[6]['line'], st[6])
         check("plus_6h_chip_still_fresh_chart_15h_old", st[6]['chip'] and not st[6]['chip']['old'], st[6]['chip'])
 
-        # +30 h: the buoys past 12 h are dropped; Water falls back to the map, old with the temps; the current 24 h older; the chip old
+        # +30 h: the buoys past 12 h are dropped; Water falls back to the map, old with the temps; no remaining tide predictions; the chip old
         for k in ('Wind', 'Waves'):
             check(f"plus_30h_{k.lower()}_reading_over_12h_is_dropped", c[30][k]['value'] == '—' and c[30][k]['sub'] == 'Over 12 h old' and c[30][k]['old'], c[30][k])
         check("plus_30h_water_falls_back_to_the_map_and_is_old_with_the_temps", c[30]['Water']['value'] != '—' and c[30]['Water']['sub'] == 'Satellite, Dec 11' and c[30]['Water']['old'], c[30]['Water'])
-        check("plus_30h_current_is_24h_older_than_at_plus_6h", c[30]['Current']['old'] and age(c[30]['Current']) is not None and cn is not None and age(c[30]['Current']) - cn == 24, [c[6]['Current'], c[30]['Current']])
+        check("plus_30h_past_or_malformed_predictions_cannot_be_a_zero_tide", c[30]['Tide']['value']=='—' and c[30]['Tide']['sub']=='No data' and 'next tide unavailable' in st[30]['line'], st[30])
         check("plus_30h_chip_is_old_chart_over_24h", st[30]['chip'] and st[30]['chip']['text'] == 'TEMPS DEC 11' and st[30]['chip']['old'] and st[30]['chip']['bg'] != st[0]['chip']['bg'], [st[0]['chip'], st[30]['chip']])
         check("the_clock_moved_as_asked", all(abs(st[h]['now'] - (FIX.timestamp() * 1000 + h * 3600000)) < 120000 for h in st), {h: st[h]['now'] for h in st})
+        # Delay the first harbor until after the second has saved a real zero.
+        # Use the normal harbor selector. Nothing leaves the offline fixture.
+        await pg.evaluate("""() => {
+          const normal = window.fetch;
+          window.tideWait = {};
+          window.fetch = (url, ...args) => {
+            const u = new URL(url.url || url, location.href);
+            if (u.hostname!=='api.tidesandcurrents.noaa.gov' || u.searchParams.get('interval')!=='hilo') return normal(url,...args);
+            return new Promise(done => {
+              tideWait[u.searchParams.get('station')] = (type,v) => done(new Response(JSON.stringify({
+                predictions:[{t:'2026-12-12 20:05',type,v}]
+              }),{headers:{'Content-Type':'application/json'}}));
+            });
+          };
+          for (const k of Object.keys(localStorage)) if (k.startsWith('sfc.tide.')) localStorage.removeItem(k);
+          window.changeHarbor = p => {
+            const sel=document.querySelector('#port'); sel.value=p; sel.dispatchEvent(new Event('change',{bubbles:true}));
+          };
+          changeHarbor(2);
+          changeHarbor(3);
+        }""")
+        await asyncio.sleep(.2)
+        wait = await pg.evaluate(READ)
+        check("no_previous_height_while_switching_harbors", wait['cells']['Tide']['value']=='—',wait)
+        await pg.evaluate("tideWait.TWC0405('H','0.0')")
+        await asyncio.sleep(.3)
+        await pg.evaluate("tideWait.TWC0413('L','-0.9')")
+        await asyncio.sleep(.3)
+        result = await pg.evaluate(READ)
+        keys = await pg.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('sfc.tide.'))")
+        check("late_response_cannot_replace_new_harbor_or_its_saved_zero", result['cells']['Tide']['value']=='HIGH' and result['cells']['Tide']['sub']=='0.0 ft' and len(keys)==1 and keys[0].startswith('sfc.tide.TWC0405.'), [result,keys])
+        await pg.evaluate("changeHarbor(3)")
+        await asyncio.sleep(.2)
+        saved = await pg.evaluate(READ)
+        check("saved_tide_is_identified_on_reselection_without_a_network_response", 'saved prediction' in saved['line'] and '0.0 feet' in saved['line'] and 'Saved' in await pg.locator('#tideNote').text_content(),saved)
         check("no_page_errors", not errs, errs[:5])
         await b.close()
     print(f"{passes} passed, {len(fails)} failed in {time.monotonic() - t0:.0f} s", flush=True)

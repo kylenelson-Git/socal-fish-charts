@@ -357,18 +357,31 @@ window.sfcHomeStart = A => {
   }
   // Plan says what to plan around: the pick once a plan is made, the next tide, and the next morning's wind and seas
   const fcKey = () => { const hp = harborPoint(3); return hp ? `fc.${hp.lat},${hp.lng}` : null; };   // where the app keeps the NWS forecast for this harbor
-  function nextTide() {
-    const d = A.tideData; if (!Array.isArray(d)) return null;
-    const now = new Date(), today = laDay(now), pn = laParts(now), nowMin = (+pn.hour % 24) * 60 + +pn.minute;
-    for (const q of d) {
-      const day = String(q.t).slice(0, 10), [h, m] = String(q.t).slice(11).split(':').map(Number);
-      // Dec 14 review: a tide on another day leads with its day and time ("Sat 3:02 AM High 4.2 ft"), so a narrow tile that cuts the
-      // end still shows when; today's keeps its old order
-      const clock = `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`, hl = `${q.h ? 'High' : 'Low'} ${(+q.v).toFixed(1)} ft`;
-      if (day > today) return `${fmtWkd.format(new Date(`${day}T12:00:00Z`))} ${clock} ${hl}`;
-      if (day === today && h * 60 + m > nowMin) return `${hl} ${clock}`;
+  function upcomingTide() {
+    const d=A.tideData;
+    if(!Array.isArray(d))return null;
+    const now=new Date(), today=laDay(now), pn=laParts(now);
+    const minutes=(Number(pn.hour)%24)*60+Number(pn.minute);
+    let best=null;
+    for(const q of d) {
+      if(!q||!Number.isFinite(q.v)||typeof q.h!=='boolean'||typeof q.t!=='string')continue;
+      const m=/^(\d{4}-\d\d-\d\d)[ T](\d\d):(\d\d)(?::\d\d)?$/.exec(q.t);
+      if(!m)continue;
+      const [,day,hh,mm]=m,h=+hh,min=+mm;
+      if(h>23||min>59||day<today||(day===today&&h*60+min<=minutes))continue;
+      const midday=new Date(day+'T12:00:00Z');
+      if(!Number.isFinite(+midday)||midday.toISOString().slice(0,10)!==day)continue;
+      const key=day+hh+mm;
+      if(best&&best.key<=key)continue;
+      best={key,kind:q.h?'High':'Low',height:q.v.toFixed(1)+' ft',
+        clock:((h%12)||12)+':'+mm+(h<12?' AM':' PM'),
+        weekday:day!==today?fmtWkd.format(midday):''};
     }
-    return null;
+    return best;
+  }
+  function nextTide() {
+    const t=upcomingTide(); if(!t)return null;
+    return t.weekday ? [t.weekday,t.clock,t.kind,t.height].join(' ') : [t.kind,t.height,t.clock].join(' ');
   }
   function nextMorning() {   // 6 to 11 AM, today's until 9 AM and tomorrow's after: the strongest wind and the biggest seas in it
     const key = fcKey(), f = key ? store.get(key, null) : null, now = Date.now();
@@ -425,7 +438,12 @@ window.sfcHomeStart = A => {
     // in exactly one group, Groups opens its chat at once (the website: the iPhone app has no chat yet); closing it leaves the Groups list
     if (SMART.chatFirst && b.dataset.go === 'groups' && cur === 'groups' && !NATIVE && convos().length === 1 && !convos()[0].gone) { try { crewChatOpen(convos()[0].i); } catch (err) { console.error(err); } }
   });
-  onClick($('#mapTile'), e => { e.preventDefault(); if (e.target && e.target.closest && e.target.closest('#warnChip.unchecked')) { lastTab.plan = 'today'; if (cur === 'plan') tab('today'); else go('plan'); } else go('map'); });   // v0.31.1: an unchecked-warnings chip opens Plan
+  onClick($('#mapTile'), e => { e.preventDefault(); go('map'); });
+  onClick($('#warnChip'), e => {
+    e.preventDefault();
+    lastTab.plan = 'today';
+    if (cur === 'plan') tab('today'); else go('plan');
+  });
   onClick($('#portBtn'), () => { if (dataReady) pickPort(false); });   // (no harbors to pick from until today's data is in)
 
   // the home port's name, kept for a start when today's data doesn't load (v0.29.1)
@@ -467,7 +485,7 @@ window.sfcHomeStart = A => {
     return { kn: kmh / 1.852, dir: at(f.dir), grid: f.src === 'grid' };
   }
   const why = r => (!A.NOW ? 'Didn’t load' : r && r.stale ? 'Over 12 h old' : 'None nearby');   // short: a cell is a quarter of a phone
-  function lineCells() {
+  function lineCells(home=false) {
     const p = port(), hp = harborPoint(); if (!p || !hp) return null;
     const cells = [], words = [], none = (label, sub) => cells.push({ label, value: '—', sub, old: true });
     // Wind: the nearest station; else (v0.36, Kyle Dec 13, 11:59 AM) the saved forecast for this hour, labeled; and when a warning or
@@ -503,23 +521,40 @@ window.sfcHomeStart = A => {
       cells.push({ label: 'Water', value: `${sat.toFixed(1)}°`, sub: day ? `${blend ? 'Blend' : 'Satellite'}, ${A.lab(day)}` : 'Satellite map', old: tempsOld() });
       words.push(`water ${sat.toFixed(1)} degrees on the ${blend ? 'satellite blend' : 'satellite map'}${day ? ` of ${A.lab(day)}` : ''}`);
     } else none('Water', why(wt));
-    const c = curAt(hp.lat, hp.lng), d = c ? curDesc(c) : null;
-    if (d) {
-      const bound = d.word === 'Slack' ? 'Under 0.1 kn' : `Toward ${d.comp}`;   // (v0.36: the way the water moves; north and south were wrong where the coast runs east-west)
-      // fixes-data (Dec 14): the radar reading's own age, from its grid's newest hour; past the app's 6 hours (CUR_OLD_H: the radar runs a few
-      // hours late as a rule) the cell says how old it is, in the old style. Baja's Navy drift is a forecast for this hour (no age)
-      const ch = A.curAgeH ? A.curAgeH(c) : null, old = ch != null && ch > (A.CUR_OLD_H || 6);   // (app.js's own, through its exports: home.js can't see inside app.js)
-      cells.push({ label: 'Current', value: d.word.toUpperCase(), sub: old ? ageWords(ch) : bound, old });
-      words.push(`current ${d.word.toLowerCase()}${old ? `, ${ageWords(ch)}` : ''}`);
-    } else none('Current', A.C || p.mx ? 'None here' : 'Didn’t load');
+    if(home){
+      const t=upcomingTide();
+      if(t){
+        const when=(t.weekday?t.weekday+' ':'')+t.clock;
+        cells.push({label:'Tide',value:t.kind.toUpperCase(),sub:t.height,sub2:when});
+        const spokenHeight=t.height.replace(/^-/, 'minus ').replace(/ ft$/, ' feet');
+        words.push((A.tideSaved?'saved prediction, ':'prediction, ')+'next tide '+t.kind.toLowerCase()+', '+spokenHeight+' at '+when+' Pacific time');
+      }else{
+        none('Tide','No data');
+        words.push('next tide unavailable');
+      }
+    }else{
+      const c = curAt(hp.lat, hp.lng), d = c ? curDesc(c) : null;
+      if (d) {
+        const bound = d.word === 'Slack' ? (d.kn === 0 ? 'No direction' : 'Under 0.1 kn') : `Toward ${d.comp}`;   // (v0.36: the way the water moves; north and south were wrong where the coast runs east-west)
+        // fixes-data (Dec 14): the radar reading's own age, from its grid's newest hour; past the app's 6 hours (CUR_OLD_H: the radar runs a few
+        // hours late as a rule) the cell says how old it is, in the old style. Baja's Navy drift is a forecast for this hour (no age)
+        const ch = A.curAgeH ? A.curAgeH(c) : null, old = ch != null && ch > (A.CUR_OLD_H || 6);   // (app.js's own, through its exports: home.js can't see inside app.js)
+        cells.push({ label: 'Current', value: c.allZero && !c.baja && !c.model && !c.near ? '0 KN' : d.word.toUpperCase(), sub: c.baja || c.model ? 'Model' : old ? ageWords(ch) : c.near ? 'Nearby' : bound, old });
+        words.push(`current ${c.allZero && !c.baja && !c.model && !c.near ? 'measured zero knots, no direction' : d.word.toLowerCase()}${A.observationLabel ? `, ${A.observationLabel(c)}` : old ? `, ${ageWords(ch)}` : ''}`);
+      } else {
+        const why = A.C && A.radarGap ? A.radarGap(hp.lat, hp.lng) : p.mx ? 'None here' : 'Didn’t load';
+        none('Current', why);
+        words.push(`current unavailable, ${why}`);
+      }
+    }
     const s = words.length ? words.join(', ') : 'no readings near the harbor right now';
     return { cells, sentence: `At ${p.n}: ${s[0].toUpperCase()}${s.slice(1)}.` };
   }
   function drawLine() {
-    const el = $('#line'), l = dataReady && portSet() ? lineCells() : null;
+    const el = $('#line'), l = dataReady && portSet() ? lineCells(true) : null;
     if (failed && !dataReady) retryBtn().hidden = false; else if ($('#homeRetry')) $('#homeRetry').hidden = true;
     if (failed && !dataReady) { el.innerHTML = '<span class="hwait hfail">Couldn’t load today’s data. The map still works.</span>'; el.setAttribute('aria-label', ''); return; }
-    if (!l) { el.innerHTML = `<span class="hwait">${dataReady ? (portSet() ? 'No harbor picked' : 'Pick your home port to see the wind, waves, water and current outside it.') : 'Loading today’s readings…'}</span>`; el.setAttribute('aria-label', ''); return; }
+    if (!l) { el.innerHTML = `<span class="hwait">${dataReady ? (portSet() ? 'No harbor picked' : 'Pick your home port to see the wind, waves, water and next tide.') : 'Loading today’s readings…'}</span>`; el.setAttribute('aria-label', ''); return; }
     el.setAttribute('aria-label', l.sentence);
     el.innerHTML = l.cells.map(c => `<span class="hcell${c.warn ? ' hwarnc' : ''}"><span class="hlab">${esc(c.label)}</span><b class="hval">${c.gust ? `<span class="hrange">${esc(c.value)}</span> <small class="hgust">${esc(c.gust)}</small>` : esc(c.value)}</b><span class="hsub${c.old ? ' old' : ''}">${esc(c.sub)}</span>${c.sub2 ? `<span class="hsub hsub2">${esc(c.sub2)}</span>` : ''}</span>`)
       .join('<span class="hrule" aria-hidden="true"></span>');
@@ -544,18 +579,52 @@ window.sfcHomeStart = A => {
     const chip = $('#warnChip'), t = chip.querySelector('.ht'), now = Date.now();
     let hw = null, hs = null, failed = false; try { hw = harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null; } catch (e) { failed = !hw; console.error('Home: the warnings couldn’t be read', e); }
     const unchecked = failed || (!hw && !hs && A.alertsTried && (A.alertsFailed || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
-    chip.hidden = !(hw || hs || unchecked) || !portSet();
+    const others = failed ? [] : A.harborOthers(hs ? null : hw,now);
+    const next = !hw && !hs ? others.shift() : null;
+    chip.hidden = !(hw || hs || unchecked || next) || !portSet();
     if (chip.hidden) return;
     if (hw && hw.rank > 2) { chip.className = 'hchip warn'; t.textContent = hw.label; }
     else if (hs) { chip.className = 'hchip warn'; t.textContent = stormTitle(hs); }
     else if (hw) { chip.className = 'hchip adv'; t.textContent = hw.label; }
+    else if (next) {
+      chip.className = next.rank>2?'hchip warn':'hchip adv';
+      t.textContent = next.label;
+    }
     else if (A.alertsAt && !failed) { chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`; }
     else alertFailed();
+    const secondary = others.shift();
+    if (secondary || (!hs && (hw || next) && /May apply|Last known/i.test(t.textContent))) {
+      // Select for urgency first, then keep the visible pair in start order
+      // as the phone crosses the 12 h boundary. Each row owns its status.
+      const all=A.harborOthers(null,now);
+      const first=hs ? {event:t.textContent,rank:3,status:'Storm track'} : next ||
+        all.find(a=>a.id===hw.id && a.event===hw.event && a.onset===hw.onset && a.ends===hw.ends) || hw;
+      const rows=[first,secondary].filter(Boolean).sort((a,b)=>(a.onset??0)-(b.onset??0));
+      const spoken=[];
+      t.replaceChildren();
+      chip.className='hchip multiple '+(rows.some(a=>a.rank>2)?'warn':'adv');
+      for(const a of rows){
+        const row=document.createElement('span'), name=document.createElement('b'), detail=document.createElement('small');
+        row.className=a.rank>2?'warning':'advisory';
+        name.textContent=a.event+(Number.isFinite(a.onset)?' · '+fmtWkd.format(a.onset)+' '+fmtClock.format(a.onset):'');
+        detail.textContent=a.status||'';
+        spoken.push(name.textContent+', '+detail.textContent+(a.lastKnown?', not rechecked':''));
+        row.append(name,detail);t.append(row);
+      }
+      if(others.length){t.append('+'+others.length+' more');spoken.push(others.length+' more');}
+      chip.title=spoken.join('. ')+'. Open Plan for details';
+      chip.setAttribute('aria-label',chip.title);
+      return;
+    }
+    chip.classList.toggle('uncertain', /May apply|Last known/i.test(t.textContent));
+    chip.title = t.textContent + '. Open Plan for details';
+    chip.setAttribute('aria-label', chip.title);
   }
   // v0.31.1 (review): warnings that couldn't be checked or drawn keep the chip up, saying so (a caution, never the "no warnings" look),
   // and a tap opens Plan's Today, where the warnings are. Plain DOM only, so it still works when the drawing above broke.
   function alertFailed() {
     const chip = document.getElementById('warnChip'), t = chip.getElementsByClassName('ht')[0], words = 'Couldn’t check warnings. Open Plan.';
+    chip.setAttribute('aria-label', words); chip.title = words;
     chip.className = 'hchip unchecked failed'; if (t) t.textContent = words; else chip.textContent = words; chip.hidden = false;
   }
   const when = ms => `${laDay(new Date(ms)) === laDay(new Date()) ? '' : fmtWkd.format(ms) + ' '}${fmtClock.format(ms)}`;
@@ -661,6 +730,7 @@ window.sfcHomeStart = A => {
       ['#picScale', (w, h) => [[12, H - 10 - h], [W - 12 - w, H - 10 - h], [(W - w) / 2, H - 10 - h], [22, 88], [W - 22 - w, 88]]],
     ];
     for (const [sel, places] of PLACES) {
+      if (sel === '#warnChip' && $(sel).classList.contains('multiple')) continue;
       const el = $(sel); if (el.hidden) continue;
       el.style.right = 'auto'; el.style.left = '0px'; el.style.top = '0px';
       const w = el.offsetWidth, h = el.offsetHeight, all = places(w, h), at = all.find(([x, y]) => clear(x, y, w, h)) || all[0];
@@ -685,6 +755,11 @@ window.sfcHomeStart = A => {
   function drawSoon() { if (drawT || dead) return; drawT = setTimeout(() => { drawT = 0; if (cur === 'home') draw(); }, 60); }
   let picked = 0;
   function homeShown() { draw(); askIfNoPort(); }
+  if (typeof ResizeObserver === 'function') {
+    const resizeHome = new ResizeObserver(() => { if (cur === 'home') drawSoon(); });
+    for (const id of ['#homePic','#ageChip','#warnChip','#picScale']) resizeHome.observe($(id));
+    undo.push(() => resizeHome.disconnect());
+  }
   const tick = setInterval(() => { if (cur === 'home' && document.visibilityState === 'visible') draw(); }, 60e3);   // ages and the warning keep up
   undo.push(() => { clearInterval(tick); clearTimeout(drawT); });
 

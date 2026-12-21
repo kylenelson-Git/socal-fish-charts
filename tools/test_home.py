@@ -1,6 +1,6 @@
 """v0.29.0, Home (spec: Home screen, approved by Kyle Dec 12; "In the live app (v0.29.0)").
 Every fresh start opens Home: the name and the home-port button, the big Map tile (today's temperatures around the port, any
-marine warning, the one line: wind, waves, water, current), then Groups, Plan, Log book and Settings. A new phone is asked its
+marine warning, the one line: wind, waves, water, tide), then Groups, Plan, Log book and Settings. A new phone is asked its
 harbor once; a phone from before v0.29 keeps its own. Each section opens in the panel with only its own tabs; the map has no
 tab bar and a Layers button; the SD mark and the back gesture go Home. Share links still open the map. CFG.home = false is the
 app as in v0.28 (CFG.homeScreen = false), and each section's tile has its own switch (Bennett's rule).
@@ -103,7 +103,7 @@ async def main():
         one = seed(crews=[group(G1, "The boat")], crewChat={G1: CHAT1}, crewMe="Kyle")
 
         # ---- 1. a new phone: Home, and the one-time port question first
-        ctx, pg, errs = await page(alerts=GALE)
+        ctx, pg, errs = await page(alerts=GALE, tides=TIDES)
         s0 = await st(pg)
         ports = await pg.evaluate("[...document.querySelectorAll('#portList button')].map(b => b.innerText.replace(/\\s+/g, ' ').trim())")
         close = await pg.evaluate("!document.querySelector('#portsClose').hidden")
@@ -120,8 +120,8 @@ async def main():
           pic: (() => { const c = document.querySelector('#homePic'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, p = document.createElement('i'); p.style.color = getComputedStyle(document.documentElement).getPropertyValue('--hpic-land').trim(); document.body.appendChild(p); const [lr, lg] = getComputedStyle(p).color.match(/\d+/g).map(Number); p.remove(); let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] !== lr || d[i + 1] !== lg) n++; return n / (d.length / 4); })(),   // (not land: the style's land color, v0.34.0)
           portIdx: sfcT.S.port }))()""")
         check("then_home_the_port_the_map_tile_and_four_sections_in_kyles_order", h["port"] == "Mission Bay" and not h["picker"] and h["portIdx"] == 2
-              and h["tiles"] == ["2 Groups", "3 Plan", "4 Log book", "5 Settings"] and h["labs"] == ["Wind", "Waves", "Water", "Current"], h)
-        check("the_one_line_reads_the_buoys_and_current_outside_the_harbor_and_never_says_go_or_safe", bool(re.match(r"^At Mission Bay: .*", h["line"] or ""))
+              and h["tiles"] == ["2 Groups", "3 Plan", "4 Log book", "5 Settings"] and h["labs"] == ["Wind", "Waves", "Water", "Tide"], h)
+        check("the_one_line_reads_the_buoys_and_next_harbor_tide_and_never_says_go_or_safe", bool(re.match(r"^At Mission Bay: .*", h["line"] or ""))
               and all(v and v != "—" for v in h["vals"]) and not re.search(r"\b(go|safe)\b", (h["line"] or "") + " " + h["text"], re.I), {"line": h["line"], "vals": h["vals"]})
         hred = await pg.evaluate(TOKC, "--hred")
         check("a_gale_warning_offshore_shows_as_a_red_chip", h["chip"] == "GALE WARNING OFFSHORE" and h["chipBg"] == hred == DAY["--hred"], {"chip": h["chip"], "bg": h["chipBg"], "token": hred})
@@ -360,7 +360,7 @@ async def main():
             ln = await p2.evaluate("""[...document.querySelectorAll('#tiles [data-go="plan"] .htsub .hl')].map(e => { const r = e.getBoundingClientRect(), t = e.closest('[data-go="plan"]').getBoundingClientRect(), sb = e.closest('.htsub'), sr = sb.getBoundingClientRect(), clip = getComputedStyle(sb).overflowY !== 'visible' ? sr.bottom : Infinity;
               return { text: e.textContent, cut: e.scrollWidth > e.clientWidth + 1 || r.bottom > Math.min(t.bottom, clip) + 1, w: e.clientWidth, bottom: Math.round(r.bottom), tile: Math.round(t.bottom), box: clip === Infinity ? null : Math.round(clip) }; })""")
             check(f"at_320_px_{look['screen']}_the_plan_tiles_tide_and_wind_show_whole", any("Sat 3:02 AM High 4.2 ft" == l["text"] for l in ln) and ln and not any(l["cut"] for l in ln), ln)
-            # Dec 14 (seen in this shot): the Map card's wind, waves, water and current fit the card at 320 px, never cut
+            # Dec 14 (seen in this shot): the Map card's wind, waves, water and tide fit the card at 320 px, never cut
             mc = await p2.evaluate("""(() => { const card = document.querySelector('.hcells').closest('[data-go], .hcard, section, article') || document.querySelector('.hcells').parentElement, cr = card.getBoundingClientRect();
               return [...document.querySelectorAll('.hcells .hcell')].map(c => { const v = c.querySelector('.hval'), r = (v || c).getBoundingClientRect();
                 return { text: v ? v.textContent : '', cut: !!v && (v.scrollWidth > v.clientWidth + 1 || r.right > cr.right + 1 || r.left < cr.left - 1), right: Math.round(r.right), card: Math.round(cr.right) }; }); })()""")
@@ -748,20 +748,23 @@ async def main():
                 for g in body['grids']:
                     if grids is None or g.get('name') in grids: g['nowEnd'] = t
             return fn
-        # 1. the Current cell: the radar posts a few hours late and the file is rebuilt every hour, so 3 hours is its normal age; past 6 hours
-        #    the cell says how old it is, in the old style (like the wind and waves past 1.5 hours)
+        # The current is still available on Today. Old observations cannot supply a direction.
+        READ_CUR = "() => window.sfcT.home.lineCells().cells.find(c=>c.label==='Current')"
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", edits={"**/data/currents.json": cur_end(9)})
-        c9 = await pg.evaluate(CELL, "Current"); line9 = await pg.evaluate("document.querySelector('#line').getAttribute('aria-label')")
-        check("fixes_data_1_a_current_reading_9_hours_old_shows_its_age_in_the_old_style", c9 is not None and c9[1] == "9 h old" and c9[2] and "9 h old" in (line9 or ""), {"cell": c9, "line": line9})
+        c9 = await pg.evaluate(READ_CUR)
+        check("a_nine_hour_old_reading_has_no_direction_on_today_and_shows_its_age", c9 and c9["value"] == "—" and c9["sub"] == "9 h old" and c9["old"], c9)
+        tide = await pg.evaluate(CELL, "Tide")
+        check("missing_tide_cannot_be_confused_with_zero_height", tide and tide[0] == "—" and tide[1] == "No data" and not await pg.evaluate(CELL,"Current"), tide)
         await ctx.close()
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", edits={"**/data/currents.json": cur_end(3)})
-        c3 = await pg.evaluate(CELL, "Current")
-        check("fixes_data_1_a_current_reading_3_hours_old_is_the_radars_usual_lag_and_not_marked_old", c3 is not None and c3[0] != "—" and not c3[2] and "old" not in c3[1], c3)
+        c3 = await pg.evaluate(READ_CUR)
+        check("a_three_hour_old_current_is_available_on_today", c3 and c3["value"] != "—" and not c3["old"] and "old" not in c3["sub"], c3)
         await ctx.close()
-        # 2. the "as of" of a current reading is the time of the grid it came from: Marina del Rey is past the 2 km grid, so the 6 km grid's hour
-        ctx, pg, errs = await page(state={"port": 7}, ver="0.28.0", edits={"**/data/currents.json": cur_end(8, ("6 km",))}, wait=1500)   # 12:00 UTC: 4:00 AM in California; the 2 km grid stays at 9:00 AM
-        cn = await pg.evaluate("(document.querySelector('#curNow') || {}).textContent || ''")
-        check("fixes_data_2_the_current_off_marina_del_rey_is_as_of_the_6_km_grids_hour", bool(re.search(r"to 4:00\s?AM \(8 h ago\)", cn)) and "9:00" not in cn, cn)
+        # Marina del Rey is past the 2 km grid. Never present the fresher nearshore hour for an old offshore point.
+        ctx, pg, errs = await page(state={"port": 7}, ver="0.28.0", edits={"**/data/currents.json": cur_end(8, ("6 km",))}, wait=1500)
+        cn = await pg.locator('#curNow').text_content()
+        cm = await pg.evaluate(READ_CUR)
+        check("an_old_offshore_reading_at_marina_del_rey_cannot_use_the_nearshore_hour", "No radar reading near this harbor" in cn and "9:00" not in cn and cm["value"]=="—" and cm["sub"]=="8 h old", [cn,cm])
         await ctx.close()
         # 3. Refresh claims only what it reached: the warnings and the Weather Service forecast don't load here; a build from another day names the day
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", aborts=["https://api.weather.gov/**"], data=lambda body: body.update(built="2026-12-10T19:37Z"))

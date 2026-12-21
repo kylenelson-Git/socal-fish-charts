@@ -105,7 +105,7 @@ window.sfcPagesStart = (A, H) => {
     page = make('section', { id: 'hpage', className: 'hpg' }, document.body);
     page.hidden = true; page.setAttribute('aria-labelledby', 'hpgTitle');
     const trip = ON.trip || !!$('#p-trip');   // the Trip plan tab: the page's, or v0.29.1's panel
-    page.innerHTML = `<header class="hpghead"><h1 id="hpgTitle" tabindex="-1"><i class="hbar2" aria-hidden="true"></i>Plan</h1>
+    page.innerHTML = `<header class="hpghead"><h1 id="hpgTitle" tabindex="-1"><img class="planIcon" width="36" height="36" src="icons/apple-touch-icon.png" alt="">Plan</h1>
       ${ON.frame ? '' : `<button type="button" class="hpgbtn" id="hpgHome" aria-label="Home">${svg(ICONS.home, 22)}</button>`}
       <button type="button" class="hpgbtn" id="hpgSet" aria-label="Settings">${ic('settings')}</button></header>
       <div class="hpgtabs" role="group" aria-label="Plan">
@@ -413,13 +413,15 @@ window.sfcPagesStart = (A, H) => {
     // Dec 14 review (item 1): the folded card names the harbor's warning and when it ends, or says plainly there are none for this harbor.
     // Never "none" when the warnings couldn't be read (the last fetch failed, or it's over 30 minutes old), or for Mexican waters (no NWS zones).
     const unread = A.alertsFailed || !A.alertsAt || now - A.alertsAt > 30 * 60e3, mx = !!(p && p.mx);
-    const later = !hw && !hs && A.harborLater ? A.harborLater() : null;
+    const more = A.harborOthers(hw, now);
+    const later = !hw && !hs ? more.shift() : null;
     if (!hw && !hs && !later && !boxes && (!p || (unread && !A.alertsTried))) { setCard('warn', '', '', { hide: true }); return; }
-    const S = A.fmtStamp || fmtClock, red = !!((hw && hw.rank > 2) || hs);
-    const title = hw ? hw.label : hs ? A.stormTitle(hs) : later ? `${later.event} from ${S.format(later.onset)}` : 'Notices for today';
-    const ends = hw ? `Until ${S.format(hw.ends)}` : later ? `Until ${S.format(later.ends)}` : '';
+    const S = A.fmtStamp || fmtClock, red = !!((hw && hw.rank > 2) || hs || later?.rank > 2 || more.some(a=>a.rank>2));
+    const title = hw ? hw.label : hs ? A.stormTitle(hs) : later ? `${later.prefix}${later.event} from ${S.format(later.onset)}` : 'Notices for today';
+    const active = hw || later;
+    const ends = !active ? '' : [Number.isFinite(active.onset)?'':'Start time unknown', Number.isFinite(active.ends)?`Until ${S.format(active.ends)}`:'End time unknown',active.limitedArea?'Exact area not checked':''].filter(Boolean).join(' · ');
     const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Marine warnings couldn’t be checked' : hs ? '' : `No marine warnings for ${p ? p.n : 'your harbor'}’s waters`;
-    const rest = [ends || none, boxes ? 'Tap for the details' : ''].filter(Boolean).join('. ');
+    const rest = [ends || none, more[0]?.label, more.length > 1 ? '+'+(more.length-1)+' more' : '', boxes ? 'Tap for the details' : ''].filter(Boolean).join('. ');
     setCard('warn', line('', rest), '', { red, lab: title, flag: !red && (!!hw || !!later || (unread && !mx)) });
   }
   function drawNow() {
@@ -487,8 +489,8 @@ window.sfcPagesStart = (A, H) => {
     el.classList.toggle('made', made);
     if (!made) { inn.innerHTML = '<span class="hclab">Your plan</span><span class="hcline">No plan yet. Pick the day, trip and fish below, then Make my plan.</span>'; el.querySelector('.hcbtn').disabled = true; return; }
     el.querySelector('.hcbtn').disabled = false;
-    const sp = P.spots && P.spots[0], rough = P.wx && P.wx.cls === 'rough';
-    const rows = [sp ? ['First spot', `${sp.n}, ${sp.nm.toFixed(1)} nm from ${P.port.n}`] : null, ['Conditions', P.wx ? P.wx.txt : 'No wind forecast saved yet: check the Weather Service before the trip.']].filter(Boolean);
+    const sp = P.spots && P.spots[0], rough = P.flagged || (P.wx && P.wx.cls === 'rough');
+    const rows = [sp ? ['First spot', `${sp.n}, ${sp.nm.toFixed(1)} nm from ${P.port.n}`] : null, ['Conditions', P.summary || (P.wx ? P.wx.txt : 'No wind forecast saved yet: check the Weather Service before the trip.')]].filter(Boolean);
     inn.innerHTML = `<span class="hctop"><span class="hclab">Your plan · ${esc(fmtWkd.format(P.day))} ${esc(lab(laDay(P.day)))}</span>${svg(ICONS.right, 20)}</span>
       <b class="hcbig">${P.best ? 'Best bet: ' : ''}${esc(P.pick)}</b><span class="hcrows">${rows.map(([a, b], i) => `<span class="hcrow"><span>${esc(a)}</span><span class="${i === rows.length - 1 && rough ? 'flag' : ''}">${esc(b)}</span></span>`).join('')}</span>`;
     el.querySelector('.hcbtn').setAttribute('aria-label', `Your plan for ${fmtWkd.format(P.day)}: ${P.pick}. Jump to the full plan below`);

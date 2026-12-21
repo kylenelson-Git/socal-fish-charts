@@ -31,7 +31,7 @@ async def run():
         if not ok: fails.append(name)
     seed = Path(tempfile.mkdtemp()) / "seed.json"; seed.write_text(json.dumps(SEED))
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome" if Path("/usr/bin/google-chrome").is_file() else None, args=["--no-sandbox"])
         ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True,
                                   accept_downloads=True, timezone_id="America/Los_Angeles")
         async def tides(route):   # Dec 11, 2026: NOAA's real tide answers, saved once (tools/fixtures/noaa-tides), so the test gate needs no NOAA
