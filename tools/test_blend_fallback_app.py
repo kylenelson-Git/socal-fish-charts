@@ -122,7 +122,12 @@ async def main():
         check("tips_that_point_at_pink_lines_say_there_are_none_today", B['tipOff'].startswith('⚠️ No pink lines today') and B['tipBf'].startswith('⚠️ No pink lines today'), (B['tipOff'][:120], B['tipBf'][:120]))
         check("tips_without_pink_lines_unchanged", B['tipYt'] == N['tipYt'] and 'No pink lines' not in B['tipYt'], B['tipYt'][:120])
         check("control_tips_plain", 'No pink lines' not in N['tipOff'] + N['tipBf'], N['tipOff'][:120])
-        check("plan_next_day_line_not_claimed_for_a_blend_chart", 'beat NOAA’s forecast' in N['plan'] and 'beat NOAA’s forecast' not in B['plan'] and 'NASA’s blend tuned to the buoys' in B['plan'],
+        # Neither product has evidence here for a comparative forecast claim.
+        check("plan_distinguishes_the_two_temperature_sources",
+              'latest available chart' in N['plan'] and 'NASA’s blend tuned to the buoys' not in N['plan']
+              and 'NASA’s blend tuned to the buoys' in B['plan'] and 'latest available chart' not in B['plan'])
+        check("plan_has_no_unverified_next_day_claim_for_either_chart",
+              all('beat NOAA’s forecast' not in q['plan'] and 'does not predict trip-day water temperatures' in q['plan'] for q in (N, B)),
               (N['plan'][-400:], B['plan'][-400:]))
         check("catch_saves_the_water_temperatures_source", B['sst'] and B['sst'].get('src') == 'blend' and B['sst'].get('day') == '2026-12-10', B['sst'])
         check("control_catch_sst_sharp_day_no_src", N['sst'] and 'src' not in N['sst'] and N['sst'].get('day') == '2026-12-09', N['sst'])

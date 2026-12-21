@@ -164,12 +164,12 @@ async def main():
             check(f"{sd}: the_style_menu_is_a_card_ink_edge_no_shadow", m[0] == "none" and m[1] >= 1 and m[2] == line and 8 <= m[3] <= 10, m)
             await pg.keyboard.press("Escape")
 
-            # ---- the Plan page and the Log book: the same cards, the same headings, the bar beside the title
+            # ---- the Plan page and the Log book: the same cards, the same headings, the app icon on Plan and the bar on Log book
             await tap(pg, '#tiles [data-go=plan]', 900)
             fr = await pg.evaluate(FRAME, '#hpage .hcard:not(.red):not(.flagged):not(.made), #hpage .hpgbtn, #hpage .hpgtabs')   # (a warning's or a flagged card's edge is its rust or red)
             check(f"{sd}: plan_cards_have_an_ink_edge_8_to_10_px_corners_no_shadow_no_gradient", len(fr) >= 6 and not frames_ok(sd, fr, line), frames_ok(sd, fr, line) or len(fr))
-            t = await pg.evaluate("(c => [c.fontFamily.split(',')[0].replace(/[\"']/g, ''), +c.fontWeight, c.textTransform, getComputedStyle(document.querySelector('#hpgTitle .hbar2')).backgroundColor])(getComputedStyle(document.querySelector('#hpgTitle')))")
-            bars.append(t[3])
+            t = await pg.evaluate("(c => [c.fontFamily.split(',')[0].replace(/[\"']/g, ''), +c.fontWeight, c.textTransform, ((i) => i && i.getAttribute('src') === 'icons/apple-touch-icon.png' && i.complete && i.naturalWidth > 0 && i.width === 36 && i.height === 36 && i.alt === '')(document.querySelector('#hpgTitle img.planIcon'))])(getComputedStyle(document.querySelector('#hpgTitle')))")
+            check(f"{sd}: plan_heading_shows_the_loaded_iphone_icon", t[3], t)
             check(f"{sd}: the_plan_title_is_oswald_600_capitals", t[0] == "Oswald" and hw(t[1]) and t[2] == "uppercase", t)
             await pg.screenshot(path=f"{OUT}/plan-{sd}.png")
             await tap(pg, '#hbar [data-bar=log]', 900)
@@ -192,7 +192,7 @@ async def main():
             top = await pg.evaluate("[getComputedStyle(document.querySelector('#top')).backgroundColor, getComputedStyle(document.querySelector('#top .pbar')).backgroundColor]")
             bars.append(top[1])
             check(f"{sd}: the_maps_top_bar_is_the_looks_dark_ink", top[0] == hexrgb(TOKENS[sd]["--sd-top"]), top)
-            check(f"{sd}: the_bar_beside_the_apps_name_is_terracotta_on_home_the_pages_and_the_map", bars == [INK["terracotta"]] * 4, bars)
+            check(f"{sd}: the_bar_beside_the_apps_name_is_terracotta_on_home_log_and_map", bars == [INK["terracotta"]] * 3, bars)
             fr = await pg.evaluate(FRAME, '#tools button, #legend, #modes')
             badf = [f for f in fr if f["shadow"] or f["grad"] or f["edge"] < (1.5 if sd == "sun" else 1) or f["color"] != line]
             check(f"{sd}: the_maps_buttons_and_legend_frame_have_an_ink_edge_and_no_shadow", len(fr) >= 3 and not badf, badf or len(fr))

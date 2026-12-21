@@ -4465,13 +4465,14 @@ function renderPlan(P) {
   if (P.spots[0] && inMexico(P.spots[0].ll)) h.push('<p class="fine"><i class="ic ic-flag" aria-hidden="true"></i> Your first spot is in Mexican waters: Mexican rules and a Mexican license and boat permit apply there, not California’s.</p>');
   const age = chartAgeH(), old = age != null && age > 24;   // v0.22.0 (review): an old chart is never called today's
   const water = old ? `The water chart is ${nOf(Math.round(age / 24), 'day')} old (from ${whenTxt(Date.parse(D.asof || D.built))}): the spots are ranked on it. Make the plan again once the app has updated.`
-    : tempsBlend() ? 'Water temperatures use NASA’s blend tuned to the buoys.' : 'Water temperatures are today’s readings.';
+    : tempsBlend() ? 'Water temperatures use NASA’s blend tuned to the buoys.' : 'Water temperatures use the latest available chart.';
+  const tempScope = P.isToday ? '' : ' This chart does not predict trip-day water temperatures.';
   const grids = (C?.G || []).filter(g => !g.model).map(g => {
     const status = gridIssue(g);
     const age = Number.isFinite(g.end) && Date.now()>=g.end ? nOf(Math.max(status.startsWith('stale') ? 7 : 0, Math.round((Date.now()-g.end)/36e5)), 'hour')+' old' : '';
     return [g.name, status, age].filter(Boolean).join(' ');
   });
-  const waterTxt = `${water} ${P.currentNote}` + (grids.length ? ' Radar grids · '+grids.join(' · ')+'.' : '');
+  const waterTxt = `${water}${tempScope} ${P.currentNote}` + (grids.length ? ' Radar grids · '+grids.join(' · ')+'.' : '');
   h.push(`<p class="fine">${waterTxt} Made on your phone: nothing was sent anywhere. ${esc(CHECK)}</p>`);
   h.push(`<div class="row"><button type="button" class="btn ghost" id="planShare"><i class="ic ic-share" aria-hidden="true"></i> Share this plan</button></div>`);
   $('#planOut').innerHTML = emo(h.join(''));
