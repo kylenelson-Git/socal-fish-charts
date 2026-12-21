@@ -227,20 +227,29 @@ g = CU.grid("t", frame([24]))
 check("6 day: the 'now' reading is unaffected by a missing day (one hour, 16 cells)", g["cellsNow"] == 16 and g["nowHours"] == 1, (g["cellsNow"], g["nowHours"]))
 
 # ---------- 6 (app). how many hours "now" is, in the app's words ----------
-cw = None if MINI else re.search(r"^const curHoursTxt = .*$", app, re.M)
-if not MINI: check("6 app: has curHoursTxt() for the radar's now window", cw is not None)
-if cw and node:
-    js = ("const curGrid = c => c && c.g;\n" + cw.group(0) + "\nconsole.log(JSON.stringify([1, 2, 3, undefined, 0, 7].map(h => { const c = { g: h === undefined ? {} : { nowHours: h } };"
-          " return [curHoursTxt(c), curHoursTxt(c, true)]; }).concat([[curHoursTxt(null), curHoursTxt(null, true)]])))")
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f: f.write(js)
-    try: r = json.loads(subprocess.run([node, f.name], capture_output=True, text=True, timeout=60).stdout)
-    except Exception as e: r = []; print(e)  # noqa: BLE001
-    finally: os.unlink(f.name)
-    check("6 app: nowHours 1/2/3 -> 'last hour' / 'last 2 hours' / 'last 3 hours' (short: last hour / last 2 h / last 3 h)",
-          r[:3] == [["last hour", "last hour"], ["last 2 hours", "last 2 h"], ["last 3 hours", "last 3 h"]], r)
-    check("6 app: no nowHours (an older currents.json), or a value out of range -> 'last 3 hours', as before", all(x == ["last 3 hours", "last 3 h"] for x in r[3:]), r[3:])
-if not MINI: check("6 app: the harbor current line and the tap readout use curHoursTxt, not a fixed 'last 3 hours'",
-      "last 3 hours, to ${" not in app and "HF radar, last 3 h to" not in app and "${esc(curHoursTxt(c0))}, to ${" in app and "HF radar, ${esc(curHoursTxt(n0, true))} to" in app)
+if not MINI:
+    # Test the label the app actually displays. Old files without metadata must not invent a three-hour window.
+    functions = [re.search(r"^function " + name + r"\(.*\) \{[\s\S]*?^\}", app, re.M)
+                 for name in ('radarTime', 'gridIssue', 'sampleLabel', 'observationLabel')]
+    check("6 app: the harbor and point both use the same radar observation label",
+          all(functions) and "esc(observationLabel(c0))" in app and "bajaCurNote() : observationLabel(n)" in app)
+    if all(functions) and node:
+        js = """
+const CUR_OLD_H = 6, C = {}, radarStamp = {format: () => '09:00 PT'}, curGrid = c => c.grid;
+const end = Date.parse('2026-12-11T17:00Z');
+Date.now = () => end + 3600000;
+""" + '\n'.join(m.group(0) for m in functions) + """
+console.log(JSON.stringify([1, 2, 3, undefined, 0, 4].map(h => {
+  const grid = {end, hasNow:true, nowHours:h};
+  return observationLabel({g:'2 km', grid, support:1});
+})));
+"""
+        r = json.loads(subprocess.run([node, '-e', js], check=True, capture_output=True, text=True, timeout=30).stdout)
+        check("6 app: each valid grid shows its hours, support and end time",
+              r[:3] == [f"2 km radar · direct · 100% grid support · {h} h grid through 09:00 PT" for h in (1, 2, 3)], r)
+        check("6 app: unknown hours are omitted, invalid windows are marked unverified",
+              r[3:] == ["2 km radar · direct · 100% grid support · grid through 09:00 PT",
+                        "2 km radar · window unverified", "2 km radar · window unverified"], r)
 
 # ---------- 9. b_text: the words match the statistic ----------
 bt = src("b_text.py")

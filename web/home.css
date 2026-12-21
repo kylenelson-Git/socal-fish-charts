@@ -12,6 +12,8 @@
   --hbg: var(--sd-page, #0A0B0C); --hpanel: var(--sd-panel, #15171A); --hraised: var(--sd-raised, #1E2125); --hline: var(--sd-line, #33383F); --hrule: var(--sd-rule, #33383F);
   --hink: var(--sd-ink, #F4F4F1); --hink2: var(--sd-ink2, #C9CED5); --hink3: var(--sd-ink3, #B9BFC7);
   --horange: var(--sd-accent, #FF5A1F); --horange-ink: var(--sd-text-accent, #FF6A1A); --hnumc: var(--sd-num, #FF6A1A); --hfocus: var(--sd-focus, #FF6A1A);
+  --hadvisory-bg:#ffdd9b; --hadvisory-ink:#36270f; --hadvisory-edge:#a66414;
+  --hwarning-bg:#953b23; --hwarning-ink:#fff; --hwarning-edge:#651702;
   --hred: var(--sd-danger, #FF4D4D); --hred-ink: var(--sd-danger-ink, #0A0B0C); --hwarn: var(--sd-warn, #FF6A1A); --hwarn-ink: var(--sd-warn-ink, #0A0B0C);
   --hbadge: var(--sd-badge, #FF6A1A); --hbadge-ink: var(--sd-badge-ink, #0A0B0C); --hgood: var(--sd-good, #3DDC84);
   --hpill: var(--sd-pill, rgba(10, 11, 12, .88)); --hpill-ink: var(--sd-pill-ink, #F4F4F1); --hpill-edge: var(--sd-pill-edge, 0 0 0 0 transparent); --hunchk: var(--sd-unchecked, rgba(10, 11, 12, .9));
@@ -903,5 +905,5 @@ html[data-sd="nv"] #hpgTitle .planIcon { filter: url(#sdnv); }
 #home #warnChip.multiple .ht{display:grid;gap:6px}
 #home #warnChip.multiple .ht>span{display:grid;gap:3px;padding:9px 12px;border-radius:8px;font:600 17px/1.2 Barlow,sans-serif}
 #home #warnChip.multiple small{font-weight:500;font-size:15px}
-#home #warnChip.multiple .advisory{background:#ffdd9b;color:#36270f;border-left:5px solid #a66414}
-#home #warnChip.multiple .warning{background:#953b23;color:#fff;border-left:5px solid #651702}
+#home #warnChip.multiple .advisory{background:var(--hadvisory-bg);color:var(--hadvisory-ink);border-left:5px solid var(--hadvisory-edge)}
+#home #warnChip.multiple .warning{background:var(--hwarning-bg);color:var(--hwarning-ink);border-left:5px solid var(--hwarning-edge)}

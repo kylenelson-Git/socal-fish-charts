@@ -17,8 +17,8 @@ def now_at(t, lat, lon):   # a buoy file made here (the real one is built on eac
     return {'v': 1, 'built': stamp, 'source': 'test', 'qc': {'range': 0, 'spike': 0, 'stuck': 0, 'neighbor': 0, 'gust': 0, 'notes': []},
             'stations': [{'id': '46999', 'name': 'Test', 'lat': lat, 'lon': lon, 'waveFt': 3.1, 'waveS': 12.0, 'waveDir': 270.0, 'waveT': stamp, 'windKn': 8.0, 'gustKn': 10.0, 'windDir': 270.0,
                           'windT': stamp, 'waterF': 64.2, 'waterT': stamp, 'airF': 60.0}]}
-def forecast(at_ms):   # a calm day in the Weather Service's units (km/h, m), hour by hour
-    t0 = int(datetime.datetime(2026, 12, 12, 12, tzinfo=UTC).timestamp() * 1000); ser = lambda v: [[t0 + h * 3600000, 3600000, v] for h in range(30)]
+def forecast(at_ms, hours):   # a calm day in the Weather Service's units (km/h, m), hour by hour
+    t0 = int(datetime.datetime(2026, 12, 12, 12, tzinfo=UTC).timestamp() * 1000); ser = lambda v: [[t0 + h * 3600000, 3600000, v] for h in range(hours)]
     return {'at': at_ms, 'updated': '2026-12-12T12:00:00+00:00', 'wind': ser(6 * 1.852), 'gust': ser(8 * 1.852), 'dir': ser(270), 'wave': ser(0.6), 'per': ser(12), 'swell': ser(0.5), 'swellDir': ser(280)}
 async def main():
     async with async_playwright() as p:
@@ -77,13 +77,24 @@ async def main():
         async def fresh_wind(route):   # fixes-data (Dec 14): the plan now says when the wind map behind the spots' forecasts is over 6 hours old; the pinned
             resp = await route.fetch(); body = json.loads(await resp.text()); body['built'] = (T0 - datetime.timedelta(hours=1)).isoformat()   # map is 20 h old at T0, so it's made fresh here: this check is the harbor forecast's age
             await route.fulfill(response=resp, body=json.dumps(body))
-        async def verdict(age_h):
-            pg, errs = await page(store={key: forecast(now_ms - int(age_h * 3600000))}, routes=[("**/data/wind.json*", fresh_wind)])
+        async def verdict(age_h, hours=54, alerts_ok=True):
+            routes = [("**/data/wind.json*", fresh_wind)]
+            if alerts_ok:
+                async def clear_alerts(route):
+                    await route.fulfill(status=200, content_type='application/geo+json',
+                                        headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({'features': []}))
+                routes.append(("https://api.weather.gov/alerts/active*", clear_alerts))
+            pg, errs = await page(store={key: forecast(now_ms - int(age_h * 3600000), hours)}, routes=routes)
             await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(400)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
             await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
             await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)
             return await pg.evaluate("(() => { const v = document.querySelector('.planverdict'); return [v.className, v.textContent]; })()")
-        cls, txt = await verdict(1); check('a 1-hour-old calm forecast reads Good', 'good' in cls and 'saved' not in txt, (cls, txt))
+        # The plan defaults to tomorrow. The shorter feed ends at 10 AM Pacific, before the return.
+        cls, txt = await verdict(1, 30)
+        check('fresh but partial wind coverage stays unknown', 'unk' in cls and 'coverage is incomplete' in txt and 'good' not in cls, (cls, txt))
+        cls, txt = await verdict(1, alerts_ok=False)
+        check('fresh calm forecast with no alert check stays unknown', 'unk' in cls and 'Weather check incomplete' in txt and 'good' not in cls, (cls, txt))
+        cls, txt = await verdict(1); check('a complete 1-hour-old calm forecast with verified alerts reads Good', 'good' in cls and 'saved' not in txt, (cls, txt))
         cls, txt = await verdict(46); check('a 46-hour-old one says so and does not read Good', 'saved 46 hours ago' in txt and 'good' not in cls and 'unk' in cls, (cls, txt))
         await b.close()
     print('ALL PASS' if not fails else 'FAIL ' + ' | '.join(fails)); sys.exit(1 if fails else 0)
