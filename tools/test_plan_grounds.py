@@ -275,7 +275,7 @@ async def main():
         check("the_test_read_at_least_60_plans", len(seen) >= 60, len(seen))
         check("no_plan_text_states_a_season", not words(allp, SEASON), [(w, re.search('.{60}' + w + '.{40}', allp, re.I | re.S).group(0) if re.search('.{60}' + w + '.{40}', allp, re.I | re.S) else '') for w in words(allp, SEASON)])
         check("no_plan_text_says_go_no_go_or_safe", not words(allp, BANNED), words(allp, BANNED))
-        check("no_plan_text_says_or_implies_where_the_boats_fished", not words(allp, FLEET) and 'not where' in allp, words(allp, FLEET))   # Kyle, Dec 12: counts are what is biting out of a port, never where
+        check("no_plan_text_says_or_implies_where_the_boats_fished", not words(allp, FLEET) and 'fishing locations and catch odds are unknown' in allp.lower(), words(allp, FLEET))   # Kyle, Dec 12: counts are what is biting out of a port, never where
         errs = [e for q in pages for e in q.errs]
         check("no_page_errors", not errs, errs[:3])
         await b.close()
