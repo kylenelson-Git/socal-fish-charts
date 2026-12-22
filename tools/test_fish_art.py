@@ -64,7 +64,7 @@ async def main():
         ctx, pg, errs, bad = await page()
         FA = await pg.evaluate("(() => { const F = window.sfcFish; return F && { art: F.ART, alias: F.ALIAS, plain: F.PLAIN, fb: F.FALLBACK, files: F.files() }; })()")
         check("fish_js_loads_with_its_table", FA and len(FA["art"]) >= 30 and FA["fb"] == "fish/fish.svg", FA and list(FA)[:5])
-        await pg.evaluate("document.querySelector('#hbar [data-bar=log]').click()"); await pg.wait_for_timeout(700); await new_catch(pg)
+        await pg.evaluate("document.querySelector('#tiles [data-go=log]').click()"); await pg.wait_for_timeout(700); await new_catch(pg)
         log_names = await pg.evaluate("[...document.querySelectorAll('#lfSpecies button[data-s]')].map(b => b.dataset.s)")
         await pg.evaluate("document.querySelector('#logForm').hidden = true")
         trip = await pg.evaluate("[...document.querySelectorAll('#planFish option')].filter(o => o.value !== 'best').flatMap(o => [o.value, o.textContent.trim()])")
@@ -127,7 +127,7 @@ async def main():
         off = await pg.evaluate("fs => Promise.all(fs.map(f => fetch(f).then(r => r.ok ? null : f + ' ' + r.status, e => f + ' ' + e)))", [f"fish/{f}" for f in files])
         off = [x for x in off if x]
         check("offline_every_drawing_still_loads", not off, off[:6])
-        await pg.evaluate("document.querySelector('#hbar [data-bar=log]').click()"); await pg.wait_for_timeout(700); await new_catch(pg); await settle(pg)
+        await pg.evaluate("document.querySelector('#tiles [data-go=log]').click()"); await pg.wait_for_timeout(700); await new_catch(pg); await settle(pg)
         broken = await pg.evaluate(f"{loaded}('#lfSpecies img.fishart')")
         check("offline_the_log_a_catch_drawings_show", not broken and await pg.evaluate("document.querySelectorAll('#lfSpecies img.fishart').length") >= 30, broken[:5])
         await ctx.close()
@@ -137,7 +137,7 @@ async def main():
         ns = {}; exec(SEED[:SEED.index('async def main')], ns)
         ctx, pg, errs, bad = await page()
         await pg.evaluate(ns['SEED'], [ns['SEASON'], True]); await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(900)
-        await pg.evaluate("document.querySelector('#hbar [data-bar=log]').click()"); await pg.wait_for_timeout(900); await settle(pg)
+        await pg.evaluate("document.querySelector('#tiles [data-go=log]').click()"); await pg.wait_for_timeout(900); await settle(pg)
         rows = await pg.evaluate("[...document.querySelectorAll('#hlogList .hlrow')].map(r => ({ sp: r.querySelector('.hlt b').textContent.replace(/ ×\\d+$/, ''), photo: !!r.querySelector('.hlph[data-pid]'), alt: (r.querySelector('.hlph img.fishart') || {}).alt || null, fit: (r.querySelector('.hlph img.fishart') ? getComputedStyle(r.querySelector('.hlph img.fishart')).objectFit : null) }))")
         art_rows = [r for r in rows if not r["photo"]]
         check("log_book_a_row_with_no_photo_shows_its_fishs_drawing_named_in_alt_never_cropped", art_rows and all(r["alt"] == r["sp"] and r["fit"] == "contain" for r in art_rows), art_rows[:4])
@@ -180,7 +180,7 @@ async def main():
         for scr, red in (("day", False), ("night", False), ("night", True)):
             ctx, pg, errs, bad = await page(scr, red)
             await pg.evaluate(ns['SEED'], [ns['SEASON'], False]); await pg.reload(wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(700)
-            await pg.evaluate("document.querySelector('#hbar [data-bar=log]').click()"); await pg.wait_for_timeout(900)
+            await pg.evaluate("document.querySelector('#tiles [data-go=log]').click()"); await pg.wait_for_timeout(900)
             sd = await pg.evaluate("document.documentElement.dataset.sd")
             lb = await pg.evaluate("(() => { const s = document.querySelector('#hlogList .hlph.art'), i = s && s.querySelector('img.fishart'); return s && { box: getComputedStyle(s).backgroundColor, filter: getComputedStyle(i).filter }; })()")
             await new_catch(pg)

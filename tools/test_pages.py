@@ -1,6 +1,6 @@
 """v0.31.0, the section pages, slice 1 (spec: "Section dashboards: the requirement", Kyle Dec 12; Round 8 board D, board A's bar).
 Plan and Trip plan open as full pages in the Home look, made of cards that show today's numbers (with their age when old, plain words
-when there are none) and open the details the app already has. A bottom bar (Home, Map, Plan, Log book, Groups) on Home and the pages,
+when there are none) and open the details the app already has. A bottom bar (Home, Map, Plan, Log book, Groups) on the section pages,
 never on the map; on the map a clear Home button and a chat bubble with the unread count. The back gesture: a page to Home, the map to
 where it came from; links still land where they show. Each piece has its own switch (CFG.pages: frame, plan, trip): off is v0.29.1.
 The deploy runs this on the minified build (true is !0 there), so nothing here depends on app.js's exact text.
@@ -104,23 +104,27 @@ async def main():
         st = lambda pg: pg.evaluate(STATE)
         async def tap(pg, sel, ms=500): await pg.click(sel); await pg.wait_for_timeout(ms)
 
-        # ---- 1. Home with the bottom bar; the bar's Plan opens Plan as a page of cards
+        # ---- 1. Home uses its tiles. The bottom bar first appears on the Plan page.
         ctx, pg, errs = await page(alerts=GALE, extra=ONE)
         s = await st(pg)
-        items = await pg.evaluate("[...document.querySelectorAll('#hbar [data-bar]')].filter(b => !b.hidden).map(b => b.querySelector('.hbt').textContent)")
-        dot = await pg.evaluate("(document.querySelector('#tiles [data-go=groups] .hdot') || {}).textContent || ''")
-        badge = await pg.evaluate("(() => { const d = document.querySelector('#hbar [data-bar=groups] .hbadge'); return d.hidden ? '' : d.textContent; })()")
-        check("home_has_the_bottom_bar_home_map_plan_log_book_groups_with_home_marked", s["home"] and s["bar"] and items == ["Home", "Map", "Plan", "Log book", "Groups"] and s["mark"] == ["home"], {"s": s, "items": items})
-        check("the_bars_groups_badge_is_the_home_tiles_unread_count", dot == "2" and badge == dot, {"tile": dot, "bar": badge})
+        check("home_has_no_bottom_navigation_or_focusable_bar", s["home"] and not s["bar"] and not s["mark"]
+              and not await pg.get_by_role("navigation", name="Sections").count(), s)
         clear = await pg.evaluate("""(() => { const t = [...document.querySelectorAll('#tiles .htile')].pop(); const h = document.querySelector('#home'); h.scrollTop = h.scrollHeight;
-          return { tile: Math.round(t.getBoundingClientRect().bottom), bar: Math.round(document.querySelector('#hbar').getBoundingClientRect().top) }; })()""")
-        check("the_bar_never_covers_homes_last_tile", clear["tile"] <= clear["bar"], clear)
+          const r = t.getBoundingClientRect();
+          return { tile: r.bottom <= innerHeight && t.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 3)),
+            pad: getComputedStyle(h).paddingBottom, raised: document.body.classList.contains('hbarup') }; })()""")
+        check("home_last_tile_is_reachable_without_reserving_a_bar", clear == {"tile": True, "pad": "24px", "raised": False}, clear)
+        await pg.screenshot(path=f"{OUT}/home-tiles.png")
+        dot = await pg.evaluate("(document.querySelector('#tiles [data-go=groups] .hdot') || {}).textContent || ''")
+        await tap(pg, '#tiles [data-go=plan]', 900)
+        s = await st(pg)
+        items = await pg.evaluate("[...document.querySelectorAll('#hbar [data-bar]')].filter(b => !b.hidden).map(b => b.querySelector('.hbt').textContent)")
+        badge = await pg.evaluate("(() => { const d = document.querySelector('#hbar [data-bar=groups] .hbadge'); return d.hidden ? '' : d.textContent; })()")
+        check("plan_shows_all_five_bottom_buttons", s["bar"] and items == ["Home", "Map", "Plan", "Log book", "Groups"], {"s": s, "items": items})
+        check("the_bars_groups_badge_is_the_home_tiles_unread_count", dot == "2" and badge == dot, {"tile": dot, "bar": badge})
         check("the_bar_targets_are_44_px_and_named", await pg.evaluate(TARGETS + "('#hbar button')") == [] and await pg.evaluate("[...document.querySelectorAll('#hbar button')].every(b => b.innerText.trim() || b.getAttribute('aria-label'))"))
         check("the_bars_text_has_4_5_to_1_contrast", await pg.evaluate(CONTRAST + "('#hbar .hbt, #hbar .hbadge')") == [], await pg.evaluate(CONTRAST + "('#hbar .hbt, #hbar .hbadge')"))
-        await pg.screenshot(path=f"{OUT}/home-bar.png")
-        await tap(pg, '#hbar [data-bar=plan]', 900)
-        s = await st(pg)
-        check("the_bars_plan_opens_plan_as_a_full_page_not_the_old_panel", s["page"] and s["sec"] == "plan" and s["hash"] == "#plan" and s["sheet"] == "closed" and not s["sheetShown"] and s["tabs"] == ["today"]
+        check("homes_plan_tile_opens_plan_as_a_full_page_not_the_old_panel", s["page"] and s["sec"] == "plan" and s["hash"] == "#plan" and s["sheet"] == "closed" and not s["sheetShown"] and s["tabs"] == ["today"]
               and s["panel"] == ["p-today"] and s["bar"] and s["mark"] == ["plan"] and not s["home"], s)
         check("a_screen_reader_starts_at_the_pages_title", s["focus"] == "hpgTitle", s["focus"])
         tabs = await pg.evaluate("[...document.querySelectorAll('#hpage .hpgtabs button')].map(b => b.textContent)")
@@ -167,7 +171,7 @@ async def main():
         check("and_closes_again", await pg.evaluate("document.querySelector('#nowBox').offsetParent === null"))
         # the back gesture: the page to Home; the bar's Map, then back, to the page
         await pg.go_back(); await pg.wait_for_timeout(500); s = await st(pg)
-        check("back_from_the_page_goes_home", s["home"] and s["sec"] == "home" and not s["page"] and s["bar"] and s["mark"] == ["home"], s)
+        check("back_from_the_page_goes_home", s["home"] and s["sec"] == "home" and not s["page"] and not s["bar"] and not s["mark"], s)
         await tap(pg, '#tiles [data-go=plan]', 700); s = await st(pg)
         check("homes_plan_tile_opens_the_page_too", s["page"] and s["tabs"] == ["today"], s)
         await tap(pg, '#hbar [data-bar=map]', 600); s = await st(pg)
@@ -181,14 +185,14 @@ async def main():
         await pg.go_back(); await pg.wait_for_timeout(500); s = await st(pg)
         check("back_from_the_map_goes_where_it_came_from_the_page", s["page"] and s["sec"] == "plan", s)
         await tap(pg, '#hbar [data-bar=map]', 500); await tap(pg, '#brandHome', 500); s = await st(pg)
-        check("the_maps_home_button_goes_home", s["home"] and s["bar"], s)
-        await tap(pg, '#hbar [data-bar=map]', 500); await tap(pg, '#hchat', 700); s = await st(pg)
+        check("the_maps_home_button_goes_home", s["home"] and not s["bar"], s)
+        await tap(pg, '#mapTile', 500); await tap(pg, '#hchat', 700); s = await st(pg)
         grp = lambda: pg.evaluate("(p => !!p && !p.hidden)(document.querySelector('#hgrp'))")   # Dec 14: Groups is its own page (tools/test_groups_page.py tests it)
         check("the_chat_bubble_opens_the_groups_page", s["sec"] == "groups" and s["hash"] == "#groups" and await grp() and s["sheet"] == "closed" and s["bar"] and s["mark"] == ["groups"], s)
-        await tap(pg, '#hbar [data-bar=home]', 400); await tap(pg, '#hbar [data-bar=log]', 600); s = await st(pg)
+        await tap(pg, '#hbar [data-bar=log]', 600); s = await st(pg)
         lg = await pg.evaluate("(p => !!p && !p.hidden)(document.querySelector('#hlog'))")
         check("log_book_in_the_bar_opens_its_own_page_v034", s["sec"] == "log" and s["sheet"] == "closed" and not s["page"] and lg and s["bar"] and s["mark"] == ["log"], {"s": s, "hlog": lg})   # (tools/test_logbook.py tests the page)
-        await tap(pg, '#hbar [data-bar=home]', 400); await tap(pg, '#hbar [data-bar=groups]', 600); s = await st(pg)
+        await tap(pg, '#hbar [data-bar=groups]', 600); s = await st(pg)
         check("groups_in_the_bar_opens_the_groups_page", s["sec"] == "groups" and await grp() and s["sheet"] == "closed" and s["bar"] and s["mark"] == ["groups"], s)
         # the stamp opens Plan's page on Today; Spots is v0.29.1's panel, and closing it is the map
         await tap(pg, '#hbar [data-bar=home]', 400); await tap(pg, '#mapTile', 400); await tap(pg, '#stamp', 700); s = await st(pg)
@@ -274,7 +278,7 @@ async def main():
 
         # ---- 5. a small screen (iPhone SE, 320 px) and large text
         ctx, pg, errs = await page(vp=(320, 568), alerts=GALE, extra=ONE)
-        await tap(pg, '#hbar [data-bar=plan]', 900)
+        await tap(pg, '#tiles [data-go=plan]', 900)
         w = await pg.evaluate("""(() => { const p = document.querySelector('#hpage'); return { page: p.scrollWidth <= p.clientWidth, doc: document.documentElement.scrollWidth <= innerWidth,
           cut: [...p.querySelectorAll('.hcin, .hpgtabs, .hpghead')].filter(e => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map(e => e.className),
           bar: document.querySelector('#hbar').scrollWidth <= innerWidth, tabsFit: [...p.querySelectorAll('.hpgtabs button')].every(b => b.scrollWidth <= b.clientWidth + 1) }; })()""")
@@ -287,7 +291,7 @@ async def main():
         await pg.screenshot(path=f"{OUT}/map-320.png")
         await ctx.close()
         ctx, pg, errs = await page(extra=ONE)
-        await tap(pg, '#hbar [data-bar=plan]', 700)
+        await tap(pg, '#tiles [data-go=plan]', 700)
         await pg.evaluate("document.documentElement.style.zoom = '1.35'"); await pg.wait_for_timeout(400)   # large text: everything a third bigger (about 290 px wide)
         z = await pg.evaluate("(() => { const p = document.querySelector('#hpage'); return { page: p.scrollWidth <= p.clientWidth + 1, cut: [...p.querySelectorAll('.hcin, .hpgtabs')].filter(e => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map(e => e.className) }; })()")
         check("with_large_text_nothing_scrolls_sideways_or_is_cut", z["page"] and z["cut"] == [], z)
@@ -298,7 +302,7 @@ async def main():
         # ---- 6. missing, old and slow data: the cards say so plainly; no number without its age
         ctx, pg, errs = await page(aborts=("**/data/now.json*", "**/data/bait.json*", "**/data/landings.json*"), tides=None, extra="")
         await pg.route("https://api.tidesandcurrents.noaa.gov/**", lambda r: r.abort())
-        await tap(pg, '#hbar [data-bar=plan]', 1200)
+        await tap(pg, '#tiles [data-go=plan]', 1200)
         C = {c["k"]: c for c in await pg.evaluate(CARDS)}
         check("with_no_buoy_data_wind_and_waves_say_they_didnt_load_and_water_names_its_source_and_day", C["now"]["sum"].count("Didn’t load") == 2 and not re.search(r"\d+(\.\d)? ?(KN|FT)", C["now"]["sum"].upper())
               and re.search(r"WATER [\d.]+° Satellite, \w+ \d+", C["now"]["sum"]), C["now"])
@@ -314,7 +318,7 @@ async def main():
         ctx, pg, errs = await page(at=FIX + datetime.timedelta(hours=5), extra="")   # the same data, 5 hours later: the buoys' readings are old
         old = int((T0 + 5 * 3600 - 13 * 3600) * 1000)
         await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", ['sfc.' + await pg.evaluate("sfcT.plan.fcKey()"), json.dumps(forecast(old, old))])
-        await tap(pg, '#hbar [data-bar=plan]', 900)
+        await tap(pg, '#tiles [data-go=plan]', 900)
         C = {c["k"]: c for c in await pg.evaluate(CARDS)}
         ages = await pg.evaluate("[...document.querySelectorAll('[data-card=now] .hccs')].map(e => [e.textContent, e.classList.contains('old')])")
         check("old_buoy_readings_show_their_age_in_orange", any(re.search(r"\d+ h old", a) and o for a, o in ages) and all(o for a, o in ages if re.search(r"\d+ h old", a)), ages)
@@ -352,12 +356,12 @@ async def main():
         check("and_the_pages_own_home_button_goes_home", s["home"], s)
         check("no_page_errors_frame_off", not errs, errs); await ctx.close()
         ctx, pg, errs = await page(patch=[PLAN_OFF])
-        s = await st(pg); await tap(pg, '#hbar [data-bar=plan]', 700); s2 = await st(pg)
-        check("plan_off_plan_opens_the_v0291_panel_and_the_bar_stays_on_home", s["bar"] and not s2["page"] and s2["sheet"] == "full" and s2["panel"] == ["p-today"] and not s2["bar"]
+        s = await st(pg); await tap(pg, '#tiles [data-go=plan]', 700); s2 = await st(pg)
+        check("plan_off_plan_opens_the_v0291_panel_and_home_still_has_no_bar", not s["bar"] and not s2["page"] and s2["sheet"] == "full" and s2["panel"] == ["p-today"] and not s2["bar"]
               and await pg.evaluate("!document.querySelector('#hpage') && document.querySelector('#p-today').parentElement.id === 'sheet'"), {"s": s, "s2": s2})
         check("no_page_errors_plan_off", not errs, errs); await ctx.close()
         ctx, pg, errs = await page(patch=[TRIP_OFF])
-        await tap(pg, '#hbar [data-bar=plan]', 700); await tap(pg, '#hpage [data-pt=trip]', 600); s = await st(pg)
+        await tap(pg, '#tiles [data-go=plan]', 700); await tap(pg, '#hpage [data-pt=trip]', 600); s = await st(pg)
         check("trip_off_trip_plan_is_the_v0291_panel", not s["page"] and s["panel"] == ["p-trip"] and s["sheet"] == "full" and await pg.evaluate("document.querySelector('#p-trip').closest('#sheet') !== null"), s)
         check("no_page_errors_trip_off", not errs, errs); await ctx.close()
         ctx, pg, errs = await page(patch=[ALL_OFF])
@@ -394,13 +398,13 @@ async def main():
           return { text: t.textContent.trim(), ic: [...t.querySelectorAll('.ic')].map(i => [...i.classList].find(c => c.startsWith('ic-'))), shows: !t.hidden && !t.closest('[inert]') && cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight }; })"""   # (Dec 13 evening: the toast's emoji is the app's icon, so its words and its icon are read apart)
         ctx, pg, errs = await page(extra=ONE)
         for where in ("home", "plan", "trip"):
-            if where == "plan": await tap(pg, '#hbar [data-bar=plan]', 900)
+            if where == "plan": await tap(pg, '#tiles [data-go=plan]', 900)
             if where == "trip": await tap(pg, '#hpage .hpgtabs [data-pt=trip]', 700)
             s = await st(pg)
             for hw, pw in ((True, True), (False, True), (True, False), (False, False)):
                 r = await pg.evaluate(TOASTED, [hw, pw])
                 ok = r["text"] == ("Bennett · The boat: Yellowtail under the birds off La Jolla" if hw and pw else "New message in The boat") and r["ic"] == ["ic-chat"]
-                where_ok = s["bar"] and (s["home"] if where == "home" else s["page"] and s["tabs"] == ["today" if where == "plan" else "trip"])
+                where_ok = (s["home"] and not s["bar"]) if where == "home" else (s["bar"] and s["page"] and s["tabs"] == ["today" if where == "plan" else "trip"])
                 check(f"v0311_toast_over_{where}_home_words_{'on' if hw else 'off'}_push_words_{'on' if pw else 'off'}", ok and r["shows"] and where_ok, {"r": r, "s": s})
         check("v0311_no_page_errors_toasts", not errs, errs)
         await ctx.close()
@@ -409,7 +413,7 @@ async def main():
             ctx, pg, errs = await page(**kw)
             c = await pg.evaluate("(() => { const c = document.querySelector('#warnChip'); return { shown: !c.hidden && getComputedStyle(c).display !== 'none', text: c.innerText.replace(/\\s+/g, ' ').trim() }; })()")
             s0 = await st(pg)
-            check(f"v0311_{name}: with_the_bar_the_chip_says_warnings_couldnt_be_checked", s0["bar"] and c["shown"] and re.fullmatch(r"COULDN['’]T CHECK WARNINGS\. OPEN PLAN\.", c["text"], re.I) is not None, {"c": c, "s": s0})
+            check(f"v0311_{name}: the_home_chip_says_warnings_couldnt_be_checked", s0["home"] and not s0["bar"] and c["shown"] and re.fullmatch(r"COULDN['’]T CHECK WARNINGS\. OPEN PLAN\.", c["text"], re.I) is not None, {"c": c, "s": s0})
             box = await pg.evaluate("(() => { const r = document.querySelector('#warnChip').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
             await pg.mouse.click(*box); await pg.wait_for_timeout(900); s = await st(pg)
             check(f"v0311_{name}: tapping_it_opens_the_plan_page_on_today", s["page"] and s["sec"] == "plan" and s["tabs"] == ["today"] and not s["home"], s)
@@ -420,9 +424,9 @@ async def main():
         m = await pg.evaluate("(() => { const m = document.querySelector('#picMiss'), c = document.querySelector('#homePic'); window.__picBreak = false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++;"
                              " return { miss: !m.hidden ? m.textContent : null, age: !document.querySelector('#ageChip').hidden, ink: n }; })()")
         s = await st(pg)
-        await tap(pg, '#hbar [data-bar=plan]', 900); s1 = await st(pg)
-        check("v0311_with_the_bar_a_picture_that_fails_later_is_cleared_and_says_so_and_plan_still_opens", s["bar"] and m["ink"] == 0 and not m["age"] and re.fullmatch(r"Temperature picture didn['’]t load", m["miss"] or "") is not None
-              and s1["page"] and s1["sec"] == "plan", {"m": m, "s": s, "s1": s1})
+        await tap(pg, '#tiles [data-go=plan]', 900); s1 = await st(pg)
+        check("v0311_a_home_picture_that_fails_later_is_cleared_and_says_so_and_plan_still_opens", s["home"] and not s["bar"] and m["ink"] == 0 and not m["age"] and re.fullmatch(r"Temperature picture didn['’]t load", m["miss"] or "") is not None
+              and s1["page"] and s1["bar"] and s1["sec"] == "plan", {"m": m, "s": s, "s1": s1})
         await ctx.close()
         # ---- Dec 14 review, item 1: Notices show only the home port's own waters; the folded card names the warning, or says plainly there are none
         def sca(zones, ev="Small Craft Advisory"): return {"properties": {"event": ev, "onset": iso(T0 - 3600), "ends": iso(T0 + 86400), "headline": "test",
@@ -437,7 +441,7 @@ async def main():
         imminent["properties"].update(ends=iso(T0 + 300), severity="Severe")
         ctx, pg, errs = await page(state={"port": 3}, alerts={"features": [imminent]})
         await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=6))
-        await tap(pg, '#hbar [data-bar=plan]', 900)
+        await tap(pg, '#tiles [data-go=plan]', 900)
         w = await pg.evaluate(WARN)
         check("a_recent_check_cannot_confirm_a_later_scheduled_end", w["shown"] and "Last known" in w["lab"]
               and "gale warning" in w["lab"].lower() and "unconfirmed" in w["sum"].lower()
@@ -445,24 +449,24 @@ async def main():
         await ctx.close()
         for name, al in (("other_waters_only", OTHER), ("none", NONE)):
             ctx, pg, errs = await page(state={"port": 3}, alerts=al)
-            await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
+            await tap(pg, '#tiles [data-go=plan]', 900); w = await pg.evaluate(WARN)
             check(f"dec14_1_{name}: point_loma_lists_no_warning_for_other_waters", "Small Craft" not in w["box"] and "Point Mugu" not in w["box"] and "Santa Barbara" not in w["box"]
                   and "small craft" not in w["stamp"].lower() and "small craft" not in w["lab"].lower(), w)
             check(f"dec14_1_{name}: the_folded_card_says_plainly_there_are_none_for_the_harbor", w["shown"] and not w["red"] and re.search(r"No marine warnings for Point Loma", w["sum"]) is not None
                   and "Weather Service’s words" not in w["sum"], w)
             check(f"dec14_1_{name}: no_page_errors", not errs, errs); await ctx.close()
         ctx, pg, errs = await page(state={"port": 3}, alerts=MIXED)
-        await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
+        await tap(pg, '#tiles [data-go=plan]', 900); w = await pg.evaluate(WARN)
         check("dec14_1_mixed: the_folded_card_names_the_warning_and_when_it_ends", w["shown"] and w["lab"].lower().startswith("small craft advisory") and re.search(r"Scheduled to end .*\d+:\d+", w["sum"]) is not None, w)
         check("dec14_1_mixed: the_details_name_only_point_lomas_waters", "10 to 60 nm off San Diego County" in w["box"] and "Point Mugu" not in w["box"], w)
         await ctx.close()
         ctx, pg, errs = await page(state={"port": 3}, aborts=("https://api.weather.gov/alerts/active*",))
-        await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
+        await tap(pg, '#tiles [data-go=plan]', 900); w = await pg.evaluate(WARN)
         check("dec14_1_unread: never_no_warnings_when_they_couldnt_be_checked", w["shown"] and "No marine warnings" not in w["sum"] and re.search(r"couldn['’]t be checked|not checked", w["sum"]) is not None, w)
         await ctx.close()
         # ---- Dec 14 review, item 3: on a first visit the map tips never cover Plan or its bar (they wait for the Map)
         ctx, pg, errs = await page(ver=None, extra="Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });" + seed(portSet=1), wait=2000)
-        await tap(pg, '#hbar [data-bar=plan]', 900); s = await st(pg)
+        await tap(pg, '#tiles [data-go=plan]', 900); s = await st(pg)
         t3 = await pg.evaluate("""(() => { const c = document.querySelector('#tipsCard'), b = document.querySelector('#hbar'), r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
           const cr = c.getBoundingClientRect(), h = !c.hidden && cr.width ? document.elementFromPoint(cr.left + cr.width / 2, cr.top + 20) : null; return { pending: !c.hidden, tipsSeen: !!h && !!h.closest('#tipsCard'), bar: !!e && !!e.closest('#hbar') }; })()""")
         check("dec14_3_first_visit_plan_shows_no_map_tips_and_its_bar_is_reachable", s["sec"] == "plan" and s["page"] and t3["pending"] and not t3["tipsSeen"] and t3["bar"], {"s": s, "t3": t3})
@@ -472,10 +476,10 @@ async def main():
         leak = lambda snap: [l.strip() for l in snap.split("\n") if re.search(r"button \"\d+(\.\d)?°\"", l)][:6]
         mapsnap = lambda: pg.evaluate("[...document.querySelectorAll('#map .leaflet-marker-icon, #map .leaflet-interactive')].filter(e => { for (let x = e; x; x = x.parentElement) if (x.inert || x.getAttribute('aria-hidden') === 'true') return false; return true; }).length")
         h5 = leak(await pg.locator('body').aria_snapshot()) + ([f"{n} map marks readable"] if (n := await mapsnap()) else [])
-        await tap(pg, '#hbar [data-bar=plan]', 900); p5 = leak(await pg.locator('body').aria_snapshot()) + ([f"{n} map marks readable"] if (n := await mapsnap()) else [])
+        await tap(pg, '#tiles [data-go=plan]', 900); p5 = leak(await pg.locator('body').aria_snapshot()) + ([f"{n} map marks readable"] if (n := await mapsnap()) else [])
         await tap(pg, '#hbar [data-bar=home]', 900); hb5 = leak(await pg.locator('body').aria_snapshot()) + ([f"{n} map marks readable"] if (n := await mapsnap()) else [])
         check("dec14_5_home_again_after_plan_still_hides_the_map", not hb5, hb5)
-        await tap(pg, '#hbar [data-bar=map]', 900); m5 = await pg.locator('body').aria_snapshot()
+        await tap(pg, '#mapTile', 900); m5 = await pg.locator('body').aria_snapshot()
         check("dec14_5_home_and_plan_hide_the_map_from_screen_readers", not h5 and not p5, {"home": h5, "plan": p5})
         check("dec14_5_the_map_reads_again_once_it_is_shown", re.search(r"button \"\d+(\.\d)?°\"", m5) is not None, m5[:300])
         check("dec14_5_no_page_errors", not errs, errs); await ctx.close()
@@ -503,16 +507,16 @@ async def main():
         check("dec14_4_the_privacy_page_names_web3forms_and_what_it_carries", re.search(r"Ideas and bugs", priv) is not None and "Web3Forms" in priv, "")
         # (review of the fix) a refresh that fails right after a good read; an advisory starting past 12 hours; Mexican waters
         ctx, pg, errs = await page(state={"port": 3}, extra=seed(alerts={"at": MS - 5 * 60000, "list": []}), aborts=("https://api.weather.gov/alerts/active*",))
-        await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
+        await tap(pg, '#tiles [data-go=plan]', 900); w = await pg.evaluate(WARN)
         check("dec14_1_failed_refresh: a_failed_refresh_never_says_none", w["shown"] and "No marine warnings" not in w["sum"] and re.search(r"couldn['’]t be checked", w["sum"]) is not None, w)
         await ctx.close()
         LATER = {"features": [dict(sca(["PZZ740"]), properties=dict(sca(["PZZ740"])["properties"], onset=iso(T0 + 20 * 3600), ends=iso(T0 + 40 * 3600)))]}
         ctx, pg, errs = await page(state={"port": 3}, alerts=LATER)
-        await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
+        await tap(pg, '#tiles [data-go=plan]', 900); w = await pg.evaluate(WARN)
         check("dec14_1_later: an_advisory_starting_tomorrow_is_named_never_none", w["shown"] and "No marine warnings" not in w["sum"] and w["lab"].startswith("Small Craft Advisory from") and "Scheduled to end" in w["sum"] and "PT" in w["sum"], w)
         await ctx.close()
         ctx, pg, errs = await page(state={"port": 12}, alerts=MIXED)
-        await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
+        await tap(pg, '#tiles [data-go=plan]', 900); w = await pg.evaluate(WARN)
         check("dec14_1_mexico: ensenada_never_says_no_warnings_and_lists_none_from_us_waters", w["shown"] and "No marine warnings" not in w["sum"] and "Mexican waters" in w["sum"] and "Small Craft" not in w["box"], w)
         check("dec14_1_mexico: no_page_errors", not errs, errs); await ctx.close()
         await b.close()

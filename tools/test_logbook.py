@@ -136,9 +136,9 @@ async def main():
             return ctx, pg, errs, outside
         st = lambda pg: pg.evaluate(STATE)
         async def tap(pg, sel, ms=500): await pg.click(sel); await pg.wait_for_timeout(ms)
-        async def openlog(pg): await tap(pg, '#hbar [data-bar=log]', 900)
+        async def openlog(pg): await tap(pg, '#tiles [data-go=log]', 900)
 
-        # ---- 1. the bar's Log book opens the page on Catches; trips newest first, headed with what was saved, never invented
+        # ---- 1. Home's Log book tile opens the page on Catches; trips newest first, headed with what was saved, never invented
         ctx, pg, errs, outside = await page()
         await openlog(pg); s = await st(pg)
         check("log_book_opens_as_a_page_on_catches_with_the_bar_and_log_book_marked", s["page"] and s["sec"] == "log" and s["bar"] and s["mark"] == ["log"]
@@ -323,7 +323,7 @@ async def main():
         await ctx.close()
         # Mine stays one tap from the page, and reachable from the map (Home, Log book, My spots)
         ctx, pg, errs, _ = await page(patch=LATER_OFF, extra="localStorage.setItem('sfc.marks', JSON.stringify([{ name: 'Gull Rock', lat: 32.861, lon: -117.402, type: 'pin', t: '2026-10-01T15:00:00Z' }]));")
-        await pg.evaluate("document.querySelector('#hbar [data-bar=map]').click()"); await pg.wait_for_timeout(600)
+        await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(600)
         await tap(pg, '#brandHome', 500); await openlog(pg); await tap(pg, '.hlogtabs [data-lt=spots]', 900)
         mine = await pg.evaluate("(() => ({ panel: [...document.querySelectorAll('.panel')].filter(x => !x.hidden && x.offsetParent !== null).map(x => x.id), save: !!document.querySelector('#mineSave').offsetParent, add: !!document.querySelector('#mineAdd').offsetParent, txt: document.querySelector('#markList').innerText }))()")
         check("from_the_map_home_log_book_my_spots_opens_mine_with_save_and_add_spots", mine["panel"] == ["p-marks"] and mine["save"] and mine["add"] and re.search(r"Gull Rock", mine["txt"]), mine)

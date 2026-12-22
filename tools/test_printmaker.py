@@ -153,9 +153,9 @@ async def main():
             sh = await pg.evaluate("[...document.querySelectorAll('#home *')].filter(e => e.getClientRects().length && getComputedStyle(e).boxShadow !== 'none' && !e.matches('.hchip, .hscale, .hscale *')).map(e => [e.id || e.className, getComputedStyle(e).boxShadow])")
             check(f"{sd}: nothing_on_home_casts_a_shadow", not sh, sh)
             if sd == "sun":
-                w = await pg.evaluate("[getComputedStyle(document.querySelector('#warnChip')).backgroundColor, +getComputedStyle(document.querySelector('#home')).fontWeight, getComputedStyle(document.querySelector('#hbar button.on svg path, #hbar button.on svg circle, #hbar button.on svg rect')).fill]")
+                w = await pg.evaluate("[getComputedStyle(document.querySelector('#warnChip')).backgroundColor, +getComputedStyle(document.querySelector('#home')).fontWeight]")
                 r, g, bl = _rgb(w[0])
-                check("sun: the_warning_banner_is_red_and_the_type_is_heavier_and_the_active_tabs_icon_is_filled", r >= 150 and g <= 40 and bl <= 50 and w[1] >= 600 and w[2] not in ("none", "rgba(0, 0, 0, 0)"), w)
+                check("sun: the_warning_banner_is_red_and_the_type_is_heavier", r >= 150 and g <= 40 and bl <= 50 and w[1] >= 600, w)
             else:
                 w = await pg.evaluate("getComputedStyle(document.querySelector('#warnChip')).backgroundColor")
                 check(f"{sd}: the_warning_banner_is_terracotta", w == hexrgb(TOKENS[sd]["--sd-danger"]) and warm(w), w)
@@ -166,6 +166,9 @@ async def main():
 
             # ---- the Plan page and the Log book: the same cards, the same headings, the app icon on Plan and the bar on Log book
             await tap(pg, '#tiles [data-go=plan]', 900)
+            if sd == "sun":
+                pill = await pg.evaluate("getComputedStyle(document.querySelector('#hbar button.on .hbi')).backgroundColor")
+                check("sun: the_active_plan_tab_has_a_filled_icon_background", pill not in ("transparent", "rgba(0, 0, 0, 0)"), pill)
             fr = await pg.evaluate(FRAME, '#hpage .hcard:not(.red):not(.flagged):not(.made), #hpage .hpgbtn, #hpage .hpgtabs')   # (a warning's or a flagged card's edge is its rust or red)
             check(f"{sd}: plan_cards_have_an_ink_edge_8_to_10_px_corners_no_shadow_no_gradient", len(fr) >= 6 and not frames_ok(sd, fr, line), frames_ok(sd, fr, line) or len(fr))
             t = await pg.evaluate("(c => [c.fontFamily.split(',')[0].replace(/[\"']/g, ''), +c.fontWeight, c.textTransform, ((i) => i && i.getAttribute('src') === 'icons/apple-touch-icon.png' && i.complete && i.naturalWidth > 0 && i.width === 36 && i.height === 36 && i.alt === '')(document.querySelector('#hpgTitle img.planIcon'))])(getComputedStyle(document.querySelector('#hpgTitle')))")
@@ -221,7 +224,7 @@ async def main():
                 check(f"{sd}: {name}_is_a_card_with_an_ink_edge_and_no_shadow", fr and not bad, bad or fr)
             check(f"{sd}: settings_whats_new_groups_and_a_note_all_open", all(panels.values()) and len(panels) == 4, panels)
             # Log a catch: the form over the map
-            await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#hbar [data-bar=log]', 900); await tap(pg, '#hlog .hlogcta:visible', 1200)
+            await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#tiles [data-go=log]', 900); await tap(pg, '#hlog .hlogcta:visible', 1200)
             lf = await pg.evaluate("(f => !f.hidden)(document.querySelector('#logForm'))")
             check(f"{sd}: log_a_catch_opens", lf, lf)
             if lf:

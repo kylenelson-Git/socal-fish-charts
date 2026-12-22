@@ -331,7 +331,7 @@ async def main():
             look = await pg.evaluate("""(() => { const g = e => getComputedStyle(document.querySelector(e)); return { sd: document.documentElement.dataset.sd, home: g('#home').backgroundColor, root: g('html').backgroundColor,
               ink: g('.hname .hfull b').color, chip: g('#warnChip').backgroundColor, bar: g('#hbar').backgroundColor, theme: document.querySelector('meta[name=theme-color]').content,
               band: getComputedStyle(document.querySelector('#home'), '::before').backgroundColor }; })()""")
-            check(f"{sd}: home_takes_the_styles_colors_the_strip_under_the_bar_is_the_bars_and_the_theme_color_the_pages", look["sd"] == sd and look["home"] == TOK[sd]["page"] and look["root"] == TOK[sd]["bar"] == look["bar"] and look["ink"] == TOK[sd]["ink"]
+            check(f"{sd}: home_and_the_bottom_inset_take_the_page_color", look["sd"] == sd and look["home"] == TOK[sd]["page"] and look["root"] == TOK[sd]["page"] and look["bar"] == TOK[sd]["bar"] and look["ink"] == TOK[sd]["ink"]
                   and look["chip"] == TOK[sd]["danger"] and look["theme"] == TOK[sd]["theme"], look)
             check(f"{sd}: the_strip_behind_the_iphone_clock_stays_dark", look["band"] == TOK[sd]["band"] and sum(_rgb(look["band"])) <= 90, look["band"])
             rows, icons = await contrast(pg, '#home, #hbar')
@@ -514,7 +514,7 @@ async def main():
         log_low = {}
         for sd, st in PICKS.items():
             ctx, pg, errs = await logbook(st, due=True)
-            await tap(pg, '#hbar [data-bar=log]', 900)
+            await tap(pg, '#tiles [data-go=log]', 900)
             await pg.evaluate("document.querySelector('#hlog').scrollTop = 0"); await pg.wait_for_timeout(300)
             await pg.screenshot(path=f"{OUT}/logbook-due-{sd}.png")
             due = await pg.evaluate("(n => n && !n.hidden ? [n.innerText, getComputedStyle(n).borderTopWidth] : null)(document.querySelector('#hlogDue'))")
@@ -561,7 +561,7 @@ async def main():
                 await tap(pg, '#hlogFilt', 300)
                 # the old panels it opens (Patterns' catch log, My spots): red from the first frame on, no white flash, nothing unfiltered
                 for lt in ("patterns", "spots"):   # (back to the page the user's way: Home, then Log book on the bar)
-                    await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#hbar [data-bar=log]', 900)
+                    await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#tiles [data-go=log]', 900)
                     shots = []
                     await pg.click(f'.hlogtabs [data-lt={lt}]')
                     for ms in (0, 40, 120, 300, 700):
@@ -573,7 +573,7 @@ async def main():
                     check(f"nv: log_book_{lt}_opens_the_old_panel_red_by_the_filter_every_frame_no_flash_and_the_strip_black",
                           all(s[1]["bad"] == 0 for s in shots) and shots[-1][2][:3] == ["none", True, "full"] and "url" in shots[-1][2][4] and shots[-1][2][3] == TOK["nv"]["page"], [(s[0], s[1]["bad"], s[1]["worst"], s[2]) for s in shots])
                 # back to the page: the overlay goes, the page is red by its own colors
-                await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#hbar [data-bar=log]', 900)
+                await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#tiles [data-go=log]', 900)
                 px = await pg.evaluate(NVPIX, b64(await pg.screenshot()))
                 check("nv: back_on_the_log_book_page_no_overlay_and_no_blue_or_green", px["bad"] == 0 and await pg.evaluate("getComputedStyle(document.querySelector('#nightRed')).display") == "none", px)
                 # what the user typed can hold emoji, which a phone draws in full color: a spot name and a bait on the page, a message on
@@ -591,7 +591,7 @@ async def main():
                 await pg.evaluate("document.querySelector('#tiles [data-go=groups] .htsub').textContent = 'Birds working \U0001F41F\U0001F7E2 3 h ago'"); await pg.wait_for_timeout(200)
                 px = await pg.evaluate(NVPIX, b64(await pg.screenshot(path=f"{OUT}/nvpix-home-emoji.png")))
                 check("nv: home_an_emoji_in_a_groups_message_on_its_tile_shows_no_blue_or_green", px["bad"] == 0, px)
-                await tap(pg, '#hbar [data-bar=log]', 900)
+                await tap(pg, '#tiles [data-go=log]', 900)
                 # Log a catch and Edit open the old form over the page: through the red filter
                 for sel, name in (("#hlogNew", "new"), ("#hlogList .hldet [data-act=edit]", "edit")):
                     if name == "edit":
@@ -608,17 +608,17 @@ async def main():
             ctx, pg, errs = await logbook(st)
             ROOT = "[getComputedStyle(document.documentElement).backgroundColor, document.querySelector('#sheet').dataset.state, document.body.dataset.sec, document.documentElement.style.backgroundColor]"
             seen = {"home": await pg.evaluate(ROOT)}
-            await tap(pg, '#hbar [data-bar=log]', 900); seen["log"] = await pg.evaluate(ROOT)
+            await tap(pg, '#tiles [data-go=log]', 900); seen["log"] = await pg.evaluate(ROOT)
             await pg.evaluate("document.querySelector('#hlogList .hlrow').click()"); await pg.wait_for_timeout(300)
             await tap(pg, '#hlogList .hldet [data-act=chart]', 900); seen["chart"] = await pg.evaluate(ROOT)
-            await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#hbar [data-bar=log]', 900)
+            await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await tap(pg, '#tiles [data-go=log]', 900)
             await tap(pg, '.hlogtabs [data-lt=patterns]', 900); seen["patterns"] = await pg.evaluate(ROOT)
             panel = await pg.evaluate("getComputedStyle(document.querySelector('#sheet')).backgroundColor")
             await pg.evaluate("document.querySelector('#sheet').dataset.state = 'closed'"); await pg.wait_for_timeout(300); seen["log_panel_down"] = await pg.evaluate(ROOT)
             await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(700); seen["map"] = await pg.evaluate(ROOT)
             await pg.evaluate("sfcT.home.go('plan')"); await pg.wait_for_timeout(900); seen["plan"] = await pg.evaluate(ROOT)
             want_panel = TOK[sd]["page"] if sd == "nv" else panel
-            ok = (seen["home"][0] == seen["log"][0] == seen["plan"][0] == TOK[sd]["bar"] and seen["chart"][0] == seen["map"][0] == seen["log_panel_down"][0] == TOK[sd]["page"]
+            ok = (seen["home"][0] == TOK[sd]["page"] and seen["log"][0] == seen["plan"][0] == TOK[sd]["bar"] and seen["chart"][0] == seen["map"][0] == seen["log_panel_down"][0] == TOK[sd]["page"]
                   and seen["patterns"][1] != "closed" and seen["patterns"][0] == want_panel)
             check(f"{sd}: the_root_color_under_the_page_is_always_what_sits_above_it_the_bars_the_pages_under_the_map_never_navy",
                   ok and not any(v[0] in ("rgb(15, 29, 46)", "rgb(11, 34, 57)") for k, v in seen.items() if not (k == "patterns" and sd == "night")), {"seen": seen, "panel": panel})
@@ -635,7 +635,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v159" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v160" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []

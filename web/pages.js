@@ -77,7 +77,7 @@ window.sfcPagesStart = (A, H) => {
     const n = unread(), gon = groupsOn();
     const label = n > 9 ? '9+' : String(n);
     for (const b of $$('#hbar [data-bar]')) {
-      const s = b.dataset.bar, on = s === H.cur && (s === 'home' || covers());
+      const s = b.dataset.bar, on = s === H.cur && covers();
       b.hidden = (s === 'plan' || s === 'log' || s === 'groups') && !H.tileOn(s);
       b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
       const d = b.querySelector('.hbadge');
@@ -531,9 +531,9 @@ window.sfcPagesStart = (A, H) => {
     }
     if (s === 'log' && LOG) { if (page) page.hidden = true; const r = LOG.show(sub, from); mode = LOG.mode(); drawFrame(); return !!r; }   // Log book: its own page
     const was = covers();
-    if (!owns(s)) {   // not a page: hidden, and the bar only on Home
+    if (!owns(s)) {   // Home has its own tiles. The map and panels keep their own controls.
       if (page) page.hidden = true; setUnder(false); mode = null;
-      showBar(s === 'home'); drawFrame(); return false;
+      showBar(false); drawFrame(); return false;
     }
     const isPage = sub === 'today' || (sub === 'trip' && ON.trip);
     if (!isPage) {   // a part that isn't a page yet (Spots; Trip plan with its switch off): v0.29.1's panel over the map
