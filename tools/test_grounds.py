@@ -73,7 +73,12 @@ async def main():
         # the bay switch: this harbor's own bay only, no boat counts, wind only
         await pg.check('#planBay'); B1, tb1 = await plan(pg, 'Mission Bay', 'best', '15', calm={'wave': 1.0})
         check('in the bay from Mission Bay: halibut, at named places inside Mission Bay only', B1 and B1.get('bay') and B1['pick'] == 'Halibut' and B1['spots'] and all(s['n'] in BAYS['Mission Bay'] for s in B1['spots']) and all(n in BAYS['Mission Bay'] for n in names(B1)), (B1 and B1['pick'], names(B1)))
-        check('a bay plan leaves out the open-coast counts and the swell', 'What’s biting' not in tb1 and 'open coast' in tb1 and B1['verdict']['cls'] == 'good' and 'seas' not in B1['verdict']['txt'] and 'in the bay' in tb1.split('\n')[0], (tb1[:300], B1 and B1['verdict']))
+        check('a bay plan leaves out the open-coast counts and the swell',
+              'Trip comparison:' not in tb1 and 'Fish Reports Network' not in tb1 and
+              'Open-coast counts aren’t used for a bay plan.' in tb1 and
+              B1['verdict']['cls'] == 'good' and 'seas' not in B1['verdict']['txt'] and
+              'from Mission Bay, in the bay' in await pg.locator('#planOut .plantitle').inner_text(),
+              (tb1[:650], B1 and B1['verdict']))
         await pg.check('#planSmall'); B2, _ = await plan(pg, 'Mission Bay', 'best', '15', calm={'wave': 1.0})
         check('3 ft seas outside do not stop a small boat inside the bay', B2 and B2['verdict']['cls'] == 'good', B2 and B2['verdict'])
         B3, _ = await plan(pg, 'Mission Bay', 'best', '15', calm={'kn': 16})
@@ -87,8 +92,19 @@ async def main():
         check('the switch is remembered', await pg.evaluate("document.querySelector('#planBay').checked") is True)
         await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.uncheck('#planBay'); await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
         A1, ta1 = await plan(pg, 'Mission Bay', 'best', '15')
-        # (until Dec 12, 2026 halibut led this plan: a month rule kept white seabass to spring. No month rules now, and the pinned counts have the Mission Bay half-day boats
-        # with 9 white seabass in three days, with kelp seen off La Jolla: white seabass lead, and halibut's open-coast sand is still among the plan's places)
+        # The pinned landing file was built Dec 11 at 19:42 UTC. It cannot influence a Dec 9 plan.
+        check('switch off before the report is available: no future counts',
+              A1 and not A1.get('bay') and A1['pick'] == 'Halibut' and 'Off Mission Beach' in names(A1)
+              and 'Counts excluded.' in ta1 and 'Trip comparison:' not in ta1, (names(A1), ta1[:900]))
+        # Repeat after publication to verify that the half-day white seabass reports DO count.
+        await pg.clock.set_fixed_time(datetime.datetime(2026, 12, 11, 20, 0, tzinfo=datetime.timezone.utc))
+        await pg.reload()
+        await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+        await pg.wait_for_timeout(800)
+        await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()")
+        await pg.uncheck('#planBay')
+        await pg.evaluate("sfcT.plan.fix({ t: 66, chl: 0.5, cur: { u: 0.1, v: 0.1 }, wx: {} })")
+        A1, ta1 = await plan(pg, 'Mission Bay', 'best', '15')
         check('switch off: an open-coast plan again, with open-coast sand among its places', A1 and not A1.get('bay') and A1['pick'] == 'White seabass' and (A1.get('lead') or {}).get('kind') == 'wsb' and 'Off Mission Beach' in names(A1), (A1 and A1['pick'], names(A1)))
         check('no page errors', not pg.errs and not pn.errs, (pg.errs + pn.errs)[:2])
         await b.close()

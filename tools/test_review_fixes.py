@@ -213,10 +213,13 @@ async def main():
 
         # 12. the counts say what, not where; one boat is flagged
         C1, tc1 = await plan(pg, 'Mission Bay', 'best', '40')
-        check('the counts line says they show what, not where', 'not where' in tc1, line(tc1, 'biting'))
-        check('every trip from one boat: flagged', 'one boat' in tc1, line(tc1, 'biting'))
+        counts_line = line(tc1, 'Trip comparison:')
+        check('the counts line explains where reports came from and that fishing locations and odds are unknown',
+              'Counts: Fish Reports Network. Reported at landings.' in counts_line and
+              'Fishing locations and catch odds are unknown.' in counts_line, counts_line)
+        check('every trip from one boat: flagged', 'one boat' in counts_line, counts_line)
         pb = await page(NOW, landings(D0, boats=True)); C2, tc2 = await plan(pb, 'Mission Bay', 'best', '40')
-        check('several boats: no flag', C2 and 'one boat' not in tc2, line(tc2, 'biting'))
+        check('several boats: no flag', C2 and 'Trip comparison:' in tc2 and 'one boat' not in tc2, line(tc2, 'Trip comparison:'))
 
         check('no page errors', not pg.errs and not pa.errs and not pd.errs and not po.errs and not pb.errs, (pg.errs + pa.errs + pd.errs + po.errs + pb.errs)[:2])
         await b.close()
