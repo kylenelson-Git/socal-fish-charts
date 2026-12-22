@@ -139,6 +139,38 @@ async def run():
         await pg.evaluate("document.querySelector('#asClose').click()")
         r = await read(pg, [await shot_file(pg, "light", [["Gone fishing", "see you Monday"], ["Bring", "sandwiches and ice"]], "note.png")])
         check("picture_without_positions_says_so", not r["spots"] and "No positions found" in r["toast"], r["toast"])
+        # Synthetic chart photo with small, stacked coordinates and unrelated chart labels.
+        # Reuse a public waypoint from the test list. No photos or private positions in fixtures.
+        await pg.evaluate("document.querySelector('#asClose').click()")
+        jpeg = await pg.evaluate("""() => {
+            const c = document.createElement('canvas'); c.width = 590; c.height = 1280;
+            const x = c.getContext('2d');
+            x.fillStyle = '#000'; x.fillRect(0, 0, 590, 1280);
+            x.fillStyle = '#292a2a'; x.fillRect(0, 246, 590, 788);
+            x.fillStyle = '#13e2ef'; x.fillRect(115, 246, 450, 583);
+            x.font = 'bold 14px sans-serif'; x.fillStyle = '#fff'; x.lineWidth = 2;
+            for (let n = 0; n < 5; n++) {
+              x.beginPath(); x.ellipse(340+n*12, 580+n*13, 156, 36, .5, 0, Math.PI*2); x.stroke();
+              x.fillText('025'+n, 160+n*56, 480+n*45);
+            }
+            x.translate(115, 754); x.rotate(-.012); x.fillStyle = '#111217'; x.fillRect(0, 0, 140, 76);
+            x.fillStyle = '#fff'; x.font = 'bold 18px sans-serif'; x.textAlign = 'right';
+            x.fillText("N 32°45.123'", 133, 22, 123); x.fillText("W117°22.456'", 133, 44, 127);
+            x.font = 'bold 15px sans-serif'; x.fillText('2.5 nm     105 M', 130, 66, 120);
+            return c.toDataURL('image/jpeg', .84).split(',')[1];
+        }""")
+        photo = {"name": "chart.jpg", "mimeType": "image/jpeg", "buffer": base64.b64decode(jpeg)}
+        before = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]').length")
+        r = await read(pg, [photo])
+        check("chart_photo_preview", same(r["spots"], WANT[:1], names=False) and r["pins"] == 1 and r["check"], r)
+        check("chart_photo_does_not_save_automatically", await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]').length") == before)
+        if r["spots"]:
+            await pg.click("#asAdd")
+            saved = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')")
+            check("chart_photo_save", len(saved) == before + 1 and same(saved[-1:], WANT[:1], names=False), saved[-1:])
+            await read(pg, [photo])
+            await pg.click("#asAdd")
+            check("chart_photo_duplicate", await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')") == saved)
         check("pictures_never_leave_the_phone", not [x for x in sent if x[0] != "GET"], sent[:3])
         check("no_errors", not errs, errs[:3]); await ctx.close()
         # the reader missing: the card says how to do it by copy and paste

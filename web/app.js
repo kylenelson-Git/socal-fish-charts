@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.44';
+const VERSION = '0.36.45';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -2854,7 +2854,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.44', ['When the selected date changes overnight, rebuild the trip before sharing. Warning checks use the time the request began so a delayed reply cannot make an old warning look freshly cleared.']],
+  const NEWS = [['0.36.45', ['Add spots can zoom in on small coordinates in a chartplotter photo. Check the pin and every digit before saving.']],
+    ['0.36.44', ['When the selected date changes overnight, rebuild the trip before sharing. Warning checks use the time the request began so a delayed reply cannot make an old warning look freshly cleared.']],
     ['0.36.43', ['Trip plans and shares keep a last-known warning for your waters when its scheduled end passed before the trip window and no fresh check confirmed it.']],
     ['0.36.42', ['Marine warnings lead the trip plan. If a scheduled end passes before the next check, the warning stays marked last known. Check NWS for changes.','Trip counts now separate reports by boat and trip length. Conflicting versions are left out.','Changing harbors clears your old plan. Shared plans hide saved spot names and personal catch counts, and include conditions at each flagged stop.']],
     ['0.36.41', ['Trip plan checks before first light and adds an hour at each end of the estimated trip. It flags unknown warning times and incomplete coverage.', 'Set your boat’s cruising speed with the slider or step buttons. Open Currents from Trip plan to check the map.', 'Currents separates fresh coastal and offshore readings, forecasts, and missing data.']],
@@ -7452,31 +7453,124 @@ async function shotCanvas(file) {   // the picture sized for reading, and turned
   x.imageSmoothingQuality = 'high'; x.drawImage(bm, 0, 0, c.width, c.height); if (bm.close) bm.close();
   const t = document.createElement('canvas'); t.width = t.height = 48; const tx = t.getContext('2d', { willReadFrequently: true }); tx.drawImage(c, 0, 0, 48, 48);
   const d = tx.getImageData(0, 0, 48, 48).data; let lum = 0; for (let i = 0; i < d.length; i += 4) lum += .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2];
-  if (lum / (48 * 48) < 110) { x.globalCompositeOperation = 'difference'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; }
-  return c;
+  const inverted = lum / (48 * 48) < 110;
+  if (inverted) { x.globalCompositeOperation = 'difference'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; }
+  return { canvas: c, inverted };
 }
+// A plotter readout can be two small rows of white type on a dark panel,
+// surrounded by tracks, soundings and waypoint numbers. Group bright strokes
+// horizontally, then look for aligned rows. Never infer a spot from an icon.
+function plotterPanels(canvas, inverted) {
+  const { width, height } = canvas, step = Math.max(6, Math.ceil(Math.min(width, height) / 85));
+  const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+  const white = i => inverted ? 255 - Math.max(pixels[i], pixels[i+1], pixels[i+2]) : Math.min(pixels[i], pixels[i+1], pixels[i+2]);
+  const cols = Math.ceil(width / step), grid = new Uint8Array(cols * height);
+  for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i += 4) {
+    if (white(i) > 145) grid[y * cols + Math.floor(x / step)] = 1;
+  }
+  const rows = [], stack = [];
+  for (let start = 0; start < grid.length; start++) {
+    if (!grid[start]) continue;
+    grid[start] = 0; stack.push(start);
+    let l = cols, r = 0, top = Math.floor(start / cols), bottom = top;
+    while (stack.length) {
+      const p = stack.pop(), x = p % cols, y = Math.floor(p / cols);
+      l = Math.min(l, x); r = Math.max(r, x); bottom = Math.max(bottom, y);
+      for (let j = Math.max(0, y - 1); j <= Math.min(y + 1, height - 1); j++) {
+        for (let k = Math.max(0, x - 2); k <= Math.min(x + 2, cols - 1); k++) {
+          const n = j * cols + k;
+          if (grid[n]) { grid[n] = 0; stack.push(n); }
+        }
+      }
+    }
+    const h = bottom - top + 1, w = (r + 1 - l) * step;
+    if (h >= 8 && w >= 5 * h && w <= 14 * h) rows.push({ x: l * step, top, bottom, w, h });
+    if (rows.length > 160) return [];
+  }
+  const panels = [];
+  for (let i = 0; i < rows.length; i++) {
+    const a = rows[i];
+    for (const b of rows.slice(i + 1)) {
+      if (b.top - a.bottom > a.h) break;
+      if (b.top <= a.bottom || Math.abs(b.h - a.h) > a.h * .45 || Math.abs(a.w - b.w) > a.w * .35 ||
+          Math.abs(a.x - b.x) > a.h * 1.5 || Math.abs(a.x + a.w - b.x - b.w) > a.h * 1.5) continue;
+      const left = Math.max(0, Math.min(a.x, b.x) - 1), right = Math.min(width, Math.max(a.x + a.w, b.x + b.w) + 1);
+      const w = right - left, h = b.bottom - a.top + 1;
+      const tile = document.createElement('canvas'); tile.width = w; tile.height = h;
+      const ctx = tile.getContext('2d'), im = ctx.createImageData(w, h);
+      let dark = 0;
+      for (let y = a.top, j = 0; y <= b.bottom; y++) for (let x = left; x < right; x++, j += 4) {
+        const v = white(4 * (y * width + x));
+        if (v < 95) dark++;
+        im.data[j] = im.data[j+1] = im.data[j+2] = (210 - v) * 1.75;
+        im.data[j+3] = 255;
+      }
+      if (dark < w * h * .45) continue;
+      ctx.putImageData(im, 0, 0);
+      const crop = document.createElement('canvas'), scale = Math.min(6, 900 / w, 56 / a.h);
+      crop.width = Math.round(w * scale) + 48; crop.height = Math.round(h * scale) + 48;
+      const out = crop.getContext('2d'); out.fillStyle = 'white'; out.fillRect(0, 0, crop.width, crop.height);
+      out.drawImage(tile, 24, 24, crop.width - 48, crop.height - 48);
+      panels.push(crop);
+      if (panels.length === 3) return panels;
+    }
+  }
+  return panels;
+}
+
+// Require both hemisphere letters and every digit. Missing degree separators
+// are recoverable only with fixed-width degrees and minutes. Always flag for review.
+function plotterPosition(text) {
+  const m = /^N\s*(\d{2})\s*[°º˚*]?\s*([0-5]\d\.\d{3})\s*['′’]?\s*W\s*(\d{3})\s*[°º˚*]?\s*([0-5]\d\.\d{3})\s*['′’]?$/i.exec(text.trim());
+  if (!m) return null;
+  const raw = 'N ' + m[1] + '°' + m[2] + ' W ' + m[3] + '°' + m[4], hit = parseLine(raw);
+  return hit && inBox(hit.lat, hit.lon) ? { ...hit, raw, c: 0 } : null;
+}
+
+async function plotterSpot(lines, canvas, inverted, worker) {
+  const hits = new Map();
+  function take(text) {
+    const hit = plotterPosition(text);
+    if (hit) hits.set(asKey(hit), hit);
+  }
+  for (let i = 0; i < lines.length; i++) {
+    take(lines[i].t);
+    if (lines[i + 1]) take(lines[i].t + ' ' + lines[i + 1].t);
+  }
+  for (const crop of plotterPanels(canvas, inverted)) {
+    const { data } = await worker.recognize(crop, { tessedit_pageseg_mode: '6', tessedit_char_whitelist: "NSEW0123456789.°'" });
+    take(data.text || '');
+  }
+  return hits.size === 1 ? [...hits.values()] : [];
+}
+
 async function readShots(files) {
   files = files.filter(f => /^image\//.test(f.type) || /\.(png|jpe?g|heic|heif|webp|gif|bmp)$/i.test(f.name)).slice(0, 12);
   if (!files.length) { toast('Choose a screenshot or a photo of the list.'); return; }
   const busy = $('#asBusy'), say = t => { busy.hidden = !t; busy.textContent = t || ''; }; $('#asNoOcr').hidden = true;
   say('Getting the reader ready (about 5 MB the first time)…');
   let T; try { T = await ocrLoad(); } catch (e) { say(''); $('#asNoOcr').hidden = false; return; }
-  let w = null, k = 0; const lines = [];
+  let w = null, k = 0; const got = [];
   try {
     w = await T.createWorker('eng', 1, { workerPath: OCR_BASE + 'worker.min.js', corePath: OCR_BASE, langPath: OCR_BASE, workerBlobURL: false, gzip: true,
       logger: m => { if (m && m.status === 'recognizing text') say(`Reading ${files.length > 1 ? `picture ${k + 1} of ${files.length}` : 'the picture'}… ${Math.round((m.progress || 0) * 100)}%`); } });
     for (k = 0; k < files.length; k++) {
       say(`Reading ${files.length > 1 ? `picture ${k + 1} of ${files.length}` : 'the picture'}…`);
-      const c = await shotCanvas(files[k]); if (!c) continue;
+      const shot = await shotCanvas(files[k]); if (!shot) continue;
+      const { canvas: c, inverted } = shot, lines = [];
       const r = await w.recognize(c, {}, { text: true, blocks: true }), D = (r && r.data) || {};
       if (Array.isArray(D.blocks) && D.blocks.length) { for (const b of D.blocks) for (const pg of b.paragraphs || []) for (const l of pg.lines || []) lines.push({ t: l.text || '', c: Math.min(...(l.words || []).filter(x => /\d/.test(x.text || '')).map(x => x.confidence), 100) }); }
       else for (const t of String(D.text || '').split('\n')) lines.push({ t, c: null });
-      lines.push({ t: '', c: null });   // a picture's last name never names the next picture's first spot
+      const usual = parseBlock(lines).spots;
+      if (usual.length) got.push(...usual);
+      else {
+        say('Looking for a small coordinate readout…');
+        got.push(...await plotterSpot(lines, c, inverted, w));
+      }
     }
   } catch (e) { say(''); toast('Couldn’t read that picture. Try a sharper screenshot, or paste the text instead.', 5000); if (w) w.terminate().catch(() => {}); return; }
   w.terminate().catch(() => {}); say('');
-  const got = parseBlock(lines).spots;
-  if (!got.length) { toast('No positions found in that picture. It needs to show the numbers, like 32°45.123′N 117°22.456′W.', 6000); return; }
+  if (!got.length) { toast('No positions found. Crop to just the two coordinate lines and try again, or paste the numbers below.', 6000); return; }
   for (const x of got) asRead.set(asKey(x), x.c == null ? 100 : x.c);
   const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + got.map(x => x.raw).join('\n'); asFit = ''; asCount();
   toast(`Read ${nOf(got.length, 'spot', 'spots')} from ${files.length > 1 ? `${files.length} pictures` : 'the picture'}. Check the numbers, then Add.`, 5000);
