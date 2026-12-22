@@ -432,6 +432,17 @@ async def main():
         WARN = """(() => { const c = document.querySelector('#hpage [data-card=warn]'), ab = document.querySelector('#alertBox');
           return { shown: !!c && !c.hidden, lab: c ? c.querySelector('.hclab').textContent : '', sum: c ? c.querySelector('.hcsum').innerText.replace(/\\s+/g, ' ').trim() : '',
             red: !!c && c.classList.contains('red'), box: ab.hidden ? '' : ab.innerText.replace(/\\s+/g, ' '), stamp: document.querySelector('#stamp').textContent }; })()"""
+        # No intervening poll. A recent check predates the scheduled end by five minutes.
+        imminent = sca(["PZZ740"], "Gale Warning")
+        imminent["properties"].update(ends=iso(T0 + 300), severity="Severe")
+        ctx, pg, errs = await page(state={"port": 3}, alerts={"features": [imminent]})
+        await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=6))
+        await tap(pg, '#hbar [data-bar=plan]', 900)
+        w = await pg.evaluate(WARN)
+        check("a_recent_check_cannot_confirm_a_later_scheduled_end", w["shown"] and "Last known" in w["lab"]
+              and "gale warning" in w["lab"].lower() and "unconfirmed" in w["sum"].lower()
+              and "No marine warnings" not in w["sum"] and not errs, w)
+        await ctx.close()
         for name, al in (("other_waters_only", OTHER), ("none", NONE)):
             ctx, pg, errs = await page(state={"port": 3}, alerts=al)
             await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
@@ -442,7 +453,7 @@ async def main():
             check(f"dec14_1_{name}: no_page_errors", not errs, errs); await ctx.close()
         ctx, pg, errs = await page(state={"port": 3}, alerts=MIXED)
         await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
-        check("dec14_1_mixed: the_folded_card_names_the_warning_and_when_it_ends", w["shown"] and w["lab"].lower().startswith("small craft advisory") and re.search(r"\bUntil\b", w["sum"]) is not None, w)
+        check("dec14_1_mixed: the_folded_card_names_the_warning_and_when_it_ends", w["shown"] and w["lab"].lower().startswith("small craft advisory") and re.search(r"Scheduled to end .*\d+:\d+", w["sum"]) is not None, w)
         check("dec14_1_mixed: the_details_name_only_point_lomas_waters", "10 to 60 nm off San Diego County" in w["box"] and "Point Mugu" not in w["box"], w)
         await ctx.close()
         ctx, pg, errs = await page(state={"port": 3}, aborts=("https://api.weather.gov/alerts/active*",))
@@ -498,7 +509,7 @@ async def main():
         LATER = {"features": [dict(sca(["PZZ740"]), properties=dict(sca(["PZZ740"])["properties"], onset=iso(T0 + 20 * 3600), ends=iso(T0 + 40 * 3600)))]}
         ctx, pg, errs = await page(state={"port": 3}, alerts=LATER)
         await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)
-        check("dec14_1_later: an_advisory_starting_tomorrow_is_named_never_none", w["shown"] and "No marine warnings" not in w["sum"] and w["lab"].startswith("Small Craft Advisory from") and "Until" in w["sum"], w)
+        check("dec14_1_later: an_advisory_starting_tomorrow_is_named_never_none", w["shown"] and "No marine warnings" not in w["sum"] and w["lab"].startswith("Small Craft Advisory from") and "Scheduled to end" in w["sum"] and "PT" in w["sum"], w)
         await ctx.close()
         ctx, pg, errs = await page(state={"port": 12}, alerts=MIXED)
         await tap(pg, '#hbar [data-bar=plan]', 900); w = await pg.evaluate(WARN)

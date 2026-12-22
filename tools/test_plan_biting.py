@@ -159,7 +159,7 @@ async def main():
         for finished in (pg, pj, ps): await finished.context.close()
         py = await page(NOW, landings(D0, half=[(1, 'sf', '1/2 Day PM', 40, [['Calico bass', 20, 60, ''], ['Yellowtail', 12, 0, '']]), (0, 'hm', '1/2 Day AM', 50, [['Calico bass', 29, 55, '']])]))
         await fix(py, chl=0.2); Y1, ty1 = await plan(py, 'Mission Bay', 'best', '15')
-        check('yellowtail leads inshore with recent catches, a moving current, water in its range and blue-green water', Y1 and Y1['pick'] == 'Yellowtail' and Y1['lead']['kind'] == 'yellowtail' and 'Why yellowtail' in ty1 and 'caught 12' in ty1, Y1 and (Y1['pick'], Y1.get('lead')))
+        check('yellowtail leads inshore with recent catches, a moving current, water in its range and blue-green water', Y1 and Y1['pick'] == 'Yellowtail' and Y1['lead']['kind'] == 'yellowtail' and 'Why yellowtail' in ty1 and 'Half-day trips reported 12 yellowtail' in ty1 and 'Dec 7–8' in ty1, Y1 and (Y1['pick'], Y1.get('lead')))
         for name, kw, miss in (('green water', dict(chl=0.5), 'blue-green'), ('a slack current', dict(chl=0.2, u=0), 'moving current'), ('water below its range', dict(chl=0.2, t=58), 'water in its range')):   # (it was 75°F until Dec 12, 2026: yellowtail water has a lower bound only now)
             await fix(py, **kw); Yx, tyx = await plan(py, 'Mission Bay', 'best', '15')
             check(f'yellowtail does not lead with {name}: halibut does, and the plan names what was missing', Yx and Yx['pick'] == 'Halibut' and miss in tyx and 'recent catches' not in tyx, Yx and (Yx['pick'], Yx.get('lead')))
@@ -172,15 +172,29 @@ async def main():
         W0, tw0 = await plan(pw, 'Mission Bay', 'best', '15')
         check('no white seabass ground in range: halibut leads, and the plan says why', W0 and W0['pick'] == 'Halibut' and 'no white seabass spots in range' in tw0, W0 and (W0['pick'], W0.get('lead')))
         # (until Dec 12, 2026 this was "white seabass leads inshore from March to July", with none in the counts. No month rules now: they lead when the boats are catching them)
-        check('white seabass leads inshore when the boats caught 5 or more, and squid at the barge is noted as a good sign', W1 and W1['pick'] == 'White seabass' and W1['lead']['kind'] == 'wsb' and 'Why white seabass' in tw1 and 'caught 8' in tw1 and 'good sign' in tw1 and 'March' not in tw1, W1 and (W1['pick'], W1.get('lead'), tw1[:500]))
+        check('white seabass leads inshore when the boats caught 5 or more, and squid at the barge is noted as a good sign', W1 and W1['pick'] == 'White seabass' and W1['lead']['kind'] == 'wsb' and 'Why white seabass' in tw1 and 'Half-day trips reported 8 white seabass' in tw1 and 'Apr 19' in tw1 and 'good sign' in tw1 and 'March' not in tw1, W1 and (W1['pick'], W1.get('lead'), tw1[:500]))
         rw = await pw.evaluate("[sfcT.num.fishRule('White seabass', '2027-04-20T20:00:00Z'), sfcT.num.fishRule('White seabass', '2026-12-10T20:00:00Z'), sfcT.num.fishClosed('White seabass', '2027-04-20T20:00:00Z'), sfcT.num.fishRule('White seabass', '2027-03-14T20:00:00Z'), sfcT.num.fishRule('White seabass', '2027-03-15T20:00:00Z'), sfcT.num.fishRule('White seabass', '2027-06-15T20:00:00Z'), sfcT.num.fishRule('White seabass', '2027-06-16T20:00:00Z')]")
         check('white seabass is open all year: 1 fish Mar 15 to Jun 15, 3 the rest (CDFW, checked Dec 9, 2026)', rw[2] is False and all(x and '28 in' in x and 'closed' not in x.lower() for x in (rw[0], rw[1])) and [x.startswith('CDFW: 1 white seabass') for x in (rw[0], rw[1], rw[3], rw[4], rw[5], rw[6])] == [True, False, False, True, True, False] and rw[1].startswith('CDFW: 3 white seabass'), rw[:2])
         check('the spring plan shows the one-fish rule', 'CDFW: 1 white seabass' in tw1, tw1[-500:])
         # skipjack never leads, even when it tops the counts: the tuna leads and skipjack is named with it; and it never wins on counts alone
-        pk = await page(NOW, landings(D0, half=[(0, 'hm', '3/4 Day', 20, [['Skipjack', 600, 0, '']])])); K1, tk1 = await plan(pk, 'Mission Bay', 'best', '40')
+        # The 600-fish boat and the 147-fish boat are distinct sailings on the same day.
+        skipjack = landings(D0, half=[(0, 'hm', '3/4 Day', 20, [['Skipjack', 600, 0, '']])])
+        skipjack['trips'][0]['b'] = 'Second vessel'
+        pk = await page(NOW, skipjack); K1, tk1 = await plan(pk, 'Mission Bay', 'best', '40')
         check('skipjack tops the counts: yellowfin still leads, with skipjack', K1 and K1['pick'] == 'Yellowfin tuna' and (K1.get('with') or '').lower() == 'skipjack' and 'skipjack 951' in tk1, K1 and (K1['pick'], K1.get('with'), tk1[:300]))
         await fix(pk, t=80); K2, _ = await plan(pk, 'Mission Bay', 'best', '40'); await fix(pk)
         check('skipjack is never the pick on counts alone', K2 and K2['pick'] == 'Yellowfin tuna', K2 and K2['pick'])
+        # One trip copied twice must not cross either the five-fish or ten-angler threshold.
+        one = (0, 'sf', '1/2 Day AM', 5, [['Yellowtail', 3, 0, '']])
+        for label, second, total in [('copy', one, 0), ('conflict', (*one[:4], [['Yellowtail', 4, 0, '']]), 0),
+                                     ('separate', (0, 'sf', '1/2 Day PM', *one[3:]), 10)]:
+            paired = await page(NOW, landings(D0, half=[one, second]))
+            await fix(paired, chl=0.2)
+            pick, shown = await plan(paired, 'Mission Bay', 'best', '15')
+            check('sailing identity ' + label, pick and (pick.get('bite') or {}).get('anglers', 0) == total
+                  and (pick['pick'] == 'Yellowtail') == bool(total)
+                  and (label != 'conflict' or 'They were excluded.' in shown) and not paired.errs, shown[:300])
+            await paired.context.close()
         # 7. a backup says why, in a few words
         lines = {k: next((l for l in txt2.split('\n') if key in l), '') for k, key in (('wind', 'If the wind comes up'), ('bite', 'won’t bite'), ('water', 'If the water is off'))}
         wb = next((x for x in (P2 or {}).get('backups', []) if x['k'] == 'wind'), {})
@@ -216,7 +230,7 @@ async def main():
         pa = await page(NOW, landings(D0), store={'sfc.alerts': adv})
         A, txta = await plan(pa, 'Mission Bay', 'best', '40', calm=True)
         check('offshore plan under an advisory: never reads Good, and the forecast is the fresh one', A and A['adv'] and A['adv']['covers'] and A['verdict']['cls'] not in ('good', 'early') and 'saved' not in A['verdict']['txt'] and 'Off the harbor' in A['verdict']['txt'], A and (A.get('adv'), A.get('verdict')))
-        check('the advisory\'s details are said once (the top line names it too), with its waters and its end in plain words', txta.count('Last known · Not rechecked · Small Craft Advisory ·') == 1 and '10 to 60 nm' in txta and 'Thu, Dec 10, 7:00 AM to Fri, Dec 11, 12:00 AM PT' in txta and 'Exact route not checked' in txta, txta[:500])
+        check('the advisory\'s details are said once (the top line names it too), with its waters and its end in plain words', txta.count('Last known · Not rechecked · Small Craft Advisory ·') == 1 and '10 to 60 nm' in txta and 'Thu, Dec 10, 7:00 AM · Scheduled to end Fri, Dec 11, 12:00 AM PT' in txta and 'Exact route not checked' in txta, txta[:500])
         Bq, txtb = await plan(pa, 'Mission Bay', 'best', '15', calm=True)
         check('inshore: calm weather cannot dismiss an offshore advisory when the route is unknown', Bq and Bq['adv'] and not Bq['adv']['covers'] and Bq['verdict']['cls'] == 'good' and txtb.count('Small Craft Advisory') == 1 and 'possible warnings' in txtb.lower() and 'May apply · Small Craft Advisory' in txtb and '10 to 60 nm' in txtb and 'Route could not be checked' in txtb and 'Weather check incomplete' in txtb, [l for l in txtb.splitlines() if any(k in l.lower() for k in ('advisory', 'warning', 'checked', 'route'))])
         # the Weather Service's own zone shapes (worked out separately from its raw outlines, Dec 9, 2026)

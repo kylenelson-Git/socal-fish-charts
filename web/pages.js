@@ -419,10 +419,13 @@ window.sfcPagesStart = (A, H) => {
     const S = A.fmtStamp || fmtClock, red = !!((hw && hw.rank > 2) || hs || later?.rank > 2 || more.some(a=>a.rank>2));
     const title = hw ? hw.label : hs ? A.stormTitle(hs) : later ? `${later.prefix}${later.event} from ${S.format(later.onset)}` : 'Notices for today';
     const active = hw || later;
-    const ends = !active ? '' : [Number.isFinite(active.onset)?'':'Start time unknown', Number.isFinite(active.ends)?`Until ${S.format(active.ends)}`:'End time unknown',active.limitedArea?'Exact area not checked':''].filter(Boolean).join(' · ');
+    const ends = !active ? '' : [Number.isFinite(active.onset)?'':'Start time unknown', active.overdue?`Was due to end ${S.format(active.ends)} PT · End unconfirmed · Check NWS for updates`:Number.isFinite(active.ends)?`Scheduled to end ${S.format(active.ends)} PT`:'End time unknown',active.limitedArea?'Exact area not checked':''].filter(Boolean).join(' · ');
     const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Marine warnings couldn’t be checked' : hs ? '' : `No marine warnings for ${p ? p.n : 'your harbor'}’s waters`;
-    const rest = [ends || none, more[0]?.label, more.length > 1 ? '+'+(more.length-1)+' more' : '', boxes ? 'Tap for the details' : ''].filter(Boolean).join('. ');
-    setCard('warn', line('', rest), '', { red, lab: title, flag: !red && (!!hw || !!later || (unread && !mx)) });
+    const checked = A.alertsAt && A.alertsAt<=now && !mx ? (unread?'Last complete check ':'Checked ')+S.format(A.alertsAt)+' PT' : '';
+    const rows = [[active?.waters, ends || none].filter(Boolean).join(' · ')];
+    if(more[0]) rows.push([more[0].label.slice(more[0].prefix.length),more[0].status].filter(Boolean).join(' · '));
+    rows.push([checked,more.length>1?'+'+(more.length-1)+' more':'',boxes?'Tap for the details':''].filter(Boolean).join('. '));
+    setCard('warn', rows.filter(Boolean).map(row=>line('',row)).join('<br>'), '', { red, lab: title, flag: !red && (!!hw || !!later || (unread && !mx)) });
   }
   function drawNow() {
     const st = state(); if (st !== 'ok') { setCard('now', line('', WAIT[st]), ''); return; }
@@ -487,7 +490,7 @@ window.sfcPagesStart = (A, H) => {
     let made = false; try { made = H.planMade(); } catch (e) { made = false; }
     const P = A.lastPlan, inn = el.querySelector('.hcin');
     el.classList.toggle('made', made);
-    if (!made) { inn.innerHTML = '<span class="hclab">Your plan</span><span class="hcline">No plan yet. Pick the day, trip and fish below, then Make my plan.</span>'; el.querySelector('.hcbtn').disabled = true; return; }
+    if (!made) { el.querySelector('.hcbtn').removeAttribute('aria-label'); inn.innerHTML = '<span class="hclab">Your plan</span><span class="hcline">No plan yet. Pick the day, trip and fish below, then Make my plan.</span>'; el.querySelector('.hcbtn').disabled = true; return; }
     el.querySelector('.hcbtn').disabled = false;
     const sp = P.spots && P.spots[0], rough = P.flagged || (P.wx && P.wx.cls === 'rough');
     const rows = [sp ? ['First spot', `${sp.n}, ${sp.nm.toFixed(1)} nm from ${P.port.n}`] : null, ['Conditions', P.summary || (P.wx ? P.wx.txt : 'No wind forecast saved yet: check the Weather Service before the trip.')]].filter(Boolean);

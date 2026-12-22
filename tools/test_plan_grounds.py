@@ -138,9 +138,9 @@ async def main():
             check(f"and_the_{k}_plan_marks_no_known_ground_down_for_the_month_or_for_warm_water", box and 69 < next(s['t'] for s in Q['all'] if s['n'] == 'Box Canyon') < 73 and not any(re.search('warmer|season', x) for s in a if s.get('known') for x in s['why']) and '⛔' not in tq, box)
         await fix(pg)
         yb = await page(land=with_fish(('Yellowtail', 12, 0), ('White seabass', 9, 0)), water=71, chl=0.1); Yb, tyb = await plan(yb, 'best', '15')
-        check("with_the_boats_catching_them_yellowtail_leads_the_december_best_bet_in_71_degree_water_at_a_known_ground", Yb and Yb['pick'] == 'Yellowtail' and (Yb.get('lead') or {}).get('kind') == 'yellowtail' and Yb['spots'][0].get('known') and 'caught 24' in tyb, Yb and (Yb['pick'], Yb.get('lead'), Yb['spots'][:1]))
+        check("with_the_boats_catching_them_yellowtail_leads_the_december_best_bet_in_71_degree_water_at_a_known_ground", Yb and Yb['pick'] == 'Yellowtail' and (Yb.get('lead') or {}).get('kind') == 'yellowtail' and Yb['spots'][0].get('known') and '24 total (12 + 12)' in tyb and tyb.count('reported 12 yellowtail') >= 2, Yb and (Yb['pick'], Yb.get('lead'), Yb['spots'][:1]))
         yg = await page(land=with_fish(('Yellowtail', 12, 0), ('White seabass', 9, 0)), water=71, chl=0.5); Wb, twb = await plan(yg, 'best', '15')   # green water: yellowtail steps back, and white seabass are being caught
-        check("and_white_seabass_lead_it_when_yellowtail_do_not_december_71_degrees", Wb and Wb['pick'] == 'White seabass' and (Wb.get('lead') or {}).get('kind') == 'wsb' and Wb['spots'][0]['n'] == 'Box Canyon' and 'caught 18' in twb, Wb and (Wb['pick'], Wb.get('lead'), Wb['spots'][:1]))
+        check("and_white_seabass_lead_it_when_yellowtail_do_not_december_71_degrees", Wb and Wb['pick'] == 'White seabass' and (Wb.get('lead') or {}).get('kind') == 'wsb' and Wb['spots'][0]['n'] == 'Box Canyon' and '18 total (9 + 9)' in twb and twb.count('reported 9 white seabass') >= 2, Wb and (Wb['pick'], Wb.get('lead'), Wb['spots'][:1]))
         nk = await page(known=[dict(K5[1], conf='needs Kyle'), dict(K5[0], conf='likely')]); Pn2, _ = await plan(nk)
         check("a_ground_marked_needs_kyle_is_simply_not_offered", Pn2 and 'Aliso pipe' not in names(Pn2, 'all') and Pn2['spots'][0]['n'] == 'Box Canyon', Pn2 and names(Pn2, 'all')[:5])
 
@@ -228,7 +228,7 @@ async def main():
         # what replaced the months: counts. White seabass lead inshore with 5 or more in the boats' counts, in December too; without them halibut does
         ws_land = BASE_TRIPS + [(0, 'hm', '1/2 Day AM', 50, [['White seabass', 12, 0, ''], ['Calico bass', 29, 55, '']])]
         pw = await page(land=ws_land, water=71); W1, tw1 = await plan(pw, 'best', '15', 'Point Loma')
-        check("white_seabass_lead_inshore_in_december_when_the_boats_are_catching_them", W1 and W1['pick'] == 'White seabass' and (W1.get('lead') or {}).get('kind') == 'wsb' and 'caught 12' in tw1, W1 and (W1['pick'], W1.get('lead')))
+        check("white_seabass_lead_inshore_in_december_when_the_boats_are_catching_them", W1 and W1['pick'] == 'White seabass' and (W1.get('lead') or {}).get('kind') == 'wsb' and 'Half-day trips reported 12 white seabass' in tw1, W1 and (W1['pick'], W1.get('lead')))
         pn = await page(land=BASE_TRIPS + [(0, 'hm', '1/2 Day AM', 50, [['Calico bass', 29, 55, '']])]); W0, tw0 = await plan(pn, 'best', '15', 'Point Loma')
         check("with_no_white_seabass_in_the_counts_halibut_leads_and_the_plan_says_so_without_a_month", W0 and W0['pick'] == 'Halibut' and 'white seabass' in tw0.lower() and 'March' not in tw0, W0 and (W0['pick'], W0.get('lead')))
         # past 15 nm with no prized fish in the counts: what the boats are catching leads, at any water temperature (it used to be bluefin "in season")
