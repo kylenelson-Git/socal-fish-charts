@@ -215,7 +215,9 @@ let SST = SST_C, CHL = CHL_C;
 const cssRamp = lut => `linear-gradient(90deg, ${[0, 32, 64, 96, 128, 160, 192, 224, 255].map(k => `rgb(${lut[k * 3]},${lut[k * 3 + 1]},${lut[k * 3 + 2]})`).join(',')})`;
 
 // ---------- map ----------
-const map = L.map('map', { zoomControl: false, minZoom: 6, maxZoom: 17, maxBounds: CFG.bounds, maxBoundsViscosity: .7, worldCopyJump: false })
+// bounceAtZoomLimits off (Kyle, Dec 22): a pinch stops at the closest and farthest zoom. With it on, a pinch ran far past 17 to a blur with
+// no detail, then the map jumped back out when the fingers lifted.
+const map = L.map('map', { zoomControl: false, minZoom: 6, maxZoom: 17, bounceAtZoomLimits: false, maxBounds: CFG.bounds, maxBoundsViscosity: .7, worldCopyJump: false })
   .setView([CFG.start.lat, CFG.start.lon], CFG.start.z);
 // The map can't wander off the app's area, but the middle of the screen (where the crosshair sits) can reach every edge of it:
 // the limit is the area plus a screen all round, worked out again at each zoom. (A fixed limit stopped the crosshair half
