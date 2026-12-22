@@ -47,4 +47,14 @@ assert.deepEqual(ids(read([],saved,true)),[]);
 assert.deepEqual(ids(read([v2],read([v3]),false)),['A3']);
 assert.deepEqual(ids(read([a],partial,false)),['B']);
 assert.deepEqual(ids(read([b],pair,false)),['A','B']);
+// A 04:30 end is outside the 05:08 margin. At 04:40 it needs a fresh check
+// before we can safely omit it. Keep the original schedule and respect zone scope.
+const early={zones:['PZZ740'],onset:now-100*60000,ends:now-10*60000};
+const scope={zones:new Set(['PZZ740']),direct:new Set(['PZZ740']),legs:[],unknown:false};
+const plan={now,trip:true,ranges:[[now+28*60000,now+360*60000]]};
+assert.equal(api.relevance(early,scope,plan),'');
+assert.equal(api.relevance(early,scope,plan,true),'time uncertain');
+assert.equal(early.ends,now-10*60000);
+assert.equal(api.relevance({...early,zones:['PZZ655']},scope,plan,true),'');
+assert.equal(api.relevance({...early,ends:now+120*60000},scope,plan),'match');
 console.log('PASS warning times, partial updates, cancellation, sender, zone, late revisions, cache and complete snapshot');
