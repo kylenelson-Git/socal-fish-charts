@@ -58,3 +58,45 @@ assert.equal(early.ends,now-10*60000);
 assert.equal(api.relevance({...early,zones:['PZZ655']},scope,plan,true),'');
 assert.equal(api.relevance({...early,ends:now+120*60000},scope,plan),'match');
 console.log('PASS warning times, partial updates, cancellation, sender, zone, late revisions, cache and complete snapshot');
+
+// A response received after expiry may still describe the pre-expiry snapshot.
+const atBoundary={...a,onset:stamp(-20),ends:stamp(0)};
+const delayed=api.reconcile([{properties:atBoundary}],[],now+3000,()=>true,{complete:true,started:now-1000});
+assert.deepEqual(ids(delayed),['A']);
+assert.deepEqual(ids(api.reconcile([],delayed.list,now+4000,()=>true,{complete:true,started:now+3500})),[]);
+const second=api.reconcile([{properties:atBoundary}],[],now+4000,()=>true,{complete:true,started:now+3500});
+assert.deepEqual(ids(second),[]);
+
+// Both a completed plan and an outstanding calculation must expire when
+// the selected date moves. A repaint on the same day leaves them alone.
+function section(first,next) {
+  const i=source.indexOf(first),j=source.indexOf(next,i+first.length);
+  assert(i>=0 && j>i);
+  return source.slice(i,j);
+}
+const ui=vm.runInNewContext([
+  "let today='2026-12-21',planDay=today,planDaysSig='',planRevision=2,lastPlan={};",
+  "const box={},$=()=>box,laDay=()=>today,dayAdd=(d,n)=>'2026-12-'+(Number(d.slice(-2))+n),planFcEnd=()=>0,dayWk=()=>'',lab=()=>'',showPlanStatus=()=>{};",
+  section('function invalidateTripPlan(', 'async function makePlan('),
+  section('function planDaysUI()', 'function pickPlanDay('),
+  "({paint:planDaysUI,midnight:()=>{today='2026-12-22'},read:()=>[planDay,planRevision,!!lastPlan]})"
+].join('\n'));
+ui.paint();
+assert.deepEqual(Array.from(ui.read()),['2026-12-21',2,true]);
+ui.midnight();
+ui.paint();
+assert.deepEqual(Array.from(ui.read()),['2026-12-23',3,false]);
+ui.paint();
+assert.deepEqual(Array.from(ui.read()),['2026-12-23',3,false]);
+console.log('PASS delayed expiry and Pacific date rollover');
+
+// Being absent from a request started just before the end does not establish
+// what happened afterwards. A matching cancellation can still clear the row.
+const priorBoundary=api.reconcile([{properties:atBoundary}],[],now-2000,()=>true,{complete:true});
+const spanEnd=features=>api.reconcile(features,priorBoundary.list,now+3000,()=>true,{complete:true,started:now-1000});
+assert.deepEqual(ids(spanEnd([])),['A']);
+assert(spanEnd([]).list[0].cached);
+assert.deepEqual(ids(spanEnd([{properties:atBoundary}])),['A']);
+assert.deepEqual(ids(spanEnd([{properties:c}])),[]);
+assert.deepEqual(ids(api.reconcile([],spanEnd([]).list,now+4000,()=>true,{complete:true,started:now+3500})),[]);
+console.log('PASS stored warning at end boundary and explicit cancellation');

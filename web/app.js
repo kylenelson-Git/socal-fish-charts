@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.43';
+const VERSION = '0.36.44';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -1193,11 +1193,15 @@ const Safety = (() => {
       if(a.zones.length&&a.zones.every(z=>removedZones.get(a)?.has(z)))superseded.add(a);
     }
     const remaining=a=>removedZones.has(a)?{...a,zones:a.zones.filter(z=>!removedZones.get(a).has(z))}:a;
-    const incoming=rows.filter(a=>!superseded.has(a)&&active(a,now)).map(remaining);
+    const checkedAt=finite(options.started)&&options.started<=now ? options.started : now;
+    const incoming=rows.filter(a=>!superseded.has(a)&&active(a,checkedAt)).map(remaining);
     // An update or cancellation for just one zone cannot clear the other zones.
     // A damaged row with the same ID cannot displace a stronger saved warning.
     for(const row of before){
-      if(superseded.has(row)||(!damaged&&!partial&&!replayed&&!removedZones.has(row)))continue;
+      // An omission in a snapshot begun before the scheduled end cannot
+      // establish post-end conditions. Honor a referenced replacement or cancellation.
+      const crossedEnd=finite(row.ends)&&checkedAt<row.ends&&row.ends<=now;
+      if(superseded.has(row)||(!damaged&&!partial&&!replayed&&!crossedEnd&&!removedZones.has(row)))continue;
       const old=remaining(row);
       const duplicate=incoming.some(a=>a.id&&a.id===old.id&&a.issued===old.issued&&a.rank>=old.rank&&(a.severity??null)===(old.severity??null)&&
         a.onset===old.onset&&a.ends===old.ends&&old.zones.every(z=>a.zones.includes(z)));
@@ -2850,7 +2854,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.43', ['Trip plans and shares keep a last-known warning for your waters when its scheduled end passed before the trip window and no fresh check confirmed it.']],
+  const NEWS = [['0.36.44', ['When the selected date changes overnight, rebuild the trip before sharing. Warning checks use the time the request began so a delayed reply cannot make an old warning look freshly cleared.']],
+    ['0.36.43', ['Trip plans and shares keep a last-known warning for your waters when its scheduled end passed before the trip window and no fresh check confirmed it.']],
     ['0.36.42', ['Marine warnings lead the trip plan. If a scheduled end passes before the next check, the warning stays marked last known. Check NWS for changes.','Trip counts now separate reports by boat and trip length. Conflicting versions are left out.','Changing harbors clears your old plan. Shared plans hide saved spot names and personal catch counts, and include conditions at each flagged stop.']],
     ['0.36.41', ['Trip plan checks before first light and adds an hour at each end of the estimated trip. It flags unknown warning times and incomplete coverage.', 'Set your boat’s cruising speed with the slider or step buttons. Open Currents from Trip plan to check the map.', 'Currents separates fresh coastal and offshore readings, forecasts, and missing data.']],
     ['0.36.29', ['🗺️ Bottom map: when NOAA’s detailed relief pictures are slow or down, approximate depth colors fill in instead of a gray map (labeled approximate; no close-up detail). The detailed picture returns on its own.']], ['0.36.28', ['📏 Accuracy no longer shows a percentage for the water temperature map for now; the other scores are unchanged.']], ['0.36.27', ['🧭 Fixes: bait reports say their day ("yesterday 3:53 PM"), spots inside a bay say the tide sets the flow there, the Temps bar’s notice folds to one line on small phones, the Chart says when it isn’t saved for offline, and the map’s group button and the forecast’s issue time read right.']], ['0.36.26', ['📏 Accuracy says “near shore” for the water temperature score (that’s where the buoys are), and the current forecast is now compared with “same as now” on the same checks.']], ['0.36.25', ['🛰️ Water color stays fresher when the morning satellite is clouded out: an afternoon satellite fills in, and a day built mostly from its estimated calibration says so, e.g. “Dec 13 (Aqua, estimated calibration)”.']], ['0.36.17', ['🌊 Water color no longer shows a straight seam near 120° W, where two satellites’ maps meet: they’re matched and blended there.']], ['0.36.16', ['🏘️ Town names on the map move out from under the buoys’ temperature chips, so Del Mar and Malibu read clearly again.']], ['0.36.15', ['👆 Small buttons are easier to tap: the status pill, Plan’s day chips and boxes, the spot list and the panel’s close all take a full fingertip.']], ['0.36.14', ['🌡️ The day-by-day water maps now show water colder than 55°F (spring upwelling) instead of stopping at 55, and the current, wind-fog and accuracy numbers are scored and labeled more honestly.']], ['0.36.13', ['🗺️ The map’s credits and scale now sit above the bottom bar instead of under it, so the chart’s “not for navigation” note always shows.']], ['0.36.12', ['🧭 Fixes: Back always takes you somewhere new, currents and spot forecasts say when they’re old, Refresh says only what it could check, and long harbor names fit on narrow phones.']], ['0.36.11', ['🦐 Harbors with no bait barge nearby now say there’s no bait report online, instead of leaving the bait list out.']], ['0.36.10', ['⛵ Small boat: a flag now says which limit is over and which is inside, so a 10 kn wind beside 4 ft seas no longer reads as over the wind limit.']], ['0.36.9', ['🌊 On the narrowest phones, the Plan tile on Home shows the next tide and the morning wind in full instead of cutting them off.']], ['0.36.8', ['👥 Groups opens as its own page now, like Plan and the Log book: your groups, friends, the newest hot bites and joining a group on one page, and a chat opens right there.']], ['0.36.7', ['⚙️ Settings opens as its own page now, like Plan and the Log book: one card per section, and Back returns you to where you were.']], ['0.36.6', ['📍 Plan’s notices show only your harbor’s own waters, and say so when there are none.', '🗺️ Trip plan: places in If things change open on the map.', '💬 Ideas and bugs now go straight to the developer.']], ['0.36.5', ['🦑 The bait barge marks on the map now match the hand-drawn printmaker look, in every look.', '🦀 Crabs you log get their own drawing.']], ['0.36.4', ['🧭 Trip plan: yellowfin plans follow the water: outside banks to the Mexican border compete equally, and the buoys don’t lead by themselves. Skipjack follows the yellowfin rule.', '🏝️ Island shores count like the coast for current, with their own uphill and downhill.', '🐟 When you target pelagics, the fish counts in the plan count pelagics only. San Clemente Basin is offered from Dana Point on trips that reach it.', '🗂️ Your four fish groups in Layers and the Trip plan too.', '📖 Older catches get their tides filled in; the back swipe returns to the Log book list; My spots counts fish.', '📊 Fish counts are back to plain counts (no fish per angler).']], ['0.36.3', ['🐟 Log a catch: fish grouped as Pelagic, Inshore, Deepwater and Bait, with your recent fish on top, and a one-tap button to log another of the last fish (with Undo).', '💨 Home’s wind falls back to the forecast, and a warning leads with its own wind range.', '🌊 Uphill and downhill currents now follow the coast right inshore of each spot.']], ['0.36.2', ['🎨 New hand-drawn printmaker icons on the map buttons, Home and the bars.', '🗺️ The map keeps its real colors in Day, Night and Bright sun: no more dimming or extra contrast. Night vision still dims it for your eyes.', '🐟 Fish drawings sit right on the page at night, with no white boxes.']], ['0.36.1', ['🧭 Trip plan: a sharp temperature or water-color break near a bank or high spot now counts most.', '🌊 Current counts along the coast in water under 400 ft, much less offshore.', '🐟 Yellowfin are looked for 4 miles out in 300 ft or more, with the Green Beach, Torrey Pines and San Clemente Basin buoys as known grounds.']], ['0.36.0', ['📖 Log book: tap a catch for its own page, with the water, tide, moon, light, current, wind, waves and depth that day.', '🔎 Patterns, in counts: e.g. how many of your yellowtail came in which water, tide or light, once you have 5 fish from 3 trips.', '💾 Bring in, save out: back up, restore, export a spreadsheet or share your spots, all in one place.', '📍 My spots: your spots with their catches, plus Spot match.', '🌙 Older catches get their moon and light filled in.']], ['0.35.1', ['🛟 Behind the scenes: a backup for the sharp temperature map if NOAA’s copy goes missing for a long stretch. It stays off for now; when it’s ever on, the chart says so.']], ['0.35.0', ['🎨 A new look in Day, Night and Bright sun: paper and ink, like a printed almanac. The screens and buttons are where they were.', '🗺️ A new app icon: the map’s layers stacked up, from currents and water temperature down to the bottom and a fish.', '📱 An iPhone home screen keeps the old icon unless you add the app again.', '💾 Back up first (Log book › Backup): a new copy can start empty.', '🐟 Each fish has its own drawing now, in the fish counts, the Log book, Log a catch and the Trip plan. A name the app doesn’t know shows a plain fish.', '🧭 Trip plan moves a known ground down for the weather only when its forecast is 8 kn windier or its seas 2 ft higher than the calmest of the others (it was 5 kn or 1 ft).', '🔴 In Night vision the map keeps its real colors now, dimmed, and the menus stay red.', '💨 When a new wind forecast can’t be downloaded, the Wind map keeps the last good one, and a Heads up line says so and how far it runs.']],
@@ -3534,7 +3539,12 @@ function planFcEnd() {   // how far the NWS wind forecast on this phone reaches 
 }
 function planDaysUI() {   // "Plan for": today, each day the forecast reaches, and a calendar for anything later
   const box = $('#planDays'); if (!box) return;
-  const today = laDay(new Date()); if (!planDay || planDay < today) planDay = dayAdd(today, 1);
+  const today = laDay(new Date());
+  if (!planDay || planDay < today) {
+    const rolled = !!planDay;
+    planDay = dayAdd(today, 1);
+    if (rolled && planRevision) invalidateTripPlan('Trip date changed. Check the selected day and make a new plan before sharing.');
+  }
   const end = planFcEnd(); let n = end ? 1 : 5;   // no forecast on the phone yet: offer the usual 5 days
   if (end) for (let k = 2; k <= 7; k++) { if (+dayNoon(dayAdd(today, k)) - 2 * 36e5 <= end) n = k; else break; }   // a day counts when the forecast covers its morning
   const days = []; for (let k = 0; k <= n; k++) days.push(dayAdd(today, k));
@@ -4326,8 +4336,12 @@ async function makePlan(id) {
   showPlanStatus('Working it out…');
   if (!ZONES) await loadZones(); if (!ROCK) await loadRock(); if (!GROUNDS) await loadGrounds(); try { await loadKelp(); await kelpWarm(); } catch (e) { /* no kelp map: no kelp beds */ }   // v0.20.0: zone shapes for advisories; the bay boxes for the same-bay rule
   if (!MPAS) await loadMpa();   // v0.18.4: the same loader as the map's; if it fails, the plan says its spots aren't checked
-  const today = evidence.today; if (!planDay || planDay < today) planDay = dayAdd(today, 1);
+  if(id!==planRevision || port!==SP.ports[S.port])return;
+  const today = evidence.today;
+  if (!planDay) planDay = dayAdd(today, 1);
   planDaysUI();
+  if(id!==planRevision)return;
+  const requestedDay=planDay;
   const day = dayNoon(planDay), ahead = Math.round((day - dayNoon(today)) / 864e5), isToday = ahead === 0;   // the day picked in "Plan for"
   const sn = sunTimes(day, port.lat, port.lon), sun = { dawn: +sn.dawn, rise: +sn.rise, set: +sn.set, dusk: +sn.dusk };
   const lightFrom = isToday ? Math.max(sun.rise, Date.now()) : sun.rise;   // Keep candidate ranking independent of the selected run.
@@ -4469,6 +4483,7 @@ async function makePlan(id) {
   if (wx && fAgeH > 6) wx = { ...wx, old: true, cls: wx.cls === 'rough' ? 'rough' : 'unk', txt: `⚠️ This forecast was saved ${fAgeH < 48 ? `${Math.round(fAgeH)} hours` : `${Math.round(fAgeH / 24)} days`} ago and couldn’t be updated. It said: ${wx.txt.replace(/^[^\w\s]+\s/, '')}` };
   const fcEnd = planFcEnd(), wxWhy = wx ? '' : isToday && sun.set - Date.now() < 3 * 36e5 ? 'late' : fcEnd && from + 3 * 36e5 > fcEnd ? 'beyond' : 'none';
   planDaysUI();   // the forecast may have just arrived: the day buttons reach as far as it does
+  if(id!==planRevision || requestedDay!==planDay || port!==SP.ports[S.port])return;
   if (S.mode === 'wind') wxAt(from); else planWx = from;   // the wind map goes to that morning (now, or the next time it's opened)
   const wAgeH = W && Date.parse(W.built) ? (Date.now() - Date.parse(W.built)) / 36e5 : null;   // how old the wind map (every spot's forecast) is
   for (const sp of spots) { const fx = planFix && planFix.wx ? (planFix.wx[sp.n] || planFix.wx['*'] || null) : undefined;   // tests pin the forecast at named spots
@@ -4515,7 +4530,12 @@ function planBaitLine(port, harbor, first, fish, ahead, day) {
 function refreshPlanWarnings() {
   if (planStatus) { showPlanStatus(planStatus); return; }
   const P = lastPlan;
-  if (!P || !$('#planShare') || P.dayStr !== planDay || P.speed!==(S.speed||20) || SP.ports[S.port] !== P.port) return;
+  if (!P || !$('#planShare')) return;
+  if (P.dayStr !== planDay || SP.ports[S.port] !== P.port) {
+    invalidateTripPlan('Trip settings changed. Make a new plan before sharing.');
+    return;
+  }
+  if (P.speed!==(S.speed||20)) return;
   const advs = planAdvisories(P.sun,P.spots,P.bayOnly,P.from,Date.now(),P.travel);
   const wx = planVerdict(P.harborWx, P.spots[0], advs, P.small);
   const state = JSON.stringify([alertsAt, advs, advs.beyond, wx, planNotice({...P,advs,wx}, Date.now())]);
@@ -4831,18 +4851,20 @@ try {
   }
 } catch(e) {}
 async function loadAlerts() {
-  const request=++alertRequest;
+  const request=++alertRequest, started=Date.now();
   try {
-    const j=await getJSON('https://api.weather.gov/alerts/active?zone='+Object.keys(MZ).join(','), NWS_H);
+    const j=await getJSON('https://api.weather.gov/alerts/active?zone='+Object.keys(MZ).join(','), {...NWS_H,cache:'no-store'});
     if(request!==alertRequest)return;
     const now=Date.now(), complete=j?.pagination?.next || j?.partial ? false : j?.complete;
-    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete});
+    // Arrival time can validate a newly issued update, but does not prove when the snapshot was taken.
+    if(started>now)throw new Error('Clock changed during warning check');
+    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete,started});
     alertHistory=result.history;
     partialAlerts=result.partial;
     ALERTS=result.list;
     alertNotices=result.notices;
     alertDamage=result.damaged;
-    if(!alertDamage&&!partialAlerts)alertsAt=now;
+    if(!alertDamage&&!partialAlerts)alertsAt=started;
     store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts});
     alertsFailed=false;
   } catch(e) {
