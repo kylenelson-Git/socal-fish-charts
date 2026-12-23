@@ -113,7 +113,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #tools svg path[fill="none"], #tools svg circle[fill="none"] { fill: none; }
 
 #legend { position: relative; box-sizing: border-box; cursor: pointer; overflow-y: auto; overscroll-behavior: contain;
-  max-height: calc(100vh - 400px - var(--safe-t) - var(--safe-b)); max-height: calc(100dvh - 400px - var(--safe-t) - var(--safe-b)); padding: 5px 9px 6px; font-size: 11.5px; }
+  max-height: var(--keyh, 40vh); padding: 5px 9px 6px; font-size: 11.5px; }
 #legend.mini { padding: 1px 9px 4px; overflow: visible; } #legend.mini::after { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 46px; }   /* the thin row takes a full-size tap: a little of the map under it opens the key too */
 .keystrip { display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 17px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; } .keystrip b { font-weight: 700; } .keystrip span, .keystrip b { flex: none; } .keystrip i { flex: 1 1 auto; width: 30px; min-width: 10px; height: 9px; border-radius: 4px; } .keystrip .kc { flex: 1 1 auto; } .keystrip em { font-style: normal; font-weight: 700; } .keystrip u { text-decoration: none; color: var(--sub); font-size: 11px; }
 #legend:not(.mini) { width: 0; min-width: 100%; } #legend:not(.mini) .keystrip { display: none; }
@@ -240,7 +240,12 @@ table.buoys .n { text-align: right; font-variant-numeric: tabular-nums; white-sp
 /* one first-visit tip at a time: a small strip under the views, out of the way of any open panel */
 #tipStrip { position: relative; z-index: 1; box-sizing: border-box; width: min(296px, calc(100vw - 36px)); min-height: 44px; display: flex; align-items: center; gap: 2px; padding: 3px 4px 3px 10px; border: 1px solid #36597d; border-radius: 12px; background: var(--navy); color: #fff; font-size: 13px; line-height: 16px; font-weight: 600; } #tipStrip[hidden] { display: none; } .tiptext { flex: 1 1 auto; min-width: 0; }
 #tipStrip button { flex: none; min-width: 44px; min-height: 44px; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 13.5px; font-weight: 700; } #tipNext { text-decoration: underline; } #tipClose { font-size: 22px !important; } #tipStrip:has(#tipNext[hidden]) { padding: 6px 10px; pointer-events: none; }
-:is(body.spot-open, body.opt-open, body.routing, body.navigating) #tipStrip { display: none; }
+:is(body.spot-open, body.opt-open, body.routing, body.navigating, body:has(#wbShelf:not([hidden]))) #tipStrip, #views:has(#legend:not(.mini):not([hidden])) ~ #tipStrip { display: none; }
+/* on its side or on a computer there is room beside the label: a recording stands there, clear of the panels */
+@media (max-height: 480px), (min-width: 900px) { #recPill { position: fixed; top: calc(8px + var(--safe-t)); right: calc(8px + var(--safe-r)); max-width: 270px; } body.tracking #stamp { max-width: calc(100vw - 290px - var(--safe-l) - var(--safe-r)); } }
+@media (max-height: 480px) { #recPill { top: calc(2px + var(--safe-t)); } }
+@media (min-width: 900px) { #recPill { right: calc(66px + var(--safe-r)); } body.tracking #stamp { max-width: 460px; } }
+body.navigating #topLeft { z-index: 965; }
 @media (max-width: 359px) { #views { min-width: 236px; } .keystrip { gap: 5px; font-size: 12px; } }
 .recpill.confirm { padding: 4px 14px; background: #fff; color: #b01535; border: 2px solid #b01535; }
 #tools button.rec { background: #d61f45; color: #fff; animation: pulse 1.6s ease-in-out infinite; }
@@ -716,7 +721,7 @@ html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-i
 #legend .lg.cur b.hollow { color: var(--ink); }
 #toast { pointer-events: none; }   /* a note never blocks the buttons under it */
 #toast .undo { pointer-events: auto; margin-left: 10px; padding: 6px 14px; border: 0; border-radius: 8px; background: #fff; color: #0b2239; font: inherit; font-weight: 700; }   /* v0.18.4: the one thing in a note that can be tapped */
-body[data-sec="map"] #toast { top: var(--vb, calc(132px + var(--safe-t))); }
+:is(body[data-sec="map"], body:not([data-sec])) #toast { top: var(--vb, calc(132px + var(--safe-t))); }
 #toast.under { top: var(--vb, calc(132px + var(--safe-t))); left: calc(8px + var(--safe-l)); right: auto; margin: 0; max-width: min(380px, calc(100vw - 84px)); font-size: 14px; }
 .tipscard ul { margin: 6px 0 12px; padding-left: 18px; } .tipscard li { margin: 6px 0; line-height: 1.4; }
 .linkbtn { border: 0; background: none; padding: 0; font: inherit; color: #1d6fe0; text-decoration: underline; cursor: pointer; }
@@ -1091,8 +1096,7 @@ body.spot-open #hud { display: none; }
 #wbShelf .fu button { border-style: dashed; } #wbShelf button.on { background: #d89a35; color: #0b1218; border-style: solid; } #wbShelf .hr button { font-size: 24px; } #wbShelf .hr button:disabled { opacity: .35; }
 @media (max-width: 359px) { #hud { padding-top: 2px; padding-bottom: 2px; } #hud .d { font-size: 14px; line-height: 16px; } #hud .s, #hud .m { font-size: 11.5px; line-height: 14px; } .wb.on { flex-basis: 122px; } .wbon { width: 57px; } .wbon b { font-size: 11.8px; } }
 @media (max-height: 480px) {   /* a phone on its side: a lower label, the key beside the views, the shelf in one row with its hour beside the buttons */
-  #top { padding-top: calc(2px + var(--safe-t)); } body.navigating #topLeft { top: calc(2px + var(--safe-t)); left: auto; right: calc(8px + var(--safe-r)); z-index: 1001; } body.navigating.tracking #stamp { max-width: calc(100vw - 290px - var(--safe-l) - var(--safe-r)); }   /* steering fills the screen: a recording stands beside the label */
-  #legend.mini .dnote { margin: 3px -8px -3px; padding: 2px 8px; } #views { min-width: 0; max-width: 100%; display: flex; } #modes { flex: none; width: 204px; padding-bottom: 1px; } #legend, #legend:not(.mini) { width: 172px; min-width: 0; max-height: calc(100vh - var(--low) - 62px); } #legend.mini { padding: 3px 8px; } .keystrip { flex-wrap: wrap; row-gap: 2px; } .keystrip b { flex: 1 0 calc(100% - 20px); } .keystrip u { order: -1; margin-left: auto; } .keystrip b { order: -2; flex-basis: calc(100% - 24px); } #tipStrip { width: min(420px, calc(100vw - 90px)); }
+  #top { padding-top: calc(2px + var(--safe-t)); } #legend.mini .dnote { margin: 3px -8px -3px; padding: 2px 8px; } #views { min-width: 0; max-width: 100%; display: flex; } #modes { flex: none; width: 204px; padding-bottom: 1px; } #legend, #legend:not(.mini) { width: 172px; min-width: 0; } #legend.mini { padding: 3px 8px; } .keystrip { flex-wrap: wrap; row-gap: 2px; } .keystrip b { flex: 1 0 calc(100% - 20px); } .keystrip u { order: -1; margin-left: auto; } .keystrip b { order: -2; flex-basis: calc(100% - 24px); } #tipStrip { width: min(420px, calc(100vw - 90px)); }
   #lowLeft { bottom: calc(var(--low) + 6px); display: grid; grid-template-columns: auto 1fr; justify-items: start; align-items: end; gap: 4px 10px; } #wbShelf, #waterBtns { grid-column: 1 / -1; } #difDays { grid-column: 2; }
   #wbShelf { width: auto; max-width: none; grid-template-columns: auto auto; column-gap: 8px; } #wbShelf h6 { grid-row: 1; } #wbShelf .days { grid-row: 2; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 56px; } #wbShelf p { grid-column: 1 / -1; }
   #wbShelf .hr { position: absolute; left: 308px; bottom: 0; width: 184px; height: 64px; box-sizing: border-box; padding: 0 6px; border: 1.5px solid var(--ink); border-radius: 10px; background: var(--panel); }

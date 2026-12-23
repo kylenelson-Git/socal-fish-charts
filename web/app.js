@@ -274,8 +274,12 @@ let stampLast = null;   // the label's words as last said (stampSay)
 { const low = $('#low'), rb = $('#routebar'), ab = $('#anchorBar'), top = [$('#brandHome'), $('#stamp')], left = $('#topLeft'), nav = $('#navbar'), over = [$('#lowLeft'), rb, $('#readout'), $('#optPanel')], root = document.documentElement.style;
   const foot = es => Math.max(0, ...es.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.bottom));
   const fit = () => {   // --tb: under the Home button and the label (two lines, or three when a warning is long); --nb: under the steering bar too; --vb: under the views, for a note
-    const tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`); const nb = foot([nav]) || tb; root.setProperty('--nb', `${Math.round(nb + 5)}px`); root.setProperty('--vb', `${Math.round(Math.min((foot([...left.children]) || nb) + 6, innerHeight - 130))}px`); }
-    const r = low.getBoundingClientRect(); if (r.height) root.setProperty('--low', `${Math.round(innerHeight - r.top)}px`); if (!rb.hidden) root.setProperty('--rbh', `${rb.offsetHeight}px`);
+    const r = low.getBoundingClientRect(), tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`); const low0 = r.height ? r.top : innerHeight, nb = foot([nav]) || tb, vb = Math.max(tb, nb, foot([...left.children])) + 6;
+      root.setProperty('--nb', `${Math.round(Math.min(nb + 5, low0 - 54))}px`); root.setProperty('--vb', `${Math.round(vb > low0 - 60 ? tb + 6 : vb)}px`);
+      // the open key stops above whatever is open below it, with room for a running recording between them
+      const under = Math.min(low0, ...[...over, ab].map(e => e.getBoundingClientRect()).filter(b => b.height && b.left < innerWidth / 2).map(b => b.top)), key = $('#legend').getBoundingClientRect(), pill = $('#recPill').getBoundingClientRect();
+      if (key.height) root.setProperty('--keyh', `${Math.max(56, Math.floor(under - key.top - 9 - (pill.height && pill.top > key.top ? pill.height + 6 : 0)))}px`); }
+    if (r.height) root.setProperty('--low', `${Math.round(innerHeight - r.top)}px`); if (!rb.hidden) root.setProperty('--rbh', `${rb.offsetHeight}px`);
     if (!ab.hidden) {   // the anchor watch's distance and Stop sit above whatever is open along the bottom, and never off the screen
       const tops = over.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.top), roof = (tb || 52) + 4;
       root.setProperty('--ab', `${Math.round(Math.min(innerHeight - Math.min(...tops, r.height ? r.top : innerHeight) + 8, innerHeight - roof - ab.offsetHeight))}px`); } };
@@ -1945,7 +1949,8 @@ function legend() {
   if (strip) parts.unshift(`<div class="keystrip"><b>${strip.name}</b>${strip.css ? `<span>${strip.lo}</span><i style="background:${strip.css}"></i><span>${strip.hi}</span>` : `<span class="kc">${strip.html}</span>`}${strip.note ? `<em>${strip.note}</em>` : ''}<u aria-hidden="true">▸</u></div>`);
   el.innerHTML = parts.join('') + (parts.length && !S.legMini ? '<div class="legtog" aria-hidden="true">▾ tap to fold</div>' : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini);
-  el.setAttribute('aria-label', S.legMini ? 'Map key, folded. Tap to open.' : 'Map key. Tap to fold.');
+  el.setAttribute('role', S.legMini ? 'button' : 'group'); el.setAttribute('aria-expanded', !S.legMini);
+  el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.name} ${strip.lo} to ${strip.hi}` : ''}. Tap to open.` : 'Map key. Tap to fold.');
   creditsUI();
 }
 let rt = null;
@@ -2511,7 +2516,8 @@ function trackUI() {
   if (!rec) return;
   if (pill.classList.contains('confirm')) return;
   const sec = (Date.now() - rec.start) / 1000, kn = rec.lastKn;
-  pill.innerHTML = `<span>● ${fmtDur(sec)} · ${rec.dist.toFixed(2)} nm${kn != null ? ` · ${kn.toFixed(1)} kn` : ''}</span><b>Stop</b>`;
+  if (!pill.querySelector('span')) pill.innerHTML = '<span></span><b>Stop</b>';   // (made once: a press that lasts over a redraw still counts)
+  pill.firstChild.textContent = `● ${fmtDur(sec)} · ${rec.dist.toFixed(2)} nm${kn != null ? ` · ${kn.toFixed(1)} kn` : ''}`;
 }
 function startTrack() {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
@@ -3280,6 +3286,7 @@ function modeTip(m) {   // the first time each view is picked, one short line un
   seen[m] = 1; store.set('modeTips', seen); tipDraw(MODE_TIP[m], false); clearTimeout(tipTimer); tipTimer = setTimeout(() => tipDraw(''), 5000);
 }
 $('#legend').addEventListener('click', e => { if (e.target.closest('a,button,input')) return; S.legMini = !S.legMini; save(); legend(); });
+$('#legend').addEventListener('keydown', e => { if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return; e.preventDefault(); e.currentTarget.click(); });
 $('#lWind').onchange = e => { S.wind = e.target.checked; apply(); if (S.wind) { drawWx(); loadLive(); } };
 $('#lBait').onchange = e => { S.bait = e.target.checked; apply(); };
 $('#lCounts').onchange = e => { S.counts = e.target.checked; apply(); renderLand(); if (!S.counts) $('#landCard').hidden = true; };
@@ -5724,7 +5731,8 @@ function renderHeads() {
 const labClock = t => fmtClock.format(t).replace(':00', '');
 function labelEnd(a, now = Date.now()) {   // " to Sat 4 AM": only for a warning in effect whose end is known, and through the next one when the same warning goes on
   const sure = x => Number.isFinite(x.ends) && x.ends > now && !warningOld(x, now) && !Safety.possible(x); if (a.onset > now + 60e3 || !sure(a)) return '';
-  let end = a.ends; for (let x; (x = ALERTS.find(x => x.event === a.event && sure(x) && x.onset <= end + 60e3 && x.ends > end + 60e3 && x.zones.some(z => a.zones.includes(z))));) end = x.ends;
+  const mine = portZones().filter(z => a.zones.includes(z)); let end = a.ends;   // (the next one counts only where it covers all of the harbor's waters this one does)
+  for (let x; mine.length && (x = ALERTS.find(x => x.event === a.event && sure(x) && x.onset <= end + 60e3 && x.ends > end + 60e3 && mine.every(z => x.zones.includes(z))));) end = x.ends;
   return end - now > 6 * 864e5 ? '' : ` to ${laDay(new Date(end)) === laDay(new Date(now)) ? '' : fmtWkd.format(end) + ' '}${labClock(end)}`;
 }
 function stampSay(...a) {   // with nothing given, the same words again: the room for them may have changed
@@ -9764,7 +9772,7 @@ function refreshRadarAge() {
   if (said !== displayedLook) { displayedLook = said; paintStamp(); dayUI(); spotsNote(); }
   if (laDay(new Date()) !== shelfDay) { shelfDay = laDay(new Date()); shelfUI(); wbUI(); }   // midnight: an open row of days starts from the new day
   refreshPlanWarnings();
-  const change = ALERTS.map(a=>[endUnverified(a,Date.now()),warningOld(a,Date.now())]);
+  const change = ALERTS.map(a=>[endUnverified(a,Date.now()),warningOld(a,Date.now()),a.onset>Date.now()+60e3]);   // (the last: a warning that has started stops saying "from")
   const state = JSON.stringify(change);
   if (state!==displayedAlertState) {
     displayedAlertState=state;

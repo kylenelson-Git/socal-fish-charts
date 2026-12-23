@@ -117,6 +117,7 @@ async def main():
             await one("maybe", [alert("Hazardous Seas Warning", -1, 20, certainty="Possible")], ["May apply", "Hazardous seas warning", "Temps Dec 9"], [" to "])
             await one("no_end", [alert("Gale Warning", -1, None)], ["Gale warning", "Temps Dec 9"], [" to "])
             await one("two_in_a_row", [alert("Gale Warning", -1, 5.75), alert("Gale Warning", 5.75, 15.75)], ["Gale warning to Sat 4 AM"])
+            await one("goes_on_offshore_only", [alert("Gale Warning", -1, 5.75), alert("Gale Warning", 5.75, 15.75, OUTER)], ["Gale warning to 6 PM", "Temps Dec 9"], ["Sat"])
             await one("small_craft", [alert("Small Craft Advisory", -1, 15.75)], ["Small craft advisory", "Temps Dec 9"])
             def late(d): d["stats"]["fromSharp"] = "2026-12-05"; return d
             await one("old_map_and_gale", [GALE], ["Gale warning to Sat 4 AM", "Temps Dec 5", "6 days old"], files={"app": late})
@@ -186,9 +187,38 @@ async def main():
             await pg.evaluate("sfcT.layers.S.legMini = false; sfcT.layers.S.mode = 'gray'; sfcT.layers.S.temps = false; sfcT.layers.apply(); document.querySelector('#btnTrack').click()"); await st(pg, 900); await shot(pg, f"look-{k}-open"); low = await pg.evaluate(CONTRAST); check(f"{k}_open_key_words_4_5_to_1", not low, low); await close(ctx, f"look_{k}", errs)
 
         async def off():   # Home switched off after a fault: the name stays, in its own box, and nothing overlaps
-            ctx, pg, errs = await page(SIZES["320"], alerts=[GALE]); await pg.evaluate("sfcHomeOff()"); s = await st(pg, 700); await shot(pg, "home-off"); check("without_home_neat", s["home"] and s["stamp"] and not [c for c in clashes(s) if "home" in c or "stamp" in c or "views" in c], why(s)); await ctx.close()
+            ctx, pg, errs = await page(SIZES["320"], alerts=[GALE]); await pg.evaluate("sfcHomeOff()"); s = await st(pg, 700); await shot(pg, "home-off"); check("without_home_neat", s["home"] and s["stamp"] and not [c for c in clashes(s) if "home" in c or "stamp" in c or "views" in c], why(s))
+            await pg.evaluate("sfcT.say('A note about the map that takes up two lines on a small phone, as some do.', 4000)"); s = await st(pg, 200); check("without_home_a_note_leaves_the_label", s["toastBox"] and not hit(s["toastBox"], s["stamp"]) and not hit(s["toastBox"], s["views"]), [s["toastBox"], s["stamp"]]); await ctx.close()
 
-        jobs = [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"gale_{k}", lambda k=k: gale(k)) for k in SIZES] + [("words", words), ("fonts", fonts), ("key", key), ("tips", tips), ("running", running), ("off", off)] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
+        REACH = "s => { const e = document.querySelector(s), b = e.getBoundingClientRect(); let n = 0; for (let i = 0; i < 100; i++) { const h = document.elementFromPoint(b.left + b.width * (i % 10 + .5) / 10, b.top + b.height * (Math.floor(i / 10) + .5) / 10); if (h && e.contains(h)) n++; } return n; }"   # how much of a button a finger can reach, in percent
+        async def review():   # what the first fresh review found
+            fold = "sfcT.layers.S.legMini = false; sfcT.layers.apply()"
+            for k in ("320", "390", "side", "side_small", "wide"):
+                ctx, pg, errs = await page(SIZES[k], alerts=[GALE], state={"cur": "now"}); s = await st(pg); s = await press(pg, "#legend", 600); await shot(pg, f"{k}-rev-key"); check(f"{k}_open_key_leaves_the_buttons", neat(s), why(s))
+                await pg.evaluate("document.querySelector('#btnTrack').click()"); await pg.evaluate("document.querySelector('#toast').hidden = true"); s = await st(pg, 700); check(f"{k}_open_key_leaves_the_stop_button", neat(s) and await pg.evaluate(REACH, "#recPill") >= 90, why(s))
+                await pg.evaluate("document.querySelector('#btnRuler').click()"); await pg.evaluate("document.querySelector('#toast').hidden = true"); s = await st(pg, 700); await shot(pg, f"{k}-rev-key-route"); check(f"{k}_and_with_a_route", s["route"] and neat(s) and await pg.evaluate(REACH, "#recPill") >= 90, why(s)); await pg.evaluate("document.querySelector('#rbClose').click()"); await st(pg)
+                await pg.evaluate("void sfcT.map.fire('click', { latlng: { lat: 32.95, lng: -117.75 } })"); await st(pg, 600); await pg.evaluate("document.querySelector('#rdMore').click()"); s = await st(pg, 600); await shot(pg, f"{k}-rev-full-spot"); check(f"{k}_a_full_spot_leaves_the_stop_button", s["read"] and await pg.evaluate(REACH, "#recPill") >= 90 and await pg.evaluate(REACH, "#stamp") >= 90, [s["read"], s["rec"], s["views"]]); await close(ctx, f"{k}_review", errs)
+            # a press that lasts over the once-a-second redraw still stops the recording
+            ctx, pg, errs = await page(); await pg.evaluate("document.querySelector('#btnTrack').click()"); await st(pg, 600)
+            for _ in range(2):
+                await pg.hover("#recPill b" if _ == 0 else "#recPill"); await pg.mouse.down(); await pg.wait_for_timeout(1300); await pg.mouse.up(); await pg.wait_for_timeout(100)
+            s = await st(pg, 200); check("a_long_press_on_stop_counts", not s["rec"], s["recText"]); await close(ctx, "long_press", errs)
+            # steering: a note covers neither the label nor the Stop button, and larger text keeps Stop on the screen
+            for k, al, big in (("320", GALE, 0), ("390", GALE, 0), ("side_small", alert("Hurricane Force Wind Warning", 5.75, 40, OUTER), 0), ("320", GALE, 1)):
+                ctx, pg, errs = await page(SIZES[k], alerts=[al], init="document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.webkitTextSizeAdjust = '150%'; });" if big else ""); await pg.evaluate("document.querySelector('#btnTrack').click(); void sfcT.map.fire('click', { latlng: { lat: 32.8, lng: -117.7 } })"); await st(pg, 700)
+                await pg.evaluate("[...document.querySelectorAll('#readout button')].find(b => /Go to/.test(b.innerText)).click()"); await st(pg, 900); await pg.evaluate("sfcT.say('You’re at 32°57.000′N 117°45.000′W.', 4000)"); s = await st(pg, 200); n = f"{k}{'_larger_text' if big else ''}"; await shot(pg, f"{n}-rev-steer")
+                if not big: check(f"{n}_steering_note_clear_of_label_and_stop", s["toastBox"] and not hit(s["toastBox"], s["stamp"]) and not hit(s["toastBox"], s["rec"]) and s["toastBox"][3] <= s["H"], [s["toastBox"], s["stamp"], s["rec"]])
+                check(f"{n}_steering_stop_on_the_screen", s["rec"][3] <= s["H"] - 10 and await pg.evaluate(REACH, "#recPill") >= 90, [s["rec"], s["nav"]]); await close(ctx, f"{n}_steer", errs)
+            # a tip gives way to an open key and an open day shelf
+            ctx, pg, errs = await page(SIZES["320"], init=FIRST, state={"cur": "now"}); await st(pg, 1500); s = await press(pg, "#legend", 400); check("no_tip_under_an_open_key", not s["tip"] and neat(s), [s["tip"], why(s)]); s = await press(pg, "#legend", 400); check("the_tip_is_back_once_folded", bool(s["tip"]) and neat(s), why(s))
+            s = await press(pg, "#curDay", 700); check("no_tip_with_the_day_shelf", s["shelf"] and not s["tip"] and neat(s), [s["tip"], why(s)]); await close(ctx, "tip_gives_way", errs)
+            # a warning that starts while the app is open stops saying "from"
+            ctx, pg, errs = await page(alerts=[alert("Gale Warning", .02, 15.75)]); s = await st(pg); a = s["stampText"]; await pg.clock.run_for(110000); s = await st(pg, 500); check("a_warning_that_has_started_doesnt_say_from", "from 12:16 PM" in a and "Gale warning to Sat 4 AM" in s["stampText"], [a, s["stampText"]])
+            # the key opens from a keyboard, and says what it is
+            await pg.focus("#legend"); await pg.keyboard.press("Enter"); s = await st(pg); o = await pg.evaluate("[document.activeElement.id, document.querySelector('#legend').getAttribute('aria-expanded')]"); await pg.keyboard.press("Enter"); f = await pg.evaluate("[document.querySelector('#legend').getAttribute('aria-expanded'), document.querySelector('#legend').getAttribute('aria-label')]")
+            check("the_key_works_from_a_keyboard", not s["strip"] and o == ["legend", "true"] and f[0] == "false" and "Water temp" in f[1], [o, f]); await close(ctx, "small_ones", errs)
+
+        jobs = [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"gale_{k}", lambda k=k: gale(k)) for k in SIZES] + [("words", words), ("fonts", fonts), ("key", key), ("tips", tips), ("running", running), ("off", off), ("review", review)] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
         sem = asyncio.Semaphore(3)
         async def run(name, f):
             if only and name not in only.split(','): return
