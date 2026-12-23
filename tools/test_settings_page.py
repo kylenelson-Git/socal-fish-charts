@@ -324,7 +324,7 @@ async def main():
         await pg.evaluate("delete history.back")
         bad = []
         for q, x in (("#setNews", "#newsOk"), ("#setAcc", "#accClose")):
-            await tap(pg, q, 600); bx = await pg.locator(x).bounding_box(); X, Y = bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2
+            await tap(pg, q, 600); await pg.locator(x).scroll_into_view_if_needed(); bx = await pg.locator(x).bounding_box(); X, Y = bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2
             await pg.mouse.click(X, Y); await pg.mouse.click(X, Y); await pg.wait_for_timeout(700); o = await pg.evaluate(OPEN); s = await st(pg)
             if o or not s["page"]: bad.append((q, o, s)); await pg.evaluate("sfcT.home.go('settings')"); await pg.wait_for_timeout(600)
         check("a_double_tap_on_a_close_button_only_closes_the_card", not bad, bad)
