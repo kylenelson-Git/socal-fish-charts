@@ -708,7 +708,7 @@ html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-i
 @media (max-width: 480px) {
   .stamp { white-space: normal; text-overflow: clip; font-size: 12.5px; line-height: 1.2; padding: 3px 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-align: left; }
 }
-@media (max-width: 359px) { #top { gap: 5px; padding-left: calc(8px + var(--safe-l)); padding-right: calc(8px + var(--safe-r)); } #top .beta { padding: 1px 5px; } .stamp { padding: 3px 8px; font-size: 12px; } }   /* 320 px: "Temps Dec 8 · 3 days old" fits its two lines in wider-lettered fonts too (Linux's) */
+@media (max-width: 359px) { #top { gap: 5px; padding-left: calc(8px + var(--safe-l)); padding-right: calc(8px + var(--safe-r)); } #top .beta { padding: 1px 5px; } .stamp { padding: 3px 8px; font-size: 12px; } .stampbuoys { display: none; } }   /* 320 px: "Temps Dec 8 · 3 days old" fits its two lines in wider-lettered fonts too (Linux's) */
 /* a phone on its side: the round buttons go two- or three-up so they don't run under the tab bar, and the bars leave them room */
 @media (orientation: landscape) and (max-height: 620px) { #tools { grid-template-columns: repeat(2, 48px); } #wxBar, #dayBar, #botBar { right: calc(124px + var(--safe-r)); } }
 @media (orientation: landscape) and (max-height: 480px) { #tools { grid-template-columns: repeat(3, 48px); } #wxBar, #dayBar, #botBar { right: calc(180px + var(--safe-r)); } }

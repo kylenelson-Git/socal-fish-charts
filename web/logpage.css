@@ -59,6 +59,10 @@ body.hbarup #hlog { padding-bottom: calc(92px + var(--safe-b, 0px)); }
 #hlog .hldet { padding: 2px 0 14px 76px; }
 #hlog .hlogdl { margin: 0; display: grid; grid-template-columns: minmax(84px, auto) 1fr; gap: 7px 10px; font-size: 15px; line-height: 1.35; }
 #hlog .hlogdl dt { color: var(--pg-ink-2); } #hlog .hlogdl dd { margin: 0; overflow-wrap: anywhere; }
+#hlog .hlpast { display: block; margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--pg-ink-2); }   /* where a filled-in reading came from */
+html[data-sd="nv"] #hlog .hlpast { color: var(--pg-ink); }   /* small print: Red at night's second ink is too dim for it */
+#hlog .hlogfill { display: flex; gap: 12px; align-items: center; margin: 0 0 12px; padding: 12px 14px; background: var(--pg-panel); border: 1px solid var(--pg-line); border-radius: var(--sd-radius, 0); font-size: 15px; line-height: 1.4; }
+#hlog .hlogfill[hidden] { display: none; } #hlog .hlogfill span { flex: 1; min-width: 0; }
 #hlog .hlogacts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 #hlog .hlognone, #hlog .hlogsub { margin: 10px 0 0; font-size: 15px; line-height: 1.4; color: var(--pg-ink-2); }
 #hlog .hlognone { color: var(--pg-ink); font-size: 16px; }
