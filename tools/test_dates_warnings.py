@@ -280,6 +280,16 @@ async def main():
             check(f"map_{vp[0]}x{vp[1]}: nor_in_a_wide_system_font", not o["cut"], o)
             await pg.screenshot(path=f"{OUT}/map-{vp[0]}x{vp[1]}.png"); await ctx.close()
 
+        # a fresh look's words fit too, on one line: the buoys' time is there exactly when there's room for it (each buoy's own card has it, and the label says it aloud)
+        FITS = """(() => { const t = document.querySelector('#stamp'), l = t.querySelector('.sl small'), says = l.innerText.trim(), cut = t.scrollHeight > t.clientHeight + 1 || l.scrollWidth > l.clientWidth + 1 || l.classList.contains('wrap');
+          const buoys = (/Newest (buoys .*?)\\.(?: |$)/.exec(t.getAttribute('aria-label')) || [])[1], was = l.innerHTML; l.textContent = `${says.split(' · ')[0]} · ${buoys}`; const room = l.scrollWidth <= l.clientWidth + .5; l.innerHTML = was; return { says, cut, buoys, room }; })()"""
+        for vp, faces in (((320, 640), ("", "DejaVu Sans")), ((360, 740), ("DejaVu Sans",)), ((390, 844), ("",))):
+            for face in faces:
+                ctx, pg, errs, _ = await page(chart("2026-12-10"), vp=vp, path="index.html#map", state={"mode": "temps", "ov": "temp"})
+                if face: await pg.add_style_tag(content=f"body, button {{ font-family: '{face}' !important }}"); await pg.evaluate("sfcT.layers.apply(); window.dispatchEvent(new Event('resize'))"); await pg.wait_for_timeout(600)
+                o = await pg.evaluate(FITS)
+                check(f"map_{vp[0]}{'_wide_font' if face else ''}: a_fresh_looks_words_arent_cut", not o["cut"] and o["says"].startswith("Temps Dec 10") and bool(o["buoys"]) and ("buoys" in o["says"]) == o["room"] and not o["says"].endswith("·"), o); await ctx.close()
+
         # ---- Settings and the map key
         ctx, pg, errs, _ = await page(chart("2026-12-10"), path="index.html#map")
         html = await pg.evaluate("document.body.textContent")

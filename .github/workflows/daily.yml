@@ -90,7 +90,8 @@ jobs:
     # 60, not 30: a push run builds the data (up to about 17 minutes when NOAA is slow) and then runs the test gate (about 15
     # minutes and growing). At 30 the Dec 12 push run for the hourly-data change was cut off inside the gate and never deployed.
     # 90, not 60 (Kyle, Dec 15): five push runs on Dec 15 took 54 to 60 minutes, one with 20 seconds to spare.
-    timeout-minutes: 90
+    # 120, not 90 (Dec 23): the push run for 0.36.54 took about 86 minutes, and 0.36.56 adds two test files (about 5 minutes).
+    timeout-minutes: 120
     # The switch for NASA's PACE water color (pipeline/pace.py, the spec's "NASA PACE water color: the data contract"): "0" is
     # off, and with it off the build is byte for byte what it was before PACE. "1" turns it on, only with Kyle's OK.
     env:
@@ -242,6 +243,14 @@ jobs:
             web/tiles/kelp
           key: kelp-latest
           restore-keys: kelp-
+      # The past-day files for the Log book's "Fill in past catches" (past.yml keeps them on their own branch, past-days). None, or a
+      # failed copy: the folder is left out, and the app leaves catches as they are and looks again another day.
+      - name: The past-day files
+        run: |
+          rm -rf web/data/past
+          if timeout 120 git fetch -q --depth=1 origin past-days 2>/dev/null && git archive FETCH_HEAD past | tar -x -C web/data \
+             && python3 -c "import json; d = json.load(open('web/data/past/index.json')); assert d['v'] == 1 and d['have']; print('Past-day files:', d['have'], 'radar from', d['curFrom'])"; then :
+          else rm -rf web/data/past; echo "::warning::No past-day files this run."; fi
       # "Add spots from a screenshot" reads the picture on the phone with Tesseract (WebAssembly). Its 15 MB of files are hosted
       # with the app but kept out of the repository: fetched here at exact versions and checked against pinned hashes
       # (pipeline/vendor_ocr.py). Kept from run to run, so npm is only asked when the version changes.
