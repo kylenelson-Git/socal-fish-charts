@@ -24,10 +24,12 @@ def chart(look, built=0, asof=None, heads=()):   # a change to data/app.json: it
     return f
 LOOKS = {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
 fails, passes = [], 0
+LOG = open(os.path.join(OUT, 'test_dates_warnings.log'), 'w')   # every line, also where the gate's short summary doesn't reach (beside the screenshots)
+def say(line): print(line, flush=True); LOG.write(line + "\n"); LOG.flush()
 def check(name, ok, info=None):
     global passes
-    if ok: passes += 1; print(f"PASS {name}", flush=True)
-    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
+    if ok: passes += 1; say(f"PASS {name}")
+    else: fails.append(name); say(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}")
 BANNERS = """(() => { const c = document.querySelector('#warnChip'); if (c.hidden) return null;
   return { rows: [...c.querySelectorAll('.ht > span')].map(s => ({ warn: s.classList.contains('warning'), title: (s.querySelector('b') || {}).textContent || '', detail: (s.querySelector('small') || {}).textContent || '' })),
     all: c.innerText.replace(/\\s+/g, ' ').trim(), say: c.getAttribute('aria-label'), wide: document.documentElement.scrollWidth <= innerWidth, cut: [...c.querySelectorAll('b, small')].some(e => e.scrollWidth > e.clientWidth + 1) }; })()"""
@@ -64,7 +66,7 @@ async def main():
             r = await pg.evaluate("""(() => { const t = s => { const e = document.querySelector(s); return e && !e.hidden ? e.textContent.replace(/\\s+/g, ' ').trim() : ''; };
               return { home: t('#ageChip'), homeOld: document.querySelector('#ageChip').classList.contains('old'), stamp: t('#stamp'), spots: t('#spotsNote'), heads: t('#headsBox') }; })()""")
             await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(400)
-            await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(500)
+            await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click(); (document.querySelector('#readout:not([hidden]) .x') || { click() {} }).click()"); await pg.wait_for_timeout(500)
             r["map"] = await pg.evaluate("document.querySelector('#tbNote').textContent"); r["mapWarn"] = await pg.evaluate("document.querySelector('#tbNote').classList.contains('warn')")
             await pg.evaluate("sfcT.num.tap(32.95, -117.75)"); await pg.wait_for_timeout(300)
             r["tap"] = await pg.evaluate("document.querySelector('#rdWater').innerText.replace(/\\s+/g, ' ')")
@@ -81,9 +83,9 @@ async def main():
                 r["trip"] = await pg.evaluate("document.querySelector('#planOut').textContent.replace(/\\s+/g, ' ')")
             return r
         WHERE = ("home", "stamp", "spots", "map", "tap", "planCard", "trip")
-        def missing(r, *words): return {k: r[k][:260] for k in WHERE if any(w.lower() not in r[k].lower() for w in words)}
-        def said(r, pattern): return {k: v[:300] for k, v in r.items() if isinstance(v, str) and re.search(pattern, v, re.I)}
-        DOWNLOAD_AGE = r"hours? old|chart is \d|chart \d+ (h|days?) old"
+        def missing(r, *words): return {k: (r[k][:160], re.findall(r'[^.]*emperatures?[^.]*\.', r[k])[:4]) for k in WHERE if any(w.lower() not in r[k].lower() for w in words)}
+        def said(r, pattern): return {k: v[max(0, m.start() - 150):m.end() + 80] for k, v in r.items() if isinstance(v, str) and (m := re.search(pattern, v, re.I))}
+        DOWNLOAD_AGE = r"(chart|temperatures?)[^.]{0,60}\d+ (h|hours?) old|chart is \d|chart \d+ (h|days?) old"   # (the currents and buoys keep their own ages)
 
         # ---- dates 1: the newest chart, downloaded just now, on a look three days old
         ctx, pg, errs, _ = await page(chart("2026-12-08"))
@@ -107,7 +109,8 @@ async def main():
         box.update(change=chart("2026-12-10"), saved=False)
         await refresh(pg); await pg.evaluate("document.querySelector('#brandHome').click()"); await pg.wait_for_timeout(500)
         r = await everywhere(pg)
-        check("the_newer_chart_replaces_it_everywhere", not missing(r, "Dec 10") and not said(r, r"Dec 8|with a signal|feed is behind"), missing(r, "Dec 10") or said(r, r"Dec 8|with a signal|feed is behind"))
+        OLDER = r"(from|temps|°F) Dec 8|with a signal|feed is behind"   # (the plan's fish counts have a Dec 8 of their own)
+        check("the_newer_chart_replaces_it_everywhere", not missing(r, "Dec 10") and not said(r, OLDER), missing(r, "Dec 10") or said(r, OLDER))
         check("yesterdays_look_is_not_marked_old", not r["homeOld"] and not r["mapWarn"] and not r["heads"], r)
         check("no_page_errors_saved_copy", not errs, errs); await ctx.close()
 

@@ -618,7 +618,7 @@ window.sfcHomeStart = A => {
     picMissing(false);
     const ok = !!(p && A.temp && A.D && portSet()), day = ok ? A.tempsDay() : null;
     age.hidden = !day;
-    if (day) { age.querySelector('.ht').textContent = A.tempsLabel(); age.classList.toggle('old', tempsOld()); }
+    if (day) { const label = A.tempsLabel(); age.querySelector('.ht').textContent = label; age.classList.toggle('old', tempsOld()); age.classList.toggle('aged', / old$/.test(label)); }
     if (!ok) { sc.hidden = true; picKey = ''; delete cv.dataset.dot; const ctx = cv.getContext('2d'); if (ctx) { cv.width = cv.clientWidth || 358; cv.height = cv.clientHeight || 226; } return; }
     const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(cv.clientWidth || 358), H = Math.round(cv.clientHeight || 226);
     const pc = picColors();

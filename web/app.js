@@ -3377,7 +3377,7 @@ function renderToday() {
 // without NOAA's sharp map (pipeline SFC_BLEND_FALLBACK: stats.src 'blend') has no sharp day: the blend's day, and it says "blend"
 const tempsBlend = () => !!(D && D.stats && D.stats.src === 'blend');
 const tempsDay = () => (D && D.stats && (D.stats.fromSharp || (tempsBlend() && D.stats.blendDay))) || null;
-const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${lab(t.day)}${tempsBlend() ? ' · blend' : ''}${t.old && t.days ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
+const tempsLabel = () => { const t = tempsLook(); return t ? `Temps ${lab(t.day)}${tempsBlend() ? ' · blend' : ''}${t.aged ? ` · ${daysOld(t.days)}` : ''}` : null; };   // the age joins once it's old (tempsLook)
 
 // ---------- latest buoy and shore readings (data/now.json, rebuilt every 2 hours with quality checks) ----------
 let NOW = null;
@@ -5386,14 +5386,14 @@ const chartFrom = r => { if (r.ok && r.headers.get('X-SFC-Saved') == null) chart
 const chartNewest = () => chartOkAt > 0 && Date.now() - chartOkAt < 3 * 36e5 && navigator.onLine !== false;
 const daysSince = day => Math.round((Date.parse(`${laDay(new Date())}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 864e5);   // day: "2026-12-19"
 const daysOld = n => (n < 1 ? 'from today' : `${nOf(n, 'day')} old`);
-function tempsLook() {   // { day: "2026-12-19", days: 3, old, late, words: "Dec 19, 3 days old", why } or null with no chart
+function tempsLook() {   // { day: "2026-12-19", days: 3, aged (its label says the age), old, late, words: "Dec 19, 3 days old", why } or null with no chart
   if (!D) return null;
   const built = Date.parse(D.built), day = tempsDay() || (Number.isFinite(built) ? laDay(new Date(built)) : null); if (!day) return null;
   const days = Math.max(0, daysSince(day)), newest = chartNewest(), unchecked = !newest && Number.isFinite(built) && Date.now() - built > 864e5;
   const late = days >= 3 || unchecked, failed = Array.isArray(D.heads) && /couldn’t be built/.test(D.heads[0] || '');   // a failed build has its own line, and it isn't NOAA's doing
   const why = !late ? '' : !newest ? `${navigator.onLine === false ? 'Your phone is offline, so it can’t check for a newer chart.' : 'This phone couldn’t check for a newer chart.'} Update with a signal.`
     : failed ? '' : tempsBlend() ? 'This is the newest chart there is.' : 'NOAA’s satellite feed is behind, and this is its newest look.';
-  return { day, days, late, old: days >= 2 || unchecked || tempsBlend(), words: `${lab(day)}, ${daysOld(days)}`, why };
+  return { day, days, late, aged: days >= 2 || (unchecked && days > 0), old: days >= 2 || unchecked || tempsBlend(), words: `${lab(day)}, ${daysOld(days)}`, why };
 }
 function headsList() {
   const out = [], t = tempsLook();
@@ -9080,7 +9080,8 @@ async function refreshData() {
       D = a; G = D.grid; temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
       buildLines(); buildMarkers(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend(); fresh = true;
-    } else if (D) { dayUI(); spotsNote(); }   // the same chart, now checked: the lines that said it couldn't be are written again
+    }
+    dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
   } catch (e) { ok = false; /* offline: keep what we have */ }
   await Promise.all([loadNow(), loadCurrents(), loadAlerts(), loadWind(), loadBait(), loadLandings(), loadStorms(), BJ ? loadBaja(true) : null]);
   return { fresh, ok };

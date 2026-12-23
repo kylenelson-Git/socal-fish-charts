@@ -153,12 +153,12 @@ async def main():
             sh = await pg.evaluate("[...document.querySelectorAll('#home *')].filter(e => e.getClientRects().length && getComputedStyle(e).boxShadow !== 'none' && !e.matches('.hchip, .hscale, .hscale *')).map(e => [e.id || e.className, getComputedStyle(e).boxShadow])")
             check(f"{sd}: nothing_on_home_casts_a_shadow", not sh, sh)
             if sd == "sun":
-                w = await pg.evaluate("[getComputedStyle(document.querySelector('#warnChip')).backgroundColor, +getComputedStyle(document.querySelector('#home')).fontWeight]")
+                w = await pg.evaluate("[getComputedStyle(document.querySelector('#warnChip .ht > .warning')).backgroundColor, +getComputedStyle(document.querySelector('#home')).fontWeight]")
                 r, g, bl = _rgb(w[0])
                 check("sun: the_warning_banner_is_red_and_the_type_is_heavier", r >= 150 and g <= 40 and bl <= 50 and w[1] >= 600, w)
             else:
-                w = await pg.evaluate("getComputedStyle(document.querySelector('#warnChip')).backgroundColor")
-                check(f"{sd}: the_warning_banner_is_terracotta", w == hexrgb(TOKENS[sd]["--sd-danger"]) and warm(w), w)
+                w = await pg.evaluate("getComputedStyle(document.querySelector('#warnChip .ht > .warning')).backgroundColor")
+                check(f"{sd}: the_warning_banner_is_brick", w == "rgb(149, 59, 35)" and warm(w), w)   # (Tester fixes 1: the mockup Kyle picked, Dec 22; it was the terracotta chip)
             await tap(pg, '#styleBtn', 300)
             m = await pg.evaluate("(c => [c.boxShadow, parseFloat(c.borderTopWidth), c.borderTopColor, parseFloat(c.borderTopLeftRadius)])(getComputedStyle(document.querySelector('#styleMenu')))")
             check(f"{sd}: the_style_menu_is_a_card_ink_edge_no_shadow", m[0] == "none" and m[1] >= 1 and m[2] == line and 8 <= m[3] <= 10, m)

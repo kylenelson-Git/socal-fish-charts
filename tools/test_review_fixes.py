@@ -144,11 +144,10 @@ async def main():
         # 5. an old chart is never "today's readings"
         po = await page(datetime.datetime(2026, 12, 12, 20, 0, tzinfo=UTC), landings(datetime.date(2026, 12, 11)))
         O1, to1 = await plan(po, 'Mission Bay', 'best', '15')
-        built = await po.evaluate("sfcT.plan.chartAge()")
-        if built is not None and built > 30:
-            # ("1 day old" is right between 30 and 36 hours: the check took only "days old" until the chart was 33 hours old on Dec 11)
-            check('a chart more than a day old is never called today\'s, and its age is printed', O1 and 'today’s readings' not in to1 and re.search(r'\b\d+ days? old', to1), (built, line(to1, 'readings'), line(to1, 'old')))
-        else: check('the old-chart test needs the tracked chart to be over a day old on the test clock', False, built)
+        look = await po.evaluate("sfcT.plan.look()"); built = look and look['days']
+        if built is not None and built >= 2:   # calendar days since the newest satellite look (Tester fixes 1; it was hours since the build)
+            check('a chart from before yesterday is never called today\'s, and its age is printed', O1 and 'today’s readings' not in to1 and re.search(r'\b\d+ days? old', to1), (built, line(to1, 'readings'), line(to1, 'old')))
+        else: check('the old-chart test needs the tracked chart to be from before yesterday on the test clock', False, built)
 
         # 6. long runs only for prized fish, on offshore ground
         Y1, _ = await plan(pg, 'Mission Bay', 'best', '70')

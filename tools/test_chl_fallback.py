@@ -216,8 +216,8 @@ if BASE:
     async def run():
         return await look([None, None, "Aqua"]), await look(None)
     (n1, e1), (n0, e0) = asyncio.run(run())
-    check("Temps bar: the estimated day is labeled", "Dec 1–Dec 6 (Aqua, estimated calibration)." in n1 and not e1, (n1, e1))
-    check("Temps bar: unchanged without chl.est", "Dec 1–Dec 6." in n0 and "estimated" not in n0 and not e0, (n0, e0))
+    check("Temps bar: the estimated day is labeled", "Dec 1–Dec 6 (Aqua, estimated calibration), newest 5 days old." in n1 and not e1, (n1, e1))
+    check("Temps bar: unchanged without chl.est", "Dec 1–Dec 6, newest 5 days old." in n0 and "estimated" not in n0 and not e0, (n0, e0))
 
 print(f"{'FAILED: ' + str(fails) if fails else 'all passed'}")
 sys.exit(1 if fails else 0)
