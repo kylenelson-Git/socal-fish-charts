@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.55';
+const VERSION = '0.36.56';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -2945,7 +2945,7 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.55', ['The Log book fills in past catches: the water temperature, current, wind and waves measured at that place and time, from NASA\'s satellite map, shore radar and buoys. It happens by itself when you open the Log book. Filled-in readings are marked, and readings saved at the time are never replaced. Looking them up never sends where you fished.']],
+  const NEWS = [['0.36.56', ['The Log book fills in past catches: the water temperature, current, wind and waves measured at that place and time, from NASA\'s satellite map, shore radar and buoys. It happens by itself when you open the Log book. Filled-in readings are marked, and readings saved at the time are never replaced. Looking them up never sends where you fished.']],
     ['0.36.54', ['Water color is fresher: the NOAA-21 satellite\'s looks now come from NOAA\'s public archive, which stays current. If the Sentinel-3 satellite\'s map stops arriving, the map shows NOAA-21 alone and says its colors are estimated.']],
     ['0.36.53', ['Water temperatures show the same day and age on every screen.', 'Home shows one warning banner per area, with what follows and when it ends.', 'When a storm warning and a gale warning cover the same waters, the storm now comes first everywhere warnings are shown.', 'The map opens on your home port. Settings buttons bring you back to Settings. Messages keep clear of titles and buttons.', 'iPhone Home Screen icon: the area behind the clock should now be dark.']],
     ['0.36.52', ['Add spots reads chartplotter photos better, and checks every digit. If any digit isn’t clear, it places no pin and shows the numbers enlarged so you can type them. Always check the numbers before you tap Add.']],
