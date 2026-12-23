@@ -41,9 +41,9 @@ CONTRAST = """(() => { const rgb = s => s.match(/[\\d.]+/g).map(Number), lum = c
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(change=None, alerts=(), saved=False, vp=(390, 844), state=None, path="index.html", init=""):
+        async def page(change=None, alerts=(), saved=False, vp=(390, 844), state=None, path="index.html", init="", reply=None):
             """One phone. `box` can be changed later: what the site serves for the chart, and the Weather Service for warnings."""
-            box = {"change": change, "saved": saved, "alerts": alerts}
+            box = {"change": change, "saved": saved, "alerts": alerts, "reply": reply or {}}
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', "
                                       + json.dumps(json.dumps({"port": 2, **(state or {})})) + ");" + init)
@@ -56,7 +56,7 @@ async def main():
             await pg.route("**/data/app.json", app)
             async def nws(route):
                 if box["alerts"] is None: await route.abort(); return
-                await route.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({"features": list(box["alerts"])}))
+                await route.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({**box["reply"], "features": list(box["alerts"])}))
             await pg.route("https://api.weather.gov/alerts/active*", nws)
             await pg.goto(BASE + path); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(900)
             return ctx, pg, errs, box
@@ -250,6 +250,44 @@ async def main():
         ctx, pg, errs, _ = await page(chart("2026-12-10"), alerts=[alert(GALE, pt(11, 9), pt(11, 22), OFF), alert(STORM, pt(11, 22), pt(12, 6), OFF)])
         s = await pg.evaluate("document.querySelector('#stamp').textContent"); check("the_maps_header_has_the_gale_in_effect_before_the_storm_to_come", "Gale warning offshore" in s and "from" not in s, s); await ctx.close()
 
+        # ---- the whole list or only part of it (Dec 23, seen live: both active warnings were updates of earlier ones, and Home said "Couldn't check warnings")
+        # The Weather Service's active list is the full list, whatever kind of message each warning is; only a reply that says there is more is a part
+        WHOLE = {"type": "FeatureCollection", "title": "Current watches, warnings, and advisories", "updated": FIX.isoformat()}
+        SENDER = "w-nws.webmaster@noaa.gov"
+        def sent(a, hours, kind="Alert", of=None):   # a warning as the service sends it; `of`: the earlier message it updates or cancels
+            q = a["properties"]; q.update(sender=SENDER, sent=(FIX - hours * H).isoformat(), messageType=kind, status="Actual", references=[])
+            if kind != "Alert":
+                o = of["properties"] if of else {"id": "urn:test:earlier:" + q["id"], "sent": (FIX - (hours + 8) * H).isoformat()}
+                q["references"] = [{"identifier": o["id"], "sender": SENDER, "sent": o["sent"]}]
+            return a
+        CHECKED = """(() => { const a = JSON.parse(localStorage.getItem('sfc.alerts') || '{}'), b = document.querySelector('#alertBox');
+          return { at: a.at, partial: a.partial, damaged: a.damaged, names: (a.list || []).map(x => x.event + (x.cached ? ' (saved)' : '')), plan: b.hidden ? '' : b.textContent.replace(/\\s+/g, ' ').trim() }; })()"""
+        async def told(pg): return {"home": await pg.evaluate(BANNERS), **(await pg.evaluate(CHECKED))}
+        def home(g): return g["home"]["all"] if g["home"] else ""
+        UNREAD = r"couldn’t|not checked|Incomplete|No answer|Last known"
+        def full(g): return g["at"] and not g["partial"] and not g["damaged"] and not re.search(UNREAD, home(g) + g["plan"], re.I)
+        near = lambda: sent(alert(SCA, pt(11, 9), pt(13, 3), IN), 4, "Update"); far = lambda n, z: sent(alert(SCA, pt(11, 2), pt(11, 18), z, n=n), 5, "Update")
+        gale = lambda: sent(alert(GALE, pt(11, 9), pt(12, 18), OFF, n=5), 6)
+        for name, alerts, says in (("all_updates_in_other_waters", [far(1, "PZZ655"), far(2, "PZZ650")], None), ("all_updates_here", [near(), far(2, "PZZ650")], "Small Craft Advisory"),
+                                   ("updates_and_a_new_warning", [near(), gale()], "Gale Warning"), ("an_empty_list", [], None)):
+            ctx, pg, errs, _ = await page(chart("2026-12-10"), alerts=alerts, reply=WHOLE); g = await told(pg)
+            check(f"{name}: a_full_list_counts_as_checked", full(g) and (says in home(g) if says else not g["home"]) and not errs, g); await ctx.close()
+        for name, more in (("another_page_follows", {**WHOLE, "pagination": {"next": "https://api.weather.gov/alerts/active?cursor=x"}}), ("marked_partial", {**WHOLE, "partial": True}),
+                           ("marked_incomplete", {**WHOLE, "complete": False}), ("updates_with_no_sign_of_a_full_list", {})):
+            for what, alerts in (("updates", [far(1, "PZZ655")]), *(() if not more else (("a_new_warning", [gale()]), ("nothing", [])))):
+                ctx, pg, errs, _ = await page(chart("2026-12-10"), alerts=alerts, reply=more); g = await told(pg)
+                check(f"{name}, {what}: a_part_of_the_list_still_says_not_checked", not g["at"] and g["partial"] and re.search("couldn’t", home(g), re.I) and "couldn’t be checked" in g["plan"], g)
+                check(f"{name}, {what}: and_never_says_the_service_didnt_answer", "Incomplete" in g["plan"] and "No answer" not in g["plan"], g["plan"]); await ctx.close()
+        # after a good check: a cancellation takes the warning off, an update replaces it, a part of the list leaves it standing, and a full list without it ends it
+        for name, then, more, left, ok in (
+                ("a_cancelled_warning", lambda o: [sent(alert(GALE, pt(11, 9), pt(12, 18), OFF, n=6), 0.1, "Cancel", o)], WHOLE, [], True),
+                ("an_updated_warning", lambda o: [sent(alert(STORM, pt(11, 9), pt(12, 20), OFF, n=6), 0.1, "Update", o)], WHOLE, [STORM], True),
+                ("a_full_list_of_updates_without_it", lambda o: [near()], WHOLE, [SCA], True),
+                ("a_part_of_the_list_without_it", lambda o: [near()], {**WHOLE, "partial": True}, [SCA, GALE + " (saved)"], False)):
+            old = gale(); ctx, pg, errs, box = await page(chart("2026-12-10"), alerts=[old], reply=WHOLE); first = await told(pg)
+            box.update(alerts=then(old), reply=more); await refresh(pg); g = await told(pg)
+            check(f"{name}: is_told_right_after_a_good_check", full(first) and GALE in home(first) and g["names"] == left and bool(full(g)) == ok and (GALE in home(g)) == (not ok) and not errs, [first, g]); await ctx.close()
+
         # ---- the four looks, at both widths: readable, and one warning looks like several
         for look, st in LOOKS.items():
             for w in (320, 390):
@@ -278,6 +316,14 @@ async def main():
             o = await pg.evaluate("(() => { const t = document.querySelector('#stamp'); return { cut: t.scrollHeight > t.clientHeight + 1, sizes: [t.scrollHeight, t.clientHeight, t.clientWidth] }; })()")
             check(f"map_{vp[0]}x{vp[1]}: nor_in_a_wide_system_font", not o["cut"], o)
             await pg.screenshot(path=f"{OUT}/map-{vp[0]}x{vp[1]}.png"); await ctx.close()
+
+        # a fresh look's words fit too: the smallest phones leave out the buoys' time (each buoy's own card has it)
+        for vp in ((320, 640), (360, 740), (390, 844)):
+            for face in ("", "DejaVu Sans"):
+                ctx, pg, errs, _ = await page(chart("2026-12-10"), vp=vp, path="index.html#map", state={"mode": "temps", "ov": "temp"})
+                if face: await pg.add_style_tag(content=f"body, button {{ font-family: '{face}' !important }}"); await pg.wait_for_timeout(300)
+                o = await pg.evaluate("(() => { const t = document.querySelector('#stamp'); return { says: t.innerText.replace(/\\s+/g, ' ').trim(), cut: t.scrollHeight > t.clientHeight + 1 }; })()")
+                check(f"map_{vp[0]}{'_wide_font' if face else ''}: a_fresh_looks_words_arent_cut", not o["cut"] and o["says"].startswith("Temps Dec 10") and ("buoys" in o["says"]) == (vp[0] >= 360) and not o["says"].endswith("·"), o); await ctx.close()
 
         # ---- Settings and the map key
         ctx, pg, errs, _ = await page(chart("2026-12-10"), path="index.html#map")
