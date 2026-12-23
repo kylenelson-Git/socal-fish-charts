@@ -159,7 +159,7 @@ async def run():
 
         # 3. restore a backup: marks + a catch with a photo, then the app writes its saved copy
         bk = Path(tempfile.mkdtemp()) / "backup.json"; bk.write_text(json.dumps(BACKUP))
-        await pg.click("#btnSet"); await pg.wait_for_timeout(300)
+        await pg.evaluate("document.querySelector('#btnSet').click()"); await pg.wait_for_timeout(300)
         async with pg.expect_file_chooser() as fc:
             await pg.click("#setRestore")
         await (await fc.value).set_files(str(bk))
@@ -173,7 +173,7 @@ async def run():
         check("saved_copy_marker", bool(await pg.evaluate("localStorage.getItem('sfc.mirrorT')")))
 
         # 4. export and shares use the share sheet, links point at the website
-        if await pg.evaluate("document.querySelector('#setCard').hidden"): await pg.click("#btnSet"); await pg.wait_for_timeout(300)   # (0.36.53: a restore leaves you in Settings)
+        if await pg.evaluate("document.querySelector('#setCard').hidden"): await pg.evaluate("document.querySelector('#btnSet').click()"); await pg.wait_for_timeout(300)   # (0.36.53: a restore leaves you in Settings)
         await pg.click("#setBackup"); await pg.wait_for_timeout(2500)
         check("a_backup_leaves_you_in_settings", await pg.evaluate("!!document.querySelector('#hset:not([hidden])')"))
         last = shares[-1] if shares else {}

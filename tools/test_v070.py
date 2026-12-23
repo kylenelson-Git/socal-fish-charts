@@ -86,7 +86,7 @@ async def run():
         check("no_photos_in_bottom", not [u for u in reqs if "nationalmap" in u])
 
         # v0.7.2 Temps bar: temperature or water color, best guess or the latest satellite day, and where the map comes from
-        await pg.click("#modes [data-mode=temps]"); await pg.wait_for_timeout(1200)
+        await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(1200)
         tb = await pg.evaluate("({ shown: !document.querySelector('#dayBar').hidden, note: document.querySelector('#tbNote').textContent, src: !document.querySelector('#tbSrc').hidden, days: !document.querySelector('#tbDays').hidden })")
         out["temps_bar"] = tb
         check("temps_bar_best_guess", tb["shown"] and tb["src"] and not tb["days"] and "buoys" in tb["note"], tb)

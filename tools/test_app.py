@@ -14,7 +14,7 @@ async def run():
             await pg.wait_for_timeout(1200)
             await pg.screenshot(path=f"/home/claude/app/shot_{name}_gray.png")
             # temps mode via overlay chip
-            await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(1500)
+            await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(1500)
             await pg.screenshot(path=f"/home/claude/app/shot_{name}_temps.png")
             leg = await pg.inner_text("#legend")
             # tap the map near Box Canyon-ish

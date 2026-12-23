@@ -55,7 +55,7 @@ async def run():
         g1 = await pg.evaluate(BAR, "botBar")
         check("bottom_folds", g1["folded"] and g1["sum"].startswith("🗺️ Blue map"), g1)
         # back to Temps: still folded; tap the line to open
-        await pg.click("#modes [data-mode=temps]"); await pg.wait_for_timeout(1200)
+        await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(1200)
         check("temps_still_folded", (await pg.evaluate(BAR, "dayBar"))["folded"])
         await pg.click("#dayBar .barsum"); await pg.wait_for_timeout(300)
         check("tap_line_opens", not (await pg.evaluate(BAR, "dayBar"))["folded"])

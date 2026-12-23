@@ -68,6 +68,10 @@
    "bytes": 5146,
    "sha256": "9ec302fc44949df38681b0cecea64c4156946c3ee5724d5f38e6157df21b047c"
   },
+  "pastcur.json": {
+   "bytes": 1332590,
+   "sha256": "ee101907ef4824cd0d60853496938500c3163ba12f00d0b29201d80a327b05e4"
+  },
   "pipes.json": {
    "bytes": 24820,
    "sha256": "597aa19143125e317ecc295607f8641cd73e118568e77d1909c8ec5c1a8b65cb",

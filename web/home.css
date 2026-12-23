@@ -211,8 +211,6 @@ body.homeon[data-sec="plan"] .tabs [data-tab="today"], body.homeon[data-sec="pla
 body.homeon[data-sec="log"] .tabs [data-tab="marks"], body.homeon[data-sec="log"] .tabs [data-tab="log"] { display: block; }
 body.homeon:not([data-sec="plan"]):not([data-sec="log"]) .tabs { display: none; }
 body.homeon .tabs button { min-height: 44px; white-space: nowrap; }   /* a section's two or three tabs (Plan: Today, Trip plan, Spots): 44 px to tap */
-#tools #btnLayers { display: none; }
-body.homeon #tools #btnLayers { display: grid; }
 #tools #btnLayers svg { fill: none; stroke-linejoin: round; }
 @media (min-width: 900px) {
   body.homeon #sheet[data-state="closed"] { display: none; }
@@ -507,13 +505,14 @@ html[data-sd]:not([data-sd="nv"]) .beta, html[data-sd]:not([data-sd="nv"]) .tabd
 html[data-sd]:not([data-sd="nv"]) #modes { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
 html[data-sd]:not([data-sd="nv"]) #modes button { border-radius: 7px; }
 html[data-sd]:not([data-sd="nv"]) #tools button { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); }
-html[data-sd]:not([data-sd="nv"]) #tools #btnMore { background: var(--sd-chip); }
 html[data-sd]:not([data-sd="nv"]) :is(#tools button.on, #tools button.spotbtn) { background: var(--sd-sel); color: var(--sd-sel-ink); }
 html[data-sd]:not([data-sd="nv"]) #tools button.catchbtn { background: var(--sd-accent); color: var(--sd-accent-ink); }
 html[data-sd]:not([data-sd="nv"]) #tools button.catchbtn svg { fill: var(--sd-accent-ink); }
 html[data-sd]:not([data-sd="nv"]) #tools button.buddies { color: var(--sd-good); }
-html[data-sd]:not([data-sd="nv"]) :is(#legend, #readout, #dayBar, #botBar, #wxBar) { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
+html[data-sd]:not([data-sd="nv"]) :is(#legend, #readout) { box-shadow: none; border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); }
 html[data-sd]:not([data-sd="nv"]) #readout .btn.go { background: var(--sd-accent); color: var(--sd-accent-ink); }
+html[data-sd]:not([data-sd="nv"]) :is(#optPanel, #credCard) { border-color: var(--sd-line); }
+html[data-sd]:not([data-sd="nv"]) #credits { border-top: var(--sd-edge) solid var(--sd-line); }
 html[data-sd]:not([data-sd="nv"]) .leg { background: var(--sd-top); color: var(--sd-top-ink); }
 /* a note */
 html[data-sd]:not([data-sd="nv"]) #toast { background: var(--sd-top); color: var(--sd-top-ink); border: var(--sd-edge) solid var(--sd-line); border-radius: var(--sd-radius); box-shadow: none; }
@@ -526,7 +525,7 @@ html[data-sd]:not([data-sd="nv"]) :is(#logForm, #fbForm) { box-shadow: none; bor
 html[data-sd]:not([data-sd="nv"]) .card :is(input[type=text], textarea) { border-radius: 8px; }
 /* picked chips and buttons: ink (Day, Bright sun) or deep rust (Night), with the paper's color on them */
 html[data-sd]:not([data-sd="nv"]) :is(.btn, .chips button.on, #modes button.on, .typechips button.on, .optrow button.on, .plandays button.on, .plandays .later.on, .plantrip button.on,
-  #wxView button.on, #dayBar .seg button.on, .curpick button.on, .chips.btags button.on) { background: var(--sd-sel); border-color: var(--sd-sel); color: var(--sd-sel-ink); }
+  #wxView button.on, #dayBar .seg button.on, #opTools button:is(.on, .rec), .chips.btags button.on) { background: var(--sd-sel); border-color: var(--sd-sel); color: var(--sd-sel-ink); }
 html[data-sd]:not([data-sd="nv"]) .plantrip button.on small { color: var(--sd-sel-ink); }
 html[data-sd]:not([data-sd="nv"]) .btn.ghost { background: var(--sd-chip); border-color: var(--sd-chip); color: var(--sd-ink); }
 html[data-sd]:not([data-sd="nv"]) :is(.aslist li::before, .aspin) { background: var(--sd-sel); color: var(--sd-sel-ink); }
@@ -539,7 +538,7 @@ html[data-sd]:not([data-sd="nv"]) .tc-night { fill: var(--sd-tide-night); }
 /* the badges on the map (a catch count, a buoy, a measured distance, the crosshair's reading, a group's mark) and the bars over it: the
    look's dark ink in place of v0.34.0's navy. What they sit on, the map's own colors, never changes. */
 html[data-sd]:not([data-sd="nv"]) :is(.landicon .lml, .buoytag, .stk, .cwm span, #hud, #navbar, #dayPlay, #wxPlay) { background: var(--sd-top); color: var(--sd-top-ink); }
-html[data-sd]:not([data-sd="nv"]) #hud { box-shadow: none; border: 1px solid var(--sd-top-line); }
+html[data-sd]:not([data-sd="nv"]) #hud { border-top: 1px solid var(--sd-top-line); }
 html[data-sd]:not([data-sd="nv"]) .wxm { background: var(--sd-page); color: var(--sd-ink); border-color: var(--sd-line); }
 html[data-sd]:not([data-sd="nv"]) #navEnd { background: var(--sd-page); color: var(--sd-ink); }
 html[data-sd]:not([data-sd="nv"]) body.homeon button.pname:focus-visible { outline-color: var(--sd-top-accent); }
@@ -558,7 +557,7 @@ html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); c
    app.css's red sheet is as before.) Every Night vision rule after this line belongs to this block. */
 html[data-sd="nv"].red body > #nightRed { display: none; }   /* (.red: outranks app.css's .night.red #nightRed) */
 html[data-sd="nv"] #top { background: var(--pg-page); }
-html[data-sd="nv"] :is(#top, #modes, #tools, #curPick, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hud, #navbar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
+html[data-sd="nv"] :is(#top, #modes, #tools, #lowLeft, #low, #optPanel, #credCard, #sheet, #readout, #toast, #navbar, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
 /* the legend: its panel and words red by their own colors; its color scale, swatches and current words keep the map's real colors */
 html[data-sd="nv"] #legend { background: var(--sd-panel); color: var(--sd-ink); border: 1px solid var(--sd-line); box-shadow: none; }
 html[data-sd="nv"] #legend :is(.lt, .ends, .ticks, .fine, .legtog, .lg) { color: var(--sd-ink2); }
@@ -902,3 +901,6 @@ html[data-sd="nv"] #warnChip { --hadvisory-bg:var(--sd-raised); --hadvisory-ink:
 #home #warnChip.multiple ~ #ageChip{top:16px}
 #home #warnChip.multiple .advisory{background:var(--hadvisory-bg);color:var(--hadvisory-ink);border-left:5px solid var(--hadvisory-edge)}
 #home #warnChip.multiple .warning{background:var(--hwarning-bg);color:var(--hwarning-ink);border-left:5px solid var(--hwarning-edge)}
+/* Night vision: the strip under the key keeps to red like the words around it, and a picked half carries a line so it isn't told by shade alone */
+html[data-sd="nv"] #legend .dnote { background: var(--sd-panel); color: var(--sd-ink); border-top-color: var(--sd-line); }
+html[data-sd="nv"] :is(#dayBar .seg, #wxView) button.on { box-shadow: inset 0 0 0 1.5px currentColor; }

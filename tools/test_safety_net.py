@@ -236,10 +236,10 @@ p = subprocess.run([sys.executable, RUNNER, '--check-fixture'], capture_output=T
 check('the pinned data is complete and unchanged', p.returncode == 0, p.stdout + p.stderr)
 suites = json.load(open(os.path.join(ROOT, 'tools', 'suites.json')))
 man = json.load(open(os.path.join(ROOT, suites['fixture'], 'MANIFEST.json')))
-daily = {'now', 'currents', 'wind', 'bait', 'landings', 'kelp', 'curfc', 'baja', 'storms', 'status', 'history', 'accuracy'}
+daily = {'now', 'currents', 'wind', 'bait', 'landings', 'kelp', 'curfc', 'pastcur', 'baja', 'storms', 'status', 'history', 'accuracy'}
 committed = {f[:-5] for f in os.listdir(os.path.join(ROOT, 'web', 'data')) if f.endswith('.json')}
 have = {f[:-5] for f in man['files'] if f.endswith('.json')}
-check('the pinned data holds every file the app reads (the committed ones and the 12 built daily)',
+check('the pinned data holds every file the app reads (the committed ones and the 13 built daily)',
       (daily | committed) <= have, sorted((daily | committed) - have))
 
 # 7. the data schedule (Dec 12, 2026: the data rebuilds every hour): the timer, the age rule and its comment, read as text

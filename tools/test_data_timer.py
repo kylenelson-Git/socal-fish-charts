@@ -56,7 +56,7 @@ for env, want_lane in (({}, 'full'), ({'SFC_LANE': 'full'}, 'full'), ({'SFC_LANE
                        ({'SFC_LANE': 'Quick'}, 'full'), ({'SFC_LANE': 'quick '}, 'full'), ({'SFC_LANE': 'everything'}, 'full')):
     check(f'C. SFC_LANE={env.get("SFC_LANE")!r} means {want_lane}', lanes.lane(env) == want_lane, lanes.lane(env))
 check('C. what each lane takes from the live site: quick everything but now.json, hourly the chart and Baja, full nothing',
-      set(lanes.CARRY['quick']) == {'app.json', 'history.json', 'status.json', 'currents.json', 'curfc.json', 'wind.json', 'bait.json', 'landings.json', 'baja.json', 'storms.json'}
+      set(lanes.CARRY['quick']) == {'app.json', 'history.json', 'status.json', 'currents.json', 'curfc.json', 'pastcur.json', 'wind.json', 'bait.json', 'landings.json', 'baja.json', 'storms.json'}
       and set(lanes.CARRY['hourly']) == {'app.json', 'history.json', 'status.json', 'baja.json'} and lanes.CARRY['full'] == [] and lanes.REQUIRED == {'app.json'})
 
 # ---- D. carry, against a local live site
@@ -224,7 +224,7 @@ for name in ('Publish gate (sanity checks; keeps the last good data if anything 
     check(f'H. B3: "{name[:48]}" runs in every lane', step(name) and not ifline(step(name)), step(name)[:300])
 big = step("Surface currents, buoy readings, the wind map, live bait, the landings' fish counts, Baja and hurricanes")
 check('H. Baja runs with the chart only (full); the hourly lane runs the rest of that step as before',
-      'if [ "$SFC_LANE" = full ]; then timeout 420 python3 baja.py' in big and big.count('timeout ') == 10, big)
+      'if [ "$SFC_LANE" = full ]; then timeout 420 python3 baja.py' in big and 'python3 past_currents.py' in big and big.count('timeout ') == 11, big)
 q = step("Buoy readings only (the outside data timer's quick lane)")
 check('H. the quick lane runs now.py with its usual limit, and the NOAA request count', 'timeout 420 python3 now.py' in q and 'python3 polite.py --end' in q, q)
 carry_s = step("What this lane doesn't rebuild, from the live site")
