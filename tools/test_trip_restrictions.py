@@ -248,8 +248,40 @@ async def allowed_marks(b):
     await pg.evaluate("(() => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => /Dana Point/.test(o.textContent)).value; })()")
     r = await run(pg, choose("Yellowtail", "15"))
     check("a mark in the Dana Point conservation area is a stop, never silently dropped", any(s["mine"] for s in r["P"]["spots"]), r["plan"][-600:])
-    check("its share is unnamed and carries the area's note", "Private point mark" not in r["share"] and "name hidden) (inside a state conservation area where hook-and-line" in r["share"], r["share"][:900])
+    check("its share is unnamed and says nothing about the area", "Private point mark" not in r["share"] and "name hidden)" in r["share"] and "onservation" not in r["share"], r["share"][:900])
     await pg.context.close()
+
+
+async def hidden_mark(b, port, places):
+    """A shared plan must read the same wherever your saved mark is. Only its place changes here, so any difference is a hint."""
+    calm, rough, edge = {"lo": 5, "hi": 9, "seas": 2, "per": 12}, {"lo": 20, "hi": 27, "seas": 9, "per": 8}, {"lo": 12, "hi": 15, "seas": 2, "per": 12}
+    trips = {"calm": ("", calm, False), "back at 4 PM, small boat": ("16:00", edge, True), "rough": ("", rough, False)}
+    for alert in (None, "advisory", "outer gale"):
+        seen = {t: {} for t in trips}
+        for where, (lat, lon) in places.items():
+            a = gale(APR, ["PZZ745"], 0, 60) if alert == "outer gale" else gale(APR, ["PZZ740"], 34, 60) if alert else None   # from 8 PM on the trip's day: how long after the return depends on the run
+            if alert == "advisory":
+                a["features"][0]["properties"]["event"] = "Small Craft Advisory"
+            pg = await open_app(b, APR, a, only=["f43"], marks=[dict(id="m", name="Secret", type="pin", lat=lat, lon=lon)])
+            await pg.select_option("#planPort", label=port)
+            for trip, (back, wx, small) in trips.items():
+                await pg.evaluate("""([back, wx, small]) => { document.querySelector('#backTime').value = back; const s = document.querySelector('#planSmall'); if (s.checked !== small) s.click();
+                  sfcT.plan.fix({ t: 67, chl: 0.5, cur: { u: 0.12, v: 0.12 }, wx: { '*': null, Secret: wx } }); }""", [back, wx, small])
+                r = await run(pg, choose("Yellowtail", "50"))
+                names = [s["n"] for s in r["P"]["spots"]]
+                if "Secret" in names:
+                    seen[trip].setdefault("|".join(names), {})[where] = r["share"]
+                    check(f"hidden mark, {where}, {trip}: your own screen names it, the share doesn't", "Secret" in r["plan"] and "Secret" not in r["share"] and "name hidden" in r["share"], r["share"][:300])
+            await pg.context.close()
+        for trip, groups in seen.items():
+            shares = max(groups.values(), key=len, default={})   # the same public stops beside it
+            first = next(iter(shares.values()), "")
+            diff = {w: [l for l in s.split("\n") if l not in first.split("\n")] for w, s in shares.items() if s != first}
+            tag = f"hidden mark from {port}, {trip}{', ' + alert if alert else ''}"
+            check(f"{tag}: the shared text is the same in all {len(places)} places", len(shares) == len(places) and not diff, ({k: list(v) for k, v in groups.items()}, diff))
+            if alert:
+                check(f"{tag}: the warning goes with it", ("Gale Warning" if alert == "outer gale" else "Small Craft Advisory") in first and (alert != "outer gale" or first.find("Gale Warning") < first.find("Fishing plan for")), first[:600])
+            check(f"{tag}: whoever gets it is told what isn't shared", "saved spots" in first and "CDFW" in first and "NWS" in first, first[:900])
 
 
 async def evening(b, now, tag, start=-2):
@@ -401,7 +433,7 @@ async def names(b):
     await pg.select_option("#planPort", label="Point Loma")
     r = await run(pg, choose("Yellowtail"))
     at = next((i for i, s in enumerate(r["P"]["spots"]) if s["mine"]), None)
-    check("a saved mark in Mexico is shared unnamed, with the Mexican-waters note", at is not None and f"Spot {at + 1} (name hidden) (🇲🇽 Mexican waters" in r["share"]
+    check("a saved mark in Mexico is shared unnamed, with no hint of Mexico", at is not None and f"Spot {at + 1} (name hidden)" in r["share"]
           and "Private Mexican mark" not in r["share"], ([s["n"] for s in r["P"]["spots"]], r["share"][-900:]))
     await pg.context.close()
     pg = await open_app(b, APR)
@@ -431,7 +463,8 @@ async def main():
                 evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM, gale from 10:30 PM", 3), evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM, gale from 1:30 AM", 6),
                 gales(b, ["PZZ655"], "Yellowtail", "50", "Mission Bay", matters=False),   # a gale in water no stop is in doesn't lead
                 *(gales(b, [z], "best", nm, "Dana Point Harbor", matters=False) for z in ("PZZ655", "PZZ745", "PZZ740") for nm in ("25", "50")),
-                overnight(b), allowed_marks(b),
+                overnight(b), allowed_marks(b), hidden_mark(b, "Dana Point Harbor", {"open coast": (33.36, -117.62), "farther out": (33.05, -117.95), "Dana Point SMCA": (33.46, -117.72), "Crystal Cove SMCA": (33.56, -117.85), "Cat Harbor SMCA": (33.418, -118.515)}),
+                hidden_mark(b, "Point Loma", {"open coast": (32.66, -117.32), "Mexican waters": (32.45, -117.30), "exclusion area": (32.64, -117.91)}),
                 limited_areas(b), changes(b), names(b), the_43(b), farnsworth(b)]
         limit = asyncio.Semaphore(2)
 
