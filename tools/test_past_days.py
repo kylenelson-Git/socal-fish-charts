@@ -296,6 +296,10 @@ try:
         reset(); S.hole_on = D(2026, 9, 5); r = new(D(2026, 9, 1)); [run(r, D(2026, 10, 12), 40) for _ in range(7)]; a = day(r, D(2026, 9, 5)); check('7f seven looks in one day are one look', 'sst' not in a and 'sst' in a['pend'], a.get('sst', '-'))
         reset(); r = new(D(2026, 10, 1)); run(r, D(2026, 10, 12)); S.few = True; [run(r, D(2026, 10, k)) for k in range(13, 26)]; x = P.stale(r, D(2026, 10, 25)); check('7g radar thinned to a few places is reported, both maps', len(x) == 2 and 'cur2' in x[0] and 'cur6' in x[1], x)
         reset(); r = new(D(2026, 10, 1)); run(r, D(2026, 10, 12)); P.FIRST = D(2026, 9, 1); S.none = 'obs'; run(r, D(2026, 10, 12), 40); a = day(r, D(2026, 9, 5)); S.none = None; run(r, D(2026, 10, 13), 40); check('7h one wrong "no matching results" writes nothing off', a and 'obs' not in a and day(r, D(2026, 9, 5)).get('obs'), a and a.get('obs', '-'))
+        reset(); r = new(D(2026, 9, 20))     # both radar maps fail on the first day of the fill, with the oldest dates 3 to 5 days from being dropped
+        for k in range(6):
+            t = D(2026, 12, 23) + dt.timedelta(days=k); S.last = secs(f'{t}T00:00:00Z'); S.first = secs(f'{t - dt.timedelta(days=91)}T00:00:00Z'); S.status = {} if k else {'w2': 500, 'w6': 500}; run(r, t)
+        lost = [f'{x} {p}' for x in (D(2026, 9, 26) + dt.timedelta(days=i) for i in range(6)) for p in ('cur2', 'cur6') if not (day(r, x) or {}).get(p)]; check('7i one failed day costs no radar that was about to be dropped', not lost, lost)
 
 finally: shutil.rmtree(TMP, ignore_errors=True)
 print(f"{'FAILED: ' + ', '.join(fails) if fails else 'all passed'}"); sys.exit(1 if fails else 0)

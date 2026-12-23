@@ -201,12 +201,12 @@ window.sfcLogPage = (A, H, K) => {
       <div class="hldet" id="hld-${id}" ${on ? '' : 'hidden'}>${on ? detHtml(e) : ''}</div></div>`;
   }
   // a catch saved without a position: what's missing, and what can still be added (readings only describe "now", so for 6 hours; past records fill in the rest)
-  const NOPOS = e => `No position yet. Set the place to add ${Date.now() - Date.parse(e.t) < 6 * 36e5 || (SW.logFill && SW.logPast && Date.parse(e.t) >= Date.UTC(2022, 0, 1, 8)) ? 'its water, wind, tide and depth' : 'its tide, light and depth. Water temperature, current, waves and wind are only saved within 6 hours'}.`;
+  const NOPOS = e => `No position yet. Set the place to add ${Date.now() - Date.parse(e.t) < 6 * 36e5 || (LG.pastOn() && Date.parse(e.t) >= Date.UTC(2022, 0, 1, 8)) ? 'its water, wind, tide and depth' : 'its tide, light and depth. Water temperature, current, waves and wind are only saved within 6 hours'}.`;
   const PAST = { Water: 'sst', Current: 'cur', Wind: 'wind', Waves: 'waves' }, srcHtml = src => src ? `<small class="hlpast">${esc(src)}</small>` : '';
   function lateHtml(e) {   // under a catch's conditions: what the filled-in lines are, or what happens next for one logged late
     const c = e.cond || {}, fl = c.filled || {}, sub = t => t ? `<p class="hlogsub">${esc(t)}</p>` : '';
     if (Object.values(PAST).some(k => c[k] && fl[k] && typeof fl[k] === 'object')) return sub('Lines marked “Filled in later” come from past records for that day and place, not from the moment you logged it.');
-    return c.live !== true && !c.was && !(c.past && Object.keys(c.past).length) && Object.values(PAST).some(k => !c[k]) ? sub(LG.pastNote(Date.parse(e.t))) : '';
+    return LG.hasPos(e) && c.live !== true && (!c.was || LG.pastOn()) && !(c.past && Object.keys(c.past).length) && Object.values(PAST).some(k => !c[k]) ? sub(LG.pastNote(Date.parse(e.t))) : '';
   }
   function detHtml(e) {
     const rows = LG.condRows(e.cond, Date.parse(e.t)).filter(r => r[0] !== 'Note'), at = LG.hasPos(e);

@@ -362,8 +362,9 @@ def update(root, today, cap=12):
     for p in turn:
         new = [x for x in want[p] if age(x) <= SETTLE + 1 and x not in apart[p]]
         if new: todo += [(p, r) for r in runs([x for x in span_of(new[0], new[-1]) if x not in apart[p]], 99)]      # the newest dates, in one request a source,
+    again = [(p, r) for p in turn if p in RADAR for r in hard[p]]; todo += [x for x in again if soon(x[1])]      # the radar requests that failed before, in halves: those about to expire now (after the newest dates, which they would hold up if they fail again),
     todo += [x for x in radar if not soon(x[1])]                                             # the rest of the radar, oldest first,
-    todo += [(p, r) for p in turn if p in RADAR for r in hard[p]]                            # the radar requests that failed before, in halves,
+    todo += [x for x in again if not soon(x[1])]                                             # the other ones that failed,
     todo += sorted(((p, r) for p in ("sst", "obs") for r in runs(old[p], RUN_DAYS[p])), key=lambda x: x[1][0], reverse=True)   # then back through the years,
     todo += [(p, r) for p in ("sst", "obs") for r in hard[p]]                                # and what failed there
     def failed(p, r):

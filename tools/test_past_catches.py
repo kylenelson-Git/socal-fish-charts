@@ -242,7 +242,7 @@ async def main():
             ctx, pg = await page([entry("f", at(2026, 10, 15, 7, 10), BANK), entry("l", at(2026, 10, 15, 7, 10), BANK, cond=dict(LIVE)), entry("n", at(2026, 10, 15, 7, 10), BANK)]); await book(pg, has(pg, "f", "sst"))
             e = await move(pg, "f", "32.6123 -117.4256"); check("5_a_moved_catch_drops_what_was_filled_for_the_old_place", not any(k in e["cond"] for k in (*reads, "was", "past")), e["cond"])
             e = await move(pg, "l", "32.6123 -117.4256"); check("5_the_first_readings_are_set_aside", e["cond"].get("was", {}).get("sst", {}).get("f") == 50.5 and "sst" not in e["cond"], e["cond"])
-            e = await move(pg, "n", "33.4130 -118.0460"); check("5_a_nudge_keeps_them", e["cond"].get("sst", {}).get("f") == 71 and isinstance(e["cond"]["filled"].get("sst"), dict), e["cond"])
+            e = await move(pg, "n", "33.4130 -118.0460"); check("5_even_a_nudge_works_them_out_again", not any(k in e["cond"] for k in (*reads, "was", "past")) and not e["cond"].get("live"), e["cond"])
             got = await book(pg, has(pg, "l", "sst")); check("5_both_fill_for_the_new_place", [got[i]["cond"].get("sst", {}).get("f") for i in "fl"] == [68, 68], got); check("5_the_first_ones_are_still_kept", got["l"]["cond"].get("was", {}).get("sst", {}).get("f") == 50.5, got["l"]["cond"])
             rows, t = await detail(pg, "l"); check("5_and_not_shown_as_its_own", rows["Water"].startswith("About 68°F") and "50.5" not in t, t); await back(pg)
             await edit(pg, "f"); await pg.fill('#lfTime', '2025-08-15T07:10'); await pg.dispatch_event('#lfTime', 'change'); await pg.wait_for_timeout(400); await pg.click('#lfSave'); await pg.wait_for_timeout(1500)
@@ -294,11 +294,44 @@ async def main():
                 s = await pg.evaluate("(() => { const lum = c => c.match(/[\\d.]+/g).slice(0, 3).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [.2126, .7152, .0722][i], 0); const e = document.querySelector('.hlpast'); if (!e) return [0, 0]; let b = e, c; do { c = getComputedStyle(b).backgroundColor; b = b.parentElement; } while (b && /, 0\\)|transparent/.test(c)); const x = lum(getComputedStyle(e).color), y = lum(c); return [(Math.max(x, y) + .05) / (Math.min(x, y) + .05), parseFloat(getComputedStyle(e).fontSize)]; })()")
                 check(f"looks_the_small_line_reads {name}", s[0] >= 4.5 and s[1] >= 13, s); await ctx.close()
 
+        # ---- the fresh review of Dec 23 (numbers: its findings) ----
+        async def s_rev1():
+            mine = {"live": True, "buoy": {"f": 64.4, "at": "Live Buoy", "nm": 3}, **{k: LIVE[k] for k in ("cur", "wind", "waves")}}
+            thin = oct15(cur6=radar(26, lambda h, la, lo: NW(h, la, lo) if h < 3 else None), obs=[buoy("46253", "San Pedro South", 33.576, -118.181, waves=[(56, 3.4, 15, 180)])], pend=("cur6", "obs"))
+            ctx, pg = await page([entry("b", at(2025, 8, 15, 7, 10), SOUTH, cond=mine), entry("t", at(2026, 10, 15, 12, 0), BANK)], {"2026-10-15": thin, "2025-08-15": aug15()}); got = await book(pg, has(pg, "b", "sst")); c = got["b"]["cond"]
+            check("r1_a_saved_buoy_reading_is_never_replaced", c.get("buoy") == mine["buoy"] and "buoy" not in c["filled"] and c["sst"]["f"] == 68, c); t = await T(pg, '.hlogfill'); check("r2_what_may_still_come_is_not_called_missing", "no" not in t.replace("now", "").split("OK")[0].lower().split(), t)
+            rows, t = await detail(pg, "b"); check("r1_and_still_shows", rows["Water"] == "About 68°F Filled in later · NASA’s satellite map for Aug 15. Live Buoy, 3 nm away: 64.4°F", rows); await back(pg)
+            rows, t = await detail(pg, "t"); check("r2_the_rows_say_more_may_come", rows["Current"] == rows["Wind"] == rows["Waves"] == "No record yet. It may fill in later.", rows); check("r1_2_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_rev3():
+            async def when(i, v): await edit(pg, i); await pg.fill('#lfTime', v); await pg.dispatch_event('#lfTime', 'change'); await pg.wait_for_timeout(500); t = await T(pg, '#lfCond'); await pg.click('#lfSave'); await pg.wait_for_timeout(900); return (await logs(pg))[i]["cond"], t
+            ctx, pg = await page([entry("l", at(2026, 10, 15, 7, 10), BANK, cond=dict(LIVE)), entry("old", at(2026, 10, 15, 7, 10), BANK, cond=dict(LIVE)), entry("np", at(2026, 10, 15, 7, 10), None), entry("n", at(2026, 10, 15, 7, 10), BANK, cond=None)])
+            c, t = await when("l", '2026-10-15T08:40'); check("r6_a_catch_moved_in_time_says_it_will_fill", "First readings" in t and "fill in from past records" in t, t); got = await book(pg, has(pg, "l", "sst")); check("r3_filled_for_the_new_time", got["l"]["cond"]["sst"]["f"] == 71, got["l"]["cond"])
+            c, t = await when("l", '2026-10-15T07:45'); check("r3_set_most_of_the_way_back_its_own_first_readings_return", c.get("sst", {}).get("f") == 50.5 and "was" not in c and "sst" not in (c.get("filled") or {}), c)
+            c, t = await when("old", '2025-08-15T07:10'); check("r10_the_first_readings_say_their_year", "Thu, Oct 15, 2026" in t or "Oct 15, 2026" in t, t)
+            c, t = await when("np", '2026-10-14T07:10'); check("r6_without_a_place_the_form_promises_nothing", "fill in from past records" not in t, t)
+            await edit(pg, "n"); await pg.fill('#lfNotes', 'a note'); await pg.click('#lfSave'); await pg.wait_for_timeout(700); t = await T(pg, '#toast'); check("r9_saving_says_about", "about 71°F" in t and "71.0" not in t, t)
+            check("r3_6_9_10_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_rev4():   # 4, 5: readings from across land
+            D = datetime.date(2026, 10, 20); f = dayfile(D, sst=sst(lambda la, lo: 55 if lo <= -117.139 else 80), cur2=radar(26, NW, 2), cur6=radar(26, NW), obs=[]); six = lambda i, *p_: entry(i, at(2026, 10, 20, 6, 0), p_)
+            ctx, pg = await page([six("cays", 32.625, -117.130), six("newport", 33.607, -117.905), six("sea", 32.60, -117.20)], {"2026-10-20": f}); got = await book(pg, has(pg, "sea", "sst")); c = {k: v["cond"] for k, v in got.items()}
+            check("r4_a_bay_never_gets_the_ocean_side", c["cays"].get("sst", {}).get("f") in (None, 80), c["cays"]); check("r5_a_harbor_never_gets_the_open_oceans_current", "cur" not in c["newport"], c["newport"]); check("r4_5_open_water_still_fills", c["sea"]["sst"]["f"] == 55 and "cur" in c["sea"], c["sea"])
+            rows, t = await detail(pg, "newport"); check("r5_and_says_so", rows["Current"] == "No radar reading there", rows); await ctx.close()
+
+        async def s_rev7():   # 6b, 6c, 7
+            days = [datetime.date(2026, 10, d) for d in (12, 13, 14)]; ctx, pg = await page([entry(f"x{d.day}", at(2026, 10, d.day, 7, 0), BANK) for d in days] + [entry("b", at(2025, 8, 15, 7, 10), SOUTH)], {**{d.isoformat(): 404 for d in days}, "2025-08-15": aug15()})
+            await book(pg, ms=900); got = await book(pg, has(pg, "b", "sst"), 300); check("r7_files_that_fail_never_hold_up_the_others", "sst" in got["b"]["cond"], [got["b"]["cond"], pg.past])
+            pg.files.update({d.isoformat(): (lambda x: gzip.compress(json.dumps({**x, "day": d.isoformat(), "t0": t0_of(d), "nh": nh_of(d)}).encode()))(json.loads(gzip.decompress(oct15()))) for d in days}); got = await book(pg, has(pg, "x12", "sst")); check("r7_and_fill_once_they_can", all("sst" in e["cond"] for e in got.values()), got); await ctx.close()
+            wait = {"live": False, "past": {"cur": "wait", "wind": "wait", "waves": "wait", "sst": "far", "look": "2026-12-10"}}
+            ctx, pg = await page([entry("w", at(2026, 12, 9, 7, 0), BANK, cond=wait)], off=True); await book(pg); rows, t = await detail(pg, "w"); check("r6_off_promises_nothing", rows["Current"] == "Not saved" and "fill" not in t, [rows, t]); await ctx.close()
+            ctx, pg = await page([entry("a", at(2026, 10, 15, 7, 10), BANK)]); await pg.evaluate("delete window.DecompressionStream"); await book(pg); rows, t = await detail(pg, "a"); check("r6_an_older_phone_promises_nothing", pg.past == [] and "fill in" not in t and "within 6 hours" in t, [pg.past, t]); await ctx.close()
+
         async def run(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran_to_its_end", False, str(e)[:500])
         only = os.environ.get("SFC_ONLY", "").split()
-        for group in ((s_fill, s_rules, s_clock), (s_wait, s_fail, s_race), (s_move, s_count, s_form), (s_off, s_many, s_looks)):
+        for group in ((s_fill, s_rules, s_clock), (s_wait, s_fail, s_race), (s_move, s_count, s_form), (s_off, s_many, s_looks), (s_rev1, s_rev3), (s_rev4, s_rev7)):
             await asyncio.gather(*(run(f) for f in group if not only or f.__name__ in only))
         await b.close()
     print(f"{passes} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)
