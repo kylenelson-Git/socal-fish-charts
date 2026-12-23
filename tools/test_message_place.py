@@ -1,0 +1,47 @@
+"""Pop-up messages stay off page titles and buttons (spec: "Tester fixes 2", point 4). On Home, the section pages and the forms a message takes the lowest
+free place on the screen (a tall card that is all one button may lose a strip: taps go through a message; one of the longest messages may cover one small button
+when a full screen leaves no room, never a title, a close or a back button); on the map it stays at the top, where it has always been.
+    python3 tools/run_gate.py --only test_message_place.py"""
+import asyncio, json, os, sys
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+OUT = os.environ.get('MSG_SHOTS', '/tmp/msg-shots'); os.makedirs(OUT, exist_ok=True)
+fails, passes = [], 0
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}", flush=True)
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str)[:800]}", flush=True)
+SHORT, USUAL, LONG = "Up to date", "Couldn’t reach the server. Check your signal and try again.", "Couldn’t reach the server. Showing the last saved data. Try again when you have a signal, and the app gets the newest chart, warnings and buoys."
+# what the message covers: titles and controls that can be seen and tapped where they are
+HIT = """(() => { const t = document.querySelector('#toast'), r = t.getBoundingClientRect(), out = [];
+  for (const e of document.querySelectorAll('h1, button, a[href], select, input, textarea, summary, [role=button]')) { if (t.contains(e)) continue; const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2) continue;
+    const x = Math.min(Math.max(b.left + b.width / 2, 1), innerWidth - 2), y = Math.min(Math.max(b.top + b.height / 2, 1), innerHeight - 2), h = document.elementFromPoint(x, y); if (!h || !(e.contains(h) || h.contains(e) && h.tagName === 'LABEL')) continue;
+    if (Math.min(r.right, b.right) - Math.max(r.left, b.left) > 1 && Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top) > 1) out.push([e.tagName, e.id || e.className || '', (e.textContent || '').trim().slice(0, 24), b.height > 100, /^H/.test(e.tagName) || /close|back/i.test(e.id)]); }
+  return { covers: out.filter(o => !o[3]), cards: out.filter(o => o[3]).length, titles: out.filter(o => o[4]), top: Math.round(r.top), bottom: Math.round(r.bottom), inside: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && r.height > 10, h: innerHeight }; })()"""
+WHERE = (("home", "sfcT.home.go('home')", "#home"), ("plan", "sfcT.home.go('plan')", "#hpage"), ("log", "sfcT.home.go('log')", "#hlog"), ("groups", "sfcT.home.go('groups')", "#hgrp"), ("settings", "sfcT.home.go('settings')", "#hset"),
+         ("log_a_catch", "sfcT.home.go('log'); [...document.querySelectorAll('#hlog button')].find(b => /log a catch/i.test(b.textContent)).click()", "#logForm .lf-body"))
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        async def size(w, h):
+            ctx = await b.new_context(viewport={'width': w, 'height': h}, device_scale_factor=1, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles', geolocation={"latitude": 32.7, "longitude": -117.4}, permissions=["geolocation"])
+            await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', '{\"port\":2}');")
+            pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200]))
+            await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            await pg.goto(BASE + "index.html"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(700)
+            for name, go, scroller in WHERE:
+                await pg.evaluate(f"void (() => {{ {go} }})()"); await pg.wait_for_timeout(1300); bad = []
+                for frac in (0, .5, 1):
+                    await pg.evaluate("([s, f]) => { const e = document.querySelector(s); e.scrollTop = (e.scrollHeight - e.clientHeight) * f; }", [scroller, frac])
+                    for text in (SHORT, USUAL, LONG):
+                        await pg.evaluate("t => sfcT.say(t, 0)", text); await pg.wait_for_timeout(400); r = await pg.evaluate(HIT)
+                        if r["titles"] or not r["inside"] or (r["covers"] if text != LONG else len(r["covers"]) > 1): bad.append((frac, len(text), r))
+                        if frac == 0 and text == LONG: await pg.screenshot(path=f"{OUT}/{name}-{w}.png")
+                check(f"{w}x{h}_{name}: a_message_covers_no_title_and_no_button", not bad, bad)
+            await pg.evaluate("document.querySelector('#logForm').hidden = true; sfcT.home.go('map')"); await pg.wait_for_timeout(500); await pg.evaluate("t => sfcT.say(t, 0)", SHORT); await pg.wait_for_timeout(400)
+            r = await pg.evaluate(HIT); check(f"{w}x{h}_map: it_stays_at_the_top", r["top"] == 6 and r["inside"], r)
+            check(f"{w}x{h}: no_page_errors", not errs, errs); await ctx.close()
+        await asyncio.gather(size(390, 844), size(320, 640)); await b.close()
+    print(f"{passes} passed, {len(fails)} failed" + (": " + ", ".join(fails) if fails else "")); return 1 if fails else 0
+sys.exit(asyncio.run(main()))
