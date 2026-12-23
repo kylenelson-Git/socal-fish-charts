@@ -1112,7 +1112,7 @@ body.spot-open #lowLeft, body.opt-open #lowLeft, body.opt-open #tools, #lowLeft.
 body.routing #tools { bottom: calc(var(--low) + var(--rbh, 130px) + 18px); }
 body.routing #optPanel { bottom: calc(var(--low) + var(--rbh, 130px) + 14px); max-height: calc(100vh - var(--low) - var(--rbh, 130px) - 66px - var(--safe-t)); border-bottom: 1px solid var(--line); border-radius: 14px; }
 #stamp > .ic-alerts:first-child { margin-right: 5px; } #stamp > .ic-alerts:last-child:not(:first-child) { margin-left: 7px; }
-body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 12px); border-radius: 14px; }
-@media (max-height: 480px) and (max-width: 899px) { body.routing.spot-open #readout { bottom: var(--low); } body.routing.spot-open #routebar { left: calc(338px + var(--safe-l)); right: calc(8px + var(--safe-r)); margin: 0; } }
+body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 12px); border-radius: 14px; max-height: calc(100vh - var(--low) - var(--rbh, 130px) - 76px - var(--safe-t)); }
+@media (max-height: 480px) and (max-width: 899px) { body.routing.spot-open #readout { bottom: var(--low); max-height: calc(100vh - 68px - var(--low) - var(--safe-t)); } body.routing.spot-open #routebar { left: calc(338px + var(--safe-l)); right: calc(8px + var(--safe-r)); margin: 0; } }
 /* temperature over the Chart: the colors lie on it like ink, over a gray chart, so its lines and numbers show and the key stays true */
 .leaflet-pane.under img { filter: grayscale(1); }

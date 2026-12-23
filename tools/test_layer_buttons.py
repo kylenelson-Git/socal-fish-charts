@@ -292,9 +292,10 @@ async def main():
             ctx, pg, errs = await page(files={"app": heads}, alerts=gale); await until(pg, "/Gale/.test(document.querySelector('#stamp').textContent)", timeout=9000)
             r = await pg.evaluate("[document.querySelectorAll('#stamp .ic').length, document.querySelector('#stamp').getAttribute('aria-label')]"); check("a_gale_and_a_data_warning_both_mark_the_label", r[0] == 2 and "Gale" in r[1] and "heads-up" in r[1], r); await pg.screenshot(path=f"{OUT}/gale-and-data.png"); await close(ctx, "gale_heads", errs)
             # a spot opened while a route is up: Layers steps aside, and the route bar doesn't cover the spot
-            for k in ("320", "390", "side", "side_small"):
-                ctx, pg, errs = await page(vp=SIZES[k]); await pg.click("#btnLayers"); await press(pg, "#btnRuler", 500); await pg.click("#btnLayers"); await pg.wait_for_timeout(300); await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", AT); s = await st(pg, 600); await pg.screenshot(path=f"{OUT}/route-spot-{k}.png")
-                rb, ro = await pg.evaluate("['#routebar', '#readout'].map(q => (r => [r.left, r.top, r.right, r.bottom])(document.querySelector(q).getBoundingClientRect()))"); check(f"route_{k}_a_spot_closes_layers", not s["opt"], s["opt"]); check(f"route_{k}_spot_and_route_side_by_side_or_stacked", not hit(rb, ro) and ro[1] >= s["top"][3] - 1 and rb[1] >= 0 and rb[2] <= s["W"] and rb[3] <= s["H"], [rb, ro, s["top"]]); await close(ctx, f"route_spot_{k}", errs)
+            for k, vp in {**{k: SIZES[k] for k in ("320", "390", "side", "side_small", "wide")}, "side_large": (932, 430), "wide_short": (1280, 600)}.items():
+                ctx, pg, errs = await page(vp=vp); await pg.click("#btnLayers"); await press(pg, "#btnRuler", 500); await pg.click("#btnLayers"); await pg.wait_for_timeout(300); await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", AT); s = await st(pg, 600); await pg.screenshot(path=f"{OUT}/route-spot-{k}.png")
+                rb, ro = await pg.evaluate("['#routebar', '#readout'].map(q => (r => [r.left, r.top, r.right, r.bottom])(document.querySelector(q).getBoundingClientRect()))"); check(f"route_{k}_a_spot_closes_layers", not s["opt"], s["opt"]); check(f"route_{k}_spot_and_route_side_by_side_or_stacked", not hit(rb, ro) and ro[1] >= s["top"][3] - 1 and rb[1] >= 0 and rb[2] <= s["W"] and rb[3] <= s["H"], [rb, ro, s["top"]]); 
+                await pg.evaluate("document.querySelector('#rdMore').click()"); await pg.wait_for_timeout(500); r = await pg.evaluate("(() => { const b = document.querySelector('#readout .x').getBoundingClientRect(), e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2), t = document.querySelector('#top').getBoundingClientRect().bottom; return [b.top, t, !!e && !!e.closest('#readout .x')]; })()"); check(f"route_{k}_everything_open_the_close_stays_in_reach", r[2] and r[0] >= r[1] - 1, r); await close(ctx, f"route_spot_{k}", errs)
             # the anchor bar while a route and Layers are up, and while going somewhere
             for k in ("390", "side", "side_small"):
                 ctx, pg, errs = await page(vp=SIZES[k]); await pg.evaluate("(b => { b.hidden = false; document.body.classList.add('anchored'); document.querySelector('#anStatus').textContent = 'Holding: 112 ft from the anchor, 150 ft circle'; })(document.querySelector('#anchorBar'))")
@@ -306,6 +307,19 @@ async def main():
             async def slow(route): await gate.wait(); await route.continue_()
             await pg.route("**/data/pastcur.json", slow); await pg.click("#tempsDay"); await until(pg, "document.querySelectorAll('#wbShelf .days button').length > 1", timeout=9000); await pg.click("#wbShelf .days button:has-text('Mon')"); await pg.wait_for_timeout(400)
             await pg.evaluate("document.querySelector('#curMode [data-cur=now]').click()"); gate.set(); s = await st(pg, 1200); check("a_slow_file_never_overrides_a_newer_choice", s["cDay"]["t"].startswith("Now"), s["cDay"]); await close(ctx, "slow", errs)
+            # an hour tapped while the days load only sharpens the day just picked; the last map picked in the panel wins
+            def d10(d): d["stats"]["fromSharp"] = "2026-12-10"; return d
+            ctx, pg, errs = await page(state={"cur": "now"}, files={"app": d10}); g2 = asyncio.Event()
+            async def slow2(route): await g2.wait(); await route.continue_()
+            await pg.route("**/data/history.json", slow2); await day(pg, 'cur', 'Wed'); await pg.click("#wbShelf .hr button:last-child"); r0 = await pg.inner_text("#curDay"); g2.set(); s = await st(pg, 1200); check("an_hour_tapped_while_loading_is_kept", s["cDay"]["t"].startswith("Wed") and r0.split()[1] in s["cDay"]["t"] and s["tDay"]["t"].startswith("Wed") and not s["dif"], [r0, s["cDay"], s["tDay"], s["dif"]]); await close(ctx, "slow2", errs)
+            ctx, pg, errs = await page(); g3 = asyncio.Event()
+            async def slow3(route): await g3.wait(); await route.continue_()
+            await pg.route("**/data/history.json", slow3); await pg.click("#btnLayers"); await pg.click("#srcPick [data-src=sat]"); await pg.click("#srcPick [data-src=best]"); g3.set(); s = await st(pg, 1200); check("best_guess_tapped_last_wins", "Temps Dec 9" in s["stamp"], s["stamp"]); await close(ctx, "slow3", errs)
+            def split(d):
+                for g in d["grids"]:
+                    if "nowEnd" in g: g["nowEnd"] = g["dayEnd"] = "2026-12-12T03:00Z" if g["name"] == "2 km" else "2026-12-12T08:00Z"
+                return d
+            ctx, pg, errs = await page(state={"cur": "now"}, files={"currents": split}, fix=FIX + 12 * H + 25 * H / 60); s = await st(pg); check("two_radars_two_days_the_older_day_is_named", s["cDay"]["t"].startswith("Latest Dec 11"), s["cDay"]); await close(ctx, "split", errs)
             # a day that can't be read leaves only Latest
             def cut(f): f["days"][-3]["t"] = "t8:AAAA"; f["days"][-3].pop("t16", None); return f
             ctx, pg, errs = await page(files={"history": cut}); s = await press(pg, "#tempsDay", 900); check("a_damaged_day_leaves_only_latest", [x["t"] for x in s["days"]] == ["Latest Dec 9"] and "available" in s["shelfText"], [s["days"], s["shelfText"]]); await close(ctx, "cut", errs)

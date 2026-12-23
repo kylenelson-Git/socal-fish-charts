@@ -3384,9 +3384,9 @@ async function shelf(of) {   // one at a time; the days that need a file show on
   shelfUI(); if (of && (document.activeElement === $('#tempsDay') || document.activeElement === $('#curDay'))) ($('#wbShelf .on') || $('#wbShelf button')).focus({ preventScroll: true });
   if (!of && was && $('#wbShelf').contains(document.activeElement)) $(was === 'temps' ? '#tempsDay' : '#curDay').focus();
 }
-// what the arrows with no hour picked are: the newest radar the app may use and its own day (after midnight that's still yesterday), a depth from the model, or the average
+// what the arrows with no hour picked are: the radar the app may use and its own day (after midnight that's still yesterday; the older one, when the two radars differ), a depth from the model, or the average
 function curNowIs() {
-  const dep = curDepthOn(), end = Math.max(0, ...(C ? C.G : []).filter(g => !g.model && !gridIssue(g)).map(g => g.end)), day = end ? laDay(new Date(end)) : null;
+  const dep = curDepthOn(), ends = (C ? C.G : []).filter(g => !g.model && !gridIssue(g)).map(g => g.end), end = ends.length ? Math.min(...ends) : 0, day = end ? laDay(new Date(end)) : null;
   if (dep) return { word: 'Now', two: `${dep} ft`, day: null }; if (curShown() === 'day') return { word: 'Now', two: '24 h avg', day };
   return { word: !day || day === laDay(new Date()) ? 'Now' : 'Latest', two: day ? lab(day) : 'No radar', day };
 }
@@ -3410,7 +3410,7 @@ function shelfUI() {
 const tempsDayLatest = () => { if (S.ov === 'chl') return tempsDayNow() || laDay(new Date()); const t = tempsLook(); return t ? t.day : laDay(new Date()); };
 $('#wbShelf').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return; const of = shelfOf;
-  if (b.dataset.hr) { const [hs, i] = hourRow(), t = hs[i + +b.dataset.hr]; if (t !== undefined) { dayPick++; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; apply(); hud(); refreshTappedCurrent(); shelfUI(); } return; }
+  if (b.dataset.hr) { const [hs, i] = hourRow(), t = hs[i + +b.dataset.hr]; if (t !== undefined) { if (!t || !curSel || laDay(new Date(t)) !== curDayNow()) dayPick++; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; apply(); hud(); refreshTappedCurrent(); shelfUI(); } return; }
   const iso = b.dataset.day || null; if (of === 'temps' || !iso) shelf(null);   // a day with hours to pick keeps its shelf open for them
   await pickDay(of, iso);
 };
@@ -8141,17 +8141,17 @@ function dayUI() {
   if (warn && chl) setIc($('#tbNote'), `⚠️ ${$('#tbNote').textContent}`);
   else if (warn) setIc($('#tbNote'), `⚠️ ${tempsLook().late ? `Temps ${tempsLook().words}. ${tempsLook().why}`.trim() : hd[0]}${hd.length > 1 ? ` (${hd.length - 1} more in Plan)` : ''}`);
 }
-$('#ovPick').onclick = e => { const b = e.target.closest('button[data-ov]'); if (b) setOv(b.dataset.ov); };
+$('#ovPick').onclick = e => { const b = e.target.closest('button[data-ov]'); if (b) { dayPick++; setOv(b.dataset.ov); } };
 $('#srcPick').onclick = async e => {
   const b = e.target.closest('button[data-src]'); if (!b) return; if (playT) { clearInterval(playT); playT = null; }
-  if (b.dataset.src === 'best') { setDay(null); return; }
-  const h = HIST || await loadHist(); if (!h || !h.days.length) { toast(tempsBlend() ? 'No sharp satellite days in this build: NOAA’s sharp map hasn’t downloaded.' : 'The satellite days aren’t available right now.'); return; }
+  const me = ++dayPick; if (b.dataset.src === 'best') { setDay(null); return; }
+  const h = HIST || await loadHist(); if (me !== dayPick) return; if (!h || !h.days.length) { toast(tempsBlend() ? 'No sharp satellite days in this build: NOAA’s sharp map hasn’t downloaded.' : 'The satellite days aren’t available right now.'); return; }
   setDay(h.days.length - 1);
 };
-$('#daySlider').addEventListener('input', e => { if (playT) { clearInterval(playT); playT = null; } setDay(+e.target.value); });
+$('#daySlider').addEventListener('input', e => { if (playT) { clearInterval(playT); playT = null; } dayPick++; setDay(+e.target.value); });
 $('#dayPlay').onclick = async () => {
   if (playT) { clearInterval(playT); playT = null; dayUI(); return; }
-  const h = HIST || await loadHist(); if (!h) { toast('The 6-day history isn’t available right now.'); return; }
+  const me = ++dayPick, h = HIST || await loadHist(); if (me !== dayPick) return; if (!h) { toast('The 6-day history isn’t available right now.'); return; }
   let k = dayIdx == null || dayIdx >= h.days.length - 1 ? 0 : dayIdx + 1; await setDay(k);
   playT = setInterval(() => { k++; if (k >= h.days.length) { clearInterval(playT); playT = null; dayUI(); return; } setDay(k); }, 1400);   // stops on the newest satellite day
   dayUI();
