@@ -125,6 +125,7 @@ async def run():
         await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(300)
         r = await read(pg, [await shot_file(pg, "light", ROWS_DM, "IMG_0001.PNG")])
         check("light_list_read", same(r["spots"], WANT) and not r["noOcr"], (r["spots"][:2], r["toast"], r["noOcr"]))
+        check("no_strip_for_a_list_screenshot", await pg.evaluate("document.querySelectorAll('.asstrip').length") == 0)
         check("listed_and_pinned_before_saving", len(r["list"]) == 7 and r["pins"] == 7 and r["check"] and "Found 7 spots" in r["found"] and "Box Canyon" in r["list"][0] and r["saved"] in (0, -1) and await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]').length") == 0, (r["list"][:2], r["pins"], r["check"], r["found"]))
         await pg.screenshot(path="/tmp/v150_shot_review.png")
         await pg.click("#asAdd"); await pg.wait_for_timeout(800)
@@ -164,6 +165,16 @@ async def run():
         r = await read(pg, [photo])
         check("chart_photo_preview", same(r["spots"], WANT[:1], names=False) and r["pins"] == 1 and r["check"], r)
         check("chart_photo_does_not_save_automatically", await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]').length") == before)
+        # the piece of the photo that was read shows right above its digits, on the phone only, and is gone when the card closes
+        STRIP = """() => { const li = document.querySelector('#asList li[data-i="0"]'), s = li && li.querySelector('.asstrip'), c = s && s.querySelector('canvas'); if (!c) return null; const b = s.getBoundingClientRect(), t = li.querySelector('.aspos').getBoundingClientRect(), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let ink = 0; for (let k = 0; k < d.length; k += 4) if (d[k] < 90) ink++; return { h: b.height, above: b.bottom <= t.top + 1, near: t.top - b.bottom < 12, ink: ink / (c.width * c.height), box: !!li.querySelector('input'), stored: JSON.stringify(localStorage).includes('data:image') }; }"""
+        st = await pg.evaluate(STRIP)
+        check("photo_strip_above_the_digits", bool(st) and st["h"] >= 40 and st["above"] and st["near"] and .03 < st["ink"] < .5 and st["box"] and not st["stored"], st)
+        if st:
+            was = await pg.input_value("#asText"); await pg.fill("#asText", was[:-1] + "9"); st = await pg.evaluate(STRIP)
+            check("photo_strip_stays_while_a_digit_is_fixed", bool(st) and await pg.is_visible("#asList .doubt") and await pg.is_visible("#asCheck"), st); await pg.fill("#asText", was)
+            await pg.click("#asClose"); check("photo_strip_gone_with_the_card", await pg.evaluate("document.querySelectorAll('.asstrip').length") == 0)
+            await pg.evaluate("document.querySelector('#mineAdd').click()"); await pg.fill("#asText", was); check("photo_strip_does_not_come_back", await pg.evaluate("document.querySelectorAll('.asstrip').length") == 0 and not await pg.is_visible("#asCheck"))
+            await pg.fill("#asText", ""); r = await read(pg, [photo])
         if r["spots"]:
             await pg.click("#asAdd")
             saved = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')")
