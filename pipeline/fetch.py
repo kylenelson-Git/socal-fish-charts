@@ -188,19 +188,19 @@ def settle(name, report, status):
     """After the download attempts for one feed: note the result in the status, and when the download failed, fall back to the
     feed's last good copy (kept as in/NAME.last) if there is one and it isn't too old. Never to another product."""
     st, r, last = status.setdefault(name, {}), report.get(name, {}), f"in/{name}.last"
-    via = {"via": st["via"]} if st.get("via") else {}   # the copy in hand is NASA's (l3s_nasa.py)
+    via = {"via": st["via"]} if nasa_in_hand(st) else {}   # the copy in hand is NASA's (l3s_nasa.py)
     box = [LON0, LAT0, LON1, LAT1]   # a copy saved for another chart box (v0.18 widened it) can't stand in: it doesn't cover this one
     if r.get("held"): return True   # SFC_POLITE_HOLDS=1: not downloaded this build; the copy and its status stand as they are
     if r.get("ok") and not r.get("via"):
         st.update(good=iso(), fails=0, unknownSince=None, box=box); st.pop("error", None)
-        for k in ("via", "nasa", "nasa_refused"): st.pop(k, None)
+        for k in ("via", "via_good", "nasa"): st.pop(k, None)
         if os.path.exists(last): os.remove(last)
         return True
     st["fails"] = st.get("fails", 0) + 1; st["tried"] = iso()
     if r.get("unknown"): st["unknownSince"] = st.get("unknownSince") or iso()
     errs = r.get("errors") or []; st["error"] = (str(errs[-1].get("curl") or errs[-1].get("check") or "")[-160:] if errs and isinstance(errs[-1], dict) else str(errs[-1])[-160:] if errs else "no answer")
     if r.get("ok"):   # NASA's copy stands in: how long NOAA has been failing (above) is kept
-        st.update(good=iso(), box=box, via=r["via"])
+        st.update(good=iso(), box=box, via=r["via"]); st["via_good"] = st["good"]
         if r.get("noaa_ok"): st["unknownSince"] = None; st.pop("error", None)   # NOAA answered, a day behind (fails stays, so SFC_POLITE_HOLDS never holds NASA's copy)
         if os.path.exists(last): os.remove(last)
         return True
@@ -302,29 +302,37 @@ def nasa_budget(elapsed=None):
     import l3s_nasa
     return min(l3s_nasa.BUDGET_S, ndbc_limit(elapsed))
 
+def nasa_in_hand(st):
+    """Is the copy in hand NASA's? Code from before this one renews `good` and leaves `via`, so after a rollback `via` alone could credit NOAA's map to NASA."""
+    return bool(st.get("via")) and st.get("via_good") == st.get("good")
+
 def nasa_copy_old(st, info):
     """NASA's copy in hand whose newest day is past l3s_nasa.MAX_DAY_H: asking the catalog renews `good`, so the 72 hours alone wouldn't end it."""
-    if not st.get("via"): return False
+    if not nasa_in_hand(st): return False
     import l3s_nasa
     return l3s_nasa.too_old(info["last"], NOW)
 
 def sharp_from_nasa(status, report, env):
     """After NOAA's sharp map: when it failed, NASA's copy of the same map if it is newer than ours or ours is too old to use. When NOAA
-    answered with an older newest day than the NASA copy in hand, NASA's stays (and is kept up to date) until NOAA catches up. Any
-    failure leaves things as they were."""
+    answered with an older newest day than the NASA copy in hand, NASA's stays (and is kept up to date) until NOAA catches up. When
+    NOAA answered with a map past l3s_nasa.MAX_DAY_H (it stalled), NASA's is taken only if it is newer. Any failure leaves things as they were."""
     name, st, last, part = "m_l3s", status.setdefault("m_l3s", {}), "in/m_l3s.last", "in/.m_l3s.nasa.part"
-    r, age, ok, info = report.get(name, {}), hours_since(st.get("good")), False, {}; back = bool(r.get("ok"))
+    r, age, ok, info = report.get(name, {}), hours_since(st.get("good")), False, {}; back, stalled = bool(r.get("ok")), False
     try:
         import l3s_nasa
         if os.path.exists(last) and st.get("box") == [LON0, LAT0, LON1, LAT1] and age is not None and age <= MAX_AGE_H.get(name, 72):
             ok, info = check(name, last); ok = ok and not nasa_copy_old(st, info)   # (past that age even NOAA's older day is better: its chart says how old it is)
-        if back and not (ok and st.get("via") and info["last"] > r["last"]): return
+        ours, have = info.get("last") if ok else None, st.get("nasa") if nasa_in_hand(st) else None
+        if back and not (ok and nasa_in_hand(st) and info["last"] > r["last"]):   # NOAA's map is the one in use
+            if not l3s_nasa.too_old(r["last"], NOW): st.pop("nasa_refused", None); return
+            ok, ours, have, stalled = True, r["last"], None, True
         refused = st.setdefault("nasa_refused", {})
-        try: what, have = l3s_nasa.stand_in(part, info.get("last") if ok else None, ok, st.get("nasa") if st.get("via") else None, refused, now=NOW, env=env, budget=nasa_budget())
+        try: what, have = l3s_nasa.stand_in(part, ours, ok, have, refused, now=NOW, env=env, budget=nasa_budget())
         except l3s_nasa.NasaError as e:
-            if not back: raise
-            what, have = "same", None; print(f"     {name}: NASA wasn't any help ({e})")
-        if back: print(f"     {name}: NOAA is back, but its newest day ({r['last'][:10]}) is older than NASA's copy")
+            if not back or stalled: raise
+            what, have = "same", None; report["l3s_nasa_error"] = str(e)[-300:]; print(f"     {name}: NASA wasn't any help ({e})")
+        if stalled: print(f"     {name}: NOAA answers, but its newest day is {r['last'][:10]}")
+        elif back: print(f"     {name}: NOAA is back, but its newest day ({r['last'][:10]}) is older than NASA's copy")
         if what == "no": print(f"     {name}: NASA's copy is no newer than ours"); return
         if what == "new":
             good, info = check(name, part)

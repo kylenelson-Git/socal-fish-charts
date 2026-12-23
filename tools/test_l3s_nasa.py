@@ -51,7 +51,7 @@ def noaa_csv(path, newest, n=6):   # what NOAA's ERDDAP gives, for the same wate
     nc("y.nc4", day(newest)); L = [N.HEADER]
     for k in range(newest + n - 1, newest - 1, -1): nc("y.nc4", day(k)); L.append("".join(N.read_day("y.nc4", day(k))))
     open(path, "w").write("".join(L))
-os.makedirs("src"); [noaa_csv(f"src/noaa{k}.csv", k) for k in (1, 2, 3)]
+os.makedirs("src"); [noaa_csv(f"src/noaa{k}.csv", k) for k in (1, 2, 3, 5)]
 STAMP = fetch.EXPECT
 def small(name, path):
     h = STAMP[name]; rows = []
@@ -137,7 +137,7 @@ took = time.monotonic() - t0; N.MIN_S = keep_min; check("11e a server that trick
 check("11f nothing half-downloaded is left behind", not os.path.exists("in/.m_l3s.nasa.part"))
 # the second review's cases
 run(Nasa(days=range(2, 9)), copy=3); n = Nasa(); code, rep, st, out = run(n, noaa=3, keep=True); check("12a NOAA back but stalled: NASA's copy is kept up to date, not stuck", rep["m_l3s"].get("via") == "NASA" and rep["m_l3s"]["last"] == day(1), rep["m_l3s"])
-now0 = fetch.NOW; fetch.NOW = now0 + dt.timedelta(days=4); st5 = json.load(open("in/status.json")); st5["m_l3s"]["good"] = fetch.iso(); json.dump(st5, open("in/status.json", "w"))
+now0 = fetch.NOW; fetch.NOW = now0 + dt.timedelta(days=4); st5 = json.load(open("in/status.json")); st5["m_l3s"].update(good=fetch.iso(), via_good=fetch.iso()); json.dump(st5, open("in/status.json", "w"))
 code, rep, st, out = run(Nasa(bad={"cmr.earthdata.nasa.gov": 500}), keep=True, blend="1"); check("12b NASA's copy past 84 hours is dropped, however lately it was checked: the backup chart", rep.get("blend_only") is True, rep.get("m_l3s")); fetch.NOW = now0
 class Html(Nasa):
     def __call__(s, req, timeout):
@@ -154,7 +154,7 @@ class Leaky(Nasa):
         return Nasa.__call__(s, req, timeout)
 code, rep, st, out = run(Leaky(), copy=3); check("12g a link in an odd error isn't printed or kept", "SIGSECRET" not in out + json.dumps(rep) + json.dumps(st), out[-300:])
 # the third review's cases
-run(Nasa(days=range(2, 9)), copy=3); fetch.NOW = now0 + dt.timedelta(days=3); s13 = json.load(open("in/status.json")); s13["m_l3s"]["good"] = fetch.iso(); json.dump(s13, open("in/status.json", "w"))
+run(Nasa(days=range(2, 9)), copy=3); fetch.NOW = now0 + dt.timedelta(days=3); s13 = json.load(open("in/status.json")); s13["m_l3s"].update(good=fetch.iso(), via_good=fetch.iso()); json.dump(s13, open("in/status.json", "w"))
 code, rep, st, out = run(Nasa(days=range(2, 9)), noaa=3, keep=True); check("13a NOAA back but older, NASA's copy past 84 h: NOAA's own map, with its own age", rep["m_l3s"]["last"] == day(3) and not rep["m_l3s"].get("via") and "via" not in st, rep["m_l3s"])
 fetch.NOW += dt.timedelta(hours=3); code, rep, st, out = run(Nasa(days=range(2, 9)), keep=True); check("13a2 ... and NOAA failing next: its last good copy, not a missing map", rep["m_l3s"].get("stale") and rep["m_l3s"]["last"] == day(3), rep["m_l3s"]); fetch.NOW = now0
 class Lose(Nasa):   # one day answers HTTP 500
@@ -170,6 +170,18 @@ worse = lambda d: {"hot": True} if d == day(4) else {"warm": 1} if d == day(1) e
 cell = lambda: next(l for l in open("in/m_l3s.csv") if l.startswith(day(1)) and "NaN" not in l and l.strip().endswith(",5")).split(",")[3]
 run(Nasa(), copy=3); c0 = cell(); n = Nasa(kw=worse, upd=lambda n: "b" if n in (1, 4) else "a"); run(n, keep=True); c1 = cell(); n.log.clear(); run(n, keep=True)
 check("13e a corrected newest day beside an older one posted again badly: the correction is on the map, once", abs(float(c1) - float(c0) - 1) < .011 and n.hosts() == ["cmr"], (c0, c1, n.hosts()))
+# the fifth review's cases
+n = Nasa(); code, rep, st, out = run(n, noaa=5); check("14a NOAA answers but stalled past 84 h: NASA's newer map", rep["m_l3s"].get("via") == "NASA" and rep["m_l3s"]["last"] == day(1) and st.get("nasa"), rep["m_l3s"])
+code, rep, st, out = run(Nasa(), noaa=5, keep=True); check("14b ... and it stays, for one catalog request", rep["m_l3s"]["last"] == day(1) and not rep["m_l3s"].get("stale"), rep["m_l3s"])
+run(Nasa(kw=lambda d: {"hot": True} if d in (day(1), day(2), day(3), day(4)) else {}), noaa=5); n = Nasa(kw=lambda d: {"hot": True} if d in (day(1), day(2), day(3), day(4)) else {}); run(n, noaa=5, keep=True); check("14h NOAA stalled and NASA's new days refused: not fetched again next build", n.hosts() == ["cmr"], n.hosts())
+for nm, z in (("lists nothing newer", Nasa(days=range(5, 12))), ("is down", Nasa(bad={"cmr.earthdata.nasa.gov": 500})), ("refuses the login", Nasa(bad={"urs.earthdata.nasa.gov": 401}))):
+    code, rep, st, out = run(z, noaa=5); check(f"14c NOAA stalled and NASA {nm}: NOAA's map, as before", code == 0 and rep["m_l3s"]["url"] == "NOAA" and rep["m_l3s"]["last"] == day(5) and "via" not in st, (rep["m_l3s"], st))
+for nm, z in (("an older day posted again, badly", Nasa(kw=bad4, upd=lambda n: "b" if n == 4 else "a")), ("the newest day posted again, badly", Nasa(kw=bad1, upd=newest_b))):
+    run(Nasa(), copy=3); code, rep, st, out = run(z, keep=True); check(f"14d {nm}: not a failed download, the map isn't called stale", not rep["m_l3s"].get("stale") and "l3s_nasa_error" not in rep and rep["m_l3s"]["times"] == 6, (rep["m_l3s"], rep.get("l3s_nasa_error")))
+run(Nasa(days=range(2, 9)), copy=3); code, rep, st, out = run(Nasa(bad={"urs.earthdata.nasa.gov": 401}), noaa=3, keep=True); check("14e NOAA behind and the login refused: on record", rep["m_l3s"]["last"] == day(2) and "login refused" in rep.get("l3s_nasa_error", ""), rep)
+run(Nasa(), copy=3); code, rep, st, out = run(Nasa(days=(1, 2, 3), upd=newest_b), keep=True); check("14f a short catalog answer doesn't shorten the map", rep["m_l3s"]["times"] == 6, rep["m_l3s"])
+run(Nasa(), copy=3); s14 = json.load(open("in/status.json")); s14["m_l3s"]["good"] = fetch.iso(now0 - dt.timedelta(hours=1)); json.dump(s14, open("in/status.json", "w")); shutil.copy("src/noaa1.csv", "in/m_l3s.csv")
+code, rep, st, out = run(Nasa(), switch="0", keep=True); check("14g after a rollback to older code, NOAA's map isn't credited to NASA", rep["m_l3s"].get("stale") and "via" not in rep["m_l3s"], rep["m_l3s"])
 class Html2(Nasa):
     def __call__(s, req, timeout):
         r = Nasa.__call__(s, req, timeout); return io.BytesIO(b"<html>") if any(day(k)[:10].replace("-", "") in req.full_url for k in (1, 2)) and "opendap" in req.full_url else r

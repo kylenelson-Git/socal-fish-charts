@@ -27,3 +27,5 @@ after NOAA's sharp map fails, and only with `SFC_L3S_NASA=1`. Approved by Kyle D
    is taken (one map day, days already replaced on the map by newer ones).
 6. Chosen: when NASA's copy passes 84 h while NOAA answers with an even older day, the map goes to NOAA's day (a step back of a day
    or so). Keeping NASA's would leave an old map up with no age warning, and none at all once NOAA failed again.
+7. NOAA's server answering with a newest day over 84 h old counts as failing too (Dec 22, after the fifth review): NASA is asked, and
+   taken only if it is newer. Without this, a stalled NOAA stopped NASA from ever being asked again.

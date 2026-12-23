@@ -160,15 +160,18 @@ def stand_in(dest, ours_last, ours_usable, have, refused, now=None, env=None, ht
             ensure_h5py(clock)
             need = {d["day"] for d in days if not ours_usable or (have.get(d["day"]) != d["updated"] if have else d["day"] > (ours_last or ""))}
             got, say = days_csv(days, dest, pace.get_token(user, pw, http, clock), http, clock, refused, need)
-            lost = any(d not in got and refused.get(d["day"]) != d["updated"] for d in days)   # on the way, not refused for what is in it
-            if ours_usable and lost and not need & {d["day"] for d in got}: raise NasaError(f"none of the new days arrived ({say})")
+            here = {d["day"] for d in got}; lost = {d["day"] for d in days if refused.get(d["day"]) != d["updated"]} - here   # on the way, not refused for what is in it
+            if ours_usable and not need & here:
+                if need & lost: raise NasaError(f"none of the new days arrived ({say})")
+                return ("same" if have else "no"), None   # every new day was refused: remembered, so not asked for again
             if len(got) < MIN_DAYS: raise NasaError(f"only {len(got)} days arrived")
             if too_old(got[-1]["day"], now): raise NasaError(f"the newest day that arrived ({got[-1]['day'][:10]}) is over {MAX_DAY_H} hours old")
-            if ours_usable and ours_last and (got[-1]["day"] < ours_last or got[-1]["day"] == ours_last and (not have or lost and len(got) < len(have))):
-                if have and lost: return "same", None   # a day was lost on the way: all are asked again
-                # nothing newer arrived, or fewer days than we hold: ours stays, and what was looked at isn't fetched again
-                return ("same", {**have, **{d["day"]: d["updated"] for d in got}}) if have else ("no", None)
-            return "new", {d["day"]: d["updated"] for d in got}
+            took = {d["day"]: d["updated"] for d in got}
+            if not ours_usable or got[-1]["day"] > ours_last: return "new", took
+            # No newer day arrived. A copy of NASA's is still replaced by the same days corrected, when nothing we hold is missing but what was refused.
+            if lost: raise NasaError(f"the newest map didn't arrive whole ({say})")
+            if have and got[-1]["day"] == ours_last and all(k in here or k in refused or (len(listed) >= DAYS and k < listed[0]["day"]) for k in have): return "new", took
+            return ("same", {**have, **took}) if have else ("no", None)   # ours stays, and what was looked at isn't fetched again
     except Exception as e:  # noqa: BLE001
         raise NasaError(why(e, user, pw)) from None
 
