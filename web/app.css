@@ -113,7 +113,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #legend .lg { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; line-height: 1.45; }
 #legend .lg i { flex: none; width: 20px; height: 11px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .25); }
 
-#toast { position: fixed; z-index: 1200; left: 50%; transform: translateX(-50%); top: calc(6px + var(--safe-t)); background: var(--navy); color: #fff;
+#toast { position: fixed; z-index: 1200; left: 0; right: 0; margin: 0 auto; width: fit-content; scroll-margin-bottom: var(--safe-b); top: calc(6px + var(--safe-t)); background: var(--navy); color: #fff;
   padding: 10px 14px; border-radius: 12px; box-shadow: var(--shadow); font-size: 14px; max-width: 92vw; border: 1px solid #36597d; }
 
 #readout { position: fixed; z-index: 950; left: calc(10px + var(--safe-l)); right: calc(10px + var(--safe-r)); bottom: var(--low); max-width: 460px; margin: 0 auto;
@@ -703,7 +703,7 @@ html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-i
 #legend .lg.cur b.hollow { color: var(--ink); }
 #toast { pointer-events: none; }   /* a note never blocks the buttons under it */
 #toast .undo { pointer-events: auto; margin-left: 10px; padding: 6px 14px; border: 0; border-radius: 8px; background: #fff; color: #0b2239; font: inherit; font-weight: 700; }   /* v0.18.4: the one thing in a note that can be tapped */
-#toast.under { top: calc(122px + var(--safe-t)); left: calc(10px + var(--safe-l)); transform: none; max-width: min(380px, calc(100vw - 84px)); font-size: 14px; }
+#toast.under { top: calc(122px + var(--safe-t)); left: calc(10px + var(--safe-l)); right: auto; margin: 0; max-width: min(380px, calc(100vw - 84px)); font-size: 14px; }
 .tipscard ul { margin: 6px 0 12px; padding-left: 18px; } .tipscard li { margin: 6px 0; line-height: 1.4; }
 .linkbtn { border: 0; background: none; padding: 0; font: inherit; color: #1d6fe0; text-decoration: underline; cursor: pointer; }
 @media (prefers-color-scheme: dark) {   /* after the base rules, so the chosen view stands out from the dark bar */
@@ -952,6 +952,7 @@ a { color: #1d6fe0; }
 :where(html.night) .asbusy { background: #132a45; color: #cfe3ff; } :where(html.night) .aswarn { background: #3d3210; color: #ffe9a8; } :where(html.night) .aslist li.doubt small { color: #ffb86b; }
 #addSpots.has { max-height: 58dvh; } #addSpots.has #asIntro { display: none; } #addSpots.has textarea { min-height: 62px; height: 62px; } #addSpots.has .aslist { max-height: 17vh; }
 #addSpots.has .aswarn { font-size: 13px; padding: 7px 10px; }
+#addSpots.miss #asIntro { display: none; } #asPhoto { margin: 8px 0; } #asPhoto canvas { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); } :where(html.night) #asPhoto canvas { filter: brightness(.75); }
 
 .planhow { margin: 8px 0; font-size: 14px; line-height: 1.4; }   /* v0.18.4: how to fish it */
 
@@ -1028,7 +1029,6 @@ button.beta::after { inset: -13px -8px; }
 #lfTime { display: block; -webkit-appearance: none; appearance: none; box-sizing: border-box; min-width: 0; max-width: 100%; }
 #lfTime::-webkit-date-and-time-value { text-align: left; }
 /* a note shows under the form, above its Save button, never over its title */
-body:has(> #logForm:not([hidden])) #toast { top: auto; bottom: calc(82px + var(--safe-b)); }
 /* placing the pin: only the map, the pin and its card */
 #placeCard { left: calc(10px + var(--safe-l)); right: calc(10px + var(--safe-r)); top: auto; bottom: calc(10px + var(--safe-b)); width: auto; max-width: 440px; margin: 0 auto; z-index: 1160; }
 #placeCard p { margin: 0 0 8px; line-height: 1.4; } #plAt { min-height: 2.8em; font-variant-numeric: tabular-nums; }
@@ -1057,7 +1057,8 @@ body.homeon #low { bottom: 0; padding-bottom: var(--safe-b); }
 #hud[hidden] { display: none; } #hud .hudt { flex: 1; min-width: 0; } #hud .hudt span { white-space: nowrap; } #hud .hudt span:not(:last-child)::after { content: ' ·'; }
 #hud .d { font-size: 15px; font-weight: 750; line-height: 1.2; } #hud .d small { font-size: 12.5px; font-weight: 600; } #hud .s { font-size: 12.5px; font-weight: 600; line-height: 1.25; } #hud .m { font-size: 12px; font-weight: 500; }
 #wxBar { position: relative; z-index: 1; } #hudOff { position: relative; z-index: 1; flex: none; width: 44px; height: 44px; margin: -2px 0; border: 0; background: none; color: inherit; font-size: 22px; line-height: 1; }
-#hud:has(.m) .hudt { padding: 1px 0; }
+#hud:has(.m) .hudt { padding: 1px 0; } #hud .cw { font-style: normal; } #hud .d > span:last-child { white-space: normal; }   /* the longest reading takes one more line rather than being cut */
+@media (max-width: 359px), (max-height: 480px) and (max-width: 640px) { #hud .cw { display: none; } }
 body.spot-open #hud { display: none; }
 #wxBar { padding: 4px calc(12px + var(--safe-r)) 3px calc(10px + var(--safe-l)); border-top: 1px solid var(--line); }
 #wxBar .wxbot { margin: 0 auto; max-width: 720px; } #wxPlay { width: 44px; height: 44px; border-radius: 22px; } #wxSlider { height: 22px; } #wxBar .wxmid { min-height: 20px; }
@@ -1088,7 +1089,7 @@ body.spot-open #hud { display: none; }
   body.opt-open #legend { display: none; } #tools { display: flex; flex-direction: column; flex-wrap: wrap-reverse; max-height: calc(100vh - var(--low) - 62px - var(--safe-t)); }
   body.routing #tools { max-height: calc(100vh - var(--low) - var(--rbh, 104px) - 66px - var(--safe-t)); }
   body.spot-open:not(.routing) #anchorBar { left: calc(338px + var(--safe-l)); right: calc(8px + var(--safe-r)); bottom: calc(var(--low) + 8px); } body.opt-open:not(.routing) #anchorBar { right: auto; width: 206px; box-sizing: border-box; bottom: calc(var(--low) + 8px); }
-  #hud .hudt > div { display: inline; font-size: 13px; line-height: 19px; } #hud .hudt > div:not(:last-child)::after { content: ' · '; }
+  #hud .hudt > div { display: inline; font-size: 13px; line-height: 19px; } @media (max-width: 640px) { #hud .hudt > div { font-size: 12px; } } #hud .hudt > div:not(:last-child)::after { content: ' · '; }
 }
 .dnote { margin: 4px -8px -6px; padding: 4px 8px 5px; border-top: 1.5px solid #14202c; border-radius: 0 0 8px 8px; background: #d89a35; color: #0b1218; font-size: 12.3px; line-height: 16px; font-weight: 500; letter-spacing: -.1px; white-space: nowrap; } .dnote b { font-weight: 700; }
 #legend .legtog + .dnote { margin-top: 2px; }

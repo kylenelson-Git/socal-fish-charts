@@ -101,6 +101,7 @@ async def main():
             check(f"{k}_touching_the_map_closes_it", not s["opt"] and not s["read"] and s["temps"], [s["opt"], s["read"]])
             await pg.evaluate("sfcT.layers.S.cross = true; sfcT.layers.apply()"); s = await st(pg, 600); await pg.screenshot(path=f"{OUT}/{k}-cross.png")
             check(f"{k}_crosshair_strip_at_the_bottom", s["hudBox"] and s["hudBox"][3] >= s["H"] - 24 and s["hudBox"][3] - s["hudBox"][1] <= 66 and "nm from port" in s["hud"] and "°F" in s["hud"] and "Sun 2 PM" in s["hud"] and not clashes(s) and not s["cut"], [s["hud"], s["hudBox"], clashes(s), s["cut"]])
+            await pg.evaluate("(() => { const e = [...document.querySelectorAll('#hud .d > span')].pop(), i = e.querySelector('i'); e.textContent = 'slight downhill 0.3 kn to SSW Sun 11 PM'; if (i) e.prepend(i); })()"); s = await st(pg, 0); check(f"{k}_the_longest_crosshair_reading_fits", "SSW" in s["hud"] and not s["cut"] and not clashes(s) and s["hudBox"][3] - s["hudBox"][1] <= 84, [s["cut"], s["hudBox"]])
             await pg.click("#modes [data-mode=wind]"); s = await st(pg, 900); await pg.screenshot(path=f"{OUT}/{k}-wind.png")
             check(f"{k}_wind_fits", s["wx"] and not clashes(s) and not s["cut"] and s["temps"], [s["wx"], clashes(s), s["cut"]])
             await close(ctx, k, errs)

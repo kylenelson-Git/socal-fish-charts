@@ -212,6 +212,9 @@ async def main():
             "a_start_nobody_knows_stays_said": ([alert(GALE, pt(11, 9), pt(11, 18), OFF), alert(SCA, None, pt(13, 3), OFF)],
                 [("Offshore", True, "Offshore: Gale Warning | Until Fri 6:00 PM. Also Small Craft Advisory (may apply), start time unknown, until Sun 3:00 AM")]),
             "in_its_last_minute_its_still_there": ([alert(GALE, pt(11, 9), FIX + datetime.timedelta(seconds=45), OFF)], [("Offshore", True, "Offshore: Gale Warning | Until Fri 12:15 PM")]),
+            "a_tsunami_advisory_leads": ([alert("Tsunami Advisory", pt(11, 9), pt(11, 21), OFF), alert(SCA, pt(12, 4), pt(12, 12), OFF)], [("Offshore", False, "Offshore: Tsunami Advisory | Until Fri 9:00 PM, then Small Craft Advisory from Sat 4:00 AM until Sat 12:00 PM")]),
+            "a_storm_surge_doesnt_hide_the_gale_thats_on": ([alert("Storm Surge Warning", pt(11, 9), pt(11, 15), OFF), alert(GALE, pt(11, 9), pt(11, 21), OFF)], [("Offshore", True, "Offshore: Storm Surge Warning | Until Fri 3:00 PM. Also Gale Warning until Fri 9:00 PM")]),
+            "one_with_no_length_hides_nothing": ([alert(GALE, pt(11, 13), pt(11, 13) + datetime.timedelta(seconds=45), OFF), alert("Dense Fog Advisory", pt(11, 9), pt(11, 17), OFF)], [("Offshore", True, ["Gale Warning", "Dense Fog Advisory until Fri 5:00 PM"])]),
             "seas_after_the_wind_is_in_order": ([alert(GALE, pt(11, 9), pt(11, 18), OFF), alert(SEAS, pt(11, 18), pt(12, 6), OFF)], [("Offshore", True, "Offshore: Gale Warning | Until Fri 6:00 PM, then Hazardous Seas Warning until Sat 6:00 AM")]),
             "one_warning_both_areas": ([alert(GALE, pt(11, 9), pt(12, 18), IN, OFF)], [("Offshore", True, ["Gale Warning", "Until Sat 6:00 PM"]), ("Inshore", True, ["Gale Warning", "Until Sat 6:00 PM"])]),
         }

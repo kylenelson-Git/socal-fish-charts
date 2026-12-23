@@ -4,11 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(process.argv[2] || path.resolve(__dirname, '../web/app.js'), 'utf8');
-const start = source.indexOf('const Safety = (() => {');
-const end = source.indexOf('\n})();', start);
-assert(start > 0 && end > start);
-const api = vm.runInNewContext(source.slice(start, end + 6) + '\nSafety;');
+const file = process.argv[2] || path.resolve(__dirname, '../web/app.js');
+const source = fs.readFileSync(file, 'utf8');
+const api = require('./safety_section.cjs')(file);
 const now = Date.parse('2026-12-11T20:15:00Z');
 const stamp = minutes => new Date(now + minutes * 60000).toISOString();
 const make = (id, t, old=null, kind=old?'Update':'Alert', zones=['PZZ740']) => ({

@@ -758,7 +758,7 @@ window.sfcHomeStart = A => {
     list.onclick = guard(e => {
       const b = e.target.closest('button[data-i]'); if (!b) return;
       store.set('portSet', 1); picked++; finish();
-      if (+b.dataset.i !== A.S.port) setPort(b.dataset.i); else draw();   // setPort tells everything (and Home, through homeHook)
+      if (+b.dataset.i !== A.S.port) setPort(b.dataset.i); else { if (A.mapToPort) A.mapToPort(); draw(); }   // setPort tells everything (and Home, through homeHook)
     });
     $('#portsClose').onclick = guard(finish);
     el.onkeydown = guard(e => { if (e.key === 'Escape' && !first) finish(); });
