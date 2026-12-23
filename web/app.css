@@ -285,6 +285,7 @@ body.navigating #topLeft { z-index: 965; }
 .list li select { width: auto; min-height: 40px; font-size: 16px; }
 .list li input[type=text] { flex: 1; min-height: 40px; font-size: 16px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
 .list li button.on { background: var(--navy); color: #fff; }
+#trackList li { flex-wrap: wrap; row-gap: 8px; } #trackList .t { flex: 1 0 100%; } #trackList li button { min-width: 44px; } #trackList li button:last-child { margin-left: auto; }   /* a track's name on its own line, its buttons under it, delete apart at the right */
 
 .tidebox { margin-top: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .tidehead { display: flex; align-items: center; gap: 10px; }

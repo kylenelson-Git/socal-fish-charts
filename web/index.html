@@ -142,7 +142,7 @@
   <div id="windBar" hidden><div id="wxView" role="tablist" aria-label="What the wind map shows">
       <button type="button" data-v="wind" class="on">Wind</button><button type="button" data-v="gust">Gusts</button><button type="button" data-v="seas">Seas</button><button type="button" data-v="rain">Rain</button>
     </div></div>
-  <div class="optrow" id="tempOpts" role="group" aria-label="Show on the map"><button type="button" data-opt="lBreaks">Breaks</button><button type="button" data-opt="lIso">Degrees</button><button type="button" data-opt="lCounts">Fish counts</button><button type="button" data-opt="lSpots">Spots</button></div>
+  <div class="optrow" id="tempOpts" role="group" aria-label="Show on the map"><button type="button" data-opt="lBreaks">Breaks</button><button type="button" data-opt="lIso">Degrees</button><button type="button" data-opt="lCounts">Fish counts</button><button type="button" data-opt="lSpots">Spots</button><button type="button" data-opt="lTracks" id="obTracks" hidden>Tracks</button></div>
   <div id="opTools">
     <button type="button" id="btnCross" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v7M12 15v7M2 12h7M15 12h7" fill="none"/><circle cx="12" cy="12" r="1.6"/></svg><span>Crosshair</span></button>
     <button type="button" id="btnRuler"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="18" r="2.4"/><circle cx="19" cy="6" r="2.4"/><path d="M7 16.5 17 7.5" fill="none" stroke-dasharray="2.6 2.4"/></svg><span>Route</span></button>
@@ -280,7 +280,8 @@
     <label class="check"><input type="checkbox" id="lCrew" checked> <i class="ic ic-groups" aria-hidden="true"></i> Code group posts (hot bites from the last 2 days, shared spots)</label>
     <p class="fine"><button type="button" class="linkbtn" id="tipsOpen"><i class="ic ic-hand" aria-hidden="true"></i> Show the quick tips again</button></p>
     <label class="check"><input type="checkbox" id="lSpots" checked> <i class="ic ic-keep" aria-hidden="true"></i> Fishing spots</label>
-    <label class="check"><input type="checkbox" id="lMarks" checked> <i class="ic ic-spot" aria-hidden="true"></i> My spots, routes and tracks</label>
+    <label class="check"><input type="checkbox" id="lMarks" checked> <i class="ic ic-spot" aria-hidden="true"></i> My spots and routes</label>
+    <label class="check"><input type="checkbox" id="lTracks" checked> <i class="ic ic-tripplan" aria-hidden="true"></i> Lines of my saved tracks</label>
     <label class="check"><input type="checkbox" id="lCatches" checked> <i class="ic ic-fishing" aria-hidden="true"></i> My catches</label>
 
     <div id="curLayers" hidden>
@@ -545,7 +546,7 @@
     <ul class="list" id="routeList"></ul>
     <h2>Tracks</h2>
     <ul class="list" id="trackList"></ul>
-    <p class="fine">Tracks record while the app is open on screen (it keeps the screen awake). Background recording comes with the iPhone app.</p>
+    <p class="fine">A track’s line stays on the map until you delete the track or tap Hide. Tracks record while the app is open on screen (it keeps the screen awake). Background recording comes with the iPhone app.</p>
     <p class="fine" id="grpMoved" hidden><i class="ic ic-groups" aria-hidden="true"></i> Code groups have their own place now: <button type="button" class="linkbtn" data-grp>open Groups</button></p>
     <h2>Backup</h2>
     <p class="fine"><button type="button" class="linkbtn" data-set><i class="ic ic-settings" aria-hidden="true"></i> Settings</button> has Back up everything and Restore a backup. Saving maps for offline use is in Plan › Ready for the boat.</p>
