@@ -45,6 +45,7 @@
    "test_polite_fetch.py",
    "test_user_agent.py",
    "test_wcofs_cache.py",
+   "test_past_days.py",
    "test_accuracy_scoring.py",
    "test_data_timer.py",
     "test_gated_commit.py",
@@ -53,6 +54,7 @@
     "test_pace.py",
     "test_pages.py",
     "test_old_mark.py",
+    "test_warning_list.py",
     "test_warning_order.py",
     "test_storm_banner.py",
     "test_trip_options.py",
@@ -91,12 +93,14 @@
     "test_message_place.py",
     "test_live_review.py",
     "test_catch_place.py",
+    "test_past_catches.py",
     "test_v088.py",
     "test_short_panel.py",
     "test_layer_buttons.py",
     "test_top_label.py",
     "test_goto_hide.py",
     "test_copy_position.py"
+    "test_spot_names.py"
   ],
   "server": [
    "test_crew_server.mjs"
@@ -172,8 +176,10 @@
   "test_l3s_nasa.py": "none",
   "test_user_agent.py": "none",
   "test_wcofs_cache.py": "none",
+  "test_past_days.py": "none",
   "test_accuracy_scoring.py": "none",
   "test_exports.py": "none"
  },
  "timeouts": {"test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_top_label.py": 600, "test_goto_hide.py": 600, "test_copy_position.py": 600, "test_styles.py": 600}
+ "timeouts": {"test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_top_label.py": 600, "test_goto_hide.py": 600, "test_styles.py": 600, "test_past_days.py": 900}
 }

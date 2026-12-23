@@ -1,0 +1,61 @@
+# The past-day files behind the Log book's "Fill in past catches" (pipeline/past_days.py; plans/past-days.md). Once a day: the newest finished
+# date's temperature map, shore radar, buoys and shore stations, one small file a date, kept on their own branch, past-days. daily.yml
+# copies that branch into the site as data/past/. About 4 requests to NOAA's server a day; at most 12 a run while older dates fill in.
+# A red run (GitHub emails it) means one kind has had no new date for over a week, or a file is damaged: the run's log says which. The
+# radar's server drops a day after about 91, so a long stop loses days for good. No keys needed.
+name: Past-day files
+on:
+  workflow_dispatch:
+    inputs:
+      max_requests:
+        description: "Most requests to NOAA's server in this run (3 seconds apart)"
+        default: "12"
+  schedule:
+    - cron: "23 14 * * *"   # 14:23 UTC (6:23 AM Pacific, 7:23 in summer)
+
+permissions:
+  contents: write   # only to push the files to their own branch (past-days)
+
+concurrency:
+  group: past-days
+  cancel-in-progress: false
+
+jobs:
+  days:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"   # daily.yml's
+      - name: The files so far (the past-days branch)
+        run: |
+          git config --global user.name "github-actions[bot]"; git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rc=0; git ls-remote --exit-code -q origin refs/heads/past-days > /dev/null || rc=$?
+          if [ "$rc" = 0 ]; then
+            git fetch -q --depth=1 origin past-days && git worktree add -q -B past-days /tmp/past FETCH_HEAD
+          elif [ "$rc" != 2 ]; then echo "::error::GitHub didn't say whether the past-days branch is there, so nothing was done."; exit 1
+          else   # 2: no such branch yet. The first run makes it, with no history of its own
+            git worktree add -q --detach /tmp/past && cd /tmp/past && git checkout -q --orphan past-days && git rm -rfq . && mkdir -p past
+            printf '%s\n' "# Past-day files" "" "Written once a day by .github/workflows/past.yml (pipeline/past_days.py on main): one Pacific date a file, NOAA's and" \
+              "NASA's measurements for the whole area, published as the app's data/past/. Nothing about any user is in here." > README.md
+          fi
+      - name: Fetch what is new
+        id: fetch
+        working-directory: pipeline
+        env:
+          MAX: ${{ inputs.max_requests || '12' }}
+        run: |
+          pip install --quiet numpy==2.5.3 scipy==1.18.1 pandas==3.0.5   # daily.yml's pins
+          rc=0; python3 past_days.py /tmp/past/past --max-requests "$MAX" || rc=$?
+          if [ "$rc" = 3 ]; then echo "late=1" >> "$GITHUB_OUTPUT"; elif [ "$rc" != 0 ]; then exit "$rc"; fi
+      - name: Keep it (push to past-days)
+        if: always()
+        run: |
+          cd /tmp/past && find . -name '*.tmp' -delete && git add -A . && if git diff --cached --quiet; then echo "Nothing new to keep."; exit 0; fi
+          git commit -qm "Past-day files $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3; do git push -q origin HEAD:past-days && exit 0; sleep 10; done; exit 1
+      - name: Email Kyle when a kind of data has stopped or a file is damaged (a failed run)
+        if: steps.fetch.outputs.late == '1'
+        run: echo "::error::A kind of past-day data has stopped, or a file is damaged. The lines are under 'Fetch what is new'."; exit 1

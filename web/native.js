@@ -79,6 +79,7 @@
     if (!u || method !== 'GET') return net(input, init);
     const rel = u.replace(/^\.\//, '');
     if (/^data\/[\w.-]+$/.test(rel)) return dataFile(rel, init);
+    if (/^data\/past\/[\w./-]+$/.test(rel)) return net(SITE + rel, init);   // past days (the Log book's fill-in): from the live site, used once, not kept
     let host = ''; try { host = new URL(u, location.href).hostname; } catch (e) { /* not a URL */ }
     if (TILE_HOSTS.includes(host) && !/\/identify\b/.test(u)) return tile(input, init, u);
     return net(input, init);
