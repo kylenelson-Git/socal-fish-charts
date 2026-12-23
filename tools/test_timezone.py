@@ -28,6 +28,17 @@ async def grab(b, tz, fixed):
     out['plan'] = await pg.evaluate("document.querySelector('#planOut').innerText")
     out['lobster'] = await pg.evaluate("sfcT.num.lobsterRule()")
     await ctx.close(); return out
+async def labels(b, late):
+    """The map's temperature and fish count labels, in reading order. The counts arrive last here, or the reserve map does."""
+    pg = await b.new_page(viewport={'width': 390, 'height': 844})
+    async def slow(r):
+        await asyncio.sleep(2)
+        await r.continue_()
+    await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+    await pg.route(f'**/data/{late}*', slow)
+    await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(4000)
+    out = await pg.evaluate("[...document.querySelectorAll('.leaflet-tags-pane .leaflet-marker-icon')].map(x => x.innerText).filter(x => x.trim())")   # the bait icons have no words, and load in their own time
+    await pg.close(); return out
 async def main():
     fails = []
     async with async_playwright() as p:
@@ -41,6 +52,9 @@ async def main():
                 for k in a:
                     d = [l for l in difflib.unified_diff(a[k].split('\n'), c[k].split('\n'), lineterm='', n=0) if l[:1] in '+-' and l[:3] not in ('+++', '---')]
                     if d: fails.append(f'{tz} at {fixed.isoformat()} [{k}]: ' + ' / '.join(x[:120] for x in d[:4]))
+        # The labels must read in one order whatever loads last, or the comparison above fails on a busy machine (Dec 22)
+        counts, reserves = await asyncio.gather(*(labels(b, f) for f in ('landings.json', 'mpa.json')))
+        if not any('°' in x for x in counts) or not any('°' not in x for x in counts) or counts != reserves: fails.append(f'map labels change order with what loads last: {counts[:3]} / {reserves[:3]}')
         await b.close()
     print('ALL PASS' if not fails else 'FAIL ' + ' | '.join(fails)); sys.exit(1 if fails else 0)
 asyncio.run(main())
