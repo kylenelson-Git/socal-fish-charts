@@ -148,15 +148,16 @@ async def main():
             await pg.evaluate("document.querySelector('#readout .x').click(); document.querySelector('#modes [data-mode=wind]').click()"); await pg.wait_for_timeout(400); await pg.evaluate("sfcT.short.scrub(16)"); await tap(None); await pg.tap("#rdMore"); await pg.wait_for_timeout(300)
             r = await pg.evaluate("(() => { const s = document.querySelector('#rdWx .wxstrip'), e = s && s.querySelector('.sel'); if (!e) return null; const a = s.getBoundingClientRect(), b = e.getBoundingClientRect(); return [a.left, b.left, b.right, a.right]; })()"); check("wind_strip_opens_at_the_picked_hour", r and r[0] <= r[1] and r[2] <= r[3], r)
             await pg.evaluate("document.querySelector('#readout .x').click(); document.querySelector('#modes [data-mode=temps]').click()"); s = await tap(None); check("the_picked_hour_stays_in_wind", "Fri 11 AM" in s["when"], s["when"])
-            # the map doesn't follow the boat while a spot is open, a turned phone looks again, but a map they've moved stays
-            await look(pg, OPEN, off=(0, 330)); a = await pg.evaluate("sfcT.map.getCenter()"); await pg.evaluate("sfcT.short.boat(33.6, -118.3)"); await pg.wait_for_timeout(300); check("following_the_boat_waits", await pg.evaluate("sfcT.map.getCenter()") == a)
+            # a turned phone looks again, but a map they've moved stays
             await pg.set_viewport_size({"width": 844, "height": 390}); await pg.wait_for_timeout(900); s = await pg.evaluate(STATE); check("turned_on_its_side_still_in_sight", s["inSight"] and not hit(s["panel"], [s["spot"][0] - 9, s["spot"][1] - 9, s["spot"][0] + 9, s["spot"][1] + 9]), [s["spot"], s["panel"]])
             await pg.set_viewport_size({"width": 932, "height": 430}); await pg.wait_for_timeout(900); s = await look(pg, SHUT, 12); await pg.screenshot(path=f"{OUT}/large-side.png"); check("large_phone_on_its_side_reaches_every_button", s["inSight"] and all(x["b"][3] <= 430 and x["b"][1] >= 60 for x in s["btn"]), [s["panel"], s["btn"]])
             await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(600); await look(pg, OPEN); await pg.evaluate("sfcT.map.fire('dragstart'); sfcT.map.panBy([0, -400], { animate: false }); 0"); a = await pg.evaluate("sfcT.map.getCenter()"); await pg.set_viewport_size({"width": 390, "height": 840}); await pg.wait_for_timeout(500)
             check("a_map_they_moved_stays", abs((await pg.evaluate("sfcT.map.getCenter()"))["lat"] - a["lat"]) < .02)
             check("found_no_page_errors", not errs, errs); await ctx.close()
             # Baja's map arrives after the tap, days old: its number never comes without its age
-            ctx, pg, errs = await page(fix=FIX + 4 * 24 * H); s = await look(pg, (30.6, -116.6), 9); await pg.wait_for_timeout(2500); await pg.evaluate("sfcT.short.fresh()"); s = await pg.evaluate(STATE)
+            ctx, pg, errs = await page(fix=FIX + 4 * 24 * H); 
+            async def slow(r): await asyncio.sleep(2); await r.continue_()
+            await pg.route("**/data/baja.json*", slow); s = await look(pg, (28.6, -115.6), 8); check("baja_no_number_before_its_map", "°F" not in s["nums"] and "from" not in s["notes"].split("Water")[-1], [s["nums"], s["notes"]]); await pg.wait_for_timeout(3500); await pg.evaluate("sfcT.short.fresh()"); s = await pg.evaluate(STATE)
             check("late_baja_temperature_brings_its_old_note", "°F" in s["nums"] and "Water temperature is from" in s["notes"] and "days old" in s["notes"], [s["nums"], s["notes"]]); await ctx.close()
 
         async def looks(k):
@@ -176,7 +177,11 @@ async def main():
             ctx, pg, errs = await page(slide=True); s = await look(pg, OPEN, off=(0, 330)); check("map_slides_to_the_spot", s["inSight"], [s["spot"], s["panel"]])
             await look(pg, OPEN, zoom=9, off=(0, 0)); await more(pg); await pg.wait_for_timeout(900); s = await pg.evaluate(STATE); check("map_slides_clear_of_everything_too", s["inSight"], [s["spot"], s["panel"]])
             await look(pg, OPEN, off=(0, 0)); await pg.evaluate("const c = sfcT.map.getCenter(); sfcT.map.setView([c.lat - .35, c.lng], 10); sfcT.num.tap(c.lat - .62, c.lng)"); await pg.wait_for_timeout(1500); s = await pg.evaluate(STATE)
-            check("spot_opened_while_the_map_moves", s["inSight"], [s["spot"], s["panel"]]); await ctx.close()
+            check("spot_opened_while_the_map_moves", s["inSight"], [s["spot"], s["panel"]])
+            # the map doesn't follow the boat while a spot is open, and does again once it's closed
+            await look(pg, OPEN, off=(0, 330)); a = await pg.evaluate("sfcT.map.getCenter()"); await pg.evaluate("sfcT.short.boat(33.6, -118.3); 0"); await pg.wait_for_timeout(900); check("following_the_boat_waits", await pg.evaluate("sfcT.map.getCenter()") == a)
+            await pg.evaluate("document.querySelector('#readout .x').click(); sfcT.short.boat(33.6, -118.3); 0"); await pg.wait_for_timeout(900); check("and_starts_again_when_its_closed", await pg.evaluate("sfcT.map.getCenter()") != a)
+            await ctx.close()
 
         jobs = {"slide": slide, **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, "ways": ways, "found": found, "old": old, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "wide": wide}
         gate = asyncio.Semaphore(2)
