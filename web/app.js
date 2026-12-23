@@ -3174,8 +3174,16 @@ async function loadPlaces() { try { PLACES = await fetch('data/places.json').the
 // sits under it while the pin's own name is hidden, and gives way to that name from zoom 11.
 function canyonNames(z) {
   const pins = map.hasLayer(spotsL);
-  return (Array.isArray(PLACES.canyons) ? PLACES.canyons : []).filter(c => c && c.n && Number.isFinite(c.lat) && Number.isFinite(c.lon) && !(c.spot && pins && z >= 11))
+  return (Array.isArray(PLACES.canyons) ? PLACES.canyons : []).filter(c => c && typeof c.n === 'string' && c.n && Number.isFinite(c.lat) && Number.isFinite(c.lon) && !(c.spot && pins && z >= 11))
     .map(c => ({ n: c.n, ll: L.latLng(c.lat, c.lon), r: 1.6, k: 'canyon', note: c.note, pin: !!c.spot && pins }));
+}
+// a name's real width in this phone's own lettering (it differs by a quarter from phone to phone), so a canyon's name never runs into another
+let plcCtx = null; const plcW = new Map();
+function placeWidth(x) {
+  const k = `${x.k} ${x.r === 1} ${x.n}`; let w = plcW.get(k);
+  if (w == null) { plcCtx = plcCtx || document.createElement('canvas').getContext('2d'); plcCtx.font = `${x.k === 'town' ? '' : 'italic '}${x.k === 'canyon' ? 700 : x.k === 'pier' ? 600 : x.r === 1 ? 750 : 650} ${x.r === 1 ? 14 : x.k === 'pier' ? 12 : 12.5}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+    w = plcCtx.measureText(x.n).width + x.n.length * .14 + (x.k === 'pier' ? 14 : 0); plcW.set(k, w); }
+  return w;
 }
 function drawPlaces() {
   placesL.clearLayers(); if (!PLACES || S.places === false) return;
@@ -3185,13 +3193,14 @@ function drawPlaces() {
   if (D && D.buoys && map.hasLayer(buoysL)) for (const b of D.buoys) if (b.f24 != null) { const p = map.latLngToContainerPoint([b.lat, b.lon]); taken.push({ l: p.x - 21, r: p.x + 21, t: p.y - 10, b: p.y + 10 }); }
   const items = [...PLACES.towns.map(t => ({ n: t[0], ll: L.latLng(t[1], t[2]), r: t[3], k: 'town' })), ...PLACES.piers.map(p => ({ n: p[0], ll: L.latLng(p[1], p[2]), r: 1.5, k: 'pier' })), ...canyonNames(z)]   // piers after the big towns, before the small ones
     .filter(x => (x.k === 'canyon' ? z >= 9 : x.k === 'pier' ? z >= 11 : x.r === 1 ? z >= 8 : z >= 10) && vb.contains(x.ll)).sort((a, b) => a.r - b.r);
-  const pins = map.hasLayer(spotsL) ? visibleSpots().map(s => { const p = map.latLngToContainerPoint([s.lat, s.lon]); return { l: p.x - 4, r: p.x + 4, t: p.y - 8, b: p.y + 8 }; }) : [];
+  const pins = map.hasLayer(spotsL) ? visibleSpots().map(s => { const p = map.latLngToContainerPoint([s.lat, s.lon]); return { l: p.x + 2, r: p.x - 2, t: p.y - 8, b: p.y + 8 }; }) : [];   // (a pin's rim may touch the end of a name, never sit on it)
   for (const x of items) {
-    const pt = map.latLngToContainerPoint(x.ll), w = x.n.length * (x.r === 1 ? 7.6 : 6.8) + (x.k === 'pier' ? 14 : 0), h = x.note ? 30 : 17;
+    const pt = map.latLngToContainerPoint(x.ll), w = x.n.length * (x.r === 1 ? 7.6 : 6.8) + (x.k === 'pier' ? 14 : 0), h = x.note ? 30 : 17, mw = placeWidth(x), cyn = x.k === 'canyon';
     // a pier's name sits seaward (west) of it; a town's name goes on its spot, or just above or below it when that's taken
-    const tries = x.k === 'pier' ? [0] : x.pin ? [0, 5, -5, 35, -35].flatMap(dx => [[x.note ? 23 : 17, dx], [x.note ? -23 : -17, dx]]) : [0, -15, 15], free = (t, off) => { const [dy, dx = 0] = [t].flat(); const bx = x.k === 'pier' ? { l: pt.x - w, r: pt.x + 6, t: pt.y - h / 2, b: pt.y + h / 2 }
-      : { l: pt.x + dx - w / 2, r: pt.x + dx + w / 2, t: pt.y + dy - h / 2, b: pt.y + dy + h / 2 }; return [...taken, ...(off || [])].some(o => bx.l < o.r + 4 && bx.r > o.l - 4 && bx.t < o.b && bx.b > o.t) ? null : bx; };
-    let dy = null, dx = 0, bx = null; for (const off of x.k === 'canyon' ? [pins, null] : [null]) { for (const t of tries) { bx = free(t, off); if (bx) { [dy, dx = 0] = [t].flat(); break; } } if (bx) break; }   // a canyon's name keeps off the spots' pins where it can
+    const tries = x.k === 'pier' ? [0] : x.pin ? [0, 5, -5, 35, -35].flatMap(dx => [[x.note ? 23 : 17, dx], [x.note ? -23 : -17, dx]]) : x.k === 'canyon' ? [0, -15, 15, 30, [0, 25], [15, 25], [30, 25], [0, -25], [15, -25]] : [0, -15, 15], free = (t, off) => { const [dy, dx = 0] = [t].flat(); const bx = x.k === 'pier' ? { l: pt.x - w, r: pt.x + 6, t: pt.y - h / 2, b: pt.y + h / 2 }
+      : { l: pt.x + dx - w / 2, r: pt.x + dx + w / 2, t: pt.y + dy - h / 2, b: pt.y + dy + h / 2 }; const c = (bx.l + bx.r) / 2; [bx.L, bx.R] = x.k === 'pier' ? [bx.r - mw, bx.r] : [c - mw / 2, c + mw / 2]; bx.cyn = cyn;
+      return [...taken, ...(off || [])].some(o => { const real = cyn || o.cyn, [l, r] = real ? [bx.L, bx.R] : [bx.l, bx.r], [ol, or] = real && o.L != null ? [o.L, o.R] : [o.l, o.r]; return l < or + 4 && r > ol - 4 && bx.t < o.b && bx.b > o.t; }) ? null : bx; };
+    let dy = null, dx = 0, bx = null; for (const off of !cyn ? [null] : z < 10 ? [pins] : [pins, null]) { for (const t of tries) { bx = free(t, off); if (bx) { [dy, dx = 0] = [t].flat(); break; } } if (bx) break; }   // a canyon's name keeps off the spots' pins, or waits for zoom 10
     if (!bx) continue;
     taken.push(bx);
     placesL.addLayer(L.marker(x.ll, { pane: 'places', interactive: false, keyboard: false,

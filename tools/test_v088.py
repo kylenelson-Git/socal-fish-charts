@@ -6,7 +6,7 @@
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v088.py http://127.0.0.1:8796/
 """
-import asyncio, json, sys, pathlib
+import asyncio, json, re, sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
 from playwright.async_api import async_playwright
 
@@ -22,6 +22,8 @@ CANYONS = {"Hueneme Canyon", "Mugu Canyon", "Dume Canyon", "Santa Monica Canyon"
 PINNED = {"Carlsbad Canyon", "La Jolla Canyon", "Coronado Canyon", "Catalina Canyon", "San Clemente Canyon"}   # these have a pin in data/spots.json
 CLAB = """() => [...document.querySelectorAll('.plc.canyon span')].map(e => ({ n: e.firstChild.textContent, note: (e.querySelector('small') || {}).textContent || '' }))"""
 PINS = """() => [...document.querySelectorAll('.leaflet-tooltip.lbl')].map(e => e.innerText.split(' · ')[0])"""
+CROSS = """() => { const all = [...document.querySelectorAll('.plc span')].map(e => [!!e.closest('.canyon'), e.getBoundingClientRect()]);   // a canyon's name over any other name
+  return all.filter(([c, a]) => c && all.some(([, b]) => b !== a && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)).length; }"""
 UNDER = """() => { const pins = [...document.querySelectorAll('.leaflet-marks-pane path')].map(e => e.getBoundingClientRect()).filter(r => r.width);
   return [...document.querySelectorAll('.plc.canyon span')].filter(e => { const b = e.getBoundingClientRect(); return pins.some(r => { const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2; return x > b.left && x < b.right && y > b.top - 4 && y < b.bottom + 4; }); }).map(e => e.innerText); }"""
 WEBDATA = pathlib.Path(__file__).resolve().parent.parent / "web" / "data"
@@ -53,7 +55,8 @@ def canyon_data(check):
         if c.get("note", "") != want: bad.append((c["n"], c.get("note"), want))
     check("canyons_in_a_reserve_or_mexican_waters_carry_the_note_and_no_other_does", rows and not bad, bad)
 
-async def canyon_map(pg, check):
+async def canyon_map(pg, check, tag=''):
+    ok = check; check = lambda n, *a: ok(n + tag, *a)
     by = {c["n"]: c for c in data("places.json").get("canyons") or []}
     async def at(la, lo, z, ms=350): await pg.evaluate(VIEW % (la, lo, z)); await pg.wait_for_timeout(ms); return {x["n"]: x["note"] for x in await pg.evaluate(CLAB)}
     async def layer(k, on): await pg.evaluate("([k, on]) => { const c = document.querySelector(k); c.checked = on; c.dispatchEvent(new Event('change', { bubbles: true })); }", [k, on]); await pg.wait_for_timeout(400)
@@ -64,7 +67,7 @@ async def canyon_map(pg, check):
         got = await at(c["lat"], c["lon"], 10)
         if n not in got: miss.append(n)
         else: notes[n] = got[n]
-        if (await pg.evaluate(LAB))["over"]: over.append(n)
+        if (await pg.evaluate(CROSS)) or not tag and (await pg.evaluate(LAB))["over"]: over.append(n)
     check("canyons_every_name_shows_at_zoom_10", by and not miss, miss)
     check("canyons_never_overlap_another_name", by and not over, over)
     check("canyons_notes_are_on_the_map", {n: v for n, v in notes.items() if v} == {"Dume Canyon": "no-take reserve", "Coronado Canyon": "Mexican waters"}, notes)
@@ -96,7 +99,7 @@ async def canyon_map(pg, check):
     check("canyons_named_in_the_wind_view_too", "La Jolla Canyon" in w, w)
 
 async def canyon_broken(b, check):   # an older saved places.json has no canyons; a damaged one must not take the towns with it
-    for tag, val in (("none", None), ("damaged", [None, 7, {"n": "No place"}, {"n": "Half Canyon", "lat": "x", "lon": -117.6}, {"n": "Good Canyon", "lat": 33.0, "lon": -117.6}])):
+    for tag, val in (("none", None), ("damaged", [None, 7, {"n": "No place"}, {"n": 7, "lat": 33.0, "lon": -117.9}, {"n": {}, "lat": 32.9, "lon": -117.9}, {"n": "Half Canyon", "lat": "x", "lon": -117.6}, {"n": "Good Canyon", "lat": 33.0, "lon": -117.6}])):
         ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, timezone_id="America/Los_Angeles"); await fresh_data(ctx)
         await ctx.add_init_script(f"localStorage.setItem('sfc.state', {json.dumps(json.dumps(STATE))}); localStorage.setItem('sfc.toneV', '1'); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9'));")
         d = data("places.json"); d.pop("canyons", None)
@@ -105,8 +108,19 @@ async def canyon_broken(b, check):   # an older saved places.json has no canyons
         pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.evaluate(VIEW % (33.1, -117.5, 9)); await pg.wait_for_timeout(1500)
         names, can = (await pg.evaluate(LAB))["names"], [x["n"] for x in await pg.evaluate(CLAB)]
-        check(f"canyons_{tag}_the_towns_still_show", "Oceanside" in names and can == ([] if val is None else ["Good Canyon"]) and not errs, (names, can, errs[:2]))
+        check(f"canyons_{tag}_the_towns_still_show", "Encinitas" in names and can == ([] if val is None else ["Good Canyon"]) and not errs, (names, can, errs[:2]))
         await ctx.close()
+
+async def canyon_wide_font(b, check):   # phones and test machines draw these names in different lettering: the same checks in a wide one (review, Dec 22)
+    ctx = await b.new_context(service_workers="block", viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles"); await fresh_data(ctx)
+    await ctx.add_init_script(f"localStorage.setItem('sfc.state', {json.dumps(json.dumps(STATE))}); localStorage.setItem('sfc.toneV', '1'); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9'));")
+    async def wide(route):
+        r = await route.fetch(); t, k = re.subn(r"system-ui, ?-apple-system", 'DejaVu Sans,system-ui,-apple-system', await r.text()); swaps.append(k)
+        await route.fulfill(response=r, body=t)
+    swaps = []; await ctx.route(re.compile(r"/app\.(js|css)(\?|$)"), wide)
+    pg = await ctx.new_page(); await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000); await pg.wait_for_timeout(1000)
+    check("canyons_wide_lettering_is_on", len(swaps) == 2 and all(swaps), swaps)
+    await canyon_map(pg, check, "_in_wide_lettering"); await ctx.close()
 
 async def run():
     out, fails = {}, []
@@ -142,6 +156,7 @@ async def run():
         check("turns_on", await pg.evaluate("document.querySelectorAll('.plc').length") > 3)
         check("no_errors", not errs, errs[:3])
         await canyon_broken(b, check)
+        await canyon_wide_font(b, check)
         await b.close()
     print(json.dumps(out, indent=1, ensure_ascii=False))
     print("\nALL PASSED" if not fails else f"\nFAILED: {fails}")

@@ -50,6 +50,8 @@ CANYONS = [("Hueneme Canyon", 34.10, -119.23, ""),                  # NOAA
            ("San Pedro Sea Valley", 33.65, -118.275, ""),           # NOAA, as "San Pedro Valley"; the USGS name
            ("San Gabriel Canyon", 33.565, -118.085, ""),            # USGS (Normark and others, 2009): heads on the outer shelf about 15 km east-southeast of San Pedro Sea Valley's head
            ("Newport Canyon", 33.5833, -117.9167, "")]              # BGN
+SOURCE = ("Towns: NOAA nautical charts (ENC Direct); Mexico and pier names: SCB · SoCal Bight; canyons: NOAA charts, U.S. Board on Geographic Names, USGS "
+          "(Normark and others, 2009), and Box Canyon by the app's owner")
 PINNED = {"carlsbadcyn": "", "lajollacyn": "", "coronadocyn": "Mexican waters", "catcyn": "", "sanclemcyn": ""}   # these have a pin: its place and name (web/data/spots.json)
 
 
@@ -83,7 +85,7 @@ def m(a, b):   # meters between (lat, lon) points
 
 def main():
     if "--canyons" in sys.argv:
-        d = json.load(open(OUT, encoding="utf-8")); d["canyons"] = canyons(); save(d); print(f"{OUT}: {len(d['canyons'])} canyons"); return
+        d = json.load(open(OUT, encoding="utf-8")); d.update(source=SOURCE, canyons=canyons()); save(d); print(f"{OUT}: {len(d['canyons'])} canyons"); return
     towns = {}
     for layer in ("enc_approach/MapServer/147", "enc_approach/MapServer/23", "enc_coastal/MapServer/109", "enc_coastal/MapServer/20"):
         for f in query(layer, "OBJNAM IS NOT NULL", "OBJNAM"):
@@ -118,7 +120,7 @@ def main():
         else:
             moved[n] = None; piers.append([n, la, lo, 0])   # 0: not checked against a charted pier
     print("piers moved onto the charted pier (m):", moved)
-    save({"v": 1, "built": dt.date.today().isoformat(), "source": "Towns: NOAA nautical charts (ENC Direct); Mexico and pier names: SCB · SoCal Bight",
+    save({"v": 1, "built": dt.date.today().isoformat(), "source": SOURCE,
           "towns": rows, "piers": piers, "canyons": canyons()})
     print(f"{OUT}: {len(rows)} towns, {len(piers)} piers")
 
