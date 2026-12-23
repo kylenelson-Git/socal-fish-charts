@@ -170,11 +170,13 @@
 <section id="credCard" role="dialog" aria-label="Map credits" hidden></section>
 
 <section id="navbar" hidden aria-live="polite" aria-label="Navigation">
-  <div class="navtop"><span class="navarrow"><i class="ic ic-go" aria-hidden="true"></i></span><strong id="navName"></strong><button type="button" id="navDashBtn" aria-expanded="false" aria-controls="navDash">Dash ▾</button><button type="button" id="navEnd">End</button></div>
+  <div class="navtop"><span class="navarrow"><i class="ic ic-go" aria-hidden="true"></i></span><strong id="navName"></strong><button type="button" id="navFull" aria-label="Full map: hide Go To, keep the course line"><span><i aria-hidden="true">▴</i> Full map</span></button><button type="button" id="navDashBtn" aria-expanded="false" aria-controls="navDash">Dash ▾</button><button type="button" id="navEnd">End</button></div>
   <div class="navnums" id="navNums"></div>
   <div class="navsub" id="navSub"></div>
   <div class="navdash" id="navDash" hidden></div>
 </section>
+<!-- Go To, hidden for a full map: the way back, with the distance left or what's wrong with the GPS -->
+<button type="button" id="navBack" hidden><i class="ic ic-go" aria-hidden="true"></i><b></b></button>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
 <article id="readout" hidden aria-live="polite"></article>

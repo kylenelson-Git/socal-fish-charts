@@ -1,0 +1,152 @@
+"""Hide Go To and keep the course (spec: "Hide Go To and keep the course"; Kyle, Dec 23, 2026).
+One tap on Full map takes the whole Go To panel away. The course line, the target and the boat stay, the map works as it does without Go To, and one
+small button brings the panel back. That button also says when the GPS stops and when the boat arrives.
+    python3 tools/run_gate.py --only test_goto_hide.py"""
+import asyncio, datetime, json, os, sys
+from playwright.async_api import async_playwright
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+OUT = os.environ.get('GOTO_SHOTS', '/tmp/goto-shots'); os.makedirs(OUT, exist_ok=True)
+FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
+SIZES = {"320": (320, 568), "360": (360, 740), "375": (375, 667), "390": (390, 844), "430": (430, 932), "side": (844, 390), "side_small": (568, 320), "wide": (1280, 800)}
+LOOKS = {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
+A, T = (33.4445, -117.6990), {"lat": 33.4115, "lon": -117.692, "name": "Reef 1"}   # off Dana Point, about 2 nm apart
+GALE = {"properties": {"id": "urn:test:gale", "event": "Gale Warning", "headline": "test", "description": "* WHAT...West winds 35 to 40 kt.", "geocode": {"UGC": ["PZZ740", "PZZ745"]},
+        "onset": (FIX - datetime.timedelta(hours=1)).isoformat(), "ends": (FIX + datetime.timedelta(hours=15.75)).isoformat()}}
+# a GPS the test drives: __fix(lat, lon, m/s, course) is a position, __gpsErr(1) is "blocked", __gpsErr(3) is "no position in time"
+GPS = """(() => { let ok = null, bad = null, last = null; const g = { watchPosition(a, b) { ok = a; bad = b; if (last) setTimeout(() => ok && ok(last), 0); return 7; }, clearWatch() { ok = bad = null; }, getCurrentPosition(a, b) { last ? a(last) : b({ code: 2 }); } };
+  Object.defineProperty(Navigator.prototype, 'geolocation', { get: () => g });
+  window.__fix = (lat, lon, speed = 5, heading = 170) => { last = { coords: { latitude: lat, longitude: lon, accuracy: 6, speed, heading }, timestamp: Date.now() }; if (ok) ok(last); return !!ok; };
+  window.__gpsErr = code => { if (bad) bad({ code }); return !!bad; }; window.__watching = () => !!ok;
+  window.__buzz = 0; Object.defineProperty(Navigator.prototype, 'vibrate', { value: () => { window.__buzz++; return true; } }); })();"""
+STATE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden', $ = s => document.querySelector(s), box = s => { const e = $(s); if (!vis(e)) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
+  const txt = s => vis($(s)) ? $(s).innerText.replace(/\\s+/g, ' ').trim() : '', back = $('#navBack'), css = back && vis(back) ? getComputedStyle(back) : null;
+  const reach = s => { const e = $(s); if (!vis(e)) return 0; const b = e.getBoundingClientRect(); let n = 0; for (let i = 0; i < 100; i++) { const h = document.elementFromPoint(b.left + b.width * (i % 10 + .5) / 10, b.top + b.height * (Math.floor(i / 10) + .5) / 10); if (h && e.contains(h)) n++; } return n; };
+  const rgb = s => s.match(/[\\d.]+/g).map(Number), lum = c => { const [r, g, b] = c.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }, ratio = (a, b) => { a = lum(rgb(a)); b = lum(rgb(b)); return +((Math.max(a, b) + .05) / (Math.min(a, b) + .05)).toFixed(2); };
+  const layers = []; sfcT.map.eachLayer(l => layers.push(l)); const line = layers.find(l => l.options && l.options.dashArray === '9 7' && l.getLatLngs), ring = layers.find(l => l.options && l.options.radius === 12 && l.options.color === '#ff00c8'), boat = $('.boat');
+  const cut = [...document.querySelectorAll('#navBack, #navBack *, #navFull, #navFull *, #navName')].filter(vis).filter(e => e.id !== 'navName' && (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline')).map(e => (e.id || e.tagName) + ':' + e.innerText);
+  return { W: innerWidth, H: innerHeight, cut, over: document.documentElement.scrollWidth > innerWidth, nav: box('#navbar'), full: box('#navFull'), fullText: txt('#navFull'), fullReach: reach('#navFull'), back: box('#navBack'), backText: txt('#navBack'), backReach: reach('#navBack'), backName: back ? back.getAttribute('aria-label') : null,
+    alarm: back ? back.classList.contains('bad') : null, ink: css ? ratio(css.color, css.backgroundColor) : null, bg: css ? css.backgroundColor : null, tabInk: vis($('#navFull span')) ? ratio(getComputedStyle($('#navFull span')).color, getComputedStyle($('#navFull span')).backgroundColor) : null,
+    dash: vis($('#navDash')), nums: vis($('#navNums')), dashBtn: txt('#navDashBtn'), name: txt('#navName'), cls: document.body.className,
+    home: box('#brandHome'), stamp: box('#stamp'), views: box('#views'), tools: [...document.querySelectorAll('#tools button')].filter(vis).map(e => { const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; }),
+    water: box('#waterBtns'), low: box('#low'), wx: box('#wxBar'), opt: box('#optPanel'), read: box('#readout'), route: box('#routebar'), rec: box('#recPill'), zoom: box('.leaflet-control-zoom'), shelf: box('#wbShelf'), hud: box('#hud'), toast: box('#toast'), toastText: txt('#toast'),
+    line: line ? line.getLatLngs().map(p => [+p.lat.toFixed(4), +p.lng.toFixed(4)]) : null, ring: ring ? [ring.getLatLng().lat, ring.getLatLng().lng] : null, boat: !!boat, saved: JSON.parse(localStorage.getItem('sfc.navTo') || 'null'), focus: document.activeElement ? document.activeElement.id : '' }; })()"""
+fails, passes = [], 0
+def check(name, ok, info=None):
+    global passes
+    if ok: passes += 1; print(f"PASS {name}", flush=True)
+    else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
+def hit(a, b): return bool(a and b and a[0] < b[2] - 1 and b[0] < a[2] - 1 and a[1] < b[3] - 1 and b[1] < a[3] - 1)
+def tall(b, n=44): return bool(b) and b[3] - b[1] >= n and b[2] - b[0] >= n
+def clash(s, me):   # what the tab or the button touches, or that it leaves the screen
+    others = {k: s[k] for k in ("home", "stamp", "views", "water", "low", "wx", "opt", "read", "route", "rec", "zoom", "shelf", "hud") if s[k]}; others.update({f"tool{i}": b for i, b in enumerate(s["tools"])}); b = s[me]
+    return [k for k, o in others.items() if hit(b, o)] + (["off the screen"] if b[0] < 0 or b[2] > s["W"] or b[1] < 0 or b[3] > s["H"] else []) + s["cut"] + (["page scrolls sideways"] if s["over"] else [])
+
+async def until(pg, js, timeout=9000):   # the app's own security policy refuses Playwright's text-built waits, so ask again and again instead
+    for _ in range(timeout // 100):
+        if await pg.evaluate(f"() => !!({js})"): return
+        await pg.wait_for_timeout(100)
+    raise TimeoutError(js[:120])
+
+async def main():
+    only = os.environ.get('ONLY', '')
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        async def ready(pg):
+            await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await until(pg, "sfcT.layers.ready()", timeout=20000); await pg.wait_for_timeout(500)
+        async def page(vp=(390, 844), state=None, alerts=(), go=True, nav=None):
+            touch = vp[0] < 1000
+            ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=touch, has_touch=touch, reduced_motion='reduce', timezone_id='America/Los_Angeles', service_workers='block')
+            await ctx.add_init_script(GPS + "if (!localStorage.getItem('sfc.test')) { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); "
+                + f"localStorage.setItem('sfc.state', {json.dumps(json.dumps({'port': 2, 'mode': 'temps', 'speed': 20, 'navDash': False, **(state or {})}))}); " + (f"localStorage.setItem('sfc.navTo', {json.dumps(json.dumps(nav))}); " if nav else "") + "}")
+            pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); await pg.clock.install(time=FIX)
+            await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({"features": list(alerts)})))
+            await pg.goto(BASE); await ready(pg)
+            if go: await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(500)
+            return ctx, pg, errs
+        async def st(pg, ms=350): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
+        async def press(pg, sel, ms=350): await pg.click(sel, timeout=5000); return await st(pg, ms)
+        async def shot(pg, name): await pg.screenshot(path=f"{OUT}/{name}.png")
+        async def fix(pg, lat, lon, speed=5, heading=170, ms=250): await pg.evaluate("a => window.__fix(...a)", [lat, lon, speed, heading]); return await st(pg, ms)
+        async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); await ctx.close()
+        async def quiet(pg): await pg.evaluate("document.querySelector('#toast').hidden = true")
+        async def tap(pg, lat, lon, ms=700): await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", [lat, lon]); return await st(pg, ms)
+        async def steer(pg, lat=T["lat"], lon=T["lon"]):   # the way a person starts it: tap the map, then Go to
+            await pg.evaluate("a => window.__fix(...a)", [*A, 5, 170]); await tap(pg, lat, lon); await pg.click('#goIt'); await pg.wait_for_timeout(300); await quiet(pg); return await fix(pg, *A)
+
+        async def basics():
+            ctx, pg, errs = await page(); s0 = await st(pg); s = await steer(pg); await shot(pg, "390-showing")
+            check("the_panel_starts_showing", s["nav"] and not s["back"] and s["nums"], [s["nav"], s["back"]]); check("full_map_tab_on_the_panel", "Full map" in s["fullText"] and tall(s["full"]) and s["fullReach"] >= 90 and s["full"][3] > s["nav"][3], [s["fullText"], s["full"], s["fullReach"], s["nav"]])
+            h = await press(pg, "#navFull", 500); await shot(pg, "390-hidden")
+            check("one_tap_hides_it_all", not h["nav"] and not h["full"] and not h["dash"] and not h["nums"], [h["nav"], h["full"]]); check("the_course_stays", h["line"] and len(h["line"]) == 2 and h["line"][1] == [T["lat"], T["lon"]] and h["ring"] and h["boat"], [h["line"], h["ring"], h["boat"]])
+            check("the_map_is_as_without_go_to", all(h[k] == s0[k] for k in ("views", "water", "tools", "low", "home", "stamp")) and "navigating" not in h["cls"] and "navdash" not in h["cls"], {k: [s0[k], h[k]] for k in ("views", "water", "tools", "low")} | {"cls": h["cls"]})
+            check("one_button_to_bring_it_back", tall(h["back"]) and h["backReach"] >= 95 and h["back"][2] - h["back"][0] <= 64 and h["back"][3] - h["back"][1] <= 60 and h["back"][0] > h["W"] / 2 and h["back"][1] < 130, [h["back"], h["backReach"]]); check("it_says_the_distance", h["backText"] == "2.0 nm" and not h["alarm"], h["backText"])
+            check("it_says_so_aloud", all(w in h["backName"] for w in ("Go To", "Reef", "2.0 nautical miles")) or all(w in h["backName"] for w in ("Go To", "33°", "2.0 nautical miles")), h["backName"])
+            m = await fix(pg, 33.4300, -117.6960); check("course_and_distance_keep_moving", m["line"][0] == [33.43, -117.696] and m["backText"] == "1.1 nm" and not m["nav"], [m["line"], m["backText"]])
+            r = await press(pg, "#navBack"); check("a_tap_brings_the_panel_back", r["nav"] and not r["back"] and r["nums"] and r["full"] and "navigating" in r["cls"] and not r["views"], [r["nav"], r["back"], r["cls"]]); check("with_todays_numbers", "1.1" in await pg.inner_text("#navNums"), await pg.inner_text("#navNums"))
+            e = await press(pg, "#navEnd"); check("end_clears_it_all", not e["nav"] and not e["back"] and not e["line"] and not e["ring"] and e["saved"] is None and not await pg.evaluate("window.__watching()"), [e["nav"], e["back"], e["line"], e["saved"]]); await close(ctx, "basics", errs)
+
+        async def dash():   # the big form hides the same way, and comes back big
+            ctx, pg, errs = await page(state={"navDash": True}); s = await steer(pg); await shot(pg, "390-dash"); check("big_dash_has_the_tab", s["dash"] and tall(s["full"]) and s["fullReach"] >= 90 and s["dashBtn"] == "Less ▴", [s["dash"], s["full"], s["dashBtn"]])
+            h = await press(pg, "#navFull"); check("big_dash_hides_whole", not h["nav"] and not h["dash"] and h["back"] and h["water"] and len(h["tools"]) >= 4 and "navdash" not in h["cls"], [h["nav"], h["water"], h["tools"], h["cls"]])
+            h = await fix(pg, 33.44, -117.698); await pg.evaluate("sfcT.layers.apply()"); h = await st(pg); check("a_new_position_doesnt_bring_it_back", not h["nav"] and not h["dash"] and h["back"] and h["water"] and "navdash" not in h["cls"], [h["nav"], h["water"], h["cls"]])
+            r = await press(pg, "#navBack"); check("it_comes_back_big", r["nav"] and r["dash"] and not r["nums"] and not r["water"], [r["nav"], r["dash"], r["water"]]); r = await press(pg, "#navDashBtn"); check("less_folds_to_the_small_bar", r["nav"] and not r["dash"] and r["nums"] and r["dashBtn"] == "Dash ▾" and r["full"], [r["dash"], r["dashBtn"]])
+            h = await press(pg, "#navFull"); await pg.evaluate("(() => { const c = document.querySelector('#setDash'); c.checked = true; c.dispatchEvent(new Event('change')); })()"); h = await st(pg); check("the_setting_doesnt_bring_it_back", not h["nav"] and h["back"] and "navdash" not in h["cls"], [h["nav"], h["cls"]])
+            await pg.evaluate("(() => { const c = document.querySelector('#setKn'); c.value = 15; c.dispatchEvent(new Event('change')); })()"); h = await st(pg); check("nor_does_a_new_cruising_speed", not h["nav"] and h["back"], h["nav"]); await close(ctx, "dash", errs)
+
+        async def works():   # the map does everything it does without Go To
+            ctx, pg, errs = await page(); await steer(pg); await press(pg, "#navFull")
+            s = await tap(pg, 33.38, -117.72); await shot(pg, "390-hidden-spot"); check("a_spot_opens", s["read"] and s["back"] and not clash(s, "back"), [s["read"], s["back"] and clash(s, "back")]); await pg.evaluate("document.querySelector('#readout .rd-x, #readout .x, #readout [aria-label=Close]').click()"); await st(pg)
+            for m in ("wind", "chart", "sat", "gray"):
+                await pg.evaluate("m => document.querySelector(`#modes [data-mode=${m}]`).click()", m); s = await st(pg, 600); check(f"{m}_view_works", s["back"] and not clash(s, "back") and (m != "wind" or s["wx"]), [s["wx"], s["back"] and clash(s, "back")])
+            s = await press(pg, "#btnLayers", 500); check("layers_open", s["opt"] and not s["nav"], s["opt"]); await tap(pg, 33.38, -117.72)
+            await pg.evaluate("document.querySelector('#btnTrack').click()"); await quiet(pg); s = await st(pg, 900); check("recording_works", s["rec"] and not clash(s, "back"), [s["rec"], clash(s, "back")]); await close(ctx, "works", errs)
+
+        async def gps():   # an old boat position never passes for a new one
+            ctx, pg, errs = await page(); await steer(pg); h = await press(pg, "#navFull"); check("good_gps_no_alarm", not h["alarm"] and h["backText"] == "2.0 nm", h["backText"])
+            await pg.clock.fast_forward(50000); h = await st(pg); check("50_seconds_is_still_good", not h["alarm"], h["backText"]); await pg.clock.fast_forward(25000); h = await st(pg); check("over_a_minute_says_its_age", h["alarm"] and h["backText"] == "GPS 1 min old" and "1 minute" in h["backName"], [h["alarm"], h["backText"], h["backName"]])
+            await pg.clock.fast_forward(11 * 60000); h = await st(pg); await shot(pg, "390-old-gps"); check("the_age_grows_and_fits", h["alarm"] and h["backText"] == "GPS 12 min old" and not clash(h, "back"), [h["backText"], clash(h, "back")]); await pg.clock.fast_forward(100 * 60000); h = await st(pg); check("past_an_hour", h["backText"] == "GPS 1+ hr old" and not clash(h, "back"), h["backText"])
+            h = await fix(pg, 33.43, -117.696); check("a_new_position_clears_it", not h["alarm"] and h["backText"] == "1.1 nm", h["backText"])
+            await pg.evaluate("window.__gpsErr(3)"); h = await st(pg); await shot(pg, "390-no-gps"); check("no_position_says_no_gps", h["alarm"] and h["backText"] == "No GPS" and not clash(h, "back") and not h["nav"], [h["alarm"], h["backText"]]); await pg.clock.fast_forward(15000); h = await st(pg); check("and_keeps_saying_so", h["alarm"] and h["backText"] == "No GPS", h["backText"])
+            h = await fix(pg, 33.43, -117.696); check("cleared_again", not h["alarm"], h["backText"]); await pg.evaluate("window.__gpsErr(1)"); h = await st(pg); check("blocked_location_says_so", h["alarm"] and h["backText"] == "Loc. off" and "ocation is off" in h["backName"], [h["backText"], h["backName"]])
+            r = await press(pg, "#navBack"); check("and_the_panel_has_the_help", r["nav"] and "Location is off" in await pg.inner_text("#navSub"), await pg.inner_text("#navSub")); await close(ctx, "gps", errs)
+
+        async def arrive():
+            ctx, pg, errs = await page(); await steer(pg); await press(pg, "#navFull"); h = await fix(pg, 33.4116, -117.6921); await shot(pg, "390-arrived"); check("arrival_shows_while_hidden", "You’re at" in h["toastText"] and h["backText"] == "Here" and await pg.evaluate("window.__buzz") == 1 and not h["nav"], [h["toastText"], h["backText"], await pg.evaluate("window.__buzz")]); check("the_note_leaves_the_button", not hit(h["toast"], h["back"]), [h["toast"], h["back"]]); await close(ctx, "arrive", errs)
+
+        async def lasts():   # for this trip: closing the app keeps it hidden, and a new Go to shows the panel
+            ctx, pg, errs = await page(); await steer(pg); await press(pg, "#navFull"); await pg.reload(); await ready(pg); await pg.wait_for_timeout(1500); s = await st(pg); check("before_a_position_it_says_so", not s["nav"] and s["back"] and s["alarm"] and s["backText"] == "No GPS", [s["nav"], s["back"], s["backText"]]); s = await fix(pg, 33.43, -117.696); check("still_hidden_after_reopening", not s["nav"] and s["back"] and s["line"] and s["backText"] == "1.1 nm" and s["views"], [s["nav"], s["back"], s["line"]])
+            await quiet(pg); await tap(pg, 33.38, -117.72); await pg.click('#goIt'); s = await st(pg, 700); check("a_new_go_to_shows_the_panel", s["nav"] and not s["back"] and not s["saved"].get("hid"), [s["nav"], s["saved"]]); await press(pg, "#navFull"); await press(pg, "#navBack"); await press(pg, "#navEnd"); s = await tap(pg, 33.40, -117.71); await pg.click('#goIt'); s = await st(pg, 700); check("after_end_it_starts_showing", s["nav"] and not s["back"], s["nav"]); await close(ctx, "lasts", errs)
+            ctx, pg, errs = await page(nav=T, go=False); await pg.wait_for_timeout(1200); s = await fix(pg, *A); check("a_trip_saved_by_an_older_version_shows", s["nav"] and not s["back"] and s["name"] == "Reef 1", [s["nav"], s["name"]]); await press(pg, "#navFull"); s = await press(pg, "#brandHome", 700); seen = await pg.evaluate("(() => { const e = document.querySelector('#navBack'), b = e.getBoundingClientRect(), h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!h && e.contains(h); })()"); check("home_covers_the_button", not seen, seen)
+            await pg.evaluate("sfcHome.show ? sfcHome.show('settings') : 0"); await st(pg, 700); inert = await pg.evaluate("document.querySelector('#navBack').inert || !!document.querySelector('#navBack').closest('[inert]') || document.querySelector('#navBack').getAttribute('aria-hidden') === 'true'"); check("a_page_puts_it_out_of_reach", inert, inert); await close(ctx, "saved_trip", errs)
+
+        async def keys():
+            ctx, pg, errs = await page((1280, 800)); await steer(pg); await pg.focus("#navFull"); await pg.keyboard.press("Enter"); s = await st(pg); check("the_keyboard_moves_to_the_button", not s["nav"] and s["focus"] == "navBack", [s["nav"], s["focus"]]); await pg.keyboard.press("Enter"); s = await st(pg); check("and_back_to_the_tab", s["nav"] and s["focus"] == "navFull", [s["nav"], s["focus"]]); await close(ctx, "keys", errs)
+
+        async def sizes(k):   # nothing overlaps, also with a warning in the label, a recording, the tools and a spot
+            ctx, pg, errs = await page(SIZES[k], alerts=[GALE]); s = await steer(pg); await shot(pg, f"{k}-showing"); check(f"{k}_tab_fits", tall(s["full"]) and s["fullReach"] >= 90 and not clash(s, "full"), [s["full"], s["fullReach"], clash(s, "full")])
+            await pg.evaluate("document.querySelector('#btnTrack').click()"); await quiet(pg); s = await st(pg, 900); await shot(pg, f"{k}-showing-recording"); check(f"{k}_tab_fits_with_a_recording", s["rec"] and s["fullReach"] >= 90 and not hit(s["full"], s["rec"]) and not hit(s["full"], s["stamp"]), [s["full"], s["rec"], s["fullReach"]])
+            await press(pg, "#navDashBtn"); s = await st(pg); await shot(pg, f"{k}-dash"); check(f"{k}_tab_fits_the_big_dash", s["dash"] and s["fullReach"] >= 90 and s["full"][3] <= s["H"] and not hit(s["full"], s["rec"]), [s["full"], s["fullReach"], s["H"], s["rec"]])
+            h = await press(pg, "#navFull", 600); await shot(pg, f"{k}-hidden"); check(f"{k}_button_fits", tall(h["back"]) and h["backReach"] >= 95 and not clash(h, "back"), [h["back"], h["backReach"], clash(h, "back")])
+            await pg.evaluate("window.__fix(33.9, -119.9, 5, 170)"); h = await st(pg); check(f"{k}_a_long_way_fits", h["backText"].endswith("nm") and not clash(h, "back"), [h["backText"], clash(h, "back")]); await fix(pg, *A)
+            await pg.evaluate("document.querySelector('#modes [data-mode=wind]').click()"); h = await st(pg, 600); check(f"{k}_button_fits_in_wind", not clash(h, "back"), clash(h, "back")); await pg.evaluate("document.querySelector('#modes [data-mode=gray]').click()")
+            await pg.evaluate("document.querySelector('#btnRuler').click()"); await quiet(pg); h = await st(pg, 600); await shot(pg, f"{k}-hidden-route"); check(f"{k}_button_fits_with_a_route", h["route"] and not clash(h, "back"), clash(h, "back")); await pg.evaluate("document.querySelector('#rbClose').click()"); await st(pg)
+            await press(pg, "#btnLayers", 500); h = await st(pg); await shot(pg, f"{k}-hidden-layers"); check(f"{k}_layers_and_button_apart", h["opt"] and (not h["back"] or not clash(h, "back")), [h["opt"], h["back"] and clash(h, "back")]); await tap(pg, 33.38, -117.72, 300)
+            h = await tap(pg, 33.38, -117.72); await shot(pg, f"{k}-hidden-spot"); check(f"{k}_spot_and_button_apart", h["read"] and (not h["back"] or not clash(h, "back")), [h["read"], h["back"] and clash(h, "back")])
+            check(f"{k}_recording_is_whole_beside_it", h["rec"] and await pg.evaluate("(() => { const b = document.querySelector('#recPill b').getBoundingClientRect(), p = document.querySelector('#recPill'), r = document.createRange(); r.setStart(p, 0); r.setEndBefore(p.querySelector('b')); return r.getBoundingClientRect().right <= b.left + 1; })()"), [h["rec"]])
+            await pg.evaluate("sfcT.say('A note about the map that takes up two lines on a small phone, as some do.', 4000)"); h = await st(pg, 250); check(f"{k}_a_note_leaves_the_button", not hit(h["toast"], h["back"]), [h["toast"], h["back"]]); await close(ctx, f"size_{k}", errs)
+
+        async def look(k):
+            ctx, pg, errs = await page(state=LOOKS[k]); s = await steer(pg); await shot(pg, f"look-{k}-showing"); check(f"{k}_tab_reads", (s["tabInk"] or 0) >= 4.5, s["tabInk"]); h = await press(pg, "#navFull"); await shot(pg, f"look-{k}-hidden"); check(f"{k}_button_reads", (h["ink"] or 0) >= 4.5, h["ink"]); a = h["bg"]; await pg.evaluate("window.__gpsErr(3)"); h = await st(pg); await shot(pg, f"look-{k}-no-gps"); check(f"{k}_alarm_reads_and_differs", (h["ink"] or 0) >= 4.5 and h["bg"] != a, [h["ink"], h["bg"]])
+            red = await pg.evaluate("getComputedStyle(document.querySelector('#navBack')).filter"); check(f"{k}_button_red_only_in_night_vision", ("sdnv" in red) == (k == "nv"), red); await close(ctx, f"look_{k}", errs)
+
+        jobs = [("basics", basics), ("dash", dash), ("works", works), ("gps", gps), ("arrive", arrive), ("lasts", lasts), ("keys", keys)] + [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
+        sem = asyncio.Semaphore(3)
+        async def run(name, f):
+            if only and name not in only.split(','): return
+            async with sem:
+                try: await f()
+                except Exception as e: check(f"{name}_ran", False, str(e)[:500])
+        await asyncio.gather(*[run(n, f) for n, f in jobs]); await b.close()
+    print(f"\n{passes} passed, {len(fails)} failed"); print('\n'.join(fails)); sys.exit(1 if fails else 0)
+asyncio.run(main())
