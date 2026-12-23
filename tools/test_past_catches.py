@@ -2,7 +2,7 @@
 data and update past catches with current and temp and other data"; approved as pictured the same evening). Numbers in the check names are the
 requirement's. The files for past days (pipeline/past_days.py, tools/test_past_days.py) are made up here: every reading, catch and place is invented.
     python3 tools/run_gate.py --only test_past_catches.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_past_catches.py)"""
-import asyncio, base64, datetime, gzip, json, math, os, re, struct, sys
+import asyncio, base64, datetime, gzip, json, math, os, re, struct, sys, urllib.request
 from zoneinfo import ZoneInfo
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -328,6 +328,12 @@ async def main():
             ctx, pg = await page([entry("w", at(2026, 12, 9, 7, 0), BANK, cond=wait)], off=True); await book(pg); rows, t = await detail(pg, "w"); check("r6_off_promises_nothing", rows["Current"] == "Not saved" and "fill" not in t, [rows, t]); await ctx.close()
             ctx, pg = await page([entry("a", at(2026, 10, 15, 7, 10), BANK)]); await pg.evaluate("delete window.DecompressionStream"); await book(pg); rows, t = await detail(pg, "a"); check("r6_an_older_phone_promises_nothing", pg.past == [] and "fill in" not in t and "within 6 hours" in t, [pg.past, t]); await ctx.close()
 
+        async def s_worker():   # the service worker never answers for, or keeps, a past-day file (run on its own: the pages here load without it)
+            js = await asyncio.to_thread(lambda: urllib.request.urlopen(BASE + "sw.js", timeout=20).read().decode())
+            run_ = "const on = {}, any = new Proxy(function () {}, { get: (t, k) => k === 'then' ? undefined : any, apply: () => any }); globalThis.self = { addEventListener: (k, f) => on[k] = f, location: new URL('https://x.test/app/sw.js'), registration: { scope: 'https://x.test/app/' }, clients: any, skipWaiting() {} }; globalThis.location = self.location; globalThis.caches = { open: () => new Promise(() => {}), match: () => new Promise(() => {}), keys: () => new Promise(() => {}) }; globalThis.fetch = () => new Promise(() => {});" \
+                "new Function(require('fs').readFileSync(0, 'utf8'))(); const asked = u => { let n = 0; on.fetch({ request: new Request('https://x.test/app/' + u), respondWith() { n++; }, waitUntil() {} }); return n; }; console.log(JSON.stringify(['data/past/index.json', 'data/past/2026/2026-10-15.json.gz', 'data/app.json', 'app.js'].map(asked))); process.exit(0)"
+            q = await asyncio.create_subprocess_exec("node", "-e", run_, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE); o, er = await q.communicate(js.encode())
+            check("c1_the_service_worker_leaves_past_days_alone_and_still_serves_the_rest", o.decode().strip() == "[0,0,1,1]", [o.decode()[:200], er.decode()[:400]])
         async def s_again():   # the short second review of Dec 23 (numbers: its findings)
             async def when(i, v): await edit(pg, i); await pg.fill('#lfTime', v); await pg.dispatch_event('#lfTime', 'change'); await pg.wait_for_timeout(500); await pg.click('#lfSave'); await pg.wait_for_timeout(900)
             D = datetime.date(2026, 10, 20); six = lambda i, *p_, h=6: entry(i, at(2026, 10, 20, h, 0), p_)
@@ -365,7 +371,7 @@ async def main():
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran_to_its_end", False, str(e)[:500])
         only = os.environ.get("SFC_ONLY", "").split()
-        for group in ((s_fill, s_rules, s_clock), (s_wait, s_fail, s_race), (s_move, s_count, s_form), (s_off, s_many, s_looks), (s_rev1, s_rev3), (s_rev4, s_rev7), (s_again, s_third)):
+        for group in ((s_fill, s_rules, s_clock), (s_wait, s_fail, s_race), (s_move, s_count, s_form), (s_off, s_many, s_looks), (s_rev1, s_rev3), (s_rev4, s_rev7), (s_again, s_third, s_worker)):
             await asyncio.gather(*(run(f) for f in group if not only or f.__name__ in only))
         await b.close()
     print(f"{passes} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)

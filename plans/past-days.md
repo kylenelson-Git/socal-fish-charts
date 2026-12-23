@@ -48,3 +48,4 @@ out the reading itself. No request holds a place, and phones never ask NOAA.
   `cond.past[k]` says why one is missing, and `cond.past.look` is the day it was last looked for when more may still come (again daily for 12 days, then weekly).
 - Moving a catch, or changing its time, drops what was filled for the old place; the next visit fills the new one. Its first live readings are still kept aside.
 - Test: `tools/test_past_catches.py`.
+- Known and left: the past-days branch's history grows by about 190 MB a year (each day rewrites the few newest files); every job fetches it at depth 1, so only a full clone feels it. Look again before it passes 1 GB. Newport Harbor and Marina del Rey, which the map never reads, say "Not posted yet" until that date's map is up, then "No satellite reading there".

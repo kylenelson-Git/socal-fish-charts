@@ -245,7 +245,7 @@ jobs:
       - name: The past-day files
         run: |
           rm -rf web/data/past
-          if git fetch -q --depth=1 origin past-days 2>/dev/null && git archive FETCH_HEAD past | tar -x -C web/data \
+          if timeout 120 git fetch -q --depth=1 origin past-days 2>/dev/null && git archive FETCH_HEAD past | tar -x -C web/data \
              && python3 -c "import json; d = json.load(open('web/data/past/index.json')); assert d['v'] == 1 and d['have']; print('Past-day files:', d['have'], 'radar from', d['curFrom'])"; then :
           else rm -rf web/data/past; echo "::warning::No past-day files this run."; fi
       # "Add spots from a screenshot" reads the picture on the phone with Tesseract (WebAssembly). Its 15 MB of files are hosted

@@ -26,6 +26,9 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"   # daily.yml's
       - name: The files so far (the past-days branch)
         run: |
           git config --global user.name "github-actions[bot]"; git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
