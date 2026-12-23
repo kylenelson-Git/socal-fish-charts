@@ -227,7 +227,7 @@ window.sfcHomeStart = A => {
   // the safety net (v0.29.1): if a card or the readout opens while Home is the screen by any way that didn't ask Home first, Home
   // steps aside to where it shows (Groups for a group's card, Settings for its card, else the map), so nothing is ever open
   // unseen behind Home. The first-visit tips wait on purpose: they're about the map, and show when it's first opened.
-  const NET = el => el.id !== 'tipsCard' && el.id !== 'newsCard' && el.matches('section.card, #readout, #navbar, #anAlarm, #logForm, #fbForm');
+  const NET = el => el.id !== 'newsCard' && el.matches('section.card, #readout, #navbar, #anAlarm, #logForm, #fbForm');
   const ONMAP = el => el.matches('#readout, #navbar, #anAlarm');   // what only shows on the map (cards show over a section's page)
   const net = new MutationObserver(guard(recs => {
     const page = !!(PG && PG.covers());

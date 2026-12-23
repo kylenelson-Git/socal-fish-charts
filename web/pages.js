@@ -64,7 +64,7 @@ window.sfcPagesStart = (A, H) => {
     });
     // the map's Home button: the SD mark becomes a house and the word Home (the name shows on Home itself)
     const brand = $('#brandHome'), lbl = brand.getAttribute('aria-label');
-    const hb = make('span', { className: 'phome' }, brand); hb.setAttribute('aria-hidden', 'true'); hb.innerHTML = `${svg(ICONS.home, 20)}<b>Home</b>`;
+    const hb = make('span', { className: 'phome' }, brand); hb.setAttribute('aria-hidden', 'true'); hb.innerHTML = `${svg(ICONS.home, 24)}`;
     brand.setAttribute('aria-label', 'Home'); undo.push(() => brand.setAttribute('aria-label', lbl || 'Saltwater Dashboard Home'));
     // the chat bubble: Groups, with the unread count Home's Groups tile shows; hidden with no groups
     chat = make('button', { id: 'hchat', type: 'button', className: 'hchat' });

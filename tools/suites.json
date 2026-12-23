@@ -89,7 +89,8 @@
     "test_catch_place.py",
     "test_v088.py",
     "test_short_panel.py",
-    "test_layer_buttons.py"
+    "test_layer_buttons.py",
+    "test_top_label.py"
   ],
   "server": [
    "test_crew_server.mjs"

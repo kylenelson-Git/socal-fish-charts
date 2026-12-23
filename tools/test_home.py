@@ -132,7 +132,7 @@ async def main():
         hwarn = await pg.evaluate(TOKC, "--hwarn")
         check("temps_from_before_yesterday_make_the_chip_orange", agec == {"old": True, "bg": hwarn} and hwarn == DAY["--hwarn"], [agec, hwarn])
         check("home_takes_its_styles_page_color_up_to_the_status_bar", h["theme"] == "#FAF6EE", h["theme"])   # (Day's page; v0.31.0's #0A0B0C with the styles off: test_styles.py)
-        INERT = "Object.fromEntries(['top', 'map', 'modes', 'tools', 'sheet', 'home'].map(i => [i, !!document.getElementById(i).inert]))"
+        INERT = "Object.fromEntries(['top', 'map', 'modes', 'tools', 'sheet', 'home'].map(i => [i, !!document.getElementById(i).closest('[inert]')]))"
         under = await pg.evaluate(INERT)
         check("what_is_under_home_is_out_of_reach_of_keyboard_and_screen_readers", under == {"top": True, "map": True, "modes": True, "tools": True, "sheet": True, "home": False}, under)
         over = await pg.evaluate("(() => { const c = document.querySelector('#newsCard'); c.hidden = false; const r = c.getBoundingClientRect(), ok = document.elementFromPoint(r.left + r.width / 2, r.top + 20).closest('#newsCard') !== null && !c.inert; c.hidden = true; return ok; })()")
@@ -457,8 +457,8 @@ async def main():
         await pg.go_back(); await pg.wait_for_timeout(500)
         check("and_back_is_home", (await st(pg))["home"])
         # the safety net: anything else that opens a card while Home is up brings it into view (the first-visit tips wait for the map)
-        await pg.evaluate("document.querySelector('#tipsCard').hidden = false"); await pg.wait_for_timeout(300); s1 = await st(pg)
-        await pg.evaluate("document.querySelector('#tipsCard').hidden = true; document.querySelector('#landCard').hidden = false"); await pg.wait_for_timeout(400)
+        await pg.evaluate("document.querySelector('#tipStrip').hidden = false"); await pg.wait_for_timeout(300); s1 = await st(pg)
+        await pg.evaluate("document.querySelector('#tipStrip').hidden = true; document.querySelector('#landCard').hidden = false"); await pg.wait_for_timeout(400)
         s2, vis = await st(pg), await pg.evaluate(VIS + "('#landCard')")
         check("a_card_opened_any_other_way_while_home_is_up_brings_the_map_with_it", s1["home"] and s1["sec"] == "home" and s2["sec"] == "map" and not s2["home"] and vis, {"s1": s1, "s2": s2, "vis": vis})
         await pg.evaluate("document.querySelector('#landCard').hidden = true"); await pg.click('#brandHome'); await pg.wait_for_timeout(400)
@@ -469,11 +469,11 @@ async def main():
         await ctx.close()
         # the first-visit tips: about the map, so they wait, unseen, until the map is first opened
         ctx, pg, errs = await page(state={"port": 2}, extra="Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });" + seed(portSet=1), wait=2000)
-        s, tips = await st(pg), await pg.evaluate("(() => { const c = document.querySelector('#tipsCard'), r = c.getBoundingClientRect(); return { open: !c.hidden, seen: !c.hidden && document.elementFromPoint(r.left + r.width / 2, r.top + 20).closest('#tipsCard') !== null }; })()")
+        s, tips = await st(pg), await pg.evaluate("(() => { const c = document.querySelector('#tipStrip'), r = c.getBoundingClientRect(); return { open: !c.hidden, seen: !c.hidden && document.elementFromPoint(r.left + r.width / 2, r.top + 20).closest('#tipStrip') !== null }; })()")
         await pg.click('#mapTile'); await pg.wait_for_timeout(500)
-        tv = await pg.evaluate(VIS + "('#tipsCard')")
+        tv = await pg.evaluate(VIS + "('#tipStrip')")
         check("the_first_visit_tips_wait_under_home_until_the_map_opens", s["home"] and tips == {"open": True, "seen": False} and tv, {"s": s, "tips": tips, "then": tv})
-        tipstxt = await pg.evaluate("document.querySelector('#tipsCard').innerText")
+        tipstxt = await pg.evaluate("(() => { let t = '', n = 0; const e = document.querySelector('#tipStrip'); while (!e.hidden && n++ < 9) { t += e.innerText + ' '; document.querySelector('#tipNext').click(); } return t; })()")   # one at a time, to the last
         check("the_tips_say_where_things_are_now", "bottom tabs" not in tipstxt and "Plan" in tipstxt and "Layers" in tipstxt, tipstxt)
         await ctx.close()
         # Dec 14 review, item 3: the map tips show only on the Map, never over Plan, and name the Home button (the SD mark is a Home button now)
@@ -706,7 +706,7 @@ async def main():
         await ctx.close()
 
         # the root's color follows the screen (the strip an iPhone Home Screen app leaves under the page, and its status bar's tint)
-        ROOT = "[getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.querySelector('#top')).backgroundColor, getComputedStyle(document.body).backgroundColor]"
+        ROOT = "[getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.querySelector('#brandHome')).backgroundColor, getComputedStyle(document.body).backgroundColor]"
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0")
         r0 = await pg.evaluate(ROOT) + [await pg.evaluate(TOKC, "--hbg")]
         await pg.click('#mapTile'); await pg.wait_for_timeout(400); r1 = await pg.evaluate(ROOT)

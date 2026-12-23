@@ -66,7 +66,7 @@ async def main():
             await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(800)
             r['stamp'] = await pg.evaluate("document.querySelector('#stamp').textContent")
             await pg.click('#btnLayers'); await pg.wait_for_timeout(300); r['note'] = await pg.evaluate("document.querySelector('#tbNote').textContent"); r['warn'] = await pg.evaluate("document.querySelector('#tbNote').classList.contains('warn')")
-            r['legend'] = await pg.evaluate("document.querySelector('#legend').innerText")
+            r['legend'] = await pg.evaluate("(e => { e.click(); const t = e.innerText; e.click(); return t; })(document.querySelector('#legend'))")   # the whole key, a tap away
             await pg.screenshot(path=f"{OUT}/{tag}-temps.png")
             await pg.click('#optClose'); await pg.wait_for_timeout(300); r['fold'] = await pg.evaluate("(e => e.getClientRects().length > 0 && (e.querySelector('.ic-alerts, .ic-warn, svg, .ic') || /⚠/.test(e.textContent)) && e.innerText)(document.querySelector('#stamp'))")   # with the panel closed, the label at the top still says it
             await pg.evaluate("document.querySelector('#srcPick [data-src=sat]').click()"); await pg.wait_for_timeout(900)

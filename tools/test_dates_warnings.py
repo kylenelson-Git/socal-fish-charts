@@ -247,7 +247,7 @@ async def main():
         ctx, pg, errs, _ = await page(chart("2026-12-10"), alerts=None); g = await pg.evaluate(BANNERS); check("a_first_check_that_fails_says_so", g and "Couldn’t check warnings" in g["all"], g); await ctx.close()
         # the map's header names the day too, when a warning starts on another day
         ctx, pg, errs, _ = await page(chart("2026-12-10"), alerts=[alert(GALE, pt(12, 0), pt(13, 2), OFF)])
-        s = await pg.evaluate("document.querySelector('#stamp').textContent"); check("the_maps_header_gives_the_day_with_the_start_time", "from Sat 12:00 AM" in s, s); await ctx.close()
+        s = await pg.evaluate("document.querySelector('#stamp').textContent"); check("the_maps_header_gives_the_day_with_the_start_time", "from Sat 12 AM" in s, s); await ctx.close()
         ctx, pg, errs, _ = await page(chart("2026-12-10"), alerts=[alert(GALE, pt(11, 9), pt(11, 22), OFF), alert(STORM, pt(11, 22), pt(12, 6), OFF)])
         s = await pg.evaluate("document.querySelector('#stamp').textContent"); check("the_maps_header_has_the_gale_in_effect_before_the_storm_to_come", "Gale warning offshore" in s and "from" not in s, s); await ctx.close()
 

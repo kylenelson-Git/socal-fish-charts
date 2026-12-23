@@ -66,16 +66,23 @@
 <header id="top">
   <div class="brand"><button type="button" class="pname" id="brandHome" aria-label="Saltwater Dashboard" disabled><i class="pbar" aria-hidden="true"></i><b class="psd" aria-hidden="true">SD</b><span class="pfull" aria-hidden="true"><b>SALTWATER</b><small>DASHBOARD</small></span></button></div>
   <button id="stamp" class="stamp" type="button" aria-label="Today's conditions">Loading today's data…</button>
-  <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
 </header>
 
 <div id="map" aria-label="Chart"></div>
 
+<!-- under the top label: the views with their color key in one panel, then a running recording, then one small tip at a time -->
+<div id="topLeft">
+<div id="views">
 <div id="modes" role="tablist" aria-label="Map view">
   <button type="button" data-mode="chart" aria-label="Chart: NOAA nautical chart"><i class="ic ic-chart" aria-hidden="true"></i><span>Chart</span></button>
   <button type="button" data-mode="gray" class="on" aria-label="Bottom: seafloor relief"><i class="ic ic-bottom" aria-hidden="true"></i><span>Bottom</span></button>
   <button type="button" data-mode="sat" aria-label="Satellite: aerial photos"><i class="ic ic-satellite" aria-hidden="true"></i><span>Satellite</span></button>
   <button type="button" data-mode="wind" aria-label="Wind: wind and seas forecast"><i class="ic ic-wind" aria-hidden="true"></i><span>Wind</span></button>
+</div>
+<div id="legend" hidden></div>
+</div>
+  <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
+<div id="tipStrip" role="status" hidden><span class="tiptext"></span><button type="button" id="tipNext">Next</button><button type="button" id="tipClose" aria-label="Close the tips">×</button></div>
 </div>
 
 <div id="tools">
@@ -107,7 +114,6 @@
   </div>
 </div>
 
-<div id="legend" hidden></div>
 
 <!-- the view that's on, tapped again, or Layers: that view's switches and the map's tools in one short panel -->
 <section id="optPanel" role="dialog" aria-label="Layers and tools" tabindex="-1" hidden>
@@ -575,18 +581,6 @@
     <p class="fine" id="logAbout">Each catch saves the spot and the conditions at that moment: depth, water temperature and color, current, tide, light, moon, waves and wind.</p>
     <p class="fine"><i class="ic ic-lock" aria-hidden="true"></i> Your log is saved only on this phone. Nobody else can see your catches, not even the developer.</p>
   </div>
-</section>
-
-<section id="tipsCard" class="card tipscard" hidden aria-label="Quick tips">
-  <h2><i class="ic ic-hand" aria-hidden="true"></i> Quick tips</h2>
-  <ul>
-    <li><b>Pick a map</b> with the buttons at the top: <i class="ic ic-chart" aria-hidden="true"></i> Chart, <i class="ic ic-bottom" aria-hidden="true"></i> Bottom, <i class="ic ic-satellite" aria-hidden="true"></i> Satellite, <i class="ic ic-temps" aria-hidden="true"></i> Temps or <i class="ic ic-wind" aria-hidden="true"></i> Wind.</li>
-    <li><b>Tap the water</b> anywhere for its depth, water temperature, current, wind and more.</li>
-    <li><b>Save a spot</b> with the Drop a mark button (<i class="ic ic-mark" aria-hidden="true"></i>), and <b>log a catch</b> with the Log a catch button (<i class="ic ic-catch" aria-hidden="true"></i>). They stay on your phone.</li>
-    <li><b>Layers</b>, the button on the right of the map: spots, structure, reserves and more. <b>Plan</b>, on Home: conditions, tides, live bait and a plan for the day you pick. The Home button at the top left takes you Home.</li>
-    <li>The map key in the corner folds away: tap it.</li>
-  </ul>
-  <div class="row"><button type="button" class="btn" id="tipsOk">Got it</button></div>
 </section>
 
 <section id="accCard" class="card setcard acccard" hidden aria-label="How accurate is Saltwater Dashboard?">
