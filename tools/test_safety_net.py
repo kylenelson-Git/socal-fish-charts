@@ -251,7 +251,7 @@ ages = re.findall(r'MAX_AGE_MIN:\s*"?(\d+)"?', wf)
 check('daily.yml: the age rule is one number, 45 minutes, set once and used by the check', ages == ['45'] and wf.count('"$age" -ge "$MAX_AGE_MIN"') == 1, ages)
 check('daily.yml: no 100-minute rule is left in the check or in the comments', '-ge 100' not in wf and not re.search(r'\b100 minutes', wf), '')
 limits = re.findall(r"if: needs\.fresh\.outputs\.go == 'true'\n\s*runs-on: [^\n]+\n(?:\s*#[^\n]*\n)*\s*timeout-minutes:\s*(\d+)", wf)
-check('daily.yml: the build job has 120 minutes, enough for a slow data build plus the test gate (30 cut a push run off on Dec 12; Dec 15 runs took 54 to 60; Dec 23, 86 of 90)', limits == ['120'], limits)
+check('daily.yml: the build job has 180 minutes, enough for a slow data build plus the test gate (30 cut a push run off on Dec 12; Dec 15 runs took 54 to 60; Dec 23, 86 of 90)', limits == ['180'], limits)
 timer_comment = wf[wf.index('on:'):wf.index('cron:')]
 check('daily.yml: the timer comment says why every 10 minutes (GitHub drops timer runs) and mentions 45 minutes', '45 minutes' in timer_comment and 'every 10 minutes' in timer_comment and 'drops' in timer_comment, timer_comment)
 
