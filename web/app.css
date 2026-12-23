@@ -138,7 +138,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #readout.brief .pos { flex-wrap: wrap; gap: 0 9px; padding-right: 46px; }
 #readout.brief .pos .x { position: absolute; right: -8px; top: 0; }
 #rdNums .nm { display: flex; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; margin-top: 5px; font-size: 13px; color: var(--sub); line-height: 1.25; }
-#rdNums .nm b { display: block; font-size: 21px; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; } #rdNums .nm small { font-size: 14px; font-weight: 600; }
+#rdNums .nm b { display: block; font-size: 21px; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; } #rdNums .nm small { font-size: 14px; font-weight: 600; } #rdNums .nm b.cloud { font-size: 16px; line-height: 25px; } #rdNums .nm i { font-style: normal; }
 #rdWhen { font-size: 12.5px; color: var(--sub); line-height: 1.3; margin: 2px 0 8px; }
 #rdWhen .wn { display: none; }
 #readout .row .btn { min-height: 44px; }
@@ -155,7 +155,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 }
 @media (max-width: 359px), (max-height: 600px) { body.spot-open #modes, body.spot-open #legend { display: none; } }
 @media (max-width: 359px), (max-height: 600px) and (max-width: 899px) { #readout { max-height: calc(100vh - 132px - var(--safe-t) - var(--low)); max-height: calc(100dvh - 132px - var(--safe-t) - var(--low)); } }   /* the map views are hidden here: the top label and a strip of map stay above it */
-@media (max-width: 359px), (max-height: 600px) { #rdNums .nm { font-size: 12px; column-gap: 6px; } #rdNums .nm b { font-size: 19px; } #rdNums .nm small { font-size: 13px; } }   /* three across, also with two-digit seas */
+@media (max-width: 359px), (max-height: 600px) { #rdNums .nm { font-size: 12px; column-gap: 6px; } #rdNums .nm b { font-size: 19px; } #rdNums .nm small { font-size: 13px; } #rdNums .nm b.cloud { width: 62px; font-size: 14.5px; line-height: 15px; white-space: normal; } #rdNums .nm .wtr { display: none; } }   /* three across, also with two-digit seas */
 @media (max-width: 359px), (max-height: 480px) { #readout.brief .rdname .at { font-size: 15.5px; } }   /* the position stays on one line, clear of the depth */
 @media (max-width: 359px) { #readout { padding-top: 2px; padding-bottom: 5px; } #readout .pos { top: -2px; margin-top: -2px; padding-top: 2px; } #readout.brief .btn { padding: 0 14px; } #rdWhen .ws { display: none; } #rdWhen .wn { display: inline !important; } }
 @media (max-height: 600px) and (min-width: 500px) and (max-width: 899px) {   /* a phone on its side: the panel stands beside the map, not across it */
@@ -698,7 +698,8 @@ html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-i
 #landCard .mut, #landBox .mut { color: var(--sub); }
 /* v0.7: the satellite view's blend, the folding legend, quick tips */
 #legend .legtog { font-size: 11px; color: var(--sub); margin-top: 2px; font-weight: 600; }
-#legend.mini > :not(:first-child):not(.legtog):not(.dnote) { display: none; }
+#legend.mini > :not(:first-child):not(.legtog):not(.dnote):not(.cld) { display: none; }   /* (cloud on a single pass is always named) */
+#legend .lt .nb { white-space: nowrap; } #legend .lg.cld i { border-color: #6b7580; background: repeating-linear-gradient(135deg, #969a9f 0 3px, #ecf0f5 3px 7px); }
 #legend.mini.hassc .lt::after { content: ' ▸'; color: var(--sub); }   /* folded to its color scale: the arrow says there's more */
 #legend .lg.cur b.hollow { color: var(--ink); }
 #toast { pointer-events: none; }   /* a note never blocks the buttons under it */
@@ -1079,12 +1080,12 @@ body.spot-open #hud { display: none; }
 #wbShelf h6 { margin: 0; font-size: 12px; line-height: 15px; font-weight: 700; } #wbShelf p { margin: 0; font-size: 12.5px; line-height: 1.3; }
 #wbShelf .days { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; } #wbShelf .hr { display: grid; grid-template-columns: 56px 1fr 56px; gap: 5px; align-items: center; text-align: center; font-size: 16px; font-weight: 700; }
 #wbShelf button { height: 48px; padding: 0; display: grid; place-content: center; justify-items: center; line-height: 16px; border: 1.5px solid var(--ink); border-radius: 7px; background: var(--panel); color: var(--ink); font-size: 14.5px; font-weight: 700; white-space: nowrap; } #wbShelf small { font-size: 12px; font-weight: 600; }
-#wbShelf .fu button { border-style: dashed; } #wbShelf button.on { background: #d89a35; color: #0b1218; border-style: solid; } #wbShelf .hr button { font-size: 24px; } #wbShelf .hr button:disabled { opacity: .35; }
+#wbShelf .days.four { grid-template-columns: repeat(4, 1fr); } #wbShelf .four [data-day=pass] small { letter-spacing: -.3px; } #wbShelf .fu button { border-style: dashed; } #wbShelf button.on { background: #d89a35; color: #0b1218; border-style: solid; } #wbShelf .hr button { font-size: 24px; } #wbShelf .hr button:disabled { opacity: .35; }
 @media (max-width: 359px) { #hud { padding-top: 2px; padding-bottom: 2px; } #hud .d { font-size: 14px; line-height: 16px; } #hud .s, #hud .m { font-size: 11.5px; line-height: 14px; } .wb.on { flex-basis: 122px; } .wbon { width: 57px; } .wbon b { font-size: 11.8px; } }
 @media (max-height: 480px) {   /* a phone on its side: a lower top bar, the key beside the views, the shelf in one row with its hour beside the buttons */
   #top { padding-top: calc(1px + var(--safe-t)); padding-bottom: 1px; } #modes { top: calc(50px + var(--safe-t)); } #legend { top: calc(50px + var(--safe-t)); left: calc(226px + var(--safe-l)); max-height: calc(100vh - var(--low) - 60px); }
   #lowLeft { bottom: calc(var(--low) + 6px); display: grid; grid-template-columns: auto 1fr; justify-items: start; align-items: end; gap: 4px 10px; } #wbShelf, #waterBtns { grid-column: 1 / -1; } #difDays { grid-column: 2; }
-  #wbShelf { width: auto; max-width: none; grid-template-columns: auto auto; column-gap: 8px; } #wbShelf h6 { grid-row: 1; } #wbShelf .days { grid-row: 2; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 56px; } #wbShelf p { grid-column: 1 / -1; }
+  #wbShelf { width: auto; max-width: none; grid-template-columns: auto auto; column-gap: 8px; } #wbShelf h6 { grid-row: 1; } #wbShelf .days, #wbShelf .days.four { grid-row: 2; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 56px; } #wbShelf p { grid-column: 1 / -1; }
   #wbShelf .hr { position: absolute; left: 308px; bottom: 0; width: 184px; height: 64px; box-sizing: border-box; padding: 0 6px; border: 1.5px solid var(--ink); border-radius: 10px; background: var(--panel); }
   body.opt-open #legend { display: none; } #tools { display: flex; flex-direction: column; flex-wrap: wrap-reverse; max-height: calc(100vh - var(--low) - 62px - var(--safe-t)); }
   body.routing #tools { max-height: calc(100vh - var(--low) - var(--rbh, 104px) - 66px - var(--safe-t)); }
@@ -1117,3 +1118,4 @@ body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 
 @media (max-height: 480px) and (max-width: 899px) { body.routing.spot-open #readout { bottom: var(--low); max-height: calc(100vh - 68px - var(--low) - var(--safe-t)); } body.routing.spot-open #routebar { left: calc(338px + var(--safe-l)); right: calc(8px + var(--safe-r)); margin: 0; } }
 /* temperature over the Chart: the colors lie on it like ink, over a gray chart, so its lines and numbers show and the key stays true */
 .leaflet-pane.under img { filter: grayscale(1); }
+@media (max-height: 340px) { #wbShelf h6:has(+ .four) { display: none; } }   /* the smallest phone on its side: four days clear the key */

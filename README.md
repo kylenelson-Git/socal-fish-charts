@@ -171,6 +171,7 @@ web/                  the app (static files; works on any HTTPS host)
   tiles/rock/         rock (hard bottom) tiles, zoom 9–14, California's mapped waters (static; pipeline/rock.py)
   data/history.json   the last 6 days of satellite maps and breaks (every 2 hours, not committed; loaded only when a past day is opened)
   data/pastcur.json   the last days of radar currents, every third hour (every build, not committed; loaded only when a past day is opened)
+  data/daypass.json   the newest NOAA-20 satellite pass that saw enough of the chart, up to 24 hours old, or null (every build, not committed; pipeline/day_pass.py)
   privacy.html        what stays on the phone and what the app asks NOAA, NWS and GitHub for
   data/spots.json     public fishing spots and harbors
 server/               the crew server: a Cloudflare Worker (scb-api.socalbight.workers.dev) that keeps scrambled crew posts; deployed by .github/workflows/server.yml
@@ -182,6 +183,7 @@ pipeline/             NOAA download + temperature/chlorophyll model + currents (
   big_model.py        sharp map + blend + buoy tuning, scored by hiding each buoy
   big_chl.py          chlorophyll (water color): Sentinel-3 OLCI, gaps filled from NOAA-20/21 VIIRS and Aqua MODIS
   pace.py             NASA PACE OCI water color, a fourth afternoon filler for big_chl.py (OFF unless SFC_PACE=1; needs h5py)
+  day_pass.py         today's satellite pass, a choice in the temperature days (OFF unless SFC_DAY_PASS=1; needs h5py and the NASA login pace.py uses)
   currents.py         HF-radar surface currents: newest 3 hours and 25-hour average, with speed and neighbor checks
   now.py              latest buoy readings, with range, spike, stuck-sensor and neighbor checks
   wind.py             NWS gridded forecast (NDFD) of wind, gusts, seas, rain chance and fog on a 1/8° grid, 5 days, packed one character per value

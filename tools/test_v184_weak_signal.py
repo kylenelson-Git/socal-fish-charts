@@ -5,7 +5,7 @@ import asyncio, sys, time, re, threading, http.server, functools
 from playwright.async_api import async_playwright
 WEB = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith('http') else 'web'
 STALL = {'on': False}
-DATA = re.compile(r'/data/(app|currents|curfc|pastcur|now|history|wind|bait|landings|kelp|baja|storms)\.json')
+DATA = re.compile(r'/data/(app|currents|curfc|pastcur|now|history|wind|bait|landings|kelp|baja|storms|daypass)\.json')
 class H(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):

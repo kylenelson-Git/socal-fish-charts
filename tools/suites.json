@@ -89,7 +89,9 @@
     "test_catch_place.py",
     "test_v088.py",
     "test_short_panel.py",
-    "test_layer_buttons.py"
+    "test_day_pass.py",
+      "test_day_pass_app.py",
+      "test_layer_buttons.py"
   ],
   "server": [
    "test_crew_server.mjs"

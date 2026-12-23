@@ -44,6 +44,10 @@
    "bytes": 244837,
    "sha256": "193a25624a9fe336e7011f30eb1b11e85b17faca77c47955a9978c4b10d89fca"
   },
+  "daypass.json": {
+   "bytes": 47,
+   "sha256": "13ea409982ba7bbdfc4da195e650353038e262ed1e7311b3f92420bc3a2b9262"
+  },
   "grounds.json": {
    "bytes": 8077,
    "sha256": "9150ea549d25e988635ff54b0399d4efc051e46891e4dc48dd1217f1bc4fc3b6"
