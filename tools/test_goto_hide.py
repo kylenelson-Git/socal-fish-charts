@@ -59,13 +59,14 @@ async def main():
         b = await p.chromium.launch()
         async def ready(pg):
             await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await until(pg, "sfcT.layers.ready()", timeout=20000); await pg.wait_for_timeout(500)
-        async def page(vp=(390, 844), state=None, alerts=(), go=True, nav=None):
+        async def page(vp=(390, 844), state=None, alerts=(), go=True, nav=None, storms=None):
             touch = vp[0] < 1000
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=touch, has_touch=touch, reduced_motion='reduce', timezone_id='America/Los_Angeles', service_workers='block')
             await ctx.add_init_script(GPS + "if (!localStorage.getItem('sfc.test')) { localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.bkNudge', String(Date.now())); "
                 + f"localStorage.setItem('sfc.state', {json.dumps(json.dumps({'port': 2, 'mode': 'temps', 'speed': 20, 'navDash': False, **(state or {})}))}); " + (f"localStorage.setItem('sfc.navTo', {json.dumps(json.dumps(nav))}); " if nav else "") + "}")
             pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); await pg.clock.install(time=FIX)
             await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            if storms: await pg.route("**/data/storms.json*", lambda r: r.fulfill(json=storms))
             await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=json.dumps({"features": list(alerts)})))
             await pg.goto(BASE); await ready(pg)
             if go: await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(500)
@@ -175,6 +176,24 @@ async def main():
             await pg.evaluate("sfcT.say('A note about the map that takes up two lines on a small phone, as some do.', 4000)"); h = await st(pg, 250); check(f"{k}_a_note_leaves_the_button", not hit(h["toast"], h["back"]), [h["toast"], h["back"]]);
             await pg.evaluate("window.__fix(33.9, -119.9, 5, 170)"); h = await st(pg); check(f"{k}_a_long_way_fits", h["backText"].endswith("nm") and not clash(h, "back"), [h["backText"], clash(h, "back")]); await close(ctx, f"size_{k}", errs)
 
+        TILES = """(() => { const box = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); }, vis = e => e.getClientRects().length > 0, bar = document.querySelector('#navbar'), dash = document.querySelector('#navDash');
+          const inside = (e, p) => { const a = e.getBoundingClientRect(), b = p.getBoundingClientRect(); return a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom; };
+          const words = [...bar.querySelectorAll('*')].filter(e => vis(e) && [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())), size = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); };
+          return { nav: box(bar), dashBox: box(dash), scrolls: dash.scrollHeight > dash.clientHeight + 1, tiles: [...dash.querySelectorAll('.nd')].map(box), steer: box(dash.querySelector('.nd-steer')), arrow: vis(dash.querySelector('.nd-arrow')) ? box(dash.querySelector('.nd-arrow')) : null, big: Math.min(...[...dash.querySelectorAll('.nd b')].map(e => parseFloat(getComputedStyle(e).fontSize))),
+            btns: [...bar.querySelectorAll('button')].filter(vis).map(box), out: words.filter(e => { const r = size(e); return r.bottom > innerHeight || r.right > innerWidth || r.left < 0; }).map(e => e.textContent), cut: words.filter(e => e.id !== 'navName' && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map(e => e.textContent),
+            loose: [...dash.querySelectorAll('.nd-steer button, .nd-steer path')].filter(e => vis(e) && !inside(e, e.closest('.nd-steer'))).length, over: words.filter(e => { const p = e.closest('.nd, .nd-steer'); if (!p) return false; const a = size(e), b = p.getBoundingClientRect(); return a.top < b.top - 1 || a.bottom > b.bottom + 1 || a.left < b.left - 1 || a.right > b.right + 1; }).map(e => e.textContent) }; })()"""
+        async def sideways(w, h):   # a phone held sideways shows the whole big panel, whatever it has to say
+            n = f"{w}x{h}"; near = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'storms_test.json'))); near["built"] = (FIX - datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%MZ"); near["storms"][0]["track"].append({"lat": 29.0, "lon": -116.0, "t": "2026-12-14 12:00 PM Mon", "kt": 45, "cls": "Tropical Storm"})
+            async def fits(name, pg):
+                await pg.wait_for_timeout(400); await quiet(pg); await shot(pg, f"{n}-sideways-{name}"); t = await pg.evaluate(TILES); T9 = t["tiles"]
+                check(f"{n}_{name}_all_on_the_screen", t["nav"][3] <= h and not t["scrolls"] and not t["out"] and all(b[3] <= h for b in T9 + t["btns"]), [t["nav"], t["out"], t["scrolls"]]); check(f"{n}_{name}_nothing_cut", not t["cut"] and not t["over"] and not t["loose"], [t["cut"], t["over"], t["loose"]])
+                check(f"{n}_{name}_three_rows_in_the_usual_order", len({b[1] for b in T9}) == 3 and all(T9[i][1] == T9[i - i % 3][1] and (i % 3 == 0 or T9[i][0] >= T9[i - 1][2]) for i in range(9)) and not any(hit(a, b) for i, a in enumerate(T9) for b in T9[i + 1:] + [t["steer"]]) and (t["steer"][1] == T9[0][1] or name in ("rough_gps", "old_gps", "no_gps", "storm_and_old_gps")), [T9, t["steer"]])
+                check(f"{n}_{name}_numbers_stay_big", t["big"] >= 22, t["big"])
+            ctx, pg, errs = await page((w, h), state={"navDash": True}, alerts=[GALE]); await steer(pg); await fits("steady", pg)
+            [await fix(pg, 33.4445 + i * .002, -117.72, 9, 355, 60) for i in range(12)]; check(f"{n}_going_away_says_so", "going away" in await pg.evaluate("document.querySelector('#navDash').innerText"), await pg.evaluate("document.querySelector('#navDash').innerText")); await fits("going_away", pg); await fix(pg, 33.4445, -117.72, 9, 100); await fits("right", pg); await fix(pg, 34.9, -121.5, 1.2, 100); await fits("far_and_slow", pg)
+            await pg.evaluate("window.__fix(33.43, -117.696, 5, 170, 4000)"); await fits("rough_gps", pg); await fix(pg, 33.43, -117.696); await pg.clock.fast_forward(12 * 60000); await fits("old_gps", pg); await pg.evaluate("window.__gpsErr(3)"); await fits("no_gps", pg); await pg.evaluate("window.__gpsErr(1)"); await fits("location_off", pg); await close(ctx, f"{n}_sideways", errs)
+            ctx, pg, errs = await page((w, h), state={"navDash": True}, alerts=[GALE], storms=near); await steer(pg); s = await pg.evaluate("document.querySelectorAll('#stamp .sl > *').length"); check(f"{n}_label_has_three_lines", s == 3, s); await fits("storm", pg); await fix(pg, 33.4445, -117.72, 9, 300); await pg.clock.fast_forward(12 * 60000); await fits("storm_and_old_gps", pg); await close(ctx, f"{n}_storm", errs)
+
         async def look(k):
             ctx, pg, errs = await page(state=LOOKS[k]); s = await steer(pg); await shot(pg, f"look-{k}-showing"); check(f"{k}_tab_reads", (s["tabInk"] or 0) >= 4.5, s["tabInk"])
             for form in ("small", "big"):
@@ -183,7 +202,7 @@ async def main():
             await press(pg, "#navDashBtn"); h = await press(pg, "#navFull"); await shot(pg, f"look-{k}-hidden"); check(f"{k}_button_reads", (h["ink"] or 0) >= 4.5, h["ink"]); a = h["bg"]; await pg.evaluate("window.__gpsErr(3)"); h = await st(pg); await shot(pg, f"look-{k}-no-gps"); check(f"{k}_alarm_reads_and_differs", (h["ink"] or 0) >= 4.5 and h["bg"] != a, [h["ink"], h["bg"]])
             red = await pg.evaluate("getComputedStyle(document.querySelector('#navBack')).filter"); check(f"{k}_button_red_only_in_night_vision", ("sdnv" in red) == (k == "nv"), red); await close(ctx, f"look_{k}", errs)
 
-        jobs = [("basics", basics), ("dash", dash), ("works", works), ("gps", gps), ("trust", trust), ("quietly", quietly), ("pages", pages), ("arrive", arrive), ("lasts", lasts), ("keys", keys)] + [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS] + [(f"numbers_{k}", lambda k=k: numbers(k)) for k in ("320", "360", "375", "390")]
+        jobs = [("basics", basics), ("dash", dash), ("works", works), ("gps", gps), ("trust", trust), ("quietly", quietly), ("pages", pages), ("arrive", arrive), ("lasts", lasts), ("keys", keys)] + [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS] + [(f"numbers_{k}", lambda k=k: numbers(k)) for k in ("320", "360", "375", "390")] + [(f"sideways_{w}", lambda w=w, h=h: sideways(w, h)) for w, h in ((568, 320), (667, 375), (844, 390), (932, 430))]
         sem = asyncio.Semaphore(3)
         async def run(name, f):
             if only and name not in only.split(','): return

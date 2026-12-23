@@ -523,6 +523,11 @@ body.navdash #tools { display: none; }
 @media (min-width: 900px) { #navBack { right: calc(66px + var(--safe-r)); } }
 @media (max-width: 375px) { body.spot-open:has(#navBack:not([hidden])) #recPill { margin-top: 62px; } }   /* the views step aside for a spot there: a long recording goes under the button, never into it */
 @media (max-height: 720px) { .nd b { font-size: 23px; } .nd-steer .nd-t { font-size: 24px; } .nd-steer { min-height: 48px; } .nd-arrow { width: 38px; height: 38px; } }
+/* held sideways: the steering words at the left, the nine tiles beside them in their usual rows, so the whole big panel is on the screen */
+@media (max-height: 480px) { #navbar:has(#navDash:not([hidden])) { padding-top: 5px; padding-bottom: calc(5px + var(--safe-b)); } #navDash:not([hidden]) { margin-top: 5px; display: grid; grid-template: "msg tiles" auto "steer tiles" minmax(min-content, 1fr) "more tiles" auto / minmax(132px, 27%) minmax(0, 1fr); gap: 0 8px; max-height: calc(100dvh - var(--tb, 57px) - 57px - var(--safe-b)); overflow-y: auto; }
+  .nd-msg { grid-area: msg; margin: 0 0 4px; font-size: 13px; line-height: 16px; text-wrap: balance; } .nd-steer { grid-area: steer; flex-direction: column; gap: 2px; min-width: 0; padding: 4px 6px; } #navDash .denied { gap: 6px; padding: 6px; } #navDash .denied .nd-t { font-size: 18px; } #navDash .denied .nd-t small { font-size: 12px; } #navDash .denied .lochelp { max-width: 100%; padding: 0 6px; font-size: 14px; }
+  .nd-more { grid-area: more; margin: 4px 0 0; font-size: 12px; line-height: 15px; text-wrap: balance; } .nd-more:empty { margin: 0; } .nd-grid { grid-area: tiles; margin: 0; gap: 4px; grid-auto-rows: 1fr; } .nd { padding: 2px 2px 3px; align-content: center; } .nd small { line-height: 12px; } .nd b { line-height: 24px; } .nd i { line-height: 13px; } }
+@media (min-height: 360px) and (max-height: 480px) and (max-width: 899px) { .nd b { font-size: 28px; line-height: 30px; } .nd-steer:not(.denied) .nd-t { font-size: 27px; } }
 body.navigating #views { display: none; }
 #readout .btn.go { background: #ff00c8; color: #fff; }
 .blk { display: inline-block; font: 800 12px/1 system-ui, sans-serif; color: #0b2239; background: rgba(255, 255, 255, .85); border: 1px solid #1e293b; border-radius: 6px; padding: 2px 5px; }
