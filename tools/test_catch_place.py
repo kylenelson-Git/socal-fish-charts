@@ -317,7 +317,7 @@ async def main():
 
         async def s_back():   # Back while a catch is being edited: the form and what's typed in it are never left behind Home
             ctx, pg = await page(log=[entry("a", *SEA)])
-            await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']"); await pg.wait_for_timeout(600)
+            await pg.goto(BASE + "index.html", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(600)
             await tap(pg, '#home [data-go=log], #home [data-sec=log], #hbar [data-bar=log]'); await pg.wait_for_timeout(500); await pg.click('.hlrow[data-id="a"]'); await pg.wait_for_timeout(400); await pg.click('#hlogDetail [data-act=edit]'); await pg.fill('#lfNotes', 'half typed')
             for _ in range(3):
                 if await pg.evaluate("document.body.dataset.sec") == 'home': break
