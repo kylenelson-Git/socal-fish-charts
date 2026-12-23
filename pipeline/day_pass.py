@@ -22,6 +22,7 @@ can't stand in for it. NASA failing keeps the pass in hand until it is too old. 
     SFC_DAY_PASS=1 python3 day_pass.py     after now.py; needs h5py, which it installs itself when there is a pass to read
 """
 import base64, datetime as dt, json, os, re, statistics, sys, tempfile, urllib.parse, urllib.request
+from http.client import IncompleteRead
 from zoneinfo import ZoneInfo
 import numpy as np
 from big_cfg import LON0, LAT0, LON1, LAT1, RES, cell, F
@@ -145,8 +146,9 @@ def collect(folder, st, now, env, http, budget):
                     p, x = os.path.join(tmp, "p.nc4"), {"updated": e["updated"]}; keep = os.path.join(folder, e["name"] + ".npz"); old = st.get(e["name"], {})
                     try:
                         try: pace.download(N.box_url(e["url"]), p, tok, http, clock, N.MAX_BYTES)
-                        except pace.PaceError as err:
-                            if "HTTP 404" in str(err): raise N.Damaged("listed, but the file isn't there") from None
+                        except IncompleteRead: raise N.Damaged("cut off before its end") from None
+                        except pace.PaceError as err:   # 401 and 403: our login. 408 and 429: slow down. Any other 4xx is about this one file
+                            if re.match(r"NASA answered HTTP 4(?!01|03|08|29)", str(err)): raise N.Damaged(f"listed, but {err}") from None
                             raise
                         v = read_pass(p, e["t"]); x["share"] = round(share_of(v), 4)
                         if share_of(v) >= SCRAP: np.savez_compressed(keep, f=np.round(v, 2).astype("f4")); x["kept"] = True

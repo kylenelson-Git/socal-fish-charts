@@ -9744,7 +9744,7 @@ function refreshAll() {
     if (navigator.onLine === false) { toast('No signal. Showing what’s saved on your phone.', 4000); return; }
     toast('Refreshing…', 0); passWhy = ''; const t0 = Date.now();
     const [{ fresh, ok }, newApp] = await Promise.all([refreshData(), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
-    if (!ok) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
+    if (!ok) { toast(`${passWhy ? `${passWhy} ` : ''}Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.`, 5000); return; }
     fbFlush(); tidePrefetch(); crewPoll(true);
     if (newApp) { toast('Getting the newest version of the app…', 6000); return; }   // it reloads itself when ready
     // fixes-data (Dec 14): the build names its day when it isn't today's, and only what loaded this time is "checked just now"

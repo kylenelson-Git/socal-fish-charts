@@ -134,6 +134,16 @@ g = {"12-22 23:20": {}, "12-22 21:40": {}, "12-22 20:00": {}}; n = Gone(g); p = 
 for _ in range(5): n = Gone(g); run(n, keep=True); got += n.got()
 t("and each is asked for three times, no more", got == 7, got)
 
+class Cut(Part):   # the connection ends before the file does
+    def __call__(s, req, timeout):
+        if "20261222214000" in req.full_url and "opendap" in req.full_url:
+            import http.client; s.log.append(("opendap", req.full_url, {})); r = io.BytesIO(b""); r.read = lambda n: (_ for _ in ()).throw(http.client.IncompleteRead(b"x", 9)); return r
+        return Nasa.__call__(s, req, timeout)
+for code in (400, 410, "cut"):
+    fresh(); got, ok = 0, True
+    for k in range(5): n = (Cut if code == "cut" else Part)({"12-22 21:40": {}, "12-22 20:00": {}}); n.code = code; p = run(n, keep=True); got += n.got(); ok = ok and p and p["t"] == "2026-12-22T20:00Z"
+    t(f"a file that answers {code} never hides the pass before it, and is asked for three times", ok and got == 4, (got, run.out))
+
 # what must leave the choice out
 def out(name, passes, want="", prep=None, **k):
     fresh()
