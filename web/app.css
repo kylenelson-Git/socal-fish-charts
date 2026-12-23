@@ -115,7 +115,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #legend { position: relative; box-sizing: border-box; cursor: pointer; overflow-y: auto; overscroll-behavior: contain;
   max-height: var(--keyh, 40vh); padding: 5px 9px 6px; font-size: 11.5px; }
 #legend.mini { padding: 1px 9px 4px; overflow: visible; } #legend.mini::after { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 46px; }   /* the thin row takes a full-size tap: a little of the map under it opens the key too */
-.keystrip { display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 17px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; } .keystrip b { font-weight: 700; } .keystrip span, .keystrip b { flex: none; } .keystrip i { flex: 1 1 auto; width: 30px; min-width: 10px; height: 9px; border-radius: 4px; } .keystrip .kc { flex: 1 1 auto; } .keystrip .shut { color: #d61f45; } .keystrip em { font-style: normal; font-weight: 700; } .keystrip u { text-decoration: none; color: var(--sub); font-size: 11px; }
+.keystrip { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: 12.5px; line-height: 17px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; } .keystrip b { font-weight: 700; } .keystrip span, .keystrip b { flex: none; } .keystrip i { flex: 1 1 auto; width: 12px; min-width: 10px; height: 9px; border-radius: 4px; } .keystrip .kc { flex: 1 1 auto; } .keystrip .shut { color: #d61f45; } .keystrip em { font-style: normal; font-weight: 700; } .keystrip u { text-decoration: none; color: var(--sub); font-size: 11px; }
 #legend:not(.mini) { width: 0; min-width: 100%; } #legend:not(.mini) .keystrip { display: none; }
 #legend .bar { height: 10px; border-radius: 5px; margin: 4px 0 2px; }
 #legend .ends { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
@@ -236,14 +236,15 @@ table.buoys .n { text-align: right; font-variant-numeric: tabular-nums; white-sp
 
 /* ---------- v0.2: depth tools, crosshair, routes, tracks, tides, mark icons ---------- */
 .recpill { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; box-sizing: border-box; max-width: 100%; min-height: 44px; padding: 4px 6px 4px 13px; border: 0; border-radius: 22px; background: #d61f45; color: #fff; font-size: 13px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.recpill[hidden] { display: none; } .recpill b { padding: 6px 12px; border-radius: 16px; background: #fff; color: #b01535; }
+.recpill { gap: 8px; } .recpill > span { letter-spacing: -.45px; } .recpill[hidden] { display: none; } .recpill b { padding: 6px 12px; border-radius: 16px; background: #fff; color: #b01535; }
 /* one first-visit tip at a time: a small strip under the views, out of the way of any open panel */
 #tipStrip { position: relative; z-index: 1; box-sizing: border-box; width: min(304px, calc(100vw - 16px)); min-height: 44px; display: flex; align-items: center; gap: 2px; padding: 3px 4px 3px 10px; border: 1px solid #36597d; border-radius: 12px; background: var(--navy); color: #fff; font-size: 13px; line-height: 16px; font-weight: 500; letter-spacing: -.15px; } #tipStrip[hidden] { display: none; } .tiptext { flex: 1 1 auto; min-width: 0; }
 #tipStrip button { flex: none; min-width: 44px; min-height: 44px; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 13.5px; font-weight: 700; } #tipNext { text-decoration: underline; } #tipClose { font-size: 22px !important; } #tipStrip:has(#tipNext[hidden]) { padding: 6px 10px; pointer-events: none; }
 :is(body.spot-open, body.opt-open, body.routing, body.navigating, body:has(#wbShelf:not([hidden]))) #tipStrip, #views:has(#legend:not(.mini):not([hidden])) ~ #tipStrip { display: none; }
 /* on its side or on a computer there is room beside the label: a recording stands there, clear of the panels */
-@media (max-height: 480px), (min-width: 900px) { #recPill { position: fixed; top: calc(8px + var(--safe-t)); right: calc(8px + var(--safe-r)); max-width: 270px; } body.tracking #stamp { max-width: calc(100vw - 346px - var(--safe-l) - var(--safe-r)); } }
+@media (max-height: 480px), (min-width: 900px) { #recPill { position: fixed; top: calc(8px + var(--safe-t)); right: calc(8px + var(--safe-r)); max-width: 284px; } body.tracking #stamp { max-width: calc(100vw - 360px - var(--safe-l) - var(--safe-r)); } }
 @media (max-height: 480px) { #recPill { top: calc(2px + var(--safe-t)); } }
+@media (max-height: 480px) and (max-width: 640px) { body.tracking #stamp .sl ~ .ic { display: none; } }   /* the words need the bell's room there */
 @media (min-width: 900px) { #recPill { right: calc(66px + var(--safe-r)); } body.tracking #stamp { max-width: 460px; } }
 body.navigating #topLeft { z-index: 965; }
 @media (max-width: 359px) { #views { min-width: 236px; } .keystrip { gap: 5px; font-size: 12px; } }
