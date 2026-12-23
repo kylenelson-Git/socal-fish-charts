@@ -255,7 +255,7 @@ async def main():
                 const drawn = [...document.querySelectorAll('.lmt, .buoytag, .buoydot')].some(k => { const b = k.getBoundingClientRect(); return x > b.left - 4 && x < b.right + 4 && y > b.top - 4 && y < b.bottom + 4; }); if (!drawn && dots.every(o => o === d || Math.hypot(o[0] - x, o[1] - y) > d[2] + 6)) out.push([x, y]); } return out.slice(0, 3); }"""
             seen = 0
             for at, z in (((33.2, -117.6), 7), ((33.2, -117.6), 8), ((33.5, -118.3), 8), ((33.1, -117.5), 9)):
-                await go(pg, at, z, 400)
+                await go(pg, at, z, 100); await go(pg, at, z, 400)   # (twice: the map keeps to its limits for the old zoom on the first)
                 for q in await pg.evaluate(NEAR):
                     seen += 1; await pg.touchscreen.tap(*q); await pg.wait_for_timeout(500); r = await pg.evaluate("[document.querySelector('#landCard').hidden && !document.querySelector('#readout').hidden, (document.querySelector('#rdName') || {}).innerText, sfcT.map.getZoom()]")
                     if not r[0] or "uoy" in (r[1] or "") or r[2] != z: wrong.append([z, q, r])
