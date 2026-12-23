@@ -274,7 +274,7 @@ let stampLast = null;   // the label's words as last said (stampSay)
 { const low = $('#low'), rb = $('#routebar'), ab = $('#anchorBar'), top = [$('#brandHome'), $('#stamp')], left = $('#topLeft'), nav = $('#navbar'), over = [$('#lowLeft'), rb, $('#readout'), $('#optPanel')], root = document.documentElement.style;
   const foot = es => Math.max(0, ...es.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.bottom));
   const fit = () => {   // --tb: under the Home button and the label (two lines, or three when a warning is long); --nb: under the steering bar too; --vb: under the views, for a note
-    const r = low.getBoundingClientRect(), tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`); const low0 = r.height ? r.top : innerHeight, nb = foot([nav, ...(innerWidth < 376 ? [$('#navFull')] : [])]) || tb, vb = Math.max(tb, nb, foot([...left.children, $('#navFull'), $('#navBack')])) + 6;
+    const r = low.getBoundingClientRect(), tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`); const low0 = r.height ? r.top : innerHeight, tab = $('#navFull').getBoundingClientRect(), nb = foot([nav, ...(tab.width && $('#recPill').getBoundingClientRect().right > tab.left ? [$('#navFull')] : [])]) || tb, vb = Math.max(tb, nb, foot([...left.children, $('#navFull'), $('#navBack')])) + 6;
       root.setProperty('--nb', `${Math.round(Math.min(nb + 5, low0 - 54))}px`); root.setProperty('--vb', `${Math.round(vb > low0 - 60 ? tb + 6 : vb)}px`);
       // the open key stops above whatever is open below it, with room for a running recording between them
       const under = Math.min(low0, ...[...over, ab].map(e => e.getBoundingClientRect()).filter(b => b.height && b.left < innerWidth / 2).map(b => b.top)), key = $('#legend').getBoundingClientRect(), pill = $('#recPill').getBoundingClientRect();
@@ -8079,15 +8079,15 @@ function navWatchOn() {   // (a watch the phone refused is over: turning locatio
   if (navWatch == null && 'geolocation' in navigator)
     navWatch = navigator.geolocation.watchPosition(onNavFix, e => { navDenied = e.code === 1; navLost = true; navHud(navDenied ? '' : 'Waiting for GPS…'); }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
 }
-function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } navDenied = false; navWatchOn(); navHud(); }
+function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } if (navDenied) navLost = true; navDenied = false; navWatchOn(); navHud(); }
 function startNav(ll, name, hid = false) {   // hid: this trip's panel was hidden for a full map when the app closed
-  ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}) }; store.set('navTo', navTo); navArrived = navLost = false;
+  ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}) }; store.set('navTo', navTo); navArrived = false;
   $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false);
   navShow();
   if (navTarget) map.removeLayer(navTarget);
   navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
-  navDenied = false; navWatchOn();
-  wakeOn();
+  if (navDenied) { if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } navDenied = false; navLost = true; }   // a refused watch is over: ask again, and trust nothing until it answers
+  navWatchOn(); wakeOn();
   const T = L.latLng(navTo.lat, navTo.lon);
   navFitted = false;
   if (lastFix && Date.now() - lastFix.t < 120000) { navFix = navFix || { ll: lastFix.ll, t: lastFix.t, sog: null, cog: null, acc: 50 }; navTo.from = [+lastFix.ll.lat.toFixed(6), +lastFix.ll.lng.toFixed(6)]; store.set('navTo', navTo); }
@@ -8095,7 +8095,7 @@ function startNav(ll, name, hid = false) {   // hid: this trip's panel was hidde
   navHud();
 }
 function stopNav() {
-  navTo = null; navFix = null; navDenied = false; store.set('navTo', null);
+  navTo = null; navFix = null; navDenied = navLost = false; store.set('navTo', null);
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
   for (const l of [navLine, navTarget, navMe, navHead]) if (l) map.removeLayer(l); navLine = navTarget = navMe = navHead = null; boatDone('nav');
   navShow(); wakeOff();
@@ -8106,22 +8106,37 @@ const navHid = () => !!(navTo && navTo.hid);
 function navShow() {   // what shows: the panel, the one button that brings it back, or neither
   const hid = navHid(); $('#navbar').hidden = !navTo || hid; $('#navBack').hidden = !hid; document.body.classList.toggle('navigating', !!navTo && !hid);
   if (!navTo || hid) { document.body.classList.remove('navdash'); $('#navDash').hidden = true; }
-  clearInterval(navTick); navTick = hid ? setInterval(navBackSay, 5000) : null;   // the last position grows old without any news from the GPS
+  clearInterval(navTick); navTick = navTo ? setInterval(navAge, 5000) : null; if (!hid) navSaid('');   // the last position grows old without any news from the GPS
   wbUI(); wxUI();
 }
 function navHide(hid) {
   if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid; store.set('navTo', navTo);
-  navShow(); navHud(navLost && !navDenied ? 'Waiting for GPS…' : ''); $(hid ? '#navBack' : '#navFull').focus({ preventScroll: true });
+  navShow(); navHud(); $(hid ? '#navBack' : '#navFull').focus({ preventScroll: true });
+  const r = $('#readout'); if (!hid && !r.hidden && r.getBoundingClientRect().top < $('#navFull').getBoundingClientRect().bottom) { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } }   // a spot's card the panel would cover
 }
+// Can the boat on the map be trusted? null when it can, else what's wrong: the button's short words, the words said aloud, and the panel's line. Both use this one check.
+function navDoubt() {
+  if (navDenied) return { short: 'Loc. off', aloud: 'Location is off', line: '' };
+  if (!navFix || navLost) return { short: 'No GPS', aloud: 'No GPS position', line: 'Waiting for GPS…' };
+  const age = (Date.now() - navFix.t) / 60000, n = Math.floor(age), w = n >= 60 ? 'over an hour old' : `${n} minute${n === 1 ? '' : 's'} old`;
+  if (age > 1) return { short: n >= 60 ? 'GPS 1+ hr old' : `GPS ${n} min old`, aloud: `The last GPS position is ${w}`, line: `The last GPS position is ${w}` };
+  if (navFix.acc > 100) return { short: 'Rough GPS', aloud: `The GPS is rough, within ${Math.round(navFix.acc)} meters`, line: `The GPS is rough: ±${Math.round(navFix.acc)} m` };   // (as with an iPhone's Precise Location off)
+  return null;
+}
+function navSaid(t) { const e = $('#navSaid'); if (e.textContent !== t) e.textContent = t; }   // said by a screen reader, seen by no one
 function navBackSay() {   // the button's words: the distance left, or in yellow why the boat on the map can't be trusted
-  if (!navHid()) return; const b = $('#navBack'), age = navFix ? (Date.now() - navFix.t) / 60000 : 0, nm = navFix ? nmBetween(navFix.ll, L.latLng(navTo.lat, navTo.lon)) : null;
-  const [bad, short, aloud] = navDenied ? [true, 'Loc. off', 'Location is off'] : !navFix || navLost ? [true, 'No GPS', 'No GPS position'] : age >= 60 ? [true, 'GPS 1+ hr old', 'The last GPS position is over an hour old']
-    : age > 1 ? [true, `GPS ${Math.floor(age)} min old`, `The last GPS position is ${Math.floor(age)} minute${age < 2 ? '' : 's'} old`] : nm < .1 ? [false, 'Here', 'You’re there'] : [false, `${nm < 10 ? nm.toFixed(1) : Math.round(nm)} nm`, `${nm < 10 ? nm.toFixed(1) : Math.round(nm)} nautical miles left`];
-  b.classList.toggle('bad', bad); b.classList.toggle('long', short.length > 8); b.querySelector('b').textContent = short; b.setAttribute('aria-label', `Show Go To: ${navTo.name}. ${aloud}.`);
+  if (!navHid()) return; const b = $('#navBack'), bad = navDoubt(), was = b.classList.contains('bad'), nm = navFix ? nmBetween(navFix.ll, L.latLng(navTo.lat, navTo.lon)) : 0, far = nm < 10 ? nm.toFixed(1) : String(Math.round(nm));
+  const short = bad ? bad.short : nm < .1 ? 'Here' : `${far} nm`;
+  b.classList.toggle('bad', !!bad); b.classList.toggle('long', short.length > 8); b.querySelector('b').textContent = short; b.setAttribute('aria-label', `Show Go To: ${navTo.name}. ${bad ? bad.aloud : nm < .1 ? 'You’re there' : `${far} nautical miles left`}.`);
+  if (!!bad !== was) navSaid(bad ? `Go To: ${bad.aloud}.` : 'Go To: GPS is back.');   // once each way, not at every change of distance
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') navBackSay(); });
+function navAge() {   // every 5 seconds, and when the phone wakes: a position with no newer one behind it says so, in the button or in the panel
+  if (!navTo) return; if (navHid()) { navBackSay(); return; }
+  const d = navDoubt(); if (!d || !d.line || !navFix) return; navDash(); if ($('#navSub').textContent !== d.line) $('#navSub').textContent = d.line;
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') navAge(); });
 function onNavFix(p) {
-  const ll = L.latLng(p.coords.latitude, p.coords.longitude), now = Date.now();
+  const ll = L.latLng(p.coords.latitude, p.coords.longitude), at = Date.now(), now = p.timestamp > at - 864e5 && p.timestamp < at ? p.timestamp : at;   // when the phone measured it, which can be well before it's handed over
   let sog = p.coords.speed != null && p.coords.speed >= 0 ? p.coords.speed * 1.94384 : null, cog = p.coords.heading != null && !Number.isNaN(p.coords.heading) ? p.coords.heading : null;
   if (navFix && (sog == null || cog == null)) { const dts = (now - navFix.t) / 1000, d = map.distance(navFix.ll, ll);   // work it out from the last fix
     if (dts > 1 && d > 4) { if (sog == null) sog = d / dts * 1.94384; if (cog == null) cog = bearing(navFix.ll, ll); } }
@@ -8134,7 +8149,7 @@ function onNavFix(p) {
   navHud();
 }
 function navHud(msg) {
-  if (!navTo) return; const T = L.latLng(navTo.lat, navTo.lon);
+  if (!navTo) return; if (!msg) msg = (navDoubt() || {}).line; const T = L.latLng(navTo.lat, navTo.lon);
   $('#navName').textContent = navTo.name; navDash(msg); navBackSay();
   if (!navFix || navDenied) { $('#navNums').innerHTML = '<span class="nb"><b>—</b><small>BEARING</small></span><span class="nb"><b>—</b><small>NM</small></span><span class="nb"><b>—</b><small>ETA</small></span>';
     if (navDenied) $('#navSub').innerHTML = `<i class="ic ic-mark" aria-hidden="true"></i> Location is off. ${locBtn('nav')}`; else $('#navSub').textContent = msg || 'Waiting for GPS…'; return; }
@@ -8147,7 +8162,7 @@ function navHud(msg) {
   boatFix('nav', from, navFix.acc, navFix.sog, navFix.cog, false);
   if (moving && navFix.cog != null) { const r = Math.PI / 180, k = .25 / 60, ahead = L.latLng(from.lat + k * Math.cos(navFix.cog * r), from.lng + k * Math.sin(navFix.cog * r) / Math.cos(from.lat * r));   // where you're heading, 0.25 nm
     if (navHead) navHead.setLatLngs([from, ahead]); else navHead = L.polyline([from, ahead], { pane: 'trk', color: '#e8112d', weight: 4, interactive: false }).addTo(map); }
-  if (!navFitted) { navFitted = true; map.fitBounds(L.latLngBounds([from, T]), { paddingTopLeft: [40, Math.max(190, $('#navbar').offsetHeight + 70)], paddingBottomRight: [70, 100], maxZoom: 13 }); }
+  if (!navFitted) { navFitted = true; if (!(navHid() && userMoved)) map.fitBounds(L.latLngBounds([from, T]), { paddingTopLeft: [40, Math.max(190, $('#navbar').offsetHeight + 70)], paddingBottomRight: [70, 100], maxZoom: 13 }); }
   if (nm < .1 && !navArrived) { navArrived = true; toast(`🎯 You’re at ${navTo.name}.`, 6000); try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) { /* no vibration */ } }
 }
 $('#navEnd').onclick = stopNav; $('#navFull').onclick = () => navHide(true); $('#navBack').onclick = () => navHide(false);
@@ -8170,6 +8185,7 @@ function navDashBuild(box) {   // built once; every GPS fix then only changes th
     tiles: [...box.querySelectorAll('.nd')].map(d => ({ d, b: d.querySelector('b'), i: d.querySelector('i') })), more: box.querySelector('.nd-more'), rot: 0 };
 }
 function navDash(msg) {
+  if (!msg) msg = (navDoubt() || {}).line;
   const on = S.navDash !== false, box = $('#navDash'), btn = $('#navDashBtn'); if (navHid()) return;   // hidden for a full map: a new position or setting doesn't bring it back
   box.hidden = !on; $('#navNums').hidden = on; $('#navSub').hidden = on; document.body.classList.toggle('navdash', on); btn.textContent = on ? 'Less ▴' : 'Dash ▾'; btn.setAttribute('aria-expanded', String(on));
   if (!on || !navTo) return;

@@ -512,10 +512,11 @@ body.navdash #tools { display: none; }
 #navFull span { padding: 5px 14px 7px; border: 2px solid #ff00c8; border-top: 0; border-radius: 0 0 14px 14px; background: #0b1c2c; font: 800 14px/18px system-ui, sans-serif; white-space: nowrap; } #navFull i { font-style: normal; }
 #navBack { position: fixed; z-index: 900; top: var(--tb, calc(57px + var(--safe-t))); right: calc(8px + var(--safe-r)); box-sizing: border-box; width: 60px; height: 56px; padding: 2px 0; display: grid; justify-items: center; align-content: center; gap: 2px;
   border: 2.5px solid #ff00c8; border-radius: 14px; background: #0b1c2c; color: #fff; font: 800 13px/15px system-ui, sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
+#navSaid { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #navBack[hidden] { display: none; } #navBack b { font: inherit; } #navBack .ic { width: 24px; height: 24px; color: #ff5cdc; }
 #navBack.bad { border-color: #0b1c2c; background: #ffd23f; color: #0b1c2c; } #navBack.bad .ic { color: inherit; } #navBack.long { font-size: 12px; line-height: 14px; } #navBack.long .ic { display: none; }
 @media (max-width: 375px), (max-height: 480px) { #navBack { width: 48px; font-size: 12px; } #navBack.long { font-size: 11px; line-height: 13px; } }
-@media (max-height: 480px) { #navBack { right: calc(122px + var(--safe-r)); } body.opt-open #navBack { display: none; }   /* clear of the lower-right buttons, which wrap to a second column there. Held sideways the big dash can fill the screen, so the tab is a button in the panel's top row */
+@media (max-height: 480px) { #navBack { right: calc(122px + var(--safe-r)); } body.opt-open #navBack { right: auto; left: calc(8px + var(--safe-l)); top: calc(var(--tb) + 56px); }   /* clear of the lower-right buttons, which wrap to a second column there. Held sideways the big dash can fill the screen, so the tab is a button in the panel's top row */
   #navFull { position: static; min-width: 0; height: 44px; margin: -3px 0; align-items: center; } #navFull span { padding: 8px 12px; border: 1.5px solid #ff00c8; border-radius: 19px; } }
 @media (min-width: 900px) { #navBack { right: calc(66px + var(--safe-r)); } }
 @media (max-width: 375px) { body.spot-open:has(#navBack:not([hidden])) #recPill { margin-top: 62px; } }   /* the views step aside for a spot there: a long recording goes under the button, never into it */
