@@ -17,9 +17,9 @@ socket.create_connection = blocked
 D = dt.date; UTC = dt.timezone.utc; H = 3600
 REQ, AGENTS, SLEPT = [], [], []
 class S:   # what the made-up server does; reset() before each part
-    status = {}; no_sst = set(); no_hours = set(); units = {}; last = None; bad = None; stuck = None; empty = None; cells = None; first = None; late = {}; few = None; obs_to = None; miss6 = False; harbor = False; wind = {}; water = {}; waves = {}; hole_on = None; quick = None; thin = False; near = False; area = 0; skew = 0
+    status = {}; no_sst = set(); no_hours = set(); units = {}; last = None; bad = None; stuck = None; empty = None; cells = None; first = None; late = {}; few = None; obs_to = None; miss6 = False; harbor = False; wind = {}; water = {}; waves = {}; hole_on = None; quick = None; thin = False; near = False; area = 0; skew = 0; brk = None; none = None
 def reset():
-    REQ.clear(); AGENTS.clear(); S.status = {}; S.no_sst = set(); S.no_hours = set(); S.units = {}; S.last = None; S.bad = None; S.stuck = None; S.empty = None; S.cells = None; S.first = None; S.late = {}; S.few = None; S.obs_to = None; S.harbor = False; S.wind = {}; S.water = {}; S.waves = {}; S.hole_on = None; S.quick = None; S.thin = False; S.near = False; S.area = S.skew = 0; SLEPT.clear()
+    REQ.clear(); AGENTS.clear(); S.status = {}; S.no_sst = set(); S.no_hours = set(); S.units = {}; S.last = None; S.bad = None; S.stuck = None; S.empty = None; S.cells = None; S.first = None; S.late = {}; S.few = None; S.obs_to = None; S.harbor = False; S.wind = {}; S.water = {}; S.waves = {}; S.hole_on = None; S.quick = None; S.thin = False; S.near = False; S.area = S.skew = 0; S.brk = S.none = None; SLEPT.clear()
 secs = lambda s: int(dt.datetime.fromisoformat(s.replace('Z', '+00:00')).timestamp())
 def temp(t, la, lo): return 15 + (la - 30) * .5 + (lo + 118) * .2 + (t // 86400 % 7) * .1                          # degrees C
 def uv(t, la, lo): return .1 + .05 * (la - 32) + .02 * (t // H % 5), -.2 + .03 * (lo + 118)                        # m/s
@@ -39,6 +39,9 @@ def server(url):
     q = urllib.parse.unquote(url); kind = 'sst' if 'jplMUR' in q else 'w2' if 'HfrW2' in q else 'w6' if 'HfrW6' in q else 'obs'
     REQ.append((kind, q))
     if kind in S.status: no(url, S.status[kind], 'Not Found: Currently unknown datasetID=' + kind if S.status[kind] == 404 else 'busy')
+    if S.none == kind: no(url, 404, NONE)
+    a, b = [secs(x) for x in re.findall(r'\d{4}-\d\d-\d\dT[\d:]+Z', q)[:2]] if '(last)' not in q else (secs(re.search(r'\((2[^)]*)\)', q)[1]), 9e9)
+    if S.brk and S.brk[0] == kind and a <= secs(f'{S.brk[1]}T20:00:00Z' if kind != 'sst' else f'{S.brk[1]}T09:00:00Z') <= b: no(url, 500, 'Internal error')
     if S.empty == kind: return b'<html>busy</html>'
     if kind == 'obs':
         a, b = secs(re.search(r'time>=([^&]+)', q)[1]), secs(re.search(r'time<([^&]+)', q)[1])
@@ -75,6 +78,9 @@ def server(url):
         return nc(dims, {'analysed_sst': (v, 'degree_C')})
     u, v = uv(T, A, O); u = u + 0 * O; v = v + 0 * A; land = O > -117.3; u[land] = v[land] = np.nan
     if S.bad == 'fast': u[:, 3, 3] = 3.0
+    if S.bad == 'scale':
+        for x, t in enumerate(ts):
+            if abs(t - secs('2026-10-10T20:00:00Z')) < 40 * H: u[x] *= 100; v[x] *= 100
     if S.bad == 'patch': u[:, 2:9, 2:9] = 2.0
     if S.bad == 'wild': u[:, 4, 4] += .9
     if S.cells: i, h = S.cells; k = [x for x, t in enumerate(ts) if t // H % 24 == h]; u[k, i, i] = v[k, i, i] = np.nan
@@ -109,7 +115,7 @@ def cur(d, name, t, la, lo):
     n, c = int(m.sum()), int(m[:k].sum()); u, v = i8(g['u']), i8(g['v']); assert len(u) == n * d['nh']
     return None if u[h * n + c] == -128 else (u[h * n + c] / 100, v[h * n + c] / 100)
 
-wanted = lambda n: str(n) in os.environ.get('SFC_PARTS', '123456')
+wanted = lambda n: str(n) in os.environ.get('SFC_PARTS', '1234567')
 at = secs('2026-10-05T14:00:00Z')
 try:
     # ---------- 1. what a day holds ----------
@@ -153,9 +159,9 @@ try:
         check('3a a map not posted yet is left out and named, never called missing', d and 'sst' not in d and 'sst' in d['pend'] and '2026-10-10' in index(r)['pend'], d and (d.get('sst', '-'), d.get('pend')))
         S.no_sst = set(); run(r, D(2026, 10, 13)); d = day(r, D(2026, 10, 10)); check('3b it comes in on a later run, the rest kept', d and d.get('sst') and d['obs'] and d['cur2'] and d['cur6'], d and d.get('pend'))
         daily(r, D(2026, 10, 14), D(2026, 10, 15)); check('3b settled after the second look, five days on', 'pend' not in day(r, D(2026, 10, 10)) and '2026-10-10' not in index(r)['pend'], day(r, D(2026, 10, 10)).get('pend'))
-        reset(); S.no_sst = {D(2026, 10, 5)}; r = new(D(2026, 10, 5)); daily(r, D(2026, 10, 8), D(2026, 10, 15)); a = day(r, D(2026, 10, 5)); run(r, D(2026, 10, 16)); b = day(r, D(2026, 10, 5))
-        check('3c still absent after 10 days, with later dates posted: settled as none', 'sst' not in a and a['pend'] == ['sst'] and b.get('sst', '-') is None and 'pend' not in b, (a.get('pend'), b.get('sst', '-')))
-        n = len(REQ); run(r, D(2026, 10, 17)); check('3d a settled part is not asked for again', not any(k == 'sst' and '2026-10-05T' in q for k, q in REQ[n:]), REQ[n:])
+        reset(); S.no_sst = {D(2026, 10, 5)}; r = new(D(2026, 10, 5)); daily(r, D(2026, 10, 8), D(2026, 10, 15)); a = day(r, D(2026, 10, 5)); run(r, D(2026, 10, 16)); run(r, D(2026, 10, 17)); b = day(r, D(2026, 10, 5))
+        check('3c still absent on two looks after 10 days, with later dates posted: settled as none', 'sst' not in a and a['pend'] == ['sst'] and b.get('sst', '-') is None and 'pend' not in b, (a.get('pend'), b.get('sst', '-')))
+        n = len(REQ); run(r, D(2026, 10, 18)); check('3d a settled part is not asked for again', not any(k == 'sst' and '2026-10-05T' in q for k, q in REQ[n:]), REQ[n:])
         reset(); r = new(D(2026, 1, 1)); run(r, D(2026, 10, 12), 60); d = day(r, D(2026, 3, 1)); early = [q for k, q in REQ if k in ('w2', 'w6') and secs(re.search(r'\((2[^)]*)\)', q)[1]) < secs('2026-07-10T00:00:00Z')]
         check('3e older than the radar keeps: none, and never asked for', d and d.get('cur2', '-') is None and d.get('cur6', '-') is None and d['sst'] and d['obs'] and 'pend' not in d and not early, (d and d.get('pend'), early))
         reset(); t = secs('2026-10-10T07:00:00Z'); S.no_hours = {t + k * H for k in range(5, 20)}; r = new(); run(r, D(2026, 10, 12)); a = day(r, D(2026, 10, 10))
@@ -254,5 +260,39 @@ try:
         reset(); r = new(D(2026, 7, 25)); run(r, D(2026, 8, 3)); p = os.path.join(r, '2026', '2026-07-25.json.gz'); half = open(p, 'rb').read(); half = half[:len(half) // 2]; open(p, 'wb').write(half); log = run(r, D(2026, 12, 20), 40)
         check('6 damaged after the radar\'s server dropped the day: said so, left as it is, not in the list', '::error::' in log and '2026-07-25' in log and open(p, 'rb').read() == half and index(r)['have'][0][0] == '2026-07-26' and any('2026-07-25' in x for x in P.stale(r, D(2026, 12, 20))), (log[-300:], index(r)['have']))
         open(p + '.tmp', 'w').write('x'); run(r, D(2026, 12, 20)); check('6 no half-written files left', not [f for _, _, fs in os.walk(r) for f in fs if f.endswith('.tmp')])
+    # ---------- 7. long outages, stuck requests and second thoughts (the second review, Dec 22, 2026) ----------
+    if wanted(7):
+        X = D(2026, 10, 10); wind = lambda d, i=4: {x[0]: x for x in {q[0]: q for q in d['obs']}['46025'][i]}
+        for stop, hour in (('2026-10-10T13:00:00Z', '6 AM'), ('2026-10-11T04:00:00Z', '9 PM')):
+            for away in (3, 6, 12):
+                reset(); r = new(X); t = secs(stop); b = X + dt.timedelta(days=1 + away)
+                for k in range(2, away + 1, 2): S.obs_to = t; S.late = {'w2': t, 'w6': t}; run(r, X + dt.timedelta(days=k))
+                S.obs_to = None; S.late = {}; run(r, max(b, D(2026, 10, 15))); d = day(r, X)
+                check(f'7a everything stops at {hour} for {away} days: the day is whole in the end', len(wind(d)) == 26 and d['cur2']['got'] == 26 and d['cur6']['got'] == 26, (len(wind(d)), d['cur2']['got'], d.get('pend')))
+        reset(); t0 = secs('2026-10-10T06:00:00Z'); S.no_hours = {t0 + k * H for k in range(-24, 50)}; r = new(D(2026, 10, 1))
+        for k in range(12, 24): run(r, D(2026, 10, k))
+        a = day(r, X); S.no_hours = set(); n = len(REQ)
+        for k in range(24, 42): run(r, D(2026, 10, 1) + dt.timedelta(days=k - 1))
+        b = day(r, X); check('7b a radar day posted two weeks late is picked up, and was never "no record"', 'cur2' not in a and 'cur2' in a['pend'] and b.get('cur2') and b['cur2']['got'] == 26, (a.get('cur2', '-'), b.get('cur2') is None, b.get('pend')))
+        reset(); S.no_hours = {t0 + k * H for k in range(26)}; r = new(D(2026, 10, 1)); n = 0
+        for k in [*range(20), 26, 32, 40, 48, 56, 64, 72, 80, 88, 92]: m = len(REQ); run(r, D(2026, 10, 12) + dt.timedelta(days=k)); n += sum(1 for kind, q in REQ[m:] if k > 12 and kind == 'w2' and secs(re.search(r'\((2[^)]*)\)', q)[1]) < secs('2026-10-12T00:00:00Z'))
+        check('7b a radar day that never comes costs a few requests, then is none once the server has dropped it', day(r, X).get('cur2', '-') is None and 'pend' not in day(r, X) and n <= 7, (n, day(r, X).get('pend')))
+        reset(); S.bad = 'scale'; r = new(D(2026, 10, 1))
+        for k in (12, 14, 16, 18, 20, 21): run(r, D(2026, 10, k))
+        a = day(r, X); S.bad = None
+        for k in range(22, 38, 3): run(r, D(2026, 10, 1) + dt.timedelta(days=k - 1))
+        check('7c a radar map in the wrong scale is "can\'t be used", not "no record"', 'cur2' not in a and day(r, X).get('cur2'), (a.get('cur2', '-'), a.get('pend')))
+        for kind, p, brk in (('obs', 'obs', D(2025, 9, 9)), ('w2', 'cur2', D(2026, 8, 15)), ('sst', 'sst', D(2026, 10, 7))):
+            reset(); S.brk = (kind, brk); r = new(D(2025, 8, 1) if kind == 'obs' else D(2026, 7, 20)); 
+            for k in range(26): run(r, D(2026, 10, 12) + dt.timedelta(days=k))
+            miss = [x for x in (P.FIRST + dt.timedelta(days=i) for i in range((D(2026, 11, 4) - P.FIRST).days)) if not (day(r, x) or {}).get(p) and not (p == 'cur2' and x < D(2026, 7, 20))]
+            check(f'7d one date NOAA can\'t serve ({kind}): every other date comes in', set(miss) <= {brk, brk - dt.timedelta(days=1), brk + dt.timedelta(days=1)} and len(miss) >= 1, miss[:8])
+            S.brk = None; [run(r, D(2026, 11, 7) + dt.timedelta(days=k)) for k in range(3)]; check(f'7d and that one too once it can ({kind})', all((day(r, x) or {}).get(p) for x in miss))
+        reset(); S.wind = {t: (5, 6) for t in range(secs('2026-10-11T05:10:00Z'), secs('2026-10-11T12:00:00Z'), 600)}; r = new(X); run(r, D(2026, 10, 12)); a = wind(day(r, X)); check('7e a sensor that sticks late in the evening is caught that day', not {24, 25} & set(a) and 20 in a, sorted(a)[-4:])
+        reset(); S.water = {t0 + 12 * H: 19.9}; r = new(X); run(r, D(2026, 10, 12)); a = wind(day(r, X), 6); S.water = {t0 + 12 * H + k * 600: 'NaN' for k in range(-4, 5)}; run(r, D(2026, 10, 15)); b = wind(day(r, X), 6); check('7e a reading NOAA has withdrawn goes, the rest stay', 12 in a and 12 not in b and len(b) == 25, (a.get(12), b.get(12), len(b)))
+        reset(); S.hole_on = D(2026, 9, 5); r = new(D(2026, 9, 1)); [run(r, D(2026, 10, 12), 40) for _ in range(7)]; a = day(r, D(2026, 9, 5)); check('7f seven looks in one day are one look', 'sst' not in a and 'sst' in a['pend'], a.get('sst', '-'))
+        reset(); r = new(D(2026, 10, 1)); run(r, D(2026, 10, 12)); S.few = True; [run(r, D(2026, 10, k)) for k in range(13, 26)]; x = P.stale(r, D(2026, 10, 25)); check('7g radar thinned to a few places is reported, both maps', len(x) == 2 and 'cur2' in x[0] and 'cur6' in x[1], x)
+        reset(); r = new(D(2026, 10, 1)); run(r, D(2026, 10, 12)); P.FIRST = D(2026, 9, 1); S.none = 'obs'; run(r, D(2026, 10, 12), 40); a = day(r, D(2026, 9, 5)); S.none = None; run(r, D(2026, 10, 13), 40); check('7h one wrong "no matching results" writes nothing off', a and 'obs' not in a and day(r, D(2026, 9, 5)).get('obs'), a and a.get('obs', '-'))
+
 finally: shutil.rmtree(TMP, ignore_errors=True)
 print(f"{'FAILED: ' + ', '.join(fails) if fails else 'all passed'}"); sys.exit(1 if fails else 0)

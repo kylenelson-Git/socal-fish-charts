@@ -4,19 +4,21 @@ sent anywhere, and phones never ask NOAA.
 
   python3 past_days.py ROOT [--max-requests N] [--today YYYY-MM-DD]      exit 3: a kind of data has stopped, or a file is damaged
 
-ROOT/index.json      {"v":1, "built", "from", "to", "curFrom", "have":[[first,last],...], "pend":[days that may still get more], "last":{part: its newest date}}
+ROOT/index.json      {"v":1, "built", "from", "to", "curFrom", "have":[[first,last],...], "pend":[days that may still get more], "last":{part: its newest date},
+                      "hard": {part: [[first,last],...]} (requests that failed: asked for in halves, after everything else)}
 ROOT/YYYY/YYYY-MM-DD.json.gz   one Pacific date, gzipped (the app unpacks it, as it does the depth tiles): {"v":1, "day",
   "t0" (hour, seconds since 1970, 1 h before midnight), "nh" (hours), "pend":[parts that may still get more], and
   "sst": NASA's MUR map of that date, every other cell (0.02 degrees), tenths of a degree F, 0 = land or none, each row as differences
   "cur2", "cur6": NOAA/Scripps shore radar, the 2 km and the 6 km map: m = one bit per cell, 1 when it has a reading in any hour; u and v =
          those cells in order, each hour's in turn, whole cm/s as signed bytes (-128 = none)
   "obs": buoys and shore stations, [[id, name, lat, lon, [[hour index, minutes from t0, dir, kn, gust kn] ...], [[..., ft, s, dir] ...], [[..., F] ...]]]
-  "asked": {part: how old the date was at its last good answer}, "bad": {part: answers that couldn't be used}}   (for this script)}
+  "asked": {part: how old the date was at its last good answer}, "tries": {part: [days with an empty answer, days with one that couldn't be used, last day]}   (for this script)}
 
-A part is null only when there is no record we can get: the server answered properly, holds later dates, and has nothing for this one SETTLE days
-on; or the radar's server has dropped the day. An outage, a late post or a broken map is never "no record": the part stays out and in "pend".
-A date is looked at from READY days on and once more REDO days on (late readings; NASA's finished map). A second look only adds or
-improves, it never takes readings away. Measurements only: no forecast and no ocean model.
+A part is null only when there is no record we can get. Temperature and buoys: the server answered properly on two days, SETTLE days on, holds
+later dates, and has nothing for this one. Radar: its server has dropped the day. An outage, a late post or a broken map is never "no
+record": the part stays out and in "pend". A date is looked at from READY days on and once more REDO days on (late readings; NASA's finished
+map), and that look counts only when the server's data runs past the end of the date. A second look adds and improves; it takes a
+reading away only when NOAA has withdrawn it or the checks, with the hours after it, throw it out. No forecast and no ocean model.
 
 Politeness: at most --max-requests a run (default 12), one at a time with PAUSE seconds between. A dataset that fails is left alone for the rest
 of the run; a server that refuses (403, 429, 503) or fails three times is left alone altogether. The radar's server keeps about 91 days,
@@ -33,8 +35,10 @@ SERVER = "https://coastwatch.pfeg.noaa.gov/erddap"
 FIRST = dt.date(2022, 1, 1)      # temperature, wind and waves from here
 RADAR_KEEPS = 89                 # days back that are safely whole on the radar's server (it keeps about 91)
 STALE = 7                        # days without a new date before the job says so (a red run, which GitHub emails)
-READY, REDO, SETTLE = 2, 5, 10   # a date is asked for READY days on, once more REDO days on; a part still absent after SETTLE days is settled as none
-BAD_TRIES = 5                    # answers for a date that can't be used before it is given up as none
+READY, REDO, SETTLE = 2, 5, 10   # a date is asked for READY days on, once more REDO days on; a part still absent after SETTLE days may be settled as none
+AGAIN = 15                       # days between looks for radar that is still missing or thin after that, while its server has the day
+EMPTY_TRIES, BAD_TRIES = 2, 5    # days with an empty answer, or with one that can't be used, before temperature or buoys are given up as none
+PAD = 6 * 3600                   # buoy readings asked for on both sides of a date, so its first and last hours are checked like the rest
 PAUSE = float(os.environ.get("SFC_PAST_PAUSE", "3"))
 LA, UTC = ZoneInfo("America/Los_Angeles"), dt.timezone.utc
 SST_LA, SST_LO, SST_STEP = (29.90, 34.50), (-120.60, -115.40), 2
@@ -169,16 +173,17 @@ def get_radar(cl, days, part):
     raw = cl.get(ds, griddap(ds, ["water_u", "water_v"], rng(t0, a + (n - 1) * 3600, la, lo)))
     if raw is None: return {}, set(), None
     g = nc(raw, ["time", "latitude", "longitude", "water_u", "water_v"], {**AXES, "water_u": "m s-1", "water_v": "m s-1"})
-    dy, dx = regular(g["latitude"], "latitude"), regular(g["longitude"], "longitude"); inside(g, la, lo, max(dy, dx)); tm = {int(t): k for k, t in enumerate(g["time"])}; out = {}
+    dy, dx = regular(g["latitude"], "latitude"), regular(g["longitude"], "longitude"); inside(g, la, lo, max(dy, dx)); tm = {int(t): k for k, t in enumerate(g["time"])}; out, bad = {}, set()
     grid = dict(zip(GRID, (round(float(g["latitude"][0]), 6), round(float(g["longitude"][0]), 6), round(dy, 7), round(dx, 7), *g["water_u"].shape[1:])))
     for d in days:
         s, nh = span(d); U = np.full((nh,) + g["water_u"].shape[1:], np.nan); V = U.copy()
         for h in range(nh):
             k = tm.get(s + h * 3600)
             if k is not None: U[h], V[h] = g["water_u"][k], g["water_v"][k]
-        clean_radar(U, V); x = pack_radar(part, grid, U, V)
+        some = np.isfinite(U).any(); clean_radar(U, V); x = pack_radar(part, grid, U, V)
         if x: out[d] = x
-    return out, set(), int(g["time"].max())
+        elif some: bad.add(d)      # a map, but nothing in it can be right
+    return out, bad, int(g["time"].max())
 
 
 def clean_obs(d):
@@ -205,11 +210,13 @@ def clean_obs(d):
     return pd.concat(out) if out else d
 
 
+class Obs(list): """A date's stations; .sent: the hours each one has a line for in this answer, blank or not."""
+
 def get_obs(cl, days):
     """For each station and hour the reading nearest the hour (within 30 minutes), wind, waves and water each on its own."""
     t0 = span(days[0])[0]; a, n = span(days[-1]); t1 = a + n * 3600
     cols = ["station", "station_name", "longitude", "latitude", "time", "WD", "WSPD", "GST", "WVHT", "DPD", "MWD", "WTMP"]
-    q = ",".join(cols) + f"&time>={iso(t0 - 1800)}&time<{iso(t1)}&latitude>={OBS_LA[0]}&latitude<={OBS_LA[1]}&longitude>={OBS_LO[0]}&longitude<={OBS_LO[1]}"
+    q = ",".join(cols) + f"&time>={iso(t0 - PAD)}&time<{iso(t1 + PAD)}&latitude>={OBS_LA[0]}&latitude<={OBS_LA[1]}&longitude>={OBS_LO[0]}&longitude<={OBS_LO[1]}"
     raw = cl.get("cwwcNDBCMet", f"{SERVER}/tabledap/cwwcNDBCMet.csv?" + urllib.parse.quote(q, safe=",&=:"))
     if raw is None: return {}, set(), None
     text = raw.decode("utf-8", "replace"); head = text.split("\n", 2)
@@ -218,7 +225,7 @@ def get_obs(cl, days):
     if (u["WSPD"], u["GST"], u["WVHT"], u["WTMP"], u["time"]) != ("m s-1", "m s-1", "m", "degree_C", "UTC"): raise ValueError(f"station table: units {u}")
     d = pd.read_csv(io.StringIO(text), skiprows=[1])
     d["t"] = (pd.to_datetime(d.time, utc=True) - pd.Timestamp(0, tz="UTC")).dt.total_seconds().astype("int64")
-    newest = int(d.t.max()); d = clean_obs(d); out = {}
+    newest = int(d.t.max()); raw = {str(sid): np.sort(g.t.to_numpy()) for sid, g in d.groupby("station")}; d = clean_obs(d); out = {}
     val = lambda x, k=1.0, nd=0: None if not np.isfinite(x) else (round(float(x) * k, nd) if nd else int(round(float(x) * k)))
     def hourly(g, need, s, nh, row):
         ok = np.isfinite(g[need]); t = g["t"][ok]
@@ -241,7 +248,8 @@ def get_obs(cl, days):
                 nb = sorted(w[x[0]] for w in by if x[0] in w); return len(nb) >= 2 and abs(x[2] - nb[len(nb) // 2]) > 7
             q[6] = [x for x in q[6] if not far(x)]
         part = [q for q in part if q[4] or q[5] or q[6]]
-        if part: out[day] = part
+        at = s + 3600 * np.arange(nh); sent = {sid: {int(h) for h in np.where(np.abs(t[None, :] - at[:, None]).min(1) <= 1800)[0]} for sid, t in raw.items()}
+        if part: out[day] = Obs(part); out[day].sent = sent
     return out, set(), newest
 
 
@@ -258,23 +266,29 @@ def load(root, day):
     except (OSError, EOFError, zlib.error, ValueError, KeyError, TypeError): pass
     return {"v": 1, "day": day.isoformat(), "t0": span(day)[0], "nh": span(day)[1]}, True
 
+whole = lambda d, p: p not in RADAR or d[p]["got"] >= RADAR_MIN_HOURS * d["nh"]      # enough of the day's hours have a full radar map
+
 def final(d, p, age):
     """Nothing more is coming for this part."""
     if p in d and d[p] is None: return True
     if p in RADAR and age > RADAR_KEEPS: return True
-    asked = d.get("asked", {}).get(p, -1)
-    return p in d and asked >= REDO and (p not in RADAR or asked > SETTLE or d[p]["got"] >= RADAR_MIN_HOURS * d["nh"])
+    return p in d and d.get("asked", {}).get(p, -1) >= REDO and whole(d, p)
 
-def wants(d, p, age): return age >= READY and not final(d, p, age) and (p not in d or age >= REDO)
+def wants(d, p, age):
+    if age < READY or final(d, p, age) or (p in d and age < REDO): return False
+    asked = d.get("asked", {}).get(p, -1)
+    return p not in RADAR or age <= SETTLE + 1 or asked <= SETTLE or age - asked >= AGAIN      # radar that stays missing or thin: a few more looks
 
 def better(p, old, new, nh):
     """The part to keep: a second look adds and improves, and never takes readings away."""
     if not old: return new
     if p == "sst": return new if new["n"] >= .98 * old["n"] else old
     if p == "obs":
-        have = {q[0]: q for q in old}
-        for q in new:
-            o = have.get(q[0]); have[q[0]] = q if not o else [*q[:4], *(b if len(b) >= len(a) else sorted(({x[0]: x for x in a} | {x[0]: x for x in b}).values()) for a, b in zip(o[4:], q[4:]))]
+        have = {q[0]: q for q in new}
+        for o in old:      # an hour this answer has a line for is as this answer says, blank or not; the rest is kept
+            keep = [[x for x in a if x[0] not in new.sent.get(o[0], ())] for a in o[4:]]; q = have.get(o[0], [*o[:4], [], [], []])
+            q = [*q[:4], *(sorted(({x[0]: x for x in a} | {x[0]: x for x in b}).values()) for a, b in zip(keep, q[4:]))]
+            if any(q[4:]): have[o[0]] = q
         return [have[k] for k in sorted(have)]
     if [old[k] for k in GRID] != [new[k] for k in GRID]: return new if new["n"] > old["n"] else old
     a, b = unpack_radar(old, nh), unpack_radar(new, nh); fresh = np.isfinite(b[0])
@@ -301,7 +315,7 @@ def runs(days, most):
         else: out.append([d])
     return out
 
-holds = lambda d: ({p for p in PARTS if d.get(p)}, "pend" in d)      # what a day has, and whether more may come
+holds = lambda d: ({p for p in PARTS if d.get(p)}, "pend" in d, {p for p in PARTS if d.get(p) and whole(d, p)})      # what a day has, whether more may come, what it has in full
 
 def stale(root, today):
     """What has had no new date for STALE days, and damaged files: a line each. The radar's server drops a day after about 91, so a quiet stop loses days for good."""
@@ -329,43 +343,63 @@ def update(root, today, cap=12):
             if json.dumps(d) != before: save(root, d)
         for p in PARTS:
             if wants(d, p, age(day)): want[p].append(day)
+    try:
+        with open(os.path.join(root, "index.json")) as f: hard = {p: [[dt.date.fromisoformat(x) for x in r] for r in v] for p, v in json.load(f).get("hard", {}).items()}
+    except (OSError, ValueError, AttributeError): hard = {}
+    span_of = lambda a, b: [a + dt.timedelta(days=k) for k in range((b - a).days + 1)]
+    hard = {p: [g for r in hard.get(p, []) for g in runs([x for x in span_of(*r) if x in want[p]], 99)] for p in PARTS}; apart = {p: {x for r in hard[p] for x in r} for p in PARTS}
     turn = [PARTS[(k + today.toordinal()) % 4] for k in range(4)]; todo = []      # a different source first each day, so one that keeps failing never blocks the rest
-    old = {p: [x for x in want[p] if age(x) > SETTLE + 1] for p in PARTS}; soon = lambda r: age(r[0]) > RADAR_KEEPS - 14
+    old = {p: [x for x in want[p] if age(x) > SETTLE + 1 and x not in apart[p]] for p in PARTS}; soon = lambda r: age(r[0]) > RADAR_KEEPS - 14
     radar = sorted(((p, r) for p in turn if p in RADAR for r in runs(old[p], RUN_DAYS[p])), key=lambda x: x[1][0])
     todo += [x for x in radar if soon(x[1])]                                                 # the radar days about to expire,
     for p in turn:
-        new = [x for x in want[p] if age(x) <= SETTLE + 1]
-        if new: todo.append((p, [new[0] + dt.timedelta(days=k) for k in range((new[-1] - new[0]).days + 1)]))      # the newest dates, in one request a source,
+        new = [x for x in want[p] if age(x) <= SETTLE + 1 and x not in apart[p]]
+        if new: todo += [(p, r) for r in runs([x for x in span_of(new[0], new[-1]) if x not in apart[p]], 99)]      # the newest dates, in one request a source,
     todo += [x for x in radar if not soon(x[1])]                                             # the rest of the radar, oldest first,
-    todo += sorted(((p, r) for p in ("sst", "obs") for r in runs(old[p], RUN_DAYS[p])), key=lambda x: x[1][0], reverse=True)   # then back through the years
+    todo += [(p, r) for p in turn if p in RADAR for r in hard[p]]                            # the radar requests that failed before, in halves,
+    todo += sorted(((p, r) for p in ("sst", "obs") for r in runs(old[p], RUN_DAYS[p])), key=lambda x: x[1][0], reverse=True)   # then back through the years,
+    todo += [(p, r) for p in ("sst", "obs") for r in hard[p]]                                # and what failed there
+    def failed(p, r):
+        """Next time in halves and after everything else, so one date the server can't serve doesn't hold up the others."""
+        hard[p] = [x for x in hard[p] if x != r] + [x for x in (r[:len(r) // 2], r[len(r) // 2:]) if x]
     for p, days in todo:
         ds = RADAR[p][0] if p in RADAR else {"sst": "jplMURSST41", "obs": "cwwcNDBCMet"}[p]
         if cl.off(ds): continue
         try: got, bad, newest = get_radar(cl, days, p) if p in RADAR else {"sst": get_sst, "obs": get_obs}[p](cl, days)
-        except Refused as e: print(f"{p} {days[0]} to {days[-1]}: {e}"); continue
-        except Exception as e:  # noqa: BLE001   (an answer that isn't what was asked: nothing is kept, the next run asks again)
-            print(f"::warning::past days, {p} {days[0]} to {days[-1]}: {type(e).__name__}: {e}"); continue
+        except Refused as e:
+            print(f"{p} {days[0]} to {days[-1]}: {e}")
+            if ds in cl.dead: failed(p, days)      # this request failed; a server that refuses everyone says nothing about it
+            continue
+        except Exception as e:  # noqa: BLE001   (an answer that isn't what was asked: nothing is kept, a later run asks again)
+            print(f"::warning::past days, {p} {days[0]} to {days[-1]}: {type(e).__name__}: {e}"); failed(p, days); continue
+        hard[p] = [x for x in hard[p] if x != days]
         top = max([x for x in held if p in held[x][0]] + list(got), default=None)      # the server has moved past every date before this one
         for day in days:
             if day in hurt or day not in held: continue
-            d, _ = load(root, day); a = age(day)
-            if day in got: d[p] = better(p, d.get(p), got[day], d["nh"])
-            if day in bad: d.setdefault("bad", {})[p] = d.get("bad", {}).get(p, 0) + 1
-            past = top is not None and top > day and d["t0"] >= cl.since
-            if day in got or day not in bad and past: d.setdefault("asked", {})[p] = a
-            if p not in d and a > SETTLE and (past and day not in bad or d.get("bad", {}).get(p, 0) >= BAD_TRIES): d[p] = None
+            d, _ = load(root, day); a = age(day); past = top is not None and top > day and d["t0"] >= cl.since
+            if day in got:
+                d[p] = better(p, d.get(p), got[day], d["nh"]); d.get("tries", {}).pop(p, None)
+                if p == "sst" or newest >= d["t0"] + (d["nh"] - 2) * 3600: d.setdefault("asked", {})[p] = a      # the server's data runs past the end of the date: a full look
+            elif day in bad or past:
+                t = d.setdefault("tries", {}).setdefault(p, [0, 0, ""])
+                if t[2] != today.isoformat(): t[day in bad] += 1; t[2] = today.isoformat()      # one a day, however many runs
+                if p not in d and p not in RADAR and a > SETTLE and (t[0] >= EMPTY_TRIES or t[1] >= BAD_TRIES): d[p] = None
+                if p in RADAR and (day not in bad or t[1] >= BAD_TRIES): d.setdefault("asked", {})[p] = a
+            if not d.get("tries", True): del d["tries"]
             settle(d, a)
             if any(x in d for x in PARTS): save(root, d); held[day] = holds(d)
         print(f"{p} {days[0]} to {days[-1]}: {len(got)} of {len(days)} days" + (f", {len(bad)} not usable" if bad else ""))
-    have = [x for x in every if x in held and held[x][0]]; newest = lambda p: max((x for x in have if p in held[x][0]), default=None)
+    have = [x for x in every if x in held and held[x][0]]; newest = lambda p: max((x for x in have if p in held[x][2]), default=None)
     cur = [x for x in have if held[x][0] & set(RADAR)]
     ix = {"v": 1, "built": dt.datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ"), "from": FIRST.isoformat(), "to": last.isoformat(), "curFrom": cur[0].isoformat() if cur else None,
           "have": [[r[0].isoformat(), r[-1].isoformat()] for r in runs(have, 10 ** 6)], "pend": [x.isoformat() for x in have if held[x][1]],
-          "last": {p: newest(p) and newest(p).isoformat() for p in PARTS}, **({"damaged": [x.isoformat() for x in hurt]} if hurt else {})}
+          "last": {p: newest(p) and newest(p).isoformat() for p in PARTS}, **({"hard": {p: [[x[0].isoformat(), x[-1].isoformat()] for x in v] for p, v in hard.items() if v}} if any(hard.values()) else {}), **({"damaged": [x.isoformat() for x in hurt]} if hurt else {})}
     os.makedirs(root, exist_ok=True)
     with open(os.path.join(root, "index.json.tmp"), "w") as f: json.dump(ix, f, separators=(",", ":"))
     os.replace(os.path.join(root, "index.json.tmp"), os.path.join(root, "index.json"))
     for x in hurt: print(f"::error::Past days: {x} is damaged and too old to fetch whole again.")
+    for p, v in hard.items():
+        if v: print(f"::warning::Past days, {p}: {sum(map(len, v))} dates wait for another try after a failed request, from {min(x[0] for x in v)}")
     print(f"past days: {len(have)} of {len(every)} dates on file, {len(cur)} with radar; {cl.n} requests")
     return cl.n
 
