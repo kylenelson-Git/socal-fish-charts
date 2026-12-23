@@ -673,6 +673,7 @@
 <section id="logForm" hidden aria-label="Log a catch">
   <div class="lf-head"><strong id="lfTitle">Log a catch</strong><button class="x" type="button" id="lfClose" aria-label="Close">×</button></div>
   <div class="lf-body">
+    <button type="button" class="btn lfquick" id="lfQuick" hidden></button>
     <section class="lfwhere" aria-label="Where you caught it">
       <div class="lfwtop"><div class="lbl2">Where</div><button type="button" class="btn ghost" id="lfMove">Change</button></div>
       <div class="lf-pos" id="lfPos" aria-live="polite"></div>
@@ -680,7 +681,6 @@
       <div id="lfMine" hidden><input type="search" id="lfMineQ" class="txt" placeholder="Search your spots" aria-label="Search your spots" autocomplete="off"><div id="lfMineL" class="lfmine"></div></div>
       <div id="lfType" hidden><input type="text" id="lfLL" class="txt" aria-label="Latitude, then longitude" aria-describedby="lfLLRead" placeholder="Latitude, longitude" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="80" enterkeyhint="done"><p class="fine" id="lfLLRead" role="status"></p><button type="button" class="btn" id="lfLLUse" disabled>Use this place</button></div>
     </section>
-    <button type="button" class="btn lfquick" id="lfQuick" hidden></button>
     <i class="ic ic-rod icart lfart" aria-hidden="true"></i>
     <div class="lbl2">Species</div>
     <div class="chips small" id="lfSpecies"></div>

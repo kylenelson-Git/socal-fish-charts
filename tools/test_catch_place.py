@@ -171,7 +171,7 @@ async def main():
             ctx, pg = await page(log=[entry("live", *SEA, ago=2), entry("nudge", *SEA, ago=2), entry("late", *SEA, ago=20), entry("time", *SEA, ago=2), entry("same", *SEA, ago=20), entry("nopos", None, None, ago=20, cond={"live": True})])
             async def go(i, *a): await edit(pg, i); await a[0](*a[1:]); return (await save(pg))[i]["cond"]
             c = await go("live", spot, pg, 'Kelp corner')
-            check("8_moved_within_6_hours_reads_the_water_again", c.get("sst", {}).get("f") not in (None, 50.5) and "was" not in c and c["sun"]["txt"] != "seeded" and c["port"]["nm"] > 30, c)
+            check("8_moved_within_6_hours_reads_the_water_again", c.get("sst", {}).get("f") not in (None, 50.5) and c["sun"]["txt"] != "seeded" and c["port"]["nm"] > 30, c)
             check("8_a_buoy_reading_from_another_place_never_stays", c.get("waves", {}).get("at") != "Nowhere buoy", c)
             check("8_the_same_station_keeps_its_reading_from_then", c.get("wind", {}).get("at") != "Angels Gate" or c["wind"]["kn"] == 33, c)
             c = await go("nudge", typed, pg, '33.2915 -118.2710')
@@ -311,12 +311,48 @@ async def main():
             mv = dict(log[299], lat=33.31, lon=-118.33); await pg.evaluate("sfcT.catchPlace.fill(); 0"); await pg.wait_for_timeout(40); await pg.evaluate(PUT, [mv]); await pg.wait_for_timeout(2500)
             e = next(x for x in await pg.evaluate(LOGS) if x["id"] == "o299"); check("r11_the_fill_in_never_undoes_a_move", near(e, 33.31, -118.33), e); check("r11_and_still_fills_in", sum("sun" in x["cond"] for x in await pg.evaluate(LOGS)) >= 299); await ctx.close()
 
+        # ---- the second review of Dec 23 ----
+        async def s_wait2():   # 1, 2, 6, 7, 8
+            ctx, pg = await page(log=[entry("a", *SEA)])
+            await newcatch(pg); await pg.click('#lfMove'); await pg.click('#lfWays [data-way=type]'); await pg.click('#lfSave'); await pg.wait_for_timeout(200); await pg.fill('#lfLL', '33 10.5 118 20.0'); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(900)
+            check("s1_typing_while_save_waits_stops_the_save", len(await pg.evaluate(LOGS)) == 1 and await T(pg, '#lfSave') == 'Save catch' and await pg.input_value('#lfLL') == '33 10.5 118 20.0', await T(pg, '#lfSave'))
+            await pg.click('#lfLLUse'); check("s1_and_the_typed_place_is_used", "33° 10.500′ N" in await T(pg, '#lfPos'), await T(pg, '#lfPos')); await tap(pg, '#lfClose')
+            await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=5)); await newcatch(pg); await pg.click('#lfMove'); await pg.click('#lfWays [data-way=spots]'); await pg.click('#lfSave'); await pg.wait_for_timeout(200); await pg.click('#lfMineL button:has-text("Rockpile south")'); await pg.wait_for_timeout(400)
+            check("s2_choosing_a_spot_stops_the_waiting_save", await T(pg, '#lfSave') == 'Save catch' and await pg.evaluate("!document.querySelector('#lfSave').disabled"), await T(pg, '#lfSave'))
+            await pg.evaluate("__geo.no()"); await pg.wait_for_timeout(900); check("s2_and_nothing_is_saved_by_itself", len(await pg.evaluate(LOGS)) == 1 and await pg.evaluate("!document.querySelector('#logForm').hidden")); await tap(pg, '#lfClose')
+            await edit(pg, "a"); await typed(pg, '33 10.5 118 20.0', False); await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(300); await pg.click('#plCancel'); await pg.click('#lfSave'); await pg.wait_for_timeout(500)
+            check("s6_typed_coordinates_are_still_there_after_the_pin", await pg.evaluate("!document.querySelector('#logForm').hidden && !document.querySelector('#lfType').hidden") and await pg.input_value('#lfLL') == '33 10.5 118 20.0' and 'Use this place' in await T(pg, '#toast'), await T(pg, '#toast'))
+            await spot(pg, 'Rockpile south'); got = await save(pg); check("s6_choosing_a_spot_settles_it", near(got["a"], 33.268, -118.289), got["a"])
+            await newcatch(pg); await pg.click('#lfSave'); await pg.wait_for_timeout(200); await pg.fill('#lfTime', ''); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(600)
+            check("s7_clearing_the_time_while_it_waits_asks_for_the_time", 'Enter the date and time' in await T(pg, '#toast') and await pg.evaluate("!document.querySelector('#lfSave').disabled"), await T(pg, '#toast')); await tap(pg, '#lfClose')
+            await newcatch(pg); await pg.wait_for_timeout(300); k = len(await pg.evaluate(LOGS)); await pg.evaluate("(() => { const p0 = IDBObjectStore.prototype.put, q = document.querySelector('#lfQuick'); window.__puts = 0; IDBObjectStore.prototype.put = function (...a) { __puts++; return p0.apply(this, a); }; q.click(); q.click(); })()"); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(900)
+            check("s8_a_double_tap_logs_one_fish", await pg.evaluate("__puts") == 1 and len(await pg.evaluate(LOGS)) == k + 1, [k, await pg.evaluate("__puts")])
+            check("s1_8_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_keep():   # 3, 4, 5: the readings a catch came with are never lost
+            ctx, pg = await page(log=[entry("typo", *SEA, ago=300), entry("back", *SEA, ago=2), entry("later", *SEA, ago=2), entry("err", *SEA, ago=2), entry("creep", *SEA, ago=300, cond={"live": False, "depthFt": 420})])
+            async def go(i, f, *a): await edit(pg, i); await f(*a); return (await save(pg))[i]["cond"]
+            async def when(v): await pg.fill('#lfTime', v); await pg.dispatch_event('#lfTime', 'change')
+            la = lambda h: (FIX - datetime.timedelta(hours=h + 8)).strftime("%Y-%m-%dT%H:%M")
+            c = await go("typo", when, la(1)); check("s3_a_catch_set_to_today_reads_todays_water", c.get("sst", {}).get("f") not in (None, 50.5), c)
+            await tap(pg, '#hbar [data-bar=log]'); await pg.wait_for_timeout(500); await pg.click('.hlrow[data-id="typo"]'); await pg.wait_for_timeout(400); d = await T(pg, '#hlogDetail'); check("s3_its_page_shows_only_its_own_water", '50.5' not in d and 'First readings' not in d, d)
+            await tap(pg, '#hbar [data-bar=map]'); await pg.wait_for_timeout(300); c = await go("typo", when, la(300)); check("s3_set_back_its_own_readings_return", c.get("sst", {}).get("f") == 50.5 and c["wind"]["kn"] == 33 and "was" not in c, c)
+            await go("back", spot, pg, 'Kelp corner'); await pg.clock.set_system_time(FIX + datetime.timedelta(hours=5)); c = await go("back", typed, pg, '33.29 -118.27'); check("s3_moved_back_hours_later_its_own_readings_return", c.get("sst", {}).get("f") == 50.5 and "was" not in c, c)
+            await pg.clock.set_system_time(FIX); c = await go("later", spot, pg, 'Kelp corner'); f = c["sst"]["f"]; await pg.clock.set_system_time(FIX + datetime.timedelta(hours=20)); c = await go("later", typed, pg, '33.3110 -118.3310')
+            check("s3_a_nudge_the_next_day_keeps_the_new_places_own_water", c.get("sst", {}).get("f") == f and (c.get("was") or {}).get("sst", {}).get("f") == 50.5, c)
+            await pg.clock.set_system_time(FIX); await pg.evaluate("(() => { const s0 = Array.prototype.sort; window.__fix = () => { Array.prototype.sort = s0; }; Array.prototype.sort = function (f) { if (this[0] && this[0].s && 'd' in this[0]) throw new Error('made up'); return s0.call(this, f); }; })()")
+            c = await go("err", spot, pg, 'Kelp corner'); await pg.evaluate("__fix()"); check("s4_an_error_while_reading_sets_the_old_readings_aside", "sst" not in c and (c.get("was") or {}).get("sst", {}).get("f") == 50.5 and "moon" in c, c)
+            for k in range(1, 6): c = await go("creep", typed, pg, f'{33.29 + .0038 * k:.4f} -118.27')
+            check("s5_small_steps_never_carry_the_depth_a_mile", "depthFt" not in c, c)
+            check("s3_5_no_errors", not pg.errs, pg.errs); await ctx.close()
+
         async def run(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran_to_its_end", False, str(e)[:400])
         await asyncio.gather(*(run(f) for f in (s_open, s_wait, s_nogps, s_type)))
         await asyncio.gather(*(run(f) for f in (s_pin, s_cond, s_backup, s_spot, s_fit)))
         await asyncio.gather(*(run(f) for f in (s_pages, s_far, s_races, s_look, s_unused, s_boat, s_fill)))
+        await asyncio.gather(*(run(f) for f in (s_wait2, s_keep)))
         await b.close()
     print(f"{passes} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)
 
