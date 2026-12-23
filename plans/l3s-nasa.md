@@ -25,3 +25,5 @@ after NOAA's sharp map fails, and only with `SFC_L3S_NASA=1`. Approved by Kyle D
    `SFC_L3S_NASA: 1`, and, if NOAA is still down, `via NASA` for m_l3s, the heads-up line and the map credit. Back out: set it to `0`.
 5. Known and accepted: when NASA re-posts an older day while its newest day is refused, the older version stays until a newer day
    is taken (one map day, days already replaced on the map by newer ones).
+6. Chosen: when NASA's copy passes 84 h while NOAA answers with an even older day, the map goes to NOAA's day (a step back of a day
+   or so). Keeping NASA's would leave an old map up with no age warning, and none at all once NOAA failed again.

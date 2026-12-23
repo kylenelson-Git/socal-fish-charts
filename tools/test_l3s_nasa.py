@@ -16,13 +16,13 @@ NY, NX = N.I1 - N.I0 + 1, N.J1 - N.J0 + 1
 USER, PW = "kuser", "s3cret-pw"
 
 def temps(d): return 15.0 + int(d[8:10]) / 10 + np.linspace(0, 2, NX)[None, :] + np.linspace(1, 0, NY)[:, None]   # C, north row first
-def nc(path, d, unit="kelvin", flip=False, wrong_day=False, hot=False, size=0):
+def nc(path, d, unit="kelvin", flip=False, wrong_day=False, hot=False, warm=0, size=0):
     with h5py.File(path, "w") as f:
         la = 89.99 - .02 * np.arange(N.I0, N.I1 + 1); lo = -179.99 + .02 * np.arange(N.J0, N.J1 + 1)
         f["lat"] = (-la if flip else la).astype("f4"); f["lon"] = lo.astype("f4")
         t = dt.datetime.fromisoformat(d.replace("Z", "+00:00")) - dt.timedelta(days=1 if wrong_day else 0)
         f["time"] = np.array([(t - dt.datetime(1981, 1, 1, tzinfo=dt.timezone.utc)).total_seconds()], "i4"); f["time"].attrs["units"] = "seconds since 1981-01-01 00:00:00"
-        c = temps(d) + (40 if hot else 0); raw = np.rint(c / .01).astype("i2"); raw[0, 0] = -32768
+        c = temps(d) + (40 if hot else 0) + warm; raw = np.rint(c / .01).astype("i2"); raw[0, 0] = -32768
         q = np.full((NY, NX), 5, "i1"); q[:, :10] = 2; q[0, 0] = -128
         s = f.create_dataset("sea_surface_temperature", data=raw[None], compression="gzip")
         s.attrs.update(units=unit, scale_factor=np.array([.01], "f4"), add_offset=np.array([273.15], "f4"), _FillValue=np.array([-32768], "i2"))
@@ -155,7 +155,8 @@ class Leaky(Nasa):
 code, rep, st, out = run(Leaky(), copy=3); check("12g a link in an odd error isn't printed or kept", "SIGSECRET" not in out + json.dumps(rep) + json.dumps(st), out[-300:])
 # the third review's cases
 run(Nasa(days=range(2, 9)), copy=3); fetch.NOW = now0 + dt.timedelta(days=3); s13 = json.load(open("in/status.json")); s13["m_l3s"]["good"] = fetch.iso(); json.dump(s13, open("in/status.json", "w"))
-code, rep, st, out = run(Nasa(days=range(2, 9)), noaa=3, keep=True); check("13a NOAA back but older than NASA's old copy: the map doesn't step back", rep["m_l3s"]["last"] == day(2), rep["m_l3s"]); fetch.NOW = now0
+code, rep, st, out = run(Nasa(days=range(2, 9)), noaa=3, keep=True); check("13a NOAA back but older, NASA's copy past 84 h: NOAA's own map, with its own age", rep["m_l3s"]["last"] == day(3) and not rep["m_l3s"].get("via") and "via" not in st, rep["m_l3s"])
+fetch.NOW += dt.timedelta(hours=3); code, rep, st, out = run(Nasa(days=range(2, 9)), keep=True); check("13a2 ... and NOAA failing next: its last good copy, not a missing map", rep["m_l3s"].get("stale") and rep["m_l3s"]["last"] == day(3), rep["m_l3s"]); fetch.NOW = now0
 class Lose(Nasa):   # one day answers HTTP 500
     lost = 4
     def __call__(s, req, timeout):
@@ -164,7 +165,11 @@ class Lose(Nasa):   # one day answers HTTP 500
         return r
 newest_b = lambda n: "b" if n == 1 else "a"
 run(Nasa(), copy=3); run(Lose(upd=newest_b), keep=True); n = Nasa(upd=newest_b); run(n, keep=True); check("13b the newest day posted again, another lost on the way: all asked again next build", n.hosts().count("opendap") == 6, n.hosts())
-L1 = Lose(); L1.lost = 1; run(Nasa(days=range(2, 9)), copy=3); code, rep, st, out = run(L1, keep=True); check("13c the only new day keeps failing: just that day is asked for, NASA's copy stays", L1.hosts().count("opendap") == 1 and rep["m_l3s"].get("via") == "NASA" and not rep["m_l3s"].get("stale"), (L1.hosts(), rep["m_l3s"]))
+L1 = Lose(); L1.lost = 1; run(Nasa(days=range(2, 9)), copy=3); code, rep, st, out = run(L1, keep=True); check("13c the only new day keeps failing: just that day is asked for, NASA's copy stays and the failure is on record", L1.hosts().count("opendap") == 1 and rep["m_l3s"].get("via") == "NASA" and rep["m_l3s"].get("stale") and "none of the new days" in json.dumps(rep), (L1.hosts(), rep["m_l3s"]))
+worse = lambda d: {"hot": True} if d == day(4) else {"warm": 1} if d == day(1) else {}
+cell = lambda: next(l for l in open("in/m_l3s.csv") if l.startswith(day(1)) and "NaN" not in l and l.strip().endswith(",5")).split(",")[3]
+run(Nasa(), copy=3); c0 = cell(); n = Nasa(kw=worse, upd=lambda n: "b" if n in (1, 4) else "a"); run(n, keep=True); c1 = cell(); n.log.clear(); run(n, keep=True)
+check("13e a corrected newest day beside an older one posted again badly: the correction is on the map, once", abs(float(c1) - float(c0) - 1) < .011 and n.hosts() == ["cmr"], (c0, c1, n.hosts()))
 class Html2(Nasa):
     def __call__(s, req, timeout):
         r = Nasa.__call__(s, req, timeout); return io.BytesIO(b"<html>") if any(day(k)[:10].replace("-", "") in req.full_url for k in (1, 2)) and "opendap" in req.full_url else r
