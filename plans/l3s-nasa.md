@@ -1,7 +1,7 @@
 # NASA's copy of the sharp map: what the coordinator applies
 
 Requirement: the spec, "NASA's copy of the sharp map: the requirement". Code: `pipeline/l3s_nasa.py`, called by `fetch.py` only
-after NOAA's sharp map fails, and only with `SFC_L3S_NASA=1`. Not approved by Kyle yet. These files were left alone on purpose.
+after NOAA's sharp map fails, and only with `SFC_L3S_NASA=1`. Approved by Kyle Dec 22, 2026: check it, then add it switched off. These files were left alone on purpose.
 
 1. `tools/suites.json`: add `test_l3s_nasa.py` (needs h5py, no browser) and `test_l3s_nasa_app.py` (browser) to the gate.
 2. `.github/workflows/daily.yml`, step "Build the water data", `env:` add
@@ -19,4 +19,9 @@ after NOAA's sharp map fails, and only with `SFC_L3S_NASA=1`. Not approved by Ky
    `summary.json` (upload that file alone), and exits 0 only when the shared days agree. The comparison needs a NOAA copy in the
    cache: the one of Dec 21 is dropped on Dec 24, about 8 AM Pacific, unless NOAA answers before then; after that, run it when
    NOAA is back.
-4. The switch: repository variable `SFC_L3S_NASA` = `1`, Kyle's to set after this is merged.
+4. The switch: repository variable `SFC_L3S_NASA` = `1`, Kyle's to set after this is merged. Turn it on only once the
+   switched-off version is live and one full data build after it is normal. SFC_BLEND_FALLBACK must stay `1` with it (without it, a
+   NASA copy dropped at 84 h can stop a build that would have kept NOAA's older one). Then read the next full build: the env line
+   `SFC_L3S_NASA: 1`, and, if NOAA is still down, `via NASA` for m_l3s, the heads-up line and the map credit. Back out: set it to `0`.
+5. Known and accepted: when NASA re-posts an older day while its newest day is refused, the older version stays until a newer day
+   is taken (one map day, days already replaced on the map by newer ones).
