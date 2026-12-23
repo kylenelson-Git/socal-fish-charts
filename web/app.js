@@ -5344,8 +5344,8 @@ function areaBanner(area, rows, now) {   // { area, warn, rank, unsure, title, d
     cover = ends(a); rest = rest.filter(x => x !== a);
   }
   for (const a of rest.sort((x, y) => y.rank - x.rank || starts(x) - starts(y))) text += `. Also ${say(a)}`;
-  const rank = Math.max(...list.map(a => a.rank));
-  return { area, rank, warn: rank > 2, unsure: tags.length > 0, title: `${area}: ${lead.event}`, detail: `${tags.length ? `${tags.join(' · ')} · ` : ''}${text}` };
+  const rank = Math.max(...list.map(a => a.rank)), stronger = rank > lead.rank ? list.find(a => a.rank === rank) : null;   // a stronger one on its way is in the headline too
+  return { area, rank, warn: rank > 2, unsure: tags.length > 0, title: `${area}: ${lead.event}${stronger ? `, ${stronger.event} later` : ''}`, detail: `${tags.length ? `${tags.join(' · ')} · ` : ''}${text}` };
 }
 function areaBanners(now = Date.now()) {
   const [inner, outer] = portZones(), live = ALERTS.filter(a => mineAlert(a) && showBulletin(a, now)), inZone = z => (z ? live.filter(a => a.zones.includes(z)) : []);
@@ -7692,7 +7692,7 @@ function dayUI() {
   const st = D.stats || {}, h = D.headline || {};
   if (chl) {
     const days = (D.chl && D.chl.days) || [], c = colorLook();   // its days first and whole, then their age: a 320 px phone shows only the start of this line
-    $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${chlDay(days.length - 1)}${c.old ? `, newest ${daysOld(c.days)}` : ''}. ` : ''}Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites. Greener = more plankton (bait often follows).`;
+    $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${chlDay(days.length - 1)}${c.old ? `, ${daysOld(c.days)}` : ''}. ` : ''}Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites. Greener = more plankton (bait often follows).`;
   } else if (sat) {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
@@ -7709,7 +7709,7 @@ function dayUI() {
   if (chl || sat || warn) $('#tbNote').classList.remove('upw');
   $('#tbNote').classList.toggle('warn', warn);
   if (warn && chl) setIc($('#tbNote'), `⚠️ ${$('#tbNote').textContent}`);
-  else if (warn) setIc($('#tbNote'), `⚠️ ${hd[0]}${hd.length > 1 ? ` (${hd.length - 1} more in Plan)` : ''}`);
+  else if (warn) setIc($('#tbNote'), `⚠️ ${tempsLook().late ? `Temps ${tempsLook().words}. ${tempsLook().why}`.trim() : hd[0]}${hd.length > 1 ? ` (${hd.length - 1} more in Plan)` : ''}`);
   foldUI();
 }
 $('#ovPick').onclick = e => { const b = e.target.closest('button[data-ov]'); if (b) setOv(b.dataset.ov); };

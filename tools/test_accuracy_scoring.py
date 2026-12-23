@@ -61,9 +61,7 @@ check('a3. Settings > Accuracy: the water temperature tile is labeled near shore
 APOS = r"(?:\u2019|\\u2019)"
 check('a4. the temps panel: the hidden-buoy score reads "near shore" (and the old "near the buoys it\u2019s usually" is gone)',
       re.search(r"near shore, at the buoys, it" + APOS + r"s usually within \$\{", app) is not None and re.search(r"near the buoys it" + APOS + "s usually", app) is None)
-m = re.search(r"""["'`]Accuracy check["'`]\s*,\s*`""", app)
-ac = app[m.end():m.end() + 600] if m else ''   # the line's text (it holds nested template pieces, so a window, not a match to the closing quote)
-check('a5. About the data: the "Accuracy check" line says near shore', 'a near shore score' in ac and 'Water color' not in ac.split('near shore score')[0], ac[:200])
+check('a5. About the data: no accuracy figure there any more (Kyle, Dec 15: hide it); the scoring itself goes on', 'Accuracy check' not in app and '.loo' in app)
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)
