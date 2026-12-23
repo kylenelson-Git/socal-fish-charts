@@ -6440,7 +6440,10 @@ const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform 
 const pickFile = (accept, fn, many = false, always = false) => { const i = document.createElement('input'); i.type = 'file'; if (!IOS || always) i.accept = accept; i.multiple = many;   // iPhones: any file (the content decides), except pictures, where naming the kind brings up the photo library
   i.onchange = () => { if (i.files && i.files.length) (many ? fn([...i.files]) : fn(i.files[0])); }; i.click(); };
 const IMPORT_TYPES = '.gpx,.kml,.kmz,.csv,.txt,.json,.geojson,application/gpx+xml,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/geo+json,application/json,text/csv,text/plain,application/xml,text/xml';
-async function importMany(files) { for (const f of files) await importAny(f); }
+async function importMany(files) {   // pictures go to the reader together, after any files
+  const all = [...files], pics = all.filter(f => /^image\//.test(f.type) && f.size <= 20e6); for (const f of all) if (!pics.includes(f)) await importAny(f);
+  if (pics.length) { $('#addSpots').hidden = false; sheet(false); await readShots(pics); }
+}
 $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
 $$('.tabs button[data-tab=marks]').forEach(b => b.addEventListener('click', bkLast));
 // privacy screen: hide every personal layer and list (for screenshots or handing someone the phone)
@@ -7429,6 +7432,7 @@ function asMiss(why, pic) {
     none: `<b>No position found in this picture.</b> Get close enough that the position box fills most of it, hold the phone straight on and keep glare off the screen. Or type the numbers below, ${LIKE}.`,
     unsure: `<b>Found a position, but not every digit is clear, so no pin was placed.</b> Type the numbers below, ${LIKE}, or try a closer photo.`,
     many: `<b>This picture shows more than one position.</b> Crop it to the one you want and try again, or type the numbers below, ${LIKE}.`,
+    some: `<b>Not every position in this picture was clear, so some were left out.</b> Type the missing ones below, ${LIKE}, or crop the picture to them and try again.`,
     broke: `<b>Couldn’t read that picture.</b> Try a sharper one, or type the numbers below, ${LIKE}.` };
   $('#asMiss').innerHTML = why ? SAY[why] || `<b>${why} pictures couldn’t be read</b>, so nothing from ${/^1 /.test(why) ? 'it' : 'them'} is in the list.` : ''; $('#asMiss').hidden = !why;
   $('#asPhoto').replaceChildren(...(pic ? [pic] : [])); $('#asPhoto').hidden = !pic; $('#addSpots').classList.toggle('miss', !!why); if (why) $('#addSpots').scrollTop = 0;
@@ -7509,7 +7513,7 @@ function plotterPairs(rows) {   // a latitude row right above a longitude row, o
   for (const a of short) for (const b of short) { const h = (a.h + b.h) / 2, gap = b.y - a.y;
     if (a === b || a.light !== b.light || Math.abs(a.h - b.h) > h * .25) continue;
     if (b.l > a.r && b.l - a.r < h * 9 && Math.abs(gap - plotterTilt(a.row) * ((b.l + b.r - a.l - a.r) / 2)) < h * .4) add(a.row.length > 7 ? { ...a, right: null } : a, b.row.length > 8 ? { ...b, left: null } : b, 0);
-    else if (gap > h * 1.05 && gap < h * 3 && Math.min(a.r, b.r) - Math.max(a.l, b.l) > h * 2.5) add(a, b, Math.min(Math.abs(a.r - b.r), Math.abs(a.l - b.l)) / h); }
+    else if (gap > h * 1.05 && gap < h * 3 && Math.min(a.r, b.r) - Math.max(a.l, b.l) > h * 2.5 && !rows.some(c => c !== a && c !== b && c.light === a.light && c.row.length > 5 && Math.abs(c.h - h) < h * .3 && c.y > a.y + h * .6 && c.y < b.y - h * .6 && Math.min(c.r, a.r) - Math.max(c.l, a.l) > h * 2.5)) add(a, b, Math.min(Math.abs(a.r - b.r), Math.abs(a.l - b.l)) / h); }
   return out.sort((p, q) => p.bad - q.bad);
 }
 // one row, straightened, dark on white, digits PLOT_H tall, cut to its characters so the box's edge can't pass for a 1
@@ -7590,9 +7594,18 @@ function stripGlyphs(s, n) {   // the n full-height characters of a strip, left 
   if (nums.length !== n) return null;
   const mid = k => nums.map(o => o[k]).sort((a, b) => a - b)[n >> 1], t = mid('t'), b = mid('b'); return nums.map(o => ({ ...o, t: Math.abs(o.t - t) > 2 ? t : o.t, b: Math.abs(o.b - b) > 2 ? b : o.b }));   // a mark run into a digit doesn't change its height
 }
+// digits stand at even steps: one that's hidden, or half hidden and passing for another, leaves a hole or sits off its place
+function evenSteps(rows) {   // rows: [[glyphs, digits], …] of one box
+  const all = rows.map(([g, w]) => ({ w, deg: w.length - 5, d: g.slice(1).map((o, i) => (o.l + o.r - g[i].l - g[i].r) / 2) })), steps = all.flatMap(r => r.d.filter((_, i) => i + 1 !== r.deg && i + 1 !== r.deg + 2)).sort((a, b) => a - b), P = steps[steps.length >> 1];
+  const mono = all.every(r => [r.deg, r.deg + 2].every(i => r.d[i - 1] / P >= 1.85 && r.d[i - 1] / P <= 2.25));   // type where every mark is as wide as a digit
+  const one = all[1].d[0] / P >= .92 ? .85 : .65;   // a longitude here starts with a 1: that step tells whether this type gives a 1 less room
+  return all.every(({ w, deg, d }) => d.every((v, k) => { const i = k + 1, c = v / P, next = d[i] / P;
+    if (i === deg) return true; if (i === deg + 2) return c <= (mono ? 2.25 : 1.85);   // past the decimal mark
+    if (/1/.test(w.slice(i - 1, i + 1)) ? c < one || c > 1.15 : c < .88 || c > 1.13) return false;
+    return i + 1 >= w.length || i + 1 === deg || i + 1 === deg + 2 || w[i - 1] === '1' || w[i + 1] === '1' || Math.abs(c - next) <= .2; }));
+}
 // how much each digit of a strip looks like what was read there, next to the best look-alike: [[read, other, which other], …]
-function shapeCheck(s, digits) {
-  const g = stripGlyphs(s, digits.length); if (!g) return null;
+function shapeCheck(s, g, digits) {
   const deg = digits.length - 6, ink = (x, a, b, o) => { for (let y = Math.round(o.t + (o.b - o.t) * a); y < o.t + (o.b - o.t) * b; y++) if (s.ink[y * s.w + x] >= .5) return true; return false; };
   return g.map((o, i) => { const ends = [o.r], up = i === deg || i === digits.length - 1, dot = i === deg + 2;   // a degree, minute or decimal mark run into the digit before it is left out of the look
     if (up || dot) { let r = o.r; while (r > o.l + 3 && !ink(r - 1, up ? .5 : 0, up ? 1 : .7, o)) r--; if (r < o.r) ends.push(r); }
@@ -7612,21 +7625,28 @@ async function plotterPair(bm, k, p, rec) {   // → { full } when the readings 
   if (p.a.cut || p.b.cut) return no('edge');
   if (reads.some(r => r.digits.length === 15 && r.digits !== best.full) || reads.filter(r => r.digits === best.full).length < 2) return no('reads');
   for (const t of s) t.first = !/^\d/.test(best.raw);
-  const looks = [shapeCheck(s[0], best.full.slice(0, 7)), shapeCheck(s[1], best.full.slice(7))];
-  return looks[0] && looks[1] && looks.flat().every(([mine, other]) => mine >= .85 && mine - other >= .08) ? { full: best.full } : no('shape');
+  const says = [best.full.slice(0, 7), best.full.slice(7)], g = s.map((t, i) => stripGlyphs(t, says[i].length)); if (!g[0] || !g[1]) return no('shape');
+  if (!evenSteps(g.map((o, i) => [o, says[i]]))) return no('steps');
+  return s.flatMap((t, i) => shapeCheck(t, g[i], says[i])).every(([mine, other]) => mine >= .85 && mine - other >= .08) ? { full: best.full } : no('shape');
 }
-async function plotterRead(bm, worker, live) {   // every position box in the picture: { hits: Map of spots, doubt: the first that can't be trusted, box: where to look, many: more than one box }
+async function plotterRead(bm, worker, live, most = 8) {   // every position box in the picture: { hits: Map of spots, doubt: the first that can't be trusted, box: where to look, many: more than one box }
   const { pairs, k } = await plotterFind(bm), hits = new Map(), seen = []; let doubt = null;
   const rec = async (c, mode) => { live(); return ((await worker.recognize(c, { tessedit_pageseg_mode: mode, tessedit_char_whitelist: "NSEW0123456789.°'" })).data || {}).text || ''; };
   const same = (p, q) => [p.a, p.b].some(u => [q.a, q.b].some(v => Math.abs(u.y - v.y) < u.h * .7 && Math.min(u.r, v.r) > Math.max(u.l, v.l)));   // two looks at one box share a row
-  for (const p of pairs.slice(0, 8)) { const r = await plotterPair(bm, k, p, rec); if (!r) continue;
+  for (const p of pairs.slice(0, most)) { const r = await plotterPair(bm, k, p, rec); if (!r) continue;
     const f = r.full, raw = f && `N ${f.slice(0, 2)}°${f.slice(2, 4)}.${f.slice(4, 7)} W ${f.slice(7, 10)}°${f.slice(10, 12)}.${f.slice(12)}`, x = raw && parseLine(raw), hit = x && inBox(x.lat, x.lon);
     if (hit) hits.set(asKey(x), { ...x, name: '', raw, c: 0 }); else doubt = doubt || r;   // c 0: always "hard to read: check it"
     if (hit || r.near || !seen.length) seen.push({ at: p, k, hit, near: hit || r.near }); }
   const real = seen.filter(s => s.near), sure = seen.find(s => s.hit);
   return { hits, doubt, box: sure || seen[0], many: hits.size > 1 || real.some(s => real.some(t => !same(s.at, t.at))) };
 }
-function evenPicture(bm) {   // a screenshot, not a photo: parts of it are one exact color, and none of it has a camera's grain
+function screenType(bm, lines, k) {   // positions drawn by a phone or computer: right around each one, most pixels are the same as the one beside them, or a shade off (a camera's aren't)
+  const at = lines.filter(l => l.b && (l.t.match(/\d/g) || []).length > 5); if (!at.length) return false;
+  const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+  return at.every(({ b }) => { const e = (b.y1 - b.y0) * .4, x = Math.max(0, Math.round((b.x0 - e) / k)), y = Math.max(0, Math.round((b.y0 - e) / k)), w = Math.min(bm.width - x, 1600, Math.round((b.x1 - b.x0 + 2 * e) / k)), h = Math.min(bm.height - y, 400, Math.round((b.y1 - b.y0 + 2 * e) / k)); if (w < 8 || h < 4) return false;
+    c.width = w; c.height = h; g.drawImage(bm, x, y, w, h, 0, 0, w, h); const d = g.getImageData(0, 0, w, h).data; let q = 0; for (let i = 4; i < d.length; i += 4) if (Math.abs(d[i] - d[i - 4]) < 2 && Math.abs(d[i + 1] - d[i - 3]) < 2 && Math.abs(d[i + 2] - d[i - 2]) < 2) q++; return q > w * h * .5; });
+}
+function evenPicture(bm) {   // the same for a screenshot that was squeezed on its way here (JPEG): parts of it are one exact color, and none of it has a camera's grain
   const n = Math.min(128, Math.floor(bm.width / 4), Math.floor(bm.height / 4)), c = document.createElement('canvas'); if (n < 8) return false; c.width = c.height = n; const g = c.getContext('2d', { willReadFrequently: true }); let flat = 0;
   for (let i = 0; i < 16; i++) { g.drawImage(bm, Math.floor((bm.width - n) * (i % 4) / 3), Math.floor((bm.height - n) * (i >> 2) / 3), n, n, 0, 0, n, n); const d = new Uint32Array(g.getImageData(0, 0, n, n).data.buffer); let q = 0; for (let j = 1; j < d.length; j++) if (d[j] === d[j - 1]) q++;
     if (q < d.length * .5) return false; if (q === d.length - 1) flat++; }
@@ -7646,7 +7666,7 @@ async function readShots(files) {
   const busy = $('#asBusy'), say = t => { if (run === asRun) { busy.hidden = !t; busy.textContent = t || ''; } }; $('#asNoOcr').hidden = true; asMiss('');
   say('Getting the reader ready (about 5 MB the first time)…');
   let T; try { T = await ocrLoad(); } catch (e) { if (run === asRun) { say(''); $('#asNoOcr').hidden = false; } return; }
-  let w = null, k = 0, bm = null; const got = [], miss = [], free = () => { if (bm && bm.close) bm.close(); bm = null; };
+  let w = null, k = 0, bm = null, short = 0; const got = [], miss = [], free = () => { if (bm && bm.close) bm.close(); bm = null; };
   try {
     live();
     w = await T.createWorker('eng', 1, { workerPath: OCR_BASE + 'worker.min.js', corePath: OCR_BASE, langPath: OCR_BASE, workerBlobURL: false, gzip: true,
@@ -7656,16 +7676,16 @@ async function readShots(files) {
       const shot = await shotCanvas(files[k]); if (!shot) { miss.push({ why: 'none' }); continue; }
       const c = shot.canvas, lines = []; bm = shot.bm; live();
       const r = await w.recognize(c, {}, { text: true, blocks: true }), D = (r && r.data) || {}; live();
-      if (Array.isArray(D.blocks) && D.blocks.length) { for (const b of D.blocks) for (const pg of b.paragraphs || []) for (const l of pg.lines || []) lines.push({ t: l.text || '', c: Math.min(...(l.words || []).filter(x => /\d/.test(x.text || '')).map(x => x.confidence), 100) }); }
+      if (Array.isArray(D.blocks) && D.blocks.length) { for (const b of D.blocks) for (const pg of b.paragraphs || []) for (const l of pg.lines || []) lines.push({ t: l.text || '', c: Math.min(...(l.words || []).filter(x => /\d/.test(x.text || '')).map(x => x.confidence), 100), b: l.bbox }); }
       else for (const t of String(D.text || '').split('\n')) lines.push({ t, c: null });
-      // a list, or a screenshot of one, is taken as read. In a photo one to three positions are a chartplotter's: only what the closer look
-      // confirms to the last digit is taken, never the first reading by itself
-      const usual = parseBlock(lines).spots, even = evenPicture(bm);
-      if (usual.length > 3 || (even && usual.length > 1)) { got.push(...usual); free(); continue; }
+      // a screenshot of a list is taken as read. In a photo, only what the closer look confirms to the last digit is taken, never the first reading by itself
+      const usual = parseBlock(lines).spots, png = /png$/i.test(files[k].type || files[k].name), even = png ? screenType(bm, lines, c.width / bm.width) : usual.length > 1 && evenPicture(bm);
+      if (even && usual.length > 1) { got.push(...usual); free(); continue; }
       say('Checking every digit…');
-      const { hits, doubt, box, many } = await plotterRead(bm, w, live), one = [...hits.values()][0]; live();
+      const { hits, doubt, box, many } = await plotterRead(bm, w, live, usual.length > 3 ? 40 : 8), one = [...hits.values()][0], agreed = usual.filter(x => hits.has(asKey(x))); live();
+      if (usual.length > 3 && agreed.length) { got.push(...agreed.map(x => ({ ...x, c: 0 }))); if (agreed.length < usual.length) short += usual.length - agreed.length; free(); continue; }   // a photo of a list
       if (many || (one && usual.length > 1)) miss.push({ why: 'many' });
-      else if (one && usual.every(x => hits.has(asKey(x)))) got.push(usual.length ? { ...usual[0], c: 0 } : one);
+      else if (one && agreed.length === usual.length) got.push(one);
       else if (even && usual.length && !one && !(doubt && plotterText(usual[0].raw).full)) got.push(usual[0]);
       else if (one || doubt || usual.length) miss.push({ why: 'unsure', pic: box && plotterCut(bm, box) });
       else miss.push({ why: 'none' });
@@ -7675,7 +7695,7 @@ async function readShots(files) {
   w.terminate().catch(() => {}); if (run !== asRun) return; say('');
   if (!got.length) { const m = miss.find(x => x.why !== 'none') || miss[0]; asMiss(m.why, m.pic); return; }
   for (const x of got) asRead.set(asKey(x), x.c == null ? 100 : x.c);
-  const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + got.map(x => x.raw).join('\n'); asFit = ''; asCount(); if (miss.length) asMiss(`${miss.length} of ${files.length}`);
+  const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + got.map(x => x.raw).join('\n'); asFit = ''; asCount(); if (miss.length) asMiss(`${miss.length} of ${files.length}`); else if (short) asMiss('some');
   toast(`Read ${nOf(got.length, 'spot', 'spots')} from ${files.length > 1 ? `${files.length} pictures` : 'the picture'}. Check the numbers, then Add.`, 5000);
 }
 $('#asShot').onclick = () => pickFile('image/*', readShots, true, true);

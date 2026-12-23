@@ -112,9 +112,15 @@ async def refusals(b):
     check("two_clear_positions_ask_for_a_crop_too", nopin(r) and "more than one position" in r["miss"], r)
     crop = {"lat": A[0], "lon": A[1], "view": "crop", "h": 44, "tilt": .5}
     for n, o in {"cut_off_through_the_last_digit": {**crop, "cut": [92, 0]}, "cut_off_after_two_decimals": {**crop, "cut": [111, 0]}, "cut_off_through_the_second_line": {**crop, "cut": [0, 60], "third": False, "h": 40},
-                 "one_digit_covered": {**crop, "hide": [226, 46, 236, 71]}, "part_of_an_8_covered": {**crop, "lat": "N 33°08.284'", "hide": [219, 23, 226, 35]},
+                 "one_digit_covered": {**crop, "hide": [226, 46, 236, 71]}, "four_decimals_one_covered_in_both_lines": {**crop, "lat": "N 32°37.1674'", "lon": "W 118°01.0365'", "hide": [192, 8, 206, 76]}, "a_4_covered_down_to_its_stem": {**crop, "lat": "N 33°48.925'", "font": 'Verdana, "DejaVu Sans"', "hide": [138, 14, 153, 36]},
+                 "cut_off_right_after_the_last_digit": {**crop, "lat": A[0][:-1], "lon": A[1][:-1], "cut": [62, 0]}, "dark_squeezed_photo_last_digit_covered": {**crop, "box": "#07080a", "border": False, "third": False, "noise": 0, "q": .4, "hide": [235, 44, 256, 76]},
+                 "part_of_an_8_covered": {**crop, "lat": "N 33°08.284'", "hide": [219, 23, 226, 35]},
                  "two_decimals": {**crop, "lat": "N 32°45.12'", "lon": "W 117°22.45'"}, "degrees_minutes_seconds": {**crop, "lat": "N 32°45'12.3\"", "lon": "W 117°22'45.1\""}, "decimal_degrees": {**crop, "lat": "N 32.75205°", "lon": "W 117.37418°"}}.items():
         r = await read(pg, [await photo(pg, n, o)]); check(n + "_is_refused", nopin(r) and bool(r["miss"]), r)
+    # a list photographed: only the ones that hold up digit by digit, and it says that some are missing
+    L4 = [[*A, 420, 330], [*B, 420, 400], ["N 32°51.900'", "W 117°16.250'", 420, 470], ["N 33°02.76'", "W 117°58.31'", 420, 540]]
+    r = await read(pg, [await photo(pg, "four", {"boxes": L4, "view": "wide", "h": 36, "tilt": .5, "line": True, "border": False, "box": "#f2f4f6", "ink": "#111"})]); want = [pos(*q[:2]) for q in L4[:3]]
+    check("a_photo_of_a_list_keeps_only_what_is_sure", len(r["spots"]) == 3 and all(any(near([s], w) for w in want) for s in r["spots"]) and r["doubt"] == 3 and "some were left out" in r["miss"], r)
     r = await read(pg, [await photo(pg, "chart", {"boxes": [["Bait", "Kelp", 420, 330]], "third": False})])
     check("no_position_says_how_to_get_one", nopin(r) and "No position found" in r["miss"] and "32 45.123 N 117 22.456 W" in r["miss"] and not r["pic"], r)
     await pg.fill("#asText", "N 32 45.123 W 117 22.451"); t = await look(pg)
@@ -138,7 +144,7 @@ async def misreads(b):
     check("closing_the_card_drops_the_photo", left == [0, ""], left)
     check("misread_no_errors", not errs, errs[:3]); await ctx.close()
     # one reading out of several disagrees
-    ctx, pg, errs, _ = await page(b, "(t, n, small) => small && n === 2 ? t.replace(/45\\.123/, '45.128') : t")
+    ctx, pg, errs, _ = await page(b, "(t, n, small) => small && n === 5 ? t.replace(/45\\.123/, '45.128') : t")
     r = await read(pg, [await photo(pg, "split", {"lat": A[0], "lon": A[1]})])
     check("two_readings_that_disagree_are_refused", nopin(r) and "not every digit" in r["miss"], r); await ctx.close()
     # the whole-picture reading finds a position by itself, one digit off: the closer look wins or nothing does
@@ -148,11 +154,16 @@ async def misreads(b):
 
 async def lists(b):   # screenshots: one exact color behind the type
     ctx, pg, errs, _ = await page(b)
-    LIST = """rows => { const c = document.createElement('canvas'); c.width = 1179; c.height = 1400; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1179, 1400); x.fillStyle = '#111'; x.font = '600 52px sans-serif'; x.fillText('Markers', 60, 150);
+    LIST = """([rows, bg]) => { const c = document.createElement('canvas'); c.width = 1179; c.height = 1400; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1179, 1400);
+      if (bg === 'shade') { const g = x.createLinearGradient(0, 0, 0, 1400); g.addColorStop(0, '#cfe3f3'); g.addColorStop(1, '#ffffff'); x.fillStyle = g; x.fillRect(0, 0, 1179, 1400); }
+      if (bg === 'satellite') { const m = x.createImageData(1179, 500); let s = 9; for (let i = 0; i < m.data.length; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; m.data[i] = i % 4 === 3 ? 255 : 60 + s / 0x7fffffff * 60; } x.putImageData(m, 0, 900); }
+      x.fillStyle = '#111'; x.font = '600 52px sans-serif'; x.fillText('Markers', 60, 150);
       rows.forEach((r, i) => { x.fillStyle = '#111'; x.font = '600 46px sans-serif'; x.fillText(r[0], 150, 290 + i * 240); x.fillStyle = '#555'; x.font = '40px sans-serif'; r.slice(1).forEach((t, j) => x.fillText(t, 150, 352 + i * 240 + j * 56)); }); return c.toDataURL('image/png').split(',')[1]; }"""
-    for n, rows, want in [("one_spot_screenshot", [["Box Canyon", "32°45.123'N 117°22.456'W"]], [(32.75205, -117.374267)]), ("one_spot_screenshot_seconds", [["Box Canyon", "32°45'07.4\"N 117°22'27.4\"W"]], [(32.752056, -117.374278)]),
+    one, two = ["Box Canyon", "32°45.123'N 117°22.456'W"], ["Kelp edge", "32°51.900'N 117°16.250'W"]; PA, PK = (32.75205, -117.374267), (32.865, -117.270833)
+    for n, rows, want, *bg in [("two_spots_under_a_satellite_map", [one, two], [PA, PK], "satellite"), ("one_spot_in_degrees_under_a_satellite_map", [["Box Canyon", "32.75205, -117.374267"]], [PA], "satellite"), ("two_spots_on_a_shaded_background", [one, two], [PA, PK], "shade"),
+                          ("one_spot_screenshot", [["Box Canyon", "32°45.123'N 117°22.456'W"]], [(32.75205, -117.374267)]), ("one_spot_screenshot_seconds", [["Box Canyon", "32°45'07.4\"N 117°22'27.4\"W"]], [(32.752056, -117.374278)]),
                           ("one_spot_screenshot_two_lines", [["Box Canyon", "32°45.123'N", "117°22.456'W"]], [(32.75205, -117.374267)]), ("two_spot_screenshot", [["Box Canyon", "32°45.123'N 117°22.456'W"], ["Kelp edge", "32°51.900'N 117°16.250'W"]], [(32.75205, -117.374267), (32.865, -117.270833)])]:
-        r = await read(pg, [{"name": n + ".png", "mimeType": "image/png", "buffer": base64.b64decode(await pg.evaluate(LIST, rows))}])
+        r = await read(pg, [{"name": n + ".png", "mimeType": "image/png", "buffer": base64.b64decode(await pg.evaluate(LIST, [rows, (bg or [''])[0]]))}])
         check(n, len(r["spots"]) == len(want) and all(abs(g[0] - w[0]) < 2e-6 and abs(g[1] - w[1]) < 2e-6 for g, w in zip(r["spots"], want)) and not r["miss"], r)
     check("lists_no_errors", not errs, errs[:3]); await ctx.close()
 
@@ -167,7 +178,16 @@ async def midway(b):   # the card closed, or another photo picked, while one is 
     await pg.evaluate("document.querySelector('#mineAdd').click()"); await start(good); await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.wait_for_timeout(6000); r = await look(pg)
     check("reopened_midway_starts_clean", not r["spots"] and not r["pins"] and not r["miss"] and not r["pic"], r)
     await start(bad); await start(good); await pg.wait_for_function("() => document.querySelector('#asBusy').hidden", timeout=60000); await pg.wait_for_timeout(5000); r = await look(pg)
-    check("a_second_photo_replaces_the_first", near(r["spots"], pos(*A)) and not r["miss"] and not r["pic"], r); check("midway_no_errors", not errs, errs[:3]); await ctx.close()
+    check("a_second_photo_replaces_the_first", near(r["spots"], pos(*A)) and not r["miss"] and not r["pic"], r); 
+    async def files(fs, wait):
+        await pg.evaluate("document.querySelector('#mineAdd').click()")
+        async with pg.expect_file_chooser() as fc: await pg.click("#asFile")
+        await (await fc.value).set_files(fs); await pg.wait_for_timeout(wait)
+    await files([bad, good], 400); await pg.wait_for_function("() => document.querySelector('#asBusy').hidden", timeout=60000); await pg.wait_for_timeout(1500); r = await look(pg)
+    check("two_pictures_by_the_file_button_say_one_failed", near(r["spots"], pos(*A)) and "1 of 2" in r["miss"], r)
+    await pg.evaluate("document.querySelector('#asClose').click()"); await files([good, good], 400); await pg.evaluate("document.querySelector('#asClose').click()"); await pg.wait_for_timeout(7000)
+    left = await pg.evaluate("[document.querySelector('#addSpots').hidden, document.querySelector('#asText').value]"); check("closed_during_two_pictures_stays_closed", left == [True, ""], left)
+    check("midway_no_errors", not errs, errs[:3]); await ctx.close()
 
 async def run():
     async with async_playwright() as p:
