@@ -6078,9 +6078,9 @@ async function condFor(e, ll, when) {
   const c = await captureConditions(ll, when), w = old.was, first = w ? { ll: L.latLng(w.lat, w.lon), t: w.t, r: readsOf(w) } : p0 ? { ll: p0, t: e.t, r: readsOf(old) } : null;
   if (!first || !Object.keys(first.r).length || !ll) return c;
   const nm = nmBetween(first.ll, ll), dt = Math.abs(when - Date.parse(first.t));
-  if (nm <= NEAR_NM && dt <= NEAR_MS) { for (const k of READ_KEYS) delete c[k]; return Object.assign(c, first.r, { live: true }); }   // the same water: the readings taken then stand
+  if (nm <= NEAR_NM && dt <= NEAR_MS) { const fl = Object.fromEntries(Object.entries((w || old).filled || {}).filter(([k]) => first.r[k])); for (const k of READ_KEYS) delete c[k]; return Object.assign(c, first.r, { live: true }, Object.keys(fl).length ? { filled: fl } : {}); }   // the same water: the readings taken then stand
   if (c.live) { if (dt <= NEAR_MS) for (const k of ['waves', 'wind', 'buoy']) if (first.r[k] && c[k] && first.r[k].at === c[k].at) c[k] = { ...first.r[k], nm: c[k].nm }; return c; }   // the same buoy: its reading from then, not from now
-  c.was = { lat: +first.ll.lat.toFixed(6), lon: +first.ll.lng.toFixed(6), t: first.t, nm: +nm.toFixed(1), ...first.r };
+  c.was = { lat: +first.ll.lat.toFixed(6), lon: +first.ll.lng.toFixed(6), t: first.t, nm: +nm.toFixed(1), ...((w || old).filled ? { filled: (w || old).filled } : {}), ...first.r };
   return c;
 }
 function formWhen(f) {   // the time box, in ms; NaN = not a time. A saved catch whose box wasn't touched keeps its exact moment
