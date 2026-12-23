@@ -19,9 +19,14 @@ can't start, a test file in no list, a listed file that's missing, or a fixture 
                     tests see the build that goes live; if minifying fails the run stops (SETUP FAILED, exit 2), never a plain build
   --allow-network   run with the network on (local debugging only: the summary says it isn't a gate run)
   --port N          the local test server's port (default 8796, which the tests expect)
+  --jobs N          that many test files at once. "jobs" in tools/suites.json sets it for a list (never more than the machine's cores
+                    less one); without either, one at a time. Each file gets its own run of this script: its own blocked network, copy
+                    of the site and test server. Files in "alone" there run after the others with nothing beside them, and files in
+                    "first" (the longest) start first, so the run doesn't end waiting for one of them.
 Needs: Python 3.10+, libfaketime (apt-get install faketime) and, to block the network, root or passwordless sudo.
 """
 import argparse, datetime as dt, hashlib, json, os, pwd, re, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.request
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 TOOLS = os.path.join(ROOT, 'tools')
@@ -64,6 +69,8 @@ def check_lists(s):
     for f in s.get('lists', {}).get('known_bugs', []):
         if not s.get('bugs', {}).get(f):
             errs.append(f'{f} is a known bug but "bugs" in tools/suites.json names no bug for it')
+    for k in ('alone', 'first'):   # a misspelled name here would quietly do nothing
+        errs += [f'{f} is in "{k}" in tools/suites.json but in no list' for f in s.get(k, []) if f not in seen]
     return errs
 
 
@@ -304,6 +311,95 @@ def run_one(f, s, farm, url, env):
     return verdict, why, secs, text
 
 
+def show(f, verdict, why, secs, text):
+    print('\n'.join(text.rstrip().splitlines()[-25:]))
+    print(f'-> {verdict.upper()} in {secs:.0f} s' + (f' ({why})' if why else ''))
+    print('::endgroup::', flush=True)
+    if verdict == 'failed':
+        print(f'::error::{f} failed: {why}', flush=True)
+
+
+def apart(f, port, limit, minidir, network):
+    """One file in its own run of this script. What it says comes back in a file, not from its printout, and only a clean exit with
+    that answer counts: a run that stops, hangs or can't start is a failure, whatever it printed."""
+    box = tempfile.mkdtemp(prefix='scb-job-')
+    argv = [sys.executable, os.path.abspath(__file__), '--only', f, '--port', str(port), '--result', os.path.join(box, 'result.json')]
+    if network:
+        argv.append('--allow-network')
+    try:
+        if minidir:      # each run throws its copy away
+            shutil.copytree(minidir, os.path.join(box, 'scb-min-copy'))
+            argv += ['--minified', '--minified-dir', os.path.join(box, 'scb-min-copy')]
+        t0 = time.monotonic()
+        with open(os.path.join(box, 'log'), 'w') as out:
+            p = subprocess.Popen(argv, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+            try:
+                rc = p.wait(timeout=limit + 180)      # the run has its own limit for the test: this is for the run itself
+            except subprocess.TimeoutExpired:
+                rc = None
+                for cmd in (['kill', '-9', '--', f'-{p.pid}'], ['sudo', '-n', 'kill', '-9', '--', f'-{p.pid}']):   # (sudo's own process is root's)
+                    if p.poll() is None and shutil.which(cmd[0]):
+                        subprocess.run(cmd, capture_output=True)
+                        time.sleep(1)
+        said = open(os.path.join(box, 'log'), errors='replace').read()
+        try:
+            r = json.load(open(os.path.join(box, 'result.json')))
+            verdict, why, secs, text = r['verdict'], r['why'], r['secs'], r['text']
+        except (OSError, ValueError, KeyError):
+            verdict, why, secs, text = 'failed', 'its run gave no result' + (f' (exit code {rc})' if rc is not None else ', and was stopped'), time.monotonic() - t0, said
+        if verdict != 'failed' and rc != 0:
+            verdict, why = 'failed', f'its run ended with exit code {rc}'
+        return verdict, why, secs, text, rc == 2      # 2: the gate itself couldn't be set up
+    finally:
+        shutil.rmtree(box, ignore_errors=True)
+
+
+def run_many(files, s, jobs, a, minidir):
+    """The files `jobs` at a time, then the ones that run alone. Returns (results, True if the gate couldn't be set up)."""
+    first, alone, results = s.get('first', []), s.get('alone', []), []
+    # In its own network every run can have the same port. Where they share one (already inside a gate run, or --allow-network), each gets its own.
+    shared = a.allow_network or os.environ.get('SCB_GATE_NETNS') == '1'
+    n = 0
+    for rnd in range(a.repeat):
+        note = f' (run {rnd + 1} of {a.repeat})' if a.repeat > 1 else ''
+        together = sorted((f for f in files if f not in alone), key=lambda f: first.index(f) if f in first else len(first))
+        for batch, at_once in ((together, jobs), ([f for f in files if f in alone], 1)):
+            with ThreadPoolExecutor(at_once) as pool:
+                waiting, going = list(batch), {}
+                while waiting or going:
+                    while waiting and len(going) < at_once:
+                        f = waiting.pop(0)
+                        limit = s.get('timeouts', {}).get(f, s.get('timeout_s', 300))
+                        going[pool.submit(apart, f, a.port + (n if shared else 0), limit, minidir, a.allow_network)] = f
+                        n += 1
+                        print(f'started {f}{note}', flush=True)      # so a run that's cut off says what was going
+                    for done in wait(going, return_when=FIRST_COMPLETED).done:
+                        f = going.pop(done)
+                        verdict, why, secs, text, broken = done.result()
+                        print(f'::group::{f}{note}')
+                        show(f, verdict, why, secs, text)
+                        results.append((f, verdict, why))
+                        if broken:      # nothing it says can be trusted, and the rest would fail the same way
+                            return results, True
+    return results, False
+
+
+def finish(results, s, a, names, pin, minidir, took, at_once=''):
+    """The summary line, what didn't pass, and the exit code."""
+    n = {v: sum(1 for r in results if r[1] == v) for v in ('passed', 'failed', 'skipped')}
+    mins, secs = divmod(int(took), 60)
+    print(f'GATE SUMMARY: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
+          f'{n["skipped"]} skipped, {len(s["lists"].get("unsorted", []))} unsorted, in {mins} min {secs} s{at_once}. '
+          f'Lists: {", ".join(names) if not a.only else "only " + ", ".join(a.only)}. '
+          f'Data: {os.path.basename(s["fixture"])}, clock {pin:%Y-%m-%d %H:%M} UTC. '
+          f'Network: {"ON (not a gate run)" if a.allow_network else "off"}. '
+          f'Build: {"minified" if minidir else "as written"}.', flush=True)
+    for f, v, why in results:
+        if v != 'passed':
+            print(f'  {v.upper()}: {f} ({why})')
+    sys.exit(1 if n['failed'] or not results else 0)
+
+
 def main():
     netns_child()
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
@@ -314,9 +410,13 @@ def main():
     ap.add_argument('--allow-network', action='store_true')
     ap.add_argument('--minified', action='store_true')
     ap.add_argument('--minified-dir', help=argparse.SUPPRESS)   # the inner re-run's: the minified copy the first run already made
+    ap.add_argument('--jobs', type=int)
+    ap.add_argument('--result', help=argparse.SUPPRESS)   # where one file's own run (--jobs) leaves what happened
     ap.add_argument('--check-lists', action='store_true')
     ap.add_argument('--check-fixture', action='store_true')
     a = ap.parse_args()
+    if a.jobs is not None and a.jobs < 1:
+        ap.error('--jobs needs 1 or more')
     s = load_suites()
 
     errs = check_lists(s)
@@ -334,6 +434,10 @@ def main():
         print('SETUP FAILED: nothing was run.\n  ' + '\n  '.join(errs + ferrs), flush=True)
         sys.exit(2)
 
+    names = a.lists or ['gate']
+    files = a.only or [f for n in names if n not in ('known_bugs', 'unsorted') for f in s['lists'].get(n, [])]
+    jobs = a.jobs or (min([s.get('jobs', {}).get(n, 1) for n in names] + [max(1, (os.cpu_count() or 1) - 1)]) if not a.only else 1)
+    many = jobs > 1 and len(files) > 1 and not a.result
     minidir, argv = None, sys.argv[1:]
     if a.minified_dir and not a.minified:
         print('SETUP FAILED: --minified-dir is only for --minified runs.', flush=True)
@@ -349,6 +453,17 @@ def main():
         else:
             minidir = minified_web()
             argv = argv + ['--minified-dir', minidir]
+    if many:
+        t_all = time.monotonic()
+        try:
+            results, broken = run_many(files, s, jobs, a, minidir)
+        finally:
+            if minidir:
+                shutil.rmtree(minidir, ignore_errors=True)
+        if broken:
+            print('SETUP FAILED: the gate stopped at the file above; see why there.', flush=True)
+            sys.exit(2)
+        finish(results, s, a, names, clock(man), minidir, time.monotonic() - t_all, f', {jobs} at a time')
     if not a.allow_network and os.environ.get('SCB_GATE_NETNS') != '1':
         into_netns(argv)            # doesn't return
     leak = None if a.allow_network else outside_reachable()
@@ -360,8 +475,6 @@ def main():
         print('SETUP FAILED: libfaketime is missing, so the test clock can\'t be pinned (apt-get install faketime).', flush=True)
         sys.exit(2)
 
-    names = a.lists or ['gate']
-    files = a.only or [f for n in names if n not in ('known_bugs', 'unsorted') for f in s['lists'].get(n, [])]
     pin = clock(man)
     farm = build_farm(os.path.join(ROOT, s['fixture']), minidir)
     url = f'http://127.0.0.1:{a.port}/'
@@ -377,33 +490,22 @@ def main():
             for f in files:
                 print(f'::group::{f}' + (f' (run {rnd + 1} of {a.repeat})' if a.repeat > 1 else ''), flush=True)
                 verdict, why, secs, text = run_one(f, s, farm, url, env)
-                print('\n'.join(text.rstrip().splitlines()[-25:]))
-                print(f'-> {verdict.upper()} in {secs:.0f} s' + (f' ({why})' if why else ''))
-                print('::endgroup::', flush=True)
-                if verdict == 'failed':
-                    print(f'::error::{f} failed: {why}', flush=True)
+                show(f, verdict, why, secs, text)
                 results.append((f, verdict, why))
                 if server.poll() is not None:
                     print('::error::the local test server stopped during the run', flush=True)
                     results.append(('(local test server)', 'failed', 'stopped'))
+                    verdict, why = 'failed', 'the local test server stopped during the run'
+                if a.result:
+                    json.dump({'verdict': verdict, 'why': why, 'secs': secs, 'text': text}, open(a.result, 'w'))
+                if server.poll() is not None:
                     break
     finally:
         stop(server)
         shutil.rmtree(farm, ignore_errors=True)
         if minidir:
             shutil.rmtree(minidir, ignore_errors=True)
-    n = {v: sum(1 for r in results if r[1] == v) for v in ('passed', 'failed', 'skipped')}
-    mins, secs = divmod(int(time.monotonic() - t_all), 60)
-    print(f'GATE SUMMARY: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
-          f'{n["skipped"]} skipped, {len(s["lists"].get("unsorted", []))} unsorted, in {mins} min {secs} s. '
-          f'Lists: {", ".join(names) if not a.only else "only " + ", ".join(a.only)}. '
-          f'Data: {os.path.basename(s["fixture"])}, clock {pin:%Y-%m-%d %H:%M} UTC. '
-          f'Network: {"ON (not a gate run)" if a.allow_network else "off"}. '
-          f'Build: {"minified" if minidir else "as written"}.', flush=True)
-    for f, v, why in results:
-        if v != 'passed':
-            print(f'  {v.upper()}: {f} ({why})')
-    sys.exit(1 if n['failed'] or not results else 0)
+    finish(results, s, a, names, pin, minidir, time.monotonic() - t_all)
 
 
 if __name__ == '__main__':
