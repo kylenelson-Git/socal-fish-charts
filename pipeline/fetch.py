@@ -193,7 +193,7 @@ def settle(name, report, status):
     if r.get("held"): return True   # SFC_POLITE_HOLDS=1: not downloaded this build; the copy and its status stand as they are
     if r.get("ok") and not r.get("via"):
         st.update(good=iso(), fails=0, unknownSince=None, box=box); st.pop("error", None)
-        for k in ("via", "via_good", "nasa"): st.pop(k, None)
+        for k in ("via", "via_good"): st.pop(k, None)
         if os.path.exists(last): os.remove(last)
         return True
     st["fails"] = st.get("fails", 0) + 1; st["tried"] = iso()
@@ -322,26 +322,25 @@ def sharp_from_nasa(status, report, env):
         import l3s_nasa
         if os.path.exists(last) and st.get("box") == [LON0, LAT0, LON1, LAT1] and age is not None and age <= MAX_AGE_H.get(name, 72):
             ok, info = check(name, last); ok = ok and not nasa_copy_old(st, info)   # (past that age even NOAA's older day is better: its chart says how old it is)
-        ours, have = info.get("last") if ok else None, st.get("nasa") if nasa_in_hand(st) else None
+        ours = info.get("last") if ok else None
         if back and not (ok and nasa_in_hand(st) and info["last"] > r["last"]):   # NOAA's map is the one in use
             if not l3s_nasa.too_old(r["last"], NOW): st.pop("nasa_refused", None); return
-            ok, ours, have, stalled = True, r["last"], None, True
+            ok, ours, stalled = True, r["last"], True
         refused = st.setdefault("nasa_refused", {})
-        try: what, have = l3s_nasa.stand_in(part, ours, ok, have, refused, now=NOW, env=env, budget=nasa_budget())
+        try: new = l3s_nasa.stand_in(part, ours, ok, refused, now=NOW, env=env, budget=nasa_budget())
         except l3s_nasa.NasaError as e:
             if not back or stalled: raise
-            what, have = "same", None; report["l3s_nasa_error"] = str(e)[-300:]; print(f"     {name}: NASA wasn't any help ({e})")
+            new = False; report["l3s_nasa_error"] = str(e)[-300:]; print(f"     {name}: NASA wasn't any help ({e})")
         if stalled: print(f"     {name}: NOAA answers, but its newest day is {r['last'][:10]}")
         elif back: print(f"     {name}: NOAA is back, but its newest day ({r['last'][:10]}) is older than NASA's copy")
-        if what == "no": print(f"     {name}: NASA's copy is no newer than ours"); return
-        if what == "new":
+        if not new and (stalled or not nasa_in_hand(st)): print(f"     {name}: NASA's copy is no newer than ours"); return
+        if new:
             good, info = check(name, part)
             if not good: raise RuntimeError(f"check: {info}")
             os.replace(part, f"in/{name}.csv")
         else: shutil.copy(last, f"in/{name}.csv")
-        if have: st["nasa"] = have
         report[name] = {"ok": True, "via": "NASA", "url": "NASA PO.DAAC L3S_LEO_DY-STAR-v2.81", "unknown": bool(r.get("unknown")), "errors": r.get("errors") or [], **({"noaa_ok": True} if back else {}), **info}
-        print(f"OK   {name} (NASA's copy{', nothing newer to take' if what == 'same' else ''}): {info}")
+        print(f"OK   {name} (NASA's copy{', nothing newer to take' if not new else ''}): {info}")
     except Exception as e:  # noqa: BLE001
         report["l3s_nasa_error"] = str(e)[-300:]; print(f"FAIL {name} (NASA's copy): {str(e)[-300:]}")
     finally:

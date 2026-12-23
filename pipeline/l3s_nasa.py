@@ -118,7 +118,7 @@ def why(e, *secrets):
 def days_csv(days, dest, token, http, clock, refused, need):
     """Downloads the days into `dest` (a CSV). -> the days that arrived, the last failure's words. A day refused for what is in it goes into `refused`
     ({day: updated}) and is left out. A refused login, no time left, a file that isn't our box or a third damaged one end it,
-    and so does losing the last of the days worth coming for (`need`: newer than the copy in hand, or posted again)."""
+    and so does losing the last of the days worth coming for (`need`: newer than the copy in hand)."""
     got, lines, damaged, say = [], [], 0, ""
     with tempfile.TemporaryDirectory() as tmp:
         for d in reversed(days):   # newest first: a slow server costs the oldest day
@@ -138,11 +138,11 @@ def days_csv(days, dest, token, http, clock, refused, need):
 
 def too_old(day, now): return (now - dt.datetime.fromisoformat(day.replace("Z", "+00:00"))).total_seconds() / 3600 > MAX_DAY_H
 
-def stand_in(dest, ours_last, ours_usable, have, refused, now=None, env=None, http=None, budget=BUDGET_S):
-    """-> ("new", have) when `dest` holds NASA's days, ("same", have or None) when the copy in hand is NASA's and nothing better came,
-    ("no", None) when the copy in hand is NOAA's and at least as new. Raises on failure. `have`: {day: updated} of the NASA days in
-    hand, or None. `refused`: the same for days refused for their content, kept up to date here whatever the outcome: such a day is
-    asked for again only when NASA posts it again."""
+def stand_in(dest, ours_last, ours_usable, refused, now=None, env=None, http=None, budget=BUDGET_S):
+    """-> True when `dest` holds NASA's days, False when NASA has no day newer than the usable copy in hand. Raises on failure.
+    One rule: NASA's map is taken only for a newer day (or when ours can't be used). A day NASA corrects later comes with the next
+    newer day, when all six are fetched again. `refused`: {day: updated} of the days refused for their content, kept up to date here
+    whatever the outcome: such a day is asked for again only when NASA posts it again."""
     env = os.environ if env is None else env; now = now or dt.datetime.now(dt.timezone.utc)
     user, pw = env.get("EARTHDATA_USERNAME", ""), env.get("EARTHDATA_PASSWORD", "")
     try:
@@ -150,28 +150,22 @@ def stand_in(dest, ours_last, ours_usable, have, refused, now=None, env=None, ht
             if budget < MIN_S: raise NasaError("no time left this build")
             if not (user and pw): raise NasaError("no Earthdata login set")
             http, clock = http or pace.default_http(), pace.Clock(min(budget, BUDGET_S))
-            listed = catalog(now, http, clock); days = [d for d in listed if refused.get(d["day"]) != d["updated"]]
+            listed = catalog(now, http, clock)
+            if len(listed) < MIN_DAYS: raise NasaError(f"NASA lists only {len(listed)} days")   # an empty answer, or renamed files: not "nothing newer"
+            days = [d for d in listed if refused.get(d["day"]) != d["updated"]]
             for k in set(refused) - {d["day"] for d in listed}: del refused[k]
+            need = {d["day"] for d in days if not ours_usable or d["day"] > ours_last}
+            if ours_usable and not need: return False
             if len(days) < MIN_DAYS: raise NasaError(f"NASA lists only {len(days)} days we can use")
             if too_old(days[-1]["day"], now): raise NasaError(f"NASA's newest day ({days[-1]['day'][:10]}) is over {MAX_DAY_H} hours old too")
-            if ours_usable:
-                if have and all(have.get(d["day"]) == d["updated"] for d in days): return "same", None
-                if not have and ours_last and days[-1]["day"] <= ours_last: return "no", None
             ensure_h5py(clock)
-            need = {d["day"] for d in days if not ours_usable or (have.get(d["day"]) != d["updated"] if have else d["day"] > (ours_last or ""))}
             got, say = days_csv(days, dest, pace.get_token(user, pw, http, clock), http, clock, refused, need)
-            here = {d["day"] for d in got}; lost = {d["day"] for d in days if refused.get(d["day"]) != d["updated"]} - here   # on the way, not refused for what is in it
-            if ours_usable and not need & here:
-                if need & lost: raise NasaError(f"none of the new days arrived ({say})")
-                return ("same" if have else "no"), None   # every new day was refused: remembered, so not asked for again
+            if ours_usable and not need & {d["day"] for d in got}:
+                if all(refused.get(d["day"]) == d["updated"] for d in days if d["day"] in need): return False   # remembered, so not asked for again
+                raise NasaError(f"none of the new days arrived ({say})")
             if len(got) < MIN_DAYS: raise NasaError(f"only {len(got)} days arrived")
             if too_old(got[-1]["day"], now): raise NasaError(f"the newest day that arrived ({got[-1]['day'][:10]}) is over {MAX_DAY_H} hours old")
-            took = {d["day"]: d["updated"] for d in got}
-            if not ours_usable or got[-1]["day"] > ours_last: return "new", took
-            # No newer day arrived. A copy of NASA's is still replaced by the same days corrected, when nothing we hold is missing but what was refused.
-            if lost: raise NasaError(f"the newest map didn't arrive whole ({say})")
-            if have and got[-1]["day"] == ours_last and all(k in here or k in refused or (len(listed) >= DAYS and k < listed[0]["day"]) for k in have): return "new", took
-            return ("same", {**have, **took}) if have else ("no", None)   # ours stays, and what was looked at isn't fetched again
+            return True
     except Exception as e:  # noqa: BLE001
         raise NasaError(why(e, user, pw)) from None
 
@@ -194,7 +188,7 @@ def compare(nasa_csv, noaa_csv):
 def probe(outdir, noaa=None):
     os.makedirs(outdir, exist_ok=True); csv = os.path.join(outdir, "m_l3s_nasa.csv"); s = {"checked": pace.iso(dt.datetime.now(dt.timezone.utc))}
     try:
-        s["state"] = stand_in(csv, None, False, None, {})[1]
+        stand_in(csv, None, False, {})
         try: nasa_copy = json.load(open(os.path.join(os.path.dirname(noaa or ""), "status.json")))["m_l3s"].get("via")
         except (OSError, ValueError, KeyError): nasa_copy = None
         if nasa_copy: s["pass"] = False; s["note"] = "the copy in hand is NASA's own: nothing to compare with"
