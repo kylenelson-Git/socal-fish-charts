@@ -352,6 +352,7 @@ async def main():
             check(f"{sd}: on_the_plan_page_a_re_apply_keeps_the_theme_color_and_strips_the_pages_never_navy", again == [TOK[sd]["bar"], TOK[sd]["theme"]], again)
             await tap(pg, '#hpage [data-pt=trip]', 700); r5, i5 = await contrast(pg, '#hpage, #hbar'); rows += r5; icons += i5
             await pg.screenshot(path=f"{OUT}/trip-{sd}.png")
+            await plan_form(pg)   # Stay in the bay is in the Boat and return row
             # the old form controls: unticked an empty outline, ticked filled with a tick; a picked chip has a tick: never color or fill alone
             boxes = await pg.evaluate("""(() => { const bs = [...document.querySelectorAll('#p-trip input[type=checkbox]')].filter(b => b.getClientRects().length).slice(0, 2); if (bs.length < 2) return null;
               bs[0].checked = false; bs[1].checked = true;
