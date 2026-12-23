@@ -115,7 +115,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #legend { position: relative; box-sizing: border-box; cursor: pointer; overflow-y: auto; overscroll-behavior: contain;
   max-height: var(--keyh, 40vh); padding: 5px 9px 6px; font-size: 11.5px; }
 #legend.mini { padding: 1px 9px 4px; overflow: visible; } #legend.mini::after { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 46px; }   /* the thin row takes a full-size tap: a little of the map under it opens the key too */
-.keystrip { display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 17px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; } .keystrip b { font-weight: 700; } .keystrip span, .keystrip b { flex: none; } .keystrip i { flex: 1 1 auto; width: 30px; min-width: 10px; height: 9px; border-radius: 4px; } .keystrip .kc { flex: 1 1 auto; } .keystrip em { font-style: normal; font-weight: 700; } .keystrip u { text-decoration: none; color: var(--sub); font-size: 11px; }
+.keystrip { display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 17px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; } .keystrip b { font-weight: 700; } .keystrip span, .keystrip b { flex: none; } .keystrip i { flex: 1 1 auto; width: 30px; min-width: 10px; height: 9px; border-radius: 4px; } .keystrip .kc { flex: 1 1 auto; } .keystrip .shut { color: #d61f45; } .keystrip em { font-style: normal; font-weight: 700; } .keystrip u { text-decoration: none; color: var(--sub); font-size: 11px; }
 #legend:not(.mini) { width: 0; min-width: 100%; } #legend:not(.mini) .keystrip { display: none; }
 #legend .bar { height: 10px; border-radius: 5px; margin: 4px 0 2px; }
 #legend .ends { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
@@ -168,7 +168,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 @media (max-width: 359px), (max-height: 480px) { #readout.brief .rdname .at { font-size: 14.8px; } }   /* the position stays on one line, clear of the depth */
 @media (max-width: 359px) { #readout { padding-top: 2px; padding-bottom: 5px; } #readout .pos { top: -2px; margin-top: -2px; padding-top: 2px; } #readout.brief .btn { padding: 0 14px; } #rdWhen .ws { display: none; } #rdWhen .wn { display: inline !important; } }
 @media (max-height: 600px) and (min-width: 500px) and (max-width: 899px) {   /* a phone on its side: the panel stands beside the map, not across it */
-  #readout { right: auto; width: calc(330px + var(--safe-l)); padding-right: 14px; border-radius: 0 14px 0 0; max-height: calc(100vh - 68px - var(--low) - var(--safe-t)); max-height: calc(100dvh - 68px - var(--low) - var(--safe-t)); }
+  #readout { right: auto; width: calc(330px + var(--safe-l)); padding-right: 14px; border-radius: 0 14px 0 0; max-height: calc(100vh - max(68px + var(--safe-t), var(--tb, 0px) + 2px) - var(--low)); max-height: calc(100dvh - max(68px + var(--safe-t), var(--tb, 0px) + 2px) - var(--low)); }
 }
 @media (max-height: 600px) and (min-width: 900px) { #readout { max-height: calc(100vh - 96px - var(--safe-t)); max-height: calc(100dvh - 96px - var(--safe-t)); } }   /* a large phone on its side */
 #readout .snote { display: block; color: var(--sub); font-size: 13px; }
@@ -889,6 +889,7 @@ a { color: #1d6fe0; }
 #nightRed { position: fixed; inset: 0; z-index: 100000; pointer-events: none; background: #a80000; mix-blend-mode: multiply; display: none; }
 /* at night the bright accents go deep, so nothing on the screen glares */
 .night #readout .btn.go { background: #7d0f5c; } .night .btn:not(.ghost), .night .chips button.on, .night #modes button.on { background: #173f78; border-color: #173f78; }
+html[data-sd="nv"] #modes button.on { background: #0e2748; border-color: #0e2748; }   /* 4.5 to 1 once Night vision has turned it red */
 .night #tools button.spotbtn { background: #173f78; } .night #tools button.catchbtn { background: #8a4210; } .night #tools button.on { background: #173f78; }
 .night .beta { background: #7d0f5c; } .night .stamp.adv { background: #6b4a00; border-color: #8a6400; color: #ffe8a8; } .night .stamp.warn { background: #6b0f22; border-color: #8a1a30; }
 .night.red #nightRed { display: block; }

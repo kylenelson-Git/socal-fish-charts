@@ -30,7 +30,7 @@ STATE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && get
     tools: q('#tools button').map(box), water: one('#waterBtns'), dif: one('#difDays'), shelf: one('#wbShelf'), low: one('#low'), opt: one('#optPanel'), read: one('#readout'), route: one('#routebar'), anchor: one('#anchorBar'), nav: one('#navbar'), wx: one('#wxBar') }; })()"""
 CONTRAST = """(() => { const rgb = s => s.match(/[\\d.]+/g).map(Number), lum = c => { const [r, g, b] = c.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
   const bgOf = e => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length < 4 || c[3] > .9) return c; } return [255, 255, 255]; };
-  return [...document.querySelectorAll('#stamp *, #modes span, #legend *, #tipStrip *, #recPill')].filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) && !/^[■▲△]$/.test(e.textContent.trim())).map(e => { const a = lum(rgb(getComputedStyle(e).color)), b = lum(bgOf(e)); return [e.id || e.className || e.tagName, e.textContent.trim().slice(0, 30), +((Math.max(a, b) + .05) / (Math.min(a, b) + .05)).toFixed(2)]; }).filter(r => r[2] < 4.5); })()"""
+  return [...document.querySelectorAll('#stamp *, #modes span, #legend *, #tipStrip *, #recPill')].filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) && !/^[■▲△]$/.test(e.textContent.trim())).map(e => { const nv = document.documentElement.dataset.sd === 'nv' && e.closest('#top, #modes, #recPill, #tipStrip'), red = c => { if (!nv) return c; const [r, g, b] = c; return [r + .7152 * g + .0722 * b, .12 * r + .0858 * g + .0087 * b, 0].map(v => Math.min(255, v)); };   /* as Night vision's red filter shows it */ const a = lum(red(rgb(getComputedStyle(e).color))), b = lum(red(bgOf(e))); return [e.id || e.className || e.tagName, e.textContent.trim().slice(0, 30), +((Math.max(a, b) + .05) / (Math.min(a, b) + .05)).toFixed(2)]; }).filter(r => r[2] < 4.5); })()"""
 def hit(a, b): return bool(a and b and a[0] < b[2] - 1 and b[0] < a[2] - 1 and a[1] < b[3] - 1 and b[1] < a[3] - 1)
 def tall(b, n=44): return bool(b) and b[3] - b[1] >= n and b[2] - b[0] >= n
 def clashes(s, skip=()):
@@ -118,7 +118,14 @@ async def main():
             await one("maybe", [alert("Hazardous Seas Warning", -1, 20, certainty="Possible")], ["May apply", "Hazardous seas warning", "Temps Dec 9"], [" to "])
             await one("no_end", [alert("Gale Warning", -1, None)], ["Gale warning", "Temps Dec 9"], [" to "])
             await one("two_in_a_row", [alert("Gale Warning", -1, 5.75), alert("Gale Warning", 5.75, 15.75)], ["Gale warning to Sat 4 AM"])
-            await one("goes_on_offshore_only", [alert("Gale Warning", -1, 5.75), alert("Gale Warning", 5.75, 15.75, OUTER)], ["Gale warning to 6 PM", "Temps Dec 9"], ["Sat"])
+            await one("goes_on_offshore_only", [alert("Gale Warning", -1, 5.75), alert("Gale Warning", 5.75, 15.75, OUTER)], ["Gale warning", "Temps Dec 9"], [" to ", "Sat"])
+            # an end time is given only when nothing else for the harbor's waters is still to come or lasts longer: the label never sounds clearer than the bulletins
+            for n, first, then in (("a_storm_follows", ("Gale Warning", -1, 5.75), ("Storm Warning", 5.75, 20)), ("a_storm_starts_inside_it", ("Gale Warning", -1, 15.75), ("Storm Warning", 2, 10, OUTER)), ("rough_seas_last_longer", ("Gale Warning", -1, 5.75), ("Hazardous Seas Warning", -1, 20)),
+                                   ("it_gets_worse_at_the_end", ("Small Craft Advisory", -1, 13), ("Gale Warning", 13, 20)), ("another_two_hours_later", ("Gale Warning", -1, 5.75), ("Gale Warning", 7.75, 20)), ("no_known_end_beside_it", ("Gale Warning", -1, 5.75), ("Hazardous Seas Warning", -1, None))):
+                await one(n, [alert(*first), alert(*then)], ["Gale warning" if "Gale" in first[0] else "Small craft advisory", "Temps Dec 9"], [" to "])
+            await one("maybe_more_follows", [alert("Gale Warning", -1, 5.75), alert("Gale Warning", 5.75, 20, certainty="Possible")], ["Gale warning", "Temps Dec 9"], [" to "])
+            await one("a_smaller_one_ends_first", [alert("Gale Warning", -1, 15.75), alert("Small Craft Advisory", -1, 5.75)], ["Gale warning to Sat 4 AM"])
+            await one("elsewhere_doesnt_count", [alert("Gale Warning", -1, 15.75), alert("Storm Warning", -1, 20, ["PZZ650"])], ["Gale warning to Sat 4 AM"])
             await one("small_craft", [alert("Small Craft Advisory", -1, 15.75)], ["Small craft advisory", "Temps Dec 9"])
             def late(d): d["stats"]["fromSharp"] = "2026-12-05"; return d
             await one("old_map_and_gale", [GALE], ["Gale warning to Sat 4 AM", "Temps Dec 5", "6 days old"], files={"app": late})
@@ -130,6 +137,35 @@ async def main():
                 ctx, pg, errs = await page(SIZES[k], alerts=[GALE], init="document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.webkitTextSizeAdjust = '135%'; });"); s = await st(pg, 900); await shot(pg, f"{k}-larger-text"); check(f"{k}_larger_text_neat", neat(s, ('low',)), why(s)); await close(ctx, f"{k}_larger", errs)
             # a phone turned while it's open: the label fits its new width
             ctx, pg, errs = await page(SIZES["430"], alerts=[alert("Hurricane Force Wind Warning", 5.75, 40, OUTER)]); await st(pg); await pg.set_viewport_size({"width": 320, "height": 568}); s = await st(pg, 700); check("narrower_later_neat", neat(s), why(s)); await close(ctx, "narrower", errs)
+
+        async def second():   # what the second fresh review found
+            # text made larger while the app is open
+            for k in ("320", "side"):
+                ctx, pg, errs = await page(SIZES[k], alerts=[GALE]); await st(pg); await pg.evaluate("document.documentElement.style.webkitTextSizeAdjust = '150%'"); s = await st(pg, 700); await shot(pg, f"{k}-larger-later"); check(f"{k}_larger_text_while_open_is_not_cut", not s["cut"], why(s)); await close(ctx, f"{k}_larger_later", errs)
+            # the folded key's name says what the strip shows
+            ctx, pg, errs = await page(alerts=[], state={"cur": "now"}); await pg.click("#btnTemps"); await pg.click("#modes [data-mode=chart]"); await st(pg, 700); n = await pg.evaluate("document.querySelector('#legend').getAttribute('aria-label')"); check("the_key_says_the_arrow_colors_aloud", "blue under half a knot" in n and "Tap to open" in n, n)
+            await pg.evaluate("sfcT.layers.pick('cur', 5)" if await pg.evaluate("!!sfcT.layers.pick") else "void 0"); await pg.evaluate("sfcT.layers.S.mode = 'gray'; sfcT.layers.apply(); sfcT.layers.detail('Backup map')"); await st(pg, 400); n = await pg.evaluate("[document.querySelector('#legend').getAttribute('aria-label'), document.querySelector('.keystrip em') && document.querySelector('.keystrip em').innerText, document.querySelector('.dnote') && document.querySelector('.dnote').innerText]")
+            check("the_key_says_its_notes_aloud", all(x in n[0] for x in n[1:] if x) and any(n[1:]), n); await close(ctx, "key_aloud", errs)
+            ctx, pg, errs = await page(state={"cur": "off"}); await pg.click("#btnTemps"); await pg.click("#modes [data-mode=chart]"); s = await st(pg, 700); n = await pg.evaluate("document.querySelector('#legend').getAttribute('aria-label')"); check("the_folded_key_names_the_no_fishing_red", "no fishing" in s["stripText"] and "no fishing" in n and neat(s), [s["stripText"], n, why(s)])
+            n = await pg.evaluate("[document.querySelector('#stamp').getAttribute('aria-label'), [...document.querySelectorAll('#modes button')].map(b => [b.getAttribute('role'), b.getAttribute('aria-selected')])]"); check("the_label_says_the_age_aloud_with_no_warning", "Temps Dec 9" in n[0], n[0]); check("the_views_say_which_is_on", [x[0] for x in n[1]] == ["tab"] * 4 and [x[1] for x in n[1]] == ["true", "false", "false", "false"], n[1]); await close(ctx, "aloud", errs)
+            # a long recording on its side: Stop stays off the numbers
+            for k in ("320", "side", "side_small"):
+                ctx, pg, errs = await page(SIZES[k], alerts=[GALE]); await pg.evaluate("document.querySelector('#btnTrack').click()"); await st(pg, 700); await pg.evaluate("sfcT.track.set({ start: Date.now() - 11 * 3600e3 - 3e3, dist: 136.34, lastKn: 22 })"); await pg.evaluate("document.querySelector('#toast').hidden = true"); s = await st(pg, 100); await shot(pg, f"{k}-long-recording")
+                g = await pg.evaluate("(() => { const p = document.querySelector('#recPill'), r = document.createRange(); r.selectNodeContents(p.firstChild); return p.querySelector('b').getBoundingClientRect().left - r.getBoundingClientRect().right; })()"); check(f"{k}_a_long_recording_keeps_its_numbers", g >= 2 and "11:00" in s["recText"] and "136" in s["recText"] and "22.0 kn" in s["recText"] and neat(s), [g, s["recText"], why(s)]); await close(ctx, f"{k}_long_recording", errs)
+            # the longest warning beside a recording on the smallest phone sideways: a tapped spot's panel stays below the label
+            ctx, pg, errs = await page(SIZES["side_small"], alerts=[alert("Hurricane Force Wind Warning", 11.5, 40, OUTER, certainty="Possible")]); await pg.evaluate("document.querySelector('#btnTrack').click(); void sfcT.map.fire('click', { latlng: { lat: 32.95, lng: -117.75 } })"); await st(pg, 700); await pg.evaluate("document.querySelector('#toast').hidden = true; document.querySelector('#rdMore').click()"); s = await st(pg, 700); await shot(pg, "side_small-longest-spot"); check("a_tall_label_leaves_the_spot_panel", s["read"] and not hit(s["read"], s["stamp"]), [s["read"], s["stamp"]]); await close(ctx, "longest_spot", errs)
+            # the last tip hands the keyboard back to the map
+            ctx, pg, errs = await page(init=FIRST); await st(pg, 1500)
+            for _ in range(5): await pg.focus("#tipNext"); await pg.keyboard.press("Enter"); await pg.wait_for_timeout(150)
+            n = await pg.evaluate("document.activeElement.id"); check("the_last_tip_hands_the_keyboard_to_the_map", n == "map", n); await close(ctx, "tip_focus", errs)
+            # warnings that couldn't be checked never look like none
+            ctx, pg, errs = await page(go=False); await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.abort()); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.evaluate("document.querySelector('#mapTile').click()"); s = await st(pg, 2500); await shot(pg, "warnings-not-checked"); check("unchecked_warnings_are_said", "Warnings not checked" in s["stampText"] and "Temps Dec 9" in s["stampText"] and s["adv"] and "couldn’t be checked" in s["stampName"] and neat(s), [s["stampText"], s["stampName"], why(s)]); await close(ctx, "not_checked", errs)
+
+        async def safe():   # an iPhone's cut-outs: nothing at the top or the sides stands in them
+            for k, t, r, bt, l in (("390", 47, 0, 34, 0), ("320", 47, 0, 34, 0), ("side", 0, 47, 21, 47), ("side_small", 0, 44, 21, 44)):
+                inset = f"document.addEventListener('DOMContentLoaded', () => {{ const s = document.documentElement.style; s.setProperty('--safe-t', '{t}px'); s.setProperty('--safe-r', '{r}px'); s.setProperty('--safe-b', '{bt}px'); s.setProperty('--safe-l', '{l}px'); }});"
+                ctx, pg, errs = await page(SIZES[k], alerts=[GALE], init=inset); await pg.evaluate("document.querySelector('#btnTrack').click()"); await st(pg, 900); await pg.evaluate("document.querySelector('#toast').hidden = true"); s = await st(pg); await shot(pg, f"{k}-safe")
+                out = [n for n in ("home", "stamp", "views", "rec", "water") if s[n] and (s[n][0] < l or s[n][1] < t or s[n][2] > s["W"] - r)] + [b for b in s["tools"] if b[2] > s["W"] - r]; check(f"{k}_nothing_in_the_cut_outs", not out and all(s[n] for n in ("home", "stamp", "views", "rec", "water")) and neat(s), [out, why(s)]); await close(ctx, f"{k}_safe", errs)
 
         async def fonts():   # another machine's system font is wider: words may take another line, and none is cut or covered
             wide = "document.addEventListener('DOMContentLoaded', () => { document.body.style.fontFamily = 'DejaVu Sans'; });"
@@ -219,7 +255,7 @@ async def main():
             await pg.focus("#legend"); await pg.keyboard.press("Enter"); s = await st(pg); o = await pg.evaluate("[document.activeElement.id, document.querySelector('#legend').getAttribute('aria-expanded')]"); await pg.keyboard.press("Enter"); f = await pg.evaluate("[document.querySelector('#legend').getAttribute('aria-expanded'), document.querySelector('#legend').getAttribute('aria-label')]")
             check("the_key_works_from_a_keyboard", not s["strip"] and o == ["legend", "true"] and f[0] == "false" and "Water temp" in f[1], [o, f]); await close(ctx, "small_ones", errs)
 
-        jobs = [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"gale_{k}", lambda k=k: gale(k)) for k in SIZES] + [("words", words), ("fonts", fonts), ("key", key), ("tips", tips), ("running", running), ("off", off), ("review", review)] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
+        jobs = [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"gale_{k}", lambda k=k: gale(k)) for k in SIZES] + [("words", words), ("fonts", fonts), ("key", key), ("tips", tips), ("running", running), ("off", off), ("review", review), ("second", second), ("safe", safe)] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
         sem = asyncio.Semaphore(3)
         async def run(name, f):
             if only and name not in only.split(','): return
