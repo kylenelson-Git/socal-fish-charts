@@ -183,7 +183,7 @@ async def main():
         ko = await page(known=K5, patches=[sw('rankGrounds')], wx={'Box Canyon': windy9, '*': calm}); Po, _ = await plan(ko); await done(ko)
         check("switch_off_the_owners_order_as_in_v0_32_1", Po and names(Po, 'all')[:5] == GN and not moved(Po), Po and names(Po, 'all')[:5])
         # Salt Creek is inside Dana Point SMCA: wherever the plan names it as a place, the area's rule line goes with it
-        RULE = "Dana Point SMCA", "a state conservation area where hook-and-line fishing and spearfishing for fish are allowed"
+        RULE = "Dana Point SMCA", "limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken"
         sw_ = [s for Q in (P, Pw, Pc) for s in (Q or {}).get('spots', []) if s['n'] == 'Salt Creek']
         check("salt_creek_in_where_carries_its_rule_line_in_the_three_reasons_shown", sw_ and all(any(RULE[0] in w and RULE[1] in w for w in s['why'][:3]) for s in sw_), [s['why'][:3] for s in sw_])
         bl = [l for x_ in (t, tw) for l in x_.split('\n') if 'Salt Creek, ' in l and 'nm from the harbor' in l]
