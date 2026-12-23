@@ -125,27 +125,6 @@ async def main():
         check("a_chart_that_couldnt_be_built_doesnt_blame_noaa", "couldn’t be built" in r["heads"] and "3 days old" in r["heads"] and not said(r, "feed is behind|with a signal"), r)
         await ctx.close()
 
-        # Kyle's rule, Dec 23, 2026: "Old" on Home and the map's yellow line go by age only: from before yesterday, or when the app can't tell.
-        # A feed's trouble stays in Plan. The day is always there, and so is whose map it is
-        NASA = "NOAA’s server isn’t delivering its newest sharp temperature map, so this chart uses NASA’s copy of the same map (newest day Thu Dec 10)."
-        MISSED = "The gap-free temperature blend (NASA MUR) didn’t download this time. The chart is using the last good copy."
-        def via(f):
-            def g(d): f(d); d["sharpVia"] = "NOAA/STAR ACSPO via NASA PO.DAAC"
-            return g
-        for name, change, saved, old, starts in (
-                ("yesterday_from_nasas_copy", via(chart("2026-12-10", heads=[NASA, MISSED])), False, False, "Temps from NASA’s copy, Dec 10, 1 day old:"),
-                ("yesterday_with_a_feed_down", chart("2026-12-10", heads=[MISSED]), False, False, "Temperatures from Dec 10, 1 day old:"),
-                ("two_days_with_nothing_wrong", chart("2026-12-09"), False, True, "Temps Dec 9, 2 days old."),
-                ("two_days_from_nasas_copy", via(chart("2026-12-09", heads=[NASA])), False, True, "Temps Dec 9, 2 days old. NOAA’s server isn’t delivering"),
-                ("two_days_with_only_the_water_color_down", chart("2026-12-09", heads=["NOAA’s servers aren’t listing the water color map (Sentinel-3) right now."]), False, True, "Temps Dec 9, 2 days old. (1 more in Plan)"),
-                ("yesterday_but_the_phone_cant_tell", chart("2026-12-10", built=30), True, True, "Temps Dec 10, 1 day old. This phone couldn’t check")):
-            ctx, pg, errs, _ = await page(change, saved=saved, vp=(320, 640)); r = await everywhere(pg, plan=False)
-            pages = await pg.evaluate("(document.querySelector('[data-card=chart] .hcsub') || document.createElement('i')).classList.contains('old')")
-            check(f"{name}: home_the_map_and_plan_agree_{'old' if old else 'not_old'}", r["homeOld"] == old == r["mapWarn"] == pages and not errs, {**{k: r[k] for k in ("home", "homeOld", "map", "mapWarn")}, "plan": pages})
-            check(f"{name}: the_maps_line_starts_with_the_day", re.sub(r"^[^\w]*", "", r["map"]).startswith(starts), r["map"][:200])
-            if "nasas" in name or "feed" in name: check(f"{name}: plan_still_lists_the_feeds_trouble", "NOAA’s server isn’t" in r["heads"] or "didn’t download" in r["heads"], r["heads"])
-            await ctx.close()
-
         # NOAA is blamed only when the app can know: not when our own builds stopped, a download failed, or the newer chart arrived cut off (fresh review)
         for name, change, says in (("our_builds_stopped", chart("2026-12-08", built=60), "A newer chart hasn’t been made since Wed, Dec 9"),
                                    ("the_download_failed", chart("2026-12-08", heads=["The sharp satellite temperature map (NOAA ACSPO) didn’t download this time. The chart is using the last good copy, from Fri Dec 4, 6 PM."]), "The last satellite download from NOAA failed, so the app can’t tell if there’s a newer look")):

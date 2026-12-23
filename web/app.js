@@ -7996,7 +7996,7 @@ function dayUI() {
   $$('#ovPick button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
   $$('#srcPick button').forEach(b => b.classList.toggle('on', b.dataset.src === (sat ? 'sat' : 'best')));
   $('#tbSrc').hidden = chl; $('#tbDays').hidden = !sat; $('#tbOpts').hidden = chl;
-  const st = D.stats || {}, h = D.headline || {};
+  const st = D.stats || {}, h = D.headline || {}; let warn = false;
   if (chl) {
     const days = (D.chl && D.chl.days) || [], c = colorLook();   // its days first and whole, then their age: a 320 px phone shows only the start of this line
     const alone = D.chl && D.chl.s3 === false;   // no Sentinel-3 copy young enough: NOAA-21 alone, on its usual match (big_chl.py)
@@ -8007,20 +8007,21 @@ function dayUI() {
     setIc($('#dayPlay'), playT ? '⏸' : '▶'); $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
     $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ' (newest)' : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
   } else {
-    const u = upNow(), upS = !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
-    setIc($('#tbNote'), `${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}${tempsBlend() ? `NASA’s gap-free blend${st.blendDay ? ` (${tempsLook().words})` : ''}, no sharp map or breaks this build,` : `${D.sharpVia ? 'Temps from NASA’s copy,' : 'Temperatures from'} ${tempsLook().words}: satellites`} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; near shore, at the buoys, it’s usually within ${(+st.loo).toFixed(1)}°F, less sure offshore` : ''}.`);
+    // The day first when the temperatures are old, then why if we know (Kyle, Dec 23: by age only; another feed's trouble stays in Plan)
+    const u = upNow(), look = tempsLook() || { words: 'an unknown day' }, old = !!look.stale, upS = !old && !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
+    const from = old ? `Temps ${look.words}${tempsBlend() ? ', NASA’s gap-free blend' : D.sharpVia ? ', from NASA’s copy' : ''}` : tempsBlend() ? `NASA’s gap-free blend${st.blendDay ? ` (${look.words})` : ''}` : `${D.sharpVia ? 'Temps from NASA’s copy,' : 'Temperatures from'} ${look.words}`;
+    const hd = headsList(), at = look.late && look.why ? 0 : hd.findIndex(x => /sharp (satellite|temperature)|chart couldn’t be built/i.test(x)), why = !old ? '' : look.late && look.why ? look.why : hd[at] || '';
+    const more = hd.length - (why ? 1 : 0);
+    setIc($('#tbNote'), why ? `⚠️ ${from}. ${why}${more ? ` (${more} more in Plan)` : ''}`
+      : `${old ? '⚠️ ' : ''}${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}${from}${tempsBlend() ? ', no sharp map or breaks this build,' : ': satellites'} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; near shore, at the buoys, it’s usually within ${(+st.loo).toFixed(1)}°F, less sure offshore` : ''}.`);
     tbBaja = bajaView();   // (the map's moveend asks again, so the line follows the map across the border)
     if (tbBaja) $('#tbNote').textContent = `Baja: ${bajaSrc()} for ${lab(BT.day)}, a day behind, with no buoys down here to check it${BT.tie ? '; near the border it’s eased to meet the chart' : ''}.`;
-    $('#tbNote').classList.toggle('upw', upS && !bajaView());
+    warn = old && !tbBaja;   // (Baja's map and a picked satellite day name their own day)
+    $('#tbNote').classList.toggle('upw', upS && !tbBaja);
   }
-  const hd = headsList(), look = tempsLook(), warn = chl ? !!(colorLook() && colorLook().late) : !!look && look.stale;   // the temperatures are old: say that first, in full. A feed's trouble on its own stays in Plan (Kyle, Dec 23)
+  if (chl) { warn = !!(colorLook() && colorLook().late); if (warn) setIc($('#tbNote'), `⚠️ ${$('#tbNote').textContent}`); }
   if (chl || sat || warn) $('#tbNote').classList.remove('upw');
   $('#tbNote').classList.toggle('warn', warn);
-  if (warn && chl) setIc($('#tbNote'), `⚠️ ${$('#tbNote').textContent}`);
-  else if (warn) {
-    const said = look.late ? 0 : hd.findIndex(x => /temperature|couldn’t be built/i.test(x)), more = hd.length - (said >= 0 ? 1 : 0);   // its own reason, not another map's
-    setIc($('#tbNote'), `⚠️ ${`Temps ${look.words}. ${look.late ? look.why : hd[said] || ''}`.trim()}${more ? ` (${more} more in Plan)` : ''}`);
-  }
   foldUI();
 }
 $('#ovPick').onclick = e => { const b = e.target.closest('button[data-ov]'); if (b) setOv(b.dataset.ov); };

@@ -51,6 +51,7 @@
     "test_bait_card.py",
     "test_pace.py",
     "test_pages.py",
+    "test_old_mark.py",
     "test_warning_list.py",
     "test_warning_order.py",
     "test_trip_options.py",
@@ -167,5 +168,5 @@
   "test_accuracy_scoring.py": "none",
   "test_exports.py": "none"
  },
- "timeouts": {"test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_dates_warnings.py": 600}
+ "timeouts": {"test_blend_fallback.py": 600, "test_chl_fallback.py": 900}
 }

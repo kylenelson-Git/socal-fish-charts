@@ -658,8 +658,8 @@ async def main():
         # Yesterday's temps from the last good copy aren't old; Plan still lists the build's note
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", data=lambda d: d["stats"].update(fromSharp="2026-12-10"))
         a = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return { old: c.classList.contains('old') }; })()")
-        a["heads"] = await pg.evaluate("(() => { const b = document.querySelector('#headsBox'); return b && !b.hidden ? 'warn ' + b.textContent.slice(0, 60) : ''; })()")   # the list the map's warning reads (headsList)
-        check("yesterdays_temps_arent_old_when_a_temperature_feed_fell_back_and_plan_says_so", not a["old"] and "warn" in a["heads"], a)
+        a["heads"] = await pg.evaluate("(() => { const b = document.querySelector('#headsBox'); return b && !b.hidden ? b.textContent : ''; })()")
+        check("yesterdays_temps_arent_old_when_a_temperature_feed_fell_back_and_plan_says_so", not a["old"] and "sharp satellite temperature map" in a["heads"] and "didn’t download" in a["heads"], a)
         await ctx.close()
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", aborts=["**/data/now.json"])
         w = await pg.evaluate("(() => { const c = [...document.querySelectorAll('#line .hcell')].find(x => x.querySelector('.hlab').textContent === 'Water'); const s = c.querySelector('.hsub'); return [s.textContent, s.classList.contains('old')]; })()")
