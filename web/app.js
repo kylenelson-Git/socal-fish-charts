@@ -2760,7 +2760,7 @@ function meAsk() {   // a phone lying still can stop reporting: ask it once for 
   const c = meC; if (!('geolocation' in navigator)) return; c.ask = 'asking'; meDraw();
   navigator.geolocation.getCurrentPosition(p => {
     const q = p.coords, f = { ll: L.latLng(q.latitude, q.longitude), acc: q.accuracy, t: fixTime(p), sure: true, bad: '' }; clockCheck(); c.ask = '';
-    if (f.acc > 100 && c.f.sure && c.f.acc < f.acc) { if (navTo && navDenied) navRetry(); c.ask = `The phone’s new one is only good to ±${Math.round(f.acc)} m.`; if (c === meC && meOpen()) meDraw(); return; }   // a guess from a cell tower can be miles off: the better one stays
+    if (f.acc > 100 && c.f.sure && (!c.f.bad || c.f.bad === 'lost') && c.f.acc + (Date.now() - c.f.t) / 200 < f.acc) { if (navTo && navDenied) navRetry(); c.ask = `The phone’s new one is only good to ±${Math.round(f.acc)} m.`; if (c === meC && meOpen()) meDraw(); return; }   // a guess from a cell tower can be miles off: the better one stays, for as long as a boat drifting off at 10 knots (5 m a second) would still be nearer to it
     if (navTo) { if (navDenied) navRetry(); if (!navFix || meNewer(f, { ...navFix, sure: !navFix.seen })) onNavFix(p); }   // (Go To's own watch ended when the phone refused it: it starts again)
     else if (boatM) boatFix([...boatUsers][0], f.ll, f.acc, q.speed != null && q.speed >= 0 ? q.speed * 1.94384 : null, null, false, f.t);
     if (c !== meC || !meOpen()) return; if (c.st === 'held') { if (meNewer(f, c.f)) { c.f = f; c.fresh = true; } else if (!c.fresh) c.ask = 'none'; } meDraw();
