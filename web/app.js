@@ -122,7 +122,7 @@ for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON
 const toastUndo = (msg, undo, ms = 7000) => { toast(msg, ms); const t = $('#toast'), b = document.createElement('button'); b.type = 'button'; b.className = 'undo'; b.textContent = 'Undo';
   b.onclick = () => { t.hidden = true; clearTimeout(toast.h); undo(); }; t.append(' ', b); };
 const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); setIc(t, msg); t.classList.toggle('under', where === 'under'); t.hidden = false; clearTimeout(toast.h); if (ms) toast.h = setTimeout(() => { t.hidden = true; }, ms); toastSpot(t); };
-// 0.36.53: on Home, the section pages, the forms and the cards over them, a note takes the lowest place where it covers no title and no button; on the map it stays at the top.
+// 0.36.53: on Home, the section pages, the forms and the cards over them, a note takes the lowest place where it covers no title and no button; on the map it goes under the views, clear of the label and its warning.
 // With no free place it takes the one that covers least, a title or a close button counting most
 const toastSpot = t => {
   t.style.top = ''; if ((document.body.dataset.sec || 'map') === 'map' && !$('#logForm:not([hidden]), #fbForm:not([hidden])')) return;
@@ -270,16 +270,17 @@ L.control.zoom({ position: 'topright' }).addTo(map);
 map.attributionControl.setPrefix(false);
 // Along the bottom edge (Kyle, Dec 22: "less things covering the map"): the wind's hours, the crosshair's reading, then one line of credits. What sits above
 // them starts at --low, and Leaflet's own credit box and miles scale are gone (app.css): #credits names the main sources, a tap lists them all.
+let stampLast = null;   // the label's words as last said (stampSay)
 { const low = $('#low'), rb = $('#routebar'), ab = $('#anchorBar'), top = [$('#brandHome'), $('#stamp')], left = $('#topLeft'), nav = $('#navbar'), over = [$('#lowLeft'), rb, $('#readout'), $('#optPanel')], root = document.documentElement.style;
   const foot = es => Math.max(0, ...es.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.bottom));
   const fit = () => {   // --tb: under the Home button and the label (two lines, or three when a warning is long); --nb: under the steering bar too; --vb: under the views, for a note
-    const tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`); root.setProperty('--nb', `${Math.round((foot([nav]) || tb) + 5)}px`); root.setProperty('--vb', `${Math.round((foot([...left.children]) || tb) + 6)}px`); }
+    const tb = foot(top); if (tb) { root.setProperty('--tb', `${Math.round(tb + 5)}px`); const nb = foot([nav]) || tb; root.setProperty('--nb', `${Math.round(nb + 5)}px`); root.setProperty('--vb', `${Math.round(Math.min((foot([...left.children]) || nb) + 6, innerHeight - 130))}px`); }
     const r = low.getBoundingClientRect(); if (r.height) root.setProperty('--low', `${Math.round(innerHeight - r.top)}px`); if (!rb.hidden) root.setProperty('--rbh', `${rb.offsetHeight}px`);
     if (!ab.hidden) {   // the anchor watch's distance and Stop sit above whatever is open along the bottom, and never off the screen
       const tops = over.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.top), roof = (tb || 52) + 4;
       root.setProperty('--ab', `${Math.round(Math.min(innerHeight - Math.min(...tops, r.height ? r.top : innerHeight) + 8, innerHeight - roof - ab.offsetHeight))}px`); } };
   if (window.ResizeObserver) { const ro = new ResizeObserver(fit); for (const e of [low, ab, ...over, ...top, nav, ...left.children]) ro.observe(e); }
-  new MutationObserver(fit).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // the tab bar comes or goes (Home off): the strips move without changing size
+  new MutationObserver(() => { fit(); stampSay(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // the tab bar comes or goes (Home off): the strips move without changing size
   addEventListener('resize', fit); fit(); }
 function scaleNm() {   // a thin line of nautical miles, true at the middle of the map
   const y = map.getSize().y / 2, nm = map.distance(map.containerPointToLatLng([0, y]), map.containerPointToLatLng([100, y])) / 1852, el = $('#scaleNm');
@@ -2506,7 +2507,7 @@ function wakeOff() { if (rec || navTo || anchor) return; try { if (wake) wake.re
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake = null; if (rec || navTo || anchor) wakeOn(); } });
 function trackUI() {
   const pill = $('#recPill'), btn = $('#btnTrack');
-  btn.classList.toggle('rec', !!rec); pill.hidden = !rec;
+  btn.classList.toggle('rec', !!rec); pill.hidden = !rec; document.body.classList.toggle('tracking', !!rec);
   if (!rec) return;
   if (pill.classList.contains('confirm')) return;
   const sec = (Date.now() - rec.start) / 1000, kn = rec.lastKn;
@@ -5726,14 +5727,13 @@ function labelEnd(a, now = Date.now()) {   // " to Sat 4 AM": only for a warning
   let end = a.ends; for (let x; (x = ALERTS.find(x => x.event === a.event && sure(x) && x.onset <= end + 60e3 && x.ends > end + 60e3 && x.zones.some(z => a.zones.includes(z))));) end = x.ends;
   return end - now > 6 * 864e5 ? '' : ` to ${laDay(new Date(end)) === laDay(new Date(now)) ? '' : fmtWkd.format(end) + ' '}${labClock(end)}`;
 }
-let stampLast = null;
-function stampSay(el, icon, first, age, bell) {
-  stampLast = [el, icon, first, age, bell]; const ic = n => (n ? `<i class="ic ic-${n}" aria-hidden="true"></i>` : '');
+function stampSay(...a) {   // with nothing given, the same words again: the room for them may have changed
+  if (a.length) stampLast = a; if (!stampLast) return; const [el, icon, first, age, bell] = stampLast; const ic = n => (n ? `<i class="ic ic-${n}" aria-hidden="true"></i>` : '');
   el.innerHTML = `${ic(icon)}<span class="sl">${first.length ? '<b></b>' : ''}${age.length ? '<small></small>' : ''}</span>${ic(bell ? 'alerts' : '')}`; el.classList.toggle('two', !!first.length && !!age.length);
   for (const [line, words] of [[el.querySelector('.sl b'), first], [el.querySelector('.sl small'), age]]) { if (!line) continue; line.classList.remove('wrap');
     if (!words.some(w => { line.textContent = w; return line.scrollWidth <= line.clientWidth + .5; })) { line.textContent = words[line.tagName === 'SMALL' ? words.length - 1 : 0]; line.classList.add('wrap'); } }
 }
-if (window.ResizeObserver) { let w = 0; new ResizeObserver(() => { const n = $('#top').clientWidth; if (n !== w) { w = n; if (stampLast) stampSay(...stampLast); } }).observe($('#top')); }   // a phone turned, or a window made narrower
+if (window.ResizeObserver) { let w = 0; new ResizeObserver(() => { const n = $('#top').clientWidth; if (n !== w) { w = n; stampSay(); } }).observe($('#top')); }   // a phone turned, or a window made narrower
 function paintStamp() {
   // a hurricane near what's on screen outranks the home harbor's advisories, but not a warning for the harbor itself
   const said = headsList().length, hw = harborAlert(), hs = STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null, hit = hs ? null : hw, t = tempsLook(), old = !hit && !hs && !!t && t.late;
