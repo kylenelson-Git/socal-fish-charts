@@ -28,8 +28,8 @@ INK = {"day": "rgb(17, 29, 34)", "night": "rgb(232, 225, 211)", "sun": "rgb(10, 
 MAP_BUTTONS = {"#modes [data-mode=chart]": "chart", "#modes [data-mode=gray]": "bottom", "#modes [data-mode=sat]": "satellite", "#modes [data-mode=temps]": "temps",
                "#modes [data-mode=wind]": "wind", "#ovPick [data-ov=temp]": "temps", "#ovPick [data-ov=chl]": "water",
                "#btnLayers": "layers", "#btnLocate": "locate", "#btnMore": "more", "#btnSpot": "mark", "#btnCatch": "catch", "#btnSet": "settings"}
-HOME_BUTTONS = {"#tiles [data-go=groups]": "groups", "#tiles [data-go=plan]": "tripplan", "#tiles [data-go=log]": "fishing", "#tiles [data-go=settings]": "settings",
-                "#hbar [data-bar=map]": "chart", "#hbar [data-bar=plan]": "tripplan", "#hbar [data-bar=log]": "fishing", "#hbar [data-bar=groups]": "groups"}
+HOME_BUTTONS = {"#tiles [data-go=groups]": "groups", "#tiles [data-go=plan]": "tripplan", "#tiles [data-go=log]": "fishing", "#tiles [data-go=settings]": "settings"}
+BAR_BUTTONS = {"#hbar [data-bar=map]": "chart", "#hbar [data-bar=plan]": "tripplan", "#hbar [data-bar=log]": "fishing", "#hbar [data-bar=groups]": "groups"}
 # simple symbols that may stay as text (the requirement: the warning symbol, check marks and arrows stay simple)
 EMOJI = r"[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F7E0}-\u{1F7EB}\u{2B1B}\u{2B1C}]"
 ALLOW = "✓✕×›‹→←▾▴▲▼▸◂↗↻·°…—–©®™"
@@ -133,15 +133,13 @@ async def main():
             return bad
 
         for sd, st in LOOKS.items():
-            # ---- 2 and 3. Home: the tiles and the bottom bar
+            # ---- 2 and 3. Home tiles and the bottom bar on Plan
             ctx, pg, errs = await page(st)
-            res = {}
-            for sel, name in HOME_BUTTONS.items():
-                x = await pg.evaluate(BTN, [sel, EMOJI]); res[sel] = judge(sd, sel, name, x, "hbar" if sel.startswith("#hbar") else "home")
-            check(f"{sd}: home_tiles_and_bottom_bar_show_kyles_icons_one_ink_labelled_44_px", all(not v for v in res.values()), {k: v for k, v in res.items() if v})
-            hb = await pg.evaluate(BTN, ["#hbar [data-bar=home]", EMOJI])
-            check(f"{sd}: the_active_tab_is_filled_with_a_light_icon", hb and hb["fill"] and ratio(hb["color"], hb["fill"]) >= 3, hb)
-            left = await pg.evaluate(EMOJI_LEFT, ["#home, #hbar", EMOJI, ALLOW])
+            async def button_icons(where, buttons):
+                res = {sel: judge(sd, sel, name, await pg.evaluate(BTN, [sel, EMOJI]), where) for sel, name in buttons.items()}
+                check(f"{sd}: {where}_icons_one_ink_labelled_44_px", all(not v for v in res.values()), {k: v for k, v in res.items() if v})
+            await button_icons("home", HOME_BUTTONS)
+            left = await pg.evaluate(EMOJI_LEFT, ["#home", EMOJI, ALLOW])
             check(f"{sd}: no_emoji_left_on_home", not left, left[:12])
             await pg.screenshot(path=f"{OUT}/home-{sd}.png")
             if sd in ("night", "nv"):
@@ -150,6 +148,12 @@ async def main():
                 check(f"{sd}: the_style_menu_describes_night_plainly_and_neither_night_nor_night_vision_dims_the_map",
                       "today" not in sub.get("night", "x").lower() and "dim" not in (sub.get("night", "") + sub.get("nv", "")).lower() and "map" in sub.get("nv", "").lower(), sub)
                 await pg.screenshot(path=f"{OUT}/stylemenu-{sd}.png"); await pg.keyboard.press("Escape")
+            await pg.click('#tiles [data-go=plan]'); await pg.wait_for_timeout(700)
+            await button_icons("hbar", BAR_BUTTONS)
+            hb = await pg.evaluate(BTN, ["#hbar [data-bar=plan]", EMOJI])
+            check(f"{sd}: the_active_tab_is_filled_with_a_light_icon", hb and hb["on"] and hb["fill"] and ratio(hb["color"], hb["fill"]) >= 3, hb)
+            left = await pg.evaluate(EMOJI_LEFT, ["#hbar", EMOJI, ALLOW])
+            check(f"{sd}: no_emoji_left_on_the_bar", not left, left[:12])
             # ---- the map with Temps: the view buttons, the Temps bar, the round buttons, the top bar's Settings
             await pg.evaluate("sfcT.S.mode = 'temps'; sfcT.S.ov = 'temp'; sfcT.home.go('map')"); await pg.wait_for_timeout(500)
             await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(1500)

@@ -182,8 +182,8 @@ async def main():
         txt = lambda pg, s: pg.evaluate(TXT + f"({json.dumps(s)})")
         async def tap(pg, sel, ms=500): await pg.click(sel); await pg.wait_for_timeout(ms)
         async def openlog(pg):   # from the map (no bottom bar there) by way of its Home button
-            if not await pg.evaluate("(b => !!b && !b.hidden && getComputedStyle(b).display !== 'none' && b.getBoundingClientRect().height > 0)(document.querySelector('#hbar'))"): await tap(pg, '#brandHome', 600)
-            await tap(pg, '#hbar [data-bar=log]', 900)
+            if await pg.is_hidden('#home') and await pg.is_hidden('#hbar'): await tap(pg, '#brandHome', 600)
+            await tap(pg, '#tiles [data-go=log]' if await pg.is_visible('#home') else '#hbar [data-bar=log]', 900)
         async def looks(pg, view, name):   # contrast, targets and names, in the view as it stands
             con = await pg.evaluate(CONTRAST + "('#hlog *')"); tg = await pg.evaluate(TARGETS + "('#hlog button, #hlog input')"); nmz = await pg.evaluate(NAMES); emo = await pg.evaluate(EMOJI)
             check(f"{view}_{name}_text_contrast_at_least_4_5_to_1", not con, con)

@@ -119,8 +119,8 @@ async def run():
         # Mine (the page's My spots) still has its own Back up now. With the Log book page off (no #hlog), Mine is the Log book screen as before.
         if await pg.query_selector("#hlog"):
             if not await pg.is_visible("#hlog"):
-                if await pg.is_visible("#brandHome"): await pg.click("#brandHome"); await pg.wait_for_timeout(400)
-                await pg.click("#hbar [data-bar=log]"); await pg.wait_for_timeout(600)
+                if await pg.is_hidden("#home") and await pg.is_hidden("#hbar"): await pg.click("#brandHome"); await pg.wait_for_timeout(400)
+                await pg.click("#tiles [data-go=log]" if await pg.is_visible("#home") else "#hbar [data-bar=log]"); await pg.wait_for_timeout(600)
             page_ok = await pg.is_visible("#hlogBkNow") and "Time for a backup" in (await pg.text_content("#hlogDue") or "")
             await pg.click(".hlogtabs [data-lt=spots]"); await pg.wait_for_timeout(600)
             if await pg.query_selector("#hlogSpots:not([hidden]) [data-sa=more]"):   # v0.36.0: My spots is a page too; Mine is its Routes, tracks and more

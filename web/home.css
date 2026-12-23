@@ -304,7 +304,7 @@ html[data-sd="nv"] {
 }
 /* end of the pages' tokens */
 /* Every rule here is under #hpage, #hbar, #hchat or body.pgframe, so with CFG.pages off none of it applies. */
-/* the bottom bar: Home, Map, Plan, Log book, Groups; on Home and the pages, never on the map; above the iPhone's home bar */
+/* the bottom bar: Home, Map, Plan, Log book, Groups; only on section pages; above the iPhone's home bar */
 #hbar { position: fixed; z-index: 5050; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-around;
   padding: 0 var(--safe-r, 0px) var(--safe-b, 0px) var(--safe-l, 0px); background: var(--pg-bar); border-top: 1px solid var(--pg-line);
   font-family: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
@@ -325,7 +325,6 @@ html[data-sd="nv"] {
 body:has(> .card:not([hidden]):not(#newsCard):not(#tipsCard):not(#setCard)) #hbar, body:not(.hseton):has(> #setCard:not([hidden])) #hbar, body:has(> #logForm:not([hidden])) #hbar, body:has(> #fbForm:not([hidden])) #hbar, body:has(> #ports:not([hidden])) #hbar { display: none; }
 /* Dec 14 review, item 3: the first-visit map tips are about the map, so they show only there (they wait, unseen, on Home and the pages) */
 body[data-sec]:not([data-sec="map"]) > #tipsCard { display: none; }
-body.pgframe.hbarup #home { padding-bottom: calc(84px + var(--safe-b, 0px)); }   /* the last tile clears the bar */
 
 /* the map's top bar: a clear Home button where the SD mark was, and the chat bubble */
 body.pgframe button.pname .psd, body.pgframe button.pname .pfull { display: none; }

@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.45';
+const VERSION = '0.36.46';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -17,7 +17,7 @@ const CFG = {
   homeTiles: { groups: true, plan: true, log: true },   // each section's tile on Home (Bennett's rule): false hides one that breaks, and its address opens Home
   homeSmart: { planOrder: true, chatFirst: true, tileNews: true },   // Plan in trip order with jump buttons; one tap to the chat when in one group; what the Groups and Plan tiles say. false = the plain way
   // the sections as their own pages in the Home look (spec: Section dashboards: the requirement; pages.js), each piece its own
-  // switch (Bennett's rule): frame = the bottom bar on Home and the pages, and the map's Home button and chat bubble; plan = Plan
+  // switch (Bennett's rule): frame = the bottom bar on section pages, and the map's Home button and chat bubble; plan = Plan
   // as a page of cards; trip = the Trip plan tab as a page (needs plan); log = Log book as a page of recent catches (logpage.js, v0.33.0;
   // needs frame). false = that piece exactly as before it.
   // The Log book's later slices (v0.36.0, each needs log): logDetail = a catch opens its own details page; logIO = Backup opens Bring in,
@@ -2854,7 +2854,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.45', ['Add spots can zoom in on small coordinates in a chartplotter photo. Check the pin and every digit before saving.']],
+  const NEWS = [['0.36.46', ['Home has more room. Tap a tile to open a section. The bottom menu is still there on Plan, Log book, Groups and Settings.']],
+    ['0.36.45', ['Add spots can zoom in on small coordinates in a chartplotter photo. Check the pin and every digit before saving.']],
     ['0.36.44', ['When the selected date changes overnight, rebuild the trip before sharing. Warning checks use the time the request began so a delayed reply cannot make an old warning look freshly cleared.']],
     ['0.36.43', ['Trip plans and shares keep a last-known warning for your waters when its scheduled end passed before the trip window and no fresh check confirmed it.']],
     ['0.36.42', ['Marine warnings lead the trip plan. If a scheduled end passes before the next check, the warning stays marked last known. Check NWS for changes.','Trip counts now separate reports by boat and trip length. Conflicting versions are left out.','Changing harbors clears your old plan. Shared plans hide saved spot names and personal catch counts, and include conditions at each flagged stop.']],
