@@ -1,0 +1,16 @@
+# One use, then removed: is the repository variable SFC_L3S_NASA set? Prints it (it isn't a secret). Reads nothing else, can't deploy.
+name: Switch check
+on:
+  push:
+    branches: [claude/project-thread-qdmb43]
+    paths: [.github/workflows/switch-check.yml]
+permissions: {}
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - env:
+          NASA: ${{ vars.SFC_L3S_NASA }}
+          BLEND: ${{ vars.SFC_BLEND_FALLBACK }}
+        run: echo "RESULT SFC_L3S_NASA=[$NASA] SFC_BLEND_FALLBACK=[$BLEND]"
