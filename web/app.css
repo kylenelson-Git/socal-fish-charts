@@ -526,7 +526,7 @@ details.more summary::-webkit-details-marker { display: none; }
 .nd i { font-style: normal; font-size: 11.5px; color: #d5e2f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nd.go { background: rgba(255, 0, 200, .2); } .nd.bad b { color: #ff9e9e; }
 .nd-more { text-align: center; font-size: 14px; color: #e6eef8; margin-top: 6px; }
-body.navdash #tools { display: none; }
+body.navdash #tools > :not(#btnLayers) { display: none; }   /* the big dash leaves room for one button: the map's views and switches */
 /* Full map: a tab on the panel's lower edge hides all of Go To; #navBack, in its place at the upper right, brings it back */
 #navFull { position: absolute; right: calc(8px + var(--safe-r)); top: calc(100% - 14px); min-width: 112px; height: 46px; padding: 0; border: 0; background: none; color: #fff; display: grid; justify-items: end; align-items: end; }
 #navFull span { padding: 5px 14px 7px; border: 2px solid #ff00c8; border-top: 0; border-radius: 0 0 14px 14px; background: #0b1c2c; font: 800 14px/18px system-ui, sans-serif; white-space: nowrap; } #navFull i { font-style: normal; }
@@ -547,7 +547,18 @@ body.navdash #tools { display: none; }
   .nd-more { grid-area: more; margin: 4px 0 0; font-size: 12px; line-height: 15px; text-wrap: balance; } .nd-more:empty { margin: 0; } .nd-grid { grid-area: tiles; margin: 0; gap: 4px; grid-auto-rows: 1fr; } .nd { padding: 2px 2px 3px; align-content: center; } .nd small { line-height: 12px; } .nd b { line-height: 24px; } .nd i { line-height: 13px; }
   #navbar.ndmore::after { content: '▾'; position: absolute; left: 50%; bottom: 3px; width: 34px; margin-left: -17px; border-radius: 12px; background: #ffd23f; color: #0b1c2c; font: 800 16px/20px system-ui, sans-serif; text-align: center; pointer-events: none; } }   /* too tall even so (larger text, a very low window): it scrolls, and the arrow says there's more */
 @media (min-height: 360px) and (max-height: 480px) and (min-width: 480px) and (max-width: 899px) { .nd b { font-size: 28px; line-height: 30px; } .nd-steer:not(.denied) .nd-t { font-size: 27px; } }
-body.navigating #views { display: none; }
+body.navigating #topLeft > #views { display: none; }
+/* while Go To runs, Layers starts with the views and their key (viewsPlace) and stops under the steering numbers */
+body.navigating #optPanel, body.navigating.routing #optPanel { --tab: 30px; --bar: 0px; --watch: 0px; max-height: calc(100vh - var(--low) - var(--nb, 200px) - var(--tab) - var(--bar) - var(--watch)); max-height: calc(100dvh - var(--low) - var(--nb, 200px) - var(--tab) - var(--bar) - var(--watch)); }   /* --tab: the Full map tab hanging under the numbers */
+body.navigating.routing #optPanel { --bar: calc(var(--rbh, 130px) + 14px); } body.navigating.anchored #optPanel { --watch: 96px; }   /* an open route below it, the anchor watch above it */
+@media (max-height: 600px) { body.navigating.routing #tools > :not(#btnLayers) { display: none; } }
+@media (max-height: 600px) { body.navdash:has(#wxBar:not([hidden])) #tools { display: none; } }   /* no room there for the button and the wind's hours: the hours stay */
+@media (max-height: 480px) {   /* held sideways: as many columns of buttons as it takes to stay clear of the steering numbers, and Layers takes the room of the wind's hours and an open route while it's open. The big dash fills the screen */
+  body.navigating #tools { max-height: calc(100vh - var(--low) - var(--nb, 200px) - 6px); max-height: calc(100dvh - var(--low) - var(--nb, 200px) - 6px); }
+  body.navigating #optPanel, body.navigating:is(.routing, .anchored) #optPanel { --tab: 0px; --bar: 0px; --watch: 0px; } body.navigating.routing #optPanel { bottom: var(--low); }
+  body.navdash #tools, body.navigating.opt-open :is(#wxBar, #routebar) { display: none; } }
+@media (max-height: 360px) { body.navdash #wxBar { display: none; } }   /* the smallest phones sideways: the dash would cover the hours */
+#optPanel #views { display: block; width: auto; min-width: 0; max-width: none; border-radius: 10px; box-shadow: none; } #optPanel #modes { width: auto; } #optPanel #legend { display: block; width: auto; max-width: none; max-height: none; } #optPanel #legend:not(.mini) { min-width: 0; } #optPanel #legend[hidden] { display: none; } #optPanel #legend.mini { min-height: 28px; } #optPanel #legend.mini::after { height: 100%; }   /* there it takes a tap on itself only, never on the switches under it */
 #readout .btn.go { background: #ff00c8; color: #fff; }
 .blk { display: inline-block; font: 800 12px/1 system-ui, sans-serif; color: #0b2239; background: rgba(255, 255, 255, .85); border: 1px solid #1e293b; border-radius: 6px; padding: 2px 5px; }
 @media (min-width: 900px) { #navbar { left: calc(390px + var(--safe-l)); right: calc(70px + var(--safe-r)); padding-left: 12px; padding-right: 12px; border-radius: 0 0 14px 14px; } }   /* (already clear of the camera cut-out, so its padding doesn't count it again) */
