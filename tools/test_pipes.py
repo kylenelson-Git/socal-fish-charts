@@ -197,7 +197,7 @@ async def browser():
             await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(800)
             return pg
         async def go(pg, mode, lat, lon, z):
-            await pg.click(f"[data-mode={mode}]"); await pg.wait_for_timeout(300)
+            await pg.evaluate("m => { const b = m === 'temps' ? document.querySelector('#btnTemps') : document.querySelector(`#modes [data-mode=${m}]`); if (b.getAttribute('aria-pressed') !== 'true' && !b.classList.contains('on')) b.click(); }", mode); await pg.wait_for_timeout(300)
             await pg.evaluate("([la, lo, z]) => { sfcT.map.setView([la, lo], z, { animate: false }); }", [lat, lon, z]); await pg.wait_for_timeout(900)
         labels = lambda pg: pg.evaluate("[...document.querySelectorAll('.leaflet-tooltip')].map(t => t.textContent)")
         pg = await page()

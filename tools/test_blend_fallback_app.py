@@ -65,10 +65,10 @@ async def main():
             await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
             await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(800)
             r['stamp'] = await pg.evaluate("document.querySelector('#stamp').textContent")
-            r['note'] = await pg.evaluate("document.querySelector('#tbNote').textContent"); r['warn'] = await pg.evaluate("document.querySelector('#tbNote').classList.contains('warn')")
+            await pg.click('#btnLayers'); await pg.wait_for_timeout(300); r['note'] = await pg.evaluate("document.querySelector('#tbNote').textContent"); r['warn'] = await pg.evaluate("document.querySelector('#tbNote').classList.contains('warn')")
             r['legend'] = await pg.evaluate("document.querySelector('#legend').innerText")
             await pg.screenshot(path=f"{OUT}/{tag}-temps.png")
-            r['fold'] = await pg.evaluate("(e => e.getClientRects().length > 0 && e.innerText)(document.querySelector('#stamp'))")   # with the panel closed, the label at the top still says it
+            await pg.click('#optClose'); await pg.wait_for_timeout(300); r['fold'] = await pg.evaluate("(e => e.getClientRects().length > 0 && e.innerText)(document.querySelector('#stamp'))")   # with the panel closed, the label at the top still says it
             await pg.evaluate("document.querySelector('#srcPick [data-src=sat]').click()"); await pg.wait_for_timeout(900)
             r['toast'] = await pg.evaluate("(document.querySelector('#toast') || {}).textContent || ''")
             await pg.evaluate("document.querySelector('#srcPick [data-src=best]').click()"); await pg.wait_for_timeout(300)

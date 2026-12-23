@@ -67,6 +67,7 @@ async def main():
               return { home: t('#ageChip'), homeOld: document.querySelector('#ageChip').classList.contains('old'), stamp: t('#stamp'), spots: t('#spotsNote'), heads: t('#headsBox') }; })()""")
             await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(400)
             await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps')); (document.querySelector('#readout:not([hidden]) .x') || { click() {} }).click()"); await pg.wait_for_timeout(500)
+            await pg.evaluate("document.querySelector('#btnLayers').click()"); await pg.wait_for_timeout(200)
             r["map"] = await pg.evaluate("document.querySelector('#tbNote').textContent"); r["mapWarn"] = await pg.evaluate("document.querySelector('#tbNote').classList.contains('warn')")
             await pg.evaluate("sfcT.num.tap(32.95, -117.75)"); await pg.wait_for_timeout(300)
             r["tap"] = await pg.evaluate("document.querySelector('#rdWater').innerText.replace(/\\s+/g, ' ')")
@@ -163,7 +164,7 @@ async def main():
         # ---- a tapped spot, before More: forecast and its hour for wind and seas; the day for the temperature
         ctx, pg, errs, _ = await page(chart("2026-12-10"), path="index.html#map")
         for mode in ("temps", "wind"):
-            await pg.evaluate("m => document.querySelector(`#modes [data-mode=${m}]`).click()", mode); await pg.wait_for_timeout(500)
+            await pg.evaluate("m => { if (m === 'temps') (b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps')); else document.querySelector(`#modes [data-mode=${m}]`).click(); }", mode); await pg.wait_for_timeout(500)
             await pg.evaluate("sfcT.num.tap(32.95, -117.75)"); await pg.wait_for_timeout(400)
             t = await pg.evaluate("({ brief: document.querySelector('#readout').classList.contains('brief'), wx: document.querySelector('#rdWxNow').innerText.replace(/\\s+/g, ' '), water: document.querySelector('#rdWater').innerText })")
             check(f"tap_in_{mode}: wind_and_seas_say_forecast_and_the_hour_before_more", t["brief"] and re.search(r"Forecast[^.]{0,12}(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w* \d+ (AM|PM)", t["wx"]) and "kn" in t["wx"], t)

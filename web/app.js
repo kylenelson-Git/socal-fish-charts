@@ -377,8 +377,8 @@ const relief = new ReliefLayer('', { base: CFG.relief, fmt: 'jpg', extra: '&comp
 const chart = new ExportLayer('', { base: CFG.chart, dpi: true, pane: 'chart', tileSize: 512, maxZoom: 17, maxNativeZoom: 17, crossOrigin: true, attribution: 'Chart: NOAA Office of Coast Survey · not for navigation' });
 // Dec 15 review: offline, chart tiles that aren't on the phone left a blank gray map with no word. Said once per offline spell. Ready for the boat
 // saves the Bottom view's relief always and the chart only when it's on, so with a saved area the Bottom view is the one that works
-let chartOffSaid = false;
-chart.on('tileerror', () => {
+let chartOffSaid = false, chartMiss = false;
+chart.on('tileerror', () => { chartMiss = true;
   if (chartOffSaid || baseView() !== 'chart' || navigator.onLine !== false) return; chartOffSaid = true;
   toast(store.get('boat', null) || store.get('wholeMap', null) ? 'The chart isn’t saved on this phone here. The Bottom view is saved only inside your saved area; tap Bottom to see.' : 'The chart isn’t saved on this phone. Plan › Ready for the boat saves the map for no signal.', 8000, 'under');
 });
@@ -3170,6 +3170,7 @@ $('#modes').onclick = e => { const b = e.target.closest('button'); if (!b) retur
   if (v === baseView()) { optShow($('#optPanel').hidden, b); return; }   // the view that's on, tapped again: its switches
   optShow(false); shelf(null); S.preset = null; if (v === 'wind') S.mode = 'wind'; else { S.under = v; S.mode = S.temps ? 'temps' : v; }   // temperature and currents stay on over the new view
   if (S.mode === 'temps' && S.ov === 'none') S.ov = 'temp'; if (S.mode === 'wind' && !S.wxCur) curSel = null; apply(); if (D) { water.redraw(); }
+  if (v === 'chart' && chartMiss) { chartMiss = false; chart.redraw(); }   // its lines under Temps may have failed before: ask again, so a chart that isn't there says so
   modeTip(v);
   if (v === 'sat' && map.getZoom() < 10) map.setZoom(10);
   if (S.mode === 'wind') { const go = planWx; planWx = null; wxF = null;   // starts at "now", unless a plan just asked for a morning
@@ -3418,7 +3419,7 @@ function optShow(on, from = $('#btnLayers')) {
   if (on) { $('#opLive').hidden = $('#btnLive').hidden; botUI(); optsUI(); el.focus({ preventScroll: true }); } else if (had && optShow.from) optShow.from.focus({ preventScroll: true });
   dayUI();
 }
-$('#btnLayers').onclick = () => { if ($('#sheet').dataset.state !== 'closed' && !$('#p-layers').hidden && innerWidth < 900) setSheet('closed'); else optShow($('#optPanel').hidden); };   // with the full list up, the same button puts it away
+$('#btnLayers').onclick = () => optShow($('#optPanel').hidden);
 $('#optClose').onclick = () => optShow(false);
 $('#btnAll').onclick = () => { optShow(false); tab('layers'); setSheet('half'); };
 $('#opLive').onclick = () => { optShow(false); liveCard(); };
@@ -7447,7 +7448,7 @@ let STRUCT = null, MPAS = null;   // MPAS stays null until the reserve map has l
 // how the position was found): several were redrawn on their ridges on the seafloor survey, where NOAA's chart was off.
 let PIPES = null, pipeDrawn = [], pipeFail = 0, pipeTold = 0, pipeWas = null;
 const pipeL = L.layerGroup();
-const pipesWanted = () => S.mode !== 'wind' && (S.mode === 'gray' || !!S.struct);
+const pipesWanted = () => S.mode !== 'wind' && (baseView() === 'gray' || !!S.struct);   // temperature over the Bottom view keeps them
 const PWORD = { sewer: 'Sewer pipe', intake: 'Intake pipe', oil: 'Oil or gas line', pipe: 'Pipeline' };
 // their own pane, above the canvases in 'lines' (the top one of those takes every tap, even where it draws nothing), as SVG whose
 // blank space lets taps through (app.css), each with an invisible 20-pixel strip so a finger can find a 2-pixel line
@@ -8098,7 +8099,7 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
 // (the newest first), with a line saying where the map comes from
 function dayUI() {
   const bar = $('#dayBar'), show = !!D && tempsOn() && S.ov !== 'none';
-  bar.hidden = !show; if (!show || $('#optPanel').hidden) { if (playT) { clearInterval(playT); playT = null; } return; }
+  bar.hidden = !show; if ((!show || $('#optPanel').hidden) && playT) { clearInterval(playT); playT = null; } if (!show) return;
   const chl = S.ov === 'chl', sat = !chl && dayIdx != null && HIST;
   $$('#ovPick button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
   $$('#srcPick button').forEach(b => b.classList.toggle('on', b.dataset.src === (sat ? 'sat' : 'best')));

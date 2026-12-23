@@ -91,7 +91,7 @@ ZONES = """(() => { const vis = e => e && !e.closest('[hidden]') && getComputedS
   const box = e => { const r = e.getBoundingClientRect(), c = getComputedStyle(e), k = Math.max(parseFloat(c.borderTopLeftRadius) || 0, parseFloat(c.borderBottomRightRadius) || 0) * .3 + 2; return [r.left + k, r.top + k, r.right - k, r.bottom - k]; };
   const covered = [...document.querySelectorAll('#home, #hpage, #hlog, #ports')].some(vis); const m = document.querySelector('#map');
   const map = covered || !vis(m) ? null : (r => [r.left, r.top, r.right, r.bottom])(m.getBoundingClientRect());
-  const frames = [...document.querySelectorAll('#top, #modes, #tools button, .wb, #wbShelf, #difDays, #scaleNm, #legend, #sheet, #readout, #optPanel, #low, #toast, #navbar, body > .card, #logForm, #fbForm, .leaflet-control-container .leaflet-control')].filter(vis).map(box);
+  const frames = [...document.querySelectorAll('#top, #modes, #tools button, .wb, #wbShelf, #difDays, #legend, #sheet, #readout, #optPanel, #low, #toast, #navbar, body > .card, #logForm, #fbForm, .leaflet-control-container .leaflet-control')].filter(vis).map(box);
   const scale = [...document.querySelectorAll('#legend .bar, #legend .lg i, #legend .lg.cur b[class*=w]')].filter(vis).map(e => (r => [r.left - 1, r.top - 1, r.right + 1, r.bottom + 1])(e.getBoundingClientRect()));
   return { map, frames, scale, w: innerWidth }; })()"""
 NVPIXMAP = """(async ([b64, zs]) => { const Z = Array.isArray(zs) ? zs : [zs], z = Z[0]; const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
@@ -439,7 +439,7 @@ async def main():
         check("nv: on_the_map_every_pixel_outside_the_map_and_its_scale_is_red_or_amber_only", z["map"] and len(z["frames"]) >= 5 and px["bad"] == 0 and px["framed"] > 20000, [px, len(z["frames"])])
         for vw, js in (("water_color", "sfcT.S.mode = 'temps'; sfcT.S.ov = 'chl'"), ("bottom", "sfcT.S.mode = 'gray'")):   # and the other two views, their legends too
             await pg.evaluate(js + "; sfcT.home.go('map')"); md = await pg.evaluate("sfcT.S.mode")
-            await pg.evaluate(f"document.querySelector('#modes [data-mode={md}]').click()"); await pg.wait_for_timeout(1500)
+            await pg.evaluate(f"document.querySelector('{'#btnTemps[aria-pressed=false]' if md == 'temps' else f'#modes [data-mode={md}]'}')?.click()"); await pg.wait_for_timeout(1500)
             z = await pg.evaluate(ZONES); px = await pg.evaluate(NVPIXMAP, [b64(await pg.screenshot(path=f"{OUT}/nvpix-map-{vw}.png")), z])
             check(f"nv: {vw}: on_the_map_every_pixel_outside_the_map_and_its_scale_is_red_or_amber_only", z["map"] and len(z["frames"]) >= 5 and px["bad"] == 0 and px["framed"] > 20000, [px, len(z["frames"])])
         check("no_page_errors_nv", not errs, errs); await ctx.close()
@@ -673,7 +673,9 @@ async def main():
           const w = reach(-1, 0) + reach(1, 0) + 1, h = reach(0, -1) + reach(0, 1) + 1; if (w < 44 || h < 44) out[q] = [w, h]; } return out; })"""
         ctx, pg, errs = await page(state={"port": 2, "screen": "day"})
         await pg.evaluate("location.hash = '#map'"); await pg.wait_for_timeout(1200)
-        small = {"map": await pg.evaluate(HIT, ["#stamp", "#crAll", "#btnTemps", "#tempsDay", "#btnCur"])}
+        small = {"map": await pg.evaluate(HIT, ["#stamp", "#btnTemps", "#tempsDay", "#btnCur"])}
+        line = await pg.evaluate("(() => { const r = document.querySelector('#credits').getBoundingClientRect(), a = document.querySelector('#crAll').getBoundingClientRect(); return [a.width, r.height, [...Array(9)].every((_, i) => { const e = document.elementFromPoint(r.left + 8 + i * (r.width - 16) / 8, r.top + r.height / 2); return e && e.closest('#credits'); }), !!document.elementFromPoint(a.left + a.width / 2, r.top - 8).closest('#crAll')]; })()")
+        check("the_whole_credits_line_opens_the_full_list", line[0] >= 44 and line[2] and line[3], line)   # a thin line on purpose (Dec 22): its words, all of it, and the strip above "All credits" answer a tap
         await pg.click("#btnLayers"); await pg.wait_for_timeout(400); small["layers panel"] = await pg.evaluate(HIT, ["button.beta", "#optClose", "#ovPick button", "#tempOpts button", "#opTools button", "#btnSet"]); await pg.click("#optClose"); await pg.wait_for_timeout(300)
         await pg.evaluate("location.hash = '#plan'"); await pg.wait_for_timeout(1200)
         for tb, sels in (("trip", ["#planDays button", "#planBay", "#planSmall", "#cruiseRange", "#planSpeed", "#backTime"]), ("spots", ["#spotList button", "#sheetClose"])):
