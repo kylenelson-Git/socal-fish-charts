@@ -5,7 +5,7 @@ Each line was read on CDFW's page for the area and in 14 CCR 632(b) on Dec 22, 2
   3. a tap in each area shows its line with CDFW's link; where Anacapa's closure and its conservation area overlap, a tap shows both
   4. the trip plan and its share carry Salt Creek's line
   5. Farnsworth Bank's and Coronado Canyon's notes
-  6. the longest line fits a 320-pixel phone in all four looks
+  6. the longest line and the longest card fit a 320-pixel phone in all four looks
   7. without the reserve file the tap still says the spot isn't checked
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_area_rules.py http://127.0.0.1:8796/"""
@@ -27,8 +27,8 @@ NOW = dt.datetime(2026, 12, 11, 20, 15, tzinfo=dt.timezone.utc)
 GENERIC = "limited take: check the CDFW rules for what's allowed"
 
 SPEAR = "limited take: white seabass and pelagic fish by spear only; no hook and line"
-LOBSTER = "limited take: lobster and pelagic fish only; no bottom fish or white seabass"
-OFFSHORE = "limited take: pelagic fish by hook and line or spear, white seabass by spear only, squid by dip net; no bottom fish"
+LOBSTER = "limited take: lobster and pelagic fish only; no calico or sand bass, bottom fish or white seabass"
+OFFSHORE = "limited take: pelagic fish by hook and line or spear, white seabass by spear only, squid by dip net; no calico or sand bass, no bottom fish"
 HOOK = "limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken"
 CLOSURE = "Anacapa Island Special Closure"
 LINES = {
@@ -47,23 +47,28 @@ LINES = {
     "Farnsworth Onshore SMCA": "limited take: white seabass and pelagic fish by spear only; marlin, tuna and dorado by trolling; squid by dip net; no other hook and line",
     "Farnsworth Offshore SMCA": OFFSHORE,
     "Cat Harbor SMCA": "limited take: fish by hook and line or spear, squid by hook and line, plus lobster and urchin; nothing else may be taken",
-    "Bolsa Bay SMCA": "limited take: fish by hook and line from shore in marked areas only; no boats; closed 8 p.m. to 6 a.m.",
+    "Bolsa Bay SMCA": "limited take: fish by hook and line from shore in marked areas only; no boats or wading; closed 8 p.m. to 6 a.m.",
     "Upper Newport Bay SMCA": "limited take: fish by hook and line from shore only; no fishing from boats",
     "Crystal Cove SMCA": HOOK,
     "Dana Point SMCA": HOOK,
     "Swami's SMCA": "limited take: hook and line from shore only; white seabass and pelagic fish by spear; no hook and line from boats",
-    "San Dieguito Lagoon SMCA": "limited take: fish by hook and line from shore only; no boats; closed 8 p.m. to 5 a.m.",
+    "San Dieguito Lagoon SMCA": "limited take: fish by hook and line from shore only; no boats or wading; closed 8 p.m. to 5 a.m.",
     "San Diego-Scripps Coastal SMCA": "limited take: only anchovy, sardine, Pacific mackerel and jack mackerel, by hook and line",
-    "South La Jolla SMCA": "limited take: pelagic fish by hook and line only; no bottom fish, no white seabass, no spearfishing",
+    "South La Jolla SMCA": "limited take: pelagic fish by hook and line only; no calico or sand bass, bottom fish or white seabass, no spearfishing",
     "Tijuana River Mouth SMCA": "limited take: only anchovy, sardine, Pacific mackerel and jack mackerel, by hand-held dip net; no hook and line",
 }
-FARNSWORTH = "NOAA’s depth grid reads 18 fm on top; the pinnacles can come shallower than the grid shows. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear, white seabass by spear only, no bottom fish."
+FARNSWORTH = "NOAA’s depth grid reads 18 fm on top; the pinnacles can come shallower than the grid shows. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear, white seabass by spear only, no calico or sand bass, no bottom fish."
 CORONADO = "Canyon edges in Mexican waters: you need a Mexican fishing license and a boat permit."
-LONGEST = "Farnsworth Onshore SMCA"
 # The reserve file and the spots before this change (v0.36.47), everything but the wording
 SHAPES = "4c4c757f1e483cdce72190088584df6b02217288498844b48f99713627893c14"
 PINS = "aa2027bbae4ad89fc92b85d78201b9e283c61387ca8702b04c3bcdfa9aa5d168"
+OVERLAP = [CLOSURE, "Anacapa Island SMCA"]   # the longest card: two rules, one of them the longest line
 errors = []
+
+
+def said(name):
+    """How a card reads: the line as a sentence, with one period even after "6 a.m."."""
+    return f"Inside {name}: {LINES[name]}" + ("" if LINES[name].endswith(".") else ".") + " "
 
 
 def check(name, passed, detail=""):
@@ -103,8 +108,8 @@ def files():
     shapes = hashlib.sha256(json.dumps([[a[k] for k in ("name", "full", "type", "noTake", "rings")] for a in M["areas"]],
                                        ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
     check("file: names, boundaries and no-take flags did not change", shapes == SHAPES, shapes)
-    said = " ".join(LINES.values()) + FARNSWORTH + CORONADO
-    check("no line mentions tidepools, or says go or safe", not re.search(r"tide ?pool|\bgo\b|\bsafe", said, re.I))
+    words = " ".join(LINES.values()) + FARNSWORTH + CORONADO
+    check("no line mentions tidepools, or says go or safe", not re.search(r"tide ?pool|\bgo\b|\bsafe", words, re.I))
     spots = json.loads((ROOT / "web/data/spots.json").read_text())["spots"]
     note = {s["id"]: s.get("note") for s in spots}
     check("Farnsworth Bank's note says what's allowed", note["farns"] == FARNSWORTH, note["farns"])
@@ -176,14 +181,14 @@ async def taps(b, areas):
         if rows and "hasn’t loaded" not in rows[0]["text"]:
             break
         await pg.wait_for_timeout(250)
-    for name, line in LINES.items():
+    for name in LINES:
         rows = await tap(pg, *spot_in(areas, [name]))
         text = " ".join(r["text"] for r in rows)
-        check(f"tap: {name} shows its line and CDFW's link", f"Inside {name}: {line}." in text and any("wildlife.ca.gov" in l for r in rows for l in r["links"]), text)
-    both = spot_in(areas, [CLOSURE, "Anacapa Island SMCA"])
+        check(f"tap: {name} shows its line and CDFW's link", said(name) in text and ".." not in text and any("wildlife.ca.gov" in l for r in rows for l in r["links"]), text)
+    both = spot_in(areas, OVERLAP)
     rows = await tap(pg, *both)
     text = " ".join(r["text"] for r in rows)
-    check("tap: Anacapa's overlap shows the closure and the conservation area", all(f"Inside {n}: {LINES[n]}." in text for n in (CLOSURE, "Anacapa Island SMCA")), text)
+    check("tap: Anacapa's overlap shows the closure and the conservation area", all(said(n).strip() in text for n in OVERLAP), text)
     check("tap: the overlap says the boundary note once", text.count("aren’t the legal lines") == 1, text)
     for want in ([CLOSURE, "Anacapa Island SMR"], ["San Miguel Island Special Closure", "Judith Rock SMR"]):
         rows = await tap(pg, *spot_in(areas, want))
@@ -191,7 +196,7 @@ async def taps(b, areas):
         check(f"tap: {want[1]} still answers no fishing under the closure", f"Inside {want[1]}: no fishing of any kind." in text and rows[0]["nt"] and "limited take" not in text, text)
     check("open water shows no protected-area row", not await tap(pg, 33.0, -117.9))
     if SHOTS:
-        for name, at in (("anacapa-overlap", both), ("dana-point", (33.46, -117.72)), ("farnsworth-onshore", spot_in(areas, [LONGEST]))):
+        for name, at in (("anacapa-overlap", both), ("dana-point", (33.46, -117.72)), ("farnsworth-onshore", spot_in(areas, ["Farnsworth Onshore SMCA"]))):
             await tap(pg, *at)
             await pg.wait_for_timeout(700)
             await pg.screenshot(path=str(Path(SHOTS) / f"{name}.png"))
@@ -254,7 +259,13 @@ async def plan(b):
 
 async def small(b, areas, look):
     pg = await open_app(b, 320, look)
-    at = spot_in(areas, [LONGEST])
+    for names in (["Farnsworth Onshore SMCA"], OVERLAP):   # the longest rule for what may be taken, and the longest card
+        await fits(pg, areas, look, names)
+    await pg.context.close()
+
+
+async def fits(pg, areas, look, names):
+    at = spot_in(areas, names)
     await tap(pg, *at)
     await pg.wait_for_timeout(1500)
     await tap(pg, *at)
@@ -264,12 +275,11 @@ async def small(b, areas, look):
       const hit = document.elementFromPoint((last.left + last.right) / 2, y);
       return { look: document.documentElement.dataset.sd, text: x.textContent, left: Math.min(...rects.map(q => q.left)), right: Math.max(...rects.map(q => q.right)),
         box: [b.left, b.right, b.top, b.bottom], last: [last.top, last.bottom], seen: !!hit && x.contains(hit), clip: getComputedStyle(x).textOverflow, over: x.scrollWidth - x.clientWidth }; }""")
-    check(f"320 px, {look}: the longest line shows whole", r["look"] == look and LINES[LONGEST] in r["text"] and r["left"] >= max(0, r["box"][0]) and r["right"] <= min(320, r["box"][1])
+    check(f"320 px, {look}: {' and '.join(names)} show whole", r["look"] == look and all(LINES[n] in r["text"] for n in names) and r["left"] >= max(0, r["box"][0]) and r["right"] <= min(320, r["box"][1])
           and r["over"] <= 0 and r["seen"] and r["clip"] != "ellipsis", r)
     if SHOTS:
         await pg.wait_for_timeout(500)
-        await pg.screenshot(path=str(Path(SHOTS) / f"320-{look}.png"))
-    await pg.context.close()
+        await pg.screenshot(path=str(Path(SHOTS) / f"320-{look}-{len(names)}.png"))
 
 
 async def main():

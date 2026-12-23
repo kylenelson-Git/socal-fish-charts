@@ -252,6 +252,20 @@ async def allowed_marks(b):
     await pg.context.close()
 
 
+async def rough_marks(b):
+    """In rough water too, a shared mark is unnamed and its area is not given away by a rule only one area has."""
+    for port, near, lat, lon in (("Dana Point Harbor", "Dana Point", 33.4600, -117.7200), ("Avalon", "Cat Harbor", 33.4236, -118.5086)):
+        mark = dict(id="m", name="Private rough mark", type="pin", lat=lat, lon=lon)
+        pg = await open_app(b, APR, marks=[mark])
+        await pg.evaluate("sfcT.plan.fix({t:67, chl:0.5, cur:{u:0.12,v:0.12}, wx:{'*':{lo:24,hi:28,seas:8,per:7,rough:true}}})")
+        r = await pg.evaluate("""([lat, lon]) => { const s = { n: 'Private rough mark', mine: true, lat, lon, wx: { lo: 24, hi: 28, seas: 8, per: 7, rough: true } };
+          return { area: sfcT.mpaAtT(lat, lon)?.name, share: sfcT.plan.cautions([{}, s], true).join(' '), own: sfcT.plan.cautions([{}, s], false).join(' ') }; }""", [lat, lon])
+        check(f"rough at a mark in {near}: the share says what kind of area it is, and neither the mark, the area nor its own rule", r["area"] == f"{near} SMCA" and "name hidden" in r["share"]
+              and "a state conservation area where hook-and-line" in r["share"] and "Private rough mark" not in r["share"] and "SMCA" not in r["share"] and "limited take" not in r["share"], r)
+        check(f"rough at a mark in {near}: your own plan names the area and its rule", f"inside {near} SMCA: limited take: fish by hook and line or spear" in r["own"], r)
+        await pg.context.close()
+
+
 async def evening(b, now, tag, start=-2):
     """Leaving tonight, after sunset, with a gale in force: the plan must not say warnings were checked and leave it out."""
     pg = await open_app(b, now, gale(now, ["PZZ740"], start, 30))
@@ -432,7 +446,7 @@ async def main():
                 evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM, gale from 10:30 PM", 3), evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM, gale from 1:30 AM", 6),
                 gales(b, ["PZZ655"], "Yellowtail", "50", "Mission Bay", matters=False),   # a gale in water no stop is in doesn't lead
                 *(gales(b, [z], "best", nm, "Dana Point Harbor", matters=False) for z in ("PZZ655", "PZZ745", "PZZ740") for nm in ("25", "50")),
-                overnight(b), allowed_marks(b),
+                overnight(b), allowed_marks(b), rough_marks(b),
                 limited_areas(b), changes(b), names(b), the_43(b), farnsworth(b)]
         limit = asyncio.Semaphore(2)
 
