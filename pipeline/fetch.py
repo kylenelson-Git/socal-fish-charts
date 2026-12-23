@@ -1,7 +1,7 @@
 """Download the chart's NOAA inputs from ERDDAP into in/.
 
 Writes in/m_l3s.csv, in/m_mur.csv, in/m_buoy.csv (required) and in/m_S3A.csv, in/m_S3B.csv,
-in/olci_S3A.csv, in/olci_S3B.csv (chlorophyll, optional; in/CHL_OK is written only when all four are good), and
+in/olci_S3A.csv, in/olci_S3B.csv (chlorophyll, optional; in/CHL_OK is written when all four are good, or when NOAA-21 can stand alone), and
 in/v_N20.csv, in/v_N21.csv (NOAA-20/21 VIIRS chlorophyll) and in/v_AQ.csv (NASA's Aqua MODIS chlorophyll, v0.18.1): extras,
 they only fill Sentinel-3's cloud gaps.
 Then goes.py fetches GOES-West's hourly sea temperatures for the same days (in/goes_YYYY-MM-DD.nc, Dec 11, 2026), which fill the
@@ -346,6 +346,37 @@ def sharp_from_nasa(status, report, env):
     finally:
         if os.path.exists(part): os.remove(part)
 
+# ---------- NOAA-21's water color from NOAA's archive on Amazon (n21_aws.py, Dec 23, 2026); on with SFC_N21_AWS=1, daily.yml's default ----------
+N21_ALONE_H = 120    # as heads.py's OLD_H for the water color
+n21_on = lambda: os.environ.get("SFC_N21_AWS", "0") == "1"
+N21_MARGIN_S = 200   # left for the buoys' fallback and the settling after it
+def color_from_amazon(name, urls, status, report):
+    """The v_N21 feed: Amazon's copy, whole, or ERDDAP's, whole, never the two mixed. ERDDAP is asked only when Amazon fails or its newest
+    pass is over n21_aws.OLD_H old, and then the newer of the two is used. When neither is newer than the last good copy, that copy stands
+    (settle() ends it at 72 hours), so a bad hour on Amazon never brings back ERDDAP's older map."""
+    part, errs, mine = f"in/.{name}.aws.part", [], None
+    try:
+        import n21_aws
+        did = n21_aws.update(part, now=NOW, budget=min(n21_aws.BUDGET_S, ndbc_limit() - N21_MARGIN_S))
+        ok, info = check(name, part)
+        if not ok: raise n21_aws.N21Error(f"check: {info}")
+        mine = {"ok": True, "url": "Amazon noaa-nesdis-n21-pds", **info}
+        print(f"     {name}: Amazon, {did['new']} files read, {did['left']} left" + (f", skipped {did['bad']}" if did["bad"] else ""))
+        if hours_since(info["last"][:16] + "Z") <= n21_aws.OLD_H:
+            os.replace(part, f"in/{name}.csv"); report[name] = mine; print(f"OK   {name} (Amazon): {info}"); return
+    except Exception as e:  # noqa: BLE001
+        errs = [f"Amazon: {str(e)[-200:]}"]; print(f"FAIL {name} (Amazon): {str(e)[-300:]}")
+    get(name, urls, report, known_gone=bool((status.get(name) or {}).get("unknownSince")))
+    r = report.get(name, {})
+    if mine and (not r.get("ok") or mine["last"] >= r["last"]):
+        os.replace(part, f"in/{name}.csv"); report[name] = mine; print(f"OK   {name} (Amazon, nothing newer elsewhere)")
+    elif r.get("ok") and errs:
+        st, last = status.get(name) or {}, f"in/{name}.last"; age = hours_since(st.get("good"))
+        ok, info = check(name, last) if os.path.exists(last) and st.get("box") == [LON0, LAT0, LON1, LAT1] and age is not None and age <= MAX_AGE_H.get(name, 72) else (False, {})
+        if ok and info["last"] > r["last"]:   # the copy in hand is newer than what ERDDAP has
+            os.remove(f"in/{name}.csv"); report[name] = {"ok": False, "errors": errs}
+    if os.path.exists(part): os.remove(part)
+
 # ---------- optional, off by default: SFC_POLITE_HOLDS=1 (polite.py) ----------
 def newest_times():
     """{datasetID: newest time}: one allDatasets request per host that has a once-a-day map (holds on only)."""
@@ -421,6 +452,7 @@ def main():
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
             if force and g[0] != "m_l3s": continue            # test: no NOAA blend or chlorophyll, so OSTIA fills in
             if news and hold(g[0], news, status, report): continue
+            if g[0] == "v_N21" and n21_on(): color_from_amazon(g[0], grid_urls(*g[1:]), status, report); continue
             get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")))
         if force: ostia(report)   # only the Copernicus test build: the daily chart never swaps one product for another
         if not get("m_buoy", buoy_urls(), report):
@@ -441,8 +473,13 @@ def main():
         except Exception as e:  # noqa: BLE001
             report["goes"] = {"error": str(e)[-300:]}; print(f"FAIL goes: {e}")
     chl = all(report.get(k, {}).get("ok") for k in ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B"))
-    if chl: open("in/CHL_OK", "w").write("ok")
+    # No Sentinel-3 copy young enough: NOAA-21 alone, on its usual match and labeled so, when its newest pass is recent (Kyle, Dec 22,
+    # 2026: "Yes, as pictured"). big_chl.py reads the word in in/CHL_OK.
+    v = report.get("v_N21", {}); age = hours_since(v["last"][:16] + "Z") if v.get("ok") else None
+    alone = not chl and n21_on() and age is not None and age <= N21_ALONE_H
+    if chl or alone: open("in/CHL_OK", "w").write("ok" if chl else "NOAA-21")
     report["chl_ok"] = chl
+    if alone: report["chl_alone"] = "NOAA-21"
     core = all(report.get(k, {}).get("ok") for k in ("m_l3s", "m_mur", "m_buoy"))
     report["core_ok"] = core
     # SFC_BLEND_FALLBACK=1 (daily.yml): when the sharp map has no copy young enough (settle() above) but the blend and the buoys
@@ -453,7 +490,7 @@ def main():
     if blend_only: report["blend_only"] = True
     json.dump(report, open("fetch_report.json", "w"), indent=1)
     print("core inputs ok" if core else "SHARP MAP MISSING: building from the blend and the buoys alone (SFC_BLEND_FALLBACK)" if blend_only
-          else "CORE INPUTS MISSING", "| chlorophyll", "ok" if chl else "skipped")
+          else "CORE INPUTS MISSING", "| chlorophyll", "ok" if chl else "NOAA-21 alone" if alone else "skipped")
     for line in blend_notes(blend_only, could, status.get("m_l3s", {}).get("good")): print(line, flush=True)
     sys.exit(0 if core or blend_only else 2)
 

@@ -584,7 +584,7 @@ const Water = L.GridLayer.extend({
     return t;
   },
 });
-const waterCredit = d => `Water: ${d && d.sharpVia ? esc(d.sharpVia) + ', ' : ''}NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · Copernicus Sentinel-3`;
+const waterCredit = d => `Water: ${d && d.sharpVia ? esc(d.sharpVia) + ', ' : ''}NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · ${d && d.chl && d.chl.s3 === false ? 'NOAA-21 (NESDIS)' : 'Copernicus Sentinel-3'}`;
 const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, attribution: waterCredit() });
 // the sharp map came from NASA's archive while NOAA's server was down (pipeline/l3s_nasa.py): the map's credit says so
 function creditWater() {
@@ -7984,7 +7984,8 @@ function dayUI() {
   const st = D.stats || {}, h = D.headline || {};
   if (chl) {
     const days = (D.chl && D.chl.days) || [], c = colorLook();   // its days first and whole, then their age: a 320 px phone shows only the start of this line
-    $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${chlDay(days.length - 1)}${c.old ? `, ${daysOld(c.days)}` : ''}. ` : ''}Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites. Greener = more plankton (bait often follows).`;
+    const alone = D.chl && D.chl.s3 === false;   // no Sentinel-3 copy young enough: NOAA-21 alone, on its usual match (big_chl.py)
+    $('#tbNote').textContent = `${c ? `${days.length > 1 ? `${days[0]}–` : ''}${alone ? days[days.length - 1] : chlDay(days.length - 1)}${c.old ? `, ${daysOld(c.days)}` : ''}. ` : ''}${alone ? `${D.chl.pmBy} satellite alone, estimated calibration (Sentinel-3 isn’t arriving). Each spot’s newest clear look.` : `Each spot’s newest clear look: ${D.chl && D.chl.pm ? `Sentinel-3 (morning) + ${D.chl.pmBy || 'NOAA-20/21'} (afternoon)` : 'Copernicus Sentinel-3'} satellites.`} Greener = more plankton (bait often follows).`;
   } else if (sat) {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;

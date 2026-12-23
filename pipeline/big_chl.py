@@ -18,10 +18,14 @@ def load(f, sat):
     d = pd.read_csv(f, skiprows=[1]); d = d.rename(columns={"chlor_a": "c", "chlorophyll": "c"})   # Aqua MODIS calls it chlorophyll
     if len(d) and d.longitude.max() > 180: d["longitude"] = d.longitude - 360                          # and runs 0-360
     d["sat"] = sat; d["t"] = pd.to_datetime(d.time).dt.tz_localize(None); return d
-big = pd.concat([load("in/m_S3A.csv", "S3A"), load("in/m_S3B.csv", "S3B")])
+# in/CHL_OK says "NOAA-21" when Sentinel-3 has no copy young enough (fetch.py, Dec 23, 2026): the map is then NOAA-21 alone, on its usual
+# match to Sentinel-3 (DEFAULT_FIT), every day marked "estimated calibration". No Sentinel-3 file is read, not even one that is there.
+ALONE = os.path.exists("in/CHL_OK") and open("in/CHL_OK").read().strip() == "NOAA-21"
+NONE = pd.DataFrame({"sat": pd.Series(dtype=str), "t": pd.Series(dtype="datetime64[ns]"), **{k: pd.Series(dtype=float) for k in ("latitude", "longitude", "c")}})
+big = NONE if ALONE else pd.concat([load("in/m_S3A.csv", "S3A"), load("in/m_S3B.csv", "S3B")])
 import s3join   # sector CI (the west strip, optional): one field per satellite and day, DI wins on overlap
-big = s3join.merge_ci(big, [("in/m_S3A_CI.csv", "S3A"), ("in/m_S3B_CI.csv", "S3B")])   # a CI file that won't read is dropped alone
-inner = pd.concat([load("in/olci_S3A.csv", "S3A"), load("in/olci_S3B.csv", "S3B")])
+if not ALONE: big = s3join.merge_ci(big, [("in/m_S3A_CI.csv", "S3A"), ("in/m_S3B_CI.csv", "S3B")])   # a CI file that won't read is dropped alone
+inner = NONE if ALONE else pd.concat([load("in/olci_S3A.csv", "S3A"), load("in/olci_S3B.csv", "S3B")])
 inner_keys = set(zip(inner.sat, inner.t))
 I0, J0 = cell(INNER[1], INNER[0]); I1, J1 = cell(INNER[3], INNER[2]); inbox = np.zeros((NY, NX), bool); inbox[I0:I1 + 1, J0:J1 + 1] = True
 def to_grid(g, maxd):
@@ -74,7 +78,8 @@ NAME = {"N20": "NOAA-20", "N21": "NOAA-21", "AQ": "Aqua MODIS"}
 SRC = {s_: f"in/v_{s_}.csv" for s_ in FILL}
 #  - NASA's PACE OCI (Dec 12, 2026; pace.py): about 1 km, averaged onto the VIIRS filler's 0.0225-deg lattice; passes around
 #    11:40 AM-1:30 PM Pacific. OFF unless SFC_PACE=1: with the switch off its file is never read and nothing here changes.
-PACE_ON = os.environ.get("SFC_PACE") == "1"
+if ALONE: FILL = {"N21": FILL["N21"]}   # the one whose match and hidden-look tests have held up
+PACE_ON = os.environ.get("SFC_PACE") == "1" and not ALONE
 if PACE_ON: FILL["PC"] = 0.0114; NAME["PC"] = "PACE OCI"; SRC["PC"] = "in/pace/v_PC.csv"
 VIIRS = [s_ for s_ in FILL if os.path.exists(SRC[s_])]   # (named when they were all VIIRS; Aqua joined in v0.18.1, PACE in v0.27)
 if PACE_ON: S3_NEWEST = max(p["t"] for p in passes)   # PACE passes more than 7 days older than the newest Sentinel-3 pass are not used (pace.FILL_MAX_D)
@@ -238,7 +243,7 @@ def note(k):
     pv = f"{names(v)} {'afternoon' if 'AQ' in v else 'early afternoon'}" + (" (estimated calibration)" if day[k].get("est") else "")
     if o and v and add >= 0.005: return f"{po}, with {pv} filling in {round(add * 100)}% more; {clr}"
     if o: return f"{po}; {clr}"
-    return f"{pv} only (no clear morning look); {clr}"
+    return f"{pv}; {clr}" if ALONE else f"{pv} only (no clear morning look); {clr}"
 # A day built mostly from satellites on their usual match (DEFAULT_FIT: too few shared spots, or a measured match too large to
 # trust) says so (Dec 15, 2026): more than half of its clear water comes only from them. "Aqua", "NOAA-20"... or None, per day;
 # the app shows "Dec 13 (Aqua, estimated calibration)" (make_app_data.py: chl.est).
@@ -312,11 +317,17 @@ cstats = {"stamp": f"Sentinel-3 OLCI{' + ' + by(PMS, ' + ', True) if PM else ''}
                      f"Dropped {sum(p['speckle'] for p in P)} pixels more than 3 times off their neighbors. "
                      + (f"Between clear days the same spot typically changed by a factor of {10 ** float(np.median(noise)):.2f}. " if noise else "")
                      + vtxt + ("No buoy here measures chlorophyll, so Sentinel-3 itself is the yardstick" if ht["days"] else "No buoy here measures chlorophyll, so there is nothing to score it against"))}
+if ALONE:
+    cstats.update(stamp=f"NOAA-21 VIIRS alone (estimated calibration), newest clear look mostly {lab(main)}" + (f", latest patches {lab(newest)}" if newest != main else ""),
+                  what="NOAA-21 VIIRS chlorophyll: 750 m pixels sampled every 2 km, early afternoon; Sentinel-3 isn't arriving, so its level comes from NOAA-21's usual match to it",
+                  check="Cloud on each pass; each pixel vs its neighbors; pixels touching cloud dropped; the same spot from one clear day to the next",
+                  result=cstats["result"].replace("0 Sentinel-3 passes, ", "", 1))
 clede = (f"Water color is older than the temps: the newest clear satellite look is mostly {lab(main)}"
          + (f" (patches to {lab(newest)})" if newest != main else "") + f". Clear water under 0.2 mg/m³ covered {round(100 * blue.sum() / max(1, clear.sum()))}% of the clear water"
          + (", with green water along the beach" if green.any() else "") + (f"; Box Canyon sat in {cls(box)} water ({box:.2f})." if box else "."))
 out = {"cdays": keep + ["comp"], "clabs": labs, "cshort": short, "cticks": ticks, "cnotes": notes, "crange": crange,
        "ccube": maps, "cbrk": cbrk, "cedge": cedge, "cbrkCell": cb, "cedgeCell": edge, "cage": age, "cagedays": [lab(k) for k in keep], "cstats": cstats, "clede": clede,
+       **({"cs3": False} if ALONE else {}),   # no Sentinel-3 in this map
        "cpm": bool(PM), "cpmBy": by(PMS, " + ", False) if PM else None,
        "cest": [day[k]["est"] for k in keep]}   # per day: the satellites on their usual match it is mostly built from, or None   # afternoon looks are in the map, and whose (for the app's note)
 np.save("b_chl_comp.npy", comp)

@@ -1,0 +1,183 @@
+"""NOAA-21's water color from NOAA's public archive on Amazon (Dec 23, 2026; the spec's "Fresher water color from NOAA's Amazon copy").
+fetch.py calls update() for its v_N21 feed when SFC_N21_AWS=1 (daily.yml's default). CoastWatch's ERDDAP copy of the same product stopped at Dec 10, 2026.
+
+The data: NOAA/NESDIS VIIRS chlorophyll (chlor_a, OCI algorithm, near real time), West Coast sector WC05, bucket noaa-nesdis-n21-pds, no
+login, U.S. public domain. About 12 files a day of 85 seconds each, 834 m pixels on one fixed grid, posted 9 to 15 hours after the pass.
+One listing request a build; then each file is read once, only the parts over our chart (HTTP ranges), and kept in in/n21/ as a small
+array on the lattice fetch.py asks ERDDAP for (0.0225 degree). A file NOAA re-posts has a new name (its c-time) and replaces the old one.
+Written as the same CSV ERDDAP gives, one map a day: where two passes saw a spot, the pass that saw more of the chart that day wins.
+Needs h5py besides numpy (l3s_nasa.ensure_h5py installs it on a build that has a new file to read).
+"""
+import concurrent.futures as cf, datetime as dt, io, json, multiprocessing, os, re, sys, time, urllib.parse, urllib.request
+import numpy as np
+from big_cfg import LON0, LAT0, LON1, LAT1
+import polite; polite.install()
+
+SWITCH = "SFC_N21_AWS"   # "1" turns it on (daily.yml sets it unless the repository variable says "0")
+HOST = "https://noaa-nesdis-n21-pds.s3.amazonaws.com/"
+PREFIX = "VR2UCW_WC05_chlora_nc/"
+NAME = re.compile(r"OC-WC05-VU750-CHLORA-GRN_v\w+_n21_s(\d{14})\d_e\d{15}_c(\d{14})\d\.nc$")
+DAYS = 16                 # as fetch.py asks ERDDAP
+BUDGET_S, MIN_S = 150, 30
+WORKERS = 4               # files read at once (h5py reads one at a time in a process)
+MAX_BYTES = 12_000_000    # of one file: the four big chunks of a map, compressed, are 1 to 4 MB
+OLD_H = 96                # a newest pass older than this: ERDDAP is asked too
+STEP = 0.0225
+LATS = [round(round(LAT1 + 0.00625, 5) - STEP * k, 5) for k in range(int((LAT1 - LAT0 + 0.01) / STEP) + 1)]
+LONS = [round(round(LON0 - 0.00625, 5) + STEP * k, 5) for k in range(int((LON1 - LON0 + 0.01) / STEP) + 1)]
+C_MIN, C_MAX = 0.005, 60.0   # mg/m3, as big_chl.to_grid keeps
+MED_MIN, MED_MAX = 0.02, 10.0   # a file's median over the chart: past these the units or the file are wrong
+HEADER = "time,altitude,latitude,longitude,chlor_a\nUTC,m,degrees_north,degrees_east,mg m^-3\n"
+
+class N21Error(Exception): pass
+on = lambda env=None: (os.environ if env is None else env).get(SWITCH, "0") == "1"
+when = lambda s: dt.datetime.strptime(s, "%Y%m%d%H%M%S").replace(tzinfo=dt.timezone.utc)
+
+def http_get(url, span=None, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": polite.UA, **({"Range": f"bytes={span[0]}-{span[1]}"} if span else {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        if span and r.status != 206: raise N21Error("the archive ignored a range request")
+        return r.read(MAX_BYTES + 1)
+
+class Remote(io.RawIOBase):
+    """A file on the archive, read in blocks by HTTP range as h5py asks for them."""
+    BLOCK = 1 << 18
+    def __init__(self, url, size): self.url, self.size, self.pos, self.blocks, self.got = url, size, 0, {}, 0
+    def readable(self): return True
+    def seekable(self): return True
+    def tell(self): return self.pos
+    def seek(self, off, whence=0): self.pos = off if whence == 0 else self.pos + off if whence == 1 else self.size + off; return self.pos
+    def readinto(self, b):
+        end = min(self.pos + len(b), self.size)
+        if end <= self.pos: return 0
+        first, last = self.pos // self.BLOCK, (end - 1) // self.BLOCK
+        need = [k for k in range(first, last + 1) if k not in self.blocks]
+        if need:
+            a, z = need[0] * self.BLOCK, min((need[-1] + 1) * self.BLOCK, self.size)
+            if self.got + z - a > MAX_BYTES: raise N21Error("file asks for too much")
+            d = http_get(self.url, (a, z - 1)); self.got += len(d)
+            if len(d) != z - a: raise N21Error("a part of the file didn't arrive whole")
+            for k in range(need[0], need[-1] + 1): self.blocks[k] = d[k * self.BLOCK - a:(k + 1) * self.BLOCK - a]
+        d = b"".join(self.blocks[k] for k in range(first, last + 1))[self.pos - first * self.BLOCK:end - first * self.BLOCK]
+        b[:len(d)] = d; self.pos += len(d); return len(d)
+
+def nearest(axis, wanted):
+    order = np.argsort(axis); a = axis[order]; k = np.clip(np.searchsorted(a, wanted), 1, len(a) - 1)
+    k = np.where(np.abs(a[k - 1] - wanted) <= np.abs(a[k] - wanted), k - 1, k)
+    if np.abs(a[k] - wanted).max() > 0.006: raise N21Error("the file's grid doesn't cover the chart")
+    return order[k]
+
+def read_file(f):
+    """An open file -> the lattice (NaN: not seen), or None when the pass missed the chart. Anything not as the contract says is an error."""
+    import h5py
+    with h5py.File(f, "r") as h:
+        text = lambda v: v.decode() if isinstance(v, bytes) else str(np.ravel(v)[0].decode() if isinstance(np.ravel(v)[0], bytes) else np.ravel(v)[0]) if isinstance(v, np.ndarray) else str(v)
+        if text(h.attrs.get("platform", "")) != "NOAA-21": raise N21Error("not a NOAA-21 file")
+        v = h["chlor_a"]
+        if text(v.attrs.get("units", "")) != "mg m^-3": raise N21Error("unexpected units")
+        la, lo = h["latitude"][:, 0].astype(float), h["longitude"][0, :].astype(float)
+        if v.shape != (1, 1, len(la), len(lo)): raise N21Error(f"unexpected shape {v.shape}")
+        i, j = nearest(la, np.array(LATS)), nearest(lo, np.array(LONS))
+        box = (0, 0, slice(i.min(), i.max() + 1), slice(j.min(), j.max() + 1)); pick = np.ix_(i - i.min(), j - j.min())
+        if not (h["footmask_chlora"][box] > 0).any(): return None
+        c = np.asarray(v[box], float)[pick]
+    c = np.where((c >= C_MIN) & (c <= C_MAX), c, np.nan); seen = c[np.isfinite(c)]
+    if seen.size >= 200 and not MED_MIN <= np.median(seen) <= MED_MAX: raise N21Error(f"values out of range (median {np.median(seen):.3g})")
+    return c.astype("f4")
+
+def read_one(job):
+    key, size, host = job
+    try: return key, read_file(io.BufferedReader(Remote(host + key, size), 1 << 16)), None
+    except N21Error as e: return key, None, str(e)
+    except Exception as e: return key, None, f"{type(e).__name__}: {e}"[:160]   # noqa: BLE001  (h5py raises OSError, KeyError, ValueError on a damaged file)
+
+def listing(now, host):
+    """{pass start: (key, size)} of the last DAYS days, the newest posting of each."""
+    q = {"list-type": "2", "prefix": PREFIX, "start-after": f"{PREFIX}{now - dt.timedelta(days=DAYS):%Y/%m/%d}"}; best = {}
+    for _ in range(3):   # about 200 files: one page of 1,000
+        body = http_get(host + "?" + urllib.parse.urlencode(q)).decode("utf-8", "replace")
+        if "<ListBucketResult" not in body: raise N21Error("the archive's listing is unreadable")
+        for key, size in re.findall(r"<Key>([^<]+)</Key>.*?<Size>(\d+)</Size>", body, re.S):
+            m = NAME.search(key)
+            if m and int(size) > 0 and (m[1] not in best or m[2] > best[m[1]][2]): best[m[1]] = (key, int(size), m[2])
+        more = re.search(r"<NextContinuationToken>([^<]+)<", body)
+        if not more: break
+        q = {"list-type": "2", "prefix": PREFIX, "continuation-token": more[1].replace("&amp;", "&")}
+    return {s: (k, z) for s, (k, z, _) in best.items()}
+
+def load_index(folder):
+    try:
+        ix = json.load(open(os.path.join(folder, "index.json")))
+        return ix if isinstance(ix, dict) and ix.get("lattice") == [LATS[0], LONS[0], len(LATS), len(LONS)] and isinstance(ix.get("files"), dict) else {}
+    except (OSError, ValueError): return {}
+
+def day_maps(folder, files):
+    """[(time, lattice)] a day, oldest first, from the kept passes: files = {pass start: {"key", "sees"}}"""
+    days = {}
+    for s, e in sorted(files.items()):
+        if not e["sees"]: continue
+        try: c = np.load(os.path.join(folder, s + ".npy"))
+        except (OSError, ValueError): continue
+        if c.shape == (len(LATS), len(LONS)): days.setdefault(s[:8], []).append((s, c))
+    out = []
+    for _, parts in sorted(days.items()):
+        passes = []   # files of one pass are 85 seconds apart
+        for s, c in parts:
+            if passes and (when(s) - when(passes[-1][2])).total_seconds() < 600: p = passes[-1]; p[1] = np.where(np.isfinite(p[1]), p[1], c); p[2] = s
+            else: passes.append([s, c, s])
+        passes.sort(key=lambda p: -int(np.isfinite(p[1]).sum())); m = passes[0][1]
+        for p in passes[1:]: m = np.where(np.isfinite(m), m, p[1])
+        out.append((when(passes[0][0]), m))
+    return out
+
+def write_csv(dest, maps):
+    with open(dest, "w") as f:
+        f.write(HEADER)
+        for t, m in maps:
+            ts = f"{t:%Y-%m-%dT%H:%M:%SZ}"
+            for la, row in zip(LATS, m): f.writelines(f"{ts},0.0,{la},{lo},{'NaN' if v != v else format(v, '.5g')}\n" for lo, v in zip(LONS, row.tolist()))
+
+def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=HOST):
+    """Brings the kept passes up to date and writes `dest`. -> {"new": files read, "left": files still to read, "bad": [...]}. Raises when the
+    archive can't be listed or nothing usable is in hand: `dest` is then not written."""
+    end = time.monotonic() + budget; now = now or dt.datetime.now(dt.timezone.utc)
+    if budget < MIN_S: raise N21Error("no time left in this build")
+    os.makedirs(folder, exist_ok=True)
+    try: listed = listing(now, host)
+    except N21Error: raise
+    except Exception as e: raise N21Error(f"the archive didn't answer ({type(e).__name__})") from None   # noqa: BLE001
+    if not listed: raise N21Error("the archive lists no files")
+    old = load_index(folder).get("files", {})
+    files = {s: e for s, e in old.items() if s in listed and e.get("key") == listed[s][0] and (not e["sees"] or os.path.exists(os.path.join(folder, s + ".npy")))}
+    todo = sorted((s for s in listed if s not in files), reverse=True); new, bad = 0, []   # newest first
+    if todo:
+        import types, l3s_nasa
+        l3s_nasa.ensure_h5py(types.SimpleNamespace(left=lambda cap=60: max(5, min(cap, end - time.monotonic()))))
+        start = {listed[s][0]: s for s in todo}
+        ex = cf.ProcessPoolExecutor(WORKERS, mp_context=multiprocessing.get_context("fork"))
+        try:
+            jobs = [ex.submit(read_one, (*listed[s], host)) for s in todo]
+            for j in cf.as_completed(jobs, timeout=max(1, end - time.monotonic())):
+                key, c, err = j.result(); s = start[key]
+                if err: bad.append(f"{s}: {err}"); continue
+                if c is not None:
+                    np.save(os.path.join(folder, s + ".part.npy"), c); os.replace(os.path.join(folder, s + ".part.npy"), os.path.join(folder, s + ".npy"))
+                files[s] = {"key": key, "sees": c is not None}; new += 1
+        except (cf.TimeoutError, cf.process.BrokenProcessPool): pass   # the rest are read next build
+        finally:
+            procs = list((ex._processes or {}).values()); ex.shutdown(wait=False, cancel_futures=True)
+            for p in procs: p.terminate()
+    # a re-posted file that couldn't be read yet: the copy we had stays until it can
+    for s, e in old.items():
+        if s in listed and s not in files and (not e["sees"] or os.path.exists(os.path.join(folder, s + ".npy"))): files[s] = e
+    with open(os.path.join(folder, "index.part"), "w") as f: json.dump({"lattice": [LATS[0], LONS[0], len(LATS), len(LONS)], "files": files}, f)
+    os.replace(os.path.join(folder, "index.part"), os.path.join(folder, "index.json"))
+    for fn in os.listdir(folder):
+        if fn.endswith(".npy") and fn[:-4] not in files: os.remove(os.path.join(folder, fn))
+    maps = day_maps(folder, files)
+    if not maps: raise N21Error("no pass over the chart could be read" + (f" ({bad[0]})" if bad else ""))
+    write_csv(dest, maps)
+    return {"new": new, "left": sum(1 for s in listed if files.get(s, {}).get("key") != listed[s][0]), "bad": bad[:3], "days": len(maps)}
+
+if __name__ == "__main__":   # by hand: python3 n21_aws.py OUT.csv FOLDER
+    print(update(sys.argv[1], sys.argv[2], budget=int(sys.argv[3]) if len(sys.argv) > 3 else 600))
