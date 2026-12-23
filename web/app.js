@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.65';
+const VERSION = '0.36.68';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -2864,7 +2864,9 @@ function boatDoubt(f) {   // null when f can be copied as where the boat is now;
 function boatUnder(x, y) {   // what a tap there would reach without the boat on top: one of my spots, a bait barge, a buoy, or a line on the map. Null when it's only water
   const el = boatM && boatM.getElement(); if (!el) return null; el.style.pointerEvents = 'none'; const u = document.elementFromPoint(x, y); el.style.pointerEvents = '';
   if (!u || !map.getContainer().contains(u) || u.closest('.leaflet-control')) return null;
-  const on = u.closest('.leaflet-interactive'); if (on && on.tagName !== 'CANVAS') return { mark: !!u.closest('.leaflet-marks-pane, .leaflet-tags-pane'), tap: () => u.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y })) };
+  const on = u.closest('.leaflet-interactive'); if (on && on.tagName !== 'CANVAS') return { mark: !!u.closest('.leaflet-marks-pane, .leaflet-tags-pane'), tap: ev => {   // ev: the finger's own tap, handed on whole, so where marks overlap the nearest one opens (labTap)
+    for (let e = u; ev && e && e !== map.getContainer(); e = e.parentNode) { const m = map._targets[L.stamp(e)]; if (m) { m.fire('click', { latlng: map.mouseEventToLatLng(ev), originalEvent: ev }, true); return; } }
+    u.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y })); } };
   const at = map.getContainer().getBoundingClientRect(), p = L.point(x - at.left, y - at.top); let near = null, far = 13;   // over 250 of my spots are drawn as dots on one picture, which can't be asked for by its place on the screen
   if (map.hasLayer(marksL)) marksL.eachLayer(l => { if (l.options.renderer !== marksCanvas) return; const d = map.latLngToContainerPoint(l.getLatLng()).distanceTo(p); if (d <= far) { near = l; far = d; } });
   return near && { mark: true, tap: () => near.fire('click', { latlng: near.getLatLng() }) };
@@ -2874,7 +2876,7 @@ function boatTaps() {   // (while a place or a route is being chosen, app.css le
   boatM.on('contextmenu', e => { L.DomEvent.stopPropagation(e); map.fire('contextmenu', { latlng: boatM.getLatLng(), originalEvent: e.originalEvent }); });
   boatM.on('click', e => {
     L.DomEvent.stopPropagation(e); const o = e.originalEvent, b = el.getBoundingClientRect(), far = o && Number.isFinite(o.clientX) && (o.clientX || o.clientY) ? Math.hypot(o.clientX - b.left - b.width / 2, o.clientY - b.top - b.height / 2) : 0;
-    if (far > 15) { const u = boatUnder(o.clientX, o.clientY); if (u && u.mark) { u.tap(); return; } }   // a mark beside the boat keeps its own taps
+    if (far > 15) { const u = boatUnder(o.clientX, o.clientY); if (u && u.mark) { u.tap(o); return; } }   // a mark beside the boat keeps its own taps
     boatTap();
   });
 }
@@ -3290,7 +3292,10 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.65', ['Temperatures say Old only when they are from before yesterday, or when the app can’t tell if there is a newer map. Baja’s map says its real age.']],
+  const NEWS = [['0.36.68', ['Names, fish counts and buoy temperatures no longer cover each other on the map, and more of them appear as you zoom in.']],
+    ['0.36.67', ['Your saved tracks’ lines stay on the map until you delete them. Hide one in Mine, or all of them with Tracks in Layers. Long tracks are kept whole.']],
+    ['0.36.66', ['Tap your boat on the map to copy its GPS position, ready to paste. If the position is old or rough, the app says so and asks before it copies.']],
+    ['0.36.65', ['Temperatures say Old only when they are from before yesterday, or when the app can’t tell if there is a newer map. Baja’s map says its real age.']],
     ['0.36.64', ['Hold the phone sideways under way: the big Go To panel now fits, with the steering at the left and all nine numbers beside it.']],
     ['0.36.63', ['Go To: tap Full map to hide the panel and use the whole map. Your course line stays, and one button shows the distance left and brings the panel back. It turns yellow if your position is old, rough or missing.', 'Go To’s labels are easy to read again in Bright sun.']],
     ['0.36.62', ['More map at the top: a Home button and one slim label for warnings, storms and how old the temperatures are. The four views share one small panel with their color key.']],
