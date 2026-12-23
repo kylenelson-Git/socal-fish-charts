@@ -92,6 +92,7 @@
     "test_map_start.py",
     "test_message_place.py",
     "test_live_review.py",
+    "test_catch_new.py",
     "test_catch_place.py",
     "test_past_catches.py",
     "test_v088.py",
