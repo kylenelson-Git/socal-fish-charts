@@ -5096,18 +5096,20 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (!P.season) h.push('<h3>' + (drifts ? 'Halibut drift areas' : P.searchOffshore ? 'Offshore search areas' : 'Where') + '</h3>');
   if (P.spots.length && (drifts || P.searchOffshore)) h.push(`<p class="fine planchk">Alternatives from port. Times are one way at cruising speed. Check the course, return time and local restrictions for each area.${drifts && P.spots.length < 2 ? ' Only one matching drift area within your limits.' : ''}</p>`);
   const top = P.harborWx || {};
+  const reasons = x => x.why.filter(s => !/Mexican waters|^inside /.test(s)).map(s => s.replaceAll(x.n, () => 'it'));   // its note stands beside its name, so its reasons don't name it again
   const placeHtml = (x, i) => {
     const w = x.wx, notesAt = [inGroundfishArea(x.ll) ? 'Groundfish Exclusion Area' : '', reserveNote(x).trim().replace(/^\(/, '').replace(/\)$/, '').replace(') (', ' · ')].filter(Boolean);
     const worse = w && (w.rough || !P.harborWx || Math.round(w.hi) > (top.hi ?? -1) || (w.seas != null && Math.round(w.seas) > (top.ft ?? -1)));   // higher than the box at the top says: bold
     return `<li><div class="planplace"><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span></div>` +
       notesAt.map(n => `<div class="plannote">${alertIc} ${esc(n[0].toUpperCase() + n.slice(1))}</div>`).join('') +   // right under the name, before anything good about the place
-      `<div class="fine">${esc(x.why.filter(s => !/Mexican waters|^inside /.test(s)).slice(0, 2).join(' · ') || 'within range')}</div>` +
+      `<div class="fine">${esc(reasons(x).slice(0, 2).join(' · ') || 'within range')}</div>` +
       (w ? `<div class="fine planthere${worse ? ' worse' : ''}">${w.rough ? alertIc + ' ' : ''}Forecast there: ${span(Math.round(w.lo), Math.round(w.hi))} kn${w.seas != null ? `, seas to ${Math.round(w.seas)} ft${w.per != null ? ` at ${Math.round(w.per)} s` : ''}` : w.bay ? ', inside the bay, out of the swell' : ''}${w.old ? ` (the wind map’s, ${hrsOld(w.ageH)})` : ''}</div>` : '') + '</li>';
   };
   if (P.spots.length) h.push(`<ol class="planspots" role="list">${P.spots.map(placeHtml).join('')}</ol>`);
   else if (!P.season) { const bk = (P.all || []).filter(q => q.bk); h.push(`<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`); }
+  const leftIn = s => { const a = /^(?:No fishing: )?inside ([^,.]+)/i.exec(s.why); return (s.ll && inMexico(s.ll) ? ' (🇲🇽 Mexican waters)' : '') + (a ? ` (inside ${a[1]})` : ''); };   // the closed row names the place, so its area goes with the name
   if (P.skipped?.length) { const some = P.skipped.slice(0, 5), more = P.skipped.length - some.length;
-    h.push(`<details class="planrow planleft" data-row="skipped"><summary><b>Not suggested</b> <span>${some.map(s => `${esc(s.n)} · ${s.word}`).join(', ')}${more ? `, ${more} more` : ''}</span></summary><div class="planrowin"><ul class="planlist planskip">${some.map((s, i) => `<li><button type="button" class="planspot" data-plan-skip="${i}">${esc(s.n)}</button> · <b>${s.word}</b><div class="fine">${esc(s.why)}</div></li>`).join('')}</ul>${more ? `<p class="fine">${more} more in range. Their pins are gray on the map.</p>` : ''}</div></details>`); }
+    h.push(`<details class="planrow planleft" data-row="skipped"><summary><b>Not suggested</b> <span>${some.map(s => `${esc(s.n)}${esc(leftIn(s))} · ${s.word}`).join(', ')}${more ? `, ${more} more` : ''}</span></summary><div class="planrowin"><ul class="planlist planskip">${some.map((s, i) => `<li><button type="button" class="planspot" data-plan-skip="${i}">${esc(s.n)}</button> · <b>${s.word}</b><div class="fine">${esc(s.why)}</div></li>`).join('')}</ul>${more ? `<p class="fine">${more} more in range. Their pins are gray on the map.</p>` : ''}</div></details>`); }
   { const lines = [P.spots.length && !P.noMpa ? 'Places above were checked against this app’s reserve and groundfish closure lists only. That isn’t a full rules check.' : '',
       !priorityAlert ? gea : ''].filter(Boolean);
     if (lines.length) h.push(`<p class="fine planchk">${lines.join(' ')}</p>`); }
@@ -5166,7 +5168,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     h.push(row('counts', 'Fish counts', P.bite ? nOf(P.bite.anglers, 'angler') : P.lead ? 'and why this fish' : noCounts ? 'not available' : noRecent ? 'none recent' : 'none for this plan', body)); }
   const waterTxt = `${water}${tempScope} ${P.currentNote}` + (grids.length ? ' Radar grids · '+grids.join(' · ')+'.' : '');
   { let body = notes.filter(isTimeNote).map(n => `<p class="fine">${esc(n)}</p>`).join('');
-    if (P.spots.length) body += `<h3>Why these places</h3><ul class="planlist">${P.spots.map(x => `<li><b>${esc(x.n)}</b>${esc(reserveNote(x))}<div class="fine">${esc(x.why.filter(s => !/Mexican waters|^inside /.test(s)).join(' · ') || 'within range')}</div></li>`).join('')}</ul>`;
+    if (P.spots.length) body += `<h3>Why these places</h3><ul class="planlist">${P.spots.map(x => `<li><b>${esc(x.n)}</b>${esc(reserveNote(x))}<div class="fine">${esc(reasons(x).join(' · ') || 'within range')}</div></li>`).join('')}</ul>`;
     if (!pt && (!P.best || P.ctx.log.length)) body += `<p class="fine">Log 3 or more ${esc(P.pick.toLowerCase())} with the <i class="ic ic-catch" aria-hidden="true"></i> button and the plan uses your own pattern instead of rules of thumb.</p>`;
     body += `<h3>Sources</h3><p class="fine">${waterTxt} Made on your phone: nothing was sent anywhere.</p>`;
     h.push(row('about', 'About this plan', 'sources and age', body)); }
