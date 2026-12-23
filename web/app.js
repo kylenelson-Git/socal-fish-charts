@@ -115,7 +115,9 @@ const store = {
 };
 // v0.18.4: marks, routes and tracks are the user's own data: a failed save is said out loud, and nothing is ever dropped to make room
 let keepFailed = false;
-const keep = (k, v) => { const ok = store.set(k, v); keepFailed = !ok; if (!ok) { keepFailed = true; setTimeout(() => toast('⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything), then delete some old tracks.', 12000), 50); } return ok; };
+// (deleting a track only helps while the small store holds some: since Dec 23 they live in their own database)
+const keepSay = () => { keepFailed = true; setTimeout(() => toast(`⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything)${listOf(store.get('tracks', [])).length ? ', then delete some old tracks' : ''}.`, 12000), 50); };
+const keep = (k, v) => { const ok = store.set(k, v); keepFailed = !ok; if (!ok) keepSay(); return ok; };
 // Bait barges: Kyle's printmaker bait boat (Dec 14, his Gemini drawing; spec: Bait barge marks: the requirement), a one-ink icon in the look's ink
 const BAIT_ICON = '<i class="ic ic-bait" aria-hidden="true"></i>';
 for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
@@ -513,6 +515,7 @@ const VER_BEFORE = store.get('ver', null);   // the version this phone ran last,
 const S = Object.assign({ screen: 'auto', nightRed: false, cvd: false, mode: 'temps', under: 'gray', wxTemps: false, tone: 'relief', contrast: 1.5, chartOp: .7, chartOpR: 0, ov: 'temp', ovOp: .8, stretch: true,
   breaks: true, iso: false, fm: true, spots: true, buoys: true, marks: true, port: 0, preset: null,
   dBand: false, dMin: 20, dMax: 80, dShallow: false, dShallowFt: 10, dCont: 'auto', cross: false, speed: 20, cur: 'off', catches: true, hide: false, tBand: false, tMin: 61, tMax: 67, wind: false, hard: false, btype: true, rfit: true, struct: false, mpa: true, blocks: false, high: false, steep: false, wxv: 'wind', bait: true, counts: true, places: true, crew: true, landPhoto: true, legMini: true, fold: { bottom: true }, toolsOpen: false, curLast: 'now', wxCur: false, curDepth: 0 }, store.get('state', {}));
+if (S.tracks === undefined) S.tracks = S.marks !== false;   // tracks were part of My spots, routes and tracks: off there starts off here
 const save = () => store.set('state', S);
 if (store.get('toneV', 0) < 1) { if (S.tone === 'gray') S.tone = 'color'; store.set('toneV', 1); save(); }
 if (S.tone === 'dark') { S.tone = 'gray'; save(); }   // v0.15.3: Dark gray is gone (Settings › Night darkens the whole app)   // v0.7: gray was only ever the default; dark was a choice, so it stays
@@ -2017,7 +2020,7 @@ function apply() {
   rockL.setOpacity(rockOp()); btSync(); if (!reliefOn() || !S.rfit) { if (RFIT) fitSync(); } else fitSoon();
   const wantWx = S.mode === 'wind';
   if (wantWx && !map.hasLayer(windL)) windL.addTo(map); if (!wantWx && map.hasLayer(windL)) { map.removeLayer(windL); wxStop(); } if (wantWx && wxTempsWas !== !!S.wxTemps) { wxTempsWas = !!S.wxTemps; windL.repaint(); }
-  for (const [layer, on] of [[baitL, S.bait && !wx], [countsL, S.counts !== false && !wx], [breaks, S.breaks && tempsOn() && S.ov === 'temp'], [iso, S.iso && tempsOn() && S.ov === 'temp'], [fm, S.fm && S.mode !== 'chart' && !wx], [spotsL, S.spots && !wx], [buoysL, tagsOn()], [wxL, wxLiveOn()], [structL, S.struct && !wx], [pipeL, pipesWanted()], [mpaL, S.mpa && !wx], [blockL, S.blocks && !wx], [highL, S.high && S.mode !== 'temps' && !wx], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [catchesL, S.catches && !S.hide]]) {
+  for (const [layer, on] of [[baitL, S.bait && !wx], [countsL, S.counts !== false && !wx], [breaks, S.breaks && tempsOn() && S.ov === 'temp'], [iso, S.iso && tempsOn() && S.ov === 'temp'], [fm, S.fm && S.mode !== 'chart' && !wx], [spotsL, S.spots && !wx], [buoysL, tagsOn()], [wxL, wxLiveOn()], [structL, S.struct && !wx], [pipeL, pipesWanted()], [mpaL, S.mpa && !wx], [blockL, S.blocks && !wx], [highL, S.high && S.mode !== 'temps' && !wx], [marksL, S.marks && !S.hide], [savedL, S.marks && !S.hide], [tracksL, S.tracks && !S.hide], [catchesL, S.catches && !S.hide]]) {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
   if (pipesWanted() !== pipeWas) { pipeWas = pipesWanted(); drawPipeLayer(); }
@@ -2033,7 +2036,7 @@ function apply() {
   { const co = chartOpNow(); $('#chartOp').value = co; $('#chartOpOut').textContent = `${Math.round(co * 100)}%`; }
   $('#ovOp').value = S.ovOp; $('#ovOpOut').textContent = `${Math.round(S.ovOp * 100)}%`;
   $('#stretch').checked = S.stretch;
-  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lCounts', 'counts'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lLand', 'landPhoto'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lBtype', 'btype'], ['lFit', 'rfit'], ['lCvd', 'cvd'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
+  for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lWind', 'wind'], ['lBait', 'bait'], ['lCounts', 'counts'], ['lPlaces', 'places'], ['lCrew', 'crew'], ['lLand', 'landPhoto'], ['lStruct', 'struct'], ['lMpa', 'mpa'], ['lBlocks', 'blocks'], ['dHard', 'hard'], ['lBtype', 'btype'], ['lFit', 'rfit'], ['lCvd', 'cvd'], ['lHigh', 'high'], ['lSteep', 'steep'], ['lMarks', 'marks'], ['lTracks', 'tracks'], ['lCatches', 'catches'], ['dBand', 'dBand'], ['dShallow', 'dShallow'], ['tBand', 'tBand']]) $('#' + id).checked = S[k];
   for (const k of ['dMin', 'dMax', 'dShallowFt', 'tMin', 'tMax']) if (document.activeElement !== $('#' + k)) $('#' + k).value = S[k];
   for (const b of ['#hideBtn', '#hideBtn2']) $(b).textContent = S.hide ? 'Show my stuff' : 'Hide my stuff';
   $('#btnCross').classList.toggle('on', S.cross); $('#btnCross').setAttribute('aria-pressed', !!S.cross); crossEl.hidden = hudEl.hidden = !S.cross;
@@ -2450,7 +2453,23 @@ $('#btnCross').onclick = () => { S.cross = !S.cross; optShow(false); apply(); };
 
 // ---------- saved routes and tracks on the map ----------
 const savedL = L.layerGroup();
-const shown = { routes: new Set(), tracks: new Set() };
+const shown = { routes: new Set() };
+// Track lines stay until the track is deleted (Kyle, Dec 23; tools/test_track_lines.py). Hide one with its own button (its id goes in `hidden`) or all with
+// the Tracks switch (S.tracks). The newest, or the one last opened with Go, is drawn bold with its start and finish; the others thin
+const tracksL = L.layerGroup(), thinned = new WeakMap(); let trackLead = null, trackLod = 17;
+const lodNow = () => [11, 14, 17].find(z => map.getZoom() <= z) || 17;
+const trackLine = (t, z = trackLod) => {   // only the points that could be seen at this zoom (within 2 pixels); the saved track keeps every one
+  let k = thinned.get(t); if (!k) thinned.set(t, k = {}); return k[z] || (k[z] = L.LineUtil.simplify(t.pts.map(p => map.project([p[0], p[1]], z)), 2).map(p => map.unproject(p, z))); };
+map.on('zoomend', () => { if (tracks.length && lodNow() !== trackLod) drawTracks(); });
+function drawTracks() {
+  tracksL.clearLayers(); trackLod = lodNow(); const on = tracks.filter(t => !hidden.has(t.id)), lead = on.find(t => t.id === trackLead) || on[on.length - 1];
+  const line = (l, color, weight, opacity) => tracksL.addLayer(L.polyline(l.map(t => trackLine(t)), { pane: 'trk', color, weight, opacity, interactive: false }));
+  const rest = on.filter(t => t !== lead); if (rest.length) { line(rest, '#fff', 3.6, .55); line(rest, '#ff7a1a', 1.8, .9); }   // (all in one drawing: fifty tracks move the map as easily as one)
+  if (lead) { line([lead], '#fff', 6, .8); line([lead], '#ff7a1a', 3.2, 1);
+    for (const [p, c] of [[lead.pts[0], '#0f8a5f'], [lead.pts[lead.pts.length - 1], '#d61f45']]) tracksL.addLayer(L.circleMarker([p[0], p[1]], { pane: 'trk', radius: 5, color: '#fff', weight: 2, fillColor: c, fillOpacity: 1, interactive: false })); }
+  if (rec) { rec.casing.bringToFront(); rec.line.bringToFront(); }
+  $('#obTracks').hidden = !tracks.length;
+}
 function drawSaved() {
   savedL.clearLayers();
   routes.forEach(r => { if (!shown.routes.has(r.id)) return; const pts = r.pts.map(p => L.latLng(p[0], p[1]));
@@ -2459,12 +2478,7 @@ function drawSaved() {
     pts.forEach((p, i) => { savedL.addLayer(L.circleMarker(p, { pane: 'trk', radius: 5, color: '#fff', weight: 2, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }));
       if (i) savedL.addLayer(legLabel(pts[i - 1], p)); });
   });
-  tracks.forEach(t => { if (!shown.tracks.has(t.id)) return; const pts = t.pts.map(p => [p[0], p[1]]);
-    savedL.addLayer(L.polyline(pts, { pane: 'trk', color: '#fff', weight: 6, opacity: .8, interactive: false }));
-    savedL.addLayer(L.polyline(pts, { pane: 'trk', color: '#ff7a1a', weight: 3.2, interactive: false }));
-    savedL.addLayer(L.circleMarker(pts[0], { pane: 'trk', radius: 5, color: '#fff', weight: 2, fillColor: '#0f8a5f', fillOpacity: 1, interactive: false }));
-    savedL.addLayer(L.circleMarker(pts[pts.length - 1], { pane: 'trk', radius: 5, color: '#fff', weight: 2, fillColor: '#d61f45', fillOpacity: 1, interactive: false }));
-  });
+  drawTracks();
 }
 const legLabel = (a, b) => L.marker(L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2), { pane: 'marks', interactive: false, keyboard: false,
   icon: L.divIcon({ className: '', html: `<div class="leg">${nmBetween(a, b).toFixed(1)} nm · ${brg3(bearing(a, b))}°T</div>`, iconSize: null }) });
@@ -2472,7 +2486,7 @@ const legLabel = (a, b) => L.marker(L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng
 // ---------- route and ruler ----------
 let measuring = false, rpts = [], naming = false;
 const routeLines = L.layerGroup().addTo(map), routePts = L.layerGroup().addTo(map);
-let routes = store.get('routes', []), tracks = store.get('tracks', []);
+let routes = store.get('routes', []);
 function routeLinesDraw() {
   routeLines.clearLayers();
   if (rpts.length > 1) { routeLines.addLayer(L.polyline(rpts, { pane: 'trk', color: '#fff', weight: 6, opacity: .9, interactive: false }));
@@ -2518,6 +2532,92 @@ $('#rbSave').onclick = () => {
   keep('routes', routes); shown.routes.add(id); stopMeasure(); renderMine(); drawSaved(); if (!keepFailed) toast(`Saved ${name}`);
 };
 
+// ---------- saved tracks: in the phone's larger database, not the small store the settings share ----------
+// A day's running is half a megabyte, and the small store (5 MB, less on an iPhone) held only a few such days. If the database can't be used, the
+// small store is the fallback. Its own database, so the catch log's never changes. `tracks` is what's saved, `live` is the pieces of a recording under way.
+// The rule everywhere: nothing is cleared from one place before the same points are known to be in another, and a longer copy is never replaced by a shorter one
+let dbLost = store.get('tracksDb', 0) === 2;   // iPhone app: iOS cleared this database and left the rest, and the tracks aren't back from the app's own copy yet (mirrorFill). tracksDb: 1 it's been here, 2 lost (one digit each, so it fits on a full phone too)
+const TDB = (() => {
+  let dbp = null, line = Promise.resolve();
+  const open = () => { if (dbp) return dbp; const mine = dbp = new Promise((res, rej) => { const r = indexedDB.open('sfc-tracks', 1);
+    r.onupgradeneeded = () => { if (NATIVE && store.get('tracksDb', 0)) { dbLost = true; store.set('tracksDb', 2); } r.result.createObjectStore('tracks', { keyPath: 'id' }); r.result.createObjectStore('live', { keyPath: ['start', 'from'] }); };
+    r.onsuccess = () => { const db = r.result; if (dbp !== mine) { db.close(); rej(new Error('too late')); return; } db.onversionchange = () => { db.close(); dbp = null; }; res(db); }; r.onerror = r.onblocked = () => rej(r.error || new Error('blocked')); });
+    return mine; };
+  const once = (mode, fn, ms) => new Promise((res, rej) => { let tx = null, over = false;   // over: given up on, so it must not write later on
+    const h = setTimeout(() => { over = true; try { if (tx) tx.abort(); } catch (e) { /* it had finished */ } rej(new Error('no answer')); }, ms), end = (f, v) => { if (over) return; over = true; clearTimeout(h); f(v); };
+    open().then(db => { if (over) return; tx = db.transaction(['tracks', 'live'], mode, mode === 'readwrite' ? { durability: 'strict' } : {});
+      const out = fn(tx.objectStore('tracks'), tx.objectStore('live')); tx.oncomplete = () => end(res, out); tx.onerror = tx.onabort = () => end(rej, tx.error || new Error('not saved')); }).catch(e => { try { if (tx) tx.abort(); } catch (e2) { /* it had finished */ } end(rej, e); }); });
+  const run = (mode, fn, ms = 8000) => { const fresh = e => { dbp = null; throw e; }, go = () => once(mode, fn, ms).catch(fresh).catch(e => { if (e.message === 'no answer') throw e; return once(mode, fn, ms).catch(fresh); });   // one more try on a fresh connection: iPhones drop it now and then
+    const p = line.then(go); line = p.catch(() => {}); return p; };   // one at a time, in order
+  const pieces = start => IDBKeyRange.bound([start, 0], [start, Infinity]);
+  return { all: () => run('readonly', (t, l) => ({ t: t.getAll(), l: l.getAll() }), 20000).then(o => ({ tracks: o.t.result, live: o.l.result })),
+    put: list => run('readwrite', (t, l) => { for (const x of list) { const q = t.get(x.id); q.onsuccess = () => { const n = Math.max(x.pts.length, q.result ? q.result.pts.length : 0); if (x.pts.length === n) t.put(x);
+      if (Number.isFinite(x.start)) l.openCursor(pieces(x.start)).onsuccess = e => { const c = e.target.result; if (!c) return; if (c.value.from + c.value.pts.length <= n) c.delete(); c.continue(); }; }; } }, 8000 + list.reduce((n, x) => n + x.pts.length, 0) / 50),   // the whole track goes in and the pieces it was recorded in go out, in one step
+    del: x => run('readwrite', (t, l) => { t.delete(x.id); if (Number.isFinite(x.start)) l.delete(pieces(x.start)); }), piece: x => run('readwrite', (t, l) => { l.put(x); }), clearLive: start => run('readwrite', (t, l) => { l.delete(pieces(start)); }),
+    cut: () => dbp ? dbp.then(db => db.close()) : null };   // (cut: tests only, a connection that dropped)
+})();
+const listOf = v => Array.isArray(v) ? v : v ? [v] : [], goodTrack = t => !!t && typeof t.id === 'string' && Array.isArray(t.pts) && t.pts.length > 1;
+let tracks = listOf(store.get('tracks', [])).filter(goodTrack), tracksOpen = false, tracksFail = false;   // tracksFail: the database didn't open, so there may be more than what's here
+let hidden = new Set(listOf(store.get('tracksOff', []))), gone = new Set(listOf(store.get('tracksGone', [])));   // ids with their line hidden; ids deleted, kept until the database has let them go too
+const idsSet = (key, change) => { const l = new Set(listOf(store.get(key, []))); change(l); store.set(key, l.size ? [...l] : null); return l; };   // read again each time: another tab may have changed it
+const trackHide = (ids, off) => { hidden = idsSet('tracksOff', l => { for (const id of ids) if (off) l.add(id); else l.delete(id); }); if (off) for (const id of ids) hidden.add(id); if (NATIVE) mirrorSoon(); return !off || ids.every(id => listOf(store.get('tracksOff', [])).includes(id)); };
+const tracksOut = list => list.map(t => hidden.has(t.id) ? { ...t, off: true } : t);   // for a backup file
+// The end of a recording, in pieces of up to 100 points, each its own entry (sfc.tail.<start>.<from>), so saving a point never rewrites the whole trip
+const tailKeys = start => { const out = []; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(start == null ? 'sfc.tail.' : `sfc.tail.${start}.`)) out.push(k.slice(4)); } } catch (e) { /* private mode */ } return out; };
+const tailDrop = (start, below = Infinity) => { for (const k of tailKeys(start)) if (+k.split('.')[2] < below) store.set(k, null); const l = store.get('trackLive', null); if (below === Infinity && l && l.start === start) store.set('trackLive', null); };
+const tails = () => [store.get('trackLive', null), ...tailKeys().map(k => store.get(k, null))].filter(x => x && Array.isArray(x.pts) && Number.isFinite(x.start));   // (trackLive: how the version before kept one)
+function trackIn(t) { const i = tracks.findIndex(x => x.id === t.id); if (i < 0) tracks.push(t); else tracks[i] = t; tracks.sort((a, b) => (a.start || 0) - (b.start || 0)); }
+// Puts tracks away for good: true when they're safely on the phone. One that no store could take is tried again with the next, and when the app is looked at again
+const unsaved = new Set(), isUnsaved = id => [...unsaved].some(t => t.id === id), forget = id => { for (const t of unsaved) if (t.id === id) unsaved.delete(t); };
+async function tracksPut(list) {
+  for (const t of list) { forget(t.id); unsaved.add(t); gone.delete(t.id); } idsSet('tracksGone', l => { for (const t of list) l.delete(t.id); }); if (NATIVE) mirrorSoon();
+  let quiet = false;   // the database gave no answer: not asked again for each track
+  const lot = async l => {
+    const safe = () => { for (const t of l) { unsaved.delete(t); if (Number.isFinite(t.start)) tailDrop(t.start); } };
+    if (!quiet) try { await TDB.put(l); return safe(); } catch (e) { console.warn('tracks', e); quiet = e.message === 'no answer'; }
+    l = l.filter(t => unsaved.has(t)); if (!l.length) return;   // (one deleted meanwhile stays deleted)
+    const ids = new Set(l.map(t => t.id)), next = [...listOf(store.get('tracks', [])).filter(t => t && !ids.has(t.id)), ...l]; if (store.set('tracks', next)) return safe();
+    const was = tails().filter(x => l.some(t => t.start === x.start)); for (const t of l) tailDrop(t.start);   // their own pieces may be what fills the store
+    if (store.set('tracks', next)) return safe(); for (const x of was) store.set(`tail.${x.start}.${x.from || 0}`, x); };
+  const all = [...unsaved]; await lot(all); if (all.length > 1) for (const t of all) if (unsaved.has(t)) await lot([t]);   // together, then each alone: a big one that won't fit mustn't hold back the rest
+  const ok = !(list.length ? list : all).some(t => unsaved.has(t)); if (!ok) keepSay(); if (tracksFail) renderMine(); return ok;   // (its note depends on what's still unsaved)
+}
+const goneEnd = id => { if (!dbLost) idsSet('tracksGone', l => l.delete(id)); };   // (kept while tracks are still to come back from the iPhone app's copy: this one mustn't)
+async function trackDrop(t) {   // it's gone from here at once; an id the database couldn't let go yet waits in tracksGone, and is never shown again
+  forget(t.id); gone.add(t.id); hidden.delete(t.id); idsSet('tracksOff', l => l.delete(t.id)); if (Number.isFinite(t.start)) tailDrop(t.start);
+  const old = listOf(store.get('tracks', [])); if (old.some(x => x && x.id === t.id)) store.set('tracks', old.filter(x => x && x.id !== t.id)); if (NATIVE) mirrorSoon();
+  idsSet('tracksGone', l => l.add(t.id)); const noted = listOf(store.get('tracksGone', [])).includes(t.id);
+  try { await TDB.del(t); goneEnd(t.id); } catch (e) { if (!noted) throw e; }
+}
+// What the phone holds: the database's tracks, any still only in the small store (copied over; that copy stays for one release, so the version before this one still finds them),
+// and a recording the app was closed on, put together from its pieces and saved as a finished track
+async function tracksLoad() {
+  let got = null; try { got = await TDB.all(); tracksFail = false;
+    if (!dbLost) store.set('tracksDb', 1); } catch (e) { console.warn('tracks', e); tracksFail = true; }
+  if (got) { const had = new Map(got.tracks.map(t => [t.id, t]));
+    for (const t of got.tracks) { if (gone.has(t.id)) { TDB.del(t).then(() => goneEnd(t.id), () => {}); continue; }
+      const mine = tracks.find(x => x.id === t.id); if (goodTrack(t) && (!mine || mine.pts.length <= t.pts.length)) trackIn(t); }
+    const lone = tracks.filter(t => !isUnsaved(t.id) && !(had.has(t.id) && had.get(t.id).pts.length >= t.pts.length)); if (lone.length) TDB.put(lone).catch(e => console.warn('tracks', e)); }
+  const now = rec && rec.start, parts = [...(got ? got.live : []), ...tails()].filter(x => x.start !== now && Number.isFinite(x.start)), back = [];
+  for (const start of new Set(parts.map(x => x.start))) {
+    const id = start.toString(36), old = tracks.find(t => t.id === id), its = parts.filter(y => y.start === start).sort((a, b) => (a.from || 0) - (b.from || 0)); let pts = old ? old.pts : [], dist = old ? old.dist : 0, grew = false, gap = false;
+    if (gone.has(id)) { tailDrop(start); if (got) TDB.clearLive(start).catch(() => {}); continue; }
+    if (old && isUnsaved(id)) continue;   // no store has the whole of it yet: its pieces are all there is
+    const key = p => p[2] + ',' + p[0] + ',' + p[1], here = new Set(pts.map(key));
+    for (const x of its) { const from = x.from || 0, n = pts.length; if (!x.pts[0]) continue;
+      if (from > n || (from + x.pts.length > n && (from < n ? key(pts[from]) !== key(x.pts[0]) : here.has(key(x.pts[0]))))) gap = true;   // some are missing (deleted in another tab): places in the list no longer say which point is which, so only points that aren't there yet are added
+      if (gap) { const more = x.pts.filter(p => !here.has(key(p))); if (!more.length) continue; pts = pts.concat(more); dist = Math.max(dist, x.dist || 0); }
+      else if (from + x.pts.length > n) { pts = pts.slice(0, from).concat(x.pts); dist = x.dist || 0; } else continue;
+      grew = true; for (const p of x.pts) here.add(key(p)); }
+    if (gap && !got) continue;   // the rest is in the database, which didn't open: left as it is for the next time
+    if (grew && pts.length > 1) { const t = trackOf({ start, pts, dist }); trackIn(t); if (await tracksPut([t])) back.push(t); } else { tailDrop(start); if (got) TDB.clearLive(start).catch(() => {}); }
+  }
+  tracksOpen = true; drawSaved(); renderMine(); bkLast(); if (NATIVE) mirrorSoon();
+  if (back.length) setTimeout(() => toast('Saved an unfinished track to Mine.', 4000), 1500);
+}
+let tracksReady = Promise.resolve();   // begun once the app is up (below); a backup, a restore and the iPhone app's own copy wait for it
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible' || !tracksOpen) return; if (tracksFail) tracksReady = tracksReady.then(() => tracksFail ? tracksLoad() : null); if (unsaved.size) tracksPut([]); });
+
 // ---------- track recording ----------
 let rec = null, wake = null, anchor = store.get('anchor', null);   // anchor: the anchor watch (below), kept so a reload picks it up again
 async function wakeOn() { try { if (!wake && 'wakeLock' in navigator && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) { /* not allowed */ } }
@@ -2530,11 +2630,11 @@ function trackUI() {
   if (pill.classList.contains('confirm')) return;
   const sec = (Date.now() - rec.start) / 1000, kn = rec.lastKn;
   if (!pill.querySelector('span')) pill.innerHTML = '<span></span><b>Stop</b>';   // (made once: a press that lasts over a redraw still counts)
-  pill.firstChild.textContent = `● ${fmtDur(sec)} · ${rec.dist.toFixed(rec.dist < 100 ? 2 : 0)} nm${kn != null ? ` · ${kn.toFixed(1)} kn` : ''}`;
+  pill.firstChild.textContent = `● ${fmtDur(sec)} · ${rec.dist.toFixed(rec.dist < 100 ? 2 : 0)} nm${rec.bad ? ' · not saving' : kn != null ? ` · ${kn.toFixed(1)} kn` : ''}`;
 }
 function startTrack() {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
-  rec = { start: Date.now(), pts: [], dist: 0, lastKn: null };
+  rec = { start: Date.now(), pts: [], dist: 0, lastKn: null, kept: 0, part: 0, next: 25, ok: true, busy: false };   // kept: how many of its points the database has; part: where its newest small-store piece begins
   rec.casing = L.polyline([], { pane: 'trk', color: '#fff', weight: 7, opacity: .85, interactive: false }).addTo(map);
   rec.line = L.polyline([], { pane: 'trk', color: '#ff7a1a', weight: 3.6, interactive: false }).addTo(map);
   rec.watch = navigator.geolocation.watchPosition(onFix, err => {
@@ -2552,25 +2652,28 @@ function onFix(p) {
   if (last) { const d = map.distance([last[0], last[1]], ll); if (d < 8 && tsec - last[2] < 30) return; rec.dist += d / 1852; }
   rec.pts.push([+ll.lat.toFixed(6), +ll.lng.toFixed(6), tsec, kn != null ? +kn.toFixed(1) : null]); lastFix = { ll, t: fixTime(p) };
   rec.line.addLatLng(ll); rec.casing.addLatLng(ll);
-  if (rec.pts.length % 5 === 1) store.set('trackLive', { start: rec.start, pts: rec.pts, dist: rec.dist });
+  recSave(rec);
   trackUI();
 }
-function saveTrack(t) {
-  const d = new Date(t.start), id = t.start.toString(36);
-  const dur = t.pts.length ? t.pts[t.pts.length - 1][2] : 0;
-  const tr = { id, name: `Track ${fmtStamp.format(d)}`, start: t.start, pts: t.pts, dist: +t.dist.toFixed(3), dur };
-  tracks.push(tr);
-  keep('tracks', tracks);
-  return tr;
+// Every point is put away as it comes: in the small store at once, and every 25 in the database, which then clears the small store. Killed at any moment, the app finds them all
+function recSave(r) {
+  const n = r.pts.length, bit = from => ({ start: r.start, from, dist: r.dist, pts: r.pts.slice(from) }), tail = from => store.set(`tail.${r.start}.${from}`, bit(from));
+  if (r.ok && n - r.part > 100) r.part = n - 1;
+  r.ok = tail(r.part); if (r.ok) r.bad = false;
+  if (r.busy || (r.ok && n < r.next)) return;
+  r.busy = true; r.next = n + 25; TDB.piece(bit(r.kept)).then(() => { r.kept = n; r.bad = r.told = false; if (r.done) return;
+    if (r.pts.length === n || tail(n)) { r.part = n; r.ok = true; tailDrop(r.start, n); } }, () => {
+    if (r.ok || rec !== r) return; r.bad = true; trackUI(); if (r.told) return; r.told = true; toast('⚠️ This track isn’t being saved: this phone’s storage is full. Free some space, and keep the app open until you stop the track.', 12000); }).finally(() => { r.busy = false; });
 }
-function stopTrack(quiet) {
+const trackOf = t => ({ id: t.start.toString(36), name: `Track ${fmtStamp.format(new Date(t.start))}`, start: t.start, pts: t.pts, dist: +t.dist.toFixed(3), dur: t.pts[t.pts.length - 1][2] });
+async function stopTrack(quiet) {
   if (!rec) return;
-  navigator.geolocation.clearWatch(rec.watch); clearInterval(rec.tick); const r0 = rec; rec = null; wakeOff(); rec = r0;
-  map.removeLayer(rec.line); map.removeLayer(rec.casing); boatDone('track');
-  let trSaved = true;   // v0.18.4: if the phone was too full to save it, the copy kept while recording stays, so the track comes back next time
-  if (rec.pts.length >= 2) { const tr = saveTrack(rec); trSaved = !keepFailed; shown.tracks.add(tr.id); if (trSaved) toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm`); }
-  else if (quiet !== true) toast('Track too short to save.');
-  if (trSaved) store.set('trackLive', null); rec = null; $('#recPill').classList.remove('confirm'); trackUI(); renderMine(); drawSaved();
+  const r = rec; navigator.geolocation.clearWatch(r.watch); clearInterval(r.tick); rec = null; r.done = true; wakeOff();
+  map.removeLayer(r.line); map.removeLayer(r.casing); boatDone('track'); $('#recPill').classList.remove('confirm'); trackUI();
+  if (r.pts.length < 2) { if (quiet !== true) toast('Track too short to save.'); tailDrop(r.start); renderMine(); drawSaved(); return; }
+  const tr = trackOf(r); trackLead = null; trackIn(tr); renderMine(); drawSaved();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear it
+  if (await tracksPut([tr])) toast(`Saved ${tr.name}: ${tr.dist.toFixed(2)} nm${S.tracks ? '' : '. Track lines are off in Layers.'}`, S.tracks ? 2600 : 5000);   // if neither place could take it, its pieces stay and it comes back next time
 }
 $('#btnTrack').onclick = () => { optShow(false); if (rec) stopTrack(); else startTrack(); };
 $('#recPill').onclick = () => {
@@ -2607,9 +2710,10 @@ function renderMine() {
     return `<li><span class="t">${esc(r.name)}<small>${d.toFixed(1)} nm · ${fmtHM(d / S.speed)} at ${S.speed} kn · ${pts.length - 1} leg${pts.length > 2 ? 's' : ''}</small></span>
     <button type="button" data-rshow="${i}" class="${shown.routes.has(r.id) ? 'on' : ''}">Show</button><button type="button" data-rgpx="${i}">GPX</button><button type="button" data-rdel="${i}" aria-label="Delete">✕</button></li>`; }).join('')
     : '<li><span class="t">No routes yet. Tap the route button, then tap the chart.</span></li>';
-  $('#trackList').innerHTML = tracks.length ? tracks.map((t, i) => `<li><span class="t">${esc(t.name)}<small>${(+t.dist || 0).toFixed(2)} nm · ${fmtDur(t.dur)}${t.dur > 60 ? ` · ${(t.dist / (t.dur / 3600)).toFixed(1)} kn avg` : ''}</small></span>
-    <button type="button" data-tshow="${i}" class="${shown.tracks.has(t.id) ? 'on' : ''}">Show</button><button type="button" data-tgpx="${i}">GPX</button><button type="button" data-tdel="${i}" aria-label="Delete">✕</button></li>`).join('')
-    : '<li><span class="t">No tracks yet. Tap the record button to log a drift or a run.</span></li>';
+  $('#trackList').innerHTML = (tracksFail ? '<li><span class="t"><i class="ic ic-alert" aria-hidden="true"></i> Couldn’t open all of your saved tracks. They aren’t deleted. ' + (unsaved.size ? 'Keep the app open: a track here isn’t saved yet. Tap <strong>Back up everything</strong> in Settings first.' : 'Close the app and open it again.') + '</span></li>' : '')
+    + (tracks.length ? [...tracks].reverse().map(t => `<li><span class="t">${esc(t.name)}<small>${(+t.dist || 0).toFixed(2)} nm · ${fmtDur(t.dur)}${t.dur > 60 ? ` · ${(t.dist / (t.dur / 3600)).toFixed(1)} kn avg` : ''}</small></span>
+    ${[['tgo', 'Go', 'Go to'], ['tshow', hidden.has(t.id) ? 'Show' : 'Hide'], ['tgpx', 'GPX', 'GPX file of'], ['tdel', '✕', 'Delete']].map(([k, w, a]) => `<button type="button" data-${k}="${esc(t.id)}" aria-label="${a || w} ${esc(t.name)}">${w}</button>`).join('')}</li>`).join('')
+    : tracksFail ? '' : `<li><span class="t">${tracksOpen ? 'No tracks yet. Tap the record button to log a drift or a run.' : 'Opening your tracks…'}</span></li>`);
 }
 function addMark(ll, name, type = 'pin', bot = []) {
   const tags = btagList(bot);
@@ -2636,12 +2740,18 @@ $('#p-marks').addEventListener('click', e => {
     download(`${fileSafe(r.name)}.gpx`, gpxWrap(`  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml'); }
   if (ds.rdel) { const at = +ds.rdel, gone = routes.splice(at, 1)[0], was = shown.routes.delete(gone.id); keep('routes', routes); drawSaved(); renderMine();
     toastUndo(`Deleted ${gone.name}`, () => { routes.splice(Math.min(at, routes.length), 0, gone); if (was) shown.routes.add(gone.id); keep('routes', routes); drawSaved(); renderMine(); toast(`${gone.name} is back`); }); }
-  if (ds.tshow) { const t = tracks[+ds.tshow]; if (shown.tracks.has(t.id)) shown.tracks.delete(t.id); else { shown.tracks.add(t.id); fitTo(t.pts.map(p => [p[0], p[1]])); sheet(false); } drawSaved(); renderMine(); }
-  if (ds.tgpx) { const t = tracks[+ds.tgpx];
+  const trk = tracks.find(x => x.id === (ds.tgo || ds.tshow || ds.tgpx || ds.tdel));
+  if (trk && (ds.tgo || ds.tshow)) {
+    const was = hidden.has(trk.id), go = ds.tgo || was; if (go) { trackLead = trk.id; if (!S.tracks) { S.tracks = true; apply(); } }
+    if (go ? was : true) if (!trackHide([trk.id], !go)) toast('⚠️ Hidden for now only: this phone’s storage for the app is full.', 6000);
+    drawSaved(); renderMine(); if (go) { fitTo(trk.pts.map(p => [p[0], p[1]])); sheet(false); } }
+  if (trk && ds.tgpx) { const t = trk;
     download(`${fileSafe(t.name)}.gpx`, gpxWrap(`  <trk><name>${esc(t.name)}</name><trkseg>\n${t.pts.map(p => `    <trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(t.start + p[2] * 1000).toISOString()}</time></trkpt>`).join('\n')}\n  </trkseg></trk>`), 'application/gpx+xml'); }
-  if (ds.tdel) { const at = +ds.tdel, gone = tracks.splice(at, 1)[0], was = shown.tracks.delete(gone.id); keep('tracks', tracks); drawSaved(); renderMine();
-    toastUndo(`Deleted ${gone.name}`, () => { tracks.splice(Math.min(at, tracks.length), 0, gone); if (was) shown.tracks.add(gone.id); keep('tracks', tracks); drawSaved(); renderMine(); toast(`${gone.name} is back`); }); }
+  if (trk && ds.tdel) { const was = hidden.has(trk.id), redo = () => { gone.delete(trk.id); if (was) trackHide([trk.id], true); trackIn(trk); drawSaved(); renderMine(); }; tracks.splice(tracks.indexOf(trk), 1); drawSaved(); renderMine();
+    trackDrop(trk).catch(() => { if (!gone.has(trk.id)) return; redo(); tracksPut([trk]); toast(`⚠️ Couldn’t delete ${trk.name}. Close the app, open it again and try once more.`, 7000); });
+    toastUndo(`Deleted ${trk.name}`, async () => { redo(); if (await tracksPut([trk])) toast(`${trk.name} is back`); }); }
 });
+
 // ---------- send to a chartplotter: all the fisherman's spots, routes and tracks in one file ----------
 // GPX is what plotters read (Garmin, Simrad, Lowrance, B&G, Raymarine, Furuno, Humminbird); KML is for Google Earth and some
 // apps. On a phone the share sheet takes the file (AirDrop, Files, a card reader); elsewhere it downloads. Nothing is uploaded.
@@ -2664,11 +2774,12 @@ function plotterFile(kind) {
 }
 function plotterUI() {
   const n = marks.length, r = routes.length, t = tracks.length, any = n + r + t > 0;
-  $('#plotWhat').textContent = any ? `One file with ${[n ? nOf(n, 'spot', 'spots') : '', r ? nOf(r, 'route', 'routes') : '', t ? nOf(t, 'track', 'tracks') : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : 'Nothing to send yet: save a spot, a route or a track first.';
+  $('#plotWhat').textContent = any ? `One file with ${[n ? nOf(n, 'spot', 'spots') : '', r ? nOf(r, 'route', 'routes') : '', t ? nOf(t, 'track', 'tracks') : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1')}.${tracksFail ? ' Some tracks couldn’t be opened, so they aren’t in it.' : ''}` : 'Nothing to send yet: save a spot, a route or a track first.';
   $('#plotGpx').disabled = $('#plotKml').disabled = !any; $('#plotCsv').disabled = !n;
 }
 $('#gpxBtn').onclick = () => { const box = $('#plotBox'); box.hidden = !box.hidden; if (!box.hidden) { plotterUI(); box.scrollIntoView({ block: 'nearest' }); } };
 async function plotterSend(kind) {
+  await tracksReady;
   if (!(marks.length + routes.length + tracks.length) || (kind === 'csv' && !marks.length)) { toast('Nothing to send yet.'); return; }
   const name = `my-fishing-spots.${kind}`, type = kind === 'kml' ? 'application/vnd.google-earth.kml+xml' : kind === 'csv' ? 'text/csv' : 'application/gpx+xml', text = plotterFile(kind);
   if (!NATIVE && typeof File === 'function' && navigator.canShare) {   // phones: the share sheet (AirDrop, Save to Files, a card reader)
@@ -3400,7 +3511,7 @@ function setOv(v) {
 $('#overlays').onclick = e => { const b = e.target.closest('button'); if (b) setOv(b.dataset.ov); };
 for (const [id, k] of [['contrast', 'contrast'], ['chartOp', 'chartOp'], ['ovOp', 'ovOp']]) $('#' + id).addEventListener('input', e => { S[k === 'chartOp' && reliefOn() ? 'chartOpR' : k] = +e.target.value; apply(); });
 $('#stretch').onchange = e => { S.stretch = e.target.checked; computeRange(); water.redraw(); apply(); };
-for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lMarks', 'marks'], ['lCatches', 'catches']]) $('#' + id).onchange = e => { S[k] = e.target.checked; apply(); };
+for (const [id, k] of [['lBreaks', 'breaks'], ['lIso', 'iso'], ['lFm', 'fm'], ['lSpots', 'spots'], ['lBuoys', 'buoys'], ['lMarks', 'marks'], ['lTracks', 'tracks'], ['lCatches', 'catches']]) $('#' + id).onchange = e => { S[k] = e.target.checked; apply(); };
 const MODE_TIP = {
   chart: 'Chart: the NOAA nautical chart.',
   gray: 'Bottom: the seafloor, colored by depth like a plotter’s relief map. Reefs, ledges and humps stand out.',
@@ -6794,11 +6905,30 @@ const DB = (() => {
 const MIRROR = 'mine/backup.json', MIRROR_PH = 'mine/photos';
 let mirrorReady = false, mirrorT = null, mirrorBusy = false, mirrorLast = 0, mirrorPhotos = false;
 function mirrorSoon(ms = 2500) { if (!NATIVE) return; clearTimeout(mirrorT); mirrorT = setTimeout(mirrorNow, ms); }
+// iOS cleared only the tracks' own database (dbLost): the tracks come back from the copy, and nothing is written over the copy until they have. True once that's done.
+// A copy that can't be read is tried again for ten minutes; then it's put aside, new copies go on without it, and it's tried once at each start
+let fillDone = false, fillGave = false, fillP = null, fillT = 0;
+const mirrorFill = () => fillDone || !dbLost ? Promise.resolve(true) : fillP || (fillP = fillNow().finally(() => { fillP = null; }));
+async function fillNow() {
+  const aside = store.get('tracksFill', 0) === 'aside'; let d;
+  try { d = JSON.parse(await SFCN.read(aside ? MIRROR + '.lost' : MIRROR)); } catch (e) { console.warn('saved copy', e);
+    if (!aside) { fillT = fillT || store.get('tracksFill', 0) || Date.now(); store.set('tracksFill', fillT); if (Date.now() - fillT < 6e5) return false;
+      await SFCN.rename(MIRROR, MIRROR + '.lost').catch(() => {}); store.set('tracksFill', 'aside'); }
+    fillGave = fillDone = true; return true; }
+  const back = listOf(d && d.tracks).filter(t => goodTrack(t) && !gone.has(t.id) && !tracks.some(x => x.id === t.id));
+  if (back.length) await restoreFile(new File([JSON.stringify({ app: 'socal-fish-charts', tracks: back })], 'saved-copy.json', { type: 'application/json' }));
+  fillDone = true; if (unsaved.size) return true;   // they're here but not saved: the copy is read again at the next start
+  dbLost = false; store.set('tracksDb', 1); store.set('tracksFill', null); if (aside) SFCN.remove(MIRROR + '.lost').catch(() => {});
+  if (back.length) toast('Your tracks came back from the copy saved inside the app.', 6000); return true;
+}
 async function mirrorNow() {
   clearTimeout(mirrorT); mirrorT = null;
   if (!NATIVE || !mirrorReady || mirrorBusy) { if (NATIVE) mirrorSoon(); return; }
   mirrorBusy = true;
   try {
+    await tracksReady; if (!(await mirrorFill())) { mirrorSoon(30000); return; }
+    let mineT = tracks;   // tracks that couldn't be read just now are carried over from the copy that's there
+    if (tracksFail) { const d = await SFCN.read(MIRROR).then(JSON.parse).catch(() => null); if (!d && store.get('mirrorT', 0)) { mirrorSoon(30000); return; } mineT = [...tracks, ...listOf(d && d.tracks).filter(t => goodTrack(t) && !gone.has(t.id) && !tracks.some(x => x.id === t.id))]; }
     const log = await DB.all().catch(() => null); if (!log) return;   // never replace the copy with nothing because the database didn't open
     const any = log.some(e => e.photo);   // the photos folder is only looked at when there are (or just were) photos: a missing folder logs an error
     const have = new Set(any || mirrorPhotos ? await SFCN.list(MIRROR_PH).catch(() => []) : []), need = new Set(); mirrorPhotos = any || have.size > 0;
@@ -6807,9 +6937,9 @@ async function mirrorNow() {
       const b = await DB.photo(e.photo).catch(() => null); if (b) await SFCN.write(`${MIRROR_PH}/${f}`, await blobToData(b));
     }
     for (const f of have) if (!need.has(f)) SFCN.remove(`${MIRROR_PH}/${f}`).catch(() => {});
-    const n = marks.length + routes.length + tracks.length + log.length;
+    const n = marks.length + routes.length + mineT.length + log.length;
     if (mirrorLast >= 3 && n < mirrorLast / 2) await SFCN.remove(MIRROR + '.prev').catch(() => {}).then(() => SFCN.rename(MIRROR, MIRROR + '.prev')).catch(() => {});   // big drop: keep the previous copy too
-    await SFCN.write(MIRROR, JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log, ...groupsOut() }));
+    await SFCN.write(MIRROR, JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks: tracksOut(mineT), log, ...groupsOut() }));
     mirrorLast = n; store.set('mirrorT', Date.now());
   } catch (e) { console.warn('saved copy', e); mirrorSoon(30000); }
   finally { mirrorBusy = false; }
@@ -6817,6 +6947,7 @@ async function mirrorNow() {
 async function mirrorCheck() {   // at start-up, before anything is written over the copy
   if (!NATIVE || mirrorReady) return;
   try {
+    await tracksReady;
     const txt = store.get('mirrorT', 0) ? null : await SFCN.read(MIRROR).catch(() => null);   // no marker: first run, or iOS cleared web storage
     const d = txt ? JSON.parse(txt) : null, has = k => Array.isArray(d && d[k]) && d[k].length;
     if (d && (has('marks') || has('routes') || has('tracks') || has('log'))) {
@@ -6831,7 +6962,7 @@ async function mirrorCheck() {   // at start-up, before anything is written over
   mirrorReady = true; mirrorSoon(500);
 }
 if (NATIVE) {   // anything that changes marks, routes, tracks or the log schedules a fresh copy
-  const set0 = store.set; store.set = (k, v) => { const ok = set0.call(store, k, v); if (k === 'marks' || k === 'routes' || k === 'tracks' || k === 'crews') mirrorSoon(); return ok; };
+  const set0 = store.set; store.set = (k, v) => { const ok = set0.call(store, k, v); if (k === 'marks' || k === 'routes' || k === 'crews') mirrorSoon(); return ok; };
   for (const k of ['put', 'mend', 'del', 'putPhoto', 'delPhoto']) { const f = DB[k]; DB[k] = (...a) => f(...a).then(r => { mirrorSoon(); return r; }); }
   document.addEventListener('visibilitychange', () => { if (document.hidden && mirrorT) mirrorNow(); });   // leaving the app: write now
 }
@@ -7718,17 +7849,18 @@ const dataToBlob = s => { const c = s.indexOf(','), type = (/^data:([^;,]+)/.exe
 const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "1 route", "2 routes"
 async function backupAll() {
   toast('Building your backup…', 0);
-  let log; const photos = {};
-  try { log = await DB.all(); } catch (e) { toast('⚠️ Couldn’t read your catch log, so no backup was made. Close the app, open it again and try once more.', 9000); return; }   // v0.18.4: never a "saved" backup that's missing the log
+  let log; const photos = {}; await tracksReady; if (tracksFail) await (tracksReady = tracksLoad());
+  const part = tracksFail || (NATIVE && (!(await mirrorFill()) || fillGave));   // some saved tracks still can't be opened: everything else is backed up, and it says so
+  try { log = await DB.all(); } catch (e) { toast('⚠️ Couldn’t read your catch log, so no backup was made. ' + (unsaved.size ? 'Keep the app open and try once more.' : 'Close the app, open it again and try once more.'), 9000); return; }   // v0.18.4: never a "saved" backup that's missing the log
   for (const e of log) if (e.photo) { const b = await DB.photo(e.photo).catch(() => null); if (b) photos[e.photo] = await blobToData(b); }
-  const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, text = JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks, log, photos, ...groupsOut() });
+  const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, text = JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks: tracksOut(tracks), log, photos, ...groupsOut() });
   const counts = `${nOf(marks.length, 'mark')}, ${nOf(routes.length, 'route')}, ${nOf(tracks.length, 'track')}, ${nOf(log.length, 'catch', 'catches')}`;
   $('#toast').hidden = true;
   if (!NATIVE) {   // phones: the share menu (Save to Files for iCloud Drive or Google Drive, the Drive app, AirDrop) needs a fresh tap
     const file = new File([text], name, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts }); return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { bkOpen('ready', { file, counts, part }); return; }
   }
-  if (await download(name, text, 'application/json')) bkDone(counts);
+  if (await download(name, text, 'application/json')) bkDone(counts, part);
 }
 // ---------- backups to Google Drive, iCloud Drive or Files (the phone's share menu), or a download on a computer ----------
 const BK_DAYS = NATIVE ? 30 : 14;   // the iPhone app also keeps its own saved copy, so it reminds less often
@@ -7742,18 +7874,19 @@ function bkLast() {   // in Mine: when the last backup was, and a button when on
   el.innerHTML = !n ? '' : `${bkDue() ? '<i class="ic ic-save" aria-hidden="true"></i> ' : ''}Last backup: ${esc(agoTxt(store.get('lastBackup', 0)))}.${bkDue() ? ' <button type="button" class="btn small" id="bkNow">Back up now</button>' : ''}`;
   const b = $('#bkNow'); if (b) b.onclick = backupAll;
 }
-function bkDone(counts) { store.set('lastBackup', Date.now()); bkLast(); toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000); }
+const BK_PART = 'Some of your saved tracks couldn’t be opened and aren’t in it. Keep your older backups.';
+function bkDone(counts, part) { if (part) { toast(`⚠️ Backup saved (${counts}). ${BK_PART}`, 12000); return; } store.set('lastBackup', Date.now()); bkLast(); toast(`Backup saved (${counts}). Keep it somewhere private: it has your exact spots.`, 6000); }
 function bkOpen(mode, o = {}) {   // the backup is ready: a fresh tap opens the share menu
   bkState = { mode, ...o };
   setIc($('#bkTitle'), '💾 Your backup is ready');
-  $('#bkInfo').textContent = `${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Settings › Restore a backup.`;
+  $('#bkInfo').textContent = `${o.part ? BK_PART + ' ' : ''}${o.counts} · ${o.file.size < 1048576 ? Math.max(1, Math.round(o.file.size / 1024)) + ' KB' : (o.file.size / 1048576).toFixed(1) + ' MB'}. In the share menu, pick Save to Files (then iCloud Drive or Google Drive) or the Drive app. On a new phone or computer, open it with Settings › Restore a backup.`;
   $('#bkCard').hidden = false;
 }
 function bkClose() { $('#bkCard').hidden = true; bkState = null; }
 $('#bkClose').onclick = bkClose;
 $('#bkShare').onclick = async () => {
   const st = bkState; if (!st) return;
-  try { await navigator.share({ files: [st.file], title: st.file.name }); bkClose(); bkDone(st.counts); }
+  try { await navigator.share({ files: [st.file], title: st.file.name }); bkClose(); bkDone(st.counts, st.part); }
   catch (e) {
     if (e && e.name === 'AbortError') return;   // the share menu was closed without saving: keep the card
     toast('The share menu didn’t open, so it’s downloading instead.', 4000); $('#bkDown').onclick();
@@ -7761,7 +7894,7 @@ $('#bkShare').onclick = async () => {
 };
 $('#bkDown').onclick = async () => {
   const st = bkState; if (!st) return;
-  bkClose(); if (await download(st.file.name, await st.file.text(), st.file.type)) bkDone(st.counts);
+  bkClose(); if (await download(st.file.name, await st.file.text(), st.file.type)) bkDone(st.counts, st.part);
 };
 function bkNudge() {   // once a week while a backup is due: a short note at the top, nothing that covers the map
   bkLast();
@@ -7775,7 +7908,7 @@ async function restoreFile(file) {
   if (file.size > 300e6) { toast('That file is too big to be a backup.'); return; }
   let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t a Saltwater Dashboard backup file.'); return; }
   if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t a Saltwater Dashboard backup file.'); return; }   // the id inside stays the old one, so old backups still restore
-  let nm = 0, nr = 0, nt = 0, nc = 0;
+  await tracksReady; let nm = 0, nr = 0, nt = 0, nc = 0; const newT = [], offT = [];
   for (const m of Array.isArray(d.marks) ? d.marks : []) {
     if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180) || marks.some(x => x.lat === m.lat && x.lon === m.lon)) continue;
     const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
@@ -7787,11 +7920,12 @@ async function restoreFile(file) {
   for (const t of Array.isArray(d.tracks) ? d.tracks : []) {
     if (!t || typeof t.id !== 'string' || tracks.some(x => x.id === t.id) || !Array.isArray(t.pts)) continue;
     const pts = t.pts.filter(p => Array.isArray(p) && okNum(p[0], -90, 90) && okNum(p[1], -180, 180)).map(p => [p[0], p[1], okNum(p[2], 0, 1e7) ? p[2] : 0, okNum(p[3], 0, 200) ? p[3] : null]); if (pts.length < 2) continue;
-    tracks.push({ id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }); nt++; }
+    newT.push({ id: cleanStr(t.id, 40), name: cleanStr(t.name, 80) || 'Track', start: okNum(t.start, 0, 1e14) ? t.start : Date.now(), pts, dist: okNum(t.dist, 0, 1e5) ? t.dist : 0, dur: okNum(t.dur, 0, 1e7) ? t.dur : 0 }); if (t.off === true) offT.push(newT[nt].id); trackIn(newT[nt++]); }
+  if (offT.length) trackHide(offT, true);
   // v0.18.4: spots, routes and tracks are saved before the catches go in. They used to be saved after, so one catch or photo that wouldn't store
   // stopped the restore with nothing saved and nothing said. Now each catch stands alone, the count of what failed is shown, and running the same
   // file again fills in what's missing (a catch that came back without its photo gets the photo then).
-  keepFailed = false; keep('marks', marks); keep('routes', routes); keep('tracks', tracks);
+  const okM = keep('marks', marks), okR = keep('routes', routes), okT = !(nt || unsaved.size) || await tracksPut(newT), kept = okM && okR && okT;
   const stored = new Map((await DB.all().catch(() => catches)).map(c => [c.id, c])), have = stored;   // what's really stored, not what's on screen
   let bad = 0, noPhoto = 0; const photoIn = async src => { const pid = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); await DB.putPhoto(pid, await dataToBlob(src)); return pid; };
   for (const e of Array.isArray(d.log) ? d.log : []) {
@@ -7811,7 +7945,7 @@ async function restoreFile(file) {
   const ng = groupsIn(d);
   drawMarks(); drawSaved(); renderMine(); await loadCatches();
   const short = bad || noPhoto ? ` ⚠️ ${[bad ? nOf(bad, 'catch', 'catches') : '', noPhoto ? nOf(noPhoto, 'photo') : ''].filter(Boolean).join(' and ')} couldn’t be saved. This phone’s storage may be full: free some space and restore the same file again. What’s already here is skipped.` : '';
-  if (!keepFailed) toast(`Restored ${nOf(nm, 'mark')}, ${nOf(nr, 'route')}, ${nOf(nt, 'track')} and ${nOf(nc, 'catch', 'catches')} (duplicates skipped).${ng ? ` ${nOf(ng, 'code group')} came back too.` : ''}${short}`, short ? 12000 : 5000);
+  if (kept) toast(`Restored ${nOf(nm, 'mark')}, ${nOf(nr, 'route')}, ${nOf(nt, 'track')} and ${nOf(nc, 'catch', 'catches')} (duplicates skipped).${ng ? ` ${nOf(ng, 'code group')} came back too.` : ''}${short}`, short ? 12000 : 5000);
 }
 function sanitizeCond(c) {   // keep only plain numbers and short strings from a backup file
   const walk = (v, depth) => { if (depth > 3) return undefined; if (typeof v === 'number') return Number.isFinite(v) ? v : undefined; if (typeof v === 'boolean') return v; if (typeof v === 'string') return v.slice(0, 120);
@@ -7828,7 +7962,7 @@ async function importGpx(file) {
   const ok = (lat, lon) => lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
   const txt2 = (el, tag) => { const n = [...el.children].find(c => c.localName === tag); return n ? n.textContent.trim().slice(0, 400) : ''; };   // the point's own note, not a link's
   const from = /navionics/i.test(doc.documentElement.getAttribute('creator') || '') ? 'Navionics' : file.name.replace(/\.gpx$/i, '').slice(0, 40);
-  let nm = 0, nr = 0, nt = 0, far = 0, dup = 0;
+  await tracksReady; let nm = 0, nr = 0, nt = 0, far = 0, dup = 0; const newT = [];
   for (const w of [...doc.getElementsByTagName('wpt')].slice(0, 5000)) {
     const lat = num(w.getAttribute('lat')), lon = num(w.getAttribute('lon')); if (!ok(lat, lon)) continue;
     if (!inBox(lat, lon)) far++;
@@ -7844,18 +7978,18 @@ async function importGpx(file) {
     if (routes.some(x => samePath(x.pts, pts))) { dup++; continue; }   // v0.18.4: the same route again (a file imported twice) is skipped, as spots always were
     routes.push({ id: 'r' + Date.now().toString(36) + nr, name: txt(r, 'name') || `Imported route ${routes.length + 1}`, pts, t: new Date().toISOString() }); nr++;
   }
-  for (const t of [...doc.getElementsByTagName('trk')].slice(0, 200)) {
-    const raw = [...t.getElementsByTagName('trkpt')].slice(0, 50000).map(p => { const tm = txt(p, 'time'); return [num(p.getAttribute('lat')), num(p.getAttribute('lon')), tm ? Date.parse(tm) : NaN]; }).filter(p => ok(p[0], p[1]));
+  for (const t of [...doc.getElementsByTagName('trk')]) {
+    const raw = [...t.getElementsByTagName('trkpt')].map(p => { const tm = txt(p, 'time'); return [num(p.getAttribute('lat')), num(p.getAttribute('lon')), tm ? Date.parse(tm) : NaN]; }).filter(p => ok(p[0], p[1]));
     if (raw.length < 2) continue;
     const start = Number.isFinite(raw[0][2]) ? raw[0][2] : Date.now(); let dist = 0;
     const pts = raw.map((p, i) => { if (i) dist += map.distance([raw[i - 1][0], raw[i - 1][1]], [p[0], p[1]]) / 1852; return [+p[0].toFixed(6), +p[1].toFixed(6), Number.isFinite(p[2]) ? Math.round((p[2] - start) / 1000) : 0, null]; });
     if (tracks.some(x => samePath(x.pts, pts))) { dup++; continue; }
-    tracks.push({ id: 't' + Date.now().toString(36) + nt, name: txt(t, 'name') || `Imported track ${tracks.length + 1}`, start, pts, dist: +dist.toFixed(3), dur: pts[pts.length - 1][2] }); nt++;
+    newT.push({ id: 't' + Date.now().toString(36) + nt, name: txt(t, 'name') || `Imported track ${tracks.length + 1}`, start, pts, dist: +dist.toFixed(3), dur: pts[pts.length - 1][2] }); trackIn(newT[nt++]);
   }
-  keep('marks', marks); keep('routes', routes); keep('tracks', tracks);
+  const okM = keep('marks', marks), okR = keep('routes', routes), okT = !(nt || unsaved.size) || await tracksPut(newT);
   drawMarks(); drawSaved(); renderMine();
   const got = nm + nr + nt;
-  toast(got ? `Added ${nOf(nm, 'spot', 'spots')}${nr ? `, ${nOf(nr, 'route', 'routes')}` : ''}${nt ? `, ${nOf(nt, 'track', 'tracks')}` : ''} from ${from}${dup ? ` (${dup} already here)` : ''}${far ? `. ${far} ${far === 1 ? 'is' : 'are'} outside the app’s area, saved anyway` : ''}.`
+  if (okM && okR && okT) toast(got ? `Added ${nOf(nm, 'spot', 'spots')}${nr ? `, ${nOf(nr, 'route', 'routes')}` : ''}${nt ? `, ${nOf(nt, 'track', 'tracks')}` : ''} from ${from}${dup ? ` (${dup} already here)` : ''}${far ? `. ${far} ${far === 1 ? 'is' : 'are'} outside the app’s area, saved anyway` : ''}.`
     : dup ? `Everything in that file is already here (${dup}).` : 'No spots, routes or tracks in that file.', 6000);
   if (nm) fitTo(marks.slice(-nm).filter(m => inBox(m.lat, m.lon)).map(m => [m.lat, m.lon]));
   return got;
@@ -10496,9 +10630,7 @@ document.addEventListener('visibilitychange', refreshRadarAge);
 setInterval(() => { if (document.visibilityState !== 'visible') return; loadAlerts(); if (wxLiveOn() || !$('#p-today').hidden) loadLive(true); }, 10 * 60000);
 setInterval(() => { if (document.visibilityState === 'visible' && D) refreshData(); }, 30 * 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && D && Date.now() - lastRefresh > 20 * 60000) refreshData(); });
-// a track that was recording when the app closed is saved, not lost
-const live = store.get('trackLive', null);
-if (live && live.pts && live.pts.length >= 2) { saveTrack({ start: live.start, pts: live.pts, dist: live.dist || 0 }); if (!keepFailed) { store.set('trackLive', null); setTimeout(() => toast('Saved an unfinished track to Mine.', 4000), 1500); } }   // v0.18.4: kept for next time if the phone was too full
+tracksReady = tracksLoad().catch(e => { console.error(e); tracksFail = true; tracksOpen = true; });   // saved tracks, and one that was recording when the app closed
 // ---------- feedback: ideas and bug reports, straight to the developer ----------
 // Sent through Web3Forms (CFG.feedbackKey). With no key, Send hands the message to the phone's share menu instead.
 // Out past the signal, a message waits on the phone and sends itself when there's a connection again.
@@ -10719,6 +10851,7 @@ if (window.sfcT) window.sfcT.lr = { baitWhen, baitAsof: b => baitAsof(b).txt, is
 if (window.sfcT) window.sfcT.as = { read: (k, c, pic) => { asRead.set(k, c); asPics.set(k, pic); }, done: () => { asEnd = null; }, put: asPut, mark: m => { marks.push(m); keep('marks', marks); drawMarks(); } };   // tools/test_spot_names.py
 if (window.sfcT) window.sfcT.v036 = { presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(posOf(e), 'edit', e); }, failLog: v => { logFailed = !!v; },
   windRange, windAlert: () => harborWindAlert(), upcoast };
+if (window.sfcT) window.sfcT.trk = { ready: () => tracksOpen, cut: () => TDB.cut(), db: TDB, drawn: () => tracks.map(t => trackLine(t, 17).length), time: () => { for (const t of tracks) thinned.delete(t); const t0 = performance.now(); drawTracks(); return Math.round(performance.now() - t0); } };   // tools/test_track_lines.py
 if (window.sfcT) window.sfcT.track = { set: o => { if (rec) { Object.assign(rec, o); trackUI(); } } };
 if (window.sfcT) window.sfcT.layers = { apply, detail: w => { detailStatus = w; legend(); }, windAt, day: async k => { await loadHist(); await setDay(k); }, get S() { return S; }, tick: () => refreshRadarAge(), ready: () => curTried, breaks: () => JSON.stringify((D && D.brk || []).length) + JSON.stringify((D && D.brk || [])[0] || '').slice(0, 80), credits: () => creditList().map(h => { const e = document.createElement('div'); e.innerHTML = h; return e.innerText.replace(/\s+/g, ' ').trim(); }),
   on: () => [['water', water], ['chart', chart], ['sat', satL], ['relief', relief], ['wind', windL], ['cur', curL]].filter(x => map.hasLayer(x[1])).map(x => x[0]), ink: () => { let n = 0; for (const c of map.getPane('cur').querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 28) n = (n * 31 + d[i] + d[i + 3 - i % 4]) >>> 0; } return n; },
