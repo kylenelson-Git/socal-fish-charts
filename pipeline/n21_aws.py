@@ -174,18 +174,19 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=None):
         start = {listed[s][0]: s for s in todo}
         ex = cf.ProcessPoolExecutor(WORKERS, mp_context=multiprocessing.get_context("fork"))
         try:
-            jobs = [ex.submit(read_one, (*listed[s], host)) for s in todo]
-            for j in cf.as_completed(jobs, timeout=max(1, end - time.monotonic())):
-                key, c, err, net = j.result(); s = start[key]
-                if err:
-                    bad.append(f"{s}: {err}"); row += 1
-                    if not net: tries[key] = tries.get(key, 0) + 1
-                    if row >= GIVE_UP and not new: break
-                    continue
-                if c is not None:
-                    np.save(os.path.join(folder, s + ".part.npy"), c); os.replace(os.path.join(folder, s + ".part.npy"), os.path.join(folder, s + ".npy"))
-                files[s] = {"key": key, "sees": c is not None}; new += 1
-        except (cf.TimeoutError, cf.process.BrokenProcessPool): pass   # the rest are read next build
+            with l3s_nasa.wall(end - time.monotonic()):   # the same hard end for the files
+                jobs = [ex.submit(read_one, (*listed[s], host)) for s in todo]
+                for j in cf.as_completed(jobs):
+                    key, c, err, net = j.result(); s = start[key]
+                    if err:
+                        bad.append(f"{s}: {err}"); row += 1
+                        if not net: tries[key] = tries.get(key, 0) + 1
+                        if row >= GIVE_UP and not new: break
+                        continue
+                    if c is not None:
+                        np.save(os.path.join(folder, s + ".part.npy"), c); os.replace(os.path.join(folder, s + ".part.npy"), os.path.join(folder, s + ".npy"))
+                    files[s] = {"key": key, "sees": c is not None}; new += 1
+        except (l3s_nasa.TimesUp, cf.process.BrokenProcessPool): pass   # the rest are read next build
         finally:
             procs = list((ex._processes or {}).values()); ex.shutdown(wait=False, cancel_futures=True)
             for p in procs: p.terminate()

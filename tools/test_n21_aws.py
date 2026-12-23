@@ -15,6 +15,9 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else None; sys.argv = sys.argv[:1]
 TMP = pathlib.Path(tempfile.mkdtemp(prefix="scb-n21-"))
 os.environ.update(SFC_REQ_LOG=str(TMP / "req.log"), SFC_DEAD_FILE=str(TMP / "dead.txt")); os.environ.pop("SFC_N21_AWS", None)
 import fetch, heads, n21_aws as N
+# The build's own lines are shown indented: "FAIL v_N21" from it is what a check here caused on purpose, and run_gate.py reads a
+# line that starts with FAIL as a failed test.
+fetch.print = lambda *a, **k: print("   ", *a, **k)
 fails = []
 def check(name, ok, got=""):
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {str(got)[:600]}"), flush=True)
