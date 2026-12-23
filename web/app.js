@@ -6941,10 +6941,12 @@ const fishOf = f => f.obs ? 'obs' : `fish ${f.species || ''}`;
 const replaces = f => !!f.entry && fishOf(f) !== fishOf(f.entry) && f.sure !== fishOf(f);   // a different fish over a saved catch, and not the one they agreed to: a second catch, or a mistake put right?
 function askFirst(f) {
   const at = document.activeElement; if (at && at.blur) at.blur();   // (an iPhone leaves a text box in use while Save is tapped: its change is counted before the question, not after)
-  stopSave(); f.ask = true; f.askAt = performance.now(); $('#lfAskT').textContent = `This would replace ${oldName(f.entry)} with ${f.obs ? 'a conditions report' : spLow(f.species)}.`; formUI(); $('#lfAskNew').focus({ preventScroll: true });
+  stopSave(); f.ask = true; hush(f); $('#lfAskT').textContent = `This would replace ${oldName(f.entry)} with ${f.obs ? 'a conditions report' : spLow(f.species)}.`; formUI(); $('#lfAskNew').focus({ preventScroll: true });
 }
 const askOff = () => { if (form && form.ask) { form.ask = false; formUI(); } };   // any other change in the form: the question is asked again at the next Save
-const answered = () => !!form && !!form.ask && performance.now() - form.askAt > 600;   // the second half of a double tap on Save is no answer
+// The question, its answers and the new form each put other buttons under the finger: the second half of a double tap does nothing
+const hush = f => { f.quiet = performance.now() + 600; };
+$('#logForm').addEventListener('click', e => { if (form && performance.now() < form.quiet) { e.stopPropagation(); e.preventDefault(); } }, true);
 $('#logForm .lf-body').addEventListener('click', e => { if (e.target.closest('button')) askOff(); }, true);
 for (const ev of ['input', 'change']) $('#logForm .lf-body').addEventListener(ev, askOff, true);
 const FORM_TEXT = ['#lfSize', '#lfBait', '#lfMethod', '#lfNotes', '#lfSeenF', '#lfTime', '#lfLL'];
@@ -6952,7 +6954,7 @@ const formNow = f => ({ fish: fishOf(f), count: f.count, kept: f.kept, unit: f.u
 function newInstead() {   // from the Edit form to a new catch, now and here. What was changed in the form comes along, with the fish it shows; nothing else of the saved one does, and that one stays as it was
   const f = form; if (!f || !f.entry || f.writing) return;
   const now = formNow(f), did = new Set(Object.keys(now).filter(k => now[k] !== f.start[k])), moved = f.src !== 'edit' && !!f.ll, other = $('#lfOther').value, thumb = $('#lfThumb').src, any = did.size > 0 || f.other || moved || !!f.photoJob;
-  logHere(); const n = form;
+  logHere(); const n = form; hush(n);
   if (any) {
     quickOff(); n.obs = f.obs; n.species = f.other ? f.species : f.species || n.species;
     for (const k of ['count', 'kept', 'unit']) if (did.has(k) && f[k] != null) n[k] = f[k];
@@ -6960,8 +6962,8 @@ function newInstead() {   // from the Edit form to a new catch, now and here. Wh
     for (const k of ['cur', 'str', 'color']) if (did.has(k)) n.seen[k] = f.seen[k];
     for (const id of FORM_TEXT) if (did.has(id)) $(id).value = now[id];
     if (did.has('#lfSize')) n.unit = f.unit;
-    if (f.other) { n.other = true; $('#lfOther').hidden = false; $('#lfOther').value = other; }
-    if (f.photoJob) { n.photoJob = f.photoJob; n.newPhoto = f.newPhoto; if (f.newPhoto) { $('#lfThumb').src = thumb; $('#lfThumb').hidden = false; } }
+    if (f.other || !n.obs && !$$('#lfSpecies button[data-s]').some(b => b.dataset.s === n.species)) { n.other = true; $('#lfOther').hidden = false; $('#lfOther').value = f.other ? other : n.species; }   // (a typed fish with no button of its own)
+    if (f.photoJob) { n.photoJob = f.photoJob; n.photoBusy = f.photoBusy; n.newPhoto = f.newPhoto; if (f.newPhoto) { $('#lfThumb').src = thumb; $('#lfThumb').hidden = false; } }
     if (moved) setPlace(f.ll, f.src, f.place, f.acc); else if (did.has('#lfTime')) refreshCond();
     if (now['#lfLL']) { n.ways = true; n.way = 'type'; $('#lfLL').value = now['#lfLL']; drawWhere(); readTyped(); }
     formUI();
@@ -6969,14 +6971,14 @@ function newInstead() {   // from the Edit form to a new catch, now and here. Wh
   $('#lfTitle').focus({ preventScroll: true });
 }
 $('#lfNew').onclick = newInstead;
-$('#lfAskNew').onclick = () => { if (answered()) newInstead(); };
-$('#lfAskOld').onclick = () => { if (!answered()) return; form.ask = false; form.sure = fishOf(form); formUI(); saveForm(false); };
+$('#lfAskNew').onclick = newInstead;
+$('#lfAskOld').onclick = () => { if (!form || !form.ask) return; form.ask = false; form.sure = fishOf(form); hush(form); formUI(); saveForm(false); };
 $('#lfPhoto').addEventListener('change', async e => {
   const file = e.target.files && e.target.files[0]; if (!file || !form) return;
   if (file.size > 40e6) { toast('That photo is too big.'); return; }
-  const job = form.photoJob = shrinkPhoto(file);   // (a new catch started from the Edit form takes the photo along, ready or not)
-  try { const b = await job; if (!form || form.photoJob !== job) return; form.newPhoto = b; $('#lfThumb').src = URL.createObjectURL(b); $('#lfThumb').hidden = false; }
-  catch (err) { toast('Couldn’t read that photo.'); }
+  const job = form.photoJob = shrinkPhoto(file); form.photoBusy = job.catch(() => null);   // (Save waits for it, and a new catch started from the Edit form takes it along, ready or not)
+  try { const b = await job; if (!form || form.photoJob !== job) return; form.photoBusy = null; form.newPhoto = b; $('#lfThumb').src = URL.createObjectURL(b); $('#lfThumb').hidden = false; }
+  catch (err) { if (form && form.photoJob === job) { form.photoBusy = null; stopSave(); } toast('Couldn’t read that photo.'); }   // (a Save that was waiting stops: a catch is never saved without its photo and no word)
 });
 // re-encode through a canvas: smaller files, and the camera's GPS position (EXIF) is dropped
 async function shrinkPhoto(file) {
@@ -6999,7 +7001,7 @@ async function saveForm(quick) {
   $('#lfSave').disabled = true; const turn = f.saving = {}, asked = !!f.finding;
   try {
     // GPS still looking, or the place or time just changed: wait for it, so a catch is never saved with another place's water. Closing the form meanwhile saves nothing.
-    while (f.finding || f.job) { $('#lfSave').textContent = f.finding ? 'Finding your position…' : 'Reading the conditions…'; await (f.finding || f.job); await null; if (form !== f || f.saving !== turn) return; }
+    while (f.finding || f.job || f.photoBusy) { $('#lfSave').textContent = f.finding ? 'Finding your position…' : f.job ? 'Reading the conditions…' : 'Getting the photo ready…'; await (f.finding || f.job || f.photoBusy); await null; if (form !== f || f.saving !== turn) return; }
     if (asked && f.gpsMiss && (f.entry || f.ll)) { stopSave(); toast('GPS isn’t available, so the place hasn’t changed. Save again to keep it.', 5000); return; }   // they asked for a new place: the old one is never saved without a word
     const when = formWhen(f); if (!Number.isFinite(when)) { stopSave(); toast('Enter the date and time first.'); return; }   // (cleared while it waited)
     if (!f.cond) f.cond = await condFor(f.entry, f.ll, when); if (form !== f || f.saving !== turn) return;
@@ -7012,8 +7014,8 @@ async function saveForm(quick) {
       bait: $('#lfBait').value.trim().slice(0, 60), method: $('#lfMethod').value.trim().slice(0, 60), notes: $('#lfNotes').value.trim().slice(0, 2000), photo: f.photo, cond: f.cond };
     if (f.obs) e.obs = true; if (seen) e.seen = seen;
     f.writing = true;   // from here it's being saved: nothing starts it a second time
-    if (f.newPhoto) { const pid = 'p' + Date.now().toString(36); await DB.putPhoto(pid, f.newPhoto); if (f.photo) DB.delPhoto(f.photo).catch(() => {}); e.photo = pid; }
-    await DB.put(e);
+    if (f.newPhoto) { const pid = 'p' + Date.now().toString(36); await DB.putPhoto(pid, f.newPhoto); e.photo = pid; }
+    await DB.put(e); if (f.photo && e.photo !== f.photo) DB.delPhoto(f.photo).catch(() => {});   // (the old photo goes only once the catch is saved with the new one)
     remember('logBaits', e.bait); remember('logMethods', e.method);
     if (!f.obs) { if (!SPECIES.includes(e.species)) remember('logSpecies', e.species); store.set('logLast', { species: e.species, kept: e.kept, bait: e.bait, method: e.method, unit: f.unit }); }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
