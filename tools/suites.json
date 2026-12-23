@@ -102,7 +102,8 @@
     "test_spot_names.py",
     "test_copy_position.py",
     "test_track_lines.py",
-    "test_map_labels.py"
+    "test_map_labels.py",
+    "test_woodcut.py"
    ],
   "server": [
    "test_crew_server.mjs"

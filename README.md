@@ -160,6 +160,7 @@ web/                  the app (static files; works on any HTTPS host)
   home.js, home.css    Home, the first screen (v0.29): its own piece; app.js hands it what it uses and hears back through homeHook
   boot.js              the color style before the first paint (v0.34.0): reads what app.js stored, sets data-sd on <html>
   pages.js             the section pages and the bottom bar (v0.31.0): its own piece, started by home.js, switches in CFG.pages
+  woodcut.css          the woodcut look on the map: ink edges, corners, ochre bars; changes no size or place (tools/test_woodcut.py)
   fish.js, fish.css, fish/   the fish drawings (v0.35.0): every fish name the app shows -> its drawing (96 and 360 px WebP), or the plain fish
   fonts/              Oswald and Barlow (SIL Open Font License), so the name and Home look the same with no signal
   native.js           iPhone app only (does nothing on the website): live data, offline tiles, share sheet, in-app browser, app files
@@ -561,7 +562,7 @@ It is decided per build from what downloaded: the first build that gets the shar
 **What people see:** the first heads-up line ("No sharp satellite map since ...: ... This chart is NASA's smoother gap-free blend
 tuned to the buoys, so temperature breaks aren't drawn ..."); the headline ("(NASA's blend: no sharp map today)") and its lede;
 "Temps Dec 14 · blend" on the stamp and Home's chip (in its warning look only when it's from before yesterday); the legend, the Temps line, Today's facts, "Latest
-satellite", the tap readout ("NASA's blend tuned to the buoys ..."), fish tips that point at the pink break lines ("No pink lines
+satellite", the tap readout ("NASA's blend tuned to the buoys ..."), fish tips that point at the break lines ("No break lines
 today ..."), the trip plan (no spot scored on a break; the next-day line doesn't repeat the "beat NOAA's forecast" test result,
 which was measured on sharp charts). A catch logged during a blend build saves `cond.sst.src: "blend"` and shows it.
 
