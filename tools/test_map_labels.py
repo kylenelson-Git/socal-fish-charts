@@ -101,7 +101,7 @@ async def main():
             await close(ctx, "ports", errs)
 
         async def first():   # what is never hidden, and who goes first
-            if True:
+            for k in ("320", "390", "side"):
                 ctx, pg, errs = await page(SIZES[k]); miss = []
                 for z in range(8, 12):
                     for at in ((32.55, -117.45), (32.50, -117.30), (32.45, -117.7)):
