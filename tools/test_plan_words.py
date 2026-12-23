@@ -134,7 +134,7 @@ async def main():
         calm, big = {'lo': 6, 'hi': 10, 'seas': 2, 'per': 12}, {'lo': 6, 'hi': 10, 'seas': 4, 'per': 12}
         async def pinned(wx, small):
             await pg.evaluate("o => sfcT.plan.fix(o)", {**PIN, 'wx': wx})
-            return await plan(pg, 'Point Loma', rng='25', fc={'kn': 10, 'wave': 0.6, 'gust': 14}, small=small)
+            return await plan(pg, 'Point Loma', fish='Halibut', rng='25', fc={'kn': 10, 'wave': 0.6, 'gust': 14}, small=small)
         names = lambda R: [x.get('n') for x in ((R or {}).get('P') or {}).get('spots') or []]
         R0 = await pinned({'*': calm}, False); order = names(R0)
         first, second = (order + [None, None])[:2]

@@ -400,12 +400,17 @@ window.sfcHomeStart = A => {
     if (day == null) return null;
     return `${day === today ? 'This' : fmtWkd.format(new Date(day + 'T20:00:00Z'))} AM: ${dir != null ? fromDir(dir) + ' ' : ''}${Math.round(kn)} kn${ft != null ? `, ${Math.round(ft)} ft` : ''}`;
   }
-  // a plan made for this harbor, for today or later
-  const planMade = () => { const P = A.lastPlan, p = port(); return !!(P && P.pick && p && P.port && P.port.n === p.n && laDay(P.day) >= laDay(new Date())); };
+  // A trip can leave from a different harbor. Keep Home observations tied to Home.
+  const planMade = () => { const P = A.lastPlan; return !!(P && P.pick && P.port && laDay(P.day) >= laDay(new Date())); };
   function planLine() {
     const parts = [], P = A.lastPlan;
     try {
-      if (planMade()) parts.push(`${P.best ? 'Best bet' : 'Plan'} ${fmtWkd.format(P.day)}: ${P.pick}`);
+      if (planMade()) {   // the tile repeats the plan's own warning or restriction: it's the plan as seen without opening it
+        const flags = [P.flagName, P.season ? P.season.short : P.gea ? 'No groundfish aboard at one stop' : ''].filter(Boolean);
+        parts.push(...flags, `${P.best && !P.cautionFirst ? 'Best bet' : 'Plan'} ${fmtWkd.format(P.day)}: ${P.pick}`);
+        if (flags.length) return P.port.n !== port()?.n ? [...parts, `From ${P.port.n}`] : parts;
+      }
+      if (parts.length && P.port.n !== port()?.n) return [...parts, `From ${P.port.n}`];
       const t = portSet() && nextTide(); if (t) parts.push(t);
       const m = portSet() && nextMorning(); if (m) parts.push(m);
     } catch (e) { console.error(e); }
