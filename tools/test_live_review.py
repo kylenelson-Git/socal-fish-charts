@@ -203,7 +203,7 @@ async def main():
         # ---- 2 (the card itself): Mission Bay's barge tapped on the map
         ctx, pg, errs = await page()
         bg = next(x for x in json.loads(bait_body())['barges'] if x['id'] == 'mb')
-        await pg.evaluate(f"sfcT.map.setView([{bg['lat']}, {bg['lon']}], 11, {{ animate: false }}); 0"); await pg.wait_for_timeout(600)
+        await pg.evaluate(f"sfcT.map.setView([{bg['lat']}, {bg['lon']}], 14, {{ animate: false }}); 0"); await pg.wait_for_timeout(600)
         await pg.locator(f'.baiticon[title="{bg["name"]}"]').tap(); await pg.wait_for_timeout(400)
         when = await pg.evaluate("(document.querySelector('#baitCard .bcwhen') || {}).innerText || ''")
         check("2_bait_card_for_yesterdays_report_says_yesterday", when.startswith('As of yesterday 7:30 PM') and '17 hours old' in when, when)

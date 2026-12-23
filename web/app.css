@@ -699,20 +699,30 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 .bait { margin: 4px 0; } .bait.here { margin: 2px 0 8px; } .bait .baitlist { font-size: 18px; font-weight: 800; }
 .baiticon .bm { width: 34px; height: 34px; box-sizing: border-box; border-radius: 17px; background: #fff; color: #0b2239; border: 2px solid #0b2239; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
 .baiticon .bm .ic { width: 26px; height: 26px; display: block; }
+.baiticon .bm { position: relative; } .baiticon .bm::before { content: ''; position: absolute; inset: -8px; } .baiticon.far .bm::before { inset: -18px; }
+.baiticon.far .bm { width: 12px; height: 12px; margin: 11px; border-radius: 6px; background: #0b2239; border: 2px solid #fff; }
 .baitsvg { display: inline-block; width: 1.35em; height: 1.35em; vertical-align: -.3em; }
 .baitsvg .ic { width: 100%; height: 100%; display: block; }
 /* the printmaker look (Kyle, Dec 14): a disc in the look's paper, a ring and the boat in its ink, a paper halo so it reads over any layer */
-html[data-sd] .baiticon .bm { background: var(--sd-page); color: var(--sd-ink); border: 2px solid var(--sd-ink); box-shadow: 0 0 0 1.5px var(--sd-page), 0 1px 3px rgba(0, 0, 0, .3); }
-html[data-sd="sun"] .baiticon .bm { border-width: 3px; }   /* heavier for glare */
+html[data-sd] .baiticon.far .bm { background: var(--sd-ink); border: 2px solid var(--sd-page); }
+html[data-sd] .baiticon:not(.far) .bm { background: var(--sd-page); color: var(--sd-ink); border: 2px solid var(--sd-ink); box-shadow: 0 0 0 1.5px var(--sd-page), 0 1px 3px rgba(0, 0, 0, .3); }
+html[data-sd="sun"] .baiticon:not(.far) .bm { border-width: 3px; }   /* heavier for glare */
 html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-ink); border: 1.5px solid var(--sd-ink); }
+/* the map's own words are measured and placed by the app, so the browser never resizes them by itself */
+.landicon, .buoyd, .plc, .sname, .bname, .baiticon { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 /* the landings' fish counts: a sportboat on a pin, with the day's headline catch */
-.landicon .lm { position: relative; display: flex; align-items: flex-start; gap: 3px; }
-.landicon .lmc { width: 34px; height: 34px; border-radius: 17px; background: #fff; border: 2px solid #0b5cad; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
-.landicon .lmc svg { width: 29px; height: 21px; display: block; }
-.landicon .lm::after { content: ''; position: absolute; left: 16px; top: 33px; width: 2px; height: 11px; background: #0b5cad; border-radius: 1px; }
-.landicon .lml { margin-top: 9px; background: rgba(11, 34, 57, .9); color: #fff; font: 700 11px/1 system-ui, sans-serif; padding: 3px 6px; border-radius: 8px; white-space: nowrap; }
-.landicon .lm.old .lmc { border-color: #7d93a8; } .landicon .lm.old::after { background: #7d93a8; }
-.lz .landicon .lml { display: none; }
+.landicon .lm { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.landicon .lmc { position: absolute; left: calc(var(--s) / -2); top: calc(var(--s) / -2); width: var(--s); height: var(--s); box-sizing: border-box; border-radius: 50%; background: #fff; border: 2px solid #0b5cad; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.landicon .lmc::before { content: ''; position: absolute; inset: calc((var(--s) - 48px) / 2); border-radius: 50%; }   /* a finger's room around a small boat */
+.landicon .lmc svg { width: 86%; height: 62%; display: block; }
+.landicon .lm em { position: absolute; left: calc(var(--s) / 2 - 9px); top: calc(var(--s) / -2 - 6px); min-width: 16px; height: 16px; box-sizing: border-box; padding: 0 4px; border-radius: 8px; background: #0b2239; color: #fff; font: normal 700 11px/16px system-ui, sans-serif; text-align: center; pointer-events: none; }
+.landicon .lm.old .lmc { border-color: #7d93a8; }
+.landicon .lmt { position: absolute; display: flex; flex-direction: column; align-items: flex-start; gap: 0; } .landicon .lmt.l { align-items: flex-end; } .landicon .lmt.m { align-items: center; }
+.landicon .lmt b { height: 17px; white-space: nowrap; font: 750 14px/17px system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: .01em; color: #14283c; text-shadow: 0 0 2px #fff, 0 0 3px #fff, 0 0 5px #fff, 0 0 6px rgba(255,255,255,.9); }
+.landicon .lml { display: flex; align-items: center; gap: 3px; height: 19px; box-sizing: border-box; background: rgba(11, 34, 57, .9); color: #fff; font: 700 11px/1 system-ui, sans-serif; padding: 0 6px; border-radius: 8px; white-space: nowrap; }
+.buoyd .buoytag { position: absolute; box-sizing: border-box; text-align: center; padding-left: 0; padding-right: 0; } .buoyd .buoydot { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 3px; background: #0b2239; border: 1.5px solid #fff; } .buoyd .buoydot::before { content: ''; position: absolute; inset: -18.5px; } .buoyd .buoytag::before { content: ''; position: absolute; inset: -12px -3px; }
+.landicon:focus, .buoyd:focus { outline: none; } .landicon:focus-visible .lmc, .buoyd:focus-visible .buoytag, .buoyd:focus-visible .buoydot { outline: 3px solid #ffb020; outline-offset: 2px; box-shadow: 0 0 0 7px #0b2239; }
+.sname { pointer-events: none; } .sname .lbl { position: absolute; height: 20px; box-sizing: border-box; padding: 0 6px; font: 400 12px/20px system-ui, -apple-system, "Segoe UI", sans-serif; white-space: nowrap; } .bname .borderlbl { height: 20px; box-sizing: border-box; }
 .landsvg { display: inline-block; width: 1.45em; height: 1.05em; vertical-align: -.15em; }
 .landsvg svg { width: 100%; height: 100%; display: block; }
 /* the bait card: a tap on a bait boat. The report in big type for a rocking boat; an old report in the warning color */
@@ -734,9 +744,10 @@ html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-i
 .night #baitCard .bcwhen.old { color: #ff9aab; } .night #baitCard .btn.go { background: #7d0f5c; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) #baitCard .bcwhen.old { color: #ff9aab; } :where(html:not(.day):not(.sun)) #baitCard .btn.go { background: #7d0f5c; } }
 #landCard { max-height: calc(100vh - 110px - var(--safe-b)); overflow: auto; }
-#landCard > p, #landCard > label, #landCard > .chips, #landCard > ul, #landCard > h3 { margin-left: 14px; margin-right: 14px; }
+#landCard > p, #landCard > .ldsum, #landCard > label, #landCard > .chips, #landCard > ul, #landCard > h3 { margin-left: 14px; margin-right: 14px; }
 #landCard .chips { margin-top: 6px; margin-bottom: 4px; }
 #landCard .lf { display: block; margin-top: 12px; font-size: 13px; font-weight: 600; color: var(--sub); } #landCard .lf select { display: block; margin-top: 5px; font-size: 16px; padding: 8px; border-radius: 10px; }
+.ldbait { display: flex; align-items: center; gap: 8px; width: calc(100% - 28px); margin: 10px 14px 0; min-height: 44px; padding: 4px 12px; box-sizing: border-box; border: 1.5px solid var(--line); border-radius: 10px; background: none; color: inherit; font: 600 15px/1.25 system-ui, sans-serif; text-align: left; } .ldbait .ic { width: 26px; height: 26px; flex: none; } .ldbait span { flex: 1; } .ldbait > i:last-child { font-style: normal; }
 .ldsum { font-size: 15px; line-height: 1.45; }
 .ldland { font-size: 15px; margin-top: 14px; margin-bottom: 2px; } .ldland a { font-size: 13px; font-weight: 600; margin-left: 4px; }
 .ldboats { list-style: none; padding: 0; } .ldboats li { padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.45; }
