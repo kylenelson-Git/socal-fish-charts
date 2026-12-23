@@ -131,14 +131,36 @@ class Drip(io.BytesIO):
 class Slow(Nasa):
     def __call__(s, req, timeout): return Drip() if "opendap" in req.full_url else Nasa.__call__(s, req, timeout)
 import time; t0 = time.monotonic(); keep_min, N.MIN_S = N.MIN_S, 1
-try: N.stand_in("t.csv", None, False, None, now=fetch.NOW, env={"EARTHDATA_USERNAME": USER, "EARTHDATA_PASSWORD": PW}, http=Slow(), budget=6); e = None
+try: N.stand_in("t.csv", None, False, None, {}, now=fetch.NOW, env={"EARTHDATA_USERNAME": USER, "EARTHDATA_PASSWORD": PW}, http=Slow(), budget=6); e = None
 except N.NasaError as x: e = str(x)
 took = time.monotonic() - t0; N.MIN_S = keep_min; check("11e a server that trickles is cut off at the time limit", e and took < 9, (e, took))
 check("11f nothing half-downloaded is left behind", not os.path.exists("in/.m_l3s.nasa.part"))
+# the second review's cases
+run(Nasa(days=range(2, 9)), copy=3); n = Nasa(); code, rep, st, out = run(n, noaa=3, keep=True); check("12a NOAA back but stalled: NASA's copy is kept up to date, not stuck", rep["m_l3s"].get("via") == "NASA" and rep["m_l3s"]["last"] == day(1), rep["m_l3s"])
+now0 = fetch.NOW; fetch.NOW = now0 + dt.timedelta(days=4); st5 = json.load(open("in/status.json")); st5["m_l3s"]["good"] = fetch.iso(); json.dump(st5, open("in/status.json", "w"))
+code, rep, st, out = run(Nasa(bad={"cmr.earthdata.nasa.gov": 500}), keep=True, blend="1"); check("12b NASA's copy past 84 hours is dropped, however lately it was checked: the backup chart", rep.get("blend_only") is True, rep.get("m_l3s")); fetch.NOW = now0
+class Html(Nasa):
+    def __call__(s, req, timeout):
+        r = Nasa.__call__(s, req, timeout); return io.BytesIO(b"<html>busy</html>") if day(1)[:10].replace("-", "") in req.full_url and "opendap" in req.full_url else r
+run(Html(), copy=3); n = Nasa(); code, rep, st, out = run(n, keep=True); check("12c a damaged download is asked for again", rep["m_l3s"]["last"] == day(1) and not st.get("nasa_refused"), (rep["m_l3s"], st))
+bad1 = lambda d: {"hot": True} if d == day(1) else {}
+run(Nasa(kw=bad1), copy=2); n = Nasa(kw=bad1); code, rep, st, out = run(n, keep=True); check("12d a refused newest day beside our NOAA copy: no login next build", n.hosts() == ["cmr"] and rep["m_l3s"].get("stale"), n.hosts())
+run(Nasa(), copy=3); run(Nasa(kw=bad1, upd="b"), keep=True); n = Nasa(kw=bad1, upd="b"); code, rep, st, out = run(n, keep=True); check("12e a day posted again, badly: the good one stays, later builds don't pile on", rep["m_l3s"]["last"] == day(1) and n.hosts() == ["cmr"], (n.hosts(), rep["m_l3s"]))
+bad12 = lambda d: {"hot": True} if d in (day(1), day(2)) else {}
+code, rep, st, out = run(Nasa(kw=bad12), copy=3, age_h=73); check("12f two bad newest days: the good days before them are used", rep["m_l3s"].get("via") == "NASA" and rep["m_l3s"]["last"] == day(3), rep["m_l3s"])
+class Leaky(Nasa):
+    def __call__(s, req, timeout):
+        if "opendap" in req.full_url: raise OSError("bad line https://x.cloudfront.net/f?Signature=SIGSECRET")
+        return Nasa.__call__(s, req, timeout)
+code, rep, st, out = run(Leaky(), copy=3); check("12g a link in an odd error isn't printed or kept", "SIGSECRET" not in out + json.dumps(rep) + json.dumps(st), out[-300:])
 n = Nasa(); code, rep, st, out = run(n, copy=3, switch="0"); check("8a switch off: NASA is never asked, the copy stands as now", not n.log and rep["m_l3s"].get("stale") and "NASA" not in out and "via" not in json.dumps(rep) + json.dumps(st), out[-300:])
 check("8b fetch.py's children never see the login", "EARTHDATA_PASSWORD" not in os.environ)
 n = Nasa(); fetch.T_START -= 0; lim = fetch.nasa_budget(elapsed=880); check("9 no time left in the build: NASA isn't started", lim < N.MIN_S and fetch.nasa_budget(elapsed=100) == N.BUDGET_S, lim)
 pace.default_http = lambda: Nasa(); os.environ.update(EARTHDATA_USERNAME=USER, EARTHDATA_PASSWORD=PW)
 with contextlib.redirect_stdout(io.StringIO()): s = N.probe("p", "src/noaa1.csv"); t = open("src/noaa1.csv").read(); open("off.csv", "w").write(re.sub(r"(\d\d)\.(\d\d),5\n", lambda m: f"{float(m[1] + '.' + m[2]) + .2:.2f},5\n", t)); s2 = N.compare("p/m_l3s_nasa.csv", "off.csv"); s3 = N.compare("p/m_l3s_nasa.csv", "src/noaa3.csv")
 check("10a the GitHub check passes on matching maps", s["pass"] and len(s["days"]) == 6, s); check("10b and fails when NOAA's reads 0.2 C warmer", not s2["pass"], s2); check("10c compares only shared days", len(s3["days"]) == 4, s3)
+nd = re.sub(r"(" + day(2) + r",[^\n]*),5\n", r"\1,2\n", open("src/noaa1.csv").read()); open("cloud.csv", "w").write(nd); s4 = N.compare("p/m_l3s_nasa.csv", "cloud.csv"); check("10d a day one map calls clear and the other doesn't fails it", not s4["pass"], s4["days"])
+os.makedirs("own", exist_ok=True); shutil.copy("src/noaa1.csv", "own/m_l3s.csv"); json.dump({"m_l3s": {"via": "NASA"}}, open("own/status.json", "w"))
+with contextlib.redirect_stdout(io.StringIO()): s5 = N.probe("p", "own/m_l3s.csv")
+check("10e NASA's copy isn't compared with itself", not s5["pass"] and "note" in s5, s5)
 print("ALL PASS" if not fails else f"{len(fails)} FAILED: {fails}"); sys.exit(1 if fails else 0)

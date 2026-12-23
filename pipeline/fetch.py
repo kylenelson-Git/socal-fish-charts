@@ -193,7 +193,7 @@ def settle(name, report, status):
     if r.get("held"): return True   # SFC_POLITE_HOLDS=1: not downloaded this build; the copy and its status stand as they are
     if r.get("ok") and not r.get("via"):
         st.update(good=iso(), fails=0, unknownSince=None, box=box); st.pop("error", None)
-        for k in ("via", "nasa"): st.pop(k, None)
+        for k in ("via", "nasa", "nasa_refused"): st.pop(k, None)
         if os.path.exists(last): os.remove(last)
         return True
     st["fails"] = st.get("fails", 0) + 1; st["tried"] = iso()
@@ -208,6 +208,7 @@ def settle(name, report, status):
     if os.path.exists(last) and st.get("box") != box: os.remove(last); print(f"{name}: the last good copy is for another chart box, so it can't stand in")
     if os.path.exists(last) and age is not None and age <= MAX_AGE_H.get(name, 72):
         ok, info = check(name, last)
+        if ok and nasa_copy_old(st, info): ok = False; os.remove(last); print(f"{name}: NASA's copy is too old to stand in (newest day {info['last'][:10]})")
         if ok:
             os.replace(last, f"in/{name}.csv")
             report[name] = {"ok": True, "stale": True, "from": st["good"], "url": "last good copy", "unknown": bool(r.get("unknown")), **via, **info}
@@ -301,31 +302,42 @@ def nasa_budget(elapsed=None):
     import l3s_nasa
     return min(l3s_nasa.BUDGET_S, ndbc_limit(elapsed))
 
+def nasa_copy_old(st, info):
+    """NASA's copy in hand whose newest day is past l3s_nasa.MAX_DAY_H: asking the catalog renews `good`, so the 72 hours alone wouldn't end it."""
+    if not st.get("via"): return False
+    import l3s_nasa
+    return l3s_nasa.too_old(info["last"], NOW)
+
 def sharp_from_nasa(status, report, env):
-    """After NOAA's sharp map: when it failed, NASA's copy of the same map if it is newer than ours or ours is too old to use; when
-    NOAA answered with an older newest day than the NASA copy in hand, that copy stays. Any failure leaves things as they were."""
-    name, st, last = "m_l3s", status.get("m_l3s") or {}, "in/m_l3s.last"
+    """After NOAA's sharp map: when it failed, NASA's copy of the same map if it is newer than ours or ours is too old to use. When NOAA
+    answered with an older newest day than the NASA copy in hand, NASA's stays (and is kept up to date) until NOAA catches up. Any
+    failure leaves things as they were."""
+    name, st, last, part = "m_l3s", status.setdefault("m_l3s", {}), "in/m_l3s.last", "in/.m_l3s.nasa.part"
     r, age, ok, info = report.get(name, {}), hours_since(st.get("good")), False, {}; back = bool(r.get("ok"))
-    if os.path.exists(last) and st.get("box") == [LON0, LAT0, LON1, LAT1] and age is not None and age <= MAX_AGE_H.get(name, 72): ok, info = check(name, last)
     try:
         import l3s_nasa
-        if r.get("ok"):
-            if not (ok and st.get("via") and info["last"] > r["last"]): return
-            what = "same"; print(f"     {name}: NOAA is back, but its newest day ({r['last'][:10]}) is older than NASA's copy; that stays")
-        else:
-            what, state = l3s_nasa.stand_in("in/.m_l3s.nasa.part", info.get("last") if ok else None, ok, st.get("nasa") if st.get("via") else None, now=NOW, env=env, budget=nasa_budget())
-            if what == "no": print(f"     {name}: NASA's copy is no newer than ours"); return
-            if what == "new":
-                good, info = check(name, "in/.m_l3s.nasa.part")
-                if not good: raise RuntimeError(f"check: {info}")
-                os.replace("in/.m_l3s.nasa.part", f"in/{name}.csv"); st = status.setdefault(name, {}); st["nasa"] = state
-        if what == "same": shutil.copy(last, f"in/{name}.csv")
+        if os.path.exists(last) and st.get("box") == [LON0, LAT0, LON1, LAT1] and age is not None and age <= MAX_AGE_H.get(name, 72):
+            ok, info = check(name, last); ok = ok and not nasa_copy_old(st, info)
+        if back and not (ok and st.get("via") and info["last"] > r["last"]): return
+        refused = st.setdefault("nasa_refused", {})
+        try: what, have = l3s_nasa.stand_in(part, info.get("last") if ok else None, ok, st.get("nasa") if st.get("via") else None, refused, now=NOW, env=env, budget=nasa_budget())
+        except l3s_nasa.NasaError as e:
+            if not back: raise
+            what, have = "same", None; print(f"     {name}: NASA wasn't any help ({e})")
+        if back: print(f"     {name}: NOAA is back, but its newest day ({r['last'][:10]}) is older than NASA's copy")
+        if what == "no": print(f"     {name}: NASA's copy is no newer than ours"); return
+        if what == "new":
+            good, info = check(name, part)
+            if not good: raise RuntimeError(f"check: {info}")
+            os.replace(part, f"in/{name}.csv")
+        else: shutil.copy(last, f"in/{name}.csv")
+        if have: st["nasa"] = have
         report[name] = {"ok": True, "via": "NASA", "url": "NASA PO.DAAC L3S_LEO_DY-STAR-v2.81", "unknown": bool(r.get("unknown")), "errors": r.get("errors") or [], **({"noaa_ok": True} if back else {}), **info}
-        print(f"OK   {name} (NASA's copy{', nothing newer listed' if what == 'same' else ''}): {info}")
+        print(f"OK   {name} (NASA's copy{', nothing newer to take' if what == 'same' else ''}): {info}")
     except Exception as e:  # noqa: BLE001
         report["l3s_nasa_error"] = str(e)[-300:]; print(f"FAIL {name} (NASA's copy): {str(e)[-300:]}")
     finally:
-        if os.path.exists("in/.m_l3s.nasa.part"): os.remove("in/.m_l3s.nasa.part")
+        if os.path.exists(part): os.remove(part)
 
 # ---------- optional, off by default: SFC_POLITE_HOLDS=1 (polite.py) ----------
 def newest_times():

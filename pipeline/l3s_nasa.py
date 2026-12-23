@@ -38,12 +38,14 @@ I0, I1 = round((89.99 - N_) / STEP), round((89.99 - S_) / STEP)
 J0, J1 = round((W_ + 179.99) / STEP), round((E_ + 179.99) / STEP)
 
 class NasaError(Exception): pass
+class Damaged(NasaError): pass    # the file didn't arrive whole: asked for again next build
+class TimesUp(NasaError): pass
 on = lambda env=None: (os.environ if env is None else env).get(SWITCH, "0") == "1"
 
 @contextlib.contextmanager
 def wall(seconds):
     """A hard end: a server that sends a byte a second never trips a socket timeout, and fetch.py is killed at its own limit."""
-    def ring(*_): raise NasaError("timed out (NASA's time in this build is used up)")
+    def ring(*_): raise TimesUp("timed out (NASA's time in this build is used up)")
     old = signal.signal(signal.SIGALRM, ring); signal.setitimer(signal.ITIMER_REAL, max(1, seconds))
     try: yield
     finally: signal.setitimer(signal.ITIMER_REAL, 0); signal.signal(signal.SIGALRM, old)
@@ -84,8 +86,9 @@ def read_day(path, day):
             s, q = f["sea_surface_temperature"], f["quality_level"]
             unit, scale, off, fill = str(_one(s, "units", "")).lower(), _one(s, "scale_factor"), _one(s, "add_offset"), _one(s, "_FillValue")
             tunit, raw, ql = str(_one(f["time"], "units", "")), np.asarray(s[...]), np.asarray(q[...]).astype(int)
+    except TimesUp: raise
     except Exception as e:  # noqa: BLE001 - h5py raises OSError, KeyError, ValueError on a damaged or different file
-        raise NasaError(f"unreadable file ({type(e).__name__})") from None
+        raise Damaged(f"unreadable file ({type(e).__name__})") from None
     if unit != "kelvin" or None in (scale, off, fill): raise NasaError(f"temperature isn't packed kelvin (units {unit!r})")
     if not np.issubdtype(raw.dtype, np.integer): raise NasaError("temperature isn't packed kelvin (already unpacked)")
     ny, nx = I1 - I0 + 1, J1 - J0 + 1
@@ -107,10 +110,15 @@ def ensure_h5py(clock):
     except ImportError:
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--no-deps", H5PY], check=True, timeout=clock.left(60), capture_output=True)
 
-def days_csv(days, dest, token, http, clock):
-    """Downloads the days into `dest` (a CSV). -> (the days that arrived, the days refused for what
-    was in them). A refused login, no time left, a file that isn't our box, or two refusals before any good day end it."""
-    got, lines, refused = [], [], []
+def why(e, *secrets):
+    """An error in words fit for a public log: our own messages, else only its kind (another's text could hold a signed link)."""
+    if isinstance(e, (NasaError, pace.PaceError)): return pace.scrub(str(e), secrets)[:300]
+    return type(e).__name__ + (f" {e.code}" if isinstance(getattr(e, "code", None), int) else "") + (" (timed out)" if isinstance(e, TimeoutError) else "")
+
+def days_csv(days, dest, token, http, clock, refused):
+    """Downloads the days into `dest` (a CSV). -> the days that arrived. A day refused for what is in it goes into `refused`
+    ({day: updated}) and is left out. A refused login, no time left, a file that isn't our box or a second damaged one end it."""
+    got, lines, damaged = [], [], 0
     with tempfile.TemporaryDirectory() as tmp:
         for d in reversed(days):   # newest first: a slow server costs the oldest day
             p = os.path.join(tmp, "d.nc4")
@@ -118,39 +126,45 @@ def days_csv(days, dest, token, http, clock):
                 pace.download(box_url(d["url"]), p, token, http, clock, MAX_BYTES)
                 lines.append(read_day(p, d["day"])); got.append(d)
             except Exception as e:  # noqa: BLE001
-                say = pace.scrub(str(e), (token,)); print(f"     m_l3s (NASA) {d['day'][:10]}: {say[:160]}")
+                say = why(e, token); print(f"     m_l3s (NASA) {d['day'][:10]}: {say[:160]}")
                 if any(x in say for x in ("login refused", "timed out", "file over")): break
-                if isinstance(e, NasaError): refused.append(d)
-                if len(refused) >= 2 and not got: break
+                if isinstance(e, Damaged): damaged += 1
+                elif isinstance(e, NasaError): refused[d["day"]] = d["updated"]
+                if damaged >= 2: break
     with open(dest, "w") as f: f.write(HEADER + "".join("".join(x) for x in reversed(lines)))
-    return got[::-1], refused
+    return got[::-1]
 
-def stand_in(dest, ours_last, ours_usable, seen, now=None, env=None, http=None, budget=BUDGET_S):
-    """-> ("new", state) when `dest` holds NASA's days, ("same", None) when the copy in hand is NASA's and NASA lists nothing else,
-    ("no", None) when the copy in hand is at least as new. Raises on failure. `seen`: {day: updated} of the NASA days in hand, or None.
-    state: the same for what was downloaded."""
+def too_old(day, now): return (now - dt.datetime.fromisoformat(day.replace("Z", "+00:00"))).total_seconds() / 3600 > MAX_DAY_H
+
+def stand_in(dest, ours_last, ours_usable, have, refused, now=None, env=None, http=None, budget=BUDGET_S):
+    """-> ("new", have) when `dest` holds NASA's days, ("same", have or None) when the copy in hand is NASA's and nothing better came,
+    ("no", None) when the copy in hand is NOAA's and at least as new. Raises on failure. `have`: {day: updated} of the NASA days in
+    hand, or None. `refused`: the same for days refused for their content, kept up to date here whatever the outcome: such a day is
+    asked for again only when NASA posts it again."""
     env = os.environ if env is None else env; now = now or dt.datetime.now(dt.timezone.utc)
     user, pw = env.get("EARTHDATA_USERNAME", ""), env.get("EARTHDATA_PASSWORD", "")
     try:
-      with wall(min(budget, BUDGET_S)):
-        if budget < MIN_S: raise NasaError("no time left this build")
-        if not (user and pw): raise NasaError("no Earthdata login set")
-        http, clock = http or pace.default_http(), pace.Clock(min(budget, BUDGET_S))
-        days = catalog(now, http, clock)
-        if len(days) < MIN_DAYS: raise NasaError(f"NASA lists only {len(days)} days")
-        if (now - dt.datetime.fromisoformat(days[-1]["day"].replace("Z", "+00:00"))).total_seconds() / 3600 > MAX_DAY_H:
-            raise NasaError(f"NASA's newest day ({days[-1]['day'][:10]}) is over {MAX_DAY_H} hours old too")
-        if ours_usable:
-            if seen and seen == {d["day"]: d["updated"] for d in days}: return "same", None
-            if not seen and ours_last and days[-1]["day"] <= ours_last: return "no", None
-        ensure_h5py(clock)
-        got, refused = days_csv(days, dest, pace.get_token(user, pw, http, clock), http, clock)
-        if len(got) < MIN_DAYS: raise NasaError(f"only {len(got)} days arrived")
-        if ours_usable and ours_last and (got[-1]["day"] < ours_last or got[-1]["day"] == ours_last and (not seen or len(got) + len(refused) < len(seen))):
-            return ("same" if seen else "no"), None   # nothing newer arrived, or fewer days than we hold: ours stays, and lost days are asked again next build
-        return "new", {d["day"]: d["updated"] for d in got + refused}   # (a refused day is asked again only when NASA posts it again)
+        with wall(min(budget, BUDGET_S)):
+            if budget < MIN_S: raise NasaError("no time left this build")
+            if not (user and pw): raise NasaError("no Earthdata login set")
+            http, clock = http or pace.default_http(), pace.Clock(min(budget, BUDGET_S))
+            listed = catalog(now, http, clock); days = [d for d in listed if refused.get(d["day"]) != d["updated"]]
+            for k in set(refused) - {d["day"] for d in listed}: del refused[k]
+            if len(days) < MIN_DAYS: raise NasaError(f"NASA lists only {len(days)} days we can use")
+            if too_old(days[-1]["day"], now): raise NasaError(f"NASA's newest day ({days[-1]['day'][:10]}) is over {MAX_DAY_H} hours old too")
+            if ours_usable:
+                if have and all(have.get(d["day"]) == d["updated"] for d in days): return "same", None
+                if not have and ours_last and days[-1]["day"] <= ours_last: return "no", None
+            ensure_h5py(clock)
+            got = days_csv(days, dest, pace.get_token(user, pw, http, clock), http, clock, refused)
+            if len(got) < MIN_DAYS: raise NasaError(f"only {len(got)} days arrived")
+            if too_old(got[-1]["day"], now): raise NasaError(f"the newest day that arrived ({got[-1]['day'][:10]}) is over {MAX_DAY_H} hours old")
+            if ours_usable and ours_last and (got[-1]["day"] < ours_last or got[-1]["day"] == ours_last and (not have or len(got) < len(have))):
+                # nothing newer arrived, or fewer days than we hold: ours stays, and what was looked at isn't fetched again
+                return ("same", {**have, **{d["day"]: d["updated"] for d in got}}) if have else ("no", None)
+            return "new", {d["day"]: d["updated"] for d in got}
     except Exception as e:  # noqa: BLE001
-        raise NasaError(pace.scrub(str(e), (user, pw))[:300]) from None
+        raise NasaError(why(e, user, pw)) from None
 
 def compare(nasa_csv, noaa_csv):
     """The proof the requirement asks for: the two copies of the same days, cell by cell."""
@@ -164,17 +178,20 @@ def compare(nasa_csv, noaa_csv):
         out["days"][t[:10]] = {"cells": int((a.time == t).sum()), "same_place": len(m), "top_nasa": int(qa.sum()), "top_noaa": int(qb.sum()), "top_both": len(both),
                                "nasa_top_C": [round(float(x), 2) for x in m[qa].sea_surface_temperature_x.quantile([0, .01, .5, .99, 1])] if qa.any() else None,
                                "within_0.05C": round(float((diff <= 0.05).mean()), 4) if len(both) else None, "worst_C": round(float(diff.max()), 3) if len(both) else None}
-    ok = [d for d in out["days"].values() if d["top_both"] >= 500]
-    out["pass"] = bool(ok) and all(d["within_0.05C"] >= 0.99 and d["same_place"] == d["cells"] and d["top_both"] >= 0.99 * max(d["top_nasa"], d["top_noaa"]) for d in ok)
+    ok = [d for d in out["days"].values() if max(d["top_nasa"], d["top_noaa"]) >= 500]   # (a day all cloud in both says nothing)
+    out["pass"] = len(ok) >= 2 and all((d["within_0.05C"] or 0) >= 0.99 and d["same_place"] == d["cells"] and d["top_both"] >= 0.99 * max(d["top_nasa"], d["top_noaa"]) for d in ok)
     return out
 
 def probe(outdir, noaa=None):
     os.makedirs(outdir, exist_ok=True); csv = os.path.join(outdir, "m_l3s_nasa.csv"); s = {"checked": pace.iso(dt.datetime.now(dt.timezone.utc))}
     try:
-        s["state"] = stand_in(csv, None, False, None)[1]
-        if noaa and os.path.exists(noaa): s.update(compare(csv, noaa))
+        s["state"] = stand_in(csv, None, False, None, {})[1]
+        try: nasa_copy = json.load(open(os.path.join(os.path.dirname(noaa or ""), "status.json")))["m_l3s"].get("via")
+        except (OSError, ValueError, KeyError): nasa_copy = None
+        if nasa_copy: s["pass"] = False; s["note"] = "the copy in hand is NASA's own: nothing to compare with"
+        elif noaa and os.path.exists(noaa): s.update(compare(csv, noaa))
         else: s["pass"] = False; s["note"] = "no NOAA copy to compare with"
-    except NasaError as e: s["error"] = str(e); s["pass"] = False
+    except Exception as e: s["error"] = why(e); s["pass"] = False  # noqa: BLE001
     json.dump(s, open(os.path.join(outdir, "summary.json"), "w"), indent=1); print(json.dumps(s, indent=1)); return s
 
 if __name__ == "__main__" and sys.argv[1:2] == ["--probe"]:
