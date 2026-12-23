@@ -150,10 +150,10 @@ def write_csv(dest, maps):
             ts = f"{t:%Y-%m-%dT%H:%M:%SZ}"
             for la, row in zip(LATS, m): f.writelines(f"{ts},0.0,{la},{lo},{'NaN' if v != v else format(v, '.5g')}\n" for lo, v in zip(LONS, row.tolist()))
 
-def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=HOST):
+def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=None):
     """Brings the kept passes up to date and writes `dest`. -> {"new": files read, "left": files still to read, "bad": [...]}. Raises when the
     archive can't be listed or nothing usable is in hand: `dest` is then not written."""
-    end = time.monotonic() + budget; now = now or dt.datetime.now(dt.timezone.utc)
+    host = host or HOST; end = time.monotonic() + budget; now = now or dt.datetime.now(dt.timezone.utc)
     if budget < MIN_S: raise N21Error("no time left in this build")
     os.makedirs(folder, exist_ok=True)
     import types, l3s_nasa
@@ -169,6 +169,8 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=HOST):
     todo = sorted((s for s in listed if s not in files and tries.get(listed[s][0], 0) < TRIES), reverse=True); new, bad, row = 0, [], 0   # newest first
     if todo:
         l3s_nasa.ensure_h5py(types.SimpleNamespace(left=lambda cap=60: max(5, min(cap, end - time.monotonic()))))
+        try: import h5py  # noqa: F401
+        except Exception as e: raise N21Error(f"h5py doesn't load ({type(e).__name__})") from None   # noqa: BLE001  (never blamed on the files)
         start = {listed[s][0]: s for s in todo}
         ex = cf.ProcessPoolExecutor(WORKERS, mp_context=multiprocessing.get_context("fork"))
         try:

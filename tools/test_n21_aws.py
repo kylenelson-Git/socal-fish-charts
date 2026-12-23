@@ -55,7 +55,7 @@ class Archive(http.server.BaseHTTPRequestHandler):
             if MODE["file"] != 206: return self.send(MODE["file"], b"busy")
             if not r or not MODE["range"]: return self.send(200, b)
             self.send(206, b[int(r[1]):int(r[2]) + 1])
-        except (BrokenPipeError, ConnectionError): pass
+        except (BrokenPipeError, ConnectionError, KeyError): pass   # (KeyError: a late request from the slow test)
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Archive); threading.Thread(target=srv.serve_forever, daemon=True).start()
 HOST = f"http://127.0.0.1:{srv.server_port}/"; N.HOST = HOST
 def run(folder, budget=60):
@@ -165,6 +165,7 @@ u, asked, r, left = choose(noon(6), None, D1); check("the same when Amazon stall
 u, asked, r, _ = choose(D1, None, D1); check("the same newest pass: the fresh download", u == stamp(D1) and not r.get("stale") and STATUS["v_N21"]["src"] == "Amazon", (u, r))
 csv("in/v_N21.last", D1); fetch.n21_switched_off(STATUS); check("switched off: Amazon's copy goes", not os.path.exists("in/v_N21.last") and "src" not in STATUS["v_N21"], STATUS)
 choose(None, D1); csv("in/v_N21.last", D1); fetch.n21_switched_off(STATUS); check("switched off: ERDDAP's copy stays", os.path.exists("in/v_N21.last"), STATUS)
+u, asked, r, left = choose(D1 - dt.timedelta(minutes=90), None, D1); check("the same day again with an earlier time (another file came): the fresh one", u == stamp(D1 - dt.timedelta(minutes=90)) and not r.get("stale"), (u, r))
 late, was = [], (N.update, fetch.get, fetch.elapsed_s); N.update = lambda p, budget=0, **k: late.append(budget) or (_ for _ in ()).throw(N.N21Error("x")); fetch.get = lambda *a, **k: False
 for e in (100, 300, 500): fetch.elapsed_s = lambda e=e: e; fetch.color_from_amazon("v_N21", [], {}, {})
 N.update, fetch.get, fetch.elapsed_s = was
@@ -173,7 +174,24 @@ u, asked, r, _ = choose(None, None); check("neither, nothing in hand: missing", 
 for f in os.listdir("in"):
     if os.path.isfile("in/" + f): os.remove("in/" + f)
 src = (PIPE / "fetch.py").read_text(); yml = (ROOT / ".github/workflows/daily.yml").read_text()
-check("on by default in the build, off with the variable at 0", "SFC_N21_AWS: ${{ vars.SFC_N21_AWS || '1' }}" in yml and 'g[0] == "v_N21" and n21_on()' in src)
+check("on by default in the build, off with the variable at 0", "SFC_N21_AWS: ${{ vars.SFC_N21_AWS || '1' }}" in yml and src.index("if n21: color_from_amazon(") < src.index("for g in GRID:\n            if g is n21"))
+
+# whole builds in a row, with what each leaves behind (the other feeds fail; no network)
+def builds(folder):
+    w = TMP / folder; w.mkdir(exist_ok=True); os.chdir(w); out = []
+    was = fetch.get, fetch.settle, sys.argv; sys.argv = ["fetch.py"]; os.environ["SFC_N21_AWS"] = "1"
+    fetch.get = lambda name, urls, rep, known_gone=False: rep.update({name: {"ok": False, "errors": [{"curl": "down"}]}}) or False
+    import goes, ndbc; g_, n_ = goes.fetch_days, ndbc.table; goes.fetch_days = lambda **k: {}; ndbc.table = lambda *a, **k: ""
+    try: fetch.main()
+    except SystemExit: pass
+    finally: fetch.get, _, sys.argv = was; goes.fetch_days, ndbc.table = g_, n_; os.environ.pop("SFC_N21_AWS"); os.chdir(TMP)
+    rep = json.load(open(w / "fetch_report.json")); return rep["v_N21"], (sum(fetch.clear_spots(w / "in/v_N21.csv").values()) if (w / "in/v_N21.csv").exists() else 0), rep
+STORE.clear(); a_, b_ = key(D1), key(D1 + dt.timedelta(seconds=86)); STORE[b_] = made(0.3, lat=(0, 31.5))
+r1, n1, p1 = builds("row"); STORE[a_] = made(0.2, lat=(31.5, 90)); r2, n2, p2 = builds("row"); r3, n3, p3 = builds("row")
+check("a pass whose first file comes late: the next build shows all of it", r1["ok"] and n2 > 2 * n1 and n3 == n2 and not r2.get("stale") and not r3.get("stale"), (n1, n2, n3, r2))
+check("and it stands alone", p2.get("chl_alone", {}).get("by") == "NOAA-21" and (TMP / "row/in/CHL_OK").read_text() == "NOAA-21", p2)
+MODE["list"] = 503; r4, n4, _ = builds("row"); MODE["list"] = 200
+check("Amazon down in the next build: the copy stands", r4.get("stale") and n4 == n2, (r4, n4))
 
 # ---------- 4. when NOAA-21 stands alone ----------
 S3 = ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B")
@@ -195,15 +213,15 @@ w, r_ = local({"v_N21": {noon(7): 20000}}); check("NOAA-21 a week old: no color 
 w, r_ = local({}); check("neither: no color map", w is None, w)
 w, r_ = local({"v_N21": CLEAR}, "0"); check("switched off: no color map, as before", w is None and "chl_alone" not in r_, w)
 L, _ = heads.lines(rep, {}, False); L = [l for l in L if "water color" in l]
-check("the heads-up says NOAA-21 alone and estimated", len(L) == 1 and "NOAA-21 satellite alone" in L[0] and "estimated calibration" in L[0] and "newest clear pass" in L[0], L)
+check("the heads-up says NOAA-21 alone and estimated", len(L) == 1 and "NOAA-21 satellite alone" in L[0] and "estimated calibration" in L[0], L)
 L, _ = heads.lines(rep, {}, True); check("a failed build doesn't say it", not any("NOAA-21" in l for l in L), L)
 
 def heads_main(chl):
     w = pathlib.Path(tempfile.mkdtemp(dir=TMP)); (w / "p/in").mkdir(parents=True); (w / "web/data").mkdir(parents=True)
     json.dump({"chl": chl}, open(w / "web/data/app.json", "w")); json.dump({**rep, "run_utc": fetch.iso(dt.datetime.now(dt.timezone.utc))}, open(w / "p/fetch_report.json", "w"))
     p = subprocess.run([sys.executable, str(PIPE / "heads.py")], cwd=w / "p", capture_output=True, text=True); return [l for l in json.load(open(w / "web/data/app.json")).get("heads", [p.stderr]) if "ater color" in l]
-a_, b_ = heads_main({"now": "x"}), heads_main(None)
-check("the heads-up speaks of a map only when there is one", len(a_) == 1 and "NOAA-21 satellite alone" in a_[0] and len(b_) == 1 and "missing today" in b_[0], (a_, b_))
+a_, b_ = heads_main({"days": ["Dec 20", "Dec 21"]}), heads_main(None)
+check("the heads-up speaks of a map only when there is one", len(a_) == 1 and "NOAA-21 satellite alone" in a_[0] and "newest look Dec 21" in a_[0] and len(b_) == 1 and "missing today" in b_[0], (a_, b_))
 
 # ---------- 5. big_chl.py on NOAA-21 alone ----------
 w = TMP / "chl"; (w / "in").mkdir(parents=True)
@@ -224,6 +242,9 @@ if R:
     check("its level is the usual match to Sentinel-3", abs(np.nanmedian(got) - k[0]) < 0.02, (np.nanmedian(got), k))
     words = " ".join([R["cstats"]["stamp"], R["cstats"]["what"], R["cstats"]["result"], R["clede"], *R["cnotes"]])
     check("its words never credit Sentinel-3 with a look", "OLCI" not in words and "Sentinel-3 pass" not in words and "estimated calibration" in R["cstats"]["stamp"] and "no clear morning" not in words, words)
+N.write_csv(w / "in/v_N21.csv", [(noon(12), T(0)), (noon(2), np.where((np.indices(G.shape).sum(0) % 3) == 0, T(1), np.nan))])   # clear long ago, broken cloud since
+p = subprocess.run([sys.executable, "big_chl.py"], cwd=w, capture_output=True, text=True, timeout=280)
+check("only an old day clear enough: no map, and it says why", p.returncode != 0 and "no day under 5 days old" in p.stderr, (p.returncode, p.stderr[-300:]))
 check("make_app_data.py hands it to the app", '{"s3": False} if D.get("cs3") is False' in (PIPE / "make_app_data.py").read_text())
 
 # ---------- 6. the app's words ----------

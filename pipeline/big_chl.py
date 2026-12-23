@@ -198,6 +198,8 @@ for d_ in alld:
     day[d_] = {"A": M_, "R": R_, "src": src, "sats": used, "cov": float((~np.isnan(M_) & sea).sum() / NSEA),
                "covO": 0.0 if O_ is None else float((~np.isnan(O_) & sea).sum() / NSEA)}
 keep = [k for k in sorted(day) if day[k]["cov"] >= 0.10][-7:]
+if ALONE and (not keep or (pd.Timestamp.now("UTC").tz_localize(None) - pd.Timestamp(keep[-1]) - pd.Timedelta(hours=20)) > pd.Timedelta(hours=120)):   # (20: about 1 PM Pacific that day)
+    raise SystemExit("NOAA-21 alone: no day under 5 days old is clear enough for a map")   # daily.yml drops the map and heads.py says so
 print("days kept:", [(k, round(day[k]["cov"] * 100), round(day[k]["covO"] * 100)) for k in keep])
 PM = use_viirs and any(day[k]["cov"] - day[k]["covO"] >= 0.005 for k in keep)   # afternoon looks are in the map
 def nsmooth(A, s):

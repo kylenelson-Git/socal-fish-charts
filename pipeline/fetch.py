@@ -349,11 +349,12 @@ def sharp_from_nasa(status, report, env):
 # ---------- NOAA-21's water color from NOAA's archive on Amazon (n21_aws.py, Dec 23, 2026); on with SFC_N21_AWS=1, daily.yml's default ----------
 N21_ALONE_H = 120    # as heads.py's OLD_H for the water color
 N21_ALONE_SPOTS = 4500   # clear spots on the 0.0225-degree lattice, about 15% of the chart's water: big_chl.py keeps days 10% clear after its cloud edges
-N21_MARGIN_S = 450   # Amazon isn't started later than this before the end: ERDDAP's try after it (BUDGET), the buoys' fallback and the settling still come
+N21_MARGIN_S = 450   # it runs first, so this only matters if the build is somehow late already
 n21_on = lambda: os.environ.get("SFC_N21_AWS", "0") == "1"
 def color_from_amazon(name, urls, status, report):
     """The v_N21 feed. The newest of three whole maps, never two mixed: Amazon's, ERDDAP's (asked only when Amazon fails or its newest pass
-    is over n21_aws.OLD_H old) and the last good copy while settle() would still take it (72 hours). A tie goes to the fresh download."""
+    is over n21_aws.OLD_H old) and the last good copy while settle() would still take it (72 hours). Newest by day: a day's time moves
+    when another of its files arrives. The same day goes to the fresh download."""
     part, st, last = f"in/.{name}.aws.part", status.setdefault(name, {}), f"in/{name}.last"; age, errs, mine = hours_since(st.get("good")), [], None
     ok, info = check(name, last) if os.path.exists(last) and st.get("box") == [LON0, LAT0, LON1, LAT1] and age is not None and age <= MAX_AGE_H.get(name, 72) else (False, {})
     hand = info["last"] if ok else ""
@@ -362,17 +363,26 @@ def color_from_amazon(name, urls, status, report):
         did = n21_aws.update(part, now=NOW, budget=min(n21_aws.BUDGET_S, ndbc_limit() - N21_MARGIN_S))
         ok, info = check(name, part)
         if not ok: raise n21_aws.N21Error(f"check: {info}")
+        if did["left"] and hand and st.get("src") != "Amazon" and sum(clear_spots(part).values()) < sum(clear_spots(last).values()):
+            raise n21_aws.N21Error(f"the first read isn't finished ({did['left']} files left) and the copy in hand shows more")
         mine = {"ok": True, "url": "Amazon noaa-nesdis-n21-pds", **info}
         print(f"     {name}: Amazon, {did['new']} files read, {did['left']} left" + (f", skipped {did['bad']}" if did["bad"] else ""))
     except Exception as e:  # noqa: BLE001
         mine = None; errs = [f"Amazon: {str(e)[-200:]}"]; print(f"FAIL {name} (Amazon): {str(e)[-300:]}")
     if not mine or hours_since(mine["last"][:16] + "Z") > n21_aws_old(): get(name, urls, report, known_gone=bool(st.get("unknownSince")))
     r = report.get(name) or {}; src = "ERDDAP" if r.get("ok") else None
-    if mine and (not src or mine["last"] >= r["last"]): os.replace(part, f"in/{name}.csv"); r = report[name] = mine; src = "Amazon"
-    if src and hand > r["last"]:   # the copy in hand is newer than anything that came
+    if mine and (not src or mine["last"][:10] >= r["last"][:10]): os.replace(part, f"in/{name}.csv"); r = report[name] = mine; src = "Amazon"
+    if src and hand[:10] > r["last"][:10]:   # the copy in hand is newer than anything that came
         os.remove(f"in/{name}.csv"); report[name] = {"ok": False, "errors": errs or [f"{src}'s newest pass is {r['last'][:10]}, older than the copy in hand"]}; src = None
     if src: st["src"] = src; print(f"OK   {name} ({src}): newest pass {report[name]['last']}")
     if os.path.exists(part): os.remove(part)
+def clear_spots(path):
+    """{time: spots with a value} of a water color CSV"""
+    seen = {}
+    with open(path) as f:
+        for row in csv.reader(f):
+            if len(row) == 5 and row[0][:2] == "20" and row[4] not in ("NaN", ""): seen[row[0]] = seen.get(row[0], 0) + 1
+    return seen
 def n21_aws_old():
     try: import n21_aws; return n21_aws.OLD_H
     except Exception: return 0  # noqa: BLE001
@@ -382,11 +392,7 @@ def n21_switched_off(status, name="v_N21"):
 def n21_alone(report):
     """The newest NOAA-21 pass that saw enough of the chart to make a map by itself, when it is recent, else None."""
     if not n21_on() or not (report.get("v_N21") or {}).get("ok"): return None
-    seen = {}
-    with open("in/v_N21.csv") as f:
-        for row in csv.reader(f):
-            if len(row) == 5 and row[4] not in ("NaN", ""): seen[row[0]] = seen.get(row[0], 0) + 1
-    good = [t for t, n in seen.items() if n >= N21_ALONE_SPOTS and t[:2] == "20"]
+    good = [t for t, n in clear_spots("in/v_N21.csv").items() if n >= N21_ALONE_SPOTS]
     return max(good) if good and hours_since(max(good)[:16] + "Z") <= N21_ALONE_H else None
 
 # ---------- optional, off by default: SFC_POLITE_HOLDS=1 (polite.py) ----------
@@ -459,13 +465,15 @@ def main():
     else:
         force = os.environ.get("SFC_FORCE_OSTIA") == "1"   # a manual test: build a chart from OSTIA
         if polite.holds_warning(): print(polite.holds_warning())
-        if not n21_on(): n21_switched_off(status)
+        n21 = next(g for g in GRID if g[0] == "v_N21") if n21_on() and not force else None
+        if n21: color_from_amazon(n21[0], grid_urls(*n21[1:]), status, report)   # first: slow Sentinel-3 downloads are when it is needed most
+        elif not n21_on(): n21_switched_off(status)
         news = newest_times() if polite.holds_on() and not force else {}   # (off by default: no listing request)
         for g in GRID:
+            if g is n21: continue                             # done above
             if report.get(g[0], {}).get("ok"): continue      # a backup entry only runs when the main one failed
             if force and g[0] != "m_l3s": continue            # test: no NOAA blend or chlorophyll, so OSTIA fills in
             if news and hold(g[0], news, status, report): continue
-            if g[0] == "v_N21" and n21_on(): color_from_amazon(g[0], grid_urls(*g[1:]), status, report); continue
             get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")))
         if force: ostia(report)   # only the Copernicus test build: the daily chart never swaps one product for another
         if not get("m_buoy", buoy_urls(), report):
