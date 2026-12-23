@@ -57,7 +57,7 @@
       if (r.ok) { r.clone().blob().then(b => put('data', u, b)).catch(() => {}); return r; }
     } catch (e) { /* no signal, or too slow to wait for */ } finally { clearTimeout(timer); }
     const hit = await get('data', u); if (hit) return saved(hit.b, hit.t);
-    return net(rel, init);
+    const r = await net(rel, init); return r.ok ? saved(await r.blob(), 0) : r;   // the copy that shipped with the app is as old as the app: marked saved, never taken for the site's answer
   }
   function keep(r, u, pin) {   // store a downloaded tile; every 200 new ones, check the limits
     if (r.ok && r.type !== 'opaque') r.clone().blob().then(b => put('tiles', u, b, pin ? { p: Date.now() } : {})).then(ok => { if (ok && ++puts % 200 === 0) trim(); }).catch(() => {});

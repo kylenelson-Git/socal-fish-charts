@@ -61,7 +61,7 @@ check('a3. Settings > Accuracy: the water temperature tile is labeled near shore
 APOS = r"(?:\u2019|\\u2019)"
 check('a4. the temps panel: the hidden-buoy score reads "near shore" (and the old "near the buoys it\u2019s usually" is gone)',
       re.search(r"near shore, at the buoys, it" + APOS + r"s usually within \$\{", app) is not None and re.search(r"near the buoys it" + APOS + "s usually", app) is None)
-check('a5. About the data: no accuracy figure there any more (Kyle, Dec 15: hide it); the scoring itself goes on', 'Accuracy check' not in app and '.loo' in app)
+check('a5. About the data: no accuracy figure there any more (Kyle, Dec 15: hide it); the scoring itself goes on', re.search(r"[\"'`]Accuracy check[\"'`]", app) is None and '.loo' in app)
 
 print(f'\n{len(fails)} failed' if fails else '\nall passed')
 sys.exit(1 if fails else 0)

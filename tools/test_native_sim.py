@@ -188,6 +188,8 @@ async def run():
         await ctx.unroute(SITE + "**", live)
         reqs.clear(); await pg.reload(wait_until="domcontentloaded"); await ready(); await pg.wait_for_timeout(4000)
         stamp = await pg.text_content("#stamp"); out["offline_stamp"] = stamp
+        shipped = await pg.evaluate("fetch('data/status.json').then(r => [r.ok, r.headers.get('X-SFC-Saved')])")   # never asked for before, so only the copy that shipped with the app is there
+        check("a_file_that_shipped_with_the_app_is_marked_as_saved", shipped == [True, ""], shipped)
         check("offline_data_from_saved_copy", "Couldn" not in (stamp or "") and not any(u.startswith(BASE + "data/app.json") for u in reqs), stamp)
         n_blob = await blob_tiles(); out["offline_blob_tiles"] = n_blob
         check("offline_tiles_from_saved_copy", n_blob >= 4, n_blob)

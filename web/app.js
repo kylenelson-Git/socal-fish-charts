@@ -5083,7 +5083,7 @@ function renderPlan(P) {
     const rules = P.season ? [`${P.season.txt} No spots shared.`] : [pub.some(s => inGroundfishArea(s.ll)) ? geaCaution : '', P.noMpa ? 'The reserve map didn’t load. These places aren’t checked against the no-fishing reserves.' : ''];
     leadLines.splice(cautionOut && leadOut ? 1 + warningLines.length : 0, 0, ...rules);   // before any line that can name a stop
     const placeNotes = P.season ? [] : P.spots.map((s, i) => [planSharePlace(s, i), s.mine ? '' : reserveNote(s)]).filter(x => x[1]).map(([n, note]) => `${n}${note}`);
-    const text = [...leadLines, ...laterSpotCautions(P, true), ...planNotice({...P, advs: advsOut}, Date.now(), hidden), hidden ? 'This plan has saved spots. Their names, times, conditions and area rules aren’t shared. Ask the skipper, and check CDFW and any other rules for where you’ll fish.' : `Calculated start ${fmtStamp.format(P.from)} PT · Cruising speed ${P.speed} kn · ${P.travel.estimated?'Estimated return':'Return'} ${P.travel.trip?fmtStamp.format(P.travel.back)+" PT":"unknown"}.`, hidden ? '' : P.currentNote, hidden && P.bayOnly ? '' : P.fleetNote, P.bite && !P.season ? `Trip comparison: ${biteTxt(P.bite, P.pick)} (Fish Reports Network)` : '', ...placeNotes, P.lead?.shareWhy ? P.lead.shareWhy(P.spots) : P.lead?.why, P.tides.best && !hidden ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
+    const text = [...leadLines, ...laterSpotCautions(P, true), ...planNotice({...P, advs: advsOut}, Date.now(), hidden), hidden ? 'This plan has saved spots. Their names, times, conditions and area rules aren’t shared. Ask the skipper, and check CDFW and any other rules for where you’ll fish.' : `Calculated start ${fmtStamp.format(P.from)} PT · Cruising speed ${P.speed} kn · ${P.travel.estimated?'Estimated return':'Return'} ${P.travel.trip?fmtStamp.format(P.travel.back)+" PT":"unknown"}.`, hidden ? '' : P.currentNote, !hidden && look && look.old ? `Water temperatures are from ${look.words}.` : '', hidden && P.bayOnly ? '' : P.fleetNote, P.bite && !P.season ? `Trip comparison: ${biteTxt(P.bite, P.pick)} (Fish Reports Network)` : '', ...placeNotes, P.lead?.shareWhy ? P.lead.shareWhy(P.spots) : P.lead?.why, P.tides.best && !hidden ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
       P.spots.length ? `${P.searchOffshore ? 'Offshore search areas (no paddy sighting confirmed)' : P.pick === 'Halibut' ? 'Alternative drift areas' : 'Spots'}: ${P.spots.map(planSharePlace).join(', ')}.` : '', HOW[P.pick] && !P.season ? `How: ${HOW[P.pick]}` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', P.season ? '' : 'Ideas for a trip, not permission to fish. Check NWS and CDFW.', '(Saltwater Dashboard)'].filter(Boolean).join('\n');
     if (NATIVE) SFCN.share({ title: 'Fishing plan', text }).catch(() => copy(text));
     else if (navigator.share) navigator.share({ title: 'Fishing plan', text }).catch(() => {});
@@ -5318,43 +5318,52 @@ function harborOthers(primary, now) {
     return { ...a, waters:warningWaters(a), overdue:endUnverified(a,now), prefix, status, lastKnown, label:prefix+a.event+date };
   });
 }
-// Home's warnings (spec: Tester fixes 1; Kyle's pick, Dec 22): one banner for the harbor's offshore waters and one for inshore. The strongest
-// warning in effect now leads and says when it ends; then what follows it and when that ends, so a second warning never hides behind a count.
-// Every other warning for the same waters is named after them with its own times. Hours with no warning are never covered by a "then":
-// a warning that starts after the one before has ended gives both its start and its end.
-function areaBanner(area, rows, now) {   // { area, warn, rank, unsure, title, detail } or null
-  const seen = new Set(), list = rows.filter(a => { const k = JSON.stringify([a.event, a.onset, a.ends, warningOld(a, now), Safety.possible(a)]); return !seen.has(k) && seen.add(k); });
-  if (!list.length) return null;
-  const at = t => `${fmtWkd.format(t)}${Math.abs(t - now) > 6 * 864e5 ? ` ${fmtMonDay.format(t)},` : ''} ${fmtClock.format(t)}`;
-  const starts = a => Number.isFinite(a.onset) ? a.onset : -Infinity, begun = a => starts(a) <= now + 60e3, late = a => endUnverified(a, now);
-  const ends = a => late(a) || !Number.isFinite(a.ends) ? Infinity : a.ends;   // Infinity: nobody knows
-  const until = a => late(a) ? `was due to end ${at(a.ends)}, end not confirmed` : Number.isFinite(a.ends) ? `until ${at(a.ends)}` : 'end time unknown';
-  const when = a => { const u = until(a), sure = u.startsWith('until'); return !Number.isFinite(a.onset) ? `start time unknown, ${u}` : begun(a) ? u : `from ${at(a.onset)}${sure ? ' ' : ', '}${u}`; };
-  const marks = a => [warningOld(a, now) ? 'Last known' : '', Safety.possible(a) ? 'May apply' : '', a.limitedArea ? 'Exact area not checked' : ''].filter(Boolean);
-  const cap = t => t[0].toUpperCase() + t.slice(1);
-  const lead = list.slice().sort((a, b) => begun(b) - begun(a) || (begun(a) ? b.rank - a.rank || ends(b) - ends(a) : starts(a) - starts(b) || b.rank - a.rank))[0], tags = marks(lead);
-  const name = a => { const own = marks(a).filter(m => !tags.includes(m)); return a.event + (own.length ? ` (${own.join(', ').toLowerCase()})` : ''); };
-  const say = a => { const w = when(a); return `${name(a)}${/^(until|from)/.test(w) ? ' ' : ', '}${w}`; };
-  let text = cap(when(lead)), cover = ends(lead), rest = list.filter(a => a !== lead);
-  while (Number.isFinite(cover)) {   // what follows: already in effect or starting as the last one ends, the strongest first; else the next to start
-    const next = rest.filter(a => ends(a) > cover && (begun(a) || starts(a) >= cover - 60e3)), joins = a => starts(a) <= cover + 60e3;
-    const a = next.sort((x, y) => joins(y) - joins(x) || (joins(x) ? y.rank - x.rank || ends(y) - ends(x) : starts(x) - starts(y) || y.rank - x.rank))[0];
-    if (!a) break;
-    text += `, then ${joins(a) && Number.isFinite(a.onset) ? `${name(a)}${until(a).startsWith('until') ? ' ' : ', '}${until(a)}` : say(a)}`;
-    cover = ends(a); rest = rest.filter(x => x !== a);
-  }
-  for (const a of rest.sort((x, y) => y.rank - x.rank || starts(x) - starts(y))) text += `. Also ${say(a)}`;
-  const rank = Math.max(...list.map(a => a.rank)), stronger = rank > lead.rank ? list.find(a => a.rank === rank) : null;   // a stronger one on its way is in the headline too
-  return { area, rank, warn: rank > 2, unsure: tags.length > 0, title: `${area}: ${lead.event}${stronger ? `, ${stronger.event} later` : ''}`, detail: `${tags.length ? `${tags.join(' · ')} · ` : ''}${text}` };
+// Home's warnings (spec: Tester fixes 1; Kyle's pick, Dec 22): one banner for the harbor's offshore waters and one for inshore, telling the
+// strongest wind and sea warning in effect hour by hour: "Gale Warning / Until Tue 6:00 PM, then Small Craft Advisory until Wed 3:00 AM".
+// After hours with no warning, the next one gives its start too. Whatever that line doesn't name (a watch, fog, a warning a stronger one
+// covers the whole time) follows with its own times, so nothing hides behind a count.
+// NWS calls every warning a warning: a storm outranks a gale here, and a gale outranks hazardous seas.
+const warnForce = a => { const e = a.event;
+  if (a.rank < 3) return /small craft|brisk/i.test(e) ? 4 : a.rank;
+  return /tsunami|hurricane|typhoon/i.test(e) ? 9 : /(^|tropical )storm/i.test(e) ? 8 : /gale/i.test(e) ? 7 : /special marine/i.test(e) ? 6.5 : /seas/i.test(e) ? 6 : 5; };
+function areaBanner(area, rows, now) {   // { area, rank, warn, unsure, title, detail } or null
+  if (!rows.length) return null;
+  const at = t => `${fmtWkd.format(t)}${Math.abs(t - now) > 6 * 864e5 ? ` ${fmtMonDay.format(t)},` : ''} ${fmtClock.format(t)}`, cap = t => t[0].toUpperCase() + t.slice(1);
+  const list = rows.map(a => { const late = endUnverified(a, now), known = Number.isFinite(a.ends);
+    return { a, event: a.event, force: warnForce(a), late, from: Number.isFinite(a.onset) ? a.onset : -Infinity, to: late || !known ? Infinity : a.ends,   // Infinity: nobody knows when it ends
+      marks: [warningOld(a, now) ? 'Last known' : '', Safety.possible(a) ? 'May apply' : '', a.limitedArea ? 'Exact area not checked' : ''].filter(Boolean),
+      until: late ? `was due to end ${at(a.ends)}, end not confirmed` : known ? `until ${at(a.ends)}` : 'end time unknown' }; });
+  const same = list.every(x => x.marks.join() === list[0].marks.join()) ? list[0].marks : null;   // every one has the same doubt: said once, at the front; else each carries its own
+  const name = x => x.event + (same || !x.marks.length ? '' : ` (${x.marks.join(', ').toLowerCase()})`), key = x => name(x);
+  const own = x => !Number.isFinite(x.from) ? `start time unknown, ${x.until}` : x.from <= now + 60e3 ? x.until : `from ${at(x.from)}${x.until.startsWith('until') ? ' ' : ', '}${x.until}`;
+  const say = (n, w) => `${n}${/^(until|from)/.test(w) ? ' ' : ', '}${w}`;
+  const aside = x => x.a.rank < 3 && !/small craft|brisk/i.test(x.event), main = list.some(x => !aside(x)) ? list.filter(x => !aside(x)) : list;
+  // the strongest at each moment, in stretches: { x (the last one holding it), first, from, to }
+  const edges = [...new Set([now, ...main.flatMap(x => [x.from, x.to])])].filter(t => t >= now && Number.isFinite(t)).sort((p, q) => p - q), runs = [];
+  edges.forEach((t, i) => {
+    const x = main.filter(m => m.from <= t + 60e3 && m.to > t + 60e3).sort((p, q) => q.force - p.force || p.marks.length - q.marks.length || q.to - p.to)[0], last = runs[runs.length - 1];
+    if (!x) return; const to = i + 1 < edges.length ? edges[i + 1] : Infinity;
+    if (last && last.to >= t && key(last.x) === key(x)) { last.to = to; last.x = x; } else runs.push({ x, first: x, from: t, to });
+  });
+  if (!runs.length) return null;
+  const ends = r => Number.isFinite(r.to) ? `until ${at(r.to)}` : r.x.until, lead = runs[0], begun = lead.from <= now;
+  let text = !begun ? `from ${at(lead.from)}${Number.isFinite(lead.to) ? ' ' : ', '}${ends(lead)}` : Number.isFinite(lead.first.from) ? ends(lead) : `start time unknown, ${ends(lead)}`;
+  runs.slice(1).forEach((r, i) => { const gap = r.from > runs[i].to; text += `, then ${say(name(r.x), gap ? `from ${at(r.from)}${Number.isFinite(r.to) ? ' ' : ', '}${ends(r)}` : ends(r))}`; });
+  const told = new Set(runs.map(r => key(r.x))), extra = new Set();
+  for (const x of list.slice().sort((p, q) => q.force - p.force || p.from - q.from)) if (!told.has(key(x))) extra.add(say(name(x), own(x)));
+  for (const t of extra) text += `. Also ${t}`;
+  const next = runs.slice(1).map(r => r.x).sort((p, q) => q.force - p.force)[0], rank = Math.max(...rows.map(a => a.rank));
+  return { area, rank, force: Math.max(...list.map(x => x.force)), warn: rank > 2, unsure: lead.x.marks.length > 0, title: `${area}: ${name(lead.x)}${next && next.force > lead.x.force ? `, ${next.event} later` : ''}`,
+    detail: `${same && same.length ? `${same.join(' · ')} · ` : ''}${cap(text)}` };
 }
 function areaBanners(now = Date.now()) {
   const [inner, outer] = portZones(), live = ALERTS.filter(a => mineAlert(a) && showBulletin(a, now)), inZone = z => (z ? live.filter(a => a.zones.includes(z)) : []);
   return [areaBanner('Offshore', inZone(outer), now), areaBanner('Inshore', inZone(inner), now), areaBanner('Area unknown', live.filter(a => !a.zones.length), now)]
-    .filter(Boolean).sort((a, b) => b.rank - a.rank);
+    .filter(Boolean).sort((a, b) => b.force - a.force);
 }
 function harborAlert() {   // the worst warning in this harbor's waters now or within 12 hours
   const now = Date.now(), pz = portZones();
-  const a = ALERTS.filter(x => mineAlert(x) && (!Number.isFinite(x.onset) || x.onset < now + 12 * 3600e3) && showBulletin(x,now)).sort((x, y) => y.rank - x.rank || x.onset - y.onset)[0];
+  const a = ALERTS.filter(x => mineAlert(x) && (!Number.isFinite(x.onset) || x.onset < now + 12 * 3600e3) && showBulletin(x,now)).sort((x, y) => y.rank - x.rank || warnForce(y) - warnForce(x) || x.onset - y.onset)[0];
   if (!a) return null;
   return { ...a, waters:warningWaters(a), overdue:endUnverified(a,now), label: (warningOld(a,now)?"Last known · ":"")+(Safety.possible(a)?"May apply · ":"")+`${sentence(a.event)}${!a.zones.length ? ' · area unknown' : a.zones.includes(pz[0]) ? '' : ' offshore'}${a.onset > now + 60e3 ? ` from ${laDay(new Date(a.onset)) !== laDay(new Date(now)) ? fmtWkd.format(a.onset) + ' ' : ''}${fmtClock.format(a.onset)}` : ''}` };
 }
@@ -5384,17 +5393,19 @@ function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only fro
 // chartOkAt: when the site itself last answered with its newest chart. A copy kept on the phone (sw.js marks it) doesn't count, so the phone
 // can't tell whether a newer one is out: only then is "Update with a signal" any help.
 let chartOkAt = 0;
-const chartFrom = r => { if (r.ok && r.headers.get('X-SFC-Saved') == null) chartOkAt = Date.now(); return r.json(); };
+const chartFrom = r => r.json().then(j => { if (r.ok && r.headers.get('X-SFC-Saved') == null) chartOkAt = Date.now(); return j; });   // (only a whole chart counts)
 const chartNewest = () => chartOkAt > 0 && Date.now() - chartOkAt < 3 * 36e5 && navigator.onLine !== false;
 const daysSince = day => Math.round((Date.parse(`${laDay(new Date())}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 864e5);   // day: "2026-12-19"
-const daysOld = n => (n < 1 ? 'from today' : `${nOf(n, 'day')} old`);
+const daysOld = n => (n < 1 ? 'today' : `${nOf(n, 'day')} old`);
 function tempsLook() {   // { day: "2026-12-19", days: 3, aged (its label says the age), old, late, words: "Dec 19, 3 days old", why } or null with no chart
   if (!D) return null;
   const built = Date.parse(D.built), day = tempsDay() || (Number.isFinite(built) ? laDay(new Date(built)) : null); if (!day) return null;
   const days = Math.max(0, daysSince(day)), newest = chartNewest(), unchecked = !newest && Number.isFinite(built) && Date.now() - built > 864e5;
-  const late = days >= 3 || unchecked, failed = Array.isArray(D.heads) && /couldn’t be built/.test(D.heads[0] || '');   // a failed build has its own line, and it isn't NOAA's doing
+  // NOAA is only behind when our own builds are running and got what NOAA has: a build that failed has its own line, one that never ran is said, and so is a download that failed
+  const late = days >= 3 || unchecked, heads = Array.isArray(D.heads) ? D.heads.map(String) : [], failed = /couldn’t be built/.test(heads[0] || ''), missed = heads.some(x => /^The sharp satellite.*didn’t download/.test(x));
   const why = !late ? '' : !newest ? `${navigator.onLine === false ? 'Your phone is offline, so it can’t check for a newer chart.' : 'This phone couldn’t check for a newer chart.'} Update with a signal.`
-    : failed ? '' : tempsBlend() ? 'This is the newest chart there is.' : 'NOAA’s satellite feed is behind, and this is its newest look.';
+    : failed ? '' : Number.isFinite(built) && Date.now() - built > 12 * 36e5 ? `A newer chart hasn’t been made since ${fmtStamp.format(built)}.` : tempsBlend() ? 'This is the newest chart there is.'
+    : missed ? 'A newer satellite look didn’t download from NOAA.' : 'NOAA’s satellite feed is behind, and this is the newest look the app has from it.';
   return { day, days, late, aged: days >= 2 || (unchecked && days > 0), old: days >= 2 || unchecked || tempsBlend(), words: `${lab(day)}, ${daysOld(days)}`, why };
 }
 function headsList() {
@@ -9126,6 +9137,8 @@ function refreshRadarAge() {
     if (map.hasLayer(curL)) curL.redraw();
     curPickUI(); legend();
   }
+  const look = tempsLook(), said = look ? look.words + look.why + (colorLook() || {}).days : '';   // midnight, or a signal lost or back: every screen says the new age at once
+  if (said !== displayedLook) { displayedLook = said; paintStamp(); dayUI(); spotsNote(); }
   refreshPlanWarnings();
   const change = ALERTS.map(a=>[endUnverified(a,Date.now()),warningOld(a,Date.now())]);
   const state = JSON.stringify(change);
@@ -9135,7 +9148,8 @@ function refreshRadarAge() {
     homeHook('draw');
   }
 }
-let displayedAlertState = '';
+let displayedAlertState = '', displayedLook = '';
+for (const e of ['online', 'offline']) window.addEventListener(e, () => refreshRadarAge());
 setInterval(refreshRadarAge, 30000);
 document.addEventListener('visibilitychange', refreshRadarAge);
 setInterval(() => { if (document.visibilityState !== 'visible') return; loadAlerts(); if (wxLiveOn() || !$('#p-today').hidden) loadLive(true); }, 10 * 60000);
@@ -9326,7 +9340,7 @@ if (typeof window.sfcHomeStart === 'function') try {
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, tempsNote: () => !!(D && Array.isArray(D.heads) && D.heads.some(x => /temperature/i.test(String(x)))), lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
-    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts; }, harborOthers, fmtStamp,
+    get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts; }, harborOthers, fmtStamp,
     // the Log book page (logpage.js, v0.33.0): the catch log read-only, and the app's own ways to log, edit, show and restore
     log: { get catches() { return catches; }, get failed() { return logFailed; }, get hidden() { return !!S.hide; }, get openEntry() { return openEntry; }, get openAsk() { return openAsk; }, on: f => logSubs.push(f),
       photo: id => DB.photo(id), condRows, tideWord, moonBucket, MOON_ICON, fmtStamp, logHere, gps: e => gps(L.latLng(e.lat, e.lon)),

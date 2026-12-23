@@ -581,14 +581,15 @@ window.sfcHomeStart = A => {
     let hs = null, rows = [], failed = false;
     try { const hw = harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null; rows = A.areaBanners(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
     if (hs) rows = [{ warn: true, title: stormTitle(hs), detail: 'Storm track. Open Plan for the advisory' }, ...rows];
-    const unchecked = failed || (!rows.length && A.alertsTried && (A.alertsFailed || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
+    const unchecked = failed || (!rows.length && A.alertsTried && (A.alertsFailed || A.alertsPartial || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
     chip.hidden = !(rows.length || unchecked) || !portSet();
     if (chip.hidden) return;
     if (!rows.length) {
-      if (!A.alertsAt || failed) { alertFailed(); return; }
+      if (!A.alertsAt || failed || (A.alertsPartial && !A.alertsFailed)) { alertFailed(); return; }
       chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`;
       chip.title = `${t.textContent}. Open Plan for details`; chip.setAttribute('aria-label', chip.title); return;
     }
+    if (A.alertsPartial) rows = [...rows, { warn: false, title: 'Some warnings couldn’t be read', detail: 'There may be more. Open Plan and check NWS' }];
     chip.className = `hchip multiple ${rows.some(r => r.warn) ? 'warn' : 'adv'}`;
     t.replaceChildren(...rows.map(r => {
       const row = document.createElement('span'), name = document.createElement('b'), detail = document.createElement('small');
