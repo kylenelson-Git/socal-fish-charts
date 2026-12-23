@@ -51,6 +51,7 @@
     "test_bait_card.py",
     "test_pace.py",
     "test_pages.py",
+    "test_warning_order.py",
     "test_trip_options.py",
     "test_trip_restrictions.py",
     "test_area_rules.py",
@@ -65,6 +66,7 @@
     "test_blend_fallback_app.py",
     "test_l3s_nasa.py",
     "test_l3s_nasa_app.py",
+    "test_n21_aws.py",
     "test_styles.py",
     "test_release.py",
     "test_fish_art.py",
@@ -79,9 +81,13 @@
     "test_exports.py",
     "test_plan_properties.py",
     "test_home_aging.py",
+    "test_dates_warnings.py",
+    "test_iphone_icon.py",
+    "test_map_start.py",
+    "test_message_place.py",
     "test_live_review.py",
     "test_catch_place.py",
-   "test_v088.py"
+    "test_v088.py"
   ],
   "server": [
    "test_crew_server.mjs"
