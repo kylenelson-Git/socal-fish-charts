@@ -34,7 +34,7 @@ def made(value=0.2, lat=(0, 90), lon=(-180, 0), platform="NOAA-21", units="mg m^
 def key(t, posted=None):
     p = posted or t + dt.timedelta(hours=10); e = t + dt.timedelta(seconds=85)
     return f"{N.PREFIX}{t:%Y/%m/%d}/OC-WC05-VU750-CHLORA-GRN_v1r61_n21_s{t:%Y%m%d%H%M%S}0_e{e:%Y%m%d%H%M%S}0_c{p:%Y%m%d%H%M%S}0.nc"
-STORE, HITS, MODE = {}, [], {"list": 200, "range": True, "sleep": 0}
+STORE, HITS, MODE = {}, [], {"list": 200, "range": True, "sleep": 0, "file": 206, "trickle": False}
 class Archive(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
@@ -45,9 +45,14 @@ class Archive(http.server.BaseHTTPRequestHandler):
         try:
             if not k:
                 if MODE["list"] != 200: return self.send(MODE["list"], b"no")
+                if MODE["trickle"]:
+                    self.send_response(200); self.send_header("Content-Length", "60"); self.end_headers()
+                    for _ in range(60): self.wfile.write(b"<"); self.wfile.flush(); time.sleep(0.5)
+                    return
                 q = dict(urllib.parse.parse_qsl(u.query)); ks = sorted(x for x in STORE if x.startswith(q["prefix"]) and x > q.get("start-after", ""))
                 return self.send(200, ("<ListBucketResult>" + "".join(f"<Contents><Key>{x}</Key><LastModified>z</LastModified><Size>{len(STORE[x])}</Size></Contents>" for x in ks) + "</ListBucketResult>").encode())
             time.sleep(MODE["sleep"]); r = re.match(r"bytes=(\d+)-(\d+)", self.headers.get("Range", "")); b = STORE[k]
+            if MODE["file"] != 206: return self.send(MODE["file"], b"busy")
             if not r or not MODE["range"]: return self.send(200, b)
             self.send(206, b[int(r[1]):int(r[2]) + 1])
         except (BrokenPipeError, ConnectionError): pass
@@ -102,6 +107,18 @@ STORE.clear(); STORE.update({key(D1): made(0.006)}); did, _ = run("bad9")
 check("nothing usable: an error and no file", isinstance(did, str) and not os.path.exists(dest), did)
 STORE.clear(); STORE.update(keep); MODE["range"] = False; did, _ = run("norange"); MODE["range"] = True
 check("a server that ignores ranges is refused", isinstance(did, str) and "range" in did, did)
+STORE.clear(); STORE.update({key(D1 - dt.timedelta(hours=n)): b"<html>new layout</html>" * 900 for n in range(12)}); n_ = []
+for _ in range(16): run("bad10"); n_.append(len(HITS))
+check("files that never read: stopped after a few, then left alone", max(n_) <= 16 and n_[-1] == 1, n_)
+STORE.clear(); STORE.update({key(D1 - dt.timedelta(hours=n)): made(0.2) for n in range(12)}); MODE["file"] = 503; n_ = []
+for _ in range(4): run("busy"); n_.append(len(HITS))
+MODE["file"] = 206; did, _ = run("busy")
+check("a server that is busy: stopped after a few, and nothing is given up on", max(n_) <= 16 and isinstance(did, dict) and did["new"] == 12, (n_, did))
+f_ = sorted((TMP / "busy").glob("*.npy")); f_[0].write_bytes(b""); f_[1].write_bytes(b"\x93NUMPY"); did, _ = run("busy")
+check("a damaged kept pass is read again", isinstance(did, dict) and did["new"] == 2 and not did["bad"], did)
+STORE.clear(); STORE.update(keep)
+MODE["trickle"] = True; N.LIST_S, was = 2, N.LIST_S; t0 = time.time(); did, _ = run("a"); took = time.time() - t0; MODE["trickle"] = False; N.LIST_S = was
+check("a listing that trickles in: stopped", isinstance(did, str) and took < 5, (did, took))
 MODE["list"] = 503; did, _ = run("a"); MODE["list"] = 200
 check("no listing: an error and no file", isinstance(did, str) and not os.path.exists(dest), did)
 STORE.clear(); did, _ = run("a")
@@ -129,6 +146,7 @@ def choose(amazon, erddap, hand=None, hand_h=5):
         if erddap: csv("in/v_N21.csv", erddap); rep[name] = {"ok": True, "url": "erddap", **fetch.check(name, "in/v_N21.csv")[1]}
         else: rep[name] = {"ok": False, "errors": [{"curl": "404"}]}
         return bool(erddap)
+    global STATUS; STATUS = status
     was = N.update, fetch.get; N.update, fetch.get = upd, get
     try: fetch.color_from_amazon("v_N21", [], status, report)
     finally: N.update, fetch.get = was
@@ -142,7 +160,18 @@ u, asked, r, _ = choose(None, OLD, D1, 80); check("a copy over 72 hours in hand 
 u, asked, r, _ = choose(None, D1, D2); check("Amazon fails and ERDDAP is newer: ERDDAP's", u == stamp(D1) and not r.get("stale"), (u, r))
 u, asked, r, _ = choose(noon(6), D1); check("Amazon answers but is days old: the newer ERDDAP map", u == stamp(D1) and asked, (u, r))
 u, asked, r, left = choose(noon(6), OLD); check("Amazon is days old and ERDDAP older: Amazon's", u == stamp(noon(6)) and not left, (u, r, left))
+u, asked, r, left = choose(D2, None, D1); check("Amazon answers with an older map than the copy in hand: the copy stands", u == stamp(D1) and r.get("stale") and not left, (u, r, left))
+u, asked, r, left = choose(noon(6), None, D1); check("the same when Amazon stalled and ERDDAP is down", u == stamp(D1) and r.get("stale") and not left, (u, r, left))
+u, asked, r, _ = choose(D1, None, D1); check("the same newest pass: the fresh download", u == stamp(D1) and not r.get("stale") and STATUS["v_N21"]["src"] == "Amazon", (u, r))
+csv("in/v_N21.last", D1); fetch.n21_switched_off(STATUS); check("switched off: Amazon's copy goes", not os.path.exists("in/v_N21.last") and "src" not in STATUS["v_N21"], STATUS)
+choose(None, D1); csv("in/v_N21.last", D1); fetch.n21_switched_off(STATUS); check("switched off: ERDDAP's copy stays", os.path.exists("in/v_N21.last"), STATUS)
+late, was = [], (N.update, fetch.get, fetch.elapsed_s); N.update = lambda p, budget=0, **k: late.append(budget) or (_ for _ in ()).throw(N.N21Error("x")); fetch.get = lambda *a, **k: False
+for e in (100, 300, 500): fetch.elapsed_s = lambda e=e: e; fetch.color_from_amazon("v_N21", [], {}, {})
+N.update, fetch.get, fetch.elapsed_s = was
+check("late in a slow build Amazon isn't started, so ERDDAP's try and the settling still fit", late[0] == N.BUDGET_S and all(b < N.MIN_S or e + b + fetch.BUDGET <= fetch.LIMIT_S - 200 for e, b in zip((100, 300, 500), late)), late)
 u, asked, r, _ = choose(None, None); check("neither, nothing in hand: missing", u is None and not r["ok"], (u, r))
+for f in os.listdir("in"):
+    if os.path.isfile("in/" + f): os.remove("in/" + f)
 src = (PIPE / "fetch.py").read_text(); yml = (ROOT / ".github/workflows/daily.yml").read_text()
 check("on by default in the build, off with the variable at 0", "SFC_N21_AWS: ${{ vars.SFC_N21_AWS || '1' }}" in yml and 'g[0] == "v_N21" and n21_on()' in src)
 
@@ -151,18 +180,30 @@ S3 = ("m_S3A", "m_S3B", "olci_S3A", "olci_S3B")
 def local(have, switch="1"):
     """fetch.py --local on small files: have = {feed: newest time}. -> (in/CHL_OK's word or None, the report)"""
     w = pathlib.Path(tempfile.mkdtemp(dir=TMP)); (w / "src").mkdir()
-    for f, t in have.items(): csv(w / "src" / f"{f}.csv", t)
+    for f, t in have.items():
+        if isinstance(t, dict): N.write_csv(w / "src" / f"{f}.csv", [(k, np.where(np.arange(len(N.LATS) * len(N.LONS)).reshape(len(N.LATS), -1) < n, 0.2, np.nan)) for k, n in t.items()])
+        else: csv(w / "src" / f"{f}.csv", t)
     p = subprocess.run([sys.executable, str(PIPE / "fetch.py"), "--local", "src"], cwd=w, capture_output=True, text=True, env={**os.environ, "SFC_N21_AWS": switch})
     return ((w / "in/CHL_OK").read_text() if (w / "in/CHL_OK").exists() else None), json.load(open(w / "fetch_report.json"))
-w, rep = local({"v_N21": D1}); check("no Sentinel-3, a recent NOAA-21: alone", w == "NOAA-21" and rep["chl_alone"] == "NOAA-21" and rep["chl_ok"] is False, (w, rep))
-w, r_ = local({"v_N21": D1, "m_S3A": D1, "m_S3B": D1, "olci_S3A": D1}); check("one Sentinel-3 file missing: alone", w == "NOAA-21", w)
+CLEAR = {D2: 20000, D1: 20000}
+w, r_ = local({"v_N21": {noon(12): 20000, D1: 300}}); check("clear long ago and cloudy now: no color map", w is None and "chl_alone" not in r_, w)
+w, r_ = local({"v_N21": {D2: 20000, D1: 300}}); check("the clear pass counts, not the cloudy newer one", w == "NOAA-21" and r_["chl_alone"]["last"] == stamp(D2), r_.get("chl_alone"))
+w, rep = local({"v_N21": CLEAR}); check("no Sentinel-3, a recent NOAA-21: alone", w == "NOAA-21" and rep["chl_alone"] == {"by": "NOAA-21", "last": stamp(D1)} and rep["chl_ok"] is False, (w, rep))
+w, r_ = local({"v_N21": CLEAR, "m_S3A": D1, "m_S3B": D1, "olci_S3A": D1}); check("one Sentinel-3 file missing: alone", w == "NOAA-21", w)
 w, r_ = local({"v_N21": D1, **{f: D1 for f in S3}}); check("Sentinel-3 there: as before", w == "ok" and "chl_alone" not in r_, w)
-w, r_ = local({"v_N21": noon(7)}); check("NOAA-21 a week old: no color map", w is None and "chl_alone" not in r_, w)
+w, r_ = local({"v_N21": {noon(7): 20000}}); check("NOAA-21 a week old: no color map", w is None and "chl_alone" not in r_, w)
 w, r_ = local({}); check("neither: no color map", w is None, w)
-w, r_ = local({"v_N21": D1}, "0"); check("switched off: no color map, as before", w is None and "chl_alone" not in r_, w)
+w, r_ = local({"v_N21": CLEAR}, "0"); check("switched off: no color map, as before", w is None and "chl_alone" not in r_, w)
 L, _ = heads.lines(rep, {}, False); L = [l for l in L if "water color" in l]
-check("the heads-up says NOAA-21 alone and estimated", len(L) == 1 and "NOAA-21 satellite alone" in L[0] and "estimated calibration" in L[0] and "newest pass" in L[0], L)
+check("the heads-up says NOAA-21 alone and estimated", len(L) == 1 and "NOAA-21 satellite alone" in L[0] and "estimated calibration" in L[0] and "newest clear pass" in L[0], L)
 L, _ = heads.lines(rep, {}, True); check("a failed build doesn't say it", not any("NOAA-21" in l for l in L), L)
+
+def heads_main(chl):
+    w = pathlib.Path(tempfile.mkdtemp(dir=TMP)); (w / "p/in").mkdir(parents=True); (w / "web/data").mkdir(parents=True)
+    json.dump({"chl": chl}, open(w / "web/data/app.json", "w")); json.dump({**rep, "run_utc": fetch.iso(dt.datetime.now(dt.timezone.utc))}, open(w / "p/fetch_report.json", "w"))
+    p = subprocess.run([sys.executable, str(PIPE / "heads.py")], cwd=w / "p", capture_output=True, text=True); return [l for l in json.load(open(w / "web/data/app.json")).get("heads", [p.stderr]) if "ater color" in l]
+a_, b_ = heads_main({"now": "x"}), heads_main(None)
+check("the heads-up speaks of a map only when there is one", len(a_) == 1 and "NOAA-21 satellite alone" in a_[0] and len(b_) == 1 and "missing today" in b_[0], (a_, b_))
 
 # ---------- 5. big_chl.py on NOAA-21 alone ----------
 w = TMP / "chl"; (w / "in").mkdir(parents=True)

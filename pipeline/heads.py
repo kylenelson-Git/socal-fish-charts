@@ -76,8 +76,8 @@ def lines(report, status, failed):
                        f"is over {MAX_COPY_H} hours old. This chart is NASA’s smoother gap-free blend tuned to the buoys, so temperature breaks "
                        f"aren’t drawn and it’s less sure away from the buoys.")
         elif key == "chl" and report.get("chl_alone") and not failed:   # fetch.py: no Sentinel-3 copy young enough, NOAA-21 stands alone
-            new = obs(report.get("v_N21", {}).get("last"))
-            out.append(f"Sentinel-3’s water color isn’t arriving, so this map uses the {report['chl_alone']} satellite alone{f' (newest pass {say(new)})' if new else ''}. Its colors use an estimated calibration.")
+            new = obs(report["chl_alone"].get("last"))
+            out.append(f"Sentinel-3’s water color isn’t arriving, so this map uses the {report['chl_alone']['by']} satellite alone{f' (newest clear pass {say(new)})' if new else ''}. Its colors use an estimated calibration.")
         elif key == "chl" and missing and not failed:   # a required Sentinel-3 file is missing: the build skips the color map
             # (chl_ok false, no in/CHL_OK in daily.yml), so a kept copy or an unknown dataset elsewhere can't be what's shown (Dec 16, 2026)
             out.append(f"{Name} didn’t download, and there’s no recent copy to fall back on, so it’s missing today.")
@@ -118,6 +118,7 @@ def main():
         except (OSError, ValueError): return d
     report, status = load("fetch_report.json", {}), load("in/status.json", {})
     if report.get("run_utc") and (when(report["run_utc"]) is None or hours(when(report["run_utc"])) > 3): report = {}   # a report left over from an older run says nothing about this one
+    if report.get("chl_alone") and not (load("../web/data/app.json", None) or {}).get("chl"): report.pop("chl_alone")   # big_chl.py couldn't make the map after all
     heads, oldest = lines(report, status, failed)
     wind = load("../web/data/wind.json", None)
     heads += wind_lines(wind)

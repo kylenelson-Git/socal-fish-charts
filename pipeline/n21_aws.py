@@ -21,6 +21,9 @@ DAYS = 16                 # as fetch.py asks ERDDAP
 BUDGET_S, MIN_S = 150, 30
 WORKERS = 4               # files read at once (h5py reads one at a time in a process)
 MAX_BYTES = 12_000_000    # of one file: the four big chunks of a map, compressed, are 1 to 4 MB
+LIST_S = 30               # the listing's hard end
+TRIES = 3                 # a file whose content is wrong or damaged is asked for in this many builds, then left alone
+GIVE_UP = 5               # failures in a row with nothing read: the archive is having a bad hour, the rest wait for the next build
 OLD_H = 96                # a newest pass older than this: ERDDAP is asked too
 STEP = 0.0225
 LATS = [round(round(LAT1 + 0.00625, 5) - STEP * k, 5) for k in range(int((LAT1 - LAT0 + 0.01) / STEP) + 1)]
@@ -35,14 +38,18 @@ when = lambda s: dt.datetime.strptime(s, "%Y%m%d%H%M%S").replace(tzinfo=dt.timez
 
 def http_get(url, span=None, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": polite.UA, **({"Range": f"bytes={span[0]}-{span[1]}"} if span else {})})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        if span and r.status != 206: raise N21Error("the archive ignored a range request")
-        return r.read(MAX_BYTES + 1)
+    host = urllib.parse.urlsplit(url).hostname
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r: status, body = r.status, r.read(MAX_BYTES + 1)
+    except Exception as e: polite.note(host, False, type(e).__name__); raise
+    polite.note(host, True)   # counted like NOAA's own servers
+    if span and status != 206: raise N21Error("the archive ignored a range request")
+    return body
 
 class Remote(io.RawIOBase):
     """A file on the archive, read in blocks by HTTP range as h5py asks for them."""
     BLOCK = 1 << 18
-    def __init__(self, url, size): self.url, self.size, self.pos, self.blocks, self.got = url, size, 0, {}, 0
+    def __init__(self, url, size): self.url, self.size, self.pos, self.blocks, self.got, self.net = url, size, 0, {}, 0, False
     def readable(self): return True
     def seekable(self): return True
     def tell(self): return self.pos
@@ -55,8 +62,9 @@ class Remote(io.RawIOBase):
         if need:
             a, z = need[0] * self.BLOCK, min((need[-1] + 1) * self.BLOCK, self.size)
             if self.got + z - a > MAX_BYTES: raise N21Error("file asks for too much")
-            d = http_get(self.url, (a, z - 1)); self.got += len(d)
+            self.net = True; d = http_get(self.url, (a, z - 1)); self.got += len(d)
             if len(d) != z - a: raise N21Error("a part of the file didn't arrive whole")
+            self.net = False
             for k in range(need[0], need[-1] + 1): self.blocks[k] = d[k * self.BLOCK - a:(k + 1) * self.BLOCK - a]
         d = b"".join(self.blocks[k] for k in range(first, last + 1))[self.pos - first * self.BLOCK:end - first * self.BLOCK]
         b[:len(d)] = d; self.pos += len(d); return len(d)
@@ -86,10 +94,10 @@ def read_file(f):
     return c.astype("f4")
 
 def read_one(job):
-    key, size, host = job
-    try: return key, read_file(io.BufferedReader(Remote(host + key, size), 1 << 16)), None
-    except N21Error as e: return key, None, str(e)
-    except Exception as e: return key, None, f"{type(e).__name__}: {e}"[:160]   # noqa: BLE001  (h5py raises OSError, KeyError, ValueError on a damaged file)
+    """-> (key, the lattice or None, the error or None, was it the connection rather than the file)"""
+    key, size, host = job; f = Remote(host + key, size)
+    try: return key, read_file(io.BufferedReader(f, 1 << 16)), None, False
+    except Exception as e: return key, None, (str(e) if isinstance(e, N21Error) else f"{type(e).__name__}: {e}")[:160], f.net   # noqa: BLE001  (h5py raises OSError, KeyError, ValueError on a damaged file)
 
 def listing(now, host):
     """{pass start: (key, size)} of the last DAYS days, the newest posting of each."""
@@ -111,14 +119,19 @@ def load_index(folder):
         return ix if isinstance(ix, dict) and ix.get("lattice") == [LATS[0], LONS[0], len(LATS), len(LONS)] and isinstance(ix.get("files"), dict) else {}
     except (OSError, ValueError): return {}
 
+def kept(folder, s):
+    """A kept pass, or None when its file is missing or damaged."""
+    try: c = np.load(os.path.join(folder, s + ".npy"))
+    except (OSError, ValueError, EOFError): return None
+    return c if c.shape == (len(LATS), len(LONS)) else None
+
 def day_maps(folder, files):
     """[(time, lattice)] a day, oldest first, from the kept passes: files = {pass start: {"key", "sees"}}"""
     days = {}
     for s, e in sorted(files.items()):
         if not e["sees"]: continue
-        try: c = np.load(os.path.join(folder, s + ".npy"))
-        except (OSError, ValueError): continue
-        if c.shape == (len(LATS), len(LONS)): days.setdefault(s[:8], []).append((s, c))
+        c = kept(folder, s)
+        if c is not None: days.setdefault(s[:8], []).append((s, c))
     out = []
     for _, parts in sorted(days.items()):
         passes = []   # files of one pass are 85 seconds apart
@@ -143,23 +156,30 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=HOST):
     end = time.monotonic() + budget; now = now or dt.datetime.now(dt.timezone.utc)
     if budget < MIN_S: raise N21Error("no time left in this build")
     os.makedirs(folder, exist_ok=True)
-    try: listed = listing(now, host)
+    import types, l3s_nasa
+    try:
+        with l3s_nasa.wall(min(LIST_S, budget)): listed = listing(now, host)   # a hard end: a server that sends a byte a second never trips a socket timeout
     except N21Error: raise
     except Exception as e: raise N21Error(f"the archive didn't answer ({type(e).__name__})") from None   # noqa: BLE001
     if not listed: raise N21Error("the archive lists no files")
-    old = load_index(folder).get("files", {})
-    files = {s: e for s, e in old.items() if s in listed and e.get("key") == listed[s][0] and (not e["sees"] or os.path.exists(os.path.join(folder, s + ".npy")))}
-    todo = sorted((s for s in listed if s not in files), reverse=True); new, bad = 0, []   # newest first
+    ix = load_index(folder); names = {k for k, _ in listed.values()}
+    old = {s: e for s, e in ix.get("files", {}).items() if s in listed and (not e["sees"] or kept(folder, s) is not None)}
+    tries = {k: n for k, n in (ix.get("tries") or {}).items() if k in names}
+    files = {s: e for s, e in old.items() if e.get("key") == listed[s][0]}
+    todo = sorted((s for s in listed if s not in files and tries.get(listed[s][0], 0) < TRIES), reverse=True); new, bad, row = 0, [], 0   # newest first
     if todo:
-        import types, l3s_nasa
         l3s_nasa.ensure_h5py(types.SimpleNamespace(left=lambda cap=60: max(5, min(cap, end - time.monotonic()))))
         start = {listed[s][0]: s for s in todo}
         ex = cf.ProcessPoolExecutor(WORKERS, mp_context=multiprocessing.get_context("fork"))
         try:
             jobs = [ex.submit(read_one, (*listed[s], host)) for s in todo]
             for j in cf.as_completed(jobs, timeout=max(1, end - time.monotonic())):
-                key, c, err = j.result(); s = start[key]
-                if err: bad.append(f"{s}: {err}"); continue
+                key, c, err, net = j.result(); s = start[key]
+                if err:
+                    bad.append(f"{s}: {err}"); row += 1
+                    if not net: tries[key] = tries.get(key, 0) + 1
+                    if row >= GIVE_UP and not new: break
+                    continue
                 if c is not None:
                     np.save(os.path.join(folder, s + ".part.npy"), c); os.replace(os.path.join(folder, s + ".part.npy"), os.path.join(folder, s + ".npy"))
                 files[s] = {"key": key, "sees": c is not None}; new += 1
@@ -169,8 +189,8 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=HOST):
             for p in procs: p.terminate()
     # a re-posted file that couldn't be read yet: the copy we had stays until it can
     for s, e in old.items():
-        if s in listed and s not in files and (not e["sees"] or os.path.exists(os.path.join(folder, s + ".npy"))): files[s] = e
-    with open(os.path.join(folder, "index.part"), "w") as f: json.dump({"lattice": [LATS[0], LONS[0], len(LATS), len(LONS)], "files": files}, f)
+        files.setdefault(s, e)
+    with open(os.path.join(folder, "index.part"), "w") as f: json.dump({"lattice": [LATS[0], LONS[0], len(LATS), len(LONS)], "files": files, "tries": tries}, f)
     os.replace(os.path.join(folder, "index.part"), os.path.join(folder, "index.json"))
     for fn in os.listdir(folder):
         if fn.endswith(".npy") and fn[:-4] not in files: os.remove(os.path.join(folder, fn))

@@ -5,8 +5,8 @@ Requirement: the spec's "Fresher water color from NOAA's Amazon copy". Kyle appr
 Why: CoastWatch's NOAA-21 (and NOAA-20) water color has had no day newer than Dec 10, and its Sentinel-3 files fail on and off since Dec 18.
 
 - `pipeline/n21_aws.py`: one listing a build, each new file read once by HTTP range (about 10 to 16 MB a day), one map a day on ERDDAP's lattice.
-- `fetch.py` `color_from_amazon()`: Amazon whole or ERDDAP whole, never mixed; an Amazon failure never brings back an older map than the copy in hand.
-- NOAA-21 alone: `in/CHL_OK` says "NOAA-21" when a Sentinel-3 file has no copy under 72 h and NOAA-21's newest pass is under 120 h old. big_chl.py
+- `fetch.py` `color_from_amazon()`: the newest of Amazon's map, ERDDAP's and the last good copy (under 72 h), whole, never mixed. After 72 h without Amazon, ERDDAP's older map is the gap fill again, as before this change.
+- NOAA-21 alone: `in/CHL_OK` says "NOAA-21" when a Sentinel-3 file has no copy under 72 h and NOAA-21's newest pass that saw at least 15% of the water is under 120 h old. big_chl.py
   then uses its usual match to Sentinel-3 (-0.174 in log10), marks every day estimated, and the app's note, credit and heads-up say so.
 
 Measured Dec 22, 2026: on Dec 9 and 10 (the days both have) the two copies see the same spots within 1%, Amazon reading 9% and 5% higher in the middle.
