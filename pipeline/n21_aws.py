@@ -8,7 +8,7 @@ array on the lattice fetch.py asks ERDDAP for (0.0225 degree). A file NOAA re-po
 Written as the same CSV ERDDAP gives, one map a day: where two passes saw a spot, the pass that saw more of the chart that day wins.
 Needs h5py besides numpy (l3s_nasa.ensure_h5py installs it on a build that has a new file to read).
 """
-import concurrent.futures as cf, datetime as dt, io, json, multiprocessing, os, re, sys, time, urllib.parse, urllib.request
+import contextlib, concurrent.futures as cf, datetime as dt, io, json, multiprocessing, os, re, sys, time, urllib.parse, urllib.request
 import numpy as np
 from big_cfg import LON0, LAT0, LON1, LAT1
 import polite; polite.install()
@@ -104,7 +104,8 @@ def read_one(job):
         if c is not None: np.save(keep + ".part.npy", c)
         return key, c is not None, None, False
     except Exception as e: return key, None, (str(e) if isinstance(e, N21Error) else f"{type(e).__name__}: {e}")[:160], f.net   # noqa: BLE001  (h5py raises OSError, KeyError, ValueError on a damaged file)
-    finally: os.remove(keep + ".open")
+    finally:
+        with contextlib.suppress(FileNotFoundError): os.remove(keep + ".open")
 
 def listing(now, host):
     """{pass start: (key, size)} of the last DAYS days, the newest posting of each."""
@@ -179,34 +180,51 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=None):
         l3s_nasa.ensure_h5py(types.SimpleNamespace(left=lambda cap=60: max(5, min(cap, end - time.monotonic()))))
         try: import h5py  # noqa: F401
         except Exception as e: raise N21Error(f"h5py doesn't load ({type(e).__name__})") from None   # noqa: BLE001  (never blamed on the files)
-        start = {listed[s][0]: s for s in todo}
-        ex = cf.ProcessPoolExecutor(WORKERS, mp_context=multiprocessing.get_context("fork"))
-        try:
-            with l3s_nasa.wall(end - time.monotonic()):   # the same hard end for the files
-                jobs = [ex.submit(read_one, (*listed[s], host, os.path.join(folder, s))) for s in todo]
+        for fn in os.listdir(folder):   # left by a build that was killed
+            if fn.endswith(".open"): os.remove(os.path.join(folder, fn))
+        def read(names, workers):
+            """Reads them into `files`. -> the ones being read when h5py itself crashed (none, normally)."""
+            nonlocal new, row
+            start = {listed[s][0]: s for s in names}; ex = cf.ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork"))
+            try:
+                jobs = [ex.submit(read_one, (*listed[s], host, os.path.join(folder, s))) for s in names]
                 for j in cf.as_completed(jobs):
                     key, sees, err, net = j.result(); s = start[key]
                     if err:
-                        bad.append(f"{s}: {err}"); row += 1
+                        bad.append(f"{s}: {err}"); row += 1; failed.add(s)
                         if not net: tries[key] = tries.get(key, 0) + 1
                         if row >= GIVE_UP and not new: break
                         continue
                     if sees: os.replace(os.path.join(folder, s + ".part.npy"), os.path.join(folder, s + ".npy"))
                     files[s] = {"key": key, "sees": sees}; new += 1
+            except cf.process.BrokenProcessPool:
+                down = [s for s in names if os.path.exists(os.path.join(folder, s + ".open"))]
+                for s in down: os.remove(os.path.join(folder, s + ".open"))
+                return down or names[:1]
+            finally:
+                procs = list((ex._processes or {}).values()); ex.shutdown(wait=False, cancel_futures=True)
+                for p in procs: p.terminate()
+                for p in procs: p.join(1)
+            return []
+        failed, crashed = set(), []
+        try:
+            with l3s_nasa.wall(end - time.monotonic()):   # the same hard end for the files
+                while True:
+                    down = read([s for s in todo if s not in files and s not in failed], WORKERS)
+                    for s in down:   # one of these crashed the reader: each again alone, so only that one is blamed
+                        if read([s], 1): crashed.append(s); failed.add(s); bad.append(f"{s}: the reader crashed")
+                    if not down or len(crashed) >= GIVE_UP or row >= GIVE_UP and not new or not set(todo) - set(files) - failed: break
         except l3s_nasa.TimesUp: pass   # the rest are read next build
-        except cf.process.BrokenProcessPool:   # h5py itself crashed on a file: a try against those being read, so it can't block the rest for good
-            down = [s for s in todo if os.path.exists(os.path.join(folder, s + ".open"))]; bad.append(f"{', '.join(down)}: a reader crashed")
-            for s in down: tries[listed[s][0]] = tries.get(listed[s][0], 0) + 1
-        finally:
-            procs = list((ex._processes or {}).values()); ex.shutdown(wait=False, cancel_futures=True)
-            for p in procs: p.terminate()
+        if new:   # (when every file crashes it, the reader is at fault)
+            for s in crashed: tries[listed[s][0]] = tries.get(listed[s][0], 0) + 1
     # a re-posted file that couldn't be read yet: the copy we had stays until it can
     for s, e in old.items():
         files.setdefault(s, e)
     with open(os.path.join(folder, "index.part"), "w") as f: json.dump({"lattice": [LATS[0], LONS[0], len(LATS), len(LONS)], "files": files, "tries": tries}, f)
     os.replace(os.path.join(folder, "index.part"), os.path.join(folder, "index.json"))
     for fn in os.listdir(folder):
-        if fn.endswith(".open") or fn.endswith(".npy") and fn[:-4] not in files: os.remove(os.path.join(folder, fn))
+        if fn.endswith(".open") or fn.endswith(".npy") and fn[:-4] not in files:
+            with contextlib.suppress(FileNotFoundError): os.remove(os.path.join(folder, fn))
     maps = day_maps(folder, files)
     if not maps: raise N21Error("no pass over the chart could be read" + (f" ({bad[0]})" if bad else ""))
     write_csv(dest, maps)

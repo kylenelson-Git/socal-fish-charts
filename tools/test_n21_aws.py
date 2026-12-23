@@ -150,8 +150,13 @@ ends = []; import l3s_nasa as L; w_ = L.wall; L.wall = lambda sec: ends.append(s
 STORE.clear(); STORE.update(keep); run("top", 140); STORE[key(NOW - dt.timedelta(hours=20))] = made(0.2); run("top", 140); STORE[key(NOW - dt.timedelta(hours=16))] = made(0.2); run("top", 140); L.wall = w_
 check("the first read has the whole budget, a top-up a minute", ends[1] > 100 and ends[-1] <= N.TOPUP_S, ends)
 STORE.clear(); STORE.update(keep); bad_ = key(D1 + dt.timedelta(minutes=5)); STORE[bad_] = b"x" * 100; r_ = N.read_file
-N.read_file = lambda f: os.kill(os.getpid(), 11) if f.raw.size == 100 else r_(f); d_ = [run("crash")[0] for _ in range(4)]; N.read_file = r_
-check("a file that crashes the reader: said, given up on after three, the rest read", "crashed" in str(d_[0]) and isinstance(d_[3], dict) and not d_[3]["bad"], d_)
+N.read_file = lambda f: os.kill(os.getpid(), 11) if f.raw.size == 100 else r_(f); d_ = []
+for n in range(5):   # one more good file each build
+    d_.append(run("crash")[0]); STORE[key(D1 + dt.timedelta(minutes=n, seconds=30))] = made(0.2)
+check("a file that crashes the reader: said, the good ones beside it still read in that build, given up on after three", all(isinstance(d, dict) for d in d_) and [d["new"] for d in d_] == [5, 1, 1, 1, 1] and [len(d["bad"]) for d in d_] == [1, 1, 1, 0, 0] and "crashed" in str(d_[0]["bad"]), d_)
+STORE.clear(); STORE.update(keep)
+N.read_file = lambda f: os.kill(os.getpid(), 11); d_ = [run("allcrash")[0] for _ in range(4)]; N.read_file = r_; d5, _ = run("allcrash")
+check("a reader that crashes on everything: no file is blamed for it", all(isinstance(d, str) for d in d_) and isinstance(d5, dict) and d5["new"] == 5, (d_, d5))
 did, _ = run("a", 5)
 check("no time left in the build: not started", isinstance(did, str) and not HITS, did)
 
