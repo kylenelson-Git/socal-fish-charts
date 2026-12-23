@@ -73,7 +73,8 @@
     "test_exports.py",
     "test_plan_properties.py",
     "test_home_aging.py",
-    "test_live_review.py"
+    "test_live_review.py",
+    "test_catch_place.py"
   ],
   "server": [
    "test_crew_server.mjs"

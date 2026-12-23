@@ -6007,7 +6007,9 @@ $('#lfWays').onclick = e => {
   const b = e.target.closest('button[data-way]'), f = form; if (!b || !f) return; const w = b.dataset.way;
   if (w === 'gps') { findMe(); return; }
   f.finding = null; f.gpsMiss = false;   // another way was chosen: a late GPS answer no longer counts
-  if (w === 'map') { f.way = ''; drawWhere(); placeOnMap(); return; }
+  if (w === 'map') { f.way = ''; drawWhere();
+    placeOnMap({ from: f.ll || (lastFix && Date.now() - lastFix.t < 36e5 ? lastFix.ll : null), say: 'Drag the pin, or tap the map', snaps: true, done: (ll, n) => { if (form === f) setPlace(ll, n ? 'mark' : 'pin', n); },
+      after: () => { if (form === f) $('#lfWays button[data-way="map"]').focus({ preventScroll: true }); } }); return; }
   f.way = f.way === w ? '' : w; drawWhere();
   if (f.way === 'spots') { $('#lfMineQ').value = ''; drawMine(); }
   if (f.way === 'type') { $('#lfLL').value = ''; readTyped(); $('#lfLL').focus(); }
@@ -6034,9 +6036,9 @@ $('#lfLL').addEventListener('keydown', e => { if (e.key === 'Enter') { e.prevent
 $('#lfLLUse').onclick = () => { const ll = readTyped(); if (ll) setPlace(ll, 'typed'); };
 // The pin on the app's own map, with whatever map and saved tiles are showing. The form waits underneath, untouched.
 let placing = null;
-function placeOnMap() {
-  const f = form; if (!f || placing) return;
-  const was = [map.getCenter(), map.getZoom()], from = f.ll || (lastFix && Date.now() - lastFix.t < 36e5 ? lastFix.ll : null), card = $('#placeCard');
+function placeOnMap({ from, say, snaps, done, after }) {   // done(place, the saved spot's name if it's exactly one of yours); after() runs however it ends
+  if (placing) return;
+  const was = [map.getCenter(), map.getZoom()], card = $('#placeCard'); $('#placeBar').textContent = say;
   let at = null, name = '', pin = null;
   const show = () => {
     const d = placeDoubt(at), ft = depthAt(at);
@@ -6045,14 +6047,14 @@ function placeOnMap() {
   };
   const move = (ll, snap = true) => {
     at = L.latLng(ll.lat, ll.lng); name = '';
-    if (snap && !S.hide) { const p = map.latLngToContainerPoint(at); let best = 22;   // on or beside one of your spots: exactly that spot
+    if (snap && snaps && !S.hide) { const p = map.latLngToContainerPoint(at); let best = 22;   // on or beside one of your spots: exactly that spot
       for (const m of marks) { const d = map.latLngToContainerPoint([m.lat, m.lon]).distanceTo(p); if (d < best) { best = d; at = L.latLng(m.lat, m.lon); name = m.name || 'Spot'; } } }
     if (pin) pin.setLatLng(at); show();
   };
   const end = () => {
     if (!placing) return; placing = null; depthL.off('load', show); pin.remove(); card.hidden = true; document.body.classList.remove('placing'); map.setView(was[0], was[1], { animate: false });
     removeEventListener('popstate', end); document.removeEventListener('keydown', esc1);
-    if (form === f) $('#lfWays button[data-way="map"]').focus({ preventScroll: true });
+    if (after) after();
   };
   const esc1 = e => { if (e.key === 'Escape') end(); };
   placing = { move, end };
@@ -6062,7 +6064,7 @@ function placeOnMap() {
   pin = L.marker(start, { pane: 'popupPane', draggable: true, autoPan: true, autoPanPadding: [40, 90], title: 'Drag to where you caught it', icon: L.divIcon({ className: 'placepin', html: '<i></i>', iconSize: [44, 56], iconAnchor: [22, 50] }) }).addTo(map);
   pin.on('drag', () => move(pin.getLatLng(), false)); pin.on('dragend', () => move(pin.getLatLng()));
   move(from || start, false); map.panBy([0, Math.round(card.offsetHeight / 2)], { animate: false });   // the pin sits in the middle of the map that shows above the card
-  $('#plCancel').onclick = end; $('#plUse').onclick = () => { const ll = at, n = name; end(); if (form === f) setPlace(ll, n ? 'mark' : 'pin', n); };
+  $('#plCancel').onclick = end; $('#plUse').onclick = () => { const ll = at, n = name; end(); done(ll, n); };
   depthL.on('load', show); addEventListener('popstate', end); document.addEventListener('keydown', esc1);
 }
 // The readings that belong to one place and moment. A saved catch moved more than a quarter mile, or by more than an hour, never keeps them as its own:
@@ -7402,9 +7404,12 @@ async function saveSpotHere() {
   else if (lastFix && Date.now() - lastFix.t < 30000) { ll = lastFix.ll; how = 'your GPS position'; }
   else {
     toast('Getting your position…', 0);
-    try { const p = await gpsFix(); ll = L.latLng(p.coords.latitude, p.coords.longitude); lastFix = { ll, t: Date.now() }; how = 'your GPS position'; }
-    catch (e) { ll = map.getCenter(); how = 'center of the map (no GPS fix; drag the map, then save again)'; }
-    $('#toast').hidden = true;
+    const p = await soon(gpsFix().catch(() => null), 12000); $('#toast').hidden = true;
+    if (p) { ll = L.latLng(p.coords.latitude, p.coords.longitude); lastFix = { ll, t: Date.now() }; how = 'your GPS position'; }
+    else {   // Kyle, Dec 22: without GPS a spot is placed first; the middle of the map is never saved as a place by itself
+      if (placing || form || !$('#spotForm').hidden) return;   // (something else was opened while it looked)
+      placeOnMap({ from: null, say: 'No GPS. Put the pin on your spot', snaps: false, done: at => openSpotForm(at, 'the pin you placed') }); return;
+    }
   }
   openSpotForm(ll, how);
 }
