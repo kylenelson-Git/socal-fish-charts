@@ -180,5 +180,5 @@
   "test_accuracy_scoring.py": "none",
   "test_exports.py": "none"
  },
- "timeouts": {"test_layer_buttons.py": 600, "test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_top_label.py": 600, "test_goto_hide.py": 600, "test_styles.py": 600, "test_past_days.py": 900}
+ "timeouts": {"test_layer_buttons.py": 600, "test_blend_fallback.py": 600, "test_chl_fallback.py": 900, "test_top_label.py": 600, "test_goto_hide.py": 600, "test_track_lines.py": 600, "test_styles.py": 600, "test_past_days.py": 900}
 }
