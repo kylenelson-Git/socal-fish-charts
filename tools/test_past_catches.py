@@ -174,13 +174,13 @@ async def main():
             def uv(h, la, lo):   # hour index 1 = midnight. 33.4 N: good until 8 AM, one hour at noon, two at 4 PM; nothing at all north of 33.8
                 if la > 33.8: return None
                 hr = h - 1; return (-22, 22) if hr <= 8 or hr == 12 or hr in (16, 17) else None
-            f = dayfile(D, sst=sst(lambda la, lo: None if (lo > -117.99 and la > 33.3) else 64.4), cur2=None, cur6=radar(26, uv), obs=[
+            f = dayfile(D, sst=sst(lambda la, lo: None if (lo > -117.99 and la > 33.3) or (lo > -117.30 and la < 33.2) else 64.4), cur2=None, cur6=radar(26, uv), obs=[
                 buoy("FAR01", "Far Pier", 34.1, -118.1, wind=[(m, 10, 5, 7) for m in range(0, 1440, 60)]), buoy("LATE1", "Late Pier", 33.45, -118.05, wind=[(6 * 60, 100, 9, 10)], waves=[(6 * 60, 2, 9, 200)])])
-            log = [w(6, i="ok"), w(12, i="one"), w(16, i="two"), w(6, i="north", pos=(33.93, -118.52)), w(6, i="bay", pos=BAY), w(6, i="edge", pos=(33.4123, -117.985)), w(8, i="late"), w(6, i="inland", pos=(33.60, -117.75))]
+            log = [w(6, i="ok"), w(12, i="one"), w(16, i="two"), w(6, i="north", pos=(33.93, -118.52)), w(6, i="bay", pos=BAY), w(6, i="edge", pos=(33.4123, -117.985)), w(8, i="late"), w(6, i="inland", pos=(33.60, -117.75)), w(6, i="beach", pos=(33.008, -117.276)), w(6, i="valley", pos=(33.008, -117.255))]
             ctx, pg = await page(log, {"2026-10-20": f}); got = await book(pg, has(pg, "ok", "sst")); c = {k: v["cond"] for k, v in got.items()}
             check("4_one_hour_of_radar_is_not_enough", "cur" not in c["one"], c["one"]); check("4_two_of_three_hours_are", "cur" in c["two"] and "cur" in c["ok"], c["two"])
             check("4_no_radar_in_a_bay", "cur" not in c["bay"], c["bay"]); check("4_no_radar_where_it_never_reads", "cur" not in c["north"], c["north"])
-            check("4_a_cell_of_land_uses_the_water_beside_it", c["edge"].get("sst", {}).get("f") == 64, c["edge"]); check("4_no_water_reading_far_inland", "sst" not in c["inland"], c["inland"])
+            check("4_a_cell_of_land_uses_the_water_beside_it", c["edge"].get("sst", {}).get("f") == 64, c["edge"]); check("4_the_beach_gets_the_water_beside_it_but_not_a_place_farther_in", c["beach"].get("sst", {}).get("f") == 64 and "sst" not in c["valley"], [c["beach"], c["valley"]]); check("4_no_water_reading_far_inland", "sst" not in c["inland"], c["inland"])
             check("4_a_station_over_35_nm_away_is_not_used", c["one"].get("wind", {}).get("at") != "Far Pier" and "wind" not in c["one"], c["one"])
             check("4_a_reading_over_an_hour_off_is_not_used", "wind" in c["ok"] and "wind" not in c["late"] and "waves" not in c["late"], c["late"])
             for i, k, want in (("one", "Current", "No radar record that hour"), ("north", "Current", "No radar reading there"), ("bay", "Current", "No radar reading in the bay"), ("late", "Wind", "No record that hour"), ("inland", "Water", "No satellite reading there"), ("two", "Current", None)):

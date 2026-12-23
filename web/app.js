@@ -6422,10 +6422,10 @@ async function pastDay(day) {
 // each returns the reading and where it came from, { v, from }, or why there is none
 function pastWater(F, la, lo) {
   const g = F.sst; if (!g) return g === null ? 'none' : 'wait';
-  const x = (lo - g.lon0) / g.dlon, y = (la - g.lat0) / g.dlat, i0 = Math.round(x), j0 = Math.round(y); let best = null;
+  const x = (lo - g.lon0) / g.dlon, y = (la - g.lat0) / g.dlat, i0 = Math.round(x), j0 = Math.round(y), ashore = onLand(la, lo) && !bayAt(la, lo); let best = null;   // ashore: a beach, a pier, or a place just inside the drawn coastline
   for (let j = Math.max(0, j0 - 2); j <= Math.min(g.ny - 1, j0 + 2); j++) for (let i = Math.max(0, i0 - 2); i <= Math.min(g.nx - 1, i0 + 2); i++) {
     const v = g.v[j * g.nx + i], d = Math.hypot((i - x) * Math.cos(la * Math.PI / 180), j - y), own = i === i0 && j === j0; if (!(v > 0) || (best && best.d <= d)) continue;
-    if (own || waterPath(la, lo, g.lat0 + j * g.dlat, g.lon0 + i * g.dlon)) best = { v, d: own ? -1 : d };   // its own cell, else the nearest water with no land between
+    if (own || (ashore ? d * g.dlat * 60 <= 1.8 : waterPath(la, lo, g.lat0 + j * g.dlat, g.lon0 + i * g.dlon))) best = { v, d: own ? -1 : d };   // its own cell, else the nearest water with no land between
   }
   if (!best) return 'here'; const f = best.v / 10; return okNum(f, 40, 95) ? { v: { f: Math.round(f), day: F.day, src: 'mur' }, from: { day: F.day } } : 'here';
 }
