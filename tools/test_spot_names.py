@@ -157,6 +157,7 @@ async def follow(b):   # a name belongs to one spot: it goes where those numbers
                 for _ in range(15): await pg.keyboard.press("Backspace")
             for key in ks: await pg.keyboard.press(key)
             check(f"a_removed_near_spot_gives_nothing_away_{i + 1}_{whole}", names(await rows(pg)) == ["one"], await rows(pg))
+    await start(("32.76 -117.373", "one"), ("32.76 -117.378", "two")); await caret(28, 29); await keys("3"); await put("32.76 -117.373"); await caret(13, 14); await keys("9"); await caret(13, 14); await keys("3"); check("a_name_that_came_onto_a_double_stays_away", names(await rows(pg)) == ["one"], await rows(pg))
     await start((P, "Mine")); await caret(16, 17); await keys("9"); await keys("\n32.8 -117.5"); check("a_digit_fixed_then_a_new_line_keeps_the_name", names(await rows(pg)) == ["Mine", ""], await rows(pg))
     await start((A, "one"), (B, "two")); await put("32.75205 -117.37427", "32.86500 -117.40417"); check("the_same_list_pasted_in_another_format_keeps_its_names", names(await rows(pg)) == ["one", "two"], await rows(pg))
     # zeros and notes come and go; then a digit is fixed
@@ -225,6 +226,23 @@ async def numbers(b):
     await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.evaluate(RED, ["32.76000,-117.37300", 20]); await pg.evaluate(GREEN, ["32.76000,-117.37800", 95]); await pg.fill("#asText", "32.76 -117.373"); await pg.evaluate("sfcT.as.done()"); await pg.fill(box(0), "one")
     for t in ("32.76 -117.375", "32.76 -117.378", "32.9 -117.5", "32.9 -117.5\n32.76 -117.375"): await pg.fill("#asText", t)
     r, k = await rows(pg), await pg.evaluate(INK); check("a_warning_comes_back_with_the_spot_it_was_on", [x["box"] for x in r] == ["", "one"] and "Hard to read" in r[1]["text"] and k == [False, True], (r, k))
+    # the same, one digit after the other and then undone
+    await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.evaluate(RED, ["32.76000,-117.37300", 20]); await pg.evaluate(GREEN, ["32.76000,-117.37800", 95]); await pg.fill("#asText", "32.76 -117.373\n32.76 -117.378"); await pg.evaluate("sfcT.as.done()"); await pg.fill(box(0), "one"); await pg.fill(box(1), "two")
+    for d in "585": await pg.fill("#asText", f"32.76 -117.37{d}\n32.76 -117.378")
+    r, k = await rows(pg), await pg.evaluate(INK); check("a_warning_comes_back_when_a_change_is_undone", [x["box"] for x in r] == ["one", "two"] and "Hard to read" in r[0]["text"] and k == [True, False], (r, k))
+    # a doubtful reading fixed, and another spot typed after it on the same line
+    await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.evaluate(RED, ["32.76000,-117.37300", 20]); await pg.fill("#asText", "32.76 -117.373"); await pg.evaluate("sfcT.as.done()"); await pg.fill(box(0), "one"); await pg.evaluate("(() => { const t = document.querySelector('#asText'); t.focus(); t.setSelectionRange(14, 14); })()"); await pg.keyboard.press("Backspace"); await pg.keyboard.type("7; 32.9 -117.5")
+    r = await rows(pg); check("a_semicolon_after_a_fix_loses_nothing", [x["box"] for x in r] == ["one", ""] and "Hard to read" in r[0]["text"], r)
+    # a doubtful reading half fixed, another spot named, then the fix finished
+    for i, (was, cut, now) in enumerate((("32.76 -117.371", 2, "01"), ("32.76 -117.307", 2, "17"), ("32.76 -117.390", 2, "91"))):
+        await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.evaluate(RED, ["32.76000," + was[6:] + "00", 20]); await pg.fill("#asText", was + "\n32.8 -117.482"); await pg.evaluate("sfcT.as.done()"); await pg.fill(box(0), "one")
+        at = "n => { const t = document.querySelector('#asText'); t.focus(); t.setSelectionRange(n, n); }"; await pg.evaluate(at, 14)
+        for _ in range(cut): await pg.keyboard.press("Backspace")
+        await pg.fill(box(1), "two"); await pg.evaluate(at, 14 - cut); await pg.keyboard.type(now); r, k = await rows(pg), await pg.evaluate(INK); check(f"a_fix_interrupted_halfway_loses_nothing_{i + 1}", [x["box"] for x in r] == ["one", "two"] and "Hard to read" in r[0]["text"] and k == [True, False], (r, k))
+    # a photo's spots added while a number is half typed: they take nobody's name
+    await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.fill("#asText", "32.76 -117.371"); await pg.fill(box(0), "one"); await pg.evaluate(at, 14); await pg.keyboard.press("Backspace"); await pg.keyboard.press("Backspace"); await pg.evaluate("sfcT.as.put ? sfcT.as.put(['32.76 -117.378']) : (() => { const t = document.querySelector('#asText'); t.value += '\\n32.76 -117.378'; t.dispatchEvent(new Event('input')); })()")
+    r = await rows(pg); check("a_photo_added_meanwhile_takes_no_name", [x["box"] for x in r] == ["", ""], r)
+    await pg.evaluate(at, 12); await pg.keyboard.type("71"); r = await rows(pg); check("and_the_name_comes_back_to_its_own", [x["box"] for x in r] == ["one", ""], r)
     # a photo taken again, then its last digit fixed right away: the new picture stays
     await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.evaluate(PIC, [k3, 0]); await pg.fill("#asText", "32.7621 -117.3743"); await pg.fill("#asText", ""); await pg.evaluate(PIC.replace("fillRect(0, 0, 40, 20)", "fillRect(40, 0, 40, 20)"), [k8, 95])
     await pg.fill("#asText", "32.7621 -117.3748"); await pg.evaluate("sfcT.as.done()"); await pg.evaluate("(() => { const t = document.querySelector('#asText'); t.focus(); t.setSelectionRange(17, 17); })()"); await pg.keyboard.press("Backspace"); await pg.keyboard.press("9"); k = await pg.evaluate(INK.replace("(5, 5, 1, 1)", "(60, 5, 1, 1)")); check("a_digit_fixed_after_a_second_photo_keeps_the_second_picture", k == [True] and "Hard to read" not in (await rows(pg))[0]["text"], k)

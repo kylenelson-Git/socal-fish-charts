@@ -7845,7 +7845,7 @@ function addSpots(list, from) {   // skips any spot already saved
   toast(n ? `Added ${n} spot${n === 1 ? '' : 's'}${from ? ` from ${from}` : ''}${dup ? ` (${dup} already saved)` : ''}.` : dup ? 'You already have those spots.' : 'No spots found.', 4500);
   return n;
 }
-const asL = L.layerGroup(); let asRead = new Map(), asPics = new Map(), asRows = [], asWas = [], asSeen = null, asEnd = null, asHeld = null, asView = null, asFit = '';   // asRead: how sure the reader was, for spots that came from a picture; asPics: the digits it read, as a picture; asSeen: the text last read, and its spots; asEnd: where the last change to it ended; asWas: the spots as they were when the edit going on now began; asHeld: what the map was last moved to show, and where that put it; asView: where it was when naming began
+const asL = L.layerGroup(); let asRead = new Map(), asPics = new Map(), asRows = [], asWas = [], asSeen = null, asEnd = null, asAuto = false, asHeld = null, asView = null, asFit = '';   // asRead: how sure the reader was, for spots that came from a picture; asPics: the digits it read, as a picture; asSeen: the text last read, and its spots; asEnd: where the last change to it ended; asWas: the spots as they were when the edit going on now began; asAuto: the app is adding a photo's spots, not the person; asHeld: what the map was last moved to show, and where that put it; asView: where it was when naming began
 const asKey = x => `${x.lat.toFixed(5)},${x.lon.toFixed(5)}`;
 // What belongs to each spot in the box is a row: { name: typed in its name box (none until then), c: how sure the reader was, shot and pic: the digits it
 // read, k: its position, x: the same as numbers, line }. An edit is typing or deleting in one place; a paste, or a line added or
@@ -7871,14 +7871,14 @@ function asApart(a, b, f) {   // the same between two positions, both written th
   return [0, 1].reduce((n, i) => { const p = say(a[i]), q = say(b[i]), cut = t => t.replace(/0+$/, ''); return n + (p === q ? 0 : Math.min(asFar(p, q), asFar(cut(p), cut(q)))); }, 0);
 }
 function asTrack(before, text, spots) {
-  const e = asEdited(before, text), pasted = e.put > 4, whole = pasted || (before.substr(e.p, e.cut) + text.substr(e.p, e.put)).includes('\n');
+  const e = asEdited(before, text), pasted = e.put > 4, whole = pasted || (before.substr(e.p, e.cut) + text.substr(e.p, e.put)).search(/[\n;]/) >= 0;
   const same = !!asEnd && !whole && asEnd.some(n => n >= 0 && (e.p === n && !(e.cut && e.put)) || (!e.put && n === e.p + e.cut)); asEnd = whole ? null : e.ends;   // (typing on, or deleting back, from where the last change ended is the same edit)
   if (!same) {
     const now = new Set(asRows), out = asWas.filter(o => !now.has(o.w) && (o.w.name != null || o.c != null));
-    asWas = [...asRows.map(w => ({ w, k: w.k, x: w.x, line: w.line, c: w.c, shot: w.shot, over: !!w.over && asRows.some(v => v !== w && v.k === w.k), live: true })), ...out.map(o => ({ ...o, live: false }))];
-    for (const w of asRows) if (w.c != null && !asRead.has(asKey({ lat: w.x[0], lon: w.x[1] }))) (w.past ||= new Map()).set(w.k, { c: w.c, shot: w.shot });   // (past: the warning and picture it kept when its numbers were fixed, for when it's taken out and put back)
+    asWas = [...asRows.map(w => ({ w, k: w.k, x: w.x, line: w.line, c: w.c, shot: w.shot, over: !!w.over && asRows.some(v => v !== w && v.k === w.k), blank: !!w.mid && w.name == null && w.c == null, prev: w.prev, live: true })), ...out.map(o => ({ ...o, live: false }))];
+    for (const w of asRows) if (!asRead.has(asKey({ lat: w.x[0], lon: w.x[1] }))) (w.past ||= new Map()).set(w.k, { c: w.c, shot: w.shot });   // (past: the warning and picture it had, or none, with those numbers, for when it comes back to them)
   }
-  const keys = spots.map(x => asPlace(x.lat, x.lon)), rows = new Array(spots.length), left = new Set(asWas), take = (o, i, exact, over = o.over) => { rows[i] = o.w; o.w.was = { c: o.c, shot: o.shot, sure: exact || o.live }; o.w.over = over; left.delete(o); };
+  const keys = spots.map(x => asPlace(x.lat, x.lon)), rows = new Array(spots.length), left = new Set(asWas), take = (o, i, exact, over = o.over) => { rows[i] = o.w; o.w.was = { c: o.c, shot: o.shot, sure: exact }; o.w.over = over; o.w.prev = exact ? o.prev : o.x; left.delete(o); };
   const group = (list, key) => { const m = new Map(); list.forEach((v, i) => { const k = key(v, i); if (!m.has(k)) m.set(k, []); m.get(k).push(v); }); return m; };
   const here = group(keys.map((_, i) => i), i => keys[i]);
   for (const [k, all] of group(asWas, o => o.k)) {
@@ -7886,18 +7886,19 @@ function asTrack(before, text, spots) {
     const own = o => !whole && at.some(i => spots[i].at === o.line), first = o => (o.w.name != null && !o.over ? 2 : 0) + (own(o) ? 1 : 0);
     if (live.length > at.length) { const keep = new Set([...live].sort((a, b) => first(b) - first(a)).slice(0, at.length)); live = live.filter(o => keep.has(o)); }   // (the same position twice, and one of them changed or removed: its name stays, unless that name only came over with the edit)
     for (const o of live.filter(own)) { const i = at.find(i => spots[i].at === o.line); if (i != null) put(o, i); }   // (each on its own line)
-    for (const o of [...live, ...all.filter(o => !o.live)]) if (at.length) put(o, at[0]);
+    for (const o of [...live, ...all.filter(o => !o.live && (whole || !o.over))]) if (at.length) put(o, at[0]);
   }
   if (pasted) {   // the same place written another way can differ in the sixth decimal (pasted only: a single key is an edit)
     const near = group(keys.map((_, i) => i).filter(i => !rows[i]), i => asKey(spots[i])); for (const [k, all] of group([...left], o => asKey({ lat: o.x[0], lon: o.x[1] }))) { const at = near.get(k) || []; if (all.length === 1 && at.length === 1) take(all[0], at[0], true); }
   }
   const had = new Set(asWas.filter(o => o.live).map(o => o.k)), fresh = keys.flatMap((_, i) => rows[i] ? [] : [i]);
-  if (fresh.length === 1 && left.size) {
-    const i = fresh[0], x = spots[i], near = [...left].filter(o => o.live || (!had.has(keys[i]) && Math.abs(o.line - x.at) < 2)).map(o => ({ o, far: asApart(o.x, [x.lat, x.lon], x.f) + (o.live ? 0 : 2) })).filter(n => n.far < (n.o.live ? 2 : 4));
+  if (fresh.length === 1 && left.size && !asAuto) {
+    const i = fresh[0], x = spots[i], here = [x.lat, x.lon], near = [...left].filter(o => o.live || (!had.has(keys[i]) && Math.abs(o.line - x.at) < 2)).map(o => {
+      const far = Math.min(asApart(o.x, here, x.f), o.live && o.prev ? asApart(o.prev, here, x.f) : 9); return { o, far: far < 2 ? far + (!o.live ? 2 : o.blank ? 4 : 0) : 9 }; }).filter(n => n.far < 9);   // (prev: where it was one edit ago, for a fix that was interrupted. blank: a half-typed number that stood there in between, which comes last)
     const least = Math.min(...near.map(n => n.far)), best = near.filter(n => n.far === least); if (best.length === 1) take(best[0].o, i, false, had.has(keys[i]));   // (two as close as each other: neither)
   }
   const known = new Set(asWas.map(o => o.w)), loose = group(asRows.filter(w => !known.has(w)), w => w.k);   // (rows this edit made: the same ones again while their numbers stay)
-  asRows = spots.map((x, i) => { const w = rows[i] || (loose.get(keys[i]) || []).shift() || {}; if (!rows[i]) w.was = null; w.k = keys[i]; w.x = [x.lat, x.lon]; w.line = x.at; return w; });
+  asRows = spots.map((x, i) => { const w = rows[i] || (loose.get(keys[i]) || []).shift() || {}; if (!rows[i]) { w.was = null; if (!whole && [...left].some(o => o.live && o.line === x.at)) w.mid = true; } w.k = keys[i]; w.x = [x.lat, x.lon]; w.line = x.at; return w; });
 }
 const asCopy = p => { if (!p) return p; const c = document.createElement('canvas'); c.width = p.width; c.height = p.height; c.getContext('2d').drawImage(p, 0, 0); return c; };   // (one picture can't be in two rows)
 function asList() {   // the spots as they'll be added: the name typed, or the one in the text
@@ -7971,7 +7972,7 @@ function asKeys() {
 }
 function asSee(e) { const card = $('#addSpots'), b = e.getBoundingClientRect(), add = $('#asAdd').parentElement.getBoundingClientRect(), top = card.getBoundingClientRect().top; if (b.bottom > add.top - 6) card.scrollTop += b.bottom - add.top + 6; else if (b.top < top + 6) card.scrollTop -= top + 6 - b.top; }
 if (window.visualViewport) for (const k of ['resize', 'scroll']) visualViewport.addEventListener(k, () => { if (!$('#addSpots').hidden || $('#addSpots').classList.contains('kb')) asKeys(); });
-$('#asList').addEventListener('input', e => { const li = e.target.closest('li[data-i]'), x = li && asList().spots[+li.dataset.i]; if (!x) return; x.row.name = e.target.value; asEnd = null; asNames(asList()); });   // the digits, the pins and the map stay as they are
+$('#asList').addEventListener('input', e => { const li = e.target.closest('li[data-i]'), x = li && asList().spots[+li.dataset.i]; if (!x) return; x.row.name = e.target.value; x.row.prev = asEnd = null; asNames(asList()); });   // the digits, the pins and the map stay as they are
 $('#asList').addEventListener('focusin', e => { if (e.target.matches('.asname')) { if (!e.relatedTarget || !e.relatedTarget.matches('.asname')) asView = { c: map.getCenter(), z: map.getZoom() }; asSee(e.target); } });   // (asView: the map when naming began)
 $('#asList').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.asname') && !e.isComposing) { e.preventDefault(); e.target.blur(); } });
 // why a picture gave no pin, said inside the card (a note at the top of the screen would cover the buttons there), with the piece of the photo to type from
@@ -8203,6 +8204,7 @@ function plotterCut(bm, { at: { a, b }, k }) {   // that piece of the photo as i
 }
 
 let asRun = 0;   // each reading's number: closing the card, opening it again or picking another picture makes the one before it stop
+function asPut(lines) { const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + lines.join('\n'); asFit = ''; asAuto = true; asCount(); asAuto = false; asEnd = null; }   // a photo's spots, added below what's there
 async function readShots(files) {
   files = files.filter(f => /^image\//.test(f.type) || /\.(png|jpe?g|heic|heif|webp|gif|bmp)$/i.test(f.name)).slice(0, 40);
   if (!files.length) { toast('Choose a screenshot or a photo of the list.'); return; }
@@ -8239,7 +8241,7 @@ async function readShots(files) {
   w.terminate().catch(() => {}); if (run !== asRun) return; say('');
   if (!got.length) { const m = miss.find(x => x.why !== 'none') || miss[0]; asMiss(m.why, m.pic); return; }
   for (const x of got) { asRead.set(asKey(x), x.c == null ? 100 : x.c); asPics.delete(asKey(x)); if (x.pic) asPics.set(asKey(x), x.pic); }
-  const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + got.map(x => x.raw).join('\n'); asFit = ''; asCount(); asEnd = null; const named = $$('#asList .asname'); if (named.length === 1 && !miss.length) asSee(named[0]); if (miss.length) asMiss(`${miss.length} of ${files.length}`, null, short); else if (short) asMiss('some'); asAgain(0);
+  asPut(got.map(x => x.raw)); const named = $$('#asList .asname'); if (named.length === 1 && !miss.length) asSee(named[0]); if (miss.length) asMiss(`${miss.length} of ${files.length}`, null, short); else if (short) asMiss('some'); asAgain(0);
   toast(`Read ${nOf(got.length, 'spot', 'spots')} from ${files.length > 1 ? `${files.length} pictures` : 'the picture'}. Check the numbers, then Add.`, 5000);
 }
 $('#asShot').onclick = () => pickFile('image/*', readShots, true, true);
@@ -9545,7 +9547,7 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
   if (window.sfcT) window.sfcT.friends = FR.test;
 } catch (e) { console.error(e); FR = null; const f = $('#friendSec'); if (f) f.hidden = true; }   // a mistake in Friends: the groups as they were
 if (window.sfcT) window.sfcT.lr = { baitWhen, baitAsof: b => baitAsof(b).txt, issued: issuedMs, capture: captureConditions, setCur: setCurrents, noCur: () => { C = null; BC = null; } };   // the Dec 15 live review's checks (tools/test_live_review.py)
-if (window.sfcT) window.sfcT.as = { read: (k, c, pic) => { asRead.set(k, c); asPics.set(k, pic); }, done: () => { asEnd = null; }, mark: m => { marks.push(m); keep('marks', marks); drawMarks(); } };   // tools/test_spot_names.py
+if (window.sfcT) window.sfcT.as = { read: (k, c, pic) => { asRead.set(k, c); asPics.set(k, pic); }, done: () => { asEnd = null; }, put: asPut, mark: m => { marks.push(m); keep('marks', marks); drawMarks(); } };   // tools/test_spot_names.py
 if (window.sfcT) window.sfcT.v036 = { presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(L.latLng(e.lat, e.lon), 'edit', e); }, failLog: v => { logFailed = !!v; },
   windRange, windAlert: () => harborWindAlert(), upcoast };
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
