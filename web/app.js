@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.47';
+const VERSION = '0.36.48';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -2189,7 +2189,8 @@ function showReadout(ll, spot = null, buoy = null) {
     ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: you need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</span></div>' : ''}
     ${areaRow(ll, spot)}
     ${(() => { if (!MPAS) { loadMpa(); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
-      const a = mpaAt(ll); return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} Inside <strong>${esc(a.name)}</strong>: ${esc(a.rule)}. These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
+      const a = mpaAt(ll), all = a && !a.noTake ? areasAt(ll) : [a];   // the closure around Anacapa and the conservation area under it each have a rule: both show
+      return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} ${all.map(x => `Inside <strong>${esc(x.name)}</strong>: ${esc(x.rule)}.`).join('<br>')} These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
     ${spot ? `<div><strong>${emo(esc(spot.n))}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<span class="snote">${esc(spot.note)}</span>` : ''}${spot.approx ? '<span class="fine snote">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
     ${buoy ? `<div><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)} · latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}<span class="fine">, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
     ${S.mode === 'wind' ? wxReadout(ll) : ''}
@@ -2883,7 +2884,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.47', ['Pick a departure harbor just for this trip. Compare halibut drift areas, look for open water with Offshore, or request a change below your plan.', 'Spots that are closed for your fish, or that depend on how you fish, turn gray on the map and say why. The plan leaves them out. Rockfish and lingcod show as closed to boats Jan 1 through Mar 31.', 'Pinching the map stops at the closest and farthest zoom, instead of blurring and jumping back.']],
+  const NEWS = [['0.36.48', ['Tap inside a protected area to read what may be taken there and how, such as hook and line at Dana Point or spear only at Point Dume. Around Anacapa, a tap shows the seasonal closure and the fishing rules together.', 'The notes on Farnsworth Bank and Coronado Canyon are corrected.']],
+    ['0.36.47', ['Pick a departure harbor just for this trip. Compare halibut drift areas, look for open water with Offshore, or request a change below your plan.', 'Spots that are closed for your fish, or that depend on how you fish, turn gray on the map and say why. The plan leaves them out. Rockfish and lingcod show as closed to boats Jan 1 through Mar 31.', 'Pinching the map stops at the closest and farthest zoom, instead of blurring and jumping back.']],
     ['0.36.46', ['Home has more room. Tap a tile to open a section. The bottom menu is still there on Plan, Log book, Groups and Settings.']],
     ['0.36.45', ['Add spots can zoom in on small coordinates in a chartplotter photo. Check the pin and every digit before saving.']],
     ['0.36.44', ['When the selected date changes overnight, rebuild the trip before sharing. Warning checks use the time the request began so a delayed reply cannot make an old warning look freshly cleared.']],
@@ -6926,7 +6928,9 @@ function stormsHtml() {   // Today: each storm near the app's waters, with NHC's
 
 // ---------- charted structure (data/structure.json: wrecks, reefs, rocks, bottom samples) and MPAs (data/mpa.json) ----------
 // Areas whose rule for boat anglers is simple enough to say, read on CDFW's page and in 14 CCR 632(b) (Dec 22, 2026: "The recreational take of finfish
-// by hook and line or by spearfishing ... is allowed"). Kyle, Dec 22: say it plainly, and leave tidepool rules out.
+// by hook and line or by spearfishing ... is allowed"). Kyle, Dec 22: say it plainly, and leave tidepool rules out. These are the areas a plan may
+// stop in; the words are for a share that hides the place's name, or a reserve map that hasn't loaded. Everywhere else the area's own rule in
+// data/mpa.json is shown.
 const HOOK_OK = 'a state conservation area where hook-and-line fishing and spearfishing for fish are allowed';
 const MPA_KNOWN = { 'Dana Point SMCA': HOOK_OK, 'Crystal Cove SMCA': HOOK_OK, 'Cat Harbor SMCA': HOOK_OK };
 let STRUCT = null, MPAS = null;   // MPAS stays null until the reserve map has loaded (v0.18.4: a failed load is never "no reserves")
@@ -6976,7 +6980,7 @@ async function loadStruct() {   // v0.18.4: a failed load used to count as "no w
   drawStruct();
 }
 async function loadMpa() { if (MPAS) { drawMpa(); return; } try { MPAS = await fetch('data/mpa.json').then(r => r.json()); } catch (e) { return; }
-  for (const a of MPAS.areas) { a.bb = L.latLngBounds(a.rings.flat()); if (MPA_KNOWN[a.name]) a.rule = MPA_KNOWN[a.name]; } drawMpa(); legend(); pinsForFish();
+  for (const a of MPAS.areas) a.bb = L.latLngBounds(a.rings.flat()); drawMpa(); legend(); pinsForFish();
   if (lastPlan?.noMpa) planRun(); }   // a plan made before the reserves could be checked is made again
 function drawPipes(z, b, view) {   // v0.25.0
   const mid = map.latLngToContainerPoint(view.getCenter()), placed = [], words = [];
@@ -7271,11 +7275,9 @@ function drawMpa() {
 }
 const inRing = (ring, la, lo) => { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [ya, xa] = ring[i], [yb, xb] = ring[j];
   if ((ya > la) !== (yb > la) && lo < (xb - xa) * (la - ya) / (yb - ya) + xa) c = !c; } return c; };
-function mpaAt(ll) {   // even-odd over every ring, so holes stay open
-  if (!MPAS) return null;
-  let hit = null;   // v0.18.4: where areas overlap (Anacapa, Judith Rock), the no-take reserve is the answer, not whichever comes first in the file
-  for (const a of MPAS.areas) { let c = false; for (const r of a.rings) if (inRing(r, ll.lat, ll.lng)) c = !c; if (c) { if (a.noTake) return a; hit = hit || a; } }
-  return hit;
+const areasAt = ll => (MPAS ? MPAS.areas : []).filter(a => a.rings.reduce((c, r) => inRing(r, ll.lat, ll.lng) ? !c : c, false));   // even-odd over every ring, so holes stay open
+function mpaAt(ll) {   // v0.18.4: where areas overlap (Anacapa, Judith Rock), the no-take reserve is the answer, not whichever comes first in the file
+  const hits = areasAt(ll); return hits.find(a => a.noTake) || hits[0] || null;
 }
 function bottomAt(ll) {   // what's on the bottom here: the angler's own note, NOAA's nearest sample, kelp, eelgrass, then the state's map or the survey's texture
   const out = [];

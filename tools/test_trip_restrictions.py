@@ -408,7 +408,8 @@ async def names(b):
     await pg.select_option("#planPort", label="Dana Point Harbor")
     r = await run(pg, choose("Yellowtail", "15"))
     check("Salt Creek stays, and says plainly what's allowed there", any(s["n"] == "Salt Creek" for s in r["P"]["spots"])
-          and all("Dana Point SMCA: a state conservation area where hook-and-line fishing" in r[k] for k in ("share",)) and "conservation area where hook-and-line" in r["plan"]
+          and "inside Dana Point SMCA: limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken" in r["share"]
+          and "limited take: fish by hook and line or spear" in r["plan"]
           and "tidepool" not in (r["plan"] + r["share"]).lower(), r["share"][:1200])
     await pg.context.close()
     pg = await open_app(b, APR, only=["coronados"])
