@@ -694,6 +694,13 @@
   <div class="lf-head"><strong id="lfTitle">Log a catch</strong><button class="x" type="button" id="lfClose" aria-label="Close">×</button></div>
   <div class="lf-body">
     <button type="button" class="btn lfquick" id="lfQuick" hidden></button>
+    <section class="lfwhere" aria-label="Where you caught it">
+      <div class="lfwtop"><div class="lbl2">Where</div><button type="button" class="btn ghost" id="lfMove">Change</button></div>
+      <div class="lf-pos" id="lfPos" aria-live="polite"></div>
+      <div class="lfways" id="lfWays" role="group" aria-label="Set the place" hidden><button type="button" data-way="gps">My location</button><button type="button" data-way="spots">My spots</button><button type="button" data-way="type">Coordinates</button><button type="button" data-way="map">Pin on map</button></div>
+      <div id="lfMine" hidden><input type="search" id="lfMineQ" class="txt" placeholder="Search your spots" aria-label="Search your spots" autocomplete="off"><div id="lfMineL" class="lfmine"></div></div>
+      <div id="lfType" hidden><input type="text" id="lfLL" class="txt" aria-label="Latitude, then longitude" aria-describedby="lfLLRead" placeholder="Latitude, longitude" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="80" enterkeyhint="done"><p class="fine" id="lfLLRead" role="status"></p><button type="button" class="btn" id="lfLLUse" disabled>Use this place</button></div>
+    </section>
     <i class="ic ic-rod icart lfart" aria-hidden="true"></i>
     <div class="lbl2">Species</div>
     <div class="chips small" id="lfSpecies"></div>
@@ -709,7 +716,6 @@
     <label class="lf-full">Bait or lure <input type="text" id="lfBait" class="txt" list="lfBaitList" maxlength="60"></label><datalist id="lfBaitList"></datalist>
     <label class="lf-full">How you caught it <input type="text" id="lfMethod" class="txt" list="methodList" maxlength="60"></label><datalist id="methodList"></datalist>
     <label class="lf-full">When (Pacific time) <input type="datetime-local" id="lfTime" class="txt"></label>
-    <div class="lf-pos" id="lfPos"></div>
     <label class="lf-full">Photo (location data is removed) <input type="file" id="lfPhoto" accept="image/*"></label>
     <img id="lfThumb" class="lf-thumb" hidden alt="Catch photo">
     <label class="lf-full">Notes <textarea id="lfNotes" class="txt" rows="2" maxlength="2000"></textarea></label>
@@ -723,6 +729,12 @@
     <p class="fine">The app's current is HF radar at the surface, averaged over 2–6 km and up to a couple of hours old, so on a reef, a kelp line or down deep it can run differently. What you saw is saved with this entry and shows in your log. Like the rest of the log, it stays on this phone.</p>
   </div>
   <div class="lf-foot"><button class="btn ghost" type="button" id="lfDelete" hidden>Delete</button><button class="btn" type="button" id="lfSave">Save catch</button></div>
+</section>
+
+<div id="placeBar" aria-hidden="true">Drag the pin, or tap the map</div>
+<section id="placeCard" class="card" hidden aria-label="Where you caught it. Drag the pin, or tap the map">
+  <p id="plAt" role="status"></p>
+  <div class="plbtns"><button type="button" class="btn ghost" id="plCancel">Cancel</button><button type="button" class="btn" id="plUse">Use this place</button></div>
 </section>
 
 <section id="fbForm" hidden aria-label="Send feedback">

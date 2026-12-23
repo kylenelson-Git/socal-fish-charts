@@ -390,7 +390,9 @@ async def main():
         await openlog(pg); await tap(pg, '.hlogtabs [data-lt=spots]', 900)
         e = await txt(pg, '#hlogSpots')
         check("no_spots_shows_a_plain_empty_state_with_save_a_spot_and_add_spots", re.search(r"No spots saved yet", e, re.I) and re.search(r"Save a spot", e, re.I) and re.search(r"Add spots", e, re.I), e[:300])
-        await tap(pg, '#hlogSpots [data-sa=save]', 900); s = await st(pg)
+        await tap(pg, '#hlogSpots [data-sa=save]', 900); s = await st(pg)   # (no GPS here: Kyle, Dec 22: the spot is placed first, never the middle of the map by itself)
+        check("save_a_spot_without_gps_asks_for_the_place_on_the_map", not s["spotForm"] and s["sec"] == "map" and await pg.evaluate("!document.querySelector('#placeCard').hidden && !document.querySelector('#map').inert"), s)
+        await tap(pg, '#plUse', 400); s = await st(pg)
         check("save_a_spot_opens_the_save_a_spot_form_on_the_map", s["spotForm"] and s["sec"] == "map", s)
         await ctx.close()
 
