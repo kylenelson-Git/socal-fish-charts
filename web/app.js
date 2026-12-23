@@ -9283,10 +9283,13 @@ $('#setClose').onclick = setClose;
 $$('[data-set]').forEach(b => b.onclick = () => { sheet(false); setOpen(); });
 $('#setKn').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { e.target.value = S.speed || 20; toast('Cruising speed: 3 to 60 knots.'); } else { if (lastPlan || planStatus === 'Working it out…') planRun(); if (navTo) navHud(); } });
 $('#setDash').onchange = e => { S.navDash = e.target.checked; save(); if (navTo) navHud(); };
-$('#setLoc').onclick = () => { setClose(); locHelp(''); };
-$('#setBackup').onclick = () => { setClose(); backupAll(); };
-$('#setRestore').onclick = () => { setClose(); pickFile('.json,application/json', restoreFile); };
-$('#setNews').onclick = () => { setClose(); newsShow(); };
+// A button whose card opens over Settings (spec: Tester fixes 2; Kyle, Dec 15): the Settings page stays under it, and closing the card or Back returns to it
+// (pages.js). The old card, with the page off, closes first as before.
+const setStay = () => { if (!(window.sfcSetUp && window.sfcSetUp())) setClose(); };
+$('#setLoc').onclick = () => { setStay(); locHelp(''); };
+$('#setBackup').onclick = () => { setStay(); backupAll(); };
+$('#setRestore').onclick = () => { setStay(); pickFile('.json,application/json', restoreFile); };
+$('#setNews').onclick = () => { setStay(); newsShow(); };
 // ---------- 📏 How accurate is Saltwater Dashboard? (v0.24.0) ----------
 // Every 3 hours tools/accuracy_log.py (accuracy.yml) opens the live app, saves what it shows (the temperature map at the buoys,
 // the current forecast at 30 fixed radar spots, the NWS wind and seas at the stations) and scores it once the buoys and the
@@ -9329,9 +9332,9 @@ async function accOpen() {
   const card = $('#accCard'), body = $('#accBody'); body.innerHTML = emo(accHtml(ACC, !ACC)); card.hidden = false; card.scrollTop = 0;
   await accLoad(); if (!card.hidden) body.innerHTML = emo(accHtml(ACC, false));
 }
-$('#setAcc').onclick = () => { setClose(); accOpen(); };
+$('#setAcc').onclick = () => { setStay(); accOpen(); };
 $('#accClose').onclick = () => { $('#accCard').hidden = true; };
-$('#setCard [data-fb]').onclick = () => { setClose(); fbOpen(); };   // (the feedback form opens under Settings otherwise)
+$('#setCard [data-fb]').onclick = () => { setStay(); fbOpen(); };   // (the feedback form opens under Settings otherwise)
 $('#setMe').addEventListener('change', e => crewRename(e.target.value));
 $('#fbClose').onclick = () => fbClose(false);
 $('#fbSend').onclick = fbSend;

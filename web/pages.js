@@ -235,6 +235,24 @@ window.sfcPagesStart = (A, H) => {
         row.innerHTML = '<a class="btn ghost" id="hsetLic" href="licenses.html" target="_blank" rel="noopener"><i class="ic ic-scroll" aria-hidden="true"></i> Licenses and data credits</a>';
         ver.before(row);
       }
+      // ---------- a button's card over the page (spec: Tester fixes 2, point 3) ----------
+      // Back up, What's new, Send feedback, Location not working and How accurate open their card over Settings, as a step in the phone's history
+      // (home.js step, as a Groups chat does): the card's own close button and Back both return to Settings where it was.
+      const OVER = [['locCard', '[data-lx]'], ['bkCard', '#bkClose'], ['newsCard', '#newsOk'], ['accCard', '#accClose'], ['fbForm', '#fbClose']].map(([id, x]) => [document.getElementById(id), x]).filter(([c]) => c);
+      const over = () => (OVER.find(([c]) => !c.hidden) || [])[0] || null, onStep = () => { const s = history.state; return !!(s && s.sfc === 'settings' && s.sub === 'card'); };
+      const closeOver = () => { for (const [c, x] of OVER) if (!c.hidden) { const b = c.querySelector(x); if (b) b.click(); else c.hidden = true; } };   // its own button, so a half-written note is kept
+      let opener = null;
+      el.addEventListener('click', e => { const b = e.target.closest('button'); if (b) opener = b; }, true);
+      const overMo = new MutationObserver(sg(() => {
+        if (el.hidden) return;
+        if (over()) { if (!onStep() && H.step) H.step('card'); return; }
+        if (opener && el.contains(opener)) opener.focus({ preventScroll: true });   // back on the button that opened it
+        if (onStep()) history.back();   // closed by its own button: the step goes too
+      }));
+      for (const [c] of OVER) overMo.observe(c, { attributes: true, attributeFilter: ['hidden'] });
+      sundo.push(() => overMo.disconnect());
+      const step = sg(sub => { if (sub === 'card') return !!over(); closeOver(); return !sub; });
+      window.sfcSetUp = () => !gone && !el.hidden; sundo.push(() => { window.sfcSetUp = null; });
       // ---------- showing (pages.js's show asks, inside home.js's router) ----------
       const show = sg(from => {
         const was = !el.hidden;
@@ -243,9 +261,9 @@ window.sfcPagesStart = (A, H) => {
         if (!was) { el.scrollTop = 0; if (from && from !== 'settings') $('#hsetTitle').focus({ preventScroll: true }); }   // a screen reader starts at the page's title
         return true;
       });
-      const hide = sg(() => { if (!el.hidden) { el.hidden = true; setUnder(false); } });
+      const hide = sg(() => { if (!el.hidden) { el.hidden = true; setUnder(false); closeOver(); } });   // (hidden first: a card closed by leaving takes no step back)
       if (window.sfcT) window.sfcT.setpage = { uninstall: () => off(new Error('test: the Settings page taken out')), get up() { return !gone && !el.hidden; } };
-      return { show, hide, covers: () => !gone && !el.hidden, el, off };
+      return { show, hide, step, covers: () => !gone && !el.hidden, el, off };
     } catch (e) { off(e); return null; }
   }
   // ---------- the Groups page (spec: "Groups and Settings pages: the requirement", Groups 1 to 4 and 8 to 12; Kyle Dec 14, 9:52 AM; layout A, 11:46 AM) ----------
@@ -561,7 +579,7 @@ window.sfcPagesStart = (A, H) => {
   });
 
   if (window.sfcT) window.sfcT.pages = { get mode() { return mode; }, draw, toggle: (k, on) => toggle(k, on), uninstall: () => fail(new Error('test: pages taken out')), on: ON };
-  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) return LOG.step(sub, id); if (s === 'groups' && GRP) return GRP.step(sub, id); return !sub; });   // a back or forward step inside the Log book page (home.js); false: that step's screen can't be shown
+  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) return LOG.step(sub, id); if (s === 'groups' && GRP) return GRP.step(sub, id); if (s === 'settings' && SET) return SET.step(sub); return !sub; });   // a back or forward step inside the Log book page (home.js); false: that step's screen can't be shown
   return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step };
 
   } catch (e) { uninstall(); throw e; }   // (home.js logs it and goes on without pages)
