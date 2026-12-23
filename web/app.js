@@ -2193,8 +2193,60 @@ function refreshTappedCurrent() {
     if (el.innerHTML !== html) el.innerHTML = html;
   }
 }
+// ---------- the short spot panel (spec: "Less covering the map", step 1): name or position, depth and distance; any note that matters; water, wind and seas ----------
+const RD_DANGER = /keep the boat clear|within a few feet of the surface|can come shallower/;   // a spot's note that names a danger is never folded away
+const rdTitle = (ll, spot, buoy) => spot ? spot.n : buoy ? `${buoy.name} buoy` : gps(ll);
+const rdDeep = (ft, rough) => ft == null ? 'Depth —' : ft <= 0 ? 'On land' : `Depth ${rough ? '≈' : ''}${Math.round(ft).toLocaleString('en-US')} ft`;
+function rdDist() {   // from the boat while its position is fresh, else from the port; always says which
+  const el = $('#rdFar'); if (!el || !rdArgs) return;
+  const boat = lastFix && Date.now() - lastFix.t < 120000, port = SP.ports[S.port], from = boat ? lastFix.ll : port ? L.latLng(port.lat, port.lon) : null;
+  el.textContent = from ? `${nmBetween(from, rdArgs[0]).toFixed(1)} nm from ${boat ? 'the boat' : 'port'}` : '';
+}
+setInterval(() => { if (!$('#readout').hidden) rdDist(); }, 15000);
+const wxEnded = () => !!W && wxF == null && Math.abs(W.T[wxNowIdx()] - Date.now()) > 3 * 36e5;   // the forecast saved on this phone doesn't reach now
+function rdOldNote(ll, t) {   // old data says so without a tap
+  const out = [], k = dayIdx == null && t != null && !bajaTempHere(ll.lat, ll.lng) ? tempsLook() : null;
+  if (k && k.late) out.push(`Water temperature is from ${k.words}.`);
+  if (wxEnded() && wxPoint(ll, wxFrame())) out.push(`This phone’s wind and seas forecast ended ${wxWhen(W.T[wxFrame()])}. Update with a signal.`);
+  return out.length ? `<div class="mxrow old sh"><i class="ic ic-alert" aria-hidden="true"></i> ${esc(out.join(' '))}</div>` : '';
+}
+function rdNums(ll, t) {   // three numbers, each under its name; the water's date, and that wind and seas are a forecast, stay with them
+  const p = W ? wxPoint(ll, wxFrame()) : null, hist = dayIdx != null && HIST, k = hist ? null : tempsLook(), baja = !hist && bajaTempHere(ll.lat, ll.lng), day = hist ? lab(HIST.days[dayIdx].day) : baja ? lab(BT.day) : k ? lab(k.day) : '';
+  const seas = p && p.seas != null ? (p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)) : null, gust = p && p.gust != null && p.gust > p.kt + 2 ? Math.round(p.gust) : null;
+  const b = rdArgs && rdArgs[2], also = p ? [gust ? `gusts ${gust} kn` : '', p.per != null && p.per < 7 && p.seas >= 3 ? 'seas short and steep' : '', p.storm ? 'thunderstorms possible' : '', ['', 'patchy fog', 'fog', 'thick fog'][p.fog] || '', p.rain != null && p.rain >= 20 ? `${p.rain}% rain` : ''].filter(Boolean) : [];
+  const when = [b && b.f != null ? `Buoy’s latest ${b.f.toFixed(1)}°F` : '', t != null && k && !baja && k.days > 0 && !k.late ? `Water ${daysOld(k.days)}` : '', p ? `<span class="ws">Wind and seas: </span>forecast ${[`for ${wxWhen(W.T[wxFrame()])}`, ...also].join(', ')}` : 'No wind forecast here'].filter(Boolean);
+  return `<div class="nm"><span>Water${t != null && day ? `, ${esc(day)}` : ''}<b id="rdNumW">${t != null ? t.toFixed(1) + '°F' : '—'}</b></span><span>Wind${p && p.kt >= 1 ? ` from ${fromDir(p.dir)}` : ''}<b>${!p ? '—' : p.kt < 1 ? 'Calm' : `${Math.round(p.kt)} kn`}</b></span><span>Seas<b>${seas == null ? '—' : `${seas} ft${p.per != null ? `<small> at ${Math.round(p.per)} s</small>` : ''}`}</b></span></div>
+    <div id="rdWhen">${when.join(' · ')}</div>`;
+}
+function rdAll(open) {   // everything, or short again
+  const r = $('#readout'), m = r.querySelector('#rdMore'); if (r.hidden || !m) return;
+  r.classList.toggle('brief', !open); r.scrollTop = 0; m.textContent = open ? 'Less ▴' : 'More ▾';
+  for (const b of [m, r.querySelector('#rdName')]) b.setAttribute('aria-expanded', open);
+  rdAside(); rdInSight();
+}
+function rdAside() {   // the button strip steps aside while a spot is open; on small phones, and under everything, the map views too
+  const r = $('#readout'), b = document.body.classList; b.toggle('spot-open', !r.hidden); b.toggle('spot-all', !r.hidden && !r.classList.contains('brief'));
+}
+new MutationObserver(rdAside).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
+function rdInSight() {   // move the map only when the tapped spot is under a panel or off the screen
+  const r = $('#readout'); if (r.hidden || !tapMarker || placing) return;
+  if (map._animatingZoom) { map.once('zoomend', () => setTimeout(rdInSight, 0)); return; }
+  const w = innerWidth, h = innerHeight, M = 16, p = map.latLngToContainerPoint(tapMarker.getLatLng()), wide = w >= 900;
+  const over = ['#top', '#navbar', '#modes', '#legend', '#tools', '#hud', '#readout', ...(wide ? ['#sheet'] : [])].map(q => $(q)).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect());
+  const clear = (x, y) => x >= M && x <= w - M && y >= M && y <= h - M && !over.some(b => x > b.left - M && x < b.right + M && y > b.top - M && y < b.bottom + M);
+  if (clear(p.x, p.y)) return;
+  // the nearest clear place to where it was tapped, so the map moves as little as it can
+  let best = null, far = Infinity;
+  for (let y = M; y <= h - M; y += 6) for (let x = M; x <= w - M; x += 12) { const d = Math.hypot(x - p.x, (y - p.y)); if (d < far && clear(x, y)) { far = d; best = [x, y]; } }
+  if (best) map.panBy([p.x - best[0], p.y - best[1]], { animate: !matchMedia('(prefers-reduced-motion: reduce)').matches, duration: .3 });
+}
+{ let y0 = null, x0 = 0;   // a swipe up on the short panel shows everything
+  const r = $('#readout');
+  r.addEventListener('touchstart', e => { const t = e.touches[0]; y0 = e.touches.length === 1 && r.classList.contains('brief') && r.scrollTop + r.clientHeight >= r.scrollHeight - 2 ? t.clientY : null; x0 = t.clientX; }, { passive: true });
+  r.addEventListener('touchend', e => { const t = e.changedTouches[0], up = y0 == null ? 0 : y0 - t.clientY; y0 = null; if (up > 28 && up > Math.abs(t.clientX - x0) * 1.5) rdAll(true); }, { passive: true });
+}
 function showReadout(ll, spot = null, buoy = null) {
-  const r = $('#readout'); baitClose(); rdArgs = [ll, spot, buoy];
+  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
   const pinOff = spot?.id && areaIssue(ll, areaFish());   // a built-in spot that's closed or unconfirmed gets no directions
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
@@ -2206,15 +2258,17 @@ function showReadout(ll, spot = null, buoy = null) {
   const depthHtml = ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${depthSrcUsgs(ll) ? 'USGS 1 m survey' : 'NOAA depth survey'}</span>`
     : `${dCoarse == null ? '—' : '≈' + ftText(dCoarse * 3.28084)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
-    <div class="pos"><span>${esc(gps(ll))}</span><button class="x" type="button" aria-label="Close">×</button></div>
+    <div class="pos"><button class="rdname" type="button" id="rdName" aria-expanded="false"><b class="sh${spot || buoy ? '' : ' at'}">${esc(rdTitle(ll, spot, buoy))}</b><span class="lg">${esc(gps(ll))}</span></button><span class="rdsub sh" id="rdSub"><span id="rdDeep">${rdDeep(ftNow !== undefined ? ftNow : dCoarse == null ? null : dCoarse * 3.28084, ftNow === undefined)}</span><span id="rdFar"></span></span><button class="x" type="button" aria-label="Close">×</button></div>
     ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm"><i class="ic ic-storm" aria-hidden="true"></i> <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Plan › Today has the advisory.</span></div>` : ''; })()}
     ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: you need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</span></div>' : ''}
     ${areaRow(ll, spot)}
     ${(() => { if (!MPAS) { loadMpa(); return '<div class="mparow"><i class="ic ic-alert" aria-hidden="true"></i> The reserve map hasn’t loaded, so this spot isn’t checked against the reserves.</div>'; }
       const a = mpaAt(ll), all = a && !a.noTake ? areasAt(ll) : [a];   // the closure around Anacapa and the conservation area under it each have a rule: both show
       return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} ${all.map(x => `Inside <strong>${esc(x.name)}</strong>: ${esc(x.rule)}${x.rule.endsWith('.') ? '' : '.'}`).join('<br>')} These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
-    ${spot ? `<div><strong>${emo(esc(spot.n))}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<span class="snote">${esc(spot.note)}</span>` : ''}${spot.approx ? '<span class="fine snote">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
-    ${buoy ? `<div><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)} · latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}<span class="fine">, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
+    ${rdOldNote(ll, t)}${spot && RD_DANGER.test(spot.note || '') ? `<div class="mxrow sh"><i class="ic ic-alert" aria-hidden="true"></i> ${esc(spot.note)}</div>` : ''}
+    <div class="sh" id="rdNums">${rdNums(ll, t)}</div>
+    ${spot ? `<div class="lg"><strong>${emo(esc(spot.n))}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note ? `<span class="snote">${esc(spot.note)}</span>` : ''}${spot.approx ? '<span class="fine snote">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
+    ${buoy ? `<div class="lg"><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)} · latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}<span class="fine">, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
     ${S.mode === 'wind' ? wxReadout(ll) : ''}
     <dl>
       <dt>Depth</dt><dd id="rdDepth">${depthHtml}</dd>
@@ -2230,8 +2284,9 @@ function showReadout(ll, spot = null, buoy = null) {
     </dl>
     <div class="row">${pinOff ? '' : '<button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button>'}<button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button>${pinOff ? '' : '<button class="btn ghost xb" type="button" id="routeIt">Route here</button>'}${crewApi() ? `<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>` : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
-  r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; wxReadoutWire(r);   // short first: the numbers; where they come from and the other buttons under More
-  r.querySelector('#rdMore').onclick = e => { const more = r.classList.toggle('brief') === false; e.currentTarget.textContent = more ? 'Less ▴' : 'More ▾'; e.currentTarget.setAttribute('aria-expanded', more); };
+  r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
+  r.querySelector('#rdMore').onclick = r.querySelector('#rdName').onclick = () => rdAll(r.classList.contains('brief'));
+  if (!same) rdInSight();
   const close = () => { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } };
   r.querySelector('.x').onclick = close;
   r.querySelector('#markIt').onclick = () => openSpotForm(ll, 'where you tapped', spot ? spot.s : '');
@@ -2246,11 +2301,12 @@ function showReadout(ll, spot = null, buoy = null) {
   function onLand() {
     const w = $('#rdWater'), cu = $('#rdCur'), co = $('#rdColor'); if (!w) return;
     w.innerHTML = t != null ? `<span class="big">${t.toFixed(1)}°F</span> <span class="mut">nearest water (this spot is on land)</span>` : '<span class="mut">on land</span>';
+    const q = $('#rdNumW'), dp = $('#rdDeep'); if (q) q.innerHTML = t != null ? `${t.toFixed(1)}°F<small> nearest water</small>` : '—'; if (dp) dp.textContent = 'On land';
     if (cu) cu.innerHTML = '<span class="mut">on land</span>'; if (co) co.innerHTML = '<span class="mut">on land</span>';
   }
   if (ftNow != null && ftNow <= 0) onLand();
   if (ftNow === undefined) {
-    const show = ft => { const el = $('#rdDepth'); if (!el) return false; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; if (ft != null && ft <= 0) onLand(); return true; };
+    const show = ft => { const el = $('#rdDepth'); if (!el) return false; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; const dp = $('#rdDeep'); if (dp) dp.innerHTML = rdDeep(ft); if (ft != null && ft <= 0) onLand(); return true; };
     fetchDepth(ll).then(show).catch(() => false).then(ok => { if (!ok) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth tiles unavailable right now)'; } });
   }
 }
@@ -5910,6 +5966,7 @@ function wxRO() {   // refresh the wind part of an open readout after the time c
   const el = $('#rdWx'); if (!el || !wxLL) return;
   const row = $('#rdWxNow'); if (row) row.innerHTML = wxRow(wxLL);
   $$('#rdWx .fc[data-wxf]').forEach(b => b.classList.toggle('sel', +b.dataset.wxf === wxFrame()));
+  const q = $('#rdNums'); if (q) q.innerHTML = rdNums(wxLL, temp ? temp(wxLL.lat, wxLL.lng) : null);
 }
 function wxReadout(ll) {   // HTML for the readout (empty when there's no forecast here)
   wxLL = ll; if (!W) return '';
@@ -9597,6 +9654,8 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
 if (window.sfcT) window.sfcT.lr = { baitWhen, baitAsof: b => baitAsof(b).txt, issued: issuedMs, capture: captureConditions, setCur: setCurrents, noCur: () => { C = null; BC = null; } };   // the Dec 15 live review's checks (tools/test_live_review.py)
 if (window.sfcT) window.sfcT.v036 = { presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(posOf(e), 'edit', e); }, failLog: v => { logFailed = !!v; },
   windRange, windAlert: () => harborWindAlert(), upcoast };
+if (window.sfcT) window.sfcT.short = { at: () => tapMarker && !$('#readout').hidden ? map.latLngToContainerPoint(tapMarker.getLatLng()) : null, spots: () => SP.spots, open: s => { map.setView([s.lat, s.lon], 10, { animate: false }); showReadout(L.latLng(s.lat, s.lon), s); },
+  again: () => rdArgs && showReadout(...rdArgs), fix: (la, lo, ago) => { lastFix = { ll: L.latLng(la, lo), t: Date.now() - ago }; }, dist: () => typeof rdDist === 'function' && rdDist() };   // tools/test_short_panel.py
 if (window.sfcT) window.sfcT.catchPlace = { reload: loadCatches, fill: () => logFill() };   // tools/test_catch_place.py
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
 })();

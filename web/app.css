@@ -125,19 +125,41 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
   background: var(--panel); color: var(--ink); border-radius: 14px; box-shadow: var(--shadow); padding: 12px 14px; }
 #readout { max-height: calc(100vh - 202px - var(--safe-t) - var(--safe-b)); max-height: calc(100dvh - 202px - var(--safe-t) - var(--safe-b)); overflow-y: auto; overscroll-behavior: contain; }
 #readout .pos { display: flex; align-items: center; gap: 8px; font-weight: 600; font-variant-numeric: tabular-nums; position: sticky; top: -12px; z-index: 2; background: var(--panel); margin: -12px 0 0; padding: 12px 0 4px; }
-#readout .x { margin-left: auto; width: 36px; height: 36px; border: 0; border-radius: 18px; background: var(--chip); font-size: 20px; line-height: 1; }
+#readout .x { margin-left: auto; flex: none; width: 44px; height: 44px; border: 0; border-radius: 22px; background: var(--chip); font-size: 20px; line-height: 1; }
 #readout dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 8px 0 10px; font-size: 15px; }
 #readout dt { color: var(--sub); }
 #readout dd { margin: 0; font-variant-numeric: tabular-nums; }
 #readout .big { font-size: 20px; font-weight: 700; }
 /* short first (v0.10): the numbers only; sources, notes, the extra rows and buttons under More */
-#readout.brief .fine, #readout.brief .xr, #readout.brief .xb, #readout.brief .types, #readout.brief dd br, #readout.brief .mxrow br { display: none; }
+#readout.brief .fine:not(.mxrow .fine), #readout.brief .xr, #readout.brief .xb, #readout.brief .types { display: none; }
 #readout:not(.brief) .wxfor { display: none; }   /* under More, the forecast's own line names its source and hour */
-#readout.brief dl { margin: 6px 0 8px; gap: 2px 12px; }
 #readout .mut { color: var(--sub); font-size: 13px; }
+/* the short spot panel (Kyle's pick, Dec 22): .sh shows only in it, .lg only with everything */
+#readout.brief .lg, #readout.brief dl, #readout.brief .wxro, #readout:not(.brief) .sh { display: none; }
+#readout .rdname { min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-align: left; font-variant-numeric: tabular-nums; min-width: 44px; }
+#readout.brief .rdname { font-size: 18px; line-height: 1.15; }
+#readout .rdsub { margin-top: -9px; width: 100%; pointer-events: none; font-size: 13px; font-weight: 500; color: var(--sub); line-height: 1.25; }
+#readout .rdsub span { white-space: nowrap; } #readout .rdsub span + span:not(:empty)::before { content: " · "; }
+#readout.brief .pos { flex-wrap: wrap; gap: 0 9px; padding-right: 46px; }
+#readout.brief .pos .x { position: absolute; right: -8px; top: 0; }
+#rdNums .nm { display: flex; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; margin-top: 5px; font-size: 13px; color: var(--sub); line-height: 1.25; }
+#rdNums .nm b { display: block; font-size: 21px; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; } #rdNums .nm small { font-size: 14px; font-weight: 600; }
+#rdWhen { font-size: 12.5px; color: var(--sub); line-height: 1.3; margin: 2px 0 8px; }
+#readout .row .btn { min-height: 44px; }
+#readout.brief .row { flex-wrap: nowrap; } #readout.brief #rdMore { margin-left: auto; }
+@media (max-width: 899px) {
+  #readout { left: 0; right: 0; max-width: none; border-radius: 14px 14px 0 0; padding: 6px calc(14px + var(--safe-r)) 10px calc(14px + var(--safe-l)); }
+  body.homeon #readout { bottom: 0; padding-bottom: calc(10px + var(--safe-b)); }   /* down to the edge: its own padding keeps the buttons off the home bar */
+  #readout .pos { top: -6px; margin-top: -6px; padding-top: 6px; }
+  body.spot-open #tools, body.spot-all #modes, body.spot-all #legend { display: none; }
+}
+@media (max-width: 359px), (max-height: 600px) and (max-width: 899px) { body.spot-open #modes, body.spot-open #legend { display: none; } }
+@media (max-width: 359px), (max-height: 600px) and (max-width: 899px) { #readout { max-height: calc(100vh - 132px - var(--safe-t) - var(--safe-b)); max-height: calc(100dvh - 132px - var(--safe-t) - var(--safe-b)); } }   /* the map views are hidden here: the top label and a strip of map stay above it */
+@media (max-width: 359px) { #readout.brief .btn { padding: 0 14px; } #rdNums .nm { font-size: 12.5px; } #readout.brief .rdname .at { font-size: 15.5px; } #rdWhen .ws { display: none; } }
+@media (max-height: 600px) and (min-width: 500px) and (max-width: 899px) {   /* a phone on its side: the panel stands beside the map, not across it */
+  #readout { right: auto; width: calc(330px + var(--safe-l)); padding-right: 14px; border-radius: 0 14px 0 0; max-height: calc(100vh - 68px - var(--safe-t)); max-height: calc(100dvh - 68px - var(--safe-t)); }
+}
 #readout .snote { display: block; color: var(--sub); font-size: 13px; }
-#readout.brief .snote { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a mark's note: one line, all of it under More */
-#readout.brief .snote.fine { display: none; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .btn { min-height: 42px; padding: 0 16px; border: 0; border-radius: 21px; background: var(--navy); color: #fff; font-weight: 600; }
 .btn.ghost { background: var(--chip); color: var(--ink); }
