@@ -152,14 +152,17 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
   #readout { left: 0; right: 0; max-width: none; border-radius: 14px 14px 0 0; padding: 6px calc(14px + var(--safe-r)) 10px calc(14px + var(--safe-l)); }
   body.homeon #readout { bottom: 0; padding-bottom: calc(10px + var(--safe-b)); }   /* down to the edge: its own padding keeps the buttons off the home bar */
   #readout .pos { top: -6px; margin-top: -6px; padding-top: 6px; }
-  body.spot-open #tools button:not(.rec):not(.live) { display: none !important; }
-  body.spot-all #modes, body.spot-all #legend { display: none; }   /* recording and sharing a position keep their lit buttons */
 }
-@media (max-width: 359px), (max-height: 600px) and (max-width: 899px) { body.spot-open #modes, body.spot-open #legend { display: none; } }
+@media (max-width: 899px), (max-height: 600px) {
+  body.spot-open #tools button:not(.rec):not(.live) { display: none !important; }   /* recording and sharing a position keep their lit buttons */
+  body.spot-all #modes, body.spot-all #legend { display: none; }
+}
+@media (max-width: 359px), (max-height: 600px) { body.spot-open #modes, body.spot-open #legend { display: none; } }
 @media (max-width: 359px), (max-height: 600px) and (max-width: 899px) { #readout { max-height: calc(100vh - 132px - var(--safe-t) - var(--safe-b)); max-height: calc(100dvh - 132px - var(--safe-t) - var(--safe-b)); } }   /* the map views are hidden here: the top label and a strip of map stay above it */
-@media (max-width: 359px) { #readout.brief .btn { padding: 0 14px; } #rdNums .nm { font-size: 12.5px; } #readout.brief .rdname .at { font-size: 15.5px; } #rdWhen .ws { display: none; } #rdWhen .wn { display: inline !important; } }
+@media (max-width: 359px), (max-height: 600px) { #rdNums .nm { font-size: 12px; column-gap: 6px; } #rdNums .nm b { font-size: 19px; } #rdNums .nm small { font-size: 13px; } }   /* three across, also with two-digit seas */
+@media (max-width: 359px) { #readout.brief .btn { padding: 0 14px; } #readout.brief .rdname .at { font-size: 15.5px; } #rdWhen .ws { display: none; } #rdWhen .wn { display: inline !important; } }
 @media (max-height: 600px) and (min-width: 500px) and (max-width: 899px) {   /* a phone on its side: the panel stands beside the map, not across it */
-  #readout { right: auto; width: calc(330px + var(--safe-l)); padding-right: 14px; border-radius: 0 14px 0 0; max-height: calc(100vh - 68px - var(--safe-t)); max-height: calc(100dvh - 68px - var(--safe-t)); }
+  #readout { right: auto; width: calc(330px + var(--safe-l)); padding-right: 14px; border-radius: 0 14px 0 0; max-height: calc(100vh - 68px - var(--peek) - var(--safe-t)); max-height: calc(100dvh - 68px - var(--peek) - var(--safe-t)); }
 }
 @media (max-height: 600px) and (min-width: 900px) { #readout { max-height: calc(100vh - 96px - var(--safe-t)); max-height: calc(100dvh - 96px - var(--safe-t)); } }   /* a large phone on its side */
 #readout .snote { display: block; color: var(--sub); font-size: 13px; }

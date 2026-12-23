@@ -64,7 +64,7 @@ async def main():
             s = await look(pg, OPEN, off=(0, h // 2 - 90)); await pg.screenshot(path=f"{OUT}/{k}-open.png")
             check(f"{k}_opens_short", s["open"] and s["short"] and s["expanded"] == ["false", "false"], s)
             check(f"{k}_head_position_depth_and_distance", "32°" in s["head"] and "ft" in s["sub"] and "nm from port" in s["sub"], [s["head"], s["sub"]])
-            check(f"{k}_water_with_its_date_wind_and_seas_with_seconds", "Water, Dec 9" in s["nums"] and "°F" in s["nums"] and "Wind" in s["nums"] and " kn" in s["nums"] and "Seas" in s["nums"] and " ft at " in s["nums"] and " s" in s["nums"], s["nums"])
+            check(f"{k}_water_with_its_date_wind_and_seas_with_seconds", "Water est., Dec 9" in s["nums"] and "°F" in s["nums"] and "Wind" in s["nums"] and " kn" in s["nums"] and "Seas" in s["nums"] and " ft at " in s["nums"] and " s" in s["nums"], s["nums"])
             check(f"{k}_says_the_age_and_that_its_a_forecast", "2 days old" in s["when"] and "forecast" in s["when"].lower() and "Fri" in s["when"], s["when"])
             check(f"{k}_only_the_three_buttons", [x["id"] for x in s["btn"] if x["id"] not in ("rdName", "")] == ["goIt", "markIt", "rdMore"], s["btn"])
             check(f"{k}_touch_areas_44", all(x["b"][3] - x["b"][1] >= 44 and x["b"][2] - x["b"][0] >= 44 for x in s["btn"]), s["btn"])
@@ -107,7 +107,7 @@ async def main():
             await pg.evaluate("sfcT.short.fix(32.90, -117.75, 0)"); s = await look(pg, OPEN); check("distance_from_the_boat", "3.0 nm from the boat" in s["sub"], s["sub"])
             await pg.evaluate("sfcT.short.fix(32.92, -117.75, 0)"); await pg.evaluate("sfcT.short.dist()"); check("distance_follows_the_boat", "1.8 nm from the boat" in (await pg.evaluate(STATE))["sub"], (await pg.evaluate(STATE))["sub"])
             await pg.evaluate("sfcT.short.fix(32.92, -117.75, 5 * 60000)"); await pg.evaluate("sfcT.short.dist()"); check("old_gps_goes_back_to_the_port", "nm from port" in (await pg.evaluate(STATE))["sub"], (await pg.evaluate(STATE))["sub"])
-            s = await look(pg, (33.2, -117.2)); check("on_land_says_so", "land" in (s["sub"] + s["nums"]), [s["sub"], s["nums"]])
+            s = await look(pg, (33.2, -117.2)); check("on_land_says_so", "land" in (s["sub"] + s["nums"]) and " ft at " not in s["nums"], [s["sub"], s["nums"]])
             await pg.evaluate("sfcT.short.fresh()"); check("on_land_stays_said", "Nearest water" in (await pg.evaluate(STATE))["nums"], (await pg.evaluate(STATE))["nums"])
             # a bigger text size: the words may wrap, nothing is cut or covered
             await pg.evaluate("document.documentElement.style.webkitTextSizeAdjust = '135%'"); s = await look(pg, OPEN); await pg.screenshot(path=f"{OUT}/larger-text.png")
@@ -119,13 +119,14 @@ async def main():
             gale = {"properties": {"id": "urn:test:gale", "event": "Gale Warning", "headline": "test", "description": "* WHAT...West winds 35 to 40 kt.", "geocode": {"UGC": ["PZZ740", "PZZ745"]}, "onset": (FIX - H).isoformat(), "ends": (FIX + 9 * H).isoformat()}}
             for k in ("320", "390"):
                 ctx, pg, errs = await page(SIZES[k], change=late, alerts=[gale]); s = await look(pg, OPEN); await pg.screenshot(path=f"{OUT}/{k}-old-and-gale.png")
-                check(f"{k}_old_water_note_without_a_tap", "Dec 5, 6 days old" in s["notes"] and "Water, Dec 5" in s["nums"], [s["notes"], s["nums"]])
+                check(f"{k}_old_water_note_without_a_tap", "Dec 5, 6 days old" in s["notes"] and "Water est., Dec 5" in s["nums"], [s["notes"], s["nums"]])
                 check(f"{k}_gale_in_view_above_the_panel", await pg.evaluate("/gale/i.test(document.querySelector('#top').innerText)"), await pg.evaluate("document.querySelector('#top').innerText"))
                 s = await look(pg, SHUT, 12); await pg.screenshot(path=f"{OUT}/{k}-closed-and-old.png"); check(f"{k}_two_notes_fit", s["inSight"] and "Laguna" in s["notes"] and "6 days old" in s["notes"] and not hit(s["panel"], s["top"]) and all(x["b"][3] <= s["view"][1] for x in s["btn"]), {x: s[x] for x in ("panel", "spot", "top", "btn")})
                 await ctx.close()
             ctx, pg, errs = await page(fix=FIX + 9 * 24 * H); s = await look(pg, OPEN)   # nine days with no signal: the forecast ran out
             check("ended_forecast_note_without_a_tap", "forecast" in s["notes"] and "ended" in s["notes"] and "Dec 1" in s["notes"] and "days ago" in s["notes"], [s["notes"], s["nums"]]); await pg.screenshot(path=f"{OUT}/ended-forecast.png")
-            await pg.evaluate("sfcT.short.scrub(3); sfcT.short.fresh()"); s = await pg.evaluate(STATE); check("ended_forecast_note_stays_with_an_hour_picked", "ended" in s["notes"], s["notes"]); await ctx.close()
+            f = await more(pg); check("ended_forecast_note_stays_under_more", "ended" in f["notes"] and "(now)" not in f["text"], [f["notes"], f["text"][:900]]); await pg.tap("#rdMore")
+            await pg.evaluate("document.querySelector('#readout .x').click(); document.querySelector('#modes [data-mode=wind]').click()"); await look(pg, OPEN); await pg.evaluate("sfcT.short.scrub(3); sfcT.short.fresh()"); s = await pg.evaluate(STATE); check("ended_forecast_note_stays_with_an_hour_picked", "ended" in s["notes"], s["notes"]); await ctx.close()
 
         async def found():   # what the first review found
             ctx, pg, errs = await page()
@@ -137,27 +138,34 @@ async def main():
             # what someone wrote on a mark or a shared spot stays in view, safely; a hazard says Hazard
             async def tap(spot, buoy=None): await pg.evaluate("document.querySelector('#readout .x').click()"); await pg.evaluate("([s, b]) => sfcT.short.tap(32.95, -117.75, s, b)", [spot, buoy]); await pg.wait_for_timeout(500); return await pg.evaluate(STATE)
             s = await tap({"n": "Mark 3", "s": "Mark 3", "mine": True, "hazard": True, "note": "rock awash at low tide"}); check("a_hazard_mark_says_so", "Hazard: rock awash at low tide" in s["notes"], s["notes"])
-            s = await tap({"n": "Mark 4", "s": "Mark 4", "mine": True, "hazard": True, "note": ""}); check("a_hazard_mark_with_no_note_too", "Hazard" in s["notes"], s["notes"])
+            s = await tap({"n": "Mark 4", "s": "Mark 4", "mine": True, "hazard": True, "note": ""}); check("a_hazard_mark_with_no_note_too", "Hazard" in s["notes"], s["notes"]); f = await more(pg); check("hazard_stays_under_more", "Hazard" in f["notes"], f["notes"])
+            s = await tap(await pg.evaluate("sfcT.short.mark({ name: 'Rock', type: 'hazard', note: 'awash', bot: ['rock'] })")); check("a_real_mark_carries_it", "Hazard: Bottom: Rock (your note) · awash" in s["notes"], s["notes"])
             s = await tap({"n": "<img src=x onerror=window.__bad=1>", "s": "x", "note": "a group \u00b7 <b id=bad>two boats</b>"}); check("a_shared_note_shows_as_plain_words", "<b id=bad>two boats</b>" in s["text"] and "<img" in s["head"] and not await pg.evaluate("window.__bad || document.querySelector('#bad')"), s["text"])
             s = await spotn(pg, "San Diego Bay"); check("posted_refuge_areas_show", "Mind the posted" in s["notes"], s["notes"])
             s = await spotn(pg, "Farnsworth"); check("danger_leads_the_notes", s["notes"].startswith("NOAA’s depth grid"), s["notes"])
             # a buoy: the chart's number says it's the chart's, the buoy's says when
-            bu = (await pg.evaluate("sfcT.short.buoys()"))[0]; s = await tap(None, bu); check("buoy_tap_tells_the_two_apart", "Chart, Dec 9" in s["nums"] and "Buoy read" in s["when"] and "Fri, Dec 11" in s["when"] and "10:50 AM" in s["when"] and bu["id"] in s["head"], [s["head"], s["nums"], s["when"]])
+            bu = (await pg.evaluate("sfcT.short.buoys()"))[0]; s = await tap(None, bu); check("buoy_tap_tells_the_two_apart", "Chart est., Dec 9" in s["nums"] and "Buoy read" in s["when"] and "Fri, Dec 11" in s["when"] and "10:50 AM" in s["when"] and bu["id"] in s["head"], [s["head"], s["nums"], s["when"]])
             await pg.evaluate("document.querySelector('#rdMore').click(); sfcT.short.again()"); s = await pg.evaluate(STATE); check("redrawing_keeps_everything_open", not s["short"] and s["expanded"] == ["true", "true"], s["expanded"])
+            # reading or having moved the map: nothing jumps
+            await pg.evaluate("document.querySelector('#readout').scrollTop = 120; sfcT.map.fire('dragstart'); sfcT.map.panBy([0, -300], { animate: false }); 0"); a = await pg.evaluate("sfcT.map.getCenter()"); await pg.evaluate("sfcT.short.again()"); await pg.wait_for_timeout(300)
+            check("a_redraw_keeps_the_place_and_the_map", await pg.evaluate("document.querySelector('#readout').scrollTop") == 120 and await pg.evaluate("sfcT.map.getCenter()") == a, await pg.evaluate("document.querySelector('#readout').scrollTop"))
+            await pg.evaluate("document.querySelector('#rdMore').click()"); await pg.wait_for_timeout(200); check("less_doesnt_pull_a_moved_map_back", await pg.evaluate("sfcT.map.getCenter()") == a)
             # an hour picked in Wind stays in Wind, and its strip opens at that hour
             await pg.evaluate("document.querySelector('#readout .x').click(); document.querySelector('#modes [data-mode=wind]').click()"); await pg.wait_for_timeout(400); await pg.evaluate("sfcT.short.scrub(16)"); await tap(None); await pg.tap("#rdMore"); await pg.wait_for_timeout(300)
             r = await pg.evaluate("(() => { const s = document.querySelector('#rdWx .wxstrip'), e = s && s.querySelector('.sel'); if (!e) return null; const a = s.getBoundingClientRect(), b = e.getBoundingClientRect(); return [a.left, b.left, b.right, a.right]; })()"); check("wind_strip_opens_at_the_picked_hour", r and r[0] <= r[1] and r[2] <= r[3], r)
             await pg.evaluate("document.querySelector('#readout .x').click(); document.querySelector('#modes [data-mode=temps]').click()"); s = await tap(None); check("the_picked_hour_stays_in_wind", "Fri 11 AM" in s["when"], s["when"])
+            await pg.evaluate("sfcT.short.scrub(16); document.querySelector('#lBreaks, #lBuoys').click()"); check("whatever_changes_the_view", "Fri 11 AM" in (await pg.evaluate(STATE))["when"], (await pg.evaluate(STATE))["when"])
             # a turned phone looks again, but a map they've moved stays
             await pg.set_viewport_size({"width": 844, "height": 390}); await pg.wait_for_timeout(900); s = await pg.evaluate(STATE); check("turned_on_its_side_still_in_sight", s["inSight"] and not hit(s["panel"], [s["spot"][0] - 9, s["spot"][1] - 9, s["spot"][0] + 9, s["spot"][1] + 9]), [s["spot"], s["panel"]])
             await pg.set_viewport_size({"width": 932, "height": 430}); await pg.wait_for_timeout(900); s = await look(pg, SHUT, 12); await pg.screenshot(path=f"{OUT}/large-side.png"); check("large_phone_on_its_side_reaches_every_button", s["inSight"] and all(x["b"][3] <= 430 and x["b"][1] >= 60 for x in s["btn"]), [s["panel"], s["btn"]])
+            f = await more(pg); check("large_phone_on_its_side_more", f["inSight"] and not hit(f["panel"], f["modes"]) and not hit(f["panel"], f["top"]) and f["tools"] == 0, {x: f[x] for x in ("panel", "modes", "top", "tools", "spot")})
             await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(600); await look(pg, OPEN); await pg.evaluate("sfcT.map.fire('dragstart'); sfcT.map.panBy([0, -400], { animate: false }); 0"); a = await pg.evaluate("sfcT.map.getCenter()"); await pg.set_viewport_size({"width": 390, "height": 840}); await pg.wait_for_timeout(500)
             check("a_map_they_moved_stays", abs((await pg.evaluate("sfcT.map.getCenter()"))["lat"] - a["lat"]) < .02)
             check("found_no_page_errors", not errs, errs); await ctx.close()
             # Baja's map arrives after the tap, days old: its number never comes without its age
             ctx, pg, errs = await page(fix=FIX + 4 * 24 * H); 
             async def slow(r): await asyncio.sleep(2); await r.continue_()
-            await pg.route("**/data/baja.json*", slow); s = await look(pg, (28.6, -115.6), 8); check("baja_no_number_before_its_map", "°F" not in s["nums"] and "from" not in s["notes"].split("Water")[-1], [s["nums"], s["notes"]]); await pg.wait_for_timeout(3500); await pg.evaluate("sfcT.short.fresh()"); s = await pg.evaluate(STATE)
+            await pg.route("**/data/baja.json*", slow); s = await look(pg, (28.6, -115.6), 8); check("baja_no_number_before_its_map", "°F" not in s["nums"] and "from" not in s["notes"].split("Water")[-1], [s["nums"], s["notes"]]); await pg.wait_for_timeout(3500); s = await pg.evaluate(STATE)
             check("late_baja_temperature_brings_its_old_note", "°F" in s["nums"] and "Water temperature is from" in s["notes"] and "days old" in s["notes"], [s["nums"], s["notes"]]); await ctx.close()
 
         async def looks(k):
