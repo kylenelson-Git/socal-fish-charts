@@ -162,6 +162,7 @@ def compare(nasa_csv, noaa_csv):
         m = a[a.time == t].merge(b[b.time == t], on=["i", "j"]); qa, qb = m.quality_level_x == 5, m.quality_level_y == 5; both = m[qa & qb]
         diff = (both.sea_surface_temperature_x - both.sea_surface_temperature_y).abs()
         out["days"][t[:10]] = {"cells": int((a.time == t).sum()), "same_place": len(m), "top_nasa": int(qa.sum()), "top_noaa": int(qb.sum()), "top_both": len(both),
+                               "nasa_top_C": [round(float(x), 2) for x in m[qa].sea_surface_temperature_x.quantile([0, .01, .5, .99, 1])] if qa.any() else None,
                                "within_0.05C": round(float((diff <= 0.05).mean()), 4) if len(both) else None, "worst_C": round(float(diff.max()), 3) if len(both) else None}
     ok = [d for d in out["days"].values() if d["top_both"] >= 500]
     out["pass"] = bool(ok) and all(d["within_0.05C"] >= 0.99 and d["same_place"] == d["cells"] and d["top_both"] >= 0.99 * max(d["top_nasa"], d["top_noaa"]) for d in ok)
