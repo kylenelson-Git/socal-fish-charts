@@ -66,7 +66,7 @@ print('args', sys.argv[1:]); sys.exit(0 if sys.argv[1:] == [] else 1)
 """
 
 
-def mini(lists, tests, fixture=None, bugs=None, extra=None, timeouts=None, args=None):
+def mini(lists, tests, fixture=None, bugs=None, extra=None, timeouts=None, args=None, more=None):
     """A fake repository: web/ with the day's own (unpinned) data, a pinned fixture, the runner and some tests."""
     d = tempfile.mkdtemp(prefix='scb-mini-'); made.append(d)
     fx = os.path.join(d, 'tools', 'fixtures', 'data-test')
@@ -84,7 +84,7 @@ def mini(lists, tests, fixture=None, bugs=None, extra=None, timeouts=None, args=
     for n, body in tests.items():
         open(os.path.join(d, 'tools', n), 'w').write(body)
     suites = {'fixture': 'tools/fixtures/data-test', 'timeout_s': 60, 'lists': lists, 'bugs': bugs or {},
-              'timeouts': timeouts or {}, 'args': args or {}}
+              'timeouts': timeouts or {}, 'args': args or {}, **(more or {})}
     json.dump(suites, open(os.path.join(d, 'tools', 'suites.json'), 'w'))
     return d
 
@@ -150,6 +150,124 @@ check('the browser reports online (like a phone with signal) but every outside r
 rc, out = run(mini({'gate': ['test_args.py']}, {'test_args.py': ARGS}, args={'test_args.py': 'none'}))
 check('a test can be run with no arguments', rc == 0, out)
 
+# 4b. several files at once (--jobs, or "jobs" in suites.json): each still runs once, apart from the others, and can still fail the gate.
+# The tests here leave notes in a shared folder: when each started and ended (by the machine's clock, which the pinned one doesn't touch).
+NOTE = """import os, subprocess, sys, time, urllib.request, json
+notes, me = os.environ['SCB_NOTES'], os.path.basename(__file__)
+now = lambda: float(open('/proc/uptime').read().split()[0])
+def note(k): open(os.path.join(notes, f'{me}.{k}'), 'a').write(f'{now()}\\n')
+def seen(k): return len([n for n in os.listdir(notes) if n.endswith('.' + k)])
+note('start')
+"""
+MEET = NOTE + """for _ in range(200):
+    if seen('start') >= %d: break
+    time.sleep(.1)
+ok = seen('start') >= %d; note('end'); print('met', ok); sys.exit(0 if ok else 1)
+"""
+SLOW = NOTE + "time.sleep(1.5); note('end'); print('ALL PASS')\n"
+OWN = NOTE + """root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'); f = os.path.join(root, 'web', 'data', 'now.json')
+open(f, 'w').write(json.dumps({'mine': me}))   # another file's copy of the site must not show this
+time.sleep(2); got = [json.load(open(f)), json.load(urllib.request.urlopen(sys.argv[1] + 'data/now.json', timeout=5))]
+print(got); sys.exit(0 if got == [{'mine': me}] * 2 else 1)
+"""
+WAITED = NOTE + "print('page ' + me); time.sleep(1); print('FAIL ' + me)\n"
+# what can happen to a file's own run after its test: it finds the run's folder from its own path (the site copy lies in it)
+RESULT = NOTE + """import signal
+box = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+"""
+PASSED_THEN_KILLED = RESULT + "open(os.path.join(box, 'result.json'), 'w').write(json.dumps({'verdict': 'passed', 'why': '', 'secs': 1, 'text': 'ALL PASS'})); os.kill(os.getppid(), signal.SIGKILL); time.sleep(1)\n"
+ODD_RESULT = "import os, signal\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'result.json'), 'w').write('[1]'); os.kill(os.getppid(), signal.SIGKILL)\n"
+NO_SERVER = """import os, signal, sys
+port = sys.argv[1].rstrip('/').rsplit(':', 1)[1]
+for pid in filter(str.isdigit, os.listdir('/proc')):
+    try: c = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\\0')
+    except OSError: continue
+    if b'http.server' in c and port.encode() in c and os.path.dirname(os.path.dirname(os.path.abspath(__file__))).encode() in b' '.join(c): os.kill(int(pid), signal.SIGKILL)
+print('ALL PASS')
+"""
+STUCK = "import os, signal; os.kill(os.getppid(), signal.SIGSTOP); print('ALL PASS')\n"   # the file's own run never ends
+STRAY = NOTE + """if os.fork() == 0:
+    os.setsid(); [os.close(k) for k in (0, 1, 2)]; os.execv(sys.executable, [sys.executable, '-c', 'import time; time.sleep(60)', os.path.abspath(__file__)])
+os.kill(os.getppid(), 9)
+"""
+KILLED = NOTE + "import signal; print('about to stop the runner', flush=True); os.kill(os.getppid(), signal.SIGKILL); time.sleep(1)\n"
+
+
+def noted(d):   # {file: [starts, ends]}
+    out = {}
+    for n in os.listdir(d):
+        f, k = n.rsplit('.', 1); out.setdefault(f, {'start': [], 'end': []})[k] = [float(x) for x in open(os.path.join(d, n)).read().split()]
+    return out
+
+
+def many(tests, *extra, lists=None, **kw):
+    notes = tempfile.mkdtemp(prefix='scb-notes-'); os.chmod(notes, 0o777); made.append(notes)
+    rc, out = run(mini(lists or {'gate': list(tests)}, tests, **kw), *extra, extra_env={'SCB_NOTES': notes})
+    return rc, out, noted(notes)
+
+
+rc, out, seen = many({'test_a.py': MEET % (2, 2), 'test_b.py': MEET % (2, 2)}, '--jobs', '2')
+check('--jobs 2 runs two files at the same time', rc == 0 and '2 passed, 0 failed' in summary(out) and '2 at a time' in summary(out), out)
+rc, out, seen = many({f'test_{c}.py': SLOW for c in 'abcdefg'}, '--jobs', '3')
+check('every file runs once, whatever the number at a time', rc == 0 and '7 passed' in summary(out) and len(seen) == 7 and all(len(v['start']) == len(v['end']) == 1 for v in seen.values()), [seen, out])
+top = max(sum(1 for w in seen.values() if w['start'][0] <= v['start'][0] < w['end'][0]) for v in seen.values()) if seen else 0
+check('and never more at a time than asked', 2 <= top <= 3, [top, seen])
+rc, out, seen = many({f'test_{c}.py': OWN for c in 'abc'}, '--jobs', '3')
+check('each file has its own copy of the site and its own server', rc == 0 and '3 passed' in summary(out), out)
+rc, out, seen = many({'test_a.py': NET, 'test_b.py': CLOCK, 'test_c.py': DATA, 'test_d.py': ARGS}, '--jobs', '4', args={'test_d.py': 'none'})
+check('the blocked network, the pinned clock, the pinned data and a file\'s own arguments hold for each', rc == 0 and '4 passed' in summary(out) and 'Network: off' in summary(out), out)
+BAD = {'a crash': CRASH, 'a printed FAIL': FAIL_LINE, 'a list of FAILS': FAILS_LIST, 'an exit code': "import sys; sys.exit(3)\n", 'its runner stopped': KILLED,
+       'a result that says passed from a run that then died': PASSED_THEN_KILLED, 'a result that makes no sense': ODD_RESULT, 'the test server stopped': NO_SERVER}
+for why, body in BAD.items():
+    rc, out, seen = many({'test_a.py': OK, 'test_bad.py': body, 'test_c.py': OK, 'test_d.py': OK}, '--jobs', '3')
+    check(f'one bad file among several still fails the gate ({why}), and the others still run', rc == 1 and '3 passed, 1 failed' in summary(out) and 'FAILED: test_bad.py' in out and '::error::test_bad.py failed' in out, out)
+rc, out, seen = many({'test_a.py': OK, 'test_hang.py': HANG, 'test_c.py': OK}, '--jobs', '2', timeouts={'test_hang.py': 3})
+check('a hang among several times out and fails', rc == 1 and '2 passed, 1 failed' in summary(out) and 'FAILED: test_hang.py (timed out after 3 s)' in out, out)
+os.environ['SCB_GATE_RUN_EXTRA_S'] = '4'
+rc, out, seen = many({'test_a.py': OK, 'test_stuck.py': STUCK, 'test_c.py': OK}, '--jobs', '2', timeouts={'test_stuck.py': 3})
+del os.environ['SCB_GATE_RUN_EXTRA_S']
+check('a file whose own run never ends is stopped and fails', rc == 1 and '2 passed, 1 failed' in summary(out) and 'FAILED: test_stuck.py' in out, out)
+stray = f'test_stray{os.getpid()}.py'
+rc, out, seen = many({stray: STRAY, 'test_b.py': SLOW}, '--jobs', '2')
+def running(word): return [p for p in filter(str.isdigit, os.listdir('/proc')) if os.path.exists(f'/proc/{p}/cmdline') and word in open(f'/proc/{p}/cmdline', 'rb').read()]
+check('nothing a dead run left behind goes on beside the next files', rc == 1 and stray in seen and not running(stray.encode()), [running(stray.encode()), out])
+def broken_setup(d):   # the second file's own run can't be set up: it takes the pinned clock's library away from itself
+    p = os.path.join(d, 'tools', 'run_gate.py'); t = open(p).read(); a = "    lib = faketime_lib()\n"; assert a in t
+    open(p, 'w').write(t.replace(a, a + "    if a.only == ['test_b.py']: lib = None\n"))
+notes = tempfile.mkdtemp(prefix='scb-notes-'); os.chmod(notes, 0o777); made.append(notes)
+d = mini({'gate': [f'test_{c}.py' for c in 'abcdef']}, {**{f'test_{c}.py': SLOW for c in 'bcdef'}, 'test_a.py': WAITED}); broken_setup(d)
+rc, out = run(d, '--jobs', '2', extra_env={'SCB_NOTES': notes})
+check('a run that can\'t be set up stops the gate with exit 2 and starts no more, and the file beside it is still heard', rc == 2 and 'libfaketime is missing' in out and '::error::test_a.py failed' in out and not {'test_e.py', 'test_f.py'} & set(noted(notes)), out)
+rc, out, seen = many({f'test_{c}.py': SLOW for c in 'abcd'}, '--jobs', '1')
+check('--jobs 1 runs every file, one at a time', rc == 0 and '4 passed' in summary(out) and len(seen) == 4 and 'at a time' not in summary(out), out)
+rc, out, seen = many({'test_a.py': OK, 'test_dead.py': NO_SERVER, 'test_c.py': OK, 'test_d.py': OK}, '--jobs', '1')
+check('one at a time, a test server that stops fails the gate, and the files that never ran are counted', rc == 1 and 'the local test server stopped' in out and '2 more' in out, out)
+rc, out, seen = many({f'test_{c}.py': SLOW for c in 'abcdefghij'[:(os.cpu_count() or 1) + 2]}, more={'jobs': {'gate': 99}})
+cores = (os.cpu_count() or 1) - 1
+check('suites.json never gets more at once than the machine\'s cores less one', rc == 0 and (f'{cores} at a time' in summary(out) or cores < 2), [cores, summary(out)])
+rc, out, seen = many({'test_a.py': OK, 'test_skip.py': SKIP}, '--jobs', '2')
+check('a skip among several is still counted and named', rc == 0 and '1 passed, 0 failed' in summary(out) and '1 skipped' in summary(out) and 'SKIPPED: test_skip.py' in out, out)
+rc, out, seen = many({'test_a.py': SLOW, 'test_alone.py': SLOW, 'test_c.py': SLOW, 'test_d.py': SLOW, 'test_alone2.py': SLOW}, '--jobs', '3', more={'alone': ['test_alone.py', 'test_alone2.py']})
+over = [(a, b) for a in ('test_alone.py', 'test_alone2.py') for b in seen if a != b and seen[a]['start'][0] < seen[b]['end'][0] and seen[b]['start'][0] < seen[a]['end'][0]]
+check('a file marked to run alone never shares its time with another', rc == 0 and '5 passed' in summary(out) and not over, [over, out])
+rc, out, seen = many({'test_a.py': SLOW, 'test_b.py': SLOW}, more={'alone': ['test_gone.py']})
+check('a name in "alone" that is no gate file fails the run (a typo would drop the protection)', rc == 2 and 'test_gone.py' in out and not seen, out)
+rc, out, seen = many({'test_a.py': SLOW, 'test_b.py': SLOW, 'test_c.py': SLOW}, '--jobs', '3', more={'first': ['test_gone.py']})
+check('and so does one in "first"', rc == 2 and 'test_gone.py' in out and not seen, out)
+rc, out, seen = many({'test_a.py': SLOW, 'test_b.py': SLOW, 'test_long.py': SLOW}, '--jobs', '2', more={'first': ['test_long.py']})
+check('a long file named in "first" starts in the first round', rc == 0 and seen['test_long.py']['start'][0] < max(v['start'][0] for v in seen.values()), seen)
+rc, out, seen = many({f'test_{c}.py': SLOW for c in 'abcd'}, more={'jobs': {'gate': 2}})
+check('suites.json sets how many the gate runs at once', rc == 0 and (f'{min(2, (os.cpu_count() or 2) - 1)} at a time' in summary(out) or (os.cpu_count() or 1) < 3), out)
+rc, out, seen = many({'test_a.py': SLOW, 'test_b.py': SLOW}, '--list', 'server', lists={'gate': [], 'server': ['test_a.py', 'test_b.py']}, more={'jobs': {'gate': 2}})
+check('and only for the gate: another list still runs one at a time', rc == 0 and 'at a time' not in summary(out) and max(v['start'][0] for v in seen.values()) >= min(v['end'][0] for v in seen.values()), [seen, out])
+rc, out, seen = many({'test_a.py': OK, 'test_b.py': SLOW}, '--jobs', '2', '--repeat', '2')
+check('--repeat with several at once runs each file that many times', rc == 0 and '4 passed' in summary(out) and len(seen['test_b.py']['start']) == 2, out)
+rc, out, seen = many({'test_a.py': OK}, '--jobs', '0')
+check('--jobs 0 is refused', rc == 2 and 'GATE SUMMARY' not in out, out)
+rc, out, seen = many({f'test_{c}.py': "print('page %s')\nimport time; time.sleep(.3)\nprint('page %s')\n" % (c, c) for c in 'abcd'}, '--jobs', '4')
+blocks = [b.split('::endgroup::')[0] for b in out.split('::group::')[1:]]
+check('each file\'s output is printed whole, not mixed with another\'s', len(blocks) == 4 and all(b.count(f'page {b[5]}') == 2 and b.count('page ') == 2 for b in blocks), out)
+
 # 5. a damaged fixture stops the run before any test
 def changed(fx, man):
     open(os.path.join(fx, 'now.json'), 'w').write('{"pinned": false}')
@@ -210,6 +328,12 @@ try:
     rc, out = run(mini_min(OK), '--minified')
     check('--minified with a minify that fails: SETUP FAILED, exit 2, no test run', rc == 2 and 'SETUP FAILED' in out and 'GATE SUMMARY' not in out, out)
     del os.environ['FAKE_NPX_FAIL']
+    d = mini_min(SEES_MIN); shutil.copy(os.path.join(d, 'tools', 'test_min.py'), os.path.join(d, 'tools', 'test_min2.py'))
+    j = json.load(open(os.path.join(d, 'tools', 'suites.json'))); j['lists']['gate'].append('test_min2.py'); json.dump(j, open(os.path.join(d, 'tools', 'suites.json'), 'w'))
+    own = tempfile.mkdtemp(prefix='scb-own-'); os.chmod(own, 0o777); made.append(own)
+    rc, out = run(d, '--minified', '--jobs', '2', extra_env={'TMPDIR': own})
+    check('--minified with several at once: each sees the minified code', rc == 0 and '2 passed' in summary(out) and 'Build: minified.' in summary(out), out)
+    check('and nothing is left behind in the temporary folder', not os.listdir(own), os.listdir(own))
     d = mini_min(OK); open(os.path.join(d, 'web', 'depth.js'), 'w').write('var = ;\n')
     rc, out = run(d, '--minified')
     check('--minified with a file that does not parse: SETUP FAILED, exit 2', rc == 2 and 'SETUP FAILED' in out and 'GATE SUMMARY' not in out, out)
