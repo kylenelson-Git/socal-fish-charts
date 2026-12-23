@@ -144,6 +144,7 @@ const fileSafe = s => String(s).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, ''
 const TZ = 'America/Los_Angeles';
 const fmtClock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ });
 const fmtStamp = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: TZ });
+const fmtStampY = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: TZ });
 const partsFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const laParts = d => { const o = {}; for (const p of partsFmt.formatToParts(d)) o[p.type] = p.value; return o; };
 const laDay = d => { const p = laParts(d); return `${p.year}-${p.month}-${p.day}`; };
@@ -6269,9 +6270,9 @@ const sanitizeSeen = x => { if (!x || typeof x !== 'object') return null; const 
   return Object.keys(o).length ? o : null; };
 // The readings a catch had before its place or time was changed (cond.was): shown in words with how far off they are, never counted for the new place.
 function wasText(w, when) {
-  const yr = t => laDay(new Date(t)).slice(0, 4), y = w.t && yr(w.t), year = y && (y !== yr(Date.now()) || (Number.isFinite(when) && y !== yr(when))) ? `, ${y}` : '', at = w.t ? fmtStamp.format(new Date(w.t)) : '', cut = at.lastIndexOf(', ');   // the year when it isn't this one, or isn't the catch's
+  const yr = t => laDay(new Date(t)).slice(0, 4), y = w.t && yr(w.t), year = y && (y !== yr(Date.now()) || (Number.isFinite(when) && y !== yr(when)));   // the year when it isn't this one, or isn't the catch's
   const got = condRows({ ...w, was: undefined, live: true }).map(([a, b]) => `${a} ${b}`).join(' · ');
-  return `${got}. Read ${w.nm >= .1 ? `${w.nm.toFixed(1)} nm from here` : 'here'}${w.t ? `, ${year && cut > 0 ? at.slice(0, cut) + year + at.slice(cut) : at}` : ''}, before you changed this catch. Not counted for this place and time.`;
+  return `${got}. Read ${w.nm >= .1 ? `${w.nm.toFixed(1)} nm from here` : 'here'}${w.t ? `, ${(year ? fmtStampY : fmtStamp).format(new Date(w.t))}` : ''}, before you changed this catch. Not counted for this place and time.`;
 }
 function condRows(c, when) {   // [name, words, the small line under them (where a filled-in reading came from) or '']
   if (!c) return [];
@@ -6369,7 +6370,7 @@ const PAST_KEYS = ['sst', 'cur', 'wind', 'waves'], PAST_ROW = { sst: 'Water', cu
   PAST_CSV = { sst: 'water', cur: 'current', wind: 'wind', waves: 'waves' }, ROW_KEY = { Water: 'sst', Current: 'cur', Wind: 'wind', Waves: 'waves', Tide: 'tide', Moon: 'moon', Light: 'sun' };
 const PAST_FROM = '2022-01-01', PAST_DATES = 40, PAST_NM = 35, PAST_MIN = 60;   // the first date with records; dates a visit; how far a station and a reading may be
 const PAST_WHY = { old: 'No record that far back', far: 'No radar record that far back', wait: 'Not posted yet. It fills in later.', more: 'No record yet. It may fill in later.', bay: 'No radar reading in the bay',
-  sst: { none: 'No record for that day', here: 'No satellite reading there' }, cur: { none: 'No radar record for that day', here: 'No radar reading there', hour: 'No radar record that hour' },
+  sst: { none: 'No record for that day', here: 'No satellite reading there' }, cur: { none: 'No radar record for that day', here: 'No radar reading there', land: 'No radar reading there', hour: 'No radar record that hour' },
   wind: { none: 'No record for that day', hour: 'No record that hour', here: 'No station within 35 nm' }, waves: { none: 'No record for that day', hour: 'No record that hour', here: 'No buoy within 35 nm' } };
 const pastOn = () => !!(CFG.pages && CFG.pages.logFill && CFG.pages.logPast) && typeof DecompressionStream !== 'undefined';   // (an older phone can't unpack the files)
 const pastFilled = (c, k) => !!(c && c.filled && c.filled[k] && typeof c.filled[k] === 'object');   // (true = worked out from the time and place)
@@ -6421,27 +6422,37 @@ async function pastDay(day) {
   return { day, t0: d.t0, nh: d.nh, pend: Array.isArray(d.pend) ? d.pend : [], obs, sst: sst && pastSst(sst), cur: cur.map(([k, g]) => [k, g && pastRadar(g, d.nh)]) };
 }
 // each returns the reading and where it came from, { v, from }, or why there is none
-function pastWater(F, la, lo) {
+function ringOf(la, lo, nm, f) {   // f's first answer at 16 places nm away
+  for (let k = 0; k < 16; k++) { const t = k * Math.PI / 8, r = f(la + nm / 60 * Math.cos(t), lo + nm / 60 * Math.sin(t) / Math.cos(la * Math.PI / 180)); if (r) return r; } return null;
+}
+function shoreWater(la, lo) {   // a place on drawn land (a beach, a dock, a pier): the nearest water within 1.8 nm, else null
+  for (const nm of [.02, .05, .1, .15, .2, .3, .4, .5, .75, 1, 1.4, 1.8]) { const w = ringOf(la, lo, nm, (a, b) => !onLand(a, b) && [a, b]); if (w) return w; }
+  return null;
+}
+function pastWater(F, la0, lo0) {
   const g = F.sst; if (!g) return g === null ? 'none' : 'wait';
-  const x = (lo - g.lon0) / g.dlon, y = (la - g.lat0) / g.dlat, i0 = Math.round(x), j0 = Math.round(y), bay = bayAt(la, lo), ashore = onLand(la, lo); let best = null;   // ashore: a beach, a pier, or a place just inside the drawn coastline; in a bay only the bay's own cells count
+  const ashore = onLand(la0, lo0) && !bayAt(la0, lo0), w = ashore ? shoreWater(la0, lo0) : [la0, lo0]; if (!w) return 'here'; const [la, lo] = w;   // from the shore: the water in front of it, so never the other side
+  const x = (lo - g.lon0) / g.dlon, y = (la - g.lat0) / g.dlat, i0 = Math.round(x), j0 = Math.round(y), bay = bayAt(la, lo) || (ashore && ringOf(la, lo, .06, bayAt)) || null; let best = null;   // in a bay only the bay's own cells count
   for (let j = Math.max(0, j0 - 2); j <= Math.min(g.ny - 1, j0 + 2); j++) for (let i = Math.max(0, i0 - 2); i <= Math.min(g.nx - 1, i0 + 2); i++) {
     const v = g.v[j * g.nx + i], d = Math.hypot((i - x) * Math.cos(la * Math.PI / 180), j - y), own = i === i0 && j === j0, a = g.lat0 + j * g.dlat, b = g.lon0 + i * g.dlon; if (!(v > 0) || (best && best.d <= (own ? -1 : d))) continue;
-    if (bay ? bayAt(a, b) === bay : ashore ? d * g.dlat * 60 <= 1.8 : (own && onLand(a, b)) || waterPath(la, lo, a, b)) best = { v, d: own ? -1 : d };   // its own cell, else the nearest water with no land between
+    if (ashore && nmBetween(L.latLng(la0, lo0), L.latLng(a, b)) > 1.8) continue;
+    if (bay ? bayAt(a, b) === bay : (own && onLand(a, b)) || waterPath(la, lo, a, b)) best = { v, d: own ? -1 : d };   // its own cell, else the nearest water with no land between
   }
   if (!best) return 'here'; const f = best.v / 10; return okNum(f, 40, 95) ? { v: { f: Math.round(f), day: F.day, src: 'mur' }, from: { day: F.day } } : 'here';
 }
 function pastCurrent(F, la, lo, when) {
-  if (bayAt(la, lo)) return 'bay';
+  if (bayAt(la, lo)) return 'bay'; if (onLand(la, lo)) return 'land';   // (the radar never reads at a beach or a pier)
   const grids = F.cur.filter(([, g]) => g).map(([k, g]) => ({ k, g })), h0 = Math.round((when / 1000 - F.t0) / 3600), hrs = [h0 - 1, h0, h0 + 1].filter(h => h >= 0 && h < F.nh);
   // a cell's average over the hours around the catch: at least two of the three
   const mean = g => { const at = k => { const r = hrs.map(h => [h, g.at(h, k)]).filter(x => x[1]); return r.length < 2 ? null : r; }; return { at, cell: k => { const r = at(k); return r && [r.reduce((s, x) => s + x[1][0], 0) / r.length, r.reduce((s, x) => s + x[1][1], 0) / r.length]; } }; };
   let got = null;   // cells: the ones the reading came from, for the hours it says
-  for (const { k, g } of grids) { const m = mean(g), cells = [], c = Safety.direct(g, gridIndex(lo, g.lon0, g.dlon), gridIndex(la, g.lat0, g.dlat), q => { const v = m.cell(q); if (v) cells.push(q); return v; }); if (c && cells.some(q => waterPath(la, lo, g.lat0 + Math.floor(q / g.nx) * g.dlat, g.lon0 + q % g.nx * g.dlon))) { got = { c, m, cells, k }; break; } }   // the 2 km map first, as on the live map; never a reading with land between (a harbor, a beach)
+  const direct = (g, cell) => { const cells = [], c = Safety.direct(g, gridIndex(lo, g.lon0, g.dlon), gridIndex(la, g.lat0, g.dlat), q => { const v = cell(q); if (v) cells.push(q); return v; }); return c && cells.some(q => waterPath(la, lo, g.lat0 + Math.floor(q / g.nx) * g.dlat, g.lon0 + q % g.nx * g.dlon)) ? { c, cells } : null; };
+  for (const { k, g } of grids) { const m = mean(g), r = direct(g, m.cell); if (r) { got = { ...r, m, k }; break; } }   // the 2 km map first, as on the live map; never a reading with land between (a harbor, a beach)
   if (!got) for (const { k, g } of grids) { let q0 = null, best = null; const m = mean(g), c = Safety.nearby(g, la, lo, q => m.cell(q0 = q), (...a) => { const ok = waterPath(...a); if (ok) best = q0; return ok; }); if (c && (!got || c.km < got.c.km)) got = { c, m, cells: [best], k }; }
   if (!got) {
     if (F.cur.some(([, g]) => g === undefined)) return 'wait'; if (!grids.length) return 'none';
     const ever = g => k => { for (let h = 0; h < F.nh; h++) if (g.at(h, k)) return [0, 0]; return null; };
-    return grids.some(({ g }) => Safety.nearby(g, la, lo, ever(g), waterPath)) ? 'hour' : 'here';
+    return grids.some(({ g }) => direct(g, ever(g)) || Safety.nearby(g, la, lo, ever(g), waterPath)) ? 'hour' : 'here';
   }
   const cn = curDesc(got.c, la, lo); if (!cn) return 'here';
   const iso = h => new Date((F.t0 + h * 3600) * 1000).toISOString().slice(0, 16) + 'Z', hs = got.cells.flatMap(q => got.m.at(q).map(x => x[0]));
@@ -6471,7 +6482,7 @@ function pastReads(F, ix, e, w) {   // what the date's file says for this catch:
   const add = {}, filled = {}, past = {}, take = (k, r) => { if (typeof r === 'string') { if (k !== 'buoy') past[k] = k === 'cur' && r === 'none' && ix.curFrom && w.day < ix.curFrom ? 'far' : r; } else { add[k] = r.v; filled[k] = r.from; } };
   for (const k of w.miss) take(k, k === 'sst' ? pastWater(F, e.lat, e.lon) : k === 'cur' ? pastCurrent(F, e.lat, e.lon, w.when) : pastStation(F, e.lat, e.lon, w.when, k));
   if (w.buoy || (add.sst && !(e.cond && e.cond.buoy))) take('buoy', pastStation(F, e.lat, e.lon, w.when, 'buoy'));
-  const parts = { sst: ['sst'], cur: ['cur2', 'cur6'], wind: ['obs'], waves: ['obs'] }, more = k => past[k] !== 'bay' && parts[k].some(q => F.pend.includes(q));
+  const parts = { sst: ['sst'], cur: ['cur2', 'cur6'], wind: ['obs'], waves: ['obs'] }, never = k => past[k] === 'bay' || past[k] === 'land' || (k === 'sst' && past[k] === 'here'), more = k => !never(k) && parts[k].some(q => F.pend.includes(q));
   for (const k of Object.keys(past)) if (past[k] !== 'wait' && more(k)) past[k] = 'more';   // its file is still getting readings: not "no record" yet
   if (Object.keys(past).some(more) || ((w.buoy || add.sst) && !add.buoy && !(e.cond && e.cond.buoy) && F.pend.includes('obs'))) past.look = laDay(new Date());
   return { add, filled, past };
@@ -6569,7 +6580,7 @@ function openForm(ll, src, entry = null, finding = false) {   // ll null: no pos
   if (one) form.quick = true;
   $('#logForm .lf-body').scrollTop = 0;
   if (finding) findMe(); else drawWhere();
-  if (entry) renderCond(entry.cond); else refreshCond();
+  if (entry) renderCond(entry.cond, ll || !pastOn() ? Date.parse(entry.t) : NaN); else refreshCond();
 }
 // ---------- where a catch was (Kyle, Dec 22: "Either use location, input cordinates, use existing spots, or drag and drop a pin on the map") ----------
 // The same for a new catch and a saved one. Everything here stays on the phone, like the rest of the log.
@@ -6691,9 +6702,9 @@ function placeOnMap({ from, say, snaps, done, after }) {   // done(place, the sa
 // The readings that belong to one place and moment. A saved catch moved more than a quarter mile, or by more than an hour, never keeps them as its own:
 // they're set aside in cond.was with how far off they are (and come back if it's moved back). Within 6 hours of the catch the new place is read as well.
 const READ_KEYS = ['sst', 'chl', 'cur', 'waves', 'wind', 'buoy'], NEAR_NM = .25, NEAR_MS = 36e5;
-const readsOf = c => Object.fromEntries(READ_KEYS.filter(k => c && c[k] && !pastFilled(c, k)).map(k => [k, c[k]]));   // (not what was filled in from past records: that is worked out again for the new place and time)
+const readsOf = c => Object.fromEntries(READ_KEYS.filter(k => c && c[k] && !(pastOn() && pastFilled(c, k))).map(k => [k, c[k]]));   // (not what was filled in from past records: that is worked out again for the new place and time)
 const HERE_KEYS = ['depthFt', 'block', 'spot', 'port'];   // what belongs to the place alone, whatever the time
-const readAt = (x, r) => x && okNum(x.lat, -90, 90) && okNum(x.lon, -180, 180) && Number.isFinite(Date.parse(x.t)) ? { lat: +(+x.lat).toFixed(6), lon: +(+x.lon).toFixed(6), t: x.t, r: readsOf(r), filled: Object.fromEntries(Object.entries((r && r.filled) || {}).filter(([k]) => r[k] && !pastFilled(r, k))) } : null;   // where and when some readings were taken
+const readAt = (x, r) => x && okNum(x.lat, -90, 90) && okNum(x.lon, -180, 180) && Number.isFinite(Date.parse(x.t)) ? { lat: +(+x.lat).toFixed(6), lon: +(+x.lon).toFixed(6), t: x.t, r: readsOf(r), filled: Object.fromEntries(Object.entries((r && r.filled) || {}).filter(([k]) => r[k] && !(pastOn() && pastFilled(r, k)))) } : null;   // where and when some readings were taken
 async function condFor(e, ll, when) {
   if (!e) return captureConditions(ll, when);
   const old = e.cond && typeof e.cond === 'object' ? e.cond : {}, p0 = posOf(e), stay = p0 && ll ? nmBetween(p0, ll) < .001 : !p0 && !ll, same = when === Date.parse(e.t);
@@ -6703,7 +6714,7 @@ async function condFor(e, ll, when) {
   // own: the readings it has now, measured from where they were taken (cond.from), so small steps never add up. was: the ones it came with, set aside earlier.
   const own = readAt(old.from, old) || readAt(e, old), was = readAt(old.was, old.was), has = x => !!x && Object.keys(x.r).length > 0, marks0 = o => Object.keys(o).length ? { filled: o } : {};
   const off = x => nmBetween(L.latLng(x.lat, x.lon), ll), late = x => Math.abs(when - Date.parse(x.t)), near = x => has(x) && off(x) <= NEAR_NM && late(x) <= NEAR_MS;
-  const from = x => off(x) > .001 || late(x) ? { from: { lat: x.lat, lon: x.lon, t: x.t } } : {}, aside = x => has(x) ? { was: { lat: x.lat, lon: x.lon, t: x.t, nm: +off(x).toFixed(1), ...marks0(x.filled), ...x.r } } : {};
+  const from = x => off(x) > .001 || late(x) ? { from: { lat: x.lat, lon: x.lon, t: x.t } } : {}, real = x => Object.keys(x.r).some(k => !pastFilled(x, k)), aside = x => has(x) && real(x) ? { was: { lat: x.lat, lon: x.lon, t: x.t, nm: +off(x).toFixed(1), ...marks0(x.filled), ...x.r } } : {};
   // no signal: the same place's depth, and at the same moment its tide, still hold, each measured from where it was read (cond.held)
   const held = {}, readPlace = k => (old.held && readAt({ ...old.held[k], t: e.t }, null)) || { lat: p0.lat, lon: p0.lng };
   if (stay) for (const k of HERE_KEYS) if (old[k] != null) { c[k] = old[k]; if (k === 'depthFt' && old.held && old.held.depthFt) held.depthFt = old.held.depthFt; }
@@ -6712,8 +6723,8 @@ async function condFor(e, ll, when) {
     c[k] = old[k]; if (d > .001) held[k] = { lat: +x.lat.toFixed(6), lon: +x.lon.toFixed(6) }; if (k === 'tide' && old.filled && old.filled.tide) c.filled = { tide: true };
   }
   if (Object.keys(held).length) c.held = held;
-  const stand = x => { for (const k of READ_KEYS) delete c[k]; return Object.assign(c, x.r, { live: true }, marks0({ ...c.filled, ...x.filled }), from(x)); };   // the same water: the readings taken then stand
-  if (near(own)) return Object.assign(stand(own), aside(was));
+  const stand = x => { for (const k of READ_KEYS) delete c[k]; return Object.assign(c, x.r, { live: !!old.live || real(x) }, marks0({ ...c.filled, ...x.filled }), from(x)); };   // the same water: the readings taken then stand
+  if (near(own) && (real(own) || !near(was))) return Object.assign(stand(own), aside(was));
   if (near(was)) return stand(was);   // moved back
   const first = has(was) ? was : own; if (!has(first)) return c;
   if (c.live && late(first) <= NEAR_MS) for (const k of ['waves', 'wind', 'buoy']) if (first.r[k] && c[k] && first.r[k].at === c[k].at) c[k] = { ...first.r[k], nm: c[k].nm };   // the same buoy: its reading from then, not from now

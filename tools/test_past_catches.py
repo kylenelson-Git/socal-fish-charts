@@ -327,11 +327,25 @@ async def main():
             ctx, pg = await page([entry("w", at(2026, 12, 9, 7, 0), BANK, cond=wait)], off=True); await book(pg); rows, t = await detail(pg, "w"); check("r6_off_promises_nothing", rows["Current"] == "Not saved" and "fill" not in t, [rows, t]); await ctx.close()
             ctx, pg = await page([entry("a", at(2026, 10, 15, 7, 10), BANK)]); await pg.evaluate("delete window.DecompressionStream"); await book(pg); rows, t = await detail(pg, "a"); check("r6_an_older_phone_promises_nothing", pg.past == [] and "fill in" not in t and "within 6 hours" in t, [pg.past, t]); await ctx.close()
 
+        async def s_again():   # the short second review of Dec 23 (numbers: its findings)
+            async def when(i, v): await edit(pg, i); await pg.fill('#lfTime', v); await pg.dispatch_event('#lfTime', 'change'); await pg.wait_for_timeout(500); await pg.click('#lfSave'); await pg.wait_for_timeout(900)
+            D = datetime.date(2026, 10, 20); six = lambda i, *p_, h=6: entry(i, at(2026, 10, 20, h, 0), p_)
+            f = dayfile(D, sst=sst(lambda la, lo: None if 32.75 < la < 32.81 and lo > -117.26 else 55 if lo <= (-117.139 if la < 32.66 else -117.236) else 80), cur2=None, cur6=radar(26, lambda h, la, lo: None if 11 <= h <= 15 else (-22, 22)), obs=[], pend=("cur2", "sst"))
+            ctx, pg = await page([six("strand", 32.6301, -117.1360), six("strand2", 32.6258, -117.1333), six("loma", 32.7001, -117.2391), six("cays", 32.625, -117.130), six("pier", 33.6553, -118.0030), six("mission", 32.7752, -117.2252), six("ib", 32.57, -117.16, h=12)], {"2026-10-20": f}); got = await book(pg, has(pg, "cays", "sst")); c = {k: v["cond"] for k, v in got.items()}
+            check("a1_the_bays_docks_and_beaches_get_the_bay", all(c[k].get("sst", {}).get("f") in (None, 80) for k in ("strand", "strand2", "loma", "cays")) and c["cays"]["sst"]["f"] == 80, {k: c[k].get("sst") for k in c}); check("a1_the_ocean_pier_gets_the_ocean", c["pier"].get("sst", {}).get("f") == 55, c["pier"])
+            rows, t = await detail(pg, "pier"); check("a2_a_pier_is_not_promised_a_current", rows["Current"] == "No radar reading there", rows); await back(pg); rows, t = await detail(pg, "mission"); check("a2_nor_mission_bay_a_temperature", rows["Water"] == "No satellite reading there" and rows["Current"] == "No radar reading in the bay", rows)
+            check("a2_and_neither_is_asked_for_again", "look" not in (c["pier"].get("past") or {}) and "look" not in c["mission"]["past"], [c["pier"], c["mission"]]); await ctx.close()
+            f2 = dayfile(D, sst=WARM, cur2=None, cur6=radar(26, lambda h, la, lo: None if 11 <= h <= 15 else (-22, 22)), obs=[]); ctx, pg = await page([six("ib", 31.0425, -118.0425, h=12)], {"2026-10-20": f2}); await book(pg, has(pg, "ib", "sst")); rows, t = await detail(pg, "ib"); check("a6_hours_without_radar_are_not_blamed_on_the_place", rows["Current"] == "No radar record that hour", rows); await ctx.close()
+            ctx, pg = await page([entry("y", at(2026, 10, 15, 7, 10), BANK, cond=dict(LIVE))]); await when("y", '2025-08-15T07:10'); await edit(pg, "y"); await pg.wait_for_timeout(300); t = await T(pg, '#lfCond'); check("a4_the_reopened_form_says_the_year", "Oct 15, 2026" in t, t); await ctx.close()
+            fill = {"live": False, "sst": {"f": 71, "day": "2026-10-15", "src": "mur"}, "filled": {"sst": {"day": "2026-10-15"}}}; ctx, pg = await page([entry("k", at(2026, 10, 15, 7, 10), BANK, cond=fill), entry("far", at(2026, 10, 15, 7, 10), BANK, cond=fill)], off=True)
+            e = await move(pg, "k", "33.4124 -118.0457"); check("a5_switched_off_a_nudge_keeps_what_was_filled", e["cond"].get("sst", {}).get("f") == 71 and isinstance(e["cond"]["filled"]["sst"], dict) and not e["cond"]["live"], e["cond"])
+            e = await move(pg, "far", "32.6123 -117.4256"); check("a5_and_a_real_move_drops_it", "sst" not in e["cond"] and "was" not in e["cond"], e["cond"]); await ctx.close()
+
         async def run(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran_to_its_end", False, str(e)[:500])
         only = os.environ.get("SFC_ONLY", "").split()
-        for group in ((s_fill, s_rules, s_clock), (s_wait, s_fail, s_race), (s_move, s_count, s_form), (s_off, s_many, s_looks), (s_rev1, s_rev3), (s_rev4, s_rev7)):
+        for group in ((s_fill, s_rules, s_clock), (s_wait, s_fail, s_race), (s_move, s_count, s_form), (s_off, s_many, s_looks), (s_rev1, s_rev3), (s_rev4, s_rev7), (s_again,)):
             await asyncio.gather(*(run(f) for f in group if not only or f.__name__ in only))
         await b.close()
     print(f"{passes} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)

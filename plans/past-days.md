@@ -40,7 +40,7 @@ out the reading itself. No request holds a place, and phones never ask NOAA.
 
 - Opening the Log book fills what is missing (water temperature, current, wind, waves) for catches with a place, at least two days old: newest date
   first, one file at a time, at most 40 dates a visit. No signal, a missing, cut-off or wrong file: the catch stays as it was and the next visit tries again.
-- Water: the map's nearest cell, or the nearest water within two cells with no land between; whole degrees, "about". The nearest buoy's reading goes beside it.
+- Water: the map's nearest cell, or the nearest water within two cells with no land between; whole degrees, "about". A place on the drawn shore (a dock, a beach, a pier) uses the water in front of it, at most 1.8 nm away and never the water on the other side; in San Diego Bay only the bay's own cells count. No radar current is given on the shore. An enclosed harbor the map doesn't cover stays blank. The nearest buoy's reading goes beside it.
 - Current: the average of the radar hours around the catch (at least two of three), the 2 km map first, then the 6 km one, else the nearest reading within 4 km
   over water, as on the live map. Never inside a bay.
 - Wind and waves: the nearest station within 35 nm that has a reading within the hour.
