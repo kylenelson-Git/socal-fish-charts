@@ -355,6 +355,24 @@ def check_curfc(d, live=False):
     return p
 
 
+def check_pastcur(d, live=False):
+    """The last days of measured currents (past_currents.py): whole maps, hours in order and inside the window, some water with a reading."""
+    import time
+    if d.get("v") != 1 or not isinstance(d.get("grids"), list) or not d["grids"]: return ["not the format the app reads"]
+    p, now = [], time.time() / 3600; age = now - (d.get("newest") or 0)
+    if not -2 <= age <= (48 if live else 20): p.append(f"its newest radar hour is {age:.0f} hours old")
+    for g in d["grids"]:
+        n, hs = g.get("nx", 0) * g.get("ny", 0), g.get("h") or []
+        if g.get("name") not in ("2 km", "6 km") or n < 100 or not hs or len(hs) != len(g.get("u") or []) or len(hs) != len(g.get("v") or []): p.append(f"{g.get('name')}: maps and hours don't match"); continue
+        if any(not isinstance(h, int) for h in hs) or any(b <= a for a, b in zip(hs, hs[1:])): p.append(f"{g['name']}: hours out of order"); continue
+        if hs[-1] > min(now, d.get("newest") or 0) or hs[0] < now - 24 * 6 - (48 if live else 4): p.append(f"{g['name']}: hours outside the days it covers"); continue
+        try: maps = [(raw(a, "i8:"), raw(b, "i8:")) for a, b in zip(g["u"], g["v"])]
+        except Exception: maps = [(b"", b"")]  # noqa: BLE001
+        if any(len(a) != n or len(b) != n for a, b in maps): p.append(f"{g['name']}: a map is the wrong size"); continue
+        if any(sum(x != 128 for x in a) < 4 or [x == 128 for x in a] != [x == 128 for x in b] for a, b in maps): p.append(f"{g['name']}: a map is blank or half missing")
+    return p
+
+
 def check_baja(d, live=False):
     """Baja to Cabo (baja.py): NASA's satellite temperatures ("t") and the Navy model's drift ("c"). Either part may be missing
     (the app shows what's there), but what's there must be whole, in a range Baja's water can have, and young enough."""
@@ -406,7 +424,7 @@ def main():
     dry = "--dry" in sys.argv; failed = 0; stop = False
     for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
                                ("wind.json", check_wind, False), ("bait.json", check_bait, False),
-                               ("landings.json", check_landings, False), ("curfc.json", check_curfc, False),
+                               ("landings.json", check_landings, False), ("curfc.json", check_curfc, False), ("pastcur.json", check_pastcur, False),
                                ("baja.json", check_baja, False), ("storms.json", check_storms, False)):
         path = os.path.join(DATA, name)
         if not os.path.exists(path) and name == "wind.json" and not dry:   # the wind map is not left out for want of a run that finished

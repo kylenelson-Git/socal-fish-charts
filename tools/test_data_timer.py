@@ -56,7 +56,7 @@ for env, want_lane in (({}, 'full'), ({'SFC_LANE': 'full'}, 'full'), ({'SFC_LANE
                        ({'SFC_LANE': 'Quick'}, 'full'), ({'SFC_LANE': 'quick '}, 'full'), ({'SFC_LANE': 'everything'}, 'full')):
     check(f'C. SFC_LANE={env.get("SFC_LANE")!r} means {want_lane}', lanes.lane(env) == want_lane, lanes.lane(env))
 check('C. what each lane takes from the live site: quick everything but now.json, hourly the chart and Baja, full nothing',
-      set(lanes.CARRY['quick']) == {'app.json', 'history.json', 'status.json', 'currents.json', 'curfc.json', 'wind.json', 'bait.json', 'landings.json', 'baja.json', 'storms.json'}
+      set(lanes.CARRY['quick']) == {'app.json', 'history.json', 'status.json', 'currents.json', 'curfc.json', 'pastcur.json', 'wind.json', 'bait.json', 'landings.json', 'baja.json', 'storms.json'}
       and set(lanes.CARRY['hourly']) == {'app.json', 'history.json', 'status.json', 'baja.json'} and lanes.CARRY['full'] == [] and lanes.REQUIRED == {'app.json'})
 
 # ---- D. carry, against a local live site

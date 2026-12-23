@@ -6,6 +6,7 @@
   "gate": [
    "test_now_clean.py",
    "test_pipeline_fixes.py",
+   "test_past_currents.py",
    "test_chl_seam.py",
    "test_chl_fallback.py",
    "test_s3_ci.py",
