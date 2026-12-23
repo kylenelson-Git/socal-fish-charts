@@ -1148,14 +1148,21 @@ const Safety = (() => {
   const active=(a,now)=>!finite(a.ends)||a.ends>now;
   const outdated=(a,now)=>!!a.cached||(finite(a.expires)&&a.expires<=now);
   const possible=a=>a.limitedArea||!interval(a.onset,a.ends)||!a.zones?.length||/^(possible|unknown)$/i.test(a.certainty||'');
+  // What a reply is (Dec 23): the service's active list is all there is, unless it says otherwise. `updated` is when the list last changed,
+  // so one that changed before the newest list this phone has seen is an older copy. Without that time, nothing says it is the whole list.
+  function listState(reply,seen,now) {
+    const time=Date.parse(reply?.updated), asOf=finite(time)&&time<=now+24*H?time:null;
+    const older=asOf!==null&&finite(seen)&&asOf<seen, dated=reply?.type==='FeatureCollection'&&Array.isArray(reply.features)&&asOf!==null;
+    const part=older||!!reply?.pagination?.next||!!reply?.partial||reply?.complete===false;
+    return {older,complete:part?false:reply?.complete??(dated||undefined),current:dated&&!part,seen:Math.max(finite(seen)?seen:0,asOf??0)};
+  }
+  // The newest list seen, from a phone that didn't keep it yet: no older than its newest warning.
+  const seenFrom=(saved,list,now)=>finite(saved)&&saved<=now+24*H?saved:Math.max(0,...list.map(a=>a.issued).filter(t=>finite(t)&&t<=now));
   // Reconcile the supplied active snapshot as a set. Never link by event name.
   function reconcile(features,prior,now,knownZone,options={}) {
     // A delta alone cannot establish that unrelated events have ended.
     // A complete active list may remove omissions, even if the list is empty.
-    // A list last changed before a warning we already have was issued, and without it, is an older copy.
-    const asOf=Date.parse(options.updated), behind=finite(asOf) && Array.isArray(features) &&
-      prior.some(a=>finite(a.issued) && a.issued>asOf && !features.some(f=>String(f?.properties?.id||f?.id||'')===a.id));
-    const partial=behind || options.complete===false || (options.complete!==true && Array.isArray(features) &&
+    const partial=options.complete===false || (options.complete!==true && Array.isArray(features) &&
       features.length>0 && features.every(f=>['Update','Cancel'].includes(f?.properties?.messageType)));
     const remembered=(Array.isArray(options.history)?options.history:[]).filter(h=>h &&
       typeof h.id==='string' && h.id && finite(h.sent) && finite(h.until) && h.until>now &&
@@ -1242,10 +1249,10 @@ const Safety = (() => {
     for(const a of rows) {
       if(!a.id||!finite(a.issued)||superseded.has(a))continue;
       for(const z of a.zones){
-        if(removedZones.get(a)?.has(z)||!revisions.has(key(a.id,a.issued,a.sender,z)))continue;   // replaced by a message in this same list: not an old list
+        if(!revisions.has(key(a.id,a.issued,a.sender,z)))continue;
         if(!removedZones.has(a))removedZones.set(a,new Set());
         removedZones.get(a).add(z);
-        replayed=true;
+        if(!options.current)replayed=true;   // a list known to be the newest may still name the replaced message, for its other waters
       }
       if(a.zones.length&&a.zones.every(z=>removedZones.get(a)?.has(z)))superseded.add(a);
     }
@@ -1322,7 +1329,7 @@ const Safety = (() => {
         row.observingEnd!==s.end || !finite(row.dir)||row.dir<0||row.dir>100||!Number.isInteger(row.n)||row.n<1)return null;
     return Math.round(row.dir);
   }
-  return {overlap,windows,gaps,segments,staleFeed,relevance,routeMatch,tripTiming,possible,active,outdated,reconcile,direct,nearby,crosses,score};
+  return {overlap,windows,gaps,segments,staleFeed,relevance,routeMatch,tripTiming,possible,active,outdated,listState,seenFrom,reconcile,direct,nearby,crosses,score};
 })();
 
 function setCurrents(c) {
@@ -5346,7 +5353,7 @@ const portZones = (port = SP.ports[S.port]) => { if (port && Array.isArray(port.
 const sentence = s => s.charAt(0) + s.slice(1).toLowerCase();
 let stormsState = '', stormsBuilt = 0;   // '' fresh · 'old': the storm file is over 12 hours old · 'none': it couldn't be read (v0.18.4)
 let alertDamage=false, ALERTS=[], stampTxt='', alertsAt=0, alertsTried=false, alertsFailed=false;
-let alertNotices=[], alertRequest=0, alertHistory=[], partialAlerts=false;
+let alertNotices=[], alertRequest=0, alertSeen=0, alertHistory=[], partialAlerts=false;
 try {
   const sv=store.get('alerts'), now=Date.now();
   if(sv&&Array.isArray(sv.list)&&Number.isFinite(sv.at)&&sv.at>=0&&sv.at<=now) {
@@ -5356,6 +5363,7 @@ try {
     alertDamage=!!sv.damaged;
     alertHistory=Array.isArray(sv.history)?sv.history:[];
     partialAlerts=!!sv.partial;
+    alertSeen=Safety.seenFrom(sv.seen,ALERTS,now);
   }
 } catch(e) {}
 async function loadAlerts() {
@@ -5363,19 +5371,20 @@ async function loadAlerts() {
   try {
     const j=await getJSON('https://api.weather.gov/alerts/active?zone='+Object.keys(MZ).join(','), {...NWS_H,cache:'no-store'});
     if(request!==alertRequest)return;
-    // The active list is all there is unless the reply says otherwise, even when every warning in it is an update of an earlier one (Dec 23).
-    const now=Date.now(), whole=j?.type==='FeatureCollection'&&Array.isArray(j.features)||undefined;
-    const complete=j?.pagination?.next || j?.partial ? false : j?.complete ?? whole;
+    const now=Date.now(), {older,complete,current,seen}=Safety.listState(j,alertSeen,now);
     // Arrival time can validate a newly issued update, but does not prove when the snapshot was taken.
     if(started>now)throw new Error('Clock changed during warning check');
-    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete,started,updated:j?.updated});
+    // An older copy adds nothing to a full list we already have: that one stands, with its own check time.
+    if(older && alertsAt && !alertsFailed && !partialAlerts && !alertDamage) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); return; }
+    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete,started,current});
+    alertSeen=seen;
     alertHistory=result.history;
     partialAlerts=result.partial;
     ALERTS=result.list;
     alertNotices=result.notices;
     alertDamage=result.damaged;
     if(!alertDamage&&!partialAlerts)alertsAt=started;
-    store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts});
+    store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts,seen:alertSeen});
     alertsFailed=false;
   } catch(e) {
     if(request!==alertRequest)return;

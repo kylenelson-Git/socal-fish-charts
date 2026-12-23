@@ -51,6 +51,7 @@
     "test_bait_card.py",
     "test_pace.py",
     "test_pages.py",
+    "test_warning_list.py",
     "test_warning_order.py",
     "test_trip_options.py",
     "test_trip_restrictions.py",
