@@ -299,8 +299,8 @@ if BASE:
             out = await pg.evaluate("() => [document.querySelector('#tbNote').textContent, document.querySelector('.leaflet-control-attribution').textContent]"); await b.close(); return *out, errs
     async def both(): return await look(True), await look(False)
     (n1, c1, e1), (n0, c0, e0) = asyncio.run(both())
-    check("the Temps bar says NOAA-21 alone, estimated", n1.startswith("NOAA-21 satellite alone, estimated calibration") and "Dec 1–Dec 6." in n1 and not e1, (n1, e1))
+    check("the Temps bar says NOAA-21 alone, estimated", n1.strip().startswith("Dec 1–Dec 6") and ". NOAA-21 satellite alone, estimated calibration (Sentinel-3 isn’t arriving)." in n1 and n1.count("estimated") == 1 and not e1, (n1, e1))
     check("the map credit names NOAA-21, not Sentinel-3", "NOAA-21" in c1 and "Sentinel-3" not in c1, c1)
-    check("with Sentinel-3 both stay as they were", n0.startswith("Sentinel-3 (morning) + NOAA-21 (afternoon) satellites") and "Copernicus Sentinel-3" in c0 and not e0, (n0, c0, e0))
+    check("with Sentinel-3 both stay as they were", "look: Sentinel-3 (morning) + NOAA-21 (afternoon) satellites." in n0 and "alone" not in n0 and "Copernicus Sentinel-3" in c0 and not e0, (n0, c0, e0))
 srv.shutdown(); os.chdir(ROOT); shutil.rmtree(TMP, ignore_errors=True)
 print(f"FAILED: {fails}" if fails else "all passed"); sys.exit(1 if fails else 0)
