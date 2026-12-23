@@ -7912,12 +7912,16 @@ function asRoom(edge) {   // the open map around the card (above it, or beside i
   return (card ? [{ ...all, b: card.top }, { ...all, r: Math.min(all.r, card.left) }, { ...all, l: card.right }] : [all]).flatMap(o => key && key.bottom > o.t && key.top < o.b && key.right > o.l && key.left < o.r ? [{ ...o, t: key.bottom }, { ...o, b: key.top }, { ...o, l: key.right }, { ...o, r: key.left }] : [o])
     .map(o => ({ l: o.l - m.left + edge, t: o.t - m.top + edge, r: o.r - m.left - edge, b: o.b - m.top - edge })).map(o => ({ ...o, w: o.r - o.l, h: o.b - o.t })).filter(o => o.w > 0 && o.h > 0);
 }
-function asShow(bounds, zoom) {   // the map moved so these show in that open part, as close in as they fit (or at a zoom given)
+let asHeld = null;   // what the map was last moved to show, and where that put it
+function asShow(bounds, zoom, tries = 0) {   // the map moved so these show in that open part, as close in as they fit (or at a zoom given)
   let room = asRoom(16); if (!room.length) room = asRoom(12); if (!room.length) room = asRoom(0).sort((a, b) => Math.min(b.w, b.h) - Math.min(a.w, a.h)).slice(0, 1);   // (a very small screen: the widest gap there is)
   const size = map.getSize(), fit = room.map(o => ({ o, z: zoom ?? Math.min(13, map.getBoundsZoom(bounds, false, L.point(size.x - o.w, size.y - o.h))) }));
   const best = fit.sort((a, b) => b.z - a.z || b.o.w * b.o.h - a.o.w * a.o.h)[0], z = best ? best.z : zoom ?? map.getZoom(), mid = best ? L.point((best.o.l + best.o.r) / 2, (best.o.t + best.o.b) / 2) : size.divideBy(2);
   const at = map.project(bounds.getSouthWest(), z).add(map.project(bounds.getNorthEast(), z)).divideBy(2); map.setView(map.unproject(at.subtract(mid).add(size.divideBy(2)), z), z, { animate: false });
+  asHeld = { bounds, zoom, tries, c: map.getCenter(), z: map.getZoom() };
 }
+// the depth key gains or loses a line as the map moves and loads, and could cover a pin: moved again, unless the person has moved the map since
+if (window.ResizeObserver) new ResizeObserver(() => { const h = asHeld; if (h && h.tries < 4 && !$('#addSpots').hidden && map.hasLayer(asL) && map.getZoom() === h.z && map.getCenter().equals(h.c)) asShow(h.bounds, h.zoom, h.tries + 1); }).observe($('#legend'));
 map.on('resize', e => { if (!$('#addSpots').hidden && e.oldSize.x !== e.newSize.x) { asFit = ''; asCount(); } });   // the phone turned on its side: the pins move back into the open (a keyboard changes only the height)
 // The phone's keyboard covers the bottom of the page without making it shorter, and may slide or zoom the page too, so the card sits right above it and
 // keeps the box being typed in on view.
@@ -7942,7 +7946,7 @@ function asMiss(why, pic, short) {
   $('#asMiss').innerHTML = why ? SAY[why] || `<b>${why} pictures couldn’t be read</b>, so nothing from ${/^1 /.test(why) ? 'it' : 'them'} is in the list.${short ? ` ${SAY.some}` : ''}` : ''; $('#asMiss').hidden = !why;
   $('#asPhoto').replaceChildren(...(pic ? [pic] : [])); $('#asPhoto').hidden = !pic; $('#addSpots').classList.toggle('miss', !!why); if (why) $('#addSpots').scrollTop = 0;
 }
-function asForget() { asRun++; asRead = new Map(); asPics = new Map(); asRows = []; asAside = new Set(); asSeen = null; $('#asText').value = ''; $('#asList').replaceChildren(); $('#asFound').textContent = ''; }   // names, strips and numbers last only as long as the card is open
+function asForget() { asRun++; asRead = new Map(); asPics = new Map(); asRows = []; asAside = new Set(); asSeen = null; asHeld = null; $('#asText').value = ''; $('#asList').replaceChildren(); $('#asFound').textContent = ''; }   // names, strips and numbers last only as long as the card is open
 function asShut() { asForget(); asMiss(''); $('#addSpots').hidden = true; $('#addSpots').classList.remove('has'); asKeys(); asL.clearLayers(); if (map.hasLayer(asL)) map.removeLayer(asL); asFit = ''; }
 $('#asText').addEventListener('input', () => { $('#asMiss').hidden = true; asCount(); });   // (the piece of photo stays while its numbers are typed)
 $('#asList').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li || e.target.closest('input')) return; const x = asList().spots[+li.dataset.i]; if (x) asShow(L.latLngBounds([[x.lat, x.lon]]), Math.max(map.getZoom(), 13)); };   // zoom to that pin

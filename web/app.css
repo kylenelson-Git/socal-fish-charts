@@ -964,7 +964,7 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .asbusy { background: #132a45; color: #cfe3ff; } :where(html:not(.day):not(.sun)) .aswarn { background: #3d3210; color: #ffe9a8; } :where(html:not(.day):not(.sun)) .aslist li.doubt small:not(.ashad) { color: #ffb86b; } }
 :where(html.night) .asbusy { background: #132a45; color: #cfe3ff; } :where(html.night) .aswarn { background: #3d3210; color: #ffe9a8; } :where(html.night) .aslist li.doubt small:not(.ashad) { color: #ffb86b; }
 #addSpots.has { max-height: 64dvh; padding-bottom: 0; } #addSpots.has #asIntro { display: none; } #addSpots.has textarea { min-height: 62px; height: 62px; } #addSpots.has .asadd { position: sticky; bottom: 0; z-index: 1; margin: 0; padding: 8px 0 12px; background: var(--panel); } #addSpots.kb .aspick { display: none; }
-@media (max-height: 600px) { #addSpots.has { max-height: 58dvh; } }
+@media (max-height: 600px) { #addSpots.has { max-height: 54dvh; } }
 @media (max-height: 520px) { #addSpots.has { max-height: calc(100dvh - 20px); } }
 #addSpots.has .aswarn { font-size: 13px; padding: 7px 10px; }
 :where(html.night) .asstrip { background: #000; } :where(html.night) .asstrip canvas { filter: invert(1) brightness(.88); }
