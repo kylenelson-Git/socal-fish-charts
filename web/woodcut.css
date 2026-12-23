@@ -57,7 +57,7 @@ html[data-sd][data-sd] body #rdNums .nm > span + span::before { content: ''; pos
 
 /* the map's own marks, the same in every look and with the looks switched off: tags ringed like a printed stamp, landings with an ink ring
    (gray when the count is old) */
-.buoytag.buoytag { border: 2px solid #FAF6EE; border-radius: 4px; padding: 3px 4px; } .buoyd .buoytag.buoytag { padding-left: 0; padding-right: 0; }
+.buoytag.buoytag { border: 2px solid #FAF6EE; border-radius: 4px; padding: 3px 4px; } .buoyd .buoytag.buoytag { padding-left: 0; padding-right: 0; } .buoyd .buoytag.buoytag::before { inset: -13px -4px; }   /* (the finger's room is measured from inside the border) */
 .landicon .lml.lml { border-radius: 4px; box-shadow: 0 0 0 1.5px #FAF6EE; }
 .landicon .lmc.lmc { border: 2.5px solid #111D22; } .landicon:not(:focus-visible) .lmc.lmc { box-shadow: none; } .landicon .lm.old .lmc.lmc { border-color: #75858E; }
 
