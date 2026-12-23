@@ -3619,7 +3619,7 @@ function fitLabels() {
   if (tapMarker) { const p = map.latLngToContainerPoint(tapMarker.getLatLng()); take(p.x - 9, p.y - 9, 18, 18); }
   let ring = null; part(() => { if (navTarget) { const p = map.latLngToContainerPoint(navTarget.getLatLng()); take(p.x - 14, p.y - 14, 28, 28); ring = taken[taken.length - 1]; } });   // where Go To is headed
   // a name or a temperature under that ring, or under the boat, may stand farther out than usual
-  const bp = boatM && map.latLngToContainerPoint(boatM.getLatLng()), under = p => (ring && Math.hypot(p.x - ring[0] - 14, p.y - ring[1] - 14) < 20) || (bp && Math.hypot(p.x - bp.x, p.y - bp.y) < 28), out4 = (p, w, dy) => (under(p) ? [17, 25].flatMap(d => [[p.x + d, p.y - dy], [p.x - d - w, p.y - dy]]) : []);
+  const bp = boatM && map.latLngToContainerPoint(boatM.getLatLng()), under = p => (ring && Math.hypot(p.x - ring[0] - 14, p.y - ring[1] - 14) < 20) || (bp && Math.hypot(p.x - bp.x, p.y - bp.y) < 28), out4 = (p, w, dy) => (under(p) ? [17, 25].flatMap(d => [[p.x + d, p.y - dy], [p.x - d - w, p.y - dy], [side(p.x - w / 2, w), p.y - d - 21], [side(p.x - w / 2, w), p.y + d]]) : []);
   const spots = map.hasLayer(spotsL) ? spotsL.getLayers().map(m => ({ m, p: map.latLngToContainerPoint(m.getLatLng()) })) : [];
   for (const { p } of spots) if (near(p)) take(p.x - spotR(z) - 1, p.y - spotR(z) - 1, 2 * spotR(z) + 2, 2 * spotR(z) + 2);
   if (S.mpa && MPAS && !(S.mode === 'wind')) for (const a of MPAS.areas) {
@@ -6639,7 +6639,11 @@ function setWxF(i) {
   if (wxLiveOn() !== was) { if (wxLiveOn()) { wxL.addTo(map); drawWx(); loadLive(); } else map.removeLayer(wxL); }
 }
 function wxStop() { if (wxPlayT) { clearInterval(wxPlayT); wxPlayT = null; } }
+// Under Go To's big panel the lowest screens have no room for the hours (app.css, the same 360): the map goes back to now, so no later hour shows or plays unnamed
+const wxLow = window.matchMedia ? matchMedia('(max-height: 360px)') : null, wxNoRoom = () => !!wxLow && wxLow.matches && document.body.classList.contains('navdash');
+if (wxLow && wxLow.addEventListener) wxLow.addEventListener('change', () => wxUI());
 function wxUI() {
+  if (wxNoRoom()) { wxStop(); if (wxF != null && W) { setWxF(wxNowIdx()); return; } }
   const bar = $('#wxBar'), show = S.mode === 'wind' && !!W && !measuring && $('#readout').hidden;
   bar.hidden = !show; if (!show) { wxStop(); return; }
   const f = wxFrame(), n = W.t.length, now = wxNowIdx(), sl = $('#wxSlider'), hrs = Math.round((W.T[f] - Date.now()) / 36e5);
@@ -8936,7 +8940,7 @@ function navDashMore() {   // held sideways with larger text the big panel can s
 function navDash(msg) {
   if (!msg) msg = (navDoubt() || {}).line;
   const on = S.navDash !== false && $('#optPanel').hidden, box = $('#navDash'), btn = $('#navDashBtn'); if (navHid()) return;   // hidden for a full map: a new position or setting doesn't bring it back
-  box.hidden = !on; $('#navNums').hidden = on; $('#navSub').hidden = on; document.body.classList.toggle('navdash', on); btn.textContent = on ? 'Less ▴' : 'Dash ▾'; btn.setAttribute('aria-expanded', String(on));
+  box.hidden = !on; $('#navNums').hidden = on; $('#navSub').hidden = on; document.body.classList.toggle('navdash', on); if (wxNoRoom()) wxUI(); btn.textContent = on ? 'Less ▴' : 'Dash ▾'; btn.setAttribute('aria-expanded', String(on));
   if (!on || !navTo) return;
   if (!box._el) navDashBuild(box);
   const E = box._el, set = (el, v) => { if (el.textContent !== v) el.textContent = v; }, tiles = v => v.forEach(([b, i, bad], k) => { set(E.tiles[k].b, b); set(E.tiles[k].i, i || ' '); if (k === 6) E.tiles[k].d.classList.toggle('bad', !!bad); });

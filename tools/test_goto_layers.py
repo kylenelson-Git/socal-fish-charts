@@ -126,13 +126,22 @@ async def main():
             ctx, pg, errs = await page(); await press(pg, "#btnLayers"); await pg.evaluate("document.querySelector('#mineAdd').click()"); s = await st(pg); check("adding_spots_puts_layers_away", not s["opt"] and s["first"], [s["opt"], s["first"]]); await close(ctx, "spots", errs)
         async def playing():   # held sideways Layers takes the wind hours' place, so a forecast that is playing stops
             ctx, pg, errs = await page(SIZES["side"]); await press(pg, "#btnLayers"); await press(pg, "#modes [data-mode=wind]", 900); await press(pg, "#optClose"); await press(pg, "#wxPlay", 1500); s = await press(pg, "#btnLayers"); t = await st(pg, 2500); check("playing_stops_under_layers", s["wxText"] == t["wxText"] and "now" not in t["wxText"], [s["wxText"], t["wxText"]]); await close(ctx, "playing", errs)
+        async def hours(k):   # a low screen has no room for the wind's hours under the big dash: the map goes back to now, and never shows or plays a later hour that nothing names
+            ctx, pg, errs = await page({"low": (844, 340), "side_small": (568, 320), "side": (844, 390), "turned": (390, 844)}[k], navDash=k == "turned"); await press(pg, "#btnLayers"); await press(pg, "#modes [data-mode=wind]", 900); await press(pg, "#optClose")
+            await pg.evaluate("(() => { const e = document.querySelector('#wxSlider'); e.value = 12; e.dispatchEvent(new Event('input', { bubbles: true })); })()"); s = await st(pg); check(f"hours_{k}_a_later_hour_is_named", s["wx"] and "in " in s["wxText"], [s["wx"], s["wxText"]]); await press(pg, "#wxPlay", 300)
+            if k == "turned": await pg.set_viewport_size({"width": 844, "height": 340}); s = await st(pg, 700)
+            else: s = await press(pg, "#navDashBtn")
+            t = await st(pg, 2000); await shot(pg, f"hours-{k}")
+            if k == "side": check("hours_side_stay_with_the_dash", s["dash"] and t["wx"] and "in " in t["wxText"], [s["dash"], t["wx"], t["wxText"]])
+            else: check(f"hours_{k}_nothing_unnamed_under_the_dash", t["dash"] and not t["wx"] and "now" in t["wxText"], [t["dash"], t["wx"], s["wxText"], t["wxText"]]); t = await press(pg, "#navDashBtn"); check(f"hours_{k}_come_back_with_less", t["wx"] and "now" in t["wxText"] and not t["dash"], [t["wx"], t["wxText"]])
+            await close(ctx, f"hours_{k}", errs)
         async def restart():   # a new Go to with Layers still open: the big dash shows at once
             ctx, pg, errs = await page(SIZES["wide"], steer=False, navDash=True); await press(pg, "#btnLayers"); await pg.evaluate("a => { window.__fix(...a); document.querySelector('#spotList button[data-nav]').click(); }", A); s = await st(pg); check("a_new_go_to_shows_the_big_dash", s["dash"] and not s["opt"], [s["dash"], s["opt"]]); await close(ctx, "restart", errs)
         async def lasts():   # the app closed with a view picked under Go To: it opens the same
             ctx, pg, errs = await page(); await press(pg, "#btnLayers"); await press(pg, "#modes [data-mode=sat]", 600); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1800); s = await st(pg)
             check("reopened_with_the_view_and_go_to", s["on"] == "sat" and s["nav"] and s["first"], [s["on"], s["nav"]]); await close(ctx, "lasts", errs)
 
-        jobs = [("views", views), ("temps", temps), ("wind", wind), ("dash", dash), ("leaving", leaving), ("lasts", lasts), ("together", together), ("spots", spots), ("playing", playing), ("restart", restart)] + [(f"crowded_{k}", lambda k=k: crowded(k)) for k in ("320", "375", "390", "side")] + [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"look_{k}", lambda k=k, v=v: look(k, v)) for k, v in {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}.items()]
+        jobs = [("views", views), ("temps", temps), ("wind", wind), ("dash", dash), ("leaving", leaving), ("lasts", lasts), ("together", together), ("spots", spots), ("playing", playing), ("restart", restart)] + [(f"crowded_{k}", lambda k=k: crowded(k)) for k in ("320", "375", "390", "side")] + [(f"hours_{k}", lambda k=k: hours(k)) for k in ("low", "side_small", "side", "turned")] + [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"look_{k}", lambda k=k, v=v: look(k, v)) for k, v in {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}.items()]
         sem = asyncio.Semaphore(3)
         async def run(name, f):
             if only and name not in only.split(','): return
