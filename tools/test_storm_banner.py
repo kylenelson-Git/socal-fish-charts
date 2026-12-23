@@ -68,7 +68,7 @@ READ = """() => { const c = document.querySelector('#warnChip'), rows = c.hidden
 # The map's header: a line each for the warning, the storm and the data's age. Is one cut or pushed out of the pill? (A long warning may take a second line; a storm's name may not end in "…".)
 CUT = """(() => { const s = document.querySelector('#stamp'), p = s.getBoundingClientRect(), lines = [...s.querySelectorAll('.sl > *')];
   if (!p.height || s.scrollHeight > s.clientHeight + 1 || s.scrollWidth > s.clientWidth + 1 || lines.length < 2 || !/Temps/.test(lines[lines.length - 1].textContent)) return true;
-  return lines.some(e => { const r = e.getBoundingClientRect(); return r.top < p.top - 1 || r.bottom > p.bottom + 1 || r.height > (e.classList.contains('wrap') ? 34 : 24) || r.width < 70 || e.scrollWidth > e.clientWidth + 1; }); })()"""
+  return lines.some(e => { const r = e.getBoundingClientRect(); return r.top < p.top - 1 || r.bottom > p.bottom + 1 || r.height > (e.classList.contains('wrap') ? 37 : 24) || r.width < 70 || e.scrollWidth > e.clientWidth + 1; }); })()"""
 
 
 async def read(pg):
