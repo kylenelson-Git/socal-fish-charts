@@ -24,7 +24,9 @@ One JSON file. Only the newest is kept online.
 | `maps` | Up to six of `{ day, part, t, w }` |
 | `spots` | `{ "<spot id>": { "am": { day, f }, "pm": { day, f } } }`: a spot's last clear reading. Always sent, however old, because the spot's line names its day |
 
-- Days are Pacific calendar dates. `part` is `"am"` (midnight to 8 AM) or `"pm"` (noon to 4 PM), Pacific.
+- Days are Pacific calendar dates. `part` is `"am"` (midnight to 8 AM) or `"pm"` (noon to 4 PM), Pacific standard time.
+- **To do before March 14, 2027:** in daylight time those hours read 1 to 9 AM and 1 to 5 PM on a phone. The app's words and the time a map goes away must follow, with the
+  hours sent for each map. Until that's built, no file is sent for a day in daylight time.
 - `t`: `"t16:"` and base64, one byte a cell: °F = 45 + 0.16 × byte; 255 is blank.
 - `w`: `"u8:"` and base64, one byte a cell: how far off it may be either way, in tenths of a °F; 0 is blank.
 - Values run at least two cells onto land, so the coast isn't striped. The app cuts the land out.
