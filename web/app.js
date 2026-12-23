@@ -6683,13 +6683,17 @@ const pastOk = () => store.set('pastDone', {});
 let logFailed = false; const logSubs = [];   // logFailed: the log couldn't be read (storage blocked); logSubs: the Log book page (logpage.js), told of every change
 async function loadCatches() { try { catches = (await DB.all()).sort((a, b) => b.t.localeCompare(a.t)); logFailed = false; } catch (e) { catches = []; logFailed = true; } drawCatches(); renderLog(); planInit();
   for (const f of logSubs) try { f(); } catch (e) { console.error(e); } }   // the plan's fish list puts the fisherman's own fish first
+// Fish caught close together: the boat, drawn on top, lets taps through to what's under it
+const onBoat = o => { const el = boatM && boatM.getElement(); if (!el || !o || !(o.clientX || o.clientY)) return false; const b = el.getBoundingClientRect(); return Math.hypot(o.clientX - b.left - b.width / 2, o.clientY - b.top - b.height / 2) <= 15; };
 function drawCatches() {
   catchesL.clearLayers();
   for (const e of catches) {
     if (!hasPos(e)) continue;
     const m = L.marker([e.lat, e.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="ck">${e.obs ? '👁' : '🎣'}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) });
     m.bindTooltip(esc(e.obs ? `Conditions${e.seen && e.seen.cur ? ': current ' + SEEN_CUR[e.seen.cur] : ''}` : `${e.species}${e.count > 1 ? ' ×' + e.count : ''}`), { className: 'lbl', direction: 'right', offset: [12, 0] });
-    m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (measuring) { addRoutePt(L.latLng(e.lat, e.lon)); return; } showEntry(e.id); });
+    m.on('click', ev => { L.DomEvent.stopPropagation(ev); if (measuring) { addRoutePt(L.latLng(e.lat, e.lon)); return; }
+      if (onBoat(ev.originalEvent)) { map.fire('click', { latlng: boatM.getLatLng(), originalEvent: ev.originalEvent }); return; }   // the boat is on it: a tap there is about where the boat is now, never the old catch
+      showEntry(e.id); });
     catchesL.addLayer(m);
   }
 }
@@ -6722,8 +6726,8 @@ function openForm(ll, src, entry = null, finding = false) {   // ll null: no pos
   $('#lfSize').value = entry && entry.size ? entry.size.v : ''; $('#lfNotes').value = entry ? (entry.notes || '') : '';
   $('#lfTime').value = toLocalInput(entry ? Date.parse(entry.t) : Date.now());
   $('#lfPhoto').value = ''; $('#lfLL').value = ''; $('#lfThumb').hidden = true; $('#lfSeenF').value = form.seen.f != null ? form.seen.f : '';
-  if (form.photo) DB.photo(form.photo).then(b => { if (b && form) { $('#lfThumb').src = URL.createObjectURL(b); $('#lfThumb').hidden = false; } }).catch(() => {});
-  $('#lfDelete').hidden = !entry;
+  const mine = form; if (form.photo) DB.photo(form.photo).then(b => { if (b && form === mine) { $('#lfThumb').src = URL.createObjectURL(b); $('#lfThumb').hidden = false; } }).catch(() => {});
+  $('#lfOld').hidden = !entry; if (entry) $('#lfOldT').textContent = `Changing ${oldName(entry)}.`;
   form.src = src; form.ways = !ll && !finding;
   formUI(); $('#logForm').hidden = false; $('#lfSave').disabled = false;
   // v0.36: one tap logs 1 of the last fish, kept or released as last time, here (Kyle, Dec 13, 11:27 AM). A new catch only, after a first
@@ -6895,7 +6899,8 @@ function formUI() {
   const ob = $('#lfSpecies button[data-obs]'); if (ob) ob.classList.toggle('on', !!form.obs);
   for (const el of [$('#lfStep').closest('.lf-row'), $('#lfSize').closest('.lf-row')]) el.hidden = !!form.obs;   // no fish: no count, kept or size
   $('#lfTitle').textContent = form.entry ? (form.obs ? 'Edit conditions' : 'Edit catch') : (form.obs ? 'Log conditions' : 'Log a catch');
-  $('#lfSave').textContent = form.obs ? 'Save conditions' : 'Save catch';
+  $('#lfSave').textContent = form.entry ? 'Save changes' : form.obs ? 'Save conditions' : 'Save catch';
+  $('#lfAsk').hidden = !form.ask; $('#lfSave').hidden = !!form.ask; $('#lfDelete').hidden = !form.entry || !!form.ask;
   for (const [id, k] of [['#lfSeenCur', 'cur'], ['#lfSeenStr', 'str'], ['#lfSeenColor', 'color']]) $$(id + ' button').forEach(b => b.classList.toggle('on', form.seen[k] === b.dataset.v));
   $$('#lfKept button').forEach(b => b.classList.toggle('on', b.dataset.k === form.kept));
   const nk = !form.obs && NO_KEEP[form.species], nkEl = $('#lfNoKeep');   // the two that can't be kept say so, louder if marked kept
@@ -6930,6 +6935,31 @@ $('#lfUnit').onclick = e => { const b = e.target.closest('button[data-u]'); if (
 $('#lfStep').onclick = e => { const b = e.target.closest('button[data-d]'); if (!b) return; form.count = Math.max(1, Math.min(999, form.count + +b.dataset.d)); formUI(); };
 $('#lfTime').addEventListener('change', () => { if (form) refreshCond(); });
 $('#lfClose').onclick = () => { $('#logForm').hidden = true; form = null; };
+// ---------- a new fish never replaces a saved catch (Kyle, Dec 23, 2026) ----------
+const oldName = e => `your ${e.obs ? 'conditions report' : spLow(e.species)} from ${fmtStamp.format(new Date(e.t))}`;
+const askOff = () => { if (form && form.ask) { form.ask = false; formUI(); } };   // any other change in the form: the question is asked again at the next Save
+$('#logForm .lf-body').addEventListener('click', e => { if (e.target.closest('button')) askOff(); }, true);
+for (const ev of ['input', 'change']) $('#logForm .lf-body').addEventListener(ev, askOff, true);
+function newInstead() {   // from the Edit form to a new catch, now and here, with only what was changed in the form; the saved one stays as it was
+  const f = form; if (!f || !f.entry || f.writing) return; const e = f.entry, v = id => $(id).value.trim(), got = [];
+  const was = { '#lfSize': e.size ? String(e.size.v) : '', '#lfBait': e.bait || '', '#lfMethod': e.method || '', '#lfNotes': (e.notes || '').trim(), '#lfSeenF': e.seen && e.seen.f != null ? String(e.seen.f) : '' };
+  for (const id in was) if (v(id) !== was[id].trim()) got.push([id, $(id).value]);
+  const time = $('#lfTime').value, timed = time !== toLocalInput(Date.parse(e.t)), typed = $('#lfLL').value, sp = f.obs !== !!e.obs || (!f.obs && f.species !== e.species), other = $('#lfOther').hidden ? '' : $('#lfOther').value, thumb = $('#lfThumb').src;
+  logHere(); const n = form;
+  n.species = f.species || n.species; n.obs = f.obs; if (!f.obs && !e.obs && f.count !== e.count) n.count = f.count; if (f.kept && (f.kept !== e.kept || sp)) n.kept = f.kept;
+  if (NO_KEEP[n.species] && sp) n.kept = 'released';
+  if (f.unit !== (e.size ? e.size.u : f.unit) || got.some(g => g[0] === '#lfSize')) n.unit = f.unit;
+  for (const k of ['cur', 'str', 'color']) if (f.seen[k] !== (e.seen || {})[k]) n.seen[k] = f.seen[k];
+  for (const [id, x] of got) $(id).value = x;
+  if (f.other) { n.other = true; $('#lfOther').hidden = false; $('#lfOther').value = other; }
+  if (f.newPhoto) { n.newPhoto = f.newPhoto; $('#lfThumb').src = thumb; $('#lfThumb').hidden = false; }
+  if (timed) $('#lfTime').value = time;
+  quickOff(); if (f.src !== 'edit' && f.ll) setPlace(f.ll, f.src, f.place, f.acc); else if (timed) refreshCond();
+  if (typed) { n.ways = true; n.way = 'type'; $('#lfLL').value = typed; drawWhere(); readTyped(); }
+  formUI();
+}
+$('#lfNew').onclick = $('#lfAskNew').onclick = newInstead;
+$('#lfAskOld').onclick = () => { if (!form) return; form.ask = false; form.sure = true; formUI(); saveForm(false); };
 $('#lfPhoto').addEventListener('change', async e => {
   const file = e.target.files && e.target.files[0]; if (!file || !form) return;
   if (file.size > 40e6) { toast('That photo is too big.'); return; }
@@ -6953,6 +6983,9 @@ async function saveForm(quick) {
   if ($('#lfLL').value.trim()) {   // typed but not used: never dropped without a word
     f.ways = true; f.way = 'type'; drawWhere(); readTyped();
     toast($('#lfLLUse').disabled ? 'Those coordinates can’t be read. Fix them or clear the box, then save.' : `The coordinates you typed aren’t used yet. Tap ${$('#lfLLUse').textContent}, or clear the box.`, 5000); $('#lfLL').scrollIntoView({ block: 'center' }); return; }
+  if (f.entry && !f.sure && (f.obs !== !!f.entry.obs || (!f.obs && f.species !== f.entry.species))) {   // a different fish: a second catch, or a mistake put right?
+    f.ask = true; $('#lfAskT').textContent = `This would replace ${oldName(f.entry)} with ${f.obs ? 'a conditions report' : spLow(f.species)}.`; formUI(); $('#lfAskNew').focus({ preventScroll: true }); return; }
+  f.sure = false;
   $('#lfSave').disabled = true; const turn = f.saving = {}, asked = !!f.finding;
   try {
     // GPS still looking, or the place or time just changed: wait for it, so a catch is never saved with another place's water. Closing the form meanwhile saves nothing.
@@ -6977,7 +7010,7 @@ async function saveForm(quick) {
     const c = e.cond || {};
     const msg = e.obs ? `Saved your conditions report${seen ? ' · ' + seenText(seen) : ''}`
       : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}${c.sst ? ` · ${sstTxt(c)}` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}`;
-    if (f.entry) toast(msg, 4000);
+    if (f.entry) toast(`Changed ${oldName(e)}`, 4000);
     else toastUndo(msg, async () => { try { await DB.del(e.id); if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
   } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; f.writing = false; if (form === f) { f.saving = null; formUI(); } }
 }
