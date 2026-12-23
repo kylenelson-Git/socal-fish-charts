@@ -59,22 +59,25 @@ const CFG = {
 const NATIVE = !!(window.SFCN && window.SFCN.on);   // inside the iPhone app (see native.js): live data, offline tiles and the share sheet come from there
 const ONBOARD = navigator.webdriver !== true;
 const TELL = CFG.friends ? 'Tell friends or groups' : 'Tell my group';   // v0.30: the button that sends a spot or a hot bite
-// iOS home-screen web apps with a see-through status bar end the page one status bar short of the bottom (a long-standing WebKit bug),
-// so the strip below already clears the home bar: don't pad for it a second time. Measured, so it switches itself off if Apple fixes it.
+// iOS home-screen web apps with a see-through status bar end the page one status bar short of the bottom (a long-standing WebKit bug).
+// app.css (html.iosicon) asks for the whole screen; while the page is still short, the strip below it already clears the home bar:
+// don't pad for it a second time. Measured, so it switches itself off once the page fills the screen.
 (function iosGap() {
+  if (NATIVE) document.documentElement.classList.remove('iosicon');
   if (NATIVE || navigator.standalone !== true) return;   // (native.js defines window.SFCN on the web too: only its .on says it's the app)
-  const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
-  document.documentElement.appendChild(probe); const cs = getComputedStyle(probe), st = parseFloat(cs.paddingTop) || 0, sb = parseFloat(cs.paddingBottom) || 0; probe.remove();
+  const insets = () => { const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)';
+    document.documentElement.appendChild(probe); const cs = getComputedStyle(probe), r = [parseFloat(cs.paddingTop) || 0, parseFloat(cs.paddingBottom) || 0]; probe.remove(); return r; };
   // The strip isn't always exactly one status bar tall (iOS 26 changed the top inset), so the test is only that the page ends at
   // least a home bar short of the screen. iPhones only: an iPad web app can be a window of any size. Measured again once the page
-  // has settled, because the first numbers iOS gives a home-screen app can be the wrong ones.
+  // has settled, because the first numbers iOS gives a home-screen app can be the wrong ones. With nothing over the page's top (st 0), the
+  // missing height is the clock's own bar above it, and the page does reach the bottom.
   const de = document.documentElement, phone = /iPhone/.test(navigator.userAgent);
-  const fit = () => { const portrait = innerHeight > innerWidth, full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height), gap = full - innerHeight;
-    const on = phone && sb > 0 && gap >= sb - 1 && gap <= 120;
+  const fit = () => { const portrait = innerHeight > innerWidth, full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height), gap = full - innerHeight, [st, sb] = insets();
+    const on = phone && st > 0 && sb > 0 && gap >= sb - 1 && gap <= 120;
     de.classList.toggle('iosgap', on); de.style.setProperty('--gap', (on ? gap : 0) + 'px');
     };
   try { localStorage.removeItem('sfc.fullBottom'); } catch (e) { /* private mode */ }   // (a v0.9 test switch, gone in v0.15.3)
-  window.sfcGapFit = fit; void st;
+  window.sfcGapFit = fit;
   fit(); for (const ev of ['resize', 'pageshow', 'load']) addEventListener(ev, fit); addEventListener('orientationchange', () => setTimeout(fit, 300));
   for (const t of [300, 1200, 3000]) setTimeout(fit, t);
 })();   // first-visit help is for people; automated test browsers skip it unless a test asks
