@@ -8425,6 +8425,10 @@ function navDashBuild(box) {   // built once; every GPS fix then only changes th
     <div class="nd-grid">${ND_TILES.map((k, i) => `<div class="nd${i === 1 ? ' go' : ''}"><small>${k}</small><b></b><i></i></div>`).join('')}</div><div class="nd-more"></div>`;
   box._el = { msg: box.querySelector('.nd-msg'), steer: box.querySelector('.nd-steer'), arrow: box.querySelector('.nd-arrow'), big: box.querySelector('.nd-big'), sub: box.querySelector('.nd-t small'),
     tiles: [...box.querySelectorAll('.nd')].map(d => ({ d, b: d.querySelector('b'), i: d.querySelector('i') })), more: box.querySelector('.nd-more'), rot: 0 };
+  box.addEventListener('scroll', navDashMore, { passive: true }); if (window.ResizeObserver) { const o = new ResizeObserver(navDashMore); o.observe(box); o.observe(box.querySelector('.nd-grid')); }
+}
+function navDashMore() {   // held sideways with larger text the big panel can still be too tall: it scrolls, with an arrow while there's more below
+  const box = $('#navDash'); $('#navbar').classList.toggle('ndmore', !box.hidden && box.scrollHeight - box.clientHeight - box.scrollTop > 4);
 }
 function navDash(msg) {
   if (!msg) msg = (navDoubt() || {}).line;
@@ -8458,7 +8462,7 @@ function navDash(msg) {
     [vmg == null ? '—' : vmg.toFixed(1), vmg == null ? 'speed to spot' : vmg < 0 ? 'kn · going away' : 'kn toward it', vmg != null && vmg < 0],
     [xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? 'from your start' : Math.abs(xte) < .01 ? 'nm · on it' : `nm ${xte > 0 ? 'right' : 'left'}`],
     [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']]);
-  set(E.more, [wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`].filter(Boolean).join(' · '));
+  set(E.more, [wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`].filter(Boolean).join(' · ')); navDashMore();
 }
 $('#navDashBtn').onclick = () => { S.navDash = S.navDash === false; save(); navHud(); };
 
