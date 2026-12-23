@@ -320,7 +320,7 @@
    "lat": 33.34333,
    "lon": -118.5205,
    "dep": "≈18 fm top",
-   "note": "NOAA’s depth grid reads 18 fm on top; the pinnacles can come shallower than the grid shows.",
+   "note": "NOAA’s depth grid reads 18 fm on top; the pinnacles can come shallower than the grid shows. Inside Farnsworth Offshore SMCA: pelagic fish such as yellowtail and tuna by hook and line or spear, white seabass by spear only, no calico or sand bass, no bottom fish.",
    "src": "Mark set on the top in NOAA’s depth survey",
    "approx": false,
    "private": false
@@ -476,7 +476,7 @@
    "lat": 32.4915,
    "lon": -117.4386,
    "dep": null,
-   "note": "Canyon edges off the border; Mexican waters on the south side.",
+   "note": "Canyon edges in Mexican waters: you need a Mexican fishing license and a boat permit.",
    "src": "NOAA chart named area (center)",
    "approx": true,
    "private": false

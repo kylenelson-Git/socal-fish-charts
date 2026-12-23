@@ -161,15 +161,18 @@ jobs:
         # limit). Not set, "0" or anything else: off, the build stops as it always has and the site keeps its last chart.
         env:
           SFC_BLEND_FALLBACK: ${{ vars.SFC_BLEND_FALLBACK || '0' }}
+          SFC_L3S_NASA: ${{ vars.SFC_L3S_NASA || '0' }}   # "1": NASA's copy of the sharp map when NOAA's server fails (pipeline/l3s_nasa.py). The login is handed over only then, and only to fetch.py
+          EARTHDATA_USERNAME: ${{ vars.SFC_L3S_NASA == '1' && secrets.EARTHDATA_USERNAME || '' }}
+          EARTHDATA_PASSWORD: ${{ vars.SFC_L3S_NASA == '1' && secrets.EARTHDATA_PASSWORD || '' }}
         run: |
           set +e
           rm -f /tmp/sfc-dead-hosts.txt   # servers found dead this run (fetch.py, currents.py and now.py skip them)
           timeout 900 python3 fetch.py \
-            && timeout 600 python3 big_model.py \
-            && { if [ -f in/CHL_OK ]; then python3 big_chl.py || rm -f b_chl.pkl b_chl_comp.npy; fi; true; } \
-            && python3 big_export.py \
-            && python3 b_text.py \
-            && python3 make_app_data.py
+            && timeout 600 env -u EARTHDATA_USERNAME -u EARTHDATA_PASSWORD python3 big_model.py \
+            && { if [ -f in/CHL_OK ]; then env -u EARTHDATA_USERNAME -u EARTHDATA_PASSWORD python3 big_chl.py || rm -f b_chl.pkl b_chl_comp.npy; fi; true; } \
+            && env -u EARTHDATA_USERNAME -u EARTHDATA_PASSWORD python3 big_export.py \
+            && env -u EARTHDATA_USERNAME -u EARTHDATA_PASSWORD python3 b_text.py \
+            && env -u EARTHDATA_USERNAME -u EARTHDATA_PASSWORD python3 make_app_data.py
           status=$?
           if [ $status -ne 0 ]; then
             echo "::warning::Data build failed (exit $status). Reusing the live copy."

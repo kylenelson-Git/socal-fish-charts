@@ -124,7 +124,8 @@ async def main():
             await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)
             await pg.evaluate("o => sfcT.plan.fix(o)", None if water is None else {'t': water, 'chl': chl, 'cur': {'u': .1, 'v': .1}, 'wx': wx or {}, **({'tAt': tAt} if tAt else {})})
             return pg
-        async def plan(pg, fish='Yellowtail', rng='15', port='Dana Point Harbor'):
+        async def plan(pg, fish='Yellowtail', rng='15', port='Dana Point Harbor', offshore=False):
+            await pg.evaluate("v=>document.querySelector('#planOffshore').checked=v", offshore)
             await pg.evaluate("v => { const s = document.querySelector('#port'); if (s.value !== v) { s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); } }", pg.ports[port]); await pg.wait_for_timeout(500)
             now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000))])
@@ -182,7 +183,7 @@ async def main():
         ko = await page(known=K5, patches=[sw('rankGrounds')], wx={'Box Canyon': windy9, '*': calm}); Po, _ = await plan(ko); await done(ko)
         check("switch_off_the_owners_order_as_in_v0_32_1", Po and names(Po, 'all')[:5] == GN and not moved(Po), Po and names(Po, 'all')[:5])
         # Salt Creek is inside Dana Point SMCA: wherever the plan names it as a place, the area's rule line goes with it
-        RULE = "Dana Point SMCA", "limited take: check the CDFW rules for what's allowed"
+        RULE = "Dana Point SMCA", "limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken"
         sw_ = [s for Q in (P, Pw, Pc) for s in (Q or {}).get('spots', []) if s['n'] == 'Salt Creek']
         check("salt_creek_in_where_carries_its_rule_line_in_the_three_reasons_shown", sw_ and all(any(RULE[0] in w and RULE[1] in w for w in s['why'][:3]) for s in sw_), [s['why'][:3] for s in sw_])
         bl = [l for x_ in (t, tw) for l in x_.split('\n') if 'Salt Creek, ' in l and 'nm from the harbor' in l]
@@ -249,23 +250,23 @@ async def main():
         opts = await sd.eval_on_selector_all("#planFish optgroup", "g => g.map(x => [x.label, [...x.querySelectorAll('option')].map(o => o.value)])")
         # Kyle, Dec 14, 7:44 AM: "Four fish groups everywhere": the Trip plan's picker uses his groups, so wahoo is under Pelagic (it was "Offshore")
         check("wahoo_is_in_the_plans_pelagic_fish", any(lb == 'Pelagic' and 'Wahoo' in o for lb, o in opts), opts)
-        hw = await page(land=PL_TRIPS(('Wahoo', 9, 0)), water=74, chl=.1); W1, tw1 = await plan(hw, 'best', '40', 'Point Loma')
+        hw = await page(land=PL_TRIPS(('Wahoo', 9, 0)), water=74, chl=.1); W1, tw1 = await plan(hw, 'best', '40', 'Point Loma', offshore=True)
         check("with_9_wahoo_in_the_counts_and_74_degree_water_wahoo_lead_past_15_nm", W1 and W1['pick'] == 'Wahoo' and (W1.get('lead') or {}).get('kind') == 'prized' and W1['spots'], W1 and (W1['pick'], W1.get('lead'), names(W1)))
         check("the_wahoo_plan_has_its_how_to_line_and_the_general_limit", 'Troll fast, 12–16 knots, with wire leaders' in tw1 and 'CDFW has no wahoo rule of its own' in tw1 and not W1.get('with'), tw1[-700:])
         wl = [await hw.evaluate("([a, b]) => { const d = sfcT.plan.landDist(a, b); return d ? d.main : null; }", [s['lat'], s['lon']]) for s in (W1 or {}).get('spots', [])]
         check("no_wahoo_place_is_offered_inside_5_nm_of_the_mainland", W1 and W1['spots'] and all(d is not None and d >= 5 for d in wl), W1 and [(s['n'], round(s['nm'], 1), d and round(d, 1)) for s, d in zip(W1['spots'], wl)])
         await done(hw)
-        cw = await page(land=PL_TRIPS(('Wahoo', 9, 0)), water=64); W2, _w2 = await plan(cw, 'best', '40', 'Point Loma')
+        cw = await page(land=PL_TRIPS(('Wahoo', 9, 0)), water=64); W2, _w2 = await plan(cw, 'best', '40', 'Point Loma', offshore=True)
         check("with_the_counts_but_64_degree_water_wahoo_are_not_the_prized_lead_the_counts_alone_name_them", W2 and not W2.get('lead') and 'from today’s water' not in _w2, W2 and (W2['pick'], W2.get('lead')))
-        fw = await page(land=PL_TRIPS(('Wahoo', 3, 0), ('Yellowfin tuna', 40, 0)), water=74); W3, _ = await plan(fw, 'best', '40', 'Point Loma'); await done(fw)
+        fw = await page(land=PL_TRIPS(('Wahoo', 3, 0), ('Yellowfin tuna', 40, 0)), water=74); W3, _ = await plan(fw, 'best', '40', 'Point Loma', offshore=True); await done(fw)
         check("with_3_wahoo_in_the_counts_yellowfin_lead_not_wahoo", W3 and W3['pick'] == 'Yellowfin tuna', W3 and W3['pick'])
-        Wp, _ = await plan(sd, 'best', '60', 'Point Loma')
+        Wp, _ = await plan(sd, 'best', '60', 'Point Loma', offshore=True)
         check("pinned_day_no_wahoo_in_the_counts_no_wahoo_in_the_best_bet", Wp and Wp['pick'] != 'Wahoo' and 'Wahoo' not in (Wp.get('alts') or []), Wp and (Wp['pick'], Wp.get('alts')))
         hot = await page(water=80); Wh, _ = await plan(hot, 'Wahoo', '60', 'Point Loma'); Wc, _ = await plan(cw, 'Wahoo', '60', 'Point Loma'); await done(hot, cw)
         check("at_80_degrees_no_wahoo_place_is_marked_down_as_too_warm", Wh and Wh['all'] and not any('warmer' in w for s in Wh['all'] for w in s['why']) and any('right in' in w for w in Wh['all'][0]['why']), Wh and Wh['all'][:1])
         check("at_64_degrees_the_wahoo_plan_says_cooler", Wc and Wc['all'] and any('cooler than' in w for w in Wc['all'][0]['why']), Wc and Wc['all'][:1])
         jan = await page(land=PL_TRIPS(('Wahoo', 9, 0)), water=74, chl=.1, now=datetime.datetime(2027, 1, 15, 20, 15, tzinfo=UTC)); jl = await page(land=PL_TRIPS(('Wahoo', 9, 0)), water=74, chl=.1, now=datetime.datetime(2027, 7, 15, 19, 15, tzinfo=UTC))
-        Wj, _ = await plan(jan, 'best', '40', 'Point Loma'); Wl, _ = await plan(jl, 'best', '40', 'Point Loma'); await done(jan, jl)
+        Wj, _ = await plan(jan, 'best', '40', 'Point Loma', offshore=True); Wl, _ = await plan(jl, 'best', '40', 'Point Loma', offshore=True); await done(jan, jl)
         check("no_month_rule_wahoo_lead_in_january_and_july_alike", Wj and Wl and Wj['pick'] == Wl['pick'] == 'Wahoo', (Wj and Wj['pick'], Wl and Wl['pick']))
 
         # ---- 4. the bait line

@@ -95,20 +95,58 @@ def structure():
             "note": "Charted features. Not for navigation.", "counts": counts, "items": items}
 
 
-# Special closures limit where boats may go (seabird and seal and sea lion protection), not what may be caught: each one's own
-# rule, from CDFW's pages (checked Dec 2026; a petition to change both was before the Fish and Game Commission in Oct 2026)
-SPECIAL = {"San Miguel Island Special Closure": "special closure: boats must stay at least 300 yards off this shore all year, with some exceptions; check the CDFW rules",
-           "Anacapa Island Special Closure": "special closure: no boats out to about 120 ft of water Jan 1–Oct 31 (brown pelican nesting), and no nets or traps "
-                                             "in water under 20 ft; check the CDFW rules"}
+# What each area with its own limits allows, in plain words. Read Dec 22, 2026 on CDFW's page for the area and in 14 CCR 632(b); the
+# federal Anacapa area in 15 CFR 922.73(b). A no-take area needs no line. An area not listed keeps the generic "check the CDFW rules".
+# Special closures limit where boats may go (seabirds, seals and sea lions) as well as what may be caught. CDFW's summary page for
+# Anacapa leaves out that its closure is only the north side of West Anacapa: the regulation, 632(b)(111), has it.
+_SPEAR = "limited take: white seabass and pelagic fish by spear only; no hook and line"
+_LOBSTER = "limited take: lobster and pelagic fish only; no calico or sand bass, bottom fish or white seabass"
+_OFFSHORE = "limited take: pelagic fish by hook and line or spear, white seabass by spear only, squid by dip net; no calico or sand bass, no bottom fish"
+_HOOK = "limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken"
+AREA_RULES = {
+    "Anacapa Island Special Closure": "special closure: no entry Jan 1–Oct 31 on the north side of West Anacapa, from Portuguese Rock to Frenchy’s Cove, out to 120 ft of water "
+                                      "(brown pelicans); no nets or traps in water under 20 ft around the island; check the CDFW rules",
+    "San Miguel Island Special Closure": "special closure: boats must stay at least 300 yards off this shore (100 yards Mar 15–Apr 30 and Oct 1–Dec 15); "
+                                         "landing, anchoring and speed limits also apply; check the CDFW rules",
+    "Kashtayit SMCA": "limited take: fish and most invertebrates under normal rules; no rock scallops or mussels",
+    "Naples SMCA": _SPEAR,
+    "Painted Cave SMCA": _LOBSTER,
+    "Anacapa Island SMCA": _LOBSTER,
+    "Anacapa Island FMCA": _LOBSTER,
+    "Point Dume SMCA": _SPEAR,
+    "Abalone Cove SMCA": "limited take: white seabass and pelagic fish by spear only, squid by dip net; no hook and line",
+    "Arrow Point to Lion Head Point SMCA": "limited take: normal fishing rules, but no lobster, squid or other invertebrates",
+    "Blue Cavern Offshore SMCA": _OFFSHORE,
+    "Lover's Cove SMCA": "limited take: hook and line from the Cabrillo Mole only; no fishing from boats",
+    "Farnsworth Onshore SMCA": "limited take: white seabass and pelagic fish by spear only; marlin, tuna and dorado by trolling; squid by dip net; no other hook and line",
+    "Farnsworth Offshore SMCA": _OFFSHORE,
+    "Cat Harbor SMCA": "limited take: fish by hook and line or spear, squid by hook and line, plus lobster and urchin; nothing else may be taken",
+    "Bolsa Bay SMCA": "limited take: fish by hook and line from shore in marked areas only; no boats or wading; closed 8 p.m. to 6 a.m.",
+    "Upper Newport Bay SMCA": "limited take: fish by hook and line from shore only; no fishing from boats",
+    "Crystal Cove SMCA": _HOOK,
+    "Dana Point SMCA": _HOOK,
+    "Swami's SMCA": "limited take: hook and line from shore only; white seabass and pelagic fish by spear; no hook and line from boats",
+    "San Dieguito Lagoon SMCA": "limited take: fish by hook and line from shore only; no boats or wading; closed 8 p.m. to 5 a.m.",
+    "San Diego-Scripps Coastal SMCA": "limited take: only anchovy, sardine, Pacific mackerel and jack mackerel, by hook and line",
+    "South La Jolla SMCA": "limited take: pelagic fish by hook and line only; no calico or sand bass, bottom fish or white seabass, no spearfishing",
+    "Tijuana River Mouth SMCA": "limited take: only anchovy, sardine, Pacific mackerel and jack mackerel, by hand-held dip net; no hook and line",
+}
+
+
+def area_rule(name, ty):
+    if ty in ("SMR", "FMR") or "No-Take" in ty: return "no fishing of any kind"
+    if name in AREA_RULES: return AREA_RULES[name]
+    if "Special Closure" in ty: return "special closure: boats may be kept out, all year or by season; check the CDFW rules"
+    return "limited take: check the CDFW rules for what's allowed"
+
+
 def mpas():
     d = get(MPA, {"where": "1=1", "geometry": ",".join(map(str, BOX)), "geometryType": "esriGeometryEnvelope", "inSR": 4326, "spatialRel": "esriSpatialRelIntersects",
                   "outFields": "NAME,FULLNAME,Type,SHORTNAME", "returnGeometry": "true", "outSR": 4326, "geometryPrecision": 5, "maxAllowableOffset": 0.0002, "f": "json"})
     out = []
     for f in d["features"]:
         a = f["attributes"]; ty = a.get("Type") or ""
-        rule = ("no fishing of any kind" if ty in ("SMR", "FMR") or "No-Take" in ty else SPECIAL.get(a.get("NAME"))
-                or ("special closure: boats may be kept out, all year or by season; check the CDFW rules" if "Special Closure" in ty
-                    else "limited take: check the CDFW rules for what's allowed"))
+        rule = area_rule(a.get("NAME"), ty)
         out.append({"name": a.get("NAME"), "full": a.get("FULLNAME"), "type": ty, "noTake": rule.startswith("no fishing"), "rule": rule,
                     "rings": [[[round(p[1], 5), round(p[0], 5)] for p in ring] for ring in f["geometry"]["rings"]]})
     return {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"), "source": "California Department of Fish and Wildlife, Marine Protected Areas [ds582]",
