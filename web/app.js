@@ -2864,19 +2864,19 @@ function boatDoubt(f) {   // null when f can be copied as where the boat is now;
 function boatUnder(x, y) {   // what a tap there would reach without the boat on top: one of my spots, a bait barge, a buoy, or a line on the map. Null when it's only water
   const el = boatM && boatM.getElement(); if (!el) return null; el.style.pointerEvents = 'none'; const u = document.elementFromPoint(x, y); el.style.pointerEvents = '';
   if (!u || !map.getContainer().contains(u) || u.closest('.leaflet-control')) return null;
-  const on = u.closest('.leaflet-interactive'); if (on && on.tagName !== 'CANVAS') return { mark: !!u.closest('.leaflet-marks-pane, .leaflet-tags-pane'), tap: ev => {   // ev: the finger's own tap, handed on whole, so where marks overlap the nearest one opens (labTap)
+  const on = u.closest('.leaflet-interactive'); if (on && on.tagName !== 'CANVAS') return { mark: ev => { if (!u.closest('.leaflet-marks-pane, .leaflet-tags-pane')) return Infinity; const q = map.mouseEventToContainerPoint(ev), m = map._targets[L.stamp(on)]; return m && m.lab ? Math.min(...[...labOn.values()].filter(n => n.lab.tap).map(n => labFar(n, q))) : 0; }, tap: ev => {   // ev: the finger's own tap, handed on whole, so where marks overlap the nearest one opens (labTap)
     for (let e = u; ev && e && e !== map.getContainer(); e = e.parentNode) { const m = map._targets[L.stamp(e)]; if (m) { m.fire('click', { latlng: map.mouseEventToLatLng(ev), originalEvent: ev }, true); return; } }
     u.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y })); } };
   const at = map.getContainer().getBoundingClientRect(), p = L.point(x - at.left, y - at.top); let near = null, far = 13;   // over 250 of my spots are drawn as dots on one picture, which can't be asked for by its place on the screen
   if (map.hasLayer(marksL)) marksL.eachLayer(l => { if (l.options.renderer !== marksCanvas) return; const d = map.latLngToContainerPoint(l.getLatLng()).distanceTo(p); if (d <= far) { near = l; far = d; } });
-  return near && { mark: true, tap: () => near.fire('click', { latlng: near.getLatLng() }) };
+  return near && { mark: () => 0, tap: () => near.fire('click', { latlng: near.getLatLng() }) };
 }
 function boatTaps() {   // (while a place or a route is being chosen, app.css lets every touch through the boat: to the map, or to a point that's being dragged)
   const el = boatM.getElement(); el.setAttribute('aria-label', 'Your boat. Copy its position'); L.DomEvent.on(el, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { L.DomEvent.stop(e); if (placing || measuring) map.fire('click', { latlng: boatM.getLatLng() }); else boatTap(); } });
   boatM.on('contextmenu', e => { L.DomEvent.stopPropagation(e); map.fire('contextmenu', { latlng: boatM.getLatLng(), originalEvent: e.originalEvent }); });
   boatM.on('click', e => {
     L.DomEvent.stopPropagation(e); const o = e.originalEvent, b = el.getBoundingClientRect(), far = o && Number.isFinite(o.clientX) && (o.clientX || o.clientY) ? Math.hypot(o.clientX - b.left - b.width / 2, o.clientY - b.top - b.height / 2) : 0;
-    if (far > 15) { const u = boatUnder(o.clientX, o.clientY); if (u && u.mark) { u.tap(o); return; } }   // a mark beside the boat keeps its own taps
+    if (far > 15) { const u = boatUnder(o.clientX, o.clientY); if (u && u.mark(o) <= Math.max(0, far - 14)) { u.tap(o); return; } }   // a mark beside the boat keeps its own taps, up to halfway between the two drawings
     boatTap();
   });
 }
@@ -3615,7 +3615,7 @@ function fitLabels() {
   if (map.hasLayer(marksL) && marks.length > 250) for (const m of marks) { if (!okAt(m)) continue; const p = at(m.lat, m.lon); if (near(p)) take(p.x - 6, p.y - 6, 12, 12); }   // (so many are dots on one sheet, not marks of their own)
   const stays = taken.length;
   if (tapMarker) { const p = map.latLngToContainerPoint(tapMarker.getLatLng()); take(p.x - 9, p.y - 9, 18, 18); }
-  part(() => { if (navTarget) { const p = map.latLngToContainerPoint(navTarget.getLatLng()); take(p.x - 14, p.y - 14, 28, 28); } });   // where Go To is headed
+  let ring = null; part(() => { if (navTarget) { const p = map.latLngToContainerPoint(navTarget.getLatLng()); take(p.x - 14, p.y - 14, 28, 28); ring = taken[taken.length - 1]; } });   // where Go To is headed
   const spots = map.hasLayer(spotsL) ? spotsL.getLayers().map(m => ({ m, p: map.latLngToContainerPoint(m.getLatLng()) })) : [];
   for (const { p } of spots) if (near(p)) take(p.x - spotR(z) - 1, p.y - spotR(z) - 1, 2 * spotR(z) + 2, 2 * spotR(z) + 2);
   if (S.mpa && MPAS && !(S.mode === 'wind')) for (const a of MPAS.areas) {
@@ -3628,7 +3628,7 @@ function fitLabels() {
   labBoats = boats.map(o => ({ ll: L.latLng(o.p.lat, o.p.lon), r: bs / 2, tap: () => (o.all.length > 1 ? landPart(o.all) : landOpen(o.p.id)) }));
   const buoys = map.hasLayer(buoysL) ? D.buoys.filter(y => okAt(y) && y.f24 != null).map(y => ({ y, q: at(y.lat, y.lon) })).filter(o => near(o.q)) : []; buoys.forEach((o, i) => take(o.q.x - 5, o.q.y - 5, 10, 10, `b${i}`));
   // a bait boat inside a landing's own circle is reached from the landing's card until they part
-  const barges = z >= 11 && BAIT && map.hasLayer(baitL) ? (BAIT.barges || []).filter(okAt).map(x => ({ x, q: at(x.lat, x.lon) })).filter(o => near(o.q) && !boats.some(b => Math.hypot(b.q.x - o.q.x, b.q.y - o.q.y) < bs / 2 + 5)) : []; barges.forEach((o, i) => take(o.q.x - 6, o.q.y - 6, 12, 12, `t${i}`));
+  const barges = z >= 11 && BAIT && map.hasLayer(baitL) ? (BAIT.barges || []).filter(okAt).map(x => ({ x, q: at(x.lat, x.lon) })).filter(o => near(o.q) && !boats.some(b => Math.hypot(b.q.x - o.q.x, b.q.y - o.q.y) < bs / 2 + 5)) : []; barges.forEach((o, i) => { take(o.q.x - 6, o.q.y - 6, 12, 12, `t${i}`); if (ring && Math.hypot(o.q.x - ring[0] - 14, o.q.y - ring[1] - 14) < 6) ring[4] = `t${i}`; });   // (a bait boat Go To is headed for keeps its drawing in the ring)
   const named = new Set(), names = PLACES && S.places !== false;
   // 2. the Mexico line's name slides along its line to a free place, and is never left out while there is line to hold it
   const b = SP.boundary; if (b && b.length > 1) {
@@ -3645,7 +3645,8 @@ function fitLabels() {
   }
   const side = (l, w) => Math.max(2, Math.min(W - w - 2, l));
   // a closed or unconfirmed spot's word is never the color alone: close in it goes first of the names
-  const spotName = ({ m, p }, must) => { const t = m.sfcName, w = textW(t, '400 12px') + 12, c = place([[p.x + 14, p.y - 10], [p.x - 14 - w, p.y - 10], [p.x + 10, p.y - 26], [p.x + 10, p.y + 8], [p.x - w - 10, p.y - 26], [p.x - w - 10, p.y + 8], [p.x - w / 2, p.y - 30], [p.x - w / 2, p.y + 11], [side(p.x - w / 2, w), p.y - 30], [side(p.x - w / 2, w), p.y + 11]], w, 20, '', p);
+  const spotName = ({ m, p }, must) => { const t = m.sfcName, w = textW(t, '400 12px') + 12, c = place([[p.x + 14, p.y - 10], [p.x - 14 - w, p.y - 10], [p.x + 10, p.y - 26], [p.x + 10, p.y + 8], [p.x - w - 10, p.y - 26], [p.x - w - 10, p.y + 8], [p.x - w / 2, p.y - 30], [p.x - w / 2, p.y + 11], [side(p.x - w / 2, w), p.y - 30], [side(p.x - w / 2, w), p.y + 11],
+    [p.x + 17, p.y - 10], [p.x - 17 - w, p.y - 10], [p.x + 25, p.y - 10], [p.x - 25 - w, p.y - 10]], w, 20, '', p);   // (the last four: outside Go To's ring, then outside the boat)
     const at2 = c || (must ? (p.x + 14 + w < W - 2 ? [p.x + 14, p.y - 10] : p.x - 14 - w > 2 ? [p.x - 14 - w, p.y - 10] : [side(p.x - w / 2, w), p.y - 30]) : null); if (!c && must) take(at2[0], at2[1], w, 20); if (at2) add(spotNL, m.getLatLng(), 'sname', `<span class="lbl" style="left:${Math.round(at2[0] - p.x)}px;top:${Math.round(at2[1] - p.y)}px">${esc(t)}</span>`, { pane: 'marks' }); };
   if (z >= 11) for (const s of spots) if (s.m.sfcOff && near(s.p)) spotName(s, true);
   // 3. the landings: the town's name with its count under it, on the land side while the whole coast is in view
@@ -3664,7 +3665,7 @@ function fitLabels() {
   });
   // 4. the buoys' temperatures: on the buoy, or beside it with a small mark where it is; with no room, the mark alone
   buoys.forEach(({ y, q }, i) => part(() => { const t = `${y.f24.toFixed(1)}°`, w = Math.max(38, textW(t, '600 12px') + 13), h = 22;
-    const c = place([[q.x - w / 2, q.y - 11], [q.x + 7, q.y - 11], [q.x - w - 7, q.y - 11], [q.x - w / 2, q.y + 6], [q.x - w / 2, q.y - 28], [q.x + 7, q.y - 28], [q.x + 7, q.y + 6], [q.x - w - 7, q.y - 28], [q.x - w - 7, q.y + 6]], w, h, `b${i}`, q), on = c && c[1] === q.y - 11 && c[0] === q.x - w / 2;
+    const c = place([[q.x - w / 2, q.y - 11], [q.x + 7, q.y - 11], [q.x - w - 7, q.y - 11], [q.x - w / 2, q.y + 6], [q.x - w / 2, q.y - 28], [q.x + 7, q.y - 28], [q.x + 7, q.y + 6], [q.x - w - 7, q.y - 28], [q.x - w - 7, q.y + 6], [q.x + 17, q.y - 11], [q.x - w - 17, q.y - 11], [q.x + 25, q.y - 11], [q.x - w - 25, q.y - 11]], w, h, `b${i}`, q), on = c && c[1] === q.y - 11 && c[0] === q.x - w / 2;
     add(buoysL, L.latLng(y.lat, y.lon), 'buoyd', `${on ? '' : '<i class="buoydot"></i>'}${c ? `<div class="buoytag" style="left:${Math.round(c[0] - q.x)}px;top:${Math.round(c[1] - q.y)}px;width:${Math.ceil(w)}px">${t}</div>` : ''}`, { pane: 'tags', shape: [[-5, -5, 10, 10], ...(c ? [[c[0] - q.x, c[1] - q.y, w, h]] : [])], title: `Buoy: ${t}F`, tap: () => showReadout(L.latLng(y.lat, y.lon), null, y) }); }));
   // 5. the big towns, 6. canyon names (in Mexican waters always with their note), 7. the spots' names, 8. small towns and piers
   const word = x => { const q = at(x.ll.lat, x.ll.lng); if (!near(q, 160)) return; const h = x.note ? 30 : 17, w = x.k === 'canyon' && x.note ? Math.max(placeWidth(x), textW(x.note, '650 11px')) + 2 : placeWidth(x) + 2, mid = (dy, dx = 0) => [q.x + dx - w / 2, q.y + dy - h / 2];
@@ -3694,9 +3695,10 @@ function fitLabels() {
   labBusy = false; labMs = performance.now() - t0;
 }
 // Each mark has 44 points for a finger, and those can overlap: the tap goes to the mark whose drawing or label is nearest
+const labFar = (n, q) => { const p = map.latLngToContainerPoint(n.lab.ll); return Math.min(...n.lab.shape.map(([l, t, w, h, r]) => (r ? Math.max(0, p.distanceTo(q) - r) : Math.hypot(Math.max(p.x + l - q.x, 0, q.x - p.x - l - w), Math.max(p.y + t - q.y, 0, q.y - p.y - t - h))))); };   // how far a tap is from a mark's drawing or label, 0 on it
 function labTap(m, ev) {
   if (!ev || !ev.isTrusted) { m.lab.tap(); return; } const q = map.mouseEventToContainerPoint(ev); let best = m.lab.tap, d = Infinity;
-  for (const n of labOn.values()) { if (!n.lab.tap) continue; const p = map.latLngToContainerPoint(n.lab.ll); for (const [l, t, w, h, r] of n.lab.shape) { const e = r ? Math.max(0, p.distanceTo(q) - r) : Math.hypot(Math.max(p.x + l - q.x, 0, q.x - p.x - l - w), Math.max(p.y + t - q.y, 0, q.y - p.y - t - h)); if (e < d - .01 || (e <= d && n === m)) { d = e; best = n.lab.tap; } } }
+  for (const n of labOn.values()) { if (!n.lab.tap) continue; const e = labFar(n, q); if (e < d - .01 || (e <= d && n === m)) { d = e; best = n.lab.tap; } }
   if (d > 0 && measuring) { addRoutePt(map.containerPointToLatLng(q)); return; }   // only the drawing itself is a mark while a route is built
   if (d > 0 && map.getZoom() < 10 && map.hasLayer(spotsL)) for (const n of spotsL.getLayers()) { const e = map.latLngToContainerPoint(n.getLatLng()).distanceTo(q); if (e <= 11 && e - spotR(map.getZoom()) < d) { d = e - spotR(map.getZoom()); best = n.sfcTap; } }
   best();

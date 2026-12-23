@@ -289,6 +289,16 @@ async def main():
                 await go(pg, (33.35, -117.75), 10); await shot(pg, f"hidden-{k}-{name}")
             await close(ctx, f"hidden_{k}", errs)
 
+        async def headed():   # the place Go To is headed for keeps its name, its temperature or its drawing, also with the boat on it
+            see = "([a, o, q, t]) => { const m = sfcT.map, c = m.latLngToContainerPoint([a, o]), b = m.getContainer().getBoundingClientRect(), x = c.x + b.left, y = c.y + b.top; return [...document.querySelectorAll(q)].filter(e => { const r = e.getBoundingClientRect(); return r.width > 24 && Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom)) < 32 && (!t || e.textContent.includes(t)); }).length; }"
+            for name, at, q, t in (("spot", (33.40089, -118.00555), ".sname .lbl", "14 Mile"), ("spot2", (33.325, -117.52833), ".sname .lbl", "Pendleton"), ("buoy", (32.75, -117.5), ".buoytag", "71.3"), ("bait", (32.69532, -117.23837), ".baiticon:not(.far) .bm", "")):
+                for z in (12, 14):
+                    ctx, pg, errs = await page(); await pg.evaluate("navigator.geolocation.watchPosition = () => 1"); await go(pg, at, z); was = await pg.evaluate(see, [*at, q, t]); await pg.evaluate("a => { sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) }); }", list(at)); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('#goIt').click()"); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('#navFull').click()"); s = await go(pg, at, z, 600); s["over"] = [o for o in s["over"] if not (name == "bait" and o[0] == "bait" and o[2] == "pin")]   # (the course ends at the bait boat itself)
+                    now = await pg.evaluate(see, [*at, q, t]); check(f"headed_{name}_{z}_keeps_what_it_says", was == 1 and now == 1 and not s["over"], [was, now, s["over"]]); await shot(pg, f"headed-{name}-{z}"); await pg.evaluate("document.querySelector('#navEnd').click()")
+                    if name != "bait":
+                        await pg.evaluate("a => { sfcT.short.fix(a[0], a[1], 0); document.querySelector('#btnTrack').click(); }", list(at)); await pg.wait_for_timeout(500); s = await go(pg, at, z, 600); now = await pg.evaluate(see, [*at, q, t]); check(f"headed_{name}_{z}_with_the_boat_on_it", now == 1 and not s["over"] and await pg.evaluate("document.querySelectorAll('.boat').length") == 1, [now, s["over"]]); await shot(pg, f"on-{name}-{z}")
+                    await close(ctx, f"headed_{name}_{z}", errs)
+
         async def switches():   # the Layers switches still do what they say, and labels follow the controls
             ctx, pg, errs = await page(); await go(pg, SEEN["san_diego"], 9)
             await pg.evaluate("sfcT.layers.S.counts = false; sfcT.layers.apply()"); await pg.wait_for_timeout(300); s = await pg.evaluate(STATE); check("counts_off_leaves_the_towns", not s["boats"] and "town" in [w["k"] for w in s["words"]], [w["t"] for w in s["words"]])
@@ -306,7 +316,7 @@ async def main():
         async def look(k):
             ctx, pg, errs = await page(state=LOOKS[k]); s = await go(pg, SEEN["san_diego"], 9, 700); await shot(pg, f"look-{k}"); check(f"{k}_keeps_the_rules", not s["over"] and not s["under"] and len(s["words"]) > 6, [s["over"], s["under"]]); await close(ctx, f"look_{k}", errs)
 
-        jobs = [(f"sweep_{k}", lambda k=k: sweep(k)) for k in SIZES] + [("zooms", zooms), ("ports", ports), ("first", first), ("dots", dots), ("keys", keys), ("drags", drags), ("leaving", leaving), ("refresh", refresh), ("broken", broken), ("route", route), ("reach", reach), ("water", water), ("moving", moving), ("second", second), ("lines", lines), ("switches", switches), *[(f"hidden_{k}", lambda k=k: hidden(k)) for k in ("320", "390", "side")]] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
+        jobs = [(f"sweep_{k}", lambda k=k: sweep(k)) for k in SIZES] + [("zooms", zooms), ("ports", ports), ("first", first), ("dots", dots), ("keys", keys), ("drags", drags), ("leaving", leaving), ("headed", headed), ("refresh", refresh), ("broken", broken), ("route", route), ("reach", reach), ("water", water), ("moving", moving), ("second", second), ("lines", lines), ("switches", switches), *[(f"hidden_{k}", lambda k=k: hidden(k)) for k in ("320", "390", "side")]] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
         sem = asyncio.Semaphore(3)
         async def run(name, f):
             if only and name not in only.split(','): return
