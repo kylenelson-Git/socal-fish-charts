@@ -2579,7 +2579,9 @@ async function trackDrop(t) {   // it's gone from here at once; an id the databa
 // What the phone holds: the database's tracks, any still only in the small store (copied over; that copy stays for one release, so the version before this one still finds them),
 // and a recording the app was closed on, put together from its pieces and saved as a finished track
 async function tracksLoad() {
-  let got = null; try { got = await TDB.all(); tracksFail = false; } catch (e) { console.warn('tracks', e); tracksFail = true; }
+  let got = null; try { got = await TDB.all(); tracksFail = false;
+    if (store.get('tracksDb', 0) !== 'lost') store.set('tracksDb', NATIVE && TDB.made() && store.get('tracksDb', 0) ? 'lost' : 1); }   // iPhone app: the database was here before and came up new, so iOS cleared it (mirrorFill gets the tracks back from the copy)
+  catch (e) { console.warn('tracks', e); tracksFail = true; }
   if (got) { const had = new Map(got.tracks.map(t => [t.id, t]));
     for (const t of got.tracks) { if (gone.has(t.id)) { TDB.del(t).then(() => { idsSet('tracksGone', l => l.delete(t.id)); }, () => {}); continue; }
       const mine = tracks.find(x => x.id === t.id); if (goodTrack(t) && (!mine || mine.pts.length <= t.pts.length)) trackIn(t); }
@@ -2589,13 +2591,14 @@ async function tracksLoad() {
     const id = start.toString(36), old = tracks.find(t => t.id === id), its = parts.filter(y => y.start === start).sort((a, b) => (a.from || 0) - (b.from || 0)); let pts = old ? old.pts : [], dist = old ? old.dist : 0, grew = false, gap = false;
     if (gone.has(id)) { tailDrop(start); if (got) TDB.clearLive(start).catch(() => {}); continue; }
     if (old && isUnsaved(id)) continue;   // no store has the whole of it yet: its pieces are all there is
-    for (const x of its) { const from = x.from || 0; if (from > pts.length) gap = true;
-      if (gap) { const more = x.pts.filter(p => !pts.length || p[2] > pts[pts.length - 1][2]); if (more.length) { pts = pts.concat(more); dist = Math.max(dist, x.dist || 0); grew = true; } }   // some are missing (deleted in another tab), so places in the list no longer say which point is which: their times do
-      else if (from + x.pts.length > pts.length) { pts = pts.slice(0, from).concat(x.pts); dist = x.dist || 0; grew = true; } }
+    const same = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+    for (const x of its) { const from = x.from || 0, n = pts.length, p0 = x.pts[0]; if (!p0) continue;
+      if (from > n || (from + x.pts.length > n && (from < n ? !same(pts[from], p0) : pts.some(q => same(q, p0))))) gap = true;   // some are missing (deleted in another tab): places in the list no longer say which point is which, so only points that aren't there yet are added
+      if (gap) { const key = p => p[2] + ',' + p[0] + ',' + p[1], here = new Set(pts.map(key)), more = x.pts.filter(p => !here.has(key(p))); if (more.length) { pts = pts.concat(more); dist = Math.max(dist, x.dist || 0); grew = true; } }
+      else if (from + x.pts.length > n) { pts = pts.slice(0, from).concat(x.pts); dist = x.dist || 0; grew = true; } }
     if (gap && !got) continue;   // the rest is in the database, which didn't open: left as it is for the next time
-    if (grew && pts.length > 1) { const t = trackOf({ start, pts, dist }); trackIn(t); if (await tracksPut([t])) { back.push(t); if (gap) TDB.clearLive(start).catch(() => {}); } } else { tailDrop(start); if (got) TDB.clearLive(start).catch(() => {}); }
+    if (grew && pts.length > 1) { const t = trackOf({ start, pts, dist }); trackIn(t); if (await tracksPut([t])) back.push(t); } else { tailDrop(start); if (got) TDB.clearLive(start).catch(() => {}); }
   }
-  if (got && store.get('tracksDb', 0) !== 'lost') store.set('tracksDb', NATIVE && TDB.made() && store.get('tracksDb', 0) ? 'lost' : 1);   // iPhone app: the database was here before and came up new, so iOS cleared it (mirrorCheck fills it again)
   tracksOpen = true; drawSaved(); renderMine(); bkLast(); if (NATIVE) mirrorSoon();
   if (back.length) setTimeout(() => toast('Saved an unfinished track to Mine.', 4000), 1500);
 }
@@ -6775,12 +6778,24 @@ const DB = (() => {
 const MIRROR = 'mine/backup.json', MIRROR_PH = 'mine/photos';
 let mirrorReady = false, mirrorT = null, mirrorBusy = false, mirrorLast = 0, mirrorPhotos = false;
 function mirrorSoon(ms = 2500) { if (!NATIVE) return; clearTimeout(mirrorT); mirrorT = setTimeout(mirrorNow, ms); }
+// iOS cleared only the tracks' own database (tracksDb is 'lost'): the tracks come back from the copy, and nothing is written over the copy until they have.
+// True once that's done. A copy that can't be read is tried again; after five times the app goes on without it, and it's kept as .prev
+let fillDone = false, fillTries = 0, fillGave = false;
+async function mirrorFill() {
+  if (fillDone || store.get('tracksDb', 0) !== 'lost') return true;
+  let d = null; try { d = JSON.parse(await SFCN.read(MIRROR)); } catch (e) { console.warn('saved copy', e); if (++fillTries < 5) return false; }
+  if (fillDone) return true;
+  const back = listOf(d && d.tracks).filter(t => goodTrack(t) && !gone.has(t.id) && !tracks.some(x => x.id === t.id)); fillDone = true;   // once in a run: a track deleted after this stays deleted
+  if (back.length) { await restoreFile(new File([JSON.stringify({ app: 'socal-fish-charts', tracks: back })], 'saved-copy.json', { type: 'application/json' })); if (!unsaved.size) toast('Your tracks came back from the copy saved inside the app.', 6000); }
+  if (!d) { fillGave = true; mirrorLast = Infinity; } if (!unsaved.size) store.set('tracksDb', 1); return true;
+}
 async function mirrorNow() {
   clearTimeout(mirrorT); mirrorT = null;
   if (!NATIVE || !mirrorReady || mirrorBusy) { if (NATIVE) mirrorSoon(); return; }
   mirrorBusy = true;
   try {
-    await tracksReady; let mineT = tracks;   // tracks that couldn't be read just now are carried over from the copy that's there
+    await tracksReady; if (!(await mirrorFill())) { mirrorSoon(30000); return; }
+    let mineT = tracks;   // tracks that couldn't be read just now are carried over from the copy that's there
     if (tracksFail) { const d = await SFCN.read(MIRROR).then(JSON.parse).catch(() => null); if (!d && store.get('mirrorT', 0)) { mirrorSoon(30000); return; } mineT = [...tracks, ...listOf(d && d.tracks).filter(t => goodTrack(t) && !gone.has(t.id) && !tracks.some(x => x.id === t.id))]; }
     const log = await DB.all().catch(() => null); if (!log) return;   // never replace the copy with nothing because the database didn't open
     const any = log.some(e => e.photo);   // the photos folder is only looked at when there are (or just were) photos: a missing folder logs an error
@@ -6801,18 +6816,16 @@ async function mirrorCheck() {   // at start-up, before anything is written over
   if (!NATIVE || mirrorReady) return;
   try {
     await tracksReady;
-    const lost = store.get('tracksDb', 0) === 'lost', txt = store.get('mirrorT', 0) && !lost ? null : await SFCN.read(MIRROR).catch(() => null);   // no marker: first run, or iOS cleared web storage
-    let d = txt ? JSON.parse(txt) : null; if (d && lost && store.get('mirrorT', 0)) d = { app: d.app, tracks: listOf(d.tracks).filter(t => t && !gone.has(t.id)) };   // only the tracks' own database was cleared: the rest is newer here than in the copy
-    const has = k => Array.isArray(d && d[k]) && d[k].length;
+    const txt = store.get('mirrorT', 0) ? null : await SFCN.read(MIRROR).catch(() => null);   // no marker: first run, or iOS cleared web storage
+    const d = txt ? JSON.parse(txt) : null, has = k => Array.isArray(d && d[k]) && d[k].length;
     if (d && (has('marks') || has('routes') || has('tracks') || has('log'))) {
       const photos = {};
       for (const e of Array.isArray(d.log) ? d.log : []) if (e && typeof e.photo === 'string') { const ph = await SFCN.read(`${MIRROR_PH}/${e.photo}.txt`).catch(() => null); if (ph) photos[e.photo] = ph; }
       d.photos = photos;
       await restoreFile(new File([JSON.stringify(d)], 'saved-copy.json', { type: 'application/json' }));
-      if (!unsaved.size) toast(`Your ${d.log ? 'spots and catch log' : 'tracks'} came back from the copy saved inside the app.`, 6000);
+      toast('Your spots and catch log came back from the copy saved inside the app.', 6000);
     }
-    if (lost && (txt == null || unsaved.size)) mirrorLast = Infinity; else if (lost) store.set('tracksDb', 1);   // Infinity: the copy is kept beside the next one
-    const log = await DB.all().catch(() => []); if (mirrorLast !== Infinity) mirrorLast = marks.length + routes.length + tracks.length + log.length;
+    const log = await DB.all().catch(() => []); mirrorLast = marks.length + routes.length + tracks.length + log.length;
   } catch (e) { console.warn('saved copy check', e); }
   mirrorReady = true; mirrorSoon(500);
 }
@@ -7535,7 +7548,7 @@ const nOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;   // "
 async function backupAll() {
   toast('Building your backup…', 0);
   let log; const photos = {}; await tracksReady; if (tracksFail) await (tracksReady = tracksLoad());
-  const part = tracksFail;   // some saved tracks still can't be opened: everything else is backed up, and it says so
+  const part = tracksFail || (NATIVE && (!(await mirrorFill()) || fillGave));   // some saved tracks still can't be opened: everything else is backed up, and it says so
   try { log = await DB.all(); } catch (e) { toast('⚠️ Couldn’t read your catch log, so no backup was made. ' + (unsaved.size ? 'Keep the app open and try once more.' : 'Close the app, open it again and try once more.'), 9000); return; }   // v0.18.4: never a "saved" backup that's missing the log
   for (const e of log) if (e.photo) { const b = await DB.photo(e.photo).catch(() => null); if (b) photos[e.photo] = await blobToData(b); }
   const name = `saltwater-dashboard-backup-${laDay(new Date())}.json`, text = JSON.stringify({ app: 'socal-fish-charts', v: 1, exported: new Date().toISOString(), marks, routes, tracks: tracksOut(tracks), log, photos, ...groupsOut() });
