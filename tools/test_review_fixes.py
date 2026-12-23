@@ -61,9 +61,9 @@ async def main():
             pg.ports = dict((t, v) for v, t in await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"))
             await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300); await fix(pg)
             return pg
-        async def plan(pg, port, fish, rng, fc=None, small=False, bay=False):
+        async def plan(pg, port, fish, rng, fc=None, small=False, bay=False, offshore=False):
             await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", pg.ports[port]); await pg.wait_for_timeout(500)
-            for sel, on in (('#planSmall', small), ('#planBay', bay)):
+            for sel, on in (('#planSmall', small), ('#planBay', bay), ('#planOffshore', offshore)):   # 0.36.47: a long run no longer means offshore by itself
                 if await pg.evaluate(f"document.querySelector('{sel}').checked") != on: await pg.click(sel)
             now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000, **(fc or {})))])
@@ -79,15 +79,19 @@ async def main():
 
         # 1. one flag line, from the worst of the harbor and the first spot; no start-time line when it is flagged
         pg = await page(NOW, landings(D0))
-        P0, t0 = await plan(pg, 'Mission Bay', 'best', '40')
+        P0, t0 = await plan(pg, 'Mission Bay', 'best', '40', offshore=True)
         first = P0 and P0['spots'] and P0['spots'][0]['n']
         check('a calm day: not flagged, and a start-time line', P0 and P0['verdict']['cls'] != 'rough' and not P0['verdict']['txt'].startswith('⚠️ Flags') and 'start reaches' in t0, P0 and P0['verdict'])
-        await fix(pg, wx={first: ROUGH}); P1, t1 = await plan(pg, 'Mission Bay', 'best', '40'); await fix(pg)
+        await fix(pg, wx={first: ROUGH}); P1, t1 = await plan(pg, 'Mission Bay', 'best', '40', offshore=True); await fix(pg)
         v1 = (P1 or {}).get('verdict') or {}
         check('rough at the first spot: the top line is flagged, names the spot and its forecast', v1.get('cls') == 'rough' and v1.get('txt', '').startswith('⚠️ Flags:') and first in v1.get('txt', '') and '30 kn' in v1.get('txt', '') and '13 ft' in v1.get('txt', ''), v1)
         check('no start-time line when flagged', 'start reaches' not in t1, line(t1, 'start reaches'))
         check('the flag line is said once, at the top', t1.count('Flags:') == 1, t1.count('Flags:'))
-        P2, t2 = await plan(pg, 'Mission Bay', 'best', '40', fc={'kn': 24, 'gust': 30, 'wave': 2.5})
+        C0, _ = await plan(pg, 'Mission Bay', 'best', '40'); near = C0 and C0['spots'] and C0['spots'][0]['n']   # the same trip with Offshore off
+        await fix(pg, wx={near: ROUGH}); C1, _ = await plan(pg, 'Mission Bay', 'best', '40'); await fix(pg)
+        vc = (C1 or {}).get('verdict') or {}
+        check('rough at the first spot, Offshore off: flagged and named too', bool(near) and vc.get('cls') == 'rough' and near in vc.get('txt', ''), (near, vc))
+        P2, t2 = await plan(pg, 'Mission Bay', 'best', '40', fc={'kn': 24, 'gust': 30, 'wave': 2.5}, offshore=True)
         check('rough off the harbor: flagged', P2 and P2['verdict']['txt'].startswith('⚠️ Flags:') and 'start reaches' not in t2, P2 and P2['verdict'])
 
         # 2. every advisory that touches the plan is printed; the harbor's own inner zone always counts unless Stay in the bay is on

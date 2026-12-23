@@ -55,6 +55,14 @@ async def main():
             await pg.clock.set_fixed_time(now)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             await pg.route("**/data/kelp.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'v': 1, 'z': 14, 'tiles': []})))   # no kelp on the map, so no kelp beds: tools/test_grounds.py covers them
+            # This fixture has no kelp tiles. Give the inshore yellowtail checks one synthetic
+            # coastal structure instead of relying on the offshore 9 Mile Bank.
+            async def coast(route):
+                res = await route.fetch()
+                data = await res.json()
+                data['spots'].append(dict(id='testrock', n='Fixture rock', s='Fixture', lat=32.775, lon=-117.274, dep='70 ft'))
+                await route.fulfill(response=res, json=data)
+            await pg.route("**/data/spots.json*", coast)
             if bait is not None: await pg.route("**/data/bait.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(bait)))
             if land is not None: await pg.route("**/data/landings.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(land)))
             init = "localStorage.setItem('sfc.test', '1');" + ''.join(f"localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});" for k, v in (store or {}).items())
@@ -63,7 +71,8 @@ async def main():
             pg.ports = dict((t, v) for v, t in await pg.eval_on_selector_all("#port option", "o => o.map(x => [x.value, x.textContent])"))
             await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300); await fix(pg)
             return pg
-        async def plan(pg, port, fish, rng, calm=False):
+        async def plan(pg, port, fish, rng, calm=False, offshore=False):
+            await pg.evaluate("v => document.querySelector('#planOffshore').checked = v", offshore)
             await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", pg.ports[port]); await pg.wait_for_timeout(600)
             if calm:
                 now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
@@ -95,9 +104,9 @@ async def main():
         wl = next((l for l in txt.split('\n') if 'If the wind comes up' in l), '')
         check('the first spot is open-coast sand, and the wind backup is inside the bay', P and P['spots'][0]['n'] == 'Off Mission Beach' and 'inside the bay' in wl, (P and P['spots'][0]['n'], wl))
         check('half day: the plan shows the counts and credits them', all(s in txt for s in ('150 anglers', 'no halibut in the counts', 'calico bass 89 (265 released)', 'Fish Reports Network')) and 'Lobster' not in txt, txt[:600])
-        P2, txt2 = await plan(pg, 'Mission Bay', 'best', '40')
+        P2, txt2 = await plan(pg, 'Mission Bay', 'best', '40', offshore=True)
         check('full day: yellowfin, with skipjack named alongside', P2 and P2['pick'] == 'Yellowfin tuna' and P2['bite']['cls'] == 'mid' and (P2.get('with') or '').lower() == 'skipjack' and 'with skipjack' in txt2.lower() and '449 yellowfin' in txt2, P2 and (P2['pick'], P2.get('with'), txt2[:200]))
-        P3, txt3 = await plan(pg, 'Mission Bay', 'best', '70')
+        P3, txt3 = await plan(pg, 'Mission Bay', 'best', '70', offshore=True)
         check('offshore: from the overnight boats', P3 and P3['pick'] == 'Yellowtail' and P3['bite']['cls'] == 'long' and P3['bite']['anglers'] == 38, P3 and (P3['pick'], P3.get('bite')))
         P4, txt4 = await plan(pg, 'Dana Point Harbor', 'best', '15')
         check('another harbor uses its own landing', P4 and P4['pick'] == 'Halibut' and P4['bite']['anglers'] == 50 and 'calico bass 13 (100 released)' in txt4, P4 and (P4['pick'], P4.get('lead'), P4.get('bite'), txt4[:300]))
@@ -145,7 +154,7 @@ async def main():
         Pj, txtj = await plan(pj, 'Mission Bay', 'best', '15')
         check('a closed fish is never a backup either (sheephead in January)', Pj and not any(x['fish'] == 'Sheephead' for x in Pj['backups']), Pj and [x['fish'] for x in Pj['backups']])
         check('closed fish are never offered, however many were counted', Pj and Pj['pick'] == 'Halibut' and Pj['alts'][:1] == ['Calico bass'] and not {'Rockfish', 'Sheephead'} & set(Pj['alts']), Pj and (Pj['pick'], Pj['alts']))
-        await fix(pj, t=60); Pj2, _ = await plan(pj, 'Mission Bay', 'best', '40'); await fix(pj)   # the counts decide: 900 rockfish top them, and rockfish are closed. (60°F, too cold for yellowfin to lead as a prized fish. It was 80°F until Dec 12, 2026: warm water no longer counts against open-water fish)
+        await fix(pj, t=60); Pj2, _ = await plan(pj, 'Mission Bay', 'best', '40', offshore=True); await fix(pj)   # the counts decide: 900 rockfish top them, and rockfish are closed. (60°F, too cold for yellowfin to lead as a prized fish. It was 80°F until Dec 12, 2026: warm water no longer counts against open-water fish)
         check('closed fish are never the pick when the counts decide', Pj2 and Pj2['pick'] == 'Yellowfin tuna' and not Pj2.get('lead'), Pj2 and (Pj2['pick'], Pj2.get('lead')))
 
         # 3. counts that can't help: a week old, or no landing near the harbor
@@ -180,9 +189,9 @@ async def main():
         # The 600-fish boat and the 147-fish boat are distinct sailings on the same day.
         skipjack = landings(D0, half=[(0, 'hm', '3/4 Day', 20, [['Skipjack', 600, 0, '']])])
         skipjack['trips'][0]['b'] = 'Second vessel'
-        pk = await page(NOW, skipjack); K1, tk1 = await plan(pk, 'Mission Bay', 'best', '40')
+        pk = await page(NOW, skipjack); K1, tk1 = await plan(pk, 'Mission Bay', 'best', '40', offshore=True)
         check('skipjack tops the counts: yellowfin still leads, with skipjack', K1 and K1['pick'] == 'Yellowfin tuna' and (K1.get('with') or '').lower() == 'skipjack' and 'skipjack 951' in tk1, K1 and (K1['pick'], K1.get('with'), tk1[:300]))
-        await fix(pk, t=80); K2, _ = await plan(pk, 'Mission Bay', 'best', '40'); await fix(pk)
+        await fix(pk, t=80); K2, _ = await plan(pk, 'Mission Bay', 'best', '40', offshore=True); await fix(pk)
         check('skipjack is never the pick on counts alone', K2 and K2['pick'] == 'Yellowfin tuna', K2 and K2['pick'])
         # One trip copied twice must not cross either the five-fish or ten-angler threshold.
         one = (0, 'sf', '1/2 Day AM', 5, [['Yellowtail', 3, 0, '']])
@@ -228,7 +237,7 @@ async def main():
         await pm.context.close()
         adv = {'schema': 2, 'at': ms(2026, 12, 9, 19, 30), 'list': [{'event': 'Small Craft Advisory', 'zones': ['PZZ745'], 'onset': ms(2026, 12, 10, 15), 'ends': ms(2026, 12, 11, 8), 'what': 'Northwest winds with gusts up to 25 kt and steep seas 7 to 11 ft expected.', 'rank': 2}]}
         pa = await page(NOW, landings(D0), store={'sfc.alerts': adv})
-        A, txta = await plan(pa, 'Mission Bay', 'best', '40', calm=True)
+        A, txta = await plan(pa, 'Mission Bay', 'best', '40', calm=True, offshore=True)
         check('offshore plan under an advisory: never reads Good, and the forecast is the fresh one', A and A['adv'] and A['adv']['covers'] and A['verdict']['cls'] not in ('good', 'early') and 'saved' not in A['verdict']['txt'] and 'Off the harbor' in A['verdict']['txt'], A and (A.get('adv'), A.get('verdict')))
         check('the advisory\'s details are said once (the top line names it too), with its waters and its end in plain words', txta.count('Last known · Not rechecked · Small Craft Advisory ·') == 1 and '10 to 60 nm' in txta and 'Thu, Dec 10, 7:00 AM · Scheduled to end Fri, Dec 11, 12:00 AM PT' in txta and 'Exact route not checked' in txta, txta[:500])
         Bq, txtb = await plan(pa, 'Mission Bay', 'best', '15', calm=True)

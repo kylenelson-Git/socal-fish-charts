@@ -1,0 +1,451 @@
+"""Closed and unconfirmed areas, unsettled 2027 seasons, and a gale, on every place a plan is read:
+the plan, the Your plan card, the Home tile, the map pin, backups and the shared text.
+Runs on the local fixture with all outside requests blocked. Made-up trips only."""
+import asyncio
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import sys
+
+from playwright.async_api import async_playwright
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+UTC = dt.timezone.utc
+JAN = dt.datetime(2027, 1, 10, 17, tzinfo=UTC)
+APR = dt.datetime(2027, 4, 15, 17, tzinfo=UTC)
+JUL = dt.datetime(2027, 7, 15, 17, tzinfo=UTC)
+DEC = dt.datetime(2026, 12, 11, 20, 15, tzinfo=UTC)
+GROUNDFISH = ["Rockfish", "Vermilion rockfish", "Bocaccio", "Lingcod", "Sculpin"]
+SEASONED = GROUNDFISH[:4]   # sculpin is open all year under both rules
+SHOTS = os.getenv("TRIP_SHOTS")
+errors = []
+
+
+def check(name, passed, detail=""):
+    print("PASS" if passed else "FAIL", name, "" if passed else str(detail)[:700], flush=True)
+    if not passed:
+        errors.append(name)
+
+
+def gale(now, zones, start=-2, end=48):
+    return {"features": [{"properties": {
+        "event": "Gale Warning", "onset": (now + dt.timedelta(hours=start)).isoformat(),
+        "ends": (now + dt.timedelta(hours=end)).isoformat(), "headline": "Fixture",
+        "description": "* WHAT...West winds 25 to 35 kt.", "geocode": {"UGC": zones}}}]}
+
+
+async def open_app(b, now, alerts=None, only=None, marks=(), no_mpa=False):
+    ctx = await b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
+                              device_scale_factor=2 if SHOTS else 1, timezone_id="America/Los_Angeles")
+    pg = await ctx.new_page()
+    pg.set_default_timeout(12000)
+    pg.on("pageerror", lambda e: errors.append(str(e)[:150]))
+    await pg.clock.set_fixed_time(now)
+    await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+    await pg.route("**/sw.js", lambda r: r.abort())
+    await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(
+        json=alerts or {"features": []}, headers={"Access-Control-Allow-Origin": "*"}))
+    if no_mpa:
+        await pg.route("**/data/mpa.json*", lambda r: r.abort())
+    if only:
+        async def limited(route):
+            response = await route.fetch()
+            data = await response.json()
+            data["spots"] = [s for s in data["spots"] if s["id"] in only]
+            assert len(data["spots"]) == len(only)
+            await route.fulfill(response=response, json=data)
+        await pg.route("**/data/spots.json*", limited)
+
+        async def empty(route):   # the named spot really is the only thing left in range
+            response = await route.fetch()
+            data = await response.json()
+            for k in ("items", "known", "grounds"):
+                if k in data:
+                    data[k] = []
+            await route.fulfill(response=response, json=data)
+        await pg.route("**/data/structure.json*", empty)
+        await pg.route("**/data/grounds.json*", empty)
+    await pg.add_init_script("""
+        window.__shared = null; navigator.share = async d => { window.__shared = d.text; };
+        localStorage.setItem('sfc.test','1');
+        localStorage.setItem('sfc.state', JSON.stringify({port:2}));
+        localStorage.setItem('sfc.ver', JSON.stringify('0.28.0'));
+        localStorage.setItem('sfc.marks', JSON.stringify(%s));
+    """ % json.dumps(list(marks)))
+    await pg.goto(BASE + "index.html", wait_until="domcontentloaded")
+    await pg.wait_for_selector("body[data-ready='1']", timeout=55000)
+    await to_plan(pg)
+    await pg.evaluate("sfcT.plan.fix({t:67, chl:0.5, cur:{u:0.12,v:0.12}, wx:{}})")
+    return pg
+
+
+async def home(pg):
+    await pg.evaluate("document.querySelector('#brandHome').click()")
+    await pg.wait_for_timeout(120)
+
+
+async def to_plan(pg):
+    await home(pg)
+    await pg.evaluate("document.querySelector('#tiles [data-go=plan]').click()")
+    await pg.evaluate("document.querySelector('#hpage [data-pt=trip]').click()")
+
+
+async def run(pg, script):
+    """Do one thing that makes a plan, then read it everywhere it is shown."""
+    n = await pg.evaluate("sfcT.plan.stamp()")
+    await pg.evaluate(script)
+    await pg.wait_for_function("n=>sfcT.plan.stamp()>n", arg=n, timeout=20000)
+    await pg.wait_for_timeout(200)
+    r = await pg.evaluate("""() => { const v = document.querySelector('#planOut .planverdict');
+      window.__shared = null; document.querySelector('#planShare')?.click();
+      return { P: sfcT.plan.last(), plan: document.querySelector('#planOut').textContent, share: window.__shared || '',
+        top: v ? [v.className, getComputedStyle(v).backgroundColor, v.textContent] : null,
+        card: document.querySelector('#hpgYour').textContent.replace(/\\s+/g, ' '),
+        flag: (document.querySelector('#hpgYour .flag') || {}).textContent || '' }; }""")
+    await home(pg)
+    await pg.wait_for_timeout(350)
+    r["tile"] = (await pg.text_content("#tiles [data-go=plan]") or "").replace("\n", " ")
+    await to_plan(pg)
+    return r
+
+
+def choose(fish, nm="50", water=None):
+    return f"""(() => {{ const q = s => document.querySelector(s); q('#planFish').value = {json.dumps(fish)};
+      q('#planRange').value = '{nm}'; q('#planOffshore').checked = {str(water == 'offshore').lower()};
+      q('#planFish').dispatchEvent(new Event('change', {{ bubbles: true }})); q('#planGo').click(); }})()"""
+
+
+async def pin(pg, spot):
+    """The pin as drawn, and what opens when it's tapped from the Spots list."""
+    await pg.evaluate("window.sfcHome('show', 'map')")
+    r = await pg.evaluate("""id => { document.querySelector(`#spotList [data-spot="${id}"]`).click();
+      const row = document.querySelector(`#spotList [data-spot="${id}"]`).closest('li'), r = document.querySelector('#readout');
+      return { off: sfcT.plan.pinOff(id), row: row.textContent.replace(/\\s+/g, ' '), go: !!row.querySelector('[data-nav]'),
+        text: r.textContent.replace(/\\s+/g, ' '), nav: !!r.querySelector('#goIt'), route: !!r.querySelector('#routeIt') }; }""", spot)
+    await pg.wait_for_timeout(250)
+    return r
+
+
+async def shot(pg, name, selector=None):
+    if SHOTS:
+        if selector:
+            await pg.locator(selector).first.evaluate("el => el.scrollIntoView({ block: 'start' })")
+        await pg.wait_for_timeout(500)
+        await pg.screenshot(path=str(Path(SHOTS) / (name + ".png")))
+
+
+async def seasons(b):
+    pg = await open_app(b, JAN)
+    for fish in SEASONED:
+        r = await run(pg, choose(fish))
+        P = r["P"]
+        check(f"January {fish}: no spot or backup is suggested", P["pick"] == fish and not P["spots"] and not P["all"]
+              and not any(x["n"] for x in P["backups"]), P["spots"])
+        say = "closed Jan 1 through Mar 31"
+        check(f"January {fish}: plan, card, tile and share all say it's closed",
+              all(say in r[k] for k in ("plan", "share")) and all("Closed on this date" in r[k] for k in ("card", "tile")), {k: r[k][:260] for k in ("plan", "card", "tile", "share")})
+        share = r["share"]
+        check(f"January {fish}: the shared restriction comes before the plan title, with no spots and no how-to",
+              0 <= share.find(say) < share.find("Fishing plan for") and "No spots shared" in share
+              and "Spots:" not in share and "How:" not in share, share[:700])
+        if fish == "Rockfish":
+            await shot(pg, "january-rockfish", "#planOut")
+    r = await run(pg, choose("Sculpin"))
+    check("January sculpin is open: spots, none in an exclusion area", r["P"]["spots"] and "unconfirmed" not in r["plan"] and "check CDFW for 2027" not in r["plan"] and "Exclusion Areas such as The 43" in r["plan"] and "No spots" not in r["share"]
+          and not await pg.evaluate("sfcT.plan.last().all.some(s => sfcT.plan.geaAt(s.lat, s.lon))"), r["share"][:400])
+    r = await run(pg, choose("Sheephead", "15"))
+    check("a season that is confirmed closed says so in the share, with no spots", "season is closed" in r["share"]
+          and "Closed on this date" in r["card"] and "Closed on this date" in r["tile"] and "No spots shared" in r["share"] and "How:" not in r["share"], r["share"][:600])
+    await pg.context.close()
+    pg = await open_app(b, APR)
+    for fish in SEASONED:
+        r = await run(pg, choose(fish))
+        check(f"April 2027 {fish}: open, as both rules say, with a note to check the depth limits", r["P"]["spots"] and "unconfirmed" not in r["plan"] + r["share"]
+              and "Closed on this date" not in r["plan"] and "check CDFW" in r["plan"], r["plan"][:500])
+    await pg.context.close()
+    pg = await open_app(b, JUL)
+    for fish in SEASONED:
+        r = await run(pg, choose(fish))
+        check(f"July 2027 {fish}: unconfirmed on plan, card, tile and share, never open, no spots", all("2027 rules unconfirmed" in r[k] for k in ("plan", "card", "tile", "share"))
+              and not r["P"]["all"] and "No spots shared" in r["share"] and "How:" not in r["share"] and "opened Apr 1" not in r["plan"]
+              and r["share"].find("2027 rules unconfirmed") < r["share"].find("Fishing plan for"), r["plan"][:500])
+    r = await run(pg, choose("best", "50"))
+    check("Best bet never lands on a fish with unconfirmed rules", r["P"]["pick"] not in SEASONED
+          and not set(r["P"]["alts"]) & set(SEASONED), (r["P"]["pick"], r["P"]["alts"]))
+    await pg.context.close()
+    pg = await open_app(b, DEC)
+    r = await run(pg, choose("Rockfish"))
+    check("December 2026 keeps its known rules and spots", r["P"]["spots"] and "unconfirmed" not in r["share"]
+          and "through Dec 31" in r["plan"], r["plan"][:500])
+    await pg.context.close()
+
+
+def inside(ring):
+    """The grid point deepest inside a shape, so a mark is well clear of its edge."""
+    lats, lons = [p[0] for p in ring], [p[1] for p in ring]
+
+    def has(la, lo):
+        odd = False
+        for (a, b), (c, d) in zip(ring, ring[1:] + ring[:1]):
+            if (a > la) != (c > la) and lo < (d - b) * (la - a) / (c - a) + b:
+                odd = not odd
+        return odd
+    pts = [(min(lats) + (max(lats) - min(lats)) * i / 20, min(lons) + (max(lons) - min(lons)) * j / 20) for i in range(21) for j in range(21)]
+    return max((p for p in pts if has(*p)), key=lambda p: min((p[0] - a) ** 2 + (p[1] - o) ** 2 for a, o in ring))
+
+
+async def limited_areas(b):
+    """No plan may stop inside an area where hook and line from a boat isn't allowed (14 CCR 632(b), read Dec 22, 2026)."""
+    for port, rng, names_ in (("Oceanside Harbor", "25", ["Swami's SMCA", "San Diego-Scripps Coastal SMCA"]), ("Marina del Rey", "50", ["Point Dume SMCA", "Abalone Cove SMCA"]),
+                              ("Point Loma", "25", ["Tijuana River Mouth SMCA", "South La Jolla SMCA"]), ("Santa Barbara", "25", ["Naples SMCA"])):
+        shapes = {a["name"]: a["rings"][0] for a in json.load(open(Path(__file__).parent / "fixtures/data-2026-12-11/mpa.json"))["areas"] if a["name"] in names_}
+        assert set(shapes) == set(names_)
+        marks = []
+        for i, (n, ring) in enumerate(shapes.items()):
+            lat, lon = inside(ring)
+            marks.append(dict(id=f"m{i}", name=f"Mark in {n}", type="pin", lat=lat, lon=lon))
+        pg = await open_app(b, APR, only=["coronados"], marks=marks)
+        await pg.evaluate("""n => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => o.textContent.includes(n)).value; }""", port)
+        for fish in ("Yellowtail", "White seabass", "Rockfish", "Halibut"):
+            r = await run(pg, choose(fish, rng))
+            named = [x["n"] for x in r["P"]["spots"] + r["P"]["all"] + r["P"]["backups"] if x["n"]]
+            check(f"{fish} from {port}: no stop, backup or share in {', '.join(names_)}", not any("Mark in" in n for n in named) and "Mark in" not in r["share"], named)
+            check(f"{fish} from {port}: the plan says it left them out", all(f"Mark in {n}" in r["plan"] for n in names_), r["plan"][-700:])
+        await pg.context.close()
+
+
+async def overnight(b):
+    """Back after midnight on the day the season closes: the plan goes by the return, not just the start."""
+    pg = await open_app(b, dt.datetime(2026, 12, 31, 17, tzinfo=UTC))
+    await pg.evaluate("document.querySelector('#planDays button').click()")
+    for back, closed in (("02:00", True), ("23:00", False)):
+        await pg.evaluate("v => { const t = document.querySelector('#backTime'); t.value = v; t.dispatchEvent(new Event('change', { bubbles: true })); }", back)
+        r = await run(pg, choose("Rockfish"))
+        said = "closed Jan 1 through Mar 31" in r["share"] and "No spots shared" in r["share"] and "Closed by your return" in r["card"] + r["tile"] and not r["P"]["spots"] and "Spots:" not in r["share"]
+        check(f"rockfish on Dec 31, back at {back}: {'closed by the return, no spots' if closed else 'still open'}", said if closed else r["P"]["spots"] and "closed Jan 1" not in r["share"],
+              (r["card"], r["share"][:500]))
+        check(f"back at {back}: no backup or alternative the return makes illegal", not closed or not r["P"]["all"] and not any(x["n"] for x in r["P"]["backups"]), r["P"]["backups"])
+    await pg.evaluate("(() => { const t = document.querySelector('#backTime'); t.value = '02:00'; t.dispatchEvent(new Event('change', { bubbles: true })); })()")
+    for fish in ("Halibut", "best"):
+        r = await run(pg, choose(fish, "25"))
+        late = {*SEASONED, "Sheephead"}
+        check(f"{fish} on Dec 31, back at 2 AM: nothing that closes Jan 1 is picked, listed or a backup", r["P"]["spots"] and r["P"]["pick"] not in late
+              and not {*r["P"]["alts"], *(x.get("fish") for x in r["P"]["backups"])} & late and "sheephead at" not in r["plan"], (r["P"]["pick"], r["P"]["alts"], r["P"]["backups"]))
+    await pg.context.close()
+    pg = await open_app(b, dt.datetime(2027, 1, 1, 4, tzinfo=UTC))   # 8 PM on Dec 31, no return time
+    await pg.evaluate("document.querySelector('#planDays button').click()")
+    r = await run(pg, choose("Rockfish", "25"))
+    check("rockfish leaving 8 PM on Dec 31 with no return time: closed after midnight, no spots", not r["P"]["spots"] and "past midnight" in r["plan"]
+          and "closed Jan 1 through Mar 31" in r["share"] and "through Dec 31" not in r["plan"], r["plan"][:600])
+    await pg.context.close()
+
+
+async def allowed_marks(b):
+    """Your own mark where hook and line is allowed can be a stop, unnamed in the share and with its note."""
+    marks = [dict(id="dp", name="Private point mark", type="pin", lat=33.4600, lon=-117.7200)]
+    pg = await open_app(b, APR, only=["coronados"], marks=marks)
+    await pg.evaluate("(() => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => /Dana Point/.test(o.textContent)).value; })()")
+    r = await run(pg, choose("Yellowtail", "15"))
+    check("a mark in the Dana Point conservation area is a stop, never silently dropped", any(s["mine"] for s in r["P"]["spots"]), r["plan"][-600:])
+    check("its share is unnamed and carries the area's note", "Private point mark" not in r["share"] and "name hidden) (inside a state conservation area where hook-and-line" in r["share"], r["share"][:900])
+    await pg.context.close()
+
+
+async def evening(b, now, tag, start=-2):
+    """Leaving tonight, after sunset, with a gale in force: the plan must not say warnings were checked and leave it out."""
+    pg = await open_app(b, now, gale(now, ["PZZ740"], start, 30))
+    await pg.evaluate("document.querySelector('#planDays button').click()")
+    rows = [await run(pg, choose("best", "15"))]
+    rows.append(await run(pg, "document.querySelector('#planBay').click()"))
+    for i, r in enumerate(rows):
+        check(f"tonight, {tag}, bay-only {'on' if i else 'off'}: the gale leads the plan, card, tile and share", all("Gale Warning" in r[k] for k in ("plan", "card", "tile", "share"))
+              and "rough" in r["top"][0] and "Best bet" not in r["card"] + r["tile"], (r["top"], r["card"], r["tile"]))
+    await pg.context.close()
+
+
+async def gales(b, zones, fish, nm, port, start=-2, end=48, matters=True):
+    pg = await open_app(b, APR, gale(APR, zones, start, end))
+    await pg.select_option("#planPort", label=port)
+    rows = [await run(pg, choose(fish, nm))]
+    for _ in range(2):
+        rows.append(await run(pg, "document.querySelector('#planBay').click()"))
+    tag = f"{port}, {fish}, {zones[0]}, hours {start} to {end}"
+    check(f"gale ({tag}): same rank, color and headline with bay-only off, on, off",
+          rows[0]["top"] == rows[1]["top"] == rows[2]["top"] and (not matters or "rough" in rows[0]["top"][0]), [r["top"] for r in rows])
+    if zones == ["PZZ655"] and port == "Mission Bay":   # no stop is in that water
+        check(f"gale ({tag}): it doesn't lead the plan", "rough" not in rows[0]["top"][0] and "Gale" not in rows[0]["card"], (rows[0]["top"], rows[0]["card"]))
+    if not matters:   # over well before, or starting well after: the same either way is all that's asked
+        check(f"gale ({tag}): the card's first words don't change", rows[0]["flag"] == rows[1]["flag"] == rows[2]["flag"]
+              and [("Best bet" in r["card"], "Best bet" in r["tile"]) for r in rows] == [("Best bet" in rows[0]["card"], "Best bet" in rows[0]["tile"])] * 3, [(r["card"], r["tile"]) for r in rows])
+        await pg.context.close()
+        return
+    check(f"gale ({tag}): the card keeps the same flagged line", rows[0]["flag"] and rows[0]["flag"] == rows[1]["flag"] == rows[2]["flag"],
+          [r["flag"] for r in rows])
+    for i, r in enumerate(rows):
+        check(f"gale ({tag}) {i}: no Best bet on the plan, card or tile", not any("best bet" in r[k].lower() for k in ("plan", "card", "tile", "share")),
+              (r["card"], r["tile"]))
+        check(f"gale ({tag}) {i}: card and tile name the gale, and the card names no spot", "Gale Warning" in r["card"] and "Gale Warning" in r["tile"]
+              and "No departure is recommended" in r["card"] and not any(s["n"] in r["card"] for s in r["P"]["spots"]), (r["card"], r["tile"]))
+    if fish == "best" and zones == ["PZZ740"]:
+        await shot(pg, "gale-card", "#hpgYour")
+        await home(pg)
+        await shot(pg, "gale-home-tile")
+    await pg.context.close()
+
+
+async def the_43(b):
+    marks = [dict(id="fixture", name="Fixture bank", type="pin", lat=32.64, lon=-117.91)]
+    pg = await open_app(b, APR, only=["f43"], marks=marks)
+    await pg.evaluate("sfcT.plan.fix({t:67, chl:0.5, cur:{u:0.12,v:0.12}, wx:{}})")
+    for fish in GROUNDFISH:
+        r = await run(pg, choose(fish))
+        P = r["P"]
+        named = [x["n"] for x in P["spots"] + P["all"] + P["backups"] if x["n"]]
+        check(f"{fish} is never offered The 43 or a mark inside it, even as the only place left",
+              not named and "The 43" not in r["share"] and "Fixture bank" not in r["share"], (named, r["share"][:300]))
+        check(f"{fish}: the plan says why The 43 was left out", "The 43" in r["plan"] and "Closed" in r["plan"]
+              and "Fixture bank" in r["plan"], r["plan"][-900:])
+    p = await pin(pg, "f43")
+    check("rockfish picked: The 43's pin is gray and says Closed and why", p["off"] == "closed" and "Closed" in p["text"]
+          and "groundfish all year" in p["text"] and "Closed" in p["row"], p)
+    check("rockfish picked: The 43 has no Go to or Route here", not (p["nav"] or p["route"] or p["go"]), p)
+    await shot(pg, "pin-43-rockfish")
+    await to_plan(pg)
+    await pg.evaluate("sfcT.plan.fix({t:71, chl:0.5, cur:{u:0.12,v:0.12}, wx:{}})")
+    r = await run(pg, choose("Yellowfin tuna", water="offshore"))
+    check("tuna still gets The 43, with the groundfish-aboard warning on plan, card, tile and share",
+          any("The 43" in s["n"] for s in r["P"]["spots"]) and all("groundfish aboard" in r[k] for k in ("plan", "card", "tile", "share")),
+          {k: r[k][:300] for k in ("card", "tile", "share")})
+    check("tuna share: the groundfish warning comes before the spot", 0 <= r["share"].find("groundfish aboard") < r["share"].find("The 43"), r["share"][:500])
+    await shot(pg, "tuna-43", "#planOut .planspots")
+    p = await pin(pg, "f43")
+    check("tuna picked: The 43's pin is normal and carries the warning", not p["off"] and p["nav"] and "groundfish aboard" in p["text"], p)
+    await shot(pg, "pin-43-tuna")
+    await pg.context.close()
+
+
+async def farnsworth(b):
+    for no_mpa in (False, True):
+        tag = " (reserve map missing)" if no_mpa else ""
+        pg = await open_app(b, APR, only=["farns"], no_mpa=no_mpa)
+        await pg.evaluate("sfcT.plan.fix({t:67, chl:0.5, cur:{u:0.12,v:0.12}, wx:{}})")
+        await pg.evaluate("(() => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => /Dana Point/.test(o.textContent)).value; })()")
+        for fish in ["Yellowtail", "Halibut", "Rockfish"]:
+            r = await run(pg, choose(fish))
+            check(f"{fish}: Farnsworth is never ranked, a backup or shared{tag}", not any("Farnsworth" in (x["n"] or "")
+                  for x in r["P"]["spots"] + r["P"]["all"] + r["P"]["backups"]) and "Farnsworth" not in r["share"], r["share"][:400])
+            say = ("Unconfirmed", "how you fish") if fish == "Yellowtail" else ("Closed", f"{fish} can’t be taken here")
+            check(f"{fish}: the plan says Farnsworth is {say[0].lower()} and why{tag}", "Farnsworth" in r["plan"] and all(s in r["plan"] for s in say)
+                  and "spear only" in r["plan"], r["plan"][-700:])
+        await run(pg, choose("Yellowtail"))
+        p = await pin(pg, "farns")
+        check(f"Farnsworth's pin is gray, says Unconfirmed and why, with no Go to or Route here{tag}", p["off"] == "unconfirmed"
+              and "Unconfirmed" in p["text"] and "how you fish" in p["text"] and not (p["nav"] or p["route"] or p["go"]), p)
+        if no_mpa:
+            check("a share made without the reserve map says so", "reserve" in r["share"], r["share"][:500])
+        else:
+            await shot(pg, "pin-farnsworth")
+            n = await pg.evaluate("sfcT.plan.routeTap('farns')")
+            check("tapping a gray pin while drawing a route adds no stop", n == 0, n)
+        await pg.context.close()
+
+
+async def changes(b):
+    """What was already on screen when the fish changed or the reserve map arrived."""
+    marks = [dict(id="fixture", name="Fixture bank", type="pin", lat=32.64, lon=-117.91),
+             dict(id="res", name="Secret reserve mark", type="pin", lat=33.334, lon=-118.51),
+             dict(id="haz", name="Wash rock", type="hazard", lat=33.336, lon=-118.52)]
+    pg = await open_app(b, DEC, marks=marks)
+    p = await pin(pg, "f43")
+    check("before a groundfish is picked The 43 has directions", p["nav"], p)
+    await pg.evaluate("""(() => { const f = document.querySelector('#planFish'); f.value = 'Rockfish'; f.dispatchEvent(new Event('change', { bubbles: true })); })()""")
+    await pg.wait_for_timeout(300)
+    r = await pg.evaluate("({ text: document.querySelector('#readout').textContent, nav: !!document.querySelector('#readout #goIt') })")
+    check("an open spot card follows the fish: The 43 turns Closed and loses Go to", "Closed for rockfish" in r["text"] and not r["nav"], r["text"][:300])
+    await to_plan(pg)
+    r = await run(pg, choose("Rockfish"))
+    await pg.evaluate("[...document.querySelectorAll('[data-plan-skip]')].find(x => x.textContent === 'Fixture bank').click()")
+    text = await pg.text_content("#readout")
+    check("a saved mark inside an exclusion area says Closed and why", "Closed for rockfish" in text and "groundfish all year" in text, text[:300])
+    check("saved marks that are closed or unconfirmed are gray with the word on the label", await pg.evaluate("document.querySelectorAll('.mk-off').length") == 2
+          and "Secret reserve mark · Closed" in await pg.evaluate("[...document.querySelectorAll('.leaflet-tooltip')].map(x => x.textContent).join('|')"))
+    await pg.context.close()
+
+    pg = await open_app(b, APR, marks=marks[1:], no_mpa=True)
+    await pg.evaluate("(() => { const p = document.querySelector('#planPort'); p.value = [...p.options].find(o => /Dana Point/.test(o.textContent)).value; })()")
+    r = await run(pg, choose("Yellowtail"))
+    check("without the reserve map the share says places are unchecked", "reserve map didn" in r["share"], r["share"][:400])
+    await pg.unroute("**/data/mpa.json*")
+    n = await pg.evaluate("sfcT.plan.stamp()")
+    await pg.evaluate("document.querySelector('#lMpa').dispatchEvent(new Event('change'))" if await pg.evaluate("document.querySelector('#lMpa').checked")
+                      else "document.querySelector('#lMpa').click()")
+    await pg.wait_for_function("n=>sfcT.plan.stamp()>n", arg=n, timeout=20000)
+    await pg.wait_for_timeout(300)
+    r = await pg.evaluate("({ plan: document.querySelector('#planOut').textContent, P: sfcT.plan.last() })")
+    check("when the reserve map arrives the plan is made again, checked", "reserve map didn" not in r["plan"]
+          and not any(s["mine"] for s in r["P"]["spots"]) and "Secret reserve mark" in r["plan"], r["plan"][:400])
+    await pg.context.close()
+
+
+async def names(b):
+    """A named place carries its note, and in rough water the restriction still comes before the name."""
+    pg = await open_app(b, APR, only=["f43"])
+    await pg.evaluate("sfcT.plan.fix({t:71, chl:0.5, cur:{u:0.12,v:0.12}, wx:{'*':{lo:24,hi:28,seas:8,per:7,rough:true}}})")
+    r = await run(pg, choose("Yellowfin tuna", water="offshore"))
+    check("rough at The 43: the share gives the groundfish warning before the name", any("The 43" in s["n"] for s in r["P"]["spots"])
+          and 0 <= r["share"].find("groundfish aboard") < r["share"].find("The 43"), r["share"][:500])
+    check("rough at The 43: the card names no spot", "The 43" not in r["card"] and "groundfish aboard" in r["card"], r["card"])
+    await pg.context.close()
+    pg = await open_app(b, APR, only=["coronados"], marks=[dict(id="mx", name="Private Mexican mark", type="pin", lat=32.40, lon=-117.24)])
+    await pg.select_option("#planPort", label="Point Loma")
+    r = await run(pg, choose("Yellowtail"))
+    at = next((i for i, s in enumerate(r["P"]["spots"]) if s["mine"]), None)
+    check("a saved mark in Mexico is shared unnamed, with the Mexican-waters note", at is not None and f"Spot {at + 1} (name hidden) (🇲🇽 Mexican waters" in r["share"]
+          and "Private Mexican mark" not in r["share"], ([s["n"] for s in r["P"]["spots"]], r["share"][-900:]))
+    await pg.context.close()
+    pg = await open_app(b, APR)
+    await pg.select_option("#planPort", label="Dana Point Harbor")
+    r = await run(pg, choose("Yellowtail", "15"))
+    check("Salt Creek stays, and says plainly what's allowed there", any(s["n"] == "Salt Creek" for s in r["P"]["spots"])
+          and all("Dana Point SMCA: a state conservation area where hook-and-line fishing" in r[k] for k in ("share",)) and "conservation area where hook-and-line" in r["plan"]
+          and "tidepool" not in (r["plan"] + r["share"]).lower(), r["share"][:1200])
+    await pg.context.close()
+    pg = await open_app(b, APR, only=["coronados"])
+    r = await run(pg, choose("Yellowtail"))
+    check("a Mexican first spot carries its note on the card and in the share", "Mexican waters" in r["card"] and "Mexican waters" in r["share"], (r["card"], r["share"][:900]))
+    await pg.context.close()
+
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        jobs = [seasons(b), gales(b, ["PZZ740"], "best", "15", "Mission Bay"), gales(b, ["PZZ745"], "best", "15", "Mission Bay"),
+                gales(b, ["PZZ745"], "Yellowtail", "50", "Mission Bay"),
+                gales(b, ["PZZ740"], "best", "15", "Mission Bay", -2, 18.5),   # ends 4:30 AM, just before an ocean start
+                gales(b, ["PZZ745"], "best", "15", "Mission Bay", 40, 60, matters=False),   # starts the night after the trip
+                gales(b, ["PZZ740"], "Yellowtail", "15", "Dana Point Harbor"),   # a gale only the ocean stops reach
+                gales(b, ["PZZ740"], "Halibut", "50", "Dana Point Harbor"), gales(b, ["PZZ745"], "Yellowtail", "50", "Dana Point Harbor"),
+                evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM in December"),
+                evening(b, dt.datetime(2027, 4, 16, 4, 30, tzinfo=UTC), "9:30 PM in April"),
+                evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM, gale from 10:30 PM", 3), evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM, gale from 1:30 AM", 6),
+                gales(b, ["PZZ655"], "Yellowtail", "50", "Mission Bay", matters=False),   # a gale in water no stop is in doesn't lead
+                *(gales(b, [z], "best", nm, "Dana Point Harbor", matters=False) for z in ("PZZ655", "PZZ745", "PZZ740") for nm in ("25", "50")),
+                overnight(b), allowed_marks(b),
+                limited_areas(b), changes(b), names(b), the_43(b), farnsworth(b)]
+        limit = asyncio.Semaphore(2)
+
+        async def one(job):
+            async with limit:
+                try:
+                    await job
+                except Exception as e:   # one broken trip doesn't hide the rest
+                    check(f"{job.__name__} ran to the end", False, e)
+        await asyncio.gather(*(one(j) for j in jobs))
+        await b.close()
+    if errors:
+        raise SystemExit("FAILED: " + ", ".join(errors))
+    print("ALL PASS")
+
+
+asyncio.run(main())

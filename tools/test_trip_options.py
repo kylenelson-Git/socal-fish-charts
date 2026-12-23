@@ -1,0 +1,171 @@
+"""Trip Plan regressions on the local fixture. All outside network requests are blocked."""
+import asyncio
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import sys
+
+from playwright.async_api import async_playwright
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
+NOW = dt.datetime(2027, 4, 15, 17, tzinfo=dt.timezone.utc)
+GALE = {"features": [{"properties": {
+    "event": "Gale Warning", "onset": (NOW - dt.timedelta(hours=2)).isoformat(),
+    "ends": (NOW + dt.timedelta(hours=48)).isoformat(), "headline": "Fixture",
+    "description": "* WHAT...West winds 25 to 35 kt.", "geocode": {"UGC": ["PZZ740"]}}}]}
+SHOTS = os.getenv("TRIP_SHOTS")
+errors = []
+
+
+def check(name, passed):
+    print("PASS" if passed else "FAIL", name, flush=True)
+    if not passed:
+        errors.append(name)
+
+
+async def shot(pg, selector, name):
+    if SHOTS:
+        await pg.locator(selector).first.evaluate("el=>el.scrollIntoView({block:'center'})")
+        await pg.wait_for_timeout(400)
+        await pg.screenshot(path=str(Path(SHOTS) / (name + ".png")))
+
+
+async def open_trip(b, isolated=False):
+    ctx = await b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True,
+                              has_touch=True, timezone_id="America/Los_Angeles")
+    pg = await ctx.new_page()
+    pg.set_default_timeout(10000)
+    pg.on("pageerror", lambda e: errors.append(str(e)[:150]))
+    await pg.clock.set_fixed_time(NOW)
+    await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+    await pg.route("**/sw.js", lambda r: r.abort())
+    await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(
+        json=GALE, headers={"Access-Control-Allow-Origin": "*"}))
+    marks = []
+    if isolated:
+        async def only_43(route):
+            response = await route.fetch()
+            data = await response.json()
+            data["spots"] = [s for s in data["spots"] if s["id"] == "f43"]
+            assert len(data["spots"]) == 1
+            await route.fulfill(response=response, json=data)
+        await pg.route("**/data/spots.json*", only_43)
+        marks = [dict(id="fixture", name="Fixture bank", type="pin", lat=32.64, lon=-117.91)]
+    await pg.add_init_script("""
+        localStorage.setItem('sfc.test','1');
+        localStorage.setItem('sfc.state', JSON.stringify({port:2}));
+        localStorage.setItem('sfc.ver', JSON.stringify('0.28.0'));
+        localStorage.setItem('sfc.marks', JSON.stringify(%s));
+    """ % json.dumps(marks))
+    await pg.goto(BASE + "index.html", wait_until="domcontentloaded")
+    await pg.wait_for_selector("body[data-ready='1']", timeout=55000)
+    await pg.tap("#tiles [data-go=plan]")
+    await pg.tap("#hpage [data-pt=trip]")
+    await pg.evaluate("sfcT.plan.fix({t:67, chl:0.5, cur:{u:0.12,v:0.12}, wx:{}})")
+    return pg
+
+
+async def run(pg, action):
+    n = await pg.evaluate("sfcT.plan.stamp()")
+    await action
+    await pg.wait_for_function("n=>sfcT.plan.stamp()>n", arg=n, timeout=18000)
+    await pg.wait_for_timeout(170)
+    return await pg.evaluate("sfcT.plan.last()")
+
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        pg = await open_trip(b)
+        await pg.select_option("#planFish", "Halibut")
+        plan = await run(pg, pg.tap('#planTrip [data-trip=full]'))
+        check("full-day has distinct halibut drifts", plan["pick"] == "Halibut" and
+              len({s["n"] for s in plan["spots"]}) == len(plan["spots"]) >= 2)
+        check("chart exceptions distinguish offshore from island banks", await pg.evaluate("""
+          () => ['m14','f43','mackerel','cortes'].every(id=>sfcT.plan.chartWater(id)==='offshore')
+            && ['farns','coronados'].every(id=>sfcT.plan.chartWater(id)==='inshore')
+            && sfcT.plan.waterAt(33.2795,-117.5747)==='inshore'"""))
+        reasons = await pg.locator("#planOut .drift-why").all_text_contents()
+        check("each drift has a reason", len(reasons) == len(plan["spots"]) and all(reasons))
+        await shot(pg, "#planPort", "departure")
+        await pg.locator("#planOut .planning-details > summary").tap()
+        await shot(pg, "#planOut .planspots", "drifts")
+        await pg.fill("#planRequest", "closer but stay offshore and back by 2 pm")
+        check("ambiguous feedback changes nothing", await pg.is_disabled("#applyRequest") and
+              await pg.evaluate("sfcT.plan.last()") == plan)
+        await pg.fill("#planRequest", "back by 2 am")
+        check("feedback never turns early return into an overnight plan", await pg.is_disabled("#applyRequest")
+              and not await pg.input_value("#backTime"))
+        for message in ["more drifts", "closer", "within 10 nm", "back by 2 pm"]:
+            prev = int(await pg.input_value("#planRange"))
+            await pg.fill("#planRequest", message)
+            if message == "back by 2 pm":
+                await shot(pg, "#planRevise", "feedback")
+            updated = await run(pg, pg.tap("#applyRequest"))
+            nm = int(await pg.input_value("#planRange"))
+            ok = {"closer": nm < prev, "within 10 nm": nm == 10,
+                  "back by 2 pm": await pg.input_value("#backTime") == "14:00",
+                  "more drifts": len(plan["spots"]) <= len(updated["spots"]) <= 5}
+            check(message, ok[message] and all(s["nm"] <= nm for s in updated["spots"]))
+        check("raw feedback stays out of saved state", "back by 2 pm" not in
+              await pg.evaluate("JSON.stringify(localStorage)"))
+        home = await pg.input_value("#port")
+        plan = await run(pg, pg.select_option("#planPort", label="Dana Point Harbor"))
+        check("trip port changes independently", plan["departure"] == "Dana Point Harbor" and
+              await pg.input_value("#port") == home and "Dana Point Harbor" in await pg.inner_text("#hpgYour"))
+        await run(pg, pg.select_option("#planPort", label="Mission Bay"))
+        plan = await run(pg, pg.select_option("#planRange", "5"))
+        for i in range(3):
+            if i:
+                plan = await run(pg, pg.tap("#planBay"))
+            check("harbor gale stays relevant " + str(i), plan["bay"] == (i == 1) and plan["adv"]
+                  and plan["adv"]["covers"] and "Gale Warning" in await pg.inner_text("#planOut")
+                  and (i != 1 or await pg.is_disabled("#planOffshore")))
+        await pg.tap("#planOffshore")
+        check("conflict keeps warning and clears old stops", await pg.is_visible("#fishBubble")
+              and await pg.is_disabled("#planGo") and not await pg.evaluate("sfcT.plan.last()")
+              and "Gale Warning" in await pg.inner_text("#planOut") and "Gale Warning" in await pg.inner_text("#bubbleCaution")
+              and not await pg.locator(".planspots").count())
+        await shot(pg, "#fishBubble", "choice")
+        plan = await run(pg, pg.tap("#fishInshore"))
+        check("Fish inshore keeps halibut", not plan["offshore"] and plan["pick"] == "Halibut")
+        await run(pg, pg.select_option("#planRange", "50"))
+        await pg.tap("#planOffshore")
+        await pg.tap("#pickOffshore")
+        check("target requires explicit choice", await pg.is_visible("#offFish") and
+              await pg.input_value("#planFish") == "Halibut")
+        plan = await run(pg, pg.select_option("#offFish", "Bluefin tuna"))
+        if await pg.locator("#planOut .planning-details:not([open]) > summary").count():
+            await pg.locator("#planOut .planning-details > summary").tap()
+        check("offshore returns search areas", plan["offshore"] and plan["spots"] and
+              "no confirmed paddy sightings" in await pg.inner_text("#planOut") and await pg.is_disabled("#planBay"))
+        await shot(pg, "#planOut .planspots", "offshore")
+        await pg.set_viewport_size({"width": 320, "height": 568})
+        check("no document overflow", await pg.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+        await pg.context.close()
+        pg = await open_trip(b, True)
+        inside = [[33.73,-119.13],[33.5,-119.2],[33.27,-119.82],[33.07,-119.61],
+                  [32.87,-119.39],[32.62,-119.55],[32.64,-117.91],[32.4,-119.57],
+                  [32.7,-117-50/60],[32.7,-117.90],[32+36.44/60,-117-50.135/60]]
+        check("all eight exclusion areas, vertex and edges", await pg.evaluate(
+            "points=>points.every(p=>sfcT.plan.geaAt(...p)) && !sfcT.plan.geaAt(32.701,-117.9)", inside))
+        await pg.select_option("#planRange", "50")
+        await pg.select_option("#planFish", "Rockfish")
+        for fish in ["Rockfish", "Lingcod", "Sculpin", "Bocaccio", "Vermilion rockfish"]:
+            plan = await run(pg, pg.tap("#planGo") if fish == "Rockfish" else pg.select_option("#planFish", fish))
+            check("no excluded " + fish + " spot, saved mark or backup", plan["pick"] == fish and
+                  await pg.evaluate("""()=>{const p=sfcT.plan.last();return [...p.all,...p.spots,...p.backups]
+                     .every(s=>s.lat==null||!sfcT.plan.geaAt(s.lat,s.lon))}"""))
+        plan = await run(pg, pg.select_option("#planFish", "Yellowtail"))
+        plan = await run(pg, pg.tap("#planOffshore"))
+        check("non-groundfish can show The 43 with a possession warning",
+              any("The 43" in s["n"] for s in plan["spots"]) and
+              "groundfish aboard" in await pg.inner_text("#planOut"))
+        await b.close()
+    if errors:
+        raise SystemExit("Failed: " + ", ".join(errors))
+    print("ALL PASS")
+
+
+asyncio.run(main())
