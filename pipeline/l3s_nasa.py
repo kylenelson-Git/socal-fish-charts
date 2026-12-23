@@ -1,0 +1,165 @@
+"""NASA's copy of NOAA's sharp temperature map, for when NOAA's server can't deliver it (Dec 22, 2026; the spec's "NASA's copy of the
+sharp map: the requirement"). fetch.py calls stand_in() only after its own m_l3s download has failed, and only with SFC_L3S_NASA=1.
+
+The data: GHRSST NOAA/STAR ACSPO L3S-LEO daily v2.81 (doi.org/10.5067/GHLDY-3S281), made by NOAA/STAR and kept by NASA's PO.DAAC. One
+410 MB file a day for the whole world on a 0.02 degree grid, sea_surface_temperature in kelvin and quality_level 0 to 5. NASA's OPeNDAP
+server cuts our box out of each file, so a day is well under 1 MB. NASA open data, free for commercial use; credit: CREDIT.
+Written as the same CSV NOAA's ERDDAP gives (degree_C), so nothing after fetch.py knows the difference.
+
+Each build in an outage asks NASA's catalog once (no login). Only when it lists a day newer than the copy in hand, or that copy is too
+old to use, does it log in and ask for the days. The login comes from EARTHDATA_USERNAME and EARTHDATA_PASSWORD, is never written or
+printed, and the token goes to NASA's hosts only (pace.py's rules and code).
+
+    python3 l3s_nasa.py --probe DIR [NOAA.csv]    read-only: NASA's days beside a NOAA copy of the same days -> DIR/summary.json
+Needs h5py besides numpy; ensure_h5py() installs it on a build that gets this far.
+"""
+import datetime as dt, json, math, os, re, subprocess, sys, tempfile, urllib.parse, urllib.request
+import numpy as np
+from big_cfg import LON0, LAT0, LON1, LAT1
+import pace, polite; polite.install()   # NASA requests: our user agent with the contact, and counted (polite.py)
+
+SWITCH = "SFC_L3S_NASA"
+SHORT_NAME = "L3S_LEO_DY-STAR-v2.81"
+CMR = "https://cmr.earthdata.nasa.gov/search/granules.umm_json"
+CREDIT = "NOAA/STAR ACSPO via NASA PO.DAAC"
+H5PY = "h5py==3.16.0"
+DAYS, MIN_DAYS, BACK_D = 6, 3, 10    # as fetch.py asks NOAA: the newest 6 days, at least 3 of them
+BUDGET_S, MIN_S = 120, 30            # seconds for all of it; not started with less than MIN_S left
+MAX_BYTES = 20_000_000               # a day's box is under 1 MB; more means the box was ignored
+STEP = 0.02
+T_MIN, T_MAX = 5.0, 35.0             # degrees C a top-quality cell here can hold
+MED_MIN, MED_MAX = 9.0, 28.0         # and the day's median of them
+HEADER = "time,latitude,longitude,sea_surface_temperature,quality_level\nUTC,degrees_north,degrees_east,degree_C,\n"
+NAME = re.compile(r"(\d{8})120000-STAR-L3S_GHRSST-SSTsubskin-LEO_Daily-ACSPO_V2\.81-v02\.0-fv01\.0")
+# the box, on the grid's cell centers (89.99 N going south, 179.99 W going east)
+N_, S_, W_, E_ = LAT1 + 0.01, LAT0 - 0.01, LON0 - 0.01, LON1 + 0.01
+I0, I1 = round((89.99 - N_) / STEP), round((89.99 - S_) / STEP)
+J0, J1 = round((W_ + 179.99) / STEP), round((E_ + 179.99) / STEP)
+
+class NasaError(Exception): pass
+on = lambda env=None: (os.environ if env is None else env).get(SWITCH, "0") == "1"
+
+def catalog(now, http, clock):
+    """The newest DAYS maps NASA lists: [{day, name, url, updated}], oldest first."""
+    q = urllib.parse.urlencode({"short_name": SHORT_NAME, "temporal": f"{pace.iso(now - dt.timedelta(days=BACK_D))},", "sort_key": "-start_date", "page_size": 20})
+    body = http(urllib.request.Request(f"{CMR}?{q}", headers={"User-Agent": polite.UA}), clock.left(30)).read(5_000_000)
+    out = {}
+    try:
+        for it in json.loads(body)["items"]:
+            u = it["umm"]; m = NAME.fullmatch(u["GranuleUR"])
+            url = next((r["URL"] for r in u.get("RelatedUrls", []) if r["URL"].startswith("https://opendap.earthdata.nasa.gov/") and r["URL"].endswith(u["GranuleUR"])), None)
+            if not m or not url: continue
+            d = m.group(1); day = f"{d[:4]}-{d[4:6]}-{d[6:]}T12:00:00Z"
+            if day > pace.iso(now): continue
+            out[day] = {"day": day, "name": u["GranuleUR"], "url": url, "updated": max(p["Date"] for p in u["ProviderDates"])}
+    except (ValueError, KeyError, TypeError) as e:
+        raise NasaError(f"NASA's catalog answered with something unreadable ({type(e).__name__})") from None
+    return [out[d] for d in sorted(out)][-DAYS:]
+
+def box_url(url):
+    b = f"[{I0}:1:{I1}][{J0}:1:{J1}]"
+    ce = f"/time;/lat[{I0}:1:{I1}];/lon[{J0}:1:{J1}];/sea_surface_temperature[0:1:0]{b};/quality_level[0:1:0]{b}"
+    return f"{url}.dap.nc4?dap4.ce=" + urllib.parse.quote(ce, safe="")
+
+def _one(ds, k, default=None):
+    v = ds.attrs.get(k, default)
+    if isinstance(v, np.ndarray): v = v.reshape(-1)[0]
+    return v.decode() if isinstance(v, bytes) else v
+
+def read_day(path, day):
+    """A day's box -> CSV lines, as NOAA's ERDDAP writes them. Anything not as the contract says is an error, never a guess."""
+    import h5py
+    try:
+        with h5py.File(path, "r") as f:
+            la, lo, t = (np.asarray(f[k][...], float).reshape(-1) for k in ("lat", "lon", "time"))
+            s, q = f["sea_surface_temperature"], f["quality_level"]
+            unit, scale, off, fill = str(_one(s, "units", "")).lower(), _one(s, "scale_factor"), _one(s, "add_offset"), _one(s, "_FillValue")
+            tunit, raw, ql = str(_one(f["time"], "units", "")), np.asarray(s[...]), np.asarray(q[...]).astype(int)
+    except Exception as e:  # noqa: BLE001 - h5py raises OSError, KeyError, ValueError on a damaged or different file
+        raise NasaError(f"unreadable file ({type(e).__name__})") from None
+    if unit != "kelvin" or None in (scale, off, fill): raise NasaError(f"temperature isn't packed kelvin (units {unit!r})")
+    if not np.issubdtype(raw.dtype, np.integer): raise NasaError("temperature isn't packed kelvin (already unpacked)")
+    ny, nx = I1 - I0 + 1, J1 - J0 + 1
+    if len(la) != ny or len(lo) != nx or raw.size != ny * nx or ql.size != ny * nx: raise NasaError(f"wrong size {len(la)} x {len(lo)}")
+    if np.abs(la - (N_ - STEP * np.arange(ny))).max() > 0.002 or np.abs(lo - (W_ + STEP * np.arange(nx))).max() > 0.002:
+        raise NasaError(f"the grid isn't where it should be ({la[0]:.2f} to {la[-1]:.2f}, {lo[0]:.2f} to {lo[-1]:.2f})")
+    if not tunit.startswith("seconds since 1981-01-01") or len(t) != 1: raise NasaError(f"unexpected time ({tunit!r})")
+    if pace.iso(dt.datetime(1981, 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(seconds=t[0]))[:10] != day[:10]: raise NasaError("the file is for another day")
+    raw, ql = raw.reshape(ny, nx), ql.reshape(ny, nx)
+    c = np.where(raw == fill, np.nan, raw * float(scale) + float(off) - 273.15); top = c[(ql == 5) & np.isfinite(c)]
+    if ql.max() > 5: raise NasaError(f"unknown quality level {ql.max()}")
+    if top.size and not (T_MIN <= top.min() and top.max() <= T_MAX and MED_MIN <= np.median(top) <= MED_MAX):
+        raise NasaError(f"temperatures out of range ({top.min():.1f} to {top.max():.1f} C)")
+    lat, lon = [f"{N_ - STEP * i:.2f}" for i in range(ny)], [f"{W_ + STEP * j:.2f}" for j in range(nx)]
+    return [f"{day},{lat[i]},{lon[j]},{'NaN' if math.isnan(c[i, j]) else format(c[i, j], '.2f')},{ql[i, j] if ql[i, j] >= 0 else 'NaN'}\n" for i in range(ny) for j in range(nx)]
+
+def ensure_h5py(clock):
+    try: import h5py  # noqa: F401
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--no-deps", H5PY], check=True, timeout=clock.left(60), capture_output=True)
+
+def days_csv(days, dest, token, http, clock):
+    """Downloads the days into `dest` (a CSV). -> the days that arrived. One bad day is left out; a refused login ends it."""
+    got, lines = [], []
+    with tempfile.TemporaryDirectory() as tmp:
+        for d in reversed(days):   # newest first: a slow server costs the oldest day
+            p = os.path.join(tmp, "d.nc4")
+            try:
+                pace.download(box_url(d["url"]), p, token, http, clock)
+                if os.path.getsize(p) > MAX_BYTES: raise NasaError("the whole file came, not our box")
+                lines.append(read_day(p, d["day"])); got.append(d)
+            except Exception as e:  # noqa: BLE001
+                print(f"     m_l3s (NASA) {d['day'][:10]}: {str(e)[:160]}")
+                if "login refused" in str(e) or "timed out" in str(e): break
+    with open(dest, "w") as f: f.write(HEADER + "".join("".join(x) for x in reversed(lines)))
+    return got[::-1]
+
+def stand_in(dest, ours_last, ours_usable, seen, now=None, env=None, http=None, budget=BUDGET_S):
+    """-> ("new", state) when `dest` holds NASA's days, ("same", None) when the copy in hand is NASA's and NASA lists nothing else,
+    ("no", None) when the copy in hand is at least as new. Raises on failure. `seen`: {day: updated} of the NASA days in hand, or None.
+    state: the same for what was downloaded."""
+    env = os.environ if env is None else env; now = now or dt.datetime.now(dt.timezone.utc)
+    user, pw = env.get("EARTHDATA_USERNAME", ""), env.get("EARTHDATA_PASSWORD", "")
+    try:
+        if budget < MIN_S: raise NasaError("no time left this build")
+        if not (user and pw): raise NasaError("no Earthdata login set")
+        http, clock = http or pace.default_http(), pace.Clock(min(budget, BUDGET_S))
+        days = catalog(now, http, clock)
+        if len(days) < MIN_DAYS: raise NasaError(f"NASA lists only {len(days)} days")
+        if ours_usable:
+            if seen and seen == {d["day"]: d["updated"] for d in days}: return "same", None
+            if not seen and ours_last and days[-1]["day"] <= ours_last: return "no", None
+        ensure_h5py(clock)
+        got = days_csv(days, dest, pace.get_token(user, pw, http, clock), http, clock)
+        if len(got) < MIN_DAYS: raise NasaError(f"only {len(got)} days arrived")
+        if ours_usable and ours_last and got[-1]["day"] < ours_last: return "no", None
+        return "new", {d["day"]: d["updated"] for d in got}
+    except Exception as e:  # noqa: BLE001
+        raise NasaError(pace.scrub(str(e), (user, pw))[:300]) from None
+
+def compare(nasa_csv, noaa_csv):
+    """The proof the requirement asks for: the two copies of the same days, cell by cell."""
+    import pandas as pd
+    a, b = (pd.read_csv(p, skiprows=[1]) for p in (nasa_csv, noaa_csv))
+    for x in (a, b): x["i"] = np.rint(x.latitude * 100).astype(int); x["j"] = np.rint(x.longitude * 100).astype(int)
+    out = {"days": {}, "nasa_days": sorted(a.time.unique()), "noaa_days": sorted(b.time.unique())}
+    for t in sorted(set(a.time) & set(b.time)):
+        m = a[a.time == t].merge(b[b.time == t], on=["i", "j"]); qa, qb = m.quality_level_x == 5, m.quality_level_y == 5; both = m[qa & qb]
+        diff = (both.sea_surface_temperature_x - both.sea_surface_temperature_y).abs()
+        out["days"][t[:10]] = {"cells": int((a.time == t).sum()), "same_place": len(m), "top_nasa": int(qa.sum()), "top_noaa": int(qb.sum()), "top_both": len(both),
+                               "within_0.05C": round(float((diff <= 0.05).mean()), 4) if len(both) else None, "worst_C": round(float(diff.max()), 3) if len(both) else None}
+    ok = [d for d in out["days"].values() if d["top_both"] >= 500]
+    out["pass"] = bool(ok) and all(d["within_0.05C"] >= 0.99 and d["same_place"] == d["cells"] and d["top_both"] >= 0.99 * max(d["top_nasa"], d["top_noaa"]) for d in ok)
+    return out
+
+def probe(outdir, noaa=None):
+    os.makedirs(outdir, exist_ok=True); csv = os.path.join(outdir, "m_l3s_nasa.csv"); s = {"checked": pace.iso(dt.datetime.now(dt.timezone.utc))}
+    try:
+        s["state"] = stand_in(csv, None, False, None)[1]
+        if noaa and os.path.exists(noaa): s.update(compare(csv, noaa))
+        else: s["pass"] = False; s["note"] = "no NOAA copy to compare with"
+    except NasaError as e: s["error"] = str(e); s["pass"] = False
+    json.dump(s, open(os.path.join(outdir, "summary.json"), "w"), indent=1); print(json.dumps(s, indent=1)); return s
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--probe"]:
+    sys.exit(0 if probe(sys.argv[2], *sys.argv[3:4]).get("pass") else 1)

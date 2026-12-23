@@ -537,7 +537,14 @@ const Water = L.GridLayer.extend({
     return t;
   },
 });
-const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, attribution: 'Water: NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · Copernicus Sentinel-3' });
+const waterCredit = d => `Water: ${d && d.sharpVia ? esc(d.sharpVia) + ', ' : ''}NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · Copernicus Sentinel-3`;
+const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, attribution: waterCredit() });
+// the sharp map came from NASA's archive while NOAA's server was down (pipeline/l3s_nasa.py): the map's credit says so
+function creditWater() {
+  const a = waterCredit(D), c = map.attributionControl; if (a === water.options.attribution) return;
+  if (map.hasLayer(water)) { c.removeAttribution(water.options.attribution); c.addAttribution(a); }
+  water.options.attribution = a;
+}
 
 // ---------- depth highlight, shallow water and fine contours (from NOAA's depth survey, per tile) ----------
 const DL = window.SFCDepth;
@@ -8570,7 +8577,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
 async function load() {
   try {
     const [a, b] = await Promise.all([fetch('data/app.json', { cache: 'no-cache' }).then(r => r.json()), fetch('data/spots.json').then(r => r.json())]);
-    D = a; SP = b; G = D.grid;
+    D = a; SP = b; G = D.grid; creditWater();
     temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     if (S.port >= SP.ports.length) S.port = 0;
@@ -8599,7 +8606,7 @@ async function refreshData() {
     const a = await r.json();
     if (a && D && a.built !== D.built) {
       if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null;   // a new build: back to today, history reloads on demand
-      D = a; G = D.grid; temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
+      D = a; G = D.grid; creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
       buildLines(); buildMarkers(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend(); fresh = true;
     }

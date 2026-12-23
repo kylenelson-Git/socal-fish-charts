@@ -1,0 +1,128 @@
+"""NASA's copy of NOAA's sharp map when NOAA's server fails (pipeline/l3s_nasa.py; the spec's "NASA's copy of the sharp map: the
+requirement", Dec 22, 2026). No network: made-up files as NASA's catalog describes them (packed kelvin, 90 N going south) and a fake NASA.
+What this can't prove is that NASA's real files look like this: `l3s_nasa.py --probe` does that on GitHub before the switch goes on.
+    python3 tools/test_l3s_nasa.py"""
+import contextlib, datetime as dt, io, json, os, pathlib, re, shutil, sys, tempfile, urllib.error, urllib.parse
+import h5py, numpy as np
+ROOT = pathlib.Path(__file__).resolve().parent.parent; PIPE = ROOT / "pipeline"; sys.path.insert(0, str(PIPE))
+work = pathlib.Path(tempfile.mkdtemp()); os.environ.update(SFC_REQ_LOG=str(work / "req.log"), SFC_DEAD_FILE=str(work / "dead"), SFC_GOES="0"); os.chdir(work)
+import fetch, heads, l3s_nasa as N, ndbc, pace, polite
+fails = []
+def check(name, ok, got=""):
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": {str(got)[:500]}"));  fails.extend([] if ok else [name])
+NOW = fetch.NOW.replace(hour=20) if fetch.NOW.hour >= 20 else fetch.NOW; D0 = NOW.date()
+day = lambda n: f"{(D0 - dt.timedelta(days=n)).isoformat()}T12:00:00Z"
+NY, NX = N.I1 - N.I0 + 1, N.J1 - N.J0 + 1
+USER, PW = "kuser", "s3cret-pw"
+
+def temps(d): return 15.0 + int(d[8:10]) / 10 + np.linspace(0, 2, NX)[None, :] + np.linspace(1, 0, NY)[:, None]   # C, north row first
+def nc(path, d, unit="kelvin", flip=False, wrong_day=False, hot=False, size=0):
+    with h5py.File(path, "w") as f:
+        la = 89.99 - .02 * np.arange(N.I0, N.I1 + 1); lo = -179.99 + .02 * np.arange(N.J0, N.J1 + 1)
+        f["lat"] = (-la if flip else la).astype("f4"); f["lon"] = lo.astype("f4")
+        t = dt.datetime.fromisoformat(d.replace("Z", "+00:00")) - dt.timedelta(days=1 if wrong_day else 0)
+        f["time"] = np.array([(t - dt.datetime(1981, 1, 1, tzinfo=dt.timezone.utc)).total_seconds()], "i4"); f["time"].attrs["units"] = "seconds since 1981-01-01 00:00:00"
+        c = temps(d) + (40 if hot else 0); raw = np.rint(c / .01).astype("i2"); raw[0, 0] = -32768
+        q = np.full((NY, NX), 5, "i1"); q[:, :10] = 2; q[0, 0] = -128
+        s = f.create_dataset("sea_surface_temperature", data=raw[None], compression="gzip")
+        s.attrs.update(units=unit, scale_factor=np.array([.01], "f4"), add_offset=np.array([273.15], "f4"), _FillValue=np.array([-32768], "i2"))
+        f.create_dataset("quality_level", data=q[None])
+
+class Nasa:
+    """NASA's catalog, login and OPeNDAP: `days` listed (days ago), `kw(day)` how a day's file is wrong, `bad` an HTTP error per host."""
+    def __init__(s, days=range(1, 8), kw=lambda d: {}, bad=None, upd="a"): s.days, s.kw, s.bad, s.upd, s.log = days, kw, bad or {}, upd, []
+    def __call__(s, req, timeout):
+        u = req.full_url; h = urllib.parse.urlsplit(u).hostname; s.log.append((h, u, dict(req.header_items())))
+        if h in s.bad:
+            if s.bad[h] == "slow": raise TimeoutError("The read operation timed out")
+            raise urllib.error.HTTPError(u, s.bad[h], f"no {PW}", {}, None)
+        if h == "cmr.earthdata.nasa.gov":
+            items = []
+            for n in s.days:
+                name = f"{day(n)[:10].replace('-', '')}120000-STAR-L3S_GHRSST-SSTsubskin-LEO_Daily-ACSPO_V2.81-v02.0-fv01.0"
+                items.append({"umm": {"GranuleUR": name, "ProviderDates": [{"Type": "Update", "Date": day(n) + s.upd}],
+                                      "RelatedUrls": [{"URL": "https://archive.podaac.earthdata.nasa.gov/x/" + name + ".nc"}, {"URL": "https://opendap.earthdata.nasa.gov/collections/C1/granules/" + name}]}})
+            return io.BytesIO(json.dumps({"items": items}).encode())
+        if h == "urs.earthdata.nasa.gov": return io.BytesIO(b'{"access_token":"tok123"}')
+        d = re.search(r"/(\d{4})(\d\d)(\d\d)120000", u); d = f"{d[1]}-{d[2]}-{d[3]}T12:00:00Z"; nc("x.nc4", d, **s.kw(d)); return io.BytesIO(open("x.nc4", "rb").read())
+    hosts = lambda s: [h.split(".")[0] for h, *_ in s.log]
+
+def noaa_csv(path, newest, n=6):   # what NOAA's ERDDAP gives, for the same water
+    nc("y.nc4", day(newest)); L = [N.HEADER]
+    for k in range(newest + n - 1, newest - 1, -1): nc("y.nc4", day(k)); L.append("".join(N.read_day("y.nc4", day(k))))
+    open(path, "w").write("".join(L))
+os.makedirs("src"); [noaa_csv(f"src/noaa{k}.csv", k) for k in (1, 2, 3)]
+STAMP = fetch.EXPECT
+def small(name, path):
+    h = STAMP[name]; rows = []
+    for k in range(120):
+        t = (NOW - dt.timedelta(hours=k)).strftime("%Y-%m-%dT%H:00:00Z"); rows.append(",".join({"time": t, "station": "46025", "station_name": "B", "WTMP": "16.0"}.get(c, "1") for c in h))
+    open(path, "w").write(",".join(h) + "\n" + "," * (len(h) - 1) + "\n" + "\n".join(rows) + "\n")
+[small(k, f"src/{k}.csv") for k in STAMP if k != "m_l3s"]
+
+def run(nasa, switch="1", noaa=None, copy=None, age_h=5, st=None, login=True, blend="0", keep=False):
+    """fetch.main() with NOAA's sharp map failing (noaa=None) or giving a copy whose newest day is `noaa` days ago; `copy` the copy in hand."""
+    if not keep:
+        shutil.rmtree("in", ignore_errors=True); os.mkdir("in"); s = {}
+        if copy: shutil.copy(f"src/noaa{copy}.csv", "in/m_l3s.csv"); s["m_l3s"] = {"good": fetch.iso(fetch.NOW - dt.timedelta(hours=age_h)), "box": [fetch.LON0, fetch.LAT0, fetch.LON1, fetch.LAT1], **(st or {})}
+        json.dump(s, open("in/status.json", "w"))
+    def get(name, urls, report, **kw):
+        src = f"src/noaa{noaa}.csv" if name == "m_l3s" else f"src/{name}.csv"
+        if name == "m_l3s" and noaa is None: report[name] = {"ok": False, "errors": [{"url": "u", "curl": "curl: (22) error: 404", "unknown": True}], "unknown": True}; return False
+        shutil.copy(src, f"in/{name}.csv"); ok, info = fetch.check(name, f"in/{name}.csv"); report[name] = {"ok": ok, "url": "NOAA", **info}; return ok
+    fetch.get = get; pace.default_http = lambda: nasa; open(polite.LOG, "w").close(); fetch.T_START = __import__("time").monotonic()
+    os.environ.update(SFC_L3S_NASA=switch, SFC_BLEND_FALLBACK=blend, **({"EARTHDATA_USERNAME": USER, "EARTHDATA_PASSWORD": PW} if login else {}))
+    if not login: [os.environ.pop(k, None) for k in ("EARTHDATA_USERNAME", "EARTHDATA_PASSWORD")]
+    sys.argv = ["fetch.py"]; out = io.StringIO(); code = None
+    try:
+        with contextlib.redirect_stdout(out): fetch.main()
+    except SystemExit as e: code = e.code
+    rep, stat = json.load(open("fetch_report.json")), json.load(open("in/status.json"))
+    return code, rep, stat.get("m_l3s", {}), out.getvalue()
+def head(rep, stat): return heads.lines(rep, {"m_l3s": stat}, False)[0]
+heads.NOW = fetch.NOW
+
+n = Nasa(); code, rep, st, out = run(n, noaa=1)
+check("1 NOAA answers: NASA is never asked, NOAA's map is used", code == 0 and not n.log and rep["m_l3s"]["url"] == "NOAA" and "via" not in rep["m_l3s"], (code, n.hosts()))
+n = Nasa(); code, rep, st, out = run(n, copy=3); r = rep["m_l3s"]
+check("2a NOAA fails, NASA has newer days: NASA's six newest days are the map", code == 0 and r.get("via") == "NASA" and r["times"] == 6 and r["last"] == day(1) and not r.get("stale"), (code, r, out[-600:]))
+same = open("in/m_l3s.csv").read() == open("src/noaa1.csv").read(); check("2b the file is the one NOAA's server would have given (Celsius, quality, places)", same)
+row = open("in/m_l3s.csv").read().splitlines()[2 + 5 * NX + 20].split(","); check("2c kelvin became Celsius", abs(float(row[3]) - temps(day(6))[5, 20]) < .006 and row[4] == "5", row)
+check("2d one catalog request, one login, six days", n.hosts() == ["cmr", "urs"] + ["opendap"] * 6, n.hosts())
+check("2e every request says who we are; the token goes to NASA only", all("support@saltwaterdashboard.com" in str(h) for *_, h in n.log) and "tok123" not in str(n.log[0]), n.log[0])
+ce = urllib.parse.unquote(n.log[2][1]); check("2f only our box is asked for", f"[{N.I0}:1:{N.I1}][{N.J0}:1:{N.J1}]" in ce and NY * NX < 60000, ce)
+hd = head(rep, st); check("2g the Heads up line names NASA's copy and its newest day", len(hd) == 1 and "NASA" in hd[0] and "newest" in hd[0] and "retired" not in hd[0] and "last good copy" not in hd[0], hd)
+check("2h how long NOAA has been out is still remembered", st.get("unknownSince") and st.get("fails") == 1, st)
+e = heads.feed_entry("m_l3s", {"m_l3s": st}, rep); check("2i status.json says so too", e.get("via") == "NASA" and not e.get("stale"), e)
+n = Nasa(); code, rep, st, out = run(n, keep=True)
+check("3a next build, nothing new: one catalog request, nothing downloaded, same map", n.hosts() == ["cmr"] and code == 0 and rep["m_l3s"].get("via") == "NASA" and rep["m_l3s"]["last"] == day(1) and st["fails"] == 2, (n.hosts(), rep["m_l3s"]))
+n = Nasa(upd="b"); run(n, keep=True); check("3b a day posted again is fetched again", n.hosts().count("opendap") == 6, n.hosts())
+n = Nasa(bad={"cmr.earthdata.nasa.gov": 503}); code, rep, st, out = run(n, keep=True); r = rep["m_l3s"]
+check("3c NASA down too: NASA's last copy stands, as a last good copy, still credited", code == 0 and r.get("stale") and r.get("via") == "NASA" and "last good copy" in head(rep, st)[0], (r, head(rep, st)))
+code, rep, st, out = run(Nasa(), noaa=2, keep=True); r = rep["m_l3s"]
+check("4a NOAA back but a day behind: the map doesn't step back", code == 0 and r.get("via") == "NASA" and r["last"] == day(1), r)
+code, rep, st, out = run(Nasa(), noaa=1, keep=True); r = rep["m_l3s"]
+check("4b NOAA back and as new: NOAA's map, no credit to NASA, no heads-up", "via" not in r and "via" not in st and not st.get("unknownSince") and head(rep, st) == [], (r, st))
+n = Nasa(days=range(3, 10)); code, rep, st, out = run(n, copy=3); check("5a our copy is as new as NASA's: kept, no login", n.hosts() == ["cmr"] and rep["m_l3s"].get("stale") and "via" not in rep["m_l3s"], n.hosts())
+n = Nasa(days=range(3, 10)); code, rep, st, out = run(n, copy=3, age_h=73); check("5b the same, but our copy is past 72 hours: NASA's is used", code == 0 and rep["m_l3s"].get("via") == "NASA" and not rep["m_l3s"].get("stale"), (code, rep["m_l3s"]))
+def refused(name, nasa, want, **kw):
+    code, rep, st, out = run(nasa, copy=3, **kw); r = rep["m_l3s"]
+    check(f"6 {name}: refused, our copy stands", code == 0 and r.get("stale") and "via" not in r and r["last"] == day(3) and want in out and PW not in out + json.dumps(rep) + json.dumps(st) and "tok123" not in out, (r, out[-500:]))
+refused("no login set", Nasa(), "no Earthdata login", login=False)
+refused("login refused", Nasa(bad={"urs.earthdata.nasa.gov": 401}), "login refused")
+n = Nasa(bad={"opendap.earthdata.nasa.gov": 403}); refused("data refused", n, "login refused"); check("6 a refusal isn't repeated for every day", n.hosts().count("opendap") == 1, n.hosts())
+n = Nasa(bad={"opendap.earthdata.nasa.gov": "slow"}); refused("a stalled server", n, "timed out"); check("6 a stall isn't repeated for every day", n.hosts().count("opendap") == 1, n.hosts())
+refused("Celsius labeled", Nasa(kw=lambda d: {"unit": "celsius"}), "packed kelvin")
+refused("grid upside down", Nasa(kw=lambda d: {"flip": True}), "grid")
+refused("another day's file", Nasa(kw=lambda d: {"wrong_day": True}), "another day")
+refused("impossible temperatures", Nasa(kw=lambda d: {"hot": True}), "out of range")
+refused("only two days listed", Nasa(days=(1, 2)), "only 2 days")
+n = Nasa(kw=lambda d: {"hot": True} if d == day(4) else {}); code, rep, st, out = run(n, copy=3); check("6 one bad day is left out", rep["m_l3s"].get("via") == "NASA" and rep["m_l3s"]["times"] == 5, rep["m_l3s"])
+code, rep, st, out = run(Nasa(bad={"cmr.earthdata.nasa.gov": 500}), copy=3, age_h=73, blend="1"); check("7 NASA fails and our copy is too old: the labeled backup chart, as now", code == 0 and rep.get("blend_only") is True, (code, rep.get("blend_only")))
+n = Nasa(); code, rep, st, out = run(n, copy=3, switch="0"); check("8a switch off: NASA is never asked, the copy stands as now", not n.log and rep["m_l3s"].get("stale") and "NASA" not in out and "via" not in json.dumps(rep) + json.dumps(st), out[-300:])
+check("8b fetch.py's children never see the login", "EARTHDATA_PASSWORD" not in os.environ)
+n = Nasa(); fetch.T_START -= 0; lim = fetch.nasa_budget(elapsed=880); check("9 no time left in the build: NASA isn't started", lim < N.MIN_S and fetch.nasa_budget(elapsed=100) == N.BUDGET_S, lim)
+pace.default_http = lambda: Nasa(); os.environ.update(EARTHDATA_USERNAME=USER, EARTHDATA_PASSWORD=PW)
+with contextlib.redirect_stdout(io.StringIO()): s = N.probe("p", "src/noaa1.csv"); t = open("src/noaa1.csv").read(); open("off.csv", "w").write(re.sub(r"(\d\d)\.(\d\d),5\n", lambda m: f"{float(m[1] + '.' + m[2]) + .2:.2f},5\n", t)); s2 = N.compare("p/m_l3s_nasa.csv", "off.csv"); s3 = N.compare("p/m_l3s_nasa.csv", "src/noaa3.csv")
+check("10a the GitHub check passes on matching maps", s["pass"] and len(s["days"]) == 6, s); check("10b and fails when NOAA's reads 0.2 C warmer", not s2["pass"], s2); check("10c compares only shared days", len(s3["days"]) == 4, s3)
+print("ALL PASS" if not fails else f"{len(fails)} FAILED: {fails}"); sys.exit(1 if fails else 0)
