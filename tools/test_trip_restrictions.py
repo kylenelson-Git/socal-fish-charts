@@ -543,4 +543,5 @@ async def main():
     print("ALL PASS")
 
 
-asyncio.run(main())
+if __name__ == "__main__":   # test_plan_short.py borrows the helpers above
+    asyncio.run(main())
