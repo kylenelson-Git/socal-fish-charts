@@ -756,6 +756,8 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .plc.r1 span { font-size: 14px; font-weight: 750; }
 .plc.pier span { transform: translate(calc(-100% + 6px), -50%); font-size: 12px; font-style: italic; font-weight: 600; color: #0b3a66; }
 .plc.pier i { display: inline-block; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: #0b3a66; border: 1.5px solid #fff; vertical-align: -1px; }
+.plc.canyon span { font-size: 12.5px; font-style: italic; font-weight: 700; color: #0b3a66; }
+.plc.canyon small { display: block; text-align: center; font-size: 11px; font-weight: 650; }
 /* (Kyle, 10:04 PM Dec 13: the map looks the same in every look, and the names on it are part of the map: dark ink with a white halo always;
    the light-on-dark night names went with Night's dimming) */
 

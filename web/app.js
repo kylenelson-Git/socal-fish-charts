@@ -1880,7 +1880,7 @@ map.on('zoomend', () => { if (D && S.spots && markZ() !== mkZ) buildMarkers(); i
 map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 
 // ---------- apply settings ----------
-let depthSig = '', curSig = '', tbSig = '', tagSig = null;
+let depthSig = '', curSig = '', tbSig = '', tagSig = null, cynSig = null;
 function apply() {
   if (!!S.cvd !== palNow) palApply();   // the color-blind safe setting changed
   if (LAND && S.preset !== landPre) { landPre = S.preset; drawLandings(); renderLand(); }   // the landings' map labels follow the target fish
@@ -1927,6 +1927,7 @@ function apply() {
     if (on && !map.hasLayer(layer)) layer.addTo(map); if (!on && map.hasLayer(layer)) map.removeLayer(layer);
   }
   if (pipesWanted() !== pipeWas) { pipeWas = pipesWanted(); drawPipeLayer(); }
+  if (map.hasLayer(spotsL) !== cynSig) { const first = cynSig === null; cynSig = map.hasLayer(spotsL); if (!first) drawPlaces(); }   // a pinned canyon's name comes and goes with its pin
   const tg = S.buoys && !wx; if (tg !== tagSig) { const first = tagSig === null; tagSig = tg; if (!first && wxLiveOn()) drawWx(); if (!first) drawPlaces(); }   // labels move beside or off the temperature tags (town names too: Dec 12)
   $$('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === S.mode));
   $$('#tones button').forEach(b => b.classList.toggle('on', b.dataset.tone === S.tone));
@@ -3169,24 +3170,31 @@ $('#lLand').onchange = e => { S.landPhoto = e.target.checked; apply(); if (S.lan
 let PLACES = null;
 const placesL = L.layerGroup().addTo(map);
 async function loadPlaces() { try { PLACES = await fetch('data/places.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { PLACES = null; } drawPlaces(); }
+// Canyon names on the water (Kyle, Dec 22; spec: Canyon names on the map), from zoom 9: names only, never a spot or a Trip plan ground. One that has a pin
+// sits under it while the pin's own name is hidden, and gives way to that name from zoom 11.
+function canyonNames(z) {
+  const pins = map.hasLayer(spotsL);
+  return (Array.isArray(PLACES.canyons) ? PLACES.canyons : []).filter(c => c && c.n && Number.isFinite(c.lat) && Number.isFinite(c.lon) && !(c.spot && pins && z >= 11))
+    .map(c => ({ n: c.n, ll: L.latLng(c.lat, c.lon), r: 1.6, k: 'canyon', note: c.note, pin: !!c.spot && pins }));
+}
 function drawPlaces() {
   placesL.clearLayers(); if (!PLACES || S.places === false) return;
   const z = map.getZoom(), vb = map.getBounds().pad(.15), taken = [];
   // Dec 12 small bug (place names covered): a buoy's temperature chip (42 x 20, on the buoy) is taken room too, so a town's name moves
   // above or below it, as it does for another name, or is left out
   if (D && D.buoys && map.hasLayer(buoysL)) for (const b of D.buoys) if (b.f24 != null) { const p = map.latLngToContainerPoint([b.lat, b.lon]); taken.push({ l: p.x - 21, r: p.x + 21, t: p.y - 10, b: p.y + 10 }); }
-  const items = [...PLACES.towns.map(t => ({ n: t[0], ll: L.latLng(t[1], t[2]), r: t[3], k: 'town' })), ...PLACES.piers.map(p => ({ n: p[0], ll: L.latLng(p[1], p[2]), r: 1.5, k: 'pier' }))]   // piers after the big towns, before the small ones
-    .filter(x => (x.k === 'pier' ? z >= 11 : x.r === 1 ? z >= 8 : z >= 10) && vb.contains(x.ll)).sort((a, b) => a.r - b.r);
+  const items = [...PLACES.towns.map(t => ({ n: t[0], ll: L.latLng(t[1], t[2]), r: t[3], k: 'town' })), ...PLACES.piers.map(p => ({ n: p[0], ll: L.latLng(p[1], p[2]), r: 1.5, k: 'pier' })), ...canyonNames(z)]   // piers after the big towns, before the small ones
+    .filter(x => (x.k === 'canyon' ? z >= 9 : x.k === 'pier' ? z >= 11 : x.r === 1 ? z >= 8 : z >= 10) && vb.contains(x.ll)).sort((a, b) => a.r - b.r);
   for (const x of items) {
-    const pt = map.latLngToContainerPoint(x.ll), w = x.n.length * (x.r === 1 ? 7.6 : 6.8) + (x.k === 'pier' ? 14 : 0), h = 17;
+    const pt = map.latLngToContainerPoint(x.ll), w = x.n.length * (x.r === 1 ? 7.6 : 6.8) + (x.k === 'pier' ? 14 : 0), h = x.note ? 30 : 17;
     // a pier's name sits seaward (west) of it; a town's name goes on its spot, or just above or below it when that's taken
-    const tries = x.k === 'pier' ? [0] : [0, -15, 15], free = dy => { const bx = x.k === 'pier' ? { l: pt.x - w, r: pt.x + 6, t: pt.y - h / 2, b: pt.y + h / 2 }
+    const tries = x.k === 'pier' ? [0] : x.pin ? [x.note ? 23 : 17, x.note ? -23 : -17] : [0, -15, 15], free = dy => { const bx = x.k === 'pier' ? { l: pt.x - w, r: pt.x + 6, t: pt.y - h / 2, b: pt.y + h / 2 }
       : { l: pt.x - w / 2, r: pt.x + w / 2, t: pt.y + dy - h / 2, b: pt.y + dy + h / 2 }; return taken.some(o => bx.l < o.r + 4 && bx.r > o.l - 4 && bx.t < o.b && bx.b > o.t) ? null : bx; };
     let dy = null, bx = null; for (const t of tries) { bx = free(t); if (bx) { dy = t; break; } }
     if (!bx) continue;
     taken.push(bx);
     placesL.addLayer(L.marker(x.ll, { pane: 'places', interactive: false, keyboard: false,
-      icon: L.divIcon({ className: `plc ${x.k} r${Math.floor(x.r)}`, html: `<span${dy ? ` style="margin-top:${dy}px"` : ''}>${esc(x.n)}${x.k === 'pier' ? '<i></i>' : ''}</span>`, iconSize: [0, 0] }) }));
+      icon: L.divIcon({ className: `plc ${x.k} r${Math.floor(x.r)}`, html: `<span${dy ? ` style="margin-top:${dy}px"` : ''}>${esc(x.n)}${x.k === 'pier' ? '<i></i>' : ''}${x.note ? `<small>${esc(x.note)}</small>` : ''}</span>`, iconSize: [0, 0] }) }));
   }
 }
 map.on('zoomend moveend', () => drawPlaces());
