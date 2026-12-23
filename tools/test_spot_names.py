@@ -315,6 +315,35 @@ async def red(b):   # Night vision turns white and orange into one red: a doubtf
     ctx, pg = await page(b, screen="night", nightRed=True); await lay(pg, A)
     c = await pg.evaluate("(() => { const li = document.querySelector('#asList li'); li.classList.add('doubt'); return [document.documentElement.dataset.sd, getComputedStyle(li, '::before').color]; })()"); check("a_doubtful_number_can_be_read_in_night_vision", c == ["nv", "rgb(0, 0, 0)"], c); await ctx.close()
 
+async def pasted(b):   # lists copied from a page or a note: the names leave out list numbers, web addresses and stray brackets, and the positions stay as they were
+    ctx, pg = await page(b); P, W = "32.7621, -117.3743", "https://example.com/a/12"
+    for i, (text, want) in enumerate((
+        (f"1. ({P}) dive survey ({W}?x=1)", ["dive survey"]), (f"2) Kelp edge {P} https://www.example.org/spots", ["Kelp edge"]), (f"[Pipe end]({W}) {P}", ["Pipe end"]),
+        (f"3. Reef (outer, 90 ft) {P}", ["Reef (outer 90 ft)"]), (f"4. Rock pile {P} (example.com/rocks)", ["Rock pile"]), (f"(5) Barge ({P}", ["Barge"]), (f"• Ledge {P} [{W}]", ["Ledge"]),
+        (f"1. Kelp edge\n{W}\n{P}\n**2. Pipe end**\nSource: {W}\n32.8650 -117.4042", ["Kelp edge", "Pipe end"]), ("7. Wall https://maps.example.com/?q=32.7621,-117.3743&z=12", ["Wall"]),
+        ("Wall https://maps.example.com/place/@32.7621,-117.3743,12z/data", ["Wall"]), (f"{W},32.7621,-117.3743,Kelp edge", ["Kelp edge"]), (f"({W})Wall {P}", ["Wall"]), (f"8. {P} dive survey (https ...", ["dive survey"]),
+        (f"Wall maps.app.goo.gl/AbC12 {P}", ["Wall"]), (f"{W},32.7621, -117.3743, 28.5", [""]), ("22.5 https://maps.example.com/?q=32.7621,-117.3743 110.5", [""]),
+        (f"182 {P}", [""]), (f"The 182 {P}", ["The 182"]), (f"302. Spot {P}", ["302. Spot"]), (f"9 Mile Bank {P}", ["9 Mile Bank"]), (f"14 Mile #2 {P}", ["14 Mile #2"]), (f"8.5 hump {P}", ["8.5 hump"]), (f"Wall {P} 90: rocks", ["Wall 90 rocks"]),
+        # a depth after the numbers is not the end of them
+        (f"Wall {P}, 90 ft", ["Wall 90 ft"]), (f"{P}, 90", [""]), ("Wall 32.7621, 117.3743", ["Wall"]), ("Wall 32.76210, -117.37430, 120 ft", ["Wall 120 ft"]),
+        ("Wall\n32.7621\n-117.3743, 28.5", ["Wall"]), ("Ledge 28.5\n-117.3743, 32.7621", ["Ledge 28.5"]))):
+        r = await pg.evaluate("t => sfcT.parseSpots(t)", text); check(f"pasted_name_{i + 1}", [x["name"] for x in r["spots"]] == want and [r["spots"][0]["lat"], r["spots"][0]["lon"]] == [32.7621, -117.3743] and not r["bad"], (text, r))
+    r = await pg.evaluate("t => sfcT.parseSpots(t)", "32 45. 123 117 22. 456"); check("a_gap_a_picture_leaves_in_a_number_is_still_closed", [[x["lat"], x["lon"]] for x in r["spots"]] == [[32.75205, -117.374267]], r)
+    # a line that can be read two ways says so; an ordinary one doesn't
+    for i, (text, hard) in enumerate((
+        ("28.5, -117.3743, 32.7621", 1), ("32.76, -117.37, 28.5", 1), ("32.76\n-117.37, 28.5", 1), ("32.7621\n-117.3743, 28.512", 1), (f"{P} to 32.8650, -117.4042", 1), ("32,45 -117,20", 1), ("32.7621 S, 117.3743 E", 1), ("-32.7621, 117.3743", 1),
+        ("https://maps.example.com/@32.7621,-117.3743,12z/x!3d32.7714!4d-117.3502", 1),
+        (P, 0), ("32.7621, 117.3743", 0), ("Kelp edge S 32.7621, -117.3743", 0), (f"Wall {P}, 28.5 ft", 0), ("Wall\n32.7621\n-117.3743, 28.5", 0), ("Ledge 28.5\n-117.3743, 32.7621", 0), ("32 45.123 117 22.456, 90 ft", 0), ("N 32°45.123 W 117°22.456", 0),
+        ("25. 32 45 117 22 10", 1), ("32 45,2 117 22,4", 1), ("32° 33' 41.9\" N, 117° 24' 12.0\" W", 0), ("32,7621 -117,3743", 0), ("32 45 12 117 22 14", 0), (f"Wall {P} https://maps.example.com/?q=32.7621,-117.3743", 0), ("32-45.123 117-22.456", 0), ("32.7621 -117.3743 E reef", 0))):
+        await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.fill("#asText", text); r = await rows(pg); check(f"read_two_ways_{i + 1}", len(r) == 1 and ("Hard to read" in r[0]["text"]) == bool(hard), (text, hard, r))
+    await pg.evaluate("document.querySelector('#asClose').click(); localStorage.removeItem('sfc.marks')"); n = len(await saved(pg))
+    async def file(text):
+        await pg.evaluate("document.querySelector('#mineAdd').click()")
+        async with pg.expect_file_chooser() as fc: await pg.tap("#asFile")
+        await (await fc.value).set_files({"name": "spots.txt", "mimeType": "text/plain", "buffer": text.encode()}); await pg.wait_for_timeout(500)
+    await file(f"Wall {P}\nLedge 28.5, -117.3743, 32.7621"); r = await rows(pg); check("a_text_file_with_such_a_line_is_shown_first", len(await saved(pg)) == n and [("Hard to read" in x["text"]) for x in r] == [False, True], (r, await saved(pg)))
+    await lay(pg, f"1. ({P}) dive survey ({W})"); await pg.tap("#asAdd"); await pg.wait_for_timeout(200); m = await saved(pg); check("and_is_saved_that_way", [x["name"] for x in m] == ["dive survey"], m); await ctx.close()
+
 async def many(b):   # a long pasted list: typing a name stays quick
     ctx, pg = await page(b); await lay(pg, A); await pg.evaluate("t => { const x = document.querySelector('#asText'); x.value = t; x.dispatchEvent(new Event('input', { bubbles: true })); }", "\n".join(f"{32.5 + (i % 100) * .01:.4f} {-117.3 - (i // 100) * .01:.4f}" for i in range(5000)))
     ms = await pg.evaluate("() => { const i = document.querySelector('#asList input'), t = []; for (let k = 0; k < 7; k++) { i.value += 'a'; const s = performance.now(); i.dispatchEvent(new Event('input', { bubbles: true })); t.push(performance.now() - s); } return t.sort((a, b) => a - b)[3]; }"); await ctx.close()
@@ -323,8 +352,8 @@ async def many(b):   # a long pasted list: typing a name stays quick
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        res = await asyncio.gather(*(f(b) for f in (names, edits, follow, numbers, layout, keyboard, red, many)), return_exceptions=True)
-        for f, r in zip(("names", "edits", "follow", "numbers", "layout", "keyboard", "red", "many"), res): check(f"{f}_ran", r is None, repr(r))
+        res = await asyncio.gather(*(f(b) for f in (names, edits, follow, numbers, layout, keyboard, red, pasted, many)), return_exceptions=True)
+        for f, r in zip(("names", "edits", "follow", "numbers", "layout", "keyboard", "red", "pasted", "many"), res): check(f"{f}_ran", r is None, repr(r))
         gone = [x for x in sent if x[0] != "GET" or any(w in x[1] for w in ("182", "Old%20rock", "Kelp%20edge", "117.374", "22.456"))]
         check("names_and_positions_in_no_request", not [x for x in gone if "/tiles/" not in x[1]], gone[:3]); check("no_errors", not errs, errs[:3]); await b.close()
 asyncio.run(run())
