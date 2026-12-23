@@ -212,6 +212,13 @@ def clean_obs(d):
 
 class Obs(list): """A date's stations; .sent: the hours each one has a line for in this answer, blank or not."""
 
+def short(name):
+    """A station's plain name, as on the live map (now.py): no number in front, distance, state or buoy number after."""
+    p = [x.strip() for x in str(name).split(" - ")]; n = p[1] if p[0].isdigit() and len(p) > 1 else p[0]
+    n = re.sub(r"\s+", " ", re.split(r",|\(|\s\d+ ?NM\b", n)[0]).strip()[:60]
+    return n.title() if n.isupper() else n
+
+
 def get_obs(cl, days):
     """For each station and hour the reading nearest the hour (within 30 minutes), wind, waves and water each on its own."""
     t0 = span(days[0])[0]; a, n = span(days[-1]); t1 = a + n * 3600
@@ -240,7 +247,7 @@ def get_obs(cl, days):
             w = hourly(g, "WSPD", s, nh, lambda r: [val(r["WD"]), val(r["WSPD"], 1.94384), val(r["GST"], 1.94384)])
             v = hourly(g, "WVHT", s, nh, lambda r: [val(r["WVHT"], 3.28084, 1), val(r["DPD"]), val(r["MWD"])])
             f = hourly(g, "WTMP", s, nh, lambda r: [round(float(r["WTMP"]) * 1.8 + 32, 1)])
-            if w or v or f: part.append([str(sid), re.sub(r"\s+", " ", str(all_.station_name.iloc[0])).strip()[:80], round(float(all_.latitude.iloc[-1]), 3), round(float(all_.longitude.iloc[-1]), 3), w, v, f])
+            if w or v or f: part.append([str(sid), short(all_.station_name.iloc[-1]), round(float(all_.latitude.iloc[-1]), 3), round(float(all_.longitude.iloc[-1]), 3), w, v, f])
         water = [{x[0]: x[2] for x in q[6]} for q in part]      # as now.py: water 7 F or more off the median of every station within 30 nm (2 or more)
         for a, q in enumerate(part):
             by = [water[b] for b, o in enumerate(part) if a != b and water[b] and math.hypot((o[2] - q[2]) * 60, (o[3] - q[3]) * 60 * math.cos(math.radians(q[2]))) <= 30]

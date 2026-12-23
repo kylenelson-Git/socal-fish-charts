@@ -123,6 +123,7 @@ async def run():
         check("native_mode", await pg.evaluate("window.SFCN.on === true && document.documentElement.classList.contains('native')"))
         check("data_from_live_site", any(u.startswith(SITE + "data/app.json") for u in reqs) and not any(u.startswith(BASE + "data/app.json") for u in reqs),
               [u for u in reqs if "app.json" in u])
+        await pg.evaluate("fetch('data/past/2026/2026-10-15.json.gz').catch(() => 0)"); check("past_days_from_live_site", [u for u in reqs if "data/past" in u] == [SITE + "data/past/2026/2026-10-15.json.gz"], [u for u in reqs if "data/past" in u])   # the Log book's fill-in: the app ships none of them
         n_blob = await blob_tiles()
         for _ in range(32):   # a slow test machine can take longer than the 4 seconds above to draw its first tiles (this failed once on GitHub, Dec 9)
             if n_blob >= 4: break

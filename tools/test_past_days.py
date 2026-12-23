@@ -116,6 +116,9 @@ def cur(d, name, t, la, lo):
     return None if u[h * n + c] == -128 else (u[h * n + c] / 100, v[h * n + c] / 100)
 
 wanted = lambda n: str(n) in os.environ.get('SFC_PARTS', '1234567')
+NAMES = {'Santa Monica Basin - 33NM WSW of Santa Monica, CA': 'Santa Monica Basin', 'TANNER BANK - 121 NM West of San Diego, CA': 'Tanner Bank', 'WEST SANTA BARBARA  38 NM West of Santa Barbara, CA': 'West Santa Barbara',
+         'Point Loma South, CA (191)': 'Point Loma South', '9410665 - Los Angeles Pier J, CA': 'Los Angeles Pier J', '9410692 - Los Angeles Pier S': 'Los Angeles Pier S', 'La Jolla, CA (073)': 'La Jolla'}   # as NOAA writes them (Dec 11, 2026)
+if wanted(1): got = {k: P.short(k) for k in NAMES}; check('a_station_has_its_plain_name', got == NAMES, got)
 at = secs('2026-10-05T14:00:00Z')
 try:
     # ---------- 1. what a day holds ----------
@@ -134,7 +137,7 @@ try:
         w = next(x for x in b[5] if x[0] == h); check('1h waves from the reading nearest the hour (10 minutes before), in feet', w == [h, h * 60 - 10, round((1 + 13 * .05) * 3.28084, 1), 14, 200], w)
         w = next(x for x in b[6] if x[0] == h); check('1i the buoy\'s water, in F', w == [h, h * 60, round((18 + 1.4) * 1.8 + 32, 1)], w)
         check('1j a station without wind has none', o['46232'][4] == [] and len(o['46232'][5]) == d['nh'], o['46232'][4][:2])
-        check('1k names and places', b[1:4] == ['Santa Monica Basin, CA', 33.755, -119.045], b[1:4])
+        check('1k names and places', b[1:4] == ['Santa Monica Basin', 33.755, -119.045], b[1:4])
         check('1l a week on, nothing is left to come; the newest three get a second look', 'pend' not in d and index(r)['pend'] == ['2026-10-08', '2026-10-09', '2026-10-10'], (d.get('pend'), index(r)['pend']))
         check('1m the list: first and last dates, first with radar', index(r)['have'] == [['2026-10-01', '2026-10-10']] and index(r)['curFrom'] == '2026-10-01' and index(r)['from'] == '2026-10-01', index(r))
         check('1n every request says who we are', AGENTS and all(a == P.polite.UA for a in AGENTS), set(AGENTS))
