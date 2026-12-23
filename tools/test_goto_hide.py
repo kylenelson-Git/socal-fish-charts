@@ -30,6 +30,12 @@ STATE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && get
     home: box('#brandHome'), stamp: box('#stamp'), views: box('#views'), tools: [...document.querySelectorAll('#tools button')].filter(vis).map(e => { const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; }),
     water: box('#waterBtns'), low: box('#low'), wx: box('#wxBar'), opt: box('#optPanel'), read: box('#readout'), route: box('#routebar'), rec: box('#recPill'), zoom: box('.leaflet-control-zoom'), shelf: box('#wbShelf'), hud: box('#hud'), tip: box('#tipStrip'), anchor: box('#anchorBar'), sub: txt('#navSub'), msg: txt('#navDash .nd-msg'), said: ($('#navSaid') || {}).textContent, zoomAt: sfcT.map.getZoom(), center: [sfcT.map.getCenter().lat, sfcT.map.getCenter().lng], toast: box('#toast'), toastText: txt('#toast'),
     line: line ? line.getLatLngs().map(p => [+p.lat.toFixed(4), +p.lng.toFixed(4)]) : null, ring: ring ? [ring.getLatLng().lat, ring.getLatLng().lng] : null, boat: !!boat, saved: JSON.parse(localStorage.getItem('sfc.navTo') || 'null'), focus: document.activeElement ? document.activeElement.id : '' }; })()"""
+# every word on the panel against what's really behind it, as Night vision's red filter shows both
+PANEL = """(() => { const rgb = s => { const c = s.match(/[\\d.]+/g).map(Number); return c.length < 4 ? [...c, 1] : c; }, lum = c => { const [r, g, b] = c.map(v => { v = Math.min(255, v) / 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+  const bar = document.querySelector('#navbar'), red = getComputedStyle(bar).filter.includes('sdnv'), seen = ([r, g, b]) => red ? [r + .7152 * g + .0722 * b, .12 * r + .0858 * g + .0087 * b, 0] : [r, g, b];
+  const over = (top, under) => [0, 1, 2].map(i => top[i] * top[3] + under[i] * (1 - top[3])), back = e => { const c = rgb(getComputedStyle(e).backgroundColor); return c[3] >= 1 || e === bar ? c.slice(0, 3) : over(c, back(e.parentElement)); };
+  return [...bar.querySelectorAll('*')].filter(e => e.getClientRects().length && [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())).map(e => { const u = back(e), a = lum(seen(over(rgb(getComputedStyle(e).color), u))), b = lum(seen(u)); return [e.textContent.trim().slice(0, 24), +((Math.max(a, b) + .05) / (Math.min(a, b) + .05)).toFixed(2)]; }); })()"""
+WRAPS = """[...document.querySelectorAll('#navNums .nb')].map(e => { const b = e.querySelector('b'), r = document.createRange(); r.selectNodeContents(b); const w = r.getBoundingClientRect(), box = e.getBoundingClientRect(); return { t: b.textContent, lines: Math.round(b.getBoundingClientRect().height / parseFloat(getComputedStyle(b).lineHeight)), left: w.left, right: w.right, out: w.right > innerWidth - 4 || w.left < 4, small: parseFloat(getComputedStyle(b).fontSize) }; })"""
 fails, passes = [], 0
 def check(name, ok, info=None):
     global passes
@@ -146,6 +152,13 @@ async def main():
             ctx, pg, errs = await page(nav=T, go=False); await pg.wait_for_timeout(1200); s = await fix(pg, *A); check("a_trip_saved_by_an_older_version_shows", s["nav"] and not s["back"] and s["name"] == "Reef 1", [s["nav"], s["name"]]); await press(pg, "#navFull"); s = await press(pg, "#brandHome", 700); seen = await pg.evaluate("(() => { const e = document.querySelector('#navBack'), b = e.getBoundingClientRect(), h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!h && e.contains(h); })()"); check("home_covers_the_button", not seen, seen)
             await pg.evaluate("location.hash = 'settings'"); await st(pg, 700); inert = await pg.evaluate("document.querySelector('#navBack').inert || !!document.querySelector('#navBack').closest('[inert]') || document.querySelector('#navBack').getAttribute('aria-hidden') === 'true'"); check("a_page_puts_it_out_of_reach", inert, inert); await close(ctx, "saved_trip", errs)
 
+        async def numbers(k):   # each number in the small bar stays on one line, clear of the next, however far the spot is and however slow the boat
+            ctx, pg, errs = await page(SIZES[k]); await steer(pg)
+            for name, at, sp in (("minutes", A, 4.4), ("hours", (33.0, -118.6), 4.4), ("ten_hours", (32.6, -119.6), 5), ("days", (32.6, -119.6), 1.2), ("stopped", A, 0)):
+                await pg.evaluate("window.__gpsErr(3)"); [await fix(pg, *at, sp, ms=60) for _ in range(12)]; w = await pg.evaluate(WRAPS); await shot(pg, f"{k}-numbers-{name}")
+                check(f"{k}_{name}_on_one_line", all(x["lines"] == 1 and not x["out"] and x["small"] >= 24 for x in w) and all(a["right"] + 4 <= b["left"] for a, b in zip(w, w[1:])), w)
+            await close(ctx, f"numbers_{k}", errs)
+
         async def keys():
             ctx, pg, errs = await page((1280, 800)); await steer(pg); await pg.focus("#navFull"); await pg.keyboard.press("Enter"); s = await st(pg); check("the_keyboard_moves_to_the_button", not s["nav"] and s["focus"] == "navBack", [s["nav"], s["focus"]]); await pg.keyboard.press("Enter"); s = await st(pg); check("and_back_to_the_tab", s["nav"] and s["focus"] == "navFull", [s["nav"], s["focus"]]); await close(ctx, "keys", errs)
 
@@ -163,10 +176,14 @@ async def main():
             await pg.evaluate("window.__fix(33.9, -119.9, 5, 170)"); h = await st(pg); check(f"{k}_a_long_way_fits", h["backText"].endswith("nm") and not clash(h, "back"), [h["backText"], clash(h, "back")]); await close(ctx, f"size_{k}", errs)
 
         async def look(k):
-            ctx, pg, errs = await page(state=LOOKS[k]); s = await steer(pg); await shot(pg, f"look-{k}-showing"); check(f"{k}_tab_reads", (s["tabInk"] or 0) >= 4.5, s["tabInk"]); h = await press(pg, "#navFull"); await shot(pg, f"look-{k}-hidden"); check(f"{k}_button_reads", (h["ink"] or 0) >= 4.5, h["ink"]); a = h["bg"]; await pg.evaluate("window.__gpsErr(3)"); h = await st(pg); await shot(pg, f"look-{k}-no-gps"); check(f"{k}_alarm_reads_and_differs", (h["ink"] or 0) >= 4.5 and h["bg"] != a, [h["ink"], h["bg"]])
+            ctx, pg, errs = await page(state=LOOKS[k]); s = await steer(pg); await shot(pg, f"look-{k}-showing"); check(f"{k}_tab_reads", (s["tabInk"] or 0) >= 4.5, s["tabInk"])
+            for form in ("small", "big"):
+                if form == "big": await press(pg, "#navDashBtn"); await shot(pg, f"look-{k}-dash")
+                w = await pg.evaluate(PANEL); low = [x for x in w if x[1] < 4.5]; check(f"{k}_{form}_panel_words_4_5_to_1", len(w) >= (9 if form == "small" else 20) and not low, low or len(w))
+            await press(pg, "#navDashBtn"); h = await press(pg, "#navFull"); await shot(pg, f"look-{k}-hidden"); check(f"{k}_button_reads", (h["ink"] or 0) >= 4.5, h["ink"]); a = h["bg"]; await pg.evaluate("window.__gpsErr(3)"); h = await st(pg); await shot(pg, f"look-{k}-no-gps"); check(f"{k}_alarm_reads_and_differs", (h["ink"] or 0) >= 4.5 and h["bg"] != a, [h["ink"], h["bg"]])
             red = await pg.evaluate("getComputedStyle(document.querySelector('#navBack')).filter"); check(f"{k}_button_red_only_in_night_vision", ("sdnv" in red) == (k == "nv"), red); await close(ctx, f"look_{k}", errs)
 
-        jobs = [("basics", basics), ("dash", dash), ("works", works), ("gps", gps), ("trust", trust), ("quietly", quietly), ("pages", pages), ("arrive", arrive), ("lasts", lasts), ("keys", keys)] + [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
+        jobs = [("basics", basics), ("dash", dash), ("works", works), ("gps", gps), ("trust", trust), ("quietly", quietly), ("pages", pages), ("arrive", arrive), ("lasts", lasts), ("keys", keys)] + [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS] + [(f"numbers_{k}", lambda k=k: numbers(k)) for k in ("320", "360", "375", "390")]
         sem = asyncio.Semaphore(3)
         async def run(name, f):
             if only and name not in only.split(','): return
