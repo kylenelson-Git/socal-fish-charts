@@ -2317,9 +2317,10 @@ function lineWords(spot) {   // the line, and what a tap opens
   for (const k of ['am', 'pm']) { const s = made ? aheadSpot(spot.id, k) : null, age = s && s.day ? (Date.parse(made) - Date.parse(s.day)) / 864e5 : NaN; at[k] = { s, ok: age >= -1 && age <= 2 && Number.isFinite(s.f), old: age === 2 }; }
   const over = (d, k) => laInputMs(`${d}T${A_PART[k].end}`) <= Date.now(), get = (d, k) => at[k].ok && !over(d, k) ? aheadRange(spot.lat, spot.lon, d, k) : null;
   const txt = r => `${half(r.lo)}–${half(r.hi)}°`, left = days.filter(d => !over(d, 'pm')).map(d => ({ d, am: get(d, 'am'), pm: get(d, 'pm') })), used = ['am', 'pm'].filter(k => left.some(x => x[k]));
-  const am = left.filter(x => !over(x.d, 'am')), last = am.filter(x => x.am).pop(), old = !!last && at.am.old, late = !!made && (!left.length || Date.now() - AHEAD.made > 36 * 36e5), since = `The satellite numbers haven’t updated since ${made && on(laDay(new Date(AHEAD.made)))}.`;
+  const am = left.filter(x => !over(x.d, 'am')), last = am.filter(x => x.am).pop(), old = !!last && at.am.old, late = !!made && (!left.length || Date.now() - AHEAD.made > 36 * 36e5), since = `The satellite numbers on this phone haven’t updated since ${made && on(laDay(new Date(AHEAD.made)))}.`;
   const line = last ? [`Mornings, est.${old ? ', old' : ''}`, `AM${old ? ', old' : ''} est.`, am.map(x => `${dayName(x.d)} ${x.am ? txt(x.am) + (x === last ? 'F' : '') : 'no range'}`).join(' · ')] : ['Mornings:', 'AM:', 'no range right now'];
-  const lastDay = ['am', 'pm'].map(k => at[k].s && at[k].s.day).filter(Boolean).sort().pop(), fit = ['am', 'pm'].filter(k => at[k].ok), say = [], why = () => { for (const k of ['am', 'pm']) if (!at[k].ok) say.push(at[k].s ? `The last clear ${LINE_PART[k]} reading was ${on(at[k].s.day)}.` : `No clear ${LINE_PART[k]} reading here for 3 days.`); };
+  const lastDay = ['am', 'pm'].map(k => at[k].s && at[k].s.day).filter(Boolean).sort().pop(), say = [], ago = k => !!made && !!at[k].s && Date.parse(made) - Date.parse(at[k].s.day) > 2 * 864e5, still = k => days.some(d => !over(d, k));
+  const why = k => ago(k) ? `The last clear ${LINE_PART[k]} reading was ${on(at[k].s.day)}.` : `There’s no ${LINE_PART[k]} prediction for this spot right now.`;   // an unclear sky is named only when the file says when it was last clear
   if (used.length) {
     const same = used.length === 2 && at.am.s.day === at.pm.s.day, f = k => `${at[k].s.f.toFixed(1)}°`, when = k => k === 'am' ? `early ${dayName(at.am.s.day, 'long')} morning` : `${dayName(at.pm.s.day, 'long')} afternoon`, older = used.filter(k => at[k].old);
     say.push(`Our estimate, starting from ${same ? `${dayName(at.am.s.day, 'long')}’s clear satellite readings: ${f('am')} early morning, ${f('pm')} afternoon` : `${used.length > 1 ? 'clear satellite readings' : 'a clear satellite reading'}: ${used.map(k => `${f(k)} ${when(k)}`).join(', ')}`}.`);
@@ -2327,14 +2328,14 @@ function lineWords(spot) {   // the line, and what a tap opens
     if (used.includes('pm')) say.push('Afternoon is surface water, and on calm, sunny days it can be warmer than your gauge.');
     say.push('It can miss a fast warm-up or cool-down.');
     if (AHEAD.held) say.push(`In past checks, later satellite readings landed inside the range about ${AHEAD.held[0]} times in ${AHEAD.held[1]}.`);
-    why();
+    for (const k of ['am', 'pm']) if (!used.includes(k) && still(k)) say.push(why(k));
     if (late) say.push(since);
   } else {
     say.push('No range right now.'); const area = made && [AHEAD.start.am, AHEAD.start.pm].filter(Boolean).sort().pop();
     if (!made) say.push('The satellite numbers haven’t loaded on this phone yet.'); else if (late) say.push(since);
-    else if (fit.length && fit.every(k => days.every(d => over(d, k)))) { say.push(`The ${fit[0] === 'am' ? 'mornings' : 'afternoons'} it covered have passed.`); why(); }   // (both passed is late)
-    else if (fit.length) { say.push('There’s no prediction for this spot right now.', `The last clear reading was ${on(lastDay)}.`); }
-    else say.push(`No clear satellite reading here ${laDay(new Date()) === made ? 'in the last 3 nights' : `for 3 nights, as of ${on(made)}`}.`, ...(lastDay ? [`The last one was ${on(lastDay)}.`] : area ? [`The newest anywhere on the map was ${on(area)}.`] : []));
+    else if (!AHEAD.maps.length || ['am', 'pm'].every(ago)) say.push(`No clear satellite reading here ${laDay(new Date()) === made ? 'in the last 3 nights' : `for 3 nights, as of ${on(made)}`}.`, ...(lastDay ? [`The last one was ${on(lastDay)}.`] : area ? [`The newest anywhere on the map was ${on(area)}.`] : []));
+    else if (at.am.ok && !still('am') && AHEAD.maps.some(m => m.part === 'am' && days.includes(m.day) && m.f(spot.lat, spot.lon) != null)) say.push('The mornings it covered have passed.', why('pm'));   // (the afternoons over too is late)
+    else say.push('There’s no prediction for this spot right now.', ...(lastDay ? [`The last clear reading was ${on(lastDay)}.`] : []));
   }
   say.push('NOAA satellite.');
   const cell = (x, k) => over(x.d, k) ? 'passed' : x[k] ? txt(x[k]) : 'no range';
@@ -2360,11 +2361,13 @@ function lineFit() {   // one line on every phone: the short label, then smaller
 }
 if (window.ResizeObserver) new ResizeObserver(lineFit).observe($('#readout'));
 addEventListener('sfc-ahead', () => lineSet());
-let lineAsked = 0;
-function lineAsk(now) {   // the file never came: ask again when the signal returns, or as one of the two spots opens, at most once a minute
-  if (!CFG.ahead.line || AHEAD || (!now && Date.now() - lineAsked < 6e4)) return; lineAsked = Date.now(); loadAhead();
+let lineAsked = 0, lineBack = 0;
+function lineAsk() {   // no file, or a day-old one: ask as one of the two spots opens, at most once a minute (every ten with an old one)
+  if (!CFG.ahead.line || (AHEAD && Date.now() - AHEAD.made < 864e5) || Date.now() - lineAsked < (AHEAD ? 6e5 : 6e4)) return; lineAsked = Date.now(); loadAhead();
 }
-addEventListener('online', () => lineAsk(true));
+addEventListener('online', async () => {   // and when the signal returns: once a minute however it flickers, and after any request the dead signal left hanging
+  if (!CFG.ahead.line || Date.now() - lineBack < 6e4) return; lineBack = Date.now(); if (aheadP) await aheadP; lineAsked = 0; lineAsk();
+});
 function rdAll(open) {   // everything, or short again
   const r = $('#readout'), m = r.querySelector('#rdMore'); if (r.hidden || !m) return;
   r.classList.toggle('brief', !open); r.scrollTop = 0; m.textContent = open ? 'Less ▴' : 'More ▾';
