@@ -103,7 +103,12 @@ t("check: it passes the publish gate too", check.check_daypass(json.load(open(OU
 fresh(); buoys(which=[("46001", 32.0, -120.3), ("46002", 32.6, -120.3), ("46003", 33.2, -120.3)]); p = run(Nasa({"12-22 21:30": {"share": .15}, "12-22 21:40": {"frm": .85, "share": .95}}), keep=True); t("two small halves together can be enough", p and p["seen"] in (24, 25, 26), (p and p["seen"], run.out))
 p = run(Nasa({"12-22 21:30": {"share": .65}})); q2 = Nasa(two); p = run(q2, keep=True); t("the second half joins when it is posted, and the first isn't fetched again", p and p["seen"] >= 99 and q2.got() == 1, (p and p["seen"], q2.hosts()))
 p = run(Nasa({"12-22 20:00": {"share": .65}, "12-22 21:40": {"frm": .65, "share": 1}})); t("another crossing never fills a pass in", p and p["t"] == "2026-12-22T21:40Z" and 33 <= p["seen"] <= 37, p and (p["t"], p["seen"]))
-p = run(Nasa({"12-22 21:30": {"share": .65}, "12-22 21:40": {"frm": .65, "share": 1, "f": 72}})); t("the buoys near each half still check it", p is None or p["buoys"]["n"] >= 3, p and p["buoys"])
+for a, b, what, left in ((66, 72, "smaller", (64, 66)), (72, 66, "larger", (34, 36))):
+    p = run(Nasa({"12-22 21:30": {"share": .65, "f": a}, "12-22 21:40": {"frm": .65, "share": 1, "f": b}})); t(f"the {what} half 6 degrees off its own buoys is left out, and the good one stands", p and left[0] <= p["seen"] <= left[1] and max(c for c in cells(p).ravel() if c != 255) * .16 + 45 < 67, p and (p["seen"], p["buoys"]))
+for bad in ("12-22 21:30", "12-22 21:40"):
+    run(Nasa({**two, "12-22 21:30": {"share": .55}, "12-22 21:40": {"frm": .55, "share": 1}})); q3 = {"12-22 21:30": {"share": .55}, "12-22 21:40": {"frm": .55, "share": 1}}; q3[bad]["f"] = 72
+    p = run(Nasa(q3, upd={bad: "b"}), keep=True); t(f"a half posted again is checked again ({bad[-5:]})", p and p["seen"] < 60 and max(c for c in cells(p).ravel() if c != 255) * .16 + 45 < 67, p and (p["seen"], p["buoys"]))
+p = run(Nasa({"12-22 21:30": {"share": .97}, "12-22 21:40": {"frm": .97, "share": 1}}, )); t("a sliver with no buoy of its own goes with the rest", p and p["seen"] >= 99, p and p["seen"])
 run(Nasa(two)); p = run(Nasa({}, bad={"cmr": 503}), keep=True, now=at("12-23 21:35")); t("too old by its own time, it goes whole", p is None, p and (p["t"], p["seen"]))
 # one file NASA can't serve, and a damaged second posting
 class Part(Nasa):
@@ -117,6 +122,18 @@ n = Nasa({f"12-22 {h}": {} for h in ("21:40", "20:00", "10:20", "08:40", "06:50"
 run(Nasa({"12-22 21:40": {}})); n = Nasa({"12-22 21:40": "junk"}, upd={"12-22 21:40": "b"}); p = run(n, keep=True); t("a damaged second posting doesn't cost the good copy in hand", p and p["t"] == "2026-12-22T21:40Z" and n.got() == 1, (p, run.out))
 n = Nasa({"12-22 21:40": {"share": .8}}, upd={"12-22 21:40": "b"}); p = run(n, keep=True); t("and it is asked for again", p and p["seen"] >= 78 and n.got() == 1, (p and p["seen"], n.hosts()))
 
+run(Nasa({"12-22 21:40": {}})); [x.unlink() for x in (work / "in" / "daypass").glob("*.npz")]; got = 0
+for _ in range(6): n = Nasa({"12-22 21:40": "junk"}, upd={"12-22 21:40": "b"}); run(n, keep=True); got += n.got()
+t("a damaged posting with no good copy left is asked for three times, no more", got == 3, got)
+n = Part({"12-22 21:40": {}, "12-22 20:00": {}}); n.code = 429; run(n); t("asked to slow down: nothing more is asked", n.got() == 1, n.hosts())
+class Gone(Nasa):
+    def __call__(s, req, timeout):
+        if "opendap" in req.full_url and "20261222200000" not in req.full_url: s.log.append(("opendap", req.full_url, {})); raise urllib.error.HTTPError(req.full_url, 404, "", {}, None)
+        return Nasa.__call__(s, req, timeout)
+g = {"12-22 23:20": {}, "12-22 21:40": {}, "12-22 20:00": {}}; n = Gone(g); p = run(n); t("two files that are listed and missing don't hide the pass before them", p and p["t"] == "2026-12-22T20:00Z", (p, run.out)); fresh(); got = 0
+for _ in range(5): n = Gone(g); run(n, keep=True); got += n.got()
+t("and each is asked for three times, no more", got == 7, got)
+
 # what must leave the choice out
 def out(name, passes, want="", prep=None, **k):
     fresh()
@@ -124,7 +141,7 @@ def out(name, passes, want="", prep=None, **k):
     n = Nasa(passes) if isinstance(passes, dict) else passes; p = run(n, keep=True, **k); t(f"left out: {name}", p is None and run.code == 0 and want in run.out, (p and p["t"], run.out)); return n
 out("no pass at all", {})
 out("all cloud", {"12-22 21:40": {"share": 0}})
-out("under a fifth of the water", {"12-22 21:40": {"share": .18}}); fresh(); buoys(which=[("46001", 32.0, -120.2), ("46002", 32.6, -120.2), ("46003", 33.2, -120.2)]); t("a little over a fifth is enough", run(Nasa({"12-22 21:40": {"share": .22}}), keep=True) is not None, run.out)
+WESTERN = [("46001", 32.0, -120.3), ("46002", 32.6, -120.3), ("46003", 33.2, -120.3)]; out("under a fifth of the water, with buoys enough", {"12-22 21:40": {"share": .18}}, prep=lambda: buoys(which=WESTERN)); fresh(); buoys(which=WESTERN); t("a little over a fifth is enough", run(Nasa({"12-22 21:40": {"share": .22}}), keep=True) is not None, run.out)
 out("only lower-quality readings", {"12-22 21:40": {"q": 4}})
 out("2.5 degrees warmer than the buoys", {"12-22 21:40": {"f": 68.5}}, "buoys"); out("2.5 degrees colder", {"12-22 21:40": {"f": 63.5}}, "buoys")
 t("1.8 degrees off is let through", run(Nasa({"12-22 21:40": {"f": 67.8}})) is not None)

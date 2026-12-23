@@ -34,8 +34,8 @@ MAX_AGE_H, MIN_SHARE = 24, 0.20
 F_MIN, F_MAX, ODD_SHARE = 46.0, 82.0, 0.01     # a reading outside is dropped; more than 1% of them outside refuses the pass
 MIN_BUOYS, MAX_OFF_F, BUOY_MIN = 3, 2.0, 60    # buoys read within an hour of the pass
 JOIN_MIN, SCRAP = 11, 0.01                     # two files of one crossing; a file that saw less than this share isn't kept
-BUDGET_S, MAX_NEW, MAX_TRIES = 100, 8, 3       # seconds for NASA; downloads a build; a damaged file is asked for this often
-MAX_GONE = 2                                   # files NASA lists but can't serve before it is left alone until the next build
+BUDGET_S, MAX_NEW, MAX_TRIES = 100, 8, 3       # seconds for NASA; downloads a build; a damaged or missing file is asked for this often
+MAX_GONE = 2                                   # files NASA fails on before it is left alone until the next build
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "..", "web", "data")
 PT, UTC = ZoneInfo("America/Los_Angeles"), dt.timezone.utc
 SEA = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "b_sea.npy")).astype(bool)
@@ -108,16 +108,16 @@ def buoy_rows(folder):
 
 
 def against_buoys(v, t, rows):
-    """{"n", "mid"}: how many buoys read within BUOY_MIN minutes of the pass where it saw the water, and its middle difference from them (F)."""
+    """{station: how far the pass was from it, F} for the buoys read within BUOY_MIN minutes of the pass where it saw the water."""
     best = {}
     for s, la, lo, bt, f in rows:
         gap = abs((bt - t).total_seconds())
         if gap <= BUOY_MIN * 60 and (s not in best or gap < best[s][0]): best[s] = (gap, la, lo, f)
-    off = []
-    for _, la, lo, f in best.values():
+    off = {}
+    for s, (_, la, lo, f) in best.items():
         i, j = round((LAT[0] - la) / N.STEP), round((lo - LON[0]) / N.STEP); b = v[max(0, i - 1):i + 2, max(0, j - 1):j + 2]
-        if np.isfinite(b).sum() >= 3: off.append(float(np.nanmean(b)) - f)
-    return {"n": len(off), "mid": round(statistics.median(off), 2) if off else None}
+        if np.isfinite(b).sum() >= 3: off[s] = round(float(np.nanmean(b)) - f, 2)
+    return off
 
 
 def load(folder):
@@ -144,13 +144,17 @@ def collect(folder, st, now, env, http, budget):
                 for e in todo:
                     p, x = os.path.join(tmp, "p.nc4"), {"updated": e["updated"]}; keep = os.path.join(folder, e["name"] + ".npz"); old = st.get(e["name"], {})
                     try:
-                        pace.download(N.box_url(e["url"]), p, tok, http, clock, N.MAX_BYTES); v = read_pass(p, e["t"]); x["share"] = round(share_of(v), 4)
+                        try: pace.download(N.box_url(e["url"]), p, tok, http, clock, N.MAX_BYTES)
+                        except pace.PaceError as err:
+                            if "HTTP 404" in str(err): raise N.Damaged("listed, but the file isn't there") from None
+                            raise
+                        v = read_pass(p, e["t"]); x["share"] = round(share_of(v), 4)
                         if share_of(v) >= SCRAP: np.savez_compressed(keep, f=np.round(v, 2).astype("f4")); x["kept"] = True
                         print(f"daypass: {stamp(e['t'])} saw {100 * x['share']:.0f}% of the water")
-                    except N.Damaged as err: x["tries"] = (old.get("tries", 0) if old.get("updated") == e["updated"] else 0) + 1; x["why"] = str(err); x.update({k: old[k] for k in ("kept", "share", "buoys") if old.get("kept") and k in old}); print(f"daypass: {stamp(e['t'])} {err}")   # (a good copy in hand stands)
-                    except pace.PaceError as err:   # listed but not served: the others may be, and it is asked for again next build
+                    except N.Damaged as err: x["tries"] = (old.get("tries", 0) if old.get("updated") == e["updated"] else 0) + 1; x["why"] = str(err); x.update({k: old[k] for k in ("kept", "share", "off") if old.get("kept") and os.path.exists(keep) and k in old}); print(f"daypass: {stamp(e['t'])} {err}")   # (a good copy in hand stands)
+                    except pace.PaceError as err:   # a server error on this one: the others may do, and it is asked for again next build
                         gone += 1
-                        if "login refused" in str(err) or not str(err).startswith("NASA answered HTTP") or gone >= MAX_GONE: raise
+                        if not str(err).startswith("NASA answered HTTP 5") or gone >= MAX_GONE: raise
                         print(f"daypass: {stamp(e['t'])} {err}"); continue
                     except N.TimesUp: raise
                     except N.NasaError as err: x["why"] = str(err); print(f"daypass: {stamp(e['t'])} refused: {err}")   # for what is in it: asked for again only when NASA posts it again
@@ -184,21 +188,23 @@ def choose(folder, st, now, rows, last_full):
             try:
                 with np.load(kept) as z: v = z["f"].astype(float)
                 if v.shape != WATER.shape: raise ValueError("size")
+                off = st[name]["off"] = {**st[name].get("off", {}), **against_buoys(v, pass_time(name), rows)}   # (kept with the file it is about: another posting starts over)
+                if off and abs(statistics.median(off.values())) > MAX_OFF_F: print(f"daypass: {stamp(pass_time(name))} left out: {statistics.median(off.values()):+.1f} F from the {len(off)} buoys"); continue   # each half by its own buoys, so a good one can't hide a bad one
                 parts[name] = v
             except Exception as e:  # noqa: BLE001 - a damaged copy: fetched again next build
                 print(f"daypass: the kept copy of {stamp(pass_time(name))} can't be read ({type(e).__name__})")
                 if os.path.exists(kept): os.remove(kept)
         if not parts: continue
-        main = max(parts, key=lambda k: share_of(parts[k])); v, t, x = parts[main], pass_time(main), st[main]   # its time: the part that saw the most
+        main = max(parts, key=lambda k: share_of(parts[k])); v, t = parts[main], pass_time(main)   # its time: the part that saw the most
         for name in parts: v = np.where(np.isnan(v), parts[name], v)
         day = t.astimezone(PT).date().isoformat()
         if share_of(v) < MIN_SHARE or day <= last_full or now - t >= dt.timedelta(hours=MAX_AGE_H): continue
-        b = x.get("buoys") or {}
-        if b.get("n", 0) < MIN_BUOYS or b.get("of") != sorted(parts): b = x["buoys"] = {**against_buoys(v, t, rows), "of": sorted(parts)}
-        if b["n"] < MIN_BUOYS: print(f"daypass: {stamp(t)} waits: only {b['n']} buoys to check it with"); continue
-        if abs(b["mid"]) > MAX_OFF_F: print(f"daypass: {stamp(t)} left out: {b['mid']:+.1f} F from the {b['n']} buoys"); continue
+        off = {k: d for name in parts for k, d in st[name]["off"].items()} | st[main]["off"]
+        if len(off) < MIN_BUOYS: print(f"daypass: {stamp(t)} waits: only {len(off)} buoys to check it with"); continue
+        mid = round(statistics.median(off.values()), 2)
+        if abs(mid) > MAX_OFF_F: continue
         q = np.where(np.isnan(v), 255, np.clip(np.rint((v - 45) / 0.16), 0, 254)).astype("u1")[::-1]   # big_export.py's T16, south row first
-        return {"sat": SAT, "t": stamp(t), "day": day, "seen": round(100 * share_of(v)), "buoys": {"n": b["n"], "mid": b["mid"]}, "credit": CREDIT,
+        return {"sat": SAT, "t": stamp(t), "day": day, "seen": round(100 * share_of(v)), "buoys": {"n": len(off), "mid": mid}, "credit": CREDIT,
                 "grid": {"lat0": round(float(LAT[-1]), 4), "lon0": round(float(LON[0]), 4), "res": N.STEP, "nx": len(LON), "ny": len(LAT)}, "t16": "t16:" + base64.b64encode(q.tobytes()).decode()}
     return None
 

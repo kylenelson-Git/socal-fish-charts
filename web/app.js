@@ -8163,7 +8163,7 @@ function loadHist() {
 // The last choice in the temperature days ("Today 1:40 PM"); dayIdx is PASS_K while it's on the map. Clouds leave holes: they are striped, never filled in.
 // A file that is not exactly as expected leaves the choice out, and so does a full map of that day or a later one.
 const PASS_K = -1, PASS_MS = 864e5, PM_WORDS = 'Surface, afternoon: on calm, sunny days it can be warmer than a boat’s gauge';
-let PASS = null;
+let PASS = null, passWhy = '';   // passWhy: why the one on the map went (a refresh by hand says it with its own news)
 function passFrom(j) {
   const p = j && j.v === 1 && j.pass, g = p && p.grid, t = p && typeof p.t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(p.t) ? Date.parse(p.t) : NaN;
   if (!Number.isFinite(t) || p.sat !== 'NOAA-20' || typeof p.credit !== 'string' || !p.credit || !Number.isFinite(p.seen) || p.seen < 20 || p.seen > 100 || typeof p.t16 !== 'string' || !p.t16.startsWith('t16:')) return null;
@@ -8182,12 +8182,12 @@ function passCheck() {   // its time is up, or that day's full map is here
   if (dayIdx !== PASS_K || passNow()) return;
   dayPick++; setDay(null); passGone();
 }
-function passGone() { const old = Date.now() - PASS.t > PASS_MS; PASS = null; hud(); shelfUI(); toast(`${old ? 'That satellite pass is over 24 hours old.' : 'That satellite pass isn’t the newest look any more.'} Showing Latest.`, 5000); }
+function passGone(why) { passWhy = `${why || (Date.now() - PASS.t > PASS_MS ? 'That satellite pass is over 24 hours old.' : 'That satellite pass isn’t the newest look any more.')} Showing Latest.`; PASS = null; hud(); shelfUI(); toast(passWhy, 5000); }
 async function loadPass() {
   let j; try { const r = await fetch('data/daypass.json', { cache: 'no-cache' }); if (r.status === 404) j = null; else if (!r.ok) return; else j = await r.json(); } catch (e) { if (!(e instanceof SyntaxError)) return; j = null; }   // no answer: the one in hand stays until its 24 hours are up
   if (!D) return; const was = PASS, p = passFrom(j), on = dayIdx === PASS_K; if (!p && !was) return;
   if (p) { PASS = p; if (on && passNow()) { if (p.t !== was.t || p.raw !== was.raw) { await setDay(PASS_K); hud(); } return; } }
-  else if (on) { dayPick++; setDay(null); PASS = null; hud(); toast('That satellite pass is no longer offered. Showing Latest.', 5000); } else PASS = null;
+  else if (on) { dayPick++; setDay(null); passGone('That satellite pass is no longer offered.'); } else PASS = null;
   passCheck(); shelfUI();
 }
 const todayTemp = () => NOWD ? NOWD.temp : temp;   // the catch log and spot list always use today's best guess
@@ -9721,12 +9721,13 @@ async function refreshData() {
     if (r.headers.get('X-SFC-Saved') != null) ok = false;   // the offline copy answered (no signal, or too slow): don't call it up to date
     const a = await chartFrom(r);
     if (a && D && a.built !== D.built) {
-      const one = dayIdx === PASS_K; if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
+      const one = dayIdx === PASS_K, then = curSel; if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
       D = a; G = D.grid; creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
       buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true;
       if (one && passNow()) setDay(PASS_K); else if (one) passGone();   // a pass on the map stays on it: only its own time, or that day's full map, ends it
       { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
+      if (one && dayIdx === PASS_K && then && !curSel) { const me = dayPick; await loadPast(); if (me === dayPick && !curSel && curHours(laDay(new Date(then.t))).includes(then.t)) { curSel = then; apply(); hud(); refreshTappedCurrent(); shelfUI(); } }   // and yesterday's pass keeps the hour of currents it was with
     }
     dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
   } catch (e) { ok = false; /* offline: keep what we have */ }
@@ -9741,7 +9742,7 @@ function refreshAll() {
   const btns = $$('[data-refresh]'); btns.forEach(b => b.classList.add('spin'));
   refreshing = (async () => {
     if (navigator.onLine === false) { toast('No signal. Showing what’s saved on your phone.', 4000); return; }
-    toast('Refreshing…', 0); const t0 = Date.now();
+    toast('Refreshing…', 0); passWhy = ''; const t0 = Date.now();
     const [{ fresh, ok }, newApp] = await Promise.all([refreshData(), swCheck(), loadMarine(true), loadLive(true), loadForecast(true), loadTides()]);
     if (!ok) { toast('Couldn’t reach the server. Showing what’s saved on your phone. Try again in a minute.', 5000); return; }
     fbFlush(); tidePrefetch(); crewPoll(true);
@@ -9753,7 +9754,7 @@ function refreshAll() {
     const did = [], miss = [], and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
     (alertsAt >= t0 && !alertsFailed ? did : miss).push('warnings'); (fcOkAt >= t0 ? did : miss).push('forecasts'); (windOkAt >= t0 ? did : miss).push('wind');
     const chk = (did.length ? ` ${and(did).replace(/^./, x => x.toUpperCase())} checked just now.` : '') + (miss.length ? ` Couldn’t check ${and(miss)} just now.` : '');
-    toast(`${fresh ? 'Updated ✓ New temps' : 'Temps'} from the ${built} update${fresh ? '' : ' (new ones about every hour)'}`
+    toast(`${passWhy ? `${passWhy} ` : ''}${fresh ? 'Updated ✓ New temps' : 'Temps'} from the ${built} update${fresh ? '' : ' (new ones about every hour)'}`
       + `${cur ? `. Radar grids · ${cur}` : ''}.${chk}`, 7000);
   })().catch(() => toast('Couldn’t refresh everything. Try again in a minute.', 4000)).finally(() => { refreshing = null; btns.forEach(b => b.classList.remove('spin')); });
   return refreshing;
