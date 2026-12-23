@@ -8710,35 +8710,45 @@ function tidyName(t, first = true) {   // first: t starts where its line does, s
 // with fewer, which are a depth or a temperature.
 const elseWhere = (r, o) => !!o && inBox(o.lat, o.lon) && (Math.abs(r.lat - o.lat) > 7e-4 || Math.abs(r.lon - o.lon) > 7e-4), otherWay = (r, o) => elseWhere(r, o) && (o.d > 2 || r.d < 3);
 // a depth or a wind says so ("28.5 ft", "110 m"), and is never part of a position. Not "Ft Rosecrans", and not a number with three decimals or more
-const UNIT = /^\s*(?:[fF][tT]|[fF]eet|FEET|[fF][mM]|[fF]athoms?|m|meters?|metres?|kn|kts?)\b(?!\.?[ \t]+[A-Z][a-z]|\s*:\s*\d+(?![\d.]))/, METERS = /^\s*m\b/;
+const UNIT = /^\s*(?:[fF][tT]|[fF]eet|FEET|[fF][mM]|[fF]athoms?|m|meters?|metres?|kn|kts?)\b(?!\.?[ \t]+[A-Z][A-Za-z]|\s*:\s*\d+(?![\d.]))/, METERS = /^\s*m\b/;
 function parseLine(line, asIs = false, from = 0, deep = 0) {   // from: skip that many numbers; deep: how many readings within readings (three at most, so a long line stays quick)
   // v0.18.4: decimal commas ("32,45 -117,20"). Read as written, that line was taken for degrees and minutes and landed 18 nm away. A line with no
   // decimal point and a comma between digits is tried with the commas as decimal points first; if that gives no position it's read as written.
   if (!asIs && !/\d\.\d/.test(line) && /\d,\d/.test(line)) { const hit = parseLine(line.replace(/(\d),(?=\d)/g, '$1.'), true, from); if (hit) return { ...hit, two: hit.two || (!from && otherWay(hit, parseLine(line, true))) }; }
-  const nums = [...line.matchAll(/[-+]?\d+(?:\.\d+)?/g)].map(m => ({ v: Math.abs(parseFloat(m[0])), dec: m[0].includes('.'), neg: m[0][0] === '-' && !/[\p{L}\d]/u.test(line[m.index - 1] || ''), d: (m[0].split('.')[1] || '').length, i: m.index, j: m.index + m[0].length })).map(n => ({ ...n, u: n.d < 3 && UNIT.test(line.slice(n.j, n.j + 16)) && !(n.d === 2 && METERS.test(line.slice(n.j, n.j + 16))) }));
-  const isInt = n => !n.dec, feet = n => n.u && !METERS.test(line.slice(n.j)), MK = '[\\s°º˚′’\'″”"]*';
+  const nums = [...line.matchAll(/[-+]?\d+(?:\.\d+)?/g)].map(m => ({ v: Math.abs(parseFloat(m[0])), dec: m[0].includes('.'), neg: m[0][0] === '-' && !/[\p{L}\d]/u.test(line[m.index - 1] || ''), d: (m[0].split('.')[1] || '').length, i: m.index, j: m.index + m[0].length })).map(n => ({ ...n, u: n.d < 3 && UNIT.test(line.slice(n.j, n.j + 16)) && !(n.d === 2 && (n.neg || n.v > 60) && METERS.test(line.slice(n.j, n.j + 16))) }));
+  const isInt = n => !n.dec, feet = n => n.u && !METERS.test(line.slice(n.j)), MK = '(?:[\\s°º˚′’\'″”"]|(?:deg(?:rees?)?|min(?:utes?)?|sec(?:onds?)?)(?![A-Za-z])\\.?)*';
   // is this group of numbers (a[p] to a[q]) called a latitude (N) or a longitude (W), by a letter on either side or a label in front?
-  const said = (a, p, q, re, label) => new RegExp(`^${MK}(?:${re})(?![A-Za-z])`, 'i').test(line.slice(a[q].j, a[q].j + 16)) || new RegExp(`(?:^|[^A-Za-z])(?:${re}|${label})[\\s:=.]*$`, 'i').test(line.slice(Math.max(0, a[p].i - 14), a[p].i));
-  const isW = (a, p, q) => said(a, p, q, 'W(?:est)?', 'lon(?:g(?:itude)?)?|lng'), isN = (a, p, q) => said(a, p, q, 'N(?:orth)?', 'lat(?:itude)?');
+  const said = (a, p, q, re, label) => new RegExp(`^${MK}(?:${re})(?![A-Za-z])`, 'i').test(line.slice(a[q].j, a[q].j + 24)) || new RegExp(`(?:^|[^A-Za-z])(?:${re}|${label})[\\s:=.()NW-]*$`, 'i').test(line.slice(Math.max(0, a[p].i - 20), a[p].i));
+  const isW = (a, p, q) => said(a, p, q, 'W(?:est)?', 'lon(?:g(?:itude?)?)?|lng'), isN = (a, p, q) => said(a, p, q, 'N(?:orth)?', 'lat(?:itude?)?');
+  // longitude first in degrees and minutes (h: 2) or with seconds (3). 0: no, it's other numbers, like a depth and a date ("118, 5/23/23 6:32"); 1: perhaps; 2: letters, labels, decimals or degree marks say so,
+  // or the two are alone on two lines
+  const lonFirst = (a, h) => {
+    const gap = (x, y) => line.slice(x.j, y.i).replace(/(?:deg(?:rees?)?|min(?:utes?)?|sec(?:onds?)?)(?![A-Za-z])\.?/gi, ''), deg = n => /^\s*(?:[°º˚]|deg)/i.test(line.slice(n.j)); let mid = gap(a[h - 1], a[h]);
+    for (let i = 1; i < 2 * h; i++) if (i !== h && !/^[ \t\u00a0°º˚′’'″”"-]*$/.test(gap(a[i - 1], a[i]))) return 0;
+    if (feet(a[h - 1]) || feet(a[2 * h - 1]) || /\p{L}/u.test(mid.replace(/(^|[^A-Za-z])(?:W(?:est)?|N(?:orth)?|lat(?:itude?)?|lon(?:g(?:itude?)?)?|lng)(?![A-Za-z])/gi, '$1').replace(/(^|[^A-Za-z])[NW](?![A-Za-z])/gi, '$1'))) return 0;
+    if ((isW(a, 0, h - 1) && isN(a, h, 2 * h - 1)) || (deg(a[0]) && deg(a[h])) || (/\n/.test(mid) && !/\d/.test(line.slice(0, a[0].i)) && !/\d/.test(line.slice(a[2 * h - 1].j)))) return 2;
+    const two = n => n.dec && /^-?\d\d\./.test(line.slice(n.i)); return h === 3 ? 1 : two(a[1]) && two(a[3]) ? 2 : a[1].dec || a[3].dec ? 1 : 0;   // ("117 05.7": minutes are written with two digits; "Tide 118 5.2 26 3.1" isn't sure)
+  };
   let far = false;   // far: a position outside this area was passed over
   for (let k = from; k < nums.length; k++) {
-    const a = nums.slice(k, k + 6); let lat = null, lon = null, used = 0, odd = far; if (a[0].u) continue;
+    const a = nums.slice(k, k + 6); let lat = null, lon = null, used = 0, odd = far, sure = 2; if (a[0].u) continue;
     if (a.length >= 6 && isInt(a[0]) && LATR(a[0].v) && isInt(a[1]) && MIN(a[1].v) && MIN(a[2].v) && isInt(a[3]) && LONR(a[3].v) && isInt(a[4]) && MIN(a[4].v) && MIN(a[5].v)) {
       lat = a[0].v + a[1].v / 60 + a[2].v / 3600; lon = a[3].v + a[4].v / 60 + a[5].v / 3600; used = 6;               // degrees minutes seconds
     } else if (a.length >= 4 && isInt(a[0]) && LATR(a[0].v) && MIN(a[1].v) && !feet(a[1]) && isInt(a[2]) && LONR(a[2].v) && MIN(a[3].v)) {
       lat = a[0].v + a[1].v / 60; lon = a[2].v + a[3].v / 60; used = 4;                                                 // degrees and decimal minutes
-    } else if (a.length >= 6 && isInt(a[0]) && LONR(a[0].v) && isInt(a[1]) && MIN(a[1].v) && MIN(a[2].v) && isInt(a[3]) && !a[3].u && LATR(a[3].v) && isInt(a[4]) && MIN(a[4].v) && MIN(a[5].v) && isW(a, 0, 2) && isN(a, 3, 5)) {
-      lon = a[0].v + a[1].v / 60 + a[2].v / 3600; lat = a[3].v + a[4].v / 60 + a[5].v / 3600; used = 6;               // the same two, longitude first: only when letters, labels or decimals say so ("118, 5/23/23 6:32" is a depth and a date)
-    } else if (a.length >= 4 && isInt(a[0]) && LONR(a[0].v) && MIN(a[1].v) && isInt(a[2]) && !a[2].u && LATR(a[2].v) && MIN(a[3].v) && !feet(a[1]) && !feet(a[3]) && ((a[1].d > 1 && a[3].d > 1) || (isW(a, 0, 1) && isN(a, 2, 3)))) {
+    } else if (a.length >= 6 && isInt(a[0]) && LONR(a[0].v) && isInt(a[1]) && MIN(a[1].v) && MIN(a[2].v) && isInt(a[3]) && !a[3].u && LATR(a[3].v) && isInt(a[4]) && MIN(a[4].v) && MIN(a[5].v) && (sure = lonFirst(a, 3))) {
+      lon = a[0].v + a[1].v / 60 + a[2].v / 3600; lat = a[3].v + a[4].v / 60 + a[5].v / 3600; used = 6;               // the same two, longitude first
+    } else if (a.length >= 4 && isInt(a[0]) && LONR(a[0].v) && MIN(a[1].v) && isInt(a[2]) && !a[2].u && LATR(a[2].v) && MIN(a[3].v) && (sure = lonFirst(a, 2))) {
       lon = a[0].v + a[1].v / 60; lat = a[2].v + a[3].v / 60; used = 4;
     } else if (a.length >= 2 && a[0].dec && a[1].dec && !a[1].u && LATR(a[0].v) && LONR(a[1].v)) { lat = a[0].v; lon = a[1].v; used = 2;   // decimal degrees
     } else if (a.length >= 2 && a[0].dec && a[1].dec && !a[1].u && LONR(a[0].v) && LATR(a[1].v)) { lat = a[1].v; lon = a[0].v; used = 2;   // longitude first
     }
     if (lat == null) continue;
     const half = used / 2, later = () => deep < 3 ? parseLine(line, true, k + 1, deep + 1) : null, mark = n => /^\s*[°º˚]/.test(line.slice(n.j));
+    if (sure < 2) { const o = later(); if (o && o.first && o.k < k + used) continue; odd = true; }
     if (used > 2 && isInt(a[1]) && LATR(a[1].v) && mark(a[1]) && !mark(a[0])) { if (later()) { if (mark(a[half])) continue; odd = true; } }   // (the second number has the degree mark, as the longitude's degrees do: the first one isn't part of it. In "32 25° 07 N 117 22° 27 W" the mark is only a slip)
-    if (used > 2 && LATR(a[0].v) && !isN(a, 0, half - 1)) { const o = later(); if (o && !o.first && o.f > 2 && o.k < k + used) { if (o.says) continue; odd = true; } }   // ("5/23/23: 117°22'27"W 32°45'07"N")
-    if (!inBox(lat, -lon)) { const o = later(); if (o && inBox(o.lat, o.lon)) { far = true; continue; } }
+    if (used > 2 && LATR(a[0].v) && !isN(a, 0, half - 1)) { const o = later(); if (o && !o.first && o.f > 2 && o.k < k + used) { if (o.says) continue; odd = odd || !o.two; } }   // ("5/23/23: 117°22'27"W 32°45'07"N")
+    if (!inBox(lat, -lon)) { const o = later(); if (o && inBox(o.lat, o.lon) && (used > 2 || o.k >= k + used)) { far = true; continue; } }
     const i0 = a[0].i, j0 = a[used - 1].j;   // (before the numbers only N and W count as hemisphere letters: on this coast a lone S or E there is the end of a name, like "Kelp edge S")
     const pin = line.slice(j0).match(/^[^@]*?!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/), inLink = (pin ? /(?:https?:\/\/|www\.|\b(?:[\w-]{1,63}\.){1,3}[a-z]{2,3}\/)(?:(?!https?:).)*$/i : /(?:https?:\/\/|www\.|goo\.gl\/|\bgoogle\.[a-z.]{2,6}\/)\S*[@=/]-?$/i).exec(line.slice(0, i0));   // (a map link's own position: the rest of the link isn't a name. pin: Google Maps gives the middle of the map first, then the pin)
     if (pin) { lat = +pin[1]; lon = Math.abs(pin[2]); }
@@ -8763,6 +8773,7 @@ const ocrFix = t => String(t).replace(/[º˚*]/g, '°').replace(/[’‘`´′]/
   .replace(/(^|[^\w.])(\d{2,3})(?:\s*°\s*|\s+)(\d{2})\s*(?:\.\s+|,\s+(?!(?:1[0-2]\d|[23]\d)(?:\s*°\s*|\s+)\d{1,2}(?!\d)))(\d{2,4})(?![\d.]|\s*(?:ft|feet|fm|fathoms?|m|meters?)\b)/gi, (m, a, b, c, d, i, all) => b < 60 && /(?:^|\D)(?:1[0-2]\d|[23]\d)\s+$/.test(all.slice(Math.max(0, i - 4), i) + a) ? m : `${a}${b} ${c}.${d}`);  // 45. 123 → 45.123 (never from inside a number: in "-117.3743, 90 ft" the 90 is a depth; and not in "32 45 07, 117 22 27", where the next number starts the longitude)
 const NOT_NAME = /^(markers?|waypoints?|way ?points|routes?|tracks?|archive|favou?rites|edit|done|search|cancel|back|sort|select( all)?|share|export|import|name|position|coordinates?|latitude|longitude|lat|lon|long|depth|distance|bearing|icon|symbol|notes?|details|today|yesterday|menu|map|chart|delete|ok|close)$/i;
 const nameLike = t => { const x = t.replace(/[^\p{L}\p{N} '&#./()-]/gu, ' ').replace(/\s{2,}/g, ' ').trim(); return x.length >= 2 && x.length <= 60 && (x.match(/\p{L}/gu) || []).length >= 2 && !NOT_NAME.test(x) && !/^\d[\d\s:%.]*$/.test(x) ? x : ''; };
+const across = t => /(?:^|\D)1[0-2]\d\D+[0-5]?\d(?:\.\d+)?\D+(?:[0-5]?\d(?:\.\d+)?\D+)?[23]\d\D+[0-5]?\d(?!\d)/.test(t);   // across: degrees and minutes, the longitude first, all on one line
 function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, lon, c, raw, at: its line }], bad }
   const spots = [], bad = [], link = t => { t = String(t); return /%[2C]/i.test(t) ? t.replace(/%C2%B0/gi, '°').replace(/%2C/gi, ',').replace(/%20/g, ' ').replace(/%22/g, '"').replace(/%27/g, '\'') : t; }, fix = t => ocrFix(link(t)).trim(), sq = t => t.replace(/\s+/g, ' '), solo = t => { const m = t.match(/\d+(?:\.\d+)?/g) || []; return m.length === 1 ? (m[0].split('.')[1] || '').length : 9; };   // link: the marks in a map link as they are; solo: how many decimals the only number on a line has
   const decs = t => { const m = t.match(/\d+(?:\.\d+)?/g) || ['']; return (m[m.length - 1].split('.')[1] || '').length; }, bare = t => !!t && /\d/.test(t) && !/\p{L}{2}/u.test(t.replace(/lat(?:itude)?|lon(?:g(?:itude)?)?|lng|north|west|deg(?:rees)?|depth|feet|ft/gi, ''));   // decs: the decimals of its last number; bare: numbers with no name
@@ -8775,13 +8786,14 @@ function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, l
     if (!r && i + 1 < lines.length) {   // latitude on this line, longitude on the next, or the other way round
       const N = fix(lines[i + 1].t), deep = /(^|[^\d.])\d{2}\.\d{3,} ?(?:°|deg(?:rees?)?\.?)? ?(?:N(?:orth)?)?[ ,]*$/i.test(sq(L)) && /^\D*1[0-2]\d\.\d{3,}\D+\d{2}(\.\d{1,2})?(?![\d.])/.test(N)
         || /(^|[^\d.])1[0-2]\d\.\d{3,} ?(?:°|deg(?:rees?)?\.?)? ?(?:W(?:est)?)?[ ,]*$/i.test(sq(L)) && /^\D*\d{2}\.\d{3,}\D+1[0-2]\d(\.\d{1,2})?(?![\d.])/.test(N);   // (deep: "-117.3743, 28.5 ft" under a latitude has its depth after it, not a latitude; and the same with the longitude on top)
-      const alone = N && parseLine(N), tail = !!alone && !alone.first && alone.f > 2, all = N && (deep || tail || !alone) ? parseLine(`${L}\n${N}`) : null, both = tail && !(all && all.first) ? null : all;   // (tail: "114 30 28 W, 28.5" under a latitude: longitude first, or the rest of a position with a depth)
+      const alone = N && parseLine(N), tail = !!alone && !alone.first && alone.f > 2, whole = !!N && across(L) && across(N), all = N && !whole && (deep || tail || !alone) ? parseLine(`${L}\n${N}`) : null, both = tail && !(all && all.first) ? null : all;   // (tail: "114 30 28 W, 28.5" under a latitude: longitude first, or the rest of a position with a depth)
+      if (whole && !alone) { bad.push(L); pend = ''; continue; }   // (each line is a spot of its own that can't be read for sure: never one's latitude with the other's longitude)
       if (both) {
         const N2 = i + 2 < lines.length ? fix(lines[i + 2].t) : '', o = !deep && N2 && !parseLine(N2) ? parseLine(`${N}\n${N2}`) : null;   // the next line may go with the one after it instead, when this one is a depth
         if (o && o.first !== both.first && order === o.first) { if (solo(L) < 3) continue; joined = true; }   // (the spot before was written that way)
         else if (o && o.first !== both.first && order === null) joined = solo(L) < 3 && solo(L) < solo(N2);
         if (o && o.first !== both.first && !joined && decs(N2) >= decs(L) && (!bare(L) || !bare(up)) && bare(N2) && !bare(i + 3 < lines.length ? fix(lines[i + 3].t) : '')) joined = true;   // (three numbers on their own, or a name and a number over two: the first or the last is a depth)
-        joined = joined || both.two || tail; if (!joined) order = both.first;
+        joined = joined || both.two || (tail && !(alone.two && both.f === 6)); if (!joined) order = both.first;
         r = both; raw = `${L} ${N}`; c = c == null || lines[i + 1].c == null ? c ?? lines[i + 1].c : Math.min(c, lines[i + 1].c); i++; taken = i;
       }
     }
@@ -8798,7 +8810,7 @@ function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, l
 }
 // a semicolon ends a spot, or sits between the numbers of one ("-117.3743;32.7621;28.5"): then the line is read whole
 const spotLines = text => String(text).split(/\r?\n/).flatMap(l => {
-  if (!l.includes(';')) return [l]; const parts = l.split(';'), all = parts.join(', '), read = (t, from) => parseLine(ocrFix(t), false, from), r = read(all); if (!r || read(all, r.k + r.f)) return parts;
+  if (!l.includes(';')) return [l]; const parts = l.split(';'), all = parts.join(', '), read = (t, from) => parseLine(ocrFix(t), false, from), r = read(all); if (!r || read(all, r.k + r.f) || parts.filter(t => read(t)).length > 1 || parts.filter(across).length > 1) return parts;
   return r.two || !parts.some(t => { const o = read(t); return o && !elseWhere(r, o); }) ? [all] : parts; });
 const parseSpots = text => parseBlock(spotLines(text).map(t => ({ t, c: null })));
 // files other apps make: Google Maps saved places and anything else in GeoJSON; a spreadsheet saved as CSV with named columns; KMZ
