@@ -115,7 +115,7 @@ async def main():
           tiles: [...document.querySelectorAll('#tiles .htile')].map(t => t.querySelector('.hnum').textContent + ' ' + t.querySelector('.htname').textContent),
           labs: [...document.querySelectorAll('#line .hlab')].map(x => x.textContent), vals: [...document.querySelectorAll('#line .hval')].map(x => x.textContent),
           line: document.querySelector('#line').getAttribute('aria-label'), chip: document.querySelector('#warnChip').hidden ? null : document.querySelector('#warnChip').innerText.trim(),
-          chipBg: getComputedStyle(document.querySelector('#warnChip')).backgroundColor, age: document.querySelector('#ageChip').hidden ? null : document.querySelector('#ageChip').innerText.trim(),
+          chipBg: getComputedStyle(document.querySelector('#warnChip .ht > .warning')).backgroundColor, age: document.querySelector('#ageChip').hidden ? null : document.querySelector('#ageChip').innerText.trim(),
           theme: document.querySelector('meta[name=theme-color]').content, text: document.querySelector('#home').innerText,
           pic: (() => { const c = document.querySelector('#homePic'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, p = document.createElement('i'); p.style.color = getComputedStyle(document.documentElement).getPropertyValue('--hpic-land').trim(); document.body.appendChild(p); const [lr, lg] = getComputedStyle(p).color.match(/\d+/g).map(Number); p.remove(); let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] !== lr || d[i + 1] !== lg) n++; return n / (d.length / 4); })(),   // (not land: the style's land color, v0.34.0)
           portIdx: sfcT.S.port }))()""")
@@ -123,12 +123,12 @@ async def main():
               and h["tiles"] == ["2 Groups", "3 Plan", "4 Log book", "5 Settings"] and h["labs"] == ["Wind", "Waves", "Water", "Tide"], h)
         check("the_one_line_reads_the_buoys_and_next_harbor_tide_and_never_says_go_or_safe", bool(re.match(r"^At Mission Bay: .*", h["line"] or ""))
               and all(v and v != "—" for v in h["vals"]) and not re.search(r"\b(go|safe)\b", (h["line"] or "") + " " + h["text"], re.I), {"line": h["line"], "vals": h["vals"]})
-        hred = await pg.evaluate(TOKC, "--hred")
-        check("a_gale_warning_offshore_shows_as_a_red_chip", h["chip"] == "GALE WARNING OFFSHORE" and h["chipBg"] == hred == DAY["--hred"], {"chip": h["chip"], "bg": h["chipBg"], "token": hred})
+        # (Tester fixes 1: a banner above the picture for each of the harbor's waters; it was a chip on the picture)
+        check("a_gale_warning_offshore_shows_as_a_red_banner_with_its_end", h["chip"] == "Offshore: Gale Warning\nUntil Sat 12:15 PM" and h["chipBg"] == "rgb(149, 59, 35)", {"chip": h["chip"], "bg": h["chipBg"]})
         # v0.29.1 (review): the chip says what the top bar's stamp says of the temperatures (the sharp satellite day, Dec 9 in the pinned
         # data, two days before its clock), and it's orange because that day is before yesterday
         agec = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return { old: c.classList.contains('old'), bg: getComputedStyle(c).backgroundColor }; })()")
-        check("the_picture_shows_temperatures_and_its_chip_says_the_temps_day", h["pic"] > 0.3 and h["age"] == "TEMPS DEC 9", {"pic": h["pic"], "age": h["age"]})
+        check("the_picture_shows_temperatures_and_its_chip_says_the_temps_day", h["pic"] > 0.3 and h["age"] == "TEMPS DEC 9 · 2 DAYS OLD", {"pic": h["pic"], "age": h["age"]})
         hwarn = await pg.evaluate(TOKC, "--hwarn")
         check("temps_from_before_yesterday_make_the_chip_orange", agec == {"old": True, "bg": hwarn} and hwarn == DAY["--hwarn"], [agec, hwarn])
         check("home_takes_its_styles_page_color_up_to_the_status_bar", h["theme"] == "#FAF6EE", h["theme"])   # (Day's page; v0.31.0's #0A0B0C with the styles off: test_styles.py)
@@ -611,13 +611,14 @@ async def main():
             lo: sc.querySelector('.hslo').textContent, hi: sc.querySelector('.hshi').textContent, label: c.getAttribute('aria-label'), ink: getComputedStyle(sc.querySelector('.hslo')).color, bg: cs.backgroundColor }; })()""")
         lo, hi = pic["range"] or [0, 0]; pic["tok"] = await pg.evaluate(TOKC, "--hpill-ink")
         stamp = await pg.evaluate("[document.querySelector('#stamp').textContent, document.querySelector('#ageChip').innerText.trim()]")   # (no warning here, so the stamp shows its temps part)
-        check("the_chip_says_what_the_stamp_says_of_the_temps", stamp[0].startswith("Temps Dec 9 ·") and stamp[1] == "TEMPS DEC 9", stamp)
+        check("the_chip_says_what_the_stamp_says_of_the_temps", stamp[0].lower() == stamp[1].lower() and stamp[1] == "TEMPS DEC 9 · 2 DAYS OLD", stamp)
         check("the_picture_is_drawn_at_the_phones_pixels_with_few_temperature_reads", pic["w"] == pic["cw"] * 2 and pic["h"] == pic["ch"] * 2 and 0 < pic["calls"] < 12000, pic)
         check("its_colors_are_fit_like_the_temps_maps_and_a_scale_says_the_ends", pic["scale"] and hi - lo >= 2
               and pic["lo"] == f"{lo:.1f}°F" and pic["hi"] == f"{hi:.1f}°F" and pic["label"] == f"Water temperatures around Mission Bay, {lo:.1f} to {hi:.1f}°F" and pic["ink"] == pic["tok"] == DAY["--hpill-ink"], pic)
         await ctx.close()
         DOT = """(() => { const c = document.querySelector('#homePic'), r = c.getBoundingClientRect(), [x, y] = (c.dataset.dot || '').split(',').map(Number), R = 6 + 1.25 + 2, out = [];
-          const items = ['#warnChip', '#ageChip', '#picScale'].map(s => document.querySelector(s)).filter(e => !e.hidden).map(e => [e.id, e.getBoundingClientRect()]);
+          const w = document.querySelector('#warnChip'), banner = !w.hidden && w.classList.contains('multiple'); if (banner && w.getBoundingClientRect().bottom > r.top) out.push('the banners cover the picture');   // (Tester fixes 1: above it)
+          const items = [...(banner ? [] : ['#warnChip']), '#ageChip', '#picScale'].map(s => document.querySelector(s)).filter(e => !e.hidden).map(e => [e.id, e.getBoundingClientRect()]);
           for (const [id, b] of items) { const nx = Math.max(b.left, Math.min(r.left + x, b.right)), ny = Math.max(b.top, Math.min(r.top + y, b.bottom));
             if (Math.hypot(nx - r.left - x, ny - r.top - y) < R) out.push(id + ' covers the dot');
             if (b.left < r.left || b.right > r.right || b.top < r.top || b.bottom > r.bottom) out.push(id + ' runs off the picture'); }

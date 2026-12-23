@@ -86,12 +86,13 @@ async def main():
         check("plus_6h_tomorrows_high_shows_day", c[6]['Tide']['value']=='HIGH' and c[6]['Tide']['sub']=='4.1 ft' and 'Sat 3:00 AM' in st[6]['line'], st[6])
         check("plus_6h_chip_still_fresh_chart_15h_old", st[6]['chip'] and not st[6]['chip']['old'], st[6]['chip'])
 
-        # +30 h: the buoys past 12 h are dropped; Water falls back to the map, old with the temps; no remaining tide predictions; the chip old
+        # +30 h: the buoys past 12 h are dropped; Water falls back to the map; no remaining tide predictions. Yesterday's satellite look on the newest
+        # chart is 1 day old, so nothing is marked old: the age counts from the look, not from the build (Tester fixes 1; it was the build's 24 hours)
         for k in ('Wind', 'Waves'):
             check(f"plus_30h_{k.lower()}_reading_over_12h_is_dropped", c[30][k]['value'] == '—' and c[30][k]['sub'] == 'Over 12 h old' and c[30][k]['old'], c[30][k])
-        check("plus_30h_water_falls_back_to_the_map_and_is_old_with_the_temps", c[30]['Water']['value'] != '—' and c[30]['Water']['sub'] == 'Satellite, Dec 11' and c[30]['Water']['old'], c[30]['Water'])
+        check("plus_30h_water_falls_back_to_the_map_and_yesterdays_look_is_not_old", c[30]['Water']['value'] != '—' and c[30]['Water']['sub'] == 'Satellite, Dec 11' and not c[30]['Water']['old'], c[30]['Water'])
         check("plus_30h_past_or_malformed_predictions_cannot_be_a_zero_tide", c[30]['Tide']['value']=='—' and c[30]['Tide']['sub']=='No data' and 'next tide unavailable' in st[30]['line'], st[30])
-        check("plus_30h_chip_is_old_chart_over_24h", st[30]['chip'] and st[30]['chip']['text'] == 'TEMPS DEC 11' and st[30]['chip']['old'] and st[30]['chip']['bg'] != st[0]['chip']['bg'], [st[0]['chip'], st[30]['chip']])
+        check("plus_30h_chip_counts_from_the_look_not_the_build", st[30]['chip'] and st[30]['chip']['text'] == 'TEMPS DEC 11' and not st[30]['chip']['old'], [st[0]['chip'], st[30]['chip']])
         check("the_clock_moved_as_asked", all(abs(st[h]['now'] - (FIX.timestamp() * 1000 + h * 3600000)) < 120000 for h in st), {h: st[h]['now'] for h in st})
         # Delay the first harbor until after the second has saved a real zero.
         # Use the normal harbor selector. Nothing leaves the offline fixture.

@@ -465,14 +465,9 @@ window.sfcHomeStart = A => {
   const ageWords = h => (h < 48 ? `${Math.round(h)} h old` : `${Math.round(h / 24)} days old`);
   const windWord = kn => (kn < 1 ? 'Calm' : kn < 10 ? 'Light' : kn < 15 ? 'Moderate' : kn < 20 ? 'Fresh' : 'Strong');
   const knots = n => `${n} knot${n === 1 ? '' : 's'}`;
-  // the temperatures' day, as the stamp up top says it (app.js's own: the sharp satellite day), and whether it's old: before
-  // yesterday in Pacific time, or the chart over 24 hours old by the app's own rule (chartAgeH). A chart without the sharp map
-  // (the blend alone) is never shown plain: it gets the same warning look
-  function tempsOld() {
-    const d = A.tempsDay(), age = A.chartAgeH(), today = laDay(new Date());
-    const yest = new Date(Date.parse(`${today}T12:00:00Z`) - 864e5).toISOString().slice(0, 10);
-    return (!!d && d < yest) || (age != null && age > 24) || !!(A.tempsBlend && A.tempsBlend()) || !!(A.tempsNote && A.tempsNote());   // Dec 12 bug: a temperature feed on its last good copy (the map warns of it too)
-  }
+  // whether the temperatures are marked old: the app's own rule (app.js tempsLook, the same on every screen), or a temperature feed on its
+  // last good copy (Dec 12 bug: the map warns of it too)
+  const tempsOld = () => { const t = A.tempsLook(); return !!(t && t.old) || !!(A.tempsNote && A.tempsNote()); };
   // the nearest buoy's reading within 25 nm, unless it's over 12 hours old (Plan's Today drops those too: then { stale })
   function young(key, tkey) {
     const o = nearestObs(harborPoint(), key, 25); if (!o) return null;
@@ -579,50 +574,28 @@ window.sfcHomeStart = A => {
     return b;
   }
 
-  // the chip: the same order as the stamp up top (a warning for the harbor, a storm near, an advisory, warnings not checked)
+  // the warnings above the picture: one banner for the offshore waters and one for inshore (app.js areaBanners), the same look for one or
+  // several, with a storm near the harbor first when no warning outranks it. With none, a chip says when they weren't checked.
   function drawAlert() {
     const chip = $('#warnChip'), t = chip.querySelector('.ht'), now = Date.now();
-    let hw = null, hs = null, failed = false; try { hw = harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null; } catch (e) { failed = !hw; console.error('Home: the warnings couldn’t be read', e); }
-    const unchecked = failed || (!hw && !hs && A.alertsTried && (A.alertsFailed || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
-    const others = failed ? [] : A.harborOthers(hs ? null : hw,now);
-    const next = !hw && !hs ? others.shift() : null;
-    chip.hidden = !(hw || hs || unchecked || next) || !portSet();
+    let hs = null, rows = [], failed = false;
+    try { const hw = harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null; rows = A.areaBanners(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
+    if (hs) rows = [{ warn: true, title: stormTitle(hs), detail: 'Storm track. Open Plan for the advisory' }, ...rows];
+    const unchecked = failed || (!rows.length && A.alertsTried && (A.alertsFailed || A.alertsPartial || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
+    chip.hidden = !(rows.length || unchecked) || !portSet();
     if (chip.hidden) return;
-    if (hw && hw.rank > 2) { chip.className = 'hchip warn'; t.textContent = hw.label; }
-    else if (hs) { chip.className = 'hchip warn'; t.textContent = stormTitle(hs); }
-    else if (hw) { chip.className = 'hchip adv'; t.textContent = hw.label; }
-    else if (next) {
-      chip.className = next.rank>2?'hchip warn':'hchip adv';
-      t.textContent = next.label;
+    if (!rows.length) {
+      if (!A.alertsAt || failed || (A.alertsPartial && !A.alertsFailed)) { alertFailed(); return; }
+      chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`;
+      chip.title = `${t.textContent}. Open Plan for details`; chip.setAttribute('aria-label', chip.title); return;
     }
-    else if (A.alertsAt && !failed) { chip.className = 'hchip unchecked'; t.textContent = `Warnings not checked since ${when(A.alertsAt)}`; }
-    else alertFailed();
-    const secondary = others.shift();
-    if (secondary || (!hs && (hw || next) && /May apply|Last known/i.test(t.textContent))) {
-      // Select for urgency first, then keep the visible pair in start order
-      // as the phone crosses the 12 h boundary. Each row owns its status.
-      const all=A.harborOthers(null,now);
-      const first=hs ? {event:t.textContent,rank:3,status:'Storm track'} : next ||
-        all.find(a=>a.id===hw.id && a.event===hw.event && a.onset===hw.onset && a.ends===hw.ends) || hw;
-      const rows=[first,secondary].filter(Boolean).sort((a,b)=>(a.onset??0)-(b.onset??0));
-      const spoken=[];
-      t.replaceChildren();
-      chip.className='hchip multiple '+(rows.some(a=>a.rank>2)?'warn':'adv');
-      for(const a of rows){
-        const row=document.createElement('span'), name=document.createElement('b'), detail=document.createElement('small');
-        row.className=a.rank>2?'warning':'advisory';
-        name.textContent=a.event+(Number.isFinite(a.onset)?' · '+fmtWkd.format(a.onset)+' '+fmtClock.format(a.onset):'');
-        detail.textContent=a.status||'';
-        spoken.push(name.textContent+', '+detail.textContent+(a.lastKnown?', not rechecked':''));
-        row.append(name,detail);t.append(row);
-      }
-      if(others.length){t.append('+'+others.length+' more');spoken.push(others.length+' more');}
-      chip.title=spoken.join('. ')+'. Open Plan for details';
-      chip.setAttribute('aria-label',chip.title);
-      return;
-    }
-    chip.classList.toggle('uncertain', /May apply|Last known/i.test(t.textContent));
-    chip.title = t.textContent + '. Open Plan for details';
+    if (A.alertsPartial) rows = [...rows, { warn: false, title: 'Some warnings couldn’t be read', detail: 'There may be more. Open Plan and check NWS' }];
+    chip.className = `hchip multiple ${rows.some(r => r.warn) ? 'warn' : 'adv'}`;
+    t.replaceChildren(...rows.map(r => {
+      const row = document.createElement('span'), name = document.createElement('b'), detail = document.createElement('small');
+      row.className = (r.warn ? 'warning' : 'advisory') + (r.unsure ? ' unsure' : ''); name.textContent = r.title; detail.textContent = r.detail; row.append(name, detail); return row;
+    }));
+    chip.title = `${rows.map(r => `${r.title}. ${r.detail}`).join('. ')}. Open Plan for details`;
     chip.setAttribute('aria-label', chip.title);
   }
   // v0.31.1 (review): warnings that couldn't be checked or drawn keep the chip up, saying so (a caution, never the "no warnings" look),
@@ -646,7 +619,7 @@ window.sfcHomeStart = A => {
     picMissing(false);
     const ok = !!(p && A.temp && A.D && portSet()), day = ok ? A.tempsDay() : null;
     age.hidden = !day;
-    if (day) { age.querySelector('.ht').textContent = A.tempsLabel(); age.classList.toggle('old', tempsOld()); }
+    if (day) { const label = A.tempsLabel(); age.querySelector('.ht').textContent = label; age.classList.toggle('old', tempsOld()); age.classList.toggle('aged', / old$/.test(label)); }
     if (!ok) { sc.hidden = true; picKey = ''; delete cv.dataset.dot; const ctx = cv.getContext('2d'); if (ctx) { cv.width = cv.clientWidth || 358; cv.height = cv.clientHeight || 226; } return; }
     const dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(cv.clientWidth || 358), H = Math.round(cv.clientHeight || 226);
     const pc = picColors();
@@ -785,7 +758,7 @@ window.sfcHomeStart = A => {
     list.onclick = guard(e => {
       const b = e.target.closest('button[data-i]'); if (!b) return;
       store.set('portSet', 1); picked++; finish();
-      if (+b.dataset.i !== A.S.port) setPort(b.dataset.i); else draw();   // setPort tells everything (and Home, through homeHook)
+      if (+b.dataset.i !== A.S.port) setPort(b.dataset.i); else { if (A.mapToPort) A.mapToPort(); draw(); }   // setPort tells everything (and Home, through homeHook)
     });
     $('#portsClose').onclick = guard(finish);
     el.onkeydown = guard(e => { if (e.key === 'Escape' && !first) finish(); });

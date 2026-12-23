@@ -6,6 +6,8 @@
    theme color. ON = false here and CFG.styles = false in app.js switch the styles off: then nothing is set and the app is as in v0.33.0. */
 (function () {
   'use strict';
+  // opened from the icon on an iPhone's Home Screen: app.css gives that page the whole screen and a dark color behind the clock, from the first paint
+  if (navigator.standalone === true) document.documentElement.classList.add('iosicon');
   var ON = true;
   var STYLES = { day: 1, night: 1, sun: 1, nv: 1 };
   // the page color of each style: the browser's theme color on Home and the pages (app.js's screenTheme reads this same table)

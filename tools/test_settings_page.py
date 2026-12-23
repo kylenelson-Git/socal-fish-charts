@@ -150,16 +150,39 @@ async def main():
         check("the_plan_pages_wheel_opens_the_settings_page", st_ok(s), s)
         await back(pg); s = await st(pg)
         check("the_back_gesture_returns_to_the_plan_page", s["sec"] == "plan" and s["plan"] and not s["page"], s)
-        await tap(pg, '#hpgSet', 700); await tap(pg, '#setLoc', 900); s = await st(pg)
-        check("location_help_from_plan_returns_to_plan_with_the_help_showing", s["sec"] == "plan" and s["plan"] and s["loc"] and not s["page"], s)
-        await pg.evaluate("document.querySelector('#locCard [data-lx]').click()"); await pg.wait_for_timeout(400); s = await st(pg)
-        check("closing_the_location_help_leaves_plan", s["sec"] == "plan" and s["plan"] and not s["loc"], s)
-        await tap(pg, '#hpgSet', 700); await tap(pg, '#setNews', 900); s = await st(pg)
-        check("whats_new_from_plan_returns_to_plan_with_whats_new_showing", s["sec"] == "plan" and s["news"] and not s["page"], s)
-        await pg.evaluate("document.querySelector('#newsOk') && document.querySelector('#newsOk').click()"); await pg.wait_for_timeout(300)
-        await tap(pg, '#hbar [data-bar=home]', 600); await tap(pg, '#tiles [data-go="settings"]', 700); await tap(pg, '#setLoc', 900); s = await st(pg)
-        check("location_help_from_home_shows_over_the_map_as_today", s["sec"] == "map" and s["loc"] and not s["page"], s)
-        await pg.evaluate("document.querySelector('#locCard [data-lx]').click()"); await pg.wait_for_timeout(300)
+        # Tester fixes 2, point 3 (Dec 22; Kyle, Dec 15: backup stays in Settings): a Settings button's card opens over Settings. Its own close button, or
+        # Back, returns to Settings where it was; the next Back leaves Settings the way it was opened, with nothing left behind in the history.
+        OVER = """(id => { const c = document.getElementById(id), p = document.querySelector('#hset'), r = c.getBoundingClientRect(), hit = c.hidden ? null : document.elementFromPoint(r.left + r.width / 2, r.top + 24);
+          return { card: !c.hidden, onTop: !!hit && c.contains(hit), page: !p.hidden, sec: document.body.dataset.sec, top: Math.round(p.scrollTop), focus: (document.activeElement || {}).id || '' }; })"""
+        WAYS = (("setLoc", "locCard", "#locCard [data-lx]"), ("setNews", "newsCard", "#newsOk"), ("setAcc", "accCard", "#accClose"), ("fb", "fbForm", "#fbClose"), ("setBackup", "bkCard", "#bkCard .x"))
+        await pg.evaluate("navigator.canShare = () => true")   # a phone's share menu: the backup waits on its card
+        for start, open_it in (("plan", "#hpgSet"), ("home", '#tiles [data-go="settings"]')):
+            if start == "home": await tap(pg, '#hbar [data-bar=home]', 600)
+            await tap(pg, open_it, 700); bad = []
+            for btn, card, x in WAYS:
+                q = '#hset [data-fb]' if btn == "fb" else f'#{btn}'
+                for how in ("its_close_button", "back"):
+                    await pg.evaluate("q => { const b = document.querySelector(q); b.scrollIntoView({ block: 'center' }); }", q); top = await pg.evaluate("Math.round(document.querySelector('#hset').scrollTop)")
+                    await pg.evaluate("q => { const b = document.querySelector(q); b.focus({ preventScroll: true }); b.click(); }", q)
+                    await pg.wait_for_function("id => !document.getElementById(id).hidden", arg=card, timeout=15000); await pg.wait_for_timeout(350)
+                    a = await pg.evaluate(f"({OVER})('{card}')")
+                    if how == "back": await back(pg)
+                    else: await pg.click(x); await pg.wait_for_timeout(500)
+                    z = await pg.evaluate(f"({OVER})('{card}')")
+                    if not (a["card"] and a["onTop"] and a["page"] and a["sec"] == "settings" and not z["card"] and z["page"] and z["sec"] == "settings" and abs(z["top"] - top) <= 2 and (btn == "fb" or z["focus"] == btn)): bad.append((btn, how, top, a, z))
+            check(f"from_{start}: every_settings_card_opens_over_settings_and_closing_it_or_back_returns_there", not bad, bad)
+            await back(pg); s = await st(pg)
+            check(f"from_{start}: the_next_back_leaves_settings_the_way_it_was_opened", s["sec"] == start and not s["page"] and not s["loc"] and not s["news"], s)
+        # leaving for another section with a card open: the card closes, and Back doesn't bring up a card that's gone
+        await tap(pg, '#tiles [data-go="settings"]', 700); await tap(pg, '#setNews', 700); await pg.evaluate("document.querySelector('#hbar [data-bar=plan]').click()"); await pg.wait_for_timeout(800); s = await st(pg)   # (the card is over the bar; a notification can still do this)
+        check("another_section_from_an_open_card_shows_that_section", s["sec"] == "plan" and s["plan"] and not s["news"] and not s["page"], s)
+        await back(pg); await pg.wait_for_timeout(400); s = await st(pg)
+        check("back_from_there_is_settings_with_no_card", s["sec"] == "settings" and s["page"] and not s["news"], s)
+        # Restore: the file picker, and the person stays in Settings
+        async with pg.expect_file_chooser() as fc: await tap(pg, '#setRestore', 300)
+        await (await fc.value).set_files({"name": "b.json", "mimeType": "application/json", "buffer": b"not a backup"}); await pg.wait_for_timeout(900); s = await st(pg)
+        check("restore_stays_in_settings", s["sec"] == "settings" and s["page"], s)
+        await tap(pg, '#hbar [data-bar=home]', 600)
         # 8. the address, and the buttons marked data-set
         await pg.evaluate("location.hash = '#settings'"); await pg.wait_for_timeout(800); s = await st(pg)
         check("the_settings_address_opens_the_page", st_ok(s), s)
@@ -290,6 +313,30 @@ async def main():
             await pg.evaluate("(document.querySelector('#hset') || {}).scrollTop = 99999"); await pg.wait_for_timeout(150); await pg.screenshot(path=f"{OUT}/settings-320-{sd}-end.png")
             check(f"{sd}: no_page_errors_320", not errs, errs)
             await ctx.close()
+
+        # ---- review, Dec 22: one card straight after another, a double tap, a late send, and a card that was open before Settings
+        ctx, pg, errs = await page(extra=GROUP); OPEN = "[...document.querySelectorAll('#locCard, #bkCard, #newsCard, #accCard, #fbForm')].filter(c => !c.hidden).map(c => c.id).join()"
+        await tap(pg, '#tiles [data-go="settings"]', 700); deep = await pg.evaluate("history.state.d")
+        await tap(pg, '#setAcc', 600); await pg.evaluate("(() => { const b = history.back.bind(history); history.back = () => setTimeout(b, 40); document.querySelector('#accClose').click(); setTimeout(() => document.querySelector('#setNews').click(), 10); })()"); await pg.wait_for_timeout(700)
+        o = await pg.evaluate(OPEN); s = await st(pg); check("a_card_opened_while_another_closes_stays_open", o == "newsCard" and s["page"], (o, s))
+        await pg.evaluate("history.go(-1)"); await pg.wait_for_timeout(500); o = await pg.evaluate(OPEN); s = await st(pg); d = await pg.evaluate("history.state.d")
+        check("and_back_returns_to_settings_with_no_step_left_over", o == "" and s["page"] and d == deep, (o, s, d, deep))
+        await pg.evaluate("delete history.back")
+        bad = []
+        for q, x in (("#setNews", "#newsOk"), ("#setAcc", "#accClose")):
+            await tap(pg, q, 600); await pg.locator(x).scroll_into_view_if_needed(); bx = await pg.locator(x).bounding_box(); X, Y = bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2
+            await pg.mouse.click(X, Y); await pg.mouse.click(X, Y); await pg.wait_for_timeout(700); o = await pg.evaluate(OPEN); s = await st(pg)
+            if o or not s["page"]: bad.append((q, o, s)); await pg.evaluate("sfcT.home.go('settings')"); await pg.wait_for_timeout(600)
+        check("a_double_tap_on_a_close_button_only_closes_the_card", not bad, bad)
+        far = await pg.evaluate("(() => { const r = document.querySelector('#hbar [data-bar=plan]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")   # (the bar hides while a card shows)
+        await tap(pg, '#setAcc', 600); bx = await pg.locator('#accClose').bounding_box()
+        await pg.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2); await pg.wait_for_timeout(120); await pg.mouse.click(*far); await pg.wait_for_timeout(800); s = await st(pg)
+        check("a_quick_tap_somewhere_else_still_works", s["sec"] == "plan", s); await pg.evaluate("sfcT.home.go('settings')"); await pg.wait_for_timeout(700)
+        await tap(pg, '#hset [data-fb]', 500); await tap(pg, '#fbClose', 600); await pg.evaluate("document.querySelector('#setKn').focus(); document.querySelector('#fbForm').hidden = true"); await pg.wait_for_timeout(200)
+        f = await pg.evaluate("document.activeElement.id"); check("a_send_that_finishes_late_leaves_the_field_alone", f == "setKn", f)
+        await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('#newsCard').hidden = false; sfcT.home.go('settings')"); await pg.wait_for_timeout(600)
+        await pg.evaluate("history.back()"); await pg.wait_for_timeout(600); o = await pg.evaluate(OPEN); s = await st(pg); check("a_card_open_before_settings_closes_first", o == "" and s["page"], (o, s))
+        check("no_page_errors_cards", not errs, errs); await ctx.close()
 
         # ---- 11. Bennett's rule: a mistake in the page puts the old card back, and the rest keeps working
         ctx, pg, errs = await page(extra=GROUP)

@@ -293,7 +293,12 @@ async def main():
                 name = f"{vp[0]} {look}{' red' if red else ''}"; ctx, pg = await page([entry("a", at(2026, 10, 15, 7, 10), BANK), entry("b", at(2025, 8, 15, 7, 10), SOUTH, species="Bluefin tuna")], vp=vp, look=look, red=red); await book(pg, has(pg, "b", "sst"))
                 o = await pg.evaluate(OVER); check(f"looks_the_list_fits {name}", not o and await T(pg, '.hlogfill') != '', o); await shot(pg, f"look-{name}-list".replace(' ', '-')); await detail(pg, "a"); await pg.evaluate("document.querySelector('.hldtitle').scrollIntoView()"); o = await pg.evaluate(OVER); check(f"looks_the_page_fits {name}", not o, o); await shot(pg, f"look-{name}-detail".replace(' ', '-'))
                 s = await pg.evaluate("(() => { const lum = c => c.match(/[\\d.]+/g).slice(0, 3).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [.2126, .7152, .0722][i], 0); const e = document.querySelector('.hlpast'); if (!e) return [0, 0]; let b = e, c; do { c = getComputedStyle(b).backgroundColor; b = b.parentElement; } while (b && /, 0\\)|transparent/.test(c)); const x = lum(getComputedStyle(e).color), y = lum(c); return [(Math.max(x, y) + .05) / (Math.min(x, y) + .05), parseFloat(getComputedStyle(e).fontSize)]; })()")
-                check(f"looks_the_small_line_reads {name}", s[0] >= 4.5 and s[1] >= 13, s); await ctx.close()
+                check(f"looks_the_small_line_reads {name}", s[0] >= 4.5 and s[1] >= 13, s)
+                if vp[0] == 320:   # each machine has its own system font: this is a wide one
+                    cut = "[...document.querySelectorAll('#hlog *')].filter(e => e.offsetParent && e.textContent.trim() && getComputedStyle(e).overflow !== 'visible' && !/auto|scroll/.test(getComputedStyle(e).overflow) && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)).map(e => (e.className || e.tagName) + ': ' + e.textContent.trim().slice(0, 40))"
+                    await pg.add_style_tag(content="body, button, input, select, textarea { font-family: 'DejaVu Sans' !important }"); await pg.wait_for_timeout(300); o = [await pg.evaluate(OVER), await pg.evaluate(cut)]; check("looks_the_page_fits_in_a_wide_system_font", o == [[], []], o); await shot(pg, "look-320-wide-detail")
+                    await back(pg); o = [await pg.evaluate(OVER), await pg.evaluate(cut)]; check("looks_the_list_fits_in_a_wide_system_font", o == [[], []], o); await shot(pg, "look-320-wide-list")
+                await ctx.close()
 
         # ---- the fresh review of Dec 23 (numbers: its findings) ----
         async def s_rev1():

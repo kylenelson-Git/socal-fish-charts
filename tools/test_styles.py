@@ -31,6 +31,8 @@ TOK = {   # the printmaker look (plans/gemini-theme/requirement.md, Dec 13): pag
            "band": "rgb(0, 0, 0)", "maptheme": "#000000", "top": "rgb(0, 0, 0)"},   # (top: v0.35.0, the strips black in Night vision)
 }
 PICKS = {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
+# the warning banner's color in each style (Tester fixes 1; Kyle picked it from the mockup, Dec 22): brick, Bright sun's red, and dark behind red words in Night vision
+BANNER = {"day": "rgb(149, 59, 35)", "night": "rgb(149, 59, 35)", "sun": "rgb(179, 18, 31)", "nv": "rgb(18, 4, 0)"}
 BANNED = [r"no[- ]?go\b", r"\bgo\b", r"\bsafe\b"]
 fails, passes = [], 0
 LOG = open(os.path.join(OUT, 'test_styles.log'), 'w')
@@ -329,10 +331,10 @@ async def main():
         for sd, st in PICKS.items():
             ctx, pg, errs = await page(state={"port": 2, **st}, alerts=GALE)
             look = await pg.evaluate("""(() => { const g = e => getComputedStyle(document.querySelector(e)); return { sd: document.documentElement.dataset.sd, home: g('#home').backgroundColor, root: g('html').backgroundColor,
-              ink: g('.hname .hfull b').color, chip: g('#warnChip').backgroundColor, bar: g('#hbar').backgroundColor, theme: document.querySelector('meta[name=theme-color]').content,
+              ink: g('.hname .hfull b').color, chip: g('#warnChip .ht > .warning').backgroundColor, bar: g('#hbar').backgroundColor, theme: document.querySelector('meta[name=theme-color]').content,
               band: getComputedStyle(document.querySelector('#home'), '::before').backgroundColor }; })()""")
             check(f"{sd}: home_and_the_bottom_inset_take_the_page_color", look["sd"] == sd and look["home"] == TOK[sd]["page"] and look["root"] == TOK[sd]["page"] and look["bar"] == TOK[sd]["bar"] and look["ink"] == TOK[sd]["ink"]
-                  and look["chip"] == TOK[sd]["danger"] and look["theme"] == TOK[sd]["theme"], look)
+                  and look["chip"] == BANNER[sd] and look["theme"] == TOK[sd]["theme"], look)
             check(f"{sd}: the_strip_behind_the_iphone_clock_stays_dark", look["band"] == TOK[sd]["band"] and sum(_rgb(look["band"])) <= 90, look["band"])
             rows, icons = await contrast(pg, '#home, #hbar')
             await pg.screenshot(path=f"{OUT}/home-{sd}.png")
@@ -449,12 +451,12 @@ async def main():
             check(f"{sd}: the_picture_keeps_the_data_colors_and_its_scale_in_degrees_f", cv["blue"] > 0 and "rgb(42, 0, 0)" not in cv["bar"] and cv["bar"].count("rgb(") == 9 and cv["lo"].endswith("°F"), cv)
             await ctx.close()
 
-        # ---- 8. warnings and flags never by color alone: words and an icon on the warning chip, a square for old temps (a dot when fresh)
+        # ---- 8. warnings and flags never by color alone: the warning banner's words, a square for old temps (a dot when fresh)
         for sd in PICKS:
             ctx, pg, errs = await page(state={"port": 2, **PICKS[sd]}, alerts=GALE)
             w = await pg.evaluate("""(() => { const c = document.querySelector('#warnChip'), a = document.querySelector('#ageChip'), i = a.querySelector('i');
-              return { words: c.innerText.trim(), icon: !!c.querySelector('svg'), old: a.classList.contains('old'), mark: getComputedStyle(i).borderRadius, markShown: i.getBoundingClientRect().width > 0 }; })()""")
-            check(f"{sd}: the_warning_chip_has_words_and_an_icon_and_old_temps_a_square_mark", w["words"] == "GALE WARNING OFFSHORE" and w["icon"] and w["old"] and w["mark"] == "0px" and w["markShown"], w)
+              return { words: c.innerText.trim(), old: a.classList.contains('old'), mark: getComputedStyle(i).borderRadius, markShown: i.getBoundingClientRect().width > 0 }; })()""")
+            check(f"{sd}: the_warning_banner_has_words_and_old_temps_a_square_mark", w["words"].startswith("Offshore: Gale Warning\n") and w["old"] and w["mark"] == "0px" and w["markShown"], w)
             fresh = await pg.evaluate("(() => { const a = document.querySelector('#ageChip'); a.classList.remove('old'); const r = getComputedStyle(a.querySelector('i')).borderRadius; a.classList.add('old'); return r; })()")
             check(f"{sd}: fresh_temps_have_a_round_dot_so_old_and_fresh_differ_by_shape", fresh == "50%", fresh)
             await ctx.close()
@@ -494,9 +496,9 @@ async def main():
         # ---- 10. the feature's own switch: off is v0.31.0 (no style on the root, no quick switch, Home's own dark colors)
         ctx, pg, errs = await page(state={"port": 2, "screen": "day"}, alerts=GALE, patch=[STYLES_OFF], boot=[BOOT_OFF])
         r = await pg.evaluate("""[document.documentElement.dataset.sd || null, getComputedStyle(document.querySelector('#styleBtn')).display, getComputedStyle(document.querySelector('#home')).backgroundColor,
-          getComputedStyle(document.querySelector('#warnChip')).backgroundColor, getComputedStyle(document.documentElement).backgroundColor, document.querySelector('meta[name=theme-color]').content,
+          getComputedStyle(document.querySelector('#warnChip .ht > .warning')).backgroundColor, getComputedStyle(document.documentElement).backgroundColor, document.querySelector('meta[name=theme-color]').content,
           getComputedStyle(document.querySelector('#ageChip')).backgroundColor, getComputedStyle(document.querySelector('.hname .hfull b')).color, getComputedStyle(document.querySelector('#hbar')).backgroundColor]""")
-        check("switched_off_home_is_exactly_v0_31_0", r == [None, "none", "rgb(10, 11, 12)", "rgb(255, 77, 77)", "rgb(10, 11, 12)", "#0A0B0C", "rgb(255, 106, 26)", "rgb(244, 244, 241)", "rgb(17, 19, 21)"], r)
+        check("switched_off_home_is_exactly_v0_31_0", r == [None, "none", "rgb(10, 11, 12)", "rgb(149, 59, 35)", "rgb(10, 11, 12)", "#0A0B0C", "rgb(255, 106, 26)", "rgb(244, 244, 241)", "rgb(17, 19, 21)"], r)
         await tap(pg, '#tiles [data-go=plan]', 800)
         r = await pg.evaluate("[getComputedStyle(document.querySelector('#hpage')).backgroundColor, getComputedStyle(document.querySelector('.hpgtabs button.on')).backgroundColor]")
         check("switched_off_the_plan_page_is_exactly_v0_31_0", r == ["rgb(10, 11, 12)", "rgb(255, 90, 31)"], r)
@@ -635,7 +637,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v166" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v169" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []
