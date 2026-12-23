@@ -129,6 +129,13 @@ async def main():
             # a phone turned while it's open: the label fits its new width
             ctx, pg, errs = await page(SIZES["430"], alerts=[alert("Hurricane Force Wind Warning", 5.75, 40, OUTER)]); await st(pg); await pg.set_viewport_size({"width": 320, "height": 568}); s = await st(pg, 700); check("narrower_later_neat", neat(s), why(s)); await close(ctx, "narrower", errs)
 
+        async def fonts():   # another machine's system font is wider: words may take another line, and none is cut or covered
+            wide = "document.addEventListener('DOMContentLoaded', () => { document.body.style.fontFamily = 'DejaVu Sans'; });"
+            for k in ("320", "390", "side_small"):
+                for n, al in (("plain", []), ("gale", [GALE])):
+                    ctx, pg, errs = await page(SIZES[k], alerts=al, init=wide, state={"cur": "now"}); s = await st(pg, 700); await shot(pg, f"{k}-wide-font-{n}"); check(f"{k}_{n}_wide_font_neat", neat(s) and "Temps Dec 9 · 2 days old" in s["stampText"], [s["stampText"], why(s)])
+                    await pg.evaluate("document.querySelector('#modes [data-mode=wind]').click()"); s = await st(pg, 600); check(f"{k}_{n}_wide_font_wind_neat", neat(s), why(s)); await close(ctx, f"{k}_{n}_wide", errs)
+
         async def key():
             ctx, pg, errs = await page(); s = await st(pg)
             s = await press(pg, "#legend"); o = await pg.evaluate("sfcT.layers.S.legMini"); check("a_tap_opens_the_key", not s["strip"] and "Water temp, °F" in s["key"] and o is False, [s["key"], o])
@@ -181,7 +188,7 @@ async def main():
         async def off():   # Home switched off after a fault: the name stays, in its own box, and nothing overlaps
             ctx, pg, errs = await page(SIZES["320"], alerts=[GALE]); await pg.evaluate("sfcHomeOff()"); s = await st(pg, 700); await shot(pg, "home-off"); check("without_home_neat", s["home"] and s["stamp"] and not [c for c in clashes(s) if "home" in c or "stamp" in c or "views" in c], why(s)); await ctx.close()
 
-        jobs = [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"gale_{k}", lambda k=k: gale(k)) for k in SIZES] + [("words", words), ("key", key), ("tips", tips), ("running", running), ("off", off)] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
+        jobs = [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"gale_{k}", lambda k=k: gale(k)) for k in SIZES] + [("words", words), ("fonts", fonts), ("key", key), ("tips", tips), ("running", running), ("off", off)] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
         sem = asyncio.Semaphore(3)
         async def run(name, f):
             if only and name not in only.split(','): return
