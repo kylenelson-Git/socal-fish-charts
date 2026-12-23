@@ -2202,11 +2202,16 @@ function rdDist() {   // from the boat while its position is fresh, else from th
   const boat = lastFix && Date.now() - lastFix.t < 120000, port = SP.ports[S.port], from = boat ? lastFix.ll : port ? L.latLng(port.lat, port.lon) : null;
   el.textContent = from ? `${nmBetween(from, rdArgs[0]).toFixed(1)} nm from ${boat ? 'the boat' : 'port'}` : '';
 }
-setInterval(() => { if (!$('#readout').hidden) rdDist(); }, 15000);
+let rdLand = false, rdHtml = '';
+function rdFresh() {   // the three numbers again: the forecast arrived, or its hour moved on
+  const el = $('#rdNums'), ll = rdArgs && rdArgs[0]; if (!el || !ll || $('#readout').hidden) return;
+  const html = rdNums(ll, temp ? temp(ll.lat, ll.lng) : null); if (html !== rdHtml) el.innerHTML = rdHtml = html;
+}
+setInterval(() => { if (!$('#readout').hidden) { rdDist(); rdFresh(); } }, 15000);
 const wxEnded = () => !!W && wxF == null && Math.abs(W.T[wxNowIdx()] - Date.now()) > 3 * 36e5;   // the forecast saved on this phone doesn't reach now
 function rdOldNote(ll, t) {   // old data says so without a tap
-  const out = [], k = dayIdx == null && t != null && !bajaTempHere(ll.lat, ll.lng) ? tempsLook() : null;
-  if (k && k.late) out.push(`Water temperature is from ${k.words}.`);
+  const out = [], baja = bajaTempHere(ll.lat, ll.lng), k = dayIdx == null && t != null && !baja ? tempsLook() : null, bd = dayIdx == null && t != null && baja ? daysSince(BT.day) : 0;
+  if (k && k.late) out.push(`Water temperature is from ${k.words}.`); else if (bd >= 3) out.push(`Water temperature is from ${lab(BT.day)}, ${daysOld(bd)}.`);
   if (wxEnded() && wxPoint(ll, wxFrame())) out.push(`This phone’s wind and seas forecast ended ${wxWhen(W.T[wxFrame()])}. Update with a signal.`);
   return out.length ? `<div class="mxrow old sh"><i class="ic ic-alert" aria-hidden="true"></i> ${esc(out.join(' '))}</div>` : '';
 }
@@ -2214,8 +2219,8 @@ function rdNums(ll, t) {   // three numbers, each under its name; the water's da
   const p = W ? wxPoint(ll, wxFrame()) : null, hist = dayIdx != null && HIST, k = hist ? null : tempsLook(), baja = !hist && bajaTempHere(ll.lat, ll.lng), day = hist ? lab(HIST.days[dayIdx].day) : baja ? lab(BT.day) : k ? lab(k.day) : '';
   const seas = p && p.seas != null ? (p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)) : null, gust = p && p.gust != null && p.gust > p.kt + 2 ? Math.round(p.gust) : null;
   const b = rdArgs && rdArgs[2], also = p ? [gust ? `gusts ${gust} kn` : '', p.per != null && p.per < 7 && p.seas >= 3 ? 'seas short and steep' : '', p.storm ? 'thunderstorms possible' : '', ['', 'patchy fog', 'fog', 'thick fog'][p.fog] || '', p.rain != null && p.rain >= 20 ? `${p.rain}% rain` : ''].filter(Boolean) : [];
-  const when = [b && b.f != null ? `Buoy’s latest ${b.f.toFixed(1)}°F` : '', t != null && k && !baja && k.days > 0 && !k.late ? `Water ${daysOld(k.days)}` : '', p ? `<span class="ws">Wind and seas: </span>forecast ${[`for ${wxWhen(W.T[wxFrame()])}`, ...also].join(', ')}` : 'No wind forecast here'].filter(Boolean);
-  return `<div class="nm"><span>Water${t != null && day ? `, ${esc(day)}` : ''}<b id="rdNumW">${t != null ? t.toFixed(1) + '°F' : '—'}</b></span><span>Wind${p && p.kt >= 1 ? ` from ${fromDir(p.dir)}` : ''}<b>${!p ? '—' : p.kt < 1 ? 'Calm' : `${Math.round(p.kt)} kn`}</b></span><span>Seas<b>${seas == null ? '—' : `${seas} ft${p.per != null ? `<small> at ${Math.round(p.per)} s</small>` : ''}`}</b></span></div>
+  const when = [b && b.f != null ? `Buoy’s latest ${b.f.toFixed(1)}°F` : '', t != null && k && !baja && k.days > 0 && !k.late ? `Water ${daysOld(k.days)}` : '', p ? `<span class="ws">Wind and seas: </span>forecast ${[`for ${wxWhen(W.T[wxFrame()])}`, ...also].join(', ')}` : W ? 'No wind forecast here' : 'No wind forecast on this phone yet'].filter(Boolean);
+  return `<div class="nm"><span>${rdLand ? 'Nearest water' : 'Water'}${t != null && day ? `, ${esc(day)}` : ''}<b>${t != null ? t.toFixed(1) + '°F' : '—'}</b></span><span>Wind${p && p.kt >= 1 ? ` from ${fromDir(p.dir)}` : ''}<b>${!p ? '—' : p.kt < 1 ? 'Calm' : `${Math.round(p.kt)} kn`}</b></span><span>Seas<b>${seas == null ? '—' : `${seas} ft${p.per != null ? `<small> at ${Math.round(p.per)} s</small>` : ''}`}</b></span></div>
     <div id="rdWhen">${when.join(' · ')}</div>`;
 }
 function rdAll(open) {   // everything, or short again
@@ -2246,7 +2251,7 @@ function rdInSight() {   // move the map only when the tapped spot is under a pa
   r.addEventListener('touchend', e => { const t = e.changedTouches[0], up = y0 == null ? 0 : y0 - t.clientY; y0 = null; if (up > 28 && up > Math.abs(t.clientX - x0) * 1.5) rdAll(true); }, { passive: true });
 }
 function showReadout(ll, spot = null, buoy = null) {
-  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
+  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll; baitClose(); rdArgs = [ll, spot, buoy]; rdHtml = '';   // same: an open panel drawn again (another fish picked), so the map stays put
   const pinOff = spot?.id && areaIssue(ll, areaFish());   // a built-in spot that's closed or unconfirmed gets no directions
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
@@ -2255,10 +2260,11 @@ function showReadout(ll, spot = null, buoy = null) {
   const cls = v => v < .12 ? 'clear blue' : v < .25 ? 'blue-green' : v < .6 ? 'green' : 'dirty green';
   const ageI = c != null && chlAge ? chlAge[Math.round((ll.lat - G.lat0) / G.res) * G.nx + Math.round((ll.lng - G.lon0) / G.res)] : -1;
   const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null;
+  rdLand = ftNow !== undefined ? ftNow != null && ftNow <= 0 : dCoarse != null && dCoarse <= 0;
   const depthHtml = ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${depthSrcUsgs(ll) ? 'USGS 1 m survey' : 'NOAA depth survey'}</span>`
     : `${dCoarse == null ? '—' : '≈' + ftText(dCoarse * 3.28084)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
-    <div class="pos"><button class="rdname" type="button" id="rdName" aria-expanded="false"><b class="sh${spot || buoy ? '' : ' at'}">${esc(rdTitle(ll, spot, buoy))}</b><span class="lg">${esc(gps(ll))}</span></button><span class="rdsub sh" id="rdSub"><span id="rdDeep">${rdDeep(ftNow !== undefined ? ftNow : dCoarse == null ? null : dCoarse * 3.28084, ftNow === undefined)}</span><span id="rdFar"></span></span><button class="x" type="button" aria-label="Close">×</button></div>
+    <div class="pos"><button class="rdname" type="button" id="rdName" aria-expanded="false"><b class="sh${spot || buoy ? '' : ' at'}">${esc(rdTitle(ll, spot, buoy))}</b><span class="lg">${esc(gps(ll))}</span></button><span class="rdsub sh" id="rdSub"><span id="rdDeep">${rdDeep(ftNow !== undefined ? ftNow : dCoarse == null ? null : dCoarse * 3.28084, ftNow === undefined)}</span><span id="rdFar" aria-live="off"></span></span><button class="x" type="button" aria-label="Close">×</button></div>
     ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm"><i class="ic ic-storm" aria-hidden="true"></i> <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Plan › Today has the advisory.</span></div>` : ''; })()}
     ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: you need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</span></div>' : ''}
     ${areaRow(ll, spot)}
@@ -2301,12 +2307,12 @@ function showReadout(ll, spot = null, buoy = null) {
   function onLand() {
     const w = $('#rdWater'), cu = $('#rdCur'), co = $('#rdColor'); if (!w) return;
     w.innerHTML = t != null ? `<span class="big">${t.toFixed(1)}°F</span> <span class="mut">nearest water (this spot is on land)</span>` : '<span class="mut">on land</span>';
-    const q = $('#rdNumW'), dp = $('#rdDeep'); if (q) q.innerHTML = t != null ? `${t.toFixed(1)}°F<small> nearest water</small>` : '—'; if (dp) dp.textContent = 'On land';
+    const dp = $('#rdDeep'); rdLand = true; rdFresh(); if (dp) dp.textContent = 'On land';
     if (cu) cu.innerHTML = '<span class="mut">on land</span>'; if (co) co.innerHTML = '<span class="mut">on land</span>';
   }
   if (ftNow != null && ftNow <= 0) onLand();
   if (ftNow === undefined) {
-    const show = ft => { const el = $('#rdDepth'); if (!el) return false; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; const dp = $('#rdDeep'); if (dp) dp.innerHTML = rdDeep(ft); if (ft != null && ft <= 0) onLand(); return true; };
+    const show = ft => { const el = $('#rdDepth'); if (!el) return false; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = rdDeep(ft); if (ft != null) { rdLand = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
     fetchDepth(ll).then(show).catch(() => false).then(ok => { if (!ok) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth tiles unavailable right now)'; } });
   }
 }
@@ -5902,7 +5908,7 @@ function wxLegend() {
   const V = WXV[S.wxv] || WXV.wind;
   return `<div class="sc"><div class="lt">${esc(V.title)}</div><div class="bar" style="background:${V.css}"></div><div class="ticks">${V.ticks.map(([v, l]) => `<span style="left:${(v / V.top * 100).toFixed(1)}%">${l}</span>`).join('')}</div></div>`
     + (V.k === 'r' ? wxRainNote() : '') + (V.k === 'w' && W && W.p ? '<div class="fine">4′ 9s = 4 ft at 9 seconds apart. Arrows: the way the waves are heading.</div>' : '')
-    + `<div class="fine">${V.k === 's' || V.k === 'g' ? 'Arrows point where the wind blows. ' : ''}NWS forecast${wxAge()} · tap the water for that spot’s next 5 days</div>`;
+    + `<div class="fine">${V.k === 's' || V.k === 'g' ? 'Arrows point where the wind blows. ' : ''}NWS forecast${wxAge()} · tap the water, then More, for that spot’s next 5 days</div>`;
 }
 function wxAge() { const h = (Date.now() - Date.parse(W.built)) / 36e5; return h > 4 ? ` from ${fmtStamp.format(Date.parse(W.built))}` : ''; }
 function wxRainNote() {   // an empty rain map looks broken: say there's none, and when the next chance is
@@ -5966,7 +5972,7 @@ function wxRO() {   // refresh the wind part of an open readout after the time c
   const el = $('#rdWx'); if (!el || !wxLL) return;
   const row = $('#rdWxNow'); if (row) row.innerHTML = wxRow(wxLL);
   $$('#rdWx .fc[data-wxf]').forEach(b => b.classList.toggle('sel', +b.dataset.wxf === wxFrame()));
-  const q = $('#rdNums'); if (q) q.innerHTML = rdNums(wxLL, temp ? temp(wxLL.lat, wxLL.lng) : null);
+  rdFresh();
 }
 function wxReadout(ll) {   // HTML for the readout (empty when there's no forecast here)
   wxLL = ll; if (!W) return '';
@@ -9655,7 +9661,7 @@ if (window.sfcT) window.sfcT.lr = { baitWhen, baitAsof: b => baitAsof(b).txt, is
 if (window.sfcT) window.sfcT.v036 = { presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(posOf(e), 'edit', e); }, failLog: v => { logFailed = !!v; },
   windRange, windAlert: () => harborWindAlert(), upcoast };
 if (window.sfcT) window.sfcT.short = { at: () => { const b = tapMarker && !$('#readout').hidden && tapMarker.getElement() && tapMarker.getElement().getBoundingClientRect(); return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, spots: () => SP.spots, open: s => { map.setView([s.lat, s.lon], 10, { animate: false }); showReadout(L.latLng(s.lat, s.lon), s); },
-  again: () => rdArgs && showReadout(...rdArgs), fix: (la, lo, ago) => { lastFix = { ll: L.latLng(la, lo), t: Date.now() - ago }; }, dist: () => typeof rdDist === 'function' && rdDist() };   // tools/test_short_panel.py
+  again: () => rdArgs && showReadout(...rdArgs), fix: (la, lo, ago) => { lastFix = { ll: L.latLng(la, lo), t: Date.now() - ago }; }, dist: () => rdDist(), fresh: () => rdFresh() };   // tools/test_short_panel.py
 if (window.sfcT) window.sfcT.catchPlace = { reload: loadCatches, fill: () => logFill() };   // tools/test_catch_place.py
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
 })();

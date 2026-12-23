@@ -108,6 +108,7 @@ async def main():
             await pg.evaluate("sfcT.short.fix(32.92, -117.75, 0)"); await pg.evaluate("sfcT.short.dist()"); check("distance_follows_the_boat", "1.8 nm from the boat" in (await pg.evaluate(STATE))["sub"], (await pg.evaluate(STATE))["sub"])
             await pg.evaluate("sfcT.short.fix(32.92, -117.75, 5 * 60000)"); await pg.evaluate("sfcT.short.dist()"); check("old_gps_goes_back_to_the_port", "nm from port" in (await pg.evaluate(STATE))["sub"], (await pg.evaluate(STATE))["sub"])
             s = await look(pg, (33.2, -117.2)); check("on_land_says_so", "land" in (s["sub"] + s["nums"]), [s["sub"], s["nums"]])
+            await pg.evaluate("sfcT.short.fresh()"); check("on_land_stays_said", "Nearest water" in (await pg.evaluate(STATE))["nums"], (await pg.evaluate(STATE))["nums"])
             # a bigger text size: the words may wrap, nothing is cut or covered
             await pg.evaluate("document.documentElement.style.webkitTextSizeAdjust = '135%'"); s = await look(pg, OPEN); await pg.screenshot(path=f"{OUT}/larger-text.png")
             check("larger_text_fits", not s["cut"] and not s["wide"] and s["inSight"] and not hit(s["panel"], s["top"]) and not hit(s["panel"], s["modes"]), {x: s[x] for x in ("cut", "wide", "panel", "spot", "nums")})
