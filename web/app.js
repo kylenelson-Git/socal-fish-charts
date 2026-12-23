@@ -4985,7 +4985,9 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     h.push(`<div class="planverdict ${style} planlead">${esc(P.summary.slice(0, at))}<b>${esc(a.event)}</b><span class="dot"> · </span>${esc(P.summary.slice(end).replace(/^ · /, ''))}</div>`);
     h.push(`<div class="planverdict ${style} planmore">${warningBody(a, P.summary)}${wxBtn}</div><p class="planbite plannodep">${esc(timedNote)}</p>`);
   }
-  if (!cautionFirst) h.push(seasonBox, title);
+  const seasonFirst = !cautionFirst && !P.advs.length;   // any marine warning comes before the season
+  if (seasonFirst) h.push(seasonBox);
+  if (!cautionFirst) h.push(title);
   if (!priorityAlert) {   // one conditions box. It carries the gaps itself unless it is the color of a finished forecast or a flag
     const cut = P.wx && P.summary === P.wx.txt && /^Forecast, /.test(P.summary) ? P.summary.indexOf(': ') + 1 : 0, inside = style === 'unk';
     h.push(`<div class="planverdict ${style} plancond">${cut ? `<span class="planspan">${esc(P.summary.slice(0, cut))}</span> <b>${esc(P.summary.slice(cut + 1))}</b>` : `<b>${esc(P.summary)}</b>`}${inside ? gapList : ''}${wxBtn}</div>`);
@@ -5000,7 +5002,8 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     if (P.wx?.cls === 'rough' && P.wx.own) h.push('<div class="planverdict rough">' + esc(P.wx.own) + '</div>');   // the forecast's own flags: the warning is already above
     if (gapList) h.push(`<div class="planverdict unk">${gapList}</div>`);
   }
-  if (cautionFirst) h.push(seasonBox, title);
+  if (!seasonFirst) h.push(seasonBox);
+  if (cautionFirst) h.push(title);
   P.warningState = JSON.stringify([alertsAt, P.advs, P.advs.beyond, P.wx, notes]);
   if (P.gea) h.push('<div class="planverdict rough">' + esc(geaCaution) + '</div>');
   if (P.noMpa) h.push('<div class="planverdict rough">⚠️ The reserve map didn’t load, so these spots aren’t checked against the no-fishing reserves.</div>');
