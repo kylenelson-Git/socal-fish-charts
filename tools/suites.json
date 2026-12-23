@@ -79,9 +79,11 @@
     "test_exports.py",
     "test_plan_properties.py",
     "test_home_aging.py",
+     "test_dates_warnings.py",
+    "test_iphone_icon.py",
     "test_live_review.py",
     "test_catch_place.py",
-   "test_v088.py"
+    "test_v088.py"
   ],
   "server": [
    "test_crew_server.mjs"
