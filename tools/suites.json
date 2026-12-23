@@ -126,6 +126,7 @@
    "test_v130.py",
    "test_v140.py",
    "test_v140_forecast.py",
+   "test_plotter_photo.py",
    "test_v150.py",
    "test_v160.py",
    "test_v170.py",
