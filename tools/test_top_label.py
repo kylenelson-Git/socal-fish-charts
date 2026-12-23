@@ -273,7 +273,7 @@ async def main():
                     ctx, pg, errs = await page(vp, alerts=[GALE], files={"storms": near}, state=look); await st(pg, 600); await shot(pg, f"{k}-storm-{name}"); low = await pg.evaluate(CONTRAST); check(f"{k}_{name}_storm_words_readable", not low, low); await close(ctx, f"{k}_{name}_storm", errs)
 
         jobs = [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"gale_{k}", lambda k=k: gale(k)) for k in SIZES] + [(f"storm_{k}", lambda k=k: storm(k)) for k in SIZES] + [("words", words), ("fonts", fonts), ("key", key), ("tips", tips), ("running", running), ("off", off), ("review", review), ("second", second), ("safe", safe)] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
-        sem = asyncio.Semaphore(3)
+        sem = asyncio.Semaphore(5)
         async def run(name, f):
             if only and name not in only.split(','): return
             async with sem:
