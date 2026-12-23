@@ -63,7 +63,7 @@ async def run():
         # picking a day makes that day's plan
         d3 = today + dt.timedelta(days=3)
         await pg.click(f"#planDays button[data-day='{d3.isoformat()}']"); await title_is(pg, f"{WK[d3.weekday()]} {MON[d3.month - 1]} {d3.day} ")
-        plan = await pg.inner_text("#planOut"); out["day3"] = plan[:260]
+        await pg.evaluate("document.querySelectorAll('#planOut details').forEach(d => { d.open = true; })"); plan = await pg.inner_text("#planOut"); out["day3"] = plan[:260]
         chips = await pg.evaluate(CHIPS)
         check("pick_day_makes_plan", [c["t"] for c in chips if c["on"]] == [name(d3)] and plan.startswith(f"{WK[d3.weekday()]} {MON[d3.month - 1]} {d3.day} ") and "First light" in plan and "Moon:" in plan, plan[:200])
         check("day3_has_weather", any(w in plan for w in ("Forecast, sunrise to sunset", "Under 12 kn until", "Small boat: under 12 kn", "Flagged:", "Flags:", "short and steep")), plan[:200])
@@ -94,7 +94,7 @@ async def run():
         far = dt.date(today.year + 1, 1, 5)
         await pg.evaluate(f"() => {{ const i = document.querySelector('#planDate'); i.value = '{far.isoformat()}'; i.dispatchEvent(new Event('change', {{ bubbles: true }})); }}")
         await title_is(pg, f"{WK[far.weekday()]} Jan 5 ")
-        plan = await pg.inner_text("#planOut"); chips = await pg.evaluate(CHIPS); out["later"] = plan[:330]
+        await pg.evaluate("document.querySelectorAll('#planOut details').forEach(d => { d.open = true; })"); plan = await pg.inner_text("#planOut"); chips = await pg.evaluate(CHIPS); out["later"] = plan[:330]
         inp = await pg.evaluate("({ min: document.querySelector('#planDate').min, max: document.querySelector('#planDate').max })")
         check("later_chip_shows_date", chips[-1]["on"] and f"{WK[far.weekday()]} Jan 5" in chips[-1]["t"] and not any(c["on"] for c in chips[:-1]), [c["t"] for c in chips])
         check("later_says_no_forecast_yet", "aren’t forecast that far out yet" in plan and "NWS forecast reaches" in plan and "wind map for" not in plan, plan[:300])
@@ -105,7 +105,7 @@ async def run():
 
         # Today
         await pg.click("#planDays button[data-day='%s']" % today.isoformat()); await title_is(pg, f"{WK[today.weekday()]} {MON[today.month - 1]} {today.day} ")
-        plan = await pg.inner_text("#planOut"); out["today"] = plan[:200]
+        await pg.evaluate("document.querySelectorAll('#planOut details').forEach(d => { d.open = true; })"); plan = await pg.inner_text("#planOut"); out["today"] = plan[:200]
         check("today_plan", "First light" in plan and ("today’s readings." in plan), plan[-300:])
         check("no_errors", not errs, errs[:5])
         await b.close()

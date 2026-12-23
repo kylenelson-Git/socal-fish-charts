@@ -12,6 +12,7 @@ blend's day, no breaks, the build's heads-up line), and, as a control, as it is.
 The deploy runs this on the minified build: nothing here depends on app.js's exact text.
     python3 tools/run_gate.py --only test_blend_fallback_app.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_blend_fallback_app.py)"""
 import asyncio, datetime, json, os, re, sys
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 # Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Every read of the page first reads each icon
@@ -80,7 +81,7 @@ async def main():
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(fc(now))])
             n0 = await pg.evaluate("sfcT.plan.stamp()")
             fish = await pg.evaluate("[...document.querySelectorAll('#planFish option')].map(o => o.value).find(v => /yellowtail/i.test(v)) || 'best'")
-            await pg.select_option("#planFish", fish); await pg.select_option("#planRange", await pg.evaluate("[...document.querySelectorAll('#planRange option')].map(o => o.value).pop()"))
+            await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", await pg.evaluate("[...document.querySelectorAll('#planRange option')].map(o => o.value).pop()"))
             await pg.click("#planGo")
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: pass

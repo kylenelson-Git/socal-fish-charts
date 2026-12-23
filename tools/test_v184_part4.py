@@ -5,6 +5,7 @@
 4. a restore saves spots before catches, survives a catch photo that won't store, and says what failed
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v184_part4.py http://127.0.0.1:8796/"""
 import asyncio, json, sys, datetime
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 fails = []
@@ -108,7 +109,7 @@ async def main():
             await pg.evaluate("document.querySelector(\"[data-preset='rockfish']\").click()"); await pg.wait_for_timeout(500)
             hrefs = await pg.evaluate("[...document.querySelectorAll('#tip a')].map(a => a.href)"); check('rockfish tip links to the groundfish page', hrefs == ['https://wildlife.ca.gov/Fishing/Ocean/Regulations/Groundfish-Summary'], hrefs)
         else: check('rockfish button found', False)
-        await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300); await pg.select_option("#planFish", "Sheephead"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
+        await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300); await plan_form(pg); await pg.select_option("#planFish", "Sheephead"); await pg.select_option("#planRange", "15"); await pg.click("#planGo")
         await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)
         hrefs = await pg.evaluate("[...document.querySelectorAll('#planOut a')].map(a => a.href).filter(h => h.includes('wildlife.ca.gov'))"); check('the Plan\'s rule line links to CDFW', hrefs == ['https://wildlife.ca.gov/Fishing/Ocean/Regulations/Fishing-Map/Southern'], hrefs)
 

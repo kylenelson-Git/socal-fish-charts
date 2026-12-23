@@ -255,7 +255,24 @@ async def main():
             await pg.focus("#legend"); await pg.keyboard.press("Enter"); s = await st(pg); o = await pg.evaluate("[document.activeElement.id, document.querySelector('#legend').getAttribute('aria-expanded')]"); await pg.keyboard.press("Enter"); f = await pg.evaluate("[document.querySelector('#legend').getAttribute('aria-expanded'), document.querySelector('#legend').getAttribute('aria-label')]")
             check("the_key_works_from_a_keyboard", not s["strip"] and o == ["legend", "true"] and f[0] == "false" and "Water temp" in f[1], [o, f]); await close(ctx, "small_ones", errs)
 
-        jobs = [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"gale_{k}", lambda k=k: gale(k)) for k in SIZES] + [("words", words), ("fonts", fonts), ("key", key), ("tips", tips), ("running", running), ("off", off), ("review", review), ("second", second), ("safe", safe)] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
+        async def storm(k):   # a tropical storm beside the harbor's warning: the warning, the storm and the data's age each keep a line, and nothing is cut or covered
+            def near(d, n=1):
+                d = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'storms_test.json'))); d["built"] = (FIX - H).strftime("%Y-%m-%dT%H:%MZ"); d["storms"][0]["track"].append({"lat": 29.0, "lon": -116.0, "t": "2026-12-14 12:00 PM Mon", "kt": 45, "cls": "Tropical Storm"})
+                d["storms"] += [{**d["storms"][0], "id": f"ep9{i}2026", "name": "Weaky", "kind": "Tropical Storm", "kt": 40} for i in range(1, n)]; return d
+            vp = SIZES[k]; ctx, pg, errs = await page(vp, alerts=[GALE], files={"storms": near}); s = await st(pg, 600); await shot(pg, f"{k}-storm"); L = s["lines"]
+            check(f"{k}_warning_then_storm_then_age", s["warn"] and [x[0] for x in L] == ["B", "B", "SMALL"] and L[0][1].startswith("Gale warning") and L[1][1] == "Hurricane Testy" and "Temps Dec 9" in L[2][1] and all(b[2][1] >= a[2][3] - 1 for a, b in zip(L, L[1:])), L)
+            check(f"{k}_storm_label_neat", s["stamp"][3] - s["stamp"][1] <= 62 and neat(s), [s["stamp"], why(s)]); check(f"{k}_storm_said_aloud", 0 <= s["stampName"].find("Gale warning") < s["stampName"].find("Hurricane Testy") < s["stampName"].find("Temps Dec 9"), s["stampName"])
+            await pg.evaluate("document.querySelector('#btnTrack').click()"); await pg.evaluate("document.querySelector('#toast').hidden = true"); s = await st(pg, 700); await shot(pg, f"{k}-storm-rec"); check(f"{k}_storm_while_recording_neat", len(s["lines"]) == 3 and neat(s), why(s))
+            await pg.evaluate("void sfcT.map.fire('click', { latlng: { lat: 32.95, lng: -117.75 } })"); s = await st(pg, 700); await shot(pg, f"{k}-storm-spot"); check(f"{k}_storm_with_a_spot_neat", s["read"] and neat(s), why(s))
+            await pg.evaluate("[...document.querySelectorAll('#readout button')].find(b => /Go to/.test(b.innerText)).click()"); s = await st(pg, 900); await shot(pg, f"{k}-storm-goto"); check(f"{k}_storm_with_go_to_neat", s["nav"] and not hit(s["stamp"], s["nav"]) and not s["cut"] and (k in ("side", "side_small") or neat(s)), [s["stamp"], s["nav"], why(s)])   # (the big panel is taller than a sideways phone with or without a storm)
+            await close(ctx, f"{k}_storm", errs)
+            if k in ("320", "390"):
+                ctx, pg, errs = await page(vp, alerts=[alert("Hurricane Force Wind Warning", 5.75, 40, OUTER, certainty="Possible")], files={"storms": lambda d: near(d, 2)}); s = await st(pg, 600); await shot(pg, f"{k}-storm-longest"); t = " | ".join(x[1] for x in s["lines"])
+                check(f"{k}_longest_names_in_full", all(w in t for w in ("Hurricane force wind warning", "offshore", "from 6 PM", "may apply", "2 storms: Hurricane Testy", "Temps Dec 9")) and neat(s), [t, why(s)]); await close(ctx, f"{k}_storm_longest", errs)
+                for name, look in LOOKS.items():
+                    ctx, pg, errs = await page(vp, alerts=[GALE], files={"storms": near}, state=look); await st(pg, 600); await shot(pg, f"{k}-storm-{name}"); low = await pg.evaluate(CONTRAST); check(f"{k}_{name}_storm_words_readable", not low, low); await close(ctx, f"{k}_{name}_storm", errs)
+
+        jobs = [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"gale_{k}", lambda k=k: gale(k)) for k in SIZES] + [(f"storm_{k}", lambda k=k: storm(k)) for k in SIZES] + [("words", words), ("fonts", fonts), ("key", key), ("tips", tips), ("running", running), ("off", off), ("review", review), ("second", second), ("safe", safe)] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS]
         sem = asyncio.Semaphore(3)
         async def run(name, f):
             if only and name not in only.split(','): return

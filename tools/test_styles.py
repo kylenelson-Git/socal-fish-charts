@@ -5,6 +5,7 @@ button on Home opens a five-row menu that changes that same setting (so the map 
 CFG.styles = false (and ON = false in boot.js) is the app as in v0.31.0. The deploy runs this on the minified build (true is !0 there).
     python3 tools/run_gate.py --only test_styles.py"""
 import asyncio, datetime, json, os, re, sys, urllib.request
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('STYLES_SHOTS', '/tmp/styles-shots'); os.makedirs(OUT, exist_ok=True)
@@ -351,6 +352,7 @@ async def main():
             check(f"{sd}: on_the_plan_page_a_re_apply_keeps_the_theme_color_and_strips_the_pages_never_navy", again == [TOK[sd]["bar"], TOK[sd]["theme"]], again)
             await tap(pg, '#hpage [data-pt=trip]', 700); r5, i5 = await contrast(pg, '#hpage, #hbar'); rows += r5; icons += i5
             await pg.screenshot(path=f"{OUT}/trip-{sd}.png")
+            await plan_form(pg)   # Stay in the bay is in the Boat and return row
             # the old form controls: unticked an empty outline, ticked filled with a tick; a picked chip has a tick: never color or fill alone
             boxes = await pg.evaluate("""(() => { const bs = [...document.querySelectorAll('#p-trip input[type=checkbox]')].filter(b => b.getClientRects().length).slice(0, 2); if (bs.length < 2) return null;
               bs[0].checked = false; bs[1].checked = true;
@@ -637,7 +639,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v171" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v172" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []
@@ -681,6 +683,7 @@ async def main():
         for tb, sels in (("trip", ["#planDays button", "#planBay", "#planSmall", "#cruiseRange", "#planSpeed", "#backTime"]), ("spots", ["#spotList button", "#sheetClose"])):
             t = await pg.query_selector(f"#hpage [data-pt={tb}]")
             if t: await t.click(); await pg.wait_for_timeout(800)
+            if tb == "trip": await plan_form(pg)
             small[tb] = await pg.evaluate(HIT, sels)
         check("every_small_control_has_a_44_px_tap_area_each_way", not any(v for v in small.values()), small)
         await ctx.close()

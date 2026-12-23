@@ -4,6 +4,7 @@ should read the same wherever the phone thinks it is. This loads the app with th
 and compares all the text. (The catch form's time box is the one exception: it is the phone's own clock, by design.)
     python3 -m http.server 8796 -d web &   then   python3 tools/test_timezone.py http://127.0.0.1:8796/"""
 import asyncio, json, sys, datetime, difflib
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 def iso(dt): return dt.strftime('%Y-%m-%d %H:%M')
@@ -23,9 +24,9 @@ async def grab(b, tz, fixed):
         # without the pop-up message, which comes and goes on its own timer
         out[tab] = await pg.evaluate("(() => { const t = document.querySelector('#toast'), d = t && t.style.display; if (t) t.style.display = 'none'; const x = document.body.innerText; if (t) t.style.display = d; return x; })()")
     await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
-    await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", "25"); await pg.click("#planGo")
+    await plan_form(pg); await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", "25"); await pg.click("#planGo")
     await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(800)
-    out['plan'] = await pg.evaluate("document.querySelector('#planOut').innerText")
+    out['plan'] = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
     out['lobster'] = await pg.evaluate("sfcT.num.lobsterRule()")
     await ctx.close(); return out
 async def labels(b, late):

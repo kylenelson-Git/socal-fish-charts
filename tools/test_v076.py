@@ -17,10 +17,10 @@ STATE = {"tone": "color", "hard": True, "legMini": False, "fold": {}, "toolsOpen
 
 async def settle(pg, want, tries=150):   # wait until the plan's text holds `want` (polling: the page's CSP forbids string evals)
     for _ in range(tries):
-        t = await pg.evaluate("document.querySelector('#planOut').innerText")
+        t = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
         if want in t: return t
         await pg.wait_for_timeout(200)
-    return await pg.evaluate("document.querySelector('#planOut').innerText")
+    return await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
 
 async def run():
     out, fails = {}, []

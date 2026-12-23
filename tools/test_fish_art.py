@@ -10,6 +10,7 @@
      Night vision keeps its red filter over them.
     python3 tools/run_gate.py --only test_fish_art.py"""
 import asyncio, datetime, json, os, re, struct, sys
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
@@ -162,12 +163,12 @@ async def main():
         hc = await pg.evaluate("(() => { const i = [...document.querySelectorAll('#hpage img.hcart')]; return i.map(x => ({ alt: x.alt, line: x.closest('.hcline') && x.closest('.hcline').textContent.trim() })); })()")
         check("plan_page_fish_counts_card_shows_the_top_fishs_drawing", len(hc) == 1 and hc[0]["alt"] and re.search(r"\d+ ", hc[0]["line"] or ''), hc)
         await pg.click('#hpage button:has-text("Trip plan")'); await pg.wait_for_timeout(1200)
-        await pg.select_option('#planFish', 'Halibut'); await pg.wait_for_timeout(300)
+        await plan_form(pg); await pg.select_option('#planFish', 'Halibut'); await pg.wait_for_timeout(300)
         pf = await pg.evaluate("(document.querySelector('#planFishArt img.fishart') || {}).alt || null")
-        await pg.select_option('#planFish', 'best'); await pg.wait_for_timeout(200)
+        await plan_form(pg); await pg.select_option('#planFish', 'best'); await pg.wait_for_timeout(200)
         pf0 = await pg.evaluate("document.querySelectorAll('#planFishArt img').length")
         check("trip_plan_picker_shows_the_chosen_fishs_drawing_and_none_for_best_bet", pf == "Halibut" and pf0 == 0, [pf, pf0])
-        await pg.select_option('#planFish', 'Calico bass'); await pg.click('#planGo'); await pg.wait_for_timeout(3500); await settle(pg)
+        await plan_form(pg); await pg.select_option('#planFish', 'Calico bass'); await pg.click('#planGo'); await pg.wait_for_timeout(3500); await settle(pg)
         tt = await pg.evaluate("(() => { const t = document.querySelector('#planOut .plantitle'); return t && { alt: [...t.querySelectorAll('img.fishart')].map(i => i.alt), txt: t.innerText }; })()")
         check("trip_plan_title_shows_the_fishs_drawing_by_its_name", tt and tt["alt"][:1] == ["Calico bass"] and 'Calico bass' in tt["txt"], tt)
         broken = await pg.evaluate(f"{loaded}('img.fishart')")

@@ -1,5 +1,5 @@
 """Closed and unconfirmed areas, unsettled 2027 seasons, and a gale, on every place a plan is read:
-the plan, the Your plan card, the Home tile, the map pin, backups and the shared text.
+the plan, what of it shows without a tap ("card": the Your plan card it replaced said the same), the Home tile, the map pin, backups and the shared text.
 Runs on the local fixture with all outside requests blocked. Made-up trips only."""
 import asyncio
 import datetime as dt
@@ -101,8 +101,8 @@ async def run(pg, script):
       window.__shared = null; document.querySelector('#planShare')?.click();
       return { P: sfcT.plan.last(), plan: document.querySelector('#planOut').textContent, share: window.__shared || '',
         top: v ? [v.className, getComputedStyle(v).backgroundColor, v.textContent] : null,
-        card: document.querySelector('#hpgYour').textContent.replace(/\\s+/g, ' '),
-        flag: (document.querySelector('#hpgYour .flag') || {}).textContent || '' }; }""")
+        card: document.querySelector('#planOut').innerText.replace(/\\s+/g, ' '),
+        flag: (document.querySelector('#planOut .planverdict.rough') || {}).textContent || '' }; }""")
     await home(pg)
     await pg.wait_for_timeout(350)
     r["tile"] = (await pg.text_content("#tiles [data-go=plan]") or "").replace("\n", " ")
@@ -381,7 +381,7 @@ async def gales(b, zones, fish, nm, port, start=-2, end=48, matters=True):
         check(f"gale ({tag}) {i}: card and tile name the gale, and the card names no spot", "Gale Warning" in r["card"] and "Gale Warning" in r["tile"]
               and "No departure is recommended" in r["card"] and not any(s["n"] in r["card"] for s in r["P"]["spots"]), (r["card"], r["tile"]))
     if fish == "best" and zones == ["PZZ740"]:
-        await shot(pg, "gale-card", "#hpgYour")
+        await shot(pg, "gale-card", "#planOut")
         await home(pg)
         await shot(pg, "gale-home-tile")
     await pg.context.close()
@@ -488,7 +488,7 @@ async def names(b):
     r = await run(pg, choose("Yellowfin tuna", water="offshore"))
     check("rough at The 43: the share gives the groundfish warning before the name", any("The 43" in s["n"] for s in r["P"]["spots"])
           and 0 <= r["share"].find("groundfish aboard") < r["share"].find("The 43"), r["share"][:500])
-    check("rough at The 43: the card names no spot", "The 43" not in r["card"] and "groundfish aboard" in r["card"], r["card"])
+    check("rough at The 43: the Home tile names no spot, and the groundfish-aboard warning needs no tap", "The 43" not in r["tile"] and "groundfish aboard" in r["card"], (r["tile"], r["card"]))
     await pg.context.close()
     pg = await open_app(b, APR, only=["coronados"], marks=[dict(id="mx", name="Private Mexican mark", type="pin", lat=32.40, lon=-117.24)])
     await pg.select_option("#planPort", label="Point Loma")
@@ -543,4 +543,5 @@ async def main():
     print("ALL PASS")
 
 
-asyncio.run(main())
+if __name__ == "__main__":   # test_plan_short.py borrows the helpers above
+    asyncio.run(main())

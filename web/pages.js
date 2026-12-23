@@ -143,10 +143,6 @@ window.sfcPagesStart = (A, H) => {
       let tp = $('#p-trip');
       if (!tp) { tp = make('div', { className: 'panel', id: 'p-trip' }); tp.hidden = true; moveInto($('#planBox'), tp); }   // (Home's plan order off: the planner was in Today)
       moveInto(tp, panes);
-      const your = make('div', { id: 'hpgYour', className: 'hcard hyour' }); tp.prepend(your);
-      your.innerHTML = '<button type="button" class="hcbtn" id="hpgYourBtn"><span class="hcin"></span></button>';
-      your.querySelector('.hcbtn').onclick = guard(() => { const o = $('#planOut'); if (o && o.firstChild) o.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
-      const mo = new MutationObserver(guard(() => drawYour())); const out = $('#planOut'); if (out) mo.observe(out, { childList: true }); undo.push(() => mo.disconnect());
     }
     cardsWere = bodyOf;
     darkRules();
@@ -435,8 +431,8 @@ window.sfcPagesStart = (A, H) => {
   }
   const line = (big, rest, cls) => `<span class="hcline${cls ? ' ' + cls : ''}">${big ? `<b>${esc(big)}</b> ` : ''}${rest ? esc(rest) : ''}</span>`;
   function drawWarn() {
-    let hw = null, hs = null; try { hw = A.harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? A.stormHit() : null; } catch (e) { /* not loaded */ }
-    const boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.port(), now = Date.now();
+    let hw = null, storms = []; try { hw = A.harborAlert(); storms = A.stormHits(); } catch (e) { /* not loaded */ }
+    const hs = storms[0], boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.port(), now = Date.now();
     // Dec 14 review (item 1): the folded card names the harbor's warning and when it ends, or says plainly there are none for this harbor.
     // Never "none" when the warnings couldn't be read (the last fetch failed, or it's over 30 minutes old), or for Mexican waters (no NWS zones).
     const unread = A.alertsFailed || !A.alertsAt || now - A.alertsAt > 30 * 60e3, mx = !!(p && p.mx);
@@ -450,6 +446,7 @@ window.sfcPagesStart = (A, H) => {
     const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Marine warnings couldn’t be checked' : hs ? '' : `No marine warnings for ${p ? p.n : 'your harbor'}’s waters`;
     const checked = A.alertsAt && A.alertsAt<=now && !mx ? (unread?'Last complete check ':'Checked ')+S.format(A.alertsAt)+' PT' : '';
     const rows = [[active?.waters, ends || none].filter(Boolean).join(' · ')];
+    for (const x of hw ? storms : storms.slice(1)) rows.push(`${A.stormTitle(x)} · Storm track`);
     if(more[0]) rows.push([more[0].label.slice(more[0].prefix.length),more[0].status].filter(Boolean).join(' · '));
     rows.push([checked,more.length>1?'+'+(more.length-1)+' more':'',boxes?'Tap for the details':''].filter(Boolean).join('. '));
     setCard('warn', rows.filter(Boolean).map(row=>line('',row)).join('<br>'), '', { red, lab: title, flag: !red && (!!hw || !!later || (unread && !mx)) });
@@ -512,27 +509,7 @@ window.sfcPagesStart = (A, H) => {
     const t = A.tempsLook();
     setCard('chart', line('', t ? `Temps ${A.lab(t.day)}${A.tempsBlend() ? ' · blend' : ''}` : 'Temperatures') + `<span class="hcsub${t && t.old ? ' old' : ''}">${t ? A.daysOld(t.days).replace(/^t/, 'T') : 'Buoys and satellites'}</span>`, '');
   }
-  function drawYour() {
-    const el = $('#hpgYour'); if (!el) return;
-    let made = false; try { made = H.planMade(); } catch (e) { made = false; }
-    const P = A.lastPlan, inn = el.querySelector('.hcin');
-    el.classList.toggle('made', made);
-    if (!made) { el.querySelector('.hcbtn').removeAttribute('aria-label'); inn.innerHTML = '<span class="hclab">Your plan</span><span class="hcline">No plan yet. Pick the day, trip and fish below, then Make my plan.</span>'; el.querySelector('.hcbtn').disabled = true; return; }
-    el.querySelector('.hcbtn').disabled = false;
-    const sp = P.spots && P.spots[0], rough = P.flagged || (P.wx && P.wx.cls === 'rough');
-    const areas = P.pick === 'Halibut' || P.searchOffshore;
-    const caution = P.cautionFirst;   // a warning or rough conditions: no fish named as a best bet and no spot, only what to check
-    const rows = [!caution && sp ? ['First spot', `${sp.n}${(P.placeNotes || [])[0] || ''}, ${sp.nm.toFixed(1)} nm from ${P.port.n}`] : ['From', P.port.n],
-      !caution && areas && P.spots.length > 1 ? [P.searchOffshore ? 'Also search' : 'Other drifts', P.spots.slice(1).map((s, i) => s.n + ((P.placeNotes || [])[i + 1] || '')).join(' · ')] : null,
-      P.season ? ['Restriction', P.season.short] : P.gea ? ['Restriction', 'Groundfish Exclusion Area · No fishing with groundfish aboard'] : null,
-      ['Conditions', P.cardLine || (P.wx ? P.wx.txt : 'No wind forecast saved yet: check the Weather Service before the trip.')]].filter(Boolean);
-    if (rough) rows.unshift(rows.pop());
-    if (caution) rows.push(['Trip details', 'Inside. No departure is recommended.']);
-    inn.innerHTML = `<span class="hctop"><span class="hclab">Your plan · ${esc(fmtWkd.format(P.day))} ${esc(lab(laDay(P.day)))}</span>${svg(ICONS.right, 20)}</span>
-      <b class="hcbig">${P.best && !caution ? 'Best bet: ' : ''}${esc(P.pick)}</b><span class="hcrows">${rows.map(([a, b], i) => `<span class="hcrow"><span>${esc(a)}</span><span class="${a === 'Conditions' && rough ? 'flag' : ''}">${esc(b)}</span></span>`).join('')}</span>`;
-    el.querySelector('.hcbtn').setAttribute('aria-label', `Your plan for ${fmtWkd.format(P.day)}: ${P.pick}. ${rows.map(row => row.join(' ')).join('. ')}. Jump to the full plan below`);
-  }
-  const PARTS = [['warn', drawWarn], ['now', drawNow], ['wind', drawWind], ['tides', drawTides], ['cur', drawCur], ['bait', drawBait], ['counts', drawCounts], ['offline', drawOffline], ['chart', drawChart], ['your', drawYour]];
+  const PARTS = [['warn', drawWarn], ['now', drawNow], ['wind', drawWind], ['tides', drawTides], ['cur', drawCur], ['bait', drawBait], ['counts', drawCounts], ['offline', drawOffline], ['chart', drawChart]];
   function draw() {
     if (dead) return;
     try { drawFrame(); } catch (e) { console.error('the bottom bar couldn’t be drawn', e); }
