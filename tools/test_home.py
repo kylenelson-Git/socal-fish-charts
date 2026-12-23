@@ -654,12 +654,12 @@ async def main():
         a = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return [c.innerText.trim(), c.classList.contains('old'), document.querySelector('#stamp').textContent]; })()")
         check("yesterdays_temps_are_not_old", a[0] == "TEMPS DEC 10" and not a[1] and a[2].startswith("Temps Dec 10 ·"), a)
         await ctx.close()
-        # Dec 12 small bug (tracker, mapchrome/code-checks b): yesterday's temps, but the sharp temperature feed fell back to its last good copy
-        # (a build note in D.heads): Home's chip turns orange like the map's warning, so the two screens never disagree
+        # Kyle's rule, Dec 23, 2026 (replaces the Dec 12 one, where a build note marked Home too): "Old" goes by age only, on Home and the map alike.
+        # Yesterday's temps from the last good copy aren't old; Plan still lists the build's note
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", data=lambda d: d["stats"].update(fromSharp="2026-12-10"))
         a = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return { old: c.classList.contains('old') }; })()")
         a["heads"] = await pg.evaluate("(() => { const b = document.querySelector('#headsBox'); return b && !b.hidden ? 'warn ' + b.textContent.slice(0, 60) : ''; })()")   # the list the map's warning reads (headsList)
-        check("a_temperature_feed_fallback_makes_homes_chip_orange_like_the_maps_warning", a["old"] and "warn" in a["heads"], a)
+        check("yesterdays_temps_arent_old_when_a_temperature_feed_fell_back_and_plan_says_so", not a["old"] and "warn" in a["heads"], a)
         await ctx.close()
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", aborts=["**/data/now.json"])
         w = await pg.evaluate("(() => { const c = [...document.querySelectorAll('#line .hcell')].find(x => x.querySelector('.hlab').textContent === 'Water'); const s = c.querySelector('.hsub'); return [s.textContent, s.classList.contains('old')]; })()")
