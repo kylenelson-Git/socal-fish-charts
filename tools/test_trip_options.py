@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -78,7 +79,7 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
         pg = await open_trip(b)
-        await pg.select_option("#planFish", "Halibut")
+        await plan_form(pg); await pg.select_option("#planFish", "Halibut")
         plan = await run(pg, pg.tap('#planTrip [data-trip=full]'))
         check("full-day has distinct halibut drifts", plan["pick"] == "Halibut" and
               len({s["n"] for s in plan["spots"]}) == len(plan["spots"]) >= 2)
@@ -88,18 +89,18 @@ async def main():
             && sfcT.plan.waterAt(33.2795,-117.5747)==='inshore'"""))
         reasons = await pg.locator("#planOut .drift-why").all_text_contents()
         check("each drift has a reason", len(reasons) == len(plan["spots"]) and all(reasons))
-        await shot(pg, "#planPort", "departure")
+        await plan_form(pg); await shot(pg, "#planPort", "departure")
         await pg.locator("#planOut .planning-details > summary").tap()
         await shot(pg, "#planOut .planspots", "drifts")
-        await pg.fill("#planRequest", "closer but stay offshore and back by 2 pm")
+        await plan_form(pg, ask=True); await pg.fill("#planRequest", "closer but stay offshore and back by 2 pm")
         check("ambiguous feedback changes nothing", await pg.is_disabled("#applyRequest") and
               await pg.evaluate("sfcT.plan.last()") == plan)
-        await pg.fill("#planRequest", "back by 2 am")
+        await plan_form(pg, ask=True); await pg.fill("#planRequest", "back by 2 am")
         check("feedback never turns early return into an overnight plan", await pg.is_disabled("#applyRequest")
               and not await pg.input_value("#backTime"))
         for message in ["more drifts", "closer", "within 10 nm", "back by 2 pm"]:
             prev = int(await pg.input_value("#planRange"))
-            await pg.fill("#planRequest", message)
+            await plan_form(pg, ask=True); await pg.fill("#planRequest", message)
             if message == "back by 2 pm":
                 await shot(pg, "#planRevise", "feedback")
             updated = await run(pg, pg.tap("#applyRequest"))
@@ -111,9 +112,10 @@ async def main():
         check("raw feedback stays out of saved state", "back by 2 pm" not in
               await pg.evaluate("JSON.stringify(localStorage)"))
         home = await pg.input_value("#port")
+        await plan_form(pg)
         plan = await run(pg, pg.select_option("#planPort", label="Dana Point Harbor"))
         check("trip port changes independently", plan["departure"] == "Dana Point Harbor" and
-              await pg.input_value("#port") == home and "Dana Point Harbor" in await pg.inner_text("#hpgYour"))
+              await pg.input_value("#port") == home and "Dana Point Harbor" in await pg.inner_text("#planOut .plantitle"))
         await run(pg, pg.select_option("#planPort", label="Mission Bay"))
         plan = await run(pg, pg.select_option("#planRange", "5"))
         for i in range(3):
@@ -151,8 +153,9 @@ async def main():
         check("all eight exclusion areas, vertex and edges", await pg.evaluate(
             "points=>points.every(p=>sfcT.plan.geaAt(...p)) && !sfcT.plan.geaAt(32.701,-117.9)", inside))
         await pg.select_option("#planRange", "50")
-        await pg.select_option("#planFish", "Rockfish")
+        await plan_form(pg); await pg.select_option("#planFish", "Rockfish")
         for fish in ["Rockfish", "Lingcod", "Sculpin", "Bocaccio", "Vermilion rockfish"]:
+            await plan_form(pg)
             plan = await run(pg, pg.tap("#planGo") if fish == "Rockfish" else pg.select_option("#planFish", fish))
             check("no excluded " + fish + " spot, saved mark or backup", plan["pick"] == fish and
                   await pg.evaluate("""()=>{const p=sfcT.plan.last();return [...p.all,...p.spots,...p.backups]

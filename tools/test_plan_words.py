@@ -9,6 +9,7 @@ Small boat switch over its limit, an early-wind day, a closed season, a Mexico p
 The deploy runs this on the minified build: nothing here depends on app.js's exact text.
     python3 tools/run_gate.py --only test_plan_words.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_plan_words.py)"""
 import asyncio, datetime, json, os, re, sys
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 # Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Before reading words, each icon is read back as
@@ -63,11 +64,11 @@ async def main():
             return pg
         async def plan(pg, port, fish='best', rng='15', fc=None, small=False, day=None):
             await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", pg.ports[port]); await pg.wait_for_timeout(500)
-            if await pg.evaluate("document.querySelector('#planSmall').checked") != small: await pg.click('#planSmall')
+            if await pg.evaluate("document.querySelector('#planSmall').checked") != small: await plan_form(pg); await pg.click('#planSmall')
             now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000, **(fc or {})))])
             if day: await pg.evaluate("d => document.querySelector(`#planDays [data-day='${d}']`) && document.querySelector(`#planDays [data-day='${d}']`).click()", day)
-            n0 = await pg.evaluate("sfcT.plan.stamp()"); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
+            n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: return None
             await pg.wait_for_timeout(300)
@@ -77,7 +78,7 @@ async def main():
         # ---- the planner's controls: every label and help text in the Plan for box, before any plan is made
         # A calm forecast alone can't establish a complete alert check.
         pg = await page(alerts={'features': []})
-        ctl = await pg.evaluate("""(() => { const b = document.querySelector('#planBox'); const all = [...b.querySelectorAll('*')].flatMap(e => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('placeholder')]).filter(Boolean);
+        await plan_form(pg); ctl = await pg.evaluate("""(() => { const b = document.querySelector('#planBox'); const all = [...b.querySelectorAll('*')].flatMap(e => [e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('placeholder')]).filter(Boolean);
           return { text: b.innerText, attrs: all, small: document.querySelector('.plansmall:has(#planSmall)').innerText, smallAria: document.querySelector('#planSmall').getAttribute('aria-label') }; })()""")
         check("the_planners_controls_use_none_of_the_banned_words", not banned(ctl['text'] + '\n' + '\n'.join(ctl['attrs'])), banned(ctl['text'] + '\n'.join(ctl['attrs'])))
         check("the_small_boat_switch_still_names_its_limits_15_kn_and_3_ft", re.search(r"15 kn", ctl['small']) and re.search(r"3 ft", ctl['small']) and '15' in ctl['smallAria'] and '3 feet' in ctl['smallAria'].replace('3 feet', '3 feet'), ctl)

@@ -8,6 +8,7 @@
 """
 import asyncio, hashlib, json, re, sys, tempfile, time
 from pathlib import Path
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -63,7 +64,7 @@ async def run():
         opts = await pg.eval_on_selector_all("#planFish option", "o => o.map(x => x.value)")
         check("fish_list", opts[0] == "best" and opts[1] == "Calico bass" and "Yellowtail" in opts, opts[:4])
         await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300); await pg.select_option("#port2", label="Point Loma"); await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)   # (the list runs north to south since v0.18.2; the harbor is picked in Today)
-        await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15")
+        await plan_form(pg); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15")
         reqs.clear()
         await pg.click("#planGo"); await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)
         how = await pg.text_content(".planhow") if await pg.query_selector(".planhow") else ""
@@ -89,7 +90,7 @@ async def run():
 
         # best bet
         await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(500)
-        await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", "25")
+        await plan_form(pg); await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", "25")
         # (a selector wait, not wait_for_function: the page's security policy blocks the eval that wait_for_function polls with)
         await pg.click("#planGo"); await pg.locator('.plantitle', has_text=re.compile('best bet')).first.wait_for(timeout=40000)
         bb = await pg.evaluate("document.querySelector('#planOut').textContent")

@@ -563,7 +563,8 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 #planForm h2:focus { outline: none; }
 #planForm #planGo { width: 100%; margin: 14px 0 4px; }
 #planBoat { display: block; margin: 8px 0 0; border-top: 1px solid var(--line); }
-#planBoat > summary { font-size: 16px; }
+#planBoat > summary { font-size: 16px; } #planBoatNow span { white-space: nowrap; }
+#planForm div.planpick > label:first-child { flex: 1 1 9em; min-width: 0; }
 .planskip li { margin: 8px 0; } .planskip b { font-weight: 700; }
 #spotList .spot-off .t { opacity: .75; } #spotList .spot-off small b { font-weight: 700; }
 .area-off { font-size: 16px; }
@@ -1035,7 +1036,7 @@ button.beta::after { inset: -13px -8px; }
 #planOut .plantide { margin:4px 0 0; font-size:15px; line-height:1.4; }
 #planOut .plantitle { margin:10px 0 8px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 10px; }
 .plantitle > span { grid-column:1; } .plantitle .planset { color:var(--sub); font-size:15px; }
-#planOut #planChange { grid-area:1 / 2 / span 3; align-self:start; min-height:44px; min-width:44px; margin:0; }
+#planOut #planChange { grid-area:1 / 2 / span 3; align-self:start; min-height:44px; min-width:44px; margin:0; background:none; color:var(--ink); border:1px solid var(--ink); }
 .planfish b { font-size:22px; line-height:1.2; }
 .planfrom { font-size:15px; color:var(--sub); }
 #planOut .plancond b { font-size:16.5px; }

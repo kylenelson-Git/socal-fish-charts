@@ -53,7 +53,7 @@
     "test_pages.py",
     "test_trip_options.py",
     "test_trip_restrictions.py",
-    "test_plan_short.py",
+    "test_plan_short.py", "test_plan_form.py",
     "test_area_rules.py",
     "test_warning_timing.py",
     "test_plan_grounds.py",

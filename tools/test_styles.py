@@ -5,6 +5,7 @@ button on Home opens a five-row menu that changes that same setting (so the map 
 CFG.styles = false (and ON = false in boot.js) is the app as in v0.31.0. The deploy runs this on the minified build (true is !0 there).
     python3 tools/run_gate.py --only test_styles.py"""
 import asyncio, datetime, json, os, re, sys, urllib.request
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('STYLES_SHOTS', '/tmp/styles-shots'); os.makedirs(OUT, exist_ok=True)
@@ -678,6 +679,7 @@ async def main():
         for tb, sels in (("trip", ["#planDays button", "#planBay", "#planSmall", "#cruiseRange", "#planSpeed", "#backTime"]), ("spots", ["#spotList button", "#sheetClose"])):
             t = await pg.query_selector(f"#hpage [data-pt={tb}]")
             if t: await t.click(); await pg.wait_for_timeout(800)
+            if tb == "trip": await plan_form(pg)
             small[tb] = await pg.evaluate(HIT, sels)
         check("every_small_control_has_a_44_px_tap_area_each_way", not any(v for v in small.values()), small)
         await ctx.close()
