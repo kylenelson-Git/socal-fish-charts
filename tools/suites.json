@@ -93,6 +93,7 @@
     "test_v088.py",
     "test_short_panel.py",
     "test_layer_buttons.py",
+   "test_ahead_map.py",
     "test_top_label.py",
     "test_goto_hide.py"
   ],
