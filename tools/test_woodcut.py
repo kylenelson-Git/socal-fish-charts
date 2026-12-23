@@ -23,15 +23,15 @@ def lum(c): return sum(w * (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) *
 def ratio(a, b): a, b = sorted((lum(a), lum(b)), reverse=True); return (a + .05) / (b + .05)
 def near(a, b, by=26): return all(abs(x - y) <= by for x, y in zip(a[:3], b[:3]))
 # the edges: on the map 2 points, on a control inside a panel 1.5 (as in the pictures Kyle approved); a panel along the bottom has a double rule on top
-FREE = ['#brandHome', '#stamp', '#views', '#tools button', '#waterBtns .wb', '#wbShelf', '#difDays', '#recPill', '#tipStrip', '#routebar', '#anchorBar', '#credCard', '#toast', 'body > .card']
+FREE = ['#brandHome', '#stamp', '#views', '#tools button', '#waterBtns .wb', '#wbShelf', '#difDays', '#recPill', '#tipStrip', '#routebar', '#anchorBar', '#credCard', '#toast', 'body > .card', '#logForm', '#fbForm']
 FLUSH = ['#readout', '#optPanel']
-INNER = ['#optPanel .optrow button', '#optPanel .seg', '#optPanel #wxView', '#opTools button', '#readout .btn', '#wbShelf button', '#routebar .btn', '#anchorBar .btn']
+INNER = ['#optPanel .optrow button', '#optPanel .seg', '#optPanel #wxView', '#opTools button', '#readout .btn', '#wbShelf button', '#routebar .btn', '#anchorBar .btn', '.card .btn', '#logForm .btn', '#fbForm .btn']
 READ = """([free, flush, inner]) => { const vis = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden' && +getComputedStyle(e).opacity > 0, box = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(v => Math.round(v * 10) / 10); };
   const rgb = s => { const m = (s || '').match(/[\\d.]+/g); return m ? m.map(Number) : [0, 0, 0, 0]; }, red = e => { for (; e; e = e.parentElement) if (/sdnv/.test(getComputedStyle(e).filter)) return true; return false; };
   const seen = (e, c) => { if (!red(e)) return c.slice(0, 3); const [r, g, b] = c.map(v => v / 255); return [r + .7152 * g + .0722 * b, .12 * r + .0858 * g + .0087 * b, 0].map(v => Math.round(255 * Math.min(1, v))); };   // Night vision's filter, as in index.html
   const back = e => { let out = null; for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor), a = c.length > 3 ? c[3] : 1; if (!a) continue; if (out) return out.map((v, i) => i < 3 ? v * out[3] + c[i] * (1 - out[3]) : 1); if (a > .97) return c; out = [...c.slice(0, 3), a]; } return out || [255, 255, 255]; };
   const edge = (e, k) => { const s = getComputedStyle(e), a = getComputedStyle(e, '::after'), of = t => t.match(/(rgba?\\([^)]*\\)) 0px 0px 0px ([\\d.]+)px inset/), ring = of(s.boxShadow) || (a.content !== 'none' && a.position === 'absolute' && of(a.boxShadow));
-    const w = ring ? +ring[2] : parseFloat(s.borderTopWidth), c = ring ? ring[1] : s.borderTopColor;
+    const w = ring ? +ring[2] + (of(s.boxShadow) ? 0 : parseFloat(s.borderTopWidth)) : parseFloat(s.borderTopWidth), c = ring ? ring[1] : s.borderTopColor;
     return { k, id: e.id || (e.innerText || '').trim().slice(0, 18), w, line: seen(e, rgb(c)), paper: seen(e, back(e)), r: Math.max(...['TopLeft', 'TopRight', 'BottomLeft', 'BottomRight'].map(q => parseFloat(s[`border${q}Radius`]))), rt: parseFloat(s.borderTopLeftRadius), shadow: s.boxShadow, b: box(e), style: s.borderTopStyle }; };
   const pick = l => l.flatMap(k => [...document.querySelectorAll(k)].filter(vis).map(e => edge(e, k)));
   const words = [], roots = [...document.querySelectorAll([...free, ...flush, '#navbar', '#low', '.buoytag', '.landicon .lml'].join(','))].filter(vis);
@@ -79,8 +79,9 @@ async def main():
             for k, a in old["parts"].items():
                 z = new["parts"].get(k); flush = k.split('|')[0] in FLUSH or k.startswith(('#optPanel', '#readout', '#opTools', '#rdNums'))
                 if not z: moved.append((k, "gone")); continue
-                if k.split('|')[0] in FLUSH: ok = abs(z[3] - a[3]) <= 1 and -1 <= (a[1] - z[1]) <= 14 and abs(z[0] - a[0]) <= 1 and abs(z[2] - a[2]) <= 1
-                elif k.startswith('body > .card'): ok = all(abs(x - y) <= 4 for x, y in zip(z, a))   # (Night vision's cards had no edge at all)
+                # a panel along the bottom: taller by 14 at most, shorter only where a line of words stops wrapping
+                if k.split('|')[0] in FLUSH: ok = abs(z[3] - a[3]) <= 1 and (-1 <= (a[1] - z[1]) <= 14 or (-26 <= a[1] - z[1] < 0 and len(new['words']) == len(old['words']))) and abs(z[0] - a[0]) <= 1 and abs(z[2] - a[2]) <= 1
+                elif k.startswith(('body > .card', '#logForm', '#fbForm')): ok = all(abs(x - y) <= 4 for x, y in zip(z, a))   # (Night vision's cards had no edge at all)
                 elif flush: ok = abs((z[2] - z[0]) - (a[2] - a[0])) <= taller and -1 <= (z[3] - z[1]) - (a[3] - a[1]) <= 4 and abs(z[0] - a[0]) <= 5
                 else: ok = all(abs(x - y) <= 2 for x, y in zip(z, a))
                 if not ok: moved.append((k, a, z))
@@ -131,7 +132,8 @@ async def main():
 
         async def cards(k, look):   # the cards that open over the map: a landing's counts, its bait boat, a new spot, a catch and where it was
             ctx, pg, errs = await page(SIZES[k], LOOKS[look], place=True); n = f"{k}_{look}_card"; await at(pg, (32.72, -117.42), 10); tap = lambda s: pg.evaluate("s => { const e = [...document.querySelectorAll(s)].find(e => e.getClientRects().length); if (e) e.click(); return !!e; }", s)
-            for name, press, up in (("landing", ".landicon .lm", "#landCard"), ("bait", "#landCard [data-lbait]", "#baitCard"), ("spot", "#btnSpot", "#spotForm"), ("catch", "#btnCatch", "#logForm")):
+            for name, press, up in (("landing", ".landicon .lm", "#landCard"), ("bait", "#landCard [data-lbait]", "#baitCard"), ("spot", "#btnSpot", "#spotForm"), ("catch", "#btnCatch", "#logForm"), ("idea", "[data-fb]", "#fbForm")):
+                if name == "idea": await tap("#btnLayers"); await pg.wait_for_timeout(400)
                 did = await tap(press) if name != "landing" else await pg.evaluate("(e => { if (!e) return false; const b = e.getBoundingClientRect(); for (const t of ['click']) e.dispatchEvent(new MouseEvent(t, { bubbles: true, clientX: b.x + b.width / 2, clientY: b.y + b.height / 2 })); return true; })(document.querySelector('.landicon .lmc'))"); await pg.wait_for_timeout(700)
                 if name == "landing":   # one that has a bait boat beside it
                     for i in range(await pg.evaluate("document.querySelectorAll('.landicon .lmc').length")):
@@ -154,6 +156,18 @@ async def main():
                 check(f"{n}_stand_out_3_9_to_1_on_every_color", len(stops) > 4 and worst[0] >= 3.9 and {x["color"].lower() for x in l} == {"#faf6ee", "#111d22"}, [worst, "the pink line it replaces", round(old, 2)])
                 im = await shot(pg, n); px = im.load(); got = sum(near(px[x, y], CREAM, 14) for x in range(0, im.width, 2) for y in range(400, 1200, 2)); check(f"{n}_drawn_on_the_map", got > 60, got); await close(ctx, n, errs)
 
+        async def winds():   # how strong the wind is, in words on the spot panel, in every look and in the color-blind colors too
+            for look in LOOKS:
+                for cvd in (False, True):
+                    ctx, pg, errs = await page((390, 844), {**LOOKS[look], "cvd": cvd}); n = f"winds_{look}{'_colorblind' if cvd else ''}"; await at(pg, OPEN, 10); await pg.evaluate("([a, o]) => { sfcT.map.fire('click', { latlng: L.latLng(a, o) }); }", list(OPEN)); await pg.wait_for_timeout(700)
+                    await pg.evaluate("document.querySelector('#readout .pos').insertAdjacentHTML('afterend', '<p>' + [0, 1, 2, 3].map(i => `<b class=\"w${i}\">w${i} kn</b>`).join(' ') + '</p>')"); s = await pg.evaluate(READ, [FREE, FLUSH, INNER]); w = {x["t"]: round(ratio(x["ink"], x["on"]), 2) for x in s["words"] if re.fullmatch(r"w\d kn", x["t"])}
+                    check(f"{n}_read_4_5_to_1", len(w) == 4 and min(w.values()) >= 4.5, w); await close(ctx, n, errs)
+
+        async def bigger():   # text at 130%: the look takes no room from the buttons that were already full
+            ctx, pg, errs = await page(SIZES["320"]); await at(pg, OPEN, 9); await pg.evaluate("for (const e of document.querySelectorAll('#waterBtns *, #modes *')) { const s = parseFloat(getComputedStyle(e).fontSize); e.dataset.f = s * 1.3; } for (const e of document.querySelectorAll('[data-f]')) e.style.fontSize = e.dataset.f + 'px'")
+            js = "[...document.querySelectorAll('.wbon')].map(e => { const b = e.getBoundingClientRect(), r = [...e.children].map(c => c.getBoundingClientRect()); return Math.round(10 * Math.max(0, b.top - Math.min(...r.map(x => x.top)), Math.max(...r.map(x => x.bottom)) - b.bottom)) / 10; })"
+            new = await pg.evaluate(js); await pg.evaluate(OFF, False); old = await pg.evaluate(js); check("bigger_text_cut_no_more_than_before", all(a <= b_ for a, b_ in zip(new, old)), [new, old]); await close(ctx, "bigger", errs)
+
         async def closed():   # hatched red where no fishing is allowed; the limited areas keep their dashed purple line
             for look in LOOKS:
                 ctx, pg, errs = await page((390, 844), {**LOOKS[look], "mpa": True}); a = await pg.evaluate("sfcT.wood.areas()"); no, some = [x for x in a if x["noTake"]], [x for x in a if not x["noTake"]]
@@ -169,8 +183,8 @@ async def main():
             await at(pg, SHUT, 11); await pg.evaluate("document.querySelector('#legend').click()"); await pg.wait_for_timeout(400); sw = await pg.evaluate("(e => e && [e.innerText, getComputedStyle(e.querySelector('i')).backgroundImage])([...document.querySelectorAll('#legend .lg')].find(e => /no fishing/.test(e.innerText)))"); check("words_the_key_shows_the_hatching", sw and "repeating-linear-gradient" in sw[1], sw)
             listed = await pg.evaluate("fetch('sw.js').then(r => r.ok ? r.text() : '').catch(() => '')"); src = listed or open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web', 'sw.js')).read(); check("words_works_with_no_signal", re.search(r"""['"]woodcut\.css['"]""", src), "woodcut.css isn't in sw.js"); await close(ctx, "words", errs)
 
-        jobs = [("breaks", breaks), ("closed", closed), ("words", words)] + [(f"chrome_{k}_{l}", (lambda k=k, l=l: chrome(k, l))) for k in SIZES for l in LOOKS if only or os.environ.get('ALL') or (k, l) in GATE] + [(f"goto_{k}_{l}", (lambda k=k, l=l: goto(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun"))]
-        jobs += [(f"cards_{k}_{l}", (lambda k=k, l=l: cards(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun")) if only or os.environ.get('ALL') or l in ("day", "nv")]
+        jobs = [("breaks", breaks), ("closed", closed), ("words", words), ("winds", winds), ("bigger", bigger)] + [(f"chrome_{k}_{l}", (lambda k=k, l=l: chrome(k, l))) for k in SIZES for l in LOOKS if only or os.environ.get('ALL') or (k, l) in GATE] + [(f"goto_{k}_{l}", (lambda k=k, l=l: goto(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun"))]
+        jobs += [(f"cards_{k}_{l}", (lambda k=k, l=l: cards(k, l))) for k, l in (("320", "day"), ("390", "night"), ("390", "nv"), ("side", "sun"), ("wide", "night")) if only or os.environ.get('ALL') or l in ("day", "nv")]
         for name, job in jobs:
             if only and name not in only.split(','): continue
             try: await job()
