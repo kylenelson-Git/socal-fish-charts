@@ -7433,13 +7433,13 @@ function asMiss(why, pic) {
   $('#asMiss').innerHTML = why ? SAY[why] || `<b>${why} pictures couldn’t be read</b>, so nothing from ${/^1 /.test(why) ? 'it' : 'them'} is in the list.` : ''; $('#asMiss').hidden = !why;
   $('#asPhoto').replaceChildren(...(pic ? [pic] : [])); $('#asPhoto').hidden = !pic; $('#addSpots').classList.toggle('miss', !!why); if (why) $('#addSpots').scrollTop = 0;
 }
-function asShut() { asMiss(''); $('#addSpots').hidden = true; asL.clearLayers(); if (map.hasLayer(asL)) map.removeLayer(asL); asFit = ''; }
+function asShut() { asRun++; asMiss(''); $('#addSpots').hidden = true; asL.clearLayers(); if (map.hasLayer(asL)) map.removeLayer(asL); asFit = ''; }
 $('#asText').addEventListener('input', () => { $('#asMiss').hidden = true; asCount(); });   // (the piece of photo stays while its numbers are typed)
 $('#asList').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li) return; const x = parseSpots($('#asText').value).spots[+li.dataset.i]; if (!x) return;
   // zoom to that pin, placed in the strip of map that shows above this card
   const z = Math.max(map.getZoom(), 13), size = map.getSize(), mid = (64 + Math.max(120, size.y - ($('#addSpots').offsetHeight || 0) - 24)) / 2;
   map.setView(map.unproject(map.project([x.lat, x.lon], z).add([0, size.y / 2 - mid]), z), z, { animate: false }); };
-$('#mineAdd').onclick = () => { $('#asText').value = ''; asRead = new Map(); $('#asFound').textContent = ''; $('#asNoOcr').hidden = true; $('#asBusy').hidden = true; asMiss(''); $('#addSpots').hidden = false; sheet(false); asCount(); };
+$('#mineAdd').onclick = () => { asRun++; $('#asText').value = ''; asRead = new Map(); $('#asFound').textContent = ''; $('#asNoOcr').hidden = true; $('#asBusy').hidden = true; asMiss(''); $('#addSpots').hidden = false; sheet(false); asCount(); };
 $('#asClose').onclick = asShut;
 $('#asAdd').onclick = () => { const r = asCount(); if (!r.spots.length) { toast('No positions recognized. Put one spot per line.'); return; } const shots = r.spots.some(x => asRead.has(asKey(x))); if (addSpots(r.spots, shots ? 'your screenshot' : 'your paste')) { asShut(); sheet(false); } };
 
@@ -7489,21 +7489,27 @@ function plotterRows(px, W, H, r, light) {   // rows of characters about r to 3r
   for (const c of chars) { if (used.has(c)) continue; const row = [c]; let e = c;
     for (const d of chars) { if (d.l < e.l || d === e || used.has(d) || d.l - e.r > c.h * 1.3) continue;
       if (d.l >= e.r - c.h * .2 && Math.abs(d.y - e.y) < c.h * .25 && Math.abs(d.h - e.h) < c.h * .28) { row.push(d); e = d; } }
-    const w = e.r - c.l; if (row.length < 4 || w < c.h * 3.4 || w > c.h * 10) continue;
+    const w = e.r - c.l; if (row.length < 4 || w < c.h * 3.4 || w > c.h * 24) continue;
     for (const d of row) used.add(d);
     const hs = row.map(d => d.h).sort((a, b) => a - b), h = hs[hs.length >> 1]; rows.push({ row, h, l: c.l, r: e.r, w, y: row.reduce((s, d) => s + d.y, 0) / row.length, light }); }
   // a letter standing off by itself to the left of its numbers (the wide gap some plotters leave), or to the right
   for (const R of rows) { const f = R.row[0], e = R.row[R.row.length - 1], sl = plotterTilt(R.row);
     const near = (d, from, side) => !R.row.includes(d) && d.w > R.h * .4 && d.w < R.h * 1.6 && Math.abs(d.h - R.h) < R.h * .28 && Math.abs(d.y - (from.y + sl * (d.x - from.x))) < R.h * .3 && (side < 0 ? from.l - d.r > 0 && from.l - d.r < R.h * 9 : d.l - from.r > 0 && d.l - from.r < R.h * 3);
-    R.left = chars.filter(d => near(d, f, -1)).sort((a, b) => b.r - a.r)[0] || null; R.right = chars.filter(d => near(d, e, 1)).sort((a, b) => a.l - b.l)[0] || null; }
+    R.left = chars.filter(d => near(d, f, -1)).sort((a, b) => b.r - a.r)[0] || null; R.right = chars.filter(d => near(d, e, 1)).sort((a, b) => a.l - b.l)[0] || null;
+    const n = R.row.length, far = i => i > 0 && i < n && R.row[i].l - R.row[i - 1].r > R.h * .5;
+    R.cut = R.row.slice(far(1) ? 1 : 0, far(n - 1) ? n - 1 : n).some(d => d.l < 3 || d.t < 3 || d.r > W - 3 || d.b > H - 3); }
   return rows;
 }
 function plotterTilt(row) { const n = row.length, mx = row.reduce((s, d) => s + d.x, 0) / n, my = row.reduce((s, d) => s + d.y, 0) / n; let a = 0, b = 0; for (const d of row) { a += (d.x - mx) * (d.y - my); b += (d.x - mx) ** 2; } return b ? a / b : 0; }
-function plotterPairs(rows) {   // a latitude row right above a longitude row
-  const out = [];
-  for (const a of rows) for (const b of rows) { const h = (a.h + b.h) / 2, gap = b.y - a.y;
-    if (a === b || a.light !== b.light || Math.abs(a.h - b.h) > h * .25 || gap < h * 1.05 || gap > h * 3 || Math.min(a.r, b.r) - Math.max(a.l, b.l) < h * 2.5) continue;
-    out.push({ a, b, bad: Math.abs(b.w - a.w - h * .6) / h + Math.min(Math.abs(a.r - b.r), Math.abs(a.l - b.l)) / h }); }
+function plotterPairs(rows) {   // a latitude row right above a longitude row, or both along one line
+  const out = [], short = rows.filter(R => R.w <= R.h * 10), add = (a, b, off) => out.push({ a, b, bad: Math.abs(b.w - a.w - a.h * .6) / a.h + off });
+  for (const R of rows) { if (R.w <= R.h * 10 || R.row.length < 12) continue;   // one long line: parted at its widest gap near the middle
+    let at = 0, wide = 0; R.row.forEach((d, i) => { if (i > 4 && i < R.row.length - 4 && d.l - R.row[i - 1].r > wide) { wide = d.l - R.row[i - 1].r; at = i; } }); if (!at) continue;
+    const part = row => ({ ...R, row, l: row[0].l, r: row[row.length - 1].r, w: row[row.length - 1].r - row[0].l, y: row.reduce((s, d) => s + d.y, 0) / row.length, left: null, right: null }); add(part(R.row.slice(0, at)), part(R.row.slice(at)), 0); }
+  for (const a of short) for (const b of short) { const h = (a.h + b.h) / 2, gap = b.y - a.y;
+    if (a === b || a.light !== b.light || Math.abs(a.h - b.h) > h * .25) continue;
+    if (b.l > a.r && b.l - a.r < h * 9 && Math.abs(gap - plotterTilt(a.row) * ((b.l + b.r - a.l - a.r) / 2)) < h * .4) add(a.row.length > 7 ? { ...a, right: null } : a, b.row.length > 8 ? { ...b, left: null } : b, 0);
+    else if (gap > h * 1.05 && gap < h * 3 && Math.min(a.r, b.r) - Math.max(a.l, b.l) > h * 2.5) add(a, b, Math.min(Math.abs(a.r - b.r), Math.abs(a.l - b.l)) / h); }
   return out.sort((p, q) => p.bad - q.bad);
 }
 // one row, straightened, dark on white, digits PLOT_H tall, cut to its characters so the box's edge can't pass for a 1
@@ -7536,9 +7542,9 @@ function plotterGray(bm) {
   const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(bm, 0, 0, W, H); const d = g.getImageData(0, 0, W, H).data, px = new Uint8Array(W * H);
   for (let i = 0; i < px.length; i++) px[i] = .299 * d[i * 4] + .587 * d[i * 4 + 1] + .114 * d[i * 4 + 2]; return { px, W, H, k: 1 / z };
 }
-function plotterFind(bm) {
+async function plotterFind(bm) {
   const { px, W, H, k } = plotterGray(bm), all = [];
-  for (const light of [true, false]) for (const r of [9, 22, 54]) all.push(...plotterPairs(plotterRows(px, W, H, r, light)).slice(0, 6));
+  for (const light of [true, false]) for (const r of [9, 22, 54]) { all.push(...plotterPairs(plotterRows(px, W, H, r, light)).slice(0, 6)); await new Promise(res => setTimeout(res)); }
   // the same box seen at two sizes counts once
   const out = []; for (const p of all.sort((a, b) => a.bad - b.bad)) if (!out.some(o => o.a.light === p.a.light && Math.abs(o.a.y - p.a.y) < p.a.h * .5 && Math.abs(o.a.r - p.a.r) < p.a.h * 2 && Math.abs(o.b.y - p.b.y) < p.a.h * .5)) out.push(p);
   return { pairs: out.slice(0, 8), k };
@@ -7553,13 +7559,19 @@ function glyphPatch(ink, W, l, r, t, b) {   // one character, stretched to one h
     o[y * GW + x] = n ? s / n : 0; m += o[y * GW + x]; }
   m /= o.length; let q = 0; for (let i = 0; i < o.length; i++) { o[i] -= m; q += o[i] * o[i]; } q = Math.sqrt(q) || 1; for (let i = 0; i < o.length; i++) o[i] /= q; return o;
 }
+function softPatch(p, dx = 0, dy = 0) {   // slightly blurred and slid by a step: a hair of misplacement shouldn't count against a digit
+  const o = new Float32Array(p.length), low = p.reduce((a, b) => Math.min(a, b)); let m = 0, q = 0;
+  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) { let v = 0; for (let b = -1; b < 2; b++) for (let a = -1; a < 2; a++) { const X = x + a - dx, Y = y + b - dy; if (X >= 0 && X < GW && Y >= 0 && Y < GH) v += (p[Y * GW + X] - low) * (a ? 1 : 2) * (b ? 1 : 2); } o[y * GW + x] = v; m += v; }
+  m /= o.length; for (let i = 0; i < o.length; i++) { o[i] -= m; q += o[i] * o[i]; } q = Math.sqrt(q) || 1; for (let i = 0; i < o.length; i++) o[i] /= q; return o;
+}
+const SLIDES = [-1, 0, 1].flatMap(dx => [-1, 0, 1].map(dy => [dx, dy]));
 function digitForms() {
   if (plotForms) return plotForms; plotForms = []; const seen = new Set(), c = document.createElement('canvas'); c.width = 60; c.height = 70; const g = c.getContext('2d', { willReadFrequently: true });
-  for (const fam of ['Helvetica Neue', 'Arial', 'Verdana', 'Roboto', 'DejaVu Sans', 'Inter', 'Barlow', 'Trebuchet MS', 'Menlo', 'DIN Alternate', 'sans-serif', 'monospace']) for (const wt of ['400', '700']) {
+  for (const fam of ['Helvetica Neue', 'Arial', 'Verdana', 'Roboto', 'DejaVu Sans', 'Trebuchet MS', 'Menlo', 'DIN Alternate', 'sans-serif', 'monospace']) for (const wt of ['400', '700']) {
     const set = []; let sig = '';
     for (let n = 0; n < 10; n++) { g.fillStyle = '#000'; g.fillRect(0, 0, 60, 70); g.fillStyle = '#fff'; g.font = `${wt} 60px "${fam}"`; if (/^(sans-serif|monospace)$/.test(fam)) g.font = `${wt} 60px ${fam}`; g.textAlign = 'center'; g.fillText(String(n), 30, 58);
       const d = g.getImageData(0, 0, 60, 70).data, ink = new Float32Array(4200); let l = 60, r = 0, t = 70, b = 0; for (let i = 0; i < 4200; i++) { ink[i] = d[i * 4] / 255; if (ink[i] > .5) { const x = i % 60, y = (i - x) / 60; l = Math.min(l, x); r = Math.max(r, x + 1); t = Math.min(t, y); b = Math.max(b, y + 1); } }
-      const p = glyphPatch(ink, 60, l, r, t, b); set.push(p); sig += `${l},${r},${t},${b},${p[200].toFixed(3)};`; }
+      const p = glyphPatch(ink, 60, l, r, t, b); set.push(softPatch(p)); sig += `${l},${r},${t},${b},${p[200].toFixed(3)};`; }
     if (!seen.has(sig)) { seen.add(sig); plotForms.push(set); } }
   return plotForms;
 }
@@ -7584,7 +7596,7 @@ function shapeCheck(s, digits) {
   const deg = digits.length - 6, ink = (x, a, b, o) => { for (let y = Math.round(o.t + (o.b - o.t) * a); y < o.t + (o.b - o.t) * b; y++) if (s.ink[y * s.w + x] >= .5) return true; return false; };
   return g.map((o, i) => { const ends = [o.r], up = i === deg || i === digits.length - 1, dot = i === deg + 2;   // a degree, minute or decimal mark run into the digit before it is left out of the look
     if (up || dot) { let r = o.r; while (r > o.l + 3 && !ink(r - 1, up ? .5 : 0, up ? 1 : .7, o)) r--; if (r < o.r) ends.push(r); }
-    const sc = new Array(10).fill(-1); for (const r of ends) { const p = glyphPatch(s.ink, s.w, o.l, r, o.t, o.b); for (const set of digitForms()) set.forEach((q, n) => { let v = 0; for (let j = 0; j < p.length; j++) v += p[j] * q[j]; if (v > sc[n]) sc[n] = v; }); }
+    const sc = new Array(10).fill(-1); for (const r of ends) for (const [dx, dy] of SLIDES) { const p = softPatch(glyphPatch(s.ink, s.w, o.l, r, o.t, o.b), dx, dy); for (const set of digitForms()) set.forEach((q, n) => { let v = 0; for (let j = 0; j < p.length; j++) v += p[j] * q[j]; if (v > sc[n]) sc[n] = v; }); }
     const L = +digits[i]; let m = -1; for (let n = 0; n < 10; n++) if (n !== L && (m < 0 || sc[n] > sc[m])) m = n; return [sc[L], sc[m], m]; });
 }
 function plotterText(t) {   // exact shape or nothing: { full: 'N3245123W11722456' }, or just the digits of each line
@@ -7596,19 +7608,29 @@ async function plotterPair(bm, k, p, rec) {   // → { full } when the readings 
   const s = [plotterStrip(bm, k, p.a), plotterStrip(bm, k, p.b)]; if (!s[0] || !s[1]) return null;
   const reads = [plotterText(await rec(plotterPicture(s), '6'))]; if (reads[0].digits.length < 9) return null;
   reads.push(plotterText(`${await rec(plotterPicture([s[0]], 2.2, .27, .8), '7')} ${await rec(plotterPicture([s[1]], 2.2, .27, .8), '7')}`), plotterText(await rec(plotterPicture(s, 1.4, .1, .62), '6')));
-  const best = reads.find(r => r.full), no = why => ({ full: '', why }); if (!best) return no('format');
+  const best = reads.find(r => r.full), no = why => ({ full: '', why, near: reads.some(r => r.digits.length > 11 && /N/i.test(r.raw) && /W/i.test(r.raw)) }); if (!best) return no('format');
+  if (p.a.cut || p.b.cut) return no('edge');
   if (reads.some(r => r.digits.length === 15 && r.digits !== best.full) || reads.filter(r => r.digits === best.full).length < 2) return no('reads');
   for (const t of s) t.first = !/^\d/.test(best.raw);
   const looks = [shapeCheck(s[0], best.full.slice(0, 7)), shapeCheck(s[1], best.full.slice(7))];
-  return looks[0] && looks[1] && looks.flat().every(([mine, other]) => mine >= .5 && mine - other >= .03) ? { full: best.full } : no('shape');
+  return looks[0] && looks[1] && looks.flat().every(([mine, other]) => mine >= .85 && mine - other >= .08) ? { full: best.full } : no('shape');
 }
-async function plotterRead(bm, worker) {   // every position box in the photo: { hits: Map of spots, doubt: the first one that couldn't be trusted, box: where to look }
-  const { pairs, k } = plotterFind(bm), hits = new Map(); let doubt = null, sure = null, unsure = null;
-  const rec = async (c, mode) => ((await worker.recognize(c, { tessedit_pageseg_mode: mode, tessedit_char_whitelist: "NSEW0123456789.°'" })).data || {}).text || '';
-  for (const p of pairs.slice(0, 6)) { const r = await plotterPair(bm, k, p, rec); if (!r) continue;
-    const f = r.full, raw = f && `N ${f.slice(0, 2)}°${f.slice(2, 4)}.${f.slice(4, 7)} W ${f.slice(7, 10)}°${f.slice(10, 12)}.${f.slice(12)}`, x = raw && parseLine(raw);
-    if (x && inBox(x.lat, x.lon)) { hits.set(asKey(x), { ...x, name: '', raw, c: 0 }); sure = sure || { at: p, k }; } else { doubt = doubt || r; unsure = unsure || { at: p, k }; } }   // c 0: always "hard to read: check it"
-  return { hits, doubt, box: sure || unsure };
+async function plotterRead(bm, worker, live) {   // every position box in the picture: { hits: Map of spots, doubt: the first that can't be trusted, box: where to look, many: more than one box }
+  const { pairs, k } = await plotterFind(bm), hits = new Map(), seen = []; let doubt = null;
+  const rec = async (c, mode) => { live(); return ((await worker.recognize(c, { tessedit_pageseg_mode: mode, tessedit_char_whitelist: "NSEW0123456789.°'" })).data || {}).text || ''; };
+  const same = (p, q) => [p.a, p.b].some(u => [q.a, q.b].some(v => Math.abs(u.y - v.y) < u.h * .7 && Math.min(u.r, v.r) > Math.max(u.l, v.l)));   // two looks at one box share a row
+  for (const p of pairs.slice(0, 8)) { const r = await plotterPair(bm, k, p, rec); if (!r) continue;
+    const f = r.full, raw = f && `N ${f.slice(0, 2)}°${f.slice(2, 4)}.${f.slice(4, 7)} W ${f.slice(7, 10)}°${f.slice(10, 12)}.${f.slice(12)}`, x = raw && parseLine(raw), hit = x && inBox(x.lat, x.lon);
+    if (hit) hits.set(asKey(x), { ...x, name: '', raw, c: 0 }); else doubt = doubt || r;   // c 0: always "hard to read: check it"
+    if (hit || r.near || !seen.length) seen.push({ at: p, k, hit, near: hit || r.near }); }
+  const real = seen.filter(s => s.near), sure = seen.find(s => s.hit);
+  return { hits, doubt, box: sure || seen[0], many: hits.size > 1 || real.some(s => real.some(t => !same(s.at, t.at))) };
+}
+function evenPicture(bm) {   // a screenshot, not a photo: parts of it are one exact color, and none of it has a camera's grain
+  const n = Math.min(128, Math.floor(bm.width / 4), Math.floor(bm.height / 4)), c = document.createElement('canvas'); if (n < 8) return false; c.width = c.height = n; const g = c.getContext('2d', { willReadFrequently: true }); let flat = 0;
+  for (let i = 0; i < 16; i++) { g.drawImage(bm, Math.floor((bm.width - n) * (i % 4) / 3), Math.floor((bm.height - n) * (i >> 2) / 3), n, n, 0, 0, n, n); const d = new Uint32Array(g.getImageData(0, 0, n, n).data.buffer); let q = 0; for (let j = 1; j < d.length; j++) if (d[j] === d[j - 1]) q++;
+    if (q < d.length * .5) return false; if (q === d.length - 1) flat++; }
+  return flat > 2;
 }
 function plotterCut(bm, { at: { a, b }, k }) {   // that piece of the photo as it is, enlarged, to type from
   const h = (a.h + b.h) / 2, all = [...a.row, ...b.row, a.left, b.left, a.right, b.right].filter(Boolean), x = Math.max(0, (Math.min(...all.map(d => d.l)) - h) * k), y = Math.max(0, (Math.min(...all.map(d => d.t)) - h * .7) * k);
@@ -7616,39 +7638,41 @@ function plotterCut(bm, { at: { a, b }, k }) {   // that piece of the photo as i
   const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(bm, x, y, w, t, 0, 0, c.width, c.height); return c;
 }
 
+let asRun = 0;   // each reading's number: closing the card, opening it again or picking another picture makes the one before it stop
 async function readShots(files) {
   files = files.filter(f => /^image\//.test(f.type) || /\.(png|jpe?g|heic|heif|webp|gif|bmp)$/i.test(f.name)).slice(0, 12);
   if (!files.length) { toast('Choose a screenshot or a photo of the list.'); return; }
-  const busy = $('#asBusy'), say = t => { busy.hidden = !t; busy.textContent = t || ''; }; $('#asNoOcr').hidden = true; asMiss('');
+  const run = ++asRun, STALE = {}, live = () => { if (run !== asRun) throw STALE; };
+  const busy = $('#asBusy'), say = t => { if (run === asRun) { busy.hidden = !t; busy.textContent = t || ''; } }; $('#asNoOcr').hidden = true; asMiss('');
   say('Getting the reader ready (about 5 MB the first time)…');
-  let T; try { T = await ocrLoad(); } catch (e) { say(''); $('#asNoOcr').hidden = false; return; }
-  let w = null, k = 0; const got = [], miss = [];
+  let T; try { T = await ocrLoad(); } catch (e) { if (run === asRun) { say(''); $('#asNoOcr').hidden = false; } return; }
+  let w = null, k = 0, bm = null; const got = [], miss = [], free = () => { if (bm && bm.close) bm.close(); bm = null; };
   try {
+    live();
     w = await T.createWorker('eng', 1, { workerPath: OCR_BASE + 'worker.min.js', corePath: OCR_BASE, langPath: OCR_BASE, workerBlobURL: false, gzip: true,
       logger: m => { if (m && m.status === 'recognizing text') say(`Reading ${files.length > 1 ? `picture ${k + 1} of ${files.length}` : 'the picture'}… ${Math.round((m.progress || 0) * 100)}%`); } });
     for (k = 0; k < files.length; k++) {
-      say(`Reading ${files.length > 1 ? `picture ${k + 1} of ${files.length}` : 'the picture'}…`);
+      live(); say(`Reading ${files.length > 1 ? `picture ${k + 1} of ${files.length}` : 'the picture'}…`);
       const shot = await shotCanvas(files[k]); if (!shot) { miss.push({ why: 'none' }); continue; }
-      const { canvas: c, bm } = shot, lines = [];
-      const r = await w.recognize(c, {}, { text: true, blocks: true }), D = (r && r.data) || {};
+      const c = shot.canvas, lines = []; bm = shot.bm; live();
+      const r = await w.recognize(c, {}, { text: true, blocks: true }), D = (r && r.data) || {}; live();
       if (Array.isArray(D.blocks) && D.blocks.length) { for (const b of D.blocks) for (const pg of b.paragraphs || []) for (const l of pg.lines || []) lines.push({ t: l.text || '', c: Math.min(...(l.words || []).filter(x => /\d/.test(x.text || '')).map(x => x.confidence), 100) }); }
       else for (const t of String(D.text || '').split('\n')) lines.push({ t, c: null });
-      const usual = parseBlock(lines).spots;
-      // one to three positions could be a chartplotter's: those are only taken when the closer look agrees to the last digit
-      if (usual.length > 3) got.push(...usual);
-      else {
-        say('Checking every digit…');
-        const { hits, doubt, box } = await plotterRead(bm, w), one = [...hits.values()][0];
-        if (usual.length ? (!hits.size && !doubt) || (hits.size <= usual.length && usual.every(x => hits.has(asKey(x)))) || (!hits.size && doubt.why === 'format' && !usual.some(x => plotterText(x.raw).full)) : false) got.push(...usual.map(x => (hits.size ? { ...x, c: 0 } : x)));
-        else if (hits.size > 1) miss.push({ why: 'many' });
-        else if (one && !usual.length) got.push(one);
-        else if (one || doubt) miss.push({ why: 'unsure', pic: plotterCut(bm, box) });
-        else miss.push({ why: 'none' });
-      }
-      if (bm.close) bm.close();
+      // a list, or a screenshot of one, is taken as read. In a photo one to three positions are a chartplotter's: only what the closer look
+      // confirms to the last digit is taken, never the first reading by itself
+      const usual = parseBlock(lines).spots, even = evenPicture(bm);
+      if (usual.length > 3 || (even && usual.length > 1)) { got.push(...usual); free(); continue; }
+      say('Checking every digit…');
+      const { hits, doubt, box, many } = await plotterRead(bm, w, live), one = [...hits.values()][0]; live();
+      if (many || (one && usual.length > 1)) miss.push({ why: 'many' });
+      else if (one && usual.every(x => hits.has(asKey(x)))) got.push(usual.length ? { ...usual[0], c: 0 } : one);
+      else if (even && usual.length && !one && !(doubt && plotterText(usual[0].raw).full)) got.push(usual[0]);
+      else if (one || doubt || usual.length) miss.push({ why: 'unsure', pic: box && plotterCut(bm, box) });
+      else miss.push({ why: 'none' });
+      free();
     }
-  } catch (e) { say(''); asMiss('broke'); if (w) w.terminate().catch(() => {}); return; }
-  w.terminate().catch(() => {}); say('');
+  } catch (e) { free(); if (w) w.terminate().catch(() => {}); if (e !== STALE && run === asRun) { say(''); asMiss('broke'); } return; }
+  w.terminate().catch(() => {}); if (run !== asRun) return; say('');
   if (!got.length) { const m = miss.find(x => x.why !== 'none') || miss[0]; asMiss(m.why, m.pic); return; }
   for (const x of got) asRead.set(asKey(x), x.c == null ? 100 : x.c);
   const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + got.map(x => x.raw).join('\n'); asFit = ''; asCount(); if (miss.length) asMiss(`${miss.length} of ${files.length}`);
