@@ -2334,8 +2334,8 @@ function lineWords(spot) {   // the line, and what a tap opens
     if (late) say.push(since);
   } else {
     say.push('No range right now.'); const area = made && [AHEAD.start.am, AHEAD.start.pm].filter(Boolean).sort().pop();
-    if (!made) say.push('The satellite numbers haven’t loaded on this phone yet.'); else if (late) say.push(since);
-    else if (!AHEAD.maps.length || ['am', 'pm'].every(ago)) say.push(`No clear satellite reading here ${laDay(new Date()) === made ? 'in the last 3 nights' : `for 3 nights, as of ${on(made)}`}.`, ...(lastDay ? [`The last one was ${on(lastDay)}.`] : area ? [`The newest anywhere on the map was ${on(area)}.`] : []));
+    if (!made) say.push('The satellite numbers haven’t loaded on this phone yet.'); else if (AHEAD.why === 'paused') { /* we stopped them: nothing about the sky or the feed */ } else if (late) say.push(since);
+    else if (AHEAD.why === 'cloud' || ['am', 'pm'].every(ago)) say.push(`No clear satellite reading here ${laDay(new Date()) === made ? 'in the last 3 nights' : `for 3 nights, as of ${on(made)}`}.`, ...(lastDay ? [`The last one was ${on(lastDay)}.`] : area ? [`The newest anywhere on the map was ${on(area)}.`] : []));
     else if (at.am.ok && !still('am') && AHEAD.maps.some(m => m.part === 'am' && days.includes(m.day) && m.f(spot.lat, spot.lon) != null)) say.push('The mornings it covered have passed.', why('pm'));   // (the afternoons over too is late)
     else say.push('There’s no prediction for this spot right now.', ...(lastDay ? [`The last clear reading was ${on(lastDay)}.`] : []));
   }
