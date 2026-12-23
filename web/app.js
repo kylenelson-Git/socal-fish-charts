@@ -7502,7 +7502,7 @@ function plotterRows(px, W, H, r, light) {   // rows of characters about r to 3r
 }
 function plotterTilt(row) { const n = row.length, mx = row.reduce((s, d) => s + d.x, 0) / n, my = row.reduce((s, d) => s + d.y, 0) / n; let a = 0, b = 0; for (const d of row) { a += (d.x - mx) * (d.y - my); b += (d.x - mx) ** 2; } return b ? a / b : 0; }
 function plotterPairs(rows) {   // a latitude row right above a longitude row, or both along one line
-  const out = [], short = rows.filter(R => R.w <= R.h * 10), add = (a, b, off) => out.push({ a, b, bad: Math.abs(b.w - a.w - a.h * .6) / a.h + off });
+  const out = [], short = rows.filter(R => R.w <= R.h * 12.5), add = (a, b, off) => out.push({ a, b, bad: Math.abs(b.w - a.w - a.h * .6) / a.h + off });
   for (const R of rows) { if (R.w <= R.h * 10 || R.row.length < 12) continue;   // one long line: parted at its widest gap near the middle
     let at = 0, wide = 0; R.row.forEach((d, i) => { if (i > 4 && i < R.row.length - 4 && d.l - R.row[i - 1].r > wide) { wide = d.l - R.row[i - 1].r; at = i; } }); if (!at) continue;
     const part = row => ({ ...R, row, l: row[0].l, r: row[row.length - 1].r, w: row[row.length - 1].r - row[0].l, y: row.reduce((s, d) => s + d.y, 0) / row.length, left: null, right: null }); add(part(R.row.slice(0, at)), part(R.row.slice(at)), 0); }

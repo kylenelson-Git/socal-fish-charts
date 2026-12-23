@@ -61,6 +61,7 @@ READS = {   # name: (position, how the photo is made)
     "tight_crop_light_box_dark_type": (B, dict(view="crop", box="#e8ecef", ink="#111418", bold=False)),
     "close_up_letters_after": (B, dict(view="close", suffix=True, tilt=-3)),
     "one_line_bar": (A, dict(view="close", line=True, h=44)),
+    "wide_bold_type": (B, dict(view="crop", h=44, gap=False, tilt=2.5, font='Verdana, "DejaVu Sans"')),
     "wide_shot_light_border_grainy": (B, dict(view="wide", h=22, noise=11, q=.65, box="#6d8296")),
 }
 
