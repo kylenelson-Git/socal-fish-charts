@@ -71,7 +71,7 @@ async def main():
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: return None
             await pg.wait_for_timeout(300)
-            await pg.evaluate(ICON_AS_TEXT); P = await pg.evaluate("sfcT.plan.last()"); out = await pg.evaluate("document.querySelector('#planOut').innerText")
+            await pg.evaluate(ICON_AS_TEXT); P = await pg.evaluate("sfcT.plan.last()"); out = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
             await pg.evaluate("window.__shared = null"); await pg.click('#planShare'); await pg.wait_for_timeout(200); shared = await pg.evaluate("window.__shared") or ''
             return {'P': P, 'out': out, 'share': shared, 'top': (P or {}).get('verdict') or {}}
         # ---- the planner's controls: every label and help text in the Plan for box, before any plan is made
@@ -93,7 +93,7 @@ async def main():
         check("calm_plan_share_text_carries_the_same_facts", R['share'] and 'wind 6 kn' in R['share'] and 'seas to 2 ft' in R['share'] and 'Fishing plan for' in R['share'], R['share'][:300])
         check("calm_plan_the_top_line_is_not_a_check_mark_verdict", '✅' not in t and '✅' not in R['share'], t[:200])
         # Dec 14 review, item 6: a plan for another day says that day in If things change, never "today"
-        bk = await pg.evaluate("(document.querySelector('#planOut .planbk') || {}).innerText || ''")
+        bk = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut .planbk') || {}).innerText || ''")
         check("dec14_6_a_plan_for_another_day_never_says_today_in_if_things_change", R['P'] and not R['P'].get('isToday') and bk and not re.search(r"(?i)\btoday\b", bk), {"isToday": (R['P'] or {}).get('isToday'), "bk": bk})
         # Dec 14 review, item 7 (Kyle: "Tap a place to open it on the map"): every place named in If things change opens that place on the map
         bkb = await pg.evaluate("[...document.querySelectorAll('#planOut .planbk button[data-plan-bk]')].map(b => b.textContent)")

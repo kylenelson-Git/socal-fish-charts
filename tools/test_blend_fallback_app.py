@@ -87,7 +87,7 @@ async def main():
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: pass
             await pg.wait_for_timeout(300)
-            r['plan'] = await pg.evaluate("document.querySelector('#planOut').innerText"); P = await pg.evaluate("sfcT.plan.last()") or {}
+            r['plan'] = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)"); P = await pg.evaluate("sfcT.plan.last()") or {}
             r['brkSpots'] = sum(1 for s in (P.get('all') or []) + (P.get('spots') or []) if s.get('brk') or any('temperature break' in w for w in s.get('why') or []))
             await pg.evaluate("document.querySelector('#planBox').scrollIntoView()"); await pg.screenshot(path=f"{OUT}/{tag}-plan.png")
             # the tap readout, the fish tips, a catch's saved conditions, the accuracy page's line
@@ -105,7 +105,7 @@ async def main():
         print(json.dumps({'blend': {k: v for k, v in B.items() if k not in ('plan', 'facts')}, 'normal': {k: v for k, v in N.items() if k not in ('plan', 'facts')}}, ensure_ascii=False)[:2500])
         check("no_page_errors", not B['errs'] and not N['errs'], (B['errs'], N['errs']))
         check("home_chip_says_blend_day_and_looks_like_a_warning", B['chip'] and B['chip']['t'] == 'Temps Dec 10 · blend' and B['chip']['old'], B['chip'])
-        check("control_home_chip_sharp_day_no_blend", N['chip'] and N['chip']['t'] == 'Temps Dec 9' and 'blend' not in N['chip']['t'], N['chip'])
+        check("control_home_chip_sharp_day_no_blend", N['chip'] and N['chip']['t'] == 'Temps Dec 9 · 2 days old' and 'blend' not in N['chip']['t'], N['chip'])
         check("stamp_says_blend", B['stamp'].startswith('Temps Dec 10 · blend'), B['stamp'])
         check("temps_line_leads_with_the_heads_up", B['warn'] and B['note'].startswith('⚠️ No sharp satellite map'), B['note'])
         check("folded_summary_has_the_warning_sign", B['fold'].startswith('⚠️') and 'Best guess' in B['fold'], B['fold'])
@@ -124,8 +124,8 @@ async def main():
         check("control_tips_plain", 'No pink lines' not in N['tipOff'] + N['tipBf'], N['tipOff'][:120])
         # Neither product has evidence here for a comparative forecast claim.
         check("plan_distinguishes_the_two_temperature_sources",
-              'latest available chart' in N['plan'] and 'NASA’s blend tuned to the buoys' not in N['plan']
-              and 'NASA’s blend tuned to the buoys' in B['plan'] and 'latest available chart' not in B['plan'])
+              'Water temperatures are from Dec 9, 2 days old' in N['plan'] and 'NASA’s blend tuned to the buoys' not in N['plan']
+              and 'NASA’s blend tuned to the buoys' in B['plan'] and 'Water temperatures are from Dec 10, 1 day old' in B['plan'])
         check("plan_has_no_unverified_next_day_claim_for_either_chart",
               all('beat NOAA’s forecast' not in q['plan'] and 'does not predict trip-day water temperatures' in q['plan'] for q in (N, B)),
               (N['plan'][-400:], B['plan'][-400:]))

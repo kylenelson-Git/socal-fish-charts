@@ -93,7 +93,7 @@ async def main():
             n0 = await pg.evaluate("sfcT.plan.stamp()"); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: return None, ''
-            await pg.wait_for_timeout(300); await pg.evaluate(ICON_AS_TEXT); P = await pg.evaluate("sfcT.plan.last()"); txt = await pg.evaluate("document.querySelector('#planOut').innerText"); seen.append(plan_part(txt)); return P, txt
+            await pg.wait_for_timeout(300); await pg.evaluate(ICON_AS_TEXT); P = await pg.evaluate("sfcT.plan.last()"); txt = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)"); seen.append(plan_part(txt)); return P, txt
         names = lambda P, k='spots': [s['n'] for s in (P or {}).get(k, [])]
         sig = lambda P: P and (P['pick'], names(P), (P.get('lead') or {}).get('kind'), P.get('alts'), [(x['k'], x['n']) for x in P.get('backups', [])])
 

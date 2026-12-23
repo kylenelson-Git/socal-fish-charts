@@ -66,7 +66,7 @@ async def main():
                 await asyncio.sleep(0.1)
             else: return None, ''
             await asyncio.sleep(0.3); await pg.evaluate(ICON_AS_TEXT)
-            return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("document.querySelector('#planOut').innerText")
+            return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
         async def flag(pg, la, lo):
             mx = await pg.evaluate("p => sfcT.plan.mex(p[0], p[1])", [la, lo]); mp = await pg.evaluate("p => sfcT.num.mpaAt(p[0], p[1])", [la, lo])
             return mx, mp, (['Mexican waters'] if mx else []) + ([mp['name']] if mp else [])

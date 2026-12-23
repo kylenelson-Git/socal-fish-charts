@@ -45,7 +45,7 @@ async def main():
             n0 = await pg.evaluate("sfcT.plan.stamp()"); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: return None, ''
-            await pg.wait_for_timeout(300); return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("document.querySelector('#planOut').innerText")
+            await pg.wait_for_timeout(300); return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
         names = lambda P: [s['n'] for s in (P or {}).get('spots', [])] + [x['n'] for x in (P or {}).get('backups', []) if x.get('n')]
         # the approved list is in the app's data
         pg = await page([(32.838, -117.290)])   # kelp seen off La Jolla, between the two reserves; none anywhere else

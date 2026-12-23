@@ -25,7 +25,7 @@ async def grab(b, tz, fixed):
     await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)   # (the planner is in Plan's Trip plan tab with Home on, v0.29.1; in Today without it)
     await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", "25"); await pg.click("#planGo")
     await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(800)
-    out['plan'] = await pg.evaluate("document.querySelector('#planOut').innerText")
+    out['plan'] = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
     out['lobster'] = await pg.evaluate("sfcT.num.lobsterRule()")
     await ctx.close(); return out
 async def labels(b, late):

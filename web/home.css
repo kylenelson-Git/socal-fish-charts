@@ -889,13 +889,14 @@ html[data-sd="nv"] #hpgTitle .planIcon { filter: url(#sdnv); }
 @media(max-width:415px) { #home .hcells .hcell:last-child .hval { max-width:7em; } }
 
 #home #ageChip.old { border:2px dotted currentColor; }
-#home #ageChip.old::before { content:'Old'; }
-#home #warnChip.uncertain { border:2px dashed currentColor; }
+#home #ageChip.old:not(.aged)::before { content:'Old'; }   /* its own words say the age when there is one ("3 days old") */
 #home #warnChip svg { flex:none; }
 #hpage #planCurrents,#hpage #autoBack { color:var(--pg-ink); font-weight:600; }
 #hpage #planBox .planhead h2 { font-size:18px; }
 #hpage #planBox .plandays { margin-inline:0; }
 
+html[data-sd="sun"] #warnChip { --hwarning-bg:var(--sd-danger); --hwarning-edge:var(--sd-ink); }
+html[data-sd="nv"] #warnChip { --hadvisory-bg:var(--sd-raised); --hadvisory-ink:var(--sd-warn); --hadvisory-edge:var(--sd-warn); --hwarning-bg:var(--sd-raised); --hwarning-ink:var(--sd-danger); --hwarning-edge:var(--sd-danger); }   /* Night vision: red on black, never a bright block */
 #home .homeChart { display:flex; flex-direction:column; }
 #home #warnChip.multiple { position:static; display:block; background:none; color:var(--hink); text-transform:none; letter-spacing:0; padding:0; order:-1; width:100%; max-width:none; align-self:stretch; margin-bottom:8px; }
 #home #warnChip.multiple .ht { white-space:pre-line; }
@@ -903,6 +904,8 @@ html[data-sd="nv"] #hpgTitle .planIcon { filter: url(#sdnv); }
 #home #warnChip.multiple[hidden],#home #warnChip.multiple svg{display:none}
 #home #warnChip.multiple .ht{display:grid;gap:6px}
 #home #warnChip.multiple .ht>span{display:grid;gap:3px;padding:9px 12px;border-radius:8px;font:600 17px/1.2 Barlow,sans-serif}
-#home #warnChip.multiple small{font-weight:500;font-size:15px}
+#home #warnChip.multiple small{font-weight:500;font-size:15px;color:inherit}   /* Bright sun darkens small print: on a warning's red it couldn't be read */
+#home #warnChip.multiple .unsure{outline:2px dashed currentColor;outline-offset:-4px}
+#home #warnChip.multiple ~ #ageChip{top:16px}
 #home #warnChip.multiple .advisory{background:var(--hadvisory-bg);color:var(--hadvisory-ink);border-left:5px solid var(--hadvisory-edge)}
 #home #warnChip.multiple .warning{background:var(--hwarning-bg);color:var(--hwarning-ink);border-left:5px solid var(--hwarning-edge)}

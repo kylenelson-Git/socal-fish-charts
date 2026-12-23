@@ -23,9 +23,13 @@
 html, body { height: 100%; margin: 0; }
 body { font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--panel); overflow: hidden; }
 html { background: var(--panel); }   /* any strip the phone leaves below the page matches the panel */
-html.iosgap { --safe-b: 0px; }
-/* a test switch (Layers, last line, home-screen iPhones only): push the bottom of the app down into that strip, so the tabs sit
-   at the real bottom of the screen. Off until it's been seen working on a phone. */
+/* Opened from an iPhone's Home Screen icon (boot.js; tools/test_iphone_icon.py). With the clock drawn over the page, iOS 26 ends the page one
+   status bar short of the bottom until the page is as tall as the screen (WebKit bug 301108): ask for that height, and never for more than the screen. */
+html.iosicon { min-height: min(100lvh, calc(100% + var(--safe-t))); }
+/* iOS also tints the clock area with the page's background, <body>'s before <html>'s: a light one over the dark strip behind the clock showed as a
+   gray band. The page covers <body> everywhere else, except the strip iOS leaves at the bottom if it still ends the page short. */
+html.iosicon body { background: var(--hband, #0A0B0C); }
+html.iosgap { --safe-b: 0px; }   /* while the page is still short, the strip below it already clears the home bar (iosGap in app.js) */
 button { font: inherit; color: inherit; cursor: pointer; }
 
 #top { position: fixed; z-index: 1000; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 10px;
@@ -128,6 +132,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #readout .big { font-size: 20px; font-weight: 700; }
 /* short first (v0.10): the numbers only; sources, notes, the extra rows and buttons under More */
 #readout.brief .fine, #readout.brief .xr, #readout.brief .xb, #readout.brief .types, #readout.brief dd br, #readout.brief .mxrow br { display: none; }
+#readout:not(.brief) .wxfor { display: none; }   /* under More, the forecast's own line names its source and hour */
 #readout.brief dl { margin: 6px 0 8px; gap: 2px 12px; }
 #readout .mut { color: var(--sub); font-size: 13px; }
 #readout .snote { display: block; color: var(--sub); font-size: 13px; }

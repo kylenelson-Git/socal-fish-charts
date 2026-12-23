@@ -139,7 +139,7 @@ async def main():
         if await pg.locator("#planOut .planning-details:not([open]) > summary").count():
             await pg.locator("#planOut .planning-details > summary").tap()
         check("offshore returns search areas", plan["offshore"] and plan["spots"] and
-              "no confirmed paddy sightings" in await pg.inner_text("#planOut") and await pg.is_disabled("#planBay"))
+              "no confirmed paddy sightings" in await pg.text_content("#planOut") and await pg.is_disabled("#planBay"))
         await shot(pg, "#planOut .planspots", "offshore")
         await pg.set_viewport_size({"width": 320, "height": 568})
         check("no document overflow", await pg.evaluate("document.documentElement.scrollWidth<=innerWidth"))

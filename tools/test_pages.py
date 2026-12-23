@@ -233,7 +233,7 @@ async def main():
             await pg.evaluate("o => sfcT.plan.fix(o)", {'t': 66, 'chl': 0.5, 'cur': {'u': 0.1, 'v': 0.1}, 'wx': {}})
             n0 = await pg.evaluate("sfcT.plan.stamp()"); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click('#planGo')
             await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000); await pg.wait_for_timeout(500)
-            return await pg.evaluate("""(() => { const y = document.querySelector('#hpgYour'); return { text: y.innerText.replace(/\\s+/g, ' ').trim(), made: y.classList.contains('made'), flag: !!y.querySelector('.flag'),
+            return await pg.evaluate("""(() => { document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }); const y = document.querySelector('#hpgYour'); return { text: y.innerText.replace(/\\s+/g, ' ').trim(), made: y.classList.contains('made'), flag: !!y.querySelector('.flag'),
               out: document.querySelector('#planOut').innerText, verdict: (document.querySelector('#planOut .planverdict') || {}).textContent || '' }; })()""")
         y = await make(6, 0.6, False)
         await pg.evaluate("document.querySelector('#hpage').scrollTop = 0"); await pg.wait_for_timeout(200)

@@ -482,8 +482,8 @@ window.sfcPagesStart = (A, H) => {
   }
   function drawChart() {
     if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : BAD), ''); return; }
-    const age = A.chartAgeH(), old = age != null && age > 24;
-    setCard('chart', line('', A.tempsLabel() || 'Temperatures') + `<span class="hcsub${old ? ' old' : ''}">${age == null ? 'Buoys and satellites' : old ? `Chart ${Math.round(age / 24)} day${Math.round(age / 24) === 1 ? '' : 's'} old` : `Chart ${Math.max(1, Math.round(age))} h old`}</span>`, '');
+    const t = A.tempsLook();
+    setCard('chart', line('', t ? `Temps ${A.lab(t.day)}${A.tempsBlend() ? ' · blend' : ''}` : 'Temperatures') + `<span class="hcsub${t && t.old ? ' old' : ''}">${t ? A.daysOld(t.days).replace(/^t/, 'T') : 'Buoys and satellites'}</span>`, '');
   }
   function drawYour() {
     const el = $('#hpgYour'); if (!el) return;

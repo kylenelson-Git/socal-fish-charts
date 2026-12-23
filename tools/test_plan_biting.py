@@ -83,7 +83,7 @@ async def main():
             except Exception: return None, ''
             await pg.wait_for_timeout(300)
             await pg.evaluate(ICON_AS_TEXT)
-            return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("document.querySelector('#planOut').innerText")
+            return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
         NOW = datetime.datetime(2026, 12, 9, 20, 0, tzinfo=UTC); D0 = datetime.date(2026, 12, 8)
 
         # 1. the counts pick the fish, by trip length; December is outside every one of these fishes' season months in the old table
