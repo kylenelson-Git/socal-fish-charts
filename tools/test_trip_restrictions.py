@@ -286,9 +286,10 @@ async def hidden_mark(b, port, places):
 
 async def hidden_hints(b):
     """The quieter ways a share could place a saved mark: the bay, the water it reads, a return before dawn, a plan emptied by the season."""
-    async def share(now, port, lat, lon, fish, nm, back="", bay=False, water=None, alerts=None):
+    async def share(now, port, lat, lon, fish, nm, back="", bay=False, water=None, alerts=None, speed=20):
         pg = await open_app(b, now, alerts, only=["f43"], marks=[dict(id="m", name="Secret", type="pin", lat=lat, lon=lon)])
         await pg.select_option("#planPort", label=port)
+        await pg.evaluate("n => { const s = document.querySelector('#planSpeed'); s.value = n; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); }", speed)
         await pg.evaluate("""([back, bay, tAt]) => { document.querySelector('#backTime').value = back; const s = document.querySelector('#planBay'); if (s.checked !== bay) s.click();
           sfcT.plan.fix({ t: 61, tAt, chl: 0.5, cur: { u: 0.12, v: 0.12 }, wx: {} }); }""", [back, bay, [[lat, lon, 1, water or 61]]])
         r = await run(pg, choose(fish, nm))
@@ -321,6 +322,11 @@ async def hidden_hints(b):
     far = gale(APR, ["PZZ673"], 1, 60)
     for port, places in (("Dana Point Harbor", ((33.05, -117.95), (32.50, -117.30))), ("Point Loma", ((32.60, -117.75), (31.9, -118.4)))):
         same(f"{port}: a gale far up the coast doesn't tell a mark past the forecast zones from one inside them", [await share(APR, port, *at, "Yellowtail", "80", water=67, alerts=far) for at in places], ["Gale Warning"])
+    for tag, z, start, end in (("far up the coast", "PZZ673", 1, 60), ("over the day before", "PZZ740", 1, 5)):
+        r = await share(APR, "Dana Point Harbor", 33.36, -117.62, "Yellowtail", "15", back="16:00", water=67, alerts=gale(APR, [z], start, end))
+        lines = r["share"].split("\n")
+        check(f"a gale {tag} is listed in the share, but doesn't lead it or say it may apply", any(s["mine"] for s in r["P"]["spots"]) and "Gale Warning" in r["share"] and "Gale" not in lines[0]
+              and "ay apply" not in r["share"] and "No departure" not in r["share"] and "Other warnings loaded" in lines and "not checked against the saved spots" in r["share"], r["share"][:900])
     late = gale(APR, ["PZZ655", "PZZ740"], 41, 46)   # 3 AM to 8 AM the morning after
     late["features"][0]["properties"]["event"] = "Small Craft Advisory"
     same("a warning after a return typed before dawn is shared wherever the mark is", [await share(APR, "Dana Point Harbor", *at, "Yellowtail", "50", back="05:00", water=67, alerts=late) for at in ((33.42, -117.72), (32.88, -117.85))], ["Small Craft Advisory"])
@@ -334,6 +340,8 @@ async def hidden_hints(b):
     say = [[l for l in x["share"].split("\n") if "ount" in l] for x in (bay, sea)]
     check("a plan with a saved mark shares no landing counts, which bay-only leaves out", say == [[], []], say)
     r = await share(eve, "Dana Point Harbor", 33.36, -117.62, "Sheephead", "50", back="04:45")
+    eves = [await share(eve, "Dana Point Harbor", *at, "Sheephead", "50", back="04:45", speed=5) for at in ((33.36, -117.62), (33.57, -117.86))]
+    check("the night before a season closes, the share doesn't change with the run to a saved mark", eves[0]["share"] == eves[1]["share"] and "past midnight" in eves[0]["share"], [x["share"][:300] for x in eves])
     check("a plan emptied by the season shares no start worked out from the mark", not r["P"]["spots"] and "past midnight" in r["share"] and "Calculated start" not in r["share"], r["share"])
 
 

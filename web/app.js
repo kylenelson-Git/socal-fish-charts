@@ -4454,14 +4454,14 @@ const advTxt=(a, port)=>[
   a.cached?'Last known · Not rechecked ·':'',a.possible?'May apply ·':'',a.event+' ·',a.rank>=3?warningWaters(a, port)+' ·':'',a.when+'.',severityText(a)+'.',
   alertsAt>0&&alertsAt<=Date.now()?'Last complete check '+fmtStamp.format(alertsAt)+' PT.':'Last complete check unknown.',
   a.timing?a.timing+'.':'',a.covers?'Zone match. Exact route not checked.':'',
-  a.where+'.',a.possible?(a.reason==='time uncertain'?'':a.reason[0].toUpperCase()+a.reason.slice(1)+'.'):a.covers||a.otherTime?'':'Other waters in this forecast zone.', a.what||'',
+  a.where+'.',a.possible||a.other?(a.reason==='time uncertain'?'':a.reason[0].toUpperCase()+a.reason.slice(1)+'.'):a.covers||a.otherTime?'':'Other waters in this forecast zone.', a.what||'',
   Number.isFinite(a.issued)?'Issued '+fmtStamp.format(a.issued)+' PT.':'',
   a.cached?'Check for updates.':a.possible?'Check before leaving.':''
 ].filter(Boolean).join(' ');
 function warningGroups(advs) {
   return [['Matches',advs.filter(a=>a.covers)],['Possible warnings',advs.filter(a=>a.possible)],
     ['In this zone at another time',advs.filter(a=>a.otherTime)],
-    ['Other area warnings',advs.filter(a=>!a.covers&&!a.possible&&!a.otherTime)]].filter(([,rows])=>rows.length);
+    ['Other area warnings',advs.filter(a=>!a.covers&&!a.possible&&!a.otherTime&&!a.other)],['Other warnings loaded',advs.filter(a=>a.other)]].filter(([,rows])=>rows.length);
 }
 const hrsOld = h => (h < 48 ? `${Math.round(h)} hours old` : `${Math.round(h / 24)} days old`);
 function planVerdict(wx, first, advs, small) {   // v0.22.0 (review): one flag line (Kyle, Dec 12: plain flags, no verdict), from the worst of the harbor's forecast, the first spot's forecast and every advisory over the plan's water
@@ -4684,6 +4684,7 @@ async function makePlan(id) {
     back=laInputMs(date+'T'+entry);
     if(!Number.isFinite(back)||toLocalInput(back)!==date+'T'+entry)back=null;
   }
+  if (hasMark && entry && !isToday && !endDay && laInputMs(planDay+'T'+entry)<=sun.dawn) ctx.endDay = endDay = dayNoon(dayAdd(planDay,1));   // else the season line in a shared plan would hint at the run to a saved spot
   if (nextDay && back && !endDay) { endDay = dayNoon(laDay(new Date(back))); ctx.endDay = endDay; }   // the exact start can put a dawn return on the next day
   const season = tripSeason(pick, day, endDay);
   if (season && spots.length) { all.length = 0; spots.length = 0; firstStop = null; }
@@ -4803,9 +4804,9 @@ function shareAdvisories(P, now) {
   for (const a of ALERTS) {
     if (seen.has(warningKey(a))) continue;
     seen.add(warningKey(a));
-    const over = endUnverified(a, now), close = a.zones.some(z => near.has(z)) && (over || !((Number.isFinite(a.ends) && a.ends <= win[0]) || (Number.isFinite(a.onset) && a.onset >= win[1])));
-    list.push({ ...a, covers: false, possible: true, otherTime: '', timing: '', route: null, cached: over || warningOld(a, now), where: a.zones.map(x => MZ[x]).filter(Boolean).join(', ') || 'area unconfirmed', when: warningTime(a),
-      reason: close ? 'within reach of the harbor on this trip' : 'listed because it’s in force or coming up in the waters this app covers' });
+    const over = endUnverified(a, now), close = (!ZONES || !a.zones.length || a.zones.some(z => near.has(z))) && (over || !((Number.isFinite(a.ends) && a.ends <= win[0]) || (Number.isFinite(a.onset) && a.onset >= win[1])));
+    list.push({ ...a, covers: false, possible: close, other: !close, otherTime: '', timing: '', route: null, cached: over || warningOld(a, now), where: a.zones.map(x => MZ[x]).filter(Boolean).join(', ') || 'area unconfirmed', when: warningTime(a),
+      reason: !close ? 'outside the harbor’s waters or this trip’s times, and not checked against the saved spots' : ZONES && a.zones.length ? 'within reach of the harbor on this trip' : 'zone coverage unknown' });
   }
   list.cancelled = alertNotices.slice();
   return list;
@@ -5061,7 +5062,7 @@ function renderPlan(P) {
     const hidden=P.hasMark, pub=P.spots.filter(s=>!s.mine);
     const roughOut=hidden?planVerdict(P.harborWx,P.spots[0],[],P.small)?.cls==='rough':P.wx?.cls==='rough';   // the forecast alone: which warnings matched is part of the hint
     const sharedHeading=!hidden?headline:roughOut?'⚠️ Rough conditions flagged for this trip. Check the NWS forecast for wind and seas.':'Check the NWS forecast for wind and seas before leaving.';
-    const advsOut=hidden?shareAdvisories(P,Date.now()):P.advs, topOut=hidden?advsOut.find(a=>a.rank>=3&&a.covers)||advsOut.find(a=>a.rank>=3):priorityAlert;
+    const advsOut=hidden?shareAdvisories(P,Date.now()):P.advs, topOut=hidden?advsOut.find(a=>a.rank>=3&&a.covers)||advsOut.find(a=>a.rank>=3&&!a.other):priorityAlert;
     const leadOut=hidden?topOut?leadWarning(topOut,P.port,Date.now()):'':warningLead, cautionOut=hidden?!!leadOut||roughOut:cautionFirst;
     const scopeOut=advsOut.length?' Zone check only. Exact route not checked.':'';
     const tripTitle = `Fishing plan for ${WEEKDAY[P.day.getUTCDay()]} ${lab(laDay(P.day))} from ${P.port.n}: ${P.pick}.`;
