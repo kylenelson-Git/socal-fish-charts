@@ -2,7 +2,7 @@
 In the short spot panel of The 209 and The 181 only: "Mornings, est. Sat 70.5-72.5° · Sun 70.5-73°F". A tap opens the afternoons, the readings
 it starts from and what it can miss. Every number here is made up. Ranges, days and readings come finished from data/ahead.json.
     python3 tools/run_gate.py --only test_spot_ahead.py"""
-import asyncio, base64, datetime, json, os, struct, sys
+import asyncio, base64, datetime, json, math, os, sys
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('AHEAD_SHOTS', '/tmp/ahead-shots'); os.makedirs(OUT, exist_ok=True)
@@ -12,31 +12,31 @@ NOW = pt(11, 18)   # Friday 6 PM, an hour after the numbers came
 SIZES = {"320": (320, 568), "360": (360, 740), "375": (375, 667), "390": (390, 844), "430": (430, 932), "side": (844, 390), "side_small": (568, 320)}
 LOOKS = {"day": {"screen": "day"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
 POS = {"r209": (33.09529, -117.87244), "f181": (32.90343, -117.88443)}
-GRID = {"lat0": 32.0, "lon0": -119.0, "res": .1, "nx": 21, "ny": 21}
-SPLIT = 10   # rows from here up belong to The 209, rows below to The 181
+GRID = {"lat0": 32.0, "lon0": -119.0, "res": .05, "nx": 41, "ny": 41}
+SPLIT = 20   # rows from here up belong to The 209, rows below to The 181
 fails, passes = [], 0
 def check(name, ok, info=None):
     global passes
     if ok: passes += 1; print(f"PASS {name}", flush=True)
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
 
-# ---------- the made-up file ----------
-GONE = -9999
-def i16(rows): return "i16:" + base64.b64encode(struct.pack(f"<{len(rows)}h", *rows)).decode()
+# ---------- the made-up file (its shape: plans/ahead-file.md) ----------
+def pack(kind, rows): return f"{kind}:" + base64.b64encode(bytes(rows)).decode()
+def cell(lo, hi):
+    """The bytes of a place whose range, rounded outward, is lo to hi."""
+    t = round(((lo + hi) / 2 - 45) / .16); mid = 45 + .16 * t; w = math.floor((min(mid - lo, hi - mid) - .005) * 10)
+    assert math.floor((mid - w / 10) * 2) / 2 == lo and math.ceil((mid + w / 10) * 2) / 2 == hi, (lo, hi, mid, w)
+    return t, w
 def one(day, part, a, b):
     """One map: a is The 209's (low, high), b The 181's; None leaves that water without a prediction."""
-    t, w = [], []
-    for j in range(GRID["ny"]):
-        r = a if j >= SPLIT else b
-        mid, half = ((r[0] + r[1]) / 2, (r[1] - r[0]) / 2 - .04) if r else (0, 0)   # .04 inside, so rounding outward lands on the ends
-        t += [round(mid * 100) if r else GONE] * GRID["nx"]; w += [round(half * 100) if r else GONE] * GRID["nx"]
-    return {"day": day, "part": part, "t": i16(t), "w": i16(w)}
+    A, B = [cell(*r) if r else (255, 0) for r in (a, b)]; rows = [A if j >= SPLIT else B for j in range(GRID["ny"]) for _ in range(GRID["nx"])]
+    return {"day": day, "part": part, "t": pack("t16", [r[0] for r in rows]), "w": pack("u8", [r[1] for r in rows])}
 SAT, SUN, MON = "2026-12-12", "2026-12-13", "2026-12-14"
 USUAL = {(SAT, "am"): (70.5, 72.5), (SAT, "pm"): (71, 74), (SUN, "am"): (70.5, 73), (SUN, "pm"): (71.5, 74.5), (MON, "am"): (60, 64), (MON, "pm"): (60, 64)}
 def sample(ranges=None, other=(64.5, 66.5), start=None, made=pt(11, 16, 45), **more):
     r = {**USUAL, **(ranges or {})}
     s = start or {"am": {"day": "2026-12-11", "f": 71.0}, "pm": {"day": "2026-12-11", "f": 72.3}}
-    return {"v": 1, "made": made.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "why": None, "start": {k: v["day"] for k, v in s.items() if v}, "grid": GRID,
+    return {"v": 1, "made": made.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "why": None, "start": {"am": "2026-12-11", "pm": "2026-12-11"}, "grid": GRID,
             "maps": [one(d, p, x, other) for (d, p), x in r.items()], "spots": {"r209": s, "f181": {"am": {"day": "2026-12-11", "f": 65.4}, "pm": {"day": "2026-12-11", "f": 66.1}}}, "held": [3, 4], **more}
 
 STATE = """(() => { const r = document.querySelector('#readout'), q = s => r.querySelector(s), vis = e => !!e && e.getClientRects().length > 0, one = e => vis(e) ? e.innerText.replace(/\\s+/g, ' ').trim() : '', box = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); };
@@ -69,7 +69,7 @@ async def main():
             await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(400)
             if on: await switch(pg); await pg.wait_for_timeout(500)
             pg.box = box; return ctx, pg, errs, asked
-        async def switch(pg, line=True): await pg.evaluate("l => sfcT.ahead && sfcT.ahead.on({ url: 'data/ahead.json', map: false, line: l })", line)
+        async def switch(pg): await pg.evaluate("sfcT.ahead && sfcT.ahead.on({ url: 'data/ahead.json', map: false, line: true })")
         async def spot(pg, id="r209"):
             await pg.evaluate("document.querySelector('#readout').hidden || document.querySelector('#readout .x').click()")
             await pg.evaluate("i => sfcT.short.open(sfcT.short.spots().find(x => x.id === i))", id); await pg.wait_for_timeout(450); return await pg.evaluate(STATE)
@@ -80,7 +80,7 @@ async def main():
         async def off():   # as shipped: nothing downloaded, nothing shown
             ctx, pg, errs, asked = await page(sample(), on=False); s = await spot(pg)
             check("shipped_off_no_line", s["panel"] and not s["there"] and "est. Sat" not in s["all"], s["all"][:300]); check("shipped_off_nothing_asked_for", not asked, asked)
-            await switch(pg, line=False); await pg.wait_for_timeout(400); s = await spot(pg); check("line_off_with_the_file_here", asked and not s["there"], [asked, s["there"]])
+            await pg.evaluate("sfcT.ahead && sfcT.ahead.on({ url: 'data/ahead.json', map: true, line: false })"); await pg.wait_for_timeout(400); s = await spot(pg); check("line_off_with_the_file_here", asked and not s["there"], [asked, s["there"]])
             check("off_no_page_errors", not errs, errs); await ctx.close()
 
         async def usual():
@@ -104,10 +104,10 @@ async def main():
             s = await spot(pg, "f181"); check("the_181_has_its_own", s["line"] == "Mornings, est. Sat 64.5–66.5° · Sun 64.5–66.5°F" and not s["open"], s["line"]); o = await tap(pg); check("and_its_own_readings", "65.4° early morning, 66.1° afternoon" in o["more"], o["more"])
             # every other place: nothing
             ids = await pg.evaluate("sfcT.short.spots().map(s => s.id)"); seen = []
-            for i in [x for x in ids if x not in POS][:400:9]:
+            for i in [x for x in ids if x not in POS]:
                 await pg.evaluate("i => sfcT.short.open(sfcT.short.spots().find(x => x.id === i))", i)
                 if await pg.evaluate("!!document.querySelector('#rdAhead')"): seen.append(i)
-            check("no_other_spot_has_it", len(ids) > 50 and not seen, [len(ids), seen])
+            check("no_other_spot_has_it", len(ids) > 30 and not seen, [len(ids), seen])
             await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", POS["r209"]); s = await pg.evaluate(STATE); check("a_plain_tap_there_doesnt", s["panel"] and not s["there"], s["line"])
             await pg.evaluate("([a, o]) => sfcT.short.tap(a, o, { n: 'The 209', s: 'The 209', mine: true, note: '' })", POS["r209"]); check("a_mark_named_like_it_doesnt", not (await pg.evaluate(STATE))["there"])
             check("one_download", len(asked) == 1, asked); check("usual_no_page_errors", not errs, errs); await ctx.close()
@@ -153,6 +153,13 @@ async def main():
                 ctx, pg, errs, _ = await page(**k); s = await spot(pg); o = await tap(pg)
                 check(f"{n}_file_no_range_and_no_guess", o["line"] == "Mornings: no range right now" and not o["table"] and "The satellite numbers haven’t loaded on this phone yet." in o["more"] and "cloud" not in o["more"].lower(), [o["line"], o["more"]]); check(f"{n}_file_no_page_errors", not errs, errs); await ctx.close()
             ctx, pg, errs, _ = await page(sample(), on=False); await spot(pg); await switch(pg); await pg.wait_for_timeout(700); s = await pg.evaluate(STATE); check("an_open_panel_gets_it_when_it_arrives", s["line"].startswith("Mornings, est. Sat 70.5"), s["line"]); await ctx.close()
+
+            # no signal: the copy saved on the phone, and only what's still ahead
+            ctx, pg, errs, _ = await page(sample()); await spot(pg); pg.box["data"] = None; await pg.clock.set_fixed_time(pt(12, 9)); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(500)
+            await pg.evaluate("document.querySelector('#mapTile').click()"); await switch(pg); await pg.wait_for_timeout(600); s = await spot(pg); check("saved_copy_without_a_signal", s["line"] == "Mornings, est. Sun 70.5–73°F", s["line"]); check("saved_copy_no_page_errors", not errs, errs); await ctx.close()
+            # with a predicted map on screen the panel's own number and the line agree
+            ctx, pg, errs, _ = await page(sample()); await pg.evaluate("sfcT.ahead.on({ url: 'data/ahead.json', map: true, line: true })"); await pg.wait_for_timeout(500); await pg.tap("#tempsDay"); await pg.wait_for_timeout(300); await pg.tap("#wbShelf [data-ahead='2026-12-12']"); await pg.wait_for_timeout(300); await pg.evaluate("document.querySelector('#wbShelf [data-part=am]').click()"); await pg.wait_for_timeout(500); s = await spot(pg); await pg.screenshot(path=f"{OUT}/5-over-a-predicted-map.png")
+            check("agrees_with_the_predicted_map", "Predicted, Sat 70.5–72.5°F" in s["all"].replace("tomorrow", "Sat").replace("Tomorrow", "Sat") and "Sat 70.5–72.5°" in s["line"] and not s["wide"], s["all"][:400]); check("map_and_line_no_page_errors", not errs, errs); await ctx.close()
 
         async def sizes(k):   # one line, with the longest numbers, normal and old
             long = {(SAT, "am"): (68.5, 72.5), (SUN, "am"): (68.5, 73.5)}; d = {"day": "2026-12-09", "f": 70.2}

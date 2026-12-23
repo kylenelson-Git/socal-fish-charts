@@ -2288,6 +2288,7 @@ function rdFresh() {   // the three numbers again: the forecast arrived, or its 
   const el = $('#rdNums'), ll = rdArgs && rdArgs[0]; if (!el || !ll || $('#readout').hidden) return;
   const t = temp ? temp(ll.lat, ll.lng) : null, html = rdNums(ll, t), old = rdOldNote(ll, t);
   if (html !== rdHtml) el.innerHTML = rdHtml = html; if (old !== rdOldHtml) $('#rdOld').innerHTML = rdOldHtml = old;
+  lineSet();
 }
 setInterval(() => { if (!$('#readout').hidden) { rdDist(); rdFresh(); } }, 15000);
 const wxEnded = () => !!W && W.T[W.T.length - 1] < Date.now() - 3 * 36e5;   // the forecast saved on this phone doesn't reach now, whatever hour is picked
@@ -2306,6 +2307,51 @@ function rdNums(ll, t) {   // three numbers, each under its name; the water's da
   return `<div class="nm">${wet || `<span>${rdLand ? 'Nearest water' : `${b ? 'Chart' : 'Water'}${t != null && !hist ? ' est.' : ''}`}${t != null && day ? `, ${esc(day)}` : ''}<b>${t != null ? t.toFixed(1) + '°F' : '—'}</b></span>`}<span>Wind${p && p.kt >= 1 ? ` from ${fromDir(p.dir)}` : ''}<b>${!p ? '—' : p.kt < 1 ? 'Calm' : `${Math.round(p.kt)} kn`}</b></span><span>Seas<b>${seas == null ? '—' : `${seas} ft${p.per != null ? `<small> at ${Math.round(p.per)} s</small>` : ''}`}</b></span></div>
     <div id="rdWhen">${when.join(' · ')}</div>`;
 }
+// ---------- one line of predicted water on the spots it's been checked at (spec: "Next 2 days of water at a spot"; switch: CFG.ahead.line) ----------
+// Every range, day and reading comes finished from data/ahead.json, the same numbers the map shows; nothing is worked out or filled in here.
+const LINE_SPOTS = ['r209', 'f181'], LINE_PART = { am: 'early morning', pm: 'afternoon' };
+const dayName = (d, weekday = 'short') => new Intl.DateTimeFormat('en-US', { weekday, timeZone: 'UTC' }).format(new Date(`${d}T12:00:00Z`));
+function lineWords(spot) {   // the line, and what a tap opens
+  const made = AHEAD ? laDay(new Date(AHEAD.made)) : '', days = made ? [1, 2].map(n => dayAdd(made, n)) : [], on = d => `${dayName(d)}, ${lab(d)}`, at = {};
+  for (const k of ['am', 'pm']) { const s = made ? aheadSpot(spot.id, k) : null, age = s && s.day ? (Date.parse(made) - Date.parse(s.day)) / 864e5 : NaN; at[k] = { s, ok: age >= 0 && age <= 2 && Number.isFinite(s.f), old: age === 2 }; }
+  const over = (d, k) => laInputMs(`${d}T${A_PART[k].end}`) <= Date.now(), get = (d, k) => at[k].ok && !over(d, k) ? aheadRange(spot.lat, spot.lon, d, k) : null;
+  const txt = r => `${half(r.lo)}–${half(r.hi)}°`, left = days.filter(d => !over(d, 'pm')).map(d => ({ d, am: get(d, 'am'), pm: get(d, 'pm') })), used = ['am', 'pm'].filter(k => left.some(x => x[k]));
+  const am = left.filter(x => !over(x.d, 'am')), last = am.filter(x => x.am).pop(), old = !!last && at.am.old, late = !!made && (!left.length || Date.now() - AHEAD.made > 36 * 36e5), since = `The satellite numbers haven’t updated since ${made && on(made)}.`;
+  const line = last ? [`Mornings, est.${old ? ', old' : ''}`, `AM${old ? ', old' : ''} est.`, am.map(x => `${dayName(x.d)} ${x.am ? txt(x.am) + (x === last ? 'F' : '') : 'no range'}`).join(' · ')] : ['Mornings:', 'AM:', 'no range right now'];
+  const lastDay = ['am', 'pm'].map(k => at[k].s && at[k].s.day).filter(Boolean).sort().pop(), say = [];
+  if (used.length) {
+    const same = used.length === 2 && at.am.s.day === at.pm.s.day, f = k => `${at[k].s.f.toFixed(1)}°`, when = k => k === 'am' ? `early ${dayName(at.am.s.day, 'long')} morning` : `${dayName(at.pm.s.day, 'long')} afternoon`, older = used.filter(k => at[k].old);
+    say.push(`Our estimate, starting from ${same ? `${dayName(at.am.s.day, 'long')}’s clear satellite readings: ${f('am')} early morning, ${f('pm')} afternoon` : `${used.length > 1 ? 'clear satellite readings' : 'a clear satellite reading'}: ${used.map(k => `${f(k)} ${when(k)}`).join(', ')}`}.`);
+    if (older.length) say.push(`Older ${older.length > 1 ? 'readings' : `${LINE_PART[older[0]]} reading`}, so wider ranges.`);
+    if (used.includes('pm')) say.push('Afternoon is surface water, and on calm, sunny days it can be warmer than your gauge.');
+    say.push('It can miss a fast warm-up or cool-down.');
+    if (AHEAD.held) say.push(`In past checks, later satellite readings landed inside the range about ${AHEAD.held[0]} times in ${AHEAD.held[1]}.`);
+    for (const k of ['am', 'pm']) if (!at[k].ok && at[k].s) say.push(`The last clear ${LINE_PART[k]} reading was ${on(at[k].s.day)}.`);
+    if (late) say.push(since);
+  } else say.push('No range right now.', !made ? 'The satellite numbers haven’t loaded on this phone yet.' : late ? since : at.am.ok || at.pm.ok ? 'There’s no prediction for this spot.' : 'No clear satellite reading here in the last 3 nights.', ...(made && !late && lastDay ? [`The last one was ${on(lastDay)}.`] : []));
+  say.push('NOAA satellite.');
+  const cell = (x, k) => over(x.d, k) ? 'passed' : x[k] ? txt(x[k]) : 'no range';
+  return { line, more: `${used.length ? `<table><tr><th scope="col">°F</th><th scope="col">Before 8 AM</th><th scope="col">Noon–4 PM</th></tr>${left.map(x => `<tr><th scope="row">${dayName(x.d)}</th><td>${cell(x, 'am')}</td><td>${cell(x, 'pm')}</td></tr>`).join('')}</table>` : ''}<div>${esc(say.join(' '))}</div>` };
+}
+let lineHtml = '';
+function lineSet(open) {   // draw it, or change only the words that changed: an open one stays open, and a finger or a screen reader keeps its place
+  const r = $('#readout'), box = r.querySelector('#rdAheadBox'), spot = rdArgs && rdArgs[1]; if (!box || r.hidden) return;
+  if (!CFG.ahead.line) { box.innerHTML = lineHtml = ''; return; }
+  const w = lineWords(spot), html = `<span class="ahl">${esc(w.line[0])}</span><span class="ahs">${esc(w.line[1])}</span><b>${esc(w.line[2])}</b>`;
+  if (!box.firstChild) {
+    box.innerHTML = '<button type="button" id="rdAhead" aria-expanded="false" aria-controls="rdAheadMore"><span class="ahw"></span><i aria-hidden="true">▾</i></button><div id="rdAheadMore" hidden></div>'; lineHtml = '';
+    box.firstChild.onclick = () => lineOpen(box.firstChild.getAttribute('aria-expanded') !== 'true'); if (open) lineOpen(true);
+  }
+  if (html + w.more !== lineHtml) { box.querySelector('.ahw').innerHTML = html; $('#rdAheadMore').innerHTML = w.more; lineHtml = html + w.more; }
+  lineFit();
+}
+function lineOpen(open) { const b = $('#rdAhead'); b.setAttribute('aria-expanded', open); b.lastChild.textContent = open ? '▴' : '▾'; $('#rdAheadMore').hidden = !open; }
+function lineFit() {   // one line on every phone: the short label, then smaller type; only much larger text may take a second line, never a cut one
+  const b = $('#rdAhead'); if (!b || !b.getClientRects().length) return;
+  for (let n = innerWidth < 360 ? 1 : 0; n < 4; n++) { b.className = ['', 't1', 't1 t2', 't1 t2 t3'][n]; if (b.lastChild.getBoundingClientRect().right <= b.getBoundingClientRect().right + .5 && b.scrollWidth <= b.clientWidth) break; }
+}
+if (window.ResizeObserver) new ResizeObserver(lineFit).observe($('#readout'));
+addEventListener('sfc-ahead', () => lineSet());
 function rdAll(open) {   // everything, or short again
   const r = $('#readout'), m = r.querySelector('#rdMore'); if (r.hidden || !m) return;
   r.classList.toggle('brief', !open); r.scrollTop = 0; m.textContent = open ? 'Less ▴' : 'More ▾';
@@ -2342,7 +2388,7 @@ function rdInSight() {   // move the map only when the tapped spot is under a pa
   r.addEventListener('touchend', e => { const t = e.changedTouches[0], up = y0 == null ? 0 : y0 - t.clientY; y0 = null; if (up > 28 && up > Math.abs(t.clientX - x0) * 1.5) rdAll(true); }, { passive: true });
 }
 function showReadout(ll, spot = null, buoy = null) {
-  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
+  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0, ahead = same && $('#rdAhead')?.getAttribute('aria-expanded') === 'true'; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
   const pinOff = spot?.id && areaIssue(ll, areaFish());   // a built-in spot that's closed or unconfirmed gets no directions
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
@@ -2364,7 +2410,7 @@ function showReadout(ll, spot = null, buoy = null) {
       const a = mpaAt(ll), all = a && !a.noTake ? areasAt(ll) : [a];   // the closure around Anacapa and the conservation area under it each have a rule: both show
       return a ? `<div class="mparow ${a.noTake ? 'nt' : ''}">${a.noTake ? '<i class="ic ic-ban" aria-hidden="true"></i>' : '<i class="ic ic-alert" aria-hidden="true"></i>'} ${all.map(x => `Inside <strong>${esc(x.name)}</strong>: ${esc(x.rule)}${x.rule.endsWith('.') ? '' : '.'}`).join('<br>')} These boundaries are CDFW’s as of Jan 1, 2019 and aren’t the legal lines: check <a href="${CDFW_MPA}" target="_blank" rel="noopener noreferrer">CDFW’s map</a>.</div>` : ''; })()}
     <div id="rdOld">${rdOldHtml = rdOldNote(ll, t)}</div>
-    <div class="sh" id="rdNums">${rdHtml = rdNums(ll, t)}</div>
+    <div class="sh" id="rdNums">${rdHtml = rdNums(ll, t)}</div>${spot && LINE_SPOTS.includes(spot.id) ? '<div id="rdAheadBox"></div>' : ''}
     ${spot ? `<div class="lg"><strong>${emo(esc(spot.n))}</strong>${spot.dep ? ` · ${esc(spot.dep)}` : ''}${spot.note && !rdWarns(spot) ? `<span class="snote">${esc(spot.note)}</span>` : ''}${spot.approx ? '<span class="fine snote">≈ This mark gets you to the area. Use your sounder for the exact spot.</span>' : ''}</div>` : ''}
     ${buoy ? `<div class="lg"><strong>Buoy ${esc(buoy.id)}</strong> · ${esc(buoy.name)} · latest ${buoy.f != null ? buoy.f.toFixed(1) + '°F' : '—'}<span class="fine">, 24-hour average ${buoy.f24 != null ? buoy.f24.toFixed(1) + '°F' : '—'}</span></div>` : ''}
     ${S.mode === 'wind' ? wxReadout(ll) : ''}
@@ -2382,7 +2428,7 @@ function showReadout(ll, spot = null, buoy = null) {
     </dl>
     <div class="row">${pinOff ? '' : '<button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button>'}<button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button>${pinOff ? '' : '<button class="btn ghost xb" type="button" id="routeIt">Route here</button>'}${crewApi() ? `<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>` : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
-  r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
+  r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; lineSet(ahead); rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
   r.querySelector('#rdMore').onclick = r.querySelector('#rdName').onclick = () => rdAll(r.classList.contains('brief'));
   if (all) { const held = rdHeld; rdHeld = true; rdAll(true); rdHeld = held; r.scrollTop = down; }   // someone reading keeps their place
   if (!same) { rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight(); }
