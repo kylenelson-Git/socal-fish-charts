@@ -1204,7 +1204,7 @@ body.spot-open #hud { display: none; }
 #aheadNote[hidden] { display: none; } #aheadNote .dnote { box-sizing: border-box; width: 100%; margin: 0; border-radius: 0; }
 #aheadNote button { position: relative; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 8px; border-width: 1.5px 0 0; font-family: inherit; text-align: left; cursor: pointer; } #aheadNote button::after { content: ''; position: absolute; inset: 0 0 -24px; } #aheadNote .dnote:last-child { border-radius: 0 0 10px 10px; } #aheadNote u { flex: none; font-weight: 700; } @media (max-width: 359px) { #aheadNote .dnote { padding: 4px 8px 5px; font-size: 11.8px; letter-spacing: -.3px; } }
 #wbShelf .parts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; }
-#hud .s .cw { font: inherit; }
+#hud .ah .cw { font: inherit; }
 .nopred { box-sizing: border-box; width: 108px; height: 22px; border: 1.5px solid var(--ink); border-radius: 4px; background: var(--panel); color: var(--ink); font: 700 13px/19px Inter, system-ui, sans-serif; text-align: center; white-space: nowrap; }
 #legend .legtog + .dnote { margin-top: 2px; } #legend.mini .dnote { margin-bottom: -4px; }
 /* the options panel: no headings, 44 px rows; Highlight and Stretch are in All layers */
