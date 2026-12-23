@@ -171,7 +171,8 @@ async def run():
         check("photo_strip_above_the_digits", bool(st) and st["h"] >= 40 and st["above"] and st["near"] and .03 < st["ink"] < .5 and st["box"] and not st["stored"], st)
         if st:
             was = await pg.input_value("#asText"); await pg.fill("#asText", was[:-1] + "9"); st = await pg.evaluate(STRIP)
-            check("photo_strip_stays_while_a_digit_is_fixed", bool(st) and await pg.is_visible("#asList .doubt") and await pg.is_visible("#asCheck"), st); await pg.fill("#asText", was)
+            check("photo_strip_stays_while_a_digit_is_fixed", bool(st) and await pg.is_visible("#asList .doubt") and await pg.is_visible("#asCheck"), st)
+            await pg.fill("#asList .asname", "Made up"); st = await pg.evaluate(STRIP); check("naming_it_clears_neither_the_strip_nor_the_warning", bool(st) and await pg.is_visible("#asList .doubt small") and await pg.is_visible("#asCheck"), st); await pg.fill("#asList .asname", ""); await pg.fill("#asText", was)
             await pg.click("#asClose"); check("photo_strip_gone_with_the_card", await pg.evaluate("document.querySelectorAll('.asstrip').length") == 0)
             await pg.evaluate("document.querySelector('#mineAdd').click()"); await pg.fill("#asText", was); check("photo_strip_does_not_come_back", await pg.evaluate("document.querySelectorAll('.asstrip').length") == 0 and not await pg.is_visible("#asCheck"))
             await pg.fill("#asText", ""); r = await read(pg, [photo])

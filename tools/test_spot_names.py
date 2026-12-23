@@ -23,11 +23,12 @@ A, B, C = "N 32°45.123 W 117°22.456", "N 32°51.900 W 117°24.250", "N 32°39.
 PA, PB, PC = (32.75205, -117.374267), (32.865, -117.404167), (32.663, -117.4685)
 # a stand-in for the phone's keyboard: the visible part of the page gets shorter, the page itself doesn't (how iPhones do it)
 KB = """(() => { const h = {}, v = { height: 0, offsetTop: 0, offsetLeft: 0, scale: 1, get width() { return innerWidth; }, addEventListener: (k, f) => (h[k] = h[k] || []).push(f), removeEventListener() {} };
-  let up = 0; Object.defineProperty(v, 'height', { get: () => innerHeight - up }); Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => v }); window.__kb = n => { up = n; for (const f of h.resize || []) f(); }; })()"""
+  let up = 0; Object.defineProperty(v, 'height', { get: () => (innerHeight - up) / v.scale }); Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => v });
+  window.__kb = (n, off = 0, scale = 1) => { up = n; v.offsetTop = off; v.scale = scale; for (const f of [...h.resize || [], ...h.scroll || []]) f(); }; })()"""   # off: how far the phone has slid the page up; scale: zoomed in
 errs, sent = [], []
-async def page(b, marks=(), size=(390, 844), hide=False):
+async def page(b, marks=(), size=(390, 844), hide=False, **more):
     ctx = await b.new_context(service_workers="block", viewport={"width": size[0], "height": size[1]}, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
-    st = dict(STATE, hide=hide); seed = {"sfc.state": json.dumps(st), "sfc.ver": '"9.9.9"', "sfc.tipsSeen": "1", "sfc.test": "1", "sfc.marks": json.dumps(list(marks))}
+    st = dict(STATE, hide=hide, **more); seed = {"sfc.state": json.dumps(st), "sfc.ver": '"9.9.9"', "sfc.tipsSeen": "1", "sfc.test": "1", "sfc.marks": json.dumps(list(marks))}
     await ctx.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1'); for (const [k, v] of Object.entries({json.dumps(seed)})) localStorage.setItem(k, v); localStorage.setItem('sfc.bkNudge', String(Date.now())); }}")
     await ctx.add_init_script(KB); await fresh_data(ctx)
     pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("request", lambda r: sent.append((r.method, r.url, r.post_data or "")))
@@ -51,6 +52,7 @@ async def names(b):
     check("naming_leaves_the_map_and_the_text_alone", await view(pg) == was and await pg.input_value("#asText") == txt, (was, await view(pg)))
     check("nothing_saved_before_add", await saved(pg) == [])
     await pg.tap("#asList li[data-i='2'] .aspos"); await pg.wait_for_timeout(200); check("tapping_the_position_moves_the_map", await view(pg) != was)
+    was = await view(pg); await pg.tap("#asList li[data-i='0']", position={"x": 12, "y": 20}); await pg.wait_for_timeout(200); check("tapping_the_number_moves_the_map", await view(pg) != was)
     await pg.fill(box(2), "7"); await pg.tap("#asAdd"); await pg.wait_for_timeout(300); m = await saved(pg)
     check("names_saved_exactly", [x["name"] for x in m] == ["182", "B2", "7"], m)
     check("positions_to_the_last_digit", len(m) == 3 and at(m[0], PA) and at(m[1], PB) and at(m[2], PC), m)
@@ -81,6 +83,41 @@ async def edits(b):
     await pg.tap("#asClose"); left = await pg.evaluate("[document.querySelector('#asList').innerHTML, document.querySelector('#asText').value]"); check("names_are_gone_when_the_card_closes", left == ["", ""], left)
     await lay(pg, A); check("and_dont_come_back", (await rows(pg))[0]["box"] == "", await rows(pg)); await ctx.close()
 
+async def follow(b):   # a name belongs to one spot: it goes where those numbers go, and never onto other numbers
+    ctx, pg = await page(b); names = lambda r: [x["box"] for x in r]
+    async def put(*lines): await pg.fill("#asText", "\n".join(lines))   # all at once, as a paste does
+    async def start(*pairs):
+        await lay(pg, *[p[0] for p in pairs])
+        for i, p in enumerate(pairs): await pg.fill(box(i), p[1])
+    async def caret(a, z=None): await pg.evaluate("([a, z]) => { const t = document.querySelector('#asText'); t.focus(); t.setSelectionRange(a, z ?? a); }", [a, z])
+    async def keys(t):
+        for ch in t: await pg.keyboard.press("Enter") if ch == "\n" else await pg.keyboard.type(ch)
+    two, far = "N 32°45.123\nW 117°22.456", "N 32°41.900\nW 117°58.110"
+    await start((two, "Secret")); await put(far); check("two_lines_pasted_over_start_unnamed", names(await rows(pg)) == [""], await rows(pg))
+    await pg.tap("#asAdd"); await pg.wait_for_timeout(200); m = await saved(pg); check("and_are_saved_unnamed", [x["name"] for x in m] == ["Spot 1"], m)
+    await start((B, "one"), (C, "two")); await put(C, B); check("names_follow_their_numbers_when_the_order_changes", names(await rows(pg)) == ["two", "one"], await rows(pg))
+    await start((B.replace(" W", "\nW"), "one"), (C.replace(" W", "\nW"), "two")); await put(C.replace(" W", "\nW"), B.replace(" W", "\nW")); check("and_on_two_lines", names(await rows(pg)) == ["two", "one"], await rows(pg))
+    await start(("N 32°46.123 W 117°22.456", "Secret")); await put("N 32°46.187 W 117°23.456"); check("a_neighbor_pasted_over_starts_unnamed", names(await rows(pg)) == [""], await rows(pg))
+    P, Q = "32.7621 -117.3743", "32.7628 -117.3799"
+    await start((P, "one"), (Q, "two")); await put("32.7628 -117.3743", "32.7621 -117.3799"); check("two_changed_at_once_start_unnamed", names(await rows(pg)) == ["", ""], await rows(pg))
+    await start((P, "one"), (Q, "two")); await put(Q); check("a_removed_spot_takes_its_name_along", names(await rows(pg)) == ["two"], await rows(pg))
+    await put(P, Q); check("and_brings_it_back_when_the_line_returns", names(await rows(pg)) == ["one", "two"], await rows(pg))
+    # fixing digits, however it is done
+    await start((P, "Mine")); await caret(len("32.7621 "), len(P)); await pg.keyboard.press("Backspace"); await keys("-117.3749"); check("half_retyped_keeps_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
+    await start((P, "Mine")); await caret(0, len(P)); await keys("32.7621 -117.3742"); check("retyped_with_a_digit_fixed_keeps_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
+    await start((P, "Mine")); await caret(0, len(P)); await keys("32.7702 -117.4418"); check("retyped_as_another_spot_starts_unnamed", names(await rows(pg)) == [""], await rows(pg))
+    await start((P, "Mine")); await caret(len(P))
+    for _ in range(3): await pg.keyboard.press("Backspace")
+    await keys("912"); check("three_digits_fixed_by_hand_keep_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
+    for d in ("3", "4", "5", "6", "7"):   # one digit at a time, any number of times
+        t = await pg.input_value("#asText"); i = len(t) - 1 - (int(d) - 3) % 4; await caret(i, i + 1); await keys(d)
+    check("digits_fixed_one_at_a_time_keep_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
+    await start((P, "one"), ("32.7628 -117.3743", "two")); await caret(6, 7); await keys("8"); mid = await rows(pg); await caret(6, 7); await keys("3")
+    check("passing_over_the_next_spots_numbers_swaps_nothing", names(await rows(pg)) == ["one", "two"] and mid[1]["box"] is None, (mid, await rows(pg)))
+    await start(("N 32°47.123 W 117°22.456", "Mine")); await put("N 32°47.123\nW 117°22.456"); check("the_same_numbers_on_two_lines_keep_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
+    await put("A long name from my notes N 32°47.123 W 117°22.456"); check("a_name_typed_wins_over_one_pasted_in_front", names(await rows(pg)) == ["Mine"], await rows(pg))
+    await start((P + "; " + Q, "one")); await pg.fill(box(1), "two"); await put(Q + "; " + P); check("a_list_on_one_line_too", names(await rows(pg)) == ["two", "one"], await rows(pg)); await ctx.close()
+
 async def numbers(b):
     had = [mark("Spot 1", 33.3, -118), mark("Spot 4", 33.31, -118), mark("spot 5", 33.32, -118)]   # Spot 2 and 3 were deleted
     ctx, pg = await page(b, had); await lay(pg, A, B, C); r = await rows(pg)
@@ -93,6 +130,8 @@ async def numbers(b):
     check("twice_in_the_list_says_so", r[2]["box"] is None and "Same place as spot 1" in r[2]["text"], r)
     check("numbers_skip_what_isnt_added", "Spot 2)" in r[0]["hint"] and "Spot 3)" in r[3]["hint"], r)
     await pg.fill(box(3), "New"); await pg.tap("#asAdd"); await pg.wait_for_timeout(300); m = await saved(pg); check("a_saved_spot_is_left_alone", [x["name"] for x in m] == ["Old rock", "Spot 2", "New"] and m[0] == mark("Old rock", *PB), m); await ctx.close()
+    ctx, pg = await page(b, [mark("<img src=x id=bad>", *PB), mark("", *PA)]); await lay(pg, A, B); r = await rows(pg)
+    check("a_saved_name_is_only_text", "“<img src=x id=bad>”" in r[1]["text"] and not await pg.query_selector("#bad"), r); check("a_saved_spot_without_a_name", "Already saved. It" in r[0]["text"], r); await ctx.close()
     ctx, pg = await page(b, [mark("Old rock", *PB)], hide=True); await lay(pg, B); r = await rows(pg)
     check("hidden_stuff_stays_hidden", r[0]["box"] is None and "Already saved." in r[0]["text"] and "Old rock" not in r[0]["text"], r); await ctx.close()
 
@@ -108,15 +147,31 @@ async def layout(b):
     for i in (0, 2):
         await pg.tap(box(i)); await pg.evaluate("__kb(336)"); await pg.wait_for_timeout(200); r = await pg.evaluate(LOOK, i)
         check(f"above_the_keyboard_{i + 1}", inside(r, 844 - 336) and r["top"] == "asname" and r["card"][1] >= 0, r)
+        for off, scale in ((100, 1), (217, 1), (250, 1), (300, 1), (336, 1), (0, 1.2), (150, 1.2), (330, 1.6)):   # the phone may slide or zoom the page as the keyboard comes up
+            await pg.evaluate("([o, s]) => __kb(336, o, s)", [off, scale]); await pg.wait_for_timeout(60); r = await pg.evaluate(LOOK, i)
+            check(f"above_the_keyboard_{i + 1}_page_moved_{off}_{scale}", inside(r, off + 508 / scale) and r["card"][1] >= off, r)
     await pg.evaluate("document.activeElement.blur(); __kb(0)"); await pg.wait_for_timeout(200); r = await pg.evaluate(LOOK, 0); check("back_in_place_after_the_keyboard", r["card"] == was, (was, r["card"])); await ctx.close()
-    ctx, pg = await page(b, size=(320, 568)); await lay(pg, A); await pg.tap(box(0)); await pg.evaluate("__kb(253)"); await pg.wait_for_timeout(200); r = await pg.evaluate(LOOK, 0)
+    ctx, pg = await page(b, size=(320, 568)); await lay(pg, A); await pg.wait_for_timeout(200); r = await pg.evaluate(LOOK, 0); check("small_phone_pin_in_the_clear", r["pins"] == 1 and not r["blocked"], r)
+    await pg.tap("#asList .aspos"); await pg.wait_for_timeout(200); r = await pg.evaluate(LOOK, 0); check("small_phone_pin_in_the_clear_after_a_tap", not r["blocked"], r); await pg.tap(box(0)); await pg.evaluate("__kb(253)"); await pg.wait_for_timeout(200); r = await pg.evaluate(LOOK, 0)
     check("small_phone_above_the_keyboard", inside(r, 568 - 253) and r["wide"], r); await ctx.close()
+    ctx, pg = await page(b); await lay(pg, A, B, C); await pg.wait_for_timeout(200); await pg.set_viewport_size({"width": 844, "height": 390}); await pg.wait_for_timeout(700); r = await pg.evaluate(LOOK, 0)
+    check("turned_on_its_side_pins_in_the_clear", r["pins"] == 3 and not r["blocked"], r); await lay(pg, A, B, C); await pg.wait_for_timeout(200); r = await pg.evaluate(LOOK, 0); check("on_its_side_pins_in_the_clear", r["pins"] == 3 and not r["blocked"], r)
+    await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(700); r = await pg.evaluate(LOOK, 0); check("turned_back_pins_in_the_clear", r["pins"] == 3 and not r["blocked"], r); await ctx.close()
+
+async def red(b):   # Night vision turns white and orange into one red: a doubtful spot's number is black there
+    ctx, pg = await page(b, screen="night", nightRed=True); await lay(pg, A)
+    c = await pg.evaluate("(() => { const li = document.querySelector('#asList li'); li.classList.add('doubt'); return [document.documentElement.dataset.sd, getComputedStyle(li, '::before').color]; })()"); check("a_doubtful_number_can_be_read_in_night_vision", c == ["nv", "rgb(0, 0, 0)"], c); await ctx.close()
+
+async def many(b):   # a long pasted list: typing a name stays quick
+    ctx, pg = await page(b); await lay(pg, A); await pg.evaluate("t => { const x = document.querySelector('#asText'); x.value = t; x.dispatchEvent(new Event('input', { bubbles: true })); }", "\n".join(f"{32.5 + (i % 100) * .01:.4f} {-117.3 - (i // 100) * .01:.4f}" for i in range(5000)))
+    ms = await pg.evaluate("() => { const i = document.querySelector('#asList input'), t = []; for (let k = 0; k < 7; k++) { i.value += 'a'; const s = performance.now(); i.dispatchEvent(new Event('input', { bubbles: true })); t.push(performance.now() - s); } return t.sort((a, b) => a - b)[3]; }"); await ctx.close()
+    check("naming_in_a_list_of_5000_is_quick", ms < 40, ms)
 
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        res = await asyncio.gather(*(f(b) for f in (names, edits, numbers, layout)), return_exceptions=True)
-        for f, r in zip(("names", "edits", "numbers", "layout"), res): check(f"{f}_ran", r is None, repr(r))
+        res = await asyncio.gather(*(f(b) for f in (names, edits, follow, numbers, layout, red, many)), return_exceptions=True)
+        for f, r in zip(("names", "edits", "follow", "numbers", "layout", "red", "many"), res): check(f"{f}_ran", r is None, repr(r))
         gone = [x for x in sent if x[0] != "GET" or any(w in x[1] for w in ("182", "Old%20rock", "Kelp%20edge", "117.374", "22.456"))]
         check("names_and_positions_in_no_request", not [x for x in gone if "/tiles/" not in x[1]], gone[:3]); check("no_errors", not errs, errs[:3]); await b.close()
 asyncio.run(run())
