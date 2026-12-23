@@ -317,7 +317,7 @@ def sharp_from_nasa(status, report, env):
     try:
         import l3s_nasa
         if os.path.exists(last) and st.get("box") == [LON0, LAT0, LON1, LAT1] and age is not None and age <= MAX_AGE_H.get(name, 72):
-            ok, info = check(name, last); ok = ok and not nasa_copy_old(st, info)
+            ok, info = check(name, last); ok = ok and (back or not nasa_copy_old(st, info))   # (NOAA back but older still: the map never steps back)
         if back and not (ok and st.get("via") and info["last"] > r["last"]): return
         refused = st.setdefault("nasa_refused", {})
         try: what, have = l3s_nasa.stand_in(part, info.get("last") if ok else None, ok, st.get("nasa") if st.get("via") else None, refused, now=NOW, env=env, budget=nasa_budget())

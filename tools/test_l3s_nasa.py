@@ -40,7 +40,7 @@ class Nasa:
             items = []
             for n in s.days:
                 name = f"{day(n)[:10].replace('-', '')}120000-STAR-L3S_GHRSST-SSTsubskin-LEO_Daily-ACSPO_V2.81-v02.0-fv01.0"
-                items.append({"umm": {"GranuleUR": name, "ProviderDates": [{"Type": "Update", "Date": day(n) + s.upd}],
+                items.append({"umm": {"GranuleUR": name, "ProviderDates": [{"Type": "Update", "Date": day(n) + (s.upd(n) if callable(s.upd) else s.upd)}],
                                       "RelatedUrls": [{"URL": "https://archive.podaac.earthdata.nasa.gov/x/" + name + ".nc"}, {"URL": "https://opendap.earthdata.nasa.gov/collections/C1/granules/" + name}]}})
             return io.BytesIO(json.dumps({"items": items}).encode())
         if h == "urs.earthdata.nasa.gov": return io.BytesIO(b'{"access_token":"tok123"}')
@@ -153,6 +153,22 @@ class Leaky(Nasa):
         if "opendap" in req.full_url: raise OSError("bad line https://x.cloudfront.net/f?Signature=SIGSECRET")
         return Nasa.__call__(s, req, timeout)
 code, rep, st, out = run(Leaky(), copy=3); check("12g a link in an odd error isn't printed or kept", "SIGSECRET" not in out + json.dumps(rep) + json.dumps(st), out[-300:])
+# the third review's cases
+run(Nasa(days=range(2, 9)), copy=3); fetch.NOW = now0 + dt.timedelta(days=3); s13 = json.load(open("in/status.json")); s13["m_l3s"]["good"] = fetch.iso(); json.dump(s13, open("in/status.json", "w"))
+code, rep, st, out = run(Nasa(days=range(2, 9)), noaa=3, keep=True); check("13a NOAA back but older than NASA's old copy: the map doesn't step back", rep["m_l3s"]["last"] == day(2), rep["m_l3s"]); fetch.NOW = now0
+class Lose(Nasa):   # one day answers HTTP 500
+    lost = 4
+    def __call__(s, req, timeout):
+        r = Nasa.__call__(s, req, timeout)
+        if "opendap" in req.full_url and day(s.lost)[:10].replace("-", "") in req.full_url: raise urllib.error.HTTPError(req.full_url, 500, "x", {}, None)
+        return r
+newest_b = lambda n: "b" if n == 1 else "a"
+run(Nasa(), copy=3); run(Lose(upd=newest_b), keep=True); n = Nasa(upd=newest_b); run(n, keep=True); check("13b the newest day posted again, another lost on the way: all asked again next build", n.hosts().count("opendap") == 6, n.hosts())
+L1 = Lose(); L1.lost = 1; run(Nasa(days=range(2, 9)), copy=3); code, rep, st, out = run(L1, keep=True); check("13c the only new day keeps failing: just that day is asked for, NASA's copy stays", L1.hosts().count("opendap") == 1 and rep["m_l3s"].get("via") == "NASA" and not rep["m_l3s"].get("stale"), (L1.hosts(), rep["m_l3s"]))
+class Html2(Nasa):
+    def __call__(s, req, timeout):
+        r = Nasa.__call__(s, req, timeout); return io.BytesIO(b"<html>") if any(day(k)[:10].replace("-", "") in req.full_url for k in (1, 2)) and "opendap" in req.full_url else r
+code, rep, st, out = run(Html2(), copy=3, age_h=73); check("13d two damaged newest days, our copy too old: the good days before them are used", rep["m_l3s"].get("via") == "NASA" and rep["m_l3s"]["last"] == day(3), rep["m_l3s"])
 n = Nasa(); code, rep, st, out = run(n, copy=3, switch="0"); check("8a switch off: NASA is never asked, the copy stands as now", not n.log and rep["m_l3s"].get("stale") and "NASA" not in out and "via" not in json.dumps(rep) + json.dumps(st), out[-300:])
 check("8b fetch.py's children never see the login", "EARTHDATA_PASSWORD" not in os.environ)
 n = Nasa(); fetch.T_START -= 0; lim = fetch.nasa_budget(elapsed=880); check("9 no time left in the build: NASA isn't started", lim < N.MIN_S and fetch.nasa_budget(elapsed=100) == N.BUDGET_S, lim)

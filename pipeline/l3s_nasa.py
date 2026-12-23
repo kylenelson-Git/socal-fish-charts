@@ -115,9 +115,10 @@ def why(e, *secrets):
     if isinstance(e, (NasaError, pace.PaceError)): return pace.scrub(str(e), secrets)[:300]
     return type(e).__name__ + (f" {e.code}" if isinstance(getattr(e, "code", None), int) else "") + (" (timed out)" if isinstance(e, TimeoutError) else "")
 
-def days_csv(days, dest, token, http, clock, refused):
+def days_csv(days, dest, token, http, clock, refused, need):
     """Downloads the days into `dest` (a CSV). -> the days that arrived. A day refused for what is in it goes into `refused`
-    ({day: updated}) and is left out. A refused login, no time left, a file that isn't our box or a second damaged one end it."""
+    ({day: updated}) and is left out. A refused login, no time left, a file that isn't our box or a third damaged one end it,
+    and so does losing the last of the days worth coming for (`need`: newer than the copy in hand, or posted again)."""
     got, lines, damaged = [], [], 0
     with tempfile.TemporaryDirectory() as tmp:
         for d in reversed(days):   # newest first: a slow server costs the oldest day
@@ -130,7 +131,8 @@ def days_csv(days, dest, token, http, clock, refused):
                 if any(x in say for x in ("login refused", "timed out", "file over")): break
                 if isinstance(e, Damaged): damaged += 1
                 elif isinstance(e, NasaError): refused[d["day"]] = d["updated"]
-                if damaged >= 2: break
+                need = need - {d["day"]}
+                if damaged >= 3 or not need: break
     with open(dest, "w") as f: f.write(HEADER + "".join("".join(x) for x in reversed(lines)))
     return got[::-1]
 
@@ -156,10 +158,14 @@ def stand_in(dest, ours_last, ours_usable, have, refused, now=None, env=None, ht
                 if have and all(have.get(d["day"]) == d["updated"] for d in days): return "same", None
                 if not have and ours_last and days[-1]["day"] <= ours_last: return "no", None
             ensure_h5py(clock)
-            got = days_csv(days, dest, pace.get_token(user, pw, http, clock), http, clock, refused)
+            need = {d["day"] for d in days if not ours_usable or (have.get(d["day"]) != d["updated"] if have else d["day"] > (ours_last or ""))}
+            got = days_csv(days, dest, pace.get_token(user, pw, http, clock), http, clock, refused, need)
+            if ours_usable and not need & {d["day"] for d in got}:
+                print("     m_l3s (NASA): none of the new days arrived"); return ("same" if have else "no"), None
             if len(got) < MIN_DAYS: raise NasaError(f"only {len(got)} days arrived")
             if too_old(got[-1]["day"], now): raise NasaError(f"the newest day that arrived ({got[-1]['day'][:10]}) is over {MAX_DAY_H} hours old")
             if ours_usable and ours_last and (got[-1]["day"] < ours_last or got[-1]["day"] == ours_last and (not have or len(got) < len(have))):
+                if have and any(d not in got and refused.get(d["day"]) != d["updated"] for d in days): return "same", None   # a day was lost on the way: all are asked again
                 # nothing newer arrived, or fewer days than we hold: ours stays, and what was looked at isn't fetched again
                 return ("same", {**have, **{d["day"]: d["updated"] for d in got}}) if have else ("no", None)
             return "new", {d["day"]: d["updated"] for d in got}
