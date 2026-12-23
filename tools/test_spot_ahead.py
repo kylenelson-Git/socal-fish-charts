@@ -169,7 +169,8 @@ async def main():
                 check(f"{k}_{n}_one_line", s["there"] and s["lines"] == 1 and s["level"] <= 3 and s["over"][0] <= s["over"][1] and s["over"][2] <= s["over"][3] + 1 and s["line"].startswith(want) and "est." in s["line"] and "Sat" in s["line"] and s["line"].endswith("°F") and ("old" in s["line"]) == ("old" in n), {x: s[x] for x in ("line", "lines", "level", "over")})
                 check(f"{k}_{n}_readable_and_tappable", s["size"] >= 11.5 and s["box"] and s["box"][3] - s["box"][1] >= 44, [s["size"], s["box"]])
                 check(f"{k}_{n}_panel_fits", not s["wide"] and s["rd"][1] >= 0 and all(x[3] <= s["view"][1] for x in s["btn"]), [s["rd"], s["btn"], s["view"]])
-                o = await tap(pg); await pg.screenshot(path=f"{OUT}/{k}-{n}-open.png"); check(f"{k}_{n}_open_fits", o["open"] and not o["wide"] and o["rd"][1] >= 40 and o["rd"][3] <= o["view"][1], [o["open"], o["wide"], o["rd"]])
+                o = await tap(pg); await pg.screenshot(path=f"{OUT}/{k}-{n}-open.png"); seen = await pg.evaluate("(() => { const r = document.querySelector('#readout').getBoundingClientRect(), h = document.querySelector('#readout .pos').getBoundingClientRect().bottom, t = document.querySelector('#rdAheadMore table'); if (!t) return false; const b = t.getBoundingClientRect(); return b.top >= h - 1 && b.bottom <= r.bottom + 1; })()"); check(f"{k}_{n}_both_days_in_view_once_open", seen, o["rd"])
+                check(f"{k}_{n}_open_fits", o["open"] and not o["wide"] and o["rd"][1] >= 40 and o["rd"][3] <= o["view"][1], [o["open"], o["wide"], o["rd"]])
                 if n == "longest": await pg.evaluate("document.documentElement.style.webkitTextSizeAdjust = '135%'"); s = await spot(pg); check(f"{k}_larger_text_never_cut", s["there"] and not s["wide"] and s["over"][0] <= s["over"][1] and s["over"][2] <= s["over"][3] + 1, s["over"])
                 await ctx.close()
 

@@ -5,6 +5,7 @@
  "lists": {
   "gate": [
    "test_now_clean.py",
+   "test_spot_ahead.py",
    "test_pipeline_fixes.py",
    "test_past_currents.py",
    "test_chl_seam.py",

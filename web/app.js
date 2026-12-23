@@ -2345,7 +2345,8 @@ function lineSet(open) {   // draw it, or change only the words that changed: an
   if (html + w.more !== lineHtml) { box.querySelector('.ahw').innerHTML = html; $('#rdAheadMore').innerHTML = w.more; lineHtml = html + w.more; }
   lineFit();
 }
-function lineOpen(open) { const b = $('#rdAhead'); b.setAttribute('aria-expanded', open); b.lastChild.textContent = open ? '▴' : '▾'; $('#rdAheadMore').hidden = !open; }
+function lineOpen(open) { const b = $('#rdAhead'); b.setAttribute('aria-expanded', open); b.lastChild.textContent = open ? '▴' : '▾'; $('#rdAheadMore').hidden = !open;
+  const r = $('#readout'), room = r.getBoundingClientRect().bottom - $('#rdAheadMore').getBoundingClientRect().bottom; if (open && room < 0) r.scrollTop += Math.min(-room, b.getBoundingClientRect().top - r.querySelector('.pos').getBoundingClientRect().bottom); }   // on a short screen the panel scrolls to it
 function lineFit() {   // one line on every phone: the short label, then smaller type; only much larger text may take a second line, never a cut one
   const b = $('#rdAhead'); if (!b || !b.getClientRects().length) return;
   for (let n = innerWidth < 360 ? 1 : 0; n < 4; n++) { b.className = ['', 't1', 't1 t2', 't1 t2 t3'][n]; if (b.lastChild.getBoundingClientRect().right <= b.getBoundingClientRect().right + .5 && b.scrollWidth <= b.clientWidth) break; }
