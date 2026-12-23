@@ -44,6 +44,7 @@ async def main():
             await pg.wait_for_timeout(700)
             return ctx, pg
         T = lambda pg, sel: pg.evaluate("s => { const e = document.querySelector(s); return e && e.checkVisibility() ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; }", sel)
+        async def tap(pg, sel): await pg.evaluate("s => document.querySelector(s).click()", sel)
         async def logs(pg): return {e["id"]: e for e in await pg.evaluate(LOGS)}
         async def gone(pg):
             await pg.wait_for_selector('#logForm', state='hidden', timeout=12000); await pg.wait_for_timeout(300)
@@ -98,7 +99,7 @@ async def main():
             await fish(pg, 'White seabass'); await pg.tap('#lfSave'); await pg.wait_for_timeout(900); ask = await T(pg, '#lfAsk')
             check("4_a_different_fish_asks_before_it_replaces", await logs(pg) == before and 'yellowtail' in ask and 'white seabass' in ask and not await pg.evaluate("document.querySelector('#logForm').hidden"), [ask, await logs(pg)])
             check("4_save_is_not_beside_the_question", await T(pg, '#lfSave') == '' and await T(pg, '#lfDelete') == '')
-            await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=9)); await pg.tap('#lfAskNew'); await pg.wait_for_timeout(200); await pg.evaluate("__geo.go(33.3, -118.28)"); await pg.wait_for_timeout(300)
+            await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=9)); await pg.wait_for_timeout(700); await pg.tap('#lfAskNew'); await pg.wait_for_timeout(200); await pg.evaluate("__geo.go(33.3, -118.28)"); await pg.wait_for_timeout(300)
             check("4_the_new_one_opens_as_a_new_catch_with_that_fish", await T(pg, '#lfTitle') == 'Log a catch' and await T(pg, '#lfAsk') == '' and await T(pg, '#lfOld') == '' and await pg.evaluate("document.querySelector('#lfSpecies .on').dataset.s") == 'White seabass', await T(pg, '#lfTitle'))
             await pg.tap('#lfSave'); await gone(pg); got = await logs(pg); n = next((e for i, e in got.items() if i not in before), {})
             check("4_logged_now_and_here_with_the_old_one_untouched", len(got) == 3 and all(got[i] == before[i] for i in before) and n.get("species") == 'White seabass' and n.get("t", '')[11:16] == '20:24' and n.get("lat") == 33.3 and n.get("notes") == '' and n.get("size") is None, got)
@@ -112,7 +113,7 @@ async def main():
             await edit(pg, "old"); await fish(pg, 'White seabass'); await pg.tap('#lfSave'); await pg.wait_for_timeout(300)
             await fish(pg, 'Bonito'); check("4_another_change_takes_the_question_away", await T(pg, '#lfAsk') == '' and await T(pg, '#lfSave') == 'Save changes', await T(pg, '#lfAsk'))
             await pg.tap('#lfSave'); await pg.wait_for_timeout(300); check("4_and_it_asks_again", 'bonito' in await T(pg, '#lfAsk'), await T(pg, '#lfAsk'))
-            await pg.tap('#lfAskOld'); await gone(pg); got = await logs(pg)
+            await pg.wait_for_timeout(700); await pg.tap('#lfAskOld'); await gone(pg); got = await logs(pg)
             check("4_changing_the_old_one_keeps_its_time_and_place", len(got) == 1 and got["old"]["species"] == 'Bonito' and got["old"]["t"] == before["t"] and got["old"]["lat"] == before["lat"] and got["old"]["cond"] == before["cond"], got)
             await edit(pg, "old"); await pg.evaluate("document.querySelector('#lfSpecies [data-obs]').click()"); await pg.tap('#lfSave'); await pg.wait_for_timeout(300)
             check("4_fish_to_no_fish_asks_too", bool(await T(pg, '#lfAsk')) and (await logs(pg))["old"]["species"] == 'Bonito', await T(pg, '#lfAsk'))
@@ -127,6 +128,54 @@ async def main():
             check("6_saved_as_a_second_catch", len(got) == 2 and got["old"] == before and (n.get("size") or {}).get("v") == 31 and n.get("species") == 'Yellowtail' and n.get("photo") is None, got)
             check("6_no_errors", not pg.errs, pg.errs); await ctx.close()
 
+        async def s_double():   # 4: a double tap on Save is no answer; on either phone size
+            async def one(vp, gap):
+                ctx, pg = await page(log=[entry("old")], vp=vp); before = await logs(pg); await edit(pg, "old"); await fish(pg, 'White seabass'); await pg.wait_for_timeout(200)
+                c = await pg.evaluate(CENTER, '#lfSave'); await pg.touchscreen.tap(*c); await pg.wait_for_timeout(gap); await pg.touchscreen.tap(*c); await pg.wait_for_timeout(1200)
+                check(f"4_a_double_tap_{gap}_{vp[0]}_replaces_nothing", await logs(pg) == before and bool(await T(pg, '#lfAsk')), [await logs(pg), await T(pg, '#lfAsk')]); await ctx.close()
+            for vp, gap in (((390, 844), 60), ((390, 844), 250), ((320, 568), 120)): await one(vp, gap)
+
+        async def s_late():   # 4: the fish changed while Save waits for GPS, and an answer that was about another fish
+            ctx, pg = await page(log=[entry("old")]); before = await logs(pg); await edit(pg, "old"); await pg.tap('#lfMove'); await pg.tap('#lfWays [data-way=gps]'); await pg.tap('#lfSave'); await pg.wait_for_timeout(200)
+            await fish(pg, 'White seabass'); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(1500)
+            check("4_a_fish_changed_while_save_waits_asks", await logs(pg) == before and 'white seabass' in await T(pg, '#lfAsk'), [await logs(pg), await T(pg, '#lfAsk')])
+            if await pg.evaluate("document.querySelector('#lfWays').hidden"): await tap(pg, '#lfMove')
+            await tap(pg, '#lfWays [data-way=gps]'); await pg.tap('#lfSave'); await pg.wait_for_timeout(750); await pg.tap('#lfAskOld'); await pg.wait_for_timeout(150)
+            await tap(pg, '#lfSpecies [data-obs]'); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(1500)
+            check("4_yes_to_one_fish_is_not_yes_to_another", await logs(pg) == before and 'conditions report' in (await T(pg, '#lfAsk')).split(' with ')[-1], [await logs(pg), await T(pg, '#lfAsk')])
+            check("4_late_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_typing():   # 4: an iPhone keeps the text box in use while Save is tapped (a scripted click does the same)
+            ctx, pg = await page(log=[entry("old")]); await edit(pg, "old"); await tap(pg, '#lfSpecies [data-other]'); await pg.tap('#lfOther'); await pg.keyboard.type('Opaleye')
+            await tap(pg, '#lfSave'); await pg.wait_for_timeout(300); check("4_the_question_stays_when_a_box_was_in_use", 'opaleye' in await T(pg, '#lfAsk'), await T(pg, '#lfAsk')); await ctx.close()
+
+        async def s_from():   # 6: what a new catch started from the Edit form takes, and what it doesn't
+            now = {"cond": {}, "size": None, "notes": '', "bait": ''}; bare = entry("bare", ago=4); del bare["species"], bare["size"]
+            ctx, pg = await page(log=[entry("obs", "Conditions only", obs=True, count=0, kept=None, **now), entry("bsb", "Black sea bass", kept="released", ago=2, **now), entry("rel", "Yellowtail", kept="released", ago=3, **now), bare])
+            before = await logs(pg)
+            async def started(i, *acts, ask=False):
+                await edit(pg, i)
+                for a in acts: await a()
+                if ask: await pg.tap('#lfSave'); await pg.wait_for_timeout(750); await pg.tap('#lfAskNew')
+                else: await pg.tap('#lfNew')
+                await pg.wait_for_timeout(200); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(300)
+                return await pg.evaluate("(() => { const on = s => (document.querySelector(s + ' .on') || { dataset: {} }).dataset; return { title: document.querySelector('#lfTitle').textContent, fish: on('#lfSpecies').s || '', kept: on('#lfKept').k, n: document.querySelector('#lfCount').textContent, unit: on('#lfUnit').u, at: document.activeElement.id }; })()")
+            r = await started("obs"); check("6_a_new_catch_from_a_conditions_report_is_a_catch", r["title"] == 'Log a catch' and bool(r["fish"]) and r["n"] == '1', r); check("6_the_keyboard_isnt_lost", r["at"] == 'lfTitle', r)
+            r = await started("bsb", lambda: pg.fill('#lfNotes', 'another')); check("6_a_protected_fish_starts_released", r["fish"] == 'Black sea bass' and r["kept"] == 'released', r)
+            r = await started("rel", lambda: fish(pg, 'Halibut'), ask=True); check("6_the_old_ones_released_doesnt_come_along", r["fish"] == 'Halibut' and r["kept"] == 'kept', r)
+            up = lambda: tap(pg, '#lfStep [data-d="1"]'); r = await started("obs", lambda: fish(pg, 'Yellowtail'), up, up, up, ask=True); check("6_a_count_that_was_set_comes_along", r["fish"] == 'Yellowtail' and r["n"] == '3', r)
+            r = await started("rel", lambda: tap(pg, '#lfUnit [data-u=in]')); check("6_the_unit_that_was_set_comes_along", r["unit"] == 'in', r)
+            await started("rel", lambda: tap(pg, '#lfSpecies [data-other]')); await pg.tap('#lfSave'); await pg.wait_for_timeout(400); check("6_other_left_empty_is_never_saved_as_some_fish", await logs(pg) == before, await logs(pg))
+            await edit(pg, "bare"); check("6_a_catch_with_no_fish_name_still_opens", await T(pg, '#lfTitle') == 'Edit catch' and 'your fish from' in await T(pg, '#lfOld'), await T(pg, '#lfOld'))
+            check("6_nothing_saved_changed", await logs(pg) == before); check("6_from_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_photo():   # 6: a photo still being made smaller comes along too, and never lands on the old catch
+            ctx, pg = await page(log=[entry("old")]); before = (await logs(pg))["old"]
+            await pg.evaluate("(() => { const b0 = HTMLCanvasElement.prototype.toBlob; HTMLCanvasElement.prototype.toBlob = function (f, ...a) { b0.call(this, b => setTimeout(() => f(b), 900), ...a); }; })()")
+            await edit(pg, "old"); await pg.set_input_files('#lfPhoto', files=[{"name": "a.png", "mimeType": "image/png", "buffer": await pg.screenshot()}]); await pg.wait_for_timeout(150); await tap(pg, '#lfNew'); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(2000)
+            check("6_the_photo_comes_along", await pg.evaluate("!document.querySelector('#lfThumb').hidden") and 'read that photo' not in await T(pg, '#toast'), await T(pg, '#toast'))
+            await pg.tap('#lfSave'); await gone(pg); got = await logs(pg); n = next((e for i, e in got.items() if i != "old"), {}); check("6_it_is_saved_with_the_new_catch_only", bool(n.get("photo")) and got["old"] == before, got); await ctx.close()
+
         async def s_fit():   # 7: the smallest phone, every look: the question and its buttons are in sight, nothing sideways
             async def one(look):
                 ctx, pg = await page(log=[entry("old", "Vermilion rockfish")], vp=(320, 568), look=look); await edit(pg, "old"); await fish(pg, 'White seabass'); await pg.tap('#lfSave'); await pg.wait_for_timeout(300)
@@ -139,6 +188,7 @@ async def main():
             except Exception as e: check(f"{f.__name__}_ran_to_its_end", False, str(e)[:400])
         await asyncio.gather(*(run(f) for f in (s_boat, s_beside, s_close)))
         await asyncio.gather(*(run(f) for f in (s_edit, s_fix, s_carry, s_fit)))
+        await asyncio.gather(*(run(f) for f in (s_double, s_late, s_typing, s_from, s_photo)))
         await b.close()
     print(f"{passes} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)
 

@@ -1032,6 +1032,7 @@ button.beta::after { inset: -13px -8px; }
 #planOut .planverdict { overflow-wrap:anywhere; }
 
 /* Editing a saved catch: which one, the way to a new one, and the question before a different fish replaces it */
+#lfTitle:focus { outline: none; }
 .lfold { display: flex; align-items: center; gap: 12px; margin-top: 12px; } .lfold[hidden], .lfask[hidden] { display: none; }
 .lfold p { flex: 1; min-width: 0; margin: 0; line-height: 1.4; overflow-wrap: anywhere; } .lfold .btn { flex: none; min-height: 44px; padding: 0 16px; }
 .lfask { display: grid; gap: 8px; padding: 12px 14px calc(12px + var(--safe-b)); border-top: 1px solid var(--line); } .lfask p { margin: 0 0 2px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; } .lfask .btn { width: 100%; min-height: 48px; font-size: 16px; }
