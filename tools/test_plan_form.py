@@ -174,6 +174,7 @@ async def none_found(b):
     if not s["plan"]:
         check("no bay spots: the switch the message names is on screen", "Stay in the bay" in s["status"] and await pg.is_visible("#planBay"), s)
         check("no plan: the form stays and the reason is on screen", s["form"] and s["status"] and 0 <= y[0] and y[1] <= y[2], (s, y))
+        check("no plan: the reason isn't against the edge of the screen", y[2] - y[1] >= 8, y)   # (Dec 23: flush with it, a wider font put its last tenth of a pixel below)
     else:
         check("no plan: the sample gives none", False, s)
     await pg.context.close()
