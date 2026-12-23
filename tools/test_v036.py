@@ -390,7 +390,7 @@ async def main():
             ctx, pg, errs, outside = await page(log=[catch("Calico bass", 3)], marks=MARKS, extra=LAST)
             await pg.evaluate("document.querySelector('#btnCatch').click()"); await pg.wait_for_timeout(11000)
             q = await pg.evaluate("(b => b && !b.hidden ? b.textContent.replace(/\\s+/g, ' ').trim() : null)(document.querySelector('#lfQuick'))")
-            check("one_tap_no_gps_says_maps_center", q == "Log 1 calico bass, released, at the map’s center", q)
+            check("one_tap_no_gps_says_no_position_yet", q == "Log 1 calico bass, released, no position yet", q)   # Kyle, Dec 22, 4:24 PM: without GPS it saves as No position, never the map's center
             await ctx.close()
             # storage blocked: no button
             ctx, pg, errs, outside = await page(log=[catch("Calico bass", 3)], extra=LAST, geo=FIXLL)
