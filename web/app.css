@@ -988,3 +988,35 @@ button.beta::after { inset: -13px -8px; }
 .tripTimes b { font-size:22px; line-height:1.25; font-variant-numeric:tabular-nums; }
 #planOut .warning-group { margin:12px 0 4px; font-size:16px; }
 #planOut .planverdict { overflow-wrap:anywhere; }
+
+/* Where a catch was: the card at the top of Log a catch, and the pin on the map */
+.lfwhere { margin-top: 12px; padding: 4px 12px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.lfwtop { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
+.lfwtop .lbl2 { margin: 0; } .lfwtop .btn { min-height: 44px; padding: 0 16px; } .lfwtop .btn[hidden] { display: none; }
+.lfwhere .lf-pos { margin: 0; line-height: 1.4; } .lfwhere .lf-pos strong { display: block; font-size: 16px; }
+.lfways { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; } .lfways[hidden] { display: none; }
+.lfways button { min-height: 46px; padding: 0 8px; border: 1px solid var(--line); border-radius: 23px; background: var(--chip); color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; }
+.lfways button.on { background: var(--sd-sel, var(--navy)); color: var(--sd-sel-ink, #fff); border-color: transparent; }
+#lfMine, #lfType { margin-top: 10px; } #lfType p { margin: 8px 0; line-height: 1.45; } #lfType .btn { width: 100%; min-height: 46px; } #lfType .btn:disabled { opacity: .5; }
+.lfmine { max-height: 236px; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; }
+.lfmine button { display: flex; width: 100%; min-height: 46px; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); font: inherit; font-size: 15px; text-align: left; }
+.lfmine button b { overflow-wrap: anywhere; } .lfmine button small { flex: none; color: var(--sub); font-size: 13px; }
+/* iPhones draw this box wider than its place unless their own style for it is off */
+#lfTime { display: block; -webkit-appearance: none; appearance: none; box-sizing: border-box; min-width: 0; max-width: 100%; }
+#lfTime::-webkit-date-and-time-value { text-align: left; }
+/* a note shows under the form, above its Save button, never over its title */
+body:has(> #logForm:not([hidden])) #toast { top: auto; bottom: calc(82px + var(--safe-b)); }
+/* placing the pin: only the map, the pin and its card */
+#placeCard { left: calc(10px + var(--safe-l)); right: calc(10px + var(--safe-r)); top: auto; bottom: calc(10px + var(--safe-b)); width: auto; max-width: 440px; margin: 0 auto; z-index: 1160; }
+#placeCard p { margin: 0 0 8px; line-height: 1.4; } #plAt { min-height: 2.8em; font-variant-numeric: tabular-nums; }
+.plbtns { display: flex; gap: 10px; } .plbtns .btn { flex: 1; min-height: 48px; } .plbtns #plUse { flex: 1.6; }
+#placeBar { display: none; }
+body.placing #placeBar { display: flex; align-items: center; justify-content: center; position: fixed; z-index: 1160; top: 0; left: 0; right: 0; height: calc(52px + var(--safe-t)); padding-top: var(--safe-t); box-sizing: border-box; background: var(--sd-top, var(--navy)); color: var(--sd-top-ink, #fff); font-size: 17px; font-weight: 700; }
+body.placing #toast { top: calc(60px + var(--safe-t)) !important; bottom: auto !important; }
+html body :is(#logForm #lfMove, #placeCard #plCancel).btn.ghost { background: var(--sd-chip, var(--chip)); color: var(--sd-ink, var(--ink)); border: 1px solid var(--sd-rule, var(--line)); }
+body.placing > :not(#map, #placeBar, #placeCard, #toast, script, style) { visibility: hidden !important; }
+body.placing #map .leaflet-control-container { visibility: hidden; }
+body.placing #map .leaflet-pane :is(.leaflet-interactive:not(.placepin), canvas) { pointer-events: none !important; }
+.placepin { cursor: grab; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .55)); }
+.placepin i { position: absolute; left: 6px; top: 12px; width: 32px; height: 32px; box-sizing: border-box; border: 3px solid #fff; border-radius: 50% 50% 50% 0; background: #be5431; transform: rotate(-45deg); }
+.placepin i::after { content: ''; position: absolute; inset: 7px; border-radius: 50%; background: #fff; }
