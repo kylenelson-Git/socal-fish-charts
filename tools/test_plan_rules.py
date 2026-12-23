@@ -265,7 +265,10 @@ async def main():
         # ---- F2: "Pelagics only when targeting pelagics" (Kyle, Dec 14, 7:39 AM): the counts-and-water blend behind Best bet's "Also worth a look"
         for tag, fish, pick, alts in (('a_prized_pelagic_leads', [('Yellowfin tuna', 30), ('Whitefish', 200), ('Rockfish', 150), ('Calico bass', 120), ('Bonito', 20)], 'Yellowfin tuna', ['Bonito']),
                                       ('best_bet_resolves_to_a_pelagic', [('Bonito', 400), ('Whitefish', 150), ('Calico bass', 100), ('Barracuda', 60)], 'Bonito', ['Barracuda'])):
-            cp_ = await page(land=counts(fish)); await fix(cp_, t=70); C1, _ = await plan(cp_, 'best', '30', 'Point Loma'); await done(cp_)
+            cp_ = await page(land=counts(fish)); await fix(cp_, t=70)
+            if pick == 'Yellowfin tuna':
+                await cp_.check('#planOffshore')
+            C1, _ = await plan(cp_, 'best', '30', 'Point Loma'); await done(cp_)
             check(f"counts_blend_{tag}_the_others_named_are_pelagics_only", C1 and C1['pick'] == pick and C1['alts'] == alts, C1 and (C1['pick'], C1['alts']))
         cp_ = await page(land=counts([('Calico bass', 400), ('Whitefish', 150), ('Bonito', 100), ('Rockfish', 80)])); await fix(cp_, t=70); C2, _ = await plan(cp_, 'best', '30', 'Point Loma'); await done(cp_)
         check("counts_blend_for_a_fish_that_is_not_pelagic_is_unchanged", C2 and C2['pick'] == 'Calico bass' and C2['alts'][:1] == ['Whitefish'] and any(a not in PELAGIC for a in C2['alts']), C2 and (C2['pick'], C2['alts']))

@@ -493,10 +493,17 @@ window.sfcPagesStart = (A, H) => {
     if (!made) { el.querySelector('.hcbtn').removeAttribute('aria-label'); inn.innerHTML = '<span class="hclab">Your plan</span><span class="hcline">No plan yet. Pick the day, trip and fish below, then Make my plan.</span>'; el.querySelector('.hcbtn').disabled = true; return; }
     el.querySelector('.hcbtn').disabled = false;
     const sp = P.spots && P.spots[0], rough = P.flagged || (P.wx && P.wx.cls === 'rough');
-    const rows = [sp ? ['First spot', `${sp.n}, ${sp.nm.toFixed(1)} nm from ${P.port.n}`] : null, ['Conditions', P.summary || (P.wx ? P.wx.txt : 'No wind forecast saved yet: check the Weather Service before the trip.')]].filter(Boolean);
+    const areas = P.pick === 'Halibut' || P.searchOffshore;
+    const caution = P.cautionFirst;   // a warning or rough conditions: no fish named as a best bet and no spot, only what to check
+    const rows = [!caution && sp ? ['First spot', `${sp.n}${(P.placeNotes || [])[0] || ''}, ${sp.nm.toFixed(1)} nm from ${P.port.n}`] : ['From', P.port.n],
+      !caution && areas && P.spots.length > 1 ? [P.searchOffshore ? 'Also search' : 'Other drifts', P.spots.slice(1).map((s, i) => s.n + ((P.placeNotes || [])[i + 1] || '')).join(' · ')] : null,
+      P.season ? ['Restriction', P.season.short] : P.gea ? ['Restriction', 'Groundfish Exclusion Area · No fishing with groundfish aboard'] : null,
+      ['Conditions', P.cardLine || (P.wx ? P.wx.txt : 'No wind forecast saved yet: check the Weather Service before the trip.')]].filter(Boolean);
+    if (rough) rows.unshift(rows.pop());
+    if (caution) rows.push(['Trip details', 'Inside. No departure is recommended.']);
     inn.innerHTML = `<span class="hctop"><span class="hclab">Your plan · ${esc(fmtWkd.format(P.day))} ${esc(lab(laDay(P.day)))}</span>${svg(ICONS.right, 20)}</span>
-      <b class="hcbig">${P.best ? 'Best bet: ' : ''}${esc(P.pick)}</b><span class="hcrows">${rows.map(([a, b], i) => `<span class="hcrow"><span>${esc(a)}</span><span class="${i === rows.length - 1 && rough ? 'flag' : ''}">${esc(b)}</span></span>`).join('')}</span>`;
-    el.querySelector('.hcbtn').setAttribute('aria-label', `Your plan for ${fmtWkd.format(P.day)}: ${P.pick}. Jump to the full plan below`);
+      <b class="hcbig">${P.best && !caution ? 'Best bet: ' : ''}${esc(P.pick)}</b><span class="hcrows">${rows.map(([a, b], i) => `<span class="hcrow"><span>${esc(a)}</span><span class="${a === 'Conditions' && rough ? 'flag' : ''}">${esc(b)}</span></span>`).join('')}</span>`;
+    el.querySelector('.hcbtn').setAttribute('aria-label', `Your plan for ${fmtWkd.format(P.day)}: ${P.pick}. ${rows.map(row => row.join(' ')).join('. ')}. Jump to the full plan below`);
   }
   const PARTS = [['warn', drawWarn], ['now', drawNow], ['wind', drawWind], ['tides', drawTides], ['cur', drawCur], ['bait', drawBait], ['counts', drawCounts], ['offline', drawOffline], ['chart', drawChart], ['your', drawYour]];
   function draw() {
