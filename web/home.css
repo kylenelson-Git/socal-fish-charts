@@ -159,7 +159,7 @@ html[data-sd="sun"] .hcbtn, html[data-sd="sun"] .hcard { --c: 12px; }
    (index.html): its light turned to red (red kept at full, green and blue added to it), green an eighth of that, no blue: white comes out #FF3700 (luminance 0.24), under the cap, so no white, blue or green light ever shows */
 html[data-sd] body:has(> #home:not([hidden])) > #nightRed, html[data-sd] body:has(> #hpage:not([hidden])) > #nightRed, html[data-sd] body:has(> #ports:not([hidden])) > #nightRed,
 html[data-sd] body:has(> #hlog:not([hidden])) > #nightRed { display: none; }
-html[data-sd="nv"] #hpage .hcbody, html[data-sd="nv"] #hpage #p-trip > :not(#hpgYour),
+html[data-sd="nv"] #hpage .hcbody, html[data-sd="nv"] #hpage #p-trip > *,
 html[data-sd="nv"] body:has(> #home:not([hidden])) > :is(.card, #toast, #logForm, #fbForm), html[data-sd="nv"] body:has(> #hpage:not([hidden])) > :is(.card, #toast, #logForm, #fbForm),
 html[data-sd="nv"] body:has(> #hlog:not([hidden])) > :is(.card, #toast, #logForm, #fbForm), html[data-sd="nv"] #hlog img { filter: url(#sdnv); }   /* (#hlog img: a catch's photo) */
 /* Night vision, exactly (v0.34.0, PR #25): no pixel of Home, the pages or the Log book may carry blue, or green above the style's cap.
@@ -419,14 +419,6 @@ body.hbarup #hpage { padding-bottom: calc(92px + var(--safe-b, 0px)); }   /* the
 #hpage .plantrip button.on small { color: var(--pg-on-accent); }
 #hpage .btn:not(.ghost) { background: var(--pg-accent); border-color: var(--pg-accent); color: var(--pg-on-accent); font-family: var(--pg-head); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 #hpage #planGo { min-height: 52px; font-size: 19px; }
-.hyour { margin-bottom: 14px; }
-.hyour.made { background: var(--pg-accent); }
-.hyour.made .hclab { color: var(--pg-accent-soft); }
-.hcbig { font: 700 26px/1.15 var(--pg-head); letter-spacing: .03em; text-transform: uppercase; }
-.hcrows { display: grid; gap: 6px; }
-.hcrow { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; font-size: 16px; line-height: 1.35; }
-.hcrow > span:first-child { color: var(--pg-ink-2); }
-.hcrow .flag { color: var(--pg-warn-ink); }
 
 /* v0.34.0: the old form controls on a page draw their own state, the same way in every style: unticked is an empty outlined box,
    ticked is filled AND carries a tick (a radio, a dot); a picked day or trip chip carries a tick too. So the state never rests on color

@@ -3223,7 +3223,7 @@ $('#dCont').onclick = e => { const b = e.target.closest('button[data-c]'); if (!
 const setPort = v => {
   const changed = +v !== S.port;
   S.port = +v;
-  if (changed) $('#planPort').value = String(S.port);
+  if (changed) { $('#planPort').value = String(S.port); planPortUI(); }
   if (changed && planRevision) invalidateTripPlan('Harbor changed. Make a new plan to check warnings for this harbor.');
   baitAll = false; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); homeHook('port'); };
 $('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is showing
@@ -3634,6 +3634,11 @@ function wxAt(t) {   // wind map's slider to the frame nearest a time; false whe
 const TRIPS = { half: [.5, 'Half day'], full: [1.5, 'Full day'], long: [3, 'Long day'] };
 const tripNm = k => { const want = TRIPS[k][0] * (S.speed || 20), opts = [...$('#planRange').options].map(o => +o.value); return opts.reduce((a, b) => Math.abs(b - want) < Math.abs(a - want) ? b : a); };
 const runTxt = (nm, speed = S.speed || 20) => { const m = Math.max(1, Math.round(nm / speed * 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
+function planBoatUI() {   // the closed row says its settings
+  const t = $('#backTime').value, [h, m] = t.split(':');
+  $('#planBoatNow').textContent = [`${$('#planSpeed').value || S.speed || 20} kn`, t ? `back by ${+h % 12 || 12}:${m} ${+h < 12 ? 'AM' : 'PM'}` : 'return estimated', $('#planBay').checked ? 'in the bay' : '', `small boat ${$('#planSmall').checked ? 'on' : 'off'}`].filter(Boolean).join(' · ');
+}
+const planPortUI = () => { $('#tripPortNote').hidden = $('#planPort').value === '' || +$('#planPort').value === S.port; };   // said only when it's another harbor
 function planTripUI() {
   const nm = +$('#planRange').value || 15; if (S.planTrip && (!TRIPS[S.planTrip] || tripNm(S.planTrip) !== nm)) S.planTrip = null;   // the distance was changed by hand, or the boat speed changed
   $$('#planTrip button').forEach(b => { const on = b.dataset.trip === S.planTrip; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
@@ -3645,6 +3650,7 @@ function showSpeed(kn) {
   const range = $('#cruiseRange');
   range.value = Math.round(kn);
   range.setAttribute('aria-valuetext', kn+' knots');
+  planBoatUI();
   $('#slower').disabled = kn<=3;
   $('#faster').disabled = kn>=60;
 }
@@ -4523,9 +4529,33 @@ let planStamp = 0, planFix = null;   // planFix: tests pin the water (°F), its 
 let moreDrifts = false;
 let planRevision=0;
 let planStatus = '';
+// The setup form: 'setup' until Make my plan; then 'folded', with the plan's own heading and its Change button in its place; 'change' once Change opens it again.
+// Only Make my plan and Update my plan fold it: a plan made by tapping a day or a trip length leaves the form where the finger is.
+let planForm = 'setup';
+function planFormUI() {
+  const made = !!lastPlan && !planStatus;
+  $('#planForm').hidden = planForm === 'folded' && (made || planStatus === 'Working it out…');
+  $('#planRevise').hidden = !made || planForm !== 'change';
+}
+const planTop = () => $('#planBox').scrollIntoView({ block: 'start' });
+function openPlanForm() {
+  planForm = 'change'; planFormUI();
+  const head = $('#planForm h2'); head.tabIndex = -1; head.focus({ preventScroll: true });
+  planTop();
+}
+async function makeAndShow(note = '') {   // a tap on Make my plan or Update my plan: the plan takes the form's place, at the top of the page
+  await planRun();
+  if (planStatus === 'Working it out…') return false;   // a newer change is being worked out
+  if (!lastPlan || planStatus) { $('#planOut').scrollIntoView({ block: 'nearest' }); return false; }
+  planForm = 'folded'; planFormUI();
+  $('#planNote').textContent = note;
+  if ($('#planOut').checkVisibility()) { $('#planOut').focus({ preventScroll: true }); planTop(); }
+  return true;
+}
 function showPlanStatus(message) {
   planStatus = message;
-  $('#planRevise').hidden = true;
+  $('#planNote').textContent = '';
+  planFormUI();
   const now = Date.now(), zones = portZones(departurePort());
   const warnings = ALERTS.filter(a => showBulletin(a, now) &&
     (!zones.length || !a.zones.length || a.zones.some(z => zones.includes(z))))
@@ -4552,7 +4582,7 @@ function showPlanStatus(message) {
 }
 function invalidateTripPlan(message) {
   ++planRevision; // Ignore any unfinished calculation for the old settings.
-  lastPlan = null;
+  lastPlan = null; planForm = 'setup';
   showPlanStatus(message);
 }
 async function makePlan(id) {
@@ -4977,7 +5007,6 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   P.summary = warningLead || headline+scopeNote;
   P.flagged = style==='rough'||!!uncertain;
   P.cautionFirst = cautionFirst; P.placeNotes = P.spots.map(reserveNote);
-  P.cardLine = cautionFirst && P.spots[0] ? P.summary.replaceAll(P.spots[0].n, 'your first stop') : P.summary;
   P.flagName = priorityAlert ? (priorityAlert.cached?'Last known · ':'')+priorityAlert.event : cautionFirst ? 'Rough conditions flagged' : '';   // for the Home tile
   // The shorter plan (Kyle picked version A, Dec 22, 2026; spec "A shorter Trip Plan"). On screen without a tap: warnings, the season, the conditions, what couldn't
   // be checked, the times, the places with their own notes and forecast, and the rules lines. Everything else is in a row that opens on a tap. Nothing is left out.
@@ -4995,7 +5024,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const wxOn = W && P.from >= Date.now() - 2 * 36e5 && P.from <= W.T[W.T.length - 1] + 3 * 36e5;   // the wind map reaches that morning
   const wxBtn = wxOn ? `<p class="planwx"><button type="button" class="linkbtn" id="planWxBtn">💨 See the wind map for ${P.isToday ? 'right now' : `${WEEKDAY[P.day.getUTCDay()]} morning`} ›</button></p>` : '';
   const seasonBox = P.season ? `<div class="planverdict ${P.season.k === 'closed' ? 'rough' : 'unk'} planseason"><i class="ic ic-stop" aria-hidden="true"></i> ${esc(P.season.txt)} <b>No spots suggested for ${esc(P.pick.toLowerCase())}. ${esc(P.season.short)}.</b></div>` : '';
-  const title = `<div class="plantitle"><span class="planfish">${fishImg(P.pick, 40, 'ptart')}<b>${esc(P.pick)}</b>${P.withFish ? `, with ${fishImg(P.withFish, 40, 'ptart')}${esc(P.withFish.toLowerCase())}` : ''}${P.best && !cautionFirst ? ' <span class="fine">(best bet)</span>' : ''}</span> <span class="planfrom">${WEEKDAY[P.day.getUTCDay()]} ${esc(lab(laDay(P.day)))} from ${esc(P.port.n)}${P.bayOnly ? ', in the bay' : ''}</span></div>`;
+  const title = `<div class="plantitle"><span class="planfish">${fishImg(P.pick, 40, 'ptart')}<b>${esc(P.pick)}</b>${P.withFish ? `, with ${fishImg(P.withFish, 40, 'ptart')}${esc(P.withFish.toLowerCase())}` : ''}${P.best && !cautionFirst ? ' <span class="fine">(best bet)</span>' : ''}</span> <span class="planfrom">${WEEKDAY[P.day.getUTCDay()]} ${esc(lab(laDay(P.day)))} from ${esc(P.port.n)}${P.bayOnly ? ', in the bay' : ''}</span> <span class="planset">up to ${P.ctx.range} nm · ${P.speed} kn</span> <button type="button" class="btn ghost" id="planChange" aria-controls="planForm">Change</button></div>`;
   let hoursSaid = false;   // the forecast line gives the same hours the warnings were checked for
   if (priorityAlert) {   // the warning leads: its name and waters, then when, how strong and when it was last checked
     const a = priorityAlert, at = P.summary.indexOf(a.event), end = at + a.event.length;
@@ -5145,7 +5174,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   if (priorityAlert) h.push('</details>');
   h.push(`<div class="row planshare"><button type="button" class="btn ghost" id="planShare" aria-describedby="planShareHint"><i class="ic ic-share" aria-hidden="true"></i> Share this plan</button></div><p id="planShareHint" role="status" class="fine"></p>`);
   // The same plan drawn again (a warning came in): the rows someone opened stay open, and the keyboard stays where it was.
-  const openRows = sameplan ? $$('#planOut details[data-row][open]').map(d => d.dataset.row) : [], on = sameplan && $('#planOut').contains(document.activeElement) ? document.activeElement : null;
+  const openRows = sameplan ? $$('#planOut details[data-row][open]').map(d => d.dataset.row) : [], on = sameplan && $('#planOut').contains(document.activeElement) && document.activeElement !== $('#planOut') ? document.activeElement : null;
   const held = on && (on.id ? '#' + on.id : on.matches('summary') ? `details[data-row="${on.parentElement.dataset.row}"] > summary` : ['spot', 'bk', 'skip'].filter(k => on.hasAttribute('data-plan-' + k)).map(k => `[data-plan-${k}="${on.getAttribute('data-plan-' + k)}"]`)[0] || (on.matches('a[href]') ? `a[href="${on.getAttribute('href')}"]` : 'summary'));
   $('#planOut').innerHTML = emo(h.filter(Boolean).join(''));
   for (const d of $$('#planOut details[data-row]')) if (openRows.includes(d.dataset.row)) d.open = true;
@@ -5153,6 +5182,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   $$('[data-plan-bk]').forEach(b => b.onclick = () => { const x = ((P.backups || []).find(q => q.k === b.dataset.planBk) || {}).s; if (!x) return; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
   $$('[data-plan-spot]').forEach(b => b.onclick = () => { const x = P.spots[+b.dataset.planSpot]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
   $$('[data-plan-skip]').forEach(b => b.onclick = () => { const x = P.skipped[+b.dataset.planSkip]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
+  $('#planChange').onclick = openPlanForm;
   if (wxOn) $('#planWxBtn').onclick = () => { planWx = P.from; setSheet('closed'); $('#modes [data-mode=wind]').click(); };
   $('#planShare').onclick = () => {
     refreshPlanWarnings();
@@ -5187,7 +5217,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   planStatus = '';
   lastPlan = P;
   pinsForFish();
-  $('#planRevise').hidden = false; requestPreview();
+  planFormUI(); requestPreview();
   updatePlanShare();
 }
 // Preferences are explicit and local. Unknown requests never change any settings.
@@ -5244,11 +5274,7 @@ $('#applyRequest').onclick = async () => {
   if (change.back) $('#backTime').value = change.back;
   if (change.more) moreDrifts = true;
   $('#planRequest').value = '';
-  await planRun();
-  if (lastPlan && !planStatus) {
-    $('#requestNote').textContent = 'Plan updated. ' + change.label;
-    $('#planOut').scrollIntoView({ block: 'start' });
-  }
+  if (await makeAndShow('Plan updated. ' + change.label)) $('#requestNote').textContent = 'Plan updated. ' + change.label;
 };
 
 function tripConflict() {
@@ -5260,6 +5286,7 @@ function tripConflict() {
   $('#waterNote').textContent = bay ? 'Bay only. Clear Stay in the bay to search offshore.' :
     off ? 'Look for temperature breaks, blue water and floating kelp near banks or high spots.' :
       'Fish the coast and islands. Check Offshore to search open water.';
+  $('#waterNote').hidden = !bay && !off;   // the usual case needs no words
   $('#bayHint').textContent = off ? 'turn off Offshore first' : 'spots inside your harbor’s bay only';
   box.hidden = !mismatch;
   if (!mismatch) $('#offPicker').hidden = true;
@@ -5267,6 +5294,7 @@ function tripConflict() {
     $('#fishLine').textContent = name === 'Halibut' ? 'I’m a flatfish. I like my sand with a side of shoreline!' : `Looking for ${name.toLowerCase()}? Try the coast or islands.`;
     $('#bubbleArt').hidden = name !== 'Halibut';
   }
+  planBoatUI();
   $('#planGo').disabled = mismatch || (off && bay);
   return $('#planGo').disabled;
 }
@@ -5296,6 +5324,7 @@ $('#offFish').onchange = e => {
 };
 
 $('#planPort').onchange = () => {
+  planPortUI();
   moreDrifts = false;
   const rerun = !!lastPlan || planStatus === 'Working it out…';
   invalidateTripPlan('Select Make my plan to check this departure.');
@@ -5307,13 +5336,14 @@ $('#planRange').addEventListener('change', () => { S.planTrip = null; S.planRang
 $('#planFish').addEventListener('change', () => { moreDrifts = false; planFishArt(); changeWater(); pinsForFish(); });
 function planFishArt() { const el = $('#planFishArt'), v = $('#planFish').value; if (el) el.innerHTML = v && v !== 'best' ? fishImg(v, 34, 'pfart') : ''; }   // v0.35.0: the chosen fish's drawing by the picker
 if ($('#planBay')) $('#planBay').addEventListener('change', e => { S.planBay = e.target.checked; save(); changeWater(); });   // v0.21.0: keep the plan inside this harbor's bay
-if ($('#planSmall')) $('#planSmall').addEventListener('change', e => { S.planSmall = e.target.checked; save(); if (lastPlan || planStatus === 'Working it out…') planRun(); });   // v0.20.0: the small-boat limit, remembered
+if ($('#planSmall')) $('#planSmall').addEventListener('change', e => { S.planSmall = e.target.checked; save(); planBoatUI(); if (lastPlan || planStatus === 'Working it out…') planRun(); });   // v0.20.0: the small-boat limit, remembered
 $('#planSpeed').addEventListener('change', e => { if (!setSpeed(parseFloat(e.target.value))) { showSpeed(S.speed || 20); updatePlanShare(); } else if (lastPlan || planStatus === 'Working it out…') planRun(); });   // once there's a plan, changing the fish or the distance redoes it
 const planRun = () => {
+  planBoatUI();
   if (tripConflict()) { invalidateTripPlan('Choose a fishing style and target that go together.'); return; }
   const id=++planRevision;
   return makePlan(id).catch(e => { if(id!==planRevision)return; console.error(e); invalidateTripPlan('Couldn’t make the plan just now. Try again in a minute.'); }); };
-$('#planGo').onclick = planRun;
+$('#planGo').onclick = () => makeAndShow();
 $('#cruiseRange').oninput = e => { showSpeed(e.target.valueAsNumber); updatePlanShare(); };
 $('#planSpeed').addEventListener('input', updatePlanShare);
 $('#backTime').addEventListener('input', updatePlanShare);
@@ -5323,8 +5353,8 @@ function changeCruise(kn) {
 $('#cruiseRange').onchange = e => changeCruise(e.target.valueAsNumber);
 $('#slower').onclick = () => changeCruise((S.speed||20)-1);
 $('#faster').onclick = () => changeCruise((S.speed||20)+1);
-$('#backTime').onchange = () => { if (lastPlan || planStatus === 'Working it out…') planRun(); };
-$('#autoBack').onclick = () => { $('#backTime').value=''; if (lastPlan || planStatus === 'Working it out…') planRun(); };
+$('#backTime').onchange = () => { planBoatUI(); if (lastPlan || planStatus === 'Working it out…') planRun(); };
+$('#autoBack').onclick = () => { $('#backTime').value=''; planBoatUI(); if (lastPlan || planStatus === 'Working it out…') planRun(); };
 $('#planCurrents').onclick = () => {
   sheet(false);
   homeHook('show','map');
@@ -9171,7 +9201,7 @@ async function load() {
     // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
     const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts;
-    $('#planPort').innerHTML = opts; $('#planPort').value = S.port;
+    $('#planPort').innerHTML = opts; $('#planPort').value = S.port; planPortUI();
     $('#port').value = $('#port2').value = S.port;
     buildLines(); buildMarkers(); buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); water.redraw(); drawBorder();
     loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();

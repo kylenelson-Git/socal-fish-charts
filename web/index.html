@@ -381,17 +381,20 @@
       <p class="fine">Tap when the anchor hits the bottom (drag the <i class="ic ic-spot" aria-hidden="true"></i> on the map to fix it). Pick a circle a bit bigger than your rode lets the boat swing. Keep the app open with the screen on and the phone plugged in, ringer on and volume up: a locked phone can’t sound the alarm.</p>
     </section>
     <section class="curbox planbox" id="planBox">
+      <div id="planForm">
       <div class="planhead"><h2><i class="ic ic-calendar" aria-hidden="true"></i> Plan for</h2><button id="planCurrents" class="linkbtn" type="button">Currents ›</button></div>
       <div class="plandays" id="planDays" role="group" aria-label="Day to plan for"></div>
       <label class="trip-port" for="planPort">Leave from
         <select id="planPort" aria-describedby="tripPortNote"></select>
       </label>
-      <p class="fine" id="tripPortNote">For this trip only. Your home port stays the same.</p>
+      <p class="fine" id="tripPortNote" hidden>For this trip only. Your home port stays the same.</p>
       <div class="plantrip" id="planTrip" role="group" aria-label="Trip length">
         <button type="button" data-trip="half"><b>Half day</b><small>30 min out</small></button><button type="button" data-trip="full"><b>Full day</b><small>1½ h out</small></button><button type="button" data-trip="long"><b>Long day</b><small>3 h out</small></button>
       </div>
+      <div class="planpick"><label><span class="planfishcap">Fish <span id="planFishArt"></span></span><select id="planFish" aria-label="Fish to target"></select></label><label>Run up to <select id="planRange" aria-label="How far you’ll run">
+        <option value="5">5 nm</option><option value="10">10 nm</option><option value="15">15 nm</option><option value="20">20 nm</option><option value="25">25 nm</option><option value="30">30 nm</option><option value="40">40 nm</option><option value="50">50 nm</option><option value="60">60 nm</option><option value="70">70 nm</option><option value="80">80 nm</option></select></label></div>
       <label class="trip-water" for="planOffshore"><input id="planOffshore" type="checkbox" aria-describedby="waterNote"> Offshore</label>
-      <p class="fine" id="waterNote">Fish the coast and islands. Check Offshore to search open water.</p>
+      <p class="fine" id="waterNote" hidden>Fish the coast and islands. Check Offshore to search open water.</p>
       <p class="fine" id="planTripNote"></p>
       <aside id="fishBubble" hidden aria-label="Change fishing style or target">
         <b id="bubbleCaution" role="status" hidden></b>
@@ -400,8 +403,7 @@
         <div class="fish-choices"><button type="button" id="fishInshore" class="btn">Fish inshore</button><button type="button" id="pickOffshore" class="btn">Pick an offshore fish</button></div>
         <label id="offPicker" hidden>Offshore target <select id="offFish"></select></label>
       </aside>
-      <div class="planpick"><label><span class="planfishcap">Fish <span id="planFishArt"></span></span><select id="planFish" aria-label="Fish to target"></select></label><label>Run up to <select id="planRange" aria-label="How far you’ll run">
-        <option value="5">5 nm</option><option value="10">10 nm</option><option value="15">15 nm</option><option value="20">20 nm</option><option value="25">25 nm</option><option value="30">30 nm</option><option value="40">40 nm</option><option value="50">50 nm</option><option value="60">60 nm</option><option value="70">70 nm</option><option value="80">80 nm</option></select></label>
+      <details class="planrow planpick" id="planBoat"><summary><b>Boat and return</b> <span id="planBoatNow"></span></summary>
         <div class="cruise">
           <div class="cruiseHead"><label for="cruiseRange">Your boat’s cruising speed</label>
             <span class="spd"><input type="number" id="planSpeed" inputmode="decimal" min="3" max="60" step="0.1" value="20" aria-label="Boat cruising speed in knots"> kn</span>
@@ -419,8 +421,9 @@
         </div>
         <label class="plansmall"><input type="checkbox" id="planBay" aria-label="Stay in the bay: spots inside your harbor's own bay only"> <span>Stay in the bay <span class="fine" id="bayHint">spots inside your harbor’s bay only</span></span></label>
         <label class="plansmall"><input type="checkbox" id="planSmall" aria-label="Small boat: flag wind of 15 knots or seas of 3 feet"> <span>Small boat <span class="fine">flag wind of 15 kn or seas of 3 ft</span></span></label>
-        <button type="button" class="btn" id="planGo">Make my plan</button></div>
-      <div id="planOut" aria-live="polite"></div>
+      </details>
+      <button type="button" class="btn" id="planGo">Make my plan</button>
+      </div>
       <section id="planRevise" hidden>
         <label for="planRequest">What would you change?</label>
         <p class="fine" id="planExamples">Try “closer to port”, “within 10 nm”, “back by 2 pm” or “more drifts”. One change at a time. Text stays on this device.</p>
@@ -428,6 +431,8 @@
         <p class="fine" id="requestNote" role="status"></p>
         <button type="button" id="applyRequest" class="btn">Update my plan</button>
       </section>
+      <p class="fine" id="planNote" role="status"></p>
+      <div id="planOut" aria-live="polite" role="region" aria-label="Your plan" tabindex="-1"></div>
     </section>
     <section id="headsBox" class="alertbox" hidden aria-live="polite"></section>
     <section id="alertBox" class="alertbox" hidden></section>

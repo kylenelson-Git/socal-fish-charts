@@ -557,6 +557,13 @@ body.navigating #tools { top: calc(196px + var(--safe-t)); }
 #requestNote:empty { display: none; }
 #applyRequest { margin-top: 10px; }
 #planOut { scroll-margin-top: 12px; }
+#planOut:focus { outline: none; }   /* focus lands here only so a screen reader starts at the plan */
+#planBox { scroll-margin-top: 260px; }   /* the page's own title and tabs stay above it */
+#planForm[hidden], #planNote:empty { display: none; }
+#planForm h2:focus { outline: none; }
+#planForm #planGo { width: 100%; margin: 14px 0 4px; }
+#planBoat { display: block; margin: 8px 0 0; border-top: 1px solid var(--line); }
+#planBoat > summary { font-size: 16px; }
 .planskip li { margin: 8px 0; } .planskip b { font-weight: 700; }
 #spotList .spot-off .t { opacity: .75; } #spotList .spot-off small b { font-weight: 700; }
 .area-off { font-size: 16px; }
@@ -1026,7 +1033,9 @@ button.beta::after { inset: -13px -8px; }
 .tripTimes b { font-size:20px; line-height:1.25; font-weight:650; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .tripTimes small { font-size:12px; font-weight:600; }
 #planOut .plantide { margin:4px 0 0; font-size:15px; line-height:1.4; }
-#planOut .plantitle { margin:10px 0 8px; display:grid; gap:2px; }
+#planOut .plantitle { margin:10px 0 8px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 10px; }
+.plantitle > span { grid-column:1; } .plantitle .planset { color:var(--sub); font-size:15px; }
+#planOut #planChange { grid-area:1 / 2 / span 3; align-self:start; min-height:44px; min-width:44px; margin:0; }
 .planfish b { font-size:22px; line-height:1.2; }
 .planfrom { font-size:15px; color:var(--sub); }
 #planOut .plancond b { font-size:16.5px; }
