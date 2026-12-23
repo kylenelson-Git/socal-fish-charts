@@ -895,8 +895,8 @@ html[data-sd="nv"] #hpgTitle .planIcon { filter: url(#sdnv); }
 #hpage #planBox .planhead h2 { font-size:18px; }
 #hpage #planBox .plandays { margin-inline:0; }
 
-html[data-sd="sun"] #warnChip { --hwarning-bg:#B3121F; --hwarning-edge:#0A0F12; }
-html[data-sd="nv"] #warnChip { --hadvisory-bg:#120400; --hadvisory-ink:#E05A00; --hadvisory-edge:#E05A00; --hwarning-bg:#120400; --hwarning-ink:#FF2A00; --hwarning-edge:#FF2A00; }   /* Night vision: red on black, never a bright block */
+html[data-sd="sun"] #warnChip { --hwarning-bg:var(--sd-danger); --hwarning-edge:var(--sd-ink); }
+html[data-sd="nv"] #warnChip { --hadvisory-bg:var(--sd-raised); --hadvisory-ink:var(--sd-warn); --hadvisory-edge:var(--sd-warn); --hwarning-bg:var(--sd-raised); --hwarning-ink:var(--sd-danger); --hwarning-edge:var(--sd-danger); }   /* Night vision: red on black, never a bright block */
 #home .homeChart { display:flex; flex-direction:column; }
 #home #warnChip.multiple { position:static; display:block; background:none; color:var(--hink); text-transform:none; letter-spacing:0; padding:0; order:-1; width:100%; max-width:none; align-self:stretch; margin-bottom:8px; }
 #home #warnChip.multiple .ht { white-space:pre-line; }

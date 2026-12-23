@@ -3098,9 +3098,11 @@ function curPickUI() {
   const d = curDepthOn(), sum = `${fcAhead() ? `+${fcAhead()} h` : deep && !ahead ? 'Surface' : 'Now'}${d ? ` · ${d} ft` : ''}`, mini = $('#cpMini');
   el.classList.toggle('open', cpOpen); mini.textContent = `${sum} ▾`; mini.setAttribute('aria-expanded', String(cpOpen));
   mini.setAttribute('aria-label', `Current arrows: ${sum}. Tap to change the time or depth.`);
-  const r = btn.getBoundingClientRect();
-  el.style.top = `${Math.round(r.top + r.height / 2 - el.offsetHeight / 2)}px`; el.style.right = `${Math.round(innerWidth - r.left + 8)}px`;
+  const r = btn.getBoundingClientRect(), h = el.offsetHeight, box = $('#hud').getBoundingClientRect(); let top = r.top + r.height / 2 - h / 2;
+  if (!cpOpen && box.height && top < box.bottom + 4 && top + h > box.top - 4) top = box.top - h - 6;   // folded, it never covers the crosshair's numbers (Dec 22: it did on an iPhone): just above them instead
+  el.style.top = `${Math.round(top)}px`; el.style.right = `${Math.round(innerWidth - r.left + 8)}px`;
 }
+if (window.ResizeObserver) new ResizeObserver(() => curPickUI()).observe($('#hud'));   // the box comes, goes and grows with what it has to say
 addEventListener('resize', () => curPickUI());
 // ---------- the view bars fold away ----------
 // Each view's bar (Bottom, Temps, Wind) folds down to one line with its ▾ and opens again with a tap on that line. Remembered
@@ -5414,7 +5416,7 @@ function paintStamp() {
   if (hit) { setIc(el, `⚠️ ${hit.label}`); el.setAttribute('aria-label', `${hit.label}. Open today’s conditions.`); }
   else if (hs) { setIc(el, `🌀 ${stormTitle(hs)}${hs.kt != null ? ` · ${hs.kt} kt` : ''}`); el.setAttribute('aria-label', `${stormLine(hs)}. Open today’s conditions.`); }
   else if (old) { setIc(el, `⚠️ ${tempsLabel()}`); el.setAttribute('aria-label', `Water temperatures are from ${t.words}. Open today’s conditions for why.`); }
-  else { if (stampTxt) el.textContent = `${tempsLabel()} · ${stampTxt}`; el.setAttribute('aria-label', 'Today’s conditions'); }
+  else { if (stampTxt) el.textContent = `${tempsLabel()}${t && t.aged ? '' : ` · ${stampTxt}`}`; el.setAttribute('aria-label', 'Today’s conditions'); }
   renderHeads(); homeHook('draw');
 }
 function renderAlerts() {

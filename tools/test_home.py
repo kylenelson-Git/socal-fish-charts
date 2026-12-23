@@ -611,7 +611,7 @@ async def main():
             lo: sc.querySelector('.hslo').textContent, hi: sc.querySelector('.hshi').textContent, label: c.getAttribute('aria-label'), ink: getComputedStyle(sc.querySelector('.hslo')).color, bg: cs.backgroundColor }; })()""")
         lo, hi = pic["range"] or [0, 0]; pic["tok"] = await pg.evaluate(TOKC, "--hpill-ink")
         stamp = await pg.evaluate("[document.querySelector('#stamp').textContent, document.querySelector('#ageChip').innerText.trim()]")   # (no warning here, so the stamp shows its temps part)
-        check("the_chip_says_what_the_stamp_says_of_the_temps", stamp[0].startswith("Temps Dec 9 ·") and stamp[0].lower().startswith(stamp[1].lower() + " ·") and stamp[1] == "TEMPS DEC 9 · 2 DAYS OLD", stamp)
+        check("the_chip_says_what_the_stamp_says_of_the_temps", stamp[0].lower() == stamp[1].lower() and stamp[1] == "TEMPS DEC 9 · 2 DAYS OLD", stamp)
         check("the_picture_is_drawn_at_the_phones_pixels_with_few_temperature_reads", pic["w"] == pic["cw"] * 2 and pic["h"] == pic["ch"] * 2 and 0 < pic["calls"] < 12000, pic)
         check("its_colors_are_fit_like_the_temps_maps_and_a_scale_says_the_ends", pic["scale"] and hi - lo >= 2
               and pic["lo"] == f"{lo:.1f}°F" and pic["hi"] == f"{hi:.1f}°F" and pic["label"] == f"Water temperatures around Mission Bay, {lo:.1f} to {hi:.1f}°F" and pic["ink"] == pic["tok"] == DAY["--hpill-ink"], pic)

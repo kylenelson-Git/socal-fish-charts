@@ -215,6 +215,17 @@ async def main():
                 check(f"{look}_{w}: a_single_warning_has_the_same_look", len(one) == 2 and one[0]["bg"] == c[0]["bg"] and one[0]["ink"] == c[0]["ink"], [c[0], one])
                 check(f"{look}_{w}: no_page_errors", not errs, errs); await ctx.close()
 
+        # ---- the map's top corner on a phone with the crosshair and the currents on (an iPhone screenshot, Dec 22): the folded "Now" button
+        # covered the crosshair's numbers; and an old look's words fit the header
+        for vp in ((320, 640), (390, 720), (390, 844)):
+            ctx, pg, errs, _ = await page(chart("2026-12-08"), vp=vp, path="index.html#map", state={"mode": "temps", "ov": "temp", "cross": True, "cur": "now", "toolsOpen": True})
+            await pg.wait_for_timeout(600)
+            o = await pg.evaluate("""(() => { const r = s => document.querySelector(s).getBoundingClientRect(), a = r('#curPick'), b = r('#hud'), t = document.querySelector('#stamp');
+              return { shown: a.width > 0 && b.width > 0, over: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom, pick: [a.left, a.top, a.right, a.bottom], hud: [b.left, b.top, b.right, b.bottom], stamp: t.textContent, cut: t.scrollHeight > t.clientHeight + 1 }; })()""")
+            check(f"map_{vp[0]}x{vp[1]}: the_now_button_never_covers_the_crosshairs_numbers", o["shown"] and not o["over"], o)
+            check(f"map_{vp[0]}x{vp[1]}: the_headers_words_arent_cut", not o["cut"], o)
+            await pg.screenshot(path=f"{OUT}/map-{vp[0]}x{vp[1]}.png"); await ctx.close()
+
         # ---- Settings and the map key
         ctx, pg, errs, _ = await page(chart("2026-12-10"), path="index.html#map")
         html = await pg.evaluate("document.body.textContent")
