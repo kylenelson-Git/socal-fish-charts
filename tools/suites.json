@@ -80,7 +80,8 @@
     "test_plan_properties.py",
     "test_home_aging.py",
     "test_live_review.py",
-    "test_catch_place.py"
+    "test_catch_place.py",
+   "test_v088.py"
   ],
   "server": [
    "test_crew_server.mjs"
@@ -108,7 +109,6 @@
    "test_v085.py",
    "test_v086.py",
    "test_v087.py",
-   "test_v088.py",
    "test_v089.py",
    "test_v090.py",
    "test_v091.py",
