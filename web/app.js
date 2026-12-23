@@ -5823,7 +5823,8 @@ function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only fro
 // ---------- honest freshness: how old the temperatures are, and the data build's "Heads up" lines (pipeline/heads.py) ----------
 // Every screen takes the temperatures' day and age from here (spec: Tester fixes 1). The age is in calendar days in San Diego from the
 // newest satellite look (tempsDay), never from the build or the download: a chart built an hour ago on a three-day-old look is 3 days old.
-//   old   from before yesterday, the blend alone, or a copy the phone hasn't been able to compare with the published one for a day: marked
+//   stale from before yesterday, or a copy the phone hasn't been able to compare with the published one for a day: marked (Kyle, Dec 23)
+//   old   the same, or the blend alone: never called today's
 //   late  3 days old or more, or that same unchecked copy: said first, with why. (2 days is an ordinary wait for NOAA's sharp map.)
 // chartOkAt: when the site itself last answered with its newest chart. A copy kept on the phone (sw.js marks it) doesn't count, so the phone
 // can't tell whether a newer one is out: only then is "Update with a signal" any help.
@@ -5832,7 +5833,7 @@ const chartFrom = r => r.json().then(j => { if (r.ok && r.headers.get('X-SFC-Sav
 const chartNewest = () => chartOkAt > 0 && Date.now() - chartOkAt < 3 * 36e5 && navigator.onLine !== false;
 const daysSince = day => Math.round((Date.parse(`${laDay(new Date())}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 864e5);   // day: "2026-12-19"
 const daysOld = n => (n < 1 ? 'today' : `${nOf(n, 'day')} old`);
-function tempsLook() {   // { day: "2026-12-19", days: 3, aged (its label says the age), old (never called today's), stale (marked old: by age only, Dec 23), late, words: "Dec 19, 3 days old", why } or null with no chart
+function tempsLook() {   // { day: "2026-12-19", days: 3, aged (its label says the age), old (never called today's), stale (marked old: by age only, Dec 23), unchecked (the phone can't tell if there's a newer one), late, words: "Dec 19, 3 days old", why } or null with no chart
   if (!D) return null;
   const built = Date.parse(D.built), day = tempsDay() || (Number.isFinite(built) ? laDay(new Date(built)) : null); if (!day) return null;
   const days = Math.max(0, daysSince(day)), newest = chartNewest(), unchecked = !newest && Number.isFinite(built) && Date.now() - built > 864e5;
@@ -5841,7 +5842,7 @@ function tempsLook() {   // { day: "2026-12-19", days: 3, aged (its label says t
   const why = !late ? '' : !newest ? `${navigator.onLine === false ? 'Your phone is offline, so it can’t check for a newer chart.' : 'This phone couldn’t check for a newer chart.'} Update with a signal.`
     : failed ? '' : Number.isFinite(built) && Date.now() - built > 12 * 36e5 ? `A newer chart hasn’t been made since ${fmtStamp.format(built)}.` : tempsBlend() ? 'This is the newest chart there is.'
     : missed ? 'The last satellite download from NOAA failed, so the app can’t tell if there’s a newer look.' : 'NOAA’s satellite feed is behind, and this is the newest look the app has from it.';
-  return { day, days, late, aged: days >= 2 || (unchecked && days > 0), old: days >= 2 || unchecked || tempsBlend(), stale: days >= 2 || unchecked, words: `${lab(day)}, ${daysOld(days)}`, why };
+  return { day, days, late, aged: days >= 2 || (unchecked && days > 0), old: days >= 2 || unchecked || tempsBlend(), stale: days >= 2 || unchecked, unchecked, words: `${lab(day)}, ${daysOld(days)}`, why };
 }
 function headsList() {
   const out = [], t = tempsLook();
@@ -8425,18 +8426,21 @@ function dayUI() {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
     setIc($('#dayPlay'), playT ? '⏸' : '▶'); $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
-    $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ' (newest)' : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
+    $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ((tempsLook() || {}).unchecked ? ' (newest on this phone)' : ' (newest)') : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
   } else {
     // The day first when the temperatures are old, then why if we know (Kyle, Dec 23: by age only; another feed's trouble stays in Plan)
     const u = upNow(), look = tempsLook() || { words: 'an unknown day' }, old = !!look.stale, upS = !old && !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
     const from = old ? `Temps ${look.words}${tempsBlend() ? ', NASA’s gap-free blend' : D.sharpVia ? ', from NASA’s copy' : ''}` : tempsBlend() ? `NASA’s gap-free blend${st.blendDay ? ` (${look.words})` : ''}` : `${D.sharpVia ? 'Temps from NASA’s copy,' : 'Temperatures from'} ${look.words}`;
     const hd = headsList(), at = look.late && look.why ? 0 : hd.findIndex(x => /sharp (satellite|temperature)|chart couldn’t be built/i.test(x)), why = !old ? '' : look.late && look.why ? look.why : hd[at] || '';
-    const more = hd.length - (why ? 1 : 0);
+    const more = hd.length - (look.late ? 1 : 0) - (why && !(look.late && look.why) ? 1 : 0);   // (the age is always said here, and so is why)
     setIc($('#tbNote'), why ? `⚠️ ${from}. ${why}${more ? ` (${more} more in Plan)` : ''}`
       : `${old ? '⚠️ ' : ''}${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}${from}${tempsBlend() ? ', no sharp map or breaks this build,' : ': satellites'} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; near shore, at the buoys, it’s usually within ${(+st.loo).toFixed(1)}°F, less sure offshore` : ''}.`);
     tbBaja = bajaView();   // (the map's moveend asks again, so the line follows the map across the border)
-    if (tbBaja) $('#tbNote').textContent = `Baja: ${bajaSrc()} for ${lab(BT.day)}, a day behind, with no buoys down here to check it${BT.tie ? '; near the border it’s eased to meet the chart' : ''}.`;
-    warn = old && !tbBaja;   // (Baja's map and a picked satellite day name their own day)
+    warn = old && !tbBaja;
+    if (tbBaja) {   // its own day and age, by the same rule: usually a day behind, but a build keeps one up to 3 days and a phone longer
+      const age = daysSince(BT.day); warn = age >= 2 || !!look.unchecked;
+      setIc($('#tbNote'), `${warn ? '⚠️ ' : ''}Baja: ${bajaSrc()} for ${lab(BT.day)}, ${age === 1 ? 'a day behind' : daysOld(age)}, with no buoys down here to check it${BT.tie ? '; near the border it’s eased to meet the chart' : ''}.${look.unchecked ? ` ${look.why}` : ''}`);
+    }
     $('#tbNote').classList.toggle('upw', upS && !tbBaja);
   }
   if (chl) { warn = !!(colorLook() && colorLook().late); if (warn) setIc($('#tbNote'), `⚠️ ${$('#tbNote').textContent}`); }
