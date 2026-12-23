@@ -221,6 +221,9 @@ async def refresh_rows(b):
     check("SHORT an open row stays open when a new warning arrives", open_ is True, open_)
     seen = await pg.evaluate(SEEN)
     check("KEEP the new warning shows without a tap", "Small Craft Advisory" in seen, seen[:700])
+    for what, rx in {"its times": r"\d:\d\d [AP]M PT", "its wind": r"25 to 35 kt", "its waters": r"San Mateo Point", "the last check": r"last complete check", "that the route isn't checked": r"exact route not checked"}.items():
+        check(f"KEEP an advisory: {what} shows without a tap", re.search(rx, seen, re.I), seen[:900])
+    check("SHORT an advisory: its times are said once", len(re.findall(r"Scheduled to end", seen)) == 1, seen[:900])
     await pg.context.close()
 
 
@@ -232,6 +235,15 @@ async def seasons(b):
                                  "no forecast for wind": r"wind.*(missing|no forecast|aren.t forecast)|(missing|no forecast).*wind", "when warnings were checked": r"marine warnings checked"})
     calm = await pg.evaluate("[...document.querySelectorAll('#planOut .good, #planOut .breezy, #planOut .early')].filter(e => e.checkVisibility()).map(e => e.textContent.slice(0, 80))")
     check("KEEP a closed season with no forecast: no box is the color of a finished check", not calm, calm)
+    await pg.context.close()
+    sca = gale(JAN, ["PZZ655", "PZZ676"], 2, 40)   # Dana Point’s own zones
+    sca["features"][0]["properties"]["event"] = "Small Craft Advisory"
+    pg = await open_plan(b, JAN, alerts=sca)
+    r = await plan(pg, "advisory, closed season", choose("Rockfish", "25"))
+    at = [r["seen"].find(x) for x in ("Small Craft Advisory", "closed Jan 1 through Mar 31")]
+    check("KEEP a closed season with an advisory: both show, the warning first", 0 <= at[0] < at[1], r["seen"][:900])
+    await pg.context.close()
+    pg = await open_plan(b, JAN)
     r = await plan(pg, "January halibut", choose("Halibut", "25"))
     calm = await pg.evaluate("[...document.querySelectorAll('#planOut .good, #planOut .breezy, #planOut .early')].filter(e => e.checkVisibility()).map(e => e.textContent.slice(0, 80))")
     shows("missing forecast", r, {"weather check incomplete": r"weather check incomplete"})

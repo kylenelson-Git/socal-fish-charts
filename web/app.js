@@ -4481,7 +4481,7 @@ const advTxt=(a, port)=>[
 ].filter(Boolean).join(' ');
 // The leading warning's own box, under its name and waters: the same facts as advTxt, each said once.
 const warningBody = (a, said) => [
-  `<p><b>${esc([a.timing, a.when].filter(Boolean).join('. '))}.</b> ${esc(a.what || '')}</p>`,
+  (t => t || a.what ? `<p>${t ? `<b>${esc(t)}.</b> ` : ''}${esc(a.what || '')}</p>` : '')([a.timing, a.when].filter(t => t && !said.includes(t)).join('. ')),
   (t => t && `<p>${esc(t)}</p>`)([said.includes(a.where) ? '' : a.where + '.', a.possible && a.reason && a.reason !== 'time uncertain' ? a.reason[0].toUpperCase() + a.reason.slice(1) + '.' : ''].filter(Boolean).join(' ')),
   `<p class="plansmallprint">${esc([alertsAt > 0 && alertsAt <= Date.now() ? 'Last complete check ' + fmtStamp.format(alertsAt) + ' PT.' : 'Last complete check unknown.', severityText(a) + '.',
     Number.isFinite(a.issued) ? 'Issued ' + fmtStamp.format(a.issued) + ' PT.' : '', a.cached ? 'Not rechecked. Check for updates.' : a.possible ? 'Check before leaving.' : ''].filter(Boolean).join(' '))}</p>`].join('');
@@ -5010,7 +5010,10 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     if (cautionFirst) h.push(`<p class="planbite plannodep">${esc(timedNote)}</p>`);
     if (!inside && gapList) h.push(`<div class="planverdict unk">${gapList}</div>`);
   }
-  for (const [group, rows] of warningGroups(P.advs.filter(a => a !== priorityAlert))) {
+  // An advisory the box above already names, with its times: only what's left to say about it.
+  const named = P.advs.filter(a => a !== priorityAlert && a.covers && !a.cached && !priorityAlert && P.summary.includes(`${a.event} · ${a.when}`));
+  for (const a of named) h.push(`<div class="planverdict unk plannamed"><b>${esc(a.event)}</b>${warningBody(a, P.summary)}</div>`);
+  for (const [group, rows] of warningGroups(P.advs.filter(a => a !== priorityAlert && !named.includes(a)))) {
     h.push('<h4 class="warning-group">' + esc(group) + '</h4>');
     for (const item of rows) h.push('<div class="planverdict ' + (item.covers && item.rank >= 3 ? 'rough' : 'unk') + '">' + esc(advTxt(item, P.port)) + '</div>');
   }
@@ -5048,7 +5051,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     return `<li><div class="planplace"><button type="button" class="planspot" data-plan-spot="${i}">${esc(x.n)}</button> <span class="fine">${x.overLand ? `${x.nm.toFixed(1)} nm straight line · inside the bay, by water it’s farther` : `${x.nm.toFixed(1)} nm · ${runTxt(x.nm)} run`}${x.mine ? ' · your spot' : x.kg ? ' · general area' : x.chart ? ' · charted' : ''}</span></div>` +
       `<div class="fine">${esc(x.why.filter(s => !/Mexican waters|^inside /.test(s)).slice(0, 2).join(' · ') || 'within range')}</div>` +
       (w ? `<div class="fine planthere${worse ? ' worse' : ''}">${w.rough ? alertIc + ' ' : ''}Forecast there: ${span(Math.round(w.lo), Math.round(w.hi))} kn${w.seas != null ? `, seas to ${Math.round(w.seas)} ft${w.per != null ? ` at ${Math.round(w.per)} s` : ''}` : w.bay ? ', inside the bay, out of the swell' : ''}${w.old ? ` (the wind map’s, ${hrsOld(w.ageH)})` : ''}</div>` : '') +
-      notesAt.map(n => `<div class="plannote">${alertIc} ${esc(n)}</div>`).join('') + '</li>';
+      notesAt.map(n => `<div class="plannote">${alertIc} ${esc(n[0].toUpperCase() + n.slice(1))}</div>`).join('') + '</li>';
   };
   if (P.spots.length) h.push(`<ol class="planspots">${P.spots.map(placeHtml).join('')}</ol>`);
   else if (!P.season) { const bk = (P.all || []).filter(q => q.bk); h.push(`<p class="fine">No ${esc(P.pick.toLowerCase())} spots within ${P.ctx.range} nm. ${bk.length ? `In range there are only backups for ${esc(P.pick.toLowerCase())} (${bk.slice(0, 3).map(q => esc(q.n)).join(', ')}): an artificial reef or open water with no structure never comes first. ` : ''}Try a longer run or another fish.</p>`); }

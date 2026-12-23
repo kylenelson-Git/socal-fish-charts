@@ -1041,7 +1041,8 @@ button.beta::after { inset: -13px -8px; }
 #planOut .planlead { margin-bottom:0; border-bottom:0; border-radius:10px 10px 0 0; padding-bottom:0; font-weight:600; }
 .planlead > b { display:block; font-size:22px; line-height:1.2; margin-bottom:2px; } .planlead > .dot { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 #planOut .planmore { margin-top:0; border-top:0; border-radius:0 0 10px 10px; padding-top:4px; font-weight:500; }
-.planmore p { margin:4px 0 0; } .planmore .plansmallprint { font-size:14px; }
+#planOut .plannamed { font-weight:500; }
+:is(.planmore,.plannamed) p { margin:4px 0 0; } .plansmallprint { font-size:14px; }
 #planOut .plannodep { font-size:15.5px; font-weight:650; }
 #planOut .planchk { margin:6px 0; line-height:1.4; }
 #planOut .planspots { list-style:none; counter-reset:place; padding:0; margin:0; }
