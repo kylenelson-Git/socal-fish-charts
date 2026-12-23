@@ -7423,13 +7423,23 @@ function asCount() {
   } else { asFit = ''; if (map.hasLayer(asL)) map.removeLayer(asL); }
   return r;
 }
-function asShut() { $('#addSpots').hidden = true; asL.clearLayers(); if (map.hasLayer(asL)) map.removeLayer(asL); asFit = ''; }
-$('#asText').addEventListener('input', asCount);
+// why a picture gave no pin, said inside the card (a note at the top of the screen would cover the buttons there), with the piece of the photo to type from
+function asMiss(why, pic) {
+  const LIKE = 'like <b>32 45.123 N 117 22.456 W</b>', SAY = {
+    none: `<b>No position found in this picture.</b> Get close enough that the position box fills most of it, hold the phone straight on and keep glare off the screen. Or type the numbers below, ${LIKE}.`,
+    unsure: `<b>Found a position, but not every digit is clear, so no pin was placed.</b> Type the numbers below, ${LIKE}, or try a closer photo.`,
+    many: `<b>This picture shows more than one position.</b> Crop it to the one you want and try again, or type the numbers below, ${LIKE}.`,
+    broke: `<b>Couldn’t read that picture.</b> Try a sharper one, or type the numbers below, ${LIKE}.` };
+  $('#asMiss').innerHTML = why ? SAY[why] || `<b>${why} pictures couldn’t be read</b>, so nothing from ${/^1 /.test(why) ? 'it' : 'them'} is in the list.` : ''; $('#asMiss').hidden = !why;
+  $('#asPhoto').replaceChildren(...(pic ? [pic] : [])); $('#asPhoto').hidden = !pic; $('#addSpots').classList.toggle('miss', !!why); if (why) $('#addSpots').scrollTop = 0;
+}
+function asShut() { asMiss(''); $('#addSpots').hidden = true; asL.clearLayers(); if (map.hasLayer(asL)) map.removeLayer(asL); asFit = ''; }
+$('#asText').addEventListener('input', () => { $('#asMiss').hidden = true; asCount(); });   // (the piece of photo stays while its numbers are typed)
 $('#asList').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li) return; const x = parseSpots($('#asText').value).spots[+li.dataset.i]; if (!x) return;
   // zoom to that pin, placed in the strip of map that shows above this card
   const z = Math.max(map.getZoom(), 13), size = map.getSize(), mid = (64 + Math.max(120, size.y - ($('#addSpots').offsetHeight || 0) - 24)) / 2;
   map.setView(map.unproject(map.project([x.lat, x.lon], z).add([0, size.y / 2 - mid]), z), z, { animate: false }); };
-$('#mineAdd').onclick = () => { $('#asText').value = ''; asRead = new Map(); $('#asFound').textContent = ''; $('#asNoOcr').hidden = true; $('#asBusy').hidden = true; $('#addSpots').hidden = false; sheet(false); asCount(); };
+$('#mineAdd').onclick = () => { $('#asText').value = ''; asRead = new Map(); $('#asFound').textContent = ''; $('#asNoOcr').hidden = true; $('#asBusy').hidden = true; asMiss(''); $('#addSpots').hidden = false; sheet(false); asCount(); };
 $('#asClose').onclick = asShut;
 $('#asAdd').onclick = () => { const r = asCount(); if (!r.spots.length) { toast('No positions recognized. Put one spot per line.'); return; } const shots = r.spots.some(x => asRead.has(asKey(x))); if (addSpots(r.spots, shots ? 'your screenshot' : 'your paste')) { asShut(); sheet(false); } };
 
@@ -7451,129 +7461,197 @@ async function shotCanvas(file) {   // the picture sized for reading, and turned
   if (!bm || !bm.width) return null;
   const long = Math.max(bm.width, bm.height), k = long > 2600 ? 2600 / long : long < 1100 ? Math.min(2.2, 1700 / long) : 1;
   const c = document.createElement('canvas'); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k); const x = c.getContext('2d', { willReadFrequently: true });
-  x.imageSmoothingQuality = 'high'; x.drawImage(bm, 0, 0, c.width, c.height); if (bm.close) bm.close();
+  x.imageSmoothingQuality = 'high'; x.drawImage(bm, 0, 0, c.width, c.height);
   const t = document.createElement('canvas'); t.width = t.height = 48; const tx = t.getContext('2d', { willReadFrequently: true }); tx.drawImage(c, 0, 0, 48, 48);
   const d = tx.getImageData(0, 0, 48, 48).data; let lum = 0; for (let i = 0; i < d.length; i += 4) lum += .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2];
   const inverted = lum / (48 * 48) < 110;
   if (inverted) { x.globalCompositeOperation = 'difference'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'source-over'; }
-  return { canvas: c, inverted };
+  return { canvas: c, bm };
 }
-// A plotter readout can be two small rows of white type on a dark panel,
-// surrounded by tracks, soundings and waypoint numbers. Group bright strokes
-// horizontally, then look for aligned rows. Never infer a spot from an icon.
-function plotterPanels(canvas, inverted) {
-  const { width, height } = canvas, step = Math.max(6, Math.ceil(Math.min(width, height) / 85));
-  const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data;
-  const white = i => inverted ? 255 - Math.max(pixels[i], pixels[i+1], pixels[i+2]) : Math.min(pixels[i], pixels[i+1], pixels[i+2]);
-  const cols = Math.ceil(width / step), grid = new Uint8Array(cols * height);
-  for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i += 4) {
-    if (white(i) > 145) grid[y * cols + Math.floor(x / step)] = 1;
-  }
-  const rows = [], stack = [];
-  for (let start = 0; start < grid.length; start++) {
-    if (!grid[start]) continue;
-    grid[start] = 0; stack.push(start);
-    let l = cols, r = 0, top = Math.floor(start / cols), bottom = top;
-    while (stack.length) {
-      const p = stack.pop(), x = p % cols, y = Math.floor(p / cols);
-      l = Math.min(l, x); r = Math.max(r, x); bottom = Math.max(bottom, y);
-      for (let j = Math.max(0, y - 1); j <= Math.min(y + 1, height - 1); j++) {
-        for (let k = Math.max(0, x - 2); k <= Math.min(x + 2, cols - 1); k++) {
-          const n = j * cols + k;
-          if (grid[n]) { grid[n] = 0; stack.push(n); }
-        }
-      }
-    }
-    const h = bottom - top + 1, w = (r + 1 - l) * step;
-    if (h >= 8 && w >= 5 * h && w <= 14 * h) rows.push({ x: l * step, top, bottom, w, h });
-    if (rows.length > 160) return [];
-  }
-  const panels = [];
-  for (let i = 0; i < rows.length; i++) {
-    const a = rows[i];
-    for (const b of rows.slice(i + 1)) {
-      if (b.top - a.bottom > a.h) break;
-      if (b.top <= a.bottom || Math.abs(b.h - a.h) > a.h * .45 || Math.abs(a.w - b.w) > a.w * .35 ||
-          Math.abs(a.x - b.x) > a.h * 1.5 || Math.abs(a.x + a.w - b.x - b.w) > a.h * 1.5) continue;
-      const left = Math.max(0, Math.min(a.x, b.x) - 1), right = Math.min(width, Math.max(a.x + a.w, b.x + b.w) + 1);
-      const w = right - left, h = b.bottom - a.top + 1;
-      const tile = document.createElement('canvas'); tile.width = w; tile.height = h;
-      const ctx = tile.getContext('2d'), im = ctx.createImageData(w, h);
-      let dark = 0;
-      for (let y = a.top, j = 0; y <= b.bottom; y++) for (let x = left; x < right; x++, j += 4) {
-        const v = white(4 * (y * width + x));
-        if (v < 95) dark++;
-        im.data[j] = im.data[j+1] = im.data[j+2] = (210 - v) * 1.75;
-        im.data[j+3] = 255;
-      }
-      if (dark < w * h * .45) continue;
-      ctx.putImageData(im, 0, 0);
-      const crop = document.createElement('canvas'), scale = Math.min(6, 900 / w, 56 / a.h);
-      crop.width = Math.round(w * scale) + 48; crop.height = Math.round(h * scale) + 48;
-      const out = crop.getContext('2d'); out.fillStyle = 'white'; out.fillRect(0, 0, crop.width, crop.height);
-      out.drawImage(tile, 24, 24, crop.width - 48, crop.height - 48);
-      panels.push(crop);
-      if (panels.length === 3) return panels;
-    }
-  }
-  return panels;
+// ---------- a chartplotter's position box, in a photo of the screen ----------
+// Two short lines ("N 32°45.123'" over "W 117°22.456'") somewhere in a photo, on any color of box, maybe with a border, a wide gap after the
+// letter, a tilt and a third line. Each line is found by its shapes (characters of one height in a row), straightened, and read alone.
+const PLOT_H = 44;   // the height digits are drawn at for reading
+function plotterRows(px, W, H, r, light) {   // rows of characters about r to 3r tall, lighter (or darker) than what's right around them
+  const sum = new Uint32Array((W + 1) * (H + 1)), on = new Uint8Array(W * H), rows = [];
+  for (let y = 0, i = 0; y < H; y++) { let s = 0; for (let x = 0; x < W; x++, i++) { s += px[i]; sum[(y + 1) * (W + 1) + x + 1] = sum[y * (W + 1) + x + 1] + s; } }
+  for (let y = 0, i = 0; y < H; y++) { const a = Math.max(0, y - r), b = Math.min(H, y + r + 1);
+    for (let x = 0; x < W; x++, i++) { const l = Math.max(0, x - r), q = Math.min(W, x + r + 1), m = (sum[b * (W + 1) + q] - sum[a * (W + 1) + q] - sum[b * (W + 1) + l] + sum[a * (W + 1) + l]) / ((b - a) * (q - l));
+      if ((light ? px[i] - m : m - px[i]) > 20) on[i] = 1; } }
+  const chars = [], st = [];
+  for (let i = 0; i < on.length; i++) { if (!on[i]) continue;
+    let l = W, q = 0, t = H, b = 0, n = 0; on[i] = 0; st.push(i);
+    while (st.length) { const p = st.pop(), x = p % W, y = (p - x) / W; n++; if (x < l) l = x; if (x > q) q = x; if (y < t) t = y; if (y > b) b = y;
+      for (let v = y > 0 ? -1 : 0; v <= (y < H - 1 ? 1 : 0); v++) for (let u = x > 0 ? -1 : 0; u <= (x < W - 1 ? 1 : 0); u++) { const k = p + v * W + u; if (on[k]) { on[k] = 0; st.push(k); } } }
+    const w = q - l + 1, h = b - t + 1; if (h >= Math.max(8, r * .8) && h <= r * 3.4 && w <= h * 3.2 && w >= h * .1 && n >= w * h * .15) chars.push({ l, r: q + 1, t, b: b + 1, w, h, x: (l + q + 1) / 2, y: (t + b + 1) / 2 }); }
+  if (chars.length > 4000) return [];
+  chars.sort((a, b) => a.l - b.l); const used = new Set();
+  for (const c of chars) { if (used.has(c)) continue; const row = [c]; let e = c;
+    for (const d of chars) { if (d.l < e.l || d === e || used.has(d) || d.l - e.r > c.h * 1.3) continue;
+      if (d.l >= e.r - c.h * .2 && Math.abs(d.y - e.y) < c.h * .25 && Math.abs(d.h - e.h) < c.h * .28) { row.push(d); e = d; } }
+    const w = e.r - c.l; if (row.length < 4 || w < c.h * 3.4 || w > c.h * 10) continue;
+    for (const d of row) used.add(d);
+    const hs = row.map(d => d.h).sort((a, b) => a - b), h = hs[hs.length >> 1]; rows.push({ row, h, l: c.l, r: e.r, w, y: row.reduce((s, d) => s + d.y, 0) / row.length, light }); }
+  // a letter standing off by itself to the left of its numbers (the wide gap some plotters leave), or to the right
+  for (const R of rows) { const f = R.row[0], e = R.row[R.row.length - 1], sl = plotterTilt(R.row);
+    const near = (d, from, side) => !R.row.includes(d) && d.w > R.h * .4 && d.w < R.h * 1.6 && Math.abs(d.h - R.h) < R.h * .28 && Math.abs(d.y - (from.y + sl * (d.x - from.x))) < R.h * .3 && (side < 0 ? from.l - d.r > 0 && from.l - d.r < R.h * 9 : d.l - from.r > 0 && d.l - from.r < R.h * 3);
+    R.left = chars.filter(d => near(d, f, -1)).sort((a, b) => b.r - a.r)[0] || null; R.right = chars.filter(d => near(d, e, 1)).sort((a, b) => a.l - b.l)[0] || null; }
+  return rows;
+}
+function plotterTilt(row) { const n = row.length, mx = row.reduce((s, d) => s + d.x, 0) / n, my = row.reduce((s, d) => s + d.y, 0) / n; let a = 0, b = 0; for (const d of row) { a += (d.x - mx) * (d.y - my); b += (d.x - mx) ** 2; } return b ? a / b : 0; }
+function plotterPairs(rows) {   // a latitude row right above a longitude row
+  const out = [];
+  for (const a of rows) for (const b of rows) { const h = (a.h + b.h) / 2, gap = b.y - a.y;
+    if (a === b || a.light !== b.light || Math.abs(a.h - b.h) > h * .25 || gap < h * 1.05 || gap > h * 3 || Math.min(a.r, b.r) - Math.max(a.l, b.l) < h * 2.5) continue;
+    out.push({ a, b, bad: Math.abs(b.w - a.w - h * .6) / h + Math.min(Math.abs(a.r - b.r), Math.abs(a.l - b.l)) / h }); }
+  return out.sort((p, q) => p.bad - q.bad);
+}
+// one row, straightened, dark on white, digits PLOT_H tall, cut to its characters so the box's edge can't pass for a 1
+function plotterStrip(bm, k, R) {
+  const tilt = Math.atan(plotterTilt(R.row)), z = PLOT_H / R.h, parts = [], m = R.h * .28;
+  const letter = R.left ? 'left' : R.right ? 'right' : ''; if (R.left) parts.push([R.left, R.left]); parts.push([R.row[0], R.row[R.row.length - 1]]); if (!R.left && R.right) parts.push([R.right, R.right]);
+  const wide = parts.map(([p, q]) => Math.ceil((q.r - p.l) * z) + 4), gapPx = Math.round(PLOT_H * .45), c = document.createElement('canvas'); c.width = wide.reduce((s, w) => s + w, 0) + gapPx * (parts.length - 1); c.height = Math.ceil(PLOT_H + 2 * m * z);
+  const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; let at = 0; const cuts = [];
+  parts.forEach(([p, q], i) => { const mid = { x: (p.l + q.r) / 2, y: 0 }; mid.y = p === q ? p.y : R.row.reduce((s, d) => s + d.y, 0) / R.row.length + Math.tan(tilt) * (mid.x - R.row.reduce((s, d) => s + d.x, 0) / R.row.length);
+    g.save(); g.beginPath(); g.rect(at, 0, wide[i], c.height); g.clip(); g.translate(at + wide[i] / 2, c.height / 2); g.rotate(-tilt); g.scale(z / k, z / k); g.translate(-mid.x * k, -mid.y * k);
+    const pad = R.h * 8 * k, sx = Math.max(0, p.l * k - pad), sy = Math.max(0, mid.y * k - pad), sw = Math.min(bm.width - sx, (q.r - p.l) * k + 2 * pad), sh = Math.min(bm.height - sy, 2 * pad); g.drawImage(bm, sx, sy, sw, sh, sx, sy, sw, sh); g.restore();
+    cuts.push([at, at + wide[i]]); at += wide[i] + gapPx; });
+  const im = g.getImageData(0, 0, c.width, c.height), d = im.data, n = c.width * c.height, v = new Uint8Array(n);
+  for (let i = 0; i < n; i++) { const y = (.299 * d[i * 4] + .587 * d[i * 4 + 1] + .114 * d[i * 4 + 2]) | 0; v[i] = R.light ? y : 255 - y; }
+  const ink = new Float32Array(n);
+  for (const [a, b] of cuts) { const hist = new Uint32Array(256); for (let y = 0; y < c.height; y++) for (let x = a; x < b; x++) hist[v[y * c.width + x]]++;
+    const pc = q => { let s = 0; for (let i = 0; i < 256; i++) { s += hist[i]; if (s >= (b - a) * c.height * q) return i; } return 255; }, lo = pc(.4), hi = pc(.96); if (hi - lo < 25) { if (b - a > PLOT_H * 2) return null; continue; }   // (a faint "letter" is only something on the chart)
+    for (let y = 0; y < c.height; y++) for (let x = a; x < b; x++) { const i = y * c.width + x; ink[i] = Math.max(0, Math.min(1, (v[i] - lo) / (hi - lo))); } }
+  return { w: c.width, h: c.height, ink, letter };
+}
+function plotterPicture(strips, gain = 1, bias = 0, scale = 1) {   // the strips one above the other, for the text reader (and to show)
+  const pad = 26, w = Math.max(...strips.map(s => s.w)) + 2 * pad, h = strips.reduce((s, t) => s + t.h + pad, pad), c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); let y = pad;
+  for (const s of strips) { const im = g.createImageData(s.w, s.h); for (let i = 0; i < s.ink.length; i++) { im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = 255 - 255 * Math.max(0, Math.min(1, (s.ink[i] - bias) * gain)); im.data[i * 4 + 3] = 255; } g.putImageData(im, w - pad - s.w, y); y += s.h + pad; }
+  if (scale === 1) return c;
+  const o = document.createElement('canvas'); o.width = Math.round(w * scale); o.height = Math.round(h * scale); const q = o.getContext('2d'); q.imageSmoothingQuality = 'high'; q.drawImage(c, 0, 0, o.width, o.height); return o;
+}
+function plotterGray(bm) {
+  const long = Math.max(bm.width, bm.height), z = long > 2400 ? 2400 / long : long < 900 ? Math.min(3, 1400 / long) : 1, W = Math.round(bm.width * z), H = Math.round(bm.height * z), c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(bm, 0, 0, W, H); const d = g.getImageData(0, 0, W, H).data, px = new Uint8Array(W * H);
+  for (let i = 0; i < px.length; i++) px[i] = .299 * d[i * 4] + .587 * d[i * 4 + 1] + .114 * d[i * 4 + 2]; return { px, W, H, k: 1 / z };
+}
+function plotterFind(bm) {
+  const { px, W, H, k } = plotterGray(bm), all = [];
+  for (const light of [true, false]) for (const r of [9, 22, 54]) all.push(...plotterPairs(plotterRows(px, W, H, r, light)).slice(0, 6));
+  // the same box seen at two sizes counts once
+  const out = []; for (const p of all.sort((a, b) => a.bad - b.bad)) if (!out.some(o => o.a.light === p.a.light && Math.abs(o.a.y - p.a.y) < p.a.h * .5 && Math.abs(o.a.r - p.a.r) < p.a.h * 2 && Math.abs(o.b.y - p.b.y) < p.a.h * .5)) out.push(p);
+  return { pairs: out.slice(0, 8), k };
 }
 
-// Require both hemisphere letters and every digit. Missing degree separators
-// are recoverable only with fixed-width degrees and minutes. Always flag for review.
-function plotterPosition(text) {
-  const m = /^N\s*(\d{2})\s*[°º˚*]?\s*([0-5]\d\.\d{3})\s*['′’]?\s*W\s*(\d{3})\s*[°º˚*]?\s*([0-5]\d\.\d{3})\s*['′’]?$/i.exec(text.trim());
-  if (!m) return null;
-  const raw = 'N ' + m[1] + '°' + m[2] + ' W ' + m[3] + '°' + m[4], hit = parseLine(raw);
-  return hit && inBox(hit.lat, hit.lon) ? { ...hit, raw, c: 0 } : null;
+// the second opinion: each digit's shape against the same digit drawn in the phone's own fonts
+const GW = 18, GH = 26; let plotForms = null;
+function glyphPatch(ink, W, l, r, t, b) {   // one character, stretched to one height, its own width kept and centered
+  const o = new Float32Array(GW * GH), h = b - t, z = h / GH, w = (r - l) / z, x0 = (GW - w) / 2; let m = 0;
+  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) { const a = l + (x - x0) * z, e = a + z, c = t + y * z, f = c + z; let s = 0, n = 0;
+    for (let v = Math.floor(c); v < f; v++) for (let u = Math.floor(a); u < e; u++) { const wt = (Math.min(f, v + 1) - Math.max(c, v)) * (Math.min(e, u + 1) - Math.max(a, u)); n += wt; if (u >= l && u < r && v >= t && v < b) s += ink[v * W + u] * wt; }
+    o[y * GW + x] = n ? s / n : 0; m += o[y * GW + x]; }
+  m /= o.length; let q = 0; for (let i = 0; i < o.length; i++) { o[i] -= m; q += o[i] * o[i]; } q = Math.sqrt(q) || 1; for (let i = 0; i < o.length; i++) o[i] /= q; return o;
+}
+function digitForms() {
+  if (plotForms) return plotForms; plotForms = []; const seen = new Set(), c = document.createElement('canvas'); c.width = 60; c.height = 70; const g = c.getContext('2d', { willReadFrequently: true });
+  for (const fam of ['Helvetica Neue', 'Arial', 'Verdana', 'Roboto', 'DejaVu Sans', 'Inter', 'Barlow', 'Trebuchet MS', 'Menlo', 'DIN Alternate', 'sans-serif', 'monospace']) for (const wt of ['400', '700']) {
+    const set = []; let sig = '';
+    for (let n = 0; n < 10; n++) { g.fillStyle = '#000'; g.fillRect(0, 0, 60, 70); g.fillStyle = '#fff'; g.font = `${wt} 60px "${fam}"`; if (/^(sans-serif|monospace)$/.test(fam)) g.font = `${wt} 60px ${fam}`; g.textAlign = 'center'; g.fillText(String(n), 30, 58);
+      const d = g.getImageData(0, 0, 60, 70).data, ink = new Float32Array(4200); let l = 60, r = 0, t = 70, b = 0; for (let i = 0; i < 4200; i++) { ink[i] = d[i * 4] / 255; if (ink[i] > .5) { const x = i % 60, y = (i - x) / 60; l = Math.min(l, x); r = Math.max(r, x + 1); t = Math.min(t, y); b = Math.max(b, y + 1); } }
+      const p = glyphPatch(ink, 60, l, r, t, b); set.push(p); sig += `${l},${r},${t},${b},${p[200].toFixed(3)};`; }
+    if (!seen.has(sig)) { seen.add(sig); plotForms.push(set); } }
+  return plotForms;
+}
+function stripGlyphs(s, n) {   // the n full-height characters of a strip, left to right (touching ones are split where the ink is thinnest)
+  const { w: W, h: H, ink } = s, seen = new Uint8Array(W * H), out = [], st = [];
+  for (let i = 0; i < seen.length; i++) { if (seen[i] || ink[i] < .5) continue; let l = W, r = 0, t = H, b = 0; seen[i] = 1; st.push(i);
+    while (st.length) { const p = st.pop(), x = p % W, y = (p - x) / W; l = Math.min(l, x); r = Math.max(r, x + 1); t = Math.min(t, y); b = Math.max(b, y + 1);
+      for (const k of [x > 0 && p - 1, x < W - 1 && p + 1, y > 0 && p - W, y < H - 1 && p + W]) if (k !== false && !seen[k] && ink[k] >= .5) { seen[k] = 1; st.push(k); } }
+    if (b - t > PLOT_H * .72) out.push({ l, r, t, b }); }
+  out.sort((a, b) => s.first ? a.l - b.l : b.r - a.r);   // the N or W goes first: everything up to the first real gap (a blurred W can come apart)
+  let k = 1; const gap = (p, q) => s.first ? q.l - p.r : p.l - q.r; while (k < out.length && gap(out[k - 1], out[k]) < PLOT_H * .1 && Math.abs(out[k].r - out[0].l) < PLOT_H * 1.3 && Math.abs(out[k].l - out[0].r) < PLOT_H * 1.3 && out[0].r - out[0].l < PLOT_H * .45) k++;
+  const nums = out.slice(k); while (nums.length > n && gap(nums[nums.length - 2], nums[nums.length - 1]) > PLOT_H * .35) nums.pop();   // (something past the far end, like the edge of the box)
+  nums.sort((a, b) => a.l - b.l);
+  while (nums.length < n && nums.length) { let g = 0; for (let i = 1; i < nums.length; i++) if (nums[i].r - nums[i].l > nums[g].r - nums[g].l) g = i; const o = nums[g], w = o.r - o.l; if (w < PLOT_H * .6) break;
+    let at = 0, low = 1e9; for (let x = o.l + Math.round(PLOT_H * .2); x <= o.r - PLOT_H * .2; x++) { let q = 0; for (let y = o.t; y < o.b; y++) q += ink[y * W + x]; if (q < low) { low = q; at = x; } } if (!at) break; nums.splice(g, 1, { ...o, r: at }, { ...o, l: at }); }
+  if (nums.length !== n) return null;
+  const mid = k => nums.map(o => o[k]).sort((a, b) => a - b)[n >> 1], t = mid('t'), b = mid('b'); return nums.map(o => ({ ...o, t: Math.abs(o.t - t) > 2 ? t : o.t, b: Math.abs(o.b - b) > 2 ? b : o.b }));   // a mark run into a digit doesn't change its height
+}
+// how much each digit of a strip looks like what was read there, next to the best look-alike: [[read, other, which other], …]
+function shapeCheck(s, digits) {
+  const g = stripGlyphs(s, digits.length); if (!g) return null;
+  const deg = digits.length - 6, ink = (x, a, b, o) => { for (let y = Math.round(o.t + (o.b - o.t) * a); y < o.t + (o.b - o.t) * b; y++) if (s.ink[y * s.w + x] >= .5) return true; return false; };
+  return g.map((o, i) => { const ends = [o.r], up = i === deg || i === digits.length - 1, dot = i === deg + 2;   // a degree, minute or decimal mark run into the digit before it is left out of the look
+    if (up || dot) { let r = o.r; while (r > o.l + 3 && !ink(r - 1, up ? .5 : 0, up ? 1 : .7, o)) r--; if (r < o.r) ends.push(r); }
+    const sc = new Array(10).fill(-1); for (const r of ends) { const p = glyphPatch(s.ink, s.w, o.l, r, o.t, o.b); for (const set of digitForms()) set.forEach((q, n) => { let v = 0; for (let j = 0; j < p.length; j++) v += p[j] * q[j]; if (v > sc[n]) sc[n] = v; }); }
+    const L = +digits[i]; let m = -1; for (let n = 0; n < 10; n++) if (n !== L && (m < 0 || sc[n] > sc[m])) m = n; return [sc[L], sc[m], m]; });
+}
+function plotterText(t) {   // exact shape or nothing: { full: 'N3245123W11722456' }, or just the digits of each line
+  const x = String(t).replace(/[\s\u00b0\u00ba\u02da*'"\u2032\u2019|]+/g, ''), m = /^(?:N(\d{2})([0-5]\d)\.(\d{3})|(\d{2})([0-5]\d)\.(\d{3})N)(?:W(\d{3})([0-5]\d)\.(\d{3})|(\d{3})([0-5]\d)\.(\d{3})W)$/i.exec(x);
+  return { full: m ? m.slice(1).filter(Boolean).join('') : '', digits: x.replace(/\D/g, ''), raw: x };
 }
 
-async function plotterSpot(lines, canvas, inverted, worker) {
-  const hits = new Map();
-  function take(text) {
-    const hit = plotterPosition(text);
-    if (hit) hits.set(asKey(hit), hit);
-  }
-  for (let i = 0; i < lines.length; i++) {
-    take(lines[i].t);
-    if (lines[i + 1]) take(lines[i].t + ' ' + lines[i + 1].t);
-  }
-  for (const crop of plotterPanels(canvas, inverted)) {
-    const { data } = await worker.recognize(crop, { tessedit_pageseg_mode: '6', tessedit_char_whitelist: "NSEW0123456789.°'" });
-    take(data.text || '');
-  }
-  return hits.size === 1 ? [...hits.values()] : [];
+async function plotterPair(bm, k, p, rec) {   // → { full } when the readings and every digit's shape agree, { full: '', why } for a position that can't be trusted, null for anything else
+  const s = [plotterStrip(bm, k, p.a), plotterStrip(bm, k, p.b)]; if (!s[0] || !s[1]) return null;
+  const reads = [plotterText(await rec(plotterPicture(s), '6'))]; if (reads[0].digits.length < 9) return null;
+  reads.push(plotterText(`${await rec(plotterPicture([s[0]], 2.2, .27, .8), '7')} ${await rec(plotterPicture([s[1]], 2.2, .27, .8), '7')}`), plotterText(await rec(plotterPicture(s, 1.4, .1, .62), '6')));
+  const best = reads.find(r => r.full), no = why => ({ full: '', why }); if (!best) return no('format');
+  if (reads.some(r => r.digits.length === 15 && r.digits !== best.full) || reads.filter(r => r.digits === best.full).length < 2) return no('reads');
+  for (const t of s) t.first = !/^\d/.test(best.raw);
+  const looks = [shapeCheck(s[0], best.full.slice(0, 7)), shapeCheck(s[1], best.full.slice(7))];
+  return looks[0] && looks[1] && looks.flat().every(([mine, other]) => mine >= .5 && mine - other >= .03) ? { full: best.full } : no('shape');
+}
+async function plotterRead(bm, worker) {   // every position box in the photo: { hits: Map of spots, doubt: the first one that couldn't be trusted, box: where to look }
+  const { pairs, k } = plotterFind(bm), hits = new Map(); let doubt = null, sure = null, unsure = null;
+  const rec = async (c, mode) => ((await worker.recognize(c, { tessedit_pageseg_mode: mode, tessedit_char_whitelist: "NSEW0123456789.°'" })).data || {}).text || '';
+  for (const p of pairs.slice(0, 6)) { const r = await plotterPair(bm, k, p, rec); if (!r) continue;
+    const f = r.full, raw = f && `N ${f.slice(0, 2)}°${f.slice(2, 4)}.${f.slice(4, 7)} W ${f.slice(7, 10)}°${f.slice(10, 12)}.${f.slice(12)}`, x = raw && parseLine(raw);
+    if (x && inBox(x.lat, x.lon)) { hits.set(asKey(x), { ...x, name: '', raw, c: 0 }); sure = sure || { at: p, k }; } else { doubt = doubt || r; unsure = unsure || { at: p, k }; } }   // c 0: always "hard to read: check it"
+  return { hits, doubt, box: sure || unsure };
+}
+function plotterCut(bm, { at: { a, b }, k }) {   // that piece of the photo as it is, enlarged, to type from
+  const h = (a.h + b.h) / 2, all = [...a.row, ...b.row, a.left, b.left, a.right, b.right].filter(Boolean), x = Math.max(0, (Math.min(...all.map(d => d.l)) - h) * k), y = Math.max(0, (Math.min(...all.map(d => d.t)) - h * .7) * k);
+  const w = Math.min(bm.width, (Math.max(...all.map(d => d.r)) + h * 1.4) * k) - x, t = Math.min(bm.height, (Math.max(...all.map(d => d.b)) + h * .7) * k) - y, c = document.createElement('canvas'); c.width = 900; c.height = Math.round(900 * t / w);
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(bm, x, y, w, t, 0, 0, c.width, c.height); return c;
 }
 
 async function readShots(files) {
   files = files.filter(f => /^image\//.test(f.type) || /\.(png|jpe?g|heic|heif|webp|gif|bmp)$/i.test(f.name)).slice(0, 12);
   if (!files.length) { toast('Choose a screenshot or a photo of the list.'); return; }
-  const busy = $('#asBusy'), say = t => { busy.hidden = !t; busy.textContent = t || ''; }; $('#asNoOcr').hidden = true;
+  const busy = $('#asBusy'), say = t => { busy.hidden = !t; busy.textContent = t || ''; }; $('#asNoOcr').hidden = true; asMiss('');
   say('Getting the reader ready (about 5 MB the first time)…');
   let T; try { T = await ocrLoad(); } catch (e) { say(''); $('#asNoOcr').hidden = false; return; }
-  let w = null, k = 0; const got = [];
+  let w = null, k = 0; const got = [], miss = [];
   try {
     w = await T.createWorker('eng', 1, { workerPath: OCR_BASE + 'worker.min.js', corePath: OCR_BASE, langPath: OCR_BASE, workerBlobURL: false, gzip: true,
       logger: m => { if (m && m.status === 'recognizing text') say(`Reading ${files.length > 1 ? `picture ${k + 1} of ${files.length}` : 'the picture'}… ${Math.round((m.progress || 0) * 100)}%`); } });
     for (k = 0; k < files.length; k++) {
       say(`Reading ${files.length > 1 ? `picture ${k + 1} of ${files.length}` : 'the picture'}…`);
-      const shot = await shotCanvas(files[k]); if (!shot) continue;
-      const { canvas: c, inverted } = shot, lines = [];
+      const shot = await shotCanvas(files[k]); if (!shot) { miss.push({ why: 'none' }); continue; }
+      const { canvas: c, bm } = shot, lines = [];
       const r = await w.recognize(c, {}, { text: true, blocks: true }), D = (r && r.data) || {};
       if (Array.isArray(D.blocks) && D.blocks.length) { for (const b of D.blocks) for (const pg of b.paragraphs || []) for (const l of pg.lines || []) lines.push({ t: l.text || '', c: Math.min(...(l.words || []).filter(x => /\d/.test(x.text || '')).map(x => x.confidence), 100) }); }
       else for (const t of String(D.text || '').split('\n')) lines.push({ t, c: null });
       const usual = parseBlock(lines).spots;
-      if (usual.length) got.push(...usual);
+      // one to three positions could be a chartplotter's: those are only taken when the closer look agrees to the last digit
+      if (usual.length > 3) got.push(...usual);
       else {
-        say('Looking for a small coordinate readout…');
-        got.push(...await plotterSpot(lines, c, inverted, w));
+        say('Checking every digit…');
+        const { hits, doubt, box } = await plotterRead(bm, w), one = [...hits.values()][0];
+        if (usual.length ? (!hits.size && !doubt) || (hits.size <= usual.length && usual.every(x => hits.has(asKey(x)))) || (!hits.size && doubt.why === 'format' && !usual.some(x => plotterText(x.raw).full)) : false) got.push(...usual.map(x => (hits.size ? { ...x, c: 0 } : x)));
+        else if (hits.size > 1) miss.push({ why: 'many' });
+        else if (one && !usual.length) got.push(one);
+        else if (one || doubt) miss.push({ why: 'unsure', pic: plotterCut(bm, box) });
+        else miss.push({ why: 'none' });
       }
+      if (bm.close) bm.close();
     }
-  } catch (e) { say(''); toast('Couldn’t read that picture. Try a sharper screenshot, or paste the text instead.', 5000); if (w) w.terminate().catch(() => {}); return; }
+  } catch (e) { say(''); asMiss('broke'); if (w) w.terminate().catch(() => {}); return; }
   w.terminate().catch(() => {}); say('');
-  if (!got.length) { toast('No positions found. Crop to just the two coordinate lines and try again, or paste the numbers below.', 6000); return; }
+  if (!got.length) { const m = miss.find(x => x.why !== 'none') || miss[0]; asMiss(m.why, m.pic); return; }
   for (const x of got) asRead.set(asKey(x), x.c == null ? 100 : x.c);
-  const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + got.map(x => x.raw).join('\n'); asFit = ''; asCount();
+  const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + got.map(x => x.raw).join('\n'); asFit = ''; asCount(); if (miss.length) asMiss(`${miss.length} of ${files.length}`);
   toast(`Read ${nOf(got.length, 'spot', 'spots')} from ${files.length > 1 ? `${files.length} pictures` : 'the picture'}. Check the numbers, then Add.`, 5000);
 }
 $('#asShot').onclick = () => pickFile('image/*', readShots, true, true);

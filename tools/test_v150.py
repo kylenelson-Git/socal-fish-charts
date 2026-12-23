@@ -82,8 +82,8 @@ async def read(pg, files, wait=60000):
     await pg.evaluate("document.querySelector('#mineAdd').click()"); await pg.wait_for_timeout(300)
     async with pg.expect_file_chooser() as fc: await pg.click("#asShot")
     await (await fc.value).set_files(files)
-    await pg.wait_for_function("() => document.querySelector('#asBusy').hidden && (!!document.querySelector('#asText').value.trim() || !document.querySelector('#asNoOcr').hidden || !document.querySelector('#toast').hidden)", timeout=wait); await pg.wait_for_timeout(500)
-    return await pg.evaluate("({ spots: sfcT.parseSpots(document.querySelector('#asText').value).spots.map(x => ({ name: x.name, lat: x.lat, lon: x.lon })), list: [...document.querySelectorAll('#asList li[data-i]')].map(li => li.textContent), pins: document.querySelectorAll('.aspin').length, check: !document.querySelector('#asCheck').hidden, found: document.querySelector('#asFound').textContent, toast: document.querySelector('#toast').textContent, noOcr: !document.querySelector('#asNoOcr').hidden, saved: sfcT.marks ? sfcT.marks.length : -1 })")
+    await pg.wait_for_function("() => document.querySelector('#asBusy').hidden && (!!document.querySelector('#asText').value.trim() || !document.querySelector('#asNoOcr').hidden || !document.querySelector('#asMiss').hidden || !document.querySelector('#toast').hidden)", timeout=wait); await pg.wait_for_timeout(500)
+    return await pg.evaluate("({ spots: sfcT.parseSpots(document.querySelector('#asText').value).spots.map(x => ({ name: x.name, lat: x.lat, lon: x.lon })), list: [...document.querySelectorAll('#asList li[data-i]')].map(li => li.textContent), pins: document.querySelectorAll('.aspin').length, check: !document.querySelector('#asCheck').hidden, found: document.querySelector('#asFound').textContent, toast: document.querySelector('#toast').textContent, noOcr: !document.querySelector('#asNoOcr').hidden, miss: document.querySelector('#asMiss').hidden ? '' : document.querySelector('#asMiss').textContent, saved: sfcT.marks ? sfcT.marks.length : -1 })")
 
 async def run():
     async with async_playwright() as p:
@@ -138,7 +138,7 @@ async def run():
         check("plotter_table_read", same(r["spots"], WANT_DMS), (r["spots"][:3], r["toast"]))
         await pg.evaluate("document.querySelector('#asClose').click()")
         r = await read(pg, [await shot_file(pg, "light", [["Gone fishing", "see you Monday"], ["Bring", "sandwiches and ice"]], "note.png")])
-        check("picture_without_positions_says_so", not r["spots"] and "No positions found" in r["toast"], r["toast"])
+        check("picture_without_positions_says_so", not r["spots"] and "No position found" in r["miss"], (r["miss"], r["toast"]))
         # Synthetic chart photo with small, stacked coordinates and unrelated chart labels.
         # Reuse a public waypoint from the test list. No photos or private positions in fixtures.
         await pg.evaluate("document.querySelector('#asClose').click()")
