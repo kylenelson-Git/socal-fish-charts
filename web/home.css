@@ -230,6 +230,7 @@ body.homeon #tools #btnLayers { display: grid; }
 /* over Home: a note, and the what's-new card (it tells an updating phone about Home) */
 body.homeon #toast { z-index: 5300; }
 body.homeon #newsCard { z-index: 5200; }
+body.homeon #logForm { z-index: 5100; }   /* over Home too: Back while a catch is being edited keeps it in sight */
 
 /* the root's color (v0.29.1, Kyle: "get rid of this white on the bottom"): an iPhone Home Screen app ends the page short of the
    bottom and tints the status bar from the root (see iosGap in app.js), so the root follows the screen. Home and its port
@@ -566,7 +567,7 @@ html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); c
    app.css's red sheet is as before.) Every Night vision rule after this line belongs to this block. */
 html[data-sd="nv"].red body > #nightRed { display: none; }   /* (.red: outranks app.css's .night.red #nightRed) */
 html[data-sd="nv"] #top { background: var(--pg-page); }
-html[data-sd="nv"] :is(#top, #modes, #tools, #curPick, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hud, #navbar, body > .card, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
+html[data-sd="nv"] :is(#top, #modes, #tools, #curPick, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hud, #navbar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
 /* the legend: its panel and words red by their own colors; its color scale, swatches and current words keep the map's real colors */
 html[data-sd="nv"] #legend { background: var(--sd-panel); color: var(--sd-ink); border: 1px solid var(--sd-line); box-shadow: none; }
 html[data-sd="nv"] #legend :is(.lt, .ends, .ticks, .fine, .legtog, .lg) { color: var(--sd-ink2); }

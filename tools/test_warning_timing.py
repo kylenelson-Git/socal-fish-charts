@@ -1,5 +1,5 @@
 """Weather Service warnings: which hours of a trip they cover, and how a refreshed list replaces the last one.
-Runs two Node checks on the Safety section of web/app.js as written (the minified copy has no section to cut out):
+Runs two Node checks on the Safety section of web/app.js, as written or minified, whichever build is being tested:
   check_warning_timing.cjs   the pre-dawn gap, a missing clock, a lost warning ID and a missing return time
   check_alert_updates.cjs    updates, cancellations, partial lists, late revisions and the date rolling over
 
@@ -9,8 +9,7 @@ import sys
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
-# In the gate this file is a copy beside links to the repository: pipeline/ leads back to the real one, so --minified reads the source too.
-SOURCE = (TOOLS.parent / "pipeline").resolve().parent / "web" / "app.js"
+SOURCE = TOOLS.parent / "web" / "app.js"
 
 failed = []
 for name in ("check_warning_timing.cjs", "check_alert_updates.cjs"):

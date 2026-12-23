@@ -132,7 +132,7 @@ window.sfcHomeStart = A => {
   undo.push(() => { bandMo.disconnect(); de.style.backgroundColor = ''; });
   // While Home is up, the map and everything else under it is out of reach of the keyboard and screen readers (notes, the
   // what's-new card and the night-red tint stay: they show over Home). Only while Home really shows: never anything out of reach otherwise.
-  const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed', 'hbar', 'hpage']);   // (hbar and hpage are hidden on Home by the page router)
+  const OVER = new Set(['home', 'ports', 'toast', 'newsCard', 'nightRed', 'hbar', 'hpage', 'logForm']);   // (hbar and hpage are hidden on Home by the page router; logForm: a catch being logged or edited stays on top, so Back never leaves it half typed behind Home)
   // Dec 14 review, item 5: aria-hidden as well as inert, so no screen reader or reading tool can reach the map behind Home
   // (only on elements that didn't already carry their own aria-hidden, and only those are given it back)
   const atHide = (el, on) => { if (on) { if (!el.hasAttribute('aria-hidden')) { el.setAttribute('aria-hidden', 'true'); el.dataset.atHid = '1'; } } else if (el.dataset.atHid) { el.removeAttribute('aria-hidden'); delete el.dataset.atHid; } };
