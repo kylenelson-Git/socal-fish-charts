@@ -165,7 +165,7 @@ class KeepAuthOnNASA(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         host = (urllib.parse.urlsplit(newurl).hostname or "").lower()
-        if new is not None and not (host == "nasa.gov" or host.endswith(".nasa.gov")):
+        if new is not None and not (newurl.lower().startswith("https://") and (host == "nasa.gov" or host.endswith(".nasa.gov"))):
             new.remove_header("Authorization")
         return new
 
@@ -229,7 +229,7 @@ def search(now, http, clock):
         if t not in best or ver > best[t]["ver"]: best[t] = {"name": name, "time": t, "url": url, "ver": ver}
     return [best[t] for t in sorted(best, reverse=True)]
 
-def download(url, dest, token, http, clock):
+def download(url, dest, token, http, clock, most=MAX_BYTES):
     req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "User-Agent": UA})
     try:
         r = http(req, clock.left(60)); n = 0
@@ -238,7 +238,7 @@ def download(url, dest, token, http, clock):
                 b = r.read(1 << 20)
                 if not b: break
                 n += len(b); f.write(b)
-                if n > MAX_BYTES: raise PaceError(f"file over {MAX_BYTES // 1_000_000} MB")
+                if n > most: raise PaceError(f"file over {most // 1_000_000} MB")
                 clock.left()
     except urllib.error.HTTPError as e:
         raise PaceError(f"NASA answered HTTP {e.code}" + (" (login refused)" if e.code in (401, 403) else "")) from None
