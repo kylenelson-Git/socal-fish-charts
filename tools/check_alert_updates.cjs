@@ -98,3 +98,33 @@ assert.deepEqual(ids(spanEnd([{properties:atBoundary}])),['A']);
 assert.deepEqual(ids(spanEnd([{properties:c}])),[]);
 assert.deepEqual(ids(api.reconcile([],spanEnd([]).list,now+4000,()=>true,{complete:true,started:now+3500})),[]);
 console.log('PASS stored warning at end boundary and explicit cancellation');
+
+// A full list, asked for again and again (Dec 23). One phone's memory carries over between checks.
+const phone=()=>{let mem={list:[],history:[]};return (list,options={})=>(mem=api.reconcile(list.map(properties=>({properties})),mem.list,now,
+  z=>['PZZ740','PZZ745'].includes(z),{complete:true,history:mem.history,...options}));};
+const clean=r=>!r.damaged&&!r.partial;
+const both=['PZZ740','PZZ745'], wide=make('W',-70,null,'Alert',both), zonesOf=r=>Array.from(r.list,x=>x.id+':'+x.zones.join('+')).sort();
+// a cancellation, or an update, for only one of its two waters: the message stays in the list for hours, and every check is still a good one
+for(const kind of ['Cancel','Update']) {
+  const check=phone(), one=make('W1',-50,wide,kind,['PZZ740']), left=kind==='Update'?['W1:PZZ740']:[];
+  assert(clean(check([wide])));
+  const first=check([one]); assert(clean(first),kind+' for one zone'); assert.deepEqual(zonesOf(first),['W:PZZ745',...left].sort()); assert(first.list.find(x=>x.id==='W').cached);
+  for(let i=0;i<3;i++){const again=check([one]);assert(clean(again),kind+' for one zone, asked again');assert.deepEqual(zonesOf(again),left);}
+}
+// an update names the earlier messages for both waters while the other one still stands
+{ const w1=make('S1',-60,null,'Alert',['PZZ740']), w2=make('S2',-60,null,'Alert',['PZZ745']), up=make('S3',-40,w1,'Update',['PZZ740']);
+  up.references.push({identifier:w2.id,sent:w2.sent,sender:w2.sender}); const check=phone();
+  for(let i=0;i<3;i++){const r=check([up,w2]);assert(clean(r),'an update that also names the other waters');assert.deepEqual(zonesOf(r),['S2:PZZ745','S3:PZZ740']);} }
+// the earlier message still in the list beside its one-zone update: the newer one counts in its waters, the earlier in the rest
+{ const up=make('W2',-40,wide,'Update',['PZZ740']), check=phone();
+  for(let i=0;i<3;i++){const r=check([wide,up]);assert(clean(r),'both messages listed');assert.deepEqual(zonesOf(r),['W2:PZZ740','W:PZZ745']);}
+  const back=check([wide]); assert(back.partial,'then an older list without the update'); assert(zonesOf(back).includes('W2:PZZ740')); }
+// a wrong issue time or sender is still damage
+assert(read([{...c,references:[{...c.references[0],sent:stamp(-71)}]}],pair,true).damaged);
+// an older copy of the list, made before a warning this phone already has: a part of the picture, so that warning stands
+{ const check=phone(), sca=make('B2',-50,b,'Update'), gale=make('G',-10,null,'Alert',['PZZ745']);
+  assert(clean(check([sca,gale],{updated:stamp(-5)})));
+  for(const list of [[sca],[]]) { const r=check(list,{updated:stamp(-30)}); assert(r.partial,'an older copy'); assert(r.list.find(x=>x.id==='G')?.cached); }
+  const ended=check([sca],{updated:stamp(-1)}); assert(clean(ended)); assert.deepEqual(ids(ended),['B2']);
+  assert(clean(check([sca,gale],{updated:stamp(-30)})),'a list that has it is not an older copy'); }
+console.log('PASS repeated full lists, one-zone updates and an older copy of the list');

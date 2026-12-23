@@ -1152,7 +1152,10 @@ const Safety = (() => {
   function reconcile(features,prior,now,knownZone,options={}) {
     // A delta alone cannot establish that unrelated events have ended.
     // A complete active list may remove omissions, even if the list is empty.
-    const partial=options.complete===false || (options.complete!==true && Array.isArray(features) &&
+    // A list last changed before a warning we already have was issued, and without it, is an older copy.
+    const asOf=Date.parse(options.updated), behind=finite(asOf) && Array.isArray(features) &&
+      prior.some(a=>finite(a.issued) && a.issued>asOf && !features.some(f=>String(f?.properties?.id||f?.id||'')===a.id));
+    const partial=behind || options.complete===false || (options.complete!==true && Array.isArray(features) &&
       features.length>0 && features.every(f=>['Update','Cancel'].includes(f?.properties?.messageType)));
     const remembered=(Array.isArray(options.history)?options.history:[]).filter(h=>h &&
       typeof h.id==='string' && h.id && finite(h.sent) && finite(h.until) && h.until>now &&
@@ -1221,8 +1224,8 @@ const Safety = (() => {
       }
       for(const old of candidates) {
         const affected=old.zones.filter(z=>link.row.zones.includes(z));
-        if(old.issued!==link.sent||(old.sender&&(old.sender!==link.sender||old.sender!==link.row.sender))||
-           !affected.length) {damaged=true;continue;}
+        if(old.issued!==link.sent||(old.sender&&(old.sender!==link.sender||old.sender!==link.row.sender))) {damaged=true;continue;}
+        if(!affected.length)continue;   // the same warning's other waters: nothing here to replace, and nothing wrong
         if(!removedZones.has(old))removedZones.set(old,new Set());
         const removed=removedZones.get(old);
         for(const z of affected){
@@ -1239,7 +1242,7 @@ const Safety = (() => {
     for(const a of rows) {
       if(!a.id||!finite(a.issued)||superseded.has(a))continue;
       for(const z of a.zones){
-        if(!revisions.has(key(a.id,a.issued,a.sender,z)))continue;
+        if(removedZones.get(a)?.has(z)||!revisions.has(key(a.id,a.issued,a.sender,z)))continue;   // replaced by a message in this same list: not an old list
         if(!removedZones.has(a))removedZones.set(a,new Set());
         removedZones.get(a).add(z);
         replayed=true;
@@ -5365,7 +5368,7 @@ async function loadAlerts() {
     const complete=j?.pagination?.next || j?.partial ? false : j?.complete ?? whole;
     // Arrival time can validate a newly issued update, but does not prove when the snapshot was taken.
     if(started>now)throw new Error('Clock changed during warning check');
-    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete,started});
+    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete,started,updated:j?.updated});
     alertHistory=result.history;
     partialAlerts=result.partial;
     ALERTS=result.list;

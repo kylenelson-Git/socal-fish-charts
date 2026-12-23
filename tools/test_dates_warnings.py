@@ -283,10 +283,14 @@ async def main():
                 ("a_cancelled_warning", lambda o: [sent(alert(GALE, pt(11, 9), pt(12, 18), OFF, n=6), 0.1, "Cancel", o)], WHOLE, [], True),
                 ("an_updated_warning", lambda o: [sent(alert(STORM, pt(11, 9), pt(12, 20), OFF, n=6), 0.1, "Update", o)], WHOLE, [STORM], True),
                 ("a_full_list_of_updates_without_it", lambda o: [near()], WHOLE, [SCA], True),
-                ("a_part_of_the_list_without_it", lambda o: [near()], {**WHOLE, "partial": True}, [SCA, GALE + " (saved)"], False)):
+                ("a_part_of_the_list_without_it", lambda o: [near()], {**WHOLE, "partial": True}, [SCA, GALE + " (saved)"], False),
+                ("an_older_copy_of_the_list_without_it", lambda o: [near()], {**WHOLE, "updated": (FIX - 7 * H).isoformat()}, [SCA, GALE + " (saved)"], False)):
             old = gale(); ctx, pg, errs, box = await page(chart("2026-12-10"), alerts=[old], reply=WHOLE); first = await told(pg)
             box.update(alerts=then(old), reply=more); await refresh(pg); g = await told(pg)
-            check(f"{name}: is_told_right_after_a_good_check", full(first) and GALE in home(first) and g["names"] == left and bool(full(g)) == ok and (GALE in home(g)) == (not ok) and not errs, [first, g]); await ctx.close()
+            check(f"{name}: is_told_right_after_a_good_check", full(first) and GALE in home(first) and g["names"] == left and bool(full(g)) == ok and (GALE in home(g)) == (not ok) and ("Last known" in home(g)) == (not ok) and not errs, [first, g])
+            if ok:   # asked again with the same reply: still checked
+                await refresh(pg); g = await told(pg); check(f"{name}: and_the_next_check_agrees", full(g) and g["names"] == left, g)
+            await ctx.close()
 
         # ---- the four looks, at both widths: readable, and one warning looks like several
         for look, st in LOOKS.items():
