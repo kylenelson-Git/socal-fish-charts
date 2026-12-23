@@ -121,6 +121,12 @@ async def refusals(b):
     L4 = [[*A, 420, 330], [*B, 420, 400], ["N 32°51.900'", "W 117°16.250'", 420, 470], ["N 33°02.76'", "W 117°58.31'", 420, 540]]
     r = await read(pg, [await photo(pg, "four", {"boxes": L4, "view": "wide", "h": 36, "tilt": .5, "line": True, "border": False, "box": "#f2f4f6", "ink": "#111"})]); want = [pos(*q[:2]) for q in L4[:3]]
     check("a_photo_of_a_list_keeps_only_what_is_sure", len(r["spots"]) == 3 and all(any(near([s], w) for w in want) for s in r["spots"]) and r["doubt"] == 3 and "some were left out" in r["miss"], r)
+    f4 = await photo(pg, "four2", {"boxes": L4, "view": "wide", "h": 36, "tilt": .5, "line": True, "border": False, "box": "#f2f4f6", "ink": "#111"}); r = await read(pg, [f4, await photo(pg, "chart3", {"boxes": [["Bait", "Kelp", 420, 330]], "third": False})])
+    check("a_list_and_a_failed_photo_say_both", len(r["spots"]) == 3 and "1 of 2" in r["miss"] and "some were left out" in r["miss"], r)
+    # a very smooth photo saved as a PNG is still a photo
+    j = await photo(pg, "smooth", {**crop, "lat": "N 32°37.1674'", "lon": "W 118°01.0365'", "hide": [192, 8, 206, 76], "noise": 0})
+    png = await pg.evaluate("async b => { const i = new Image(); i.src = 'data:image/jpeg;base64,' + b; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; c.getContext('2d').drawImage(i, 0, 0); return c.toDataURL('image/png').split(',')[1]; }", base64.b64encode(j["buffer"]).decode())
+    r = await read(pg, [{"name": "smooth.png", "mimeType": "image/png", "buffer": base64.b64decode(png)}]); check("a_smooth_photo_saved_as_png_is_refused", nopin(r) and "not every digit" in r["miss"], r)
     r = await read(pg, [await photo(pg, "chart", {"boxes": [["Bait", "Kelp", 420, 330]], "third": False})])
     check("no_position_says_how_to_get_one", nopin(r) and "No position found" in r["miss"] and "32 45.123 N 117 22.456 W" in r["miss"] and not r["pic"], r)
     await pg.fill("#asText", "N 32 45.123 W 117 22.451"); t = await look(pg)
@@ -156,14 +162,14 @@ async def lists(b):   # screenshots: one exact color behind the type
     ctx, pg, errs, _ = await page(b)
     LIST = """([rows, bg]) => { const c = document.createElement('canvas'); c.width = 1179; c.height = 1400; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1179, 1400);
       if (bg === 'shade') { const g = x.createLinearGradient(0, 0, 0, 1400); g.addColorStop(0, '#cfe3f3'); g.addColorStop(1, '#ffffff'); x.fillStyle = g; x.fillRect(0, 0, 1179, 1400); }
-      if (bg === 'satellite') { const m = x.createImageData(1179, 500); let s = 9; for (let i = 0; i < m.data.length; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; m.data[i] = i % 4 === 3 ? 255 : 60 + s / 0x7fffffff * 60; } x.putImageData(m, 0, 900); }
+      if (/satellite/.test(bg)) { const m = x.createImageData(1179, 500); let s = 9; for (let i = 0; i < m.data.length; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; m.data[i] = i % 4 === 3 ? 255 : 60 + s / 0x7fffffff * 60; } x.putImageData(m, 0, 900); }
       x.fillStyle = '#111'; x.font = '600 52px sans-serif'; x.fillText('Markers', 60, 150);
-      rows.forEach((r, i) => { x.fillStyle = '#111'; x.font = '600 46px sans-serif'; x.fillText(r[0], 150, 290 + i * 240); x.fillStyle = '#555'; x.font = '40px sans-serif'; r.slice(1).forEach((t, j) => x.fillText(t, 150, 352 + i * 240 + j * 56)); }); return c.toDataURL('image/png').split(',')[1]; }"""
+      rows.forEach((r, i) => { x.fillStyle = '#111'; x.font = '600 46px sans-serif'; x.fillText(r[0], 150, 290 + i * 240); x.fillStyle = '#555'; x.font = '40px sans-serif'; r.slice(1).forEach((t, j) => x.fillText(t, 150, 352 + i * 240 + j * 56)); }); return c.toDataURL(bg === 'satellite jpeg' ? 'image/jpeg' : 'image/png', .8).split(',')[1]; }"""
     one, two = ["Box Canyon", "32°45.123'N 117°22.456'W"], ["Kelp edge", "32°51.900'N 117°16.250'W"]; PA, PK = (32.75205, -117.374267), (32.865, -117.270833)
-    for n, rows, want, *bg in [("two_spots_under_a_satellite_map", [one, two], [PA, PK], "satellite"), ("one_spot_in_degrees_under_a_satellite_map", [["Box Canyon", "32.75205, -117.374267"]], [PA], "satellite"), ("two_spots_on_a_shaded_background", [one, two], [PA, PK], "shade"),
+    for n, rows, want, *bg in [("two_spots_under_a_satellite_map", [one, two], [PA, PK], "satellite"), ("one_spot_in_degrees_under_a_satellite_map", [["Box Canyon", "32.75205, -117.374267"]], [PA], "satellite"), ("a_squeezed_screenshot_under_a_satellite_map", [["Box Canyon", "32.75205, -117.374267"], ["Kelp edge", "32.86500, -117.270833"]], [PA, PK], "satellite jpeg"), ("one_spot_with_a_title_the_reader_misses", [["S1", "32°45.123'N 117°22.456'W"]], [PA]), ("two_spots_on_a_shaded_background", [one, two], [PA, PK], "shade"),
                           ("one_spot_screenshot", [["Box Canyon", "32°45.123'N 117°22.456'W"]], [(32.75205, -117.374267)]), ("one_spot_screenshot_seconds", [["Box Canyon", "32°45'07.4\"N 117°22'27.4\"W"]], [(32.752056, -117.374278)]),
                           ("one_spot_screenshot_two_lines", [["Box Canyon", "32°45.123'N", "117°22.456'W"]], [(32.75205, -117.374267)]), ("two_spot_screenshot", [["Box Canyon", "32°45.123'N 117°22.456'W"], ["Kelp edge", "32°51.900'N 117°16.250'W"]], [(32.75205, -117.374267), (32.865, -117.270833)])]:
-        r = await read(pg, [{"name": n + ".png", "mimeType": "image/png", "buffer": base64.b64decode(await pg.evaluate(LIST, [rows, (bg or [''])[0]]))}])
+        r = await read(pg, [{"name": n + (".jpg" if "jpeg" in str(bg) else ".png"), "mimeType": "image/jpeg" if "jpeg" in str(bg) else "image/png", "buffer": base64.b64decode(await pg.evaluate(LIST, [rows, (bg or [''])[0]]))}])
         check(n, len(r["spots"]) == len(want) and all(abs(g[0] - w[0]) < 2e-6 and abs(g[1] - w[1]) < 2e-6 for g, w in zip(r["spots"], want)) and not r["miss"], r)
     check("lists_no_errors", not errs, errs[:3]); await ctx.close()
 
