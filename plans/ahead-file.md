@@ -16,7 +16,7 @@ One JSON file. Only the newest is kept online.
 |---|---|
 | `v` | 1 |
 | `made` | When it was made, UTC: `"2026-12-24T00:45:00Z"`. Always later than the file before; the app ignores one that isn't newer. Made before noon Pacific, it counts as the evening before's |
-| `why` | `null`, or `"cloud"` when `maps` is empty for want of a clear reading |
+| `why` | `null`; when `maps` is empty, `"cloud"` for want of a clear reading, or `"paused"` when we stopped them |
 | `start` | `{ "am": day, "pm": day }`: the day named after "Predicted from", given even when `maps` is empty. `null` if there is none |
 | `held` | Optional `[n, m]`: shown as "at least n times in m". Left out, the app says nothing about it |
 | `grid` | `{ lat0, lon0, res, nx, ny }` in degrees. Rows run south to north and columns west to east, as in app.json |

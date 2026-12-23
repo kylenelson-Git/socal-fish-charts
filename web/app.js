@@ -8493,7 +8493,7 @@ function aheadRead(j) {   // the file made ready, or null when anything in it is
     const q = s && s[p], ok = q && isDay(q.day) && q.day <= today && Number.isFinite(q.f) && q.f >= 46 && q.f <= 82, at = SP.spots.find(x => x.id === id);
     if (ok) (spots[id] = spots[id] || Object.create(null))[p] = { day: q.day, f: q.f }; if (at && (!ok || q.day < dayFrom(eve, -2))) stale[p].push(at);
   }
-  if (!j.maps.length ? j.why !== 'cloud' || !(start.am || start.pm) : j.why != null) return null;   // no maps at all: only for want of a clear reading, and since when
+  if (!j.maps.length ? j.why !== 'paused' && !(j.why === 'cloud' && (start.am || start.pm)) : j.why != null) return null;   // no maps at all: for want of a clear reading, and since when, or because we stopped them
   const maps = [], seen = new Set();
   try {
     for (const m of j.maps) {
@@ -8510,7 +8510,7 @@ function aheadRead(j) {   // the file made ready, or null when anything in it is
 }
 const aheadDays = () => (AHEAD ? AHEAD.maps.filter(m => m.end > Date.now()).map(m => ({ day: m.day, part: m.part })) : []);   // the ones whose hours haven't passed, in order
 const aheadSpot = (id, part) => (AHEAD && AHEAD.spots[id] && AHEAD.spots[id][part]) || null;   // { day, f }: a spot's last clear reading, however old (say its day)
-function aheadOld() {   // why there's nothing ahead: { why: 'cloud', 'blank' or 'old', day }. Clouds are named only by a file made lately that says so.
+function aheadOld() {   // why there's nothing ahead: { why: 'cloud', 'paused', 'blank' or 'old', day }. Clouds are named only by a file made lately that says so.
   if (!AHEAD || aheadDays().length) return null; const { am, pm } = AHEAD.start;
   return !AHEAD.maps.length && Date.now() - AHEAD.made < 36 * 36e5 ? { why: AHEAD.why || 'blank', day: am > (pm || '') ? am : pm || am } : { why: 'old', day: laDay(new Date(AHEAD.made)) };
 }
@@ -8564,7 +8564,7 @@ function loadAhead() {   // the copy saved on the phone first, then a newer one.
 }
 function aheadRow() {   // the shelf's Predicted row: the days there are and, once one is picked, its times; or why there are none
   if (!CFG.ahead.map || !CFG.ahead.url) return ''; const L = aheadDays(), old = aheadOld(), on = (x, y) => `class="${x === y ? 'on' : ''}" aria-pressed="${x === y}"`;
-  if (!L.length) return `<h6>Predicted</h6><p role="status">${!AHEAD && aheadP ? 'Loading…' : `None right now.${!old ? ' They couldn’t be loaded.' : old.why === 'blank' ? '' : ` ${old.why === 'cloud' ? 'No clear satellite reading' : 'Not updated'} since ${dayWord(old.day)} ${lab(old.day)}.`}`}</p>`;
+  if (!L.length) return `<h6>Predicted</h6><p role="status">${!AHEAD && aheadP ? 'Loading…' : `None right now.${!old ? ' They couldn’t be loaded.' : old.why === 'blank' || old.why === 'paused' ? '' : ` ${old.why === 'cloud' ? 'No clear satellite reading' : 'Not updated'} since ${dayWord(old.day)} ${lab(old.day)}.`}`}</p>`;
   return `<h6>Predicted</h6><div class="days fu">${[...new Set(L.map(x => x.day))].map(d => `<button type="button" data-ahead="${d}" ${on(d, aSel && aSel.day)}>${dayWord(d)}<small>${lab(d)}</small></button>`).join('')}</div>`
     + (aSel ? `<div class="parts">${L.filter(x => x.day === aSel.day).map(x => `<button type="button" data-part="${x.part}" ${on(x.part, aSel.part)}>${A_PART[x.part].pick}</button>`).join('')}</div>` : '');
 }
