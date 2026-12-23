@@ -168,7 +168,7 @@ async def main():
             await pg.click('#optClose'); await pg.wait_for_timeout(300)
             check(f"{sd}: map_view_buttons_temps_bar_round_buttons_and_settings_show_kyles_icons_one_ink_labelled_44_px", all(not v for v in res.values()), {k: v for k, v in res.items() if v})
             on = await pg.evaluate(BTN, ["#modes [data-mode=gray]", EMOJI])
-            check(f"{sd}: the_selected_view_button_is_filled_with_a_light_icon", on and on["on"] and on["fill"] and ratio(on["icColor"], on["fill"]) >= 3 and lum(on["icColor"]) > lum(on["fill"]), on)
+            check(f"{sd}: the_selected_view_button_is_filled_with_an_icon_that_stands_out", on and on["on"] and on["fill"] and ratio(on["icColor"], on["fill"]) >= 4.5 and (lum(on["icColor"]) > lum(on["fill"])) == (sd != "night"), on)   # (at night the view that's on is pale with a dark icon: the woodcut look, Kyle's pick, Dec 22)
             if sd != "nv":
                 off = await pg.evaluate(BTN, ["#modes [data-mode=chart]", EMOJI])
                 check(f"{sd}: an_unselected_view_icon_is_the_looks_ink", off and off["icColor"] == INK[sd] and not off["on"], off)

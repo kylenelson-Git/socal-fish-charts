@@ -91,7 +91,8 @@
     "test_short_panel.py",
     "test_layer_buttons.py",
     "test_top_label.py",
-    "test_map_labels.py"
+    "test_map_labels.py",
+    "test_woodcut.py"
   ],
   "server": [
    "test_crew_server.mjs"
