@@ -59,8 +59,9 @@ async def main():
         # a picked satellite day and Baja's own map keep their own day and words, however old the chart is
         ctx, pg, errs = await page(chart("2026-12-08"), path="index.html#map", state={"mode": "temps", "ov": "temp"})
         a = await pg.evaluate(LINE); await pg.evaluate("sfcT.map.setView([28.4, -115.6], 8, { animate: false }) && 0")
-        try: await pg.wait_for_function("document.querySelector('#tbNote').textContent.startsWith('Baja')", timeout=8000)
-        except Exception: pass
+        for _ in range(40):   # its file comes the first time the map goes there
+            if (await pg.evaluate(LINE))["t"].startswith("Baja"): break
+            await pg.wait_for_timeout(200)
         baja = await pg.evaluate(LINE)
         await pg.evaluate("sfcT.map.setView([32.85, -117.4], 9, { animate: false }) && 0"); await pg.wait_for_timeout(700)
         await pg.evaluate("document.querySelector('#srcPick [data-src=sat]').click()"); await pg.wait_for_timeout(1200); sat = await pg.evaluate(LINE)
