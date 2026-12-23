@@ -182,7 +182,7 @@ run(Nasa(), copy=3); fetch.NOW = now0 + dt.timedelta(days=2); s15 = json.load(op
 run(z(), keep=True); code, rep, st, out = run(z(), keep=True); check("15a the newest day, two days on, posted again badly: still not called stale", not rep["m_l3s"].get("stale") and rep["m_l3s"]["last"] == day(1), (rep["m_l3s"], rep.get("l3s_nasa_error"))); fetch.NOW = now0
 run(Nasa(), copy=3); s14 = json.load(open("in/status.json")); s14["m_l3s"]["good"] = fetch.iso(now0 - dt.timedelta(hours=1)); json.dump(s14, open("in/status.json", "w")); shutil.copy("src/noaa1.csv", "in/m_l3s.csv")
 code, rep, st, out = run(Nasa(), switch="0", keep=True); check("14g after a rollback to older code, NOAA's map isn't credited to NASA", rep["m_l3s"].get("stale") and "via" not in rep["m_l3s"], rep["m_l3s"])
-for nm, z in (("an empty catalog", Nasa(days=())), ("a catalog of one day", Nasa(days=(1,)))):
+for nm, z in (("an empty catalog", Nasa(days=())), ("a catalog of one day", Nasa(days=(2,)))):
     run(Nasa(days=range(2, 9)), copy=3); code, rep, st, out = run(z, keep=True); check(f"16a {nm}: on record and stale, not 'nothing newer'", rep["m_l3s"].get("stale") and rep["m_l3s"]["last"] == day(2) and "NASA lists only" in rep.get("l3s_nasa_error", ""), rep)
 run(Nasa(days=range(2, 9)), copy=3); n1 = Nasa(kw=bad1); code, rep, st, out = run(n1, keep=True); n = Nasa(kw=bad1); run(n, keep=True)
 check("16b NASA's copy in hand, the new day refused for its content: opened once, not stale, not asked for again", n1.hosts().count("opendap") == 1 and not rep["m_l3s"].get("stale") and "l3s_nasa_error" not in rep and rep["m_l3s"]["last"] == day(2) and n.hosts() == ["cmr"], (n1.hosts(), n.hosts(), rep))
