@@ -1,4 +1,4 @@
-"""Town and pier names along the coast for the map (web/data/places.json). Changes rarely: re-run by hand and commit the output.
+"""Town, pier and canyon names for the map (web/data/places.json). Changes rarely: re-run by hand and commit the output.
 
 Towns: positions from NOAA's nautical charts (ENC Direct, the "built-up area" features), keeping the coastal ones by name.
 Mexico isn't in NOAA's charts, so its coastal towns are listed here with positions good to about a kilometer.
@@ -7,9 +7,13 @@ name few, so each name below starts from an approximate position and moves to th
 500 m (and stays put, flagged, where none is charted).
 
 Ranks: 1 = shown from zoom 8 (big or landmark towns), 2 = from zoom 10; piers from zoom 11.
-Usage: python3 places.py
+Canyons (Kyle, Dec 22, 2026): names on the water, from zoom 9, listed here with where each position comes from. Names only: never a spot, a mark or
+a Trip plan ground. A name in Mexican waters or a reserve carries its note (tools/test_v088.py checks every one against the maps of both).
+
+Usage: python3 places.py             (towns and piers from NOAA's charts, and the canyons)
+       python3 places.py --canyons   (the canyons only: nothing is downloaded)
 """
-import datetime as dt, json, math, urllib.parse, urllib.request
+import datetime as dt, json, math, sys, urllib.parse, urllib.request
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 
 ENC = "https://encdirect.noaa.gov/arcgis/rest/services/encdirect"
@@ -36,6 +40,31 @@ PIERS = [("Goleta Pier", 34.4160, -119.8289), ("Stearns Wharf", 34.4085, -119.68
          ("Crystal Pier", 32.7966, -117.2578), ("Ocean Beach Pier", 32.7497, -117.2555), ("Shelter Island Pier", 32.7130, -117.2305),
          ("Imperial Beach Pier", 32.5790, -117.1340), ("Green Pleasure Pier", 33.3448, -118.3253)]
 
+# NOAA = inside the area NOAA's charts give that name (ENC Direct, read Dec 22, 2026); BGN = the U.S. Board on Geographic Names' undersea list, to the
+# minute (through marineregions.org). Every one was compared with the app's depth grid.
+CANYONS = [("Hueneme Canyon", 34.10, -119.23, ""),                  # NOAA
+           ("Mugu Canyon", 34.065, -119.087, ""),                   # NOAA
+           ("Dume Canyon", 33.9667, -118.80, "no-take reserve"),    # BGN; Point Dume State Marine Reserve
+           ("Santa Monica Canyon", 33.92, -118.60, ""),             # NOAA
+           ("Redondo Canyon", 33.8167, -118.4667, ""),              # NOAA and BGN
+           ("San Pedro Sea Valley", 33.65, -118.275, ""),           # NOAA, as "San Pedro Valley"; the USGS name
+           ("San Gabriel Canyon", 33.565, -118.085, ""),            # USGS (Normark and others, 2009): heads on the outer shelf about 15 km east-southeast of San Pedro Sea Valley's head
+           ("Newport Canyon", 33.5833, -117.9167, "")]              # BGN
+SOURCE = ("Towns: NOAA nautical charts (ENC Direct); Mexico and pier names: SCB · SoCal Bight; canyons: NOAA charts, U.S. Board on Geographic Names, USGS "
+          "(Normark and others, 2009), and Box Canyon by the app's owner")
+PINNED = {"carlsbadcyn": "", "lajollacyn": "", "coronadocyn": "Mexican waters", "catcyn": "", "sanclemcyn": ""}   # these have a pin: its place and name (web/data/spots.json)
+
+
+def canyons():
+    row = lambda n, la, lo, note, **k: {"n": n, "lat": la, "lon": lo, **({"note": note} if note else {}), **k}
+    box = next(g for g in json.load(open("known_grounds.json", encoding="utf-8"))["grounds"] if g["n"] == "Box Canyon")   # the fishermen's name: the owner's general area, one place for both
+    pins = {s["id"]: s for s in json.load(open("../web/data/spots.json", encoding="utf-8"))["spots"]}
+    return [row(*c) for c in CANYONS] + [row("Box Canyon", box["lat"], box["lon"], "")] + [row(pins[i]["s"], pins[i]["lat"], pins[i]["lon"], note, spot=i) for i, note in PINNED.items()]
+
+
+def save(d):
+    json.dump(d, open(OUT, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
+
 
 def query(layer, where, fields):
     out, off = [], 0
@@ -55,6 +84,8 @@ def m(a, b):   # meters between (lat, lon) points
 
 
 def main():
+    if "--canyons" in sys.argv:
+        d = json.load(open(OUT, encoding="utf-8")); d.update(source=SOURCE, canyons=canyons()); save(d); print(f"{OUT}: {len(d['canyons'])} canyons"); return
     towns = {}
     for layer in ("enc_approach/MapServer/147", "enc_approach/MapServer/23", "enc_coastal/MapServer/109", "enc_coastal/MapServer/20"):
         for f in query(layer, "OBJNAM IS NOT NULL", "OBJNAM"):
@@ -89,8 +120,8 @@ def main():
         else:
             moved[n] = None; piers.append([n, la, lo, 0])   # 0: not checked against a charted pier
     print("piers moved onto the charted pier (m):", moved)
-    json.dump({"v": 1, "built": dt.date.today().isoformat(), "source": "Towns: NOAA nautical charts (ENC Direct); Mexico and pier names: SCB · SoCal Bight",
-               "towns": rows, "piers": piers}, open(OUT, "w"), ensure_ascii=False, separators=(",", ":"))
+    save({"v": 1, "built": dt.date.today().isoformat(), "source": SOURCE,
+          "towns": rows, "piers": piers, "canyons": canyons()})
     print(f"{OUT}: {len(rows)} towns, {len(piers)} piers")
 
 

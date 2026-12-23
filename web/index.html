@@ -276,7 +276,7 @@
     <label class="check"><input type="checkbox" id="lWind"> <i class="ic ic-wind" aria-hidden="true"></i> Live wind and waves (buoys and stations; the Wind button up top shows the forecast)</label>
     <label class="check"><input type="checkbox" id="lBait" checked> <span class="baitsvg" aria-hidden="true"></span> Bait barges (tap one for today’s bait)</label>
     <label class="check"><input type="checkbox" id="lCounts" checked> <span class="landsvg" aria-hidden="true"></span> Landing fish counts (tap a boat for every party boat’s count)</label>
-    <label class="check"><input type="checkbox" id="lPlaces" checked> <i class="ic ic-house" aria-hidden="true"></i> Town and pier names along the coast</label>
+    <label class="check"><input type="checkbox" id="lPlaces" checked> <i class="ic ic-house" aria-hidden="true"></i> Town, pier and canyon names</label>
     <label class="check"><input type="checkbox" id="lLand" checked> <i class="ic ic-satellite" aria-hidden="true"></i> Photos on land when zoomed in (harbors, jetties, piers; Bottom view)</label>
     <label class="check"><input type="checkbox" id="lCrew" checked> <i class="ic ic-groups" aria-hidden="true"></i> Code group posts (hot bites from the last 2 days, shared spots)</label>
     <p class="fine"><button type="button" class="linkbtn" id="tipsOpen"><i class="ic ic-hand" aria-hidden="true"></i> Show the quick tips again</button></p>
@@ -628,6 +628,8 @@
   <p class="fine" id="asIntro">Screenshots and photos of a marker or waypoint list are read right here on your phone: nothing is uploaded. Files: GPX, KML, KMZ, CSV, or Google Maps saved places. Or paste or type them below, like <b>32 45.123 N 117 22.456 W</b> or <b>32.7520, -117.3743</b>; words around the numbers become the name.</p>
   <p class="asbusy" id="asBusy" hidden aria-live="polite"></p>
   <p class="aswarn" id="asNoOcr" hidden>The screenshot reader isn’t available right now. On an iPhone you can still do it: open the screenshot in Photos, press and hold on the text, tap <b>Select All</b> then <b>Copy</b>, and paste it in the box below.</p>
+  <p class="aswarn" id="asMiss" hidden aria-live="polite"></p>
+  <div id="asPhoto" role="img" aria-label="The position box in your photo, enlarged" hidden></div>
   <textarea id="asText" rows="4" placeholder="Box Canyon 32 45.123 N 117 22.456 W&#10;Kelp edge 32.7520, -117.3743" aria-label="Spots to add"></textarea>
   <p class="aswarn" id="asCheck" hidden><i class="ic ic-eye" aria-hidden="true"></i> Read from a picture: check each number against your screenshot before you add them. One wrong digit moves the spot. The pins on the map show where each one lands; fix any line in the box above.</p>
   <ol class="aslist" id="asList"></ol>
@@ -694,6 +696,13 @@
   <div class="lf-head"><strong id="lfTitle">Log a catch</strong><button class="x" type="button" id="lfClose" aria-label="Close">×</button></div>
   <div class="lf-body">
     <button type="button" class="btn lfquick" id="lfQuick" hidden></button>
+    <section class="lfwhere" aria-label="Where you caught it">
+      <div class="lfwtop"><div class="lbl2">Where</div><button type="button" class="btn ghost" id="lfMove">Change</button></div>
+      <div class="lf-pos" id="lfPos" aria-live="polite"></div>
+      <div class="lfways" id="lfWays" role="group" aria-label="Set the place" hidden><button type="button" data-way="gps">My location</button><button type="button" data-way="spots">My spots</button><button type="button" data-way="type">Coordinates</button><button type="button" data-way="map">Pin on map</button></div>
+      <div id="lfMine" hidden><input type="search" id="lfMineQ" class="txt" placeholder="Search your spots" aria-label="Search your spots" autocomplete="off"><div id="lfMineL" class="lfmine"></div></div>
+      <div id="lfType" hidden><input type="text" id="lfLL" class="txt" aria-label="Latitude, then longitude" aria-describedby="lfLLRead" placeholder="Latitude, longitude" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="80" enterkeyhint="done"><p class="fine" id="lfLLRead" role="status"></p><button type="button" class="btn" id="lfLLUse" disabled>Use this place</button></div>
+    </section>
     <i class="ic ic-rod icart lfart" aria-hidden="true"></i>
     <div class="lbl2">Species</div>
     <div class="chips small" id="lfSpecies"></div>
@@ -709,7 +718,6 @@
     <label class="lf-full">Bait or lure <input type="text" id="lfBait" class="txt" list="lfBaitList" maxlength="60"></label><datalist id="lfBaitList"></datalist>
     <label class="lf-full">How you caught it <input type="text" id="lfMethod" class="txt" list="methodList" maxlength="60"></label><datalist id="methodList"></datalist>
     <label class="lf-full">When (Pacific time) <input type="datetime-local" id="lfTime" class="txt"></label>
-    <div class="lf-pos" id="lfPos"></div>
     <label class="lf-full">Photo (location data is removed) <input type="file" id="lfPhoto" accept="image/*"></label>
     <img id="lfThumb" class="lf-thumb" hidden alt="Catch photo">
     <label class="lf-full">Notes <textarea id="lfNotes" class="txt" rows="2" maxlength="2000"></textarea></label>
@@ -723,6 +731,12 @@
     <p class="fine">The app's current is HF radar at the surface, averaged over 2–6 km and up to a couple of hours old, so on a reef, a kelp line or down deep it can run differently. What you saw is saved with this entry and shows in your log. Like the rest of the log, it stays on this phone.</p>
   </div>
   <div class="lf-foot"><button class="btn ghost" type="button" id="lfDelete" hidden>Delete</button><button class="btn" type="button" id="lfSave">Save catch</button></div>
+</section>
+
+<div id="placeBar" aria-hidden="true">Drag the pin, or tap the map</div>
+<section id="placeCard" class="card" hidden aria-label="Where you caught it. Drag the pin, or tap the map">
+  <p id="plAt" role="status"></p>
+  <div class="plbtns"><button type="button" class="btn ghost" id="plCancel">Cancel</button><button type="button" class="btn" id="plUse">Use this place</button></div>
 </section>
 
 <section id="fbForm" hidden aria-label="Send feedback">
