@@ -147,6 +147,17 @@ async def follow(b):   # a name belongs to one spot: it goes where those numbers
     await keys("9"); check("a_slip_while_typing_it_elsewhere_changes_nothing", names(await rows(pg)) == ["b", "c", ""], await rows(pg))
     await start((P, "Mine"), (B, "b"), (C, "c")); await put(B, C); await put(B, C, P); await caret(len("\n".join([B, C, P]))); await pg.keyboard.press("Backspace"); await keys("9"); check("cut_pasted_elsewhere_and_fixed_at_once_keeps_the_name", names(await rows(pg)) == ["b", "c", "Mine"], await rows(pg))
     await start((P, "Mine"), (B, "b")); await caret(5, 6); await keys("9"); await caret(0, len(P) + 1); await pg.keyboard.press("Backspace"); await put(B, C); await put(B, C, P[:5] + "9" + P[6:]); check("fixed_then_cut_and_put_back_keeps_the_name", names(await rows(pg)) == ["b", "", "Mine"], await rows(pg))
+    # one of two near spots removed, the other fixed past where it was: the name of the one that's left stays
+    for i, (t2, ks) in enumerate((("32.76 -117.378", ("Backspace", "8", "Backspace", "5")), ("32.76 -117.370", ("Backspace", "5")))):
+        for whole in (1, 0):
+            await start(("32.76 -117.373", "one"), (t2, "two"))
+            if whole: await put("32.76 -117.373"); await caret(14)
+            else:
+                await caret(29)
+                for _ in range(15): await pg.keyboard.press("Backspace")
+            for key in ks: await pg.keyboard.press(key)
+            check(f"a_removed_near_spot_gives_nothing_away_{i + 1}_{whole}", names(await rows(pg)) == ["one"], await rows(pg))
+    await start((P, "Mine")); await caret(16, 17); await keys("9"); await keys("\n32.8 -117.5"); check("a_digit_fixed_then_a_new_line_keeps_the_name", names(await rows(pg)) == ["Mine", ""], await rows(pg))
     await start((A, "one"), (B, "two")); await put("32.75205 -117.37427", "32.86500 -117.40417"); check("the_same_list_pasted_in_another_format_keeps_its_names", names(await rows(pg)) == ["one", "two"], await rows(pg))
     # zeros and notes come and go; then a digit is fixed
     for i, more in enumerate(("000", " 120ft", "0")):
@@ -201,6 +212,19 @@ async def numbers(b):
     await pg.fill("#asText", "32.7621 -117.3743"); await pg.evaluate("sfcT.as.done()"); await pg.evaluate("(() => { const t = document.querySelector('#asText'); t.focus(); t.setSelectionRange(17, 17); })()"); seen = []
     for key in ("Backspace", "8", "Backspace", "9"): await pg.keyboard.press(key); seen.append((await pg.evaluate(INK), "Hard to read" in (await rows(pg))[0]["text"]))
     check("passing_over_another_reading_brings_its_own_picture_back", seen[1] == ([False], False) and seen[3] == ([True], True), seen)
+    # readings one digit apart: fixing one past the other, with and without a slip
+    RED, GREEN = PIC, PIC.replace("fillRect(0, 0, 40, 20)", "fillRect(40, 0, 40, 20)"); GINK = INK.replace("(5, 5, 1, 1)", "(60, 5, 1, 1)")
+    for i, (k2, t2, ks, end) in enumerate((("32.76000,-117.37800", "32.76 -117.378", ("Backspace", "8", "Backspace", "7"), "-117.377"), ("32.76000,-117.37000", "32.76 -117.370", ("Backspace", "7"), "-117.377"))):
+        await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.evaluate(RED, ["32.76000,-117.37300", 20]); await pg.evaluate(GREEN, [k2, 95]); await pg.fill("#asText", "32.76 -117.373\n" + t2); await pg.evaluate("sfcT.as.done()"); await pg.fill(box(0), "one"); await pg.fill(box(1), "two")
+        await pg.evaluate("(() => { const t = document.querySelector('#asText'); t.focus(); t.setSelectionRange(14, 14); })()")
+        for key in ks: await pg.keyboard.press(key)
+        r, k = await rows(pg), (await pg.evaluate(INK), await pg.evaluate(GINK)); check(f"fixed_past_another_reading_keeps_its_own_{i + 1}", [x["box"] for x in r] == ["one", "two"] and "Hard to read" in r[0]["text"] and "Hard to read" not in r[1]["text"] and k == ([True, False], [False, True]), (r, k))
+    await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.evaluate(RED, ["32.76000,-117.37000", 20]); await pg.fill("#asText", "32.76 -117.370"); await pg.evaluate("sfcT.as.done()"); await pg.evaluate("(() => { const t = document.querySelector('#asText'); t.focus(); t.setSelectionRange(14, 14); })()"); await pg.keyboard.press("Enter"); await pg.keyboard.type("32.76 -117.375")
+    r, k = await rows(pg), await pg.evaluate(INK); check("typing_past_a_reading_takes_nothing_from_it", k == [True, False] and "Hard to read" not in r[1]["text"], (r, k))
+    # a doubtful reading fixed, changed again to another reading's numbers, taken out, and put back as first fixed: still doubtful
+    await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.evaluate(RED, ["32.76000,-117.37300", 20]); await pg.evaluate(GREEN, ["32.76000,-117.37800", 95]); await pg.fill("#asText", "32.76 -117.373"); await pg.evaluate("sfcT.as.done()"); await pg.fill(box(0), "one")
+    for t in ("32.76 -117.375", "32.76 -117.378", "32.9 -117.5", "32.9 -117.5\n32.76 -117.375"): await pg.fill("#asText", t)
+    r, k = await rows(pg), await pg.evaluate(INK); check("a_warning_comes_back_with_the_spot_it_was_on", [x["box"] for x in r] == ["", "one"] and "Hard to read" in r[1]["text"] and k == [False, True], (r, k))
     # a photo taken again, then its last digit fixed right away: the new picture stays
     await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.evaluate(PIC, [k3, 0]); await pg.fill("#asText", "32.7621 -117.3743"); await pg.fill("#asText", ""); await pg.evaluate(PIC.replace("fillRect(0, 0, 40, 20)", "fillRect(40, 0, 40, 20)"), [k8, 95])
     await pg.fill("#asText", "32.7621 -117.3748"); await pg.evaluate("sfcT.as.done()"); await pg.evaluate("(() => { const t = document.querySelector('#asText'); t.focus(); t.setSelectionRange(17, 17); })()"); await pg.keyboard.press("Backspace"); await pg.keyboard.press("9"); k = await pg.evaluate(INK.replace("(5, 5, 1, 1)", "(60, 5, 1, 1)")); check("a_digit_fixed_after_a_second_photo_keeps_the_second_picture", k == [True] and "Hard to read" not in (await rows(pg))[0]["text"], k)
@@ -262,6 +286,8 @@ async def keyboard(b):   # positions typed or pasted with the keyboard up: when 
             await pg.evaluate("t => { const x = document.querySelector('#asText'); x.value += '\\n' + t; x.dispatchEvent(new Event('input')); }", "N 33°05.000 W 117°50.000"); await pg.wait_for_timeout(200); check(f"nor_moves_when_a_photo_finishes_{name}", await view(pg) == was and await pg.evaluate("document.activeElement.className") == "asname", await view(pg))
             await pg.evaluate("document.activeElement.blur(); __kb(0)"); await pg.wait_for_timeout(350); r = await pg.evaluate(LOOK, 0); check(f"and_catches_up_afterwards_{name}", not r["blocked"], r)
         await ctx.close()
+    ctx, pg = await page(b); await lay(pg, A, B); await pg.tap(box(0)); await pg.set_viewport_size({"width": 390, "height": 601}); await pg.wait_for_timeout(400)   # phones where the keyboard makes the page itself shorter
+    await pg.evaluate("t => { const x = document.querySelector('#asText'); x.value += '\\n' + t; x.dispatchEvent(new Event('input')); }", "N 33°05.000 W 117°50.000"); await pg.evaluate("document.activeElement.blur()"); await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(500); r = await pg.evaluate(LOOK, 0); check("pins_in_the_open_when_the_keyboard_shortens_the_page", r["pins"] == 3 and not r["blocked"] and await pg.evaluate("[...document.querySelectorAll('.aspin')].every(e => { const b = e.getBoundingClientRect(); return b.left > 0 && b.right < innerWidth && b.top > 0 && b.bottom < innerHeight; })"), r); await ctx.close()
 
 async def red(b):   # Night vision turns white and orange into one red: a doubtful spot's number is black there
     ctx, pg = await page(b, screen="night", nightRed=True); await lay(pg, A)
