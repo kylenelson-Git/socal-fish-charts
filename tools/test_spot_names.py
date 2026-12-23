@@ -126,6 +126,18 @@ async def follow(b):   # a name belongs to one spot: it goes where those numbers
         await start((a, "Mine")); await put(a, b); await put(b); await put(c); check(f"a_removed_name_stays_away_from_the_others_{i + 1}", names(await rows(pg)) == [""], await rows(pg))
     await start((P, "Mine")); await put(P, B); await put(B); await put(B, near); check("the_spot_left_behind_stays_unnamed", names(await rows(pg))[0] == "", await rows(pg))
     await start((P, "Mine")); await put(P, B, C); await put(B, C); await put(B, C, near); check("a_new_spot_elsewhere_in_the_list_starts_unnamed", names(await rows(pg)) == ["", "", ""], await rows(pg))
+    # every way of writing a position, to its last digit: one digit fixed keeps the name, two start unnamed
+    for i, (was, now, keep) in enumerate((("32.762195, -117.374312", "32.763195, -117.374312", 1), ("N 32 45.1235 W 117 22.4560", "N 32 45.2235 W 117 22.4560", 1), ("N 32 45.1923 W 117 22.456", "N 32 45.123 W 117 22.456", 1),
+            ("32 45 30.35 117 22 10.50", "32 45 31.35 117 22 10.50", 1), ("N 32°47'00\" W 117°22'30\"", "N 32°47'50\" W 117°22'30\"", 1), ("N 32°47'00\" W 117°22'30\"", "N 32°46'10\" W 117°22'30\"", 0), ("32.807314 -117.603775", "32.407313 -117.603775", 0), ("N 32 59.999 W 117 22.456", "N 32 58.999 W 117 22.456", 1))):
+        await start((was, "Mine")); await put(now); check(f"counted_to_the_last_digit_{i + 1}", names(await rows(pg)) == ["Mine" if keep else ""], (was, now, await rows(pg)))
+    for i, (was, back, more) in enumerate((("32.704031 -117.308656", 3, "856"), ("32 42.1424 117 20.7393", 3, "493"))):
+        await start((was, "Mine")); await caret(len(was))
+        for _ in range(back): await pg.keyboard.press("Backspace")
+        await keys(more); check(f"a_very_exact_position_retyped_from_a_digit_keeps_the_name_{i + 1}", names(await rows(pg)) == ["Mine"], await rows(pg))
+    await start((P, "Mine"), (B, "b"), (C, "c")); await put("", B, C); await caret(len("\n".join(["", B, C]))); await keys("\n\n\n32.7621 -117.37439"); check("a_name_put_aside_goes_no_further_on_another_line", names(await rows(pg)) == ["b", "c", ""], await rows(pg))
+    await start((P, "Mine"), (B, "b")); await pg.evaluate("Object.defineProperty(document.querySelector('#asText'), 'selectionEnd', { configurable: true, get() { return this.value.length; } })");   # a keyboard that says the caret is at the end
+    for t in (P[:-1], P[:-2], P[:-3], P[:-3] + "9", P[:-3] + "91", P[:-3] + "912"): await put(t, B)
+    check("a_caret_reported_wrong_changes_nothing", names(await rows(pg)) == ["", "b"], await rows(pg)); await pg.evaluate("delete document.querySelector('#asText').selectionEnd")
     # zeros and notes come and go; then a digit is fixed
     for i, more in enumerate(("000", " 120ft", "0")):
         await start((P, "Mine")); await caret(len(P)); await keys(more)
@@ -174,6 +186,13 @@ async def numbers(b):
     ctx, pg = await page(b); await pg.evaluate("document.querySelector('#mineAdd').click()"); await pg.evaluate(PIC, ["32.75205,-117.37427", 0]); await pg.fill("#asText", A); await pg.fill("#asText", A.replace("456", "556")); await pg.fill("#asText", A.replace("456", "556") + "\n" + A); k = await pg.evaluate(INK)
     check("each_row_has_its_own_picture", k == [True, True], k); await pg.fill("#asText", "N 32°30.000 W 117°31.000\n" + A); k = await pg.evaluate(INK); check("no_picture_on_other_numbers", k == [False, True], k)
     n2 = "N 32°45.183 W 117°22.456"; await pg.fill("#asText", A + "\n" + n2 + " 60"); await pg.fill("#asText", n2 + " 60"); await pg.fill("#asText", n2); k = await pg.evaluate(INK); check("a_removed_picture_stays_away_from_the_others", k == [False] and "Hard to read" not in (await rows(pg))[0]["text"], k)
+    # the same screen photographed again: the new reading comes with its own picture and its own warning, the typed name stays
+    PIC2 = PIC.replace("fillRect(0, 0, 40, 20)", "fillRect(40, 0, 40, 20)"); INK2 = INK.replace("(5, 5, 1, 1)", "(60, 5, 1, 1)")
+    for i, (c1, c2, t2) in enumerate(((95, 40, "128"), (40, 95, "128"), (40, 95, "456"))):
+        k2 = "32.75213,-117.37427" if t2 == "128" else "32.75205,-117.37427"; again = A.replace("123", "128") if t2 == "128" else A
+        await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.evaluate(PIC, ["32.75205,-117.37427", c1]); await pg.fill("#asText", A); await pg.fill(box(0), "Reef"); await pg.fill("#asText", ""); await pg.evaluate(PIC2, [k2, c2]); await pg.fill("#asText", again)
+        k, r = await pg.evaluate(INK2), await rows(pg); check(f"a_photo_taken_again_shows_the_new_one_{i + 1}", k == [True] and ("Hard to read" in r[0]["text"]) == (c2 < 60) and r[0]["box"] == "Reef", (k, r))
+    await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()")
     await lay(pg, A); await pg.tap(box(0)); await pg.keyboard.type("Ree"); await pg.evaluate(PIC, ["32.75205,-117.37427", 0]); await pg.evaluate("t => { const x = document.querySelector('#asText'); x.value += '\\n' + t; x.dispatchEvent(new Event('input')); }", A); await pg.keyboard.type("f"); r = await rows(pg)
     check("a_photo_finishing_leaves_the_box_being_typed_in", r[0]["box"] == "Reef" and "Hard to read" in r[0]["text"], r); await ctx.close()
 
