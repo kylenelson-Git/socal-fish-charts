@@ -570,7 +570,7 @@ body.navigating #modes, body.navigating #legend { display: none; }
 #planRequest { resize: vertical; }
 #requestNote:empty { display: none; }
 #applyRequest { margin-top: 10px; }
-#planOut { scroll-margin-top: 12px; }
+#planOut { scroll-margin-top: 12px; scroll-margin-bottom: calc(12px + var(--safe-b)); }
 #planOut:focus { outline: none; }   /* focus lands here only so a screen reader starts at the plan */
 #planBox { scroll-margin-top: 60px; } #hpage #planBox { scroll-margin-top: 260px; }   /* the page's own title and tabs stay above it */
 #planForm[hidden], #planNote:empty, #planWhy:empty { display: none; }
