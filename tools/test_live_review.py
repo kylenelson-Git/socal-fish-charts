@@ -11,6 +11,8 @@
  15a. the NWS zone forecast's issue time: one 1 hour or more in the future that is in the past 12 hours earlier is the feed's AM/PM slip and is shown
      12 hours earlier ("3:30 PM" read at 12:15 PM shows "3:30 AM"); one in the past is shown as given;
  15b. Log catch from a tapped spot says "the spot you tapped", never "center of the map (no GPS fix)".
+ 16. a two-finger zoom on the map stops at its closest and farthest zoom while the fingers are still moving (Kyle, Dec 22: zoomed in really
+     close, the map went to a blur and jumped back out when let go); a zoom inside the limits still follows the fingers;
 (Item 3, Home's Current cell age, is covered by tools/test_home_aging.py.)
     python3 tools/run_gate.py --only test_live_review.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_live_review.py)"""
 import asyncio, datetime, glob, json, os, re, sys, urllib.request
@@ -224,6 +226,28 @@ async def main():
         await pg.evaluate("document.querySelector('#tbNote').click()"); await pg.wait_for_timeout(900); s3 = await pg.evaluate(ROWS)
         check("9_tapping_the_open_notice_goes_to_todays_heads_up", s3['tab'] == 'today' and (s3['sheet'] != 'closed' or s3['page']), {k: s3[k] for k in ('tab', 'sheet', 'page')})   # (the Plan page, or the sheet where Plan has no page)
         check("no_page_errors_9", not errs, errs[:3]); await ctx.close()
+
+        # ---- 16. a pinch never runs past the map's own limits (it used to blow up to a blur, then jump back out when the fingers lifted)
+        ctx, pg, errs = await page()
+        cdp = await ctx.new_cdp_session(pg)
+        async def pinch(z, apart0, apart1):   # two fingers around the middle of the map, from apart0 to apart1 px: the furthest zooms shown while they moved, and where it settled
+            await pg.evaluate("z => { const m = sfcT.map; m.setView([32.68, -117.27], z, { animate: false }); window.pz = [m.getZoom()]; if (!window.pzOn) { window.pzOn = 1; m.on('zoom', () => window.pz.push(m.getZoom())); } }", z)
+            await pg.wait_for_timeout(300)
+            pts = lambda d: [{"x": 170 - d * .35, "y": 400 - d * .35, "id": 0}, {"x": 170 + d * .35, "y": 400 + d * .35, "id": 1}]
+            await cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": pts(apart0)})
+            for k in range(1, 11):
+                await cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": pts(apart0 + (apart1 - apart0) * k / 10)}); await pg.wait_for_timeout(30)
+            held = await pg.evaluate("sfcT.map.getZoom()")
+            await cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}); await pg.wait_for_timeout(700)
+            zs = await pg.evaluate("window.pz")
+            return {"held": round(held, 2), "min": round(min(zs), 2), "max": round(max(zs), 2), "end": await pg.evaluate("sfcT.map.getZoom()")}
+        r = await pinch(16, 40, 400)
+        check("16_zooming_in_with_two_fingers_stops_at_the_closest_zoom", r["max"] <= 17 and r["held"] == 17 and r["end"] == 17, r)
+        r = await pinch(7, 400, 40)
+        check("16_zooming_out_with_two_fingers_stops_at_the_farthest_zoom", r["min"] >= 6 and r["held"] == 6 and r["end"] == 6, r)
+        r = await pinch(12, 100, 300)
+        check("16_a_zoom_inside_the_limits_still_follows_the_fingers", 13.3 < r["held"] < 13.8 and r["end"] in (13, 14), r)
+        check("no_page_errors_16", not errs, errs[:3]); await ctx.close()
 
         # ---- 12. offline, Chart
         ctx, pg, errs = await page()

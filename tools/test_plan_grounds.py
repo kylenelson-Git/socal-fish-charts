@@ -220,7 +220,11 @@ async def main():
         for finished in (nob, few, yes): await finished.context.close()
         for mo in (1, 6, 10):
             pm = await page(now=datetime.datetime(2027, mo, 15, 20, 15, tzinfo=UTC), known=K5, land=with_fish(('Yellowfin tuna', 9, 0)))
-            got[mo] = [sig((await plan(pm, f, r, port))[0]) for f, r, port in cases]
+            got[mo] = []
+            for f, r, port in cases:
+                # Repeat the open-water counts test with the same fishing style across months.
+                await pm.evaluate("v => document.querySelector('#planOffshore').checked=v", f == 'best' and r == '40')
+                got[mo].append(sig((await plan(pm, f, r, port))[0]))
             await pm.context.close()
         for i, c in enumerate(cases):
             check(f"the_same_picks_in_january_june_and_october_{c[0].replace(' ', '_').lower()}_{c[1]}_nm_{c[2].split()[0].lower()}", got[1][i] and got[1][i] == got[6][i] == got[10][i], (got[1][i], got[6][i], got[10][i]))
@@ -266,6 +270,7 @@ async def main():
         # and no place offered for them is an artificial reef. (Which break leads is not this build's business; see the report.) The pinned day's own counts and water.
         for finished in (pg, k5, off): await finished.context.close()
         sd = await page(land=None, water=None)
+        await sd.check('#planOffshore')
         for port, rng in (('Mission Bay', '30'), ('Mission Bay', '40'), ('Point Loma', '30'), ('Point Loma', '40')):
             Q, tq = await plan(sd, 'best', rng, port)
             check(f"december_yellowfin_lead_the_best_bet_from_{port.split()[0].lower()}_{port.split()[1].lower()}_at_{rng}_nm_on_the_pinned_days_counts_and_water", Q and Q['pick'] == 'Yellowfin tuna' and (Q.get('lead') or {}).get('kind') == 'prized' and Q['spots'] and not any(s.get('art') or s.get('known') for s in Q['spots']) and not any('warmer' in x for s in Q['all'] for x in s['why']), Q and (Q['pick'], Q.get('lead'), names(Q)))
