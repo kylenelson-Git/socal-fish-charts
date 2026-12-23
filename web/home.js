@@ -241,8 +241,8 @@ window.sfcHomeStart = A => {
 
   // the map's own doors
   onClick(brand, () => go('home'));
-  onClick($('#btnLayers'), () => {
-    if (cur === 'map' && sheetEl.dataset.state !== 'closed' && !$('#p-layers').hidden) { setSheet('closed'); return; }
+  onClick($('#btnAll'), () => {
+    $('#optClose').click();
     const open = () => { routing = true; try { tab('layers'); setSheet('half'); } finally { routing = false; } };
     if (cur !== 'map') toMap(open); else open();   // from a section whose panel is up: the map first, then its Layers
   });

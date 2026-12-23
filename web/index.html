@@ -64,12 +64,9 @@
   <ul id="portList"></ul>
 </section>
 <header id="top">
-  <div class="brand"><button type="button" class="pname" id="brandHome" aria-label="Saltwater Dashboard" disabled><i class="pbar" aria-hidden="true"></i><b class="psd" aria-hidden="true">SD</b><span class="pfull" aria-hidden="true"><b>SALTWATER</b><small>DASHBOARD</small></span></button><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">beta<span class="fbi"> <i class="ic ic-chat" aria-hidden="true"></i></span></button></div>
+  <div class="brand"><button type="button" class="pname" id="brandHome" aria-label="Saltwater Dashboard" disabled><i class="pbar" aria-hidden="true"></i><b class="psd" aria-hidden="true">SD</b><span class="pfull" aria-hidden="true"><b>SALTWATER</b><small>DASHBOARD</small></span></button></div>
   <button id="stamp" class="stamp" type="button" aria-label="Today's conditions">Loading today's data…</button>
   <button id="recPill" class="recpill" type="button" hidden aria-label="Track recording. Tap twice to stop."></button>
-  <button id="btnSet" class="setbtn" type="button" aria-label="Settings" aria-haspopup="dialog" title="Settings">
-    <i class="ic ic-settings" aria-hidden="true"></i>
-  </button>
 </header>
 
 <div id="map" aria-label="Chart"></div>
@@ -78,35 +75,18 @@
   <button type="button" data-mode="chart" aria-label="Chart: NOAA nautical chart"><i class="ic ic-chart" aria-hidden="true"></i><span>Chart</span></button>
   <button type="button" data-mode="gray" class="on" aria-label="Bottom: seafloor relief"><i class="ic ic-bottom" aria-hidden="true"></i><span>Bottom</span></button>
   <button type="button" data-mode="sat" aria-label="Satellite: aerial photos"><i class="ic ic-satellite" aria-hidden="true"></i><span>Satellite</span></button>
-  <button type="button" data-mode="temps" aria-label="Temps: water temperature"><i class="ic ic-temps" aria-hidden="true"></i><span>Temps</span></button>
   <button type="button" data-mode="wind" aria-label="Wind: wind and seas forecast"><i class="ic ic-wind" aria-hidden="true"></i><span>Wind</span></button>
 </div>
 
 <div id="tools">
-  <button type="button" id="btnLayers" aria-label="Layers" title="Layers" aria-haspopup="dialog">
+  <button type="button" id="btnLive" class="opt" hidden aria-label="Share my location with my group" title="Live location">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.6"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4" fill="none" stroke-linecap="round"/></svg><em aria-hidden="true"></em>
+  </button>
+  <button type="button" id="btnLayers" aria-label="Layers and tools" title="Layers" aria-haspopup="dialog" aria-expanded="false" aria-controls="optPanel">
     <i class="ic ic-layers" aria-hidden="true"></i>
   </button>
   <button type="button" id="btnLocate" aria-label="Show my position" title="My position">
     <i class="ic ic-locate" aria-hidden="true"></i>
-  </button>
-  <button type="button" id="btnMore" aria-label="More map tools: crosshair, currents, route and track" aria-expanded="false" title="More tools">
-    <i class="ic ic-more i-more" aria-hidden="true"></i>
-    <svg viewBox="0 0 24 24" aria-hidden="true" class="i-less"><path d="m6 15 6-6 6 6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-  </button>
-  <button type="button" id="btnCross" class="opt" aria-label="Crosshair readout" title="Crosshair">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v7M12 15v7M2 12h7M15 12h7" fill="none"/><circle cx="12" cy="12" r="1.6"/></svg>
-  </button>
-  <button type="button" id="btnCur" class="opt" aria-label="Current arrows on or off" aria-pressed="false" title="Current arrows">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 8.5c2.2-2.6 4.3-2.6 6.5 0s4.3 2.6 6.5 0h4.5M17 5.5l3 3-3 3M2.5 16.5c2.2-2.6 4.3-2.6 6.5 0s4.3 2.6 6.5 0h4.5M17 13.5l3 3-3 3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-  </button>
-  <button type="button" id="btnRuler" class="opt" aria-label="Measure a route" title="Route and ruler">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="18" r="2.4"/><circle cx="19" cy="6" r="2.4"/><path d="M7 16.5 17 7.5" fill="none" stroke-dasharray="2.6 2.4"/></svg>
-  </button>
-  <button type="button" id="btnTrack" class="opt" aria-label="Record a track" title="Record track">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none"/><circle cx="12" cy="12" r="4.2"/></svg>
-  </button>
-  <button type="button" id="btnLive" class="opt" hidden aria-label="Share my location with my group" title="Live location">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.6"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4" fill="none" stroke-linecap="round"/></svg><em aria-hidden="true"></em>
   </button>
   <button type="button" id="btnSpot" class="spotbtn" aria-label="Save this spot" title="Save a spot">
     <i class="ic ic-mark" aria-hidden="true"></i>
@@ -116,54 +96,60 @@
   </button>
 </div>
 
-<div id="curPick" class="curpick" hidden>
-  <button type="button" id="cpMini" class="cpmini" aria-expanded="false" aria-controls="cpAhead cpDepth">Now ▾</button>
-  <div class="cprow" id="cpAhead" role="group" aria-label="Current arrows: now or a forecast" hidden><button type="button" data-ahead="0" class="on">Now</button><button type="button" data-ahead="6">+6 h</button><button type="button" data-ahead="12">+12 h</button><button type="button" data-ahead="24">+24 h</button><button type="button" data-ahead="48">+48 h</button></div>
-  <div class="cprow" id="cpDepth" role="group" aria-label="Current arrows: depth"><button type="button" data-depth="0">Surface</button><button type="button" data-depth="50">50 ft</button><button type="button" data-depth="100">100 ft</button><button type="button" data-depth="200">200 ft</button></div>
+<!-- water temperature and currents: each button's left half turns it on or off, its right half picks the day -->
+<div id="lowLeft">
+  <div id="scaleNm" aria-hidden="true"></div>
+  <div id="difDays" role="status" hidden><i class="ic ic-alert" aria-hidden="true"></i> Different days</div>
+  <div id="wbShelf" role="dialog" aria-label="Pick a day" hidden></div>
+  <div id="waterBtns" role="group" aria-label="Water temperature and currents">
+    <div class="wb" id="wbT"><button type="button" class="wbon" id="btnTemps" aria-pressed="false"><i class="ic ic-temps" aria-hidden="true"></i><b>Temps</b> <small>OFF</small></button><button type="button" class="wbday" id="tempsDay" aria-haspopup="dialog" aria-expanded="false" aria-controls="wbShelf" hidden></button></div>
+    <div class="wb" id="wbC"><button type="button" class="wbon" id="btnCur" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 8.5c2.2-2.6 4.3-2.6 6.5 0s4.3 2.6 6.5 0h4.5M17 5.5l3 3-3 3M2.5 16.5c2.2-2.6 4.3-2.6 6.5 0s4.3 2.6 6.5 0h4.5M17 13.5l3 3-3 3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Currents</b> <small>OFF</small></button><button type="button" class="wbday" id="curDay" aria-haspopup="dialog" aria-expanded="false" aria-controls="wbShelf" hidden></button></div>
+  </div>
 </div>
 
 <div id="legend" hidden></div>
 
-<div id="botBar" hidden>
-  <button type="button" class="barfold" aria-expanded="true" aria-label="Hide these options">▾</button><p class="barsum"></p>
-  <div class="optline"><span class="optlbl">Map</span><div class="optrow" id="botStyle" role="group" aria-label="Bottom map style">
-    <button type="button" data-tone="relief">Relief</button><button type="button" data-tone="color">Blue</button><button type="button" data-tone="bands">Depth colors</button><button type="button" data-tone="sharp">Sharp</button><button type="button" data-tone="gray">Gray</button>
-  </div></div>
-  <div class="optline"><span class="optlbl">Show</span><div class="optrow" id="botOpts" role="group" aria-label="Show on the bottom map">
-    <button type="button" data-opt="lBtype"><i class="ic ic-shell" aria-hidden="true"></i> Bottom type</button><button type="button" data-opt="lFit" id="obFit"><i class="ic ic-palette" aria-hidden="true"></i> Fit colors</button><button type="button" data-opt="dShallow" id="obShallow">Shallow: under 10 ft</button><button type="button" data-opt="dBand" id="obBand">Depth band</button><button type="button" data-opt="lHigh">▲ High spots</button><button type="button" data-opt="lSteep">Steep edges</button><button type="button" data-opt="dHard">Rocky bottom</button><button type="button" data-opt="lStruct"><i class="ic ic-spot" aria-hidden="true"></i> Wrecks and reefs</button>
-  </div></div>
-</div>
-
-<div id="dayBar" hidden>
-  <button type="button" class="barfold" aria-expanded="true" aria-label="Hide these options">▾</button><p class="barsum"></p>
-  <div class="tbrow">
-    <div id="ovPick" class="seg" role="tablist" aria-label="Water map">
+<!-- the view that's on, tapped again, or Layers: that view's switches and the map's tools in one short panel -->
+<section id="optPanel" role="dialog" aria-label="Layers and tools" tabindex="-1" hidden>
+  <div class="ophead"><button type="button" class="beta" data-fb aria-label="Beta. Send an idea or report a bug">Beta: send an idea or report a bug</button><button type="button" id="opLive" hidden>Live location</button><button type="button" class="opx" id="optClose" aria-label="Close">×</button></div>
+  <div id="dayBar" hidden>
+    <div class="segs"><div id="ovPick" class="seg" role="tablist" aria-label="Water map">
       <button type="button" data-ov="temp" class="on"><i class="ic ic-temps" aria-hidden="true"></i>Temperature</button><button type="button" data-ov="chl"><i class="ic ic-water" aria-hidden="true"></i>Water color</button>
-    </div>
-  </div>
-  <div class="tbrow" id="tbSrc">
-    <div id="srcPick" class="seg" role="tablist" aria-label="Which temperature map">
-      <button type="button" data-src="best" class="on">Best guess</button><button type="button" data-src="sat">Latest satellite</button>
-    </div>
-  </div>
-  <div class="optline" id="tbOpts"><span class="optlbl">Show</span><div class="optrow" id="tempOpts" role="group" aria-label="Show on the temperature map">
-    <button type="button" data-opt="lBreaks">Breaks</button><button type="button" data-opt="lIso">Degree lines</button><button type="button" data-opt="tBand" id="obTemp">Highlight</button><button type="button" data-opt="stretch">Stretch colors</button>
-  </div></div>
-  <div class="tbrow" id="tbDays" hidden>
+    </div><div class="seg" id="tbSrc"><div id="srcPick" role="tablist" aria-label="Which temperature map">
+      <button type="button" data-src="best" class="on">Best guess</button><button type="button" data-src="sat">Satellite</button>
+    </div></div></div>
+    <div class="tbrow" id="tbDays" hidden>
     <button type="button" id="dayPlay" aria-label="Play the last six days"><i class="ic ic-play" aria-hidden="true"></i></button>
     <input type="range" id="daySlider" min="0" max="5" step="1" value="5" aria-label="Satellite day to show">
     <span id="dayLabel"></span>
   </div>
-  <p id="tbNote" role="button" tabindex="0" aria-label="Where this map comes from. Tap to read it all."></p>
-</div>
-
-<div id="wxBar" hidden>
-  <button type="button" class="barfold" aria-expanded="true" aria-label="Hide these options">▾</button><p class="barsum"></p>
-  <div class="wxtop">
-    <div id="wxView" role="tablist" aria-label="What the wind map shows">
-      <button type="button" data-v="wind" class="on">Wind</button><button type="button" data-v="gust">Gusts</button><button type="button" data-v="seas">Seas</button><button type="button" data-v="rain">Rain</button>
-    </div>
+    <p id="tbNote" role="button" tabindex="0" aria-label="Where this map comes from. Tap to read it all."></p>
   </div>
+  <div id="botBar" hidden>
+    <div class="optrow scrolls" id="botStyle" role="group" aria-label="Bottom map style">
+    <button type="button" data-tone="relief">Relief</button><button type="button" data-tone="color">Blue</button><button type="button" data-tone="bands">Depth colors</button><button type="button" data-tone="sharp">Sharp</button><button type="button" data-tone="gray">Gray</button>
+  </div>
+    <div class="optrow scrolls" id="botOpts" role="group" aria-label="Show on the bottom map">
+    <button type="button" data-opt="lBtype"><i class="ic ic-shell" aria-hidden="true"></i> Bottom type</button><button type="button" data-opt="lFit" id="obFit"><i class="ic ic-palette" aria-hidden="true"></i> Fit colors</button><button type="button" data-opt="dShallow" id="obShallow">Shallow: under 10 ft</button><button type="button" data-opt="dBand" id="obBand">Depth band</button><button type="button" data-opt="lHigh">▲ High spots</button><button type="button" data-opt="lSteep">Steep edges</button><button type="button" data-opt="dHard">Rocky bottom</button><button type="button" data-opt="lStruct"><i class="ic ic-spot" aria-hidden="true"></i> Wrecks and reefs</button>
+  </div>
+  </div>
+  <div id="windBar" hidden><div id="wxView" role="tablist" aria-label="What the wind map shows">
+      <button type="button" data-v="wind" class="on">Wind</button><button type="button" data-v="gust">Gusts</button><button type="button" data-v="seas">Seas</button><button type="button" data-v="rain">Rain</button>
+    </div></div>
+  <div class="optrow" id="tempOpts" role="group" aria-label="Show on the map"><button type="button" data-opt="lBreaks">Breaks</button><button type="button" data-opt="lIso">Degrees</button><button type="button" data-opt="lCounts">Fish counts</button><button type="button" data-opt="lSpots">Spots</button></div>
+  <div id="opTools">
+    <button type="button" id="btnCross" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v7M12 15v7M2 12h7M15 12h7" fill="none"/><circle cx="12" cy="12" r="1.6"/></svg><span>Crosshair</span></button>
+    <button type="button" id="btnRuler"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="18" r="2.4"/><circle cx="19" cy="6" r="2.4"/><path d="M7 16.5 17 7.5" fill="none" stroke-dasharray="2.6 2.4"/></svg><span>Route</span></button>
+    <button type="button" id="btnTrack"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none"/><circle cx="12" cy="12" r="4.2"/></svg><span>Track</span></button>
+    <button type="button" id="btnNight" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a8.5 8.5 0 0 0 10.5 10.5z" fill="none" stroke-linejoin="round"/></svg><span>Night</span></button>
+    <button type="button" id="btnAll" aria-haspopup="dialog"><i class="ic ic-layers" aria-hidden="true"></i><span>All layers</span></button>
+    <button type="button" id="btnSet" aria-haspopup="dialog" aria-expanded="false"><i class="ic ic-settings" aria-hidden="true"></i><span>Settings</span></button>
+  </div>
+</section>
+
+<!-- along the bottom edge: the wind's hours, the crosshair's reading, the credits -->
+<div id="low">
+  <div id="wxBar" hidden>
   <div class="wxbot">
     <button type="button" id="wxPlay" aria-label="Play the forecast"><i class="ic ic-play" aria-hidden="true"></i></button>
     <div class="wxrange">
@@ -171,7 +157,11 @@
       <input type="range" id="wxSlider" min="0" max="32" step="1" value="0" aria-label="Forecast time"><div id="wxDays" aria-hidden="true"></div>
     </div>
   </div>
+  </div>
+  <div id="hud" hidden></div>
+  <div id="credits"><span id="crSrc"></span><span class="nfn">not for navigation</span><button type="button" id="crAll" aria-haspopup="dialog" aria-expanded="false" aria-controls="credCard" aria-label="All credits">All credits</button></div>
 </div>
+<section id="credCard" role="dialog" aria-label="Map credits" hidden></section>
 
 <section id="navbar" hidden aria-live="polite" aria-label="Navigation">
   <div class="navtop"><span class="navarrow"><i class="ic ic-go" aria-hidden="true"></i></span><strong id="navName"></strong><button type="button" id="navDashBtn" aria-expanded="false" aria-controls="navDash">Dash ▾</button><button type="button" id="navEnd">End</button></div>

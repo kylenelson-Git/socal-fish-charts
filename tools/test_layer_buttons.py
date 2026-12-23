@@ -21,7 +21,7 @@ STATE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && get
   const list = s => q(s).map(e => ({ t: (e.innerText || '').replace(/\\s+/g, ' ').trim() || e.getAttribute('aria-label') || '', id: e.id, on: e.classList.contains('on') || e.getAttribute('aria-pressed') === 'true', off: e.disabled, b: box(e) }));
   for (let y = 4; y < Hh; y += 8) for (let x = 4; x < W; x += 8) { all++; const e = document.elementFromPoint(x, y); if (e && e.closest('#map') && !e.closest('.leaflet-control, #hud')) map++; }
   const cut = q('#waterBtns *, #wbShelf *, #difDays, #credits .nfn, #credits button, #scaleNm, #optPanel button, #hud *, .dnote').filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline' && !e.closest('.scrolls') && !e.matches('.scrolls')).map(e => (e.id || e.className) + ':' + e.innerText);
-  return { W, H: Hh, share: Math.round(100 * map / all), mode: sfcT.S.mode, tabs: list('#modes button'), temps: one('#wbT'), curs: one('#wbC'), tBtn: list('#btnTemps')[0], cBtn: list('#btnCur')[0], tDay: list('#tempsDay')[0], cDay: list('#curDay')[0],
+  return { W, H: Hh, share: Math.round(100 * map / all), mode: sfcT.layers.S.mode, tabs: list('#modes button'), temps: one('#wbT'), curs: one('#wbC'), tBtn: list('#btnTemps')[0], cBtn: list('#btnCur')[0], tDay: list('#tempsDay')[0], cDay: list('#curDay')[0],
     shelf: one('#wbShelf'), shelfText: txt('#wbShelf'), days: list('#wbShelf .days button'), hour: txt('#wbShelf .hr span'), hours: list('#wbShelf .hr button'), dif: txt('#difDays'), difBox: one('#difDays'), notes: txt('.dnote'), key: txt('#legend'), stamp: txt('#stamp'),
     tools: list('#tools button'), opt: one('#optPanel'), optText: txt('#optPanel'), optBtn: list('#optPanel button'), credits: txt('#credits'), credBox: one('#credits'), credCard: txt('#credCard'), scale: txt('#scaleNm'), scaleBox: one('#scaleNm'), hud: txt('#hud'), hudBox: one('#hud'), wx: one('#wxBar'), top: one('#top'), modes: one('#modes'), legend: one('#legend'), sheet: document.querySelector('#sheet').dataset.state,
     read: one('#readout'), tags: q('.buoytag').length, over: document.documentElement.scrollWidth > W, cut, old: q('.leaflet-control-scale, .leaflet-control-attribution, #btnMore, #curPick, #tools .opt:not(#btnLive), #top #btnSet, #top .beta').length }; })()"""
@@ -90,7 +90,7 @@ async def main():
             if not side: check(f"{k}_options_leave_the_map", s["share"] >= (35 if small else 60 if vp[1] > 800 else 45), s["share"])
             await pg.evaluate("sfcT.map.fire('click', { latlng: sfcT.map.getCenter() })"); s = await st(pg)
             check(f"{k}_touching_the_map_closes_it", not s["opt"] and not s["read"] and s["temps"], [s["opt"], s["read"]])
-            await pg.evaluate("sfcT.S.cross = true; sfcT.layers.apply()"); s = await st(pg, 600); await pg.screenshot(path=f"{OUT}/{k}-cross.png")
+            await pg.evaluate("sfcT.layers.S.cross = true; sfcT.layers.apply()"); s = await st(pg, 600); await pg.screenshot(path=f"{OUT}/{k}-cross.png")
             check(f"{k}_crosshair_strip_at_the_bottom", s["hudBox"] and s["hudBox"][3] >= s["H"] - 24 and s["hudBox"][3] - s["hudBox"][1] <= 66 and "nm from port" in s["hud"] and "°F" in s["hud"] and "Sun 2 PM" in s["hud"] and not clashes(s) and not s["cut"], [s["hud"], s["hudBox"], clashes(s), s["cut"]])
             await pg.click("#modes [data-mode=wind]"); s = await st(pg, 900); await pg.screenshot(path=f"{OUT}/{k}-wind.png")
             check(f"{k}_wind_fits", s["wx"] and not clashes(s) and not s["cut"] and s["temps"], [s["wx"], clashes(s), s["cut"]])
@@ -197,8 +197,8 @@ async def main():
             check("the_view_thats_on_opens_the_panel", bool(s["opt"]) and all(n in names for n in ("Temperature", "Water color", "Best guess", "Satellite", "Breaks", "Degrees", "Fish counts", "Spots", "Crosshair", "Route", "Track", "Night", "All layers", "Settings")), names)
             check("no_headings_highlight_or_stretch", not any(w in s["optText"] for w in ("Highlight", "Stretch", "SHOW", "Show ")), s["optText"])
             check("the_beta_button_is_in_the_panel", any("eta" in n for n in names), names)
-            s = await press(pg, "#optPanel [data-opt=lSpots]"); check("spots_switch_works", await pg.evaluate("sfcT.S.spots") is False and s["opt"], None)
-            s = await press(pg, "#optPanel [data-opt=lCounts]"); check("counts_switch_works", await pg.evaluate("sfcT.S.counts") is False and s["opt"], None)
+            s = await press(pg, "#optPanel [data-opt=lSpots]"); check("spots_switch_works", await pg.evaluate("sfcT.layers.S.spots") is False and s["opt"], None)
+            s = await press(pg, "#optPanel [data-opt=lCounts]"); check("counts_switch_works", await pg.evaluate("sfcT.layers.S.counts") is False and s["opt"], None)
             s = await press(pg, "#btnCross", 600); check("crosshair_opens_its_strip", s["hudBox"] and not s["opt"], [s["hudBox"], s["opt"]])
             check("crosshair_says_port_without_a_position", "nm from port" in s["hud"], s["hud"])
             await pg.evaluate("sfcT.layers.fix(32.7, -117.4)"); s = await st(pg, 500); check("crosshair_says_boat_while_its_position_is_fresh", "nm from the boat" in s["hud"], s["hud"])
@@ -213,7 +213,7 @@ async def main():
             await close(ctx, "options", errs)
             ctx, pg, errs = await page(state={"mode": "gray"}); s = await press(pg, "#btnLayers"); names = [x["t"] for x in s["optBtn"]]
             check("bottom_has_its_own_switches", all(any(n in x for x in names) for n in ("Relief", "Blue", "Depth colors", "Sharp", "Gray", "Bottom type")) and "Water color" not in names, names)
-            await press(pg, "#botStyle [data-tone=sharp]"); check("a_map_style_can_be_picked", await pg.evaluate("sfcT.S.tone") == "sharp"); await close(ctx, "bottom", errs)
+            await press(pg, "#botStyle [data-tone=sharp]"); check("a_map_style_can_be_picked", await pg.evaluate("sfcT.layers.S.tone") == "sharp"); await close(ctx, "bottom", errs)
             ctx, pg, errs = await page(init="navigator.geolocation.watchPosition = () => 1; navigator.geolocation.clearWatch = () => {};"); await pg.click("#btnLayers"); await pg.click("#btnTrack"); s = await st(pg, 500)
             check("a_recording_stays_in_view_with_its_stop", await pg.evaluate("(e => e.getClientRects().length > 0 && /Tap twice to stop/.test(e.getAttribute('aria-label')))(document.querySelector('#recPill'))") and not s["opt"], None); await close(ctx, "track", errs)
 
