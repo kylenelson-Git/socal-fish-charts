@@ -385,8 +385,6 @@ async def written(b):   # every way a list can be written: each spot lands where
     for i, name in enumerate(("Marker 2023-05-14 06:30", "Ledge 24 30", "The 182", "Kelp 28.5")):   # a name over the numbers in a picture: the line it becomes reads the same
         r = await pg.evaluate("t => { const a = sfcT.parseSpots(t), b = sfcT.parseSpots(a.spots.map(x => x.raw).join('\\n')); return [a, b].map(r => r.spots.map(x => [x.lat, x.lon, !!x.two])); }", name + "\n32 45.123 N 117 22.456 W"); check(f"a_picture_line_reads_the_same_{i + 1}", r[0] == r[1] == [[32.75205, -117.374267, False]], (name, r))
     r = await pg.evaluate("t => { const s = performance.now(); sfcT.parseSpots(t); return performance.now() - s; }", "32.76" + " " * 4000 + "x\n32.7621, -117.3743"); check("a_long_gap_is_quick", r < 1000, r)
-    await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.fill("#asText", "\n".join([f"{32 + i / 1000:.4f}, -117.3743" for i in range(230)] + ["Ledge 28.5, -117.3743, 32.7621", "33.1000, -117.4000"]))
-    r = await pg.evaluate("[document.querySelectorAll('#asList li.doubt').length, document.querySelectorAll('.aspin.doubt').length, document.querySelector('#asList .more').textContent]"); check("one_that_is_hard_to_read_is_always_listed", r == [1, 1, "and 1 more"], r)
     await ctx.close()
 
 async def pasted(b):   # lists copied from a page or a note: the names leave out list numbers, web addresses and stray brackets, and the positions stay as they were
@@ -428,8 +426,11 @@ async def pasted(b):   # lists copied from a page or a note: the names leave out
 
 async def many(b):   # a long pasted list: typing a name stays quick
     ctx, pg = await page(b); await lay(pg, A); await pg.evaluate("t => { const x = document.querySelector('#asText'); x.value = t; x.dispatchEvent(new Event('input', { bubbles: true })); }", "\n".join(f"{32.5 + (i % 100) * .01:.4f} {-117.3 - (i // 100) * .01:.4f}" for i in range(5000)))
-    ms = await pg.evaluate("() => { const i = document.querySelector('#asList input'), t = []; for (let k = 0; k < 7; k++) { i.value += 'a'; const s = performance.now(); i.dispatchEvent(new Event('input', { bubbles: true })); t.push(performance.now() - s); } return t.sort((a, b) => a - b)[3]; }"); await ctx.close()
+    ms = await pg.evaluate("() => { const i = document.querySelector('#asList input'), t = []; for (let k = 0; k < 7; k++) { i.value += 'a'; const s = performance.now(); i.dispatchEvent(new Event('input', { bubbles: true })); t.push(performance.now() - s); } return t.sort((a, b) => a - b)[3]; }")
     check("naming_in_a_list_of_5000_is_quick", ms < 40, ms)
+    await pg.evaluate("t => { const x = document.querySelector('#asText'); x.value = t; x.dispatchEvent(new Event('input', { bubbles: true })); }", "\n".join([f"{32 + i / 1000:.4f}, -117.3743" for i in range(230)] + ["Ledge 28.5, -117.3743, 32.7621", "33.1000, -117.4000"]))
+    r = await pg.evaluate("[document.querySelectorAll('#asList li.doubt').length, document.querySelectorAll('.aspin.doubt').length, document.querySelector('#asList .more').textContent]"); check("one_that_is_hard_to_read_is_always_listed", r == [1, 1, "and 1 more"], r)
+    await ctx.close()
 
 async def run():
     async with async_playwright() as p:
