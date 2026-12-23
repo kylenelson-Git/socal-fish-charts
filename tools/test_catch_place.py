@@ -46,8 +46,8 @@ async def main():
             await pg.route("**/sw.js", lambda r: r.abort())
             await pg.route(lambda u: not u.startswith(BASE), lambda r: r.abort())
             if log:
-                await pg.goto(BASE + "licenses.html"); await pg.evaluate(PUT, log)
-            await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
+                await pg.goto(BASE + "licenses.html", timeout=60000); await pg.evaluate(PUT, log)
+            await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=60000); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)   # (a busy machine opens a page slowly; taps keep the short limit)
             await pg.wait_for_timeout(700)
             return ctx, pg
         T = lambda pg, sel: pg.evaluate("s => { const e = document.querySelector(s); return e && e.checkVisibility() ? e.innerText.replace(/\\s+/g, ' ').trim() : ''; }", sel)
