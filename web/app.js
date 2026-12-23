@@ -1876,7 +1876,7 @@ function legend() {
 }
 let rt = null;
 map.on('moveend', () => { if (!D || !S.stretch || S.ov !== 'temp') return; clearTimeout(rt); rt = setTimeout(() => { const o = range.join(); computeRange(); if (range.join() !== o) { water.redraw(); legend(); } }, 250); });
-map.on('zoomend', () => { if (D && S.spots && markZ() !== mkZ) buildMarkers(); if ((S.tone === 'bands' || S.tone === 'relief') && S.mode === 'gray') { reliefSync(); legend(); } });   // spot markers: only when their labels change (v0.10.1)
+map.on('zoomend', () => { if (D && markZ() !== mkZ) buildMarkers(); if ((S.tone === 'bands' || S.tone === 'relief') && S.mode === 'gray') { reliefSync(); legend(); } });   // spot markers: only when their labels change (v0.10.1)
 map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 
 // ---------- apply settings ----------
@@ -3185,16 +3185,17 @@ function drawPlaces() {
   if (D && D.buoys && map.hasLayer(buoysL)) for (const b of D.buoys) if (b.f24 != null) { const p = map.latLngToContainerPoint([b.lat, b.lon]); taken.push({ l: p.x - 21, r: p.x + 21, t: p.y - 10, b: p.y + 10 }); }
   const items = [...PLACES.towns.map(t => ({ n: t[0], ll: L.latLng(t[1], t[2]), r: t[3], k: 'town' })), ...PLACES.piers.map(p => ({ n: p[0], ll: L.latLng(p[1], p[2]), r: 1.5, k: 'pier' })), ...canyonNames(z)]   // piers after the big towns, before the small ones
     .filter(x => (x.k === 'canyon' ? z >= 9 : x.k === 'pier' ? z >= 11 : x.r === 1 ? z >= 8 : z >= 10) && vb.contains(x.ll)).sort((a, b) => a.r - b.r);
+  const pins = map.hasLayer(spotsL) ? visibleSpots().map(s => { const p = map.latLngToContainerPoint([s.lat, s.lon]); return { l: p.x - 4, r: p.x + 4, t: p.y - 8, b: p.y + 8 }; }) : [];
   for (const x of items) {
     const pt = map.latLngToContainerPoint(x.ll), w = x.n.length * (x.r === 1 ? 7.6 : 6.8) + (x.k === 'pier' ? 14 : 0), h = x.note ? 30 : 17;
     // a pier's name sits seaward (west) of it; a town's name goes on its spot, or just above or below it when that's taken
-    const tries = x.k === 'pier' ? [0] : x.pin ? [x.note ? 23 : 17, x.note ? -23 : -17] : [0, -15, 15], free = dy => { const bx = x.k === 'pier' ? { l: pt.x - w, r: pt.x + 6, t: pt.y - h / 2, b: pt.y + h / 2 }
-      : { l: pt.x - w / 2, r: pt.x + w / 2, t: pt.y + dy - h / 2, b: pt.y + dy + h / 2 }; return taken.some(o => bx.l < o.r + 4 && bx.r > o.l - 4 && bx.t < o.b && bx.b > o.t) ? null : bx; };
-    let dy = null, bx = null; for (const t of tries) { bx = free(t); if (bx) { dy = t; break; } }
+    const tries = x.k === 'pier' ? [0] : x.pin ? [0, 5, -5, 35, -35].flatMap(dx => [[x.note ? 23 : 17, dx], [x.note ? -23 : -17, dx]]) : [0, -15, 15], free = (t, off) => { const [dy, dx = 0] = [t].flat(); const bx = x.k === 'pier' ? { l: pt.x - w, r: pt.x + 6, t: pt.y - h / 2, b: pt.y + h / 2 }
+      : { l: pt.x + dx - w / 2, r: pt.x + dx + w / 2, t: pt.y + dy - h / 2, b: pt.y + dy + h / 2 }; return [...taken, ...(off || [])].some(o => bx.l < o.r + 4 && bx.r > o.l - 4 && bx.t < o.b && bx.b > o.t) ? null : bx; };
+    let dy = null, dx = 0, bx = null; for (const off of x.k === 'canyon' ? [pins, null] : [null]) { for (const t of tries) { bx = free(t, off); if (bx) { [dy, dx = 0] = [t].flat(); break; } } if (bx) break; }   // a canyon's name keeps off the spots' pins where it can
     if (!bx) continue;
     taken.push(bx);
     placesL.addLayer(L.marker(x.ll, { pane: 'places', interactive: false, keyboard: false,
-      icon: L.divIcon({ className: `plc ${x.k} r${Math.floor(x.r)}`, html: `<span${dy ? ` style="margin-top:${dy}px"` : ''}>${esc(x.n)}${x.k === 'pier' ? '<i></i>' : ''}${x.note ? `<small>${esc(x.note)}</small>` : ''}</span>`, iconSize: [0, 0] }) }));
+      icon: L.divIcon({ className: `plc ${x.k} r${Math.floor(x.r)}`, html: `<span${dy ? ` style="margin:${dy}px 0 0 ${dx}px"` : ''}>${esc(x.n)}${x.k === 'pier' ? '<i></i>' : ''}${x.note ? `<small>${esc(x.note)}</small>` : ''}</span>`, iconSize: [0, 0] }) }));
   }
 }
 map.on('zoomend moveend', () => drawPlaces());

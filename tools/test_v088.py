@@ -22,6 +22,8 @@ CANYONS = {"Hueneme Canyon", "Mugu Canyon", "Dume Canyon", "Santa Monica Canyon"
 PINNED = {"Carlsbad Canyon", "La Jolla Canyon", "Coronado Canyon", "Catalina Canyon", "San Clemente Canyon"}   # these have a pin in data/spots.json
 CLAB = """() => [...document.querySelectorAll('.plc.canyon span')].map(e => ({ n: e.firstChild.textContent, note: (e.querySelector('small') || {}).textContent || '' }))"""
 PINS = """() => [...document.querySelectorAll('.leaflet-tooltip.lbl')].map(e => e.innerText.split(' · ')[0])"""
+UNDER = """() => { const pins = [...document.querySelectorAll('.leaflet-marks-pane path')].map(e => e.getBoundingClientRect()).filter(r => r.width);
+  return [...document.querySelectorAll('.plc.canyon span')].filter(e => { const b = e.getBoundingClientRect(); return pins.some(r => { const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2; return x > b.left && x < b.right && y > b.top - 4 && y < b.bottom + 4; }); }).map(e => e.innerText); }"""
 WEBDATA = pathlib.Path(__file__).resolve().parent.parent / "web" / "data"
 def data(n): return json.load(open(WEBDATA / n, encoding="utf-8"))
 
@@ -77,6 +79,18 @@ async def canyon_map(pg, check):
     await layer("#lSpots", False); off = {x["n"] for x in await pg.evaluate(CLAB)}
     await layer("#lSpots", True); on = {x["n"] for x in await pg.evaluate(CLAB)}
     check("canyons_with_the_pins_off_the_name_comes_back_and_leaves_again", "La Jolla Canyon" in off and "La Jolla Canyon" not in on, (off, on))
+    # the pins switched off, the map zoomed across 11, the pins switched back on: named once, neither twice nor not at all (review, Dec 22)
+    async def once(): c, t = [x["n"] for x in await pg.evaluate(CLAB)], await pg.evaluate(PINS); return {n: c.count(n) + t.count(n) for n in ("La Jolla Canyon",)}
+    seen = {}
+    for a, z in ((9, 11), (11, 10)):
+        await at(lj["lat"], lj["lon"], a); await layer("#lSpots", False); await at(lj["lat"], lj["lon"], z); await layer("#lSpots", True); seen[f"{a} to {z}"] = await once()
+    check("canyons_named_once_after_the_pins_go_off_and_on_across_zoom_11", all(v == 1 for d in seen.values() for v in d.values()), seen)
+    hid = []   # no spot's pin sits on a canyon's name (its rim may touch the first or last letter: off the Coronados, pins stand on every side)
+    for n in ("Catalina Canyon", "Coronado Canyon", "San Clemente Canyon", "La Jolla Canyon", "Box Canyon"):
+        for z in (9, 10):
+            await at(by[n]["lat"], by[n]["lon"], z); hid += [[n, z, h] for h in await pg.evaluate(UNDER)]
+    check("canyons_no_pin_covers_a_name", not hid, hid)
+    await at(lj["lat"], lj["lon"], 11)
     await pg.evaluate("document.querySelector('#modes [data-mode=wind]').click()"); await pg.wait_for_timeout(900); w = {x["n"] for x in await pg.evaluate(CLAB)}
     await pg.evaluate("document.querySelector('#modes [data-mode=gray]').click()"); await pg.wait_for_timeout(600)
     check("canyons_named_in_the_wind_view_too", "La Jolla Canyon" in w, w)
