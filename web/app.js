@@ -3481,7 +3481,7 @@ $('#wbShelf').onclick = async e => {
   await pickDay(of, iso);
 };
 function wbUI() {   // the two buttons, and the tag that says their days differ
-  const t = tempsOn() && !!D && S.ov !== 'none', c = curShown() !== 'off', busy = measuring || !!$('#navDash') && !$('#navDash').hidden; $('#lowLeft').classList.toggle('aside', busy);
+  const t = tempsOn() && !!D && S.ov !== 'none', c = curShown() !== 'off'; $('#lowLeft').classList.toggle('aside', measuring);   // (Go To's big panel puts them away itself: body.navdash)
   const set = (box, on, day, ov, two, says) => { const b = $(box).firstElementChild, d = $(box).lastElementChild; $(box).classList.toggle('on', on); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.querySelector('small').textContent = on ? 'ON' : 'OFF'; d.hidden = !on;
     if (on) { const h = `<span>${esc(ov)}</span><em>${esc(two)}</em><u aria-hidden="true">▴</u>`; if (d.dataset.h !== h) { d.innerHTML = h; d.dataset.h = h; } d.setAttribute('aria-label', `${says}: ${ov}, ${two}. Pick another day.`); } };
   const td = t ? tempsDayNow() : null, back = dayIdx != null && HIST && S.ov === 'temp';
