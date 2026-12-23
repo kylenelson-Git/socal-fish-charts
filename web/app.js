@@ -237,6 +237,7 @@ map.attributionControl.setPrefix(false);
 { const low = $('#low'), rb = $('#routebar'), root = document.documentElement.style;
   const fit = () => { const r = low.getBoundingClientRect(); if (r.height) root.setProperty('--low', `${Math.round(innerHeight - r.top)}px`); if (!rb.hidden) root.setProperty('--rbh', `${rb.offsetHeight}px`); };
   if (window.ResizeObserver) { const ro = new ResizeObserver(fit); ro.observe(low); ro.observe(rb); }
+  new MutationObserver(fit).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // the tab bar comes or goes (Home off): the strips move without changing size
   addEventListener('resize', fit); fit(); }
 function scaleNm() {   // a thin line of nautical miles, true at the middle of the map
   const y = map.getSize().y / 2, nm = map.distance(map.containerPointToLatLng([0, y]), map.containerPointToLatLng([100, y])) / 1852, el = $('#scaleNm');

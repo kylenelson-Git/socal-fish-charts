@@ -288,7 +288,7 @@ async def main():
         check("home_switched_off_keeps_todays_own_order", kept == {"first": "boatBox", "jump": False} and pb == {"in": "p-today", "trip": False}, {"kept": kept, "pb": pb})
         root = await pg.evaluate("getComputedStyle(document.documentElement).backgroundColor")
         check("home_switched_off_the_root_is_the_panels_color_as_before", root == "rgb(250, 246, 238)", root)   # (the printmaker Day panel, Dec 13; was white)
-        check("home_switched_off_is_the_app_as_before", not s["home"] and not s["picker"] and s["tabs"] == ["layers", "today", "spots", "marks", "log", "groups"] and s["sheetShown"] and off == {"disabled": True, "label": "Saltwater Dashboard", "layers": False, "homeon": False}, {"s": s, "off": off})
+        check("home_switched_off_is_the_app_as_before", not s["home"] and not s["picker"] and s["tabs"] == ["layers", "today", "spots", "marks", "log", "groups"] and s["sheetShown"] and off == {"disabled": True, "label": "Saltwater Dashboard", "layers": True, "homeon": False}, {"s": s, "off": off})   # (Dec 22: the map's Layers button opens the options panel, with Home or without)
         check("no_page_errors_switches", not errs, errs)
         await ctx.close()
 

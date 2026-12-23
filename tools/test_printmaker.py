@@ -202,7 +202,7 @@ async def main():
             lg = await pg.evaluate("(c => parseFloat(c.borderTopLeftRadius))(getComputedStyle(document.querySelector('#legend')))")
             check(f"{sd}: the_legend_frame_has_8_to_10_px_corners", 8 <= lg <= 10, lg)
             await pg.screenshot(path=f"{OUT}/map-{sd}.png")
-            rows = await pg.evaluate(CONTRAST, '#top, #legend, #tools, #modes, #lowLeft, #low'); left = await pg.evaluate(COLORS, '#top, #tools, #modes')
+            rows = await pg.evaluate(CONTRAST, '#top, #legend, #tools, #modes, #waterBtns, #difDays, #wbShelf, #low'); left = await pg.evaluate(COLORS, '#top, #tools, #modes')
             left += [x for x in await pg.evaluate(COLORS, '#legend') if x[1] != 'color' or x[0] == 'legend']
             panels = {}
             for name, how, sel in (("settings", "sfcT.home.go('settings')", "#setCard"), ("whats_new", "document.querySelector('#setNews').click()", "#newsCard"),
