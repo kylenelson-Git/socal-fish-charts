@@ -3616,6 +3616,8 @@ function fitLabels() {
   const stays = taken.length;
   if (tapMarker) { const p = map.latLngToContainerPoint(tapMarker.getLatLng()); take(p.x - 9, p.y - 9, 18, 18); }
   let ring = null; part(() => { if (navTarget) { const p = map.latLngToContainerPoint(navTarget.getLatLng()); take(p.x - 14, p.y - 14, 28, 28); ring = taken[taken.length - 1]; } });   // where Go To is headed
+  // a name or a temperature under that ring, or under the boat, may stand farther out than usual
+  const bp = boatM && map.latLngToContainerPoint(boatM.getLatLng()), under = p => (ring && Math.hypot(p.x - ring[0] - 14, p.y - ring[1] - 14) < 20) || (bp && Math.hypot(p.x - bp.x, p.y - bp.y) < 28), out4 = (p, w, dy) => (under(p) ? [17, 25].flatMap(d => [[p.x + d, p.y - dy], [p.x - d - w, p.y - dy]]) : []);
   const spots = map.hasLayer(spotsL) ? spotsL.getLayers().map(m => ({ m, p: map.latLngToContainerPoint(m.getLatLng()) })) : [];
   for (const { p } of spots) if (near(p)) take(p.x - spotR(z) - 1, p.y - spotR(z) - 1, 2 * spotR(z) + 2, 2 * spotR(z) + 2);
   if (S.mpa && MPAS && !(S.mode === 'wind')) for (const a of MPAS.areas) {
@@ -3645,8 +3647,7 @@ function fitLabels() {
   }
   const side = (l, w) => Math.max(2, Math.min(W - w - 2, l));
   // a closed or unconfirmed spot's word is never the color alone: close in it goes first of the names
-  const spotName = ({ m, p }, must) => { const t = m.sfcName, w = textW(t, '400 12px') + 12, c = place([[p.x + 14, p.y - 10], [p.x - 14 - w, p.y - 10], [p.x + 10, p.y - 26], [p.x + 10, p.y + 8], [p.x - w - 10, p.y - 26], [p.x - w - 10, p.y + 8], [p.x - w / 2, p.y - 30], [p.x - w / 2, p.y + 11], [side(p.x - w / 2, w), p.y - 30], [side(p.x - w / 2, w), p.y + 11],
-    [p.x + 17, p.y - 10], [p.x - 17 - w, p.y - 10], [p.x + 25, p.y - 10], [p.x - 25 - w, p.y - 10]], w, 20, '', p);   // (the last four: outside Go To's ring, then outside the boat)
+  const spotName = ({ m, p }, must) => { const t = m.sfcName, w = textW(t, '400 12px') + 12, c = place([[p.x + 14, p.y - 10], [p.x - 14 - w, p.y - 10], [p.x + 10, p.y - 26], [p.x + 10, p.y + 8], [p.x - w - 10, p.y - 26], [p.x - w - 10, p.y + 8], [p.x - w / 2, p.y - 30], [p.x - w / 2, p.y + 11], [side(p.x - w / 2, w), p.y - 30], [side(p.x - w / 2, w), p.y + 11], ...out4(p, w, 10)], w, 20, '', p);
     const at2 = c || (must ? (p.x + 14 + w < W - 2 ? [p.x + 14, p.y - 10] : p.x - 14 - w > 2 ? [p.x - 14 - w, p.y - 10] : [side(p.x - w / 2, w), p.y - 30]) : null); if (!c && must) take(at2[0], at2[1], w, 20); if (at2) add(spotNL, m.getLatLng(), 'sname', `<span class="lbl" style="left:${Math.round(at2[0] - p.x)}px;top:${Math.round(at2[1] - p.y)}px">${esc(t)}</span>`, { pane: 'marks' }); };
   if (z >= 11) for (const s of spots) if (s.m.sfcOff && near(s.p)) spotName(s, true);
   // 3. the landings: the town's name with its count under it, on the land side while the whole coast is in view
@@ -3665,7 +3666,7 @@ function fitLabels() {
   });
   // 4. the buoys' temperatures: on the buoy, or beside it with a small mark where it is; with no room, the mark alone
   buoys.forEach(({ y, q }, i) => part(() => { const t = `${y.f24.toFixed(1)}°`, w = Math.max(38, textW(t, '600 12px') + 13), h = 22;
-    const c = place([[q.x - w / 2, q.y - 11], [q.x + 7, q.y - 11], [q.x - w - 7, q.y - 11], [q.x - w / 2, q.y + 6], [q.x - w / 2, q.y - 28], [q.x + 7, q.y - 28], [q.x + 7, q.y + 6], [q.x - w - 7, q.y - 28], [q.x - w - 7, q.y + 6], [q.x + 17, q.y - 11], [q.x - w - 17, q.y - 11], [q.x + 25, q.y - 11], [q.x - w - 25, q.y - 11]], w, h, `b${i}`, q), on = c && c[1] === q.y - 11 && c[0] === q.x - w / 2;
+    const c = place([[q.x - w / 2, q.y - 11], [q.x + 7, q.y - 11], [q.x - w - 7, q.y - 11], [q.x - w / 2, q.y + 6], [q.x - w / 2, q.y - 28], [q.x + 7, q.y - 28], [q.x + 7, q.y + 6], [q.x - w - 7, q.y - 28], [q.x - w - 7, q.y + 6], ...out4(q, w, 11)], w, h, `b${i}`, q), on = c && c[1] === q.y - 11 && c[0] === q.x - w / 2;
     add(buoysL, L.latLng(y.lat, y.lon), 'buoyd', `${on ? '' : '<i class="buoydot"></i>'}${c ? `<div class="buoytag" style="left:${Math.round(c[0] - q.x)}px;top:${Math.round(c[1] - q.y)}px;width:${Math.ceil(w)}px">${t}</div>` : ''}`, { pane: 'tags', shape: [[-5, -5, 10, 10], ...(c ? [[c[0] - q.x, c[1] - q.y, w, h]] : [])], title: `Buoy: ${t}F`, tap: () => showReadout(L.latLng(y.lat, y.lon), null, y) }); }));
   // 5. the big towns, 6. canyon names (in Mexican waters always with their note), 7. the spots' names, 8. small towns and piers
   const word = x => { const q = at(x.ll.lat, x.ll.lng); if (!near(q, 160)) return; const h = x.note ? 30 : 17, w = x.k === 'canyon' && x.note ? Math.max(placeWidth(x), textW(x.note, '650 11px')) + 2 : placeWidth(x) + 2, mid = (dy, dx = 0) => [q.x + dx - w / 2, q.y + dy - h / 2];
