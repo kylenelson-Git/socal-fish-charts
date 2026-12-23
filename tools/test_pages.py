@@ -260,7 +260,7 @@ async def main():
         ctx, pg, errs = await page()
         await tap(pg, '#mapTile', 500)
         dp = next(x for x in bait["barges"] if x["port"] == "Dana Point Harbor")
-        await pg.evaluate(f"sfcT.map.setView([{dp['lat']}, {dp['lon']}], 11, {{ animate: false }}); 0"); await pg.wait_for_timeout(600)
+        await pg.evaluate(f"sfcT.map.setView([{dp['lat']}, {dp['lon']}], 14, {{ animate: false }}); 0"); await pg.wait_for_timeout(600)
         await pg.locator(f'.baiticon[title="{dp["name"]}"]').tap(); await pg.wait_for_timeout(500)
         await pg.click('#baitCard [data-ball]'); await pg.wait_for_timeout(1000)
         v = await pg.evaluate("""(() => { const x = document.querySelector('#baitBox'), r = x.getBoundingClientRect(); return { page: !document.querySelector('#hpage').hidden, open: document.querySelector('[data-card=bait]').classList.contains('open'),
