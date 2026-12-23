@@ -4585,7 +4585,7 @@ async function makePlan(id) {
   const curHere = ll => planFix && planFix.cur ? curDesc(planFix.cur, ll.lat, ll.lng) : C ? curDesc(planCurT ? fcAt(ll.lat, ll.lng, planCurT) : curAt(ll.lat, ll.lng, 'now')) : null;
   const first = (n, need, ocean) => { if (shut(n)) return null; const c = ctxFor(n), sp = planSpots(c).find(q => !q.bk && (!need || planGround(c.F, q)) && (!ocean || !planInBay(q))); return sp ? { n, c, sp, off: c.rng && sp.t != null ? (sp.t < c.rng[0] ? c.rng[0] - sp.t : sp.t > c.rng[1] ? sp.t - c.rng[1] : 0) : 0 } : null; };
   const and = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
-  let lead = null;
+  let lead = null, hasMark = false;
   if (fishSel === 'best' && !searchOffshore && (range <= 15 || bayOnly)) {
     const yt = first('Yellowtail', true), ytReport = biteReport(evidence, 'Yellowtail', ['half', 'mid']), boats = ytReport.count, wk = evidence.weekStart;
     const own = evidence.log.filter(e => e.species === 'Yellowtail' && Date.parse(e.t) > wk && nmBetween(harbor, L.latLng(e.lat, e.lon)) <= range).length;
@@ -4597,15 +4597,17 @@ async function makePlan(id) {
     if (yt && !miss.length) lead = { kind: 'yellowtail', n: 'Yellowtail', shareWhy: spots => {
       const where = planReasonPlace(yt.sp, spots);
       const report = boats >= 5 ? `${reportedCatch(ytReport)}, and ` : '';
+      if (yt.sp.mine) return `Why yellowtail: ${report}the water at ${where} suits them.`;
       return `Why yellowtail: ${report}at ${where} the current is moving, the water is ${yt.sp.t.toFixed(1)}°F and it’s ${mg < .12 ? 'clear blue' : 'blue-green'}.`;
     }, why: `Why yellowtail: ${boats >= 5 ? reportedCatch(ytReport) : `you logged ${own} this week`}, and at ${yt.sp.n} the current is moving, the water is ${yt.sp.t.toFixed(1)}°F and it’s ${mg < .12 ? 'clear blue' : 'blue-green'}.` };
     else if (ws && wsOn && ws.off <= 3) lead = { kind: 'wsb', n: 'White seabass', shareWhy: spots => {
       const where = planReasonPlace(ws.sp, spots);
       const report = wsBoats >= 5 ? `${reportedCatch(wsReport)}. The` : 'the';
+      if (ws.sp.mine) return `Why white seabass: ${report} water at ${where} suits them.`;
       return `Why white seabass: ${report} water at ${where} is ${ws.sp.t.toFixed(1)}°F${squid ? `, and there’s squid at ${squid.name}: a good sign` : ''}.`;
     }, why: `Why white seabass: ${wsBoats >= 5 ? reportedCatch(wsReport) : `you logged ${wsOwn} this week`}. The water at ${ws.sp.n} is ${ws.sp.t.toFixed(1)}°F${squid ? `, and there’s squid at the ${squid.name}: a good sign` : ''}.` };   // counts say what's biting out of this port, never where (Kyle, Dec 12)
-    else if (hb && bayOnly) lead = { kind: 'halibut', n: 'Halibut', why: 'Why halibut: in the bay it’s the fish to target. Spotted bay bass live there too, if the halibut won’t bite.' };
-    else if (hb) lead = { kind: 'halibut', n: 'Halibut', why: `Why halibut: on the coast it leads unless yellowtail or white seabass look really good. ${yt ? `Yellowtail is missing ${and(miss)}` : 'Yellowtail has no place in range'}${!ws ? '; the app has no white seabass spots in range' : !wsOn ? '; there’s too little recent evidence for white seabass' : '; the water is more than 3° off what white seabass like'}.` };
+    else if (hb && bayOnly) lead = { kind: 'halibut', n: 'Halibut', shareWhy: () => hasMark ? '' : lead.why, why: 'Why halibut: in the bay it’s the fish to target. Spotted bay bass live there too, if the halibut won’t bite.' };
+    else if (hb) lead = { kind: 'halibut', n: 'Halibut', shareWhy: () => hasMark || yt?.sp.mine || ws?.sp.mine ? 'Why halibut: on the coast it leads unless yellowtail or white seabass look really good.' : lead.why, why: `Why halibut: on the coast it leads unless yellowtail or white seabass look really good. ${yt ? `Yellowtail is missing ${and(miss)}` : 'Yellowtail has no place in range'}${!ws ? '; the app has no white seabass spots in range' : !wsOn ? '; there’s too little recent evidence for white seabass' : '; the water is more than 3° off what white seabass like'}.` };
   } else if (fishSel === 'best' && searchOffshore) {
     const cands = PRIZED.map(n => { const x = first(n); if (!x) return null; const any = bite.why ? null : bite.list.find(y => y.n === n), cn = any && any.kept + any.rel >= 5 ? any : null;   // one or two fish in three days isn't a bite
       return cn && x.off <= 3 ? { ...x, per: cn.per } : null; }).filter(Boolean).sort((a, b) => b.per - a.per || b.sp.sc - a.sp.sc);   // Kyle, Dec 12: no "in season"; without 5 in the counts, what the boats are catching leads
@@ -4664,6 +4666,7 @@ async function makePlan(id) {
   };
   const { all, spots } = chooseStops(ctx, inLead, coast, bayOnly);
   let firstStop = spots[0];
+  hasMark = spots.some(s => s.mine);   // kept even if the season rule below clears the stops: the start was still worked out from them
   if (firstStop) firstStop.inBay = planInBay(firstStop);
   const now = Date.now(), speed = S.speed || 20;
   const from = planStart(sun, firstStop, speed, isToday, now);
@@ -4746,7 +4749,7 @@ async function makePlan(id) {
   const currentNote = firstStop ? `First spot · ${signal?.fc ? forecastLabel(signal) : signal ? observationLabel(signal) : 'No current used here.'}` : '';
   // Leave time for the run home. A tide window is not a route or a guarantee of arrival.
   const fishUntil = entry && travel.trip ? Math.min(sun.dusk, back - radius / speed * 36e5) : sun.dusk;
-  renderPlan({ entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, coverage, miss, baitLine, all, port, harborWx, currentNote, speed, radarState: radarSignature(), day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
+  renderPlan({ hasMark, entry, gea, season, skipped, searchOffshore, travel, conflictingPeriods, coverage, miss, baitLine, all, port, harborWx, currentNote, speed, radarState: radarSignature(), day, dayStr: planDay, ahead, isToday, wxWhy, fcEnd, from, sun, wx, advs, backups, withFish, lead, small: !!S.planSmall, bayOnly, fleetNote: fleetStatus(evidence, bayOnly), bite: bite.why ? null : bite, biteWhy: fishSel === 'best' ? biteWhy : '', biteNo: bite, st, mo: moon(day), pick, alts, ctx, spots, noMpa: !MPAS, best: fishSel === 'best', tides: planTides(ev, Math.max(sun.dawn, from), fishUntil, ctx.pat && ctx.pat.tide.length ? ctx.pat.tide[0][0] : null) });
 }
 // v0.32.2 (Kyle, Dec 12: "Bait stop line only to fish for mackerel or live squid if it's around"; CFG.planBait): one line, two cases, else none.
 // Live squid: only when this harbor's own barge lists it in Everingham Bros.' report (the day's or the next day's plan, a report under 3 days old).
@@ -4787,15 +4790,38 @@ function refreshPlanWarnings() {
   const state = JSON.stringify([alertsAt, advs, advs.beyond, wx, planNotice({...P,advs,wx}, Date.now())]);
   if (P.warningState !== state) renderPlan({ ...P, advs, wx });
 }
-function planNotice(P, now) {
+// The warnings that go with a shared plan that has a saved spot in it. Which of them the plan matched would hint at where that spot is, so this takes the
+// harbor's own zones, the public stops, and then every other zone within the run picked, over the longest day that run allows. It can only list more.
+function shareAdvisories(P, now) {
+  const run = P.ctx.range / P.speed * 36e5, midnight = laInputMs(P.dayStr + 'T00:00'), pub = P.spots.filter(s => !s.mine), dark = P.isToday && P.from >= P.sun.set;
+  const win = [Math.max(now, Math.min(midnight, P.sun.dawn - run) - 36e5), Math.max(P.sun.set + run, P.isToday ? P.from + 2 * run : 0, dark && P.travel.estimated ? P.sun.rise + 864e5 + run : 0, !P.travel.estimated && P.travel.trip ? P.travel.back : 0) + 36e5];
+  const list = planAdvisories(P.sun, pub, false, P.from, now, { ...P.travel, trip: true, ranges: [win], day: null, open: [], legs: [] }).map(a => ({ ...a, timing: '', otherTime: '' }));
+  const near = new Set(), k = Math.cos(P.port.lat * Math.PI / 180);
+  for (let r = P.ctx.range / 12; r <= P.ctx.range + .01; r += P.ctx.range / 12) for (let b = 0; b < 36; b++) {
+    const z = zoneAt(L.latLng(P.port.lat + r / 60 * Math.cos(b * Math.PI / 18), P.port.lon + r / 60 / k * Math.sin(b * Math.PI / 18))); if (z) near.add(z); }
+  const same = (x, a) => x.id === a.id && x.event === a.event && x.onset === a.onset && x.ends === a.ends;
+  for (const a of ALERTS) {
+    const zones = a.zones.filter(z => near.has(z)), over = endUnverified(a, now), own = P.advs.some(x => same(x, a));   // own: on the skipper's screen, so it always goes along
+    if ((!own && a.zones.length && !zones.length && ZONES) || list.some(x => same(x, a))) continue;
+    if (!own && !over && ((Number.isFinite(a.ends) && a.ends <= win[0]) || (Number.isFinite(a.onset) && a.onset >= win[1]))) continue;
+    list.push({ ...a, covers: false, possible: true, otherTime: '', timing: '', route: null, reason: 'within reach of the harbor on this trip', cached: over || warningOld(a, now),
+      where: (zones.length ? zones : a.zones).map(x => MZ[x]).filter(Boolean).join(', ') || 'area unconfirmed', when: warningTime(a) });
+  }
+  list.cancelled = alertNotices.filter(n => !ZONES || n.zones.some(z => near.has(z) || portZones(P.port).includes(z)));
+  return list;
+}
+const leadWarning = (a, port, now) => [a.cached?'Last known ·':'',a.possible?'May apply ·':'', a.event, '· '+warningWaters(a, port), endUnverified(a,now)?'· End unconfirmed': '',
+  a.covers?'· Zone match':a.possible?'':'· Other area', '· Exact route not checked.'].filter(Boolean).join(' ');
+function planNotice(P, now, hidden = false) {   // hidden: a shared plan with a saved spot in it. Lines worked out from the stops would hint at where it is
   const notes = [];
   const at=t=>laDay(new Date(t))===P.dayStr ? fmtClock.format(t) : fmtStamp.format(t);
   const travel=P.travel;
-  for(const [a,b] of travel.ranges)notes.push(`Marine alert window · ${fmtStamp.format(a)} to ${fmtStamp.format(b)} PT.`);
-  if(travel.estimated && travel.trip)notes.push('Estimated return '+fmtStamp.format(travel.back)+' PT from the farthest stop at sunset. Set your return time for a later or overnight trip.');
-  else if(travel.trip)notes.push('Planned return '+fmtStamp.format(travel.back)+' PT.');
-  for(const issue of travel.issues)notes.push('⚠ '+issue);
-  if(P.radarState!==radarSignature())notes.push('⚠ Current data changed or expired. Rebuild this plan to update the spot ranking.');
+  if(!hidden)for(const [a,b] of travel.ranges)notes.push(`Marine alert window · ${fmtStamp.format(a)} to ${fmtStamp.format(b)} PT.`);
+  if(hidden && travel.estimated)notes.push('Return time not shared.');
+  else if(travel.estimated && travel.trip)notes.push('Estimated return '+fmtStamp.format(travel.back)+' PT from the farthest stop at sunset. Set your return time for a later or overnight trip.');
+  else if(travel.trip)notes.push('Planned return '+(hidden?fmtClock:fmtStamp).format(travel.back)+' PT.');
+  if(!hidden)for(const issue of travel.issues)notes.push('⚠ '+issue);
+  if(!hidden && P.radarState!==radarSignature())notes.push('⚠ Current data changed or expired. Rebuild this plan to update the spot ranking.');
   if(!alertsTried || alertsFailed || Safety.staleFeed(alertsAt,now)) {
     const when=Number.isFinite(alertsAt)&&alertsAt>0&&alertsAt<=now?' Last good check '+fmtStamp.format(alertsAt)+' PT.':'';
     notes.push('⚠ '+(alertsFailed?'Alert update failed.':'Marine alerts unverified.')+when+' Check NWS before leaving.');
@@ -4805,13 +4831,14 @@ function planNotice(P, now) {
   if(partialAlerts)notes.push('⚠ Incomplete update. Check the latest marine warnings before leaving.');
   if(alertDamage)notes.push('⚠ Some warning details are missing. Check the original bulletin.'+
     (alertsAt>0&&alertsAt<=now&&!alertsFailed&&!Safety.staleFeed(alertsAt,now)?' Last complete check '+fmtStamp.format(alertsAt)+' PT.':''));
-  if(P.advs.routeMissing && !P.advs.length)notes.push('Checked forecast zones, not an exact route. Confirm warning areas along your course.');
+  if(hidden || (P.advs.routeMissing && !P.advs.length))notes.push('Checked forecast zones, not an exact route. Confirm warning areas along your course.');
   for(const c of P.advs.cancelled||[])notes.push(c.event+(Number.isFinite(c.onset)?' · '+fmtWkd.format(c.onset)+' '+fmtClock.format(c.onset)+' PT':'')+' · Cancelled for '+c.zones.map(z=>MZ[z]||z).join(', ')+' at '+fmtStamp.format(c.at)+' PT.');
-  if(P.advs.unknown)notes.push('⚠ Zone coverage is incomplete. Check warnings along the route.');
+  if(P.advs.unknown && !hidden)notes.push('⚠ Zone coverage is incomplete. Check warnings along the route.');
   if(P.advs.some(a=>a.possible))notes.push('⚠ Some warnings may apply. Confirm their times and areas.');
-  if(P.spots.some(sp=>inMexico(sp.ll)))notes.push('⚠ Mexican waters are outside this marine alert feed.');
-  if(P.conflictingPeriods)notes.push('⚠ Wave periods disagree. The steep-seas check uses the shorter period during overlaps. Verify the marine forecast.');
+  if(P.spots.some(sp=>inMexico(sp.ll)&&!(hidden&&sp.mine)))notes.push('⚠ Mexican waters are outside this marine alert feed.');
+  if(P.conflictingPeriods && !hidden)notes.push('⚠ Wave periods disagree. The steep-seas check uses the shorter period during overlaps. Verify the marine forecast.');
   if(P.harborWx?.old)notes.push('⚠ The saved weather forecast is outdated.');
+  if(hidden)return notes;
   const names={wind:'Wind',wave:'Wave height',gust:'Wind gusts',per:'Wave period'};
   for(const gap of P.coverage.slice(0,5)){
     notes.push(`⚠ ${names[gap.key]} missing from ${at(gap.start)} to ${at(gap.end)} PT.${gap.key==='per'?' Wave steepness unchecked.':''}`);
@@ -4841,13 +4868,17 @@ function laterSpotCautions(P, sharing) {
   for (let i = 1; i < P.spots.length; i++) {
     const sp = P.spots[i], w = sp.wx;
     if (!w) continue;
+    if (sharing && sp.mine) {   // a saved spot: that it's flagged, never its forecast, area or country
+      if (w.rough) add(`Rough conditions at ${planSharePlace(sp, i)}.`, i + 1);
+      else if (P.small && (Math.round(w.hi) >= 15 || (w.seas != null && Math.round(w.seas) >= 3))) add(`At or over your small-boat limit at ${planSharePlace(sp, i)}.`, i + 1);
+      continue;
+    }
     const name = sharing ? planSharePlace(sp, i) : sp.n;
     const age = w.old ? ` (the wind map’s forecast, ${hrsOld(w.ageH)})` : '';
     if (w.rough) {
       const mexico = inMexico(sp.ll) ? ' (🇲🇽 Mexican waters: license and boat permit needed)' : '';
       const reserve = MPAS ? mpaAt(sp.ll) : null;
-      const rule = !reserve ? '' : sharing && sp.mine ?   // a hidden mark: never the area's own rule, which can be the only one of its kind
-        ` (inside ${MPA_KNOWN[reserve.name] || 'a protected area: check the CDFW rules'})` : ` (inside ${reserve.name}: ${reserve.rule})`;
+      const rule = !reserve ? '' : ` (inside ${reserve.name}: ${reserve.rule})`;
       const seas = w.seas == null ? '' : `, seas to ${Math.round(w.seas)} ft${w.per == null ? '' : ` at ${Math.round(w.per)} s`}`;
       const label = sharing || P.wx?.cls === 'rough' ? 'Rough conditions' : 'Wind and seas are higher out';
       add(`${label} at ${name}${mexico}${rule}: wind to ${Math.round(w.hi)} kn${seas}${age}.`, i + 1);
@@ -4873,7 +4904,9 @@ function updatePlanShare() {
   const message = shareEditMessage(lastPlan);
   button.disabled = !!message;
   const hint = $('#planShareHint');
-  if (hint) hint.textContent = message || 'Saved spot names and personal catch counts stay hidden. Times and public places may reveal your route.';
+  if (hint) hint.textContent = message || (lastPlan.hasMark
+    ? 'Your saved spots and personal catch counts stay hidden, along with times, forecasts and area rules that could hint at where they are. Marine warnings, public places and whether a stop looks rough are still shared.'
+    : 'Saved spot names and personal catch counts stay hidden. Times and public places may reveal your route.');
 }
 function renderPlan(P) {
   const tm = ms => fmtClock.format(new Date(ms)), F = P.ctx.F, pt = P.ctx.pat, h = [];
@@ -4881,13 +4914,7 @@ function renderPlan(P) {
   const priorityAlert = P.advs.find(a => a.rank >= 3 && (a.covers || a.possible))
     || P.advs.find(a=>a.rank>=3&&!a.otherTime);
   const cautionFirst = !!priorityAlert || P.wx?.cls === 'rough';
-  const warningLead = priorityAlert ? [
-    priorityAlert.cached?'Last known ·':'',priorityAlert.possible?'May apply ·':'',
-    priorityAlert.event, '· '+warningWaters(priorityAlert, P.port),
-    endUnverified(priorityAlert,Date.now())?'· End unconfirmed': '',
-    priorityAlert.covers?'· Zone match':priorityAlert.possible?'':'· Other area',
-    '· Exact route not checked.'
-  ].filter(Boolean).join(' ') : '';
+  const warningLead = priorityAlert ? leadWarning(priorityAlert, P.port, Date.now()) : '';
   const noWx = P.wxWhy === 'late' ? 'Not much daylight left today. Pick another day for a full plan.'
     : P.wxWhy === 'beyond' ? `Wind and seas aren’t forecast that far out yet: the NWS forecast reaches ${dayWk(laDay(new Date(P.fcEnd)))} ${lab(laDay(new Date(P.fcEnd)))}. The tides, light, moon and rules below are good now. Make the plan again closer in.`
     : 'No wind forecast saved yet: check the NWS forecast before the trip.';
@@ -5027,22 +5054,26 @@ function renderPlan(P) {
     if (planStatus || lastPlan !== P) { toast('Plan updated. Review the latest warnings before sharing.'); return; }   // names only: no coordinates leave unless the fisherman adds them
     const edit = shareEditMessage(P);
     if (edit) { updatePlanShare(); toast(edit); return; }
-    const first=P.spots[0];
-    const sharedHeading=first?.mine && headline===P.wx?.txt
-      ? planVerdict(P.harborWx,{...first,n:planSharePlace(first, 0)},P.advs,P.small).txt
-      : headline;
+    // With a saved spot in the plan, nothing worked out from it is shared: not its area, country, forecast, run, start or return.
+    // Who gets it is told so in words that are the same for every saved spot. Marine warnings always go along, for every zone within the run picked.
+    const hidden=P.hasMark, pub=P.spots.filter(s=>!s.mine);
+    const roughOut=hidden?planVerdict(P.harborWx,P.spots[0],[],P.small)?.cls==='rough':P.wx?.cls==='rough';   // the forecast alone: which warnings matched is part of the hint
+    const sharedHeading=!hidden?headline:roughOut?'⚠️ Rough conditions flagged for this trip. Check the NWS forecast for wind and seas.':'Check the NWS forecast for wind and seas before leaving.';
+    const advsOut=hidden?shareAdvisories(P,Date.now()):P.advs, topOut=hidden?advsOut.find(a=>a.rank>=3&&a.covers)||advsOut.find(a=>a.rank>=3):priorityAlert;
+    const leadOut=hidden?topOut?leadWarning(topOut,P.port,Date.now()):'':warningLead, cautionOut=hidden?!!leadOut||roughOut:cautionFirst;
+    const scopeOut=advsOut.length?' Zone check only. Exact route not checked.':'';
     const tripTitle = `Fishing plan for ${WEEKDAY[P.day.getUTCDay()]} ${lab(laDay(P.day))} from ${P.port.n}: ${P.pick}.`;
     const snapshot = alertsAt>0 && alertsAt<=Date.now()
       ? 'Snapshot as of '+fmtStamp.format(alertsAt)+' PT (last complete warning check).'
       : 'Snapshot only. Last complete warning check unknown.';
     const shareNotice = snapshot+' Warnings may have changed. Check NWS. '+timedNote;
-    const warningLines = warningGroups(P.advs).flatMap(([title,items])=>[title,...items.map(item => advTxt(item, P.port))]);
-    const leadLines = cautionFirst ? [warningLead||sharedHeading+scopeNote, ...warningLines, shareNotice, warningLead && P.wx?.cls==='rough'?sharedHeading:'', tripTitle] : [tripTitle, sharedHeading+scopeNote, snapshot+' Warnings may have changed. Check NWS.', ...warningLines];
+    const warningLines = warningGroups(advsOut).flatMap(([title,items])=>[title,...items.map(item => advTxt(item, P.port))]);
+    const leadLines = cautionOut ? [leadOut||sharedHeading+scopeOut, ...warningLines, shareNotice, leadOut && roughOut?sharedHeading:'', tripTitle] : [tripTitle, sharedHeading+scopeOut, snapshot+' Warnings may have changed. Check NWS.', ...warningLines];
     // Rules come after any warning and before the plan's title, so whoever is sent this reads them before a fish or a place.
-    const rules = P.season ? [`${P.season.txt} No spots shared.`] : [P.gea ? geaCaution : '', P.noMpa ? 'The reserve map didn’t load. These places aren’t checked against the no-fishing reserves.' : ''];
-    leadLines.splice(cautionFirst && warningLead ? 1 + warningLines.length : 0, 0, ...rules);   // before any line that can name a stop
-    const placeNotes = P.season ? [] : P.spots.map((s, i) => [planSharePlace(s, i), s.mine ? (inMexico(s.ll) ? ' (🇲🇽 Mexican waters: license and boat permit needed)' : MPAS && MPA_KNOWN[mpaAt(s.ll)?.name] ? ` (inside ${HOOK_OK})` : '') : reserveNote(s)]).filter(x => x[1]).map(([n, note]) => `${n}${note}`);
-    const text = [...leadLines, ...laterSpotCautions(P, true), ...planNotice(P, Date.now()), `Calculated start ${fmtStamp.format(P.from)} PT · Cruising speed ${P.speed} kn · ${P.travel.estimated?'Estimated return':'Return'} ${P.travel.trip?fmtStamp.format(P.travel.back)+" PT":"unknown"}.`, P.currentNote, P.fleetNote, P.bite && !P.season ? `Trip comparison: ${biteTxt(P.bite, P.pick)} (Fish Reports Network)` : '', ...placeNotes, P.lead?.shareWhy ? P.lead.shareWhy(P.spots) : P.lead?.why, P.tides.best ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
+    const rules = P.season ? [`${P.season.txt} No spots shared.`] : [pub.some(s => inGroundfishArea(s.ll)) ? geaCaution : '', P.noMpa ? 'The reserve map didn’t load. These places aren’t checked against the no-fishing reserves.' : ''];
+    leadLines.splice(cautionOut && leadOut ? 1 + warningLines.length : 0, 0, ...rules);   // before any line that can name a stop
+    const placeNotes = P.season ? [] : P.spots.map((s, i) => [planSharePlace(s, i), s.mine ? '' : reserveNote(s)]).filter(x => x[1]).map(([n, note]) => `${n}${note}`);
+    const text = [...leadLines, ...laterSpotCautions(P, true), ...planNotice({...P, advs: advsOut}, Date.now(), hidden), hidden ? 'This plan has saved spots. Their names, times, conditions and area rules aren’t shared. Ask the skipper, and check CDFW and any other rules for where you’ll fish.' : `Calculated start ${fmtStamp.format(P.from)} PT · Cruising speed ${P.speed} kn · ${P.travel.estimated?'Estimated return':'Return'} ${P.travel.trip?fmtStamp.format(P.travel.back)+" PT":"unknown"}.`, hidden ? '' : P.currentNote, hidden && P.bayOnly ? '' : P.fleetNote, P.bite && !P.season ? `Trip comparison: ${biteTxt(P.bite, P.pick)} (Fish Reports Network)` : '', ...placeNotes, P.lead?.shareWhy ? P.lead.shareWhy(P.spots) : P.lead?.why, P.tides.best && !hidden ? `Moving water ${tm(P.tides.best.from)}–${tm(P.tides.best.to)} (${P.tides.best.word}).` : '',
       P.spots.length ? `${P.searchOffshore ? 'Offshore search areas (no paddy sighting confirmed)' : P.pick === 'Halibut' ? 'Alternative drift areas' : 'Spots'}: ${P.spots.map(planSharePlace).join(', ')}.` : '', HOW[P.pick] && !P.season ? `How: ${HOW[P.pick]}` : '', bb ? `Bait (${bb.name}): ${baitTxt(bb)}, as of ${baitWhen(bb)}.` : '', P.season ? '' : 'Ideas for a trip, not permission to fish. Check NWS and CDFW.', '(Saltwater Dashboard)'].filter(Boolean).join('\n');
     if (NATIVE) SFCN.share({ title: 'Fishing plan', text }).catch(() => copy(text));
     else if (navigator.share) navigator.share({ title: 'Fishing plan', text }).catch(() => {});
@@ -6929,8 +6960,7 @@ function stormsHtml() {   // Today: each storm near the app's waters, with NHC's
 // ---------- charted structure (data/structure.json: wrecks, reefs, rocks, bottom samples) and MPAs (data/mpa.json) ----------
 // Areas whose rule for boat anglers is simple enough to say, read on CDFW's page and in 14 CCR 632(b) (Dec 22, 2026: "The recreational take of finfish
 // by hook and line or by spearfishing ... is allowed"). Kyle, Dec 22: say it plainly, and leave tidepool rules out. These are the areas a plan may
-// stop in; the words are for a share that hides the place's name, or a reserve map that hasn't loaded. Everywhere else the area's own rule in
-// data/mpa.json is shown.
+// stop in; the words are only for a reserve map that hasn't loaded. Once it has, the area's own rule in data/mpa.json is shown.
 const HOOK_OK = 'a state conservation area where hook-and-line fishing and spearfishing for fish are allowed';
 const MPA_KNOWN = { 'Dana Point SMCA': HOOK_OK, 'Crystal Cove SMCA': HOOK_OK, 'Cat Harbor SMCA': HOOK_OK };
 let STRUCT = null, MPAS = null;   // MPAS stays null until the reserve map has loaded (v0.18.4: a failed load is never "no reserves")
@@ -9219,7 +9249,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => (
   get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
-  plan: { cautions: (spots, sharing) => laterSpotCautions({ spots: spots.map(s => ({ ...s, ll: L.latLng(s.lat || 0, s.lon || 0) })) }, sharing), pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), chartAge: () => chartAgeH(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
+  plan: { pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), chartAge: () => chartAgeH(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
   crew: { poll: () => crewPoll(true), list: () => crews.map(c => ({ i: c.i, n: c.n, gone: c.gone || null })), toast: (fresh, chat) => crewToast(fresh || [], chat || []) },
   num: { formTime: ms => toLocalInput(ms), formMs: v => laInputMs(v), curDesc, ftText, sunTimes, inRing, inSeason2026, fishRule: (name, iso) => { const F = FISH[name]; return F && F.rule ? F.rule(new Date(iso)) : null; }, lobsterRule, tideAt, planWeather, tempF: (la, lo) => temp ? temp(la, lo) : null, tap: (la, lo) => showReadout(L.latLng(la, lo)), cond: (la, lo) => captureConditions(L.latLng(la, lo), Date.now()), tip: k => tipText(k), accHtml: A => accHtml(A, false), depthM: (la, lo) => depth ? depth(la, lo) : null, mpaAt: (la, lo) => { const a = mpaAt(L.latLng(la, lo)); return a ? { name: a.name, noTake: !!a.noTake } : null; },
     fishClosed: (name, iso) => { const F = FISH[name]; return !!(F && F.closed && F.closed(new Date(iso))); }, fish: () => Object.keys(FISH) }, mpaAtT: (la, lo) => mpaAt(L.latLng(la, lo)), get tracksNow() { return tracks; }, mapNow: map, depthLoader: DL }; } catch (e) { /* private mode */ }   // tests only: a look inside
