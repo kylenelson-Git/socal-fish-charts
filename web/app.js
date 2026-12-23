@@ -1921,8 +1921,9 @@ function legend() {
       BOT.kp.some(p => v.contains([p[0], p[1]])) || BOT.kelp.some(k => v.intersects(k.bb)) ? '<span class="it"><span class="kg old in"><i class="ic ic-leaf" aria-hidden="true"></i></span> charted kelp</span>' : '',
       BOT.grass.some(g => v.intersects(g.bb)) ? `<span class="it"><i class="eel" style="background-image:url(${GRASS.url})"></i>eelgrass</span>` : ''].filter(Boolean);
     if (more.length) parts.push(`<div class="lg btk wrap">${more.join('')}</div>`); }
+  let shut = false;
   if (S.mpa && !wx && MPAS) { const v = map.getBounds(), seen = nt => MPAS.areas.some(a => a.bb && !!a.noTake === nt && v.intersects(a.bb));   // each color only when it's on screen
-    if (seen(true)) parts.push('<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no fishing</div>');
+    if (shut = seen(true)) parts.push('<div class="lg"><i style="background:rgba(214,31,69,.35);border-color:#d61f45"></i>red: no fishing</div>');
     if (seen(false)) parts.push('<div class="lg"><i style="background:rgba(123,47,247,.25);border:1px dashed #7b2ff7"></i>purple: limited fishing</div>'); }
   if (S.wind && S.mode !== 'wind') parts.push(`<div class="lg cur">Wind, kn: <b class="w0">■</b>&lt;10 <b class="w1">■</b>10–15 <b class="w2">■</b>15–20 <b class="w3">■</b>20+ · 6′ = seas</div>`);
   if (S.mode === 'wind' && W && tempsOn()) parts.push(`<div class="lg">White arrows: wind, NWS forecast${wxAge()}</div>`);
@@ -1945,12 +1946,12 @@ function legend() {
   const note = curNote(); if (note) parts.push(`<div class="dnote">${note}</div>`);   // never folds away: another time's arrows are always named
   detailCheck();
   // folded, the key is one thin row: the colors on the map with their numbers, else the current arrows' colors, else just its name
-  if (parts.length && !strip) strip = curShown() !== 'off' ? { name: 'Current', html: '<b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn' } : { name: 'Map key', html: '' };
+  if (parts.length && !strip) strip = curShown() !== 'off' ? { name: 'Current', html: '<b style="color:#4cc3ff">▲</b>&lt;.5 <b style="color:#ffd23f">▲</b>.5–.8 <b style="color:#ff7a3d">▲</b>.8+ kn', say: 'Current arrows: blue under half a knot, yellow to 0.8, orange above' } : shut ? { name: 'Map key', html: '<b class="shut">■</b> red: no fishing', say: 'red: no fishing' } : { name: 'Map key', html: '' };
   if (strip) parts.unshift(`<div class="keystrip"><b>${strip.name}</b>${strip.css ? `<span>${strip.lo}</span><i style="background:${strip.css}"></i><span>${strip.hi}</span>` : `<span class="kc">${strip.html}</span>`}${strip.note ? `<em>${strip.note}</em>` : ''}<u aria-hidden="true">▸</u></div>`);
   el.innerHTML = parts.join('') + (parts.length && !S.legMini ? '<div class="legtog" aria-hidden="true">▾ tap to fold</div>' : '');
   el.hidden = !parts.length; el.classList.toggle('mini', !!S.legMini);
   el.setAttribute('role', S.legMini ? 'button' : 'group'); el.setAttribute('aria-expanded', !S.legMini);
-  el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.name} ${strip.lo} to ${strip.hi}` : ''}. Tap to open.` : 'Map key. Tap to fold.');
+  el.setAttribute('aria-label', S.legMini ? `Map key${strip && strip.css ? `, ${strip.name} ${strip.lo} to ${strip.hi}` : strip && strip.say ? `, ${strip.say}` : ''}. ${[strip && strip.note, note].filter(Boolean).map(x => `${x.replace(/<[^>]*>/g, '').replace(/\.$/, '')}. `).join('')}Tap to open.` : 'Map key. Tap to fold.');
   creditsUI();
 }
 let rt = null;
@@ -2517,7 +2518,7 @@ function trackUI() {
   if (pill.classList.contains('confirm')) return;
   const sec = (Date.now() - rec.start) / 1000, kn = rec.lastKn;
   if (!pill.querySelector('span')) pill.innerHTML = '<span></span><b>Stop</b>';   // (made once: a press that lasts over a redraw still counts)
-  pill.firstChild.textContent = `● ${fmtDur(sec)} · ${rec.dist.toFixed(2)} nm${kn != null ? ` · ${kn.toFixed(1)} kn` : ''}`;
+  pill.firstChild.textContent = `● ${fmtDur(sec)} · ${rec.dist.toFixed(rec.dist < 100 ? 2 : 0)} nm${kn != null ? ` · ${kn.toFixed(1)} kn` : ''}`;
 }
 function startTrack() {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
@@ -3043,7 +3044,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 const MAP_TIPS = ['Tap the water for its depth, temperature and current.', 'Temps and Currents are at the lower left. Tap a day to change it.', 'Layers, lower right, has spots, reserves and map tools.',
   'Save a spot or log a catch, lower right. They stay on this phone.', 'The Home button, top left, has conditions, tides, bait and Plan.'];
 let tipAt = -1, tipTimer = 0;   // tipAt: which of these shows, -1 none
-function tipDraw(text, buttons) { const el = $('#tipStrip'); $('.tiptext').textContent = text; for (const id of ['#tipNext', '#tipClose']) $(id).hidden = !buttons; $('#tipNext').textContent = tipAt === MAP_TIPS.length - 1 ? 'Got it' : 'Next'; el.hidden = !text; }
+function tipDraw(text, buttons) { const el = $('#tipStrip'); if (!text && el.contains(document.activeElement)) $('#map').focus({ preventScroll: true }); $('.tiptext').textContent = text; for (const id of ['#tipNext', '#tipClose']) $(id).hidden = !buttons; $('#tipNext').textContent = tipAt === MAP_TIPS.length - 1 ? 'Got it' : 'Next'; el.hidden = !text; }
 function showTips(i = 0) { clearTimeout(tipTimer); tipAt = i < MAP_TIPS.length ? i : -1; if (tipAt < 0) { store.set('tipsSeen', 1); tipDraw(''); } else tipDraw(`${tipAt + 1} of ${MAP_TIPS.length} · ${MAP_TIPS[tipAt]}`, true); }
 $('#tipNext').onclick = () => showTips(tipAt + 1); $('#tipClose').onclick = () => showTips(MAP_TIPS.length);
 $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips(); };   // the tips are about the map: show them there (Dec 14 review, item 3)
@@ -5731,37 +5732,43 @@ function renderHeads() {
 const labClock = t => fmtClock.format(t).replace(':00', '');
 function labelEnd(a, now = Date.now()) {   // " to Sat 4 AM": only for a warning in effect whose end is known, and through the next one when the same warning goes on
   const sure = x => Number.isFinite(x.ends) && x.ends > now && !warningOld(x, now) && !Safety.possible(x); if (a.onset > now + 60e3 || !sure(a)) return '';
-  const mine = portZones().filter(z => a.zones.includes(z)); let end = a.ends;   // (the next one counts only where it covers all of the harbor's waters this one does)
-  for (let x; mine.length && (x = ALERTS.find(x => x.event === a.event && sure(x) && x.onset <= end + 60e3 && x.ends > end + 60e3 && mine.every(z => x.zones.includes(z))));) end = x.ends;
+  const mine = portZones().filter(z => a.zones.includes(z)), run = [a]; let end = a.ends;   // (the next one counts only where it covers all of the harbor's waters this one does)
+  for (let x; mine.length && (x = ALERTS.find(x => x.event === a.event && sure(x) && x.onset <= end + 60e3 && x.ends > end + 60e3 && mine.every(z => x.zones.includes(z))));) { end = x.ends; run.push(x); }
+  // no end at all while anything else for the harbor's waters lasts longer or is still to come, a "may apply" too: the label never sounds clearer than the bulletins
+  if (ALERTS.some(x => !run.includes(x) && x.id !== a.id && mineAlert(x) && showBulletin(x, now) && !(Number.isFinite(x.onset) && Number.isFinite(x.ends) && x.onset <= now + 60e3 && x.ends <= end + 60e3))) return '';
   return end - now > 6 * 864e5 ? '' : ` to ${laDay(new Date(end)) === laDay(new Date(now)) ? '' : fmtWkd.format(end) + ' '}${labClock(end)}`;
 }
+let stampBox = ''; const stampSize = () => `${$('#top').clientWidth} ${$('#stamp').offsetWidth} ${$('#stamp').offsetHeight} ${$('#stamp .sl') ? $('#stamp .sl').scrollWidth : 0}`;
 function stampSay(...a) {   // with nothing given, the same words again: the room for them may have changed
   if (a.length) stampLast = a; if (!stampLast) return; const [el, icon, first, age, bell] = stampLast; const ic = n => (n ? `<i class="ic ic-${n}" aria-hidden="true"></i>` : '');
   el.innerHTML = `${ic(icon)}<span class="sl">${first.length ? '<b></b>' : ''}${age.length ? '<small></small>' : ''}</span>${ic(bell ? 'alerts' : '')}`; el.classList.toggle('two', !!first.length && !!age.length);
   for (const [line, words] of [[el.querySelector('.sl b'), first], [el.querySelector('.sl small'), age]]) { if (!line) continue; line.classList.remove('wrap');
     if (!words.some(w => { line.textContent = w; return line.scrollWidth <= line.clientWidth + .5; })) { line.textContent = words[line.tagName === 'SMALL' ? words.length - 1 : 0]; line.classList.add('wrap'); } }
+  stampBox = stampSize();
 }
-if (window.ResizeObserver) { let w = 0; new ResizeObserver(() => { const n = $('#top').clientWidth; if (n !== w) { w = n; stampSay(); } }).observe($('#top')); }   // a phone turned, or a window made narrower
+if (window.ResizeObserver) { const o = new ResizeObserver(() => { if (stampSize() !== stampBox) stampSay(); }); o.observe($('#top')); o.observe($('#stamp')); o.observe($('#modes')); }   // a phone turned, a window made narrower, or text made larger (the views grow with it even where the label can't)
+const warnUnchecked = () => alertsTried && (alertDamage || partialAlerts || alertsFailed || Date.now() - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
 function paintStamp() {
   // a hurricane near what's on screen outranks the home harbor's advisories, but not a warning for the harbor itself
   const said = headsList().length, hw = harborAlert(), hs = STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null, hit = hs ? null : hw, t = tempsLook(), old = !hit && !hs && !!t && t.late;
-  const el = $('#stamp'), past = dayIdx != null && HIST ? HIST.days[dayIdx].day : null, heads = said ? 'There is a heads-up about the data.' : '';
+  const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), past = dayIdx != null && HIST ? HIST.days[dayIdx].day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
   const map = past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : tempsLabel(), age = !map ? [] : past ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
   const ageSaid = past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `Water temperatures are from ${t.words}.` : map ? `${map}.` : '';
-  el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || (old && !past));
+  el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past));
   if (hit) { const end = labelEnd(hit), says = hit.label.replace(/:00(?= [AP]M)/g, ''); stampSay(el, 'alert', end ? [says + end, says] : [says], age, said); el.setAttribute('aria-label', `${says}${end}. ${ageSaid} Open today’s conditions. ${heads}`.trim()); }
   else if (hs) { const kt = hs.kt != null ? ` · ${hs.kt} kt` : ''; stampSay(el, 'storm', [stormTitle(hs) + kt, stormTitle(hs)], age, said); el.setAttribute('aria-label', `${stormLine(hs)}. ${ageSaid} Open today’s conditions. ${heads}`.trim()); }
+  else if (unsure) { stampSay(el, 'alert', ['Warnings not checked'], age, said); el.setAttribute('aria-label', `Marine warnings couldn’t be checked. ${ageSaid} Open today’s conditions. ${heads}`.trim()); }
   else if (past) { stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions. ${heads}`.trim()); }   // the label names what the map comes from
   else if (old) { stampSay(el, 'alert', [], age); el.setAttribute('aria-label', `${ageSaid} Open today’s conditions for why. ${heads}`.trim()); }
-  else { if (map && stampTxt) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${heads}`.trim()); }
+  else { if (map && stampTxt) stampSay(el, said ? 'alerts' : '', [], age); el.setAttribute('aria-label', `Today’s conditions. ${ageSaid}${stampTxt ? ` Newest ${stampTxt}.` : ''} ${heads}`.trim()); }
   renderHeads(); homeHook('draw');
 }
 function renderAlerts() {
   // Dec 14 review (item 1): only the warnings for the home port's own two zones, each naming only those waters (the Trip plan still reads every zone it crosses)
   const now = Date.now(), pz = portZones(), list = ALERTS.filter(a => showBulletin(a,now) && (mineAlert(a)||!a.zones.length)).sort((a, b) => strongerFirst(a, b) || a.onset - b.onset);
   const when = a => warningTime(a)+' · '+severityText(a);
-  const unchecked = alertsTried && (alertDamage || partialAlerts || alertsFailed || now - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
+  const unchecked = warnUnchecked();
   const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${alertDamage&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
   const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Storm tracks ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
   $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + [false,true].map(maybe=>{const group=list.filter(a=>Boolean(endUnverified(a,now)||Safety.possible(a))===maybe);return group.length?(maybe?"<h4>Possible warnings</h4>":"<h4>Matches</h4>")+group.map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc((warningOld(a,now)?'Last known · ':'')+(Safety.possible(a)?'May apply · ':'')+a.event)}</strong> <span class="when">${esc(when(a))}</span>
@@ -10009,6 +10016,7 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
 if (window.sfcT) window.sfcT.lr = { baitWhen, baitAsof: b => baitAsof(b).txt, issued: issuedMs, capture: captureConditions, setCur: setCurrents, noCur: () => { C = null; BC = null; } };   // the Dec 15 live review's checks (tools/test_live_review.py)
 if (window.sfcT) window.sfcT.v036 = { presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(posOf(e), 'edit', e); }, failLog: v => { logFailed = !!v; },
   windRange, windAlert: () => harborWindAlert(), upcoast };
+if (window.sfcT) window.sfcT.track = { set: o => { if (rec) { Object.assign(rec, o); trackUI(); } } };
 if (window.sfcT) window.sfcT.layers = { apply, detail: w => { detailStatus = w; legend(); }, windAt, day: async k => { await loadHist(); await setDay(k); }, get S() { return S; }, tick: () => refreshRadarAge(), ready: () => curTried, breaks: () => JSON.stringify((D && D.brk || []).length) + JSON.stringify((D && D.brk || [])[0] || '').slice(0, 80), credits: () => creditList().map(h => { const e = document.createElement('div'); e.innerHTML = h; return e.innerText.replace(/\s+/g, ' ').trim(); }),
   on: () => [['water', water], ['chart', chart], ['sat', satL], ['relief', relief], ['wind', windL], ['cur', curL]].filter(x => map.hasLayer(x[1])).map(x => x[0]), ink: () => { let n = 0; for (const c of map.getPane('cur').querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 28) n = (n * 31 + d[i] + d[i + 3 - i % 4]) >>> 0; } return n; },
   lastHour: () => Math.max(...FC.G.map(g => (g.t0h + Math.min(FC.hours, g.hours ?? FC.hours)) * 36e5)), fix: (a, o) => { lastFix = { ll: L.latLng(a, o), t: Date.now() }; hud(); }, esri: () => { CFG.esriKey = 'k'; creditsUI(); },
