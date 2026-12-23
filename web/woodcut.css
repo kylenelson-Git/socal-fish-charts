@@ -26,7 +26,9 @@ html[data-sd][data-sd] body .wbon { width: 62px; } @media (max-width: 359px) { h
 
 /* a control inside a panel: a thinner edge, drawn inside it so it takes no room */
 html[data-sd][data-sd] body :is(#optPanel .optrow button, #opTools button, #readout .btn, #routebar .btn, #anchorBar .btn, #wbShelf button, .card .btn, #logForm .btn, #fbForm .btn) { border: 0; border-radius: var(--wc-r2); box-shadow: inset 0 0 0 1.5px var(--wc-edge); }
-html[data-sd][data-sd] body #wbShelf .fu button { border: 2px dashed var(--wc-edge); box-shadow: none; } html[data-sd][data-sd] body #wbShelf .fu button.on { border: 0; box-shadow: inset 0 0 0 1.5px var(--wc-edge); }
+@media (forced-colors: active) { html[data-sd][data-sd] body :is(#optPanel .optrow button, #opTools button, #readout .btn, #routebar .btn, #anchorBar .btn, #wbShelf button, .card .btn, #logForm .btn, #fbForm .btn) { outline: 1px solid; outline-offset: -1px; } }   /* (a computer's high-contrast mode drops shadows) */
+html[data-sd][data-sd] body #wbShelf .days button.on { box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 #111D22; }   /* (its ochre alone is 2 to 1 on the paper) */
+html[data-sd][data-sd] body #wbShelf .fu button { border: 2px dashed var(--wc-edge); box-shadow: none; } html[data-sd][data-sd] body #wbShelf .days.fu button.on, html[data-sd][data-sd] body #wbShelf .fu button.on { border: 0; box-shadow: inset 0 0 0 1.5px var(--wc-edge), inset 0 -4px 0 #111D22; }
 html[data-sd][data-sd] body :is(#dayBar .seg, #wxView) { position: relative; border-radius: var(--wc-r2); } html[data-sd][data-sd] body :is(#dayBar .seg button, #wxView button) { border-radius: var(--wc-r2); }
 html[data-sd][data-sd] body :is(#dayBar .seg, #wxView)::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 1.5px var(--wc-edge); border-radius: var(--wc-r2); pointer-events: none; }
 html[data-sd][data-sd] body :is(#readout, #routebar, .lf-head) .x { border-radius: var(--wc-r2); } html[data-sd][data-sd] body :is(#navEnd, #navDashBtn, #opLive) { border-radius: var(--wc-r2); }
@@ -63,7 +65,8 @@ html[data-sd][data-sd] body #rdNums .nm > span + span::before { content: ''; pos
 .landicon .lmc.lmc { border: 2.5px solid #111D22; } .landicon:not(:focus-visible) .lmc.lmc { box-shadow: none; } .landicon .lm.old .lmc.lmc { border-color: #75858E; }
 
 /* Night vision: what is on is a darker red with the orange bar, so its words read; Go to is orange, as in the approved picture */
-html[data-sd="nv"][data-sd] body :is(#modes button.on, #optPanel .optrow button.on, #dayBar .seg button.on, #wxView button.on, #opTools button:is(.on, .rec), #tools button:is(.on, .spotbtn), #routebar .btn:not(.ghost), #anchorBar .btn:not(.ghost), #readout .btn:not(.go), :is(.card, #logForm, #fbForm) :is(.btn:not(.ghost), .chips button.on, .typechips button.on)) { background: #3C0600; color: #F4E6DE; }
+html[data-sd="nv"][data-sd] body :is(#modes button.on, #optPanel .optrow button.on, #dayBar .seg button.on, #wxView button.on, #opTools button:is(.on, .rec), #tools button:is(.on, .spotbtn), #routebar .btn:not(.ghost), #anchorBar .btn:not(.ghost), #readout .btn:not(.go), :is(.card, #logForm, #fbForm) :is(.btn:not(.ghost), .chips button.on, .typechips button.on, .lfways button.on)) { background: #3C0600; color: #F4E6DE; }
+html[data-sd="nv"][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips button.on, .typechips button.on, .lfways button.on) { box-shadow: inset 0 -4px 0 var(--wc-ochre); }
 html[data-sd="nv"][data-sd] body :is(#readout .btn.go, #tools button.catchbtn) { background: #E05A00; color: #000; } html[data-sd="nv"][data-sd] body #tools button.catchbtn svg { fill: #000; }
 html[data-sd="nv"][data-sd] body :is(#optPanel, #readout, .card, #logForm, #fbForm) { --chip: #2A0800; --panel: #0A0200; }
 html[data-sd="nv"][data-sd] body :is(#readout, .card) :is(.mparow, .mxrow) { background: #2A0A00; } html[data-sd="nv"][data-sd] body #tbNote.warn { background: #2A0A00; }

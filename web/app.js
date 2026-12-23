@@ -2117,8 +2117,11 @@ const lobsterRule = () => {   // v0.18.4: in Pacific time whatever zone the phon
   if (now >= open && now <= close) return `CDFW: season open through ${md(close)}. 7 lobster per person, 3¼ in carapace minimum, report card required; check hoop nets at least every 2 hours. No take in marine reserves.`;
   return `CDFW: lobster season is closed. It opens at 6 PM on ${md(now < open ? open : opener(y + 1))}.`;
 };
-// a tip that points at the break lines says when there are none: a chart without NOAA's sharp map draws no breaks (review, Dec 13)
-const tipText = k => { const t = TIPS[k] ? TIPS[k]() : ''; return tempsBlend() && /lines with dark edges/i.test(t) ? `⚠️ No break lines today: NOAA’s sharp satellite map hasn’t downloaded, so temperature breaks aren’t drawn. ${t}` : t; };
+// a tip that points at the break lines says when there are none: a chart without NOAA's sharp map draws no breaks (review, Dec 13), and
+// neither does a map with Breaks or Temps off
+const tipText = k => { const t = TIPS[k] ? TIPS[k]() : ''; if (!/lines with dark edges/i.test(t)) return t; const rest = t.replace(/^White lines with dark edges[^.]*\. /, '').replace(' (white lines with dark edges)', '');
+  if (!S.breaks) return 'Breaks are off, so no temperature break lines are drawn. ' + rest; if (!tempsOn() || S.ov !== 'temp') return 'Break lines are drawn only with Temps on. ' + rest;
+  return tempsBlend() ? `⚠️ No break lines today: NOAA’s sharp satellite map hasn’t downloaded, so temperature breaks aren’t drawn. ${t}` : t; };
 const gfTip = () => gfUnconfirmed() ? '2027 rules unconfirmed. The green depths are where these fish live, not where fishing is allowed. ' : '';
 const TIPS = {
   offshore: () => 'White lines with dark edges are temperature breaks that showed up in the newest satellite maps. Tap anywhere for the temperature, depth and distance.',
