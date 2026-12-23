@@ -69,6 +69,7 @@
     "test_blend_fallback_app.py",
     "test_l3s_nasa.py",
     "test_l3s_nasa_app.py",
+    "test_n21_aws.py",
     "test_styles.py",
     "test_release.py",
     "test_fish_art.py",
