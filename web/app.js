@@ -5049,14 +5049,15 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const look = tempsLook(), old = !!look && look.old;   // v0.22.0 (review): an old chart is never called today's
   const water = !look ? '' : `Water temperatures are from ${look.words}${tempsBlend() ? ' (NASA’s blend tuned to the buoys)' : ''}${old ? ': the spots are ranked on them' : ''}.`;
   const tempScope = P.isToday ? '' : ' This chart does not predict trip-day water temperatures.';
-  const grids = (C?.G || []).filter(g => !g.model).map(g => {
+  const staleGrids = [], grids = (C?.G || []).filter(g => !g.model).map(g => {
     const status = gridIssue(g);
     const age = Number.isFinite(g.end) && Date.now()>=g.end ? nOf(Math.max(status.startsWith('stale') ? 7 : 0, Math.round((Date.now()-g.end)/36e5)), 'hour')+' old' : '';
-    return [g.name, status, age].filter(Boolean).join(' ');
+    const line = [g.name, status, age].filter(Boolean).join(' '); if (status) staleGrids.push(line);
+    return line;
   });
   // Old, stale or missing data is said here as well as under About this plan. A row's label isn't enough.
   const noCounts = P.fleetNote && !P.bayOnly && !/^Counts loaded/.test(P.fleetNote);
-  const dataNotes = [old && !look.late && P.spots.length ? water : '', grids.length ? `Radar grids · ${grids.join(' · ')}.` : '', noCounts ? P.fleetNote : ''].filter(Boolean);
+  const dataNotes = [old && !look.late && P.spots.length ? water : '', P.spots.length && staleGrids.length ? `Radar grids · ${staleGrids.join(' · ')}.` : '', noCounts ? P.fleetNote : ''].filter(Boolean);
   const drifts = P.pick === 'Halibut';
   if (!P.season) h.push('<h3>' + (drifts ? 'Halibut drift areas' : P.searchOffshore ? 'Offshore search areas' : 'Where') + '</h3>');
   if (P.spots.length && (drifts || P.searchOffshore)) h.push(`<p class="fine planchk">Alternatives from port. Times are one way at cruising speed. Check the course, return time and local restrictions for each area.${drifts && P.spots.length < 2 ? ' Only one matching drift area within your limits.' : ''}</p>`);
