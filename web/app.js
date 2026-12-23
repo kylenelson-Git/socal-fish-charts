@@ -3584,7 +3584,7 @@ $('#wbShelf').onclick = async e => {
   await pickDay(of, iso);
 };
 function wbUI() {   // the two buttons, and the tag that says their days differ
-  const t = tempsOn() && !!D && S.ov !== 'none', c = curShown() !== 'off', busy = measuring || !!$('#navDash') && !$('#navDash').hidden; $('#lowLeft').classList.toggle('aside', busy);
+  const t = tempsOn() && !!D && S.ov !== 'none', c = curShown() !== 'off'; $('#lowLeft').classList.toggle('aside', measuring);   // (Go To's big panel puts them away itself: body.navdash)
   const set = (box, on, day, ov, two, says) => { const b = $(box).firstElementChild, d = $(box).lastElementChild; $(box).classList.toggle('on', on); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.querySelector('small').textContent = on ? 'ON' : 'OFF'; d.hidden = !on;
     if (on) { const h = `<span>${esc(ov)}</span><em>${esc(two)}</em><u aria-hidden="true">▴</u>`; if (d.dataset.h !== h) { d.innerHTML = h; d.dataset.h = h; } d.setAttribute('aria-label', `${says}: ${ov}, ${two}. Pick another day.`); } };
   const td = t ? tempsDayNow() : null, back = dayIdx != null && HIST && S.ov === 'temp';
@@ -5926,7 +5926,8 @@ function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only fro
 // ---------- honest freshness: how old the temperatures are, and the data build's "Heads up" lines (pipeline/heads.py) ----------
 // Every screen takes the temperatures' day and age from here (spec: Tester fixes 1). The age is in calendar days in San Diego from the
 // newest satellite look (tempsDay), never from the build or the download: a chart built an hour ago on a three-day-old look is 3 days old.
-//   old   from before yesterday, the blend alone, or a copy the phone hasn't been able to compare with the published one for a day: marked
+//   stale from before yesterday, or a copy the phone hasn't been able to compare with the published one for a day: marked (Kyle, Dec 23)
+//   old   the same, or the blend alone: never called today's
 //   late  3 days old or more, or that same unchecked copy: said first, with why. (2 days is an ordinary wait for NOAA's sharp map.)
 // chartOkAt: when the site itself last answered with its newest chart. A copy kept on the phone (sw.js marks it) doesn't count, so the phone
 // can't tell whether a newer one is out: only then is "Update with a signal" any help.
@@ -5935,7 +5936,7 @@ const chartFrom = r => r.json().then(j => { if (r.ok && r.headers.get('X-SFC-Sav
 const chartNewest = () => chartOkAt > 0 && Date.now() - chartOkAt < 3 * 36e5 && navigator.onLine !== false;
 const daysSince = day => Math.round((Date.parse(`${laDay(new Date())}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 864e5);   // day: "2026-12-19"
 const daysOld = n => (n < 1 ? 'today' : `${nOf(n, 'day')} old`);
-function tempsLook() {   // { day: "2026-12-19", days: 3, aged (its label says the age), old, late, words: "Dec 19, 3 days old", why } or null with no chart
+function tempsLook() {   // { day: "2026-12-19", days: 3, aged (its label says the age), old (never called today's), stale (marked old: by age only, Dec 23), unchecked (the phone can't tell if there's a newer one), late, words: "Dec 19, 3 days old", why } or null with no chart
   if (!D) return null;
   const built = Date.parse(D.built), day = tempsDay() || (Number.isFinite(built) ? laDay(new Date(built)) : null); if (!day) return null;
   const days = Math.max(0, daysSince(day)), newest = chartNewest(), unchecked = !newest && Number.isFinite(built) && Date.now() - built > 864e5;
@@ -5944,7 +5945,7 @@ function tempsLook() {   // { day: "2026-12-19", days: 3, aged (its label says t
   const why = !late ? '' : !newest ? `${navigator.onLine === false ? 'Your phone is offline, so it can’t check for a newer chart.' : 'This phone couldn’t check for a newer chart.'} Update with a signal.`
     : failed ? '' : Number.isFinite(built) && Date.now() - built > 12 * 36e5 ? `A newer chart hasn’t been made since ${fmtStamp.format(built)}.` : tempsBlend() ? 'This is the newest chart there is.'
     : missed ? 'The last satellite download from NOAA failed, so the app can’t tell if there’s a newer look.' : 'NOAA’s satellite feed is behind, and this is the newest look the app has from it.';
-  return { day, days, late, aged: days >= 2 || (unchecked && days > 0), old: days >= 2 || unchecked || tempsBlend(), words: `${lab(day)}, ${daysOld(days)}`, why };
+  return { day, days, late, aged: days >= 2 || (unchecked && days > 0), old: days >= 2 || unchecked || tempsBlend(), stale: days >= 2 || unchecked, unchecked, words: `${lab(day)}, ${daysOld(days)}`, why };
 }
 function headsList() {
   const out = [], t = tempsLook();
@@ -8519,7 +8520,7 @@ function dayUI() {
   $$('#ovPick button').forEach(b => b.classList.toggle('on', b.dataset.ov === S.ov));
   $$('#srcPick button').forEach(b => b.classList.toggle('on', b.dataset.src === (sat ? 'sat' : 'best')));
   $('#tbSrc').hidden = chl; $('#tbDays').hidden = !sat; 
-  const st = D.stats || {}, h = D.headline || {};
+  const st = D.stats || {}, h = D.headline || {}; let warn = false;
   if (chl) {
     const days = (D.chl && D.chl.days) || [], c = colorLook();   // its days first and whole, then their age: a 320 px phone shows only the start of this line
     const alone = D.chl && D.chl.s3 === false;   // no Sentinel-3 copy young enough: NOAA-21 alone, on its usual match (big_chl.py)
@@ -8528,19 +8529,26 @@ function dayUI() {
     const n = HIST.days.length, d = HIST.days[dayIdx], sl = $('#daySlider'); sl.max = n - 1; sl.value = dayIdx;
     $('#dayLabel').textContent = `${lab(d.day)}${d.clear != null ? ` · ${d.clear}% clear` : ''}`;
     setIc($('#dayPlay'), playT ? '⏸' : '▶'); $('#dayPlay').setAttribute('aria-label', playT ? 'Pause' : 'Play the last six days');
-    $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ' (newest)' : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
+    $('#tbNote').textContent = `NOAA and NASA satellites on ${lab(d.day)}${dayIdx === n - 1 ? ((tempsLook() || {}).unchecked ? ' (newest on this phone)' : ' (newest)') : ''}${d.clear != null ? `: ${d.clear}% clear, clouds filled with that day's blend` : ''}.${bajaView() ? ' Baja has today’s map only: tap Best guess.' : ''}`;
   } else {
-    const u = upNow(), upS = !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
-    setIc($('#tbNote'), `${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}${tempsBlend() ? `NASA’s gap-free blend${st.blendDay ? ` (${tempsLook().words})` : ''}, no sharp map or breaks this build,` : `Temperatures from ${tempsLook().words}: satellites`} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; near shore, at the buoys, it’s usually within ${(+st.loo).toFixed(1)}°F, less sure offshore` : ''}.`);
+    // The day first when the temperatures are old, then why if we know (Kyle, Dec 23: by age only; another feed's trouble stays in Plan)
+    const u = upNow(), look = tempsLook() || { words: 'an unknown day' }, old = !!look.stale, upS = !old && !!u && u.level === 'strong';   // a strong upwelling outlook leads the line (tap: Today explains it)
+    const from = old ? `Temps ${look.words}${tempsBlend() ? ', NASA’s gap-free blend' : D.sharpVia ? ', from NASA’s copy' : ''}` : tempsBlend() ? `NASA’s gap-free blend${st.blendDay ? ` (${look.words})` : ''}` : `${D.sharpVia ? 'Temps from NASA’s copy,' : 'Temperatures from'} ${look.words}`;
+    const hd = headsList(), at = look.late && look.why ? 0 : hd.findIndex(x => /sharp (satellite|temperature)|chart couldn’t be built/i.test(x)), why = !old ? '' : look.late && look.why ? look.why : hd[at] || '';
+    const more = hd.length - (look.late ? 1 : 0) - (why && !(look.late && look.why) ? 1 : 0);   // (the age is always said here, and so is why)
+    setIc($('#tbNote'), why ? `⚠️ ${from}. ${why}${more ? ` (${more} more in Plan)` : ''}`
+      : `${old ? '⚠️ ' : ''}${upS ? `🌬️ Upwelling ${upDays(u)}: coast may cool ~1.5°F. ` : ''}${from}${tempsBlend() ? ', no sharp map or breaks this build,' : ': satellites'} tuned to ${st.nbuoy || 'the'} buoys through ${(h.buoyEnd || '').replace(/ PST| PDT/, '') || 'the latest reading'}${st.loo != null ? `; near shore, at the buoys, it’s usually within ${(+st.loo).toFixed(1)}°F, less sure offshore` : ''}.`);
     tbBaja = bajaView();   // (the map's moveend asks again, so the line follows the map across the border)
-    if (tbBaja) $('#tbNote').textContent = `Baja: ${bajaSrc()} for ${lab(BT.day)}, a day behind, with no buoys down here to check it${BT.tie ? '; near the border it’s eased to meet the chart' : ''}.`;
-    $('#tbNote').classList.toggle('upw', upS && !bajaView());
+    warn = old && !tbBaja;
+    if (tbBaja) {   // its own day and age, by the same rule: usually a day behind, but a build keeps one up to 3 days and a phone longer
+      const age = daysSince(BT.day); warn = age >= 2 || !!look.unchecked;
+      setIc($('#tbNote'), `${warn ? '⚠️ ' : ''}Baja: ${bajaSrc()} for ${lab(BT.day)}, ${age === 1 ? 'a day behind' : daysOld(age)}, with no buoys down here to check it${BT.tie ? '; near the border it’s eased to meet the chart' : ''}.${look.unchecked ? ` ${look.why}` : ''}`);
+    }
+    $('#tbNote').classList.toggle('upw', upS && !tbBaja);
   }
-  const hd = headsList(), warn = chl ? !!(colorLook() && colorLook().late) : hd.length > 0;   // something is older than it should be: say that first, in full
+  if (chl) { warn = !!(colorLook() && colorLook().late); if (warn) setIc($('#tbNote'), `⚠️ ${$('#tbNote').textContent}`); }
   if (chl || sat || warn) $('#tbNote').classList.remove('upw');
   $('#tbNote').classList.toggle('warn', warn);
-  if (warn && chl) setIc($('#tbNote'), `⚠️ ${$('#tbNote').textContent}`);
-  else if (warn) setIc($('#tbNote'), `⚠️ ${tempsLook().late ? `Temps ${tempsLook().words}. ${tempsLook().why}`.trim() : hd[0]}${hd.length > 1 ? ` (${hd.length - 1} more in Plan)` : ''}`);
 }
 $('#ovPick').onclick = e => { const b = e.target.closest('button[data-ov]'); if (b) { dayPick++; setOv(b.dataset.ov); } };
 $('#srcPick').onclick = async e => {
@@ -10283,7 +10291,7 @@ apply(); load();
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
     harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
-    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, tempsNote: () => !!(D && Array.isArray(D.heads) && D.heads.some(x => /temperature/i.test(String(x)))), lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
+    NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return todayTemp(); },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },
     get alertsAt() { return alertsAt; }, get alertsTried() { return alertsTried; }, get alertsPartial() { return alertDamage || partialAlerts; }, get alertsFailed() { return alertsFailed || alertDamage || partialAlerts; }, harborOthers, fmtStamp,
