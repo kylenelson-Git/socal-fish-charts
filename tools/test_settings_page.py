@@ -314,6 +314,26 @@ async def main():
             check(f"{sd}: no_page_errors_320", not errs, errs)
             await ctx.close()
 
+        # ---- review, Dec 22: one card straight after another, a double tap, a late send, and a card that was open before Settings
+        ctx, pg, errs = await page(extra=GROUP); OPEN = "[...document.querySelectorAll('#locCard, #bkCard, #newsCard, #accCard, #fbForm')].filter(c => !c.hidden).map(c => c.id).join()"
+        await tap(pg, '#tiles [data-go="settings"]', 700); deep = await pg.evaluate("history.state.d")
+        await tap(pg, '#setAcc', 600); await pg.evaluate("(() => { const b = history.back.bind(history); history.back = () => setTimeout(b, 40); document.querySelector('#accClose').click(); setTimeout(() => document.querySelector('#setNews').click(), 10); })()"); await pg.wait_for_timeout(700)
+        o = await pg.evaluate(OPEN); s = await st(pg); check("a_card_opened_while_another_closes_stays_open", o == "newsCard" and s["page"], (o, s))
+        await pg.evaluate("history.go(-1)"); await pg.wait_for_timeout(500); o = await pg.evaluate(OPEN); s = await st(pg); d = await pg.evaluate("history.state.d")
+        check("and_back_returns_to_settings_with_no_step_left_over", o == "" and s["page"] and d == deep, (o, s, d, deep))
+        await pg.evaluate("delete history.back")
+        bad = []
+        for q, x in (("#setNews", "#newsOk"), ("#setAcc", "#accClose")):
+            await tap(pg, q, 600); bx = await pg.locator(x).bounding_box(); X, Y = bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2
+            await pg.mouse.click(X, Y); await pg.mouse.click(X, Y); await pg.wait_for_timeout(700); o = await pg.evaluate(OPEN); s = await st(pg)
+            if o or not s["page"]: bad.append((q, o, s)); await pg.evaluate("sfcT.home.go('settings')"); await pg.wait_for_timeout(600)
+        check("a_double_tap_on_a_close_button_only_closes_the_card", not bad, bad)
+        await tap(pg, '#hset [data-fb]', 500); await tap(pg, '#fbClose', 600); await pg.evaluate("document.querySelector('#setKn').focus(); document.querySelector('#fbForm').hidden = true"); await pg.wait_for_timeout(200)
+        f = await pg.evaluate("document.activeElement.id"); check("a_send_that_finishes_late_leaves_the_field_alone", f == "setKn", f)
+        await pg.evaluate("sfcT.home.go('home')"); await pg.wait_for_timeout(500); await pg.evaluate("document.querySelector('#newsCard').hidden = false; sfcT.home.go('settings')"); await pg.wait_for_timeout(600)
+        await pg.evaluate("history.back()"); await pg.wait_for_timeout(600); o = await pg.evaluate(OPEN); s = await st(pg); check("a_card_open_before_settings_closes_first", o == "" and s["page"], (o, s))
+        check("no_page_errors_cards", not errs, errs); await ctx.close()
+
         # ---- 11. Bennett's rule: a mistake in the page puts the old card back, and the rest keeps working
         ctx, pg, errs = await page(extra=GROUP)
         await tap(pg, '#tiles [data-go="settings"]', 700)

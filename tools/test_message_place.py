@@ -39,6 +39,20 @@ async def main():
                         if r["titles"] or not r["inside"] or (r["covers"] if text != LONG else len(r["covers"]) > 1): bad.append((frac, len(text), r))
                         if frac == 0 and text == LONG: await pg.screenshot(path=f"{OUT}/{name}-{w}.png")
                 check(f"{w}x{h}_{name}: a_message_covers_no_title_and_no_button", not bad, bad)
+            # a message with Undo grows after it is placed; a turn of the phone, another section, a form closing and the keyboard move what is free
+            async def settled(name, titles_only=False):
+                await pg.wait_for_timeout(450); r = await pg.evaluate(HIT); check(f"{w}x{h}: {name}", r["inside"] and not (r["titles"] if titles_only else r["covers"]), r)
+            GO = "s => sfcT.home.go(s)"
+            await pg.evaluate("document.querySelector('#logForm').hidden = true"); await pg.evaluate(GO, "log"); await pg.wait_for_timeout(500)
+            await pg.evaluate("sfcT.sayUndo('Logged Yellowtail ×12 · 71.0°F · 120 ft · rising tide', () => {}, 0)"); await settled("a_message_with_undo_covers_nothing_and_is_all_on_screen"); await pg.screenshot(path=f"{OUT}/undo-{w}.png")
+            await pg.set_viewport_size({"width": h, "height": w}); await settled("turning_the_phone_keeps_undo_on_screen", True); await pg.set_viewport_size({"width": w, "height": h}); await settled("and_turning_it_back")
+            await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(500); await pg.evaluate("t => sfcT.say(t, 0)", SHORT); await pg.evaluate(GO, "settings"); await settled("a_message_from_the_map_moves_off_the_settings_title")
+            await pg.evaluate("document.querySelector('#hset [data-fb]').click()"); await pg.wait_for_timeout(500); await pg.evaluate("t => sfcT.say(t, 0)", USUAL); await pg.wait_for_timeout(200)
+            await pg.evaluate("document.querySelector('#fbClose').click()"); await settled("a_form_that_closes_under_a_message_leaves_it_clear")
+            await pg.evaluate("document.querySelector('#hset [data-fb]').click()"); await pg.wait_for_timeout(400)
+            await pg.evaluate("(() => { const v = window.visualViewport; Object.defineProperty(v, 'height', { get: () => innerHeight * .55, configurable: true }); v.dispatchEvent(new Event('resize')); })()")
+            await pg.evaluate("t => sfcT.say(t, 0)", SHORT); await pg.wait_for_timeout(300); r = await pg.evaluate(HIT); check(f"{w}x{h}: a_message_stays_above_the_keyboard", r["bottom"] <= h * .55 and r["inside"], r)
+            await pg.evaluate("delete window.visualViewport.height; document.querySelector('#fbClose').click()"); await pg.wait_for_timeout(500)
             await pg.evaluate("document.querySelector('#logForm').hidden = true; sfcT.home.go('map')"); await pg.wait_for_timeout(500); await pg.evaluate("t => sfcT.say(t, 0)", SHORT); await pg.wait_for_timeout(400)
             r = await pg.evaluate(HIT); check(f"{w}x{h}_map: it_stays_at_the_top", r["top"] == 6 and r["inside"], r)
             check(f"{w}x{h}: no_page_errors", not errs, errs); await ctx.close()

@@ -164,6 +164,7 @@ async def run():
             await pg.click("#setRestore")
         await (await fc.value).set_files(str(bk))
         t = await toast_until("Restored"); out["restore_toast"] = t
+        check("a_restore_leaves_you_in_settings", await pg.evaluate("!!document.querySelector('#hset:not([hidden])')"))
         await pg.wait_for_timeout(5000)
         copy = json.loads(files.get("DATA:mine/backup.json", "{}") or "{}")
         photo_id = (copy.get("log") or [{}])[0].get("photo")
@@ -174,6 +175,7 @@ async def run():
         # 4. export and shares use the share sheet, links point at the website
         if await pg.evaluate("document.querySelector('#setCard').hidden"): await pg.click("#btnSet"); await pg.wait_for_timeout(300)   # (0.36.53: a restore leaves you in Settings)
         await pg.click("#setBackup"); await pg.wait_for_timeout(2500)
+        check("a_backup_leaves_you_in_settings", await pg.evaluate("!!document.querySelector('#hset:not([hidden])')"))
         last = shares[-1] if shares else {}
         check("export_to_share_sheet", bool(last.get("files")) and last["files"][0].startswith("file:///mock/CACHE:share/saltwater-dashboard-backup-"), last)
         if await pg.evaluate("!!document.querySelector('#hset:not([hidden])')"): await pg.click("#setClose"); await pg.wait_for_timeout(500)   # (and so does a backup)

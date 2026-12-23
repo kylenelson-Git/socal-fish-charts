@@ -76,6 +76,11 @@ async def main():
         await pg.evaluate("(() => { const s = document.querySelector('#port'); s.value = '4'; s.dispatchEvent(new Event('change')); })()"); await pg.wait_for_timeout(300)
         r = await pg.evaluate(SPOT); check("turning_the_phone_doesnt_count_as_looking_somewhere", r["port"] == "Santa Barbara" and r["inside"], r); await ctx.close()
 
+        # Satellite's own zoom isn't looking somewhere either
+        ctx, pg, errs = await phone(2); await pg.evaluate("document.querySelector('#modes [data-mode=sat]').click()"); await pg.wait_for_timeout(900)
+        await pg.evaluate("(() => { const s = document.querySelector('#port'); s.value = '4'; s.dispatchEvent(new Event('change')); })()"); await pg.wait_for_timeout(500)
+        r = await pg.evaluate(SPOT); z = await pg.evaluate("sfcT.map.getZoom()"); check("the_satellite_zoom_doesnt_count_as_looking_somewhere", r["port"] == "Santa Barbara" and r["inside"] and z == 10, (r, z)); await ctx.close()
+
         # a shared link wins
         code = base64.urlsafe_b64encode(json.dumps({"s": [["Made up A", 33.95, -119.3, "pin"], ["Made up B", 33.99, -119.2, "pin"]]}).encode()).decode().rstrip("=")
         ctx, pg, errs = await phone(2, path=f"index.html#spots={code}"); await pg.wait_for_timeout(600)
