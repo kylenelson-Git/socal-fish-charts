@@ -969,6 +969,7 @@ a { color: #1d6fe0; }
 @media (max-height: 520px) { #addSpots.has { max-height: calc(100dvh - 20px); } }
 #addSpots.has .aswarn { font-size: 13px; padding: 7px 10px; }
 :where(html.night) .asstrip { background: #000; } :where(html.night) .asstrip canvas { filter: invert(1) brightness(.88); }
+html[data-sd="nv"] .aslist li.doubt::before { color: #000; }   /* (Night vision turns white and orange into the same red) */
 #addSpots.miss #asIntro { display: none; } #asPhoto { margin: 8px 0; } #asPhoto canvas { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); } :where(html.night) #asPhoto canvas { filter: brightness(.75); }
 
 .planhow { margin: 8px 0; font-size: 14px; line-height: 1.4; }   /* v0.18.4: how to fish it */

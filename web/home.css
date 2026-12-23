@@ -529,7 +529,6 @@ html[data-sd]:not([data-sd="nv"]) :is(.btn, .chips button.on, #modes button.on, 
 html[data-sd]:not([data-sd="nv"]) .plantrip button.on small { color: var(--sd-sel-ink); }
 html[data-sd]:not([data-sd="nv"]) .btn.ghost { background: var(--sd-chip); border-color: var(--sd-chip); color: var(--sd-ink); }
 html[data-sd]:not([data-sd="nv"]) .aslist li:not(.doubt, .had)::before, html[data-sd]:not([data-sd="nv"]) .aspin:not(.doubt) { background: var(--sd-sel); color: var(--sd-sel-ink); }
-html[data-sd="nv"] .aslist li.doubt::before { color: #000; }   /* (Night vision turns white and orange into the same red) */
 html[data-sd]:not([data-sd="nv"]) :is(#sheet, .card, #logForm, #fbForm, #readout, #legend, #toast) :is(a:not(.btn), .linkbtn, #grpFeed .cwt small button) { color: var(--sd-link); }
 html[data-sd]:not([data-sd="nv"]) :is(#daySlider, #wxSlider) { accent-color: var(--sd-accent); }
 html[data-sd]:not([data-sd="nv"]) .upbox #upNote { border-left-color: var(--sd-accent); }
