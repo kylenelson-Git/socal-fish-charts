@@ -7068,8 +7068,11 @@ const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform 
 const pickFile = (accept, fn, many = false, always = false) => { const i = document.createElement('input'); i.type = 'file'; if (!IOS || always) i.accept = accept; i.multiple = many;   // iPhones: any file (the content decides), except pictures, where naming the kind brings up the photo library
   i.onchange = () => { if (i.files && i.files.length) (many ? fn([...i.files]) : fn(i.files[0])); }; i.click(); };
 const IMPORT_TYPES = '.gpx,.kml,.kmz,.csv,.txt,.json,.geojson,application/gpx+xml,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/geo+json,application/json,text/csv,text/plain,application/xml,text/xml';
+const asLater = [];
 async function importMany(files) {   // pictures go to the reader together, after any files
   const all = [...files], pics = all.filter(f => /^image\//.test(f.type)); for (const f of all) if (!pics.includes(f)) await importAny(f);
+  if (asLater.length) {   // lines that can be read two ways: into the card to check, once the other files are in
+    $('#addSpots').hidden = false; sheet(false); asPut(asLater.splice(0)); toast('Some lines can be read two ways. Check the ones marked Hard to read, then tap Add.', 6000); }
   if (pics.length) { $('#addSpots').hidden = false; sheet(false); await readShots(pics); }
 }
 $('#navImport').onclick = $('#otherImport').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
@@ -7938,12 +7941,12 @@ function tidyName(t, first = true) {   // first: t starts where its line does, s
 }
 // two: the line can be read another way that's as likely, so the spot is shown as hard to read. Numbers with three decimals or more are a position before ones
 // with fewer, which are a depth or a temperature.
-const otherWay = (r, o) => !!o && inBox(o.lat, o.lon) && (Math.abs(r.lat - o.lat) > 5e-4 || Math.abs(r.lon - o.lon) > 5e-4) && (o.d > 2 || r.d < 3);
+const otherWay = (r, o) => !!o && inBox(o.lat, o.lon) && (Math.abs(r.lat - o.lat) > 7e-4 || Math.abs(r.lon - o.lon) > 7e-4) && (o.d > 2 || r.d < 3);
 function parseLine(line, asIs = false, from = 0) {
   // v0.18.4: decimal commas ("32,45 -117,20"). Read as written, that line was taken for degrees and minutes and landed 18 nm away. A line with no
   // decimal point and a comma between digits is tried with the commas as decimal points first; if that gives no position it's read as written.
   if (!asIs && !/\d\.\d/.test(line) && /\d,\d/.test(line)) { const hit = parseLine(line.replace(/(\d),(?=\d)/g, '$1.'), true); if (hit) return { ...hit, two: hit.two || otherWay(hit, parseLine(line, true)) }; }
-  const nums = [...line.matchAll(/[-+]?\d+(?:\.\d+)?/g)].map(m => ({ v: Math.abs(parseFloat(m[0])), dec: m[0].includes('.'), neg: m[0][0] === '-', d: (m[0].split('.')[1] || '').length, i: m.index, j: m.index + m[0].length }));
+  const nums = [...line.matchAll(/[-+]?\d+(?:\.\d+)?/g)].map(m => ({ v: Math.abs(parseFloat(m[0])), dec: m[0].includes('.'), neg: m[0][0] === '-' && !/[\p{L}\d]/u.test(line[m.index - 1] || ''), d: (m[0].split('.')[1] || '').length, i: m.index, j: m.index + m[0].length }));
   const isInt = n => !n.dec;
   for (let k = from; k < nums.length; k++) {
     const a = nums.slice(k, k + 6); let lat = null, lon = null, used = 0;
@@ -7954,15 +7957,16 @@ function parseLine(line, asIs = false, from = 0) {
     } else if (a.length >= 2 && a[0].dec && a[1].dec && LATR(a[0].v) && LONR(a[1].v)) { lat = a[0].v; lon = a[1].v; used = 2;   // decimal degrees
     } else if (a.length >= 2 && a[0].dec && a[1].dec && LONR(a[0].v) && LATR(a[1].v)) { lat = a[1].v; lon = a[0].v; used = 2;   // longitude first
     }
-    if (lat == null) continue;
+    if (lat == null || (used > 2 && /^\s*[°º˚]/.test(line.slice(a[1].j)) && !/^\s*[°º˚]/.test(line.slice(a[0].j)))) continue;   // (the second number has the degree mark: the first one isn't part of it)
     const i0 = a[0].i, j0 = a[used - 1].j;   // (before the numbers only N and W count as hemisphere letters: on this coast a lone S or E there is the end of a name, like "Kelp edge S")
-    const pre = line.slice(0, i0).replace(/(^|[^A-Za-z])[NW][\s°º˚′’'″”"]*$/i, '$1'), post = line.slice(j0).replace(/^[\s°º˚′’'″”"]*[NSEW](?![A-Za-z])/i, '');   // hemisphere letters
-    const inLink = /(?:https?:\/\/|www\.|goo\.gl\/)\S*[@=/]-?$/i.test(line.slice(0, i0));   // (a map link's own position: the rest of the link isn't a name)
+    const inLink = /(?:https?:\/\/|www\.|goo\.gl\/)\S*[@=/]-?$/i.exec(line.slice(0, i0)), pin = inLink && line.slice(j0).match(/^\S*?!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);   // (a map link's own position: the rest of the link isn't a name. pin: Google Maps gives the middle of the map first, then the pin)
+    if (pin) { lat = +pin[1]; lon = Math.abs(pin[2]); }
+    const pre = line.slice(0, inLink ? inLink.index : i0).replace(/(^|[^A-Za-z])[NW][\s°º˚′’'″”"]*$/i, '$1'), post = line.slice(j0).replace(/^[\s°º˚′’'″”"]*[NSEW](?![A-Za-z])/i, '');   // hemisphere letters
     const name = tidyName((pre + ' ' + (inLink ? post.replace(/^\S*/, '') : post)).replace(/[°º˚′’'″”"]/g, ' '), !!pre.trim()).slice(0, 60);
     const first = LATR(a[0].v), la = a[first ? 0 : 1], lo = a[first ? used / 2 : 0], abroad = (la.neg && !lo.neg) || (first && /^[\s°º˚′’'″”"]*S(?![A-Za-z])/i.test(line.slice(a[used / 2 - 1].j))) || /^[\s°º˚′’'″”"]*E\s*([,;)]|$)/i.test(line.slice(j0));   // (south or east as written: not this coast)
-    const r = { name, lat: +lat.toFixed(6), lon: -+lon.toFixed(6), f: used, d: used === 2 ? la.d : 9 }; const pin = line.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);   // (a Google Maps link has the middle of the map and the pin)
-    r.two = abroad || !!pin && otherWay(r, { lat: +pin[1], lon: +pin[2], d: 9 }); let n = used === 2 || /^[.):\]]\s/.test(line.slice(a[0].j)) ? k + 1 : k + used;   // (an overlap counts for decimal degrees, or when the first number may be a list number)
-    for (let left = 8; !from && !r.two && left-- && n < nums.length;) { const o = parseLine(line, true, n); if (!o) break; r.two = otherWay(r, o); n = o.k + 1; }
+    const r = { name, lat: +lat.toFixed(6), lon: -+lon.toFixed(6), f: used, d: used === 2 ? la.d : 9 };
+    r.two = abroad; let n = used === 2 || /^([.):\]]\s|\t)/.test(line.slice(a[0].j)) ? k + 1 : k + used;   // (an overlap counts for decimal degrees, or when the first number may be a list number)
+    for (let left = 8; !from && !r.two && left-- && n < nums.length;) { const o = parseLine(line, true, n); if (!o) break; r.two = !pin && otherWay(r, o) && !(used === 2 && first && o.k === k + 1 && (o.d < la.d || /^\s*(ft|feet|fm|fathoms?|m|meters?|°|kn)\b/i.test(line.slice(nums[k + 2].j)))); n = o.k + (o.f === 2 ? 1 : o.f); }   // (latitude, longitude, then a number with fewer decimals or a unit: a depth)
     r.k = k; return r;   // this coast is north and west (f: how many numbers it was written with)
   }
   return null;
@@ -7974,7 +7978,7 @@ function parseLine(line, asIs = false, from = 0) {
 const ocrFix = t => String(t).replace(/[º˚*]/g, '°').replace(/[’‘`´′]/g, '\'').replace(/[”“″]/g, '"')
   .replace(/(\d)[oO](?=[\d.°'])/g, '$10').replace(/(\d)[lI|](?=[\d.°'])/g, '$11')
   .replace(/(\d{1,3})\s*°\s*(\d{1,2}),(\d{2,4})(?!\d)/g, '$1°$2.$3')            // 32°45,123 → 32°45.123
-  .replace(/(^|[^\w.])(\d{2,3})\s*°?\s*(\d{2})\s*[.,]\s+(\d{2,4})(?!\d)/g, '$1$2 $3.$4');  // 45. 123 → 45.123 (never from inside a decimal: "-117.3743, 90 ft" is a depth)
+  .replace(/(^|[^\w.])(\d{2,3})(?:\s*°\s*|\s+)(\d{2})\s*[.,]\s+(\d{2,4})(?![\d.])/g, '$1$2 $3.$4');  // 45. 123 → 45.123 (never from inside a number: in "-117.3743, 90 ft" the 90 is a depth)
 const NOT_NAME = /^(markers?|waypoints?|way ?points|routes?|tracks?|archive|favou?rites|edit|done|search|cancel|back|sort|select( all)?|share|export|import|name|position|coordinates?|latitude|longitude|lat|lon|long|depth|distance|bearing|icon|symbol|notes?|details|today|yesterday|menu|map|chart|delete|ok|close)$/i;
 const nameLike = t => { const x = t.replace(/[^\p{L}\p{N} '&#./()-]/gu, ' ').replace(/\s{2,}/g, ' ').trim(); return x.length >= 2 && x.length <= 60 && (x.match(/\p{L}/gu) || []).length >= 2 && !NOT_NAME.test(x) && !/^\d[\d\s:%.]*$/.test(x) ? x : ''; };
 function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, lon, c, raw, at: its line }], bad }
@@ -7990,7 +7994,7 @@ function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, l
     }
     if (!r && L.search(WEB) >= 0 && LINK_LABEL.test(tidyName(L))) continue;   // only a web address: the name above it still counts
     if (r && inBox(r.lat, r.lon)) {
-      let name = nameLike(r.name); if (!name && pend) { name = pend; raw = `${pend}, ${raw}`; }   // (the comma keeps a name ending in N or W from being read as a hemisphere)
+      let name = nameLike(r.name); if (!name && pend) { name = pend; raw = /\d$/.test(pend) ? `${raw} ${pend}` : `${pend}, ${raw}`; }   // (the comma keeps a name ending in N or W from being read as a hemisphere)
       spots.push({ name: name.slice(0, 60), lat: r.lat, lon: r.lon, c: c ?? null, raw, at, f: r.f, two: two || joined }); pend = '';
     } else { const nm = r ? '' : nameLike(tidyName(L)); if (nm) pend = nm; else { pend = ''; if (/\d{2}/.test(L)) bad.push(L); } }
   }
@@ -8475,7 +8479,7 @@ async function readShots(files) {
   } catch (e) { free(); if (w) w.terminate().catch(() => {}); if (e !== STALE && run === asRun) { say(''); asMiss('broke'); } return; }
   w.terminate().catch(() => {}); if (run !== asRun) return; say('');
   if (!got.length) { const m = miss.find(x => x.why !== 'none') || miss[0]; asMiss(m.why, m.pic); return; }
-  for (const x of got) { asRead.set(asKey(x), x.c == null ? 100 : x.c); asPics.delete(asKey(x)); if (x.pic) asPics.set(asKey(x), x.pic); }
+  for (const x of got) { asRead.set(asKey(x), x.two ? 0 : x.c == null ? 100 : x.c); asPics.delete(asKey(x)); if (x.pic) asPics.set(asKey(x), x.pic); }
   asPut(got.map(x => x.raw)); const named = $$('#asList .asname'); if (named.length === 1 && !miss.length) asSee(named[0]); if (miss.length) asMiss(`${miss.length} of ${files.length}`, null, short); else if (short) asMiss('some'); asAgain(0);
   toast(`Read ${nOf(got.length, 'spot', 'spots')} from ${files.length > 1 ? `${files.length} pictures` : 'the picture'}. Check the numbers, then Add.`, 5000);
 }
@@ -8491,7 +8495,7 @@ async function importAny(file) {
   const kml = /<kml[\s>]/i.test(text), geo = !kml && /^\s*\{/.test(text) ? parseGeo(text) : null, table = !kml && !geo ? parseTable(text) : null;
   if (!kml && !geo && !table && !/-?\d{1,3}[.°]\d*/.test(text)) { toast(`${file.name} isn’t a file of spots this app reads (GPX, KML, KMZ, CSV or Google Maps saved places).`, 6000); return; }
   const list = kml ? parseKml(text) : geo || table || parseSpots(text).spots;
-  if (list.some(x => x.two)) { const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + text.trim(); asFit = ''; asCount(); asEnd = null; toast('Some lines can be read two ways. Check the ones marked Hard to read, then tap Add.', 6000); return; }
+  if (list.some(x => x.two)) { asLater.push(text.trim()); return; }
   if (addSpots(list, file.name.slice(0, 40))) { asShut(); sheet(false); }
 }
 $('#asFile').onclick = () => pickFile(IMPORT_TYPES, importMany, true);
