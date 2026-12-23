@@ -286,9 +286,10 @@ async def hidden_mark(b, port, places):
 
 async def hidden_hints(b):
     """The quieter ways a share could place a saved mark: the bay, the water it reads, a return before dawn, a plan emptied by the season."""
-    async def share(now, port, lat, lon, fish, nm, back="", bay=False, water=None, alerts=None):
+    async def share(now, port, lat, lon, fish, nm, back="", bay=False, water=None, alerts=None, speed=20):
         pg = await open_app(b, now, alerts, only=["f43"], marks=[dict(id="m", name="Secret", type="pin", lat=lat, lon=lon)])
         await pg.select_option("#planPort", label=port)
+        await pg.evaluate("n => { const s = document.querySelector('#planSpeed'); s.value = n; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); }", speed)
         await pg.evaluate("""([back, bay, tAt]) => { document.querySelector('#backTime').value = back; const s = document.querySelector('#planBay'); if (s.checked !== bay) s.click();
           sfcT.plan.fix({ t: 61, tAt, chl: 0.5, cur: { u: 0.12, v: 0.12 }, wx: {} }); }""", [back, bay, [[lat, lon, 1, water or 61]]])
         r = await run(pg, choose(fish, nm))
@@ -309,7 +310,38 @@ async def hidden_hints(b):
     near, far = [await share(eve, "Dana Point Harbor", *at, "Yellowtail", "50", back="05:00", water=67) for at in ((33.05, -117.95), (32.88, -117.85))]
     say = [[l for l in x["share"].split("\n") if "return" in l.lower()] for x in (near, far)]
     check("a return typed before dawn doesn't give away the run", all(any(s["mine"] for s in x["P"]["spots"]) for x in (near, far)) and say[0] == say[1], say)
+    check("a return typed before dawn says the day isn't shown", say[0] == ["Planned return 5:00 AM PT. Day not shown: ask the skipper which day."], say)
+    r = await share(eve, "Dana Point Harbor", 33.05, -117.95, "Yellowtail", "50", back="16:00", water=67)
+    line = [l for l in r["share"].split("\n") if "return" in l.lower()]
+    check("a return typed for daylight carries its day, which the mark can't change", len(line) == 1 and "Dec 31" in line[0] and "4:00 PM" in line[0] and "Day not shown" not in line[0], line)
+    # a warning in water no stop is in, with the mark past every forecast zone: the plan lists it because it can't tell, so the share lists it wherever the mark is
+    def same(name, rows, say):
+        rows = [r for r in rows if any(s["mine"] for s in r["P"]["spots"])]
+        check(name, len(rows) == 2 and len({"|".join(s["n"] for s in r["P"]["spots"]) for r in rows}) == 1 and rows[0]["share"] == rows[1]["share"] and all(x in rows[0]["share"] for x in say),
+              ([[s["n"] for s in r["P"]["spots"]] for r in rows], [[l[:200] for l in r["share"].split("\n")[:6]] for r in rows]))
+    far = gale(APR, ["PZZ673"], 1, 60)
+    for port, places in (("Dana Point Harbor", ((33.05, -117.95), (32.50, -117.30))), ("Point Loma", ((32.60, -117.75), (31.9, -118.4)))):
+        same(f"{port}: a gale far up the coast doesn't tell a mark past the forecast zones from one inside them", [await share(APR, port, *at, "Yellowtail", "80", water=67, alerts=far) for at in places], ["Gale Warning"])
+    for tag, z, start, end in (("far up the coast", "PZZ673", 1, 60), ("over the day before", "PZZ740", 1, 5)):
+        r = await share(APR, "Dana Point Harbor", 33.36, -117.62, "Yellowtail", "15", back="16:00", water=67, alerts=gale(APR, [z], start, end))
+        lines = r["share"].split("\n")
+        check(f"a gale {tag} is listed in the share, but doesn't lead it or say it may apply", any(s["mine"] for s in r["P"]["spots"]) and "Gale Warning" in r["share"] and "Gale" not in lines[0]
+              and "ay apply" not in r["share"] and "No departure" not in r["share"] and "Other warnings loaded" in lines and "not checked against the saved spots" in r["share"], r["share"][:900])
+    late = gale(APR, ["PZZ655", "PZZ740"], 41, 46)   # 3 AM to 8 AM the morning after
+    late["features"][0]["properties"]["event"] = "Small Craft Advisory"
+    same("a warning after a return typed before dawn is shared wherever the mark is", [await share(APR, "Dana Point Harbor", *at, "Yellowtail", "50", back="05:00", water=67, alerts=late) for at in ((33.42, -117.72), (32.88, -117.85))], ["Small Craft Advisory"])
+    twin = gale(APR, ["PZZ655"], 1, 60)
+    twin["features"] += gale(APR, ["PZZ740", "PZZ745"], 1, 60)["features"]
+    for f, what in zip(twin["features"], ("Northern text.", "Southern text.")):
+        f["properties"].update(id="x", description="* WHAT..." + what)
+    r = await share(APR, "Dana Point Harbor", 33.05, -117.95, "Yellowtail", "50", water=67, alerts=twin)
+    check("two gales that differ only in their water are both shared", all(x in r["plan"] and x in r["share"] for x in ("Northern text.", "Southern text.")), r["share"][:900])
+    bay, sea = [await share(APR, "Point Loma", *at, "Halibut", "15", bay=on) for at, on in (((32.70, -117.23), True), ((32.66, -117.27), False))]
+    say = [[l for l in x["share"].split("\n") if "ount" in l] for x in (bay, sea)]
+    check("a plan with a saved mark shares no landing counts, which bay-only leaves out", say == [[], []], say)
     r = await share(eve, "Dana Point Harbor", 33.36, -117.62, "Sheephead", "50", back="04:45")
+    eves = [await share(eve, "Dana Point Harbor", *at, "Sheephead", "50", back="04:45", speed=5) for at in ((33.36, -117.62), (33.57, -117.86))]
+    check("the night before a season closes, the share doesn't change with the run to a saved mark", eves[0]["share"] == eves[1]["share"] and "past midnight" in eves[0]["share"], [x["share"][:300] for x in eves])
     check("a plan emptied by the season shares no start worked out from the mark", not r["P"]["spots"] and "past midnight" in r["share"] and "Calculated start" not in r["share"], r["share"])
 
 
@@ -469,7 +501,8 @@ async def names(b):
     await pg.select_option("#planPort", label="Dana Point Harbor")
     r = await run(pg, choose("Yellowtail", "15"))
     check("Salt Creek stays, and says plainly what's allowed there", any(s["n"] == "Salt Creek" for s in r["P"]["spots"])
-          and all("Dana Point SMCA: a state conservation area where hook-and-line fishing" in r[k] for k in ("share",)) and "conservation area where hook-and-line" in r["plan"]
+          and "inside Dana Point SMCA: limited take: fish by hook and line or spear, plus lobster and urchin; nothing else may be taken" in r["share"]
+          and "limited take: fish by hook and line or spear" in r["plan"]
           and "tidepool" not in (r["plan"] + r["share"]).lower(), r["share"][:1200])
     await pg.context.close()
     pg = await open_app(b, APR, only=["coronados"])
@@ -495,7 +528,7 @@ async def main():
                 overnight(b), allowed_marks(b), hidden_hints(b), hidden_mark(b, "Dana Point Harbor", {"open coast": (33.36, -117.62), "farther out": (33.05, -117.95), "Dana Point SMCA": (33.46, -117.72), "Crystal Cove SMCA": (33.56, -117.85), "Cat Harbor SMCA": (33.418, -118.515)}),
                 hidden_mark(b, "Point Loma", {"open coast": (32.66, -117.32), "Mexican waters": (32.45, -117.30), "exclusion area": (32.64, -117.91)}),
                 limited_areas(b), changes(b), names(b), the_43(b), farnsworth(b)]
-        limit = asyncio.Semaphore(2)
+        limit = asyncio.Semaphore(min(4, max(2, os.cpu_count() or 2)))
 
         async def one(job):
             async with limit:
