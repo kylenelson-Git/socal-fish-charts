@@ -296,9 +296,12 @@ if BASE:
             await ctx.add_init_script(f"localStorage.setItem('sfc.state', {st}); localStorage.setItem('sfc.toneV', '1'); localStorage.setItem('sfc.ver', JSON.stringify('9.9.9')); localStorage.setItem('sfc.bkNudge', String(Date.now()));")
             pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
             await pg.goto(BASE + "index.html#map"); await pg.wait_for_timeout(3500)
-            out = await pg.evaluate("() => [document.querySelector('#tbNote').textContent, document.querySelector('.leaflet-control-attribution').textContent]"); await b.close(); return *out, errs
+            out = await pg.evaluate("() => [document.querySelector('#tbNote').textContent, document.querySelector('.leaflet-control-attribution').textContent]")
+            await pg.set_viewport_size({"width": 1280, "height": 800}); await pg.wait_for_timeout(500)   # (room for every name on the one-line credits)
+            errs.append(await pg.evaluate("() => document.querySelector('#crSrc').textContent")); await b.close(); return *out, errs
     async def both(): return await look(True), await look(False)
-    (n1, c1, e1), (n0, c0, e0) = asyncio.run(both())
+    (n1, c1, e1), (n0, c0, e0) = asyncio.run(both()); l1, l0 = e1.pop(), e0.pop()
+    check("the one-line credits don't name Copernicus either, and do with Sentinel-3", "Copernicus" not in l1 and "NOAA" in l1 and "Copernicus" in l0, (l1, l0))
     check("the Temps bar says NOAA-21 alone, estimated", n1.strip().startswith("Dec 1–Dec 6") and ". NOAA-21 satellite alone, estimated calibration (Sentinel-3 isn’t arriving)." in n1 and n1.count("estimated") == 1 and not e1, (n1, e1))
     check("the map credit names NOAA-21, not Sentinel-3", "NOAA-21" in c1 and "Sentinel-3" not in c1, c1)
     check("with Sentinel-3 both stay as they were", "look: Sentinel-3 (morning) + NOAA-21 (afternoon) satellites." in n0 and "alone" not in n0 and "Copernicus Sentinel-3" in c0 and not e0, (n0, c0, e0))

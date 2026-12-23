@@ -592,7 +592,7 @@ const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, attributi
 function creditWater() {
   const a = waterCredit(D), c = map.attributionControl; if (a === water.options.attribution) return;
   if (map.hasLayer(water)) { c.removeAttribution(water.options.attribution); c.addAttribution(a); }
-  water.options.attribution = a;
+  water.options.attribution = a; creditsUI();   // the one line at the bottom names the same satellites
 }
 
 // ---------- depth highlight, shallow water and fine contours (from NOAA's depth survey, per tile) ----------
@@ -3488,7 +3488,7 @@ $('#btnNight').onclick = () => { if (nightNow()) screenPick(S.dayPick && S.dayPi
 const creditList = () => Object.keys(map.attributionControl._attributions).filter(k => map.attributionControl._attributions[k] > 0);
 function creditsUI() {
   const el = $('#crSrc'), t = tempsOn() && S.ov !== 'none', sat = map.hasLayer(satL) || (map.hasLayer(landL) && map.getZoom() >= LAND_Z), esri = sat && !!CFG.esriKey;
-  const src = [esri && 'Powered by Esri', 'NOAA', t && 'NASA', t && 'Copernicus', S.mode === 'wind' && 'NWS', curShown() !== 'off' && 'Scripps', sat && !esri && 'USGS', t && 'NDBC/CDIP', curShown() !== 'off' && BC && 'U.S. Navy', !sat && baseView() === 'gray' && 'USGS'].filter(Boolean);
+  const src = [esri && 'Powered by Esri', 'NOAA', t && 'NASA', t && !(D && D.chl && D.chl.s3 === false) && 'Copernicus', S.mode === 'wind' && 'NWS', curShown() !== 'off' && 'Scripps', sat && !esri && 'USGS', t && 'NDBC/CDIP', curShown() !== 'off' && BC && 'U.S. Navy', !sat && baseView() === 'gray' && 'USGS'].filter(Boolean);
   $('#crAll').textContent = innerWidth < 360 ? 'All' : 'All credits';
   for (let n = src.length; n > 0; n--) { el.textContent = src.slice(0, n).join(', '); if (el.scrollWidth <= el.clientWidth || n === 1) break; }   // what doesn't fit is one tap away; words a license requires come first
   if (!$('#credCard').hidden) credShow(true);
