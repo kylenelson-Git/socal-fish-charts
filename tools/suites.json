@@ -83,7 +83,8 @@
     "test_iphone_icon.py",
     "test_live_review.py",
     "test_catch_place.py",
-    "test_v088.py"
+    "test_v088.py",
+    "test_short_panel.py"
   ],
   "server": [
    "test_crew_server.mjs"

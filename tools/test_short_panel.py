@@ -137,6 +137,7 @@ async def main():
 
         async def slide():   # with the clock running the map slides there, and a second tap on the way still ends in sight
             ctx, pg, errs = await page(slide=True); s = await look(pg, OPEN, off=(0, 330)); check("map_slides_to_the_spot", s["inSight"], [s["spot"], s["panel"]])
+            await look(pg, OPEN, zoom=9, off=(0, 0)); await more(pg); await pg.wait_for_timeout(900); s = await pg.evaluate(STATE); check("map_slides_clear_of_everything_too", s["inSight"], [s["spot"], s["panel"]])
             await look(pg, OPEN, off=(0, 0)); await pg.evaluate("sfcT.map.setView([33.4, -118.4], 11); sfcT.num.tap(33.2, -118.38)"); await pg.wait_for_timeout(1500); s = await pg.evaluate(STATE)
             check("spot_opened_while_the_map_moves", s["inSight"], [s["spot"], s["panel"]]); await ctx.close()
 
