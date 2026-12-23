@@ -467,7 +467,7 @@ html[data-sd]:not([data-sd="nv"]) .htiles .hdot { border-radius: 4px; }
 /* the bar beside the name, and beside each page's title: terracotta in all three */
 html[data-sd]:not([data-sd="nv"]) :is(.hname .hbar, #hpgTitle .hbar2, #hlog .hlogmark, #top .pbar) { background: var(--sd-mark); }
 /* headings: Oswald 600 capitals (Bright sun keeps the heavier 700, for glare) */
-html:is([data-sd="day"], [data-sd="night"]) :is(.hname .hfull b, .htrow .htname, .htiles .htname, #ports h2, .hsmw b, #hpgTitle, .hcline b, .hcbig, #hlog h1, #hlog .hlthead b, #hlog .hlogcard h2, #hlog .hlogbtn, #hlog .hlogtabs button, #hlog .hlogcta, .hpgtabs button) { font-weight: 600; }
+html:is([data-sd="day"], [data-sd="night"]) :is(.hname .hfull b, .htrow .htname, .htiles .htname, #ports h2, .hsmw b, #hpgTitle, .hcline b, #hlog h1, #hlog .hlthead b, #hlog .hlogcard h2, #hlog .hlogbtn, #hlog .hlogtabs button, #hlog .hlogcta, .hpgtabs button) { font-weight: 600; }
 /* the pages' cards, tabs and buttons */
 html[data-sd]:not([data-sd="nv"]) .hcard { clip-path: none; padding: var(--sd-edge); border-radius: var(--sd-radius); }
 html[data-sd]:not([data-sd="nv"]) .hcard > .hcbtn { clip-path: none; border-radius: calc(var(--sd-radius) - var(--sd-edge)); }

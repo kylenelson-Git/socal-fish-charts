@@ -791,7 +791,7 @@ window.sfcHomeStart = A => {
   // the section pages (pages.js, v0.31.0): their own piece, with their own switches (CFG.pages). They draw a section that is a page and
   // the bottom bar; everything else stays Home's. A mistake in them takes them out (PG = null) and the section is shown the old way.
   if (typeof window.sfcPagesStart === 'function') try {
-    PG = window.sfcPagesStart(A, { go, back, step, quiet, toMap, tileOn, lineCells, nextTide, nextMorning, planMade, port, portSet, fcKey, ICON,
+    PG = window.sfcPagesStart(A, { go, back, step, quiet, toMap, tileOn, lineCells, nextTide, nextMorning, port, portSet, fcKey, ICON,
       get cur() { return cur; }, get depth() { return depth; }, get trail() { return trail; }, get dataReady() { return dataReady; }, get failed() { return failed; },
       onDead: () => { PG = null; if (dead) return; const s = cur; cur = null; show(s); },
       reshow: () => { if (dead) return; const s = cur; cur = null; show(s); } }) || null;   // review, Dec 14: one page taken out while it shows: its section again, the old way

@@ -11,6 +11,7 @@ import test_trip_restrictions as T
 from playwright.async_api import async_playwright
 
 check, errors, gale, DEC, APR = T.check, T.errors, T.gale, T.DEC, T.APR
+TESTING = "localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', JSON.stringify({ port: 2 })); localStorage.setItem('sfc.ver', JSON.stringify('0.28.0'));"
 STATE = """() => { const q = s => document.querySelector(s), on = s => !!q(s) && q(s).checkVisibility(), top = s => q(s) ? Math.round(q(s).getBoundingClientRect().top) : null, a = document.activeElement;
   const first = q('#planOut > *');
   return { form: on('#planGo') || on('#planDays'), go: on('#planGo'), change: on('#planChange'), ask: on('#planRequest'), card: on('#hpgYour'), top: first ? Math.round(first.getBoundingClientRect().top) : null,
@@ -30,7 +31,7 @@ async def make(pg, press="#planGo"):
     n = await pg.evaluate("sfcT.plan.stamp()")
     await pg.click(press)
     await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n, timeout=25000)
-    await pg.wait_for_timeout(300)
+    await pg.wait_for_timeout(600)   # a tap in the first half second after folding is ignored (taps)
     return await state(pg)
 
 
@@ -75,11 +76,12 @@ async def short_form(b):
     check("another harbor: the form says the home port stays the same, and only then", far == (not home), (far, home))
     await pg.evaluate("(() => { const p = document.querySelector('#planPort'), q = document.querySelector('#port'); const i = [...p.options].findIndex(o => o.textContent === q.selectedOptions[0].textContent); p.selectedIndex = i; p.dispatchEvent(new Event('change', { bubbles: true })); })()")
     check("the home harbor: that note is gone", not await pg.evaluate("document.querySelector('#tripPortNote').checkVisibility()"))
-    for w, scale in ((320, 1), (390, 1.3)):
+    await pg.evaluate("document.querySelector('#planBoat').open = true")
+    for w, scale in ((320, 1), (390, 1.3), (320, 2)):   # each element's own size: the form's sizes don't follow the page's
         await pg.set_viewport_size({"width": w, "height": 844})
-        await pg.evaluate("s => { document.documentElement.style.fontSize = s === 1 ? '' : s * 100 + '%'; }", scale)
-        await pg.wait_for_timeout(200)
-        wide = await pg.evaluate("[...document.querySelectorAll('#planForm *')].filter(e => e.checkVisibility() && !e.closest('.plandays') && e.getBoundingClientRect().width && e.getBoundingClientRect().right > innerWidth + 1).map(e => e.id || e.className || e.tagName)")
+        wide = await pg.evaluate("""k => { const all = [...document.querySelectorAll('#planForm *')]; all.forEach(e => { e.style.fontSize = ''; });
+          const was = all.map(e => parseFloat(getComputedStyle(e).fontSize)); all.forEach((e, i) => { e.style.fontSize = was[i] * k + 'px'; });
+          return all.filter(e => e.checkVisibility() && !e.closest('.plandays') && e.getBoundingClientRect().width && e.getBoundingClientRect().right > innerWidth + 1).map(e => e.id || e.className || e.tagName); }""", scale)
         check(f"the form stays on the screen at {w} px, text x{scale}", not wide, wide)
     await pg.context.close()
 
@@ -163,16 +165,178 @@ async def none_found(b):
     pg = await screen(b, only=["coronados"])
     await pg.click("#planBoat summary")
     await pg.check("#planBay")
+    await pg.click("#planBoat summary")
     await pg.select_option("#planRange", "5")
     await pg.click("#planGo")
     await pg.wait_for_timeout(3000)
     s = await state(pg)
     y = await pg.evaluate("(() => { const e = document.querySelector('#planOut [role=status]').getBoundingClientRect(); return [e.top, e.bottom, innerHeight]; })()")
     if not s["plan"]:
+        check("no bay spots: the switch the message names is on screen", "Stay in the bay" in s["status"] and await pg.is_visible("#planBay"), s)
         check("no plan: the form stays and the reason is on screen", s["form"] and s["status"] and 0 <= y[0] and y[1] <= y[2], (s, y))
     else:
         check("no plan: the sample gives none", False, s)
     await pg.context.close()
+
+
+async def taps(b):
+    """A second tap that lands after the form has folded doesn't open what is now under the finger."""
+    pg = await screen(b)
+    await pg.select_option("#planFish", "Yellowtail")
+    await pg.select_option("#planRange", "25")
+    await make(pg)
+    at = await pg.evaluate("""() => [...document.querySelectorAll('#planOut [data-plan-spot], #planOut summary, #planChange')].map(e => { const r = e.getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; }).filter(([x, y]) => y < 760)""")
+    for x, y in at:
+        if not await pg.evaluate("document.querySelector('#planGo').checkVisibility()"):
+            await pg.click("#planChange")
+        n = await pg.evaluate("sfcT.plan.stamp()")
+        await pg.evaluate("document.querySelector('#planGo').click()")
+        await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n, timeout=25000)
+        await pg.wait_for_function("() => !document.querySelector('#planGo').checkVisibility()")
+        await pg.mouse.click(x, y)
+        await pg.wait_for_timeout(100)
+        s = await pg.evaluate("[document.querySelector('#planOut').checkVisibility(), document.querySelectorAll('#planOut details[open]').length, document.querySelector('#planGo').checkVisibility()]")
+        check(f"a second tap at {round(x)}, {round(y)} right after folding does nothing", s == [True, 0, False], s)
+        await pg.wait_for_timeout(700)
+    await pg.click("#planOut details[data-row=tides] > summary")
+    check("a moment later the plan answers taps", await pg.evaluate("document.querySelector('#planOut details[data-row=tides]').open"))
+    await pg.context.close()
+
+
+async def slow(b):
+    """Make my plan is still working when another day is tapped: the first tap doesn't fold the form later."""
+    pg = await screen(b)
+    hold = {"on": True, "n": 0}
+
+    async def tide(route):
+        if hold["on"]:
+            hold["on"] = False
+            hold["n"] += 1
+            await asyncio.sleep(3)
+        try:
+            await S.tides(route)
+        except Exception:
+            pass
+    await pg.route("https://api.tidesandcurrents.noaa.gov/**", tide)
+    await pg.select_option("#planFish", "Yellowtail")
+    await pg.evaluate("Object.keys(localStorage).filter(k => /tide/i.test(k)).forEach(k => localStorage.removeItem(k))")
+    await pg.click("#planGo")
+    await pg.wait_for_timeout(500)
+    n = await pg.evaluate("sfcT.plan.stamp()")
+    await pg.evaluate("document.querySelectorAll('#planDays button')[2].click()")
+    await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n, timeout=25000)
+    s = await state(pg)
+    await pg.wait_for_timeout(4000)
+    s2 = await state(pg)
+    check("a newer day tap wins: the form stays open when the older request ends", hold["n"] == 1 and s["form"] and s2["form"] and s2["plan"] and not s2["focusIn"], (hold, s, s2))
+    await pg.context.close()
+
+
+async def dropped(b):
+    """A folded plan is dropped by a change made elsewhere: the reason is on screen on every phone, and the keyboard isn't lost."""
+    for w, h in ((390, 844), (375, 667), (320, 568)):
+        pg = await screen(b)
+        await pg.set_viewport_size({"width": w, "height": h})
+        await pg.select_option("#planFish", "Yellowtail")
+        await make(pg)
+        await pg.focus("#planChange")
+        await pg.evaluate("(() => { const p = document.querySelector('#port'); p.value = [...p.options].map(o => o.value).find(v => v !== p.value); p.dispatchEvent(new Event('change', { bubbles: true })); })()")
+        await pg.wait_for_timeout(500)
+        got = await pg.evaluate("""() => { const e = [...document.querySelectorAll('#planBox [role=status]')].filter(e => e.checkVisibility() && /Harbor changed/.test(e.textContent)), r = e[0] && e[0].getBoundingClientRect(); const a = document.activeElement;
+          return { n: e.length, top: r && r.top, bottom: r && r.bottom, high: innerHeight, form: document.querySelector('#planGo').checkVisibility(), lost: !a || a === document.body }; }""")
+        check(f"harbor changed in Settings, {w}x{h}: the form is back with the reason on screen, once", got["form"] and got["n"] == 1 and 0 <= got["top"] and got["bottom"] < got["high"] - 80, got)
+        check(f"harbor changed in Settings, {w}x{h}: the keyboard isn't lost", not got["lost"], got)
+        await pg.context.close()
+
+
+async def pointers(b):
+    """A message that names a switch in the Boat and return row opens the row, or says where it is. The change box survives a new harbor."""
+    pg = await screen(b)
+    await pg.click("#planBoat summary")
+    await pg.check("#planBay")
+    note = await pg.inner_text("#waterNote")
+    check("the bay note says where its switch is", "Boat and return" in note, note)
+    await pg.uncheck("#planBay")
+    await pg.select_option("#planFish", "Yellowtail")
+    await make(pg)
+    await pg.click("#planChange")
+    n = await pg.evaluate("sfcT.plan.stamp()")
+    await pg.fill("#planRequest", "within 10 nm")
+    await pg.select_option("#planPort", label="Oceanside Harbor")
+    await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n, timeout=25000)
+    await pg.wait_for_timeout(300)
+    s = await state(pg)
+    check("a new harbor keeps the change box and its words", s["form"] and s["ask"] and await pg.input_value("#planRequest") == "within 10 nm", s)
+    s = await make(pg, "#applyRequest")
+    await pg.click("#planChange")
+    said = await pg.evaluate("[...document.querySelectorAll('#planBox [role=status]')].filter(e => e.checkVisibility()).map(e => e.textContent).join(' ')")
+    check("Change clears the last answer", "Plan updated" not in said, said)
+    await pg.context.close()
+
+
+async def no_home(b):
+    """Home switched off (CFG.homeScreen): the plan and the form still land near the top."""
+    ctx = await b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
+    pg = await ctx.new_page()
+    pg.on("pageerror", lambda e: errors.append(str(e)[:150]))
+    await pg.clock.set_fixed_time(DEC)
+    await pg.route("**/*", lambda q: q.continue_() if q.request.url.startswith(T.BASE) else q.abort())
+    await pg.route("**/sw.js", lambda q: q.abort())
+    await pg.add_init_script(TESTING)
+
+    async def off(route):
+        got = await route.fetch()
+        text = await got.text()
+        body = re.sub(r"homeScreen:\s*(true|!0)", "homeScreen:false", text)
+        assert body != text
+        await route.fulfill(response=got, body=body)
+    await pg.route(re.compile(r"/app\.js(\?|$)"), off)
+    await pg.goto(T.BASE + "index.html", wait_until="domcontentloaded")
+    await pg.wait_for_selector("body[data-ready='1']", timeout=55000)
+    await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()")
+    await pg.evaluate("document.querySelector('#sheet').dataset.state = 'full'")
+    await pg.evaluate("f => sfcT.plan.fix(f)", S.CALM)
+    await pg.wait_for_timeout(800)
+    n = await pg.evaluate("sfcT.plan.stamp()")
+    await pg.click("#planGo")
+    await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n, timeout=25000)
+    await pg.wait_for_timeout(900)
+    s = await state(pg)
+    check("Home off: the plan lands in the top half of the screen", not s["form"] and s["top"] is not None and 0 <= s["top"] < 422, s)
+    await pg.click("#planChange")
+    await pg.wait_for_timeout(400)
+    s = await state(pg)
+    check("Home off: Change brings the form to the top half", s["form"] and 0 <= s["head"] < 422, s)
+    await ctx.close()
+
+
+async def old_page(b):
+    """A page saved by the last version with this version's script, and a phone without checkVisibility: the planner still works."""
+    ctx = await b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
+    pg = await ctx.new_page()
+    seen = []
+    pg.on("pageerror", lambda e: seen.append(str(e)[:150]))
+    await pg.clock.set_fixed_time(DEC)
+    await pg.route("**/*", lambda q: q.continue_() if q.request.url.startswith(T.BASE) else q.abort())
+    await pg.route("**/sw.js", lambda q: q.abort())
+    await pg.add_init_script(TESTING)
+
+    async def old(route):
+        got = await route.fetch()
+        await route.fulfill(response=got, body=re.sub(r' id="?(planForm|planBoat|planBoatNow|planNote|planWhy|tripPortNote)"?(?=[ >])', "", await got.text()))
+    await pg.route(re.compile(r"/(index\.html)?(\?.*)?$"), old)
+    await pg.add_init_script("delete Element.prototype.checkVisibility")
+    await pg.goto(T.BASE + "index.html", wait_until="domcontentloaded")
+    await pg.wait_for_selector("body[data-ready='1']", timeout=55000)
+    await T.to_plan(pg)
+    await pg.evaluate("f => sfcT.plan.fix(f)", S.CALM)
+    gone = await pg.evaluate("!document.querySelector('#planForm') && !document.querySelector('#planBoatNow')")
+    n = await pg.evaluate("sfcT.plan.stamp()")
+    await pg.click("#planGo")
+    await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n, timeout=25000)
+    await pg.wait_for_timeout(300)
+    check("an old page with the new script still makes a plan, with no errors", gone and await pg.evaluate("!!sfcT.plan.last() && !!document.querySelector('.plantitle')") and not seen, (gone, seen))
+    await ctx.close()
 
 
 async def main():
@@ -186,7 +350,7 @@ async def main():
                     await f(b)
                 except Exception as e:   # one broken trip doesn't hide the rest
                     check(f"{f.__name__} ran to the end", False, e)
-        await asyncio.gather(*[one(f) for f in (short_form, folds, early, warned, none_found) if not os.environ.get("ONLY") or f.__name__ == os.environ["ONLY"]])
+        await asyncio.gather(*[one(f) for f in (short_form, folds, early, warned, none_found, taps, slow, dropped, pointers, no_home, old_page) if not os.environ.get("ONLY") or f.__name__ == os.environ["ONLY"]])
         await b.close()
     print("ALL PASS" if not errors else f"FAILED: {', '.join(errors)}")
     raise SystemExit(bool(errors))

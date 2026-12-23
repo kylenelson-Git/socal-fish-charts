@@ -3636,9 +3636,9 @@ const tripNm = k => { const want = TRIPS[k][0] * (S.speed || 20), opts = [...$('
 const runTxt = (nm, speed = S.speed || 20) => { const m = Math.max(1, Math.round(nm / speed * 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
 function planBoatUI() {   // the closed row says its settings
   const t = $('#backTime').value, [h, m] = t.split(':');
-  $('#planBoatNow').innerHTML = [`${$('#planSpeed').value || S.speed || 20} kn`, t ? `back by ${+h % 12 || 12}:${m} ${+h < 12 ? 'AM' : 'PM'}` : 'return estimated', $('#planBay').checked ? 'in the bay' : '', `small boat ${$('#planSmall').checked ? 'on' : 'off'}`].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join(' · ');
+  planPart('#planBoatNow', el => { el.innerHTML = [`${$('#planSpeed').value || S.speed || 20} kn`, t ? `back by ${+h % 12 || 12}:${m} ${+h < 12 ? 'AM' : 'PM'}` : 'return estimated', $('#planBay').checked ? 'in the bay' : '', `small boat ${$('#planSmall').checked ? 'on' : 'off'}`].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join(' · '); });
 }
-const planPortUI = () => { $('#tripPortNote').hidden = $('#planPort').value === '' || +$('#planPort').value === S.port; };   // said only when it's another harbor
+const planPortUI = () => planPart('#tripPortNote', el => { el.hidden = $('#planPort').value === '' || +$('#planPort').value === S.port; });   // said only when it's another harbor
 function planTripUI() {
   const nm = +$('#planRange').value || 15; if (S.planTrip && (!TRIPS[S.planTrip] || tripNm(S.planTrip) !== nm)) S.planTrip = null;   // the distance was changed by hand, or the boat speed changed
   $$('#planTrip button').forEach(b => { const on = b.dataset.trip === S.planTrip; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
@@ -4531,36 +4531,44 @@ let planRevision=0;
 let planStatus = '';
 // The setup form: 'setup' until Make my plan; then 'folded', with the plan's own heading and its Change button in its place; 'change' once Change opens it again.
 // Only Make my plan and Update my plan fold it: a plan made by tapping a day or a trip length leaves the form where the finger is.
-let planForm = 'setup';
+let planForm = 'setup', planFoldedAt = 0, planDropped = false;   // planDropped: a folded plan went away through no tap here, so its reason leads the form
+const planPart = (id, put) => { const el = $(id); if (el) put(el); };   // a page saved before these parts has none of them
+const drawn = el => el.checkVisibility ? el.checkVisibility() : el.offsetParent !== null;
 function planFormUI() {
   const made = !!lastPlan && !planStatus;
-  $('#planForm').hidden = planForm === 'folded' && (made || planStatus === 'Working it out…');
-  $('#planRevise').hidden = !made || planForm !== 'change';
+  planPart('#planForm', el => { el.hidden = planForm === 'folded' && (made || planStatus === 'Working it out…'); });
+  planPart('#planWhy', el => { el.textContent = planDropped ? planStatus : ''; });
+  $('#planRevise').hidden = !made || planForm !== 'change' && !!$('#planForm');
 }
 const planTop = () => $('#planBox').scrollIntoView({ block: 'start' });
+const planFormFocus = () => { const head = $('#planBox h2'); head.tabIndex = -1; head.focus({ preventScroll: true }); };
 function openPlanForm() {
-  planForm = 'change'; planFormUI();
-  const head = $('#planForm h2'); head.tabIndex = -1; head.focus({ preventScroll: true });
-  planTop();
+  planForm = 'change'; planFormUI(); requestPreview();
+  planPart('#planNote', el => { el.textContent = ''; });
+  planFormFocus(); planTop();
 }
 async function makeAndShow(note = '') {   // a tap on Make my plan or Update my plan: the plan takes the form's place, at the top of the page
-  await planRun();
-  if (planStatus === 'Working it out…') return false;   // a newer change is being worked out
-  if (!lastPlan || planStatus) { $('#planOut').scrollIntoView({ block: 'nearest' }); return false; }
-  planForm = 'folded'; planFormUI();
-  $('#planNote').textContent = note;
-  if ($('#planOut').checkVisibility()) { $('#planOut').focus({ preventScroll: true }); planTop(); }
-  return true;
+  const run = planRun(), mine = planRevision;
+  await run;
+  if (planStatus === 'Working it out…') return;
+  if (!lastPlan || planStatus) { $('#planOut').scrollIntoView({ block: 'nearest' }); return; }
+  if (mine !== planRevision) return;   // a newer change made this plan: the form stays as that left it
+  planForm = 'folded'; planFoldedAt = performance.now(); planFormUI();
+  planPart('#planNote', el => { el.textContent = note; });
+  if (drawn($('#planOut'))) { $('#planOut').focus({ preventScroll: true }); planTop(); }
 }
+// The second half of a double tap on Make my plan lands on the plan that took its place: it opens nothing there.
+$('#planOut').addEventListener('click', e => { if (e.isTrusted && e.detail && performance.now() - planFoldedAt < 500) { e.preventDefault(); e.stopPropagation(); } }, true);
 function showPlanStatus(message) {
   planStatus = message;
-  $('#planNote').textContent = '';
+  if (message === 'Working it out…') planDropped = false;
+  planPart('#planNote', el => { el.textContent = ''; });
   planFormUI();
   const now = Date.now(), zones = portZones(departurePort());
   const warnings = ALERTS.filter(a => showBulletin(a, now) &&
     (!zones.length || !a.zones.length || a.zones.some(z => zones.includes(z))))
     .sort((a,b) => b.rank - a.rank);
-  const html = ['<p class="fine" role="status">' + esc(message) + '</p>'];
+  const html = [`<p class="fine" role="status"${planDropped && $('#planWhy') ? ' hidden' : ''}>${esc(message)}</p>`];
   const notice = $('#bubbleCaution');
   const warning = warnings.find(a => a.rank >= 3);
   notice.hidden = !warning;
@@ -4582,8 +4590,11 @@ function showPlanStatus(message) {
 }
 function invalidateTripPlan(message) {
   ++planRevision; // Ignore any unfinished calculation for the old settings.
-  lastPlan = null; planForm = 'setup';
+  const lost = $('#planOut').contains(document.activeElement);
+  planDropped = planDropped || planForm === 'folded';
+  lastPlan = null; if (planForm === 'folded') planForm = 'setup';
   showPlanStatus(message);
+  if (lost && drawn($('#planOut'))) planFormFocus();
 }
 async function makePlan(id) {
   const port = departurePort(); if (!port || !D) {
@@ -4690,7 +4701,7 @@ async function makePlan(id) {
       invalidateTripPlan('No matching offshore search areas within ' + range + ' nm. Try inshore or review your range.');
       planStamp++; return;
     }
-    if (!scored.length && bayOnly) { invalidateTripPlan(`The app has no bay spots for ${port.n} yet. Switch off “Stay in the bay”, or save your own spots inside the bay (tap the map, then Mark it): the plan uses them.`); planStamp++; return; }
+    if (!scored.length && bayOnly) { planPart('#planBoat', el => { el.open = true; }); invalidateTripPlan(`The app has no bay spots for ${port.n} yet. Switch off “Stay in the bay”, or save your own spots inside the bay (tap the map, then Mark it): the plan uses them.`); planStamp++; return; }
     if (!scored.length) { invalidateTripPlan(`No spots for any fish within ${range} nm. Try a longer run, or save your own spots (tap the map, then Mark it): the plan uses them.`); planStamp++; return; }
     pick = scored[0].n; alts = scored.slice(1, 3).map(x => x.n);
   }
@@ -5005,7 +5016,6 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     'Weather check incomplete. Review the gaps before leaving.'+(P.wx?.sum?' Available forecast · '+(P.wx.sum.startsWith('wind')?'':'wind ')+P.wx.sum+'.':'') : P.wx?.txt||noWx;
   const scopeNote = P.advs.length ? ' Zone check only. Exact route not checked.' : '';
   P.summary = warningLead || headline+scopeNote;
-  P.flagged = style==='rough'||!!uncertain;
   P.cautionFirst = cautionFirst; P.placeNotes = P.spots.map(reserveNote);
   P.flagName = priorityAlert ? (priorityAlert.cached?'Last known · ':'')+priorityAlert.event : cautionFirst ? 'Rough conditions flagged' : '';   // for the Home tile
   // The shorter plan (Kyle picked version A, Dec 22, 2026; spec "A shorter Trip Plan"). On screen without a tap: warnings, the season, the conditions, what couldn't
@@ -5180,7 +5190,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   const held = on && (on.id ? '#' + on.id : on.matches('summary') ? `details[data-row="${on.parentElement.dataset.row}"] > summary` : ['spot', 'bk', 'skip'].filter(k => on.hasAttribute('data-plan-' + k)).map(k => `[data-plan-${k}="${on.getAttribute('data-plan-' + k)}"]`)[0] || (on.matches('a[href]') ? `a[href="${on.getAttribute('href')}"]` : 'summary'));
   $('#planOut').innerHTML = emo(h.filter(Boolean).join(''));
   for (const d of $$('#planOut details[data-row]')) if (openRows.includes(d.dataset.row)) d.open = true;
-  if (held) { const was = $('#planOut').querySelector(held), at = was && was.checkVisibility() ? was : on.matches('summary, [data-plan-spot], [data-plan-bk], [data-plan-skip]') ? $('#planOut summary') : null; if (at) at.focus({ preventScroll: true }); }   // folded away by a gale: the first row there is
+  if (held) { const was = $('#planOut').querySelector(held), at = was && drawn(was) ? was : on.matches('summary, [data-plan-spot], [data-plan-bk], [data-plan-skip]') ? $('#planOut summary') : null; if (at) at.focus({ preventScroll: true }); }   // folded away by a gale: the first row there is
   $$('[data-plan-bk]').forEach(b => b.onclick = () => { const x = ((P.backups || []).find(q => q.k === b.dataset.planBk) || {}).s; if (!x) return; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
   $$('[data-plan-spot]').forEach(b => b.onclick = () => { const x = P.spots[+b.dataset.planSpot]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
   $$('[data-plan-skip]').forEach(b => b.onclick = () => { const x = P.skipped[+b.dataset.planSkip]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
@@ -5216,7 +5226,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     else if (navigator.share) navigator.share({ title: 'Fishing plan', text }).catch(() => {});
     else copy(text);
   };
-  planStatus = '';
+  planStatus = ''; planDropped = false;
   lastPlan = P;
   pinsForFish();
   planFormUI(); requestPreview();
@@ -5245,7 +5255,7 @@ function readTripRequest(raw, range) {
     if (lastPlan) {
       const date = lastPlan.dayStr + 'T' + back, until = laInputMs(date);
       if (!Number.isFinite(until) || toLocalInput(until) !== date || until <= Math.max(lastPlan.from, Date.now()))
-        return { error: 'Choose a later time on the trip day. For overnight trips, use Return to port.' };
+        return { error: 'Choose a later time on the trip day. For overnight trips, use Return to port, under Boat and return.' };
       const speed = lastPlan.speed;
       if (lastPlan.spots.some(s => !s.inBay && s.nm * 2 / speed * 36e5 >= until - lastPlan.from))
         return { error: 'That leaves too little time for the round trip. Try “closer” or a later return.' };
@@ -5266,7 +5276,7 @@ function requestPreview() {
   return change;
 }
 $('#planRequest').oninput = requestPreview;
-$('#applyRequest').onclick = async () => {
+$('#applyRequest').onclick = () => {
   const change = requestPreview();
   if (change.error || !lastPlan || planStatus) return;
   if (change.nm) {
@@ -5276,7 +5286,7 @@ $('#applyRequest').onclick = async () => {
   if (change.back) $('#backTime').value = change.back;
   if (change.more) moreDrifts = true;
   $('#planRequest').value = '';
-  if (await makeAndShow('Plan updated. ' + change.label)) $('#requestNote').textContent = 'Plan updated. ' + change.label;
+  makeAndShow('Plan updated. ' + change.label);
 };
 
 function tripConflict() {
@@ -5285,7 +5295,7 @@ function tripConflict() {
   const box = $('#fishBubble');
   $('#planOffshore').disabled = bay;
   $('#planBay').disabled = off;
-  $('#waterNote').textContent = bay ? 'Bay only. Clear Stay in the bay to search offshore.' :
+  $('#waterNote').textContent = bay ? 'Bay only. Clear Stay in the bay, under Boat and return, to search offshore.' :
     off ? 'Look for temperature breaks, blue water and floating kelp near banks or high spots.' :
       'Fish the coast and islands. Check Offshore to search open water.';
   $('#waterNote').hidden = !bay && !off;   // the usual case needs no words
