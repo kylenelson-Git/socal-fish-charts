@@ -67,6 +67,8 @@ html[data-sd][data-sd] body #rdNums .nm > span + span::before { content: ''; pos
 /* Night vision: what is on is a darker red with the orange bar, so its words read; Go to is orange, as in the approved picture */
 html[data-sd="nv"][data-sd] body :is(#modes button.on, #optPanel .optrow button.on, #dayBar .seg button.on, #wxView button.on, #opTools button:is(.on, .rec), #tools button:is(.on, .spotbtn), #routebar .btn:not(.ghost), #anchorBar .btn:not(.ghost), #readout .btn:not(.go), :is(.card, #logForm, #fbForm) :is(.btn:not(.ghost), .chips button.on, .typechips button.on, .lfways button.on)) { background: #3C0600; color: #F4E6DE; }
 html[data-sd="nv"][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips button.on, .typechips button.on, .lfways button.on) { box-shadow: inset 0 -4px 0 var(--wc-ochre); }
+/* Night: rust on slate is 2 to 1, so what is picked in a card has a cream bar (ochre is too close to the rust) */
+html[data-sd="night"][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips button.on, .typechips button.on, .lfways button.on) { box-shadow: inset 0 -4px 0 #FAF6EE; }
 html[data-sd="nv"][data-sd] body :is(#readout .btn.go, #tools button.catchbtn) { background: #E05A00; color: #000; } html[data-sd="nv"][data-sd] body #tools button.catchbtn svg { fill: #000; }
 html[data-sd="nv"][data-sd] body :is(#optPanel, #readout, .card, #logForm, #fbForm) { --chip: #2A0800; --panel: #0A0200; }
 html[data-sd="nv"][data-sd] body :is(#readout, .card) :is(.mparow, .mxrow) { background: #2A0A00; } html[data-sd="nv"][data-sd] body #tbNote.warn { background: #2A0A00; }
