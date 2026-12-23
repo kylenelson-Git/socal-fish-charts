@@ -37,7 +37,7 @@ def sample(ranges=None, other=(64.5, 66.5), start=None, made=pt(11, 16, 45), **m
     r = {**USUAL, **(ranges or {})}
     s = start or {"am": {"day": "2026-12-11", "f": 71.0}, "pm": {"day": "2026-12-11", "f": 72.3}}
     return {"v": 1, "made": made.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "why": None, "start": {"am": "2026-12-11", "pm": "2026-12-11"}, "grid": GRID,
-            "maps": [one(d, p, x, other) for (d, p), x in r.items()], "spots": {"r209": s, "f181": {"am": {"day": "2026-12-11", "f": 65.4}, "pm": {"day": "2026-12-11", "f": 66.1}}}, "held": [3, 4], **more}
+            "maps": [one(d, p, x, other) for (d, p), x in r.items()], "spots": {"r209": s, "f181": {"am": {"day": "2026-12-11", "f": 65.4}, "pm": {"day": "2026-12-11", "f": 66.1}}}, "held": [7, 10], **more}
 
 STATE = """(() => { const r = document.querySelector('#readout'), q = s => r.querySelector(s), vis = e => !!e && e.getClientRects().length > 0, one = e => vis(e) ? e.innerText.replace(/\\s+/g, ' ').trim() : '', box = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); };
   const l = q('#rdAhead'), o = q('#rdAheadMore'), words = l ? [...l.querySelectorAll('span, b')].filter(vis) : [], tops = new Set(words.filter(e => !e.children.length).map(e => Math.round((e.getBoundingClientRect().top + e.getBoundingClientRect().bottom) / 2)));
@@ -51,7 +51,7 @@ CONTRAST = """(() => { const rgb = s => s.match(/[\\d.]+/g).map(Number), lum = c
 FORBID = ("no-go", " safe", "good to go")
 
 async def main():
-    only = os.environ.get('ONLY', '')
+    only = os.environ.get('ONLY', ''); books = []
     async with async_playwright() as p:
         b = await p.chromium.launch()
         async def page(data, vp=(390, 844), now=NOW, state=None, on=True, status=200, init=""):
@@ -68,7 +68,7 @@ async def main():
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(700)
             await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(400)
             if on: await switch(pg); await pg.wait_for_timeout(500)
-            pg.box = box; return ctx, pg, errs, asked
+            pg.box = box; books.append((sys._getframe(1).f_code.co_name, data if not isinstance(data, dict) else data.get("made"), errs)); return ctx, pg, errs, asked
         async def switch(pg): await pg.evaluate("sfcT.ahead && sfcT.ahead.on({ url: 'data/ahead.json', map: false, line: true })")
         async def spot(pg, id="r209"):
             await pg.evaluate("document.querySelector('#readout').hidden || document.querySelector('#readout .x').click()")
@@ -94,7 +94,7 @@ async def main():
             check("table_headings_for_a_screen_reader", o["heads"] == ["col", "col", "col", "row", "row"], o["heads"])
             check("names_the_readings_it_starts_from", "Our estimate, starting from Friday’s clear satellite readings: 71.0° early morning, 72.3° afternoon." in o["more"], o["more"])
             check("says_afternoon_is_surface_water", "Afternoon is surface water, and on calm, sunny days it can be warmer than your gauge." in o["more"], o["more"])
-            check("says_what_it_can_miss", "It can miss a fast warm-up or cool-down." in o["more"], o["more"]); check("how_often_comes_from_the_file", "In past checks, later satellite readings landed inside the range about 3 times in 4." in o["more"], o["more"])
+            check("says_what_it_can_miss", "It can miss a fast warm-up or cool-down." in o["more"], o["more"]); check("how_often_comes_from_the_file", "In past checks, later satellite readings landed inside the range about 7 times in 10." in o["more"], o["more"])
             check("credits_noaa", o["more"].endswith("NOAA satellite."), o["more"]); check("never_go_or_safe", not any(x in o["all"].lower() for x in FORBID), o["all"]); check("not_called_old", "old" not in s["line"] and "Older" not in o["more"], [s["line"], o["more"]])
             check("day_three_stays_out", "Mon" not in o["line"] + o["more"] and "60" not in o["more"], o["more"])
             o = await tap(pg); check("another_tap_closes_it", not o["open"] and o["expanded"] == "false", [o["open"], o["expanded"]])
@@ -123,17 +123,21 @@ async def main():
             ctx, pg, errs, _ = await page(sample(start={"am": d(10), "pm": d(10, 72.3)})); await spot(pg); o = await tap(pg); check("yesterdays_reading_isnt_old", "old" not in o["line"] and "Older" not in o["more"] and "Thursday’s clear satellite readings" in o["more"], [o["line"], o["more"]]); await ctx.close()
             # nothing clear here for three nights: no range, even if the file has numbers for the water around it
             ctx, pg, errs, _ = await page(sample(start={"am": d(8), "pm": d(8, 72.3)})); await spot(pg); o = await tap(pg); await pg.screenshot(path=f"{OUT}/4-none.png")
-            check("no_clear_reading_no_range", o["line"] == "Mornings: no range right now" and not o["table"] and "–" not in o["more"].replace("Noon–4", ""), [o["line"], o["table"], o["more"]]); check("names_the_last_clear_day", "No clear satellite reading here in the last 3 nights. The last one was Tue, Dec 8." in o["more"], o["more"]); await ctx.close()
+            check("no_clear_reading_no_range", o["line"] == "Mornings: no range right now" and not o["table"] and "–" not in o["more"].replace("Noon–4", ""), [o["line"], o["table"], o["more"]]); check("names_the_last_clear_day", "No clear satellite reading here in the last 3 nights. The last one was Tue, Dec 8." in o["more"], o["more"]); await pg.clock.set_fixed_time(pt(12, 6)); await pg.evaluate("sfcT.short.fresh()"); o = await pg.evaluate(STATE)
+            check("next_day_it_says_as_of_when", "No clear satellite reading here for 3 nights, as of Fri, Dec 11. The last one was Tue, Dec 8." in o["more"], o["more"]); await ctx.close()
             ctx, pg, errs, _ = await page(sample(start={"am": None, "pm": None})); await spot(pg); o = await tap(pg); check("no_reading_at_all", o["line"] == "Mornings: no range right now" and "No clear satellite reading here in the last 3 nights." in o["more"] and "last one" not in o["more"], [o["line"], o["more"]]); await ctx.close()
+            ctx, pg, errs, _ = await page(sample(start={"am": None, "pm": d(11, 72.3)})); await spot(pg); o = await tap(pg); check("a_missing_reading_is_explained", o["table"][1] == ["Sat", "no range", "71–74°"] and "No clear early morning reading here for 3 days." in o["more"], [o["table"], o["more"]]); await ctx.close()
+            none = {(x, y): None for x in (SAT, SUN, MON) for y in ("am", "pm")}
+            ctx, pg, errs, _ = await page(sample(none)); await spot(pg); o = await tap(pg); check("map_blank_here_isnt_blamed_on_the_reading", o["line"] == "Mornings: no range right now" and "There’s no prediction for this spot right now. The last clear reading was Fri, Dec 11." in o["more"] and "No clear" not in o["more"], o["more"]); await ctx.close()
             ctx, pg, errs, _ = await page(sample(start={"am": d(8), "pm": d(11, 72.3)})); await spot(pg); o = await tap(pg)
             check("mornings_none_afternoons_stay", o["line"] == "Mornings: no range right now" and o["table"][1:] == [["Sat", "no range", "71–74°"], ["Sun", "no range", "71.5–74.5°"]] and "72.3° Friday afternoon" in o["more"] and "The last clear early morning reading was Tue, Dec 8." in o["more"], [o["line"], o["table"], o["more"]]); await ctx.close()
             ctx, pg, errs, _ = await page(sample(start={"am": d(11, 71.0), "pm": d(8)})); await spot(pg); o = await tap(pg)
             check("afternoons_none_mornings_stay", o["line"].startswith("Mornings, est. Sat 70.5") and o["table"][1:] == [["Sat", "70.5–72.5°", "no range"], ["Sun", "70.5–73°", "no range"]] and "Afternoon is surface water" not in o["more"] and "The last clear afternoon reading was Tue, Dec 8." in o["more"], [o["line"], o["table"], o["more"]]); await ctx.close()
             # the file leaves a day out: that day says so, nothing is filled in
             ctx, pg, errs, _ = await page(sample({(SUN, "am"): None})); await spot(pg); o = await tap(pg); check("a_day_left_out_isnt_filled_in", o["line"] == "Mornings, est. Sat 70.5–72.5°F · Sun no range" and o["table"][2] == ["Sun", "no range", "71.5–74.5°"], [o["line"], o["table"]]); await ctx.close()
-            ctx, pg, errs, _ = await page(sample(held=None)); await spot(pg); o = await tap(pg); check("no_how_often_without_the_file_saying_so", o["open"] and "past checks" not in o["more"] and "3" not in o["more"].split("fast warm-up")[1], o["more"]); await ctx.close()
+            ctx, pg, errs, _ = await page(sample(held=None)); await spot(pg); o = await tap(pg); check("no_how_often_without_the_file_saying_so", o["open"] and "past checks" not in o["more"] and "times in" not in o["more"], o["more"]); await ctx.close()
             cloud = {**sample(), "maps": [], "why": "cloud", "start": {"am": "2026-12-08", "pm": "2026-12-08"}, "spots": {}}
-            ctx, pg, errs, _ = await page(cloud); await spot(pg); o = await tap(pg); check("no_maps_for_cloud", o["line"] == "Mornings: no range right now" and "No clear satellite reading here in the last 3 nights." in o["more"] and "haven’t updated" not in o["more"], [o["line"], o["more"]]); check("readings_no_page_errors", not errs, errs); await ctx.close()
+            ctx, pg, errs, _ = await page(cloud); await spot(pg); o = await tap(pg); check("no_maps_for_cloud", o["line"] == "Mornings: no range right now" and "No clear satellite reading here in the last 3 nights." in o["more"] and "The newest anywhere on the map was Tue, Dec 8." in o["more"] and "haven’t updated" not in o["more"], [o["line"], o["more"]]); check("readings_no_page_errors", not errs, errs); await ctx.close()
 
         async def times():   # each range leaves once its time has passed; old numbers never slide to another day
             async def at(now, **k): ctx, pg, errs, _ = await page(sample(**k), now=now); await spot(pg); o = await tap(pg); await ctx.close(); return o
@@ -144,8 +148,13 @@ async def main():
             check("late_numbers_say_since_when", "The satellite numbers haven’t updated since Fri, Dec 11." in o["more"] and "cloud" not in o["more"].lower(), o["more"])
             o = await at(pt(13, 16, 1)); check("all_passed_no_range", o["line"] == "Mornings: no range right now" and not o["table"] and "No range right now. The satellite numbers haven’t updated since Fri, Dec 11." in o["more"] and "clear" not in o["more"], [o["line"], o["more"]])
             o = await at(pt(18, 18)); check("a_week_old_file_never_shows_a_range", o["line"] == "Mornings: no range right now" and not o["table"] and "since Fri, Dec 11." in o["more"], [o["line"], o["table"], o["more"]])
+            o = await at(pt(13, 8, 1), made=pt(11, 22), start={"am": {"day": "2026-12-11", "f": 71.0}, "pm": None}); check("hours_that_passed_arent_called_missing", o["line"] == "Mornings: no range right now" and "The mornings it covered have passed." in o["more"] and "no prediction" not in o["more"], o["more"])
+            # made just after midnight: still the evening's numbers, so the same two days, and never a third
+            o = await at(pt(12, 6), made=pt(12, 0, 30)); check("made_after_midnight_same_two_days", o["line"] == "Mornings, est. Sat 70.5–72.5° · Sun 70.5–73°F" and "Mon" not in o["more"], [o["line"], o["more"]])
+            o = await at(pt(12, 6), made=pt(12, 0, 30), start={"am": {"day": "2026-12-09", "f": 70.2}, "pm": {"day": "2026-12-12", "f": 72.3}}); check("made_after_midnight_same_ages", o["line"].startswith("Mornings, est., old Sat") and o["table"][1][2] == "71–74°", [o["line"], o["table"]])
             # the panel left open over 8 AM
-            ctx, pg, errs, _ = await page(sample(), now=pt(12, 7, 58)); await spot(pg); await tap(pg); await pg.clock.set_fixed_time(pt(12, 8, 2)); await pg.evaluate("sfcT.short.fresh()"); o = await pg.evaluate(STATE)
+            ctx, pg, errs, _ = await page(sample(), now=pt(12, 7, 58)); await spot(pg); await tap(pg); await pg.evaluate("document.querySelector('#rdAhead').focus()"); await pg.clock.set_fixed_time(pt(12, 8, 2)); await pg.wait_for_timeout(16500); o = await pg.evaluate(STATE)
+            check("and_the_keyboard_keeps_its_place", await pg.evaluate("document.activeElement.id") == "rdAhead", await pg.evaluate("document.activeElement.id || document.activeElement.tagName"))
             check("an_open_panel_drops_it_by_itself", o["line"] == "Mornings, est. Sun 70.5–73°F" and o["open"] and o["table"][1][1] == "passed", [o["line"], o["open"], o["table"]]); check("times_no_page_errors", not errs, errs); await ctx.close()
 
         async def feed():   # the file missing, broken, late
@@ -154,6 +163,9 @@ async def main():
                 check(f"{n}_file_no_range_and_no_guess", o["line"] == "Mornings: no range right now" and not o["table"] and "The satellite numbers haven’t loaded on this phone yet." in o["more"] and "cloud" not in o["more"].lower(), [o["line"], o["more"]]); check(f"{n}_file_no_page_errors", not errs, errs); await ctx.close()
             ctx, pg, errs, _ = await page(sample(), on=False); await spot(pg); await switch(pg); await pg.wait_for_timeout(700); s = await pg.evaluate(STATE); check("an_open_panel_gets_it_when_it_arrives", s["line"].startswith("Mornings, est. Sat 70.5"), s["line"]); await ctx.close()
 
+            # it never came: asked for again when the signal returns, and when one of the two spots is opened
+            ctx, pg, errs, asked = await page(None); await spot(pg); pg.box["data"] = sample(); await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.wait_for_timeout(700); s = await pg.evaluate(STATE); check("asks_again_when_the_signal_returns", s["line"].startswith("Mornings, est. Sat 70.5"), [s["line"], len(asked)]); await ctx.close()
+            ctx, pg, errs, asked = await page(None); n = len(asked); await spot(pg); await spot(pg, "f181"); await spot(pg); check("not_with_every_tap", len(asked) - n <= 1, [n, len(asked)]); await pg.clock.set_fixed_time(NOW + datetime.timedelta(minutes=2)); pg.box["data"] = sample(); await spot(pg); await pg.wait_for_timeout(600); s = await pg.evaluate(STATE); check("asks_again_when_a_spot_opens", s["line"].startswith("Mornings, est. Sat 70.5"), [s["line"], len(asked)]); await ctx.close()
             # no signal: the copy saved on the phone, and only what's still ahead
             ctx, pg, errs, _ = await page(sample()); await spot(pg); pg.box["data"] = None; await pg.clock.set_fixed_time(pt(12, 9)); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(500)
             await pg.evaluate("document.querySelector('#mapTile').click()"); await switch(pg); await pg.wait_for_timeout(600); s = await spot(pg); check("saved_copy_without_a_signal", s["line"] == "Mornings, est. Sun 70.5–73°F", s["line"]); check("saved_copy_no_page_errors", not errs, errs); await ctx.close()
@@ -174,16 +186,28 @@ async def main():
                 if n == "longest": await pg.evaluate("document.documentElement.style.webkitTextSizeAdjust = '135%'"); s = await spot(pg); check(f"{k}_larger_text_never_cut", s["there"] and not s["wide"] and s["over"][0] <= s["over"][1] and s["over"][2] <= s["over"][3] + 1, s["over"])
                 await ctx.close()
 
+        async def beside(k):   # with Go To running, a phone turned, a panel redrawn while someone reads
+            ctx, pg, errs, _ = await page(sample(), SIZES[k]); await spot(pg); await pg.tap("#goIt"); await pg.wait_for_timeout(600); await spot(pg); await tap(pg); await pg.screenshot(path=f"{OUT}/{k}-go-to.png")
+            hit = "(() => { const b = document.querySelector('#rdAhead').getBoundingClientRect(), e = document.elementFromPoint(b.left + 60, b.top + b.height / 2), n = document.querySelector('#navbar').getBoundingClientRect(), t = document.querySelector('#rdAheadMore table').getBoundingClientRect(); const u = document.elementFromPoint(t.left + 30, t.bottom - 8); return { line: !!e && !!e.closest('#rdAhead'), days: !!u && !!u.closest('#rdAheadMore'), nav: Math.round(n.bottom), table: Math.round(t.top), panel: Math.round(document.querySelector('#readout').getBoundingClientRect().top) }; })()"
+            h = await pg.evaluate(hit); check(f"{k}_line_and_table_clear_of_go_to", h["line"] and h["days"] and h["nav"] > 60, h); await tap(pg); check(f"{k}_and_go_to_is_back_on_top_once_closed", await pg.evaluate("+getComputedStyle(document.querySelector('#readout')).zIndex < +getComputedStyle(document.querySelector('#navbar')).zIndex")); await ctx.close()
+            ctx, pg, errs, _ = await page(sample(), SIZES[k]); await spot(pg); await tap(pg); await pg.evaluate("document.querySelector('#rdAhead').focus(); document.querySelector('#readout').scrollTop = 40"); top = await pg.evaluate("document.querySelector('#readout').scrollTop"); await pg.evaluate("sfcT.short.again()"); await pg.wait_for_timeout(300)
+            r = await pg.evaluate("[document.activeElement.id, document.querySelector('#readout').scrollTop]"); check(f"{k}_a_redraw_keeps_the_keyboard_and_the_place", r == ["rdAhead", top], [r, top])
+            await pg.set_viewport_size({"width": SIZES[k][1], "height": SIZES[k][0]}); await pg.wait_for_timeout(700); s = await pg.evaluate(STATE); check(f"{k}_turned_with_it_open", s["open"] and not s["wide"] and s["level"] <= 3 and s["over"][0] <= s["over"][1], [s["open"], s["wide"], s["level"], s["over"]]); await ctx.close()
+        async def fonts():   # a wider typeface than this one: the smallest phone still has one line
+            for vp in ((320, 568), (390, 844), (568, 320)):
+                ctx, pg, errs, _ = await page(sample({(SAT, "am"): (68.5, 72.5), (SUN, "am"): (68.5, 73.5)}, start={x: {"day": "2026-12-09", "f": 70.2} for x in ("am", "pm")}), vp); await pg.add_style_tag(content="#readout, #readout * { font-family: 'DejaVu Sans', Verdana, sans-serif !important; }"); s = await spot(pg); await pg.screenshot(path=f"{OUT}/font-{vp[0]}.png")
+                check(f"wide_typeface_{vp[0]}_one_line", s["there"] and s["level"] <= 3 and s["over"][0] <= s["over"][1] and s["size"] >= 10.5, {x: s[x] for x in ("line", "level", "over", "size")}); await ctx.close()
+
         async def looks(k):
             ctx, pg, errs, _ = await page(sample(), state=LOOKS[k]); await spot(pg); await tap(pg); await pg.screenshot(path=f"{OUT}/look-{k}.png"); c = await pg.evaluate(CONTRAST); check(f"look_{k}_readable", c["n"] > 8 and not c["low"], c); await ctx.close()
 
-        jobs = {"off": off, "usual": usual, "readings": readings, "times": times, "feed": feed, **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}}
+        jobs = {"off": off, "usual": usual, "readings": readings, "times": times, "feed": feed, "fonts": fonts, **{f"beside_{k}": (lambda k=k: beside(k)) for k in ("320", "375", "390")}, **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}}
         gate = asyncio.Semaphore(2)
         async def run(n, f):
             async with gate:
                 try: await f()
                 except Exception as e: check(f"{n}_ran", False, str(e)[:600])
         await asyncio.gather(*[run(n, f) for n, f in jobs.items() if not only or any(n.startswith(o) for o in only.split(','))])
-        await b.close()
+        await b.close(); check("no_page_errors_anywhere", books and not any(e for *_, e in books), [x for x in books if x[2]])
     print(json.dumps({"passed": passes, "failed": fails})); sys.exit(1 if fails else 0)
 asyncio.run(main())

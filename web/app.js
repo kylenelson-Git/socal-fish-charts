@@ -2312,13 +2312,14 @@ function rdNums(ll, t) {   // three numbers, each under its name; the water's da
 const LINE_SPOTS = ['r209', 'f181'], LINE_PART = { am: 'early morning', pm: 'afternoon' };
 const dayName = (d, weekday = 'short') => new Intl.DateTimeFormat('en-US', { weekday, timeZone: 'UTC' }).format(new Date(`${d}T12:00:00Z`));
 function lineWords(spot) {   // the line, and what a tap opens
-  const made = AHEAD ? laDay(new Date(AHEAD.made)) : '', days = made ? [1, 2].map(n => dayAdd(made, n)) : [], on = d => `${dayName(d)}, ${lab(d)}`, at = {};
-  for (const k of ['am', 'pm']) { const s = made ? aheadSpot(spot.id, k) : null, age = s && s.day ? (Date.parse(made) - Date.parse(s.day)) / 864e5 : NaN; at[k] = { s, ok: age >= 0 && age <= 2 && Number.isFinite(s.f), old: age === 2 }; }
+  // made: the day the numbers belong to; a file made after midnight, before noon, is still the evening's before
+  const made = AHEAD ? laDay(new Date(AHEAD.made - 432e5)) : '', days = made ? [1, 2].map(n => dayAdd(made, n)) : [], on = d => `${dayName(d)}, ${lab(d)}`, at = {};
+  for (const k of ['am', 'pm']) { const s = made ? aheadSpot(spot.id, k) : null, age = s && s.day ? (Date.parse(made) - Date.parse(s.day)) / 864e5 : NaN; at[k] = { s, ok: age >= -1 && age <= 2 && Number.isFinite(s.f), old: age === 2 }; }
   const over = (d, k) => laInputMs(`${d}T${A_PART[k].end}`) <= Date.now(), get = (d, k) => at[k].ok && !over(d, k) ? aheadRange(spot.lat, spot.lon, d, k) : null;
   const txt = r => `${half(r.lo)}–${half(r.hi)}°`, left = days.filter(d => !over(d, 'pm')).map(d => ({ d, am: get(d, 'am'), pm: get(d, 'pm') })), used = ['am', 'pm'].filter(k => left.some(x => x[k]));
-  const am = left.filter(x => !over(x.d, 'am')), last = am.filter(x => x.am).pop(), old = !!last && at.am.old, late = !!made && (!left.length || Date.now() - AHEAD.made > 36 * 36e5), since = `The satellite numbers haven’t updated since ${made && on(made)}.`;
+  const am = left.filter(x => !over(x.d, 'am')), last = am.filter(x => x.am).pop(), old = !!last && at.am.old, late = !!made && (!left.length || Date.now() - AHEAD.made > 36 * 36e5), since = `The satellite numbers haven’t updated since ${made && on(laDay(new Date(AHEAD.made)))}.`;
   const line = last ? [`Mornings, est.${old ? ', old' : ''}`, `AM${old ? ', old' : ''} est.`, am.map(x => `${dayName(x.d)} ${x.am ? txt(x.am) + (x === last ? 'F' : '') : 'no range'}`).join(' · ')] : ['Mornings:', 'AM:', 'no range right now'];
-  const lastDay = ['am', 'pm'].map(k => at[k].s && at[k].s.day).filter(Boolean).sort().pop(), say = [];
+  const lastDay = ['am', 'pm'].map(k => at[k].s && at[k].s.day).filter(Boolean).sort().pop(), fit = ['am', 'pm'].filter(k => at[k].ok), say = [], why = () => { for (const k of ['am', 'pm']) if (!at[k].ok) say.push(at[k].s ? `The last clear ${LINE_PART[k]} reading was ${on(at[k].s.day)}.` : `No clear ${LINE_PART[k]} reading here for 3 days.`); };
   if (used.length) {
     const same = used.length === 2 && at.am.s.day === at.pm.s.day, f = k => `${at[k].s.f.toFixed(1)}°`, when = k => k === 'am' ? `early ${dayName(at.am.s.day, 'long')} morning` : `${dayName(at.pm.s.day, 'long')} afternoon`, older = used.filter(k => at[k].old);
     say.push(`Our estimate, starting from ${same ? `${dayName(at.am.s.day, 'long')}’s clear satellite readings: ${f('am')} early morning, ${f('pm')} afternoon` : `${used.length > 1 ? 'clear satellite readings' : 'a clear satellite reading'}: ${used.map(k => `${f(k)} ${when(k)}`).join(', ')}`}.`);
@@ -2326,9 +2327,15 @@ function lineWords(spot) {   // the line, and what a tap opens
     if (used.includes('pm')) say.push('Afternoon is surface water, and on calm, sunny days it can be warmer than your gauge.');
     say.push('It can miss a fast warm-up or cool-down.');
     if (AHEAD.held) say.push(`In past checks, later satellite readings landed inside the range about ${AHEAD.held[0]} times in ${AHEAD.held[1]}.`);
-    for (const k of ['am', 'pm']) if (!at[k].ok && at[k].s) say.push(`The last clear ${LINE_PART[k]} reading was ${on(at[k].s.day)}.`);
+    why();
     if (late) say.push(since);
-  } else say.push('No range right now.', !made ? 'The satellite numbers haven’t loaded on this phone yet.' : late ? since : at.am.ok || at.pm.ok ? 'There’s no prediction for this spot.' : 'No clear satellite reading here in the last 3 nights.', ...(made && !late && lastDay ? [`The last one was ${on(lastDay)}.`] : []));
+  } else {
+    say.push('No range right now.'); const area = made && [AHEAD.start.am, AHEAD.start.pm].filter(Boolean).sort().pop();
+    if (!made) say.push('The satellite numbers haven’t loaded on this phone yet.'); else if (late) say.push(since);
+    else if (fit.length && fit.every(k => days.every(d => over(d, k)))) { say.push(`The ${fit[0] === 'am' ? 'mornings' : 'afternoons'} it covered have passed.`); why(); }   // (both passed is late)
+    else if (fit.length) { say.push('There’s no prediction for this spot right now.', `The last clear reading was ${on(lastDay)}.`); }
+    else say.push(`No clear satellite reading here ${laDay(new Date()) === made ? 'in the last 3 nights' : `for 3 nights, as of ${on(made)}`}.`, ...(lastDay ? [`The last one was ${on(lastDay)}.`] : area ? [`The newest anywhere on the map was ${on(area)}.`] : []));
+  }
   say.push('NOAA satellite.');
   const cell = (x, k) => over(x.d, k) ? 'passed' : x[k] ? txt(x[k]) : 'no range';
   return { line, more: `${used.length ? `<table><tr><th scope="col">°F</th><th scope="col">Before 8 AM</th><th scope="col">Noon–4 PM</th></tr>${left.map(x => `<tr><th scope="row">${dayName(x.d)}</th><td>${cell(x, 'am')}</td><td>${cell(x, 'pm')}</td></tr>`).join('')}</table>` : ''}<div>${esc(say.join(' '))}</div>` };
@@ -2349,10 +2356,15 @@ function lineOpen(open) { const b = $('#rdAhead'); b.setAttribute('aria-expanded
   const r = $('#readout'), room = r.getBoundingClientRect().bottom - $('#rdAheadMore').getBoundingClientRect().bottom; if (open && room < 0) r.scrollTop += Math.min(-room, b.getBoundingClientRect().top - r.querySelector('.pos').getBoundingClientRect().bottom); }   // on a short screen the panel scrolls to it
 function lineFit() {   // one line on every phone: the short label, then smaller type; only much larger text may take a second line, never a cut one
   const b = $('#rdAhead'); if (!b || !b.getClientRects().length) return;
-  for (let n = innerWidth < 360 ? 1 : 0; n < 4; n++) { b.className = ['', 't1', 't1 t2', 't1 t2 t3'][n]; if (b.lastChild.getBoundingClientRect().right <= b.getBoundingClientRect().right + .5 && b.scrollWidth <= b.clientWidth) break; }
+  for (let n = innerWidth < 360 ? 1 : 0; n < 5; n++) { b.className = ['', 't1', 't1 t2', 't1 t2 t3', 't1 t2 t4'][n]; if (b.lastChild.getBoundingClientRect().right <= b.getBoundingClientRect().right + .5 && b.scrollWidth <= b.clientWidth) break; }
 }
 if (window.ResizeObserver) new ResizeObserver(lineFit).observe($('#readout'));
 addEventListener('sfc-ahead', () => lineSet());
+let lineAsked = 0;
+function lineAsk(now) {   // the file never came: ask again when the signal returns, or as one of the two spots opens, at most once a minute
+  if (!CFG.ahead.line || AHEAD || (!now && Date.now() - lineAsked < 6e4)) return; lineAsked = Date.now(); loadAhead();
+}
+addEventListener('online', () => lineAsk(true));
 function rdAll(open) {   // everything, or short again
   const r = $('#readout'), m = r.querySelector('#rdMore'); if (r.hidden || !m) return;
   r.classList.toggle('brief', !open); r.scrollTop = 0; m.textContent = open ? 'Less ▴' : 'More ▾';
@@ -2389,7 +2401,7 @@ function rdInSight() {   // move the map only when the tapped spot is under a pa
   r.addEventListener('touchend', e => { const t = e.changedTouches[0], up = y0 == null ? 0 : y0 - t.clientY; y0 = null; if (up > 28 && up > Math.abs(t.clientX - x0) * 1.5) rdAll(true); }, { passive: true });
 }
 function showReadout(ll, spot = null, buoy = null) {
-  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0, ahead = same && $('#rdAhead')?.getAttribute('aria-expanded') === 'true'; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
+  const r = $('#readout'), same = !r.hidden && !!rdArgs && rdArgs[0] === ll, all = same && !r.classList.contains('brief'), down = all ? r.scrollTop : 0, ahead = same && $('#rdAhead')?.getAttribute('aria-expanded') === 'true', aheadAt = ahead ? r.scrollTop : 0, aheadKey = same && document.activeElement?.id === 'rdAhead'; baitClose(); rdArgs = [ll, spot, buoy];   // same: an open panel drawn again (another fish picked), so the map stays put
   const pinOff = spot?.id && areaIssue(ll, areaFish());   // a built-in spot that's closed or unconfirmed gets no directions
   if (tapMarker) map.removeLayer(tapMarker);
   tapMarker = L.circleMarker(ll, { pane: 'marks', radius: 7, color: '#fff', weight: 3, fillColor: '#ff3d9a', fillOpacity: 1, interactive: false }).addTo(map);
@@ -2429,7 +2441,7 @@ function showReadout(ll, spot = null, buoy = null) {
     </dl>
     <div class="row">${pinOff ? '' : '<button class="btn go" type="button" id="goIt"><i class="ic ic-go" aria-hidden="true"></i> Go to</button>'}<button class="btn" type="button" id="markIt">Mark it</button><button class="btn ghost xb" type="button" id="copyIt">Copy GPS</button>${pinOff ? '' : '<button class="btn ghost xb" type="button" id="routeIt">Route here</button>'}${crewApi() ? `<button class="btn ghost xb" type="button" id="crewIt"><i class="ic ic-groups" aria-hidden="true"></i> ${TELL}</button>` : ''}<button class="btn ghost xb" type="button" id="logIt"><i class="ic ic-fishing" aria-hidden="true"></i> Log catch</button><button class="btn ghost xb" type="button" id="obsIt"><i class="ic ic-eye" aria-hidden="true"></i> Log conditions</button><button class="btn ghost" type="button" id="rdMore" aria-expanded="false">More ▾</button></div>
     <div class="types"><span>Save as</span>${Object.entries(TYPES).filter(([k]) => k !== 'pin').map(([k, v]) => `<button type="button" data-type="${k}" aria-label="Save as ${v[1]}" title="${v[1]}">${emo(v[0])}</button>`).join('')}</div>`;
-  r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; lineSet(ahead); rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
+  r.classList.add('brief'); r.hidden = false; r.scrollTop = 0; lineSet(ahead); if (ahead) r.scrollTop = aheadAt; if (aheadKey) $('#rdAhead')?.focus({ preventScroll: true }); if (r.querySelector('#rdAheadBox')) lineAsk(); rdDist(); rdAside(); wxReadoutWire(r);   // short first: the notes and the numbers; all the rest under More, the name or a swipe up
   r.querySelector('#rdMore').onclick = r.querySelector('#rdName').onclick = () => rdAll(r.classList.contains('brief'));
   if (all) { const held = rdHeld; rdHeld = true; rdAll(true); rdHeld = held; r.scrollTop = down; }   // someone reading keeps their place
   if (!same) { rdHeld = false; rdTries = 2; rdWatch = Date.now() + 1500; rdInSight(); }
