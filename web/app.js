@@ -5002,12 +5002,14 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     h.push(`<div class="planverdict ${style} planlead">${esc(P.summary.slice(0, at))}<b>${esc(a.event)}</b><span class="dot"> · </span>${esc(P.summary.slice(end).replace(/^ · /, ''))}</div>`);
     h.push(`<div class="planverdict ${style} planmore">${warningBody(a, P.summary)}${wxBtn}</div><p class="planbite plannodep">${esc(timedNote)}</p>`);
   }
+  // The flags name the first stop: in Mexican waters or a protected area its note goes with the name.
+  const noted = t => { const x = P.spots[0], n = x && reserveNote(x); return n && t.includes(x.n) && !t.includes(x.n + n) ? t.replace(x.n, () => x.n + n) : t; };
   const seasonFirst = !cautionFirst && !P.advs.length;   // any marine warning comes before the season
   if (seasonFirst) h.push(seasonBox);
   if (!cautionFirst) h.push(title);
   if (!priorityAlert) {   // one conditions box. It carries the gaps itself unless it is the color of a finished forecast or a flag
     const cut = P.wx && P.summary === P.wx.txt && /^Forecast, /.test(P.summary) ? P.summary.indexOf(': ') + 1 : 0, inside = style === 'unk', more = (inside ? gapList : '') + wxBtn; hoursSaid = !!cut;
-    h.push(`<div class="planverdict ${style} plancond${more ? ' planjoin' : ''}">${cut ? `<span class="planspan">${esc(P.summary.slice(0, cut))}</span> <b>${esc(P.summary.slice(cut + 1))}</b>` : `<b>${esc(P.summary)}</b>`}</div>`);
+    h.push(`<div class="planverdict ${style} plancond${more ? ' planjoin' : ''}">${cut ? `<span class="planspan">${esc(P.summary.slice(0, cut))}</span> <b>${esc(P.summary.slice(cut + 1))}</b>` : `<b>${esc(noted(P.summary))}</b>`}</div>`);
     if (more) h.push(`<div class="planverdict ${style} planmore">${more}</div>`);
     if (cautionFirst) h.push(`<p class="planbite plannodep">${esc(timedNote)}</p>`);
     if (!inside && gapList) h.push(`<div class="planverdict unk">${gapList}</div>`);
@@ -5020,7 +5022,7 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     for (const item of rows) h.push('<div class="planverdict ' + (item.covers && item.rank >= 3 ? 'rough' : 'unk') + '">' + esc(advTxt(item, P.port)) + '</div>');
   }
   if (priorityAlert) {
-    if (P.wx?.cls === 'rough' && P.wx.own) h.push('<div class="planverdict rough">' + esc(P.wx.own) + '</div>');   // the forecast's own flags: the warning is already above
+    if (P.wx?.cls === 'rough' && P.wx.own) h.push('<div class="planverdict rough">' + esc(noted(P.wx.own)) + '</div>');   // the forecast's own flags: the warning is already above
     if (gapList) h.push(`<div class="planverdict unk">${gapList}</div>`);
   }
   if (!seasonFirst) h.push(seasonBox);
@@ -5056,8 +5058,11 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     return line;
   });
   // Old, stale or missing data is said here as well as under About this plan. A row's label isn't enough.
+  const biteNone = !P.bite && P.biteWhy && !P.bayOnly && !(P.biteWhy === 'none' && P.fleetNote) ? (BITE_NONE[P.biteWhy] || (p => `No recent counts from the landings near ${p.n} for this trip.`))(P.port, P.biteNo) + (P.lead ? '' : ' This pick is from today’s water, not from counts.') : '';
+  const noRecent = P.biteWhy === 'old' || P.biteWhy === 'none' ? biteNone : '';
   const noCounts = P.fleetNote && !P.bayOnly && !/^Counts loaded/.test(P.fleetNote);
-  const dataNotes = [old && !look.late && P.spots.length ? water : '', P.spots.length && staleGrids.length ? `Radar grids · ${staleGrids.join(' · ')}.` : '', noCounts ? P.fleetNote : ''].filter(Boolean);
+  const dataNotes = [old && !look.late ? water + tempScope : '', staleGrids.length ? `Radar grids · ${staleGrids.join(' · ')}.` : '', noCounts ? P.fleetNote : '', noRecent,
+    /No current used here/.test(P.currentNote) && !(P.miss || []).some(m => /^No current/.test(m)) ? P.currentNote : ''].filter(Boolean);
   const drifts = P.pick === 'Halibut';
   if (!P.season) h.push('<h3>' + (drifts ? 'Halibut drift areas' : P.searchOffshore ? 'Offshore search areas' : 'Where') + '</h3>');
   if (P.spots.length && (drifts || P.searchOffshore)) h.push(`<p class="fine planchk">Alternatives from port. Times are one way at cruising speed. Check the course, return time and local restrictions for each area.${drifts && P.spots.length < 2 ? ' Only one matching drift area within your limits.' : ''}</p>`);
@@ -5127,9 +5132,9 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
     h.push(row('how', 'How to fish it', pt ? 'bait, lures, your pattern' : 'bait and lures', body)); }
   { let body = P.fleetNote ? `<p class="planbite fine">${esc(P.fleetNote)}</p>` : '';
     if (P.bite) body += `<p class="planbite"><i class="ic ic-catch" aria-hidden="true"></i> <b>Trip comparison:</b> ${esc(biteTxt(P.bite, P.pick))} <span class="fine">Counts: Fish Reports Network. Reported at landings. Fishing locations and catch odds are unknown.</span></p>`;
-    else if (P.biteWhy && !P.bayOnly && !(P.biteWhy === 'none' && P.fleetNote)) body += `<p class="planbite fine">${esc((BITE_NONE[P.biteWhy] || (p => `No recent counts from the landings near ${p.n} for this trip.`))(P.port, P.biteNo))}${P.lead ? '' : ' This pick is from today’s water, not from counts.'}</p>`;
+    else if (biteNone) body += `<p class="planbite fine">${esc(biteNone)}</p>`;
     if (P.lead) body += `<p class="planwhy fine">${esc(P.lead.why)}</p>`;
-    h.push(row('counts', 'Fish counts', P.bite ? nOf(P.bite.anglers, 'angler') : P.lead ? 'and why this fish' : noCounts ? 'not available' : 'none for this plan', body)); }
+    h.push(row('counts', 'Fish counts', P.bite ? nOf(P.bite.anglers, 'angler') : P.lead ? 'and why this fish' : noCounts ? 'not available' : noRecent ? 'none recent' : 'none for this plan', body)); }
   const waterTxt = `${water}${tempScope} ${P.currentNote}` + (grids.length ? ' Radar grids · '+grids.join(' · ')+'.' : '');
   { let body = notes.filter(isTimeNote).map(n => `<p class="fine">${esc(n)}</p>`).join('');
     if (P.spots.length) body += `<h3>Why these places</h3><ul class="planlist">${P.spots.map(x => `<li><b>${esc(x.n)}</b>${esc(reserveNote(x))}<div class="fine">${esc(x.why.filter(s => !/Mexican waters|^inside /.test(s)).join(' · ') || 'within range')}</div></li>`).join('')}</ul>`;
@@ -5141,10 +5146,10 @@ function renderPlan(P, sameplan = false) {   // sameplan: drawn again with newer
   h.push(`<div class="row planshare"><button type="button" class="btn ghost" id="planShare" aria-describedby="planShareHint"><i class="ic ic-share" aria-hidden="true"></i> Share this plan</button></div><p id="planShareHint" role="status" class="fine"></p>`);
   // The same plan drawn again (a warning came in): the rows someone opened stay open, and the keyboard stays where it was.
   const openRows = sameplan ? $$('#planOut details[data-row][open]').map(d => d.dataset.row) : [], on = sameplan && $('#planOut').contains(document.activeElement) ? document.activeElement : null;
-  const held = on && (on.id ? '#' + on.id : on.matches('summary') ? `details[data-row="${on.parentElement.dataset.row}"] > summary` : ['spot', 'bk', 'skip'].filter(k => on.hasAttribute('data-plan-' + k)).map(k => `[data-plan-${k}="${on.getAttribute('data-plan-' + k)}"]`)[0] || 'summary');
+  const held = on && (on.id ? '#' + on.id : on.matches('summary') ? `details[data-row="${on.parentElement.dataset.row}"] > summary` : ['spot', 'bk', 'skip'].filter(k => on.hasAttribute('data-plan-' + k)).map(k => `[data-plan-${k}="${on.getAttribute('data-plan-' + k)}"]`)[0] || (on.matches('a[href]') ? `a[href="${on.getAttribute('href')}"]` : 'summary'));
   $('#planOut').innerHTML = emo(h.filter(Boolean).join(''));
   for (const d of $$('#planOut details[data-row]')) if (openRows.includes(d.dataset.row)) d.open = true;
-  if (held) { const was = $('#planOut').querySelector(held), at = was && was.checkVisibility() ? was : $('#planOut summary'); if (at) at.focus({ preventScroll: true }); }   // folded away by a gale: the first row there is
+  if (held) { const was = $('#planOut').querySelector(held), at = was && was.checkVisibility() ? was : on.matches('summary, [data-plan-spot], [data-plan-bk], [data-plan-skip]') ? $('#planOut summary') : null; if (at) at.focus({ preventScroll: true }); }   // folded away by a gale: the first row there is
   $$('[data-plan-bk]').forEach(b => b.onclick = () => { const x = ((P.backups || []).find(q => q.k === b.dataset.planBk) || {}).s; if (!x) return; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
   $$('[data-plan-spot]').forEach(b => b.onclick = () => { const x = P.spots[+b.dataset.planSpot]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });
   $$('[data-plan-skip]').forEach(b => b.onclick = () => { const x = P.skipped[+b.dataset.planSkip]; setSheet('closed'); map.setView(x.ll, Math.max(map.getZoom(), 12)); showReadout(x.ll, x.spot); });

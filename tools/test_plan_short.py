@@ -295,7 +295,7 @@ async def ages(b):
     """Old, stale or missing data is said on screen, not only inside a row (fresh review, Dec 22)."""
     pg = await open_plan(b, DEC)
     r = await plan(pg, "ages", choose("Yellowtail", "25"))
-    shows("a 2-day-old water chart", r, {"its date and age": r"Water temperatures are from Dec 9, 2 days old"})
+    shows("a 2-day-old water chart", r, {"its date and age": r"Water temperatures are from Dec 9, 2 days old", "that it doesn't predict the trip day": r"does not predict trip-day water temperatures"})
     await pg.context.close()
     pg = await open_plan(b, DEC + dt.timedelta(hours=9))
     r = await plan(pg, "stale radar", choose("Yellowtail", "25"))
@@ -324,6 +324,57 @@ async def ages(b):
     r = await plan(pg, "possible gale", choose("Yellowtail", "15"))
     where = await pg.evaluate("sfcT.plan.last().adv.where")
     shows("a gale that may apply", r, {"that it may": r"may apply", "the area that matched, by itself": r"[.:] (Matched area: )?" + re.escape(where) + r"\."})
+    await pg.context.close()
+
+
+async def old_counts(b):
+    """Counts that are there but too old, or absent, and old water on a day no place is suggested (second review)."""
+    for tag, move, rx in (("12 days older", 12, r"No recent counts: the newest matching report near .* is \d+ days old"), ("with no trips", None, r"No recent counts from the landings near")):
+        pg = await T.open_app(b, DEC)
+
+        async def land(route):
+            response = await route.fetch()
+            data = await response.json()
+            data["trips"] = [] if move is None else [{**t, "d": (dt.date.fromisoformat(t["d"]) - dt.timedelta(days=move)).isoformat()} for t in data["trips"]]
+            await route.fulfill(response=response, json=data)
+        await pg.route("**/data/landings.json*", land)
+        await pg.reload(wait_until="domcontentloaded")
+        await pg.wait_for_selector("body[data-ready='1']", timeout=55000)
+        await T.to_plan(pg)
+        await pg.wait_for_timeout(500)
+        await pg.evaluate("f => sfcT.plan.fix(f)", CALM)
+        r = await plan(pg, "counts " + tag, choose("best", "25"))
+        shows("boat counts " + tag, r, {"that there are no recent ones": rx})
+        await pg.context.close()
+    pg = await open_plan(b, DEC + dt.timedelta(hours=9))
+    await pg.evaluate("(() => { const d = document.querySelector('#planDays input[type=date]'); d.value = '2027-01-05'; d.dispatchEvent(new Event('change', { bubbles: true })); })()")
+    r = await plan(pg, "closed, old water", choose("Rockfish", "25"))
+    check("KEEP closed season with old data: the sample has no places", r["P"]["pick"] == "Rockfish" and not r["P"]["spots"], r["P"]["spots"])
+    shows("closed season with old data", r, {"the water's date and age": r"Water temperatures are from Dec 9, 2 days old", "the stale radar": r"2 km stale \d+ hours old"})
+    await pg.context.close()
+
+
+async def names(b):
+    """A rough first stop in Mexican waters carries its note wherever it is named; a long mark name wraps; a missing current is said."""
+    for tag, alerts in (("rough", None), ("rough, under a gale", gale(APR, ["PZZ740", "PZZ745"], 2, 40))):
+        pg = await open_plan(b, APR, only=["coronados"], port="Point Loma", alerts=alerts, fix={**CALM, "wx": {"*": {"lo": 24, "hi": 28, "seas": 9, "per": 8}}})
+        r = await plan(pg, "Mexico " + tag, choose("Yellowtail", "50"))
+        name = r["P"]["spots"][0]["n"]
+        lines = await pg.evaluate("[...document.querySelectorAll('#planOut .planverdict')].filter(e => e.checkVisibility()).map(e => e.textContent)")
+        said = [x for x in lines if name in x]
+        check(f"KEEP Mexican waters, {tag}: every box naming the place carries its note", said and all("Mexican waters" in x for x in said), said)
+        await pg.context.close()
+    long = "WreckOfTheOldFishingVesselNumberSeven"
+    pg = await open_plan(b, APR, only=["coronados"], port="Point Loma", marks=[dict(id="m", name=long, type="pin", lat=32.40, lon=-117.24)])
+    await pg.set_viewport_size({"width": 320, "height": 800})
+    r = await plan(pg, "long name", choose("Yellowtail", "50"))
+    check("KEEP a long mark name: the sample has it", any(s["n"] == long for s in r["P"]["spots"]), [s["n"] for s in r["P"]["spots"]])
+    wide = await pg.evaluate("[...document.querySelectorAll('#planOut button')].filter(e => e.checkVisibility()).map(e => Math.round(e.getBoundingClientRect().right)).filter(x => x > 320)")
+    check("SHORT a long mark name stays on the screen at 320 px", not wide, wide)
+    await pg.context.close()
+    pg = await open_plan(b, DEC, fix={**CALM, "noCur": True})
+    r = await plan(pg, "no current", choose("Yellowtail", "25"))
+    shows("no current reading", r, {"that there is none": r"no current (reading|used) here"})
     await pg.context.close()
 
 
@@ -381,7 +432,7 @@ async def main():
                     await job(b)
                 except Exception as e:   # one broken trip doesn't hide the rest
                     check(f"{job.__name__} ran to the end", False, e)
-        await asyncio.gather(*(one(j) for j in (normal, rough_place, warned, refresh_rows, seasons, places, ages, big_text, gale_arrives, feed)))
+        await asyncio.gather(*(one(j) for j in (normal, rough_place, warned, refresh_rows, seasons, places, ages, old_counts, names, big_text, gale_arrives, feed)))
         await b.close()
     if os.getenv("PLAN_SHARES"):
         with open(os.environ["PLAN_SHARES"], "w") as f:

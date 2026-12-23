@@ -105,7 +105,7 @@ async def main():
             n0 = await pg.evaluate("sfcT.plan.stamp()"); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: return None, ''
-            await pg.wait_for_timeout(300); P = await pg.evaluate("sfcT.plan.last()"); txt = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)"); seen.append(txt.split('📋')[0]); return P, txt
+            await pg.wait_for_timeout(300); P = await pg.evaluate("sfcT.plan.last()"); txt = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)"); seen.append('\n'.join(l for l in txt.split('\n') if '📋' not in l)); return P, txt
         async def done(*pgs):
             for q in pgs: await q.context.close()
         one = lambda P, n: next((s for s in (P or {}).get('all', []) if s['n'] == n), None)
