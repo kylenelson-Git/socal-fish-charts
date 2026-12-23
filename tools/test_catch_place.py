@@ -308,7 +308,11 @@ async def main():
 
         async def s_fill():   # 11: the tide, moon and light fill-in never writes an old place back over an edit
             log = [entry(f"o{k:03}", *SEA, ago=300 + k, cond={"live": False}) for k in range(300)]; ctx, pg = await page(log=log)
-            mv = dict(log[299], lat=33.31, lon=-118.33); await pg.evaluate("sfcT.catchPlace.fill(); 0"); await pg.wait_for_timeout(40); await pg.evaluate(PUT, [mv]); await pg.wait_for_timeout(2500)
+            mv = dict(log[299], lat=33.31, lon=-118.33); await pg.evaluate("sfcT.catchPlace.fill(); 0"); await pg.wait_for_timeout(40); await pg.evaluate(PUT, [mv])
+            for _ in range(100):   # (until it has filled them all: how long depends on the machine)
+                await pg.wait_for_timeout(250)
+                if sum("sun" in x["cond"] for x in await pg.evaluate(LOGS)) >= 299: break
+            await pg.wait_for_timeout(500)
             e = next(x for x in await pg.evaluate(LOGS) if x["id"] == "o299"); check("r11_the_fill_in_never_undoes_a_move", near(e, 33.31, -118.33), e); check("r11_and_still_fills_in", sum("sun" in x["cond"] for x in await pg.evaluate(LOGS)) >= 299); await ctx.close()
 
         async def s_back():   # Back while a catch is being edited: the form and what's typed in it are never left behind Home
