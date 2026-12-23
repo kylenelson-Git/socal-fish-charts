@@ -186,8 +186,10 @@ async def main():
             COPY = "(() => { const k = Object.keys(__files).find(x => x.endsWith('backup.json')); let d = k && __files[k]; if (!d) return null; try { d = JSON.parse(d); } catch (e) { d = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(d), c => c.charCodeAt(0)))); } return { tracks: d.tracks.map(t => [t.id, t.pts.length, !!t.off]), marks: d.marks.length }; })()"
             ctx, pg = await page(init=CTL + CAP); await pg.evaluate("async t => { await sfcT.imp.restore(t); }", json.dumps({"app": "socal-fish-charts", "v": 1, "tracks": [track(1), track(2, day=3, off=True)]})); await pg.clock.run_for(9000); await pg.wait_for_timeout(900); c = await pg.evaluate(COPY); check("the_iphone_copy_holds_the_tracks", c and c["tracks"] == [["t1", 60, False], ["t2", 60, True]], c)
             await again(pg, {"failOpen": 1e9}); await pg.evaluate("t => sfcT.imp.gpx(t)", "<?xml version='1.0'?><gpx version='1.1'><wpt lat='33.44' lon='-117.7'><name>Spot</name></wpt></gpx>"); await pg.clock.run_for(9000); await pg.wait_for_timeout(1200); c = await pg.evaluate(COPY); check("with_no_database_new_spots_are_still_copied_and_tracks_stay_in_it", c and c["marks"] == 1 and len(c["tracks"]) == 2, c); await close(ctx, pg, "iphone")
-            async def wipe(ctx, pg, fault=None):
-                await pg.goto("about:blank"); p2 = await ctx.new_page(); await p2.route('**/*', lambda r: r.fulfill(status=200, content_type='text/html', body='x')); await p2.goto(BASE); await p2.evaluate(FAULT, fault or {}); ok = await p2.evaluate("() => new Promise(r => { const q = indexedDB.deleteDatabase('sfc-tracks'); q.onsuccess = () => r(1); q.onerror = q.onblocked = () => r(0); })"); await p2.close(); return ok
+            async def wipe(ctx, pg, fault=None, small=None):
+                await pg.goto("about:blank"); p2 = await ctx.new_page(); await p2.route('**/*', lambda r: r.fulfill(status=200, content_type='text/html', body='x')); await p2.goto(BASE); await p2.evaluate(FAULT, fault or {})
+                for k, v in (small or {}).items(): await p2.evaluate("([k, v]) => localStorage.setItem(k, v)", [k, v]) if k != "FILL" else await p2.evaluate(FILL.replace("size > 50", "size >= 1"))
+                ok = await p2.evaluate("() => new Promise(r => { const q = indexedDB.deleteDatabase('sfc-tracks'); q.onsuccess = () => r(1); q.onerror = q.onblocked = () => r(0); })"); await p2.close(); return ok
             async def tick(pg, s=9): await pg.clock.run_for(s * 1000); await pg.wait_for_timeout(700)
             MANY = json.dumps({"app": "socal-fish-charts", "v": 1, "tracks": [track(i, day=i) for i in (1, 2, 3)], "marks": [{"name": f"m{i}", "lat": 33.3 + i * .01, "lon": -117.7, "type": "pin"} for i in range(10)]})
             # the loss is noticed late (the first open failed), or the copy can't be read at first: nothing is written over the copy before its tracks are back
@@ -197,6 +199,20 @@ async def main():
                 elif "backup" in name: await pg.evaluate("window.__share = 0; navigator.canShare = () => false"); await js(pg, "#setBackup", 900)
                 elif name.endswith("at_first"): await tick(pg, 31)
                 n = await pg.evaluate("sfcT.tracksNow.length"); await reopen(pg); await tick(pg); s = await st(pg); c = await pg.evaluate(COPY); check(f"lost_database_{name}: the tracks come back", ok and s["n"] == 3 and len(c["tracks"]) == 3 and (n == 3 or "whole" in name), [ok, n, s["n"], c]); await close(ctx, pg, f"iphone_{name}")
+            async def lost(fault, small=None):
+                ctx, pg = await page(init=CTL + CAP); await pg.evaluate(BACK, MANY); await tick(pg); await wipe(ctx, pg, fault, small); await pg.goto(BASE); await ready(pg); await tick(pg, 4); return ctx, pg
+            async def after(ctx, pg, name, want, said, starts=1):
+                for _ in range(starts): await reopen(pg); await tick(pg)
+                s = await st(pg); c = await pg.evaluate(COPY); check(said, s["n"] == want and len(c["tracks"]) == want, [s["n"], s["pts"], c]); await close(ctx, pg, name)
+            ctx, pg = await lost({"failOpen": 2}); await pg.evaluate("void delete navigator.geolocation"); await record(pg, 40, lat=33.5); await js(pg, "#btnTrack", 500); await tick(pg); await after(ctx, pg, "iphone_new_one", 4, "lost_database_then_a_new_track_then_killed: all four are there")
+            ctx, pg = await lost({"readFail": 9})
+            for i in range(6): await pg.evaluate(GPX, WPT % (50 + i)); await tick(pg, 3)
+            await after(ctx, pg, "iphone_spots", 3, "saving_spots_while_the_copy_cant_be_read_doesnt_give_it_up")
+            ctx, pg = await lost({"readFail": 1000}); await pg.evaluate(GPX, WPT % 50)
+            for _ in range(3): await tick(pg, 240)
+            c = await pg.evaluate("(() => { __f.readFail = 0; const x = " + COPY + "; __f.readFail = 1000; return x; })()"); check("after_ten_minutes_new_spots_are_copied_again", c and c["marks"] == 11, c); await after(ctx, pg, "iphone_aside", 3, "and_the_copy_put_aside_still_brings_the_tracks_back_later")
+            ctx, pg = await lost({"readFail": 9}, {"sfc.tracks": json.dumps([track(1), track(2, day=2)])}); await rowbtn(pg, "Delete"); await tick(pg); await after(ctx, pg, "iphone_deleted", 2, "a_track_deleted_before_the_copy_is_read_stays_deleted", 2)
+            ctx, pg = await lost({}, {"FILL": "1"}); await after(ctx, pg, "iphone_full", 3, "lost_database_on_a_full_phone: the tracks come back")
             # only the tracks database is lost (iOS can clear one and leave the rest): the tracks come back from the copy; a deleted one doesn't
             ctx, pg = await page(init=CTL + CAP); await pg.evaluate(BACK, bak([track(1), track(2, day=3, off=True), track(3, day=5)])); await pg.clock.run_for(9000); await pg.wait_for_timeout(900); await rowbtn(pg, "Delete"); await pg.clock.run_for(9000); await pg.wait_for_timeout(900)
             ok = await wipe(ctx, pg)

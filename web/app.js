@@ -2524,10 +2524,11 @@ $('#rbSave').onclick = () => {
 // A day's running is half a megabyte, and the small store (5 MB, less on an iPhone) held only a few such days. If the database can't be used, the
 // small store is the fallback. Its own database, so the catch log's never changes. `tracks` is what's saved, `live` is the pieces of a recording under way.
 // The rule everywhere: nothing is cleared from one place before the same points are known to be in another, and a longer copy is never replaced by a shorter one
+let dbLost = store.get('tracksDb', 0) === 2;   // iPhone app: iOS cleared this database and left the rest, and the tracks aren't back from the app's own copy yet (mirrorFill). tracksDb: 1 it's been here, 2 lost (one digit each, so it fits on a full phone too)
 const TDB = (() => {
-  let dbp = null, line = Promise.resolve(), made = false;
+  let dbp = null, line = Promise.resolve();
   const open = () => { if (dbp) return dbp; const mine = dbp = new Promise((res, rej) => { const r = indexedDB.open('sfc-tracks', 1);
-    r.onupgradeneeded = () => { made = true; r.result.createObjectStore('tracks', { keyPath: 'id' }); r.result.createObjectStore('live', { keyPath: ['start', 'from'] }); };
+    r.onupgradeneeded = () => { if (NATIVE && store.get('tracksDb', 0)) { dbLost = true; store.set('tracksDb', 2); } r.result.createObjectStore('tracks', { keyPath: 'id' }); r.result.createObjectStore('live', { keyPath: ['start', 'from'] }); };
     r.onsuccess = () => { const db = r.result; if (dbp !== mine) { db.close(); rej(new Error('too late')); return; } db.onversionchange = () => { db.close(); dbp = null; }; res(db); }; r.onerror = r.onblocked = () => rej(r.error || new Error('blocked')); });
     return mine; };
   const once = (mode, fn, ms) => new Promise((res, rej) => { let tx = null, over = false;   // over: given up on, so it must not write later on
@@ -2541,7 +2542,6 @@ const TDB = (() => {
     put: list => run('readwrite', (t, l) => { for (const x of list) { const q = t.get(x.id); q.onsuccess = () => { const n = Math.max(x.pts.length, q.result ? q.result.pts.length : 0); if (x.pts.length === n) t.put(x);
       if (Number.isFinite(x.start)) l.openCursor(pieces(x.start)).onsuccess = e => { const c = e.target.result; if (!c) return; if (c.value.from + c.value.pts.length <= n) c.delete(); c.continue(); }; }; } }, 8000 + list.reduce((n, x) => n + x.pts.length, 0) / 50),   // the whole track goes in and the pieces it was recorded in go out, in one step
     del: x => run('readwrite', (t, l) => { t.delete(x.id); if (Number.isFinite(x.start)) l.delete(pieces(x.start)); }), piece: x => run('readwrite', (t, l) => { l.put(x); }), clearLive: start => run('readwrite', (t, l) => { l.delete(pieces(start)); }),
-    made: () => made,   // the database wasn't there before this start
     cut: () => dbp ? dbp.then(db => db.close()) : null };   // (cut: tests only, a connection that dropped)
 })();
 const listOf = v => Array.isArray(v) ? v : v ? [v] : [], goodTrack = t => !!t && typeof t.id === 'string' && Array.isArray(t.pts) && t.pts.length > 1;
@@ -2570,20 +2570,20 @@ async function tracksPut(list) {
   const all = [...unsaved]; await lot(all); if (all.length > 1) for (const t of all) if (unsaved.has(t)) await lot([t]);   // together, then each alone: a big one that won't fit mustn't hold back the rest
   const ok = !(list.length ? list : all).some(t => unsaved.has(t)); if (!ok) keepSay(); if (tracksFail) renderMine(); return ok;   // (its note depends on what's still unsaved)
 }
+const goneEnd = id => { if (!dbLost) idsSet('tracksGone', l => l.delete(id)); };   // (kept while tracks are still to come back from the iPhone app's copy: this one mustn't)
 async function trackDrop(t) {   // it's gone from here at once; an id the database couldn't let go yet waits in tracksGone, and is never shown again
   forget(t.id); gone.add(t.id); hidden.delete(t.id); idsSet('tracksOff', l => l.delete(t.id)); if (Number.isFinite(t.start)) tailDrop(t.start);
   const old = listOf(store.get('tracks', [])); if (old.some(x => x && x.id === t.id)) store.set('tracks', old.filter(x => x && x.id !== t.id)); if (NATIVE) mirrorSoon();
   idsSet('tracksGone', l => l.add(t.id)); const noted = listOf(store.get('tracksGone', [])).includes(t.id);
-  try { await TDB.del(t); idsSet('tracksGone', l => l.delete(t.id)); } catch (e) { if (!noted) throw e; }
+  try { await TDB.del(t); goneEnd(t.id); } catch (e) { if (!noted) throw e; }
 }
 // What the phone holds: the database's tracks, any still only in the small store (copied over; that copy stays for one release, so the version before this one still finds them),
 // and a recording the app was closed on, put together from its pieces and saved as a finished track
 async function tracksLoad() {
   let got = null; try { got = await TDB.all(); tracksFail = false;
-    if (store.get('tracksDb', 0) !== 'lost') store.set('tracksDb', NATIVE && TDB.made() && store.get('tracksDb', 0) ? 'lost' : 1); }   // iPhone app: the database was here before and came up new, so iOS cleared it (mirrorFill gets the tracks back from the copy)
-  catch (e) { console.warn('tracks', e); tracksFail = true; }
+    if (!dbLost) store.set('tracksDb', 1); } catch (e) { console.warn('tracks', e); tracksFail = true; }
   if (got) { const had = new Map(got.tracks.map(t => [t.id, t]));
-    for (const t of got.tracks) { if (gone.has(t.id)) { TDB.del(t).then(() => { idsSet('tracksGone', l => l.delete(t.id)); }, () => {}); continue; }
+    for (const t of got.tracks) { if (gone.has(t.id)) { TDB.del(t).then(() => goneEnd(t.id), () => {}); continue; }
       const mine = tracks.find(x => x.id === t.id); if (goodTrack(t) && (!mine || mine.pts.length <= t.pts.length)) trackIn(t); }
     const lone = tracks.filter(t => !isUnsaved(t.id) && !(had.has(t.id) && had.get(t.id).pts.length >= t.pts.length)); if (lone.length) TDB.put(lone).catch(e => console.warn('tracks', e)); }
   const now = rec && rec.start, parts = [...(got ? got.live : []), ...tails()].filter(x => x.start !== now && Number.isFinite(x.start)), back = [];
@@ -2591,11 +2591,12 @@ async function tracksLoad() {
     const id = start.toString(36), old = tracks.find(t => t.id === id), its = parts.filter(y => y.start === start).sort((a, b) => (a.from || 0) - (b.from || 0)); let pts = old ? old.pts : [], dist = old ? old.dist : 0, grew = false, gap = false;
     if (gone.has(id)) { tailDrop(start); if (got) TDB.clearLive(start).catch(() => {}); continue; }
     if (old && isUnsaved(id)) continue;   // no store has the whole of it yet: its pieces are all there is
-    const same = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
-    for (const x of its) { const from = x.from || 0, n = pts.length, p0 = x.pts[0]; if (!p0) continue;
-      if (from > n || (from + x.pts.length > n && (from < n ? !same(pts[from], p0) : pts.some(q => same(q, p0))))) gap = true;   // some are missing (deleted in another tab): places in the list no longer say which point is which, so only points that aren't there yet are added
-      if (gap) { const key = p => p[2] + ',' + p[0] + ',' + p[1], here = new Set(pts.map(key)), more = x.pts.filter(p => !here.has(key(p))); if (more.length) { pts = pts.concat(more); dist = Math.max(dist, x.dist || 0); grew = true; } }
-      else if (from + x.pts.length > n) { pts = pts.slice(0, from).concat(x.pts); dist = x.dist || 0; grew = true; } }
+    const key = p => p[2] + ',' + p[0] + ',' + p[1], here = new Set(pts.map(key));
+    for (const x of its) { const from = x.from || 0, n = pts.length; if (!x.pts[0]) continue;
+      if (from > n || (from + x.pts.length > n && (from < n ? key(pts[from]) !== key(x.pts[0]) : here.has(key(x.pts[0]))))) gap = true;   // some are missing (deleted in another tab): places in the list no longer say which point is which, so only points that aren't there yet are added
+      if (gap) { const more = x.pts.filter(p => !here.has(key(p))); if (!more.length) continue; pts = pts.concat(more); dist = Math.max(dist, x.dist || 0); }
+      else if (from + x.pts.length > n) { pts = pts.slice(0, from).concat(x.pts); dist = x.dist || 0; } else continue;
+      grew = true; for (const p of x.pts) here.add(key(p)); }
     if (gap && !got) continue;   // the rest is in the database, which didn't open: left as it is for the next time
     if (grew && pts.length > 1) { const t = trackOf({ start, pts, dist }); trackIn(t); if (await tracksPut([t])) back.push(t); } else { tailDrop(start); if (got) TDB.clearLive(start).catch(() => {}); }
   }
@@ -6778,16 +6779,21 @@ const DB = (() => {
 const MIRROR = 'mine/backup.json', MIRROR_PH = 'mine/photos';
 let mirrorReady = false, mirrorT = null, mirrorBusy = false, mirrorLast = 0, mirrorPhotos = false;
 function mirrorSoon(ms = 2500) { if (!NATIVE) return; clearTimeout(mirrorT); mirrorT = setTimeout(mirrorNow, ms); }
-// iOS cleared only the tracks' own database (tracksDb is 'lost'): the tracks come back from the copy, and nothing is written over the copy until they have.
-// True once that's done. A copy that can't be read is tried again; after five times the app goes on without it, and it's kept as .prev
-let fillDone = false, fillTries = 0, fillGave = false;
-async function mirrorFill() {
-  if (fillDone || store.get('tracksDb', 0) !== 'lost') return true;
-  let d = null; try { d = JSON.parse(await SFCN.read(MIRROR)); } catch (e) { console.warn('saved copy', e); if (++fillTries < 5) return false; }
-  if (fillDone) return true;
-  const back = listOf(d && d.tracks).filter(t => goodTrack(t) && !gone.has(t.id) && !tracks.some(x => x.id === t.id)); fillDone = true;   // once in a run: a track deleted after this stays deleted
-  if (back.length) { await restoreFile(new File([JSON.stringify({ app: 'socal-fish-charts', tracks: back })], 'saved-copy.json', { type: 'application/json' })); if (!unsaved.size) toast('Your tracks came back from the copy saved inside the app.', 6000); }
-  if (!d) { fillGave = true; mirrorLast = Infinity; } if (!unsaved.size) store.set('tracksDb', 1); return true;
+// iOS cleared only the tracks' own database (dbLost): the tracks come back from the copy, and nothing is written over the copy until they have. True once that's done.
+// A copy that can't be read is tried again for ten minutes; then it's put aside, new copies go on without it, and it's tried once at each start
+let fillDone = false, fillGave = false, fillP = null, fillT = 0;
+const mirrorFill = () => fillDone || !dbLost ? Promise.resolve(true) : fillP || (fillP = fillNow().finally(() => { fillP = null; }));
+async function fillNow() {
+  const aside = store.get('tracksFill', 0) === 'aside'; let d;
+  try { d = JSON.parse(await SFCN.read(aside ? MIRROR + '.lost' : MIRROR)); } catch (e) { console.warn('saved copy', e);
+    if (!aside) { fillT = fillT || store.get('tracksFill', 0) || Date.now(); store.set('tracksFill', fillT); if (Date.now() - fillT < 6e5) return false;
+      await SFCN.rename(MIRROR, MIRROR + '.lost').catch(() => {}); store.set('tracksFill', 'aside'); }
+    fillGave = fillDone = true; return true; }
+  const back = listOf(d && d.tracks).filter(t => goodTrack(t) && !gone.has(t.id) && !tracks.some(x => x.id === t.id));
+  if (back.length) await restoreFile(new File([JSON.stringify({ app: 'socal-fish-charts', tracks: back })], 'saved-copy.json', { type: 'application/json' }));
+  fillDone = true; if (unsaved.size) return true;   // they're here but not saved: the copy is read again at the next start
+  dbLost = false; store.set('tracksDb', 1); store.set('tracksFill', null); if (aside) SFCN.remove(MIRROR + '.lost').catch(() => {});
+  if (back.length) toast('Your tracks came back from the copy saved inside the app.', 6000); return true;
 }
 async function mirrorNow() {
   clearTimeout(mirrorT); mirrorT = null;
