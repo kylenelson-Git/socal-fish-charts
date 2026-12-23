@@ -1112,6 +1112,13 @@ button.beta::after { inset: -13px -8px; }
 #planOut .warning-group { margin:12px 0 4px; font-size:16px; }
 #planOut .planverdict { overflow-wrap:anywhere; }
 
+/* Editing a saved catch: which one, the way to a new one, and the question before a different fish replaces it */
+#lfTitle:focus { outline: none; }
+.lfold { display: flex; align-items: center; gap: 12px; margin-top: 12px; } .lfold[hidden], .lfask[hidden] { display: none; }
+.lfold p { flex: 1; min-width: 0; margin: 0; line-height: 1.4; overflow-wrap: anywhere; } .lfold .btn { flex: none; min-height: 44px; padding: 0 16px; }
+.lfask { display: grid; gap: 8px; padding: 12px 14px calc(12px + var(--safe-b)); border-top: 1px solid var(--line); } .lfask p { margin: 0 0 2px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; } .lfask .btn { width: 100%; min-height: 48px; font-size: 16px; }
+#logForm:has(> .lfask:not([hidden])) .lf-foot { display: none; }
+
 /* Where a catch was: the card at the top of Log a catch, and the pin on the map */
 .lfwhere { margin-top: 12px; padding: 4px 12px 12px; border: 1px solid var(--line); border-radius: 12px; }
 .lfwtop { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
@@ -1135,7 +1142,7 @@ button.beta::after { inset: -13px -8px; }
 #placeBar { display: none; }
 body.placing #placeBar { display: flex; align-items: center; justify-content: center; position: fixed; z-index: 1160; top: 0; left: 0; right: 0; height: calc(52px + var(--safe-t)); padding-top: var(--safe-t); box-sizing: border-box; background: var(--sd-top, var(--navy)); color: var(--sd-top-ink, #fff); font-size: 17px; font-weight: 700; }
 body.placing #toast { top: calc(60px + var(--safe-t)) !important; bottom: auto !important; }
-html body :is(#logForm #lfMove, #placeCard #plCancel).btn.ghost { background: var(--sd-chip, var(--chip)); color: var(--sd-ink, var(--ink)); border: 1px solid var(--sd-rule, var(--line)); }
+html body :is(#logForm #lfMove, #logForm #lfNew, #logForm #lfAskOld, #placeCard #plCancel).btn.ghost { background: var(--sd-chip, var(--chip)); color: var(--sd-ink, var(--ink)); border: 1px solid var(--sd-rule, var(--line)); }
 body.placing > :not(#map, #placeBar, #placeCard, #toast, script, style) { visibility: hidden !important; }
 body.placing #map .leaflet-control-container { visibility: hidden; }
 body.placing #map .leaflet-pane :is(.leaflet-interactive:not(.placepin), canvas) { pointer-events: none !important; }
