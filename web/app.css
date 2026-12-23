@@ -171,6 +171,21 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
   #readout { right: auto; width: calc(330px + var(--safe-l)); padding-right: 14px; border-radius: 0 14px 0 0; max-height: calc(100vh - max(68px + var(--safe-t), var(--tb, 0px) + 2px) - var(--low)); max-height: calc(100dvh - max(68px + var(--safe-t), var(--tb, 0px) + 2px) - var(--low)); }
 }
 @media (max-height: 600px) and (min-width: 900px) { #readout { max-height: calc(100vh - 96px - var(--safe-t)); max-height: calc(100dvh - 96px - var(--safe-t)); } }   /* a large phone on its side */
+/* the boat's own position, copied by a tap on the boat (Dec 23): big enough to read out over the radio */
+#readout.me .pos { min-height: 44px; font-size: 18px; } #readout.me .mest { display: flex; align-items: center; gap: 6px; } #readout.me .mest.ok { color: var(--ok); } #readout.me .mest.bad { color: var(--sd-danger-text, #a8101c); }
+#readout.me .mewhy { font-size: 14px; line-height: 1.3; margin: 0 0 6px; }
+#readout.me .mepos { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: clamp(20px, 6.2vw, 26px); font-weight: 750; line-height: 1.25; font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text; } #readout.me .mepos span { white-space: nowrap; }
+#readout.me .mesub { font-size: 13px; color: var(--sub); margin: 1px 0 9px; font-variant-numeric: tabular-nums; }
+#readout.me .row { display: flex; gap: 8px; } #readout.me .row .btn { flex: 1 1 0; width: auto; min-height: 50px; padding: 0 6px; font-size: 16px; } #readout.me #meHere { background: var(--chip); color: var(--ink); }
+html[data-sd="nv"] #readout.me :is(.mest, .mewhy) { color: var(--ink); } html[data-sd="nv"] #readout.me .mewhy.mxrow { background: none; } html[data-sd="nv"] #readout.me #meGo { background: #000; border: 1px solid var(--ink); color: var(--ink); }   /* the red filter leaves too little of a green, a yellow or a blue */
+@media (max-height: 480px) and (max-width: 899px) { #readout.me .mepos { font-size: 19px; gap: 0 10px; } #readout.me:has(.mewhy) .mesub { display: none; } #readout.me .mewhy { margin-bottom: 4px; } #readout.me .mepos:has(+ .mesub) { margin-bottom: 3px; } }   /* on its side: one line, and the warning says what matters */
+@media (max-height: 480px) and (max-width: 899px) {   /* on its side under the Go To panel there's only a strip of map: the card lies flat along the bottom, two rows */
+  body.navigating #readout.me:not([hidden]) { display: grid; grid-template: "head pos x" auto "sub row row" auto / minmax(150px, auto) 1fr 44px; gap: 2px 12px; align-items: center; width: auto; right: 0; border-radius: 14px 14px 0 0; padding-top: 4px; padding-bottom: 6px; }
+  body.navigating #readout.me .pos { display: contents; } body.navigating #readout.me .mest { grid-area: head; } body.navigating #readout.me .pos .x { position: static; grid-area: x; }
+  body.navigating #readout.me .mepos { grid-area: pos; justify-content: flex-end; margin: 0; } body.navigating #readout.me :is(.mesub, .mewhy) { grid-area: sub; margin: 0; font-size: 13px; line-height: 1.2; max-width: 250px; padding-block: 3px; }
+  body.navigating #readout.me .row { grid-area: row; margin: 0; } body.navigating #readout.me .row .btn { min-height: 48px; }
+  body.navigating.spot-open:not(.routing):has(#readout.me) #anchorBar { left: calc(8px + var(--safe-l)); right: calc(66px + var(--safe-r)); bottom: var(--ab, calc(var(--low) + 120px)); }
+}
 #readout .snote { display: block; color: var(--sub); font-size: 13px; }
 #readout .mxrow .snote { display: inline; color: inherit; font-size: inherit; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -225,7 +240,8 @@ table.buoys .n { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .lbl::before { display: none; }
 .buoytag { background: #0b2239; color: #fff; border-radius: 6px; font: 600 12px/1 system-ui, sans-serif; padding: 4px 5px; white-space: nowrap; border: 1px solid #fff; }
 /* your boat: a red arrow with a white rim (a dot when stopped), and a slow pulse */
-.boat { pointer-events: none; }
+.boat { pointer-events: none; border-radius: 50%; } .boat > * { pointer-events: none; }
+.boat.leaflet-interactive::before { content: ""; position: absolute; inset: -6px; border-radius: 50%; }   /* 56 px to tap, for wet hands */
 .boat svg { position: absolute; left: 0; top: 0; width: 44px; height: 44px; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); }
 .boat .arrow { fill: #e8112d; stroke: #fff; stroke-width: 3.2; stroke-linejoin: round; paint-order: stroke; display: none; }
 .boat .dot { fill: #e8112d; stroke: #fff; stroke-width: 4; }
