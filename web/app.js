@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.53';
+const VERSION = '0.36.57';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -3030,7 +3030,9 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.53', ['Every screen gives the water temperatures the same day and age. Water color starts with its own dates, and a tapped spot says its wind and seas are a forecast.', 'Home shows one warning banner per area, offshore and inshore, with what follows and when it ends.', 'The map opens on your home port. Buttons in Settings bring you back to Settings. Messages keep clear of titles and buttons.', 'Opened from an iPhone Home Screen icon, the area behind the clock should now be dark, and the app should reach the bottom of the screen.']],
+  const NEWS = [['0.36.57', ['Less covering the map. Two big buttons at the lower left turn Temps and Currents on or off over any view. Tap the day on a button to go back two days, and for currents up to three days ahead, hour by hour. Days ahead are a forecast and say so.', 'Layers holds the switches and tools that used to sit on the map: breaks, degrees, fish counts, spots, crosshair, route, track, night and Settings. Tap the view that’s on to open the same panel.', 'Map credits are one line at the bottom. Tap it to read them all.']],
+    ['0.36.56', ['Tap the map for a short panel with the depth, distance, water, wind and seas. More, or a swipe up, shows the rest. Notes about protected areas, Mexican waters and hazards always show.']],
+    ['0.36.53', ['Every screen gives the water temperatures the same day and age. Water color starts with its own dates, and a tapped spot says its wind and seas are a forecast.', 'Home shows one warning banner per area, offshore and inshore, with what follows and when it ends.', 'The map opens on your home port. Buttons in Settings bring you back to Settings. Messages keep clear of titles and buttons.', 'Opened from an iPhone Home Screen icon, the area behind the clock should now be dark, and the app should reach the bottom of the screen.']],
     ['0.36.52', ['Add spots reads chartplotter photos better, and checks every digit. If any digit isn’t clear, it places no pin and shows the numbers enlarged so you can type them. Always check the numbers before you tap Add.']],
     ['0.36.51', ['📍 Log a catch and Edit: set or change where you caught it with your location, one of your spots, typed coordinates or a pin on the map. The water, wind and tide follow the place and time.', 'No GPS? The catch saves with no position and you add the place later. Save this spot asks you to put the pin first.', 'Going back while you edit a catch keeps the form on screen.']],
     ['0.36.50', ['Canyons are named on the map: Box Canyon and 13 more, from Hueneme to the Coronados. Zoom in a little to see them. Turn the names off in Layers, with the town and pier names.']],
