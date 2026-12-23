@@ -280,6 +280,14 @@ async def main():
             check(f"map_{vp[0]}x{vp[1]}: nor_in_a_wide_system_font", not o["cut"], o)
             await pg.screenshot(path=f"{OUT}/map-{vp[0]}x{vp[1]}.png"); await ctx.close()
 
+        # a fresh look's words fit too: the smallest phones leave out the buoys' time (each buoy's own card has it)
+        for vp, faces in (((320, 640), ("", "DejaVu Sans")), ((360, 740), ("DejaVu Sans",))):
+            for face in faces:
+                ctx, pg, errs, _ = await page(chart("2026-12-10"), vp=vp, path="index.html#map", state={"mode": "temps", "ov": "temp"})
+                if face: await pg.add_style_tag(content=f"body, button {{ font-family: '{face}' !important }}"); await pg.wait_for_timeout(300)
+                o = await pg.evaluate("(() => { const t = document.querySelector('#stamp'); return { says: t.innerText.replace(/\\s+/g, ' ').trim(), cut: t.scrollHeight > t.clientHeight + 1 }; })()")
+                check(f"map_{vp[0]}{'_wide_font' if face else ''}: a_fresh_looks_words_arent_cut", not o["cut"] and o["says"].startswith("Temps Dec 10") and ("buoys" in o["says"]) == (vp[0] >= 360) and not o["says"].endswith("·"), o); await ctx.close()
+
         # ---- Settings and the map key
         ctx, pg, errs, _ = await page(chart("2026-12-10"), path="index.html#map")
         html = await pg.evaluate("document.body.textContent")
