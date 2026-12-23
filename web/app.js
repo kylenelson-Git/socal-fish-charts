@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.57';
+const VERSION = '0.36.58';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -3030,7 +3030,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.57', ['Less covering the map. Temps and Currents buttons at the lower left turn on over any view. Tap a button’s day to go back two days, or up to three ahead for currents (a forecast).', 'Layers now holds the map’s switches and tools. Map credits are one line: tap to read them all.']],
+  const NEWS = [['0.36.58', ['Trip Plan is shorter: conditions, times and places first. Backups, tides and sources open on a tap.', 'After you make a plan, the setup folds away. Tap Change to open it.']],
+    ['0.36.57', ['Less covering the map. Temps and Currents buttons at the lower left turn on over any view. Tap a button’s day to go back two days, or up to three ahead for currents (a forecast).', 'Layers now holds the map’s switches and tools. Map credits are one line: tap to read them all.']],
     ['0.36.56', ['Tap the map for a short panel. More, or a swipe up, shows the rest. Notes about protected areas, Mexican waters and hazards always show.']],
     ['0.36.53', ['Water temperatures show the same day and age on every screen.', 'Home shows one warning banner per area, with what follows and when it ends.', 'When a storm warning and a gale warning cover the same waters, the storm now comes first everywhere warnings are shown.', 'The map opens on your home port. Settings buttons bring you back to Settings. Messages keep clear of titles and buttons.', 'iPhone Home Screen icon: the area behind the clock should now be dark.']],
     ['0.36.52', ['Add spots reads chartplotter photos better, and checks every digit. If any digit isn’t clear, it places no pin and shows the numbers enlarged so you can type them. Always check the numbers before you tap Add.']],
