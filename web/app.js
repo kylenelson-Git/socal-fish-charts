@@ -2497,7 +2497,7 @@ function boatFix(who, ll, acc, sog = null, cog = null, follow = false) {   // so
   }
   boatM.setLatLng(ll); boatAcc.setLatLng(ll).setRadius(Math.max(1, Math.min(acc || 1, 2000)));
   const el = boatM.getElement(); if (el) { el.classList.toggle('moving', moving); if (moving) el.querySelector('svg').style.transform = `rotate(${Math.round(cog)}deg)`; el.dataset.cog = moving ? Math.round(cog) : ''; }
-  if (follow && Date.now() - userMoved > 20000 && !map.getBounds().pad(-.18).contains(ll)) map.panTo(ll, { animate: true });
+  if (follow && !placing && Date.now() - userMoved > 20000 && !map.getBounds().pad(-.18).contains(ll)) map.panTo(ll, { animate: true });
 }
 function boatDone(who) {
   boatUsers.delete(who); if (boatUsers.size) return;
@@ -2569,7 +2569,7 @@ $('#btnLocate').onclick = () => {
     const ll = L.latLng(p.coords.latitude, p.coords.longitude), c = p.coords;
     boatFix('locate', ll, c.accuracy, c.speed != null && c.speed >= 0 ? c.speed * 1.94384 : null, c.heading != null && !Number.isNaN(c.heading) && c.speed > .4 ? c.heading : null, !firstFix);
     if (p.coords.accuracy < 100) lastFix = { ll, t: Date.now() };
-    if (firstFix) { map.setView(ll, Math.max(map.getZoom(), 12)); firstFix = false; const kn = p.coords.speed != null ? ` · ${(p.coords.speed * 1.94384).toFixed(1)} kn` : ''; toast(`You’re here (±${Math.round(p.coords.accuracy)} m)${kn}`); }
+    if (firstFix) { if (!placing) map.setView(ll, Math.max(map.getZoom(), 12)); firstFix = false; const kn = p.coords.speed != null ? ` · ${(p.coords.speed * 1.94384).toFixed(1)} kn` : ''; toast(`You’re here (±${Math.round(p.coords.accuracy)} m)${kn}`); }
   }, err => { if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; btn.classList.remove('on'); boatDone('locate');
     if (err.code === 1) { $('#toast').hidden = true; locHelp('locate'); } else toast('Couldn’t get a GPS fix. Try again in the open.'); },
   { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
@@ -2839,7 +2839,7 @@ let swCheck = async () => false;   // ↻ Refresh asks whether a newer version o
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hadController = !!navigator.serviceWorker.controller; let reloaded = false, swReg = null;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; r.update().catch(() => {}); }).catch(() => {});
-  const busy = () => rec || measuring || !$('#logForm').hidden || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden;
+  const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden;
   navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over: load it now unless you're in the middle of something
     if (!hadController || reloaded) return;
     if (!busy()) { reloaded = true; location.reload(); } else toast('App updated. The new version loads next time you open it.', 6000);
@@ -5711,6 +5711,7 @@ const DB = (() => {
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
   const run = async (name, mode, fn) => { const db = await open(); return new Promise((res, rej) => { const tx = db.transaction(name, mode), rq = fn(tx.objectStore(name)); tx.oncomplete = () => res(rq ? rq.result : undefined); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); }); };
   return { all: () => run('log', 'readonly', s => s.getAll()), put: e => run('log', 'readwrite', s => s.put(e)), del: id => run('log', 'readwrite', s => s.delete(id)),
+    mend: (id, fn) => run('log', 'readwrite', s => { const q = s.get(id); q.onsuccess = () => { const e = q.result && fn(q.result); if (e) s.put(e); }; }),   // read and written in one step, so an edit made meanwhile is never undone; fn returns the changed entry, or nothing
     photo: id => run('photos', 'readonly', s => s.get(id)), putPhoto: (id, b) => run('photos', 'readwrite', s => s.put(b, id)), delPhoto: id => run('photos', 'readwrite', s => s.delete(id)) };
 })();
 // ---------- iPhone app: a saved copy of everything personal, in the app's own files ----------
@@ -5850,16 +5851,22 @@ let fillBusy = false;
 async function logFill() {
   if (fillBusy || logFailed) return 0; fillBusy = true; let n = 0;
   try {
-    for (const e of await DB.all()) {
-      const when = Date.parse(e.t); if (!okNum(e.lat, -90, 90) || !okNum(e.lon, -180, 180) || !Number.isFinite(when)) continue;
+    const missing = e => {   // what can be worked out for this catch; null = nothing
+      const when = Date.parse(e.t); if (!okNum(e.lat, -90, 90) || !okNum(e.lon, -180, 180) || !Number.isFinite(when)) return null;
       const c = e.cond && typeof e.cond === 'object' ? e.cond : {}, add = {};
       if (!c.moon) { const mo = moon(new Date(when)); add.moon = { name: mo.name, lit: Math.round(mo.lit * 100) }; }
       if (!c.sun) add.sun = sunPhase(e.lat, e.lon, when);
       if (!c.tide) { const td = tideSaved(e.lat, e.lon, when); if (td) add.tide = td; }
-      if (!Object.keys(add).length) continue;
-      const filled = Object.assign({}, c.filled); for (const k of Object.keys(add)) filled[k] = true;
-      e.cond = Object.assign(c, add, { filled });
-      try { await DB.put(e); n++; } catch (err) { console.warn('fill-in', err); }
+      return Object.keys(add).length ? add : null;
+    };
+    for (const { id } of (await DB.all()).filter(missing)) {
+      let did = false;
+      try {
+        await DB.mend(id, e => { const add = missing(e); if (!add) return null; did = true;
+          const c = e.cond && typeof e.cond === 'object' ? e.cond : {}, filled = Object.assign({}, c.filled); for (const k of Object.keys(add)) filled[k] = true;
+          e.cond = Object.assign(c, add, { filled }); return e; });
+        if (did) n++;
+      } catch (err) { console.warn('fill-in', err); }
     }
     n += await tideFillOld();
   } catch (err) { console.warn('fill-in', err); }
@@ -5894,10 +5901,13 @@ async function tideFillOld() {
     if (stop) break;
   }
   let n = 0;
-  if (got.size) for (const e of await DB.all()) {   // read again: an edit made meanwhile is kept, and only a tide still missing is filled
-    const g = got.get(e.id), td = g && g.td; if (!td || (e.cond && e.cond.tide) || g.at !== `${e.t}|${e.lat}|${e.lon}`) continue;   // (moved or re-timed meanwhile: that tide was for the old place)
-    const c = e.cond && typeof e.cond === 'object' ? e.cond : {}; e.cond = Object.assign(c, { tide: td, filled: Object.assign({}, c.filled, { tide: true }) });
-    try { await DB.put(e); n++; } catch (err) { console.warn('fill-in', err); }
+  for (const [id, g] of got) {   // read again: an edit made meanwhile is kept, and only a tide still missing is filled
+    let did = false;
+    try {
+      await DB.mend(id, e => { if ((e.cond && e.cond.tide) || g.at !== `${e.t}|${e.lat}|${e.lon}`) return null; did = true;   // (moved or re-timed meanwhile: that tide was for the old place)
+        const c = e.cond && typeof e.cond === 'object' ? e.cond : {}; e.cond = Object.assign(c, { tide: g.td, filled: Object.assign({}, c.filled, { tide: true }) }); return e; });
+      if (did) n++;
+    } catch (err) { console.warn('fill-in', err); }
   }
   return n;
 }
@@ -5968,9 +5978,9 @@ function placeDoubt(ll) {   // a place worth asking about before it's used; '' =
   const p = homePort(), nm = p ? nmBetween(L.latLng(p.lat, p.lon), ll) : 0;
   return nm > 150 ? `That’s ${Math.round(nm)} nm from ${p.n}.` : '';
 }
-// One typed position, read by the same reader as Add spots and the plotter photos. It assumes north and west, so a typed S or E is refused, never flipped.
+// One typed position, read by the same reader as Add spots and the plotter photos. It assumes north and west, so a typed S or E, or a minus sign on the latitude, is refused, never flipped.
 function typedPlace(text) {
-  const t = String(text || '').trim(); if (!t || /\d[\s°º˚'’′"”″]*[SE](?![a-z])/i.test(t) || /(^|[^a-z])[SE]\s*\d/i.test(t)) return null;
+  const t = String(text || '').trim(); if (!t || /\b(south|east)\b/i.test(t) || /^\D*[-−]\s*\d/.test(t) || /\d[\s°º˚'’′"”″]*[SE](?![a-z])/i.test(t) || /(^|[^a-z])[SE]\s*\d/i.test(t)) return null;
   const hit = parseLine(t) || parseLine(ocrFix(t)); return hit ? L.latLng(hit.lat, hit.lon) : null;
 }
 function setPlace(ll, src, name = '', acc = null) {
@@ -5985,28 +5995,30 @@ function findMe() {   // GPS: a fix that comes after the place was chosen anothe
   job.then(p => {
     if (form !== f || f.finding !== job) return; f.finding = null;
     const ll = p && Number.isFinite(p.coords.latitude) && Number.isFinite(p.coords.longitude) ? L.latLng(p.coords.latitude, p.coords.longitude) : null;
-    if (ll) { lastFix = { ll, t: Date.now() }; setPlace(ll, 'gps', '', p.coords.accuracy); }
+    if (ll) { lastFix = { ll, t: Date.now() }; Object.assign(f, { ll, src: 'gps', place: '', acc: p.coords.accuracy, ways: f.ways && (!!f.way || !!placing) }); drawWhere(); refreshCond(); }   // (a list, the coordinates or the pin that's open stays open)
     else { f.gpsMiss = true; f.ways = true; drawWhere(); }
   });
 }
 function drawWhere() {
-  const f = form; if (!f) return; const ll = f.ll, mine = ll && !f.entry && f.src !== 'mark' ? myMarkNear(ll) : null, box = $('#lfPos');
+  const f = form; if (!f) return; const ll = f.ll, mine = ll && !f.entry && f.src !== 'mark' ? myMarkNear(ll) : null, box = $('#lfPos'), had = $('.lfwhere').contains(document.activeElement);
   const rough = f.src === 'gps' && f.acc > 100 ? `, within about ${f.acc < 900 ? `${Math.round(f.acc * 3.28084 / 50) * 50} ft` : `${(f.acc / 1852).toFixed(1)} nm`}` : '';
   const under = f.finding ? (ll ? 'Finding your position…' : 'You can fill in the rest while it looks.')
-    : f.gpsMiss ? (ll ? 'GPS isn’t available. The place hasn’t changed.' : 'GPS isn’t available. Save now and add the place later. Water and wind stay blank until it’s placed.')
+    : f.gpsMiss ? (ll ? 'GPS isn’t available. The place hasn’t changed.' : 'GPS isn’t available. Save now and add the place later. Water and wind are only saved if you add it within 6 hours.')
     : !ll ? (f.entry ? 'Set the place to add its water, wind and tide.' : 'Save now and add the place later, or set it here.')
     : f.src === 'gps' && placeOnLand(ll) ? `${PLACE_FROM.gps}${rough}. That’s on land: if you caught it somewhere else, change the place.` : (f.place ? `${f.place}, ` : '') + (PLACE_FROM[f.src] || 'saved position') + rough;
   box.innerHTML = `<strong>${ll ? esc(gps(ll)) : f.finding ? 'Finding your position…' : 'No position yet'}</strong> <span class="fine">${esc(under)}</span>${mine ? `<br><span class="lfat">At ${esc(mine.name)}</span>` : ''}`;
   $('#lfMove').hidden = !!f.ways; $('#lfMove').textContent = ll ? 'Change' : 'Set the place';
   $('#lfWays').hidden = !f.ways; $$('#lfWays button').forEach(b => { const on = b.dataset.way === f.way; b.classList.toggle('on', on); if (b.dataset.way === 'spots' || b.dataset.way === 'type') b.setAttribute('aria-expanded', String(on)); });
   $('#lfMine').hidden = f.way !== 'spots'; $('#lfType').hidden = f.way !== 'type';
+  if (had && !f.ways) $('#lfMove').focus({ preventScroll: true });   // the button they used is gone: the keyboard stays here
   if (f.quick) $('#lfQuick').textContent = `Log 1 ${spLow(f.species)}, ${f.kept === 'released' ? 'released' : 'kept'}, ${f.src === 'spot' ? 'at the spot' : f.src === 'tap' ? 'where you tapped' : ll || f.finding ? 'here' : 'no position yet'}`;
 }
-$('#lfMove').onclick = () => { if (!form) return; form.ways = true; drawWhere(); $('#lfWays button').focus({ preventScroll: true }); };
+const stopSave = () => { if (form && form.saving) { form.saving = null; $('#lfSave').disabled = false; formUI(); } };   // a Save still waiting for GPS or the readings
+$('#lfMove').onclick = () => { if (!form) return; stopSave(); form.ways = true; drawWhere(); $('#lfWays button').focus({ preventScroll: true }); };
 $('#lfWays').onclick = e => {
-  const b = e.target.closest('button[data-way]'), f = form; if (!b || !f) return; const w = b.dataset.way;
+  const b = e.target.closest('button[data-way]'), f = form; if (!b || !f) return; const w = b.dataset.way; stopSave();
   if (w === 'gps') { findMe(); return; }
-  f.finding = null; f.gpsMiss = false;   // another way was chosen: a late GPS answer no longer counts
+  f.gpsMiss = false;   // (only looking: GPS still counts until a place is chosen)
   if (w === 'map') { f.way = ''; drawWhere();
     placeOnMap({ from: f.ll || (lastFix && Date.now() - lastFix.t < 36e5 ? lastFix.ll : null), say: 'Drag the pin, or tap the map', snaps: true, done: (ll, n) => { if (form === f) setPlace(ll, n ? 'mark' : 'pin', n); },
       after: () => { if (form === f) $('#lfWays button[data-way="map"]').focus({ preventScroll: true }); } }); return; }
@@ -6032,13 +6044,15 @@ function readTyped() {   // what the app read, before it's used: a slip in one d
   use.disabled = !ll; use.textContent = doubt ? 'Use it anyway' : 'Use this place'; return ll;
 }
 $('#lfLL').addEventListener('input', readTyped);
-$('#lfLL').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (!$('#lfLLUse').disabled) $('#lfLL').blur(); } });
+$('#lfLL').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const u = $('#lfLLUse'); if (u.disabled) return; if (u.textContent === 'Use this place') u.click(); else u.focus(); } });   // a question is never answered by Enter
 $('#lfLLUse').onclick = () => { const ll = readTyped(); if (ll) setPlace(ll, 'typed'); };
 // The pin on the app's own map, with whatever map and saved tiles are showing. The form waits underneath, untouched.
 let placing = null;
 function placeOnMap({ from, say, snaps, done, after }) {   // done(place, the saved spot's name if it's exactly one of yours); after() runs however it ends
   if (placing) return;
-  const was = [map.getCenter(), map.getZoom()], card = $('#placeCard'); $('#placeBar').textContent = say;
+  const was = [map.getCenter(), map.getZoom()], card = $('#placeCard'); $('#placeBar').textContent = say; card.setAttribute('aria-label', say);
+  // a page over the map (the Log book, Home) puts the map out of reach: it's let go while the pin is placed, and put back after, unless Back changed the page
+  const sec = document.body.dataset.sec, held = [$('#map'), card].map(el => [el, el.inert, el.getAttribute('aria-hidden')]);
   let at = null, name = '', pin = null;
   const show = () => {
     const d = placeDoubt(at), ft = depthAt(at);
@@ -6054,33 +6068,47 @@ function placeOnMap({ from, say, snaps, done, after }) {   // done(place, the sa
   const end = () => {
     if (!placing) return; placing = null; depthL.off('load', show); pin.remove(); card.hidden = true; document.body.classList.remove('placing'); map.setView(was[0], was[1], { animate: false });
     removeEventListener('popstate', end); document.removeEventListener('keydown', esc1);
+    if (document.body.dataset.sec === sec) for (const [el, off, hid] of held) { el.inert = off; if (hid != null) el.setAttribute('aria-hidden', hid); }
     if (after) after();
   };
   const esc1 = e => { if (e.key === 'Escape') end(); };
   placing = { move, end };
+  for (const [el] of held) { el.inert = false; el.removeAttribute('aria-hidden'); }
   document.body.classList.add('placing'); card.hidden = false; map.invalidateSize({ animate: false });
   if (from) map.setView(from, Math.max(map.getZoom(), 12), { animate: false });
   const start = map.getCenter();
-  pin = L.marker(start, { pane: 'popupPane', draggable: true, autoPan: true, autoPanPadding: [40, 90], title: 'Drag to where you caught it', icon: L.divIcon({ className: 'placepin', html: '<i></i>', iconSize: [44, 56], iconAnchor: [22, 50] }) }).addTo(map);
-  pin.on('drag', () => move(pin.getLatLng(), false)); pin.on('dragend', () => move(pin.getLatLng()));
+  pin = L.marker(start, { pane: 'popupPane', draggable: true, autoPan: true, autoPanPadding: [40, 90], title: say, icon: L.divIcon({ className: 'placepin', html: '<i></i>', iconSize: [44, 56], iconAnchor: [22, 50] }) }).addTo(map);
+  pin.on('drag', () => move(pin.getLatLng(), false)); pin.on('dragend', () => move(pin.getLatLng())); pin.on('click', e => L.DomEvent.stop(e));   // touching the pin isn't a tap on the map under it
   move(from || start, false); map.panBy([0, Math.round(card.offsetHeight / 2)], { animate: false });   // the pin sits in the middle of the map that shows above the card
   $('#plCancel').onclick = end; $('#plUse').onclick = () => { const ll = at, n = name; end(); done(ll, n); };
-  depthL.on('load', show); addEventListener('popstate', end); document.addEventListener('keydown', esc1);
+  depthL.on('load', show); addEventListener('popstate', end); document.addEventListener('keydown', esc1); $('#plUse').focus({ preventScroll: true });
 }
 // The readings that belong to one place and moment. A saved catch moved more than a quarter mile, or by more than an hour, never keeps them as its own:
 // within 6 hours they're read again for the new place; after that they're set aside in cond.was with how far off they are.
 const READ_KEYS = ['sst', 'chl', 'cur', 'waves', 'wind', 'buoy'], NEAR_NM = .25, NEAR_MS = 36e5;
 const readsOf = c => Object.fromEntries(READ_KEYS.filter(k => c && c[k]).map(k => [k, c[k]]));
+const HERE_KEYS = ['depthFt', 'block', 'spot', 'port'];   // what belongs to the place alone, whatever the time
 async function condFor(e, ll, when) {
   if (!e) return captureConditions(ll, when);
-  const old = e.cond && typeof e.cond === 'object' ? e.cond : {}, t0 = Date.parse(e.t), p0 = posOf(e);
-  if (when === t0 && (p0 && ll ? nmBetween(p0, ll) < .001 : !p0 && !ll)) return e.cond;
-  const c = await captureConditions(ll, when), w = old.was, first = w ? { ll: L.latLng(w.lat, w.lon), t: w.t, r: readsOf(w) } : p0 ? { ll: p0, t: e.t, r: readsOf(old) } : null;
+  const old = e.cond && typeof e.cond === 'object' ? e.cond : {}, t0 = Date.parse(e.t), p0 = posOf(e), moved = p0 && ll ? nmBetween(p0, ll) : null;
+  if (e.cond && when === t0 && (moved != null ? moved < .001 : !p0 && !ll)) return e.cond;
+  const c = await captureConditions(ll, when), okAt = x => x && okNum(x.lat, -90, 90) && okNum(x.lon, -180, 180) && Number.isFinite(Date.parse(x.t)) ? x : null, w = okAt(old.was), o = w || okAt(old.from);   // o: where and when the readings were taken, if that's no longer this catch's own place and time
+  if (moved != null && moved < .001) for (const k of HERE_KEYS) if (old[k] != null) c[k] = old[k];
+  if (moved != null && moved <= NEAR_NM) {   // no signal: the same water's depth, and at the same moment its tide, still hold
+    if (c.depthFt == null && old.depthFt != null) c.depthFt = old.depthFt;
+    if (!c.tide && old.tide && when === t0) { c.tide = old.tide; if (old.filled && old.filled.tide) c.filled = { tide: true }; }
+  }
+  const first = o ? { ll: L.latLng(o.lat, o.lon), t: o.t, r: readsOf(w || old) } : p0 ? { ll: p0, t: e.t, r: readsOf(old) } : null;
   if (!first || !Object.keys(first.r).length || !ll) return c;
-  const nm = nmBetween(first.ll, ll), dt = Math.abs(when - Date.parse(first.t));
-  if (nm <= NEAR_NM && dt <= NEAR_MS) { const fl = Object.fromEntries(Object.entries((w || old).filled || {}).filter(([k]) => first.r[k])); for (const k of READ_KEYS) delete c[k]; return Object.assign(c, first.r, { live: true }, Object.keys(fl).length ? { filled: fl } : {}); }   // the same water: the readings taken then stand
-  if (c.live) { if (dt <= NEAR_MS) for (const k of ['waves', 'wind', 'buoy']) if (first.r[k] && c[k] && first.r[k].at === c[k].at) c[k] = { ...first.r[k], nm: c[k].nm }; return c; }   // the same buoy: its reading from then, not from now
-  c.was = { lat: +first.ll.lat.toFixed(6), lon: +first.ll.lng.toFixed(6), t: first.t, nm: +nm.toFixed(1), ...((w || old).filled ? { filled: (w || old).filled } : {}), ...first.r };
+  const nm = nmBetween(first.ll, ll), dt = Math.abs(when - Date.parse(first.t)), at = { lat: +first.ll.lat.toFixed(6), lon: +first.ll.lng.toFixed(6), t: first.t };
+  const marks0 = Object.fromEntries(Object.entries((w || old).filled || {}).filter(([k]) => first.r[k]));
+  if (nm <= NEAR_NM && dt <= NEAR_MS) {   // the same water: the readings taken then stand. from: always measured from where they were taken, so small steps never add up
+    for (const k of READ_KEYS) delete c[k];
+    const filled = { ...c.filled, ...marks0 };
+    return Object.assign(c, first.r, { live: true }, Object.keys(filled).length ? { filled } : {}, nm > .001 || dt ? { from: at } : {});
+  }
+  if (c.live && Object.keys(readsOf(c)).length) { if (dt <= NEAR_MS) for (const k of ['waves', 'wind', 'buoy']) if (first.r[k] && c[k] && first.r[k].at === c[k].at) c[k] = { ...first.r[k], nm: c[k].nm }; return c; }   // the same buoy: its reading from then, not from now
+  c.was = { ...at, nm: +nm.toFixed(1), ...(Object.keys(marks0).length ? { filled: marks0 } : {}), ...first.r };
   return c;
 }
 function formWhen(f) {   // the time box, in ms; NaN = not a time. A saved catch whose box wasn't touched keeps its exact moment
@@ -6150,11 +6178,14 @@ async function saveForm(quick) {
   const f = form; if (!f) return;
   if (!f.obs && !f.species) { toast('Type the fish under “Other…”, or tap one of the buttons.'); $('#lfOther').hidden = false; $('#lfOther').focus(); return; }
   if (!Number.isFinite(formWhen(f))) { toast('Enter the date and time first.'); $('#lfTime').focus(); return; }
-  $('#lfSave').disabled = true;
+  if (f.way === 'type' && $('#lfLL').value.trim()) {   // typed but not used: never dropped without a word
+    toast($('#lfLLUse').disabled ? 'Those coordinates can’t be read. Fix them or clear the box, then save.' : `The coordinates you typed aren’t used yet. Tap ${$('#lfLLUse').textContent}, or clear the box.`, 5000); $('#lfLL').scrollIntoView({ block: 'center' }); return; }
+  $('#lfSave').disabled = true; const turn = f.saving = {}, asked = !!f.finding;
   try {
     // GPS still looking, or the place or time just changed: wait for it, so a catch is never saved with another place's water. Closing the form meanwhile saves nothing.
-    while (f.finding || f.job) { $('#lfSave').textContent = f.finding ? 'Finding your position…' : 'Reading the conditions…'; await (f.finding || f.job); await null; if (form !== f) return; }
-    const when = formWhen(f); if (!f.cond) f.cond = await condFor(f.entry, f.ll, when); if (form !== f) return;
+    while (f.finding || f.job) { $('#lfSave').textContent = f.finding ? 'Finding your position…' : 'Reading the conditions…'; await (f.finding || f.job); await null; if (form !== f || f.saving !== turn) return; }
+    if (asked && f.gpsMiss && (f.entry || f.ll)) { stopSave(); toast('GPS isn’t available, so the place hasn’t changed. Save again to keep it.', 5000); return; }   // they asked for a new place: the old one is never saved without a word
+    const when = formWhen(f); if (!f.cond) f.cond = await condFor(f.entry, f.ll, when); if (form !== f || f.saving !== turn) return;
     const size = parseFloat($('#lfSize').value), id = f.entry ? f.entry.id : 'c' + Date.now().toString(36), gauge = parseFloat($('#lfSeenF').value);
     const seen = sanitizeSeen({ ...f.seen, f: Number.isFinite(gauge) && gauge >= 40 && gauge <= 90 ? gauge : null });
     const e = { id, v: 1, t: new Date(when).toISOString(), lat: f.ll ? +f.ll.lat.toFixed(6) : null, lon: f.ll ? +f.ll.lng.toFixed(6) : null, src: f.src === 'edit' ? (f.entry && f.entry.src) || 'map' : f.ll ? f.src : 'none',
@@ -6173,7 +6204,7 @@ async function saveForm(quick) {
       : `Logged ${e.species}${e.count > 1 ? ' ×' + e.count : ''}${c.sst ? ` · ${c.sst.f.toFixed(1)}°F` : ''}${c.depthFt ? ` · ${c.depthFt} ft` : ''}${c.tide ? ` · ${tideWord(c.tide)} tide` : ''}${hasPos(e) ? '' : ' · no position yet'}`;
     if (f.entry) toast(msg, 4000);
     else toastUndo(msg, async () => { try { await DB.del(e.id); if (e.photo) DB.delPhoto(e.photo).catch(() => {}); await loadCatches(); toast(e.obs ? 'Removed that report' : `Removed that ${e.species.toLowerCase()}`); } catch (err) { toast('Couldn’t undo that on this phone.'); } });   // v0.36: a new entry can be taken back
-  } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; if (form === f) formUI(); }
+  } catch (err) { console.error(err); toast('Couldn’t save the catch on this phone (storage blocked?).', 5000); $('#lfSave').disabled = false; if (form === f) { f.saving = null; formUI(); } }
 }
 $('#lfDelete').onclick = async () => {
   const f = form; if (!f || !f.entry) return;
@@ -6201,7 +6232,7 @@ function patterns(list) {
 }
 const bar = (rows, total) => rows.slice(0, 4).map(([k, v]) => `<div class="pb"><span>${esc(k)}</span><i style="width:${Math.max(6, Math.round(v / total * 100))}%"></i><b>${Math.round(v / total * 100)}%</b></div>`).join('');
 async function todayVsPattern(list, pt) {
-  const best = list.slice().sort((a, b) => (b.count || 1) - (a.count || 1) || b.t.localeCompare(a.t))[0]; if (!best) return '';
+  const best = list.filter(hasPos).sort((a, b) => (b.count || 1) - (a.count || 1) || b.t.localeCompare(a.t))[0]; if (!best) return '';
   const ll = L.latLng(best.lat, best.lon), out = [];
   const t = temp ? temp(best.lat, best.lon) : null;
   if (t != null && pt.sst) { const ok = t >= pt.sst[0] - .3 && t <= pt.sst[2] + .3; out.push(`<li class="${ok ? 'ok' : 'no'}">Water ${t.toFixed(1)}°F <span class="fine">your range ${pt.sst[0].toFixed(1)}–${pt.sst[2].toFixed(1)}°F</span></li>`); }
@@ -9026,5 +9057,6 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
 if (window.sfcT) window.sfcT.lr = { baitWhen, baitAsof: b => baitAsof(b).txt, issued: issuedMs, capture: captureConditions, setCur: setCurrents, noCur: () => { C = null; BC = null; } };   // the Dec 15 live review's checks (tools/test_live_review.py)
 if (window.sfcT) window.sfcT.v036 = { presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(posOf(e), 'edit', e); }, failLog: v => { logFailed = !!v; },
   windRange, windAlert: () => harborWindAlert(), upcoast };
+if (window.sfcT) window.sfcT.catchPlace = { reload: loadCatches, fill: () => logFill() };   // tools/test_catch_place.py
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
 })();

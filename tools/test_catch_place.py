@@ -22,7 +22,8 @@ def entry(i, lat, lon, ago=1, cond=None, **k):
 # GPS that answers when the test says so: __geo.go(lat, lon) or __geo.no()
 GEO = """(() => { const w = []; window.__geo = { n: 0, go: (a, b, acc = 10) => { for (const [ok] of w.splice(0)) ok({ coords: { latitude: a, longitude: b, accuracy: acc, speed: null, heading: null }, timestamp: Date.now() }); },
   no: () => { for (const [, no] of w.splice(0)) no && no({ code: 2, message: 'no fix' }); } };
-  const g = { getCurrentPosition: (ok, no) => { __geo.n++; w.push([ok, no]); }, watchPosition: () => 1, clearWatch: () => {} };
+  const on = []; __geo.boat = (a, b) => { for (const f of on) f({ coords: { latitude: a, longitude: b, accuracy: 10, speed: null, heading: null }, timestamp: Date.now() }); };
+  const g = { getCurrentPosition: (ok, no) => { __geo.n++; w.push([ok, no]); }, watchPosition: ok => on.push(ok), clearWatch: () => {} };
   Object.defineProperty(navigator, 'geolocation', { configurable: true, get: () => g }); })();"""
 LOGS = "new Promise(r => { const o = indexedDB.open('sfc'); o.onsuccess = () => { const q = o.result.transaction('log').objectStore('log').getAll(); q.onsuccess = () => r(q.result); q.onerror = () => r([]); }; })"
 PUT = """es => new Promise(r => { const o = indexedDB.open('sfc', 1); o.onupgradeneeded = () => { const d = o.result; if (!d.objectStoreNames.contains('log')) d.createObjectStore('log', { keyPath: 'id' }); if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos'); };
@@ -229,11 +230,93 @@ async def main():
                 await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(300); c = await pg.evaluate("(() => { const r = document.querySelector('#placeCard').getBoundingClientRect(); return [r.left >= 0, r.right <= innerWidth, r.bottom <= innerHeight, [...document.querySelectorAll('#placeCard button')].every(b => b.getBoundingClientRect().height >= 44)]; })()")
                 check(f"7_the_pin_card_fits {vp[0]} {look}", all(c), c); await ctx.close()
 
+        # ---- the fresh review of Dec 23 (numbers: its findings) ----
+        drag = "(() => { const r = document.querySelector('.placepin').getBoundingClientRect(); return [r.left + 22, r.top + 28, r.top + 14]; })()"
+        async def pull(pg, dx=60, dy=40):
+            h = await pg.evaluate(drag); await pg.mouse.move(h[0], h[1]); await pg.mouse.down(); await pg.mouse.move(h[0] + dx / 2, h[1] + dy / 2, steps=4); await pg.mouse.move(h[0] + dx, h[1] + dy, steps=4); await pg.mouse.up(); await pg.wait_for_timeout(300)
+
+        async def s_pages():   # 1: the form opened from the Log book page, where the map underneath is out of reach
+            ctx, pg = await page(log=[entry("a", *SEA)])
+            under = "(() => { const m = document.querySelector('#map'); return [m.inert, m.getAttribute('aria-hidden')]; })()"
+            await tap(pg, '#hbar [data-bar=log]'); await pg.wait_for_timeout(500); u0 = await pg.evaluate(under)
+            await pg.click('.hlrow[data-id="a"]'); await pg.wait_for_timeout(400); await pg.click('#hlogDetail [data-act=edit]'); await ways(pg); await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(400)
+            t0 = await T(pg, '#plAt'); await pull(pg); t1 = await T(pg, '#plAt'); check("r1_the_pin_moves_when_opened_from_the_log_book", t0 and t1 and t0 != t1, [t0, t1])
+            h = await pg.evaluate(drag); await pg.touchscreen.tap(h[0] - 90, h[1] - 60); await pg.wait_for_timeout(400); t2 = await T(pg, '#plAt'); check("r1_a_tap_moves_it_too", t2 != t1, [t1, t2])
+            await pg.click('#plUse'); await pg.wait_for_timeout(200); check("r1_the_form_shows_the_new_place", t2[:33] in await T(pg, '#lfPos'), [t2, await T(pg, '#lfPos')])
+            check("r1_the_map_is_out_of_reach_again", u0[0] is True and await pg.evaluate(under) == u0, [u0, await pg.evaluate(under)])
+            check("r14_the_keyboard_stays_on_the_place", await pg.evaluate("document.activeElement.id") == 'lfMove', await pg.evaluate("document.activeElement.id"))
+            await ways(pg); await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(300); check("r14_and_goes_to_the_pins_card", await pg.evaluate("document.activeElement.id") == 'plUse')
+            await pg.click('#plCancel'); await save(pg); await tap(pg, '#hbar [data-bar=map]'); await pg.wait_for_timeout(500); check("r1_the_map_works_afterwards", await pg.evaluate(under) == [False, None], await pg.evaluate(under))
+            await tap(pg, '#hbar [data-bar=log]'); await pg.wait_for_timeout(400); await pg.click('#hlogNew'); await pg.evaluate("__geo.no()"); await pg.wait_for_timeout(200); await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(400)
+            t0 = await T(pg, '#plAt'); await pull(pg); check("r1_the_log_books_own_log_a_catch_too", t0 != await T(pg, '#plAt'), t0)
+            check("r1_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_far():   # 2, 5, 9, 16: what an edit may and may not do to the readings, with no signal
+            tide = {"station": "Avalon", "id": "9410079", "ft": 3.1, "rising": True, "since": "low", "sinceMin": 90, "next": {"type": "high", "t": 0, "ft": 5}, "swing": 4.2}
+            full = {**entry("x", *SEA)["cond"], "depthFt": 420, "tide": tide}
+            ctx, pg = await page(log=[entry("time", *SEA, ago=300, cond=full), entry("day", *SEA, ago=300, cond=full), entry("near", *SEA, ago=300, cond=full), entry("walk", *SEA, ago=20, cond=full), entry("null", *SEA, ago=20), entry("clock", *SEA, ago=20, cond=full)])
+            async def go(i, f, *a): await edit(pg, i); await f(*a); return (await save(pg))[i]["cond"]
+            async def when(v): await pg.fill('#lfTime', v); await pg.dispatch_event('#lfTime', 'change')
+            def la(h, m=0): return (FIX - datetime.timedelta(hours=h + 8) + datetime.timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M")
+            c = await go("time", when, la(300, 10)); check("r2_ten_minutes_later_keeps_the_depth_and_the_water", c.get("depthFt") == 420 and c["sst"]["f"] == 50.5, c)
+            c = await go("day", when, la(340)); check("r2_another_day_at_the_same_place_keeps_the_depth", c.get("depthFt") == 420 and "sst" not in c and "tide" not in c, c)
+            c = await go("near", typed, pg, '33.2915 -118.2710'); check("r2_a_nudge_keeps_the_depth_and_tide", c.get("depthFt") == 420 and (c.get("tide") or {}).get("station") == "Avalon", c)
+            for k in range(1, 6): c = await go("walk", typed, pg, f'{33.29 + .0038 * k:.4f} -118.27')
+            check("r5_small_steps_never_carry_the_water_a_mile", "sst" not in c and (c.get("was") or {}).get("sst", {}).get("f") == 50.5 and 1 < c["was"]["nm"] < 1.3, c)
+            for k in range(1, 5): c = await go("clock", when, la(20, -55 * k))
+            check("r5_nor_through_the_day", "sst" not in c and (c.get("was") or {}).get("t") == iso(20), c)
+            await pg.evaluate("i => new Promise(r => { const o = indexedDB.open('sfc'); o.onsuccess = () => { const s = o.result.transaction('log', 'readwrite').objectStore('log'), q = s.get(i); q.onsuccess = () => { q.result.cond = null; s.put(q.result).onsuccess = () => r(1); }; }; })", "null")
+            await pg.evaluate("sfcT.catchPlace.reload()"); await pg.wait_for_timeout(300); c = await go("null", pg.fill, '#lfNotes', 'a note'); check("r9_a_catch_with_no_conditions_gets_them_on_an_edit", bool(c) and "sun" in c, c)
+            check("r2_5_9_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_races():   # 3, 4
+            ctx, pg = await page(log=[entry("a", *SEA)])
+            await edit(pg, "a"); await ways(pg); await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(400); t0 = await T(pg, '#plAt'); h = await pg.evaluate(drag)
+            await pg.touchscreen.tap(h[0], h[2]); await pg.wait_for_timeout(300); await pg.touchscreen.tap(h[0], h[2]); await pg.wait_for_timeout(400); check("r3_touching_the_pin_without_dragging_moves_nothing", await T(pg, '#plAt') == t0, [t0, await T(pg, '#plAt')])
+            await pg.click('#plCancel'); await tap(pg, '#lfClose')
+            await newcatch(pg); await pg.click('#lfSave'); await pg.wait_for_timeout(200); await pg.click('#lfMove'); await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(300); await pull(pg); at = await T(pg, '#plAt'); await pg.evaluate("__geo.no()"); await pg.wait_for_timeout(900)
+            check("r4_choosing_another_way_stops_the_waiting_save", len(await pg.evaluate(LOGS)) == 1 and await pg.evaluate("document.body.classList.contains('placing')"), await pg.evaluate(LOGS))
+            await pg.click('#plUse'); await pg.wait_for_timeout(200); check("r4_the_pin_is_kept_and_save_works_again", at[:33] in await T(pg, '#lfPos') and await T(pg, '#lfSave') == 'Save catch' and await pg.evaluate("!document.querySelector('#lfSave').disabled"), [at, await T(pg, '#lfPos'), await T(pg, '#lfSave')])
+            got = await save(pg); check("r4_it_saves_the_pin", len(got) == 2 and all(e["lat"] is not None for e in got.values()), got)
+            check("r3_4_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_look():   # 7
+            ctx, pg = await page(log=[entry("a", *SEA)])
+            await newcatch(pg); await pg.click('#lfMove'); await pg.click('#lfWays [data-way=spots]'); await pg.click('#lfWays [data-way=spots]'); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(200)
+            check("r7_only_looking_at_my_spots_keeps_the_gps_answer", "33° 17.400′ N" in await T(pg, '#lfPos'), await T(pg, '#lfPos')); await tap(pg, '#lfClose')
+            await pg.clock.set_system_time(FIX + datetime.timedelta(minutes=5)); await newcatch(pg); await pg.click('#lfMove'); await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(300); p0 = await T(pg, '#plAt'); await pg.evaluate("__geo.go(33.29, -118.27)"); await pg.wait_for_timeout(200)
+            check("r7_a_fix_never_moves_the_pin", await T(pg, '#plAt') == p0, p0); await pg.click('#plCancel'); await pg.wait_for_timeout(200); check("r7_cancel_goes_back_to_the_gps_answer", "33° 17.400′ N" in await T(pg, '#lfPos'), await T(pg, '#lfPos')); await tap(pg, '#lfClose')
+            check("r7_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_unused():   # 8, 10, 18: typed and not used yet
+            ctx, pg = await page(log=[entry("a", *SEA)])
+            await edit(pg, "a"); await typed(pg, '33 10.5 118 20.0', False); await pg.click('#lfSave'); await pg.wait_for_timeout(500)
+            check("r8_save_never_drops_typed_coordinates", await pg.evaluate("!document.querySelector('#logForm').hidden") and 'Use this place' in await T(pg, '#toast') and near({e["id"]: e for e in await pg.evaluate(LOGS)}["a"], *SEA), await T(pg, '#toast'))
+            await pg.press('#lfLL', 'Enter'); await pg.wait_for_timeout(200); check("r8_enter_uses_them", "33° 10.500′ N" in await T(pg, '#lfPos'), await T(pg, '#lfPos'))
+            await typed(pg, '28.5 115.5', False); await pg.press('#lfLL', 'Enter'); await pg.wait_for_timeout(200); check("r8_enter_never_answers_the_question", "33° 10.500′ N" in await T(pg, '#lfPos'), await T(pg, '#lfPos')); await tap(pg, '#lfClose')
+            await edit(pg, "a"); await ways(pg); await pg.click('#lfWays [data-way=gps]'); await pg.click('#lfSave'); await pg.wait_for_timeout(200); await pg.evaluate("__geo.no()"); await pg.wait_for_timeout(700)
+            check("r10_my_location_failing_never_saves_the_old_place_quietly", await pg.evaluate("!document.querySelector('#logForm').hidden && !document.querySelector('#lfSave').disabled") and 'hasn’t changed' in await T(pg, '#lfPos'), await T(pg, '#lfPos')); await tap(pg, '#lfClose')
+            for t in ("33.3683 South 118.52 West", "118 31.2 East 33 22.1", "-33.3683 -118.52"):
+                await edit(pg, "a"); await typed(pg, t, False); check(f"r18_refuses {t}", await pg.evaluate("document.querySelector('#lfLLUse').disabled"), await T(pg, '#lfLLRead')); await tap(pg, '#lfClose')
+            check("r8_10_18_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_boat():   # 6: the map following the boat
+            ctx, pg = await page(log=[entry("a", *SEA)])
+            await tap(pg, '#btnLocate'); await pg.evaluate("__geo.boat(33.29, -118.27)"); await pg.wait_for_timeout(300); await edit(pg, "a"); await spot(pg, 'Halibut drift'); await ways(pg); await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(400)
+            h0 = await pg.evaluate(drag); await pg.evaluate("__geo.boat(33.30, -118.28)"); await pg.wait_for_timeout(700); h1 = await pg.evaluate(drag); check("r6_the_map_never_follows_the_boat_away_from_the_pin", abs(h0[0] - h1[0]) + abs(h0[1] - h1[1]) < 3, [h0, h1])
+            await pg.click('#plCancel'); await tap(pg, '#lfClose'); check("r6_no_errors", not pg.errs, pg.errs); await ctx.close()
+
+        async def s_fill():   # 11: the tide, moon and light fill-in never writes an old place back over an edit
+            log = [entry(f"o{k:03}", *SEA, ago=300 + k, cond={"live": False}) for k in range(300)]; ctx, pg = await page(log=log)
+            mv = dict(log[299], lat=33.31, lon=-118.33); await pg.evaluate("sfcT.catchPlace.fill(); 0"); await pg.wait_for_timeout(40); await pg.evaluate(PUT, [mv]); await pg.wait_for_timeout(2500)
+            e = next(x for x in await pg.evaluate(LOGS) if x["id"] == "o299"); check("r11_the_fill_in_never_undoes_a_move", near(e, 33.31, -118.33), e); check("r11_and_still_fills_in", sum("sun" in x["cond"] for x in await pg.evaluate(LOGS)) >= 299); await ctx.close()
+
         async def run(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran_to_its_end", False, str(e)[:400])
         await asyncio.gather(*(run(f) for f in (s_open, s_wait, s_nogps, s_type)))
         await asyncio.gather(*(run(f) for f in (s_pin, s_cond, s_backup, s_spot, s_fit)))
+        await asyncio.gather(*(run(f) for f in (s_pages, s_far, s_races, s_look, s_unused, s_boat, s_fill)))
         await b.close()
     print(f"{passes} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)
 
