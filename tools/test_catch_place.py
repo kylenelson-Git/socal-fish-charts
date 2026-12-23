@@ -330,7 +330,7 @@ async def main():
             check("s1_8_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def s_keep():   # 3, 4, 5: the readings a catch came with are never lost
-            ctx, pg = await page(log=[entry("typo", *SEA, ago=300), entry("back", *SEA, ago=2), entry("later", *SEA, ago=2), entry("err", *SEA, ago=2), entry("creep", *SEA, ago=300, cond={"live": False, "depthFt": 420})])
+            ctx, pg = await page(log=[entry("typo", *SEA, ago=300), entry("back", *SEA, ago=2), entry("later", *SEA, ago=2), entry("err", *SEA, ago=2), entry("creep", *SEA, ago=300, cond={"live": False, "depthFt": 420}), entry("mixed", *SEA, ago=1, cond={"live": True, "depthFt": 420})])
             async def go(i, f, *a): await edit(pg, i); await f(*a); return (await save(pg))[i]["cond"]
             async def when(v): await pg.fill('#lfTime', v); await pg.dispatch_event('#lfTime', 'change')
             la = lambda h: (FIX - datetime.timedelta(hours=h + 8)).strftime("%Y-%m-%dT%H:%M")
@@ -344,6 +344,9 @@ async def main():
             c = await go("err", spot, pg, 'Kelp corner'); await pg.evaluate("__fix()"); check("s4_an_error_while_reading_sets_the_old_readings_aside", "sst" not in c and (c.get("was") or {}).get("sst", {}).get("f") == 50.5 and "moon" in c, c)
             for k in range(1, 6): c = await go("creep", typed, pg, f'{33.29 + .0038 * k:.4f} -118.27')
             check("s5_small_steps_never_carry_the_depth_a_mile", "depthFt" not in c, c)
+            c = await go("mixed", typed, pg, '33.2933 -118.27'); check("t1_a_nudge_reads_the_water_and_keeps_the_depth", c.get("sst") and c.get("depthFt") == 420, c)
+            await pg.clock.set_system_time(FIX + datetime.timedelta(hours=20)); c = await go("mixed", typed, pg, '33.2867 -118.27')
+            check("t1_the_kept_depth_never_makes_that_water_count_farther_off", "sst" not in c and near({"lat": c["was"]["lat"], "lon": c["was"]["lon"]}, 33.2933, -118.27), c)
             check("s3_5_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         async def run(f):
