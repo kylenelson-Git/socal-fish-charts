@@ -5446,7 +5446,7 @@ function harborOthers(primary, now) {
   });
 }
 // Home's warnings (spec: Tester fixes 1; Kyle's pick, Dec 22): one banner for the harbor's offshore waters and one for inshore, telling the
-// strongest wind and sea warning in effect hour by hour: "Gale Warning / Until Tue 6:00 PM, then Small Craft Advisory until Wed 3:00 AM".
+// strongest warning in effect and what follows it: "Gale Warning / Until Tue 6:00 PM, then Small Craft Advisory until Wed 3:00 AM".
 // After hours with no warning, the next one gives its start too. Whatever that line doesn't name (a watch, fog, a warning a stronger one
 // covers the whole time) follows with its own times, so nothing hides behind a count.
 // NWS calls every warning a warning: a storm outranks a gale here, and a gale outranks hazardous seas.
@@ -5465,22 +5465,33 @@ function areaBanner(area, rows, now) {   // { area, rank, warn, unsure, title, d
   const own = x => !Number.isFinite(x.from) ? `start time unknown, ${x.until}` : x.from <= now + 60e3 ? x.until : `from ${at(x.from)}${x.until.startsWith('until') ? ' ' : ', '}${x.until}`;
   const say = (n, w) => `${n}${/^(until|from)/.test(w) ? ' ' : ', '}${w}`;
   const aside = x => x.a.rank < 3 && !/small craft|brisk/i.test(x.event), main = list.some(x => !aside(x)) ? list.filter(x => !aside(x)) : list;
-  // the strongest at each moment, in stretches: { x (the last one holding it), first, from, to }
-  const edges = [...new Set([now, ...main.flatMap(x => [x.from, x.to])])].filter(t => t >= now && Number.isFinite(t)).sort((p, q) => p - q), runs = [];
-  edges.forEach((t, i) => {
-    const x = main.filter(m => m.from <= t + 60e3 && m.to > t + 60e3).sort((p, q) => q.force - p.force || p.marks.length - q.marks.length || q.to - p.to)[0], last = runs[runs.length - 1];
-    if (!x) return; const to = i + 1 < edges.length ? edges[i + 1] : Infinity;
-    if (last && last.to >= t && key(last.x) === key(x)) { last.to = to; last.x = x; } else runs.push({ x, first: x, from: t, to });
-  });
-  if (!runs.length) return null;
-  const ends = r => Number.isFinite(r.to) ? `until ${at(r.to)}` : r.x.until, lead = runs[0], begun = lead.from <= now;
-  let text = !begun ? `from ${at(lead.from)}${Number.isFinite(lead.to) ? ' ' : ', '}${ends(lead)}` : Number.isFinite(lead.first.from) ? ends(lead) : `start time unknown, ${ends(lead)}`;
-  runs.slice(1).forEach((r, i) => { const gap = r.from > runs[i].to; text += `, then ${say(name(r.x), gap ? `from ${at(r.from)}${Number.isFinite(r.to) ? ' ' : ', '}${ends(r)}` : ends(r))}`; });
-  const told = new Set(runs.map(r => key(r.x))), extra = new Set();
-  for (const x of list.slice().sort((p, q) => q.force - p.force || p.from - q.from)) if (!told.has(key(x))) extra.add(say(name(x), own(x)));
+  // Hour by hour only where one warning really takes over from another: wind warnings, or ones that don't overlap, all equally sure and with known times.
+  // Anything else is listed, each with its own times: a warning that may not apply, or has no known end, never ends one that's certain, and seas,
+  // squalls and fog don't stop because the wind has a warning of its own.
+  const wind = x => /hurricane|typhoon|storm|gale|small craft|brisk/i.test(x.event), over = (p, q) => p.from < q.to - 60e3 && q.from < p.to - 60e3;
+  const chain = main.length === 1 || main.every((p, i) => !aside(p) && Number.isFinite(p.from) && Number.isFinite(p.to) && p.marks.join() === main[0].marks.join()
+    && main.slice(i + 1).every(q => p.event === q.event || (wind(p) && wind(q)) || !over(p, q)));
+  let lead, text, rest, later;
+  if (chain) {   // the strongest at each moment, in stretches: { x (the last one holding it), from, to }
+    const edges = [...new Set([now, ...main.flatMap(x => [x.from, x.to])])].filter(t => t >= now && Number.isFinite(t)).sort((p, q) => p - q), runs = [];
+    edges.forEach((t, i) => {   // (a minute's gap or overlap between two warnings is none; one in its last minute is still in effect)
+      const x = main.filter(m => m.from <= t + 60e3 && m.to > t + (i ? 60e3 : 0)).sort((p, q) => q.force - p.force || q.to - p.to)[0], last = runs[runs.length - 1];
+      if (!x) return; const to = i + 1 < edges.length ? edges[i + 1] : Infinity;
+      if (last && last.to >= t && key(last.x) === key(x)) { last.to = to; last.x = x; } else runs.push({ x, from: t, to });
+    });
+    if (!runs.length) return null;
+    const ends = r => Number.isFinite(r.to) ? `until ${at(r.to)}` : r.x.until, times = r => `from ${at(r.from)}${Number.isFinite(r.to) ? ' ' : ', '}${ends(r)}`;
+    lead = runs[0].x; text = main.length === 1 ? own(lead) : runs[0].from > now ? times(runs[0]) : ends(runs[0]); later = runs.slice(1).map(r => r.x);
+    runs.slice(1).forEach((r, i) => { text += `, then ${say(name(r.x), r.from > runs[i].to ? times(r) : ends(r))}`; });
+    rest = list.filter(x => !runs.some(r => key(r.x) === key(x) && r.from < x.to && x.from < r.to));
+  } else {
+    const on = x => x.from <= now + 60e3, order = main.slice().sort((p, q) => on(q) - on(p) || (on(p) ? q.force - p.force || p.marks.length - q.marks.length : p.from - q.from || q.force - p.force));
+    lead = order[0]; text = own(lead); rest = list.filter(x => x !== lead); later = rest.filter(x => !on(x));
+  }
+  const extra = new Set(rest.sort((p, q) => q.force - p.force || p.from - q.from).map(x => say(name(x), own(x)))); extra.delete(say(name(lead), own(lead)));
   for (const t of extra) text += `. Also ${t}`;
-  const next = runs.slice(1).map(r => r.x).sort((p, q) => q.force - p.force)[0], rank = Math.max(...rows.map(a => a.rank));
-  return { area, rank, force: Math.max(...list.map(x => x.force)), warn: rank > 2, unsure: lead.x.marks.length > 0, title: `${area}: ${name(lead.x)}${next && next.force > lead.x.force ? `, ${next.event} later` : ''}`,
+  const next = later.sort((p, q) => q.force - p.force)[0], rank = Math.max(...rows.map(a => a.rank));
+  return { area, rank, force: Math.max(...list.map(x => x.force)), warn: rank > 2, unsure: lead.marks.length > 0, title: `${area}: ${name(lead)}${next && next.force > lead.force ? `, ${name(next)} later` : ''}`,
     detail: `${same && same.length ? `${same.join(' · ')} · ` : ''}${cap(text)}` };
 }
 function areaBanners(now = Date.now()) {
@@ -5490,7 +5501,7 @@ function areaBanners(now = Date.now()) {
 }
 function harborAlert() {   // the worst warning in this harbor's waters now or within 12 hours
   const now = Date.now(), pz = portZones();
-  const a = ALERTS.filter(x => mineAlert(x) && (!Number.isFinite(x.onset) || x.onset < now + 12 * 3600e3) && showBulletin(x,now)).sort((x, y) => y.rank - x.rank || warnForce(y) - warnForce(x) || x.onset - y.onset)[0];
+  const a = ALERTS.filter(x => mineAlert(x) && (!Number.isFinite(x.onset) || x.onset < now + 12 * 3600e3) && showBulletin(x,now)).sort((x, y) => y.rank - x.rank || (x.onset > now + 60e3) - (y.onset > now + 60e3) || warnForce(y) - warnForce(x) || x.onset - y.onset)[0];   // of equal ones, first what's in effect now
   if (!a) return null;
   return { ...a, waters:warningWaters(a), overdue:endUnverified(a,now), label: (warningOld(a,now)?"Last known · ":"")+(Safety.possible(a)?"May apply · ":"")+`${sentence(a.event)}${!a.zones.length ? ' · area unknown' : a.zones.includes(pz[0]) ? '' : ' offshore'}${a.onset > now + 60e3 ? ` from ${laDay(new Date(a.onset)) !== laDay(new Date(now)) ? fmtWkd.format(a.onset) + ' ' : ''}${fmtClock.format(a.onset)}` : ''}` };
 }
@@ -5532,7 +5543,7 @@ function tempsLook() {   // { day: "2026-12-19", days: 3, aged (its label says t
   const late = days >= 3 || unchecked, heads = Array.isArray(D.heads) ? D.heads.map(String) : [], failed = /couldn’t be built/.test(heads[0] || ''), missed = heads.some(x => /^The sharp satellite.*didn’t download/.test(x));
   const why = !late ? '' : !newest ? `${navigator.onLine === false ? 'Your phone is offline, so it can’t check for a newer chart.' : 'This phone couldn’t check for a newer chart.'} Update with a signal.`
     : failed ? '' : Number.isFinite(built) && Date.now() - built > 12 * 36e5 ? `A newer chart hasn’t been made since ${fmtStamp.format(built)}.` : tempsBlend() ? 'This is the newest chart there is.'
-    : missed ? 'A newer satellite look didn’t download from NOAA.' : 'NOAA’s satellite feed is behind, and this is the newest look the app has from it.';
+    : missed ? 'The last satellite download from NOAA failed, so the app can’t tell if there’s a newer look.' : 'NOAA’s satellite feed is behind, and this is the newest look the app has from it.';
   return { day, days, late, aged: days >= 2 || (unchecked && days > 0), old: days >= 2 || unchecked || tempsBlend(), words: `${lab(day)}, ${daysOld(days)}`, why };
 }
 function headsList() {
