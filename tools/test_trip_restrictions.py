@@ -284,6 +284,35 @@ async def hidden_mark(b, port, places):
             check(f"{tag}: whoever gets it is told what isn't shared", "saved spots" in first and "CDFW" in first and "NWS" in first, first[:900])
 
 
+async def hidden_hints(b):
+    """The quieter ways a share could place a saved mark: the bay, the water it reads, a return before dawn, a plan emptied by the season."""
+    async def share(now, port, lat, lon, fish, nm, back="", bay=False, water=None, alerts=None):
+        pg = await open_app(b, now, alerts, only=["f43"], marks=[dict(id="m", name="Secret", type="pin", lat=lat, lon=lon)])
+        await pg.select_option("#planPort", label=port)
+        await pg.evaluate("""([back, bay, tAt]) => { document.querySelector('#backTime').value = back; const s = document.querySelector('#planBay'); if (s.checked !== bay) s.click();
+          sfcT.plan.fix({ t: 61, tAt, chl: 0.5, cur: { u: 0.12, v: 0.12 }, wx: {} }); }""", [back, bay, [[lat, lon, 1, water or 61]]])
+        r = await run(pg, choose(fish, nm))
+        await pg.context.close()
+        return r
+    # bay-only, no return time: a warning for the next day is on the skipper's screen, so it's in the share too
+    a = gale(APR, ["PZZ740"], 38, 60)
+    a["features"][0]["properties"]["event"] = "Small Craft Advisory"
+    r = await share(APR, "Point Loma", 32.70, -117.23, "Halibut", "15", bay=True, alerts=a)
+    check("bay-only with a saved mark: every warning on the plan is in the share", any(s["mine"] for s in r["P"]["spots"]) and "Small Craft Advisory" in r["plan"] and "Small Craft Advisory" in r["share"], (r["P"]["spots"], r["share"][:700]))
+    check("bay-only with a saved mark: the share doesn't say it's in the bay", " bay" not in r["share"].replace("Mission Bay", ""), r["share"])
+    r = await share(APR, "Point Loma", 32.70, -117.23, "best", "15", bay=True)
+    check("bay-only best bet with a saved mark: the same", " bay" not in r["share"].replace("Mission Bay", ""), r["share"])
+    cold, warm = [await share(APR, "Dana Point Harbor", 33.36, -117.62, "best", "15", water=w) for w in (61, 67)]
+    check("best bet: the share doesn't change with the water at a saved mark", cold["P"]["pick"] == warm["P"]["pick"] == "Halibut" and cold["share"] == warm["share"]
+          and cold["plan"] != warm["plan"], [l for l in warm["share"].split("\n") if l not in cold["share"]])
+    eve = dt.datetime(2026, 12, 30, 17, tzinfo=UTC)
+    near, far = [await share(eve, "Dana Point Harbor", *at, "Yellowtail", "50", back="05:00", water=67) for at in ((33.05, -117.95), (32.88, -117.85))]
+    say = [[l for l in x["share"].split("\n") if "return" in l.lower()] for x in (near, far)]
+    check("a return typed before dawn doesn't give away the run", all(any(s["mine"] for s in x["P"]["spots"]) for x in (near, far)) and say[0] == say[1], say)
+    r = await share(eve, "Dana Point Harbor", 33.36, -117.62, "Sheephead", "50", back="04:45")
+    check("a plan emptied by the season shares no start worked out from the mark", not r["P"]["spots"] and "past midnight" in r["share"] and "Calculated start" not in r["share"], r["share"])
+
+
 async def evening(b, now, tag, start=-2):
     """Leaving tonight, after sunset, with a gale in force: the plan must not say warnings were checked and leave it out."""
     pg = await open_app(b, now, gale(now, ["PZZ740"], start, 30))
@@ -463,7 +492,7 @@ async def main():
                 evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM, gale from 10:30 PM", 3), evening(b, dt.datetime(2026, 12, 12, 3, 30, tzinfo=UTC), "7:30 PM, gale from 1:30 AM", 6),
                 gales(b, ["PZZ655"], "Yellowtail", "50", "Mission Bay", matters=False),   # a gale in water no stop is in doesn't lead
                 *(gales(b, [z], "best", nm, "Dana Point Harbor", matters=False) for z in ("PZZ655", "PZZ745", "PZZ740") for nm in ("25", "50")),
-                overnight(b), allowed_marks(b), hidden_mark(b, "Dana Point Harbor", {"open coast": (33.36, -117.62), "farther out": (33.05, -117.95), "Dana Point SMCA": (33.46, -117.72), "Crystal Cove SMCA": (33.56, -117.85), "Cat Harbor SMCA": (33.418, -118.515)}),
+                overnight(b), allowed_marks(b), hidden_hints(b), hidden_mark(b, "Dana Point Harbor", {"open coast": (33.36, -117.62), "farther out": (33.05, -117.95), "Dana Point SMCA": (33.46, -117.72), "Crystal Cove SMCA": (33.56, -117.85), "Cat Harbor SMCA": (33.418, -118.515)}),
                 hidden_mark(b, "Point Loma", {"open coast": (32.66, -117.32), "Mexican waters": (32.45, -117.30), "exclusion area": (32.64, -117.91)}),
                 limited_areas(b), changes(b), names(b), the_43(b), farnsworth(b)]
         limit = asyncio.Semaphore(2)
