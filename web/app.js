@@ -126,12 +126,14 @@ const toast = (msg, ms = 2600, where = '') => { const t = $('#toast'); setIc(t, 
 // With no free place it takes the one that covers least, a title or a close button counting most
 const toastSpot = t => {
   t.style.top = ''; if ((document.body.dataset.sec || 'map') === 'map' && !$('#logForm:not([hidden]), #fbForm:not([hidden])')) return;
-  const h = t.offsetHeight, r = t.getBoundingClientRect(), H = innerHeight, gap = 6, top = parseFloat(getComputedStyle(t).top) || gap, on = [];
+  const h = t.offsetHeight, r = t.getBoundingClientRect(), H = innerHeight, gap = 6, on = []; t.style.visibility = 'hidden';   // (while measuring, so its own Undo button hides nothing under it)
   for (const e of document.querySelectorAll('h1, h2, button, a[href], select, input, textarea, summary, label, [role=button]')) {
     if (t.contains(e)) continue; const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2 || b.bottom <= 0 || b.top >= H || b.right <= r.left || b.left >= r.right) continue;
     const x = Math.min(Math.max((b.left + b.right) / 2, 1), innerWidth - 2), y = Math.min(Math.max((b.top + b.bottom) / 2, 1), H - 2), hit = document.elementFromPoint(x, y);
     if (hit && (e.contains(hit) || hit.contains(e) && hit.tagName === 'LABEL')) on.push([b.top - gap, b.bottom + gap, /^H/.test(e.tagName) || /close|back/i.test(e.id + (e.getAttribute('aria-label') || '')) ? 20 : b.height > 100 ? .2 : 1]); }   // (a tall card that is one big button can lose a strip: taps go through a note)
+  t.style.visibility = '';
   const cost = y => on.reduce((n, [a, b, w]) => n + Math.max(0, Math.min(y + h, b) - Math.max(y, a)) * w, 0), vv = window.visualViewport, kb = vv && vv.scale < 1.01 && vv.offsetTop + vv.height < H - 80 ? vv.offsetTop + vv.height : 0,   // (the phone's keyboard is over the bottom of the page)
+    top = Math.max(parseFloat(getComputedStyle(t).top) || gap, kb ? vv.offsetTop + gap : 0),   // (and an iPhone slides the page up under it)
     low = (kb || H - (parseFloat(getComputedStyle(t).scrollMarginBottom) || 0)) - h - gap;   // (scroll-margin-bottom only carries --safe-b here, worked out in pixels)
   let best = top, least = Infinity;
   for (const y of [low, ...on.map(o => o[0] - h), ...on.map(o => o[1]), top].filter(y => y >= top && y <= low).sort((a, b) => b - a)) { const c = cost(y); if (c < least - .5) { least = c; best = y; } }
@@ -141,7 +143,8 @@ const toastSpot = t => {
 { const t = $('#toast'), again = () => { if (!t.hidden) toastSpot(t); }, mo = new MutationObserver(again);
   mo.observe(t, { childList: true }); mo.observe(document.body, { attributes: true, attributeFilter: ['data-sec'] });
   for (const c of document.querySelectorAll('body > .card, #logForm, #fbForm')) mo.observe(c, { attributes: true, attributeFilter: ['hidden'] });
-  addEventListener('resize', again); if (window.visualViewport) visualViewport.addEventListener('resize', again); }
+  addEventListener('resize', again); if (window.visualViewport) for (const k of ['resize', 'scroll']) visualViewport.addEventListener(k, again);
+  for (const k of ['click', 'popstate']) addEventListener(k, () => { if (!t.hidden) setTimeout(again, 60); }, true); }   // (a tab or a list inside a section)
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const lab = s => `${MON[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
 const dmStr = (v, pos, neg, sp = ' ') => { const a = Math.abs(v); let d = Math.floor(a), m = +((a - d) * 60).toFixed(3); if (m >= 60) { d++; m = 0; }   // v0.18.4: 59.9996′ carries into the degree, never "60.000′"
@@ -260,6 +263,7 @@ map.on('movestart', () => { if (!mapPlacing) mapSeen = true; });
 map.on('moveend', () => { if (!mapSeen) return; const c = map.getCenter(); try { sessionStorage.setItem('sfc.view', JSON.stringify([+c.lat.toFixed(5), +c.lng.toFixed(5), map.getZoom()])); } catch (e) { /* private mode */ } });
 function mapToPort() {
   if (mapSeen || !SP.ports[S.port] || !store.get('portSet', 0)) return;
+  if (mapPlacing) { map.once('zoomend', () => setTimeout(mapToPort, 0)); return; }   // (Leaflet takes no new view while Satellite's zoom runs)
   mapPlacing = true; try { map.setView(harborPoint(12), S.mode === 'sat' ? Math.max(10, CFG.start.z) : CFG.start.z, { animate: false }); } finally { mapPlacing = false; }
 }
 L.control.zoom({ position: 'topright' }).addTo(map);

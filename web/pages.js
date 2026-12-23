@@ -241,16 +241,18 @@ window.sfcPagesStart = (A, H) => {
       const OVER = [['locCard', '[data-lx]'], ['bkCard', '#bkClose'], ['newsCard', '#newsOk'], ['accCard', '#accClose'], ['fbForm', '#fbClose']].map(([id, x]) => [document.getElementById(id), x]).filter(([c]) => c);
       const over = () => (OVER.find(([c]) => !c.hidden) || [])[0] || null, onStep = () => { const s = history.state; return !!(s && s.sfc === 'settings' && s.sub === 'card'); };
       const closeOver = () => { for (const [c, x] of OVER) if (!c.hidden) { const b = c.querySelector(x); if (b) b.click(); else c.hidden = true; } };   // its own button, so a half-written note is kept
-      let opener = null, up = false, closing = false, calm = 0;   // up: a card shows; closing: its step back is on the way; calm: until then a second tap on a close button does nothing
+      let opener = null, up = false, closing = false, tap = null, calm = null;   // up: a card shows; closing: its step back is on the way; tap: the last tap; calm: the one that closed a card, so a second tap on the same spot does nothing
       el.addEventListener('click', e => { const b = e.target.closest('button'); if (b) opener = b; }, true);
-      const once = e => { if (e.isTrusted && Date.now() < calm && e.target.closest('#hset, #hbar')) { e.preventDefault(); e.stopPropagation(); } };
+      const once = e => {
+        if (e.isTrusted && calm && e.timeStamp - calm.t < 350 && Math.hypot(e.clientX - calm.x, e.clientY - calm.y) < 30 && e.target.closest('#hset, #hbar')) { e.preventDefault(); e.stopPropagation(); return; }
+        tap = e.isTrusted ? { x: e.clientX, y: e.clientY, t: e.timeStamp } : null; };
       document.addEventListener('click', once, true); sundo.push(() => document.removeEventListener('click', once, true));
       const overMo = new MutationObserver(sg(() => {
         const was = up; up = !!over(); if (el.hidden) return;
         if (up) { if (!onStep() && H.step) H.step('card'); return; }
         if (!was) return;   // hidden again, not closed (a send that finishes after Back)
         if (opener && el.contains(opener)) opener.focus({ preventScroll: true });   // back on the button that opened it
-        if (onStep() && !closing) { closing = true; calm = Date.now() + 350; history.back(); }   // closed by its own button: the step goes too
+        if (onStep() && !closing) { closing = true; calm = tap; history.back(); }   // closed by its own button: the step goes too
       }));
       for (const [c] of OVER) overMo.observe(c, { attributes: true, attributeFilter: ['hidden'] });
       sundo.push(() => overMo.disconnect());

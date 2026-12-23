@@ -45,6 +45,18 @@ async def main():
             GO = "s => sfcT.home.go(s)"
             await pg.evaluate("document.querySelector('#logForm').hidden = true"); await pg.evaluate(GO, "log"); await pg.wait_for_timeout(500)
             await pg.evaluate("sfcT.sayUndo('Logged Yellowtail ×12 · 71.0°F · 120 ft · rising tide', () => {}, 0)"); await settled("a_message_with_undo_covers_nothing_and_is_all_on_screen"); await pg.screenshot(path=f"{OUT}/undo-{w}.png")
+            bad = []
+            for sec, sel in (("settings", "#hset"), ("log", "#hlog"), ("groups", "#hgrp")):
+                await pg.evaluate(GO, sec); await pg.wait_for_timeout(700)
+                for frac in (0, .5, 1):
+                    await pg.evaluate("([s, f]) => { const e = document.querySelector(s); e.scrollTop = (e.scrollHeight - e.clientHeight) * f; }", [sel, frac])
+                    await pg.evaluate("sfcT.sayUndo('Logged Yellowtail ×12 · 71.0°F · 120 ft', () => {}, 0)"); await pg.wait_for_timeout(250); r = await pg.evaluate(HIT)
+                    await pg.evaluate("document.querySelector('#toast .undo').style.pointerEvents = 'none'"); clear = await pg.evaluate(HIT)   # (Undo takes taps: what is under it only shows without)
+                    if r["covers"] or clear["covers"] or not r["inside"]: bad.append((sec, frac, clear))
+            check(f"{w}x{h}: undo_covers_nothing_at_any_scroll", not bad, bad); await pg.evaluate(GO, "plan"); await pg.wait_for_timeout(700)
+            await pg.evaluate("t => sfcT.say(t, 0)", USUAL); await pg.wait_for_timeout(200); await pg.evaluate("[...document.querySelectorAll('#hpage button')].find(b => b.textContent.trim() === 'Trip plan').click()"); await pg.wait_for_timeout(450); r = await pg.evaluate(HIT)
+            await pg.evaluate("t => sfcT.say(t, 0)", USUAL); q = await pg.evaluate(HIT); check(f"{w}x{h}: another_tab_moves_a_message_to_its_own_best_place", r["top"] == q["top"] and not r["titles"] and len(r["covers"]) < 2, (r, q))   # (the small phone's Trip plan has no free place)
+            await pg.evaluate(GO, "log"); await pg.wait_for_timeout(500); await pg.evaluate("sfcT.sayUndo('Logged Yellowtail', () => {}, 0)"); await pg.wait_for_timeout(200)
             await pg.set_viewport_size({"width": h, "height": w}); await settled("turning_the_phone_keeps_undo_on_screen", True); await pg.set_viewport_size({"width": w, "height": h}); await settled("and_turning_it_back")
             await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(500); await pg.evaluate("t => sfcT.say(t, 0)", SHORT); await pg.evaluate(GO, "settings"); await settled("a_message_from_the_map_moves_off_the_settings_title")
             await pg.evaluate("document.querySelector('#hset [data-fb]').click()"); await pg.wait_for_timeout(500); await pg.evaluate("t => sfcT.say(t, 0)", USUAL); await pg.wait_for_timeout(200)
@@ -52,7 +64,9 @@ async def main():
             await pg.evaluate("document.querySelector('#hset [data-fb]').click()"); await pg.wait_for_timeout(400)
             await pg.evaluate("(() => { const v = window.visualViewport; Object.defineProperty(v, 'height', { get: () => innerHeight * .55, configurable: true }); v.dispatchEvent(new Event('resize')); })()")
             await pg.evaluate("t => sfcT.say(t, 0)", SHORT); await pg.wait_for_timeout(300); r = await pg.evaluate(HIT); check(f"{w}x{h}: a_message_stays_above_the_keyboard", r["bottom"] <= h * .55 and r["inside"], r)
-            await pg.evaluate("delete window.visualViewport.height; document.querySelector('#fbClose').click()"); await pg.wait_for_timeout(500)
+            await pg.evaluate("(() => { const v = window.visualViewport; Object.defineProperty(v, 'offsetTop', { get: () => innerHeight * .45, configurable: true }); v.dispatchEvent(new Event('scroll')); })()")
+            await pg.wait_for_timeout(200); r = await pg.evaluate(HIT); check(f"{w}x{h}: and_follows_the_page_when_it_slides_up", r["top"] >= h * .45 and r["inside"], r)
+            await pg.evaluate("delete window.visualViewport.height; delete window.visualViewport.offsetTop; document.querySelector('#fbClose').click()"); await pg.wait_for_timeout(500)
             await pg.evaluate("document.querySelector('#logForm').hidden = true; sfcT.home.go('map')"); await pg.wait_for_timeout(500); await pg.evaluate("t => sfcT.say(t, 0)", SHORT); await pg.wait_for_timeout(400)
             r = await pg.evaluate(HIT); check(f"{w}x{h}_map: it_stays_at_the_top", r["top"] == 6 and r["inside"], r)
             check(f"{w}x{h}: no_page_errors", not errs, errs); await ctx.close()
