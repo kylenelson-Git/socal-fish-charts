@@ -8174,7 +8174,7 @@ const asStill = h => map.getZoom() === h.z && map.project(h.c, h.z).distanceTo(m
 function asAgain(tries) { const h = asHeld, e = document.activeElement, card = $('#addSpots'); if (h && tries < 4 && !card.hidden && !card.classList.contains('kb') && !(e && e.classList.contains('asname')) && map.hasLayer(asL) && asStill(h)) asShow(h.bounds, h.zoom, tries); }
 if (window.ResizeObserver) new ResizeObserver(() => { if (asHeld) asAgain(asHeld.tries + 1); }).observe($('#legend'));
 $('#asList').addEventListener('focusout', () => setTimeout(() => asAgain(0), 0));
-map.on('resize', e => { if (!$('#addSpots').hidden && e.oldSize.x !== e.newSize.x) { asFit = ''; asCount(); } });   // the phone turned on its side: the pins move back into the open (a keyboard changes only the height)
+map.on('resize', e => { if ($('#addSpots').hidden) return; if (e.oldSize.x !== e.newSize.x) { asFit = ''; asCount(); } else asAgain(0); });   // the phone turned on its side: the pins move back into the open. Only the height: a keyboard, and the map may have been moved before it knew
 // The phone's keyboard covers the bottom of the page without making it shorter, and may slide or zoom the page too, so the card sits right above it and
 // keeps the box being typed in on view.
 function asKeys() {
