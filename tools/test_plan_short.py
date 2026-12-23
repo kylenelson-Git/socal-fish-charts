@@ -236,7 +236,7 @@ async def seasons(b):
     calm = await pg.evaluate("[...document.querySelectorAll('#planOut .good, #planOut .breezy, #planOut .early')].filter(e => e.checkVisibility()).map(e => e.textContent.slice(0, 80))")
     shows("missing forecast", r, {"weather check incomplete": r"weather check incomplete"})
     check("KEEP missing forecast: no box is the color of a finished check", not calm, calm)
-    check("SHORT missing forecast: the missing kinds are named in one box", len(re.findall(r"missing from", r["seen"])) == 0 and all(re.search(k, r["seen"], re.I) for k in ("wind", "gust", "wave height", "wave period")), r["seen"][:900])
+    check("SHORT missing forecast: the missing kinds are named in one box", len(re.findall(r"missing from", r["seen"])) == 1 and all(re.search(k, r["seen"], re.I) for k in ("wind", "gust", "wave height", "wave period")), r["seen"][:900])
     await pg.context.close()
     pg = await open_plan(b, JUL)
     r = await plan(pg, "unconfirmed season", choose("Rockfish", "25"))
