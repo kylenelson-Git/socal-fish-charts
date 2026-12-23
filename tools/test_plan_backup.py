@@ -8,6 +8,7 @@
 """
 import asyncio, hashlib, json, re, sys, tempfile, time
 from pathlib import Path
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -54,7 +55,7 @@ async def run():
         await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=45000)
         await pg.evaluate("localStorage.setItem('sfc.bkNudge', String(Date.now()))")   # keep the reminder out of the way for now
         await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(400)
-        await pg.click("#btnSet"); await pg.wait_for_timeout(300)
+        await pg.evaluate("document.querySelector('#btnSet').click()"); await pg.wait_for_timeout(300)
         async with pg.expect_file_chooser() as fc: await pg.click("#setRestore")
         await (await fc.value).set_files(str(seed)); await pg.wait_for_timeout(2500)
 
@@ -63,7 +64,7 @@ async def run():
         opts = await pg.eval_on_selector_all("#planFish option", "o => o.map(x => x.value)")
         check("fish_list", opts[0] == "best" and opts[1] == "Calico bass" and "Yellowtail" in opts, opts[:4])
         await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(300); await pg.select_option("#port2", label="Point Loma"); await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(300)   # (the list runs north to south since v0.18.2; the harbor is picked in Today)
-        await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15")
+        await plan_form(pg); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15")
         reqs.clear()
         await pg.click("#planGo"); await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(500)
         how = await pg.text_content(".planhow") if await pg.query_selector(".planhow") else ""
@@ -89,7 +90,7 @@ async def run():
 
         # best bet
         await pg.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pg.wait_for_timeout(500)
-        await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", "25")
+        await plan_form(pg); await pg.select_option("#planFish", "best"); await pg.select_option("#planRange", "25")
         # (a selector wait, not wait_for_function: the page's security policy blocks the eval that wait_for_function polls with)
         await pg.click("#planGo"); await pg.locator('.plantitle', has_text=re.compile('best bet')).first.wait_for(timeout=40000)
         bb = await pg.evaluate("document.querySelector('#planOut').textContent")
@@ -99,7 +100,7 @@ async def run():
 
         # backup on a phone: share menu on a fresh tap
         await pg.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(400)
-        await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setBackup"); await pg.wait_for_selector("#bkCard:not([hidden])", timeout=15000)
+        await pg.evaluate("document.querySelector('#btnSet').click()"); await pg.wait_for_timeout(300); await pg.click("#setBackup"); await pg.wait_for_selector("#bkCard:not([hidden])", timeout=15000)
         info = await pg.text_content("#bkInfo"); out["bk_info"] = info
         await pg.screenshot(path=str(SHOTS / "backup_card.png"))
         await pg.click("#bkShare"); await pg.wait_for_timeout(800)
@@ -137,7 +138,7 @@ async def run():
         p2 = await c2.new_page(); await p2.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await p2.wait_for_selector("body[data-ready='1']", timeout=45000)
         await p2.evaluate("localStorage.setItem('sfc.marks', JSON.stringify([{name:'a',lat:32.7,lon:-117.3,type:'pin'}]))")
         await p2.evaluate("document.querySelector('.tabs [data-tab=marks]').click()"); await p2.wait_for_timeout(400)
-        await p2.click("#btnSet"); await p2.wait_for_timeout(300)
+        await p2.evaluate("document.querySelector('#btnSet').click()"); await p2.wait_for_timeout(300)
         async with p2.expect_download() as dl: await p2.click("#setBackup")
         check("computer_downloads", (await dl.value).suggested_filename.startswith("saltwater-dashboard-backup-"))
         await b.close()

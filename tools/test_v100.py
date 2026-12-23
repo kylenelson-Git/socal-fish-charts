@@ -49,7 +49,7 @@ async def run():
         # viridis has no red: green at least as strong as red, and the pixel changed
         check("tiles_redrawn_no_red", px0 and px1 and px1 != px0 and px1[1] >= px1[0] * .9 and px1[3] > 0, (px0, px1))
         # temperature and wind keys
-        await pg.evaluate("document.querySelector('[data-mode=\"temps\"]').click()"); await pg.wait_for_timeout(2500)
+        await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(2500)
         tk = await pg.evaluate("(document.querySelector('#legend .bar') || {}).outerHTML || ''")
         check("temps_key_plasma", "rgb(38,5,145)" in tk.replace(' ', ''), tk[:220])
         await pg.evaluate("document.querySelector('[data-mode=\"wind\"]').click()"); await pg.wait_for_timeout(2500)

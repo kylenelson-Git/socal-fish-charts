@@ -74,16 +74,18 @@ function section(first,next) {
 }
 const ui=vm.runInNewContext([
   "let today='2026-12-21',planDay=today,planDaysSig='',planRevision=2,lastPlan={};",
-  "const box={},$=()=>box,laDay=()=>today,dayAdd=(d,n)=>'2026-12-'+(Number(d.slice(-2))+n),planFcEnd=()=>0,dayWk=()=>'',lab=()=>'',showPlanStatus=()=>{};",
+  "let planForm='folded',planDropped=false; const document={},drawn=()=>true,planFormFocus=()=>{},box={contains:()=>false},$=()=>box,laDay=()=>today,dayAdd=(d,n)=>'2026-12-'+(Number(d.slice(-2))+n),planFcEnd=()=>0,dayWk=()=>'',lab=()=>'',showPlanStatus=()=>{};",
   section('function invalidateTripPlan(', 'async function makePlan('),
   section('function planDaysUI()', 'function pickPlanDay('),
-  "({paint:planDaysUI,midnight:()=>{today='2026-12-22'},read:()=>[planDay,planRevision,!!lastPlan]})"
+  "({paint:planDaysUI,midnight:()=>{today='2026-12-22'},read:()=>[planDay,planRevision,!!lastPlan],form:()=>[planForm,planDropped]})"
 ].join('\n'));
 ui.paint();
 assert.deepEqual(Array.from(ui.read()),['2026-12-21',2,true]);
+assert.deepEqual(Array.from(ui.form()),['folded',false]);
 ui.midnight();
 ui.paint();
 assert.deepEqual(Array.from(ui.read()),['2026-12-23',3,false]);
+assert.deepEqual(Array.from(ui.form()),['setup',true]);   // the setup form is back, led by why the plan went
 ui.paint();
 assert.deepEqual(Array.from(ui.read()),['2026-12-23',3,false]);
 console.log('PASS delayed expiry and Pacific date rollover');

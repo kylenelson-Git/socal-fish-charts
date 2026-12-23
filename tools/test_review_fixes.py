@@ -9,6 +9,7 @@
    11/7. Held grounds never show; open-coast halibut sand up the coast. 12. The counts say what, not where; one boat is flagged.
 Usage: python3 tools/test_review_fixes.py http://127.0.0.1:8796/"""
 import asyncio, json, math, re, sys, datetime
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 # Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Before reading words, each icon is read back as
@@ -63,6 +64,7 @@ async def main():
             return pg
         async def plan(pg, port, fish, rng, fc=None, small=False, bay=False, offshore=False):
             await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", pg.ports[port]); await pg.wait_for_timeout(500)
+            await plan_form(pg)
             for sel, on in (('#planSmall', small), ('#planBay', bay), ('#planOffshore', offshore)):   # 0.36.47: a long run no longer means offshore by itself
                 if await pg.evaluate(f"document.querySelector('{sel}').checked") != on: await pg.click(sel)
             now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
@@ -72,7 +74,7 @@ async def main():
             except Exception: return None, ''
             await pg.wait_for_timeout(300)
             await pg.evaluate(ICON_AS_TEXT)
-            return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("document.querySelector('#planOut').innerText")
+            return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
         NOW = datetime.datetime(2026, 12, 9, 20, 0, tzinfo=UTC); D0 = datetime.date(2026, 12, 8)
         names = lambda P: [s['n'] for s in (P or {}).get('spots', [])] + [x['n'] for x in (P or {}).get('backups', []) if x.get('n')]
         line = lambda txt, key: next((l for l in txt.split('\n') if key in l), '')

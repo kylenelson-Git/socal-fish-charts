@@ -3,6 +3,7 @@ inshore fish close to land and bay fish in bays, by distance from the mainland a
 a second calculation and known places, the table of limits, the rule, and that real plans from three harbors obey it.
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v184_part6.py http://127.0.0.1:8796/"""
 import asyncio, json, math, os, sys, datetime
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -59,7 +60,7 @@ async def main():
             await pg.evaluate("v => { const s = document.querySelector('#port'); s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }", val); await pg.wait_for_timeout(700)   # (the picker lives in Settings)
             for fish, rng in (('Bluefin tuna', '60'), ('Dorado', '40'), ('Calico bass', '25'), ('Halibut', '25'), ('Sand bass', '25'), ('Barracuda', '25'), ('Spotted bay bass', '15')):
                 opts = await pg.eval_on_selector_all("#planRange option", "o => o.map(x => x.value)"); r = rng if rng in opts else opts[-1]
-                await pg.select_option("#planFish", fish); await pg.select_option("#planRange", r); await pg.click("#planGo")
+                await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", r); await pg.click("#planGo")
                 try: await pg.wait_for_function("f => { const P = sfcT.plan.last(); return P && P.pick === f; }", arg=fish, timeout=40000)
                 except Exception: check(f'{name}: a plan for {fish}', False, 'no plan'); continue
                 await pg.wait_for_timeout(200); P = await pg.evaluate("sfcT.plan.last()"); off, near, need = WHERE[fish]

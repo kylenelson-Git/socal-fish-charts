@@ -6,6 +6,7 @@
   "gate": [
    "test_now_clean.py",
    "test_pipeline_fixes.py",
+   "test_past_currents.py",
    "test_chl_seam.py",
    "test_chl_fallback.py",
    "test_s3_ci.py",
@@ -54,8 +55,10 @@
     "test_pages.py",
     "test_warning_list.py",
     "test_warning_order.py",
+    "test_storm_banner.py",
     "test_trip_options.py",
     "test_trip_restrictions.py",
+    "test_plan_short.py", "test_plan_form.py",
     "test_area_rules.py",
     "test_warning_timing.py",
     "test_plan_grounds.py",
@@ -88,9 +91,13 @@
     "test_map_start.py",
     "test_message_place.py",
     "test_live_review.py",
+    "test_catch_new.py",
     "test_catch_place.py",
     "test_past_catches.py",
-    "test_v088.py"
+    "test_v088.py",
+    "test_short_panel.py",
+    "test_layer_buttons.py",
+    "test_spot_names.py"
   ],
   "server": [
    "test_crew_server.mjs"

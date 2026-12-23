@@ -211,7 +211,7 @@ async def main():
 
         # ---- 9. 320x640, Map, Temps, with the pinned data's outage notes
         ctx, pg, errs = await page(vp=(320, 640))
-        await pg.click('#modes button[data-mode="temps"]'); await pg.wait_for_timeout(1200)
+        await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.click('#btnLayers'); await pg.wait_for_timeout(1200)   # (the map's own switches are in the Layers panel, Dec 22)
         s = await pg.evaluate(ROWS); await pg.screenshot(path=f"{OUT}/lr-temps-320.png")
         check("9_the_outage_notice_shows", s['note']['warn'], s['note'])
         check("9_the_notice_is_one_line_until_tapped", s['note']['h'] <= s['note']['lh'] * 1.6 + 12 and not s['note']['open'], s['note'])

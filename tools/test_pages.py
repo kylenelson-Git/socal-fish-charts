@@ -6,6 +6,7 @@ where it came from; links still land where they show. Each piece has its own swi
 The deploy runs this on the minified build (true is !0 there), so nothing here depends on app.js's exact text.
     python3 tools/run_gate.py --only test_pages.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_pages.py)"""
 import asyncio, base64, datetime, json, os, re, sys, time, urllib.request
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('PAGES_SHOTS', '/tmp/pages-shots'); os.makedirs(OUT, exist_ok=True)
@@ -216,28 +217,29 @@ async def main():
         check("no_page_errors_plan_page", not errs, errs)
         await ctx.close()
 
-        # ---- 2. Trip plan: the planner's own controls and result on the page; Your plan on top; flags, never verdicts
+        # ---- 2. Trip plan: the planner's own controls and result on the page; the form folds behind Change; flags, never verdicts
         ctx, pg, errs = await page(extra=ONE)
         await tap(pg, '#tiles [data-go=plan]', 700); await tap(pg, '#hpage [data-pt=trip]', 700)
         s = await st(pg)
         tp = await pg.evaluate("""(() => ({ box: document.querySelector('#planBox').parentElement.id, inPage: !!document.querySelector('#p-trip').closest('#hpage'), go: document.querySelector('#planGo').offsetParent !== null,
-          your: document.querySelector('#hpgYour').innerText.replace(/\\s+/g, ' ').trim(), days: document.querySelectorAll('#planDays button').length, fish: document.querySelector('#planFish').options.length }))()""")
+          cards: document.querySelectorAll('#p-trip .hcard').length, change: !!document.querySelector('#planChange'), days: document.querySelectorAll('#planDays button').length, fish: document.querySelector('#planFish').options.length }))()""")
         check("trip_plan_is_a_page_with_the_planners_own_controls", s["page"] and s["tabs"] == ["trip"] and s["panel"] == ["p-trip"] and tp["box"] == "p-trip" and tp["inPage"] and tp["go"] and tp["days"] >= 3 and tp["fish"] > 5, {"s": s, "tp": tp})
-        check("before_a_plan_your_plan_says_how_to_make_one", "No plan yet" in tp["your"] and "Make my plan" in tp["your"], tp["your"])
+        check("before_a_plan_the_form_is_open_with_no_empty_plan_card", tp["go"] and not tp["cards"] and not tp["change"], tp)
         await pg.screenshot(path=f"{OUT}/trip-before.png")
         key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
         async def make(kn, wave, small):
             now = await pg.evaluate("Date.now()")
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000, kn=kn, wave=wave))])
-            if await pg.evaluate("document.querySelector('#planSmall').checked") != small: await pg.click('#planSmall')
+            if await pg.evaluate("document.querySelector('#planSmall').checked") != small: await plan_form(pg); await pg.click('#planSmall')
             await pg.evaluate("o => sfcT.plan.fix(o)", {'t': 66, 'chl': 0.5, 'cur': {'u': 0.1, 'v': 0.1}, 'wx': {}})
-            n0 = await pg.evaluate("sfcT.plan.stamp()"); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click('#planGo')
+            n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15"); await pg.click('#planGo')
             await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000); await pg.wait_for_timeout(500)
-            return await pg.evaluate("""(() => { const y = document.querySelector('#hpgYour'); return { text: y.innerText.replace(/\\s+/g, ' ').trim(), made: y.classList.contains('made'), flag: !!y.querySelector('.flag'),
+            return await pg.evaluate("""(() => { const y = document.querySelector('#planOut'), text = y.innerText.replace(/\\s+/g, ' ').trim(), top = y.firstElementChild.getBoundingClientRect().top;   // as it shows without a tap
+              document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }); return { text, top, high: innerHeight, made: !document.querySelector('#planGo').checkVisibility() && document.querySelector('#planChange').checkVisibility(), flag: !!y.querySelector('.planverdict.rough'),
               out: document.querySelector('#planOut').innerText, verdict: (document.querySelector('#planOut .planverdict') || {}).textContent || '' }; })()""")
         y = await make(6, 0.6, False)
         await pg.evaluate("document.querySelector('#hpage').scrollTop = 0"); await pg.wait_for_timeout(200)
-        check("after_a_plan_your_plan_shows_the_day_the_pick_the_first_spot_and_the_conditions", y["made"] and "Calico bass".upper() in y["text"].upper() and "First spot" in y["text"] and "nm from Mission Bay" in y["text"]
+        check("after_a_plan_its_page_shows_the_day_the_pick_the_first_spot_and_the_conditions", y["made"] and "Calico bass".upper() in y["text"].upper() and "from Mission Bay" in y["text"] and re.search(r"Where.{0,60} [\d.]+ nm", y["text"], re.I)
               and y["verdict"].strip()[:40] in y["text"] and not y["flag"], y)
         check("the_calm_plan_has_no_banned_words", not banned(y["text"] + " " + y["out"]), banned(y["text"] + " " + y["out"]))
         await pg.screenshot(path=f"{OUT}/trip-calm.png")
@@ -245,8 +247,7 @@ async def main():
         await pg.evaluate("document.querySelector('#hpage').scrollTop = 0"); await pg.wait_for_timeout(200)
         check("a_flagged_day_states_the_flag_in_plain_words", y2["made"] and y2["flag"] and re.search(r"(?i)limit|kn", y2["text"]) and not banned(y2["text"] + " " + y2["out"]), y2)
         await pg.screenshot(path=f"{OUT}/trip-flagged.png")
-        await tap(pg, '#hpgYour .hcbtn', 700)
-        check("your_plan_jumps_to_the_full_plan", await pg.evaluate("(() => { const r = document.querySelector('#planOut').getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; })()"))
+        check("make_my_plan_jumps_to_the_full_plan", all(0 <= q["top"] < q["high"] / 2 for q in (y, y2)), (y["top"], y2["top"]))
         await pg.go_back(); await pg.wait_for_timeout(500); s = await st(pg)
         check("back_from_trip_plan_goes_home", s["home"], s)
         await tap(pg, '#tiles [data-go=plan]', 700); s = await st(pg)

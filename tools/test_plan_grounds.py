@@ -14,6 +14,7 @@ Box Canyon or the Aliso pipe. What this file holds the planner to, on the pinned
 The deploy runs this on the minified build: nothing here depends on app.js's exact text except the switch's name.
     python3 tools/run_gate.py --only test_plan_grounds.py      (or: python3 -m http.server 8796 -d web &  python3 tools/test_plan_grounds.py)"""
 import asyncio, datetime, json, math, re, sys
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 # Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Before reading words, each icon is read back as
@@ -40,7 +41,7 @@ SEASON = [r"in season", r"its season", r"tail end", r"March to July", r"from the
 FLEET = [r"\bfleet\b", r"where the (sport)?boats", r"(sport)?boats (are|were|have been) (fishing|working|sitting|at|on|off|near)", r"landings? (is|are|were) fishing"]
 BANNED = [r"no[- ]?go", r"go for it", r"good day", r"\bsafe\b", r"\bunsafe\b", r"not today", r"stay home", r"should go", r"don['’]t go", r"\bgo\b"]
 def words(text, pats): t = re.sub(r"(?i)\bGo to\b", "", text); return [w for w in pats if re.search(w, t, re.I)]
-def plan_part(text): return text.split('📋')[0]   # the law's own words under the plan ("Open all year") are CDFW's, not the planner's
+def plan_part(text): return '\n'.join(l for l in text.split('\n') if '📋' not in l)   # all but the rules line, which now sits above the rows: the law's own words under the plan ("Open all year") are CDFW's, not the planner's
 def landings(day0, trips):   # day0: the newest report day; trips: (days back, landing, trip type, anglers, [[fish, kept, released, '']])
     d = lambda k: (day0 - datetime.timedelta(days=k)).isoformat()
     return {'v': 1, 'built': day0.isoformat() + 'T19:15:02+00:00', 'source': 'Fish Reports Network', 'note': 'test', 'srcs': [{'id': 'sd', 'name': 'SanDiegoFishReports.com', 'url': 'https://www.sandiegofishreports.com/'}],
@@ -90,10 +91,10 @@ async def main():
             now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000))])
             if day: await pg.evaluate("d => { const e = document.querySelector(`#planDays [data-day='${d}']`); if (e) e.click(); }", day); await pg.wait_for_timeout(600 if day else 0)
-            n0 = await pg.evaluate("sfcT.plan.stamp()"); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
+            n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: return None, ''
-            await pg.wait_for_timeout(300); await pg.evaluate(ICON_AS_TEXT); P = await pg.evaluate("sfcT.plan.last()"); txt = await pg.evaluate("document.querySelector('#planOut').innerText"); seen.append(plan_part(txt)); return P, txt
+            await pg.wait_for_timeout(300); await pg.evaluate(ICON_AS_TEXT); P = await pg.evaluate("sfcT.plan.last()"); txt = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)"); seen.append(plan_part(txt)); return P, txt
         names = lambda P, k='spots': [s['n'] for s in (P or {}).get(k, [])]
         sig = lambda P: P and (P['pick'], names(P), (P.get('lead') or {}).get('kind'), P.get('alts'), [(x['k'], x['n']) for x in P.get('backups', [])])
 

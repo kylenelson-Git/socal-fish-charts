@@ -50,7 +50,7 @@ async def run():
         await pg.click("#mineShare"); await pg.wait_for_timeout(400)
         out["shares"] = await pg.evaluate("window.__shares.map(s => ({url_before_hash: s.url.split('#')[0], has_hash: s.url.includes('#spots='), text: s.text}))")
         # 5. feedback, 6. refresh, 7. save offline maps of the area on screen
-        await pg.click("#top button.beta"); await pg.fill("#fbText", "Love it. Found fish at my secret hole"); await pg.click("#fbSend"); await pg.wait_for_timeout(1500)
+        await pg.evaluate("document.querySelector('#optPanel .beta').click()"); await pg.fill("#fbText", "Love it. Found fish at my secret hole"); await pg.click("#fbSend"); await pg.wait_for_timeout(1500)
         await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(400); await pg.click("#p-today .refresh"); await pg.wait_for_timeout(6000)
         out["catches_saved"] = await pg.evaluate("new Promise(r => { const q = indexedDB.open('sfc'); q.onsuccess = () => { try { const db = q.result, t = db.transaction(db.objectStoreNames[0]).objectStore(db.objectStoreNames[0]).count(); t.onsuccess = () => r(t.result); } catch (e) { r('?'); } }; q.onerror = () => r('?'); })")
         out["marks_saved"] = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]').length")

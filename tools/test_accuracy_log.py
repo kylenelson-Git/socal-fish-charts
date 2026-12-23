@@ -298,7 +298,7 @@ with tempfile.TemporaryDirectory() as d:
             pg = ctx.new_page(); body = {"v": json.dumps(acc_json(40))}
             pg.route("**/data/accuracy.json", lambda route: route.fulfill(status=200, content_type="application/json", body=body["v"]) if body["v"] else route.fulfill(status=404, body="no"))
             pg.goto(base + "index.html#map"); pg.wait_for_function("() => window.sfcT && sfcT.FC && sfcT.D")
-            pg.click("#btnSet"); pg.click("#setAcc"); pg.wait_for_function("() => !document.querySelector('#accCard').hidden && !/Loading/.test(document.querySelector('#accBody').textContent)")
+            pg.click("#btnLayers"); pg.click("#btnSet"); pg.click("#setAcc"); pg.wait_for_function("() => !document.querySelector('#accCard').hidden && !/Loading/.test(document.querySelector('#accBody').textContent)")
             T, txt = tiles(pg), pg.inner_text("#accBody")
             check("page: opens from ⚙️ Settings and closes Settings", pg.is_hidden("#setCard") and pg.is_visible("#accCard"))
             check("page: one percentage each, rounded, except the water temperature (hidden Dec 15, 2026): current 88%, wind 81%, seas 63%",

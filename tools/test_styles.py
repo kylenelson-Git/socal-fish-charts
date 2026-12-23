@@ -5,6 +5,7 @@ button on Home opens a five-row menu that changes that same setting (so the map 
 CFG.styles = false (and ON = false in boot.js) is the app as in v0.31.0. The deploy runs this on the minified build (true is !0 there).
     python3 tools/run_gate.py --only test_styles.py"""
 import asyncio, datetime, json, os, re, sys, urllib.request
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('STYLES_SHOTS', '/tmp/styles-shots'); os.makedirs(OUT, exist_ok=True)
@@ -91,7 +92,7 @@ ZONES = """(() => { const vis = e => e && !e.closest('[hidden]') && getComputedS
   const box = e => { const r = e.getBoundingClientRect(), c = getComputedStyle(e), k = Math.max(parseFloat(c.borderTopLeftRadius) || 0, parseFloat(c.borderBottomRightRadius) || 0) * .3 + 2; return [r.left + k, r.top + k, r.right - k, r.bottom - k]; };
   const covered = [...document.querySelectorAll('#home, #hpage, #hlog, #ports')].some(vis); const m = document.querySelector('#map');
   const map = covered || !vis(m) ? null : (r => [r.left, r.top, r.right, r.bottom])(m.getBoundingClientRect());
-  const frames = [...document.querySelectorAll('#top, #modes, #tools button, #curPick button, #legend, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hud, #navbar, body > .card, #logForm, #fbForm, .leaflet-control-container .leaflet-control')].filter(vis).map(box);
+  const frames = [...document.querySelectorAll('#top, #modes, #tools button, .wb, #wbShelf, #difDays, #legend, #sheet, #readout, #optPanel, #low, #toast, #navbar, body > .card, #logForm, #fbForm, .leaflet-control-container .leaflet-control')].filter(vis).map(box);
   const scale = [...document.querySelectorAll('#legend .bar, #legend .lg i, #legend .lg.cur b[class*=w]')].filter(vis).map(e => (r => [r.left - 1, r.top - 1, r.right + 1, r.bottom + 1])(e.getBoundingClientRect()));
   return { map, frames, scale, w: innerWidth }; })()"""
 NVPIXMAP = """(async ([b64, zs]) => { const Z = Array.isArray(zs) ? zs : [zs], z = Z[0]; const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
@@ -351,6 +352,7 @@ async def main():
             check(f"{sd}: on_the_plan_page_a_re_apply_keeps_the_theme_color_and_strips_the_pages_never_navy", again == [TOK[sd]["bar"], TOK[sd]["theme"]], again)
             await tap(pg, '#hpage [data-pt=trip]', 700); r5, i5 = await contrast(pg, '#hpage, #hbar'); rows += r5; icons += i5
             await pg.screenshot(path=f"{OUT}/trip-{sd}.png")
+            await plan_form(pg)   # Stay in the bay is in the Boat and return row
             # the old form controls: unticked an empty outline, ticked filled with a tick; a picked chip has a tick: never color or fill alone
             boxes = await pg.evaluate("""(() => { const bs = [...document.querySelectorAll('#p-trip input[type=checkbox]')].filter(b => b.getClientRects().length).slice(0, 2); if (bs.length < 2) return null;
               bs[0].checked = false; bs[1].checked = true;
@@ -427,19 +429,19 @@ async def main():
         await pg.evaluate("sfcT.home.go('map')"); await pg.wait_for_timeout(700)
         # v0.35.0 (Kyle, 5:38 PM Dec 13: "Go with B"): on the map no red sheet; the map dimmed exactly as in Night; the frame red by the filter;
         # the strips black; every pixel outside the map and its color scale red and amber only
-        await pg.evaluate("sfcT.S.mode = 'temps'; sfcT.S.ov = 'temp'; sfcT.S.breaks = true; sfcT.S.cur = 'now'; sfcT.home.go('map')"); await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(1500)
+        await pg.evaluate("sfcT.S.mode = 'temps'; sfcT.S.ov = 'temp'; sfcT.S.breaks = true; sfcT.S.cur = 'now'; sfcT.home.go('map')"); await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(1500)
         mp = await pg.evaluate("""[getComputedStyle(document.querySelector('#nightRed')).display, +getComputedStyle(document.querySelector('#nightDim')).opacity, getComputedStyle(document.querySelector('#top')).backgroundColor,
           getComputedStyle(document.documentElement).backgroundColor, ['#top', '#modes', '#tools', '#legend', '#sheet'].map(s => getComputedStyle(document.querySelector(s)).filter)]""")
         # (B, 5:38 PM Dec 13: the map's real colors with the dimming; Kyle's 10:04 PM "1. Yes" took the dimming from Night only, so Night vision keeps .45)
         check("nv: on_the_map_no_red_sheet_the_map_dimmed_the_top_bar_and_the_strip_black", mp[0] == "none" and abs(mp[1] - .45) < .01 and mp[2] == "rgb(0, 0, 0)" and mp[3] == "rgb(0, 0, 0)"
               and all("url" in f for f in mp[4][:3] + mp[4][4:]), mp)
-        cp = await pg.evaluate("(e => [!e.hidden && e.getClientRects().length > 0, getComputedStyle(e).filter])(document.querySelector('#curPick'))")
-        check("nv: the_current_arrows_time_button_floating_on_the_map_is_red_by_the_filter", cp[0] and "url" in cp[1], cp)   # (a floating button: frame, not map)
+        cp = await pg.evaluate("(e => [!e.hidden && e.getClientRects().length > 0, getComputedStyle(e).filter])(document.querySelector('#lowLeft'))")
+        check("nv: the_temps_and_currents_buttons_floating_on_the_map_are_red_by_the_filter", cp[0] and "url" in cp[1], cp)   # (a floating button: frame, not map)
         z = await pg.evaluate(ZONES); px = await pg.evaluate(NVPIXMAP, [b64(await pg.screenshot(path=f"{OUT}/nvpix-map-temps.png")), z])
         check("nv: on_the_map_every_pixel_outside_the_map_and_its_scale_is_red_or_amber_only", z["map"] and len(z["frames"]) >= 5 and px["bad"] == 0 and px["framed"] > 20000, [px, len(z["frames"])])
         for vw, js in (("water_color", "sfcT.S.mode = 'temps'; sfcT.S.ov = 'chl'"), ("bottom", "sfcT.S.mode = 'gray'")):   # and the other two views, their legends too
             await pg.evaluate(js + "; sfcT.home.go('map')"); md = await pg.evaluate("sfcT.S.mode")
-            await pg.evaluate(f"document.querySelector('#modes [data-mode={md}]').click()"); await pg.wait_for_timeout(1500)
+            await pg.evaluate(f"document.querySelector('{'#btnTemps[aria-pressed=false]' if md == 'temps' else f'#modes [data-mode={md}]'}')?.click()"); await pg.wait_for_timeout(1500)
             z = await pg.evaluate(ZONES); px = await pg.evaluate(NVPIXMAP, [b64(await pg.screenshot(path=f"{OUT}/nvpix-map-{vw}.png")), z])
             check(f"nv: {vw}: on_the_map_every_pixel_outside_the_map_and_its_scale_is_red_or_amber_only", z["map"] and len(z["frames"]) >= 5 and px["bad"] == 0 and px["framed"] > 20000, [px, len(z["frames"])])
         check("no_page_errors_nv", not errs, errs); await ctx.close()
@@ -637,7 +639,7 @@ async def main():
         head = html[:html.index("</head>")]
         check("boot_js_is_the_first_script_and_comes_before_the_style_sheets", 'src="boot.js"' in head and head.index('src="boot.js"') < head.index('href="app.css"') and html.count("<script>") == 0)
         sw = urllib.request.urlopen(BASE + "sw.js").read().decode()
-        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v169" in sw)
+        check("boot_js_works_offline_and_the_shell_is_new", "'boot.js'" in sw and "sfc-shell-v173" in sw)
         css = urllib.request.urlopen(BASE + "home.css").read().decode()
         nv = re.findall(r'html\[data-sd="nv"\]\s*\{([^}]*)\}', css)
         cols = re.findall(r"#([0-9A-Fa-f]{6})\b", nv[0]) if len(nv) == 1 else []
@@ -649,18 +651,18 @@ async def main():
         check("one_theme_color_per_style_boot_js_table_matches_the_css_page_colors", bars and all(pages[k] and pages[k].group(1).upper() == bars[k] for k in bars), [bars, {k: v and v.group(1) for k, v in pages.items()}])
         # Dec 12 small bug ("credits behind the status pill"): the map's credits (the chart's "not for navigation", Esri's "Powered by Esri" when
         # it's on) sat under the bottom bar. On the map, at 390 and 320 px and in landscape, no bar covers any of them and all of it is on screen
-        COVER = """(() => { const a = document.querySelector('.leaflet-control-attribution'); if (!a) return 'none'; const r = a.getBoundingClientRect(), out = [];
+        COVER = """(() => { const a = document.querySelector('#credits'); if (!a) return 'none'; const r = a.getBoundingClientRect(), out = [];
           if (r.left < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.top < 0) out.push('off screen ' + [r.left, r.top, r.right, r.bottom].map(Math.round));
           for (let x = r.left + 2; x < r.right - 1; x += 5) for (let y = r.top + 2; y < r.bottom - 1; y += 4) { const e = document.elementFromPoint(x, y); if (e && !a.contains(e) && !e.closest('.leaflet-pane, .leaflet-control-container')) { out.push((e.closest('[id]') || e).id || e.tagName); break; } }
           return [...new Set(out)].slice(0, 4); })()"""
         for vp in ((390, 844), (320, 568), (844, 390)):
             ctx, pg, errs = await page(state={"port": 2, "screen": "day"}, vp=vp)
             await pg.evaluate("location.hash = '#map'"); await pg.wait_for_timeout(1200)
-            cov = await pg.evaluate(COVER); bar = await pg.evaluate("(b => !!b && b.getBoundingClientRect().height > 0)(document.querySelector('#botBar'))")
+            cov = await pg.evaluate(COVER); bar = await pg.evaluate("(b => !!b && /not for navigation/.test(b.innerText) && b.getBoundingClientRect().height > 0)(document.querySelector('#credits'))")
             check(f"the_maps_credits_are_never_under_the_bottom_bar_at_{vp[0]}x{vp[1]}", bar and cov == [], {"covered": cov, "bar": bar})
-            await pg.evaluate("document.querySelector('#botBar .barfold') && document.querySelector('#botBar .barfold').click()"); await pg.wait_for_timeout(700)
+            await pg.click("#btnLayers"); await pg.wait_for_timeout(700)
             cov2 = await pg.evaluate(COVER)
-            check(f"and_not_with_the_bar_opened_either_at_{vp[0]}x{vp[1]}", cov2 == [], cov2)
+            check(f"and_not_with_the_layers_panel_open_either_at_{vp[0]}x{vp[1]}", cov2 == [], cov2)
             await ctx.close()
         # Dec 15 sweep: a control's real tap area (what a finger can hit, its invisible ::after and its label included) is at least 44 px each
         # way: the beta badge, the status stamp, Plan's day chips and its small-boat and bay boxes, the spot list's buttons and the panel's close
@@ -673,11 +675,15 @@ async def main():
           const w = reach(-1, 0) + reach(1, 0) + 1, h = reach(0, -1) + reach(0, 1) + 1; if (w < 44 || h < 44) out[q] = [w, h]; } return out; })"""
         ctx, pg, errs = await page(state={"port": 2, "screen": "day"})
         await pg.evaluate("location.hash = '#map'"); await pg.wait_for_timeout(1200)
-        small = {"map": await pg.evaluate(HIT, ["button.beta", "#stamp"])}
+        small = {"map": await pg.evaluate(HIT, ["#stamp", "#btnTemps", "#tempsDay", "#btnCur"])}
+        line = await pg.evaluate("(() => { const r = document.querySelector('#credits').getBoundingClientRect(), a = document.querySelector('#crAll').getBoundingClientRect(); return [a.width, r.height, [...Array(9)].every((_, i) => { const e = document.elementFromPoint(r.left + 8 + i * (r.width - 16) / 8, r.top + r.height / 2); return e && e.closest('#credits'); }), !!document.elementFromPoint(a.left + a.width / 2, r.top - 8).closest('#crAll')]; })()")
+        check("the_whole_credits_line_opens_the_full_list", line[0] >= 44 and line[2] and line[3], line)   # a thin line on purpose (Dec 22): its words, all of it, and the strip above "All credits" answer a tap
+        await pg.click("#btnLayers"); await pg.wait_for_timeout(400); small["layers panel"] = await pg.evaluate(HIT, ["button.beta", "#optClose", "#ovPick button", "#tempOpts button", "#opTools button", "#btnSet"]); await pg.click("#optClose"); await pg.wait_for_timeout(300)
         await pg.evaluate("location.hash = '#plan'"); await pg.wait_for_timeout(1200)
         for tb, sels in (("trip", ["#planDays button", "#planBay", "#planSmall", "#cruiseRange", "#planSpeed", "#backTime"]), ("spots", ["#spotList button", "#sheetClose"])):
             t = await pg.query_selector(f"#hpage [data-pt={tb}]")
             if t: await t.click(); await pg.wait_for_timeout(800)
+            if tb == "trip": await plan_form(pg)
             small[tb] = await pg.evaluate(HIT, sels)
         check("every_small_control_has_a_44_px_tap_area_each_way", not any(v for v in small.values()), small)
         await ctx.close()

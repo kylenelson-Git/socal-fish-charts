@@ -96,8 +96,8 @@ COLORS = """(sel => { const out = []; const add = (el, p, c) => { for (const m o
   return out; })"""
 # the chrome over the map, and the badges on it that take the look (a catch count, a buoy, a distance, a group's mark): hidden, so what is
 # compared is the map's own colors and nothing else
-HIDE_UI = ("#top, #modes, #tools, #legend, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hbar, #hud, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
-           ".leaflet-control-container, #curPick, .landicon .lml, .baiticon, .buoytag, .stk, .cwm span, .wxm, .leg")
+HIDE_UI = ("#top, #modes, #tools, #legend, #sheet, #readout, #lowLeft, #low, #optPanel, #toast, #hbar, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
+           ".leaflet-control-container, .landicon .lml, .baiticon, .buoytag, .stk, .cwm span, .wxm, .leg")
 
 async def main():
     async with async_playwright() as p:
@@ -202,7 +202,7 @@ async def main():
             lg = await pg.evaluate("(c => parseFloat(c.borderTopLeftRadius))(getComputedStyle(document.querySelector('#legend')))")
             check(f"{sd}: the_legend_frame_has_8_to_10_px_corners", 8 <= lg <= 10, lg)
             await pg.screenshot(path=f"{OUT}/map-{sd}.png")
-            rows = await pg.evaluate(CONTRAST, '#top, #legend, #tools, #modes'); left = await pg.evaluate(COLORS, '#top, #tools, #modes')
+            rows = await pg.evaluate(CONTRAST, '#top, #legend, #tools, #modes, #waterBtns, #difDays, #wbShelf, #low'); left = await pg.evaluate(COLORS, '#top, #tools, #modes')
             left += [x for x in await pg.evaluate(COLORS, '#legend') if x[1] != 'color' or x[0] == 'legend']
             panels = {}
             for name, how, sel in (("settings", "sfcT.home.go('settings')", "#setCard"), ("whats_new", "document.querySelector('#setNews').click()", "#newsCard"),

@@ -26,7 +26,7 @@ async def main():
             await pg.route('**/data/app.json', served)
             await pg.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', JSON.stringify({ port: 2 })); localStorage.setItem('sfc.portSet', '1')")
             await pg.goto(BASE + 'index.html#map'); await pg.wait_for_selector("body[data-ready='1']", timeout=30000); await pg.wait_for_timeout(800)
-            await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(800)
+            await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(800)
             txt = await pg.evaluate("document.querySelector('.leaflet-control-attribution').textContent"); heads = await pg.evaluate("document.querySelector('#headsBox').textContent")
             check(f'{tag}: the credit {"names NASA’s copy once" if via else "is as before"}', txt.count(VIA) == (1 if via else 0) and txt.count('Water:') == 1, txt)
             check(f'{tag}: the Heads up line', (HEAD in heads) == via, heads)
