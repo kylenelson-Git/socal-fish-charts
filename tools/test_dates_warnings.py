@@ -274,6 +274,9 @@ async def main():
               return { shown: a.width > 0 && b.width > 0, over: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom, pick: [a.left, a.top, a.right, a.bottom], hud: [b.left, b.top, b.right, b.bottom], stamp: t.textContent, cut: t.scrollHeight > t.clientHeight + 1 }; })()""")
             check(f"map_{vp[0]}x{vp[1]}: the_now_button_never_covers_the_crosshairs_numbers", o["shown"] and not o["over"], o)
             check(f"map_{vp[0]}x{vp[1]}: the_headers_words_arent_cut", not o["cut"], o)
+            await pg.add_style_tag(content="body, button { font-family: 'DejaVu Sans' !important }"); await pg.wait_for_timeout(300)   # (each machine has its own system font: this is a wide one)
+            o = await pg.evaluate("(() => { const t = document.querySelector('#stamp'); return { cut: t.scrollHeight > t.clientHeight + 1, sizes: [t.scrollHeight, t.clientHeight, t.clientWidth] }; })()")
+            check(f"map_{vp[0]}x{vp[1]}: nor_in_a_wide_system_font", not o["cut"], o)
             await pg.screenshot(path=f"{OUT}/map-{vp[0]}x{vp[1]}.png"); await ctx.close()
 
         # ---- Settings and the map key
