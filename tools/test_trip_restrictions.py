@@ -309,6 +309,30 @@ async def hidden_hints(b):
     near, far = [await share(eve, "Dana Point Harbor", *at, "Yellowtail", "50", back="05:00", water=67) for at in ((33.05, -117.95), (32.88, -117.85))]
     say = [[l for l in x["share"].split("\n") if "return" in l.lower()] for x in (near, far)]
     check("a return typed before dawn doesn't give away the run", all(any(s["mine"] for s in x["P"]["spots"]) for x in (near, far)) and say[0] == say[1], say)
+    check("a return typed before dawn says the day isn't shown", say[0] == ["Planned return 5:00 AM PT. Day not shown: ask the skipper which day."], say)
+    r = await share(eve, "Dana Point Harbor", 33.05, -117.95, "Yellowtail", "50", back="16:00", water=67)
+    line = [l for l in r["share"].split("\n") if "return" in l.lower()]
+    check("a return typed for daylight carries its day, which the mark can't change", len(line) == 1 and "Dec 31" in line[0] and "4:00 PM" in line[0] and "Day not shown" not in line[0], line)
+    # a warning in water no stop is in, with the mark past every forecast zone: the plan lists it because it can't tell, so the share lists it wherever the mark is
+    def same(name, rows, say):
+        rows = [r for r in rows if any(s["mine"] for s in r["P"]["spots"])]
+        check(name, len(rows) == 2 and len({"|".join(s["n"] for s in r["P"]["spots"]) for r in rows}) == 1 and rows[0]["share"] == rows[1]["share"] and all(x in rows[0]["share"] for x in say),
+              ([[s["n"] for s in r["P"]["spots"]] for r in rows], [[l[:200] for l in r["share"].split("\n")[:6]] for r in rows]))
+    far = gale(APR, ["PZZ673"], 1, 60)
+    for port, places in (("Dana Point Harbor", ((33.05, -117.95), (32.50, -117.30))), ("Point Loma", ((32.60, -117.75), (31.9, -118.4)))):
+        same(f"{port}: a gale far up the coast doesn't tell a mark past the forecast zones from one inside them", [await share(APR, port, *at, "Yellowtail", "80", water=67, alerts=far) for at in places], ["Gale Warning"])
+    late = gale(APR, ["PZZ655", "PZZ740"], 41, 46)   # 3 AM to 8 AM the morning after
+    late["features"][0]["properties"]["event"] = "Small Craft Advisory"
+    same("a warning after a return typed before dawn is shared wherever the mark is", [await share(APR, "Dana Point Harbor", *at, "Yellowtail", "50", back="05:00", water=67, alerts=late) for at in ((33.42, -117.72), (32.88, -117.85))], ["Small Craft Advisory"])
+    twin = gale(APR, ["PZZ655"], 1, 60)
+    twin["features"] += gale(APR, ["PZZ740", "PZZ745"], 1, 60)["features"]
+    for f, what in zip(twin["features"], ("Northern text.", "Southern text.")):
+        f["properties"].update(id="x", description="* WHAT..." + what)
+    r = await share(APR, "Dana Point Harbor", 33.05, -117.95, "Yellowtail", "50", water=67, alerts=twin)
+    check("two gales that differ only in their water are both shared", all(x in r["plan"] and x in r["share"] for x in ("Northern text.", "Southern text.")), r["share"][:900])
+    bay, sea = [await share(APR, "Point Loma", *at, "Halibut", "15", bay=on) for at, on in (((32.70, -117.23), True), ((32.66, -117.27), False))]
+    say = [[l for l in x["share"].split("\n") if "ount" in l] for x in (bay, sea)]
+    check("a plan with a saved mark shares no landing counts, which bay-only leaves out", say == [[], []], say)
     r = await share(eve, "Dana Point Harbor", 33.36, -117.62, "Sheephead", "50", back="04:45")
     check("a plan emptied by the season shares no start worked out from the mark", not r["P"]["spots"] and "past midnight" in r["share"] and "Calculated start" not in r["share"], r["share"])
 
