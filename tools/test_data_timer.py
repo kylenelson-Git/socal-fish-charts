@@ -102,6 +102,11 @@ for name, (status, body), why in (('wind.json', (200, b''), 'empty'), ('bait.jso
     code, log = run_carry('quick', d)
     check(f'D. {name} {why} on the live site: the run stops before publishing (exit 1, one ::error:: line naming it)',
           code == 1 and f'{name} ({why})' in log and log.count('::error::') == 1, (code, log))
+for status, body in ((503, b'oops'), (200, b''), (200, b'{"v": 1, "pa'), (None, b'')):   # the one extra that never holds up the buoys (day_pass.py)
+    SPECIAL.clear(); SPECIAL['daypass.json'] = (status, body)
+    d = os.path.join(TMP, f'carry-pass-{status}-{len(body)}'); os.makedirs(d)
+    code, log = run_carry('quick', d)
+    check(f'D. a satellite pass file the live site can\'t give ({status}, {len(body)} bytes): the run goes on without a pass', code == 0 and json.load(open(os.path.join(d, 'daypass.json'))) == {'v': 1, 'pass': None} and '::warning::' in log, (code, log))
 SPECIAL.clear()
 code, log = run_carry('quick', os.path.join(TMP, 'carry-gone'))   # (a folder that isn't there: can't write)
 check('D. ... and so does a file it can\'t write (exit 1 and the line, not a crash)', code == 1 and "can't write" in log, log)

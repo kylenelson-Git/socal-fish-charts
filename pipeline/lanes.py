@@ -21,6 +21,7 @@ TIMER_ON = False
 CARRY = {"quick": ["app.json", "history.json", "status.json", "currents.json", "curfc.json", "pastcur.json", "daypass.json", "wind.json", "bait.json", "landings.json", "baja.json", "storms.json"],
          "hourly": ["app.json", "history.json", "status.json", "baja.json"],
          "full": []}
+EXTRA = {"daypass.json": b'{"v":1,"pass":null}'}   # an extra choice on the map (day_pass.py): when the live site can't give it, the run goes on with none
 REQUIRED = {"app.json"}          # without the chart the app has nothing to show: such a run publishes nothing
 FUTURE_MIN, ASKED_MAX_H = 15, 6  # a time further ahead can't be right; a tick older than this isn't this run's
 STALE_MIN, FIRST_ALERT_MIN, ALERT_HOUR_UTC = 120, 240, 15
@@ -66,6 +67,7 @@ def carry(lane_, base, data=DATA, getter=get):
         if why is None:
             try: json.loads(raw); why = None if raw.strip() else "empty"
             except ValueError: why = "empty" if not raw.strip() else "not valid JSON"
+        if why and name in EXTRA: raw, why = EXTRA[name], print(f"::warning::carry: {name} ({why}): none this run")
         if why: bad.append(f"{name} ({why})"); continue
         try:
             with open(os.path.join(data, name), "wb") as f: f.write(raw)

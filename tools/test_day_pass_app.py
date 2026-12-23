@@ -3,6 +3,7 @@ data/daypass.json (pipeline/day_pass.py, tested in test_day_pass.py) becomes "To
 filled in, no break lines, its own time wherever a temperature is read. Latest stays the map that opens first. The number in a name is the requirement's.
     python3 tools/run_gate.py --only test_day_pass_app.py"""
 import asyncio, base64, datetime, json, os, sys
+import numpy as np
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('PASS_SHOTS', '/tmp/pass-shots'); os.makedirs(OUT, exist_ok=True)
@@ -18,12 +19,14 @@ def check(name, ok, info=None):
     global passes
     if ok: passes += 1; print(f"PASS {name}", flush=True)
     else: fails.append(name); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); SEA = np.load(os.path.join(ROOT, 'pipeline', 'b_sea.npy')).astype(bool)   # the chart's water (0.01 degree, from 30.3 N 120.6 W): a real pass is blank on land
+water = lambda la, lo: bool(SEA[min(max(round((la - 30.3) / .01), 0), SEA.shape[0] - 1), min(max(round((lo + 120.6) / .01), 0), SEA.shape[1] - 1)])
 def made(t="2026-12-11T21:40Z", add=0., cloud=lambda la, lo: la < 32.85, **over):   # south row first, as pipeline/day_pass.py writes it
     b = bytearray()
     for j in range(GRID["ny"]):
         for i in range(GRID["nx"]):
             la, lo = GRID["lat0"] + j * GRID["res"], GRID["lon0"] + i * GRID["res"]
-            b.append(255 if cloud(la, lo) else round((58 + (la - 32) * 3 + add - 45) / .16))
+            b.append(255 if cloud(la, lo) or not water(la, lo) else round((58 + (la - 32) * 3 + add - 45) / .16))
     return {"v": 1, "built": "2026-12-11T23:05Z", "pass": {"sat": "NOAA-20", "t": t, "day": t[:10], "seen": 47, "buoys": {"n": 9, "mid": .1}, "credit": "NOAA/STAR, NASA PO.DAAC", "grid": dict(GRID), "t16": "t16:" + base64.b64encode(bytes(b)).decode(), **over}}
 NONE = {"v": 1, "built": "2026-12-11T23:05Z", "pass": None}
 STATE = """(() => { const vis = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden', q = s => [...document.querySelectorAll(s)].filter(vis), box = e => { const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
@@ -56,18 +59,20 @@ async def main():
     only = os.environ.get('ONLY', '')
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        async def page(vp=(390, 844), state=None, day=None, fix=FIX, app=None, alerts=(), offline=False):
+        async def page(vp=(390, 844), state=None, day=None, fix=FIX, app=None, alerts=(), sw=False):
             """day: what data/daypass.json holds (None: no such file); app: function(app.json) -> app.json"""
             touch = vp[0] < 1000
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=touch, has_touch=touch, reduced_motion='reduce', timezone_id='America/Los_Angeles')
             await ctx.add_init_script("localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.ver', '\"9.9.9\"'); if (!localStorage.getItem('sfc.state')) localStorage.setItem('sfc.state', " + json.dumps(json.dumps({"port": 2, "mode": "temps", **(state or {})})) + ");")
             pg = await ctx.new_page(); errs = []; pg.file = day; pg.app = app; pg.asked = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); pg.on("request", lambda r: pg.asked.append(r.url)); await pg.clock.install(time=fix)
-            await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            
+            if not sw: await pg.route("**/sw.js", lambda r: r.abort())
+            await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
             async def serve(route):
                 if pg.file is None: await route.fulfill(status=404, body='')
                 elif pg.file == 'down': await route.abort()
                 else: await route.fulfill(status=200, content_type='application/json', body=pg.file if isinstance(pg.file, str) else json.dumps(pg.file))
-            await pg.route("**/data/daypass.json", serve)
+            await ctx.route("**/data/daypass.json", serve); await pg.route("**/data/daypass.json", serve)
             async def chart(route):
                 j = json.loads(await (await route.fetch()).text()); await route.fulfill(status=200, content_type='application/json', body=json.dumps(pg.app(j) if pg.app else j))
             await pg.route("**/data/app.json", chart)
@@ -128,7 +133,7 @@ async def main():
             check("7_an_afternoon_pass_says_so", "Surface, afternoon" in s["read"] and "warmer than a boat’s gauge" in s["readAll"] and "satellite where clear" not in s["readAll"], [s["read"], s["readAll"][:700]])
             await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", CLOUD); s = await st(pg, 700)
             check("6_a_tapped_spot_says_cloud", "Cloud, not seen" in s["read"] and "Today 1:40 PM" in s["read"] and s["readAll"].count("Cloud, not seen") >= 2 and "Surface, afternoon" not in s["read"], [s["read"], s["readAll"][:600]])
-            await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", LAND); s = await st(pg, 900); check("6_a_tap_on_land_is_not_cloud", "Cloud" not in s["read"], s["read"])
+            await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", LAND); s = await st(pg, 900); check("6_a_tap_on_land_is_not_cloud", "Cloud" not in s["readAll"], [s["read"], s["readAll"][:600]])
             await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", (29.9, -117.4)); s = await st(pg, 700); check("6_south_of_the_chart_is_not_cloud", "Cloud" not in s["read"], s["read"])
             await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", CLOUD); await pg.click("#readout .x"); await day(pg, 'temps', 'Latest'); await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", CLOUD); s = await st(pg, 600); check("6_latest_reads_as_before", "Cloud" not in s["readAll"] and "est." in s["read"], s["read"])
             await close(ctx, "readings", errs)
@@ -144,7 +149,10 @@ async def main():
             check("8_gone_at_24_hours_and_latest_is_back", s["day"].startswith("Latest") and not has(s) and len(s["days"]) >= 3 and "1:40" not in s["stamp"] and "24 hours" in s["toast"], [s["day"], s["days"], s["stamp"], s["toast"]]); await close(ctx, "old", errs)
             full = lambda j: {**j, "built": "2026-12-11T23:30Z", "sdays": j["sdays"][1:] + ["2026-12-11"]}
             ctx, pg, errs = await page(day=made(), app=full); s = await shelf(pg); check("8_gone_when_that_days_full_map_is_here", not has(s), s["days"]); await close(ctx, "full", errs)
-            ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = full; s = await refresh(pg); s2 = await shelf(pg); check("8_gone_when_the_full_map_arrives_while_open", s["day"].startswith("Latest") and not has(s2), [s["day"], s2["days"]]); await close(ctx, "arrives", errs)
+            ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = full; s = await refresh(pg); s2 = await shelf(pg); check("8_gone_when_the_full_map_arrives_while_open", s["day"].startswith("Latest") and not has(s2) and "newest look" in s["toast"], [s["day"], s2["days"], s["toast"]]); await close(ctx, "arrives", errs)
+            ctx, pg, errs = await page(day=made()); await onpass(pg); pg.app = lambda j: {**j, "built": "2026-12-11T23:30Z"}; s = await refresh(pg); r = await pg.evaluate(read, CLEAR); check("2_a_new_build_with_the_same_days_keeps_the_pass_on", "1:40 PM" in s["day"] and "1:40 PM" in s["stamp"] and abs(r["t"] - 61) < .15 and s["breaks"].startswith("0"), [s["day"], s["stamp"], r, s["breaks"]])
+            s = await day(pg, 'temps', 'Latest'); r = await pg.evaluate(read, CLEAR); check("and_latest_is_the_new_builds_own", s["day"].startswith("Latest") and abs(r["t"] - 61) > 1 and not s["breaks"].startswith("0"), [s["day"], r]); await close(ctx, "rebuilt", errs)
+            ctx, pg, errs = await page(day=made(cloud=lambda la, lo: la < 33.4)); await onpass(pg); a = (await pg.evaluate(read, CLEAR))["t"]; pg.file = made(); s = await refresh(pg); r = await pg.evaluate(read, CLEAR); w = await pg.evaluate(WATER, CLEAR); check("the_same_pass_sent_again_with_more_water_is_drawn", a is None and r["t"] is not None and w["gray"] == 0, [a, r, w]); await close(ctx, "resent", errs)
             ctx, pg, errs = await page(day=made()); await onpass(pg); pg.file = NONE; s = await refresh(pg); s2 = await shelf(pg); check("8_gone_when_the_build_takes_it_out", s["day"].startswith("Latest") and not has(s2) and s["toast"], [s["day"], s2["days"], s["toast"]]); await close(ctx, "taken", errs)
             ctx, pg, errs = await page(day=NONE); s = await shelf(pg); check("no_pass_yet", not has(s)); pg.file = made(); await refresh(pg); s = await st(pg); check("1_a_new_pass_joins_an_open_list", has(s) and s["day"].startswith("Latest"), [s["days"], s["day"]]); await close(ctx, "joins", errs)
             ctx, pg, errs = await page(day=made("2026-12-11T20:00Z")); await day(pg, 'temps', '12:00 PM'); pg.file = made(add=3); s = await refresh(pg); r = await pg.evaluate(read, CLEAR)
@@ -154,8 +162,10 @@ async def main():
 
         async def offline():
             ctx, pg, errs = await page(day=made()); await onpass(pg); pg.file = 'down'; s = await refresh(pg); check("9_offline_keeps_the_last_pass_and_its_time", "1:40 PM" in s["day"] and "1:40 PM" in s["stamp"], [s["day"], s["stamp"]]); await close(ctx, "down", errs)
-            # the app's own offline copy (web/sw.js) keeps this file with the rest of the newest data
-            src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'web', 'sw.js')).read(); check("9_the_offline_copy_keeps_it", "daypass" in src.split("now|history")[0].split("app|currents")[-1] or "daypass" in src)
+            # closed, no signal, opened again: the app's own offline copy (web/sw.js) still has the pass and its time
+            ctx, pg, errs = await page(day=made(), sw=True); await pg.evaluate("navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready).then(() => 0)"); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+            on = await pg.evaluate("!!navigator.serviceWorker.controller"); pg.file = 'down'; await ctx.unroute_all(); await ctx.route("**/*", lambda r: r.abort("internetdisconnected")); await pg.unroute_all(); await pg.reload(); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1500)
+            await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(400); s = await onpass(pg); check("9_reopened_with_no_signal_the_saved_pass_is_there_with_its_time", on and "1:40 PM" in s["day"] and "1:40 PM" in s["stamp"], [on, s["day"], s["stamp"]]); await close(ctx, "reopen", errs)
 
         async def bad():
             g = made(); short = made(); short["pass"]["t16"] = short["pass"]["t16"][:-8]; far = made(); far["pass"]["grid"]["lat0"] = 20.29; coarse = made(); coarse["pass"]["grid"]["res"] = 0
@@ -174,7 +184,8 @@ async def main():
             gale = [{"id": "g", "properties": {"id": "g", "event": "Gale Warning", "severity": "Severe", "certainty": "Likely", "urgency": "Expected", "messageType": "Alert", "status": "Actual", "headline": "Gale Warning until Sat 4 AM", "description": "Winds 34 kt", "sent": (FIX - H).isoformat(), "effective": (FIX - H).isoformat(), "onset": (FIX - H).isoformat(), "expires": (FIX + 12 * H).isoformat(), "ends": (FIX + 15 * H).isoformat(), "geocode": {"UGC": ["PZZ740", "PZZ750", "PZZ745", "PZZ775"]}, "affectedZones": []}}]
             ctx, pg, errs = await page(day=made(), alerts=gale); await until(pg, "/Gale/.test(document.querySelector('#stamp').textContent)"); s = await onpass(pg); check("a_warning_still_leads_and_the_time_stays_on_the_map", "Gale" in s["stamp"] and "1:40 PM" in s["day"] and "1:40 PM" in s["key"], [s["stamp"], s["day"], s["key"]]); await close(ctx, "gale", errs)
             ctx, pg, errs = await page(day=made(), app=lambda j: {**j, "stats": {**j["stats"], "fromSharp": "2026-12-07"}, "sdays": j["sdays"][:-2]}); s = await onpass(pg); check("an_old_full_map_does_not_hide_the_pass_explanation", "NOAA-20" in s["note"] and "1:40 PM" in s["stamp"], [s["note"], s["stamp"]]); await close(ctx, "late", errs)
-            ctx, pg, errs = await page(day=made()); await onpass(pg); home = await pg.evaluate("sfcHome && typeof sfcHome === 'object' ? !!document.querySelector('#home') : true"); log = await pg.evaluate("([a, o]) => sfcT.layers.today(a, o)", CLOUD); check("the_catch_log_and_home_keep_todays_whole_map", home and log is not None, log); await close(ctx, "log", errs)
+            ctx, pg, errs = await page(day=made()); await onpass(pg); live = await pg.evaluate("([a, o]) => sfcT.layers.today(a, o)", CLEAR); log = await pg.evaluate("([a, o]) => sfcT.lr.capture({ lat: a, lng: o }, Date.now())", CLEAR); shown = (await pg.evaluate(read, CLEAR))["t"]
+            check("a_catch_logged_on_a_pass_saves_todays_map_and_its_day", log and abs(log["sst"]["f"] - live) < .06 and abs(log["sst"]["f"] - shown) > 1 and log["sst"]["day"] == "2026-12-09", [log and log.get("sst"), live, shown]); await close(ctx, "log", errs)
 
         async def sizes(k):
             vp = SIZES[k]; ctx, pg, errs = await page(vp, day=made("2026-12-11T20:40Z"), state={"cur": "now", "cross": True}); s = await shelf(pg); await pg.screenshot(path=f"{OUT}/{k}-shelf.png")

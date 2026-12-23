@@ -9,7 +9,9 @@ and packing as the sharp daily map, so l3s_nasa.py's box, login and downloader a
 use. Credit: CREDIT.
 
 Each build that isn't buoys-only asks NASA's catalog once (no login) and downloads the passes it hasn't seen, under 1 MB each, 4 to 7 a
-day. A pass is kept in in/daypass/ until it is MAX_AGE_H old. The one published is the newest that
+day. NASA cuts the files every 10 minutes, so a crossing can come in two: files that follow each other within JOIN_MIN are one pass
+(NOAA-20's next crossing is 100 minutes later). Each is kept in in/daypass/ until its pass is MAX_AGE_H old. The one published is the
+newest that
   - saw at least MIN_SHARE of the chart's water with top-quality readings (all others are left out), 46 to 82 F;
   - reads within MAX_OFF_F of the buoys near its own time (the middle difference of at least MIN_BUOYS), from the buoy readings fetch.py
     and now.py already download: no request of its own;
@@ -31,7 +33,9 @@ NAME = re.compile(r"(\d{14})-STAR-L3U_GHRSST-SSTsubskin-VIIRS_N20-ACSPO_V2\.80-v
 MAX_AGE_H, MIN_SHARE = 24, 0.20
 F_MIN, F_MAX, ODD_SHARE = 46.0, 82.0, 0.01     # a reading outside is dropped; more than 1% of them outside refuses the pass
 MIN_BUOYS, MAX_OFF_F, BUOY_MIN = 3, 2.0, 60    # buoys read within an hour of the pass
+JOIN_MIN, SCRAP = 11, 0.01                     # two files of one crossing; a file that saw less than this share isn't kept
 BUDGET_S, MAX_NEW, MAX_TRIES = 100, 8, 3       # seconds for NASA; downloads a build; a damaged file is asked for this often
+MAX_GONE = 2                                   # files NASA lists but can't serve before it is left alone until the next build
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, "..", "web", "data")
 PT, UTC = ZoneInfo("America/Los_Angeles"), dt.timezone.utc
 SEA = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "b_sea.npy")).astype(bool)
@@ -135,14 +139,19 @@ def collect(folder, st, now, env, http, budget):
             todo = [e for e in catalog(now, http, clock) if wanted(e)][:MAX_NEW]
             if not todo: return
             N.ensure_h5py(clock); tok = pace.get_token(user, pw, http, clock)
+            gone = 0
             with tempfile.TemporaryDirectory() as tmp:
                 for e in todo:
                     p, x = os.path.join(tmp, "p.nc4"), {"updated": e["updated"]}; keep = os.path.join(folder, e["name"] + ".npz"); old = st.get(e["name"], {})
                     try:
                         pace.download(N.box_url(e["url"]), p, tok, http, clock, N.MAX_BYTES); v = read_pass(p, e["t"]); x["share"] = round(share_of(v), 4)
-                        if share_of(v) >= MIN_SHARE: np.savez_compressed(keep, f=np.round(v, 2).astype("f4")); x["kept"] = True
+                        if share_of(v) >= SCRAP: np.savez_compressed(keep, f=np.round(v, 2).astype("f4")); x["kept"] = True
                         print(f"daypass: {stamp(e['t'])} saw {100 * x['share']:.0f}% of the water")
-                    except N.Damaged as err: x["tries"] = (old.get("tries", 0) if old.get("updated") == e["updated"] else 0) + 1; x["why"] = str(err); print(f"daypass: {stamp(e['t'])} {err}")
+                    except N.Damaged as err: x["tries"] = (old.get("tries", 0) if old.get("updated") == e["updated"] else 0) + 1; x["why"] = str(err); x.update({k: old[k] for k in ("kept", "share", "buoys") if old.get("kept") and k in old}); print(f"daypass: {stamp(e['t'])} {err}")   # (a good copy in hand stands)
+                    except pace.PaceError as err:   # listed but not served: the others may be, and it is asked for again next build
+                        gone += 1
+                        if "login refused" in str(err) or not str(err).startswith("NASA answered HTTP") or gone >= MAX_GONE: raise
+                        print(f"daypass: {stamp(e['t'])} {err}"); continue
                     except N.TimesUp: raise
                     except N.NasaError as err: x["why"] = str(err); print(f"daypass: {stamp(e['t'])} refused: {err}")   # for what is in it: asked for again only when NASA posts it again
                     if not x.get("kept") and os.path.exists(keep): os.remove(keep)
@@ -157,25 +166,39 @@ def full_day(data):
     except (OSError, ValueError, KeyError, IndexError, TypeError): return ""
 
 
+def crossings(names):
+    """The files, newest first, as crossings: [[name, ...], ...]. Files that follow each other within JOIN_MIN are one."""
+    out = []
+    for name in sorted(names, reverse=True):
+        if out and pass_time(out[-1][-1]) - pass_time(name) <= dt.timedelta(minutes=JOIN_MIN): out[-1].append(name)
+        else: out.append([name])
+    return out
+
+
 def choose(folder, st, now, rows, last_full):
     """The newest kept pass that passes every check, as the app reads it, or None. A pass checked against the buoys once stays checked."""
-    for name in sorted((k for k, x in st.items() if x.get("kept")), reverse=True):
-        t, x = pass_time(name), st[name]; day = t.astimezone(PT).date().isoformat()
-        if day <= last_full: continue
-        kept = os.path.join(folder, name + ".npz")
-        try:
-            with np.load(kept) as z: v = z["f"].astype(float)
-            if v.shape != WATER.shape: raise ValueError("size")
-        except Exception as e:  # noqa: BLE001 - a damaged copy: fetched again next build
-            print(f"daypass: the kept copy of {stamp(t)} can't be read ({type(e).__name__})")
-            if os.path.exists(kept): os.remove(kept)
-            continue
+    for names in crossings(k for k, x in st.items() if x.get("kept")):
+        parts = {}
+        for name in names:
+            kept = os.path.join(folder, name + ".npz")
+            try:
+                with np.load(kept) as z: v = z["f"].astype(float)
+                if v.shape != WATER.shape: raise ValueError("size")
+                parts[name] = v
+            except Exception as e:  # noqa: BLE001 - a damaged copy: fetched again next build
+                print(f"daypass: the kept copy of {stamp(pass_time(name))} can't be read ({type(e).__name__})")
+                if os.path.exists(kept): os.remove(kept)
+        if not parts: continue
+        main = max(parts, key=lambda k: share_of(parts[k])); v, t, x = parts[main], pass_time(main), st[main]   # its time: the part that saw the most
+        for name in parts: v = np.where(np.isnan(v), parts[name], v)
+        day = t.astimezone(PT).date().isoformat()
+        if share_of(v) < MIN_SHARE or day <= last_full or now - t >= dt.timedelta(hours=MAX_AGE_H): continue
         b = x.get("buoys") or {}
-        if b.get("n", 0) < MIN_BUOYS: b = x["buoys"] = against_buoys(v, t, rows)
+        if b.get("n", 0) < MIN_BUOYS or b.get("of") != sorted(parts): b = x["buoys"] = {**against_buoys(v, t, rows), "of": sorted(parts)}
         if b["n"] < MIN_BUOYS: print(f"daypass: {stamp(t)} waits: only {b['n']} buoys to check it with"); continue
         if abs(b["mid"]) > MAX_OFF_F: print(f"daypass: {stamp(t)} left out: {b['mid']:+.1f} F from the {b['n']} buoys"); continue
         q = np.where(np.isnan(v), 255, np.clip(np.rint((v - 45) / 0.16), 0, 254)).astype("u1")[::-1]   # big_export.py's T16, south row first
-        return {"sat": SAT, "t": stamp(t), "day": day, "seen": round(100 * share_of(v)), "buoys": b, "credit": CREDIT,
+        return {"sat": SAT, "t": stamp(t), "day": day, "seen": round(100 * share_of(v)), "buoys": {"n": b["n"], "mid": b["mid"]}, "credit": CREDIT,
                 "grid": {"lat0": round(float(LAT[-1]), 4), "lon0": round(float(LON[0]), 4), "res": N.STEP, "nx": len(LON), "ny": len(LAT)}, "t16": "t16:" + base64.b64encode(q.tobytes()).decode()}
     return None
 
@@ -189,7 +212,7 @@ def run(now=None, env=None, http=None, budget=BUDGET_S):
             folder = os.path.join(HERE, "in", "daypass"); os.makedirs(folder, exist_ok=True); st = load(folder)
             try: collect(folder, st, now, env, http, budget)
             except N.NasaError as e: print(f"::warning::Same-day pass: NASA wasn't any help ({e}); a pass in hand stands until it is {MAX_AGE_H} hours old")
-            for k in [k for k in st if not now - dt.timedelta(hours=MAX_AGE_H) < pass_time(k) <= now]: del st[k]
+            for k in [k for k in st if not now - dt.timedelta(hours=MAX_AGE_H, minutes=JOIN_MIN) < pass_time(k) <= now]: del st[k]   # (a crossing's first half stays as long as its second)
             for f in os.listdir(folder):
                 if f.endswith(".npz") and not st.get(f[:-4], {}).get("kept"): os.remove(os.path.join(folder, f))
             got = choose(folder, st, now, buoy_rows(os.path.join(HERE, "in")) if any(x.get("kept") for x in st.values()) else [], full_day(DATA))

@@ -8170,22 +8170,23 @@ function passFrom(j) {
   if (!g || ![g.lat0, g.lon0, g.res].every(Number.isFinite) || !(g.res > 0) || ![g.nx, g.ny].every(n => Number.isInteger(n) && n > 1 && n < 1000)) return null;
   // it has to reach across the whole chart, or water it doesn't cover would be striped as cloud
   if (g.lat0 > G.lat0 + g.res || g.lon0 > G.lon0 + g.res || g.lat0 + g.res * (g.ny - 1) < G.lat0 + G.res * (G.ny - 1) - g.res || g.lon0 + g.res * (g.nx - 1) < G.lon0 + G.res * (G.nx - 1) - g.res) return null;
-  try { const a = unpack(p.t16); return a.length === g.nx * g.ny ? { t, day: laDay(new Date(t)), seen: p.seen, credit: p.credit, f: sampler(a, 100, -9000, g) } : null; } catch (e) { return null; }
+  try { const a = unpack(p.t16); return a.length === g.nx * g.ny ? { t, day: laDay(new Date(t)), seen: p.seen, credit: p.credit, raw: p.t16, f: sampler(a, 100, -9000, g) } : null; } catch (e) { return null; }
 }
 const passNow = () => { if (!PASS || !D) return null; const age = Date.now() - PASS.t, full = (D.sdays || [])[(D.sdays || []).length - 1]; return age <= PASS_MS && age > -6e5 && !(full && full >= PASS.day) ? PASS : null; };
 const dayOn = () => dayIdx === PASS_K ? PASS : dayIdx != null && HIST ? HIST.days[dayIdx] : null;   // the day or pass on the map; null: Latest
 const passDay = p => p.day === laDay(new Date()) ? 'Today' : dayWord(p.day), dayTag = d => d.f ? `${passDay(d)} ${fmtClock.format(d.t)}` : lab(d.day);
 const passPM = () => { if (dayIdx !== PASS_K) return false; const h = hourOf(PASS.t); return h >= 12 && h < 18; };
-const cloudAt = ll => dayIdx === PASS_K && inChartGrid(ll.lat, ll.lng) && PASS.f(ll.lat, ll.lng) == null && todayTemp()(ll.lat, ll.lng) != null;   // water the pass's satellite could not see
+const cloudAt = ll => dayIdx === PASS_K && inChartGrid(ll.lat, ll.lng) && PASS.f(ll.lat, ll.lng) == null && todayTemp()(ll.lat, ll.lng) != null && !onLand(ll.lat, ll.lng);   // water the pass's satellite could not see
 function passCheck() {   // its time is up, or that day's full map is here
   if (PASS && !passNow() && dayIdx !== PASS_K) { PASS = null; shelfUI(); }
   if (dayIdx !== PASS_K || passNow()) return;
-  const why = Date.now() - PASS.t > PASS_MS ? 'That satellite pass is over 24 hours old.' : 'That satellite pass isn’t the newest look any more.'; dayPick++; setDay(null); PASS = null; hud(); shelfUI(); toast(`${why} Showing Latest.`, 5000);
+  dayPick++; setDay(null); passGone();
 }
+function passGone() { const old = Date.now() - PASS.t > PASS_MS; PASS = null; hud(); shelfUI(); toast(`${old ? 'That satellite pass is over 24 hours old.' : 'That satellite pass isn’t the newest look any more.'} Showing Latest.`, 5000); }
 async function loadPass() {
   let j; try { const r = await fetch('data/daypass.json', { cache: 'no-cache' }); if (r.status === 404) j = null; else if (!r.ok) return; else j = await r.json(); } catch (e) { if (!(e instanceof SyntaxError)) return; j = null; }   // no answer: the one in hand stays until its 24 hours are up
   if (!D) return; const was = PASS, p = passFrom(j), on = dayIdx === PASS_K; if (!p && !was) return;
-  if (p) { PASS = p; if (on && passNow()) { if (p.t !== was.t) { await setDay(PASS_K); hud(); } return; } }
+  if (p) { PASS = p; if (on && passNow()) { if (p.t !== was.t || p.raw !== was.raw) { await setDay(PASS_K); hud(); } return; } }
   else if (on) { dayPick++; setDay(null); PASS = null; hud(); toast('That satellite pass is no longer offered. Showing Latest.', 5000); } else PASS = null;
   passCheck(); shelfUI();
 }
@@ -9720,10 +9721,11 @@ async function refreshData() {
     if (r.headers.get('X-SFC-Saved') != null) ok = false;   // the offline copy answered (no signal, or too slow): don't call it up to date
     const a = await chartFrom(r);
     if (a && D && a.built !== D.built) {
-      if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
+      const one = dayIdx === PASS_K; if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
       D = a; G = D.grid; creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
       buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true;
+      if (one && passNow()) setDay(PASS_K); else if (one) passGone();   // a pass on the map stays on it: only its own time, or that day's full map, ends it
       { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
     }
     dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again

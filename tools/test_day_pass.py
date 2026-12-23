@@ -20,13 +20,13 @@ at = lambda s: dt.datetime.strptime("2026-" + s, "%Y-%m-%d %H:%M").replace(tzinf
 def west(share):   # clear from the west edge over to the column that makes `share` of the chart's water
     i = np.clip(np.rint((LA - P.LAT0) / P.RES).astype(int), 0, SEA.shape[0] - 1); j = np.clip(np.rint((LO - P.LON0) / P.RES).astype(int), 0, SEA.shape[1] - 1)
     s = SEA[np.ix_(i, j)]; c = np.cumsum(s.sum(0)) / s.sum(); m = np.zeros((NY, NX), bool); m[:, :int(np.searchsorted(c, share)) + 1] = True; return m
-def nc(path, when, share=.6, f=66.0, unit="kelvin", flip=False, off_h=0, hot=0.0, shape=None, q=5):
+def nc(path, when, share=.6, frm=0, f=66.0, unit="kelvin", flip=False, off_h=0, hot=0.0, shape=None, q=5):
     with h5py.File(path, "w") as h:
         h["lat"] = ((-LA) if flip else LA).astype("f4"); h["lon"] = LO.astype("f4")
         h["time"] = np.array([(when + dt.timedelta(hours=off_h) - dt.datetime(1981, 1, 1, tzinfo=UTC)).total_seconds()], "i4"); h["time"].attrs["units"] = "seconds since 1981-01-01 00:00:00"
         c = np.full((NY, NX), (f - 32) / 1.8)
         if hot: c[: int(NY * hot)] = 40
-        raw = np.rint(c / .01).astype("i2"); m = west(share); raw[~m] = -32768; ql = np.where(m, q, 0).astype("i1")
+        raw = np.rint(c / .01).astype("i2"); m = west(share) & (~west(frm) if frm else True); raw[~m] = -32768; ql = np.where(m, q, 0).astype("i1")
         if shape: raw, ql = raw[: shape], ql[: shape]
         d = h.create_dataset("sea_surface_temperature", data=raw[None]); d.attrs.update(units=unit, scale_factor=np.array([.01], "f4"), add_offset=np.array([273.15], "f4"), _FillValue=np.array([-32768], "i2"))
         h.create_dataset("quality_level", data=ql[None])
@@ -49,7 +49,8 @@ class Nasa:
         if kw == "junk": return io.BytesIO(b"not a file")
         nc(work / "x.nc4", w, **kw); return io.BytesIO(open(work / "x.nc4", "rb").read())
     hosts = lambda s: [h for h, *_ in s.log]; got = lambda s: s.hosts().count("opendap")
-BUOYS = [("46025", 33.755, -119.045), ("46047", 32.388, -119.525), ("46219", 33.219, -119.872), ("46069", 33.677, -120.213), ("46086", 32.499, -118.052)]
+BUOYS = [("46025", 33.755, -119.045), ("46047", 32.388, -119.525), ("46219", 33.219, -119.872), ("46069", 33.677, -120.213), ("46086", 32.499, -118.052),
+         ("46222", 33.618, -118.317), ("46232", 32.517, -117.425), ("46254", 32.868, -117.267), ("46258", 32.749, -117.502)]
 def buoys(f=66.0, when=("12-22 20:26", "12-22 21:26", "12-22 21:56"), which=BUOYS, name="m_buoy.csv"):
     rows = [f"{s},{lo},{la},{pace.iso(at(w))},{(f - 32) / 1.8:.2f},{s}" for s, la, lo in which for w in when]
     open(work / "in" / name, "w").write("station,longitude,latitude,time,WTMP,station_name\n,degrees_east,degrees_north,UTC,degree_C,\n" + "\n".join(rows) + "\n")
@@ -88,12 +89,33 @@ n3 = Nasa(n2.passes); run(n3, keep=True, now=NOW + dt.timedelta(hours=3)); t("an
 n4 = Nasa(n2.passes, upd={"12-22 21:40": "b"}); run(n4, keep=True, now=NOW + dt.timedelta(hours=3)); t("a pass NASA posts again is fetched again", n4.got() == 1, n4.hosts())
 n5 = Nasa({}, bad={"cmr": 503}); p5 = run(n5, keep=True, now=NOW + dt.timedelta(hours=4)); t("NASA down: the pass in hand stands", p5 and p5["t"] == p["t"] and "503" in run.out, run.out)
 p5 = run(Nasa({}, bad={"cmr": 503}), keep=True, now=at("12-23 21:39")); t("until it is 24 hours old", p5 and p5["t"] == p["t"])
-p5 = run(Nasa({}, bad={"cmr": 503}), keep=True, now=at("12-23 21:41")); t("then it goes", p5 is None and not list((work / "in" / "daypass").glob("*.npz")))
+p5 = run(Nasa({}, bad={"cmr": 503}), keep=True, now=at("12-23 21:41")); t("then it goes", p5 is None); run(Nasa({}, bad={"cmr": 503}), keep=True, now=at("12-23 21:56")); t("and so does its copy", not list((work / "in" / "daypass").glob("20261222214000*.npz")) and "20261222214000" not in (work / "in" / "daypass" / "status.json").read_text())
 
 # 8: the day's full map ends it; the evening pass of the day after doesn't care about it
 run(Nasa({"12-22 21:40": {}})); app("2026-12-22"); t("the day's full map ends it", run(Nasa({"12-22 21:40": {}}), keep=True) is None)
 fresh(); (work / "data" / "app.json").unlink(); t("no chart to compare with: the pass still goes", run(Nasa({"12-22 21:40": {}}), keep=True) is not None)
 fresh(); buoys(when=("12-23 10:06",)); app("2026-12-22"); p = run(Nasa({"12-22 21:40": {}, "12-23 10:10": {}}), keep=True, now=at("12-23 13:00")); t("a night pass is the next day's", p and p["day"] == "2026-12-23" and p["t"] == "2026-12-23T10:10Z", p and p["t"])
+
+# NASA cuts its files every 10 minutes, so one crossing can come in two: they are one pass
+two = {"12-22 21:30": {"share": .65}, "12-22 21:40": {"frm": .65, "share": 1}}; p = run(Nasa(two))
+t("a crossing cut over two files is one pass, with the time of the part that saw more", p and p["seen"] >= 99 and p["t"] == "2026-12-22T21:30Z" and (cells(p) != 255).sum() / P.WATER.sum() > .99, p and (p["t"], p["seen"]))
+t("check: it passes the publish gate too", check.check_daypass(json.load(open(OUT)), now=NOW) == [])
+fresh(); buoys(which=[("46001", 32.0, -120.3), ("46002", 32.6, -120.3), ("46003", 33.2, -120.3)]); p = run(Nasa({"12-22 21:30": {"share": .15}, "12-22 21:40": {"frm": .85, "share": .95}}), keep=True); t("two small halves together can be enough", p and p["seen"] in (24, 25, 26), (p and p["seen"], run.out))
+p = run(Nasa({"12-22 21:30": {"share": .65}})); q2 = Nasa(two); p = run(q2, keep=True); t("the second half joins when it is posted, and the first isn't fetched again", p and p["seen"] >= 99 and q2.got() == 1, (p and p["seen"], q2.hosts()))
+p = run(Nasa({"12-22 20:00": {"share": .65}, "12-22 21:40": {"frm": .65, "share": 1}})); t("another crossing never fills a pass in", p and p["t"] == "2026-12-22T21:40Z" and 33 <= p["seen"] <= 37, p and (p["t"], p["seen"]))
+p = run(Nasa({"12-22 21:30": {"share": .65}, "12-22 21:40": {"frm": .65, "share": 1, "f": 72}})); t("the buoys near each half still check it", p is None or p["buoys"]["n"] >= 3, p and p["buoys"])
+run(Nasa(two)); p = run(Nasa({}, bad={"cmr": 503}), keep=True, now=at("12-23 21:35")); t("too old by its own time, it goes whole", p is None, p and (p["t"], p["seen"]))
+# one file NASA can't serve, and a damaged second posting
+class Part(Nasa):
+    def __call__(s, req, timeout):
+        if "20261222214000" in req.full_url and "opendap" in req.full_url: s.log.append(("opendap", req.full_url, {})); raise urllib.error.HTTPError(req.full_url, s.code, "", {}, None)
+        return Nasa.__call__(s, req, timeout)
+for code in (500, 404):
+    n = Part({"12-22 21:40": {}, "12-22 20:00": {}}); n.code = code; p = run(n); t(f"HTTP {code} for one file: the pass before it is shown", p and p["t"] == "2026-12-22T20:00Z", (p, run.out))
+    n = Nasa(n.passes); p = run(n, keep=True); t("and that file is asked for again next build", p and p["t"] == "2026-12-22T21:40Z" and n.got() == 1, n.hosts())
+n = Nasa({f"12-22 {h}": {} for h in ("21:40", "20:00", "10:20", "08:40", "06:50")}, bad={"opendap": 500}); run(n); t("a server that is down isn't asked for every file", n.got() == 2, n.hosts())
+run(Nasa({"12-22 21:40": {}})); n = Nasa({"12-22 21:40": "junk"}, upd={"12-22 21:40": "b"}); p = run(n, keep=True); t("a damaged second posting doesn't cost the good copy in hand", p and p["t"] == "2026-12-22T21:40Z" and n.got() == 1, (p, run.out))
+n = Nasa({"12-22 21:40": {"share": .8}}, upd={"12-22 21:40": "b"}); p = run(n, keep=True); t("and it is asked for again", p and p["seen"] >= 78 and n.got() == 1, (p and p["seen"], n.hosts()))
 
 # what must leave the choice out
 def out(name, passes, want="", prep=None, **k):

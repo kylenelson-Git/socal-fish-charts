@@ -51,7 +51,7 @@ self.addEventListener('fetch', e => {
       try { const r = await fetch(req); if (r.ok) c.put(req, r.clone()).catch(() => {}); return r.ok || !hit ? r : hit; } catch (err) { return hit || Response.error(); } }));
     return;
   }
-  if (/\/data\/(app|currents|curfc|pastcur|now|history|wind|bait|landings|kelp|baja|storms|accuracy|daypass)\.json$/.test(u.pathname) || u.pathname.includes('/tiles/kelp/')) {   // newest data when online, last good copy offline (kelp: rebuilt weekly)
+  if (/\/data\/(app|currents|curfc|pastcur|now|history|wind|bait|landings|kelp|baja|storms|daypass|accuracy)\.json$/.test(u.pathname) || u.pathname.includes('/tiles/kelp/')) {   // newest data when online, last good copy offline (kelp: rebuilt weekly)
     // v0.18.4: the last good copy comes from the data cache first (the copy saved at install can be older), and a network that
     // hasn't answered in 9 seconds (a weak signal offshore) gives way to it, as in the iPhone app; the answer, if it ever comes,
     // still updates the saved copy for next time. With no saved copy there's nothing to fall back on, so it keeps waiting.
