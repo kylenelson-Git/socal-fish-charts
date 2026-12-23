@@ -5337,7 +5337,7 @@ function harborOthers(primary, now) {
 // covers the whole time) follows with its own times, so nothing hides behind a count.
 // NWS calls every warning a warning: a storm outranks a gale here, and a gale outranks hazardous seas.
 const warnForce = a => { const e = a.event;
-  if (a.rank < 3) return /small craft|brisk/i.test(e) ? 4 : a.rank;
+  if (a.rank < 3) return /tsunami/i.test(e) ? 5 : /small craft|brisk/i.test(e) ? 4 : a.rank;
   return /tsunami|hurricane|typhoon/i.test(e) ? 9 : /(^|tropical )storm/i.test(e) ? 8 : /gale/i.test(e) ? 7 : /special marine/i.test(e) ? 6.5 : /seas/i.test(e) ? 6 : 5; };
 function areaBanner(area, rows, now) {   // { area, rank, warn, unsure, title, detail } or null
   if (!rows.length) return null;
@@ -5350,13 +5350,13 @@ function areaBanner(area, rows, now) {   // { area, rank, warn, unsure, title, d
   const name = x => x.event + (same || !x.marks.length ? '' : ` (${x.marks.join(', ').toLowerCase()})`), key = x => name(x);
   const own = x => !Number.isFinite(x.from) ? `start time unknown, ${x.until}` : x.from <= now + 60e3 ? x.until : `from ${at(x.from)}${x.until.startsWith('until') ? ' ' : ', '}${x.until}`;
   const say = (n, w) => `${n}${/^(until|from)/.test(w) ? ' ' : ', '}${w}`;
-  const aside = x => x.a.rank < 3 && !/small craft|brisk/i.test(x.event), main = list.some(x => !aside(x)) ? list.filter(x => !aside(x)) : list;
+  const aside = x => x.a.rank < 3 && !/small craft|brisk|tsunami/i.test(x.event), main = list.some(x => !aside(x)) ? list.filter(x => !aside(x)) : list;
   // Hour by hour only where one warning really takes over from another: wind warnings, or ones that don't overlap, all equally sure and with known times.
   // Anything else is listed, each with its own times: a warning that may not apply, or has no known end, never ends one that's certain, and seas,
   // squalls and fog don't stop because the wind has a warning of its own.
-  const wind = x => /hurricane|typhoon|storm|gale|small craft|brisk/i.test(x.event), over = (p, q) => p.from < q.to - 60e3 && q.from < p.to - 60e3;
-  const chain = main.length === 1 || main.every((p, i) => !aside(p) && Number.isFinite(p.from) && Number.isFinite(p.to) && p.marks.join() === main[0].marks.join()
-    && main.slice(i + 1).every(q => p.event === q.event || (wind(p) && wind(q)) || !over(p, q)));
+  const wind = x => /hurricane|typhoon|storm|gale|small craft|brisk/i.test(x.event) && !/surge|winter|ice|dust|thunder/i.test(x.event), over = (p, q) => p.from < q.to - 60e3 && q.from < p.to - 60e3;
+  const chain = !main.some(x => x.to - x.from <= 60e3) && (main.length === 1 || main.every((p, i) => !aside(p) && Number.isFinite(p.from) && Number.isFinite(p.to) && p.marks.join() === main[0].marks.join()
+    && main.slice(i + 1).every(q => p.event === q.event || (wind(p) && wind(q)) || !over(p, q))));
   let lead, text, rest, later;
   if (chain) {   // the strongest at each moment, in stretches: { x (the last one holding it), from, to }
     const edges = [...new Set([now, ...main.flatMap(x => [x.from, x.to])])].filter(t => t >= now && Number.isFinite(t)).sort((p, q) => p - q), runs = [];
@@ -5387,7 +5387,7 @@ function areaBanners(now = Date.now()) {
 }
 function harborAlert() {   // the worst warning in this harbor's waters now or within 12 hours
   const now = Date.now(), pz = portZones();
-  const a = ALERTS.filter(x => mineAlert(x) && (!Number.isFinite(x.onset) || x.onset < now + 12 * 3600e3) && showBulletin(x,now)).sort((x, y) => y.rank - x.rank || (x.onset > now + 60e3) - (y.onset > now + 60e3) || warnForce(y) - warnForce(x) || x.onset - y.onset)[0];   // of equal ones, first what's in effect now
+  const a = ALERTS.filter(x => mineAlert(x) && (!Number.isFinite(x.onset) || x.onset < now + 12 * 3600e3) && showBulletin(x,now)).sort((x, y) => y.rank - x.rank || endUnverified(x, now) - endUnverified(y, now) || (x.onset > now + 60e3) - (y.onset > now + 60e3) || warnForce(y) - warnForce(x) || x.onset - y.onset)[0];   // of equal ones: one whose end isn't in doubt, then what's in effect now
   if (!a) return null;
   return { ...a, waters:warningWaters(a), overdue:endUnverified(a,now), label: (warningOld(a,now)?"Last known · ":"")+(Safety.possible(a)?"May apply · ":"")+`${sentence(a.event)}${!a.zones.length ? ' · area unknown' : a.zones.includes(pz[0]) ? '' : ' offshore'}${a.onset > now + 60e3 ? ` from ${laDay(new Date(a.onset)) !== laDay(new Date(now)) ? fmtWkd.format(a.onset) + ' ' : ''}${fmtClock.format(a.onset)}` : ''}` };
 }
