@@ -262,6 +262,7 @@ The test gate (what a code deploy waits for; needs libfaketime, iproute2, iptabl
 ```
 python3 tools/run_gate.py                  # every file in the gate list of tools/suites.json, on the pinned data, clock pinned, network blocked
 python3 tools/run_gate.py --only test_numbers.py   # one file through the same harness
+python3 tools/run_gate.py --jobs 1           # one file at a time. Without it, as many at once as "jobs" in tools/suites.json says (3, never more than the cores less one), each with its own network, site copy and server; "alone" there names files that must run with nothing beside them
 python3 tools/run_gate.py --minified         # the same on the minified build (tools/minify_web.sh, as the deploy makes it); works with --only and --list
 python3 tools/run_gate.py --repeat 3       # three runs in a row: the flake check before a file joins the gate
 python3 tools/run_gate.py --check-lists    # every test file is in exactly one list (gate, server, audit, known_bugs, unsorted)
