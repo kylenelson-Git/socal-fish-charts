@@ -4,6 +4,7 @@ Stay in the bay and Small boat sit in the "Boat and return" row. Real taps, the 
 
 async def plan_form(pg, ask=False):   # ask: the "What would you change?" box is wanted too, which only Change opens
     if await pg.evaluate("(() => { const c = document.querySelector('#planChange'); return !!c && c.checkVisibility() && !document.querySelector('#planGo').checkVisibility(); })()") or ask and not await pg.is_visible("#planRequest"):
+        await pg.wait_for_timeout(550)   # the plan ignores a tap in its first half second (the second half of a double tap on Make my plan)
         await pg.click("#planChange")
     if await pg.evaluate("(() => { const d = document.querySelector('#planBoat'); return d.checkVisibility() && !d.open; })()"):
         await pg.click("#planBoat > summary")
