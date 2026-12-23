@@ -95,6 +95,9 @@ def main():
             print(f"now: ERDDAP failed ({err}); using NDBC direct")
         except Exception as e3:  # noqa: BLE001
             text = None; print(f"now: NDBC direct failed too ({e3})")
+    if text is not None and not local:   # the last 6 hours of every buoy, kept for day_pass.py's check of a satellite pass (no download of its own)
+        try: os.makedirs("in", exist_ok=True); open("in/now_buoy.csv", "w").write(text)
+        except OSError as e: print(f"now: couldn't keep the readings for day_pass.py ({e.strerror})")
     if text is None:
         repo = os.environ.get("GITHUB_REPOSITORY", "")
         if "/" not in repo: raise SystemExit(f"now: {err}")

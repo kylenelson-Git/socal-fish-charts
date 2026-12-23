@@ -373,6 +373,26 @@ def check_pastcur(d, live=False):
     return p
 
 
+def check_daypass(d, live=False, now=None):
+    """One satellite pass (day_pass.py). None is fine ("pass": null). One that is there must be whole, over the chart, under 24 hours old,
+    checked against its buoys, and hold about as much water as it says."""
+    if d.get("v") != 1 or "pass" not in d: return ["not the format the app reads"]
+    x = d["pass"]
+    if x is None: return []
+    from zoneinfo import ZoneInfo
+    p, now, g, b = [], now or dt.datetime.now(dt.timezone.utc), x["grid"], x["buoys"]
+    t = dt.datetime.strptime(x["t"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=dt.timezone.utc); age = (now - t).total_seconds() / 3600
+    if not 0 <= age <= 24: p.append(f"the pass is {age:.1f} hours old")
+    if x["day"] != t.astimezone(ZoneInfo("America/Los_Angeles")).date().isoformat(): p.append("its day isn't its time's")
+    if [g["nx"], g["ny"], g["res"], round(g["lat0"], 2), round(g["lon0"], 2)] != [242, 212, 0.02, 30.29, -120.61]: p.append("the map isn't over the chart")
+    v = [45 + 0.16 * c for c in raw(x["t16"], "t16:") if c != 255]
+    if len(raw(x["t16"], "t16:")) != g["nx"] * g["ny"]: p.append("the map is the wrong size")
+    if not 20 <= x["seen"] <= 100 or not 0.5 <= len(v) / (g["nx"] * g["ny"] * 0.7 * x["seen"] / 100) <= 2: p.append(f"it says it saw {x['seen']}% of the water and holds {len(v)} readings")
+    if v and not (45.9 <= min(v) and max(v) <= 82.1): p.append(f"temperatures of {min(v):.1f} to {max(v):.1f} F")
+    if b["n"] < 3 or abs(b["mid"]) > 2: p.append(f"{b['mid']} F from {b['n']} buoys")
+    return p
+
+
 def check_baja(d, live=False):
     """Baja to Cabo (baja.py): NASA's satellite temperatures ("t") and the Navy model's drift ("c"). Either part may be missing
     (the app shows what's there), but what's there must be whole, in a range Baja's water can have, and young enough."""
@@ -424,7 +444,7 @@ def main():
     dry = "--dry" in sys.argv; failed = 0; stop = False
     for name, fn, required in (("app.json", check_app, True), ("currents.json", check_currents, False), ("now.json", check_now, False),
                                ("wind.json", check_wind, False), ("bait.json", check_bait, False),
-                               ("landings.json", check_landings, False), ("curfc.json", check_curfc, False), ("pastcur.json", check_pastcur, False),
+                               ("landings.json", check_landings, False), ("curfc.json", check_curfc, False), ("pastcur.json", check_pastcur, False), ("daypass.json", check_daypass, False),
                                ("baja.json", check_baja, False), ("storms.json", check_storms, False)):
         path = os.path.join(DATA, name)
         if not os.path.exists(path) and name == "wind.json" and not dry:   # the wind map is not left out for want of a run that finished

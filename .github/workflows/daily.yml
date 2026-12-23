@@ -199,6 +199,18 @@ jobs:
           if [ "$SFC_LANE" = full ]; then timeout 420 python3 baja.py || echo "::warning::No Baja data this run"; fi   # after currents.py: it scores the Navy model against this run's radar (its own limits: 150 + 200 s). Baja's map and model are daily: full runs only
           timeout 150 python3 storms.py || echo "::warning::No hurricane check this run"
           python3 polite.py --end || echo "::warning::No NOAA request count this run"   # the count per host and per script; a warning over a host's budget (nothing is skipped)
+      # Today's temperatures from one satellite crossing (pipeline/day_pass.py; the spec's "Same-day temperature passes"), a choice in the
+      # map's Temps day list. The switch is the repository variable SFC_DAY_PASS (Settings > Secrets and variables > Actions > Variables):
+      # "1" is on; not set, "0" or anything else is off, and the file then says there is no pass. After now.py, whose buoy readings check it.
+      # The Earthdata login is handed over only when it is on, and only to this step. It never fails the build.
+      - name: Today's satellite pass (only when SFC_DAY_PASS is 1)
+        if: env.SFC_LANE != 'quick'
+        working-directory: pipeline
+        env:
+          SFC_DAY_PASS: ${{ vars.SFC_DAY_PASS || '0' }}
+          EARTHDATA_USERNAME: ${{ vars.SFC_DAY_PASS == '1' && secrets.EARTHDATA_USERNAME || '' }}
+          EARTHDATA_PASSWORD: ${{ vars.SFC_DAY_PASS == '1' && secrets.EARTHDATA_PASSWORD || '' }}
+        run: timeout 180 python3 day_pass.py || echo "::warning::No same-day pass this run"
       - name: Buoy readings only (the outside data timer's quick lane)
         if: env.SFC_LANE == 'quick'
         working-directory: pipeline

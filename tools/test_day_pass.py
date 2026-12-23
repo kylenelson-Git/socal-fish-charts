@@ -1,0 +1,155 @@
+"""One satellite pass as today's temperature choice (pipeline/day_pass.py -> data/daypass.json, check.py's rules for it; the spec's
+"Same-day temperature passes: the requirement", approved by Kyle Dec 22, 2026). No network: made-up files as NASA's catalog describes
+them and a fake NASA.   python3 tools/test_day_pass.py"""
+import base64, contextlib, datetime as dt, io, json, os, pathlib, re, shutil, sys, tempfile, urllib.error, urllib.parse
+import h5py, numpy as np
+ROOT = pathlib.Path(__file__).resolve().parent.parent; PIPE = ROOT / "pipeline"; sys.path.insert(0, str(PIPE))
+work = pathlib.Path(tempfile.mkdtemp()); os.environ.update(SFC_REQ_LOG=str(work / "req.log")); os.makedirs(work / "in"); os.makedirs(work / "data")
+import check, day_pass as P, l3s_nasa as N, lanes, pace, polite   # noqa: E402
+P.HERE = str(work); P.DATA = str(work / "data"); OUT = work / "data" / "daypass.json"
+fails, n_ok = [], 0
+def t(name, ok, got=""):
+    global n_ok
+    if ok: n_ok += 1
+    else: fails.append(name); print(f"FAIL {name}: {str(got)[:600]}")
+UTC = dt.timezone.utc; NOW = dt.datetime(2026, 12, 23, 0, 10, tzinfo=UTC)   # Tue Dec 22, 4:10 PM Pacific
+NY, NX = N.I1 - N.I0 + 1, N.J1 - N.J0 + 1; USER, PW = "kuser", "s3cret-pw"
+LA = N.N_ - .02 * np.arange(NY); LO = N.W_ + .02 * np.arange(NX)
+SEA = np.load(PIPE / "b_sea.npy").astype(bool)
+at = lambda s: dt.datetime.strptime("2026-" + s, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
+def west(share):   # clear from the west edge over to the column that makes `share` of the chart's water
+    i = np.clip(np.rint((LA - P.LAT0) / P.RES).astype(int), 0, SEA.shape[0] - 1); j = np.clip(np.rint((LO - P.LON0) / P.RES).astype(int), 0, SEA.shape[1] - 1)
+    s = SEA[np.ix_(i, j)]; c = np.cumsum(s.sum(0)) / s.sum(); m = np.zeros((NY, NX), bool); m[:, :int(np.searchsorted(c, share)) + 1] = True; return m
+def nc(path, when, share=.6, f=66.0, unit="kelvin", flip=False, off_h=0, hot=0.0, shape=None, q=5):
+    with h5py.File(path, "w") as h:
+        h["lat"] = ((-LA) if flip else LA).astype("f4"); h["lon"] = LO.astype("f4")
+        h["time"] = np.array([(when + dt.timedelta(hours=off_h) - dt.datetime(1981, 1, 1, tzinfo=UTC)).total_seconds()], "i4"); h["time"].attrs["units"] = "seconds since 1981-01-01 00:00:00"
+        c = np.full((NY, NX), (f - 32) / 1.8)
+        if hot: c[: int(NY * hot)] = 40
+        raw = np.rint(c / .01).astype("i2"); m = west(share); raw[~m] = -32768; ql = np.where(m, q, 0).astype("i1")
+        if shape: raw, ql = raw[: shape], ql[: shape]
+        d = h.create_dataset("sea_surface_temperature", data=raw[None]); d.attrs.update(units=unit, scale_factor=np.array([.01], "f4"), add_offset=np.array([273.15], "f4"), _FillValue=np.array([-32768], "i2"))
+        h.create_dataset("quality_level", data=ql[None])
+NAME = "{}-STAR-L3U_GHRSST-SSTsubskin-VIIRS_N20-ACSPO_V2.80-v02.0-fv01.0"
+class Nasa:
+    """passes: {"12-22 21:40": how its file is made}; bad: an HTTP error, "slow" or "junk" per host; upd: a pass's posting stamp"""
+    def __init__(s, passes, bad=None, upd=None): s.passes, s.bad, s.upd, s.log = passes, bad or {}, upd or {}, []
+    def __call__(s, req, timeout):
+        u = req.full_url; h = urllib.parse.urlsplit(u).hostname; s.log.append((h.split(".")[0], u, dict(req.header_items()))); b = s.bad.get(h.split(".")[0])
+        if b == "slow": raise TimeoutError("The read operation timed out")
+        if b == "junk": return io.BytesIO(b"<html>sorry</html>")
+        if b: raise urllib.error.HTTPError(u, b, f"no {PW}", {}, None)
+        if h.startswith("cmr"):
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(u).query); t0 = q["temporal"][0].split(",")[0]
+            names = sorted(((NAME.format(at(k).strftime("%Y%m%d%H%M%S")), k) for k in s.passes if pace.iso(at(k)) >= t0), reverse=True)
+            return io.BytesIO(json.dumps({"items": [{"umm": {"GranuleUR": g, "ProviderDates": [{"Type": "Update", "Date": s.upd.get(k, "a")}], "RelatedUrls": [{"URL": "https://archive.podaac.earthdata.nasa.gov/x/" + g + ".nc"},
+                {"URL": "https://opendap.earthdata.nasa.gov/collections/C2147488020-POCLOUD/granules/" + g}]}} for g, k in names]}).encode())
+        if h.startswith("urs"): return io.BytesIO(b'{"access_token":"tok123"}')
+        w = dt.datetime.strptime(re.search(r"/(\d{14})-STAR", u)[1], "%Y%m%d%H%M%S").replace(tzinfo=UTC); kw = s.passes[w.strftime("%m-%d %H:%M")]
+        if kw == "junk": return io.BytesIO(b"not a file")
+        nc(work / "x.nc4", w, **kw); return io.BytesIO(open(work / "x.nc4", "rb").read())
+    hosts = lambda s: [h for h, *_ in s.log]; got = lambda s: s.hosts().count("opendap")
+BUOYS = [("46025", 33.755, -119.045), ("46047", 32.388, -119.525), ("46219", 33.219, -119.872), ("46069", 33.677, -120.213), ("46086", 32.499, -118.052)]
+def buoys(f=66.0, when=("12-22 20:26", "12-22 21:26", "12-22 21:56"), which=BUOYS, name="m_buoy.csv"):
+    rows = [f"{s},{lo},{la},{pace.iso(at(w))},{(f - 32) / 1.8:.2f},{s}" for s, la, lo in which for w in when]
+    open(work / "in" / name, "w").write("station,longitude,latitude,time,WTMP,station_name\n,degrees_east,degrees_north,UTC,degree_C,\n" + "\n".join(rows) + "\n")
+def app(day="2026-12-21"): json.dump({"sdays": ["2026-12-20T12:00:00Z", f"{day}T12:00:00Z"]}, open(work / "data" / "app.json", "w"))
+def fresh(): shutil.rmtree(work / "in"); os.makedirs(work / "in"); buoys(); app(); OUT.unlink(missing_ok=True)
+def run(nasa, now=NOW, on="1", login=True, keep=False, budget=60):
+    if not keep: fresh()
+    env = {"SFC_DAY_PASS": on, **({"EARTHDATA_USERNAME": USER, "EARTHDATA_PASSWORD": PW} if login else {})}
+    b = io.StringIO()
+    with contextlib.redirect_stdout(b): code = P.run(now=now, env=env, http=nasa, budget=budget)
+    j = json.load(open(OUT)); run.out = b.getvalue(); run.code = code
+    t("the secrets stay out of the log and the files", PW not in run.out and "tok123" not in run.out and all(PW.encode() not in p.read_bytes() and b"tok123" not in p.read_bytes() for p in (work / "in").rglob("*") if p.is_file()), run.out)
+    return j["pass"]
+def cells(p): return np.frombuffer(base64.b64decode(p["t16"][4:]), "u1").reshape(p["grid"]["ny"], p["grid"]["nx"])
+
+# switched off: nothing is asked and nothing is kept
+n = Nasa({"12-22 21:40": {}}); p = run(n, on="0"); t("off: no request, no pass, no folder", p is None and not n.log and not (work / "in" / "daypass").exists() and run.code == 0, (p, n.hosts()))
+n = Nasa({"12-22 21:40": {}}); t("any other word than 1 is off", run(n, on="true") is None and not n.log)
+
+# 1: a good pass
+n = Nasa({"12-22 21:40": {"share": .47}, "12-22 20:00": {"share": .3}, "12-22 10:20": {"share": .9}}); p = run(n)
+t("the newest pass, with the satellite's own time and Pacific day", p and p["t"] == "2026-12-22T21:40Z" and p["day"] == "2026-12-22" and p["sat"] == "NOAA-20" and 46 <= p["seen"] <= 49, p and {k: v for k, v in p.items() if k != "t16"})
+v = cells(p); g = p["grid"]; near = lambda la, lo: v[round((la - g["lat0"]) / g["res"]), round((lo - g["lon0"]) / g["res"])]
+t("south row first, on NASA's own grid", g["ny"] == NY and g["nx"] == NX and abs(g["lat0"] - N.S_) < 1e-6 and abs(g["lon0"] - N.W_) < 1e-6 and g["res"] == .02, g)
+t("66 degrees reads 66 where it was clear, and blank where it wasn't", abs(45 + .16 * near(32.388, -119.525) - 66) < .1 and near(31.5, -117.3) == 255, (near(32.388, -119.525), near(31.5, -117.3)))
+t("land and lakes stay blank", near(33.4, -118.42) == 255 and near(33.35, -115.9) == 255)
+t("the buoys it was checked against are in the file", p["buoys"]["n"] >= 3 and abs(p["buoys"]["mid"]) < .1, p["buoys"])
+t("one search, one login, one small download a pass, only our box", n.hosts() == ["cmr", "urs"] + ["opendap"] * 3 and f"[{N.I0}:1:{N.I1}][{N.J0}:1:{N.J1}]" in urllib.parse.unquote(n.log[2][1]), n.hosts())
+t("every request says who we are, and the token goes only where the data is", all("support@saltwaterdashboard.com" in str(h) for *_, h in n.log) and "tok123" not in str(n.log[:2]))
+q = urllib.parse.parse_qs(urllib.parse.urlsplit(n.log[0][1]).query); t("the search asks for our water and one day back", q["collection_concept_id"] == ["C2147488020-POCLOUD"] and q["bounding_box"] == ["-120.6,30.3,-115.8,34.5"] and q["temporal"] == ["2026-12-22T00:10:00Z,"], q)
+t("check: it passes the publish gate", check.check_daypass(json.load(open(OUT)), now=NOW) == [], check.check_daypass(json.load(open(OUT)), now=NOW))
+good = json.load(open(OUT))
+n2 = Nasa(n.passes); p2 = run(n2, keep=True, now=NOW + dt.timedelta(hours=1)); t("next build, nothing new: one search and no login, same pass", n2.hosts() == ["cmr"] and p2["t"] == p["t"] and p2["t16"] == p["t16"], n2.hosts())
+n2 = Nasa({**n.passes, "12-22 23:50": {"share": .1}}); p2 = run(n2, keep=True, now=NOW + dt.timedelta(hours=2)); t("a newer pass that saw too little is fetched once and doesn't replace it", n2.got() == 1 and p2["t"] == p["t"])
+n3 = Nasa(n2.passes); run(n3, keep=True, now=NOW + dt.timedelta(hours=3)); t("and isn't fetched again", n3.hosts() == ["cmr"], n3.hosts())
+n4 = Nasa(n2.passes, upd={"12-22 21:40": "b"}); run(n4, keep=True, now=NOW + dt.timedelta(hours=3)); t("a pass NASA posts again is fetched again", n4.got() == 1, n4.hosts())
+n5 = Nasa({}, bad={"cmr": 503}); p5 = run(n5, keep=True, now=NOW + dt.timedelta(hours=4)); t("NASA down: the pass in hand stands", p5 and p5["t"] == p["t"] and "503" in run.out, run.out)
+p5 = run(Nasa({}, bad={"cmr": 503}), keep=True, now=at("12-23 21:39")); t("until it is 24 hours old", p5 and p5["t"] == p["t"])
+p5 = run(Nasa({}, bad={"cmr": 503}), keep=True, now=at("12-23 21:41")); t("then it goes", p5 is None and not list((work / "in" / "daypass").glob("*.npz")))
+
+# 8: the day's full map ends it; the evening pass of the day after doesn't care about it
+run(Nasa({"12-22 21:40": {}})); app("2026-12-22"); t("the day's full map ends it", run(Nasa({"12-22 21:40": {}}), keep=True) is None)
+fresh(); (work / "data" / "app.json").unlink(); t("no chart to compare with: the pass still goes", run(Nasa({"12-22 21:40": {}}), keep=True) is not None)
+fresh(); buoys(when=("12-23 10:06",)); app("2026-12-22"); p = run(Nasa({"12-22 21:40": {}, "12-23 10:10": {}}), keep=True, now=at("12-23 13:00")); t("a night pass is the next day's", p and p["day"] == "2026-12-23" and p["t"] == "2026-12-23T10:10Z", p and p["t"])
+
+# what must leave the choice out
+def out(name, passes, want="", prep=None, **k):
+    fresh()
+    if prep: prep()
+    n = Nasa(passes) if isinstance(passes, dict) else passes; p = run(n, keep=True, **k); t(f"left out: {name}", p is None and run.code == 0 and want in run.out, (p and p["t"], run.out)); return n
+out("no pass at all", {})
+out("all cloud", {"12-22 21:40": {"share": 0}})
+out("under a fifth of the water", {"12-22 21:40": {"share": .18}}); fresh(); buoys(which=[("46001", 32.0, -120.2), ("46002", 32.6, -120.2), ("46003", 33.2, -120.2)]); t("a little over a fifth is enough", run(Nasa({"12-22 21:40": {"share": .22}}), keep=True) is not None, run.out)
+out("only lower-quality readings", {"12-22 21:40": {"q": 4}})
+out("2.5 degrees warmer than the buoys", {"12-22 21:40": {"f": 68.5}}, "buoys"); out("2.5 degrees colder", {"12-22 21:40": {"f": 63.5}}, "buoys")
+t("1.8 degrees off is let through", run(Nasa({"12-22 21:40": {"f": 67.8}})) is not None)
+out("only two buoys to check it with", {"12-22 21:40": {}}, "buoys", prep=lambda: buoys(which=BUOYS[:2]))
+out("no buoy read near that time", {"12-22 21:40": {}}, "buoys", prep=lambda: buoys(when=("12-22 19:26",)))
+out("no buoy file", {"12-22 21:40": {}}, "buoys", prep=lambda: os.remove(work / "in" / "m_buoy.csv"))
+out("Celsius labeled", {"12-22 21:40": {"unit": "celsius"}}, "kelvin"); out("upside down", {"12-22 21:40": {"flip": True}}, "grid"); out("cut short", {"12-22 21:40": {"shape": 100}}, "size")
+out("another time's file", {"12-22 21:40": {"off_h": -12}}, "time"); out("a tenth of it 104 degrees", {"12-22 21:40": {"hot": .1}}, "range"); out("30 degrees water", {"12-22 21:40": {"f": 40}}, "range")
+n = out("not a data file", {"12-22 21:40": "junk"}, "unreadable")
+[run(Nasa(n.passes), keep=True) for _ in range(2)]; n = Nasa(n.passes); run(n, keep=True); t("a file that is damaged three times isn't asked for again", n.hosts() == ["cmr"], n.hosts())
+n = out("impossible water", {"12-22 21:40": {"f": 40}}); n = Nasa(n.passes); run(n, keep=True); t("a file refused for what is in it isn't asked for again", n.hosts() == ["cmr"], n.hosts())
+out("no login set", {"12-22 21:40": {}}, "no Earthdata login", login=False)
+out("login refused", Nasa({"12-22 21:40": {}}, bad={"urs": 401}), "login refused"); n = out("data refused", Nasa({"12-22 21:40": {}, "12-22 20:00": {}}, bad={"opendap": 403}), "login refused"); t("a refusal isn't repeated for every pass", n.got() == 1)
+n = out("NASA stalls", Nasa({"12-22 21:40": {}, "12-22 20:00": {}}, bad={"opendap": "slow"}), "timed out"); t("a stall isn't repeated for every pass", n.got() == 1)
+out("the catalog answers with a web page", Nasa({}, bad={"cmr": "junk"}), "unreadable"); out("the catalog stalls", Nasa({}, bad={"cmr": "slow"}), "timed out")
+out("a pass from the future", {"12-23 03:00": {}})
+p = run(Nasa({"12-22 21:40": {"f": 40}, "12-22 20:00": {}})); t("a bad newest pass gives way to the good one before it", p and p["t"] == "2026-12-22T20:00Z", p and p["t"])
+buoys(); fresh(); buoys(which=BUOYS[:2]); run(Nasa({"12-22 21:40": {}}), keep=True); buoys(which=BUOYS[2:], name="now_buoy.csv"); n = Nasa({"12-22 21:40": {}}); p = run(n, keep=True)
+t("the hourly buoy file counts too, and a pass waiting for buoys isn't downloaded again", p is not None and n.hosts() == ["cmr"], (p, n.hosts()))
+os.remove(work / "in" / "m_buoy.csv"); os.remove(work / "in" / "now_buoy.csv"); t("once checked, it stays checked", run(Nasa({"12-22 21:40": {}}), keep=True) is not None)
+fresh(); shutil.rmtree(work / "in" / "daypass", ignore_errors=True); run(Nasa({"12-22 21:40": {}}), keep=True); (work / "in" / "daypass" / "status.json").write_text("{broken"); t("a damaged memory starts over", run(Nasa({"12-22 21:40": {}}), keep=True) is not None)
+[f.write_bytes(b"x") for f in (work / "in" / "daypass").glob("*.npz")]; p = run(Nasa({}, bad={"cmr": 503}), keep=True); t("a damaged kept pass is left out, and the build goes on", p is None and run.code == 0, run.out)
+n = Nasa({"12-22 21:40": {}}); t("and it is fetched again", run(n, keep=True) is not None and n.got() == 1)
+class Drip:   # a server that sends a byte a second never trips a socket's own limit
+    def __call__(s, req, timeout):
+        import time; time.sleep(30)
+fresh(); import time as _t; a = _t.monotonic(); p = run(Drip(), keep=True, budget=2); t("a hard end to its time", p is None and _t.monotonic() - a < 12 and "timed out" in run.out, run.out)
+OUT.write_text("{}"); real = P.choose; P.choose = lambda *a, **k: 1 / 0
+with contextlib.redirect_stdout(io.StringIO()): code = P.run(now=NOW, env={"SFC_DAY_PASS": "1"}, http=Nasa({}))
+P.choose = real; t("whatever goes wrong here, the build goes on and no pass is published", code == 0 and json.load(open(OUT))["pass"] is None)
+
+# the publish gate
+def spoil(f, now=NOW): x = json.loads(json.dumps(good)); f(x["pass"]); return check.check_daypass(x, now=now)
+t("check: no pass is fine", check.check_daypass({"v": 1, "built": "2026-12-23T00:10Z", "pass": None}, now=NOW) == [])
+t("check: the wrong format fails", check.check_daypass({"v": 2, "pass": None}, now=NOW) and check.check_daypass({"v": 1}, now=NOW))
+t("check: over 24 hours old fails", spoil(lambda x: None, now=at("12-23 21:45"))); t("check: a time ahead fails", spoil(lambda x: x.update(t="2026-12-23T02:00Z", day="2026-12-22")))
+t("check: a day that isn't the time's fails", spoil(lambda x: x.update(day="2026-12-21"))); t("check: a cut-off map fails", spoil(lambda x: x.update(t16=x["t16"][:4000])))
+t("check: too little water fails", spoil(lambda x: x.update(seen=12))); t("check: a file that says 47 and holds nothing fails", spoil(lambda x: x.update(t16="t16:" + base64.b64encode(b"\xff" * (NY * NX)).decode())))
+t("check: a map somewhere else fails", spoil(lambda x: x["grid"].update(lat0=20))); t("check: too few buoys fails", spoil(lambda x: x["buoys"].update(n=2))); t("check: too far off the buoys fails", spoil(lambda x: x["buoys"].update(mid=2.4)))
+t("check: impossible temperatures fail", spoil(lambda x: x.update(t16="t16:" + base64.b64encode(np.where(cells(x) == 255, 255, 250).astype("u1").tobytes()).decode())))
+
+# the build
+yml = (ROOT / ".github/workflows/daily.yml").read_text(); i = yml.find("python3 day_pass.py")
+step = yml[yml.rfind("- name:", 0, i):yml.find("- name:", i)]
+t("the build runs it after the buoys and before the publish gate", 0 < yml.find("python3 now.py || echo \"::warning::No buoy") < i < yml.find("run: python3 check.py"))
+t("off unless Kyle's switch says 1, and the login is handed over only then", "SFC_DAY_PASS: ${{ vars.SFC_DAY_PASS || '0' }}" in step and step.count("vars.SFC_DAY_PASS == '1' && secrets.EARTHDATA_") == 2 and "timeout " in step and "||" in step[step.find("day_pass.py"):], step)
+t("not in the buoys-only lane, which carries the live site's", "env.SFC_LANE != 'quick'" in step and "daypass.json" in lanes.CARRY["quick"] and "daypass.json" not in lanes.CARRY["hourly"])
+t("published, not committed", "web/data/daypass.json" in (ROOT / ".gitignore").read_text())
+src = (PIPE / "now.py").read_text(); t("now.py keeps the buoy readings it already downloads", "now_buoy.csv" in src)
+print(f"{n_ok} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)
