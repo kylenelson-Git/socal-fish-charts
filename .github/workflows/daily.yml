@@ -161,6 +161,7 @@ jobs:
         # limit). Not set, "0" or anything else: off, the build stops as it always has and the site keeps its last chart.
         env:
           SFC_BLEND_FALLBACK: ${{ vars.SFC_BLEND_FALLBACK || '0' }}
+          SFC_N21_AWS: ${{ vars.SFC_N21_AWS || '1' }}   # NOAA-21's water color from NOAA's archive on Amazon (pipeline/n21_aws.py). "0": the old copy again, and no NOAA-21-alone map
           SFC_L3S_NASA: ${{ vars.SFC_L3S_NASA || '0' }}   # "1": NASA's copy of the sharp map when NOAA's server fails (pipeline/l3s_nasa.py). The login is handed over only then, and only to fetch.py
           EARTHDATA_USERNAME: ${{ vars.SFC_L3S_NASA == '1' && secrets.EARTHDATA_USERNAME || '' }}
           EARTHDATA_PASSWORD: ${{ vars.SFC_L3S_NASA == '1' && secrets.EARTHDATA_PASSWORD || '' }}
