@@ -56,12 +56,12 @@ async def main():
             body = bait(edit)
             await pg.route("**/data/bait.json*", lambda r: r.fulfill(status=200, content_type='application/json', body=body))
             await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
-            await pg.wait_for_selector(".baiticon", state="attached", timeout=20000)
+            await pg.evaluate("sfcT.map.setView([32.69532, -117.23837], 12, { animate: false }); 0"); await pg.wait_for_selector(".baiticon", state="attached", timeout=20000)   # bait boats show from zoom 11 (label rules)
             if screen: await pg.evaluate(f"(() => {{ sfcT.S.screen = '{screen}'; sfcT.screenApply(); }})()")
             return ctx, pg, errs
         async def tap(pg, name=DP):   # the icon's place comes from the app's own marker; the map is moved to it first
             bar = json.loads(bait())["barges"]; bg = next(x for x in bar if x["name"] == name)
-            await pg.evaluate(f"sfcT.map.setView([{bg['lat']}, {bg['lon']}], 11, {{ animate: false }}); 0"); await pg.wait_for_timeout(500)
+            await pg.evaluate(f"sfcT.map.setView([{bg['lat']}, {bg['lon']}], 14, {{ animate: false }}); 0"); await pg.wait_for_timeout(500)
             await pg.locator(f'.baiticon[title="{name}"]').tap(); await pg.wait_for_timeout(400)
         S = lambda pg: pg.evaluate(STATE_PRESS)
 
@@ -188,7 +188,7 @@ async def main():
         # ---- 6. a landing's sportboat pin already opens a card (not a note): the same checks as before, nothing changed
         ctx, pg, errs = await page()
         await pg.evaluate("(() => { const m = sfcT.countsL.getLayers()[0]; sfcT.map.setView(m.getLatLng(), 10, { animate: false }); sfcT.map.panBy([0, 120], { animate: false }); })()"); await pg.wait_for_timeout(600)
-        n = await pg.evaluate("document.querySelectorAll('.landicon').length"); await pg.locator('.landicon').first.tap(); await pg.wait_for_timeout(500)
+        n = await pg.evaluate("document.querySelectorAll('.landicon').length"); await pg.locator('.landicon .lmc').first.tap(); await pg.wait_for_timeout(500)
         v = await pg.evaluate("(() => { const c = document.querySelector('#landCard'); return { n: " + str(n) + ", open: !c.hidden, head: (c.querySelector('.lf-head strong') || {}).innerText, x: !!c.querySelector('[data-lx]'), toast: !document.querySelector('#toast').hidden, bait: !document.querySelector('#baitCard').hidden }; })()")
         check("a_landing_pin_opens_its_own_card_with_a_close_button_and_no_note", v["n"] > 0 and v["open"] and v["x"] and not v["toast"] and not v["bait"] and "landings" in v["head"], v)
         check("no_page_errors_landing", not errs, errs); await ctx.close()

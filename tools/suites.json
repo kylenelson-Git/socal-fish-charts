@@ -101,7 +101,8 @@
     "test_goto_hide.py",
     "test_spot_names.py",
     "test_copy_position.py",
-    "test_track_lines.py"
+    "test_track_lines.py",
+    "test_map_labels.py"
    ],
   "server": [
    "test_crew_server.mjs"
