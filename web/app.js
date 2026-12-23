@@ -7745,18 +7745,18 @@ const ocrFix = t => String(t).replace(/[º˚*]/g, '°').replace(/[’‘`´′]/
   .replace(/\b(\d{2,3})\s*°?\s*(\d{2})\s*[.,]\s+(\d{2,4})(?!\d)/g, '$1 $2.$3');  // 45. 123 → 45.123
 const NOT_NAME = /^(markers?|waypoints?|way ?points|routes?|tracks?|archive|favou?rites|edit|done|search|cancel|back|sort|select( all)?|share|export|import|name|position|coordinates?|latitude|longitude|lat|lon|long|depth|distance|bearing|icon|symbol|notes?|details|today|yesterday|menu|map|chart|delete|ok|close)$/i;
 const nameLike = t => { const x = t.replace(/[^\p{L}\p{N} '&#./()-]/gu, ' ').replace(/\s{2,}/g, ' ').trim(); return x.length >= 2 && x.length <= 60 && (x.match(/\p{L}/gu) || []).length >= 2 && !NOT_NAME.test(x) && !/^\d[\d\s:%.]*$/.test(x) ? x : ''; };
-function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, lon, c, raw }], bad }
+function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, lon, c, raw, at: its line }], bad }
   const spots = [], bad = []; let pend = '';
   for (let i = 0; i < lines.length; i++) {
     const L = ocrFix(lines[i].t).trim(); if (!L) { pend = ''; continue; }
-    let r = parseLine(L), c = lines[i].c, raw = L;
+    let r = parseLine(L), c = lines[i].c, raw = L; const at = i;
     if (!r && i + 1 < lines.length) {   // latitude on this line, longitude on the next
       const N = ocrFix(lines[i + 1].t).trim(), two = N && !parseLine(N) ? parseLine(`${L} ${N}`) : null;
       if (two) { r = two; raw = `${L} ${N}`; c = c == null || lines[i + 1].c == null ? c ?? lines[i + 1].c : Math.min(c, lines[i + 1].c); i++; }
     }
     if (r && inBox(r.lat, r.lon)) {
       let name = nameLike(r.name); if (!name && pend) { name = pend; raw = `${pend}, ${raw}`; }   // (the comma keeps a name ending in N or W from being read as a hemisphere)
-      spots.push({ name: name.slice(0, 60), lat: r.lat, lon: r.lon, c: c ?? null, raw }); pend = '';
+      spots.push({ name: name.slice(0, 60), lat: r.lat, lon: r.lon, c: c ?? null, raw, at }); pend = '';
     } else { const nm = r ? '' : nameLike(L); if (nm) pend = nm; else { pend = ''; if (/\d{2}/.test(L)) bad.push(L); } }
   }
   // an icon beside every name reads as the same stray letters ("PY Box Canyon", "PY Kelp edge"): drop them
@@ -7764,7 +7764,7 @@ function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, l
   if (spots.length >= 3 && firsts[0] && firsts.every(f => f === firsts[0])) for (const x of spots) { x.raw = x.raw.replace(new RegExp(`^${firsts[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+`), ''); x.name = x.name.slice(firsts[0].length).trim(); }
   return { spots, bad };
 }
-const parseSpots = text => parseBlock(String(text).split(/\r?\n|;/).map(t => ({ t, c: null })));
+const spotLines = text => String(text).split(/\r?\n|;/), parseSpots = text => parseBlock(spotLines(text).map(t => ({ t, c: null })));
 // files other apps make: Google Maps saved places and anything else in GeoJSON; a spreadsheet saved as CSV with named columns; KMZ
 function parseGeo(text) {
   let j; try { j = JSON.parse(text); } catch (e) { return null; }
@@ -7820,35 +7820,89 @@ function parseKml(text) {
   }
   return out;
 }
-function addSpots(list, from) {   // skips any spot already saved within about 15 m
-  let n = 0, dup = 0;
-  for (const x of list) {
-    if (marks.some(m => Math.abs(m.lat - x.lat) < 1.4e-4 && Math.abs(m.lon - x.lon) < 1.6e-4)) { dup++; continue; }
+// what adding a list will do, spot by spot: { name } it will be saved under, or { had: the saved spot } / { twin: its place in the list } when one is
+// already within about 15 m. A spot without a name gets "Spot N", never a name that's saved already or given to another in the list.
+function spotPlan(list) {
+  const near = x => m => Math.abs(m.lat - x.lat) < 1.4e-4 && Math.abs(m.lon - x.lon) < 1.6e-4, low = t => String(t || '').trim().toLowerCase(), used = new Set([...marks, ...list].map(m => low(m.name))), put = [];
+  return list.map((x, i) => {
+    const had = marks.find(near(x)), two = !had && put.find(p => near(x)(p.x)); if (had) return { had }; if (two) return { twin: two.i };
+    let name = x.name; if (!name) { let k = marks.length + put.length + 1; while (used.has(`spot ${k}`)) k++; name = `Spot ${k}`; used.add(low(name)); }
+    put.push({ x, i }); return { name };
+  });
+}
+function addSpots(list, from) {   // skips any spot already saved
+  let n = 0, dup = 0; const plan = spotPlan(list);
+  for (const [i, x] of list.entries()) {
+    if (!plan[i].name) { dup++; continue; }
     const sb = splitBot(x.note), tags = btagList([...btagList(x.bot), ...sb.bot]);
-    marks.push({ name: x.name || `Spot ${marks.length + 1}`, lat: x.lat, lon: x.lon, type: TYPES[x.type] ? x.type : 'pin', t: new Date().toISOString(), ...(sb.note ? { note: sb.note } : {}), ...(tags.length ? { bot: tags } : {}) }); n++;
+    marks.push({ name: plan[i].name, lat: x.lat, lon: x.lon, type: TYPES[x.type] ? x.type : 'pin', t: new Date().toISOString(), ...(sb.note ? { note: sb.note } : {}), ...(tags.length ? { bot: tags } : {}) }); n++;
   }
   keep('marks', marks); drawMarks();
   if (n) fitTo(list.map(x => [x.lat, x.lon]));
   toast(n ? `Added ${n} spot${n === 1 ? '' : 's'}${from ? ` from ${from}` : ''}${dup ? ` (${dup} already saved)` : ''}.` : dup ? 'You already have those spots.' : 'No spots found.', 4500);
   return n;
 }
-const asL = L.layerGroup(); let asRead = new Map(), asFit = '';   // asRead: how sure the reader was, for spots that came from a picture
+const asL = L.layerGroup(); let asRead = new Map(), asPics = new Map(), asRows = [], asFit = '';   // asRead: how sure the reader was, for spots that came from a picture; asPics: the digits it read, as a picture
 const asKey = x => `${x.lat.toFixed(5)},${x.lon.toFixed(5)}`;
+// What belongs to each line of the box, kept while the numbers in it are edited: { t: the line, name: typed in its name box (none until then), c: how sure
+// the reader was, pic }. A changed line keeps its row while at least half of it is the same; other numbers pasted over it start fresh. Never stored.
+function asTrack(lines) {
+  const old = asRows, alike = (s, t) => { if (!s.trim() || !t.trim()) return false; const m = Math.min(s.length, t.length); let p = 0, q = 0; while (p < m && s[p] === t[p]) p++; while (q < m - p && s[s.length - 1 - q] === t[t.length - 1 - q]) q++; return (p + q) * 2 >= Math.max(s.length, t.length); };
+  let a = 0, z = 0; const m = Math.min(old.length, lines.length); while (a < m && old[a].t === lines[a]) a++; while (z < m - a && old[old.length - 1 - z].t === lines[lines.length - 1 - z]) z++;
+  let k = a; const end = old.length - z;
+  asRows = lines.map((t, i) => { if (i < a) return old[i]; if (i >= lines.length - z) return old[old.length - lines.length + i];
+    for (let j = k; j < end; j++) if (alike(old[j].t, t)) { k = j + 1; return { ...old[j], t }; } return { t }; });
+}
+function asList() {   // the spots as they'll be added: the name typed, or the one in the text
+  const text = $('#asText').value, r = parseSpots(text); asTrack(spotLines(text));
+  for (const x of r.spots) { const w = x.row = asRows[x.at], k = asKey(x); if (w.c == null && asRead.has(k)) { w.c = asRead.get(k); w.pic = asPics.get(k); } if (w.name != null) x.name = w.name.trim().slice(0, 80); }
+  return r;
+}
+function asNames(r) {   // what each row says about its name. Never rebuilds a box: one may be being typed in
+  const plan = spotPlan(r.spots); $$('#asList li[data-i]').forEach((li, i) => { const x = r.spots[i], p = plan[i], box = li.querySelector('input'); if (!x) return;
+    li.querySelector('.asname0').textContent = p.name ? `${p.name}, ` : ''; if (box) box.placeholder = p.name && !x.name ? `Name it (or keep ${p.name})` : 'Name it'; });
+}
 function asCount() {
-  const r = parseSpots($('#asText').value), n = r.spots.length;
+  const r = asList(), n = r.spots.length, plan = spotPlan(r.spots), ol = $('#asList'), focus = document.activeElement;
   $('#asFound').textContent = n ? `Found ${n} spot${n === 1 ? '' : 's'}${r.bad.length ? `; ${r.bad.length} line${r.bad.length === 1 ? '' : 's'} didn’t look like a position in this area` : ''}.` : r.bad.length ? 'No positions recognized yet. Try 32 45.123 N 117 22.456 W.' : '';
-  const doubt = x => { const c = asRead.get(asKey(x)); return c != null && c < 60; };
-  $('#asList').innerHTML = r.spots.slice(0, 80).map((x, i) => `<li data-i="${i}"${doubt(x) ? ' class="doubt"' : ''}><b>${esc(x.name || `Spot ${i + 1}`)}</b><small>${esc(gps(L.latLng(x.lat, x.lon)))}${doubt(x) ? ' · <i class="ic ic-alert" aria-hidden="true"></i> hard to read: check it' : ''}</small></li>`).join('') + (n > 80 ? `<li class="more">and ${n - 80} more</li>` : '');
-  $('#asCheck').hidden = !(n && r.spots.some(x => asRead.has(asKey(x)))); $('#addSpots').classList.toggle('has', n > 0);   // with spots found the card shrinks so the map and its pins show above it
+  $('#asFound').classList.toggle('quiet', n > 0 && !r.bad.length);
+  const doubt = x => x.row.c != null && x.row.c < 60, rows = r.spots.slice(0, 80);
+  rows.forEach((x, i) => { const p = plan[i], pic = p.twin == null && x.row.pic, pos = esc(gps(L.latLng(x.lat, x.lon))), had = p.had ? (S.hide ? 'Already saved.' : `Already saved as “${esc(p.had.name)}”.`) : p.twin != null ? `Same place as spot ${p.twin + 1}.` : '';
+    const html = `${pic ? '<span class="asstrip" role="img" aria-label="The numbers in your photo, enlarged"></span>' : ''}<button type="button" class="aspos" title="Show it on the map"><span class="asname0"></span>${pos}</button>${doubt(x) ? '<small><i class="ic ic-alert" aria-hidden="true"></i> Hard to read: check every digit</small>' : ''}${had ? `<small class="ashad">${had} It won’t be added again.</small>` : `<input type="text" class="asname" maxlength="80" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="words" enterkeyhint="done" aria-label="Name for spot ${i + 1}">`}`;
+    let li = ol.children[i]; if (!li || li.asHtml !== html || li.asPic !== pic) { const was = li; li = document.createElement('li'); li.dataset.i = i; li.innerHTML = html; li.asHtml = html; li.asPic = pic; if (pic) li.querySelector('.asstrip').append(pic); if (was) was.replaceWith(li); else ol.append(li); }
+    li.className = `${doubt(x) ? 'doubt' : ''}${had ? ' had' : ''}`; const box = li.querySelector('input'), v = x.row.name ?? x.name; if (box && box !== focus && box.value !== v) box.value = v; });
+  while (ol.children.length > rows.length) ol.lastChild.remove(); if (n > 80) ol.insertAdjacentHTML('beforeend', `<li class="more">and ${n - 80} more</li>`); asNames(r);
+  $('#asCheck').hidden = !r.spots.some(x => x.row.c != null); $('#addSpots').classList.toggle('has', n > 0);   // with spots found the card shrinks so the map and its pins show above it
+  const pick = $('.aspick'), by = n ? ol : $('#addSpots .lf-head'); if (by.nextElementSibling !== pick) by.after(pick);   // and the two buttons go below the list, out of the way of the names
   // numbered pins where they'd land, and the map moved to show them above this card
   asL.clearLayers(); if (!$('#addSpots').hidden && n) {
     r.spots.slice(0, 200).forEach((x, i) => asL.addLayer(L.marker([x.lat, x.lon], { pane: 'marks', interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: `<span class="aspin${doubt(x) ? ' doubt' : ''}">${i + 1}</span>`, iconSize: [24, 24], iconAnchor: [12, 12] }) })));
     if (!map.hasLayer(asL)) asL.addTo(map);
-    const sig = r.spots.map(asKey).join('|'); if (sig !== asFit) { asFit = sig; const h = $('#addSpots').offsetHeight || 0;
-      map.fitBounds(L.latLngBounds(r.spots.map(x => [x.lat, x.lon])).pad(.06), { paddingTopLeft: [24, 64], paddingBottomRight: [24, Math.min(h + 24, innerHeight * .62)], maxZoom: 13, animate: false }); }
+    const sig = r.spots.map(asKey).join('|'); if (sig !== asFit) { asFit = sig; asShow(L.latLngBounds(r.spots.map(x => [x.lat, x.lon]))); }
   } else { asFit = ''; if (map.hasLayer(asL)) map.removeLayer(asL); }
   return r;
 }
+function asRoom() {   // the open map above the card: beside the depth key, or below it, as { l, t, r, b } in the map's own pixels
+  const m = map.getContainer().getBoundingClientRect(), at = q => { const e = $(q); return e && !e.hidden && e.getClientRects().length ? e.getBoundingClientRect() : null; }, key = at('#legend'), top = Math.max(m.top, ...['#top', '#modes'].map(q => (at(q) || m).bottom === m.bottom ? m.top : at(q).bottom));
+  const btns = $$('#tools button').map(e => e.getBoundingClientRect()).filter(b => b.width), card = at('#addSpots'), all = { l: m.left, t: top, r: Math.min(m.right, ...btns.map(b => b.left)), b: Math.min(m.bottom, card ? card.top : m.bottom) };
+  return (key && key.bottom > all.t && key.top < all.b ? [{ ...all, t: key.bottom }, { ...all, l: key.right }] : [all]).map(o => ({ l: o.l - m.left + 16, t: o.t - m.top + 16, r: o.r - m.left - 16, b: o.b - m.top - 16 }));
+}
+function asShow(bounds, zoom) {   // the map moved so these show in that open part, as close in as they fit (or at a zoom given)
+  const size = map.getSize(), fit = asRoom().map(o => ({ ...o, w: o.r - o.l, h: o.b - o.t })).filter(o => o.w > 0 && o.h > 0).map(o => ({ o, z: zoom ?? Math.min(13, map.getBoundsZoom(bounds, false, L.point(size.x - o.w, size.y - o.h))) }));
+  const best = fit.sort((a, b) => b.z - a.z || b.o.w * b.o.h - a.o.w * a.o.h)[0], z = best ? best.z : zoom ?? map.getZoom(), mid = best ? L.point((best.o.l + best.o.r) / 2, (best.o.t + best.o.b) / 2) : size.divideBy(2);
+  const at = map.project(bounds.getSouthWest(), z).add(map.project(bounds.getNorthEast(), z)).divideBy(2); map.setView(map.unproject(at.subtract(mid).add(size.divideBy(2)), z), z, { animate: false });
+}
+// The phone's keyboard covers the bottom of the page without making it shorter, so the card moves up above it and keeps the box being typed in on view.
+function asKeys() {
+  const v = window.visualViewport, card = $('#addSpots'), under = v && !card.hidden && v.scale < 1.05 ? innerHeight - v.height - v.offsetTop : 0, up = under > 120;
+  card.classList.toggle('kb', up); card.style.bottom = up ? `${under + 8}px` : ''; card.style.maxHeight = up ? `${v.height - 16}px` : '';
+  const e = document.activeElement; if (e && e.classList.contains('asname')) asSee(e);
+}
+function asSee(e) { const card = $('#addSpots'), b = e.getBoundingClientRect(), add = $('#asAdd').parentElement.getBoundingClientRect(), top = card.getBoundingClientRect().top; if (b.bottom > add.top - 6) card.scrollTop += b.bottom - add.top + 6; else if (b.top < top + 6) card.scrollTop -= top + 6 - b.top; }
+if (window.visualViewport) for (const k of ['resize', 'scroll']) visualViewport.addEventListener(k, () => { if (!$('#addSpots').hidden || $('#addSpots').classList.contains('kb')) asKeys(); });
+$('#asList').addEventListener('input', e => { const li = e.target.closest('li[data-i]'), x = li && asList().spots[+li.dataset.i]; if (!x) return; x.row.name = e.target.value; asNames(asList()); });   // the digits, the pins and the map stay as they are
+$('#asList').addEventListener('focusin', e => { if (e.target.matches('.asname')) asSee(e.target); });
+$('#asList').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.asname') && !e.isComposing) { e.preventDefault(); e.target.blur(); } });
 // why a picture gave no pin, said inside the card (a note at the top of the screen would cover the buttons there), with the piece of the photo to type from
 function asMiss(why, pic, short) {
   const LIKE = 'like <b>32 45.123 N 117 22.456 W</b>', SAY = {
@@ -7860,13 +7914,11 @@ function asMiss(why, pic, short) {
   $('#asMiss').innerHTML = why ? SAY[why] || `<b>${why} pictures couldn’t be read</b>, so nothing from ${/^1 /.test(why) ? 'it' : 'them'} is in the list.${short ? ` ${SAY.some}` : ''}` : ''; $('#asMiss').hidden = !why;
   $('#asPhoto').replaceChildren(...(pic ? [pic] : [])); $('#asPhoto').hidden = !pic; $('#addSpots').classList.toggle('miss', !!why); if (why) $('#addSpots').scrollTop = 0;
 }
-function asShut() { asRun++; asMiss(''); $('#addSpots').hidden = true; asL.clearLayers(); if (map.hasLayer(asL)) map.removeLayer(asL); asFit = ''; }
+function asForget() { asRun++; asRead = new Map(); asPics = new Map(); asRows = []; $('#asText').value = ''; $('#asList').replaceChildren(); $('#asFound').textContent = ''; }   // names, strips and numbers last only as long as the card is open
+function asShut() { asForget(); asMiss(''); $('#addSpots').hidden = true; $('#addSpots').classList.remove('has'); asKeys(); asL.clearLayers(); if (map.hasLayer(asL)) map.removeLayer(asL); asFit = ''; }
 $('#asText').addEventListener('input', () => { $('#asMiss').hidden = true; asCount(); });   // (the piece of photo stays while its numbers are typed)
-$('#asList').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li) return; const x = parseSpots($('#asText').value).spots[+li.dataset.i]; if (!x) return;
-  // zoom to that pin, placed in the strip of map that shows above this card
-  const z = Math.max(map.getZoom(), 13), size = map.getSize(), mid = (64 + Math.max(120, size.y - ($('#addSpots').offsetHeight || 0) - 24)) / 2;
-  map.setView(map.unproject(map.project([x.lat, x.lon], z).add([0, size.y / 2 - mid]), z), z, { animate: false }); };
-$('#mineAdd').onclick = () => { asRun++; $('#asText').value = ''; asRead = new Map(); $('#asFound').textContent = ''; $('#asNoOcr').hidden = true; $('#asBusy').hidden = true; asMiss(''); $('#addSpots').hidden = false; sheet(false); asCount(); };
+$('#asList').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li || e.target.closest('input')) return; const x = asList().spots[+li.dataset.i]; if (x) asShow(L.latLngBounds([[x.lat, x.lon]]), Math.max(map.getZoom(), 13)); };   // zoom to that pin
+$('#mineAdd').onclick = () => { asForget(); $('#asNoOcr').hidden = true; $('#asBusy').hidden = true; asMiss(''); $('#addSpots').hidden = false; sheet(false); asCount(); };
 $('#asClose').onclick = asShut;
 $('#asAdd').onclick = () => { const r = asCount(); if (!r.spots.length) { toast('No positions recognized. Put one spot per line.'); return; } const shots = r.spots.some(x => asRead.has(asKey(x))); if (addSpots(r.spots, shots ? 'your screenshot' : 'your paste')) { asShut(); sheet(false); } };
 
@@ -8050,7 +8102,7 @@ async function plotterPair(bm, k, p, rec) {   // → { full } when the readings 
   for (const t of s) t.first = !/^\d/.test(best.raw);
   const says = [best.full.slice(0, 7), best.full.slice(7)], g = s.map((t, i) => stripGlyphs(t, says[i].length)); if (!g[0] || !g[1]) return no('shape');
   if (!evenSteps(g.map((o, i) => [o, says[i]]))) return no('steps');
-  return s.flatMap((t, i) => shapeCheck(t, g[i], says[i])).every(([mine, other]) => mine >= .85 && mine - other >= .08) ? { full: best.full } : no('shape');
+  return s.flatMap((t, i) => shapeCheck(t, g[i], says[i])).every(([mine, other]) => mine >= .85 && mine - other >= .08) ? { full: best.full, pic: plotterPicture(s) } : no('shape');
 }
 async function plotterRead(bm, worker, live, most = 8) {   // every position box in the picture: { hits: Map of spots, doubt: the first that can't be trusted, box: where to look, many: more than one box }
   const { pairs, k } = await plotterFind(bm, most), hits = new Map(), seen = []; let doubt = null;
@@ -8058,7 +8110,7 @@ async function plotterRead(bm, worker, live, most = 8) {   // every position box
   const same = (p, q) => [p.a, p.b].some(u => [q.a, q.b].some(v => Math.abs(u.y - v.y) < u.h * .7 && Math.min(u.r, v.r) > Math.max(u.l, v.l)));   // two looks at one box share a row
   for (const p of pairs) { const r = await plotterPair(bm, k, p, rec); if (!r) continue;
     const f = r.full, raw = f && `N ${f.slice(0, 2)}°${f.slice(2, 4)}.${f.slice(4, 7)} W ${f.slice(7, 10)}°${f.slice(10, 12)}.${f.slice(12)}`, x = raw && parseLine(raw), hit = x && inBox(x.lat, x.lon);
-    if (hit) hits.set(asKey(x), { ...x, name: '', raw, c: 0 }); else doubt = doubt || r;   // c 0: always "hard to read: check it"
+    if (hit) hits.set(asKey(x), { ...x, name: '', raw, c: 0, pic: r.pic }); else doubt = doubt || r;   // c 0: always "hard to read: check it"
     if (hit || r.near || !seen.length) seen.push({ at: p, k, hit, near: hit || r.near }); }
   const real = seen.filter(s => s.near), sure = seen.find(s => s.hit);
   return { hits, doubt, box: sure || seen[0], many: hits.size > 1 || real.some(s => real.some(t => !same(s.at, t.at))) };
@@ -8114,8 +8166,8 @@ async function readShots(files) {
   } catch (e) { free(); if (w) w.terminate().catch(() => {}); if (e !== STALE && run === asRun) { say(''); asMiss('broke'); } return; }
   w.terminate().catch(() => {}); if (run !== asRun) return; say('');
   if (!got.length) { const m = miss.find(x => x.why !== 'none') || miss[0]; asMiss(m.why, m.pic); return; }
-  for (const x of got) asRead.set(asKey(x), x.c == null ? 100 : x.c);
-  const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + got.map(x => x.raw).join('\n'); asFit = ''; asCount(); if (miss.length) asMiss(`${miss.length} of ${files.length}`, null, short); else if (short) asMiss('some');
+  for (const x of got) { asRead.set(asKey(x), x.c == null ? 100 : x.c); if (x.pic) asPics.set(asKey(x), x.pic); }
+  const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + got.map(x => x.raw).join('\n'); asFit = ''; asCount(); const named = $$('#asList .asname'); if (named.length === 1 && !miss.length) asSee(named[0]); if (miss.length) asMiss(`${miss.length} of ${files.length}`, null, short); else if (short) asMiss('some');
   toast(`Read ${nOf(got.length, 'spot', 'spots')} from ${files.length > 1 ? `${files.length} pictures` : 'the picture'}. Check the numbers, then Add.`, 5000);
 }
 $('#asShot').onclick = () => pickFile('image/*', readShots, true, true);
