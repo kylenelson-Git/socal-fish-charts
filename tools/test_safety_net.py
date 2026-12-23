@@ -170,13 +170,13 @@ open(f, 'w').write(json.dumps({'mine': me}))   # another file's copy of the site
 time.sleep(2); got = [json.load(open(f)), json.load(urllib.request.urlopen(sys.argv[1] + 'data/now.json', timeout=5))]
 print(got); sys.exit(0 if got == [{'mine': me}] * 2 else 1)
 """
-WAITED = NOTE + "print('page ' + me); time.sleep(1); print('FAIL ' + me)\\n"
+WAITED = NOTE + "print('page ' + me); time.sleep(1); print('FAIL ' + me)\n"
 # what can happen to a file's own run after its test: it finds the run's folder from its own path (the site copy lies in it)
 RESULT = NOTE + """import signal
 box = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 """
-PASSED_THEN_KILLED = RESULT + "open(os.path.join(box, 'result.json'), 'w').write(json.dumps({'verdict': 'passed', 'why': '', 'secs': 1, 'text': 'ALL PASS'})); os.kill(os.getppid(), signal.SIGKILL); time.sleep(1)\\n"
-ODD_RESULT = "import os, signal\\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'result.json'), 'w').write('[1]'); os.kill(os.getppid(), signal.SIGKILL)\\n"
+PASSED_THEN_KILLED = RESULT + "open(os.path.join(box, 'result.json'), 'w').write(json.dumps({'verdict': 'passed', 'why': '', 'secs': 1, 'text': 'ALL PASS'})); os.kill(os.getppid(), signal.SIGKILL); time.sleep(1)\n"
+ODD_RESULT = "import os, signal\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'result.json'), 'w').write('[1]'); os.kill(os.getppid(), signal.SIGKILL)\n"
 NO_SERVER = """import os, signal, sys
 port = sys.argv[1].rstrip('/').rsplit(':', 1)[1]
 for pid in filter(str.isdigit, os.listdir('/proc')):
@@ -185,7 +185,7 @@ for pid in filter(str.isdigit, os.listdir('/proc')):
     if b'http.server' in c and port.encode() in c and os.path.dirname(os.path.dirname(os.path.abspath(__file__))).encode() in b' '.join(c): os.kill(int(pid), signal.SIGKILL)
 print('ALL PASS')
 """
-STUCK = "import os, signal; os.kill(os.getppid(), signal.SIGSTOP); print('ALL PASS')\\n"   # the file's own run never ends
+STUCK = "import os, signal; os.kill(os.getppid(), signal.SIGSTOP); print('ALL PASS')\n"   # the file's own run never ends
 STRAY = NOTE + """if os.fork() == 0:
     os.setsid(); [os.close(k) for k in (0, 1, 2)]; os.execv(sys.executable, [sys.executable, '-c', 'import time; time.sleep(60)', os.path.abspath(__file__)])
 os.kill(os.getppid(), 9)
@@ -227,9 +227,10 @@ os.environ['SCB_GATE_RUN_EXTRA_S'] = '4'
 rc, out, seen = many({'test_a.py': OK, 'test_stuck.py': STUCK, 'test_c.py': OK}, '--jobs', '2', timeouts={'test_stuck.py': 3})
 del os.environ['SCB_GATE_RUN_EXTRA_S']
 check('a file whose own run never ends is stopped and fails', rc == 1 and '2 passed, 1 failed' in summary(out) and 'FAILED: test_stuck.py' in out, out)
-rc, out, seen = many({'test_stray.py': STRAY, 'test_b.py': SLOW}, '--jobs', '2')
+stray = f'test_stray{os.getpid()}.py'
+rc, out, seen = many({stray: STRAY, 'test_b.py': SLOW}, '--jobs', '2')
 def running(word): return [p for p in filter(str.isdigit, os.listdir('/proc')) if os.path.exists(f'/proc/{p}/cmdline') and word in open(f'/proc/{p}/cmdline', 'rb').read()]
-check('nothing a dead run left behind goes on beside the next files', rc == 1 and not running(b'test_stray.py'), [running(b'test_stray.py'), out])
+check('nothing a dead run left behind goes on beside the next files', rc == 1 and stray in seen and not running(stray.encode()), [running(stray.encode()), out])
 def broken_setup(d):   # the second file's own run can't be set up: it takes the pinned clock's library away from itself
     p = os.path.join(d, 'tools', 'run_gate.py'); t = open(p).read(); a = "    lib = faketime_lib()\n"; assert a in t
     open(p, 'w').write(t.replace(a, a + "    if a.only == ['test_b.py']: lib = None\n"))
@@ -329,11 +330,10 @@ try:
     del os.environ['FAKE_NPX_FAIL']
     d = mini_min(SEES_MIN); shutil.copy(os.path.join(d, 'tools', 'test_min.py'), os.path.join(d, 'tools', 'test_min2.py'))
     j = json.load(open(os.path.join(d, 'tools', 'suites.json'))); j['lists']['gate'].append('test_min2.py'); json.dump(j, open(os.path.join(d, 'tools', 'suites.json'), 'w'))
-    before = {n for n in os.listdir(tempfile.gettempdir()) if n.startswith('scb-min-')}
-    rc, out = run(d, '--minified', '--jobs', '2')
+    own = tempfile.mkdtemp(prefix='scb-own-'); os.chmod(own, 0o777); made.append(own)
+    rc, out = run(d, '--minified', '--jobs', '2', extra_env={'TMPDIR': own})
     check('--minified with several at once: each sees the minified code', rc == 0 and '2 passed' in summary(out) and 'Build: minified.' in summary(out), out)
-    left = {n for n in os.listdir(tempfile.gettempdir()) if n.startswith('scb-min-')} - before
-    check('and no copy is left behind', not left, left)
+    check('and nothing is left behind in the temporary folder', not os.listdir(own), os.listdir(own))
     d = mini_min(OK); open(os.path.join(d, 'web', 'depth.js'), 'w').write('var = ;\n')
     rc, out = run(d, '--minified')
     check('--minified with a file that does not parse: SETUP FAILED, exit 2', rc == 2 and 'SETUP FAILED' in out and 'GATE SUMMARY' not in out, out)
