@@ -59,7 +59,7 @@ async def run():
         await pg.wait_for_timeout(2500)
 
         # home first: the color scale there, and no Baja file asked for yet
-        await pg.click("#modes [data-mode=temps]"); await pg.wait_for_timeout(600)
+        await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(600)
         await pg.evaluate(VIEW, [32.85, -117.45, 9]); await pg.wait_for_timeout(1500)
         home_range = await pg.evaluate("sfcT.range")
         check("baja_waits_until_needed", not asked and await pg.evaluate("sfcT.BT === null"), asked)
@@ -141,7 +141,7 @@ async def run():
         check("old_storm_file_shows_nothing", gone == [0, 0], gone)
 
         # home is as it was
-        await pg.click("#modes [data-mode=temps]"); await pg.wait_for_timeout(1500)
+        await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(1500)
         check("home_color_scale_unchanged", await pg.evaluate("sfcT.range") == home_range, (await pg.evaluate("sfcT.range"), home_range))
         check("home_temp_still_the_chart", await pg.evaluate("!sfcT.bajaTempHere(32.85, -117.45) && sfcT.temp(32.85, -117.45) > 50"))
 

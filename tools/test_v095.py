@@ -167,14 +167,14 @@ async def run():
         await pg.evaluate("document.querySelector('.tabs [data-tab=today]').click()"); await pg.wait_for_timeout(800)
         await pg.select_option("#planFish", "Black sea bass"); await pg.click("#planGo")
         for _ in range(100):
-            t = await pg.evaluate("document.querySelector('#planOut').innerText")
+            t = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
             if "Black sea bass" in t and "WHERE" in t.upper(): break
             await pg.wait_for_timeout(200)
         out["plan_bsb"] = t[:200]; check("plan_says_bsb_release_only", "⛔" in t and "catch and release only" in t, t[:400])
         # bay fish from Point Loma: the plan finds the South Bay flats (a public bay mark), with the bass rule
         await pg.select_option("#planFish", "Spotted bay bass")
         for _ in range(100):
-            t = await pg.evaluate("document.querySelector('#planOut').innerText")
+            t = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
             if "Spotted bay bass" in t and "WHERE" in t.upper(): break
             await pg.wait_for_timeout(200)
         out["plan_bay"] = t[t.upper().find("WHERE"):][:160]; check("plan_finds_bay_flats", "South Bay flats" in t and "5 bass combined" in t, t[-500:])

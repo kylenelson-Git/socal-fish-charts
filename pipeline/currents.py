@@ -134,14 +134,9 @@ def pack(a):
 DAY_MIN_HOURS, DAY_MIN_SPAN, DAY_MIN_CELLS = 12, 18.0, 4   # a day's drift: covered hours, hours first to last, cells
 
 
-def grid(name, d):
-    lats, lons, times = np.sort(d.latitude.unique()), np.sort(d.longitude.unique()), np.sort(d.time.unique())
-    dlat, dlon = float(np.diff(lats).mean()), float(np.diff(lons).mean())
-    assert np.abs(np.diff(lats) - dlat).max() < dlat * .02 and np.abs(np.diff(lons) - dlon).max() < dlon * .02, "irregular grid"
-    ny, nx, nt = len(lats), len(lons), len(times)
-    j = np.searchsorted(lats, d.latitude.values); i = np.searchsorted(lons, d.longitude.values); t = np.searchsorted(times, d.time.values)
-    U = np.full((nt, ny, nx), np.nan); V = np.full((nt, ny, nx), np.nan)
-    U[t, j, i] = d.water_u.values; V[t, j, i] = d.water_v.values
+def clean(U, V):
+    """The quality checks on hourly maps U[t, y, x], V (m/s, NaN where missing): cleaned copies, which cells are good, and the two kinds dropped."""
+    U, V = U.copy(), V.copy(); nt, ny, nx = U.shape
     # quality checks on top of HFRNet's: drop hourly vectors faster than 1.2 m/s (about 2.3 kn; currents here rarely top 1 m/s)
     # and vectors that disagree with their neighbors' median by more than 0.4 m/s (the wild arrows at the edge of coverage)
     good = np.isfinite(U) & np.isfinite(V)
@@ -154,6 +149,18 @@ def grid(name, d):
         mu, mv = np.nanmedian(RU, -1), np.nanmedian(RV, -1)
     wild = np.isfinite(U) & (nnb >= 4) & (np.hypot(U - mu, V - mv) > 0.4); U[wild] = np.nan; V[wild] = np.nan
     good = np.isfinite(U) & np.isfinite(V)
+    return U, V, good, fast, wild
+
+
+def grid(name, d):
+    lats, lons, times = np.sort(d.latitude.unique()), np.sort(d.longitude.unique()), np.sort(d.time.unique())
+    dlat, dlon = float(np.diff(lats).mean()), float(np.diff(lons).mean())
+    assert np.abs(np.diff(lats) - dlat).max() < dlat * .02 and np.abs(np.diff(lons) - dlon).max() < dlon * .02, "irregular grid"
+    ny, nx, nt = len(lats), len(lons), len(times)
+    j = np.searchsorted(lats, d.latitude.values); i = np.searchsorted(lons, d.longitude.values); t = np.searchsorted(times, d.time.values)
+    U = np.full((nt, ny, nx), np.nan); V = np.full((nt, ny, nx), np.nan)
+    U[t, j, i] = d.water_u.values; V[t, j, i] = d.water_v.values
+    U, V, good, fast, wild = clean(U, V)
     qc = {"fast": int(fast.sum()), "wild": int(wild.sum()), "kept": int(good.sum())}
     has = np.where(good.reshape(nt, -1).sum(1) > 0.25 * good.reshape(nt, -1).sum(1).max())[0]   # hours with real coverage
     if not len(has): raise RuntimeError(f"{name}: no data")

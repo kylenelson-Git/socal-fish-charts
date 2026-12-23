@@ -12,6 +12,7 @@ switch, advisories judged by the Weather Service's zone shapes, and white seabas
 5. An advisory that covers the plan's water is said once, with the waters and the time in plain words, and the day never reads "Good".
     python3 -m http.server 8796 -d web &   then   python3 tools/test_plan_biting.py http://127.0.0.1:8796/"""
 import asyncio, json, math, sys, datetime
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 # Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Before reading words, each icon is read back as
@@ -78,12 +79,12 @@ async def main():
                 now = await pg.evaluate("Date.now()"); key = 'sfc.' + await pg.evaluate("sfcT.plan.fcKey()")
                 await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(forecast(now - 3600000, now - now % 86400000, **(calm if isinstance(calm, dict) else {})))])
             n0 = await pg.evaluate("sfcT.plan.stamp ? sfcT.plan.stamp() : -1")
-            await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
+            await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
             try: await pg.wait_for_function("n => sfcT.plan.stamp && sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: return None, ''
             await pg.wait_for_timeout(300)
             await pg.evaluate(ICON_AS_TEXT)
-            return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("document.querySelector('#planOut').innerText")
+            return await pg.evaluate("sfcT.plan.last()"), await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
         NOW = datetime.datetime(2026, 12, 9, 20, 0, tzinfo=UTC); D0 = datetime.date(2026, 12, 8)
 
         # 1. the counts pick the fish, by trip length; December is outside every one of these fishes' season months in the old table
@@ -213,13 +214,13 @@ async def main():
         for x in placed: check(f"the {x['k']} backup says why", any(w in lines[x['k']] for w in why[x['k']]), lines[x['k']])
         # 8. the small-boat switch: flagged at 15 kn of wind or 3 ft of sea; off, the same day reads as it did
         pb = await page(NOW, landings(D0))
-        S0, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'kn': 16}); await pb.check('#planSmall'); S1, ts1 = await plan(pb, 'Mission Bay', 'best', '15', calm={'kn': 16})
+        S0, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'kn': 16}); await plan_form(pb); await pb.check('#planSmall'); S1, ts1 = await plan(pb, 'Mission Bay', 'best', '15', calm={'kn': 16})
         check('16 kn: not flagged for most boats, flagged over the small-boat limit', S0 and S0['verdict']['cls'] != 'rough' and S1 and S1['verdict']['cls'] == 'rough' and 'small-boat limit' in S1['verdict']['txt'].lower() and '15 kn' in S1['verdict']['txt'], (S0 and S0['verdict'], S1 and S1['verdict']))
         S2, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'wave': 1.0}); S3, _ = await plan(pb, 'Mission Bay', 'best', '15', calm=True)
         check('3 ft seas: flagged over the small-boat limit; 6 kn and 2 ft: not flagged', S2 and S2['verdict']['cls'] == 'rough' and 'small-boat limit' in S2['verdict']['txt'].lower() and S3 and S3['verdict']['cls'] == 'good', (S2 and S2['verdict'], S3 and S3['verdict']))
         await pb.reload(); await pb.wait_for_selector("body[data-ready='1']", timeout=60000); await pb.wait_for_timeout(800)
         check('the switch is remembered', await pb.evaluate("document.querySelector('#planSmall').checked") is True)
-        await pb.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await pb.uncheck('#planSmall'); await fix(pb); S4, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'wave': 1.0})
+        await pb.evaluate("(document.querySelector('.tabs [data-tab=trip]') || document.querySelector('.tabs [data-tab=today]')).click()"); await plan_form(pb); await pb.uncheck('#planSmall'); await fix(pb); S4, _ = await plan(pb, 'Mission Bay', 'best', '15', calm={'wave': 1.0})
         check('switch off: 3 ft seas read as they did', S4 and S4['verdict']['cls'] == 'good', S4 and S4['verdict'])
         check('no page errors (headline, backups, small boat)', not py.errs and not pw.errs and not pk.errs and not pb.errs, (py.errs + pw.errs + pk.errs + pb.errs)[:2])
 

@@ -159,11 +159,12 @@ async def run():
 
         # 3. restore a backup: marks + a catch with a photo, then the app writes its saved copy
         bk = Path(tempfile.mkdtemp()) / "backup.json"; bk.write_text(json.dumps(BACKUP))
-        await pg.click("#btnSet"); await pg.wait_for_timeout(300)
+        await pg.evaluate("document.querySelector('#btnSet').click()"); await pg.wait_for_timeout(300)
         async with pg.expect_file_chooser() as fc:
             await pg.click("#setRestore")
         await (await fc.value).set_files(str(bk))
         t = await toast_until("Restored"); out["restore_toast"] = t
+        check("a_restore_leaves_you_in_settings", await pg.evaluate("!!document.querySelector('#hset:not([hidden])')"))
         await pg.wait_for_timeout(5000)
         copy = json.loads(files.get("DATA:mine/backup.json", "{}") or "{}")
         photo_id = (copy.get("log") or [{}])[0].get("photo")
@@ -172,9 +173,12 @@ async def run():
         check("saved_copy_marker", bool(await pg.evaluate("localStorage.getItem('sfc.mirrorT')")))
 
         # 4. export and shares use the share sheet, links point at the website
-        await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setBackup"); await pg.wait_for_timeout(2500)
+        if await pg.evaluate("document.querySelector('#setCard').hidden"): await pg.evaluate("document.querySelector('#btnSet').click()"); await pg.wait_for_timeout(300)   # (0.36.53: a restore leaves you in Settings)
+        await pg.click("#setBackup"); await pg.wait_for_timeout(2500)
+        check("a_backup_leaves_you_in_settings", await pg.evaluate("!!document.querySelector('#hset:not([hidden])')"))
         last = shares[-1] if shares else {}
         check("export_to_share_sheet", bool(last.get("files")) and last["files"][0].startswith("file:///mock/CACHE:share/saltwater-dashboard-backup-"), last)
+        if await pg.evaluate("!!document.querySelector('#hset:not([hidden])')"): await pg.click("#setClose"); await pg.wait_for_timeout(500)   # (and so does a backup)
         await pg.click("#mineShare"); await pg.wait_for_timeout(300); await pg.click("#mineShare"); await pg.wait_for_timeout(1500)
         last = shares[-1] if shares else {}
         check("share_link_is_website", str(last.get("url", "")).startswith(SITE + "#spots="), str(last.get("url", ""))[:80])
@@ -188,6 +192,8 @@ async def run():
         await ctx.unroute(SITE + "**", live)
         reqs.clear(); await pg.reload(wait_until="domcontentloaded"); await ready(); await pg.wait_for_timeout(4000)
         stamp = await pg.text_content("#stamp"); out["offline_stamp"] = stamp
+        shipped = await pg.evaluate("fetch('data/status.json').then(r => [r.ok, r.headers.get('X-SFC-Saved')])")   # never asked for before, so only the copy that shipped with the app is there
+        check("a_file_that_shipped_with_the_app_is_marked_as_saved", shipped == [True, ""], shipped)
         check("offline_data_from_saved_copy", "Couldn" not in (stamp or "") and not any(u.startswith(BASE + "data/app.json") for u in reqs), stamp)
         n_blob = await blob_tiles(); out["offline_blob_tiles"] = n_blob
         check("offline_tiles_from_saved_copy", n_blob >= 4, n_blob)

@@ -9,6 +9,7 @@
 """
 import asyncio, json, sys
 from pathlib import Path
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
@@ -131,7 +132,7 @@ async def run():
         check("bait_oceanside", "doesn’t post its bait online" in oc and "Dana Point bait barge" in oc, oc[:160])
         await pg.select_option("#port2", label="Point Loma"); await pg.wait_for_timeout(300)
         check("bait_markers", await pg.evaluate("document.querySelectorAll('.baiticon').length") == 3)
-        await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15")
+        await plan_form(pg); await pg.select_option("#planFish", "Calico bass"); await pg.select_option("#planRange", "15")
         await pg.click("#planGo"); await pg.wait_for_selector(".plantitle", timeout=40000); await pg.wait_for_timeout(400)
         plan = await pg.evaluate("[...document.querySelectorAll('.planlist li')].map(l => l.textContent).join(' | ')")
         check("plan_bait", "Bait at the San Diego Bay bait barge" in plan, plan[-200:])

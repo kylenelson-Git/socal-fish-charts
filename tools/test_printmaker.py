@@ -96,8 +96,8 @@ COLORS = """(sel => { const out = []; const add = (el, p, c) => { for (const m o
   return out; })"""
 # the chrome over the map, and the badges on it that take the look (a catch count, a buoy, a distance, a group's mark): hidden, so what is
 # compared is the map's own colors and nothing else
-HIDE_UI = ("#top, #modes, #tools, #legend, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hbar, #hud, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
-           ".leaflet-control-container, #curPick, .landicon .lml, .baiticon, .buoytag, .stk, .cwm span, .wxm, .leg")
+HIDE_UI = ("#top, #modes, #tools, #legend, #sheet, #readout, #lowLeft, #low, #optPanel, #toast, #hbar, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
+           ".leaflet-control-container, .landicon .lml, .baiticon, .buoytag, .stk, .cwm span, .wxm, .leg")
 
 async def main():
     async with async_playwright() as p:
@@ -153,12 +153,12 @@ async def main():
             sh = await pg.evaluate("[...document.querySelectorAll('#home *')].filter(e => e.getClientRects().length && getComputedStyle(e).boxShadow !== 'none' && !e.matches('.hchip, .hscale, .hscale *')).map(e => [e.id || e.className, getComputedStyle(e).boxShadow])")
             check(f"{sd}: nothing_on_home_casts_a_shadow", not sh, sh)
             if sd == "sun":
-                w = await pg.evaluate("[getComputedStyle(document.querySelector('#warnChip')).backgroundColor, +getComputedStyle(document.querySelector('#home')).fontWeight]")
+                w = await pg.evaluate("[getComputedStyle(document.querySelector('#warnChip .ht > .warning')).backgroundColor, +getComputedStyle(document.querySelector('#home')).fontWeight]")
                 r, g, bl = _rgb(w[0])
                 check("sun: the_warning_banner_is_red_and_the_type_is_heavier", r >= 150 and g <= 40 and bl <= 50 and w[1] >= 600, w)
             else:
-                w = await pg.evaluate("getComputedStyle(document.querySelector('#warnChip')).backgroundColor")
-                check(f"{sd}: the_warning_banner_is_terracotta", w == hexrgb(TOKENS[sd]["--sd-danger"]) and warm(w), w)
+                w = await pg.evaluate("getComputedStyle(document.querySelector('#warnChip .ht > .warning')).backgroundColor")
+                check(f"{sd}: the_warning_banner_is_brick", w == "rgb(149, 59, 35)" and warm(w), w)   # (Tester fixes 1: the mockup Kyle picked, Dec 22; it was the terracotta chip)
             await tap(pg, '#styleBtn', 300)
             m = await pg.evaluate("(c => [c.boxShadow, parseFloat(c.borderTopWidth), c.borderTopColor, parseFloat(c.borderTopLeftRadius)])(getComputedStyle(document.querySelector('#styleMenu')))")
             check(f"{sd}: the_style_menu_is_a_card_ink_edge_no_shadow", m[0] == "none" and m[1] >= 1 and m[2] == line and 8 <= m[3] <= 10, m)
@@ -202,7 +202,7 @@ async def main():
             lg = await pg.evaluate("(c => parseFloat(c.borderTopLeftRadius))(getComputedStyle(document.querySelector('#legend')))")
             check(f"{sd}: the_legend_frame_has_8_to_10_px_corners", 8 <= lg <= 10, lg)
             await pg.screenshot(path=f"{OUT}/map-{sd}.png")
-            rows = await pg.evaluate(CONTRAST, '#top, #legend, #tools, #modes'); left = await pg.evaluate(COLORS, '#top, #tools, #modes')
+            rows = await pg.evaluate(CONTRAST, '#top, #legend, #tools, #modes, #waterBtns, #difDays, #wbShelf, #low'); left = await pg.evaluate(COLORS, '#top, #tools, #modes')
             left += [x for x in await pg.evaluate(COLORS, '#legend') if x[1] != 'color' or x[0] == 'legend']
             panels = {}
             for name, how, sel in (("settings", "sfcT.home.go('settings')", "#setCard"), ("whats_new", "document.querySelector('#setNews').click()", "#newsCard"),

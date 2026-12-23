@@ -115,7 +115,7 @@ async def main():
           tiles: [...document.querySelectorAll('#tiles .htile')].map(t => t.querySelector('.hnum').textContent + ' ' + t.querySelector('.htname').textContent),
           labs: [...document.querySelectorAll('#line .hlab')].map(x => x.textContent), vals: [...document.querySelectorAll('#line .hval')].map(x => x.textContent),
           line: document.querySelector('#line').getAttribute('aria-label'), chip: document.querySelector('#warnChip').hidden ? null : document.querySelector('#warnChip').innerText.trim(),
-          chipBg: getComputedStyle(document.querySelector('#warnChip')).backgroundColor, age: document.querySelector('#ageChip').hidden ? null : document.querySelector('#ageChip').innerText.trim(),
+          chipBg: getComputedStyle(document.querySelector('#warnChip .ht > .warning')).backgroundColor, age: document.querySelector('#ageChip').hidden ? null : document.querySelector('#ageChip').innerText.trim(),
           theme: document.querySelector('meta[name=theme-color]').content, text: document.querySelector('#home').innerText,
           pic: (() => { const c = document.querySelector('#homePic'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, p = document.createElement('i'); p.style.color = getComputedStyle(document.documentElement).getPropertyValue('--hpic-land').trim(); document.body.appendChild(p); const [lr, lg] = getComputedStyle(p).color.match(/\d+/g).map(Number); p.remove(); let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] !== lr || d[i + 1] !== lg) n++; return n / (d.length / 4); })(),   // (not land: the style's land color, v0.34.0)
           portIdx: sfcT.S.port }))()""")
@@ -123,12 +123,12 @@ async def main():
               and h["tiles"] == ["2 Groups", "3 Plan", "4 Log book", "5 Settings"] and h["labs"] == ["Wind", "Waves", "Water", "Tide"], h)
         check("the_one_line_reads_the_buoys_and_next_harbor_tide_and_never_says_go_or_safe", bool(re.match(r"^At Mission Bay: .*", h["line"] or ""))
               and all(v and v != "—" for v in h["vals"]) and not re.search(r"\b(go|safe)\b", (h["line"] or "") + " " + h["text"], re.I), {"line": h["line"], "vals": h["vals"]})
-        hred = await pg.evaluate(TOKC, "--hred")
-        check("a_gale_warning_offshore_shows_as_a_red_chip", h["chip"] == "GALE WARNING OFFSHORE" and h["chipBg"] == hred == DAY["--hred"], {"chip": h["chip"], "bg": h["chipBg"], "token": hred})
+        # (Tester fixes 1: a banner above the picture for each of the harbor's waters; it was a chip on the picture)
+        check("a_gale_warning_offshore_shows_as_a_red_banner_with_its_end", h["chip"] == "Offshore: Gale Warning\nUntil Sat 12:15 PM" and h["chipBg"] == "rgb(149, 59, 35)", {"chip": h["chip"], "bg": h["chipBg"]})
         # v0.29.1 (review): the chip says what the top bar's stamp says of the temperatures (the sharp satellite day, Dec 9 in the pinned
         # data, two days before its clock), and it's orange because that day is before yesterday
         agec = await pg.evaluate("(() => { const c = document.querySelector('#ageChip'); return { old: c.classList.contains('old'), bg: getComputedStyle(c).backgroundColor }; })()")
-        check("the_picture_shows_temperatures_and_its_chip_says_the_temps_day", h["pic"] > 0.3 and h["age"] == "TEMPS DEC 9", {"pic": h["pic"], "age": h["age"]})
+        check("the_picture_shows_temperatures_and_its_chip_says_the_temps_day", h["pic"] > 0.3 and h["age"] == "TEMPS DEC 9 · 2 DAYS OLD", {"pic": h["pic"], "age": h["age"]})
         hwarn = await pg.evaluate(TOKC, "--hwarn")
         check("temps_from_before_yesterday_make_the_chip_orange", agec == {"old": True, "bg": hwarn} and hwarn == DAY["--hwarn"], [agec, hwarn])
         check("home_takes_its_styles_page_color_up_to_the_status_bar", h["theme"] == "#FAF6EE", h["theme"])   # (Day's page; v0.31.0's #0A0B0C with the styles off: test_styles.py)
@@ -166,11 +166,11 @@ async def main():
         check("the_map_has_a_layers_button", lay["shown"] and lay["w"] >= 44 and lay["label"] == "Layers", lay)
         check("the_sd_mark_is_the_home_button", brand == {"tag": "BUTTON", "disabled": False, "label": "Saltwater Dashboard Home"}, brand)
         await pg.screenshot(path=f"{OUT}/map-iphone15.png")
-        await pg.click('#btnLayers'); await pg.wait_for_timeout(500)
+        await pg.click('#btnLayers'); await pg.wait_for_timeout(300); await pg.click('#btnAll'); await pg.wait_for_timeout(500)
         s3 = await st(pg)
         check("layers_opens_the_layers_panel_on_the_map_with_no_tabs", s3["sec"] == "map" and s3["hash"] == "#map" and s3["sheet"] == "half" and s3["panel"] == ["p-layers"] and s3["tabs"] == [] and s3["sheetShown"], s3)
-        await pg.click('#btnLayers'); await pg.wait_for_timeout(400)
-        check("layers_again_closes_it", (await st(pg))["sheet"] == "closed")
+        await pg.click('#sheetClose'); await pg.wait_for_timeout(400)
+        check("the_lists_own_button_closes_it", (await st(pg))["sheet"] == "closed")
         await pg.click('#brandHome'); await pg.wait_for_timeout(400)
         s4 = await st(pg)
         await pg.go_back(); await pg.wait_for_timeout(400); s5 = await st(pg)
@@ -208,9 +208,9 @@ async def main():
         await pg.click('#stamp'); await pg.wait_for_timeout(500); s = await st(pg)
         check("the_stamp_opens_plans_today", s["sec"] == "plan" and s["panel"] == ["p-today"] and s["hash"] == "#plan", s)
         await pg.click('#sheetClose'); await pg.wait_for_timeout(500); s = await st(pg)
-        await pg.click('#stamp'); await pg.wait_for_timeout(400); await pg.click('#btnLayers'); await pg.wait_for_timeout(500); s2 = await st(pg)
+        await pg.click('#stamp'); await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#btnLayers').click()"); await pg.wait_for_timeout(300); await pg.click('#btnAll'); await pg.wait_for_timeout(500); s2 = await st(pg)
         check("layers_from_a_section_is_the_maps_layers_panel", s2["sec"] == "map" and s2["panel"] == ["p-layers"] and s2["sheet"] == "half" and s2["tabs"] == [], s2)
-        await pg.click('#btnLayers'); await pg.wait_for_timeout(400); await pg.go_back(); await pg.wait_for_timeout(400); s2 = await st(pg)
+        await pg.click('#sheetClose'); await pg.wait_for_timeout(400); await pg.go_back(); await pg.wait_for_timeout(400); s2 = await st(pg)
         check("and_one_step_back_is_home", s2["home"], s2)
         await pg.click('#mapTile'); await pg.wait_for_timeout(400); await pg.click('#stamp'); await pg.wait_for_timeout(500); await pg.click('#sheetClose'); await pg.wait_for_timeout(500); s = await st(pg)
         check("closing_a_sections_panel_leaves_the_map", s["sec"] == "map" and s["hash"] == "#map" and s["sheet"] == "closed" and not s["home"], s)
@@ -288,7 +288,7 @@ async def main():
         check("home_switched_off_keeps_todays_own_order", kept == {"first": "boatBox", "jump": False} and pb == {"in": "p-today", "trip": False}, {"kept": kept, "pb": pb})
         root = await pg.evaluate("getComputedStyle(document.documentElement).backgroundColor")
         check("home_switched_off_the_root_is_the_panels_color_as_before", root == "rgb(250, 246, 238)", root)   # (the printmaker Day panel, Dec 13; was white)
-        check("home_switched_off_is_the_app_as_before", not s["home"] and not s["picker"] and s["tabs"] == ["layers", "today", "spots", "marks", "log", "groups"] and s["sheetShown"] and off == {"disabled": True, "label": "Saltwater Dashboard", "layers": False, "homeon": False}, {"s": s, "off": off})
+        check("home_switched_off_is_the_app_as_before", not s["home"] and not s["picker"] and s["tabs"] == ["layers", "today", "spots", "marks", "log", "groups"] and s["sheetShown"] and off == {"disabled": True, "label": "Saltwater Dashboard", "layers": True, "homeon": False}, {"s": s, "off": off})   # (Dec 22: the map's Layers button opens the options panel, with Home or without)
         check("no_page_errors_switches", not errs, errs)
         await ctx.close()
 
@@ -415,7 +415,7 @@ async def main():
         # ---- 12. a Settings button that does something: back where Settings was opened, or the map when that was Home (its card must show)
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0")
         await pg.click('#tiles [data-go="log"]'); await pg.wait_for_timeout(500)
-        await pg.click('#btnSet'); await pg.wait_for_timeout(400); await pg.click('#setNews'); await pg.wait_for_timeout(700)
+        await pg.evaluate("document.querySelector('#btnSet').click()"); await pg.wait_for_timeout(400); await pg.click('#setNews'); await pg.wait_for_timeout(700)
         s = await st(pg); news = await pg.evaluate("!document.querySelector('#newsCard').hidden")
         check("from_log_book_a_settings_button_returns_to_log_book", s["sec"] == "log" and s["panel"] == ["p-marks"] and s["sheetShown"] and news and not s["card"], {"s": s, "news": news})
         await pg.click('#newsOk'); await pg.click('#brandHome'); await pg.wait_for_timeout(400)
@@ -575,7 +575,7 @@ async def main():
               return { home: !document.querySelector('#home').hidden, ports: !document.querySelector('#ports').hidden, homeon: body.classList.contains('homeon'), sec: body.dataset.sec || null,
                 inert: [...document.querySelectorAll('body, body *')].filter(e => e.inert).map(e => e.id || e.className), root: getComputedStyle(document.documentElement).backgroundColor, planIn: document.querySelector('#planBox').parentElement.id, trip: !!document.querySelector('#p-trip, [data-tab=trip]'), brand: [b.disabled, b.getAttribute('aria-label')], hook: window.sfcHome || null, covered: ctl }; })()""")
             s = await st(pg)
-            await pg.click('#btnSet'); await pg.wait_for_timeout(300); a = await pg.evaluate("!document.querySelector('#setCard').hidden")
+            await pg.evaluate("document.querySelector('#btnSet').click()"); await pg.wait_for_timeout(300); a = await pg.evaluate("!document.querySelector('#setCard').hidden")
             await pg.click('#setClose'); await pg.wait_for_timeout(300); b2 = await pg.evaluate("document.querySelector('#setCard').hidden")
             await pg.click('.tabs [data-tab="today"]'); await pg.wait_for_timeout(400); s2 = await st(pg)
             await pg.evaluate("dispatchEvent(new PopStateEvent('popstate', { state: { sfc: 'home', d: 0 } })); dispatchEvent(new HashChangeEvent('hashchange', { newURL: location.href }))"); await pg.wait_for_timeout(300); s3 = await st(pg)   # Home's listeners are gone
@@ -611,13 +611,14 @@ async def main():
             lo: sc.querySelector('.hslo').textContent, hi: sc.querySelector('.hshi').textContent, label: c.getAttribute('aria-label'), ink: getComputedStyle(sc.querySelector('.hslo')).color, bg: cs.backgroundColor }; })()""")
         lo, hi = pic["range"] or [0, 0]; pic["tok"] = await pg.evaluate(TOKC, "--hpill-ink")
         stamp = await pg.evaluate("[document.querySelector('#stamp').textContent, document.querySelector('#ageChip').innerText.trim()]")   # (no warning here, so the stamp shows its temps part)
-        check("the_chip_says_what_the_stamp_says_of_the_temps", stamp[0].startswith("Temps Dec 9 ·") and stamp[1] == "TEMPS DEC 9", stamp)
+        check("the_chip_says_what_the_stamp_says_of_the_temps", stamp[0].lower() == stamp[1].lower() and stamp[1] == "TEMPS DEC 9 · 2 DAYS OLD", stamp)
         check("the_picture_is_drawn_at_the_phones_pixels_with_few_temperature_reads", pic["w"] == pic["cw"] * 2 and pic["h"] == pic["ch"] * 2 and 0 < pic["calls"] < 12000, pic)
         check("its_colors_are_fit_like_the_temps_maps_and_a_scale_says_the_ends", pic["scale"] and hi - lo >= 2
               and pic["lo"] == f"{lo:.1f}°F" and pic["hi"] == f"{hi:.1f}°F" and pic["label"] == f"Water temperatures around Mission Bay, {lo:.1f} to {hi:.1f}°F" and pic["ink"] == pic["tok"] == DAY["--hpill-ink"], pic)
         await ctx.close()
         DOT = """(() => { const c = document.querySelector('#homePic'), r = c.getBoundingClientRect(), [x, y] = (c.dataset.dot || '').split(',').map(Number), R = 6 + 1.25 + 2, out = [];
-          const items = ['#warnChip', '#ageChip', '#picScale'].map(s => document.querySelector(s)).filter(e => !e.hidden).map(e => [e.id, e.getBoundingClientRect()]);
+          const w = document.querySelector('#warnChip'), banner = !w.hidden && w.classList.contains('multiple'); if (banner && w.getBoundingClientRect().bottom > r.top) out.push('the banners cover the picture');   // (Tester fixes 1: above it)
+          const items = [...(banner ? [] : ['#warnChip']), '#ageChip', '#picScale'].map(s => document.querySelector(s)).filter(e => !e.hidden).map(e => [e.id, e.getBoundingClientRect()]);
           for (const [id, b] of items) { const nx = Math.max(b.left, Math.min(r.left + x, b.right)), ny = Math.max(b.top, Math.min(r.top + y, b.bottom));
             if (Math.hypot(nx - r.left - x, ny - r.top - y) < R) out.push(id + ' covers the dot');
             if (b.left < r.left || b.right > r.right || b.top < r.top || b.bottom > r.bottom) out.push(id + ' runs off the picture'); }
@@ -709,7 +710,7 @@ async def main():
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0")
         r0 = await pg.evaluate(ROOT) + [await pg.evaluate(TOKC, "--hbg")]
         await pg.click('#mapTile'); await pg.wait_for_timeout(400); r1 = await pg.evaluate(ROOT)
-        await pg.click('#btnLayers'); await pg.wait_for_timeout(400); r1b = await pg.evaluate(ROOT); await pg.click('#btnLayers'); await pg.wait_for_timeout(300)
+        await pg.click('#btnLayers'); await pg.wait_for_timeout(300); await pg.click('#btnAll'); await pg.wait_for_timeout(400); r1b = await pg.evaluate(ROOT); await pg.click('#sheetClose'); await pg.wait_for_timeout(300)
         await pg.click('#brandHome'); await pg.wait_for_timeout(300); await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(500); r2 = await pg.evaluate(ROOT)
         await pg.go_back(); await pg.wait_for_timeout(300)
         await pg.evaluate("sfcT.S.screen = 'night'; sfcT.screenApply()"); await pg.click('#mapTile'); await pg.wait_for_timeout(400); r3 = await pg.evaluate(ROOT)
@@ -724,7 +725,7 @@ async def main():
         await pg.click('#brandHome'); await pg.wait_for_timeout(400); i0 = await pg.evaluate(INL)
         await pg.click('#mapTile'); await pg.wait_for_timeout(400); i1 = await pg.evaluate(INL)
         await pg.evaluate("sfcT.S.screen = 'day'; sfcT.screenApply()"); await pg.wait_for_timeout(300); i2 = await pg.evaluate(INL)
-        await pg.click('#btnLayers'); await pg.wait_for_timeout(400); i3 = await pg.evaluate(INL); await pg.click('#btnLayers'); await pg.wait_for_timeout(300)
+        await pg.click('#btnLayers'); await pg.wait_for_timeout(300); await pg.click('#btnAll'); await pg.wait_for_timeout(400); i3 = await pg.evaluate(INL); await pg.click('#sheetClose'); await pg.wait_for_timeout(300)
         await pg.click('#brandHome'); await pg.wait_for_timeout(400); i4 = await pg.evaluate(INL)
         bar = await pg.evaluate("(b => b && !b.hidden ? getComputedStyle(b).backgroundColor : null)(document.querySelector('#hbar'))")
         check("the_root_color_is_set_inline_too_homes_on_home_the_maps_on_the_map_in_night_and_day_and_it_follows_each_switch",

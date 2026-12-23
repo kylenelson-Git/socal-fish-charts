@@ -28,10 +28,10 @@ def nm(a, b): return math.hypot((a[0] - b[0]) * 60, (a[1] - b[1]) * 60 * math.co
 
 async def settle(pg, want, tries=150):
     for _ in range(tries):
-        t = await pg.evaluate("document.querySelector('#planOut').innerText")
+        t = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
         if want in t: return t
         await pg.wait_for_timeout(200)
-    return await pg.evaluate("document.querySelector('#planOut').innerText")
+    return await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
 
 async def run():
     SP = json.load(open(ROOT / "web/data/spots.json")); spots = SP["spots"]; S = {s["id"]: s for s in spots}; b_ = SP["boundary"]

@@ -257,7 +257,7 @@ bad = [m_.group(0) for m_ in re.finditer(r"\{[^{}]*(?:\['rms'\]|\['loo'\]|\['loo
 check("9 b_text: no root-mean-square number is called 'typical'", not bad, bad)
 check("9 b_text: says what the number is, in plain words", "root-mean-square" in bt)
 app = (ROOT / "web" / "app.js").read_text(encoding="utf-8") if isinstance(ROOT, Path) else open(os.path.join(ROOT, "web", "app.js"), encoding="utf-8").read()
-check("9 app: the Accuracy check line never calls the hidden-buoy root-mean-square a typical miss", not re.search(r"st\.loo\.toFixed\(2\)\}°F typical", app) and "root-mean-square miss" in app)
+check("9 app: the hidden-buoy root-mean-square is never called a typical miss, and no longer shown (Kyle, Dec 15)", not re.search(r"st\.loo\.toFixed\(2\)\}°F typical", app) and "root-mean-square" not in app)
 
 # ---------- 10. radar hours never go back (plans/radar-hour-regress.md, Dec 16, 2026) ----------
 # Reviewer repros: Dec 15 23:35 -> Dec 16 00:41 UTC currents.json 6 km nowEnd 22Z -> 20Z and curfc.json t0h with it; Dec 16 02:48 -> 03:42

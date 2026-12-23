@@ -12,6 +12,7 @@ blend's day, no breaks, the build's heads-up line), and, as a control, as it is.
 The deploy runs this on the minified build: nothing here depends on app.js's exact text.
     python3 tools/run_gate.py --only test_blend_fallback_app.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_blend_fallback_app.py)"""
 import asyncio, datetime, json, os, re, sys
+from plan_steps import plan_form
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 # Dec 13 evening (Kyle's icons): the app draws its emoji as icons (<i class="ic ic-<name>">). Every read of the page first reads each icon
@@ -63,14 +64,12 @@ async def main():
             await pg.screenshot(path=f"{OUT}/{tag}-home.png")
             # the map, Temps
             await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200)
-            await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(800)
+            await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(800)
             r['stamp'] = await pg.evaluate("document.querySelector('#stamp').textContent")
-            r['note'] = await pg.evaluate("document.querySelector('#tbNote').textContent"); r['warn'] = await pg.evaluate("document.querySelector('#tbNote').classList.contains('warn')")
+            await pg.click('#btnLayers'); await pg.wait_for_timeout(300); r['note'] = await pg.evaluate("document.querySelector('#tbNote').textContent"); r['warn'] = await pg.evaluate("document.querySelector('#tbNote').classList.contains('warn')")
             r['legend'] = await pg.evaluate("document.querySelector('#legend').innerText")
             await pg.screenshot(path=f"{OUT}/{tag}-temps.png")
-            await pg.evaluate("document.querySelector('#dayBar .barfold').click()"); await pg.wait_for_timeout(300)
-            r['fold'] = await pg.evaluate("document.querySelector('#dayBar .barsum').textContent")
-            await pg.evaluate("document.querySelector('#dayBar .barfold').click()"); await pg.wait_for_timeout(200)
+            await pg.click('#optClose'); await pg.wait_for_timeout(300); r['fold'] = await pg.evaluate("(e => e.getClientRects().length > 0 && (e.querySelector('.ic-alerts, .ic-warn, svg, .ic') || /⚠/.test(e.textContent)) && e.innerText)(document.querySelector('#stamp'))")   # with the panel closed, the label at the top still says it
             await pg.evaluate("document.querySelector('#srcPick [data-src=sat]').click()"); await pg.wait_for_timeout(900)
             r['toast'] = await pg.evaluate("(document.querySelector('#toast') || {}).textContent || ''")
             await pg.evaluate("document.querySelector('#srcPick [data-src=best]').click()"); await pg.wait_for_timeout(300)
@@ -82,7 +81,7 @@ async def main():
             await pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [key, json.dumps(fc(now))])
             n0 = await pg.evaluate("sfcT.plan.stamp()")
             fish = await pg.evaluate("[...document.querySelectorAll('#planFish option')].map(o => o.value).find(v => /yellowtail/i.test(v)) || 'best'")
-            await pg.select_option("#planFish", fish); await pg.select_option("#planRange", await pg.evaluate("[...document.querySelectorAll('#planRange option')].map(o => o.value).pop()"))
+            await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", await pg.evaluate("[...document.querySelectorAll('#planRange option')].map(o => o.value).pop()"))
             await pg.click("#planGo")
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: pass
@@ -105,10 +104,10 @@ async def main():
         print(json.dumps({'blend': {k: v for k, v in B.items() if k not in ('plan', 'facts')}, 'normal': {k: v for k, v in N.items() if k not in ('plan', 'facts')}}, ensure_ascii=False)[:2500])
         check("no_page_errors", not B['errs'] and not N['errs'], (B['errs'], N['errs']))
         check("home_chip_says_blend_day_and_looks_like_a_warning", B['chip'] and B['chip']['t'] == 'Temps Dec 10 · blend' and B['chip']['old'], B['chip'])
-        check("control_home_chip_sharp_day_no_blend", N['chip'] and N['chip']['t'] == 'Temps Dec 9' and 'blend' not in N['chip']['t'], N['chip'])
+        check("control_home_chip_sharp_day_no_blend", N['chip'] and N['chip']['t'] == 'Temps Dec 9 · 2 days old' and 'blend' not in N['chip']['t'], N['chip'])
         check("stamp_says_blend", B['stamp'].startswith('Temps Dec 10 · blend'), B['stamp'])
         check("temps_line_leads_with_the_heads_up", B['warn'] and B['note'].startswith('⚠️ No sharp satellite map'), B['note'])
-        check("folded_summary_has_the_warning_sign", B['fold'].startswith('⚠️') and 'Best guess' in B['fold'], B['fold'])
+        check("with_the_panel_closed_the_label_in_sight_has_the_warning_sign_and_says_blend", B['fold'] and 'blend' in B['fold'], B['fold'])
         check("legend_says_blend_no_sharp_map", 'blend, no sharp map' in B['legend'], B['legend'])
         check("control_legend_plain", 'blend' not in N['legend'] and 'sharp' not in N['legend'], N['legend'])
         check("latest_satellite_says_no_sharp_days_this_build", 'No sharp satellite days in this build' in B['toast'], B['toast'])
@@ -124,8 +123,8 @@ async def main():
         check("control_tips_plain", 'No pink lines' not in N['tipOff'] + N['tipBf'], N['tipOff'][:120])
         # Neither product has evidence here for a comparative forecast claim.
         check("plan_distinguishes_the_two_temperature_sources",
-              'latest available chart' in N['plan'] and 'NASA’s blend tuned to the buoys' not in N['plan']
-              and 'NASA’s blend tuned to the buoys' in B['plan'] and 'latest available chart' not in B['plan'])
+              'Water temperatures are from Dec 9, 2 days old' in N['plan'] and 'NASA’s blend tuned to the buoys' not in N['plan']
+              and 'NASA’s blend tuned to the buoys' in B['plan'] and 'Water temperatures are from Dec 10, 1 day old' in B['plan'])
         check("plan_has_no_unverified_next_day_claim_for_either_chart",
               all('beat NOAA’s forecast' not in q['plan'] and 'does not predict trip-day water temperatures' in q['plan'] for q in (N, B)),
               (N['plan'][-400:], B['plan'][-400:]))

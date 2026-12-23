@@ -76,7 +76,7 @@ async def run():
         await pg.click("#botOpts [data-opt=dBand]"); await pg.wait_for_timeout(400)
 
         # Temps: one-tap extras, and the source line folds
-        await pg.click("#modes [data-mode=temps]"); await pg.wait_for_timeout(1500)
+        await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(1500)
         t = await pg.evaluate("""() => ({ opts: [...document.querySelectorAll('#tempOpts button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')), noteH: document.querySelector('#tbNote').offsetHeight,
             bar: document.querySelector('#dayBar').getBoundingClientRect().bottom, sheet: document.querySelector('#sheet').getBoundingClientRect().top })""")
         out["temps"] = t
