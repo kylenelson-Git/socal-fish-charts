@@ -106,6 +106,15 @@ async def follow(b):   # a name belongs to one spot: it goes where those numbers
     await start((P, "Mine")); await caret(len("32.7621 "), len(P)); await pg.keyboard.press("Backspace"); await keys("-117.3749"); check("half_retyped_keeps_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
     await start((P, "Mine")); await caret(0, len(P)); await keys("32.7621 -117.3742"); check("retyped_with_a_digit_fixed_keeps_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
     await start((P, "Mine")); await caret(0, len(P)); await keys("32.7702 -117.4418"); check("retyped_as_another_spot_starts_unnamed", names(await rows(pg)) == [""], await rows(pg))
+    # half a position typed again can look like the old one for a moment: it's still another spot
+    for i, (was, now) in enumerate((("32.7621 -117.3743", "32.7621 -117.7431"), ("32 46.123 117 22.456", "32 46.123 117 24.561"), ("32.76 -117.37", "32.76 -117.3912"))):
+        await start((was, "Secret")); await caret(0, len(was)); await keys(now); check(f"another_spot_typed_over_it_starts_unnamed_{i + 1}", names(await rows(pg)) == [""], await rows(pg))
+        await put(was); check(f"and_the_name_comes_back_with_its_numbers_{i + 1}", names(await rows(pg)) == ["Secret"], await rows(pg))
+    await start((B, "one"), ("32 46.123 117 22.456", "Secret")); await put(B); await caret(len(B)); await keys("\n32 46.123 117 24.561"); check("another_spot_typed_after_a_removed_one_starts_unnamed", names(await rows(pg)) == ["one", ""], await rows(pg))
+    await start((P, "Mine")); await caret(0, len(P)); await keys("32.7621 -117.3742"); await caret(5, 6); await keys("4"); check("a_second_digit_fixed_after_retyping_keeps_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
+    await start(("32.7621 -117.5880", "Mine")); await caret(0, 17); await keys("32.7621 -117.5890"); check("retyped_with_a_digit_fixed_and_a_0_at_the_end_keeps_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
+    await start((P, "Mine")); await put(P, P); await put("32.7621 -117.3749", P); check("a_copied_line_changed_leaves_the_name_with_its_numbers", names(await rows(pg)) == ["", "Mine"], await rows(pg))
+    await start((P, "one")); await put(P, "32.7628 -117.3743"); await caret(6, 7); await keys("8"); await caret(6, 7); await keys("3"); check("passing_over_an_unnamed_spot_leaves_the_name_behind_nowhere", names(await rows(pg)) == ["one", ""], await rows(pg))
     await start((P, "Mine")); await caret(len(P))
     for _ in range(3): await pg.keyboard.press("Backspace")
     await keys("912"); check("three_digits_fixed_by_hand_keep_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
@@ -134,6 +143,18 @@ async def numbers(b):
     check("a_saved_name_is_only_text", "“<img src=x id=bad>”" in r[1]["text"] and not await pg.query_selector("#bad"), r); check("a_saved_spot_without_a_name", "Already saved. It" in r[0]["text"], r); await ctx.close()
     ctx, pg = await page(b, [mark("Old rock", *PB)], hide=True); await lay(pg, B); r = await rows(pg)
     check("hidden_stuff_stays_hidden", r[0]["box"] is None and "Already saved." in r[0]["text"] and "Old rock" not in r[0]["text"], r); await ctx.close()
+    ctx, pg = await page(b, [mark("Old rock", *PB)]); await lay(pg, B, A); await pg.fill(box(1), "Mine"); await pg.evaluate("document.querySelector('#hideBtn').click()"); await pg.wait_for_timeout(200); r = await rows(pg)
+    check("hiding_my_stuff_hides_it_on_the_open_card_too", "Old rock" not in r[0]["text"] and r[1]["box"] == "Mine", r); await ctx.close()
+    # a spot saved some other way while the card is open: the name shown is still the name it gets
+    ctx, pg = await page(b); await lay(pg, A); await pg.evaluate("sfcT.as.mark({ name: 'Spot 2', lat: 33.4, lon: -118, type: 'pin', t: '2026-12-01T00:00:00Z' })"); r = await rows(pg); await pg.tap("#asAdd"); await pg.wait_for_timeout(200); m = await saved(pg)
+    check("the_name_shown_keeps_up_with_what_is_saved", r[0]["hint"] == f"Name it (or keep {m[-1]['name']})", (r, m)); await ctx.close()
+    # two rows from one photo spot each have the picture, and a name being typed isn't interrupted when a photo of the same spot finishes
+    PIC = "([k, c]) => { const p = document.createElement('canvas'); p.width = 90; p.height = 20; p.getContext('2d').fillRect(0, 0, 40, 20); sfcT.as.read(k, c, p); }"
+    INK = "[...document.querySelectorAll('#asList li[data-i]')].map(li => { const c = li.querySelector('.asstrip canvas'); return !!c && c.getContext('2d').getImageData(5, 5, 1, 1).data[3] === 255; })"
+    ctx, pg = await page(b); await pg.evaluate("document.querySelector('#mineAdd').click()"); await pg.evaluate(PIC, ["32.75205,-117.37427", 0]); await pg.fill("#asText", A); await pg.fill("#asText", A.replace("456", "556")); await pg.fill("#asText", A.replace("456", "556") + "\n" + A); k = await pg.evaluate(INK)
+    check("each_row_has_its_own_picture", k == [True, True], k); await pg.fill("#asText", "N 32°30.000 W 117°31.000\n" + A); k = await pg.evaluate(INK); check("no_picture_on_other_numbers", k == [False, True], k)
+    await lay(pg, A); await pg.tap(box(0)); await pg.keyboard.type("Ree"); await pg.evaluate(PIC, ["32.75205,-117.37427", 0]); await pg.evaluate("t => { const x = document.querySelector('#asText'); x.value += '\\n' + t; x.dispatchEvent(new Event('input')); }", A); await pg.keyboard.type("f"); r = await rows(pg)
+    check("a_photo_finishing_leaves_the_box_being_typed_in", r[0]["box"] == "Reef" and "Hard to read" in r[0]["text"], r); await ctx.close()
 
 LOOK = """i => { const q = s => document.querySelector(s), b = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }, hits = (p, q) => p[0] < q[2] && p[2] > q[0] && p[1] < q[3] && p[3] > q[1];
   const card = b(q('#addSpots')), name = b(q(`#asList li[data-i='${i}'] input`)), add = b(q('#asAdd')), over = ['#addSpots', '#legend', '#modes', '#tools', '#top'].map(q).filter(e => e && !e.hidden && e.getClientRects().length).flatMap(e => e.id === 'tools' ? [...e.querySelectorAll('button')].filter(x => x.getClientRects().length) : [e]).map(e => [e.id, b(e)]);
@@ -162,6 +183,17 @@ async def layout(b):
     check("turned_on_its_side_pins_in_the_clear", r["pins"] == 3 and not r["blocked"], r); await lay(pg, A, B, C); await pg.wait_for_timeout(200); r = await pg.evaluate(LOOK, 0); check("on_its_side_pins_in_the_clear", r["pins"] == 3 and not r["blocked"], r)
     await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(700); r = await pg.evaluate(LOOK, 0); check("turned_back_pins_in_the_clear", r["pins"] == 3 and not r["blocked"], r); await ctx.close()
 
+async def keyboard(b):   # positions typed or pasted with the keyboard up: when it goes down, the pins are in the open
+    for size, kb in (((390, 664), 300), ((390, 664), 336), ((430, 932), 346), ((390, 844), 336)):
+        ctx, pg = await page(b, size=size); name = f"{size[1]}_{kb}"
+        for lines in ((A,), (A, B), (A, B, C)):
+            await pg.evaluate("document.querySelector('#mineAdd').click()"); await pg.tap("#asText"); await pg.evaluate("n => __kb(n)", kb); await pg.fill("#asText", A); await pg.fill("#asText", "\n".join(lines)); await pg.wait_for_timeout(150)
+            await pg.evaluate("document.activeElement.blur(); __kb(0)"); await pg.wait_for_timeout(350); r = await pg.evaluate(LOOK, 0); check(f"pins_in_the_open_after_the_keyboard_{name}_{len(lines)}", r["pins"] == len(lines) and not r["blocked"], r)
+        if size[1] == 664:   # and the map stays still while a name is typed, even if the depth key grows; it catches up afterwards
+            await pg.tap(box(0)); await pg.evaluate("n => __kb(n)", kb); await pg.keyboard.type("Re"); was = await view(pg); await pg.evaluate("document.querySelector('#legend').style.setProperty('min-height', '110px', 'important')"); await pg.wait_for_timeout(300); check(f"the_map_stays_still_while_typing_{name}", await view(pg) == was, (was, await view(pg)))
+            await pg.evaluate("document.activeElement.blur(); __kb(0)"); await pg.wait_for_timeout(350); r = await pg.evaluate(LOOK, 0); check(f"and_catches_up_afterwards_{name}", not r["blocked"], r)
+        await ctx.close()
+
 async def red(b):   # Night vision turns white and orange into one red: a doubtful spot's number is black there
     ctx, pg = await page(b, screen="night", nightRed=True); await lay(pg, A)
     c = await pg.evaluate("(() => { const li = document.querySelector('#asList li'); li.classList.add('doubt'); return [document.documentElement.dataset.sd, getComputedStyle(li, '::before').color]; })()"); check("a_doubtful_number_can_be_read_in_night_vision", c == ["nv", "rgb(0, 0, 0)"], c); await ctx.close()
@@ -174,8 +206,8 @@ async def many(b):   # a long pasted list: typing a name stays quick
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        res = await asyncio.gather(*(f(b) for f in (names, edits, follow, numbers, layout, red, many)), return_exceptions=True)
-        for f, r in zip(("names", "edits", "follow", "numbers", "layout", "red", "many"), res): check(f"{f}_ran", r is None, repr(r))
+        res = await asyncio.gather(*(f(b) for f in (names, edits, follow, numbers, layout, keyboard, red, many)), return_exceptions=True)
+        for f, r in zip(("names", "edits", "follow", "numbers", "layout", "keyboard", "red", "many"), res): check(f"{f}_ran", r is None, repr(r))
         gone = [x for x in sent if x[0] != "GET" or any(w in x[1] for w in ("182", "Old%20rock", "Kelp%20edge", "117.374", "22.456"))]
         check("names_and_positions_in_no_request", not [x for x in gone if "/tiles/" not in x[1]], gone[:3]); check("no_errors", not errs, errs[:3]); await b.close()
 asyncio.run(run())
