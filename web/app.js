@@ -4499,7 +4499,7 @@ function planAdvisories(sun,spots,bayOnly,start,now=Date.now(),travel) {
     list.push({...a,covers:known&&!possible,where,when:warningTime(a),possible,otherTime,
       reason:possible?match:'',cached:overdue||warningOld(a,now),route,timing:overdue?'':route?routeTiming(route):known?Safety.tripTiming(a,plan):otherTime});
   }
-  list.sort((a,b)=>b.covers-a.covers||b.rank-a.rank);
+  list.sort((a,b)=>b.covers-a.covers||strongerFirst(a,b));
   list.beyond=spots.filter((sp,i)=>zs[i]==='unknown'&&!inMexico(sp.ll)).map(sp=>sp.n);
   list.unknown=scope.unknown;
   list.routeMissing=routeMissing;
@@ -4594,19 +4594,20 @@ function showPlanStatus(message) {
   planStatus = message;
   $('#planRevise').hidden = true;
   const now = Date.now(), zones = portZones(departurePort());
+  const doubt = a => !zones.length || !a.zones.length || Safety.possible(a);
   const warnings = ALERTS.filter(a => showBulletin(a, now) &&
     (!zones.length || !a.zones.length || a.zones.some(z => zones.includes(z))))
-    .sort((a,b) => b.rank - a.rank);
+    .sort((a,b) => (doubt(a) || endUnverified(a, now)) - (doubt(b) || endUnverified(b, now)) || strongerFirst(a, b));   // certain ones first, as in a plan
   const html = ['<p class="fine" role="status">' + esc(message) + '</p>'];
   const notice = $('#bubbleCaution');
   const warning = warnings.find(a => a.rank >= 3);
   notice.hidden = !warning;
-  notice.textContent = warning ? (warningOld(warning, now) ? 'Last known · ' : '') + warning.event + ' · Check waters and timing below.' : '';
+  notice.textContent = warning ? (warningOld(warning, now) ? 'Last known · ' : '') + (doubt(warning) ? 'May apply · ' : '') + warning.event + ' · Check waters and timing below.' : '';
   if (warnings.length) {
     html.push('<p class="fine">Marine warnings · Trip times and route not checked</p>');
     for (const a of warnings) {
       const label = (warningOld(a, now) ? 'Last known · ' : '') +
-        ((!zones.length || !a.zones.length || a.limitedArea || Safety.possible(a)) ? 'May apply · ' : '') + a.event;
+        (doubt(a) ? 'May apply · ' : '') + a.event;
       const area = a.zones.map(z => MZ[z] || z).join(', ') || 'Area unknown';
       html.push('<div class="al ' + (a.rank > 2 ? 'warn' : 'adv') + '"><strong>' +
         esc(label) + '</strong> ' + esc(warningTime(a)) + '<br>' + esc(severityText(a)) + '<br>' + esc(area) +
@@ -4904,6 +4905,7 @@ function shareAdvisories(P, now) {
     list.push({ ...a, covers: false, possible: close, other: !close, otherTime: '', timing: '', route: null, cached: over || warningOld(a, now), where: a.zones.map(x => MZ[x]).filter(Boolean).join(', ') || 'area unconfirmed', when: warningTime(a),
       reason: !close ? 'outside the harbor’s waters or this trip’s times, and not checked against the saved spots' : ZONES && a.zones.length ? 'within reach of the harbor on this trip' : 'zone coverage unknown' });
   }
+  list.sort((a, b) => b.covers - a.covers || !!a.other - !!b.other || strongerFirst(a, b));
   list.cancelled = alertNotices.slice();
   return list;
 }
@@ -5469,7 +5471,7 @@ function harborOthers(primary, now) {
   const key = a => JSON.stringify([a.id, a.issued, a.event, a.onset, a.ends, a.zones.slice().sort()]);
   if (primary) seen.add(key(primary));
   const others = ALERTS.filter(a => mineAlert(a) && showBulletin(a, now))
-    .sort((a,b) => b.rank - a.rank || a.onset - b.onset)
+    .sort((a,b) => strongerFirst(a,b) || a.onset - b.onset)
     .filter(a => { const k=key(a); if(seen.has(k))return false; seen.add(k); return true; });
   return others.map(a => {
     const lastKnown = warningOld(a,now);
@@ -5487,9 +5489,15 @@ function harborOthers(primary, now) {
 // After hours with no warning, the next one gives its start too. Whatever that line doesn't name (a watch, fog, a warning a stronger one
 // covers the whole time) follows with its own times, so nothing hides behind a count.
 // NWS calls every warning a warning: a storm outranks a gale here, and a gale outranks hazardous seas.
-const warnForce = a => { const e = a.event;
+function warnForce(a) { const e = a.event;
   if (a.rank < 3) return /tsunami/i.test(e) ? 5 : /small craft|brisk/i.test(e) ? 4 : a.rank;
-  return /tsunami|hurricane|typhoon/i.test(e) ? 9 : /(^|tropical )storm/i.test(e) ? 8 : /gale/i.test(e) ? 7 : /special marine/i.test(e) ? 6.5 : /seas/i.test(e) ? 6 : 5; };
+  return /tsunami|hurricane|typhoon/i.test(e) ? 9 : /(^|tropical )storm/i.test(e) ? 8 : /gale/i.test(e) ? 7 : /special marine/i.test(e) ? 6.5 : /seas/i.test(e) ? 6 : 5; }
+// Every list of warnings is in this order, so the same one leads on every screen. A watch for a gale or worse goes ahead of a small craft
+// advisory here (Home's banners list it after, with its own times).
+function strongerFirst(a, b) {
+  const force = x => (x.rank < 3 && /(hurricane|typhoon|storm|gale|seas)\b.*\bwatch/i.test(x.event) ? 4 + warnForce({ event: x.event, rank: 3 }) / 10 : warnForce(x));
+  return b.rank - a.rank || force(b) - force(a);
+}
 function areaBanner(area, rows, now) {   // { area, rank, warn, unsure, title, detail } or null
   if (!rows.length) return null;
   const at = t => `${fmtWkd.format(t)}${Math.abs(t - now) > 6 * 864e5 ? ` ${fmtMonDay.format(t)},` : ''} ${fmtClock.format(t)}`, cap = t => t[0].toUpperCase() + t.slice(1);
@@ -5538,7 +5546,7 @@ function areaBanners(now = Date.now()) {
 }
 function harborAlert() {   // the worst warning in this harbor's waters now or within 12 hours
   const now = Date.now(), pz = portZones();
-  const a = ALERTS.filter(x => mineAlert(x) && (!Number.isFinite(x.onset) || x.onset < now + 12 * 3600e3) && showBulletin(x,now)).sort((x, y) => y.rank - x.rank || endUnverified(x, now) - endUnverified(y, now) || (x.onset > now + 60e3) - (y.onset > now + 60e3) || warnForce(y) - warnForce(x) || x.onset - y.onset)[0];   // of equal ones: one whose end isn't in doubt, then what's in effect now
+  const a = ALERTS.filter(x => mineAlert(x) && (!Number.isFinite(x.onset) || x.onset < now + 12 * 3600e3) && showBulletin(x,now)).sort((x, y) => y.rank - x.rank || endUnverified(x, now) - endUnverified(y, now) || (x.onset > now + 60e3) - (y.onset > now + 60e3) || Safety.possible(x) - Safety.possible(y) || strongerFirst(x, y) || x.onset - y.onset)[0];   // of equal ones: one whose end isn't in doubt, then what's in effect now, then one that's certain, then the strongest
   if (!a) return null;
   return { ...a, waters:warningWaters(a), overdue:endUnverified(a,now), label: (warningOld(a,now)?"Last known · ":"")+(Safety.possible(a)?"May apply · ":"")+`${sentence(a.event)}${!a.zones.length ? ' · area unknown' : a.zones.includes(pz[0]) ? '' : ' offshore'}${a.onset > now + 60e3 ? ` from ${laDay(new Date(a.onset)) !== laDay(new Date(now)) ? fmtWkd.format(a.onset) + ' ' : ''}${fmtClock.format(a.onset)}` : ''}` };
 }
@@ -5556,7 +5564,7 @@ function windRange(t) {
 }
 function harborWindAlert() {   // { event, dir, lo, hi, gust } or null: only from warnings read in the last 30 minutes, in effect now, for the inshore zone
   const now = Date.now(), pz = portZones()[0]; if (!pz || !alertsAt || now - alertsAt > 30 * 60e3) return null;
-  const list = ALERTS.filter(a => !warningOld(a,now) && !Safety.possible(a) && a.zones.includes(pz) && a.onset <= now && a.ends > now && /Warning|Advisory/i.test(a.event)).sort((x, y) => y.rank - x.rank || x.onset - y.onset);
+  const list = ALERTS.filter(a => !warningOld(a,now) && !Safety.possible(a) && a.zones.includes(pz) && a.onset <= now && a.ends > now && /Warning|Advisory/i.test(a.event)).sort((x, y) => strongerFirst(x, y) || x.onset - y.onset);
   for (const a of list) { const r = windRange(a.what); if (r) return { event: sentence(a.event), ...r }; }
   return null;
 }
@@ -5607,7 +5615,7 @@ function paintStamp() {
 }
 function renderAlerts() {
   // Dec 14 review (item 1): only the warnings for the home port's own two zones, each naming only those waters (the Trip plan still reads every zone it crosses)
-  const now = Date.now(), pz = portZones(), list = ALERTS.filter(a => showBulletin(a,now) && (mineAlert(a)||!a.zones.length)).sort((a, b) => b.rank - a.rank || a.onset - b.onset);
+  const now = Date.now(), pz = portZones(), list = ALERTS.filter(a => showBulletin(a,now) && (mineAlert(a)||!a.zones.length)).sort((a, b) => strongerFirst(a, b) || a.onset - b.onset);
   const when = a => warningTime(a)+' · '+severityText(a);
   const unchecked = alertsTried && (alertDamage || partialAlerts || alertsFailed || now - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
   const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${alertDamage&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
