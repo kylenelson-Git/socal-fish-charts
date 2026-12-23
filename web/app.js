@@ -7994,7 +7994,7 @@ function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, l
     }
     if (!r && L.search(WEB) >= 0 && LINK_LABEL.test(tidyName(L))) continue;   // only a web address: the name above it still counts
     if (r && inBox(r.lat, r.lon)) {
-      let name = nameLike(r.name); if (!name && pend) { name = pend; raw = /\d$/.test(pend) ? `${raw} ${pend}` : `${pend}, ${raw}`; }   // (the comma keeps a name ending in N or W from being read as a hemisphere)
+      let name = nameLike(r.name); if (!name && pend) { name = pend; raw = /\d\.\d+$/.test(pend) ? `${raw} ${pend}` : `${pend}, ${raw}`; }   // (the comma keeps a name ending in N or W from being read as a hemisphere)
       spots.push({ name: name.slice(0, 60), lat: r.lat, lon: r.lon, c: c ?? null, raw, at, f: r.f, two: two || joined }); pend = '';
     } else { const nm = r ? '' : nameLike(tidyName(L)); if (nm) pend = nm; else { pend = ''; if (/\d{2}/.test(L)) bad.push(L); } }
   }
