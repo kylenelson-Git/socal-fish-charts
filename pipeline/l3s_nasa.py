@@ -150,7 +150,9 @@ def stand_in(dest, ours_last, ours_usable, refused, now=None, env=None, http=Non
             if budget < MIN_S: raise NasaError("no time left this build")
             if not (user and pw): raise NasaError("no Earthdata login set")
             http, clock = http or pace.default_http(), pace.Clock(min(budget, BUDGET_S))
-            listed = catalog(now, http, clock); days = [d for d in listed if refused.get(d["day"]) != d["updated"]]
+            listed = catalog(now, http, clock)
+            if len(listed) < MIN_DAYS: raise NasaError(f"NASA lists only {len(listed)} days")   # an empty answer, or renamed files: not "nothing newer"
+            days = [d for d in listed if refused.get(d["day"]) != d["updated"]]
             for k in set(refused) - {d["day"] for d in listed}: del refused[k]
             need = {d["day"] for d in days if not ours_usable or d["day"] > ours_last}
             if ours_usable and not need: return False
