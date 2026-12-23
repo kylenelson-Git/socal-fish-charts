@@ -5576,7 +5576,7 @@ function areaBanner(area, rows, now) {   // { area, rank, warn, unsure, title, d
   const extra = new Set(rest.sort((p, q) => q.force - p.force || p.from - q.from).map(x => say(name(x), own(x)))); extra.delete(say(name(lead), own(lead)));
   for (const t of extra) text += `. Also ${t}`;
   const next = later.sort((p, q) => q.force - p.force)[0], rank = Math.max(...rows.map(a => a.rank));
-  return { area, rank, force: Math.max(...list.map(x => x.force)), warn: rank > 2, unsure: lead.marks.length > 0, title: `${area}: ${name(lead)}${next && next.force > lead.force ? `, ${name(next)} later` : ''}`,
+  return { area, rank, force: Math.max(...list.map(x => x.force)), warn: rank > 2, unsure: lead.marks.length > 0, soon: rows.some(a => a.rank > 2 && !(a.onset >= now + 12 * 36e5)), title: `${area}: ${name(lead)}${next && next.force > lead.force ? `, ${name(next)} later` : ''}`,
     detail: `${same && same.length ? `${same.join(' · ')} · ` : ''}${cap(text)}` };
 }
 function areaBanners(now = Date.now()) {
@@ -5643,12 +5643,18 @@ function renderHeads() {
   box.innerHTML = list.length ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Heads up</strong>${list.map(x => `<br>${esc(x)}`).join('')}</div>` : '';
 }
 function paintStamp() {
-  // a hurricane near what's on screen outranks the home harbor's advisories, but not a warning for the harbor itself
-  const hw = harborAlert(), hs = STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null, hit = hs ? null : hw, t = tempsLook(), old = !hit && !hs && !!t && t.late;
-  const el = $('#stamp');
+  // a storm near the harbor or what's on screen outranks the harbor's advisories; a warning for the harbor itself comes first, and the storm after it
+  const hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, t = tempsLook(), old = !hit && !hs && !!t && t.late;
+  const el = $('#stamp'), named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || old);
-  if (hit) { setIc(el, `⚠️ ${hit.label}`); el.setAttribute('aria-label', `${hit.label}. Open today’s conditions.`); }
-  else if (hs) { setIc(el, `🌀 ${stormTitle(hs)}${hs.kt != null ? ` · ${hs.kt} kt` : ''}`); el.setAttribute('aria-label', `${stormLine(hs)}. Open today’s conditions.`); }
+  el.classList.toggle('two', !!hit && !!hs);
+  if (hit) {
+    const e = sentence(hit.event), i = hit.label.indexOf(e), doubt = hit.label.slice(0, i).replace(/ · $/, '').toLowerCase();   // "Last known", "May apply": after the name here, where the line may be cut
+    if (hs) el.innerHTML = [`⚠️ ${hit.label.slice(i)}${doubt ? ` · ${doubt}` : ''}`, `🌀 ${named}`].map(x => `<span>${emo(esc(x))}</span>`).join('');   // a line each, so neither can push the other out
+    else setIc(el, `⚠️ ${hit.label}`);
+    el.setAttribute('aria-label', `${hit.label}. ${stormsSay}Open today’s conditions.`);
+  }
+  else if (hs) { setIc(el, `🌀 ${named}${hs.kt != null ? ` · ${hs.kt} kt` : ''}`); el.setAttribute('aria-label', `${stormsSay}Open today’s conditions.`); }
   else if (old) { setIc(el, `⚠️ ${tempsLabel()}`); el.setAttribute('aria-label', `Water temperatures are from ${t.words}. Open today’s conditions for why.`); }
   else { if (stampTxt) el.textContent = `${tempsLabel()}${t && t.aged ? '' : ` · ${stampTxt}`}`; el.setAttribute('aria-label', 'Today’s conditions'); }
   renderHeads(); homeHook('draw');
@@ -5659,7 +5665,7 @@ function renderAlerts() {
   const when = a => warningTime(a)+' · '+severityText(a);
   const unchecked = alertsTried && (alertDamage || partialAlerts || alertsFailed || now - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
   const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${alertDamage&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
-  const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Storm tracks ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
+  const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${stormsState === 'part' ? 'Some storm tracks' : 'Storm tracks'} ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
   $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + [false,true].map(maybe=>{const group=list.filter(a=>Boolean(endUnverified(a,now)||Safety.possible(a))===maybe);return group.length?(maybe?"<h4>Possible warnings</h4>":"<h4>Matches</h4>")+group.map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc((warningOld(a,now)?'Last known · ':'')+(Safety.possible(a)?'May apply · ':'')+a.event)}</strong> <span class="when">${esc(when(a))}</span>
     <br><span class="where">${esc((a.zones.filter(z => pz.includes(z)).map(z => MZ[z]).join('; ') || 'Area unknown') + (a.limitedArea?' · Exact area not checked':''))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join(''):""}).join("")
     + (list.length ? `<p class="fine">National Weather Service marine warnings, checked every 10 minutes. <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></p>` : '');
@@ -7395,19 +7401,38 @@ map.on('moveend', () => { if (!BJ && bajaWanted() && Date.now() - bjFail > 3e5) 
 
 // ---------- hurricanes: the National Hurricane Center's active storms in the eastern Pacific (data/storms.json, pipeline/storms.py) ----------
 // On the map whenever one is within about 900 nm of the app's waters: where it is, its forecast track and the cone of
-// uncertainty. Within 400 nm of what's on screen it takes the header; Today lists each one with a link to NHC's advisory.
+// uncertainty. Within 400 nm of the home harbor or what's on screen it's in the header and on Home; Today lists each one with a link to NHC's advisory.
 let STORMS = [];
 const stormL = L.layerGroup().addTo(map);
 const nmToArea = (lat, lon) => { const b = L.latLngBounds(CFG.bounds); return map.distance([lat, lon], [Math.max(b.getSouth(), Math.min(b.getNorth(), lat)), Math.max(b.getWest(), Math.min(b.getEast(), lon))]) / 1852; };
 const stormPts = x => [[x.lat, x.lon], ...(x.track || []).map(q => [q.lat, q.lon])];
+const STORM_H = 12 * 36e5;   // an old warning isn't shown as if it were current
+// One storm as read from the file, every part checked: without a place it can't be shown (null); a damaged part is left out.
+function stormRead(x) {
+  const num = v => (Number.isFinite(v) ? v : null), place = q => !!q && Number.isFinite(q.lat) && Number.isFinite(q.lon), list = v => (Array.isArray(v) ? v : []);
+  return place(x) ? { ...x, kt: num(x.kt), dir: num(x.dir), mph: num(x.mph), updated: Number.isFinite(Date.parse(x.updated)) ? x.updated : null, track: list(x.track).filter(place),
+    cone: list(x.cone).filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])) } : null;
+}
+function stormsExpire() {   // the file turned 12 hours old with the app open: every screen drops it at once and the list says since when
+  if (stormsState === 'old' || !stormsBuilt || Date.now() - stormsBuilt < STORM_H) return false;
+  STORMS = []; stormsState = 'old'; drawStorms(); return true;
+}
+let stormAsk = 0;
 async function loadStorms() {
-  let d;
-  try { d = await fetch('data/storms.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null); } catch (e) { stormsState = 'none'; renderAlerts(); return; }   // offline: keep what's showing, and say it wasn't checked
-  const built = d ? Date.parse(String(d.built).replace('Z', ':00Z')) : NaN;
-  const fresh = d && d.v === 1 && Array.isArray(d.storms) && Date.now() - built < 12 * 36e5;   // an old warning isn't shown as if it were current
-  stormsState = fresh ? '' : built ? 'old' : 'none'; stormsBuilt = built || 0;   // v0.18.4: "no storm" and "couldn't check" must not look the same
-  STORMS = fresh ? d.storms.filter(x => Number.isFinite(x.lat) && Number.isFinite(x.lon) && Math.min(...stormPts(x).map(p => nmToArea(p[0], p[1]))) < 900) : [];
-  drawStorms(); renderAlerts();
+  const ask = ++stormAsk; let d = null, saved = false;
+  try { d = await fetch('data/storms.json', { cache: 'no-cache' }).then(r => { saved = r.headers.get('X-SFC-Saved') != null; return r.ok ? r.json() : null; }); } catch (e) { /* offline: the same as no answer */ }
+  if (ask !== stormAsk) return;
+  const built = d && d.v === 1 && Array.isArray(d.storms) ? Date.parse(String(d.built).replace(/(T\d\d:\d\d)Z$/, '$1:00Z')) : NaN;
+  if (!(built <= Date.now() + 36e5) || built < stormsBuilt) {   // no answer, or not a storm file: what's showing stays until it's 12 hours old, marked as not checked
+    if (!stormsExpire() && stormsState !== 'old') stormsState = 'none';
+    renderAlerts(); return;
+  }
+  const read = d.storms.map(stormRead);
+  stormsBuilt = built;   // v0.18.4: "no storm" and "couldn't check" must not look the same. A saved copy answers when the site can't: that's not a check either
+  stormsState = saved ? 'none' : read.includes(null) ? 'part' : '';
+  STORMS = read.filter(x => x && Math.min(...stormPts(x).map(p => nmToArea(p[0], p[1]))) < 900);
+  if (!stormsExpire()) drawStorms();
+  renderAlerts();
 }
 const stormTitle = x => `${x.kind || 'Tropical cyclone'} ${x.name || ''}`.trim();
 const stormLine = x => `${stormTitle(x)}: ${x.kt != null ? `${x.kt} kt winds` : 'strength unknown'}${x.dir != null && x.mph != null ? `, moving ${compassTo(x.dir)} at ${Math.round(x.mph * .869)} kn` : ''}`;   // (NHC gives the way it's moving, in mph)
@@ -7425,10 +7450,20 @@ function drawStorms() {
     stormL.addLayer(m);
   }
 }
-function stormHit() {   // the nearest storm within 400 nm of the middle of the screen (where it is now or will be), or null
-  const c = map.getCenter(); let best = null;
-  for (const x of STORMS) { const d = Math.min(...stormPts(x).map(p => map.distance(c, p) / 1852)); if (d < 400 && (!best || d < best.d)) best = { x, d }; }
-  return best && best.x;
+function stormHits() {   // every storm within 400 nm of the home harbor or the middle of the screen, where it is now or anywhere along its forecast track, the strongest first
+  if (!STORMS.length || Date.now() - stormsBuilt >= STORM_H) return [];
+  const near = [map.getCenter(), harborPoint()].filter(Boolean), nm = (p, q) => map.distance(p, q) / 1852, out = [];
+  const kt = x => x.kt ?? (/hurricane|typhoon/i.test(x.kind) ? 64 : /depression/i.test(x.kind) ? 30 : 34);   // strength unknown: the least its name means
+  for (const x of STORMS) {
+    const pts = stormPts(x), path = pts.flatMap((p, i) => {   // it passes between the forecast's points too: one every 20 nm or less
+      if (!i) return [p];
+      const a = pts[i - 1], n = Math.max(1, Math.ceil(nm(a, p) / 20)); return Array.from({ length: n }, (_, j) => [0, 1].map(k => a[k] + (j + 1) / n * (p[k] - a[k])));
+    });
+    if (pts.length < 2) path.push(...x.cone);   // the track didn't come with it: the forecast's cone says where it may go
+    const d = pts.length < 2 && x.cone.length > 2 && near.some(c => inRing(x.cone, L.latLng(c).lat, L.latLng(c).lng)) ? 0 : Math.min(...near.flatMap(c => path.map(p => nm(c, p))));
+    if (d < 400) out.push({ x, d });
+  }
+  return out.sort((a, b) => kt(b.x) - kt(a.x) || a.d - b.d).map(o => o.x);
 }
 const stormConeAt = ll => STORMS.find(   // (inRing: the MPA section's, [lat, lon] rings)
   x => Array.isArray(x.cone) && x.cone.length > 2 && inRing(x.cone, ll.lat, ll.lng));
@@ -9664,6 +9699,7 @@ function refreshRadarAge() {
   }
   const look = tempsLook(), said = look ? look.words + look.why + (colorLook() || {}).days : '';   // midnight, or a signal lost or back: every screen says the new age at once
   if (said !== displayedLook) { displayedLook = said; paintStamp(); dayUI(); spotsNote(); }
+  if (stormsExpire()) renderAlerts();
   refreshPlanWarnings();
   const change = ALERTS.map(a=>[endUnverified(a,Date.now()),warningOld(a,Date.now())]);
   const state = JSON.stringify(change);
@@ -9853,7 +9889,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => (
   tellAt: (la, lo) => crewTellCard(L.latLng(la, lo)),
   chat: { open: i => crewChatOpen(i || crews[0].i), list: i => crewChat(i || crews[0].i), kept: i => crewKept(i || crews[0].i), sync: () => crewPoll(), tick: () => chatTick(), pushCheck, pushBook, out: () => groupsOut(), into: d => groupsIn(d), get crews() { return crews; } },
   temp: (la, lo) => (temp ? temp(la, lo) : null), get C() { return C; }, get D() { return D; }, get NOW() { return NOW; }, ver: VERSION, accOpen: () => accOpen(), get BT() { return BT; }, get BC() { return BC; }, bcAt, loadBaja, wxPoint: (la, lo, f) => wxPoint(L.latLng(la, lo), f == null ? wxFrame() : f), get W() { return W; },
-  get STORMS() { return STORMS; }, loadStorms, stormHit, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
+  get STORMS() { return STORMS; }, loadStorms, stormHits, get range() { return range; }, bajaTempHere, fetchDepth, keep, dmStr,
   // the numbers a user reads, for tools/test_numbers.py (v0.18.4). Keep these names working when the code is split into modules.
   imp: { parseLine, parseTable, gpx: text => importGpx(new File([text], 'x.gpx', { type: 'application/gpx+xml' })), restore: text => restoreFile(new File([text], 'b.json', { type: 'application/json' })) },
   plan: { pinOff: id => pinsOff.get(id)?.k || '', routeTap: id => { startMeasure(); pinRoute(SP.spots.find(s => s.id === id)); const n = rpts.length; stopMeasure(); return n; }, geaAt: (lat, lon) => inGroundfishArea(L.latLng(lat, lon)), waterAt: (lat, lon) => fishingWater({ll:L.latLng(lat, lon)}), chartWater: id => { const spot = visibleSpots().find(s => s.id === id); return spot && fishingWater({spot, ll:L.latLng(spot.lat, spot.lon)}); }, stamp: () => planStamp, bottom: (la, lo) => { const ll = L.latLng(la, lo); let b = null; try { b = bottomAt(ll); } catch (e) { b = String(e); } return { rock: rockAt(ll), at: b }; }, inBay: (la, lo) => planInBay({ lat: la, lon: lo }), zoneFor: async (la, lo) => { await loadZones(); return planZone(L.latLng(la, lo), portZones()); }, mex: (la, lo) => inMexico(L.latLng(la, lo)), look: () => tempsLook(), fix: o => { planFix = o || null; }, zoneAt: async (la, lo) => { await loadZones(); const k = zoneAt(L.latLng(la, lo)); return k === undefined ? 'not loaded' : k; }, last: () => lastPlan ? { departure: lastPlan.port.n, offshore: lastPlan.searchOffshore, baitLine: lastPlan.baitLine || null, bay: !!lastPlan.bayOnly, lead: lastPlan.lead ? { kind: lastPlan.lead.kind, why: lastPlan.lead.why } : null, pick: lastPlan.pick, with: lastPlan.withFish || '', bite: lastPlan.bite ? { cls: lastPlan.bite.cls, anglers: lastPlan.bite.anglers, trips: lastPlan.bite.trips, days: lastPlan.bite.days } : null, biteWhy: lastPlan.biteWhy || '', backups: (lastPlan.backups || []).map(b => ({ k: b.k, fish: b.s ? b.s.fish : null, n: b.s ? b.s.n : null, lat: b.s ? b.s.lat : null, lon: b.s ? b.s.lon : null })), advs: (lastPlan.advs || []).map(a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when })), adv: (lastPlan.advs || [])[0] ? (a => ({ event: a.event, covers: a.covers, where: a.where, when: a.when }))(lastPlan.advs[0]) : null, verdict: lastPlan.wx ? { cls: lastPlan.wx.cls, txt: lastPlan.wx.txt, nogo: !!lastPlan.wx.nogo } : null, alts: lastPlan.alts, spots: lastPlan.spots.map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, str: s.str == null ? null : s.str, bank: s.bank || null, inBay: !!s.inBay, overLand: !!s.overLand, ground: planGround(lastPlan.ctx.F, s), n: s.n, lat: s.lat, lon: s.lon, nm: s.nm, brk: !!s.brk, mine: !!s.mine, known: !!s.kg, art: !!s.art, bk: !!s.bk, sc: s.sc, t: s.t, why: s.why })), miss: lastPlan.miss || [], all: (lastPlan.all || []).map(s => ({ lf: s.lf || null, yfg: !!s.kb, exc: !!s.kx, n: s.n, lat: s.lat, lon: s.lon, str: s.str == null ? null : s.str, bank: s.bank || null, rk: s.rk ? +s.rk.sc.toFixed(3) : null, nm: s.nm, sc: s.sc, t: s.t, brk: !!s.brk, known: !!s.kg, art: !!s.art, bk: !!s.bk, why: s.why })) } : null, landDist: (la, lo) => landDist(L.latLng(la, lo)), fits: (fish, la, lo, txt, mine) => fishHere(FISH[fish], L.latLng(la, lo), txt || '', !!mine), fishWhere: () => Object.fromEntries(Object.entries(FISH).map(([n, F]) => [n, { off: F.off || null, near: F.near || null, need: !!F.need, min: F.min || null, max: F.max || null, floor: F.floor || null }])), rules: { bankF, brkWord, tierF, curLift, curCoast, colorBreak: (a, b) => cbrkOf(a, b), floorFt: (la, lo, txt) => floorFt({ lat: la, lon: lo, txt: txt || '' }), isBank: txt => BANK_RE.test(txt || ''), countFish: () => [...PLAN_COUNT_FISH], on: () => !!CFG.planRules },  charted: async () => { await loadStruct(); return planCharted([]).map(c => ({ n: c.n, lat: c.lat, lon: c.lon, dep: c.dep })); }, struct: () => STRUCT ? STRUCT.items.length : null, fcKey: () => { const p = harborPoint(3); return p ? `fc.${p.lat},${p.lng}` : null; } },
@@ -9864,7 +9900,7 @@ apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
   window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
-    harborAlert, areaBanners, harborWindAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
+    harborAlert, areaBanners, harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, tempsNote: () => !!(D && Array.isArray(D.heads) && D.heads.some(x => /temperature/i.test(String(x)))), lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },
     get SST() { return SST; }, get palNow() { return palNow; }, get crews() { return crews; }, get STORMS() { return STORMS; },

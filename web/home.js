@@ -24,7 +24,7 @@ window.sfcHomeStart = A => {
   'use strict';
   // what Home uses of app.js: its helpers and functions as they are, and its changing data through getters (A.S, A.SP, ...)
   const { $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
-    harborAlert, harborWindAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
+    harborWindAlert, stormHits, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, screenPick, screenChoice, screenTheme, sdPlan } = A;
   const convos = () => (A.talks ? A.talks() : A.crews);   // v0.30: the groups and accepted friends (a friend link still waiting isn't one; Friends off: groups only)
   const brand = $('#brandHome');
@@ -575,13 +575,19 @@ window.sfcHomeStart = A => {
   }
 
   // the warnings above the picture: one banner for the offshore waters and one for inshore (app.js areaBanners), the same look for one or
-  // several, with a storm near the harbor first when no warning outranks it. With none, a chip says when they weren't checked.
+  // several, with a tropical storm near the harbor after its red warnings, or first when there are none. With none, a chip says when they weren't checked.
   function drawAlert() {
     const chip = $('#warnChip'), t = chip.querySelector('.ht'), now = Date.now();
-    let hs = null, rows = [], failed = false;
-    try { const hw = harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? stormHit() : null; rows = A.areaBanners(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
-    if (hs) rows = [{ warn: true, title: stormTitle(hs), detail: 'Storm track. Open Plan for the advisory' }, ...rows];
+    let storms = [], rows = [], failed = false;
+    try { storms = stormHits().map(x => ({ warn: true, title: stormTitle(x), detail: 'Storm track. Open Plan for the advisory' })); } catch (e) { console.error('Home: the storms couldn’t be read', e); }
+    try { rows = A.areaBanners(now); } catch (e) { failed = !rows.length; console.error('Home: the warnings couldn’t be read', e); }
     const unchecked = failed || (!rows.length && A.alertsTried && (A.alertsFailed || A.alertsPartial || now - A.alertsAt > 30 * 60e3));   // v0.31.1: never "no warnings" when they weren't read
+    if (storms.length) {
+      const first = r => r.warn && r.soon;   // the harbor's red warnings in effect or due within 12 hours, then the storm, then the rest
+      const never = !rows.length && !A.alertsTried;
+      rows = [...rows.filter(first), ...storms, ...rows.filter(r => !first(r))];
+      if (never || (unchecked && (failed || !A.alertsPartial || now - A.alertsAt > 30 * 60e3))) rows.push({ warn: false, title: A.alertsAt && !failed ? `Warnings not checked since ${when(A.alertsAt)}` : never ? 'Checking marine warnings' : 'Couldn’t check warnings', detail: 'Open Plan and check NWS' });   // a storm doesn't stand in for them
+    }
     chip.hidden = !(rows.length || unchecked) || !portSet();
     if (chip.hidden) return;
     if (!rows.length) {

@@ -431,8 +431,8 @@ window.sfcPagesStart = (A, H) => {
   }
   const line = (big, rest, cls) => `<span class="hcline${cls ? ' ' + cls : ''}">${big ? `<b>${esc(big)}</b> ` : ''}${rest ? esc(rest) : ''}</span>`;
   function drawWarn() {
-    let hw = null, hs = null; try { hw = A.harborAlert(); hs = A.STORMS.length && !(hw && hw.rank > 2) ? A.stormHit() : null; } catch (e) { /* not loaded */ }
-    const boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.port(), now = Date.now();
+    let hw = null, storms = []; try { hw = A.harborAlert(); storms = A.stormHits(); } catch (e) { /* not loaded */ }
+    const hs = storms[0], boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.port(), now = Date.now();
     // Dec 14 review (item 1): the folded card names the harbor's warning and when it ends, or says plainly there are none for this harbor.
     // Never "none" when the warnings couldn't be read (the last fetch failed, or it's over 30 minutes old), or for Mexican waters (no NWS zones).
     const unread = A.alertsFailed || !A.alertsAt || now - A.alertsAt > 30 * 60e3, mx = !!(p && p.mx);
@@ -446,6 +446,7 @@ window.sfcPagesStart = (A, H) => {
     const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Marine warnings couldn’t be checked' : hs ? '' : `No marine warnings for ${p ? p.n : 'your harbor'}’s waters`;
     const checked = A.alertsAt && A.alertsAt<=now && !mx ? (unread?'Last complete check ':'Checked ')+S.format(A.alertsAt)+' PT' : '';
     const rows = [[active?.waters, ends || none].filter(Boolean).join(' · ')];
+    for (const x of hw ? storms : storms.slice(1)) rows.push(`${A.stormTitle(x)} · Storm track`);
     if(more[0]) rows.push([more[0].label.slice(more[0].prefix.length),more[0].status].filter(Boolean).join(' · '));
     rows.push([checked,more.length>1?'+'+(more.length-1)+' more':'',boxes?'Tap for the details':''].filter(Boolean).join('. '));
     setCard('warn', rows.filter(Boolean).map(row=>line('',row)).join('<br>'), '', { red, lab: title, flag: !red && (!!hw || !!later || (unread && !mx)) });

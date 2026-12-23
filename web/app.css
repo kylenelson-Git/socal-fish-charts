@@ -365,6 +365,8 @@ textarea.txt { min-height: 64px; resize: vertical; }
 }
 
 /* v0.3 weather */
+.stamp.two { display: block; line-height: 1.25; }   /* a warning and a storm: a line each, cut at its own end */
+.stamp.two > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stamp.adv { background: #ffb020; border-color: #ffd36b; color: #1b1300; font-weight: 700; }
 .stamp.warn { background: #d61f45; border-color: #ff8fa3; color: #fff; font-weight: 700; }
 .todayhead { margin-top: 6px; } .todayhead h2 { margin: 6px 0; }
@@ -1004,7 +1006,8 @@ body.anchored #wxBar, body.anchored #dayBar, body.anchored #botBar { display: no
 .swk.purple { background: #8b3fb8; } .swk.orange { background: #f07c1a; } .swk.red { background: #d61f1f; border-radius: 50%; }
 /* Dec 15 sweep: every small control gets a 44 px tap area each way (test_styles); the look stays the same where an invisible margin does it */
 button.beta::after { inset: -13px -8px; }
-.stamp { min-height: 44px; border-radius: 22px; }   /* (it clips its own overflow, so no invisible margin: the pill is the Home button's height) */
+.stamp { min-height: 44px; border-radius: 22px; }
+.stamp.two { display: block; }   /* (it clips its own overflow, so no invisible margin: the pill is the Home button's height) */
 .plandays button, .plandays .later { min-height: 44px; border-radius: 22px; }
 .planpick label.plansmall { min-height: 44px; }
 .list li button { position: relative; } .list li button::after { content: ''; position: absolute; inset: -4px 0; }
