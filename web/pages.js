@@ -231,17 +231,44 @@ window.sfcPagesStart = (A, H) => {
         row.innerHTML = '<a class="btn ghost" id="hsetLic" href="licenses.html" target="_blank" rel="noopener"><i class="ic ic-scroll" aria-hidden="true"></i> Licenses and data credits</a>';
         ver.before(row);
       }
+      // ---------- a button's card over the page (spec: Tester fixes 2, point 3) ----------
+      // Back up, What's new, Send feedback, Location not working and How accurate open their card over Settings, as a step in the phone's history
+      // (home.js step, as a Groups chat does): the card's own close button and Back both return to Settings where it was.
+      const OVER = [['locCard', '[data-lx]'], ['bkCard', '#bkClose'], ['newsCard', '#newsOk'], ['accCard', '#accClose'], ['fbForm', '#fbClose']].map(([id, x]) => [document.getElementById(id), x]).filter(([c]) => c);
+      const over = () => (OVER.find(([c]) => !c.hidden) || [])[0] || null, onStep = () => { const s = history.state; return !!(s && s.sfc === 'settings' && s.sub === 'card'); };
+      const closeOver = () => { for (const [c, x] of OVER) if (!c.hidden) { const b = c.querySelector(x); if (b) b.click(); else c.hidden = true; } };   // its own button, so a half-written note is kept
+      let opener = null, up = false, closing = false, tap = null, calm = null;   // up: a card shows; closing: its step back is on the way; tap: the last tap; calm: the one that closed a card, so a second tap on the same spot does nothing
+      el.addEventListener('click', e => { const b = e.target.closest('button'); if (b) opener = b; }, true);
+      const once = e => {
+        if (e.isTrusted && calm && e.timeStamp - calm.t < 350 && Math.hypot(e.clientX - calm.x, e.clientY - calm.y) < 30 && e.target.closest('#hset, #hbar')) { e.preventDefault(); e.stopPropagation(); return; }
+        tap = e.isTrusted ? { x: e.clientX, y: e.clientY, t: e.timeStamp } : null; };
+      document.addEventListener('click', once, true); sundo.push(() => document.removeEventListener('click', once, true));
+      const overMo = new MutationObserver(sg(() => {
+        const was = up; up = !!over(); if (el.hidden) return;
+        if (up) { if (!onStep() && H.step) H.step('card'); return; }
+        if (!was) return;   // hidden again, not closed (a send that finishes after Back)
+        if (opener && el.contains(opener)) opener.focus({ preventScroll: true });   // back on the button that opened it
+        if (onStep() && !closing) { closing = true; calm = tap; history.back(); }   // closed by its own button: the step goes too
+      }));
+      for (const [c] of OVER) overMo.observe(c, { attributes: true, attributeFilter: ['hidden'] });
+      sundo.push(() => overMo.disconnect());
+      const step = sg(sub => {
+        if (sub === 'card') return !!over();
+        if (closing) { closing = false; if (over()) { H.step('card'); return true; } return !sub; }   // another card opened before the step back landed: it stays, with a step of its own
+        closeOver(); return !sub; });
+      window.sfcSetUp = () => !gone && !el.hidden; sundo.push(() => { window.sfcSetUp = null; });
       // ---------- showing (pages.js's show asks, inside home.js's router) ----------
       const show = sg(from => {
         const was = !el.hidden;
         if (sheetEl.dataset.state !== 'closed') setSheet('closed');
         el.hidden = false; setUnder(true); showBar(!!bar);
         if (!was) { el.scrollTop = 0; if (from && from !== 'settings') $('#hsetTitle').focus({ preventScroll: true }); }   // a screen reader starts at the page's title
+        setTimeout(sg(() => { up = !!over(); if (up && !el.hidden && !onStep()) H.step('card'); }), 0);   // a card that was open before (What's new after an update) gets its step too, once the router is done
         return true;
       });
-      const hide = sg(() => { if (!el.hidden) { el.hidden = true; setUnder(false); } });
+      const hide = sg(() => { if (!el.hidden) { el.hidden = true; closing = false; setUnder(false); closeOver(); } });   // (hidden first: a card closed by leaving takes no step back)
       if (window.sfcT) window.sfcT.setpage = { uninstall: () => off(new Error('test: the Settings page taken out')), get up() { return !gone && !el.hidden; } };
-      return { show, hide, covers: () => !gone && !el.hidden, el, off };
+      return { show, hide, step, covers: () => !gone && !el.hidden, el, off };
     } catch (e) { off(e); return null; }
   }
   // ---------- the Groups page (spec: "Groups and Settings pages: the requirement", Groups 1 to 4 and 8 to 12; Kyle Dec 14, 9:52 AM; layout A, 11:46 AM) ----------
@@ -537,7 +564,7 @@ window.sfcPagesStart = (A, H) => {
   });
 
   if (window.sfcT) window.sfcT.pages = { get mode() { return mode; }, draw, toggle: (k, on) => toggle(k, on), uninstall: () => fail(new Error('test: pages taken out')), on: ON };
-  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) return LOG.step(sub, id); if (s === 'groups' && GRP) return GRP.step(sub, id); return !sub; });   // a back or forward step inside the Log book page (home.js); false: that step's screen can't be shown
+  const step = guard((s, sub, id) => { if (s === 'log' && LOG && LOG.step) return LOG.step(sub, id); if (s === 'groups' && GRP) return GRP.step(sub, id); if (s === 'settings' && SET) return SET.step(sub); return !sub; });   // a back or forward step inside the Log book page (home.js); false: that step's screen can't be shown
   return { owns, covers, show, reveal, drawSoon, uninstall, sub: () => mode, step };
 
   } catch (e) { uninstall(); throw e; }   // (home.js logs it and goes on without pages)

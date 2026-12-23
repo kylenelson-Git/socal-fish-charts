@@ -71,7 +71,7 @@ async def main():
             n0 = await pg.evaluate("sfcT.plan.stamp()"); await plan_form(pg); await pg.select_option("#planFish", fish); await pg.select_option("#planRange", rng); await pg.click("#planGo")
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: return None
-            await pg.wait_for_timeout(300)
+            await pg.wait_for_timeout(600)
             await pg.evaluate(ICON_AS_TEXT); P = await pg.evaluate("sfcT.plan.last()"); out = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)")
             await pg.evaluate("window.__shared = null"); await pg.click('#planShare'); await pg.wait_for_timeout(200); shared = await pg.evaluate("window.__shared") or ''
             return {'P': P, 'out': out, 'share': shared, 'top': (P or {}).get('verdict') or {}}
