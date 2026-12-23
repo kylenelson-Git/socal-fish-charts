@@ -3,10 +3,11 @@
 What the app reads for predicted water temperatures (spec: "Prediction map, next 3 days" and "Next 2 days of water at a spot"). It holds finished numbers only.
 How they're made is private: never in this repository, its pull requests, comments or logs. Tests use made-up numbers and a made-up count.
 
-**State:** built, switched off (`CFG.ahead` in web/app.js). Nothing is downloaded while `url` is empty. `map` shows the Predicted row on the Temps button; `line` shows
-the one line on a spot. Each turns on by itself, and only after Kyle's yes.
+**State:** built, switched off (`CFG.ahead` in web/app.js). Nothing is downloaded while `url` is empty. `map` shows the Predicted row on the Temps button; `line` is for
+the one line on a spot, built separately. Each turns on by itself, and only after Kyle's yes.
 
-**Address:** another site, never a file in this repository. (On this site sw.js would answer with the copy from the last opening first.)
+**Address:** our own server, never this repository or another kylenelson-git.github.io page (there sw.js would answer with the copy from the last opening first). It must be listed
+under `connect-src` in web/index.html, as the Friends server already is, and answer other sites' requests (CORS).
 
 ## Shape
 
@@ -40,6 +41,6 @@ and the spot's line agree.
 
 ## Saved copy
 
-The app keeps the last good file on the phone, in one place whatever its address, and shows it first. Each map goes away when its hours have passed.
+The app keeps the last good file on the phone, in one place whatever its address, and shows it first. While Go To's panel shows, predicted days wait for its Full map. Each map goes away when its hours have passed.
 
 Tests: tools/test_ahead_map.py.

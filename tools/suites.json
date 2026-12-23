@@ -53,6 +53,7 @@
     "test_bait_card.py",
     "test_pace.py",
     "test_pages.py",
+    "test_old_mark.py",
     "test_warning_order.py",
     "test_storm_banner.py",
     "test_trip_options.py",

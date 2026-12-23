@@ -465,9 +465,8 @@ window.sfcHomeStart = A => {
   const ageWords = h => (h < 48 ? `${Math.round(h)} h old` : `${Math.round(h / 24)} days old`);
   const windWord = kn => (kn < 1 ? 'Calm' : kn < 10 ? 'Light' : kn < 15 ? 'Moderate' : kn < 20 ? 'Fresh' : 'Strong');
   const knots = n => `${n} knot${n === 1 ? '' : 's'}`;
-  // whether the temperatures are marked old: the app's own rule (app.js tempsLook, the same on every screen), or a temperature feed on its
-  // last good copy (Dec 12 bug: the map warns of it too)
-  const tempsOld = () => { const t = A.tempsLook(); return !!(t && t.old) || !!(A.tempsNote && A.tempsNote()); };
+  // whether the temperatures are marked old: by age only, the same on every screen (app.js tempsLook; Kyle, Dec 23)
+  const tempsOld = () => { const t = A.tempsLook(); return !!t && t.stale; };
   // the nearest buoy's reading within 25 nm, unless it's over 12 hours old (Plan's Today drops those too: then { stale })
   function young(key, tkey) {
     const o = nearestObs(harborPoint(), key, 25); if (!o) return null;
