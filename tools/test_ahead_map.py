@@ -33,7 +33,7 @@ DAYS = ["2026-12-12", "2026-12-13", "2026-12-14"]
 FULL = [one(d, n, pm) for n, d in enumerate(DAYS) for pm in (False, True)]
 def book(maps=None, **k):
     return {"v": 1, "made": "2026-12-11T19:45:00Z", "why": None, "start": {"am": "2026-12-11", "pm": "2026-12-10"}, "grid": dict(GRID), "maps": FULL if maps is None else maps,
-            "spots": {"r209": {"am": {"day": "2026-12-11", "f": 62.4}, "pm": {"day": "2026-12-10", "f": 65.1}}}, **k}
+            "spots": {"x1": {"am": {"day": "2026-12-11", "f": 62.4}, "pm": {"day": "2026-12-10", "f": 65.1}}}, **k}
 def out_lo(x): return math.floor(x * 2 + 1e-6) / 2
 def out_hi(x): return math.ceil(x * 2 - 1e-6) / 2
 
@@ -100,6 +100,8 @@ async def main():
             check("off_as_shipped", await pg.evaluate("JSON.stringify(sfcT.ahead.cfg())") == '{"url":"","map":false,"line":false}', await pg.evaluate("sfcT.ahead.cfg()"))
             check("off_nothing_is_downloaded", not [u for u in pg.asked if "ahead" in u], [u for u in pg.asked if "ahead" in u])
             check("off_no_row_and_no_word_of_it", len(s["heads"]) == 1 and "redict" not in await pg.evaluate("document.body.innerText"), s["heads"]); await close(ctx, "off", errs)
+            ctx, pg, errs = await page(on=False, state={"mode": "wind", "cross": True, "cur": "now", "wxCur": True, "wxTemps": True}); await look(pg, AT); await pg.evaluate("void sfcT.layers.tick()"); await pg.wait_for_timeout(900)
+            w = await pg.evaluate("(() => { const e = document.querySelector('#hud .s .cw'), c = e && getComputedStyle(e); return c && [c.fontSize, c.fontWeight]; })()"); check("off_the_wind_views_crosshair_is_as_it_was", w == ["16px", "700"], [w, await pg.inner_text("#hud")]); await close(ctx, "off_wind", errs)
             ctx, pg, errs = await page(map_on=False); s = await open_shelf(pg)   # the spot line's switch alone: the numbers are here, the map stays as it was
             check("the_lines_switch_alone_shows_no_days", s["heads"] == ["From satellites"] and await pg.evaluate("!!sfcT.ahead.A") and await pg.evaluate(rng, [*AT, DAYS[0], "am"]) is not None, s["heads"]); await close(ctx, "line_only", errs)
 
@@ -137,7 +139,7 @@ async def main():
             await pg.click("#rdMore"); s = await st(pg); w = await pg.inner_text("#rdWater"); check("and_so_does_more", "estimate" in w and "Sun Dec 13" in w and f"{got:.1f}" not in w, w); await pg.click("#readout .x"); await pg.wait_for_timeout(200)
             check("logs_and_spots_keep_todays_water", abs(await pg.evaluate("sfcT.ahead.today(32.95, -117.75)") - before[0]) < .01, before)
             s = await pick(pg, DAYS[1], "pm"); check("afternoon_says_surface", s["note"].startswith("Predicted surface, Sun noon–4 PM") and "±1.5 to 2°F" in s["note"] and s["stamp"] == "Predicted from Thu Dec 10" and "Surface, Sun noon–4 PM" in s["hud"], [s["note"], s["stamp"], s["hud"]])
-            await pick(pg, DAYS[1], "am"); await pg.click("#crAll"); s = await st(pg); full = await pg.evaluate("sfcT.layers.credits()")
+            await pick(pg, DAYS[1], "am"); await pg.evaluate("sfcT.ahead.wind()"); s = await st(pg, 900); check("the_wind_views_crosshair_names_the_day_too", "Predicted" in s["hud"] and "Sun before 8" in s["hud"], s["hud"]); await pg.evaluate("sfcT.ahead.wind(false)"); await pg.wait_for_timeout(300); await pg.click("#crAll"); s = await st(pg); full = await pg.evaluate("sfcT.layers.credits()")
             check("credited", "Prediction: Saltwater Dashboard, from NOAA satellite readings" in full, full); await pg.click("#credCard .opx"); await pg.wait_for_timeout(200)
             await press(pg, "#wbShelf .days button:has-text('Latest')" if (await pg.evaluate("!document.querySelector('#wbShelf').hidden")) else "#tempsDay", 400)
             if await pg.evaluate("!document.querySelector('#wbShelf').hidden"): await pg.click("#wbShelf .days button:has-text('Latest')")
@@ -178,21 +180,28 @@ async def main():
             ctx, pg, errs, s = await row("old_cloud", book([], why="cloud"), fix=datetime.datetime(2026, 12, 14, 20, 0, tzinfo=UTC)); check("an_old_cloudy_file_is_just_old", "Not updated since Fri Dec 11" in s["shelfText"] and "clear" not in s["shelfText"], s["shelfText"]); await close(ctx, "old_cloud", errs)
             ctx, pg, errs, s = await row("none", None); check("never_loaded_says_so", s["heads"][-1] == "Predicted" and "None right now" in s["shelfText"] and "load" in s["shelfText"] and not s["ahead"], s["shelfText"])
             pg.data = book(); await pg.click("#tempsDay"); await pg.wait_for_timeout(200); await open_shelf(pg, 700); s = await st(pg); check("and_opening_it_again_tries_again", len(s["ahead"]) == 3, s["shelfText"]); await close(ctx, "none", errs)
+            ctx, pg, errs, s = await row("blank", book([one(DAYS[0], 0, False, gap=(0, 90, -180, 0))])); check("all_blank_never_blames_clouds_or_age", "None right now." in s["shelfText"] and "since" not in s["shelfText"] and "load" not in s["shelfText"], s["shelfText"]); await close(ctx, "blank", errs)
+            ctx, pg, errs = await page(data=None); hold = asyncio.Event()
+            async def slow(route): await hold.wait(); await route.fulfill(status=404, body='')
+            await pg.route("**/data/ahead.json", slow); await pg.click("#tempsDay"); await pg.wait_for_timeout(1200); a = await pg.inner_text("#wbShelf"); hold.set(); await pg.wait_for_timeout(500); c = await pg.inner_text("#wbShelf"); check("still_loading_says_loading", "Loading" in a and "loaded" not in a and "couldn’t be loaded" in c, [a, c]); await close(ctx, "slow", errs)
 
         async def damaged():
             good, short = FULL[0], {**FULL[0], "t": "t16:" + base64.b64encode(b"\x60" * 100).decode()}
-            bad = {"not_json": "<html>", "wrong_version": book(v=2), "short_map": book([short]), "twice_the_same": book([good, good]), "made_tomorrow": book(made="2026-12-13T12:00:00Z"), "no_made": book(made="soon"), "day_before_it_was_made": book([one("2026-12-10", 0, False)]), "day_too_far": book([one("2026-12-17", 0, False)]),
+            bad = {"not_json": "<html>", "wrong_version": book(v=2), "short_map": book([short]), "twice_the_same": book([good, good]), "made_tomorrow": book(made="2026-12-13T12:00:00Z"), "made_in_two_hours": book(made="2026-12-11T22:15:00Z"), "seven_maps": book(FULL + [one("2026-12-11", 0, True)]), "no_such_day": book(FULL[:2], start={"am": "2026-11-31", "pm": "2026-12-10"}), "no_made": book(made="soon"), "day_before_it_was_made": book([one("2026-12-10", 0, False)]), "day_too_far": book([one("2026-12-15", 0, False)]),
                    "huge_grid": book(grid={**GRID, "nx": 5000, "ny": 5000}), "wrong_place": book(grid={**GRID, "lat0": 10}), "odd_part": book([{**good, "part": "night"}]), "wrong_code": book([{**good, "t": good["t"].replace("t16:", "i16:")}]), "empty_without_a_reason": book([]), "maps_with_a_reason_for_none": book(why="cloud"), "start_after_it_was_made": book(start={"am": "2026-12-14", "pm": None}), "not_a_map": "[]"}
             ctx, pg, errs = await page(data=None); got = {}
             for n, d in bad.items(): pg.data = d; await pg.evaluate("sfcT.ahead.load()"); got[n] = await pg.evaluate("!!sfcT.ahead.A")
             check("a_damaged_file_is_never_used", not any(got.values()), got)
-            pg.data = book(held=[5, 6]); await pg.evaluate("sfcT.ahead.load()"); check("a_good_one_is", await pg.evaluate("!!sfcT.ahead.A && sfcT.ahead.A.held.join()") == "5,6")
+            pg.data = book(held=[2, 9]); await pg.evaluate("sfcT.ahead.load()"); check("a_good_one_is", await pg.evaluate("!!sfcT.ahead.A && sfcT.ahead.A.held.join()") == "2,9")
             pg.data = book(made="2026-12-11T10:00:00Z"); await pg.evaluate("sfcT.ahead.load()"); made = await pg.evaluate("new Date(sfcT.ahead.A.made).toISOString()"); check("an_older_file_never_replaces_a_newer", made.startswith("2026-12-11T19:45"), made)
             for h in (["5", "6"], [7, 6], [0, 6], "most", [5, 6, 7]):
                 pg.data = book(held=h, made="2026-12-11T20:00:00Z"); await pg.evaluate("sfcT.ahead.reset()"); await pg.evaluate("sfcT.ahead.load()"); check(f"an_odd_held_is_dropped_{h}", await pg.evaluate("sfcT.ahead.A && sfcT.ahead.A.held") is None)
             hot = one(DAYS[0], 0, False, v=lambda la, lo, n, pm: 45.2 if la < 32 else 84 if la > 33.5 else 65); pg.data = book([hot]); await pg.evaluate("sfcT.ahead.reset()"); await pg.evaluate("sfcT.ahead.load()")
             v = [await pg.evaluate(rng, [la, -119, DAYS[0], "am"]) for la in (31.5, 33, 34)]; check("outside_46_to_82_is_blank", v[0] is None and v[1] is not None and v[2] is None, v)
-            blank = one(DAYS[0], 0, False, gap=(0, 90, -180, 0)); pg.data = book([blank, FULL[1]]); await pg.evaluate("sfcT.ahead.reset()"); await pg.evaluate("sfcT.ahead.load()"); d = await pg.evaluate("sfcT.ahead.days()"); check("a_map_with_nothing_on_it_is_left_out", d == [{"day": DAYS[0], "part": "pm"}], d); await close(ctx, "damaged", errs)
+            blank = one(DAYS[0], 0, False, gap=(0, 90, -180, 0)); pg.data = book([blank, FULL[1]]); await pg.evaluate("sfcT.ahead.reset()"); await pg.evaluate("sfcT.ahead.load()"); d = await pg.evaluate("sfcT.ahead.days()"); check("a_map_with_nothing_on_it_is_left_out", d == [{"day": DAYS[0], "part": "pm"}], d)
+            pg.data = json.dumps(book()).replace('"x1":', '"__proto__": {"am": {"day": "2026-12-11", "f": 62}}, "x3": {"am": {"day": "2026-12-11", "f": "71.0"}}, "x1":'); await pg.evaluate("sfcT.ahead.reset()"); await pg.evaluate("sfcT.ahead.load()")
+            v = await pg.evaluate("[!!sfcT.ahead.A, ({}).am === undefined, sfcT.ahead.spot('x3', 'am'), sfcT.ahead.spot('x1', 'toString'), sfcT.ahead.spot('toString', 'am')]"); check("odd_spots_do_no_harm_and_words_are_not_numbers", v == [True, True, None, None, None], v)
+            await close(ctx, "damaged", errs)
 
         async def ranges():
             ctx, pg, errs = await page()
@@ -201,26 +210,52 @@ async def main():
             pg.data = book([one(DAYS[0], 0, False, None, flat(70.12), w1), one(DAYS[1], 1, False, None, flat(70.92), flat(.9)), one(DAYS[1], 1, True, None, flat(75.88), flat(.9))]); await pg.evaluate("sfcT.ahead.reset()"); await pg.evaluate("sfcT.ahead.load()")
             v = [await pg.evaluate(rng, [*AT, d, q]) for d, q in ((DAYS[0], "am"), (DAYS[1], "am"), (DAYS[1], "pm"))]
             check("a_later_range_is_never_narrower", v == [{"lo": 69, "hi": 71.5}, {"lo": 69.5, "hi": 72}, {"lo": 74.5, "hi": 77}], v)
+            # a day left out, or no morning that day, doesn't hide an earlier wider one
+            hole = dict(gap=(32.8, 33.1, -117.9, -117.6)); pg.data = book([one(DAYS[0], 0, False, None, flat(65), flat(3)), one(DAYS[0], 0, True, None, flat(68), flat(4)), one(DAYS[1], 1, False, hole["gap"], flat(65), flat(3)), one(DAYS[1], 1, True, hole["gap"], flat(68), flat(4)), one(DAYS[2], 2, False, None, flat(65), flat(1)), one(DAYS[2], 2, True, None, flat(68), flat(1))]); await pg.evaluate("sfcT.ahead.reset()"); await pg.evaluate("sfcT.ahead.load()")
+            v = [await pg.evaluate(rng, [*AT, d, q]) for d, q in ((DAYS[1], "am"), (DAYS[0], "am"), (DAYS[0], "pm"), (DAYS[2], "am"), (DAYS[2], "pm"))]; far = [x and x["hi"] - x["lo"] for x in v]; check("a_blank_day_between_hides_nothing", far[0] is None and far[1] >= 6 and far[2] >= 8 and far[3:] == far[1:3], v)
+            pg.data = book([one(DAYS[0], 0, False, None, flat(65), flat(3)), one(DAYS[1], 1, True, None, flat(68), flat(1))]); await pg.evaluate("sfcT.ahead.reset()"); await pg.evaluate("sfcT.ahead.load()"); v = await pg.evaluate(rng, [*AT, DAYS[1], "pm"]); check("an_afternoon_is_held_to_the_mornings_before_it", v and v["hi"] - v["lo"] == 6, v)
+            pg.data = book([one(DAYS[0], 0, False, None, flat(70.12), w1), one(DAYS[1], 1, False, None, flat(70.92), flat(.9)), one(DAYS[1], 1, True, None, flat(75.88), flat(.9))]); await pg.evaluate("sfcT.ahead.reset()"); await pg.evaluate("sfcT.ahead.load()")
             check("no_range_for_a_day_not_in_it", await pg.evaluate(rng, [*AT, DAYS[2], "am"]) is None and await pg.evaluate(rng, [*AT, DAYS[0], "pm"]) is None and await pg.evaluate(rng, [40, -130, DAYS[0], "am"]) is None)
-            check("a_spots_start_or_nothing", await pg.evaluate("[sfcT.ahead.spot('r209', 'am'), sfcT.ahead.spot('f181', 'am'), sfcT.ahead.spot('r209', 'noon')]") == [{"day": "2026-12-11", "f": 62.4}, None, None])
+            check("a_spots_start_or_nothing", await pg.evaluate("[sfcT.ahead.spot('x1', 'am'), sfcT.ahead.spot('x2', 'am'), sfcT.ahead.spot('x1', 'noon')]") == [{"day": "2026-12-11", "f": 62.4}, None, None])
             await pg.clock.set_fixed_time(datetime.datetime(2026, 12, 12, 16, 0, 30, tzinfo=UTC)); check("nothing_once_its_hours_have_passed", await pg.evaluate(rng, [*AT, DAYS[0], "am"]) is None and (await pg.evaluate(rng, [*AT, DAYS[1], "am"])) == {"lo": 69.5, "hi": 72}); await close(ctx, "ranges", errs)
+            # a spot whose own reading is too old, or missing, has no prediction on the map either; its last reading is still there to name
+            ctx, pg, errs = await page(data=None); id_, la, lo = await pg.evaluate("sfcT.ahead.place()"); at = [la, lo, DAYS[0]]
+            for n, sp, want in (("two_days_old_still_counts", {"am": {"day": "2026-12-09", "f": 61}, "pm": {"day": "2026-12-09", "f": 63}}, [True, True]), ("three_days_old_is_blank", {"am": {"day": "2026-12-08", "f": 61}, "pm": {"day": "2026-12-09", "f": 63}}, [False, True]), ("none_at_all_is_blank", {"am": {"day": "2026-12-11", "f": 61}}, [True, False])):
+                pg.data = book([one(d, n_, q, None) for n_, d in enumerate(DAYS) for q in (False, True)], spots={id_: sp}, made="2026-12-11T20:05:00Z"); await pg.evaluate("sfcT.ahead.reset()"); await pg.evaluate("sfcT.ahead.load()")
+                v = [await pg.evaluate(rng, [*at, q]) is not None for q in ("am", "pm")]; near = await pg.evaluate(rng, [la - .2, lo - .2, DAYS[0], "am"]); check(n, v == want and near is not None, [v, near]); d = await pg.evaluate("i => sfcT.ahead.spot(i, 'am')", id_); check(f"{n}_and_its_day_can_be_named", d == sp["am"], d)
+            pg.data = book([one(d, n_, False, None) for n_, d in enumerate(DAYS)], made="2026-12-11T08:30:00Z", start={"am": "2026-12-10", "pm": None}, spots={id_: {"am": {"day": "2026-12-08", "f": 61}}, "x9": {"am": {"day": "2026-13-45", "f": 61}}}); await pg.evaluate("sfcT.ahead.reset()"); await pg.evaluate("sfcT.ahead.load()"); check("made_after_midnight_counts_as_the_evening_before", await pg.evaluate(rng, [*at, "am"]) is not None); await close(ctx, "stale", errs)
 
         async def passing():
             today = [one("2026-12-11", 0, q, None) for q in (False, True)] + FULL[:2]
             ctx, pg, errs = await page(data=book(today, made="2026-12-11T00:45:00Z", start={"am": "2026-12-10", "pm": "2026-12-10"})); s = await pick(pg, "2026-12-11"); check("this_mornings_is_gone_by_noon", [x["t"] for x in s["parts"]] == ["Noon to 4 PM"] and s["tDay"].startswith("Fri noon–4"), [s["parts"], s["tDay"]])
             await pg.clock.set_fixed_time(datetime.datetime(2026, 12, 11, 23, 59, tzinfo=UTC)); await pg.evaluate("sfcT.layers.tick()"); s = await st(pg); check("kept_to_the_end_of_its_hours", s["tDay"].startswith("Fri noon–4"), s["tDay"])
             await pg.clock.set_fixed_time(datetime.datetime(2026, 12, 12, 0, 0, 5, tzinfo=UTC)); await pg.evaluate("sfcT.layers.tick()"); s = await st(pg); check("then_the_latest_map_and_it_says_so", s["tDay"].startswith("Latest Dec 9") and not s["note"] and [x["t"] for x in s["ahead"]] == ["Sat Dec 12"] and "passed" in s["toast"], [s["tDay"], s["days"], s["toast"]]); await close(ctx, "passing", errs)
+            ctx, pg, errs = await page(state={"cur": "now"}, data=book(today, made="2026-12-11T00:45:00Z", start={"am": "2026-12-10", "pm": "2026-12-10"})); s = await pick(pg, "2026-12-11", "pm"); check("noon_to_4_at_noon_keeps_the_currents_at_now", s["cDay"].startswith("Now") and not s["dif"], [s["cDay"], s["dif"]]); await close(ctx, "now", errs)
 
         async def offline():
             ctx, pg, errs = await page(); await pg.wait_for_timeout(300); pg.data = None; await start(pg); s = await open_shelf(pg); check("the_last_good_file_is_kept", len(s["ahead"]) == 3, s["shelfText"])
             pg.data = "<html>"; await start(pg); s = await open_shelf(pg); check("and_a_damaged_one_never_replaces_it", len(s["ahead"]) == 3, s["shelfText"])
-            await pg.route("**/data/ahead.json", lambda r: r.abort()); await start(pg); s = await pick(pg, DAYS[1], "am"); check("with_no_signal_too", s["note"].startswith("Predicted, Sun before 8 AM") and s["stamp"].startswith("Predicted from Fri Dec 11"), [s["note"], s["stamp"]]); await close(ctx, "offline", errs)
+            await pg.route("**/data/ahead.json", lambda r: r.abort()); await start(pg); s = await pick(pg, DAYS[1], "am"); check("with_no_signal_too", s["note"].startswith("Predicted, Sun before 8 AM") and s["stamp"].startswith("Predicted from Fri Dec 11"), [s["note"], s["stamp"]])
+            await pg.evaluate("sfcT.ahead.on({ url: 'data/moved.json' })"); await start(pg, False); await pg.evaluate("sfcT.ahead.on({ url: 'data/moved.json', map: true })"); s = await open_shelf(pg); check("and_from_a_new_address", len(s["ahead"]) == 3, s["shelfText"]); await close(ctx, "offline", errs)
 
         async def renewed():
             ctx, pg, errs = await page(); await pick(pg, DAYS[1], "am"); a = await pg.evaluate("sfcT.temp(32.95, -117.75)")
             pg.data = book([one(d, n, q, v=lambda *z: value(*z) + 2) for n, d in enumerate(DAYS) for q in (False, True)], made="2026-12-11T20:05:00Z"); await pg.evaluate("sfcT.ahead.load()"); s = await st(pg); c = await pg.evaluate("sfcT.temp(32.95, -117.75)")
             check("a_newer_file_updates_the_map_in_place", s["tDay"].startswith("Sun before 8") and abs(c - a - 2) < .1, [s["tDay"], a, c])
             pg.data = book(FULL[:2], made="2026-12-11T20:10:00Z"); await pg.evaluate("sfcT.ahead.load()"); s = await st(pg); check("and_leaves_a_day_that_is_no_longer_in_it", s["tDay"].startswith("Latest") and not s["note"], [s["tDay"], s["note"]]); await close(ctx, "renewed", errs)
+            # an open panel, under More, follows the map: a newer file, then its hours passing
+            ctx, pg, errs = await page(); await pick(pg, DAYS[0], "am"); await pg.evaluate("sfcT.short.tap(32.95, -117.75)"); await pg.wait_for_timeout(300); await pg.click("#rdMore"); await pg.wait_for_timeout(300); a = await pg.inner_text("#rdWater")
+            pg.data = book([one(d, n, q, v=lambda *z: value(*z) + 3) for n, d in enumerate(DAYS) for q in (False, True)], made="2026-12-11T20:05:00Z"); await pg.evaluate("sfcT.ahead.load()"); await pg.wait_for_timeout(300); c = await pg.inner_text("#rdWater"); say = await pg.evaluate(rng, [*AT, DAYS[0], "am"]); check("more_follows_a_newer_file", c != a and f"{say['lo']:g} to {say['hi']:g}°F" in c and await pg.evaluate("!document.querySelector('#readout').classList.contains('brief')"), [a, c, say])
+            await pg.clock.set_fixed_time(datetime.datetime(2026, 12, 12, 16, 0, 5, tzinfo=UTC)); await pg.evaluate("sfcT.layers.tick()"); await pg.wait_for_timeout(300); c = await pg.inner_text("#rdWater"); check("and_the_hours_passing", "estimate" not in c and "to" not in c.split("°F")[0] and "Sat" not in c, c); await close(ctx, "more", errs)
+            # a new chart build leaves the predicted map where it was
+            ctx, pg, errs = await page(state={"cur": "now"}); await pick(pg, DAYS[1], "pm"); a = await pg.evaluate("sfcT.temp(32.95, -117.75)")
+            async def newer(route): r = await route.fetch(); j = await r.json(); j["built"] = "2026-12-11T20:14:00Z"; await route.fulfill(status=200, content_type='application/json', body=json.dumps(j))
+            await pg.route("**/data/app.json", newer); f = await pg.evaluate("sfcT.ahead.refresh()"); s = await st(pg, 600); check("a_new_chart_keeps_the_predicted_day", f["fresh"] and s["tDay"].startswith("Sun noon–4") and s["note"].startswith("Predicted surface, Sun") and not s["dif"] and abs(await pg.evaluate("sfcT.temp(32.95, -117.75)") - a) < .01, [f, s["tDay"], s["dif"]])
+            await open_shelf(pg); await pg.click("#wbShelf .days button:has-text('Latest')"); s = await st(pg); check("and_latest_is_the_new_chart", s["tDay"].startswith("Latest") and not s["note"], s["tDay"]); await close(ctx, "chart", errs)
+
+        async def going():
+            ctx, pg, errs = await page(state={"cur": "now"}); await pick(pg, DAYS[1], "am"); await pg.evaluate("sfcT.ahead.nav(32.95, -117.75)"); s = await st(pg, 600); check("go_to_shows_todays_map", "redict" not in s["stamp"] and not s["note"] and await pg.evaluate("sfcT.ahead.on_screen()") is None, [s["stamp"], s["note"]])
+            await pg.click("#navFull"); s = await pick(pg, DAYS[1], "am"); check("the_full_map_can_still_show_a_predicted_day", s["note"].startswith("Predicted, Sun"), s["note"]); await pg.click("#tempsDay"); await pg.click("#navBack"); s = await st(pg, 500); check("and_the_panel_brings_todays_back", "redict" not in s["stamp"] and await pg.evaluate("sfcT.ahead.on_screen()") is None, s["stamp"]); await close(ctx, "going", errs)
 
         async def together():
             ctx, pg, errs = await page(state={"cur": "now"}); s = await pick(pg, DAYS[1], "pm"); check("the_currents_move_to_the_same_day", s["cDay"].startswith("Sun 2 PM") and not s["dif"], [s["cDay"], s["dif"]]); check("both_are_named", "Predicted surface, Sun noon–4 PM" in s["notes"] and "Current forecast, Sun 2 PM" in s["notes"] and s["notes"].index("Predicted") < s["notes"].index("Current"), s["notes"])
@@ -231,16 +266,16 @@ async def main():
             ctx, pg, errs = await page(state={"mode": "gray", "cur": "now"}); await pg.click("#curDay"); await until(pg, "!/Loading/.test(document.querySelector('#wbShelf').innerText)"); await pg.click("#wbShelf .fu button:has-text('Sun')"); await pg.wait_for_timeout(300); await pg.click("#btnTemps"); s = await st(pg, 700); check("temps_turned_on_join_the_day", s["tDay"].startswith("Sun noon–4") and not s["dif"], [s["tDay"], s["cDay"], s["dif"]]); await close(ctx, "join2", errs)
 
         async def sure():
-            ctx, pg, errs = await page(data=book(held=[5, 6])); await pick(pg, DAYS[1], "pm"); s = await press(pg, "#aheadNote button")
+            ctx, pg, errs = await page(data=book(held=[2, 9])); await pick(pg, DAYS[1], "pm"); s = await press(pg, "#aheadNote button")
             check("how_sure_opens", "How sure?" in s["sure"] and not s["shelf"] and await pg.evaluate("document.querySelector('#aheadNote button').getAttribute('aria-expanded')") == "true", s["sure"])
-            for w in ("estimate", "Fri, Dec 11, 11:45 AM", "Thu Dec 10", "at least 5 times in 6", "breaks", "gauge", "±1.5 to 2°F", "No prediction"): check(f"how_sure_says_{w}", w in s["sure"], s["sure"])
+            for w in ("estimate", "Fri, Dec 11, 11:45 AM", "Thu Dec 10", "at least 2 times in 9", "breaks", "gauge", "±1.5 to 2°F", "No prediction"): check(f"how_sure_says_{w}", w in s["sure"], s["sure"])
             check("how_sure_never_gives_a_verdict", not [w for w in (" go ", "no-go", "safe") if w in f' {s["sure"].lower()} '], s["sure"]); await pg.keyboard.press("Escape"); s = await st(pg); check("escape_closes_it", not s["sure"] and await pg.evaluate("document.activeElement === document.querySelector('#aheadNote button')"))
             await pick(pg, DAYS[1], "am"); s = await press(pg, "#aheadNote button"); check("a_morning_says_nothing_of_the_afternoon_surface", "gauge" not in s["sure"] and "Fri Dec 11" in s["sure"], s["sure"]); await pg.click("#sureCard .opx"); s = await st(pg); check("its_button_closes_it", not s["sure"])
             await press(pg, "#aheadNote button"); await pg.evaluate("void sfcT.map.fire('click', { latlng: sfcT.map.getCenter() })"); s = await st(pg); check("a_tap_on_the_map_only_closes_it", not s["sure"] and not s["read"], s["sure"]); await open_shelf(pg); await pg.click("#wbShelf .days button:has-text('Latest')"); s = await st(pg); check("nothing_left_behind", not s["sure"] and not s["note"]); await close(ctx, "sure", errs)
-            ctx, pg, errs = await page(); await pick(pg, DAYS[1], "am"); s = await press(pg, "#aheadNote button"); check("no_count_unless_the_file_has_one", "times in" not in s["sure"] and "How sure?" in s["sure"], s["sure"]); await close(ctx, "sure2", errs)
+            ctx, pg, errs = await page(); await pick(pg, DAYS[1], "am"); s = await press(pg, "#aheadNote button"); check("no_count_unless_the_file_has_one", "times in" not in s["sure"] and "sually" not in s["sure"] and "How sure?" in s["sure"], s["sure"]); await close(ctx, "sure2", errs)
 
         async def sizes(k):
-            vp = SIZES[k]; ctx, pg, errs = await page(vp, state={"cur": "now", "cross": True}, data=book(held=[5, 6])); await look(pg, AT); s = await pick(pg, DAYS[1], "pm"); await pg.screenshot(path=f"{OUT}/{k}-shelf.png")
+            vp = SIZES[k]; ctx, pg, errs = await page(vp, state={"cur": "now", "cross": True}, data=book(held=[2, 9])); await look(pg, AT); s = await pick(pg, DAYS[1], "pm"); await pg.screenshot(path=f"{OUT}/{k}-shelf.png")
             check(f"{k}_shelf_fits", not clashes(s) and not s["cut"] and not s["over"] and len(s["ahead"]) == 3 and len(s["parts"]) == 2, [clashes(s), s["cut"], s["over"]])
             check(f"{k}_every_button_48", all(x["b"][3] - x["b"][1] >= 48 and x["b"][2] - x["b"][0] >= 48 for x in s["days"] + s["parts"]), s["parts"])
             await pg.click("#tempsDay"); s = await st(pg, 400); await pg.screenshot(path=f"{OUT}/{k}-map.png"); check(f"{k}_map_fits", not clashes(s) and not s["cut"] and not s["shelf"] and "±1.5 to 2°F" in s["note"], [clashes(s), s["cut"], s["note"]])
@@ -250,10 +285,10 @@ async def main():
             await pg.evaluate("sfcT.short.tap(32.95, -117.75)"); s = await st(pg); await pg.screenshot(path=f"{OUT}/{k}-tap.png"); check(f"{k}_tap_fits", not s["cut"] and not s["over"] and "°F" in s["nums"], [s["cut"], s["nums"]]); await close(ctx, k, errs)
 
         async def looks(k):
-            ctx, pg, errs = await page(state={**LOOKS[k], "cur": "now", "cross": True}, data=book(held=[5, 6])); await look(pg, GAP); await pick(pg, DAYS[1], "pm"); await pg.screenshot(path=f"{OUT}/look-{k}.png"); low = await pg.evaluate(CONTRAST); check(f"{k}_readable", not low, low)
+            ctx, pg, errs = await page(state={**LOOKS[k], "cur": "now", "cross": True}, data=book(held=[2, 9])); await look(pg, GAP); await pick(pg, DAYS[1], "pm"); await pg.screenshot(path=f"{OUT}/look-{k}.png"); low = await pg.evaluate(CONTRAST); check(f"{k}_readable", not low, low)
             await pg.click("#aheadNote button"); await pg.wait_for_timeout(300); await pg.screenshot(path=f"{OUT}/look-{k}-sure.png"); low = await pg.evaluate(CONTRAST); check(f"{k}_how_sure_readable", not low, low); await pg.keyboard.press("Escape"); await pg.evaluate("sfcT.short.tap(32.95, -117.75)"); await pg.wait_for_timeout(300); low = await pg.evaluate(CONTRAST); check(f"{k}_tap_readable", not low, low); await close(ctx, f"look_{k}", errs)
 
-        jobs = {"hidden": hidden, "shelf": shelf, "shown": shown, "gaps": gaps, "scale": scale, "missing": missing, "damaged": damaged, "ranges": ranges, "passing": passing, "offline": offline, "renewed": renewed, "together": together, "sure": sure,
+        jobs = {"hidden": hidden, "shelf": shelf, "shown": shown, "gaps": gaps, "scale": scale, "missing": missing, "damaged": damaged, "ranges": ranges, "passing": passing, "offline": offline, "renewed": renewed, "going": going, "together": together, "sure": sure,
                 **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}}
         gate = asyncio.Semaphore(3)
         async def run(n, f):

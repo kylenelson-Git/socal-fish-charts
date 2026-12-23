@@ -2289,6 +2289,7 @@ function rdFresh() {   // the three numbers again: the forecast arrived, or its 
   const t = temp ? temp(ll.lat, ll.lng) : null, html = rdNums(ll, t), old = rdOldNote(ll, t);
   if (html !== rdHtml) el.innerHTML = rdHtml = html; if (old !== rdOldHtml) $('#rdOld').innerHTML = rdOldHtml = old;
 }
+function rdAgain() { if (rdArgs && !$('#readout').hidden) showReadout(...rdArgs); }   // all of an open panel again: a predicted map came or went under it
 setInterval(() => { if (!$('#readout').hidden) { rdDist(); rdFresh(); } }, 15000);
 const wxEnded = () => !!W && W.T[W.T.length - 1] < Date.now() - 3 * 36e5;   // the forecast saved on this phone doesn't reach now, whatever hour is picked
 function rdOldNote(ll, t) {   // old data says so without a tap, and under More too
@@ -2434,8 +2435,8 @@ function hud() {
     const w = S.mode === 'wind' ? wxHud(ll) : null, dTxt = ft === undefined ? '…' : ft == null ? '—' : ft <= 0 ? 'land' : `${Math.round(ft).toLocaleString('en-US')} ft`, line = a => a.filter(Boolean).map(x => `<span>${x}</span>`).join(' ');
     const ar = aSel && aheadRange(ll.lat, ll.lng, aSel.day, aSel.part), deg = aSel ? (ar ? `Predicted ${half(ar.lo)}–${half(ar.hi)}°F` : 'No prediction here') : t != null ? `${t.toFixed(1)}°F${day}` : '', where = [esc(gpsC(ll)), farOf(ll)];
     hudEl.classList.toggle('wx', !!w);
-    const html = w ? `<div class="d">${line([w.big])}</div>${w.sub ? `<div class="s">${line([w.sub])}</div>` : ''}<div class="s m">${line([dTxt, deg, cur])}</div><div class="s m">${line(where)}</div>`   // Wind view: the forecast you picked leads
-      : aSel ? `<div class="d">${line([dTxt, deg])}</div><div class="s">${line([`${aSel.part === 'pm' ? 'Surface, ' : ''}${dayWord(aSel.day)} ${A_PART[aSel.part].strip}`, cur])}</div><div class="s">${line(where)}</div>`   // a predicted range, then the day and hours it's for
+    const html = w ? `<div class="d">${line([w.big])}</div>${w.sub ? `<div class="s">${line([w.sub])}</div>` : ''}<div class="s m">${line([dTxt, deg && aSel ? `${deg}, ${dayWord(aSel.day)} ${A_PART[aSel.part].button}` : deg, cur])}</div><div class="s m">${line(where)}</div>`   // Wind view: the forecast you picked leads
+      : aSel ? `<div class="d">${line([dTxt, deg])}</div><div class="s ah">${line([`${aSel.part === 'pm' ? 'Surface, ' : ''}${dayWord(aSel.day)} ${A_PART[aSel.part].strip}`, cur])}</div><div class="s">${line(where)}</div>`   // a predicted range, then the day and hours it's for
       : `<div class="d">${line([dTxt, deg, cur])}</div><div class="s">${line(where)}</div>`;
     if (html !== hudHtml) hudEl.innerHTML = `<div class="hudt">${hudHtml = html}</div><button type="button" id="hudOff" aria-label="Turn the crosshair off">×</button>`;
     if (ft === undefined) { clearTimeout(hudT); hudT = setTimeout(() => fetchDepth(map.getCenter()).then(() => hud(), () => {}), 350); }
@@ -3422,7 +3423,7 @@ const curNext = () => { const today = laDay(new Date()); return [1, 2, 3].map(n 
 async function pickDay(of, iso, part) {   // iso: null for Latest or Now; part: a predicted day's time of day
   const me = ++dayPick, late = () => me !== dayPick, cur = curShown() !== 'off', temps = tempsOn() && S.ov === 'temp', chart = (tempsLook() || {}).day;
   if (of === 'temps' && part) {
-    if (!setAhead(iso, part)) return; if (cur) curPickDay(iso, part === 'am' ? 5 : 14);
+    if (!setAhead(iso, part)) return; if (cur) curPickDay(aheadOn(aSel) ? null : iso, part === 'am' ? 5 : 14);
   } else if (of === 'temps') {
     const h = iso ? HIST || await loadHist() : null, k = h ? h.days.findIndex(d => d.day === iso) : -1; if (late() || (iso && k < 0)) return;
     await setDay(iso ? k : null); if (late()) return;
@@ -8265,7 +8266,7 @@ function navWatchOn() {   // (a watch the phone refused is over: turning locatio
 function navRetry() { if (!navTo) return; if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; } if (navDenied) navLost = true; navDenied = false; navWatchOn(); navHud(); }
 function startNav(ll, name, hid = false) {   // hid: this trip's panel was hidden for a full map when the app closed
   ll = L.latLng(ll); navTo = { lat: +ll.lat.toFixed(6), lon: +ll.lng.toFixed(6), name: (name || '').trim() || gpsC(ll), ...(hid ? { hid: true } : {}) }; store.set('navTo', navTo); navArrived = false;
-  $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false);
+  $('#readout').hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } sheet(false); if (aSel && !hid) pickDay('temps', null);   // its panel gives today's water and covers the key: today's map
   navShow();
   if (navTarget) map.removeLayer(navTarget);
   navTarget = L.circleMarker([navTo.lat, navTo.lon], { pane: 'marks', radius: 12, color: '#ff00c8', weight: 3.5, fillColor: '#fff', fillOpacity: .55, interactive: false }).addTo(map);
@@ -8293,7 +8294,7 @@ function navShow() {   // what shows: the panel, the one button that brings it b
   wbUI(); wxUI();
 }
 function navHide(hid) {
-  if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid; store.set('navTo', navTo);
+  if (!navTo) return; if (hid) navTo.hid = true; else delete navTo.hid; store.set('navTo', navTo); if (aSel && !hid) pickDay('temps', null);
   navShow(); navHud(); $(hid ? '#navBack' : '#navFull').focus({ preventScroll: true });
   const r = $('#readout'); if (!hid && !r.hidden && r.getBoundingClientRect().top < $('#navFull').getBoundingClientRect().bottom) { r.hidden = true; if (tapMarker) { map.removeLayer(tapMarker); tapMarker = null; } }   // a spot's card the panel would cover
 }
@@ -8419,10 +8420,10 @@ async function setDay(k) {   // k = index into HIST.days, or null for today's be
   if (!D) return;
   if (!NOWD) NOWD = { temp, brk: D.brk, iso: D.iso };
   if (k != null) { const h = HIST || await loadHist(); if (!h || !h.days[k]) { toast('The 6-day history isn’t available right now.'); k = null; } }
-  dayIdx = k; aheadLeave();
+  dayIdx = k; const was = aSel; aheadLeave();
   if (k == null) { temp = NOWD.temp; D.brk = NOWD.brk; D.iso = NOWD.iso; }
   else { const d = HIST.days[k]; temp = sampler(unpack(d.t16 || d.t), 100); D.brk = d.brk || []; D.iso = []; }
-  buildLines(); computeRange(); water.redraw(); apply(); paintStamp(); rdFresh();
+  buildLines(); computeRange(); water.redraw(); apply(); paintStamp(); if (was) rdAgain(); else rdFresh();
 }
 // the Temps bar: temperature or water color, and for temperature, today's best guess or what the satellite saw on a day
 // (the newest first), with a line saying where the map comes from
@@ -8482,46 +8483,48 @@ var AHEAD = null, aSel = null, aheadP = null, aheadSaid = '', aheadL = null;   /
 const A_PART = { am: { says: 'before 8 AM', pick: 'Before 8 AM', strip: 'before 8 AM', button: 'before 8', end: '08:00' }, pm: { says: 'noon to 4 PM', pick: 'Noon to 4 PM', strip: 'noon–4 PM', button: 'noon–4', end: '16:00' } };
 const half = v => String(Math.round(v * 2) / 2), aheadName = m => (m.part === 'pm' ? 'Predicted surface' : 'Predicted');
 function aheadRead(j) {   // the file made ready, or null when anything in it isn't exactly as expected
-  const isDay = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(`${s}T12:00:00Z`)), int = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
+  const isDay = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(`${s}T12:00:00Z`)) && dayFrom(s, 0) === s, int = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
   const made = j && typeof j.made === 'string' ? Date.parse(j.made) : NaN, g = j && j.grid, st = j && j.start;
-  if (!j || j.v !== 1 || !Number.isFinite(made) || made > Date.now() + 864e5 || !Array.isArray(j.maps) || !g || !st) return null;
+  if (!j || j.v !== 1 || !Number.isFinite(made) || made > Date.now() + 36e5 || !Array.isArray(j.maps) || j.maps.length > 6 || !g || !st) return null;
   if (!int(g.nx, 2, 600) || !int(g.ny, 2, 600) || g.nx * g.ny > 2e5 || !(g.res >= .005 && g.res <= .1) || !(g.lat0 >= 29.8 && g.lat0 + g.res * (g.ny - 1) <= 34.8) || !(g.lon0 >= -121 && g.lon0 + g.res * (g.nx - 1) <= -115)) return null;
   const today = laDay(new Date(made)), start = {}; for (const p of ['am', 'pm']) { if (st[p] != null && !(isDay(st[p]) && st[p] <= today)) return null; start[p] = st[p] || null; }
+  const spots = Object.create(null), stale = { am: [], pm: [] }, eve = laDay(new Date(made - 432e5)), h = j.held;   // eve: a file made after midnight is still the evening's before
+  for (const [id, s] of Object.entries(j.spots || {})) for (const p of ['am', 'pm']) {   // a spot whose own reading is missing or more than two days old has no prediction, on its line or on the map
+    const q = s && s[p], ok = q && isDay(q.day) && q.day <= today && Number.isFinite(q.f) && q.f >= 46 && q.f <= 82, at = SP.spots.find(x => x.id === id);
+    if (ok) (spots[id] = spots[id] || Object.create(null))[p] = { day: q.day, f: q.f }; if (at && (!ok || q.day < dayFrom(eve, -2))) stale[p].push(at);
+  }
   if (!j.maps.length ? j.why !== 'cloud' || !(start.am || start.pm) : j.why != null) return null;   // no maps at all: only for want of a clear reading, and since when
   const maps = [], seen = new Set();
   try {
     for (const m of j.maps) {
-      const P = m && Object.hasOwn(A_PART, m.part) && A_PART[m.part]; if (!P || !isDay(m.day) || m.day < today || m.day > dayFrom(today, 4) || seen.has(m.day + m.part) || !start[m.part] || !/^t16:/.test(m.t) || !/^u8:/.test(m.w)) return null; seen.add(m.day + m.part);
+      const P = m && Object.hasOwn(A_PART, m.part) && A_PART[m.part]; if (!P || !isDay(m.day) || m.day < today || m.day > dayFrom(today, 3) || seen.has(m.day + m.part) || !start[m.part] || !/^t16:/.test(m.t) || !/^u8:/.test(m.w)) return null; seen.add(m.day + m.part);
       const T = unpack(m.t), w = unpack(m.w), W = new Int16Array(w.length).fill(-9999); if (T.length !== g.nx * g.ny || w.length !== T.length) return null;
+      for (const s of stale[m.part]) { const y = Math.round((s.lat - g.lat0) / g.res), x = Math.round((s.lon - g.lon0) / g.res), n = Math.ceil(.02 / g.res); for (let b = Math.max(0, y - n); b <= Math.min(g.ny - 1, y + n); b++) for (let a = Math.max(0, x - n); a <= Math.min(g.nx - 1, x + n); a++) T[b * g.nx + a] = -9999; }
       let n = 0, lo = Infinity, hi = -Infinity, a = Infinity, b = 0;
       for (let k = 0; k < T.length; k++) { if (T[k] < 4600 || T[k] > 8200 || !w[k] || w[k] > 100) { T[k] = -9999; continue; } W[k] = w[k] * 10; n++; if (T[k] < lo) lo = T[k]; if (T[k] > hi) hi = T[k]; if (w[k] < a) a = w[k]; if (w[k] > b) b = w[k]; }
       if (n) maps.push({ day: m.day, part: m.part, f: sampler(T, 100, -9000, g), wf: sampler(W, 100, -9000, g), lo: lo / 100, hi: hi / 100, miss: [Math.max(.5, Math.floor(a / 5) / 2), Math.ceil(b / 5) / 2], end: laInputMs(`${m.day}T${P.end}`) });
     }
   } catch (e) { return null; }
-  maps.sort((x, y) => x.end - y.end); const spots = {}, h = j.held;
-  for (const [id, s] of Object.entries(j.spots || {})) for (const p of ['am', 'pm']) { const r = s && s[p]; if (r && isDay(r.day) && r.day <= today && r.f >= 46 && r.f <= 82) (spots[id] = spots[id] || {})[p] = { day: r.day, f: r.f }; }
-  return { made, start, grid: g, maps, spots, held: Array.isArray(h) && h.length === 2 && int(h[0], 1, 1000) && int(h[1], h[0], 1000) ? [h[0], h[1]] : null };
+  maps.sort((x, y) => x.end - y.end);
+  return { made, why: j.why || null, start, grid: g, maps, spots, held: Array.isArray(h) && h.length === 2 && int(h[0], 1, 1000) && int(h[1], h[0], 1000) ? [h[0], h[1]] : null };
 }
 const aheadDays = () => (AHEAD ? AHEAD.maps.filter(m => m.end > Date.now()).map(m => ({ day: m.day, part: m.part })) : []);   // the ones whose hours haven't passed, in order
-const aheadSpot = (id, part) => (AHEAD && AHEAD.spots[id] && AHEAD.spots[id][part]) || null;   // { day, f }: the clear reading a spot starts from
-function aheadOld() {   // why there's nothing ahead: { why: 'cloud' or 'old', day }. Clouds are named only by a file made lately that says so.
+const aheadSpot = (id, part) => (AHEAD && AHEAD.spots[id] && AHEAD.spots[id][part]) || null;   // { day, f }: a spot's last clear reading, however old (say its day)
+function aheadOld() {   // why there's nothing ahead: { why: 'cloud', 'blank' or 'old', day }. Clouds are named only by a file made lately that says so.
   if (!AHEAD || aheadDays().length) return null; const { am, pm } = AHEAD.start;
-  return !AHEAD.maps.length && Date.now() - AHEAD.made < 36 * 36e5 ? { why: 'cloud', day: am > (pm || '') ? am : pm || am } : { why: 'old', day: laDay(new Date(AHEAD.made)) };
+  return !AHEAD.maps.length && Date.now() - AHEAD.made < 36 * 36e5 ? { why: AHEAD.why || 'blank', day: am > (pm || '') ? am : pm || am } : { why: 'old', day: laDay(new Date(AHEAD.made)) };
 }
+const aheadOn = m => laInputMs(`${m.day}T${m.part === 'am' ? '00:00' : '12:00'}`) <= Date.now() && Date.now() < m.end;   // its hours are now
 function aheadPart(iso, hour) { const d = CFG.ahead.map ? aheadDays().filter(x => x.day === iso) : [], w = hour < 10 ? 'am' : 'pm'; return (d.find(x => x.part === w) || d[0] || {}).part || null; }
-// a place's own range in °F, rounded outward to the half degree; null where there's no prediction or its hours have passed. Never narrower than the day before's at the same
-// time of day, or an afternoon's than its own morning's: rounding alone could make a later day look surer. The end that rounding moved least gives way.
+// a place's own range in °F, rounded outward to the half degree; null where there's no prediction or its hours have passed. Never narrower than on any earlier day at the same
+// time of day, or an afternoon's than any morning's up to its own: a later day must not look surer. The end that rounding moved least gives way.
 function aheadRange(lat, lon, day, part) {
-  const m = AHEAD && AHEAD.maps.find(x => x.day === day && x.part === part); if (!m || m.end <= Date.now()) return null;
-  const r = aheadWide(lat, lon, m); return r && { lo: r.lo, hi: r.hi };
-}
-function aheadWide(lat, lon, m) {
-  const t = m.f(lat, lon), w = m.wf(lat, lon); if (t == null || w == null) return null;
-  let lo = Math.floor((t - w) * 2 + 1e-6) / 2, hi = Math.ceil((t + w) * 2 - 1e-6) / 2, need = 0;
-  for (const x of [AHEAD.maps.filter(x => x.part === m.part && x.day < m.day).pop(), m.part === 'pm' && AHEAD.maps.find(x => x.part === 'am' && x.day === m.day)]) { const r = x && aheadWide(lat, lon, x); if (r) need = Math.max(need, r.hi - r.lo); }
-  while (hi - lo < need) { if (t - w - lo <= hi - t - w) lo -= .5; else hi += .5; }
+  const m = AHEAD && AHEAD.maps.find(x => x.day === day && x.part === part), r = m && m.end > Date.now() && aheadOut(lat, lon, m); if (!r) return null; let { lo, hi } = r;
+  const need = Math.max(...AHEAD.maps.filter(x => x.end <= m.end && (x.part === part || x.part === 'am')).map(x => { const q = aheadOut(lat, lon, x); return q ? q.hi - q.lo : 0; }));
+  while (hi - lo < need) { if (r.t - r.w - lo <= hi - r.t - r.w) lo -= .5; else hi += .5; }
   return { lo, hi };
 }
+function aheadOut(lat, lon, m) { const t = m.f(lat, lon), w = m.wf(lat, lon); return t == null || w == null ? null : { t, w, lo: Math.floor((t - w) * 2 + 1e-6) / 2, hi: Math.ceil((t + w) * 2 - 1e-6) / 2 }; }
 function aheadFit() {   // one color scale for the three mornings and one for the three afternoons, fit to what's on screen by the Temps map's own rule
   const M = AHEAD.maps.filter(m => m.part === aSel.part), g = AHEAD.grid, b = map.getBounds(), all = [Math.floor(Math.min(...M.map(m => m.lo))), Math.ceil(Math.max(...M.map(m => m.hi)))];
   if (!S.stretch) return [Math.min(Math.floor(D.range[0]), all[0]), Math.max(Math.ceil(D.range[1]), all[1])];
@@ -8535,15 +8538,16 @@ function setAhead(day, part) {   // puts a predicted map on screen; false when i
   if (playT) { clearInterval(playT); playT = null; } if (!NOWD) NOWD = { temp, brk: D.brk, iso: D.iso };
   if (!aSel) map.attributionControl.addAttribution(A_CREDIT); if (aSel !== m) sureShow(false);
   dayIdx = null; aSel = m; temp = m.f; D.brk = []; D.iso = [];   // no breaks and no degree lines: they belong to another day
-  buildLines(); computeRange(); water.redraw(); apply(); paintStamp(); rdFresh(); aheadWords(); hud(); return true;
+  buildLines(); computeRange(); water.redraw(); apply(); paintStamp(); rdAgain(); aheadWords(); hud(); return true;
 }
+const A_KEPT = 'ahead-kept';   // where the last good file is saved on the phone, whatever address it came from
 const A_CREDIT = 'Prediction: Saltwater Dashboard, from NOAA satellite readings';
 function aheadLeave() { if (!aSel) return; aSel = null; map.attributionControl.removeAttribution(A_CREDIT); sureShow(false); aheadWords(); }   // (the caller puts the other map on)
 function aheadUse(a) {   // a newer file: the map on screen is updated in place, or left when it's no longer there
-  const was = aSel; AHEAD = a; if (was && !setAhead(was.day, was.part)) setDay(null); aheadTick(true);
+  const was = aSel; AHEAD = a; if (was && !setAhead(was.day, was.part)) pickDay('temps', null); aheadTick(true);
 }
 function aheadTick(fresh) {   // the hours of a predicted map have passed, or a new file came
-  if (aSel && aSel.end <= Date.now()) { setDay(null); toast('Those hours have passed, so this is the latest map again.', 4000); }
+  if (aSel && aSel.end <= Date.now()) { pickDay('temps', null); toast('Those hours have passed, so this is the latest map again.', 4000); }
   const said = JSON.stringify([aheadDays(), aheadOld()]); if (said === aheadSaid && fresh !== true) return;
   aheadSaid = said; shelfUI(); wbUI(); dispatchEvent(new Event('sfc-ahead'));
 }
@@ -8551,16 +8555,16 @@ function loadAhead() {   // the copy saved on the phone first, then a newer one.
   const url = CFG.ahead.url; if (!url || !(CFG.ahead.map || CFG.ahead.line)) return Promise.resolve(); if (aheadP) return aheadP;
   const box = () => caches.open('sfc-data'), stop = new AbortController(), t = setTimeout(() => stop.abort(), 30000);
   return aheadP = (async () => {
-    if (!AHEAD) try { const r = await (await box()).match(url), a = r && aheadRead(await r.json()); if (a) aheadUse(a); } catch (e) { /* nothing saved */ }
+    if (!AHEAD) try { const r = await (await box()).match(A_KEPT), a = r && aheadRead(await r.json()); if (a) aheadUse(a); } catch (e) { /* nothing saved */ }
     try {
       const r = await fetch(url, { cache: 'no-cache', signal: stop.signal }); if (!r.ok) return; const txt = await r.text(), a = aheadRead(JSON.parse(txt)); if (!a || (AHEAD && a.made <= AHEAD.made)) return;
-      aheadUse(a); await (await box()).put(url, new Response(txt, { headers: { 'Content-Type': 'application/json' } }));
+      aheadUse(a); await (await box()).put(A_KEPT, new Response(txt, { headers: { 'Content-Type': 'application/json' } }));
     } catch (e) { /* no signal, or a damaged file: the last good one stays */ }
-  })().finally(() => { clearTimeout(t); aheadP = null; });
+  })().finally(() => { clearTimeout(t); aheadP = null; if (!AHEAD) shelfUI(); });
 }
 function aheadRow() {   // the shelf's Predicted row: the days there are and, once one is picked, its times; or why there are none
   if (!CFG.ahead.map || !CFG.ahead.url) return ''; const L = aheadDays(), old = aheadOld(), on = (x, y) => `class="${x === y ? 'on' : ''}" aria-pressed="${x === y}"`;
-  if (!L.length) return `<h6>Predicted</h6><p role="status">None right now. ${!old ? 'They couldn’t be loaded.' : `${old.why === 'cloud' ? 'No clear satellite reading' : 'Not updated'} since ${dayWord(old.day)} ${lab(old.day)}.`}</p>`;
+  if (!L.length) return `<h6>Predicted</h6><p role="status">${!AHEAD && aheadP ? 'Loading…' : `None right now.${!old ? ' They couldn’t be loaded.' : old.why === 'blank' ? '' : ` ${old.why === 'cloud' ? 'No clear satellite reading' : 'Not updated'} since ${dayWord(old.day)} ${lab(old.day)}.`}`}</p>`;
   return `<h6>Predicted</h6><div class="days fu">${[...new Set(L.map(x => x.day))].map(d => `<button type="button" data-ahead="${d}" ${on(d, aSel && aSel.day)}>${dayWord(d)}<small>${lab(d)}</small></button>`).join('')}</div>`
     + (aSel ? `<div class="parts">${L.filter(x => x.day === aSel.day).map(x => `<button type="button" data-part="${x.part}" ${on(x.part, aSel.part)}>${A_PART[x.part].pick}</button>`).join('')}</div>` : '');
 }
@@ -8573,7 +8577,7 @@ function sureShow(on) {   // "How sure?"
   const c = $('#sureCard'); if (!on && c.hidden) return; if (on && !aSel) return;
   if (on) { shelf(null); optShow(false); credShow(false); $('#readout').hidden || $('#readout .x').click(); const p = aSel.part, s = AHEAD.start[p], day = d => `${dayWord(d)} ${lab(d)}`;
     c.innerHTML = `<div class="ophead"><b>How sure?</b><button type="button" class="opx" aria-label="Close">×</button></div><ul>${[`Our estimate for ${day(aSel.day)}, ${A_PART[p].says}. Not a measurement.`, `Made ${fmtStamp.format(AHEAD.made)}, from satellite readings through ${day(s)}.`,
-      `Usually within ${aheadMiss(aSel)}, depending on the place.${AHEAD.held ? ` The water was inside its range at least ${AHEAD.held[0]} times in ${AHEAD.held[1]}.` : ''} The crosshair or a tap gives each place’s own range.`, 'It can’t show where temperature breaks will be, and small patches may have moved by then.',
+      `Our range is ${aheadMiss(aSel)}, depending on the place.${AHEAD.held ? ` The water was inside its range at least ${AHEAD.held[0]} times in ${AHEAD.held[1]}.` : ''} The crosshair or a tap gives each place’s own range.`, 'It can’t show where temperature breaks will be, and small patches may have moved by then.',
       ...(p === 'pm' ? ['This is the surface, as a satellite sees it. On calm, sunny days your boat’s gauge can read cooler.'] : []), 'Striped gray says “No prediction”: we don’t know enough there.'].map(x => `<li>${esc(x)}</li>`).join('')}</ul>`; }
   const back = !on && c.contains(document.activeElement); c.hidden = !on; const b = $('#aheadNote button'); if (b) b.setAttribute('aria-expanded', on); aheadNote();
   if (on) c.querySelector('.opx').focus({ preventScroll: true }); else if (back && $('#aheadNote button')) $('#aheadNote button').focus({ preventScroll: true });
@@ -10067,10 +10071,10 @@ async function refreshData() {
     if (r.headers.get('X-SFC-Saved') != null) ok = false;   // the offline copy answered (no signal, or too slow): don't call it up to date
     const a = await chartFrom(r);
     if (a && D && a.built !== D.built) {
-      if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; aheadLeave(); HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
+      if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; const ah = aSel; aheadLeave(); HIST = null; histP = null; PAST = null; pastP = null; pastBad = false; if (curSel && curSel.k === 'past') curSel = null;   // a new build: back to today, history reloads on demand
       D = a; G = D.grid; creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
-      buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true;
+      buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true; if (ah && tempsOn() && S.ov === 'temp') setAhead(ah.day, ah.part);   // a predicted map stays on: it isn't from the chart
       { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
     }
     loadAhead(); dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
@@ -10367,7 +10371,8 @@ if (window.sfcT) window.sfcT.layers = { apply, detail: w => { detailStatus = w; 
 if (window.sfcT) window.sfcT.short = { at: () => { const b = tapMarker && !$('#readout').hidden && tapMarker.getElement() && tapMarker.getElement().getBoundingClientRect(); return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }, spots: () => SP.spots, open: s => { map.setView([s.lat, s.lon], 10, { animate: false }); showReadout(L.latLng(s.lat, s.lon), s); },
   again: () => rdArgs && showReadout(...rdArgs), fix: (la, lo, ago) => { lastFix = { ll: L.latLng(la, lo), t: Date.now() - ago }; }, dist: () => rdDist(), fresh: () => rdFresh(), mark: m => markSpot(m), tap: (la, lo, spot, buoy) => showReadout(L.latLng(la, lo), spot || null, buoy || null), buoys: () => D.buoys, boat: (la, lo) => boatFix('locate', L.latLng(la, lo), 10, null, null, true), wind: () => W, scrub: i => { wxF = i; } };   // tools/test_short_panel.py
 if (window.sfcT) window.sfcT.catchPlace = { reload: loadCatches, fill: () => logFill() };   // tools/test_catch_place.py
-if (window.sfcT) window.sfcT.ahead = { cfg: () => CFG.ahead, on: o => { Object.assign(CFG.ahead, o); return loadAhead(); }, load: () => loadAhead(), reset: async () => { if (aSel) await setDay(null); AHEAD = null; await caches.open('sfc-data').then(c => c.delete(CFG.ahead.url)); }, get A() { return AHEAD; }, range: aheadRange, spot: aheadSpot, days: aheadDays, old: aheadOld,
-  lines: () => [breaks.getLayers().length, iso.getLayers().length], today: (a, o) => todayTemp()(a, o) };   // tools/test_ahead_map.py
+if (window.sfcT) window.sfcT.ahead = { cfg: () => CFG.ahead, on: o => { Object.assign(CFG.ahead, o); return loadAhead(); }, load: () => loadAhead(), reset: async () => { if (aSel) await setDay(null); AHEAD = null; await caches.open('sfc-data').then(c => c.delete(A_KEPT)); }, get A() { return AHEAD; }, range: aheadRange, spot: aheadSpot, days: aheadDays, old: aheadOld,
+  lines: () => [breaks.getLayers().length, iso.getLayers().length], today: (a, o) => todayTemp()(a, o), refresh: () => refreshData(), nav: (la, lo) => startNav(L.latLng(la, lo), 'Test'), on_screen: () => aSel && [aSel.day, aSel.part],
+  place: () => { const s = SP.spots.find(x => x.id === 'f43'); return [s.id, s.lat, s.lon]; }, wind: (on = true) => { S.mode = on ? 'wind' : 'temps'; S.wxTemps = true; apply(); hud(); } };   // tools/test_ahead_map.py
 frBoot = false; checkCrewLink();   // a friend link the app was opened with
 })();
