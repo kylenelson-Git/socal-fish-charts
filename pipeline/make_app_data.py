@@ -9,6 +9,9 @@ def q8(s):   # "i16:" meters -> "q8:" one byte per cell, code = round(sqrt(m) * 
     q[(m > 0) & (q < 1)] = 1; return "q8:" + base64.b64encode(q.astype("u1").tobytes()).decode()
 H = json.load(open("b_headline.json"))
 st = D["stats"]
+try: _l3s = json.load(open("fetch_report.json")).get("m_l3s") or {}
+except (OSError, ValueError, AttributeError): _l3s = {}
+SHARP_VIA = {"sharpVia": "NOAA/STAR ACSPO via NASA PO.DAAC"} if _l3s.get("via") else {}   # the map's credit when NASA's copy stands in (l3s_nasa.py)
 has_chl = "ccube" in D and D.get("cdays", [None])[-1] == "comp"
 out = {
     "v": 1,
@@ -23,6 +26,7 @@ out = {
     "buoys": [{k: b[k] for k in ("id", "lat", "lon", "f", "t", "f24", "used", "name")} for b in D["buoys"]],
     "stats": {**{k: st[k] for k in ("buoyEnd", "fromSharp", "w", "loo", "looMax", "nbuoy")},
               **{k: st[k] for k in ("src", "blendDay") if k in st}},   # only when the build had no sharp map: "blend" and the blend's day
+    **SHARP_VIA,
     "headline": {"h1": H["h1"], "lede": H["lede"], "buoyEnd": H["buoyEnd"]},
     "chl": None,
 }

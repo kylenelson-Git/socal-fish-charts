@@ -448,7 +448,7 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 
 | Feed | Script | Asked on, in order | Oldest copy used | Fallback |
 |---|---|---|---|---|
-| Sharp temperature (ACSPO L3S) | fetch.py | coastwatch.noaa.gov `noaacwLEOACSPOSSTL3SnrtCDaily` | 72 h | last good copy |
+| Sharp temperature (ACSPO L3S) | fetch.py | coastwatch.noaa.gov `noaacwLEOACSPOSSTL3SnrtCDaily`; only after it fails, and only with SFC_L3S_NASA=1 (off): NASA's copy of the same map (l3s_nasa.py: cmr, urs and opendap.earthdata.nasa.gov) | 72 h | last good copy |
 | Blend (MUR) | fetch.py | coastwatch.pfeg.noaa.gov `jplMURSST41`, then upwell.pfeg.noaa.gov `jplMURSST41` | 72 h | last good copy |
 | Water color, Sentinel-3A/3B (two boxes each) | fetch.py | coastwatch.noaa.gov `noaacwS3AOLCIchlaSectorDIDaily`, coastwatch.noaa.gov `noaacwS3BOLCIchlaSectorDIDaily`, and (west strip, optional, Dec 15, 2026) coastwatch.noaa.gov `noaacwS3AOLCIchlaSectorCIDaily`, coastwatch.noaa.gov `noaacwS3BOLCIchlaSectorCIDaily` | 72 h | last good copy |
 | Water color gap fill, NOAA-20/21 VIIRS | fetch.py | coastwatch.noaa.gov `noaacwN20VIIRSchlaSectorUSDaily`, coastwatch.noaa.gov `noaacwN21VIIRSchlaSectorUSDaily` | 72 h | last good copy |

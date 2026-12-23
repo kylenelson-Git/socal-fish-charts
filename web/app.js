@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.48';
+const VERSION = '0.36.49';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -539,7 +539,14 @@ const Water = L.GridLayer.extend({
     return t;
   },
 });
-const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, attribution: 'Water: NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · Copernicus Sentinel-3' });
+const waterCredit = d => `Water: ${d && d.sharpVia ? esc(d.sharpVia) + ', ' : ''}NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · Copernicus Sentinel-3`;
+const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, attribution: waterCredit() });
+// the sharp map came from NASA's archive while NOAA's server was down (pipeline/l3s_nasa.py): the map's credit says so
+function creditWater() {
+  const a = waterCredit(D), c = map.attributionControl; if (a === water.options.attribution) return;
+  if (map.hasLayer(water)) { c.removeAttribution(water.options.attribution); c.addAttribution(a); }
+  water.options.attribution = a;
+}
 
 // ---------- depth highlight, shallow water and fine contours (from NOAA's depth survey, per tile) ----------
 const DL = window.SFCDepth;
@@ -2887,7 +2894,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.48', ['Tap inside a protected area to read what may be taken there and how, such as hook and line at Dana Point or spear only in the Naples conservation area. Where the closure around Anacapa overlaps the conservation area there, a tap shows both rules.', 'The notes on Farnsworth Bank and Coronado Canyon are corrected.']],
+  const NEWS = [['0.36.49', ['Behind the scenes: a second source for the sharp temperature map, NASA\'s copy of the same map, is ready for when NOAA\'s server is down. It isn\'t switched on yet.']],
+    ['0.36.48', ['Tap inside a protected area to read what may be taken there and how, such as hook and line at Dana Point or spear only in the Naples conservation area. Where the closure around Anacapa overlaps the conservation area there, a tap shows both rules.', 'The notes on Farnsworth Bank and Coronado Canyon are corrected.']],
     ['0.36.47', ['Pick a departure harbor just for this trip. Compare halibut drift areas, look for open water with Offshore, or request a change below your plan.', 'Spots that are closed for your fish, or that depend on how you fish, turn gray on the map and say why. The plan leaves them out. Rockfish and lingcod show as closed to boats Jan 1 through Mar 31.', 'Pinching the map stops at the closest and farthest zoom, instead of blurring and jumping back.']],
     ['0.36.46', ['Home has more room. Tap a tile to open a section. The bottom menu is still there on Plan, Log book, Groups and Settings.']],
     ['0.36.45', ['Add spots can zoom in on small coordinates in a chartplotter photo. Check the pin and every digit before saving.']],
@@ -8992,7 +9000,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
 async function load() {
   try {
     const [a, b] = await Promise.all([fetch('data/app.json', { cache: 'no-cache' }).then(r => r.json()), fetch('data/spots.json').then(r => r.json())]);
-    D = a; SP = b; G = D.grid;
+    D = a; SP = b; G = D.grid; creditWater();
     temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     if (S.port >= SP.ports.length) S.port = 0;
@@ -9023,7 +9031,7 @@ async function refreshData() {
     const a = await r.json();
     if (a && D && a.built !== D.built) {
       if (playT) { clearInterval(playT); playT = null; } NOWD = null; dayIdx = null; HIST = null; histP = null;   // a new build: back to today, history reloads on demand
-      D = a; G = D.grid; temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
+      D = a; G = D.grid; creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
       buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); legend(); fresh = true;
     }

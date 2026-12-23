@@ -50,6 +50,7 @@ def feed_entry(f, status, report):
     old = f in VIIRS and (lambda t: t is not None and hours(t) > VIIRS_OLD_H)(obs(r.get("last")))
     if r.get("stale") or old: e["stale"] = True
     if r.get("last"): e["last"] = r["last"]
+    if r.get("via"): e["via"] = r["via"]
     return e
 
 def lines(report, status, failed):
@@ -77,6 +78,9 @@ def lines(report, status, failed):
         elif key == "chl" and missing and not failed:   # a required Sentinel-3 file is missing: the build skips the color map
             # (chl_ok false, no in/CHL_OK in daily.yml), so a kept copy or an unknown dataset elsewhere can't be what's shown (Dec 16, 2026)
             out.append(f"{Name} didn’t download, and there’s no recent copy to fall back on, so it’s missing today.")
+        elif key == "m_l3s" and report.get("m_l3s", {}).get("via") and not stale and not failed:   # l3s_nasa.py: the same NOAA map from NASA's archive
+            new = obs(report["m_l3s"].get("last"))
+            out.append(f"NOAA’s server isn’t delivering its newest sharp temperature map, so this chart uses NASA’s copy of the same map{f' (newest day {new:%a %b} {new.day})' if new else ''}.")
         elif unk:
             h = hours(min(unk))
             if h >= RETIRED_H: out.append(f"NOAA’s servers haven’t listed {name} for {h:.0f} hours. It may have been retired or renamed, and the chart will need an update to follow it.{kept}")
