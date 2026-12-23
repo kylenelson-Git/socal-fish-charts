@@ -201,6 +201,7 @@ def settle(name, report, status):
     errs = r.get("errors") or []; st["error"] = (str(errs[-1].get("curl") or errs[-1].get("check") or "")[-160:] if errs and isinstance(errs[-1], dict) else str(errs[-1])[-160:] if errs else "no answer")
     if r.get("ok"):   # NASA's copy stands in: how long NOAA has been failing (above) is kept
         st.update(good=iso(), box=box, via=r["via"])
+        if r.get("noaa_ok"): st["unknownSince"] = None; st.pop("error", None)   # NOAA answered, a day behind (fails stays, so SFC_POLITE_HOLDS never holds NASA's copy)
         if os.path.exists(last): os.remove(last)
         return True
     age = hours_since(st.get("good"))
@@ -304,7 +305,7 @@ def sharp_from_nasa(status, report, env):
     """After NOAA's sharp map: when it failed, NASA's copy of the same map if it is newer than ours or ours is too old to use; when
     NOAA answered with an older newest day than the NASA copy in hand, that copy stays. Any failure leaves things as they were."""
     name, st, last = "m_l3s", status.get("m_l3s") or {}, "in/m_l3s.last"
-    r, age, ok, info = report.get(name, {}), hours_since(st.get("good")), False, {}
+    r, age, ok, info = report.get(name, {}), hours_since(st.get("good")), False, {}; back = bool(r.get("ok"))
     if os.path.exists(last) and st.get("box") == [LON0, LAT0, LON1, LAT1] and age is not None and age <= MAX_AGE_H.get(name, 72): ok, info = check(name, last)
     try:
         import l3s_nasa
@@ -319,10 +320,12 @@ def sharp_from_nasa(status, report, env):
                 if not good: raise RuntimeError(f"check: {info}")
                 os.replace("in/.m_l3s.nasa.part", f"in/{name}.csv"); st = status.setdefault(name, {}); st["nasa"] = state
         if what == "same": shutil.copy(last, f"in/{name}.csv")
-        report[name] = {"ok": True, "via": "NASA", "url": "NASA PO.DAAC L3S_LEO_DY-STAR-v2.81", "unknown": bool(r.get("unknown")), "errors": r.get("errors") or [], **info}
+        report[name] = {"ok": True, "via": "NASA", "url": "NASA PO.DAAC L3S_LEO_DY-STAR-v2.81", "unknown": bool(r.get("unknown")), "errors": r.get("errors") or [], **({"noaa_ok": True} if back else {}), **info}
         print(f"OK   {name} (NASA's copy{', nothing newer listed' if what == 'same' else ''}): {info}")
     except Exception as e:  # noqa: BLE001
         report["l3s_nasa_error"] = str(e)[-300:]; print(f"FAIL {name} (NASA's copy): {str(e)[-300:]}")
+    finally:
+        if os.path.exists("in/.m_l3s.nasa.part"): os.remove("in/.m_l3s.nasa.part")
 
 # ---------- optional, off by default: SFC_POLITE_HOLDS=1 (polite.py) ----------
 def newest_times():

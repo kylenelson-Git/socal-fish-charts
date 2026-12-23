@@ -13,7 +13,7 @@ printed, and the token goes to NASA's hosts only (pace.py's rules and code).
     python3 l3s_nasa.py --probe DIR [NOAA.csv]    read-only: NASA's days beside a NOAA copy of the same days -> DIR/summary.json
 Needs h5py besides numpy; ensure_h5py() installs it on a build that gets this far.
 """
-import datetime as dt, json, math, os, re, subprocess, sys, tempfile, urllib.parse, urllib.request
+import contextlib, datetime as dt, json, math, os, re, signal, subprocess, sys, tempfile, urllib.parse, urllib.request
 import numpy as np
 from big_cfg import LON0, LAT0, LON1, LAT1
 import pace, polite; polite.install()   # NASA requests: our user agent with the contact, and counted (polite.py)
@@ -26,8 +26,9 @@ H5PY = "h5py==3.16.0"
 DAYS, MIN_DAYS, BACK_D = 6, 3, 10    # as fetch.py asks NOAA: the newest 6 days, at least 3 of them
 BUDGET_S, MIN_S = 120, 30            # seconds for all of it; not started with less than MIN_S left
 MAX_BYTES = 20_000_000               # a day's box is under 1 MB; more means the box was ignored
+MAX_DAY_H = 84                       # NASA's newest day may be this old, as heads.py calls NOAA's old; past it our copy, then the blend, are more honest
 STEP = 0.02
-T_MIN, T_MAX = 5.0, 35.0             # degrees C a top-quality cell here can hold
+T_MIN, T_MAX = 5.0, 35.0             # degrees C, all but the coldest and warmest 1% of top-quality cells (the box holds a few lakes)
 MED_MIN, MED_MAX = 9.0, 28.0         # and the day's median of them
 HEADER = "time,latitude,longitude,sea_surface_temperature,quality_level\nUTC,degrees_north,degrees_east,degree_C,\n"
 NAME = re.compile(r"(\d{8})120000-STAR-L3S_GHRSST-SSTsubskin-LEO_Daily-ACSPO_V2\.81-v02\.0-fv01\.0")
@@ -38,6 +39,14 @@ J0, J1 = round((W_ + 179.99) / STEP), round((E_ + 179.99) / STEP)
 
 class NasaError(Exception): pass
 on = lambda env=None: (os.environ if env is None else env).get(SWITCH, "0") == "1"
+
+@contextlib.contextmanager
+def wall(seconds):
+    """A hard end: a server that sends a byte a second never trips a socket timeout, and fetch.py is killed at its own limit."""
+    def ring(*_): raise NasaError("timed out (NASA's time in this build is used up)")
+    old = signal.signal(signal.SIGALRM, ring); signal.setitimer(signal.ITIMER_REAL, max(1, seconds))
+    try: yield
+    finally: signal.setitimer(signal.ITIMER_REAL, 0); signal.signal(signal.SIGALRM, old)
 
 def catalog(now, http, clock):
     """The newest DAYS maps NASA lists: [{day, name, url, updated}], oldest first."""
@@ -88,7 +97,7 @@ def read_day(path, day):
     raw, ql = raw.reshape(ny, nx), ql.reshape(ny, nx)
     c = np.where(raw == fill, np.nan, raw * float(scale) + float(off) - 273.15); top = c[(ql == 5) & np.isfinite(c)]
     if ql.max() > 5: raise NasaError(f"unknown quality level {ql.max()}")
-    if top.size and not (T_MIN <= top.min() and top.max() <= T_MAX and MED_MIN <= np.median(top) <= MED_MAX):
+    if top.size and not (T_MIN <= np.percentile(top, 1) and np.percentile(top, 99) <= T_MAX and MED_MIN <= np.median(top) <= MED_MAX):
         raise NasaError(f"temperatures out of range ({top.min():.1f} to {top.max():.1f} C)")
     lat, lon = [f"{N_ - STEP * i:.2f}" for i in range(ny)], [f"{W_ + STEP * j:.2f}" for j in range(nx)]
     return [f"{day},{lat[i]},{lon[j]},{'NaN' if math.isnan(c[i, j]) else format(c[i, j], '.2f')},{ql[i, j] if ql[i, j] >= 0 else 'NaN'}\n" for i in range(ny) for j in range(nx)]
@@ -99,20 +108,22 @@ def ensure_h5py(clock):
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--no-deps", H5PY], check=True, timeout=clock.left(60), capture_output=True)
 
 def days_csv(days, dest, token, http, clock):
-    """Downloads the days into `dest` (a CSV). -> the days that arrived. One bad day is left out; a refused login ends it."""
-    got, lines = [], []
+    """Downloads the days into `dest` (a CSV). -> (the days that arrived, the days refused for what
+    was in them). A refused login, no time left, a file that isn't our box, or two refusals before any good day end it."""
+    got, lines, refused = [], [], []
     with tempfile.TemporaryDirectory() as tmp:
         for d in reversed(days):   # newest first: a slow server costs the oldest day
             p = os.path.join(tmp, "d.nc4")
             try:
-                pace.download(box_url(d["url"]), p, token, http, clock)
-                if os.path.getsize(p) > MAX_BYTES: raise NasaError("the whole file came, not our box")
+                pace.download(box_url(d["url"]), p, token, http, clock, MAX_BYTES)
                 lines.append(read_day(p, d["day"])); got.append(d)
             except Exception as e:  # noqa: BLE001
-                print(f"     m_l3s (NASA) {d['day'][:10]}: {str(e)[:160]}")
-                if "login refused" in str(e) or "timed out" in str(e): break
+                say = pace.scrub(str(e), (token,)); print(f"     m_l3s (NASA) {d['day'][:10]}: {say[:160]}")
+                if any(x in say for x in ("login refused", "timed out", "file over")): break
+                if isinstance(e, NasaError): refused.append(d)
+                if len(refused) >= 2 and not got: break
     with open(dest, "w") as f: f.write(HEADER + "".join("".join(x) for x in reversed(lines)))
-    return got[::-1]
+    return got[::-1], refused
 
 def stand_in(dest, ours_last, ours_usable, seen, now=None, env=None, http=None, budget=BUDGET_S):
     """-> ("new", state) when `dest` holds NASA's days, ("same", None) when the copy in hand is NASA's and NASA lists nothing else,
@@ -121,19 +132,23 @@ def stand_in(dest, ours_last, ours_usable, seen, now=None, env=None, http=None, 
     env = os.environ if env is None else env; now = now or dt.datetime.now(dt.timezone.utc)
     user, pw = env.get("EARTHDATA_USERNAME", ""), env.get("EARTHDATA_PASSWORD", "")
     try:
+      with wall(min(budget, BUDGET_S)):
         if budget < MIN_S: raise NasaError("no time left this build")
         if not (user and pw): raise NasaError("no Earthdata login set")
         http, clock = http or pace.default_http(), pace.Clock(min(budget, BUDGET_S))
         days = catalog(now, http, clock)
         if len(days) < MIN_DAYS: raise NasaError(f"NASA lists only {len(days)} days")
+        if (now - dt.datetime.fromisoformat(days[-1]["day"].replace("Z", "+00:00"))).total_seconds() / 3600 > MAX_DAY_H:
+            raise NasaError(f"NASA's newest day ({days[-1]['day'][:10]}) is over {MAX_DAY_H} hours old too")
         if ours_usable:
             if seen and seen == {d["day"]: d["updated"] for d in days}: return "same", None
             if not seen and ours_last and days[-1]["day"] <= ours_last: return "no", None
         ensure_h5py(clock)
-        got = days_csv(days, dest, pace.get_token(user, pw, http, clock), http, clock)
+        got, refused = days_csv(days, dest, pace.get_token(user, pw, http, clock), http, clock)
         if len(got) < MIN_DAYS: raise NasaError(f"only {len(got)} days arrived")
-        if ours_usable and ours_last and got[-1]["day"] < ours_last: return "no", None
-        return "new", {d["day"]: d["updated"] for d in got}
+        if ours_usable and ours_last and (got[-1]["day"] < ours_last or got[-1]["day"] == ours_last and (not seen or len(got) + len(refused) < len(seen))):
+            return ("same" if seen else "no"), None   # nothing newer arrived, or fewer days than we hold: ours stays, and lost days are asked again next build
+        return "new", {d["day"]: d["updated"] for d in got + refused}   # (a refused day is asked again only when NASA posts it again)
     except Exception as e:  # noqa: BLE001
         raise NasaError(pace.scrub(str(e), (user, pw))[:300]) from None
 

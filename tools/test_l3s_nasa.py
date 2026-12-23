@@ -119,6 +119,22 @@ refused("impossible temperatures", Nasa(kw=lambda d: {"hot": True}), "out of ran
 refused("only two days listed", Nasa(days=(1, 2)), "only 2 days")
 n = Nasa(kw=lambda d: {"hot": True} if d == day(4) else {}); code, rep, st, out = run(n, copy=3); check("6 one bad day is left out", rep["m_l3s"].get("via") == "NASA" and rep["m_l3s"]["times"] == 5, rep["m_l3s"])
 code, rep, st, out = run(Nasa(bad={"cmr.earthdata.nasa.gov": 500}), copy=3, age_h=73, blend="1"); check("7 NASA fails and our copy is too old: the labeled backup chart, as now", code == 0 and rep.get("blend_only") is True, (code, rep.get("blend_only")))
+# the fresh review's cases (Dec 22, 2026)
+bad4 = lambda d: {"hot": True} if d == day(4) else {}
+run(Nasa(kw=bad4), copy=3); n = Nasa(kw=bad4); code, rep, st, out = run(n, keep=True); check("11a a day refused for its content isn't asked for again until posted again", n.hosts() == ["cmr"] and rep["m_l3s"]["times"] == 5, n.hosts())
+n = Nasa(kw=lambda d: {"hot": True} if d == day(1) else {}); code, rep, st, out = run(n, copy=2); check("11b NASA's newer day is refused: our full NOAA copy stays, not a shorter NASA one", rep["m_l3s"].get("stale") and "via" not in rep["m_l3s"] and rep["m_l3s"]["times"] == 6, rep["m_l3s"])
+n = Nasa(days=range(5, 12)); code, rep, st, out = run(n, copy=3, age_h=73, blend="1"); check("11c NASA's newest day is old too: the labeled backup chart, not an old map called current", code == 0 and rep.get("blend_only") is True and "hours old too" in out, (code, rep.get("m_l3s"), out[-300:]))
+run(Nasa(), copy=3, st={"unknownSince": "2026-12-01T00:00Z", "fails": 9}); code, rep, st, out = run(Nasa(), noaa=2, keep=True)
+check("11d NOAA answered, a day behind: it's no longer recorded as gone, and the copy can't be held", st["unknownSince"] is None and "error" not in st and st["fails"] > 0 and st.get("via") == "NASA", st)
+class Drip(io.BytesIO):
+    def read(s, n=-1): time.sleep(30); return b""
+class Slow(Nasa):
+    def __call__(s, req, timeout): return Drip() if "opendap" in req.full_url else Nasa.__call__(s, req, timeout)
+import time; t0 = time.monotonic(); keep_min, N.MIN_S = N.MIN_S, 1
+try: N.stand_in("t.csv", None, False, None, now=fetch.NOW, env={"EARTHDATA_USERNAME": USER, "EARTHDATA_PASSWORD": PW}, http=Slow(), budget=6); e = None
+except N.NasaError as x: e = str(x)
+took = time.monotonic() - t0; N.MIN_S = keep_min; check("11e a server that trickles is cut off at the time limit", e and took < 9, (e, took))
+check("11f nothing half-downloaded is left behind", not os.path.exists("in/.m_l3s.nasa.part"))
 n = Nasa(); code, rep, st, out = run(n, copy=3, switch="0"); check("8a switch off: NASA is never asked, the copy stands as now", not n.log and rep["m_l3s"].get("stale") and "NASA" not in out and "via" not in json.dumps(rep) + json.dumps(st), out[-300:])
 check("8b fetch.py's children never see the login", "EARTHDATA_PASSWORD" not in os.environ)
 n = Nasa(); fetch.T_START -= 0; lim = fetch.nasa_budget(elapsed=880); check("9 no time left in the build: NASA isn't started", lim < N.MIN_S and fetch.nasa_budget(elapsed=100) == N.BUDGET_S, lim)
