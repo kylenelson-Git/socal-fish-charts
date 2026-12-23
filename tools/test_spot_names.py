@@ -138,6 +138,16 @@ async def follow(b):   # a name belongs to one spot: it goes where those numbers
     await start((P, "Mine"), (B, "b")); await pg.evaluate("Object.defineProperty(document.querySelector('#asText'), 'selectionEnd', { configurable: true, get() { return this.value.length; } })");   # a keyboard that says the caret is at the end
     for t in (P[:-1], P[:-2], P[:-3], P[:-3] + "9", P[:-3] + "91", P[:-3] + "912"): await put(t, B)
     check("a_caret_reported_wrong_changes_nothing", names(await rows(pg)) == ["", "b"], await rows(pg)); await pg.evaluate("delete document.querySelector('#asText').selectionEnd")
+    # two digits selected and typed over, where the first new one is the same as the second old one
+    for i, (was, a, z, now) in enumerate(((P, 15, 17, "39"), ("32 46.123 117 22.456", 18, 20, "67"), (P, 4, 6, "26"), (P, 15, 17, "59"), ("32.707109 -117.306265", 7, 9, "91"))):
+        await start((was, "Mine"), (B, "b")); await caret(a, z); await keys(now); check(f"two_digits_typed_over_start_unnamed_{i + 1}", names(await rows(pg)) == ["", "b"], await rows(pg))
+    await start(("32.705320 -117.306341", "Mine"), (B, "b")); await caret(18, 20); await keys("41"); await put(B, "32.705320 -117.306411"); check("and_stay_unnamed_when_the_list_is_pasted_again", names(await rows(pg)) == ["b", ""], await rows(pg))
+    await start((P, "Mine"), (B, "b"), (C, "c")); await put("", B, C); await caret(len("\n".join(["", B, C]))); await keys("\n\n\n" + P + "1")
+    for _ in range(2): await pg.keyboard.press("Backspace")
+    await keys("9"); check("a_slip_while_typing_it_elsewhere_changes_nothing", names(await rows(pg)) == ["b", "c", ""], await rows(pg))
+    await start((P, "Mine"), (B, "b"), (C, "c")); await put(B, C); await put(B, C, P); await caret(len("\n".join([B, C, P]))); await pg.keyboard.press("Backspace"); await keys("9"); check("cut_pasted_elsewhere_and_fixed_at_once_keeps_the_name", names(await rows(pg)) == ["b", "c", "Mine"], await rows(pg))
+    await start((P, "Mine"), (B, "b")); await caret(5, 6); await keys("9"); await caret(0, len(P) + 1); await pg.keyboard.press("Backspace"); await put(B, C); await put(B, C, P[:5] + "9" + P[6:]); check("fixed_then_cut_and_put_back_keeps_the_name", names(await rows(pg)) == ["b", "", "Mine"], await rows(pg))
+    await start((A, "one"), (B, "two")); await put("32.75205 -117.37427", "32.86500 -117.40417"); check("the_same_list_pasted_in_another_format_keeps_its_names", names(await rows(pg)) == ["one", "two"], await rows(pg))
     # zeros and notes come and go; then a digit is fixed
     for i, more in enumerate(("000", " 120ft", "0")):
         await start((P, "Mine")); await caret(len(P)); await keys(more)
@@ -186,6 +196,15 @@ async def numbers(b):
     ctx, pg = await page(b); await pg.evaluate("document.querySelector('#mineAdd').click()"); await pg.evaluate(PIC, ["32.75205,-117.37427", 0]); await pg.fill("#asText", A); await pg.fill("#asText", A.replace("456", "556")); await pg.fill("#asText", A.replace("456", "556") + "\n" + A); k = await pg.evaluate(INK)
     check("each_row_has_its_own_picture", k == [True, True], k); await pg.fill("#asText", "N 32°30.000 W 117°31.000\n" + A); k = await pg.evaluate(INK); check("no_picture_on_other_numbers", k == [False, True], k)
     n2 = "N 32°45.183 W 117°22.456"; await pg.fill("#asText", A + "\n" + n2 + " 60"); await pg.fill("#asText", n2 + " 60"); await pg.fill("#asText", n2); k = await pg.evaluate(INK); check("a_removed_picture_stays_away_from_the_others", k == [False] and "Hard to read" not in (await rows(pg))[0]["text"], k)
+    # passing over a position read earlier: its picture and warning show only while the numbers are there
+    k3, k8 = "32.76210,-117.37430", "32.76210,-117.37480"; await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.evaluate(PIC, [k3, 0]); await pg.evaluate(PIC.replace("fillRect(0, 0, 40, 20)", "fillRect(40, 0, 40, 20)"), [k8, 95])
+    await pg.fill("#asText", "32.7621 -117.3743"); await pg.evaluate("sfcT.as.done()"); await pg.evaluate("(() => { const t = document.querySelector('#asText'); t.focus(); t.setSelectionRange(17, 17); })()"); seen = []
+    for key in ("Backspace", "8", "Backspace", "9"): await pg.keyboard.press(key); seen.append((await pg.evaluate(INK), "Hard to read" in (await rows(pg))[0]["text"]))
+    check("passing_over_another_reading_brings_its_own_picture_back", seen[1] == ([False], False) and seen[3] == ([True], True), seen)
+    # a photo taken again, then its last digit fixed right away: the new picture stays
+    await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.evaluate(PIC, [k3, 0]); await pg.fill("#asText", "32.7621 -117.3743"); await pg.fill("#asText", ""); await pg.evaluate(PIC.replace("fillRect(0, 0, 40, 20)", "fillRect(40, 0, 40, 20)"), [k8, 95])
+    await pg.fill("#asText", "32.7621 -117.3748"); await pg.evaluate("sfcT.as.done()"); await pg.evaluate("(() => { const t = document.querySelector('#asText'); t.focus(); t.setSelectionRange(17, 17); })()"); await pg.keyboard.press("Backspace"); await pg.keyboard.press("9"); k = await pg.evaluate(INK.replace("(5, 5, 1, 1)", "(60, 5, 1, 1)")); check("a_digit_fixed_after_a_second_photo_keeps_the_second_picture", k == [True] and "Hard to read" not in (await rows(pg))[0]["text"], k)
+    await pg.evaluate("k => sfcT.as.read(k, 95, null)", k8); await pg.fill("#asText", ""); await pg.fill("#asText", "32.7621 -117.3748"); k = await pg.evaluate("document.querySelectorAll('.asstrip').length"); check("read_again_without_a_picture_shows_none", k == 0, k)
     # the same screen photographed again: the new reading comes with its own picture and its own warning, the typed name stays
     PIC2 = PIC.replace("fillRect(0, 0, 40, 20)", "fillRect(40, 0, 40, 20)"); INK2 = INK.replace("(5, 5, 1, 1)", "(60, 5, 1, 1)")
     for i, (c1, c2, t2) in enumerate(((95, 40, "128"), (40, 95, "128"), (40, 95, "456"))):
@@ -221,7 +240,16 @@ async def layout(b):
     check("small_phone_above_the_keyboard", inside(r, 568 - 253) and r["wide"], r); await ctx.close()
     ctx, pg = await page(b); await lay(pg, A, B, C); await pg.wait_for_timeout(200); await pg.set_viewport_size({"width": 844, "height": 390}); await pg.wait_for_timeout(700); r = await pg.evaluate(LOOK, 0)
     check("turned_on_its_side_pins_in_the_clear", r["pins"] == 3 and not r["blocked"], r); await lay(pg, A, B, C); await pg.wait_for_timeout(200); r = await pg.evaluate(LOOK, 0); check("on_its_side_pins_in_the_clear", r["pins"] == 3 and not r["blocked"], r)
-    await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(700); r = await pg.evaluate(LOOK, 0); check("turned_back_pins_in_the_clear", r["pins"] == 3 and not r["blocked"], r); await ctx.close()
+    # moved away before naming: a spot added meanwhile is still shown afterwards; moved while naming: left alone
+    await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(500); D2 = "N 33°05.000 W 117°50.000"
+    for during in (False, True):
+        await lay(pg, A, B); pan = "sfcT.map.panBy([300, 300], { animate: false }), 0"
+        if not during: await pg.evaluate(pan)
+        await pg.tap(box(0))
+        if during: await pg.evaluate(pan)
+        was = await view(pg); await pg.evaluate("t => { const x = document.querySelector('#asText'); x.value += '\\n' + t; x.dispatchEvent(new Event('input')); }", D2); await pg.evaluate("document.activeElement.blur()"); await pg.wait_for_timeout(300); r = await pg.evaluate(LOOK, 0)
+        check("a_spot_added_while_naming_is_shown_afterwards" if not during else "unless_the_map_was_moved_while_naming", (await view(pg) == was) if during else (await view(pg) != was and not r["blocked"]), r)
+    await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(700); r = await pg.evaluate(LOOK, 0); await lay(pg, A, B, C); await pg.set_viewport_size({"width": 844, "height": 390}); await pg.wait_for_timeout(500); await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(700); r = await pg.evaluate(LOOK, 0); check("turned_back_pins_in_the_clear", r["pins"] == 3 and not r["blocked"], r); await ctx.close()
 
 async def keyboard(b):   # positions typed or pasted with the keyboard up: when it goes down, the pins are in the open
     for size, kb in (((390, 664), 300), ((390, 664), 336), ((430, 932), 346), ((390, 844), 336)):
