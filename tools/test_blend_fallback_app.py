@@ -1,8 +1,8 @@
 """What the app says about a chart built without NOAA's sharp map (SFC_BLEND_FALLBACK, Dec 13, 2026; tools/test_blend_fallback.py
 checks the pipeline side). The pinned app.json is served as such a build makes it (no sharp days, stats.src "blend" and the
 blend's day, no breaks, the build's heads-up line), and, as a control, as it is. Checked on a phone-size screen:
-  - Home's chip and the stamp say "Temps <blend day> · blend", never a sharp day, and the chip has the warning look;
-  - the map's Temps line leads with the heads-up (⚠️), its folded summary carries ⚠️, the legend says "blend, no sharp map";
+  - Home's chip and the stamp say "Temps <blend day> · blend", never a sharp day; yesterday's isn't marked old (by age only, Dec 23);
+  - the map's Temps line says it's the blend, with no breaks; with the panel closed the label at the top carries the heads-up sign; the legend says "blend, no sharp map";
   - Plan's Today facts say the sharp map is not in this build; "Latest satellite" says there are no sharp days in this build;
   - a trip plan for an open-water fish says no breaks are drawn and scores no spot on a break;
   - (review, Dec 13) the tap readout names the blend; a fish tip that points at the pink break lines says there are none today;
@@ -50,6 +50,7 @@ async def main():
             ctx = await b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             pg = await ctx.new_page(); errs = []; pg.on("pageerror", lambda e: errs.append(str(e)[:200])); await pg.clock.set_fixed_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort()); await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
+            await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.fulfill(json={"features": []}, headers={"Access-Control-Allow-Origin": "*"}))   # no warnings, so the map's label is about the temperatures alone
             async def served(route):
                 resp = await route.fetch(); body = json.loads(await resp.text()); change(body); await route.fulfill(response=resp, body=json.dumps(body))
             await pg.route("**/data/app.json", served)
@@ -103,10 +104,10 @@ async def main():
         B = await run(blend, "blend"); N = await run(same, "normal")
         print(json.dumps({'blend': {k: v for k, v in B.items() if k not in ('plan', 'facts')}, 'normal': {k: v for k, v in N.items() if k not in ('plan', 'facts')}}, ensure_ascii=False)[:2500])
         check("no_page_errors", not B['errs'] and not N['errs'], (B['errs'], N['errs']))
-        check("home_chip_says_blend_day_and_looks_like_a_warning", B['chip'] and B['chip']['t'] == 'Temps Dec 10 · blend' and B['chip']['old'], B['chip'])
+        check("home_chip_says_blend_and_yesterdays_isnt_old", B['chip'] and B['chip']['t'] == 'Temps Dec 10 · blend' and not B['chip']['old'], B['chip'])
         check("control_home_chip_sharp_day_no_blend", N['chip'] and N['chip']['t'] == 'Temps Dec 9 · 2 days old' and 'blend' not in N['chip']['t'], N['chip'])
         check("stamp_says_blend", B['stamp'].startswith('Temps Dec 10 · blend'), B['stamp'])
-        check("temps_line_leads_with_the_heads_up", B['warn'] and B['note'].startswith('⚠️ No sharp satellite map'), B['note'])
+        check("temps_line_leads_with_the_blend_and_no_breaks", not B['warn'] and re.match(r"NASA’s gap-free blend \(Dec 10, 1 day old\), no sharp map or breaks", B['note'].strip()), B['note'])
         check("with_the_panel_closed_the_label_in_sight_has_the_warning_sign_and_says_blend", B['fold'] and 'blend' in B['fold'], B['fold'])
         check("legend_says_blend_no_sharp_map", 'blend, no sharp map' in B['legend'], B['legend'])
         check("control_legend_plain", 'blend' not in N['legend'] and 'sharp' not in N['legend'], N['legend'])
