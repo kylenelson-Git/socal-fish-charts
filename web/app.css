@@ -531,11 +531,16 @@ body.navdash #tools > :not(#btnLayers) { display: none; }   /* the big dash leav
 @media (min-height: 360px) and (max-height: 480px) and (min-width: 480px) and (max-width: 899px) { .nd b { font-size: 28px; line-height: 30px; } .nd-steer:not(.denied) .nd-t { font-size: 27px; } }
 body.navigating #topLeft > #views { display: none; }
 /* while Go To runs, Layers starts with the views and their key (viewsPlace) and stops under the steering numbers */
-body.navigating #optPanel { max-height: calc(100vh - var(--low) - var(--nb, 200px)); }
+body.navigating #optPanel, body.navigating.routing #optPanel { --tab: 30px; --bar: 0px; --watch: 0px; max-height: calc(100vh - var(--low) - var(--nb, 200px) - var(--tab) - var(--bar) - var(--watch)); max-height: calc(100dvh - var(--low) - var(--nb, 200px) - var(--tab) - var(--bar) - var(--watch)); }   /* --tab: the Full map tab hanging under the numbers */
+body.navigating.routing #optPanel { --bar: calc(var(--rbh, 130px) + 14px); } body.navigating.anchored #optPanel { --watch: 96px; }   /* an open route below it, the anchor watch above it */
+@media (max-height: 600px) { body.navigating.routing #tools > :not(#btnLayers) { display: none; } }
 @media (max-height: 600px) { body.navdash:has(#wxBar:not([hidden])) #tools { display: none; } }   /* no room there for the button and the wind's hours: the hours stay */
-body.navigating.routing #optPanel { max-height: calc(100vh - var(--low) - var(--rbh, 130px) - 14px - var(--nb, 200px)); }
-@media (max-height: 480px) { body.navigating #tools { max-height: calc(100vh - var(--low) - var(--nb, 200px) - 6px); } body.navdash #tools, body.navigating.opt-open #wxBar { display: none; } }   /* held sideways: as many columns as it takes to stay clear of the steering numbers; the big dash fills the screen, and Layers takes the wind hours' room while it's open */
-#optPanel #views { display: block; width: auto; min-width: 0; max-width: none; border-radius: 10px; box-shadow: none; } #optPanel #modes { width: auto; } #optPanel #legend { display: block; width: auto; max-width: none; max-height: none; } #optPanel #legend:not(.mini) { min-width: 0; } #optPanel #legend[hidden] { display: none; }
+@media (max-height: 480px) {   /* held sideways: as many columns of buttons as it takes to stay clear of the steering numbers, and Layers takes the room of the wind's hours and an open route while it's open. The big dash fills the screen */
+  body.navigating #tools { max-height: calc(100vh - var(--low) - var(--nb, 200px) - 6px); max-height: calc(100dvh - var(--low) - var(--nb, 200px) - 6px); }
+  body.navigating #optPanel, body.navigating:is(.routing, .anchored) #optPanel { --tab: 0px; --bar: 0px; --watch: 0px; } body.navigating.routing #optPanel { bottom: var(--low); }
+  body.navdash #tools, body.navigating.opt-open :is(#wxBar, #routebar) { display: none; } }
+@media (max-height: 360px) { body.navdash #wxBar { display: none; } }   /* the smallest phones sideways: the dash would cover the hours */
+#optPanel #views { display: block; width: auto; min-width: 0; max-width: none; border-radius: 10px; box-shadow: none; } #optPanel #modes { width: auto; } #optPanel #legend { display: block; width: auto; max-width: none; max-height: none; } #optPanel #legend:not(.mini) { min-width: 0; } #optPanel #legend[hidden] { display: none; } #optPanel #legend.mini { min-height: 28px; } #optPanel #legend.mini::after { height: 100%; }   /* there it takes a tap on itself only, never on the switches under it */
 #readout .btn.go { background: #ff00c8; color: #fff; }
 .blk { display: inline-block; font: 800 12px/1 system-ui, sans-serif; color: #0b2239; background: rgba(255, 255, 255, .85); border: 1px solid #1e293b; border-radius: 6px; padding: 2px 5px; }
 @media (min-width: 900px) { #navbar { left: calc(390px + var(--safe-l)); right: calc(70px + var(--safe-r)); padding-left: 12px; padding-right: 12px; border-radius: 0 0 14px 14px; } }   /* (already clear of the camera cut-out, so its padding doesn't count it again) */
