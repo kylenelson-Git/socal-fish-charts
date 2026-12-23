@@ -38,6 +38,7 @@ FAKETIME_LIBS = ['/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1', '/usr/li
 PRINTED_FAIL = re.compile(r'^(FAIL\b|FAILED:|FAILS: (?!none\b|\[\]))|^\s*\d+ passed, [1-9]\d* failed', re.M)
 SKIPPED = re.compile(r'^SKIP\b', re.M)
 FIXTURE_EXTRAS = {'MANIFEST.json', 'README.md'}
+RUN_EXTRA_S = int(os.environ.get('SCB_GATE_RUN_EXTRA_S', 180))   # with --jobs: how long a file's run may take beyond the test's own limit (a check sets it low)
 MINIFIED_MARK = '.scb-minified'   # in a folder minified_web() made: the inner run trusts --minified-dir only for a folder with it
 CODE_FILES = ['app.js', 'depth.js', 'relief.js', 'depthwork.js', 'native.js', 'sw.js', 'home.js', 'pages.js', 'friends.js', 'logpage.js', 'boot.js', 'app.css']   # what tools/minify_web.sh reads (it minifies all but sw.js, home.js, pages.js, friends.js and boot.js)
 
@@ -221,11 +222,11 @@ def netns_child():
                            sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
 
 
-def build_farm(fixture, minified=None):
+def build_farm(fixture, minified=None, into=None):
     """A throwaway copy of the repository: web/data is the fixture, the kelp tiles (day-dependent) are left out,
     tools/ holds copies so a test's own path leads back here, and everything else links to the repository
     (the code files link to the minified copies instead, with --minified)."""
-    farm = tempfile.mkdtemp(prefix='scb-gate-')
+    farm = tempfile.mkdtemp(prefix='scb-gate-', dir=into)
     for e in os.listdir(ROOT):
         if e not in ('web', 'tools', '.git'):
             os.symlink(os.path.join(ROOT, e), os.path.join(farm, e))
@@ -319,10 +320,25 @@ def show(f, verdict, why, secs, text):
         print(f'::error::{f} failed: {why}', flush=True)
 
 
-def apart(f, port, limit, minidir, network):
-    """One file in its own run of this script. What it says comes back in a file, not from its printout, and only a clean exit with
-    that answer counts: a run that stops, hangs or can't start is a failure, whatever it printed."""
-    box = tempfile.mkdtemp(prefix='scb-job-')
+def sweep(folder):
+    """Stop everything still running out of this folder: a test, its server or its runner that outlived the run (they all name it)."""
+    left = []
+    for pid in filter(str.isdigit, os.listdir('/proc')):
+        try:
+            if (folder + '/').encode() in open(f'/proc/{pid}/cmdline', 'rb').read():
+                left.append(pid)
+                os.kill(int(pid), signal.SIGKILL)
+        except PermissionError:      # sudo's own process is root's
+            subprocess.run(['sudo', '-n', 'kill', '-9', pid], capture_output=True)
+        except OSError:
+            pass
+    return left
+
+
+def apart(f, box, port, limit, minidir, network):
+    """One file in its own run of this script, in the folder `box`. What it says comes back in a file, not from its printout, and only a
+    clean exit with that answer counts: a run that stops, hangs or can't start is a failure, whatever it printed."""
+    os.mkdir(box)
     argv = [sys.executable, os.path.abspath(__file__), '--only', f, '--port', str(port), '--result', os.path.join(box, 'result.json')]
     if network:
         argv.append('--allow-network')
@@ -334,21 +350,18 @@ def apart(f, port, limit, minidir, network):
         with open(os.path.join(box, 'log'), 'w') as out:
             p = subprocess.Popen(argv, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
             try:
-                rc = p.wait(timeout=limit + 180)      # the run has its own limit for the test: this is for the run itself
+                rc = p.wait(timeout=limit + RUN_EXTRA_S)      # the run has its own limit for the test: this is for the run itself
             except subprocess.TimeoutExpired:
                 rc = None
-                for cmd in (['kill', '-9', '--', f'-{p.pid}'], ['sudo', '-n', 'kill', '-9', '--', f'-{p.pid}']):   # (sudo's own process is root's)
-                    if p.poll() is None and shutil.which(cmd[0]):
-                        subprocess.run(cmd, capture_output=True)
-                        time.sleep(1)
+        sweep(box)
         said = open(os.path.join(box, 'log'), errors='replace').read()
         try:
             r = json.load(open(os.path.join(box, 'result.json')))
             verdict, why, secs, text = r['verdict'], r['why'], r['secs'], r['text']
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError):
             verdict, why, secs, text = 'failed', 'its run gave no result' + (f' (exit code {rc})' if rc is not None else ', and was stopped'), time.monotonic() - t0, said
         if verdict != 'failed' and rc != 0:
-            verdict, why = 'failed', f'its run ended with exit code {rc}'
+            verdict, why = 'failed', f'its run ended with exit code {rc}' if rc is not None else 'its run never ended, and was stopped'
         return verdict, why, secs, text, rc == 2      # 2: the gate itself couldn't be set up
     finally:
         shutil.rmtree(box, ignore_errors=True)
@@ -356,36 +369,50 @@ def apart(f, port, limit, minidir, network):
 
 def run_many(files, s, jobs, a, minidir):
     """The files `jobs` at a time, then the ones that run alone. Returns (results, True if the gate couldn't be set up)."""
-    first, alone, results = s.get('first', []), s.get('alone', []), []
+    first, alone, results, broken, n = s.get('first', []), s.get('alone', []), [], False, 0
     # In its own network every run can have the same port. Where they share one (already inside a gate run, or --allow-network), each gets its own.
     shared = a.allow_network or os.environ.get('SCB_GATE_NETNS') == '1'
-    n = 0
-    for rnd in range(a.repeat):
-        note = f' (run {rnd + 1} of {a.repeat})' if a.repeat > 1 else ''
-        together = sorted((f for f in files if f not in alone), key=lambda f: first.index(f) if f in first else len(first))
-        for batch, at_once in ((together, jobs), ([f for f in files if f in alone], 1)):
-            with ThreadPoolExecutor(at_once) as pool:
-                waiting, going = list(batch), {}
-                while waiting or going:
-                    while waiting and len(going) < at_once:
-                        f = waiting.pop(0)
-                        limit = s.get('timeouts', {}).get(f, s.get('timeout_s', 300))
-                        going[pool.submit(apart, f, a.port + (n if shared else 0), limit, minidir, a.allow_network)] = f
-                        n += 1
-                        print(f'started {f}{note}', flush=True)      # so a run that's cut off says what was going
-                    for done in wait(going, return_when=FIRST_COMPLETED).done:
-                        f = going.pop(done)
-                        verdict, why, secs, text, broken = done.result()
-                        print(f'::group::{f}{note}')
-                        show(f, verdict, why, secs, text)
-                        results.append((f, verdict, why))
-                        if broken:      # nothing it says can be trusted, and the rest would fail the same way
-                            return results, True
-    return results, False
+    top = tempfile.mkdtemp(prefix='scb-jobs-')
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))      # a run told to stop takes its files' runs with it (below), as Ctrl-C does
+    try:
+        for rnd in range(a.repeat):
+            note = f' (run {rnd + 1} of {a.repeat})' if a.repeat > 1 else ''
+            together = sorted((f for f in files if f not in alone), key=lambda f: first.index(f) if f in first else len(first))
+            for batch, at_once in ((together, jobs), ([f for f in files if f in alone], 1)):
+                with ThreadPoolExecutor(at_once) as pool:
+                    waiting, going = list(batch), {}
+                    try:
+                        while going or (waiting and not broken):
+                            while waiting and not broken and len(going) < at_once:
+                                f = waiting.pop(0)
+                                limit = s.get('timeouts', {}).get(f, s.get('timeout_s', 300))
+                                going[pool.submit(apart, f, os.path.join(top, str(n)), a.port + (n if shared else 0), limit, minidir, a.allow_network)] = f
+                                n += 1
+                                print(f'started {f}{note}', flush=True)      # so a run that's cut off says what was going
+                            for done in wait(going, return_when=FIRST_COMPLETED).done:
+                                f = going.pop(done)
+                                try:
+                                    verdict, why, secs, text, bad = done.result()
+                                except Exception as e:      # a full disk, say: this file wasn't tested, so it failed
+                                    verdict, why, secs, text, bad = 'failed', f'its run couldn\'t be made ({e!r})', 0, '', False
+                                print(f'::group::{f}{note}')
+                                show(f, verdict, why, secs, text)
+                                results.append((f, verdict, why))
+                                broken = broken or bad      # the rest would fail the same way: start no more, but hear out the ones going
+                    except BaseException:
+                        sweep(top)
+                        raise
+        return results, broken
+    finally:
+        sweep(top)
+        shutil.rmtree(top, ignore_errors=True)
 
 
-def finish(results, s, a, names, pin, minidir, took, at_once=''):
+def finish(results, files, s, a, names, pin, minidir, took, at_once=''):
     """The summary line, what didn't pass, and the exit code."""
+    missed = len(files) * a.repeat - sum(1 for r in results if r[0] in files)
+    if missed > 0:      # never a pass with a file unaccounted for
+        results.append((f'({missed} more)', 'failed', 'never ran'))
     n = {v: sum(1 for r in results if r[1] == v) for v in ('passed', 'failed', 'skipped')}
     mins, secs = divmod(int(took), 60)
     print(f'GATE SUMMARY: {n["passed"]} passed, {n["failed"]} failed, {len(s["lists"].get("known_bugs", []))} known bugs, '
@@ -463,7 +490,7 @@ def main():
         if broken:
             print('SETUP FAILED: the gate stopped at the file above; see why there.', flush=True)
             sys.exit(2)
-        finish(results, s, a, names, clock(man), minidir, time.monotonic() - t_all, f', {jobs} at a time')
+        finish(results, files, s, a, names, clock(man), minidir, time.monotonic() - t_all, f', {jobs} at a time')
     if not a.allow_network and os.environ.get('SCB_GATE_NETNS') != '1':
         into_netns(argv)            # doesn't return
     leak = None if a.allow_network else outside_reachable()
@@ -476,7 +503,7 @@ def main():
         sys.exit(2)
 
     pin = clock(man)
-    farm = build_farm(os.path.join(ROOT, s['fixture']), minidir)
+    farm = build_farm(os.path.join(ROOT, s['fixture']), minidir, os.path.dirname(a.result) if a.result else None)
     url = f'http://127.0.0.1:{a.port}/'
     server = start_server(os.path.join(farm, 'web'), a.port)
     # libfaketime starts the wall clock and the monotonic clock at the pin, and both then run at normal speed.
@@ -492,20 +519,21 @@ def main():
                 verdict, why, secs, text = run_one(f, s, farm, url, env)
                 show(f, verdict, why, secs, text)
                 results.append((f, verdict, why))
-                if server.poll() is not None:
+                dead = server.poll() is not None
+                if dead:
                     print('::error::the local test server stopped during the run', flush=True)
                     results.append(('(local test server)', 'failed', 'stopped'))
                     verdict, why = 'failed', 'the local test server stopped during the run'
                 if a.result:
                     json.dump({'verdict': verdict, 'why': why, 'secs': secs, 'text': text}, open(a.result, 'w'))
-                if server.poll() is not None:
+                if dead:
                     break
     finally:
         stop(server)
         shutil.rmtree(farm, ignore_errors=True)
         if minidir:
             shutil.rmtree(minidir, ignore_errors=True)
-    finish(results, s, a, names, pin, minidir, time.monotonic() - t_all)
+    finish(results, files, s, a, names, pin, minidir, time.monotonic() - t_all)
 
 
 if __name__ == '__main__':

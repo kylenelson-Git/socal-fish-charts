@@ -170,6 +170,26 @@ open(f, 'w').write(json.dumps({'mine': me}))   # another file's copy of the site
 time.sleep(2); got = [json.load(open(f)), json.load(urllib.request.urlopen(sys.argv[1] + 'data/now.json', timeout=5))]
 print(got); sys.exit(0 if got == [{'mine': me}] * 2 else 1)
 """
+WAITED = NOTE + "print('page ' + me); time.sleep(1); print('FAIL ' + me)\\n"
+# what can happen to a file's own run after its test: it finds the run's folder from its own path (the site copy lies in it)
+RESULT = NOTE + """import signal
+box = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+"""
+PASSED_THEN_KILLED = RESULT + "open(os.path.join(box, 'result.json'), 'w').write(json.dumps({'verdict': 'passed', 'why': '', 'secs': 1, 'text': 'ALL PASS'})); os.kill(os.getppid(), signal.SIGKILL); time.sleep(1)\\n"
+ODD_RESULT = "import os, signal\\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'result.json'), 'w').write('[1]'); os.kill(os.getppid(), signal.SIGKILL)\\n"
+NO_SERVER = """import os, signal, sys
+port = sys.argv[1].rstrip('/').rsplit(':', 1)[1]
+for pid in filter(str.isdigit, os.listdir('/proc')):
+    try: c = open(f'/proc/{pid}/cmdline', 'rb').read().split(b'\\0')
+    except OSError: continue
+    if b'http.server' in c and port.encode() in c and os.path.dirname(os.path.dirname(os.path.abspath(__file__))).encode() in b' '.join(c): os.kill(int(pid), signal.SIGKILL)
+print('ALL PASS')
+"""
+STUCK = "import os, signal; os.kill(os.getppid(), signal.SIGSTOP); print('ALL PASS')\\n"   # the file's own run never ends
+STRAY = NOTE + """if os.fork() == 0:
+    os.setsid(); [os.close(k) for k in (0, 1, 2)]; os.execv(sys.executable, [sys.executable, '-c', 'import time; time.sleep(60)', os.path.abspath(__file__)])
+os.kill(os.getppid(), 9)
+"""
 KILLED = NOTE + "import signal; print('about to stop the runner', flush=True); os.kill(os.getppid(), signal.SIGKILL); time.sleep(1)\n"
 
 
@@ -196,12 +216,34 @@ rc, out, seen = many({f'test_{c}.py': OWN for c in 'abc'}, '--jobs', '3')
 check('each file has its own copy of the site and its own server', rc == 0 and '3 passed' in summary(out), out)
 rc, out, seen = many({'test_a.py': NET, 'test_b.py': CLOCK, 'test_c.py': DATA, 'test_d.py': ARGS}, '--jobs', '4', args={'test_d.py': 'none'})
 check('the blocked network, the pinned clock, the pinned data and a file\'s own arguments hold for each', rc == 0 and '4 passed' in summary(out) and 'Network: off' in summary(out), out)
-BAD = {'a crash': CRASH, 'a printed FAIL': FAIL_LINE, 'a list of FAILS': FAILS_LIST, 'an exit code': "import sys; sys.exit(3)\n", 'its runner stopped': KILLED}
+BAD = {'a crash': CRASH, 'a printed FAIL': FAIL_LINE, 'a list of FAILS': FAILS_LIST, 'an exit code': "import sys; sys.exit(3)\n", 'its runner stopped': KILLED,
+       'a result that says passed from a run that then died': PASSED_THEN_KILLED, 'a result that makes no sense': ODD_RESULT, 'the test server stopped': NO_SERVER}
 for why, body in BAD.items():
     rc, out, seen = many({'test_a.py': OK, 'test_bad.py': body, 'test_c.py': OK, 'test_d.py': OK}, '--jobs', '3')
     check(f'one bad file among several still fails the gate ({why}), and the others still run', rc == 1 and '3 passed, 1 failed' in summary(out) and 'FAILED: test_bad.py' in out and '::error::test_bad.py failed' in out, out)
 rc, out, seen = many({'test_a.py': OK, 'test_hang.py': HANG, 'test_c.py': OK}, '--jobs', '2', timeouts={'test_hang.py': 3})
 check('a hang among several times out and fails', rc == 1 and '2 passed, 1 failed' in summary(out) and 'FAILED: test_hang.py (timed out after 3 s)' in out, out)
+os.environ['SCB_GATE_RUN_EXTRA_S'] = '4'
+rc, out, seen = many({'test_a.py': OK, 'test_stuck.py': STUCK, 'test_c.py': OK}, '--jobs', '2', timeouts={'test_stuck.py': 3})
+del os.environ['SCB_GATE_RUN_EXTRA_S']
+check('a file whose own run never ends is stopped and fails', rc == 1 and '2 passed, 1 failed' in summary(out) and 'FAILED: test_stuck.py' in out, out)
+rc, out, seen = many({'test_stray.py': STRAY, 'test_b.py': SLOW}, '--jobs', '2')
+def running(word): return [p for p in filter(str.isdigit, os.listdir('/proc')) if os.path.exists(f'/proc/{p}/cmdline') and word in open(f'/proc/{p}/cmdline', 'rb').read()]
+check('nothing a dead run left behind goes on beside the next files', rc == 1 and not running(b'test_stray.py'), [running(b'test_stray.py'), out])
+def broken_setup(d):   # the second file's own run can't be set up: it takes the pinned clock's library away from itself
+    p = os.path.join(d, 'tools', 'run_gate.py'); t = open(p).read(); a = "    lib = faketime_lib()\n"; assert a in t
+    open(p, 'w').write(t.replace(a, a + "    if a.only == ['test_b.py']: lib = None\n"))
+notes = tempfile.mkdtemp(prefix='scb-notes-'); os.chmod(notes, 0o777); made.append(notes)
+d = mini({'gate': [f'test_{c}.py' for c in 'abcdef']}, {**{f'test_{c}.py': SLOW for c in 'bcdef'}, 'test_a.py': WAITED}); broken_setup(d)
+rc, out = run(d, '--jobs', '2', extra_env={'SCB_NOTES': notes})
+check('a run that can\'t be set up stops the gate with exit 2 and starts no more, and the file beside it is still heard', rc == 2 and 'libfaketime is missing' in out and '::error::test_a.py failed' in out and not {'test_e.py', 'test_f.py'} & set(noted(notes)), out)
+rc, out, seen = many({f'test_{c}.py': SLOW for c in 'abcd'}, '--jobs', '1')
+check('--jobs 1 runs every file, one at a time', rc == 0 and '4 passed' in summary(out) and len(seen) == 4 and 'at a time' not in summary(out), out)
+rc, out, seen = many({'test_a.py': OK, 'test_dead.py': NO_SERVER, 'test_c.py': OK, 'test_d.py': OK}, '--jobs', '1')
+check('one at a time, a test server that stops fails the gate, and the files that never ran are counted', rc == 1 and 'the local test server stopped' in out and '2 more' in out, out)
+rc, out, seen = many({f'test_{c}.py': SLOW for c in 'abcdefghij'[:(os.cpu_count() or 1) + 2]}, more={'jobs': {'gate': 99}})
+cores = (os.cpu_count() or 1) - 1
+check('suites.json never gets more at once than the machine\'s cores less one', rc == 0 and (f'{cores} at a time' in summary(out) or cores < 2), [cores, summary(out)])
 rc, out, seen = many({'test_a.py': OK, 'test_skip.py': SKIP}, '--jobs', '2')
 check('a skip among several is still counted and named', rc == 0 and '1 passed, 0 failed' in summary(out) and '1 skipped' in summary(out) and 'SKIPPED: test_skip.py' in out, out)
 rc, out, seen = many({'test_a.py': SLOW, 'test_alone.py': SLOW, 'test_c.py': SLOW, 'test_d.py': SLOW, 'test_alone2.py': SLOW}, '--jobs', '3', more={'alone': ['test_alone.py', 'test_alone2.py']})
@@ -214,7 +256,7 @@ check('and so does one in "first"', rc == 2 and 'test_gone.py' in out and not se
 rc, out, seen = many({'test_a.py': SLOW, 'test_b.py': SLOW, 'test_long.py': SLOW}, '--jobs', '2', more={'first': ['test_long.py']})
 check('a long file named in "first" starts in the first round', rc == 0 and seen['test_long.py']['start'][0] < max(v['start'][0] for v in seen.values()), seen)
 rc, out, seen = many({f'test_{c}.py': SLOW for c in 'abcd'}, more={'jobs': {'gate': 2}})
-check('suites.json sets how many the gate runs at once (never more than the machine\'s cores less one)', rc == 0 and (f'{min(2, (os.cpu_count() or 2) - 1)} at a time' in summary(out) or (os.cpu_count() or 1) < 3), out)
+check('suites.json sets how many the gate runs at once', rc == 0 and (f'{min(2, (os.cpu_count() or 2) - 1)} at a time' in summary(out) or (os.cpu_count() or 1) < 3), out)
 rc, out, seen = many({'test_a.py': SLOW, 'test_b.py': SLOW}, '--list', 'server', lists={'gate': [], 'server': ['test_a.py', 'test_b.py']}, more={'jobs': {'gate': 2}})
 check('and only for the gate: another list still runs one at a time', rc == 0 and 'at a time' not in summary(out) and max(v['start'][0] for v in seen.values()) >= min(v['end'][0] for v in seen.values()), [seen, out])
 rc, out, seen = many({'test_a.py': OK, 'test_b.py': SLOW}, '--jobs', '2', '--repeat', '2')
