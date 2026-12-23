@@ -315,6 +315,80 @@ async def red(b):   # Night vision turns white and orange into one red: a doubtf
     ctx, pg = await page(b, screen="night", nightRed=True); await lay(pg, A)
     c = await pg.evaluate("(() => { const li = document.querySelector('#asList li'); li.classList.add('doubt'); return [document.documentElement.dataset.sd, getComputedStyle(li, '::before').color]; })()"); check("a_doubtful_number_can_be_read_in_night_vision", c == ["nv", "rgb(0, 0, 0)"], c); await ctx.close()
 
+async def written(b):   # every way a list can be written: each spot lands where it says, and a list that can be read two ways says so. (text, the positions or None, hard to read: 1, 0 or None for either)
+    ctx, pg = await page(b)
+    for i, (text, want, hard) in enumerate((
+        ("google.com/maps/place/Reef/@32.7721,-117.3843,17z/data=!3m1!8m2!3d32.7621000!4d-117.3743000", [[32.7621, -117.3743]], 0),
+        ("maps.google.com/maps/place/Reef/@32.7721,-117.3843,17z/data=!3m1!8m2!3d32.7621000!4d-117.3743000", [[32.7621, -117.3743]], 0),
+        ("https://www.google.com/maps/place/Kelp Edge/@32.7721,-117.3843,17z/data=!3d32.7621!4d-117.3743", [[32.7621, -117.3743]], 0),
+        ("Reef https://www.google.com/maps/place/Reef/@32.7721,-117.3843,17z/data=!3m1!8m2!3d32.7621000!4d-117.3743000 good", [[32.7621, -117.3743]], 0),
+        ("32 45.123\u00b0 N, 117 22.456\u00b0 W", [[32.75205, -117.374267]], 0),
+        ("32 45.123\u00b0N 117 22.456\u00b0W\n32 45.123* 117 22.456*", [[32.75205, -117.374267], [32.75205, -117.374267]], 0),
+        ("32 25\u00b0 N 117 22\u00b0 W", [[32.416667, -117.366667]], None),
+        ("25 32\u00b045'N 117\u00b022'W 28 ft", [[32.75, -117.366667]], 0),
+        ("Reef 28.5 ft: 117.3743\u00b0W 32.7621\u00b0N", [[32.7621, -117.3743]], 0),
+        ("Reef 28.5: 117.3743\u00b0W 32.7621\u00b0N", None, 1),
+        ("Reef 28.5: -117.3743, 32.7621 m", None, 1),
+        ("Reef A\nhttps://www.google.com/maps/search/?api=1&query=32.7621%2C-117.3743\n32.8000, -117.4000", [[32.7621, -117.3743], [32.8, -117.4]], 0),
+        ("A 117 22.456 W, 32 45.123 N\nB 117 30.000 W, 33 10.000 N", [[32.75205, -117.374267], [33.166667, -117.5]], 0),
+        ("117 22 27 W 32 45 07 N", [[32.751944, -117.374167]], 0),
+        ("117 22.456, 32 45.123, 90 ft", [[32.75205, -117.374267]], 0),
+        ("Marker 117 22 32 45.123 N 117 22.456 W", None, 1),
+        ("-117.3743;32.7621;28.5\n-117.4000;32.8000;30.5", [[32.7621, -117.3743], [32.8, -117.4]], 0),
+        ("Lon: -117.3743\nLat: 32.7621\nDepth: 28.5\nLon: -117.4000\nLat: 32.8000\nDepth: 30.5", [[32.7621, -117.3743], [32.8, -117.4]], 0),
+        ("Reef B 28.5 ft\nLon: -117.3743\nLat: 32.7621", [[32.7621, -117.3743]], 0),
+        ("28.5\n-117.3743\n32.7621", None, 1),
+        ("Reef\n118.5 ft\n32.7621\n-117.3743", [[32.7621, -117.3743]], 0),
+        ("Reef\n118.5\n32.7621\n-117.3743", None, 1),
+        ("Reef;118.5 ft;32.7621;-117.3743", [[32.7621, -117.3743]], 0),
+        ("Latitude 32.7621 North\nLongitude 117.3743 West, 28.5 ft", [[32.7621, -117.3743]], 0),
+        ("32.7621 deg\n-117.3743, 28.5", [[32.7621, -117.3743]], 0),
+        ("32.76\n-117.37, 28.125", None, 1),
+        ("32 45 07 117 22 27, 90 ft", [[32.751944, -117.374167]], 0),
+        ("32 45 07, 117 22 27", [[32.751944, -117.374167]], 0),
+        ("Reef 32 45, 117 22", [[32.75, -117.366667]], 0),
+        ("S32 45.123 E117 22.456", None, 1),
+        ("S 32.7621 E 117.3743", None, 1),
+        ("32.7621, 117.3743 East", None, 1),
+        ("32.7621, 117.3743 E.", None, 1),
+        ("32.7621, 117.3743 E - reef", None, 1),
+        ("117.3743 E, 32.7621 S", None, 1),
+        ("Kelp edge S 32 45.123 117 22.456", [[32.75205, -117.374267]], 0),
+        ("Kelp edge E 32.7621, -117.3743", [[32.7621, -117.3743]], 0),
+        ("-117.3743, 32.7621, 118.5 ft", [[32.7621, -117.3743]], 0),
+        ("32.7621, -117.3743 Ft Rosecrans", [[32.7621, -117.3743]], 0),
+        ("32.76, -117.37 Ft Rosecrans", [[32.76, -117.37]], 0),
+        ("32 45. 123 117 22. 456", [[32.75205, -117.374267]], 0),
+        ("32 45, 123 117 22, 456", [[32.75205, -117.374267]], 0),
+        ("Reef A; 32.7621; -117.3743; Reef B; 32.8; -117.4", [[32.7621, -117.3743], [32.8, -117.4]], 0),
+        ("Reef;32.7621;-117.3743;nice", [[32.7621, -117.3743]], 0),
+        ("Reef;32,7621;-117,3743", [[32.7621, -117.3743]], None),
+        ("A 32.7621,-117.3743; B 32.8,-117.4", [[32.7621, -117.3743], [32.8, -117.4]], 0),
+        ("32.7621\n-117.3743\n32.8000\n-117.4000\n32.8500\n-117.4500", [[32.7621, -117.3743], [32.8, -117.4], [32.85, -117.45]], 0),
+        ("32.7621\n-117.3743\n28.5\n32.8000\n-117.4000\n30.5", [[32.7621, -117.3743], [32.8, -117.4]], 0),
+        ("32.7621\n-117.3743\n118.5\n32.8000\n-117.4000\n30.5", [[32.7621, -117.3743], [32.8, -117.4]], 0),
+        ("-117.3743\n32.7621\n-117.4000\n32.8000", [[32.7621, -117.3743], [32.8, -117.4]], 0),
+        ("32.7621, -117.3743, 90 ft", [[32.7621, -117.3743]], 0),
+        ("Reef,32.7621,-117.3743,28.956", [[32.7621, -117.3743]], 0),
+        ("https://www.google.com/maps/place/32%C2%B045'43.6%22N+117%C2%B022'27.5%22W/", [[32.762111, -117.374306]], 0),
+        ("https://www.google.com/maps/place/32%C2%B045'43.6%22N+117%C2%B022'27.5%22W/@32.7721,-117.3843,17z/data=!3d32.7621!4d-117.3743", [[32.762111, -117.374306]], 0),
+        ("-117.3743\n32.7621, 118.5\n-117.4000\n32.8000, 28.5", [[32.7621, -117.3743], [32.8, -117.4]], None),
+        ("32.7621;-117.3743;28.5", [[32.7621, -117.3743]], 0),
+        ("Reef\n30 58 03\n114 30 28\t28.5", None, 1),
+        ("31\u00b035\u203251\u2033N; 119\u00b001\u203231\u2033W 28.5", [[31.5975, -119.025278]], 0),
+        ("Spot 117 24 22 50 N, 120 10 51 W", [[24.380556, -120.180833]], 0),
+        ("Reef A\n21.67\n-118.79\n33.34\nReef B", None, 1),
+        ("Reef 119.5\n34.4972\n-118.1783\nWreck", None, 1),
+        ("Ledge 118.5\n32.7621, -117.3743", [[32.7621, -117.3743]], 0),
+        )):
+        r = (await pg.evaluate("t => sfcT.parseSpots(t)", text))["spots"]; check(f"written_{i + 1}", r and (want is None or [[x["lat"], x["lon"]] for x in r] == want) and (hard is None or all(bool(x["two"]) == bool(hard) for x in r)), (text, r))
+    for i, name in enumerate(("Marker 2023-05-14 06:30", "Ledge 24 30", "The 182", "Kelp 28.5")):   # a name over the numbers in a picture: the line it becomes reads the same
+        r = await pg.evaluate("t => { const a = sfcT.parseSpots(t), b = sfcT.parseSpots(a.spots.map(x => x.raw).join('\\n')); return [a, b].map(r => r.spots.map(x => [x.lat, x.lon, !!x.two])); }", name + "\n32 45.123 N 117 22.456 W"); check(f"a_picture_line_reads_the_same_{i + 1}", r[0] == r[1] == [[32.75205, -117.374267, False]], (name, r))
+    r = await pg.evaluate("t => { const s = performance.now(); sfcT.parseSpots(t); return performance.now() - s; }", "32.76" + " " * 4000 + "x\n32.7621, -117.3743"); check("a_long_gap_is_quick", r < 1000, r)
+    await pg.evaluate("document.querySelector('#asClose').click(); document.querySelector('#mineAdd').click()"); await pg.fill("#asText", "\n".join([f"{32 + i / 1000:.4f}, -117.3743" for i in range(230)] + ["Ledge 28.5, -117.3743, 32.7621", "33.1000, -117.4000"]))
+    r = await pg.evaluate("[document.querySelectorAll('#asList li.doubt').length, document.querySelectorAll('.aspin.doubt').length, document.querySelector('#asList .more').textContent]"); check("one_that_is_hard_to_read_is_always_listed", r == [1, 1, "and 1 more"], r)
+    await ctx.close()
+
 async def pasted(b):   # lists copied from a page or a note: the names leave out list numbers, web addresses and stray brackets, and the positions stay as they were
     ctx, pg = await page(b); P, W = "32.7621, -117.3743", "https://example.com/a/12"
     for i, (text, want) in enumerate((
@@ -360,9 +434,9 @@ async def many(b):   # a long pasted list: typing a name stays quick
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        res = await asyncio.gather(*(f(b) for f in (names, edits, follow, numbers, layout, keyboard, red, pasted)), return_exceptions=True)
+        res = await asyncio.gather(*(f(b) for f in (names, edits, follow, numbers, layout, keyboard, red, pasted, written)), return_exceptions=True)
         res += await asyncio.gather(many(b), return_exceptions=True)   # (on its own: it measures time)
-        for f, r in zip(("names", "edits", "follow", "numbers", "layout", "keyboard", "red", "pasted", "many"), res): check(f"{f}_ran", r is None, repr(r))
+        for f, r in zip(("names", "edits", "follow", "numbers", "layout", "keyboard", "red", "pasted", "written", "many"), res): check(f"{f}_ran", r is None, repr(r))
         gone = [x for x in sent if x[0] != "GET" or any(w in x[1] for w in ("182", "Old%20rock", "Kelp%20edge", "117.374", "22.456"))]
         check("names_and_positions_in_no_request", not [x for x in gone if "/tiles/" not in x[1]], gone[:3]); check("no_errors", not errs, errs[:3]); await b.close()
 asyncio.run(run())
