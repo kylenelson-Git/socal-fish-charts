@@ -230,6 +230,7 @@ body.homeon #tools #btnLayers { display: grid; }
 /* over Home: a note, and the what's-new card (it tells an updating phone about Home) */
 body.homeon #toast { z-index: 5300; }
 body.homeon #newsCard { z-index: 5200; }
+body.homeon #logForm { z-index: 5100; }   /* over Home too: Back while a catch is being edited keeps it in sight */
 
 /* the root's color (v0.29.1, Kyle: "get rid of this white on the bottom"): an iPhone Home Screen app ends the page short of the
    bottom and tints the status bar from the root (see iosGap in app.js), so the root follows the screen. Home and its port

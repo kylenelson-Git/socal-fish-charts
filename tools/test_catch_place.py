@@ -311,6 +311,18 @@ async def main():
             mv = dict(log[299], lat=33.31, lon=-118.33); await pg.evaluate("sfcT.catchPlace.fill(); 0"); await pg.wait_for_timeout(40); await pg.evaluate(PUT, [mv]); await pg.wait_for_timeout(2500)
             e = next(x for x in await pg.evaluate(LOGS) if x["id"] == "o299"); check("r11_the_fill_in_never_undoes_a_move", near(e, 33.31, -118.33), e); check("r11_and_still_fills_in", sum("sun" in x["cond"] for x in await pg.evaluate(LOGS)) >= 299); await ctx.close()
 
+        async def s_back():   # Back while a catch is being edited: the form and what's typed in it are never left behind Home
+            ctx, pg = await page(log=[entry("a", *SEA)])
+            await pg.goto(BASE + "index.html", wait_until="domcontentloaded"); await pg.wait_for_selector("body[data-ready='1']"); await pg.wait_for_timeout(600)
+            await tap(pg, '#home [data-go=log], #home [data-sec=log], #hbar [data-bar=log]'); await pg.wait_for_timeout(500); await pg.click('.hlrow[data-id="a"]'); await pg.wait_for_timeout(400); await pg.click('#hlogDetail [data-act=edit]'); await pg.fill('#lfNotes', 'half typed')
+            for _ in range(3):
+                if await pg.evaluate("document.body.dataset.sec") == 'home': break
+                await pg.evaluate("history.back()"); await pg.wait_for_timeout(500)
+            r = await pg.evaluate("(() => { const f = document.querySelector('#logForm'), b = document.querySelector('#lfSave').getBoundingClientRect(), e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return [document.body.dataset.sec, f.hidden, f.inert, f.getAttribute('aria-hidden'), !!e && e.id]; })()")
+            check("back_never_leaves_the_form_behind_home", r == ['home', False, False, None, 'lfSave'], r)
+            await ways(pg); await pg.click('#lfWays [data-way=map]'); await pg.wait_for_timeout(400); t0 = await T(pg, '#plAt'); await pull(pg); check("back_the_pin_works_over_home", await T(pg, '#plAt') not in ('', t0), t0); await pg.click('#plCancel')
+            got = await save(pg); check("back_the_edit_saves", got["a"]["notes"] == 'half typed' and await pg.evaluate("document.querySelector('#logForm').hidden && document.querySelector('#map').inert === (document.body.dataset.sec !== 'map')"), got); check("back_no_errors", not pg.errs, pg.errs); await ctx.close()
+
         # ---- the second review of Dec 23 ----
         async def s_wait2():   # 1, 2, 6, 7, 8
             ctx, pg = await page(log=[entry("a", *SEA)])
@@ -355,7 +367,7 @@ async def main():
         await asyncio.gather(*(run(f) for f in (s_open, s_wait, s_nogps, s_type)))
         await asyncio.gather(*(run(f) for f in (s_pin, s_cond, s_backup, s_spot, s_fit)))
         await asyncio.gather(*(run(f) for f in (s_pages, s_far, s_races, s_look, s_unused, s_boat, s_fill)))
-        await asyncio.gather(*(run(f) for f in (s_wait2, s_keep)))
+        await asyncio.gather(*(run(f) for f in (s_wait2, s_keep, s_back)))
         await b.close()
     print(f"{passes} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)
 
