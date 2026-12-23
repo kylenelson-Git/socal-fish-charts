@@ -178,7 +178,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #readout.me .mesub { font-size: 13px; color: var(--sub); margin: 1px 0 9px; font-variant-numeric: tabular-nums; }
 #readout.me .row { display: flex; gap: 8px; } #readout.me .row .btn { flex: 1 1 0; width: auto; min-height: 50px; padding: 0 6px; font-size: 16px; } #readout.me #meHere { background: var(--chip); color: var(--ink); }
 html[data-sd="nv"] #readout.me :is(.mest, .mewhy) { color: var(--ink); } html[data-sd="nv"] #readout.me .mewhy.mxrow { background: none; } html[data-sd="nv"] #readout.me #meGo { background: #000; border: 1px solid var(--ink); color: var(--ink); }   /* the red filter leaves too little of a green, a yellow or a blue */
-@media (max-height: 480px) and (max-width: 899px) { #readout.me .mepos { font-size: 19px; gap: 0 10px; } #readout.me:has(.mewhy) .mesub { display: none; } #readout.me .mewhy { margin-bottom: 4px; } #readout.me .mepos:has(+ .mesub) { margin-bottom: 3px; } }   /* on its side: one line, and the warning says what matters */
+@media (max-height: 480px) and (max-width: 899px) { #readout.me .mepos { font-size: 19px; gap: 0 10px; } #readout.me:has(.mewhy:not([hidden])) .mesub { display: none; } #readout.me .mewhy { margin-bottom: 4px; } #readout.me .mepos:has(+ .mesub) { margin-bottom: 3px; } }   /* on its side: one line, and the warning says what matters */
 @media (max-height: 480px) and (max-width: 899px) {   /* on its side under the Go To panel there's only a strip of map: the card lies flat along the bottom, two rows */
   body.navigating #readout.me:not([hidden]) { display: grid; grid-template: "head pos x" auto "sub row row" auto / minmax(150px, auto) 1fr 44px; gap: 2px 12px; align-items: center; width: auto; right: 0; border-radius: 14px 14px 0 0; padding-top: 4px; padding-bottom: 6px; }
   body.navigating #readout.me .pos { display: contents; } body.navigating #readout.me .mest { grid-area: head; } body.navigating #readout.me .pos .x { position: static; grid-area: x; }
@@ -242,6 +242,7 @@ table.buoys .n { text-align: right; font-variant-numeric: tabular-nums; white-sp
 /* your boat: a red arrow with a white rim (a dot when stopped), and a slow pulse */
 .boat { pointer-events: none; border-radius: 50%; } .boat > * { pointer-events: none; }
 .boat.leaflet-interactive::before { content: ""; position: absolute; inset: -6px; border-radius: 50%; }   /* 56 px to tap, for wet hands */
+body:is(.routing, .placing) .boat.leaflet-interactive { pointer-events: none; }   /* choosing a place or a route: every touch goes to the map, or to the point being dragged */
 .boat svg { position: absolute; left: 0; top: 0; width: 44px; height: 44px; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); }
 .boat .arrow { fill: #e8112d; stroke: #fff; stroke-width: 3.2; stroke-linejoin: round; paint-order: stroke; display: none; }
 .boat .dot { fill: #e8112d; stroke: #fff; stroke-width: 4; }
