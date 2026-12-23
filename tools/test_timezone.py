@@ -37,7 +37,7 @@ async def labels(b, late):
     await pg.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())
     await pg.route(f'**/data/{late}*', slow)
     await pg.goto(BASE + "index.html#map"); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(4000)
-    out = await pg.evaluate("[...document.querySelectorAll('.leaflet-tags-pane .leaflet-marker-icon')].map(x => x.innerText)")
+    out = await pg.evaluate("[...document.querySelectorAll('.leaflet-tags-pane .leaflet-marker-icon')].map(x => x.innerText).filter(x => x.trim())")   # the bait icons have no words, and load in their own time
     await pg.close(); return out
 async def main():
     fails = []
