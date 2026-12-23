@@ -14,7 +14,7 @@ concurrency:
 jobs:
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 180   # (Dec 23: 0.36.56's run took 77 minutes, and the releases up to 0.36.70 add about 40; before that, a run took 71 of 90 minutes) the suite grew past 45 min with v0.36.4 (run 49361151924 timed out at test_printmaker, no failures)
+    timeout-minutes: 180   # (Dec 23: a run took 71 of 120 minutes, and more tests are on the way) the suite grew past 45 min with v0.36.4 (run 49361151924 timed out at test_printmaker, no failures)
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

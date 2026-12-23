@@ -90,8 +90,7 @@ jobs:
     # 60, not 30: a push run builds the data (up to about 17 minutes when NOAA is slow) and then runs the test gate (about 15
     # minutes and growing). At 30 the Dec 12 push run for the hourly-data change was cut off inside the gate and never deployed.
     # 90, not 60 (Kyle, Dec 15): five push runs on Dec 15 took 54 to 60 minutes, one with 20 seconds to spare.
-    # 120, not 90 (Dec 23): the push run for 0.36.54 took about 86 minutes, and 0.36.56 adds two test files (about 5 minutes).
-    # 180, not 120 (Dec 23): 0.36.56's push run took 86 minutes, and the releases up to 0.36.70 add about 40 minutes of tests.
+    # 180, not 120 (Dec 23): the push runs for 0.36.54 and 0.36.56 took about 86 minutes, and 0.36.57 to 0.36.62 add test files. A run cut off here publishes nothing.
     timeout-minutes: 180
     # The switch for NASA's PACE water color (pipeline/pace.py, the spec's "NASA PACE water color: the data contract"): "0" is
     # off, and with it off the build is byte for byte what it was before PACE. "1" turns it on, only with Kyle's OK.
