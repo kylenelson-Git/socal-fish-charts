@@ -2,14 +2,8 @@
 // Saturday, Dec 12, 2026, Pacific: sunrise 6:43 AM, sunset 4:44 PM. The clock reads noon on Dec 11.
 'use strict';
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
-const source = fs.readFileSync(process.argv[2] || path.resolve(__dirname, '../web/app.js'), 'utf8');
-const start = source.indexOf('const Safety = (() => {');
-const end = source.indexOf('\n})();', start);
-assert(start > 0 && end > start);
-const Safety = vm.runInNewContext(source.slice(start, end + 6) + '\nSafety;');
+const Safety = require('./safety_section.cjs')(process.argv[2] || path.resolve(__dirname, '../web/app.js'));
 
 const at = clock => Date.parse(`2026-12-12T${clock}:00-08:00`);
 const now = Date.parse('2026-12-11T12:00:00-08:00');
