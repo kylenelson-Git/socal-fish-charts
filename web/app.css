@@ -1199,6 +1199,7 @@ body.spot-open #hud { display: none; }
 #opTools { display: grid; grid-template-columns: repeat(6, minmax(max-content, 1fr)); gap: 4px; } #opTools button { min-width: 0; height: 48px; padding: 0; display: grid; justify-items: center; align-content: center; gap: 0; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--ink); font-size: 11px; font-weight: 600; letter-spacing: -.25px; white-space: nowrap; }
 #opTools .ic, #opTools svg { width: 23px; height: 23px; } #opTools svg { stroke: currentColor; stroke-width: 2; fill: currentColor; } #opTools svg [fill="none"] { fill: none; } #opTools button.on, #opTools button.rec { background: var(--navy); color: #fff; }
 @media (max-width: 359px), (max-height: 480px) and (max-width: 640px) { #dayBar .segs { gap: 4px; } #dayBar .seg button { font-size: 11.5px; padding: 0 1px; letter-spacing: -.3px; } }
+@media (max-width: 359px) { #tempOpts:has(#obTracks:not([hidden])) button { font-size: 11.5px !important; letter-spacing: -.3px; }   /* five switches in a row where letters are wide */ }
 @media (max-width: 359px) { #opTools button { font-size: 9.6px; } #optPanel .optrow:not(.scrolls) button { font-size: 12.5px; } #credits { font-size: 10.5px; } #optPanel .beta { font-size: 12.5px; } }
 /* on its side, the panel stands at the right and leaves the views and the key in sight */
 @media (max-height: 480px) { #optPanel { left: auto; width: calc(100vw - 226px - var(--safe-l)); max-height: calc(100vh - var(--low) - 50px); } }

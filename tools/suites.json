@@ -94,7 +94,8 @@
     "test_short_panel.py",
     "test_layer_buttons.py",
     "test_top_label.py",
-    "test_goto_hide.py"
+    "test_goto_hide.py",
+    "test_track_lines.py"
   ],
   "server": [
    "test_crew_server.mjs"
