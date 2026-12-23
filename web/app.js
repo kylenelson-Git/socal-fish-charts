@@ -3195,7 +3195,7 @@ $('#botStyle').onclick = e => { const b = e.target.closest('button[data-tone]');
 for (const id of ['botOpts', 'tempOpts']) $('#' + id).onclick = e => { const b = e.target.closest('button[data-opt]'); if (!b) return;
   const c = $('#' + b.dataset.opt); c.checked = !c.checked; c.dispatchEvent(new Event('change', { bubbles: true })); optsUI(); };
 $('#tbNote').onclick = () => { const n = $('#tbNote'), w = n.classList.contains('warn');   // a heads-up opens in full on the first tap and Today (where it's spelled out) on the next; an upwelling outlook opens Today
-  if (n.classList.contains('upw') || (w && n.classList.contains('open'))) { n.classList.remove('open'); n.setAttribute('aria-expanded', 'false'); tab('today'); sheet(true); }
+  if (n.classList.contains('upw') || (w && n.classList.contains('open'))) { n.classList.remove('open'); n.setAttribute('aria-expanded', 'false'); optShow(false); tab('today'); sheet(true); }
   else n.setAttribute('aria-expanded', String(n.classList.toggle('open'))); };
 new MutationObserver(() => botUI()).observe($('#readout'), { attributes: true, attributeFilter: ['hidden'] });
 new MutationObserver(() => { botUI(); document.body.classList.toggle('routing', !$('#routebar').hidden); }).observe($('#routebar'), { attributes: true, attributeFilter: ['hidden'] });   // the route bar needs the room the last round button takes
@@ -3418,7 +3418,7 @@ function optShow(on, from = $('#btnLayers')) {
   if (on) { $('#opLive').hidden = $('#btnLive').hidden; botUI(); optsUI(); el.focus({ preventScroll: true }); } else if (had && optShow.from) optShow.from.focus({ preventScroll: true });
   dayUI();
 }
-$('#btnLayers').onclick = () => optShow($('#optPanel').hidden);
+$('#btnLayers').onclick = () => { if ($('#sheet').dataset.state !== 'closed' && !$('#p-layers').hidden && innerWidth < 900) setSheet('closed'); else optShow($('#optPanel').hidden); };   // with the full list up, the same button puts it away
 $('#optClose').onclick = () => optShow(false);
 $('#btnAll').onclick = () => { optShow(false); tab('layers'); setSheet('half'); };
 $('#opLive').onclick = () => { optShow(false); liveCard(); };

@@ -166,7 +166,7 @@ async def main():
         check("the_map_has_a_layers_button", lay["shown"] and lay["w"] >= 44 and lay["label"] == "Layers", lay)
         check("the_sd_mark_is_the_home_button", brand == {"tag": "BUTTON", "disabled": False, "label": "Saltwater Dashboard Home"}, brand)
         await pg.screenshot(path=f"{OUT}/map-iphone15.png")
-        await pg.click('#btnLayers'); await pg.wait_for_timeout(500)
+        await pg.click('#btnLayers'); await pg.wait_for_timeout(300); await pg.click('#btnAll'); await pg.wait_for_timeout(500)
         s3 = await st(pg)
         check("layers_opens_the_layers_panel_on_the_map_with_no_tabs", s3["sec"] == "map" and s3["hash"] == "#map" and s3["sheet"] == "half" and s3["panel"] == ["p-layers"] and s3["tabs"] == [] and s3["sheetShown"], s3)
         await pg.click('#btnLayers'); await pg.wait_for_timeout(400)
@@ -208,7 +208,7 @@ async def main():
         await pg.click('#stamp'); await pg.wait_for_timeout(500); s = await st(pg)
         check("the_stamp_opens_plans_today", s["sec"] == "plan" and s["panel"] == ["p-today"] and s["hash"] == "#plan", s)
         await pg.click('#sheetClose'); await pg.wait_for_timeout(500); s = await st(pg)
-        await pg.click('#stamp'); await pg.wait_for_timeout(400); await pg.click('#btnLayers'); await pg.wait_for_timeout(500); s2 = await st(pg)
+        await pg.click('#stamp'); await pg.wait_for_timeout(400); await pg.click('#btnLayers'); await pg.wait_for_timeout(300); await pg.click('#btnAll'); await pg.wait_for_timeout(500); s2 = await st(pg)
         check("layers_from_a_section_is_the_maps_layers_panel", s2["sec"] == "map" and s2["panel"] == ["p-layers"] and s2["sheet"] == "half" and s2["tabs"] == [], s2)
         await pg.click('#btnLayers'); await pg.wait_for_timeout(400); await pg.go_back(); await pg.wait_for_timeout(400); s2 = await st(pg)
         check("and_one_step_back_is_home", s2["home"], s2)
@@ -415,7 +415,7 @@ async def main():
         # ---- 12. a Settings button that does something: back where Settings was opened, or the map when that was Home (its card must show)
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0")
         await pg.click('#tiles [data-go="log"]'); await pg.wait_for_timeout(500)
-        await pg.click('#btnSet'); await pg.wait_for_timeout(400); await pg.click('#setNews'); await pg.wait_for_timeout(700)
+        await pg.click("#btnLayers"); await pg.click("#btnSet"); await pg.wait_for_timeout(400); await pg.click('#setNews'); await pg.wait_for_timeout(700)
         s = await st(pg); news = await pg.evaluate("!document.querySelector('#newsCard').hidden")
         check("from_log_book_a_settings_button_returns_to_log_book", s["sec"] == "log" and s["panel"] == ["p-marks"] and s["sheetShown"] and news and not s["card"], {"s": s, "news": news})
         await pg.click('#newsOk'); await pg.click('#brandHome'); await pg.wait_for_timeout(400)
@@ -575,7 +575,7 @@ async def main():
               return { home: !document.querySelector('#home').hidden, ports: !document.querySelector('#ports').hidden, homeon: body.classList.contains('homeon'), sec: body.dataset.sec || null,
                 inert: [...document.querySelectorAll('body, body *')].filter(e => e.inert).map(e => e.id || e.className), root: getComputedStyle(document.documentElement).backgroundColor, planIn: document.querySelector('#planBox').parentElement.id, trip: !!document.querySelector('#p-trip, [data-tab=trip]'), brand: [b.disabled, b.getAttribute('aria-label')], hook: window.sfcHome || null, covered: ctl }; })()""")
             s = await st(pg)
-            await pg.click('#btnSet'); await pg.wait_for_timeout(300); a = await pg.evaluate("!document.querySelector('#setCard').hidden")
+            await pg.click("#btnLayers"); await pg.click("#btnSet"); await pg.wait_for_timeout(300); a = await pg.evaluate("!document.querySelector('#setCard').hidden")
             await pg.click('#setClose'); await pg.wait_for_timeout(300); b2 = await pg.evaluate("document.querySelector('#setCard').hidden")
             await pg.click('.tabs [data-tab="today"]'); await pg.wait_for_timeout(400); s2 = await st(pg)
             await pg.evaluate("dispatchEvent(new PopStateEvent('popstate', { state: { sfc: 'home', d: 0 } })); dispatchEvent(new HashChangeEvent('hashchange', { newURL: location.href }))"); await pg.wait_for_timeout(300); s3 = await st(pg)   # Home's listeners are gone
@@ -710,7 +710,7 @@ async def main():
         ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0")
         r0 = await pg.evaluate(ROOT) + [await pg.evaluate(TOKC, "--hbg")]
         await pg.click('#mapTile'); await pg.wait_for_timeout(400); r1 = await pg.evaluate(ROOT)
-        await pg.click('#btnLayers'); await pg.wait_for_timeout(400); r1b = await pg.evaluate(ROOT); await pg.click('#btnLayers'); await pg.wait_for_timeout(300)
+        await pg.click('#btnLayers'); await pg.wait_for_timeout(300); await pg.click('#btnAll'); await pg.wait_for_timeout(400); r1b = await pg.evaluate(ROOT); await pg.click('#btnLayers'); await pg.wait_for_timeout(300)
         await pg.click('#brandHome'); await pg.wait_for_timeout(300); await pg.click('#tiles [data-go="plan"]'); await pg.wait_for_timeout(500); r2 = await pg.evaluate(ROOT)
         await pg.go_back(); await pg.wait_for_timeout(300)
         await pg.evaluate("sfcT.S.screen = 'night'; sfcT.screenApply()"); await pg.click('#mapTile'); await pg.wait_for_timeout(400); r3 = await pg.evaluate(ROOT)
@@ -725,7 +725,7 @@ async def main():
         await pg.click('#brandHome'); await pg.wait_for_timeout(400); i0 = await pg.evaluate(INL)
         await pg.click('#mapTile'); await pg.wait_for_timeout(400); i1 = await pg.evaluate(INL)
         await pg.evaluate("sfcT.S.screen = 'day'; sfcT.screenApply()"); await pg.wait_for_timeout(300); i2 = await pg.evaluate(INL)
-        await pg.click('#btnLayers'); await pg.wait_for_timeout(400); i3 = await pg.evaluate(INL); await pg.click('#btnLayers'); await pg.wait_for_timeout(300)
+        await pg.click('#btnLayers'); await pg.wait_for_timeout(300); await pg.click('#btnAll'); await pg.wait_for_timeout(400); i3 = await pg.evaluate(INL); await pg.click('#btnLayers'); await pg.wait_for_timeout(300)
         await pg.click('#brandHome'); await pg.wait_for_timeout(400); i4 = await pg.evaluate(INL)
         bar = await pg.evaluate("(b => b && !b.hidden ? getComputedStyle(b).backgroundColor : null)(document.querySelector('#hbar'))")
         check("the_root_color_is_set_inline_too_homes_on_home_the_maps_on_the_map_in_night_and_day_and_it_follows_each_switch",

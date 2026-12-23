@@ -43,7 +43,7 @@ async def run():
         out["whats_new"] = await pg.evaluate("document.querySelector('#toast').hidden ? '' : document.querySelector('#toast').textContent")
         await pg.screenshot(path=f"{OUT}/1_header.png", clip={"x": 0, "y": 0, "width": 390, "height": 120})
         out["stamp_overflow"] = await pg.evaluate("(() => { const s = document.querySelector('#stamp'); return s.scrollWidth > s.clientWidth + 1; })()")
-        await pg.click("#top button.beta"); await pg.wait_for_timeout(300)
+        await pg.click("#btnLayers"); await pg.click("#optPanel .beta"); await pg.wait_for_timeout(300)
         out["sheet_open"] = await pg.evaluate("!document.querySelector('#fbForm').hidden")
         await pg.click("#fbKind [data-k=idea]"); await pg.fill("#fbText", "Add a button to share a catch with the crew")
         await pg.fill("#fbWho", "kyle@example.com")
@@ -54,7 +54,7 @@ async def run():
         out["post1"] = posts[-1] if posts else None
         # offline: no signal -> saved, then sent by itself when back online
         mode["fail"] = True; await ctx.set_offline(True)
-        await pg.click("#top button.beta"); await pg.fill("#fbText", "Map froze near the 182"); await pg.click("#fbSend"); await pg.wait_for_timeout(800)
+        await pg.click("#btnLayers"); await pg.click("#optPanel .beta"); await pg.fill("#fbText", "Map froze near the 182"); await pg.click("#fbSend"); await pg.wait_for_timeout(800)
         out["toast_offline"] = await pg.text_content("#toast")
         out["queued"] = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.fbQueue') || '[]').length")
         mode["fail"] = False; n_before = len(posts); await ctx.set_offline(False)
@@ -83,7 +83,7 @@ async def run():
         ctx, pg, errs = await ctx_page("")   # no key: the share menu (the shipped app has a key since Dec 14)
         await pg.add_init_script("window.__shared = null; navigator.share = d => { window.__shared = d; return Promise.resolve(); };")
         await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=45000); await pg.wait_for_timeout(3500)
-        await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click(":is(#setCard, #hset) [data-fb]:visible"); await pg.wait_for_timeout(300)
+        await pg.click("#btnLayers"); await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click(":is(#setCard, #hset) [data-fb]:visible"); await pg.wait_for_timeout(300)
         out["info_nokey"] = await pg.text_content("#fbInfo")
         await pg.fill("#fbText", "Tide was wrong at Oceanside"); await pg.click("#fbSend"); await pg.wait_for_timeout(600)
         out["shared"] = await pg.evaluate("window.__shared"); out["closed_after_share"] = await pg.evaluate("document.querySelector('#fbForm').hidden")

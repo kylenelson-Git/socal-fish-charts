@@ -101,7 +101,7 @@ async def run():
         check("layers_come_back", back["cur"] > 0 and back["spots"] > 0 and " wx" not in back["relief"] and "150–300 ft" in back["legend"], {k: v for k, v in back.items() if k != "hud"})
 
         # Temps with a long key: it stops above the crosshair box
-        await pg.click("#modes [data-mode=temps]"); await pg.wait_for_timeout(1500)
+        await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(1500)
         await pg.evaluate("() => { const s = JSON.parse(localStorage.getItem('sfc.state')); return s; }")
         geo2 = await pg.evaluate("() => { const a = document.querySelector('#legend').getBoundingClientRect(), b = document.querySelector('#hud').getBoundingClientRect(); return { legendBottom: a.bottom, hudTop: b.top, legendLeft: a.left, legendRight: a.right, hudLeft: b.left }; }")
         check("long_key_clear_of_box", geo2["legendBottom"] <= geo2["hudTop"] or geo2["legendRight"] <= geo2["hudLeft"], geo2)

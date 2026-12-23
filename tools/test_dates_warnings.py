@@ -66,7 +66,7 @@ async def main():
             r = await pg.evaluate("""(() => { const t = s => { const e = document.querySelector(s); return e && !e.hidden ? e.textContent.replace(/\\s+/g, ' ').trim() : ''; };
               return { home: t('#ageChip'), homeOld: document.querySelector('#ageChip').classList.contains('old'), stamp: t('#stamp'), spots: t('#spotsNote'), heads: t('#headsBox') }; })()""")
             await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(400)
-            await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click(); (document.querySelector('#readout:not([hidden]) .x') || { click() {} }).click()"); await pg.wait_for_timeout(500)
+            await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps')); (document.querySelector('#readout:not([hidden]) .x') || { click() {} }).click()"); await pg.wait_for_timeout(500)
             r["map"] = await pg.evaluate("document.querySelector('#tbNote').textContent"); r["mapWarn"] = await pg.evaluate("document.querySelector('#tbNote').classList.contains('warn')")
             await pg.evaluate("sfcT.num.tap(32.95, -117.75)"); await pg.wait_for_timeout(300)
             r["tap"] = await pg.evaluate("document.querySelector('#rdWater').innerText.replace(/\\s+/g, ' ')")
@@ -153,8 +153,8 @@ async def main():
           return { t: t.trim(), warn: n.classList.contains('warn'), right, box: b.right, h: b.height, end }; })()"""
         for days, tag, old in ((["Nov 30", "Dec 9"], "two_days", False), (["Nov 28", "Dec 7", "Dec 8"], "three_days", True)):
             ctx, pg, errs, _ = await page(color(days), vp=(320, 640), path="index.html#map")
-            await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(300)
-            await pg.evaluate("document.querySelector('#ovPick [data-ov=chl]').click()"); await pg.wait_for_timeout(500)
+            await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(300)
+            await pg.click("#btnLayers"); await pg.evaluate("document.querySelector('#ovPick [data-ov=chl]').click()"); await pg.wait_for_timeout(500)
             n = await pg.evaluate(NOTE.replace("Dec 9", days[-1]))
             check(f"water_color_{tag}: the_dates_come_first_and_fit_a_320_px_phone", re.match(rf"^\W*{days[0]}–{days[-1]}", n["t"]) and 0 < n["right"] <= n["box"] and n["h"] < 34, n)
             check(f"water_color_{tag}: marked_old_like_the_temperatures", n["warn"] == old and (("3 days old" in n["t"]) == old), n)
@@ -265,11 +265,11 @@ async def main():
         # ---- the map's top corner on a phone with the crosshair and the currents on (an iPhone screenshot, Dec 22): the folded "Now" button
         # covered the crosshair's numbers; and an old look's words fit the header
         for vp in ((320, 640), (390, 720), (390, 844)):
-            ctx, pg, errs, _ = await page(chart("2026-12-08"), vp=vp, path="index.html#map", state={"mode": "temps", "ov": "temp", "cross": True, "cur": "now", "toolsOpen": True})
+            ctx, pg, errs, _ = await page(chart("2026-12-08"), vp=vp, path="index.html#map", state={"mode": "temps", "ov": "temp", "cross": True, "cur": "now"})
             await pg.wait_for_timeout(600)
-            o = await pg.evaluate("""(() => { const r = s => document.querySelector(s).getBoundingClientRect(), a = r('#curPick'), b = r('#hud'), t = document.querySelector('#stamp');
+            o = await pg.evaluate("""(() => { const r = s => document.querySelector(s).getBoundingClientRect(), a = r('#waterBtns'), b = r('#hud'), t = document.querySelector('#stamp');
               return { shown: a.width > 0 && b.width > 0, over: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom, pick: [a.left, a.top, a.right, a.bottom], hud: [b.left, b.top, b.right, b.bottom], stamp: t.textContent, cut: t.scrollHeight > t.clientHeight + 1 }; })()""")
-            check(f"map_{vp[0]}x{vp[1]}: the_now_button_never_covers_the_crosshairs_numbers", o["shown"] and not o["over"], o)
+            check(f"map_{vp[0]}x{vp[1]}: the_day_buttons_never_cover_the_crosshairs_numbers", o["shown"] and not o["over"], o)
             check(f"map_{vp[0]}x{vp[1]}: the_headers_words_arent_cut", not o["cut"], o)
             await pg.screenshot(path=f"{OUT}/map-{vp[0]}x{vp[1]}.png"); await ctx.close()
 

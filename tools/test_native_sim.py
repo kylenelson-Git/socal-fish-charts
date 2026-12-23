@@ -159,7 +159,7 @@ async def run():
 
         # 3. restore a backup: marks + a catch with a photo, then the app writes its saved copy
         bk = Path(tempfile.mkdtemp()) / "backup.json"; bk.write_text(json.dumps(BACKUP))
-        await pg.click("#btnSet"); await pg.wait_for_timeout(300)
+        await pg.evaluate("document.querySelector('#btnSet').click()"); await pg.wait_for_timeout(300)
         async with pg.expect_file_chooser() as fc:
             await pg.click("#setRestore")
         await (await fc.value).set_files(str(bk))
@@ -172,7 +172,7 @@ async def run():
         check("saved_copy_marker", bool(await pg.evaluate("localStorage.getItem('sfc.mirrorT')")))
 
         # 4. export and shares use the share sheet, links point at the website
-        await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setBackup"); await pg.wait_for_timeout(2500)
+        await pg.evaluate("document.querySelector('#btnSet').click()"); await pg.wait_for_timeout(300); await pg.click("#setBackup"); await pg.wait_for_timeout(2500)
         last = shares[-1] if shares else {}
         check("export_to_share_sheet", bool(last.get("files")) and last["files"][0].startswith("file:///mock/CACHE:share/saltwater-dashboard-backup-"), last)
         await pg.click("#mineShare"); await pg.wait_for_timeout(300); await pg.click("#mineShare"); await pg.wait_for_timeout(1500)

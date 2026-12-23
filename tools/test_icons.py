@@ -25,9 +25,10 @@ FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # 
 LOOKS = {"day": {"screen": "day"}, "night": {"screen": "night", "nightRed": False}, "sun": {"screen": "sun"}, "nv": {"screen": "night", "nightRed": True}}
 INK = {"day": "rgb(17, 29, 34)", "night": "rgb(232, 225, 211)", "sun": "rgb(10, 15, 18)"}   # each look's --sd-ink (Night vision: red, by its tokens and the frame's filter)
 # the listed buttons (Kyle's picks): selector -> icon name
-MAP_BUTTONS = {"#modes [data-mode=chart]": "chart", "#modes [data-mode=gray]": "bottom", "#modes [data-mode=sat]": "satellite", "#modes [data-mode=temps]": "temps",
-               "#modes [data-mode=wind]": "wind", "#ovPick [data-ov=temp]": "temps", "#ovPick [data-ov=chl]": "water",
-               "#btnLayers": "layers", "#btnLocate": "locate", "#btnMore": "more", "#btnSpot": "mark", "#btnCatch": "catch", "#btnSet": "settings"}
+MAP_BUTTONS = {"#modes [data-mode=chart]": "chart", "#modes [data-mode=gray]": "bottom", "#modes [data-mode=sat]": "satellite", 
+               "#modes [data-mode=wind]": "wind", "#btnTemps": "temps",
+               "#btnLayers": "layers", "#btnLocate": "locate", "#btnSpot": "mark", "#btnCatch": "catch"}
+PANEL_BUTTONS = {"#ovPick [data-ov=temp]": "temps", "#ovPick [data-ov=chl]": "water", "#btnAll": "layers", "#btnSet": "settings"}   # in the Layers panel (Dec 22: less covering the map)
 HOME_BUTTONS = {"#tiles [data-go=groups]": "groups", "#tiles [data-go=plan]": "tripplan", "#tiles [data-go=log]": "fishing", "#tiles [data-go=settings]": "settings"}
 BAR_BUTTONS = {"#hbar [data-bar=map]": "chart", "#hbar [data-bar=plan]": "tripplan", "#hbar [data-bar=log]": "fishing", "#hbar [data-bar=groups]": "groups"}
 # simple symbols that may stay as text (the requirement: the warning symbol, check marks and arrows stay simple)
@@ -97,8 +98,8 @@ NVPIX = """(async b64 => { const img = new Image(); img.src = 'data:image/png;ba
 DIFF = """(async ([a, b]) => { const load = async s => { const i = new Image(); i.src = 'data:image/png;base64,' + s; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return x.getImageData(0, 0, c.width, c.height).data; };
   const A = await load(a), B = await load(b); let off = 0, maxd = 0; const cols = new Set(); for (let i = 0; i < A.length; i += 4) { const d = Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])); if (d > 2) off++; if (d > maxd) maxd = d; if (i % 64 === 0) cols.add((A[i] << 16) | (A[i + 1] << 8) | A[i + 2]); }
   return { off, n: A.length / 4, maxd, colors: cols.size }; })"""
-HIDE_UI = ("#top, #modes, #tools, #legend, #sheet, #readout, #botBar, #dayBar, #wxBar, #toast, #hbar, #hud, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
-           ".leaflet-control-container, #curPick, .landicon .lml, .buoytag, .stk, .cwm span, .wxm, .leg, #hchat, .baiticon")   # (.baiticon: the bait barge marks take the look's colors by design, Kyle Dec 14; test_bait_card.py checks them)
+HIDE_UI = ("#top, #modes, #tools, #legend, #sheet, #readout, #lowLeft, #low, #optPanel, #toast, #hbar, #navbar, #home, #hpage, #hlog, #ports, .card, #logForm, #fbForm, "
+           ".leaflet-control-container, .landicon .lml, .buoytag, .stk, .cwm span, .wxm, .leg, #hchat, .baiticon")   # (.baiticon: the bait barge marks take the look's colors by design, Kyle Dec 14; test_bait_card.py checks them)
 
 async def main():
     async with async_playwright() as p:
@@ -156,17 +157,22 @@ async def main():
             check(f"{sd}: no_emoji_left_on_the_bar", not left, left[:12])
             # ---- the map with Temps: the view buttons, the Temps bar, the round buttons, the top bar's Settings
             await pg.evaluate("sfcT.S.mode = 'temps'; sfcT.S.ov = 'temp'; sfcT.home.go('map')"); await pg.wait_for_timeout(500)
-            await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(1500)
+            await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(1500)
             res = {}
             for sel, name in MAP_BUTTONS.items():
                 x = await pg.evaluate(BTN, [sel, EMOJI]); res[sel] = judge(sd, sel, name, x, "modes" if sel.startswith("#modes") else "map")
+            await pg.click('#btnLayers'); await pg.wait_for_timeout(400)
+            for sel, name in PANEL_BUTTONS.items():
+                x = await pg.evaluate(BTN, [sel, EMOJI]); res[sel] = judge(sd, sel, name, x, "map")
+            left = await pg.evaluate(EMOJI_LEFT, ["#optPanel", EMOJI, ALLOW]); check(f"{sd}: no_emoji_left_in_the_layers_panel", not left, left[:12])
+            await pg.click('#optClose'); await pg.wait_for_timeout(300)
             check(f"{sd}: map_view_buttons_temps_bar_round_buttons_and_settings_show_kyles_icons_one_ink_labelled_44_px", all(not v for v in res.values()), {k: v for k, v in res.items() if v})
-            on = await pg.evaluate(BTN, ["#modes [data-mode=temps]", EMOJI])
+            on = await pg.evaluate(BTN, ["#modes [data-mode=gray]", EMOJI])
             check(f"{sd}: the_selected_view_button_is_filled_with_a_light_icon", on and on["on"] and on["fill"] and ratio(on["icColor"], on["fill"]) >= 3 and lum(on["icColor"]) > lum(on["fill"]), on)
             if sd != "nv":
                 off = await pg.evaluate(BTN, ["#modes [data-mode=chart]", EMOJI])
                 check(f"{sd}: an_unselected_view_icon_is_the_looks_ink", off and off["icColor"] == INK[sd] and not off["on"], off)
-            left = await pg.evaluate(EMOJI_LEFT, ["#top, #modes, #tools, #botBar, #legend", EMOJI, ALLOW])
+            left = await pg.evaluate(EMOJI_LEFT, ["#top, #modes, #tools, #lowLeft, #low, #legend", EMOJI, ALLOW])
             check(f"{sd}: no_emoji_left_in_the_maps_bar_buttons_and_temps_bar", not left, left[:12])
             shot = await pg.screenshot(path=f"{OUT}/map-temps-{sd}.png")
             if sd == "nv":   # the frame's icons: no blue, green at most 0.42 x red (the middle of each button, so no map shows round its corners)
@@ -178,7 +184,7 @@ async def main():
                     if px["bad"]: worst.append([sel, px])
                 check("nv: the_map_buttons_and_their_icons_show_no_blue_and_green_at_most_0_42_red", not worst, worst)
             # Layers
-            await pg.click('#btnLayers'); await pg.wait_for_timeout(900)
+            await pg.click('#btnLayers'); await pg.wait_for_timeout(300); await pg.click('#btnAll'); await pg.wait_for_timeout(900)
             left = await pg.evaluate(EMOJI_LEFT, ["#sheet", EMOJI, ALLOW])
             check(f"{sd}: no_emoji_left_in_layers", not left, left[:12])
             await pg.evaluate("sfcT.home.go('settings')"); await pg.wait_for_timeout(900)

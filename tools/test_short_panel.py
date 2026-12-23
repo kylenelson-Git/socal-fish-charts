@@ -50,7 +50,7 @@ async def main():
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000)
             await pg.wait_for_function("sfcT.wind ? !!sfcT.wind() : true", timeout=20000); await pg.wait_for_timeout(900)
             await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(500)
-            await pg.evaluate("document.querySelector('#modes [data-mode=temps]').click()"); await pg.wait_for_timeout(300)
+            await pg.evaluate("(b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); await pg.wait_for_timeout(300)
             return ctx, pg, errs
         async def look(pg, at, zoom=10, off=(0, 0)):
             """Put the map so the place is `off` points from the middle, tap it there, and read the screen."""
@@ -154,7 +154,7 @@ async def main():
             # an hour picked in Wind stays in Wind, and its strip opens at that hour
             await pg.evaluate("document.querySelector('#readout .x').click(); document.querySelector('#modes [data-mode=wind]').click()"); await pg.wait_for_timeout(400); await pg.evaluate("sfcT.short.scrub(16)"); await tap(None); await pg.tap("#rdMore"); await pg.wait_for_timeout(300)
             r = await pg.evaluate("(() => { const s = document.querySelector('#rdWx .wxstrip'), e = s && s.querySelector('.sel'); if (!e) return null; const a = s.getBoundingClientRect(), b = e.getBoundingClientRect(); return [a.left, b.left, b.right, a.right]; })()"); check("wind_strip_opens_at_the_picked_hour", r and r[0] <= r[1] and r[2] <= r[3], r)
-            await pg.evaluate("document.querySelector('#readout .x').click(); document.querySelector('#modes [data-mode=temps]').click()"); s = await tap(None); check("the_picked_hour_stays_in_wind", "Fri 11 AM" in s["when"], s["when"])
+            await pg.evaluate("document.querySelector('#readout .x').click(); (b => b.getAttribute('aria-pressed') === 'true' || b.click())(document.querySelector('#btnTemps'))"); s = await tap(None); check("the_picked_hour_stays_in_wind", "Fri 11 AM" in s["when"], s["when"])
             await pg.evaluate("sfcT.short.scrub(16); document.querySelector('#lBreaks, #lBuoys').click()"); check("whatever_changes_the_view", "Fri 11 AM" in (await pg.evaluate(STATE))["when"], (await pg.evaluate(STATE))["when"])
             # a turned phone looks again, but a map they've moved stays
             await pg.set_viewport_size({"width": 844, "height": 390}); await pg.wait_for_timeout(900); s = await pg.evaluate(STATE); check("turned_on_its_side_still_in_sight", s["inSight"] and not hit(s["panel"], [s["spot"][0] - 9, s["spot"][1] - 9, s["spot"][0] + 9, s["spot"][1] + 9]), [s["spot"], s["panel"]])

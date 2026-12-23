@@ -96,12 +96,12 @@ async def run():
 
         # ---------- the steps fit the phone ----------
         ctx, pg, errs = await phone(b, ua=IPHONE); await ready(pg)
-        await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setLoc"); await pg.wait_for_timeout(300); c = await pg.evaluate(CARD)
+        await pg.click("#btnLayers"); await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setLoc"); await pg.wait_for_timeout(300); c = await pg.evaluate(CARD)
         check("iphone_safari_steps", c and len(c["steps"]) == 4 and "Safari Websites" in c["steps"][1] and "Try again" in c["steps"][3] and not c["warn"] and "Website Settings" in c["more"] and not c["bk"]
               and "Saltwater Dashboard needs your location" in c["why"] and await pg.evaluate("document.querySelector('#setCard').hidden"), c)
         await ctx.close()
         ctx, pg, errs = await phone(b, ua=DESKTOP, vp=(1280, 800)); await ready(pg)
-        await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setLoc"); await pg.wait_for_timeout(300); c = await pg.evaluate(CARD)
+        await pg.click("#btnLayers"); await pg.click("#btnSet"); await pg.wait_for_timeout(300); await pg.click("#setLoc"); await pg.wait_for_timeout(300); c = await pg.evaluate(CARD)
         check("computer_steps", c and len(c["steps"]) == 2 and "address bar" in c["steps"][0] and "Reload" in c["steps"][1], c)
         await pg.screenshot(path="/tmp/v130_desktop.png"); await ctx.close()
 
@@ -112,7 +112,7 @@ async def run():
         check("settings_hold_the_non_map_items", where == {"gear": True, "layers": [], "inSet": [], "link": True}, where)
         box = await pg.evaluate("(() => { const r = document.querySelector('#btnSet').getBoundingClientRect(), s = document.querySelector('#stamp').getBoundingClientRect(); return { w: r.width, h: r.height, right: innerWidth - r.right, stampW: Math.round(s.width), over: s.right > r.left + 1 }; })()")
         check("gear_fits_the_top_bar", box["w"] >= 36 and box["h"] >= 36 and 4 <= box["right"] <= 20 and not box["over"] and box["stampW"] >= 110, box)
-        await pg.click("#btnSet"); await pg.wait_for_timeout(300)
+        await pg.click("#btnLayers"); await pg.click("#btnSet"); await pg.wait_for_timeout(300)
         op = await pg.evaluate("({ open: !document.querySelector('#setCard').hidden, exp: document.querySelector('#btnSet').getAttribute('aria-expanded'), kn: document.querySelector('#setKn').value, dash: document.querySelector('#setDash').checked, grp: document.querySelector('#setGroup').hidden, ver: document.querySelector('#setVer').textContent, ports: document.querySelector('#port').options.length })")
         check("settings_open", op["open"] and op["exp"] == "true" and op["kn"] == "20" and op["dash"] and op["grp"] and op["ver"].startswith("Saltwater Dashboard 0.") and op["ports"] >= 4, op)
         await pg.screenshot(path="/tmp/v130_settings.png")
@@ -132,14 +132,14 @@ async def run():
         check("dashboard_switch_respected", nav == {"dash": False, "nums": True}, nav)
         await pg.click("#navEnd"); await pg.wait_for_timeout(300)
         # they survive a reload, and the other doors work
-        await ready(pg); await pg.click("#btnSet"); await pg.wait_for_timeout(300)
+        await ready(pg); await pg.click("#btnLayers"); await pg.click("#btnSet"); await pg.wait_for_timeout(300)
         s3 = await pg.evaluate("({ night: document.documentElement.classList.contains('night'), chip: document.querySelector('#screenMode button.on').dataset.screen, cvd: document.querySelector('#lCvd').checked, kn: document.querySelector('#setKn').value, port: document.querySelector('#port').value, dash: document.querySelector('#setDash').checked })")
         check("settings_remembered", s3 == {"night": True, "chip": "night", "cvd": True, "kn": "12", "port": "2", "dash": False}, s3)
         await pg.click("#setNews"); await pg.wait_for_timeout(300)
         nw = await pg.evaluate("({ set: document.querySelector('#setCard').hidden, news: !document.querySelector('#newsCard').hidden, n: document.querySelectorAll('#newsList li').length })")
         check("whats_new_on_request", nw["set"] and nw["news"] and nw["n"] >= 2, nw)
         await pg.evaluate("navigator.canShare = () => true")   # a phone with a share menu: the backup card offers Save to Drive or Files
-        await pg.click("#newsOk"); await pg.click("#btnSet"); await pg.wait_for_timeout(200); await pg.click("#setBackup"); await pg.wait_for_timeout(1500)
+        await pg.click("#newsOk"); await pg.click("#btnLayers"); await pg.click("#btnSet"); await pg.wait_for_timeout(200); await pg.click("#setBackup"); await pg.wait_for_timeout(1500)
         check("backup_from_settings", await pg.evaluate("!document.querySelector('#bkCard').hidden && document.querySelector('#setCard').hidden"), "")
         await pg.evaluate("document.querySelector('#bkClose').click()")
         await pg.evaluate("document.querySelector('.tabs [data-tab=layers]').click()"); await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#p-layers [data-set]').scrollIntoView()"); await pg.click("#p-layers [data-set]"); await pg.wait_for_timeout(400)
@@ -156,7 +156,7 @@ async def run():
             link = await kp.evaluate("document.querySelector('#cwLink').value")
             await ready(bp, link); await bp.click("#cwJoin"); await bp.wait_for_timeout(1500)
             before = json.dumps(DEV.dump())
-            await kp.evaluate("document.querySelector('#crewCard [data-cx]').click()"); await kp.click("#btnSet"); await kp.wait_for_timeout(300)
+            await kp.evaluate("document.querySelector('#crewCard [data-cx]').click()"); await kp.click("#btnLayers"); await kp.click("#btnSet"); await kp.wait_for_timeout(300)
             g = await kp.evaluate("({ shown: !document.querySelector('#setGroup').hidden, me: document.querySelector('#setMe').value })")
             check("name_field_shows_with_a_group", g == {"shown": True, "me": "Kyle"}, g)
             await kp.fill("#setMe", "Capt. Kyle"); await kp.evaluate("document.querySelector('#setMe').dispatchEvent(new Event('change'))"); await kp.wait_for_timeout(2000)
