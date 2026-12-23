@@ -274,8 +274,48 @@ async def main():
             s = await press(pg, "#wbShelf .hr button:last-child"); r = await pg.evaluate(read, AT); check("later_today_is_the_forecast_and_says_so", s["hour"] == "2 PM" and s["notes"] == "Current forecast, Fri 2 PM" and s["cDay"]["t"].startswith("Fri 2 PM") and r["cur"]["kind"] == "fc", [s["hour"], s["notes"], s["cDay"], r])
             s = await press(pg, "#wbShelf .hr button:first-child"); check("and_back_to_now", s["hour"] == "Now" and s["notes"] == "" and s["shelf"], [s["hour"], s["notes"]])
             await day(pg, 'cur', 'Thu'); await pg.evaluate("document.querySelector('#curMode [data-cur=now]').click()"); s = await st(pg); check("now_in_all_layers_means_now", s["cDay"]["t"].startswith("Now") and s["notes"] == "", [s["cDay"], s["notes"]])
-            await pg.evaluate("document.querySelector('#wbShelf').hidden && document.querySelector('#curDay').click()"); await pg.wait_for_timeout(300); await pg.clock.set_fixed_time(FIX + 13 * H); await pg.evaluate("sfcT.layers.tick()"); s = await st(pg); check("an_open_shelf_turns_with_the_day", "Now Dec 12" in s["shelfText"], s["shelfText"]); await close(ctx, "today", errs)
+            await pg.evaluate("document.querySelector('#wbShelf').hidden && document.querySelector('#curDay').click()"); await pg.wait_for_timeout(300); await pg.clock.set_fixed_time(FIX + 13 * H); await pg.evaluate("sfcT.layers.tick()"); s = await st(pg); check("an_open_shelf_turns_with_the_day", "No radar" in s["shelfText"] and "Fri Dec 11" in s["shelfText"], s["shelfText"]); await close(ctx, "today", errs)
             ctx, pg, errs = await page(vp=(1280, 800)); await pg.focus("#tempsDay"); await pg.keyboard.press("Enter"); await pg.wait_for_timeout(900); check("opening_a_shelf_moves_the_keyboard_into_it", await pg.evaluate("document.querySelector('#wbShelf').contains(document.activeElement)")); await close(ctx, "focus", errs)
+
+        async def review2():
+            # after midnight the newest radar is still yesterday's, and says so; with none left it says that
+            def late(d):
+                for g in d["grids"]:
+                    if "nowEnd" in g: g["nowEnd"] = g["dayEnd"] = "2026-12-12T05:00Z"
+                return d
+            ctx, pg, errs = await page(state={"cur": "now"}, files={"currents": late}, fix=FIX + 12 * H + 25 * H / 60); s = await press(pg, "#curDay", 1200)
+            check("after_midnight_the_radars_own_day", s["cDay"]["t"].startswith("Latest Dec 11") and "Latest Dec 11" in s["shelfText"] and "Dec 12" not in s["cDay"]["t"], [s["cDay"], s["shelfText"]]); await close(ctx, "midnight", errs)
+            ctx, pg, errs = await page(state={"cur": "now"}, files={"currents": late}, fix=FIX + 18 * H); s = await st(pg); check("no_usable_radar_says_so_on_the_button", s["cDay"]["t"].startswith("Now No radar"), s["cDay"]); await close(ctx, "no_radar", errs)
+            # a weather warning and a data warning together: both show
+            def heads(d): d["heads"] = ["A test warning about the data."]; return d
+            gale = [{"type": "Feature", "properties": {"event": "Gale Warning", "headline": "Gale Warning", "severity": "Severe", "onset": "2026-12-11T18:00:00Z", "effective": "2026-12-11T18:00:00Z", "ends": "2026-12-12T18:00:00Z", "expires": "2026-12-12T06:00:00Z", "sent": "2026-12-11T18:00:00Z", "id": "g1", "description": "Winds.", "geocode": {"UGC": ["PZZ750", "PZZ775", "PZZ740", "PZZ745", "PZZ655", "PZZ670", "PZZ673", "PZZ676"]}}}]
+            ctx, pg, errs = await page(files={"app": heads}, alerts=gale); await until(pg, "/Gale/.test(document.querySelector('#stamp').textContent)", timeout=9000)
+            r = await pg.evaluate("[document.querySelectorAll('#stamp .ic').length, document.querySelector('#stamp').getAttribute('aria-label')]"); check("a_gale_and_a_data_warning_both_mark_the_label", r[0] == 2 and "Gale" in r[1] and "heads-up" in r[1], r); await pg.screenshot(path=f"{OUT}/gale-and-data.png"); await close(ctx, "gale_heads", errs)
+            # a spot opened while a route is up: Layers steps aside, and the route bar doesn't cover the spot
+            for k in ("320", "390", "side", "side_small"):
+                ctx, pg, errs = await page(vp=SIZES[k]); await pg.click("#btnLayers"); await press(pg, "#btnRuler", 500); await pg.click("#btnLayers"); await pg.wait_for_timeout(300); await pg.evaluate("([a, o]) => sfcT.short.tap(a, o)", AT); s = await st(pg, 600); await pg.screenshot(path=f"{OUT}/route-spot-{k}.png")
+                rb, ro = await pg.evaluate("['#routebar', '#readout'].map(q => (r => [r.left, r.top, r.right, r.bottom])(document.querySelector(q).getBoundingClientRect()))"); check(f"route_{k}_a_spot_closes_layers", not s["opt"], s["opt"]); check(f"route_{k}_spot_and_route_side_by_side_or_stacked", not hit(rb, ro) and ro[1] >= s["top"][3] - 1 and rb[1] >= 0 and rb[2] <= s["W"] and rb[3] <= s["H"], [rb, ro, s["top"]]); await close(ctx, f"route_spot_{k}", errs)
+            # the anchor bar while a route and Layers are up, and while going somewhere
+            for k in ("390", "side", "side_small"):
+                ctx, pg, errs = await page(vp=SIZES[k]); await pg.evaluate("(b => { b.hidden = false; document.body.classList.add('anchored'); document.querySelector('#anStatus').textContent = 'Holding: 112 ft from the anchor, 150 ft circle'; })(document.querySelector('#anchorBar'))")
+                await pg.evaluate("document.querySelector('#btnRuler').click()"); await pg.wait_for_timeout(400); await pg.evaluate("document.querySelector('#btnLayers').click()"); await pg.wait_for_timeout(400); reach = "(() => ['#anBigger', '#anStop', '#anStatus'].map(q => { const r = document.querySelector(q).getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && !!e.closest('#anchorBar') && r.top >= 0 && r.bottom <= innerHeight; }).every(Boolean))()"
+                check(f"anchor_{k}_in_reach_with_a_route_and_layers", await pg.evaluate(reach)); await pg.evaluate("document.querySelector('#optClose').click(); document.querySelector('#btnRuler').click(); document.body.classList.add('navdash')"); await pg.wait_for_timeout(400)
+                r = await pg.evaluate("[document.querySelector('#anchorBar').getBoundingClientRect().bottom, document.querySelector('#low').getBoundingClientRect().top]"); check(f"anchor_{k}_stays_off_the_credits_on_the_way", r[0] <= r[1], r); await close(ctx, f"anchor2_{k}", errs)
+            # a slow file never overrides a newer choice
+            ctx, pg, errs = await page(state={"cur": "now"}); gate = asyncio.Event()
+            async def slow(route): await gate.wait(); await route.continue_()
+            await pg.route("**/data/pastcur.json", slow); await pg.click("#tempsDay"); await until(pg, "document.querySelectorAll('#wbShelf .days button').length > 1", timeout=9000); await pg.click("#wbShelf .days button:has-text('Mon')"); await pg.wait_for_timeout(400)
+            await pg.evaluate("document.querySelector('#curMode [data-cur=now]').click()"); gate.set(); s = await st(pg, 1200); check("a_slow_file_never_overrides_a_newer_choice", s["cDay"]["t"].startswith("Now"), s["cDay"]); await close(ctx, "slow", errs)
+            # a day that can't be read leaves only Latest
+            def cut(f): f["days"][-3]["t"] = "t8:AAAA"; f["days"][-3].pop("t16", None); return f
+            ctx, pg, errs = await page(files={"history": cut}); s = await press(pg, "#tempsDay", 900); check("a_damaged_day_leaves_only_latest", [x["t"] for x in s["days"]] == ["Latest Dec 9"] and "available" in s["shelfText"], [s["days"], s["shelfText"]]); await close(ctx, "cut", errs)
+            # what the shelf calls the arrows when they aren't the latest radar
+            for n, sta, want in (("depth", {"cur": "now", "curDepth": 50}, "Now: 50 ft model"), ("average", {"cur": "day"}, "24 h avg")):
+                ctx, pg, errs = await page(state=sta); s = await press(pg, "#curDay", 1200); check(f"the_shelf_names_the_{n}", want in s["shelfText"] and s["hour"] != ("Now" if n == "average" else ""), [s["shelfText"], s["hour"]]); await close(ctx, f"names_{n}", errs)
+            ctx, pg, errs = await page(); await pg.evaluate("sfcT.layers.day(0)"); await pg.wait_for_timeout(700); s = await press(pg, "#tempsDay", 900); d = [x["t"].split()[-1] for x in s["days"]][:-1]; check("the_days_stand_in_order", len(d) == 3 and d == sorted(d, key=int), s["days"]); await close(ctx, "order", errs)
+            ctx, pg, errs = await page(vp=(1280, 800), state={"cur": "now"}); await press(pg, "#curDay", 1200); await pg.focus("#wbShelf .hr button:last-child"); await pg.keyboard.press("Enter"); await pg.wait_for_timeout(300); await pg.focus("#wbShelf .hr button:first-child"); await pg.keyboard.press("Enter"); await pg.wait_for_timeout(300)
+            check("back_at_now_the_keyboard_stays_in_the_row", await pg.evaluate("!!document.activeElement.dataset.hr")); await close(ctx, "focus2", errs)
+            ctx, pg, errs = await page(state={"cross": True}); r = await pg.evaluate("(() => { const b = document.querySelector('#hud button'), r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.bottom - 43); return [r.height, e === b || b.contains(e)]; })()"); check("the_crosshairs_close_is_44_tall", r[0] >= 44 or r[1], r); await close(ctx, "hudx", errs)
 
         async def credits():
             for name, state, words in (("bottom", {"mode": "gray"}, ["NOAA"]), ("temps", {}, ["NOAA", "NASA"]), ("sat", {"mode": "sat"}, ["USGS"]), ("wind", {"mode": "wind"}, ["NOAA", "NWS"]), ("both", {"cur": "now"}, ["NASA", "Scripps"])):
@@ -307,7 +347,7 @@ async def main():
             await pg.focus("#btnLayers"); await pg.keyboard.press("Enter"); s = await st(pg); check("keyboard_opens_the_panel", bool(s["opt"]) and await pg.evaluate("document.querySelector('#optPanel').contains(document.activeElement)"))
             await pg.keyboard.press("Escape"); s = await st(pg); check("escape_closes_the_panel", not s["opt"] and await pg.evaluate("document.activeElement.id") == "btnLayers"); await close(ctx, "keys", errs)
 
-        jobs = {**{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, "temps": temps, "currents": currents, "together": together, "wind": wind, "options": options, "review": review, **{f"anchor_{k}": (lambda k=k: anchor(k)) for k in ("320", "390", "side", "side_small")}, **{f"route_{k}": (lambda k=k: route(k)) for k in ("320", "390", "side", "side_small")}, "credits": credits, "scale": scale, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
+        jobs = {**{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, "temps": temps, "currents": currents, "together": together, "wind": wind, "options": options, "review": review, "review2": review2, **{f"anchor_{k}": (lambda k=k: anchor(k)) for k in ("320", "390", "side", "side_small")}, **{f"route_{k}": (lambda k=k: route(k)) for k in ("320", "390", "side", "side_small")}, "credits": credits, "scale": scale, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
         gate = asyncio.Semaphore(3)
         async def run(n, f):
             async with gate:

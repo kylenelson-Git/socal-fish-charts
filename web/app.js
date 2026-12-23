@@ -238,7 +238,7 @@ map.attributionControl.setPrefix(false);
   const fit = () => { const r = low.getBoundingClientRect(); if (r.height) root.setProperty('--low', `${Math.round(innerHeight - r.top)}px`); if (!rb.hidden) root.setProperty('--rbh', `${rb.offsetHeight}px`);
     if (!ab.hidden) {   // the anchor watch's distance and Stop sit above whatever is open along the bottom, and never off the screen
       const tops = over.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.top), roof = $('#top').getBoundingClientRect().bottom + 4;
-      root.setProperty('--ab', `${Math.round(Math.min(innerHeight - Math.min(...tops, innerHeight) + 8, innerHeight - roof - ab.offsetHeight))}px`); } };
+      root.setProperty('--ab', `${Math.round(Math.min(innerHeight - Math.min(...tops, r.height ? r.top : innerHeight) + 8, innerHeight - roof - ab.offsetHeight))}px`); } };
   if (window.ResizeObserver) { const ro = new ResizeObserver(fit); for (const e of [low, ab, ...over]) ro.observe(e); }
   new MutationObserver(fit).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // the tab bar comes or goes (Home off): the strips move without changing size
   addEventListener('resize', fit); fit(); }
@@ -3186,7 +3186,7 @@ $('#presets').onclick = e => { const b = e.target.closest('button'); if (b) setP
 $('#tones').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tone = b.dataset.tone; apply(); };
 // ---------- each view's options bar: Bottom's map styles and one-tap extras; the same strip of extras in Temps ----------
 // The extras are the Layers checkboxes by another door: a tap flips the checkbox and lets its own handler do the work.
-function botUI() { $('#botBar').hidden = S.mode !== 'gray'; $('#windBar').hidden = S.mode !== 'wind'; const busy = measuring || !$('#readout').hidden, was = botUI.busy; botUI.busy = busy; if (busy && !was) { optShow(false); shelf(null); } }   // only as a route or a spot opens: Layers works while a route is up
+function botUI() { $('#botBar').hidden = S.mode !== 'gray'; $('#windBar').hidden = S.mode !== 'wind'; const now = [measuring, !$('#readout').hidden], was = botUI.was || []; botUI.was = now; if (now.some((on, i) => on && !was[i])) { optShow(false); shelf(null); } }   // only as a route or a spot opens: Layers works while a route is up
 function optsUI() {
   $$('.optrow button[data-opt]').forEach(b => { const on = !!$('#' + b.dataset.opt).checked; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   $$('#botStyle button').forEach(b => { const on = b.dataset.tone === S.tone; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
@@ -3363,12 +3363,12 @@ function tempsSet(on) {
 }
 $('#btnTemps').onclick = async () => {
   if (!D) { toast('Today’s temperatures haven’t loaded yet. Try again in a moment.'); return; }
-  const on = !tempsOn(); shelf(null); S.preset = null; tempsSet(on); apply(); water.redraw(); hud();
+  const on = !tempsOn(); dayPick++; shelf(null); S.preset = null; tempsSet(on); apply(); water.redraw(); hud();
   if (on && curShown() !== 'off' && curSel && curSel.k === 'past') pickDay('cur', curDayNow());   // it joins the day the currents show
 };
 $('#btnCur').onclick = () => {
   if (!C) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
-  const on = curShown() === 'off'; shelf(null); if (!on) curSel = null;
+  const on = curShown() === 'off'; dayPick++; shelf(null); if (!on) curSel = null;
   if (S.mode === 'wind') S.wxCur = on; else if (on) S.cur = S.curLast || 'now'; else { S.curLast = S.cur; S.cur = 'off'; }
   apply(); hud(); if (!on) return;
   if (tempsOn() && dayIdx != null && HIST) pickDay('temps', HIST.days[dayIdx].day);   // it joins the day the temperatures show
@@ -3384,27 +3384,33 @@ async function shelf(of) {   // one at a time; the days that need a file show on
   shelfUI(); if (of && (document.activeElement === $('#tempsDay') || document.activeElement === $('#curDay'))) ($('#wbShelf .on') || $('#wbShelf button')).focus({ preventScroll: true });
   if (!of && was && $('#wbShelf').contains(document.activeElement)) $(was === 'temps' ? '#tempsDay' : '#curDay').focus();
 }
+// what the arrows with no hour picked are: the newest radar the app may use and its own day (after midnight that's still yesterday), a depth from the model, or the average
+function curNowIs() {
+  const dep = curDepthOn(), end = Math.max(0, ...(C ? C.G : []).filter(g => !g.model && !gridIssue(g)).map(g => g.end)), day = end ? laDay(new Date(end)) : null;
+  if (dep) return { word: 'Now', two: `${dep} ft`, day: null }; if (curShown() === 'day') return { word: 'Now', two: '24 h avg', day };
+  return { word: !day || day === laDay(new Date()) ? 'Now' : 'Latest', two: day ? lab(day) : 'No radar', day };
+}
 function hourRow() { const today = laDay(new Date()), at = curDayNow() || today, hs = at === today ? [null, ...curHours(today)] : curHours(at); return [hs, hs.indexOf(curSel ? curSel.t : null)]; }   // null: Now
 function shelfUI() {
   const el = $('#wbShelf'), of = shelfOf; el.hidden = !of; $('#tempsDay').setAttribute('aria-expanded', of === 'temps'); $('#curDay').setAttribute('aria-expanded', of === 'cur'); if (!of) return;
   el.dataset.of = of; el.setAttribute('aria-label', of === 'temps' ? 'Pick the day for water temperature' : 'Pick the day and hour for currents');
-  const btn = (iso, name, on, ahead) => `<button type="button" data-day="${iso || ''}" class="${on ? 'on' : ''}" aria-pressed="${on}">${name}<small>${esc(lab(iso || (of === 'temps' ? tempsDayLatest() : laDay(new Date()))))}</small></button>`, row = (h, b, x = '') => b.length ? `<h6>${h}</h6><div class="days ${x}">${b.join('')}</div>` : '';
+  const btn = (iso, name, on, two) => `<button type="button" data-day="${iso || ''}" class="${on ? 'on' : ''}" aria-pressed="${on}">${name}<small>${esc(two || lab(iso || tempsDayLatest()))}</small></button>`, row = (h, b, x = '') => b.length ? `<h6>${h}</h6><div class="days ${x}">${b.join('')}</div>` : '';
   let html;
   if (of === 'temps') {
-    const chl = S.ov === 'chl', at = chl || dayIdx == null ? null : HIST.days[dayIdx].day, back = chl ? [] : tempsBack().map(d => d.day); if (at && !back.includes(at)) back.push(at);   // (the satellite's own newest day, picked in the options panel)
+    const chl = S.ov === 'chl', at = chl || dayIdx == null ? null : HIST.days[dayIdx].day, back = chl ? [] : tempsBack().map(d => d.day); if (at && !back.includes(at)) { back.push(at); back.sort(); }   // (the satellite's own newest day, picked in the options panel)
     html = row(chl ? 'Water color' : 'From satellites', [...back.map(d => btn(d, dayWord(d), d === at)), btn('', 'Latest', !at)]);
   } else {
-    const at = curDayNow(), [hs, i] = hourRow();   // from Now, later goes through the rest of today
-    html = row('Measured by radar', [...curBack().map(d => btn(d, dayWord(d), d === at)), btn('', 'Now', !at)]) + row('Forecast', curNext().map(d => btn(d, dayWord(d), d === at)), 'fu')
-      + (hs.length > 1 ? `<div class="hr"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><span role="status">${at ? hourTxt(curSel.t) : 'Now'}</span><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>` : '');
+    const at = curDayNow(), nw = curNowIs(), dep = curDepthOn(), [hs, i] = hourRow();   // from Now, later goes through the rest of today
+    html = row(dep ? `Days before: radar. Now: ${dep} ft model` : 'Measured by radar', [...curBack().map(d => btn(d, dayWord(d), d === at)), btn('', nw.word, !at, nw.two)]) + row('Forecast', curNext().map(d => btn(d, dayWord(d), d === at)), 'fu')
+      + (hs.length > 1 ? `<div class="hr"><button type="button" data-hr="-1" aria-label="Earlier hour"${i > 0 ? '' : ' disabled'}>‹</button><span role="status">${at ? hourTxt(curSel.t) : curShown() === 'day' ? '24 h avg' : nw.word}</span><button type="button" data-hr="1" aria-label="Later hour"${i >= 0 && i < hs.length - 1 ? '' : ' disabled'}>›</button></div>` : '');
   }
   html += shelfSays ? `<p role="status">${esc(shelfSays)}</p>` : '';
-  const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { const b = el.querySelector(key); if (b && !b.disabled) b.focus(); }
+  const f = el.contains(document.activeElement) ? document.activeElement : null, key = f && (f.dataset.hr ? `[data-hr="${f.dataset.hr}"]` : `[data-day="${f.dataset.day}"]`); el.innerHTML = html; if (key) { let b = el.querySelector(key); if (b && b.disabled) b = el.querySelector('[data-hr]:not(:disabled)'); if (b) b.focus({ preventScroll: true }); }
 }
 const tempsDayLatest = () => { if (S.ov === 'chl') return tempsDayNow() || laDay(new Date()); const t = tempsLook(); return t ? t.day : laDay(new Date()); };
 $('#wbShelf').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return; const of = shelfOf;
-  if (b.dataset.hr) { const [hs, i] = hourRow(), t = hs[i + +b.dataset.hr]; if (t !== undefined) { curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; apply(); hud(); refreshTappedCurrent(); shelfUI(); } return; }
+  if (b.dataset.hr) { const [hs, i] = hourRow(), t = hs[i + +b.dataset.hr]; if (t !== undefined) { dayPick++; curSel = t ? { k: t > Date.now() ? 'fc' : 'past', t } : null; if (t) S.curDepth = 0; apply(); hud(); refreshTappedCurrent(); shelfUI(); } return; }
   const iso = b.dataset.day || null; if (of === 'temps' || !iso) shelf(null);   // a day with hours to pick keeps its shelf open for them
   await pickDay(of, iso);
 };
@@ -3414,9 +3420,9 @@ function wbUI() {   // the two buttons, and the tag that says their days differ
     if (on) { const h = `<span>${esc(ov)}</span><em>${esc(two)}</em><u aria-hidden="true">▴</u>`; if (d.dataset.h !== h) { d.innerHTML = h; d.dataset.h = h; } d.setAttribute('aria-label', `${says}: ${ov}, ${two}. Pick another day.`); } };
   const td = t ? tempsDayNow() : null, back = dayIdx != null && HIST && S.ov === 'temp';
   set('#wbT', t, td, back ? dayWord(td) : 'Latest', td ? lab(td) : '', S.ov === 'chl' ? 'Water color' : 'Water temperature'); $('#btnTemps b').textContent = S.ov === 'chl' ? 'Color' : 'Temps';
-  const at = curDayNow(), dep = curDepthOn(); set('#wbC', c, at, at ? dayWord(at) : 'Now', at ? hourTxt(curSel.t) : dep ? `${dep} ft` : curShown() === 'day' ? '24 h avg' : lab(laDay(new Date())), 'Currents');
+  const at = curDayNow(), nw = curNowIs(); set('#wbC', c, at, at ? dayWord(at) : nw.word, at ? hourTxt(curSel.t) : nw.two, 'Currents');
   if ((shelfOf === 'temps' && !t) || (shelfOf === 'cur' && !c)) shelf(null);
-  $('#difDays').hidden = !(t && c && td && td !== (at || laDay(new Date())));
+  $('#difDays').hidden = !(t && c && td && td !== (at || nw.day || laDay(new Date())));
 }
 const curNote = () => curShown() === 'off' || !curSel || curDepthOn() ? '' : `<b>${curSel.k === 'past' ? 'Measured current' : 'Current forecast'},</b> ${curHour()}`;
 // ---------- the options panel: the view that's on tapped again, or Layers ----------
@@ -3453,10 +3459,10 @@ $('#credCard').onclick = e => { if (e.target.closest('.opx')) credShow(false); }
 function lowClose() { const was = shelfOf || !$('#optPanel').hidden || !$('#credCard').hidden; if (was) { shelf(null); optShow(false); credShow(false); } return !!was; }
 map.on('dragstart', () => { optShow(false); credShow(false); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && lowClose()) e.stopPropagation(); });
-$('#curDepth').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; curSel = null;
+$('#curDepth').onclick = e => { const b = e.target.closest('button[data-depth]'); if (!b) return; dayPick++; curSel = null;
   S.curDepth = +b.dataset.depth; if (S.cur === 'off') S.cur = S.curLast || 'now'; apply(); legend();
   toast(S.curDepth ? `Current at ${S.curDepth} ft: NOAA’s ocean model (hollow arrows), not a measurement. Tap the water to compare depths.` : 'Current at the surface: HF radar where it reaches.', 4000); };
-$('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; if (S.cur !== 'off') S.curLast = S.cur; curSel = null; apply();
+$('#curMode').onclick = e => { const b = e.target.closest('button[data-cur]'); if (!b) return; S.cur = b.dataset.cur; if (S.cur !== 'off') S.curLast = S.cur; dayPick++; curSel = null; apply();
   if (S.cur !== 'off' && map.getZoom() > 13) toast('Zoom out a little to see the current arrows (one every 2 km).'); };
 $('#port').onchange = e => setPort(e.target.value);
 $('#port2').onchange = e => setPort(e.target.value);
@@ -5660,7 +5666,7 @@ function paintStamp() {
   else if (dayIdx != null && HIST) { const d = HIST.days[dayIdx].day; el.textContent = `Satellite map, ${dayWord(d)} ${lab(d)}`; el.setAttribute('aria-label', `The map shows satellite temperatures from ${dayWord(d)} ${lab(d)}. Open today’s conditions.`); el.classList.remove('adv'); }   // the label names what the map comes from
   else if (old) { setIc(el, `⚠️ ${tempsLabel()}`); el.setAttribute('aria-label', `Water temperatures are from ${t.words}. Open today’s conditions for why.`); }
   else { if (stampTxt) el.textContent = `${tempsLabel()}${t && t.aged ? '' : ` · ${stampTxt}`}`; el.setAttribute('aria-label', 'Today’s conditions'); }
-  if (said && !el.querySelector('.ic')) { el.insertAdjacentHTML('afterbegin', '<i class="ic ic-alerts" aria-hidden="true"></i>'); el.setAttribute('aria-label', `${el.getAttribute('aria-label')} There is a heads-up about the data.`); }   // a warning about the data itself: its words are in Today and the Layers panel
+  if (said && (hit || hs || !el.querySelector('.ic'))) { el.insertAdjacentHTML(hit || hs ? 'beforeend' : 'afterbegin', '<i class="ic ic-alerts" aria-hidden="true"></i>'); el.setAttribute('aria-label', `${el.getAttribute('aria-label')} There is a heads-up about the data.`); }   // a warning about the data itself: its words are in Today and the Layers panel
   renderHeads(); homeHook('draw');
 }
 function renderAlerts() {
@@ -8091,7 +8097,7 @@ $('#navDashBtn').onclick = () => { S.navDash = S.navDash === false; save(); navH
 let HIST = null, histP = null, dayIdx = null, NOWD = null, playT = null;
 function loadHist() {
   if (!histP) histP = fetch('data/history.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(h => { if (!h || !Array.isArray(h.days) || !h.days.length || !h.days.every(d => d && /^\d{4}-\d\d-\d\d$/.test(d.day) && typeof d.t === 'string')) throw new Error('history'); HIST = h; return h; }).catch(() => { histP = null; return null; });
+    .then(h => { if (!h || !Array.isArray(h.days) || !h.days.length || !h.days.every(d => d && /^\d{4}-\d\d-\d\d$/.test(d.day) && d.t && [d.t, d.t16 || d.t].every(s => unpack(s).length === G.nx * G.ny))) throw new Error('history'); HIST = h; return h; }).catch(() => { histP = null; return null; });
   return histP;
 }
 const todayTemp = () => NOWD ? NOWD.temp : temp;   // the catch log and spot list always use today's best guess
@@ -9508,7 +9514,7 @@ async function refreshData() {
       D = a; G = D.grid; creditWater(); temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
       chlNow = null; chlAge = null; if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
       buildLines(); buildMarkers(); buildBuoyTags(); renderSpots(); renderToday(); computeRange(); water.redraw(); apply(); legend(); fresh = true;
-      { const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
+      { dayPick++; const of = shelfOf; shelfOf = null; shelf(of); }   // an open shelf loads the new build's days
     }
     dayUI(); spotsNote();   // also with the same chart: once it's checked, the lines that said it couldn't be are written again
   } catch (e) { ok = false; /* offline: keep what we have */ }
@@ -9552,7 +9558,7 @@ function refreshRadarAge() {
     displayedRadar = signature;
     renderCurrent(); homeHook('draw'); renderSpots(); refreshTappedCurrent();
     if (map.hasLayer(curL)) curL.redraw();
-    wbUI(); legend();
+    wbUI(); shelfUI(); legend();
   }
   const look = tempsLook(), said = look ? look.words + look.why + (colorLook() || {}).days : '';   // midnight, or a signal lost or back: every screen says the new age at once
   if (said !== displayedLook) { displayedLook = said; paintStamp(); dayUI(); spotsNote(); }
@@ -9792,7 +9798,7 @@ if (CFG.friends && crewApi() && typeof window.sfcFriendsStart === 'function') tr
 if (window.sfcT) window.sfcT.lr = { baitWhen, baitAsof: b => baitAsof(b).txt, issued: issuedMs, capture: captureConditions, setCur: setCurrents, noCur: () => { C = null; BC = null; } };   // the Dec 15 live review's checks (tools/test_live_review.py)
 if (window.sfcT) window.sfcT.v036 = { presetFish: () => ({ ...PRESET_SP }), edit: id => { const e = catches.find(x => x.id === id); if (e) openForm(posOf(e), 'edit', e); }, failLog: v => { logFailed = !!v; },
   windRange, windAlert: () => harborWindAlert(), upcoast };
-if (window.sfcT) window.sfcT.layers = { apply, windAt, get S() { return S; }, tick: () => refreshRadarAge(), ready: () => curTried, breaks: () => JSON.stringify((D && D.brk || []).length) + JSON.stringify((D && D.brk || [])[0] || '').slice(0, 80), credits: () => creditList().map(h => { const e = document.createElement('div'); e.innerHTML = h; return e.innerText.replace(/\s+/g, ' ').trim(); }),
+if (window.sfcT) window.sfcT.layers = { apply, windAt, day: async k => { await loadHist(); await setDay(k); }, get S() { return S; }, tick: () => refreshRadarAge(), ready: () => curTried, breaks: () => JSON.stringify((D && D.brk || []).length) + JSON.stringify((D && D.brk || [])[0] || '').slice(0, 80), credits: () => creditList().map(h => { const e = document.createElement('div'); e.innerHTML = h; return e.innerText.replace(/\s+/g, ' ').trim(); }),
   on: () => [['water', water], ['chart', chart], ['sat', satL], ['relief', relief], ['wind', windL], ['cur', curL]].filter(x => map.hasLayer(x[1])).map(x => x[0]), ink: () => { let n = 0; for (const c of map.getPane('cur').querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 28) n = (n * 31 + d[i] + d[i + 3 - i % 4]) >>> 0; } return n; },
   lastHour: () => Math.max(...FC.G.map(g => (g.t0h + Math.min(FC.hours, g.hours ?? FC.hours)) * 36e5)), fix: (a, o) => { lastFix = { ll: L.latLng(a, o), t: Date.now() }; hud(); }, esri: () => { CFG.esriKey = 'k'; creditsUI(); },
   reading: (a, o) => { const t = temp(a, o), c = curShown() === 'off' ? null : curMapAt(a, o); return { day: tempsDayNow(), t: t == null ? null : +t.toFixed(2), cur: c && { kind: pastOn() ? 'past' : fcAhead() ? 'fc' : 'now', solid: !fcAhead(), t: curSel ? curSel.t : null, kn: +(Math.hypot(c.u, c.v) * 1.94384).toFixed(3) } }; } };
