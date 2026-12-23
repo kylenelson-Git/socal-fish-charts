@@ -467,6 +467,7 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 | Wind and waves | wind.py | digital.weather.gov (NDFD) | last good copy | the live copy |
 | Hurricanes | storms.py | www.nhc.noaa.gov | live copy | the live copy |
 | Marine zones, charts, depth, kelp (weekly or one-off) | zones.py, static_layers.py, places.py, make_base.py, usgs_depth.py, kelp.py, tools/spot_tops.py | api.weather.gov, encdirect.noaa.gov, gis.ngdc.noaa.gov | committed copy | committed copy |
+| Today's satellite pass (off: SFC_DAY_PASS) | day_pass.py | cmr.earthdata.nasa.gov (one search a build), urs and opendap.earthdata.nasa.gov (one small file for each new NOAA-20 pass, 4 to 7 a day) | 24 h from the pass itself | none: the choice is left out |
 | PACE water color (off: SFC_PACE) | pace.py | cmr.earthdata.nasa.gov, urs.earthdata.nasa.gov, NASA's file store | its own granules | its own granules |
 
 Requests a day per host, at the 23.3 builds a day that really ran (163 in the 7 days to Dec 13 08:30Z, counted from the Actions
@@ -529,6 +530,19 @@ Where a page is about another service than the one we call, applying it is our i
 | NWS API ([documentation](https://www.weather.gov/documentation/services-web-api)) | about api.weather.gov, paraphrased: a User-Agent should identify the application with a way to reach you. Quoted: "The rate limit is not public information." | the user agent names the app and support@saltwaterdashboard.com. digital.weather.gov (NDFD) is a different service whose own page was not read: sending it the same user agent is our inference |
 | CO-OPS ([data API](https://tidesandcurrents.noaa.gov/api/)) | about the tides and currents API: `application` "provides an 'identifier' in automated activity / error logs" | the phones still send `application=SoCalFishCharts` (a web change). opendap.co-ops.nos.noaa.gov is a different service: Not verified |
 | NDBC ([realtime access](https://www.ndbc.noaa.gov/faq/rt_data_access.shtml)) | "We ask that you limit your retrievals to a minimal level." | NDBC's files are read only as ERDDAP's fallback, at main's pace, with the overall limit (E) |
+
+## Today's satellite pass (SFC_DAY_PASS)
+
+One more choice in the temperature days, such as "Today 1:40 PM": what NOAA-20 saw crossing once, hours before that day's full map is
+out. Water under cloud is striped and never filled in, and no break lines are drawn. Latest stays the map that opens first.
+
+`pipeline/day_pass.py` runs in the hourly full build. It takes the newest pass of the last 24 hours that saw at least a fifth of the
+chart's water, top-quality readings only, and checks it: the right area, 46 to 82°F, and a middle difference of 2°F or less from at
+least three buoys read near the same time. It writes `web/data/daypass.json` every time; with the switch off, nothing usable, or that
+day's full map already here, the file says `"pass": null` and the app shows no such choice. A failure never stops the build.
+
+**The switch** is the repository variable `SFC_DAY_PASS`: `1` = on, anything else = off (the default). It uses the NASA login already
+in the repository's secrets. To undo, set it to `0`: the choice leaves the app with the next full build.
 
 ## When NOAA's sharp map is gone: the blend fallback (SFC_BLEND_FALLBACK)
 
@@ -603,6 +617,7 @@ lines) and `tools/test_blend_fallback_app.py` (every label above on a phone-size
 - **Landing fish counts:** the dock totals the landings post on the Fish Reports Network (sandiegofishreports.com, socalfishreports.com). The pipeline follows each site's robots.txt, reads a page or two every couple of hours (final days are reused, not re-read), and the app links every count back to the landing's page there. Before charging for the app, ask the network (TECK.net) for permission or a data feed.
 - **Water color:** contains modified Copernicus Sentinel data (the app shows the current year); NOAA-20 and NOAA-21 VIIRS chlorophyll and NASA's Aqua MODIS chlorophyll from NOAA CoastWatch (public domain).
 - **Water color, NASA PACE (only when `SFC_PACE` is on):** NASA Ocean Biology Processing Group, PACE OCI; data from NASA's Ocean Biology DAAC (OB.DAAC). NASA open data (CC0 for NASA-led missions, free for corporate use; NASA asks to be credited as the source and not to imply its endorsement).
+- **Today's satellite pass (only when `SFC_DAY_PASS` is on):** NOAA/STAR, ACSPO VIIRS NOAA-20 L3U sea surface temperature v2.80, from NASA's Physical Oceanography DAAC (PO.DAAC).
 - **Rock near shore:** California Department of Fish and Wildlife, Predicted Nearshore Benthic Substrates of California [ds3091] (CC BY 4.0), from the California Seafloor Mapping Program.
 - **Bottom type:** NOAA Office of Coast Survey electronic charts (ENC Direct to GIS): seabed samples, charted rock areas and kelp. USGS seafloor samples: usSEABED Pacific Coast offshore surficial-sediment data release (U.S. Geological Survey Data Series 182). Kelp now: contains modified Copernicus Sentinel data (ESA), Sentinel-2 L2A read from the public copy on AWS through Element 84's Earth Search. Eelgrass: West Coast USA Eelgrass Maximum Observed Extent (Pacific Marine and Estuarine Fish Habitat Partnership and The Nature Conservancy), published by CDFW as ds2795.
 - **Map library:** Leaflet (BSD-2).

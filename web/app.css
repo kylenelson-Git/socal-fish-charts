@@ -1118,4 +1118,4 @@ body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 
 @media (max-height: 480px) and (max-width: 899px) { body.routing.spot-open #readout { bottom: var(--low); max-height: calc(100vh - 68px - var(--low) - var(--safe-t)); } body.routing.spot-open #routebar { left: calc(338px + var(--safe-l)); right: calc(8px + var(--safe-r)); margin: 0; } }
 /* temperature over the Chart: the colors lie on it like ink, over a gray chart, so its lines and numbers show and the key stays true */
 .leaflet-pane.under img { filter: grayscale(1); }
-@media (max-height: 340px) { #wbShelf h6:has(+ .four) { display: none; } }   /* the smallest phone on its side: four days clear the key */
+@media (max-height: 340px) { #wbShelf h6:has(+ .four), #lowLeft:has(#wbShelf[data-of=temps]:not([hidden]) .four) :is(#difDays, #scaleNm) { display: none; } }   /* the smallest phone on its side: four days clear the key and the views */
