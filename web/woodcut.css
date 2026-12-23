@@ -82,4 +82,4 @@ html[data-sd][data-sd] body #readout .x { background: none; }
 html[data-sd="sun"][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips, .typechips) button.on small { color: inherit; }
 html[data-sd][data-sd] body :is(.card, #logForm, #fbForm) :is(.chips button, .lfwhere, .lfways button) { border-radius: var(--wc-r2); }
 html[data-sd][data-sd] body #logForm#logForm #lfMove, html[data-sd][data-sd] body #placeCard#placeCard #plCancel { border: 0; }
-@media (max-width: 899px) { html[data-sd][data-sd] body :is(#logForm, #fbForm) { border-width: 2px 0 0; border-radius: 0; } }
+@media (max-width: 899px) { html[data-sd][data-sd] body :is(#logForm#logForm, #fbForm#fbForm) { border-width: 2px 0 0; border-radius: 0; } }   /* (they fill the screen to its edges) */
