@@ -117,7 +117,27 @@ async def follow(b):   # a name belongs to one spot: it goes where those numbers
     await start((P, "one")); await put(P, "32.7628 -117.3743"); await caret(6, 7); await keys("8"); await caret(6, 7); await keys("3"); check("passing_over_an_unnamed_spot_leaves_the_name_behind_nowhere", names(await rows(pg)) == ["one", ""], await rows(pg))
     await start((P, "Mine")); await caret(len(P))
     for _ in range(3): await pg.keyboard.press("Backspace")
-    await keys("912"); check("three_digits_fixed_by_hand_keep_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
+    await keys("843"); check("going_back_to_a_digit_and_typing_the_rest_again_keeps_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
+    for _ in range(3): await pg.keyboard.press("Backspace")
+    await keys("912"); check("several_new_digits_at_once_start_unnamed", names(await rows(pg)) == [""], await rows(pg))
+    # a removed spot's name never jumps to another one already in the list, whatever is changed there
+    near = "32.7628 -117.3743"
+    for i, (a, b, c) in enumerate(((P, near + "0", near), (P + "0", near, near + "0"), (P, near, "32.76280 -117.3743"), ("N 32°46.123 W 117°22.456", "N 32°46.183 W 117°22.456 60", "N 32°46.183 W 117°22.456"))):
+        await start((a, "Mine")); await put(a, b); await put(b); await put(c); check(f"a_removed_name_stays_away_from_the_others_{i + 1}", names(await rows(pg)) == [""], await rows(pg))
+    await start((P, "Mine")); await put(P, B); await put(B); await put(B, near); check("the_spot_left_behind_stays_unnamed", names(await rows(pg))[0] == "", await rows(pg))
+    await start((P, "Mine")); await put(P, B, C); await put(B, C); await put(B, C, near); check("a_new_spot_elsewhere_in_the_list_starts_unnamed", names(await rows(pg)) == ["", "", ""], await rows(pg))
+    # zeros and notes come and go; then a digit is fixed
+    for i, more in enumerate(("000", " 120ft", "0")):
+        await start((P, "Mine")); await caret(len(P)); await keys(more)
+        for _ in more: await pg.keyboard.press("Backspace")
+        await caret(len(P) - 1, len(P)); await keys("9"); check(f"a_digit_fixed_after_typing_and_undoing_keeps_the_name_{i + 1}", names(await rows(pg)) == ["Mine"], await rows(pg))
+    await start((P, "Mine")); await put("32.762100 -117.374300"); await put(P); await put("32.7621 -117.3749"); check("and_after_pasting_it_with_more_zeros", names(await rows(pg)) == ["Mine"], await rows(pg))
+    await start((P, "Mine")); await caret(0, len(P)); await keys("32.7621 -117.3742"); await caret(5, 6); await keys("4"); await caret(6, 7); await keys("5"); await caret(len(P)); await keys("5"); check("a_digit_added_after_several_fixes_keeps_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
+    await start((P, "Mine"), (B, "two")); await put(P, B, P); await put(B, P); check("a_copy_keeps_the_name_when_the_first_is_removed", names(await rows(pg)) == ["two", "Mine"], await rows(pg))
+    await start((P, "Mine")); await put(P, P); await put(B, C, P); check("a_copy_keeps_the_name_when_the_first_is_replaced", names(await rows(pg)) == ["", "", "Mine"], await rows(pg))
+    for i, (was, now) in enumerate((("32.76 -117.37", "32.76 -117.3799"), ("32.76 -117.37", "32.76 -117.37995"), ("32 46.1 117 22.4", "32 46.1 117 22.4987"))):
+        await start((was, "Mine")); await caret(0, len(was)); await keys(now); check(f"another_spot_that_starts_the_same_is_unnamed_{i + 1}", names(await rows(pg)) == [""], await rows(pg))
+    await start((P, "Mine"))
     for d in ("3", "4", "5", "6", "7"):   # one digit at a time, any number of times
         t = await pg.input_value("#asText"); i = len(t) - 1 - (int(d) - 3) % 4; await caret(i, i + 1); await keys(d)
     check("digits_fixed_one_at_a_time_keep_the_name", names(await rows(pg)) == ["Mine"], await rows(pg))
@@ -153,6 +173,7 @@ async def numbers(b):
     INK = "[...document.querySelectorAll('#asList li[data-i]')].map(li => { const c = li.querySelector('.asstrip canvas'); return !!c && c.getContext('2d').getImageData(5, 5, 1, 1).data[3] === 255; })"
     ctx, pg = await page(b); await pg.evaluate("document.querySelector('#mineAdd').click()"); await pg.evaluate(PIC, ["32.75205,-117.37427", 0]); await pg.fill("#asText", A); await pg.fill("#asText", A.replace("456", "556")); await pg.fill("#asText", A.replace("456", "556") + "\n" + A); k = await pg.evaluate(INK)
     check("each_row_has_its_own_picture", k == [True, True], k); await pg.fill("#asText", "N 32°30.000 W 117°31.000\n" + A); k = await pg.evaluate(INK); check("no_picture_on_other_numbers", k == [False, True], k)
+    n2 = "N 32°45.183 W 117°22.456"; await pg.fill("#asText", A + "\n" + n2 + " 60"); await pg.fill("#asText", n2 + " 60"); await pg.fill("#asText", n2); k = await pg.evaluate(INK); check("a_removed_picture_stays_away_from_the_others", k == [False] and "Hard to read" not in (await rows(pg))[0]["text"], k)
     await lay(pg, A); await pg.tap(box(0)); await pg.keyboard.type("Ree"); await pg.evaluate(PIC, ["32.75205,-117.37427", 0]); await pg.evaluate("t => { const x = document.querySelector('#asText'); x.value += '\\n' + t; x.dispatchEvent(new Event('input')); }", A); await pg.keyboard.type("f"); r = await rows(pg)
     check("a_photo_finishing_leaves_the_box_being_typed_in", r[0]["box"] == "Reef" and "Hard to read" in r[0]["text"], r); await ctx.close()
 
@@ -191,6 +212,7 @@ async def keyboard(b):   # positions typed or pasted with the keyboard up: when 
             await pg.evaluate("document.activeElement.blur(); __kb(0)"); await pg.wait_for_timeout(350); r = await pg.evaluate(LOOK, 0); check(f"pins_in_the_open_after_the_keyboard_{name}_{len(lines)}", r["pins"] == len(lines) and not r["blocked"], r)
         if size[1] == 664:   # and the map stays still while a name is typed, even if the depth key grows; it catches up afterwards
             await pg.tap(box(0)); await pg.evaluate("n => __kb(n)", kb); await pg.keyboard.type("Re"); was = await view(pg); await pg.evaluate("document.querySelector('#legend').style.setProperty('min-height', '110px', 'important')"); await pg.wait_for_timeout(300); check(f"the_map_stays_still_while_typing_{name}", await view(pg) == was, (was, await view(pg)))
+            await pg.evaluate("t => { const x = document.querySelector('#asText'); x.value += '\\n' + t; x.dispatchEvent(new Event('input')); }", "N 33°05.000 W 117°50.000"); await pg.wait_for_timeout(200); check(f"nor_moves_when_a_photo_finishes_{name}", await view(pg) == was and await pg.evaluate("document.activeElement.className") == "asname", await view(pg))
             await pg.evaluate("document.activeElement.blur(); __kb(0)"); await pg.wait_for_timeout(350); r = await pg.evaluate(LOOK, 0); check(f"and_catches_up_afterwards_{name}", not r["blocked"], r)
         await ctx.close()
 

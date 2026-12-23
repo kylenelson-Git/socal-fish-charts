@@ -7731,7 +7731,7 @@ function parseLine(line, asIs = false) {
     const i0 = a[0].i, j0 = a[used - 1].j;   // (before the numbers only N and W count as hemisphere letters: on this coast a lone S or E there is the end of a name, like "Kelp edge S")
     const pre = line.slice(0, i0).replace(/(^|[^A-Za-z])[NW][\s°º˚′’'″”"]*$/i, '$1'), post = line.slice(j0).replace(/^[\s°º˚′’'″”"]*[NSEW](?![A-Za-z])/i, '');   // hemisphere letters
     const name = (pre + ' ' + post).replace(/[°º˚′’'″”"]/g, ' ').replace(/^[\s,;:|\-–—]+|[\s,;:|\-–—]+$/g, '').replace(/\s{2,}/g, ' ').slice(0, 60);
-    return { name, lat: +lat.toFixed(6), lon: -+lon.toFixed(6) };   // this coast is north and west
+    return { name, lat: +lat.toFixed(6), lon: -+lon.toFixed(6), f: used };   // this coast is north and west (f: how many numbers it was written with)
   }
   return null;
 }
@@ -7756,7 +7756,7 @@ function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, l
     }
     if (r && inBox(r.lat, r.lon)) {
       let name = nameLike(r.name); if (!name && pend) { name = pend; raw = `${pend}, ${raw}`; }   // (the comma keeps a name ending in N or W from being read as a hemisphere)
-      spots.push({ name: name.slice(0, 60), lat: r.lat, lon: r.lon, c: c ?? null, raw, at }); pend = '';
+      spots.push({ name: name.slice(0, 60), lat: r.lat, lon: r.lon, c: c ?? null, raw, at, f: r.f }); pend = '';
     } else { const nm = r ? '' : nameLike(L); if (nm) pend = nm; else { pend = ''; if (/\d{2}/.test(L)) bad.push(L); } }
   }
   // an icon beside every name reads as the same stray letters ("PY Box Canyon", "PY Kelp edge"): drop them
@@ -7845,39 +7845,44 @@ function addSpots(list, from) {   // skips any spot already saved
   toast(n ? `Added ${n} spot${n === 1 ? '' : 's'}${from ? ` from ${from}` : ''}${dup ? ` (${dup} already saved)` : ''}.` : dup ? 'You already have those spots.' : 'No spots found.', 4500);
   return n;
 }
-const asL = L.layerGroup(); let asRead = new Map(), asPics = new Map(), asRows = [], asAside = new Set(), asSeen = null, asFit = '';   // asRead: how sure the reader was, for spots that came from a picture; asPics: the digits it read, as a picture; asSeen: the text last read, and its spots
+const asL = L.layerGroup(); let asRead = new Map(), asPics = new Map(), asRows = [], asAside = new Set(), asSeen = null, asEnd = null, asHeld = null, asFit = '';   // asRead: how sure the reader was, for spots that came from a picture; asPics: the digits it read, as a picture; asSeen: the text last read, and its spots; asEnd: where the last change to it ended; asHeld: what the map was last moved to show, and where that put it
 const asKey = x => `${x.lat.toFixed(5)},${x.lon.toFixed(5)}`;
-// What belongs to each spot in the box, kept while its numbers are edited: { k: its position, d: its digits, s: its position when they were last whole,
-// name: typed in its name box (none until then), c: how sure the reader was, pic }. It follows the numbers, not the line: the same position keeps it
-// wherever it moves to, and when one spot's numbers change it stays only if that looks like a fix: up to three digits edited in place, or one when they
-// were replaced or typed again, counted from the numbers it was given to. Other numbers start fresh. What's taken out waits in asAside in case it comes back. Never stored; gone with the card.
-const asDigits = x => (x.name ? x.raw.replace(x.name, '') : x.raw).replace(/\D/g, '');
+// What belongs to each spot in the box: { name: typed in its name box (none until then), c: how sure the reader was, pic }, kept while its numbers are
+// edited, with k: its position, x: the same as numbers, line, and from: where it was when the edit going on now began. The rules:
+// 1. the same position keeps it, wherever it moves to in the box, also after it was taken out for a while (asAside);
+// 2. when exactly one position is new, it goes there only if that's one digit away from where the edit began (an edit is typing or deleting in one place);
+// 3. anything else starts fresh. Never stored; gone with the card.
+const asOwn = w => w.name != null || w.c != null;
+function asEdited(before, text) {   // which part of the text changed: { p: from, cut, put }
+  const t = $('#asText'), end = document.activeElement === t ? text.length - t.selectionEnd : -1, known = end >= 0 && before.endsWith(text.slice(text.length - end)); let p = 0, q = known ? end : 0;   // (typing: everything after the caret is unchanged)
+  const n = Math.min(before.length, text.length); while (p < n - q && before[p] === text[p]) p++; if (!known) while (q < n - p && before[before.length - 1 - q] === text[text.length - 1 - q]) q++;
+  return { p, cut: before.length - q - p, put: text.length - q - p };
+}
 function asFar(a, b) {   // how many digits were changed, added or left out
   let row = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) { const was = row; row = [i]; for (let j = 1; j <= b.length; j++) row[j] = Math.min(was[j] + 1, row[j - 1] + 1, was[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); }
   return row[b.length];
 }
+function asApart(a, b, f) {   // the same between two positions, both written the way the new one is: f numbers (2: decimal degrees, 4: and minutes, 6: and seconds)
+  const say = v => { v = Math.abs(v); if (f === 2) return v.toFixed(5).replace('.', ''); const d = Math.floor(v + 1e-9), m = (v - d) * 60; if (f === 4) return d + m.toFixed(3).padStart(6, '0').replace('.', ''); const w = Math.floor(m + 1e-7); return d + String(w).padStart(2, '0') + ((m - w) * 60).toFixed(1).padStart(4, '0').replace('.', ''); };
+  return [0, 1].reduce((n, i) => { const p = say(a[i]), q = say(b[i]), cut = t => t.replace(/0+$/, ''); return n + (p === q ? 0 : Math.min(asFar(p, q), asFar(cut(p), cut(q)))); }, 0);
+}
 function asTrack(before, text, spots) {
-  const old = asRows, keys = spots.map(asKey), rows = new Array(spots.length), m = Math.min(old.length, rows.length); let a = 0, z = 0;
+  const old = asRows, keys = spots.map(asKey), had = new Set(old.map(w => w.k)), rows = new Array(spots.length), m = Math.min(old.length, rows.length), e = asEdited(before, text); let a = 0, z = 0;
+  const same = asEnd != null && (e.cut ? !e.put && e.p <= asEnd && asEnd <= e.p + e.cut : e.p === asEnd); asEnd = e.p + e.put; if (!same) for (const w of old) w.from = w.x;   // (typing on, or deleting back, from where the last change ended is the same edit)
   while (a < m && old[a].k === keys[a]) rows[a] = old[a++]; while (z < m - a && old[old.length - 1 - z].k === keys[rows.length - 1 - z]) { z++; rows[rows.length - z] = old[old.length - z]; }
-  const gone = new Set(old.slice(a, old.length - z)), by = new Map(), left = [];
-  for (const w of [...gone, ...asAside]) for (const k of new Set([w.k, w.s])) { if (!by.has(k)) by.set(k, []); by.get(k).push(w); }
-  for (let i = a; i < rows.length - z; i++) { const w = (by.get(keys[i]) || []).find(w => gone.has(w) || asAside.has(w)); if (w) { rows[i] = w; gone.delete(w); asAside.delete(w); } else left.push(i); }
-  // a 0 typed at the end is a new digit but the same position: the digits are kept up to date, and an unnamed row gets another look (is it the one put aside?)
-  const own = w => w.name != null || w.c != null;
-  rows.forEach((w, i) => { if (!w) return; const d = asDigits(spots[i]); if (own(w)) { if (d.length > w.d.length && w.k === keys[i]) w.d = d; } else if (d !== w.d) { w.d = d; if (asAside.size) left.push(i); } });
-  if (left.length === 1) {   // one spot has new numbers: a digit fixed, or another spot?
-    let p = 0, q = 0; const n = Math.min(before.length, text.length); while (p < n && before[p] === text[p]) p++; while (q < n - p && before[before.length - 1 - q] === text[text.length - 1 - q]) q++;
-    const d = asDigits(spots[left[0]]), much = [before.slice(p, before.length - q), text.slice(p, text.length - q)].some(t => t.replace(/\D/g, '').length > 4);
-    for (const w of [...gone].filter(own)) { const j = keys.indexOf(w.k); if (j >= 0 && rows[j] && rows[j].of === w) { rows[j] = w; gone.delete(w); } }   // a copy of its line still has the old numbers: it stays with those
-    const can = [...[...gone].filter(own).map(w => { const more = w.from && d.length > w.d.length; return { w, live: true, max: much || more ? 1 : 3, far: asFar(more ? w.from : w.d, d) }; }),   // (from: typed again and still getting longer)
-      ...[...asAside].filter(w => d.length >= w.d.length).map(w => ({ w, live: false, max: 1, far: asFar(w.d, d) }))].filter(o => o.far <= o.max);   // (half a position can look like any other)
-    const least = Math.min(...can.map(o => o.far)), best = can.filter(o => o.far === least), live = best.filter(o => o.live), hit = live.length === 1 ? live[0] : best.length === 1 ? best[0] : null;   // (two as close as each other: neither)
-    if (hit) { const w = hit.w; rows[left[0]] = w; w.k = keys[left[0]]; gone.delete(w); asAside.delete(w); if (!hit.live) w.from = w.d; if (d.length >= w.d.length) { w.d = d; w.s = keys[left[0]]; } }
+  const out = new Set(old.slice(a, old.length - z).filter(asOwn)), at = new Map(), take = (w, i) => { if (rows[i] && w.c == null) { w.c = rows[i].c; w.pic = rows[i].pic; } rows[i] = w; out.delete(w); asAside.delete(w); };
+  if (out.size || asAside.size) {
+    keys.forEach((k, i) => { if (!at.has(k)) at.set(k, []); at.get(k).push(i); });
+    for (const key of [w => w.k, w => asKey({ lat: w.from[0], lon: w.from[1] })]) for (const w of [...out, ...asAside]) { const i = (at.get(key(w)) || []).find(i => !rows[i] || !asOwn(rows[i]) || (w.name != null && rows[i].name == null)); if (i != null) take(w, i); }
+    const fresh = keys.flatMap((k, i) => rows[i] || had.has(k) ? [] : [i]);
+    if (fresh.length === 1) {
+      const i = fresh[0], x = spots[i], near = [...[...out].map(w => ({ w, now: 1 })), ...[...asAside].filter(w => Math.abs(w.line - x.at) < 2).map(w => ({ w, now: 0 }))].map(o => ({ ...o, far: asApart(o.w.from, [x.lat, x.lon], x.f) })).filter(o => o.far < 2);
+      const least = Math.min(...near.map(o => o.far * 2 - o.now)), best = near.filter(o => o.far * 2 - o.now === least); if (best.length === 1) take(best[0].w, i);   // (two as close as each other: neither)
+    }
+    for (const w of out) asAside.add(w);
   }
-  for (const w of gone) if (w.name != null || w.c != null) asAside.add(w);
-  asRows = rows; const at = new Map(); rows.forEach((w, i) => { if (w && !at.has(keys[i])) at.set(keys[i], w); });
-  for (let i = a; i < rows.length - z; i++) { if (!rows[i]) { rows[i] = { d: asDigits(spots[i]), s: keys[i], of: at.get(keys[i]) }; if (!at.has(keys[i])) at.set(keys[i], rows[i]); } rows[i].k = keys[i]; }
+  asRows = rows; for (let i = 0; i < rows.length; i++) { const w = rows[i] || (rows[i] = {}), x = spots[i]; w.k = keys[i]; w.x = [x.lat, x.lon]; w.line = x.at; if (!w.from) w.from = w.x; }
 }
 const asCopy = p => { if (!p) return p; const c = document.createElement('canvas'); c.width = p.width; c.height = p.height; c.getContext('2d').drawImage(p, 0, 0); return c; };   // (one picture can't be in two rows)
 function asList() {   // the spots as they'll be added: the name typed, or the one in the text
@@ -7911,7 +7916,7 @@ function asCount() {
   asL.clearLayers(); if (!$('#addSpots').hidden && n) {
     r.spots.slice(0, 200).forEach((x, i) => asL.addLayer(L.marker([x.lat, x.lon], { pane: 'marks', interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: `<span class="aspin${doubt(x) ? ' doubt' : ''}">${i + 1}</span>`, iconSize: [24, 24], iconAnchor: [12, 12] }) })));
     if (!map.hasLayer(asL)) asL.addTo(map);
-    const sig = r.spots.map(asKey).join('|'); if (sig !== asFit) { asFit = sig; asShow(L.latLngBounds(r.spots.map(x => [x.lat, x.lon]))); }
+    const sig = r.spots.map(asKey).join('|'); if (sig !== asFit) { asFit = sig; const to = L.latLngBounds(r.spots.map(x => [x.lat, x.lon])); if (focus && focus.classList.contains('asname')) asHeld = { bounds: to, tries: 0, c: map.getCenter(), z: map.getZoom() }; else asShow(to); }   // (never while a name is being typed: asAgain does it afterwards)
   } else { asFit = ''; if (map.hasLayer(asL)) map.removeLayer(asL); }
   return r;
 }
@@ -7925,7 +7930,6 @@ function asOpen(edge) {
   return (card ? [{ ...all, b: card.top }, { ...all, r: Math.min(all.r, card.left) }, { ...all, l: card.right }] : [all]).flatMap(o => key && key.bottom > o.t && key.top < o.b && key.right > o.l && key.left < o.r ? [{ ...o, t: key.bottom }, { ...o, b: key.top }, { ...o, l: key.right }, { ...o, r: key.left }] : [o])
     .map(o => ({ l: o.l - m.left + edge, t: o.t - m.top + edge, r: o.r - m.left - edge, b: o.b - m.top - edge })).map(o => ({ ...o, w: o.r - o.l, h: o.b - o.t })).filter(o => o.w > 0 && o.h > 0);
 }
-let asHeld = null;   // what the map was last moved to show, and where that put it
 function asShow(bounds, zoom, tries = 0) {   // the map moved so these show in that open part, as close in as they fit (or at a zoom given)
   let room = asRoom(16); if (!room.length) room = asRoom(12); if (!room.length) room = asRoom(0).sort((a, b) => Math.min(b.w, b.h) - Math.min(a.w, a.h)).slice(0, 1);   // (a very small screen: the widest gap there is)
   const size = map.getSize(), fit = room.map(o => ({ o, z: zoom ?? Math.min(13, map.getBoundsZoom(bounds, false, L.point(size.x - o.w, size.y - o.h))) }));
@@ -7948,7 +7952,7 @@ function asKeys() {
 }
 function asSee(e) { const card = $('#addSpots'), b = e.getBoundingClientRect(), add = $('#asAdd').parentElement.getBoundingClientRect(), top = card.getBoundingClientRect().top; if (b.bottom > add.top - 6) card.scrollTop += b.bottom - add.top + 6; else if (b.top < top + 6) card.scrollTop -= top + 6 - b.top; }
 if (window.visualViewport) for (const k of ['resize', 'scroll']) visualViewport.addEventListener(k, () => { if (!$('#addSpots').hidden || $('#addSpots').classList.contains('kb')) asKeys(); });
-$('#asList').addEventListener('input', e => { const li = e.target.closest('li[data-i]'), x = li && asList().spots[+li.dataset.i]; if (!x) return; x.row.name = e.target.value; asNames(asList()); });   // the digits, the pins and the map stay as they are
+$('#asList').addEventListener('input', e => { const li = e.target.closest('li[data-i]'), x = li && asList().spots[+li.dataset.i]; if (!x) return; x.row.name = e.target.value; x.row.from = x.row.x; asEnd = null; asNames(asList()); });   // the digits, the pins and the map stay as they are
 $('#asList').addEventListener('focusin', e => { if (e.target.matches('.asname')) asSee(e.target); });
 $('#asList').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.asname') && !e.isComposing) { e.preventDefault(); e.target.blur(); } });
 // why a picture gave no pin, said inside the card (a note at the top of the screen would cover the buttons there), with the piece of the photo to type from
@@ -7963,7 +7967,7 @@ function asMiss(why, pic, short) {
   $('#asPhoto').replaceChildren(...(pic ? [pic] : [])); $('#asPhoto').hidden = !pic; $('#addSpots').classList.toggle('miss', !!why); if (why) $('#addSpots').scrollTop = 0;
 }
 function asFresh() { if (!$('#addSpots').hidden) asCount(); }   // what's saved, or whether it may be shown, changed while the card is open
-function asForget() { asRun++; asRead = new Map(); asPics = new Map(); asRows = []; asAside = new Set(); asSeen = null; asHeld = null; $('#asText').value = ''; $('#asList').replaceChildren(); $('#asFound').textContent = ''; }   // names, strips and numbers last only as long as the card is open
+function asForget() { asRun++; asRead = new Map(); asPics = new Map(); asRows = []; asAside = new Set(); asSeen = asEnd = null; asHeld = null; $('#asText').value = ''; $('#asList').replaceChildren(); $('#asFound').textContent = ''; }   // names, strips and numbers last only as long as the card is open
 function asShut() { asForget(); asMiss(''); $('#addSpots').hidden = true; $('#addSpots').classList.remove('has'); asKeys(); asL.clearLayers(); if (map.hasLayer(asL)) map.removeLayer(asL); asFit = ''; }
 $('#asText').addEventListener('input', () => { $('#asMiss').hidden = true; asCount(); });   // (the piece of photo stays while its numbers are typed)
 $('#asList').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li || e.target.closest('input')) return; const x = asList().spots[+li.dataset.i]; if (x) asShow(L.latLngBounds([[x.lat, x.lon]]), Math.max(map.getZoom(), 13)); };   // zoom to that pin
@@ -8216,7 +8220,7 @@ async function readShots(files) {
   w.terminate().catch(() => {}); if (run !== asRun) return; say('');
   if (!got.length) { const m = miss.find(x => x.why !== 'none') || miss[0]; asMiss(m.why, m.pic); return; }
   for (const x of got) { asRead.set(asKey(x), x.c == null ? 100 : x.c); if (x.pic) asPics.set(asKey(x), x.pic); }
-  const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + got.map(x => x.raw).join('\n'); asFit = ''; asCount(); const named = $$('#asList .asname'); if (named.length === 1 && !miss.length) asSee(named[0]); if (miss.length) asMiss(`${miss.length} of ${files.length}`, null, short); else if (short) asMiss('some');
+  const box = $('#asText'); box.value = (box.value.trim() ? box.value.trim() + '\n' : '') + got.map(x => x.raw).join('\n'); asFit = ''; asCount(); const named = $$('#asList .asname'); if (named.length === 1 && !miss.length) asSee(named[0]); if (miss.length) asMiss(`${miss.length} of ${files.length}`, null, short); else if (short) asMiss('some'); asAgain(0);
   toast(`Read ${nOf(got.length, 'spot', 'spots')} from ${files.length > 1 ? `${files.length} pictures` : 'the picture'}. Check the numbers, then Add.`, 5000);
 }
 $('#asShot').onclick = () => pickFile('image/*', readShots, true, true);
