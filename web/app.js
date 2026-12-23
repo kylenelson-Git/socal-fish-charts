@@ -230,6 +230,18 @@ function fitMaxBounds() {
   map.setMaxBounds(L.latLngBounds([b.getSouth() - h, b.getWest() - w], [b.getNorth() + h, b.getEast() + w]));
 }
 map.on('zoomend resize', fitMaxBounds); fitMaxBounds();
+// Where the map opens (spec: Tester fixes 2; Kyle, Dec 15): on the home port, 12 nm off the harbor, so it and the water outside are both in view. Anything that has
+// moved the map this visit wins: the angler, a shared link, a chosen spot (a 'movestart'; turning the phone gives none). The view is kept for the visit only
+// (sessionStorage), because an app update reloads the page.
+// (after fitMaxBounds: before it, the map's first limits would push a view near the edge back in)
+let mapSeen = false, mapPlacing = false;
+try { const v = JSON.parse(sessionStorage.getItem('sfc.view')); if (Array.isArray(v) && v.length === 3 && v.every(Number.isFinite) && L.latLngBounds(CFG.bounds).pad(1).contains([v[0], v[1]]) && v[2] >= 6 && v[2] <= 17) { map.setView([v[0], v[1]], v[2], { animate: false }); mapSeen = true; } } catch (e) { /* none kept, or not readable */ }
+map.on('movestart', () => { if (!mapPlacing) mapSeen = true; });
+map.on('moveend', () => { if (!mapSeen) return; const c = map.getCenter(); try { sessionStorage.setItem('sfc.view', JSON.stringify([+c.lat.toFixed(5), +c.lng.toFixed(5), map.getZoom()])); } catch (e) { /* private mode */ } });
+function mapToPort() {
+  if (mapSeen || !SP.ports[S.port] || !store.get('portSet', 0)) return;
+  mapPlacing = true; try { map.setView(harborPoint(12), CFG.start.z, { animate: false }); } finally { mapPlacing = false; }
+}
 L.control.zoom({ position: 'topright' }).addTo(map);
 L.control.scale({ position: 'bottomleft', metric: false, imperial: true, maxWidth: 110 }).addTo(map);
 map.attributionControl.setPrefix(false);
@@ -3225,7 +3237,7 @@ const setPort = v => {
   S.port = +v;
   if (changed) $('#planPort').value = String(S.port);
   if (changed && planRevision) invalidateTripPlan('Harbor changed. Make a new plan to check warnings for this harbor.');
-  baitAll = false; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); homeHook('port'); };
+  baitAll = false; save(); $('#port').value = $('#port2').value = S.port; renderSpots(); renderMine(); loadTides().then(renderBoat, renderBoat); renderCurrent(); renderNow(); loadForecast(); planDaysUI(); renderBoat(); mfPick = 0; renderAlerts(); renderMarine(); loadMarine(); renderBait(); renderLand(); upUI(); hud(); homeHook('port'); setTimeout(mapToPort); };   // (after the listener that notes a port was picked)
 $('#btnCur').onclick = () => {   // one tap on, one tap off, in whatever view is showing
   if (!C) { toast('The currents haven’t loaded yet. Try again in a moment.'); return; }
   const on = curShown() !== 'off';
@@ -9086,6 +9098,7 @@ async function load() {
     temp = withBaja(sampler(unpack(D.temp15 || D.temp), 100)); depth = sampler(unpack(D.depth), 1, -1);
     if (D.chl) { chlNow = sampler(unpack(D.chl.now), 1000); chlAge = unpack(D.chl.age); } else if (S.ov === 'chl') S.ov = 'temp';   // v0.18.4: no water colour in this build: a saved Water color view falls back to temperature
     if (S.port >= SP.ports.length) S.port = 0;
+    mapToPort();
     // north to south; each option's value stays its place in spots.json, so a harbor saved before v0.18.2 keeps its meaning
     const opts = SP.ports.map((p, i) => i).sort((a, b) => SP.ports[b].lat - SP.ports[a].lat).map(i => `<option value="${i}">${esc(SP.ports[i].n)}</option>`).join('');
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts;
@@ -9358,7 +9371,7 @@ try { if (localStorage.getItem('sfc.test') === '1') window.sfcT = { net: () => (
 apply(); load();
 // ---------- Home (home.js, v0.29): it gets exactly these pieces of the app, and the app hears from it only through homeHook ----------
 if (typeof window.sfcHomeStart === 'function') try {
-  window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, screenApply, crewApi, grpNew,
+  window.sfcHomeStart({ $, $$, esc, store, CFG, VER_BEFORE, HASH_AT_START, verLess, tab, setSheet, sheetEl, setOpen, setClose, setPort, mapToPort, screenApply, crewApi, grpNew,
     harborAlert, areaBanners, harborWindAlert, stormHit, stormTitle, nearestObs, obsAgeH, fromDir, harborPoint, curAt, curDesc, laDay, laParts, fmtWkd, fmtClock,
     NATIVE, crewChat, crewPosts, crewTitle, crewAgo, crewChatOpen, talks, screenPick, screenChoice, screenTheme, sdStyle, sdPlan, setCover: f => { sdCover = f; }, refreshData, fitRange, curAgeH, CUR_OLD_H, radarGap, observationLabel, tempsDay, tempsLabel, tempsLook, daysOld, tempsBlend, tempsNote: () => !!(D && Array.isArray(D.heads) && D.heads.some(x => /temperature/i.test(String(x)))), lab, planInit, baitHead, landHead, whenTxt, get lastPlan() { return lastPlan; }, get tideData() { return tideData; }, get tideSaved() { return harborTideCached; },
     get S() { return S; }, get SP() { return SP; }, get D() { return D; }, get NOW() { return NOW; }, get C() { return C; }, get temp() { return temp; },

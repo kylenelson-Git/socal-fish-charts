@@ -79,6 +79,7 @@
     "test_home_aging.py",
     "test_dates_warnings.py",
     "test_iphone_icon.py",
+    "test_map_start.py",
     "test_live_review.py"
   ],
   "server": [
