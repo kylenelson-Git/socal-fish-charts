@@ -1150,6 +1150,16 @@ const Safety = (() => {
   const active=(a,now)=>!finite(a.ends)||a.ends>now;
   const outdated=(a,now)=>!!a.cached||(finite(a.expires)&&a.expires<=now);
   const possible=a=>a.limitedArea||!interval(a.onset,a.ends)||!a.zones?.length||/^(possible|unknown)$/i.test(a.certainty||'');
+  // What a reply is (Dec 23): the service's active list is all there is, unless it says otherwise. `updated` is when the list last changed,
+  // so one that changed before the newest list this phone has seen is an older copy. Without that time, nothing says it is the whole list.
+  function listState(reply,seen,now) {
+    const time=Date.parse(reply?.updated), asOf=finite(time)&&time<=now+24*H?time:null;
+    const older=asOf!==null&&finite(seen)&&asOf<seen, dated=reply?.type==='FeatureCollection'&&Array.isArray(reply.features)&&asOf!==null;
+    const part=older||!!reply?.pagination?.next||!!reply?.partial||reply?.complete===false;
+    return {older,complete:part?false:reply?.complete??(dated||undefined),current:dated&&!part,seen:Math.max(finite(seen)?seen:0,asOf??0)};
+  }
+  // The newest list seen, from a phone that didn't keep it yet: no older than its newest warning.
+  const seenFrom=(saved,list,now)=>finite(saved)&&saved<=now+24*H?saved:Math.max(0,...list.map(a=>a.issued).filter(t=>finite(t)&&t<=now));
   // Reconcile the supplied active snapshot as a set. Never link by event name.
   function reconcile(features,prior,now,knownZone,options={}) {
     // A delta alone cannot establish that unrelated events have ended.
@@ -1223,8 +1233,8 @@ const Safety = (() => {
       }
       for(const old of candidates) {
         const affected=old.zones.filter(z=>link.row.zones.includes(z));
-        if(old.issued!==link.sent||(old.sender&&(old.sender!==link.sender||old.sender!==link.row.sender))||
-           !affected.length) {damaged=true;continue;}
+        if(old.issued!==link.sent||(old.sender&&(old.sender!==link.sender||old.sender!==link.row.sender))) {damaged=true;continue;}
+        if(!affected.length)continue;   // the same warning's other waters: nothing here to replace, and nothing wrong
         if(!removedZones.has(old))removedZones.set(old,new Set());
         const removed=removedZones.get(old);
         for(const z of affected){
@@ -1244,7 +1254,7 @@ const Safety = (() => {
         if(!revisions.has(key(a.id,a.issued,a.sender,z)))continue;
         if(!removedZones.has(a))removedZones.set(a,new Set());
         removedZones.get(a).add(z);
-        replayed=true;
+        if(!options.current)replayed=true;   // a list known to be the newest may still name the replaced message, for its other waters
       }
       if(a.zones.length&&a.zones.every(z=>removedZones.get(a)?.has(z)))superseded.add(a);
     }
@@ -1321,7 +1331,7 @@ const Safety = (() => {
         row.observingEnd!==s.end || !finite(row.dir)||row.dir<0||row.dir>100||!Number.isInteger(row.n)||row.n<1)return null;
     return Math.round(row.dir);
   }
-  return {overlap,windows,gaps,segments,staleFeed,relevance,routeMatch,tripTiming,possible,active,outdated,reconcile,direct,nearby,crosses,score};
+  return {overlap,windows,gaps,segments,staleFeed,relevance,routeMatch,tripTiming,possible,active,outdated,listState,seenFrom,reconcile,direct,nearby,crosses,score};
 })();
 
 function setCurrents(c) {
@@ -5346,7 +5356,7 @@ const portZones = (port = SP.ports[S.port]) => { if (port && Array.isArray(port.
 const sentence = s => s.charAt(0) + s.slice(1).toLowerCase();
 let stormsState = '', stormsBuilt = 0;   // '' fresh · 'old': the storm file is over 12 hours old · 'none': it couldn't be read (v0.18.4)
 let alertDamage=false, ALERTS=[], stampTxt='', alertsAt=0, alertsTried=false, alertsFailed=false;
-let alertNotices=[], alertRequest=0, alertHistory=[], partialAlerts=false;
+let alertNotices=[], alertRequest=0, alertSeen=0, alertHistory=[], partialAlerts=false;
 try {
   const sv=store.get('alerts'), now=Date.now();
   if(sv&&Array.isArray(sv.list)&&Number.isFinite(sv.at)&&sv.at>=0&&sv.at<=now) {
@@ -5356,6 +5366,7 @@ try {
     alertDamage=!!sv.damaged;
     alertHistory=Array.isArray(sv.history)?sv.history:[];
     partialAlerts=!!sv.partial;
+    alertSeen=Safety.seenFrom(sv.seen,ALERTS,now);
   }
 } catch(e) {}
 async function loadAlerts() {
@@ -5363,17 +5374,20 @@ async function loadAlerts() {
   try {
     const j=await getJSON('https://api.weather.gov/alerts/active?zone='+Object.keys(MZ).join(','), {...NWS_H,cache:'no-store'});
     if(request!==alertRequest)return;
-    const now=Date.now(), complete=j?.pagination?.next || j?.partial ? false : j?.complete;
+    const now=Date.now(), {older,complete,current,seen}=Safety.listState(j,alertSeen,now);
     // Arrival time can validate a newly issued update, but does not prove when the snapshot was taken.
     if(started>now)throw new Error('Clock changed during warning check');
-    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete,started});
+    // An older copy adds nothing to a full list we already have: that one stands, with its own check time.
+    if(older && alertsAt && !alertsFailed && !partialAlerts && !alertDamage) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); return; }
+    const result=Safety.reconcile(j?.features,ALERTS,now,z=>Object.hasOwn(MZ,z),{history:alertHistory,complete,started,current});
+    alertSeen=seen;
     alertHistory=result.history;
     partialAlerts=result.partial;
     ALERTS=result.list;
     alertNotices=result.notices;
     alertDamage=result.damaged;
     if(!alertDamage&&!partialAlerts)alertsAt=started;
-    store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts});
+    store.set('alerts',{schema:2,at:alertsAt,list:ALERTS,damaged:alertDamage,history:alertHistory,partial:partialAlerts,seen:alertSeen});
     alertsFailed=false;
   } catch(e) {
     if(request!==alertRequest)return;
@@ -5530,7 +5544,7 @@ function paintStamp() {
   if (hit) { setIc(el, `⚠️ ${hit.label}`); el.setAttribute('aria-label', `${hit.label}. Open today’s conditions.`); }
   else if (hs) { setIc(el, `🌀 ${stormTitle(hs)}${hs.kt != null ? ` · ${hs.kt} kt` : ''}`); el.setAttribute('aria-label', `${stormLine(hs)}. Open today’s conditions.`); }
   else if (old) { setIc(el, `⚠️ ${tempsLabel()}`); el.setAttribute('aria-label', `Water temperatures are from ${t.words}. Open today’s conditions for why.`); }
-  else { if (stampTxt) el.textContent = `${tempsLabel()}${t && t.aged ? '' : ` · ${stampTxt}`}`; el.setAttribute('aria-label', 'Today’s conditions'); }
+  else { if (stampTxt) el.innerHTML = `${esc(tempsLabel())}${t && t.aged ? '' : `<span class="stampbuoys"> · ${esc(stampTxt)}</span>`}`; el.setAttribute('aria-label', 'Today’s conditions'); }
   renderHeads(); homeHook('draw');
 }
 function renderAlerts() {
@@ -5538,7 +5552,7 @@ function renderAlerts() {
   const now = Date.now(), pz = portZones(), list = ALERTS.filter(a => showBulletin(a,now) && (mineAlert(a)||!a.zones.length)).sort((a, b) => strongerFirst(a, b) || a.onset - b.onset);
   const when = a => warningTime(a)+' · '+severityText(a);
   const unchecked = alertsTried && (alertDamage || partialAlerts || alertsFailed || now - alertsAt > 30 * 60e3);   // v0.18.4: "no warnings" and "couldn't check" must not look the same
-  const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${alertDamage&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
+  const uncheckedHtml = unchecked ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Marine warnings ${alertsAt ? `not checked since ${esc(fmtStamp.format(alertsAt))}` : 'couldn’t be checked'}</strong><br>${(alertDamage||partialAlerts)&&!alertsFailed?'Incomplete National Weather Service bulletin.':'No answer from the National Weather Service.'} <a href="https://forecast.weather.gov/shmrn.php?mz=${(portZones()[0] || 'PZZ740').toLowerCase()}" target="_blank" rel="noopener noreferrer">NWS marine forecast</a></div>` : '';
   const stormNote = stormsState ? `<div class="al adv"><strong><i class="ic ic-alert" aria-hidden="true"></i> Storm tracks ${stormsState === 'old' ? `not updated since ${esc(fmtStamp.format(stormsBuilt))}` : 'couldn’t be checked'}</strong><br>For tropical storms off Baja, see the <a href="https://www.nhc.noaa.gov/" target="_blank" rel="noopener noreferrer">National Hurricane Center</a>.</div>` : '';
   $('#alertBox').innerHTML = stormsHtml() + stormNote + uncheckedHtml + [false,true].map(maybe=>{const group=list.filter(a=>Boolean(endUnverified(a,now)||Safety.possible(a))===maybe);return group.length?(maybe?"<h4>Possible warnings</h4>":"<h4>Matches</h4>")+group.map(a => `<div class="al ${a.rank > 2 ? 'warn' : 'adv'}"><strong><i class="ic ic-alert" aria-hidden="true"></i> ${esc((warningOld(a,now)?'Last known · ':'')+(Safety.possible(a)?'May apply · ':'')+a.event)}</strong> <span class="when">${esc(when(a))}</span>
     <br><span class="where">${esc((a.zones.filter(z => pz.includes(z)).map(z => MZ[z]).join('; ') || 'Area unknown') + (a.limitedArea?' · Exact area not checked':''))}</span>${a.what ? `<br>${esc(a.what)}` : ''}</div>`).join(''):""}).join("")
