@@ -186,6 +186,10 @@ html[data-sd="nv"] #readout.me :is(.mest, .mewhy) { color: var(--ink); } html[da
   body.navigating #readout.me .row { grid-area: row; margin: 0; } body.navigating #readout.me .row .btn { min-height: 48px; }
   body.navigating.spot-open:not(.routing):has(#readout.me) #anchorBar { left: calc(8px + var(--safe-l)); right: calc(66px + var(--safe-r)); bottom: var(--ab, calc(var(--low) + 120px)); }
 }
+@media (max-height: 360px) and (max-width: 899px) {   /* the smallest phones on their side, with a warning at the top and wide letters: the position keeps to one line, and the panel's last line steps aside, since the card says the same about the GPS */
+  body.navigating #readout.me:not([hidden]) { grid-template: "head pos pos x" auto "sub sub row row" auto / 172px 70px 1fr 44px; row-gap: 0; padding-top: 2px; padding-bottom: 3px; } body.navigating #readout.me :is(.mesub, .mewhy) { font-size: 12px; padding-block: 1px; }
+  body.navigating #readout.me .mest { font-size: 16px; line-height: 1.2; } body.navigating #readout.me .mepos { font-size: 17px; } body.navigating:has(#readout.me:not([hidden])) #navSub { display: none; }
+}
 #readout .snote { display: block; color: var(--sub); font-size: 13px; }
 #readout .mxrow .snote { display: inline; color: inherit; font-size: inherit; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
