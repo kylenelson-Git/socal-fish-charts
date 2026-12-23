@@ -527,7 +527,7 @@ async def main():
                 overnight(b), allowed_marks(b), hidden_hints(b), hidden_mark(b, "Dana Point Harbor", {"open coast": (33.36, -117.62), "farther out": (33.05, -117.95), "Dana Point SMCA": (33.46, -117.72), "Crystal Cove SMCA": (33.56, -117.85), "Cat Harbor SMCA": (33.418, -118.515)}),
                 hidden_mark(b, "Point Loma", {"open coast": (32.66, -117.32), "Mexican waters": (32.45, -117.30), "exclusion area": (32.64, -117.91)}),
                 limited_areas(b), changes(b), names(b), the_43(b), farnsworth(b)]
-        limit = asyncio.Semaphore(2)
+        limit = asyncio.Semaphore(min(4, max(2, os.cpu_count() or 2)))
 
         async def one(job):
             async with limit:
