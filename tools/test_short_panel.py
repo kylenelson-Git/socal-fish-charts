@@ -100,7 +100,7 @@ async def main():
             f = await more(pg); check("named_spot_position_under_more", "33° 05" in f["text"], f["text"][:200])
             s = await spot("Cortes Bank"); check("rock_near_the_surface_shows", "within a few feet of the surface" in s["notes"], s["notes"])
             s = await spot("Eagle Reef"); check("keep_the_boat_clear_shows", "keep the boat clear" in s["notes"], s["notes"])
-            # a tap while a pin is being placed never opens the panel (that thread's rule), and the same place again doesn't shift the map
+            # the same place drawn again doesn't shift the map
             s = await look(pg, OPEN); a = await pg.evaluate("sfcT.map.getCenter()"); await pg.evaluate("sfcT.short.again()"); await pg.wait_for_timeout(500)
             check("redrawing_an_open_panel_doesnt_move_the_map", await pg.evaluate("sfcT.map.getCenter()") == a)
             # the distance is from the boat while GPS is fresh, and says so; back to the port when it isn't
@@ -124,7 +124,40 @@ async def main():
                 s = await look(pg, SHUT, 12); await pg.screenshot(path=f"{OUT}/{k}-closed-and-old.png"); check(f"{k}_two_notes_fit", s["inSight"] and "Laguna" in s["notes"] and "6 days old" in s["notes"] and not hit(s["panel"], s["top"]) and all(x["b"][3] <= s["view"][1] for x in s["btn"]), {x: s[x] for x in ("panel", "spot", "top", "btn")})
                 await ctx.close()
             ctx, pg, errs = await page(fix=FIX + 9 * 24 * H); s = await look(pg, OPEN)   # nine days with no signal: the forecast ran out
-            check("ended_forecast_note_without_a_tap", "forecast" in s["notes"] and "ended" in s["notes"], [s["notes"], s["nums"]]); await pg.screenshot(path=f"{OUT}/ended-forecast.png"); await ctx.close()
+            check("ended_forecast_note_without_a_tap", "forecast" in s["notes"] and "ended" in s["notes"] and "Dec 1" in s["notes"] and "days ago" in s["notes"], [s["notes"], s["nums"]]); await pg.screenshot(path=f"{OUT}/ended-forecast.png")
+            await pg.evaluate("sfcT.short.scrub(3); sfcT.short.fresh()"); s = await pg.evaluate(STATE); check("ended_forecast_note_stays_with_an_hour_picked", "ended" in s["notes"], s["notes"]); await ctx.close()
+
+        async def found():   # what the first review found
+            ctx, pg, errs = await page()
+            # NOAA's depth for the last tap answers late: it never lands on this one
+            await pg.evaluate("window.__late = []; sfcT.depthLoader.get = () => new Promise(ok => __late.push(ok)); sfcT.depthLoader.sample = g => g; sfcT.short.tap(32.95, -117.75); sfcT.short.tap(32.30, -117.45)"); before = (await pg.evaluate(STATE))["sub"]
+            await pg.evaluate("__late[0](-7)"); await pg.wait_for_timeout(150); s = await pg.evaluate(STATE); check("late_depth_never_lands_on_the_next_tap", s["sub"] == before and "Nearest" not in s["nums"], [before, s["sub"], s["nums"]])
+            await pg.evaluate("__late[1](812)"); await pg.wait_for_timeout(150); s = await pg.evaluate(STATE); check("its_own_depth_does", "Depth 812 ft" in s["sub"], s["sub"])
+            await pg.evaluate("sfcT.depthLoader.get = () => Promise.reject(new Error('offline')); 0"); s = await look(pg, (33.2, -117.2)); check("a_rough_chart_only_says_maybe_land", "Maybe land" in s["sub"] and "Nearest water" in s["nums"], [s["sub"], s["nums"]])
+            # what someone wrote on a mark or a shared spot stays in view, safely; a hazard says Hazard
+            async def tap(spot, buoy=None): await pg.evaluate("document.querySelector('#readout .x').click()"); await pg.evaluate("([s, b]) => sfcT.short.tap(32.95, -117.75, s, b)", [spot, buoy]); await pg.wait_for_timeout(500); return await pg.evaluate(STATE)
+            s = await tap({"n": "Mark 3", "s": "Mark 3", "mine": True, "hazard": True, "note": "rock awash at low tide"}); check("a_hazard_mark_says_so", "Hazard: rock awash at low tide" in s["notes"], s["notes"])
+            s = await tap({"n": "Mark 4", "s": "Mark 4", "mine": True, "hazard": True, "note": ""}); check("a_hazard_mark_with_no_note_too", "Hazard" in s["notes"], s["notes"])
+            s = await tap({"n": "<img src=x onerror=window.__bad=1>", "s": "x", "note": "a group \u00b7 <b id=bad>two boats</b>"}); check("a_shared_note_shows_as_plain_words", "<b id=bad>two boats</b>" in s["text"] and "<img" in s["head"] and not await pg.evaluate("window.__bad || document.querySelector('#bad')"), s["text"])
+            s = await spotn(pg, "San Diego Bay"); check("posted_refuge_areas_show", "Mind the posted" in s["notes"], s["notes"])
+            s = await spotn(pg, "Farnsworth"); check("danger_leads_the_notes", s["notes"].startswith("NOAA’s depth grid"), s["notes"])
+            # a buoy: the chart's number says it's the chart's, the buoy's says when
+            bu = (await pg.evaluate("sfcT.short.buoys()"))[0]; s = await tap(None, bu); check("buoy_tap_tells_the_two_apart", "Chart, Dec 9" in s["nums"] and "Buoy read" in s["when"] and "Fri, Dec 11" in s["when"] and "10:50 AM" in s["when"] and bu["id"] in s["head"], [s["head"], s["nums"], s["when"]])
+            await pg.evaluate("document.querySelector('#rdMore').click(); sfcT.short.again()"); s = await pg.evaluate(STATE); check("redrawing_keeps_everything_open", not s["short"] and s["expanded"] == ["true", "true"], s["expanded"])
+            # an hour picked in Wind stays in Wind, and its strip opens at that hour
+            await pg.evaluate("document.querySelector('#readout .x').click(); document.querySelector('#modes [data-mode=wind]').click()"); await pg.wait_for_timeout(400); await pg.evaluate("sfcT.short.scrub(16)"); await tap(None); await pg.tap("#rdMore"); await pg.wait_for_timeout(300)
+            r = await pg.evaluate("(() => { const s = document.querySelector('#rdWx .wxstrip'), e = s && s.querySelector('.sel'); if (!e) return null; const a = s.getBoundingClientRect(), b = e.getBoundingClientRect(); return [a.left, b.left, b.right, a.right]; })()"); check("wind_strip_opens_at_the_picked_hour", r and r[0] <= r[1] and r[2] <= r[3], r)
+            await pg.evaluate("document.querySelector('#readout .x').click(); document.querySelector('#modes [data-mode=temps]').click()"); s = await tap(None); check("the_picked_hour_stays_in_wind", "Fri 11 AM" in s["when"], s["when"])
+            # the map doesn't follow the boat while a spot is open, a turned phone looks again, but a map they've moved stays
+            await look(pg, OPEN, off=(0, 330)); a = await pg.evaluate("sfcT.map.getCenter()"); await pg.evaluate("sfcT.short.boat(33.6, -118.3)"); await pg.wait_for_timeout(300); check("following_the_boat_waits", await pg.evaluate("sfcT.map.getCenter()") == a)
+            await pg.set_viewport_size({"width": 844, "height": 390}); await pg.wait_for_timeout(900); s = await pg.evaluate(STATE); check("turned_on_its_side_still_in_sight", s["inSight"] and not hit(s["panel"], [s["spot"][0] - 9, s["spot"][1] - 9, s["spot"][0] + 9, s["spot"][1] + 9]), [s["spot"], s["panel"]])
+            await pg.set_viewport_size({"width": 932, "height": 430}); await pg.wait_for_timeout(900); s = await look(pg, SHUT, 12); await pg.screenshot(path=f"{OUT}/large-side.png"); check("large_phone_on_its_side_reaches_every_button", s["inSight"] and all(x["b"][3] <= 430 and x["b"][1] >= 60 for x in s["btn"]), [s["panel"], s["btn"]])
+            await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(600); await look(pg, OPEN); await pg.evaluate("sfcT.map.fire('dragstart'); sfcT.map.panBy([0, -400], { animate: false }); 0"); a = await pg.evaluate("sfcT.map.getCenter()"); await pg.set_viewport_size({"width": 390, "height": 840}); await pg.wait_for_timeout(500)
+            check("a_map_they_moved_stays", abs((await pg.evaluate("sfcT.map.getCenter()"))["lat"] - a["lat"]) < .02)
+            check("found_no_page_errors", not errs, errs); await ctx.close()
+            # Baja's map arrives after the tap, days old: its number never comes without its age
+            ctx, pg, errs = await page(fix=FIX + 4 * 24 * H); s = await look(pg, (30.6, -116.6), 9); await pg.wait_for_timeout(2500); await pg.evaluate("sfcT.short.fresh()"); s = await pg.evaluate(STATE)
+            check("late_baja_temperature_brings_its_old_note", "°F" in s["nums"] and "Water temperature is from" in s["notes"] and "days old" in s["notes"], [s["nums"], s["notes"]]); await ctx.close()
 
         async def looks(k):
             ctx, pg, errs = await page(state=LOOKS[k]); s = await look(pg, SHUT, 12); await pg.screenshot(path=f"{OUT}/look-{k}.png"); low = await pg.evaluate(CONTRAST)
@@ -136,13 +169,16 @@ async def main():
             await pg.goto(BASE); await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(1200); await pg.evaluate("document.querySelector('#mapTile') && document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(500)
             s = await look(pg, OPEN, off=(-60, 330)); await pg.screenshot(path=f"{OUT}/wide.png"); check("wide_screen_keeps_its_buttons_and_the_spot", s["short"] and s["tools"] > 0 and s["inSight"], {x: s[x] for x in ("spot", "panel", "tools")}); await ctx.close()
 
+        async def spotn(pg, n):
+            await pg.evaluate("document.querySelector('#readout').hidden || document.querySelector('#readout .x').click()")
+            await pg.evaluate("n => sfcT.short.open(sfcT.short.spots().find(x => x.n.startsWith(n)))", n); await pg.wait_for_timeout(700); return await pg.evaluate(STATE)
         async def slide():   # with the clock running the map slides there, and a second tap on the way still ends in sight
             ctx, pg, errs = await page(slide=True); s = await look(pg, OPEN, off=(0, 330)); check("map_slides_to_the_spot", s["inSight"], [s["spot"], s["panel"]])
             await look(pg, OPEN, zoom=9, off=(0, 0)); await more(pg); await pg.wait_for_timeout(900); s = await pg.evaluate(STATE); check("map_slides_clear_of_everything_too", s["inSight"], [s["spot"], s["panel"]])
-            await look(pg, OPEN, off=(0, 0)); await pg.evaluate("sfcT.map.setView([33.4, -118.4], 11); sfcT.num.tap(33.2, -118.38)"); await pg.wait_for_timeout(1500); s = await pg.evaluate(STATE)
+            await look(pg, OPEN, off=(0, 0)); await pg.evaluate("const c = sfcT.map.getCenter(); sfcT.map.setView([c.lat - .35, c.lng], 10); sfcT.num.tap(c.lat - .62, c.lng)"); await pg.wait_for_timeout(1500); s = await pg.evaluate(STATE)
             check("spot_opened_while_the_map_moves", s["inSight"], [s["spot"], s["panel"]]); await ctx.close()
 
-        jobs = {"slide": slide, **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, "ways": ways, "old": old, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "wide": wide}
+        jobs = {"slide": slide, **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, "ways": ways, "found": found, "old": old, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "wide": wide}
         gate = asyncio.Semaphore(2)
         async def run(n, f):
             async with gate:
