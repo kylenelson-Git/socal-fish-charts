@@ -153,8 +153,10 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
   body.homeon #readout { bottom: 0; padding-bottom: calc(10px + var(--safe-b)); }   /* down to the edge: its own padding keeps the buttons off the home bar */
   #readout .pos { top: -6px; margin-top: -6px; padding-top: 6px; }
 }
-@media (max-width: 899px), (max-height: 600px) {
+@media (max-width: 899px) {
   body.spot-open #tools button:not(.rec):not(.live) { display: none !important; }   /* recording and sharing a position keep their lit buttons */
+}
+@media (max-width: 899px), (max-height: 600px) {
   body.spot-all #modes, body.spot-all #legend { display: none; }
 }
 @media (max-width: 359px), (max-height: 600px) { body.spot-open #modes, body.spot-open #legend { display: none; } }
@@ -166,6 +168,7 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 }
 @media (max-height: 600px) and (min-width: 900px) { #readout { max-height: calc(100vh - 96px - var(--safe-t)); max-height: calc(100dvh - 96px - var(--safe-t)); } }   /* a large phone on its side */
 #readout .snote { display: block; color: var(--sub); font-size: 13px; }
+#readout .mxrow .snote { display: inline; color: inherit; font-size: inherit; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .btn { min-height: 42px; padding: 0 16px; border: 0; border-radius: 21px; background: var(--navy); color: #fff; font-weight: 600; }
 .btn.ghost { background: var(--chip); color: var(--ink); }

@@ -107,7 +107,7 @@ async def main():
             await pg.evaluate("sfcT.short.fix(32.90, -117.75, 0)"); s = await look(pg, OPEN); check("distance_from_the_boat", "3.0 nm from the boat" in s["sub"], s["sub"])
             await pg.evaluate("sfcT.short.fix(32.92, -117.75, 0)"); await pg.evaluate("sfcT.short.dist()"); check("distance_follows_the_boat", "1.8 nm from the boat" in (await pg.evaluate(STATE))["sub"], (await pg.evaluate(STATE))["sub"])
             await pg.evaluate("sfcT.short.fix(32.92, -117.75, 5 * 60000)"); await pg.evaluate("sfcT.short.dist()"); check("old_gps_goes_back_to_the_port", "nm from port" in (await pg.evaluate(STATE))["sub"], (await pg.evaluate(STATE))["sub"])
-            s = await look(pg, (33.2, -117.2)); check("on_land_says_so", "land" in (s["sub"] + s["nums"]) and " ft at " not in s["nums"], [s["sub"], s["nums"]])
+            s = await look(pg, (33.2, -117.2)); check("on_land_says_so", "land" in (s["sub"] + s["nums"]), [s["sub"], s["nums"]])
             await pg.evaluate("sfcT.short.fresh()"); check("on_land_stays_said", "Nearest water" in (await pg.evaluate(STATE))["nums"], (await pg.evaluate(STATE))["nums"])
             # a bigger text size: the words may wrap, nothing is cut or covered
             await pg.evaluate("document.documentElement.style.webkitTextSizeAdjust = '135%'"); s = await look(pg, OPEN); await pg.screenshot(path=f"{OUT}/larger-text.png")
@@ -134,7 +134,8 @@ async def main():
             await pg.evaluate("window.__late = []; sfcT.depthLoader.get = () => new Promise(ok => __late.push(ok)); sfcT.depthLoader.sample = g => g; sfcT.short.tap(32.95, -117.75); sfcT.short.tap(32.30, -117.45)"); before = (await pg.evaluate(STATE))["sub"]
             await pg.evaluate("__late[0](-7)"); await pg.wait_for_timeout(150); s = await pg.evaluate(STATE); check("late_depth_never_lands_on_the_next_tap", s["sub"] == before and "Nearest" not in s["nums"], [before, s["sub"], s["nums"]])
             await pg.evaluate("__late[1](812)"); await pg.wait_for_timeout(150); s = await pg.evaluate(STATE); check("its_own_depth_does", "Depth 812 ft" in s["sub"], s["sub"])
-            await pg.evaluate("sfcT.depthLoader.get = () => Promise.reject(new Error('offline')); 0"); s = await look(pg, (33.2, -117.2)); check("a_rough_chart_only_says_maybe_land", "Maybe land" in s["sub"] and "Nearest water" in s["nums"], [s["sub"], s["nums"]])
+            await pg.evaluate("sfcT.depthLoader.get = () => Promise.reject(new Error('offline')); 0"); s = await look(pg, (33.2, -117.2)); check("a_rough_chart_only_says_maybe_land_and_keeps_the_seas", "Maybe land" in s["sub"] and "Nearest water" in s["nums"] and " ft at " in s["nums"], [s["sub"], s["nums"]])
+            await pg.evaluate("sfcT.depthLoader.get = () => Promise.resolve(-12); 0"); s = await look(pg, (33.2, -117.2)); check("surveyed_land_has_no_seas", "On land" in s["sub"] and " ft at " not in s["nums"], [s["sub"], s["nums"]]); await pg.evaluate("sfcT.depthLoader.get = () => Promise.reject(new Error('offline')); 0")
             # what someone wrote on a mark or a shared spot stays in view, safely; a hazard says Hazard
             async def tap(spot, buoy=None): await pg.evaluate("document.querySelector('#readout .x').click()"); await pg.evaluate("([s, b]) => sfcT.short.tap(32.95, -117.75, s, b)", [spot, buoy]); await pg.wait_for_timeout(500); return await pg.evaluate(STATE)
             s = await tap({"n": "Mark 3", "s": "Mark 3", "mine": True, "hazard": True, "note": "rock awash at low tide"}); check("a_hazard_mark_says_so", "Hazard: rock awash at low tide" in s["notes"], s["notes"])
@@ -158,7 +159,7 @@ async def main():
             # a turned phone looks again, but a map they've moved stays
             await pg.set_viewport_size({"width": 844, "height": 390}); await pg.wait_for_timeout(900); s = await pg.evaluate(STATE); check("turned_on_its_side_still_in_sight", s["inSight"] and not hit(s["panel"], [s["spot"][0] - 9, s["spot"][1] - 9, s["spot"][0] + 9, s["spot"][1] + 9]), [s["spot"], s["panel"]])
             await pg.set_viewport_size({"width": 932, "height": 430}); await pg.wait_for_timeout(900); s = await look(pg, SHUT, 12); await pg.screenshot(path=f"{OUT}/large-side.png"); check("large_phone_on_its_side_reaches_every_button", s["inSight"] and all(x["b"][3] <= 430 and x["b"][1] >= 60 for x in s["btn"]), [s["panel"], s["btn"]])
-            f = await more(pg); check("large_phone_on_its_side_more", f["inSight"] and not hit(f["panel"], f["modes"]) and not hit(f["panel"], f["top"]) and f["tools"] == 0, {x: f[x] for x in ("panel", "modes", "top", "tools", "spot")})
+            f = await more(pg); check("large_phone_on_its_side_more", f["inSight"] and not hit(f["panel"], f["modes"]) and not hit(f["panel"], f["top"]), {x: f[x] for x in ("panel", "modes", "top", "spot")})
             await pg.set_viewport_size({"width": 390, "height": 844}); await pg.wait_for_timeout(600); await look(pg, OPEN); await pg.evaluate("sfcT.map.fire('dragstart'); sfcT.map.panBy([0, -400], { animate: false }); 0"); a = await pg.evaluate("sfcT.map.getCenter()"); await pg.set_viewport_size({"width": 390, "height": 840}); await pg.wait_for_timeout(500)
             check("a_map_they_moved_stays", abs((await pg.evaluate("sfcT.map.getCenter()"))["lat"] - a["lat"]) < .02)
             check("found_no_page_errors", not errs, errs); await ctx.close()

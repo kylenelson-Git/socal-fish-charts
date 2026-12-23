@@ -1903,7 +1903,7 @@ map.on('moveend', () => { if (reliefOn() && (S.rfit || RFIT)) fitSoon(); });
 // ---------- apply settings ----------
 let depthSig = '', curSig = '', tbSig = '', tagSig = null, cynSig = null;
 function apply() {
-  if (S.mode !== 'wind' && wxF != null) { wxStop(); wxF = null; }   // an hour picked in Wind stays in Wind
+  if (S.mode !== 'wind' && wxF != null) { wxStop(); wxF = null; wxRO(); }   // an hour picked in Wind stays in Wind
   rdFresh();
   if (!!S.cvd !== palNow) palApply();   // the color-blind safe setting changed
   if (LAND && S.preset !== landPre) { landPre = S.preset; drawLandings(); renderLand(); }   // the landings' map labels follow the target fish
@@ -2203,7 +2203,7 @@ const markSpot = m => { const bt = btagTxt(m); return { n: m.name || 'Mark', s: 
 function rdNote(spot) {
   if (!spot) return '';
   const note = spot.note || '';
-  if (rdWarns(spot)) return `<div class="mxrow haz"><i class="ic ic-alert" aria-hidden="true"></i> ${spot.hazard ? `<strong>Hazard</strong>${note ? ': ' : ''}` : ''}${esc(note)}</div>`;
+  if (rdWarns(spot)) return `<div class="mxrow haz"><i class="ic ic-alert" aria-hidden="true"></i> ${spot.hazard ? `<strong>Hazard</strong>${note ? ': ' : ''}` : ''}${note ? `<span class="snote">${esc(note)}</span>` : ''}</div>`;
   return note && !spot.id && !spot.found ? `<div class="snote sh">${esc(note)}</div>` : '';
 }
 const rdTitle = (ll, spot, buoy) => spot ? emo(esc(spot.n)) : esc(buoy ? `Buoy ${buoy.id}` : gps(ll));
@@ -2213,7 +2213,7 @@ function rdDist() {   // from the boat while its position is fresh, else from th
   const boat = lastFix && Date.now() - lastFix.t < 120000, port = SP.ports[S.port], from = boat ? lastFix.ll : port ? L.latLng(port.lat, port.lon) : null;
   el.textContent = from ? `${nmBetween(from, rdArgs[0]).toFixed(1)} nm from ${boat ? 'the boat' : 'port'}` : '';
 }
-let rdLand = false, rdHtml = '', rdOldHtml = '';
+let rdLand = false, rdSure = false, rdHtml = '', rdOldHtml = '';
 function rdFresh() {   // the three numbers again: the forecast arrived, or its hour moved on
   const el = $('#rdNums'), ll = rdArgs && rdArgs[0]; if (!el || !ll || $('#readout').hidden) return;
   const t = temp ? temp(ll.lat, ll.lng) : null, html = rdNums(ll, t), old = rdOldNote(ll, t);
@@ -2229,8 +2229,8 @@ function rdOldNote(ll, t) {   // old data says so without a tap, and under More 
 }
 function rdNums(ll, t) {   // three numbers, each under its name; the water's date, and that wind and seas are a forecast, stay with them
   const p = W ? wxPoint(ll, wxFrame()) : null, hist = dayIdx != null && HIST, k = hist ? null : tempsLook(), baja = !hist && bajaTempHere(ll.lat, ll.lng), day = hist ? lab(HIST.days[dayIdx].day) : baja ? lab(BT.day) : k ? lab(k.day) : '';
-  const seas = p && p.seas != null && !rdLand ? (p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)) : null, gust = p && p.gust != null && p.gust > p.kt + 2 ? Math.round(p.gust) : null;
-  const age = baja ? daysSince(BT.day) : k ? k.days : 0, at = W ? W.T[wxFrame()] : 0, made = W ? Date.parse(W.built) : NaN, b = rdArgs && rdArgs[2], bt = b && b.t ? Date.parse(b.t) : NaN, also = p ? [gust ? `gusts ${gust} kn` : '', !rdLand && p.per != null && p.per < 7 && p.seas >= 3 ? 'seas short and steep' : '', p.storm ? 'thunderstorms possible' : '', ['', 'patchy fog', 'areas of fog', 'widespread fog'][p.fog] || '', p.rain != null && p.rain >= 20 ? `${p.rain}% rain` : ''].filter(Boolean) : [];
+  const seas = p && p.seas != null && !rdSure ? (p.seas < 1 ? 'under 1' : p.seas.toFixed(p.seas < 3 ? 1 : 0)) : null, gust = p && p.gust != null && p.gust > p.kt + 2 ? Math.round(p.gust) : null;
+  const age = baja ? daysSince(BT.day) : k ? k.days : 0, at = W ? W.T[wxFrame()] : 0, made = W ? Date.parse(W.built) : NaN, b = rdArgs && rdArgs[2], bt = b && b.t ? Date.parse(b.t) : NaN, also = p ? [gust ? `gusts ${gust} kn` : '', !rdSure && p.per != null && p.per < 7 && p.seas >= 3 ? 'seas short and steep' : '', p.storm ? 'thunderstorms possible' : '', ['', 'patchy fog', 'areas of fog', 'widespread fog'][p.fog] || '', p.rain != null && p.rain >= 20 ? `${p.rain}% rain` : ''].filter(Boolean) : [];
   const when = [b && b.f != null ? `Buoy read ${b.f.toFixed(1)}°F${Number.isFinite(bt) ? ` ${fmtStamp.format(bt)}` : ''}` : '', t != null && !hist && age > 0 && !(baja ? age >= 3 : k && k.late) ? `Water ${daysOld(age)}` : '', p ? `<span class="ws">Wind and seas: </span><span class="wn">wind </span>forecast ${[`for ${Math.abs(at - Date.now()) > 6 * 864e5 ? fmtStamp.format(at) : wxWhen(at)}`, Date.now() - made > 12 * 36e5 ? `made ${fmtStamp.format(made)}` : '', ...also].filter(Boolean).join(', ')}` : W ? 'No wind forecast here' : 'No wind forecast on this phone yet'].filter(Boolean);
   return `<div class="nm"><span>${rdLand ? 'Nearest water' : `${b ? 'Chart' : 'Water'}${t != null && !hist ? ' est.' : ''}`}${t != null && day ? `, ${esc(day)}` : ''}<b>${t != null ? t.toFixed(1) + '°F' : '—'}</b></span><span>Wind${p && p.kt >= 1 ? ` from ${fromDir(p.dir)}` : ''}<b>${!p ? '—' : p.kt < 1 ? 'Calm' : `${Math.round(p.kt)} kn`}</b></span><span>Seas<b>${seas == null ? '—' : `${seas} ft${p.per != null ? `<small> at ${Math.round(p.per)} s</small>` : ''}`}</b></span></div>
     <div id="rdWhen">${when.join(' · ')}</div>`;
@@ -2281,7 +2281,7 @@ function showReadout(ll, spot = null, buoy = null) {
   const cls = v => v < .12 ? 'clear blue' : v < .25 ? 'blue-green' : v < .6 ? 'green' : 'dirty green';
   const ageI = c != null && chlAge ? chlAge[Math.round((ll.lat - G.lat0) / G.res) * G.nx + Math.round((ll.lng - G.lon0) / G.res)] : -1;
   const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null;
-  rdLand = ftNow !== undefined ? ftNow != null && ftNow <= 0 : dCoarse != null && dCoarse <= 0;
+  rdSure = ftNow != null && ftNow <= 0; rdLand = rdSure || (ftNow === undefined && dCoarse != null && dCoarse <= 0);   // sure: the survey says land, not only the rough chart
   const depthHtml = ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${depthSrcUsgs(ll) ? 'USGS 1 m survey' : 'NOAA depth survey'}</span>`
     : `${dCoarse == null ? '—' : '≈' + ftText(dCoarse * 3.28084)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
@@ -2330,13 +2330,13 @@ function showReadout(ll, spot = null, buoy = null) {
   function onLand() {
     const w = $('#rdWater'), cu = $('#rdCur'), co = $('#rdColor'); if (!w) return;
     w.innerHTML = t != null ? `<span class="big">${t.toFixed(1)}°F</span> <span class="mut">nearest water (this spot is on land)</span>` : '<span class="mut">on land</span>';
-    const dp = $('#rdDeep'); rdLand = true; rdFresh(); if (dp) dp.textContent = 'On land';
+    const dp = $('#rdDeep'); rdLand = rdSure = true; rdFresh(); if (dp) dp.textContent = 'On land';
     if (cu) cu.innerHTML = '<span class="mut">on land</span>'; if (co) co.innerHTML = '<span class="mut">on land</span>';
   }
   if (ftNow != null && ftNow <= 0) onLand();
   if (ftNow === undefined) {
     const mine = () => !!rdArgs && rdArgs[0] === ll && !r.hidden;   // a slow answer for the last tap never lands on this one
-    const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = rdDeep(ft); if (ft != null) { rdLand = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
+    const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
     fetchDepth(ll).then(show).catch(() => false).then(ok => { if (!ok && mine()) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth tiles unavailable right now)'; } });
   }
 }
@@ -6005,7 +6005,7 @@ function wxReadout(ll) {   // HTML for the readout (empty when there's no foreca
   return `<div class="wxro" id="rdWx"><div id="rdWxNow">${row}</div>${wxStrip(ll)}</div>`;
 }
 function wxReadoutWire(r) {
-  r.querySelectorAll('#rdWx .fc[data-wxf]').forEach(b => b.onclick = () => { if (S.mode !== 'wind') return; wxStop(); setWxF(+b.dataset.wxf); });
+  r.querySelectorAll('#rdWx .fc[data-wxf]').forEach(b => b.onclick = () => { if (S.mode !== 'wind') { toast('Open Wind to look ahead by the hour.'); return; } wxStop(); setWxF(+b.dataset.wxf); });
   const sel = r.querySelector('#rdWx .fc.sel'), strip = r.querySelector('#rdWx .wxstrip');
   if (sel && strip) strip.scrollLeft = Math.max(0, sel.offsetLeft - strip.offsetLeft - 60);
 }
@@ -7266,8 +7266,9 @@ function setBaja(b) {
       if (arr.length === t.nx * t.ny) { BT = { ...t, top: t.lat0 + t.res * (t.ny - 1), east: t.lon0 + t.res * (t.nx - 1), rings: (t.land || []).map(r => ({ r, bb: ringBox(r) })) }; BT.f = sampler(arr, 100, -9000, BT); } }
     if (b.c && typeof b.c.u === 'string') { const c = b.c, U = unpack(c.u), V = unpack(c.v);
       if (c.n >= 2 && U.length === c.n * c.nx * c.ny && V.length === U.length) BC = { ...c, U, V }; }
-    BJ = b; rdFresh();
+    BJ = b;
   } catch (e) { BT = null; BC = null; }
+  rdFresh();
 }
 const bajaWanted = () => { const b = map.getBounds(); return b.getSouth() < 31.3 || (b.getEast() > -115.6 && b.getSouth() < 32); };   // the screen reaches south of about Ensenada, or the Sea of Cortez
 let bjFail = 0;
