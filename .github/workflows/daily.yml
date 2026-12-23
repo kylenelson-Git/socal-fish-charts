@@ -240,6 +240,14 @@ jobs:
             web/tiles/kelp
           key: kelp-latest
           restore-keys: kelp-
+      # The past-day files for the Log book's "Fill in past catches" (past.yml keeps them on their own branch, past-days). None, or a
+      # failed copy: the folder is left out, and the app leaves catches as they are and looks again another day.
+      - name: The past-day files
+        run: |
+          rm -rf web/data/past
+          if git fetch -q --depth=1 origin past-days 2>/dev/null && git archive FETCH_HEAD past | tar -x -C web/data \
+             && python3 -c "import json; d = json.load(open('web/data/past/index.json')); assert d['v'] == 1 and d['have']; print('Past-day files:', d['have'], 'radar from', d['curFrom'])"; then :
+          else rm -rf web/data/past; echo "::warning::No past-day files this run."; fi
       # "Add spots from a screenshot" reads the picture on the phone with Tesseract (WebAssembly). Its 15 MB of files are hosted
       # with the app but kept out of the repository: fetched here at exact versions and checked against pinned hashes
       # (pipeline/vendor_ocr.py). Kept from run to run, so npm is only asked when the version changes.

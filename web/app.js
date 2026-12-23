@@ -3783,7 +3783,7 @@ const groundSpots = name => (GROUNDS || []).filter(g => !g.hold && g.fish.includ
 // to North Island, closed across the entrance, so the ocean off Coronado and Zuñiga Shoal are not in it. Mission Bay's and Dana Point Harbor's boxes hold no ocean.
 // No other harbor has bay places yet, so nothing else counts as a bay in the Plan.
 const SD_BAY = [[32.6825,-117.2363],[32.6875,-117.2384],[32.7,-117.2387],[32.7125,-117.2359],[32.725,-117.2258],[32.7241,-117.2175],[32.7307,-117.215],[32.7263,-117.195],[32.728,-117.1875],[32.7265,-117.18],[32.728,-117.1775],[32.725,-117.1741],[32.7125,-117.1734],[32.71,-117.1712],[32.7034,-117.16],[32.6966,-117.155],[32.6959,-117.15],[32.6835,-117.1275],[32.6725,-117.1194],[32.67,-117.1206],[32.6625,-117.1188],[32.6575,-117.1209],[32.65,-117.1209],[32.6475,-117.1147],[32.6463,-117.1175],[32.6425,-117.1184],[32.635,-117.1091],[32.6275,-117.1084],[32.625,-117.1016],[32.6225,-117.1016],[32.62,-117.1053],[32.6175,-117.1016],[32.615,-117.1016],[32.6138,-117.105],[32.6159,-117.1075],[32.6153,-117.1125],[32.61,-117.1046],[32.604,-117.11],[32.602,-117.115],[32.61,-117.1309],[32.62,-117.1291],[32.63,-117.1356],[32.6325,-117.1346],[32.635,-117.1384],[32.64,-117.1391],[32.65,-117.1441],[32.6525,-117.1484],[32.6575,-117.1491],[32.6612,-117.155],[32.6675,-117.1585],[32.6725,-117.1584],[32.6782,-117.155],[32.6805,-117.1575],[32.6766,-117.1625],[32.6766,-117.17],[32.68,-117.1753],[32.6809,-117.17],[32.6793,-117.1675],[32.685,-117.1641],[32.6925,-117.1641],[32.6984,-117.1675],[32.7016,-117.18],[32.7066,-117.19],[32.7134,-117.1925],[32.7134,-117.21],[32.705,-117.2235],[32.7,-117.2259],[32.6875,-117.2259]];
-const PLAN_BAYS = [{ n: 'Mission Bay', box: [32.757, -117.252, 32.8, -117.2] }, { n: 'San Diego Bay', box: [32.59, -117.238, 32.738, -117.085], ring: SD_BAY }, { n: 'Dana Point Harbor', box: [33.455, -117.708, 33.466, -117.688] }];
+const PLAN_BAYS = [{ n: 'Mission Bay', box: [32.757, -117.252, 32.8, -117.2], noSat: true }, { n: 'San Diego Bay', box: [32.59, -117.238, 32.738, -117.085], ring: SD_BAY }, { n: 'Dana Point Harbor', box: [33.455, -117.708, 33.466, -117.688] }];
 const inBayBox = (b, la, lo) => la >= b.box[0] && la <= b.box[2] && lo >= b.box[1] && lo <= b.box[3];
 const bayAt = (la, lo) => PLAN_BAYS.find(b => inBayBox(b, la, lo) && (!b.ring || inRing(b.ring, la, lo))) || null;
 const llOf = s => s.ll ? [s.ll.lat, s.ll.lng] : [s.lat, s.lon];
@@ -6427,14 +6427,14 @@ async function pastDay(day) {
 function ringOf(la, lo, nm, f) {   // f's first answer at 16 places nm away
   for (let k = 0; k < 16; k++) { const t = k * Math.PI / 8, r = f(la + nm / 60 * Math.cos(t), lo + nm / 60 * Math.sin(t) / Math.cos(la * Math.PI / 180)); if (r) return r; } return null;
 }
-function shoreWater(la, lo) {   // a place on drawn land (a beach, a dock, a pier): the nearest water within 1.8 nm, else null
-  for (const nm of [.02, .05, .1, .15, .2, .3, .4, .5, .75, 1, 1.4, 1.8]) { const w = ringOf(la, lo, nm, (a, b) => !onLand(a, b) && [a, b]); if (w) return w; }
+function shoreWater(la, lo) {   // a place on drawn land (a beach, a dock, a pier): the nearest drawn water within .3 nm, else null (farther: a harbor or a lagoon the map doesn't draw, where the ocean's reading would be a guess)
+  for (const nm of [.02, .05, .1, .15, .2, .3]) { const w = ringOf(la, lo, nm, (a, b) => !onLand(a, b) && [a, b]); if (w) return w; }
   return null;
 }
 function pastWater(F, la0, lo0) {
-  const g = F.sst; if (!g) return g === null ? 'none' : 'wait';
-  const ashore = onLand(la0, lo0) && !bayAt(la0, lo0), w = ashore ? shoreWater(la0, lo0) : [la0, lo0]; if (!w) return 'here'; const [la, lo] = w;   // from the shore: the water in front of it, so never the other side
-  const x = (lo - g.lon0) / g.dlon, y = (la - g.lat0) / g.dlat, i0 = Math.round(x), j0 = Math.round(y), bay = bayAt(la, lo) || (ashore && ringOf(la, lo, .06, bayAt)) || null; let best = null;   // in a bay only the bay's own cells count
+  const b0 = bayAt(la0, lo0), ashore = !b0 && onLand(la0, lo0), w = ashore ? shoreWater(la0, lo0) : [la0, lo0]; if (!w || (b0 && b0.noSat)) return 'here';   // (said even before the map is posted: it never reads there)
+  const g = F.sst; if (!g) return g === null ? 'none' : 'wait'; const [la, lo] = w;   // from the shore: the water in front of it, so never the other side
+  const x = (lo - g.lon0) / g.dlon, y = (la - g.lat0) / g.dlat, i0 = Math.round(x), j0 = Math.round(y), bay = bayAt(la, lo) || (ashore && ringOf(la, lo, .06, (a, b) => !onLand(a, b) && bayAt(a, b))) || null; let best = null;   // in a bay only the bay's own cells count
   for (let j = Math.max(0, j0 - 2); j <= Math.min(g.ny - 1, j0 + 2); j++) for (let i = Math.max(0, i0 - 2); i <= Math.min(g.nx - 1, i0 + 2); i++) {
     const v = g.v[j * g.nx + i], d = Math.hypot((i - x) * Math.cos(la * Math.PI / 180), j - y), own = i === i0 && j === j0, a = g.lat0 + j * g.dlat, b = g.lon0 + i * g.dlon; if (!(v > 0) || (best && best.d <= (own ? -1 : d))) continue;
     if (ashore && nmBetween(L.latLng(la0, lo0), L.latLng(a, b)) > 1.8) continue;

@@ -67,6 +67,7 @@ self.addEventListener('fetch', e => {
     }));
     return;
   }
+  if (u.pathname.includes('/data/past/')) return;   // the Log book's past-day files: asked fresh each time, used once, never kept (they'd fill the phone and hide updates)
   e.respondWith(shellHit(req).then(hit => {
     const net = fetch(req).then(r => { if (r.ok) { const cp = r.clone(); caches.open(SHELL).then(c => c.put(req, cp)).catch(() => {}); } return r; }).catch(() => hit);
     return hit || net;

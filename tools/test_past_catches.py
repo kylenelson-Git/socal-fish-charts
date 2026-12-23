@@ -72,12 +72,13 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
 
-        async def page(log=(), files=FILES, ix=None, vp=(390, 844), look='day', red=False, now=FIX, off=False, hold=None):
+        async def page(log=(), files=FILES, ix=None, vp=(390, 844), look='day', red=False, now=FIX, off=False, hold=None, init=None):
             """past: files served by date (bytes, or a number for that HTTP status); pg.past: what was asked for; hold: an Event the day files wait for."""
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2 if SHOTS else 1, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles', accept_downloads=True)
             state = json.dumps({"screen": look, "port": 0, "nightRed": red})
             await ctx.add_init_script(f"try {{ if (!localStorage.getItem('sfc.test')) {{ localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', JSON.stringify({state}));"
                 f" localStorage.setItem('sfc.ver', '\"0.36.46\"'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.lastBackup', '{int(now.timestamp() * 1000)}'); }} }} catch (e) {{}}")
+            if init: await ctx.add_init_script(init)
             pg = await ctx.new_page(); pg.set_default_timeout(5000); pg.errs, pg.past, pg.all = [], [], []
             pg.files, pg.ix, pg.hold = dict(files), index(*files) if ix is None else ix, hold
             pg.on('pageerror', lambda e: pg.errs.append(str(e)[:300]))
@@ -341,11 +342,30 @@ async def main():
             e = await move(pg, "k", "33.4124 -118.0457"); check("a5_switched_off_a_nudge_keeps_what_was_filled", e["cond"].get("sst", {}).get("f") == 71 and isinstance(e["cond"]["filled"]["sst"], dict) and not e["cond"]["live"], e["cond"])
             e = await move(pg, "far", "32.6123 -117.4256"); check("a5_and_a_real_move_drops_it", "sst" not in e["cond"] and "was" not in e["cond"], e["cond"]); await ctx.close()
 
+        async def s_third():   # the third review, of the second one's fixes (Dec 23)
+            D = datetime.date(2026, 10, 20); six = lambda i, *p_: entry(i, at(2026, 10, 20, 6, 0), p_); PIER = (33.6553, -118.0030)
+            dry = sst(lambda la, lo: None if 32.75 < la < 32.81 and -117.253 < lo < -117.19 else 70.8 if la > 33 else 68.2)   # (the real map has nothing inside Mission Bay)
+            f = dayfile(D, sst=dry, cur2=None, cur6=None, obs=[]); ctx, pg = await page([six("harbor", 33.718, -118.062), six("lagoon", 33.144, -117.330), six("sand", 32.7750, -117.2530), six("pier", *PIER)], {"2026-10-20": f}); got = await book(pg, has(pg, "sand", "sst"))
+            check("b1_a_harbor_or_lagoon_the_map_does_not_draw_never_gets_the_ocean", all("sst" not in got[k]["cond"] and got[k]["cond"]["past"]["sst"] == "here" for k in ("harbor", "lagoon")), got)
+            check("b2_the_mission_beach_sand_gets_the_ocean", got["sand"]["cond"].get("sst", {}).get("f") == 68 and got["pier"]["cond"].get("sst", {}).get("f") == 71, got); await ctx.close()
+            far = lambda la, lo: 55 if math.hypot((la - PIER[0]) * 60, (lo - PIER[1]) * 60 * math.cos(math.radians(la))) > 1.85 else None
+            ctx, pg = await page([six("pier", *PIER), six("bank", *BANK)], {"2026-10-20": dayfile(D, sst=sst(far), cur2=None, cur6=None, obs=[])}); got = await book(pg, has(pg, "bank", "sst"))
+            check("b3_nothing_from_more_than_1_8_nm_off_the_shore", "sst" not in got["pier"]["cond"], got["pier"]); await ctx.close()
+            f = dayfile(D, cur2=None, cur6=None, obs=[], pend=("sst",)); ctx, pg = await page([six("mission", *BAY), six("inland", 33.06, -117.10), six("bank", *BANK)], {"2026-10-20": f}, ix=index("2026-10-20", pend=["2026-10-20"])); got = await book(pg, has(pg, "bank", "past"))
+            check("b4_no_promise_where_the_map_never_reads", all(got[k]["cond"]["past"]["sst"] == "here" and "look" not in got[k]["cond"]["past"] for k in ("mission", "inland")), got); check("b4_open_water_still_waits_for_the_map", got["bank"]["cond"]["past"]["sst"] == "wait" and "look" in got["bank"]["cond"]["past"], got["bank"]); await ctx.close()
+            # an iPhone writes "Oct 15, 2026 at 7:10 AM"
+            ctx, pg = await page([entry("y", at(2026, 10, 15, 7, 10), BANK, cond=dict(LIVE))], init="{ const F = Intl.DateTimeFormat.prototype, g = Object.getOwnPropertyDescriptor(F, 'format').get; Object.defineProperty(F, 'format', { configurable: true, get() { const f = g.call(this), o = this.resolvedOptions(); return o.weekday && o.hour ? d => f(d).replace(/, (?=[^,]*$)/, ' at ') : f; } }); }")
+            await edit(pg, "y"); await pg.fill('#lfTime', '2025-08-15T07:10'); await pg.dispatch_event('#lfTime', 'change'); await pg.wait_for_timeout(500); await pg.click('#lfSave'); await pg.wait_for_timeout(900); await edit(pg, "y"); await pg.wait_for_timeout(300); t = await T(pg, '#lfCond')
+            check("b5_the_year_reads_right_on_an_iphone", re.search(r"Oct 15, 2026 at 7:10\sAM", t), t); await ctx.close()
+            mine = {"live": False, "sst": {"f": 71, "day": "2026-10-15", "src": "mur"}, "filled": {"sst": {"day": "2026-10-15"}}, "was": {"lat": BANK[0], "lon": BANK[1], "t": iso(at(2026, 10, 15, 7, 10)), "nm": .3, "sst": dict(LIVE["sst"]), "wind": dict(LIVE["wind"])}}
+            ctx, pg = await page([entry("k", at(2026, 10, 15, 7, 10), (33.4173, -118.0456), cond=mine)], off=True); e = await move(pg, "k", "33.4150 -118.0456")
+            check("b6_switched_off_and_moved_back_its_own_readings_return", e["cond"].get("sst", {}).get("f") == 50.5 and e["cond"].get("wind", {}).get("kn") == 33 and "was" not in e["cond"] and "sst" not in (e["cond"].get("filled") or {}), e["cond"]); await ctx.close()
+
         async def run(f):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran_to_its_end", False, str(e)[:500])
         only = os.environ.get("SFC_ONLY", "").split()
-        for group in ((s_fill, s_rules, s_clock), (s_wait, s_fail, s_race), (s_move, s_count, s_form), (s_off, s_many, s_looks), (s_rev1, s_rev3), (s_rev4, s_rev7), (s_again,)):
+        for group in ((s_fill, s_rules, s_clock), (s_wait, s_fail, s_race), (s_move, s_count, s_form), (s_off, s_many, s_looks), (s_rev1, s_rev3), (s_rev4, s_rev7), (s_again, s_third)):
             await asyncio.gather(*(run(f) for f in group if not only or f.__name__ in only))
         await b.close()
     print(f"{passes} passed, {len(fails)} failed"); sys.exit(1 if fails else 0)
