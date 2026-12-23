@@ -128,6 +128,30 @@ STORE.clear(); did, _ = run("a")
 check("an empty listing: an error", isinstance(did, str), did)
 STORE.update(keep); N.MIN_S, was = 1, N.MIN_S; MODE["sleep"] = 5; t0 = time.time(); did, _ = run("slow", 3); took = time.time() - t0; MODE["sleep"] = 0; N.MIN_S = was
 check("a slow server: stopped at the budget", isinstance(did, str) and took < 9, (did, took))
+# the hard end in the middle of the files, in a process of its own: it must also be able to exit, many times over
+code = f"""
+import sys, time, datetime as dt, numpy as np; sys.path.insert(0, {str(ROOT / "pipeline")!r})
+import n21_aws as N
+now = dt.datetime.now(dt.timezone.utc); N.MIN_S = 1
+N.listing = lambda *a: {{f"{{now - dt.timedelta(minutes=n):%Y%m%d%H%M%S}}": (f"k{{n}}", 9) for n in range(20000)}}
+N.read_file = lambda f: np.zeros((len(N.LATS), len(N.LONS)), np.float32)
+try: print(N.update("o.csv", folder="n", budget=1.5)["left"])
+except N.N21Error as e: print(e)
+"""
+hung, left = 0, ""
+for n in range(8):
+    w = TMP / f"exit{n}"; w.mkdir()
+    try: r = subprocess.run([sys.executable, "-c", code], cwd=w, capture_output=True, text=True, timeout=25); left = r.stdout.strip()
+    except subprocess.TimeoutExpired: hung += 1
+check("stopped mid-way at the hard end, the build can still exit", hung == 0 and left.isdigit() and int(left) > 0, (hung, left))
+# a file that crashes the reader itself
+# time: all of it for a first read, a minute once recent passes are in hand
+ends = []; import l3s_nasa as L; w_ = L.wall; L.wall = lambda sec: ends.append(sec) or w_(sec)
+STORE.clear(); STORE.update(keep); run("top", 140); STORE[key(NOW - dt.timedelta(hours=20))] = made(0.2); run("top", 140); STORE[key(NOW - dt.timedelta(hours=16))] = made(0.2); run("top", 140); L.wall = w_
+check("the first read has the whole budget, a top-up a minute", ends[1] > 100 and ends[-1] <= N.TOPUP_S, ends)
+STORE.clear(); STORE.update(keep); bad_ = key(D1 + dt.timedelta(minutes=5)); STORE[bad_] = b"x" * 100; r_ = N.read_file
+N.read_file = lambda f: os.kill(os.getpid(), 11) if f.raw.size == 100 else r_(f); d_ = [run("crash")[0] for _ in range(4)]; N.read_file = r_
+check("a file that crashes the reader: said, given up on after three, the rest read", "crashed" in str(d_[0]) and isinstance(d_[3], dict) and not d_[3]["bad"], d_)
 did, _ = run("a", 5)
 check("no time left in the build: not started", isinstance(did, str) and not HITS, did)
 

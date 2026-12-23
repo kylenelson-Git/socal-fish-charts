@@ -19,6 +19,7 @@ PREFIX = "VR2UCW_WC05_chlora_nc/"
 NAME = re.compile(r"OC-WC05-VU750-CHLORA-GRN_v\w+_n21_s(\d{14})\d_e\d{15}_c(\d{14})\d\.nc$")
 DAYS = 16                 # as fetch.py asks ERDDAP
 BUDGET_S, MIN_S = 150, 30
+TOPUP_S = 60   # the same once a day's passes are in hand: a few new files, and the feeds after this one need the time
 WORKERS = 4               # files read at once (h5py reads one at a time in a process)
 MAX_BYTES = 12_000_000    # of one file: the four big chunks of a map, compressed, are 1 to 4 MB
 LIST_S = 30               # the listing's hard end
@@ -94,10 +95,16 @@ def read_file(f):
     return c.astype("f4")
 
 def read_one(job):
-    """-> (key, the lattice or None, the error or None, was it the connection rather than the file)"""
-    key, size, host = job; f = Remote(host + key, size)
-    try: return key, read_file(io.BufferedReader(f, 1 << 16)), None, False
+    """-> (key, did it see the chart, the error or None, was it the connection rather than the file). The lattice goes to `keep`, never back
+    through the pool's pipe: a worker stopped at the hard end halfway through sending one would leave the build waiting for the rest at exit."""
+    key, size, host, keep = job; f = Remote(host + key, size)
+    open(keep + ".open", "w").close()   # still there after a crash: this file, or one read beside it, brought its worker down
+    try:
+        c = read_file(io.BufferedReader(f, 1 << 16))
+        if c is not None: np.save(keep + ".part.npy", c)
+        return key, c is not None, None, False
     except Exception as e: return key, None, (str(e) if isinstance(e, N21Error) else f"{type(e).__name__}: {e}")[:160], f.net   # noqa: BLE001  (h5py raises OSError, KeyError, ValueError on a damaged file)
+    finally: os.remove(keep + ".open")
 
 def listing(now, host):
     """{pass start: (key, size)} of the last DAYS days, the newest posting of each."""
@@ -166,6 +173,7 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=None):
     old = {s: e for s, e in ix.get("files", {}).items() if s in listed and (not e["sees"] or kept(folder, s) is not None)}
     tries = {k: n for k, n in (ix.get("tries") or {}).items() if k in names}
     files = {s: e for s, e in old.items() if e.get("key") == listed[s][0]}
+    if any(e["sees"] for s, e in old.items() if (now - when(s)).days < 3): end = min(end, time.monotonic() + TOPUP_S)
     todo = sorted((s for s in listed if s not in files and tries.get(listed[s][0], 0) < TRIES), reverse=True); new, bad, row = 0, [], 0   # newest first
     if todo:
         l3s_nasa.ensure_h5py(types.SimpleNamespace(left=lambda cap=60: max(5, min(cap, end - time.monotonic()))))
@@ -175,18 +183,20 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=None):
         ex = cf.ProcessPoolExecutor(WORKERS, mp_context=multiprocessing.get_context("fork"))
         try:
             with l3s_nasa.wall(end - time.monotonic()):   # the same hard end for the files
-                jobs = [ex.submit(read_one, (*listed[s], host)) for s in todo]
+                jobs = [ex.submit(read_one, (*listed[s], host, os.path.join(folder, s))) for s in todo]
                 for j in cf.as_completed(jobs):
-                    key, c, err, net = j.result(); s = start[key]
+                    key, sees, err, net = j.result(); s = start[key]
                     if err:
                         bad.append(f"{s}: {err}"); row += 1
                         if not net: tries[key] = tries.get(key, 0) + 1
                         if row >= GIVE_UP and not new: break
                         continue
-                    if c is not None:
-                        np.save(os.path.join(folder, s + ".part.npy"), c); os.replace(os.path.join(folder, s + ".part.npy"), os.path.join(folder, s + ".npy"))
-                    files[s] = {"key": key, "sees": c is not None}; new += 1
-        except (l3s_nasa.TimesUp, cf.process.BrokenProcessPool): pass   # the rest are read next build
+                    if sees: os.replace(os.path.join(folder, s + ".part.npy"), os.path.join(folder, s + ".npy"))
+                    files[s] = {"key": key, "sees": sees}; new += 1
+        except l3s_nasa.TimesUp: pass   # the rest are read next build
+        except cf.process.BrokenProcessPool:   # h5py itself crashed on a file: a try against those being read, so it can't block the rest for good
+            down = [s for s in todo if os.path.exists(os.path.join(folder, s + ".open"))]; bad.append(f"{', '.join(down)}: a reader crashed")
+            for s in down: tries[listed[s][0]] = tries.get(listed[s][0], 0) + 1
         finally:
             procs = list((ex._processes or {}).values()); ex.shutdown(wait=False, cancel_futures=True)
             for p in procs: p.terminate()
@@ -196,7 +206,7 @@ def update(dest, folder="in/n21", now=None, budget=BUDGET_S, host=None):
     with open(os.path.join(folder, "index.part"), "w") as f: json.dump({"lattice": [LATS[0], LONS[0], len(LATS), len(LONS)], "files": files, "tries": tries}, f)
     os.replace(os.path.join(folder, "index.part"), os.path.join(folder, "index.json"))
     for fn in os.listdir(folder):
-        if fn.endswith(".npy") and fn[:-4] not in files: os.remove(os.path.join(folder, fn))
+        if fn.endswith(".open") or fn.endswith(".npy") and fn[:-4] not in files: os.remove(os.path.join(folder, fn))
     maps = day_maps(folder, files)
     if not maps: raise N21Error("no pass over the chart could be read" + (f" ({bad[0]})" if bad else ""))
     write_csv(dest, maps)
