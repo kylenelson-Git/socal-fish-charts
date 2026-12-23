@@ -925,6 +925,7 @@ html[data-sd="nv"] #modes button.on { background: #0e2748; border-color: #0e2748
 .navsub .lochelp { min-height: 34px; margin-left: 8px; padding: 0 12px; font-size: 13.5px; }
 .nd-steer.denied { flex-direction: column; gap: 8px; padding: 12px 10px; background: rgba(255, 210, 63, .14); } .nd-steer.denied .nd-t { font-size: 24px; } .nd-steer.denied .nd-t small { font-size: 13.5px; }
 .nd-steer .lochelp { display: none; } .nd-steer.denied .lochelp { display: block; min-height: 46px; padding: 0 22px; font-size: 16.5px; }
+html[data-sd="nv"] :is(.nd, .nd-steer) { background: rgba(255, 255, 255, .035); } html[data-sd="nv"] .nd.go { background: rgba(255, 255, 255, .035); box-shadow: inset 0 0 0 1.5px currentColor; }   /* red on red: darker tiles keep the words at 4.5 to 1, and an edge marks the one to steer for */
 #anchorBar .lochelp { min-height: 34px; padding: 0 12px; font-size: 13.5px; margin-left: 6px; }
 
 /* ---------- v0.14: code groups get their own tab ---------- */

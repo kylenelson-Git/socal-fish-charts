@@ -299,7 +299,7 @@ html[data-sd="nv"] {
   --sd-badge: #E05A00; --sd-badge-ink: #000000; --sd-pill: #120400; --sd-pill-ink: #FF2A00; --sd-pill-edge: inset 0 0 0 1.5px #4A1400; --sd-unchecked: #120400; --sd-scale-ring: #4A1400;
   --sd-accent-soft: #E05A00; --sd-accent-pale: #E05A00; --sd-warn-bg: #140400; --sd-link: #E05A00; --sd-chart: #7A2200;
   --sd-pic-land: #000000; --sd-pic-coast: #4A1400; --sd-pic-nodata: #140400; --sd-pic-dot: #E05A00; --sd-pic-ring: #FF2A00; --sd-pic-cold: #2A0000; --sd-pic-warm: #B43200;
-  --sd-edge: 1px; --sd-shadow: none; --sd-dash-tile: rgba(255, 255, 255, .035);
+  --sd-edge: 1px; --sd-shadow: none;
 }
 /* end of the pages' tokens */
 /* Every rule here is under #hpage, #hbar, #hchat or body.pgframe, so with CFG.pages off none of it applies. */
@@ -564,7 +564,6 @@ html[data-sd]:not([data-sd="nv"]) .nokeep.warn { background: var(--sd-danger); c
 html[data-sd="nv"].red body > #nightRed { display: none; }   /* (.red: outranks app.css's .night.red #nightRed) */
 html[data-sd="nv"] :is(#top button, #top::before, #tipStrip) { background: var(--pg-page); }
 html[data-sd="nv"] :is(#top, #modes, #recPill, #tipStrip, #tools, #lowLeft, #low, #optPanel, #credCard, #sheet, #readout, #toast, #navbar, #navBack, #anchorBar, #routebar, body > .card, #placeBar, #logForm, #fbForm, #map .leaflet-control-container) { filter: url(#sdnv); }
-html[data-sd="nv"] :is(.nd, .nd-steer) { background: var(--sd-dash-tile); } html[data-sd="nv"] .nd.go { background: var(--sd-dash-tile); box-shadow: inset 0 0 0 1.5px currentColor; }   /* red on red: darker tiles keep the words at 4.5 to 1, and an edge marks the one to steer for */
 /* the legend: its panel and words red by their own colors; its color scale, swatches and current words keep the map's real colors */
 html[data-sd="nv"] #views { background: var(--sd-panel); border: 1px solid var(--sd-line); box-shadow: none; }
 html[data-sd="nv"] #legend { color: var(--sd-ink); }
