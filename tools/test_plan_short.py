@@ -152,8 +152,8 @@ async def rough_place(b):
     fix["wx"][last] = {"lo": 24, "hi": 28, "seas": 8, "per": 7, "rough": True}
     await pg.evaluate("f => sfcT.plan.fix(f)", fix)
     r = await plan(pg, "rough place", choose("Yellowtail", "25"))
-    if any(s["n"] == last for s in r["P"]["spots"]):
-        shows("a rough place", r, {"wind and seas there": r"28 kn.*8 ft", "that it's rougher than the top box": r"(higher out|rough conditions)"})
+    check("KEEP a rough place: the sample still has it", any(s["n"] == last for s in r["P"]["spots"]), [s["n"] for s in r["P"]["spots"]])
+    shows("a rough place", r, {"wind and seas there": r"28 kn.*8 ft", "that it's rougher than the top box": r"(higher out|rough conditions)"})
     fix["wx"][last] = {"lo": 9, "hi": 16, "seas": 4, "per": 11}
     await pg.evaluate("f => sfcT.plan.fix(f)", fix)
     await pg.evaluate("document.querySelector('#planSmall').click()")
@@ -221,7 +221,7 @@ async def refresh_rows(b):
     check("SHORT an open row stays open when a new warning arrives", open_ is True, open_)
     seen = await pg.evaluate(SEEN)
     check("KEEP the new warning shows without a tap", "Small Craft Advisory" in seen, seen[:700])
-    for what, rx in {"its times": r"\d:\d\d [AP]M PT", "its wind": r"25 to 35 kt", "its waters": r"San Mateo Point", "the last check": r"last complete check", "that the route isn't checked": r"exact route not checked"}.items():
+    for what, rx in {"its times": r"\d:\d\d [AP]M PT", "its wind": r"25 to 35 kt", "its waters": r"San Mateo Point", "that the zone matches": r"zone match", "the last check": r"last complete check", "that the route isn't checked": r"exact route not checked"}.items():
         check(f"KEEP an advisory: {what} shows without a tap", re.search(rx, seen, re.I), seen[:900])
     check("SHORT an advisory: its times are said once", len(re.findall(r"Scheduled to end", seen)) == 1, seen[:900])
     await pg.context.close()
@@ -291,11 +291,80 @@ async def places(b):
     await pg.context.close()
 
 
+async def ages(b):
+    """Old, stale or missing data is said on screen, not only inside a row (fresh review, Dec 22)."""
+    pg = await open_plan(b, DEC)
+    r = await plan(pg, "ages", choose("Yellowtail", "25"))
+    shows("a 2-day-old water chart", r, {"its date and age": r"Water temperatures are from Dec 9, 2 days old"})
+    await pg.context.close()
+    pg = await open_plan(b, DEC + dt.timedelta(hours=9))
+    r = await plan(pg, "stale radar", choose("Yellowtail", "25"))
+    shows("stale current radar", r, {"which grid and how old": r"Radar grids? · 2 km stale \d+ hours old"})
+    await pg.context.close()
+    pg = await T.open_app(b, DEC)
+    await pg.route("**/data/landings.json*", lambda q: q.abort())
+    await pg.route("https://api.tidesandcurrents.noaa.gov/**", lambda q: q.abort())
+    await pg.reload(wait_until="domcontentloaded")
+    await pg.wait_for_selector("body[data-ready='1']", timeout=55000)
+    await T.to_plan(pg)
+    await pg.evaluate("f => sfcT.plan.fix(f)", CALM)
+    r = await plan(pg, "no counts or tides", choose("best", "25"))
+    shows("no boat counts", r, {"that they were unavailable": r"Boat counts unavailable"})
+    shows("no tide table", r, {"that NOAA didn't answer": r"(tide service didn.t answer|tide table for that day isn.t on this phone)"})
+    check("SHORT no boat counts: the row doesn't call it a choice", "none used" not in r["seen"], r["seen"][-500:])
+    await pg.context.close()
+
+    pg = await open_plan(b, APR, alerts=gale(APR, ["PZZ655", "PZZ676"], 2, 40))
+    r = await plan(pg, "gale, groundfish", choose("Rockfish", "60"))
+    shows("groundfish under a gale", r, {"the exclusion-area check and CDFW": r"Groundfish Exclusion Areas screened at spot coordinates only.*CDFW"})
+    await pg.context.close()
+    maybe = gale(DEC, ["PZZ740", "PZZ745"], 2, 40)
+    maybe["features"][0]["properties"]["certainty"] = "Possible"
+    pg = await open_plan(b, DEC, alerts=maybe)
+    r = await plan(pg, "possible gale", choose("Yellowtail", "15"))
+    where = await pg.evaluate("sfcT.plan.last().adv.where")
+    shows("a gale that may apply", r, {"that it may": r"may apply", "the area that matched, by itself": r"[.:] (Matched area: )?" + re.escape(where) + r"\."})
+    await pg.context.close()
+
+
+async def big_text(b):
+    """320 px wide with text at twice the size: nothing is cut off at the side."""
+    pg = await open_plan(b, APR)
+    await plan(pg, "big text", choose("Rockfish", "60"))
+    await pg.set_viewport_size({"width": 320, "height": 800})
+    for scale in (1.6, 2):
+        bad = await pg.evaluate("""k => { const o = document.querySelector('#planOut'), all = [...o.querySelectorAll('*')];
+          all.forEach(e => { e.style.fontSize = ''; }); const was = all.map(e => parseFloat(getComputedStyle(e).fontSize)); all.forEach((e, i) => { e.style.fontSize = was[i] * k + 'px'; });
+          const out = [], w = document.createTreeWalker(o, 4); let n; while (n = w.nextNode()) { if (!n.nodeValue.trim() || !n.parentElement.checkVisibility({ contentVisibilityAuto: true })) continue;
+            const r = document.createRange(); r.selectNodeContents(n); for (const b of r.getClientRects()) if (b.right > 321 || b.width < 1) out.push([n.nodeValue.trim().slice(0, 40), Math.round(b.right)]); }
+          return out.slice(0, 8); }""", scale)
+        check(f"SHORT text at {scale} times the size, 320 px: nothing runs off the side", not bad, bad)
+    await pg.context.close()
+
+
+async def gale_arrives(b):
+    """A gale folds the times and places away. The keyboard isn't dropped, and the rows are as they were once Planning details is opened."""
+    pg = await open_plan(b, DEC)
+    await plan(pg, "before a gale", choose("Yellowtail", "25"))
+    await pg.evaluate("n => { const s = (%s)(n).querySelector('summary'); s.click(); s.focus(); }" % row_js, ROWS[0])
+    n = await pg.evaluate("sfcT.plan.stamp()")
+    await pg.unroute("https://api.weather.gov/alerts/active*")
+    await pg.route("https://api.weather.gov/alerts/active*", lambda q: q.fulfill(json=gale(DEC, ["PZZ740", "PZZ745", "PZZ655"], 2, 40), headers={"Access-Control-Allow-Origin": "*"}))
+    await pg.clock.set_fixed_time(DEC + dt.timedelta(minutes=40))
+    await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n, timeout=20000)
+    await pg.wait_for_timeout(200)
+    r = await pg.evaluate("n => ({ on: document.activeElement.textContent.trim().slice(0, 30), tag: document.activeElement.tagName, kept: (%s)(n).open, shut: !document.querySelector('.planning-details').open })" % row_js, ROWS[0])
+    check("SHORT a gale arrives: the keyboard moves to Planning details", r["tag"] == "SUMMARY" and r["on"].startswith("Planning details"), r)
+    check("KEEP a gale arrives: times and places are folded, and the open row is still open inside", r["shut"] and r["kept"], r)
+    await pg.context.close()
+
+
 async def feed(b):
     """The warnings couldn't be checked: said on screen, and the conditions box isn't a finished check's color."""
     pg = await open_plan(b, DEC, alerts={"nothing": "useful"})
     r = await plan(pg, "feed failed", choose("Yellowtail", "25"))
-    shows("warnings not checked", r, {"that they aren't": r"(alert update failed|marine alerts unverified)", "to check NWS": r"check NWS"})
+    shows("warnings not checked", r, {"that they aren't": r"(alert update failed|marine alerts unverified)", "to check NWS": r"check NWS", "the hours looked at": r"Marine alert window"})
     calm = await pg.evaluate("[...document.querySelectorAll('#planOut .good, #planOut .breezy, #planOut .early')].filter(e => e.checkVisibility()).map(e => e.textContent.slice(0, 80))")
     check("KEEP warnings not checked: no box is the color of a finished check", not calm, calm)
     await pg.context.close()
@@ -312,7 +381,7 @@ async def main():
                     await job(b)
                 except Exception as e:   # one broken trip doesn't hide the rest
                     check(f"{job.__name__} ran to the end", False, e)
-        await asyncio.gather(*(one(j) for j in (normal, rough_place, warned, refresh_rows, seasons, places, feed)))
+        await asyncio.gather(*(one(j) for j in (normal, rough_place, warned, refresh_rows, seasons, places, ages, big_text, gale_arrives, feed)))
         await b.close()
     if os.getenv("PLAN_SHARES"):
         with open(os.environ["PLAN_SHARES"], "w") as f:

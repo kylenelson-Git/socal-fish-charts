@@ -171,7 +171,7 @@ async def main():
         B1, tb1 = await plan(pg, 'Mission Bay', 'Spotted bay bass', '15', bay=True)
         crossed = [s for s in (B1 or {}).get('spots', []) if s.get('overLand')]
         check('a bay plan from Mission Bay has places the straight line can\'t reach', crossed, [(s['n'], s.get('overLand')) for s in (B1 or {}).get('spots', [])])
-        spl = lambda txt, n: next((l + ' ' + m for l, m in zip(txt.split('\n'), txt.split('\n')[1:] + ['']) if l.startswith(n) and ' nm' in l + ' ' + m), '')   # the distance sits at the right of the name, so it reads as the next line
+        spl = lambda txt, n: next((l for l in txt.split('\n') if l.startswith(n) and ' nm' in l), '')
         for s in crossed: check(f"{s['n']}: no run time across land", ' min run' not in spl(tb1, s['n']) and 'by water' in spl(tb1, s['n']), spl(tb1, s['n']))
         if B1 and B1['spots'] and B1['spots'][0].get('overLand'): check('no start-time line when the first spot is across land', 'start reaches' not in tb1, line(tb1, 'start reaches'))
 

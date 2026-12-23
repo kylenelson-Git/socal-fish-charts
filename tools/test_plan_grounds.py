@@ -40,7 +40,7 @@ SEASON = [r"in season", r"its season", r"tail end", r"March to July", r"from the
 FLEET = [r"\bfleet\b", r"where the (sport)?boats", r"(sport)?boats (are|were|have been) (fishing|working|sitting|at|on|off|near)", r"landings? (is|are|were) fishing"]
 BANNED = [r"no[- ]?go", r"go for it", r"good day", r"\bsafe\b", r"\bunsafe\b", r"not today", r"stay home", r"should go", r"don['’]t go", r"\bgo\b"]
 def words(text, pats): t = re.sub(r"(?i)\bGo to\b", "", text); return [w for w in pats if re.search(w, t, re.I)]
-def plan_part(text): return text.split('📋')[0]   # the law's own words under the plan ("Open all year") are CDFW's, not the planner's
+def plan_part(text): return '\n'.join(l for l in text.split('\n') if '📋' not in l)   # all but the rules line, which now sits above the rows: the law's own words under the plan ("Open all year") are CDFW's, not the planner's
 def landings(day0, trips):   # day0: the newest report day; trips: (days back, landing, trip type, anglers, [[fish, kept, released, '']])
     d = lambda k: (day0 - datetime.timedelta(days=k)).isoformat()
     return {'v': 1, 'built': day0.isoformat() + 'T19:15:02+00:00', 'source': 'Fish Reports Network', 'note': 'test', 'srcs': [{'id': 'sd', 'name': 'SanDiegoFishReports.com', 'url': 'https://www.sandiegofishreports.com/'}],

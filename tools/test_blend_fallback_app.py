@@ -87,7 +87,7 @@ async def main():
             try: await pg.wait_for_function("n => sfcT.plan.stamp() > n", arg=n0, timeout=45000)
             except Exception: pass
             await pg.wait_for_timeout(300)
-            r['plan'] = await pg.evaluate("(document.querySelectorAll('#planOut details').forEach(d => { d.open = true; }), document.querySelector('#planOut').innerText)"); P = await pg.evaluate("sfcT.plan.last()") or {}
+            r['plan'] = await pg.evaluate("document.querySelector('#planOut').innerText"); P = await pg.evaluate("sfcT.plan.last()") or {}
             r['brkSpots'] = sum(1 for s in (P.get('all') or []) + (P.get('spots') or []) if s.get('brk') or any('temperature break' in w for w in s.get('why') or []))
             await pg.evaluate("document.querySelector('#planBox').scrollIntoView()"); await pg.screenshot(path=f"{OUT}/{tag}-plan.png")
             # the tap readout, the fish tips, a catch's saved conditions, the accuracy page's line
