@@ -10156,7 +10156,8 @@ function crewLeave(c, quiet) {   // quiet: the server already doesn't know this 
     const l = store.get('crewLeaving', []); l.push({ i: c.i, m: c.m, at: Date.now() }); store.set('crewLeaving', l.slice(-20));   // v0.23.1: no signal: tried again with each check
     return 'queued';
   });
-  liveDrop(c); LIVEPOS.delete(c.i); liveCount.delete(c.i);
+  liveDrop(c, !quiet); LIVEPOS.delete(c.i); liveCount.delete(c.i);
+  how.then(r => { if (r === 'sent') liveWaitOver(c.i); });   // the server has the leave, which takes your position down too
   crews = crews.filter(x => x.i !== c.i); saveCrews(); setCrewPosts(c.i, null); crewRT.delete(c.i); crewMemMemo.delete(c.i);
   setCrewChat(c.i, null); setCrewKept(c.i, null); chatCl.delete(c.i); if (chatView === c.i) chatStop();   // v0.23: its chat and kept messages go too (the server drops this phone's push address)
   { const r = store.get('pushReg', {}); delete r[c.i]; store.set('pushReg', r); const mu = store.get('pushMute', {}); delete mu[c.i]; store.set('pushMute', mu); }
@@ -10170,7 +10171,7 @@ async function leaveRetry() {   // leaves sent with no signal: tried again until
     try { await crewFetch(`/v1/crews/${x.i}/members/me`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + x.m } }); }
     catch (e) { if (e.status !== 401 && e.status !== 404 && Date.now() - x.at < 30 * 864e5) left.push(x); }
   }
-  store.set('crewLeaving', left);
+  const tried = new Set(l.map(x => x.m)); store.set('crewLeaving', left.concat(store.get('crewLeaving', []).filter(x => !tried.has(x.m))));   // (one queued while these were out stays)
 }
 function crewNewCard() {
   crewCard(`${cwHead('<i class="ic ic-groups" aria-hidden="true"></i> New code group')}<p>A private group for your fishing buddies to share spots and hot bites. ${PRIV}</p>
@@ -10280,7 +10281,7 @@ function drawCrew() {
   }
 }
 async function crewPoll(full = false) {
-  leaveRetry().catch(() => {});
+  leaveRetry().catch(() => {}); liveStopsSend();
   if (crewBusy || !crewApi() || !crewsOn().length || !navigator.onLine) return; crewBusy = true; const fresh = [], freshChat = [];
   try {
     for (const c of crewsOn().slice()) {
@@ -10347,6 +10348,59 @@ function liveWatchOn() {
   liveWatch = navigator.geolocation.watchPosition(liveOnFix, liveErr, { enableHighAccuracy: true, maximumAge: 10000, timeout: 60000 });
 }
 function liveWatchOff() { if (liveWatch != null) { navigator.geolocation.clearWatch(liveWatch); liveWatch = null; } boatDone('live'); }
+// Stop means stop (Dec 23): everything sent to a group's live location goes one at a time, each waiting for the one before, so a stop is
+// the last thing the server gets. A position is sent only while the share it was made for is on (liveNo changes with every start and stop)
+// and that group is still in it, looked at again right before it goes. A stop is kept on the phone until the server has it: no signal, or
+// the server busy, and it goes again as soon as there's signal, with each check and every 15 s; let go after 20 minutes, when the server
+// has forgotten the position by itself, or when the group doesn't know this phone any more.
+const LIVE_CUT = 5000, LIVE_HANG = 20e3;   // a stop waits this long for a position on its way, then cuts it off; no answer in 20 s: let go
+let liveNo = 0;
+let liveWaits = (x => (x && typeof x === 'object' && !Array.isArray(x) ? x : {}))(store.get('liveStops', null));   // group id -> { m: this phone's token there, at: when it stopped }
+const liveLine = new Map(), liveStopping = new Map();   // group id -> { end, ac, cut: when a position was last cut off }; group id -> the stop going out now
+const liveWaitsSave = () => store.set('liveStops', Object.keys(liveWaits).length ? liveWaits : null);
+const liveWaitOver = i => { if (liveWaits[i]) { delete liveWaits[i]; liveWaitsSave(); } };
+function liveReq(i, tok, body, still) {   // -> true once the server has it, false when it was no longer wanted
+  const q = liveLine.get(i) || { end: Promise.resolve(), ac: null, cut: 0 }; liveLine.set(i, q);
+  const run = q.end.then(async () => {
+    if (!still()) return false;
+    const ac = q.ac = new AbortController(), t = setTimeout(() => { q.cut = Date.now(); ac.abort(); }, LIVE_HANG);
+    try { await crewFetch(`/v1/crews/${i}/live`, { method: 'POST', signal: ac.signal, headers: { Authorization: 'Bearer ' + tok }, body: JSON.stringify(body) }); return true; }
+    finally { clearTimeout(t); q.ac = null; }
+  });
+  q.end = run.catch(() => {}); return run;
+}
+function liveHalt(cs) {   // these groups stop getting your position -> a promise of 'sent' (every waiting stop got through) or 'waiting'
+  if (!crewApi()) return Promise.resolve('sent');
+  for (const c of cs) if (c.m) {
+    liveWaits[c.i] = { m: c.m, at: Date.now() };
+    const q = liveLine.get(c.i), ac = q && q.ac; if (ac) setTimeout(() => { if (q.ac === ac) { q.cut = Date.now(); ac.abort(); } }, LIVE_CUT);
+  }
+  liveWaitsSave(); if (Object.keys(liveWaits).length) liveTimerOn();
+  return liveStopsSend();
+}
+async function liveStopsSend() {   // the stops still waiting
+  for (const [i, x] of Object.entries(liveWaits)) if (!x || !(Date.now() - x.at < LIVE_GONE)) liveWaitOver(i);
+  if (crewApi() && navigator.onLine !== false) await Promise.all(Object.keys(liveWaits).map(i => {
+    if (!liveStopping.has(i)) liveStopping.set(i, (async () => {
+      const x = liveWaits[i];
+      try {
+        const got = await liveReq(i, x.m, { stop: true }, () => liveWaits[i] === x), q = liveLine.get(i);
+        if (got && q.cut && Date.now() - q.cut < 60e3) { q.cut = 0; return; }   // a position was cut off on its way, so it may still get there: once more with the next check
+        if (got && liveWaits[i] === x) liveWaitOver(i);
+      } catch (e) { if ((e.status === 401 || e.status === 404 || e.status === 410) && liveWaits[i] === x) liveWaitOver(i); }   // nothing there to stop
+    })().finally(() => liveStopping.delete(i)));
+    return liveStopping.get(i);
+  }));
+  return Object.keys(liveWaits).length ? 'waiting' : 'sent';
+}
+const LIVE_LATE = 'Your last position can still show for up to 20 minutes, until your phone has signal.';
+async function liveStopSay(going, up = '') {   // says it stopped only once the server has it; no answer yet, or none to be had: what can still show
+  const done = `📡 Stopped sharing your location${up ? ': ' + up : '.'}`, late = `📡 Stopped sharing${up ? ': ' + up : '.'} ${LIVE_LATE}`;
+  const how = await Promise.race([going, new Promise(r => setTimeout(() => r('slow'), 1500))]);
+  if (how === 'sent') { toast(done, 5000); return; }
+  toast(late, 8000); const was = $('#toast').textContent;
+  if (how === 'slow' && await going === 'sent' && !$('#toast').hidden && $('#toast').textContent === was) toast(done, 5000);
+}
 async function liveSend(force = false) {   // to each group you picked: every minute, or sooner (20 s at the least) after you move 200 m
   if (!liveOn() || !liveFix || document.visibilityState !== 'visible') return;
   const now = Date.now(), f = liveFix;
@@ -10354,9 +10408,12 @@ async function liveSend(force = false) {   // to each group you picked: every mi
   if (!force && (now - liveSent < LIVE_SOONER || (now - liveSent < LIVE_EVERY && liveSentLL && map.distance(liveSentLL, f.ll) < LIVE_MOVE))) return;
   liveSent = now; liveSentLL = f.ll;
   const body = { v: 1, la: +f.ll.lat.toFixed(5), lo: +f.ll.lng.toFixed(5), s: f.sog != null ? +f.sog.toFixed(1) : null, c: f.cog != null ? Math.round(f.cog) : null, a: Math.round(f.acc), n: crewMe() || 'Member' };
+  const no = liveNo, on = c => no === liveNo && !!liveShare && liveShare.to.includes(c.i);   // this same share, and this group still in it
   for (const c of liveGroups()) {
-    try { await crewReady(c); await crewFetch(`/v1/crews/${c.i}/live`, { method: 'POST', headers: { Authorization: 'Bearer ' + c.m }, body: JSON.stringify(await crewSeal(c, 'live', body)) }); }
+    if (!on(c)) continue;
+    try { await crewReady(c); const box = await crewSeal(c, 'live', body); await liveReq(c.i, c.m, box, () => on(c)); }
     catch (e) {
+      if (!on(c)) continue;
       if (e.status === 404) { liveStop(true); toast('Live location isn’t on the group server yet. Try again later today.', 5000); return; }
       if (e.status === 401) crewGone(c);   // (429, or no signal: the next fix goes instead)
     }
@@ -10447,25 +10504,34 @@ function liveCard(ask = true, only = null) {   // ask: also check every group fo
       if (!to.length) { toast(to0.some(c => c.pr) ? 'Pick at least one friend or group to share with.' : 'Pick at least one group to share with.'); return; }
       liveStart(to, +(fr.querySelector('button.on') || { dataset: { h: 4 } }).dataset.h || 4); liveCard(false);
     };
-    const st = el.querySelector('#lvStop'); if (st) st.onclick = () => { liveStop(); toast('📡 Stopped sharing your location.'); liveCard(false); };
+    const st = el.querySelector('#lvStop'); if (st) st.onclick = () => { liveStopSay(liveStop()); liveCard(false); };
     el.querySelector('#lvNow').onclick = e => { const li = e.target.closest('li[data-li]'); if (li && e.target.closest('[data-show]')) liveShow(+li.dataset.li); };
   }, 'live');
 }
 function liveStart(to, hours) {
   if (!('geolocation' in navigator)) { toast('This browser can’t share its position.'); return; }
+  const was = liveShare ? liveShare.to : []; liveNo++;
+  for (const c of to) liveWaitOver(c.i);   // sharing with them again: a stop still waiting there no longer counts
+  liveHalt(crews.filter(c => was.includes(c.i) && !to.includes(c)));   // and whoever is no longer picked is stopped
   liveShare = { to: to.map(c => c.i), until: Date.now() + Math.min(12, Math.max(.25, hours)) * 36e5, at: Date.now() }; store.set('liveShare', liveShare);
   liveSent = 0; liveSentLL = null; liveDenied = false; liveFix = null; liveWatchOn(); liveTimerOn(); liveUI();
   toast(`📡 Sharing your location with ${to.length > 1 && !to.some(c => c.pr) ? `${to.length} groups` : toWords(to)} until ${fmtClock.format(liveShare.until)}.`, 5000);
 }
-function liveStop(quiet) {   // quiet: nothing to tell the server (it doesn't know this phone any more, or doesn't do live location)
-  const gs = liveGroups(); liveShare = null; store.set('liveShare', null); liveWatchOff(); liveSent = 0; liveSentLL = null; liveFix = null; liveUI();
-  if (!quiet) for (const c of gs) if (c.m) crewFetch(`/v1/crews/${c.i}/live`, { method: 'POST', headers: { Authorization: 'Bearer ' + c.m }, body: JSON.stringify({ stop: true }) }).catch(() => {});
+function liveStop(quiet) {   // quiet: nothing to tell the server (it doesn't know this phone any more, or doesn't do live location) -> liveHalt's promise
+  const gs = liveShare ? crews.filter(c => liveShare.to.includes(c.i)) : [];
+  liveNo++; liveShare = null; store.set('liveShare', null); liveWatchOff(); liveSent = 0; liveSentLL = null; liveFix = null; liveUI();
+  return quiet ? Promise.resolve('sent') : liveHalt(gs);
 }
-function liveDrop(c) { if (!liveShare || !liveShare.to.includes(c.i)) return; liveShare.to = liveShare.to.filter(i => i !== c.i); if (!liveShare.to.length) liveStop(true); else { store.set('liveShare', liveShare); liveUI(); } }   // left or removed from a group you share with
+function liveDrop(c, tell) {   // left or removed from a group you share with. tell: the server hears it too (leaving, which may have to wait for signal)
+  if (!liveShare || !liveShare.to.includes(c.i)) return;
+  liveShare.to = liveShare.to.filter(i => i !== c.i); if (!liveShare.to.length) liveStop(true); else { store.set('liveShare', liveShare); liveUI(); }
+  if (tell) liveHalt([c]);
+}
 const liveTimerOn = () => { if (!liveTimer) liveTimer = setInterval(liveTick, 15e3); };
 function liveTick() {   // every 15 s while you share or someone in your groups does: the time limit, a send when standing still, their boats
   const vis = document.visibilityState === 'visible';
-  if (liveShare && Date.now() >= liveShare.until) { liveStop(); toast('📡 Stopped sharing your location: the time you picked is up.', 5000); }
+  if (Object.keys(liveWaits).length) liveStopsSend();
+  if (liveShare && Date.now() >= liveShare.until) liveStopSay(liveStop(), 'the time you picked is up.');
   else if (liveOn() && vis) {
     if (liveWatch == null && !liveDenied) liveWatchOn();
     if (!liveFix || Date.now() - liveFix.t > 50e3) navigator.geolocation.getCurrentPosition(liveOnFix, liveErr, { enableHighAccuracy: true, maximumAge: 20000, timeout: 20000 });   // standing still: some phones stop reporting
@@ -10473,8 +10539,10 @@ function liveTick() {   // every 15 s while you share or someone in your groups 
   }
   const others = [...liveCount.entries()].some(([i, k]) => k - (liveOn() && liveShare.to.includes(i) ? 1 : 0) > 0) || liveAll().length > 0;
   if (vis && others && Date.now() - livePolled >= LIVE_POLL) livePoll(); else { drawLive(); liveUI(); }   // (ages move on and old fixes fade)
-  if (!liveShare && !others) { clearInterval(liveTimer); liveTimer = null; }
+  if (!liveShare && !others && !Object.keys(liveWaits).length) { clearInterval(liveTimer); liveTimer = null; }
 }
+if (Object.keys(liveWaits).length) liveTimerOn();   // a stop still waiting from before the app was closed
+window.addEventListener('online', () => { leaveRetry().catch(() => {}); liveStopsSend(); });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') { liveWatchOff(); return; }   // a page in the background can't send: the watch starts again when it's back
   if (liveShare) { if (Date.now() >= liveShare.until) liveTick(); else { liveWatchOn(); liveTimerOn(); } }
@@ -11039,7 +11107,7 @@ for (const el of document.querySelectorAll('#cyear, #cyear2')) el.textContent = 
 checkShared(); checkCrewLink(); renderCrews(); drawCrew(); setTimeout(() => crewPoll(), 2500); setTimeout(() => checkPushLink(), 1200);
 if (liveShare) {   // sharing when the app was last closed: carry on until the time picked, and say so; past it, it's over
   if (liveOn()) { liveWatchOn(); liveTimerOn(); setTimeout(() => toast(`📡 Still sharing your location with ${liveGroups().map(c => `“${c.n}”`).join(', ')} until ${fmtClock.format(liveShare.until)}. Tap 📡 to stop.`, 6000), 3000); }
-  else liveStop(true);
+  else liveStop(Date.now() - liveShare.until >= LIVE_GONE);   // it ended while the app was closed: the last position comes down now, unless it's long gone
 }
 liveUI();
 if (navTo) setTimeout(() => { homeHook('show', 'map'); startNav(L.latLng(navTo.lat, navTo.lon), navTo.name, navHid()); }, 900);   // keep navigating after the app reopens

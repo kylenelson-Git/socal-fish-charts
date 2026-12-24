@@ -152,6 +152,10 @@ async def part_stop(b):
     check("stop_and_no_new_position_starts_after_it", "position" not in per[1], per)
     check("stop_nobody_reads_a_position_after_it", [x.sees() for x in lead] == [[], []], [x.sees() for x in lead])
     t = await pg.evaluate(TOASTS); check("stop_that_got_through_says_stopped", any("Stopped sharing your location" in x for x in t[-2:]), t[-3:])
+    # a position that takes longer than the stop can wait for: it's let go, and the stop goes once more after it could have got there
+    await pg.wait_for_timeout(7000); ctx.hook = lambda m, u, d: 8.0 if m == "POST" and u.endswith("/live") and "stop" not in d else None
+    await pg.click("#lvGo"); await pg.wait_for_timeout(1500); ctx.log.clear(); await pg.click("#lvStop"); await pg.wait_for_timeout(2200); t = await pg.evaluate(TOASTS); await pg.wait_for_timeout(21000)
+    check("stop_a_slow_position_never_outlives_it", [x.sees() for x in lead] == [[], []] and lives(ctx, g[0])[-1] == "stop" and WAITS in t[-1], {"log": [lives(ctx, x) for x in g], "toast": t[-2:]})
     # (b) with no signal
     ctx.hook = None; await pg.wait_for_timeout(9000); await share(pg); up = [len(x.sees()) for x in lead]
     await pg.evaluate("document.querySelector('#btnLive').click()"); await pg.wait_for_timeout(400)
