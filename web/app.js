@@ -8124,13 +8124,14 @@ function bkNudge() {   // once a week while a backup is due: a short note at the
 }
 const okNum = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 const cleanStr = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
+const sameSpot = (x, m) => x.lat === m.lat && x.lon === m.lon && (!cleanStr(m.name, 80) || x.name === cleanStr(m.name, 80) || (!!m.t && x.t === m.t));   // two spots can sit at one position with different names (saved seconds apart); the same one renamed since the backup was saved at the same moment
 async function restoreFile(file) {
   if (file.size > 300e6) { toast('That file is too big to be a backup.'); return; }
   let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t a Saltwater Dashboard backup file.'); return; }
   if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t a Saltwater Dashboard backup file.'); return; }   // the id inside stays the old one, so old backups still restore
   await tracksReady; let nm = 0, nr = 0, nt = 0, nc = 0; const newT = [], offT = [];
   for (const m of Array.isArray(d.marks) ? d.marks : []) {
-    if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180) || marks.some(x => x.lat === m.lat && x.lon === m.lon)) continue;
+    if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180) || marks.some(x => sameSpot(x, m))) continue;
     const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
     marks.push({ name: cleanStr(m.name, 80) || `Mark ${marks.length + 1}`, lat: m.lat, lon: m.lon, type: TYPES[m.type] ? m.type : 'pin', t: cleanStr(m.t, 40), ...(note ? { note } : {}), ...(tags.length ? { bot: tags } : {}) }); nm++; }
   for (const r of Array.isArray(d.routes) ? d.routes : []) {

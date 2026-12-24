@@ -179,6 +179,14 @@ async def main():
         ctx, pg = await page(); got, said = await bring(pg, 'n.csv', b'Name,Latitude,Longitude,Notes\nNL,33.29,-118.27,"line one\nline two"\nMarks,33\xc2\xb017\'24"N,118\xc2\xb018\'12"W,plain\n,,,\n,,,\n')
         check("D6_empty_rows_and_a_note_on_two_lines_arent_counted", [(g[0], round(g[1], 6), round(g[2], 6)) for g in got] == [("NL", 33.29, -118.27), ("Marks", 33.29, -118.303333)] and "left out" not in said, [got, said]); await ctx.close()
 
+        # ---------- D4 ----------
+        spot = lambda n, t, lat=33.29, **k: {"name": n, "lat": lat, "lon": -118.27, "type": "pin", "t": f"2026-12-0{t}T00:00:00.000Z", **k}
+        file = json.dumps({"app": "socal-fish-charts", "v": 1, "marks": [spot("Halibut drift start", 1), spot("Wreck, snags", 2, type="wreck", note="stay off"), spot("Alone", 3, 33.31), spot("", 4)], "routes": [], "tracks": [], "log": []})
+        async def back(pg): await pg.evaluate("async t => { await sfcT.imp.restore(t); }", file); await pg.wait_for_timeout(300); return [m[0] for m in await marks(pg)], await pg.evaluate(SAY)
+        ctx, pg = await page(); got, said = await back(pg); check("D4_two_spots_at_one_position_both_come_back", got[:3] == ["Halibut drift start", "Wreck, snags", "Alone"] and "Restored 3 marks" in said, [got, said])
+        got, said = await back(pg); check("D4_the_same_file_again_adds_nothing", len(got) == 3 and "Restored 0 marks" in said, [got, said]); await ctx.close()
+        ctx, pg = await page(marks=[spot("My new name", 1)]); got, said = await back(pg); check("D4_a_spot_renamed_since_the_backup_isnt_doubled", got == ["My new name", "Wreck, snags", "Alone"], got); await ctx.close()
+
         # Share all: the link holds 300
         mk = [{"name": f"s{i}", "lat": round(33 + (i // 20) * .01, 4), "lon": round(-118 - (i % 20) * .01, 4), "type": "pin", "t": "2026-12-01T00:00:00.000Z"} for i in range(400)]
         for k, n in ((400, 300), (300, 300)):
