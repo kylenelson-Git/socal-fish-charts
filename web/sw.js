@@ -95,7 +95,9 @@ async function shellHit(req) { const cur = await using(), ks = await caches.keys
 const TILE_HOSTS = ['gis.charttools.noaa.gov', 'gis.ngdc.noaa.gov', 'basemap.nationalmap.gov'];   // not Esri's imagery: its terms allow offline use only through Esri's own packages, so its tiles are never kept
 
 // install: the whole set, or nothing (the browser asks again at the next opening, and the version before stays in use, whole)
-self.addEventListener('install', e => e.waitUntil(using().then(newSet).then(() => { usingP = null; return self.skipWaiting(); })));
+self.addEventListener('install', e => e.waitUntil(using().then(newSet).then(() => { usingP = null; takeOver(); return self.skipWaiting(); })));
+// Chrome now and then forgets the request when the install ends while the page is still busy loading: the new worker then waits although nothing holds it. So it is made again a few times.
+function takeOver() { for (const s of [1, 2, 4, 8, 15]) setTimeout(() => { if (self.registration.waiting) self.skipWaiting().catch(() => {}); }, s * 1000); }
 self.addEventListener('activate', e => e.waitUntil(Promise.all([caches.keys(), using()])   // drops old caches, including v0.1's opaque tile cache
   .then(([ks, cur]) => Promise.all(ks.filter(k => ![...(cur ? [cur.k] : [SHELL, SPARE]), DATA, TILES, KEEP, KEEP_ALL, OCR, PUSH].includes(k)).map(k => caches.delete(k))))
   // v0.6.7 loads relief as JPEG: the old PNG relief tiles (about 10x bigger) will never be asked for again
