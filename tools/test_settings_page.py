@@ -245,6 +245,8 @@ async def main():
         io = await pg.evaluate("(() => { const b = document.querySelector('#hsetIO'); return b ? [b.closest('.hsetcard').querySelector('h2').textContent, b.innerText] : null; })()")
         check("your_data_has_one_link_to_log_books_backup", io is not None and io[0] == "Your data" and re.search(r"(?i)log book", io[1]) and re.search(r"(?i)import", io[1]) and re.search(r"(?i)export", io[1]) and re.search(r"(?i)share", io[1]), io)
         lic = await pg.evaluate("(() => { const a = [...document.querySelectorAll('#hset a')].find(a => /licenses\\.html$/.test(a.getAttribute('href') || '')); return a ? [a.closest('.hsetcard').querySelector('h2').textContent, a.innerText.trim()] : null; })()")
+        tm = await pg.evaluate("[...document.querySelectorAll('#hset a')].filter(a => /(privacy|terms|licenses)\\.html$/.test(a.getAttribute('href') || '')).map(a => [a.closest('.hsetcard').querySelector('h2').textContent, a.innerText.trim(), a.getAttribute('href'), a.target, Math.round(a.getBoundingClientRect().height)])")
+        check("about_has_terms_of_use_between_privacy_and_licenses", [t[:4] for t in tm] == [["About", "Privacy", "privacy.html", "_blank"], ["About", "Terms of use", "terms.html", "_blank"], ["About", "Licenses and data credits", "licenses.html", "_blank"]] and all(t[4] >= 44 for t in tm), tm)
         check("about_has_licenses_and_data_credits", lic is not None and lic[0] == "About" and lic[1] == "Licenses and data credits", lic)
         if await pg.query_selector('#hsetIO'): await tap(pg, '#hsetIO', 1000)
         s = await st(pg)
@@ -366,6 +368,26 @@ async def main():
         reach = await pg.evaluate("!document.getElementById('map').inert && !document.getElementById('map').hasAttribute('aria-hidden')")
         check("a_mistake_while_showing_brings_settings_back_the_old_way", s["card"] and not s["page"] and s["sec"] == "settings", s)
         check("a_mistake_while_showing_leaves_the_map_in_reach", reach, reach)
+        await ctx.close()
+        # the pages About links to (spec: "Trust and privacy"; Kyle, Dec 23, 8:05 PM, terms "under my own name"): the terms say who runs the app and
+        # what it isn't, with no blanks left; Privacy, Terms and Licenses link one another, wear today's name and fit a small phone
+        web = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web'); src = {}
+        for n in ("privacy", "terms", "licenses"):
+            f = os.path.join(web, n + ".html"); src[n] = open(f, encoding="utf-8").read() if os.path.exists(f) else ""
+        tm = src["terms"]; txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", tm[tm.find("<main>"):]))
+        check("the_terms_say_who_runs_it_and_when_they_changed", "Saltwater Dashboard is run by Kyle Nelson." in txt and re.search(r"last updated [A-Z][a-z]+ 20\d\d", txt) is not None, txt[:200])
+        parts = ("doesn't tell you whether to go", "The skipper decides", "Not for navigation", "National Weather Service marine forecast", "Department of Fish and Wildlife", "Mexican waters",
+                 "13 or older", "at least 30 days before", "California law applies", "support@saltwaterdashboard.com")
+        check("the_terms_have_every_part", all(w in txt for w in parts), [w for w in parts if w not in txt])
+        check("the_terms_have_no_blanks_and_no_arbitration", tm != "" and "<mark" not in tm and "to be chosen" not in txt and "arbitrat" not in txt.lower())
+        lock = [(re.findall(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">', src[n]), '<meta name="referrer" content="no-referrer">' in src[n]) for n in ("privacy", "terms")]
+        check("the_terms_page_is_locked_down_like_the_privacy_page", lock[0] == lock[1] and len(lock[0][0]) == 1 and lock[0][1], lock)
+        check("the_privacy_page_wears_todays_name", "<title>Privacy · Saltwater Dashboard</title>" in src["privacy"] and "SCB" not in src["privacy"] and "SoCal Fish Charts" not in src["privacy"])
+        ctx = await b.new_context(viewport={"width": 320, "height": 640}); pg = await ctx.new_page(); got = {}
+        for n in ("privacy", "terms", "licenses"):
+            r = await pg.goto(BASE + n + ".html"); got[n] = [r.status, *await pg.evaluate("[document.documentElement.scrollWidth, [...document.querySelectorAll('a')].map(a => a.getAttribute('href')).filter(h => /^(\\w+\\.html|\\.\\/)$/.test(h))]")]
+        check("privacy_terms_and_licenses_link_one_another_and_the_chart", all(v[0] == 200 and set(v[2]) >= ({"privacy.html", "terms.html", "licenses.html", "./"} - {n + ".html"}) for n, v in got.items()), got)
+        check("the_terms_page_fits_a_small_phone", got["terms"][0] == 200 and got["terms"][1] <= 320, got["terms"])
         await ctx.close()
         await b.close()
     say(f"{passes} passed, {len(fails)} failed")

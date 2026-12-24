@@ -222,7 +222,7 @@ def made_up_site(d, now_h):
         return {**g, "p": base64.b64encode(bytes((x + 256) % 256 for x in P)).decode(), "cells": len(on), "t0h": ne}
     (root / "data" / "curfc.json").write_text(json.dumps({"v": 1, "built": t(now_h - .3), "t0": t(ne), "t0h": ne, "hours": 72, "per": [12.42, 12.0, 12.66, 23.93, 25.82],
         "tauB": 30, "tauF": 6, "uphill": 330.0, "leads": [3, 6, 12, 24, 36, 48, 72], "box": [32.4, 33.62, -118.7, -117.05], "scoreDays": 14,
-        "score": {z: {"24": {"dir": 88.0, "hold": 86.0, "rms": 10.0, "holdRms": 12.0, "n": 900}} for z in ("near", "mid", "outer")},
+        "score": {z: {"24": {"dir": 88.0, "hold": 86.0, "rms": 10.0, "holdRms": 12.0, "n": 900, "nh": 900}} for z in ("near", "mid", "outer")},
         "grids": [fgrid(g2, on2, 12, -7), fgrid(g6, set(range(g6["nx"] * g6["ny"])), -20, 15)], "src": "test"}))
     ch = lambda v: chr(35 + v + (1 if 35 + v >= 92 else 0))   # the wind file's one-character steps (app.js WCH)
     n = 45 * 39; T0 = int(now_h) - int(now_h) % 3 - 3; F = list(range(T0, T0 + 63, 3))
@@ -289,6 +289,7 @@ def acc_json(since_days, built_days=0, thin=False):
                             "24": {"n": n(800), "nh": 800, "dir": 88.4, "hold": 86.2, "rms": 14.0, "holdRms": 15.3}}},
             "wind": {"buoy": {"24": {"n": n(300), "miss": 3.9, "bias": 2.5, "nd": n(250), "dir": 13.0, "in": 81.0, "din": 93.0}}},
             "seas": {"24": {"n": n(500), "miss": 0.9, "bias": -0.2, "in": 63.2}}}}}
+WHY = "No score shown. The map is tuned to the same buoys we’d check it against, so a score would look better than it should."   # (Kyle, Dec 23, 2026: "Keep it hidden and say why")
 def tiles(pg): return pg.evaluate("() => [...document.querySelectorAll('#accBody .accr')].map(r => [r.querySelector('.accp').textContent, r.querySelector('.accn').textContent, r.querySelector('.accs').textContent])")
 with tempfile.TemporaryDirectory() as d:
     site = made_up_site(d, now_h); srv, base = serve(site)
@@ -303,9 +304,10 @@ with tempfile.TemporaryDirectory() as d:
             T, txt = tiles(pg), pg.inner_text("#accBody")
             check("page: opens from ⚙️ Settings and closes Settings", pg.is_hidden("#setCard") and pg.is_visible("#accCard"))
             check("page: one percentage each, rounded, except the water temperature (hidden Dec 15, 2026): current 88%, wind 81%, seas 63%",
-                  [t[0] for t in T] == ["—", "88%", "81%", "63%"] and "97" not in txt and "96" not in txt and "Accuracy checks are running; results will show here later." in T[0][2] and ["Water temperature map" in T[0][1], "Current direction" in T[1][1], "Wind" in T[2][1], "Seas" in T[3][1]] == [True] * 4, T)
+                  [t[0] for t in T] == ["—", "88%", "81%", "63%"] and "97" not in txt and "96" not in txt and T[0][2] == WHY and ["Water temperature map" in T[0][1], "Current direction" in T[1][1], "Wind" in T[2][1], "Seas" in T[3][1]] == [True] * 4, T)
             check("page: each says what it counts (within 1°F at the buoys, near shore; right a day ahead; within 5 kn; within 1 ft)",
                   "near shore" in T[0][1] and "right a day ahead" in T[1][2] and "within 5 kn a day ahead" in T[2][2] and "within 1 ft a day ahead" in T[3][2], T)
+            check("page: beside the current's score, what guessing that nothing changes scored on the same checks", "86% if you guess nothing changes, on the same checks" in T[1][2], T[1])
             check("page: no tables or charts", pg.locator("#accBody table, #accBody canvas, #accBody svg").count() == 0)
             check("page: says what the scores cover", "last 30 days" in txt and "every 3 hours" in txt, txt[-300:])
             pg.screenshot(path="/tmp/acc_page.png", full_page=False)
@@ -315,12 +317,18 @@ with tempfile.TemporaryDirectory() as d:
             pg.screenshot(path="/tmp/acc_young.png")
             check("page: young log -> the current's percentage from the build's 14-day re-run, the others say when their first score comes",
                   [t[0] for t in T] == ["—", "88%", "—", "—"] and "re-run" in T[1][2] and "about a day" in T[2][2], T)
+            check("page: young log -> nothing changes comes from the same re-run", "86% if you guess nothing changes, on the same checks" in T[1][2], T[1])
             pg.click("#accClose")
             body["v"] = json.dumps(acc_json(40, built_days=3)); pg.evaluate("() => sfcT.accOpen()")
             pg.wait_for_function("() => !/Loading/.test(document.querySelector('#accBody').textContent)"); pg.wait_for_timeout(300)
             pg.evaluate("document.querySelectorAll('#accBody .ic-alert').forEach(i => { if (!i.textContent) i.textContent = '⚠️'; })")   # (Dec 13 evening: the warning sign is the app's icon; read back as the sign)
             check("page: stale log -> warns, still shows its percentages", "⚠️ These scores are from" in pg.inner_text("#accBody") and tiles(pg)[2][0] == "81%" and tiles(pg)[0][0] == "—")
             pg.click("#accClose")
+            for nm, cut in (("missing", {"hold": None}), ("from other checks", {"nh": 640})):
+                j = acc_json(40); j["w"]["30"]["cur"]["all"]["24"].update(cut); body["v"] = json.dumps(j); pg.evaluate("() => sfcT.accOpen()"); pg.wait_for_timeout(500)
+                check(f"page: nothing changes {nm} -> the line is left out, the current's score stays", tiles(pg)[1][0] == "88%" and "nothing changes" not in tiles(pg)[1][2], tiles(pg)[1])
+                pg.click("#accClose")
+            body["v"] = json.dumps(acc_json(40, built_days=3)); pg.evaluate("() => sfcT.accOpen()"); pg.wait_for_timeout(500); pg.click("#accClose")
             body["v"] = None; pg.evaluate("() => sfcT.accOpen()"); pg.wait_for_timeout(500)
             check("page: once loaded, a later failed fetch keeps showing the last percentages", tiles(pg)[2][0] == "81%" and tiles(pg)[0][0] == "—")
             pg2 = ctx.new_page(); pg2.route("**/data/accuracy.json", lambda route: route.fulfill(status=404, body="no"))

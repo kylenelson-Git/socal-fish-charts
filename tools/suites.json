@@ -73,6 +73,7 @@
     "test_blend_fallback_app.py",
     "test_l3s_nasa.py",
     "test_l3s_nasa_app.py",
+    "test_mur_nasa.py",
     "test_n21_aws.py",
     "test_styles.py",
     "test_release.py",
@@ -105,7 +106,9 @@
     "test_copy_position.py",
     "test_track_lines.py",
     "test_map_labels.py",
-    "test_goto_layers.py"
+    "test_goto_layers.py",
+    "test_fishcount_switch.py",
+    "test_fishcount_paused.py"
    ],
   "server": [
    "test_crew_server.mjs"
@@ -179,11 +182,13 @@
   "upwelling_test.py": "none",
   "test_blend_fallback.py": "none",
   "test_l3s_nasa.py": "none",
+  "test_mur_nasa.py": "none",
   "test_user_agent.py": "none",
   "test_wcofs_cache.py": "none",
   "test_past_days.py": "none",
   "test_accuracy_scoring.py": "none",
-  "test_exports.py": "none"
+  "test_exports.py": "none",
+  "test_fishcount_switch.py": "none"
  },
  "jobs": {"gate": 3},
  "first": ["test_track_lines.py", "test_map_labels.py", "test_copy_position.py", "test_goto_layers.py", "test_top_label.py", "test_styles.py", "test_layer_buttons.py", "test_goto_hide.py", "test_friends.py", "test_home.py", "test_past_days.py", "test_logbook2.py", "test_dates_warnings.py", "test_plan_followups.py", "test_plan_grounds.py", "test_plan_words.py", "test_printmaker.py", "test_pages.py", "test_icons.py", "test_trip_restrictions.py"],
