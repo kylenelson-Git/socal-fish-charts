@@ -205,6 +205,10 @@ function keptJoin(k, v, theirs) {   // v, this tab's list, takes in what another
   for (const [m, i] of own) if (i < end) out.splice(Math.min(i, out.length), 0, m); else out.push(m);   // put back by Undo: where it was; added last here: still last
   v.length = 0; for (const x of out) v.push(x); at.was = textOf(theirs.filter(x => !dead.has(x.id))); for (const [id, w] of stay) at.was.set(id, w); return heal;
 }
+function bareOf(k, v) {   // the list with the ids from before left off, as it is stored: on a full phone they'd make a list longer that just lost a spot (they are worked out again, the same)
+  const at = keptAt[k], t = listIn(rawOf(k)) || [], had = new Set(t.map(x => x.id)); giveIds(k, t); const bare = new Set(t.map(x => x.id).filter(id => !had.has(id)));
+  return v.map(x => bare.has(x.id) && at.was.get(x.id) === JSON.stringify(x) ? { ...x, id: undefined } : x);
+}
 function keep(k, v, { gone, back, restored, quiet } = {}) {   // gone: Delete was tapped on this id; back: Undo was; restored: what's new comes from a backup; quiet: the caller says when it fails
   const at = keptAt[k], tell = [];
   if (at) {
@@ -215,7 +219,7 @@ function keep(k, v, { gone, back, restored, quiet } = {}) {   // gone: Delete wa
   }
   const down = at ? [...at.gone].filter(id => !v.some(x => x.id === id)) : [], up = at ? v.filter(x => isGone(k, x.id) && (at.back.has(x.id) || at.was.get(x.id) !== JSON.stringify(x))).map(x => x.id) : [];
   for (const id of down) noteGone(k, id, true); for (const id of up) noteGone(k, id, false);   // the notes first: another tab reads the list the moment it's saved
-  const ok = store.set(k, v); keepFailed = !ok;
+  const ok = store.set(k, v) || (!!at && store.set(k, bareOf(k, v))); keepFailed = !ok;
   if (ok) { for (const id of down) if (!isGone(k, id)) noteGone(k, id, true); } else { for (const id of down) noteGone(k, id, false); for (const id of up) noteGone(k, id, true); }
   if (!ok) { if (!quiet) setTimeout(() => toast('⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything), then delete some old tracks.', 12000), 50); return false; }
   if (at) {
@@ -7882,7 +7886,8 @@ async function wayIn(kind, entries, { remove = [], was = {} } = {}) {
     for (const [id, c] of add) { const i = next.findIndex(x => x.id === id); if (may(id, i < 0 ? null : next[i])) { if (i < 0) next.push(c); else next[i] = c; } }
     for (const id of gone) { const i = next.findIndex(x => x.id === id); if (may(id, i < 0 ? null : next[i]) && i >= 0) next.splice(i, 1); }
     if (JSON.stringify(next) !== text) { const now = new Set(next.map(x => x.id)), did = out.done.map(id => [id, !now.has(id), isGone(k, id)]); for (const [id, off] of did) noteGone(k, id, off);
-      if (store.set(k, next)) { keptJoin(k, list, next); at.raw = rawOf(k); keptDraw(); } else { for (const [id, , b] of did) noteGone(k, id, b); out.full = true; out.done = []; } }
+      if (store.set(k, next)) { for (const [id, off] of did) if (off && !isGone(k, id)) noteGone(k, id, true);   // (there may only be room for the note now)
+        keptJoin(k, list, next); at.raw = rawOf(k); keptDraw(); } else { for (const [id, , b] of did) noteGone(k, id, b); out.full = true; out.done = []; } }
   } else if (kind === 'catch') {
     if (add.size + gone.size) try { await DB.step([...add.keys(), ...gone], (id, cur) => may(id, cur) ? add.get(id) || null : undefined); await loadCatches(); }
     catch (e) { if (!e || e.name !== 'QuotaExceededError') throw e; out.full = true; out.done = []; }

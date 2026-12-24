@@ -68,6 +68,7 @@ async def put(pg, k, a, **o): return await pg.evaluate(DOOR, [k, a, o])
 async def lst(pg, k): return await pg.evaluate("k => sfcDoor.list(k)", k)
 async def got(pg, k, i): return await pg.evaluate("([k, i]) => sfcDoor.get(k, i)", [k, i])
 
+FILL = "() => { let s = 'x'.repeat(1 << 20), cur = ''; while (s.length) { try { localStorage.setItem('sfc.zfill', cur + s); cur += s; } catch (e) { s = s.slice(0, s.length >> 1); } } }"   # not one more letter fits
 clean = lambda r: (sorted(r["done"]), [x["id"] for x in r["refused"]], r["waiting"], r["changed"], r["full"])
 
 async def reading(b):
@@ -105,6 +106,9 @@ async def meanwhile(b):
     await finish(pg); check("its_saved_and_the_paid_parts_hear_it_closed", await told(pg) == [["mark", B["id"], "change", "person"]] and await pg.evaluate("__idle") == [["mark", B["id"]]] and "Half typed" in names(await saved(pg)), (await pg.evaluate("__idle"), names(await saved(pg))))
     r = await put(pg, "mark", [dict(B, name="Now")]); check("and_then_it_goes_in", r["done"] == [B["id"]], r); await ctx.close()
 
+async def full_to_the_last(b):   # no room even for the note a delete leaves: the shorter list makes it
+    ctx = await phone(b, [A, B, C]); pg = await tab(ctx); await pg.evaluate(FILL); r = await put(pg, "mark", [], remove=[B["id"]]); check("a_delete_on_a_full_phone_is_done", r["done"] == [B["id"]] and names(await saved(pg)) == ["Alpha", "Coral"], r)
+    check("and_seen", await shows(pg) == ["Alpha", "Coral"] == names(await lst(pg, "mark")), await shows(pg)); await pg.evaluate("localStorage.removeItem('sfc.zfill')"); await edit(pg, "Alpha", "Alpha 2"); check("it_doesnt_come_back", names(await saved(pg)) == ["Alpha 2", "Coral"], names(await saved(pg))); await ctx.close()
 async def full_phone(b):
     ctx = await phone(b, [A, B]); pg = await tab(ctx); await told(pg); await pg.evaluate("window.__full = true"); r = await put(pg, "mark", [C], remove=[A["id"]])
     check("a_full_phone_changes_nothing", clean(r) == ([], [], [], [], True) and await saved(pg) == [A, B] and await shows(pg) == ["Alpha", "Bravo"] and names(await lst(pg, "mark")) == ["Alpha", "Bravo"], (r, await shows(pg)))
@@ -153,7 +157,7 @@ async def emptied(b):
 
 async def run():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (reading, lists_in, meanwhile, full_phone, catches_in, boat_in, bring_in, emptied)
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (reading, lists_in, meanwhile, full_phone, full_to_the_last, catches_in, boat_in, bring_in, emptied)
         res = []
         for i in range(0, len(parts), 3): res += await asyncio.gather(*(f(b) for f in parts[i:i + 3]), return_exceptions=True)
         for f, r in zip(parts, res): check(f"{f.__name__}_ran", r is None, repr(r))

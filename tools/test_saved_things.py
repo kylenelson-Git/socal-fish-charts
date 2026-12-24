@@ -25,12 +25,19 @@ A, B, C = mark("Alpha", 32.61), mark("Bravo", 32.62), mark("Coral", 32.63)
 R = {"id": "r1", "name": "Run out", "pts": [[32.71, -117.23], [32.65, -117.44]], "t": "2026-12-01T00:00:00.000Z"}
 R2 = dict(R, id="r2", name="Run back", pts=[[32.65, -117.44], [32.7, -117.22]])
 K = {"id": "k1", "name": "Drift", "start": 1764950000000, "pts": [[32.66, -117.42, 0, 1.2], [32.661, -117.421, 60, 1.1]], "dist": 0.1, "dur": 60}
+async def full_from_before(b):   # a phone full to the last letter, with spots from before they had ids: Delete is how room is made, so it must work
+    old = [{k: v for k, v in {**A, "name": f"M{i}", "lat": round(32 + i / 1000, 3)}.items() if k != "id"} for i in range(60)]
+    ctx = await phone(b, old); await ctx.add_init_script(f"if (!localStorage.getItem('filled')) {{ localStorage.setItem('filled', '1'); ({FILL})(); }}"); pg = await tab(ctx); check("the_ids_didnt_fit", not any("id" in x for x in await saved(pg)))
+    await row(pg, "M5", "del"); s = await saved(pg); check("delete_works_on_a_full_phone", len(s) == 59 and "M5" not in names(s), len(s)); p2 = await tab(ctx); r = await shows(p2); check("and_it_stays_deleted", len(r) == 59 and "M5" not in r and await saved(pg) == s, len(r))
+    await row(pg, "M7", "del"); await undo(pg); check("undo_still_works", sorted(await shows(pg)) == sorted(r) and sorted(await shows(p2)) == sorted(r), [len(await shows(pg)), len(await shows(p2))]); await ctx.close()
+
 def catch(cid, photo=None, **k): return {"id": cid, "v": 1, "t": "2026-11-30T15:20:00.000Z", "lat": 32.80111, "lon": -117.30222, "src": "gps", "species": "Calico bass", "count": 1, "kept": "released", "size": None, "bait": "", "method": "", "notes": "", "photo": photo, "cond": {}, **k}
 def backup(**k): return json.dumps({"app": "socal-fish-charts", "v": 1, "exported": "2026-12-05T20:00:00Z", "marks": [], "routes": [], "tracks": [], "log": [], "photos": {}, **k})
 errs = []
 # the tab hears nothing from other tabs: how a phone's sleeping tab behaves
 DEAF = "window.addEventListener('storage', e => e.stopImmediatePropagation(), true); document.addEventListener('visibilitychange', e => e.stopImmediatePropagation(), true);"
 FULL = "(() => { const s = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (window.__full && this === localStorage && (window.__full === true || window.__full === k)) throw new DOMException('full', 'QuotaExceededError'); return s.call(this, k, v); }; })();"
+FILL = "() => { let s = 'x'.repeat(1 << 20), cur = ''; while (s.length) { try { localStorage.setItem('sfc.zfill', cur + s); cur += s; } catch (e) { s = s.slice(0, s.length >> 1); } } }"   # not one more letter fits
 async def ready(pg):
     await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(600)
     await pg.evaluate("window.__told = []; if (window.sfcDoor) sfcDoor.on('saved', x => __told.push(x)); document.querySelector('.tabs [data-tab=marks]').click()"); await pg.wait_for_timeout(300)
@@ -204,7 +211,7 @@ async def rows(b):   # the lists on screen are old: a tap still acts on the row 
 
 async def run():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (spots, lines, catches, boat, full, cleared, two_tabs, asleep, old_lists, at_once, twice, rows)
+        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (spots, lines, catches, boat, full, full_from_before, cleared, two_tabs, asleep, old_lists, at_once, twice, rows)
         res = []
         for i in range(0, len(parts), 3): res += await asyncio.gather(*(f(b) for f in parts[i:i + 3]), return_exceptions=True)
         for f, r in zip(parts, res): check(f"{f.__name__}_ran", r is None, repr(r))

@@ -107,6 +107,20 @@ async def first_install(b):   # an app that opens offline without its spots or a
     s = Site(); s.say["/data/zones.json"] = slow; ctx = await b.new_context(); pg = await ctx.new_page(); await pg.goto(s.url + BLANK); r = await pg.evaluate(INST); k = await pg.evaluate(KEPT); check("a_slow_one_is_waited_for", r == "activated" and "/data/zones.json" in k[shell(k)], r)
     s.build = "b2"; t = time.time(); r = await pg.evaluate(UPD); t = time.time() - t; check("an_update_doesnt_wait_past_30_seconds", r == "activated" and t < 33, [r, t]); s.down = True; r = await pg.evaluate(GET, "/data/zones.json"); check("it_keeps_the_copy_it_had", r["st"] == 200 and r["js"], r["st"]); await ctx.close(); s.srv.shutdown()
 
+async def wiped(b):   # another app at this address, or the phone itself, threw this version's files away: they come back while there is signal
+    s = Site(); s.sums = True; ctx, pg, _ = await start(b, s); before = await pg.evaluate(KEPT); name = shell(before); wipe = "k => caches.delete(k)"
+    async def whole(n=60):
+        for _ in range(n):
+            k = await pg.evaluate(KEPT)
+            if set(k.get(name, [])) == set(before[name]): return True
+            await pg.wait_for_timeout(250)
+        return sorted(set(before[name]) - set(k.get(name, [])))[:4]
+    await pg.evaluate(wipe, name); r = await pg.evaluate(GET, "/app.js"); w = await whole(); check("a_wiped_set_comes_back_whole", r["st"] == 200 and w is True, w); s.down = True; r = [(await pg.evaluate(GET, p))["st"] for p in ("/", "/app.js", "/home.js", "/data/mpa.json")]; check("and_opens_with_no_signal", r == [200] * 4, r); s.down = False
+    await pg.evaluate("n => caches.open(n).then(c => c.delete('/home.js'))", name); await pg.evaluate(GET, "/home.js"); w = await whole(); check("so_does_one_file", w is True, w)
+    await pg.evaluate(wipe, name); s.down = True; r = await pg.evaluate(GET, "/app.js"); s.down = False; await pg.wait_for_timeout(300); check("with_no_signal_it_just_fails", r["st"] == 0, r); s.asked.clear(); await asyncio.gather(*[pg.evaluate(GET, p) for p in ("/app.js", "/home.js", "/app.css", "/boot.js")]); w = await whole(); n = s.asked.count("/fish.js"); check("and_the_next_time_it_works_once_for_all", w is True and n == 1, [w, n])
+    await pg.evaluate(wipe, name); s.build = "b2"; await pg.evaluate(GET, "/app.js"); await pg.wait_for_timeout(2500); k = await pg.evaluate(KEPT); check("never_the_next_versions_files_under_this_name", "/app.js" not in k.get(name, []) and "/home.js" not in k.get(name, []), k.get(name, [])[:5])
+    r = await pg.evaluate(UPD); k = await pg.evaluate(KEPT); check("and_the_next_version_comes_as_always", r == "activated" and shell(k).endswith("-b2") and "/app.js" in k[shell(k)], r); await ctx.close(); s.srv.shutdown()
+
 async def right_files(b):   # a delivery server that still hands out one old file under the new number
     s = Site(); s.sums = True; ctx, pg, ok = await start(b, s); sets = lambda: pg.evaluate(f"async () => Promise.all(['/app.js', '/home.js'].map(async p => (await ({GET})(p)).set))"); check("the_right_files_install", ok and await sets() == ["b1", "b1"], ok)
     old = s.usual("/home.js"); s.build = "b2"; s.say["/home.js"] = old; r = await pg.evaluate(UPD); check("one_old_file_under_the_new_number_stops_the_update", r in ("redundant", "no") and await sets() == ["b1", "b1"], [r, await sets()])
@@ -173,7 +187,7 @@ async def main():
         async def part(f):
             try: await f(b)
             except Exception as e: check(f.__name__, False, repr(e))
-        for f in (pages, first_install, right_files, the_sums_line, never_kept, refused, one_set, this_app): await part(f)
+        for f in (pages, first_install, wiped, right_files, the_sums_line, never_kept, refused, one_set, this_app): await part(f)
         await b.close()
     for k, v in sorted(out.items(), key=lambda x: x[1] != "PASS"): print(k, v)
     print("FAILS", fails or "none"); sys.exit(1 if fails else 0)
