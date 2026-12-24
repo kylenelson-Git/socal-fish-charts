@@ -31,7 +31,7 @@ from scipy.io import netcdf_file
 HERE = os.path.dirname(os.path.abspath(__file__))
 IN, OUT, WINDJSON = os.path.join(HERE, "in"), os.path.join(HERE, "..", "web", "data", "curfc.json"), os.path.join(HERE, "..", "web", "data", "wind.json")
 SKIP = [x for x in os.environ.get("SFC_SKIP", "").split(",") if x]   # pretend these hosts are down (testing), as in currents.py
-SERVERS = [x for x in ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"] if x.split("/")[2] not in SKIP]
+SERVERS = [x for x in ["https://coastwatch.pfeg.noaa.gov/erddap", "https://upwell.pfeg.noaa.gov/erddap"] if x.split("/")[2] not in SKIP and not polite.ndbc_only()]
 NDBC = "https://dods.ndbc.noaa.gov/thredds/dodsC"   # the same radar maps on NOAA's buoy center's server: often an hour or two fresher, and it answers when CoastWatch won't
 NDS = {"ucsdHfrW2": "hfradar_uswc_2km", "ucsdHfrW6": "hfradar_uswc_6km"}
 GRIDS = [("2 km", "ucsdHfrW2", (32.40, 33.62), (-118.70, -117.05)), ("6 km", "ucsdHfrW6", (30.30, 34.50), (-120.60, -115.80))]   # (the same boxes as currents.py)
@@ -267,7 +267,7 @@ def buoy_wind(h0, T):
         i = int(tm // H) - h0
         if 0 <= i < T: sp = (wu * wu + wv * wv) ** .5; x = acc.setdefault(st, [np.zeros(T), np.zeros(T), np.zeros(T)]); x[0][i] += sp * wu; x[1][i] += sp * wv; x[2][i] += 1
     try:
-        if not SERVERS: raise RuntimeError("skipped")
+        if not SERVERS: raise RuntimeError("not asked")
         a = dt.datetime.fromtimestamp(h0 * H, dt.timezone.utc)
         q = f"station,time,WSPU,WSPV&station=~%22({'|'.join(STATIONS)})%22&time%3E={a:%Y-%m-%dT%H}:00:00Z"
         for r in get(f"{SERVERS[0]}/tabledap/cwwcNDBCMet.csv?{q}", 240).decode().splitlines()[2:]:

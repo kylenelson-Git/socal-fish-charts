@@ -469,10 +469,10 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 | Water color, Sentinel-3A/3B (two boxes each) | fetch.py | coastwatch.noaa.gov `noaacwS3AOLCIchlaSectorDIDaily`, coastwatch.noaa.gov `noaacwS3BOLCIchlaSectorDIDaily`, and (west strip, optional, Dec 15, 2026) coastwatch.noaa.gov `noaacwS3AOLCIchlaSectorCIDaily`, coastwatch.noaa.gov `noaacwS3BOLCIchlaSectorCIDaily` | 72 h | last good copy |
 | Water color gap fill, NOAA-20/21 VIIRS | fetch.py | coastwatch.noaa.gov `noaacwN20VIIRSchlaSectorUSDaily`, coastwatch.noaa.gov `noaacwN21VIIRSchlaSectorUSDaily`; with SFC_N21_AWS=1 (daily.yml's default; the repository variable SFC_N21_AWS at 0 turns it off) NOAA-21 comes from NOAA's public archive on Amazon instead (n21_aws.py: noaa-nesdis-n21-pds.s3.amazonaws.com, one listing a build and each new file once), and the coastwatch address is asked only when that fails or is over 96 h old | 72 h | last good copy. With no Sentinel-3 copy under 72 h, a NOAA-21 pass under 120 h old makes the map alone, marked "estimated calibration" |
 | Water color gap fill, Aqua MODIS | fetch.py | coastwatch.pfeg.noaa.gov `erdMWchla1day`, then upwell.pfeg.noaa.gov `erdMWchla1day` | 72 h | last good copy |
-| Buoy water temperature | fetch.py | coastwatch.pfeg.noaa.gov `cwwcNDBCMet`, then upwell.pfeg.noaa.gov `cwwcNDBCMet` | 24 h | NDBC's own files (www.ndbc.noaa.gov), then last good copy |
+| Buoy water temperature | fetch.py | NDBC's own files (www.ndbc.noaa.gov) (*) | 24 h | last good copy |
 | GOES-West hourly temperature | goes.py (inside fetch.py) | coastwatch.pfeg.noaa.gov `goes_west` | 8 days kept | the days on hand |
-| Buoy and shore readings | now.py | coastwatch.pfeg.noaa.gov `cwwcNDBCMet`, then upwell.pfeg.noaa.gov `cwwcNDBCMet` | live copy | NDBC's own files, then the live copy |
-| Currents now (HF radar) | currents.py | coastwatch.pfeg.noaa.gov `ucsdHfrW2`, upwell.pfeg.noaa.gov `ucsdHfrW2`, coastwatch.pfeg.noaa.gov `ucsdHfrW6`, upwell.pfeg.noaa.gov `ucsdHfrW6`, dods.ndbc.noaa.gov THREDDS (freshest wins) | live copy | the live copy |
+| Buoy and shore readings | now.py | NDBC's own files (www.ndbc.noaa.gov) (*) | live copy | the live copy |
+| Currents now (HF radar) | currents.py | dods.ndbc.noaa.gov THREDDS `hfradar_uswc_2km`, `hfradar_uswc_6km` (*) | live copy | the live copy |
 | Current forecast | forecast_currents.py | the same radar grids and servers as currents.py; NDBC buoys | live copy | the live copy |
 | Baja | baja.py | coastwatch.pfeg.noaa.gov `jplMURSST41`, then upwell.pfeg.noaa.gov `jplMURSST41`; coastwatch.noaa.gov `noaacwBLENDEDsstDNDaily` | live copy | the live copy |
 | Outer-waters model currents (WCOFS) | model_currents.py, model_depth.py | opendap.co-ops.nos.noaa.gov | live copy | the live copy |
@@ -481,6 +481,11 @@ Every route (host and dataset id, `tools/test_polite_fetch.py` section 3 checks 
 | Marine zones, charts, depth, kelp (weekly or one-off) | zones.py, static_layers.py, places.py, make_base.py, usgs_depth.py, kelp.py, tools/spot_tops.py | api.weather.gov, encdirect.noaa.gov, gis.ngdc.noaa.gov | committed copy | committed copy |
 | Past days (the Log book's fill-in, once a day) | past_days.py | coastwatch.pfeg.noaa.gov `jplMURSST41`, coastwatch.pfeg.noaa.gov `cwwcNDBCMet`, coastwatch.pfeg.noaa.gov `ucsdHfrW2`, coastwatch.pfeg.noaa.gov `ucsdHfrW6` | not used: one file a past date, kept for good | asked again the next day |
 | PACE water color (off: SFC_PACE) | pace.py | cmr.earthdata.nasa.gov, urs.earthdata.nasa.gov, NASA's file store | its own granules | its own granules |
+
+(*) Since Dec 2026 these ask only NOAA's buoy center (`tools/test_buoy_center.py`): coastwatch.pfeg.noaa.gov's robots.txt bars scripted data requests,
+and in 63 builds of Dec 23 and 24 the buoy center had the same stations and hours, never older. The daily workflow sets `SFC_NDBC_ONLY` to 1; the
+repository variable `SFC_NDBC_ONLY` = 0 puts pfeg and upwell (`cwwcNDBCMet`, `ucsdHfrW2`, `ucsdHfrW6`) first again, with the buoy center behind them.
+A script run by hand without it does the same. The counts below are from before this change.
 
 Requests a day per host, at the 23.3 builds a day that really ran (163 in the 7 days to Dec 13 08:30Z, counted from the Actions
 history). fetch.py's share is COUNTED: those 163 real build times replayed through each side's own code against healthy fake

@@ -479,15 +479,16 @@ def main():
             if news and hold(g[0], news, status, report): continue
             get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")))
         if force: ostia(report)   # only the Copernicus test build: the daily chart never swaps one product for another
-        if not get("m_buoy", buoy_urls(), report):
-            try:   # ERDDAP refused: read the same buoys straight from NDBC
+        if polite.ndbc_only(): report["m_buoy"] = {"ok": False, "errors": [], "unknown": False}   # Dec 24, 2026: straight from NDBC, ERDDAP isn't asked
+        if polite.ndbc_only() or not get("m_buoy", buoy_urls(), report):
+            try:   # ERDDAP refused or not asked: read the same buoys straight from NDBC
                 import ndbc
                 open("in/.m_buoy.part", "w").write(ndbc.table(EXPECT["m_buoy"], LON0, LON1, LAT0, LAT1, 8, limit=ndbc_limit()))
                 ok, info = check("m_buoy", "in/.m_buoy.part")
                 if ok: os.replace("in/.m_buoy.part", "in/m_buoy.csv"); report["m_buoy"] = {"ok": True, "url": "NDBC direct", **info}; print(f"OK   m_buoy (NDBC direct): {info}")
-                else: print(f"FAIL m_buoy (NDBC direct): {info}")
+                else: report["m_buoy"]["errors"].append(f"NDBC direct: {info}"); print(f"FAIL m_buoy (NDBC direct): {info}")
             except Exception as e:  # noqa: BLE001
-                print(f"FAIL m_buoy (NDBC direct): {e}")
+                report["m_buoy"]["errors"].append(f"NDBC direct: {str(e)[-200:]}"); print(f"FAIL m_buoy (NDBC direct): {e}")
         if os.environ.get("SFC_MUR_NASA", "0") == "1" and not force: from_nasa("m_mur", status, report, login)   # first: no chart without the blend
         if os.environ.get("SFC_L3S_NASA", "0") == "1" and not force: from_nasa("m_l3s", status, report, login)
         for name in EXPECT: settle(name, report, status)   # failed downloads fall back to their own last good copy

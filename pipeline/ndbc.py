@@ -1,11 +1,11 @@
-"""Buoy readings straight from NOAA NDBC, used when NOAA's ERDDAP servers refuse the GitHub runner
-(they block some shared cloud IP addresses). Station positions and names come from NDBC's activestations.xml;
+"""Buoy readings straight from NOAA NDBC: the only source with SFC_NDBC_ONLY=1 (daily.yml's default, Dec 24, 2026; polite.py says
+why), else used when NOAA's ERDDAP servers refuse the GitHub runner (they block some shared cloud IP addresses). Station positions and names come from NDBC's activestations.xml;
 readings from each station's realtime2 file (last 45 days) or 5day2 file (last 5 days).
 
 Returns CSV text in the same layout as ERDDAP's cwwcNDBCMet table (header row, units row, then data), so the
 callers read it exactly as they read ERDDAP.
 """
-import datetime as dt, io, math, threading, time, urllib.request, xml.etree.ElementTree as ET
+import datetime as dt, io, math, threading, time, urllib.error, urllib.request, xml.etree.ElementTree as ET
 import polite; polite.install()   # NOAA, NWS and NASA requests: our user agent with the contact, and counted (polite.py)
 from concurrent.futures import ThreadPoolExecutor
 
@@ -20,8 +20,16 @@ def _get(url, timeout=90):
         return r.read().decode("latin-1")
 
 
+RETRY_S, AGAIN_S = 3, 30   # the only source gets one more try after RETRY_S, of at most AGAIN_S; not for a file that isn't there
+def _get_again(url, timeout):
+    try: return _get(url, timeout)
+    except Exception as e:  # noqa: BLE001
+        if not polite.ndbc_only() or (isinstance(e, urllib.error.HTTPError) and e.code == 404): raise
+        time.sleep(RETRY_S); return _get(url, min(timeout, AGAIN_S))
+
+
 def stations(lon0, lon1, lat0, lat1, timeout=90):
-    root = ET.fromstring(_get("https://www.ndbc.noaa.gov/activestations.xml", timeout))
+    root = ET.fromstring(_get_again("https://www.ndbc.noaa.gov/activestations.xml", timeout))
     out = []
     for s in root.iter("station"):
         try: la, lo = float(s.get("lat")), float(s.get("lon"))
@@ -33,7 +41,7 @@ def stations(lon0, lon1, lat0, lat1, timeout=90):
 
 def _series(sid, days, timeout=90):
     url = f"https://www.ndbc.noaa.gov/data/{'5day2/' + sid + '_5day' if days <= 4 else 'realtime2/' + sid}.txt"
-    try: lines = _get(url, timeout).splitlines()
+    try: lines = _get_again(url, timeout).splitlines()
     except Exception:  # noqa: BLE001  (no standard met file for this station)
         return []
     if len(lines) < 3: return []
@@ -86,7 +94,7 @@ def table(cols, lon0, lon1, lat0, lat1, days, limit=None):
             series = list(ex.map(lambda s: _series(s[0], days), st))
     else:
         deadline = time.monotonic() + limit
-        st = stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, limit)))
+        st = stations(lon0, lon1, lat0, lat1, max(1.0, min(FILE_S, limit if not polite.ndbc_only() else limit - RETRY_S - AGAIN_S)))
         series = _within(st, days, deadline)
     buf = io.StringIO(); buf.write(",".join(cols) + "\n" + ",".join(UNITS[c] for c in cols) + "\n"); n = 0
     for (sid, name, la, lo), rows in zip(st, series):

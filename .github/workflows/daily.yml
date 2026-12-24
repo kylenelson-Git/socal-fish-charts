@@ -164,6 +164,7 @@ jobs:
           SFC_BLEND_FALLBACK: ${{ vars.SFC_BLEND_FALLBACK || '0' }}
           SFC_N21_AWS: ${{ vars.SFC_N21_AWS || '1' }}   # NOAA-21's water color from NOAA's archive on Amazon (pipeline/n21_aws.py). "0": the old copy again, and no NOAA-21-alone map
           SFC_L3S_NASA: ${{ vars.SFC_L3S_NASA || '0' }}   # "1": NASA's copy of the sharp map when NOAA's server fails (pipeline/l3s_nasa.py). The login is handed over only then, and only to fetch.py
+          SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}   # currents and buoys from NOAA's buoy center only (pipeline/polite.py). "0": its West Coast servers first again
           SFC_MUR_NASA: ${{ vars.SFC_MUR_NASA || '0' }}   # "1": NASA's own copy of the gap-free blend when NOAA's servers fail (pipeline/mur_nasa.py), with the same login
           EARTHDATA_USERNAME: ${{ (vars.SFC_L3S_NASA == '1' || vars.SFC_MUR_NASA == '1') && secrets.EARTHDATA_USERNAME || '' }}
           EARTHDATA_PASSWORD: ${{ (vars.SFC_L3S_NASA == '1' || vars.SFC_MUR_NASA == '1') && secrets.EARTHDATA_PASSWORD || '' }}
@@ -189,6 +190,8 @@ jobs:
       - name: Surface currents, buoy readings, the wind map, live bait, the landings' fish counts, Baja and hurricanes
         if: env.SFC_LANE != 'quick'
         working-directory: pipeline
+        env:
+          SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}
         run: |
           timeout 420 python3 currents.py || echo "::warning::No current data this run"
           timeout 300 python3 model_currents.py || echo "::warning::No model currents for the outer waters this run"
@@ -205,6 +208,8 @@ jobs:
       - name: Buoy readings only (the outside data timer's quick lane)
         if: env.SFC_LANE == 'quick'
         working-directory: pipeline
+        env:
+          SFC_NDBC_ONLY: ${{ vars.SFC_NDBC_ONLY || '1' }}
         run: |
           timeout 420 python3 now.py || echo "::warning::No buoy readings this run"
           python3 polite.py --end || echo "::warning::No NOAA request count this run"

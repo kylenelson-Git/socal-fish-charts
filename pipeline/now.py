@@ -1,7 +1,9 @@
 """Latest buoy and shore-station readings for the app (web/data/now.json): waves, wind and water temperature.
 Runs every 2 hours in GitHub Actions with currents.py. Values are the newest reading in the last 6 hours, per station.
 
-Usage:  python3 now.py                 # download from ERDDAP
+With SFC_NDBC_ONLY=1 (daily.yml's default, Dec 24, 2026) they come straight from NDBC (ndbc.py) and ERDDAP is never asked.
+
+Usage:  python3 now.py                 # download
         python3 now.py --local FILE    # use a saved CSV of the same query (testing)
 If the download fails, the copy already on the live site is reused.
 """
@@ -56,9 +58,13 @@ def clean(g, sid, name):
 DEAD_FILE = os.environ.get("SFC_DEAD_FILE", "/tmp/sfc-dead-hosts.txt")   # hosts that already failed this run (currents.py writes it too)
 
 
+class NotAsked(RuntimeError): pass
+
+
 def download():
     """One try per server, 40-second limit, no retries: a blocked or stalled CoastWatch (it happens) costs seconds, not minutes,
     and the NDBC fallback below takes over."""
+    if polite.ndbc_only(): raise NotAsked("ERDDAP isn't asked")
     try: dead = set(open(DEAD_FILE).read().split())
     except OSError: dead = set()
     last = None
@@ -81,7 +87,7 @@ def num(v, f=None, nd=1):
 
 
 def main():
-    local = sys.argv[sys.argv.index("--local") + 1] if "--local" in sys.argv else None
+    local = sys.argv[sys.argv.index("--local") + 1] if "--local" in sys.argv else None; via = " via NOAA CoastWatch ERDDAP"
     try:
         text = open(local).read() if local else download()
     except Exception as e:  # noqa: BLE001
@@ -92,9 +98,9 @@ def main():
             text = ndbc.table(["station", "station_name", "longitude", "latitude", "time", "WD", "WSPD", "GST", "WVHT", "DPD", "MWD", "ATMP", "WTMP"],
                               -120.7, -115.7, 30.2, 34.6, 0.25, limit=max(0.0, LIMIT_S - NDBC_MARGIN_S - (time.monotonic() - T_START)))
             if text.count("\n") < 12: raise RuntimeError("too few NDBC readings")
-            print(f"now: ERDDAP failed ({err}); using NDBC direct")
+            via = ""; print("now: NDBC direct" if isinstance(err, NotAsked) else f"now: ERDDAP failed ({err}); using NDBC direct")
         except Exception as e3:  # noqa: BLE001
-            text = None; print(f"now: NDBC direct failed too ({e3})")
+            text = None; print(f"now: NDBC direct failed{'' if isinstance(err, NotAsked) else ' too'} ({e3})"); err = e3 if isinstance(err, NotAsked) else err
     if text is None:
         repo = os.environ.get("GITHUB_REPOSITORY", "")
         if "/" not in repo: raise SystemExit(f"now: {err}")
@@ -128,7 +134,7 @@ def main():
         if len(nb) >= 2 and abs(r["waterF"] - sorted(nb)[len(nb) // 2]) > 7:
             QC["neighbor"] += 1; NOTES.append(f"{r['name']}: water {r['waterF']}°F vs {sorted(nb)[len(nb) // 2]}°F nearby, dropped"); r["waterF"] = r["waterT"] = None
     out = [r for r in out if any(r[k] is not None for k in ("waveFt", "windKn", "waterF"))]
-    res = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "source": "NOAA NDBC, Scripps CDIP and NOS stations via NOAA CoastWatch ERDDAP", "qc": {**QC, "notes": NOTES[:6]}, "stations": out}
+    res = {"v": 1, "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "source": f"NOAA NDBC, Scripps CDIP and NOS stations{via}", "qc": {**QC, "notes": NOTES[:6]}, "stations": out}
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     json.dump(res, open(OUT, "w"), separators=(",", ":"))
     print(f"now.json: {len(out)} stations, {sum(r['waveFt'] is not None for r in out)} with waves, {sum(r['windKn'] is not None for r in out)} with wind, "

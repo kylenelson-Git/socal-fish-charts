@@ -23,6 +23,11 @@ UA = "SaltwaterDashboard/1.0 (+https://kylenelson-git.github.io/socal-fish-chart
 PROVIDERS = ("noaa.gov", "weather.gov", "nasa.gov")   # the hosts that get UA and are counted (and their subdomains)
 LOG = os.environ.get("SFC_REQ_LOG", "/tmp/sfc-requests.log")
 
+# Dec 24, 2026 (the spec's "Currents and buoys from NOAA's buoy center only"): coastwatch.pfeg.noaa.gov's robots.txt bars programs from
+# its data downloads; the buoy center's doesn't, and it serves the same radar maps and buoys. "1" (daily.yml's default): currents.py,
+# forecast_currents.py, now.py and fetch.py's buoys never ask the West Coast servers. "0" or not set: those first, as before.
+ndbc_only = lambda: os.environ.get("SFC_NDBC_ONLY", "0") == "1"
+
 CW, PFEG, UPWELL = "coastwatch.noaa.gov", "coastwatch.pfeg.noaa.gov", "upwell.pfeg.noaa.gov"
 NDFD, NDBC_DODS, COOPS, NHC = "digital.weather.gov", "dods.ndbc.noaa.gov", "opendap.co-ops.nos.noaa.gov", "www.nhc.noaa.gov"
 # The most one healthy build asks each host, a cold cache included, plus about 10%: end() warns above it, nothing more.
