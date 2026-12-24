@@ -2,7 +2,7 @@
    Data: data/app.json (rebuilt daily), data/spots.json; live NOAA chart, relief, depth (depth.js) and tide services. */
 (() => {
 'use strict';
-const VERSION = '0.36.71';
+const VERSION = '0.36.72';
 const CFG = {
   paywall: false,                 // turn on when subscriptions go live
   showPrivateSpots: false,        // private marks never ship in the public app
@@ -3293,7 +3293,8 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.71', ['If today’s data doesn’t load, the map still shows your harbor’s marine warning.', 'A harbor never shows another area’s marine warnings when the data doesn’t load.', 'Delete in Log a catch no longer looks like Save, and the photo picker fits small phones.']],
+  const NEWS = [['0.36.72', ['Bluefin view and Trip Plan now count 58 to 68°F as bluefin water. It was 61 to 67 on the map, and 60 and up in the plan.', 'Go To now shows your boat and the spot together when it starts.', 'How accurate is Saltwater Dashboard? now says why water temperature has no score, and shows the currents score beside a simple guess that nothing changes.', 'New Terms of use page, in Settings under About.']],
+    ['0.36.71', ['If today’s data doesn’t load, the map still shows your harbor’s marine warning.', 'A harbor never shows another area’s marine warnings when the data doesn’t load.', 'Delete in Log a catch no longer looks like Save, and the photo picker fits small phones.']],
     ['0.36.70', ['Change the map while Go To runs: tap Layers for Chart, Bottom, Satellite and Wind, each with its own switches, like Bottom type. Your course line and steering numbers stay up.']],
     ['0.36.69', ['Names, fish counts and buoy temperatures no longer cover each other on the map, and more of them appear as you zoom in.']],
     ['0.36.68', ['Your saved tracks’ lines stay on the map until you delete them. Hide one in Mine, or all of them with Tracks in Layers. Long tracks are kept whole.']],
