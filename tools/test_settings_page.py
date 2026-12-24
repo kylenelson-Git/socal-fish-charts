@@ -96,7 +96,7 @@ async def main():
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             init = "try { localStorage.setItem('sfc.test', '1');" + seed(state=state or {"port": 2}, portSet=1, ver="0.36.4") + extra + " } catch (e) {}"
             await ctx.add_init_script(init)
-            pg = await ctx.new_page(); errs = []; pg.set_default_timeout(30000)
+            pg = await ctx.new_page(); errs = []; patient.limit(pg, 15000)
             pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
             await pg.clock.set_system_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort())
@@ -331,7 +331,7 @@ async def main():
         check("a_double_tap_on_a_close_button_only_closes_the_card", not bad, bad)
         far = await pg.evaluate("(() => { const r = document.querySelector('#hbar [data-bar=plan]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")   # (the bar hides while a card shows)
         await tap(pg, '#setAcc', 600); bx = await pg.locator('#accClose').bounding_box()
-        await pg.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2); await pg.wait_for_timeout(120); await pg.mouse.click(*far); await pg.wait_for_timeout(800); s = await st(pg)
+        one = asyncio.ensure_future(pg.mouse.click(bx["x"] + bx["width"] / 2, bx["y"] + bx["height"] / 2)); await asyncio.sleep(.12); await pg.mouse.click(*far); await one; await pg.wait_for_timeout(800); s = await st(pg)
         check("a_quick_tap_somewhere_else_still_works", s["sec"] == "plan", s); await pg.evaluate("sfcT.home.go('settings')"); await pg.wait_for_timeout(700)
         await tap(pg, '#hset [data-fb]', 500); await tap(pg, '#fbClose', 600); await pg.evaluate("document.querySelector('#setKn').focus(); document.querySelector('#fbForm').hidden = true"); await pg.wait_for_timeout(200)
         f = await pg.evaluate("document.activeElement.id"); check("a_send_that_finishes_late_leaves_the_field_alone", f == "setKn", f)

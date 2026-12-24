@@ -18,7 +18,7 @@ async def run():
                                   timezone_id="America/Los_Angeles")
         src = re.sub(r"feedbackKey: '[^']*',", "feedbackKey: 'TESTKEY',", open("web/app.js").read(), count=1)
         await ctx.add_init_script("window.__shares = []; navigator.share = d => { window.__shares.push(d); return Promise.resolve(); };")
-        pg = await ctx.new_page(); pg.set_default_timeout(30000)
+        pg = await ctx.new_page(); patient.limit(pg, 20000)
         await pg.route("**/app.js", lambda r: r.fulfill(body=src, content_type="application/javascript"))
         await pg.route("https://api.web3forms.com/**", lambda r: r.fulfill(status=200, content_type="application/json", body='{"success":true}', headers={"Access-Control-Allow-Origin": "*"}))
         blocked = {"dem": False}

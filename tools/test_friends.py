@@ -228,11 +228,11 @@ async def run():
         # server's alarms run at once when its clock moves, so the 410 is a routed stand-in answer, and the real server's 401 is checked after
         async def gone410(route): await route.fulfill(status=410, content_type="application/json", body='{"error":"expired"}')
         await pp.route("**/v1/crews/*/join", gone410)
-        await ready(pp, L2); await pp.click("#frAccept"); await pp.wait_for_timeout(1500); t = await pp.evaluate(TOAST)
+        await ready(pp, L2); await patient.hear(pp); await pp.click("#frAccept"); await pp.wait_for_timeout(1500); t = await patient.heard(pp)
         await pp.unroute("**/v1/crews/*/join")
         check("expired_link_says_so", "This friend link expired. Ask for a new one." in t and not await pp.evaluate("sfcT.friends.list().length"), t)
         DEV.days_later(15)
-        await ready(pp, L2); await pp.click("#frAccept"); await pp.wait_for_timeout(1800); t = await pp.evaluate(TOAST)
+        await ready(pp, L2); await patient.hear(pp); await pp.click("#frAccept"); await pp.wait_for_timeout(1800); t = await patient.heard(pp)
         DEV.days_later(-15)
         check("swept_link_says_expired_or_cancelled", "This friend link expired or was cancelled. Ask for a new one." in t and not await pp.evaluate("sfcT.friends.list().length") and members(pid2) is None, t)
         await groups(kp); await sync(kp); rows = await kp.evaluate(ROWS); r2 = [r for r in rows if r["id"] == pid2]
@@ -353,7 +353,7 @@ async def run():
         await kp.evaluate("sfcT.tellAt(33.44, -117.70)"); await kp.wait_for_timeout(500)
         await kp.evaluate("document.querySelectorAll('#cwWhich button').forEach(x => { if (x.classList.contains('on') !== (x.textContent.includes('Bennett') || x.textContent.includes('Dana'))) x.click(); })")
         lbl = await kp.evaluate("document.querySelector('#cwSend').textContent")
-        await kp.select_option("#cwSp", "Yellowtail"); await kp.fill("#cwN", "3"); await kp.click("#cwSend"); await kp.wait_for_timeout(2500); t = await kp.evaluate(TOAST)
+        await kp.select_option("#cwSp", "Yellowtail"); await kp.fill("#cwN", "3"); await patient.hear(kp); await kp.click("#cwSend"); await kp.wait_for_timeout(2500); t = await patient.heard(kp)
         await sync(bp); await sync(pp)
         fb = await bp.evaluate("sfcT.friends.posts(sfcT.friends.list()[0].i).map(p => p.sp || p.n)"); gp = await pp.evaluate(f"sfcT.chat.crews.length && JSON.parse(localStorage.getItem('sfc.crewPosts'))['{gid}'].map(p => p.sp || p.n)")
         check("hot_bite_to_a_friend_and_a_group_in_one_go", "1 friend and 1 group" in lbl and "Yellowtail" in fb and gp and "Yellowtail" in gp and "Sent to" in t, {"label": lbl, "toast": t, "friend": fb, "group": gp})
@@ -482,13 +482,13 @@ async def run():
         # ---- the app and the server update separately: a stand-in OLD server (health v5; then one that makes an ordinary group) ----
         async def old_health(route): await route.fulfill(status=200, content_type="application/json", headers={"Access-Control-Allow-Origin": "*"}, body='{"ok":true,"v":5}')
         await ready(pp); await groups(pp); pn = await pp.evaluate("sfcT.friends.list().length"); await pp.route("**/v1/health", old_health)
-        await add_friend(pp); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(1500); t = await pp.evaluate(TOAST)
+        await add_friend(pp); await pp.wait_for_timeout(300); await patient.hear(pp); await pp.click("#frMake"); await pp.wait_for_timeout(1500); t = await patient.heard(pp)
         check("stand_in_old_server_no_friend_link_is_made", "Friends isn’t ready yet. Try again in a few minutes." in t and await pp.evaluate("sfcT.friends.list().length") == pn, t)
         await pp.unroute("**/v1/health"); await pp.evaluate(close)
         async def no_max(route):   # the real server's answer with max taken out, as a server from before pairs would give
             resp = await route.fetch(url=DEV.base + route.request.url.split(".workers.dev", 1)[1]); j = await resp.json(); j.pop("max", None); await route.fulfill(response=resp, body=json.dumps(j))
         await pp.route("**/v1/crews/*/posts?*", no_max)
-        await add_friend(pp); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(2000); t = await pp.evaluate(TOAST)
+        await add_friend(pp); await pp.wait_for_timeout(300); await patient.hear(pp); await pp.click("#frMake"); await pp.wait_for_timeout(2000); t = await patient.heard(pp)
         check("stand_in_old_server_a_pair_without_max_is_taken_back", "Friends isn’t ready yet" in t and await pp.evaluate("sfcT.friends.list().length") == pn, t)
         await pp.unroute("**/v1/crews/*/posts?*"); await pp.evaluate(close)
         # a weak signal: the health check never answers (a stand-in: a routed request held for 12 s), so the phone gives up at about 8 s
@@ -504,7 +504,7 @@ async def run():
         # a network blip just after the link is made (the first check fails; a stand-in: routed requests aborted): the link is kept, waiting
         await ready(pp); await groups(pp); await pp.evaluate("window.__shared = []")
         await pp.route("**/v1/crews/*/posts?*", lambda r: r.abort())
-        await add_friend(pp); await pp.wait_for_timeout(300); await pp.click("#frMake"); await pp.wait_for_timeout(2000); t = await pp.evaluate(TOAST)
+        await add_friend(pp); await pp.wait_for_timeout(300); await patient.hear(pp); await pp.click("#frMake"); await pp.wait_for_timeout(2000); t = await patient.heard(pp)
         await pp.unroute("**/v1/crews/*/posts?*")
         pidA = link_data(((await pp.evaluate(SHARED)) or {}).get("url", "")).get("i"); await pp.evaluate(close); ra = [r for r in await pp.evaluate(ROWS) if r["id"] == pidA]
         check("a_failed_check_after_making_a_link_keeps_it_waiting", pidA and "isn’t ready" not in t and ra and ra[0]["wait"] and members(pidA) == 1 and await pp.evaluate("sfcT.friends.list().length") == pn + 1, {"toast": t, "pid": pidA, "row": ra, "m": members(pidA)})
@@ -549,7 +549,7 @@ async def run():
         await kp.evaluate(f"sfcT.chat.open('{pid}')"); await kp.wait_for_timeout(900)   # Kyle has the chat open when Bennett removes him
         await bp.evaluate(f"sfcT.friends.open('{pid}')"); await bp.wait_for_timeout(400)
         await bp.click("#frRemove"); await bp.wait_for_timeout(150); await bp.click("#frRemove"); await bp.wait_for_timeout(1500)
-        await kp.fill("#chText", "Still on for tomorrow?"); await kp.click("#chGo"); await kp.wait_for_timeout(1500); t = await kp.evaluate(TOAST); ch = await kp.evaluate(CHAT)
+        await kp.fill("#chText", "Still on for tomorrow?"); await patient.hear(kp); await kp.click("#chGo"); await kp.wait_for_timeout(1500); t = await patient.heard(kp); ch = await kp.evaluate(CHAT)
         check("a_message_to_an_ended_friend_says_no_longer_friends_and_the_chat_shows_ended", "no longer friends" in t and "Couldn’t send" not in t and ch["kind"] == "chat" and not ch["hidden"] and not ch["send"] and "No longer friends" in ch["text"], {"toast": t, "chat": ch})
         await kp.evaluate(close)
         await sync(kp); await groups(kp); rk = [r for r in await kp.evaluate(ROWS) if r["id"] == pid]
@@ -614,7 +614,7 @@ async def run():
         # Remove when the request fails though the phone says it's online (a stand-in: the routed request aborted)
         await pp.route(f"**/v1/crews/{pidx}/members/me", lambda r: r.abort())
         await groups(pp); await pp.evaluate(f"sfcT.friends.open('{pidx}')"); await pp.wait_for_timeout(800)
-        await pp.click("#frRemove"); await pp.wait_for_timeout(150); await pp.click("#frRemove"); await pp.wait_for_timeout(1500); t = await pp.evaluate(TOAST)
+        await patient.hear(pp); await pp.click("#frRemove"); await pp.wait_for_timeout(150); await pp.click("#frRemove"); await pp.wait_for_timeout(1500); t = await patient.heard(pp)
         check("remove_when_the_request_fails_says_it_ends_when_you_next_have_a_signal", await pp.evaluate("navigator.onLine") and "Removed here. It ends on their phone when you next have a signal." in t and members(pidx) == 2 and not any(r["id"] == pidx for r in await pp.evaluate(ROWS)), {"toast": t, "m": members(pidx)})
         await pp.unroute(f"**/v1/crews/{pidx}/members/me"); await sync(pp, 2500)
         check("and_it_ends_on_the_server_at_the_next_check", members(pidx) is None and ended(pidx), DEV.dump().get(pidx))

@@ -34,7 +34,7 @@ async def main():
             state = json.dumps({"screen": look, "port": 0})
             await ctx.add_init_script(GEO + f"try {{ if (!localStorage.getItem('sfc.test')) {{ localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', JSON.stringify({state})); localStorage.setItem('sfc.ver', '\"0.36.46\"');"
                 f" localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.lastBackup', '{int(FIX.timestamp() * 1000)}'); }} }} catch (e) {{}}")
-            pg = await ctx.new_page(); pg.set_default_timeout(30000); pg.errs = []
+            pg = await ctx.new_page(); patient.limit(pg, 4000); pg.errs = []
             pg.on('pageerror', lambda e: pg.errs.append(str(e)[:300]))
             if clock: await pg.clock.set_system_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort())

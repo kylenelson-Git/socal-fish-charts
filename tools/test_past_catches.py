@@ -80,7 +80,7 @@ async def main():
             await ctx.add_init_script(f"try {{ if (!localStorage.getItem('sfc.test')) {{ localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', JSON.stringify({state}));"
                 f" localStorage.setItem('sfc.ver', '\"0.36.46\"'); localStorage.setItem('sfc.portSet', '1'); localStorage.setItem('sfc.tipsSeen', '1'); localStorage.setItem('sfc.lastBackup', '{int(now.timestamp() * 1000)}'); }} }} catch (e) {{}}")
             if init: await ctx.add_init_script(init)
-            pg = await ctx.new_page(); pg.set_default_timeout(30000); pg.set_default_navigation_timeout(30000); pg.errs, pg.past, pg.all = [], [], []
+            pg = await ctx.new_page(); patient.limit(pg, 5000); pg.set_default_navigation_timeout(30000); pg.errs, pg.past, pg.all = [], [], []
             pg.files, pg.ix, pg.hold = dict(files), index(*files) if ix is None else ix, hold
             pg.on('pageerror', lambda e: pg.errs.append(str(e)[:300]))
             pg.on('console', lambda m: pg.errs.append(m.text[:300]) if m.type == 'error' and 'Failed to load' not in m.text and 'ERR_' not in m.text else None)   # (a mistake on the page is caught by its guard and only said here)

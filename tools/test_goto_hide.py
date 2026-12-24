@@ -73,7 +73,7 @@ async def main():
             if go: await pg.evaluate("document.querySelector('#mapTile').click()"); await pg.wait_for_timeout(500)
             return ctx, pg, errs
         async def st(pg, ms=350): await pg.wait_for_timeout(ms); return await pg.evaluate(STATE)
-        async def press(pg, sel, ms=350): await pg.click(sel, timeout=30000); return await st(pg, ms)
+        async def press(pg, sel, ms=350): await patient.click(pg, sel, 5000); return await st(pg, ms)
         async def shot(pg, name): await pg.screenshot(path=f"{OUT}/{name}.png")
         async def fix(pg, lat, lon, speed=5, heading=170, ms=250): await pg.evaluate("a => window.__fix(...a)", [lat, lon, speed, heading]); return await st(pg, ms)
         async def close(ctx, name, errs): check(f"{name}_no_page_errors", not errs, errs); await ctx.close()

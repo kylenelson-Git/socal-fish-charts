@@ -330,12 +330,12 @@ def stop(p):
 
 def lost_files(path):
     """What the pages of a test asked the local test server for and didn't get (tools/patient.py writes it): one line, or ''."""
-    try:
-        got = [json.loads(x) for x in open(path)]
-    except (OSError, ValueError):
-        return ''
     seen = {}
-    for name, reason, at in got:
+    for x in open(path) if os.path.exists(path) else []:
+        try:
+            name, reason, at = json.loads(x)
+        except ValueError:      # a test stopped while it wrote this line
+            continue
         seen.setdefault((name or 'the page itself', reason), []).append(at)
     said = [f'{n} ({r}, {len(at)}x, first at {at[0]} s)' for (n, r), at in seen.items()]
     return ', '.join(said[:8]) + (f' and {len(said) - 8} more' if len(said) > 8 else '')
@@ -347,6 +347,8 @@ def run_one(f, s, farm, url, env):
     cmd = (['node', path] if f.endswith('.mjs') else [sys.executable, path]) + {'url': [url], 'web': [os.path.join(farm, 'web')], 'none': []}[style]
     limit = s.get('timeouts', {}).get(f, s.get('timeout_s', 300))
     log = os.path.join(farm, 'gate-logs', f + '.log')
+    if os.path.exists(log + '.lost'):      # the round before (--repeat)
+        os.remove(log + '.lost')
     t0, away = time.monotonic(), turned_away()
     with open(log, 'w') as out:
         p = subprocess.Popen(cmd, cwd=farm, env=dict(env, SCB_GATE_LOST=log + '.lost'), stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
