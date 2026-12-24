@@ -134,7 +134,7 @@ window.sfcFriendsStart = A => {
     ask(d);
   }
   function ask(d) {
-    const dbl = pals().some(c => !c.gone && c.n && A.nameKey(c.n) === A.nameKey(d.f)); A.crewView = null;
+    const dbl = pals().some(c => !c.gone && c.n && A.nameSame(c.n, d.f)); A.crewView = null;
     const safari = !!A.iosTab();   // an iPhone's browser tab (Safari, Chrome…): its storage isn't the Home Screen app's or the App Store app's, and the link works once
     A.crewCard(`${A.cwHead('<i class="ic ic-friends" aria-hidden="true"></i> Friend request')}<p class="frask"><b>${esc(d.f)}</b> wants to be friends on Saltwater Dashboard</p>
       <p>Friends can chat${NATIVE ? ' (on the website)' : ''}, send each other spots and hot bites, and share where they are, just the two of you. ${PRIV}</p>
