@@ -14,11 +14,18 @@ def mark(n, lat, **k): return {"name": n, "lat": lat, "lon": -118.27, "type": "p
 A, B, C = mark("Alpha", 33.21), mark("Bravo", 33.22), mark("Coral", 33.23)
 R1 = {"id": "r1", "name": "Run out", "pts": [[33.7, -118.2], [33.5, -118.3]], "t": "2026-12-01T00:00:00.000Z"}
 R2 = {"id": "r2", "name": "Run back", "pts": [[33.5, -118.3], [33.7, -118.2]], "t": "2026-12-02T00:00:00.000Z"}
+def cyrb(t):   # the hash in the other version's giveIds (cyrb53), written again here
+    M = 0xffffffff; mul = lambda a, b: (a * b) & M; a, b = 0xdeadbeef, 0x41c6ce57
+    for c in t: a = mul(a ^ ord(c), 2654435761); b = mul(b ^ ord(c), 1597334677)
+    a = mul(a ^ (a >> 16), 2246822507) ^ mul(b ^ (b >> 13), 3266489909); b = mul(b ^ (b >> 16), 2246822507) ^ mul(a ^ (a >> 13), 3266489909); n = 4294967296 * (2097151 & b) + a; o = ""
+    while n: n, r = divmod(n, 36); o = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + o
+    return o.rjust(11, "0")
+ID_A, ID_C = ("m" + cyrb(f"{x['lat']},{x['lon']}|{x['t']}") for x in (A, C))
 def crew(ch, n, **k): return {"i": ch * 22, "k": ch * 43, "n": n, "at": 1764550000000, "own": False, "j": ch * 42 + "A", "m": ch * 42 + "E", "mid": ch * 16, **k}
 G1, G2, F1 = crew("a", "Test boats"), crew("b", "Pier crew"), crew("c", "Sam", pr=1, fm="d" * 16, kp=1)
 def link(g): return "#crew=" + base64.urlsafe_b64encode(json.dumps({"v": 2, "i": g["i"], "k": g["k"], "j": g["j"], "n": g["n"]}).encode()).decode().rstrip("=")
 INIT = """(() => { for (const [t, e] of [[window, 'storage'], [window, 'pageshow'], [document, 'visibilitychange']]) t.addEventListener(e, x => { if (window.__asleep) x.stopImmediatePropagation(); }, true);
-  const s = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (window.__full && this === localStorage && k === window.__full) throw new DOMException('full', 'QuotaExceededError'); return s.call(this, k, v); };
+  const s = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (window.__full && this === localStorage && (k === window.__full || (window.__full.endsWith('*') && k.startsWith(window.__full.slice(0, -1))))) throw new DOMException('full', 'QuotaExceededError'); return s.call(this, k, v); };
   if (localStorage.getItem('seeded')) return; localStorage.setItem('seeded', '1');
   for (const [k, v] of Object.entries(SEED)) localStorage.setItem('sfc.' + k, JSON.stringify(v)); localStorage.setItem('sfc.bkNudge', String(Date.now())); localStorage.setItem('sfc.lastBackup', String(Date.now())); })();"""
 
@@ -113,7 +120,81 @@ async def main():
             await two.evaluate("i => document.querySelector(`#crewList [data-crew='${i}']`)?.click()", G2["i"]); await two.wait_for_timeout(200); await leave(one, G2); await wake(two); up = await two.evaluate("!document.querySelector('#crewCard').hidden"); check("a_card_open_on_a_group_left_elsewhere_closes", not up and "Pier crew" not in I(await saved(two, "crews")), up)
             await one.evaluate("localStorage.removeItem('sfc.crews')"); await wake(two); await rename(two, "Tester five"); g = await saved(two, "crews"); check("cleared_storage_never_loses_a_key", I(g) == ["Sam"] and g[0]["k"] == F1["k"], g); await ctx.close()
 
-        for f in (spots, storage, twins, routes_and_groups):
+        async def old_lists():
+            # --- a second tab that writes the list as it knew it (storage reaches it late, or it runs an older version of the app, which saves its whole list and leaves
+            #     no note of a delete). It's imitated by a page of this site without the app in it. Only a note (sfc.gone.<list>.<id>) proves a delete
+            ctx, one, two = await phone(marks=[A, B], routes=[R1, R2]); old = await ctx.new_page(); await old.goto(BASE + "privacy.html"); LA, LR = await saved(old), await saved(old, "routes")
+            async def gone(pg): return sorted(await pg.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.'))"))
+            await new(one, 33.35); await put(old, "marks", [*LA, C]); await old.wait_for_timeout(300); m = N(await saved(old)); s = [await shows(x) for x in (one, two)]
+            check("a_spot_missing_from_an_old_list_is_written_back", len(m) == 4 and "Coral" in m, m); check("and_every_copy_shows_all", all(sorted(x) == sorted(m) for x in s), s)
+            await row(one, "Alpha", "del"); g = await gone(one); t = await one.evaluate("k => localStorage.getItem(k)", g[0]) if g else ""; now = await one.evaluate("Date.now()")
+            check("delete_leaves_its_own_note", g == ["sfc.gone.marks." + ID_A] and t.isdigit() and 0 <= now - int(t) < 60000, (g, t))
+            await put(old, "marks", [*LA, C]); await old.wait_for_timeout(300); m = N(await saved(old)); check("an_old_list_brings_no_deleted_spot_back_and_loses_none", len(m) == 3 and "Alpha" not in m and "Coral" in m, m)
+            s = [await shows(x) for x in (one, two)]; check("nor_on_screen", all(len(x) == 3 and "Alpha" not in x for x in s), s); check("no_id_is_stored_in_the_list", not any("id" in x for x in await saved(one)), await saved(one))
+            await sleep(one); await sleep(two); await put(old, "marks", LA); three = await copy(ctx); await three.wait_for_timeout(300); s = await shows(three); m = N(await saved(three)); check("a_copy_opened_on_an_old_list_leaves_it_out_too", s == ["Bravo"] and m == ["Bravo"], (s, m))
+            await wake(one); await wake(two); await one.wait_for_timeout(300); m = N(await saved(one)); check("the_copies_that_slept_put_the_rest_back", len(m) == 3 and "Alpha" not in m and "Coral" in m, m)
+            await row(one, "Run out", "rdel", "route"); g = await gone(one); await put(old, "routes", LR); await old.wait_for_timeout(300); r = N(await saved(old, "routes")); check("routes_too", r == ["Run back"] and "sfc.gone.routes.r1" in g, (r, g))
+            await undo(one); g = await gone(one); await put(old, "routes", LR); await old.wait_for_timeout(300); r = N(await saved(old, "routes")); check("undo_takes_the_note_away", r == ["Run out", "Run back"] and "sfc.gone.routes.r1" not in g, (r, g))
+            async with two.expect_download() as dl: await two.evaluate("document.querySelector('#setBackup').click()"); await two.wait_for_timeout(800); await two.evaluate("document.querySelector('#bkDown').click()")
+            t = open(await (await dl.value).path()).read(); check("a_backup_has_no_notes_and_no_ids", "gone" not in t and ID_A not in t and "Alpha" not in t and "Coral" in t, t[:300])
+            # a backup restored in one copy while the others are open: its spots are back everywhere
+            bk = {"app": "socal-fish-charts", "v": 1, "exported": "2026-12-02T00:00:00.000Z", "marks": [A, B], "routes": [], "tracks": [], "log": []}
+            await two.evaluate("t => sfcT.imp.restore(t)", json.dumps(bk)); await two.wait_for_timeout(300)
+            m = N(await saved(two)); s = [await shows(x) for x in (one, two, three)]; g = await gone(two); check("a_restored_spot_stays_in_every_copy", "Alpha" in m and all("Alpha" in x for x in s) and not g, (m, s, g))
+            await row(two, "Alpha", "del"); await paste(two, "Alpha 33.21, -118.27"); await one.wait_for_timeout(300); m = N(await saved(one)); check("the_same_place_added_again_stays", m.count("Alpha") == 1 and "Alpha" in await shows(one), m)
+            await one.evaluate("y => { localStorage.setItem('sfc.gone.marks.mold', String(Date.now() - y * 366)); localStorage.setItem('sfc.gone.marks.mnew', String(Date.now() - y * 300)); localStorage.setItem('sfc.gone.marks.mbad', 'x'); }", 864e5)
+            four = await copy(ctx); g = await gone(four); check("notes_go_after_a_year", "sfc.gone.marks.mnew" in g and "sfc.gone.marks.mold" not in g and "sfc.gone.marks.mbad" not in g, g)
+            # a later version's "delete everything" (it says so in sfc.emptied) isn't undone by a copy that's still open
+            await sleep(two); await old.evaluate("localStorage.setItem('sfc.emptied', JSON.stringify('1.x')); localStorage.setItem('sfc.marks', '[]')"); await wake(two); await two.wait_for_timeout(200); m = await saved(two); check("deleting_everything_isnt_undone", m == [] and await shows(two) == [], m)
+            await ctx.close()
+
+        async def full_phone():
+            ctx, one, two = await phone(marks=[A, B, C]); await one.evaluate("(() => { let n = 4e6, t = ''; while (n >= 1) { try { localStorage.setItem('filler', t + 'x'.repeat(n)); t += 'x'.repeat(n); } catch (e) { n = Math.floor(n / 2); } } })()"); await one.wait_for_timeout(300)
+            no = await one.evaluate("(() => { try { localStorage.setItem('q', 'y'); return false; } catch (e) { return true; } })()"); await row(one, "Alpha", "del"); t = await toast(one); await one.wait_for_timeout(600); m = N(await saved(one)); s = [await shows(x) for x in (one, two)]
+            check("on_a_full_phone_delete_still_works_in_every_copy", no and m == ["Bravo", "Coral"] and s == [m, m] and "Deleted Alpha" in t, (no, m, s, t)); await one.evaluate("localStorage.removeItem('filler')"); await two.close()
+            await one.evaluate("window.__full = 'sfc.gone.*'"); await row(one, "Bravo", "del"); t = await toast(one); await one.reload(wait_until="domcontentloaded"); await one.wait_for_selector("body[data-ready='1']", timeout=60000); await one.wait_for_timeout(400)
+            m = N(await saved(one)); check("nor_does_it_need_the_note", m == ["Coral"] and "Deleted Bravo" in t, (m, t))
+            await one.evaluate("window.__full = 'sfc.marks'"); await row(one, "Coral", "del"); await one.wait_for_timeout(100); t = await toast(one); g = await one.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.'))"); m = N(await saved(one))
+            check("a_delete_that_didnt_save_leaves_no_note", "Coral" in m and not [x for x in g if x.endswith(ID_C)] and "Not saved" in t, (m, g, t[:50]))
+            await one.evaluate("window.__full = ''"); await new(one, 33.44); m = N(await saved(one)); check("and_goes_with_the_next_save", "Coral" not in m and len(m) >= 1, m); await ctx.close()
+
+        async def twin_notes():
+            # --- two at one place and time have ids that go by their order: deleting one never takes the other, and an old list with both is no reason to lose one
+            X, Y = mark("Twin", 33.25, t=""), mark("Other twin", 33.25, t=""); ctx, one, two = await phone(marks=[X, Y]); old = await ctx.new_page(); await old.goto(BASE + "privacy.html")
+            await row(one, "Twin", "del"); await one.wait_for_timeout(200); s = [N(await saved(one)), await shows(one), await shows(two)]; check("one_of_two_alike_is_deleted_everywhere", all(x == ["Other twin"] for x in s), s)
+            await put(old, "marks", [X, Y]); await old.wait_for_timeout(300); s = [N(await saved(one)), await shows(one), await shows(two)]; check("an_old_list_with_both_doesnt_bring_it_back", all(x == ["Other twin"] for x in s), s)
+            await one.reload(wait_until="domcontentloaded"); await one.wait_for_selector("body[data-ready='1']", timeout=60000); await one.wait_for_timeout(400); check("the_other_one_is_there_after_a_restart", await shows(one) == ["Other twin"], await shows(one))
+            await sleep(one); await sleep(two); await put(old, "marks", [X, Y]); three = await copy(ctx); s = await shows(three); check("a_copy_that_cant_tell_which_keeps_both", s == ["Twin", "Other twin"], s); await ctx.close()
+
+        async def same_ids():
+            # --- the id in a note is the one a later version stores in its list (its giveIds): worked out here by hand, and both kinds of list are understood
+            X, Y = mark("Twin", 33.25, t=""), mark("Other twin", 33.25, t=""); NR = {"name": "No id", "pts": [[33.7, -118.2], [33.6, -118.3]], "t": "2026-12-03T00:00:00.000Z"}
+            ctx, one, two = await phone(marks=[X, Y, A], routes=[NR, R1]); base = "m" + cyrb("33.25,-118.27|"); rid = "r" + cyrb(json.dumps([NR["pts"], NR["t"]], separators=(",", ":")))
+            await row(one, "Twin", "del"); await row(one, "No id", "rdel", "route"); g = sorted(await one.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.'))")); check("ids_are_the_other_versions", g == ["sfc.gone.marks." + base + "x2", "sfc.gone.routes." + rid], (g, base, rid))
+            ids = [{**X, "id": base}, {**Y, "id": base + "x2"}, {**A, "id": ID_A}]; await two.close(); await one.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.')).forEach(k => localStorage.removeItem(k))"); await put(one, "marks", ids)
+            await one.reload(wait_until="domcontentloaded"); await one.wait_for_selector("body[data-ready='1']", timeout=60000); await one.wait_for_timeout(400); two = await copy(ctx)
+            await two.evaluate("i => { localStorage.setItem('sfc.gone.marks.' + i, String(Date.now())); localStorage.setItem('sfc.marks', JSON.stringify(JSON.parse(localStorage.getItem('sfc.marks')).filter(x => x.id !== i))); }", base); await one.wait_for_timeout(300)
+            s = await shows(one); check("a_stored_id_names_which_one_was_deleted", s == ["Other twin", "Alpha"], s); await row(one, "Other twin", "del"); g = await one.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.')).sort()"); check("and_is_used_in_the_note", g == ["sfc.gone.marks." + base, "sfc.gone.marks." + base + "x2"], g); await ctx.close()
+
+        async def three_tabs():
+            # --- three copies saving about every 400 ms, 12 spots each: every one is still there, in storage and on every screen
+            ctx, one, two = await phone(marks=[A]); three = await copy(ctx); pgs = (one, two, three)
+            await asyncio.gather(*[pg.evaluate("n => new Promise(r => { let i = 0; const go = () => { sfcT.as.mark({ name: `T${n}.${i}`, lat: +(33 + n / 10 + i / 1000).toFixed(6), lon: -118.5, type: 'pin', t: new Date().toISOString() }); if (++i < 12) setTimeout(go, 400 + 10 * n); else r(); }; go(); })", n) for n, pg in enumerate(pgs)])
+            await one.wait_for_timeout(1500); want = sorted(["Alpha"] + [f"T{n}.{i}" for n in range(3) for i in range(12)]); m = sorted(N(await saved(one))); s = [sorted(await shows(pg)) for pg in pgs]
+            check("three_copies_saving_at_once_lose_nothing", m == want, [x for x in want if x not in m]); check("and_each_shows_them_all", all(x == want for x in s), [len(x) for x in s]); await ctx.close()
+
+        async def group_notes():
+            I = lambda l: [x["n"] for x in l]; ctx, one, two = await phone(crews=[G1, G2, F1]); old = await ctx.new_page(); await old.goto(BASE + "privacy.html")
+            async def leave(pg, g): await pg.evaluate("i => document.querySelector(`#crewList [data-crew='${i}']`)?.click()", g["i"]); await pg.wait_for_timeout(200); await pg.evaluate("document.querySelector('#cwLeave')?.click()"); await pg.evaluate("document.querySelector('#cwLeave')?.click()"); await pg.wait_for_timeout(300)
+            await put(old, "crews", [G1]); await old.wait_for_timeout(300); g = await saved(old, "crews"); check("a_group_and_a_friend_missing_from_an_old_list_are_written_back_with_their_keys", sorted(x["k"] for x in g) == sorted(x["k"] for x in (G1, G2, F1)), g)
+            await leave(one, G1); g = await one.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.'))"); check("leaving_leaves_a_note", g == ["sfc.gone.crews." + G1["i"]], g)
+            await put(old, "crews", [G1, G2, F1]); await old.wait_for_timeout(300); g = I(await saved(old, "crews")); s = [await shows(x, "crew") for x in (one, two)]; check("an_old_list_doesnt_bring_a_left_group_back", "Test boats" not in g and len(g) == 2 and not any("Test boats" in z for x in s for z in x), (g, s))
+            await sleep(one); await sleep(two); await put(old, "crews", [G1, G2, F1]); three = await copy(ctx); await three.wait_for_timeout(300); g = I(await saved(three, "crews")); check("nor_in_a_copy_opened_later", "Test boats" not in g and len(g) == 2, g)
+            await three.close(); await wake(one); await wake(two); await put(old, "crews", [{**G1, "at": await old.evaluate("Date.now() + 5"), "m": "n" * 42 + "E"}, G2, F1]); await old.wait_for_timeout(300); g = await saved(old, "crews"); s = await shows(one, "crew"); check("one_joined_again_after_leaving_stays", "Test boats" in I(g) and any("Test boats" in x for x in s), (I(g), s))
+            await leave(one, G1); await one.evaluate("h => { location.hash = h; }", link(G1)); await one.wait_for_selector("#cwJoin"); await one.wait_for_timeout(700); await one.click("#cwJoin"); await one.wait_for_timeout(500); g = I(await saved(two, "crews")); n = await one.evaluate("Object.keys(localStorage).filter(k => k.startsWith('sfc.gone.'))"); s = await shows(two, "crew")
+            check("joining_again_takes_the_note_away", "Test boats" in g and not n and any("Test boats" in x for x in s), (g, n, s)); await ctx.close()
+
+        for f in (spots, storage, twins, old_lists, full_phone, twin_notes, same_ids, three_tabs, routes_and_groups, group_notes):
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran_to_the_end", False, str(e)[:300])
         check("no_page_errors", not errs, errs[:3]); await b.close()

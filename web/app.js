@@ -119,31 +119,78 @@ let keepFailed = false;
 const keepSay = () => { keepFailed = true; setTimeout(() => toast(`⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything)${listOf(store.get('tracks', [])).length ? ', then delete some old tracks' : ''}.`, 12000), 50); };
 // D1 (Dec 24): spots, routes and groups are each one list in that store, and the app can be open twice (a link someone sent opens a second copy). Each copy
 // remembers what it last saw stored, so a save puts only its own changes on top of what's stored now. An item goes only when Delete (or Leave) was tapped on
-// it: one that's merely missing is written back, and storage the phone cleared, or a damaged list, is never taken as a delete. Nothing new is stored.
-const kept = {};   // list's name -> { get: this copy's list, key: what tells its items apart, form: an item as it's stored, holds: a delete beats a change, show: draws it (out: what it lost), raw: the text last read or saved here, objs: this copy's item for each one in raw, gone: deleted here, not saved yet }
+// it, and that leaves a note of its own (sfc.gone.<list>.<id>: when), written before the list. An item that's merely missing from the stored list proves
+// nothing, as browsers pass storage between copies with a delay and an older version of the app saves the list as it knew it: it's written back, and an old
+// list brings nothing deleted back. Storage the phone cleared, or a damaged list, is never taken as a delete.
+const kept = {};   // list's name -> { get: this copy's list, form: an item as it's stored, holds: a delete beats a change, show: draws it (out: what it lost), raw: the text last read or saved here, objs: this copy's item for each one in raw, gone: deleted, here or by a note, and still in the stored list, heal: the stored list needs putting right }
 const keptRaw = k => { try { return localStorage.getItem('sfc.' + k); } catch (e) { return null; } };
 const keptIn = raw => { try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : null; } catch (e) { return null; } };
-function keptOpen(k, o) { const raw = keptRaw(k), v = keptIn(raw) || []; kept[k] = { form: x => x, ...o, raw, objs: [...v], gone: new Set() }; return v; }
-function keptJoin(k, v) {   // v, this copy's list, takes in what another copy saved: the items it lost by that, or null when there's nothing to take in. Items stay the same objects: the rest of the app holds on to them
-  const at = kept[k], raw = keptRaw(k), theirs = raw === null || raw === at.raw ? null : keptIn(raw); if (!theirs) return null;
-  const txt = x => { const o = at.form(x); return JSON.stringify(Object.keys(o).filter(q => o[q] !== undefined).sort().map(q => [q, o[q]])); }, was = new Map((keptIn(at.raw) || []).map((x, i) => [at.objs[i], x])), mine = new Map();
-  for (const m of new Set([...at.objs, ...v])) { const q = at.key(m), l = mine.get(q); if (l) l.push(m); else mine.set(q, [m]); }
-  const objs = theirs.map(t => { const l = mine.get(at.key(t)); if (!l || !l.length) return t;   // new there
-    const m = l.splice(l.length > 1 ? Math.max(0, l.findIndex(x => was.has(x) && txt(was.get(x)) === txt(t))) : 0, 1)[0], w = was.get(m); if (!w || txt(w) === txt(t)) return m;   // (two alike, one of them changed or deleted there: the other is the one that still reads the same)
-    const a = at.form(w), b = at.form(m), c = at.form(t); for (const q of new Set([...Object.keys(a), ...Object.keys(c)])) if (JSON.stringify(a[q]) === JSON.stringify(b[q])) { if (c[q] === undefined) delete m[q]; else m[q] = c[q]; }   // field by field: what was changed here stays
-    return m; });
-  const took = new Set(objs), own = [], out = [], all = objs.filter(m => !at.gone.has(m));
-  v.forEach((m, i) => { if (took.has(m)) return; if (was.has(m) && (at.holds || txt(m) === txt(was.get(m)))) out.push(m); else own.push([m, i]); });   // deleted there (one changed here since stays); the others are new here
-  let end = v.length; for (let n = own.length - 1; n >= 0 && own[n][1] === end - 1; n--) end--;
-  for (const [m, i] of own) if (i < end) all.splice(Math.min(i, all.length), 0, m); else all.push(m);   // put back by Undo: where it was; added last: still last
-  v.length = 0; for (const m of all) v.push(m); at.raw = raw; at.objs = objs; return out;
+const keptHash = t => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(11, '0'); };   // cyrb53, a public-domain 53-bit hash
+function keptIds(k, l) {   // the id of each item in a list: a group's own; a spot's or a route's stored one, or else worked out from its place and time (never stored in the list). Two alike go by their order: …, …x2. The same ids as in the version that stores them (its giveIds)
+  if (k === 'crews') return l.map(x => x.i);
+  const used = new Set(), ids = l.map(x => { const ok = typeof x.id === 'string' && (k === 'marks' ? /^m[0-9a-z]{6,20}$/.test(x.id) : x.id !== '') && !used.has(x.id); if (ok) used.add(x.id); return ok ? x.id : null; });
+  return ids.map((had, i) => { if (had !== null) return had; const x = l[i], id = k[0] + keptHash(k === 'marks' ? `${x.lat},${x.lon}|${typeof x.t === 'string' ? x.t.slice(0, 40) : ''}` : JSON.stringify([x.pts, x.t || x.start || '']));
+    let at = id; for (let n = 2; used.has(at); n++) at = `${id}x${n}`; used.add(at); return at; });
 }
-const keptCheck = () => { for (const k in kept) { const out = keptJoin(k, kept[k].get()); if (out) kept[k].show(out); } };   // another copy may have saved: this one shows it too
-const keep = (k, v, gone) => { const at = kept[k];   // gone: the item Delete was tapped on
-  if (at) { if (gone) at.gone.add(gone); const here = new Set(v); for (const m of v) at.gone.delete(m);
-    for (const m of at.objs) if (!here.has(m) && !at.gone.has(m) && !v.some(x => at.key(x) === at.key(m) && !at.objs.includes(x))) v.push(m);
-    const out = keptJoin(k, v); if (out) setTimeout(() => at.show(out), 0); }
-  const ok = store.set(k, at ? v.map(x => at.form(x)) : v); keepFailed = !ok; if (!ok) keepSay(); else if (at) { at.raw = keptRaw(k); at.objs = [...v]; at.gone.clear(); } return ok; };
+const keptBase = id => id.replace(/^([mr][0-9a-z]{11})x\d+$/, '$1');   // what two alike have in common
+const goneAt = (k, id) => keptRaw(`gone.${k}.${id}`), isGone = (k, id, x) => { const t = goneAt(k, id); return t !== null && !(k === 'crews' && x && x.at > +t); };   // (a group joined again after it was left is a new one)
+const goneSet = (k, id, t) => { try { if (t) localStorage.setItem(`sfc.gone.${k}.${id}`, t); else localStorage.removeItem(`sfc.gone.${k}.${id}`); } catch (e) { /* a full phone: tried again once the list is saved */ } };
+try { for (const q of Object.keys(localStorage)) if (q.startsWith('sfc.gone.') && !(Date.now() - localStorage.getItem(q) < 365 * 864e5)) localStorage.removeItem(q); } catch (e) { /* private mode */ }
+const keptBy = ids => { const by = new Map(); ids.forEach((id, i) => { const b = keptBase(id), l = by.get(b); if (l) l.push(i); else by.set(b, [i]); }); return by; };
+function keptOpen(k, o) {
+  const raw = keptRaw(k), v = keptIn(raw) || [], ids = keptIds(k, v), by = keptBy(ids), gone = new Set(v.filter((x, i) => isGone(k, ids[i], x) && by.get(keptBase(ids[i])).length === 1));   // an old list again. (Of two alike it can't tell which one was deleted: both stay)
+  kept[k] = { form: x => x, ...o, raw, objs: v, gone, heal: gone.size > 0, era: keptRaw('emptied') }; return v.filter(x => !gone.has(x));
+}
+const keptTxt = o => JSON.stringify(Object.keys(o).filter(q => o[q] !== undefined).sort().map(q => [q, o[q]]));
+function keptJoin(k, v) {   // v, this copy's list, takes in what's stored now: the items it lost by that, or null when there's nothing to take in. Items stay the same objects: the rest of the app holds on to them
+  const at = kept[k], raw = keptRaw(k), theirs = raw === null ? null : keptIn(raw); if (!theirs) return null;
+  const tIds = keptIds(k, theirs), same = raw === at.raw; if (same && !at.heal && !tIds.some((id, i) => isGone(k, id, theirs[i]))) return null;
+  const era = keptRaw('emptied'), emptied = !same && !at.holds && era !== null && era !== at.era; if (!same) at.era = era;   // a later version's Delete everything
+  const old = keptIn(at.raw) || [], was = new Map(at.objs.map((m, i) => [m, old[i]])), wTxt = new Map([...was].map(([m, w]) => [m, keptTxt(w)])), here = new Set(v);
+  const all = [...new Set([...at.objs, ...v])], ids = keptIds(k, all.map(m => was.get(m) || at.form(m))), mBy = keptBy(ids), tBy = keptBy(tIds), pair = theirs.map(() => null), took = new Set(), left = new Set();
+  const changed = m => !at.holds && keptTxt(at.form(m)) !== wTxt.get(m);   // changed here since: it stays, whoever deleted it
+  for (const [b, ti] of tBy) { const mi = mBy.get(b) || []; if (!mi.length) continue;   // which is which: the one that reads the same, then the same id, then (two alike) the next one
+    const take = (i, j) => { pair[i] = all[j]; took.add(all[j]); }, may = j => !took.has(all[j]), free = j => may(j) && (k !== 'marks' || was.has(all[j]));   // (two different spots, one new in each copy, both stay)
+    const txt = ti.length + mi.length > 2 || !was.has(all[mi[0]]) ? new Map(ti.map(i => [i, keptTxt(theirs[i])])) : null;
+    if (txt) for (const i of ti) { const j = mi.find(q => may(q) && (wTxt.get(all[q]) || keptTxt(at.form(all[q]))) === txt.get(i)); if (j !== undefined) take(i, j); }
+    for (const i of ti) if (!pair[i]) { const j = mi.find(q => free(q) && ids[q] === tIds[i]); if (j !== undefined) take(i, j); }
+    for (const i of ti) if (!pair[i]) { const j = mi.find(free); if (j !== undefined) take(i, j); }
+  }
+  const out = [], own = [], noted = (mine, others, x) => { const f = mine.filter(id => !others.includes(id)); return f.length > 0 && f.every(id => isGone(k, id, x)); };   // (of two alike, the ids that one side has and the other hasn't)
+  const objs = theirs.map((t, i) => { const m = pair[i], b = keptBase(tIds[i]), ti = tBy.get(b), mi = mBy.get(b) || [];
+    if (!m) { if (ti.length === 1 ? isGone(k, tIds[i], t) && !mi.length : noted(ti.map(q => tIds[q]), mi.map(q => ids[q]), t)) { at.gone.add(t); at.heal = true; } return t; }   // new there, or an old list with one that was deleted
+    const w = was.get(m); if (!w) return m;
+    if (ti.length === 1 && mi.length === 1 && here.has(m) && isGone(k, tIds[i], t) && !changed(m)) { at.gone.add(m); at.heal = true; out.push(m); return m; }
+    if (keptTxt(t) === wTxt.get(m)) return m;
+    const a = at.form(w), n = at.form(m), c = at.form(t); for (const q of new Set([...Object.keys(a), ...Object.keys(c)])) if (JSON.stringify(a[q]) === JSON.stringify(n[q])) { if (c[q] === undefined) delete m[q]; else m[q] = c[q]; }   // field by field: what was changed here stays
+    return m; });
+  all.forEach((m, j) => { if (took.has(m) || !here.has(m) || !was.has(m)) return; const b = keptBase(ids[j]);
+    if ((emptied || noted(mBy.get(b).map(q => ids[q]), (tBy.get(b) || []).map(q => tIds[q]), was.get(m))) && !changed(m)) { left.add(m); out.push(m); } else at.heal = true; });   // deleted there; or nobody deleted it, and the stored list was an old one
+  v.forEach((m, i) => { if (!took.has(m) && !left.has(m)) own.push([m, i]); });
+  const now = objs.filter(m => !at.gone.has(m)); let end = v.length; for (let n = own.length - 1; n >= 0 && own[n][1] === end - 1; n--) end--;
+  for (const [m, i] of own) if (i < end) now.splice(Math.min(i, now.length), 0, m); else now.push(m);   // put back by Undo: where it was; added last: still last
+  v.length = 0; for (const m of now) v.push(m); at.raw = raw; at.objs = objs; return same && !out.length && !at.heal ? null : out;
+}
+const keptCheck = () => { for (const k in kept) { const at = kept[k], out = keptJoin(k, at.get()); if (at.heal) keep(k, at.get(), null, true); if (out) at.show(out); } };   // another copy may have saved: this one shows it too, and puts an old list right
+const keep = (k, v, gone, quiet) => { const at = kept[k], put = [], cut = [];   // gone: the item Delete was tapped on. quiet: nothing was tapped, so a full phone isn't told of
+  if (at) {
+    if (gone) at.gone.add(gone); for (const m of v) at.gone.delete(m);
+    const here = new Set(v), objs0 = at.objs, old = keptIn(at.raw) || [], ids0 = keptIds(k, old), had = new Map(objs0.map((m, i) => [m, old[i]])), ids = l => keptIds(k, l.map(x => at.form(x)));
+    for (const m of objs0) if (!here.has(m) && !at.gone.has(m) && !v.some(x => !had.has(x) && ids([x])[0] === ids([m])[0])) v.push(m);
+    if (!quiet) { const now = ids(v), back = new Set(now.filter((id, i) => !had.has(v[i]) || (!at.holds && isGone(k, id) && keptTxt(v[i]) !== keptTxt(had.get(v[i])))).map(keptBase));   // added, put back, or changed here since: no longer deleted
+      for (const id of now) { const t = back.has(keptBase(id)) ? goneAt(k, id) : null; if (t !== null) { put.push([id, t]); goneSet(k, id); } } }
+    const out = keptJoin(k, v); if (out && !quiet) setTimeout(() => at.show(out), 0);
+    if (at.gone.size) { const ids1 = keptIds(k, keptIn(at.raw) || []), off = new Map(), now = new Set(ids(v));
+      for (const [l, q] of [[objs0, ids0], [at.objs, ids1]]) l.forEach((x, i) => { if (at.gone.has(x)) off.set(keptBase(q[i]), x); });
+      for (const id of new Set([...ids0, ...ids1])) { const x = off.get(keptBase(id)); if (x && !now.has(id) && !isGone(k, id, x)) cut.push([id, String(k === 'crews' ? Math.max(Date.now(), (+x.at || 0) + 1) : Date.now()), goneAt(k, id)]); } }
+  }
+  for (const [id, t] of cut) goneSet(k, id, t);   // first the notes: another copy reads the list the moment it's saved
+  const ok = store.set(k, at ? v.map(x => at.form(x)) : v);
+  if (ok) { for (const [id, t] of cut) if (goneAt(k, id) !== t) goneSet(k, id, t); } else for (const [id, , t] of [...cut, ...put.map(([q, t]) => [q, 0, t])]) goneSet(k, id, t);   // (on a full phone there's room for the note once the list is shorter; a save that failed changes no note)
+  if (ok && at) { at.raw = keptRaw(k); at.objs = [...v]; at.gone.clear(); at.heal = false; }
+  if (ok || !quiet) keepFailed = !ok; if (!ok && !quiet) keepSay(); return ok; };
 // Bait barges: Kyle's printmaker bait boat (Dec 14, his Gemini drawing; spec: Bait barge marks: the requirement), a one-ink icon in the look's ink
 const BAIT_ICON = '<i class="ic ic-bait" aria-hidden="true"></i>';
 for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
@@ -2543,7 +2590,7 @@ const legLabel = (a, b) => L.marker(L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng
 // ---------- route and ruler ----------
 let measuring = false, rpts = [], naming = false;
 const routeLines = L.layerGroup().addTo(map), routePts = L.layerGroup().addTo(map);
-let routes = keptOpen('routes', { get: () => routes, key: r => r.id, show: () => { drawSaved(); keptRows(renderMine); } });
+let routes = keptOpen('routes', { get: () => routes, show: () => { drawSaved(); keptRows(renderMine); } });
 function routeLinesDraw() {
   routeLines.clearLayers();
   if (rpts.length > 1) { routeLines.addLayer(L.polyline(rpts, { pane: 'trk', color: '#fff', weight: 6, opacity: .9, interactive: false }));
@@ -2741,8 +2788,8 @@ $('#recPill').onclick = () => {
 };
 
 // ---------- my marks, routes and tracks ----------
-let marks = keptOpen('marks', { get: () => marks, key: m => `${m.lat},${m.lon}|${m.t}`, show: () => { keptRows(drawMarks); if (form && !$('#lfMineL').hidden) drawMine(); if (BOT && btOn()) btSoon(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } } });
-window.addEventListener('storage', e => { if (!e.key || kept[e.key.slice(4)]) keptCheck(); }); window.addEventListener('pageshow', keptCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keptCheck(); });
+let marks = keptOpen('marks', { get: () => marks, show: () => { keptRows(drawMarks); if (form && !$('#lfMineL').hidden) drawMine(); if (BOT && btOn()) btSoon(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } } });
+window.addEventListener('storage', e => { if (!e.key || kept[e.key.slice(4)]) keptCheck(); else if (e.key.startsWith('sfc.gone.')) setTimeout(keptCheck, 300); }); window.addEventListener('pageshow', keptCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keptCheck(); });
 const rowOf = new WeakMap();   // a row in the lists below -> its spot or route: a tap acts on that one, wherever it is in the list by now
 function keptRows(draw) {   // draws the list again after another copy changed it, but keeps each row where a name is being typed
   const ul = $('#markList'), rows = [...ul.children], open = rows.filter(li => li.querySelector('input')), a = document.activeElement, on = open.some(li => li.contains(a)), sel = on && a.tagName === 'INPUT' ? [a.selectionStart, a.selectionEnd] : null; draw(); if (S.hide) return;
@@ -8315,7 +8362,7 @@ async function restoreFile(file) {
   if (file.size > 300e6) { toast('That file is too big to be a backup.'); return; }
   let d; try { d = JSON.parse(await file.text()); } catch (e) { toast('That isn’t a Saltwater Dashboard backup file.'); return; }
   if (!d || d.app !== 'socal-fish-charts') { toast('That isn’t a Saltwater Dashboard backup file.'); return; }   // the id inside stays the old one, so old backups still restore
-  await tracksReady; let nm = 0, nr = 0, nt = 0, nc = 0; const newT = [], offT = [];
+  await tracksReady; keptCheck(); let nm = 0, nr = 0, nt = 0, nc = 0; const newT = [], offT = [];
   for (const m of Array.isArray(d.marks) ? d.marks : []) {
     if (!m || !okNum(m.lat, -90, 90) || !okNum(m.lon, -180, 180) || marks.some(x => sameSpot(x, m))) continue;
     const note = cleanStr(m.note, 300), tags = btagList(m.bot);   // notes and bottom tags come back too
@@ -8369,7 +8416,7 @@ async function importGpx(file) {
   const ok = (lat, lon) => lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
   const txt2 = (el, tag) => { const n = [...el.children].find(c => c.localName === tag); return n ? n.textContent.trim().slice(0, 400) : ''; };   // the point's own note, not a link's
   const from = /navionics/i.test(doc.documentElement.getAttribute('creator') || '') ? 'Navionics' : file.name.replace(/\.gpx$/i, '').slice(0, 40);
-  await tracksReady; let nm = 0, nr = 0, nt = 0, far = 0, dup = 0, left = 0, leftR = 0; const newT = [], wpts = [...doc.getElementsByTagName('wpt')], of = wpts.length > 5000 ? wpts.length : 0;
+  await tracksReady; keptCheck(); let nm = 0, nr = 0, nt = 0, far = 0, dup = 0, left = 0, leftR = 0; const newT = [], wpts = [...doc.getElementsByTagName('wpt')], of = wpts.length > 5000 ? wpts.length : 0;
   for (const w of wpts.slice(0, 5000)) {
     const lat = num(w.getAttribute('lat')), lon = num(w.getAttribute('lon')); if (!ok(lat, lon)) { left++; continue; }
     if (!inBox(lat, lon)) far++;
@@ -10058,7 +10105,7 @@ const crewApi = () => String(store.get('crewApi', '') || CFG.crewApi || '').repl
 // v0.30 Friends (friends.js): a friendship is a pair, a group the server keeps to two phones, kept here in the same list marked
 // pr: 1, with n: the friend's name ('' until they accept), fm: their member id (the maker's phone learns it, and the name, from the
 // member list once they've joined) and nr: the group's change count when the name was last read (names follow name changes).
-let crews = keptOpen('crews', { get: () => crews, key: c => c.i, form: c => crewForm(c), holds: true, show: crewsTaken });   // holds: a group left in one copy of the app stays left, whatever the other one noted about it meanwhile
+let crews = keptOpen('crews', { get: () => crews, form: c => crewForm(c), holds: true, show: crewsTaken });   // holds: a group left in one copy of the app stays left, whatever the other one noted about it meanwhile
 const crewsOn = () => (CFG.friends ? crews : crews.filter(c => !c.pr));   // what the app checks, shows and notifies about: with Friends off, pairs stay stored, untouched
 const grps = () => crews.filter(c => !c.pr);                               // code groups only: a pair never shows as a group
 const pals = () => (CFG.friends ? crews.filter(c => c.pr) : []);           // friends, waiting links and ended ones
@@ -10241,7 +10288,7 @@ function crewFromLink(s) {   // "#crew=…" or a pasted message with the link in
 // v0.30: friends too (pr: 1, and fm: the friend's member id), so a restored phone is still friends with them
 const groupsOut = () => crews.length ? { groups: crews.map(({ i, k, j, n, at, own, m, mid, pr, fm, kp }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}), ...(pr ? { pr: 1 } : {}), ...(pr && fm ? { fm } : {}), ...(pr && kp ? { kp: 1 } : {}) })), me: crewMe(), kept: store.get('crewKept', {}), dels: store.get('crewDel', {}) } : {};
 function groupsIn(d) {   // from a backup file: the groups this phone isn't already in; returns how many
-  let n = 0;
+  let n = 0; keptCheck();
   for (const g of Array.isArray(d.groups) ? d.groups.slice(0, 400) : []) {   // (v0.30: 400, was 50: up to 100 friends come along too)
     if (!g || !CREW_ID.test(g.i || '') || !CREW_KEY.test(g.k || '') || crews.some(x => x.i === g.i)) continue;
     const m = CREW_KEY.test(g.m || '') ? g.m : null, pr = g.pr === 1;   // pr: a friend (its name may be '' while the link waits)
