@@ -258,7 +258,7 @@ window.sfcHomeStart = A => {
   if (hwRow && hwBtn) {
     const paint = () => { hwBtn.textContent = homeWords() ? 'On' : 'Off'; hwBtn.setAttribute('aria-pressed', String(homeWords())); };
     hwRow.hidden = false; paint(); undo.push(() => { hwRow.hidden = true; });
-    onClick(hwBtn, () => { store.set('homeWords', !homeWords()); paint(); tilesWas = ''; });
+    onClick(hwBtn, () => { store.set('homeWords', !homeWords()); paint(); tilesWas = null; });
   }
 
   // ---------- Plan reads in the order a trip is planned, with jump buttons that stay on top (Kyle, Dec 12) ----------
@@ -430,12 +430,17 @@ window.sfcHomeStart = A => {
   const emo = h => (window.sfcIc ? window.sfcIc.emo(h) : h);   // a group message's emoji as the app's icons (app.js)
   function drawTiles() {
     const list = tiles(), el = $('#tiles');
-    const html = list.map((t, i) => `<button type="button" class="htile${list.length % 2 && i === list.length - 1 ? ' wide' : ''}" data-go="${t.id}">
-      <span class="hinner"><span class="htop"><b class="hnum">${i + 2}</b>${t.dot ? `<span class="hdot" aria-label="${t.dot} new">${t.dot > 9 ? '9+' : t.dot}</span>` : ''}<i class="ic ic-${TILE_IC[t.id]}" aria-hidden="true"></i></span>
-      <b class="htname">${esc(t.title)}</b><span class="htsub">${t.lines && t.lines.length ? t.lines.map(l => `<span class="hl">${esc(l)}</span>`).join('<span class="hsep"> · </span>') : emo(esc(t.sub))}</span></span></button>`).join('');
-    if (html !== tilesWas) { el.innerHTML = html; tilesWas = html; }   // redrawn only when it changed, so a focused tile keeps its focus
+    const inside = t => `<span class="hinner"><span class="htop"><b class="hnum">${list.indexOf(t) + 2}</b>${t.dot ? `<span class="hdot" aria-label="${t.dot} new">${t.dot > 9 ? '9+' : t.dot}</span>` : ''}<i class="ic ic-${TILE_IC[t.id]}" aria-hidden="true"></i></span>
+      <b class="htname">${esc(t.title)}</b><span class="htsub">${t.lines && t.lines.length ? t.lines.map(l => `<span class="hl">${esc(l)}</span>`).join('<span class="hsep"> · </span>') : emo(esc(t.sub))}</span></span>`;
+    const now = list.map(inside), had = [...el.children];
+    // only what changed is redrawn, inside its own button: the tides and the wind come in the first seconds, and a button swapped under a finger lost its tap
+    // (home.css: the button itself is what's pressed, never the words in it)
+    if (tilesWas && had.length === list.length && list.every((t, i) => had[i].dataset.go === t.id)) now.forEach((h, i) => { if (h !== tilesWas[i]) had[i].innerHTML = h; });
+    else el.innerHTML = list.map((t, i) => `<button type="button" class="htile${list.length % 2 && i === list.length - 1 ? ' wide' : ''}" data-go="${t.id}">
+      ${now[i]}</button>`).join('');
+    tilesWas = now;
   }
-  let tilesWas = '';
+  let tilesWas = null;
   onClick($('#tiles'), e => {
     const b = e.target.closest('[data-go]'); if (!b) return;
     if (b.dataset.go === 'plan' && $('#p-trip')) { let made = false; try { made = planMade(); } catch (err) { /* no plan */ } if (made) lastTab.plan = 'trip'; }   // a plan made: the tile opens on it
@@ -723,7 +728,7 @@ window.sfcHomeStart = A => {
 
   // each part on its own: a mistake in one leaves that part empty, never Home (and never the app)
   const EMPTY = {
-    tiles: () => { tilesWas = ''; $('#tiles').innerHTML = ''; },
+    tiles: () => { tilesWas = null; $('#tiles').innerHTML = ''; },
     line: () => { $('#line').innerHTML = ''; },
     alert: () => { alertFailed(); },
     picture: () => { picKey = ''; $('#ageChip').hidden = true; $('#picScale').hidden = true; picMissing(true); },
