@@ -32,7 +32,7 @@ These are the words in `watch.py`; change them there first.
 | Source | Speaks after | People lose it at | What people see at first | What to do |
 | --- | --- | --- | --- | --- |
 | The app's data updates | 5 hours | no set time | Every reading in the app is as old as this, and is getting older. The app marks old readings. | Tell Claude today: "the site stopped updating". The place to look is GitHub, Actions, "Daily data and deploy". |
-| The timer that starts data builds | 4 hours | no set time | Little or nothing. GitHub's own slower timer keeps the data building. | Its GitHub key may have expired. The steps for a new one are in data-timer/README.md, under "Switching it on". Never paste the key in a chat. |
+| The timer that starts data builds | 4 hours | no set time | Little or nothing. GitHub's own slower timer keeps the data building. | If a new app version has been going out for hours, this can be that, and it passes. Otherwise its GitHub key may have expired. The steps for a new one are in data-timer/README.md, under "Switching it on". Never paste the key in a chat. |
 | The build's list of satellite downloads | 9 hours | no set time | Probably nothing. The app's Heads up lines about old satellite maps may be missing or out of date. | Tell Claude this week: "status.json isn't being written". |
 | The temperature chart | 9 hours | no set time | The last good chart, with a line saying a new one couldn't be built. | Tell Claude today: "the temperature chart isn't building". This one is usually ours to fix, not NOAA's. |
 | The sharp temperature map | 24 hours | 72 hours | The last good copy, with its date and a line saying so. | Nothing today. NOAA's outages have usually ended by themselves. If this is still open the day before that date, ask Claude to check whether NOAA moved the file and why NASA's copy didn't stand in. |
@@ -48,7 +48,7 @@ These are the words in `watch.py`; change them there first.
 | The hurricane check | 6 hours | 12 hours | The last storm list. | Tell Claude today: "the hurricane check stopped". Between June and November, treat it as urgent. |
 | The bait report | 24 hours | 168 hours | The last bait report, with its date. | Nothing today. If this is still open in two days, ask Claude to check whether the bait site changed its page. |
 | The landings' fish counts | 24 hours | 168 hours | The last fish counts, each with its date. | Nothing today. If this is still open in two days, ask Claude to check whether the count sites changed their pages. |
-| The Baja temperature map | 66 hours | no set time | An older map south of Ensenada, with its date. | Nothing today. It comes from the same NASA map as the gap-free one, so look for a message about that first. |
+| The Baja temperature map | 72 hours | no set time | An older map south of Ensenada, with its date. | Nothing today. The map comes from NASA, or from NOAA's stand-in. If this is still open in two days, ask Claude to check both. |
 | This season's kelp map | 240 hours | no set time | Kelp as it was seen in the last weekly build. | Nothing urgent. Ask Claude to run "Kelp canopy (weekly)" again. |
 
 It also speaks when:
@@ -58,9 +58,11 @@ It also speaks when:
 - a source is missing from the app's files altogether
 
 **A second look first.** Nothing is said about a new problem until it is still there 75 minutes later, in the same run, so one failed build
-(the ocean model failed in 3 of 273) says nothing.
+(the ocean model failed in 3 of 273) says nothing. A source that is missing also needs a newer build to have tried it: the check looks up
+to 3 times, 75 minutes apart, then leaves it for the next check.
 
-**One cause, one message.** The site, the chart's inputs and the radar don't set off the sources that follow from them.
+**One cause, one message.** The site, the chart's inputs and the radar don't set off the sources that follow from them. A message that few buoys report
+is followed by one more if they all stop.
 
 ## Turning it on
 
@@ -75,6 +77,6 @@ It also speaks when:
 - It runs on GitHub, about every 3 hours (up to 3.7 hours apart in December). If GitHub Actions itself is down, nothing is sent.
 - If GitHub refuses the message, the run fails when the problem starts and once a day after that, and GitHub's own email about it goes out.
 - It reads its newest 100 issues. After 100 newer ones by GitHub Actions it could repeat a message. Nothing else here writes issues.
-- Not watched: one of the two fish count sites stopping while the other works, live weather warnings and tides (each phone asks for those itself), the Navy's Baja currents, wave period and direction on their
+- Not watched: a kelp file or the deeper ocean model currents going missing while the rest is fine, one of the two fish count sites stopping while the other works, live weather warnings and tides (each phone asks for those itself), the Navy's Baja currents, wave period and direction on their
   own, NOAA-20, NOAA-21 and Aqua water color (they fill in for Sentinel-3), and whether NASA's stand-in for the sharp map is ready.
 - While NASA's copy stands in for the sharp map, nothing is said: people see the same map.

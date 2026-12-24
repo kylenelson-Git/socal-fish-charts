@@ -94,10 +94,10 @@ edge('the hurricane check', 'storms', 6, S('storms'))
 edge('the bait report', 'bait', 24, S('bait'))
 edge('the fish counts', 'counts', 24, S('landings'))
 f = good(); f['stamps']['feeds']['baja'] = day_ago(100)
-check('B. Baja: a newest day over 66 hours old speaks', bad(f) == {'baja'}, bad(f))
+check('B. Baja: a newest day over 72 hours old speaks', bad(f) == {'baja'}, bad(f))
 f = good(); f['stamps']['feeds']['baja'] = '2026-12-21'   # noon UTC on the 21st: 63 hours
 check('B. Baja: Dec 21\'s map on the evening of Dec 23 is ordinary', bad(f) == set(), bad(f))
-for hh, want in ((5.5, set()), (6.5, {'baja'})):   # noon UTC on the 21st is 65.5, then 66.5 hours back (the build drops it at 72 when the download fails)
+for hh, want in ((11.5, set()), (12.5, {'baja'})):   # noon UTC on the 21st is 71.5, then 72.5 hours back (check.py refuses it past 72)
     t = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc) + dt.timedelta(hours=hh); f = good(t); f['stamps']['feeds']['baja'] = '2026-12-21'
     check(f'B. Baja at {hh + 60:g} hours: {"speaks" if want else "quiet"}', bad(f, t) == want, bad(f, t))
 edge('kelp', 'kelp', 240, ('kelp', 'built'))
@@ -105,9 +105,11 @@ for k in ('wind', 'storms', 'bait', 'landings', 'curfc', 'baja', 'buoys', 'chart
     f = good(); del f['stamps']['feeds'][k]
     check(f'B. {k}: left out of the site speaks at once', bad(f) == {{'landings': 'counts'}.get(k, k)}, bad(f))
 f = good(); f['currents'] = None; del f['stamps']['feeds']['radar'], f['stamps']['feeds']['model']
-check('B. the currents file gone: both radar grids and the model are out', bad(f) == {'radar2', 'radar6', 'model'}, bad(f))
+check('B. the currents file gone: that is the radar (the build drops the file without it), not the model as well', bad(f) == {'radar2', 'radar6'}, bad(f))
 del f['stamps']['feeds']['curfc']
-check('B. and the forecast that went with them is the same problem', bad(f) == {'radar2', 'radar6', 'model'}, bad(f))
+check('B. and the forecast that went with them is the same problem', bad(f) == {'radar2', 'radar6'}, bad(f))
+f = good(); f['currents']['grids'][0]['nowEnd'] = f['currents']['grids'][1]['nowEnd'] = ago(20); f['currents']['grids'][2]['run'] = ago(60)
+check('B. the model old on its own account is still said beside the radar', bad(f) == {'radar2', 'radar6', 'model'}, bad(f))
 def few(f, kind, n, h=7):   # all but n of the stations with this kind of reading fall silent
     for x in [x for x in f['now']['stations'] if kind in x][n:]: x[kind] = ago(h)
 for kind, word in (('waveT', 'waves'), ('windT', 'wind'), ('waterT', 'water temperature')):
@@ -139,6 +141,10 @@ check('C2. radar down: the forecast made from it isn\'t a second problem, nor co
 for h, want in ((15, {'radar6'}), (25, {'radar6', 'curfc'})):
     f = good(); f['currents']['grids'][1]['nowEnd'] = ago(40); f['stamps']['feeds']['curfc'] = ago(h)
     check(f'C2b. one radar grid out, the forecast {h} hours old: {"its own problem" if len(want) > 1 else "follows from the radar"}', bad(f) == want, bad(f))
+f = good(); f['stamps']['feeds']['chart'] = ago(12); f['status']['feeds']['m_mur'] = {'fails': 9, 'good': None}
+check('C3b. the same when the blend has no copy at all', bad(f) == {'blend'}, bad(f))
+f = good(); f['stamps']['feeds']['baja'] = '2026-12-19'; f['status']['feeds']['m_mur']['good'] = ago(30); b, ok = two(NOW, f)
+check('C6. the Baja map comes from the blend: one problem, and the message names both', set(b) == {'blend'} and 'baja' not in ok and 'Baja' in watch.words(['blend'], b, NOW), (b, ok))
 f = good(); f['stamps']['feeds']['chart'] = ago(12); f['status']['feeds']['m_l3s']['good'] = ago(80)
 check('C2c. the sharp map ran out and the chart isn\'t built: the build can do without that map, so both are said', bad(f) == {'chart', 'sharp'}, bad(f))
 f = good(); f['status']['built'] = False; f['stamps']['feeds']['chart'] = ago(12); f['status']['feeds']['m_mur']['good'] = ago(80)
@@ -258,6 +264,34 @@ looks.clear(); turn(hub, later(3), wind_out(later(3), 16), then(good))
 check('E19. a problem already said gets no second look', looks == [], looks)
 hub = Hub(); turn(hub, NOW, wind_out(NOW), then(lambda t: (lambda f: (f['stamps']['feeds'].update(bait=ago(30, t)), f)[1])(wind_out(t))))
 check('E20. one that first shows at the second look waits for its own', len(hub.mail) == 1 and 'ait report' not in hub.issues[0]['body'], hub.issues)
+def lanes_at(f, **k): f['stamps']['lanes'].update(k); return f
+def no_model(now, **k): f = good(now); del f['stamps']['feeds']['model']; f['stamps']['lanes'].update(k); return f
+def run(files, *looks_):   # one check, whose later looks are looks_, 75 minutes apart
+    hub, it, used = Hub(), iter(enumerate(looks_, 1)), []
+    def again(): n, f = next(it); used.append(n); return later(1.25 * n), f
+    turn(hub, NOW, files, again); return hub, len(used)
+A = ago(1)
+hub, n = run(no_model(NOW, hourly=A), *[no_model(later(1.25 * i), hourly=A) for i in (1, 2, 3)])
+check('E22. missing, and no build has tried again since: nothing is said, it waits for the next check', hub.mail == [] and n == watch.LOOKS, (hub.mail, n))
+hub, n = run(no_model(NOW, hourly=A), no_model(later(1.25), hourly=A), no_model(later(2.5), hourly=ago(-2)))
+check('E23. missing, and still missing after a newer build: said at that look', [m[0] for m in hub.mail] == ['new'] and n == 2, (hub.mail, n))
+def no_baja(now, **k): f = good(now); del f['stamps']['feeds']['baja']; f['stamps']['lanes'].update(k); return f
+hub, n = run(no_baja(NOW, full=A), *[no_baja(later(1.25 * i), full=A) for i in (1, 2, 3)])
+check('E24. Baja is made by full builds only: an hourly one since doesn\'t count', hub.mail == [], hub.mail)
+hub, n = run(no_baja(NOW, full=A), no_baja(later(1.25), full=A), no_baja(later(2.5), full=ago(-2)))
+check('E25. a full one does', [m[0] for m in hub.mail] == ['new'], hub.mail)
+hub, n = run({**good(), 'stamps': None}, {**good(later(1.25)), 'stamps': None})
+check('E26. a site that can\'t be read has no builds to wait for', [m[0] for m in hub.mail] == ['new'] and n == 1, (hub.mail, n))
+hub = Hub(); f = good(); few(f, 'waveT', 2); turn(hub, NOW, f)
+f = good(later(3)); f['now']['stations'] = [{**x, **{k: ago(9, later(3)) for k in ('waveT', 'windT', 'waterT') if k in x}} for x in f['now']['stations']]
+turn(hub, later(3), f); turn(hub, later(6), {**f, 'stamps': good(later(6))['stamps']})
+check('E27. a few buoys missing, then all of them: one more message, once', [m[0] for m in hub.mail] == ['new', 'new'], hub.mail)
+for k in range(9, 39, 3): turn(hub, later(k), good(later(k)))
+check('E28. and both close when they are back', [i['state'] for i in hub.issues] == ['closed', 'closed'], hub.issues)
+hub = Hub()
+for k in range(0, 30, 3):
+    f = good(later(k)); f['now']['stations'] = [{a_: v for a_, v in x.items() if a_ != 'waveT' or i < 2} for i, x in enumerate(f['now']['stations'])]; turn(hub, later(k), f)
+check('E29. a few buoys missing for thirty hours: one message', [m[0] for m in hub.mail] == ['new'], hub.mail)
 check('E21. the second look is over an hour later: past the next hourly build', watch.AGAIN_S >= 70 * 60, watch.AGAIN_S)
 
 # ---- F
@@ -291,6 +325,15 @@ for k in watch.SOURCES:
     check(f'G9. {k}, missing: it doesn\'t claim a last copy is showing unless one is', 'None' not in b_ and ('last good copy' not in b_ and 'marked old' not in b_) and len(sees) > 10, b_)
 both = {'radar2': NOW - dt.timedelta(hours=13), 'radar6': NOW - dt.timedelta(hours=14)}
 check('G10. both radar grids out: every current goes with them, and it says so', all('all currents leave the map' in p for p in watch.words(['radar2', 'radar6'], both, NOW).split('###')[1:]))
+early = {'radar2': NOW - dt.timedelta(hours=13), 'radar6': NOW - dt.timedelta(hours=40)}
+b_ = watch.words(['radar6'], early, NOW)
+check('G10b. of two radar grids out, the older one\'s date is only its own', 'by ' + watch.say(early['radar6'] + dt.timedelta(hours=48)) + ', that grid leaves the map' in b_, b_)
+check('G10c. storms missing: what the app really shows', 'National Hurricane Center' in watch.words(['storms'], {'storms': None}, NOW).split('happens next')[0])
+for k, n, h in (('sharp', 'm_l3s', 90), ('blend', 'm_mur', 90), ('tuning', 'm_buoy', 8)):
+    f = good(); f['status']['feeds'][n]['last'] = ago(h); b, ok, how = watch.assess(NOW, f)
+    check(f'G12b. {k}, nothing new in it: the advice points to no date it doesn\'t give', 'that date' not in watch.words([k], b, NOW, how), watch.words([k], b, NOW, how))
+gone2 = {'radar2': None, 'radar6': None}
+check('G10d. both missing outright: it says the model and the forecast went too', all('all currents leave the map' in p for p in watch.words(['radar2', 'radar6'], gone2, NOW).split('###')[1:]))
 check('G11. one out: the others fill in', 'fill in' in watch.words(['radar6'], {'radar6': both['radar6']}, NOW))
 f = good(); f['status']['feeds']['m_mur']['last'] = ago(90); b, ok, how = watch.assess(NOW, f); b_ = watch.words(['blend'], b, NOW, how)
 check('G12. it downloads but holds nothing new: said that way, with no date for a copy running out', 'hold nothing newer than' in b_ and 'If nothing new comes by' not in b_ and 'ran out' not in b_, b_)
@@ -311,6 +354,11 @@ check('H3. GitHub refuses the message: the run fails, so its own email goes out,
 rc, out = turn(broken, NOW, good())
 quiet = [turn(broken, later(k), wind_out(later(k), 13 + k))[0] for k in range(0, 48, 3)]
 check('H3b. GitHub refusing for two days: a red run when the problem starts and one a day, not one every 3 hours', quiet[0] == 1 and 2 <= sum(quiet[3:]) <= 3 and sum(quiet) <= 6, quiet)
+for what, f in (('missing', wind_out(NOW)), ('few', good()), ('stalled', good()), ('the site', {**good(), 'stamps': None})):
+    if what == 'missing': del f['stamps']['feeds']['wind']
+    if what == 'few': few(f, 'waveT', 2)
+    if what == 'stalled': f['status']['feeds']['m_l3s']['last'] = ago(87)
+    red, _ = turn(broken, NOW, f); check(f'H3d. refused at a check that isn\'t the daily one ({what}): the run still fails', red == 1, red)
 t17 = NOW.replace(day=26, hour=17, minute=30)
 late, _ = turn(lambda m, p, b=None: [] if m == 'GET' else broken(m, p), t17, wind_out(t17, 40), lambda: (t17 + dt.timedelta(minutes=75), wind_out(t17 + dt.timedelta(minutes=75), 41)))
 check('H3c. the daily one goes by when the check began, not when its second look ended', late == 1, late)
@@ -361,7 +409,7 @@ check('I3. the timer check as it was unless the switch is 1', "if: vars.SFC_DATA
 check('I4. only the new check may write issues, and it may write nothing else', 'issues: write' in new and 'issues: write' not in old and re.findall(r'(\w+): write', w) == ['issues'], w)
 check('I5. it gets the two scripts and no secret of ours', 'pipeline/watch.py' in new and 'pipeline/lanes.py' in new and 'secrets.' not in w, new)
 check('I6. the trial is by hand only', re.search(r'trial:', old) and "github.event_name == 'workflow_dispatch'" in new, w)
-check('I8. the run has time for both looks', int(re.search(r'timeout-minutes: (\d+)', new).group(1)) * 60 > watch.AGAIN_S + 2 * (sum(watch.WAITS) + 160) + 300, new)
+check('I8. the run has time for both looks', int(re.search(r'timeout-minutes: (\d+)', new).group(1)) * 60 > watch.LOOKS * watch.AGAIN_S + (watch.LOOKS + 1) * (sum(watch.WAITS) + 160) + 300, new)
 check('I7. checks never overlap or get cut off half way', 'cancel-in-progress: false' in w, w)
 print('ALL PASS' if not fails else f'FAILS: {fails}')
 sys.exit(1 if fails else 0)

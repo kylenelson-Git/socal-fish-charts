@@ -36,7 +36,7 @@ jobs:
   watch:
     if: vars.SFC_DATA_ALERTS == '1'
     runs-on: ubuntu-latest
-    timeout-minutes: 110   # a new problem gets a second look 75 minutes later (watch.py AGAIN_S) before anything is said
+    timeout-minutes: 270   # a new problem gets another look 75 minutes later, up to 3 while it waits for a build (watch.py AGAIN_S, LOOKS)
     permissions:
       contents: read
       issues: write   # to open and close its own messages, nothing else
