@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); from fresh import fresh_data
 from crew_dev import DevServer
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes, serialization

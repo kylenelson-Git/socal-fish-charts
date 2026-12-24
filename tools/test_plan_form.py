@@ -9,6 +9,7 @@ import re
 import test_plan_short as S
 import test_trip_restrictions as T
 from playwright.async_api import async_playwright
+import patient   # waits count the page's own time
 
 check, errors, gale, DEC, APR = T.check, T.errors, T.gale, T.DEC, T.APR
 TESTING = "localStorage.setItem('sfc.test', '1'); localStorage.setItem('sfc.state', JSON.stringify({ port: 2 })); localStorage.setItem('sfc.ver', JSON.stringify('0.28.0'));"

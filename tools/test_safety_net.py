@@ -5,7 +5,7 @@ a file in no list, a missing file, a file in two lists, a hang, a crash, a print
 the pinned data, the blocked network and a damaged fixture must all come out right. Then it checks the real
 repository's lists and pinned data.        python3 tools/test_safety_net.py
 """
-import hashlib, json, os, shutil, socket, subprocess, sys, tempfile
+import hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 RUNNER = os.path.join(ROOT, 'tools', 'run_gate.py')
@@ -148,6 +148,68 @@ check('300 requests at once: none is turned away', rc == 0 and 'answered 300 tur
 LATE = "import socket, sys, re\nport = int(re.search(r':(\\d+)/', sys.argv[1]).group(1))\ns = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(1)\nc = []\nfor _ in range(9):\n    x = socket.socket(); x.setblocking(False); x.connect_ex(s.getsockname()); c.append(x)\nimport time; time.sleep(1.5)\nprint('FAIL on purpose'); sys.exit(1)\n"
 rc, out = run(mini({'gate': ['test_late.py']}, {'test_late.py': LATE}))
 check('a failed file says when connections were turned away while it ran', rc == 1 and 'connections turned away while it ran' in out, out)
+# On a busy computer a page can stand still for a second: a test's wait counts the page's own time (tools/patient.py), and a button that isn't there still fails in its own limit
+PATIENT = f"""import asyncio, sys, time
+sys.path.insert(0, {os.path.join(os.path.realpath(ROOT), 'tools')!r})
+from playwright.async_api import async_playwright
+import patient
+async def main():
+    async with async_playwright() as p:
+        pg = await (await p.chromium.launch()).new_page(); await pg.goto(sys.argv[1]); patient.limit(pg, 1500)
+        await pg.evaluate("() => {{ setTimeout(() => {{ const e = performance.now() + 1500; while (performance.now() < e); setTimeout(() => setTimeout(() => {{ window.done = 1; }}, 60), 60); }}, 20); }}")
+        await pg.wait_for_timeout(300); print('stood still:', 'done' if await pg.evaluate('window.done') else 'looked too soon')
+        t = time.monotonic(); await pg.wait_for_timeout(1000); print('quick:', time.monotonic() - t < 1.4)
+        await pg.evaluate("() => {{ window.taps = 0; const b = document.createElement('button'); b.id = 'b'; b.textContent = 'b'; b.onclick = () => window.taps++; document.body.append(b); setTimeout(() => {{ const e = performance.now() + 2500; while (performance.now() < e); }}, 0); }}")
+        await pg.click('#b'); print('tapped after a standstill:', await pg.evaluate('window.taps'))
+        await pg.evaluate("() => {{ document.querySelector('#b').disabled = true; setTimeout(() => {{ document.querySelector('#b').disabled = false; }}, 3000); }}")
+        t = time.monotonic()
+        try: await pg.click('#b'); print('a dead button was tapped')
+        except Exception as e: print('a dead button fails:', type(e).__name__, time.monotonic() - t < 2.9)
+asyncio.run(main())
+"""
+rc, out = run(mini({'gate': ['test_patient.py']}, {'test_patient.py': PATIENT + "print('ALL PASS')"}))
+check('a wait counts the time the page was really running', 'stood still: done' in out and 'quick: True' in out, out)
+check('a tap waits out a page that stands still, and a button dead longer than its limit still fails', 'tapped after a standstill: 1' in out and 'a dead button fails: TimeoutError True' in out, out)
+# A message counts as heard once it stayed up long enough to read; an app that freezes for 10 seconds fails, and a shorter standstill is named
+STILL = PATIENT.split("        await pg.evaluate(")[0] + """        await pg.evaluate("() => { const t = document.createElement('div'); t.id = 'toast'; t.textContent = 'old'; document.body.append(t); window.say = (s, ms) => { t.textContent = s; t.hidden = false; setTimeout(() => { t.hidden = true; }, ms); }; }")
+        await patient.hear(pg); await pg.evaluate("document.querySelector('#toast').classList.toggle('x')"); await pg.wait_for_timeout(1300); print('from before:', repr(await patient.flashed(pg)))
+        await pg.evaluate("() => { say('said just before', 5000); (" + patient.HEAR + ")(); document.querySelector('#toast').classList.toggle('x'); }"); await pg.wait_for_timeout(1300); print('and again:', repr(await patient.flashed(pg)))
+        await pg.evaluate("() => { say('a flash', 40); setTimeout(() => say('a message', 1800), 300); }"); await pg.wait_for_timeout(2600)
+        print('heard:', await patient.heard(pg), '/', await patient.flashed(pg))
+        block = "ms => { setTimeout(() => { const e = performance.now() + ms; while (performance.now() < e); }, 20); }"
+        await pg.evaluate(block, 4000); await pg.wait_for_timeout(300); print('went on')
+        await pg.evaluate(block, 14000)
+        try: await pg.wait_for_timeout(300); print('a frozen app went by')
+        except Exception as e: print('a frozen app fails:', type(e).__name__)
+asyncio.run(main())
+print('ALL PASS')
+"""
+rc, out = run(mini({'gate': ['test_still.py']}, {'test_still.py': STILL}))
+check('a message counts as heard only when it stayed up long enough to read, and one from before does not', 'heard: a message / a flash | a message' in out and "from before: ''" in out and "and again: ''" in out, out)
+check('an app that freezes for 10 seconds fails, and a shorter standstill is named', 'went on' in out and 'a frozen app fails: TimeoutError' in out and re.search(r'A PAGE STOOD STILL: \d times? for 3 seconds or more, the longest [\d.]+ s', out), out)
+# A page that lost one of the app's files fails with an error that names something else: the gate says which file and why. One the test held back itself isn't lost
+LOST = f"""import asyncio, socket, sys, threading
+sys.path.insert(0, {os.path.join(os.path.realpath(ROOT), 'tools')!r})
+from playwright.async_api import async_playwright
+import patient
+drop = socket.socket(); drop.bind(('127.0.0.1', 0)); drop.listen(9)
+def hang_up():
+    while True: c = drop.accept()[0]; c.recv(999); c.close()
+threading.Thread(target=hang_up, daemon=True).start()
+async def main():
+    async with async_playwright() as p:
+        pg = await (await p.chromium.launch()).new_page(); await pg.route('**/held.js', lambda r: r.abort()); await pg.goto(sys.argv[1])
+        await pg.evaluate("p => Promise.all(['held.js', `http://127.0.0.1:${{p}}/home.js?v=1`].map(u => new Promise(r => {{ const s = document.createElement('script'); s.onerror = s.onload = r; s.src = u; document.head.append(s); }})))", drop.getsockname()[1])
+        await pg.wait_for_timeout(300)
+asyncio.run(main())
+"""
+rc, out = run(mini({'gate': ['test_lost.py']}, {'test_lost.py': LOST + "print('FAIL a button is missing'); sys.exit(1)"}))
+check('a failed file names the app files its pages lost, and why', rc == 1 and re.search(r"test_lost\.py \(exit code 1; app files did not load: home\.js \(net::ERR_\w+, \dx, first at [\d.]+ s\)", summary(out) + out) and 'held.js' not in out.split('app files did not load', 1)[1], out)
+rc, out = run(mini({'gate': ['test_lost.py']}, {'test_lost.py': LOST + "print('ALL PASS')"}))
+check('one that passes all the same still says so', rc == 0 and '1 passed' in summary(out) and 'APP FILES THAT DID NOT LOAD: home.js' in out, out)
+ONCE = LOST.replace("asyncio.run(main())", "import os\nif not os.path.exists('once'): open('once', 'w').close(); asyncio.run(main())\nelse: print('FAIL something else'); sys.exit(1)")
+rc, out = run(mini({'gate': ['test_lost.py']}, {'test_lost.py': ONCE}), '--repeat', '2')
+check('a file lost in one round is not blamed for the next', rc == 1 and out.count('home.js') == 1 and 'FAIL something else' in out, out)
 EARLY = "print('FAIL the early one: 3')\nfor i in range(40): print('PASS', i)\nprint('40 passed, 1 failed')\n"
 for more in ([], ['--jobs', '2']):
     rc, out = run(mini({'gate': ['test_early.py', 'test_ok.py']}, {'test_early.py': EARLY, 'test_ok.py': OK}), *more)
