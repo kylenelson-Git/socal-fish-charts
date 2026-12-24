@@ -170,7 +170,13 @@ async def main():
                 for la, lo, z in ((32.9, -117.9, 9), (32.75, -117.6, 10), (32.9, -117.6, 11), (32.7, -117.45, 11), (33.0, -118.1, 10), (32.85, -118.35, 11), (32.5, -117.4, 10), (32.6, -117.35, 12), (33.3, -117.8, 11), (32.6, -117.7, 10), (32.45, -117.55, 11), (33.1, -117.5, 10)):
                     await look(pg, (la, lo), z); r = await pg.evaluate(hits); seen += r["labels"]; words += r["n"]; bad += [[la, lo, z, x] for x in r["over"]]
                 check(f"names_{k}_the_words_keep_off_every_name_and_mark", not bad and seen > 20 and words >= 6, [bad[:8], len(bad), seen, words])
-                await look(pg, (32.5, -117.4), 10); await pg.evaluate("sfcT.ahead.set('2026-12-14', 'am')"); await pg.wait_for_timeout(300); r = await pg.evaluate(hits); check(f"names_{k}_also_on_a_day_picked_without_a_move", not r["over"], r); await close(ctx, f"names_{k}", errs)
+                await look(pg, (32.5, -117.4), 10); await pg.evaluate("sfcT.ahead.set('2026-12-14', 'am')"); await pg.wait_for_timeout(300); r = await pg.evaluate(hits); check(f"names_{k}_also_on_a_day_picked_without_a_move", not r["over"] and r["n"] > 0, r)
+                if k == "390":   # a word already up stays the same word while nothing under it changed; a new map never waits for a lifted finger; one bad pass doesn't stop the next
+                    same = await pg.evaluate("(() => { const a = [...document.querySelectorAll('.nopred')]; sfcT.labels.fit(); const b = [...document.querySelectorAll('.nopred')]; return a.length > 0 && a.length === b.length && a.every((e, i) => e === b[i]); })()"); check("names_the_words_dont_hop_or_redraw", same)
+                    held = await pg.evaluate("(() => { const m = sfcT.map.getContainer(), e = t => new PointerEvent(t, { pointerId: 7, isPrimary: true, pointerType: 'touch', bubbles: true }); m.dispatchEvent(e('pointerdown')); sfcT.ahead.set('2026-12-13', 'pm'); const n = document.querySelectorAll('.nopred').length; dispatchEvent(e('pointerup')); return n; })()"); await pg.wait_for_timeout(400)
+                    check("names_no_old_word_stays_under_a_held_finger", held == 0 and (await pg.evaluate(hits))["n"] > 0, held)
+                    await pg.evaluate("(() => { const f = L.marker; L.marker = (ll, o) => { if (o && o.icon && /nopred/.test(o.icon.options.html || '')) throw new Error('made up'); return f(ll, o); }; try { sfcT.map.setView([32.6, -117.7], 10, { animate: false }); } catch (e) {} L.marker = f; })()"); await look(pg, (32.5, -117.4), 10); r = await pg.evaluate(hits); check("names_one_bad_pass_doesnt_stop_the_next", r["n"] > 0 and r["labels"] > 20, r)
+                await close(ctx, f"names_{k}", errs)
 
         async def scale():
             ctx, pg, errs = await page(); await look(pg, AT); r = {}

@@ -2393,7 +2393,7 @@ function lineFit() {   // one line on every phone: the short label, then smaller
   for (let n = innerWidth < 360 ? 1 : 0; n < 5; n++) { b.className = ['', 't1', 't1 t2', 't1 t2 t3', 't1 t2 t4'][n]; if (b.lastChild.getBoundingClientRect().right <= b.getBoundingClientRect().right + .5 && b.scrollWidth <= b.clientWidth) break; }
 }
 if (window.ResizeObserver) { new ResizeObserver(lineFit).observe($('#readout')); const o = new ResizeObserver(lineRoom); o.observe($('#navbar')); o.observe($('#navDash')); }
-addEventListener('sfc-ahead', () => lineSet());
+addEventListener('resize', lineRoom); addEventListener('sfc-ahead', () => lineSet());
 let lineAsked = 0, lineBack = 0;
 function lineAsk() {   // no file, or a day-old one: ask as one of the two spots opens, at most once a minute (every ten with an old one)
   if (!CFG.ahead.line || (AHEAD && Date.now() - AHEAD.made < 864e5) || Date.now() - lineAsked < (AHEAD ? 6e5 : 6e4)) return; lineAsked = Date.now(); loadAhead();
@@ -2406,7 +2406,7 @@ function rdAll(open) {   // everything, or short again
   r.classList.toggle('brief', !open); r.scrollTop = 0; m.textContent = open ? 'Less ▴' : 'More ▾';
   for (const b of [m, r.querySelector('#rdName')]) b.setAttribute('aria-expanded', open);
   if (open) wxReadoutWire(r);   // the wind strip scrolls to its hour only once it shows
-  rdAside(); if (!rdHeld) rdInSight();
+  lineRoom(); rdAside(); if (!rdHeld) rdInSight();
 }
 function rdAside() {   // the button strip steps aside while a spot is open; on small phones, and under everything, the map views too
   const r = $('#readout'), b = document.body.classList; b.toggle('spot-open', !r.hidden); b.toggle('spot-all', !r.hidden && !r.classList.contains('brief'));
@@ -3762,7 +3762,7 @@ function fitLabels() {
   // 9. the bait boats: the drawing, or with no room a small mark that still opens
   barges.forEach(({ x, q }, i) => { const big = place([[q.x - 17, q.y - 17]], 34, 34, `t${i}`); add(baitL, L.latLng(x.lat, x.lon), `baiticon${big ? '' : ' far'}`, `<div class="bm">${big ? BAIT_ICON : ''}</div>`, { pane: 'tags', size: 34, shape: [big ? [-17, -17, 34, 34] : [-6, -6, 12, 12]], title: x.name, tap: () => baitOpen(x) }); });
   // Only what changed is touched: a mark keeps its place on the page, so a finger, a keyboard or a drag on it is never cut off
-  labBusy = true; aheadWords(clear, take); labBusy = false;
+  labBusy = true; part(() => aheadWords(clear, take)); labBusy = false;
   labBoxes = taken.slice(stays).map(o => map.containerPointToLayerPoint([o[0], o[1]])).map((p, i) => { const o = taken[stays + i]; return [p.x, p.y, p.x + o[2] - o[0], p.y + o[3] - o[1]]; }); labBoatAt = boatM ? map.latLngToLayerPoint(boatM.getLatLng()) : null;
   labBusy = true; const seen = new Set();
   for (const o of out) {
@@ -9247,14 +9247,14 @@ function setAhead(day, part) {   // puts a predicted map on screen; false when i
   if (playT) { clearInterval(playT); playT = null; } if (!NOWD) NOWD = { temp, brk: D.brk, iso: D.iso };
   if (!aSel) map.attributionControl.addAttribution(A_CREDIT); const same = !!aSel && aSel.day === day && aSel.part === part; if (!same) sureShow(false);
   dayIdx = null; aSel = m; temp = m.f; D.brk = []; D.iso = [];   // no breaks and no degree lines: they belong to another day
-  buildLines(); computeRange(); water.redraw(); apply(); paintStamp(); rdAgain(); fitLabels(); hud(); if (same && !$('#sureCard').hidden) sureFill(); return true;
+  buildLines(); computeRange(); water.redraw(); apply(); paintStamp(); rdAgain(); aheadWipe(); fitLabels(); hud(); if (same && !$('#sureCard').hidden) sureFill(); return true;
 }
 // where the last good file is saved on the phone, whatever address it came from (the iPhone app keeps a real file; the cache's name for it is never asked for online)
 const A_KEPT = 'https://kept.invalid/ahead.json', aheadBox = () => caches.open('sfc-data');
 const aheadKeep = txt => NATIVE ? SFCN.write('ahead.json', txt) : aheadBox().then(c => c.put(A_KEPT, new Response(txt)));
 const aheadKept = async () => { const x = NATIVE ? await SFCN.read('ahead.json') : await (await aheadBox()).match(A_KEPT).then(q => q && q.text()); return x ? JSON.parse(x) : null; };
 const A_CREDIT = 'Prediction: Saltwater Dashboard, from NOAA satellite readings';
-function aheadLeave() { if (!aSel) return; aSel = null; map.attributionControl.removeAttribution(A_CREDIT); sureShow(false); if (aheadL) aheadL.clearLayers(); }   // (the caller puts the other map on)
+function aheadLeave() { if (!aSel) return; aSel = null; map.attributionControl.removeAttribution(A_CREDIT); sureShow(false); aheadWipe(); }   // (the caller puts the other map on)
 function aheadBack() {   // today's map again, and the currents with it when they showed the same day
   if (!CFG.ahead.map) return; if (aSel) { if (curSel && curDayNow() === aSel.day) curSel = null; setDay(null); hud(); } shelfUI();
 }
@@ -9308,17 +9308,22 @@ function aheadHtml(ll) {   // the tapped place under More
   const r = aheadRange(ll.lat, ll.lng, aSel.day, aSel.part), s = AHEAD.start[aSel.part];
   return `<span class="big">${r ? `${half(r.lo)} to ${half(r.hi)}°F` : 'No prediction here'}</span> <span class="rdday">${esc(tapDay(ll))}</span>${r ? ` <span class="fine">${aSel.part === 'pm' ? 'at the surface; ' : ''}our estimate, from satellite readings through ${dayWord(s)} ${lab(s)}</span>` : ''}`;
 }
+let aheadPut = null;   // the words up now: { k: the view they were placed in, at }
+function aheadWipe() { aheadPut = null; if (aheadL) aheadL.clearLayers(); }   // another map, or none: never left for a lifted finger
 function aheadWords(clear, take) {   // "No prediction" written on the stripes: up to four times, only where the words fit wholly inside a gap in the water. The last of the map's own words (fitLabels): clear of every name and mark
-  if (aheadL) aheadL.clearLayers(); if (!aSel) return; if (!aheadL) aheadL = L.layerGroup().addTo(map);
+  if (!aSel) return; if (!aheadL) aheadL = L.layerGroup().addTo(map);
   const r0 = map.getContainer().getBoundingClientRect(), v = $('#views').getBoundingClientRect(), low = $('#lowLeft').getBoundingClientRect(), W = r0.width, top = Math.max(20, v.bottom - r0.top + 16), end = (low.height ? low.top : r0.bottom) - r0.top - 16, put = [], at = [];
+  const c = map.getCenter(), k = [c.lat, c.lng, map.getZoom(), W, top, end, S.cross].join(), fits = ([x, y]) => clear(x - 54, y - 11, 108, 22), keep = ([x, y]) => take(x - 54, y - 11, 108, 22);
+  if (aheadPut && aheadPut.k === k && aheadPut.at.length && aheadPut.at.every(fits)) { aheadPut.at.forEach(keep); return; } aheadWipe();   // (the same view with nothing new under them: they stay)
   const blank = (x, y) => { const q = map.containerPointToLatLng([x, y]), d = depth && depth(q.lat, q.lng); return inChartGrid(q.lat, q.lng) && d > 1 && temp(q.lat, q.lng) == null; };
   for (let y = top; y <= end; y += 22) for (let x = 62; x <= W - 122; x += 22) at.push([x, y, Math.hypot(x - W / 2, y - (top + end) / 2)]);
   for (const [x, y] of at.sort((a, b) => a[2] - b[2])) {
-    if (put.length === 4) break; if (!clear(x - 54, y - 11, 108, 22) || put.some(p => Math.abs(p[0] - x) < 170 && Math.abs(p[1] - y) < 110)) continue;
+    if (put.length === 4) break; if (!fits([x, y]) || put.some(p => Math.abs(p[0] - x) < 170 && Math.abs(p[1] - y) < 110)) continue;
     if (S.cross && Math.abs(x - W / 2) < 84 && Math.abs(y - r0.height / 2) < 38) continue;   // not under the crosshair
-    let ok = true; for (let i = -4; ok && i <= 4; i++) for (const j of [-14, 0, 14]) if (!blank(x + i * 14.5, y + j)) { ok = false; break; } if (!ok) continue; put.push([x, y]); take(x - 54, y - 11, 108, 22);
+    let ok = true; for (let i = -4; ok && i <= 4; i++) for (const j of [-14, 0, 14]) if (!blank(x + i * 14.5, y + j)) { ok = false; break; } if (!ok) continue; put.push([x, y]); keep([x, y]);
     aheadL.addLayer(L.marker(map.containerPointToLatLng([x, y]), { pane: 'tags', interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: '<div class="nopred">No prediction</div>', iconSize: [108, 22], iconAnchor: [54, 11] }) }));
   }
+  aheadPut = { k, at: put };
 }
 
 // ---------- spots: one-tap save, paste or import, share by link ----------
