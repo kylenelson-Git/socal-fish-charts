@@ -189,6 +189,13 @@ jobs:
       - name: Surface currents, buoy readings, the wind map, live bait, the landings' fish counts, Baja and hurricanes
         if: env.SFC_LANE != 'quick'
         working-directory: pipeline
+        # The fish counts switch (pipeline/landings.py, plans/fishcount-switch.md) is the repository variable SFC_FISH_COUNTS (Settings >
+        # Secrets and variables > Actions > Variables), so it needs no release. Not set: on, the landings' counts are read from the Fish
+        # Reports Network. "0" pauses them from the next hourly build: no request to those sites; the last counts stay up with their date,
+        # marked paused. One place for the beta, the iPhone app and the paid app, which all read this site's data/landings.json. Only this
+        # step gets it: the test gate runs in the same job, on counts that are on.
+        env:
+          SFC_FISH_COUNTS: ${{ vars.SFC_FISH_COUNTS || '1' }}
         run: |
           timeout 420 python3 currents.py || echo "::warning::No current data this run"
           timeout 300 python3 model_currents.py || echo "::warning::No model currents for the outer waters this run"
