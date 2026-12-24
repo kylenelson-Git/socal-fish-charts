@@ -8279,7 +8279,7 @@ $('#hideBtn').onclick = () => setHide(!S.hide); $('#hideBtn2').onclick = () => s
 // ---------- the U.S.–Mexico line (NOAA, treaty boundary) and Mexican waters ----------
 const borderL = L.layerGroup().addTo(map);
 function drawBorder() {
-  borderL.clearLayers(); const b = SP.boundary; if (!b || b.length < 2) return;
+  borderL.clearLayers(); const b = SP.boundary; if (!b || b.length < 2) { fitLabels(); return; }
   borderL.addLayer(L.polyline(b, { pane: 'lines', color: '#ffffff', weight: 5, opacity: .75, interactive: false }));
   borderL.addLayer(L.polyline(b, { pane: 'lines', color: '#b45309', weight: 2.4, dashArray: '10 6', interactive: false }));
   fitLabels();   // (its name slides along it: the label rules)
@@ -10815,7 +10815,7 @@ async function load() {
     $('#port').innerHTML = opts; $('#port2').innerHTML = opts;
     $('#planPort').innerHTML = opts; $('#planPort').value = S.port; planPortUI();
     $('#port').value = $('#port2').value = S.port;
-    labHold = true; try { buildLines(); buildMarkers(); buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); } finally { labHold = false; }   // the labels are placed once, by drawBorder, not after each of these
+    labHold = true; try { buildLines(); buildMarkers(); buildBuoyTags(); drawMarks(); drawSaved(); renderSpots(); renderToday(); computeRange(); apply(); } finally { labHold = false; labelsSoon(); }   // the labels are placed once, by drawBorder, not after each of these
     if ($('#home').hidden) water.redraw(); else setTimeout(() => water.redraw());   // under Home the colors can wait until Home itself is up to date
     drawBorder();
     loadTides(); loadCurrents(); loadNow(); loadForecast(); loadAlerts(); loadCatches(); loadWind(); loadBait(); loadLandings(); loadStorms(); if (bajaWanted()) loadBaja(); if (wxLiveOn()) loadLive(); loadMpa(); loadStruct(); loadPipes(); loadBlocks().then(drawBlocks); loadPlaces(); loadRock(); loadUsgs();
