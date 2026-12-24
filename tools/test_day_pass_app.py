@@ -220,11 +220,16 @@ async def main():
             await day(pg, 'temps', 'Latest'); s = await st(pg); await pg.click('#navDashBtn'); await pg.wait_for_timeout(400); more = await pg.evaluate("document.querySelector('#navDash .nd-more').textContent"); check(f"{n}_latest_reads_as_before", "tripes" not in s["stamp"] and "Water " in more and "Latest map" not in more, [s["stamp"], more]); await pg.click('#navDashBtn')
             await day(pg, 'temps', '12:40 PM'); await pg.click('#navFull'); s = await st(pg); check(f"{n}_full_map_has_the_key_again", "Cloud, not seen" in s["key"] and "tripes" not in s["stamp"], [s["key"], s["stamp"]]); await close(ctx, n, errs)
 
+        async def goto_old():   # yesterday's pass always keeps its day, however little room the label has
+            ctx, pg, errs = await page(SIZES["320"], day=made("2026-12-11T20:40Z", cloud=lambda la, lo: la < 33.43), fix=FIX.replace(day=12, hour=19), app=lambda j: {**j, "built": "2026-12-12T18:35Z"}, state={"navDash": False}, gps=True)
+            await day(pg, 'temps', '12:40 PM'); await pg.evaluate("a => window.__fix(...a)", BOAT); await pg.evaluate("a => void sfcT.map.fire('click', { latlng: L.latLng(a[0], a[1]) })", TO); await pg.wait_for_timeout(700); await pg.click('#goIt'); s = await st(pg, 600)
+            check("2_goto_yesterdays_pass_says_its_day", "Fri 12:40 PM · stripes: cloud" in s["stamp"], s["stamp"]); await pg.evaluate("document.querySelector('#stamp').style.maxWidth = '150px'"); s = await st(pg, 500); check("2_goto_and_still_with_no_room", "Fri 12:40 PM" in s["stamp"] and s["stampFits"], [s["stamp"], s["stampFits"]]); await close(ctx, "goto_old", errs)
+
         async def keys():
             ctx, pg, errs = await page((1280, 800), day=made()); await pg.focus("#tempsDay"); await pg.keyboard.press("Enter"); await shelf(pg); await pg.focus("#wbShelf [data-day=pass]"); await pg.keyboard.press("Enter"); s = await st(pg, 700)
             check("keyboard_picks_the_pass", "1:40 PM" in s["day"], s["day"]); lab = await pg.get_attribute("#tempsDay", "aria-label"); check("the_button_is_named_for_a_screen_reader", "Today" in lab and "1:40 PM" in lab, lab); lab = await pg.get_attribute("#stamp", "aria-label"); check("so_is_the_label", "1:40 PM" in lab, lab); await close(ctx, "keys", errs)
 
-        jobs = {"choice": choice, "scale": scale, "readings": readings, "leaves": leaves, "offline": offline, "bad": bad, "together": together, **{f"goto_{k}": (lambda k=k: goto(k)) for k in ("320", "390", "side_small")}, "goto_gale": lambda: goto("320", gale()), **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
+        jobs = {"choice": choice, "scale": scale, "readings": readings, "leaves": leaves, "offline": offline, "bad": bad, "together": together, **{f"goto_{k}": (lambda k=k: goto(k)) for k in ("320", "390", "side_small")}, "goto_old": goto_old, "goto_gale": lambda: goto("320", gale()), **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}, "keys": keys}
         gate = asyncio.Semaphore(3)
         async def run(n, f):
             async with gate:
