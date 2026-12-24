@@ -1,4 +1,4 @@
-"""iPhone app: when iOS clears the catch log's database and leaves the rest, the log comes back from the copy inside the app, and an emptied log is never written over that copy (Dec 24, 2026).
+"""iPhone app: when iOS clears the catch log's database and leaves the rest, the log comes back from the copy inside the app, and an emptied log is never written over that copy. A backup or a restore waits for it, and groups, friends and photos come back too (Dec 24, 2026).
 The app runs in Chrome with a stand-in for the iPhone side, as in test_native_sim.py; its files are kept in this script. Every catch and position here is invented.
     python3 tools/run_gate.py --only test_app_copy.py   (or: python3 -m http.server 8796 -d web &  python3 tools/test_app_copy.py)"""
 import asyncio, datetime, json, sys, time
@@ -30,12 +30,13 @@ async def main():
         b = await p.chromium.launch()
         class Phone: pass
         async def phone(fill=True):   # an iPhone with the app; fill: five catches (one with a photo) and a spot, all in the copy too
-            f = Phone(); f.files, f.bad, f.stuck, f.gate = {}, set(), False, asyncio.Event(); f.ctx = await b.new_context(service_workers='block', viewport={'width': 390, 'height': 844}, device_scale_factor=1, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
+            f = Phone(); f.files, f.bad, f.stuck, f.slow, f.gate = {}, set(), False, False, asyncio.Event(); f.ctx = await b.new_context(service_workers='block', viewport={'width': 390, 'height': 844}, device_scale_factor=1, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             async def native(plugin, method, o):
                 if plugin == 'Geolocation': return {"timestamp": 0, "coords": {"latitude": 33.29, "longitude": -118.27, "accuracy": 8}}
                 if plugin != 'Filesystem': return {}
                 key = f"{o.get('directory', '')}:{o.get('path', '')}"
                 if f.stuck and 'mine' in key + o.get('from', ''): await f.gate.wait(); raise Exception("closed")
+                if f.slow and 'mine' in key: await f.gate.wait()
                 if (method, key) in f.bad: raise Exception("can't")
                 if method == 'writeFile': f.files[key] = o["data"]; return {"uri": "x"}
                 if method == 'readFile' and key in f.files: return {"data": f.files[key]}
@@ -122,6 +123,45 @@ async def main():
         # a phone too full to take the log back: the copy keeps it
         f = await phone(); was = copied(f); await closed(f); f.stuck = True; await start(f); await f.pg.evaluate("(() => { const p0 = IDBObjectStore.prototype.put; window.__heal = () => { IDBObjectStore.prototype.put = p0; }; IDBObjectStore.prototype.put = function (...a) { if (this.name === 'log' || this.name === 'photos') throw new DOMException('full', 'QuotaExceededError'); return p0.apply(this, a); }; })()")
         f.stuck = False; f.gate.set(); await f.pg.wait_for_timeout(5000); check("a_full_phone_keeps_the_copy", copied(f) == was and any(k.startswith(PH) for k in f.files), [len(copied(f)), list(f.files)]); await closed(f, wipe=False); await start(f)
-        check("and_the_log_comes_back_when_theres_room", await until(lambda: back(f)) and (await look(f))[0] == f.was, len((await look(f))[0])); await f.ctx.close(); await b.close()
+        check("and_the_log_comes_back_when_theres_room", await until(lambda: back(f)) and (await look(f))[0] == f.was, len((await look(f))[0])); await f.ctx.close()
+
+        # groups and friends only: they come back too
+        async def groups():
+            crew = lambda ch, n, **k: {"i": ch * 22, "k": ch * 43, "n": n, "at": 1764550000000, "own": False, "j": ch * 42 + "A", "m": ch * 42 + "E", "mid": ch * 16, **k}; both = [crew("a", "Test boats"), crew("c", "Sam", pr=1, fm="d" * 16, kp=1)]
+            f = await phone(fill=False); await f.pg.evaluate("d => sfcT.chat.into(d)", {"groups": both, "me": "Tester"}); held = lambda: [g["k"] for g in json.loads(f.files.get(COPY) or '{}').get("groups", [])]; inapp = lambda: f.pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews') || '[]').map(g => g.k)")
+            async def copied2(): return len(held()) == 2
+            await until(copied2); keys = held(); await closed(f, "(() => { const t = localStorage.getItem('sfc.test'); localStorage.clear(); localStorage.setItem('sfc.test', t); localStorage.setItem('sfc.ver', '\"9\"'); })()"); await start(f)
+            async def got2(): return len(await inapp()) == 2
+            ok = await until(got2, 6); say = await says(f); await f.pg.wait_for_timeout(3500); check("groups_and_friends_alone_come_back", len(keys) == 2 and ok and await inapp() == keys and held() == keys, [keys, await inapp(), held()]); check("and_it_says_what_came_back", say == 'Your groups and friends came back from the copy saved inside the app.' and not f.errs, [say, f.errs]); await f.ctx.close()
+
+        # a backup or a restore in the first seconds waits for the log
+        OLD = json.dumps({**json.loads(BACKUP), "log": [{**entry("c1", 1), "notes": "old words"}], "photos": {}, "marks": [{"name": "Old reef", "lat": 33.4, "lon": -118.4, "type": "pin", "t": "2026-11-01T00:00:00.000Z"}]})
+        spots = lambda f: f.pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]').map(m => m.name)")
+        backups = lambda f: [json.loads(v) for k, v in f.files.items() if 'saltwater-dashboard-backup' in k]
+        async def early(kind):
+            f = await phone(); await closed(f); f.gate = asyncio.Event(); f.slow = True; await start(f); await f.pg.evaluate("localStorage.removeItem('sfc.lastBackup')")
+            if kind == 'backup': await f.pg.evaluate("document.querySelector('#setBackup').click()")
+            else: await f.pg.evaluate("t => { sfcT.imp.restore(t); }", OLD)
+            await f.pg.wait_for_timeout(1500); f.slow = False; f.gate.set(); done = lambda: more(f, kind); await until(done, 9); await f.pg.wait_for_timeout(700); say = await says(f); log, ph = await look(f)
+            if kind == 'backup':
+                bk = backups(f); check("a_backup_in_the_first_seconds_has_the_whole_log", len(bk) == 1 and sorted(bk[0]["log"], key=lambda e: e["id"]) == f.was and len(bk[0]["photos"]) == 1 and 'Backup saved (1 mark, 0 routes, 0 tracks, 5 catches). Keep it somewhere private' in say, [[len(x["log"]) for x in bk], say])
+            else:
+                check("a_restore_in_the_first_seconds_waits_for_the_newer_log", log == f.was and 'Old reef' in await spots(f), [[(e["id"], e["notes"], e["photo"]) for e in log], await spots(f), say])
+            check(f"{kind}_early_no_errors", not f.errs, f.errs); await f.ctx.close()
+        async def more(f, kind): return bool(backups(f)) if kind == 'backup' else 'Old reef' in await spots(f)
+        async def unreadable():
+            f = await phone(); was = f.files[COPY]; await closed(f); f.bad.add(('readFile', COPY)); await start(f); await f.pg.evaluate("localStorage.removeItem('sfc.lastBackup')"); await f.pg.evaluate("document.querySelector('#setBackup').click()"); await until(lambda: more(f, 'backup')); await f.pg.wait_for_timeout(400); say = await says(f); bk = backups(f)
+            check("a_backup_without_the_log_says_so", len(bk) == 1 and len(bk[0]["marks"]) == 1 and 'Your catch log isn’t all back yet from the copy saved inside the app' in say and 'Keep your older backups' in say and not await f.pg.evaluate("localStorage.getItem('sfc.lastBackup')"), [len(bk), say])
+            await f.pg.evaluate("t => { sfcT.imp.restore(t); }", OLD); await f.pg.wait_for_timeout(1200); say = await says(f); check("a_restore_before_the_log_is_back_says_so", 'Nothing was restored' in say and 'isn’t all back yet' in say and not (await look(f))[0] and 'Old reef' not in await spots(f) and f.files[COPY] == was, [say, len((await look(f))[0])])
+            await closed(f, "['logBack', 'tracksFill'].forEach(k => localStorage.setItem('sfc.' + k, String(Date.now() - 7e5)))", wipe=False); f.bad.add(('readFile', LOST)); await start(f); await until(lambda: moved(f)); await f.pg.wait_for_timeout(500); await f.pg.evaluate("t => { sfcT.imp.restore(t); }", OLD); await until(lambda: more(f, 'restore')); await f.pg.wait_for_timeout(500); say = await says(f)
+            check("once_its_put_aside_a_restore_works_and_says_so", 'Restored 1 mark' in say and '1 catch ' in say and 'couldn’t be read' in say and len((await look(f))[0]) == 1, [say, len((await look(f))[0])]); check("unreadable_log_no_errors", not f.errs, f.errs); await f.ctx.close()
+
+        # everything cleared, and one photo's file can't be read just then: it's tried again
+        async def photo_later():
+            f = await phone(); pic = next(k for k in f.files if k.startswith(PH)); data = f.files[pic]; f.bad.add(('readFile', pic)); await closed(f, "(() => { const t = localStorage.getItem('sfc.test'); localStorage.clear(); localStorage.setItem('sfc.test', t); localStorage.setItem('sfc.ver', '\"9\"'); })()"); await start(f)
+            async def five(): return len((await look(f))[0]) == 5
+            await until(five); await f.pg.wait_for_timeout(3500); log, ph = await look(f); check("a_photo_that_cant_be_read_isnt_dropped", len(log) == 5 and f.files.get(pic) == data and 'Reef' in await spots(f), [len(log), ph, list(f.files)])
+            await closed(f, wipe=False); f.bad.clear(); await start(f); ok = await until(lambda: back(f), 8); log, ph = await look(f); check("and_comes_back_once_it_can", ok and len(ph) == 1 and log == f.was and await until(lambda: ready(f, 5)) and await spots(f) == ['Reef'], [[e["photo"] for e in log], ph, await spots(f)]); check("photo_no_errors", not f.errs, f.errs); await f.ctx.close()
+        await asyncio.gather(groups(), early('backup'), early('restore')); await asyncio.gather(unreadable(), photo_later()); await b.close()
     print(f"\n{passes} passed, {len(fails)} failed" + (': ' + ', '.join(fails) if fails else '')); sys.exit(1 if fails else 0)
 asyncio.run(main())
