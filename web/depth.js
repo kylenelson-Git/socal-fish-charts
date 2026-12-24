@@ -4,7 +4,10 @@
    NOAA sends it as LERC (about 55 KB; v0.10.0) or, as a fallback, an LZW-compressed TIFF (about 95 KB), both decoded here.
    Near shore in U.S. waters (to about 400 ft), zoom 14 and closer use the app's own tiles instead (tiles/usgs, listed in
    data/usgs.json): the USGS 1 m Southern California survey model blended with NOAA's mosaic (pipeline/usgs_depth.py),
-   the same 258×258 grid, about 10 KB each. Zoom 16 is made from the zoom-15 tile. Any problem with one: NOAA's tile instead. */
+   the same 258×258 grid, about 10 KB each. Zoom 16 is made from the zoom-15 tile. Any problem with one: NOAA's tile instead.
+   Two of NOAA's models count from high water, so their depths are brought to low water here, as every tile is read; and ten
+   places are listed where NOAA's sources disagree, so no screen shows a number there. The evidence for both is in
+   pipeline/depth_places.json (tools/test_depth_places.py keeps the two the same). */
 (() => {
 'use strict';
 const SCALE = 4;                 // NOAA multiplies meters by 4 before rounding to 16-bit integers (quarter-meter steps)
@@ -13,6 +16,27 @@ const NODATA = -32768;
 const FT = 3.28084;
 const BASE = 'https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_global_mosaic/ImageServer/exportImage';
 const RR = encodeURIComponent(JSON.stringify({ rasterFunction: 'Arithmetic', rasterFunctionArguments: { Raster: '$$', Raster2: SCALE, Operation: 3 }, outputPixelType: 'S16' }));
+
+// ---------- where NOAA's depths need help (pipeline/depth_places.json has the evidence) ----------
+// Boxes are [south, west, north, east]. HIGH_IN counts from high water, except HIGH_NOT, where the Orange County and San Diego
+// models lie on top. HIGH_Q: the tide between high and low water there, in quarter-meters (1.5 m, 4.9 ft).
+const HIGH_IN = [[33.77, -120.51, 34.62, -119.14], [33.20, -119.14, 34.20, -117.80]];
+const HIGH_NOT = [[32.62, -118.90, 33.85, -117.45], [32.45, -117.83, 33.60, -117.00]];
+const HIGH_Q = 6;
+const DOUBT = [[32.383, -117.33, 32.452, -117.25], [32.045, -118.292, 32.10, -118.236], [32.008, -118.226, 32.022, -118.21], [33.189, -119.524, 33.205, -119.476],
+  [33.236, -119.649, 33.251, -119.625], [33.200, -119.29, 33.221, -119.274], [33.245, -119.322, 33.259, -119.299], [33.942, -120.398, 33.969, -120.378],
+  [33.982, -118.816, 33.996, -118.794], [34.114, -120.452, 34.127, -120.431]];
+const inAny = (boxes, la, lo) => boxes.some(b => la >= b[0] && la <= b[2] && lo >= b[1] && lo <= b[3]);
+const highWater = (la, lo) => inAny(HIGH_IN, la, lo) && !inAny(HIGH_NOT, la, lo);
+const doubt = (la, lo) => inAny(DOUBT, la, lo);
+const toLow = q => (q < 0 ? Math.min(-1, q + HIGH_Q) : q);   // quarter-meters, up from the sea: water stays water (never under 1 ft), land stays put
+const lowWaterFt = (ft, la, lo) => (ft > 0 && highWater(la, lo) ? Math.max(FT / SCALE, ft - HIGH_Q * FT / SCALE) : ft);   // the same, for a depth in feet
+function lowWater(g, z, x, y) {   // a whole NOAA tile, in place
+  const n = N * 2 ** z, lon = i => (x * N + i - PAD + .5) / n * 360 - 180, lat = j => Math.atan(Math.sinh(Math.PI * (1 - 2 * (y * N + j - PAD + .5) / n))) * 180 / Math.PI;
+  const s = lat(M - 1), t = lat(0), w = lon(0), e = lon(M - 1); if (!HIGH_IN.some(b => b[0] <= t && b[2] >= s && b[1] <= e && b[3] >= w)) return g;
+  for (let j = 0; j < M; j++) { const la = lat(j); for (let i = 0; i < M; i++) { const k = j * M + i, v = g[k]; if (v !== NODATA && v < 0 && highWater(la, lon(i))) g[k] = toLow(v); } }
+  return g;
+}
 
 // ---------- TIFF LZW (MSB-first codes, 9–12 bits, "early change") ----------
 function lzw(src, outLen) {
@@ -89,12 +113,12 @@ function readTiff(buf) {
 
 // ---------- the app's own tiles (USGS + NOAA blend): "SFD1", then a zlib stream of 16-bit differences ----------
 // Each sample minus the one to its left; a row's first sample minus the first of the row above; 16-bit wrap-around.
-let U14 = null, U15 = null, gen = 0; const SRC = new Set();   // tiles built (zoom 14 and 15, "x/y"); grids in the cache that came from them
+let U14 = null, U15 = null, REV = new Map(), gen = 0; const SRC = new Set();   // tiles built (zoom 14 and 15, "x/y"); grids in the cache that came from them
 function setUsgs(ix) {
   if (!ix || !Array.isArray(ix.tiles) || typeof DecompressionStream === 'undefined') return false;   // older phones: NOAA's tiles
-  const a = new Set(), b = new Set();
-  for (const [x, y, kids, has14] of ix.tiles) { if (has14) a.add(x + '/' + y); for (let k = 0; k < 4; k++) if (kids >> k & 1) b.add((2 * x + (k & 1)) + '/' + (2 * y + (k >> 1))); }
-  U14 = a; U15 = b; gen++;
+  const a = new Set(), b = new Set(), rev = new Map();
+  for (const [x, y, kids, has14, v] of ix.tiles) { if (v) rev.set(x + '/' + y, v); if (has14) a.add(x + '/' + y); for (let k = 0; k < 4; k++) if (kids >> k & 1) b.add((2 * x + (k & 1)) + '/' + (2 * y + (k >> 1))); }
+  U14 = a; U15 = b; REV = rev; gen++;
   for (const k of [...cache.keys()]) { const [z, x, y] = k.split('/').map(Number); if (usgsOf(z, x, y)) cache.delete(k); }   // NOAA copies loaded before the list came
   for (const k of [...pending.keys()]) { const [z, x, y] = k.split('/').map(Number); if (usgsOf(z, x, y)) pending.delete(k); }   // and ones still on the way (v0.9.8: on a slow
   return true;                                                                                     // connection they used to land after the list and stick)
@@ -107,7 +131,9 @@ function usgsOf(z, x, y) {
   if (z === 16) return U15.has((x >> 1) + '/' + (y >> 1)) ? [15, x >> 1, y >> 1] : null;
   return null;
 }
-const usgsUrl = (z, x, y) => new URL(`tiles/usgs/${z}/${x}/${y}.bin`, document.baseURI).href;   // absolute, like NOAA's: the offline caches compare full addresses
+// Absolute, like NOAA's: the offline caches compare full addresses. A square built again (the list's fifth number) has a new address, so
+// a phone that keeps the old one asks for the new; first = the address it had before, which is what an older offline save holds.
+const usgsUrl = (z, x, y, first) => { const v = !first && REV.get((x >> z - 14) + '/' + (y >> z - 14)); return new URL(`tiles/usgs/${z}/${x}/${y}.bin${v ? '?v=' + v : ''}`, document.baseURI).href; };
 async function readSfd(buf) {
   const b = new Uint8Array(buf);
   if (b.length < 8 || b[0] !== 83 || b[1] !== 70 || b[2] !== 68 || b[3] !== 49) throw new Error('not a depth tile');
@@ -244,8 +270,10 @@ function noaa(z, x, y) {
   const grid = (url, read) => fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
     .then(buf => { const t = read(buf); if (t.w !== M || t.h !== M) throw new Error('unexpected size'); return t.data; });
   // offline, a map saved before v0.10.0 has the TIFF: that's what the fallback finds there
-  return grid(noaaUrl(z, x, y), readLerc).catch(e => { if (lercErrs++ < 3) console.warn('depth tile ' + z + '/' + x + '/' + y + ' (LERC): ' + e.message + ', trying the TIFF'); return grid(noaaUrl(z, x, y, true), readTiff); });
+  return grid(noaaUrl(z, x, y), readLerc).catch(e => { if (lercErrs++ < 3) console.warn('depth tile ' + z + '/' + x + '/' + y + ' (LERC): ' + e.message + ', trying the TIFF'); return grid(noaaUrl(z, x, y, true), readTiff); })
+    .then(g => lowWater(g, z, x, y));
 }
+const own = url => fetch(url).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then(readSfd);
 function get(z, x, y) {
   const k = z + '/' + x + '/' + y;
   if (cache.has(k)) { const v = cache.get(k); cache.delete(k); cache.set(k, v); return Promise.resolve(v); }
@@ -253,7 +281,7 @@ function get(z, x, y) {
   const u = usgsOf(z, x, y), g0 = gen;
   let from = !!u;
   const mine = !u ? null : z === 16 ? get(15, x >> 1, y >> 1).then(g => { if (!SRC.has(15 + '/' + (x >> 1) + '/' + (y >> 1))) throw new Error('parent from NOAA'); return upsample(g, x & 1, y & 1); })
-    : fetch(usgsUrl(u[0], u[1], u[2])).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then(readSfd);
+    : own(usgsUrl(u[0], u[1], u[2])).catch(e => { const was = usgsUrl(u[0], u[1], u[2], true); if (was === usgsUrl(u[0], u[1], u[2])) throw e; return own(was); });   // no signal: the copy saved before it was built again
   const p = (mine ? mine.catch(e => { from = false; if (usgsErrs++ < 3) console.warn('depth tile ' + k + ': ' + e.message + ', using NOAA'); return noaa(z, x, y); }) : noaa(z, x, y))
     .then(g => { if (!from && gen !== g0 && usgsOf(z, x, y)) return g;   // a NOAA copy that the list has since replaced: draw it once, don't keep it
       // An empty raster is a valid encoding, but cannot fill the map. Let later views try again.
@@ -415,5 +443,5 @@ function shade(g, pxM, zf = 10) {
   }
   return out;
 }
-window.SFCDepth = { readSfd, get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, SCALE, FT, NODATA, N, PAD, M };
+window.SFCDepth = { readSfd, get, peek, sample, contours, roughness, slope, highSpots, shade, tileUrl, noaaUrl, readTiff, readLerc, lzw, setUsgs, usgsOf, isUsgs, doubt, DOUBT, lowWaterFt, SCALE, FT, NODATA, N, PAD, M };
 })();

@@ -298,8 +298,8 @@ function scaleNm() {   // a thin line of nautical miles, true at the middle of t
   el.textContent = `${n} nm`; el.style.width = `${(n / nm * 100).toFixed(1)}px`;
 }
 map.whenReady(scaleNm); map.on('zoomend moveend resize', scaleNm);
-for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['tags', 428], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;   // Dec 14 review, item 8: the buoy temperature tags, bait barges and landing marks ('tags') sit just under the town names; the user's own marks, boat and pins stay on top
-for (const n of ['water', 'depth', 'cur']) map.getPane(n).style.pointerEvents = 'none';
+for (const [n, z] of [['relief', 200], ['sat', 210], ['chart', 250], ['water', 350], ['depth', 380], ['doubt', 385], ['wind', 390], ['cur', 400], ['lines', 420], ['pipes', 425], ['tags', 428], ['places', 430], ['trk', 600], ['marks', 610]]) map.createPane(n).style.zIndex = z;   // Dec 14 review, item 8: the buoy temperature tags, bait barges and landing marks ('tags') sit just under the town names; the user's own marks, boat and pins stay on top
+for (const n of ['water', 'depth', 'doubt', 'cur']) map.getPane(n).style.pointerEvents = 'none';
 
 // NOAA's services render each tile on request: we ask for the tile's exact Web Mercator box, at the screen's pixel density.
 const DPR = Math.min(2, Math.max(1, Math.round(window.devicePixelRatio || 1)));
@@ -1050,6 +1050,15 @@ function depthAt(ll) {
 function fetchDepth(ll, coarse) {   // coarse (v0.18.4): for a catch or the boat, ask only for a wide zoom-9 tile (about 40 nm across), never one that pins the spot
   const z = coarse ? 9 : Math.max(9, Math.min(16, Math.round(map.getZoom()))), p = map.project(ll, z), tx = Math.floor(p.x / 256), ty = Math.floor(p.y / 256);
   return DL.get(z, tx, ty).then(g => DL.sample(g, p.x - tx * 256, p.y - ty * 256));
+}
+// The places where NOAA's depth sources disagree (DOUBT in depth.js): no screen gives a depth there. Land that the survey does show, an islet, is still land.
+const depthDoubt = (ll, ft) => DL.doubt(ll.lat, ll.lng) && !(ft != null && ft <= 0);
+const DOUBT_SAY = '<strong>Uncertain</strong> <span class="fine">NOAA’s depth sources disagree here. Use the chart and your sounder.</span>';
+{ // stripes over each, above the depth colors and below every line, mark and name; fitLabels writes the words
+  const at = L.svg({ pane: 'doubt', padding: .3 });
+  for (const [s, w, n, e] of DL.DOUBT) L.rectangle([[s, w], [n, e]], { pane: 'doubt', renderer: at, interactive: false, color: '#1d2b38', weight: 1.4, dashArray: '5 4', fillColor: 'url(#doubtStripes)', fillOpacity: 1 }).addTo(map);
+  const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs'); defs.innerHTML = '<pattern id="doubtStripes" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="9" fill="#dfe5ea" fill-opacity=".3"/><rect width="2" height="9" fill="#0b2239" fill-opacity=".42"/></pattern>';
+  const svg = map.getPane('doubt').querySelector('svg'); svg.insertBefore(defs, svg.firstChild);
 }
 const ftText = ft => ft == null ? '—' : ft <= 0 ? 'land or dry' : `${Math.round(ft)} ft · ${(ft / 6).toFixed(ft < 60 ? 1 : 0)} fm`;
 
@@ -2369,12 +2378,12 @@ function showReadout(ll, spot = null, buoy = null) {
   const port = SP.ports[S.port], pp = port ? L.latLng(port.lat, port.lon) : null;
   const cls = v => v < .12 ? 'clear blue' : v < .25 ? 'blue-green' : v < .6 ? 'green' : 'dirty green';
   const ageI = c != null && chlAge ? chlAge[Math.round((ll.lat - G.lat0) / G.res) * G.nx + Math.round((ll.lng - G.lon0) / G.res)] : -1;
-  const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null;
+  const ftNow = depthAt(ll), dCoarse = depth ? depth(ll.lat, ll.lng) : null, ftRough = dCoarse == null ? null : DL.lowWaterFt(dCoarse * 3.28084, ll.lat, ll.lng), unsure = depthDoubt(ll, ftNow !== undefined ? ftNow : ftRough);   // the rough chart comes from the same NOAA depths
   rdSure = ftNow != null && ftNow <= 0; rdLand = rdSure || (ftNow === undefined && dCoarse != null && dCoarse <= 0);   // sure: the survey says land, not only the rough chart
-  const depthHtml = ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${depthSrcUsgs(ll) ? 'USGS 1 m survey' : 'NOAA depth survey'}</span>`
-    : `${dCoarse == null ? '—' : '≈' + ftText(dCoarse * 3.28084)} <span class="fine">coarse grid, checking NOAA…</span>`;
+  const depthHtml = unsure ? DOUBT_SAY : ftNow !== undefined ? `<strong>${ftText(ftNow)}</strong> <span class="fine">${depthSrcUsgs(ll) ? 'USGS 1 m survey' : 'NOAA depth survey'}</span>`
+    : `${ftRough == null ? '—' : '≈' + ftText(ftRough)} <span class="fine">coarse grid, checking NOAA…</span>`;
   r.innerHTML = `
-    <div class="pos"><button class="rdname" type="button" id="rdName" aria-expanded="false"><b class="sh${spot || buoy ? '' : ' at'}">${rdTitle(ll, spot, buoy)}</b><span class="lg">${esc(gps(ll))}</span></button><span class="rdsub sh" id="rdSub"><span id="rdDeep">${rdDeep(ftNow !== undefined ? ftNow : dCoarse == null ? null : dCoarse * 3.28084, ftNow === undefined)}</span><span id="rdFar" aria-live="off"></span></span><button class="x" type="button" aria-label="Close">×</button></div>
+    <div class="pos"><button class="rdname" type="button" id="rdName" aria-expanded="false"><b class="sh${spot || buoy ? '' : ' at'}">${rdTitle(ll, spot, buoy)}</b><span class="lg">${esc(gps(ll))}</span></button><span class="rdsub sh" id="rdSub"><span id="rdDeep">${unsure ? 'Depth uncertain' : rdDeep(ftNow !== undefined ? ftNow : ftRough, ftNow === undefined)}</span><span id="rdFar" aria-live="off"></span></span><button class="x" type="button" aria-label="Close">×</button></div>
     ${rdNote(spot)}
     ${(() => { const x = STORMS.length ? stormConeAt(ll) : null; return x ? `<div class="mxrow storm"><i class="ic ic-storm" aria-hidden="true"></i> <strong>Inside ${esc(stormTitle(x))}’s forecast cone</strong><span class="fine">: NHC expects its center to pass within this area in the next 5 days. Plan › Today has the advisory.</span></div>` : ''; })()}
     ${inMexico(ll) ? '<div class="mxrow"><i class="ic ic-flag" aria-hidden="true"></i> <strong>Mexican waters</strong><span class="fine">: you need a Mexican fishing license and a boat permit (CONAPESCA); Mexican rules apply, not California’s.</span></div>' : ''}
@@ -2425,8 +2434,8 @@ function showReadout(ll, spot = null, buoy = null) {
   if (ftNow != null && ftNow <= 0) onLand();
   if (ftNow === undefined) {
     const mine = () => !!rdArgs && rdArgs[0] === ll && !r.hidden;   // a slow answer for the last tap never lands on this one
-    const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; el.innerHTML = `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
-    fetchDepth(ll).then(show).catch(() => false).then(ok => { if (!ok && mine()) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth tiles unavailable right now)'; } });
+    const show = ft => { const el = $('#rdDepth'); if (!mine() || !el) return true; if (ft === undefined) return false; const no = depthDoubt(ll, ft); el.innerHTML = no ? DOUBT_SAY : `<strong>${ftText(ft)}</strong> <span class="fine">NOAA depth survey</span>`; const dp = $('#rdDeep'); if (dp) dp.textContent = no ? 'Depth uncertain' : rdDeep(ft); if (ft != null) { rdLand = rdSure = ft <= 0; rdFresh(); } if (ft != null && ft <= 0) onLand(); return true; };
+    fetchDepth(ll).then(show).catch(() => false).then(ok => { if (!ok && !unsure && mine()) { const el = $('#rdDepth .fine'); if (el) el.textContent = 'coarse grid (NOAA depth tiles unavailable right now)'; } });
   }
 }
 map.on('click', e => {
@@ -2452,7 +2461,7 @@ function hud() {
     const ll = map.getCenter(), ft = depthAt(ll), t = temp ? temp(ll.lat, ll.lng) : null, day = dayIdx != null && HIST ? ` ${lab(HIST.days[dayIdx].day)}` : '';   // a day or an hour the map was moved to is named beside its number
     const inBay = !!bayAt(ll.lat, ll.lng), cd = !inBay && (C || BC) ? curDesc(curMapAt(ll.lat, ll.lng)) : null, at = curShown() !== 'off' && curSel ? ` ${curHour()}` : '';
     const cur = inBay ? 'Bay: tide sets the flow' : cd ? `<i class="cw">Current </i>${esc(curShort(cd))}${cd.word !== 'Slack' && cd.way !== 'none' ? ` to ${cd.comp}` : ''}${at}` : at ? `No current reading${at}` : '';
-    const w = S.mode === 'wind' ? wxHud(ll) : null, dTxt = ft === undefined ? '…' : ft == null ? '—' : ft <= 0 ? 'land' : `${Math.round(ft).toLocaleString('en-US')} ft`, line = a => a.filter(Boolean).map(x => `<span>${x}</span>`).join(' ');
+    const w = S.mode === 'wind' ? wxHud(ll) : null, dTxt = depthDoubt(ll, ft) ? 'depth uncertain' : ft === undefined ? '…' : ft == null ? '—' : ft <= 0 ? 'land' : `${Math.round(ft).toLocaleString('en-US')} ft`, line = a => a.filter(Boolean).map(x => `<span>${x}</span>`).join(' ');
     const deg = t != null ? `${t.toFixed(1)}°F${day}` : '', where = [esc(gpsC(ll)), farOf(ll)];
     hudEl.classList.toggle('wx', !!w);
     const html = w ? `<div class="d">${line([w.big])}</div>${w.sub ? `<div class="s">${line([w.sub])}</div>` : ''}<div class="s m">${line([dTxt, deg, cur])}</div><div class="s m">${line(where)}</div>`   // Wind view: the forecast you picked leads
@@ -3672,6 +3681,11 @@ function fitLabels() {
   buoys.forEach(({ y, q }, i) => part(() => { const t = `${y.f24.toFixed(1)}°`, w = Math.max(38, textW(t, '600 12px') + 13), h = 22;
     const c = place([[q.x - w / 2, q.y - 11], [q.x + 7, q.y - 11], [q.x - w - 7, q.y - 11], [q.x - w / 2, q.y + 6], [q.x - w / 2, q.y - 28], [q.x + 7, q.y - 28], [q.x + 7, q.y + 6], [q.x - w - 7, q.y - 28], [q.x - w - 7, q.y + 6], ...out4(q, w, 11)], w, h, `b${i}`, q), on = c && c[1] === q.y - 11 && c[0] === q.x - w / 2;
     add(buoysL, L.latLng(y.lat, y.lon), 'buoyd', `${on ? '' : '<i class="buoydot"></i>'}${c ? `<div class="buoytag" style="left:${Math.round(c[0] - q.x)}px;top:${Math.round(c[1] - q.y)}px;width:${Math.ceil(w)}px">${t}</div>` : ''}`, { pane: 'tags', shape: [[-5, -5, 10, 10], ...(c ? [[c[0] - q.x, c[1] - q.y, w, h]] : [])], title: `Buoy: ${t}F`, tap: () => showReadout(L.latLng(y.lat, y.lon), null, y) }); }));
+  // where the depths are in doubt, in as much of the place as is on the screen (and before the names, which can wait)
+  if (z >= 11) for (const [s, w, n, e] of DL.DOUBT) part(() => {
+    const a = at(n, w), c = at(s, e), t = 'Depth uncertain', tw = Math.ceil(textW(t, '600 12px')) + 14, th = 20, l = Math.max(a.x, 2), r = Math.min(c.x, W - 2), u = Math.max(a.y, 2), d = Math.min(c.y, H - 2); if (r - l < 6 || d - u < 6) return;
+    const cx = (l + r) / 2, cy = (u + d) / 2, xs = [cx, l + (r - l) * .25, l + (r - l) * .75].map(x => side(x - tw / 2, tw)), ys = [cy + 6, cy - 26, cy - 10, u + (d - u) * .8 - 10, u + (d - u) * .2 - 10, d + 4, u - 24], got = place(ys.flatMap(y => xs.map(x => [x, y])), tw, th); if (!got) return;
+    const q = at((s + n) / 2, (w + e) / 2); add(borderN, L.latLng((s + n) / 2, (w + e) / 2), 'sname dbt', `<div class="lbl" style="left:${Math.round(got[0] - q.x)}px;top:${Math.round(got[1] - q.y)}px;width:${tw}px">${t}</div>`, { pane: 'tags' }); });
   // 5. the big towns, 6. canyon names (in Mexican waters always with their note), 7. the spots' names, 8. small towns and piers
   const word = x => { const q = at(x.ll.lat, x.ll.lng); if (!near(q, 160)) return; const h = x.note ? 30 : 17, w = x.k === 'canyon' && x.note ? Math.max(placeWidth(x), textW(x.note, '650 11px')) + 2 : placeWidth(x) + 2, mid = (dy, dx = 0) => [q.x + dx - w / 2, q.y + dy - h / 2];
     const tries = x.k === 'pier' ? [0, -9, 9].map(dy => [q.x - w + 6, q.y + dy - h / 2]) : x.pin ? [0, 5, -5, 35, -35].flatMap(dx => [mid(x.note ? 23 : 17, dx), mid(x.note ? -23 : -17, dx)]) : x.k === 'canyon' ? [[0], [-15], [15], [30], [0, 25], [15, 25], [30, 25], [0, -25], [15, -25], [-30], [45], [-15, 25], [-15, -25], [30, -25], [0, 45], [15, 45], [0, -45], [15, -45], [60]].map(a => mid(...a))
@@ -7179,7 +7193,7 @@ async function captureConditions(ll, when) {
     const bw = nearestObs(ll, 'waterF'); if (bw) c.buoy = { f: bw.waterF, at: bw.name, nm: +bw.nm.toFixed(0) };
   }
   let ft = depthAt(ll); if (ft === undefined) { try { ft = await soon(fetchDepth(ll, true)); } catch (e) { ft = undefined; } }
-  if (ft != null) c.depthFt = Math.round(ft);
+  if (ft != null && !depthDoubt(ll, ft)) c.depthFt = Math.round(ft);
   try { const td = await soon(tideAt(ll.lat, ll.lng, when)); if (td !== undefined) c.tide = td; } catch (e) { /* offline: no tide */ }
   return c;
 }
@@ -7604,7 +7618,7 @@ function placeOnMap({ from, say, snaps, done, after }) {   // done(place, the sa
   let at = null, name = '', pin = null;
   const show = () => {
     const d = placeDoubt(at), ft = depthAt(at);
-    $('#plAt').innerHTML = `<strong>${esc(gps(at))}</strong>${name ? `<br>${esc(name)}, from My spots` : ''}${!d && ft > 0 ? `<br>${ftText(ft)}` : ''}${d ? `<br><strong>${esc(d)} Use it anyway?</strong>` : ''}`;
+    $('#plAt').innerHTML = `<strong>${esc(gps(at))}</strong>${name ? `<br>${esc(name)}, from My spots` : ''}${!d && depthDoubt(at, ft) ? '<br>Depth uncertain' : !d && ft > 0 ? `<br>${ftText(ft)}` : ''}${d ? `<br><strong>${esc(d)} Use it anyway?</strong>` : ''}`;
     $('#plUse').textContent = d ? 'Use it anyway' : 'Use this place';
   };
   const move = (ll, snap = true) => {
@@ -7651,7 +7665,7 @@ async function condFor(e, ll, when) {
   const held = {}, readPlace = k => (old.held && readAt({ ...old.held[k], t: e.t }, null)) || { lat: p0.lat, lon: p0.lng };
   if (stay) for (const k of HERE_KEYS) if (old[k] != null) { c[k] = old[k]; if (k === 'depthFt' && old.held && old.held.depthFt) held.depthFt = old.held.depthFt; }
   for (const k of ['depthFt', 'tide']) if (c[k] == null && old[k] != null && (k === 'depthFt' || same)) {
-    const x = readPlace(k), d = off(x); if (d > NEAR_NM) continue;
+    const x = readPlace(k), d = off(x); if (d > NEAR_NM || (k === 'depthFt' && d > .001 && depthDoubt(ll))) continue;
     c[k] = old[k]; if (d > .001) held[k] = { lat: +x.lat.toFixed(6), lon: +x.lon.toFixed(6) }; if (k === 'tide' && old.filled && old.filled.tide) c.filled = { tide: true };
   }
   if (Object.keys(held).length) c.held = held;
@@ -8847,6 +8861,9 @@ async function findHighSpots() {
   const W = nx * 256, H = ny * 256, E = new Float32Array(W * H).fill(NaN), K = DL.FT / DL.SCALE, M = DL.M, P = DL.PAD;
   tiles.forEach(([tx, ty], i) => { const g = grids[i]; if (!g) return; const ox = (tx - tx0) * 256, oy = (ty - ty0) * 256;
     for (let j = 0; j < 256; j++) for (let x = 0; x < 256; x++) { const v = g[(j + P) * M + x + P]; if (v !== DL.NODATA && v < 0) E[(oy + j) * W + ox + x] = v * K; } });
+  for (const [s, w, n, e] of DL.DOUBT) {   // a place whose depths are in doubt is left out, and so is any top beside it judged by them
+    const a = map.project([n, w], z), c = map.project([s, e], z), x0 = Math.max(0, Math.floor(a.x - tx0 * 256)), x1 = Math.min(W, Math.ceil(c.x - tx0 * 256));
+    for (let j = Math.max(0, Math.floor(a.y - ty0 * 256)); j < Math.min(H, Math.ceil(c.y - ty0 * 256)); j++) if (x1 > x0) E.fill(NaN, j * W + x0, j * W + x1); }
   // smallest rise that counts, by zoom: zoomed out only big humps and bank tops, close in a few-foot rock pile
   const base = { 11: 40, 12: 20, 13: 10, 14: 6, 15: 4, 16: 3 }[z], ringM = pxMeters(z, map.getCenter().lat) * 20;
   const found = DL.highSpots(E, W, H, { ringPx: 20, minDepth: 8, maxDepth: 3000, minRise: d => Math.max(base, d * .03), max: 20 });
@@ -8988,7 +9005,8 @@ $('#navEnd').onclick = stopNav; $('#navFull').onclick = () => navHide(true); $('
 // the dashboard: big tiles for the helm (open or hidden with one tap, remembered); the thin bar is what's left when it's hidden
 let navDep = null;   // { ll, ft, busy, t } the chart's depth under the boat
 function navDepthFt(ll) {
-  const d = depthAt(ll); if (d !== undefined) { navDep = { ll, ft: d, t: Date.now() }; return d; }
+  const d = depthAt(ll); if (depthDoubt(ll, d)) return NaN;   // in doubt: no number
+  if (d !== undefined) { navDep = { ll, ft: d, t: Date.now() }; return d; }
   if (!navDep || (!navDep.busy && (map.distance(navDep.ll, ll) > 150 || Date.now() - navDep.t > 20000))) {
     navDep = { ...(navDep || { ll, ft: null }), busy: true, t: Date.now() };
     fetchDepth(ll, true).then(ft => { navDep = { ll, ft: ft == null ? null : ft, t: Date.now() }; if (navTo) navDash(); }).catch(() => { navDep = { ll, ft: null, t: Date.now() }; });
@@ -9038,7 +9056,7 @@ function navDash(msg) {
     [eta ? eta.replace(/\s?[AP]M$/, '') : 'Now', eta ? eta.slice(-2) : ''],
     [vmg == null ? '—' : vmg.toFixed(1), vmg == null ? 'speed to spot' : vmg < 0 ? 'kn · going away' : 'kn toward it', vmg != null && vmg < 0],
     [xte == null ? '—' : Math.abs(xte).toFixed(2), xte == null ? 'from your start' : Math.abs(xte) < .01 ? 'nm · on it' : `nm ${xte > 0 ? 'right' : 'left'}`],
-    [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']]);
+    Number.isNaN(dep) ? ['—', 'uncertain'] : [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']]);
   set(E.more, [wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`].filter(Boolean).join(' · ')); navDashMore();
 }
 $('#navDashBtn').onclick = () => { S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); };   // (with Layers open the big dash is away, and Dash brings it back)
