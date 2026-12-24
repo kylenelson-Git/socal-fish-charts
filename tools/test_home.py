@@ -817,10 +817,11 @@ async def main():
         await ctx.close()
 
         # ---- 8b. the tides, the wind and group news arrive in the first seconds and change a tile's words: a tap that has begun still counts
-        for go, sec in (("groups", "groups"), ("plan", "plan"), ("log", "log"), ("settings", "settings")):
+        # (a mouse press, on the words of the four small tiles and on the Map tile's tide; a touch in Chromium never lost it)
+        for go, sec, on in (("groups", "groups", ""), ("plan", "plan", ""), ("log", "log", ""), ("settings", "settings", ""), ("map", "map", "#line .hcell:last-child .hval")):
             ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", tides=TIDES)
             WORDS = "document.querySelector('#tiles [data-go=plan] .htsub').textContent"; was = await pg.evaluate(WORDS)
-            r = await pg.evaluate("g => { const b = document.querySelector(`#tiles [data-go=${g}] .htname`).getBoundingClientRect(); return [b.x + 12, b.y + b.height / 2]; }", go)
+            r = await pg.evaluate("q => { const b = document.querySelector(q).getBoundingClientRect(); return [b.x + 12, b.y + b.height / 2]; }", on or f"#tiles [data-go={go}] .htname")
             await pg.mouse.move(*r); await pg.mouse.down(); await pg.clock.set_system_time(FIX + datetime.timedelta(hours=7)); await pg.evaluate("document.querySelector('#homePic').style.width = '50%'")
             for _ in range(40):
                 if await pg.evaluate(WORDS) != was: break
