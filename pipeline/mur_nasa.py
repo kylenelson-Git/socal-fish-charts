@@ -23,7 +23,9 @@ MAX_BYTES = 20_000_000               # a day's box is under 1 MB; more means the
 STEP, STRIDE = 0.01, 2
 T_MIN, T_MAX = 5.0, 35.0             # degrees C, all but the coldest and warmest 1% of the water
 MED_MIN, MED_MAX = 9.0, 28.0         # and the day's median
-MIN_WATER = 0.3                      # the blend has no gaps: at least this share of the box has a value (the rest is land)
+MIN_WATER = 0.65                     # the blend has no gaps: every real day had a value on 70.1% of the box (35,658 of 50,851 cells, Dec 18 to 23, 2026); the rest is land
+WHOLE = True                         # a short set could share no day with an older sharp map, and big_model.py needs one: our full copy is better
+MAX_DAY_H = 132                      # no chart without the blend, so NASA's copy may be as old as NOAA's can get: 72 hours kept, its newest day up to 60 hours old when downloaded
 HEADER = "time,latitude,longitude,analysed_sst\nUTC,degrees_north,degrees_east,degree_C\n"
 NAME = re.compile(r"(\d{8})090000-JPL-L4_GHRSST-SSTfnd-MUR-GLOB-v02\.0-fv04\.1")
 # the box, on the grid's cell centers (89.99 S going north, 179.99 W going east)
@@ -72,9 +74,13 @@ def compare(nasa_csv, noaa_csv):
         diff = (m.analysed_sst_x - m.analysed_sst_y)[wa & wb].abs()
         out["days"][t[:10]] = {"cells_nasa": int((a.time == t).sum()), "cells_noaa": int((b.time == t).sum()), "same_place": len(m), "water_nasa": int(wa.sum()), "water_noaa": int(wb.sum()),
                                "water_both": int((wa & wb).sum()), "nasa_C": [round(float(x), 2) for x in m.analysed_sst_x.quantile([0, .01, .5, .99, 1])] if wa.any() else None,
-                               "within_0.01C": round(float((diff <= 0.01).mean()), 4) if len(diff) else None, "worst_C": round(float(diff.max()), 3) if len(diff) else None}
+                               "within_0.01C": round(float((diff <= 0.01).mean()), 4) if len(diff) else None, "worst_C": round(float(diff.max()), 3) if len(diff) else None,
+                               "middle_C": round(float((m.analysed_sst_x - m.analysed_sst_y)[wa & wb].median()), 3) if len(diff) else None}
+    # NASA works recent days out again as more satellite passes come in, so a copy taken a day earlier differs there, most on its newest
+    # day (Dec 24, 2026: the oldest shared day equal to the last digit, the newest up to 1.5 C apart). Places and coast must match on every
+    # day, the oldest shared day in its temperatures too, and no day may be off as a whole.
     d = list(out["days"].values())
-    out["pass"] = len(d) >= 2 and all(x["same_place"] == x["cells_nasa"] == x["cells_noaa"] and x["water_both"] == x["water_nasa"] == x["water_noaa"] > 0 and x["within_0.01C"] >= 0.99 for x in d)
+    out["pass"] = len(d) >= 3 and all(x["same_place"] == x["cells_nasa"] == x["cells_noaa"] and x["water_both"] == x["water_nasa"] == x["water_noaa"] > 0 and abs(x["middle_C"]) <= 0.3 for x in d) and d[0]["within_0.01C"] >= 0.99
     return out
 
 def probe(outdir, noaa):
