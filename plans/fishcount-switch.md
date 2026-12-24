@@ -38,19 +38,21 @@ only this pipeline reads the count sites. Any later app must read that file too 
 - `landings.py` makes no request to either site (not even robots.txt), including `--probe`.
 - It takes the last published `landings.json` from our live site and publishes it again unchanged (same counts, same dates,
   same `built` time), with `"paused": true` added. Our own site is tried three
-  times, and every run, reading or paused, keeps a copy in the actions cache for a run that can't reach it. With neither, an empty file marked paused goes out, so the app says the counts are paused and not that they
+  times, and every run that reads the sites, and every paused run with counts, keeps a copy in the actions cache for a run that can't reach it. With neither, an empty file marked paused goes out, so the app says the counts are paused and not that they
   didn't load.
 - `check.py` doesn't reject a paused file for being old (its "newest count" and "built" age limits are for a running feed).
   Without this, a pause longer than 3 hours would drop the counts from the site.
 - Turning it back on: the next run reads the sites as before (a paused copy is never reused by the 2-hour pace). The day the pause began
   and the day before it are read again, since they may be half counted. If the sites can't be read then, the last
-  counts stay up without the paused line while the newest is 10 days old or less. Older than that, the paused copy and its line stay until
+  counts stay up without the paused line while the newest is 10 days old or less. Older than that, or if there is nothing to
+  build from, the paused copy and its line stay until
   the first good read, because check.py refuses counts that old from a running feed, and each hourly run tries the sites once more.
 - A phone still holding an app from before this release shows the last counts with their date but no paused line.
 
 What the app shows when paused, everywhere counts show:
 
-- One line: "Fish counts are paused. Showing the last report from Dec 14." (the newest count's date).
+- One line: "Fish counts are paused. Showing the last report from Dec 14." (the date of the
+  counts beside it; where counts from different days stand together, "Each count here shows its own date.")
 - Map pins: the last counts, with the date ("· Dec 14") on the pin; the landing's card shows the counts with the paused line.
 - Home's Fish counts card and the Today page's counts box: the last counts, with their date and the paused line.
 - Trip Plan's Fish counts row: counts four days old or newer are still used, with the paused line beside them. Older ones are

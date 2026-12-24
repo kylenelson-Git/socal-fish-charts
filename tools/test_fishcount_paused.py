@@ -125,6 +125,7 @@ async def main():
         pc = await plan_page(pg)
         check("each harbor's paused line gives its own last report's date, on the landing's card", 'the last report from Dec 6.' in c['txt'] and 'Dec 8' not in c['txt'] and LINE in m['txt'], (c, m))
         check("and on Plan's Fish counts card", pc and 'the last report from Dec 6.' in pc['sum'] and 'Dec 8' not in pc['sum'], pc)
+        check("the box under it, which shows two dates, doesn't put one date on both", pc and 'Dec 6' in pc['box'] and 'Fish counts are paused. Each count here shows its own date.' in pc['box'] and 'the last report from' not in pc['box'], pc)
         await ctx.close()
         far = landings(D0, True); far['ports'], far['landings'] = far['ports'][2:], far['landings'][2:]; far['trips'] = [t for t in far['trips'] if t['l'] == 'dw']   # paused, and nothing near this harbor
         ctx, pg, errs = await page(RECENT, far); P, txt, top = await plan(pg)

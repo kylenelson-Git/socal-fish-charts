@@ -6529,8 +6529,8 @@ function landNear(port) {   // the landings' harbor for the app's home port, if 
 function renderLand() {
   const box = $('#landBox'); if (!box) return;
   if (!LAND || !LAND.trips.length || S.counts === false) { box.hidden = true; return; }
-  const near = landNear(SP && SP.ports[S.port]); let html = '';
-  if (near) { const days = landDays(near.id); if (days.length) { const tr = landPortTrips(near.id, days[0]), s = landSum(tr);
+  const near = landNear(SP && SP.ports[S.port]); let html = '', nearDay = '';
+  if (near) { const days = landDays(near.id); if (days.length) { nearDay = days[0]; const tr = landPortTrips(near.id, days[0]), s = landSum(tr);
     html += `<div class="ldhere"><strong>${esc(near.n)}</strong> · ${esc(landDayName(days[0]))}: ${plural(s.boats, 'boat')}, ${plural(s.a, 'angler')}${landList(s.f, 6, true) || '<br>No fish counted yet.'}
       <div><button type="button" class="btn ghost" data-lp="${esc(near.id)}">Every boat ›</button></div></div>`; } }
   // around the Bight: the latest day most harbors have counts for, its best catches and where
@@ -6544,7 +6544,7 @@ function renderLand() {
   if (top.length) html += `<div class="ldbight"><b>Around the Bight</b> · ${esc(landDayName(D))}${top.slice(0, 3).map(n => { const at = Object.entries(tot[n].at).sort((a, b) => b[1] - a[1]).slice(0, 3);
     return `<div><span class="cntfish">${fishImg(n, 34, 'cnt')}${tot[n].k} ${esc(spLow(n))}</span>: ${at.map(([id, k]) => `<button type="button" class="linkbtn" data-lp="${esc(id)}">${esc(pn(id))}</button> ${k}`).join(', ')}</div>`; }).join('')}</div>`;
   $('#landList').innerHTML = html;
-  $('#landNote').textContent = (landPaused() ? landPauseTxt() + ' ' : '') + 'Party-boat dock totals, as the landings post them on the Fish Reports Network. Tap a landing’s boat on the map for every boat’s count.';
+  $('#landNote').textContent = (!landPaused() ? '' : nearDay && nearDay !== landLast() ? 'Fish counts are paused. Each count here shows its own date. ' : landPauseTxt() + ' ') + 'Party-boat dock totals, as the landings post them on the Fish Reports Network. Tap a landing’s boat on the map for every boat’s count.';
   box.hidden = !html;
 }
 $('#landList').onclick = e => { const b = e.target.closest('[data-lp]'); if (b) landOpen(b.dataset.lp); };

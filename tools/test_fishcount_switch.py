@@ -138,7 +138,7 @@ asked, body, log, code = run('1', copy.deepcopy(OLD), last=dict(copy.deepcopy(OL
 check('on: a good read replaces the kept copy with the counts it just read', body is not None and run.last == body and any(t['d'] == '2026-12-14' for t in run.last['trips']), run.last and len(run.last['trips']))
 fresh = run.last
 asked, body, log, code = run('0', None, last=fresh)
-check('off for the first time while our own site is out: the counts read before the pause go out, marked paused', site(asked) == [] and body == dict(fresh, paused=True), (asked, log))
+check('off for the first time while our own site is out: the counts read before the pause go out, marked paused', site(asked) == [] and body == dict(fresh, paused=True) and any(t['d'] == '2026-12-14' for t in body['trips']), (asked, log))
 
 young = dict(copy.deepcopy(OLD), paused=True, built=throttle.dt.datetime.now(throttle.dt.timezone.utc).isoformat(timespec='seconds'))
 asked, body, log, code = run('1', young)
