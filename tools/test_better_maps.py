@@ -4,20 +4,20 @@
 Drawing only: taps, the crosshair and the Trip plan read the same numbers as before, and NOAA is asked for nothing new.
     python3 tools/run_gate.py --only test_better_maps.py"""
 import asyncio, base64, datetime, io, json, math, os, re, sys, urllib.parse
-from PIL import Image
+from PIL import Image, ImageDraw
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 OUT = os.environ.get('MAPS_SHOTS', '/tmp/maps-shots'); os.makedirs(OUT, exist_ok=True)
 FIX = datetime.datetime(2026, 12, 11, 20, 15, tzinfo=datetime.timezone.utc)   # Fri Dec 11, 12:15 PM Pacific
 LOOKS = {"day": {"screen": "auto"}, "sun": {"screen": "sun"}, "night": {"screen": "night", "nightRed": False}, "nv": {"screen": "night", "nightRed": True}}
-OFFSHORE, LOMA = (32.6, -118.6), (32.68, -117.25)
+OFFSHORE, LOMA, HOLE = (32.6, -118.6), (32.68, -117.25), (32.6, -118.2)
 fails, why, passes = [], [], 0
 def check(name, ok, info=None):
     global passes
     if ok: passes += 1; print(f"PASS {name}", flush=True)
     else: fails.append(name); why.append(f"{name} {json.dumps(info, default=str, ensure_ascii=False)[:300]}"); print(f"FAIL {name}: {json.dumps(info, default=str, ensure_ascii=False)[:900] if info is not None else ''}", flush=True)
 # NOAA's relief picture, made up: the colors its server gives flat bottom at a depth, and its land green
-SEA = {"shallow": (112, 170, 182), "mid": (90, 145, 179), "deep": (72, 114, 156), "abyss": (68, 100, 137)}; LAND = (54, 87, 67)
+SEA = {"shallow": (112, 170, 182), "mid": (90, 145, 179), "deep": (72, 114, 156), "abyss": (68, 100, 137), "floor": (65, 83, 95), "floor2": (64, 82, 94)}; LAND = (54, 87, 67)
 def picture(kind):
     im = Image.new('RGB', (512, 512), SEA.get(kind, SEA["mid"])); p = im.load()
     if kind == "slopes":   # stripes of slope: lit, flat, dark
@@ -27,8 +27,23 @@ def picture(kind):
     if kind == "shore":   # land on the left half of every tile
         for x in range(256):
             for y in range(512): p[x, y] = LAND
+    if kind == "gray":   # the plain side-lit picture: flat is 180
+        for x in range(512):
+            for y in range(512): p[x, y] = ((180, 90)[x // 128 % 2],) * 3
     b = io.BytesIO(); im.save(b, 'JPEG', quality=80); return b.getvalue()
-PICS = {k: picture(k) for k in ("shallow", "mid", "deep", "abyss", "slopes", "shore")}
+PICS = {k: picture(k) for k in ("shallow", "mid", "deep", "abyss", "floor", "floor2", "slopes", "shore", "gray")}
+def gappy(a):   # the day's file with no reading on land, and none in a square of open water
+    g = a["grid"]; k = 4; im = Image.new('1', (g["nx"] * k, g["ny"] * k)); dr = ImageDraw.Draw(im); at = lambda q: ((q[0] - g["lon0"]) / g["res"] * k, (q[1] - g["lat0"]) / g["res"] * k)
+    for r in [a["land"], *a["rings"]]: dr.polygon([at(q) for q in r], fill=1)
+    p = im.load(); a = dict(a)
+    for key in ("temp", "temp15"):
+        t, b = a[key].split(':', 1); b = bytearray(base64.b64decode(b))
+        for y in range(g["ny"]):
+            for x in range(g["nx"]):
+                la, lo = g["lat0"] + y * g["res"], g["lon0"] + x * g["res"]
+                if p[x * k, y * k] or (abs(la - HOLE[0]) < .05 and abs(lo - HOLE[1]) < .05): b[y * g["nx"] + x] = 255
+        a[key] = t + ':' + base64.b64encode(bytes(b)).decode()
+    return a
 NEAR = """(a, o, rings) => { const k = Math.cos(a * Math.PI / 180); let inn = false, best = 1e9; for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
   if ((r[i][1] > a) !== (r[j][1] > a) && o < (r[j][0] - r[i][0]) * (a - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) inn = !inn; if (!i) continue;
   const ax = (r[i - 1][0] - o) * k, ay = r[i - 1][1] - a, bx = (r[i][0] - o) * k, by = r[i][1] - a, d = (bx - ax) ** 2 + (by - ay) ** 2, t = d ? Math.max(0, Math.min(1, -(ax * (bx - ax) + ay * (by - ay)) / d)) : 0; best = Math.min(best, Math.hypot(ax + t * (bx - ax), ay + t * (by - ay)) * 60); } return [inn, best]; }"""
@@ -56,6 +71,7 @@ async def main():
                 if 'global_mosaic_hillshade' in u and pg.pic:
                     if slow: await asyncio.sleep(slow)
                     return await r.fulfill(status=200, content_type='image/jpeg', headers={'Access-Control-Allow-Origin': '*'}, body=PICS[pg.pic])
+                if 'DEM' in u and '/exportImage' in u and pg.pic: return await r.fulfill(status=200, content_type='image/jpeg', headers={'Access-Control-Allow-Origin': '*'}, body=PICS['gray'])
                 await r.abort()
             await pg.route('**/*', net)
             for name, f in (files or {}).items():
@@ -85,6 +101,17 @@ async def main():
                     check("a_line_is_as_strong_as_the_plan_says", all(b and abs(a - b) <= max(.08, .2 * b) for a, b in s), s)
                     check("the_plan_still_reads_the_outlines", await pg.evaluate("JSON.stringify(sfcT.D.brk).length") == await pg.evaluate("fetch('data/app.json').then(r => r.json()).then(a => JSON.stringify(a.brk).length)"))
                 await close(ctx, pg, f"{n}lines")
+        async def math():   # the arithmetic itself, on made-up water and on the pinned days
+            ctx, pg = await page()
+            r = await pg.evaluate("""() => { const nx = 200, ny = 80, lat0 = 32, lon0 = -119, res = .01, v = new Float32Array(nx * ny), c = (x, a, b) => Math.max(a, Math.min(b, x));   // a straight break 40 nm long at .58°F a nm, with a patch of slow water on its side
+                for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) v[y * nx + x] = (60 + .58 * c((y - 30) * .6, 0, 4.2)) * 100; const a = -118.8, b = a + 40 / 60 / .846, m = (a + b) / 2;
+                const ring = [[a, 32.3], [b, 32.3], [b, 32.37], [m + .06, 32.37], [m + .06, 32.47], [m - .06, 32.47], [m - .06, 32.37], [a, 32.37], [a, 32.3]], o = { rings: [ring], v, nx, ny, lat0, lon0, res, per: 100 }, L = SFCWater.breakLines(o);
+                let bad = null; try { bad = SFCWater.breakLines({ ...o, rings: [ring, [[a, 32.6], null, [b, 32.6]], [[NaN, 1], [2, 3], [4, 5]], []] }).length; } catch (e) { bad = String(e); } return { n: L.length, nm: L[0].nm, max: L[0].max, bad }; }""")
+            check("a_slow_patch_doesnt_take_the_line", r["nm"] > 34 and r["max"] > .5, r); check("one_bad_outline_doesnt_lose_the_others", r["bad"] == r["n"], r)
+            for d in (None, 0, 2, 5):   # every part of a break that is sharp has its line beside it
+                if d is not None: await pg.evaluate(f"sfcT.layers.day({d})")
+                await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled() && sfcT.maps.breaks().length"); r = await pg.evaluate("sfcT.maps.bare()"); check(f"sharp_water_has_its_line_day_{d}", r["n"] > 200 and r["far"] <= .01 * r["n"], r)
+            await close(ctx, pg, "math")
         async def zooms():   # by zoom: sharp ones first, then moderate, then all; thickness follows the strength
             ctx, pg = await page(); got = {}
             for z in (7, 8, 9, 10, 11): await at(pg, OFFSHORE, z); got[z] = await pg.evaluate("sfcT.maps.drawn()")
@@ -118,13 +145,19 @@ async def main():
                 const la2 = [32.6], lo2 = []; for (let i = 0; i < 4000; i++) lo2.push(-119.4 + i * .0005); const w = sfcT.maps.paint(la2, lo2), q = lo2.map(o => sfcT.temp(32.6, o)), rough = z => { let s = 0; for (let i = 20; i < z.length; i += 20) if (i + 20 < z.length) s += Math.abs(z[i - 20] - 2 * z[i] + z[i + 20]); return s; };
                 return { n, worst, both, tap, rough: rough([...w]), was: rough(q) }; }""")
             check("no_point_moves_past_the_files_rounding", r["n"] > 30000 and r["worst"] <= .0501, r); check("color_exactly_where_there_was_color", r["both"] == 0, r); check("no_stairs", r["rough"] < .62 * r["was"], r)
+            for d in (0, 1):   # a day with gaps: right up to the last reading the color is the tap's number
+                await pg.evaluate(f"sfcT.layers.day({d})"); await pg.wait_for_timeout(200)
+                q = await pg.evaluate("""() => { const G = sfcT.D.grid, la = [], lo = []; for (let i = 0; i < 900; i++) { la.push(G.lat0 + .01 + i * (G.res * (G.ny - 1) - .02) / 900); lo.push(G.lon0 + .01 + i * (G.res * (G.nx - 1) - .02) / 900); } const v = sfcT.maps.paint(la, lo); let worst = 0, both = 0, n = 0, none = 0;
+                    for (let i = 0; i < 900; i++) for (let j = 0; j < 900; j++) { const t = sfcT.temp(la[i], lo[j]), p = v[i * 900 + j]; if ((t == null) !== (p !== p)) both++; if (t == null) none++; else { n++; worst = Math.max(worst, Math.abs(p - t)); } } return { worst, both, n, none }; }""")
+                check(f"color_is_the_taps_number_beside_a_gap_{d}", q["n"] > 9e4 and q["worst"] <= .081 and not q["both"], q)
+            await pg.evaluate("sfcT.layers.day(null)"); await pg.wait_for_timeout(200)
             t = await pg.evaluate("[[32.6, -118.6], [33.1, -118.0], [32.3, -119.2]].map(q => sfcT.temp(...q))"); raw = await pg.evaluate("""async () => { const a = await fetch('data/app.json').then(r => r.json()), b = atob(a.temp15.split(':')[1]), G = a.grid; return [[32.6, -118.6], [33.1, -118.0], [32.3, -119.2]].map(([la, lo]) => 50 + .15 * b.charCodeAt(Math.round((la - G.lat0) / G.res) * G.nx + Math.round((lo - G.lon0) / G.res))); }""")
             check("a_tap_reads_the_file", all(abs(a - c) < .011 for a, c in zip(t, raw)), [t, raw])
             await pg.evaluate("sfcT.layers.S.ov = 'chl'; sfcT.layers.apply(); sfcT.maps.redraw()"); await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled()")
             c = await pg.evaluate("(() => { const s = sfcT.maps.mid(); return s && s.a; })()"); check("water_color_draws", c is not None, c); await close(ctx, pg, "smooth")
         MID = "sfcT.maps.colors()"
         async def bottom():   # flat bottom matches the key at any depth, a slope only lightens or darkens it, and the picture is the one already here
-            for kind in ("shallow", "mid", "deep", "abyss"):
+            for kind in ("shallow", "mid", "deep", "abyss", "floor", "floor2"):
                 ctx, pg = await page(pic=kind); await at(pg, OFFSHORE, 9); r = await pg.evaluate(MID); check(f"flat_bottom_matches_the_key_{kind}", r["n"] > 5000 and r["p99"] <= 6, r); await close(ctx, pg, f"flat_{kind}")
             ctx, pg = await page(pic="slopes"); await at(pg, OFFSHORE, 9); r = await pg.evaluate(MID); check("a_slope_shows", r["lit"] > 1500 and r["dark"] > 1500, r); check("a_slope_only_lightens_or_darkens", r["mixed"] < .01 * r["n"], r); await pg.screenshot(path=f"{OUT}/slopes.png")
             for z in (7, 8, 10, 12): await at(pg, OFFSHORE, z); r = await pg.evaluate(MID); check(f"a_slope_shows_at_{z}", r["dark"] > .2 * r["n"], r)
@@ -138,21 +171,38 @@ async def main():
             ctx, pg = await page(pic="shore"); SEEN = "sfcT.maps.halves()"
             await at(pg, (32.7, -117.35), 11); r = await pg.evaluate(SEEN); check("the_color_stops_at_the_pictures_land", r["tiles"] >= 4 and r["left"] == 0 and r["right"] > .98, r)
             await at(pg, (32.7, -117.6), 10); r = await pg.evaluate(SEEN); check("zoomed_out_as_before", r["left"] > .9, r); await close(ctx, pg, "shore")
-            shots = []
-            for pic in (None, "mid"):
-                ctx, pg = await page(pic=pic); await at(pg, LOMA, 12); shots.append(await pg.evaluate("sfcT.maps.cover()"))
-                if not pic: check("without_a_picture_the_old_shoreline", shots[0]["cut"] > .1 and shots[0]["none"] == 0, shots)
-                else:   # a survey that says water where the map has no reading: color for a mile, and the tap says whose number it is
-                    f = await pg.evaluate("sfcT.maps.filled()"); check("color_past_the_last_reading_at_most_a_mile", not f or max(q[2] for q in f) <= 1.35, f[:3] if f else f)
-                    if f:
-                        await pg.evaluate("q => sfcT.short.tap(q[0], q[1])", f[0]); await pg.wait_for_timeout(200); t = await pg.evaluate("document.querySelector('#rdNums').textContent"); check("a_tap_there_says_nearest_water", "Nearest water" in t and "°F" in t, t)
-                await close(ctx, pg, f"loma_{pic}")
+            ctx, pg = await page(pic=None); await at(pg, LOMA, 12); r = await pg.evaluate("sfcT.maps.cover()"); check("without_a_picture_the_old_shoreline", r["cut"] > .1 and r["none"] == 0, r); await close(ctx, pg, "loma_none")
+            ctx, pg = await page(pic="mid")   # a picture that says water everywhere: color no more than a mile past the chart's own coast
+            for z in (11, 12): await at(pg, (32.85, -117.2), z); r = await pg.evaluate("sfcT.maps.inland()"); check(f"never_far_inland_{z}", r["n"] > 100 and r["strip"] > 0 and r["far"] == 0, r)
+            await close(ctx, pg, "inland")
+            ctx, pg = await page(pic="mid", files={"app": gappy}); await at(pg, LOMA, 12); f = await pg.evaluate("sfcT.maps.filled()")   # no readings on land, and a hole in open water
+            check("color_past_the_last_reading_at_most_a_mile", f and max(q[2] for q in f) <= 1.35 and all(q[3] for q in f), f[:3])
+            if f:
+                await pg.evaluate("q => sfcT.short.tap(q[0], q[1])", f[0]); await pg.wait_for_timeout(300); T = "document.querySelector('#rdNums').textContent"; t = await pg.evaluate(T); check("a_tap_there_says_nearest_water", "Nearest water" in t and "°F" in t, t)
+                await at(pg, LOMA, 9); await pg.evaluate("sfcT.short.fresh()"); t = await pg.evaluate(T); check("and_not_once_the_strip_is_gone", not ("Nearest water" in t and "°F" in t), t)
+            await at(pg, HOLE, 11); r = await pg.evaluate("({ holes: sfcT.maps.seaHoles(true), filled: sfcT.maps.filled() })"); check("a_hole_in_the_water_stays_empty", r["holes"] > 5 and all(q[3] and (abs(q[0] - HOLE[0]) > .08 or abs(q[1] - HOLE[1]) > .08) for q in r["filled"]), r); await close(ctx, pg, "gappy")
         async def hidden():   # where a map has no number it stays empty: a day's clouds are never filled
             ctx, pg = await page(pic="mid"); await pg.evaluate("sfcT.layers.day(0)"); await at(pg, (33.0, -117.6), 11)
-            f = await pg.evaluate("sfcT.maps.filled()"); g = await pg.evaluate("sfcT.maps.seaHoles()"); check("a_days_clouds_stay_empty", not f or not g or all(q[3] for q in f), [len(f or []), g]); await close(ctx, pg, "hidden")
+            f = await pg.evaluate("sfcT.maps.filled()"); g = await pg.evaluate("sfcT.maps.seaHoles()"); check("a_days_clouds_stay_empty", g and all(q[3] for q in f), [len(f or []), g]); await close(ctx, pg, "hidden")
         async def blend():   # no sharp map: no breaks, as before
             ctx, pg = await page(files={"app": lambda a: {**a, "brk": [], "sdays": []}}); await at(pg, OFFSHORE, 9)
             check("no_sharp_map_no_breaks", await pg.evaluate("sfcT.maps.breaks().length === 0 && !document.querySelector('.brkt')")); await close(ctx, pg, "blend")
+        async def fresh():   # what shows is always the map that is chosen, over the picture that is there
+            ctx, pg = await page(pic="mid"); await at(pg, OFFSHORE, 9)
+            await pg.evaluate("sfcT.layers.day(0)"); await pg.wait_for_timeout(800); await until(pg, "sfcT.maps.settled()")   # (the days' file is here)
+            r = await pg.evaluate("() => { sfcT.layers.day(3); return sfcT.maps.colors(); }"); check("a_new_day_is_there_at_once", r["n"] > 5000 and r["p99"] <= 8, r)
+            await pg.wait_for_timeout(300); await until(pg, "sfcT.maps.settled()"); await pg.evaluate("sfcT.layers.S.ov = 'chl'; sfcT.layers.apply(); sfcT.maps.redraw()"); await pg.wait_for_timeout(400); await until(pg, "sfcT.maps.settled()")
+            r = await pg.evaluate("() => { sfcT.layers.S.ov = 'temp'; sfcT.layers.apply(); sfcT.maps.redraw(); return sfcT.maps.colors(); }"); check("back_to_temperature_at_once", r["n"] > 5000 and r["p99"] <= 8, r)
+            for d in (2, 4, 2): await pg.evaluate(f"sfcT.layers.day({d})"); await pg.wait_for_timeout(500); await until(pg, "sfcT.maps.settled()"); await pg.wait_for_timeout(500)
+            r = await pg.evaluate("sfcT.maps.pairs()"); check("labels_are_that_days", r and all(abs(q["warmAt"] - q["warm"]) < .051 and abs(q["coolAt"] - q["cool"]) < .051 for q in r), r[:3]); await close(ctx, pg, "fresh")
+            ctx, pg = await page(pic="slopes"); await at(pg, OFFSHORE, 12)   # the pictures load again while tiles wait to be painted
+            await pg.evaluate("sfcT.layers.day(0)"); await pg.wait_for_timeout(800); await until(pg, "sfcT.maps.settled()")
+            await pg.evaluate("() => { sfcT.layers.day(1); sfcT.maps.reliefAgain(); }"); await pg.wait_for_timeout(600); await until(pg, "sfcT.maps.settled()"); r = await pg.evaluate(MID); check("pictures_loaded_again", r["n"] > 5000 and r["dark"] > .2 * r["n"] and r["lit"] > .2 * r["n"], r)
+            await at(pg, OFFSHORE, 9); await pg.evaluate("document.querySelector('#botStyle [data-tone=sharp]').click()"); await pg.wait_for_timeout(600); await until(pg, "sfcT.maps.settled()")
+            r = await pg.evaluate("({ ...sfcT.maps.colors(), kind: sfcT.maps.reliefKind() })"); check("a_new_bottom_style_relights", r["kind"] == "sharp" and r["n"] > 5000 and r["lit"] < .02 * r["n"] and r["dark"] > .3 * r["n"], r); await close(ctx, pg, "relief_again")
+            ctx, pg = await page(pic=None)   # no pictures for a while: the background worker is still used once they're back
+            for z in (9, 10, 11): await at(pg, OFFSHORE, z)
+            check("missing_pictures_dont_stop_the_worker", await pg.evaluate("sfcT.maps.pics()")); await close(ctx, pg, "pictures_missing")
         async def nowork():   # no background worker: the page draws the breaks itself, the same ones
             got = []
             for init in ("", "window.sfcNoWorker = true"):
@@ -162,7 +212,7 @@ async def main():
             for l, s in LOOKS.items():
                 ctx, pg = await page(state=s, pic="slopes"); await at(pg, OFFSHORE, 9); n = await pg.evaluate("sfcT.maps.pairs().length"); await pg.screenshot(path=f"{OUT}/look-{l}.png")
                 check(f"look_{l}", n >= 1, n); await close(ctx, pg, f"look_{l}")
-        for f in (lines, zooms, sides, smooth, bottom, shore, hidden, blend, nowork, looks):
+        for f in (lines, math, zooms, sides, smooth, bottom, shore, hidden, blend, fresh, nowork, looks):
             if only and f.__name__ not in only.split(','): continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, f"{type(e).__name__}: {str(e)[:300]}")

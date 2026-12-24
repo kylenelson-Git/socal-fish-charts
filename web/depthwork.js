@@ -23,7 +23,7 @@ async function picJob(j) {
   }
   if (j.kind === 'water') {   // a tile of temperature or water color with the bottom's light in it: the page sends the picture it already has
     const x = board(j.W); x.drawImage(j.im, 0, 0, j.W, j.W); if (j.im.close) j.im.close();
-    const r = self.SFCWater.reading(x.getImageData(0, 0, j.W, j.W).data, j.W, j.gray); return self.SFCWater.paint({ ...j, light: r.light, sea: j.shore ? r.sea : null, out: new Uint8ClampedArray(j.W * j.W * 4) });
+    const r = self.SFCWater.reading(x.getImageData(0, 0, j.W, j.W).data, j.W, j.gray); return { px: self.SFCWater.paint({ ...j, light: r.light, sea: j.shore ? r.sea : null, out: new Uint8ClampedArray(j.W * j.W * 4) }), cs: j.W > 256 ? self.SFCWater.halved(r, j.W) : r };
   }
   if (j.kind === 'land') {
     const im = await pic(j.url), x = board(256); x.drawImage(im, 0, 0, 256, 256); if (im.close) im.close();
@@ -40,8 +40,8 @@ onmessage = async e => {
     postMessage({ id: m.id, px: null, cs, err }); return;
   }
   if (m.job.kind) {   // a picture: one at a time per worker (the page doesn't send another until this one is back)
-    let px = null, err = null; try { px = await picJob(m.job); } catch (x) { err = String((x && x.message) || x); }
-    postMessage({ id: m.id, px, err }, px ? [px.buffer] : []); return;
+    let px = null, cs = null, err = null; try { px = await picJob(m.job); if (px && px.px) ({ px, cs } = px); } catch (x) { err = String((x && x.message) || x); }
+    postMessage({ id: m.id, px, cs, err }, px ? [px.buffer] : []); return;
   }
   let px = null, cs = null, err = null;
   try {
