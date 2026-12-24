@@ -3292,7 +3292,7 @@ $('#tipsOpen').onclick = () => { sheet(false); homeHook('show', 'map'); showTips
 let newsShow = () => {};   // Settings › What's new
 { const seen = store.get('ver', null); store.set('ver', VERSION);   // what's new, once per update
   if (!seen && !store.get('tipsSeen', 0) && ONBOARD && !/^#(spots|crew|friend)=/.test(location.hash)) setTimeout(showTips, 1200);   // first time on this phone
-  const NEWS = [['0.36.71', ['If today’s data doesn’t load, the map still shows your harbor’s marine warning.', 'A harbor never shows another area’s marine warnings when the data doesn’t load.', 'Delete in Log a catch no longer looks like Save, and the photo picker fits small phones.']],
+  const NEWS = [['0.36.71', ['If today’s data doesn’t load, the map still shows your harbor’s marine warning.', 'A harbor never shows another area’s marine warnings when the data doesn’t load.', 'Delete in Log a catch no longer looks like Save, and the photo picker fits small phones.', 'A tap on Home no longer gets lost when new tides or wind arrive at that moment.']],
     ['0.36.70', ['Change the map while Go To runs: tap Layers for Chart, Bottom, Satellite and Wind, each with its own switches, like Bottom type. Your course line and steering numbers stay up.']],
     ['0.36.69', ['Names, fish counts and buoy temperatures no longer cover each other on the map, and more of them appear as you zoom in.']],
     ['0.36.68', ['Your saved tracks’ lines stay on the map until you delete them. Hide one in Mine, or all of them with Tracks in Layers. Long tracks are kept whole.']],

@@ -816,6 +816,18 @@ async def main():
         check("if_the_maps_code_fails_home_gets_out_of_the_way", gone)
         await ctx.close()
 
+        # ---- 8b. the tides, the wind and group news arrive in the first seconds and change a tile's words: a tap that has begun still counts
+        for go, sec in (("groups", "groups"), ("plan", "plan"), ("log", "log"), ("settings", "settings")):
+            ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", tides=TIDES)
+            WORDS = "document.querySelector('#tiles [data-go=plan] .htsub').textContent"; was = await pg.evaluate(WORDS)
+            r = await pg.evaluate("g => { const b = document.querySelector(`#tiles [data-go=${g}] .htname`).getBoundingClientRect(); return [b.x + 12, b.y + b.height / 2]; }", go)
+            await pg.mouse.move(*r); await pg.mouse.down(); await pg.clock.set_system_time(FIX + datetime.timedelta(hours=7)); await pg.evaluate("document.querySelector('#homePic').style.width = '50%'")
+            for _ in range(40):
+                if await pg.evaluate(WORDS) != was: break
+                await pg.wait_for_timeout(100)
+            now = await pg.evaluate(WORDS); await pg.mouse.up(); await pg.wait_for_timeout(600); got = await pg.evaluate("document.body.dataset.sec")
+            check(f"a_tap_on_{go}_counts_when_a_tiles_words_change_during_it", was != now and got == sec and not errs, [was, now, got, errs]); await ctx.close()
+
         # ---- 9. small and large phones: Home's first row shows without scrolling, nothing runs off the side
         for name, vp in (("iPhone SE", (375, 667)), ("iPhone 15 Pro Max", (430, 932))):
             ctx, pg, errs = await page(state={"port": 2}, ver="0.28.0", vp=vp)
