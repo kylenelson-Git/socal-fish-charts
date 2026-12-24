@@ -4,7 +4,7 @@ A phone with a simulated GPS heads for a spot with ➤ Go to:
   closing speed, off the line, depth), with the water, the current and the GPS accuracy under them
 - running straight at the spot at about 8 kn: on course, the speed and closing speed near 8 kn, almost nothing off the line
 - turning hard to one side: the steering says which way and how much, and "off the line" grows on that side
-- Hide folds it back to the thin bar, and that's remembered through a reload (the trip itself carries on); End clears it all
+- Less folds it back to the thin bar, and that's remembered through a reload (the trip itself carries on); End clears it all
 
     python3 -m http.server 8796 -d web &   then   python3 tools/test_v120_nav.py http://127.0.0.1:8796/
 """
@@ -37,7 +37,7 @@ async def run():
         await pg.evaluate(f"sfcT.map.setView([{T[0]}, {T[1]}], 12); sfcT.map.fire('click', {{ latlng: L.latLng({T[0]}, {T[1]}) }}); 0"); await pg.wait_for_timeout(2000)
         await pg.click("#goIt"); await pg.wait_for_timeout(2500)
         st = await pg.evaluate("({ bar: !document.querySelector('#navbar').hidden, dash: !document.querySelector('#navDash').hidden, nums: !document.querySelector('#navNums').hidden, btn: document.querySelector('#navDashBtn').textContent, cls: document.body.classList.contains('navdash') })")
-        check("dash_open_by_default", st == {"bar": True, "dash": True, "nums": False, "btn": "Hide ▴", "cls": True}, st)
+        check("dash_open_by_default", st == {"bar": True, "dash": True, "nums": False, "btn": "Less ▴", "cls": True}, st)
         # run straight at the spot, about 8 kn (4.1 m/s), a fix every 2 s
         pos, course = A, brg_of(A, T)
         for _ in range(6):

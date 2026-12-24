@@ -33,14 +33,17 @@ html.iosicon body { background: var(--hband, #0A0B0C); }
 html.iosgap { --safe-b: 0px; }   /* while the page is still short, the strip below it already clears the home bar (iosGap in app.js) */
 button { font: inherit; color: inherit; cursor: pointer; }
 
-#top { position: fixed; z-index: 1000; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 10px;
-  padding: calc(8px + var(--safe-t)) calc(12px + var(--safe-r)) 8px calc(12px + var(--safe-l)); background: var(--navy); color: #fff; }
+/* the top (Kyle, Dec 22: "less things covering the map"): a Home button and one label, with the map showing around them. The strip behind the phone's clock stays dark, so the clock can be read */
+#top { position: fixed; z-index: 1000; top: 0; left: 0; right: 0; display: flex; align-items: flex-start; gap: 8px; pointer-events: none;
+  padding: calc(8px + var(--safe-t)) calc(8px + var(--safe-r)) 0 calc(8px + var(--safe-l)); color: #fff; }
+#top > * { pointer-events: auto; }
+#top::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: var(--safe-t); background: var(--navy); }
 .brand { display: flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
 /* the name, Pelagic (Kyle, Dec 12): an orange bar, then SD in Oswald Bold where space is tight (phones), the full name from
    tablet width up. Oswald lives in web/fonts (SIL Open Font License), so the name looks the same with no signal. */
 @font-face { font-family: 'Oswald'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/oswald-latin-600-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Oswald'; font-style: normal; font-weight: 700; font-display: swap; src: url('fonts/oswald-latin-700-normal.woff2') format('woff2'); }
-.pname { display: flex; align-items: center; gap: 6px; }
+#top button.pname { display: flex; align-items: center; justify-content: center; gap: 6px; box-sizing: border-box; min-width: 44px; min-height: 44px; padding: 0 8px; border: 1px solid #36597d; border-radius: 10px; background: var(--navy); }
 .pbar { display: block; width: 4px; height: 26px; background: #FF5A1F; }
 .psd { font: 700 24px/1 'Oswald', 'Arial Narrow', sans-serif; letter-spacing: .02em; color: #F4F4F1; }
 .pfull { display: none; flex-direction: column; gap: 3px; font-family: 'Oswald', 'Arial Narrow', sans-serif; line-height: 1; }
@@ -51,10 +54,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 button.beta { position: relative; border: 0; font-family: inherit; line-height: inherit; }   /* looks like the old pill; phones need the room for warnings */
 button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* bigger tap area */
 .beta .fbi { display: none; } @media (min-width: 430px) { .beta .fbi { display: inline; } }
-.stamp { margin-left: auto; min-height: 36px; padding: 4px 10px; border: 1px solid #36597d; border-radius: 18px; background: var(--navy2);
-  color: #e9f2fb; font-size: 13px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+.stamp { display: flex; align-items: center; gap: 6px; box-sizing: border-box; min-width: 0; min-height: 44px; max-width: 460px; padding: 3px 13px; border: 1px solid #36597d; border-radius: 22px; background: var(--navy); color: #e9f2fb; font-size: 14px; line-height: 17px; font-weight: 600; text-align: left; }
+#stamp small { color: inherit; } .stamp .ic { flex: none; } .sl { display: grid; min-width: 0; } .sl b, .sl small { display: block; min-width: 0; overflow: hidden; white-space: nowrap; font: inherit; } .stamp.two .sl b { font-weight: 700; line-height: 18px; } .sl .st .ic { margin-right: 4px; } .stamp.two .sl small { font-size: 12.5px; line-height: 16px; }
+.sl .wrap { white-space: normal; overflow: visible; } @media (max-width: 359px) { .stamp { padding: 3px 10px; gap: 5px; font-size: 13px; } .stamp.two .sl small { font-size: 12px; } .stamp .sl .wrap { font-size: 12px; line-height: 16px; letter-spacing: -.25px; } }
 
-#map { position: fixed; inset: 0; top: calc(52px + var(--safe-t)); background: #c9d2dc; }
+#map { position: fixed; inset: 0; top: var(--safe-t); background: #c9d2dc; }
 .leaflet-left { left: var(--safe-l); } .leaflet-right { right: var(--safe-r); }   /* zoom buttons, scale and credits clear of the cut-out too */
 .leaflet-container { font: inherit; }
 .leaflet-pane.gray img { filter: grayscale(1) contrast(var(--c, 1.4)) brightness(var(--b, 1.03)); }
@@ -72,9 +76,12 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 .leaflet-touch .leaflet-control-zoom a:hover { background: var(--chip); }
 .leaflet-control-zoom a.leaflet-disabled { background: var(--panel); color: var(--sub); opacity: .5; }
 
-#modes { position: fixed; z-index: 900; top: calc(62px + var(--safe-t)); left: calc(10px + var(--safe-l)); display: flex; background: var(--panel);
-  border-radius: 19px; box-shadow: var(--shadow); padding: 3px; }
-#modes button { min-height: 42px; min-width: 50px; padding: 2px 4px 1px; border: 0; border-radius: 15px; background: none; color: var(--ink);
+/* under the label (--tb, app.js): the four views and their color key in one panel, a running recording, one tip */
+#topLeft { position: fixed; z-index: 900; top: var(--nb, calc(57px + var(--safe-t))); left: calc(8px + var(--safe-l)); max-width: calc(100vw - 36px - var(--safe-l) - var(--safe-r)); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+#topLeft > * { pointer-events: auto; }
+#views { box-sizing: border-box; width: max-content; min-width: 296px; max-width: min(350px, 100%); background: var(--panel); color: var(--ink); border: 1px solid transparent; border-radius: 12px; box-shadow: var(--shadow); }
+#modes { display: flex; padding: 2px 2px 0; }
+#modes button { flex: 1 1 0; min-height: 44px; min-width: min-content; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--ink);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; font-size: 11px; font-weight: 700; line-height: 1.1; }
 #modes button i { font-style: normal; font-size: 16px; line-height: 1.15; }
 #modes button.on { background: var(--navy); color: #fff; }
@@ -105,9 +112,11 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 }
 #tools svg path[fill="none"], #tools svg circle[fill="none"] { fill: none; }
 
-#legend { position: fixed; z-index: 800; left: calc(10px + var(--safe-l)); top: calc(116px + var(--safe-t)); cursor: pointer; overflow-y: auto; overscroll-behavior: contain;
-  max-height: calc(100vh - 400px - var(--safe-t) - var(--safe-b)); max-height: calc(100dvh - 400px - var(--safe-t) - var(--safe-b)); background: var(--panel); color: var(--ink);
-  border-radius: 10px; box-shadow: var(--shadow); padding: 5px 8px 6px; font-size: 11.5px; width: 178px; }
+#legend { position: relative; box-sizing: border-box; cursor: pointer; overflow-y: auto; overscroll-behavior: contain;
+  max-height: var(--keyh, 40vh); padding: 5px 9px 6px; font-size: 11.5px; }
+#legend.mini { padding: 1px 9px 4px; overflow: visible; } #legend.mini::after { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 46px; }   /* the thin row takes a full-size tap: a little of the map under it opens the key too */
+.keystrip { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: 12.5px; line-height: 17px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; } .keystrip b { font-weight: 700; } .keystrip span, .keystrip b { flex: none; } .keystrip i { flex: 1 1 auto; width: 12px; min-width: 10px; height: 9px; border-radius: 4px; } .keystrip .kc { flex: 1 1 auto; } .keystrip .shut { color: #d61f45; } .keystrip em { font-style: normal; font-weight: 700; } .keystrip u { text-decoration: none; color: var(--sub); font-size: 11px; }
+#legend:not(.mini) { width: 0; min-width: 100%; } #legend:not(.mini) .keystrip { display: none; }
 #legend .bar { height: 10px; border-radius: 5px; margin: 4px 0 2px; }
 #legend .ends { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
 #legend .lg { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; line-height: 1.45; }
@@ -151,15 +160,15 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
   body.spot-open #tools button:not(.rec):not(.live) { display: none !important; }   /* recording and sharing a position keep their lit buttons */
 }
 @media (max-width: 899px), (max-height: 600px) {
-  body.spot-all #modes, body.spot-all #legend { display: none; }
+  body.spot-all #views { display: none; }
 }
-@media (max-width: 359px), (max-height: 600px) { body.spot-open #modes, body.spot-open #legend { display: none; } }
+@media (max-width: 359px), (max-height: 600px) { body.spot-open #views { display: none; } }
 @media (max-width: 359px), (max-height: 600px) and (max-width: 899px) { #readout { max-height: calc(100vh - 132px - var(--safe-t) - var(--low)); max-height: calc(100dvh - 132px - var(--safe-t) - var(--low)); } }   /* the map views are hidden here: the top label and a strip of map stay above it */
 @media (max-width: 359px), (max-height: 600px) { #rdNums .nm { font-size: 12px; column-gap: 5px; letter-spacing: -.35px; } #rdNums .nm b { font-size: 18px; } #rdNums .nm small { font-size: 12.5px; } }   /* three across, also with two-digit seas */
 @media (max-width: 359px), (max-height: 480px) { #readout.brief .rdname .at { font-size: 14.8px; } }   /* the position stays on one line, clear of the depth */
 @media (max-width: 359px) { #readout { padding-top: 2px; padding-bottom: 5px; } #readout .pos { top: -2px; margin-top: -2px; padding-top: 2px; } #readout.brief .btn { padding: 0 14px; } #rdWhen .ws { display: none; } #rdWhen .wn { display: inline !important; } }
 @media (max-height: 600px) and (min-width: 500px) and (max-width: 899px) {   /* a phone on its side: the panel stands beside the map, not across it */
-  #readout { right: auto; width: calc(330px + var(--safe-l)); padding-right: 14px; border-radius: 0 14px 0 0; max-height: calc(100vh - 68px - var(--low) - var(--safe-t)); max-height: calc(100dvh - 68px - var(--low) - var(--safe-t)); }
+  #readout { right: auto; width: calc(330px + var(--safe-l)); padding-right: 14px; border-radius: 0 14px 0 0; max-height: calc(100vh - max(68px + var(--safe-t), var(--tb, 0px) + 2px) - var(--low)); max-height: calc(100dvh - max(68px + var(--safe-t), var(--tb, 0px) + 2px) - var(--low)); }
 }
 @media (max-height: 600px) and (min-width: 900px) { #readout { max-height: calc(100vh - 96px - var(--safe-t)); max-height: calc(100dvh - 96px - var(--safe-t)); } }   /* a large phone on its side */
 #readout .snote { display: block; color: var(--sub); font-size: 13px; }
@@ -226,9 +235,20 @@ table.buoys .n { text-align: right; font-variant-numeric: tabular-nums; white-sp
 @media (prefers-reduced-motion: reduce) { .boat .pulse { animation: none; } }
 
 /* ---------- v0.2: depth tools, crosshair, routes, tracks, tides, mark icons ---------- */
-.recpill { margin-left: auto; min-height: 36px; padding: 4px 12px; border: 0; border-radius: 18px; background: #d61f45; color: #fff; font-size: 13px; font-weight: 700;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; flex: 1 1 auto; }
-.recpill.confirm { background: #fff; color: #d61f45; }
+.recpill { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; box-sizing: border-box; max-width: 100%; min-height: 44px; padding: 4px 6px 4px 13px; border: 0; border-radius: 22px; background: #d61f45; color: #fff; font-size: 13px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.recpill { gap: 8px; } .recpill > span { letter-spacing: -.45px; } .recpill[hidden] { display: none; } .recpill b { padding: 6px 12px; border-radius: 16px; background: #fff; color: #b01535; }
+/* one first-visit tip at a time: a small strip under the views, out of the way of any open panel */
+#tipStrip { position: relative; z-index: 1; box-sizing: border-box; width: min(304px, calc(100vw - 16px)); min-height: 44px; display: flex; align-items: center; gap: 2px; padding: 3px 4px 3px 10px; border: 1px solid #36597d; border-radius: 12px; background: var(--navy); color: #fff; font-size: 13px; line-height: 16px; font-weight: 500; letter-spacing: -.15px; } #tipStrip[hidden] { display: none; } .tiptext { flex: 1 1 auto; min-width: 0; }
+#tipStrip button { flex: none; min-width: 44px; min-height: 44px; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 13.5px; font-weight: 700; } #tipNext { text-decoration: underline; } #tipClose { font-size: 22px !important; } #tipStrip:has(#tipNext[hidden]) { padding: 6px 10px; pointer-events: none; }
+:is(body.spot-open, body.opt-open, body.routing, body.navigating, body:has(#wbShelf:not([hidden]))) #tipStrip, #views:has(#legend:not(.mini):not([hidden])) ~ #tipStrip { display: none; }
+/* on its side or on a computer there is room beside the label: a recording stands there, clear of the panels */
+@media (max-height: 480px), (min-width: 900px) { #recPill { position: fixed; top: calc(8px + var(--safe-t)); right: calc(8px + var(--safe-r)); max-width: 284px; } body.tracking #stamp { max-width: calc(100vw - 360px - var(--safe-l) - var(--safe-r)); } }
+@media (max-height: 480px) { #recPill { top: calc(2px + var(--safe-t)); } }
+@media (max-height: 480px) and (max-width: 640px) { body.tracking #stamp .sl ~ .ic { display: none; } }   /* the words need the bell's room there */
+@media (min-width: 900px) { #recPill { right: calc(66px + var(--safe-r)); } body.tracking #stamp { max-width: 460px; } }
+body.navigating #topLeft { z-index: 965; }
+@media (max-width: 359px) { #views { min-width: 236px; } .keystrip { gap: 5px; font-size: 12px; } }
+.recpill.confirm { padding: 4px 14px; background: #fff; color: #b01535; border: 2px solid #b01535; }
 #tools button.rec { background: #d61f45; color: #fff; animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 7px rgba(214, 31, 69, .28), var(--shadow); } }
 
@@ -378,14 +398,12 @@ textarea.txt { min-height: 64px; resize: vertical; }
   #sheetClose { display: none; }
   #logForm, #fbForm { left: auto; right: calc(10px + var(--safe-r)); top: calc(62px + var(--safe-t)); bottom: 10px; width: 420px; border-radius: 16px; }
   #grab { display: none; }
-  #modes { left: calc(392px + var(--safe-l)); } #legend { left: calc(392px + var(--safe-l)); }
+  #topLeft { left: calc(392px + var(--safe-l)); }
   #readout { left: calc(392px + var(--safe-l)); right: auto; width: 420px; margin: 0; bottom: calc(var(--low) + 8px); }
   #routebar { left: calc(392px + var(--safe-l)); right: auto; width: 440px; margin: 0; bottom: calc(var(--low) + 8px); }
 }
 
 /* v0.3 weather */
-.stamp.two { display: block; line-height: 1.25; }   /* a warning and a storm: a line each, cut at its own end */
-.stamp.two > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stamp.adv { background: #ffb020; border-color: #ffd36b; color: #1b1300; font-weight: 700; }
 .stamp.warn { background: #d61f45; border-color: #ff8fa3; color: #fff; font-weight: 700; }
 .todayhead { margin-top: 6px; } .todayhead h2 { margin: 6px 0; }
@@ -462,14 +480,15 @@ details.more summary::-webkit-details-marker { display: none; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .mxrow { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; } } :where(html.night) .mxrow { background: #3a2c08; color: #ffe8a8; border-color: #6b5312; }
 
 /* v0.6 navigation and blocks */
-#navbar { position: fixed; z-index: 960; left: 0; right: 0; top: calc(52px + var(--safe-t)); background: #0b2239; color: #fff; padding: 8px calc(12px + var(--safe-r)) 10px calc(12px + var(--safe-l));
+#navbar { position: fixed; z-index: 960; left: 0; right: 0; top: var(--tb, calc(57px + var(--safe-t))); background: #0b2239; color: #fff; padding: 8px calc(12px + var(--safe-r)) 10px calc(12px + var(--safe-l));
   box-shadow: 0 6px 20px rgba(0, 0, 0, .35); border-bottom: 2px solid #ff00c8; }
 .navtop { display: flex; align-items: center; gap: 8px; font-size: 16px; }
 .navtop .navarrow { color: #ff5cdc; font-size: 18px; } .navtop strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #navEnd { min-height: 38px; padding: 0 16px; border: 0; border-radius: 19px; background: #fff; color: #0b2239; font-weight: 800; font-size: 15px; }
-.navnums { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin: 6px 0 4px; text-align: center; }
-.navnums .nb { display: grid; } .navnums b { font-size: 32px; line-height: 1.05; font-variant-numeric: tabular-nums; letter-spacing: -.5px; }
-.navnums small { font-size: 11px; font-weight: 700; letter-spacing: .6px; color: #b9cbe0; }
+.navnums { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-around; gap: 6px; margin: 6px 0 4px; text-align: center; }
+.navnums .nb { display: grid; } .navnums b { font-size: 32px; line-height: 1.05; white-space: nowrap; font-variant-numeric: tabular-nums; letter-spacing: -.5px; }
+.navnums small { font-size: 11px; font-weight: 700; letter-spacing: .6px; color: #b9cbe0; } .navnums b i { font-style: normal; font-size: 16px; letter-spacing: 0; }   /* the units of a time in hours, so it stays on one line */
+@media (max-width: 359px) { .navnums b { font-size: 28px; } }
 .navsub { text-align: center; font-size: 15px; color: #e6eef8; } .navsub b { color: #ffd23f; }
 /* the navigation dashboard: big tiles for the helm, hidden with one tap */
 #navDashBtn { min-height: 38px; padding: 0 12px; border: 1.5px solid rgba(255, 255, 255, .55); border-radius: 19px; background: transparent; color: #fff; font-weight: 800; font-size: 14px; }
@@ -490,11 +509,31 @@ details.more summary::-webkit-details-marker { display: none; }
 .nd.go { background: rgba(255, 0, 200, .2); } .nd.bad b { color: #ff9e9e; }
 .nd-more { text-align: center; font-size: 14px; color: #e6eef8; margin-top: 6px; }
 body.navdash #tools { display: none; }
+/* Full map: a tab on the panel's lower edge hides all of Go To; #navBack, in its place at the upper right, brings it back */
+#navFull { position: absolute; right: calc(8px + var(--safe-r)); top: calc(100% - 14px); min-width: 112px; height: 46px; padding: 0; border: 0; background: none; color: #fff; display: grid; justify-items: end; align-items: end; }
+#navFull span { padding: 5px 14px 7px; border: 2px solid #ff00c8; border-top: 0; border-radius: 0 0 14px 14px; background: #0b1c2c; font: 800 14px/18px system-ui, sans-serif; white-space: nowrap; } #navFull i { font-style: normal; }
+#navBack { position: fixed; z-index: 900; top: var(--tb, calc(57px + var(--safe-t))); right: calc(8px + var(--safe-r)); box-sizing: border-box; width: 60px; height: 56px; padding: 2px 0; display: grid; justify-items: center; align-content: center; gap: 2px;
+  border: 2.5px solid #ff00c8; border-radius: 14px; background: #0b1c2c; color: #fff; font: 800 13px/15px system-ui, sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
+#navSaid { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#navBack[hidden] { display: none; } #navBack b { font: inherit; } #navBack .ic { width: 24px; height: 24px; color: #ff5cdc; }
+#navBack.bad { border-color: #0b1c2c; background: #ffd23f; color: #0b1c2c; } #navBack.bad .ic { color: inherit; } #navBack.long { font-size: 12px; line-height: 14px; } #navBack.long .ic { display: none; }
+@media (max-width: 375px), (max-height: 480px) { #navBack { width: 48px; font-size: 12px; } #navBack.long { font-size: 11px; line-height: 13px; } }
+@media (max-height: 480px) { #navBack { right: calc(122px + var(--safe-r)); } body.opt-open #navBack { right: auto; left: calc(8px + var(--safe-l)); top: calc(var(--tb) + 56px); }   /* clear of the lower-right buttons, which wrap to a second column there. Held sideways the big dash can fill the screen, so the tab is a button in the panel's top row */
+  #navFull { position: static; min-width: 0; height: 44px; margin: -3px 0; align-items: center; } #navFull span { padding: 8px 12px; border: 1.5px solid #ff00c8; border-radius: 19px; } }
+@media (min-width: 900px) { #navBack { right: calc(66px + var(--safe-r)); } }
+@media (max-width: 375px) { body.spot-open:has(#navBack:not([hidden])) #recPill { margin-top: 62px; } }   /* the views step aside for a spot there: a long recording goes under the button, never into it */
 @media (max-height: 720px) { .nd b { font-size: 23px; } .nd-steer .nd-t { font-size: 24px; } .nd-steer { min-height: 48px; } .nd-arrow { width: 38px; height: 38px; } }
-body.navigating #modes, body.navigating #legend { display: none; }
+/* held sideways: the steering words at the left, the nine tiles beside them in their usual rows, so the whole big panel is on the screen */
+@media (max-height: 480px) and (min-width: 480px) { #navbar:has(#navDash:not([hidden])) { padding-top: 5px; padding-bottom: calc(5px + var(--safe-b)); } #navDash:not([hidden]) { margin-top: 5px; display: grid; grid-template: "msg tiles" auto "steer tiles" minmax(min-content, 1fr) "more tiles" auto / minmax(132px, 27%) minmax(0, 1fr); gap: 0 8px; max-height: calc(100vh - var(--tb, 57px) - 57px - var(--safe-b)); max-height: calc(100dvh - var(--tb, 57px) - 57px - var(--safe-b)); overflow-y: auto; }
+  .nd-msg { grid-area: msg; margin: 0 0 4px; font-size: 13px; line-height: 16px; text-wrap: balance; } .nd-steer { grid-area: steer; flex-direction: column; gap: 2px; min-width: 0; padding: 4px 6px; } #navDash .denied { gap: 6px; padding: 6px; } #navDash .denied .nd-t { font-size: 18px; } #navDash .denied .nd-t small { font-size: 12px; } #navDash .denied .lochelp { max-width: 100%; padding: 0 6px; font-size: 14px; }
+  .nd-more { grid-area: more; margin: 4px 0 0; font-size: 12px; line-height: 15px; text-wrap: balance; } .nd-more:empty { margin: 0; } .nd-grid { grid-area: tiles; margin: 0; gap: 4px; grid-auto-rows: 1fr; } .nd { padding: 2px 2px 3px; align-content: center; } .nd small { line-height: 12px; } .nd b { line-height: 24px; } .nd i { line-height: 13px; }
+  #navbar.ndmore::after { content: '▾'; position: absolute; left: 50%; bottom: 3px; width: 34px; margin-left: -17px; border-radius: 12px; background: #ffd23f; color: #0b1c2c; font: 800 16px/20px system-ui, sans-serif; text-align: center; pointer-events: none; } }   /* too tall even so (larger text, a very low window): it scrolls, and the arrow says there's more */
+@media (min-height: 360px) and (max-height: 480px) and (min-width: 480px) and (max-width: 899px) { .nd b { font-size: 28px; line-height: 30px; } .nd-steer:not(.denied) .nd-t { font-size: 27px; } }
+body.navigating #views { display: none; }
 #readout .btn.go { background: #ff00c8; color: #fff; }
 .blk { display: inline-block; font: 800 12px/1 system-ui, sans-serif; color: #0b2239; background: rgba(255, 255, 255, .85); border: 1px solid #1e293b; border-radius: 6px; padding: 2px 5px; }
-@media (min-width: 900px) { #navbar { left: calc(390px + var(--safe-l)); right: calc(70px + var(--safe-r)); border-radius: 0 0 14px 14px; } }
+@media (min-width: 900px) { #navbar { left: calc(390px + var(--safe-l)); right: calc(70px + var(--safe-r)); padding-left: 12px; padding-right: 12px; border-radius: 0 0 14px 14px; } }   /* (already clear of the camera cut-out, so its padding doesn't count it again) */
+@media (min-width: 900px) and (max-height: 480px) { #navbar { left: calc(240px + var(--safe-l)); } }   /* the largest phones held sideways: room for the nine tiles and the spot’s name, with the map still in sight at the left */
 #dayBar .tbrow { display: flex; align-items: center; gap: 10px; }
 #dayBar .tbrow + .tbrow { margin-top: 6px; }
 #dayBar .seg { display: flex; background: var(--chip); border-radius: 18px; padding: 2px; }
@@ -708,12 +747,12 @@ html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-i
 #landCard .mut, #landBox .mut { color: var(--sub); }
 /* v0.7: the satellite view's blend, the folding legend, quick tips */
 #legend .legtog { font-size: 11px; color: var(--sub); margin-top: 2px; font-weight: 600; }
-#legend.mini > :not(:first-child):not(.legtog):not(.dnote) { display: none; }
-#legend.mini.hassc .lt::after { content: ' ▸'; color: var(--sub); }   /* folded to its color scale: the arrow says there's more */
+#legend.mini > :not(.keystrip):not(.dnote) { display: none; }
 #legend .lg.cur b.hollow { color: var(--ink); }
 #toast { pointer-events: none; }   /* a note never blocks the buttons under it */
 #toast .undo { pointer-events: auto; margin-left: 10px; padding: 6px 14px; border: 0; border-radius: 8px; background: #fff; color: #0b2239; font: inherit; font-weight: 700; }   /* v0.18.4: the one thing in a note that can be tapped */
-#toast.under { top: calc(122px + var(--safe-t)); left: calc(10px + var(--safe-l)); right: auto; margin: 0; max-width: min(380px, calc(100vw - 84px)); font-size: 14px; }
+:is(body[data-sec="map"], body:not([data-sec])) #toast { top: var(--vb, calc(132px + var(--safe-t))); }
+#toast.under { top: var(--vb, calc(132px + var(--safe-t))); left: calc(8px + var(--safe-l)); right: auto; margin: 0; max-width: min(380px, calc(100vw - 84px)); font-size: 14px; }
 .tipscard ul { margin: 6px 0 12px; padding-left: 18px; } .tipscard li { margin: 6px 0; line-height: 1.4; }
 .linkbtn { border: 0; background: none; padding: 0; font: inherit; color: #1d6fe0; text-decoration: underline; cursor: pointer; }
 @media (prefers-color-scheme: dark) {   /* after the base rules, so the chosen view stands out from the dark bar */
@@ -723,10 +762,6 @@ html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-i
 /* after the base rules, so the chosen view stands out from the dark bar */
   :where(html.night) #modes button.on, :where(html.night) #wxView button.on, :where(html.night) #dayBar .seg button.on, :where(html.night) .chips button.on { background: #1d6fe0; border-color: #1d6fe0; color: #fff; }   /* (.chips: the rule up top loses to the later light-mode one) */
   :where(html.night) .linkbtn, :where(html.night) #baitNote a, :where(html.night) #tbNote a { color: #7db5ff; }
-@media (max-width: 480px) {
-  .stamp { white-space: normal; text-overflow: clip; font-size: 12.5px; line-height: 1.2; padding: 3px 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-align: left; }
-}
-@media (max-width: 359px) { #top { gap: 5px; padding-left: calc(8px + var(--safe-l)); padding-right: calc(8px + var(--safe-r)); } #top .beta { padding: 1px 5px; } .stamp { padding: 3px 8px; font-size: 12px; } .stampbuoys { display: none; } }   /* 320 px: "Temps Dec 8 · 3 days old" fits its two lines in wider-lettered fonts too (Linux's) */
 /* links read on both the light and the dark panel (the browser's default blue disappears on dark) */
 a { color: #1d6fe0; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) a { color: #7db5ff; } } :where(html.night) a { color: #7db5ff; }
@@ -825,7 +860,6 @@ a { color: #1d6fe0; }
 .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; font-weight: 700; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .nokeep { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html:not(.day):not(.sun)) .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; } } :where(html.night) .nokeep { background: #3a1420; color: #ffd6dc; border-color: #6b2333; } :where(html.night) .nokeep.warn { background: #d61f45; color: #fff; border-color: #ff8fa3; }
 /* v0.9.6: the quick current-depth switch beside the current button; a compact warning pill on wide screens */
-@media (min-width: 700px) { .stamp { flex: 0 1 auto; max-width: 56%; } }
 .nw { white-space: nowrap; }
 
 /* Bottom type (v0.9.7): NOAA sample words, area words, kelp symbols, bottom notes */
@@ -862,7 +896,7 @@ a { color: #1d6fe0; }
    surroundings wash out subtle light colors; plotters do the same with a darker "bright sun" palette). Night: dark panels and
    the map dimmed; "Red at night" turns the whole screen red, the color that spoils night vision least. */
 :root.sun { --ink: #000; --sub: #17222e; --line: #8396aa; --panel: #fff; --chip: #dfe7f0; }
-.sun .fine, .sun small, .sun .mut, .sun .snote { color: #17222e; }
+.sun .fine, .sun small, .sun .mut, .sun .snote { color: #17222e; } .sun #navbar small { color: #dce6f2; }   /* the Go To panel is dark in every look */
 /* (Kyle, 10:04 PM Dec 13, "1. Yes": Bright sun and Night keep the map's real colors, like Night vision; v0.35.0's Bright sun filter, contrast(1.14) saturate(1.3), is gone) */
 .sun #legend, .sun #readout, .sun #dayBar, .sun #botBar, .sun #wxBar { box-shadow: 0 0 0 1.5px #000, 0 2px 10px rgba(0,0,0,.35); }
 #nightDim { position: absolute; inset: 0; z-index: 1000; pointer-events: none; background: #000; opacity: 0; transition: opacity .5s; }
@@ -872,6 +906,7 @@ a { color: #1d6fe0; }
 #nightRed { position: fixed; inset: 0; z-index: 100000; pointer-events: none; background: #a80000; mix-blend-mode: multiply; display: none; }
 /* at night the bright accents go deep, so nothing on the screen glares */
 .night #readout .btn.go { background: #7d0f5c; } .night .btn:not(.ghost), .night .chips button.on, .night #modes button.on { background: #173f78; border-color: #173f78; }
+html[data-sd="nv"] #modes button.on { background: #0e2748; border-color: #0e2748; }   /* 4.5 to 1 once Night vision has turned it red */
 .night #tools button.spotbtn { background: #173f78; } .night #tools button.catchbtn { background: #8a4210; } .night #tools button.on { background: #173f78; }
 .night .beta { background: #7d0f5c; } .night .stamp.adv { background: #6b4a00; border-color: #8a6400; color: #ffe8a8; } .night .stamp.warn { background: #6b0f22; border-color: #8a1a30; }
 .night.red #nightRed { display: block; }
@@ -905,6 +940,7 @@ a { color: #1d6fe0; }
 .navsub .lochelp { min-height: 34px; margin-left: 8px; padding: 0 12px; font-size: 13.5px; }
 .nd-steer.denied { flex-direction: column; gap: 8px; padding: 12px 10px; background: rgba(255, 210, 63, .14); } .nd-steer.denied .nd-t { font-size: 24px; } .nd-steer.denied .nd-t small { font-size: 13.5px; }
 .nd-steer .lochelp { display: none; } .nd-steer.denied .lochelp { display: block; min-height: 46px; padding: 0 22px; font-size: 16.5px; }
+html[data-sd="nv"] :is(.nd, .nd-steer) { background: rgba(255, 255, 255, .035); } html[data-sd="nv"] .nd.go { background: rgba(255, 255, 255, .035); box-shadow: inset 0 0 0 1.5px currentColor; }   /* red on red: darker tiles keep the words at 4.5 to 1, and an edge marks the one to steer for */
 #anchorBar .lochelp { min-height: 34px; padding: 0 12px; font-size: 13.5px; margin-left: 6px; }
 
 /* ---------- v0.14: code groups get their own tab ---------- */
@@ -997,9 +1033,6 @@ html[data-sd="nv"] .aslist li.doubt::before { color: #000; }   /* (Night vision 
 .swk.purple { background: #8b3fb8; } .swk.orange { background: #f07c1a; } .swk.red { background: #d61f1f; border-radius: 50%; }
 /* Dec 15 sweep: every small control gets a 44 px tap area each way (test_styles); the look stays the same where an invisible margin does it */
 button.beta::after { inset: -13px -8px; }
-.stamp { min-height: 44px; border-radius: 22px; }   /* (it clips its own overflow, so no invisible margin: the pill is the Home button's height) */
-.stamp.two { display: block; }
-#stamp.two .ic-alerts { margin: 0 3px; }
 .plandays button, .plandays .later { min-height: 44px; border-radius: 22px; }
 .planpick label.plansmall { min-height: 44px; }
 .list li button { position: relative; } .list li button::after { content: ''; position: absolute; inset: -4px 0; }
@@ -1143,7 +1176,7 @@ body.spot-open #hud { display: none; }
 #difDays { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px 0 7px; border: 1.5px solid #14202c; border-radius: 8px; background: #d89a35; color: #0b1218; font-size: 12.8px; font-weight: 700; white-space: nowrap; box-sizing: border-box; } #difDays[hidden] { display: none; } #difDays .ic { width: 15px; height: 15px; }
 .wb { flex: 0 0 auto; display: flex; height: 64px; box-sizing: border-box; border: 1.5px solid var(--ink); border-radius: 10px; overflow: hidden; background: var(--panel); color: var(--ink); } .wb.on { flex: 0 1 148px; }
 .wb button { height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; white-space: nowrap; }
-.wbon { flex: none; width: 62px; display: grid; justify-items: center; align-content: center; line-height: 12px; } .wb .wbon.on { background: #d89a35; color: #0b1218; }
+.wbon { flex: none; width: 62px; min-width: min-content; display: grid; justify-items: center; align-content: center; line-height: 12px; } .wb .wbon.on { background: #d89a35; color: #0b1218; }
 .wbon .ic, .wbon svg { width: 25px; height: 25px; } .wbon svg { stroke: currentColor; stroke-width: 2; } .wbon b { font-size: 12.5px; font-weight: 700; } .wbon small { font-size: 11.5px; font-weight: 800; letter-spacing: .4px; }
 .wbday { flex: 1; min-width: 48px; display: grid; justify-items: center; align-content: center; line-height: 16px; border-left: 1.5px solid var(--ink) !important; } .wbday[hidden] { display: none; }
 .wbday span { font-size: 14.5px; font-weight: 700; } .wbday em { font-style: normal; font-size: 12.5px; font-weight: 600; } .wbday u { font-size: 11px; line-height: 11px; text-decoration: none; }
@@ -1154,9 +1187,8 @@ body.spot-open #hud { display: none; }
 #wbShelf button { height: 48px; padding: 0; display: grid; place-content: center; justify-items: center; line-height: 16px; border: 1.5px solid var(--ink); border-radius: 7px; background: var(--panel); color: var(--ink); font-size: 14.5px; font-weight: 700; white-space: nowrap; } #wbShelf small { font-size: 12px; font-weight: 600; }
 #wbShelf .fu button { border-style: dashed; } #wbShelf button.on { background: #d89a35; color: #0b1218; border-style: solid; } #wbShelf .hr button { font-size: 24px; } #wbShelf .hr button:disabled { opacity: .35; }
 @media (max-width: 359px) { #hud { padding-top: 2px; padding-bottom: 2px; } #hud .d { font-size: 14px; line-height: 16px; } #hud .s, #hud .m { font-size: 11.5px; line-height: 14px; } .wb.on { flex-basis: 122px; } .wbon { width: 57px; } .wbon b { font-size: 11.8px; } }
-@media (max-height: 480px) {   /* a phone on its side: a lower top bar, the key beside the views, the shelf in one row with its hour beside the buttons */
-  #top { padding-top: calc(1px + var(--safe-t)); padding-bottom: 1px; } #modes { top: calc(50px + var(--safe-t)); } #legend { top: calc(50px + var(--safe-t)); left: calc(226px + var(--safe-l)); max-height: calc(100vh - var(--low) - 60px); }
-  #modes button { padding: 2px 0 1px; } #modes button span { letter-spacing: -.35px; }
+@media (max-height: 480px) {   /* a phone on its side: a lower label, the key beside the views, the shelf in one row with its hour beside the buttons */
+  #top { padding-top: calc(2px + var(--safe-t)); } #legend.mini .dnote { margin: 3px -8px -3px; padding: 2px 8px; } #views { min-width: 0; max-width: 100%; display: flex; } #modes { flex: none; width: 204px; padding-bottom: 1px; } #legend, #legend:not(.mini) { width: 172px; min-width: 0; } #legend:has(.dnote), #legend:not(.mini):has(.dnote) { width: max-content; min-width: 172px; max-width: 220px; } #legend.mini { padding: 3px 8px; } .keystrip { flex-wrap: wrap; row-gap: 2px; } .keystrip b { flex: 1 0 calc(100% - 20px); } .keystrip u { order: -1; margin-left: auto; } .keystrip b { order: -2; flex-basis: calc(100% - 24px); } #tipStrip { width: min(420px, calc(100vw - 90px)); }
   #lowLeft { bottom: calc(var(--low) + 6px); display: grid; grid-template-columns: auto 1fr; justify-items: start; align-items: end; gap: 4px 10px; } #wbShelf, #waterBtns { grid-column: 1 / -1; } #difDays { grid-column: 2; padding: 0 5px; font-size: 12.4px; letter-spacing: -.3px; }
   #wbShelf { width: auto; max-width: none; grid-template-columns: auto auto; column-gap: 8px; } #wbShelf h6 { grid-row: 1; } #wbShelf .days { grid-row: 2; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 56px; } #wbShelf p { grid-column: 1 / -1; }
   #wbShelf .hr { position: absolute; left: 308px; bottom: 0; width: 184px; height: 64px; box-sizing: border-box; padding: 0 6px; border: 1.5px solid var(--ink); border-radius: 10px; background: var(--panel); }
@@ -1165,9 +1197,9 @@ body.spot-open #hud { display: none; }
   body.spot-open:not(.routing) #anchorBar { left: calc(338px + var(--safe-l)); right: calc(8px + var(--safe-r)); bottom: calc(var(--low) + 8px); } body.opt-open:not(.routing) #anchorBar { right: auto; width: 206px; box-sizing: border-box; bottom: calc(var(--low) + 8px); }
   #hud .hudt > div { display: inline; font-size: 13px; line-height: 19px; } @media (max-width: 640px) { #hud .hudt > div { font-size: 12px; } } #hud .hudt > div:not(:last-child)::after { content: ' · '; }
 }
-.dnote { margin: 4px -8px -6px; padding: 4px 8px 5px; border-top: 1.5px solid #14202c; border-radius: 0 0 8px 8px; background: #d89a35; color: #0b1218; font-size: 12.3px; line-height: 16px; font-weight: 500; letter-spacing: -.1px; white-space: nowrap; } .dnote b { font-weight: 700; }
-#legend:has(.dnote) { width: max-content; min-width: 178px; max-width: 228px; } #legend:has(.dnote) > :not(.dnote) { contain: inline-size; }   /* the note stays on one line: where letters are wider the key grows with it */
-#legend .legtog + .dnote { margin-top: 2px; }
+.dnote { margin: 4px -9px -6px; padding: 4px 9px 5px; border-top: 1.5px solid #14202c; border-radius: 0 0 10px 10px; background: #d89a35; color: #0b1218; font-size: 12.3px; line-height: 16px; font-weight: 500; letter-spacing: -.1px; white-space: nowrap; } .dnote b { font-weight: 700; }
+#legend:has(.dnote) > :not(.dnote) { contain: inline-size; }   /* the note stays on one line: beside the views the key grows with it where letters are wider */
+#legend .legtog + .dnote { margin-top: 2px; } #legend.mini .dnote { margin-bottom: -4px; }
 /* the options panel: no headings, 44 px rows; Highlight and Stretch are in All layers */
 #optPanel { position: fixed; z-index: 905; left: 0; right: 0; bottom: var(--low); max-width: 520px; max-height: calc(100vh - var(--low) - 62px); overflow-y: auto; box-sizing: border-box; padding: 0 calc(10px + var(--safe-r)) 6px calc(10px + var(--safe-l)); background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-bottom: 0; border-radius: 14px 14px 0 0; outline: none; }
 #optPanel > * + * { margin-top: 4px; } #optPanel[hidden], #optPanel [hidden] { display: none; }
@@ -1188,7 +1220,7 @@ body.spot-open #hud { display: none; }
 body.spot-open #lowLeft, body.opt-open #lowLeft, body.opt-open #tools, #lowLeft.aside, body.navdash #lowLeft, body.routing #lowLeft { display: none; }
 body.routing #tools { bottom: calc(var(--low) + var(--rbh, 130px) + 18px); }
 body.routing #optPanel { bottom: calc(var(--low) + var(--rbh, 130px) + 14px); max-height: calc(100vh - var(--low) - var(--rbh, 130px) - 66px - var(--safe-t)); border-bottom: 1px solid var(--line); border-radius: 14px; }
-#stamp > .ic-alerts:first-child { margin-right: 5px; } #stamp > .ic-alerts:last-child:not(:first-child) { margin-left: 7px; }
+
 body.routing.spot-open #readout { bottom: calc(var(--low) + var(--rbh, 130px) + 12px); border-radius: 14px; max-height: calc(100vh - var(--low) - var(--rbh, 130px) - 76px - var(--safe-t)); }
 @media (max-height: 480px) and (max-width: 899px) { body.routing.spot-open #readout { bottom: var(--low); max-height: calc(100vh - 68px - var(--low) - var(--safe-t)); } body.routing.spot-open #routebar { left: calc(338px + var(--safe-l)); right: calc(8px + var(--safe-r)); margin: 0; } }
 /* temperature over the Chart: the colors lie on it like ink, over a gray chart, so its lines and numbers show and the key stays true */

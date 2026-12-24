@@ -227,7 +227,7 @@ window.sfcHomeStart = A => {
   // the safety net (v0.29.1): if a card or the readout opens while Home is the screen by any way that didn't ask Home first, Home
   // steps aside to where it shows (Groups for a group's card, Settings for its card, else the map), so nothing is ever open
   // unseen behind Home. The first-visit tips wait on purpose: they're about the map, and show when it's first opened.
-  const NET = el => el.id !== 'tipsCard' && el.id !== 'newsCard' && el.matches('section.card, #readout, #navbar, #anAlarm, #logForm, #fbForm');
+  const NET = el => el.id !== 'newsCard' && el.matches('section.card, #readout, #navbar, #anAlarm, #logForm, #fbForm');
   const ONMAP = el => el.matches('#readout, #navbar, #anAlarm');   // what only shows on the map (cards show over a section's page)
   const net = new MutationObserver(guard(recs => {
     const page = !!(PG && PG.covers());
@@ -465,9 +465,8 @@ window.sfcHomeStart = A => {
   const ageWords = h => (h < 48 ? `${Math.round(h)} h old` : `${Math.round(h / 24)} days old`);
   const windWord = kn => (kn < 1 ? 'Calm' : kn < 10 ? 'Light' : kn < 15 ? 'Moderate' : kn < 20 ? 'Fresh' : 'Strong');
   const knots = n => `${n} knot${n === 1 ? '' : 's'}`;
-  // whether the temperatures are marked old: the app's own rule (app.js tempsLook, the same on every screen), or a temperature feed on its
-  // last good copy (Dec 12 bug: the map warns of it too)
-  const tempsOld = () => { const t = A.tempsLook(); return !!(t && t.old) || !!(A.tempsNote && A.tempsNote()); };
+  // whether the temperatures are marked old: by age only, the same on every screen (app.js tempsLook; Kyle, Dec 23)
+  const tempsOld = () => { const t = A.tempsLook(); return !!t && t.stale; };
   // the nearest buoy's reading within 25 nm, unless it's over 12 hours old (Plan's Today drops those too: then { stale })
   function young(key, tkey) {
     const o = nearestObs(harborPoint(), key, 25); if (!o) return null;
