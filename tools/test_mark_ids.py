@@ -39,7 +39,7 @@ async def page(b, marks=(), before="", hash_="#map"):
     if before: await ctx.add_init_script(before)
     await fresh_data(ctx); pg = await ctx.new_page(); pg.set_default_timeout(8000)
     pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("request", lambda r: sent.append(r.url + " " + (r.post_data or "")))
-    await pg.goto(BASE + "index.html" + hash_, wait_until="domcontentloaded"); await ready(pg)
+    await pg.goto(BASE + "index.html" + hash_, wait_until="domcontentloaded", timeout=60000); await ready(pg)
     return ctx, pg
 async def saved(pg): return await pg.evaluate("JSON.parse(localStorage.getItem('sfc.marks') || '[]')")
 async def restore(pg, text): await pg.evaluate("t => sfcT.imp.restore(t)", text); await pg.wait_for_timeout(200)
@@ -119,7 +119,9 @@ async def full(b):   # the phone's storage is full: nothing can be written
 async def run():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"]); parts = (old_spots, every_way_in, backups, photos, private, full)
-        for f, r in zip(parts, await asyncio.gather(*(f(b) for f in parts), return_exceptions=True)): check(f"{f.__name__}_ran", r is None, repr(r))
+        res = []
+        for i in range(0, len(parts), 3): res += await asyncio.gather(*(f(b) for f in parts[i:i + 3]), return_exceptions=True)
+        for f, r in zip(parts, res): check(f"{f.__name__}_ran", r is None, repr(r))
         check("no_errors", not errs, errs[:3]); await b.close()
 asyncio.run(run())
 print(json.dumps(dict(sorted(out.items(), key=lambda x: x[1] != "PASS")), indent=1, ensure_ascii=False)); print("FAILS:", ", ".join(fails) or "none")

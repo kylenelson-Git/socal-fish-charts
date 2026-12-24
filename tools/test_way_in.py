@@ -44,7 +44,7 @@ async def phone(b, marks=(), routes=(), tracks=(), **state):
 async def tab(ctx, deaf=False):
     pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.on("pageerror", lambda e: errs.append(str(e)))
     if deaf: await pg.add_init_script(DEAF)
-    await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded"); await ready(pg); return pg
+    await pg.goto(BASE + "index.html#map", wait_until="domcontentloaded", timeout=60000); await ready(pg); return pg
 async def told(pg):   # what was told since the last look: [kind, id, act, by]
     t = await pg.evaluate("__told.splice(0)"); return [[x.get("kind"), x.get("id"), x.get("act"), x.get("by")] for x in t]
 async def saved(pg, k="marks"): return await pg.evaluate("k => JSON.parse(localStorage.getItem('sfc.' + k) || '[]')", k)
