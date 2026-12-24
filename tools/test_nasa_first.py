@@ -18,6 +18,7 @@ class Both:
     def __call__(s, req, timeout):
         u = req.full_url; s.log.append(u); f = s.s if "L3S" in u or (s.last is s.s and "urs." in u) else s.b; s.last = f; return f(req, timeout)
     last = None; n = lambda s, part: sum(part in u for u in s.log)
+real_get = fetch.get; fetch.DEAD_FILE = os.path.abspath("dead-hosts.txt")
 def run(nasa, blend=None, sharp=None, copy=None, scopy=None, age_h=5, via=None, keep=False, first="1", mur="1", l3="1", login=True):
     """fetch.main(). blend, sharp: NOAA's newest day (days ago), or None when it fails; copy, scopy: the copies in hand (via: whose)."""
     if not keep:
@@ -70,7 +71,6 @@ r = run(Both(), copy=3, scopy=3); r = run(Both(), first="0", keep=True, blend=1,
 check("7 the login is in no output", all(x not in r.out + json.dumps(r.rep) for x in (B["PW"], "tok123")))
 # the first review's cases
 def aged(h, **kw):   # NASA's copies in hand, downloaded `h` hours ago, when their newest day was day 1
-
     run(Both()); t = fetch.NOW; fetch.NOW = heads.NOW = t + dt.timedelta(hours=h)
     try: return run(Both(bad=down), keep=True, **kw)
     finally: fetch.NOW = heads.NOW = t
@@ -82,23 +82,40 @@ r = run(short(1), blend=1, sharp=1); check("12b nothing in hand: NOAA's six to t
 r = run(short(1), blend=2); check("12c the blend: NOAA's six to a day earlier beat three", r.b["times"] == 6 and r.b["last"] == day(2), r.b)
 r = run(short(1)); check("12d NOAA down: three are better than none", r.b["times"] == r.s["times"] == 3 and r.code == 0, (r.b, r.s))
 r = run(Both(lost=(4, 5)), age_h=73); r = run(Both(lost=(1,)), keep=True, blend=None); check("12e a short copy in hand to day 1, and day 1 now damaged: no step back", r.b["last"] == day(1), r.b)
-import ndbc
-def clock(nasa_s, noaa_s, color_s):
-    """The build's time by the clock when NASA takes nasa_s a map (its budget at most), NOAA's maps noaa_s, a water color feed color_s. -> (what the buoys got, the end)"""
-    T = [0.0]; real = time.monotonic, l3s.stand_in, ndbc.table; got = []
-    def hang(*a, budget=0, **k): T[0] += min(nasa_s, max(budget, 0)); raise l3s.NasaError("timed out")
-    def table(cols, *a, limit=0, **k): got.append(limit); T[0] += 3; raise RuntimeError("x")
-    keep_get = fetch.get
+# the second review's cases
+r = run(short(1)); r = run(short(1), keep=True, blend=2, sharp=1); check("12f a blend of three days in hand, NOAA back with six to the day before: NOAA's, and no failure", r.b["ok"] and r.b["times"] == 6 and "stale" not in r.b and r.st["m_mur"]["fails"] == 0 and r.head == [], (r.b, r.st["m_mur"], r.head))
+a = short(1); r = run(a, scopy=1, blend=1, sharp=1); b = short(1); r = run(b, keep=True, blend=1, sharp=1); check("12g NASA's shorter set turned down once is not downloaded again every build", a.n("L3S") - b.n("L3S") >= 3 and r.s["times"] == 6, (a.n("L3S"), b.n("L3S"), r.s))
+r = run(Both(), keep=True, sharp=1); check("12h ... and NASA's next full set for that day waits, but a newer day is taken", r.s["last"] == sday(1), r.s)
+import ndbc, types
+def clock(nasa=lambda feed: 999, noaa_s=25, color_s=75, buoys_s=999, first="1", ndbc_only="1"):
+    """The build by a clock of its own, with fetch.get()'s real rules: NASA takes nasa(feed) seconds a map, NOAA's maps noaa_s and a water color feed color_s
+    (a download that is slow, not dead; past curl's own limit it is cut), the buoys buoys_s. -> what each got, and when the settling starts"""
+    T = [0.0]; real = time.monotonic, time.sleep, l3s.stand_in, ndbc.table, fetch.subprocess, fetch.settle, fetch.get; o = {"nasa": {}}
+    def stand_in(*a, budget=0, src=None, **k):
+        o["nasa"][src.FEED] = budget
+        if budget < l3s.MIN_S: raise l3s.NasaError("no time left this build")
+        T[0] += min(nasa(src.FEED), budget); raise l3s.NasaError("timed out")
+    def table(cols, *a, limit=0, **k): o.setdefault("buoys", limit); T[0] += min(buoys_s, limit); raise RuntimeError("x")
+    def curl(cmd, **k):
+        need = noaa_s if "noaacwLEOACSPO" in cmd[-1] or "jplMUR" in cmd[-1] else color_s; m = float(cmd[cmd.index("-m") + 1]); T[0] += min(need, m); o["n"] = o.get("n", 0) + 1
+        open(cmd[cmd.index("-o") + 1], "w").write("part of a file\n"); return types.SimpleNamespace(returncode=28 if need > m else 0, stderr="curl: (28) timed out" if need > m else "", stdout="")
+    def settle(*a): o.setdefault("settle", T[0]); return real[5](*a)
     try:
-        time.monotonic = lambda: T[0]; l3s.stand_in = hang; ndbc.table = table; fetch.T_START = 0.0; fetch.nasa_spent[0] = 0; os.environ.update(SFC_NDBC_ONLY="1", SFC_NASA_FIRST="1", SFC_MUR_NASA="1", SFC_L3S_NASA="1"); shutil.rmtree("in", ignore_errors=True); os.mkdir("in"); json.dump({}, open("in/status.json", "w"))
-        def get(name, urls, report, **kw): T[0] += noaa_s if name in ("m_l3s", "m_mur") else color_s; report[name] = {"ok": False, "errors": ["x"], "unknown": False}; return False
-        fetch.get = get; sys.argv = ["fetch.py"]
+        time.monotonic, time.sleep = lambda: T[0], lambda s: T.__setitem__(0, T[0] + s); l3s.stand_in, ndbc.table, fetch.settle, fetch.get = stand_in, table, settle, real_get
+        fetch.subprocess = types.SimpleNamespace(run=curl); fetch.T_START = 0.0; fetch.nasa_spent[0] = 0; shutil.rmtree("in", ignore_errors=True); os.mkdir("in"); json.dump({}, open("in/status.json", "w"))
+        open(polite.LOG, "w").close(); open(fetch.DEAD_FILE, "w").close()
+        os.environ.update(SFC_NDBC_ONLY=ndbc_only, SFC_NASA_FIRST=first, SFC_MUR_NASA="1", SFC_L3S_NASA="1"); sys.argv = ["fetch.py"]
         with contextlib.redirect_stdout(io.StringIO()):
             try: fetch.main()
             except SystemExit: pass
-    finally: time.monotonic, l3s.stand_in, ndbc.table = real; fetch.get = keep_get; os.environ["SFC_NDBC_ONLY"] = "0"
-    return got[0], T[0]
-a, b, c = clock(999, 150, 0), clock(999, 25, 75), clock(999, 40, 60); check("13 NASA hangs, NOAA slow or failing, slow water color: the buoys have their 300 seconds, and the build ends inside 900", min(a[0], b[0], c[0]) == 300 and max(a[1], b[1], c[1]) < 890, (a, b, c))
+    finally: time.monotonic, time.sleep, l3s.stand_in, ndbc.table, fetch.subprocess, fetch.settle, fetch.get = real; os.environ["SFC_NDBC_ONLY"] = "0"; open(fetch.DEAD_FILE, "w").close()
+    return o
+all_ = [clock(color_s=c, noaa_s=n, buoys_s=b, first=f) for c in (5, 60, 82, 140, 999) for n in (25, 140, 999) for b in (3, 999) for f in "10"]
+check("13a whatever is slow, the settling starts 10 seconds before the 900 or sooner", max(o["settle"] for o in all_) <= 890, sorted(round(o["settle"]) for o in all_)[-5:])
+check("13b ... and the buoys always got at least 100 seconds", min(o["buoys"] for o in all_) >= 100, sorted(round(o["buoys"]) for o in all_)[:5])
+o = clock(noaa_s=25, buoys_s=3, color_s=5); check("13c the buoys have their 300 seconds when only NASA hangs", o["buoys"] == 300, o)
+o = clock(nasa=lambda feed: 999 if feed == "m_l3s" else 5); check("14 the sharp map hanging at NASA leaves the blend time enough", o["nasa"]["m_mur"] >= 60 and o["nasa"]["m_l3s"] >= 60, o["nasa"])
+o = clock(nasa=lambda feed: 5, noaa_s=5, buoys_s=3, color_s=20); check("15 an ordinary build: every water color feed asked", o["n"] >= 9 and o["settle"] < 700, o)
 # the longest it can take with every server hanging: NASA's own limit twice, inside the same total as before (it only moved to the front)
 check("8 NASA's limit counts from the build's start and leaves the buoys their time", fetch.nasa_budget(elapsed=0) == l3s.BUDGET_S and fetch.nasa_budget(elapsed=875) < l3s.MIN_S)
 # 45 days of real posting times (NASA's catalog, read Dec 24, 2026): hours after a day began that the sharp map was there

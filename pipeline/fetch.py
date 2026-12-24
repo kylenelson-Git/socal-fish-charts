@@ -217,12 +217,16 @@ def settle(name, report, status):
     if os.path.exists(last) and (age is None or age > MAX_AGE_H.get(name, 72)): os.remove(last)   # too old to stand in
     return False
 
-def get(name, urls, report, known_gone=False):
+def get(name, urls, report, known_gone=False, end=None):
     """Downloads feed `name` from the first of `urls` that works. known_gone (Dec 13, 2026): NOAA said in an earlier build that it
     doesn't recognize the dataset (status unknownSince). Then its info page is asked first, once per dataset and server this run
     (dataset_known). Where that page answers 404, only the first data address on that server is asked (its info page and its data
     can disagree: NOAA's server has listed a dataset late while serving it), not every address form; a page that is slow or
-    errors means "ask every form"; a server already skipped this run is skipped as before, without asking its info page."""
+    errors means "ask every form"; a server already skipped this run is skipped as before, without asking its info page.
+    end (feed_end()): seconds into the build after which nothing is started for this feed, and its last good copy stands in."""
+    t0 = time.monotonic(); room = lambda: min(BUDGET - (time.monotonic() - t0), end - elapsed_s() if end else BUDGET)
+    if room() < 20:
+        report[name] = {"ok": False, "errors": [{"curl": "no time left this build"}], "unknown": False}; print(f"FAIL {name}: no time left this build"); return False
     if known_gone:
         urls, keep, firsts = list(urls), [], set()
         for u in urls:
@@ -230,27 +234,27 @@ def get(name, urls, report, known_gone=False):
             if h in dead_hosts() or dataset_known(u) is not False: keep.append(u)
             elif h not in firsts: firsts.add(h); keep.append(u)   # the info page says gone: its first data address only
         urls = keep
-    tmp = f"in/.{name}.part"; errs = []; t0 = dt.datetime.now().timestamp()
+    tmp = f"in/.{name}.part"; errs = []
     for u in urls:
         host = urllib.parse.urlsplit(u).hostname
         if host in dead_hosts(): errs.append({"url": u, "curl": f"{host} failed earlier this run; skipped"}); continue
-        left = BUDGET - (dt.datetime.now().timestamp() - t0)
+        left = room()
         if left < 20: errs.append({"url": u, "curl": "time budget used up"}); break
         if os.path.exists(tmp): os.remove(tmp)   # so a stalled try is seen as zero bytes, not the last try's leftovers
         # --retry-max-time 30: a quick hiccup (503) gets one more try, a 150-second stall doesn't
         for attempt in range(3):   # a connection dropped part-way (curl 18, 52, 55, 56, 92) gets two more tries at the same address
-            left = BUDGET - (dt.datetime.now().timestamp() - t0)
+            left = room()
             if os.path.exists(tmp): os.remove(tmp)
             p = subprocess.run(["curl", "-A", UA, "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
                                 "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
             polite.note(host, p.returncode == 0, (p.stderr.strip().splitlines() or [""])[-1][-160:])
             if p.returncode not in DROPPED or attempt == 2 or left < 40: break
             print(f"     {name}: connection dropped (curl {p.returncode}), trying again"); time.sleep(3)
-        left = BUDGET - (dt.datetime.now().timestamp() - t0)
+        left = room()
         if p.returncode == 22 and re.search(r"error: 403\b", p.stderr) and host not in _polite_retried and left - RETRY_403_S >= 30:
             _polite_retried.add(host)
             print(f"     {name}: {host} answered 403; one more try in {RETRY_403_S} s"); time.sleep(RETRY_403_S)
-            left = BUDGET - (dt.datetime.now().timestamp() - t0)
+            left = room()
             if os.path.exists(tmp): os.remove(tmp)
             p = subprocess.run(["curl", "-A", UA, "-sS", "-L", "--fail-with-body", "--connect-timeout", "20", "-m", str(int(max(10, min(150, left)))), "--retry", "1", "--retry-delay", "3",
                                 "--retry-max-time", "30", "-o", tmp, u], capture_output=True, text=True)
@@ -281,6 +285,11 @@ def get(name, urls, report, known_gone=False):
 NDBC_MARGIN_S = 10   # the NDBC fallback ends this long before the hard limit (the 2.8 s measured, with room for a slower runner)
 GOES_END_S = 3       # GOES ends this long before the hard limit (its own files and the report after it)
 elapsed_s = lambda: time.monotonic() - T_START
+# With the buoys read before the water color (SFC_NDBC_ONLY), the feeds share what is left: a download is not started after these, and one
+# that is running ends at most about 35 s later (curl's own second try). The chart needs the buoys; without a water color it keeps the last good copy.
+MAPS_END_S = 700     # the two temperature maps from NOAA: the buoys still get 150 s
+COLOR_END_S = 760    # the water color: NASA as the stand-in (SFC_NASA_FIRST=0), GOES and the settling still fit
+feed_end = lambda name: None if not polite.ndbc_only() else MAPS_END_S if name in NASA_COPY else COLOR_END_S
 
 def ndbc_limit(elapsed=None):
     """Seconds the NDBC buoy fallback may run (E): until NDBC_MARGIN_S before the hard limit. A fallback stopped there would have
@@ -358,10 +367,14 @@ def nasa_is_first(name):
     return os.environ.get("SFC_NASA_FIRST", "0").strip() not in ("", "0") and name in NASA_COPY and os.environ.get(importlib.import_module(NASA_COPY[name]).SWITCH, "0") == "1"
 
 NASA_KEPT_H = 132    # asked first, NASA's copy is the usual one and lasts as NOAA's did: 72 hours kept, its newest day up to 60 hours old when downloaded
-NASA_SHARE_S = 120   # both maps together: a NASA that hangs costs the build no more than this
+NASA_SHARE_S = 150   # both maps together: a NASA that hangs costs the build no more than this
+BLEND_S = 60         # of which kept for the blend, asked second: there is no chart without it
 BUOYS_S = 300        # the buoys' own limit when they come before the water color
 SHORT_N = 5          # of 6 days: with fewer NOAA is asked too
 nasa_spent = [0.0]
+def beats(a, b, enough):
+    """Map `a` before map `b` (check()'s info): one with enough days before one without, then the newest day, then the fuller."""
+    return (a["times"] >= enough, a["last"][:10], a["times"]) > (b["times"] >= enough, b["last"][:10], b["times"])
 
 def nasa_first(name, urls, status, report, env):
     """The sharp map or the blend from NASA; NOAA is asked only when that fails or NASA's newest day is late (LATE_H), and the newer of the
@@ -374,15 +387,16 @@ def nasa_first(name, urls, status, report, env):
     t0 = time.monotonic()
     try:
         theirs = nasa_in_hand(st); ours = hand["last"] if hand else None
-        if hand and not theirs: ours = iso(dt.datetime.fromisoformat(ours.replace("Z", "+00:00")) - dt.timedelta(days=1))[:10] + ours[10:]   # NOAA's copy gives way to NASA's of the same day
+        if hand and not theirs and st.get("nasa_less") != hand["last"][:10]: ours = iso(dt.datetime.fromisoformat(ours.replace("Z", "+00:00")) - dt.timedelta(days=1))[:10] + ours[10:]   # NOAA's copy gives way to NASA's of the same day, once: when NASA's was the shorter it waits for a newer day
         try:
-            if l3s_nasa.stand_in(part, ours, bool(hand), st.setdefault("nasa_refused", {}), now=NOW, env=env, budget=min(nasa_budget(), NASA_SHARE_S - nasa_spent[0]), src=src, ours_n=hand.get("times") if hand and theirs else None):
+            if l3s_nasa.stand_in(part, ours, bool(hand), st.setdefault("nasa_refused", {}), now=NOW, env=env, budget=min(nasa_budget(), NASA_SHARE_S - nasa_spent[0] - (BLEND_S if name == "m_l3s" and nasa_is_first("m_mur") else 0)), src=src, ours_n=hand.get("times") if hand and theirs else None):
                 ok, info = check(name, part)
                 if not ok: raise RuntimeError(f"check: {info}")
-                if hand and (info["last"][:10], info["times"] if not theirs else 9) < (hand["last"][:10], hand["times"] if not theirs else 0): raise RuntimeError(f"NASA's {info['times']} days to {info['last'][:10]} are less than the copy in hand")
+                if hand and (info["last"][:10], info["times"] if not theirs else 9) < (hand["last"][:10], hand["times"] if not theirs else 0):
+                    st["nasa_less"] = hand["last"][:10]; raise RuntimeError(f"NASA's {info['times']} days to {info['last'][:10]} are less than the copy in hand")
                 mine = info
             elif theirs: shutil.copy(last, part); mine = hand
-            else: why = "NASA's newest day is older than the copy in hand"
+            else: why = "NASA has no newer day than the copy in hand"
         except Exception as e:  # noqa: BLE001
             why = str(e)[-300:]; report[wrong] = why; print(f"FAIL {name} (NASA, asked first): {why}")
         nasa_spent[0] += time.monotonic() - t0
@@ -390,12 +404,12 @@ def nasa_first(name, urls, status, report, env):
         if late: print(f"     {name}: NASA's newest day is {mine['last'][:10]}, later than usual; asking NOAA too")
         short = bool(mine) and mine["times"] < SHORT_N
         if short: print(f"     {name}: NASA gave only {mine['times']} days; asking NOAA too")
-        if not mine or late or short: get(name, urls, report, known_gone=bool(st.get("unknownSince")))
+        if not mine or late or short: get(name, urls, report, known_gone=bool(st.get("unknownSince")), end=feed_end(name))
         r = report.get(name) or {}
-        if mine and not (r.get("ok") and ((r["last"][:10], r["times"]) > (mine["last"][:10], mine["times"]) or mine["times"] < src.ENOUGH <= r["times"])):
+        if mine and not (r.get("ok") and beats(r, mine, src.ENOUGH)):
             os.replace(part, f"in/{name}.csv")
             report[name] = {"ok": True, "via": "NASA", "nasa_first": True, "url": f"NASA PO.DAAC {src.SHORT_NAME}", "unknown": False, "errors": [], **mine}; print(f"OK   {name} (NASA): {mine}")
-        elif r.get("ok") and hand and hand["last"][:10] > r["last"][:10]:   # NASA failed and NOAA is behind the copy in hand
+        elif r.get("ok") and hand and hand["last"][:10] > r["last"][:10] and beats(hand, r, src.ENOUGH):   # NASA failed and NOAA is behind the copy in hand
             os.remove(f"in/{name}.csv"); report[name] = {"ok": False, "errors": [f"NASA: {why}; NOAA's newest day is {r['last'][:10]}, older than the copy in hand"]}
         elif not r.get("ok") and why: r.setdefault("errors", []).append(f"NASA: {why}")
     finally:
@@ -544,7 +558,7 @@ def main():
             if g[0] not in NASA_COPY and polite.ndbc_only() and "m_buoy" not in report: buoys(report, BUOYS_S)   # the chart's third input, before the rest
             if not force and nasa_is_first(g[0]): nasa_first(g[0], grid_urls(*g[1:]), status, report, login); continue
             if news and hold(g[0], news, status, report): continue
-            get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")))
+            get(g[0], grid_urls(*g[1:]), report, known_gone=bool((status.get(g[0]) or {}).get("unknownSince")), end=feed_end(g[0]))
         if force: ostia(report)   # only the Copernicus test build: the daily chart never swaps one product for another
         if "m_buoy" not in report: buoys(report)
         if os.environ.get("SFC_MUR_NASA", "0") == "1" and not force and not nasa_is_first("m_mur"): from_nasa("m_mur", status, report, login)   # first: no chart without the blend
