@@ -387,7 +387,7 @@ def run_one(f, s, farm, url, env):
 
 def show(f, verdict, why, secs, text):
     lines = text.rstrip().splitlines()
-    print('\n'.join([x for x in lines[:-25] if x.startswith('FAIL')][:60] + lines[-25:]))      # the end of it, and every failure before that
+    print('\n'.join([x for x in lines[:-25] if x.startswith(('FAIL', 'NOTE'))][:60] + lines[-25:]))      # the end of it, and every failure and note (a slow try, say) before that
     print(f'-> {verdict.upper()} in {secs:.0f} s' + (f' ({why})' if why else ''))
     print('::endgroup::', flush=True)
     if verdict == 'failed':
