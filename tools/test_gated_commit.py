@@ -122,7 +122,11 @@ r = P(top, data('b', 15), run('b', 'cancelled', at=D(12)), run('c', at=D(11)), g
 check('c: ... nor when that check says it did not run', r[:2] == (C, 'skip'), r)
 def crash(x): raise RuntimeError('x')
 r = P(top, data('b', 15), run('b', 'cancelled', at=D(12)), run('c', at=D(11)), gate_passed=crash)
-check('c: ... nor when that check crashes', r[:2] == (C, 'skip'), r)
+check('c: ... nor when that check gets no answer, and then the line says that a newer commit may have passed', r[:2] == (C, 'skip') and B[:7] in r[2] and 'didn\'t answer' in r[2], r)
+r = P(top, data('b', 15), run('b', 'cancelled', at=D(12)), run('c', at=D(11)), gate_passed=lambda x: False)
+check('c: ... which it does not say when the answer was a plain no', 'didn\'t answer' not in r[2] and B[:7] not in r[2], r)
+r = P(top, data('b', 15), run('b', 'cancelled', at=D(12)), gate_passed=crash)
+check('c: ... and when nothing else passed it says so too', r[:2] == (HEAD, 'run') and 'didn\'t answer' in r[2], r)
 for end, st in (('failure', 'completed'), ('timed_out', 'completed'), (None, 'in_progress'), ('weird', 'completed')):
     r = P(top, data('b', 15), run('b', end, st, at=D(12)), run('c', at=D(11)), gate_passed=yes)
     check(f'c: a data run does not clear an older commit whose own push run is {st}/{end}', r[:2] == (C, 'skip'), r)
@@ -149,18 +153,20 @@ asked = []
 r = P(top, data('c', 17), data('c', 16), run('c', at=D(15)), data('b', 14), run('b', 'cancelled', at=D(12)), gate_passed=lambda x: asked.append(x) or True)
 check('c: nothing is asked about a commit whose push passed, or about anything older', r[:2] == (C, 'skip') and not asked, (r, asked))
 many = [data('b', 13, created_at=f'2026-12-14T{h:02d}:{m:02d}:00Z', n=h * 60 + m) for h in range(23, -1, -1) for m in (30, 0)]
-asked = []
-r = P(run('a', 'failure', at=D(1, 15)), *many, run('b', 'cancelled', at=D(12)), run('c', at=D(11)), gate_passed=lambda x: asked.append(x['n']) or x['n'] == 0)
-check('c: the first data run after the cancelled push is the one that ran the gate, so it is asked about first', r[:2] == (B, 'skip') and asked == [0], (r, asked))
-# As on Dec 24: the push run's re-run was cancelled 4 hours after the push. The data runs that finished before that used an older commit, so they are asked last.
-ended = lambda h, m=0: f'2026-12-14T{h:02d}:{m:02d}:59Z'
-waited = [dict(x, updated_at=ended(x['n'] // 60, x['n'] % 60)) for x in many]
-for ends, gate_n, want in ((ended(17, 15), 17 * 60 + 30, 1), (ended(17, 29), 17 * 60, 48), (None, 0, 1), (5, 0, 1), ('soon', 0, 1)):
+# the gate takes 40 minutes or more and a data run without it a few, so the longest runs are asked about first (a commit can be the newest for 200 runs)
+def lasting(x, minutes):
+    return dict(x, updated_at=(gc._when(x['created_at']) + gc.dt.timedelta(minutes=minutes)).isoformat())
+for gate_n in (0, 1050, 1410):
     asked = []
-    r = P(run('a', 'failure', at=D(1, 15)), *waited, run('b', 'cancelled', at=D(12), updated_at=ends), run('c', at=D(11)), gate_passed=lambda x: asked.append(x['n']) or x['n'] == gate_n)
-    check(f'c: the push run ended at {ends}, the gate ran in the data run of minute {gate_n}: found with question {want}', r[:2] == (B, 'skip') and len(asked) == want, (r, asked))
-r = P(run('a', 'failure', at=D(1, 15)), data('b', 14, updated_at=D(15)), run('b', 'cancelled', at=D(12), updated_at=D(20)), run('c', at=D(11)), gate_passed=yes)
-check('c: a run that finished before the push run\'s last change is still asked about, only later (GitHub can change that time afterwards)', r[:2] == (B, 'skip'), r)
+    r = P(run('a', 'failure', at=D(1, 15)), *[lasting(x, 45 if x['n'] == gate_n else 4) for x in many], run('b', 'cancelled', at=D(12)), run('c', at=D(11)),
+          gate_passed=lambda x: asked.append(x['n']) or x['n'] == gate_n)
+    check(f'c: the gate ran in the data run of minute {gate_n}: found with the first question', r[:2] == (B, 'skip') and asked == [gate_n], (r, asked))
+    asked = []
+    r = P(*[lasting(dict(x, head_sha=HEAD), 45 if x['n'] == gate_n else 4) for x in many], run('a', 'cancelled', at=D(12)), gate_passed=lambda x: asked.append(x['n']) or x['n'] == gate_n)
+    check(f'e: ... the same for HEAD ({gate_n})', r[:2] == (HEAD, 'skip') and asked == [gate_n], (r, asked))
+for odd in (None, 5, 'soon'):
+    r = P(run('a', 'failure', at=D(1, 15)), *[dict(x, updated_at=odd) for x in many], run('b', 'cancelled', at=D(12), updated_at=odd), run('c', at=D(11)), gate_passed=lambda x: x['n'] == 1050)
+    check(f'c: an end time of {odd!r} only changes the order', r[:2] == (B, 'skip'), r)
 # the fresh review's cases
 r = P(data('a', 19), top, run('b', 'cancelled', at=D(12)), run('c', at=D(11)), gate_passed=yes)
 check('c: a data run that passed on HEAD proves nothing about an older cancelled commit nobody tested', r[:2] == (C, 'skip'), r)
@@ -188,15 +194,31 @@ r = P(top, gate_passed=yes, more=more_of([data('b', 17), dict(old_c, head_branch
 check('c: only push runs on main count in the longer list', r[:2] == (HEAD, 'run'), r)
 wants.clear(); r = P(top, old_c, data('c', 12), gate_passed=yes, more=more_of([]))
 check('c: nothing more is asked when the first list has the answer', r[:2] == (C, 'skip') and not wants, (r, wants))
+hp = lambda end, st='completed': run('a', end, st, at=D(12))
+late = [data('a', 14, id=1), data('a', 15, id=2)]
+r = P(*late, gate_passed=lambda x: False, more=more_of([hp('failure'), old_b, old_c], b=[proof_b]))
+check('c: HEAD\'s failed push run is found when it is no longer in the first list: the older commit that passed (here without proof for b)', r[:2] == (C, 'skip') and 'failed' in r[2], r)
+r = P(*late, gate_passed=yes, more=more_of([hp('failure'), old_b, old_c], b=[proof_b]))
+check('c: ... and no data run on HEAD clears it', r[:2] == (B, 'skip'), r)
+wants.clear(); r = P(*late, gate_passed=lambda x: False, more=more_of([hp('success'), old_c]))
+check('b: ... and so is a passed one: HEAD, no gate again', r[:2] == (HEAD, 'skip') and wants == [None], (r, wants))
+wants.clear(); r = P(*late, gate_passed=yes, more=more_of([hp('cancelled'), old_c]))
+check('e: ... and a cancelled one, with a data run that proves HEAD', r[:2] == (HEAD, 'skip') and wants == [None], (r, wants))
+wants.clear(); r = P(run('a', 'failure', at=D(12)), gate_passed=yes, more=more_of([hp('failure')]))
+check('c: the list of pushes is asked for once at most', wants.count(None) == 1, wants)
 for what, m in (('crashes', crash), ('says nothing', lambda s: None), ('is odd', lambda s: [5, None, {}, {'head_sha': B}]), ('is no list', lambda s: 5)):
     r = P(top, gate_passed=yes, more=m)
     check(f'c: a longer list that {what}: HEAD, run', r[:2] == (HEAD, 'run'), r)
     r = P(top, old_b, proof_b, old_c, gate_passed=yes, more=m)
     check(f'c: ... and with the proof in the first list that is still used ({what})', r[:2] == (B, 'skip'), r)
+r = P(top, gate_passed=yes, more=crash)
+check('c: ... and the line says the older push deploys could not be read', 'didn\'t answer about older push deploys' in r[2], r)
+r = P(top, old_b, proof_b, gate_passed=yes, more=crash)
+check('c: ... but not once the commit it is about was proven anyway', r[:2] == (B, 'skip') and 'didn\'t answer' not in r[2], r)
 wants.clear()
 for rr in (run('a', at=D(18)), run('a', 'cancelled', at=D(18))):
     P(rr, gate_passed=yes, more=more_of([]))
-check('b and e: nothing more is asked', not wants, wants)
+check('b and e: nothing more is asked when HEAD\'s push run is in the first list', not wants, wants)
 
 # unknown or malformed: HEAD, run
 for what, rr in (('an unknown conclusion string', run('a', 'weird', at=D(12))), ('an unknown status string', run('a', None, 'weird', at=D(12))),
@@ -234,11 +256,16 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         m = re.match(r'^/repos/me/repo/actions/runs/(\d+)/jobs', self.path)
         if m:   # one run's jobs and steps
-            time.sleep(state.get('hang', 0)); code, body = state['jobs'].get(m.group(1), (404, b'{}'))
+            time.sleep(state.get('hang', 0))
+            if state.get('fail_first'):
+                state['fail_first'] -= 1; self.send_response(502); self.end_headers(); return
+            code, body = state['jobs'].get(m.group(1), (404, b'{}'))
             state['jobs_asked'] = state.get('jobs_asked', []) + [m.group(1)]
             self.send_response(code); self.end_headers(); self.wfile.write(body); return
-        extra = next((v for k, v in state.get('more', {}).items() if k in self.path), None)
-        if extra is not None:
+        extra = next((v for k, v in state.get('more', {}).items() if k in self.path), False)
+        if extra is None:
+            self.send_response(502); self.end_headers(); return
+        if extra is not False:
             self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({'workflow_runs': extra}).encode()); return
         state['hits'] += 1; state['path'] = self.path; state['auth'] = self.headers.get('Authorization', '')
         self.send_response(state['code']); self.end_headers(); self.wfile.write(state['body'])
@@ -315,21 +342,32 @@ p, lines = cli('schedule')
 check('... but not when its gate step was skipped: the older pushed commit', p.returncode == 0 and lines == [f'ref={C}', 'gate=skip'], (p.stdout, p.stderr, lines))
 state['jobs'] = {'91': (500, b'oops'), '90': (200, b'<html>')}
 p, lines = cli('schedule')
-check('... nor when GitHub\'s answer about it is unreadable', p.returncode == 0 and lines == [f'ref={C}', 'gate=skip'], (p.stdout, p.stderr, lines))
+check('... nor when GitHub\'s answer about it stays unreadable, and the line says so', p.returncode == 0 and lines == [f'ref={C}', 'gate=skip'] and 'didn\'t answer' in p.stdout, (p.stdout, p.stderr, lines))
+state['jobs'] = {'91': (200, jobs('skipped')), '90': (200, jobs('success'))}
+for n in (1, 2):
+    state['fail_first'] = n; p, lines = cli('schedule')
+    check(f'{n} failed question(s) to GitHub are asked again, so they never put an older version live', p.returncode == 0 and lines == [f'ref={B}', 'gate=skip'], (p.stdout, p.stderr, lines))
+state['fail_first'] = 0
 # the longer lists on the command line, and a GitHub that never answers: the job has 3 minutes, and it must always get to an answer
 state['jobs'] = {'90': (200, jobs('success'))}
 state.update(body=json.dumps({'workflow_runs': [run('a', 'failure', at=D(18))]}).encode())
 state['more'] = {'&event=push': [run('a', 'failure', at=D(18)), run('b', 'cancelled', at=D(12))], f'&head_sha={B}': [data('b', 14, id=90)]}
 p, lines = cli('schedule')
 check('older runs than the newest 100: GitHub is asked for main\'s pushes and that commit\'s runs', p.returncode == 0 and lines == [f'ref={B}', 'gate=skip'], (p.stdout, p.stderr, lines))
+state['more'] = {'&event=push': [run('a', 'failure', at=D(18)), run('b', 'cancelled', at=D(12)), run('c', at=D(11))], f'&head_sha={B}': None}
+p, lines = cli('schedule')
+check('... and when that commit\'s runs can\'t be read, the line says so', lines == [f'ref={C}', 'gate=skip'] and f'didn\'t answer about {B[:7]}' in p.stdout, (p.stdout, p.stderr, lines))
 state['more'] = {}
 for kind, conc, want in (('c', 'failure', [f'ref={C}', 'gate=skip']), ('e', 'cancelled', [f'ref={HEAD}', 'gate=run'])):
     state.update(body=json.dumps({'workflow_runs': [run('a', conc, at=D(13))] + [data(x, 14 + i, id=700 + i) for x in 'ab' for i in range(6)]
                                   + [run('b', 'cancelled', at=D(12)), run('c', at=D(11))]}).encode(), hang=1.0)
     t0 = time.monotonic(); p, lines = cli('schedule', extra={'GATED_COMMIT_ASK_S': '2'}); took = time.monotonic() - t0
-    check(f'{kind}: a GitHub that is slow with every answer about a run: an answer anyway, inside the time set for it', p.returncode == 0 and lines == want and took < 6, (took, p.stdout, p.stderr, lines))
+    check(f'{kind}: a GitHub that is slow with every answer about a run: an answer anyway, inside the time set for it', p.returncode == 0 and lines == want and took < 8, (took, p.stdout, p.stderr, lines))
 state['hang'] = 0
-check('the time for questions leaves room in the job\'s 3 minutes (30 s for the age check, 43 for the first list)', gc.ASK_S <= 60, gc.ASK_S)
+wf = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml')).read(); fresh = wf[wf.index('\n  fresh:'):wf.index('\n  build:')]; pick = fresh[fresh.index('- id: pick'):]
+job_m, pick_m = int(re.search(r'\n    timeout-minutes: (\d+)', fresh).group(1)), re.search(r'\n        timeout-minutes: (\d+)', pick)
+check('daily.yml: the pick has its own time limit, longer than its questions can take (43 s for the first list) and with 2 minutes over in the job, and goes on without it',
+      pick_m and 43 + gc.ASK_S < int(pick_m.group(1)) * 60 <= job_m * 60 - 120 and 'continue-on-error: true' in pick, (job_m, pick))
 state['jobs'] = {}; state['jobs_asked'] = []
 state.update(body=json.dumps({'workflow_runs': [run('a', at=D(12))]}).encode())
 p, lines = cli('schedule')

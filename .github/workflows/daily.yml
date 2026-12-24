@@ -49,7 +49,7 @@ jobs:
   fresh:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5   # 3 until Dec 24: past this nothing is built, so it leaves room for the pick's own 2 minutes
     outputs:
       go: ${{ steps.age.outputs.go }}
       ref: ${{ steps.pick.outputs.ref }}
@@ -80,6 +80,7 @@ jobs:
       - id: pick
         if: steps.age.outputs.go == 'true'
         continue-on-error: true
+        timeout-minutes: 2   # a GitHub that answers a byte at a time: the build goes on with the commit that started the run and runs the gate
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/gated_commit.py

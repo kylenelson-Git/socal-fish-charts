@@ -335,12 +335,18 @@ def run_one(f, s, farm, url, env):
 
 def show(f, verdict, why, secs, text):
     lines = text.rstrip().splitlines()
-    early, told = [], False   # every failure before the end of it, each with its own detail lines (they start with five spaces)
+    early, told, fails, more = [], False, 0, 0   # every failure before the end of it (60 at most), each with its detail lines (five spaces; 60 in all)
     for x in lines[:-25]:
-        told = x.startswith('FAIL') or (told and x.startswith('     '))
+        if x.startswith('FAIL'):
+            told = fails < 60; fails += 1
+        elif told and x.startswith('     '):
+            more += 1
+            if more > 60: continue
+        else:
+            told = False
         if told:
-            early.append(x[:1500])
-    print('\n'.join(early[:120] + lines[-25:]))
+            early.append(x)
+    print('\n'.join(early + lines[-25:]))
     print(f'-> {verdict.upper()} in {secs:.0f} s' + (f' ({why})' if why else ''))
     print('::endgroup::', flush=True)
     if verdict == 'failed':
