@@ -59,7 +59,7 @@ async def main():
             for _ in range(most):
                 await pg.clock.run_for(step); await asyncio.sleep(.05); g = await pg.evaluate(TOLD)
                 if ok(g): break
-            return g
+            await pg.clock.run_for(400); await asyncio.sleep(.05); return await pg.evaluate(TOLD)   # Home draws just after the label
         async def settle(pg, fixed): await (pg.wait_for_timeout(900) if fixed else pg.clock.run_for(1500))
 
         # ---- the harbor's warning leads, the failure is under it; saved (the Weather Service doesn't answer either) or just issued
