@@ -9905,9 +9905,9 @@ const crewLeads = c => !!c.mid && c.lead === c.mid;
 // Names (Dec 23): who wrote a post or a message, and whose boat it is, comes from the group's member list by the member id the server gives
 // with it (m), never from the name typed inside it. The lists are kept on the phone, so the names are there as soon as the app starts and
 // notifications have them; each is read again when the group's membership count (rev) moves or someone not on it turns up.
-// the same name to a reader's eye: spaces, marks that don't show, and Cyrillic and Greek letters drawn like ours make no difference (sw.js has the same lines)
-const LOOKS = Object.fromEntries('аa еe оo рp сc уy хx іi јj ѕs һh ԁd ԛq ԝw кk мm тt АA ВB ЕE КK МM НH ОO РP СC ТT УY ХX ІI ЈJ ЅS αa οo ρp νv ιi κk υu χx ΑA ΒB ΕE ΖZ ΗH ΙI ΚK ΜM ΝN ΟO ΡP ΤT ΥY ΧX'.split(' ').map(x => [x[0], x[1]]));
-const nameKey = s => String(s || '').normalize('NFKC').replace(/[\s\u2800\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu, '').replace(/[\u0370-\u052f]/g, x => LOOKS[x] || x).toLowerCase();
+// the same name to a reader's eye: spaces, marks that don't show, Cyrillic and Greek letters drawn like ours, and I, l and 1 make no difference (sw.js has the same lines)
+const LOOKS = Object.fromEntries('ɑa ɡg ӏl ӀI вb нh аa еe оo рp сc уy хx іi јj ѕs һh ԁd ԛq ԝw кk мm тt АA ВB ЕE КK МM НH ОO РP СC ТT УY ХX ІI ЈJ ЅS αa οo ρp νv ιi κk υu χx ΑA ΒB ΕE ΖZ ΗH ΙI ΚK ΜM ΝN ΟO ΡP ΤT ΥY ΧX'.split(' ').map(x => [x[0], x[1]]));
+const nameKey = s => { const f = x => x.replace(/[\u0251\u0261\u0370-\u052f]/g, y => LOOKS[y] || y); return f(f(String(s || '').normalize('NFKC').replace(/[\s\u2800\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu, '')).toLowerCase()).replace(/[i1|]/g, 'l'); };
 const chatNames = new Map(Object.entries((x => (x && typeof x === 'object' ? x : {}))(store.get('crewNames', null))).filter(([, l]) => l && l.n && typeof l.n === 'object')
   .map(([i, l]) => [i, { r: l.r ?? null, n: l.n, num: l.num || {}, old: l.old || {}, miss: l.miss ? 1 : 0 }]));   // group id -> { r: the count it was read at, n: member id -> name, num: -> 2, 3… for a name someone else there already has, old: the names of members who left, miss: 1 when it needs reading }
 const crewNamesKeep = () => store.set('crewNames', Object.fromEntries(chatNames));
@@ -10028,16 +10028,24 @@ async function crewSync(c, full = false) {   // new posts (all of them when full
 // Sending again after a failure (Dec 23): the group may have it and only the answer was lost, so the same words to the same group go with the
 // same delete token as before, by which the server knows them (within the hour) and answers with the one it has, instead of posting them twice
 // (for 5 minutes: the same words later are a new message). When a check brings it back first, it's marked as this phone's own and can be deleted here
-const SEND_AGAIN = 5 * 60e3, sendTok = new Map(Object.entries((x => (x && typeof x === 'object' ? x : {}))(store.get('sendTok', null))).filter(([, x]) => x && typeof x.del === 'string'));   // group id and what was sent -> { del, at }, until an answer comes
-function sendKeep() { for (const [k, x] of sendTok) if (!(Math.abs(Date.now() - x.at) < 60 * 60e3)) sendTok.delete(k); store.set('sendTok', sendTok.size ? Object.fromEntries(sendTok) : null); }
-function sendDel(k) { const x = sendTok.get(k); if (x && Math.abs(Date.now() - x.at) < SEND_AGAIN) return x.del; const del = randB64u(24); sendTok.set(k, { del, at: Date.now() }); sendKeep(); return del; }
-function sentGot(k, id, del) { const dels = store.get('crewDel', {}); dels[id] = del; store.set('crewDel', dels); sendTok.delete(k); sendKeep(); }   // the group answered: it has it, under this id
+const SEND_AGAIN = 5 * 60e3, sendTok = new Map(Object.entries((x => (x && typeof x === 'object' ? x : {}))(store.get('sendTok', null))).filter(([, l]) => Array.isArray(l) && l.every(x => x && typeof x.del === 'string' && typeof x.at === 'number')));   // group id and what was sent -> [{ del, at }], one for each try that got no answer (a new one after 5 minutes)
+function sendKeep() { for (const [k, l] of sendTok) { const r = l.filter(x => Math.abs(Date.now() - x.at) < 60 * 60e3 && crews.some(c => k.startsWith(`${k[0]}|${c.i}|`))); if (r.length) sendTok.set(k, r); else sendTok.delete(k); } store.set('sendTok', sendTok.size ? Object.fromEntries(sendTok) : null); }
+if (sendTok.size) sendKeep();   // nothing older than an hour, or of a group you left, stays on the phone
+const sendOut = new Set();   // the ones on their way right now: their own answer says how they went
+function sendDel(k) { const l = sendTok.get(k) || [], x = l[l.length - 1]; if (x && Math.abs(Date.now() - x.at) < SEND_AGAIN) return x.del; const del = randB64u(24); sendTok.set(k, l.concat({ del, at: Date.now() })); sendKeep(); return del; }
+function sentGot(k, id, del) { const dels = store.get('crewDel', {}); dels[id] = del; store.set('crewDel', dels); const l = sendTok.get(k); if (l) { const r = l.filter(x => x.del !== del); if (r.length) sendTok.set(k, r); else sendTok.delete(k); } sendKeep(); }   // the group has it, under this id
 const postSame = p => JSON.stringify([p.t, p.n, p.sp, p.c, p.note, p.la ?? null, p.lo ?? null]);
 function sentBack(c, list) {   // from a check: what this phone sent and never got an answer for
-  for (const x of list) if (x.m && x.m === c.mid && !crewMine(x.id)) for (const [k, s] of sendTok) {
-    if (s.got) continue;
-    const same = x.t ? k.startsWith(`p|${c.i}|`) && postSame(cleanPost(JSON.parse(k.slice(c.i.length + 3)), x)) === postSame(x) : k === `c|${c.i}|${x.g ? x.g.i : ''}|${x.x}`;
-    if (same) { sentGot(k, x.id, s.del); sendTok.set(k, { ...s, got: 1 }); sendKeep(); break; }   // (kept: the screen said it couldn't send, so Send may still be tapped again)
+  for (const x of list) if (x.m && x.m === c.mid && !crewMine(x.id)) for (const [k, l] of sendTok) {
+    let same = false; try { same = x.t ? k.startsWith(`p|${c.i}|`) && postSame(cleanPost(JSON.parse(k.slice(c.i.length + 3)), x)) === postSame(x) : k === `c|${c.i}|${x.g ? x.g.i : ''}|${x.x}`; } catch (e) { same = false; }
+    const at = x.ts - chatSkew, open = same ? l.filter(y => !y.got && !sendOut.has(y.del)) : []; if (!open.length) continue;
+    const t = open.filter(y => y.at <= at + 60e3).pop() || open[0];   // the newest try made before the group got it
+    sentGot(k, x.id, t.del);
+    // a chat message still in the box because "couldn't send": it went after all, so the box is emptied and the same words later are a new message.
+    // A spot or bite whose form is still open: Send again within the 5 minutes is the same one, not a second
+    if (!x.t) { const f = chatOn() && chatView === c.i ? $('#chText') : null; if (f && f.value.trim() === x.x) { f.value = ''; toast('That message did go through.'); } }
+    else { sendTok.set(k, (sendTok.get(k) || []).concat({ ...t, got: 1 })); sendKeep(); }
+    break;
   }
 }
 async function crewSend(c, body) {
@@ -10045,7 +10053,7 @@ async function crewSend(c, body) {
   const again = `p|${c.i}|${JSON.stringify(body)}`, rt = await crewKeys(c), iv = crypto.getRandomValues(new Uint8Array(12)), del = sendDel(again);
   const pt = new TextEncoder().encode(JSON.stringify({ v: 1, ...body, by: crewMe() }));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(c.i) }, rt.key, pt));
-  const r = await crewFetch(`/v1/crews/${c.i}/posts`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ct: bytesB64u(ct), iv: bytesB64u(iv), del: toHex(await sha256(del)), ...(body.t === 'bite' ? { notify: true } : {}) }) });   // notify: the others' phones buzz (v0.23)
+  sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/posts`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ct: bytesB64u(ct), iv: bytesB64u(iv), del: toHex(await sha256(del)), ...(body.t === 'bite' ? { notify: true } : {}) }) }); } finally { sendOut.delete(del); }   // notify: the others' phones buzz (v0.23)
   sentGot(again, r.id, del);
   const seen = store.get('crewSeen', {}); seen[c.i] = Math.max(seen[c.i] || 0, tsOk(r.ts) ? r.ts : 0); store.set('crewSeen', seen);
   await crewSync(c);
@@ -10243,7 +10251,8 @@ function crewOpen(id, refresh = true) {
       crewLeave(c); if (up()) el.hidden = true;
       toast(`You left “${c.n}”. ${r.done ? `Deleted what you shared there (${r.done}). Anyone who already saw it may still have it.` : 'There was nothing of yours to delete.'}${r.cant ? ` ${r.cant} from before can’t be deleted from this phone: posts go after 30 days, messages after 14.` : ''}`, 7000);
     };
-    lv.onclick = () => { if (lv.dataset.armed !== '1') { lv.dataset.armed = '1'; more.hidden = false; const kn = crewKept(c.i).length; const alone = Object.keys((chatNames.get(c.i) || { n: {} }).n).length === 1; lv.textContent = `Tap again to leave${alone ? '. You’re the last one here, so the group, its posts and its invite link are deleted' : crewLeads(c) ? ' (the longest-standing member leads)' : ''}${kn ? ` · your ${kn} kept message${kn === 1 ? '' : 's'} go too` : ''}`; setTimeout(() => { lv.dataset.armed = ''; lv.textContent = 'Leave'; if (!dl.disabled) more.hidden = true; }, 8000); return; }
+    lv.onclick = () => { if (lv.dataset.armed !== '1') { lv.dataset.armed = '1'; more.hidden = false; const kn = crewKept(c.i).length; const alone = memN === 1 && !!c.j;   // (the list was read as this card opened. No invite of its own: a group from the first week, which may stay)
+      lv.textContent = `Tap again to leave${alone ? '. You’re the last one here, so the group, its posts and its invite link are deleted' : crewLeads(c) ? ' (the longest-standing member leads)' : ''}${kn ? ` · your ${kn} kept message${kn === 1 ? '' : 's'} go too` : ''}`; setTimeout(() => { lv.dataset.armed = ''; lv.textContent = 'Leave'; if (!dl.disabled) more.hidden = true; }, 8000); return; }
       crewLeave(c); el.hidden = true; toast(`You left “${c.n}”.`); };
     el.querySelector('.cwlist').onclick = async e => {
       const li = e.target.closest('li[data-p]'); if (!li) return; const p = crewPosts(id).find(x => x.id === li.dataset.p); if (!p) return;
@@ -10253,8 +10262,8 @@ function crewOpen(id, refresh = true) {
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to delete'; return; }
         try { await crewDelete(c, p.id); crewOpen(id, false); renderCrews(); drawCrew(); toast('Deleted for the whole group.'); } catch (err) { toast('Couldn’t delete it right now.'); } }
     };
-    const list = el.querySelector('#cwMemList'); let listRev = null;   // which member list is on screen
-    if (crewApi()) crewMembers(c).then(ms => { listRev = ms.rev;
+    const list = el.querySelector('#cwMemList'); let listRev = null, memN = 0;   // which member list is on screen, and how many are on it
+    if (crewApi()) crewMembers(c).then(ms => { listRev = ms.rev; memN = ms.length;
       if (crewView !== id || !list.isConnected) return;
       el.querySelector('#cwMemN').textContent = ` (${ms.length})`; list.innerHTML = crewMemHtml(c, ms); el.querySelector('.cwlead').hidden = !crewLeads(c);
       if (crewLeads(c) || !ms.some(m => m.lead) || ms.leadAway) el.querySelector('#cwMem').open = true;   // the leader sees it open; so does a group that needs one
@@ -10311,7 +10320,7 @@ function crewLeave(c, quiet) {   // quiet: the server already doesn't know this 
   liveDrop(c, !quiet); LIVEPOS.delete(c.i); liveCount.delete(c.i);
   how.then(r => { if (r === 'sent') liveWaitOver(c.i); });   // the server has the leave, which takes your position down too
   crews = crews.filter(x => x.i !== c.i); saveCrews(); setCrewPosts(c.i, null); crewRT.delete(c.i); crewMemMemo.delete(c.i); if (chatNames.delete(c.i)) crewNamesKeep();
-  setCrewChat(c.i, null); setCrewKept(c.i, null); chatCl.delete(c.i); if (chatView === c.i) chatStop();   // v0.23: its chat and kept messages go too (the server drops this phone's push address)
+  sendKeep(); setCrewChat(c.i, null); setCrewKept(c.i, null); chatCl.delete(c.i); if (chatView === c.i) chatStop();   // v0.23: its chat and kept messages go too (the server drops this phone's push address)
   { const r = store.get('pushReg', {}); delete r[c.i]; store.set('pushReg', r); const mu = store.get('pushMute', {}); delete mu[c.i]; store.set('pushMute', mu); }
   renderCrews(); drawCrew(); drawLive();
   return how;
@@ -10342,7 +10351,7 @@ function crewNewCard() {
 function crewTellCard(ll) {
   const to0 = targets();   // v0.30: friends first, then groups
   if (!to0.length) { crewNewCard(); return; }
-  let last = store.get('crewLast', []).filter(i => to0.some(c => c.i === i)); if (!last.length) last = [to0[0].i];   // the groups that got your last post
+  const last = (x => (Array.isArray(x) ? x : []))(store.get('crewLast', null)).filter(i => to0.some(c => c.i === i));   // the groups that got your last post; nobody else is picked for you (Dec 24: a spot must not go to another group because the usual one is gone)
   crewCard(`${cwHead(`<i class="ic ic-groups" aria-hidden="true"></i> ${TELL}`)}<p class="fine">${esc(gps(ll))}</p>
     ${to0.length > 1 ? `<p class="lf">Send to</p><div class="chips" id="cwWhich" role="group" aria-label="Send to">${to0.map(c => `<button type="button" data-g="${esc(c.i)}" aria-pressed="${last.includes(c.i)}"${last.includes(c.i) ? ' class="on"' : ''}>${emo(esc(crewLabel(c)))}</button>`).join('')}</div>` : `<p><b>${emo(esc(crewLabel(to0[0])))}</b></p>`}
     <div class="chips" id="cwKind" role="group" aria-label="What to send"><button type="button" data-k="bite" class="on"><i class="ic ic-hotbite" aria-hidden="true"></i> Hot bite here</button><button type="button" data-k="spot"><i class="ic ic-mark" aria-hidden="true"></i> A spot</button></div>
@@ -10350,17 +10359,17 @@ function crewTellCard(ll) {
     <label class="lf" data-k="bite">How many (optional) <input class="txt" id="cwN" type="number" min="0" max="999" inputmode="numeric"></label>
     <label class="lf" data-k="spot" hidden>Spot name <input class="txt" id="cwSpot" maxlength="60" placeholder="like Kelp edge"></label>
     <label class="lf">Note (optional) <input class="txt" id="cwNote" maxlength="200" placeholder="bait, depth, what’s working"></label>${meField()}
-    <div class="row"><button type="button" class="btn big" id="cwSend">Send to the group</button></div><p class="fine">Only ${CFG.friends ? 'the friends and groups you pick see' : 'the group sees'} it. It’s scrambled before it leaves your phone.</p>`, el => {
+    <div class="row"><button type="button" class="btn big" id="cwSend">Send</button></div><p class="fine">Only ${CFG.friends ? 'the friends and groups you pick see' : 'the group sees'} it. It’s scrambled before it leaves your phone.</p>`, el => {
     let kind = 'bite';
     const which = el.querySelector('#cwWhich'), picked = () => which ? [...which.querySelectorAll('button.on')].map(b => crews.find(c => c.i === b.dataset.g)).filter(Boolean) : [to0[0]];
-    const sendLbl = () => { const p = picked(), n = p.length; el.querySelector('#cwSend').textContent = !n || (!p.some(c => c.pr) && n === 1) ? 'Send to the group' : !p.some(c => c.pr) ? `Send to ${n} groups` : `Send to ${toWords(p)}`; };
+    const sendLbl = () => { const p = picked(), n = p.length; el.querySelector('#cwSend').textContent = !n ? 'Send' : n > 1 && !p.some(c => c.pr) ? `Send to ${n} groups` : `Send to ${toWords(p)}`; };
     if (which) which.onclick = e => { const b = e.target.closest('button[data-g]'); if (!b) return; const on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); sendLbl(); };
     sendLbl();
     el.querySelector('#cwKind').onclick = e => { const b = e.target.closest('button[data-k]'); if (!b) return; kind = b.dataset.k;
       el.querySelectorAll('#cwKind button').forEach(x => x.classList.toggle('on', x === b)); el.querySelectorAll('label[data-k]').forEach(l => { l.hidden = l.dataset.k !== kind; }); };
     el.querySelector('#cwSend').onclick = async e => {
       if (!takeMe(el)) return;
-      const to = picked(), b = e.target, note = el.querySelector('#cwNote').value.trim().slice(0, 200);
+      const to = picked().filter(c => !c.gone), b = e.target, note = el.querySelector('#cwNote').value.trim().slice(0, 200);
       if (!to.length) { toast(to0.some(c => c.pr) ? 'Pick at least one friend or group to send it to.' : 'Pick at least one group to send it to.'); return; }
       const body = kind === 'bite' ? { t: 'bite', sp: el.querySelector('#cwSp').value, c: Math.max(0, Math.min(999, Math.round(+el.querySelector('#cwN').value) || 0)) }
         : { t: 'spot', n: el.querySelector('#cwSpot').value.trim().slice(0, 60) || 'Spot' };
@@ -10481,7 +10490,7 @@ let liveWatch = null, liveFix = null, liveSent = 0, liveSentLL = null, liveDenie
 const liveCount = new Map(), LIVEPOS = new Map();   // group id -> how many share there (from the posts check); group id -> [{ mid, ts, la, lo, s, c, by, n }]
 const liveL = L.layerGroup();
 const liveOver = () => Date.now() >= liveShare.until || Date.now() < liveShare.at - 60e3;   // the time picked is up, or the phone's clock was set back since (it would run on for that much longer)
-const liveOn = () => !!liveShare && !liveOver() && liveShare.to.some(i => crewsOn().some(c => c.i === i));
+const liveOn = () => !!liveShare && !liveOver() && liveShare.to.some(i => crewsOn().some(c => c.i === i && !c.gone));
 const liveGroups = () => liveShare ? crewsOn().filter(c => liveShare.to.includes(c.i) && !c.gone && !(c.pr && c.ls)) : [];   // v0.30: paused to a friend whose row says "Can't reach …" (every send would fail)
 const livePaused = () => liveShare ? crewsOn().filter(c => liveShare.to.includes(c.i) && c.pr && c.ls) : [];
 const liveAll = () => {   // everyone sharing in any of your groups, newest first; a buddy who shares with two of your groups shows once
@@ -10651,13 +10660,13 @@ function liveCardFresh() {   // the 📡 card on screen after a check. Dec 23: t
   const el = $('#crewCard'); if (el.hidden || el.dataset.kind !== 'live') return;
   const now = el.querySelector('#lvNow'); if (now && el.querySelector('#lvGo')) now.innerHTML = liveNowHtml(); else liveCard(false);
 }
-function liveCard(ask = true, only = null) {   // ask: also check every group for anyone sharing (you're looking), and refresh the list when that's back. only: a friend's card's button picks just them (v0.30)
+function liveCard(ask = true, only = null) {   // ask: also check every group for anyone sharing (you're looking), and refresh the list when that's back. only: who is picked: just them, from a friend's card's button (v0.30)
   const to0 = targets();   // v0.30: friends first, then groups
   if (!to0.length) { crewNewCard(); return; }
   crewView = null;   // (opened from a friend's card: a check of the groups doesn't put that card back over this one)
   if (ask) setTimeout(() => livePoll(true), 0);
   const on = liveOn(), list = `<h3>Live now</h3><div id="lvNow">${liveNowHtml()}</div>`;
-  const pick = (only ? [only] : (liveShare && liveShare.to) || (x => (Array.isArray(x) ? x : []))(store.get('liveLast', null))).filter(i => to0.some(c => c.i === i));   // (Dec 24) who you shared with last time; nobody else is picked for you
+  const pick = (only ? [].concat(only) : (liveShare && liveShare.to) || (x => (Array.isArray(x) ? x : []))(store.get('liveLast', null))).filter(i => to0.some(c => c.i === i));   // (Dec 24) who you shared with last time; nobody else is picked for you
   const html = on
     ? `${cwHead('<i class="ic ic-live" aria-hidden="true"></i> Sharing your location')}<p>With <b>${esc(liveGroups().map(crewNm).join(', '))}</b> until <b>${esc(fmtClock.format(liveShare.until))}</b> (${esc(fmtHM((liveShare.until - Date.now()) / 36e5))} left). ${esc(liveSaid())}</p>
       ${liveDenied ? `<p class="mxrow"><i class="ic ic-mark" aria-hidden="true"></i> Location is off for this app, so nothing is being sent. ${locBtn('live')}</p>` : ''}
@@ -10675,7 +10684,8 @@ function liveCard(ask = true, only = null) {   // ask: also check every group fo
     const go = el.querySelector('#lvGo');
     if (go) go.onclick = () => {
       if (!takeMe(el)) return;
-      const to = which ? [...which.querySelectorAll('button.on')].map(b => crews.find(c => c.i === b.dataset.g)).filter(Boolean) : [to0[0]];
+      const all = which ? [...which.querySelectorAll('button.on')].map(b => crews.find(c => c.i === b.dataset.g)).filter(Boolean) : [to0[0]], to = all.filter(c => !c.gone);
+      if (to.length < all.length) { liveCard(false, to.map(c => c.i)); toast(`This phone is no longer in ${toWords(all.filter(c => c.gone))}, so your location can’t go there. Look at who is picked, then start.`, 6000); return; }   // (it was taken out while the card was open)
       if (!to.length) { toast(to0.some(c => c.pr) ? 'Pick at least one friend or group to share with.' : 'Pick at least one group to share with.'); return; }
       liveStart(to, +(fr.querySelector('button.on') || { dataset: { h: 4 } }).dataset.h || 4); liveCard(false);
     };
@@ -10773,7 +10783,7 @@ async function chatSync(c, full = false) {   // new messages, and the deleted on
 async function chatSend(c, x, g = null) {   // g (v0.30): a group's invite, sent to a friend
   await crewReady(c);
   const again = `c|${c.i}|${g ? g.i : ''}|${x}`, rt = await crewKeys(c), del = sendDel(again), sealed = await crewSeal(c, 'chat', { v: 1, x, by: crewMe(), ...(g ? { g } : {}) });
-  const r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) });
+  sendOut.add(del); let r; try { r = await crewFetch(`/v1/crews/${c.i}/chat`, { method: 'POST', headers: { Authorization: 'Bearer ' + rt.tok }, body: JSON.stringify({ ...sealed, del: toHex(await sha256(del)) }) }); } finally { sendOut.delete(del); }
   sentGot(again, r.id, del); const ts = tsOk(r.ts) ? r.ts : srvNow();
   setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== r.id).concat([{ id: r.id, ts, ...(CREW_MID(c.mid) ? { m: c.mid } : {}), by: crewMe() || 'Me', x, ...(g ? { g } : {}) }]).sort((a, b) => a.ts - b.ts).slice(-CHAT_KEEP));
   chatCl.set(c.i, Math.max(chatCl.get(c.i) || 0, ts));

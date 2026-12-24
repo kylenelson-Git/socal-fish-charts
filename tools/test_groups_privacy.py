@@ -469,16 +469,30 @@ async def part_sent(b):
     # the server took it and the answer was lost: Send again is the same message, not a second one
     g = grp("Dana boat"); pat, me = Mem(g, "Pat").make(), Mem(g, "Mo").join(); ctx, pg = await phone(b, "Mo", [saved(g, me)]); await ready(pg); await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(800)
     ctx.hook = lambda m, u, d: "lost" if m == "POST" and u.endswith("/chat") else None; await pg.fill("#chText", "on my way"); await pg.click("#chGo"); await pg.wait_for_timeout(1200)
-    n1 = len(pat.chats()); ctx.hook = None; await pg.evaluate("sfcT.chat.tick()"); await pg.wait_for_timeout(1000); await pg.fill("#chText", "on my way"); await pg.click("#chGo"); await pg.wait_for_timeout(1500); w = await pg.evaluate(WHO)
+    n1 = len(pat.chats()); ctx.hook = None; await pg.click("#chGo"); await pg.wait_for_timeout(1500); w = await pg.evaluate(WHO)
     check("sent_again_after_a_lost_answer_is_one_message", n1 == 1 and len(pat.chats()) == 1 and w == ["You: on my way"], [n1, len(pat.chats()), w])
     await pg.fill("#chText", "on my way"); await pg.click("#chGo"); await pg.wait_for_timeout(1500); check("sent_the_same_words_on_purpose_are_two", len(pat.chats()) == 2, len(pat.chats()))
     # the answer lost and Send not tapped again: the check knows it as yours, with its Delete; the same words later are a new message
     ctx.hook = lambda m, u, d: "lost" if m == "POST" and u.endswith("/chat") else None; await pg.fill("#chText", "at the reef"); await pg.click("#chGo"); await pg.wait_for_timeout(1000); ctx.hook = None; await pg.evaluate("sfcT.chat.tick()"); await pg.wait_for_timeout(1000)
-    r = await pg.evaluate("[...document.querySelectorAll('#chList li[data-c]')].filter(l => /at the reef/.test(l.textContent)).map(l => [l.querySelector('.chm b').textContent, !!l.querySelector('[data-cdel]')])"); check("sent_a_lost_answer_is_still_yours_to_delete", r == [["You", True]], r)
+    r = await pg.evaluate("[...document.querySelectorAll('#chList li[data-c]')].filter(l => /at the reef/.test(l.textContent)).map(l => [l.querySelector('.chm b').textContent, !!l.querySelector('[data-cdel]')])"); box = await pg.input_value("#chText"); check("sent_a_lost_answer_is_still_yours_to_delete", r == [["You", True]], r); check("sent_and_the_box_is_emptied_once_it_shows", box == "", box)
+    n = len(pat.chats()); await pg.fill("#chText", "at the reef"); await pg.click("#chGo"); await pg.wait_for_timeout(1500); check("sent_the_same_words_after_that_are_a_new_message", len(pat.chats()) == n + 1, [n, len(pat.chats())])
+    # two tries more than 5 minutes apart, both answers lost: each can be deleted
+    ctx.hook = lambda m, u, d: "lost" if m == "POST" and u.endswith("/chat") else None; await pg.fill("#chText", "fog here"); await pg.click("#chGo"); await pg.wait_for_timeout(900)
+    await pg.evaluate("(() => { const l = JSON.parse(localStorage.getItem('sfc.sendTok')); for (const k in l) for (const x of l[k]) x.at -= 6 * 60000; localStorage.setItem('sfc.sendTok', JSON.stringify(l)); })()"); await again(pg); await pg.evaluate(f"sfcT.chat.open('{g['i']}')"); await pg.wait_for_timeout(200)
+    n = len(pat.chats()); r = await pg.evaluate("[...document.querySelectorAll('#chList li[data-c]')].filter(l => /fog here/.test(l.textContent)).map(l => !!l.querySelector('[data-cdel]'))"); await pg.wait_for_timeout(900)
+    r = await pg.evaluate("[...document.querySelectorAll('#chList li[data-c]')].filter(l => /fog here/.test(l.textContent)).map(l => !!l.querySelector('[data-cdel]'))"); check("sent_a_lost_one_is_yours_after_a_restart_too", r == [True], r); ctx.hook = None
     n = len(pat.chats()); await pg.evaluate("(() => { const f = Date.now; Date.now = () => f() + 6 * 60000; })()"); await pg.fill("#chText", "at the reef"); await pg.click("#chGo"); await pg.wait_for_timeout(1500); check("sent_the_same_words_later_are_a_new_message", len(pat.chats()) == n + 1, [n, len(pat.chats())])
     post = "(async () => { try { await sfcT.crew.send('" + g["i"] + "', { t: 'spot', n: 'Reef one', note: '', la: 33.4, lo: -117.7 }); return 'sent'; } catch (e) { return 'failed'; } })()"
     ctx.hook = lambda m, u, d: "lost" if m == "POST" and u.endswith("/posts") else None; r1 = await pg.evaluate(post); ctx.hook = None; r2 = await pg.evaluate(post); n = len(pat.posts()); r3 = await pg.evaluate(post)
     check("sent_a_spot_again_after_a_lost_answer_is_one_spot", [r1, r2, r3] == ["failed", "sent", "sent"] and n == 1 and len(pat.posts()) == 2, [r1, r2, r3, n, len(pat.posts())])
+    # a spot whose answer was lost, seen by the next check: yours, with its Delete
+    body = "{ t: 'spot', n: 'Reef two', note: '', la: 33.41, lo: -117.71 }"; ctx.hook = lambda m, u, d: "lost" if m == "POST" and u.endswith("/posts") else None; r1 = await pg.evaluate(post.replace("{ t: 'spot', n: 'Reef one', note: '', la: 33.4, lo: -117.7 }", body)); ctx.hook = None; await poll(pg, 1200)
+    await open_group(pg, g); r = await pg.evaluate("[...document.querySelectorAll('#crewCard li[data-p]')].filter(l => /Reef two/.test(l.textContent)).map(l => !!l.querySelector('[data-del]'))"); check("sent_a_lost_spot_is_yours_to_delete", r1 == "failed" and r == [True], [r1, r])
+    # what waits for an answer (words, a position) isn't kept past an hour, nor when you leave the group
+    old = {f"p|{g['i']}|{{broken": [{"del": "x" * 32, "at": now_ms()}], f"c|{g['i']}||old words": [{"del": "y" * 32, "at": now_ms() - 2 * 3600e3}], f"c|{'Q' * 22}||left words": [{"del": "z" * 32, "at": now_ms()}]}
+    await pg.evaluate("v => localStorage.setItem('sfc.sendTok', JSON.stringify(v))", old); await again(pg); k = await pg.evaluate("Object.keys(JSON.parse(localStorage.getItem('sfc.sendTok') || '{}')).length"); pat.post({"t": "spot", "n": "Reef three", "by": "Pat", "la": 33.4, "lo": -117.7}); me.post({"t": "spot", "n": "Reef four", "by": "Mo", "la": 33.4, "lo": -117.7}); await poll(pg, 1200); f = await pg.evaluate(txt("#grpFeed"))
+    check("sent_nothing_old_is_kept_and_a_broken_one_stops_nothing", k == 1 and "Reef three" in f and "Reef four" in f, [k, f[:300]])
+    await open_group(pg, g); await pg.click("#cwLeave"); await pg.click("#cwLeave"); await pg.wait_for_timeout(800); k = await pg.evaluate("localStorage.getItem('sfc.sendTok')"); check("sent_nothing_is_kept_of_a_group_you_left", k is None, k)
     check("sent_no_page_errors", not pg.errs, pg.errs); await ctx.close()
 
 # ---------- 10. two open copies of the app, and what the phone keeps ----------
@@ -507,6 +521,14 @@ async def part_tabs(b):
     check("tabs_a_position_on_its_way_from_the_other_copy_comes_down_too", [x.sees() for x in lead] == [[], []], [lives(ctx), [len(x.sees()) for x in lead]])
     await pg.wait_for_timeout(5000); await share(pg); ctx.log.clear(); await pg.evaluate("localStorage.removeItem('sfc.liveShare')"); await pg.evaluate("sfcT.liveSend(true)"); await pg.wait_for_timeout(1200)   # (a page hears nothing of its own change)
     check("tabs_the_kept_share_is_read_before_each_send", "position" not in " ".join(lives(ctx)) and [x.sees() for x in lead] == [[], []], lives(ctx))
+    # the same when the first copy only comes back on screen, or its 15-second look comes round
+    for name, js in (("comes_back_on_screen", "document.dispatchEvent(new Event('visibilitychange'))"), ("looks_every_15_seconds", "sfcT.liveTick()")):
+        await pg.wait_for_timeout(5000); await share(pg); up = [len(x.sees()) for x in lead]; await pg.evaluate("localStorage.removeItem('sfc.liveShare')"); await pg.evaluate("window.__f = navigator.geolocation.getCurrentPosition; navigator.geolocation.getCurrentPosition = () => {}, 0"); await pg.evaluate(js + ", 0"); on = await pg.evaluate("!!sfcT.liveShare"); await pg.wait_for_timeout(900)
+        check(f"tabs_a_copy_that_{name}_follows", up == [1, 1] and not on and [x.sees() for x in lead] == [[], []], [up, on]); await pg.evaluate("navigator.geolocation.getCurrentPosition = window.__f, 0")
+    # stopped in the other copy while this one is between two groups: the second group gets nothing
+    await pg.wait_for_timeout(5000); await share(pg); await pg.wait_for_timeout(500); ctx.log.clear(); ctx.hook = lambda m, u, d: 1.2 if m == "POST" and u.endswith("/live") and "stop" not in d else None
+    await pg.evaluate("void sfcT.liveSend(true)"); await pg.wait_for_timeout(300); await pg.evaluate("localStorage.removeItem('sfc.liveShare')"); await pg.wait_for_timeout(3500); ctx.hook = None
+    check("tabs_between_two_groups_the_second_gets_nothing", "position" not in lives(ctx, g[1]) and [x.sees() for x in lead] == [[], []], lives(ctx))
     # storage full: a share that couldn't be kept still goes on, and still stops
     await pg.wait_for_timeout(5000); await pg.evaluate("void (() => { window.__set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'sfc.liveShare') throw new Error('full'); return window.__set.call(this, k, v); }; })()"); await share(pg); up = [len(x.sees()) for x in lead]
     await pg.evaluate("sfcT.liveTick()"); on = await pg.evaluate("!!sfcT.liveShare"); await pg.evaluate(CLOSE); await pg.evaluate("document.querySelector('#btnLive').click()"); await pg.wait_for_timeout(300); await pg.click("#lvStop"); await pg.wait_for_timeout(1500)
@@ -537,6 +559,14 @@ async def part_out(b):
     lead[0].live(33.3, -117.6); await pg.evaluate("sfcT.livePoll(true)"); await pg.wait_for_timeout(600); boats = "document.querySelectorAll('.livem').length"; n0 = await pg.evaluate(boats)
     lead[0].kick(v[0].mid); await poll(pg, 1500); n1 = await pg.evaluate(boats); await card(); p2 = await pg.evaluate(PICK); ch = await pg.evaluate("[...document.querySelectorAll('#lvWhich button')].map(b => b.dataset.g)")
     check("out_a_group_that_took_you_out_shows_no_boat", n0 == 1 and n1 == 0, [n0, n1]); check("out_and_isnt_offered_for_sharing", g[0]["i"] not in ch and len(ch) == 2 and p2["to"] == [g[1]["i"]], [ch, p2])
+    # taken out while the card is open: Start doesn't say it shares there
+    await pg.evaluate("window.__toasts = []"); ctx.hook = lambda m, u, d: 401 if g[1]["i"] in u else None; await poll(pg, 1200); await pg.click("#lvGo"); await pg.wait_for_timeout(600); t = await pg.evaluate(TOASTS); p3 = await pg.evaluate(PICK)
+    check("out_taken_out_with_the_card_open_doesnt_say_it_shares", not await pg.evaluate("sfcT.liveShare") and "no longer in “Sam boat”" in t[-1] and "Sharing your location with" not in " ".join(t) and p3["to"] == [], [t, p3])
+    await pg.evaluate("i => localStorage.setItem('sfc.liveShare', JSON.stringify({ to: [i], at: Date.now(), until: Date.now() + 3600e3 }))", g[1]["i"]); await again(pg); b1 = await pg.evaluate("document.querySelector('#btnLive').classList.contains('live')"); t = await pg.evaluate(TOASTS)
+    check("out_nor_after_a_restart", not b1 and not any("Still sharing" in x for x in t), [b1, t]); ctx.hook = None; await poll(pg, 1200)
+    # a spot isn't aimed at another group because the usual one is gone
+    await pg.evaluate("i => localStorage.setItem('sfc.crewLast', JSON.stringify([i]))", g[0]["i"]); await pg.evaluate(CLOSE); await pg.evaluate("sfcT.tellAt(33.4, -117.7)"); await pg.wait_for_timeout(400); w = await pg.evaluate("[[...document.querySelectorAll('#cwWhich button.on')].length, document.querySelectorAll('#cwWhich button').length, document.querySelector('#cwSend').textContent]")
+    await pg.click("#cwSend"); await pg.wait_for_timeout(800); n = [len(x.posts()) for x in lead[1:]]; await pg.click(f'#cwWhich button[data-g="{g[2]["i"]}"]'); s = await pg.inner_text("#cwSend"); check("out_a_spot_isnt_aimed_at_another_group", w == [0, 2, "Send"] and n == [0, 0] and "Lee boat" in s, [w, n, s])
     # the last one out hears that the group goes with them
     alone = grp("Solo boat"); sm = Mem(alone, "Mo").make(); await pg.evaluate("l => sfcT.chat.into({ groups: l })", [saved(alone, sm, own=True), {**saved(g[2], v[2]), "i": "Z" * 22, "j": "broken"}]); names = await pg.evaluate("JSON.parse(localStorage.getItem('sfc.crews')).map(c => [c.n, !!c.j])")
     check("out_a_backup_group_with_only_a_damaged_invite_comes_back", ["Lee boat", False] in names and ["Solo boat", True] in names, names)
