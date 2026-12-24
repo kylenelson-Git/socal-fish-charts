@@ -161,8 +161,11 @@ async def main():
         async def first():   # O4: one visit, then no signal. O7: a first visit whose install is cut
             s, ctx = await phone(); s.age = 600; pg = await open_(s, ctx); await until(pg, CTRL, 40); await pg.wait_for_timeout(2500); n = len(pg.navs); await pg.close()
             twice = {f: s.log.count(f) for f in ('data/now.json', 'data/wind.json', 'data/bait.json', 'data/landings.json', 'data/currents.json', 'data/curfc.json')}
-            s.rule = down; pg = await open_(s, ctx, 12); ok = await until(pg, "!!(sfcT.W && sfcT.NOW && sfcT.C && sfcT.BAIT !== null)", 5); home = await pg.evaluate("document.querySelector('#home').innerText"); left = await pg.evaluate("caches.open('sfc-data').then(c => c.keys()).then(k => k.map(r => r.url.split('/').pop()).sort())"); await pg.close()
-            check("o4_after_one_visit_the_app_opens_with_no_signal_and_that_visits_wind_seas_buoys_and_currents", pg.up and ok and all(f.split('/')[1] in left for f in twice), [pg.up, ok, left, home[:200]])
+            s.rule = down; pg = await open_(s, ctx, 12); off = pg.up; ok = await until(pg, "!!(sfcT.W && sfcT.NOW && sfcT.C && sfcT.BAIT !== null)", 5); home = await pg.evaluate("document.querySelector('#home').innerText"); left = await pg.evaluate("caches.open('sfc-data').then(c => c.keys()).then(k => k.map(r => r.url.split('/').pop()).sort())")
+            w = await pg.evaluate("new Promise(ok => { const w = new Worker('depthwork.js'); w.onerror = e => ok(e.message || 'failed'); setTimeout(() => ok('runs'), 2000); })"); await pg.close(); pg = await ctx.new_page(); t = []
+            for f in ('terms.html', 'privacy.html'): await pg.goto(s.base + f, timeout=8000); t.append(len(await pg.inner_text('body')))
+            await pg.close(); check("o1_the_depth_drawing_and_the_other_pages_work_with_no_signal", w == 'runs' and min(t) > 1000, [w, t])
+            check("o4_after_one_visit_the_app_opens_with_no_signal_and_that_visits_wind_seas_buoys_and_currents", off and ok and all(f.split('/')[1] in left for f in twice), [off, ok, left, home[:200]])
             check("o4_the_page_is_not_reloaded_for_it", n == 1, n); check("o4_and_no_file_is_downloaded_twice", all(v <= 1 for v in twice.values()), twice); await end(s, ctx)
             s, ctx = await phone(); s.rule = lambda p: 'half' if p == 'fish/squid-96.webp' else None; pg = await open_(s, ctx); await pg.wait_for_timeout(4000); up, c = pg.up, await pg.evaluate(CACHES); await pg.close()
             s.rule = lambda p: None; pg = await open_(s, ctx); t = await until(pg, CTRL, 40); await pg.close(); r = await offline(s, ctx)
