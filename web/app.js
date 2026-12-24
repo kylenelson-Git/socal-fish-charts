@@ -117,7 +117,33 @@ const store = {
 let keepFailed = false;
 // (deleting a track only helps while the small store holds some: since Dec 23 they live in their own database)
 const keepSay = () => { keepFailed = true; setTimeout(() => toast(`⚠️ Not saved: this phone’s storage for the app is full. Nothing was deleted, but this change is lost when the app closes. Back up now (Settings › Back up everything)${listOf(store.get('tracks', [])).length ? ', then delete some old tracks' : ''}.`, 12000), 50); };
-const keep = (k, v) => { const ok = store.set(k, v); keepFailed = !ok; if (!ok) keepSay(); return ok; };
+// D1 (Dec 24): spots, routes and groups are each one list in that store, and the app can be open twice (a link someone sent opens a second copy). Each copy
+// remembers what it last saw stored, so a save puts only its own changes on top of what's stored now. An item goes only when Delete (or Leave) was tapped on
+// it: one that's merely missing is written back, and storage the phone cleared, or a damaged list, is never taken as a delete. Nothing new is stored.
+const kept = {};   // list's name -> { get: this copy's list, key: what tells its items apart, form: an item as it's stored, holds: a delete beats a change, show: draws it (out: what it lost), raw: the text last read or saved here, objs: this copy's item for each one in raw, gone: deleted here, not saved yet }
+const keptRaw = k => { try { return localStorage.getItem('sfc.' + k); } catch (e) { return null; } };
+const keptIn = raw => { try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : null; } catch (e) { return null; } };
+function keptOpen(k, o) { const raw = keptRaw(k), v = keptIn(raw) || []; kept[k] = { form: x => x, ...o, raw, objs: [...v], gone: new Set() }; return v; }
+function keptJoin(k, v) {   // v, this copy's list, takes in what another copy saved: the items it lost by that, or null when there's nothing to take in. Items stay the same objects: the rest of the app holds on to them
+  const at = kept[k], raw = keptRaw(k), theirs = raw === null || raw === at.raw ? null : keptIn(raw); if (!theirs) return null;
+  const txt = x => { const o = at.form(x); return JSON.stringify(Object.keys(o).filter(q => o[q] !== undefined).sort().map(q => [q, o[q]])); }, was = new Map((keptIn(at.raw) || []).map((x, i) => [at.objs[i], x])), mine = new Map();
+  for (const m of new Set([...at.objs, ...v])) { const q = at.key(m), l = mine.get(q); if (l) l.push(m); else mine.set(q, [m]); }
+  const objs = theirs.map(t => { const l = mine.get(at.key(t)); if (!l || !l.length) return t;   // new there
+    const m = l.splice(l.length > 1 ? Math.max(0, l.findIndex(x => was.has(x) && txt(was.get(x)) === txt(t))) : 0, 1)[0], w = was.get(m); if (!w || txt(w) === txt(t)) return m;   // (two alike, one of them changed or deleted there: the other is the one that still reads the same)
+    const a = at.form(w), b = at.form(m), c = at.form(t); for (const q of new Set([...Object.keys(a), ...Object.keys(c)])) if (JSON.stringify(a[q]) === JSON.stringify(b[q])) { if (c[q] === undefined) delete m[q]; else m[q] = c[q]; }   // field by field: what was changed here stays
+    return m; });
+  const took = new Set(objs), own = [], out = [], all = objs.filter(m => !at.gone.has(m));
+  v.forEach((m, i) => { if (took.has(m)) return; if (was.has(m) && (at.holds || txt(m) === txt(was.get(m)))) out.push(m); else own.push([m, i]); });   // deleted there (one changed here since stays); the others are new here
+  let end = v.length; for (let n = own.length - 1; n >= 0 && own[n][1] === end - 1; n--) end--;
+  for (const [m, i] of own) if (i < end) all.splice(Math.min(i, all.length), 0, m); else all.push(m);   // put back by Undo: where it was; added last: still last
+  v.length = 0; for (const m of all) v.push(m); at.raw = raw; at.objs = objs; return out;
+}
+const keptCheck = () => { for (const k in kept) { const out = keptJoin(k, kept[k].get()); if (out) kept[k].show(out); } };   // another copy may have saved: this one shows it too
+const keep = (k, v, gone) => { const at = kept[k];   // gone: the item Delete was tapped on
+  if (at) { if (gone) at.gone.add(gone); const here = new Set(v); for (const m of v) at.gone.delete(m);
+    for (const m of at.objs) if (!here.has(m) && !at.gone.has(m) && !v.some(x => at.key(x) === at.key(m) && !at.objs.includes(x))) v.push(m);
+    const out = keptJoin(k, v); if (out) setTimeout(() => at.show(out), 0); }
+  const ok = store.set(k, at ? v.map(x => at.form(x)) : v); keepFailed = !ok; if (!ok) keepSay(); else if (at) { at.raw = keptRaw(k); at.objs = [...v]; at.gone.clear(); } return ok; };
 // Bait barges: Kyle's printmaker bait boat (Dec 14, his Gemini drawing; spec: Bait barge marks: the requirement), a one-ink icon in the look's ink
 const BAIT_ICON = '<i class="ic ic-bait" aria-hidden="true"></i>';
 for (const el of document.querySelectorAll('.baitsvg')) el.innerHTML = BAIT_ICON;
@@ -2499,7 +2525,7 @@ const legLabel = (a, b) => L.marker(L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng
 // ---------- route and ruler ----------
 let measuring = false, rpts = [], naming = false;
 const routeLines = L.layerGroup().addTo(map), routePts = L.layerGroup().addTo(map);
-let routes = store.get('routes', []);
+let routes = keptOpen('routes', { get: () => routes, key: r => r.id, show: () => { drawSaved(); keptRows(renderMine); } });
 function routeLinesDraw() {
   routeLines.clearLayers();
   if (rpts.length > 1) { routeLines.addLayer(L.polyline(rpts, { pane: 'trk', color: '#fff', weight: 6, opacity: .9, interactive: false }));
@@ -2697,7 +2723,14 @@ $('#recPill').onclick = () => {
 };
 
 // ---------- my marks, routes and tracks ----------
-let marks = store.get('marks', []);
+let marks = keptOpen('marks', { get: () => marks, key: m => `${m.lat},${m.lon}|${m.t}`, show: () => { keptRows(drawMarks); if (form && !$('#lfMineL').hidden) drawMine(); if (BOT && btOn()) btSoon(); for (const f of logSubs) try { f(); } catch (e) { console.error(e); } } });
+window.addEventListener('storage', e => { if (!e.key || kept[e.key.slice(4)]) keptCheck(); }); window.addEventListener('pageshow', keptCheck); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keptCheck(); });
+const rowOf = new WeakMap();   // a row in the lists below -> its spot or route: a tap acts on that one, wherever it is in the list by now
+function keptRows(draw) {   // draws the list again after another copy changed it, but keeps each row where a name is being typed
+  const ul = $('#markList'), rows = [...ul.children], open = rows.filter(li => li.querySelector('input')), a = document.activeElement, on = open.some(li => li.contains(a)), sel = on && a.tagName === 'INPUT' ? [a.selectionStart, a.selectionEnd] : null; draw(); if (S.hide) return;
+  for (const li of open) { const m = rowOf.get(li), same = [...ul.children].find(x => x !== li && rowOf.get(x) === m); if (same) same.replaceWith(li); else ul.insertBefore(li, ul.children[rows.indexOf(li)] || null); }   // (its spot was deleted there: Save says so)
+  if (on) { a.focus({ preventScroll: true }); if (sel) a.setSelectionRange(...sel); }
+}
 const marksCanvas = L.canvas({ pane: 'marks', padding: .2 });
 function drawMarks() {
   marksL.clearLayers();
@@ -2727,6 +2760,7 @@ function renderMine() {
     + (tracks.length ? [...tracks].reverse().map(t => `<li><span class="t">${esc(t.name)}<small>${(+t.dist || 0).toFixed(2)} nm · ${fmtDur(t.dur)}${t.dur > 60 ? ` · ${(t.dist / (t.dur / 3600)).toFixed(1)} kn avg` : ''}</small></span>
     ${[['tgo', 'Go', 'Go to'], ['tshow', hidden.has(t.id) ? 'Show' : 'Hide'], ['tgpx', 'GPX', 'GPX file of'], ['tdel', '✕', 'Delete']].map(([k, w, a]) => `<button type="button" data-${k}="${esc(t.id)}" aria-label="${a || w} ${esc(t.name)}">${w}</button>`).join('')}</li>`).join('')
     : tracksFail ? '' : `<li><span class="t">${tracksOpen ? 'No tracks yet. Tap the record button to log a drift or a run.' : 'Opening your tracks…'}</span></li>`);
+  for (const [id, l] of [['#markList', marks], ['#routeList', routes]]) [...$(id).children].forEach((li, i) => rowOf.set(li, l[i]));
 }
 function addMark(ll, name, type = 'pin', bot = []) {
   const tags = btagList(bot);
@@ -2737,21 +2771,23 @@ const fitTo = pts => { if (pts.length) map.fitBounds(L.latLngBounds(pts), { padd
 $('#p-marks').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const ds = b.dataset;
   if (ds.bt) { b.classList.toggle('on'); b.setAttribute('aria-pressed', b.classList.contains('on')); return; }   // a bottom tag in the editor
-  if (ds.go) { const m = marks[+ds.go]; startNav(L.latLng(m.lat, m.lon), m.name); }
-  if (ds.share) { const m = marks[+ds.share]; shareSpots([m], m.name); }
-  if (ds.del) { const at = +ds.del, gone = marks.splice(at, 1)[0]; keep('marks', marks); drawMarks();
+  const it = rowOf.get(b.closest('li')), mi = marks.indexOf(it), ri = routes.indexOf(it);
+  if (ds.go || ds.share || ds.del || ds.ed || ds.ok ? mi < 0 : (ds.rshow || ds.rgpx || ds.rdel) && ri < 0) { drawMarks(); toast(`That ${ds.rshow || ds.rgpx || ds.rdel ? 'route' : 'spot'} was deleted in another window.`, 4000); return; }
+  if (ds.go) { const m = marks[mi]; startNav(L.latLng(m.lat, m.lon), m.name); }
+  if (ds.share) { const m = marks[mi]; shareSpots([m], m.name); }
+  if (ds.del) { const at = mi, gone = marks.splice(at, 1)[0]; keep('marks', marks, gone); drawMarks();
     toastUndo(`Deleted ${gone.name}`, () => { marks.splice(Math.min(at, marks.length), 0, gone); keep('marks', marks); drawMarks(); toast(`${gone.name} is back`); }); }
-  if (ds.ed) { const i = +ds.ed, li = b.closest('li');
+  if (ds.ed) { const i = mi, li = b.closest('li'); li.dataset.had = JSON.stringify([marks[i].type || 'pin', btagList(marks[i].bot)]);
     li.innerHTML = `<input type="text" value="${esc(marks[i].name)}" aria-label="Name"><select aria-label="Icon">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}"${(marks[i].type || 'pin') === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select><button type="button" data-ok="${i}">Save</button>
       <div class="chips btags sm" role="group" aria-label="What's on the bottom here">${Object.entries(BTAGS).map(([k, v]) => { const on = btagList(marks[i].bot).includes(k); return `<button type="button" data-bt="${k}" class="${on ? 'on' : ''}" aria-pressed="${on}">${v}</button>`; }).join('')}</div>`;
     li.querySelector('input').focus(); }
-  if (ds.ok) { const i = +ds.ok, li = b.closest('li'), v = li.querySelector('input').value.trim(); if (v) marks[i].name = v; marks[i].type = li.querySelector('select').value;
-    const tags = btagList([...li.querySelectorAll('button[data-bt].on')].map(x => x.dataset.bt)); if (tags.length) marks[i].bot = tags; else delete marks[i].bot;
+  if (ds.ok) { const i = mi, li = b.closest('li'), box = li.querySelector('input'), v = box.value.trim(), ty = li.querySelector('select').value, had = JSON.parse(li.dataset.had); if (v && box.value !== box.defaultValue) marks[i].name = v; if (ty !== had[0]) marks[i].type = ty;   // only what was changed in this row
+    const tags = btagList([...li.querySelectorAll('button[data-bt].on')].map(x => x.dataset.bt)); if (tags.join() !== had[1].join()) { if (tags.length) marks[i].bot = tags; else delete marks[i].bot; }
     keep('marks', marks); drawMarks(); if (BOT && btOn()) btSoon(); }
-  if (ds.rshow) { const r = routes[+ds.rshow]; if (shown.routes.has(r.id)) shown.routes.delete(r.id); else { shown.routes.add(r.id); fitTo(r.pts); sheet(false); } drawSaved(); renderMine(); }
-  if (ds.rgpx) { const r = routes[+ds.rgpx];
+  if (ds.rshow) { const r = routes[ri]; if (shown.routes.has(r.id)) shown.routes.delete(r.id); else { shown.routes.add(r.id); fitTo(r.pts); sheet(false); } drawSaved(); renderMine(); }
+  if (ds.rgpx) { const r = routes[ri];
     download(`${fileSafe(r.name)}.gpx`, gpxWrap(`  <rte><name>${esc(r.name)}</name>\n${r.pts.map((p, k) => `    <rtept lat="${p[0]}" lon="${p[1]}"><name>${esc(r.name)} ${k + 1}</name></rtept>`).join('\n')}\n  </rte>`), 'application/gpx+xml'); }
-  if (ds.rdel) { const at = +ds.rdel, gone = routes.splice(at, 1)[0], was = shown.routes.delete(gone.id); keep('routes', routes); drawSaved(); renderMine();
+  if (ds.rdel) { const at = ri, gone = routes.splice(at, 1)[0], was = shown.routes.delete(gone.id); keep('routes', routes, gone); drawSaved(); renderMine();
     toastUndo(`Deleted ${gone.name}`, () => { routes.splice(Math.min(at, routes.length), 0, gone); if (was) shown.routes.add(gone.id); keep('routes', routes); drawSaved(); renderMine(); toast(`${gone.name} is back`); }); }
   const trk = tracks.find(x => x.id === (ds.tgo || ds.tshow || ds.tgpx || ds.tdel));
   if (trk && (ds.tgo || ds.tshow)) {
@@ -9831,7 +9867,7 @@ const crewApi = () => String(store.get('crewApi', '') || CFG.crewApi || '').repl
 // v0.30 Friends (friends.js): a friendship is a pair, a group the server keeps to two phones, kept here in the same list marked
 // pr: 1, with n: the friend's name ('' until they accept), fm: their member id (the maker's phone learns it, and the name, from the
 // member list once they've joined) and nr: the group's change count when the name was last read (names follow name changes).
-let crews = store.get('crews', []);
+let crews = keptOpen('crews', { get: () => crews, key: c => c.i, form: c => crewForm(c), holds: true, show: crewsTaken });   // holds: a group left in one copy of the app stays left, whatever the other one noted about it meanwhile
 const crewsOn = () => (CFG.friends ? crews : crews.filter(c => !c.pr));   // what the app checks, shows and notifies about: with Friends off, pairs stay stored, untouched
 const grps = () => crews.filter(c => !c.pr);                               // code groups only: a pair never shows as a group
 const pals = () => (CFG.friends ? crews.filter(c => c.pr) : []);           // friends, waiting links and ended ones
@@ -9871,8 +9907,14 @@ async function crewFetch(path, opt = {}) {
   return j;
 }
 const crewEnded = new Set();   // v0.30: pair ids the server said ended (410 "ended"), as opposed to a bare 401 or a fault
-const saveCrews = () => { keep('crews', crews.map(({ i, k, j, n, at, own, m, mid, lead, rn, gone, pr, fm, nr, kp, ls }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}), ...(lead ? { lead } : {}), ...(rn ? { rn: 1 } : {}), ...(gone ? { gone } : {}),
-  ...(pr ? { pr: 1 } : {}), ...(fm ? { fm } : {}), ...(nr != null ? { nr } : {}), ...(kp ? { kp: 1 } : {}), ...(ls ? { ls } : {}) }))); setTimeout(() => pushBook(), 0); };   // pr, fm, nr, kp, ls: a friendship (v0.30; ls: when it first couldn't be reached)   // (v0.23: the notifications' copy of the keys follows)
+const crewForm = ({ i, k, j, n, at, own, m, mid, lead, rn, gone, pr, fm, nr, kp, ls }) => ({ i, k, n, at, own, ...(j ? { j } : {}), ...(m ? { m } : {}), ...(mid ? { mid } : {}), ...(lead ? { lead } : {}), ...(rn ? { rn: 1 } : {}), ...(gone ? { gone } : {}),
+  ...(pr ? { pr: 1 } : {}), ...(fm ? { fm } : {}), ...(nr != null ? { nr } : {}), ...(kp ? { kp: 1 } : {}), ...(ls ? { ls } : {}) });   // pr, fm, nr, kp, ls: a friendship (v0.30; ls: when it first couldn't be reached)   // (v0.23: the notifications' copy of the keys follows)
+const saveCrews = gone => { keep('crews', crews, gone); setTimeout(() => pushBook(), 0); };   // gone: the group just left
+function crewsTaken(out) {   // another copy of the app joined, left or changed a group. out: the ones left there, so nothing here goes on with them
+  for (const c of out) { liveDrop(c); LIVEPOS.delete(c.i); liveCount.delete(c.i); crewRT.delete(c.i); crewMemMemo.delete(c.i); chatCl.delete(c.i);
+    if (chatView === c.i) { chatStop(); $('#crewCard').hidden = true; } if (crewView === c.i) { $('#crewCard').hidden = true; crewView = null; } }
+  renderCrews(); drawCrew(); drawLive();
+}
 const crewMe = () => cleanStr(store.get('crewMe', ''), 30);
 const crewPosts = id => (store.get('crewPosts', {})[id] || []);
 function setCrewPosts(id, list) { const all = store.get('crewPosts', {}); if (list) all[id] = list; else delete all[id]; store.set('crewPosts', all); }
@@ -9961,7 +10003,7 @@ async function crewDelete(c, pid) {   // their own post (its delete token), or a
   const dels = store.get('crewDel', {}), del = dels[pid]; if (!del && !crewLeads(c)) return;
   const rt = await crewKeys(c);
   await crewFetch(`/v1/crews/${c.i}/posts/${pid}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + rt.tok, ...(del ? { 'X-Delete-Token': del } : {}) } });
-  if (del) { delete dels[pid]; store.set('crewDel', dels); }
+  if (del) { const now = store.get('crewDel', {}); delete now[pid]; store.set('crewDel', now); }   // (read again: another copy may have sent something meanwhile)
   setCrewPosts(c.i, crewPosts(c.i).filter(p => p.id !== pid));
 }
 async function crewCreate(name, pair = false) {   // the maker leads it. pair (v0.30): a friendship, which the server keeps to two phones
@@ -10033,6 +10075,7 @@ const GONE_DAYS = 3;
 function crewGone(c) {   // the server says this phone isn't in the group: removed by its leader, the link was replaced, or the server is wrong
   // v0.18.4: one such answer used to wipe the group and its key from the phone at once, so a server fault would have emptied every phone for good.
   // Now the group stays, marked, and is dropped only if the server still says so three days later. A good answer in between clears the mark.
+  keptCheck(); if (!crews.includes(c)) return;   // left in another window meanwhile: nothing to say
   if (c.pr && friendsCall('gone', c)) return;   // v0.30: a friendship that ended (friends.js says so in its own words, and keeps the saved chat 14 days)
   if (!c.gone) { c.gone = Date.now(); saveCrews(); renderCrews();
     toast(`The server says this phone is no longer in “${c.n}”. It stays here for ${GONE_DAYS} days in case that’s a mistake. If you were removed, ask someone in it for the new invite link.`, 8000); return; }
@@ -10157,7 +10200,7 @@ function crewLeave(c, quiet) {   // quiet: the server already doesn't know this 
     return 'queued';
   });
   liveDrop(c); LIVEPOS.delete(c.i); liveCount.delete(c.i);
-  crews = crews.filter(x => x.i !== c.i); saveCrews(); setCrewPosts(c.i, null); crewRT.delete(c.i); crewMemMemo.delete(c.i);
+  const was = crews.find(x => x.i === c.i); crews = crews.filter(x => x !== was); saveCrews(was); setCrewPosts(c.i, null); crewRT.delete(c.i); crewMemMemo.delete(c.i);
   setCrewChat(c.i, null); setCrewKept(c.i, null); chatCl.delete(c.i); if (chatView === c.i) chatStop();   // v0.23: its chat and kept messages go too (the server drops this phone's push address)
   { const r = store.get('pushReg', {}); delete r[c.i]; store.set('pushReg', r); const mu = store.get('pushMute', {}); delete mu[c.i]; store.set('pushMute', mu); }
   renderCrews(); drawCrew(); drawLive();
@@ -10165,12 +10208,12 @@ function crewLeave(c, quiet) {   // quiet: the server already doesn't know this 
 }
 async function leaveRetry() {   // leaves sent with no signal: tried again until the server has them (and drops that phone's push address)
   const l = store.get('crewLeaving', []); if (!l.length || !crewApi() || !navigator.onLine) return;
-  const left = [];
+  const done = new Set();
   for (const x of l) {
-    try { await crewFetch(`/v1/crews/${x.i}/members/me`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + x.m } }); }
-    catch (e) { if (e.status !== 401 && e.status !== 404 && Date.now() - x.at < 30 * 864e5) left.push(x); }
+    try { await crewFetch(`/v1/crews/${x.i}/members/me`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + x.m } }); done.add(x.m); }
+    catch (e) { if (e.status === 401 || e.status === 404 || Date.now() - x.at >= 30 * 864e5) done.add(x.m); }
   }
-  store.set('crewLeaving', left);
+  store.set('crewLeaving', store.get('crewLeaving', []).filter(x => !done.has(x.m)));   // (read again: another group may have been left meanwhile, here or in another copy)
 }
 function crewNewCard() {
   crewCard(`${cwHead('<i class="ic ic-groups" aria-hidden="true"></i> New code group')}<p>A private group for your fishing buddies to share spots and hot bites. ${PRIV}</p>
@@ -10536,7 +10579,7 @@ async function chatDelete(c, id) {   // their own message (its delete token), or
   const dels = store.get('crewDel', {}), del = dels[id]; if (!del && !crewLeads(c)) return;
   const rt = await crewKeys(c);
   await crewFetch(`/v1/crews/${c.i}/chat/${id}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + rt.tok, ...(del ? { 'X-Delete-Token': del } : {}) } });
-  if (del) { delete dels[id]; store.set('crewDel', dels); }
+  if (del) { const now = store.get('crewDel', {}); delete now[id]; store.set('crewDel', now); }
   setCrewChat(c.i, crewChat(c.i).filter(m => m.id !== id));
 }
 // ----- the chat card -----
