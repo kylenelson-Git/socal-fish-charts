@@ -168,6 +168,30 @@ rc, out = run(mini({'gate': ['test_data.py']}, {'test_data.py': DATA}))
 check('tests read the pinned data, on disk and over the local server, never the day\'s', rc == 0, out)
 rc, out = run(mini({'gate': ['test_net.py']}, {'test_net.py': NET}))
 check('tests reach the local server but nothing outside', rc == 0 and 'Network: off' in summary(out), out)
+# Chrome drops every file it's loading at the moment one of the computer's network addresses appears or changes. Linux gives a new link an
+# IPv6 address of its own accord and checks it for a second or two, so a page opened meanwhile could lose its code (GitHub, Dec 24).
+STILL = """import subprocess, time
+def look(): return subprocess.run(['ip', '-o', 'addr', 'show'], capture_output=True, text=True).stdout
+was = look(); assert 'scbgate0' in was, was
+end = time.time() + 4
+while time.time() < end:
+    now = look(); assert now == was, 'an address changed:\\n' + was + now
+    time.sleep(0.1)
+print('tentative' in was, 'FAIL not settled' if 'tentative' in was else 'ALL PASS')
+"""
+rc, out = run(mini({'gate': ['test_still.py']}, {'test_still.py': STILL}))
+check('no network address appears or changes while a test runs', rc == 0, out)
+d = mini({'gate': ['test_still.py']}, {'test_still.py': STILL})   # and that check sees one that does
+p = os.path.join(d, 'tools', 'run_gate.py'); t = open(p).read(); a = "    os.environ['SCB_GATE_NETNS'] = '1'\n"; assert t.count(a) == 1
+open(p, 'w').write(t.replace(a, a + "    subprocess.Popen(['sh', '-c', 'sleep 3; ip addr add 10.255.255.9/24 dev scbgate0'], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"))
+rc, out = run(d)
+check('an address that appears while a test runs is seen', rc == 1 and 'an address changed' in out, out)
+sys.path.insert(0, os.path.dirname(RUNNER)); import run_gate   # noqa: E402
+UP = '2: scbgate0@scbgate1: <UP> state UP\n3: scbgate1@scbgate0: <UP> state UP\n'
+looks = [UP.replace('state UP', 'state LOWERLAYERDOWN'), UP, UP + 'inet6 fe80::1/64 tentative', UP + 'inet6 fe80::1/64 tentative', UP + 'inet6 fe80::1/64', UP + 'inet6 fe80::1/64', 'never asked']
+rest = iter(looks)
+check('the gate waits for both links, and for every address to be checked and stay the same', run_gate.settled(lambda: next(rest), pause=0) and list(rest) == ['never asked'])
+check('a network that never settles is said, not run on', not run_gate.settled(lambda: UP + 'tentative', limit=0.3, pause=0.05))
 rc, out = run(mini({'gate': ['test_online.py']}, {'test_online.py': ONLINE}))
 check('the browser reports online (like a phone with signal) but every outside request is refused', rc == 0, out)
 rc, out = run(mini({'gate': ['test_args.py']}, {'test_args.py': ARGS}, args={'test_args.py': 'none'}))
