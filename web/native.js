@@ -45,6 +45,7 @@
       for (let i = 0, n = rows.length; i < rows.length && (n > MAX_TILES || bytes > MAX_BYTES); i++, n--) { s.delete(rows[i][0]); bytes -= rows[i][1]; }
     } catch (e) { /* storage trouble: tiles just download again */ }
   }
+  N.kept = async urls => { const d = await db(), have = new Set(await req(d.transaction('tiles').objectStore('tiles').getAllKeys())); return urls.filter(u => have.has(u) || !TILE_HOSTS.includes(new URL(u, location.href).hostname)).length; };   // how many of these are really on the phone (the app's own tiles came with it)
   N.tileCount = async () => { try { const d = await db(); return await req(d.transaction('tiles').objectStore('tiles').count()); } catch (e) { return 0; } };
 
   // ---------- network: the service worker's jobs

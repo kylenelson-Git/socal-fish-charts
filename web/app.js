@@ -3159,14 +3159,26 @@ async function keepTiles(urls) {   // website: move the boat's tiles out of reac
   if (NATIVE || !('caches' in window)) return;
   await new Promise(r => setTimeout(r, 1500));   // the service worker stores each tile just after handing it over
   const tiles = await caches.open(TILE_CACHE), keep = await caches.open(KEEP), want = new Set(urls);
-  for (const req of await keep.keys()) if (!want.has(req.url)) { const r = await keep.match(req); if (r) await tiles.put(req, r); await keep.delete(req); }   // the last trip's area goes back to the everyday cache
+  let full = false;   // a full phone: what is on it already is still moved, nothing more is fetched
+  for (const req of await keep.keys()) if (!want.has(req.url)) { const r = await keep.match(req); if (r) await tiles.put(req, r).catch(() => {}); await keep.delete(req); }   // the last trip's area goes back to the everyday cache
   for (const u of urls) {
     if (await keep.match(u)) continue;
     let r = await tiles.match(u);
+    if (!r && full) continue;
     if (!r) { try { r = await fetch(u, { mode: 'cors' }); } catch (e) { r = null; } if (!r || !r.ok) continue; }
-    await keep.put(u, r); await tiles.delete(u);
+    try { await keep.put(u, r); await tiles.delete(u); } catch (e) { full = true; }
   }
 }
+// O3: how many of these map tiles really are in the copies nothing trims, whatever the downloads said. null: this phone can't tell
+async function tilesKept(urls) {
+  try {
+    if (NATIVE) { await new Promise(r => setTimeout(r, 1500)); return await window.SFCN.kept(urls); }   // (each tile is stored just after it is handed over)
+    const have = new Set(); for (const k of [KEEP, KEEP_ALL]) if (await caches.has(k)) for (const q of await (await caches.open(k)).keys()) have.add(q.url);
+    return urls.filter(u => have.has(new URL(u, location.href).href)).length;
+  } catch (e) { return null; }
+}
+const partSaved = rec => !!rec && rec.failed > rec.n * .1;   // the "Save for offline" record: more than a tenth of its map isn't on the phone
+const fmtN = n => n.toLocaleString('en-US');
 const whenTxt = t => { const p = laParts(new Date(t)), h = +p.hour % 24; return `${wkd(+t)} ${(h % 12) || 12}:${p.minute} ${h < 12 ? 'AM' : 'PM'}`; };
 // ---------- the whole map, offline ----------
 // Every tile of the app's area from zoom 7 to 10, zoom 11 wherever there's water, and zoom 12 over water shallower than
@@ -3204,14 +3216,15 @@ async function keepWhole(urls, progress) {   // website: give the whole map's ti
   if (NATIVE || !('caches' in window)) return;
   await new Promise(r => setTimeout(r, 1500));
   const all = await caches.open(KEEP_ALL), tiles = await caches.open(TILE_CACHE), keep = await caches.open(KEEP);
-  let i = 0;
+  let i = 0, full = false;
   for (const u of urls) {
     if (++i % 200 === 0 && progress) progress(i, urls.length);
     if (await all.match(u)) continue;
     let r = await tiles.match(u); const fromTiles = !!r;
     if (!r) r = await keep.match(u);
+    if (!r && full) continue;
     if (!r) { try { r = await fetch(u, { mode: 'cors' }); } catch (e) { r = null; } if (!r || !r.ok) continue; }
-    await all.put(u, r); if (fromTiles) await tiles.delete(u);
+    try { await all.put(u, r); if (fromTiles) await tiles.delete(u); } catch (e) { full = true; }
   }
 }
 $('#wholeGo').onclick = async () => {
@@ -3233,9 +3246,12 @@ $('#wholeGo').onclick = async () => {
     const { done, failed } = await saveTiles(jobs, (d, n) => { if (!wholeStop.now) btn.textContent = `Stop (${Math.round(d / n * 100)}% saved)`; }, wholeStop);
     const stopped = wholeStop.now; btn.textContent = 'Finishing…';
     await keepWhole(jobs.slice(0, done).map(j => j[0]), (i, n) => { btn.textContent = `Finishing… ${Math.round(i / n * 100)}%`; }).catch(() => {});
-    store.set('wholeMap', { at: Date.now(), n: done - failed, of: jobs.length, mb, stopped: stopped || done < jobs.length });
-    toast(stopped ? `Stopped. ${(done - failed).toLocaleString('en-US')} of ${jobs.length.toLocaleString('en-US')} tiles are saved; tap Save the whole map again to finish.`
-      : failed ? `Saved, but ${failed} tiles didn’t come through. Tap again later to fill them in.` : `The whole map is saved (about ${mb} MB).`, 6000);
+    const kept = await tilesKept(jobs.map(j => j[0])), n = kept == null ? done - failed : kept, lost = done - failed - n;   // lost: came through, but the phone didn't keep it
+    store.set('wholeMap', { at: Date.now(), n, of: jobs.length, mb, stopped: stopped || done < jobs.length || n < jobs.length * .9 });
+    toast(stopped ? `Stopped. ${fmtN(n)} of ${fmtN(jobs.length)} tiles are saved; tap Save the whole map again to finish.`
+      : lost > jobs.length * .02 ? `This phone is full: only ${fmtN(n)} of ${fmtN(jobs.length)} map tiles are saved. Free up some space, then tap again to finish.`
+      : n < jobs.length * .9 ? `Only ${fmtN(n)} of ${fmtN(jobs.length)} map tiles are saved. Tap again with a better signal to finish.`
+      : n < jobs.length ? `Saved, but ${fmtN(jobs.length - n)} tiles didn’t come through. Tap again later to fill them in.` : `The whole map is saved (about ${mb} MB).`, 6000);
   } finally { wholeStop = null; btn.textContent = label; renderBoat(); }
 };
 $('#wholeDel').onclick = async () => {
@@ -3249,9 +3265,9 @@ function renderBoat() {
   const box = $('#boatList'); if (!box) return;
   const rec = store.get('boat', null), port = SP.ports[S.port], st = tideStation(), look = tempsLook();
   const tidesOk = st && tideDays(st[0]);
-  const mapOk = rec && port && rec.port === port.n;
+  const mapOk = rec && port && rec.port === port.n, part = mapOk && partSaved(rec);
   const items = [
-    [mapOk, mapOk ? `Map around ${esc(port.n)} out to ${rec.nm} nm${rec.near ? `, with close-ups of ${nOf(rec.near, 'spot', 'spots')}` : ''} (saved ${esc(whenTxt(rec.at))}${rec.failed ? `; ${rec.failed} tiles missing` : ''})` : `Map around ${esc(port ? port.n : 'your harbor')}: not saved yet`],
+    [part ? 'old' : mapOk, part ? `Map around ${esc(port.n)}: only ${fmtN(Math.max(0, rec.n - rec.failed))} of ${fmtN(rec.n)} tiles saved (${esc(whenTxt(rec.at))}). Tap Save for offline to finish` : mapOk ? `Map around ${esc(port.n)} out to ${rec.nm} nm${rec.near ? `, with close-ups of ${nOf(rec.near, 'spot', 'spots')}` : ''} (saved ${esc(whenTxt(rec.at))}${rec.failed ? `; ${rec.failed} tiles missing` : ''})` : `Map around ${esc(port ? port.n : 'your harbor')}: not saved yet`],
     [!look ? false : look.late ? 'old' : true, look ? `Water temperatures from ${esc(look.words)}${look.why ? `. ${esc(look.why)}` : ''}` : 'Water chart: not loaded'],
     [!!W, W ? `Wind and seas forecast through ${esc(wkd(W.T[W.T.length - 1]).replace(/,$/, ''))}` : 'Wind and seas forecast: not loaded'],
     [!!C, C ? 'Currents (the latest radar and the model)' : 'Currents: not loaded'],
@@ -3259,10 +3275,10 @@ function renderBoat() {
     [true, `Your spots, routes, tracks and catch log (always on this phone)`],
   ];
   const wm = store.get('wholeMap', null);
-  if (wm) items.splice(1, 0, [wm.stopped ? 'old' : true, wm.stopped ? `Whole map: ${Math.round(wm.n / wm.of * 100)}% saved (tap Save the whole map to finish)` : `Whole map saved (${esc(whenTxt(wm.at))}, about ${wm.mb} MB)`]);
+  if (wm) items.splice(1, 0, [wm.stopped ? 'old' : true, wm.stopped ? `Whole map: ${Math.round(wm.n / wm.of * 100)}% saved (tap Save the whole map to finish)` : `Whole map saved (${esc(whenTxt(wm.at))}, about ${wm.mb} MB${wm.n < wm.of ? `; ${fmtN(wm.of - wm.n)} tiles missing` : ''})`]);
   $('#wholeDel').hidden = !wm;
   box.innerHTML = items.map(([ok, t]) => `<li class="${ok === 'old' ? 'old' : ok ? 'ok' : 'no'}">${ok === 'old' ? '<i class="ic ic-alert" aria-hidden="true"></i>' : ok ? '<i class="ic ic-ok" aria-hidden="true"></i>' : '<i class="ic ic-todo" aria-hidden="true"></i>'} ${t}</li>`).join('');
-  $('#boatGo').textContent = mapOk ? 'Update' : 'Save for offline';
+  $('#boatGo').textContent = mapOk && !part ? 'Update' : 'Save for offline';
 }
 // ---------- anchor watch ----------
 // Drop anchor here marks the boat's spot; the GPS then watches the boat, and two fixes in a row outside the circle sound an alarm
@@ -3374,10 +3390,23 @@ $('#boatGo').onclick = async () => {
       ...TIDE_ST.map(t => tideEvents(t[0], Date.now()).catch(() => null)), ...TIDE_ST.map(t => tideEvents(t[0], Date.now() + 2 * 864e5).catch(() => null))]);
     const { done, failed } = await saveTiles(P.jobs, (d, n) => { btn.textContent = `Saving the map… ${Math.round(d / n * 100)}%`; });
     btn.textContent = 'Finishing…'; await keepTiles(P.jobs.map(j => j[0])).catch(() => {});
-    store.set('boat', { at: Date.now(), port: P.port.n, nm: P.nm, z: P.zTop, near: P.near, n: done, failed });
-    toast(failed > done * .1 ? `Saved, but ${failed} of ${done} map tiles didn’t come through. Try again with a better signal.` : `Ready for the boat: ${P.nm} nm around ${P.port.n} saved (about ${mb} MB).`, 5000);
-  } finally { btn.disabled = false; btn.textContent = label; renderBoat(); }
+    const kept = await tilesKept(P.jobs.map(j => j[0])), miss = kept == null ? failed : done - kept, lost = miss - failed;   // lost: came through, but the phone didn't keep it
+    const rec = { at: Date.now(), port: P.port.n, nm: P.nm, z: P.zTop, near: P.near, n: done, failed: miss }; store.set('boat', rec);
+    toast(lost > done * .02 ? `This phone is full: only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Free up some space, then save again.`
+      : partSaved(rec) ? `Only ${fmtN(done - miss)} of ${fmtN(done)} map tiles are saved. Try again with a better signal.` : `Ready for the boat: ${P.nm} nm around ${P.port.n} saved (about ${mb} MB${miss > 0 ? `; ${fmtN(miss)} map tiles missing` : ''}).`, partSaved(rec) ? 9000 : 5000);
+  } finally { btn.disabled = false; btn.textContent = label; renderBoat(); homeHook('draw'); }
 };
+// O5: something half filled in, on any form or card: a text box on screen with the cursor or typed text in it, or choices made on a card or the trip plan that is still open
+const TYPED = 'textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=tel], input[type=email]', onScreen = el => el.isConnected && !el.closest('[inert]') && el.getClientRects().length > 0;
+let chosen = [];   // [the card, what was at its top then: another page of the same card starts over]
+for (const k of ['input', 'change', 'click']) document.addEventListener(k, e => {
+  const box = e.target.closest && e.target.closest('.card, #planBox'), el = box && e.target.closest(k !== 'click' ? 'input, select, textarea' : box.id === 'planBox' ? 'button' : '[role=group] button, .chips button, input[type=checkbox], input[type=radio]');
+  if (el && !chosen.some(c => c[0] === box && c[1].isConnected)) chosen = chosen.filter(c => c[0] !== box).concat([[box, el === box.firstElementChild ? box : box.firstElementChild]]);
+}, true);
+function inHand() {
+  if ([...document.querySelectorAll(TYPED)].some(el => !el.readOnly && !el.disabled && (el === document.activeElement || (el.value.trim() && el.value !== el.defaultValue)) && onScreen(el))) return true;
+  chosen = chosen.filter(([box, top]) => top.isConnected && onScreen(box)); return chosen.length > 0;
+}
 // O4: the data files this visit has loaded, asked for once more through the worker, which keeps them. force-cache: the browser's own copy answers, so it costs no signal
 const VISIT_DATA = /\/data\/(app|currents|curfc|pastcur|now|history|wind|bait|landings|kelp|baja|storms|accuracy)\.json$/;
 async function firstSave() {
@@ -3390,7 +3419,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hadController = !!navigator.serviceWorker.controller; let reloaded = false, swReg = null, kept = false;
   if (!hadController) try { performance.setResourceTimingBufferSize(1500); } catch (e) { /* the usual 250 */ }   // (firstSave reads it)
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; r.update().catch(() => {}); }).catch(() => {});
-  const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden;
+  const busy = () => rec || measuring || placing || !$('#logForm').hidden || !$('#fbForm').hidden || !$('#spotForm').hidden || !$('#addSpots').hidden || !$('#shareIn').hidden || inHand();
   navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over: load it now unless you're in the middle of something
     if (!hadController) { if (!kept) { kept = true; firstSave(); } return; }   // (the first visit: nothing to reload, but its data was fetched before the worker could keep it)
     if (reloaded) return;
