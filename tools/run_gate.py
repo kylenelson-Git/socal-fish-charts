@@ -328,17 +328,21 @@ def stop(p):
         p.wait()
 
 
-def lost_files(path):
-    """What the pages of a test asked the local test server for and didn't get (tools/patient.py writes it): one line, or ''."""
-    seen = {}
+def page_notes(path):
+    """What tools/patient.py wrote about a test's pages, as [files they asked the local test server for and didn't get, how often they stood still]: a line each, or ''."""
+    lost, still = {}, []
     for x in open(path) if os.path.exists(path) else []:
         try:
-            name, reason, at = json.loads(x)
+            kind, *what, at = json.loads(x)
         except ValueError:      # a test stopped while it wrote this line
             continue
-        seen.setdefault((name or 'the page itself', reason), []).append(at)
-    said = [f'{n} ({r}, {len(at)}x, first at {at[0]} s)' for (n, r), at in seen.items()]
-    return ', '.join(said[:8]) + (f' and {len(said) - 8} more' if len(said) > 8 else '')
+        if kind == 'lost':
+            lost.setdefault((what[0] or 'the page itself', what[1]), []).append(at)
+        else:
+            still.append(what[0])
+    said = [f'{n} ({r}, {len(at)}x, first at {at[0]} s)' for (n, r), at in lost.items()]
+    return [', '.join(said[:8]) + (f' and {len(said) - 8} more' if len(said) > 8 else ''),
+            f'{len(still)} time{"s" if len(still) > 1 else ""} for 3 seconds or more, the longest {max(still)} s' if still else '']
 
 
 def run_one(f, s, farm, url, env):
@@ -372,7 +376,9 @@ def run_one(f, s, farm, url, env):
     away = turned_away() - away
     if verdict == 'failed' and away:      # said, never excused: the file still failed
         text = text.rstrip() + f'\n(connections turned away while it ran: {away} times, retries counted; a page may have missed a file)\n'
-    lost = lost_files(log + '.lost')
+    lost, still = page_notes(log + '.lost')
+    if still:
+        text = text.rstrip() + f'\nA PAGE STOOD STILL: {still}\n'
     if lost:      # the same: said, never excused. On a pass it's only said
         text = text.rstrip() + f'\nAPP FILES THAT DID NOT LOAD: {lost}\n'
         why += f'; app files did not load: {lost}' if verdict == 'failed' else ''

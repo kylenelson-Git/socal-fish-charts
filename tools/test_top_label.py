@@ -48,13 +48,14 @@ async def until(pg, js, timeout=9000):   # the app's own security policy refuses
     raise TimeoutError(js[:120])
 
 # The Stop button asks for its second tap within 3 seconds. On a slow computer that can be over before the test's second tap, and then the app rightly asks
-# again. So: tap until one tap came while it asked (4 more at most). Every tap must have reached the button, and the check after it wants the recording stopped
-TAPS = "() => { window.__taps = 0; window.__asked = false; document.addEventListener('click', e => { const b = document.querySelector('#recPill'); if (b.contains(e.target)) { window.__taps++; if (b.classList.contains('confirm')) window.__asked = true; } }, true); }"
+# again. So: tap until one tap came while it asked (4 more at most). What stop() returns must be empty: a tap that didn't reach the button, or one that came
+# within the 3 seconds and found it no longer asking (by the page's own clock)
+TAPS = "() => { window.__taps = []; document.addEventListener('click', e => { const b = document.querySelector('#recPill'); if (b.contains(e.target)) window.__taps.push([performance.now(), b.classList.contains('confirm')]); }, true); }"
 async def stop(pg, tap, done):
     for _ in range(5 - done):
-        await tap(); done += 1
-        if await pg.evaluate("window.__asked"): break
-    return [done, await pg.evaluate("window.__taps")]
+        await tap(); done += 1; got = await pg.evaluate("window.__taps")
+        if got and got[-1][1]: break
+    return ([] if len(got) == done else [f"{done} taps, {len(got)} reached it"]) + [f"no longer asking after {round(b[0] - a[0])} ms" for a, b in zip(got, got[1:]) if not a[1] and not b[1] and b[0] - a[0] < 2900]
 
 async def main():
     only = os.environ.get('ONLY', '')
@@ -228,7 +229,7 @@ async def main():
                 await pg.evaluate("void sfcT.map.fire('click', { latlng: { lat: 32.95, lng: -117.75 } })"); s = await st(pg, 700); check(f"{k}_recording_stays_with_a_spot_open", s["rec"] and s["read"] and neat(s), why(s))
                 await pg.evaluate("[...document.querySelectorAll('#readout button')].find(b => /Go to/.test(b.innerText)).click()"); s = await st(pg, 1200); s["toastBox"] and check(f"{k}_a_note_covers_neither_the_label_nor_the_stop_button", not hit(s["toastBox"], s["stamp"]), s["toastBox"])
                 await shot(pg, f"{k}-recording-steering"); check(f"{k}_steering_keeps_recording_and_the_warning_in_sight", s["nav"] and s["rec"] and s["rec"][3] <= s["low"][1] and "Gale warning" in s["stampText"] and not [c for c in clashes(s) if "rec" in c or "stamp" in c or "home" in c] and not s["cut"], [s["nav"], s["rec"], s["stamp"], why(s)])
-                await pg.evaluate(TAPS); await pg.click("#recPill"); s = await st(pg, 100); check(f"{k}_first_tap_asks", "again" in s["recText"] and not s["cut"] and not hit(s["rec"], s["stamp"]), [s["recText"], why(s)]); n = await stop(pg, lambda: pg.click("#recPill"), 1); s = await st(pg, 300); check(f"{k}_second_tap_stops", not s["rec"] and s["stamp"] and n[0] == n[1], [s["recText"], n]); await close(ctx, f"{k}_running", errs)
+                await pg.evaluate(TAPS); await pg.click("#recPill"); s = await st(pg, 100); check(f"{k}_first_tap_asks", "again" in s["recText"] and not s["cut"] and not hit(s["rec"], s["stamp"]), [s["recText"], why(s)]); n = await stop(pg, lambda: pg.click("#recPill"), 1); s = await st(pg, 300); check(f"{k}_second_tap_stops", not s["rec"] and s["stamp"] and not n, [s["recText"], n]); await close(ctx, f"{k}_running", errs)
 
         async def look(k):
             ctx, pg, errs = await page(state={**LOOKS[k], "cur": "now"}, alerts=[GALE], init=FIRST); s = await st(pg, 1500); await shot(pg, f"look-{k}"); low = await pg.evaluate(CONTRAST); check(f"{k}_words_4_5_to_1", not low, low); check(f"{k}_neat", neat(s), why(s))
@@ -251,7 +252,7 @@ async def main():
             async def long():
                 await pg.hover("#recPill b" if await pg.evaluate("!!document.querySelector('#recPill b')") else "#recPill"); await pg.mouse.down(); await pg.wait_for_timeout(1300); await pg.mouse.up(); await pg.wait_for_timeout(100)
             await pg.evaluate(TAPS); n = await stop(pg, long, 0)
-            s = await st(pg, 200); check("a_long_press_on_stop_counts", not s["rec"] and n[0] == n[1], [s["recText"], n]); await close(ctx, "long_press", errs)
+            s = await st(pg, 200); check("a_long_press_on_stop_counts", not s["rec"] and not n, [s["recText"], n]); await close(ctx, "long_press", errs)
             # steering: a note covers neither the label nor the Stop button, and larger text keeps Stop on the screen
             for k, al, big in (("320", GALE, 0), ("390", GALE, 0), ("side_small", alert("Hurricane Force Wind Warning", 5.75, 40, OUTER), 0), ("320", GALE, 1)):
                 ctx, pg, errs = await page(SIZES[k], alerts=[al], init="document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.webkitTextSizeAdjust = '150%'; });" if big else ""); await pg.evaluate("document.querySelector('#btnTrack').click(); void sfcT.map.fire('click', { latlng: { lat: 32.8, lng: -117.7 } })"); await st(pg, 700)

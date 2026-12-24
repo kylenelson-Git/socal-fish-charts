@@ -328,11 +328,11 @@ async def main():
         await ctx.close()
         slips = []
         for tries in range(3):   # the seconds are for a computer that isn't doing something else just then: one good try of three
-            ctx, pg, errs = await page(ready=False, wait=300, delay=("**/data/app.json*", 15), path="index.html#plan")
+            ctx, pg, errs = await page(ready=False, wait=0, delay=("**/data/app.json*", 15), path="index.html#plan")
             t0 = time.time(); await pg.wait_for_selector('#hpage:not([hidden])', timeout=30000); took = time.time() - t0
             C = {c["k"]: c for c in await pg.evaluate(CARDS)}
             if took < 4 or tries == 2: break
-            slips += errs; await ctx.close()
+            print(f"NOTE try {tries + 1} of 3 was slow: the page opened after {took:.1f} s", flush=True); slips += errs; await ctx.close()
         check("on_a_slow_network_the_page_opens_at_once_and_says_loading", took < 4 and "Loading" in C["now"]["sum"], {"took": took, "now": C.get("now")})
         await pg.wait_for_selector("body[data-ready='1']", timeout=60000); await pg.wait_for_timeout(900)
         C = {c["k"]: c for c in await pg.evaluate(CARDS)}

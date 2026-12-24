@@ -504,10 +504,10 @@ async def run():
         # a network blip just after the link is made (the first check fails; a stand-in: routed requests aborted): the link is kept, waiting
         await ready(pp); await groups(pp); await pp.evaluate("window.__shared = []")
         await pp.route("**/v1/crews/*/posts?*", lambda r: r.abort())
-        await add_friend(pp); await pp.wait_for_timeout(300); await patient.hear(pp); await pp.click("#frMake"); await pp.wait_for_timeout(2000); t = await patient.heard(pp)
+        await add_friend(pp); await pp.wait_for_timeout(300); await patient.hear(pp); await pp.click("#frMake"); await pp.wait_for_timeout(2000); t = await patient.heard(pp); no = await patient.flashed(pp)
         await pp.unroute("**/v1/crews/*/posts?*")
         pidA = link_data(((await pp.evaluate(SHARED)) or {}).get("url", "")).get("i"); await pp.evaluate(close); ra = [r for r in await pp.evaluate(ROWS) if r["id"] == pidA]
-        check("a_failed_check_after_making_a_link_keeps_it_waiting", pidA and "isn’t ready" not in t and ra and ra[0]["wait"] and members(pidA) == 1 and await pp.evaluate("sfcT.friends.list().length") == pn + 1, {"toast": t, "pid": pidA, "row": ra, "m": members(pidA)})
+        check("a_failed_check_after_making_a_link_keeps_it_waiting", pidA and "isn’t ready" not in no and ra and ra[0]["wait"] and members(pidA) == 1 and await pp.evaluate("sfcT.friends.list().length") == pn + 1, {"toast": t, "pid": pidA, "row": ra, "m": members(pidA)})
         await sync(pp); ra = [r for r in await pp.evaluate(ROWS) if r["id"] == pidA]
         check("and_the_next_good_check_with_max_2_keeps_it", ra and ra[0]["wait"] and members(pidA) == 1, ra)
         await pp.evaluate(f"document.querySelector('#friendList li[data-f=\"{pidA}\"] [data-fcancel]').click()"); await pp.wait_for_timeout(1000)
@@ -549,8 +549,8 @@ async def run():
         await kp.evaluate(f"sfcT.chat.open('{pid}')"); await kp.wait_for_timeout(900)   # Kyle has the chat open when Bennett removes him
         await bp.evaluate(f"sfcT.friends.open('{pid}')"); await bp.wait_for_timeout(400)
         await bp.click("#frRemove"); await bp.wait_for_timeout(150); await bp.click("#frRemove"); await bp.wait_for_timeout(1500)
-        await kp.fill("#chText", "Still on for tomorrow?"); await patient.hear(kp); await kp.click("#chGo"); await kp.wait_for_timeout(1500); t = await patient.heard(kp); ch = await kp.evaluate(CHAT)
-        check("a_message_to_an_ended_friend_says_no_longer_friends_and_the_chat_shows_ended", "no longer friends" in t and "Couldn’t send" not in t and ch["kind"] == "chat" and not ch["hidden"] and not ch["send"] and "No longer friends" in ch["text"], {"toast": t, "chat": ch})
+        await kp.fill("#chText", "Still on for tomorrow?"); await patient.hear(kp); await kp.click("#chGo"); await kp.wait_for_timeout(1500); t = await patient.heard(kp); no = await patient.flashed(kp); ch = await kp.evaluate(CHAT)
+        check("a_message_to_an_ended_friend_says_no_longer_friends_and_the_chat_shows_ended", "no longer friends" in t and "Couldn’t send" not in no and ch["kind"] == "chat" and not ch["hidden"] and not ch["send"] and "No longer friends" in ch["text"], {"toast": t, "chat": ch})
         await kp.evaluate(close)
         await sync(kp); await groups(kp); rk = [r for r in await kp.evaluate(ROWS) if r["id"] == pid]
         await kp.evaluate(f"sfcT.chat.open('{pid}')"); await kp.wait_for_timeout(900); ch = await kp.evaluate(CHAT)

@@ -309,7 +309,7 @@ async def main():
               d and re.search(r"Time for a backup", d["txt"]) and re.search(r"6 weeks ago", d["txt"]) and re.search(r"Back up now", d["btn"], re.I) and d["under"] and d["vis"], d)
         await pg.screenshot(path=f"{OUT}/backup-due.png")
         try:
-            async with pg.expect_download(timeout=30000) as dl: await pg.click('#hlogBkNow')
+            async with pg.expect_download(timeout=8000) as dl: await pg.click('#hlogBkNow')
             name = (await dl.value).suggested_filename
         except Exception as e: name = f"no download: {str(e)[:80]}"
         await pg.wait_for_timeout(600)
@@ -341,7 +341,7 @@ async def main():
             ms = await pg.evaluate("window.sfcT && window.sfcT.logpage ? window.sfcT.logpage.drawMs : -1"); c = await pg.evaluate(COUNT)
             await pg.fill('#hlogQ', 'yellow'); await pg.wait_for_timeout(500); ms2 = await pg.evaluate("window.sfcT.logpage.drawMs")
             if max(ms, ms2) < 250 or tries == 2: break
-            slips += errs; await ctx.close()
+            say(f"NOTE try {tries + 1} of 3 was slow: drawn in {ms} ms, searched in {ms2} ms"); slips += errs; await ctx.close()
         rows = await pg.evaluate("document.querySelectorAll('#hlogList .hlrow').length")
         check("500_catches_draw_in_under_250_ms_and_search_redraws_as_fast", 0 <= ms < 250 and 0 <= ms2 < 250 and re.search(r"500 catches", c), {"ms": ms, "ms2": ms2, "c": c})
         check("with_hundreds_only_the_newest_trips_draw_first_with_show_more", rows <= 120 and await pg.evaluate("!!document.querySelector('#hlogMore') && !document.querySelector('#hlogMore').hidden"), rows)
