@@ -21,6 +21,10 @@ async function picJob(j) {
     j.parts.forEach((p, i) => { if (ims[i]) { x.drawImage(ims[i], p.sx, p.sy, p.sw, p.sw, p.dx, p.dy, p.dw, p.dw); if (ims[i].close) ims[i].close(); } });
     return R.kelpMat(x.getImageData(0, 0, j.W, j.W).data, j.W, j.gx0, j.gy0, j.P, j.PN);
   }
+  if (j.kind === 'water') {   // a tile of temperature or water color with the bottom's light in it: the page sends the picture it already has
+    const x = board(j.W); x.drawImage(j.im, 0, 0, j.W, j.W); if (j.im.close) j.im.close();
+    const r = self.SFCWater.reading(x.getImageData(0, 0, j.W, j.W).data, j.W, j.gray); return self.SFCWater.paint({ ...j, light: r.light, sea: j.shore ? r.sea : null, out: new Uint8ClampedArray(j.W * j.W * 4) });
+  }
   if (j.kind === 'land') {
     const im = await pic(j.url), x = board(256); x.drawImage(im, 0, 0, 256, 256); if (im.close) im.close();
     return R.landMask(x.getImageData(0, 0, 256, 256).data, j.land);

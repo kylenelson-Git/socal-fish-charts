@@ -201,10 +201,10 @@ function reading(px, W, gray) {
 }
 // Lighter or darker, never another color. Differences too small to be a slope leave the color alone, so flat bottom matches the key.
 const DEEP = 1.5, QUIET = 4, LIT = (() => { const t = new Uint8Array(256 * 161); for (let l = -100; l <= 60; l++) { const q = Math.max(-1, Math.min(1, (Math.abs(l) <= QUIET ? 0 : (l - Math.sign(l) * QUIET) / 100) * DEEP)); for (let c = 0; c < 256; c++) { const x = c / 255; t[(l + 100) * 256 + c] = Math.round(255 * (q < 0 ? x + q * x * (1 - x * .45) * .75 : x + q * (Math.sqrt(x) - x) * 1.1)); } } return t; })();
-// o: { v (sheet's numbers), W, lo, hi, lut (256 colors), band ([from, to] or null: the rest is dimmed), light, sea (or null), out }: the tile's RGBA
+// o: { v (sheet's numbers, for every pixel, or one for each 2×2 of them), W, lo, hi, lut (256 colors), band ([from, to] or null: the rest is dimmed), light, sea (or null), out }: the tile's RGBA
 function paint(o) {
-  const { v, W, lo, hi, lut, band, light, sea } = o, n = W * W, px = o.out, sp = hi - lo || 1;
-  for (let i = 0, p = 0; i < n; i++, p += 4) { const t = v[i]; if (t !== t) { px[p + 3] = 0; continue; }
+  const { v, W, lo, hi, lut, band, light, sea } = o, n = W * W, px = o.out, sp = hi - lo || 1, two = v.length < n, w = W >> 1;
+  for (let i = 0, p = 0; i < n; i++, p += 4) { const t = v[two ? ((i / W | 0) >> 1) * w + (i % W >> 1) : i]; if (t !== t) { px[p + 3] = 0; continue; }
     let a = 255; if (sea) { const x = i % W; if (x && x < W - 1 && i >= W && i < n - W) { a = sea[i - W - 1] + sea[i - W] + sea[i - W + 1] + sea[i - 1] + sea[i] + sea[i + 1] + sea[i + W - 1] + sea[i + W] + sea[i + W + 1]; a = a === 9 ? 255 : a * 255 / 9 | 0; } else a = sea[i] ? 255 : 0; if (!a) { px[p + 3] = 0; continue; } }
     let k = Math.round((t - lo) / sp * 255); k = (k < 0 ? 0 : k > 255 ? 255 : k) * 3; const L = light ? (light[i] + 100) * 256 : 25600;
     px[p] = LIT[L + lut[k]]; px[p + 1] = LIT[L + lut[k + 1]]; px[p + 2] = LIT[L + lut[k + 2]]; px[p + 3] = !band || (t >= band[0] && t <= band[1]) ? a : a * 52 / 255 | 0; }

@@ -592,49 +592,70 @@ function paintOf(f, la, lo, reach = 0) {
 }
 // What the bottom picture under a tile says: where its water is, and how the light falls on the bottom there (SFCWater.reading). It is the picture the map has
 // already loaded (never asked for again), so with none there, or over the chart, the color lies flat and ends at the chart's coastline.
+function bottomPic(c) { if (!map.hasLayer(relief)) return null; const e = (relief._tiles || {})[relief._tileCoordsToKey(c)], t = e && e.loaded && e.el; return t && t.width && t._read !== null ? t : null; }
 let picCtx = null;
-function bottomOf(c) {
-  if (!map.hasLayer(relief)) return null; const e = (relief._tiles || {})[relief._tileCoordsToKey(c)], t = e && e.loaded && e.el; if (!t || !t.width) return null;
-  if (t._read !== undefined) return t._read; t._read = null;
-  try {
-    const W = 256 * DPR; if (!picCtx) { const cv = document.createElement('canvas'); cv.width = cv.height = W; picCtx = cv.getContext('2d', { willReadFrequently: true }); }
+function readHere(t) {   // read on the page, for a phone whose background worker can't
+  if (t._read !== undefined) return t._read; t._read = null; const W = 256 * DPR;
+  try { if (!picCtx) { const cv = document.createElement('canvas'); cv.width = cv.height = W; picCtx = cv.getContext('2d', { willReadFrequently: true }); }
     picCtx.clearRect(0, 0, W, W); picCtx.drawImage(t, 0, 0, W, W); t._read = SFCWater.reading(picCtx.getImageData(0, 0, W, W).data, W, reliefSig === 'sharp');
   } catch (e) { console.warn('bottom under the color', e); }
   return t._read;
 }
-function drawWater(t, c) {
-  const W = 256 * DPR, ctx = t.getContext('2d'); t.width = t.height = W; t.lit = false; if (!D || S.ov === 'none') return;
-  const n = W * Math.pow(2, c.z), lo = new Float64Array(W), la = new Float64Array(W), ox = c.x * W, oy = c.y * W;
-  for (let i = 0; i < W; i++) { lo[i] = (ox + i + .5) / n * 360 - 180; la[i] = Math.atan(Math.sinh(Math.PI * (1 - 2 * (oy + i + .5) / n))) * 180 / Math.PI; }
-  const chl = S.ov === 'chl', f = chl ? chlNow : temp, lut = chl ? CHL : SST, [from, to] = chl ? D.chl.range : range, bot = bottomOf(c), sea = bot && bot.sea && c.z >= SHORE_Z ? bot.sea : null; if (!f) return;
-  const img = ctx.createImageData(W, W), band = S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null;   // highlight a temperature range, dim the rest
-  SFCWater.paint({ v: paintOf(f, la, lo, sea ? 1 : 0), W, lo: from, hi: to, lut, band, light: bot && bot.light, sea, out: img.data }); ctx.putImageData(img, 0, 0); t.lit = !!bot; if (sea) return;
+const waterRowCol = (c, W) => { const n = W * Math.pow(2, c.z), lo = new Float64Array(W), la = new Float64Array(W); for (let i = 0; i < W; i++) { lo[i] = (c.x * W + i + .5) / n * 360 - 180; la[i] = Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * W + i + .5) / n))) * 180 / Math.PI; } return [la, lo]; };
+function waterLook(t, c, shore) {   // what to paint in a tile: its numbers (worked out once for each map) and the colors
+  const chl = S.ov === 'chl', f = chl ? chlNow : temp; if (!D || S.ov === 'none' || !f) return null;
+  if (t.of !== f || t.bt !== BT) { t.of = f; t.bt = BT; t.v0 = t.v1 = null; } const k = shore ? 'v1' : 'v0'; if (!t[k]) t[k] = paintOf(f, ...waterRowCol(c, 256), shore ? 1 : 0);
+  const [lo, hi] = chl ? D.chl.range : range; return { v: t[k], lo, hi, lut: chl ? CHL : SST, band: S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null };   // band: highlight a temperature range, dim the rest
+}
+function putWater(t, c, px, W, shore) {
+  t.width = t.height = W; const ctx = t.getContext('2d'); ctx.putImageData(new ImageData(px, W, W), 0, 0); if (shore) return;
   // cut the land out with the coastline (even-odd, so bays stay open)
-  const pt = q => map.project([q[1], q[0]], c.z).multiplyBy(DPR);
+  const ox = c.x * W, oy = c.y * W, by = W / 256, pt = q => map.project([q[1], q[0]], c.z).multiplyBy(by), [la, lo] = waterRowCol(c, 256);
   ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath();
   for (const ring of [D.land, ...D.rings]) { ring.forEach((q, k) => { const p = pt(q); k ? ctx.lineTo(p.x - ox, p.y - oy) : ctx.moveTo(p.x - ox, p.y - oy); }); ctx.closePath(); }
   ctx.fill('evenodd');
   // Baja: its own coastline (NASA's map's land, every 2 miles), in a pass of its own: in one even-odd pass the strip where the two
   // coastlines overlap would count twice and come back as water
-  if (BT && S.ov === 'temp' && la[W - 1] <= BT.top + .05) {
-    const la0 = la[W - 1] - .02, la1 = la[0] + .02, lo0 = lo[0] - .02, lo1 = lo[W - 1] + .02; let any = false; ctx.beginPath();
+  if (BT && S.ov === 'temp' && la[255] <= BT.top + .05) {
+    const la0 = la[255] - .02, la1 = la[0] + .02, lo0 = lo[0] - .02, lo1 = lo[255] + .02; let any = false; ctx.beginPath();
     for (const { r, bb } of BT.rings) { if (bb[0] > la1 || bb[1] < la0 || bb[2] > lo1 || bb[3] < lo0) continue; any = true;
       r.forEach((q, k) => { const p = pt(q); k ? ctx.lineTo(p.x - ox, p.y - oy) : ctx.moveTo(p.x - ox, p.y - oy); }); ctx.closePath(); }
     if (any) ctx.fill('evenodd');
   }
   ctx.globalCompositeOperation = 'source-over';
 }
-const Water = L.GridLayer.extend({ createTile(c) { const t = document.createElement('canvas'); drawWater(t, c); return t; } });
+let litBusy = 0;
+function waterFlat(t, c) {
+  t.run = (t.run || 0) + 1; t.lit = false; const o = waterLook(t, c, false); if (!o) { t.width = t.height = 256; return; }
+  putWater(t, c, SFCWater.paint({ ...o, W: 256, light: null, sea: null, out: new Uint8ClampedArray(262144) }), 256, false);
+}
+// The bottom's light into the color, in the background; what the tile shows stays until it's ready
+function waterLit(t, c, pic) {
+  const gray = reliefSig === 'sharp', shore = c.z >= SHORE_Z && !gray, W = 256 * DPR, run = t.run = (t.run || 0) + 1; let o = null;
+  const mine = () => t.run === run && water._map && (water._tiles[water._tileCoordsToKey(c)] || {}).el === t && D, done = px => { putWater(t, c, px, W, shore); t.lit = true; };
+  const here = () => { if (!mine()) return; const r = readHere(pic); if (!r) { waterFlat(t, c); return; } done(SFCWater.paint({ ...o, W, light: r.light, sea: shore ? r.sea : null, out: new Uint8ClampedArray(W * W * 4) })); };
+  litSoon(() => {
+    if (!mine()) return; o = waterLook(t, c, shore); if (!o) { waterFlat(t, c); return; } if (pic._read || !DW.pics() || typeof createImageBitmap !== 'function') { here(); return; }
+    litBusy++; createImageBitmap(pic).then(im => DW.run({ ...o, kind: 'water', im, W, gray, shore }, { get width() { return mine() ? 1 : 0; } })).then(r => { if (mine() && r && r.px) { litDone.push(() => { if (mine()) done(r.px); }); if (!litT) litT = setTimeout(litShow, 150); } }).catch(e => { DW.picFailed(e); litSoon(here); }).finally(() => { if (!--litBusy && litDone.length) litShow(); });
+  });
+}
+// One tile at a time, and none while a finger or a zoom is moving the map: the moving comes first
+// (finished tiles go up a few together: each time one changes, the phone puts the whole screen together again)
+const litDone = []; let litT = 0; const litShow = () => { clearTimeout(litT); litT = 0; const l = litDone.splice(0); if (l.length) litSoon(() => l.forEach(f => f())); };
+const litQ = []; let litT2 = 0; const litSoon = f => { litQ.push(f); if (!litT2) litT2 = setTimeout(litNext); };
+const mapMoves = () => !!(map._animatingZoom || (map._panAnim && map._panAnim._inProgress) || (map.dragging && map.dragging.moving && map.dragging.moving()));
+function litNext() { litT2 = 0; const m = mapMoves(); if (!m && litQ.length) litQ.shift()(); if (litQ.length && !litT2) litT2 = setTimeout(litNext, m ? 80 : 4); }
+const Water = L.GridLayer.extend({
+  createTile(c) { const t = document.createElement('canvas'), pic = bottomPic(c); waterFlat(t, c); if (pic) Promise.resolve().then(() => waterLit(t, c, pic)); return t; },   // (after Leaflet has the tile)
+  redraw() {   // new numbers or colors: each tile is painted over in place, so the bottom doesn't blink
+    if (!this._map) return this; for (const { el, coords } of Object.values(this._tiles || {})) { const pic = bottomPic(coords); if (pic) { if (!el.lit) waterFlat(el, coords); waterLit(el, coords, pic); } else waterFlat(el, coords); }
+    this._update(); return this;
+  },
+});
 const waterCredit = d => `Water: ${d && d.sharpVia ? esc(d.sharpVia) + ', ' : ''}NOAA CoastWatch, NASA JPL (MUR), NDBC/CDIP · ${d && d.chl && d.chl.s3 === false ? 'NOAA-21 (NESDIS)' : 'Copernicus Sentinel-3'}`;
 const water = new Water({ pane: 'water', opacity: S.ovOp, maxZoom: 17, maxNativeZoom: 16, attribution: waterCredit() });
-// The color is there at once; the bottom comes into it as each picture lands, a tile or two a frame so the map keeps moving
-const litQ = new Set(); let litRaf = 0;
-function litNext() {
-  litRaf = 0; const t0 = performance.now();
-  for (const k of litQ) { litQ.delete(k); const w = map.hasLayer(water) && (water._tiles || {})[k]; if (w && w.el.width && !w.el.lit) drawWater(w.el, w.coords); if (performance.now() - t0 > 8) break; }
-  if (litQ.size) litRaf = requestAnimationFrame(litNext);
-}
-relief.on('tileload', e => { litQ.add(relief._tileCoordsToKey(e.coords)); if (!litRaf) litRaf = requestAnimationFrame(litNext); });
+// The color is there at once; the bottom comes into it as each picture lands
+relief.on('tileload', e => { const t = map.hasLayer(water) && (water._tiles || {})[water._tileCoordsToKey(e.coords)]; if (t && !t.el.lit) setTimeout(() => { const pic = bottomPic(e.coords); if (pic && !t.el.lit) waterLit(t.el, t.coords, pic); }); });
 // the sharp map came from NASA's archive while NOAA's server was down (pipeline/l3s_nasa.py): the map's credit says so
 function creditWater() {
   const a = waterCredit(D), c = map.attributionControl; if (a === water.options.attribution) return;
@@ -713,7 +734,7 @@ const DW = (() => {
       if (FLUT !== lutRef) { lutRef = FLUT; lv++; }
       const job = { ...j.o, lv }, msg = { id: j.id, job }, tr = [];
       if (job.g) { job.g = job.g.slice(); tr.push(job.g.buffer); }
-      if (job.cv) tr.push(job.cv.buffer); if (job.land) tr.push(job.land.buffer);
+      if (job.cv) tr.push(job.cv.buffer); if (job.im) tr.push(job.im); if (job.land) tr.push(job.land.buffer);
       if (w.lv !== lv) { msg.lut = FLUT.slice(); msg.lv = lv; w.lv = lv; tr.push(msg.lut.buffer); }
       busy.set(w, j); st.sent++; if (job.kind) st.pics++; w.postMessage(msg, tr);
     }
@@ -1910,8 +1931,9 @@ map.on('zoomend', () => lineRules());
 // The water a mile to each side of a break's sharpest place in view, square to it: { ll, g, a and b (each side's place and temperature) }, or null
 function brkSides(l, seen) {
   const at = l.p.map((p, i) => i).filter(i => l.g[i] >= BRK_MOD && seen(l.p[i])).sort((i, j) => l.g[j] - l.g[i]).slice(0, 40), out = [];
-  for (const i of at) { const p = l.p[i], q = l.p[Math.min(l.p.length - 1, i + 2)], o = l.p[Math.max(0, i - 2)], k = Math.cos(p[0] * Math.PI / 180); let tx = (q[1] - o[1]) * k, ty = q[0] - o[0]; const n = Math.hypot(tx, ty); if (!n) continue; tx /= n; ty /= n;
-    const side = s => { const la = p[0] + tx * s / 60, lo = p[1] - ty * s / 60 / k; return { la, lo, t: temp(la, lo) }; }, a = side(1), b = side(-1); if (a.t == null || b.t == null || Math.abs(a.t - b.t) < .8 || onLand(a.la, a.lo) || onLand(b.la, b.lo)) continue; out.push({ ll: L.latLng(p[0], p[1]), g: l.g[i], a, b }); }
+  const ask = l.sides || (l.sides = new Map());   // (each place is worked out once)
+  for (const i of at) { if (ask.has(i)) { if (ask.get(i)) out.push(ask.get(i)); continue; } ask.set(i, null); const p = l.p[i], q = l.p[Math.min(l.p.length - 1, i + 2)], o = l.p[Math.max(0, i - 2)], k = Math.cos(p[0] * Math.PI / 180); let tx = (q[1] - o[1]) * k, ty = q[0] - o[0]; const n = Math.hypot(tx, ty); if (!n) continue; tx /= n; ty /= n;
+    const side = s => { const la = p[0] + tx * s / 60, lo = p[1] - ty * s / 60 / k; return { la, lo, t: temp(la, lo) }; }, a = side(1), b = side(-1); if (a.t == null || b.t == null || Math.abs(a.t - b.t) < .8 || onLand(a.la, a.lo) || onLand(b.la, b.lo)) continue; const o2 = { ll: L.latLng(p[0], p[1]), g: l.g[i], a, b }; ask.set(i, o2); out.push(o2); }
   return out;
 }
 
@@ -11190,13 +11212,13 @@ if (window.sfcT) window.sfcT.layers = { apply, detail: w => { detailStatus = w; 
   on: () => [['water', water], ['chart', chart], ['sat', satL], ['relief', relief], ['wind', windL], ['cur', curL]].filter(x => map.hasLayer(x[1])).map(x => x[0]), ink: () => { let n = 0; for (const c of map.getPane('cur').querySelectorAll('canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 28) n = (n * 31 + d[i] + d[i + 3 - i % 4]) >>> 0; } return n; },
   lastHour: () => Math.max(...FC.G.map(g => (g.t0h + Math.min(FC.hours, g.hours ?? FC.hours)) * 36e5)), fix: (a, o) => { lastFix = { ll: L.latLng(a, o), t: Date.now() }; hud(); }, esri: () => { CFG.esriKey = 'k'; creditsUI(); },
   reading: (a, o) => { const t = temp(a, o), c = curShown() === 'off' ? null : curMapAt(a, o); return { day: tempsDayNow(), t: t == null ? null : +t.toFixed(2), cur: c && { kind: curPastOn() ? 'past' : fcAhead() ? 'fc' : 'now', solid: !fcAhead(), t: curSel ? curSel.t : null, kn: +(Math.hypot(c.u, c.v) * 1.94384).toFixed(3) } }; } };
-if (window.sfcT) { const tiles = () => Object.values(water._tiles || {}).filter(t => t.current && t.el.width).map(t => ({ c: t.coords, el: t.el, bot: bottomOf(t.coords), r: t.el.getBoundingClientRect() })), W = 256 * DPR, px = t => t.el.getContext('2d').getImageData(0, 0, W, W).data;
+if (window.sfcT) { const tiles = () => Object.values(water._tiles || {}).filter(t => t.current && t.el.width).map(t => ({ c: t.coords, el: t.el, r: t.el.getBoundingClientRect() })), W = 256 * DPR, px = t => { const w = t.el.width, d = t.el.getContext('2d').getImageData(0, 0, w, w).data; if (w === W) return d; const o = new Uint8ClampedArray(W * W * 4); for (let y = 0, k = 0; y < W; y++) for (let x = 0; x < W; x++, k += 4) { const i = ((y * w / W | 0) * w + (x * w / W | 0)) * 4; o[k] = d[i]; o[k + 1] = d[i + 1]; o[k + 2] = d[i + 2]; o[k + 3] = d[i + 3]; } return o; };
   const la = (c, y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y * W + y + .5) / (W * 2 ** c.z)))) * 180 / Math.PI, lo = (c, x) => (c.x * W + x + .5) / (W * 2 ** c.z) * 360 - 180;
   window.sfcT.maps = { breaks: () => brkAll, redraw: () => { computeRange(); water.redraw(); }, planG: (line, i) => { const s = breakStrength(todayTemp(), line, i); return s && s.g; }, paint: (a, b) => paintOf(temp, a, b), mid: () => { const t = tiles()[0]; if (!t) return null; const p = px(t); let a = 0; for (let i = 3; i < p.length; i += 4) a = Math.max(a, p[i]); return a ? { a } : null; },
-    settled: () => !litQ.size && !!D && (!map.hasLayer(breaks) || (!brkRun.has(D.brk) && !(BT && brkRun.has(BT.brk)))) && !(relief._tiles && map.hasLayer(relief) && Object.values(relief._tiles).some(t => t.current && !t.loaded && t.el.getAttribute && t.el.src && !t.el.complete)),
+    settled: () => !litQ.length && !litBusy && !litDone.length && !!D && (!map.hasLayer(breaks) || (!brkRun.has(D.brk) && !(BT && brkRun.has(BT.brk)))) && !(relief._tiles && map.hasLayer(relief) && Object.values(relief._tiles).some(t => t.current && !t.loaded && t.el.getAttribute && t.el.src && !t.el.complete)),
     drawn: () => { const z = map.getZoom(), on = brkAll.filter(l => brkShows(l, z)), lit = new Set(); breaks.eachLayer(l => { if (l.options.opacity) lit.add(l.brk); }); return { all: brkAll.length, shown: lit.size, max: [...lit].map(l => l.max), same: on.length === lit.size, pieces: breaks.getLayers().filter(l => l.options.color === '#FAF6EE').map(l => [l.g, l.options.weight]) }; },
     pairs: () => { const by = new Map(); for (const m of labOn.values()) if (m.lab.side) { const k = `${m.lab.ll.lat}|${m.lab.ll.lng}`, o = by.get(k) || {}; by.set(k, o); const s = m.lab.side, n = s.warm ? 'warm' : 'cool'; o[n] = parseFloat(m.lab.html.replace(/<[^>]*>/g, '')); o[`${n}At`] = temp(s.la, s.lo); o.g = s.g; } return [...by.values()]; },
-    colors: () => { let n = 0, lit = 0, dark = 0, mixed = 0; const off = []; for (const t of tiles()) { const p = px(t), c = t.c, Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(c, i)); X.push(lo(c, i)); } const v = paintOf(temp, Y, X), sp = range[1] - range[0];
+    colors: () => { let n = 0, lit = 0, dark = 0, mixed = 0; const off = []; for (const t of tiles()) { const p = px(t), c = t.c, Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(c, i + .5)); X.push(lo(c, i + .5)); } const v = paintOf(temp, Y, X), sp = range[1] - range[0];
         for (let y = 0; y < Y.length; y++) for (let x = 0; x < X.length; x++) { const k = ((8 + y * 16) * W + 8 + x * 16) * 4, q = v[y * X.length + x]; if (p[k + 3] !== 255 || q !== q) continue; const i = Math.max(0, Math.min(255, Math.round((q - range[0]) / sp * 255))) * 3, d = [0, 1, 2].map(j => p[k + j] - SST[i + j]); n++; off.push(Math.max(...d.map(Math.abs))); const up = d.some(e => e > 5), dn = d.some(e => e < -5); if (up && dn) mixed++; else if (up) lit++; else if (dn) dark++; } }
       off.sort((a, b) => a - b); return { n, lit, dark, mixed, p99: off[Math.floor(off.length * .99)] }; },
     halves: () => { let L0 = 0, R0 = 0, n = 0, k = 0; for (const t of tiles()) { const p = px(t), Y = [], X = []; for (let i = 8; i < W; i += 16) { Y.push(la(t.c, i)); X.push(lo(t.c, i)); } const v = paintOf(temp, Y, X); if (v.some(q => q !== q) || Y.some(a => X.some(o => onLand(a, o)))) continue; n++;
