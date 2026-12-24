@@ -2,19 +2,20 @@
 A small server here passes on the app's files: privacy.html is sent on to privacy, pages carry a policy header, and the test can change any answer.
 - every page opens with no signal, at each address it can have
 - a new version comes as one set or not at all; nothing in the set changes after that; a data file that fails never holds it back
+- a file that isn't the one this version was made with is refused, and a first install waits for every file the app needs
 - a refused data file (401, 402) reaches the app as refused, and the last good copy is neither shown nor lost
 - a page in place of a data file, or half a file, is never kept; path starts the site names are never kept or answered here
 
     python3 tools/run_gate.py --only test_sw_site.py
 """
-import asyncio, http.server, json, re, sys, threading, urllib.error, urllib.request
+import asyncio, hashlib, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from playwright.async_api import async_playwright
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8796/"
 out, fails = {}, []
 def check(name, ok, detail=""):
     out[name] = "PASS" if ok else f"FAIL {str(detail)[:700]}"
     if not ok: fails.append(name)
-LINE = "const SITE = { build: '', files: [], skip: [] };"
+LINE, SUMS = "const SITE = { build: '', files: [], skip: [] };", "const SUMS = {};"
 EXTRA = ["signin", "terms", "licenses.html", "other/app.js"]
 SKIP = ["/api/", "/switches.json", "/data/other/"]
 POLICY = "default-src 'self'; frame-ancestors 'none'"
@@ -26,7 +27,7 @@ def free(path):
 
 class Site:   # one site: `say` changes answers, path -> (status, type, body, headers) or a function of the usual one
     def __init__(s, plain=False):
-        s.build, s.say, s.asked, s.down, s.plain, s.after = "b1", {}, [], False, plain, None
+        s.build, s.say, s.asked, s.down, s.plain, s.after, s.sums = "b1", {}, [], False, plain, None, False
         site = s
         class H(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -54,7 +55,7 @@ class Site:   # one site: `say` changes answers, path -> (status, type, body, he
         if p == "/other/app.js": return 200, "text/javascript", f"window.__other = '{s.build}';".encode(), {}
         if p.startswith("/api/") or p == "/switches.json" or p.startswith("/data/other/"): return 200, "application/json", json.dumps({"n": len(s.asked)}).encode(), {}
         if p == "/sw.js":
-            t = free(p)[2].decode().replace(LINE, f"const SITE = {json.dumps({'build': s.build, 'files': EXTRA, 'skip': SKIP})};"); r = 200, "text/javascript", t.encode(), {}
+            t = free(p)[2].decode().replace(LINE, f"const SITE = {json.dumps({'build': s.build, 'files': EXTRA, 'skip': SKIP})};"); t = t.replace(SUMS, "const SUMS = " + json.dumps({f: hashlib.sha256(s.usual("/" + f)[2]).hexdigest() for f in ("app.js", "home.js", "app.css")}) + ";") if s.sums else t; r = 200, "text/javascript", t.encode(), {}
             if s.after: s.build, s.after = s.after, None
             return r
         if p in ("/", "/privacy", "/licenses"): return (*free(p if p == "/" else p + ".html"), {})
@@ -78,10 +79,10 @@ async def start(b, site):
 shell = lambda k: next((x for x in k if x.startswith("sfc-shell-")), "")
 
 async def pages(b):
-    s = Site(); s.say["/data/app.json"] = (401, "application/json", b'{"error":"signin"}', {}); s.say["/data/zones.json"] = (500, "text/plain", b"x", {})
-    ctx, pg, ok = await start(b, s); check("it_installs_though_two_data_files_failed", ok, "")
+    s = Site(); s.say["/data/app.json"] = (401, "application/json", b'{"error":"signin"}', {}); s.say["/data/usgs.json"] = (402, "application/json", b'{"error":"plan"}', {})
+    ctx, pg, ok = await start(b, s); check("it_installs_though_two_data_files_were_refused", ok, "")
     k = await pg.evaluate(KEPT); check("the_set_is_named_from_the_build", shell(k).endswith("-b1"), list(k))
-    kept = k[shell(k)]; check("the_sites_own_files_are_in_it", {"/signin", "/terms", "/licenses.html", "/other/app.js", "/app.js", "/data/mpa.json"} <= set(kept), kept[-20:]); check("and_no_refused_or_failed_one", not {"/data/app.json", "/data/zones.json"} & set(kept), "")
+    kept = k[shell(k)]; check("the_sites_own_files_are_in_it", {"/signin", "/terms", "/licenses.html", "/other/app.js", "/app.js", "/data/mpa.json"} <= set(kept), kept[-20:]); check("and_no_refused_one", not {"/data/app.json", "/data/usgs.json"} & set(kept), "")
     s.down = True
     for a, want in (("", "Saltwater"), ("index.html", "Saltwater"), ("?pay=done", "Saltwater"), ("privacy.html", "rivacy"), ("privacy", "rivacy"), ("licenses.html", "icenses"), ("licenses", "icenses"), ("signin", "signin"), ("signin.html", "signin"), ("terms", "terms")):
         p2 = await ctx.new_page(); t = ""
@@ -90,8 +91,35 @@ async def pages(b):
         check(f"no_signal_opens_/{a}", want in t, t)
         if a == "signin": check("with_its_own_policy", h == POLICY, h)
         await p2.close()
-    s.down = False; s.say.clear(); r = await pg.evaluate(GET, "/data/zones.json"); await pg.wait_for_timeout(300); s.down = True; r2 = await pg.evaluate(GET, "/data/zones.json")
-    check("a_failed_data_file_comes_when_asked_for", r["st"] == 200 and r2["st"] == 200 and r2["js"], [r["st"], r2["st"]]); await ctx.close(); s.srv.shutdown()
+    s.down = False; s.say.clear(); r = await pg.evaluate(GET, "/data/usgs.json"); await pg.wait_for_timeout(300); s.down = True; r2 = await pg.evaluate(GET, "/data/usgs.json")
+    check("a_refused_data_file_comes_when_asked_for", r["st"] == 200 and r2["st"] == 200 and r2["js"], [r["st"], r2["st"]]); await ctx.close(); s.srv.shutdown()
+
+INST = """async () => { const r = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => null), w = r && (r.installing || r.waiting || r.active); if (!w) return 'no';
+  return new Promise(f => { const l = () => { if (w.state === 'activated' || w.state === 'redundant') f(w.state); }; w.onstatechange = l; l(); setTimeout(() => f('waiting: ' + w.state), 70000); }); }"""
+async def first_install(b):   # an app that opens offline without its spots or areas is worse than one that tries again: a first install has every file, however slow, or doesn't count
+    for name, say in (("failed", (500, "text/plain", b"x", {})), ("missing", (404, "text/plain", b"x", {})), ("answered_with_a_page", (200, "text/html", b"<!doctype html>home", {}))):
+        s = Site(); s.say["/data/zones.json"] = say; ctx = await b.new_context(); pg = await ctx.new_page(); await pg.goto(s.url + BLANK)
+        r = await pg.evaluate(INST); check(f"a_first_install_with_a_file_{name}_doesnt_count", r == "redundant", r); s.say.clear(); r = await pg.evaluate(INST); k = await pg.evaluate(KEPT); check(f"and_the_next_try_has_it_all_{name}", r == "activated" and "/data/zones.json" in k[shell(k)], r); await ctx.close(); s.srv.shutdown()
+    s = Site(); s.say["/data/app.json"] = (503, "text/plain", b"x", {}); ctx = await b.new_context(); pg = await ctx.new_page(); await pg.goto(s.url + BLANK); r = await pg.evaluate(INST); check("nor_with_todays_file_failed", r == "redundant", r); await ctx.close(); s.srv.shutdown()
+    s = Site(); ctx = await b.new_context(); pg = await ctx.new_page(); await pg.goto(s.url + BLANK); await pg.evaluate("caches.open('another-app').then(c => c.put('/data/zones.json', new Response('{\"theirs\":1}')))"); s.say["/data/zones.json"] = (500, "text/plain", b"x", {})
+    r = await pg.evaluate(INST); check("another_apps_copy_doesnt_count", r == "redundant", r); await ctx.close(); s.srv.shutdown()
+    def slow(x): time.sleep(33); return x
+    s = Site(); s.say["/data/zones.json"] = slow; ctx = await b.new_context(); pg = await ctx.new_page(); await pg.goto(s.url + BLANK); r = await pg.evaluate(INST); k = await pg.evaluate(KEPT); check("a_slow_one_is_waited_for", r == "activated" and "/data/zones.json" in k[shell(k)], r)
+    s.build = "b2"; t = time.time(); r = await pg.evaluate(UPD); t = time.time() - t; check("an_update_doesnt_wait_past_30_seconds", r == "activated" and t < 33, [r, t]); s.down = True; r = await pg.evaluate(GET, "/data/zones.json"); check("it_keeps_the_copy_it_had", r["st"] == 200 and r["js"], r["st"]); await ctx.close(); s.srv.shutdown()
+
+async def right_files(b):   # a delivery server that still hands out one old file under the new number
+    s = Site(); s.sums = True; ctx, pg, ok = await start(b, s); sets = lambda: pg.evaluate(f"async () => Promise.all(['/app.js', '/home.js'].map(async p => (await ({GET})(p)).set))"); check("the_right_files_install", ok and await sets() == ["b1", "b1"], ok)
+    old = s.usual("/home.js"); s.build = "b2"; s.say["/home.js"] = old; r = await pg.evaluate(UPD); check("one_old_file_under_the_new_number_stops_the_update", r in ("redundant", "no") and await sets() == ["b1", "b1"], [r, await sets()])
+    s.say.clear(); r = await pg.evaluate(UPD); check("and_the_right_one_lets_it_in", r == "activated" and await sets() == ["b2", "b2"], [r, await sets()]); await ctx.close(); s.srv.shutdown()
+
+async def the_sums_line(b):   # tools/app_sums.py writes the line when the app is sent out
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); d = tempfile.mkdtemp(); w = os.path.join(d, "web"); shutil.copytree(os.path.join(root, "web"), w, ignore=shutil.ignore_patterns("tiles", "data", "ocr")); run = lambda: subprocess.run([sys.executable, os.path.join(root, "tools/app_sums.py"), w], capture_output=True, text=True); read = lambda: open(os.path.join(w, "sw.js"), encoding="utf-8").read()
+    src = read(); check("the_sums_line_is_there_once_and_empty", src.count("\n" + SUMS + "\n") == 1, src.count(SUMS)); r = run(); a = read(); m = re.search(r"^const SUMS = (\{.+\});$", a, re.M); sums = json.loads(m.group(1)) if m else {}
+    files = [f for x in re.findall(r"const (?:FISH|FILES) = \[(.*?)\]", src, re.S) for f in re.findall(r"'([^']+)'", x)]; want = {f for f in files if f.endswith((".js", ".css", ".html"))}
+    check("every_code_file_and_page_has_one", r.returncode == 0 and want and set(sums) == want, [r.returncode, r.stderr[-200:], sorted(set(sums) ^ want)[:6]]); check("each_is_right", sums and all(hashlib.sha256(open(os.path.join(w, f), "rb").read()).hexdigest() == h for f, h in sums.items()))
+    check("nothing_else_changes", bool(m) and a.replace(m.group(0), SUMS) == src); run(); check("a_second_run_changes_nothing", read() == a and bool(m))
+    with open(os.path.join(w, "home.js"), "a") as f: f.write("\n// x")
+    run(); check("a_changed_file_gets_its_new_sum", read() != a); os.remove(os.path.join(w, "home.js")); check("a_missing_file_is_an_error", run().returncode != 0); shutil.rmtree(d)
 
 async def never_kept(b):
     s = Site(); ctx, pg, _ = await start(b, s)
@@ -143,7 +171,7 @@ async def main():
         async def part(f):
             try: await f(b)
             except Exception as e: check(f.__name__, False, repr(e))
-        for f in (pages, never_kept, refused, one_set, this_app): await part(f)
+        for f in (pages, first_install, right_files, the_sums_line, never_kept, refused, one_set, this_app): await part(f)
         await b.close()
     for k, v in sorted(out.items(), key=lambda x: x[1] != "PASS"): print(k, v)
     print("FAILS", fails or "none"); sys.exit(1 if fails else 0)
