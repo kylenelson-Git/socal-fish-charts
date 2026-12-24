@@ -658,7 +658,7 @@ body.hbarup #hset { padding-bottom: calc(92px + var(--safe-b, 0px)); }
   background: var(--pg-panel); color: var(--pg-ink); font: 600 16px/1.25 'Barlow', sans-serif; text-align: left; text-decoration: none; cursor: pointer; }
 #hset #hsetCards .row .btn { flex: 0 1 auto; }
 html[data-sd] :is(#hset #hsetCards, #hgrp #hgrpCards) .btn.ghost { padding: 7px 15px; border: 2px solid var(--pg-ink); box-shadow: none; }   /* a second choice there: its own line in the page's ink, one line and not two */
-html[data-sd="nv"] :is(#hset #hsetCards, #hgrp #hgrpCards) .btn.ghost { border-color: var(--wc-edge); }
+html[data-sd="nv"] :is(#hset #hsetCards, #hgrp #hgrpCards) .btn.ghost { padding: 8px 16px; border-width: 1px; }   /* thinner in Night vision: less light at night */
 #hset #hsetCards :is(.setbtnrow, .hsetlink) { display: flex; width: 100%; margin-top: 10px; }
 #hset #hsetCards .setrow .btn { flex: none; }
 #hset #hsetCards :is(button, a, select, input):focus-visible { outline: 3px solid var(--pg-focus); outline-offset: 2px; }

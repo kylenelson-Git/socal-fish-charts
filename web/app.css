@@ -1183,7 +1183,7 @@ button.beta::after { inset: -13px -8px; }
 #planOut .planverdict { overflow-wrap:anywhere; }
 
 /* Words that read on a moving boat (Kyle, Dec 23): nothing on the finished plan is under 15 px, and a place is a name in the page's own ink with a small arrow, not a blue link */
-#planOut :is(.fine, .plansmallprint, .planspan, .plannote, .planverdict, .plangaps, .planlist, .planhow, .planbite, :is(h3, h4, h5), .linkbtn, .tripTimes span, .tripTimes small, .planrow > summary span) { font-size:15px; line-height:1.4; }
+#planOut :is(.fine, .plansmallprint, .planspan, .plannote, .planverdict, .plangaps, .planlist, .planhow, .planbite, :is(h3, h4, h5), .linkbtn, .tripTimes span, .tripTimes small, .planrow > summary span) { font-size:15px; line-height:1.3; }   /* (1.3 keeps the finished plan within 1¾ screens) */
 #planOut .tripTimes span { line-height:1.25; } #planOut .tripTimes, #planOut .tripTimes > div { gap:8px 10px; } #planOut .tripTimes b { font-size:20px; }
 #planOut .planspots li::before { font-size:15px; } #planOut .planspan { text-wrap:balance; }
 #planOut #planChange { border:0; }   /* (its outline is the second-choice buttons' own) */
