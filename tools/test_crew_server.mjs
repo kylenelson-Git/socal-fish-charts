@@ -65,7 +65,7 @@ r = await call('GET', `/v1/crews/${id}/posts?since=0`, { token }); check('read a
   clock += 31 * 864e5; await env.CREW.get(id).alarm();
   const n = [...o.st.m.keys()].filter(k => k.startsWith('p:')).length, m2 = o.st.m.get('meta');
   check('quiet group swept after 30 days', n === 0 && m2.n === 0 && o.st.m.has('meta'), { n, meta: m2 });
-  check('sweep stops when nothing is left', o.st.alarm == null, o.st.alarm);
+  check('the sweep keeps going while the group is there (Dec 15: an idle group is deleted after 180 days)', o.st.alarm != null && o.st.alarm > clock, o.st.alarm);
   r = await call('POST', `/v1/crews/${id}/posts`, { body: { ct: b64u(40), iv: b64u(12) }, token }); check('posting after a sweep', r.status === 201, r); }
 const meta = env.CREW.objs.get(id).st.m.get('meta');
 check('server keeps no key or text', meta && Object.keys(meta).sort().join() === 'auth,created,last,n' && meta.n === 1, meta);
@@ -588,6 +588,79 @@ r = await call('GET', `/v1/crews/${id3}/posts?since=0`, { token: inv3 }); check(
     check('bodies: the same for a new group', r.status === 413 && s.pulled <= 4, { st: r.status, pulled: s.pulled });
     r = await raw(`/v1/crews/${g.id}/posts`, { method: 'POST', headers: { 'CF-Connecting-IP': '192.0.2.104', Authorization: 'Bearer ' + g.L, 'Content-Type': 'application/json' }, body: JSON.stringify(box()) });
     check('bodies: an ordinary post still goes', r.status === 201, r.status); }
+}
+
+// ---- Dec 15 (owner's decision): push addresses go for a member not seen in 60 days; a group with no posts, chat, joins or
+// member check-ins for 180 days is deleted whole (nothing kept, no alarm); the daily sweep keeps going while a group has members ----
+{ const D = 864e5, S = gid => env.CREW.objs.get(gid).st, ks = (gid, pre) => [...S(gid).m.keys()].filter(k => k.startsWith(pre));
+  const sub = () => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${b64u(12)}`, p: b64u(65), a: b64u(16) });
+  const mkIdle = async () => { const g = { id: b64u(16).slice(0, 22), inv: b64u(32), L: b64u(32), P: b64u(32), Q: b64u(32) }; clock += 1000;
+    g.lid = (await call('POST', '/v1/crews', { body: { id: g.id, auth: await sha(g.inv), mtok: await sha(g.L), name: box() }, ip: '192.0.2.160' })).j.mid;
+    clock += 1000; g.pid = (await call('POST', `/v1/crews/${g.id}/join`, { body: { mtok: await sha(g.P), name: box() }, token: g.inv })).j.mid;
+    clock += 1000; g.qid = (await call('POST', `/v1/crews/${g.id}/join`, { body: { mtok: await sha(g.Q), name: box() }, token: g.inv })).j.mid;
+    return g; };
+  const sweep = async (gid, days) => { for (let i = 0; i < days; i++) { clock += D; if (S(gid).alarm != null) await env.CREW.get(gid).alarm(); } };   // the daily alarm, a day at a time
+  // 1. push addresses: P's phone goes quiet; L and Q keep checking in
+  { const g = await mkIdle();
+    for (const t of [g.L, g.P, g.Q]) { clock += 1000; r = await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: t }); }
+    check('idle: three phones gave push addresses', ks(g.id, 'w:').length === 3, ks(g.id, 'w:'));
+    for (let i = 0; i < 6; i++) { await sweep(g.id, 10); await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.L }); await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.Q }); }
+    check('idle: the sweep keeps going in a group with members and no posts or chat', S(g.id).alarm != null && S(g.id).alarm > clock, S(g.id).alarm);
+    await sweep(g.id, 2);
+    const w = ks(g.id, 'w:');
+    check('idle: a member not seen in 60 days loses their push addresses', !w.some(k => k.startsWith('w:' + g.pid)), w);
+    check('idle: members seen lately keep theirs', w.some(k => k.startsWith('w:' + g.lid)) && w.some(k => k.startsWith('w:' + g.qid)), w);
+    check('idle: the quiet member is still in the group', S(g.id).m.has('m:' + g.pid), [...S(g.id).m.keys()]);
+    r = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.P }); check('idle: and can still read it', r.status === 200, r); }
+  // 2. a whole group, 180 days with nothing at all: deleted
+  { const g = await mkIdle(); clock += 1000; await call('POST', `/v1/crews/${g.id}/posts`, { body: box(), token: g.L });
+    clock += 1000; await call('POST', `/v1/crews/${g.id}/chat`, { body: box(), token: g.P }); clock += 1000; await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.Q });
+    await sweep(g.id, 179);
+    check('idle: 179 days quiet: the group is still there', S(g.id).m.has('meta') && S(g.id).alarm != null, { meta: S(g.id).m.has('meta'), alarm: S(g.id).alarm });
+    await sweep(g.id, 2);
+    check('idle: 180 days with no posts, chat, joins or check-ins: everything is deleted', S(g.id).m.size === 0, [...S(g.id).m.keys()]);
+    check('idle: and no alarm is left', S(g.id).alarm == null, S(g.id).alarm);
+    r = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.L }); check('idle: a deleted group answers like one that never existed', r.status === 401 && r.j.error === 'not allowed', r);
+    check('idle: that answer stores nothing', S(g.id).m.size === 0 && S(g.id).alarm == null, [...S(g.id).m.keys()]); }
+  // 3. each kind of activity keeps it: a check-in, a post, a chat message, a join
+  for (const how of ['check-in', 'post', 'chat', 'join']) {
+    const g = await mkIdle(); await sweep(g.id, 170);
+    if (how === 'check-in') await call('GET', `/v1/crews/${g.id}/members`, { token: g.Q });
+    if (how === 'post') await call('POST', `/v1/crews/${g.id}/posts`, { body: box(), token: g.P });
+    if (how === 'chat') await call('POST', `/v1/crews/${g.id}/chat`, { body: box(), token: g.P });
+    if (how === 'join') await call('POST', `/v1/crews/${g.id}/join`, { body: { mtok: await sha(b64u(32)), name: box() }, token: g.inv });
+    await sweep(g.id, 20);
+    check(`idle: a ${how} at day 170 keeps the group at day 190`, S(g.id).m.has('meta') && S(g.id).alarm != null, { keys: S(g.id).m.size, alarm: S(g.id).alarm }); }
+  // 4. an old group (made before members) with no posts for 180 days goes too
+  { const gid = b64u(16).slice(0, 22), gi = b64u(32); await call('POST', '/v1/crews', { body: { id: gid, auth: await sha(gi) }, ip: '192.0.2.161' });
+    await call('GET', `/v1/crews/${gid}/posts?since=0`, { token: gi });   // its first request starts the sweep
+    await sweep(gid, 181);
+    check('idle: an old group with nothing for 180 days is deleted too', S(gid).m.size === 0 && S(gid).alarm == null, [...S(gid).m.keys()]); }
+  // 5. groups whose daily alarm had already stopped (made before Dec 15, no posts or chat) and that nobody has touched since: the
+  //    first contact of any kind (a request, or an alarm) applies the retention at once, and a legacy create schedules its sweep itself
+  { const g = await mkIdle(); await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.P });
+    S(g.id).alarm = null; clock += 181 * D;   // a stopped alarm, no traffic for 181 days
+    check('idle migration: premise: the alarm is stopped and the push address is kept', S(g.id).alarm == null && ks(g.id, 'w:').length === 1, S(g.id).alarm);
+    r = await call('GET', `/v1/crews/${g.id}/posts?since=0`, { token: g.L });
+    check('idle migration (a): a dormant group with a stopped alarm, first touched after 181 days, is deleted (answers like one that never existed)', r.status === 401 && S(g.id).m.size === 0 && S(g.id).alarm == null, { status: r.status, keys: [...S(g.id).m.keys()], alarm: S(g.id).alarm }); }
+  { const g = await mkIdle(); await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.P }); await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.L });
+    S(g.id).alarm = null; clock += 181 * D; await env.CREW.get(g.id).alarm();
+    check('idle migration (a): a stray alarm on a dormant group with a stopped alarm deletes it and leaves no alarm', S(g.id).m.size === 0 && S(g.id).alarm == null, [...S(g.id).m.keys()]); }
+  { const g = await mkIdle(); await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.P }); clock += 1000; await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.L });
+    S(g.id).alarm = null; clock += 70 * D;
+    r = await call('GET', `/v1/crews/${g.id}/members`, { token: g.L });   // L checks in; P has been quiet 70 days
+    check('idle migration (a): after 70 quiet days a stopped alarm is restarted by the first request', r.status === 200 && S(g.id).alarm != null && S(g.id).alarm > clock, { status: r.status, alarm: S(g.id).alarm });
+    check('idle migration (a): ... and that request removes the push address of the member who returns after 70 days (unseen 60+ days), theirs too, before their check-in is counted',
+      ks(g.id, 'w:').length === 0, ks(g.id, 'w:'));
+    r = await call('POST', `/v1/crews/${g.id}/push`, { body: { sub: sub() }, token: g.L });
+    check('idle migration (a): ... and they can subscribe again', r.status < 300 && ks(g.id, 'w:').some(k => k.startsWith('w:' + g.lid)), { status: r.status, w: ks(g.id, 'w:') }); }
+  { const gid = b64u(16).slice(0, 22), gi = b64u(32); r = await call('POST', '/v1/crews', { body: { id: gid, auth: await sha(gi) }, ip: '192.0.2.162' });   // a legacy create, no first GET
+    check('idle migration (b): a legacy create (no member token) schedules its own daily sweep', r.status === 201 && S(gid).alarm != null && S(gid).alarm > clock, { status: r.status, alarm: S(gid).alarm });
+    await sweep(gid, 181);
+    check('idle migration (b): ... and with no request ever, it is deleted at 180 days', S(gid).m.size === 0 && S(gid).alarm == null, [...S(gid).m.keys()]); }
+  { const gid = b64u(16).slice(0, 22), gi = b64u(32); await call('POST', '/v1/crews', { body: { id: gid, auth: await sha(gi) }, ip: '192.0.2.163' });
+    S(gid).alarm = null; clock += 181 * D; r = await call('GET', `/v1/crews/${gid}/posts?since=0`, { token: gi });
+    check('idle migration (b): a legacy group with a stopped alarm, touched after 181 days, is deleted', r.status === 401 && S(gid).m.size === 0 && S(gid).alarm == null, { status: r.status, keys: [...S(gid).m.keys()] }); }
 }
 
 let made = 0;   // 20 new crews a day per address

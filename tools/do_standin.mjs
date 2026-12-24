@@ -14,6 +14,7 @@ export class Storage {   // the key-value calls the server uses, kept in sorted 
   }
   async setAlarm(t) { this.alarm = t; }
   async getAlarm() { return this.alarm; }
+  async deleteAlarm() { this.alarm = null; }
 }
 export function namespace(Cls, env = {}) {   // one object per name, each with its own storage. Requests overlap, as on Cloudflare: the object must line them up itself.
   // env: the bindings each object gets (v0.23: a group's object asks the Keys object for the push key)
