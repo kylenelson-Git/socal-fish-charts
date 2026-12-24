@@ -387,16 +387,19 @@ def run_one(f, s, farm, url, env):
 
 def show(f, verdict, why, secs, text):
     lines = text.rstrip().splitlines()
-    early, told, heads, more = [], False, 0, 0   # the end of it, and every failure and note (a slow try, say) before that: 60 at most, each with its detail lines (five spaces; 60 in all)
+    # the end of it, and before that every failure and every note (a slow try, say), each with its detail lines (five spaces). 60 failures,
+    # 60 notes and 60 detail lines of each at most, counted apart so that notes never hide a failure
+    early, kind, heads, more = [], '', {'FAIL': 0, 'NOTE': 0}, {'FAIL': 0, 'NOTE': 0}
     for x in lines[:-25]:
-        if x.startswith(('FAIL', 'NOTE')):
-            told = heads < 60; heads += 1
-        elif told and x.startswith('     '):
-            more += 1
-            if more > 60: continue
+        if x[:4] in heads:
+            kind = x[:4]; heads[kind] += 1
+            if heads[kind] > 60: kind = ''
+        elif kind and x.startswith('     '):
+            more[kind] += 1
+            if more[kind] > 60: continue
         else:
-            told = False
-        if told:
+            kind = ''
+        if kind:
             early.append(x)
     print('\n'.join(early + lines[-25:]))
     print(f'-> {verdict.upper()} in {secs:.0f} s' + (f' ({why})' if why else ''))

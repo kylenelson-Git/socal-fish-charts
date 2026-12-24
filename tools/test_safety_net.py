@@ -342,6 +342,9 @@ check('a note and a failure early in a long output are shown, the failure with i
 MANY = "print('\\n'.join('FAIL %d\\n' % i + '\\n'.join('     more' for _ in range(5)) for i in range(50))); print('FAIL last\\n' + '     more\\n' * 130 + 'FAIL after\\n' + 'PASS\\n' * 30)\n"
 rc, out, seen = many({'test_a.py': MANY, 'test_b.py': OK}, '--jobs', '2')
 check('and no number of detail lines hides a failure', rc == 1 and all(f'\nFAIL {i}\n' in out for i in [*range(50), 'last', 'after']) and out.count('     more') <= 60, out)
+NOTES = "print('\\n'.join('NOTE %d\\n     detail' % i for i in range(130))); print('FAIL the last\\n     why it failed\\n' + 'PASS\\n' * 30)\n"
+rc, out, seen = many({'test_a.py': NOTES, 'test_b.py': OK}, '--jobs', '2')
+check('and no number of notes hides a failure or its details', rc == 1 and '\nFAIL the last\n     why it failed\n' in out and out.count('\nNOTE ') == 60, out)
 stray = f'test_stray{os.getpid()}.py'
 rc, out, seen = many({stray: STRAY, 'test_b.py': SLOW}, '--jobs', '2')
 def running(word): return [p for p in filter(str.isdigit, os.listdir('/proc')) if os.path.exists(f'/proc/{p}/cmdline') and word in open(f'/proc/{p}/cmdline', 'rb').read()]
