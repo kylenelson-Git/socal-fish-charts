@@ -528,7 +528,7 @@ async def part_tabs(b):
     # stopped in the other copy while this one is between two groups: the second group gets nothing
     await pg.wait_for_timeout(5000); await share(pg); await pg.wait_for_timeout(500); ctx.log.clear(); ctx.hook = lambda m, u, d: 1.2 if m == "POST" and u.endswith("/live") and "stop" not in d else None
     await pg.evaluate("void sfcT.liveSend(true)"); await pg.wait_for_timeout(300); await pg.evaluate("localStorage.removeItem('sfc.liveShare')"); await pg.wait_for_timeout(3500); ctx.hook = None
-    check("tabs_between_two_groups_the_second_gets_nothing", "position" not in lives(ctx, g[1]) and [x.sees() for x in lead] == [[], []], lives(ctx))
+    check("tabs_between_two_groups_the_second_gets_nothing", "position" in lives(ctx, g[0]) and "position" not in lives(ctx, g[1]) and [x.sees() for x in lead] == [[], []], lives(ctx))
     # storage full: a share that couldn't be kept still goes on, and still stops
     await pg.wait_for_timeout(5000); await pg.evaluate("void (() => { window.__set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'sfc.liveShare') throw new Error('full'); return window.__set.call(this, k, v); }; })()"); await share(pg); up = [len(x.sees()) for x in lead]
     await pg.evaluate("sfcT.liveTick()"); on = await pg.evaluate("!!sfcT.liveShare"); await pg.evaluate(CLOSE); await pg.evaluate("document.querySelector('#btnLive').click()"); await pg.wait_for_timeout(300); await pg.click("#lvStop"); await pg.wait_for_timeout(1500)
