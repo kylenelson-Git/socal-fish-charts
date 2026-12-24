@@ -7328,7 +7328,7 @@ async function tideFillOld() {
 const PAST_KEYS = ['sst', 'cur', 'wind', 'waves'], PAST_ROW = { sst: 'Water', cur: 'Current', wind: 'Wind', waves: 'Waves' }, PAST_NAME = { sst: 'water temperature', cur: 'current', wind: 'wind', waves: 'waves' },
   PAST_CSV = { sst: 'water', cur: 'current', wind: 'wind', waves: 'waves' }, ROW_KEY = { Water: 'sst', Current: 'cur', Wind: 'wind', Waves: 'waves', Tide: 'tide', Moon: 'moon', Light: 'sun' };
 const PAST_FROM = '2022-01-01', PAST_DATES = 40, PAST_NM = 35, PAST_MIN = 60;   // the first date with records; dates a visit; how far a station and a reading may be
-const PAST_WHY = { old: 'No record that far back', far: 'No radar record that far back', wait: 'Not posted yet. It fills in later.', more: 'No record yet. It may fill in later.', bay: 'No radar reading in the bay',
+const PAST_WHY = { old: 'No record that far back', far: 'No radar record that far back', wait: 'Not posted yet. It may fill in later.', more: 'No record yet. It may fill in later.', bay: 'No radar reading in the bay',
   sst: { none: 'No record for that day', here: 'No satellite reading there' }, cur: { none: 'No radar record for that day', here: 'No radar reading there', land: 'No radar reading there', hour: 'No radar record that hour' },
   wind: { none: 'No record for that day', hour: 'No record that hour', here: 'No station within 35 nm' }, waves: { none: 'No record for that day', hour: 'No record that hour', here: 'No buoy within 35 nm' } };
 const pastOn = () => !!(CFG.pages && CFG.pages.logFill && CFG.pages.logPast) && typeof DecompressionStream !== 'undefined';   // (an older phone can't unpack the files)
@@ -7349,7 +7349,7 @@ function pastNote(when) {   // said on a catch logged too late to read live
   if (!Number.isFinite(when)) return '';
   const day = laDay(new Date(when)), soon2 = day > laDay(new Date(Date.now() - 2 * 864e5));
   return day < PAST_FROM ? 'Too long ago to read live, and before the past records begin (January 2022).'
-    : `Too long ago to read live. Water temperature, current, waves and wind fill in from past records ${soon2 ? 'about 2 days after the catch.' : 'the next time you open the Log book with signal.'}`;
+    : `Too long ago to read live. Water temperature, current, waves and wind may fill in from past records ${soon2 ? 'later.' : 'the next time you open the Log book with signal.'}`;
 }
 const b64Bytes = s => { const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
 const pastGrid = g => { if (!g || ![g.lat0, g.lon0, g.dlat, g.dlon].every(Number.isFinite) || !(g.dlat > 0 && g.dlon > 0) || !(g.nx > 1 && g.ny > 1 && g.nx * g.ny < 1e6)) throw new Error('past day: a grid is damaged'); return g; };
@@ -7582,7 +7582,7 @@ function drawWhere() {
   const f = form; if (!f) return; const ll = f.ll, mine = ll && !f.entry && f.src !== 'mark' ? myMarkNear(ll) : null, box = $('#lfPos'), had = $('.lfwhere').contains(document.activeElement);
   const rough = f.src === 'gps' && f.acc > 100 ? `, within about ${f.acc < 900 ? `${Math.round(f.acc * 3.28084 / 50) * 50} ft` : `${(f.acc / 1852).toFixed(1)} nm`}` : '';
   const under = f.finding ? (ll ? 'Finding your position…' : 'You can fill in the rest while it looks.')
-    : f.gpsMiss ? (ll ? 'GPS isn’t available. The place hasn’t changed.' : `GPS isn’t available. Save now and add the place later. ${pastOn() ? 'Its water and wind fill in once it has one.' : 'Water and wind are only saved if you add it within 6 hours.'}`)
+    : f.gpsMiss ? (ll ? 'GPS isn’t available. The place hasn’t changed.' : `GPS isn’t available. Save now and add the place later. ${pastOn() ? 'Its water and wind may fill in once it has one.' : 'Water and wind are only saved if you add it within 6 hours.'}`)
     : !ll ? (f.entry ? 'Set the place to add its water, wind and tide.' : 'Save now and add the place later, or set it here.')
     : f.src === 'gps' && placeOnLand(ll) ? `${PLACE_FROM.gps}${rough}. That’s on land: if you caught it somewhere else, change the place.` : (f.place ? `${f.place}, ` : '') + (PLACE_FROM[f.src] || 'saved position') + rough;
   box.innerHTML = `<strong>${ll ? esc(gps(ll)) : f.finding ? 'Finding your position…' : 'No position yet'}</strong> <span class="fine">${esc(under)}</span>${mine ? `<br><span class="lfat">At ${esc(mine.name)}</span>` : ''}`;

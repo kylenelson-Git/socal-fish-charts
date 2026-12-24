@@ -104,7 +104,7 @@ async def main():
         async def s_nogps():   # 3, 4
             ctx, pg = await page(log=[entry("old", *SEA, ago=30)])
             await newcatch(pg); await pg.evaluate("__geo.no()"); await pg.wait_for_timeout(200)
-            t = await T(pg, '#lfPos'); check("3_no_gps_says_no_position_yet", 'No position yet' in t and 'GPS isn’t available' in t, t)
+            t = await T(pg, '#lfPos'); check("3_no_gps_says_no_position_yet", 'No position yet' in t and 'GPS isn’t available' in t and 'Its water and wind may fill in once it has one.' in t, t)
             check("3_the_ways_are_open", await pg.evaluate("!document.querySelector('#lfWays').hidden"))
             await pg.click('#lfSpecies [data-s="Halibut"]'); got = await save(pg); e = next((x for x in got.values() if x["id"] != "old"), None)
             check("3_saves_without_a_position", bool(e) and e["lat"] is None and e["lon"] is None and e["species"] == "Halibut", e)
