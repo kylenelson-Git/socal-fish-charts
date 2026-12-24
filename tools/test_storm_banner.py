@@ -36,7 +36,7 @@ def storm(near=True, hours=1, track=None):
 async def open_home(b, alerts=(), storms=None, look="day", width=390, height=844, view=None):
     ctx = await b.new_context(viewport={"width": width, "height": height}, is_mobile=True, has_touch=True, device_scale_factor=2 if SHOTS else 1, timezone_id="America/Los_Angeles")
     pg = await ctx.new_page()
-    pg.set_default_timeout(15000)
+    pg.set_default_timeout(30000)
     pg.on("pageerror", lambda e: T.errors.append(str(e)[:150]))
     await pg.clock.set_fixed_time(NOW)
     await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())

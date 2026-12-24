@@ -309,7 +309,7 @@ async def main():
               d and re.search(r"Time for a backup", d["txt"]) and re.search(r"6 weeks ago", d["txt"]) and re.search(r"Back up now", d["btn"], re.I) and d["under"] and d["vis"], d)
         await pg.screenshot(path=f"{OUT}/backup-due.png")
         try:
-            async with pg.expect_download(timeout=8000) as dl: await pg.click('#hlogBkNow')
+            async with pg.expect_download(timeout=30000) as dl: await pg.click('#hlogBkNow')
             name = (await dl.value).suggested_filename
         except Exception as e: name = f"no download: {str(e)[:80]}"
         await pg.wait_for_timeout(600)

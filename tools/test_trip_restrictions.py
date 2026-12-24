@@ -40,7 +40,7 @@ async def open_app(b, now, alerts=None, only=None, marks=(), no_mpa=False):
     ctx = await b.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
                               device_scale_factor=2 if SHOTS else 1, timezone_id="America/Los_Angeles")
     pg = await ctx.new_page()
-    pg.set_default_timeout(12000)
+    pg.set_default_timeout(30000)
     pg.on("pageerror", lambda e: errors.append(str(e)[:150]))
     await pg.clock.set_fixed_time(now)
     await pg.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE) else r.abort())

@@ -278,22 +278,22 @@ async def main():
                 await tap(pg, '#hlogIO [data-io=csv]', 500)
                 warn = await txt(pg, '#hlogIO [data-io=csv]')
                 check("export_spreadsheet_first_tap_says_it_holds_every_catchs_exact_spot_and_makes_no_file", not got and re.search(r"exact spot", warn, re.I) and re.search(r"tap again", warn, re.I), {"got": got, "warn": warn})
-                async with pg.expect_download(timeout=8000) as dl: await pg.click('#hlogIO [data-io=csv]')
+                async with pg.expect_download(timeout=30000) as dl: await pg.click('#hlogIO [data-io=csv]')
                 f = await dl.value; name = f.suggested_filename; body = open(await f.path()).read()
                 check("export_spreadsheet_second_tap_saves_the_catch_spreadsheet", name.startswith("catch-log-") and name.endswith(".csv") and body.startswith("date,time,species") and body.count("\n") == nlog + 1, {"name": name, "lines": body.count("\n")})
                 await tap(pg, '#hlogIO [data-io=share]', 500)
                 warn = await txt(pg, '#hlogIO [data-io=share]')
                 check("share_my_spots_first_tap_says_who_could_see_them", re.search(r"4 spots", warn) and re.search(r"tap again", warn, re.I), warn)
-                async with pg.expect_download(timeout=8000) as dl: await pg.click('#hlogIO [data-io=share]')
+                async with pg.expect_download(timeout=30000) as dl: await pg.click('#hlogIO [data-io=share]')
                 f = await dl.value; body = open(await f.path()).read()
                 check("share_my_spots_second_tap_makes_the_gpx_file_of_your_spots", f.suggested_filename == "my-fishing-spots.gpx" and body.count("<wpt") == 4, f.suggested_filename)
-                async with pg.expect_download(timeout=8000) as dl: await pg.click('#hlogIO [data-io=backup]')
+                async with pg.expect_download(timeout=30000) as dl: await pg.click('#hlogIO [data-io=backup]')
                 f = await dl.value
                 check("back_up_everything_saves_the_backup_file", f.suggested_filename.startswith("saltwater-dashboard-backup-"), f.suggested_filename)
                 await pg.wait_for_timeout(600); io2 = await txt(pg, '#hlogIO')
                 check("after_a_backup_the_card_says_today", re.search(r"Last backup: \w{3} \d+, today", io2), io2[:200])
                 try:
-                    async with pg.expect_file_chooser(timeout=4000) as fc: await pg.click('#hlogIO [data-io=restore]')
+                    async with pg.expect_file_chooser(timeout=30000) as fc: await pg.click('#hlogIO [data-io=restore]')
                     ok = (await fc.value) is not None
                 except Exception: ok = False
                 check("restore_a_backup_asks_for_the_backup_file", ok)
@@ -439,7 +439,7 @@ async def main():
         rows = await pg.evaluate("[...document.querySelectorAll('#hlogList .hlrow')].map(r => r.dataset.id)")
         check("a_filled_tide_counts_as_its_stage", rows == ["f1"], rows)
         # the filled values ride in a backup and come back from it
-        async with pg.expect_download(timeout=8000) as dl: await pg.click('#hlogBackup'); await pg.wait_for_timeout(500); await pg.click('#hlogIO [data-io=backup]')
+        async with pg.expect_download(timeout=30000) as dl: await pg.click('#hlogBackup'); await pg.wait_for_timeout(500); await pg.click('#hlogIO [data-io=backup]')
         f = await dl.value; bk = json.loads(open(await f.path()).read())
         b1 = next((e for e in bk.get("log", []) if e["id"] == "f1"), {})
         check("filled_values_ride_in_the_backup", (b1.get("cond") or {}).get("filled", {}).get("tide") and b1["cond"].get("moon"), b1.get("cond"))

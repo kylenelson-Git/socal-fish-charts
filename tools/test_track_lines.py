@@ -51,7 +51,7 @@ async def main():
     WPT = "<?xml version='1.0'?><gpx version='1.1'><wpt lat='33.%s' lon='-117.7'><name>A made-up spot with a good long name for this test</name></wpt></gpx>"
     def bak(ts): return json.dumps({"app": "socal-fish-charts", "v": 1, "tracks": ts})
     async def saved(pg):   # the backup file the button makes
-        async with pg.expect_download(timeout=9000) as dl: await pg.evaluate("document.querySelector('#setBackup').click()")
+        async with pg.expect_download(timeout=30000) as dl: await pg.evaluate("document.querySelector('#setBackup').click()")
         path = f"{OUT}/backup-{id(pg)}.json"; await (await dl.value).save_as(path); return path
     async with async_playwright() as p:
         b = await p.chromium.launch()

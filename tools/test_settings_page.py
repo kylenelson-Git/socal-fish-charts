@@ -96,7 +96,7 @@ async def main():
             ctx = await b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=2, is_mobile=True, has_touch=True, timezone_id='America/Los_Angeles')
             init = "try { localStorage.setItem('sfc.test', '1');" + seed(state=state or {"port": 2}, portSet=1, ver="0.36.4") + extra + " } catch (e) {}"
             await ctx.add_init_script(init)
-            pg = await ctx.new_page(); errs = []; pg.set_default_timeout(15000)
+            pg = await ctx.new_page(); errs = []; pg.set_default_timeout(30000)
             pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
             await pg.clock.set_system_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort())

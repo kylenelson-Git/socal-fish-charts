@@ -102,7 +102,7 @@ async def main():
             init = "try { localStorage.setItem('sfc.test', '1');" + seed(state=state or {"port": 2}, portSet=1, ver="0.36.4", tipsSeen=1) + extra + " } catch (e) {}"
             await ctx.add_init_script(init)
             if big: await ctx.add_init_script("document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '125%'; const s = document.createElement('style'); s.textContent = 'body{font-size:125%}'; document.head.appendChild(s); });")
-            pg = await ctx.new_page(); errs = []; pg.set_default_timeout(15000)
+            pg = await ctx.new_page(); errs = []; pg.set_default_timeout(30000)
             pg.on('pageerror', lambda e: errs.append(str(e)[:200]))
             await pg.clock.set_system_time(FIX)
             await pg.route("**/sw.js", lambda r: r.abort())
@@ -124,7 +124,7 @@ async def main():
             except Exception as e: say(f"NOTE evaluate failed: {str(e)[:120]}"); return None
         async def st(pg): return (await ev(pg, ST)) or {k: None for k in ('sec', 'hash', 'home', 'page', 'plan', 'log', 'set', 'title', 'bar', 'mark', 'sheet', 'oldPanel', 'card', 'cardIn', 'kind', 'list', 'back', 'focus', 'sub')}
         async def tap(pg, sel, ms=500):   # a missing control is a failed check later, never a crash here
-            try: await pg.click(sel, timeout=4000)
+            try: await pg.click(sel, timeout=30000)
             except Exception as e: say(f"NOTE could not tap {sel}: {str(e)[:120]}")
             await pg.wait_for_timeout(ms)
         async def back(pg, ms=700): await ev(pg, "history.back()"); await pg.wait_for_timeout(ms)

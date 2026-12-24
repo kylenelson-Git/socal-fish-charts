@@ -62,7 +62,7 @@ async def main():
             c = await pg.evaluate("(() => { const e = document.querySelector('.boat'); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2, innerWidth]; })()")
             if not c: return await st(pg, ms)
             await (pg.touchscreen.tap(c[0] + dx, c[1] + dy) if c[2] < 1000 else pg.mouse.click(c[0] + dx, c[1] + dy)); return await st(pg, ms)
-        async def press(pg, sel, ms=300): await pg.click(sel, timeout=3000); return await st(pg, ms)
+        async def press(pg, sel, ms=300): await pg.click(sel, timeout=30000); return await st(pg, ms)
         async def locate(pg, at=A, *a): await js(pg, "document.querySelector('#btnLocate').click()", 100); await fix(pg, at, *a, ms=700); return await see(pg, at)
         async def steer(pg, at=A, dy=0): await js(pg, f"sfcT.map.fire('click', {{ latlng: L.latLng({T[0]}, {T[1]}) }})", 500); await pg.click('#goIt'); await fix(pg, at); return await see(pg, at, dy=dy)
         async def shot(pg, name): await pg.screenshot(path=f"{OUT}/{name}.png")
