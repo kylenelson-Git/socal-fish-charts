@@ -10468,21 +10468,24 @@ async function accLoad() {
 }
 const accNum = (x, d) => x != null && Number.isFinite(+x) ? (+x).toFixed(d) : null;
 const accDay = t => { const d = new Date(t); return isNaN(d) ? '' : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Los_Angeles' }).format(d); };
-function accFc24() {   // the build's own score of the current forecast (re-made for the last 14 days), a day ahead, all zones together
-  const sc = FC && FC.score; let n = 0, a = 0;
-  if (sc) for (const z of ['near', 'mid', 'outer']) { const c = sc[z] && sc[z]['24']; if (c && Number.isFinite(+c.dir) && +c.n > 0) { n += +c.n; a += +c.dir * +c.n; } }
-  return n ? a / n : null;
+// What guessing that nothing changes (holding today's reading) scored on the very same checks (Kyle, Dec 23): null when it's missing or from other checks.
+const accHold = c => c && c.hold != null && Number.isFinite(+c.hold) && +c.nh === +c.n ? +c.hold : null;
+function accFc24() {   // the build's own score of the current forecast (re-made for the last 14 days), a day ahead, all zones together, and nothing-changes beside it
+  const sc = FC && FC.score; let n = 0, a = 0, h = 0;
+  if (sc) for (const z of ['near', 'mid', 'outer']) { const c = sc[z] && sc[z]['24']; if (c && Number.isFinite(+c.dir) && +c.n > 0) { n += +c.n; a += +c.dir * +c.n; const k = accHold(c); h = k == null || h == null ? null : h + k * +c.n; } }
+  return n ? { dir: a / n, hold: h == null ? null : h / n } : null;
 }
 // One percentage per measure, no tables or charts (Kyle, Dec 10): within 1°F / 5 kn / 1 ft, and the current's direction right.
 function accHtml(A, loading) {
   const show = Object.assign({ temp: 20, cur: 30, wind: 10, seas: 10 }, A && A.show), tol = Object.assign({ temp: 1, wind: 5, seas: 1 }, A && A.tol), w = A && A.w && A.w['30'];
   const days = A && A.since ? (Date.now() - Date.parse(A.since)) / 864e5 : 0, out = [];
   const got = (x, k, f) => x && +x.n >= show[k] && Number.isFinite(+x[f]) ? +x[f] : null;
-  const t = null, cl = got(w && w.cur && w.cur.all && w.cur.all['24'], 'cur', 'dir'), fc = cl == null ? accFc24() : null;
+  // The temperature score stays hidden, and the card says why (Kyle, Dec 15 and Dec 23): the live map is tuned to the buoys the log checks it at.
+  const t = null, c24 = w && w.cur && w.cur.all && w.cur.all['24'], cl = got(c24, 'cur', 'dir'), fc = cl == null ? accFc24() : null, hold = cl != null ? accHold(c24) : fc && fc.hold;
   const v = got(w && w.wind && w.wind.buoy && w.wind.buoy['24'], 'wind', 'in'), s = got(w && w.seas && w.seas['24'], 'seas', 'in');
   const wait = soon => !A ? 'Not available right now' : days < soon ? (soon < 1 ? 'First score in a few hours' : 'First score in about a day') : 'Not enough checks yet';
-  const tiles = [['🌡️', 'Water temperature map, near shore', t, `within ${tol.temp}°F at the buoys and shore stations`, 'Accuracy checks are running; results will show here later.'],
-    ['🌀', 'Current direction', cl ?? fc, `right a day ahead (uphill or downhill)${cl == null ? ' · from the forecast re-run over the last 2 weeks' : ''}`, wait(1.5)],
+  const tiles = [['🌡️', 'Water temperature map, near shore', t, `within ${tol.temp}°F at the buoys and shore stations`, 'No score shown. The map is tuned to the same buoys we’d check it against, so a score would look better than it should.'],
+    ['🌀', 'Current direction', cl ?? (fc && fc.dir), `right a day ahead (uphill or downhill)${cl == null ? ' · from the forecast re-run over the last 2 weeks' : ''}${hold == null ? '' : `.<br><b>${Math.round(hold)}%</b> if you guess nothing changes, on the same checks`}`, wait(1.5)],
     ['💨', 'Wind', v, `within ${tol.wind} kn a day ahead, at the offshore buoys`, wait(1.5)],
     ['🌊', 'Seas', s, `within ${tol.seas} ft a day ahead, at the buoys`, wait(1.5)]];
   if (loading) out.push('<p class="fine">Loading the accuracy log…</p>');
