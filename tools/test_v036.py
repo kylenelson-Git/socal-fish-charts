@@ -192,7 +192,11 @@ async def main():
         if section('1'):
             for screen in ("day", "night"):
                 ctx, pg, errs, outside = await page(screen=screen)
-                pill = await pg.evaluate("[...document.querySelectorAll('.lm .lml')].map(e => e.textContent.trim())")
+                seen = {}   # each landing close in, where it has a boat of its own (from far out, landings that would touch share one)
+                for port in WEEK["ports"]:
+                    await pg.evaluate(f"sfcT.map.setView([{port['lat']}, {port['lon']}], 13, {{ animate: false }}); 0"); await pg.wait_for_timeout(350)
+                    seen.update(await pg.evaluate("Object.fromEntries([...document.querySelectorAll('.landicon')].filter(e => e.querySelector('.lml')).map(e => [e.title, e.querySelector('.lml').textContent.trim()]))"))
+                pill = list(seen.values())
                 if screen == "day":
                     check("counts_map_pills_stay_raw_counts_only", sorted(pill) == sorted(["30 calico bass", "8 yellowtail", "5 halibut", "8 calico bass"])
                           and not any("angler" in x or "per" in x for x in pill), pill)

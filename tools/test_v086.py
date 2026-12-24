@@ -38,7 +38,7 @@ async def run():
         chooser = await fc.value
         check("picks_several", chooser.is_multiple())
         await chooser.set_files(FILES); await pg.wait_for_timeout(1500)
-        st = await pg.evaluate("({ marks: JSON.parse(localStorage.getItem('sfc.marks') || '[]'), routes: JSON.parse(localStorage.getItem('sfc.routes') || '[]'), tracks: JSON.parse(localStorage.getItem('sfc.tracks') || '[]') })")
+        st = await pg.evaluate("(async () => ({ marks: JSON.parse(localStorage.getItem('sfc.marks') || '[]'), routes: JSON.parse(localStorage.getItem('sfc.routes') || '[]'), tracks: await new Promise(r => { const q = indexedDB.open('sfc-tracks'); q.onerror = () => r([]); q.onsuccess = () => { const g = q.result.transaction('tracks').objectStore('tracks').getAll(); g.onsuccess = () => { q.result.close(); r(g.result); }; }; }) }))()")
         m = {x["name"]: x for x in st["marks"]}; out["marks"] = st["marks"]
         check("spots_routes_tracks_in", len(st["marks"]) == 3 and len(st["routes"]) == 1 and len(st["tracks"]) == 1, {k: len(v) for k, v in st.items()})
         check("names_notes_dates_icons", m["Yellowtail pile"]["note"] == "Yellows on the yoyo, 45 ft, 6/12" and m["Kelp edge"]["note"] == "Calicos on the outside edge" and "note" not in m["Wreck 9"]

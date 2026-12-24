@@ -5,7 +5,8 @@
    show on the chart and restore.
    v0.36.0, slices 2 to 6 (each its own switch in CFG.pages; off = exactly as v0.34.0): a catch opens its own details page (logDetail);
    Backup opens Bring in, save out (logIO); Patterns with counts (logPatterns) and My spots with Spot match (logSpots) are on the page;
-   a catch missing its moon, light or tide gets them worked out once a visit (logFill: app.js's logFill, no requests).
+   a catch missing its moon, light or tide gets them worked out once a visit (logFill: app.js's logFill, no requests), and its water temperature, current, wind and waves filled in from past records
+   (logPast, Dec 22, 2026: app.js's pastFill; one file for each date from the app's own site, so no request holds a place).
    pages.js starts it (CFG.pages.log) and hands it its kit; a mistake in here takes the pages out and Log book opens the old way.
    Tests: tools/test_logbook.py. Nothing here sends anything anywhere. */
 window.sfcLogPage = (A, H, K) => {
@@ -13,9 +14,10 @@ window.sfcLogPage = (A, H, K) => {
   const { $, esc, setSheet, sheetEl, tab } = A, LG = A.log;
   if (!LG) return null;
   const { make, guard, svg, ICONS } = K;
-  const SW = Object.assign({ logDetail: false, logIO: false, logPatterns: false, logSpots: false, logFill: false }, (A.CFG && A.CFG.pages) || {});
+  const SW = Object.assign({ logDetail: false, logIO: false, logPatterns: false, logSpots: false, logFill: false, logPast: false }, (A.CFG && A.CFG.pages) || {});
   const TZ = 'America/Los_Angeles';
   const fDay = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: TZ });
+  const fYear = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: TZ }), fDayY = x => { const d = new Date(x), y = fYear.format(d); return fDay.format(d) + (y === fYear.format(new Date()) ? '' : ', ' + y); };   // another year's catch says which
   const fKey = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: TZ });
   const fTime = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: TZ });
   // Lucide icons (lucide-static 1.91.0, ISC; the notice is in licenses.html and vendor/LUCIDE-LICENSE.txt), drawn in the text color
@@ -65,7 +67,7 @@ window.sfcLogPage = (A, H, K) => {
     <p class="hlogdue" id="hlogDue" role="status" hidden><span id="hlogDueTxt"></span><button type="button" class="hlogbtn" id="hlogBkNow">${svg(IC.save, 20)}<span>Back up now</span></button></p>
     <div class="hlogtabs" id="hlogTabs" role="group" aria-label="Log book">
       <button type="button" data-lt="catches">Catches</button><button type="button" data-lt="patterns">Patterns</button><button type="button" data-lt="spots">My spots</button></div>
-    <div id="hlogMain">
+    <div id="hlogMain"><div class="hlogfill" id="hlogFill" role="status" hidden><span></span><button type="button" class="hlogbtn">OK</button></div>
       <button type="button" class="hlogcta" id="hlogNew">${svg(IC.plus, 22)}<span>Log a catch</span></button>
       <div class="hlogfind" id="hlogFind">
         <label class="hlogq">${svg(IC.search, 20)}<input id="hlogQ" type="search" autocomplete="off" enterkeyhint="search" placeholder="Search catches" aria-label="Search your catches"></label>
@@ -119,8 +121,8 @@ window.sfcLogPage = (A, H, K) => {
   }
   function tripCond(es) {   // only what was saved: a missing reading is left out, never filled in
     const out = [], c = es.map(e => e.cond).filter(Boolean);
-    const f = c.map(x => x.sst && x.sst.f).filter(v => typeof v === 'number' && isFinite(v));
-    if (f.length) { const lo = Math.min(...f), hi = Math.max(...f); out.push(`Water ${hi - lo >= 0.05 ? `${lo.toFixed(1)}–${hi.toFixed(1)}` : lo.toFixed(1)}°F`); }
+    const w = c.filter(x => x.sst && typeof x.sst.f === 'number' && isFinite(x.sst.f)), f = w.map(x => x.sst.f), about = w.some(x => x.sst.src === 'mur');   // about: filled in from the satellite map, whole degrees
+    if (f.length) { const lo = Math.min(...f), hi = Math.max(...f); if (about) out.push(`Water about ${Math.round(lo) === Math.round(hi) ? '' : Math.round(lo) + '–'}${Math.round(hi)}°F`); else out.push(`Water ${hi - lo >= 0.05 ? `${lo.toFixed(1)}–${hi.toFixed(1)}` : lo.toFixed(1)}°F`); }
     const tw = [...new Set(es.filter(e => e.cond && e.cond.tide).map(e => STAGE_WORD[stage(e.cond.tide, e.t)]))];
     if (tw.length) out.push(`${tw.join(' and ')} tide`);
     const m = c.find(x => x.moon && x.moon.name);
@@ -198,13 +200,19 @@ window.sfcLogPage = (A, H, K) => {
       <span class="hlt"><b>${esc(e.species)}${e.count > 1 ? ' ×' + e.count : ''}</b><small>${sub}</small></span>${svg(IC.chev, 20)}</button>
       <div class="hldet" id="hld-${id}" ${on ? '' : 'hidden'}>${on ? detHtml(e) : ''}</div></div>`;
   }
-  // a catch saved without a position: what's missing, and what can still be added (readings only describe "now", so for 6 hours)
-  const NOPOS = e => `No position yet. Set the place to add ${Date.now() - Date.parse(e.t) < 6 * 36e5 ? 'its water, wind, tide and depth' : 'its tide, light and depth. Water temperature, current, waves and wind are only saved within 6 hours'}.`;
+  // a catch saved without a position: what's missing, and what can still be added (readings only describe "now", so for 6 hours; past records fill in the rest)
+  const NOPOS = e => `No position yet. Set the place to add ${Date.now() - Date.parse(e.t) < 6 * 36e5 || (LG.pastOn() && Date.parse(e.t) >= Date.UTC(2022, 0, 1, 8)) ? 'its water, wind, tide and depth' : 'its tide, light and depth. Water temperature, current, waves and wind are only saved within 6 hours'}.`;
+  const PAST = { Water: 'sst', Current: 'cur', Wind: 'wind', Waves: 'waves' }, srcHtml = src => src ? `<small class="hlpast">${esc(src)}</small>` : '';
+  function lateHtml(e) {   // under a catch's conditions: what the filled-in lines are, or what happens next for one logged late
+    const c = e.cond || {}, fl = c.filled || {}, sub = t => t ? `<p class="hlogsub">${esc(t)}</p>` : '';
+    if (Object.values(PAST).some(k => c[k] && fl[k] && typeof fl[k] === 'object')) return sub('Lines marked “Filled in later” come from past records for that day and place, not from the moment you logged it.');
+    return LG.hasPos(e) && c.live !== true && (!c.was || LG.pastOn()) && !(c.past && Object.keys(c.past).length) && Object.values(PAST).some(k => !c[k]) ? sub(LG.pastNote(Date.parse(e.t))) : '';
+  }
   function detHtml(e) {
-    const rows = LG.condRows(e.cond).filter(r => r[0] !== 'Note'), at = LG.hasPos(e);
+    const rows = LG.condRows(e.cond, Date.parse(e.t)).filter(r => r[0] !== 'Note'), at = LG.hasPos(e);
     const extra = [e.bait ? ['Bait', e.bait] : null, e.method ? ['How', e.method] : null, e.notes ? ['Notes', e.notes] : null].filter(Boolean);
-    const miss = !e.cond ? '<p class="hlogsub">No conditions were saved with this catch.</p>' : !LG.hasPos(e) ? `<p class="hlogsub">${NOPOS(e)}</p>` : e.cond.live === false && !e.cond.was ? '<p class="hlogsub">Logged later: water temperature, current, waves and wind are only saved for catches logged within 6 hours.</p>' : '';
-    return `<dl class="hlogdl">${[...rows, ...extra].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(noEmoji(b))}</dd>`).join('')}</dl>${miss}
+    const miss = !e.cond ? '<p class="hlogsub">No conditions were saved with this catch.</p>' : !LG.hasPos(e) ? `<p class="hlogsub">${NOPOS(e)}</p>` : lateHtml(e);
+    return `<dl class="hlogdl">${[...rows, ...extra].map(([a, b, src]) => `<dt>${esc(a)}</dt><dd>${esc(noEmoji(b))}${srcHtml(src)}</dd>`).join('')}</dl>${miss}
       <div class="hlogacts"><button type="button" class="hlogbtn" data-act="edit" data-id="${esc(e.id)}">${at ? 'Edit' : 'Set the place'}</button>${at ? `<button type="button" class="hlogbtn" data-act="chart" data-id="${esc(e.id)}">Show on chart</button>` : ''}</div>`;
   }
   // a backup that's due (the app's own rule, 14 days; 30 in the iPhone app): the reminder sits beside the Backup button
@@ -216,8 +224,12 @@ window.sfcLogPage = (A, H, K) => {
   const bkCard = $('#bkCard');
   if (bkCard) { const mo = new MutationObserver(guard(drawDue)); mo.observe(bkCard, { attributes: true, attributeFilter: ['hidden'] }); K.undo.push(() => mo.disconnect()); }   // the share menu's backup finishes when its card closes
   let drawMs = -1;
+  function drawFill() {   // app.js filled in past catches: said once, until OK
+    const f = $('#hlogFill'), t = LG.pastDone && !LG.hidden ? LG.pastDone() : null; f.hidden = !t; if (t) f.querySelector('span').innerHTML = `<b>${esc(t.head)}</b>${esc(t.rest)}`;
+  }
+  $('#hlogFill button').onclick = guard(() => { LG.pastOk(); drawFill(); });
   function draw() {
-    drawDue();
+    drawDue(); drawFill();
     const t0 = performance.now();
     const msg = $('#hlogMsg'), empty = $('#hlogEmpty'), main = $('#hlogMain');
     if (LG.failed || LG.hidden) {
@@ -235,7 +247,7 @@ window.sfcLogPage = (A, H, K) => {
       const es = t.es.filter(e => passes(e, built.info.get(e.id))); if (!es.length) continue;
       nE += es.length; nT++;
       if (shown >= limit) continue; shown++;
-      const head = `${fDay.format(new Date(t.newest))}${t.spot ? ' · ' + t.spot : LG.hasPos(t.es[0]) ? '' : ' · No position'}`;
+      const head = `${fDayY(t.newest)}${t.spot ? ' · ' + t.spot : LG.hasPos(t.es[0]) ? '' : ' · No position'}`;
       html.push(`<section class="hltrip" aria-label="${esc(head)}"><h2 class="hlthead"><b>${esc(head)}</b><span>${plural(t.fish, 'fish', 'fish')}</span></h2>
         <p class="hltcond">${esc(t.cond)}</p>${es.map(rowHtml).join('')}</section>`);
     }
@@ -303,13 +315,11 @@ window.sfcLogPage = (A, H, K) => {
 
   // ---------- slice 2: a catch's details ----------
   const COND_ORDER = ['Water', 'Tide', 'Moon', 'Light', 'Current', 'Wind', 'Waves', 'Depth'];
-  const FILLED_KEY = { Moon: 'moon', Light: 'sun', Tide: 'tide' };
-  function condTable(e) {
-    const c = e.cond || null, got = new Map(LG.condRows(c).filter(r => r[0] !== 'Note').map(([a, b]) => [a, noEmoji(b)]));
+    function condTable(e) {
+    const c = e.cond || null, all = LG.condRows(c, Date.parse(e.t)).filter(r => r[0] !== 'Note'), got = new Map(all.map(([a, b]) => [a, noEmoji(b)])), src = new Map(all.map(r => [r[0], r[2]]));
     if (c && c.tide && got.has('Tide')) { const st = stage(c.tide, e.t); got.set('Tide', cap(got.get('Tide').replace(/^(incoming|outgoing)/, STAGE_WORD[st]))); }
-    const fl = (c && c.filled) || {};
-    const rows = COND_ORDER.map(k => [k, got.has(k) ? got.get(k) + (fl[FILLED_KEY[k]] ? ' (worked out later from the time and place)' : '') : 'Not saved']);
-    for (const [k, v] of got) if (!COND_ORDER.includes(k)) rows.push([k, v]);
+    const rows = COND_ORDER.map(k => got.has(k) ? [k, got.get(k), src.get(k)] : [k, (PAST[k] && LG.gapText(c, PAST[k])) || 'Not saved', '', true]);   // the last: nothing there
+    for (const [k, v] of got) if (!COND_ORDER.includes(k)) rows.push([k, v, src.get(k)]);
     return rows;
   }
   function drawDetail() {
@@ -320,16 +330,16 @@ window.sfcLogPage = (A, H, K) => {
     }
     const t = new Date(e.t), info = built && built.info.get(e.id), spot = (info && info.spot) || (e.cond && e.cond.spot && e.cond.spot.n) || '';
     const at0 = LG.hasPos(e), kept = e.obs ? 'conditions only' : e.kept === 'released' ? 'released' : e.kept === 'both' ? 'some released' : 'kept';
-    const sub = [fDay.format(t), fTime.format(t), spot || (at0 ? '' : 'No position'), kept].filter(Boolean).map(esc).join(' · ');
+    const sub = [fDayY(t), fTime.format(t), spot || (at0 ? '' : 'No position'), kept].filter(Boolean).map(esc).join(' · ');
     const hero = e.photo ? `<span class="hldhero hlogph" data-pid="${esc(e.photo)}" aria-hidden="true">${svg(IC.fish, 56)}</span>`
       : `<span class="hldhero hlogph none${FA ? ' art' : ''}">${FA ? FA.img(e.species, 240) : svg(IC.fish, 56)}</span>`;
-    const c = e.cond, fl = (c && c.filled) || {}, saved = c ? Object.keys(c).filter(k => !['live', 'filled', 'was', 'from', 'held'].includes(k) && !fl[k]) : [];
-    const why = !at0 ? `<p class="hlogsub">${NOPOS(e)}</p>` : !c || (!saved.length && !c.was) ? `<p class="hlogsub">No conditions were saved with this catch.${Object.keys(fl).length ? ' What is shown was worked out later from its time and place.' : ''}</p>`
-      : c.live === false && !c.was ? '<p class="hlogsub">Logged later: water temperature, current, waves and wind are only saved for catches logged within 6 hours.</p>' : '';
+    const c = e.cond, fl = (c && c.filled) || {}, saved = c ? Object.keys(c).filter(k => !['live', 'filled', 'past', 'was', 'from', 'held'].includes(k) && !fl[k]) : [];
+    const why = !at0 ? `<p class="hlogsub">${NOPOS(e)}</p>` : !c || (!saved.length && !c.was && !Object.values(PAST).some(k => c[k])) ? `<p class="hlogsub">No conditions were saved with this catch.${Object.keys(fl).length ? ' What is shown was worked out later from its time and place.' : ''}</p>${lateHtml(e)}`
+      : lateHtml(e);
     const more = [at0 ? ['Place', LG.gps(e)] : null, e.seen && LG.seenText ? ['You saw', LG.seenText(e.seen)] : null, e.size && e.size.v ? ['Size', sizeTxt(e)] : null, e.bait ? ['Bait', e.bait] : null,
       e.method ? ['How', e.method] : null, e.notes ? ['Notes', e.notes] : null].filter(Boolean);
     box.innerHTML = `${back}${hero}<h2 class="hldtitle" tabindex="-1" data-focus>${esc(e.species)}${e.count > 1 ? ' ×' + e.count : ''}</h2><p class="hldsub">${sub}</p>
-      <div class="hlogcard"><div><h3 class="hlsec">That day’s conditions</h3><dl class="hlogdl hlogcond">${condTable(e).map(([a, b]) => `<dt>${esc(a)}</dt><dd${b === 'Not saved' ? ' class="none"' : ''}>${esc(b)}</dd>`).join('')}</dl>${why}</div></div>
+      <div class="hlogcard"><div><h3 class="hlsec">That day’s conditions</h3><dl class="hlogdl hlogcond">${condTable(e).map(([a, b, src, none]) => `<dt>${esc(a)}</dt><dd${none ? ' class="none"' : ''}>${esc(b)}${srcHtml(src)}</dd>`).join('')}</dl>${why}</div></div>
       ${more.length ? `<dl class="hlogdl hldmore">${more.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(noEmoji(b))}</dd>`).join('')}</dl>` : ''}
       <div class="hlogacts${at0 ? ' three' : ''}">${at0 ? '' : '<button type="button" class="hlogcta" data-act="edit">Set the place</button>'}${at0 ? `<button type="button" class="hlogbtn" data-act="edit">Edit</button><button type="button" class="hlogbtn" data-act="chart">On chart</button><button type="button" class="hlogbtn" data-act="route">${svg(IC.route, 18)}<span>Route</span></button>` : ''}</div>`;
     const h = box.querySelector('.hldhero[data-pid]'); if (h) loadPhoto(h);
@@ -414,8 +424,9 @@ window.sfcLogPage = (A, H, K) => {
     return f && d ? `log ${f} more ${name} on ${d} more trips` : f ? `log ${f} more ${name}` : `log ${name} on ${plural(d, 'more trip')}`;
   }
   function condCard([k, head, noun, get, bks], es, name) {
-    const m = new Map(); let n = 0; const trips = new Set();
-    for (const e of es) { const b = get(e); if (b == null) continue; const x = m.get(b) || { n: 0, trips: new Set() }; x.n += fishOf(e); x.trips.add(tripOf(e)); m.set(b, x); n += fishOf(e); trips.add(tripOf(e)); }
+    // late: fish whose reading was filled in later from past records
+    const m = new Map(), pk = { water: 'sst', current: 'cur' }[k]; let n = 0, late = 0; const trips = new Set();
+    for (const e of es) { const b = get(e); if (b == null) continue; const x = m.get(b) || { n: 0, trips: new Set() }; x.n += fishOf(e); x.trips.add(tripOf(e)); m.set(b, x); n += fishOf(e); trips.add(tripOf(e)); const fl = pk && e.cond.filled; if (fl && fl[pk] && typeof fl[pk] === 'object') late += fishOf(e); }
     const buckets = bks ? bks.map(([b, label, came]) => ({ b, label, came, n: (m.get(b) || { n: 0 }).n, trips: (m.get(b) || { trips: new Set() }).trips }))
       : [...m].sort((a, c) => c[1].n - a[1].n || String(a[0]).localeCompare(c[0])).slice(0, 5).map(([b, x]) => ({ b, label: b, came: `came on ${String(b).toLowerCase()}`, n: x.n, trips: x.trips }));
     let body;
@@ -426,7 +437,7 @@ window.sfcLogPage = (A, H, K) => {
       const head2 = top.n > n * CLEAR ? `${top.n} of your ${n} ${name} ${top.came}` : 'No clear pattern yet';
       const sub = top.n > n * CLEAR ? `Those ${top.n} came on ${top.trips.size === 1 ? 'one trip' : `${top.trips.size} different trips`}. ${n} ${name} have ${noun} saved, from ${plural(trips.size, 'trip')}.`
         : `Your ${n} ${name} are spread: ${buckets.filter(x => x.n).map(x => `${x.n} ${x.label.toLowerCase()}`).join(', ')}.`;
-      body = `<p class="hlphead">${esc(head2)}</p><p>${esc(sub)}</p><div class="hlprs">${buckets.map(x => `<div class="hlpr${x === top && top.n > n * CLEAR ? ' top' : ''}"><span class="hlprl">${esc(x.label)}</span><span class="hlprb" aria-hidden="true"><i style="width:${Math.round(x.n / n * 100)}%"></i></span><b>${x.n} of ${n}</b></div>`).join('')}</div>`;
+      body = `<p class="hlphead">${esc(head2)}</p><p>${esc(sub)}${late ? ` ${late} of them ${late === 1 ? 'uses' : 'use'} a reading filled in later from past records.` : ''}</p><div class="hlprs">${buckets.map(x => `<div class="hlpr${x === top && top.n > n * CLEAR ? ' top' : ''}"><span class="hlprl">${esc(x.label)}</span><span class="hlprb" aria-hidden="true"><i style="width:${Math.round(x.n / n * 100)}%"></i></span><b>${x.n} of ${n}</b></div>`).join('')}</div>`;
     }
     return `<section class="hlogcard hlpc" data-pc="${k}"><div><h3 class="hlsec">${esc(head)}</h3>${body}</div></section>`;
   }
@@ -457,7 +468,7 @@ window.sfcLogPage = (A, H, K) => {
     const chips = kinds.length ? `<div class="hlogchips hlpchips" role="group" aria-label="Fish">${[...kinds, '*'].map(k => `<button type="button" class="hlogchip" data-pf="${esc(k)}" aria-pressed="${k === patFish}">${k === patFish ? svg(IC.check, 18) : ''}${esc(k === '*' ? 'All fish' : k)}</button>`).join('')}</div>` : '';
     let cards;
     if (n < MIN_FISH || trips < MIN_TRIPS) {
-      const have = [['Water', [...new Set(es.map(e => e.cond && e.cond.sst && e.cond.sst.f).filter(v => typeof v === 'number'))].sort((a, b) => a - b).map(v => v.toFixed(1) + '°F')],
+      const have = [['Water', [...new Map(es.filter(e => e.cond && e.cond.sst && typeof e.cond.sst.f === 'number').map(e => [LG.sstTxt(e.cond), e.cond.sst.f]))].sort((a, b) => a[1] - b[1]).map(x => x[0])],
         ['Tide', [...new Set(es.map(e => e.cond && e.cond.tide ? STAGE_WORD[stage(e.cond.tide, e.t)] : null).filter(Boolean))]],
         ['Moon', [...new Set(es.map(e => e.cond && e.cond.moon ? MOON.find(m => m[0] === LG.moonBucket(e.cond.moon.lit))[1].toLowerCase() : null).filter(Boolean))]]].filter(r => r[1].length);
       const and = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];

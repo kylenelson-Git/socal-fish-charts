@@ -27,7 +27,8 @@ READ = """async () => {
   const log = await new Promise(r => { const q = indexedDB.open('sfc', 1); q.onsuccess = () => { const g = q.result.transaction('log').objectStore('log').getAll(); g.onsuccess = () => r(g.result); }; q.onerror = () => r([]); });
   const photos = await new Promise(r => { const q = indexedDB.open('sfc', 1); q.onsuccess = () => { const g = q.result.transaction('photos').objectStore('photos').getAll(); g.onsuccess = () => r(g.result.map(b => b.size)); }; q.onerror = () => r([]); });
   const get = k => JSON.parse(localStorage.getItem('sfc.' + k) || '[]');
-  return { marks: get('marks').map(m => [m.name, m.lat, m.lon]), routes: get('routes').map(x => [x.name, x.pts.length]), tracks: get('tracks').map(x => [x.name, x.pts.length]),
+  const tracks = await new Promise(r => { const q = indexedDB.open('sfc-tracks'); q.onerror = () => r([]); q.onsuccess = () => { const g = q.result.transaction('tracks').objectStore('tracks').getAll(); g.onsuccess = () => { q.result.close(); r(g.result); }; }; });   // tracks live in the larger database since Dec 23, 2026
+  return { marks: get('marks').map(m => [m.name, m.lat, m.lon]), routes: get('routes').map(x => [x.name, x.pts.length]), tracks: tracks.map(x => [x.name, x.pts.length]),
            log: log.map(e => [e.species, e.count, e.kept, !!e.photo, e.obs || false, e.seen ? e.seen.cur : null, e.cond && e.cond.sstF || null]).sort(), photos };
 }"""
 
@@ -35,7 +36,8 @@ READ = """async () => {
 READ_FULL = """async () => {
   const log = await new Promise(r => { const q = indexedDB.open('sfc', 1); q.onsuccess = () => { const g = q.result.transaction('log').objectStore('log').getAll(); g.onsuccess = () => r(g.result); }; q.onerror = () => r([]); });
   const get = k => JSON.parse(localStorage.getItem('sfc.' + k) || '[]'), by = k => (a, b) => String(a[k]).localeCompare(String(b[k]));
-  return { marks: get('marks').sort(by('name')), routes: get('routes').sort(by('name')), tracks: get('tracks').sort(by('name')), log: log.sort(by('id')) };
+  const tracks = await new Promise(r => { const q = indexedDB.open('sfc-tracks'); q.onerror = () => r([]); q.onsuccess = () => { const g = q.result.transaction('tracks').objectStore('tracks').getAll(); g.onsuccess = () => { q.result.close(); r(g.result); }; }; });   // tracks live in the larger database since Dec 23, 2026
+  return { marks: get('marks').sort(by('name')), routes: get('routes').sort(by('name')), tracks: tracks.sort(by('name')), log: log.sort(by('id')) };
 }"""
 def lost(seed, got, path=""):
     """Every key and value in the seeded item must still be there after a restore (the app may add fields, never drop or change them)."""

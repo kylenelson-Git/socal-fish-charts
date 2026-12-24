@@ -98,6 +98,9 @@ async def main():
             h = await press(pg, "#navFull"); check("big_dash_hides_whole", not h["nav"] and not h["dash"] and h["back"] and h["water"] and len(h["tools"]) >= 4 and "navdash" not in h["cls"], [h["nav"], h["water"], h["tools"], h["cls"]])
             h = await fix(pg, 33.44, -117.698); await pg.evaluate("sfcT.layers.apply()"); h = await st(pg); check("a_new_position_doesnt_bring_it_back", not h["nav"] and not h["dash"] and h["back"] and h["water"] and "navdash" not in h["cls"], [h["nav"], h["water"], h["cls"]])
             r = await press(pg, "#navBack"); check("it_comes_back_big", r["nav"] and r["dash"] and not r["nums"] and not r["water"], [r["nav"], r["dash"], r["water"]]); r = await press(pg, "#navDashBtn"); check("less_folds_to_the_small_bar", r["nav"] and not r["dash"] and r["nums"] and r["dashBtn"] == "Dash ▾" and r["full"], [r["dash"], r["dashBtn"]])
+            # the map drawn again while the big panel is up mustn't leave the Temps and Currents buttons put away after it
+            await press(pg, "#navDashBtn"); await pg.evaluate("sfcT.layers.apply()"); a = await st(pg); r = await press(pg, "#navDashBtn"); check("less_brings_the_temps_and_currents_buttons_back", a["dash"] and not a["water"] and not r["dash"] and r["water"], [a["water"], r["water"]])
+            await press(pg, "#navDashBtn"); await pg.evaluate("sfcT.layers.apply()"); r = await press(pg, "#navFull"); check("so_does_the_full_map", r["back"] and r["water"], r["water"]); await press(pg, "#navBack"); await press(pg, "#navDashBtn")
             h = await press(pg, "#navFull"); await pg.evaluate("(() => { const c = document.querySelector('#setDash'); c.checked = true; c.dispatchEvent(new Event('change')); })()"); h = await st(pg); check("the_setting_doesnt_bring_it_back", not h["nav"] and h["back"] and "navdash" not in h["cls"], [h["nav"], h["cls"]])
             await pg.evaluate("(() => { const c = document.querySelector('#setKn'); c.value = 15; c.dispatchEvent(new Event('change')); })()"); h = await st(pg); check("nor_does_a_new_cruising_speed", not h["nav"] and h["back"], h["nav"]); await close(ctx, "dash", errs)
 
@@ -108,6 +111,26 @@ async def main():
                 await pg.evaluate("m => document.querySelector(`#modes [data-mode=${m}]`).click()", m); s = await st(pg, 600); check(f"{m}_view_works", s["back"] and not clash(s, "back") and (m != "wind" or s["wx"]), [s["wx"], s["back"] and clash(s, "back")])
             s = await press(pg, "#btnLayers", 500); check("layers_open", s["opt"] and not s["nav"], s["opt"]); await tap(pg, 33.38, -117.72)
             await pg.evaluate("document.querySelector('#btnTrack').click()"); await quiet(pg); s = await st(pg, 900); check("recording_works", s["rec"] and not clash(s, "back"), [s["rec"], clash(s, "back")]); await close(ctx, "works", errs)
+
+        async def aging(k, big):   # Kyle's screenshot, Dec 23, 11:39 AM: a warning grew to "Last known" while Go To ran, and the taller label covered the tops of Dash and End
+            async def clear(name, s, last=True):   # the label and Home never touch the panel or its buttons, and each button can be tapped all over
+                r = await pg.evaluate("""() => ['#navEnd', '#navDashBtn', '#navFull'].map(q => { const e = document.querySelector(q), b = e.getBoundingClientRect(); let n = 0; for (let i = 0; i < 100; i++) { const h = document.elementFromPoint(b.left + b.width * (i % 10 + .5) / 10, b.top + b.height * (Math.floor(i / 10) + .5) / 10); if (h && e.contains(h)) n++; } return { q, n, b: [b.left, b.top, b.right, b.bottom] }; })""")
+                say = await pg.inner_text("#stamp"); whole = await pg.evaluate("[...document.querySelectorAll('#stamp .sl > *')].every(e => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 2)")
+                bad = [f"{m} on {n}" for m in ("stamp", "home") for n, b in [("panel", s["nav"])] + [(x["q"], x["b"]) for x in r] if hit(s[m], b)]
+                check(f"{name}_the_label_covers_nothing_of_the_panel", s["nav"] and not bad and all(x["n"] >= 88 for x in r) and whole and s["stamp"][2] <= s["W"], [bad, r, s["stamp"], s["nav"], say])
+                if last: check(f"{name}_it_says_last_known", "last known" in say.lower(), say)
+            near = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'storms_test.json'))); near["built"] = (FIX - datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%MZ"); near["storms"][0]["track"].append({"lat": 29.0, "lon": -116.0, "t": "2026-12-14 12:00 PM Mon", "kt": 45, "cls": "Tropical Storm"})
+            for what, storms in (("Small Craft Advisory", None), ("Hurricane Force Wind Warning", None), ("Hurricane Force Wind Warning", near)):
+                n = f"{k}_{'big' if big else 'small'}_{what.split()[0].lower()}{'_storm' if storms else ''}"; warn = {"properties": {**GALE["properties"], "id": "urn:test:" + what, "event": what}}
+                ctx, pg, errs = await page(SIZES[k], state={"navDash": big}, alerts=[warn], storms=storms)
+                await pg.evaluate("t => { document.documentElement.style.setProperty('--safe-t', t + 'px'); dispatchEvent(new Event('resize')); }", 0 if k.startswith("side") else 47)   # an iPhone's clock and camera
+                s = await steer(pg); await clear(n + "_checked", s, last=False)
+                await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.abort()); await pg.clock.fast_forward(40 * 60000); await st(pg, 900); await quiet(pg); s = await fix(pg, *A, ms=600); await shot(pg, "aging-" + n); await clear(n + "_unchecked", s)
+                await press(pg, "#navFull"); s = await press(pg, "#navBack", 500); await clear(n + "_brought_back", s)
+                # and the warning getting old while the panel is away
+                await pg.unroute("https://api.weather.gov/alerts/active*"); await close(ctx, n, errs)
+                ctx, pg, errs = await page(SIZES[k], state={"navDash": big}, alerts=[warn], storms=storms); await steer(pg); await press(pg, "#navFull"); await pg.route("https://api.weather.gov/alerts/active*", lambda r: r.abort()); await pg.clock.fast_forward(40 * 60000); await st(pg, 900); await quiet(pg); await fix(pg, *A)
+                s = await press(pg, "#navBack", 500); await clear(n + "_aged_while_hidden", s); await close(ctx, n + "_hidden", errs)
 
         async def gps():   # an old boat position never passes for a new one
             ctx, pg, errs = await page(); await steer(pg); h = await press(pg, "#navFull"); check("good_gps_no_alarm", not h["alarm"] and h["backText"] == "2.0 nm", h["backText"])
@@ -217,7 +240,7 @@ async def main():
             await press(pg, "#navDashBtn"); h = await press(pg, "#navFull"); await shot(pg, f"look-{k}-hidden"); check(f"{k}_button_reads", (h["ink"] or 0) >= 4.5, h["ink"]); a = h["bg"]; await pg.evaluate("window.__gpsErr(3)"); h = await st(pg); await shot(pg, f"look-{k}-no-gps"); check(f"{k}_alarm_reads_and_differs", (h["ink"] or 0) >= 4.5 and h["bg"] != a, [h["ink"], h["bg"]])
             red = await pg.evaluate("getComputedStyle(document.querySelector('#navBack')).filter"); check(f"{k}_button_red_only_in_night_vision", ("sdnv" in red) == (k == "nv"), red); await close(ctx, f"look_{k}", errs)
 
-        jobs = [("basics", basics), ("dash", dash), ("works", works), ("gps", gps), ("trust", trust), ("quietly", quietly), ("pages", pages), ("arrive", arrive), ("lasts", lasts), ("keys", keys), ("cutout", cutout), ("low", low)] + [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS] + [(f"numbers_{k}", lambda k=k: numbers(k)) for k in ("320", "360", "375", "390")] + [(f"sideways_{w}", lambda w=w, h=h: sideways(w, h)) for w, h in ((568, 320), (667, 375), (844, 390), (932, 430))]
+        jobs = [("basics", basics), ("dash", dash), ("works", works), ("gps", gps), ("trust", trust), ("quietly", quietly), ("pages", pages), ("arrive", arrive), ("lasts", lasts), ("keys", keys), ("cutout", cutout), ("low", low)] + [(f"size_{k}", lambda k=k: sizes(k)) for k in SIZES] + [(f"look_{k}", lambda k=k: look(k)) for k in LOOKS] + [(f"numbers_{k}", lambda k=k: numbers(k)) for k in ("320", "360", "375", "390")] + [(f"sideways_{w}", lambda w=w, h=h: sideways(w, h)) for w, h in ((568, 320), (667, 375), (844, 390), (932, 430))] + [(f"aging_{k}_{'big' if g else 'small'}", lambda k=k, g=g: aging(k, g)) for k in ("320", "390", "side", "side_small") for g in (False, True)]
         sem = asyncio.Semaphore(3)
         async def run(name, f):
             if only and name not in only.split(','): return

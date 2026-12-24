@@ -183,6 +183,25 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
   #readout { right: auto; width: calc(330px + var(--safe-l)); padding-right: 14px; border-radius: 0 14px 0 0; max-height: calc(100vh - max(68px + var(--safe-t), var(--tb, 0px) + 2px) - var(--low)); max-height: calc(100dvh - max(68px + var(--safe-t), var(--tb, 0px) + 2px) - var(--low)); }
 }
 @media (max-height: 600px) and (min-width: 900px) { #readout { max-height: calc(100vh - 96px - var(--safe-t)); max-height: calc(100dvh - 96px - var(--safe-t)); } }   /* a large phone on its side */
+/* the boat's own position, copied by a tap on the boat (Dec 23): big enough to read out over the radio */
+#readout.me .pos { min-height: 44px; font-size: 18px; } #readout.me .mest { display: flex; align-items: center; gap: 6px; } #readout.me .mest.ok { color: var(--ok); } #readout.me .mest.bad { color: var(--sd-danger-text, #a8101c); }
+#readout.me .mewhy { font-size: 14px; line-height: 1.3; margin: 0 0 6px; }
+#readout.me .mepos { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: clamp(20px, 6.2vw, 26px); font-weight: 750; line-height: 1.25; font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text; } #readout.me .mepos span { white-space: nowrap; }
+#readout.me .mesub { font-size: 13px; color: var(--sub); margin: 1px 0 9px; font-variant-numeric: tabular-nums; }
+#readout.me .row { display: flex; gap: 8px; } #readout.me .row .btn { flex: 1 1 0; width: auto; min-height: 50px; padding: 0 6px; font-size: 16px; } #readout.me #meHere { background: var(--chip); color: var(--ink); }
+html[data-sd="nv"] #readout.me :is(.mest, .mewhy) { color: var(--ink); } html[data-sd="nv"] #readout.me .mewhy.mxrow { background: none; } html[data-sd="nv"] #readout.me #meGo { background: #000; border: 1px solid var(--ink); color: var(--ink); }   /* the red filter leaves too little of a green, a yellow or a blue */
+@media (max-height: 480px) and (max-width: 899px) { #readout.me .mepos { font-size: 19px; gap: 0 10px; } #readout.me:has(.mewhy:not([hidden])) .mesub { display: none; } #readout.me .mewhy { margin-bottom: 4px; } #readout.me .mepos:has(+ .mesub) { margin-bottom: 3px; } }   /* on its side: one line, and the warning says what matters */
+@media (max-height: 480px) and (max-width: 899px) {   /* on its side under the Go To panel there's only a strip of map: the card lies flat along the bottom, two rows */
+  body.navigating #readout.me:not([hidden]) { display: grid; grid-template: "head pos x" auto "sub row row" auto / minmax(150px, auto) 1fr 44px; gap: 2px 12px; align-items: center; width: auto; right: 0; border-radius: 14px 14px 0 0; padding-top: 4px; padding-bottom: 6px; }
+  body.navigating #readout.me .pos { display: contents; } body.navigating #readout.me .mest { grid-area: head; } body.navigating #readout.me .pos .x { position: static; grid-area: x; }
+  body.navigating #readout.me .mepos { grid-area: pos; justify-content: flex-end; margin: 0; } body.navigating #readout.me :is(.mesub, .mewhy) { grid-area: sub; margin: 0; font-size: 13px; line-height: 1.2; max-width: 250px; padding-block: 3px; }
+  body.navigating #readout.me .row { grid-area: row; margin: 0; } body.navigating #readout.me .row .btn { min-height: 48px; }
+  body.navigating.spot-open:not(.routing):has(#readout.me) #anchorBar { left: calc(8px + var(--safe-l)); right: calc(66px + var(--safe-r)); bottom: var(--ab, calc(var(--low) + 120px)); }
+}
+@media (max-height: 360px) and (max-width: 899px) {   /* the smallest phones on their side, with a warning at the top and wide letters: the position keeps to one line, and the panel's last line steps aside, since the card says the same about the GPS */
+  body.navigating #readout.me:not([hidden]) { grid-template: "head pos pos x" auto "sub sub row row" auto / 172px 70px 1fr 44px; row-gap: 0; padding-top: 2px; padding-bottom: 3px; } body.navigating #readout.me :is(.mesub, .mewhy) { font-size: 12px; padding-block: 1px; }
+  body.navigating #readout.me .mest { font-size: 16px; line-height: 1.2; } body.navigating #readout.me .mepos { font-size: 17px; } body.navigating:has(#readout.me:not([hidden])) #navSub { display: none; }
+}
 #readout .snote { display: block; color: var(--sub); font-size: 13px; }
 #readout .mxrow .snote { display: inline; color: inherit; font-size: inherit; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -237,7 +256,9 @@ table.buoys .n { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .lbl::before { display: none; }
 .buoytag { background: #0b2239; color: #fff; border-radius: 6px; font: 600 12px/1 system-ui, sans-serif; padding: 4px 5px; white-space: nowrap; border: 1px solid #fff; }
 /* your boat: a red arrow with a white rim (a dot when stopped), and a slow pulse */
-.boat { pointer-events: none; }
+.boat { pointer-events: none; border-radius: 50%; } .boat > * { pointer-events: none; }
+.boat.leaflet-interactive::before { content: ""; position: absolute; inset: -6px; border-radius: 50%; }   /* 56 px to tap, for wet hands */
+body:is(.routing, .placing) .boat.leaflet-interactive { pointer-events: none; }   /* choosing a place or a route: every touch goes to the map, or to the point being dragged */
 .boat svg { position: absolute; left: 0; top: 0; width: 44px; height: 44px; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6)); }
 .boat .arrow { fill: #e8112d; stroke: #fff; stroke-width: 3.2; stroke-linejoin: round; paint-order: stroke; display: none; }
 .boat .dot { fill: #e8112d; stroke: #fff; stroke-width: 4; }
@@ -297,6 +318,7 @@ body.navigating #topLeft { z-index: 965; }
 .list li select { width: auto; min-height: 40px; font-size: 16px; }
 .list li input[type=text] { flex: 1; min-height: 40px; font-size: 16px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
 .list li button.on { background: var(--navy); color: #fff; }
+#trackList li { flex-wrap: wrap; row-gap: 8px; } #trackList .t { flex: 1 0 100%; } #trackList li button { min-width: 44px; } #trackList li button:last-child { margin-left: auto; }   /* a track's name on its own line, its buttons under it, delete apart at the right */
 
 .tidebox { margin-top: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .tidehead { display: flex; align-items: center; gap: 10px; }
@@ -520,7 +542,7 @@ details.more summary::-webkit-details-marker { display: none; }
 .nd i { font-style: normal; font-size: 11.5px; color: #d5e2f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nd.go { background: rgba(255, 0, 200, .2); } .nd.bad b { color: #ff9e9e; }
 .nd-more { text-align: center; font-size: 14px; color: #e6eef8; margin-top: 6px; }
-body.navdash #tools { display: none; }
+body.navdash #tools > :not(#btnLayers) { display: none; }   /* the big dash leaves room for one button: the map's views and switches */
 /* Full map: a tab on the panel's lower edge hides all of Go To; #navBack, in its place at the upper right, brings it back */
 #navFull { position: absolute; right: calc(8px + var(--safe-r)); top: calc(100% - 14px); min-width: 112px; height: 46px; padding: 0; border: 0; background: none; color: #fff; display: grid; justify-items: end; align-items: end; }
 #navFull span { padding: 5px 14px 7px; border: 2px solid #ff00c8; border-top: 0; border-radius: 0 0 14px 14px; background: #0b1c2c; font: 800 14px/18px system-ui, sans-serif; white-space: nowrap; } #navFull i { font-style: normal; }
@@ -541,7 +563,18 @@ body.navdash #tools { display: none; }
   .nd-more { grid-area: more; margin: 4px 0 0; font-size: 12px; line-height: 15px; text-wrap: balance; } .nd-more:empty { margin: 0; } .nd-grid { grid-area: tiles; margin: 0; gap: 4px; grid-auto-rows: 1fr; } .nd { padding: 2px 2px 3px; align-content: center; } .nd small { line-height: 12px; } .nd b { line-height: 24px; } .nd i { line-height: 13px; }
   #navbar.ndmore::after { content: '▾'; position: absolute; left: 50%; bottom: 3px; width: 34px; margin-left: -17px; border-radius: 12px; background: #ffd23f; color: #0b1c2c; font: 800 16px/20px system-ui, sans-serif; text-align: center; pointer-events: none; } }   /* too tall even so (larger text, a very low window): it scrolls, and the arrow says there's more */
 @media (min-height: 360px) and (max-height: 480px) and (min-width: 480px) and (max-width: 899px) { .nd b { font-size: 28px; line-height: 30px; } .nd-steer:not(.denied) .nd-t { font-size: 27px; } }
-body.navigating #views { display: none; }
+body.navigating #topLeft > #views { display: none; }
+/* while Go To runs, Layers starts with the views and their key (viewsPlace) and stops under the steering numbers */
+body.navigating #optPanel, body.navigating.routing #optPanel { --tab: 30px; --bar: 0px; --watch: 0px; max-height: calc(100vh - var(--low) - var(--nb, 200px) - var(--tab) - var(--bar) - var(--watch)); max-height: calc(100dvh - var(--low) - var(--nb, 200px) - var(--tab) - var(--bar) - var(--watch)); }   /* --tab: the Full map tab hanging under the numbers */
+body.navigating.routing #optPanel { --bar: calc(var(--rbh, 130px) + 14px); } body.navigating.anchored #optPanel { --watch: 96px; }   /* an open route below it, the anchor watch above it */
+@media (max-height: 600px) { body.navigating.routing #tools > :not(#btnLayers) { display: none; } }
+@media (max-height: 600px) { body.navdash:has(#wxBar:not([hidden])) #tools { display: none; } }   /* no room there for the button and the wind's hours: the hours stay */
+@media (max-height: 480px) {   /* held sideways: as many columns of buttons as it takes to stay clear of the steering numbers, and Layers takes the room of the wind's hours and an open route while it's open. The big dash fills the screen */
+  body.navigating #tools { max-height: calc(100vh - var(--low) - var(--nb, 200px) - 6px); max-height: calc(100dvh - var(--low) - var(--nb, 200px) - 6px); }
+  body.navigating #optPanel, body.navigating:is(.routing, .anchored) #optPanel { --tab: 0px; --bar: 0px; --watch: 0px; } body.navigating.routing #optPanel { bottom: var(--low); }
+  body.navdash #tools, body.navigating.opt-open :is(#wxBar, #routebar) { display: none; } }
+@media (max-height: 360px) { body.navdash #wxBar { display: none; } }   /* the smallest phones sideways: the dash would cover the hours */
+#optPanel #views { display: block; width: auto; min-width: 0; max-width: none; border-radius: 10px; box-shadow: none; } #optPanel #modes { width: auto; } #optPanel #legend { display: block; width: auto; max-width: none; max-height: none; } #optPanel #legend:not(.mini) { min-width: 0; } #optPanel #legend[hidden] { display: none; } #optPanel #legend.mini { min-height: 28px; } #optPanel #legend.mini::after { height: 100%; }   /* there it takes a tap on itself only, never on the switches under it */
 #readout .btn.go { background: #ff00c8; color: #fff; }
 .blk { display: inline-block; font: 800 12px/1 system-ui, sans-serif; color: #0b2239; background: rgba(255, 255, 255, .85); border: 1px solid #1e293b; border-radius: 6px; padding: 2px 5px; }
 @media (min-width: 900px) { #navbar { left: calc(390px + var(--safe-l)); right: calc(70px + var(--safe-r)); padding-left: 12px; padding-right: 12px; border-radius: 0 0 14px 14px; } }   /* (already clear of the camera cut-out, so its padding doesn't count it again) */
@@ -621,7 +654,7 @@ body.navigating #views { display: none; }
 #planRequest { resize: vertical; }
 #requestNote:empty { display: none; }
 #applyRequest { margin-top: 10px; }
-#planOut { scroll-margin-top: 12px; }
+#planOut { scroll-margin-top: 12px; scroll-margin-bottom: calc(12px + var(--safe-b)); }
 #planOut:focus { outline: none; }   /* focus lands here only so a screen reader starts at the plan */
 #planBox { scroll-margin-top: 60px; } #hpage #planBox { scroll-margin-top: 260px; }   /* the page's own title and tabs stay above it */
 #planForm[hidden], #planNote:empty, #planWhy:empty { display: none; }
@@ -711,20 +744,30 @@ button.fc { border: 0; background: none; color: inherit; font: inherit; font-siz
 .bait { margin: 4px 0; } .bait.here { margin: 2px 0 8px; } .bait .baitlist { font-size: 18px; font-weight: 800; }
 .baiticon .bm { width: 34px; height: 34px; box-sizing: border-box; border-radius: 17px; background: #fff; color: #0b2239; border: 2px solid #0b2239; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
 .baiticon .bm .ic { width: 26px; height: 26px; display: block; }
+.baiticon .bm { position: relative; } .baiticon .bm::before { content: ''; position: absolute; inset: -8px; } .baiticon.far .bm::before { inset: -18px; }
+.baiticon.far .bm { width: 12px; height: 12px; margin: 11px; border-radius: 6px; background: #0b2239; border: 2px solid #fff; }
 .baitsvg { display: inline-block; width: 1.35em; height: 1.35em; vertical-align: -.3em; }
 .baitsvg .ic { width: 100%; height: 100%; display: block; }
 /* the printmaker look (Kyle, Dec 14): a disc in the look's paper, a ring and the boat in its ink, a paper halo so it reads over any layer */
-html[data-sd] .baiticon .bm { background: var(--sd-page); color: var(--sd-ink); border: 2px solid var(--sd-ink); box-shadow: 0 0 0 1.5px var(--sd-page), 0 1px 3px rgba(0, 0, 0, .3); }
-html[data-sd="sun"] .baiticon .bm { border-width: 3px; }   /* heavier for glare */
+html[data-sd] .baiticon.far .bm { background: var(--sd-ink); border: 2px solid var(--sd-page); }
+html[data-sd] .baiticon:not(.far) .bm { background: var(--sd-page); color: var(--sd-ink); border: 2px solid var(--sd-ink); box-shadow: 0 0 0 1.5px var(--sd-page), 0 1px 3px rgba(0, 0, 0, .3); }
+html[data-sd="sun"] .baiticon:not(.far) .bm { border-width: 3px; }   /* heavier for glare */
 html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-ink); border: 1.5px solid var(--sd-ink); }
+/* the map's own words are measured and placed by the app, so the browser never resizes them by itself */
+.landicon, .buoyd, .plc, .sname, .bname, .baiticon { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 /* the landings' fish counts: a sportboat on a pin, with the day's headline catch */
-.landicon .lm { position: relative; display: flex; align-items: flex-start; gap: 3px; }
-.landicon .lmc { width: 34px; height: 34px; border-radius: 17px; background: #fff; border: 2px solid #0b5cad; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
-.landicon .lmc svg { width: 29px; height: 21px; display: block; }
-.landicon .lm::after { content: ''; position: absolute; left: 16px; top: 33px; width: 2px; height: 11px; background: #0b5cad; border-radius: 1px; }
-.landicon .lml { margin-top: 9px; background: rgba(11, 34, 57, .9); color: #fff; font: 700 11px/1 system-ui, sans-serif; padding: 3px 6px; border-radius: 8px; white-space: nowrap; }
-.landicon .lm.old .lmc { border-color: #7d93a8; } .landicon .lm.old::after { background: #7d93a8; }
-.lz .landicon .lml { display: none; }
+.landicon .lm { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.landicon .lmc { position: absolute; left: calc(var(--s) / -2); top: calc(var(--s) / -2); width: var(--s); height: var(--s); box-sizing: border-box; border-radius: 50%; background: #fff; border: 2px solid #0b5cad; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+.landicon .lmc::before { content: ''; position: absolute; inset: calc((var(--s) - 48px) / 2); border-radius: 50%; }   /* a finger's room around a small boat */
+.landicon .lmc svg { width: 86%; height: 62%; display: block; }
+.landicon .lm em { position: absolute; left: calc(var(--s) / 2 - 9px); top: calc(var(--s) / -2 - 6px); min-width: 16px; height: 16px; box-sizing: border-box; padding: 0 4px; border-radius: 8px; background: #0b2239; color: #fff; font: normal 700 11px/16px system-ui, sans-serif; text-align: center; pointer-events: none; }
+.landicon .lm.old .lmc { border-color: #7d93a8; }
+.landicon .lmt { position: absolute; display: flex; flex-direction: column; align-items: flex-start; gap: 0; } .landicon .lmt.l { align-items: flex-end; } .landicon .lmt.m { align-items: center; }
+.landicon .lmt b { height: 17px; white-space: nowrap; font: 750 14px/17px system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: .01em; color: #14283c; text-shadow: 0 0 2px #fff, 0 0 3px #fff, 0 0 5px #fff, 0 0 6px rgba(255,255,255,.9); }
+.landicon .lml { display: flex; align-items: center; gap: 3px; height: 19px; box-sizing: border-box; background: rgba(11, 34, 57, .9); color: #fff; font: 700 11px/1 system-ui, sans-serif; padding: 0 6px; border-radius: 8px; white-space: nowrap; }
+.buoyd .buoytag { position: absolute; box-sizing: border-box; text-align: center; padding-left: 0; padding-right: 0; } .buoyd .buoydot { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 3px; background: #0b2239; border: 1.5px solid #fff; } .buoyd .buoydot::before { content: ''; position: absolute; inset: -18.5px; } .buoyd .buoytag::before { content: ''; position: absolute; inset: -12px -3px; }
+.landicon:focus, .buoyd:focus { outline: none; } .landicon:focus-visible .lmc, .buoyd:focus-visible .buoytag, .buoyd:focus-visible .buoydot { outline: 3px solid #ffb020; outline-offset: 2px; box-shadow: 0 0 0 7px #0b2239; }
+.sname { pointer-events: none; } .sname .lbl { position: absolute; height: 20px; box-sizing: border-box; padding: 0 6px; font: 400 12px/20px system-ui, -apple-system, "Segoe UI", sans-serif; white-space: nowrap; } .bname .borderlbl { display: block; width: max-content; height: 20px; box-sizing: border-box; }
 .landsvg { display: inline-block; width: 1.45em; height: 1.05em; vertical-align: -.15em; }
 .landsvg svg { width: 100%; height: 100%; display: block; }
 /* the bait card: a tap on a bait boat. The report in big type for a rocking boat; an old report in the warning color */
@@ -746,9 +789,10 @@ html[data-sd] #baitCard .baitsvg { background: var(--sd-page); color: var(--sd-i
 .night #baitCard .bcwhen.old { color: #ff9aab; } .night #baitCard .btn.go { background: #7d0f5c; }
 @media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) #baitCard .bcwhen.old { color: #ff9aab; } :where(html:not(.day):not(.sun)) #baitCard .btn.go { background: #7d0f5c; } }
 #landCard { max-height: calc(100vh - 110px - var(--safe-b)); overflow: auto; }
-#landCard > p, #landCard > label, #landCard > .chips, #landCard > ul, #landCard > h3 { margin-left: 14px; margin-right: 14px; }
+#landCard > p, #landCard > .ldsum, #landCard > label, #landCard > .chips, #landCard > ul, #landCard > h3 { margin-left: 14px; margin-right: 14px; }
 #landCard .chips { margin-top: 6px; margin-bottom: 4px; }
 #landCard .lf { display: block; margin-top: 12px; font-size: 13px; font-weight: 600; color: var(--sub); } #landCard .lf select { display: block; margin-top: 5px; font-size: 16px; padding: 8px; border-radius: 10px; }
+.ldbait { display: flex; align-items: center; gap: 8px; width: calc(100% - 28px); margin: 10px 14px 0; min-height: 44px; padding: 4px 12px; box-sizing: border-box; border: 1.5px solid var(--line); border-radius: 10px; background: none; color: inherit; font: 600 15px/1.25 system-ui, sans-serif; text-align: left; } .ldbait .ic { width: 26px; height: 26px; flex: none; } .ldbait span { flex: 1; } .ldbait > i:last-child { font-style: normal; }
 .ldsum { font-size: 15px; line-height: 1.45; }
 .ldland { font-size: 15px; margin-top: 14px; margin-bottom: 2px; } .ldland a { font-size: 13px; font-weight: 600; margin-left: 4px; }
 .ldboats { list-style: none; padding: 0; } .ldboats li { padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.45; }
@@ -996,21 +1040,28 @@ html[data-sd="nv"] :is(.nd, .nd-steer) { background: rgba(255, 255, 255, .035); 
 .asbusy { margin: 8px 0; padding: 9px 11px; border-radius: 10px; background: #e3effd; color: #0b2f5c; font-size: 14.5px; font-weight: 600; }
 .aswarn { margin: 8px 0; padding: 9px 11px; border-radius: 10px; background: #fff4d6; color: #3d2c00; font-size: 14px; line-height: 1.4; }
 #addSpots textarea { min-height: 84px; }
-.aslist { list-style: none; counter-reset: as; margin: 6px 0; padding: 0; max-height: 26vh; overflow: auto; }
-.aslist li { counter-increment: as; display: grid; grid-template-columns: 30px 1fr; align-items: center; column-gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
-.aslist li::before { content: counter(as); grid-row: span 2; width: 26px; height: 26px; border-radius: 13px; background: #1d6fe0; color: #fff; font-size: 12.5px; font-weight: 800; display: grid; place-items: center; }
-.aslist li b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .aslist li small { grid-column: 2; color: var(--sub); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.aslist li.doubt::before { background: #d97706; } .aslist li.doubt small { color: #a34a00; font-weight: 600; }
+.aslist { list-style: none; counter-reset: as; margin: 2px 0; padding: 0; }
+.aslist li { counter-increment: as; display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: start; gap: 4px 12px; padding: 9px 0 10px; border-bottom: 1px solid var(--line); cursor: pointer; } .aslist li:last-child { border-bottom: 0; }
+.aslist li::before { content: counter(as); grid-row: 1 / span 4; width: 26px; height: 26px; border-radius: 13px; background: #1d6fe0; color: #fff; font-size: 12.5px; font-weight: 800; display: grid; place-items: center; } .aslist li > * { grid-column: 2; }
+.aslist .aspos { min-height: 26px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 15px; font-weight: 700; line-height: 26px; text-align: left; font-variant-numeric: tabular-nums; cursor: pointer; }
+.aslist li small { color: var(--sub); font-size: 13px; line-height: 1.35; } .asname0, #asFound.quiet { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.card input.asname { min-height: 46px; margin: 2px 0 0; padding: 8px 12px; } input.asname::placeholder { color: var(--sub); opacity: 1; }
+.asstrip { display: block; padding: 2px 6px; border: 1px solid var(--line); border-radius: 8px; background: #fff; overflow: hidden; } .asstrip canvas { display: block; width: 100%; height: 58px; object-fit: contain; }
+.aslist li.doubt::before { background: #d97706; } .aslist li.doubt small:not(.ashad) { color: #a34a00; font-weight: 600; } .aslist li.had::before { background: none; color: var(--sub); box-shadow: inset 0 0 0 1.5px var(--sub); }
 .aslist li.more { display: block; color: var(--sub); cursor: default; } .aslist li.more::before { display: none; }
 .aspin { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 12px; background: #1d6fe0; color: #fff; border: 2px solid #fff; font: 800 11.5px/1 system-ui, sans-serif; box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
 .aspin.doubt { background: #d97706; }
 #plotBox .plothow { margin: 10px 0 4px; } #plotBox .plothow summary { font-weight: 700; min-height: 40px; display: flex; align-items: center; cursor: pointer; }
 #plotBox .steps, #otherBox .steps { margin: 6px 0 10px; padding-left: 20px; font-size: 14.5px; line-height: 1.4; } #plotBox .steps li, #otherBox .steps li { margin: 6px 0; }
 #plotBox .row .btn { min-width: 0; flex: 1 1 30%; }
-@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .asbusy { background: #132a45; color: #cfe3ff; } :where(html:not(.day):not(.sun)) .aswarn { background: #3d3210; color: #ffe9a8; } :where(html:not(.day):not(.sun)) .aslist li.doubt small { color: #ffb86b; } }
-:where(html.night) .asbusy { background: #132a45; color: #cfe3ff; } :where(html.night) .aswarn { background: #3d3210; color: #ffe9a8; } :where(html.night) .aslist li.doubt small { color: #ffb86b; }
-#addSpots.has { max-height: 58dvh; } #addSpots.has #asIntro { display: none; } #addSpots.has textarea { min-height: 62px; height: 62px; } #addSpots.has .aslist { max-height: 17vh; }
+@media (prefers-color-scheme: dark) { :where(html:not(.day):not(.sun)) .asbusy { background: #132a45; color: #cfe3ff; } :where(html:not(.day):not(.sun)) .aswarn { background: #3d3210; color: #ffe9a8; } :where(html:not(.day):not(.sun)) .aslist li.doubt small:not(.ashad) { color: #ffb86b; } }
+:where(html.night) .asbusy { background: #132a45; color: #cfe3ff; } :where(html.night) .aswarn { background: #3d3210; color: #ffe9a8; } :where(html.night) .aslist li.doubt small:not(.ashad) { color: #ffb86b; }
+#addSpots.has { max-height: 64dvh; padding-bottom: 0; } #addSpots.has #asIntro { display: none; } #addSpots.has textarea { min-height: 62px; height: 62px; } #addSpots.has .asadd { position: sticky; bottom: 0; z-index: 1; margin: 0; padding: 8px 0 12px; background: var(--panel); } #addSpots.kb .aspick { display: none; }
+@media (max-height: 600px) { #addSpots.has { max-height: 54dvh; } }
+@media (max-height: 520px) { #addSpots.has { max-height: calc(100dvh - 20px); } }
 #addSpots.has .aswarn { font-size: 13px; padding: 7px 10px; }
+:where(html.night) .asstrip { background: #000; } :where(html.night) .asstrip canvas { filter: invert(1) brightness(.88); }
+html[data-sd="nv"] .aslist li.doubt::before { color: #000; }   /* (Night vision turns white and orange into the same red) */
 #addSpots.miss #asIntro { display: none; } #asPhoto { margin: 8px 0; } #asPhoto canvas { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); } :where(html.night) #asPhoto canvas { filter: brightness(.75); }
 
 .planhow { margin: 8px 0; font-size: 14px; line-height: 1.4; }   /* v0.18.4: how to fish it */
@@ -1117,6 +1168,13 @@ button.beta::after { inset: -13px -8px; }
 #planOut .warning-group { margin:12px 0 4px; font-size:16px; }
 #planOut .planverdict { overflow-wrap:anywhere; }
 
+/* Editing a saved catch: which one, the way to a new one, and the question before a different fish replaces it */
+#lfTitle:focus { outline: none; }
+.lfold { display: flex; align-items: center; gap: 12px; margin-top: 12px; } .lfold[hidden], .lfask[hidden] { display: none; }
+.lfold p { flex: 1; min-width: 0; margin: 0; line-height: 1.4; overflow-wrap: anywhere; } .lfold .btn { flex: none; min-height: 44px; padding: 0 16px; }
+.lfask { display: grid; gap: 8px; padding: 12px 14px calc(12px + var(--safe-b)); border-top: 1px solid var(--line); } .lfask p { margin: 0 0 2px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; } .lfask .btn { width: 100%; min-height: 48px; font-size: 16px; }
+#logForm:has(> .lfask:not([hidden])) .lf-foot { display: none; }
+
 /* Where a catch was: the card at the top of Log a catch, and the pin on the map */
 .lfwhere { margin-top: 12px; padding: 4px 12px 12px; border: 1px solid var(--line); border-radius: 12px; }
 .lfwtop { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
@@ -1140,7 +1198,7 @@ button.beta::after { inset: -13px -8px; }
 #placeBar { display: none; }
 body.placing #placeBar { display: flex; align-items: center; justify-content: center; position: fixed; z-index: 1160; top: 0; left: 0; right: 0; height: calc(52px + var(--safe-t)); padding-top: var(--safe-t); box-sizing: border-box; background: var(--sd-top, var(--navy)); color: var(--sd-top-ink, #fff); font-size: 17px; font-weight: 700; }
 body.placing #toast { top: calc(60px + var(--safe-t)) !important; bottom: auto !important; }
-html body :is(#logForm #lfMove, #placeCard #plCancel).btn.ghost { background: var(--sd-chip, var(--chip)); color: var(--sd-ink, var(--ink)); border: 1px solid var(--sd-rule, var(--line)); }
+html body :is(#logForm #lfMove, #logForm #lfNew, #logForm #lfAskOld, #placeCard #plCancel).btn.ghost { background: var(--sd-chip, var(--chip)); color: var(--sd-ink, var(--ink)); border: 1px solid var(--sd-rule, var(--line)); }
 body.placing > :not(#map, #placeBar, #placeCard, #toast, script, style) { visibility: hidden !important; }
 body.placing #map .leaflet-control-container { visibility: hidden; }
 body.placing #map .leaflet-pane :is(.leaflet-interactive:not(.placepin), canvas) { pointer-events: none !important; }
@@ -1219,6 +1277,7 @@ body.spot-open #hud { display: none; }
 #opTools { display: grid; grid-template-columns: repeat(6, minmax(max-content, 1fr)); gap: 4px; } #opTools button { min-width: 0; height: 48px; padding: 0; display: grid; justify-items: center; align-content: center; gap: 0; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--ink); font-size: 11px; font-weight: 600; letter-spacing: -.25px; white-space: nowrap; }
 #opTools .ic, #opTools svg { width: 23px; height: 23px; } #opTools svg { stroke: currentColor; stroke-width: 2; fill: currentColor; } #opTools svg [fill="none"] { fill: none; } #opTools button.on, #opTools button.rec { background: var(--navy); color: #fff; }
 @media (max-width: 359px), (max-height: 480px) and (max-width: 640px) { #dayBar .segs { gap: 4px; } #dayBar .seg button { font-size: 11.5px; padding: 0 1px; letter-spacing: -.3px; } }
+@media (max-width: 359px) { #tempOpts:has(#obTracks:not([hidden])) button { font-size: 11.5px !important; letter-spacing: -.3px; }   /* five switches in a row where letters are wide */ }
 @media (max-width: 359px) { #opTools button { font-size: 9.6px; } #optPanel .optrow:not(.scrolls) button { font-size: 12.5px; } #credits { font-size: 10.5px; } #optPanel .beta { font-size: 12.5px; } }
 /* on its side, the panel stands at the right and leaves the views and the key in sight */
 @media (max-height: 480px) { #optPanel { left: auto; width: calc(100vw - 226px - var(--safe-l)); max-height: calc(100vh - var(--low) - 50px); } }
