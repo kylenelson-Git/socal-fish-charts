@@ -9279,7 +9279,7 @@ const nameLike = t => { const x = t.replace(/[^\p{L}\p{N} '&#./()-]/gu, ' ').rep
 // across: degrees and minutes, the longitude first, all on one line. Nothing but marks inside each of the two ("Hump 118, 33 25" and "117 22 27, 45" aren't that), and no depth at the end
 const ACROSS = (g => new RegExp(`(?:^|[^\\d.])1[0-2]\\d${g}(?:[0-5]?\\d${g})?[0-5]?\\d(?:\\.\\d+)?(?:[^\\d.\\p{L}]|\\.(?!\\d)|(?:W(?:est)?|N(?:orth)?|lat(?:itude?)?)(?!\\p{L}))+(?:2[1-9]|3[0-5])${g}[0-5]?\\d(?:\\.\\d+)?(?![\\d./]|\\s*(?:ft|feet|fm|fathoms?|m|met(?:er|re)s?)(?!\\p{L}))`, 'iu'))('(?:[ \\u00a0°º˚′’\'″”"-]|(?:deg(?:rees?)?|min(?:utes?)?)\\.?)+'), across = t => ACROSS.test(t);
 // a position that couldn't be used ("Far reef 36 48.0N 121 54.0W", "Cave 33 18.4N" with no longitude) is counted as left out, never taken for the next spot's name
-const POSLIKE = /(?:^|[^\d.])(?:(?:2[1-9]|[34]\d)(?:[\s°-]+\d{1,2}\.\d+|\.\d{2,}|\.\d{2}\.\d+)[\s°'"]*(?:N(?![A-Za-z])|[,;\s/N]+[-W]?\s*1[0-2]\d[.\s°-]+\d)|1[0-2]\d(?:[\s°-]+\d{1,2}\.\d+|\.\d{2,})[\s°'"]*W(?![A-Za-z]))/i;
+const POSLIKE = /(?:^|[^\d.])(?:(?:2[1-9]|[34]\d)(?:[\s°-]{1,6}\d{1,2}\.\d+|\.\d{2,}|\.\d{2}\.\d+)[\s°'"]{0,6}(?:N(?![A-Za-z])|[,;\s/N]{1,6}[-W]?\s{0,3}1[0-2]\d[.\s°-]+\d)|1[0-2]\d(?:[\s°-]{1,6}\d{1,2}\.\d+|\.\d{2,})[\s°'"]{0,6}W(?![A-Za-z]))/i;
 function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, lon, c, raw, at: its line }], bad }
   const spots = [], bad = [], link = t => { t = String(t); return /%[2C]/i.test(t) ? t.replace(/%C2%B0/gi, '°').replace(/%2C/gi, ',').replace(/%20/g, ' ').replace(/%22/g, '"').replace(/%27/g, '\'') : t; }, fix = t => ocrFix(link(t)).trim(), sq = t => t.replace(/\s+/g, ' '), solo = t => { const m = t.match(/\d+(?:\.\d+)?/g) || []; return m.length === 1 ? (m[0].split('.')[1] || '').length : 9; };   // link: the marks in a map link as they are; solo: how many decimals the only number on a line has
   const decs = t => { const m = t.match(/\d+(?:\.\d+)?/g) || ['']; return (m[m.length - 1].split('.')[1] || '').length; }, bare = t => !!t && /\d/.test(t) && !/\p{L}{2}/u.test(t.replace(/lat(?:itude)?|lon(?:g(?:itude)?)?|lng|north|west|deg(?:rees)?|depth|feet|ft/gi, ''));   // decs: the decimals of its last number; bare: numbers with no name
@@ -9311,7 +9311,7 @@ function parseBlock(lines) {   // lines: [{ t, c }] → { spots: [{ name, lat, l
     if (r && inBox(r.lat, r.lon)) {
       let name = nameLike(r.name); if (!name && pend) { name = pend; const same = t => { const q = parseLine(ocrFix(t)); return !!q && q.lat === r.lat && q.lon === r.lon && (!q.two || r.two); }, [a, b] = [`${pend}, ${raw}`, `${raw} ${pend}`]; raw = same(a) || !same(b) ? a : b; }   // (the comma keeps a name ending in N or W from being read as a hemisphere; a name ending in numbers can change how the position reads, so then it goes after)
       spots.push({ name: name.slice(0, 60), lat: r.lat, lon: r.lon, c: c ?? null, raw, at, f: r.f, two: two || joined }); pend = '';
-    } else { const nm = r || POSLIKE.test(L) ? '' : nameLike(tidyName(L)); if (nm) pend = nm; else { pend = ''; if (/\d{2}/.test(L)) bad.push(L); } }
+    } else { const nm = r || POSLIKE.test(sq(L)) ? '' : nameLike(tidyName(L)); if (nm) pend = nm; else { pend = ''; if (/\d{2}/.test(L)) bad.push(L); } }
   }
   // an icon beside every name reads as the same stray letters ("PY Box Canyon", "PY Kelp edge"): drop them
   const firsts = spots.map(x => (x.name.match(/^(\S{1,3})\s+\S/) || [])[1]);
