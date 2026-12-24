@@ -159,7 +159,8 @@ button.beta::after { content: ''; position: absolute; inset: -12px -8px; }   /* 
 #rdAhead.t2 { font-size: 12px; gap: 3px; letter-spacing: -.2px; } #rdAhead.t2 .ahw { gap: 5px; } #rdAhead.t2 b { font-size: 12.5px; }
 #rdAhead.t3 { font-size: 11px; gap: 2px; letter-spacing: -.5px; } #rdAhead.t3 .ahw { gap: 4px; } #rdAhead.t3 b { font-size: 11px; }
 #rdAhead.t4 { white-space: normal; } #rdAhead.t4 .ahw { flex: 1; flex-wrap: wrap; gap: 0 5px; min-width: 0; } #rdAhead.t4 .ahw b { flex: 0 1 auto; }
-#readout:has(#rdAhead[aria-expanded=true]) { z-index: 961; }   /* opened with Go To running: over its panel while it's read */
+#readout:has(#rdAhead[aria-expanded=true]) { z-index: 961; }   /* opened with Go To running: over its panel while it's read, and no taller than leaves Go To's numbers in sight */
+#readout.lroom:has(#rdAhead[aria-expanded=true]) { max-height: var(--lroom); }
 #rdAheadMore { padding: 0 0 9px; line-height: 1.38; } #rdAheadMore table { border-collapse: collapse; margin: 0 0 6px; } #rdAheadMore :is(th, td) { text-align: left; padding: 1px 20px 1px 0; font-weight: 400; font-variant-numeric: tabular-nums; }
 #rdAheadMore td { font-size: 15px; font-weight: 700; color: var(--ink); } #rdAheadMore th[scope=row] { font-size: 15px; color: var(--ink); }
 #readout .row .btn { min-height: 44px; } #readout.brief .row .btn { white-space: nowrap; }

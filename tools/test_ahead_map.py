@@ -159,6 +159,19 @@ async def main():
             await look(pg, (32.9, -116.6), 10); c = await pg.evaluate(PAINT, [32.9, -116.6]); check("land_stays_land", c == ["0,0,0,0"], c[:4])
             await look(pg, GAP); await open_shelf(pg); await pg.click("#wbShelf .days button:has-text('Latest')"); s = await st(pg, 700); check("gone_with_the_predicted_day", not s["none"], s["none"]); await close(ctx, "gaps", errs)
 
+        async def names():   # the words on the stripes among the map's own names, marks and dots (the label rules)
+            hits = """() => { const bx = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }, hit = (a, b) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > 1 && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 1;
+              const L = [...document.querySelectorAll('.plc span, .sname .lbl, .borderlbl, .landicon .lmc, .landicon .lmt, .buoydot, .buoytag, .baiticon .bm, .mk, .boat, .leaflet-tooltip')].filter(e => e.getClientRects().length).map(e => [e.innerText.trim() || String(e.className), bx(e)]), n = [...document.querySelectorAll('.nopred')].map(bx);
+              const r = sfcT.map.getContainer().getBoundingClientRect(), z = sfcT.map.getZoom(); sfcT.map.eachLayer(m => { if (m.sfcTap && m.getLatLng) { const q = sfcT.map.latLngToContainerPoint(m.getLatLng()); L.push(['dot ' + (m.sfcName || ''), [q.x + r.left - 4, q.y + r.top - 4, q.x + r.left + 4, q.y + r.top + 4]]); } });
+              return { n: n.length, labels: L.length, over: n.flatMap(a => L.filter(b => hit(a, b[1])).map(b => b[0])) }; }"""
+            big = [one(d, n, pm, (32.2, 33.6, -118.8, -117.2)) for n, d in enumerate(DAYS) for pm in (False, True)]
+            for k in ("320", "390", "side"):
+                ctx, pg, errs = await page(vp=SIZES[k], data=book(big)); await pg.evaluate("sfcT.ahead.set('2026-12-13', 'am')"); bad, seen, words = [], 0, 0
+                for la, lo, z in ((32.9, -117.9, 9), (32.75, -117.6, 10), (32.9, -117.6, 11), (32.7, -117.45, 11), (33.0, -118.1, 10), (32.85, -118.35, 11), (32.5, -117.4, 10), (32.6, -117.35, 12), (33.3, -117.8, 11), (32.6, -117.7, 10), (32.45, -117.55, 11), (33.1, -117.5, 10)):
+                    await look(pg, (la, lo), z); r = await pg.evaluate(hits); seen += r["labels"]; words += r["n"]; bad += [[la, lo, z, x] for x in r["over"]]
+                check(f"names_{k}_the_words_keep_off_every_name_and_mark", not bad and seen > 20 and words >= 6, [bad[:8], len(bad), seen, words])
+                await look(pg, (32.5, -117.4), 10); await pg.evaluate("sfcT.ahead.set('2026-12-14', 'am')"); await pg.wait_for_timeout(300); r = await pg.evaluate(hits); check(f"names_{k}_also_on_a_day_picked_without_a_move", not r["over"], r); await close(ctx, f"names_{k}", errs)
+
         async def scale():
             ctx, pg, errs = await page(); await look(pg, AT); r = {}
             for d in DAYS:
@@ -271,6 +284,7 @@ async def main():
             if not await pg.evaluate("document.querySelector('#navDash').hidden"): await pg.click("#navDashBtn"); await pg.evaluate("sfcT.layers.apply()"); await pg.wait_for_timeout(300)
             if await pg.evaluate("document.querySelector('#tempsDay').getClientRects().length > 0"): s = await open_shelf(pg); check("and_the_row_says_where_they_are", not s["ahead"] and "Full map" in s["shelfText"], s["shelfText"])
             else: check("the_temps_button_shows_with_the_dash_folded", False, await pg.evaluate("document.querySelector('#lowLeft').className"))
+            await pg.click("#navEnd"); s = await st(pg); check("an_open_row_has_its_days_once_go_to_ends", s["shelf"] and len(s["ahead"]) == 3 and "Full map" not in s["shelfText"], s["shelfText"])
             await close(ctx, "going", errs)
 
         async def together():
@@ -304,7 +318,7 @@ async def main():
             ctx, pg, errs = await page(state={**LOOKS[k], "cur": "now", "cross": True}, data=book(held=[2, 9])); await look(pg, GAP); await pick(pg, DAYS[1], "pm"); await pg.screenshot(path=f"{OUT}/look-{k}.png"); low = await pg.evaluate(CONTRAST); check(f"{k}_readable", not low, low)
             await pg.click("#aheadNote button"); await pg.wait_for_timeout(300); await pg.screenshot(path=f"{OUT}/look-{k}-sure.png"); low = await pg.evaluate(CONTRAST); check(f"{k}_how_sure_readable", not low, low); await pg.keyboard.press("Escape"); await pg.evaluate("sfcT.short.tap(32.95, -117.75)"); await pg.wait_for_timeout(300); low = await pg.evaluate(CONTRAST); check(f"{k}_tap_readable", not low, low); await close(ctx, f"look_{k}", errs)
 
-        jobs = {"hidden": hidden, "shelf": shelf, "shown": shown, "gaps": gaps, "scale": scale, "missing": missing, "damaged": damaged, "ranges": ranges, "passing": passing, "offline": offline, "renewed": renewed, "going": going, "together": together, "sure": sure,
+        jobs = {"hidden": hidden, "shelf": shelf, "shown": shown, "gaps": gaps, "names": names, "scale": scale, "missing": missing, "damaged": damaged, "ranges": ranges, "passing": passing, "offline": offline, "renewed": renewed, "going": going, "together": together, "sure": sure,
                 **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}}
         gate = asyncio.Semaphore(3)
         async def run(n, f):

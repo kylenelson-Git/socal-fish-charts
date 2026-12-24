@@ -2335,7 +2335,7 @@ function rdNums(ll, t) {   // three numbers, each under its name; the water's da
   return `<div class="nm">${wet || `<span>${rdLand ? 'Nearest water' : `${b ? 'Chart' : 'Water'}${t != null && !hist ? ' est.' : ''}`}${t != null && day ? `, ${esc(day)}` : ''}<b>${t != null ? t.toFixed(1) + '°F' : '—'}</b></span>`}<span>${its ? `${its}wind` : 'Wind'}${p && p.kt >= 1 ? ` from ${fromDir(p.dir)}` : ''}<b>${!p ? '—' : p.kt < 1 ? 'Calm' : `${Math.round(p.kt)} kn`}</b></span><span>${its ? `${its}seas` : 'Seas'}<b>${seas == null ? '—' : `${seas} ft${p.per != null ? `<small> at ${Math.round(p.per)} s</small>` : ''}`}</b></span></div>
     <div id="rdWhen">${when.join(' · ')}</div>`;
 }
-// ---------- one line of predicted water on the spots it's been checked at (spec: "Next 2 days of water at a spot"; switch: CFG.ahead.line) ----------
+// ---------- one line of predicted water on the two spots that show it (spec: "Next 2 days of water at a spot"; switch: CFG.ahead.line) ----------
 // Every range, day and reading comes finished from data/ahead.json, the same numbers the map shows; nothing is worked out or filled in here.
 const LINE_SPOTS = ['r209', 'f181'], LINE_PART = { am: 'early morning', pm: 'afternoon' };
 const dayName = (d, weekday = 'short') => new Intl.DateTimeFormat('en-US', { weekday, timeZone: 'UTC' }).format(new Date(`${d}T12:00:00Z`));
@@ -2379,15 +2379,20 @@ function lineSet(open) {   // draw it, or change only the words that changed: an
     box.firstChild.onclick = () => lineOpen(box.firstChild.getAttribute('aria-expanded') !== 'true'); if (open) lineOpen(true);
   }
   if (html + w.more !== lineHtml) { box.querySelector('.ahw').innerHTML = html; $('#rdAheadMore').innerHTML = w.more; lineHtml = html + w.more; }
-  lineFit();
+  lineFit(); lineRoom();
 }
-function lineOpen(open) { const b = $('#rdAhead'); b.setAttribute('aria-expanded', open); b.lastChild.textContent = open ? '▴' : '▾'; $('#rdAheadMore').hidden = !open;
+function lineOpen(open) { const b = $('#rdAhead'); b.setAttribute('aria-expanded', open); b.lastChild.textContent = open ? '▴' : '▾'; $('#rdAheadMore').hidden = !open; lineRoom();
   const r = $('#readout'), room = r.getBoundingClientRect().bottom - $('#rdAheadMore').getBoundingClientRect().bottom; if (open && room < 0) r.scrollTop += Math.min(-room, b.getBoundingClientRect().top - r.querySelector('.pos').getBoundingClientRect().bottom); }   // on a short screen the panel scrolls to it
+function lineRoom() {   // opened with Go To running, the card ends under Go To's numbers, or with the big dash under its steering, wherever that leaves room to read
+  const r = $('#readout'), b = $('#rdAhead'), n = $('#navDash').hidden ? $('#navbar') : $('#navDash .nd-steer'); if (r.hidden || !b || b.getAttribute('aria-expanded') !== 'true') return;
+  const at = r.scrollTop; r.classList.remove('lroom'); const c = r.getBoundingClientRect(), low = n && n.getClientRects().length ? n.getBoundingClientRect().bottom + 4 : 0, room = Math.floor(c.bottom - low);
+  if (c.top < low && room >= 200) { r.style.setProperty('--lroom', `${room}px`); r.classList.add('lroom'); } r.scrollTop = at;
+}
 function lineFit() {   // one line on every phone: the short label, then smaller type; only much larger text may take a second line, never a cut one
   const b = $('#rdAhead'); if (!b || !b.getClientRects().length) return;
   for (let n = innerWidth < 360 ? 1 : 0; n < 5; n++) { b.className = ['', 't1', 't1 t2', 't1 t2 t3', 't1 t2 t4'][n]; if (b.lastChild.getBoundingClientRect().right <= b.getBoundingClientRect().right + .5 && b.scrollWidth <= b.clientWidth) break; }
 }
-if (window.ResizeObserver) new ResizeObserver(lineFit).observe($('#readout'));
+if (window.ResizeObserver) { new ResizeObserver(lineFit).observe($('#readout')); const o = new ResizeObserver(lineRoom); o.observe($('#navbar')); o.observe($('#navDash')); }
 addEventListener('sfc-ahead', () => lineSet());
 let lineAsked = 0, lineBack = 0;
 function lineAsk() {   // no file, or a day-old one: ask as one of the two spots opens, at most once a minute (every ten with an old one)
@@ -3757,6 +3762,7 @@ function fitLabels() {
   // 9. the bait boats: the drawing, or with no room a small mark that still opens
   barges.forEach(({ x, q }, i) => { const big = place([[q.x - 17, q.y - 17]], 34, 34, `t${i}`); add(baitL, L.latLng(x.lat, x.lon), `baiticon${big ? '' : ' far'}`, `<div class="bm">${big ? BAIT_ICON : ''}</div>`, { pane: 'tags', size: 34, shape: [big ? [-17, -17, 34, 34] : [-6, -6, 12, 12]], title: x.name, tap: () => baitOpen(x) }); });
   // Only what changed is touched: a mark keeps its place on the page, so a finger, a keyboard or a drag on it is never cut off
+  labBusy = true; aheadWords(clear, take); labBusy = false;
   labBoxes = taken.slice(stays).map(o => map.containerPointToLayerPoint([o[0], o[1]])).map((p, i) => { const o = taken[stays + i]; return [p.x, p.y, p.x + o[2] - o[0], p.y + o[3] - o[1]]; }); labBoatAt = boatM ? map.latLngToLayerPoint(boatM.getLatLng()) : null;
   labBusy = true; const seen = new Set();
   for (const o of out) {
@@ -8975,7 +8981,7 @@ function stopNav() {
   navTo = null; navFix = null; navDenied = navLost = false; store.set('navTo', null);
   if (navWatch != null) { navigator.geolocation.clearWatch(navWatch); navWatch = null; }
   for (const l of [navLine, navTarget, navMe, navHead]) if (l) map.removeLayer(l); navLine = navTarget = navMe = navHead = null; boatDone('nav');
-  navShow(); wakeOff();
+  navShow(); shelfUI(); wakeOff();
 }
 // Full map (Kyle, Dec 23: "totally hide that so I can see the whole map and use the map as normal"): the panel goes, the course line, the target and the boat stay.
 // The hidden panel belongs to this trip (navTo.hid), so it outlives closing the app, and End or a new Go to starts with the panel showing.
@@ -9099,7 +9105,7 @@ function navDash(msg) {
     [dep == null ? '…' : dep > 0 ? String(Math.round(dep)) : 'Land', dep != null && dep > 0 ? `ft · ${(dep / 6).toFixed(dep < 60 ? 1 : 0)} fm` : 'under you']]);
   set(E.more, [wt != null ? `Water ${wt.toFixed(1)}°F` : '', cd ? `Current ${curShort(cd)}` : '', `GPS ±${Math.round(navFix.acc)} m`].filter(Boolean).join(' · ')); navDashMore();
 }
-$('#navDashBtn').onclick = () => { S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); };   // (with Layers open the big dash is away, and Dash brings it back)
+$('#navDashBtn').onclick = () => { if ($('#navDash').hidden && $('#rdAhead')) lineOpen(false); S.navDash = $('#navDash').hidden; save(); optShow(false); navHud(); };   // (with Layers open the big dash is away, and Dash brings it back)
 
 // ---------- temperature history: the last six days (data/history.json, loaded the first time you use the slider) ----------
 let HIST = null, histP = null, dayIdx = null, NOWD = null, playT = null;
@@ -9241,14 +9247,14 @@ function setAhead(day, part) {   // puts a predicted map on screen; false when i
   if (playT) { clearInterval(playT); playT = null; } if (!NOWD) NOWD = { temp, brk: D.brk, iso: D.iso };
   if (!aSel) map.attributionControl.addAttribution(A_CREDIT); const same = !!aSel && aSel.day === day && aSel.part === part; if (!same) sureShow(false);
   dayIdx = null; aSel = m; temp = m.f; D.brk = []; D.iso = [];   // no breaks and no degree lines: they belong to another day
-  buildLines(); computeRange(); water.redraw(); apply(); paintStamp(); rdAgain(); aheadWords(); hud(); if (same && !$('#sureCard').hidden) sureFill(); return true;
+  buildLines(); computeRange(); water.redraw(); apply(); paintStamp(); rdAgain(); fitLabels(); hud(); if (same && !$('#sureCard').hidden) sureFill(); return true;
 }
 // where the last good file is saved on the phone, whatever address it came from (the iPhone app keeps a real file; the cache's name for it is never asked for online)
 const A_KEPT = 'https://kept.invalid/ahead.json', aheadBox = () => caches.open('sfc-data');
 const aheadKeep = txt => NATIVE ? SFCN.write('ahead.json', txt) : aheadBox().then(c => c.put(A_KEPT, new Response(txt)));
 const aheadKept = async () => { const x = NATIVE ? await SFCN.read('ahead.json') : await (await aheadBox()).match(A_KEPT).then(q => q && q.text()); return x ? JSON.parse(x) : null; };
 const A_CREDIT = 'Prediction: Saltwater Dashboard, from NOAA satellite readings';
-function aheadLeave() { if (!aSel) return; aSel = null; map.attributionControl.removeAttribution(A_CREDIT); sureShow(false); aheadWords(); }   // (the caller puts the other map on)
+function aheadLeave() { if (!aSel) return; aSel = null; map.attributionControl.removeAttribution(A_CREDIT); sureShow(false); if (aheadL) aheadL.clearLayers(); }   // (the caller puts the other map on)
 function aheadBack() {   // today's map again, and the currents with it when they showed the same day
   if (!CFG.ahead.map) return; if (aSel) { if (curSel && curDayNow() === aSel.day) curSel = null; setDay(null); hud(); } shelfUI();
 }
@@ -9302,19 +9308,18 @@ function aheadHtml(ll) {   // the tapped place under More
   const r = aheadRange(ll.lat, ll.lng, aSel.day, aSel.part), s = AHEAD.start[aSel.part];
   return `<span class="big">${r ? `${half(r.lo)} to ${half(r.hi)}°F` : 'No prediction here'}</span> <span class="rdday">${esc(tapDay(ll))}</span>${r ? ` <span class="fine">${aSel.part === 'pm' ? 'at the surface; ' : ''}our estimate, from satellite readings through ${dayWord(s)} ${lab(s)}</span>` : ''}`;
 }
-function aheadWords() {   // "No prediction" written on the stripes: up to four times, only where the words fit wholly inside a gap in the water
+function aheadWords(clear, take) {   // "No prediction" written on the stripes: up to four times, only where the words fit wholly inside a gap in the water. The last of the map's own words (fitLabels): clear of every name and mark
   if (aheadL) aheadL.clearLayers(); if (!aSel) return; if (!aheadL) aheadL = L.layerGroup().addTo(map);
   const r0 = map.getContainer().getBoundingClientRect(), v = $('#views').getBoundingClientRect(), low = $('#lowLeft').getBoundingClientRect(), W = r0.width, top = Math.max(20, v.bottom - r0.top + 16), end = (low.height ? low.top : r0.bottom) - r0.top - 16, put = [], at = [];
   const blank = (x, y) => { const q = map.containerPointToLatLng([x, y]), d = depth && depth(q.lat, q.lng); return inChartGrid(q.lat, q.lng) && d > 1 && temp(q.lat, q.lng) == null; };
   for (let y = top; y <= end; y += 22) for (let x = 62; x <= W - 122; x += 22) at.push([x, y, Math.hypot(x - W / 2, y - (top + end) / 2)]);
   for (const [x, y] of at.sort((a, b) => a[2] - b[2])) {
-    if (put.length === 4) break; if (put.some(p => Math.abs(p[0] - x) < 170 && Math.abs(p[1] - y) < 110)) continue;
+    if (put.length === 4) break; if (!clear(x - 54, y - 11, 108, 22) || put.some(p => Math.abs(p[0] - x) < 170 && Math.abs(p[1] - y) < 110)) continue;
     if (S.cross && Math.abs(x - W / 2) < 84 && Math.abs(y - r0.height / 2) < 38) continue;   // not under the crosshair
-    let ok = true; for (let i = -4; ok && i <= 4; i++) for (const j of [-14, 0, 14]) if (!blank(x + i * 14.5, y + j)) { ok = false; break; } if (!ok) continue; put.push([x, y]);
+    let ok = true; for (let i = -4; ok && i <= 4; i++) for (const j of [-14, 0, 14]) if (!blank(x + i * 14.5, y + j)) { ok = false; break; } if (!ok) continue; put.push([x, y]); take(x - 54, y - 11, 108, 22);
     aheadL.addLayer(L.marker(map.containerPointToLatLng([x, y]), { pane: 'tags', interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: '<div class="nopred">No prediction</div>', iconSize: [108, 22], iconAnchor: [54, 11] }) }));
   }
 }
-map.on('moveend', aheadWords);
 
 // ---------- spots: one-tap save, paste or import, share by link ----------
 const inBox = (la, lo) => la >= 21.5 && la <= 35.5 && lo >= -123.5 && lo <= -108.5;   // southern California and Baja, to Cabo and the East Cape
