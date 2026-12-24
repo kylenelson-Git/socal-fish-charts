@@ -29,13 +29,14 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
 
-        async def page(when=FIX, vp=(390, 844), state=None, answer=0, more={}):
+        async def page(when=FIX, vp=(390, 844), state=None, answer=0, more={}, init=""):
             ctx = await b.new_context(viewport={"width": vp[0], "height": vp[1]}, device_scale_factor=1, is_mobile=True, has_touch=True, timezone_id="America/Los_Angeles")
             ls = {"sfc.test": "1", "sfc.ver": '"0.36.71"', "sfc.portSet": "1", "sfc.tipsSeen": "1", "sfc.lastBackup": str(int(FIX.timestamp() * 1000)), "sfc.state": json.dumps({"port": 3, "screen": "day", **(state or {})}), **more}
             await ctx.add_init_script(f"try {{ if (!localStorage.getItem('sfc.test')) for (const [k, v] of Object.entries({json.dumps(ls)})) localStorage.setItem(k, v); }} catch (e) {{}}")
             pg = await ctx.new_page(); pg.set_default_timeout(8000); pg.errs = []; pg.on("pageerror", lambda e: pg.errs.append(str(e)[:300]))
             pg.answer = {"type": "FeatureCollection", "updated": FIX.strftime("%Y-%m-%dT%H:%M:%S+00:00"), "features": []} if answer == 0 else answer; pg.gate = asyncio.Event(); pg.gate.set(); pg.asked = 0
             await pg.clock.set_system_time(when)
+            if init: await pg.add_init_script(init)   # (after the clock, which puts its own timers in)
             async def net(r):
                 u = r.request.url
                 if u.startswith(BASE): return await (r.abort() if u.endswith("sw.js") else r.continue_())
@@ -92,6 +93,14 @@ async def main():
             ctx, pg = await page(); await ask(pg); await down(pg, 3, r[1] + 40); await pg.wait_for_timeout(40); pg.gate.set(); t = await banner(pg, 4000); await up(pg)
             check("8_a_finger_that_stays_never_hides_it_past_2_seconds", t is not None and t <= 2400, t); await ctx.close()
 
+        async def s_minute():   # the once-a-minute redraw waits for the finger too (review of Dec 24, finding 3)
+            KEEP = "window.__min = []; { const s = window.setInterval; window.setInterval = (f, ms, ...x) => { if (ms === 60000) __min.push(f); return s(f, ms, ...x); }; }"; TICK = "__min.forEach(f => f())"
+            for k in ("plan", "log", "map"):
+                ctx, pg = await page(init=KEEP); await ask(pg); x, y, w, h = await pg.evaluate(BOX, TILES[k]); await down(pg, x + w / 2, y + 12); await pg.wait_for_timeout(40); pg.gate.set()
+                await pg.wait_for_timeout(250); ticks = await pg.evaluate("__min.length"); await pg.evaluate(TICK); at = await pg.evaluate(BOX, TILES[k]); await up(pg); await pg.wait_for_timeout(450)
+                got = await pg.evaluate(SEC); check(f"8_the_minutes_redraw_moves_nothing_under_a_finger_on_{k}", ticks > 0 and got == k and at == [x, y, w, h], {"opened": got, "was": [x, y, w, h], "at": at, "ticks": ticks}); check("8_no_errors_minute", not pg.errs, pg.errs) if pg.errs else None; await ctx.close()
+            ctx, pg = await page(init=KEEP); await pg.clock.set_system_time(FIX + H(30)); await pg.evaluate(TICK); a = await pg.evaluate("document.querySelector('#line').innerText"); check("8_with_no_finger_down_the_minute_redraws_at_once", "Over 12 h old" in a, a); await ctx.close()
+
         async def s_dates():   # W7: a phone that last had a signal on Dec 11. Three days on, a weekday is enough; 25 days on, every old day says its date
             at = int(FIX.timestamp() * 1000); saved = {"sfc.alerts": json.dumps({"schema": 2, "at": at, "list": [], "damaged": False, "history": [], "partial": False, "seen": []}), "sfc.boat": json.dumps({"at": at, "port": "Point Loma", "nm": 15, "z": 13, "near": 0, "n": 10, "failed": 0})}
             for days in (3, 25):
@@ -112,7 +121,7 @@ async def main():
                 check("7_no_errors", not pg.errs, pg.errs); await ctx.close()
 
         ran = set(sys.argv[2:])
-        for f in (s_held, s_after, s_shown, s_dates):
+        for f in (s_held, s_after, s_shown, s_minute, s_dates):
             if ran and f.__name__ not in ran: continue
             try: await f()
             except Exception as e: check(f"{f.__name__}_ran", False, str(e)[:500])

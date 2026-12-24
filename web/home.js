@@ -568,7 +568,7 @@ window.sfcHomeStart = A => {
     $('#mapTile').after(b); undo.push(() => b.remove());
     onClick(b, () => {
       if (retrying) return; retrying = true; b.disabled = true; b.textContent = 'Trying…';
-      const done = () => { retrying = false; b.disabled = false; b.textContent = 'Try again'; if (!dead) { dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D; if (cur === 'home') { draw(); askIfNoPort(); } } };
+      const done = () => { retrying = false; b.disabled = false; b.textContent = 'Try again'; if (!dead) { dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D; if (cur === 'home') { if (fingerOn()) drawSoon(); else drawStill(); askIfNoPort(); } } };
       Promise.resolve().then(() => A.refreshData()).then(done, done);
     });
     return b;
@@ -770,7 +770,7 @@ window.sfcHomeStart = A => {
     for (const id of ['#homePic','#ageChip','#warnChip','#picScale']) resizeHome.observe($(id));
     undo.push(() => resizeHome.disconnect());
   }
-  const tick = setInterval(() => { if (cur === 'home' && document.visibilityState === 'visible') draw(); }, 60e3);   // ages and the warning keep up
+  const tick = setInterval(() => { if (cur !== 'home' || document.visibilityState !== 'visible') return; if (fingerOn()) drawSoon(); else drawStill(); }, 60e3);   // ages and the warning keep up
   undo.push(() => { clearInterval(tick); clearTimeout(drawT); });
 
   // ---------- the port picker: the one-time question, the port button's, and Settings' select stays as it was ----------
