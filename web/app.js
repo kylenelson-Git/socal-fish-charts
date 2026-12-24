@@ -192,7 +192,7 @@ function unpack(s) {
 }
 let G = null;
 function sampler(arr, scale, floor = -9000, grid = null) {   // grid: the chart's own (G) unless another is given (Baja's)
-  return (lat, lon) => {
+  const at = (lat, lon) => {
     const g = grid || G, x = (lon - g.lon0) / g.res, y = (lat - g.lat0) / g.res;
     if (!(x >= 0 && y >= 0 && x <= g.nx - 1 && y <= g.ny - 1)) return null;
     const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, i1 = Math.min(i + 1, g.nx - 1), j1 = Math.min(j + 1, g.ny - 1);
@@ -201,6 +201,24 @@ function sampler(arr, scale, floor = -9000, grid = null) {   // grid: the chart'
     add(i, j, (1 - fx) * (1 - fy)); add(i1, j, fx * (1 - fy)); add(i, j1, (1 - fx) * fy); add(i1, j1, fx * fy);
     return w > 0.35 ? s / w / scale : null;
   };
+  // a whole map tile at once: the same sums in the same order, so every number is the same to the last bit, with each row's and column's place worked out once (NaN: nothing here)
+  at.fill = (lats, lons, out) => {
+    const g = grid || G, nx = g.nx, W = lons.length, I = new Int32Array(W), I1 = new Int32Array(W), F = new Float64Array(W); let p = 0;
+    for (let k = 0; k < W; k++) { const x = (lons[k] - g.lon0) / g.res; if (x >= 0 && x <= nx - 1) { I[k] = Math.floor(x); F[k] = x - I[k]; I1[k] = Math.min(I[k] + 1, nx - 1); } else I[k] = -1; }
+    for (const lat of lats) {
+      const y = (lat - g.lat0) / g.res; if (!(y >= 0 && y <= g.ny - 1)) { out.fill(NaN, p, p += W); continue; }
+      const j = Math.floor(y), fy = y - j, a = j * nx, b = Math.min(j + 1, g.ny - 1) * nx;
+      for (let k = 0; k < W; k++, p++) {
+        const i = I[k], i1 = I1[k], fx = F[k]; if (i < 0) { out[p] = NaN; continue; }
+        let s = 0, w = 0, v = arr[a + i], q = (1 - fx) * (1 - fy); if (v > floor && q > 0) { s += v * q; w += q; }
+        v = arr[a + i1]; q = fx * (1 - fy); if (v > floor && q > 0) { s += v * q; w += q; }
+        v = arr[b + i]; q = (1 - fx) * fy; if (v > floor && q > 0) { s += v * q; w += q; }
+        v = arr[b + i1]; q = fx * fy; if (v > floor && q > 0) { s += v * q; w += q; }
+        out[p] = w > 0.35 ? s / w / scale : NaN;
+      }
+    }
+  };
+  return at;
 }
 // Baja to Cabo (data/baja.json, pipeline/baja.py; loaded the first time the map goes south of Ensenada): BT = NASA's satellite
 // temperature map (MUR) with its breaks, degree lines and coastline; BC = the Navy model's drift, now and every 6 hours to 3 days.
@@ -210,11 +228,18 @@ let BJ = null, BT = null, BC = null, bjP = null;
 // History days stay the chart's own (Baja has today only).
 const SEAM = .15;
 function withBaja(f) {
-  return (lat, lon) => {
+  const at = (lat, lon) => {
     const a = f(lat, lon); if (!BT || lat > BT.top || (a != null && lat >= G.lat0 + SEAM)) return a;
     const b = BT.f(lat, lon); if (b == null) return a; if (a == null) return b;
     const w = (lat - G.lat0) / SEAM; return w <= 0 ? b : w >= 1 ? a : a * w + b * (1 - w);
   };
+  at.fill = (lats, lons, out) => {   // (the same rule, a whole tile at once)
+    f.fill(lats, lons, out); if (!BT || lats[lats.length - 1] > BT.top) return;   // (north to south)
+    const W = lons.length, B = new Float64Array(out.length); BT.f.fill(lats, lons, B);
+    lats.forEach((lat, y) => { if (lat > BT.top) return; const w = (lat - G.lat0) / SEAM;
+      for (let p = y * W, e = p + W; p < e; p++) { const a = out[p], b = B[p], none = a !== a; if (b === b && (none || lat < G.lat0 + SEAM)) out[p] = none || w <= 0 ? b : w >= 1 ? a : a * w + b * (1 - w); } });
+  };
+  return at;
 }
 const inChartGrid = (lat, lon) => !!G && lat >= G.lat0 && lat <= G.lat0 + G.res * (G.ny - 1) && lon >= G.lon0 && lon <= G.lon0 + G.res * (G.nx - 1);
 const bajaTempHere = (lat, lon) => !!BT && dayIdx == null && !inChartGrid(lat, lon) && BT.f(lat, lon) != null;   // the readout names the source
@@ -290,7 +315,8 @@ let stampLast = null;   // the label's words as last said (stampSay)
       const tops = over.map(e => e.getBoundingClientRect()).filter(b => b.height).map(b => b.top), roof = (tb || 52) + 4;
       root.setProperty('--ab', `${Math.round(Math.min(innerHeight - Math.min(...tops, r.height ? r.top : innerHeight) + 8, innerHeight - roof - ab.offsetHeight))}px`); } };
   if (window.ResizeObserver) { const ro = new ResizeObserver(fit); for (const e of [low, ab, ...over, ...top, nav, $('#navBack'), ...left.children]) ro.observe(e); }
-  new MutationObserver(() => { fit(); stampSay(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // the tab bar comes or goes (Home off): the strips move without changing size
+  const bodyIs = () => document.body.className.replace(/\s*leaflet-dragging/, ''); let bodyWas = bodyIs();   // (the map puts that one on for each drag; nothing sits by it)
+  new MutationObserver(() => { const b = bodyIs(); if (b === bodyWas) return; bodyWas = b; fit(); stampSay(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });   // the tab bar comes or goes (Home off): the strips move without changing size
   addEventListener('resize', fit); fit(); }
 function scaleNm() {   // a thin line of nautical miles, true at the middle of the map
   const y = map.getSize().y / 2, nm = map.distance(map.containerPointToLatLng([0, y]), map.containerPointToLatLng([100, y])) / 1852, el = $('#scaleNm');
@@ -578,9 +604,10 @@ const Water = L.GridLayer.extend({
     const f = S.ov === 'chl' ? chlNow : temp, lut = S.ov === 'chl' ? CHL : SST;
     const [lo, hi] = S.ov === 'chl' ? D.chl.range : range, span = hi - lo || 1;
     const tb = S.tBand && S.ov === 'temp' ? [Math.min(S.tMin, S.tMax), Math.max(S.tMin, S.tMax)] : null;   // highlight a temperature range, dim the rest
-    for (let y = 0; y < s.y; y++) for (let x = 0; x < s.x; x++) {
-      const v = f(lats[y], lons[x]); if (v == null) continue;
-      const k = Math.max(0, Math.min(255, Math.round((v - lo) / span * 255))), p = (y * s.x + x) * 4;
+    const vals = new Float64Array(s.x * s.y); f.fill(lats, lons, vals);
+    for (let i = 0, p = 0; i < vals.length; i++, p += 4) {
+      const v = vals[i]; if (v !== v) continue;   // (nothing measured here)
+      const k = Math.max(0, Math.min(255, Math.round((v - lo) / span * 255)));
       px[p] = lut[k * 3]; px[p + 1] = lut[k * 3 + 1]; px[p + 2] = lut[k * 3 + 2]; px[p + 3] = !tb || (v >= tb[0] && v <= tb[1]) ? 255 : 52;
     }
     ctx.putImageData(img, 0, 0);
@@ -2699,6 +2726,14 @@ $('#recPill').onclick = () => {
 // ---------- my marks, routes and tracks ----------
 let marks = store.get('marks', []);
 const marksCanvas = L.canvas({ pane: 'marks', padding: .2 });
+// The saved marks' names, to the right of each. Leaflet measures and moves them one at a time, and each measuring makes the phone lay the page out again: 60 names,
+// 60 times, at the start and at every step of a pinch. These wait for the last of them, then are all measured, then all moved, before anything is drawn.
+const tipWait = new Map();
+const NameTip = L.Tooltip.extend({ _setPosition(at) { if (!tipWait.size) queueMicrotask(tipsPlace); tipWait.set(this, at); } });
+function tipsPlace() {
+  const all = [...tipWait].filter(([t]) => t._map); tipWait.clear(); const tall = all.map(([t]) => t._container.offsetHeight);
+  all.forEach(([t, at], i) => { t._container.classList.add('leaflet-tooltip-right'); L.DomUtil.setPosition(t._container, at.subtract(L.point(0, tall[i] / 2, true)).add(t.options.offset).add(t._getAnchor())); });
+}
 function drawMarks() {
   marksL.clearLayers();
   const many = marks.length > 250;
@@ -2708,7 +2743,7 @@ function drawMarks() {
     const mk = many ? L.circleMarker([m.lat, m.lon], { renderer: marksCanvas, radius: 5, color: '#fff', weight: 1.5, fillColor: ty === 'hazard' ? '#d61f45' : off ? '#b4bac1' : '#1d6fe0', fillOpacity: 1 })
       : L.marker([m.lat, m.lon], { pane: 'marks', icon: L.divIcon({ className: '', html: `<div class="mk ${ty}${off ? ' mk-off' : ''}">${TYPES[ty][0]}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) });
     const bt = btagTxt(m);
-    mk.bindTooltip(esc(m.name) + (off ? ` · ${off.word}` : '') + (bt ? ` <span class="btt">${esc(bt)}</span>` : ''), { className: 'lbl', direction: 'right', offset: [many ? 6 : 14, 0], permanent: !many && marks.length <= 60 });
+    mk.bindTooltip(new NameTip({ className: 'lbl', direction: 'right', offset: [many ? 6 : 14, 0], permanent: !many && marks.length <= 60 }, mk).setContent(esc(m.name) + (off ? ` · ${off.word}` : '') + (bt ? ` <span class="btt">${esc(bt)}</span>` : '')));
     mk.on('click', e => { L.DomEvent.stopPropagation(e); if (measuring) { addRoutePt(L.latLng(m.lat, m.lon)); return; } showReadout(L.latLng(m.lat, m.lon), markSpot(m)); });
     marksL.addLayer(mk);
   });
@@ -3615,7 +3650,7 @@ function fitLabels() {
   // 1. what stays put: the controls, then the marks and the readings other layers draw, then the outlines
   for (const e of document.querySelectorAll('#brandHome, #stamp, #views, #recPill, #tipStrip, #tools button, #waterBtns > *, #difDays, #wbShelf, #scaleNm, #low, #readout, #optPanel, #navbar, #routebar, #anchorBar, #navBack, .leaflet-control-zoom')) { const r = e.getBoundingClientRect(); if (r.height) take(r.left - box0.left, r.top - box0.top, r.width, r.height); }
   for (const e of map.getPane('marks').querySelectorAll('.mk, .ck, .wxm, .boat, .stormtag, .livem, .cwm, .placepin, .anicon, .stk, .hs, .leg, .rpt')) { const r = e.getBoundingClientRect(); if (r.width && r.right > -200 && r.left < innerWidth + 200 && r.bottom > -200 && r.top < innerHeight + 200) take(r.left - box0.left, r.top - box0.top, r.width, r.height); }
-  for (const m of [marksL, catchesL]) if (map.hasLayer(m)) m.eachLayer(x => { const t = x.getTooltip && x.getTooltip(), e = t && x.isTooltipOpen() && t.getElement(); if (e) { const r = e.getBoundingClientRect(); take(r.left - box0.left, r.top - box0.top, r.width, r.height); } });
+  if (tipWait.size) tipsPlace(); for (const m of [marksL, catchesL]) if (map.hasLayer(m)) m.eachLayer(x => { const t = x.getTooltip && x.getTooltip(), e = t && x.isTooltipOpen() && t.getElement(); if (e) { const r = e.getBoundingClientRect(); take(r.left - box0.left, r.top - box0.top, r.width, r.height); } });
   if (map.hasLayer(marksL) && marks.length > 250) for (const m of marks) { if (!okAt(m)) continue; const p = at(m.lat, m.lon); if (near(p)) take(p.x - 6, p.y - 6, 12, 12); }   // (so many are dots on one sheet, not marks of their own)
   const stays = taken.length;
   if (tapMarker) { const p = map.latLngToContainerPoint(tapMarker.getLatLng()); take(p.x - 9, p.y - 9, 18, 18); }
@@ -3898,11 +3933,18 @@ const nightNow = () => document.documentElement.classList.contains('night');
 $('#btnNight').onclick = () => { if (nightNow()) screenPick(S.dayPick && S.dayPick !== 'auto' || document.documentElement.classList.contains('autonight') ? (S.dayPick && S.dayPick !== 'auto' ? S.dayPick : 'day') : 'auto'); else { S.dayPick = screenChoice(); screenPick(S.nightRed ? 'nv' : 'night'); } optsUI(); };
 // ---------- the credits: one line with the main sources, always on; a tap lists every one ----------
 const creditList = () => Object.keys(map.attributionControl._attributions).filter(k => map.attributionControl._attributions[k] > 0);
+// Fitted again only when the sources or the room for them change: every move of the map asks, and measuring makes the phone lay out the whole page (up to 5 times)
+let crWas = '';
+const crRO = window.ResizeObserver && new ResizeObserver(() => { crWas = ''; creditsUI(); });   // the line came on screen or changed width, or its lettering did
+if (crRO) for (const e of [$('#credits'), $('#credits .nfn'), $('#crAll')]) crRO.observe(e);
 function creditsUI() {
   const el = $('#crSrc'), t = tempsOn() && S.ov !== 'none', sat = map.hasLayer(satL) || (map.hasLayer(landL) && map.getZoom() >= LAND_Z), esri = sat && !!CFG.esriKey;
   const src = [esri && 'Powered by Esri', 'NOAA', t && 'NASA', t && !(D && D.chl && D.chl.s3 === false) && 'Copernicus', S.mode === 'wind' && 'NWS', curShown() !== 'off' && 'Scripps', sat && !esri && 'USGS', t && 'NDBC/CDIP', curShown() !== 'off' && BC && 'U.S. Navy', !sat && baseView() === 'gray' && 'USGS'].filter(Boolean);
-  $('#crAll').textContent = innerWidth < 360 ? 'All' : 'All credits';
-  for (let n = src.length; n > 0; n--) { el.textContent = src.slice(0, n).join(', '); if (el.scrollWidth <= el.clientWidth || n === 1) break; }   // what doesn't fit is one tap away; words a license requires come first
+  const now = `${innerWidth}|${src}`;
+  if (now !== crWas) {
+    if (crRO) crWas = now; $('#crAll').textContent = innerWidth < 360 ? 'All' : 'All credits';
+    for (let n = src.length; n > 0; n--) { el.textContent = src.slice(0, n).join(', '); if (el.scrollWidth <= el.clientWidth || n === 1) break; }   // what doesn't fit is one tap away; words a license requires come first
+  }
   if (!$('#credCard').hidden) credShow(true);
 }
 let crT = 0; map.on('layeradd layerremove', e => { if (e.layer && e.layer.getAttribution && e.layer.getAttribution()) { clearTimeout(crT); crT = setTimeout(creditsUI, 60); } }); addEventListener('resize', () => creditsUI());
