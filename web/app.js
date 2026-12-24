@@ -10031,12 +10031,13 @@ async function crewSync(c, full = false) {   // new posts (all of them when full
 const SEND_AGAIN = 5 * 60e3, sendTok = new Map(Object.entries((x => (x && typeof x === 'object' ? x : {}))(store.get('sendTok', null))).filter(([, x]) => x && typeof x.del === 'string'));   // group id and what was sent -> { del, at }, until an answer comes
 function sendKeep() { for (const [k, x] of sendTok) if (!(Math.abs(Date.now() - x.at) < 60 * 60e3)) sendTok.delete(k); store.set('sendTok', sendTok.size ? Object.fromEntries(sendTok) : null); }
 function sendDel(k) { const x = sendTok.get(k); if (x && Math.abs(Date.now() - x.at) < SEND_AGAIN) return x.del; const del = randB64u(24); sendTok.set(k, { del, at: Date.now() }); sendKeep(); return del; }
-function sentGot(k, id, del) { const dels = store.get('crewDel', {}); dels[id] = del; store.set('crewDel', dels); sendTok.delete(k); sendKeep(); }   // the group has it, under this id
+function sentGot(k, id, del) { const dels = store.get('crewDel', {}); dels[id] = del; store.set('crewDel', dels); sendTok.delete(k); sendKeep(); }   // the group answered: it has it, under this id
 const postSame = p => JSON.stringify([p.t, p.n, p.sp, p.c, p.note, p.la ?? null, p.lo ?? null]);
 function sentBack(c, list) {   // from a check: what this phone sent and never got an answer for
   for (const x of list) if (x.m && x.m === c.mid && !crewMine(x.id)) for (const [k, s] of sendTok) {
+    if (s.got) continue;
     const same = x.t ? k.startsWith(`p|${c.i}|`) && postSame(cleanPost(JSON.parse(k.slice(c.i.length + 3)), x)) === postSame(x) : k === `c|${c.i}|${x.g ? x.g.i : ''}|${x.x}`;
-    if (same) { sentGot(k, x.id, s.del); break; }
+    if (same) { sentGot(k, x.id, s.del); sendTok.set(k, { ...s, got: 1 }); sendKeep(); break; }   // (kept: the screen said it couldn't send, so Send may still be tapped again)
   }
 }
 async function crewSend(c, body) {

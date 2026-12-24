@@ -325,8 +325,8 @@ async def main():
         await pg.unroute_all(behavior="ignoreErrors"); await ctx.close()
         # a group the relay deleted after 6 months with nothing (it answers 401, as for a group that never existed)
         D = 86400000
-        for tag, at, ok, want, never in (("idle", MS - 200 * D, None, "ended after 6 months without activity", "no longer in"),
-                                         ("idle_seen_before", MS - 400 * D, MS - 190 * D, "ended after 6 months without activity", "no longer in"),
+        for tag, at, ok, want, never in (("idle", MS - 200 * D, None, "hadn’t checked “Old boat” for 6 months", "stays here"),
+                                         ("idle_seen_before", MS - 400 * D, MS - 190 * D, "hadn’t checked “Old boat” for 6 months", "stays here"),
                                          ("recent", MS - 200 * D, MS - 2 * D, "no longer in", "6 months")):
             G5 = "F" * 22
             c5 = {"i": G5, "k": b64u(32), "j": b64u(16), "n": "Old boat", "at": at, "m": b64u(32), "mid": "M" * 16, **({"ok": ok} if ok else {})}
