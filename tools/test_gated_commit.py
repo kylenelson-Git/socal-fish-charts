@@ -103,6 +103,68 @@ def boom(x): raise RuntimeError('x')
 r = P(data('a', 14, id=1), run('a', 'cancelled', at=D(12)), gate_passed=boom)
 check('e: a check that crashes is no evidence', r[:2] == (HEAD, 'run'), r)
 
+# c and d: an older commit also counts when its own push run was cancelled and a later data run passed the gate on it. Dec 24: v174 went live that way,
+# the next push failed, and the hourly runs put v173 back.
+yes = lambda x: True
+E_ = sha('d')
+for end in ('failure', None):
+    top = run('a', end, 'completed' if end else 'in_progress', at=D(18))
+    r = P(top, data('b', 15), run('b', 'cancelled', at=D(12)), run('c', at=D(11)), gate_passed=yes)
+    check(f'c/d ({end or "still running"}): an older commit whose push run was cancelled and a data run passed the gate on it wins over an older push', r[:2] == (B, 'skip') and 'data run' in r[2] and B[:7] in r[2] and HEAD[:7] in r[2], r)
+top = run('a', 'failure', at=D(18))
+r = P(top, data('b', 15), run('c', at=D(11)), gate_passed=yes)
+check('c: ... the same when that commit has no push run on record', r[:2] == (B, 'skip'), r)
+r = P(top, data('b', 15), run('b', 'cancelled', at=D(12)), gate_passed=yes)
+check('c: ... and when no push run ever passed', r[:2] == (B, 'skip'), r)
+r = P(top, data('b', 15), run('b', 'cancelled', at=D(12)), run('c', at=D(11)))
+check('c: ... but never without a check that the gate step ran', r[:2] == (C, 'skip'), r)
+r = P(top, data('b', 15), run('b', 'cancelled', at=D(12)), run('c', at=D(11)), gate_passed=lambda x: False)
+check('c: ... nor when that check says it did not run', r[:2] == (C, 'skip'), r)
+def crash(x): raise RuntimeError('x')
+r = P(top, data('b', 15), run('b', 'cancelled', at=D(12)), run('c', at=D(11)), gate_passed=crash)
+check('c: ... nor when that check crashes', r[:2] == (C, 'skip'), r)
+for end, st in (('failure', 'completed'), ('timed_out', 'completed'), (None, 'in_progress'), ('weird', 'completed')):
+    r = P(top, data('b', 15), run('b', end, st, at=D(12)), run('c', at=D(11)), gate_passed=yes)
+    check(f'c: a data run does not clear an older commit whose own push run is {st}/{end}', r[:2] == (C, 'skip'), r)
+r = P(top, run('b', 'failure', at=D(14)), data('b', 13), run('b', 'cancelled', at=D(12)), run('c', at=D(11)), gate_passed=yes)
+check('c: only the newest push run of an older commit counts', r[:2] == (C, 'skip'), r)
+r = P(top, run('b', 'cancelled', at=D(14)), data('b', 13), run('c', at=D(11)), gate_passed=yes)
+check('c: a data run from before that commit\'s push run is no evidence', r[:2] == (C, 'skip'), r)
+r = P(top, run('b', 'cancelled', at='2026-12-12T09:00:00Z'), run('b', event='schedule', at='2026-12-12T19:59:59Z'), run('c', at='2026-12-12T08:00:00Z'), gate_passed=yes)
+check('c: nor is one from before RULE_SINCE', r[:2] == (C, 'skip'), r)
+for co, st in (('failure', 'completed'), ('cancelled', 'completed'), (None, 'in_progress')):
+    r = P(top, data('b', 15, co, st), run('b', 'cancelled', at=D(12)), run('c', at=D(11)), gate_passed=yes)
+    check(f'c: nor is a data run that is {st}/{co}', r[:2] == (C, 'skip'), r)
+r = P(top, data('b', 15, branch='x'), run('b', 'cancelled', at=D(12)), run('c', at=D(11)), gate_passed=yes)
+check('c: nor is one on another branch', r[:2] == (C, 'skip'), r)
+r = P(top, run('c', at=D(16)), data('b', 15), run('b', 'cancelled', at=D(12)), gate_passed=yes)
+check('c: a push that passed later than that data run is newer, so it wins', r[:2] == (C, 'skip') and 'push deploy passed' in r[2], r)
+r = P(top, data('d', 17), run('d', 'cancelled', at=D(16)), data('b', 15), run('b', 'cancelled', at=D(12)), gate_passed=lambda x: x['head_sha'] == B)
+check('c: a newer cancelled commit nobody tested is passed over for the next one that was', r[:2] == (B, 'skip'), r)
+r = P(top, data('d', 17), run('d', 'cancelled', at=D(16)), data('b', 15), run('b', 'cancelled', at=D(12)), gate_passed=yes)
+check('c: of two commits proven by data runs, the newer', r[:2] == (E_, 'skip'), r)
+r = P(top, data('a', 19), run('c', at=D(11)), gate_passed=yes)
+check('c still wins over e with the gate check given: a data run on HEAD does not clear its failed push run', r[:2] == (C, 'skip'), r)
+asked = []
+r = P(top, data('c', 17), data('c', 16), run('c', at=D(15)), data('b', 14), run('b', 'cancelled', at=D(12)), gate_passed=lambda x: asked.append(x) or True)
+check('c: nothing is asked about a commit whose push passed, or about anything older', r[:2] == (C, 'skip') and not asked, (r, asked))
+many = [data('b', 13, created_at=f'2026-12-14T{h:02d}:{m:02d}:00Z', n=h * 60 + m) for h in range(23, -1, -1) for m in (30, 0)]
+asked = []
+r = P(run('a', 'failure', at=D(1, 15)), *many, run('b', 'cancelled', at=D(12)), run('c', at=D(11)), gate_passed=lambda x: asked.append(x['n']) or x['n'] == 0)
+check('c: the first data run after the cancelled push is the one that ran the gate, so it is asked about first', r[:2] == (B, 'skip') and asked == [0], (r, asked))
+# As on Dec 24: a push run can wait for hours before it is cancelled. The data runs that finished meanwhile used an older commit, so they are asked about last.
+ended = lambda h, m=0: f'2026-12-14T{h:02d}:{m:02d}:59Z'
+waited = [dict(x, updated_at=ended(x['n'] // 60, x['n'] % 60)) for x in many]
+for ends, gate_n, want in ((ended(17, 15), 17 * 60 + 30, 1), (ended(17, 29), 17 * 60, 13), (None, 0, 1), (5, 0, 1), ('soon', 0, 1)):
+    asked = []
+    r = P(run('a', 'failure', at=D(1, 15)), *waited, run('b', 'cancelled', at=D(12), updated_at=ends), run('c', at=D(11)), gate_passed=lambda x: asked.append(x['n']) or x['n'] == gate_n)
+    check(f'c: the push run ended at {ends}, the gate ran in the data run of minute {gate_n}: found with the first question, or not at all', (r[:2] == (B, 'skip') and len(asked) == 1) if want == 1 else (r[:2] == (C, 'skip') and len(asked) == 12), (r, asked))
+r = P(run('a', 'failure', at=D(1, 15)), data('b', 14, updated_at=D(15)), run('b', 'cancelled', at=D(12), updated_at=D(20)), run('c', at=D(11)), gate_passed=yes)
+check('c: a run that finished before the push run\'s last change is still asked about, only later (GitHub can change that time afterwards)', r[:2] == (B, 'skip'), r)
+asked = []
+r = P(run('a', 'failure', at=D(1, 15)), *many, run('b', 'cancelled', at=D(12)), run('c', at=D(11)), gate_passed=lambda x: asked.append(1) and False)
+check('c: at most 12 questions to GitHub, then the older push', r[:2] == (C, 'skip') and len(asked) == 12, (r, len(asked)))
+
 # unknown or malformed: HEAD, run
 for what, rr in (('an unknown conclusion string', run('a', 'weird', at=D(12))), ('an unknown status string', run('a', None, 'weird', at=D(12))),
                  ('a conclusion that is not text', run('a', ['success'], at=D(12))), ('a status that is not text', run('a', 'success', 5, at=D(12))),
@@ -208,6 +270,16 @@ check('cancelled push run + data runs that ended "success" without running the g
 state['jobs'] = {'81': (500, b'oops'), '80': (200, b'<html>')}
 p, lines = cli('schedule')
 check('cancelled push run + the jobs unreadable: HEAD, run, exit 0', p.returncode == 0 and lines == [f'ref={HEAD}', 'gate=run'], (p.stdout, p.stderr, lines))
+state.update(body=json.dumps({'workflow_runs': [run('a', 'failure', at=D(18)), data('b', 15, id=91), data('b', 14, id=90), run('b', 'cancelled', at=D(12)), run('c', at=D(11))]}).encode())
+state['jobs'] = {'91': (200, jobs('skipped')), '90': (200, jobs('success'))}
+p, lines = cli('schedule')
+check('failed push run + an older commit a data run passed the gate on: that commit, skip', p.returncode == 0 and lines == [f'ref={B}', 'gate=skip'] and 'data run' in p.stdout, (p.stdout, p.stderr, lines))
+state['jobs'] = {'91': (200, jobs('skipped')), '90': (200, jobs('skipped'))}
+p, lines = cli('schedule')
+check('... but not when its gate step was skipped: the older pushed commit', p.returncode == 0 and lines == [f'ref={C}', 'gate=skip'], (p.stdout, p.stderr, lines))
+state['jobs'] = {'91': (500, b'oops'), '90': (200, b'<html>')}
+p, lines = cli('schedule')
+check('... nor when GitHub\'s answer about it is unreadable', p.returncode == 0 and lines == [f'ref={C}', 'gate=skip'], (p.stdout, p.stderr, lines))
 state['jobs'] = {}; state['jobs_asked'] = []
 state.update(body=json.dumps({'workflow_runs': [run('a', at=D(12))]}).encode())
 p, lines = cli('schedule')

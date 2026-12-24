@@ -5,8 +5,9 @@ included the test gate. HEAD is main's newest commit. A push run uses its own co
 run (a data run) decides in this order, from the newest 100 runs on main:
   a. head_push = the newest push run of HEAD.
   b. It passed: HEAD, no gate needed.
-  c. It failed (or timed out, or couldn't start, or needed approval): the newest commit whose push run passed, no gate needed;
-     none: HEAD, and this run runs the gate on it.
+  c. It failed (or timed out, or couldn't start, or needed approval): the newest other commit that passed the gate, no gate needed;
+     none: HEAD, and this run runs the gate on it. An older commit passed if its push run did, or if its push run was cancelled or
+     missing and a later data run ran the gate on it and passed (that is how it went live; see PROOF below).
   d. It's not finished: the same as c (HEAD's own push run deploys it right after this run).
   e. It was cancelled, skipped, neutral or stale, or HEAD has no push run: HEAD, and this run runs the gate on it, unless an earlier
      data run already passed the gate on HEAD (see RULE_SINCE below), then no gate is needed.
@@ -32,10 +33,20 @@ RULE_SINCE = '2026-12-12T20:00:00Z'
 # older commit did so because HEAD's push run had failed, and that run stays failed (c is decided before e). A data run created
 # before HEAD's push run is left out by the created_at test. And a data run can end "success" without having built anything (the
 # hourly timer skips while the live data is fresh), so the command line also checks, run by run, that the gate step itself passed.
+# PROOF for an older commit (cases c and d) is the same, and stricter: without that check of the gate step it never counts. The gate
+# step only runs on the commit the run started from (every other pick has gate=skip), so a run's head_sha is what its gate tested.
+MAX_ASKED = 12   # older commits: at most this many data runs are asked about, so a slow GitHub can't hold up the deploy
 
 
 def _when(s):
     return dt.datetime.fromisoformat(s.replace('Z', '+00:00')).astimezone(dt.timezone.utc)
+
+
+def _ended(r):   # when a finished run last changed, or None if GitHub's answer doesn't say
+    try:
+        return _when(r['updated_at'])
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return None
 
 
 def _what_happened(r):
@@ -81,11 +92,45 @@ def choose(runs_json, head_sha, gate_passed=None):
     pushes = [x for x in runs if x[3]['event'] == 'push']
     head_push = next((x for x in pushes if x[2] == head), None)
 
-    def older_passed(why):   # c and d: the newest other commit whose push run passed
-        pick = next((x for x in pushes if x[2] != head and x[3]['status'] == 'completed' and x[3]['conclusion'] == 'success'), None)
-        if pick:
-            return pick[2], 'skip', f'Using {pick[2][:7]} (newest commit whose push deploy passed the gate; main is at {short}, whose push deploy {why}).'
-        return fallback(f'its push deploy {why} and no other commit\'s push deploy has passed the gate in the runs GitHub lists')
+    asked = 0
+
+    def data_proof(sha, last_push):   # the data run that passed the gate on an older commit whose newest push run is last_push (or None)
+        nonlocal asked
+        if gate_passed is None or (last_push and not (last_push[3]['status'] == 'completed' and last_push[3]['conclusion'] in NOT_RUN)):
+            return None
+        since = max(_when(RULE_SINCE), last_push[0] if last_push else _when(RULE_SINCE))
+        cancelled = _ended(last_push[3]) if last_push else None
+
+        def order(x):   # asked first: the oldest run that finished after the push run was cancelled. That one ran the gate; while a push
+            end = _ended(x[3])   # run waits (4 hours on Dec 24), data runs use an older commit
+            return (bool(cancelled and end and end < cancelled), x[0])
+        for x in sorted(runs, key=order):
+            t, _, s, r = x
+            if s != sha or r['event'] == 'push' or r['status'] != 'completed' or r['conclusion'] != 'success' or t < since or (last_push and t <= last_push[0]):
+                continue
+            if asked >= MAX_ASKED:
+                return None
+            asked += 1
+            try:
+                if gate_passed(r):
+                    return x
+            except Exception:
+                pass
+        return None
+
+    def older_passed(why):   # c and d: the newest other commit that passed the gate, in its push run or in a data run
+        seen = {head}
+        for x in runs:   # newest first; main only moves forward, so the commit of the newest run is the newest commit
+            s, r = x[2], x[3]
+            if s in seen:
+                continue
+            seen.add(s)
+            last_push = next((p for p in pushes if p[2] == s), None)
+            if last_push and last_push[3]['status'] == 'completed' and last_push[3]['conclusion'] == 'success':
+                return s, 'skip', f'Using {s[:7]} (newest commit whose push deploy passed the gate; main is at {short}, whose push deploy {why}).'
+            if data_proof(s, last_push):
+                return s, 'skip', f'Using {s[:7]} (newest commit that passed the gate, in a data run; main is at {short}, whose push deploy {why}).'
+        return fallback(f'its push deploy {why} and no other commit has passed the gate in the runs GitHub lists')
 
     if head_push:
         r = head_push[3]

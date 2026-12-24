@@ -73,8 +73,8 @@ jobs:
           echo "Live data built $built, $age minutes ago."
           if [ "$age" -ge "$MAX_AGE_MIN" ]; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "go=false" >> "$GITHUB_OUTPUT"; fi
       # Which commit to build (tools/gated_commit.py): a push uses its own commit. Every other run uses main's newest commit if its
-      # push run passed (that run included the test gate); if that run failed or is still going, the newest commit whose push run
-      # passed; if it was cancelled or is missing, the newest commit with the gate run on it here, unless an earlier data run already
+      # push run passed (that run included the test gate); if that run failed or is still going, the newest other commit that
+      # passed it, in its push run or in a data run; if it was cancelled or is missing, the newest commit with the gate run on it here, unless an earlier data run already
       # passed the gate on it. Nothing found, or GitHub's answer unreadable: the newest commit, and the build runs the gate itself.
       # The log and the run's summary page say which commit and why.
       - id: pick
