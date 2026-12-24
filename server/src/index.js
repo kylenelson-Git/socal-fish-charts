@@ -6,10 +6,11 @@
    token (both made on phones from random values, useless for decrypting); which member leads the group; whether it's a pair (a group that only ever holds two, for a friendship: only that, no names
    or words); the day each member's
    phone last checked the group (so a leader who's gone can be replaced); when each post was made and how big it is. Posts expire
-   after 30 days. A member's push addresses go when their phone hasn't checked the group in 60 days, and a group with no posts,
+   after 30 days, and everything in a group goes when its last member leaves. A member's push addresses go when their phone hasn't checked the group in 60 days, and a group with no posts,
    chat, joins or check-ins for 180 days is deleted whole (it then answers as a group that never existed). Nothing here logs who connects; the only uses of an address are a daily, hashed
-   counter that limits how many new groups one address can make, and a per-minute count of its refused requests, kept in memory
-   under a hash (and in Cloudflare's rate limiter, when bound), never stored (failCount, below).
+   counter that limits how many new groups one address can make, and per-minute counts of its requests and its refused requests,
+   kept in memory under a hash (and in Cloudflare's rate limiter, when bound), never stored (busy and failCount, below). Every such
+   hash is made with a random value this server made for itself (Keys, below), so nobody else can work out an address from one.
 
    Live location (v3): a member who switches on sharing sends where they are every minute or so, scrambled with the group key
    like a post. Only each member's newest one is kept, in the group object's memory (never written to storage), for 20 minutes;
@@ -38,15 +39,18 @@
    GET    /v1/crews/:id/posts?since=ms        Authorization: Bearer <member token> (or the invite token, in an old group nobody
                                               leads)   -> { posts, lead, me, rev, inv }
    POST   /v1/crews/:id/posts                 { ct, iv, del }   del: SHA-256 hex of the post's own delete token (optional)
-   DELETE /v1/crews/:id/posts/:pid            X-Delete-Token: <the post's own>, or the leader's member token alone
+                                              the same del again within the hour (an answer that got lost): the same post, 200
+   DELETE /v1/crews/:id/posts/:pid            X-Delete-Token: <the post's own> (also after leaving), or the leader's member token alone
    GET    /v1/crews/:id/members               -> { me, lead, rev, members: [{ mid, ts, name }] }
    POST   /v1/crews/:id/members/me/name       { name }   a member changes the name the group sees (scrambled, like the rest)
    POST   /v1/crews/:id/members/:mid/remove   { auth, inv }   the leader only: their token stops working, and the invite is
                                               replaced (auth: the new invite token's hash; inv: the new invite secret, scrambled)
+   POST   /v1/crews/:id/members/remove        { mids, auth, inv }   the leader only: several at once, with one new invite -> { removed }
    POST   /v1/crews/:id/members/:mid/lead     the leader only: hands the lead to another member
    POST   /v1/crews/:id/claim                 a member takes the lead of a group nobody leads (groups made before leaders), or
                                               whose leader's phone hasn't checked it in 14 days (a lost or reset phone)
-   DELETE /v1/crews/:id/members/me            leave; when the leader leaves, the longest-standing member takes over
+   DELETE /v1/crews/:id/members/me            leave; when the leader leaves, the longest-standing member takes over; when the last
+                                              member leaves, the group is deleted
    POST   /v1/crews/:id/live                  { ct, iv } a member's position, scrambled (at most every 10 s), or { stop: true }
    GET    /v1/crews/:id/live                  -> { now, live: [{ mid, ts, ct, iv }] }   the members sharing, sent in the last 20 min
                                               (GET .../posts also says how many: { live })
@@ -59,7 +63,7 @@
    or is removed, or when the push service says it's gone. The server's key for pushes is made by the server, once (Keys, below).
    POST   /v1/crews/:id/chat                  { ct, iv, del }   members only                              -> { id, ts }
    GET    /v1/crews/:id/chat?since=ms         -> { now, chat: [{ id, ts, ct, iv }] }   (GET .../posts says when the newest came: { cl })
-   DELETE /v1/crews/:id/chat/:cid             X-Delete-Token: the message's own, or the leader's member token alone
+   DELETE /v1/crews/:id/chat/:cid             X-Delete-Token: the message's own (also after leaving), or the leader's member token alone
    POST   /v1/crews/:id/posts                 { ..., notify: true }   a hot bite: the other members' phones get a notification
    POST   /v1/crews/:id/push                  { sub: { endpoint, p, a } }   this phone's push address for this group (replaces it)
    DELETE /v1/crews/:id/push                  this phone's notifications for this group off
@@ -74,10 +78,13 @@ const CHAT_DAYS = 14, MAX_CHAT_CT = 3000, MAX_CHAT = 2000, CHAT_PER_HOUR = 120; 
 // v0.23.1 (independent reviews, Dec 10): one member can't use up a group: 30 messages and 10 hot-bite notifications an hour each;
 // a group sends at most 3,000 pushes a day; a phone may have 3 devices' push addresses per group
 const CHAT_PER_MEMBER = 30, BITES_PER_MEMBER = 10, PUSH_DAY_MAX = 3000, SUBS_PER_MEMBER = 3;
-// Dec 15 (relay hardening): a group takes 10 new members an hour and 30 a day (one invite can't stock up spare memberships; a
-// phone held back keeps the group and joins on its next check); one member posts 30 an hour (the group's 120 still holds); a
-// request body is 16 KB at most; an address refused (401/403) 30 times in a minute is answered 429 for the rest of that minute
+// Dec 15 (relay hardening): a group takes 25 new members an hour and 60 a day (a phone held back keeps the group and joins on its
+// next check); one member posts 30 an hour (the group's 120 still holds); a request body is 16 KB at most; an address refused
+// (401/403) 120 times in a minute is answered 429 for the rest of that minute
 const JOINS_PER_HOUR = 25, JOINS_PER_DAY = 60, POSTS_PER_MEMBER = 30, MAX_BODY = MAX_CT * 2, FAILS_PER_MIN = 120;
+// Dec 24: the hourly limits count what was sent (kept under 'rl'), also when it's deleted again; one member changes things (name, push
+// address, lead, removals) 20 times a minute at most; a full group makes room MAKE_ROOM at a time, from whoever has the most in it
+const CHANGES_PER_MIN = 20, MAKE_ROOM = 50, GONE_MAX = 500, HEALTH_MS = 60e3;
 // notifications: sent from the group's alarm, 6 per run, a second apart. Each push costs about half a millisecond of CPU (a fresh
 // key exchange and encryption per phone), and a free-plan run gets 10 ms; on the paid plan this can go up to 40 or so (50
 // requests a run). A push the phone can't get within its TTL is dropped by the push service; one still waiting here after 6 hours too
@@ -141,19 +148,36 @@ async function failCount(k, t, env) {
   if (env.AUTH_FAILS && typeof env.AUTH_FAILS.limit === 'function') try { const x = await env.AUTH_FAILS.limit({ key: k }); if (x && x.success === false) f.block = true; } catch (e) { /* the binding's trouble: this copy's count alone */ }
 }
 
+// What this copy of the Worker remembers of the Keys object: { salt, pub, stats, at }. The salt is a random value the server made for
+// itself (or the SALT secret, when set); addresses are only ever counted under a hash made with it
+const KEPT = new WeakMap(), kept = env => { if (!env.KEYS) return {}; let k = KEPT.get(env.KEYS); if (!k) KEPT.set(env.KEYS, k = {}); return k; };
+const askKeys = async (env, path) => { const r = await env.KEYS.get(env.KEYS.idFromName('vapid')).fetch('https://keys/' + path); if (!r.ok) throw new Error('keys'); return r.json(); };
+async function saltOf(env) {
+  if (env.SALT || !env.KEYS) return env.SALT || 'sfc-gate';
+  const k = kept(env); if (!k.salt) try { k.salt = (await askKeys(env, 'salt')).salt; } catch (e) { return 'sfc-gate'; }   // its trouble: the counts go on under the old name
+  return k.salt;
+}
+// Every request counts for its address (Cloudflare's rate limiter, REQS in wrangler.toml, per address and Cloudflare location): past the
+// limit it's 429 before any object is woken. The limiter's own trouble, or none bound (tests), stops nobody
+async function busy(env, ak) { if (env.REQS && typeof env.REQS.limit === 'function') try { const x = await env.REQS.limit({ key: ak }); return !!x && x.success === false; } catch (e) { /* on */ } return false; }
+
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const url = new URL(req.url), parts = url.pathname.split('/').filter(Boolean);
     try {
       if (parts[0] !== 'v1') return json({ error: 'not found' }, 404);
+      const addr = addrKey(req.headers.get('CF-Connecting-IP') || 'unknown'), salt = await saltOf(env), fk = await sha256hex(`fail|${addr}|${salt}`);
+      if (await busy(env, fk)) return json({ error: 'slow down' }, 429);
       if (parts[1] === 'health' && parts.length === 2) {   // v6 (pairs, below; a phone checks this before it makes or accepts a friend link); v5: with the last two days' push answers by service and status (counts only), so a failing push service shows
-        let push = null; if (env.KEYS) try { push = await (await env.KEYS.get(env.KEYS.idFromName('vapid')).fetch('https://keys/stats')).json(); } catch (e) { push = null; }
+        let push = null; const k = kept(env), t = now();   // (at most a minute old: asking doesn't wake the key's object every time)
+        if (env.KEYS) { if (k.stats && t - k.at < HEALTH_MS && t >= k.at) push = k.stats; else try { push = k.stats = await askKeys(env, 'stats'); k.at = t; } catch (e) { push = null; } }
         return json({ ok: true, v: 6, push });   // v6: pairs (max: 2) and their 'ended' answer
       }
       if (parts[1] === 'push' && parts[2] === 'key' && parts.length === 3) {   // the public half of the server's push key
         if (req.method !== 'GET' || !env.KEYS) return json({ error: 'not found' }, 404);
-        return env.KEYS.get(env.KEYS.idFromName('vapid')).fetch('https://keys/public');
+        const k = kept(env); if (!k.pub) k.pub = (await askKeys(env, 'public')).key;
+        return json({ key: k.pub });
       }
       if (parts[1] !== 'crews') return json({ error: 'not found' }, 404);
       if (parts.length === 2) {   // make a group
@@ -161,16 +185,15 @@ export default {
         const text = await bodyText(req, MAX_BODY); if (text == null) return json({ error: 'too big' }, 413);
         let b = null; try { b = JSON.parse(text); } catch (e) { b = null; }
         if (!b || typeof b !== 'object' || !ID.test(b.id || '') || !HEX64.test(b.auth || '') || (b.mtok != null && (!HEX64.test(b.mtok) || !box(b.name)))
-          || ('max' in b && (b.max !== 2 || !b.mtok))) return json({ error: 'bad crew' }, 400);   // max: only 2 (a pair), and a pair has its maker from the start
-        // counted only once the request is a valid one; an IPv6 address by its /64 (an IPv4 address as before, so today's counts carry on)
-        const ip = addrKey(req.headers.get('CF-Connecting-IP') || 'unknown'), day = new Date(now()).toISOString().slice(0, 10);
-        const gate = env.GATE.get(env.GATE.idFromName(await sha256hex(`${ip}|${day}|${env.SALT || 'sfc-gate'}`)));
+          || b.mtok === b.auth || ('max' in b && (b.max !== 2 || !b.mtok))) return json({ error: 'bad crew' }, 400);   // max: only 2 (a pair), and a pair has its maker from the start. An invite is never a member's token
+        // counted only once the request is a valid one; an IPv6 address by its /64
+        const day = new Date(now()).toISOString().slice(0, 10), gate = env.GATE.get(env.GATE.idFromName(await sha256hex(`${addr}|${day}|${salt}`)));
         if (!(await (await gate.fetch('https://gate/hit', { method: 'POST' })).json()).ok) return json({ error: 'too many new crews today' }, 429);
         return env.CREW.get(env.CREW.idFromName(b.id)).fetch('https://crew/create', { method: 'POST', body: JSON.stringify({ auth: b.auth, mtok: b.mtok || null, name: b.mtok ? b.name : null, ...(b.max === 2 ? { max: 2 } : {}) }) });
       }
       const id = parts[2], tok = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
       if (!ID.test(id || '') || !ROUTES.has(parts[3]) || parts.length > 6) return json({ error: 'not found' }, 404);
-      const t = now(), fk = await sha256hex(`fail|${addrKey(req.headers.get('CF-Connecting-IP') || 'unknown')}|${env.SALT || 'sfc-gate'}`);
+      const t = now();
       if (failBlocked(fk, t)) return json({ error: 'slow down' }, 429);   // too many refusals from this address this minute: no group is woken
       if (!B64U.test(tok) || tok.length > 100) return json({ error: 'not allowed' }, 401);
       const sub = new URL('https://crew/' + parts.slice(3).join('/')); sub.search = url.search;
@@ -191,7 +214,7 @@ export class Crew {
   // live: member id -> { ts, ct, iv }, the newest scrambled position of each member sharing theirs. Memory only, on purpose: it's
   // never written to storage, and if the object sleeps the positions are simply gone until the next one comes in (a minute or so).
   // jwt: the signed token per push service, as Keys last handed it out
-  constructor(ctx, env) { this.ctx = ctx; this.env = env || {}; this.s = ctx.storage; this.q = Promise.resolve(); this.live = new Map(); this.jwt = new Map(); }
+  constructor(ctx, env) { this.ctx = ctx; this.env = env || {}; this.s = ctx.storage; this.q = Promise.resolve(); this.live = new Map(); this.jwt = new Map(); this.chg = new Map(); }
   liveNow(t) { for (const [k, v] of this.live) if (t - v.ts > LIVE_MS) this.live.delete(k); return this.live; }
   // One request at a time per group. A request reads the group's record, may wait on its body or a hash, then writes the record
   // back; two overlapping requests could otherwise undo each other (a post landing mid-removal would bring the old invite back).
@@ -218,7 +241,9 @@ export class Crew {
       const a = req.headers.get('X-Auth') || '';
       return HEX64.test(a) && (meta.hs || []).includes(a) ? json({ error: 'ended' }, 410) : json({ error: 'not allowed' }, 401);
     }
-    const auth = req.headers.get('X-Auth') || '', me = HEX64.test(auth) ? (await this.s.get('h:' + auth)) || null : null;
+    if (this.deserted(meta)) { await this.gone(); return json({ error: 'not allowed' }, 401); }   // everyone had left it before Dec 24, when its posts still stayed
+    // me: the member this token belongs to. The invite is never a member's token, whatever is stored under it
+    const auth = req.headers.get('X-Auth') || '', me = HEX64.test(auth) && auth !== meta.auth ? (await this.s.get('h:' + auth)) || null : null;
     if (!(await this.s.getAlarm())) {   // v0.18.4: the daily sweep (alarm, below), for groups made before it. Dec 15: a group whose alarm had stopped (no posts or chat)
       if (await this.retire(t, meta)) return json({ error: 'not allowed' }, 401);   // gets the 60/180-day retention on its first contact (before this request's own check-in is counted, so a member returning after 60 days starts without their old push address) of any kind, before it is served
       await this.s.setAlarm(t + DAY);
@@ -231,7 +256,7 @@ export class Crew {
       if (this.lapsed(t, meta)) { await this.end(t); return json({ error: 'expired' }, 410); }   // a pair nobody joined in 14 days
       if (me) return json({ mid: me, lead });
       if (!invite) return json({ error: 'not allowed' }, 401);
-      const b = await body(); if (!b || !HEX64.test(b.mtok || '') || !box(b.name)) return json({ error: 'bad member' }, 400);
+      const b = await body(); if (!b || !HEX64.test(b.mtok || '') || b.mtok === meta.auth || !box(b.name)) return json({ error: 'bad member' }, 400);
       const had = await this.s.get('h:' + b.mtok); if (had) return json({ mid: had, lead: meta.lead === had });   // a retry
       if (meta.max && (meta.mn || 0) >= meta.max) return json({ error: 'used' }, 409);   // a pair has its two
       if ((meta.mn || 0) >= MAX_MEMBERS) return json({ error: 'the group is full' }, 409);
@@ -241,7 +266,17 @@ export class Crew {
       await this.s.put({ ['m:' + mid]: { mid, h: b.mtok, ts: t, name: b.name }, ['h:' + b.mtok]: mid, meta: { ...meta, mn: (meta.mn || 0) + 1, rev: rev + 1, jt: [...jt, t] } });
       return json({ mid, lead: false }, 201);
     }
-    if (!me && !(invite && open && path[0] === 'posts')) return json({ error: 'not allowed' }, 401);
+    if (!me && !(invite && open && path[0] === 'posts')) {
+      // someone who left (or was removed) can still delete what they sent, with its own delete token; anything else is one and the same answer
+      const dt = M === 'DELETE' && path.length === 2 && (path[0] === 'posts' || path[0] === 'chat') ? req.headers.get('X-Delete-Token') || '' : '';
+      const k = dt ? await this.s.get((path[0] === 'chat' ? 'cx:' : 'ix:') + path[1]) : null, rec = k ? await this.s.get(k) : null;
+      if (!rec || !rec.del || rec.del !== await sha256hex(dt)) return json({ error: 'not allowed' }, 401);
+      await (path[0] === 'chat' ? this.dropChat(t, meta, k, path[1]) : this.dropPost(meta, k, path[1])); return json({ ok: true });
+    }
+    // changes that write (a post, message or position has its own limit; so has a join): so many a minute per member, counted in memory
+    if (me && M === 'POST' && (path[0] === 'members' || path[0] === 'push' || path[0] === 'claim')) {
+      const c = this.chg.get(me); if (!c || t - c.w >= 60e3 || t < c.w) this.chg.set(me, { w: t, n: 1 }); else if (++c.n > CHANGES_PER_MIN) return json({ error: 'slow down', you: true }, 429);
+    }
     if (path[0] === 'posts') {
       if (path.length === 1 && M === 'GET') {
         const since = Math.max(0, +url.searchParams.get('since') || 0, t - POST_DAYS * 864e5);
@@ -252,13 +287,15 @@ export class Crew {
         const b = await body();
         if (!b || typeof b.ct !== 'string' || typeof b.iv !== 'string' || !B64U.test(b.ct) || !B64U.test(b.iv) || b.ct.length > MAX_CT || b.iv.length > 32 || (b.del != null && !HEX64.test(b.del)))
           return json({ error: 'bad post' }, 400);
-        const recent = await this.s.list({ prefix: 'p:', start: key(t - 3600e3) });
-        if (recent.size >= POSTS_PER_HOUR) return json({ error: 'slow down' }, 429);
-        if (me && [...recent.values()].filter(v => v.from === me).length >= POSTS_PER_MEMBER) return json({ error: 'slow down', you: true }, 429);   // one member can't push out everyone's posts
+        const recent = await this.s.list({ prefix: 'p:', start: key(t - 3600e3) }), twin = this.twin(recent, me, b.del); if (twin) return json({ id: twin.id, ts: twin.ts });
+        const rl = await this.sentLately(t), mine = me ? rl.p.filter(x => x[1] === me) : [];
+        if (rl.p.length >= POSTS_PER_HOUR) return json({ error: 'slow down' }, 429);
+        if (mine.length >= POSTS_PER_MEMBER) return json({ error: 'slow down', you: true }, 429);
         await this.trim(t, meta);
         const id = rid(), k = `${key(t)}:${id}`;
-        const nt = b.notify === true && !!me && [...recent.values()].filter(v => v.from === me && v.nt).length < BITES_PER_MEMBER;   // past 10 an hour: posted, but no buzz
-        await this.s.put({ [k]: { id, ts: t, ct: b.ct, iv: b.iv, del: b.del || null, ...(me ? { from: me } : {}), ...(nt ? { nt: 1 } : {}) }, ['ix:' + id]: k, meta: { ...meta, n: (meta.n || 0) + 1, last: t } });
+        const nt = b.notify === true && !!me && mine.filter(x => x[2]).length < BITES_PER_MEMBER;   // past 10 an hour: posted, but no buzz
+        rl.p.push([t, me || '', nt ? 1 : 0]);
+        await this.s.put({ rl, [k]: { id, ts: t, ct: b.ct, iv: b.iv, del: b.del || null, ...(me ? { from: me } : {}), ...(nt ? { nt: 1 } : {}) }, ['ix:' + id]: k, meta: { ...meta, n: (meta.n || 0) + 1, last: t } });
         if (nt || (b.notify === true && !me)) await this.queuePush(t, { k: 'bite', g: gid, id, ts: t, ct: b.ct, iv: b.iv }, me);   // a hot bite: the others' phones buzz
         return json({ id, ts: t }, 201);
       }
@@ -266,28 +303,27 @@ export class Crew {
         const k = await this.s.get('ix:' + path[1]); if (!k) return json({ ok: true });
         const rec = await this.s.get(k), dt = req.headers.get('X-Delete-Token') || '';
         if (!rec || (!lead && (!rec.del || !dt || rec.del !== await sha256hex(dt)))) return json({ error: 'not allowed' }, 403);
-        await this.s.delete([k, 'ix:' + path[1]]); await this.s.put('meta', { ...meta, n: Math.max(0, (meta.n || 1) - 1) });
-        await this.unqueue(path[1]);
-        return json({ ok: true });
+        await this.dropPost(meta, k, path[1]); return json({ ok: true });
       }
     }
     if (path[0] === 'chat') {   // members only (never the invite token of an old group, which can't get this far: see above)
       if (path.length === 1 && M === 'GET') {
         const since = Math.max(0, +url.searchParams.get('since') || 0, t - CHAT_DAYS * DAY);
         const m = await this.s.list({ prefix: 'c:', start: ckey(since + 1), limit: 200 });
-        const gone = [...(await this.s.list({ prefix: 'cg:', start: gkey(t - CHAT_DAYS * DAY), limit: 500 })).values()].map(g => g.id);   // deleted: phones drop them
+        const gone = [...(await this.s.list({ prefix: 'cg:', start: gkey(t - CHAT_DAYS * DAY), limit: GONE_MAX, reverse: true })).values()].map(g => g.id);   // deleted, the newest first: phones drop them
         return json({ now: t, chat: [...m.values()].map(({ id, ts, ct, iv, from }) => ({ id, ts, ct, iv, m: from || null })), gone });
       }
       if (path.length === 1 && M === 'POST') {
         const b = await body();
         if (!b || typeof b.ct !== 'string' || typeof b.iv !== 'string' || !B64U.test(b.ct) || !B64U.test(b.iv) || b.ct.length > MAX_CHAT_CT || b.iv.length > 32 || (b.del != null && !HEX64.test(b.del)))
           return json({ error: 'bad message' }, 400);
-        const recent = await this.s.list({ prefix: 'c:', start: ckey(t - 3600e3) });
-        if (recent.size >= CHAT_PER_HOUR) return json({ error: 'slow down' }, 429);
-        if ([...recent.values()].filter(v => v.from === me).length >= CHAT_PER_MEMBER) return json({ error: 'slow down', you: true }, 429);
+        const recent = await this.s.list({ prefix: 'c:', start: ckey(t - 3600e3) }), twin = this.twin(recent, me, b.del); if (twin) return json({ id: twin.id, ts: twin.ts });
+        const rl = await this.sentLately(t);
+        if (rl.c.length >= CHAT_PER_HOUR) return json({ error: 'slow down' }, 429);
+        if (rl.c.filter(x => x[1] === me).length >= CHAT_PER_MEMBER) return json({ error: 'slow down', you: true }, 429);
         await this.trimChat(t, meta);
-        const id = rid(), k = `${ckey(t)}:${id}`;
-        await this.s.put({ [k]: { id, ts: t, ct: b.ct, iv: b.iv, del: b.del || null, from: me }, ['cx:' + id]: k, meta: { ...meta, cn: (meta.cn || 0) + 1, cl: t } });
+        const id = rid(), k = `${ckey(t)}:${id}`; rl.c.push([t, me]);
+        await this.s.put({ rl, [k]: { id, ts: t, ct: b.ct, iv: b.iv, del: b.del || null, from: me }, ['cx:' + id]: k, meta: { ...meta, cn: (meta.cn || 0) + 1, cl: t } });
         await this.queuePush(t, { k: 'chat', g: gid, id, ts: t, ct: b.ct, iv: b.iv }, me);
         return json({ id, ts: t }, 201);
       }
@@ -295,9 +331,7 @@ export class Crew {
         const k = await this.s.get('cx:' + path[1]); if (!k) return json({ ok: true });
         const rec = await this.s.get(k), dt = req.headers.get('X-Delete-Token') || '';
         if (!rec || (!lead && (!rec.del || !dt || rec.del !== await sha256hex(dt)))) return json({ error: 'not allowed' }, 403);
-        await this.s.delete([k, 'cx:' + path[1]]); await this.s.put({ meta: { ...meta, cn: Math.max(0, (meta.cn || 1) - 1) }, [`${gkey(t)}:${path[1]}`]: { id: path[1], ts: t } });
-        await this.unqueue(path[1]);
-        return json({ ok: true });
+        await this.dropChat(t, meta, k, path[1]); return json({ ok: true });
       }
     }
     if (path[0] === 'push' && path.length === 1) {   // this device's notifications for this group (a member may have 3 devices)
@@ -329,21 +363,30 @@ export class Crew {
         await this.s.delete(['m:' + me, 'h:' + auth]); await this.dropSubs(me); this.live.delete(me);
         const m = { ...meta, mn: Math.max(0, (meta.mn || 1) - 1), rev: rev + 1 };
         if (lead) { const rest = [...(await this.s.list({ prefix: 'm:' })).values()].sort((a, b) => a.ts - b.ts); m.lead = rest.length ? rest[0].mid : null; if (!m.lead) m.v = 2; }
+        if (this.deserted(m)) { await this.gone(); return json({ ok: true, lead: null }); }   // the last one out: nothing stays for whoever still has the link
         await this.s.put('meta', m); return json({ ok: true, lead: m.lead || null });
       }
       if (path.length === 3 && path[1] === 'me' && path[2] === 'name' && M === 'POST') {   // a member changes the name the group sees
         const b = await body(), rec = await this.s.get('m:' + me); if (!b || !box(b.name) || !rec) return json({ error: 'bad name' }, 400);
         await this.s.put({ ['m:' + me]: { ...rec, name: b.name }, meta: { ...meta, rev: rev + 1 } }); return json({ ok: true });
       }
+      if (path.length === 2 && path[1] === 'remove' && M === 'POST') {   // several at once: they're all out before the new invite is there for anyone to read
+        if (!lead) return json({ error: 'only the leader can' }, 403);
+        const b = await body(), ids = b && Array.isArray(b.mids) && b.mids.length && b.mids.length <= MAX_MEMBERS && b.mids.every(x => typeof x === 'string' && MID.test(x)) ? [...new Set(b.mids)] : null;
+        if (!ids || ids.includes(me)) return json({ error: 'bad members' }, 400);
+        const them = (await Promise.all(ids.map(x => this.s.get('m:' + x)))).filter(Boolean);
+        if (!meta.max && !(await this.newInvite(b, meta))) return json({ error: 'a new invite is needed' }, 400);
+        if (!them.length) return json({ error: 'no such member' }, 404);
+        if (meta.max) { await this.end(t); return json({ ok: true, removed: 1 }); }
+        await this.takeOut(them, meta, b, rev); return json({ ok: true, removed: them.length });
+      }
       if (path.length === 3 && MID.test(path[1]) && M === 'POST' && (path[2] === 'remove' || path[2] === 'lead')) {
         if (!lead) return json({ error: 'only the leader can' }, 403);
         const them = await this.s.get('m:' + path[1]); if (!them || them.mid === me) return json({ error: 'no such member' }, 404);
         if (path[2] === 'lead') { await this.s.put('meta', { ...meta, lead: them.mid, rev: rev + 1 }); return json({ ok: true, lead: them.mid }); }
         if (meta.max) { await this.end(t); return json({ ok: true }); }   // a pair ends for both (no new invite: there's no one to send it to)
-        const b = await body(); if (!b || !HEX64.test(b.auth || '') || b.auth === meta.auth || !box(b.inv)) return json({ error: 'a new invite is needed' }, 400);
-        await this.s.delete(['m:' + them.mid, 'h:' + them.h]); await this.dropSubs(them.mid); this.live.delete(them.mid);
-        await this.s.put('meta', { ...meta, auth: b.auth, inv: b.inv, mn: Math.max(0, (meta.mn || 1) - 1), rev: rev + 1 });
-        return json({ ok: true });
+        const b = await body(); if (!(await this.newInvite(b, meta))) return json({ error: 'a new invite is needed' }, 400);
+        await this.takeOut([them], meta, b, rev); return json({ ok: true });
       }
     }
     if (path[0] === 'live' && path.length === 1) {   // live location: members only (never the invite token of an old group)
@@ -378,6 +421,7 @@ export class Crew {
       const meta = await this.s.get('meta'); if (!meta) return null;
       if (meta.ended) { if (t - meta.ended >= ENDED_DAYS * DAY) await this.s.deleteAll(); else await this.s.setAlarm(meta.ended + ENDED_DAYS * DAY); return null; }   // a tombstone's own sweep
       if (this.lapsed(t, meta)) { await this.end(t); return null; }
+      if (this.deserted(meta)) { await this.gone(); return null; }
       if (meta.max && (meta.mn || 0) < meta.max) await this.s.setAlarm(t + DAY);   // an unanswered pair looks again tomorrow, whether or not it has posts
       if (await this.retire(t, meta)) return null;
       await this.trim(t, meta, true); await this.trimChat(t, meta, true); await this.s.put('meta', meta);
@@ -401,7 +445,32 @@ export class Crew {
     return false;
   }
   lapsed(t, meta) { return !!meta.max && (meta.mn || 0) < meta.max && t - meta.created >= PAIR_DAYS * DAY; }   // a pair still waiting for its second member
-  async wipe() { await this.s.deleteAll(); this.live.clear(); }
+  deserted(meta) { return meta.v === 2 && !meta.lead && !(meta.mn > 0); }   // had members, and the last one left (an old group nobody ever led is read with its invite, so it isn't)
+  async wipe() { await this.s.deleteAll(); this.live.clear(); this.chg.clear(); }
+  async gone() { await this.wipe(); await this.s.deleteAlarm(); }   // nothing kept, and nothing left to wake up for
+  async newInvite(b, meta) { return !!b && HEX64.test(b.auth || '') && b.auth !== meta.auth && box(b.inv) && !(await this.s.get('h:' + b.auth)); }
+  async takeOut(them, meta, b, rev) {   // members out, their push addresses and positions with them, and the new invite in
+    const ks = them.flatMap(m => ['m:' + m.mid, 'h:' + m.h]).concat('h:' + meta.auth);   // ('h:' + the old invite: stored by a join from before Dec 24, which it no longer opens anything for)
+    for (let i = 0; i < ks.length; i += 128) await this.s.delete(ks.slice(i, i + 128));
+    for (const m of them) { await this.dropSubs(m.mid); this.live.delete(m.mid); }
+    await this.s.put('meta', { ...meta, auth: b.auth, inv: b.inv, mn: Math.max(1, (meta.mn || 1) - them.length), rev: rev + 1 });
+  }
+  twin(recent, me, del) { return me && del ? [...recent.values()].find(v => v.from === me && v.del === del) : null; }   // the same delete token from the same member: sent again because the answer got lost
+  async sentLately(t) {   // what was sent in the last hour, also when it's been deleted since: { p: [[time, member, 1 when it buzzed]], c: [[time, member]] }
+    let rl = await this.s.get('rl');
+    if (!rl) {   // the first time: from what's there
+      const l = async (pre, k) => [...(await this.s.list({ prefix: pre, start: k(t - 3600e3) })).values()].map(v => [v.ts, v.from || '', v.nt ? 1 : 0]);
+      rl = { p: await l('p:', key), c: await l('c:', ckey) };
+    }
+    return { p: rl.p.filter(x => t - x[0] < 3600e3), c: rl.c.filter(x => t - x[0] < 3600e3) };
+  }
+  async dropPost(meta, k, id) { await this.s.delete([k, 'ix:' + id]); await this.s.put('meta', { ...meta, n: Math.max(0, (meta.n || 1) - 1) }); await this.unqueue(id); }
+  async dropChat(t, meta, k, id) { await this.s.delete([k, 'cx:' + id]); await this.s.put({ meta: { ...meta, cn: Math.max(0, (meta.cn || 1) - 1) }, [`${gkey(t)}:${id}`]: { id, ts: t } }); await this.unqueue(id); }
+  async makeRoom(pre, from, over) {   // a full group: the oldest of whoever has the most in it, one after another -> [[key, item]]
+    const by = new Map(); for (const e of await this.s.list({ prefix: pre, start: from })) { const w = e[1].from || ''; if (!by.has(w)) by.set(w, []); by.get(w).push(e); }
+    const out = []; for (let i = 0; i < over + MAKE_ROOM; i++) { const l = [...by.values()].reduce((a, b) => (b.length > a.length || (b.length === a.length && b.length && b[0][0] < a[0][0]) ? b : a), []); if (!l.length) break; out.push(l.shift()); }
+    return out;
+  }
   async end(t) {   // a pair that ends: everything goes but a tombstone (when it ended, and its phones' token hashes), deleted 30 days on
     const hs = [...(await this.s.list({ prefix: 'h:' })).keys()].map(k => k.slice(2)).filter(h => HEX64.test(h)).slice(0, 2);
     await this.wipe(); await this.s.put('meta', { ended: t, hs }); await this.s.setAlarm(t + ENDED_DAYS * DAY);
@@ -410,7 +479,7 @@ export class Crew {
     const old = [...(await this.s.list({ prefix: 'c:', end: ckey(t - CHAT_DAYS * DAY) })).entries()];
     let n = meta.cn || 0;
     const over = Math.max(0, n - old.length - MAX_CHAT + (sweep ? 0 : 1));
-    if (over) old.push(...(await this.s.list({ prefix: 'c:', start: ckey(t - CHAT_DAYS * DAY), limit: over })).entries());
+    if (over) old.push(...(await this.makeRoom('c:', ckey(t - CHAT_DAYS * DAY), over)));
     for (let i = 0; i < old.length; i += 64) {
       const batch = old.slice(i, i + 64); await this.s.delete(batch.flatMap(([k, v]) => [k, 'cx:' + v.id])); n -= batch.length;
     }
@@ -462,15 +531,15 @@ export class Crew {
   }
   async pushDone(job, res, t) {
     const meta = await this.s.get('meta'); if (!meta || meta.ended) return;   // the pair ended (or the group went) while these were out: write nothing back beside the tombstone
-    const again = new Map(), stat = {};
+    const again = new Map(), stat = {}, there = new Set((await Promise.all(job.map(async j => ((await this.s.get(j.qk)) ? j : null)))).filter(Boolean));   // one deleted while these were out stays deleted: no more of it goes
     for (const [k, st, e] of res) {
       const svc = pushService(e); stat[svc] = stat[svc] || {}; stat[svc][st] = (stat[svc][st] || 0) + 1;
       if (st === 404 || st === 410) { const w = await this.s.get(k); if (w && w.e === e) await this.s.delete(k); }   // the address is gone (turned off in the phone's settings, or it expired)
       else if (st === 0 || st === 429 || st >= 500) {   // no answer, too many, or the service's own trouble: once more, a second later
-        const j = job.find(x => x.take.some(([kk]) => kk === k)); if (j && !j.q.retry) again.set(j.q.id, { q: j.q, ks: [...((again.get(j.q.id) || {}).ks || []), k] });
+        const j = job.find(x => x.take.some(([kk]) => kk === k)); if (j && there.has(j) && !j.q.retry) again.set(j.q.id, { q: j.q, ks: [...((again.get(j.q.id) || {}).ks || []), k] });
       }
     }
-    for (const j of job) { if (j.done) await this.s.delete(j.qk); else await this.s.put(j.qk, { ...j.q, after: j.take[j.take.length - 1][0] }); }
+    for (const j of there) { if (j.done) await this.s.delete(j.qk); else await this.s.put(j.qk, { ...j.q, after: j.take[j.take.length - 1][0] }); }
     for (const [id, { q, ks }] of again) await this.s.put(`${qkey(t)}:${id}:r`, { ...q, after: '', only: ks, retry: 1 });
     if (res.length && this.env.KEYS) try { await this.env.KEYS.get(this.env.KEYS.idFromName('vapid')).fetch('https://keys/stat', { method: 'POST', body: JSON.stringify(stat) }); } catch (e) { /* counts only */ }
   }
@@ -483,7 +552,7 @@ export class Crew {
     const old = [...(await this.s.list({ prefix: 'p:', end: key(t - POST_DAYS * 864e5) })).entries()];
     let n = meta.n || 0;
     const over = Math.max(0, n - old.length - MAX_POSTS + (sweep ? 0 : 1));   // + 1: room for the post on its way in
-    if (over) old.push(...(await this.s.list({ prefix: 'p:', start: key(t - POST_DAYS * 864e5), limit: over })).entries());
+    if (over) old.push(...(await this.makeRoom('p:', key(t - POST_DAYS * 864e5), over)));
     for (let i = 0; i < old.length; i += 64) {
       const batch = old.slice(i, i + 64); await this.s.delete(batch.flatMap(([k, v]) => [k, 'ix:' + v.id])); n -= batch.length;
     }
@@ -503,6 +572,7 @@ export class Keys {
     if (!v) { v = await newVapid(); await this.s.put('vapid', v); }
     const u = new URL(req.url), p = u.pathname, t = now(), day = d => new Date(t - d * DAY).toISOString().slice(0, 10);
     if (p === '/public') return json({ key: v.pub });
+    if (p === '/salt') { let salt = await this.s.get('salt'); if (!salt) await this.s.put('salt', salt = b64u(crypto.getRandomValues(new Uint8Array(32)))); return json({ salt }); }   // for hashing addresses (saltOf, above); only the Worker asks
     if (p === '/token') {
       const aud = u.searchParams.get('aud') || ''; if (!/^https?:\/\/[\w.:-]+$/.test(aud)) return json({ error: 'bad audience' }, 400);
       const hit = await this.s.get('tok:' + aud); if (hit && hit.exp - t > 3600e3) return json(hit);
