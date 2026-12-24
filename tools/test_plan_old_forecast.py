@@ -22,7 +22,8 @@ AGE = r"\b\d+ (hours|days) old\b"
 
 
 class Phone:
-    """One phone, one made-up Weather Service. kn, ft: its wind and seas. wind: how data/wind.json is served ('ok', 'fail', 'old'). west: stops west of this longitude are off the wind map. zones: the zone shapes load."""
+    """One phone, one made-up Weather Service. kn, ft: its wind and seas. wind: how data/wind.json is served ('ok', 'fail', 'old'). west: stops west of this longitude are off the wind map. zones: the zone shapes load. stuck: there is a signal, but neither the harbor's forecast nor the wind map answers (one that answers and is no rougher keeps the plan from growing old: test_plan_newer_judged.py)."""
+    stuck = False
     def __init__(s, now=FIX): s.now, s.kn, s.ft, s.signal, s.wind, s.west, s.zones, s.gale = now, 6, 2, True, 'ok', None, True, False
 
     async def nws(s, r):
@@ -34,6 +35,7 @@ class Phone:
                     'ends': iso(s.now + 40 * H), 'expires': iso(s.now + 40 * H), 'severity': 'Severe', 'certainty': 'Likely', 'urgency': 'Expected', 'description': '* WHAT...West winds 25 to 35 kt.\n\n* WHERE...Waters.\n\n* WHEN...Now.', 'references': []}
             return await J({'type': 'FeatureCollection', 'updated': iso(s.now), 'features': [{'id': 'g1', 'geometry': None, 'properties': gale}] if s.gale else []})
         if '/points/' in u: return await J({'properties': {'forecastGridData': 'https://api.weather.gov/gridpoints/SGX/1,1'}})
+        if '/gridpoints/' in u and s.stuck: return await r.abort()
         if '/gridpoints/' in u:
             t0 = s.now.replace(minute=0, second=0, microsecond=0) - 6 * H
             ser = lambda v: {'values': [{'validTime': iso(t0 + i * H) + '/PT1H', 'value': v} for i in range(174)]}
@@ -45,7 +47,7 @@ class Phone:
 
     async def windmap(s, r):
         if not s.signal: return await r.abort()
-        if s.wind == 'fail': return await r.fulfill(status=404, body='x')
+        if s.wind == 'fail' or s.stuck: return await r.fulfill(status=404, body='x')
         w = await (await r.fetch()).json(); by = round((s.now - FIX) / H / 3) * 3 * H   # built just now, its hours moved along with the clock
         mv = lambda t: iso(datetime.datetime.fromisoformat(t) + by); w['built'] = iso(s.now - (20 * H if s.wind == 'old' else .5 * H))
         for g in (w, w['far']):
@@ -116,7 +118,7 @@ async def main():
             f = await Phone().open(b); r = await f.plan('2026-12-13')
             check(f"1_{tag}_fresh_it_has_its_best_bet_and_no_age", '(best bet)' in r['title'] and 'wind 6 kn' in r['top'] and not re.search(AGE, r['top']) and not r['again'], r)
             t = await f.home(); check(f"1_{tag}_fresh_home_says_best_bet", 'Best bet Sun' in t, t)
-            f.kn, f.ft, f.signal = *((9, 3) if signal else (28, 9)), signal   # with a signal the newer forecast is no rougher to speak of, so the plan stays as it was made and only ages (a rougher one: test_plan_newer_forecast.py)
+            f.kn, f.ft, f.signal = *((9, 3) if signal else (28, 9)), signal; f.stuck = signal   # with a signal and no forecast answering, the plan stays as it was made and only ages (a newer one: test_plan_newer_forecast.py, test_plan_newer_judged.py)
             await f.wake(FIX + 5 * H); r = await f.look(); check(f"1_{tag}_5_hours_on_it_is_as_it_was", '(best bet)' in r['title'] and 'hours old' not in r['top'], r)
             await f.pg.evaluate("document.querySelector('#hbar [data-bar=home]').click()"); await f.pg.wait_for_timeout(400)
             await f.wake(FIX + 14 * H); t = await f.text('#tiles [data-go="plan"]')   # woken on Home
@@ -129,7 +131,7 @@ async def main():
             x = await f.share(); check(f"1_{tag}_share_says_the_age_and_no_current_wind", '14 hours old' in x and 'Available forecast' not in x and 'best bet' not in x.lower(), x)
             check(f"1_{tag}_it_never_says_the_update_failed", 'couldn’t be updated' not in r['all'] + x, r['top'])
             await f.wake(FIX + 14.2 * H); r2 = await f.look(); t = await f.home(); check(f"1_{tag}_and_at_the_next_redraw", 'forecast is 14 hours old' in r2['top'] and 'best bet' not in (r2['all'] + t).lower(), [r2['top'], t])
-            n0 = await f.pg.evaluate("sfcT.plan.stamp()")
+            f.stuck = False; n0 = await f.pg.evaluate("sfcT.plan.stamp()")
             if r2['again']: await f.pg.wait_for_timeout(700); await f.pg.locator('#planOut button', has_text='Rebuild this plan').click(); await f.made(n0)
             r = await f.look()
             if signal: check("1_signal_made_again_it_has_todays_wind", 'wind 9 kn' in r['top'] and not re.search(AGE, r['top']) and not r['again'] and 'Sun Dec 13' in r['title'], r)
@@ -137,7 +139,7 @@ async def main():
             check(f"1_{tag}_no_errors", not f.errs, f.errs); await f.ctx.close()
 
         async def s_rough():   # 1: an old rough forecast stays flagged, and says its age
-            f = Phone(); f.kn, f.ft = 25, 9; await f.open(b); r = await f.plan('2026-12-12'); await f.wake(FIX + 9 * H); r = await f.look()
+            f = Phone(); f.kn, f.ft = 25, 9; await f.open(b); r = await f.plan('2026-12-12'); f.stuck = True; await f.wake(FIX + 9 * H); r = await f.look()
             check("1_an_old_rough_forecast_stays_flagged_with_its_age", 'Flags:' in r['top'] and 'wind to 25 kn' in r['top'] and '9 hours old' in r['all'] and r['again'] == 1, r); await f.ctx.close()
 
         async def s_passed():   # 2
@@ -148,14 +150,14 @@ async def main():
             await f.wake(FIX + 12.5 * H); r = await f.look(); check("2_a_trip_past_midnight_keeps_its_plan", r['title'] and 'Fri Dec 11' in r['title'], r['all'][:300])
             await f.wake(FIX + 17 * H); r = await f.look(); check("2_and_loses_it_after_its_return", not r['title'], r['all'][:300]); await f.ctx.close()
 
-            f = await Phone().open(b); r = await f.plan('2026-12-11', back='03:00'); await f.wake(FIX + 13 * H); r = await f.look()   # Friday noon, back at 3 AM; it is 1:15 AM
+            f = await Phone().open(b); r = await f.plan('2026-12-11', back='03:00'); f.stuck = True; await f.wake(FIX + 13 * H); r = await f.look()   # Friday noon, back at 3 AM; it is 1:15 AM
             check("2_a_trip_past_midnight_says_its_forecasts_age", 'Fri Dec 11' in r['title'] and '13 hours old' in r['top'] and 'best bet' not in r['all'].lower(), r['all'][:400])
             check("2_and_isnt_offered_for_yesterday_again", r['title'] and not r['again'], r['again'])
             await f.tap('#planGo'); await f.pg.wait_for_timeout(5000); r = await f.look(); check("2_nor_made_for_yesterday", 'Fri Dec 11' not in r['title'], r['all'][:300]); check("2_no_errors_past_midnight", not f.errs, f.errs); await f.ctx.close()
 
         async def s_speed():   # 1: the cruising speed was changed in the route tool after the plan was made
             f = await Phone().open(b); await f.plan('2026-12-13'); await f.pg.evaluate("() => { const e = document.querySelector('#rbSpeed'); e.value = '25'; e.dispatchEvent(new Event('change', { bubbles: true })); }")
-            f.gale = True; await f.wake(FIX + 14 * H, 2500); r = await f.look(); t = await f.home()
+            f.gale = f.stuck = True; await f.wake(FIX + 14 * H, 2500); r = await f.look(); t = await f.home()
             check("1_with_another_speed_set_since_it_still_says_the_age", '14 hours old' in r['all'] + t and 'best bet' not in (r['all'] + t).lower() and 'Available forecast' not in r['all'], [r['all'][:500], t]); check("1_and_a_new_gale_warning_reaches_it", 'Gale Warning' in r['all'], r['all'][:300]); await f.ctx.close()
 
         def nofc(tag, r, x, t, partial=''):   # 3: what every plan with an unforecast stop says
