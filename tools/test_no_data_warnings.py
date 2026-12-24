@@ -76,6 +76,22 @@ async def main():
         ctx, pg, errs, box = await phone(2, "hang", blocked=(), fixed=False); g0 = await pg.evaluate(TOLD)   # an ordinary start, and the Weather Service never answers
         await pg.clock.run_for(16000); g = await pg.evaluate(TOLD); check("nor_does_an_ordinary_start_stay_silent", g["first"] == NOT and FAIL not in g["all"] and g["home"].startswith("Couldn’t check"), [g0, g]); await ctx.close()
 
+        ctx, pg, errs, box = await phone(12, "hang", blocked=(), fixed=False); await pg.clock.run_for(16000); g = await pg.evaluate(TOLD)
+        check("ensenada_has_nothing_to_wait_for", NOT not in g["all"] and not g["home"] and "check" not in g["plan"], g); await ctx.close()
+        ctx, pg, errs, box = await phone(2, None, fixed=False)   # no signal at the start, and it comes back in 20 seconds
+        box["reply"] = reply(alert(GALE, "PZZ740")); await pg.clock.run_for(20000); await pg.evaluate("dispatchEvent(new Event('online'))"); await pg.clock.run_for(1500); g = await pg.evaluate(TOLD)
+        check("a_signal_back_in_20_seconds_tells_the_warning", led(g, GALE) and g["second"] == FAIL, g); await ctx.close()
+        ctx, pg, errs, box = await phone(2, reply(alert(GALE, "PZZ740")), blocked=(), slow=APP, fixed=False)   # the chart neither comes nor fails
+        await pg.clock.run_for(12000); g = await pg.evaluate(TOLD); check("a_chart_that_hangs_doesnt_hold_the_warnings", led(g, GALE) and g["second"].startswith("Loading") and GALE in g["home"], g); await ctx.close()
+        ctx, pg, errs, box = await phone(5, reply(), slow=SPOTS, fixed=False)   # Plan's marine forecast, asked for before the harbor list came
+        await pg.evaluate("document.querySelector('#stamp').click()"); await pg.clock.run_for(500); body = json.dumps({"properties": {"updated": iso(-2), "periods": [{"name": "TODAY", "detailedForecast": "W wind 25 kt in the channel."}]}})
+        await pg.route("https://api.weather.gov/zones/coastal/PZZ650/forecast", lambda r: r.fulfill(status=200, content_type='application/geo+json', headers={'Access-Control-Allow-Origin': '*'}, body=body))
+        g0 = await pg.evaluate(TOLD); await box["held"][0].continue_()
+        for _ in range(20):
+            await pg.clock.run_for(300); g = await pg.evaluate(TOLD)
+            if "channel" in g["marine"]: break
+        check("a_late_harbor_list_brings_plans_marine_forecast", "harbors" in g0["marine"] and "in the channel" in g["marine"], [g0, g]); await ctx.close()
+
         # ---- two loads at once: the one that dies says nothing over the one that got through; and a slow chart doesn't hide a saved warning
         both = reply(alert(GALE, "PZZ650"), alert(SCA, "PZZ740")); here = reply(alert(GALE, "PZZ740"))
         ctx, pg, errs, box = await phone(2, here, before=here, blocked=(), slow=APP); g = await pg.evaluate(TOLD)

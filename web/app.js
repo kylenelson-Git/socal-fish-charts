@@ -6096,7 +6096,7 @@ try {
 async function loadAlerts() {
   const request=++alertRequest, started=Date.now(); alertsAsked=started;
   // no answer in 15 seconds: it isn't given up on, but until it comes the screens say warnings weren't checked
-  const slow=setTimeout(()=>{ if(request===alertRequest&&!alertsTried) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); } },15000);
+  const slow=setTimeout(()=>{ if(request===alertRequest&&!alertsTried&&!homeMx()) { alertsTried=true; renderAlerts(); refreshPlanWarnings(); } },15000);
   try {
     const j=await getJSON('https://api.weather.gov/alerts/active?zone='+Object.keys(MZ).join(','), {...NWS_H,cache:'no-store'});
     if(request!==alertRequest)return;
@@ -6289,8 +6289,8 @@ function paintStamp() {
   const said = headsList().length, hw = harborAlert(), near = stormHits(), hs = near[0], hit = hs && !(hw && hw.rank > 2) ? null : hw, t = tempsLook(), old = !hit && !hs && !!t && t.late;
   const el = $('#stamp'), unsure = !hit && !hs && warnUnchecked(), past = dayIdx != null && HIST ? HIST.days[dayIdx].day : null, heads = said ? 'There is a heads-up about the data.' : '';
   // the temperature map's day and age, and the newest buoy reading where it fits
-  const bad = loadBad ? 'Couldn’t load today’s data' : '', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
-  const ageSaid = bad ? `${bad}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `Water temperatures are from ${t.words}.` : map ? `${map}.` : '';
+  const bad = loadBad ? 'Couldn’t load today’s data' : D ? '' : 'Loading today’s data…', map = bad || (past ? `Satellite map, ${dayWord(past)} ${lab(past)}` : tempsLabel()), age = !map ? [] : past || bad ? [map] : stampTxt ? [`${map} · ${stampTxt}`, map] : [map];
+  const ageSaid = bad ? `${bad.replace('…', '')}.` : past ? `The map shows satellite temperatures from ${dayWord(past)} ${lab(past)}.` : t && t.late ? `Water temperatures are from ${t.words}.` : map ? `${map}.` : '';
   el.classList.toggle('warn', (!!hit && hit.rank > 2) || !!hs); el.classList.toggle('adv', (!!hit && hit.rank <= 2) || unsure || (old && !past));
   const named = hs && `${near.length > 1 ? `${near.length} storms: ` : ''}${stormTitle(hs)}`, stormsSay = near.map(x => `${stormLine(x)}. `).join('');
   if (hit) { const end = labelEnd(hit), whole = hit.label.replace(/:00(?= [AP]M)/g, ''), i = hs ? whole.indexOf(sentence(hit.event)) : 0;
@@ -10748,7 +10748,8 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
 // ---------- load ----------
 async function load() {
   const harbors = fetch('data/spots.json').then(r => r.json());
-  harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); if (loadBad) renderAlerts(); else homeHook('draw'); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
+  harbors.then(b => { if (SP.ports.length) return; keepWaters(b.ports[S.port]); if (loadBad) renderAlerts(); else homeHook('draw'); if (mfAsked) loadMarine(); }).catch(() => { /* the waters kept on the phone, or none */ });   // the harbor's waters don't wait for the chart
+  const slow = setTimeout(() => { if (!D && !loadBad) loadAlerts(); }, 10000);   // the chart is taking long: the warnings don't wait for it
   try {
     const [a, b] = await Promise.all([fetch('data/app.json', { cache: 'no-cache' }).then(chartFrom), harbors]);
     D = a; SP = b; G = D.grid; creditWater();
@@ -10770,8 +10771,8 @@ async function load() {
     loadBad = true;
     toast('Couldn’t load today’s data. The chart and bottom relief still work.', 5000); apply(); drawMarks();
     try { renderAlerts(); } catch (err) { console.error(err); $('#stamp').textContent = 'Couldn’t load today’s data'; }   // a saved warning at once, then what's new
-    homeHook('ready'); loadAlerts(); loadStorms(); if (mfAsked) renderMarine();
-  }
+    homeHook('ready'); loadAlerts(); loadStorms(); if (mfAsked) loadMarine();
+  } finally { clearTimeout(slow); }
   if (NATIVE) mirrorCheck();
   planInit();
   setTimeout(() => { bkLast(); bkNudge(); }, 9000);   // after the log has loaded
@@ -10852,7 +10853,7 @@ function refreshRadarAge() {
 }
 let displayedAlertState = '', displayedLook = '', shelfDay = laDay(new Date());
 for (const e of ['online', 'offline']) window.addEventListener(e, () => refreshRadarAge());
-const askAgain = () => { if (loadBad && !D && document.visibilityState === 'visible' && Date.now() - alertsAsked > 60e3) loadAlerts(); };   // still no chart: warnings at least, when the signal or the app comes back
+const askAgain = () => { if (loadBad && !D && document.visibilityState === 'visible' && (alertsFailed || Date.now() - alertsAsked > 60e3)) loadAlerts(); };   // still no chart: warnings at least, when the signal or the app comes back
 window.addEventListener('online', askAgain); document.addEventListener('visibilitychange', askAgain);
 setInterval(refreshRadarAge, 30000);
 document.addEventListener('visibilitychange', refreshRadarAge);
