@@ -435,7 +435,7 @@ window.sfcPagesStart = (A, H) => {
     const hs = storms[0], boxes = !$('#alertBox').hidden || !$('#headsBox').hidden, p = H.port(), now = Date.now();
     // Dec 14 review (item 1): the folded card names the harbor's warning and when it ends, or says plainly there are none for this harbor.
     // Never "none" when the warnings couldn't be read (the last fetch failed, or it's over 30 minutes old), or for Mexican waters (no NWS zones).
-    const unread = A.alertsFailed || !A.alertsAt || now - A.alertsAt > 30 * 60e3, mx = !!(p && p.mx);
+    const unread = A.alertsFailed || !A.alertsAt || now - A.alertsAt > 30 * 60e3, mx = A.homeMx;
     const more = A.harborOthers(hw, now);
     const later = !hw && !hs ? more.shift() : null;
     if (!hw && !hs && !later && !boxes && (!p || (unread && !A.alertsTried))) { setCard('warn', '', '', { hide: true }); return; }
@@ -444,7 +444,7 @@ window.sfcPagesStart = (A, H) => {
     const active = hw || later;
     const ends = !active ? '' : [Number.isFinite(active.onset)?'':'Start time unknown', active.overdue?`Was due to end ${S.format(active.ends)} PT · End unconfirmed · Check NWS for updates`:Number.isFinite(active.ends)?`Scheduled to end ${S.format(active.ends)} PT`:'End time unknown',active.limitedArea?'Exact area not checked':''].filter(Boolean).join(' · ');
     const none = hw || later ? '' : mx ? 'The Weather Service writes no warnings for Mexican waters' : unread ? 'Marine warnings couldn’t be checked' : hs ? '' : `No marine warnings for ${p ? p.n : 'your harbor'}’s waters`;
-    const checked = A.alertsAt && A.alertsAt<=now && !mx ? (unread?'Last complete check ':'Checked ')+S.format(A.alertsAt)+' PT' : '';
+    const checked = A.alertsAt && A.alertsAt<=now && !mx && !A.watersLost ? (unread?'Last complete check ':'Checked ')+S.format(A.alertsAt)+' PT' : '';
     const rows = [[active?.waters, ends || none].filter(Boolean).join(' · ')];
     for (const x of hw ? storms : storms.slice(1)) rows.push(`${A.stormTitle(x)} · Storm track`);
     if(more[0]) rows.push([more[0].label.slice(more[0].prefix.length),more[0].status].filter(Boolean).join(' · '));

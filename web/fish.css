@@ -6,7 +6,7 @@ img.fishart.plain { opacity: .85; }
 /* fish counts: the landing card, the Layers list, the Plan page's card and the label on the map */
 .cntfish { white-space: nowrap; }
 img.fishart.cnt { width: 34px; height: 18px; margin: -2px 4px 0 0; }
-.lml img.lmart { width: 26px; height: 14px; margin: -2px 4px 0 0; }
+.lml img.lmart { width: 26px; height: 14px; margin: 0; }
 img.fishart.hcart { width: 40px; height: 22px; margin: -3px 8px 0 0; }
 /* Trip plan: by the fish picker, in the plan's title and on the bait stop line */
 .planfishcap { display: inline-flex; align-items: center; gap: 6px; min-height: 18px; }

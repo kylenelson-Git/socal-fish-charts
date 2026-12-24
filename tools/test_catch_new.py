@@ -64,7 +64,14 @@ async def main():
             ctx, pg = await page(log=[entry("old")]); before = await logs(pg); await boat(pg)
             c = await pg.evaluate(CENTER, '#map .boat'); await pg.touchscreen.tap(*c); await pg.wait_for_timeout(900)
             check("1_a_tap_on_the_boat_opens_the_spot_not_the_old_catch", await pg.evaluate("document.body.dataset.sec") == 'map' and await pg.evaluate("!document.querySelector('#readout').hidden"), await pg.evaluate("document.body.dataset.sec"))
-            if await pg.evaluate("!document.querySelector('#readout').hidden"):
+            # since 0.36.67 that tap copies the boat's position, and What's here on its card opens the spot
+            check("1_it_shows_the_boats_position", await pg.evaluate("!!document.querySelector('#readout.me #meHere')") and '33° 17.400′ N' in await T(pg, '#readout'), await T(pg, '#readout'))
+            await pg.tap('#meHere'); await pg.wait_for_timeout(700)
+            check("1_whats_here_opens_the_spot_not_the_old_catch", await pg.evaluate("document.body.dataset.sec") == 'map' and await pg.evaluate("!!document.querySelector('#readout:not([hidden]) #logIt')"), [await pg.evaluate("document.body.dataset.sec"), await T(pg, '#readout')])
+            await pg.evaluate("document.querySelector('#readout').hidden = true"); await pg.touchscreen.tap(c[0] + 17, c[1]); await pg.wait_for_timeout(900)   # the edge of the boat, past its drawing
+            check("1_nor_does_the_edge_of_the_boat_open_the_old_catch", await pg.evaluate("document.body.dataset.sec") == 'map' and await pg.evaluate("!document.querySelector('#readout').hidden"), await pg.evaluate("document.body.dataset.sec"))
+            if await pg.evaluate("!!document.querySelector('#readout.me #meHere')"): await pg.tap('#meHere'); await pg.wait_for_timeout(700)
+            if await pg.evaluate("!!document.querySelector('#readout:not([hidden]) #logIt')"):
                 await pg.evaluate("document.querySelector('#logIt').click()"); await pg.wait_for_timeout(300)
                 check("1_log_catch_there_is_a_new_catch", await T(pg, '#lfTitle') == 'Log a catch' and '33° 17.400′ N' in await T(pg, '#lfPos'), [await T(pg, '#lfTitle'), await T(pg, '#lfPos')])
                 await fish(pg, 'Dorado'); await pg.tap('#lfSave'); await gone(pg); got = await logs(pg)
