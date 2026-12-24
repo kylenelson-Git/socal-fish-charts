@@ -4248,7 +4248,7 @@ async function loadForecast(force, port = SP.ports[S.port]) {
   // Trip-only requests may populate their own cache, never Today's forecast or its freshness indicator.
   const publish = data => {
     store.set(key, data);
-    if (port !== SP.ports[S.port]) return;
+    if (port !== SP.ports[S.port]) { if (lastPlan && lastPlan.port === port) planNewer(); return; }
     fcOkAt = Date.now(); renderForecast(data); planDaysUI(); planNewer();
   };
   const key = `fc.${p.lat},${p.lng}`, cached = store.get(key, null);
@@ -4277,8 +4277,8 @@ async function loadForecast(force, port = SP.ports[S.port]) {
 // the harbor's wind forecast and the marine text again, unless they're under an hour old: on return, every half hour on screen, and when the Wind card is opened (requirement W1)
 let windAsk = null, fcStale = false;
 function freshWind(card) {
-  const port = SP.ports[S.port]; if (!port) return Promise.resolve();
-  return windAsk || (windAsk = Promise.all([card && port.mx ? loadWind().then(() => loadForecast()) : loadForecast(), mfAsked ? loadMarine(false, 3600e3) : null]).catch(() => { /* what's saved stays */ }).finally(() => { windAsk = null; }));
+  const port = SP.ports[S.port], from = !card && lastPlan && Date.now() < lastPlan.fresh?.end && lastPlan.port !== port ? lastPlan.port : null; if (!port) return Promise.resolve();   // from: an open plan's own harbor, when it isn't Home's
+  return windAsk || (windAsk = Promise.all([card && port.mx ? loadWind().then(() => loadForecast()) : loadForecast(), mfAsked ? loadMarine(false, 3600e3) : null, from ? loadForecast(false, from) : null]).catch(() => { /* what's saved stays */ }).finally(() => { windAsk = null; }));
 }
 function renderForecast(f, stale) {
   const port = SP.ports[S.port]; if (!port) return; fcStale = !!stale;
@@ -4953,7 +4953,7 @@ function planStart(sun, first, speed, today, now) {
   // Inside a bay the channel distance is unknown. Cover at least the whole morning.
   return Math.max(now, first && first.inBay ? Math.min(run, midnight) : run);
 }
-function planWeather(f, start, set, small, fromNow, legacySunset=false, few=false) {   // few: also with under three hours of wind left (planNews)
+function planWeather(f, start, set, small, fromNow, legacySunset=false, few=false) {   // few: also with under three hours of wind left, and with its hours and flags (planNews)
   if (start >= set) return null;
   f = Object.fromEntries(['wind','wave','gust','per'].map(k=>[k,Safety.segments(f?.[k])]));
   const at = (sr,t) => {
@@ -4992,7 +4992,8 @@ function planWeather(f, start, set, small, fromNow, legacySunset=false, few=fals
   const amMax = am.length ? Math.max(...am.map(h => h.kn)) : mx, pmMax = pm.length ? Math.max(...pm.map(h => h.kn)) : mx, first = hrs.find(h => h.kn >= 12), amG = Math.max(-1, ...am.filter(h => h.g != null).map(h => h.g));
   const gust = gmx != null && r(gmx) >= r(mx) + 3 ? `, gusts to ${r(gmx)}` : '', sea = seas != null ? `, seas to ${r(seas)} ft${big.per != null ? ` at ${r(big.per)} s` : ''}` : '', windText = mx == null ? 'wind unavailable' : `wind to ${r(mx)} kn`;
   const sum = `${mx == null ? 'wind unavailable' : span(r(mn), r(mx)) + ' kn'}${gust}${sea}`;
-  const out = o => ({ ...o, sum, hi: mx == null ? null : r(mx), ft: seas == null ? null : r(seas), seasKnown: seas != null, missing, periodConflict });
+  const out = o => ({ ...o, sum, hi: mx == null ? null : r(mx), ft: seas == null ? null : r(seas), seasKnown: seas != null, missing, periodConflict, ...(few ? { hrs, flags: flagList() } : {}) });
+  const flagList = () => [r(mx) >= 20 && 'wind 20', gustHrs >= 2 && 'gusts 21', seas != null && r(seas) >= 8 && 'seas 8', steepAt && 'steep', small && r(mx) >= 15 && 'wind 15', small && hrs.some(h => h.g != null && r(h.g) >= 20) && 'gusts 20', small && seas != null && r(seas) >= 3 && 'seas 3'].filter(Boolean);   // each flag level that's reached
   const windRough = r(mx) >= 20 || gustHrs >= 2, seaRough = seas != null && r(seas) >= 8;
   if (steepAt && !windRough && !seaRough) return out({ cls: 'rough', why: `short, steep seas, ${r(steepAt.ft)} ft at ${r(steepAt.per)} s`, txt: `⚠️ Seas to ${r(steepAt.ft)} ft at ${r(steepAt.per)} s: short and steep. ${windText}${gust}.` });
   if (windRough || seaRough) return out({ cls: 'rough', why: `${windText}${gust}${sea}`, txt: `⚠️ Flagged: ${windText}${gust}${sea}. Flag levels: wind 20 kn, two hours of gusts to 21 kn, or seas 8 ft.` });
@@ -5318,38 +5319,60 @@ const spotWxAged = (w, at, tried) => w && fcAgeH(at) > FC_OLD_H ? { ...w, old: t
 // What a plan can't call a best bet on: an old forecast, or a stop with none.
 const planFcOld = P => P.harborWx?.old ? P.harborWx.age : (o => o ? hrsOld(o.wx.ageH) : '')(P.spots.find(s => s.wx?.old));
 const planUnsure = P => !!planFcOld(P) || !!P.news || P.spots.some(s => s.fcGap);
-// A forecast newer than the plan's came in while the plan was open. The plan's own hours that are left, at the harbor and at each stop, are read from it, and only a
-// rougher one is news: at or over a flag level the plan wasn't at (the app's own: 20 kn, two hours of gusts to 21, 8 ft, short and steep; the small-boat limit), or 5 kn or 2 ft more than the plan shows.
+// A forecast newer than the plan's came in while the plan was open. The plan's own hours that are left, at the harbor and at each stop, are read from both forecasts by
+// planWeather, which makes the plan's flags. It is news when a flag appears that wasn't there (the small-boat limit too), when any hour's wind is 5 kn more, the strongest gust 10 kn
+// or the biggest sea 2 ft more, or when the wind reaches 12 kn two hours sooner. News stays until its numbers are clearly down again (FC_BACK) or the plan is made again.
+const FC_BACK = { wind: 2, rise: 2, sooner: 1, gusts: 4, seas: 1, steep: 1 };
 const fcSeas = w => w.ft ?? w.seas ?? null;
-const fcFlagged = (w, small) => w.cls === 'rough' || !!w.rough || (small && (Math.round(w.hi) >= 15 || (fcSeas(w) != null && Math.round(fcSeas(w)) >= 3)));
-function fcWorse(was, is, small) {
-  const up = (a, b, by) => a != null && b != null && Math.round(b) - Math.round(a) >= by;
-  return (fcFlagged(is, small) && !(was && fcFlagged(was, small))) || (!!was && (up(was.hi, is.hi, 5) || up(fcSeas(was), fcSeas(is), 2)));
+function fcHours(list) {   // planWeather's readings of a trip's stretches as one: the wind by the hour, and the worst of the rest
+  const m = { kn: new Map(), sea: new Set(), flags: new Set(list.flatMap(w => w.flags)), hi: null, g: null, ft: null, t12: null, steep: null }, r = Math.round;
+  for (const h of list.flatMap(w => w.hrs)) {
+    const k = Math.floor(h.t / 36e5);
+    if (h.kn != null) { m.kn.set(k, Math.max(m.kn.get(k) ?? 0, r(h.kn))); m.hi = Math.max(m.hi ?? 0, r(h.kn)); if (r(h.kn) >= 12 && (m.t12 == null || h.t < m.t12)) m.t12 = h.t; }
+    if (h.g != null) m.g = Math.max(m.g ?? 0, r(h.g));
+    if (h.ft != null) { m.sea.add(k); m.ft = Math.max(m.ft ?? 0, r(h.ft)); if (h.per > 0 && h.ft >= 3 && (!m.steep || h.per < m.steep.per)) m.steep = h; }
+  }
+  return m;
+}
+function fcCompare(was, is, kept, at) {   // was, is: fcHours of the plan's forecast (null: it had none) and of the newer one. what: what is worse, each with its number and its words; none: no worse
+  const up = (n, o) => n == null || o == null ? 0 : n - o, r = Math.round, a = was || {}, k0 = [...is.kn].reduce((o, [k, v]) => { const d = up(v, a.kn?.get(k)); return d > o[1] ? [k, d] : o; }, [0, 0]);
+  const num = { wind: is.hi, rise: k0[1], sooner: a.t12 && is.t12 ? Math.max(0, (a.t12 - is.t12) / 36e5) : 0, gusts: is.g, seas: is.ft, steep: is.steep ? -is.steep.per : null };
+  const more = { wind: up(is.hi, a.hi), rise: k0[1], sooner: num.sooner, gusts: up(is.g, a.g ?? a.hi), seas: up(is.ft, a.ft), steep: is.steep ? (a.steep ? a.steep.per - is.steep.per : 1) : 0 };
+  const flag = k => [...is.flags].some(f => f.startsWith(k) && !a.flags?.has(f)), from = (o, n) => o != null && o !== n ? ` (was ${o})` : '';
+  const isNews = { wind: flag('wind'), rise: more.rise >= 5, sooner: num.sooner >= 2, gusts: flag('gusts') || more.gusts >= 10, seas: flag('seas') || more.seas >= 2, steep: flag('steep') };
+  const windUp = more.wind > 0 || !was, say = {
+    wind: () => windUp ? `wind to ${is.hi} kn${from(a.hi, is.hi)}` : '', rise: () => windUp ? `wind to ${is.hi} kn${from(a.hi, is.hi)}` : num.sooner >= 2 ? '' : `wind ${is.kn.get(k0[0])} kn at about ${at(k0[0] * 36e5)}${from(a.kn?.get(k0[0]), is.kn.get(k0[0]))}`,
+    sooner: () => `wind at 12 kn from about ${at(is.t12)} (was ${at(a.t12)})`, gusts: () => `gusts to ${is.g} kn${from(a.g, is.g)}`, seas: () => `seas to ${is.ft} ft${from(a.ft, is.ft)}`, steep: () => `short, steep seas, ${r(is.steep.ft)} ft at ${r(is.steep.per)} s` };
+  const kinds = Object.keys(FC_BACK), held = k => kept && kept[k] && num[k] != null && num[k] >= kept[k].n - FC_BACK[k];
+  const what = kinds.filter(k => isNews[k] || (held(k) && more[k] > 0)).map(k => [k, { n: isNews[k] ? num[k] : kept[k].n, v: num[k], hi: is.hi, txt: say[k]() }]);
+  return { what: what.length ? Object.fromEntries(what) : kinds.some(held) ? kept : null, all: !!was && was.kn.size > 0 && [...was.kn.keys()].every(k => is.kn.has(k)) && [...was.sea].every(k => is.sea.has(k)) };   // all: it covers every hour the plan's had
 }
 function planNews(P) {   // what's newer and rougher than the plan, or null. Reads only what's on the phone. Each stop's own is kept with it (sp.news), the harbor's in P.fresh.news
-  const F = P.fresh, now = Date.now(), r = Math.round, mapAt = W ? Date.parse(W.built) || 0 : 0;
+  const F = P.fresh, now = Date.now(), r = Math.round, mapAt = W ? Date.parse(W.built) || 0 : 0, at = t => laDay(new Date(t)) === P.dayStr ? fmtClock.format(t) : fmtStamp.format(t);
+  const look = (src, q, kept, bay) => { const n = F.judge(q, now, bay); return n && n.of.hi != null ? { wx: n.wx, ...fcCompare(F.judge(src, now, bay)?.of, n.of, kept, at) } : null; };   // null: a forecast with no wind for these hours isn't a newer one
   if (now < F.end) {   // (after the plan's last hour, what was known by then stays)
-    const p = harborPoint(3, P.port), f = p ? store.get(`fc.${p.lat},${p.lng}`, null) : null, fAt = f ? f.made || f.at : 0;
-    let wx = null, at = 0;
-    if (fAt > F.fcAt && fAt > F.at) { wx = F.judge(f, now); at = fAt; }
-    if ((!wx || wx.missing) && mapAt > F.mapAt && mapAt > F.at) {   // no newer whole forecast for the harbor: the wind map's, when the map itself turned rougher there
-      const m = F.judge(wxAsForecast(p), now); if (m && fcWorse(F.map0, m, P.small) && (!wx || fcWorse(wx, m, P.small))) { wx = m; at = mapAt; }
+    const p = harborPoint(3, P.port), f = p ? store.get(`fc.${p.lat},${p.lng}`, null) : null, fAt = f ? f.made || f.at : 0, kept = F.news && F.news.what;
+    let n = fAt > F.fcAt && fAt > (F.at || 0) ? look(F.src, f, kept) : null, nAt = fAt;
+    if (mapAt > F.mapAt && mapAt > (F.at || 0) && !(n && (n.what || n.all))) {   // no newer whole forecast for the harbor: the wind map's, against what the map itself said there
+      const q = wxAsForecast(p), m = look(F.map0 || F.src, q, kept); if (m && (m.what || !n)) { n = m; nAt = mapAt; if (!m.what && m.all && F.map0) m.all = !(look(F.src, q)?.what); }
     }
-    const soon = !!wx && wx.cls === 'breezy' && F.judge(F.src, now)?.cls === 'early';   // the wind the plan had for the afternoon is there in the morning too
-    F.news = wx && (soon || fcWorse(F.wx, wx, P.small)) ? { wx, at, soon } : null;
+    if (n) { F.news = n.what ? { wx: n.wx, at: nAt, what: n.what } : null; if (!n.what && n.all) F.okAt = nAt; }   // okAt: a newer one that says no worse, so the plan is as old as that one (refreshPlanWarnings)
     for (const sp of P.spots) {
-      sp.news = null; if (!(mapAt > F.mapAt) || (planFix && planFix.wx)) continue;
-      let w = P.travel.ranges.filter(([, b]) => b > now).map(([a, b]) => spotWx(sp.ll, Math.max(a, now), b)).filter(Boolean).sort((a, b) => b.rough - a.rough || b.hi - a.hi)[0];
+      if (!(mapAt > F.mapAt) || (planFix && planFix.wx)) continue;
+      const m = look(sp.src0, wxAsForecast(sp.ll), sp.news && sp.news.what, sp.inBay); if (!m) continue;
+      let w = m.what && P.travel.ranges.filter(([, b]) => b > now).map(([a, b]) => spotWx(sp.ll, Math.max(a, now), b)).filter(Boolean).sort((a, b) => b.rough - a.rough || b.hi - a.hi)[0];
       if (w && sp.inBay) w = { ...w, seas: null, per: null, bay: true, rough: r(w.hi) >= 20 };
-      if (w && fcWorse(sp.wx0, w, P.small)) sp.news = { wx: w, at: mapAt };
+      sp.news = w ? { wx: w, at: mapAt, what: m.what } : null; if (!m.what && m.all) sp.okAt = mapAt;
     }
   }
-  const at = P.spots.filter(s => s.news), top = l => l.reduce((o, w) => ({ hi: Math.max(o.hi ?? -1, w.hi ?? -1), ft: fcSeas(w) == null ? o.ft : Math.max(o.ft ?? 0, fcSeas(w)) }), { hi: null, ft: null });
-  if (!F.news && !at.length) return null;
-  const was = (n, o) => o != null && o >= 0 && r(o) !== r(n) ? ` (was ${r(o)})` : '', said = (w, o) => [w.hi >= 0 ? `wind to ${r(w.hi)} kn${was(w.hi, o.hi)}` : '', w.ft != null ? `seas to ${r(w.ft)} ft${was(w.ft, o.ft)}` : ''].filter(Boolean).join(', ');
-  const parts = [F.news ? `off the harbor, ${said(top([F.news.wx]), top([F.wx].filter(Boolean)))}${F.news.soon ? ', no longer under 12 kn in the morning' : ''}` : '', at.length ? `at ${at.length < P.spots.length ? `${at.length} of its ${P.spots.length} places` : at.length > 2 ? `all ${at.length} places` : at.length > 1 ? 'both places' : 'its one place'}, ${said(top(at.map(s => s.news.wx)), top(at.map(s => s.wx0).filter(Boolean)))}` : ''].filter(Boolean), most = top([F.news && F.news.wx, ...at.map(s => s.news.wx)].filter(Boolean));
-  return { line: `A newer forecast is rougher than when this plan was made: ${parts.join('; ')}.`, short: `Rougher: ${[most.hi >= 0 ? `${r(most.hi)} kn` : '', most.ft != null ? `${r(most.ft)} ft` : ''].filter(Boolean).join(', ')}`,
-    open: !!F.news || at.some(s => !s.mine), stops: at.map(s => [s.n, r(s.news.wx.lo), r(s.news.wx.hi), fcSeas(s.news.wx) && r(fcSeas(s.news.wx)), s.news.wx.per && r(s.news.wx.per)]) };
+  const stops = P.spots.filter(s => s.news); if (!F.news && !stops.length) return null;
+  const words = w => Object.keys(FC_BACK).filter(k => w[k] && !(k === 'rise' && w.wind) && !(k === 'gusts' && (w.wind || w.rise) && w.gusts.v < (w.wind || w.rise).hi + 3)).map(k => w[k].txt).filter(Boolean).join(', ');   // gusts only when they're well over the wind named, as in the plan's own line
+  const worst = stops.reduce((o, s) => { for (const [k, x] of Object.entries(s.news.what)) if (!o[k] || (k === 'rise' ? x.hi > o[k].hi : x.v > o[k].v)) o[k] = x; return o; }, {});   // the worst of the stops, each number with its own stop's "was"
+  const parts = [F.news ? `off the harbor, ${words(F.news.what)}` : '', stops.length ? `at ${stops.length < P.spots.length ? `${stops.length} of its ${P.spots.length} places` : stops.length > 2 ? `all ${stops.length} places` : stops.length > 1 ? 'both places' : 'its one place'}, ${words(worst)}` : ''].filter(Boolean);
+  const open = [F.news, ...stops.filter(s => !s.mine).map(s => s.news)].filter(Boolean), kinds = new Set(open.flatMap(n => Object.keys(n.what)));
+  return { line: `A newer forecast is rougher than when this plan was made: ${parts.join('; ')}.`, short: 'Rougher forecast now', open: open.length > 0,   // short: Home's, with no number that could look calm beside a flag
+    kinds: [kinds.has('wind') || kinds.has('rise') || kinds.has('sooner') ? 'wind' : '', kinds.has('gusts') ? 'gusts' : '', kinds.has('steep') ? 'short, steep seas' : kinds.has('seas') ? 'seas' : ''].filter(Boolean).join(', '),
+    stops: stops.map(s => [s.n, r(s.news.wx.lo), r(s.news.wx.hi), fcSeas(s.news.wx) && r(fcSeas(s.news.wx)), s.news.wx.per && r(s.news.wx.per)]) };
 }
 function harborWxNew(n) {   // the harbor's newer forecast as the plan's own: never calm, and called newer until it is old itself
   const w = harborWxAged(n.wx, n.at, false); if (w.old) return w;
@@ -5664,7 +5687,10 @@ async function makePlan(id) {
     if(checks.some(c => c.periodConflict)) conflictingPeriods = true;
     return checks.sort((a,b)=>priority[b.cls]-priority[a.cls])[0]||null;
   };
-  const small = !!S.planSmall, judge = (q, t) => q ? [...travel.ranges,[from,sun.set,true]].map(([a,b,legacy])=>planWeather(inBayF(q),Math.max(a,t),b,small,a===now||a<t,legacy,true)).filter(Boolean).sort((a,b)=>priority[b.cls]-priority[a.cls])[0]||null : null;   // the same hours from t on, read from a newer forecast (planNews)
+  const small = !!S.planSmall, judge = (q, t, bay) => {   // the same hours from t on, read by the same rules from any forecast: the worst reading, and all its hours (planNews)
+    const l = !q ? [] : [...travel.ranges,[from,sun.set,true]].map(([a,b,legacy])=>planWeather(bay ? { ...q, wave: null, per: null } : inBayF(q),Math.max(a,t),b,small,a===now||a<t,legacy,true)).filter(Boolean).sort((a,b)=>priority[b.cls]-priority[a.cls]);
+    if (!l.length) return null; const { hrs, flags, ...wx } = l[0]; return { wx, of: fcHours(l) };
+  };
   let wx=evaluate(f),fAt=f?.made||f?.at,src=f;
   if((!wx||wx.missing||coverage.length)&&W){
     const other=evaluate(wxAsForecast(harborPoint(3, port)));
@@ -5674,7 +5700,7 @@ async function makePlan(id) {
   // Past 6 hours it says how old it is and is never marked as calm (harborWxAged). The plan keeps what it said, to age it again later.
   const fresh = { wx, at: fAt, tried: fcAgeH(fAt) > FC_OLD_H, mapAt: W ? Date.parse(W.built) : 0, mapTried: false };
   fresh.mapTried = fcAgeH(fresh.mapAt) > FC_OLD_H;
-  Object.assign(fresh, { src, fcAt: f ? f.made || f.at : 0, judge, map0: W ? judge(wxAsForecast(harborPoint(3, port)), 0) : null, end: Math.max(sun.set, ...travel.ranges.map(x => x[1])), news: null });
+  Object.assign(fresh, { src, fcAt: f ? f.made || f.at : 0, judge, map0: wxAsForecast(harborPoint(3, port)), end: Math.max(sun.set, ...travel.ranges.map(x => x[1])), news: null });
   wx = harborWxAged(wx, fresh.at, fresh.tried);
   const fcEnd = planFcEnd(), wxWhy = wx ? '' : isToday && sun.set - Date.now() < 3 * 36e5 ? 'late' : fcEnd && from + 3 * 36e5 > fcEnd ? 'beyond' : 'none';
   planDaysUI();   // the forecast may have just arrived: the day buttons reach as far as it does
@@ -5686,6 +5712,7 @@ async function makePlan(id) {
     sp.inBay = planInBay(sp); sp.overLand = sp.inBay;   // v0.22.0 (review): the run to a bay place follows the channel, not the straight line
     if (sp.wx && sp.inBay) sp.wx = { ...sp.wx, seas: null, per: null, bay: true, rough: Math.round(sp.wx.hi) >= 20 };   // v0.20.0: the wind map's seas are the open ocean's
     sp.fcGap = fx !== undefined ? 0 : spotFcGap(sp.ll, sp.wx, travel.trip ? back : sun.set);
+    sp.src0 = wxAsForecast(sp.ll); sp.news = null; sp.okAt = 0;
     sp.wx0 = sp.wx; sp.wx = spotWxAged(sp.wx0, fresh.mapAt, fresh.mapTried); }   // fixes-data: the wind map past the harbor line's 6 hours: said, and a calm spot isn't called calm (planVerdict)
   const backups = planBackups(ctx, all, spots[0], ctxFor, evidence), advs = planAdvisories(sun, spots, bayOnly, from, now, travel);
   const miss = !CFG.planRules || !spots.length ? [] : [...(ctx.F.pel && spots.every(q => chlAt(q.lat, q.lon) == null) ? ['No water-color reading today (clouds or no satellite look); ranked on temperature only.'] : []),
@@ -5736,9 +5763,9 @@ function refreshPlanWarnings() {
     return;
   }
   const advs = planAdvisories(P.sun,P.spots,P.bayOnly,P.from,Date.now(),P.travel);
-  const news = planNews(P), harborWx = P.fresh.news ? harborWxNew(P.fresh.news) : harborWxAged(P.fresh.wx, P.fresh.at, P.fresh.tried);
+  const news = planNews(P), harborWx = P.fresh.news ? harborWxNew(P.fresh.news) : harborWxAged(P.fresh.wx, Math.max(P.fresh.at || 0, P.fresh.okAt || 0), P.fresh.tried);
   for (const sp of P.spots) {
-    sp.wx = sp.news ? { ...spotWxAged(sp.news.wx, sp.news.at, false), newer: true } : spotWxAged(sp.wx0, P.fresh.mapAt, P.fresh.mapTried);
+    sp.wx = sp.news ? { ...spotWxAged(sp.news.wx, sp.news.at, false), newer: true } : spotWxAged(sp.wx0, Math.max(P.fresh.mapAt, sp.okAt || 0), P.fresh.mapTried);
     if (sp.gap0 === undefined) sp.gap0 = sp.fcGap; sp.fcGap = sp.news ? spotFcGap(sp.ll, sp.news.wx, P.travel.trip ? P.travel.back : P.sun.set) : sp.gap0;   // a stop with no forecast until the newer map had one
   }
   const wx = planVerdict(harborWx, P.spots[0], advs, P.small), next = { ...P, harborWx, advs, wx, news };
@@ -5775,7 +5802,7 @@ function planNotice(P, now, hidden = false) {   // hidden: a shared plan with a 
   const notes = [];
   const at=t=>laDay(new Date(t))===P.dayStr ? fmtClock.format(t) : fmtStamp.format(t);
   const travel=P.travel;
-  if (P.news && (!hidden || P.news.open)) notes.push('⚠ ' + (hidden ? P.news.line.replace(/:.*/, '.') : P.news.line));
+  if (P.news && (!hidden || P.news.open)) notes.push('⚠ ' + (hidden ? P.news.line.replace(/:.*/, `: ${P.news.kinds}.`) : P.news.line));
   if(!hidden)for(const [a,b] of travel.ranges)notes.push(`Marine alert window · ${fmtStamp.format(a)} to ${fmtStamp.format(b)} PT.`);
   if(hidden && travel.estimated)notes.push('Return time not shared.');
   else if(travel.estimated && travel.trip)notes.push('Estimated return '+fmtStamp.format(travel.back)+' PT from the farthest stop at sunset. Set your return time for a later or overnight trip.');
