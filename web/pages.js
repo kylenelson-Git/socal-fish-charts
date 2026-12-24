@@ -416,7 +416,7 @@ window.sfcPagesStart = (A, H) => {
   function drawNone(k) {   // a card opened on a part that has nothing to show right now says so, in its words
     const body = cardsWere && cardsWere[k]; if (!body) return;
     const none = body.querySelector('.hcnone'), any = [...body.children].some(el => el !== none && !el.hidden);
-    none.hidden = any; if (!any) none.textContent = body.closest('.hcard').querySelector('.hcsum').textContent || 'Nothing to show right now.';
+    none.hidden = any; if (!any) none.textContent = (k === 'now' && A.noSea()) || body.closest('.hcard').querySelector('.hcsum').textContent || 'Nothing to show right now.';
   }
   // the old panel's colors for a dark page: app.css's Night rules, read from the page's own stylesheet and applied under the page
   // (same order and weight as the originals), so every part keeps its contrast without a second copy of app.css to keep in step
@@ -503,14 +503,14 @@ window.sfcPagesStart = (A, H) => {
   }
   function drawBait() {
     const b = A.baitHead();
-    if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : 'Bait report didn’t load'), ''); return; }
+    if (!b) { setCard('bait', line('', state() === 'loading' ? 'Loading…' : A.noSea('bait') || 'Bait report didn’t load'), ''); return; }
     if (b.none) { setCard('bait', line('', 'No bait report near this harbor'), ''); return; }
     const old = b.at != null && Date.now() - b.at > 18 * 36e5;
     setCard('bait', line('', b.txt[0].toUpperCase() + b.txt.slice(1)) + `<span class="hcsub${old ? ' old' : ''}">${esc(b.name)}, as of ${esc(b.when)}</span>`, '');
   }
   function drawCounts() {
     const c = A.landHead();
-    if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : 'Counts didn’t load'), ''); return; }
+    if (!c) { setCard('counts', line('', state() === 'loading' ? 'Loading…' : A.noSea('landings') || 'Counts didn’t load'), ''); return; }
     if (c.off) { setCard('counts', line('', 'Counts are off in Layers'), ''); return; }
     if (c.none) { setCard('counts', line('', 'No landing near this harbor'), ''); return; }
     const recent = c.day === 'Today' || c.day === 'Yesterday';
@@ -521,7 +521,7 @@ window.sfcPagesStart = (A, H) => {
     setCard('offline', ok ? line('', 'Map saved') + `<span class="hcsub">${esc(A.whenTxt(rec.at))}, ${rec.nm} nm</span>` : `<span class="hcline old">Map not saved</span><span class="hcsub">Save it on Wi-Fi before a trip</span>`, '');
   }
   function drawChart() {
-    if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : BAD), ''); return; }
+    if (!A.D) { setCard('chart', line('', state() === 'loading' ? 'Loading…' : A.noSea() || BAD), ''); return; }
     const t = A.tempsLook();
     setCard('chart', line('', t ? `Temps ${A.lab(t.day)}${A.tempsBlend() ? ' · blend' : ''}` : 'Temperatures') + `<span class="hcsub${t && t.old ? ' old' : ''}">${t ? A.daysOld(t.days).replace(/^t/, 'T') : 'Buoys and satellites'}</span>`, '');
   }

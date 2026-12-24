@@ -83,7 +83,7 @@ html[data-sd] .hchip.age i { border-radius: 50%; } html[data-sd] .hchip.age.old 
 .hscale[hidden] { display: none; }
 .hscale .hsbar { display: block; width: 64px; height: 8px; border-radius: 4px; box-shadow: 0 0 0 1px var(--hscale-ring); }
 /* Try again, under the Map tile when today's data didn't load */
-.hretry { min-height: 44px; padding: 0 18px; justify-self: start; align-self: flex-start; border: 2px solid var(--horange-ink); border-radius: 6px; background: var(--hpanel); color: var(--hink);
+.hretry { min-height: 44px; margin-top: 10px; padding: 0 18px; justify-self: start; align-self: flex-start; border: 2px solid var(--horange-ink); border-radius: 6px; background: var(--hpanel); color: var(--hink);
   font-family: var(--hhead); font-size: 16px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
 .hretry[hidden] { display: none; }
 .hretry:focus-visible { outline: 3px solid var(--hfocus); outline-offset: 2px; }

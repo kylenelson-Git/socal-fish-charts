@@ -504,10 +504,11 @@ window.sfcHomeStart = A => {
     const kmh = at(f.wind); if (kmh == null || !Number.isFinite(+kmh)) return null;
     return { kn: kmh / 1.852, dir: at(f.dir), grid: f.src === 'grid' };
   }
-  const why = r => (!A.NOW ? 'Didn’t load' : r && r.stale ? 'Over 12 h old' : 'None nearby');   // short: a cell is a quarter of a phone
+  const NOT_IN = { signin: 'Sign in', plan: 'Not included', signal: 'Connect' }, notIn = f => NOT_IN[A.seaNo && A.seaNo[f]] || '';   // the other site said no to this file (app.js, sea)
+  const why = r => (!A.NOW ? notIn('now') || 'Didn’t load' : r && r.stale ? 'Over 12 h old' : 'None nearby');   // short: a cell is a quarter of a phone
   function lineCells(home=false) {
     const p = port(), hp = harborPoint(); if (!p || !hp) return null;
-    const cells = [], words = [], none = (label, sub) => cells.push({ label, value: '—', sub, old: true });
+    const cells = [], words = [], none = (label, sub) => cells.push({ label, value: '—', sub, old: !Object.values(NOT_IN).includes(sub) });
     // Wind: the nearest station; else (v0.36, Kyle Dec 13, 11:59 AM) the saved forecast for this hour, labeled; and when a warning or
     // advisory for the inshore zone is in effect now, its own wind range leads and the reading moves to a second line
     const wd = A.NOW && young('windKn', 'windT'); let w = null;
@@ -562,7 +563,7 @@ window.sfcHomeStart = A => {
         cells.push({ label: 'Current', value: c.allZero && !c.baja && !c.model && !c.near ? '0 KN' : d.word.toUpperCase(), sub: c.baja || c.model ? 'Model' : old ? ageWords(ch) : c.near ? 'Nearby' : bound, old });
         words.push(`current ${c.allZero && !c.baja && !c.model && !c.near ? 'measured zero knots, no direction' : d.word.toLowerCase()}${A.observationLabel ? `, ${A.observationLabel(c)}` : old ? `, ${ageWords(ch)}` : ''}`);
       } else {
-        const why = A.C && A.radarGap ? A.radarGap(hp.lat, hp.lng) : p.mx ? 'None here' : 'Didn’t load';
+        const why = A.C && A.radarGap ? A.radarGap(hp.lat, hp.lng) : notIn('currents') || (p.mx ? 'None here' : 'Didn’t load');
         none('Current', why);
         words.push(`current unavailable, ${why}`);
       }
@@ -572,7 +573,9 @@ window.sfcHomeStart = A => {
   }
   function drawLine() {
     const el = $('#line'), l = dataReady && portSet() ? lineCells(true) : null;
-    if (failed && !dataReady) retryBtn().hidden = false; else if ($('#homeRetry')) $('#homeRetry').hidden = true;
+    const no = dataReady && A.noSea ? A.noSea() : '';   // today's ocean data isn't included: the picture's place says why, and the button leads to where that changes
+    if (no) { const b = retryBtn(); b.hidden = false; if (!retrying) b.textContent = { signin: 'Sign in', plan: 'See plans' }[A.seaNo.app] || 'Open Account'; }
+    else if (failed && !dataReady) { retryBtn().hidden = false; if (!retrying) retryBtn().textContent = 'Try again'; } else if ($('#homeRetry')) $('#homeRetry').hidden = true;
     if (failed && !dataReady) { el.innerHTML = '<span class="hwait hfail">Couldn’t load today’s data. The map still works.</span>'; el.setAttribute('aria-label', ''); return; }
     if (!l) { el.innerHTML = `<span class="hwait">${dataReady ? (portSet() ? 'No harbor picked' : 'Pick your home port to see the wind, waves, water and next tide.') : 'Loading today’s readings…'}</span>`; el.setAttribute('aria-label', ''); return; }
     el.setAttribute('aria-label', l.sentence);
@@ -587,6 +590,7 @@ window.sfcHomeStart = A => {
     b = document.createElement('button'); b.type = 'button'; b.id = 'homeRetry'; b.className = 'hretry'; b.textContent = 'Try again'; b.hidden = true;
     $('#mapTile').after(b); undo.push(() => b.remove());
     onClick(b, () => {
+      if (dataReady && A.noSea && A.noSea()) { const p = A.seaNo.app === 'plan' ? 'subscribe' : 'account'; if (PAGES.has(p)) openPage(p); else go('settings'); return; }
       if (retrying) return; retrying = true; b.disabled = true; b.textContent = 'Trying…';
       const done = () => { retrying = false; b.disabled = false; b.textContent = 'Try again'; if (!dead) { dataReady = !!(A.SP && A.SP.ports && A.SP.ports.length); failed = !dataReady || !A.D; if (cur === 'home') { draw(); askIfNoPort(); } } };
       Promise.resolve().then(() => A.refreshData()).then(done, done);
@@ -642,7 +646,7 @@ window.sfcHomeStart = A => {
   let picKey = '', picCalls = 0, picRange = null;
   function drawPicture() {
     const cv = $('#homePic'), age = $('#ageChip'), sc = $('#picScale'), p = port();
-    picMissing(false);
+    const no = A.D ? '' : A.noSea ? A.noSea() : ''; picMissing(!!no, no || undefined);
     const ok = !!(p && A.temp && A.D && portSet()), day = ok ? A.tempsDay() : null;
     age.hidden = !day;
     if (day) { const label = A.tempsLabel(); age.querySelector('.ht').textContent = label; age.classList.toggle('old', tempsOld()); age.classList.toggle('aged', / old$/.test(label)); }
@@ -699,9 +703,9 @@ window.sfcHomeStart = A => {
   }
 
   // v0.31.1 (review): a picture that didn't draw is cleared (never an old one with no day on it) and says so in its place
-  function picMissing(on) {
-    const m = document.getElementById('picMiss'); if (m) m.hidden = !on;
-    if (on) { const cv = document.getElementById('homePic'); cv.width = cv.width; delete cv.dataset.dot; cv.setAttribute('aria-label', 'Temperature picture didn’t load'); }   // a new width clears it, no drawing needed
+  function picMissing(on, words = 'Temperature picture didn’t load') {
+    const m = document.getElementById('picMiss'); if (m) { m.hidden = !on; if (on) m.textContent = words; }
+    if (on) { const cv = document.getElementById('homePic'); cv.width = cv.width; delete cv.dataset.dot; cv.setAttribute('aria-label', words); }   // a new width clears it, no drawing needed
   }
 
   // the picture's colors in the style in force (home.css --hpic-*; v0.31.0's own with no style): land, coast, no data, the harbor's dot,
