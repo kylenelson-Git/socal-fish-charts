@@ -36,7 +36,7 @@ jobs:
   watch:
     if: vars.SFC_DATA_ALERTS == '1'
     runs-on: ubuntu-latest
-    timeout-minutes: 20   # the stamp file is asked again for about 7 minutes before the site is called stopped
+    timeout-minutes: 110   # a new problem gets a second look 75 minutes later (watch.py AGAIN_S) before anything is said
     permissions:
       contents: read
       issues: write   # to open and close its own messages, nothing else
