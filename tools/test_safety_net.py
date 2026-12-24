@@ -252,7 +252,7 @@ check('suites.json never gets more at once than the machine\'s cores less one', 
 rc, out, seen = many({'test_a.py': OK, 'test_skip.py': SKIP}, '--jobs', '2')
 check('a skip among several is still counted and named', rc == 0 and '1 passed, 0 failed' in summary(out) and '1 skipped' in summary(out) and 'SKIPPED: test_skip.py' in out, out)
 rc, out, seen = many({'test_a.py': SLOW, 'test_alone.py': SLOW, 'test_c.py': SLOW, 'test_d.py': SLOW, 'test_alone2.py': SLOW}, '--jobs', '3', more={'alone': ['test_alone.py', 'test_alone2.py']})
-over = [(a, b) for a in ('test_alone.py', 'test_alone2.py') for b in seen if a != b and seen[a]['start'][0] < seen[b]['end'][0] and seen[b]['start'][0] < seen[a]['end'][0]]
+over = [f'{f} never ran' for f in ('test_alone.py', 'test_alone2.py') if f not in seen] or [(a, b) for a in ('test_alone.py', 'test_alone2.py') for b in seen if a != b and seen[a]['start'][0] < seen[b]['end'][0] and seen[b]['start'][0] < seen[a]['end'][0]]
 check('a file marked to run alone never shares its time with another', rc == 0 and '5 passed' in summary(out) and not over, [over, out])
 rc, out, seen = many({'test_a.py': SLOW, 'test_b.py': SLOW}, more={'alone': ['test_gone.py']})
 check('a name in "alone" that is no gate file fails the run (a typo would drop the protection)', rc == 2 and 'test_gone.py' in out and not seen, out)
