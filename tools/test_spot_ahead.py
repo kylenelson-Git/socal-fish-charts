@@ -222,7 +222,7 @@ async def main():
             ctx, pg, errs, _ = await page(sample(), state=LOOKS[k]); await spot(pg); await tap(pg); await pg.screenshot(path=f"{OUT}/look-{k}.png"); c = await pg.evaluate(CONTRAST); check(f"look_{k}_readable", c["n"] > 8 and not c["low"], c); await ctx.close()
 
         jobs = {"off": off, "usual": usual, "readings": readings, "times": times, "feed": feed, "fonts": fonts, **{f"beside_{k}": (lambda k=k: beside(k)) for k in ("320", "375", "390")}, **{f"size_{k}": (lambda k=k: sizes(k)) for k in SIZES}, **{f"look_{k}": (lambda k=k: looks(k)) for k in LOOKS}}
-        gate = asyncio.Semaphore(2)
+        gate = asyncio.Semaphore(4)
         async def run(n, f):
             async with gate:
                 try: await f()
