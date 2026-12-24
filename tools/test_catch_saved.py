@@ -77,6 +77,16 @@ async def main():
             await pg.evaluate("document.querySelector('#lfClose').click()"); await drop(); await edit(pg, "one")
             await tap(pg, '#lfDelete'); await pg.wait_for_timeout(200); await tap(pg, '#lfDelete'); await shut(pg); got = await logs(pg); check(f"D3_{how}_and_one_can_be_deleted", "one" not in got and "two" in got and await T(pg, '#toast') == 'Deleted', [list(got), await T(pg, '#toast')])
             check(f"D3_{how}_no_errors", not pg.errs, pg.errs); await ctx.close()
+        # emptied while open, then a backup restored: the log is still known, but its photos went with the database
+        PIC = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        PICS = "new Promise(r => { const o = indexedDB.open('sfc'); o.onupgradeneeded = () => o.transaction.abort(); o.onerror = () => r([]); o.onsuccess = () => { const q = o.result.transaction('photos').objectStore('photos').getAllKeys(); q.onsuccess = () => { o.result.close(); r(q.result); }; }; })"
+        bk = json.dumps({"app": "socal-fish-charts", "v": 1, "marks": [], "routes": [], "tracks": [], "log": [entry("pic", photo="p1"), entry("other", ago=4, photo="p2"), entry("none", ago=6)], "photos": {"p1": PIC, "p2": PIC}})
+        ctx, pg = await page(); back = lambda: pg.evaluate("t => sfcT.imp.restore(t)", bk); await back(); await pg.wait_for_timeout(300); was, had = await logs(pg), await pg.evaluate(PICS); await back(); await pg.wait_for_timeout(300)
+        check("D3_restoring_twice_adds_no_photo_twice", len(had) == 2 and await pg.evaluate(PICS) == had and await logs(pg) == was, [had, await pg.evaluate(PICS)])
+        s = await ctx.new_cdp_session(pg); await s.send('Storage.clearDataForOrigin', {'origin': BASE.rstrip('/'), 'storageTypes': 'indexeddb'}); await pg.wait_for_timeout(400); await new(pg); await save(pg); await shut(pg); mid, lost = await logs(pg), await pg.evaluate(PICS)
+        await edit(pg, "pic"); await pg.fill('#lfNotes', 'edited since'); await tap(pg, '#lfSave'); await shut(pg); await back(); await pg.wait_for_timeout(400); got, pics = await logs(pg), await pg.evaluate(PICS)
+        check("D3_a_restore_brings_back_photos_that_went_with_the_database", len(mid) == 4 and not lost and len(pics) == 2 and all(got[i]["photo"] in pics for i in ("pic", "other")), [len(mid), lost, pics, {k: e["photo"] for k, e in got.items()}])
+        check("D3_and_changes_nothing_else", len(got) == 4 and got["pic"]["notes"] == 'edited since' and got["none"] == was["none"] and {**got["other"], "photo": 0} == {**was["other"], "photo": 0} and not pg.errs, [list(got), pg.errs]); await ctx.close()
         ctx, pg = await page(log=[entry("one")])
         await edit(pg, "one"); await pg.evaluate("(() => { const d0 = IDBObjectStore.prototype.delete; window.__heal = () => { IDBObjectStore.prototype.delete = d0; }; IDBObjectStore.prototype.delete = function () { throw new Error('no'); }; })()")
         await pg.evaluate("document.querySelector('#toast').textContent = ''"); await tap(pg, '#lfDelete'); await pg.wait_for_timeout(200); await tap(pg, '#lfDelete'); await pg.wait_for_timeout(900)
