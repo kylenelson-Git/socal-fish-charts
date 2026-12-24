@@ -37,14 +37,15 @@ class Resp(io.BytesIO):
     def __exit__(self, *a): self.close()
 
 
-def run(env, live, argv=(), misses=0):
+def run(env, live, argv=(), misses=0, last=None):
     """landings.main() with SFC_FISH_COUNTS=env (None: not set) and `live` as the copy on our live site (None: none);
-    the live copy fails to load `misses` times first.
+    the live copy fails to load `misses` times first. `last`: the copy an earlier paused run kept (landings.LAST), None for none. run.last is that file afterwards.
     Returns (every URL asked for, the written file or None, the log, the exit code)."""
     tmp = tempfile.mkdtemp(prefix='sfc-fishcount-'); out = os.path.join(tmp, 'landings.json')
-    asked = []
+    asked = []; waits = run.waits = []
     def urlopen(req, *a, **k):
         url = req if isinstance(req, str) else req.full_url; asked.append(url)
+        if 'github.io' in url: waits.append(k.get('timeout'))
         if 'github.io' in url:
             if live is None or sum('github.io' in u for u in asked) <= misses: raise urllib.error.URLError('no live copy in this test')
             return Resp(json.dumps(live).encode())
@@ -52,9 +53,11 @@ def run(env, live, argv=(), misses=0):
             if url.endswith('/robots.txt'): return Resp(b'User-agent: *\nAllow: /\n')
             return Resp(PAGE.encode())
         raise AssertionError(f'unexpected request {url}')
-    saved = (landings.urllib.request.urlopen, landings.OUT, landings._robots.copy(), landings._last.copy(), sys.argv, landings.PAUSE, landings.time.sleep)
+    saved = (landings.urllib.request.urlopen, landings.OUT, landings._robots.copy(), landings._last.copy(), sys.argv, landings.PAUSE, landings.time.sleep, landings.LAST)
     landings.urllib.request.urlopen, landings.OUT, landings.PAUSE = urlopen, out, 0
     landings.time.sleep = lambda s: None
+    landings.LAST = os.path.join(tmp, 'landings_last.json')
+    if last is not None: json.dump(last, open(landings.LAST, 'w'))
     landings._robots.clear(); landings._last.clear(); sys.argv = ['landings.py', *argv]
     old_env = {k: os.environ.get(k) for k in ('SFC_FISH_COUNTS', 'GITHUB_REPOSITORY')}
     os.environ['GITHUB_REPOSITORY'] = 'someone/socal-fish-charts'
@@ -73,6 +76,8 @@ def run(env, live, argv=(), misses=0):
             if v is None: os.environ.pop(k, None)
             else: os.environ[k] = v
     body = json.load(open(out, encoding='utf-8')) if os.path.exists(out) else None
+    run.last = json.load(open(landings.LAST, encoding='utf-8')) if os.path.exists(landings.LAST) else None
+    landings.LAST = saved[7]
     return asked, body, log.getvalue(), code
 
 
@@ -110,6 +115,15 @@ check('off, the live copy loads on the third try: the last counts are kept', sit
 asked, body, log, code = run('0', copy.deepcopy(OLD), argv=('--probe',))
 check('off: --probe asks the count sites nothing', site(asked) == [] and code in (0, None), (asked, log))
 
+asked, body, log, code = run('0', copy.deepcopy(OLD))
+check('off: the counts are kept for later runs too', run.last == dict(OLD, paused=True), run.last and list(run.last))
+KEPT = dict(copy.deepcopy(OLD), paused=True)
+asked, body, log, code = run('0', None, last=KEPT)
+check('off, our own site is out: the copy an earlier run kept goes out, not an empty file', site(asked) == [] and body == KEPT, (asked, log))
+check('off, our own site is out: three tries and their waits fit in the step\'s 180 seconds', len(run.waits) == 3 and all(w and w <= 30 for w in run.waits), run.waits)
+asked, body, log, code = run('0', {'v': 1, 'paused': True, 'srcs': [], 'ports': [], 'landings': [], 'trips': []}, last=KEPT)
+check('off, the live copy is an empty paused file: the kept copy brings the counts back', body == KEPT, (asked, log))
+
 # ---- on, and not set
 for env in ('1', None):
     asked, body, log, code = run(env, copy.deepcopy(OLD))
@@ -135,6 +149,20 @@ check('on again, build fails: the kept copy drops paused (the app must not keep 
 yml = open(os.path.join(ROOT, '.github', 'workflows', 'daily.yml'), encoding='utf-8').read()
 check('daily.yml: the switch is in one place, read from the repository variable, on when not set',
       re.findall(r'^\s*SFC_FISH_COUNTS:\s*(.*?)\s*$', yml, re.M) == ["${{ vars.SFC_FISH_COUNTS || '1' }}"], re.findall(r'.*SFC_FISH_COUNTS.*', yml))
+step = next((s for s in re.split(r'^      - ', yml, flags=re.M) if 'python3 landings.py' in s), '')
+check('daily.yml: only the step that runs landings.py gets it (the test gate in the same job must not run with the counts paused)',
+      re.search(r'^        env:\n(?:          .*\n)*          SFC_FISH_COUNTS:', step, re.M) is not None, step[:300])
+# back on after a pause that began mid-day: that day's counts were half in, so they're read again, never taken from the paused copy as final
+half = dict(copy.deepcopy(OLD), paused=True, built='2026-12-10T20:00:00+00:00')   # noon Pacific, Dec 10
+src_days = [d for ds in half['have'].values() for d in ds]
+seen = {}
+_rs = landings.read_source
+def _spy(src, old, today): seen.update({src['id']: list(old.get('have', {}).get(src['id'], []))}); raise RuntimeError('test: stop here')
+landings.read_source = _spy
+try: run('1', half)
+finally: landings.read_source = _rs
+check('on again: the pause day and the day before it are read again; earlier days are still final', any(d >= '2026-12-09' for d in src_days) and seen and all(d < '2026-12-09' for ds in seen.values() for d in ds)
+      and any(ds for ds in seen.values()), (half['have'], seen))
 for env in ('', 'on', ' 1 '):
     asked, body, log, code = run(env, copy.deepcopy(OLD))
     check(f'the variable set to {env!r}: on', len(site(asked)) > 0 and body is not None and 'paused' not in body, (asked, log))

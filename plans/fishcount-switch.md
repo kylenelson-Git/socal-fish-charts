@@ -22,7 +22,7 @@ says they're paused, with no errors. Ready before the paid launch in case the da
 ## Where the switch lives
 
 The repository variable `SFC_FISH_COUNTS` (GitHub > Settings > Secrets and variables > Actions > Variables), handed to the build in
-one line of `.github/workflows/daily.yml`:
+one line of `.github/workflows/daily.yml`, for the step that runs `landings.py` only (the test gate runs in the same job):
 
     SFC_FISH_COUNTS: ${{ vars.SFC_FISH_COUNTS || '1' }}
 
@@ -41,11 +41,15 @@ that reads those sites; its data comes from this site (`src/config.ts`, `LIVE_BA
 - `landings.py` makes no request to either site (not even robots.txt), including `--probe`.
 - It takes the last published `landings.json` from our live site and publishes it again unchanged (same counts, same dates,
   same `built` time), with `"paused": true` added. Our own site is tried three
-  times. If no copy can be had, an empty file marked paused goes out, so the app says the counts are paused and not that they
+  times, and each paused run keeps a copy in the actions cache for a run that can't reach it. With neither, an empty file marked paused goes out, so the app says the counts are paused and not that they
   didn't load.
 - `check.py` doesn't reject a paused file for being old (its "newest count" and "built" age limits are for a running feed).
   Without this, a pause longer than 3 hours would drop the counts from the site.
-- Turning it back on: the next run reads the sites as before (a paused copy is never reused by the 2-hour pace).
+- Turning it back on: the next run reads the sites as before (a paused copy is never reused by the 2-hour pace). The day the pause began
+  and the day before it are read again, since they may be half counted. If the sites can't be read on that first run, a pause
+  shorter than 3 hours just ends; after a longer one the paused copy and its line stay until the first good read, because
+  check.py refuses counts that old from a running feed.
+- A phone still holding an app from before this release shows the last counts with their date but no paused line.
 
 What the app shows when paused, everywhere counts show:
 

@@ -4559,7 +4559,7 @@ const fleetClasses = range => range <= 15 ? ['half'] : range <= 40 ? ['mid', 'ha
 const newestReport = trips => trips.reduce((d, t) => t.d > d ? t.d : d, '');
 function fleetWindow(evidence, classes) {
   const eligible = evidence.trips.filter(t => classes.some(c => BITE_CLS[c].test(t.t)));
-  if (!eligible.length) return { why: 'none' };
+  if (!eligible.length) return { why: 'none', paused: evidence.paused };
   const newest = newestReport(eligible);
   const ageD = Math.round((dayNoon(evidence.today) - dayNoon(newest)) / 864e5);
   if (ageD > 4) return { why: 'old', ageD, newest, paused: evidence.paused };
@@ -4623,7 +4623,7 @@ function fleetStatus(e, bay) {
   if (e.missing) return 'Boat counts unavailable when this plan was made.';
   if (e.invalidBuild) return 'Boat report time could not be verified. Counts excluded.';
   const note = e.skipped ? 'Some reports conflicted or were invalid or future-dated. They were excluded.' : '';
-  const read = e.paused ? landPauseTxt() : e.trips.length && e.readAt ? 'Counts loaded ' + fmtStamp.format(e.readAt) + ' PT.' : '';
+  const read = e.paused && (e.trips.length || !LAND.trips.length) ? landPauseTxt() : e.trips.length && e.readAt ? 'Counts loaded ' + fmtStamp.format(e.readAt) + ' PT.' : '';
   return [note, read].filter(Boolean).join(' ');
 }
 // v0.20.0 (Kyle, Dec 9): the fish people run past 15 nm for. One of these headlines whenever the water suits it; skipjack never does.

@@ -119,6 +119,11 @@ async def main():
             check(f"{name}: no page errors", errs == [], errs)
             check(f"{name}: no error words where counts show", not bad_words.search(' '.join([c['txt'], (pc or {}).get('sum', ''), (pc or {}).get('box', '')])), every[:900])
             await ctx.close()
+        far = landings(D0, True); far['ports'], far['landings'] = far['ports'][2:], far['landings'][2:]; far['trips'] = [t for t in far['trips'] if t['l'] == 'dw']   # paused, and nothing near this harbor
+        ctx, pg, errs = await page(RECENT, far); P, txt, top = await plan(pg)
+        check("no landing near: the plan still says without a tap that the counts are paused, and that none are near", P and P.get('biteWhy') == 'none' and 'Fish counts are paused.' in top
+              and 'No recent counts from the landings near Mission Bay' in top, (P and P.get('biteWhy'), top[:900], txt[-500:]))
+        await ctx.close()
         ctx, pg, errs = await page(RECENT, EMPTY)
         pins = await pg.evaluate(PINS); P, txt, top = await plan(pg); pc = await plan_page(pg)
         await pg.screenshot(path=f"{OUT}/fishcount-empty-plancard.png")
